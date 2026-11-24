@@ -2173,6 +2173,7 @@ namespace NpcSync
 			}
 		}
 		TellCopy(a_actor, key, step, events);
+		RemotePlayers::FinishDraw(a_actor);  // a draw or a sheathe still wanted, asked again as the game's own update would
 		return true;
 	}
 
