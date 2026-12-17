@@ -268,6 +268,10 @@ TEST("virtual pad: steer sideways")
 	CHECK(Near(left.leftX, -1.0f));
 	CHECK(left.rightX < 0.0f);
 	// Facing east, a target to the north is to the left.
+	CHECK(PadPlan::Look(0.0f, 1000.0f, 0.0f, {}) == 0.0f);   // a lookat: there already
+	CHECK(PadPlan::Look(1000.0f, 0.0f, 0.0f, {}) > 0.0f);    // east of one who looks north: to the right
+	CHECK(PadPlan::Look(-1000.0f, 0.0f, 0.0f, {}) < 0.0f);
+	CHECK(PadPlan::Look(0.0f, 0.0f, 0.0f, {}) == 0.0f);      // on top of it: no way to turn to
 	const auto north = PadPlan::Steer(0.0f, 1000.0f, 90.0f, {});
 	CHECK(Near(north.leftX, -1.0f));
 	CHECK(north.rightX < 0.0f);

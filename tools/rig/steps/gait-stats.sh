@@ -8,6 +8,7 @@
 #   mean, max             the distance between the two, u
 #   dirgap, headgap       the mean gap of the directions (of a turn) and of the headings (rad), each the short way round
 #   legs, side            % where the stand-in's graph has a speed and its foot swings (stride above 15 u); % where the mover went to a side
+#   unseen                the moving samples in which the stand-in was out of the watcher's view (stride=unseen), left out of legs; only when there are any
 #   sneakshown            % of all samples where the mover sneaks in which the stand-in shows it (s)
 #   falsesneak            % of all the others in which it shows it
 gait_stats() {
@@ -22,14 +23,16 @@ gait_stats() {
 			d = $6 / 256; if ($12 != "" && $12 != "none") { dn++; dsum += round(d - $12, 1) }
 			if ($10 != "" && $10 != "none") { hn++; hsum += round($4 - $10, 2 * atan2(0, -1)) }
 			if ($11 + 0 > 0 && (NF < 14 || $14 + 0 > 15)) legs++
+			if ($14 == "unseen") un++
 			if ((d >= 0.125 && d <= 0.375) || (d >= 0.625 && d <= 0.875)) side++
 		}
 		END {
 			printf "n=%d moving=%d mean=%.0f max=%.0f ", n, mv, mv ? sum / mv : -1, mx
 			printf dn ? "dirgap=%.3f " : "dirgap=-1 ", dsum / (dn ? dn : 1)
 			printf hn ? "headgap=%.3f " : "headgap=-1 ", hsum / (hn ? hn : 1)
-			printf "legs=%.0f side=%.0f sneakshown=%.0f falsesneak=%.0f\n", mv ? 100 * legs / mv : 0, mv ? 100 * side / mv : 0,
+			printf "legs=%.0f side=%.0f sneakshown=%.0f falsesneak=%.0f", (mv > un ? 100 * legs / (mv - un) : 0), mv ? 100 * side / mv : 0,
 				sn ? 100 * snshown / sn : 0, up ? 100 * upshown / up : 0
+			printf un ? " unseen=%d\n" : "\n", un
 		}' "$1"
 }
 
@@ -44,6 +47,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "a heading round the turn" "n=1 moving=1 mean=0 max=0 dirgap=0.000 headgap=0.083 legs=100 side=0 sneakshown=0 falsesneak=0" 1,0,0,3.1,300,0,0,0,0,-3.1,300,0,m---
 	t "a direction round the turn" "n=1 moving=1 mean=0 max=0 dirgap=0.043 headgap=0.000 legs=100 side=0 sneakshown=0 falsesneak=0" 1,0,0,0,300,250,0,0,0,0,300,0.02,m---
 	t "carried along with its legs still in one of two" "n=2 moving=2 mean=0 max=0 dirgap=0.000 headgap=0.000 legs=50 side=0 sneakshown=0 falsesneak=0" 1,0,0,0,300,0,0,0,0,0,300,0,m---,2 2,0,0,0,300,0,0,0,0,0,300,0,m---,80
+	t "out of view in one of two: judged on the other" "n=2 moving=2 mean=0 max=0 dirgap=0.000 headgap=0.000 legs=100 side=0 sneakshown=0 falsesneak=0 unseen=1" 1,0,0,0,300,0,0,0,0,0,300,0,m---,unseen 2,0,0,0,300,0,0,0,0,0,300,0,m---,80
 	t "nobody moved" "n=1 moving=0 mean=-1 max=0 dirgap=-1 headgap=-1 legs=0 side=0 sneakshown=0 falsesneak=0" 1,0,0,0,10,0,0,0,0,0,0,0,----
 	t "a place missing" "n=0 moving=0 mean=-1 max=0 dirgap=-1 headgap=-1 legs=0 side=0 sneakshown=0 falsesneak=0" 1,0,0,0,300,0,0,,,0,0,0,----
 	t "no direction read" "n=1 moving=1 mean=5 max=5 dirgap=-1 headgap=0.000 legs=0 side=0 sneakshown=0 falsesneak=0" 1,3,4,0,300,0,0,0,0,0,none,none,m---

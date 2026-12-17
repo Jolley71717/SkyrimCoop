@@ -35,7 +35,11 @@ namespace Gait
 	inline constexpr std::string_view SPRINT_STOP = "SprintStop";
 	inline constexpr std::string_view JUMP_MOVING = "JumpDirectionalStart";
 	inline constexpr std::string_view JUMP_STANDING = "JumpStandingStart";
+	inline constexpr std::string_view JUMP_FALL = "JumpFall";
+	inline constexpr std::string_view JUMP_FALL_MOVING = "JumpFallDirectional";
 	inline constexpr std::string_view JUMP_LAND = "JumpLand";
+	inline constexpr std::string_view JUMP_LAND_MOVING = "JumpLandDirectional";
+	inline constexpr std::string_view JUMP_LAND_END = "JumpLandEnd";
 	inline constexpr std::string_view SWIM_START = "SwimStart";
 	inline constexpr std::string_view SWIM_STOP = "SwimStop";
 
@@ -66,15 +70,46 @@ namespace Gait
 		Shown                         shown;             // what it shows after them, if each is taken (Settle)
 	};
 
+	// What a friend off the ground does, from how fast it goes up and down its path. The flag says only that nothing is
+	// under its feet, and one who slips off a rock or steps down a ledge is not jumping. The game's rules for a person
+	// (Skyrim.esm's idles under ActionFall and ActionLand, JumpLandDirectional's the same 200): it shows a fall only
+	// when faster down than FALL, and a landing pose only from one faster than HARD; any other landing is JumpLandEnd.
+	// A jump's own action has no speed to ask for (the button starts it): JUMP is between a jump's start and a step up.
+	inline constexpr float JUMP = 200.0f;  // units a second
+	inline constexpr float FALL = 350.0f;
+	inline constexpr float HARD = 200.0f;
+	struct Air
+	{
+		float rise = 0.0f;  // now, up
+		float fall = 0.0f;  // the fastest down since it left the ground: what it lands with
+
+		void See(bool a_inAir, float a_rise)
+		{
+			if (a_inAir && !inAir) {
+				fall = 0.0f;
+			}
+			inAir = a_inAir;
+			rise = a_inAir ? a_rise : 0.0f;
+			if (a_inAir) {
+				fall = std::max(fall, -a_rise);
+			}
+		}
+
+	private:
+		bool inAir = false;
+	};
+
 	// The events that take a graph showing a_was to what a_state says, and the variables to set. a_held: the friend's
 	// states stopped coming and the stand-in stands (StateBuffer's held), so its legs stop too (in water it stays in the
 	// water). a_swimEvents: the actor's race walks, so swimming is a state its graph goes into and out of; a race that
-	// does not (a fish) is always in water, and its graph is told nothing of it.
-	[[nodiscard]] inline Step Next(const Shown& a_was, const Protocol::PlayerState& a_state, bool a_held, bool a_swimEvents = true)
+	// does not (a fish) is always in water, and its graph is told nothing of it. a_air: how it goes up
+	// and down while off the ground.
+	[[nodiscard]] inline Step Next(const Shown& a_was, const Protocol::PlayerState& a_state, bool a_held, const Air& a_air = {}, bool a_swimEvents = true)
 	{
 		Step       step;
 		const bool swimming = (a_state.flags & Protocol::kSwimming) != 0;
-		const bool inAir = (a_state.flags & Protocol::kJumping) != 0;
+		// Shown in the air only once it jumps or falls, and then until it lands.
+		const bool inAir = (a_state.flags & Protocol::kJumping) != 0 && (a_was.inAir || a_air.rise > JUMP || a_air.rise < -FALL);
 		Shown      now{
 				 .moving = !a_held && a_state.speed > MOVING,
 				 .sneaking = (a_state.flags & Protocol::kSneaking) != 0,
@@ -95,9 +130,13 @@ namespace Gait
 			step.events.push_back(now.sneaking ? SNEAK_START : SNEAK_STOP);
 		}
 		if (now.inAir && !from.inAir) {
-			step.events.push_back(now.moving ? JUMP_MOVING : JUMP_STANDING);
+			if (a_air.rise > 0.0f) {
+				step.events.push_back(now.moving ? JUMP_MOVING : JUMP_STANDING);
+			} else {
+				step.events.push_back(now.moving ? JUMP_FALL_MOVING : JUMP_FALL);
+			}
 		} else if (!now.inAir && from.inAir) {
-			step.events.push_back(JUMP_LAND);
+			step.events.push_back(a_held || a_air.fall <= HARD ? JUMP_LAND_END : now.moving ? JUMP_LAND_MOVING : JUMP_LAND);
 		}
 		if (now.sprinting != from.sprinting) {
 			step.events.push_back(now.sprinting ? SPRINT_START : SPRINT_STOP);
@@ -237,7 +276,7 @@ namespace Gait
 				a_shown.sneaking = false;
 			} else if (event == SPRINT_START) {
 				a_shown.sprinting = false;
-			} else if (event == JUMP_MOVING || event == JUMP_STANDING) {
+			} else if (event == JUMP_MOVING || event == JUMP_STANDING || event == JUMP_FALL || event == JUMP_FALL_MOVING) {
 				a_shown.inAir = false;
 			}
 		}

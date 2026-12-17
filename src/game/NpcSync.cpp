@@ -90,6 +90,7 @@ namespace NpcSync
 			std::uint32_t         base = 0;
 			StateBuffer::Buffer   buffer;
 			Gait::Shown           shown;
+			Gait::Air             air;  // how it goes up and down while off the ground
 			NpcRules::ActionQueue actions;
 			NpcRules::Mode        mode = NpcRules::Mode::kSilent;
 			bool                  mirror = false;  // the hook moves it now
@@ -1794,7 +1795,8 @@ namespace NpcSync
 			if (!sample) {
 				return false;
 			}
-			step = Gait::Next(copy.shown, sample->state, sample->held, RemotePlayers::SwimsAsMode(a_actor));
+			copy.air.See((sample->state.flags & Protocol::kJumping) != 0, copy.buffer.PathVelocity(now)[2]);
+			step = Gait::Next(copy.shown, sample->state, sample->held, copy.air, RemotePlayers::SwimsAsMode(a_actor));
 			if (seated) {
 				step.events.clear();  // a rider's graph rides: its walk is told again once it is off
 			} else {

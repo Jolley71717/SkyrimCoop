@@ -73,21 +73,47 @@ TEST("gait: sprinting, sneaking and a jump each start and end with their own eve
 	CHECK(step.events == std::vector<std::string_view>{ "SneakStop" });
 
 	// A jump on the move is the directional one, a jump standing still the standing one; landing ends both.
-	step = Gait::Next(step.shown, Moving(300.0f, Protocol::kJumping), false);
+	const auto air = [](std::initializer_list<float> a_rises) {
+		Gait::Air out;
+		for (const float rise : a_rises) {
+			out.See(true, rise);
+		}
+		return out;
+	};
+	step = Gait::Next(step.shown, Moving(300.0f, Protocol::kJumping), false, air({ 300.0f }));
 	CHECK(step.events == std::vector<std::string_view>{ "JumpDirectionalStart" });
 	step = Gait::Next(step.shown, Moving(300.0f), false);
-	CHECK(step.events == std::vector<std::string_view>{ "JumpLand" });
-	const auto standing = Gait::Next({}, Moving(0.0f, Protocol::kJumping), false);
+	CHECK(step.events == std::vector<std::string_view>{ "JumpLandEnd" });  // no speed down: no landing pose
+	const auto standing = Gait::Next({}, Moving(0.0f, Protocol::kJumping), false, air({ 300.0f }));
 	CHECK(standing.events == std::vector<std::string_view>{ "JumpStandingStart" });
+	// the top of a jump is still the jump, and how hard it lands is its fastest way down, a walker's and a stander's
+	CHECK(Gait::Next(standing.shown, Moving(0.0f, Protocol::kJumping), false, air({ 300.0f, 0.0f })).events.empty());
+	CHECK(Gait::Next(standing.shown, Moving(0.0f), false, air({ 300.0f, -300.0f, -10.0f })).events == std::vector<std::string_view>{ "JumpLand" });
+	CHECK(Gait::Next(standing.shown, Moving(300.0f), false, air({ 300.0f, -300.0f })).events == std::vector<std::string_view>{ "JumpLandDirectional" });
+	// a slip off a rock or a step down is neither a jump nor a landing; a real fall is a fall
+	const auto slip = Gait::Next({}, Moving(300.0f, Protocol::kJumping), false, air({ 100.0f, -250.0f }));
+	CHECK(slip.events.empty());
+	CHECK(!slip.shown.inAir);
+	CHECK(Gait::Next(slip.shown, Moving(300.0f), false, air({ -250.0f })).events.empty());
+	CHECK(Gait::Next({}, Moving(300.0f, Protocol::kJumping), false, air({ -400.0f })).events == std::vector<std::string_view>{ "JumpFallDirectional" });
+	CHECK(Gait::Next({}, Moving(0.0f, Protocol::kJumping), false, air({ -400.0f })).events == std::vector<std::string_view>{ "JumpFall" });
+	// a fall before the last landing is not counted to the next
+	Gait::Air twice;
+	twice.See(true, -600.0f);
+	twice.See(false, 0.0f);
+	twice.See(true, -50.0f);
+	CHECK(twice.fall == 50.0f);
 }
 
 TEST("gait: a friend whose states stopped coming stands: legs, sprint and jump stop, a sneak stays")
 {
+	Gait::Air jumping;
+	jumping.See(true, 300.0f);
 	auto step = Gait::Next({}, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking), false);
-	step = Gait::Next(step.shown, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking | Protocol::kJumping), false);
+	step = Gait::Next(step.shown, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking | Protocol::kJumping), false, jumping);
 	const auto held = Gait::Next(step.shown, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking | Protocol::kJumping), true);
 	CHECK(Has(held, "SprintStop"));
-	CHECK(Has(held, "JumpLand"));
+	CHECK(Has(held, "JumpLandEnd"));
 	CHECK(!Has(held, "SneakStop"));
 	CHECK(held.speed == 0.0f);
 	CHECK(!held.shown.moving);
@@ -225,7 +251,9 @@ TEST("gait: a sprint is said again in the new mode; a jump never shows in the wa
 	CHECK((step.events == Events{ "SwimStart" }));
 
 	// A state that says both in the air and swimming (a dive's first frame) shows the swim, never a jump.
-	const auto splash = Gait::Next({}, Moving(300.0f, Protocol::kJumping | Protocol::kSwimming), false);
+	Gait::Air jumping;
+	jumping.See(true, 300.0f);
+	const auto splash = Gait::Next({}, Moving(300.0f, Protocol::kJumping | Protocol::kSwimming), false, jumping);
 	CHECK(!splash.shown.inAir);
 	CHECK(!Has(splash, "JumpDirectionalStart"));
 	CHECK(!Has(splash, "JumpStandingStart"));
@@ -242,21 +270,23 @@ TEST("gait: a friend whose states stopped coming in the water stays in it, its l
 
 TEST("gait: an actor whose race does not walk (a fish) is never told to swim: its graph is always in the water")
 {
-	const auto fish = Gait::Next({}, Moving(150.0f, Protocol::kSwimming), false, false);
+	const auto fish = Gait::Next({}, Moving(150.0f, Protocol::kSwimming), false, {}, false);
 	CHECK(fish.events.empty());
 	CHECK(fish.shown.swimming);  // what it does is still known (its actor state's bits, `swim`)
-	CHECK(Gait::Next(fish.shown, Moving(150.0f), false, false).events.empty());
+	CHECK(Gait::Next(fish.shown, Moving(150.0f), false, {}, false).events.empty());
 }
 
 TEST("gait: an event the graph turns away is sent again alone, not with the frame's others")
 {
 	// A sneak and a jump started together; the jump turned away.
-	const auto step = Gait::Next({}, Moving(100.0f, Protocol::kSneaking | Protocol::kJumping), false);
+	Gait::Air jumping;
+	jumping.See(true, 300.0f);
+	const auto step = Gait::Next({}, Moving(100.0f, Protocol::kSneaking | Protocol::kJumping), false, jumping);
 	const auto settled = Gait::Settle(step.shown, Answer(step, { "JumpDirectionalStart" }));
 	CHECK(settled.sneaking);
 	CHECK(settled.moving);
 	CHECK(!settled.inAir);
-	const auto again = Gait::Next(settled, Moving(100.0f, Protocol::kSneaking | Protocol::kJumping), false);
+	const auto again = Gait::Next(settled, Moving(100.0f, Protocol::kSneaking | Protocol::kJumping), false, jumping);
 	CHECK((again.events == Events{ "JumpDirectionalStart" }));
 
 	// Each start rolls back its own part; a stop turned away had nothing to stop.
@@ -324,7 +354,7 @@ TEST("gait: a swim event turned away is asked again three times for one change, 
 TEST("gait: the actor state's movement bits follow what is shown, and swimming as the friend does")
 {
 	const auto bits = [](const Protocol::PlayerState& a_state, bool a_swimEvents = true) {
-		return Gait::Bits(Gait::Next({}, a_state, false, a_swimEvents), a_state);
+		return Gait::Bits(Gait::Next({}, a_state, false, {}, a_swimEvents), a_state);
 	};
 	CHECK((bits(Moving(150.0f)) == Gait::MoveBits{ .walking = true, .forward = true }));
 	CHECK((bits(Moving(350.0f)) == Gait::MoveBits{ .running = true, .forward = true }));
@@ -394,7 +424,7 @@ TEST("gait: a swimmer the water's update moved off its height is put back; on la
 TEST("gait: no event Gait sends is one a copy also plays from its runner's actions (it would come twice)")
 {
 	for (const auto event : { std::string_view{ "moveStart" }, std::string_view{ "moveStop" }, Gait::SNEAK_START, Gait::SNEAK_STOP, Gait::SPRINT_START, Gait::SPRINT_STOP, Gait::JUMP_MOVING,
-			 Gait::JUMP_STANDING, Gait::JUMP_LAND, Gait::SWIM_START, Gait::SWIM_STOP }) {
+			 Gait::JUMP_STANDING, Gait::JUMP_FALL, Gait::JUMP_FALL_MOVING, Gait::JUMP_LAND, Gait::JUMP_LAND_MOVING, Gait::JUMP_LAND_END, Gait::SWIM_START, Gait::SWIM_STOP }) {
 		CHECK(!NpcRules::Replayed(event));
 	}
 }
