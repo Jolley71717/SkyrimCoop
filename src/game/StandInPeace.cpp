@@ -243,7 +243,13 @@ namespace StandInPeace
 			noProcess.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
-		if (!cached->flags.all(RE::CachedValues::Flags::kActorIsGhost)) {
+		// The game's own SetGhost (+675770, ID 37276), as the console's SetGhost (+35C1E0): Actor::IsGhost (+6756B0, ID 37275), which
+		// the hit and combat code asks, reads the cached flag only while the reference holds ExtraGhost (0x1F); the flag alone
+		// left IsGhost false on the rig, and a wolf's bite landed. SetGhost adds the extra, sets the flag and marks the change.
+		if (!a_standIn->IsGhost()) {
+			using SetGhostFn = void(RE::Actor*, bool);
+			static REL::Relocation<SetGhostFn*> setGhost{ REL::RelocationID(0, 37276) };
+			setGhost(a_standIn, true);
 			cached->flags.set(RE::CachedValues::Flags::kActorIsGhost);
 			if (ghostSet.fetch_add(1, std::memory_order_relaxed) == 0 && !ghostTold.exchange(true)) {
 				logs::info("Peace: stand-in {:08X} made a ghost here (weapons and spells pass through it)", a_standIn->GetFormID());
