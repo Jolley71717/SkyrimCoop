@@ -538,7 +538,8 @@ namespace MenuModel
 					auto&      made = add("set:" + std::string{ row.key }, row.name, row.what);
 					const bool wrong = editor && editor->key == row.key && editor->wrong;
 					made.value = Shown(row, a_world);
-					made.personal = row.key == "sPlayerName" || row.kind == MenuRows::Kind::kSecret;
+					// A password's row says only whether there is one, until it is typed.
+					made.personal = row.key == "sPlayerName" || (row.kind == MenuRows::Kind::kSecret && editor && editor->key == row.key);
 					if (wrong) {
 						made.what = Text::Get("menu.wrong");
 					} else if (row.applies != MenuRows::Applies::kNow) {
