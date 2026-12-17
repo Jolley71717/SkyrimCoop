@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -280,6 +281,12 @@ TEST("stand-in rules: each kind of action is known by its event, whatever the ca
 		{ "WeapEquip", Act::kDraw },
 		{ "Unequip", Act::kDraw },
 		{ "MagicForceEquipLeft", Act::kDraw },
+		{ "Magic_Equip", Act::kDraw },
+		{ "MLh_Equipped_Event", Act::kCast },  // a hand's cast ended (ActionLeftInterrupt's idle), not a draw
+		{ "MRh_Equipped_Event", Act::kCast },
+		{ "MLh_SpellSelfConcentrationStart", Act::kCast },
+		{ "MRh_SpellReady_Event", Act::kCast },
+		{ "DualMagic_SpellAimedStart", Act::kCast },
 		{ "KillMoveStart", Act::kKillMove },
 		{ "PairedStop", Act::kKillMove },
 		{ "IdleChairSitting", Act::kOther },
@@ -291,6 +298,89 @@ TEST("stand-in rules: each kind of action is known by its event, whatever the ca
 		}
 	}
 	CHECK(StandInRules::ActName(Act::kCount) == "?");
+}
+
+TEST("stand-in rules: a hand's cast steps are known by Skyrim.esm's idle events, any case, and nothing else is one")
+{
+	using StandInRules::CastHand;
+	using StandInRules::CastPlay;
+	using StandInRules::CastStep;
+	const std::vector<std::pair<std::string_view, std::optional<CastPlay>>> cases{
+		// ActionLeftAttack / ActionRightAttack, a spell's charge
+		{ "MLh_SpellAimedStart", CastPlay{ CastHand::kLeft, CastStep::kStart } },
+		{ "MLh_SpellSelfStart", CastPlay{ CastHand::kLeft, CastStep::kStart } },
+		{ "MLh_SpellSelfConcentrationStart", CastPlay{ CastHand::kLeft, CastStep::kStart } },
+		{ "MLh_SpellAimedConcentrationStart", CastPlay{ CastHand::kLeft, CastStep::kStart } },
+		{ "MLh_WardStart", CastPlay{ CastHand::kLeft, CastStep::kStart } },
+		{ "MLh_SpellTelekinesisStart", CastPlay{ CastHand::kLeft, CastStep::kStart } },
+		{ "MRh_SpellAimedStart", CastPlay{ CastHand::kRight, CastStep::kStart } },
+		{ "mrh_spellselfconcentrationstart", CastPlay{ CastHand::kRight, CastStep::kStart } },
+		{ "DualMagic_SpellAimedStart", CastPlay{ CastHand::kDual, CastStep::kStart } },
+		{ "DualMagic_WardStart", CastPlay{ CastHand::kDual, CastStep::kStart } },
+		// ready, release, interrupt
+		{ "MLh_SpellReady_Event", CastPlay{ CastHand::kLeft, CastStep::kReady } },
+		{ "MLh_SpellReady_event", CastPlay{ CastHand::kLeft, CastStep::kReady } },
+		{ "MRh_SpellReady_Event", CastPlay{ CastHand::kRight, CastStep::kReady } },
+		{ "MLh_SpellRelease_Event", CastPlay{ CastHand::kLeft, CastStep::kRelease } },
+		{ "MRh_SpellRelease_Event", CastPlay{ CastHand::kRight, CastStep::kRelease } },
+		{ "MLh_Equipped_Event", CastPlay{ CastHand::kLeft, CastStep::kInterrupt } },
+		{ "MRh_Equipped_Event", CastPlay{ CastHand::kRight, CastStep::kInterrupt } },
+		// none: annotations, draws, a dual's other events, other words
+		{ "MLh_SpellFire_Event", std::nullopt },
+		{ "MLh_Start", std::nullopt },
+		{ "MLh_", std::nullopt },
+		{ "DualMagic_SpellRelease_Event", std::nullopt },
+		{ "DualMagic_Start", std::nullopt },
+		{ "BeginCastLeft", std::nullopt },
+		{ "Magic_Equip", std::nullopt },
+		{ "MagicForceEquipLeft", std::nullopt },
+		{ "RitualSpellStart", std::nullopt },
+		{ "", std::nullopt },
+	};
+	for (const auto& [event, play] : cases) {
+		if (StandInRules::CastPlayOf(event) != play) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} not read as its cast step", event));
+		}
+	}
+}
+
+TEST("stand-in rules: a friend's cast step goes to the stand-in's caster as the game's input does")
+{
+	using StandInRules::CastDo;
+	using StandInRules::CastDoOf;
+	using StandInRules::CastStep;
+	constexpr bool held = true;
+	constexpr bool fireForget = false;
+	// The start asks a caster with nothing under way; one already going is its own.
+	CHECK(CastDoOf(CastStep::kStart, 0, held) == CastDo::kAsk);
+	CHECK(CastDoOf(CastStep::kStart, 0, fireForget) == CastDo::kAsk);
+	for (std::uint32_t state = 1; state <= 9; ++state) {
+		CHECK(CastDoOf(CastStep::kStart, state, fireForget) == CastDo::kShown);
+	}
+	// Ready: its caster gets there by itself; with nothing under way the event is played bare (its answer counted).
+	CHECK(CastDoOf(CastStep::kReady, 2, fireForget) == CastDo::kShown);
+	CHECK(CastDoOf(CastStep::kReady, 0, fireForget) == CastDo::kBare);
+	// Release: a ready fire-and-forget spell is let go; one still charging waits; a held one casts by itself.
+	CHECK(CastDoOf(CastStep::kRelease, 3, fireForget) == CastDo::kCast);
+	CHECK(CastDoOf(CastStep::kRelease, 1, fireForget) == CastDo::kWait);
+	CHECK(CastDoOf(CastStep::kRelease, 2, fireForget) == CastDo::kWait);
+	CHECK(CastDoOf(CastStep::kRelease, 2, held) == CastDo::kWait);
+	CHECK(CastDoOf(CastStep::kRelease, 3, held) == CastDo::kWait);
+	CHECK(CastDoOf(CastStep::kRelease, 5, held) == CastDo::kShown);
+	CHECK(CastDoOf(CastStep::kRelease, 6, held) == CastDo::kShown);
+	CHECK(CastDoOf(CastStep::kRelease, 6, fireForget) == CastDo::kShown);
+	CHECK(CastDoOf(CastStep::kRelease, 0, held) == CastDo::kBare);
+	CHECK(CastDoOf(CastStep::kRelease, 9, held) == CastDo::kBare);
+	// The hand's end: a held cast and one broken off before its release are ended; a fire-and-forget one let go ends by
+	// itself; a hand already back, or ending, is shown.
+	CHECK(CastDoOf(CastStep::kInterrupt, 6, held) == CastDo::kInterrupt);
+	CHECK(CastDoOf(CastStep::kInterrupt, 5, held) == CastDo::kInterrupt);
+	CHECK(CastDoOf(CastStep::kInterrupt, 1, fireForget) == CastDo::kInterrupt);
+	CHECK(CastDoOf(CastStep::kInterrupt, 3, fireForget) == CastDo::kInterrupt);
+	CHECK(CastDoOf(CastStep::kInterrupt, 6, fireForget) == CastDo::kShown);
+	CHECK(CastDoOf(CastStep::kInterrupt, 4, fireForget) == CastDo::kShown);
+	CHECK(CastDoOf(CastStep::kInterrupt, 0, held) == CastDo::kShown);
+	CHECK(CastDoOf(CastStep::kInterrupt, 8, held) == CastDo::kShown);
 }
 
 TEST("stand-in rules: actions are counted by kind and said in order, the empty kinds left out")

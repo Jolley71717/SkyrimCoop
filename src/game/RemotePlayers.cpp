@@ -196,6 +196,7 @@ namespace RemotePlayers
 			std::uint64_t           actionsUnplaced = 0;  // came while it had no stand-in here: not played
 			std::string             lastActionRefused;
 			std::vector<std::pair<NpcRules::Event, Clock::time_point>> again;  // actions its graph turned away, tried again a while (StandInRules::ACTION_RETRY)
+			std::vector<std::pair<NpcRules::Event, Clock::time_point>> waiting;  // cast steps its caster is not ready for yet, tried again as long (PlayAction)
 			float                   aim = 0.0f;  // the pitch it aims at (StandInRules::AimPitch)
 			// What it did here, its friend's game being the one that deals it all (the hooks and event sinks, under lock):
 			// effects of its spells refused and let take hold (on itself), its blows and casts, health its blows took
@@ -665,6 +666,111 @@ namespace RemotePlayers
 			return data->Process();
 		}
 
+		// ---- a friend's cast, the game's way (StandInRules::CastPlayOf, CastDoOf) ----
+		// A hand's cast is its magic caster's: the graph's cast events only follow it. The caster asked for a cast as the
+		// player's attack press asks it (+7B1FB0): MagicCaster's request (+5CA260) sets the spell and the target (none: a
+		// stand-in aims as its friend does), the state 1, and calls RequestCastImpl (+5BF370), which sets the graph's
+		// bWantCastLeft/Right. The graph's BeginCast annotation then starts the charge (+7CC870) and the caster does the
+		// hand's actions; its update runs in the process update a stand-in gets (+679D50 calls Actor +6D7850, which updates
+		// each caster).
+		bool AskCast(RE::MagicCaster* a_caster, RE::MagicItem* a_spell)
+		{
+			using Fn = bool (*)(RE::MagicCaster*, RE::MagicItem*, RE::TESObjectREFR*, std::uint8_t);
+			static REL::Relocation<Fn> ask{ REL::RelocationID(0, 34401) };  // +5CA260
+			return ask(a_caster, a_spell, nullptr, 0);
+		}
+
+		// Both hands' one spell, as a dual cast: the actor's own dual request (+6D6930: both hands the same spell, no caster
+		// under way; the left caster asked, dual), as the player's dual press does it.
+		bool AskDualCast(RE::Actor* a_actor)
+		{
+			using Fn = bool (*)(RE::Actor*, RE::TESObjectREFR*);
+			static REL::Relocation<Fn> ask{ REL::RelocationID(0, 38762) };  // +6D6930
+			return ask(a_actor, nullptr);
+		}
+
+		// A ready fire-and-forget spell let go, as the player's release does it (+7B3FE0, state 3): the caster's state 4 and
+		// its StartCastImpl (+5CDC00), which does the hand's release action.
+		void StartCast(RE::MagicCaster* a_caster)
+		{
+			using Fn = void (*)(RE::MagicCaster*);
+			static REL::Relocation<Fn> start{ REL::RelocationID(0, 34445) };  // +5CDC00
+			start(a_caster);
+		}
+
+		// The hand's spell and caster an event names (the left one for a dual cast), or none.
+		std::pair<RE::MagicItem*, RE::MagicCaster*> HandCaster(RE::Actor* a_actor, StandInRules::CastHand a_hand)
+		{
+			const bool right = a_hand == StandInRules::CastHand::kRight;
+			const auto spell = a_actor->GetActorRuntimeData().selectedSpells[right ? RE::Actor::SlotTypes::kRightHand : RE::Actor::SlotTypes::kLeftHand];
+			const auto caster = spell ? a_actor->GetMagicCaster(right ? RE::MagicSystem::CastingSource::kRightHand : RE::MagicSystem::CastingSource::kLeftHand) : nullptr;
+			return { spell, caster };
+		}
+
+		enum class Played : std::uint8_t
+		{
+			kTaken,
+			kRefused,  // counted turned away, tried again a while (ACTION_RETRY)
+			kWaits,    // its caster is not there yet: tried again a while, counted turned away only if it never gets there
+		};
+
+		// A friend's action on its stand-in: a hand's cast step on that hand's caster (CastDoOf), any other event, and a cast
+		// step of a hand that holds no spell, bare on its graph (Reactions::Play: a stagger as far and the same way as its
+		// friend's).
+		Played PlayAction(RE::Actor* a_actor, const NpcRules::Event& a_event)
+		{
+			const auto bare = [&] { return Reactions::Play(a_actor, a_event) ? Played::kTaken : Played::kRefused; };
+			const auto cast = StandInRules::CastPlayOf(a_event.name);
+			const auto [spell, caster] = cast ? HandCaster(a_actor, cast->hand) : std::pair<RE::MagicItem*, RE::MagicCaster*>{};
+			if (!caster) {
+				return bare();
+			}
+			const auto taken = [](bool a_taken) { return a_taken ? Played::kTaken : Played::kRefused; };
+			const bool held = spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
+			switch (StandInRules::CastDoOf(cast->step, caster->state.underlying(), held)) {
+			case StandInRules::CastDo::kAsk:
+				return taken(cast->hand == StandInRules::CastHand::kDual ? AskDualCast(a_actor) : AskCast(caster, spell));
+			case StandInRules::CastDo::kCast:
+				StartCast(caster);
+				return Played::kTaken;
+			case StandInRules::CastDo::kInterrupt:
+				caster->InterruptCast(false);
+				return Played::kTaken;
+			case StandInRules::CastDo::kShown:
+				return Played::kTaken;
+			case StandInRules::CastDo::kWait:
+				return Played::kWaits;
+			case StandInRules::CastDo::kBare:
+				break;
+			}
+			return bare();
+		}
+
+		// What a stand-in's hands read when a cast step of its friend's was turned away: each hand's spell and caster state,
+		// and the graph variables its magic goes by (RequestCastImpl's bWantCast*, the cast-ready bM?h_Ready +6CBC60, the
+		// hands' equip types +6D9A20 sets), each as it reads or "none".
+		std::string MagicReadings(RE::Actor* a_actor)
+		{
+			std::string out;
+			for (const auto hand : { StandInRules::CastHand::kLeft, StandInRules::CastHand::kRight }) {
+				const auto [spell, caster] = HandCaster(a_actor, hand);
+				out += std::format("{}{}={:08X}/{}", out.empty() ? "" : " ", hand == StandInRules::CastHand::kLeft ? "left" : "right", spell ? spell->GetFormID() : 0,
+					caster ? std::to_string(caster->state.underlying()) : "-");
+			}
+			for (const auto name : { "bWantCastLeft", "bWantCastRight", "bMLh_Ready", "bMRh_Ready", "IsEquipping" }) {
+				bool v = false;
+				out += a_actor->GetGraphVariableBool(Name(name), v) ? std::format(" {}={}", name, v ? 1 : 0) : std::format(" {}=none", name);
+			}
+			for (const auto name : { "iLeftHandEquipped", "iRightHandEquipped", "iLeftHandType", "iRightHandType" }) {
+				std::int32_t v = 0;
+				out += a_actor->GetGraphVariableInt(Name(name), v) ? std::format(" {}={}", name, v) : std::format(" {}=none", name);
+			}
+			if (const auto state = a_actor->AsActorState()) {
+				out += std::format(" weapon={}", std::to_underlying(state->GetWeaponState()));
+			}
+			return out;
+		}
+
 		// Sends a step's events to a stand-in's graph and keeps the count of those taken and turned away. A start turned away
 		// is sent again next time, alone (Gait::Settle; a swim event only SWIM_TRIES times for one change).
 		void TellGraph(RE::Actor* a_actor, std::uint32_t a_player, const Gait::Step& a_step)
@@ -1053,6 +1159,8 @@ namespace RemotePlayers
 			const auto now = Clock::now();
 			// What its graph turned away last time and still counts, then the new ones.
 			std::vector<std::pair<NpcRules::Event, Clock::time_point>> todo;
+			std::vector<std::pair<NpcRules::Event, Clock::time_point>> waited;  // tried again, whose time ran out
+			std::size_t                                                 retries = 0;  // the first ones in todo: turned away before, counted then
 			{
 				std::scoped_lock l{ lock };
 				if (const auto player = players.find(a_player); player != players.end() && player->second.standInId == a_actor->GetFormID()) {
@@ -1061,20 +1169,39 @@ namespace RemotePlayers
 							todo.emplace_back(std::move(event), born);
 						}
 					}
+					retries = todo.size();
+					for (auto& [event, born] : player->second.waiting) {
+						(now - born < StandInRules::ACTION_RETRY ? todo : waited).emplace_back(std::move(event), born);
+					}
 					player->second.again.clear();
+					player->second.waiting.clear();
 				}
 			}
 			for (const auto& event : a_events) {
 				todo.emplace_back(event, now);
 			}
-			if (todo.empty()) {
+			if (todo.empty() && waited.empty()) {
 				return;
 			}
 			const Own own;
-			std::vector<std::pair<std::string_view, bool>> results;
-			results.reserve(todo.size());
-			for (const auto& [event, born] : todo) {
-				results.emplace_back(event.name, Reactions::Play(a_actor, event));  // a stagger as far and the same way as its friend's
+			struct Result
+			{
+				std::string_view event;
+				Played           played = Played::kTaken;
+				bool             retry = false;     // tried before: counted and logged the first time it was turned away
+				std::string      readings;          // a cast step turned away: what its hands read (MagicReadings)
+			};
+			std::vector<Result> results;
+			results.reserve(todo.size() + waited.size());
+			for (std::size_t i = 0; i < todo.size(); ++i) {
+				const auto& event = todo[i].first;
+				const auto  played = PlayAction(a_actor, event);
+				const bool  cast = StandInRules::CastPlayOf(event.name).has_value();
+				results.push_back({ event.name, played, i < retries, played == Played::kRefused && cast ? MagicReadings(a_actor) : std::string{} });
+			}
+			// A cast step that waited all its time for its caster: turned away after all.
+			for (const auto& [event, born] : waited) {
+				results.push_back({ event.name, Played::kRefused, false, MagicReadings(a_actor) });
 			}
 			std::scoped_lock l{ lock };
 			const auto       player = players.find(a_player);
@@ -1082,26 +1209,29 @@ namespace RemotePlayers
 				return;
 			}
 			auto& remote = player->second;
-			remote.lastEvent = std::format("{}{}", results.back().second ? "" : "-", results.back().first);
+			remote.lastEvent = std::format("{}{}", results.back().played == Played::kTaken ? "" : "-", results.back().event);
 			remote.lastEventAt = Clock::now();
 			for (std::size_t i = 0; i < results.size(); ++i) {
-				const auto& [event, taken] = results[i];
-				if (taken) {
+				const auto& [event, played, retry, readings] = results[i];
+				if (played == Played::kTaken) {
 					if (remote.played.Total() == 0) {
 						logs::info("Players: player {}'s stand-in {:08X} played its friend's first action ({})", a_player, remote.standInId, event);
 					}
 					remote.played.Add(event);
-				} else {
-					const bool again = todo[i].second != now;  // a retry: counted and logged the first time
-					if (!again && (remote.refused.Total() == 0 || remote.lastActionRefused != event)) {
-						logs::info("Players: player {}'s stand-in {:08X}: its graph turned its friend's {} away ({} turned away so far)", a_player, remote.standInId, event,
-							remote.refused.Total() + 1);
+				} else if (played == Played::kWaits) {
+					if (i < todo.size() && now - todo[i].second < StandInRules::ACTION_RETRY) {
+						remote.waiting.emplace_back(todo[i]);
 					}
-					if (!again) {
+				} else {
+					if (!retry && (remote.refused.Total() == 0 || remote.lastActionRefused != event)) {
+						logs::info("Players: player {}'s stand-in {:08X}: its graph turned its friend's {} away ({} turned away so far){}{}", a_player, remote.standInId, event,
+							remote.refused.Total() + 1, readings.empty() ? "" : "; its hands: ", readings);
+					}
+					if (!retry) {
 						remote.refused.Add(event);
 					}
 					remote.lastActionRefused = std::string{ event };
-					if (now - todo[i].second < StandInRules::ACTION_RETRY) {
+					if (i < todo.size() && now - todo[i].second < StandInRules::ACTION_RETRY) {
 						remote.again.emplace_back(todo[i]);
 					}
 				}
