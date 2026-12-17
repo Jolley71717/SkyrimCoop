@@ -17,7 +17,7 @@ namespace ActorEngine
 		ModifyFn originalModify = nullptr;
 
 		EngineDrive::Table<const RE::Actor*> table;
-		std::atomic<bool>                    on{ false };
+		std::atomic<bool>                    on{ true };  // off with `standins move off`: friends are placed each frame
 		std::atomic<std::uint64_t>           steps{ 0 };
 		std::atomic<std::uint64_t>           snaps{ 0 };
 		std::atomic<Snap>                    lastSnap{ Snap::kNone };
@@ -52,7 +52,7 @@ namespace ActorEngine
 		return true;
 	}
 
-	bool On() { return on.load(std::memory_order_relaxed); }
+	bool On() { return originalModify && on.load(std::memory_order_relaxed); }
 
 	bool SetOn(bool a_on)
 	{

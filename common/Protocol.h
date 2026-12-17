@@ -53,7 +53,9 @@ namespace Protocol
 	//    10 (faces, another branch): whichever is merged later renumbers; the messages (49-54) do not clash.
 	// 12: a quest over before the session (QuestEntry::OVER): the host says the quests its world has finished, each stage
 	//    marked so, and a game that never started one does not play it through.
-	inline constexpr std::uint16_t VERSION = 12;
+	// 13: pickpocketing (LootEntry::kPick, kPlant): what a player takes out of or slips into a living person's pockets is
+	//    made in every game at once, not held until that person's death.
+	inline constexpr std::uint16_t VERSION = 13;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -487,8 +489,13 @@ namespace Protocol
 			kPut = 1,      // `count` of the item went from that player into the holder
 			kEmptied = 2,  // the holder holds nothing the session shares in the sender's game (itemId 0); `count` is the
 			               // sender's ledger as of then (the first number it had not made), so a later put stays
+			kPick = 3,     // a take out of a living person's pockets (the pickpocket menu)
+			kPlant = 4,    // a put into them
 		};
-		static constexpr std::uint8_t KIND_MAX = kEmptied;
+		static constexpr std::uint8_t KIND_MAX = kPlant;
+
+		[[nodiscard]] constexpr bool Pocket() const { return kind == kPick || kind == kPlant; }
+		[[nodiscard]] constexpr bool Puts() const { return kind == kPut || kind == kPlant; }
 
 		// In a kLootAnswer, why the session did not take it.
 		enum Answer : std::uint8_t

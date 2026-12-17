@@ -22,6 +22,7 @@ namespace LootSync
 			std::uint32_t count = 0;
 			std::uint16_t uniqueID = 0;  // the moved stack's own id, when it has extras (0: a plain stack)
 			bool          take = true;   // from the holder to our player; false: from our player into the holder
+			bool          pocket = false;  // through the pickpocket menu: the holder is a living person
 		};
 
 		std::mutex         queueLock;
@@ -39,6 +40,7 @@ namespace LootSync
 		// the thread the menu reads its list on); 0: none. menuShut: it shut since the tick last looked.
 		std::atomic<RE::FormID> menuHolder{ 0 };
 		std::atomic<bool>       menuShut{ false };
+		std::atomic<bool>       menuPocket{ false };  // it shows a living person's pockets
 
 		// Everything below, between the tick (which runs on the task pool's job threads, not the main thread) and SKSE's
 		// callbacks on the main thread (a load, the co-save, a new game). Taken by every entry point of LootSync, never
@@ -352,7 +354,7 @@ namespace LootSync
 			}
 			const auto facts = HolderOf(ref);
 			LootRules::Item itemFacts{ .kind = KindOf(item), .runtime = item && FormIds::IsRuntime(item->GetFormID()) };
-			const auto judged = LootRules::Judge(Loaded(ref), facts, itemFacts, a_move.kind == LootEntry::kEmptied);
+			const auto judged = LootRules::Judge(Loaded(ref), facts, itemFacts, a_move.kind == LootEntry::kEmptied, a_move.Pocket());
 			if (judged.verdict == LootRules::Verdict::kSkip) {
 				++counts.skipped;
 			}
@@ -372,6 +374,7 @@ namespace LootSync
 			(void)ref->GetInventoryChanges();
 			switch (a_move.kind) {
 			case LootEntry::kTake:
+			case LootEntry::kPick:
 				{
 					const auto n = LootRules::TakeHere(a_move.count, PlainCount(ref, item));
 					if (n < a_move.count) {
@@ -385,6 +388,7 @@ namespace LootSync
 					break;
 				}
 			case LootEntry::kPut:
+			case LootEntry::kPlant:
 				ref->AddObjectToContainer(item, nullptr, static_cast<std::int32_t>(a_move.count), nullptr);
 				taken.Put(a_move.holderId, a_move.itemId, a_move.count, a_move.number);
 				++counts.puts;
@@ -448,11 +452,15 @@ namespace LootSync
 			const auto holder = HolderOf(ref);
 			const auto barter = Bartering(a_now);
 			const auto itemFacts = ItemOf(item, a_event.take ? Player() : ref, a_event.uniqueID);
-			const auto scope = LootRules::Of(holder, itemFacts, barter);
+			const auto scope = LootRules::Of(holder, itemFacts, barter, a_event.pocket);
 			++counts.kept[static_cast<std::size_t>(scope)];
 			if (scope == LootRules::Scope::kShared) {
 				Queue(LootEntry{ .holderId = a_event.holder, .itemId = a_event.item, .count = (std::min)(a_event.count, Protocol::MAX_LOOT_COUNT),
-					.kind = a_event.take ? LootEntry::kTake : LootEntry::kPut });
+					.kind = a_event.pocket ? (a_event.take ? LootEntry::kPick : LootEntry::kPlant) : (a_event.take ? LootEntry::kTake : LootEntry::kPut) });
+				if (a_event.pocket) {
+					logs::info("Loot: our player {} {} of {:08X} {} {:08X}'s pockets; the session is told", a_event.take ? "picked" : "slipped", a_event.count,
+						a_event.item, a_event.take ? "out of" : "into", a_event.holder);
+				}
 			}
 			if (LootRules::HolderScope(holder, barter) != LootRules::Scope::kShared || holder.storage) {
 				return;  // storage keeps each player's own: never said empty
@@ -525,9 +533,11 @@ namespace LootSync
 				}
 				const auto count = static_cast<std::uint32_t>(a_event->itemCount);
 				if (a_event->newContainer == PLAYER_REF && a_event->oldContainer != 0 && a_event->oldContainer != PLAYER_REF) {
-					Push({ .holder = a_event->oldContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = true });
+					Push({ .holder = a_event->oldContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = true,
+						.pocket = menuPocket && menuHolder == a_event->oldContainer });
 				} else if (a_event->oldContainer == PLAYER_REF && a_event->newContainer != 0 && a_event->newContainer != PLAYER_REF) {
-					Push({ .holder = a_event->newContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = false });
+					Push({ .holder = a_event->newContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = false,
+						.pocket = menuPocket && menuHolder == a_event->newContainer });
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -546,6 +556,7 @@ namespace LootSync
 				}
 				if (a_event->opening) {
 					const auto ref = RE::TESObjectREFR::LookupByHandle(RE::ContainerMenu::GetTargetRefHandle());
+					menuPocket = RE::ContainerMenu::GetContainerMode() == RE::ContainerMenu::ContainerMode::kPickpocket;
 					menuHolder = ref ? ref->GetFormID() : 0;
 				} else {
 					menuHolder = 0;
@@ -688,7 +699,7 @@ namespace LootSync
 				++counts.own;
 				++own;
 				// Our put, numbered: a friend's emptied marker as of before it keeps it.
-				if (move.kind == LootEntry::kPut) {
+				if (move.Puts()) {
 					taken.Put(move.holderId, move.itemId, move.count, move.number);
 				}
 				break;

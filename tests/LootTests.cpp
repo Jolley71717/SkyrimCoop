@@ -894,3 +894,37 @@ TEST("loot again: a move answered busy goes again AGAIN_AFTER later, as it was, 
 	CHECK(due[0] == Take(0xA, 0xF, 3));
 	CHECK(again.Size() == 0);
 }
+
+TEST("loot: what is picked from a living person's pockets is the session's, and made while they live")
+{
+	const Item key{ .kind = ItemKind::kKey };
+	CHECK(Of(LIVING, GOLD, false, true) == Scope::kShared);
+	CHECK(Of(LIVING, key, false, true) == Scope::kKey);
+	const auto now = LootRules::Judge(true, LIVING, GOLD, false, true);
+	CHECK(now.verdict == LootRules::Verdict::kMake);
+	const auto body = LootRules::Judge(true, LIVING, GOLD, false);
+	CHECK(body.verdict == LootRules::Verdict::kDead);
+	const auto away = LootRules::Judge(false, LIVING, GOLD, false, true);
+	CHECK(away.verdict == LootRules::Verdict::kWait);
+	auto standIn = LIVING;
+	standIn.runtime = true;
+	CHECK(Of(standIn, GOLD, false, true) == Scope::kRuntimeHolder);
+}
+
+TEST("loot: a pocket move goes over the wire as it is")
+{
+	LootEntry pick = Take(0x1A66E, 0xF, 12);
+	pick.kind = LootEntry::kPick;
+	LootEntry plant = pick;
+	plant.kind = LootEntry::kPlant;
+	Protocol::LootBatch batch;
+	batch.entries = { pick, plant };
+	const auto read = Protocol::DecodeLootBatch(Protocol::Encode(batch));
+	REQUIRE(read.has_value());
+	CHECK(*read == batch);
+	CHECK(pick.Pocket());
+	CHECK(!pick.Puts());
+	CHECK(plant.Puts());
+	pick.kind = LootEntry::KIND_MAX + 1;
+	CHECK(!Protocol::LootMoveReadable(pick));
+}
