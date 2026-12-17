@@ -97,7 +97,7 @@ namespace
 
 // ---- the message ----
 
-TEST("ride protocol: rides read back as they were written, as message 55 of protocol 12, and carry forms")
+TEST("ride protocol: rides read back as they were written, as message 55 of protocol 14, and carry forms")
 {
 	const Protocol::Rides rides{ .sender = 2, .full = true, .rides = { PlayerOn(2, HORSE), NpcOn(SOLDIER, PLACED_HORSE_OF_1), NpcOff(PLACED_HORSE_OF_1), PlayerOff(3) } };
 	CHECK(Protocol::DecodeRides(Protocol::Encode(rides)) == rides);

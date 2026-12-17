@@ -90,6 +90,12 @@ namespace
 		// budget is answered busy, entry by entry, and the game sends it again later. Asks for every kept entry again, as
 		// for doors.
 		TokenBucket questBudget{ 64.0, 8.0 };
+		// The host's world (kQuestWorld) goes at once: up to 1024 batches (65536 entries: a long game's world, its ended
+		// quests too, is a few thousand), then 8 a second; past it, busy as ever. Only the host's game says it.
+		TokenBucket questWorldBudget{ 1024.0, 8.0 };
+		// The host's resets this game has not said it heard (kQuestResetSeen): its quest reports are dropped until then.
+		std::uint32_t questResetsOwed = 0;
+		std::uint64_t questsStale = 0;
 		TokenBucket questAskBudget{ 2.0, 0.2 };
 		bool        questAsksOwed = false;
 		std::uint64_t questsDropped = 0;
@@ -98,6 +104,11 @@ namespace
 		// dropped (said once, counted): a game saying more is broken, not busy.
 		TokenBucket runBudget{ 512.0, 64.0 };
 		std::uint64_t runsDropped = 0;
+		// Quest rewards (docs/DESIGN.md, "Quests", "Rewards"): a conversation gives a few items at most; a burst of 32 then
+		// one a second, past it dropped (said once, counted): a game saying more is broken, not generous.
+		TokenBucket rewardBudget{ 32.0, 1.0 };
+		std::uint64_t rewardsDropped = 0;
+		std::uint64_t rewardsStale = 0;  // said before its game heard the host's reset
 		bool          toldNotRunHost = false;
 		// The clock (docs/DESIGN.md, "Time and weather"): every game says its own every 5 s and on a change; only the
 		// clock owner's is passed on, a burst of 4 then one a second. Past the budget the newest is kept and owed, as looks.
@@ -153,7 +164,8 @@ namespace
 		TokenBucket   trapAskBudget{ 2.0, 0.2 };
 		bool          trapAsksOwed = false;
 		std::uint64_t trapsDropped = 0;
-		bool        toldNotHost = false;
+		bool        toldNotHost = false;       // a quest reset from a player not the host (said once)
+		bool        toldWorldNotHost = false;  // ... a quest world (said once)
 		// Hits on copies sent on (NpcFates.h): a burst of 64, then 20 a second (a flurry of daggers, a flame spell's
 		// ticks on a few copies). Past it, a hit is answered kBusy, never dropped: the hitter gives the drop back.
 		TokenBucket hitBudget{ 64.0, 20.0 };
@@ -1054,14 +1066,34 @@ void Server::Run()
 			}
 			break;
 		case MT::kQuests:
+		case MT::kQuestWorld:
 			// Each entry new to the session goes to every game, the reporter's too, with who said it; the rest go back to
 			// the reporter alone (kQuestAnswer), each with why: every entry is answered, so a game never waits for an
-			// echo that is not coming. A batch past the budget is answered busy, all of it.
+			// echo that is not coming. A batch past the budget is answered busy, all of it. The host's world (kQuestWorld,
+			// its snapshot at its welcome and after a load) is the session's word, not news of play: the others hear it as
+			// a joiner does (player 0), the host as its own.
 			if (const auto batch = Protocol::DecodeQuestBatch(a_data)) {
 				using E = Protocol::QuestEntry;
+				const bool world = *type == MT::kQuestWorld;
+				if (world && (a_peer.playerId != hostId || hostId == 0)) {
+					if (!std::exchange(a_peer.toldWorldNotHost, true)) {
+						log(std::format("server: player {} is not the host: its quest world is ignored", a_peer.playerId));
+					}
+					break;
+				}
+				if (!world && a_peer.questResetsOwed != 0) {
+					// sent before its game heard the host's reset: the old world's word, not taken into the new one (its
+					// game's view was cleared with the reset: nothing waits for an answer)
+					if (a_peer.questsStale == 0) {
+						log(std::format("server: player {} reported quests of the world before the host's reset; dropped until its game hears the reset",
+							a_peer.playerId));
+					}
+					a_peer.questsStale += batch->entries.size();
+					break;
+				}
 				std::vector<E> news;
 				std::vector<E> answers;
-				if (!a_peer.questBudget.Take(Clock::now())) {
+				if (!(world ? a_peer.questWorldBudget : a_peer.questBudget).Take(Clock::now())) {
 					if (a_peer.questsDropped++ == 0) {
 						log(std::format("server: player {} reports quests faster than the server passes them on; the rest are answered busy", a_peer.playerId));
 					}
@@ -1099,8 +1131,17 @@ void Server::Run()
 						answers.push_back(answer);
 					}
 				}
-				for (const auto& packet : Protocol::Batches(news, MT::kRemoteQuests, a_peer.playerId)) {
-					broadcast(packet, true, nullptr);
+				if (world) {
+					for (const auto& packet : Protocol::Batches(news, MT::kRemoteQuests, a_peer.playerId)) {
+						send(a_key, packet, true);
+					}
+					for (const auto& packet : Protocol::Batches(news, MT::kRemoteQuests, 0)) {
+						broadcast(packet, true, &a_key);
+					}
+				} else {
+					for (const auto& packet : Protocol::Batches(news, MT::kRemoteQuests, a_peer.playerId)) {
+						broadcast(packet, true, nullptr);
+					}
 				}
 				for (const auto& packet : Protocol::Batches(answers, MT::kQuestAnswer)) {
 					send(a_key, packet, true);
@@ -1131,7 +1172,21 @@ void Server::Run()
 				questsFullSaid = false;
 				questRuns.Clear();
 				questRunsFullSaid = false;
+				// The reset is a line no quest word crosses: each other game's reports are dropped until it says it heard
+				// the reset (kQuestResetSeen; the ones in flight were of the old world), and the host hears its reset back
+				// after every word the server passed on before it (its game makes none of those in its new world).
+				for (auto& [key, peer] : peers) {
+					if (peer.joined && key != a_key) {
+						++peer.questResetsOwed;
+					}
+				}
 				broadcast(Protocol::Encode(Protocol::QuestReset{ a_peer.playerId }, true), true, &a_key);
+				send(a_key, Protocol::Encode(Protocol::QuestReset{ a_peer.playerId }, true), true);
+			}
+			break;
+		case MT::kQuestResetSeen:
+			if (a_data.size() == 1 && a_peer.questResetsOwed > 0) {
+				--a_peer.questResetsOwed;
 			}
 			break;
 		case MT::kQuestRun:
@@ -1162,6 +1217,27 @@ void Server::Run()
 				}
 				run->playerId = a_peer.playerId;
 				broadcast(Protocol::Encode(*run, MT::kRemoteQuestRun), true, &a_key);
+			}
+			break;
+		case MT::kQuestReward:
+			// A player got a shared quest's reward in a conversation: passed on to the others, who give it to their players
+			// (docs/DESIGN.md, "Quests", "Rewards"); never kept. One sent before its game heard the host's reset is of the
+			// old world (the host's game, loaded back, must not get it), and dropped as its quest reports are.
+			if (auto reward = Protocol::DecodeQuestReward(a_data)) {
+				if (a_peer.questResetsOwed != 0) {
+					if (a_peer.rewardsStale++ == 0) {
+						log(std::format("server: player {} said a quest reward of the world before the host's reset; dropped", a_peer.playerId));
+					}
+					break;
+				}
+				if (!a_peer.rewardBudget.Take(Clock::now())) {
+					if (a_peer.rewardsDropped++ == 0) {
+						log(std::format("server: player {} says quest rewards faster than a conversation gives them; the rest are dropped", a_peer.playerId));
+					}
+					break;
+				}
+				reward->playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(*reward, MT::kRemoteQuestReward), true, &a_key);
 			}
 			break;
 		case MT::kClock:

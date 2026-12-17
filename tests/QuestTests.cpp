@@ -32,7 +32,6 @@ namespace
 	constexpr std::uint8_t Type(MT a_type) { return static_cast<std::uint8_t>(a_type); }
 
 	QuestEntry Stage(std::uint32_t a_quest, std::uint16_t a_stage) { return { a_quest, QuestEntry::kStage, a_stage, 0 }; }
-	QuestEntry Over(std::uint32_t a_quest, std::uint16_t a_stage) { return { a_quest, QuestEntry::kStage, a_stage, QuestEntry::OVER }; }
 	QuestEntry Objective(std::uint32_t a_quest, std::uint16_t a_index, std::uint8_t a_state, std::uint16_t a_at = 0) { return { a_quest, QuestEntry::kObjective, a_index, a_state, a_at }; }
 	QuestEntry Completed(std::uint32_t a_quest) { return { a_quest, QuestEntry::kCompleted, 0, 0 }; }
 	QuestEntry Failed(std::uint32_t a_quest) { return { a_quest, QuestEntry::kFailed, 0, 0 }; }
@@ -75,6 +74,14 @@ TEST("quests: a batch goes to the server and back, its reporter named on the way
 	CHECK(back->entries == entries);
 	CHECK(back->playerId == 0);
 
+	const auto world = Protocol::Encode(QuestBatch{ 99, entries }, MT::kQuestWorld);  // the host's world: no player either
+	CHECK(Protocol::PeekType(world) == MT::kQuestWorld);
+	back = Protocol::DecodeQuestBatch(world);
+	REQUIRE(back);
+	CHECK(back->entries == entries);
+	CHECK(back->playerId == 0);
+	CHECK(FormTranslate::CarriesForms(MT::kQuestWorld));
+
 	const auto remote = Protocol::Encode(QuestBatch{ 3, entries }, MT::kRemoteQuests);
 	back = Protocol::DecodeQuestBatch(remote);
 	REQUIRE(back);
@@ -93,15 +100,12 @@ TEST("quests: a batch goes to the server and back, its reporter named on the way
 	CHECK(FormTranslate::CarriesForms(MT::kQuestAnswer));
 	CHECK(!FormTranslate::CarriesForms(MT::kAskQuests));
 	CHECK(!FormTranslate::CarriesForms(MT::kQuestReset));
+	CHECK(!FormTranslate::CarriesForms(MT::kQuestResetSeen));
 }
 
 TEST("quests: a batch that can't be read is none: empty, a kind not known, a state or an answer out of range, short or long")
 {
 	CHECK(!Protocol::DecodeQuestBatch(Report({})));  // empty
-	const auto over = Protocol::DecodeQuestBatch(Report({ Over(0x10, 5) }));
-	REQUIRE(over);
-	CHECK(over->entries[0] == Over(0x10, 5));
-	CHECK(!Protocol::DecodeQuestBatch(Report({ QuestEntry{ 0x10, QuestEntry::kStage, 5, 2 } })));
 	auto packet = Report({ Stage(0x10, 5) });
 	auto bad = packet;
 	bad[1 + 1 + 4] = static_cast<std::uint8_t>(QuestEntry::KIND_MAX + 1);  // type, count, questId, then the kind
@@ -213,13 +217,6 @@ TEST("quest book: a stage once done stays done, and the same stage again is not 
 	QuestEntry out;
 	CHECK(book.Report(Stage(0x10, 10), out) == QuestBook::Take::kNews);
 	CHECK(out == Stage(0x10, 10));
-	CHECK(book.Report(Over(0x10, 10), out) == QuestBook::Take::kSame);
-	CHECK(out == Stage(0x10, 10));  // done in the session: it stays so
-	{
-		QuestBook before;
-		CHECK(before.Report(Over(0x11, 10), out) == QuestBook::Take::kNews);
-		CHECK(before.All().at(0) == Over(0x11, 10));
-	}
 	CHECK(book.Report(Stage(0x10, 10), out) == QuestBook::Take::kSame);
 	CHECK(book.Report(Stage(0x10, 5), out) == QuestBook::Take::kNews);  // a lower stage is a stage too
 	CHECK(book.Report({ 0x10, QuestEntry::kStage, 20, 9 }, out) == QuestBook::Take::kNews);
@@ -397,11 +394,108 @@ TEST("quest rules: a stage's row is found by editor ID in any case and stage")
 {
 	using QuestRules::StageRule;
 	using QuestRules::StageVerdict;
-	const std::array rows{ StageRule{ "MQ305", 100, StageVerdict::kMoves }, StageRule{ "DA01", 5, StageVerdict::kOwn } };
+	const std::array rows{ StageRule{ "DA01", 5, StageVerdict::kOwn }, StageRule{ "MQ305", 100, StageVerdict::kMoves } };
 	CHECK(QuestRules::StageRuleOf(rows, "mq305", 100) == StageVerdict::kMoves);
 	CHECK(!QuestRules::StageRuleOf(rows, "MQ305", 90));
+	CHECK(!QuestRules::StageRuleOf(rows, "MQ30", 100));
 	CHECK(QuestRules::StageRuleOf(rows, "DA01", 5) == StageVerdict::kOwn);
-	CHECK(!QuestRules::StageRuleOf(QuestRules::STAGE_RULES, "MQ305", 100));
+	CHECK(!QuestRules::StageRuleOf(rows, "DA02", 5));
+	CHECK(!QuestRules::StageRuleOf(std::span<const StageRule>{}, "DA01", 5));
+}
+
+TEST("quest rules: the scan's stage rows are sorted as the lookup needs, each once, and name the stages that move the player")
+{
+	using QuestRules::StageVerdict;
+	const auto& rows = QuestRules::STAGE_RULES;
+	REQUIRE(rows.size() > 50);
+	for (std::size_t i = 1; i < rows.size(); ++i) {
+		CHECK(QuestRules::RuleLess(rows[i - 1], rows[i]));  // sorted and no row twice: the binary search finds each
+	}
+	for (const auto& row : rows) {
+		CHECK(!row.editorId.empty());
+		CHECK(QuestRules::StageRuleOf(rows, row.editorId, row.stage) == row.verdict);
+	}
+	// the ones the scan found by their own fragment's MoveTo of the player, through the quest's script, and by the
+	// controls taken away; Sovngarde's return
+	CHECK(QuestRules::StageRuleOf(rows, "TG05", 60) == StageVerdict::kMoves);
+	CHECK(QuestRules::StageRuleOf(rows, "DA09", 200) == StageVerdict::kMoves);
+	CHECK(QuestRules::StageRuleOf(rows, "MQ302", 60) == StageVerdict::kMoves);
+	CHECK(QuestRules::StageRuleOf(rows, "mq305", 260) == StageVerdict::kMoves);
+	// not rows: a stage that ends another quest that runs (MQ102 10 sets MQ101 900, never MQ101's start again), and one
+	// that moves the player's housecarl (Alias_PlayerHousecarl is not the player)
+	CHECK(!QuestRules::StageRuleOf(rows, "MQ102", 10));
+	CHECK(!QuestRules::StageRuleOf(rows, "MQ104", 160));
+	CHECK(QuestRules::CompareName("mg06", "MG07") < 0);
+	CHECK(QuestRules::CompareName("MQ_A", "MQZ") > 0);  // as the scan sorts: upper-cased, '_' after the letters
+}
+
+TEST("quest rules: the scan's rows cover the class: the screen held, controls, the player frozen, chargen; the worst effect is said")
+{
+	using QuestRules::StageEffect;
+	const auto effect = [](std::string_view a_edid, std::uint16_t a_stage) {
+		const auto row = QuestRules::StageRowOf(QuestRules::STAGE_RULES, a_edid, a_stage);
+		return row ? std::optional<StageEffect>{ row->effect } : std::nullopt;
+	};
+	CHECK(effect("MQ206", 42) == StageEffect::kScreen);      // an image space cross-faded and held (time travel, till stage 5)
+	CHECK(effect("MG04MonkSceneQuest", 0) == StageEffect::kScreen);  // ... popped to and held (time stopped, till 200)
+	CHECK(effect("DA10HauntingController", 0) == StageEffect::kScreen);  // ... cross-faded in a loop that waits on the player
+	CHECK(effect("DLC1VQ06", 61) == StageEffect::kControls);  // its fade to white is a flash; the controls it takes are not
+	// not rows: an image space that plays a few seconds and ends (a blur, a flash), one taken off again in straight code
+	// (the Greybeards' word fade, the vampire stage's), and a stage that takes a held one off (MG02 50, MG04MonkSceneQuest
+	// 200 pop the time freeze to its short outro)
+	CHECK(!effect("DA10", 110));
+	CHECK(!effect("MQ206", 5));
+	CHECK(!effect("MQ105", 70));
+	CHECK(!effect("DLC1VQ03Vampire", 67));
+	CHECK(!effect("MG02", 50));
+	CHECK(!effect("MG04MonkSceneQuest", 200));
+	CHECK(effect("MQ201", 95) == StageEffect::kControls);    // DisablePlayerControls
+	CHECK(effect("MQ101", 98) == StageEffect::kFrozen);      // SetRestrained on the player
+	CHECK(effect("DLC2MQ02", 50) == StageEffect::kChargen);  // SetInChargen
+	CHECK(effect("MQ305", 260) == StageEffect::kMove);       // fades and moves: the move is said
+	CHECK(effect("TG05", 60) == StageEffect::kMove);
+	CHECK(QuestRules::EffectName(StageEffect::kScreen) == "fades or holds the screen black");
+}
+
+TEST("quest rules: a stage of a quest not started here is judged by the quest's start-up row too (setstage runs it)")
+{
+	using QuestRules::StageRule;
+	using QuestRules::StageVerdict;
+	using QuestRules::StageEffect;
+	const std::array rows{ StageRule{ "MG08", 0, StageVerdict::kMoves, StageEffect::kMove, true }, StageRule{ "MG08", 30, StageVerdict::kMoves, StageEffect::kScreen },
+		StageRule{ "MQ305", 260, StageVerdict::kMoves } };
+	REQUIRE(QuestRules::StartUpRowOf(rows, "mg08"));
+	CHECK(QuestRules::StartUpRowOf(rows, "mg08")->stage == 0);
+	CHECK(!QuestRules::StartUpRowOf(rows, "MQ305"));
+	CHECK(!QuestRules::StartUpRowOf(rows, "MG07"));
+	// MG08 10 has no row of its own: while MG08 is not started here, making it would run stage 0 (a move)
+	const auto* row = QuestRules::StageRowHere(rows, "MG08", 10, false);
+	REQUIRE(row);
+	CHECK(row->stage == 0);
+	CHECK(!QuestRules::StageRowHere(rows, "MG08", 10, true));
+	// a stage's own row comes first
+	REQUIRE(QuestRules::StageRowHere(rows, "MG08", 30, false));
+	CHECK(QuestRules::StageRowHere(rows, "MG08", 30, false)->effect == StageEffect::kScreen);
+	CHECK(!QuestRules::StageRowHere(rows, "MQ305", 250, false));
+	// and the scan's own rows say MG08's start-up stage
+	REQUIRE(QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, "MG08"));
+	CHECK(QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, "MG08")->stage == 0);
+	CHECK(!QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, "MQ305"));
+}
+
+TEST("quest rules: a stage that moves the player waits for the friend who did it, and is not made from the session's past")
+{
+	using QuestRules::Verdict;
+	QuestRules::Here here{ .exists = true, .cls = QuestRules::Class::kShared, .started = true, .current = 250 };
+	here.rule = QuestRules::StageRuleOf(QuestRules::STAGE_RULES, "MQ305", 260);
+	REQUIRE(here.rule);
+	CHECK(QuestRules::Judge(Stage(0x46EF2, 260), 7, here) == Verdict::kFar);
+	CHECK(QuestRules::Judge(Stage(0x46EF2, 260), 0, here) == Verdict::kFarPast);
+	here.reporterNear = true;
+	CHECK(QuestRules::Judge(Stage(0x46EF2, 260), 7, here) == Verdict::kMake);
+	here.rule = QuestRules::StageRuleOf(QuestRules::STAGE_RULES, "MQ305", 200);
+	here.reporterNear = false;
+	CHECK(QuestRules::Judge(Stage(0x46EF2, 200), 0, here) == Verdict::kPassed);
 }
 
 TEST("quest rules: the done bit is trusted only when no quest never run reads a stage done and running quests read their current stage done")
@@ -506,6 +600,39 @@ TEST("quest view: what the session would not take stays this game's own and is n
 	CHECK(view.Offer(Completed(0x10)));
 }
 
+TEST("quest view: at the host's reset a friend's reports out are dropped, so none takes the answer to a report of the new world")
+{
+	// A friend reported objective 1 and stage 20 of 0x10; the host loaded a save before the server took them, so the
+	// server drops both unanswered (heard before the friend said it heard the reset).
+	QuestRules::View view;
+	REQUIRE(view.Offer(Objective(0x10, 1, 1, 10)));
+	REQUIRE(view.Offer(Stage(0x10, 20)));
+	CHECK(view.Outstanding() == 2);
+
+	// Kept out (what the reset did before): the same objective in the new world is never offered, a completed one never
+	// moves on, so it is lost.
+	auto kept = view;
+	kept.Clear();
+	CHECK(!kept.Offer(Objective(0x10, 1, 1, 10)));
+
+	// Dropped at the reset: the new world's reports go, and each answer is its own report's.
+	view.Clear();
+	CHECK(view.DropOut() == 2);
+	CHECK(view.Outstanding() == 0);
+	REQUIRE(view.Offer(Objective(0x10, 1, 1, 10)));
+	REQUIRE(view.Offer(Stage(0x10, 20)));
+	const auto busy = view.Answered({ 0x10, QuestEntry::kObjective, 1, QuestEntry::kBusy });
+	REQUIRE(busy);
+	CHECK(*busy == Objective(0x10, 1, 1, 10));
+	CHECK(view.Offer(Objective(0x10, 1, 1, 10)));  // busy: sent again, not refused as still out
+	const auto same = view.Answered({ 0x10, QuestEntry::kStage, 20, QuestEntry::kSame });
+	REQUIRE(same);
+	CHECK(*same == Stage(0x10, 20));
+	CHECK(view.Outstanding() == 1);
+	CHECK(view.DropOut() == 1);
+	CHECK(view.DropOut() == 0);
+}
+
 TEST("quest view: what this game held when the session's word was new to it (a welcome, the host's reset, a load) is its base, never reported")
 {
 	// Both players reached stage 20 of 0x10: objective 10 completed, 20 shown, and this friend finished quest 0x11. The
@@ -592,10 +719,6 @@ TEST("quest judge: made only where this game shares the quest and is behind; a m
 	CHECK(Judge(Stage(1, 10), 2, at30) == Verdict::kPassed);
 	CHECK(Judge(Stage(1, 40), 2, at30) == Verdict::kMake);
 	CHECK(Judge(Stage(1, 10), 0, at30) == Verdict::kPassed);
-	// A quest over before the session: caught up with by a game that is in it, never played through by one that is not.
-	CHECK(Judge(Over(1, 10), 0, shared) == Verdict::kNotStarted);
-	CHECK(Judge(Over(1, 10), 0, at30) == Verdict::kPassed);
-	CHECK(Judge(Over(1, 200), 0, at30) == Verdict::kMake);
 	CHECK(QuestRules::VerdictName(Verdict::kPassed) == "passed");
 }
 
@@ -613,6 +736,7 @@ namespace
 		std::set<std::uint32_t>                           near;
 		std::map<std::uint32_t, std::uint16_t>            at;
 		std::set<std::uint32_t>                           started;
+		std::set<std::uint32_t>                           ended;  // quests the session's word has ended
 		bool                                              completed = false;
 
 		std::uint16_t Current(std::uint32_t a_quest) const
@@ -636,6 +760,7 @@ namespace
 			here.cls = radiant.contains(a_e.questId) ? QuestRules::Class::kRadiant : QuestRules::Class::kShared;
 			here.current = Current(a_e.questId);
 			here.started = here.current != 0 || started.contains(a_e.questId);
+			here.sessionEnded = ended.contains(a_e.questId);
 			if (a_e.kind == QuestEntry::kStage) {
 				here.has = done.contains({ a_e.questId, a_e.index }) || (a_e.index == here.current && here.current != 0);
 				if (moves.contains({ a_e.questId, a_e.index })) {
@@ -778,7 +903,7 @@ TEST("quest maker: a moving stage waits for the friend who did it to be near, ho
 	CHECK(step->want.entry == Stage(0x20, 1));
 	now += QuestRules::MAKE_EVERY;
 	CHECK(!maker.Next(now, game.Looker()));
-	CHECK(maker.Held(game.Looker()) == 1);
+	CHECK(maker.Held(game.Looker(), now) == 1);
 	game.near.insert(2);
 	step = maker.Next(now, game.Looker());
 	REQUIRE(step);
@@ -793,9 +918,102 @@ TEST("quest maker: a moving stage waits for the friend who did it to be near, ho
 	step = past.Next(T0, far.Looker());
 	REQUIRE(step);
 	CHECK(step->verdict == QuestRules::Verdict::kFarPast);
-	step = past.Next(T0, far.Looker());
+	CHECK(!past.Next(T0, far.Looker()));  // 60 would start the quest: the past may still say it ended (PAST_SETTLE)
+	step = past.Next(T0 + QuestRules::PAST_SETTLE, far.Looker());
 	REQUIRE(step);
 	CHECK(step->want.entry == Stage(0x10, 60));
+}
+
+TEST("quest maker: a moving stage's nearness is the friend's as its word came, not where the stage has since taken them")
+{
+	// The friend was beside ours when they set 50 (near at the step); by the time it is judged here the stage has moved
+	// their stand-in to its destination (not near now). It is made: the friends who were with them go with them.
+	QuestRules::Maker maker;
+	FakeGame          game;
+	game.moves.insert({ 0x10, 50 });
+	maker.Add(Stage(0x10, 50), 2, T0, true);
+	maker.Add(Stage(0x10, 60), 2, T0, true);
+	auto step = maker.Next(T0 + 1s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kMake);
+	CHECK(step->want.entry == Stage(0x10, 50));
+	CHECK(maker.TakeHeld().empty());
+
+	// Not near at the step, near now (the friend walked over): made too.
+	QuestRules::Maker later;
+	FakeGame          walked;
+	walked.moves.insert({ 0x10, 50 });
+	later.Add(Stage(0x10, 50), 2, T0, false);
+	CHECK(!later.Next(T0, walked.Looker()));
+	walked.near.insert(2);
+	step = later.Next(T0 + 10s, walked.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kMake);
+
+	// A newer word on the same stage from another friend takes that friend's nearness.
+	QuestRules::Maker other;
+	FakeGame          none;
+	none.moves.insert({ 0x10, 50 });
+	other.Add(Stage(0x10, 50), 2, T0, true);
+	other.Add(Stage(0x10, 50), 3, T0, false);
+	CHECK(!other.Next(T0, none.Looker()));
+	CHECK(other.Held(none.Looker(), T0) == 1);
+}
+
+TEST("quest maker: a stage held for a far friend is given up after FAR_WAIT, or when they leave, and its quest goes on")
+{
+	QuestRules::Maker maker;
+	FakeGame          game;
+	game.moves.insert({ 0x10, 50 });
+	game.moves.insert({ 0x20, 7 });
+	auto now = T0;
+	maker.Add(Stage(0x10, 50), 2, now);
+	maker.Add(Stage(0x10, 60), 2, now);
+	maker.Add(Stage(0x20, 7), 3, now);
+	maker.Add(Stage(0x20, 8), 3, now);
+	CHECK(!maker.Next(now, game.Looker()));
+	const auto held = maker.TakeHeld();
+	REQUIRE(held.size() == 2);  // each said once
+	CHECK(held[0].entry == Stage(0x10, 50));
+	CHECK(held[1].entry == Stage(0x20, 7));
+	CHECK(!maker.Next(now + 1s, game.Looker()));
+	CHECK(maker.TakeHeld().empty());
+
+	// player 3 leaves: 0x20's 7 is given up (not made), its 8 goes on
+	maker.Left(3);
+	now += 1s;
+	auto step = maker.Next(now, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kFarPast);
+	CHECK(step->release == QuestRules::Maker::Release::kLeft);
+	CHECK(step->want.entry == Stage(0x20, 7));
+	step = maker.Next(now, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kMake);
+	CHECK(step->want.entry == Stage(0x20, 8));
+	maker.Done(0x20, 8, now);
+
+	// player 2 stays far: 0x10's 50 is held until FAR_WAIT, then given up, and its 60 is made
+	CHECK(!maker.Next(T0 + QuestRules::FAR_WAIT - 1ms, game.Looker()));
+	step = maker.Next(T0 + QuestRules::FAR_WAIT, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kFarPast);
+	CHECK(step->release == QuestRules::Maker::Release::kWaited);
+	CHECK(step->want.entry == Stage(0x10, 50));
+	step = maker.Next(T0 + QuestRules::FAR_WAIT, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kMake);
+	CHECK(step->want.entry == Stage(0x10, 60));
+	CHECK(maker.Size() == 0);
+
+	// Left for a friend with nothing held, or for player 0, changes nothing.
+	QuestRules::Maker quiet;
+	quiet.Add(Stage(0x30, 1), 2, T0);
+	quiet.Left(0);
+	quiet.Left(9);
+	step = quiet.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kMake);
 }
 
 namespace
@@ -946,7 +1164,7 @@ TEST("quest snapshot: quest by quest, stages ascending and once each, then the o
 	reads.push_back({ .questId = 0x10, .done = { 5 }, .objectives = {}, .failed = true });
 	reads.push_back({ .questId = 0xFF000001, .done = { 5 } });  // runtime: never said
 	const auto out = QuestRules::Snapshot(reads);
-	const std::vector<QuestEntry> want{ Over(0x10, 5), Failed(0x10), Over(0x20, 10), Over(0x20, 20), Over(0x20, 30), Objective(0x20, 1, 3, 30), Completed(0x20) };
+	const std::vector<QuestEntry> want{ Stage(0x10, 5), Failed(0x10), Stage(0x20, 10), Stage(0x20, 20), Stage(0x20, 30), Objective(0x20, 1, 3, 30), Completed(0x20) };
 	CHECK(out == want);
 }
 
@@ -1034,7 +1252,13 @@ TEST("server: the host's reset clears the session's quests and tells the others;
 	REQUIRE(Protocol::DecodeQuestReset(*reset, true));
 	CHECK(Protocol::DecodeQuestReset(*reset, true)->playerId == host->playerId);
 	CHECK(Protocol::PeekType(toFriend.back()) == MT::kRemoteQuests);  // the reset first, then the host's quests
-	CHECK(CountOf(f.fake->TakeThrough(1, Type(MT::kRemoteQuests)), MT::kQuestReset) == 0);  // not back to the host
+	// ... and the host hears its reset back, with its own id, before its quests
+	const auto toHost = f.fake->TakeThrough(1, Type(MT::kRemoteQuests));
+	REQUIRE(CountOf(toHost, MT::kQuestReset) == 1);
+	const auto echo = std::ranges::find_if(toHost, [](const auto& a_packet) { return Protocol::PeekType(a_packet) == MT::kQuestReset; });
+	REQUIRE(Protocol::DecodeQuestReset(*echo, true));
+	CHECK(Protocol::DecodeQuestReset(*echo, true)->playerId == host->playerId);
+	CHECK(Protocol::PeekType(toHost.back()) == MT::kRemoteQuests);
 	f.fake->Deliver(2, Protocol::Writer{ MT::kAskQuests }.Data());
 	const auto book = EntriesIn(f.fake->TakeThrough(2, Type(MT::kRemoteQuests)));
 	REQUIRE(book.size() == 1);
@@ -1094,7 +1318,7 @@ TEST("quests, two games: the host's world reaches a friend who joins, and the fr
 	std::vector<QuestRules::QuestRead> world;
 	world.push_back({ .questId = 0x0003372B, .current = 20, .done = { 20, 10 }, .objectives = { { 10, 3 }, { 20, 1 } } });
 	f.fake->Deliver(1, Protocol::Encode(QuestReset{}, false));
-	for (const auto& packet : Protocol::Batches(QuestRules::Snapshot(world), MT::kQuests)) {
+	for (const auto& packet : Protocol::Batches(QuestRules::Snapshot(world), MT::kQuestWorld)) {
 		f.fake->Deliver(1, packet);
 	}
 	REQUIRE(f.fake->WaitFor(1, Type(MT::kRemoteQuests)));
@@ -1211,4 +1435,447 @@ TEST("quests, two games: an end the session refused is not reported again every 
 	}
 	CHECK(reports == 1);
 	CHECK(bo.Kept() == 1);
+}
+
+// ---- quests the host's world ended ----------------------------------------------------------------------------------
+
+TEST("quest judge: the session's past on a quest it ended that this game never started is put aside; a live word or a started quest is made")
+{
+	using V = QuestRules::Verdict;
+	QuestRules::Here here;
+	here.exists = true;
+	here.cls = QuestRules::Class::kShared;
+	here.sessionEnded = true;
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) == V::kParked);
+	CHECK(QuestRules::Judge(Objective(0x10, 1, 3, 10), 0, here) == V::kParked);
+	CHECK(QuestRules::Judge(Completed(0x10), 0, here) == V::kParked);
+	CHECK(QuestRules::Judge(Failed(0x10), 0, here) == V::kParked);
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 2, here) == V::kMake);  // said live: a friend did it just now
+	CHECK(QuestRules::Judge(Completed(0x10), 2, here) == V::kNotStarted);
+
+	// Stopped here part way (not running, not ended, a current stage): it ran here, so it is not put aside as never
+	// started (Here::Ran, the one notion the rules use).
+	here.current = 5;
+	CHECK(here.Ran());
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) != V::kParked);
+	CHECK(QuestRules::Judge(Stage(0x10, 1), 0, here) == V::kPassed);
+	here.current = 0;
+	CHECK(!here.Ran());
+
+	// Started here (its own play, or a stage made here): caught up to the session's end as ever.
+	here.started = true;
+	here.current = 5;
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) == V::kMake);
+	CHECK(QuestRules::Judge(Stage(0x10, 1), 0, here) == V::kPassed);
+	CHECK(QuestRules::Judge(Completed(0x10), 0, here) == V::kMake);
+	here.has = true;
+	CHECK(QuestRules::Judge(Completed(0x10), 0, here) == V::kHas);
+
+	// A quest the session has not ended is begun from its past as ever; what is not here stays not here.
+	here = {};
+	here.exists = true;
+	here.cls = QuestRules::Class::kShared;
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) == V::kMake);
+	here.sessionEnded = true;
+	here.cls = QuestRules::Class::kMisc;
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) == V::kNotHere);
+	here.exists = false;
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) == V::kMissing);
+	CHECK(QuestRules::VerdictName(V::kParked) == "parked");
+}
+
+TEST("quest maker: the past on an ended quest never started here waits aside, and is made in order once the quest starts here")
+{
+	using V = QuestRules::Verdict;
+	QuestRules::Maker maker;
+	FakeGame          game;
+	game.ended.insert(0x10);
+	auto now = T0;
+	// The host finished 0x10 before the session (two stages, an objective, its end); 0x20 runs there.
+	for (const auto& e : { Stage(0x10, 10), Stage(0x10, 20), Objective(0x10, 1, 3, 20), Completed(0x10), Stage(0x20, 5) }) {
+		maker.Add(e, 0, now);
+	}
+	auto steps = RunMaker(maker, game, now);
+	std::vector<std::pair<V, QuestEntry>> want{ { V::kParked, Stage(0x10, 10) }, { V::kParked, Stage(0x10, 20) }, { V::kParked, Objective(0x10, 1, 3, 20) },
+		{ V::kParked, Completed(0x10) }, { V::kMake, Stage(0x20, 5) } };
+	CHECK(steps == want);
+	CHECK(maker.Parked() == 4);
+	CHECK(maker.ParkedQuests() == 1);
+	CHECK(!game.done.contains({ 0x10, 10 }));
+	CHECK(!game.completed);
+	CHECK(maker.Unpark(0x20, now) == 0);  // nothing aside for it
+
+	// A newer word on a thing put aside takes its place (an objective read shown at a later stage).
+	maker.Add(Objective(0x10, 1, 3, 30), 0, now);
+	steps = RunMaker(maker, game, now);
+	REQUIRE(steps.size() == 1);
+	CHECK(steps[0].first == V::kParked);
+	CHECK(maker.Parked() == 4);
+
+	// The friend starts 0x10 by its own play, and a friend's live word on it is heard after: the past goes first, in the
+	// order heard, the stages one at a time, then the objective and the end.
+	game.started.insert(0x10);
+	maker.Add(Stage(0x10, 30), 2, now);
+	CHECK(maker.Unpark(0x10, now) == 4);
+	CHECK(maker.Parked() == 0);
+	CHECK(maker.ParkedQuests() == 0);
+	CHECK(maker.Unparked() == 4);
+	CHECK(maker.Unpark(0x10, now) == 0);
+	steps = RunMaker(maker, game, now);
+	want = { { V::kMake, Stage(0x10, 10) }, { V::kMake, Stage(0x10, 20) }, { V::kMake, Stage(0x10, 30) }, { V::kMake, Objective(0x10, 1, 3, 30) },
+		{ V::kMake, Completed(0x10) } };
+	CHECK(steps == want);
+	CHECK(game.completed);
+
+	// A quest forgotten (a radiant run over) or a new world (the host's reset) leaves nothing aside.
+	game.ended.insert(0x30);
+	game.ended.insert(0x40);
+	maker.Add(Stage(0x30, 1), 0, now);
+	maker.Add(Stage(0x40, 1), 0, now);
+	RunMaker(maker, game, now);
+	CHECK(maker.Parked() == 2);
+	maker.Forget(0x30);
+	CHECK(maker.Parked() == 1);
+	CHECK(maker.Unpark(0x30, now) == 0);
+	maker.Clear();
+	CHECK(maker.Parked() == 0);
+	CHECK(maker.Unpark(0x40, now) == 0);
+}
+
+TEST("quest maker: a quest not started here is not begun from the past until it has come whole, so an end in a later batch is known")
+{
+	using V = QuestRules::Verdict;
+	QuestRules::Maker maker;
+	FakeGame          game;
+	// 0x70's stages came in one batch; its end comes in the next, a second later.
+	auto now = T0;
+	maker.Add(Stage(0x70, 10), 0, now);
+	maker.Add(Stage(0x70, 20), 0, now);
+	now += 1s;
+	CHECK(!maker.Next(now, game.Looker()));
+	game.ended.insert(0x70);
+	maker.Add(Completed(0x70), 0, now);
+	const auto steps = RunMaker(maker, game, now);
+	const std::vector<std::pair<V, QuestEntry>> want{ { V::kParked, Stage(0x70, 10) }, { V::kParked, Stage(0x70, 20) }, { V::kParked, Completed(0x70) } };
+	CHECK(steps == want);
+	CHECK(game.done.empty());
+
+	// A quest started here, and a live word, do not wait for the past to settle.
+	QuestRules::Maker other;
+	FakeGame          started;
+	started.started.insert(0x71);
+	other.Add(Stage(0x71, 10), 0, T0);
+	auto step = other.Next(T0, started.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == V::kMake);
+	other.Add(Stage(0x72, 10), 2, T0);
+	step = other.Next(T0 + QuestRules::MAKE_EVERY, started.Looker());
+	REQUIRE(step);
+	CHECK(step->want.entry == Stage(0x72, 10));
+	CHECK(step->verdict == V::kMake);
+}
+
+TEST("server: the host's world goes to the others as the session's word (player 0) and back to the host as its own; a friend's is ignored")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	const auto host = f.Join(1, Fixture::MakeHello("Host", 0x4057));
+	REQUIRE(host);
+	REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
+
+	// A friend's game cannot say the world.
+	f.fake->Deliver(2, Protocol::Encode(QuestBatch{ 0, { Stage(0x40, 10) } }, MT::kQuestWorld));
+	REQUIRE(f.LoggedSoon("is not the host: its quest world is ignored"));
+	// ... and its reset after it is said too (each has its own line)
+	f.fake->Deliver(2, Protocol::Encode(QuestReset{}, false));
+	REQUIRE(f.LoggedSoon("is not the host: its quest reset is ignored"));
+	REQUIRE(f.fake->Settle());
+	CHECK(CountOf(f.fake->Take(1), MT::kRemoteQuests) == 0);
+	CHECK(CountOf(f.fake->Take(2), MT::kRemoteQuests) == 0);
+
+	// The host's world after a load, a long game's: 100 batches, past play's burst of 64, and none of it answered busy.
+	std::vector<QuestEntry> world;
+	for (std::uint32_t q = 0; q < 100; ++q) {
+		for (std::uint16_t s = 1; s <= Protocol::MAX_QUEST_BATCH; ++s) {
+			world.push_back(Stage(0x1000 + q, s));
+		}
+	}
+	f.fake->Deliver(1, Protocol::Encode(QuestReset{}, false));
+	for (const auto& packet : Protocol::Batches(world, MT::kQuestWorld)) {
+		f.fake->Deliver(1, packet);
+	}
+	REQUIRE(f.fake->Settle());
+	const auto toHost = f.fake->Take(1);
+	const auto toFriend = f.fake->Take(2);
+	const auto atHost = EntriesIn(toHost);
+	const auto atFriend = EntriesIn(toFriend);
+	REQUIRE(atHost.size() == world.size());
+	REQUIRE(atFriend.size() == world.size());
+	CHECK(std::ranges::all_of(atHost, [&](const auto& a_e) { return a_e.first == host->playerId; }));
+	CHECK(std::ranges::all_of(atFriend, [](const auto& a_e) { return a_e.first == 0; }));
+	CHECK(atFriend.front().second == world.front());
+	CHECK(atFriend.back().second == world.back());
+	CHECK(EntriesIn(toHost, MT::kQuestAnswer).empty());
+
+	// Play after it is news as ever, with who did it.
+	f.fake->Deliver(1, Report({ Stage(0x40, 10) }));
+	const auto live = EntriesIn(f.fake->TakeThrough(2, Type(MT::kRemoteQuests)));
+	REQUIRE(live.size() == 1);
+	CHECK(live[0].first == host->playerId);
+}
+
+TEST("quests, two games: a quest the host finished before the session waits aside in a friend's game until it starts there; one behind catches up")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
+
+	// The host's world: 0x50 completed (stages 10 and 20, objective 1 completed), 0x60 running at stage 5.
+	std::vector<QuestRules::QuestRead> reads;
+	reads.push_back({ .questId = 0x50, .current = 20, .done = { 10, 20 }, .objectives = { { 1, 3 } }, .completed = true });
+	reads.push_back({ .questId = 0x60, .current = 5, .done = { 5 } });
+	f.fake->Deliver(1, Protocol::Encode(QuestReset{}, false));
+	for (const auto& packet : Protocol::Batches(QuestRules::Snapshot(reads), MT::kQuestWorld)) {
+		f.fake->Deliver(1, packet);
+	}
+	REQUIRE(f.fake->WaitFor(1, Type(MT::kRemoteQuests)));
+	REQUIRE(f.fake->Settle());
+
+	// Two friends join: one never started 0x50, one is at its stage 10.
+	REQUIRE(f.Join(2, Fixture::MakeHello("New", 0x2222)));
+	REQUIRE(f.Join(3, Fixture::MakeHello("Behind", 0x3333)));
+	using V = QuestRules::Verdict;
+	using Steps = std::vector<std::pair<V, QuestEntry>>;
+	const auto play = [&](PeerId a_peer, FakeGame& a_game) {
+		QuestRules::View  view;
+		QuestRules::Maker maker;
+		auto              now = T0;
+		for (const auto& [player, entry] : EntriesIn(f.fake->TakeThrough(a_peer, Type(MT::kRemoteQuests)))) {
+			CHECK(player == 0);
+			if (view.Heard(entry, false)) {
+				maker.Add(entry, player, now);
+			}
+			if (view.Known(Completed(entry.questId)) || view.Known(Failed(entry.questId))) {
+				a_game.ended.insert(entry.questId);
+			}
+		}
+		Steps steps = RunMaker(maker, a_game, now);
+		if (a_game.started.contains(0x50) || a_game.Current(0x50) != 0) {
+			return steps;
+		}
+		// it starts 0x50 by its own play: the session's word on it is made then
+		a_game.started.insert(0x50);
+		CHECK(maker.Unpark(0x50, now) == 4);
+		const auto more = RunMaker(maker, a_game, now);
+		steps.insert(steps.end(), more.begin(), more.end());
+		return steps;
+	};
+	const auto madeOf = [](const Steps& a_steps) {
+		std::vector<QuestEntry> made;
+		for (const auto& [verdict, entry] : a_steps) {
+			if (verdict == V::kMake) {
+				made.push_back(entry);
+			}
+		}
+		return made;
+	};
+
+	// The new friend: nothing of 0x50 before it starts there (0x60 is begun); then 0x50 caught up to its end.
+	FakeGame   fresh;
+	const auto first = play(2, fresh);
+	const std::vector<QuestEntry> wantFresh{ Stage(0x60, 5), Stage(0x50, 10), Stage(0x50, 20), Objective(0x50, 1, 3, 20), Completed(0x50) };
+	CHECK(madeOf(first) == wantFresh);
+	CHECK(fresh.completed);
+
+	// The friend behind in it: caught up as ever, nothing put aside.
+	FakeGame behind;
+	behind.done.insert({ 0x50, 10 });
+	const auto second = play(3, behind);
+	CHECK(std::ranges::none_of(second, [](const auto& a_s) { return a_s.first == V::kParked; }));
+	const std::vector<QuestEntry> wantBehind{ Stage(0x50, 20), Stage(0x60, 5), Objective(0x50, 1, 3, 20), Completed(0x50) };
+	CHECK(madeOf(second) == wantBehind);
+	CHECK(behind.completed);
+}
+
+// ---- the host's reset: a line no quest word crosses -------------------------------------------------------------------
+
+TEST("server: a game's quest report sent before it heard the host's reset is dropped; once it says it heard it, its reports are taken")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	const auto host = f.Join(1, Fixture::MakeHello("Host", 0x4057));
+	REQUIRE(host);
+	const auto friendOne = f.Join(2, Fixture::MakeHello("Friend", 0x2222));
+	REQUIRE(friendOne);
+	REQUIRE(f.Join(3, Fixture::MakeHello("Third", 0x3333)));
+	REQUIRE(f.fake->Settle());
+	f.fake->Take(1);
+	f.fake->Take(2);
+	f.fake->Take(3);
+
+	// The host loads a save; the friend's report of the old world was in flight and reaches the server after the reset.
+	f.fake->Deliver(1, Protocol::Encode(QuestReset{}, false));
+	f.fake->Deliver(2, Report({ Stage(0x40, 30) }));
+	REQUIRE(f.LoggedSoon("reported quests of the world before the host's reset"));
+	REQUIRE(f.fake->Settle());
+	const auto toHost = f.fake->Take(1);
+	CHECK(CountOf(toHost, MT::kQuestReset) == 1);  // its own reset back
+	CHECK(EntriesIn(toHost).empty());              // the old world's stage is not made in the new one
+	const auto toFriend = f.fake->Take(2);
+	CHECK(CountOf(toFriend, MT::kQuestReset) == 1);
+	CHECK(CountOf(toFriend, MT::kQuestAnswer) == 0);  // nothing waits for an answer: its view went with the reset
+	CHECK(EntriesIn(f.fake->Take(3)).empty());
+
+	// The friend's game heard the reset and says so: its next report is of the new world, and taken.
+	f.fake->Deliver(2, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+	f.fake->Deliver(2, Report({ Stage(0x40, 10) }));
+	auto news = EntriesIn(f.fake->TakeThrough(1, Type(MT::kRemoteQuests)));
+	REQUIRE(news.size() == 1);
+	CHECK(news[0].first == friendOne->playerId);
+	CHECK(news[0].second == Stage(0x40, 10));
+
+	// The third game owes one reset, then two: each must be said heard before its reports are taken again.
+	f.fake->Deliver(3, Report({ Stage(0x41, 1) }));
+	f.fake->Deliver(1, Protocol::Encode(QuestReset{}, false));
+	f.fake->Deliver(3, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+	f.fake->Deliver(3, Report({ Stage(0x41, 2) }));  // one reset still not heard there
+	f.fake->Deliver(3, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+	f.fake->Deliver(3, Report({ Stage(0x41, 3) }));
+	news = EntriesIn(f.fake->TakeThrough(1, Type(MT::kRemoteQuests)));
+	REQUIRE(news.size() == 1);
+	CHECK(news[0].second == Stage(0x41, 3));
+
+	// A word that it heard a reset it does not owe is nothing; the host's own reports are never held.
+	f.fake->Deliver(3, Protocol::Writer{ MT::kQuestResetSeen }.Data());
+	f.fake->Deliver(3, Report({ Stage(0x41, 4) }));
+	news = EntriesIn(f.fake->TakeThrough(1, Type(MT::kRemoteQuests)));
+	REQUIRE(news.size() == 1);
+	CHECK(news[0].second == Stage(0x41, 4));
+	REQUIRE(f.fake->Settle());
+	f.fake->Take(3);  // its own reports' news, heard back
+	f.fake->Deliver(1, Protocol::Encode(QuestReset{}, false));
+	f.fake->Deliver(1, Report({ Stage(0x42, 1) }));
+	news = EntriesIn(f.fake->TakeThrough(3, Type(MT::kRemoteQuests)));
+	REQUIRE(news.size() == 1);
+	CHECK(news[0].first == host->playerId);
+}
+
+TEST("quest judge: a quest stopped here without ending is not started again: its stages below the stop are passed, the rest stopped")
+{
+	using V = QuestRules::Verdict;
+	QuestRules::Here here;
+	here.exists = true;
+	here.cls = QuestRules::Class::kShared;
+	here.current = 30;  // stopped at 30: not running, not ended
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) == V::kPassed);
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 2, here) == V::kPassed);
+	CHECK(QuestRules::Judge(Stage(0x10, 40), 2, here) == V::kStopped);  // setstage would start it again (another branch)
+	CHECK(QuestRules::Judge(Stage(0x10, 30), 0, here) == V::kStopped);
+	CHECK(QuestRules::Judge(Completed(0x10), 2, here) == V::kStopped);
+	here.sessionEnded = true;  // ran here: not put aside as never started
+	CHECK(QuestRules::Judge(Stage(0x10, 40), 0, here) == V::kStopped);
+	CHECK(QuestRules::Judge(Completed(0x10), 0, here) == V::kStopped);
+	here.sessionEnded = false;
+	CHECK(QuestRules::Judge(Objective(0x10, 1, 1, 10), 2, here) == V::kStopped);
+	CHECK(QuestRules::VerdictName(V::kStopped) == "stopped");
+	here.started = true;  // running at 30: made as ever
+	CHECK(QuestRules::Judge(Stage(0x10, 40), 2, here) == V::kMake);
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 2, here) == V::kPassed);
+	here.started = false;
+	here.current = 0;  // never run here
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 2, here) == V::kMake);
+}
+
+// ---- the audit: every quest of the base game, shared or not, with the reason -----------------------------------------
+
+TEST("quest audit: every row says what the rules say of its record, its stage rows are counted right, and none is unknown")
+{
+	const auto& audit = QuestRules::QUEST_AUDIT;
+	REQUIRE(audit.size() > 2000);  // Skyrim.esm, Update.esm and the three add-ons: every quest, typed or not
+	std::size_t typed = 0;
+	for (const auto& row : audit) {
+		const auto cls = QuestRules::Classify(QuestRules::FactsOf(row));
+		const auto nearRows = QuestRules::NearStagesOf(QuestRules::STAGE_RULES, row.editorId);
+		const auto judged = QuestRules::AuditOfClass(cls, nearRows);
+		if (judged.verdict != row.verdict || judged.why != row.why || nearRows != row.nearStages) {
+			Test::Fail(__FILE__, __LINE__, std::format("{} ({:08X}): the rules say {}/{} with {} stage rows, the audit {}/{} with {}", row.editorId, row.formId,
+				QuestRules::AuditVerdictName(judged.verdict), QuestRules::AuditWhyName(judged.why), nearRows, QuestRules::AuditVerdictName(row.verdict),
+				QuestRules::AuditWhyName(row.why), row.nearStages));
+		}
+		CHECK(QuestRules::ClassOfAudit(row) == cls);
+		CHECK(QuestRules::OfAuditedMaster(row.formId));
+		typed += row.type != 0 ? 1 : 0;
+	}
+	CHECK(typed > 600);
+	CHECK(std::ranges::is_sorted(audit, [](const auto& a_a, const auto& a_b) { return a_a.formId < a_b.formId; }));
+	CHECK(std::ranges::adjacent_find(audit, [](const auto& a_a, const auto& a_b) { return a_a.formId == a_b.formId; }) == audit.end());
+}
+
+TEST("quest audit: the hand list of each player's own quests and the stage rows name quests the audit has")
+{
+	const auto& audit = QuestRules::QUEST_AUDIT;
+	const auto  byName = [&](std::string_view a_edid) {
+		return std::ranges::find_if(audit, [&](const QuestRules::AuditRow& a_row) { return QuestRules::SameName(a_row.editorId, a_edid); });
+	};
+	for (const auto& own : QuestRules::OWN_QUESTS) {
+		const auto it = byName(own.editorId);
+		REQUIRE(it != audit.end());
+		// Never shared: by the list when it has a journal tab the game shares, else as misc (marriage, adoption) or untyped.
+		CHECK(it->verdict == QuestRules::AuditVerdict::kNotShared);
+		CHECK((it->why == QuestRules::AuditWhy::kOwnList && it->type != 0) || it->why == QuestRules::AuditWhy::kMisc || it->why == QuestRules::AuditWhy::kUntyped);
+	}
+	for (const auto& row : audit) {
+		if (row.why == QuestRules::AuditWhy::kOwnList) {
+			CHECK(QuestRules::OwnQuestOf(row.editorId));
+		}
+	}
+	for (const auto& rule : QuestRules::STAGE_RULES) {
+		if (byName(rule.editorId) == audit.end()) {
+			Test::Fail(__FILE__, __LINE__, std::format("stage row {} {}: no such quest in the audit", rule.editorId, rule.stage));
+		}
+	}
+	// A few known: the main quest's first steps whole, Helgen each player's own, the Civil War's siege the host's run.
+	const auto mq102 = byName("MQ102");
+	REQUIRE(mq102 != audit.end());
+	CHECK(mq102->verdict == QuestRules::AuditVerdict::kShared);
+	CHECK(QuestRules::AuditOf(mq102->formId) == &*mq102);
+	const auto mq101 = byName("MQ101");
+	REQUIRE(mq101 != audit.end());
+	CHECK(mq101->why == QuestRules::AuditWhy::kOwnList);
+	const auto siege = byName("CWSiege");
+	REQUIRE(siege != audit.end());
+	CHECK(siege->why == QuestRules::AuditWhy::kHostRun);
+	const auto mq206 = byName("MQ206");
+	REQUIRE(mq206 != audit.end());
+	CHECK(mq206->why == QuestRules::AuditWhy::kNearStages);
+	CHECK(mq206->nearStages > 0);
+}
+
+TEST("quest audit: a game's own judgement against the audit is the same, apart, missing, or not the base game's")
+{
+	using QuestRules::AuditCheck;
+	using QuestRules::AuditVerdict;
+	using QuestRules::AuditWhy;
+	using QuestRules::Class;
+	const std::array<QuestRules::AuditRow, 3> audit{ {
+		{ 0x00000100, "A", 8, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
+		{ 0x00000200, "B", 8, false, 2, AuditVerdict::kLimited, AuditWhy::kNearStages },
+		{ 0x02000300, "C", 6, false, 0, AuditVerdict::kNotShared, AuditWhy::kMisc },
+	} };
+	CHECK(QuestRules::AuditOf(audit, 0x00000200) == &audit[1]);
+	CHECK(!QuestRules::AuditOf(audit, 0x00000201));
+	CHECK(!QuestRules::AuditOf(audit, 0x03000000));
+	CHECK(QuestRules::CheckAudit(audit, 0x00000100, Class::kShared, 0) == AuditCheck::kSame);
+	CHECK(QuestRules::CheckAudit(audit, 0x00000100, Class::kShared, 1) == AuditCheck::kApart);  // the rows changed, not the audit
+	CHECK(QuestRules::CheckAudit(audit, 0x00000200, Class::kShared, 2) == AuditCheck::kSame);
+	CHECK(QuestRules::CheckAudit(audit, 0x02000300, Class::kShared, 0) == AuditCheck::kApart);  // a mod gave the misc quest a tab
+	CHECK(QuestRules::CheckAudit(audit, 0x04000999, Class::kShared, 0) == AuditCheck::kMissing);
+	CHECK(QuestRules::CheckAudit(audit, 0x05000100, Class::kShared, 0) == AuditCheck::kNotAudited);  // a mod's or the Creation Club's
+	CHECK(QuestRules::CheckAudit(audit, 0xFE000100, Class::kShared, 0) == AuditCheck::kNotAudited);
 }

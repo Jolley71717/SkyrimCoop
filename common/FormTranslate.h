@@ -51,6 +51,8 @@
 //   plant some game lacks is that game's own), and a batch left with none is not sent (kDrop).
 // - a trap (kTraps, kRemoteTraps) whose reference or base has no ID on the other side is left out (a mod's trap some game
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
+// - a quest's reward (kQuestReward, kRemoteQuestReward) whose quest or item has none is not sent (kDrop): that game's
+//   players get nothing of it, never another item.
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -101,6 +103,7 @@ namespace FormTranslate
 		case MT::kRemoteActivate:
 		case MT::kRefRefused:
 		case MT::kQuests:
+		case MT::kQuestWorld:
 		case MT::kRemoteQuests:
 		case MT::kQuestAnswer:
 		case MT::kClock:
@@ -152,6 +155,8 @@ namespace FormTranslate
 		case MT::kRemotePickups:
 		case MT::kTraps:
 		case MT::kRemoteTraps:
+		case MT::kQuestReward:
+		case MT::kRemoteQuestReward:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -177,6 +182,7 @@ namespace FormTranslate
 		case MT::kAskObjectRests:  // the type alone
 		case MT::kAskPickups:
 		case MT::kAskTraps:
+		case MT::kQuestResetSeen:
 			return false;
 		}
 		return false;  // a type this version does not know
@@ -686,6 +692,24 @@ namespace FormTranslate
 			}
 		}
 
+		// A quest's reward, written back with its own type: kDrop when its quest or its item has no ID on the other side (a
+		// mod's quest or item that game lacks: its players get nothing of it, rather than another item).
+		inline void ApplyReward(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeQuestReward(a_packet);
+			if (!msg) {
+				return;
+			}
+			if (!a_ctx.Key(msg->questId) || !a_ctx.Key(msg->itemId)) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
 		inline void MapLooks(Context& a_ctx, Protocol::PlayerLooks& a_looks)
 		{
 			a_ctx.Detail(a_looks.race);
@@ -765,6 +789,7 @@ namespace FormTranslate
 			detail::ApplyRef<Protocol::RefRefusal>(a_packet, ctx, *type, Protocol::DecodeRefRefusal);
 			break;
 		case MT::kQuests:
+		case MT::kQuestWorld:
 		case MT::kRemoteQuests:
 		case MT::kQuestAnswer:
 			detail::ApplyQuests(a_packet, ctx, *type);
@@ -1034,6 +1059,10 @@ namespace FormTranslate
 		case MT::kTraps:
 		case MT::kRemoteTraps:
 			detail::ApplyTraps(a_packet, ctx, *type);
+			break;
+		case MT::kQuestReward:
+		case MT::kRemoteQuestReward:
+			detail::ApplyReward(a_packet, ctx, *type);
 			break;
 		default:
 			break;

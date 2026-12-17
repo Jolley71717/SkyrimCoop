@@ -23,6 +23,7 @@
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/Pickups.h"
+#include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/Traps.h"
 #include "game/RemotePlayers.h"
@@ -434,6 +435,12 @@ namespace DevCommands
 			return QuestSync::One(a_args);
 		}
 
+		// rewards [list]: quest rewards for everyone (QuestRewards)
+		std::string RewardsCommand(std::string_view a_args)
+		{
+			return QuestRewards::Command(a_args);
+		}
+
 		// clock [status] | clock pick <clear|cloudy|rain|snow> [n] | clock weather <hex> | clock release: the session's time and weather (WorldClock)
 		std::string ClockCommand(std::string_view a_args)
 		{
@@ -519,6 +526,7 @@ namespace DevCommands
 			{ "enables", EnablesCommand },
 			{ "quests", Quests },
 			{ "quest", Quest },
+			{ "rewards", RewardsCommand },
 			{ "clock", ClockCommand },
 			{ "loot", LootCommand },
 			{ "drops", DropsCommand },

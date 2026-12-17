@@ -48,6 +48,11 @@ namespace QuestSync
 		std::unordered_map<RE::FormID, std::size_t>      byId;
 		std::array<std::size_t, 6>                       classCounts{};
 		std::optional<QuestRules::BitVerdict>            bit;  // judged once, with the catalog
+		// The base game's quests checked against the audit (QuestRules::QUEST_AUDIT) as the catalog is built: the same, apart
+		// (a mod changed the record: the record wins), or not in it.
+		std::size_t auditSame = 0;
+		std::size_t auditApart = 0;
+		std::size_t auditMissing = 0;
 
 		std::uint32_t                  ourId = 0;
 		bool                           host = false;
@@ -55,12 +60,16 @@ namespace QuestSync
 		QuestRules::Maker              maker;
 		QuestRules::MoveGuard          guard;
 		QuestRules::Apart              apart;
+		// The friends in the session, each with the last time it was read near ours (Near; zero: never): a stage that
+		// moves the player is judged near by where its doer was as the word came, not where the stage took them.
+		std::unordered_map<std::uint32_t, Clock::time_point> friends;
 		// The stages this game set while it ran (their events), by quest: done whatever the done bit reads.
 		std::unordered_map<RE::FormID, std::unordered_set<std::uint16_t>> seen;
 		struct Again
 		{
 			Entry             entry;
 			Clock::time_point due;
+			bool              world = false;  // of the host's world (its snapshot): sent again as kQuestWorld
 		};
 		std::vector<Again>   again;  // reports answered busy, to send again
 		// Our stages of a quest whose session word may still be coming (QuestRules::Apart, kWait): judged again each frame.
@@ -77,6 +86,15 @@ namespace QuestSync
 		constexpr std::size_t MAX_CHECKS = 256;
 		bool                 askAgain = false;
 		bool                 sayWorld = false;  // the host's game: kQuestReset and its snapshot are due
+		// The host's game: its resets the server has not come back with yet (kQuestReset with our id); no other player's word
+		// heard before then is made (it is of the world before the reset). A friend's game: the host's reset heard, to say so
+		// (kQuestResetSeen) before any report of the new world.
+		std::uint32_t        resetsOut = 0;
+		bool                 resetSeen = false;
+		Clock::time_point    resetSentAt{};  // the host's game: when its last reset went
+		// The host's game: a reset the server has not come back with in this long (a server that ignored it) is given up:
+		// others' words are made again, with a warning.
+		constexpr auto       ECHO_WAIT = std::chrono::seconds{ 10 };
 		bool                 rebase = false;    // this game's quests as they are now are its base (QuestRules::View)
 		Clock::time_point    nextPoll{};
 		constexpr auto       POLL_EVERY = std::chrono::seconds{ 1 };
@@ -93,17 +111,29 @@ namespace QuestSync
 			std::uint64_t notHere = 0;     // ... about a quest this game's record does not share
 			std::uint64_t own = 0;         // ... a stage the rules keep each game's own
 			std::uint64_t farPast = 0;     // ... a stage that moves the player, said as the session's past: not made
+			std::uint64_t farHeld = 0;     // ... said by a friend not near at its step: held (each once)
+			std::uint64_t farLeft = 0;     // ... held, and given up when that friend left (counted in farPast too)
+			std::uint64_t farWaited = 0;   // ... held, and given up after FAR_WAIT (counted in farPast too)
 			std::uint64_t passed = 0;      // ... a stage below the current one of a quest started here: not set again
 			std::uint64_t notStarted = 0;  // ... an objective or end of a quest not started here
-			std::uint64_t failedKept = 0;  // ... an objective failed or a quest failed: not made (no console for it)
+			std::uint64_t stopped = 0;     // ... of a quest this game stopped part way without ending: not started again
+			std::uint64_t parked = 0;      // ... the session's past on a quest it ended and this game never started: put aside
+			std::uint64_t parkedQuests = 0;  // quests started here whose word put aside was given back to be made (Unpark)
+			std::uint64_t failedKept = 0;  // ... an objective failed this game has no command for, or a quest failed that completed here: not made
+			std::uint64_t failedMade = 0;  // ... a quest failed: made by its flag (its stages did not fail it here)
 			std::uint64_t answered = 0;    // our entries the server answered (not news)
 			std::uint64_t busy = 0;        // ... of them busy: sent again
 			std::uint64_t refused = 0;     // ... refused or full: kept as this game's own, not offered again
 			std::uint64_t asks = 0;        // the session's word asked for again (a load)
 			std::uint64_t resets = 0;      // the host's world new (heard)
 			std::uint64_t rebases = 0;     // this game's quests taken as its base (a welcome, a reset, a load)
+			std::uint64_t beforeReset = 0; // the host's game: other players' words heard between its reset and the server's answer: not made
+			std::uint64_t resetsSeen = 0;  // a friend's game: the host's resets it said it heard
+			std::uint64_t reportsDropped = 0;  // ... its reports out or to send again at the host's reset (of the world before)
+			std::uint64_t echoMissed = 0;  // the host's game: resets the server did not come back with in ECHO_WAIT
 			std::uint64_t snapshots = 0;   // our world said, as the host
 			std::uint64_t snapshotEntries = 0;
+			std::uint64_t snapshotEnded = 0;  // ... of its quests, ended ones (EachEnded), in the last snapshot
 			std::uint64_t apartStages = 0; // our stages of a quest apart from the session: this game's own
 			std::uint64_t moved = 0;       // stages made here that moved our player (MoveGuard)
 			std::uint64_t unmade = 0;      // objectives and ends made here that did not read so after CHECK_AFTER
@@ -130,6 +160,8 @@ namespace QuestSync
 			std::uint64_t startsOffMain = 0;   // starts for a run made off the game's main thread
 		};
 		Counts      counts;
+		std::size_t endedSaid = 0;  // World(): the ended quests it read
+		bool        endedSkipped = false;  // ... none: the done bit is not trusted
 		QuestRunRules::Keeper   keeper;    // the host's game: the runs it says
 		QuestRunRules::Follower follower;  // a friend's game: the host's runs, made here
 		std::string lastRun = "none";
@@ -780,6 +812,36 @@ namespace QuestSync
 			std::erase_if(checks, [&](const Check& a_c) { return a_c.entry.questId == a_questId; });
 		}
 
+		// One quest of the catalog against the audit: the first few apart or missing are said in the log.
+		void CheckAudit(RE::TESQuest* a_quest, Class a_class)
+		{
+			const auto id = a_quest->GetFormID();
+			const auto name = EditorId(a_quest);
+			const auto nearStages = QuestRules::NearStagesOf(QuestRules::STAGE_RULES, name);
+			constexpr std::size_t SAY = 5;
+			switch (QuestRules::CheckAudit(QuestRules::QUEST_AUDIT, id, a_class, nearStages)) {
+			case QuestRules::AuditCheck::kSame:
+				++auditSame;
+				break;
+			case QuestRules::AuditCheck::kApart:
+				if (auditApart++ < SAY) {
+					const auto row = QuestRules::AuditOf(id);
+					const auto here = QuestRules::AuditOfClass(a_class, nearStages);
+					logs::info("Quests: {} ({:08X}) is {}/{} here and {}/{} in the audit (its record changed by a mod?): judged by the record here", name, id,
+						QuestRules::AuditVerdictName(here.verdict), QuestRules::AuditWhyName(here.why), QuestRules::AuditVerdictName(row->verdict),
+						QuestRules::AuditWhyName(row->why));
+				}
+				break;
+			case QuestRules::AuditCheck::kMissing:
+				if (auditMissing++ < SAY) {
+					logs::info("Quests: {} ({:08X}) of the base game is not in the audit: judged by its record", name, id);
+				}
+				break;
+			case QuestRules::AuditCheck::kNotAudited:
+				break;
+			}
+		}
+
 		void Catalog()
 		{
 			if (!catalog.empty()) {
@@ -798,6 +860,7 @@ namespace QuestSync
 				byId[quest->GetFormID()] = catalog.size();
 				catalog.push_back({ quest, cls });
 				++classCounts[static_cast<std::size_t>(cls)];
+				CheckAudit(quest, cls);
 				if (quest->data.questType.underlying() != 0) {
 					const auto stages = Stages(quest);
 					QuestRules::BitSample sample;
@@ -810,6 +873,8 @@ namespace QuestSync
 				}
 			}
 			bit = QuestRules::JudgeBit(samples);
+			logs::info("Quests: the audit says the same of {} base game quests here; {} apart, {} not in it ({} in the audit)", auditSame, auditApart, auditMissing,
+				QuestRules::QUEST_AUDIT.size());
 			logs::info("Quests: {} quests ({} shared, {} each player's own, {} radiant, {} misc, {} untyped, {} without an editor ID); "
 					   "the stages' done bit is {} ({} of {} running quests read their current stage done, {} never run read a stage done)",
 				catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
@@ -859,6 +924,50 @@ namespace QuestSync
 		};
 		StartStopSink startStopSink;
 		bool installed = false;
+
+		// A failed objective is made by the game's own SetObjectiveFailed (the script command beside GetObjectiveFailed,
+		// as SetObjectiveCompleted makes a completed one), when this game's command table has it with the parameters
+		// SetObjectiveCompleted takes (a quest, an objective, a flag): read once at Install, and said in the log.
+		bool canFailObjective = false;
+
+		bool FailObjectiveCommand()
+		{
+			const auto fail = RE::SCRIPT_FUNCTION::LocateScriptCommand("SetObjectiveFailed");
+			const auto complete = RE::SCRIPT_FUNCTION::LocateScriptCommand("SetObjectiveCompleted");
+			const auto sameParams = [&] {
+				if (!fail || !complete || !fail->executeFunction || fail->numParams != complete->numParams || fail->numParams != 3 || !fail->params ||
+					!complete->params) {
+					return false;
+				}
+				for (std::uint16_t i = 0; i < fail->numParams; ++i) {
+					if (fail->params[i].paramType.get() != complete->params[i].paramType.get()) {
+						return false;
+					}
+				}
+				return fail->params[0].paramType.get() == RE::SCRIPT_PARAM_TYPE::kQuest;
+			}();
+			if (sameParams) {
+				logs::info("Quests: the game's SetObjectiveFailed takes a quest, an objective and a flag: a failed objective is made here");
+			} else {
+				logs::warn("Quests: the game's SetObjectiveFailed is {} (parameters: {}); a failed objective is counted, not made (failedKept=)",
+					fail ? "not as SetObjectiveCompleted" : "not there", fail ? fail->numParams : 0);
+			}
+			return sameParams;
+		}
+
+		// A failed end: the console has no command for it (a quest fails by its stage's log entry, which `setstage` runs as
+		// it ran where it failed), so a quest the session's word has failed and whose stages did not fail here (one held
+		// far and given up, a branch this game took another way) is failed by the engine's own flag, saved as the quest's
+		// flags are (its change flag set). Never on a quest that completed here: its end was the other way.
+		bool FailHere(RE::TESQuest* a_quest)
+		{
+			if (a_quest->IsCompleted()) {
+				return false;
+			}
+			a_quest->data.flags.set(RE::QuestFlag::kFailed);
+			a_quest->AddChange(RE::TESQuest::ChangeFlags::kQuestFlags);
+			return true;
+		}
 
 		// The console commands are run from the tick, which until the frame hook runs on SKSE's task queue (as the doors'
 		// writes are: WorldObjects.cpp): counted when off the main thread, said once.
@@ -916,6 +1025,25 @@ namespace QuestSync
 			return a.space != 0 && a.space == b.space && std::hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= QuestRules::NEAR_FRIEND;
 		}
 
+		// Whether a_playerId was near ours as their word came: now, or read so within NEAR_LATELY before (a stage that
+		// moves its doer has moved their stand-in by the time its word is read here).
+		bool NearLately(std::uint32_t a_playerId, Clock::time_point a_now)
+		{
+			if (Near(a_playerId)) {
+				return true;
+			}
+			const auto it = friends.find(a_playerId);
+			return it != friends.end() && it->second != Clock::time_point{} && a_now - it->second <= QuestRules::NEAR_LATELY;
+		}
+
+		// A stage row's effect on the player, for the log.
+		std::string_view EffectOf(const Entry& a_entry)
+		{
+			const auto quest = QuestOf(a_entry.questId);
+			const auto row = quest ? QuestRules::StageRowHere(QuestRules::STAGE_RULES, EditorId(quest), a_entry.index, Started(quest)) : nullptr;
+			return row ? QuestRules::EffectName(row->effect) : "moves the player"sv;
+		}
+
 		// What this game reads of one thing the session says (QuestRules::Judge).
 		QuestRules::Here Look(const Entry& a_entry, std::uint32_t a_reporter)
 		{
@@ -931,11 +1059,14 @@ namespace QuestSync
 			}
 			here.hold = !host && follower.Hold(quest->GetFormID());
 			here.started = Started(quest);
+			here.sessionEnded = view.Known(Entry{ a_entry.questId, Entry::kCompleted, 0, 0 }) || view.Known(Entry{ a_entry.questId, Entry::kFailed, 0, 0 });
 			here.current = Current(quest);
 			switch (a_entry.kind) {
 			case Entry::kStage:
 				here.has = StageDone(quest, a_entry.index);
-				here.rule = QuestRules::StageRuleOf(QuestRules::STAGE_RULES, EditorId(quest), a_entry.index);
+				if (const auto row = QuestRules::StageRowHere(QuestRules::STAGE_RULES, EditorId(quest), a_entry.index, here.started)) {
+					here.rule = row->verdict;
+				}
 				here.reporterNear = here.rule && Near(a_reporter);
 				break;
 			case Entry::kObjective:
@@ -988,7 +1119,11 @@ namespace QuestSync
 					if (make.end == 1) {
 						ran = Run(std::format("setobjectivecompleted {} {} 1", name, a_entry.index)) || ran;
 					} else if (make.end == 2) {
-						++counts.failedKept;  // no console command fails one objective: the quest's own stage does
+						if (canFailObjective) {
+							ran = Run(std::format("setobjectivefailed {} {} 1", name, a_entry.index)) || ran;
+						} else {
+							++counts.failedKept;  // this game's command table has no SetObjectiveFailed as expected (said at Install)
+						}
 					}
 					if (ran) {
 						++counts.made;
@@ -1008,7 +1143,17 @@ namespace QuestSync
 				}
 				break;
 			case Entry::kFailed:
-				++counts.failedKept;  // a failure is its stage's (a fail-quest stage): made as a stage, not on its own
+				NoteThread();
+				if (FailHere(quest)) {
+					++counts.made;
+					++counts.failedMade;
+					lastMade = std::format("{} failed", name);
+					logs::info("Quests: failed {} here (the session's word; its stages did not fail it here)", name);
+					CheckLater(a_entry);
+				} else {
+					++counts.failedKept;
+					logs::info("Quests: {} failed in the session's word but completed here: kept as it is", name);
+				}
 				break;
 			default:
 				break;
@@ -1039,12 +1184,27 @@ namespace QuestSync
 			return read;
 		}
 
-		// The host's world: every shared quest that runs or is over (a quest stops when it ends), its done stages (or, with the done bit not trusted, its current
-		// stage and the ones set while this game ran), objectives (with the stage each is read at) and end.
+		// The shared quests this game has ended and stopped (completed or failed, not running): the host's world finished
+		// them, before the session or in it.
+		template <class F>
+		void EachEnded(F&& a_each)
+		{
+			for (const auto& known : catalog) {
+				if (known.cls == Class::kShared && !known.quest->IsEnabled() && (known.quest->IsCompleted() || Failed(known.quest)) &&
+					!FormIds::IsRuntime(known.quest->GetFormID())) {
+					a_each(known.quest);
+				}
+			}
+		}
+
+		// The host's world: every shared quest that runs or has ended here, its done stages (or, with the done bit not
+		// trusted, its current stage and the ones set while this game ran), objectives (with the stage each is read at)
+		// and end. An ended one is said so that a friend behind in it catches up to its end; a friend that never started
+		// it keeps its word aside until it does (QuestRules::Verdict::kParked).
 		std::vector<Entry> World()
 		{
 			std::vector<QuestRules::QuestRead> reads;
-			EachShared(Started, [&](RE::TESQuest* a_quest) {
+			const auto add = [&](RE::TESQuest* a_quest) {
 				auto read = ReadOf(a_quest);
 				if (bit && bit->trusted) {
 					for (const auto& s : Stages(a_quest)) {
@@ -1060,7 +1220,19 @@ namespace QuestSync
 					read.done.insert(read.done.end(), it->second.begin(), it->second.end());
 				}
 				reads.push_back(std::move(read));
-			});
+			};
+			EachShared(Runs, add);
+			const auto running = reads.size();
+			// an ended quest's stages are read by the done bit alone (what this game saw set is forgotten at its stop): with
+			// the bit not trusted only its last stage would be said, and a friend behind in it would be set straight to its
+			// end, its stages between never run. Not said then (endedSkipped); a friend catches up on it as it was before.
+			if (bit && bit->trusted) {
+				EachEnded(add);
+				endedSkipped = false;
+			} else {
+				endedSkipped = true;
+			}
+			endedSaid = reads.size() - running;
 			return QuestRules::Snapshot(std::move(reads));
 		}
 
@@ -1107,6 +1279,15 @@ namespace QuestSync
 					QuestName(a_questId), stage, stage);
 			}
 			return say;
+		}
+
+		// a_quest started here (its start, or a stage of it set): the session's word put aside for it is made now.
+		void Unpark(std::uint32_t a_quest, Clock::time_point a_now)
+		{
+			if (const auto n = maker.Unpark(a_quest, a_now); n != 0) {
+				++counts.parkedQuests;
+				logs::info("Quests: {} started here: the session's word on it ({} entries, put aside as it never ran here) is made now", QuestName(a_quest), n);
+			}
 		}
 
 		// A stage done here: reported, held for the session's word, or this game's own.
@@ -1161,13 +1342,13 @@ namespace QuestSync
 		}
 
 		// What this game has to report so far, said now (before a run word that must come after it).
-		void Flush(const SendFn& a_send, std::vector<Entry>& a_news)
+		void Flush(const SendFn& a_send, std::vector<Entry>& a_news, Protocol::MessageType a_type = Protocol::MessageType::kQuests)
 		{
 			if (a_news.empty()) {
 				return;
 			}
 			counts.sent += a_news.size();
-			for (auto& packet : Protocol::Batches(a_news, Protocol::MessageType::kQuests)) {
+			for (auto& packet : Protocol::Batches(a_news, a_type)) {
 				a_send(std::move(packet));
 			}
 			a_news.clear();
@@ -1284,6 +1465,30 @@ namespace QuestSync
 		}
 	}
 
+	RewardRules::QuestHere QuestHere(std::uint32_t a_questId)
+	{
+		RewardRules::QuestHere out;
+		const auto quest = QuestOf(a_questId);
+		if (!quest || !SharedHere(quest)) {
+			return out;
+		}
+		out.shared = true;
+		out.ran = Started(quest) || Current(quest) != 0;
+		out.stagesWaiting = maker.StagesPending(a_questId);
+		out.lastMade = maker.LastStageMade(a_questId);
+		return out;
+	}
+
+	bool SharesQuest(std::uint32_t a_questId)
+	{
+		const auto quest = QuestOf(a_questId);
+		return quest && SharedHere(quest);
+	}
+
+	bool HearsOthers() { return resetsOut == 0; }
+
+	bool HostsWorld() { return host && ourId != 0; }
+
 	bool Install()
 	{
 		if (installed) {
@@ -1296,6 +1501,7 @@ namespace QuestSync
 		}
 		events->AddEventSink<RE::TESQuestStageEvent>(&sink);
 		events->AddEventSink<RE::TESQuestStartStopEvent>(&startStopSink);
+		canFailObjective = FailObjectiveCommand();
 		installed = true;
 		logs::info("Quests: watching quest stages (stage events), starts and stops (events), objectives, ends and aliases (polled)");
 		return true;
@@ -1314,6 +1520,8 @@ namespace QuestSync
 		}
 		askAgain = false;
 		sayWorld = a_host;
+		resetsOut = 0;
+		resetSeen = false;
 		rebase = true;
 	}
 
@@ -1323,9 +1531,26 @@ namespace QuestSync
 		if (!LocalPlayer::InWorld()) {
 			return;  // a loading screen, the main menu: the events wait in the queue (up to MAX_QUEUED)
 		}
+		for (auto& [id, seen] : friends) {
+			if (Near(id)) {
+				seen = now;
+			}
+		}
 		Catalog();
 		if (std::exchange(rebase, false)) {
 			Rebase(now);
+		}
+		if (resetsOut != 0 && now - resetSentAt >= ECHO_WAIT) {
+			++counts.echoMissed;
+			logs::warn("Quests: the server did not come back with this game's quest reset in {} s ({} out): other players' words are made "
+					   "again from now (a word of the world before may get through)",
+				ECHO_WAIT.count(), resetsOut);
+			resetsOut = 0;
+		}
+		if (std::exchange(resetSeen, false)) {
+			// before any report of the new world: the server drops ours until it hears this
+			a_send(Protocol::Writer{ Protocol::MessageType::kQuestResetSeen }.Data());
+			++counts.resetsSeen;
 		}
 		if (std::exchange(askAgain, false)) {
 			a_send(Protocol::Writer{ Protocol::MessageType::kAskQuests }.Data());
@@ -1334,6 +1559,8 @@ namespace QuestSync
 		}
 		if (std::exchange(sayWorld, false)) {
 			a_send(Protocol::Encode(Protocol::QuestReset{}, false));
+			++resetsOut;
+			resetSentAt = now;
 			// the runs first (each shared quest and radiant job that runs, with its aliases' references), then the stages
 			std::vector<Entry> none;
 			std::size_t        runs = 0;
@@ -1344,12 +1571,14 @@ namespace QuestSync
 				}
 			}
 			const auto world = World();
-			for (auto& packet : Protocol::Batches(world, Protocol::MessageType::kQuests)) {
+			for (auto& packet : Protocol::Batches(world, Protocol::MessageType::kQuestWorld)) {
 				a_send(std::move(packet));
 			}
 			++counts.snapshots;
 			counts.snapshotEntries += world.size();
-			logs::info("Quests: said this world's quests to the session as the host's ({} runs, {} entries)", runs, world.size());
+			counts.snapshotEnded = endedSaid;
+			logs::info("Quests: said this world's quests to the session as the host's ({} runs, {} entries, {} of the quests ended here{})", runs, world.size(),
+				endedSaid, endedSkipped ? "; ended quests not said: the done bit is not trusted, so their stages between would be skipped" : "");
 		}
 
 		std::vector<Entry> news;
@@ -1371,6 +1600,7 @@ namespace QuestSync
 				} else if (!host) {
 					follower.StartedHere(event.quest);  // one this game started on its own is its own (not left over)
 				}
+				Unpark(event.quest, now);
 				continue;
 			}
 			if (event.kind == StageEvent::kStop) {
@@ -1388,6 +1618,7 @@ namespace QuestSync
 			}
 			seen[event.quest].insert(event.stage);
 			maker.Done(event.quest, event.stage, now);
+			Unpark(event.quest, now);
 			if (quest && SharedHere(quest)) {
 				OfferStage(Entry{ event.quest, Entry::kStage, event.stage, 0 }, now, news);
 			}
@@ -1483,9 +1714,10 @@ namespace QuestSync
 			}
 			NoteRan();
 		}
+		std::vector<Entry> worldAgain;
 		for (auto it = again.begin(); it != again.end();) {
 			if (it->due <= now) {
-				news.push_back(it->entry);
+				(it->world ? worldAgain : news).push_back(it->entry);
 				it = again.erase(it);
 			} else {
 				++it;
@@ -1498,6 +1730,7 @@ namespace QuestSync
 			}
 		}
 		Flush(a_send, news);
+		Flush(a_send, worldAgain, Protocol::MessageType::kQuestWorld);
 
 		// The session's word, made where this game is behind.
 		for (int i = 0; i < STEPS_PER_FRAME; ++i) {
@@ -1523,6 +1756,13 @@ namespace QuestSync
 				break;
 			case QuestRules::Verdict::kFarPast:
 				++counts.farPast;
+				if (step->release != QuestRules::Maker::Release::kNone) {
+					const bool left = step->release == QuestRules::Maker::Release::kLeft;
+					++(left ? counts.farLeft : counts.farWaited);
+					logs::info("Quests: {} stage {} (it {}) given up here: player {} who set it {}; it is not made, the quest's later stages go on",
+						QuestName(step->want.entry.questId), step->want.entry.index, EffectOf(step->want.entry), step->want.reporter,
+						left ? "left the session"s : std::format("was not near ours for {} s", QuestRules::FAR_WAIT.count()));
+				}
 				break;
 			case QuestRules::Verdict::kPassed:
 				++counts.passed;
@@ -1530,10 +1770,28 @@ namespace QuestSync
 			case QuestRules::Verdict::kNotStarted:
 				++counts.notStarted;
 				break;
+			case QuestRules::Verdict::kStopped:
+				if (counts.stopped++ == 0) {
+					logs::info("Quests: the session's word on {} is not made: this game stopped that quest part way without ending it (another "
+							   "branch, or its own stop), and a stage made would start it again",
+						QuestName(step->want.entry.questId));
+				}
+				break;
+			case QuestRules::Verdict::kParked:
+				if (counts.parked++ == 0) {
+					logs::info("Quests: the session's word on {} (ended in the host's world) waits until it starts here; this game never started it", QuestName(step->want.entry.questId));
+				}
+				break;
 			case QuestRules::Verdict::kFar:
 			case QuestRules::Verdict::kHold:
 				break;
 			}
+		}
+		for (const auto& held : maker.TakeHeld()) {
+			++counts.farHeld;
+			logs::info("Quests: {} stage {} (it {}) held here: player {} who set it was not near ours then; made if they come near, given up "
+					   "if they leave or after {} s (the quest's later stages wait behind it)",
+				QuestName(held.entry.questId), held.entry.index, EffectOf(held.entry), held.reporter, QuestRules::FAR_WAIT.count());
 		}
 		// What was made, read again: the console runs a command it could not compile without a word.
 		for (auto it = checks.begin(); it != checks.end();) {
@@ -1566,6 +1824,18 @@ namespace QuestSync
 	{
 		const auto now = Clock::now();
 		const bool ours = a_batch.playerId != 0 && a_batch.playerId == ourId;
+		if (host && !ours && (resetsOut != 0 || sayWorld)) {
+			// the host's game, between its new world (a load) and the server's answer to its reset: a word of the world
+			// before, passed on before the server had the reset; the new world is the session's, the word is not made
+			if (counts.beforeReset == 0) {
+				logs::info("Quests: a word of the world before this game's load came after it ({} entries from player {}): not made; the loaded world is the session's",
+					a_batch.entries.size(), a_batch.playerId);
+			}
+			counts.beforeReset += a_batch.entries.size();
+			return;
+		}
+		// near as the word came, for a stage that moves the player (QuestRules::NEAR_LATELY)
+		const bool nearAtStep = !ours && a_batch.playerId != 0 && NearLately(a_batch.playerId, now);
 		for (const auto& entry : a_batch.entries) {
 			if (entry.questId == 0) {
 				continue;
@@ -1577,8 +1847,21 @@ namespace QuestSync
 			if (ours) {
 				continue;  // our own report, now the session's: this game has it
 			}
-			maker.Add(entry, a_batch.playerId, now);
+			maker.Add(entry, a_batch.playerId, now, nearAtStep);
 		}
+	}
+
+	void PlayerJoined(std::uint32_t a_playerId)
+	{
+		if (a_playerId != 0 && a_playerId != ourId) {
+			friends.try_emplace(a_playerId, Clock::time_point{});
+		}
+	}
+
+	void PlayerLeft(std::uint32_t a_playerId)
+	{
+		friends.erase(a_playerId);
+		maker.Left(a_playerId);  // the stages held for them are given up (their quests' later stages go on)
 	}
 
 	void Answered(const Protocol::QuestBatch& a_batch)
@@ -1601,12 +1884,10 @@ namespace QuestSync
 					if (resend.value == 0) {
 						continue;
 					}
-				} else if (const auto quest = !mine && resend.kind == Entry::kStage ? QuestOf(resend.questId) : nullptr; quest && (quest->IsCompleted() || Failed(quest))) {
-					resend.value = Entry::OVER;
 				}
 				if (!mine) {
 					view.MarkOut(resend);
-					again.push_back({ resend, now + QuestRules::AGAIN_AFTER });
+					again.push_back({ resend, now + QuestRules::AGAIN_AFTER, host });  // the host's world: said again as its world
 				} else if (view.Offer(resend)) {
 					again.push_back({ resend, now + QuestRules::AGAIN_AFTER });
 				}
@@ -1619,10 +1900,25 @@ namespace QuestSync
 		}
 	}
 
+	void ResetEchoed()
+	{
+		if (resetsOut != 0) {
+			--resetsOut;
+		}
+	}
+
 	void HostReset(std::uint32_t a_hostId)
 	{
 		++counts.resets;
+		resetSeen = true;  // said in the next frame, before any report of the new world
 		view.Clear();
+		// our reports of the world before: the server drops those it hears now unanswered, and the answers to the ones it
+		// handled before came ahead of the reset. Out, one would take a later report's answer; sent again (busy), one
+		// would cross into the new world.
+		const auto outDropped = view.DropOut();
+		const auto againDropped = again.size();
+		again.clear();
+		counts.reportsDropped += outDropped + againDropped;
 		maker.Clear();
 		checks.clear();
 		// the host's runs come again with its world; a radiant job this game ran for a run the new world does not have is
@@ -1634,8 +1930,8 @@ namespace QuestSync
 		RestoreRecords();
 		rebase = true;  // what this game holds now is its own past: the host's world comes next
 		logs::info("Quests: the host's world is new (player {} loaded a save or came in): its quests follow ({} job(s) this game ran for its runs wait for "
-				   "a run of the new world)",
-			a_hostId, follower.Candidates());
+				   "a run of the new world; {} report(s) of ours out and {} to send again dropped: they were of the world before)",
+			a_hostId, follower.Candidates(), outDropped, againDropped);
 	}
 
 	void HeardRun(const Protocol::QuestRun& a_run)
@@ -1752,6 +2048,7 @@ namespace QuestSync
 		ourId = 0;
 		host = false;
 		view.ClearAll();
+		friends.clear();
 		Forget();
 		askAgain = false;
 		sayWorld = false;
@@ -1938,21 +2235,23 @@ namespace QuestSync
 				dropped = queueDropped;
 			}
 			const auto look = [](const Entry& a_e, std::uint32_t a_r) { return Look(a_e, a_r); };
-			return std::format("installed={} host={} quests={} shared={} own={} radiant={} misc={} untyped={} noname={} doneBit={} session={}/{} outstanding={} "
-							   "based={} kept={} wants={} inflight={} held={} events={} sent={} heard={} made={} has={} missing={} nothere={} ownStages={} farPast={} "
-							   "passed={} notStarted={} failedKept={} answered={} busy={} refused={} stuck={} lastStuck={} asks={} resets={} rebases={} snapshots={}/{} "
+			return std::format("installed={} host={} quests={} shared={} own={} radiant={} misc={} untyped={} noname={} audit={}/{}/{} doneBit={} session={}/{} outstanding={} "
+							   "based={} kept={} wants={} inflight={} held={} events={} sent={} heard={} made={} has={} missing={} nothere={} ownStages={} farPast={} farHeld={} farLeft={} farWaited={} "
+							   "passed={} notStarted={} stopped={} parked={}/{} parkedNow={}/{} unparked={} failedKept={} failedMade={} failObjective={} answered={} busy={} refused={} stuck={} lastStuck={} asks={} "
+							   "resets={} resetsSeen={} reportsDropped={} rebases={} beforeReset={} resetsOut={} echoMissed={} snapshots={}/{} snapshotEnded={} "
 							   "apart={} lastApart={} apartStages={} apartHeld={} moved={} lastMoved={} lastMade={} unmade={} lastUnmade={} wantsDropped={} "
 							   "eventsDropped={} offmain={} norun={} runs={} runsSent={} runsHeard={} runsStarted={} runsAdopted={} runsGaveUp={} forced={} "
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
 							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} startsOffMain={} lastStartThread={} lastRun={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
-				!bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
-				maker.InFlight(), maker.Held(look), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
-				Counted(counts.missing), Counted(counts.notHere), Counted(counts.own), Counted(counts.farPast), Counted(counts.passed), Counted(counts.notStarted),
-				Counted(counts.failedKept), Counted(counts.answered), Counted(counts.busy), Counted(counts.refused), Counted(maker.Stuck()),
+				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
+				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
+				Counted(counts.missing), Counted(counts.notHere), Counted(counts.own), Counted(counts.farPast), Counted(counts.farHeld), Counted(counts.farLeft), Counted(counts.farWaited), Counted(counts.passed), Counted(counts.notStarted), Counted(counts.stopped),
+				Counted(counts.parked), Counted(counts.parkedQuests), maker.Parked(), maker.ParkedQuests(), Counted(maker.Unparked()), Counted(counts.failedKept), Counted(counts.failedMade), canFailObjective ? 1 : 0, Counted(counts.answered), Counted(counts.busy), Counted(counts.refused), Counted(maker.Stuck()),
 				maker.LastStuck() ? std::format("{:08X}:{}", maker.LastStuck()->questId, maker.LastStuck()->index) : "none"s, Counted(counts.asks),
-				Counted(counts.resets), Counted(counts.rebases), Counted(counts.snapshots), Counted(counts.snapshotEntries), Counted(apart.Quests()),
+				Counted(counts.resets), Counted(counts.resetsSeen), Counted(counts.reportsDropped), Counted(counts.rebases), Counted(counts.beforeReset), resetsOut, Counted(counts.echoMissed), Counted(counts.snapshots), Counted(counts.snapshotEntries), Counted(counts.snapshotEnded),
+				Counted(apart.Quests()),
 				apart.Quests() ? QuestName(apart.LastQuest()) : "none"s, Counted(counts.apartStages), heldStages.size(), Counted(guard.Moves()), lastMoved, lastMade,
 				Counted(counts.unmade), lastUnmade, Counted(maker.Dropped()), Counted(dropped), Counted(counts.offMain), Counted(counts.noRun),
 				host ? keeper.LiveQuests().size() : follower.Live(), Counted(counts.runsSent), Counted(counts.runsHeard), Counted(follower.Started()),
@@ -2078,10 +2377,12 @@ namespace QuestSync
 			}
 		}
 		std::ranges::sort(session, {}, [](const std::string& a_s) { return std::stoi(a_s); });
+		const auto  row = QuestRules::AuditOf(id);
+		const auto  audit = row ? std::format("{}/{}", QuestRules::AuditVerdictName(row->verdict), QuestRules::AuditWhyName(row->why)) : std::string{ "-" };
 		return std::format("quest={} id={:08X} type={} class={} enabled={} completed={} failed={} current={} stages={} done={} seen={} objectives={} "
-						   "session={} sessionObjectives={} sessionEnd={} apart={}",
+						   "session={} sessionObjectives={} sessionEnd={} apart={} audit={}",
 			EditorId(quest).empty() ? "-" : EditorId(quest), id, quest->data.questType.underlying(), QuestRules::ClassName(ClassOf(quest)),
 			quest->IsEnabled() ? 1 : 0, quest->IsCompleted() ? 1 : 0, Failed(quest) ? 1 : 0, quest->GetCurrentStageID(), Joined(all), Joined(done),
-			Joined(seenHere), Joined(objectives), Joined(session), Joined(sessionObjectives), sessionEnd, apart.StageOf(id));
+			Joined(seenHere), Joined(objectives), Joined(session), Joined(sessionObjectives), sessionEnd, apart.StageOf(id), audit);
 	}
 }

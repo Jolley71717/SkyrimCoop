@@ -82,63 +82,63 @@ namespace Protocol
 	//    each other game makes what its own stand-in's use did not.
 	// 17: loose objects (kObjectHolds, kObjectRests, kAskObjectRests: message types 65-67): what a player holds with Z or
 	//    telekinesis, where it was let go of, and where a loose object their player, spell or NPC moved came to rest, so
-	//    it lies in the same place in every game. (15 and 16 are the conversations' and the mechanisms' changes on the
-	//    other line; whichever change lands later renumbers.)
+	//    it lies in the same place in every game.
+	// 18: the host's world said whole (kQuestWorld; docs/DESIGN.md "Quests"): the host's snapshot (at its welcome and
+	//    after each load) is its own message, and also says the shared quests its world has ended; the server passes it
+	//    on as the session's word (player 0), as to a joiner, so a stage of it that moves a player is the past
+	//    everywhere, and a friend that never started a quest the host ended keeps its word aside until the quest starts
+	//    there. (It replaces what 12 said of such quests: their stages are no longer marked.)
 	// 19: bodies of the dead (kBodies, message type 69): how an NPC's body fell at its death and where its ragdoll's bones
-	//    came to rest, from its runner, so a copy's body falls the same way and lies in the same place. (18 and type 68
-	//    are the quests' ended-quest snapshot on the other line; as with 17: whichever change lands later renumbers.)
+	//    came to rest, from its runner, so a copy's body falls the same way and lies in the same place.
+	// 20: the host's reset is a line no quest word crosses (kQuestResetSeen; docs/DESIGN.md "Quests"): the server comes
+	//    back to the host with its reset (kQuestReset with its own id), and the host's game makes no other player's word
+	//    heard before it (the old world's); each other game says when it heard the reset, and the server drops its quest
+	//    reports until then (sent from the old world, in flight).
 	// 21: an NPC's gear says its voice too (NpcGear::voice: the shout or power it has ready), so a copy readies what its
-	//    runner's NPC has, as it holds the spells in its hands. (The two lines of changes waiting to land each numbered
-	//    their own; this one is renumbered when it lands.)
+	//    runner's NPC has, as it holds the spells in its hands.
 	// 22: what a player takes from the world (Pickup; docs/DESIGN.md "Taken from the world"): a loose item of the load order
 	//    a player picks up is out of every world (disabled there), and a plant or tree a player harvests is harvested in
 	//    every world; the server keeps both for whoever joins or loads later, with who took it and, for a harvest, when by
 	//    the session's clock (a plant grows back on its own schedule), and never sends a player their own.
+	// 23: quest rewards for everyone (kQuestReward, kRemoteQuestReward; docs/DESIGN.md "Quests", "Rewards"): an item our
+	//    player got from a shared quest's conversation goes to the others, who give their players what their own stages
+	//    did not.
 	// 24: paired animations (kPairs, message type 76): a kill move, a sneak kill, a creature's or a dragon's kill move, a
 	//    vampire's feeding: the game that runs the actor that begins one says it, and every other game plays the same
-	//    pair on the actors that show both there. (As with 21: renumbered when it lands; 22 and 23 are other changes'.)
+	//    pair on the actors that show both there.
 
 	// 25: a loose object of several bodies (a hanging chain, a cage, a heap of bones) rests whole: a kObjectRests rest
-	//    carries the place of each of its loose bodies by name (ObjectPart). (20 to 24 are other changes of the stack: as
-	//    with 17, whichever change lands later renumbers.)
+	//    carries the place of each of its loose bodies by name (ObjectPart).
 	// 26: an NPC's state carries its graph's flight values (NpcGraph: TurnDelta, PitchDelta, TargetSpeed), which the
 	//    engine feeds a graph from the actor's movement and a copy has none of, so a copied dragon banks, climbs and
 	//    dives as its runner's does; and whether it is a body that died flying and still crashes (NpcGraph::crash).
-	//    (As with 21: renumbered when it lands; 25 is another change's.)
 	//    With it, under the same number (the dragon souls change is stacked on it and lands with it): a hit's kHitScript (a
 	//    kill of a copy no blow explains, sent to its runner as a death) and kHitEssential (that kill was a KillEssential).
 	//    Should the dragons' change ship without it, these two take a number of their own.
 	// 27: a player brought down and helped up (kDowned, kHelpUp, message types 77-78): with a friend in the session a player
-	//    a blow would kill kneels and waits for help; a friend near helps them up. (Renumbered when it lands, as 21 and 24;
-	//    25 and 26 are other changes'.)
+	//    a blow would kill kneels and waits for help; a friend near helps them up.
 	// 28: each player's status (kPlayerStatus, kRemoteStatus: message types 79-80): their health, whether a door or a fast
 	//    travel is taking them away, the place they are in and, inside, the way in on the map, so the others show them on
-	//    the compass and the maps and put their health on the name over their head. (As with 21: renumbered when it
-	//    lands; 25 to 27 and types 77-78 are other changes'.)
+	//    the compass and the maps and put their health on the name over their head.
 	// 29: a player's magic on an NPC another game runs is dealt by that game (kNpcEffects, message type 81): every effect
 	//    of a spell, a shout, an enchantment or a poison but the health it takes (which kNpcHits carries); and a player's
-	//    Slow Time slows the world for every player near (kSlowTimes, type 82). (As with 21: renumbered when it lands; 27
-	//    and 28, and types 77-80, are other changes'.)
+	//    Slow Time slows the world for every player near (kSlowTimes, type 82).
 	// 30: the map markers a player discovers (kMapMarkers, message type 83): each game says the markers its player gains
-	//    while in the session, the server keeps them and passes on what is new, and a game puts them on its own map. (As
-	//    with 21: renumbered when it lands; 29 and types 81-82 are another change's.)
+	//    while in the session, the server keeps them and passes on what is new, and a game puts them on its own map.
 	// 31: fast travel together (kTrip, message type 84): a player's fast travel or carriage ride is said with where they
-	//    left from and the marker they go to, so a friend who was near them may follow. (As with 21: renumbered when it
-	//    lands.)
+	//    left from and the marker they go to, so a friend who was near them may follow.
 	// 32: knockdowns (kKnocks, message type 85): a living actor knocked down or ragdolled (a push, an explosion, a giant's
 	//    blow, a fall, a paralysis) is said by the game that runs it as it goes down and as it gets up, and every other
 	//    game knocks the actor that shows it the same way and keeps it down until then; a knock one game gives a copy (a
 	//    push or a paralysis) is asked of the copy's runner, and a paralysis asked is let up when the asker's copy is up
-	//    (ask-up). (As with 21: renumbered when it lands; 25-31 are other changes'.)
+	//    (ask-up).
 	// 33: melee hit reactions shared (kNpcReactions, message type 88): a copy's stagger, recoil or blocked-hit reaction our
 	//    player's blow or block caused here goes to the NPC's runner, which plays it on its NPC; and a stagger event sent
 	//    as a player's or an NPC's action carries its size and way (Stagger), so it plays the same in every game.
-	//    (Renumbered when it lands, as 21, 24 and 27; 28-32 and types 79-87 are other changes'.)
 	// 34: NPCs a game made as it ran that nobody commands (a quest's created alias, a world encounter, a script's
 	//    PlaceAtMe: most dragons, bandits, ambushes, patrols) are shared as spawns, with what made them (kNpcMades,
 	//    kNpcMadeAnswers: message types 89-90): the server pairs the one each game made of the same thing, and a friend's
-	//    game shows the maker's through its own (docs/DESIGN.md, "Run-time NPCs"). (As with 21: renumbered when it lands;
-	//    25-33 and types 77-88 are other changes'; 32 and 85 are claimed twice there already.)
+	//    game shows the maker's through its own (docs/DESIGN.md, "Run-time NPCs").
 	// 35: a friend's weather magic asked of the clock owner (WeatherAsk, message types 91-92; docs/DESIGN.md "Time and
 	//    weather"): Clear Skies, Storm Call, the sun arrow or a mod's weather spell cast in a friend's game is set in the
 	//    owner's game, and let go there when the magic ends.
@@ -217,7 +217,7 @@ namespace Protocol
 		kRemoteQuests = 31,    // server -> everyone, the reporter too: what is new to the session (and all of it, to a joiner)
 		kQuestAnswer = 32,     // server -> the reporter alone, reliable: its entries that were not new, each with why
 		kAskQuests = 33,       // client -> server, reliable: send me every kept quest entry again (after a load)
-		kQuestReset = 34,      // host -> server: my world is new (a welcome, a load): its quests follow; server -> the others
+		kQuestReset = 34,      // host -> server: my world is new (a welcome, a load): its quests follow; server -> the others, and back to the host
 		kNpcHits = 35,        // client -> server -> the NPC's runner alone, reliable: our player's hits on copies, numbered
 		kNpcHitAnswers = 36,  // runner (or the server) -> server -> the hitter, reliable: each hit applied, or refused and why
 		kNpcHealths = 37,     // runner -> server -> everyone, reliable: the health of NPCs it runs (to a joiner: the hurt ones)
@@ -243,27 +243,20 @@ namespace Protocol
 		kSits = 58,   // both ways, reliable: who is in what furniture (a player, the NPCs a game runs); the server names the sender
 		kPlayerActions = 59,  // client -> server, reliable: our player's graph events (attacks, blocks, casts, shouts...)
 		kRemoteActions = 60,  // server -> the others, reliable: that player's, for their stand-in to play
-		// 59-75: the other changes' messages (each in its own change).
 		kPairs = 76,  // both ways, reliable: paired animations (kill moves) our player and the NPCs a game runs began
-		// 77-80: other changes' messages (each in its own change).
 		kNpcEffects = 81,  // client -> server -> the NPC's runner alone, reliable: our player's magic effects on copies (but health)
 		kSlowTimes = 82,   // client -> server -> the others, reliable: our player's Slow Time, for every player near to share
-		// 77-88: the other changes' messages (each in its own change).
 		kNpcMades = 89,        // client -> server, reliable: NPCs our game made as it ran, and what made them; server -> the
 		                       // others: each one shared (to a joiner: every one), the maker named
 		kNpcMadeAnswers = 90,  // server -> the maker alone, reliable: each made NPC shared, the twin of another game's, or refused
 		kDowned = 77,  // both ways, reliable: our player is down and waits for help, is getting up, or is up again; the server names the sender
 		kHelpUp = 78,  // client -> server: our player helps that downed player up; server -> that player alone: this player helped you
-		// 79-87: the other changes' messages (each in its own change).
 		kNpcReactions = 88,  // client -> server: copies' hit reactions our player caused; server -> each NPC's runner alone, the player named
-		// 77-84: the other changes' messages (each in its own change).
 		kKnocks = 85,  // both ways, reliable: knockdowns of our player and the NPCs a game runs; a knock asked of an NPC's runner
 		kPlayerStatus = 79,  // client -> server, reliable: our player's health, travel and place on the map, when it changes
 		kRemoteStatus = 80,  // server -> the others (and to a joiner, each one there): that player's status
-		// 81-82: another change's.
 		kMapMarkers = 83,  // both ways, reliable: map markers a player discovered; the server names the finder (0: the session's book)
 		kTrip = 84,        // both ways, reliable: a player's fast travel or carriage ride began; the server names the traveller
-		// 59-64: the conversations' and the mechanisms' (each in its own change).
 		kObjectHolds = 65,     // both ways, on the state channel: the loose object our player holds, in the holder's frame
 		kObjectRests = 66,     // both ways, reliable: let go of, came to rest, picked up (the server names the sender; 0: the session's)
 		kAskObjectRests = 67,  // client -> server, reliable: send me every kept place again (after a load), bodies' too
@@ -284,6 +277,10 @@ namespace Protocol
 		kTraps = 97,        // client -> server, reliable: world traps spent (or a bear trap set again) in our game
 		kRemoteTraps = 98,  // server -> the others: that player's (and every kept one not theirs, to a joiner and an asker)
 		kAskTraps = 99,     // client -> server, reliable: send me every kept trap again (after a load)
+		kQuestWorld = 68,  // host -> server, reliable: its world's quests, as kQuests: passed on as the session's word (player 0)
+		kQuestResetSeen = 70,  // client -> server, reliable: our game heard the host's reset: its quest reports are of the new world now
+		kQuestReward = 74,        // client -> server, reliable: our player got a shared quest's reward in a conversation
+		kRemoteQuestReward = 75,  // server -> the others: that player's reward (never kept: a joiner gets only what comes after)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -633,14 +630,13 @@ namespace Protocol
 	{
 		enum Kind : std::uint8_t
 		{
-			kStage = 0,      // stage `index` is done (value OVER: of a quest over in the host's world before the session)
+			kStage = 0,      // stage `index` is done
 			kObjective = 1,  // objective `index` is in state `value` (RE::QUEST_OBJECTIVE_STATE: 0 dormant to 5)
 			kCompleted = 2,  // the quest is completed (index and value 0)
 			kFailed = 3,     // the quest failed (index and value 0)
 		};
 		static constexpr std::uint8_t KIND_MAX = kFailed;
 		static constexpr std::uint8_t OBJECTIVE_STATE_MAX = 5;
-		static constexpr std::uint8_t OVER = 1;
 
 		// In a kQuestAnswer, why the session did not take it as new (value holds it).
 		enum Answer : std::uint8_t
@@ -664,7 +660,8 @@ namespace Protocol
 		bool operator==(const QuestEntry&) const = default;
 	};
 
-	// A batch of quest entries: kQuests (a game's news, playerId 0), kRemoteQuests (the server's word, with the player
+	// A batch of quest entries: kQuests (a game's news, playerId 0), kQuestWorld (the host's world, its snapshot: playerId
+	// 0), kRemoteQuests (the server's word, with the player
 	// who said it; 0 for the session's word sent again: to a joiner, or after a load), kQuestAnswer (to the reporter
 	// alone; each entry's value is its QuestEntry::Answer, so an objective's state is not said).
 	struct QuestBatch
@@ -674,12 +671,25 @@ namespace Protocol
 		bool operator==(const QuestBatch&) const = default;
 	};
 
-	// The host's world is new (kQuestReset): from the host, empty; from the server, to the others, the host's player id.
+	// The host's world is new (kQuestReset): from the host, empty; from the server, to the others and back to the host, the host's player id.
 	struct QuestReset
 	{
 		std::uint32_t playerId = 0;
 		bool operator==(const QuestReset&) const = default;
 	};
+
+	// A shared quest's reward (docs/DESIGN.md, "Quests", "Rewards"): an item our player got from nothing in a conversation
+	// for that quest, and how many. kQuestReward from the player who got it (playerId 0), kRemoteQuestReward from the
+	// server to the others (that player's id). Never kept: a game that joins later gets only rewards said after.
+	struct QuestReward
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t questId = 0;
+		std::uint32_t itemId = 0;
+		std::uint32_t count = 0;  // 1 to MAX_REWARD_COUNT
+		bool operator==(const QuestReward&) const = default;
+	};
+	inline constexpr std::uint32_t MAX_REWARD_COUNT = 1'000'000;
 
 	// One alias of a quest, a reference alias or a location alias, as the host's game holds it filled (docs/DESIGN.md,
 	// "Quests", "Runs and aliases"). aliasId is the quest's own numbering (the same in every game that has the quest);
@@ -1736,7 +1746,7 @@ namespace Protocol
 	inline constexpr float MAX_HOLD_REACH = 4096.0f;
 
 	// What names a loose object. kRef: a reference of the load order (its form id, translated at the edge). kDrop: a
-	// dropped item's copy by its drop id (the drops' change on the other line), refused until the two meet.
+	// dropped item's copy by its drop id: not sent yet, refused.
 	enum class ObjectKind : std::uint8_t
 	{
 		kRef = 0,
@@ -2898,7 +2908,7 @@ namespace Protocol
 		return msg;
 	}
 
-	// kQuests, kRemoteQuests, kQuestAnswer: playerId (kRemoteQuests only), a count (1 to MAX_QUEST_BATCH), then each
+	// kQuests, kQuestWorld, kRemoteQuests, kQuestAnswer: playerId (kRemoteQuests only), a count (1 to MAX_QUEST_BATCH), then each
 	// entry: questId, kind, index, value, stage. None for an empty batch, a kind not known, an objective state past
 	// OBJECTIVE_STATE_MAX, or an answer past ANSWER_MAX. Encode writes at most MAX_QUEST_BATCH entries (Batches splits).
 	inline std::vector<std::uint8_t> Encode(const QuestBatch& a_msg, MessageType a_type)
@@ -2937,7 +2947,7 @@ namespace Protocol
 	inline std::optional<QuestBatch> DecodeQuestBatch(std::span<const std::uint8_t> a_data)
 	{
 		const auto type = PeekType(a_data);
-		if (type != MessageType::kQuests && type != MessageType::kRemoteQuests && type != MessageType::kQuestAnswer) {
+		if (type != MessageType::kQuests && type != MessageType::kQuestWorld && type != MessageType::kRemoteQuests && type != MessageType::kQuestAnswer) {
 			return std::nullopt;
 		}
 		Reader r{ a_data };
@@ -2962,8 +2972,7 @@ namespace Protocol
 				return std::nullopt;
 			}
 			const bool badValue = type == MessageType::kQuestAnswer ? e.value > QuestEntry::ANSWER_MAX
-			                                                         : (e.kind == QuestEntry::kObjective && e.value > QuestEntry::OBJECTIVE_STATE_MAX) ||
-			                                                               (e.kind == QuestEntry::kStage && e.value > QuestEntry::OVER);
+			                                                         : (e.kind == QuestEntry::kObjective && e.value > QuestEntry::OBJECTIVE_STATE_MAX);
 			if (badValue) {
 				return std::nullopt;
 			}
@@ -2997,6 +3006,41 @@ namespace Protocol
 			msg.playerId = r.U32();
 		}
 		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kQuestReward (no player id: the server knows whose it is) or kRemoteQuestReward (that player's id first): questId,
+	// itemId, count. None for no quest or no item, a count of 0 or past MAX_REWARD_COUNT, or bytes after it.
+	inline std::vector<std::uint8_t> Encode(const QuestReward& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteQuestReward) {
+			w.U32(a_msg.playerId);
+		}
+		w.U32(a_msg.questId);
+		w.U32(a_msg.itemId);
+		w.U32(a_msg.count);
+		return w.Data();
+	}
+
+	inline std::optional<QuestReward> DecodeQuestReward(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kQuestReward && type != MessageType::kRemoteQuestReward) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		QuestReward msg;
+		if (type == MessageType::kRemoteQuestReward) {
+			msg.playerId = r.U32();
+		}
+		msg.questId = r.U32();
+		msg.itemId = r.U32();
+		msg.count = r.U32();
+		if (!r.Ok() || !r.AtEnd() || msg.questId == 0 || msg.itemId == 0 || msg.count == 0 || msg.count > MAX_REWARD_COUNT) {
 			return std::nullopt;
 		}
 		return msg;

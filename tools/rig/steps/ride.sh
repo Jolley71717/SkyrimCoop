@@ -1,5 +1,5 @@
 #!/bin/bash
-# steps/ride.sh: the rig step `ride` (protocol 12, docs/DESIGN.md "Riding"), sourced by steps.sh. A friend who rides a
+# steps/ride.sh: the rig step `ride` (protocol 14, docs/DESIGN.md "Riding"), sourced by steps.sh. A friend who rides a
 # horse is shown riding it: their stand-in is seated, by the engine, on the other game's copy of that horse, carried in
 # its saddle as it goes, and gets off with them; an NPC that rides is shown the same way on a horse of the load order,
 # and the horse goes with its rider's game. Not run in a game yet.

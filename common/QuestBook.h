@@ -83,7 +83,7 @@ public:
 			said.value = 0;
 			said.stage = 0;
 		} else if (said.kind == Entry::kStage) {
-			said.value = said.value == Entry::OVER ? Entry::OVER : 0;
+			said.value = 0;
 			said.stage = 0;
 		}
 		auto it = quests.find(said.questId);

@@ -23,6 +23,7 @@
 #include "game/PlayerActions.h"
 #include "game/Pickups.h"
 #include "game/Traps.h"
+#include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
@@ -277,6 +278,7 @@ namespace Session
 					Shots::Started(playerId);
 					WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
 					QuestSync::Welcomed(playerId, playerId == hostId);  // ... and its quests (the host's game says its own)
+					QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
 					WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
 					Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again
 					LootSync::Welcomed(playerId);    // ... and its loot: the moves this world lacks asked for
@@ -305,6 +307,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && msg->playerId != playerId) {
 					names[msg->playerId] = msg->name;
 					RemotePlayers::Joined(msg->playerId, msg->name);
+					QuestSync::PlayerJoined(msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kPlayerLeft:
@@ -320,6 +323,7 @@ namespace Session
 					Party::Left(msg->playerId);
 					LooseObjects::Left(msg->playerId);
 					Conversations::Left(msg->playerId);
+					QuestSync::PlayerLeft(msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kRemoteState:
@@ -369,8 +373,18 @@ namespace Session
 				}
 				break;
 			case Protocol::MessageType::kQuestReset:
-				if (const auto msg = Protocol::DecodeQuestReset(a_data, true); msg && welcomed && msg->playerId != playerId) {
-					QuestSync::HostReset(msg->playerId);
+				if (const auto msg = Protocol::DecodeQuestReset(a_data, true); msg && welcomed) {
+					if (msg->playerId != playerId) {
+						QuestSync::HostReset(msg->playerId);
+						QuestRewards::HostReset(msg->playerId);  // ... and the rewards heard from its world before are dropped
+					} else {
+						QuestSync::ResetEchoed();  // our own reset, back from the server after every word it passed on before it
+					}
+				}
+				break;
+			case Protocol::MessageType::kRemoteQuestReward:
+				if (const auto msg = Protocol::DecodeQuestReward(a_data); msg && welcomed && msg->playerId != playerId) {
+					QuestRewards::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kRemoteClock:
@@ -772,6 +786,7 @@ namespace Session
 		RemotePlayers::Clear();
 		WorldObjects::Clear();
 		QuestSync::Clear();
+		QuestRewards::Clear();
 		WorldClock::Clear();
 		Conversations::Clear();
 		LootSync::Clear();
@@ -831,6 +846,7 @@ namespace Session
 			SendOurs(Clock::now());
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			QuestSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			QuestRewards::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the quests: a reward goes after its stage
 			WorldClock::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			Conversations::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			LootSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });

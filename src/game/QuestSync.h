@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/RewardRules.h"
 
 #include <cstdint>
 #include <functional>
@@ -19,8 +20,8 @@ namespace SKSE
 // (TESQuestStartStopEvent), and, polled every second, the objectives and ends of the shared quests that run and the
 // references and locations their aliases hold. Each is reported when the session doesn't know it yet. The session's
 // word is made here where this game is behind, by the game's own console commands (setstage, SetObjectiveDisplayed,
-// SetObjectiveCompleted, CompleteQuest), a stage at a time, so each quest's own scripts run here as they ran in the game
-// that did the step. The host's game says its world's quests at its welcome and after each load (kQuestReset, then its
+// SetObjectiveCompleted, SetObjectiveFailed, CompleteQuest; a failed end by the quest's own flag), a stage at a time,
+// so each quest's own scripts run here as they ran in the game that did the step. The host's game says its world's quests at its welcome and after each load (kQuestReset, then its
 // runs and its snapshot): the host's save is the world.
 //
 // Runs: the host's game says each shared quest and radiant job it starts (kQuestRun) with the references and locations
@@ -49,7 +50,25 @@ namespace QuestSync
 	void Heard(const Protocol::QuestBatch& a_batch);
 	void Answered(const Protocol::QuestBatch& a_batch);
 	void HostReset(std::uint32_t a_hostId);
+	// The host's game: its own reset back from the server (kQuestReset with our id), after every word the server passed
+	// on before it; other players' words are made again from here.
+	void ResetEchoed();
 	void HeardRun(const Protocol::QuestRun& a_run);
+
+	// A friend joined or left the session (kPlayerJoined, kPlayerLeft): a stage that moves the player is judged by how
+	// near its doer was as its word came, and a stage held for a friend who left is given up (QuestRules::Maker).
+	void PlayerJoined(std::uint32_t a_playerId);
+	void PlayerLeft(std::uint32_t a_playerId);
+
+	// For quest rewards (src/game/QuestRewards.h): what this game is with a quest (shared here, started, the session's
+	// stages of it still to make, the last one made), whether the session shares a quest here, and whether this game
+	// makes other players' words now (not while the host's game waits for its reset to come back: they are the old
+	// world's).
+	[[nodiscard]] RewardRules::QuestHere QuestHere(std::uint32_t a_questId);
+	[[nodiscard]] bool SharesQuest(std::uint32_t a_questId);
+	[[nodiscard]] bool HearsOthers();
+	// Whether this game is the session's host (its world is the session's).
+	[[nodiscard]] bool HostsWorld();
 
 	// A save is about to load: the alias records rewritten for a run's start are put back.
 	void BeforeLoad();
