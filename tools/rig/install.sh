@@ -20,6 +20,7 @@
 #   versionlib-1-7-104-0.bin                      <game>\Data\SKSE\Plugins\ (Address Library v13; only this game's file)
 #   CrashLogger.dll, CrashLogger.pdb, msdia140.dll <game>\Data\SKSE\Plugins\ (Crash Logger 1.27.0)
 #   SkyrimCoop.dll, SkyrimCoop.pdb, SkyrimCoop.ini <game>\Data\SKSE\Plugins\
+#   the texts (dist/lang)                        <game>\Data\SKSE\Plugins\SkyrimCoop\lang\
 #   Menu.swf (the mod's menu; a build without one has no menu) <game>\Data\Interface\SkyrimCoop\
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 set -u
@@ -107,6 +108,8 @@ cp -p "$build/SkyrimCoop.dll" "$build/SkyrimCoop.pdb" "$payload/Data/SKSE/Plugin
 if [ -f "$build/Menu.swf" ]; then
 	mkdir -p "$payload/Data/Interface/SkyrimCoop" && cp -p "$build/Menu.swf" "$payload/Data/Interface/SkyrimCoop/" || exit 1
 fi
+# the mod's texts in every language, as the release has them
+mkdir -p "$payload/Data/SKSE/Plugins/SkyrimCoop/lang" && cp -p "$REPO"/dist/lang/*.txt "$payload/Data/SKSE/Plugins/SkyrimCoop/lang/" || exit 1
 # the rig's ini: the shipped one with the developer channel on
 sed 's/^bDevChannel = false/bDevChannel = true/' "$REPO/dist/SkyrimCoop.ini" > "$payload/Data/SKSE/Plugins/SkyrimCoop.ini"
 grep -q '^bDevChannel = true' "$payload/Data/SKSE/Plugins/SkyrimCoop.ini" || { say "could not turn the developer channel on in the rig's ini"; exit 1; }

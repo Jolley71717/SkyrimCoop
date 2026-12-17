@@ -45,6 +45,20 @@ menu_ini() {
 	else vmssh "(Get-FileHash -Algorithm MD5 -LiteralPath '$VM_GAME/$MENU_INI').Hash" | tr -d '[:space:]' | tr 'A-F' 'a-f'; fi
 }
 
+# menu_keep_ini <who> / menu_put_ini <who>: a copy of the ini outside the game folder, and back over it when the step left
+# it changed. install.ps1's undo leaves a changed file alone, so a failed step must not be what breaks the restore.
+menu_keep_ini() {
+	if [ "$1" = host ]; then cp -p "$HOST_GAME/$MENU_INI" "$A_OUT/menu-ini.kept" 2>/dev/null
+	else vmssh "Copy-Item -LiteralPath '$VM_GAME/$MENU_INI' -Destination (Join-Path \$env:TEMP 'menu-ini.kept') -Force; 'kept'" | grep -q kept; fi
+}
+menu_put_ini() {
+	[ "$(menu_ini "$1")" != "$2" ] || return 0
+	if [ "$1" = host ]; then cp -p "$A_OUT/menu-ini.kept" "$HOST_GAME/$MENU_INI"
+	else vmssh "Copy-Item -LiteralPath (Join-Path \$env:TEMP 'menu-ini.kept') -Destination '$VM_GAME/$MENU_INI' -Force" >/dev/null; fi
+	if [ "$(menu_ini "$1")" = "$2" ]; then echo "     $1: SkyrimCoop.ini was changed: the copy from before the step is back"
+	else rig_fault state "$1: SkyrimCoop.ini is put back" "it still differs"; fi
+}
+
 # menu_turn <who> <row id>: Right changes the setting, Left puts it back
 menu_turn() {
 	local v0 v1 v2
@@ -62,7 +76,7 @@ menu_pick() {
 }
 
 menu_settings() {
-	local w=$1 r id v0 v1 n ids
+	local w=$1 r id v0 v1 w0 w1 n ids
 	menu_choose "$w" settings; r=$(dc "$w" menu)
 	expect_eq "$w: the settings page" "$(field page "$r")" settings
 	sleep "$MENU_LOOK"
@@ -71,9 +85,12 @@ menu_settings() {
 	expect_eq "$w: settings: bRunInBackground changes and goes back" "$(menu_value set:bRunInBackground "$(menu_press "$w" right left)")" "$v0"
 
 	# the language: the menu's own words change at once
-	v0=$(menu_value set:sLanguage "$r")
+	v0=$(menu_value set:sLanguage "$r"); w0=$(field titleWidth "$r")
 	menu_pick "$w" set:sLanguage option:de; v1=$(menu_value set:sLanguage "$(dc "$w" menu)")
 	expect_eq "$w: settings: the language is German" "$v1" Deutsch
+	# the reply holds no text: "Einstellungen" is wider than "Settings"
+	w1=$(field titleWidth "$(dc "$w" menu)")
+	if is_num "$w0" && is_num "$w1" && [ "$w1" != "$w0" ]; then pass "$w: settings: the page is drawn in German" "title $w0, then $w1 wide"; else fail "$w: settings: the page is drawn in German" "title '$w0', then '$w1' wide"; fi
 	sleep "$MENU_LOOK"
 	menu_choose "$w" set:sLanguage; n=$(menu_language_row "$v0" "$(dc "$w" menu)")
 	if [ -n "$n" ] && menu_choose "$w" "$n"; then expect_eq "$w: settings: the language is back" "$(menu_value set:sLanguage "$(dc "$w" menu)")" "$v0"
@@ -194,11 +211,14 @@ menu_play() {
 }
 
 step_menu() {
-	local w
+	local w hini vini
+	hini=$(menu_ini host); vini=$(menu_ini vm)
+	for w in host vm; do menu_keep_ini $w || { rig_fault state "$w: SkyrimCoop.ini is copied before the step" "no copy made"; return; }; done
 	for w in host vm; do dc $w 'session leave' >/dev/null; done; dc host 'steam stophost' >/dev/null; sleep 3
 	for w in host vm; do menu_walk $w; done
 	menu_play
 	for w in host vm; do menu_is $w open 1 && menu_shut $w; dc $w 'keys off' >/dev/null; done
+	menu_put_ini host "$hini"; menu_put_ini vm "$vini"
 }
 
 # --- self-test ---------------------------------------------------------------------------------------------------
@@ -223,5 +243,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "menu_turn: one that never changes fails" "$(menu_turn host set:bHost | grep -c '^FAIL')" 1
 	t "menu_turn: one that is not there fails" "$(menu_turn host set:bSteam | grep -c '^FAIL')" 1
 	t "menu_language_row: the game's language is the first" "$(menu_language_row "Game's language" 'open=1 page=options focus=back rows=option::Chosen,option:en,option:de,back')" "option:"
+	HOST_GAME=$d/game; mkdir -p "$HOST_GAME/Data/SKSE/Plugins" "$A_OUT"; printf 'sLanguage =\r\n' > "$HOST_GAME/$MENU_INI"
+	h=$(menu_ini host); menu_keep_ini host; echo changed >> "$HOST_GAME/$MENU_INI"; menu_put_ini host "$h" >/dev/null
+	t "menu_put_ini: the ini is back byte for byte" "$(menu_ini host)" "$h"
+	t "menu_put_ini: one that is as it was is left alone" "$(menu_put_ini host "$h")" ""
 	rm -rf "$d"; exit $bad
 fi
