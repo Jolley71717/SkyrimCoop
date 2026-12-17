@@ -99,6 +99,7 @@ namespace RemotePlayers
 			Stride            stride;  // main thread
 			ActorEngine::Body body;  // the update hook's alone: how the engine last moved the stand-in (ActorEngine.h)
 			Gait::StuckWatch  stuck;  // under lock
+			Gait::DriftWatch  sneakDrift, sprintDrift;  // under lock
 		};
 
 		std::mutex                                lock;  // players' buffers and graph state, byActor and retiring
@@ -376,6 +377,7 @@ namespace RemotePlayers
 		IdlePickFn                 originalIdlePick = nullptr;
 		std::atomic<std::uint64_t> posesKept{ 0 };  // picks not made for stand-ins (dev `standins`: posesKept=)
 		std::atomic<std::uint64_t> freed{ 0 };      // graphs freed by FreeStuck (freed=)
+		std::atomic<std::uint64_t> retold{ 0 };     // sneaks and sprints told again by Compare (retold=)
 
 		// A stand-in of ours, in the world or on its way out, by its form id too: the game may have put another actor where a
 		// freed one was. Under lock.
@@ -443,6 +445,35 @@ namespace RemotePlayers
 			}
 			process->StopCurrentIdle(a_actor, true);
 			return true;
+		}
+
+		// Compares what a stand-in's graph does with what it was told, after it was told: its IsSneaking and IsSprinting. One
+		// that took the event and left the state since (or never came to it) is told again at the next update.
+		void Compare(RE::Actor* a_actor, std::uint32_t a_player)
+		{
+			bool sneaks = false, sprints = false;
+			const bool hasSneak = a_actor->GetGraphVariableBool(Name("IsSneaking"), sneaks);
+			const bool hasSprint = a_actor->GetGraphVariableBool(Name("IsSprinting"), sprints);
+			std::scoped_lock l{ lock };
+			const auto       player = players.find(a_player);
+			if (player == players.end() || player->second.standInId != a_actor->GetFormID() || player->second.shown.inAir) {
+				return;
+			}
+			auto&      remote = player->second;
+			const auto now = Clock::now();
+			const auto check = [&](bool a_has, Gait::DriftWatch& a_watch, bool& a_told, bool a_reads, std::string_view a_what) {
+				if (!a_has || !a_watch.Check(a_told, a_reads, now)) {
+					return;
+				}
+				const auto count = ++retold;
+				if (count <= 20) {
+					logs::info("Players: player {}'s stand-in {:08X} was told {} {} and reads {}: told again ({} so far)", a_player, remote.standInId, a_what, a_told ? 1 : 0,
+						a_reads ? 1 : 0, count);
+				}
+				a_told = a_reads;  // what it shows: Gait::Next sends the event again
+			};
+			check(hasSneak, remote.sneakDrift, remote.shown.sneaking, sneaks, "sneaking");
+			check(hasSprint, remote.sprintDrift, remote.shown.sprinting, sprints, "sprinting");
 		}
 
 		void UpdateHook(RE::Actor* a_this, float a_delta)
@@ -517,6 +548,9 @@ namespace RemotePlayers
 			a_this->UpdateNoAI(a_delta);
 			if (sample && eventsHere) {
 				TellGraph(a_this, playerId, step, was);
+			}
+			if (sample) {
+				Compare(a_this, playerId);
 			}
 		}
 
@@ -1056,8 +1090,8 @@ namespace RemotePlayers
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
 			deleted += grave.deleted ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) driven speed={} direction={} channels={} posesKept={} freed={} from={} {}", players.size(),
-			standIns.load(), graveyard.size(), disabled, deleted, speedsDriven.load(), directionsDriven.load(), drive.Size(), posesKept.load(), freed.load(), eventsFromTick ? "tick" : "hook", ActorEngine::Describe());
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) driven speed={} direction={} channels={} posesKept={} freed={} retold={} from={} {}", players.size(),
+			standIns.load(), graveyard.size(), disabled, deleted, speedsDriven.load(), directionsDriven.load(), drive.Size(), posesKept.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
 		// rig's `forms` step checks an item is on the actor). Read before the lock: the game's inventory has its own.

@@ -94,6 +94,43 @@ namespace Gait
 		std::optional<Clock::time_point> since;
 	};
 
+	// Whether the graph has really done what it was told: one state of it (a sneak, a sprint) against what it was last told.
+	// True when they have differed for DRIFT: it is to be told again. At most DRIFT_TRIES times until they agree or it is
+	// told something else, so a graph that never takes it is not told for ever.
+	inline constexpr std::chrono::milliseconds DRIFT{ 700 };
+	inline constexpr int                       DRIFT_TRIES = 3;
+	class DriftWatch
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+
+		[[nodiscard]] bool Check(bool a_told, bool a_reads, Clock::time_point a_now)
+		{
+			if (a_told == a_reads || (since && told != a_told)) {
+				since.reset();
+				tries = 0;
+			}
+			if (a_told == a_reads) {
+				return false;
+			}
+			told = a_told;
+			if (!since) {
+				since = a_now;
+			}
+			if (tries >= DRIFT_TRIES || a_now - *since < DRIFT) {
+				return false;
+			}
+			since = a_now;
+			++tries;
+			return true;
+		}
+
+	private:
+		std::optional<Clock::time_point> since;
+		bool                             told = false;
+		int                              tries = 0;
+	};
+
 	// What the graph shows when it turned a_refused away out of a step from a_was to a_shown. A start it did not take is
 	// not shown, and is sent again. A stop it did not take had nothing to stop (a walk that stops ends the sprint too): it
 	// is done, or it would be sent again every frame and the rest would stay shown with it.

@@ -110,3 +110,21 @@ TEST("gait: a graph an animation holds a second into a walk is stuck, once each 
 	CHECK(!watch.Check(true, false, t0 + 2500ms));  // a pose while it stands is no harm
 	CHECK(!watch.Check(true, true, t0 + 3300ms));
 }
+
+TEST("gait: a sneak or sprint the graph does not show is told again, three times at most")
+{
+	using namespace std::chrono_literals;
+	Gait::DriftWatch watch;
+	const auto       t0 = Gait::DriftWatch::Clock::time_point{};
+	CHECK(!watch.Check(true, false, t0));
+	CHECK(!watch.Check(true, false, t0 + 600ms));  // still on its way into it
+	CHECK(watch.Check(true, false, t0 + 700ms));
+	CHECK(!watch.Check(true, false, t0 + 1300ms));
+	CHECK(watch.Check(true, false, t0 + 1400ms));
+	CHECK(watch.Check(true, false, t0 + 2100ms));
+	CHECK(!watch.Check(true, false, t0 + 9000ms));  // it does not take it
+	CHECK(!watch.Check(false, true, t0 + 9100ms));  // told the other thing: counted anew
+	CHECK(watch.Check(false, true, t0 + 9800ms));
+	CHECK(!watch.Check(false, false, t0 + 9900ms));
+	CHECK(!watch.Check(false, true, t0 + 10000ms));
+}
