@@ -28,6 +28,13 @@ TEST("IniFile: keys match exactly, not as a prefix, and only the first match cha
 	CHECK(IniFile::SetValue(before, "bVoice", "x") == before + "bVoice = x\n");
 }
 
+TEST("IniFile: a value set and emptied again leaves the file byte for byte")
+{
+	const std::string before = "sPassword =\r\nsLanguage =\r\n";
+	CHECK(IniFile::SetValue(before, "sLanguage", "de") == "sPassword =\r\nsLanguage = de\r\n");
+	CHECK(IniFile::SetValue(IniFile::SetValue(before, "sLanguage", "de"), "sLanguage", "") == before);
+}
+
 TEST("IniFile: a commented-out key is not the key")
 {
 	const std::string before = "# bHost = true\n; bHost = true\n[Section]\n";

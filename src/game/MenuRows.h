@@ -118,8 +118,12 @@ namespace MenuRows
 		}
 		if (a_row.key == "sLanguage") {
 			std::vector<Option> out{ { "", Text::Get("value.game_language") } };
+			// Not one the game's font can't draw: its name and then every text would be boxes. The ini still takes it, for
+			// a player with a font mod.
 			for (const auto& [code, name] : LANGUAGES) {
-				out.push_back({ std::string{ code }, std::string{ name } });
+				if (Text::GameDraws(code)) {
+					out.push_back({ std::string{ code }, std::string{ name } });
+				}
 			}
 			return out;
 		}
