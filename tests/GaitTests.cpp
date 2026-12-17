@@ -52,21 +52,47 @@ TEST("gait: sprinting, sneaking and a jump each start and end with their own eve
 	CHECK(step.events == std::vector<std::string_view>{ "SneakStop" });
 
 	// A jump on the move is the directional one, a jump standing still the standing one; landing ends both.
-	step = Gait::Next(step.shown, Moving(300.0f, Protocol::kJumping), false);
+	const auto air = [](std::initializer_list<float> a_rises) {
+		Gait::Air out;
+		for (const float rise : a_rises) {
+			out.See(true, rise);
+		}
+		return out;
+	};
+	step = Gait::Next(step.shown, Moving(300.0f, Protocol::kJumping), false, air({ 300.0f }));
 	CHECK(step.events == std::vector<std::string_view>{ "JumpDirectionalStart" });
 	step = Gait::Next(step.shown, Moving(300.0f), false);
-	CHECK(step.events == std::vector<std::string_view>{ "JumpLand" });
-	const auto standing = Gait::Next({}, Moving(0.0f, Protocol::kJumping), false);
+	CHECK(step.events == std::vector<std::string_view>{ "JumpLandEnd" });  // no speed down: no landing pose
+	const auto standing = Gait::Next({}, Moving(0.0f, Protocol::kJumping), false, air({ 300.0f }));
 	CHECK(standing.events == std::vector<std::string_view>{ "JumpStandingStart" });
+	// the top of a jump is still the jump, and how hard it lands is its fastest way down, a walker's and a stander's
+	CHECK(Gait::Next(standing.shown, Moving(0.0f, Protocol::kJumping), false, air({ 300.0f, 0.0f })).events.empty());
+	CHECK(Gait::Next(standing.shown, Moving(0.0f), false, air({ 300.0f, -300.0f, -10.0f })).events == std::vector<std::string_view>{ "JumpLand" });
+	CHECK(Gait::Next(standing.shown, Moving(300.0f), false, air({ 300.0f, -300.0f })).events == std::vector<std::string_view>{ "JumpLandDirectional" });
+	// a slip off a rock or a step down is neither a jump nor a landing; a real fall is a fall
+	const auto slip = Gait::Next({}, Moving(300.0f, Protocol::kJumping), false, air({ 100.0f, -250.0f }));
+	CHECK(slip.events.empty());
+	CHECK(!slip.shown.inAir);
+	CHECK(Gait::Next(slip.shown, Moving(300.0f), false, air({ -250.0f })).events.empty());
+	CHECK(Gait::Next({}, Moving(300.0f, Protocol::kJumping), false, air({ -400.0f })).events == std::vector<std::string_view>{ "JumpFallDirectional" });
+	CHECK(Gait::Next({}, Moving(0.0f, Protocol::kJumping), false, air({ -400.0f })).events == std::vector<std::string_view>{ "JumpFall" });
+	// a fall before the last landing is not counted to the next
+	Gait::Air twice;
+	twice.See(true, -600.0f);
+	twice.See(false, 0.0f);
+	twice.See(true, -50.0f);
+	CHECK(twice.fall == 50.0f);
 }
 
 TEST("gait: a friend whose states stopped coming stands: legs, sprint and jump stop, a sneak stays")
 {
+	Gait::Air jumping;
+	jumping.See(true, 300.0f);
 	auto step = Gait::Next({}, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking), false);
-	step = Gait::Next(step.shown, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking | Protocol::kJumping), false);
+	step = Gait::Next(step.shown, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking | Protocol::kJumping), false, jumping);
 	const auto held = Gait::Next(step.shown, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking | Protocol::kJumping), true);
 	CHECK(Has(held, "SprintStop"));
-	CHECK(Has(held, "JumpLand"));
+	CHECK(Has(held, "JumpLandEnd"));
 	CHECK(!Has(held, "SneakStop"));
 	CHECK(held.speed == 0.0f);
 	CHECK(!held.shown.moving);

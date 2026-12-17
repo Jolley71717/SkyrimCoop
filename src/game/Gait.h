@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -37,12 +38,42 @@ namespace Gait
 		Shown                         shown;             // what it shows after them
 	};
 
+	// What a friend off the ground does, from how fast it goes up and down its path. The flag says only that nothing is
+	// under its feet, and one who slips off a rock or steps down a ledge is not jumping. The game's rules for a person
+	// (Skyrim.esm's idles under ActionFall and ActionLand, JumpLandDirectional's the same 200): it shows a fall only
+	// when faster down than FALL, and a landing pose only from one faster than HARD; any other landing is JumpLandEnd.
+	// A jump's own action has no speed to ask for (the button starts it): JUMP is between a jump's start and a step up.
+	inline constexpr float JUMP = 200.0f;  // units a second
+	inline constexpr float FALL = 350.0f;
+	inline constexpr float HARD = 200.0f;
+	struct Air
+	{
+		float rise = 0.0f;  // now, up
+		float fall = 0.0f;  // the fastest down since it left the ground: what it lands with
+
+		void See(bool a_inAir, float a_rise)
+		{
+			if (a_inAir && !inAir) {
+				fall = 0.0f;
+			}
+			inAir = a_inAir;
+			rise = a_inAir ? a_rise : 0.0f;
+			if (a_inAir) {
+				fall = std::max(fall, -a_rise);
+			}
+		}
+
+	private:
+		bool inAir = false;
+	};
+
 	// The events that take a graph showing a_was to what a_state says, and the variables to set. a_held: the friend's
 	// states stopped coming and the stand-in stands (StateBuffer's held), so its legs stop too.
-	[[nodiscard]] inline Step Next(const Shown& a_was, const Protocol::PlayerState& a_state, bool a_held)
+	[[nodiscard]] inline Step Next(const Shown& a_was, const Protocol::PlayerState& a_state, bool a_held, const Air& a_air = {})
 	{
 		Step step;
-		const bool inAir = (a_state.flags & Protocol::kJumping) != 0;
+		// Shown in the air only once it jumps or falls, and then until it lands.
+		const bool inAir = (a_state.flags & Protocol::kJumping) != 0 && (a_was.inAir || a_air.rise > JUMP || a_air.rise < -FALL);
 		Shown      now{
 				 .moving = !a_held && a_state.speed > MOVING,
 				 .sneaking = (a_state.flags & Protocol::kSneaking) != 0,
@@ -53,9 +84,13 @@ namespace Gait
 			step.events.push_back(now.sneaking ? "SneakStart" : "SneakStop");
 		}
 		if (now.inAir && !a_was.inAir) {
-			step.events.push_back(now.moving ? "JumpDirectionalStart" : "JumpStandingStart");
+			if (a_air.rise > 0.0f) {
+				step.events.push_back(now.moving ? "JumpDirectionalStart" : "JumpStandingStart");
+			} else {
+				step.events.push_back(now.moving ? "JumpFallDirectional" : "JumpFall");
+			}
 		} else if (!now.inAir && a_was.inAir) {
-			step.events.push_back("JumpLand");
+			step.events.push_back(a_held || a_air.fall <= HARD ? "JumpLandEnd" : now.moving ? "JumpLandDirectional" : "JumpLand");
 		}
 		if (now.sprinting != a_was.sprinting) {
 			step.events.push_back(now.sprinting ? "SprintStart" : "SprintStop");
@@ -141,7 +176,7 @@ namespace Gait
 				a_shown.sneaking = a_was.sneaking;
 			} else if (event == "SprintStart") {
 				a_shown.sprinting = a_was.sprinting;
-			} else if (event == "JumpStandingStart" || event == "JumpDirectionalStart") {
+			} else if (event == "JumpStandingStart" || event == "JumpDirectionalStart" || event == "JumpFall" || event == "JumpFallDirectional") {
 				a_shown.inAir = a_was.inAir;
 			}
 		}

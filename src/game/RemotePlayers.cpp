@@ -106,7 +106,9 @@ namespace RemotePlayers
 			Stride            stride;  // main thread
 			ActorEngine::Body body;  // the update hook's alone: how the engine last moved the stand-in (ActorEngine.h)
 			Gait::StuckWatch  stuck;  // under lock
-			Gait::DriftWatch  sneakDrift, sprintDrift;  // under lock
+			Gait::DriftWatch  sneakDrift, sprintDrift, airDrift;  // under lock
+			Gait::Air         air;        // under lock: how it goes up and down while off the ground
+			std::string       lastTold;   // under lock: the last event its graph was sent
 		};
 
 		std::mutex                                lock;  // players' buffers and graph state, byActor and retiring
@@ -357,6 +359,7 @@ namespace RemotePlayers
 					a_step.events.size(), refused.empty() ? "" : "; turned away " + refused);
 			}
 			remote.takenEvents += taken;
+			remote.lastTold = a_step.events.back();
 			if (!refused.empty()) {
 				remote.shown = Gait::After(a_was, a_step.shown, turned);
 				++remote.refusedEvents;
@@ -433,12 +436,14 @@ namespace RemotePlayers
 		{
 			bool driven = false;
 			(void)a_actor->GetGraphVariableBool(Name("bAnimationDriven"), driven);
+			std::string told;
 			{
 				std::scoped_lock l{ lock };
 				const auto       player = players.find(a_player);
 				if (player == players.end() || !player->second.stuck.Check(driven, a_moving, Clock::now())) {
 					return false;
 				}
+				told = player->second.lastTold;
 			}
 			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			if (!process || !process->high || !process->middleHigh) {
@@ -447,23 +452,45 @@ namespace RemotePlayers
 			const auto idle = process->middleHigh->lastIdlePlayed;
 			const auto count = ++freed;
 			if (count <= 20) {
-				logs::info("Players: player {}'s stand-in {:08X} glided, its graph held by an animation (last idle {:08X}): stopped ({} so far)", a_player,
-					a_actor->GetFormID(), idle ? idle->GetFormID() : 0, count);
+				logs::info("Players: player {}'s stand-in {:08X} glided, its graph held by an animation (last idle {:08X}, last told {}): stopped ({} so far):{}", a_player,
+					a_actor->GetFormID(), idle ? idle->GetFormID() : 0, told.empty() ? "nothing" : told, count, GraphReadings(a_actor));
 			}
 			process->StopCurrentIdle(a_actor, true);
 			return true;
 		}
 
 		// Compares what a stand-in's graph does with what it was told, after it was told: its IsSneaking and IsSprinting. One
-		// that took the event and left the state since (or never came to it) is told again at the next update.
+		// that took the event and left the state since (or never came to it) is told again at the next update. One still in a
+		// jump (bInJumpState) whose friend is on the ground is told the jump's end.
 		void Compare(RE::Actor* a_actor, std::uint32_t a_player)
 		{
 			bool sneaks = false, sprints = false;
 			const bool hasSneak = a_actor->GetGraphVariableBool(Name("IsSneaking"), sneaks);
 			const bool hasSprint = a_actor->GetGraphVariableBool(Name("IsSprinting"), sprints);
+			bool jumps = false;
+			(void)a_actor->GetGraphVariableBool(Name("bInJumpState"), jumps);
+			bool land = false;
+			{
+				std::scoped_lock l{ lock };
+				const auto       player = players.find(a_player);
+				if (player == players.end() || player->second.standInId != a_actor->GetFormID() || player->second.shown.inAir) {
+					return;
+				}
+				land = jumps && player->second.airDrift.Check(false, true, Clock::now());
+				if (!jumps) {
+					(void)player->second.airDrift.Check(false, false, Clock::now());
+				}
+			}
+			if (land) {
+				const bool taken = a_actor->NotifyAnimationGraph(Name("JumpLandEnd"));
+				if (const auto count = ++retold; count <= 20) {
+					logs::info("Players: player {}'s stand-in {:08X} is still in a jump on the ground: told JumpLandEnd ({}; {} so far)", a_player,
+						a_actor->GetFormID(), taken ? "taken" : "turned away", count);
+				}
+			}
 			std::scoped_lock l{ lock };
 			const auto       player = players.find(a_player);
-			if (player == players.end() || player->second.standInId != a_actor->GetFormID() || player->second.shown.inAir) {
+			if (player == players.end() || player->second.standInId != a_actor->GetFormID()) {
 				return;
 			}
 			auto&      remote = player->second;
@@ -512,7 +539,8 @@ namespace RemotePlayers
 							velocity = { way[0], way[1], way[2] };
 							body = remote.body;
 							was = remote.shown;
-							step = Gait::Next(remote.shown, sample->state, sample->held);
+							remote.air.See((sample->state.flags & Protocol::kJumping) != 0, velocity.z);
+							step = Gait::Next(remote.shown, sample->state, sample->held, remote.air);
 							if (eventsHere) {
 								remote.shown = step.shown;  // else the tick tells the graph (TellGraph from Frame)
 							}
@@ -936,7 +964,7 @@ namespace RemotePlayers
 				{
 					std::scoped_lock l{ lock };
 					was = remote.shown;
-					step = Gait::Next(was, sample->state, sample->held);
+					step = Gait::Next(was, sample->state, sample->held, remote.air);
 					remote.shown = step.shown;
 				}
 				TellGraph(actor.get(), id, step, was);
