@@ -149,7 +149,7 @@ Not designed yet (phase 5). The aim is that every quest is shared: the stage adv
 
 ## The menu
 
-Not designed yet. Phase 1 uses the ini and a key or console commands. A menu in the game (host, invite, join a friend, who is here) comes later. Skyrim's menus are Flash files in ActionScript 2, built from source like everything else; no compiled menu file is committed.
+F1 opens it: host, invite, join a friend or an address, leave, who is here, and every setting. The plugin draws it itself on an empty movie the build makes, so there is no ActionScript to build and no compiled file in the repository. [MENU.md](MENU.md) has the details. Not seen in the game yet.
 
 ## Decisions to confirm
 

@@ -145,6 +145,11 @@ $langFiles = @(Get-ChildItem (Join-Path $root 'dist\lang') -Filter '*.txt' -File
 if (-not ($langFiles | Where-Object { $_.Name -eq 'en.txt' })) { throw 'dist\lang has no en.txt' }
 Copy-Item $langFiles.FullName $lang
 
+# The movie file the mod's menu is drawn on (the build makes it from src/game/MenuMovie.h): without it the menu can't open.
+$menu = Join-Path $stage 'Interface\SkyrimCoop'
+New-Item -ItemType Directory -Force $menu | Out-Null
+Copy-Item (Join-Path $build 'Menu.swf') $menu
+
 # Nothing in the zip may name this PC or its user.
 Assert-LeakScanWorks
 $patterns = @(Get-LeakPatterns)

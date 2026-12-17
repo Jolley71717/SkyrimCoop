@@ -15,6 +15,8 @@ namespace Settings
 {
 	// 7791, not F4Multiplayer's 7790: the rig's tunnels and tools for the two games never reach the wrong one.
 	inline constexpr std::uint16_t DEV_CHANNEL_PORT = 7791;
+	// F1, as DirectInput numbers the keyboard's keys (and as the game and the input events do).
+	inline constexpr std::uint32_t MENU_KEY = 0x3B;
 
 	struct Values
 	{
@@ -40,6 +42,8 @@ namespace Settings
 		// While in a session, the game keeps running when its window is not focused (the game's own bAlwaysActive,
 		// put back as it was after the session; src/Background.h).
 		bool runInBackground = true;
+		// The key that opens the mod's menu (game/Menu.h), a DirectInput scan code; 0 for none.
+		std::uint32_t menuKey = MENU_KEY;
 		// The developer channel (DevChannel.h): test tools on this PC drive the game through it. Off for players.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = DEV_CHANNEL_PORT;
@@ -123,6 +127,14 @@ namespace Settings
 				note("sPassword is longer than " + std::to_string(Protocol::MAX_PASSWORD_LENGTH) + " characters; no password is used");
 			}
 		}
+		if (const auto key = IniFile::GetValue(a_text, "iKeyMenu")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.menuKey = number;
+			} else {
+				note("iKeyMenu = " + *key + " is not a key's number (0 to 255); it is " + std::to_string(values.menuKey));
+			}
+		}
 		if (const auto language = IniFile::GetValue(a_text, "sLanguage")) {
 			values.language = *language;
 		}
@@ -150,6 +162,17 @@ namespace Settings
 				note("sLogLevel = " + *level + " is not info or debug; it is info");
 			}
 		}
+		return values;
+	}
+	// What a running game goes by once the file holds a_saved: all of it, but for the settings that are read as the game
+	// starts, which stay as they were (a_running).
+	[[nodiscard]] inline Values AtRun(const Values& a_saved, const Values& a_running)
+	{
+		auto values = a_saved;
+		values.host = a_running.host;
+		values.steam = a_running.steam;
+		values.devChannel = a_running.devChannel;
+		values.devChannelPort = a_running.devChannelPort;
 		return values;
 	}
 }

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The session as this game takes part in it (docs/DESIGN.md, "The session").
 //
@@ -22,6 +23,27 @@ namespace Session
 
 	// Starts hosting; false (and a_why) when it can't.
 	bool Host(std::string& a_why);
+
+	// Joins the server at an address ("host" or "host:port") over UDP, for a game Steam can't reach. False when already in
+	// a session.
+	bool JoinAddress(const std::string& a_address);
+
+	// For the menu (game/Menu.h).
+	struct Status
+	{
+		bool                     host = false;
+		bool                     joining = false;   // or joined to someone's
+		bool                     welcomed = false;  // let in
+		std::vector<std::string> others;            // the other players' names: for the screen, never for the log
+		int                      pingMs = -1;
+	};
+	[[nodiscard]] Status Now();
+
+	// The last thing that went wrong, in the player's language ("" for nothing): turned away and why, not reached, the
+	// connection lost, hosting failed. It stays until the next try.
+	[[nodiscard]] const std::string& Problem();
+	// Something went wrong: kept as the Problem, and shown as a notice on the screen.
+	void Tell(std::string a_text);
 
 	// Hosting, or joining or joined to someone's.
 	[[nodiscard]] bool Active();
