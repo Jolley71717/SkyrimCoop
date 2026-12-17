@@ -125,8 +125,21 @@ namespace QuestSync
 			};
 		}
 
-		// A quest's stages as the engine keeps them: its index, whether bit 0 (done) is set, and its record flags. An
-		// entry all zero is the list's empty head (a stage 0 with no flags reads the same and is not listed).
+		// A quest's stages as the engine keeps them: its index, whether bit 0 (done) is set, and its record flags.
+		//
+		// The list is in the quest itself, at +E8: a node is a TESQuestStage* and the next node, sorted by index. So the
+		// game reads it in GetStageDone (+3D0EC0) and fills it (+3CFA80, SE 1.7.104). CommonLibSSE-NG declares two pointers to
+		// lists there (executedStages at E8, waitingStages at F0), which are this first node's two halves: read as declared,
+		// only the first stage is found, and what follows it in memory is taken for the next node.
+		struct StageNode
+		{
+			RE::TESQuestStage* stage;
+			StageNode*         next;
+		};
+		static_assert(sizeof(StageNode) == 0x10);
+		static_assert(offsetof(RE::TESQuest, executedStages) == 0xE8 && offsetof(RE::TESQuest, waitingStages) == 0xF0);
+		constexpr std::size_t MAX_STAGES = 4096;  // a list longer than this is not one
+
 		struct StageRead
 		{
 			std::uint16_t index = 0;
@@ -137,16 +150,18 @@ namespace QuestSync
 		std::vector<StageRead> Stages(const RE::TESQuest* a_quest)
 		{
 			std::vector<StageRead> out;
-			if (!a_quest || !a_quest->executedStages) {
+			if (!a_quest) {
 				return out;
 			}
-			for (const auto& stage : *a_quest->executedStages) {
+			std::size_t walked = 0;
+			for (auto node = reinterpret_cast<const StageNode*>(&a_quest->executedStages); node && walked < MAX_STAGES; node = node->next, ++walked) {
+				const auto stage = node->stage;
 				if (!stage) {
-					continue;
+					continue;  // an empty list's one node
 				}
-				const auto flags = stage.data.flags.underlying();
-				out.push_back({ stage.data.index, (flags & 1) != 0,
-					stage.data.flags.any(RE::QUEST_STAGE_DATA::Flag::kStartUpStage), stage.data.flags.any(RE::QUEST_STAGE_DATA::Flag::kShutDownStage) });
+				const auto flags = stage->data.flags.underlying();
+				out.push_back({ stage->data.index, (flags & 1) != 0,
+					stage->data.flags.any(RE::QUEST_STAGE_DATA::Flag::kStartUpStage), stage->data.flags.any(RE::QUEST_STAGE_DATA::Flag::kShutDownStage) });
 			}
 			std::ranges::sort(out, {}, &StageRead::index);
 			return out;
