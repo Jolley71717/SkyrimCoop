@@ -390,7 +390,7 @@ namespace RemotePlayers
 		// (+7833D0 calls the no-AI one).
 		constexpr std::array KEPT_ACTIONS{ RE::DEFAULT_OBJECT::kActionIdle, RE::DEFAULT_OBJECT::kActionIdleWarn, RE::DEFAULT_OBJECT::kActionTalkingIdle,
 			RE::DEFAULT_OBJECT::kActionListenIdle, RE::DEFAULT_OBJECT::kActionPathStart, RE::DEFAULT_OBJECT::kActionPathEnd };
-		constexpr std::array<std::uint8_t, 5> ACTION_START{ 0x48, 0x89, 0x4C, 0x24, 0x08 };  // mov [rsp+8],rcx (Skyrim SE 1.7.104)
+		constexpr std::array<std::uint8_t, 6> ACTION_START{ 0x40, 0x57, 0x48, 0x83, 0xEC, 0x30 };  // push rdi; sub rsp,30h (Skyrim SE 1.7.104)
 		using ActionFn = bool (*)(void*, RE::TESActionData*);
 		ActionFn                   originalAction = nullptr;
 		std::atomic<std::uint64_t> drivenKept{ 0 };  // StartIdleAnimationDriven turned away (dev `standins`: drivenKept=)
@@ -420,7 +420,8 @@ namespace RemotePlayers
 						ours = IsOurs(actor);
 					}
 					const auto objects = ours ? RE::BGSDefaultObjectManager::GetSingleton() : nullptr;
-					if (objects && std::ranges::any_of(KEPT_ACTIONS, [&](const auto a_kept) { return objects->GetObject<RE::BGSAction>(a_kept) == a_data->action; })) {
+					const bool named = a_data->animObjIdle != nullptr;  // an idle asked for by name (ActionIdle is its action too)
+					if (objects && !named && std::ranges::any_of(KEPT_ACTIONS, [&](const auto a_kept) { return objects->GetObject<RE::BGSAction>(a_kept) == a_data->action; })) {
 						posesKept.fetch_add(1, std::memory_order_relaxed);
 						return false;  // what the engine is told when no idle of the action fits
 					}
@@ -466,7 +467,7 @@ namespace RemotePlayers
 			return taken;
 		}
 
-		// The function's entry is made a jump to ours; its first instruction, with a jump to the rest, is the original. Only if
+		// The function's entry is made a jump to ours; its first two instructions, with a jump to the rest, are the original. Only if
 		// it starts as it should: in another version of the game, or hooked by another plugin, it may not.
 		bool HookActions()
 		{
