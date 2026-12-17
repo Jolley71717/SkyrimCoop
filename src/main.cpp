@@ -23,6 +23,7 @@
 #include "game/Downed.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
+#include "game/Knocks.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
@@ -252,6 +253,7 @@ namespace
 			Furniture::ForgetWorld();
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
+			Knocks::ForgetWorld();
 			Shots::ForgetWorld();
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
@@ -273,6 +275,7 @@ namespace
 			Furniture::ForgetWorld();
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
+			Knocks::ForgetWorld();
 			Shots::ForgetWorld();
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();
@@ -286,6 +289,7 @@ namespace
 		case SKSE::MessagingInterface::kSaveGame:
 			// Sent before the game writes the save: no stand-in is in the world while it does.
 			logs::info("Save: saving \"{}\"", MessageText(a_msg));
+			Knocks::BeforeSave();   // Paralysis values raised to keep actors down taken back: none is in the save
 			Pairs::BeforeSave();    // actors held by a pair let go: placed by their states again
 			Downed::BeforeSave();   // our flags never in a save (back next frame while down)
 			Shots::BeforeSave();    // our launches ended first: none is in the save
@@ -337,6 +341,7 @@ namespace
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
+		Knocks::ForgetWorld();
 		Shots::ForgetWorld();
 		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();

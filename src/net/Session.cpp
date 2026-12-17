@@ -23,6 +23,7 @@
 #include "game/Pairs.h"
 #include "game/Effects.h"
 #include "game/Reactions.h"
+#include "game/Knocks.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/Water.h"
@@ -272,6 +273,7 @@ namespace Session
 					Effects::Started(playerId);
 					Downed::Started(playerId);
 					Reactions::Started(playerId);
+					Knocks::Started(playerId);
 					logs::info("Session: in the session as player {} (the host is player {}){}", playerId, hostId,
 						role == Role::kFriend ? std::format(", {} ms after asking", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - joinedAt).count()) : "");
 				}
@@ -298,6 +300,7 @@ namespace Session
 					Furniture::Left(msg->playerId);
 					Pairs::Left(msg->playerId);
 					Downed::Left(msg->playerId);
+					Knocks::Left(msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kRemoteState:
@@ -479,6 +482,11 @@ namespace Session
 			case Protocol::MessageType::kNpcReactions:
 				if (const auto msg = Protocol::DecodeNpcReactions(a_data); msg && msg->player != playerId) {
 					Reactions::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kKnocks:
+				if (const auto msg = Protocol::DecodeKnocks(a_data); msg && msg->sender != playerId) {
+					Knocks::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kHeartbeatAck:
@@ -666,6 +674,7 @@ namespace Session
 				Steam::Leave();
 			}
 		}
+		Knocks::Clear();  // actors held by a knock let go (their Paralysis values taken back)
 		Pairs::Clear();   // actors held by a pair let go first
 		Effects::Clear();
 		Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
@@ -742,6 +751,7 @@ namespace Session
 			Downed::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 		} else {
 			Downed::Frame(0, {});
+			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 		}
 		RemotePlayers::Frame();
 		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop

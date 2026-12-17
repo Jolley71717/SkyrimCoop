@@ -118,6 +118,7 @@ namespace FormTranslate
 		case MT::kNpcEffects:
 		case MT::kSlowTimes:
 		case MT::kNpcMades:
+		case MT::kKnocks:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -694,6 +695,12 @@ namespace FormTranslate
 					ctx.Detail(s.body);
 					ctx.Place(s.cell, s.worldspace);
 				}
+			});
+			break;
+		// Knockdowns: one of an NPC the other side lacks is left out (no copy to knock); a player's is kept.
+		case MT::kKnocks:
+			detail::Apply<Protocol::Knocks>(a_packet, ctx, Protocol::DecodeKnocks, [&](Protocol::Knocks& a_msg) {
+				ctx.Entries(a_msg.knocks, [&](Protocol::Knock& a_knock) { return a_knock.actor.player != 0 || ctx.Npc(a_knock.actor.npc); });
 			});
 			break;
 		default:

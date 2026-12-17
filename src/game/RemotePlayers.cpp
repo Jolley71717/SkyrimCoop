@@ -14,6 +14,7 @@
 #include "game/LocalPlayer.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
+#include "game/Knocks.h"
 #include "game/PeaceRules.h"
 #include "game/Reactions.h"
 #include "game/Retire.h"
@@ -33,6 +34,8 @@
 
 // wingdi.h makes a macro of the name of BGSDefaultObjectManager's own function.
 #undef GetObject
+
+#include <tuple>
 
 namespace RemotePlayers
 {
@@ -1274,7 +1277,7 @@ namespace RemotePlayers
 			// turned or told its walk (its actions still play: a mounted swing, a bow from the saddle).
 			// The same in furniture (Furniture.h): in it, getting in or out, or waiting by the furniture its friend is in,
 			// the engine and the furniture's marker place it, not its friend's states.
-			const bool                          seated = Riding::Seated(a_this) || Furniture::Held(a_this) || Pairs::Held(a_this);
+			const bool                          seated = Riding::Seated(a_this) || Furniture::Held(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this);
 			{
 				std::scoped_lock l{ lock };
 				if (const auto gone = retiring.find(a_this); gone != retiring.end() && gone->second == a_this->GetFormID()) {
@@ -1364,7 +1367,7 @@ namespace RemotePlayers
 			}
 			// Getting in or out of furniture, the engine's own update runs for it (its sit procedure is the AI's), for a few
 			// seconds at most (SitRules::ENTRY_MAX, STAND_WAIT).
-			if (Furniture::Assisted(a_this) || Pairs::Held(a_this)) {
+			if (Furniture::Assisted(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this)) {
 				originalUpdate(a_this, a_delta);
 			} else {
 				a_this->UpdateNoAI(a_delta);
@@ -1464,6 +1467,8 @@ namespace RemotePlayers
 			Furniture::Release(a_actor);
 			// And out of any paired animation playing here (Pairs.h): the other actor is let go with it.
 			Pairs::Release(a_actor);
+			// And out of a knock held here (Knocks.h): its Paralysis value taken back.
+			Knocks::Release(a_actor);
 			// The co-save names the preset even for one standing on a copy of it: it has the preset back before any save
 			// (PutPresetBack), and a load looks for an actor of that base.
 			const auto base = a_actor->GetObjectReference();
@@ -2254,7 +2259,7 @@ namespace RemotePlayers
 				{
 					std::scoped_lock l{ lock };
 					step = Gait::Next(remote.shown, sample->state, sample->held, remote.air, SwimsAsMode(actor.get()));
-					if (Riding::Seated(actor.get()) || Furniture::Held(actor.get()) || Pairs::Held(actor.get())) {
+					if (Riding::Seated(actor.get()) || Furniture::Held(actor.get()) || Pairs::Held(actor.get()) || Knocks::Held(actor.get())) {
 						step.events.clear();  // in the saddle (Riding.h) or furniture (Furniture.h): its walk is told again once it is out
 					} else {
 						remote.shown = step.shown;
@@ -2520,6 +2525,26 @@ namespace RemotePlayers
 		std::scoped_lock l{ lock };
 		const auto       it = players.find(a_playerId);
 		return it == players.end() ? std::string{} : it->second.name;
+	}
+
+	std::vector<std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>> StandIns()
+	{
+		std::vector<std::tuple<std::uint32_t, RE::ActorHandle, RE::FormID>> placed;
+		{
+			std::scoped_lock l{ lock };
+			for (const auto& [playerId, remote] : players) {
+				if (remote.standInId != 0) {
+					placed.emplace_back(playerId, remote.standIn, remote.standInId);
+				}
+			}
+		}
+		std::vector<std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>> out;
+		for (const auto& [playerId, handle, id] : placed) {
+			if (auto actor = handle.get(); actor && actor->GetFormID() == id) {
+				out.emplace_back(playerId, std::move(actor));
+			}
+		}
+		return out;
 	}
 
 	std::uint32_t PlayerOf(const RE::Actor* a_actor)
