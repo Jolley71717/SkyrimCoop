@@ -36,7 +36,9 @@ namespace Face
 		struct Nudged
 		{
 			float              morph = 0.0f;
+			bool               morphed = false;   // a slider moved (a character with no FaceData has none to move)
 			RE::BGSColorForm*  hair = nullptr;
+			bool               madeHead = false;  // the HeadRelatedData the nudge gave a character that had none
 		};
 		std::optional<Nudged> nudged;
 
@@ -120,13 +122,20 @@ namespace Face
 				face.headParts.push_back(part->GetFormID());
 				face.partTypes = static_cast<std::uint8_t>(face.partTypes | FaceRules::TypeBit(static_cast<std::uint8_t>(part->type.underlying())));
 			}
-			if (const auto head = a_npc->headRelatedData) {
-				if (head->hairColor) {
-					face.hairColor = head->hairColor->GetFormID();
-					face.hairRgb = Pack(head->hairColor->color);
-				}
-				face.faceDetails = IdOf(head->faceDetails);
+			// The hair colour and complexion the engine builds the head with: the NPC's own, else its race's defaults for its
+			// sex. A character never changed in the face editor (the game's default new character) has no HeadRelatedData
+			// at all. The engine's hair colour getter (+3BF670) and its head part builder (+433120) both read
+			// headRelatedData->hairColor / ->faceDetails and fall back to race->faceRelatedData[sex]->defaultHairColor (+B8)
+			// and ->defaultFaceDetailsTextureSet (+A0). Sent as the default, so a copy of a preset (which has its own) wears
+			// what this character shows.
+			const auto head = a_npc->headRelatedData;
+			const auto raceData = FaceDataOf(a_race, face.female);
+			const RE::BGSColorForm* hair = head && head->hairColor ? head->hairColor : raceData ? raceData->defaultHairColor : nullptr;
+			if (hair) {
+				face.hairColor = hair->GetFormID();
+				face.hairRgb = Pack(hair->color);
 			}
+			face.faceDetails = IdOf(head && head->faceDetails ? head->faceDetails : raceData ? raceData->defaultFaceDetailsTextureSet : nullptr);
 			face.skin = IdOf(a_npc->skin);
 			face.height = std::isfinite(a_npc->height) ? std::clamp(a_npc->height, 0.25f, 4.0f) : 1.0f;
 			for (std::size_t i = 0; i < Protocol::FACE_MORPHS; ++i) {
@@ -656,16 +665,22 @@ namespace Face
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto base = player ? player->GetActorBase() : nullptr;
 		const auto race = player ? player->GetRace() : nullptr;
-		if (!base || !race || !base->faceData || !base->headRelatedData) {
-			return "error: our player has no face to change (no base, race, face data or head data)";
+		if (!base || !race) {
+			return "error: our player has no face to change (no base or race)";
 		}
 		const auto words = DevLine::Words(a_args);
 		if (!words.empty() && words[0] == "undo") {
 			if (!nudged) {
 				return "error: nothing nudged";
 			}
-			base->faceData->morphs[0] = nudged->morph;
-			base->headRelatedData->hairColor = nudged->hair;
+			if (nudged->morphed && base->faceData) {
+				base->faceData->morphs[0] = nudged->morph;
+			}
+			if (nudged->madeHead) {
+				base->headRelatedData = nullptr;  // as it was: the race's defaults again (its 16 bytes never freed)
+			} else if (base->headRelatedData) {
+				base->headRelatedData->hairColor = nudged->hair;
+			}
 			nudged.reset();
 		} else if (!words.empty()) {
 			return "error: usage: faces nudge [undo]";
@@ -673,12 +688,16 @@ namespace Face
 			if (nudged) {
 				return "error: already nudged (faces nudge undo first)";
 			}
-			// Another of the race's hair colours than the one worn, and the nose slider moved half its range.
-			const auto data = FaceDataOf(race, base->GetSex() == RE::SEX::kFemale);
+			// Another of the race's hair colours than the one worn, and the nose slider moved half its range. A character
+			// never changed in the face editor (the game's default new character) has no HeadRelatedData and no FaceData:
+			// the engine shows its race's default hair colour then (+3BF670), and there is no slider to move.
+			const auto        data = FaceDataOf(race, base->GetSex() == RE::SEX::kFemale);
+			const auto        own = base->headRelatedData ? base->headRelatedData->hairColor : nullptr;
+			const auto        worn = own ? own : data ? data->defaultHairColor : nullptr;
 			RE::BGSColorForm* other = nullptr;
 			if (data && data->availableHairColors) {
 				for (const auto color : *data->availableHairColors) {
-					if (color && color != base->headRelatedData->hairColor && (!base->headRelatedData->hairColor || Pack(color->color) != Pack(base->headRelatedData->hairColor->color))) {
+					if (color && color != worn && (!worn || Pack(color->color) != Pack(worn->color))) {
 						other = color;
 						break;
 					}
@@ -687,10 +706,15 @@ namespace Face
 			if (!other) {
 				return "error: our race offers no other hair colour";
 			}
-			nudged = Nudged{ base->faceData->morphs[0], base->headRelatedData->hairColor };
-			const float was = base->faceData->morphs[0];
-			base->faceData->morphs[0] = std::isfinite(was) && std::bit_cast<std::uint32_t>(was) != Protocol::FACE_UNSET && was >= 0.0f ? was - 0.5f : 0.5f;
-			base->headRelatedData->hairColor = other;
+			Nudged was{ .hair = own, .madeHead = base->headRelatedData == nullptr };
+			if (base->faceData) {
+				was.morph = base->faceData->morphs[0];
+				was.morphed = true;
+				const float v = was.morph;
+				base->faceData->morphs[0] = std::isfinite(v) && std::bit_cast<std::uint32_t>(v) != Protocol::FACE_UNSET && v >= 0.0f ? v - 0.5f : 0.5f;
+			}
+			base->SetHairColor(other);  // the library's: gives a character without HeadRelatedData one
+			nudged = was;
 		}
 		player->UpdateHairColor();
 		player->DoReset3D(false);
