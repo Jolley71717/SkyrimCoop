@@ -10,10 +10,13 @@
 #include "game/Console.h"
 #include "game/DropSync.h"
 #include "game/Face.h"
+#include "game/FriendMarkers.h"
 #include "game/Furniture.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
+#include "game/MapShare.h"
+#include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/QuestSync.h"
@@ -24,6 +27,7 @@
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
+#include "game/Party.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
@@ -226,6 +230,32 @@ namespace DevCommands
 			return Riding::Command(a_args);
 		}
 
+		// party: our status (health, travelling, inside, the way in on the map, sent) and each friend's as it came
+		// (Party::Command).
+		std::string PartyCommand(std::string_view a_args)
+		{
+			return Party::Command(a_args);
+		}
+
+		// markers [span <degrees>]: what the compass, the names and the maps drew last (FriendMarkers::Command).
+		std::string MarkersCommand(std::string_view a_args)
+		{
+			return FriendMarkers::Command(a_args);
+		}
+
+		// mapshare: the map markers shared: ours read, sent, heard, put on our map, the notices (MapShare::Command).
+		std::string MapShareCommand(std::string_view a_args)
+		{
+			return MapShare::Command(a_args);
+		}
+
+		// travel [follow]: trips said and heard, the offer standing, follows and refusals; `follow` presses the follow key
+		// (TravelTogether::Command).
+		std::string TravelCommand(std::string_view a_args)
+		{
+			return TravelTogether::Command(a_args);
+		}
+
 		// sit [find <kind> [radius] | off <id>]: who sits in what, ours and each actor another game says is in furniture
 		// (Furniture::Command).
 		std::string SitCommand(std::string_view a_args)
@@ -391,6 +421,10 @@ namespace DevCommands
 			{ "swim", SwimCommand },
 			{ "ride", RideCommand },
 			{ "sit", SitCommand },
+			{ "party", PartyCommand },
+			{ "markers", MarkersCommand },
+			{ "mapshare", MapShareCommand },
+			{ "travel", TravelCommand },
 			{ "peace", PeaceCommand },
 			{ "shots", ShotsCommand },
 			{ "pairs", PairsCommand },
@@ -430,7 +464,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | keys ... | console <command> | refs [near [radius [kind]]] | ref <hex> | use <hex> | script <hex> | quests [pick [n]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | party | markers [span <deg>] | mapshare | travel [follow] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | keys ... | console <command> | refs [near [radius [kind]]] | ref <hex> | use <hex> | script <hex> | quests [pick [n]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

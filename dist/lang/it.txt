@@ -78,10 +78,14 @@ set.port = Porta UDP
 set.port.what = Per le connessioni dirette. L'host e gli amici devono avere la stessa.
 set.background = Continua in background
 set.background.what = In una sessione il gioco va avanti quando passi a un'altra finestra. Intanto puoi essere ferito.
+set.sharemap = Condividi le scoperte sulla mappa
+set.sharemap.what = I luoghi scoperti dagli amici compaiono sulla tua mappa, pronti per il viaggio rapido, e i tuoi sulla loro.
 set.language = Lingua
 set.language.what = La lingua dei testi della mod.
 set.key = Tasto del menu
 set.key.what = Il tasto che apre questo menu.
+set.followkey = Tasto per seguire
+set.followkey.what = Il tasto per seguire un amico che fa un viaggio rapido o prende una carrozza vicino a te.
 set.steam = Usa Steam
 set.steam.what = No: niente inviti né ingressi da Steam. Serve solo a capire se un problema viene da Steam.
 set.log = Registro
@@ -101,3 +105,14 @@ down.friend = {player} è a terra. Resta al suo fianco per rialzarlo.
 down.helping = Stai rialzando {player}...
 down.helped_them = Hai rialzato {player}.
 down.helped_you = {player} ti ha rialzato.
+
+party.tag_hurt = {name} ({health}%)
+
+map.found = {player} ha scoperto {place}
+
+travel.offer = {player} viaggia verso {place}. Premi {key} per seguirlo.
+travel.offer_somewhere = {player} è in viaggio. Premi {key} per seguirlo.
+travel.refused_combat = Non puoi seguirlo durante un combattimento.
+travel.refused_weight = Trasporti troppo peso per seguirlo.
+travel.refused_now = Non puoi seguirlo adesso.
+travel.refused_place = Da qui non puoi viaggiare rapidamente.

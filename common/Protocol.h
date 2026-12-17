@@ -88,10 +88,20 @@ namespace Protocol
 	// 27: a player brought down and helped up (kDowned, kHelpUp, message types 77-78): with a friend in the session a player
 	//    a blow would kill kneels and waits for help; a friend near helps them up. (Renumbered when it lands, as 21 and 24;
 	//    25 and 26 are other changes'.)
+	// 28: each player's status (kPlayerStatus, kRemoteStatus: message types 79-80): their health, whether a door or a fast
+	//    travel is taking them away, the place they are in and, inside, the way in on the map, so the others show them on
+	//    the compass and the maps and put their health on the name over their head. (As with 21: renumbered when it
+	//    lands; 25 to 27 and types 77-78 are other changes'.)
 	// 29: a player's magic on an NPC another game runs is dealt by that game (kNpcEffects, message type 81): every effect
 	//    of a spell, a shout, an enchantment or a poison but the health it takes (which kNpcHits carries); and a player's
 	//    Slow Time slows the world for every player near (kSlowTimes, type 82). (As with 21: renumbered when it lands; 27
 	//    and 28, and types 77-80, are other changes'.)
+	// 30: the map markers a player discovers (kMapMarkers, message type 83): each game says the markers its player gains
+	//    while in the session, the server keeps them and passes on what is new, and a game puts them on its own map. (As
+	//    with 21: renumbered when it lands; 29 and types 81-82 are another change's.)
+	// 31: fast travel together (kTrip, message type 84): a player's fast travel or carriage ride is said with where they
+	//    left from and the marker they go to, so a friend who was near them may follow. (As with 21: renumbered when it
+	//    lands.)
 	// 32: knockdowns (kKnocks, message type 85): a living actor knocked down or ragdolled (a push, an explosion, a giant's
 	//    blow, a fall, a paralysis) is said by the game that runs it as it goes down and as it gets up, and every other
 	//    game knocks the actor that shows it the same way and keeps it down until then; a knock one game gives a copy (a
@@ -214,6 +224,11 @@ namespace Protocol
 		kNpcReactions = 88,  // client -> server: copies' hit reactions our player caused; server -> each NPC's runner alone, the player named
 		// 77-84: the other changes' messages (each in its own change).
 		kKnocks = 85,  // both ways, reliable: knockdowns of our player and the NPCs a game runs; a knock asked of an NPC's runner
+		kPlayerStatus = 79,  // client -> server, reliable: our player's health, travel and place on the map, when it changes
+		kRemoteStatus = 80,  // server -> the others (and to a joiner, each one there): that player's status
+		// 81-82: another change's.
+		kMapMarkers = 83,  // both ways, reliable: map markers a player discovered; the server names the finder (0: the session's book)
+		kTrip = 84,        // both ways, reliable: a player's fast travel or carriage ride began; the server names the traveller
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -3575,6 +3590,248 @@ namespace Protocol
 		}
 		return msg;
 	}
+
+	// ---- player status (protocol 28) ------------------------------------------------------------------------------
+
+	enum StatusFlags : std::uint8_t
+	{
+		kStatusTravelling = 1 << 0,  // a load door, a fast travel or a loading screen is taking them away from where they stand
+		kStatusInside = 1 << 1,      // in an interior: the map spot is the way in (mapWorld 0: no way in known)
+	};
+	inline constexpr std::uint8_t kStatusAllFlags = kStatusTravelling | kStatusInside;
+
+	// A player's status: what the others need beside the 20 states a second to show them where the states can't (the
+	// compass and the maps, while far or inside) and to put their health on the name over their head. Sent reliably when
+	// it changes (StatusRules::Worth), kept by the server for a joiner.
+	// health: percent, 0 to 100. location: the place (BGSLocation) they are in, none 0. mapWorld, mapX/Y/Z: inside, the
+	// way in on the map (the worldspace and where they were last outside, or the door out of where they are); outside,
+	// none (their states say where they are). A form the reader lacks reads 0.
+	struct PlayerStatus
+	{
+		std::uint8_t  health = 100;
+		std::uint8_t  flags = 0;
+		std::uint32_t location = 0;
+		std::uint32_t mapWorld = 0;
+		float         mapX = 0, mapY = 0, mapZ = 0;
+		bool operator==(const PlayerStatus&) const = default;
+	};
+
+	struct RemoteStatus
+	{
+		std::uint32_t playerId = 0;
+		PlayerStatus  status;
+		bool operator==(const RemoteStatus&) const = default;
+	};
+
+	// Whether a status can be: a health of at most 100, known flags, a map spot a game can hold and none when there is no
+	// map world.
+	[[nodiscard]] inline bool StatusHolds(const PlayerStatus& a_status)
+	{
+		const bool spot = InWorld(a_status.mapX) && InWorld(a_status.mapY) && InWorld(a_status.mapZ);
+		const bool none = a_status.mapWorld != 0 || (a_status.mapX == 0.0f && a_status.mapY == 0.0f && a_status.mapZ == 0.0f);
+		return a_status.health <= 100 && (a_status.flags & ~kStatusAllFlags) == 0 && spot && none;
+	}
+
+	inline void WriteStatus(Writer& a_writer, const PlayerStatus& a_status)
+	{
+		a_writer.U8(a_status.health);
+		a_writer.U8(a_status.flags);
+		a_writer.U32(a_status.location);
+		a_writer.U32(a_status.mapWorld);
+		for (const auto v : { a_status.mapX, a_status.mapY, a_status.mapZ }) {
+			a_writer.F32(v);
+		}
+	}
+
+	inline std::optional<PlayerStatus> ReadStatus(Reader& a_reader)
+	{
+		PlayerStatus status;
+		status.health = a_reader.U8();
+		status.flags = a_reader.U8();
+		status.location = a_reader.U32();
+		status.mapWorld = a_reader.U32();
+		for (auto* v : { &status.mapX, &status.mapY, &status.mapZ }) {
+			*v = a_reader.F32();
+		}
+		if (!a_reader.Ok() || !StatusHolds(status)) {
+			return std::nullopt;
+		}
+		return status;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerStatus& a_msg)
+	{
+		Writer w{ MessageType::kPlayerStatus };
+		WriteStatus(w, a_msg);
+		return w.Data();
+	}
+
+	// None for a status that does not hold (StatusHolds).
+	inline std::optional<PlayerStatus> DecodePlayerStatus(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		auto status = ReadStatus(r);
+		if (!status || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return status;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RemoteStatus& a_msg)
+	{
+		Writer w{ MessageType::kRemoteStatus };
+		w.U32(a_msg.playerId);
+		WriteStatus(w, a_msg.status);
+		return w.Data();
+	}
+
+	inline std::optional<RemoteStatus> DecodeRemoteStatus(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RemoteStatus msg;
+		msg.playerId = r.U32();
+		auto status = ReadStatus(r);
+		if (!status || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		msg.status = *status;
+		return msg;
+	}
+
+	inline constexpr std::size_t STATUS_BYTES = 1 + 1 + 4 + 4 + 3 * 4;
+
+	// ---- map markers (protocol 30) --------------------------------------------------------------------------------
+
+	enum MarkerFlags : std::uint8_t
+	{
+		kMarkerVisible = 1 << 0,  // on the map
+		kMarkerTravel = 1 << 1,   // discovered: it can be fast travelled to
+	};
+	inline constexpr std::uint8_t kMarkerAllFlags = kMarkerVisible | kMarkerTravel;
+	inline constexpr std::size_t  MAX_MARKERS = 256;
+
+	// A map marker (a reference of the load order with a map marker on it) and what a player has of it.
+	struct MapMarker
+	{
+		std::uint32_t ref = 0;
+		std::uint8_t  flags = 0;
+		bool operator==(const MapMarker&) const = default;
+	};
+
+	// Map markers a player gained (docs/DESIGN.md, "Map markers shared"). Sent by a game with finder 0; the server passes
+	// them on with the finder's player id, or 0 for what the session had before (a joiner's whole book).
+	struct MapMarkers
+	{
+		std::uint32_t          finder = 0;
+		std::vector<MapMarker> markers;
+		bool operator==(const MapMarkers&) const = default;
+	};
+
+	// A marker names a reference and has some known flag, and only known flags.
+	[[nodiscard]] inline bool MarkerHolds(const MapMarker& a_marker)
+	{
+		return a_marker.ref != 0 && a_marker.flags != 0 && (a_marker.flags & ~kMarkerAllFlags) == 0;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const MapMarkers& a_msg)
+	{
+		Writer w{ MessageType::kMapMarkers };
+		w.U32(a_msg.finder);
+		const auto count = (std::min)(a_msg.markers.size(), MAX_MARKERS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.markers[i].ref);
+			w.U8(a_msg.markers[i].flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_MARKERS markers, or one that does not hold (MarkerHolds).
+	inline std::optional<MapMarkers> DecodeMapMarkers(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		MapMarkers msg;
+		msg.finder = r.U32();
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_MARKERS) {
+			return std::nullopt;
+		}
+		msg.markers.reserve(count);
+		for (std::uint16_t i = 0; i < count && r.Ok(); ++i) {
+			MapMarker marker;
+			marker.ref = r.U32();
+			marker.flags = r.U8();
+			if (r.Ok() && !MarkerHolds(marker)) {
+				return std::nullopt;
+			}
+			msg.markers.push_back(marker);
+		}
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MAX_MAP_MARKERS_SIZE = 1 + 4 + 2 + MAX_MARKERS * (4 + 1);
+
+	// ---- fast travel together (protocol 31) -----------------------------------------------------------------------
+
+	// A player's trip began (docs/DESIGN.md, "Fast travel together"): the reference they travel to (a map marker, or the
+	// marker a carriage takes them to) and where they left from, so a friend near there may follow. Sent by a game with
+	// traveller 0; the server passes it on with the traveller's player id. Not kept: an offer to follow is for then.
+	struct Trip
+	{
+		std::uint32_t traveller = 0;
+		std::uint32_t destination = 0;
+		std::uint32_t fromCell = 0;
+		std::uint32_t fromWorld = 0;
+		float         x = 0, y = 0, z = 0;
+		bool operator==(const Trip&) const = default;
+	};
+
+	// A trip goes somewhere and left from a spot a game can hold (a place the reader lacks reads none: no one is near it).
+	[[nodiscard]] inline bool TripHolds(const Trip& a_trip)
+	{
+		return a_trip.destination != 0 && InWorld(a_trip.x) && InWorld(a_trip.y) && InWorld(a_trip.z);
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Trip& a_msg)
+	{
+		Writer w{ MessageType::kTrip };
+		w.U32(a_msg.traveller);
+		w.U32(a_msg.destination);
+		w.U32(a_msg.fromCell);
+		w.U32(a_msg.fromWorld);
+		for (const auto v : { a_msg.x, a_msg.y, a_msg.z }) {
+			w.F32(v);
+		}
+		return w.Data();
+	}
+
+	// None for a trip that does not hold (TripHolds).
+	inline std::optional<Trip> DecodeTrip(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Trip msg;
+		msg.traveller = r.U32();
+		msg.destination = r.U32();
+		msg.fromCell = r.U32();
+		msg.fromWorld = r.U32();
+		for (auto* v : { &msg.x, &msg.y, &msg.z }) {
+			*v = r.F32();
+		}
+		if (!r.Ok() || !r.AtEnd() || !TripHolds(msg)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t TRIP_SIZE = 1 + 4 * 4 + 3 * 4;
+	static_assert(MAX_MARKERS <= 0xFFFF && MAX_MAP_MARKERS_SIZE <= 2048, "a message of map markers stays small");
 
 	inline constexpr std::size_t PAIR_BYTES = 2 * (4 + 8) + 4 + 4 + 1 + MAX_EVENT_NAME + 1 + 4 * 4;
 	inline constexpr std::size_t MAX_PAIRS_SIZE = 1 + 4 + 1 + MAX_PAIRS * PAIR_BYTES;

@@ -119,6 +119,10 @@ namespace FormTranslate
 		case MT::kSlowTimes:
 		case MT::kNpcMades:
 		case MT::kKnocks:
+		case MT::kPlayerStatus:
+		case MT::kRemoteStatus:
+		case MT::kMapMarkers:
+		case MT::kTrip:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -464,6 +468,17 @@ namespace FormTranslate
 			a_ctx.Detail(a_face.faceDetails);
 			a_ctx.Detail(a_face.skin);
 		}
+
+		inline void MapStatus(Context& a_ctx, Protocol::PlayerStatus& a_status)
+		{
+			a_ctx.Detail(a_status.location);
+			if (a_status.mapWorld != 0 && !a_ctx.Key(a_status.mapWorld)) {
+				a_status.mapWorld = 0;
+				a_status.mapX = a_status.mapY = a_status.mapZ = 0.0f;
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			}
+		}
 	}
 
 	// a_packet as the other side numbers its forms. A packet that can't be read is left as it is (its reader refuses
@@ -701,6 +716,28 @@ namespace FormTranslate
 		case MT::kKnocks:
 			detail::Apply<Protocol::Knocks>(a_packet, ctx, Protocol::DecodeKnocks, [&](Protocol::Knocks& a_msg) {
 				ctx.Entries(a_msg.knocks, [&](Protocol::Knock& a_knock) { return a_knock.actor.player != 0 || ctx.Npc(a_knock.actor.npc); });
+			});
+			break;
+		// A status: a place it lacks (a mod's town) reads none, and a map world it lacks takes the map spot with it (none:
+		// the friend is not drawn on a map this game has).
+		case MT::kPlayerStatus:
+			detail::Apply<Protocol::PlayerStatus>(a_packet, ctx, Protocol::DecodePlayerStatus, [&](Protocol::PlayerStatus& a_status) { detail::MapStatus(ctx, a_status); });
+			break;
+		case MT::kRemoteStatus:
+			detail::Apply<Protocol::RemoteStatus>(a_packet, ctx, Protocol::DecodeRemoteStatus, [&](Protocol::RemoteStatus& a_msg) { detail::MapStatus(ctx, a_msg.status); });
+			break;
+		// Map markers: one the other side lacks (a mod's place) is left out.
+		case MT::kMapMarkers:
+			detail::Apply<Protocol::MapMarkers>(a_packet, ctx, Protocol::DecodeMapMarkers, [&](Protocol::MapMarkers& a_msg) {
+				ctx.Entries(a_msg.markers, [&](Protocol::MapMarker& a_marker) { return ctx.Key(a_marker.ref); });
+			});
+			break;
+		// A trip: a destination the reader lacks reads none, which the reader refuses (nowhere to follow to); a place it
+		// lacks reads nowhere (no one there is near).
+		case MT::kTrip:
+			detail::Apply<Protocol::Trip>(a_packet, ctx, Protocol::DecodeTrip, [&](Protocol::Trip& a_trip) {
+				ctx.Detail(a_trip.destination);
+				ctx.Place(a_trip.fromCell, a_trip.fromWorld);
 			});
 			break;
 		default:

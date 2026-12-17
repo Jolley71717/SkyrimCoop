@@ -78,10 +78,14 @@ set.port = Порт UDP
 set.port.what = Для прямых подключений. У хоста и друзей он должен быть одинаковым.
 set.background = Работать в фоне
 set.background.what = Во время сеанса игра идёт дальше, когда вы переходите в другое окно. Вас могут ранить.
+set.sharemap = Общие открытия на карте
+set.sharemap.what = Места, открытые друзьями, появляются на вашей карте и доступны для быстрого перемещения, а ваши — на их картах.
 set.language = Язык
 set.language.what = Язык текстов мода.
 set.key = Клавиша меню
 set.key.what = Клавиша, которая открывает это меню.
+set.followkey = Клавиша следования
+set.followkey.what = Клавиша, чтобы последовать за другом, который рядом с вами быстро перемещается или едет в повозке.
 set.steam = Использовать Steam
 set.steam.what = Выкл.: без приглашений и входа через Steam. Только чтобы узнать, связана ли проблема со Steam.
 set.log = Журнал
@@ -101,3 +105,14 @@ down.friend = {player} повержен. Оставайтесь рядом, чт
 down.helping = Вы поднимаете {player}...
 down.helped_them = Вы подняли {player}.
 down.helped_you = {player} поднял вас.
+
+party.tag_hurt = {name} ({health}%)
+
+map.found = {player}: открыто место «{place}»
+
+travel.offer = {player}: путешествие в «{place}». Нажмите {key}, чтобы последовать.
+travel.offer_somewhere = {player}: путешествие. Нажмите {key}, чтобы последовать.
+travel.refused_combat = Нельзя последовать во время боя.
+travel.refused_weight = Слишком большой груз, чтобы последовать.
+travel.refused_now = Сейчас нельзя последовать.
+travel.refused_place = Отсюда нельзя быстро перемещаться.

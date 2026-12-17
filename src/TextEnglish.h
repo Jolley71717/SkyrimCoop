@@ -99,10 +99,14 @@ namespace Text
 		{ "set.port.what", "For direct connections. The host and the friends need the same one." },
 		{ "set.background", "Keep running in the background" },
 		{ "set.background.what", "In a session, the game goes on when you switch to another window. You can be hurt meanwhile." },
+		{ "set.sharemap", "Share map discoveries" },
+		{ "set.sharemap.what", "Places friends discover show up on your map, ready for fast travel, and yours on theirs." },
 		{ "set.language", "Language" },
 		{ "set.language.what", "The language of the mod's texts." },
 		{ "set.key", "Menu key" },
 		{ "set.key.what", "The key that opens this menu." },
+		{ "set.followkey", "Follow key" },
+		{ "set.followkey.what", "The key that follows a friend who fast travels or takes a carriage near you." },
 		{ "set.steam", "Use Steam" },
 		{ "set.steam.what", "Off: no invites and no joining through Steam. Only for finding out whether a problem comes from Steam." },
 		{ "set.log", "Log" },
@@ -123,5 +127,21 @@ namespace Text
 		{ "down.helping", "Helping {player} up..." },
 		{ "down.helped_them", "You helped {player} up." },
 		{ "down.helped_you", "{player} helped you up." },
+
+		// --- A friend's name as their stand-in shows it, over its head and where the crosshair names it, with their
+		// health when hurt (src/game/Party.cpp, Tag) ---
+		{ "party.tag_hurt", "{name} ({health}%)" },
+
+		// --- A friend discovered a place: it is now on our map too, ready for fast travel (src/game/MapShare.cpp) ---
+		{ "map.found", "{player} discovered {place}" },
+
+		// --- Fast travel together: a friend near us fast travelled or took a carriage, and we may follow; why following was
+		// refused (src/game/TravelTogether.cpp) ---
+		{ "travel.offer", "{player} is traveling to {place}. Press {key} to follow." },
+		{ "travel.offer_somewhere", "{player} is traveling. Press {key} to follow." },
+		{ "travel.refused_combat", "You can't follow while in combat." },
+		{ "travel.refused_weight", "You are carrying too much to follow." },
+		{ "travel.refused_now", "You can't follow right now." },
+		{ "travel.refused_place", "You can't fast travel from here." },
 	};
 }

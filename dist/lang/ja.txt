@@ -78,10 +78,14 @@ set.port = UDPポート
 set.port.what = 直接接続用です。ホストとフレンドで同じ番号にします。
 set.background = バックグラウンドでも動かす
 set.background.what = セッション中は、ほかのウィンドウに切り替えてもゲームが進みます。その間に傷を負うこともあります。
+set.sharemap = 地図の発見を共有する
+set.sharemap.what = フレンドが発見した場所が自分の地図にも載り、ファストトラベルに使えます。自分の発見も相手の地図に載ります。
 set.language = 言語
 set.language.what = このMODの文章の言語です。
 set.key = メニューキー
 set.key.what = このメニューを開くキーです。
+set.followkey = 同行キー
+set.followkey.what = 近くでファストトラベルや馬車を使ったフレンドについて行くキーです。
 set.steam = Steamを使う
 set.steam.what = オフ：Steamでの招待と参加ができません。問題の原因がSteamかどうかを調べるとき専用です。
 set.log = ログ
@@ -101,3 +105,14 @@ down.friend = {player} が倒れました。そばにいて助け起こしてく
 down.helping = {player} を助け起こしています...
 down.helped_them = {player} を助け起こしました。
 down.helped_you = {player} があなたを助け起こしました。
+
+party.tag_hurt = {name}（{health}%）
+
+map.found = {player}が{place}を発見しました
+
+travel.offer = {player}が{place}へ移動します。{key}で同行します。
+travel.offer_somewhere = {player}が移動します。{key}で同行します。
+travel.refused_combat = 戦闘中は同行できません。
+travel.refused_weight = 荷物が重すぎて同行できません。
+travel.refused_now = 今は同行できません。
+travel.refused_place = ここからはファストトラベルできません。

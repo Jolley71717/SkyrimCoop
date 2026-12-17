@@ -78,10 +78,14 @@ set.port = Порт UDP
 set.port.what = Для прямих з'єднань. У хоста й друзів він має бути однаковим.
 set.background = Працювати у фоні
 set.background.what = Під час сеансу гра триває, коли ви переходите в інше вікно. Вас можуть поранити.
+set.sharemap = Спільні відкриття на мапі
+set.sharemap.what = Місця, відкриті друзями, з’являються на вашій мапі й доступні для швидкої подорожі, а ваші — на їхніх мапах.
 set.language = Мова
 set.language.what = Мова текстів мода.
 set.key = Клавіша меню
 set.key.what = Клавіша, яка відкриває це меню.
+set.followkey = Клавіша слідування
+set.followkey.what = Клавіша, щоб вирушити за другом, який поруч із вами швидко подорожує або їде возом.
 set.steam = Використовувати Steam
 set.steam.what = Вимк.: без запрошень і входу через Steam. Лише щоб з'ясувати, чи пов'язана проблема зі Steam.
 set.log = Журнал
@@ -101,3 +105,14 @@ down.friend = {player} повалено. Залишайтеся поруч, що
 down.helping = Ви піднімаєте {player}...
 down.helped_them = Ви підняли {player}.
 down.helped_you = {player} підняв вас.
+
+party.tag_hurt = {name} ({health}%)
+
+map.found = {player}: відкрито місце «{place}»
+
+travel.offer = {player}: подорож до «{place}». Натисніть {key}, щоб вирушити слідом.
+travel.offer_somewhere = {player}: подорож. Натисніть {key}, щоб вирушити слідом.
+travel.refused_combat = Не можна вирушити слідом під час бою.
+travel.refused_weight = Завеликий вантаж, щоб вирушити слідом.
+travel.refused_now = Зараз не можна вирушити слідом.
+travel.refused_place = Звідси не можна швидко подорожувати.

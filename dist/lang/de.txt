@@ -78,10 +78,14 @@ set.port = UDP-Port
 set.port.what = Für direkte Verbindungen. Host und Freunde brauchen denselben.
 set.background = Im Hintergrund weiterlaufen
 set.background.what = In einer Sitzung läuft das Spiel weiter, wenn du das Fenster wechselst. Du kannst dabei verletzt werden.
+set.sharemap = Kartenentdeckungen teilen
+set.sharemap.what = Orte, die Freunde entdecken, erscheinen auf deiner Karte, bereit zur Schnellreise, und deine auf ihrer.
 set.language = Sprache
 set.language.what = Die Sprache der Mod-Texte.
 set.key = Menütaste
 set.key.what = Die Taste, die dieses Menü öffnet.
+set.followkey = Folgen-Taste
+set.followkey.what = Die Taste, mit der du einem Freund folgst, der in deiner Nähe schnellreist oder eine Kutsche nimmt.
 set.steam = Steam nutzen
 set.steam.what = Aus: keine Einladungen und kein Beitritt über Steam. Nur um zu prüfen, ob ein Problem an Steam liegt.
 set.log = Protokoll
@@ -101,3 +105,14 @@ down.friend = {player} ist am Boden. Bleib bei ihm, um ihm aufzuhelfen.
 down.helping = Du hilfst {player} auf ...
 down.helped_them = Du hast {player} aufgeholfen.
 down.helped_you = {player} hat dir aufgeholfen.
+
+party.tag_hurt = {name} ({health}%)
+
+map.found = {player} hat {place} entdeckt
+
+travel.offer = {player} reist nach {place}. Drücke {key}, um zu folgen.
+travel.offer_somewhere = {player} reist ab. Drücke {key}, um zu folgen.
+travel.refused_combat = Im Kampf kannst du nicht folgen.
+travel.refused_weight = Du trägst zu viel, um zu folgen.
+travel.refused_now = Du kannst gerade nicht folgen.
+travel.refused_place = Von hier aus kannst du nicht schnellreisen.

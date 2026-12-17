@@ -4,6 +4,7 @@
 #include "EnetTransport.h"
 #include "FormIds.h"
 #include "LootLog.h"
+#include "MapBook.h"
 #include "Name.h"
 #include "MadeBook.h"
 #include "NpcBook.h"
@@ -55,6 +56,16 @@ namespace
 		std::optional<Protocol::PlayerFace> face;
 		TokenBucket                         faceBudget{ 4.0, 1.0 };
 		bool                                faceOwed = false;
+		// The player's newest status (health, travel, the way in on the map: kPlayerStatus), kept and passed on like the face: a game
+		// sends it when it changes, at most a few a second (MarkerRules::Worth), so a burst of eight, then four a second, and
+		// the newest owed past that.
+		std::optional<Protocol::PlayerStatus> status;
+		TokenBucket                           statusBudget{ 8.0, 4.0 };
+		bool                                  statusOwed = false;
+		// Trips passed on (kTrip): a burst of 4, then one every 2 s. Past it a trip is dropped: an offer to follow is for
+		// then, and no player fast travels that often.
+		TokenBucket tripBudget{ 4.0, 0.5 };
+		std::uint64_t tripsDropped = 0;
 		// Heartbeats answered: a burst of twenty, then ten a second (the game sends a few a second at most).
 		TokenBucket heartbeats{ 20.0, 10.0 };
 		// Doors and mechanisms (docs/DESIGN.md, "Doors, locks and mechanisms"): reports of a reference's state, a burst of
@@ -270,6 +281,8 @@ void Server::Run()
 	// for whoever joins after; two of one alias are looked at for a merge every MERGE_EVERY.
 	MadeBook::Book    made;
 	Clock::time_point nextMerge{};
+	// The map markers the session's players discovered (common/MapBook.h), for whoever joins after.
+	MapBook::Book mapBook;
 
 	std::random_device random;
 	const auto         sessionId = (std::uint64_t{ random() } << 32) | random();
@@ -586,6 +599,9 @@ void Server::Run()
 				if (peer.face) {
 					send(a_key, Protocol::Encode(Protocol::RemoteFace{ peer.playerId, *peer.face }), true);
 				}
+				if (peer.status) {
+					send(a_key, Protocol::Encode(Protocol::RemoteStatus{ peer.playerId, *peer.status }), true);
+				}
 			}
 		}
 		// The session's doors, after the players: what was opened, closed, locked and picked before they came.
@@ -633,6 +649,10 @@ void Server::Run()
 			if (other.joined && key != a_key && other.downed) {
 				send(a_key, Protocol::Encode(*other.downed), true);
 			}
+		}
+		// The map markers the session found, as the session's (finder 0: no notice of who found each).
+		for (auto& part : mapBook.All()) {
+			send(a_key, Protocol::Encode(Protocol::MapMarkers{ 0, std::move(part) }), true);
 		}
 		broadcast(Protocol::Encode(Protocol::PlayerJoined{ a_peer.playerId, a_peer.name }), true, &a_key);
 		players = countPlayers();
@@ -984,6 +1004,43 @@ void Server::Run()
 				} else {
 					a_peer.faceOwed = true;
 				}
+			}
+			break;
+		case MT::kPlayerStatus:
+			// As the face: kept for whoever joins later, passed on to those there now, the same again ignored.
+			if (const auto status = Protocol::DecodePlayerStatus(a_data)) {
+				if (a_peer.status && *a_peer.status == *status) {
+					break;
+				}
+				a_peer.status = *status;
+				if (a_peer.statusBudget.Take(Clock::now())) {
+					a_peer.statusOwed = false;
+					broadcast(Protocol::Encode(Protocol::RemoteStatus{ a_peer.playerId, *a_peer.status }), true, &a_key);
+				} else {
+					a_peer.statusOwed = true;
+				}
+			}
+			break;
+		case MT::kMapMarkers:
+			// Markers a player discovered (MapBook.h): what is new to the session goes to the others with the finder
+			// named, at most twice a marker (seen, then discovered) whoever sends it; the same again passes nothing.
+			if (const auto msg = Protocol::DecodeMapMarkers(a_data)) {
+				if (auto gained = mapBook.Take(msg->markers); !gained.empty()) {
+					broadcast(Protocol::Encode(Protocol::MapMarkers{ a_peer.playerId, std::move(gained) }), true, &a_key);
+				}
+			}
+			break;
+		case MT::kTrip:
+			// A player's trip: to the others with the traveller named, within its budget.
+			if (auto trip = Protocol::DecodeTrip(a_data)) {
+				if (!a_peer.tripBudget.Take(Clock::now())) {
+					if (a_peer.tripsDropped++ == 0) {
+						log(std::format("server: player {} sent trips past their budget; those are dropped", a_peer.playerId));
+					}
+					break;
+				}
+				trip->traveller = a_peer.playerId;
+				broadcast(Protocol::Encode(*trip), true, &a_key);
 			}
 			break;
 		case MT::kNpcClaims:
@@ -1521,6 +1578,10 @@ void Server::Run()
 			if (peer.joined && peer.faceOwed && peer.face && peer.faceBudget.Take(now)) {
 				peer.faceOwed = false;
 				broadcast(Protocol::Encode(Protocol::RemoteFace{ peer.playerId, *peer.face }), true, &key);
+			}
+			if (peer.joined && peer.statusOwed && peer.status && peer.statusBudget.Take(now)) {
+				peer.statusOwed = false;
+				broadcast(Protocol::Encode(Protocol::RemoteStatus{ peer.playerId, *peer.status }), true, &key);
 			}
 			if (peer.joined && rides.Owes(peer.playerId)) {
 				std::vector<Protocol::Ride> pass;

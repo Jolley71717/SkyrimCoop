@@ -78,10 +78,14 @@ set.port = UDP 連接埠
 set.port.what = 用於直接連線。主機和好友必須使用同一個連接埠。
 set.background = 在背景繼續執行
 set.background.what = 連線時，切換到其他視窗後遊戲會繼續進行，期間你可能會受傷。
+set.sharemap = 共享地圖發現
+set.sharemap.what = 好友發現的地點會出現在你的地圖上，可供快速旅行；你發現的也會出現在他們的地圖上。
 set.language = 語言
 set.language.what = 本模組文字的語言。
 set.key = 選單按鍵
 set.key.what = 開啟此選單的按鍵。
+set.followkey = 跟隨鍵
+set.followkey.what = 好友在你附近快速旅行或搭乘馬車時，按此鍵跟隨。
 set.steam = 使用 Steam
 set.steam.what = 關：不能透過 Steam 邀請和加入。只用於查明問題是否與 Steam 有關。
 set.log = 記錄檔
@@ -101,3 +105,14 @@ down.friend = {player} 倒下了。留在其身邊即可扶其起來。
 down.helping = 正在扶起 {player}...
 down.helped_them = 你扶起了 {player}。
 down.helped_you = {player} 扶你起來了。
+
+party.tag_hurt = {name}（{health}%）
+
+map.found = {player}發現了{place}
+
+travel.offer = {player}正在前往{place}。按 {key} 跟隨。
+travel.offer_somewhere = {player}正在旅行。按 {key} 跟隨。
+travel.refused_combat = 戰鬥中無法跟隨。
+travel.refused_weight = 負重過多，無法跟隨。
+travel.refused_now = 現在無法跟隨。
+travel.refused_place = 無法從這裡快速旅行。

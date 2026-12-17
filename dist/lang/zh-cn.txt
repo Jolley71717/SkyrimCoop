@@ -78,10 +78,14 @@ set.port = UDP 端口
 set.port.what = 用于直接连接。主机和好友必须使用同一个端口。
 set.background = 在后台继续运行
 set.background.what = 联机时，切换到其他窗口后游戏会继续进行，期间你可能会受伤。
+set.sharemap = 共享地图发现
+set.sharemap.what = 好友发现的地点会出现在你的地图上，可供快速旅行；你发现的也会出现在他们的地图上。
 set.language = 语言
 set.language.what = 本模组文字的语言。
 set.key = 菜单按键
 set.key.what = 打开此菜单的按键。
+set.followkey = 跟随键
+set.followkey.what = 好友在你附近快速旅行或乘坐马车时，按此键跟随。
 set.steam = 使用 Steam
 set.steam.what = 关：不能通过 Steam 邀请和加入。只用于查明问题是否与 Steam 有关。
 set.log = 日志
@@ -101,3 +105,14 @@ down.friend = {player} 倒下了。留在其身边即可扶其起来。
 down.helping = 正在扶起 {player}...
 down.helped_them = 你扶起了 {player}。
 down.helped_you = {player} 扶你起来了。
+
+party.tag_hurt = {name}（{health}%）
+
+map.found = {player}发现了{place}
+
+travel.offer = {player}正在前往{place}。按 {key} 跟随。
+travel.offer_somewhere = {player}正在旅行。按 {key} 跟随。
+travel.refused_combat = 战斗中无法跟随。
+travel.refused_weight = 负重过多，无法跟随。
+travel.refused_now = 现在无法跟随。
+travel.refused_place = 无法从这里快速旅行。

@@ -10,11 +10,14 @@
 #include "Text.h"
 #include "game/DropSync.h"
 #include "game/Furniture.h"
+#include "game/FriendMarkers.h"
 #include "game/GameThread.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/Menu.h"
+#include "game/MapShare.h"
+#include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/QuestSync.h"
@@ -24,6 +27,7 @@
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
+#include "game/Party.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
@@ -212,6 +216,8 @@ namespace
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
+		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
+		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
 		RunInBackground();  // before the first tick: the main menu must not stall either
@@ -255,8 +261,10 @@ namespace
 			Downed::ForgetWorld();
 			Knocks::ForgetWorld();
 			Shots::ForgetWorld();
+			Party::ForgetWorld();
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
+			MapShare::AfterLoad();            // no read of our map across the load is news
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 			// data is not a pointer here: it is whether the load worked.
@@ -267,6 +275,7 @@ namespace
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
 			LootSync::AfterLoad();       // ... and its loot: the save's ledger, the session's moves it lacks asked for
 			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session
+			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 			CheckSteam();
 			break;
 		case SKSE::MessagingInterface::kNewGame:
@@ -277,6 +286,7 @@ namespace
 			Downed::ForgetWorld();
 			Knocks::ForgetWorld();
 			Shots::ForgetWorld();
+			Party::ForgetWorld();
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();
 			WorldObjects::AfterLoad();
@@ -284,6 +294,7 @@ namespace
 			WorldClock::AfterLoad();
 			LootSync::AfterLoad();
 			DropSync::NewGame();
+			MapShare::AfterLoad();
 			CheckSteam();
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
@@ -343,6 +354,7 @@ namespace
 		Downed::ForgetWorld();
 		Knocks::ForgetWorld();
 		Shots::ForgetWorld();
+		Party::ForgetWorld();
 		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();

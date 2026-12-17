@@ -172,12 +172,12 @@ namespace MenuModel
 		{
 			pages.assign(1, { Page::kMain });
 			editor.reset();
-			waitingForKey = false;
+			waitingFor = {};
 		}
 
 		[[nodiscard]] Page At() const { return pages.back().page; }
 		[[nodiscard]] bool Typing() const { return editor.has_value(); }
-		[[nodiscard]] bool WaitingForKey() const { return waitingForKey; }
+		[[nodiscard]] bool WaitingForKey() const { return !waitingFor.empty(); }
 
 		[[nodiscard]] View Show(const World& a_world, bool a_gamepad = false)
 		{
@@ -203,7 +203,7 @@ namespace MenuModel
 				view.what = view.rows[at.focus].what;
 			}
 			view.typing = Typing();
-			view.keys = Text::Get(waitingForKey ? "menu.keys_press" : Typing() ? "menu.keys_typing" : a_gamepad ? "menu.keys_pad" : "menu.keys");
+			view.keys = Text::Get(WaitingForKey() ? "menu.keys_press" : Typing() ? "menu.keys_typing" : a_gamepad ? "menu.keys_pad" : "menu.keys");
 			return view;
 		}
 
@@ -212,9 +212,9 @@ namespace MenuModel
 			if (a_key == Key::kClose) {
 				return Command{ Command::Kind::kClose };
 			}
-			if (waitingForKey) {  // the key itself comes through Pressed
+			if (WaitingForKey()) {  // the key itself comes through Pressed
 				if (a_key == Key::kBack) {
-					waitingForKey = false;
+					waitingFor = {};
 				}
 				return std::nullopt;
 			}
@@ -261,14 +261,14 @@ namespace MenuModel
 		// The mouse is over a row (counted from the first on the screen).
 		void Point(std::size_t a_shown, const World& a_world)
 		{
-			if (!editor && !waitingForKey && pages.back().top + a_shown < Rows(a_world).size()) {
+			if (!editor && !WaitingForKey() && pages.back().top + a_shown < Rows(a_world).size()) {
 				pages.back().focus = pages.back().top + a_shown;
 			}
 		}
 
 		[[nodiscard]] std::optional<Command> Click(std::size_t a_shown, const World& a_world)
 		{
-			if (editor || waitingForKey || pages.back().top + a_shown >= Rows(a_world).size()) {
+			if (editor || WaitingForKey() || pages.back().top + a_shown >= Rows(a_world).size()) {
 				return std::nullopt;
 			}
 			Point(a_shown, a_world);
@@ -279,7 +279,7 @@ namespace MenuModel
 		void Scroll(int a_rows, const World& a_world)
 		{
 			const auto count = Rows(a_world).size();
-			if (editor || waitingForKey || count <= ROWS_SHOWN) {
+			if (editor || WaitingForKey() || count <= ROWS_SHOWN) {
 				return;
 			}
 			auto&      at = pages.back();
@@ -310,11 +310,10 @@ namespace MenuModel
 		// A keyboard key was pressed while one is waited for; nothing when it can't be the menu's.
 		[[nodiscard]] std::optional<Command> Pressed(std::uint32_t a_code)
 		{
-			if (!waitingForKey || !MenuRows::CanBeMenuKey(a_code)) {
+			if (!WaitingForKey() || !MenuRows::CanBeMenuKey(a_code)) {
 				return std::nullopt;
 			}
-			waitingForKey = false;
-			return Command{ .kind = Command::Kind::kWrite, .key = "iKeyMenu", .value = std::to_string(a_code) };
+			return Command{ .kind = Command::Kind::kWrite, .key = std::string{ std::exchange(waitingFor, {}) }, .value = std::to_string(a_code) };
 		}
 
 		// The player left the session, or got in one: the page that asked about it is over.
@@ -458,7 +457,7 @@ namespace MenuModel
 				const auto at = MenuRows::OptionOf(options, now);
 				Go(Page::kOptions, a_row.key, at < 0 ? 0 : static_cast<std::size_t>(at));
 			} else if (a_row.kind == MenuRows::Kind::kKey) {
-				waitingForKey = true;
+				waitingFor = a_row.key;
 			} else {
 				editor = Editor{ .key = std::string{ a_row.key }, .text = now };
 			}
@@ -476,7 +475,7 @@ namespace MenuModel
 			case MenuRows::Kind::kSecret:
 				return Text::Get(now.empty() ? "value.none" : "value.set");
 			case MenuRows::Kind::kKey:
-				return waitingForKey ? std::string{ "..." } : NameOfKey(a_world.settings.menuKey);
+				return waitingFor == a_row.key ? std::string{ "..." } : NameOfKey(static_cast<std::uint32_t>(std::stoul(now)));
 			default:
 				break;
 			}
@@ -622,6 +621,6 @@ namespace MenuModel
 		KeyName               keyName;
 		std::vector<Place>    pages{ { Page::kMain } };
 		std::optional<Editor> editor;
-		bool                  waitingForKey = false;
+		std::string_view      waitingFor;  // the key of the setting whose new key is waited for (empty: none)
 	};
 }

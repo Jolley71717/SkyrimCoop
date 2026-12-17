@@ -409,6 +409,18 @@ TEST("menu: the menu key is the next key pressed, but none the menu itself needs
 	CHECK(model.Press(Key::kClose, world)->kind == Command::Kind::kClose);
 }
 
+TEST("menu: each key setting waits for its own key and writes its own setting")
+{
+	Model model;
+	auto  world = Playing();
+	(void)Select(model, world, "settings");
+	(void)Select(model, world, "set:iFollowKey");
+	CHECK(RowOf(model.Show(world), "set:iFollowKey")->value == "...");
+	CHECK(RowOf(model.Show(world), "set:iKeyMenu")->value == "59");
+	CHECK(*model.Pressed(0x42) == Asks(Command::Kind::kWrite, "iFollowKey", "66"));
+	CHECK(!model.WaitingForKey());
+}
+
 TEST("menu: every page leads back to the first, and from there out")
 {
 	Model model;
