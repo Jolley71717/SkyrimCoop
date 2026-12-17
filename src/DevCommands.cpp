@@ -15,6 +15,7 @@
 #include "game/Furniture.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
+#include "game/HelpBoxes.h"
 #include "game/LocalPlayer.h"
 #include "game/Conversations.h"
 #include "game/LootSync.h"
@@ -170,6 +171,13 @@ namespace DevCommands
 		std::string MenuCommand(std::string_view a_args)
 		{
 			return Menu::Command(a_args);
+		}
+
+		// boxes [close]: the menus up that hold input, and close: a tutorial box closed the way the game closes it
+		// (HelpBoxes.h). The rig's state guard asks it before it gives up on a box left open.
+		std::string BoxesCommand(std::string_view a_args)
+		{
+			return HelpBoxes::Command(a_args);
 		}
 
 		std::string Forms(std::string_view a_args)
@@ -505,6 +513,7 @@ namespace DevCommands
 			{ "forms", Forms },
 			{ "where", Where },
 			{ "menu", MenuCommand },
+			{ "boxes", BoxesCommand },
 			{ "standins", StandIns },
 			{ "actions", ActionsCommand },
 			{ "faces", FacesCommand },
@@ -565,7 +574,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | party | markers [span <deg>] | mapshare | travel [follow] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id>] | allies | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | keys ... | console <command> | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs]";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare | travel [follow] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id>] | allies | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | keys ... | console <command> | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs]";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)
