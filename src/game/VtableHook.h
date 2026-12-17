@@ -46,7 +46,11 @@ namespace VtableHook
 		const auto  module = static_cast<HMODULE>(info.AllocationBase);
 		const auto  length = ::GetModuleFileNameA(module, path, MAX_PATH);
 		const auto  name = length > 0 ? HookTarget::FileName(std::string_view{ path, length }) : std::string_view{ "an unnamed module" };
-		logs::info("{}: hooked the {}, chained to another plugin's hook of it ({}+{:X})", a_who, a_what, name, current - reinterpret_cast<std::uintptr_t>(info.AllocationBase));
+		// Ours too when another part of this plugin hooked the slot first (Damage's hooks of the health damage, before Players').
+		HMODULE ourModule = nullptr;
+		::GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCSTR>(&HookTarget::FileName), &ourModule);
+		logs::info("{}: hooked the {}, chained to {} hook of it ({}+{:X})", a_who, a_what, module == ourModule ? "this plugin's own earlier" : "another plugin's", name,
+			current - reinterpret_cast<std::uintptr_t>(info.AllocationBase));
 		return true;
 	}
 }

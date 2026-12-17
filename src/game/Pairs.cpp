@@ -672,10 +672,19 @@ namespace Pairs
 	{
 		idles.clear();
 		index.Clear();
-		if (const auto data = RE::TESDataHandler::GetSingleton()) {
-			for (const auto idle : data->GetFormArray<RE::TESIdleForm>()) {
+		// Every form of the game, not the data handler's array of idles: the game keeps its idles in a list of their own as it
+		// loads them (+3B6F40 hands each to +3B8480), and the rig found that array empty with Skyrim.esm loaded.
+		std::size_t seen = 0;
+		if (const auto [map, mapLock] = RE::TESForm::GetAllForms(); map) {
+			RE::BSReadLockGuard guard{ mapLock };
+			for (const auto& [id, form] : *map) {
+				const auto idle = form && form->GetFormType() == RE::FormType::Idle ? form->As<RE::TESIdleForm>() : nullptr;
+				if (!idle) {
+					continue;
+				}
+				++seen;
 				const auto event = EventOf(idle);
-				if (!idle || PairRules::RoleOf(event) != PairRules::Role::kAttacker) {
+				if (PairRules::RoleOf(event) != PairRules::Role::kAttacker) {
 					continue;
 				}
 				const auto editor = idle->GetFormEditorID();
@@ -685,10 +694,10 @@ namespace Pairs
 		}
 		std::ranges::sort(idles, {}, &Idle::id);
 		if (idles.empty()) {
-			logs::warn("Pairs: no paired idle in the load order (no kill move's event found): a friend's kill moves are played only by their idle record");
+			logs::warn("Pairs: no paired idle in the load order (no kill move's event found in {} idles): a friend's kill moves are played only by their idle record", seen);
 			return false;
 		}
-		logs::info("Pairs: {} paired idles in the load order, {} events", idles.size(), index.Size());
+		logs::info("Pairs: {} paired idles of {} idles in the load order, {} events", idles.size(), seen, index.Size());
 		return true;
 	}
 
