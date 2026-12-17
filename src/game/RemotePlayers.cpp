@@ -98,6 +98,7 @@ namespace RemotePlayers
 			bool          hasDrawn = false;
 			Stride            stride;  // main thread
 			ActorEngine::Body body;  // the update hook's alone: how the engine last moved the stand-in (ActorEngine.h)
+			Gait::StuckWatch  stuck;  // under lock
 		};
 
 		std::mutex                                lock;  // players' buffers and graph state, byActor and retiring
@@ -361,6 +362,77 @@ namespace RemotePlayers
 			}
 		}
 
+		// Standing poses. The hooked update is not all of an actor's AI: the process lists run the rest on their own (+679D50,
+		// for an actor with kProcessMe; its process' part is +6E67C0 -> +704C70), and there an actor that stands is given a
+		// random pose (+6F22F0, which tries the default action ActionIdle). Six in ten of a person's are "animation driven"
+		// (the game's idles AnimationDrivenIdleRoot: a hand on the hip), which a graph leaves only when told to stop. An
+		// NPC's AI tells it before it walks; nothing told a stand-in's, so its graph turned moveStart and SprintStart away
+		// and it glided along, hand on hip. A player's own character has none of these poses, so a stand-in is given none.
+		//
+		// kProcessMe can't be taken off instead: without it the game no longer calls the update we move the stand-in in
+		// (+7833D0 calls the no-AI one).
+		constexpr std::size_t IDLE_PICK_CALL = 0x2023;  // of +704C70: the call of +6F22F0 (Skyrim SE 1.7.104, +706C93)
+		using IdlePickFn = void (*)(RE::AIProcess*, RE::Actor*);
+		IdlePickFn                 originalIdlePick = nullptr;
+		std::atomic<std::uint64_t> posesKept{ 0 };  // picks not made for stand-ins (dev `standins`: posesKept=)
+		std::atomic<std::uint64_t> freed{ 0 };      // graphs freed by FreeStuck (freed=)
+
+		void IdlePickHook(RE::AIProcess* a_process, RE::Actor* a_actor)
+		{
+			if (a_actor && watched.load(std::memory_order_relaxed) != 0) {
+				std::scoped_lock l{ lock };
+				if (byActor.contains(a_actor) || retiring.contains(a_actor)) {
+					posesKept.fetch_add(1, std::memory_order_relaxed);
+					return;
+				}
+			}
+			originalIdlePick(a_process, a_actor);
+		}
+
+		// The one call is put to ours only if it is the call it should be: in another version of the game it may not be.
+		bool HookIdlePick()
+		{
+			const auto call = REL::RelocationID(0, 39637).address() + IDLE_PICK_CALL;
+			const auto target = REL::RelocationID(0, 39281).address();
+			if (*reinterpret_cast<const std::uint8_t*>(call) != 0xE8 || call + 5 + *reinterpret_cast<const std::int32_t*>(call + 1) != target) {
+				logs::warn("Players: the game's pick of a standing pose is not where it should be: not hooked");
+				return false;
+			}
+			SKSE::AllocTrampoline(64);
+			originalIdlePick = reinterpret_cast<IdlePickFn>(target);
+			SKSE::GetTrampoline().write_call<5>(call, &IdlePickHook);
+			logs::info("Hooks: hooked the pick of a standing pose");
+			return true;
+		}
+
+		// Whatever else left a stand-in's graph driven by an animation: the idle it plays is stopped at once, as the game
+		// does (+6F0E30, AIProcess::StopCurrentIdle). True: freed now, and it is to be given no speed for this update, so
+		// that the engine starts its walk again.
+		bool FreeStuck(RE::Actor* a_actor, std::uint32_t a_player, bool a_moving)
+		{
+			bool driven = false;
+			(void)a_actor->GetGraphVariableBool(Name("bAnimationDriven"), driven);
+			{
+				std::scoped_lock l{ lock };
+				const auto       player = players.find(a_player);
+				if (player == players.end() || !player->second.stuck.Check(driven, a_moving, Clock::now())) {
+					return false;
+				}
+			}
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
+			if (!process || !process->high || !process->middleHigh) {
+				return false;
+			}
+			const auto idle = process->middleHigh->lastIdlePlayed;
+			const auto count = ++freed;
+			if (count <= 20) {
+				logs::info("Players: player {}'s stand-in {:08X} glided, its graph held by an animation (last idle {:08X}): stopped ({} so far)", a_player,
+					a_actor->GetFormID(), idle ? idle->GetFormID() : 0, count);
+			}
+			process->StopCurrentIdle(a_actor, true);
+			return true;
+		}
+
 		void UpdateHook(RE::Actor* a_this, float a_delta)
 		{
 			if (watched.load(std::memory_order_relaxed) == 0) {
@@ -405,8 +477,8 @@ namespace RemotePlayers
 				originalUpdate(a_this, a_delta);
 				return;
 			}
-			// Its own AI never runs: no packages, no combat, no greetings. Where its friend is, the engine's no-AI update
-			// places its 3D.
+			// Its own update never runs; where its friend is, the engine's no-AI update places its 3D. (Its process' part of
+			// the AI does run: see IdlePickHook.)
 			if (sample) {
 				// On the ground the engine's own movement step may carry it there (ActorEngine.h). In the air or in water it is
 				// placed, as it is whenever the engine can't: its character controller would keep it on the ground.
@@ -427,7 +499,8 @@ namespace RemotePlayers
 				}
 				SetMoveFlags(a_this, step, sample->state);
 				// What its graph's Speed and Direction channels give it from now on (SpeedPoll, DirectionPoll).
-				drive.Set(a_this, a_this->GetFormID(), { step.speed, step.direction }, Clock::now());
+				const bool again = FreeStuck(a_this, playerId, step.speed > 0.0f);
+				drive.Set(a_this, a_this->GetFormID(), { again ? 0.0f : step.speed, step.direction }, Clock::now());
 			}
 			a_this->UpdateNoAI(a_delta);
 			if (sample && eventsHere) {
@@ -705,6 +778,7 @@ namespace RemotePlayers
 			return false;
 		}
 		hooked = true;
+		HookIdlePick();
 		ActorEngine::Install();  // without it, stand-ins are placed each frame as before
 		// Without these, stand-ins are placed and moved as before; their legs stand still.
 		REL::Relocation<std::uintptr_t> speedChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorSpeedChannel_[0] };
@@ -970,8 +1044,8 @@ namespace RemotePlayers
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
 			deleted += grave.deleted ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) driven speed={} direction={} channels={} from={} {}", players.size(),
-			standIns.load(), graveyard.size(), disabled, deleted, speedsDriven.load(), directionsDriven.load(), drive.Size(), eventsFromTick ? "tick" : "hook", ActorEngine::Describe());
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) driven speed={} direction={} channels={} posesKept={} freed={} from={} {}", players.size(),
+			standIns.load(), graveyard.size(), disabled, deleted, speedsDriven.load(), directionsDriven.load(), drive.Size(), posesKept.load(), freed.load(), eventsFromTick ? "tick" : "hook", ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
 		// rig's `forms` step checks an item is on the actor). Read before the lock: the game's inventory has its own.

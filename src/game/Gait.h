@@ -2,7 +2,9 @@
 
 #include "Protocol.h"
 
+#include <chrono>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -63,6 +65,34 @@ namespace Gait
 		step.shown = now;
 		return step;
 	}
+
+	// Whether a stand-in's graph is stuck: its root still driven by an animation (bAnimationDriven: a pose, a stagger) this
+	// long into its friend's walk, so it glides in that pose. True once each time, then counts again.
+	inline constexpr std::chrono::milliseconds STUCK{ 1000 };
+	class StuckWatch
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+
+		[[nodiscard]] bool Check(bool a_animationDriven, bool a_moving, Clock::time_point a_now)
+		{
+			if (!a_animationDriven || !a_moving) {
+				since.reset();
+				return false;
+			}
+			if (!since) {
+				since = a_now;
+			}
+			if (a_now - *since < STUCK) {
+				return false;
+			}
+			since.reset();
+			return true;
+		}
+
+	private:
+		std::optional<Clock::time_point> since;
+	};
 
 	// What the graph shows when it turned a_refused away out of a step from a_was to a_shown. A start it did not take is
 	// not shown, and is sent again. A stop it did not take had nothing to stop (a walk that stops ends the sprint too): it
