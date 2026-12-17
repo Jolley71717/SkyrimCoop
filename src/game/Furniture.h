@@ -41,8 +41,10 @@ namespace Furniture
 	// Whether the engine's own update runs for a_actor now: it is getting in or getting up (any thread).
 	[[nodiscard]] bool Assisted(const RE::Actor* a_actor);
 	// In a_actor's own update, before it runs (the update hook, on the thread that updates it): a getting up this game
-	// asked for (SitRules::Act::kStand) is started, its sit state set to want-to-stand or want-to-wake. Its sit state
-	// shares a word with its life, knock and fly states, which its update writes: never written from the tick.
+	// asked for (SitRules::Act::kStand) is started, its sit state set to want-to-stand or want-to-wake; one let go of
+	// (SitRules::Act::kFree: the engine's quick stop did not get it out) is stopped once more and, if still in a sit state,
+	// set to normal, its graph to its default state. Its sit state shares a word with its life, knock and fly states, which
+	// its update writes: never written from the tick.
 	void BeforeUpdate(RE::Actor* a_actor);
 	// Whether a graph event a_actor's graph takes now is the engine's furniture play, never sent (any thread; counted).
 	[[nodiscard]] bool EngineOwnsEvents(RE::Actor* a_actor);
@@ -51,9 +53,11 @@ namespace Furniture
 	// said and the one found here (found=; lacked=1 none), taken by our player (taken=), near it (near=, dist=), the actor
 	// that shows it here, its sit state and what its process names (occupies=), in it (seated=), held, assisted, the
 	// rounds and ways tried and the way that took (seatedBy=), given up, the times it was stood up (stands=) or taken out
-	// at once (quicks=), entries that stalled (stalls=), the marker said and the one it took here (markerHere=), whether it
-	// waits for a new runner (handover=); and the counts (scans=: walks of a cell for furniture; standsWritten=,
-	// standsWaiting=: get-ups written in an actor's update and still to be; heldNow=, assistedNow=: actors in the sets).
+	// at once (quicks=), entries that stalled (stalls=), whether it was let go of (freed=, frees=), the marker said and
+	// the one it took here (markerHere=), whether it waits for a new runner (handover=); and the counts (scans=: walks of a
+	// cell for furniture; standsWritten=, standsWaiting=: get-ups written in an actor's update and still to be; frees=,
+	// freesWritten=, freesForced=, freesWaiting=: actors let go of, those done in their update, those whose sit state we
+	// set to normal, those still to be; heldNow=, assistedNow=: actors in the sets).
 	// `sit find <sit|sleep|lean|work|station|perch|any> [radius] [markers]`: the nearest furniture of that kind no one is
 	// in within radius (default 3000) of our player, with its markers, bench type, distance and place, and whether the
 	// crosshair is on it (aimed=), for the rig; station is a work spot with a bench type (it opens a crafting menu: what a

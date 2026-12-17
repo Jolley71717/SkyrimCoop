@@ -500,6 +500,10 @@ TEST("sit held: in furniture, getting in or up, occupying it, or near the furnit
 	CHECK(SitRules::Held(true, true, State::kNormal, false));
 	CHECK(!SitRules::Held(true, false, State::kNormal, false));  // far off: it walks to where its friend is
 	CHECK(!SitRules::Held(false, true, State::kNormal, false));  // its friend stood up: placed again
+	// Let go of (the engine's ways out did not get it out): placed where its friend is, still in a sit state or not.
+	CHECK(!SitRules::Held(false, true, State::kWantToStand, true, true));
+	CHECK(!SitRules::Held(false, false, State::kIsSitting, true, true));
+	CHECK(SitRules::Held(true, true, State::kWantToStand, true, true));  // by the furniture its friend is in: it waits there
 }
 
 // ---- putting it in, getting it up ----
@@ -619,9 +623,55 @@ TEST("sit seat: one stalled getting in is taken out and the rounds go on; one in
 	}
 }
 
+TEST("sit seat: a copy the quick stop does not get out is let go of after QUICK_MAX tries, never held at a seat its runner left")
+{
+	const auto t = Steady::now();
+	// The rig's: its runner got up and walked off; the copy stays at want-to-stand in the furniture whatever is tried.
+	SitRules::Seat      seat;
+	SitRules::SeatFacts facts{ .wanted = false, .state = State::kIsSitting, .inOther = true };
+	CHECK(seat.Step(facts, t) == Act::kStand);
+	facts.state = State::kWantToStand;
+	CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+	auto at = t + SitRules::STAND_WAIT;
+	for (int i = 0; i < SitRules::QUICK_MAX; ++i) {
+		CHECK(seat.Step(facts, at) == Act::kQuick);
+		CHECK(!seat.Freed());
+		CHECK(SitRules::Held(false, false, facts.state, true, seat.Freed()));
+		at += SitRules::QUICK_EVERY;
+	}
+	CHECK(seat.Step(facts, at - 1ms) == Act::kNone);  // a second after the last try
+	CHECK(seat.Step(facts, at) == Act::kFree);
+	CHECK(seat.Freed());
+	CHECK(seat.Frees() == 1u);
+	CHECK(!seat.Assist());
+	CHECK(!SitRules::Held(false, false, facts.state, true, seat.Freed()));  // placed where its runner is
+	// Bounded: let go of within STAND_WAIT + QUICK_MAX x QUICK_EVERY of its getting up, and nothing tried after.
+	CHECK(at - t <= SitRules::STAND_WAIT + SitRules::QUICK_MAX * SitRules::QUICK_EVERY);
+	for (int i = 1; i <= 20; ++i) {
+		CHECK(seat.Step(facts, at + i * 1s) == Act::kNone);
+	}
+	CHECK(seat.Quicks() == static_cast<std::uint32_t>(SitRules::QUICK_MAX));
+	// Out at last (its update did it): tried afresh the next time.
+	CHECK(seat.Step(SitRules::SeatFacts{}, at + 30s) == Act::kNone);
+	CHECK(!seat.Freed());
+	CHECK(seat.Step({ .wanted = false, .state = State::kIsSitting, .inOther = true }, at + 31s) == Act::kStand);
+}
+
+TEST("sit seat: one that gets out on the first quick stop is never let go of")
+{
+	const auto          t = Steady::now();
+	SitRules::Seat      seat;
+	SitRules::SeatFacts facts{ .wanted = false, .state = State::kWantToStand, .inOther = true };
+	CHECK(seat.Step(facts, t) == Act::kNone);
+	CHECK(seat.Step(facts, t + SitRules::STAND_WAIT) == Act::kQuick);
+	CHECK(seat.Step(SitRules::SeatFacts{}, t + SitRules::STAND_WAIT + 100ms) == Act::kNone);
+	CHECK(seat.Frees() == 0u);
+	CHECK(!seat.Freed());
+}
+
 TEST("sit acts: each try has a name for the developer channel")
 {
-	for (const auto act : { Act::kNone, Act::kActivate, Act::kConsole, Act::kStand, Act::kQuick }) {
+	for (const auto act : { Act::kNone, Act::kActivate, Act::kConsole, Act::kStand, Act::kQuick, Act::kFree }) {
 		CHECK(SitRules::ActName(act) != "?");
 	}
 }
