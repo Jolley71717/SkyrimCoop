@@ -581,10 +581,10 @@ namespace WorldObjects
 				Counted(counts.usesSent), Counted(counts.usesMade), Counted(counts.usesRefused), lastRefused, Counted(counts.asks), Counted(counts.notTaken),
 				Counted(counts.resent), Counted(counts.settled), Counted(counts.scanned), watch.Size(), Counted(dropped), Counted(counts.offMain));
 		}
-		if (words[0] != "near" || words.size() > 2) {
-			return "error: usage: refs [near [radius]]";
+		if (words[0] != "near" || words.size() > 3) {
+			return "error: usage: refs [near [radius [kind]]]";
 		}
-		const auto radius = words.size() == 2 ? DevLine::Number(words[1]) : std::optional<std::uint64_t>{ 3000 };
+		const auto radius = words.size() >= 2 ? DevLine::Number(words[1]) : std::optional<std::uint64_t>{ 3000 };
 		if (!radius || *radius == 0 || *radius > 20000) {
 			return "error: usage: refs near [radius 1-20000]";
 		}
@@ -594,7 +594,9 @@ namespace WorldObjects
 			return "error: not in the world";
 		}
 		// This class's references within the radius, nearest first, at most 40 (one line each, " | " between): what
-		// shares a lock or a use, and what shares an open state and has one (not every trigger box an activator is).
+		// shares a lock or a use, and what shares an open state and has one (not every trigger box an activator is). Of one
+		// kind only when asked: a dungeon's forty nearest are its trigger boxes, and its levers are further in.
+		const std::string kind{ words.size() == 3 ? std::string_view{ words[2] } : std::string_view{} };
 		std::vector<std::pair<float, RE::TESObjectREFR*>> found;
 		tes->ForEachReferenceInRange(player, static_cast<float>(*radius), [&](RE::TESObjectREFR* a_ref) {
 			if (!a_ref || a_ref == player) {
@@ -606,6 +608,9 @@ namespace WorldObjects
 			}
 			return RE::BSContainer::ForEachResult::kContinue;
 		});
+		if (!kind.empty()) {
+			std::erase_if(found, [&](const auto& a_found) { return RefRules::KindName(FactsOf(a_found.second)) != kind; });
+		}
 		std::ranges::sort(found, {}, &std::pair<float, RE::TESObjectREFR*>::first);
 		std::string out = std::format("near={}", found.size());
 		for (std::size_t i = 0; i < found.size() && i < 40; ++i) {
