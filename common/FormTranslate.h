@@ -24,9 +24,20 @@
 // - a place (a player state's cell and worldspace, as a pair) becomes "nowhere this game has" (both 0), so the reader
 //   shows no one there rather than someone in the wrong cell;
 // - an entry of a list is left out: a worn item;
-// - a detail becomes 0, which the message reads as none: a race (the stand-in falls back to a race every game has);
+// - a detail becomes 0, which the message reads as none: a race (the stand-in falls back to a race every game has); a
+//   clock's worldspace and weather (a weather of a worldspace with none goes with it: nothing is forced from it);
 // - the reference a door's state or a mechanism's use is about becomes 0, which no game applies and the server keeps
-//   nothing of: a door of a plugin some game lacks is that game's own.
+//   nothing of: a door of a plugin some game lacks is that game's own;
+// - an entry of a quest batch whose quest has no ID is left out (a mod's quest some game lacks is that game's own); a
+//   batch left with no entry is not sent at all (kDrop), as it could not be read;
+// - a move of loot the session passes on (kRemoteLoot) whose holder or item has no ID is left out (a mod's chest or
+//   item some game lacks is that game's own), a batch left with none dropped; in a game's own moves going out (kLoot) and
+//   in the answers to them (kLootAnswer) each becomes 0 instead, so every move is still answered once (the server
+//   refuses a move of no holder);
+// - a dropped item (kReportDrop, kDropPlaced, each of a kDropList) whose base, enchantment or poison has no ID on the
+//   other side has its base made 0: going out, the server refuses it (the session can't name that item, so it stays its
+//   dropper's own); coming in, this game places no copy of it (it would be another item), and still knows the drop, so
+//   it hears who takes it. Its place is a place or nowhere (both 0), as a player's state's is: nowhere is placed by none.
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -47,6 +58,7 @@ namespace FormTranslate
 		{
 			kSame,     // send or read the packet as it is
 			kChanged,  // send or read `packet` instead
+			kDrop,     // nothing of it is the other side's: neither send nor read it
 		};
 		Kind                       kind = Kind::kSame;
 		std::vector<std::uint8_t>  packet;
@@ -75,7 +87,23 @@ namespace FormTranslate
 		case MT::kActivate:
 		case MT::kRemoteActivate:
 		case MT::kRefRefused:
+		case MT::kQuests:
+		case MT::kRemoteQuests:
+		case MT::kQuestAnswer:
+		case MT::kClock:
+		case MT::kRemoteClock:
+		case MT::kLoot:
+		case MT::kRemoteLoot:
+		case MT::kLootAnswer:
+		case MT::kReportDrop:
+		case MT::kDropPlaced:
+		case MT::kDropList:
 			return true;
+		case MT::kClaimDrop:  // drop numbers, no forms
+		case MT::kDropGone:
+		case MT::kDropRecord:
+		case MT::kAskLoot:  // a ledger: numbers, no forms
+		case MT::kLootCaughtUp:
 		case MT::kHello:  // a load order is plugin names, not form IDs
 		case MT::kWelcome:
 		case MT::kReject:
@@ -85,6 +113,8 @@ namespace FormTranslate
 		case MT::kHeartbeatAck:
 		case MT::kPluginTable:
 		case MT::kAskRefStates:
+		case MT::kAskQuests:
+		case MT::kQuestReset:
 			return false;
 		}
 		return false;  // a type this version does not know
@@ -200,6 +230,145 @@ namespace FormTranslate
 			}
 		}
 
+		// A quest batch, written back with its own type: the entries whose quest has an ID on the other side; none left
+		// is kDrop (an empty batch is no message).
+		inline void ApplyQuests(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeQuestBatch(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<Protocol::QuestEntry> kept;
+			kept.reserve(msg->entries.size());
+			for (auto entry : msg->entries) {
+				if (a_ctx.Key(entry.questId)) {
+					kept.push_back(entry);
+				}
+			}
+			const auto left = msg->entries.size() - kept.size();
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (kept.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed || left != 0) {
+				msg->entries = std::move(kept);
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
+		// A clock, written back with its own type (kClock or kRemoteClock): its worldspace and its weather, each none (0)
+		// when it has no ID on the other side. A weather is said only for a worldspace: with the worldspace gone, the
+		// weather goes too (a mod's worldspace another game lacks says nothing of that game's skies).
+		inline void ApplyClock(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeClockState(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Detail(msg->worldspace);
+			if (msg->worldspace == 0 && msg->weather != 0) {
+				msg->weather = 0;
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			} else {
+				a_ctx.Detail(msg->weather);
+			}
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
+		// A batch of loot moves, written back with its own type. kRemoteLoot: the moves whose holder and item (an emptied
+		// marker has none) have IDs on the other side; none left is kDrop. kLoot and kLootAnswer: every move kept, a form
+		// with no ID made 0, so each of a game's moves is answered once.
+		inline void ApplyLoot(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeLootBatch(a_packet);
+			if (!msg) {
+				return;
+			}
+			if (a_type == Protocol::MessageType::kRemoteLoot) {
+				std::vector<Protocol::LootEntry> kept;
+				kept.reserve(msg->entries.size());
+				for (auto entry : msg->entries) {
+					if (a_ctx.Key(entry.holderId) && a_ctx.Key(entry.itemId)) {
+						kept.push_back(entry);
+					}
+				}
+				const auto left = msg->entries.size() - kept.size();
+				a_ctx.out.entries += static_cast<std::uint32_t>(left);
+				if (kept.empty()) {
+					a_ctx.out.kind = Result::Kind::kDrop;
+					return;
+				}
+				if (a_ctx.changed || left != 0) {
+					msg->entries = std::move(kept);
+					a_ctx.out.kind = Result::Kind::kChanged;
+					a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+				}
+				return;
+			}
+			for (auto& entry : msg->entries) {
+				a_ctx.Detail(entry.holderId);
+				a_ctx.Detail(entry.itemId);
+			}
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
+		// A dropped item's forms: its base, enchantment and poison all, or its base 0 (this side lacks one of them: another
+		// item); its place, or nowhere.
+		inline void MapDrop(Context& a_ctx, Protocol::DroppedItem& a_drop)
+		{
+			auto base = a_drop.base;
+			auto enchantment = a_drop.enchantment;
+			auto poison = a_drop.poison;
+			if (a_ctx.Key(base) && a_ctx.Key(enchantment) && a_ctx.Key(poison)) {
+				a_drop.base = base;
+				a_drop.enchantment = enchantment;
+				a_drop.poison = poison;
+			} else if (a_drop.base != 0) {
+				a_drop.base = 0;
+				++a_ctx.out.fields;
+				a_ctx.changed = true;
+			}
+			a_ctx.Place(a_drop.cell, a_drop.worldspace);
+		}
+
+		inline void ApplyDrop(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeDroppedItem(a_packet);
+			if (!msg) {
+				return;
+			}
+			MapDrop(a_ctx, *msg);
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
+		// Every drop of a list is kept (a game removes its copies of the ones a list lacks), each mapped as one.
+		inline void ApplyDropList(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeDropList(a_packet);
+			if (!msg) {
+				return;
+			}
+			for (auto& drop : msg->drops) {
+				MapDrop(a_ctx, drop);
+			}
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
 		inline void MapLooks(Context& a_ctx, Protocol::PlayerLooks& a_looks)
 		{
 			a_ctx.Detail(a_looks.race);
@@ -242,6 +411,27 @@ namespace FormTranslate
 			break;
 		case MT::kRefRefused:
 			detail::ApplyRef<Protocol::RefRefusal>(a_packet, ctx, *type, Protocol::DecodeRefRefusal);
+			break;
+		case MT::kQuests:
+		case MT::kRemoteQuests:
+		case MT::kQuestAnswer:
+			detail::ApplyQuests(a_packet, ctx, *type);
+			break;
+		case MT::kClock:
+		case MT::kRemoteClock:
+			detail::ApplyClock(a_packet, ctx, *type);
+			break;
+		case MT::kLoot:
+		case MT::kRemoteLoot:
+		case MT::kLootAnswer:
+			detail::ApplyLoot(a_packet, ctx, *type);
+			break;
+		case MT::kReportDrop:
+		case MT::kDropPlaced:
+			detail::ApplyDrop(a_packet, ctx, *type);
+			break;
+		case MT::kDropList:
+			detail::ApplyDropList(a_packet, ctx);
 			break;
 		default:
 			break;

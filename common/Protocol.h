@@ -35,7 +35,23 @@ namespace Protocol
 	//    player uses (a lever, a pull chain, a pillar) is used in every game by that player's stand-in. Every report is
 	//    answered: the session's word, or kRefRefused. (A branch written at the same time takes 5 for NPCs: whichever
 	//    is merged second moves to 6; the message numbers do not clash.)
-	inline constexpr std::uint16_t VERSION = 5;
+	// 7: quests (QuestBatch, docs/DESIGN.md "Quests"): a shared quest's stages, objectives and end are the session's,
+	//    kept by the server for whoever joins or loads later; the host's game says what its world holds at its welcome
+	//    and after each load (kQuestReset, then its quests). Written beside 5 (doors) and 6 (NPCs, another branch): the
+	//    number is this branch's; whichever of them is merged later renumbers, the message numbers do not clash.
+	// 9: the session's clock and weather (ClockState, docs/DESIGN.md "Time and weather"): every game says its time of day,
+	//    day count, timescale and outdoor weather; the server passes on the clock owner's alone (the host's game, else
+	//    the player there longest) and keeps it for whoever joins. Written on top of 7 (quests) beside 8 (NPC health,
+	//    another branch): whichever is merged later renumbers; the message numbers (39, 40) do not clash.
+	// 10: containers and loot (LootEntry, docs/DESIGN.md "Containers and loot"): what a player takes from or puts into a
+	//    container or a body is numbered by the server, kept for whoever joins or loads later, and made in every game;
+	//    a holder a player empties is said empty (its other games' own rolls go too). Written on top of 9 (the clock)
+	//    beside 9 (player actions, another branch): whichever is merged later renumbers; the messages (44-48) do not clash.
+	// 11: dropped items given (DroppedItem, docs/DESIGN.md "Dropped items"): an item a player drops lies in every game,
+	//    each with its own copy, until one player takes it; the server grants each item to the first who asks, and makes
+	//    the session agree with what each world holds after its welcome and every load. Written on top of 10 (loot) beside
+	//    10 (faces, another branch): whichever is merged later renumbers; the messages (49-54) do not clash.
+	inline constexpr std::uint16_t VERSION = 11;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -91,6 +107,24 @@ namespace Protocol
 		kRemoteActivate = 27,  // server -> the others: that player used it, so their stand-in uses it here too
 		kAskRefStates = 28,    // client -> server, reliable: send me every kept RefState again (after a load)
 		kRefRefused = 29,      // server -> the reporter alone, reliable: its kRefState was not taken, and why
+		kQuests = 30,          // client -> server, reliable: stages, objectives and ends of shared quests, new here
+		kRemoteQuests = 31,    // server -> everyone, the reporter too: what is new to the session (and all of it, to a joiner)
+		kQuestAnswer = 32,     // server -> the reporter alone, reliable: its entries that were not new, each with why
+		kAskQuests = 33,       // client -> server, reliable: send me every kept quest entry again (after a load)
+		kQuestReset = 34,      // host -> server: my world is new (a welcome, a load): its quests follow; server -> the others
+		kClock = 39,           // client -> server, reliable: our time of day, day count, timescale and weather (every 5 s, and on a change)
+		kRemoteClock = 40,     // server -> the others: the clock owner's (and the kept one, to a joiner)
+		kLoot = 44,            // client -> server, reliable: what our player took from or put into containers and bodies
+		kRemoteLoot = 45,      // server -> everyone, the reporter too: each move numbered, with who made it (a catch-up's too)
+		kAskLoot = 46,         // client -> server, reliable: send me the moves from this number of this log (a welcome, a load)
+		kLootCaughtUp = 47,    // server -> the asker alone: the catch-up is done; the log's id and its next number
+		kLootAnswer = 48,      // server -> the reporter alone, reliable: its moves that were not taken, each with why
+		kReportDrop = 49,      // client -> server, reliable: our player dropped this item for the others to take
+		kClaimDrop = 50,       // client -> server, reliable: take a dropped item, give back one we couldn't take, or answer an offer
+		kDropRecord = 51,      // client -> server, reliable: what our world holds of the session's drops (a welcome, each load)
+		kDropPlaced = 52,      // server -> the dropper alone (an offer, or a refusal: no number), or everyone (it lies there now)
+		kDropGone = 53,        // server -> everyone: a dropped item was taken (by takerId: that game takes it) or is back with its owner
+		kDropList = 54,        // server -> one game: every item lying in the session now (the answer to its kDropRecord)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -357,6 +391,265 @@ namespace Protocol
 	// The most reference states the server keeps for a session: a long evening opens a few hundred doors; past this the
 	// oldest word is not dropped, a new reference is refused (common/RefBook.h).
 	inline constexpr std::size_t MAX_REF_STATES = 16384;
+
+	// One thing about a shared quest (docs/DESIGN.md, "Quests"): a stage done, an objective's state, or the quest's end.
+	// questId is in the session's numbering (PluginTable); an entry whose quest the reading game lacks is left out of
+	// its batch (FormTranslate.h). What a stage or an objective is, is the quest's own numbering: the same in every game
+	// that has the quest.
+	struct QuestEntry
+	{
+		enum Kind : std::uint8_t
+		{
+			kStage = 0,      // stage `index` is done
+			kObjective = 1,  // objective `index` is in state `value` (RE::QUEST_OBJECTIVE_STATE: 0 dormant to 5)
+			kCompleted = 2,  // the quest is completed (index and value 0)
+			kFailed = 3,     // the quest failed (index and value 0)
+		};
+		static constexpr std::uint8_t KIND_MAX = kFailed;
+		static constexpr std::uint8_t OBJECTIVE_STATE_MAX = 5;
+
+		// In a kQuestAnswer, why the session did not take it as new (value holds it).
+		enum Answer : std::uint8_t
+		{
+			kSame = 0,     // the session had it already (nothing to pass on)
+			kBusy = 1,     // past that player's budget: report it again a little later
+			kFull = 2,     // the session keeps MAX_QUESTS quests (or MAX_QUEST_ENTRIES of this one) already
+			kRefused = 3,  // no quest (0), a runtime one, a state out of range, or not the host's to say
+		};
+		static constexpr std::uint8_t ANSWER_MAX = kRefused;
+
+		std::uint32_t questId = 0;
+		std::uint8_t  kind = kStage;
+		std::uint16_t index = 0;
+		std::uint8_t  value = 0;
+		// An objective: the quest's current stage in the game that read it, the stage its shown part holds at (a later
+		// stage's own script may withdraw it, so a game at another stage does not show it from this word). 0 otherwise.
+		std::uint16_t stage = 0;
+
+		[[nodiscard]] bool SameThing(const QuestEntry& a_other) const { return questId == a_other.questId && kind == a_other.kind && index == a_other.index; }
+		bool operator==(const QuestEntry&) const = default;
+	};
+
+	// A batch of quest entries: kQuests (a game's news, playerId 0), kRemoteQuests (the server's word, with the player
+	// who said it; 0 for the session's word sent again: to a joiner, or after a load), kQuestAnswer (to the reporter
+	// alone; each entry's value is its QuestEntry::Answer, so an objective's state is not said).
+	struct QuestBatch
+	{
+		std::uint32_t           playerId = 0;
+		std::vector<QuestEntry> entries;
+		bool operator==(const QuestBatch&) const = default;
+	};
+
+	// The host's world is new (kQuestReset): from the host, empty; from the server, to the others, the host's player id.
+	struct QuestReset
+	{
+		std::uint32_t playerId = 0;
+		bool operator==(const QuestReset&) const = default;
+	};
+
+	// A game's clock and weather (kClock, playerId 0; kRemoteClock, the clock owner's player id). Its forms are the
+	// worldspace the sender stands in outside (0: inside, or a place the reader's game lacks) and the weather there (0:
+	// none said, or one the reader's game lacks); a reader forces no weather from a report without both.
+	struct ClockState
+	{
+		std::uint32_t playerId = 0;
+		float         gameHour = 0.0f;    // GameHour, 0 to under 24
+		float         daysPassed = 0.0f;  // GameDaysPassed: tells a long sleep from a short one, and a load from both
+		float         timeScale = 0.0f;   // TimeScale: game seconds per real second (0 stands time still)
+		std::uint32_t worldspace = 0;
+		std::uint32_t weather = 0;
+		bool operator==(const ClockState&) const = default;
+	};
+	// The most days a clock may say (a save of years of play is a few thousand) and the largest timescale (mods offer a
+	// few hundred at most): a number past either is no game's.
+	inline constexpr float MAX_DAYS_PASSED = 1.0e6f;
+	inline constexpr float MAX_TIME_SCALE = 100000.0f;
+
+	// The most entries in one batch (a few hundred bytes: one reliable packet).
+	inline constexpr std::size_t MAX_QUEST_BATCH = 64;
+	// The most quests the server keeps for a session (Skyrim and its DLC have about 1,400 quests; mods add more), and
+	// the most entries (stages, objectives, its end) it keeps of one quest (a quest has a few dozen stages at most).
+	// Past either, a new one is refused (kFull), never the oldest dropped.
+	inline constexpr std::size_t MAX_QUESTS = 4096;
+	inline constexpr std::size_t MAX_QUEST_ENTRIES = 512;
+
+	// One move of loot (docs/DESIGN.md, "Containers and loot"): a player took `count` of the item `itemId` from the
+	// container or body `holderId`, or put them into it; or the holder was emptied. Forms in the session's numbering; an
+	// entry whose holder or item the reading game lacks is left out of its batch (FormTranslate.h).
+	struct LootEntry
+	{
+		enum Kind : std::uint8_t
+		{
+			kTake = 0,     // `count` of the item went from the holder to the player who made the move
+			kPut = 1,      // `count` of the item went from that player into the holder
+			kEmptied = 2,  // the holder holds nothing the session shares in the sender's game (itemId 0); `count` is the
+			               // sender's ledger as of then (the first number it had not made), so a later put stays
+		};
+		static constexpr std::uint8_t KIND_MAX = kEmptied;
+
+		// In a kLootAnswer, why the session did not take it.
+		enum Answer : std::uint8_t
+		{
+			kBusy = 0,     // past that player's budget: report it again a little later
+			kFull = 1,     // the session's log holds MAX_LOOT_LOG moves already: it stays the reporter's game's own
+			kRefused = 2,  // no holder, no item, a runtime form, a count out of range: never taken
+		};
+		static constexpr std::uint8_t ANSWER_MAX = kRefused;
+
+		std::uint32_t number = 0;    // kRemoteLoot: the session's number for it (1 up); 0 otherwise
+		std::uint32_t playerId = 0;  // kRemoteLoot: who made it; 0 otherwise
+		std::uint32_t tag = 0;       // the reporting game's own name for the move, carried back as it was in its echo and
+		                             // its answer: the reporter knows its moves by it (a form may come back as 0)
+		std::uint32_t holderId = 0;
+		std::uint32_t itemId = 0;
+		std::uint32_t count = 0;
+		std::uint8_t  kind = kTake;
+		std::uint8_t  answer = kBusy;  // kLootAnswer only
+
+		bool operator==(const LootEntry&) const = default;
+	};
+
+	// A batch of loot moves: kLoot (a game's own, in the order made), kRemoteLoot (the session's, numbered; `ask` is the
+	// kAskLoot it answers as a catch-up, 0 for a move passed on as it came), kLootAnswer (to the reporter alone, each with
+	// its answer).
+	struct LootBatch
+	{
+		std::uint32_t          ask = 0;
+		std::vector<LootEntry> entries;
+		bool operator==(const LootBatch&) const = default;
+	};
+
+	// kAskLoot: the moves of the log `logId` from `from` on (a game's ledger: what its world holds already). A log id that
+	// is not the server's (0: none; another session's) is answered from the first move. `ask` names it (never 0): its
+	// catch-up and its end carry it, so a game tells the answer to its newest ask from the answers to the asks it made
+	// before (the server owes a game one ask at most, the newest: an older one it replaced is never answered).
+	struct LootAsk
+	{
+		std::uint32_t ask = 1;
+		std::uint64_t logId = 0;
+		std::uint32_t from = 1;
+		bool operator==(const LootAsk&) const = default;
+	};
+
+	// kLootCaughtUp: every move from `from` on has been sent for the ask `ask`; the log is `logId`, its next number `next`.
+	struct LootCaughtUp
+	{
+		std::uint32_t ask = 1;
+		std::uint64_t logId = 0;
+		std::uint32_t from = 1;
+		std::uint32_t next = 1;
+		bool operator==(const LootCaughtUp&) const = default;
+	};
+
+	// The most moves in one batch (a container's Take All is a few dozen: one or two batches).
+	inline constexpr std::size_t MAX_LOOT_BATCH = 64;
+	// The most of one item one move carries (a heap of gold is a few thousand; mods sell in the hundreds of thousands).
+	inline constexpr std::uint32_t MAX_LOOT_COUNT = 1000000;
+	// The most moves the server keeps for a session (an evening loots a few thousand); past it a new move is refused
+	// (kFull) and stays its game's own, never the oldest dropped: a game that loads asks for them by number.
+	inline constexpr std::size_t MAX_LOOT_LOG = 30000;
+
+	// ---- dropped items (protocol 11, docs/DESIGN.md "Dropped items") ------------------------------------------------
+
+	// A player gives an item by dropping it: it then lies in every game at the same spot, as each game's own copy, until
+	// one player takes it, and the server grants each item to one taker (common/DropStore.h): it moves once, never into two
+	// inventories and never into none. A dropped stack is one reference, its count the engine's 16-bit one.
+	inline constexpr std::uint32_t MAX_DROP_COUNT = 32767;
+	// A name the player gave the item (a renamed sword), in bytes of UTF-8.
+	inline constexpr std::size_t MAX_ITEM_NAME_LENGTH = 128;
+	// What a kDropRecord lists at most of each kind (the oldest forgotten past it).
+	inline constexpr std::size_t MAX_DROP_RECORD = 4096;
+	// Drops in one kDropList packet.
+	inline constexpr std::size_t MAX_DROPS_PER_PACKET = 64;
+	// The highest soul a soul gem holds (Skyrim's SOUL_LEVEL: none, petty, lesser, common, greater, grand).
+	inline constexpr std::uint8_t MAX_SOUL = 5;
+
+	// One dropped item, as its dropper's game had it: its base form and count, and what makes it that item and not a
+	// fresh one of its base (tempering, an enchantment and its charge, a poison, a soul, a name the player gave it), and
+	// where it came to rest. In a report (kReportDrop) dropId and ownerId are 0; the server sets them. A kDropPlaced with
+	// dropId 0 is a refusal, to the dropper alone: the item stays theirs, an ordinary one in their world.
+	struct DroppedItem
+	{
+		std::uint32_t dropId = 0;
+		std::uint32_t ownerId = 0;
+		std::uint64_t nonce = 0;            // the dropper's game's own number for it (DropRecord::made); never 0
+		std::uint32_t base = 0;             // a base form: weapon, armor, ammo, potion, ingredient, misc, soul gem, scroll, torch
+		std::uint32_t count = 1;            // 1 .. MAX_DROP_COUNT
+		float         health = -1.0f;       // a tempered weapon's or armor's (above 1); -1: none
+		std::uint32_t enchantment = 0;      // an enchantment of a plugin's on the item itself (not its base's); 0: none
+		std::uint16_t enchantmentMax = 0;   // ... and the charge it holds at most
+		float         charge = -1.0f;       // a weapon's charge left; -1: none (full, or no enchantment)
+		std::uint32_t poison = 0;           // a poison on a weapon; 0: none
+		std::uint32_t poisonCount = 0;      // ... and the hits it has left (at most 65535)
+		std::uint8_t  soul = 0;             // a soul gem's soul, 0 (none) .. MAX_SOUL
+		std::string   name;                 // a name the player gave it; empty: the game's own
+		std::uint32_t cell = 0;             // interior cell form ID, or 0 when outside
+		std::uint32_t worldspace = 0;       // worldspace form ID, or 0 when inside
+		float         x = 0, y = 0, z = 0;  // where it came to rest
+		float         angle = 0;            // its heading there (radians)
+		std::uint32_t takerId = 0;          // in the server's book only (never sent): who took it
+
+		bool operator==(const DroppedItem&) const = default;
+	};
+
+	// kClaimDrop. kTake: the sender's player pressed Take on its copy; the server grants it to the first who asks (kDropGone
+	// naming them), and answers a later one with who has it. kGiveBack: a grant the sender's game could not finish (its
+	// copy gone, a load first): it lies there again for anyone.
+	//
+	// A new drop is offered to its dropper's game alone (kDropPlaced), and lies there for the others only once that game
+	// has taken the item it dropped out of its world: kPlaced says it has. kKept: its player picked the item up again
+	// before the offer came, so it never lay anywhere. An offer that is neither goes when its dropper leaves. So nobody
+	// can take an item that is still in its dropper's world.
+	enum class DropClaim : std::uint8_t
+	{
+		kTake = 0,
+		kGiveBack = 1,
+		kPlaced = 2,
+		kKept = 3,
+	};
+
+	struct ClaimDrop
+	{
+		std::uint32_t dropId = 0;
+		DropClaim     op = DropClaim::kTake;
+
+		bool operator==(const ClaimDrop&) const = default;
+	};
+
+	// kDropGone: the item no longer lies anywhere. takerId: the player it was granted to (their game takes it now; every
+	// other game removes its copy), or 0: it is back with its owner (they left, or their world holds it again).
+	struct DropGone
+	{
+		std::uint32_t dropId = 0;
+		std::uint32_t takerId = 0;
+
+		bool operator==(const DropGone&) const = default;
+	};
+
+	// kDropRecord: what the sender's world holds of the session's drops, as its save had it (the co-save) and its play
+	// since: the drops it made (by nonce) and the ones it took (by drop ID), in sessionId (the welcome's; 0 or another:
+	// its save has no record of this session, so is from before any of it). The server makes the session agree
+	// (DropStore::Reconcile): a drop of theirs not listed is back in their world (a save from before they dropped it), so
+	// it is withdrawn; one they took and don't list isn't in their world (a save from before they took it), so it lies
+	// there again. Answered with kDropList.
+	struct DropRecord
+	{
+		std::uint64_t              sessionId = 0;
+		std::vector<std::uint64_t> made;
+		std::vector<std::uint32_t> taken;
+
+		bool operator==(const DropRecord&) const = default;
+	};
+
+	// kDropList: the items lying in the session, in packets; the last has last set. A game removes its copies of any not
+	// listed by then.
+	struct DropList
+	{
+		bool                     last = true;
+		std::vector<DroppedItem> drops;
+
+		bool operator==(const DropList&) const = default;
+	};
 
 	// ---- serialization -------------------------------------------------------------
 
@@ -977,6 +1270,569 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	// kQuests, kRemoteQuests, kQuestAnswer: playerId (kRemoteQuests only), a count (1 to MAX_QUEST_BATCH), then each
+	// entry: questId, kind, index, value, stage. None for an empty batch, a kind not known, an objective state past
+	// OBJECTIVE_STATE_MAX, or an answer past ANSWER_MAX. Encode writes at most MAX_QUEST_BATCH entries (Batches splits).
+	inline std::vector<std::uint8_t> Encode(const QuestBatch& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteQuests) {
+			w.U32(a_msg.playerId);
+		}
+		const auto count = (std::min)(a_msg.entries.size(), MAX_QUEST_BATCH);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& e = a_msg.entries[i];
+			w.U32(e.questId);
+			w.U8(e.kind);
+			w.U16(e.index);
+			w.U8(e.value);
+			w.U16(e.stage);
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const QuestBatch& a_msg) { return Encode(a_msg, MessageType::kQuests); }
+
+	// a_entries in batches of MAX_QUEST_BATCH, in order, each encoded as a_type with a_playerId (none for no entries).
+	inline std::vector<std::vector<std::uint8_t>> Batches(const std::vector<QuestEntry>& a_entries, MessageType a_type, std::uint32_t a_playerId = 0)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_entries.size(); at += MAX_QUEST_BATCH) {
+			QuestBatch batch{ a_playerId, {} };
+			const auto end = (std::min)(a_entries.size(), at + MAX_QUEST_BATCH);
+			batch.entries.assign(a_entries.begin() + static_cast<std::ptrdiff_t>(at), a_entries.begin() + static_cast<std::ptrdiff_t>(end));
+			out.push_back(Encode(batch, a_type));
+		}
+		return out;
+	}
+
+	inline std::optional<QuestBatch> DecodeQuestBatch(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kQuests && type != MessageType::kRemoteQuests && type != MessageType::kQuestAnswer) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		QuestBatch msg;
+		if (type == MessageType::kRemoteQuests) {
+			msg.playerId = r.U32();
+		}
+		const auto count = r.U8();
+		if (count == 0 || count > MAX_QUEST_BATCH) {
+			return std::nullopt;
+		}
+		msg.entries.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			QuestEntry e;
+			e.questId = r.U32();
+			e.kind = r.U8();
+			e.index = r.U16();
+			e.value = r.U8();
+			e.stage = r.U16();
+			if (e.kind > QuestEntry::KIND_MAX) {
+				return std::nullopt;
+			}
+			const bool badValue = type == MessageType::kQuestAnswer ? e.value > QuestEntry::ANSWER_MAX
+			                                                         : (e.kind == QuestEntry::kObjective && e.value > QuestEntry::OBJECTIVE_STATE_MAX);
+			if (badValue) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(e);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kQuestReset: from the host, nothing more; from the server, the host's player id.
+	inline std::vector<std::uint8_t> Encode(const QuestReset& a_msg, bool a_fromServer)
+	{
+		Writer w{ MessageType::kQuestReset };
+		if (a_fromServer) {
+			w.U32(a_msg.playerId);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<QuestReset> DecodeQuestReset(std::span<const std::uint8_t> a_data, bool a_fromServer)
+	{
+		if (PeekType(a_data) != MessageType::kQuestReset) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		QuestReset msg;
+		if (a_fromServer) {
+			msg.playerId = r.U32();
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kClock (no player id: the server knows whose it is) or kRemoteClock (the owner's player id first).
+	inline std::vector<std::uint8_t> Encode(const ClockState& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteClock) {
+			w.U32(a_msg.playerId);
+		}
+		w.F32(a_msg.gameHour);
+		w.F32(a_msg.daysPassed);
+		w.F32(a_msg.timeScale);
+		w.U32(a_msg.worldspace);
+		w.U32(a_msg.weather);
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const ClockState& a_msg) { return Encode(a_msg, MessageType::kClock); }
+
+	// A clock no game could have (an hour out of the day, a day count or timescale out of range, not a number) is no
+	// message: a game never moves its clock by it.
+	inline std::optional<ClockState> DecodeClockState(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kClock && type != MessageType::kRemoteClock) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		ClockState msg;
+		if (type == MessageType::kRemoteClock) {
+			msg.playerId = r.U32();
+		}
+		msg.gameHour = r.F32();
+		msg.daysPassed = r.F32();
+		msg.timeScale = r.F32();
+		msg.worldspace = r.U32();
+		msg.weather = r.U32();
+		if (!r.AtEnd() || !std::isfinite(msg.gameHour) || msg.gameHour < 0.0f || msg.gameHour >= 24.0f || !std::isfinite(msg.daysPassed) ||
+			msg.daysPassed < 0.0f || msg.daysPassed > MAX_DAYS_PASSED || !std::isfinite(msg.timeScale) || msg.timeScale < 0.0f ||
+			msg.timeScale > MAX_TIME_SCALE) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, kind. kRemoteLoot: the ask it
+	// answers (0: none, moves passed on as they came), the count, then each: number, playerId, tag, holderId, itemId,
+	// count, kind. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
+	// put of a count out of 1 to MAX_LOOT_COUNT (or of no item, in kRemoteLoot), an emptied marker that names an item,
+	// or a kRemoteLoot move with no number. Encode writes at most MAX_LOOT_BATCH moves (LootBatches splits).
+	inline std::vector<std::uint8_t> Encode(const LootBatch& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteLoot) {
+			w.U32(a_msg.ask);
+		}
+		const auto count = (std::min)(a_msg.entries.size(), MAX_LOOT_BATCH);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& e = a_msg.entries[i];
+			if (a_type == MessageType::kRemoteLoot) {
+				w.U32(e.number);
+				w.U32(e.playerId);
+			}
+			w.U32(e.tag);
+			w.U32(e.holderId);
+			w.U32(e.itemId);
+			w.U32(e.count);
+			w.U8(e.kind);
+			if (a_type == MessageType::kLootAnswer) {
+				w.U8(e.answer);
+			}
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const LootBatch& a_msg) { return Encode(a_msg, MessageType::kLoot); }
+
+	// a_entries in batches of MAX_LOOT_BATCH, in order, each encoded as a_type (none for no entries); a_ask: the ask a
+	// kRemoteLoot catch-up answers (0: moves passed on as they came).
+	inline std::vector<std::vector<std::uint8_t>> LootBatches(const std::vector<LootEntry>& a_entries, MessageType a_type, std::uint32_t a_ask = 0)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_entries.size(); at += MAX_LOOT_BATCH) {
+			LootBatch  batch{ a_ask, {} };
+			const auto end = (std::min)(a_entries.size(), at + MAX_LOOT_BATCH);
+			batch.entries.assign(a_entries.begin() + static_cast<std::ptrdiff_t>(at), a_entries.begin() + static_cast<std::ptrdiff_t>(end));
+			out.push_back(Encode(batch, a_type));
+		}
+		return out;
+	}
+
+	// Whether a move says something a game could make: a take or a put of an item, 1 to MAX_LOOT_COUNT of it; an emptied
+	// marker of no item. The holder is not judged here (FormTranslate may have made it 0: the server refuses that).
+	[[nodiscard]] inline bool LootMoveReadable(const LootEntry& a_e)
+	{
+		if (a_e.kind > LootEntry::KIND_MAX) {
+			return false;
+		}
+		if (a_e.kind == LootEntry::kEmptied) {
+			return a_e.itemId == 0;
+		}
+		return a_e.itemId != 0 && a_e.count != 0 && a_e.count <= MAX_LOOT_COUNT;
+	}
+
+	inline std::optional<LootBatch> DecodeLootBatch(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kLoot && type != MessageType::kRemoteLoot && type != MessageType::kLootAnswer) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		LootBatch msg;
+		if (type == MessageType::kRemoteLoot) {
+			msg.ask = r.U32();
+		}
+		const auto count = r.U8();
+		if (count == 0 || count > MAX_LOOT_BATCH) {
+			return std::nullopt;
+		}
+		msg.entries.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			LootEntry e;
+			if (type == MessageType::kRemoteLoot) {
+				e.number = r.U32();
+				e.playerId = r.U32();
+			}
+			e.tag = r.U32();
+			e.holderId = r.U32();
+			e.itemId = r.U32();
+			e.count = r.U32();
+			e.kind = r.U8();
+			if (type == MessageType::kLootAnswer) {
+				e.answer = r.U8();
+				if (e.answer > LootEntry::ANSWER_MAX) {
+					return std::nullopt;
+				}
+			}
+			// A game's move and its answer are read even for an item no form names (0: FormTranslate found none on the
+			// other side): the server refuses it, and every move a game sends is answered once.
+			auto judged = e;
+			if (type != MessageType::kRemoteLoot && judged.kind != LootEntry::kEmptied && judged.itemId == 0) {
+				judged.itemId = 1;
+			}
+			if (!LootMoveReadable(judged) || (type == MessageType::kRemoteLoot && e.number == 0)) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(e);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const LootAsk& a_msg)
+	{
+		Writer w{ MessageType::kAskLoot };
+		w.U32(a_msg.ask);
+		w.U64(a_msg.logId);
+		w.U32(a_msg.from);
+		return w.Data();
+	}
+
+	// None for an ask of 0 or a from of 0 (the log's numbers start at 1).
+	inline std::optional<LootAsk> DecodeLootAsk(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kAskLoot) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		LootAsk msg;
+		msg.ask = r.U32();
+		msg.logId = r.U64();
+		msg.from = r.U32();
+		if (!r.AtEnd() || msg.ask == 0 || msg.from == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const LootCaughtUp& a_msg)
+	{
+		Writer w{ MessageType::kLootCaughtUp };
+		w.U32(a_msg.ask);
+		w.U64(a_msg.logId);
+		w.U32(a_msg.from);
+		w.U32(a_msg.next);
+		return w.Data();
+	}
+
+	// None for an ask of 0, a number of 0 (the log's numbers start at 1) or a from past next.
+	inline std::optional<LootCaughtUp> DecodeLootCaughtUp(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kLootCaughtUp) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		LootCaughtUp msg;
+		msg.ask = r.U32();
+		msg.logId = r.U64();
+		msg.from = r.U32();
+		msg.next = r.U32();
+		if (!r.AtEnd() || msg.ask == 0 || msg.next == 0 || msg.from == 0 || msg.from > msg.next) {
+
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// ---- dropped items ----------------------------------------------------------------------------------------------
+
+	namespace detail
+	{
+		inline void WriteDrop(Writer& a_w, const DroppedItem& a_d)
+		{
+			a_w.U32(a_d.dropId);
+			a_w.U32(a_d.ownerId);
+			a_w.U64(a_d.nonce);
+			a_w.U32(a_d.base);
+			a_w.U16(static_cast<std::uint16_t>((std::min)(a_d.count, MAX_DROP_COUNT)));
+			a_w.F32(a_d.health);
+			a_w.U32(a_d.enchantment);
+			a_w.U16(a_d.enchantmentMax);
+			a_w.F32(a_d.charge);
+			a_w.U32(a_d.poison);
+			a_w.U16(static_cast<std::uint16_t>((std::min<std::uint32_t>)(a_d.poisonCount, 0xFFFF)));
+			a_w.U8(a_d.soul);
+			a_w.Str(a_d.name, MAX_ITEM_NAME_LENGTH);
+			a_w.U32(a_d.cell);
+			a_w.U32(a_d.worldspace);
+			a_w.F32(a_d.x);
+			a_w.F32(a_d.y);
+			a_w.F32(a_d.z);
+			a_w.F32(a_d.angle);
+		}
+
+		// Whether a_v is none (-1) or an amount a game holds (a tempered item's health, a weapon's charge).
+		[[nodiscard]] inline bool DropAmount(float a_v)
+		{
+			return a_v == -1.0f || (std::isfinite(a_v) && a_v >= 0.0f && a_v < 1.0e6f);
+		}
+
+		// None for a drop no game could place: no nonce, a count out of 1 to MAX_DROP_COUNT, a soul past MAX_SOUL, a
+		// health or charge that is neither none (-1) nor an amount, a place out of the world, or a heading that is no
+		// number. A base of 0 is read (FormTranslate's "this game lacks it"): the server refuses such a report, and a game
+		// places no copy of it.
+		inline std::optional<DroppedItem> ReadDrop(Reader& a_r)
+		{
+			DroppedItem d;
+			d.dropId = a_r.U32();
+			d.ownerId = a_r.U32();
+			d.nonce = a_r.U64();
+			d.base = a_r.U32();
+			d.count = a_r.U16();
+			d.health = a_r.F32();
+			d.enchantment = a_r.U32();
+			d.enchantmentMax = a_r.U16();
+			d.charge = a_r.F32();
+			d.poison = a_r.U32();
+			d.poisonCount = a_r.U16();
+			d.soul = a_r.U8();
+			d.name = a_r.Str(MAX_ITEM_NAME_LENGTH);
+			d.cell = a_r.U32();
+			d.worldspace = a_r.U32();
+			d.x = a_r.F32();
+			d.y = a_r.F32();
+			d.z = a_r.F32();
+			d.angle = a_r.F32();
+			if (!a_r.Ok() || d.nonce == 0 || d.count == 0 || d.count > MAX_DROP_COUNT || d.soul > MAX_SOUL || !DropAmount(d.health) ||
+				!DropAmount(d.charge) || !InWorld(d.x) || !InWorld(d.y) || !InWorld(d.z) || !std::isfinite(d.angle) || std::fabs(d.angle) > 100.0f) {
+				return std::nullopt;
+			}
+			return d;
+		}
+	}
+
+	// kReportDrop, kDropPlaced: one drop.
+	inline std::vector<std::uint8_t> Encode(const DroppedItem& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		detail::WriteDrop(w, a_msg);
+		return w.Data();
+	}
+
+	inline std::optional<DroppedItem> DecodeDroppedItem(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kReportDrop && type != MessageType::kDropPlaced) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		auto drop = detail::ReadDrop(r);
+		if (!drop || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return drop;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ClaimDrop& a_msg)
+	{
+		Writer w{ MessageType::kClaimDrop };
+		w.U32(a_msg.dropId);
+		w.U8(static_cast<std::uint8_t>(a_msg.op));
+		return w.Data();
+	}
+
+	// None for a drop ID of 0 or a claim not known.
+	inline std::optional<ClaimDrop> DecodeClaimDrop(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kClaimDrop) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		ClaimDrop  msg;
+		msg.dropId = r.U32();
+		const auto op = r.U8();
+		if (!r.AtEnd() || msg.dropId == 0 || op > static_cast<std::uint8_t>(DropClaim::kKept)) {
+			return std::nullopt;
+		}
+		msg.op = static_cast<DropClaim>(op);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const DropGone& a_msg)
+	{
+		Writer w{ MessageType::kDropGone };
+		w.U32(a_msg.dropId);
+		w.U32(a_msg.takerId);
+		return w.Data();
+	}
+
+	inline std::optional<DropGone> DecodeDropGone(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kDropGone) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		DropGone msg;
+		msg.dropId = r.U32();
+		msg.takerId = r.U32();
+		if (!r.AtEnd() || msg.dropId == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kDropRecord: the session, then the made (at most MAX_DROP_RECORD, the newest kept), then the taken (likewise).
+	inline std::vector<std::uint8_t> Encode(const DropRecord& a_msg)
+	{
+		Writer     w{ MessageType::kDropRecord };
+		const auto newest = [](std::size_t a_size) { return a_size > MAX_DROP_RECORD ? a_size - MAX_DROP_RECORD : 0; };
+		w.U64(a_msg.sessionId);
+		const auto madeFrom = newest(a_msg.made.size());
+		w.U16(static_cast<std::uint16_t>(a_msg.made.size() - madeFrom));
+		for (std::size_t i = madeFrom; i < a_msg.made.size(); ++i) {
+			w.U64(a_msg.made[i]);
+		}
+		const auto takenFrom = newest(a_msg.taken.size());
+		w.U16(static_cast<std::uint16_t>(a_msg.taken.size() - takenFrom));
+		for (std::size_t i = takenFrom; i < a_msg.taken.size(); ++i) {
+			w.U32(a_msg.taken[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<DropRecord> DecodeDropRecord(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kDropRecord) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		DropRecord msg;
+		msg.sessionId = r.U64();
+		const auto made = r.U16();
+		if (!r.Ok() || made > MAX_DROP_RECORD) {
+			return std::nullopt;
+		}
+		msg.made.reserve(made);
+		for (std::uint16_t i = 0; i < made; ++i) {
+			msg.made.push_back(r.U64());
+		}
+		const auto taken = r.U16();
+		if (!r.Ok() || taken > MAX_DROP_RECORD) {
+			return std::nullopt;
+		}
+		msg.taken.reserve(taken);
+		for (std::uint16_t i = 0; i < taken; ++i) {
+			msg.taken.push_back(r.U32());
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kDropList: last (0 or 1), a count (0 to MAX_DROPS_PER_PACKET), each drop. Encode writes at most
+	// MAX_DROPS_PER_PACKET drops (DropLists splits).
+	inline std::vector<std::uint8_t> Encode(const DropList& a_msg)
+	{
+		Writer     w{ MessageType::kDropList };
+		const auto count = (std::min)(a_msg.drops.size(), MAX_DROPS_PER_PACKET);
+		w.U8(a_msg.last ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			detail::WriteDrop(w, a_msg.drops[i]);
+		}
+		return w.Data();
+	}
+
+	// None for a drop in it that has no number.
+	inline std::optional<DropList> DecodeDropList(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kDropList) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		DropList   msg;
+		const auto last = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || last > 1 || count > MAX_DROPS_PER_PACKET) {
+			return std::nullopt;
+		}
+		msg.last = last == 1;
+		msg.drops.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			auto drop = detail::ReadDrop(r);
+			if (!drop || drop->dropId == 0) {
+				return std::nullopt;
+			}
+			msg.drops.push_back(std::move(*drop));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// a_drops in packets of MAX_DROPS_PER_PACKET, the last marked last; one empty packet for none (the list's end still
+	// says nothing lies there).
+	inline std::vector<std::vector<std::uint8_t>> DropLists(const std::vector<DroppedItem>& a_drops)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		std::size_t                            at = 0;
+		do {
+			DropList   list;
+			const auto end = (std::min)(a_drops.size(), at + MAX_DROPS_PER_PACKET);
+			list.drops.assign(a_drops.begin() + static_cast<std::ptrdiff_t>(at), a_drops.begin() + static_cast<std::ptrdiff_t>(end));
+			list.last = end == a_drops.size();
+			out.push_back(Encode(list));
+			at = end;
+		} while (at < a_drops.size());
+		return out;
 	}
 
 	// ---- load orders ---------------------------------------------------------------
