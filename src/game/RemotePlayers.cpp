@@ -377,20 +377,24 @@ namespace RemotePlayers
 			}
 		}
 
-		// Standing poses. The hooked update is not all of an actor's AI: the process lists run the rest on their own (+679D50,
-		// for an actor with kProcessMe; its process' part is +6E67C0 -> +704C70), and there an actor that stands is given a
-		// random pose (+6F22F0, which tries the default action ActionIdle). Six in ten of a person's are "animation driven"
-		// (the game's idles AnimationDrivenIdleRoot: a hand on the hip), which a graph leaves only when told to stop. An
-		// NPC's AI tells it before it walks; nothing told a stand-in's, so its graph turned moveStart and SprintStart away
-		// and it glided along, hand on hip. A player's own character has none of these poses, so a stand-in is given none.
+		// What an NPC does of itself. The hooked update is not all of an actor's AI: the process lists run the rest on their
+		// own (+679D50, for an actor with kProcessMe; its process' part is +6E67C0 -> +704C70), and there one that stands is
+		// given a random pose, one that talks or listens a gesture, one whose package begins or ends a path a turn. Each is a
+		// default action tried on it, and the idles under those hold its graph (bAnimationDriven) until it is told to stop.
+		// An NPC's AI tells it before it walks; nothing told a stand-in's, so its graph turned moveStart away and it glided,
+		// hand on hip (seen on the rig: MotionDrivenIdle, IdleHDLeft, IdleHDRightAngry, NPC_TurnToWalkLeft90 and 180 before
+		// each hold). A player's own character does none of it, so a stand-in is kept from those actions, whoever tries them:
+		// every action of every actor is done by +6DFBC0.
 		//
 		// kProcessMe can't be taken off instead: without it the game no longer calls the update we move the stand-in in
 		// (+7833D0 calls the no-AI one).
-		constexpr std::size_t IDLE_PICK_CALL = 0x2023;  // of +704C70: the call of +6F22F0 (Skyrim SE 1.7.104, +706C93)
-		using IdlePickFn = void (*)(RE::AIProcess*, RE::Actor*);
-		IdlePickFn                 originalIdlePick = nullptr;
+		constexpr std::array KEPT_ACTIONS{ RE::DEFAULT_OBJECT::kActionIdle, RE::DEFAULT_OBJECT::kActionIdleWarn, RE::DEFAULT_OBJECT::kActionTalkingIdle,
+			RE::DEFAULT_OBJECT::kActionListenIdle, RE::DEFAULT_OBJECT::kActionPathStart, RE::DEFAULT_OBJECT::kActionPathEnd };
+		constexpr std::array<std::uint8_t, 5> ACTION_START{ 0x48, 0x89, 0x4C, 0x24, 0x08 };  // mov [rsp+8],rcx (Skyrim SE 1.7.104)
+		using ActionFn = bool (*)(void*, RE::TESActionData*);
+		ActionFn                   originalAction = nullptr;
 		std::atomic<std::uint64_t> drivenKept{ 0 };  // StartIdleAnimationDriven turned away (dev `standins`: drivenKept=)
-		std::atomic<std::uint64_t> posesKept{ 0 };  // picks not made for stand-ins (dev `standins`: posesKept=)
+		std::atomic<std::uint64_t> posesKept{ 0 };   // actions of an NPC's own kept from stand-ins (posesKept=)
 		std::atomic<std::uint64_t> freed{ 0 };      // graphs freed by FreeStuck (freed=)
 		std::atomic<std::uint64_t> retold{ 0 };     // sneaks and sprints told again by Compare (retold=)
 
@@ -406,16 +410,23 @@ namespace RemotePlayers
 			return player != players.end() && player->second.standInId == a_actor->GetFormID();
 		}
 
-		void IdlePickHook(RE::AIProcess* a_process, RE::Actor* a_actor)
+		bool ActionHook(void* a_this, RE::TESActionData* a_data)
 		{
-			if (a_actor && watched.load(std::memory_order_relaxed) != 0) {
-				std::scoped_lock l{ lock };
-				if (IsOurs(a_actor)) {
-					posesKept.fetch_add(1, std::memory_order_relaxed);
-					return;
+			if (a_data && a_data->action && a_data->source && watched.load(std::memory_order_relaxed) != 0) {
+				if (const auto actor = a_data->source->As<RE::Actor>()) {
+					bool ours = false;
+					{
+						std::scoped_lock l{ lock };
+						ours = IsOurs(actor);
+					}
+					const auto objects = ours ? RE::BGSDefaultObjectManager::GetSingleton() : nullptr;
+					if (objects && std::ranges::any_of(KEPT_ACTIONS, [&](const auto a_kept) { return objects->GetObject<RE::BGSAction>(a_kept) == a_data->action; })) {
+						posesKept.fetch_add(1, std::memory_order_relaxed);
+						return false;  // what the engine is told when no idle of the action fits
+					}
 				}
 			}
-			originalIdlePick(a_process, a_actor);
+			return originalAction(a_this, a_data);
 		}
 
 		// ---- the graph event hook: IAnimationGraphManagerHolder::NotifyAnimationGraph of every Character ----
@@ -455,19 +466,26 @@ namespace RemotePlayers
 			return taken;
 		}
 
-		// The one call is put to ours only if it is the call it should be: in another version of the game it may not be.
-		bool HookIdlePick()
+		// The function's entry is made a jump to ours; its first instruction, with a jump to the rest, is the original. Only if
+		// it starts as it should: in another version of the game, or hooked by another plugin, it may not.
+		bool HookActions()
 		{
-			const auto call = REL::RelocationID(0, 39637).address() + IDLE_PICK_CALL;
-			const auto target = REL::RelocationID(0, 39281).address();
-			if (*reinterpret_cast<const std::uint8_t*>(call) != 0xE8 || call + 5 + *reinterpret_cast<const std::int32_t*>(call + 1) != target) {
-				logs::warn("Players: the game's pick of a standing pose is not where it should be: not hooked");
+			const auto entry = REL::RelocationID(0, 38949).address();
+			if (std::memcmp(reinterpret_cast<const void*>(entry), ACTION_START.data(), ACTION_START.size()) != 0) {
+				logs::warn("Players: the game's doing of an action does not start as it should: not hooked, stand-ins may be held by poses");
 				return false;
 			}
 			SKSE::AllocTrampoline(64);
-			originalIdlePick = reinterpret_cast<IdlePickFn>(target);
-			SKSE::GetTrampoline().write_call<5>(call, &IdlePickHook);
-			logs::info("Hooks: hooked the pick of a standing pose");
+			auto& trampoline = SKSE::GetTrampoline();
+			constexpr std::array<std::uint8_t, 6> JUMP{ 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 };  // jmp [rip+0]; where to
+			const auto rest = entry + ACTION_START.size();
+			const auto gateway = static_cast<std::uint8_t*>(trampoline.allocate(ACTION_START.size() + JUMP.size() + sizeof(rest)));
+			std::memcpy(gateway, ACTION_START.data(), ACTION_START.size());
+			std::memcpy(gateway + ACTION_START.size(), JUMP.data(), JUMP.size());
+			std::memcpy(gateway + ACTION_START.size() + JUMP.size(), &rest, sizeof(rest));
+			originalAction = reinterpret_cast<ActionFn>(gateway);
+			trampoline.write_branch<5>(entry, &ActionHook);
+			logs::info("Hooks: hooked the doing of an action");
 			return true;
 		}
 
@@ -601,7 +619,7 @@ namespace RemotePlayers
 				return;
 			}
 			// Its own update never runs; where its friend is, the engine's no-AI update places its 3D. (Its process' part of
-			// the AI does run: see IdlePickHook.)
+			// the AI does run: see ActionHook.)
 			if (sample) {
 				// On the ground the engine's own movement step may carry it there (ActorEngine.h). In the air or in water it is
 				// placed, as it is whenever the engine can't: its character controller would keep it on the ground.
@@ -934,7 +952,7 @@ namespace RemotePlayers
 			return false;
 		}
 		hooked = true;
-		HookIdlePick();
+		HookActions();
 		REL::Relocation<std::uintptr_t> holder{ RE::VTABLE_Character[3] };
 		(void)VtableHook::Put<NotifyFn>(holder.address(), 1, &GraphEventHook, originalNotify, "graph events of characters");
 		ActorEngine::Install();  // without it, stand-ins are placed each frame as before
