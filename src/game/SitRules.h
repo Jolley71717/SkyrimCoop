@@ -28,7 +28,9 @@
 //   stand-in's or a copy's AI never runs otherwise, and the engine's sit procedure is the AI's), at most ENTRY_MAX; one
 //   that stalls getting in is taken out (quick) and the rounds go on; 3 rounds 5 s apart, then given up. Out of it (its
 //   friend got up, or it is in other furniture): first the engine's own getting up (want-to-stand or want-to-wake, its
-//   update assisting), then, if it is not up after STAND_WAIT, at once (the engine's quick stop).
+//   update assisting), then, if it is not up after STAND_WAIT, at once (the engine's quick stop); if that has not got it
+//   out after QUICK_MAX tries, it is let go of (Free): no longer held, its sit state made normal in its own update, and
+//   placed where its friend or runner is. A copy is never kept at a seat its runner has left.
 // - Held: an actor in furniture, getting in or out, or near (HOLD_RADIUS) the furniture its friend is in, is not placed
 //   by its friend's states (they would stand it on the chair), nor told its walk: it stays where it stood as they sat
 //   down when no way in takes. Which actor is held or assisted is kept per sit (Marks), so none stays so once it goes.
@@ -301,9 +303,10 @@ namespace SitRules
 
 	// Not placed by its states, nor told its walk: in furniture or getting in or out as the engine has it, or near the
 	// furniture its friend is said to be in (waiting for a way in, or none took: it stays where it stood as they sat).
-	[[nodiscard]] constexpr bool Held(bool a_saidIn, bool a_near, SitState a_state, bool a_occupies)
+	// One let go of (Seat::Freed: the engine's ways out did not get it out) is held only by the furniture its friend is in.
+	[[nodiscard]] constexpr bool Held(bool a_saidIn, bool a_near, SitState a_state, bool a_occupies, bool a_freed = false)
 	{
-		return a_state != SitState::kNormal || a_occupies || (a_saidIn && a_near);
+		return (a_saidIn && a_near) || (!a_freed && (a_state != SitState::kNormal || a_occupies));
 	}
 
 	// A round starts once the actor and the furniture have had their 3D this long (a way in on a skeleton still loading
@@ -320,6 +323,13 @@ namespace SitRules
 	inline constexpr auto STAND_WAIT = 3s;
 	// An actor is taken out at once no more often than this.
 	inline constexpr auto QUICK_EVERY = 1s;
+	// Out of furniture, at once is tried this many times; an actor still in it (or still in a sit state) after them is let go
+	// of (Act::kFree), a second after the last: STAND_WAIT + QUICK_MAX x QUICK_EVERY at most after it was to get up.
+	// Actor::StopInteractingQuick (+6D2A40) does not always get it out: with an interaction on it (its extra data 0xA9,
+	// checked by +1573E0) it only ends that, and it leaves the sit state and the furniture alone; with no process (+0xF8)
+	// or no middle-high process (+7246A0 returns at once) it does nothing. The rig saw a copy 12 s at its seat, tried every
+	// second, while its runner walked off.
+	inline constexpr int QUICK_MAX = 2;
 
 	// What the engine says of one actor this game shows (a stand-in, a copy).
 	struct SeatFacts
@@ -338,6 +348,7 @@ namespace SitRules
 		kConsole,   // the console's `<furniture>.activate <actor>`
 		kStand,     // the engine's own getting up: its sit state set to want-to-stand (or want-to-wake)
 		kQuick,     // out at once (Actor::StopInteractingQuick)
+		kFree,      // let go of: no longer held, its sit state made normal in its own update, placed where its friend is
 	};
 
 	[[nodiscard]] constexpr std::string_view ActName(Act a_act)
@@ -353,6 +364,8 @@ namespace SitRules
 			return "stand";
 		case Act::kQuick:
 			return "quick";
+		case Act::kFree:
+			return "free";
 		}
 		return "?";
 	}
@@ -374,6 +387,8 @@ namespace SitRules
 			}
 			outSince.reset();
 			standTried = false;
+			outQuicks = 0;
+			freed = false;
 			if (!a_facts.wanted) {
 				ResetRounds();
 				enterSince.reset();
@@ -444,6 +459,9 @@ namespace SitRules
 		// Whether the engine's own update runs for the actor this tick (getting in or getting up).
 		[[nodiscard]] bool Assist() const { return assist; }
 		[[nodiscard]] bool GivenUp() const { return givenUp; }
+		// Let go of: the ways out did not get it out (QUICK_MAX). Not held for it; tried again only once it is out, or the
+		// sit changes.
+		[[nodiscard]] bool Freed() const { return freed; }
 		[[nodiscard]] int  Rounds() const { return rounds; }
 		[[nodiscard]] Act  LastTried() const { return tried; }
 		[[nodiscard]] Act  SeatedBy() const { return seatedBy; }  // the last way tried before it was seen in (none: it was in already)
@@ -451,12 +469,16 @@ namespace SitRules
 		[[nodiscard]] std::uint32_t Stands() const { return stands; }
 		[[nodiscard]] std::uint32_t Quicks() const { return quicks; }
 		[[nodiscard]] std::uint32_t Stalls() const { return stalls; }
+		[[nodiscard]] std::uint32_t Frees() const { return frees; }
 
 	private:
 		// Out of furniture: the engine's own getting up first (from in it), its update running while it gets up, for
 		// STAND_WAIT; then at once.
 		Act Out(SitState a_state, Clock::time_point a_now)
 		{
+			if (freed) {
+				return Act::kNone;
+			}
 			outSince = outSince.value_or(a_now);
 			if (!standTried && (Settled(a_state) || GettingUp(a_state))) {
 				standTried = true;
@@ -473,7 +495,17 @@ namespace SitRules
 				assist = GettingUp(a_state);
 				return Act::kNone;
 			}
-			return Quick(a_now);
+			if (outQuicks >= QUICK_MAX) {
+				if (lastQuick && a_now - *lastQuick < QUICK_EVERY) {
+					return Act::kNone;
+				}
+				freed = true;
+				++frees;
+				return Act::kFree;
+			}
+			const auto act = Quick(a_now);
+			outQuicks += act == Act::kQuick ? 1 : 0;
+			return act;
 		}
 
 		Act Quick(Clock::time_point a_now)
@@ -502,6 +534,8 @@ namespace SitRules
 		bool                             assist = false;
 		bool                             givenUp = false;
 		bool                             standTried = false;
+		bool                             freed = false;
+		int                              outQuicks = 0;  // at once, tried since it was to get up
 		int                              rounds = 0;
 		int                              step = 0;
 		std::optional<Clock::time_point> roundStart;
@@ -512,7 +546,7 @@ namespace SitRules
 		std::optional<Clock::time_point> seatedSince;
 		Act                              tried = Act::kNone;
 		Act                              seatedBy = Act::kNone;
-		std::uint32_t                    seats = 0, stands = 0, quicks = 0, stalls = 0;
+		std::uint32_t                    seats = 0, stands = 0, quicks = 0, stalls = 0, frees = 0;
 	};
 
 	// Who of ours is in what, as this game said it last: each change is said once (an end too, of one it said).

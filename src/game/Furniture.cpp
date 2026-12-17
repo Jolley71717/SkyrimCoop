@@ -64,10 +64,13 @@ namespace Furniture
 		std::unordered_set<RE::FormID> heldIds;
 		std::unordered_set<RE::FormID> assistedIds;
 		std::unordered_set<RE::FormID> standIds;
+		// Actors let go of (SitRules::Act::kFree): out of their furniture in their next update, on its thread.
+		std::unordered_set<RE::FormID> freeIds;
 		// Whether each set holds any actor: the update hooks ask for every actor every frame, and skip the lock when none.
 		std::atomic<bool> anyHeld{ false };
 		std::atomic<bool> anyAssisted{ false };
 		std::atomic<bool> anyStand{ false };
+		std::atomic<bool> anyFree{ false };
 
 		// After a change to the sets (setLock held).
 		void Published()
@@ -75,17 +78,20 @@ namespace Furniture
 			anyHeld.store(!heldIds.empty(), std::memory_order_release);
 			anyAssisted.store(!assistedIds.empty(), std::memory_order_release);
 			anyStand.store(!standIds.empty(), std::memory_order_release);
+			anyFree.store(!freeIds.empty(), std::memory_order_release);
 		}
 
 		struct Counts
 		{
 			std::uint64_t sent = 0, heard = 0, notBelieved = 0, lacked = 0, taken = 0, scans = 0;
-			std::uint64_t activates = 0, consoles = 0, stands = 0, quicks = 0, releases = 0, handedToUs = 0;
+			std::uint64_t activates = 0, consoles = 0, stands = 0, quicks = 0, frees = 0, releases = 0, handedToUs = 0;
 		};
 		Counts                     counts;
 		std::atomic<std::uint64_t> eventsKept{ 0 };     // graph events of ours not sent: the engine's furniture play
 		std::atomic<std::uint64_t> assistFrames{ 0 };   // updates the engine ran in full for an actor getting in or up
 		std::atomic<std::uint64_t> standsWritten{ 0 };  // stands written in the actor's own update (kStand)
+		std::atomic<std::uint64_t> freesWritten{ 0 };   // actors let go of in their own update (kFree)
+		std::atomic<std::uint64_t> freesForced{ 0 };    // of those, the sit state still not normal after the engine's quick stop
 
 		std::string KeyText(const Key& a_key)
 		{
@@ -435,14 +441,57 @@ namespace Furniture
 				break;
 			case SitRules::Act::kQuick:
 				++counts.quicks;
-				logs::info("Furniture: {} out of {:08X} at once (state {})", RiderText(a_rider), a_wanted.occupies, a_wanted.state);
+				{
+					// What +6D2A40 needs to get it out: a process (+0xF8), a middle-high one (+7246A0), and no interaction
+					// on it (extra data 0xA9: then it ends only that).
+					const auto process = actor->GetActorRuntimeData().currentProcess;
+					logs::info("Furniture: {} out of {:08X} at once (state {}, try {}, process={} middleHigh={} interaction={})", RiderText(a_rider), a_wanted.occupies,
+						a_wanted.state, a_wanted.seat.Quicks(), process ? 1 : 0, process && process->middleHigh ? 1 : 0,
+						actor->extraList.HasType(RE::ExtraDataType::kInteraction) ? 1 : 0);
+				}
 				actor->StopInteractingQuick(true);
+				break;
+			case SitRules::Act::kFree:
+				// The engine's ways out did not get it out: let go of, so it is placed where its friend or runner is (the
+				// update hooks place an actor not held), and out of its furniture in its own update (BeforeUpdate).
+				++counts.frees;
+				logs::info("Furniture: {} still in {:08X} after {} tries at once (state {}): let go of, placed where it is said to be", RiderText(a_rider), a_wanted.occupies,
+					SitRules::QUICK_MAX, a_wanted.state);
+				{
+					std::scoped_lock l{ setLock };
+					standIds.erase(id);
+					freeIds.insert(id);
+					Published();
+				}
 				break;
 			default:
 				break;
 			}
 			a_wanted.markerHere = a_wanted.seat.Seated() ? MarkerOf(actor.get()) : Protocol::NO_MARKER;
-			Mark(a_wanted.marks, id, SitRules::Held(saidIn, a_wanted.nearBy, state, occupies != nullptr), a_wanted.seat.Assist());
+			Mark(a_wanted.marks, id, SitRules::Held(saidIn, a_wanted.nearBy, state, occupies != nullptr, a_wanted.seat.Freed()), a_wanted.seat.Assist());
+		}
+
+		// An actor let go of (SitRules::Act::kFree), in its own update on the thread that updates it: the engine's quick
+		// stop once more (+6D2A40: from the tick it may have met the actor's update writing the same word), then, if its sit
+		// state is still not normal, that state set to normal as ActorState::SetSitSleepState does (+6C2CC0, Actor's
+		// ActorState vtable slot 0x14: bits 14-17 of the first state word, nothing else), and its graph back to its default
+		// state (the event the engine's furniture play leaves it waiting in otherwise), so it walks where it is placed.
+		void FreeHere(RE::Actor* a_actor)
+		{
+			const auto actorState = a_actor->AsActorState();
+			if (!actorState || a_actor->IsOnMount() || GettingOnOrOffMount(a_actor)) {
+				return;
+			}
+			if (OccupiedBy(a_actor) || actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) {
+				a_actor->StopInteractingQuick(true);
+			}
+			if (actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) {
+				actorState->actorState1.sitSleepState = RE::SIT_SLEEP_STATE::kNormal;
+				freesForced.fetch_add(1, std::memory_order_relaxed);
+			}
+			static const RE::BSFixedString defaultState{ "IdleForceDefaultState" };
+			a_actor->NotifyAnimationGraph(defaultState);
+			freesWritten.fetch_add(1, std::memory_order_relaxed);
 		}
 
 		void Forget(Wanted& a_wanted)
@@ -677,6 +726,7 @@ namespace Furniture
 			heldIds.clear();
 			assistedIds.clear();
 			standIds.clear();
+			freeIds.clear();
 			Published();
 		}
 		active = false;
@@ -696,6 +746,7 @@ namespace Furniture
 		heldIds.clear();
 		assistedIds.clear();
 		standIds.clear();
+		freeIds.clear();
 		Published();
 	}
 
@@ -712,20 +763,29 @@ namespace Furniture
 		heldIds.erase(a_actor->GetFormID());
 		assistedIds.erase(a_actor->GetFormID());
 		standIds.erase(a_actor->GetFormID());
+		freeIds.erase(a_actor->GetFormID());
 		Published();
 	}
 
 	void BeforeUpdate(RE::Actor* a_actor)
 	{
-		if (!a_actor || !anyStand.load(std::memory_order_acquire)) {
+		if (!a_actor || (!anyStand.load(std::memory_order_acquire) && !anyFree.load(std::memory_order_acquire))) {
 			return;
 		}
+		bool stand = false;
+		bool letGo = false;
 		{
 			std::scoped_lock l{ setLock };
-			if (standIds.erase(a_actor->GetFormID()) == 0) {
+			stand = standIds.erase(a_actor->GetFormID()) != 0;
+			letGo = freeIds.erase(a_actor->GetFormID()) != 0;
+			if (!stand && !letGo) {
 				return;
 			}
 			Published();
+		}
+		if (letGo) {
+			FreeHere(a_actor);
+			return;
 		}
 		const auto actorState = a_actor->AsActorState();
 		if (!actorState || a_actor->IsOnMount() || GettingOnOrOffMount(a_actor)) {
@@ -802,24 +862,27 @@ namespace Furniture
 			const auto& sit = want.sit;
 			out += std::format(
 				" | sitter {} on={} kind={} furn={:08X} base={:08X} found={:08X} lacked={} taken={} near={} dist={:.0f} here={:08X} state={} occupies={:08X} inWanted={} inOther={} "
-				"seated={} held={} assist={} rounds={} tried={} seatedBy={} givenUp={} stands={} quicks={} stalls={} marker={} markerHere={} sender={} handover={} heard={}",
+				"seated={} held={} assist={} rounds={} tried={} seatedBy={} givenUp={} stands={} quicks={} stalls={} freed={} frees={} marker={} markerHere={} sender={} handover={} heard={}",
 				RiderText(rider), sit.on ? 1 : 0, SitRules::KindName(sit.kind), sit.furniture, sit.base, want.found, sit.on && want.found == 0 ? 1 : 0, want.taken ? 1 : 0,
 				want.nearBy ? 1 : 0, want.dist, want.marks.Id(), want.state, want.occupies, want.inWanted ? 1 : 0, want.inOther ? 1 : 0, want.seat.Seated() ? 1 : 0,
 				want.marks.Holding() ? 1 : 0, want.marks.Assisting() ? 1 : 0, want.seat.Rounds(), SitRules::ActName(want.seat.LastTried()), SitRules::ActName(want.seat.SeatedBy()),
-				want.seat.GivenUp() ? 1 : 0, want.seat.Stands(), want.seat.Quicks(), want.seat.Stalls(), sit.marker, want.markerHere, want.sender, want.held ? 1 : 0, want.heard);
+				want.seat.GivenUp() ? 1 : 0, want.seat.Stands(), want.seat.Quicks(), want.seat.Stalls(), want.seat.Freed() ? 1 : 0, want.seat.Frees(), sit.marker, want.markerHere, want.sender, want.held ? 1 : 0, want.heard);
 		}
-		std::size_t heldNow = 0, assistedNow = 0, standsWaiting = 0;
+		std::size_t heldNow = 0, assistedNow = 0, standsWaiting = 0, freesWaiting = 0;
 		{
 			std::scoped_lock l{ setLock };
 			heldNow = heldIds.size();
 			assistedNow = assistedIds.size();
 			standsWaiting = standIds.size();
+			freesWaiting = freeIds.size();
 		}
 		out += std::format(
-			" | sits sent={} heard={} notBelieved={} lacked={} taken={} scans={} activates={} consoles={} stands={} standsWritten={} standsWaiting={} quicks={} releases={} "
+			" | sits sent={} heard={} notBelieved={} lacked={} taken={} scans={} activates={} consoles={} stands={} standsWritten={} standsWaiting={} quicks={} frees={} "
+			"freesWritten={} freesForced={} freesWaiting={} releases={} "
 			"handedToUs={} heldNow={} assistedNow={} assistFrames={} eventsKept={}",
 			counts.sent, counts.heard, counts.notBelieved, counts.lacked, counts.taken, counts.scans, counts.activates, counts.consoles, counts.stands,
-			standsWritten.load(std::memory_order_relaxed), standsWaiting, counts.quicks, counts.releases, counts.handedToUs, heldNow, assistedNow,
+			standsWritten.load(std::memory_order_relaxed), standsWaiting, counts.quicks, counts.frees, freesWritten.load(std::memory_order_relaxed),
+				freesForced.load(std::memory_order_relaxed), freesWaiting, counts.releases, counts.handedToUs, heldNow, assistedNow,
 			assistFrames.load(std::memory_order_relaxed), eventsKept.load(std::memory_order_relaxed));
 		return out;
 	}
