@@ -37,7 +37,7 @@ LIMIT_MEAN=${LIMIT_MEAN:-150}           # u: the mean distance while moving (a F
 SOFT_MEAN=${SOFT_MEAN:-80}              # u: ... a WARN above it
 LIMIT_MAX=${LIMIT_MAX:-400}             # u: the largest distance while moving
 LIMIT_FOLLOW=${LIMIT_FOLLOW:-80}        # %: the stand-in covers at least this much of its friend's way
-LIMIT_LEGS=${LIMIT_LEGS:-50}            # %: of the samples where the friend moves, the stand-in's graph has a Speed and walks (shown m) in this many
+LIMIT_LEGS=${LIMIT_LEGS:-50}            # %: of the samples where the friend moves, the stand-in's graph has a Speed and its foot swings (stride= above 15 u) in this many
 LIMIT_JOIN_MS=${LIMIT_JOIN_MS:-20000}   # ms: a join slower than this is a WARN
 LIMIT_SPRINT=${LIMIT_SPRINT:-50}        # %: of the samples where the friend sprints, the stand-in shows a sprint (shown r) in this many
 MIN_SPRINT_SAMPLES=${MIN_SPRINT_SAMPLES:-3}  # a sprint leg with fewer samples where the friend sprints is not judged (RIG)
@@ -174,14 +174,14 @@ lobby_open() { local l; l=$(field lobby "$(dc host status)"); [ -n "$l" ] && [ "
 
 # move_stats <csv>: what a leg's samples show, one line of key=value. The CSV's columns: i, the mover's x y z and speed,
 # the watcher's stand-in x y z and graph Speed, the mover's graphSprint (1 sprinting) and the stand-in's shown= (r when
-# it shows a sprint). "moving" samples are those whose mover speed is above 10. sprinting: samples where the mover
+# it shows a sprint) and its stride= (how far its foot swung under it in the last 0.8 s, u). "moving" samples are those whose mover speed is above 10. sprinting: samples where the mover
 # sprints; sprintshown: the % of those where the stand-in shows it; falsesprint: the % of the others where it shows one.
 move_stats() {
 	awk -F, 'NR > 1 && $2 != "" && $6 != "" {
 			n++; e = sqrt(($2-$6)^2 + ($3-$7)^2); s += e; if (e > mx) mx = e
 			if (n == 1) { x0 = $2; y0 = $3; sx0 = $6; sy0 = $7 }
 			x1 = $2; y1 = $3; sx1 = $6; sy1 = $7
-			if ($5 > 10) { mv++; if ($9 != "none" && $9 > 0 && (NF < 11 || $11 ~ /m/)) legs++ }
+			if ($5 > 10) { mv++; if ($9 != "none" && $9 > 0 && (NF < 12 || $12 + 0 > 15)) legs++ }
 			if ($10 == "1") { sp++; if ($11 ~ /r/) spshown++ } else { nsp++; if ($11 ~ /r/) falsesp++ }
 		}
 		END {
@@ -357,7 +357,7 @@ move_leg() {
 	want=$(dist2 "$p0" "$tx $ty 0")
 	r=$(dc "$mover" "walkto $tx $ty $speed $radius 60")
 	[[ $r == walking* ]] || { rig_broken input "$label: the walk" "$mover's walkto refused: $r"; return; }
-	f=$A_OUT/samples-${label//[ ()]/-}.csv; echo "i,mx,my,mz,mspeed,sx,sy,sz,sgraph,msprint,sshown" > "$f"
+	f=$A_OUT/samples-${label//[ ()]/-}.csv; echo "i,mx,my,mz,mspeed,sx,sy,sz,sgraph,msprint,sshown,sstride" > "$f"
 	# a sprint leg is short in time: no pause between its samples, and the walk's end is asked for at every third only
 	local pause=0.2 most=90 ask=1; [ "$how" = sprint ] && { pause=0; most=180; ask=3; }
 	for ((k = 1; k <= most; k++)); do
@@ -367,7 +367,7 @@ move_leg() {
 			[[ -z $r || $r == button* ]] || { still "$mover"; rig_broken input "$label: the sprint" "$mover's pad refused lb: $r"; return; }
 		fi
 		m=$(xyz 'pos=' "$mp"); s=$(xyz ' at=' "$sp"); m=${m:-"  "}; s=${s:-"  "}   # a missing place keeps its three columns
-		echo "$k,${m// /,},$(field speed "$mp"),${s// /,},$(field graphSpeed "$sp"),$(field graphSprint "$mp"),$(field shown "$sp")" >> "$f"
+		echo "$k,${m// /,},$(field speed "$mp"),${s// /,},$(field graphSpeed "$sp"),$(field graphSprint "$mp"),$(field shown "$sp"),$(field stride "$sp")" >> "$f"
 		[ $((k % ask)) = 0 ] && { st=$(dc "$mover" walkto); [[ $st == "not walking"* ]] && break; }
 		[ "$pause" = 0 ] || sleep "$pause"
 	done
@@ -392,7 +392,7 @@ move_leg() {
 	if [ "$(field moving "$stats")" -lt 2 ] 2>/dev/null; then
 		rig_fault walk "$label: the stand-in's legs" "fewer than 2 samples of $mover moving: the leg is too short to judge"; return
 	fi
-	expect_ge "$label: the stand-in's legs move (its graph walks while its friend moves)" "$(field legs "$stats")" "$LIMIT_LEGS" %
+	expect_ge "$label: the stand-in's legs move (its foot swings while its friend moves)" "$(field legs "$stats")" "$LIMIT_LEGS" %
 	if [ "$how" = sprint ]; then sprint_judge "$label" "$mover" "$stats"
 	else
 		expect_le "$label: the stand-in shows no sprint while its friend does not" "$(field falsesprint "$stats")" "$LIMIT_FALSE_SPRINT" %

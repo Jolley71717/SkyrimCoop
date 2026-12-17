@@ -30,11 +30,11 @@ gait_share() {
 # gait_sample <mover> <watcher> <csv> <ms>: samples of both games for so long
 gait_sample() {
 	local mp sp m s i=0 end=$(($(_now_ns) / 1000000 + $4))
-	echo "i,mx,my,mh,mspeed,mdir,msneak,sx,sy,sh,sspeed,sdir,sshown" > "$3"
+	echo "i,mx,my,mh,mspeed,mdir,msneak,sx,sy,sh,sspeed,sdir,sshown,sstride" > "$3"
 	while [ $(($(_now_ns) / 1000000)) -lt "$end" ]; do
 		i=$((i + 1)); mp=$(dc "$1" where); sp=$(dc "$2" standins)
 		read -r m _ < <(xyz 'pos=' "$mp" | awk '{ print $1 "," $2 }'); read -r s _ < <(xyz ' at=' "$sp" | awk '{ print $1 "," $2 }')
-		echo "$i,${m:-,},$(field heading "$mp"),$(field speed "$mp"),$(field dir "$mp"),$(field graphSneak "$mp"),${s:-,},$(field heading "$sp"),$(field graphSpeed "$sp"),$(field graphDir "$sp"),$(field shown "$sp")" >> "$3"
+		echo "$i,${m:-,},$(field heading "$mp"),$(field speed "$mp"),$(field dir "$mp"),$(field graphSneak "$mp"),${s:-,},$(field heading "$sp"),$(field graphSpeed "$sp"),$(field graphDir "$sp"),$(field shown "$sp"),$(field stride "$sp")" >> "$3"
 	done
 }
 
@@ -117,9 +117,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "gait_judge: one that sneaks for no reason fails" "$(gait_judge leg "${GOOD/falsesneak=0/falsesneak=60}" 95 | grep -c '^FAIL')" 1
 	t "gait_judge: a player that turned instead is a rig fault" "$(gait_judge leg "$GOOD" 10 | grep -c '^RIG')" 1
 	t "gait_judge: a player that stood still is a rig fault" "$(gait_judge leg "${GOOD/moving=10/moving=1}" 95 | grep -c '^RIG')" 1
-	dc() { case "$2" in where) echo 'cell=00000000 world=0000003C pos=(10,20,30) heading=1.000 speed=300 graphSpeed=300 dir=64 pitch=0 flags=0x01 graphSprint=0 graphSneak=1 menus=HUD_Menu modal=0' ;; standins) echo 'players=1 | player 2 standin=FF0008AE placed=1 at=(12,20,30) heading=1.000 target=(0,0,0) speed=0 dir=0.000 flags=0x00 graphSpeed=300 graphDir=0.250 shown=ms-- drawn=10' ;; esac; }
+	dc() { case "$2" in where) echo 'cell=00000000 world=0000003C pos=(10,20,30) heading=1.000 speed=300 graphSpeed=300 dir=64 pitch=0 flags=0x01 graphSprint=0 graphSneak=1 menus=HUD_Menu modal=0' ;; standins) echo 'players=1 | player 2 standin=FF0008AE placed=1 at=(12,20,30) heading=1.000 target=(0,0,0) speed=0 dir=0.000 flags=0x00 graphSpeed=300 graphDir=0.250 shown=ms-- stride=80 drawn=10' ;; esac; }
 	gait_sample host vm "$d/s.csv" 100
-	t "gait_sample: a row in the order the reading wants" "$(sed -n 2p "$d/s.csv")" "1,10,20,1.000,300,64,1,12,20,1.000,300,0.250,ms--"
+	t "gait_sample: a row in the order the reading wants" "$(sed -n 2p "$d/s.csv")" "1,10,20,1.000,300,64,1,12,20,1.000,300,0.250,ms--,80"
 	t "gait_stats reads what gait_sample writes" "$(gait_stats "$d/s.csv" | grep -o 'mean=.*' )" "mean=2 max=2 dirgap=0.000 headgap=0.000 legs=100 side=100 sneakshown=100 falsesneak=0"
 	rm -rf "$d"; exit $bad
 fi

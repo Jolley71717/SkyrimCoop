@@ -3,11 +3,11 @@
 # (steps/gaits.sh writes the samples). `bash tools/rig/steps/gait-stats.sh selftest` checks it.
 #
 # The columns: i, the mover's x y heading speed dir (0-255, 256 a turn) and graphSneak, the stand-in's x y heading,
-# graphSpeed, graphDir (0-1, 1 a turn) and shown letters. Samples with a place missing are left out.
+# graphSpeed, graphDir (0-1, 1 a turn) shown letters and stride (u). Samples with a place missing are left out.
 #   n, moving             samples used, and those where the mover's speed is above 10; the next six look at these only
 #   mean, max             the distance between the two, u
 #   dirgap, headgap       the mean gap of the directions (of a turn) and of the headings (rad), each the short way round
-#   legs, side            % where the stand-in's graph has a speed and walks (m); % where the mover went to a side
+#   legs, side            % where the stand-in's graph has a speed and its foot swings (stride above 15 u); % where the mover went to a side
 #   sneakshown            % of all samples where the mover sneaks in which the stand-in shows it (s)
 #   falsesneak            % of all the others in which it shows it
 gait_stats() {
@@ -21,7 +21,7 @@ gait_stats() {
 			mv++; e = sqrt(($2-$8)^2 + ($3-$9)^2); sum += e; if (e > mx) mx = e
 			d = $6 / 256; if ($12 != "" && $12 != "none") { dn++; dsum += round(d - $12, 1) }
 			if ($10 != "" && $10 != "none") { hn++; hsum += round($4 - $10, 2 * atan2(0, -1)) }
-			if ($11 + 0 > 0 && $13 ~ /m/) legs++
+			if ($11 + 0 > 0 && (NF < 14 || $14 + 0 > 15)) legs++
 			if ((d >= 0.125 && d <= 0.375) || (d >= 0.625 && d <= 0.875)) side++
 		}
 		END {
@@ -43,6 +43,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		1,0,0,0,0,0,0,0,0,0,0,0,---- 2,100,0,0,300,64,0,90,0,0,300,0.25,m--- 3,200,0,0,300,64,0,190,0,0,300,0.25,m--- 4,300,0,0,300,64,0,290,0,0,0,0.75,ms--
 	t "a heading round the turn" "n=1 moving=1 mean=0 max=0 dirgap=0.000 headgap=0.083 legs=100 side=0 sneakshown=0 falsesneak=0" 1,0,0,3.1,300,0,0,0,0,-3.1,300,0,m---
 	t "a direction round the turn" "n=1 moving=1 mean=0 max=0 dirgap=0.043 headgap=0.000 legs=100 side=0 sneakshown=0 falsesneak=0" 1,0,0,0,300,250,0,0,0,0,300,0.02,m---
+	t "carried along with its legs still in one of two" "n=2 moving=2 mean=0 max=0 dirgap=0.000 headgap=0.000 legs=50 side=0 sneakshown=0 falsesneak=0" 1,0,0,0,300,0,0,0,0,0,300,0,m---,2 2,0,0,0,300,0,0,0,0,0,300,0,m---,80
 	t "nobody moved" "n=1 moving=0 mean=-1 max=0 dirgap=-1 headgap=-1 legs=0 side=0 sneakshown=0 falsesneak=0" 1,0,0,0,10,0,0,0,0,0,0,0,----
 	t "a place missing" "n=0 moving=0 mean=-1 max=0 dirgap=-1 headgap=-1 legs=0 side=0 sneakshown=0 falsesneak=0" 1,0,0,0,300,0,0,,,0,0,0,----
 	t "no direction read" "n=1 moving=1 mean=5 max=5 dirgap=-1 headgap=0.000 legs=0 side=0 sneakshown=0 falsesneak=0" 1,3,4,0,300,0,0,0,0,0,none,none,m---
