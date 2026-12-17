@@ -22,10 +22,10 @@ namespace
 	}
 }
 
-TEST("gait: a friend who starts walking starts the stand-in's legs, and one who stops stops them")
+TEST("gait: a friend who starts walking gives the stand-in a speed, and one who stops none")
 {
 	const auto start = Gait::Next({}, Moving(150.0f), false);
-	CHECK(start.events == std::vector<std::string_view>{ "moveStart" });
+	CHECK(start.events.empty());  // the engine starts and stops the walk by the speed
 	CHECK(start.shown.moving);
 	CHECK(start.speed == 150.0f);
 
@@ -35,14 +35,13 @@ TEST("gait: a friend who starts walking starts the stand-in's legs, and one who 
 	CHECK(on.speed == 160.0f);
 
 	const auto stop = Gait::Next(on.shown, Moving(0.0f), false);
-	CHECK(stop.events == std::vector<std::string_view>{ "moveStop" });
+	CHECK(stop.events.empty());
 	CHECK(stop.speed == 0.0f);
 }
 
 TEST("gait: sprinting, sneaking and a jump each start and end with their own event")
 {
 	auto step = Gait::Next({}, Moving(450.0f, Protocol::kSprinting), false);
-	CHECK(Has(step, "moveStart"));
 	CHECK(Has(step, "SprintStart"));
 	step = Gait::Next(step.shown, Moving(300.0f), false);
 	CHECK(step.events == std::vector<std::string_view>{ "SprintStop" });
@@ -61,20 +60,11 @@ TEST("gait: sprinting, sneaking and a jump each start and end with their own eve
 	CHECK(standing.events == std::vector<std::string_view>{ "JumpStandingStart" });
 }
 
-TEST("gait: sneaking is said before the move starts, so the sneaking walk is the one started")
-{
-	const auto step = Gait::Next({}, Moving(100.0f, Protocol::kSneaking), false);
-	REQUIRE(step.events.size() == 2);
-	CHECK(step.events[0] == "SneakStart");
-	CHECK(step.events[1] == "moveStart");
-}
-
 TEST("gait: a friend whose states stopped coming stands: legs, sprint and jump stop, a sneak stays")
 {
 	auto step = Gait::Next({}, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking), false);
 	step = Gait::Next(step.shown, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking | Protocol::kJumping), false);
 	const auto held = Gait::Next(step.shown, Moving(450.0f, Protocol::kSprinting | Protocol::kSneaking | Protocol::kJumping), true);
-	CHECK(Has(held, "moveStop"));
 	CHECK(Has(held, "SprintStop"));
 	CHECK(Has(held, "JumpLand"));
 	CHECK(!Has(held, "SneakStop"));
@@ -95,7 +85,7 @@ TEST("gait: a stop the graph turns away is done, a start it turns away is sent a
 	const Gait::Shown sprinting{ .moving = true, .sprinting = true };
 	const auto        rest = Gait::Next(sprinting, Moving(0.0f), false);
 	CHECK(Gait::After(sprinting, rest.shown, { "SprintStop" }) == Gait::Shown{});
-	CHECK(Gait::After(sprinting, rest.shown, { "moveStop", "SprintStop" }) == Gait::Shown{});
+	CHECK(Gait::After(sprinting, rest.shown, { "JumpLand", "SprintStop" }) == Gait::Shown{});
 	const auto go = Gait::Next(Gait::Shown{}, Moving(450.0f, Protocol::kSprinting), false);
 	const auto walked = Gait::After(Gait::Shown{}, go.shown, { "SprintStart" });
 	CHECK(walked.moving);
