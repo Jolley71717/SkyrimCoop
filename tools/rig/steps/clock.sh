@@ -207,15 +207,18 @@ clock_follow_leg() {
 	expect_ge "vm: its log says it moved forward by the host's clock" "$(clock_said vm 'Clock: forward')" $((lines0 + 1))
 }
 
+# clock_runs <real seconds> <timescale>: the game hours a clock runs by itself in them
+clock_runs() { awk -v s="$1" -v t="$2" 'BEGIN{printf "%.3f\n", s * t / 3600}'; }
+
 # clock_own_wait_leg: the VM's own wait runs untouched and is undone after it ends; the host's clock does not move
 clock_own_wait_leg() {
-	local n=$CLOCK_VM_HOURS h0 back0 hostHour lines0 ended0 size
+	local n=$CLOCK_VM_HOURS h0 back0 hostHour lines0 ended0 size from ran
 	h0=$(clock_key vm hour)
 	if ! clock_le "$(clock_sum "$h0" "$n")" 23.5; then
 		rig_fault state "vm: its wait of $n hours stays within its day" "its hour is ${h0:-?}: the leg needs it before $(clock_sum 23.5 "-$n") (the host's wait leaves it near 1.5)"; return
 	fi
 	back0=$(clock_count vm backSets); lines0=$(clock_said vm 'Clock: back '); ended0=$(clock_said vm 'Clock: our own sleep or wait ended')
-	hostHour=$(clock_key host hour)
+	hostHour=$(clock_key host hour); from=$SECONDS
 	clock_wait "vm: waits $n hours itself" vm "$n" || return
 	clock_expect_together "vm: brought back to the host's hour after its own wait" || return
 	expect_ge "vm: moved back within the day (backSets)" "$(clock_count vm backSets)" $((back0 + 1))
@@ -227,8 +230,10 @@ clock_own_wait_leg() {
 		else rig_fault input "vm: its wait made the $n hours asked (its move back)" "moved back ${size:-?} h: the Wait menu did not take the pad as asked (its slider, pad right)"; fi
 	fi
 	h0=$(clock_forward "$hostHour" "$(clock_key host hour)")
-	if clock_le "$h0" 0.25; then pass "host: its clock did not move for the VM's wait" "it ran $h0 h meanwhile"
-	else fail "host: its clock did not move for the VM's wait" "it moved $h0 h"; fi
+	# The host's clock runs on by itself while the VM waits: no more than the real seconds since at its timescale.
+	ran=$(clock_runs $((SECONDS - from)) "$(clock_key host scale)")
+	if clock_le "$h0" "$(clock_sum "$ran" "$CLOCK_SLACK")"; then pass "host: its clock did not move for the VM's wait" "it ran $h0 h meanwhile, by itself up to $ran h"
+	else fail "host: its clock did not move for the VM's wait" "it moved $h0 h, by itself up to $ran h"; fi
 }
 
 # clock_scale_leg <host's own timescale>: the host's timescale is the VM's; the VM's own goes into its save and comes back
@@ -402,6 +407,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "le: not" "$(clock_le 0.2 0.1 || echo no)" no
 	t "le: not a number" "$(clock_le '' 0.1 || echo no)" no
 	t "sum" "$(clock_sum 3 -0.3)" 2.700
+	t "runs: 67 s at timescale 20" "$(clock_runs 67 20)" 0.372
 	t "hex" "$(clock_hex 'weather=0010A241 world=00000000' weather)" 0010A241
 	t "hex: none" "$(clock_hex 'weather=-' weather)" ""
 	t "back size: the last move back" "$(clock_back_size $'[I] Clock: back 4.00 -> 3.00 (player 1\'s clock)\n[I] Clock: back 12.50 -> 1.60 (player 1\'s clock)')" 10.900
