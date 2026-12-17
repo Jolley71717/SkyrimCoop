@@ -826,18 +826,20 @@ namespace RemotePlayers
 			return originalSpecialIdle(a_process, a_actor, a_action, a_idle, a_check, a_force, a_target);
 		}
 
-		// A function's entry is made a jump to ours, and its first instruction, with a jump to the rest, is the original. Only
-		// if it starts as it should: in another version of the game, or hooked by another plugin, it may not. 33 bytes of the
-		// trampoline each (main.cpp gets it): 19 here, 14 for the branch.
-		template <class Fn>
-		bool HookEntry(std::uintptr_t a_entry, const std::array<std::uint8_t, 5>& a_start, Fn a_ours, Fn& a_original, std::string_view a_what)
+		// A function's entry is made a jump to ours, and its first instructions, with a jump to the rest, are the original. Only
+		// if it starts as it should: in another version of the game, or hooked by another plugin, it may not. a_start
+		// is whole instructions, the 5 bytes a jump takes or more, none of which cares where it stands. Of the trampoline
+		// (main.cpp gets it) a hook takes the start's size and 14 here, and 14 for the branch.
+		template <class Fn, std::size_t N>
+		bool HookEntry(std::uintptr_t a_entry, const std::array<std::uint8_t, N>& a_start, Fn a_ours, Fn& a_original, std::string_view a_what)
 		{
+			static_assert(N >= 5);
 			if (std::memcmp(reinterpret_cast<const void*>(a_entry), a_start.data(), a_start.size()) != 0) {
 				logs::warn("Players: the game's {} does not start as it should: not hooked, stand-ins may be held by poses", a_what);
 				return false;
 			}
 			auto& trampoline = SKSE::GetTrampoline();
-			// The 5 bytes; jmp [rip+0]; where to.
+			// The start; jmp [rip+0]; where to.
 			constexpr std::array<std::uint8_t, 6> JUMP{ 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 };
 			const auto                            rest = a_entry + a_start.size();
 			const auto gateway = static_cast<std::uint8_t*>(trampoline.allocate(a_start.size() + JUMP.size() + sizeof(rest)));
@@ -865,7 +867,7 @@ namespace RemotePlayers
 		// The pose's action also carries the idles asked for by name: +6F0A20 puts the idle in the data (+48, animObjIdle)
 		// before it is done, and the queued one keeps it (+71BDF0). Our kill moves are played so (Pairs: PlayIdle). Those go
 		// through here as they do in SpecialIdleHook, and so does the pose of one that sits or rides.
-		constexpr std::array<std::uint8_t, 5> ACTION_START{ 0x48, 0x89, 0x4C, 0x24, 0x08 };  // mov [rsp+8],rcx (Skyrim SE 1.7.104)
+		constexpr std::array<std::uint8_t, 6> ACTION_START{ 0x40, 0x57, 0x48, 0x83, 0xEC, 0x30 };  // push rdi; sub rsp, 30h (Skyrim SE 1.7.104)
 		using ActionFn = bool (*)(void*, RE::TESActionData*);
 		ActionFn originalAction = nullptr;
 
