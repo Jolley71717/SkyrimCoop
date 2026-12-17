@@ -65,11 +65,12 @@ declare -A STEP_INFO=(
 	[loot]="gold and a dagger one player puts into or takes from a container are so in the other's copy, both ways; a book stays its player's own; after the VM loads a save and joins again its copy is the session's; a Take All empties the other's copy of what was taken; a living creature's inventory is its own, a put into a body waits in the other game until it dies there too (steps/loot.sh)"
 	[drops]="gold and a dagger one player drops lie in the other's world as a copy blocked from activation, the dropper's own item swapped out of its world; the player who takes it (once with the pad, its crosshair on the copy) has it and it lies in neither, both ways; two taking at once give it to one; the dropper leaving takes what still lies there back to their world, and it does not lie there again once they are back; a save from before a drop, loaded, takes it back from the session; one from before a take gives it back (steps/drops.sh)"
 	[engine]="the move legs again with each friend moved by the game's own movement step (standins move on), then off again (steps/engine.sh)"
+	[away]="each player goes far away and comes back: its friend stands there once, the old stand-in sent out (steps/away.sh)"
 	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
 )
-STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin forms doors quests clock loot pickpocket drops engine final"
+STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin forms doors quests clock loot pickpocket drops engine away final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
-SESSION_STEPS="see move_vm move_host gait gaits save_rejoin forms doors quests clock loot pickpocket drops engine"
+SESSION_STEPS="see move_vm move_host gait gaits save_rejoin forms doors quests clock loot pickpocket drops engine away"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
 OPTIN_STEPS="forms"
@@ -565,6 +566,7 @@ declare -F step_clock >/dev/null || . "$RIG/steps/clock.sh"
 declare -F step_loot >/dev/null || . "$RIG/steps/loot.sh"
 declare -F step_drops >/dev/null || . "$RIG/steps/drops.sh"
 declare -F step_engine >/dev/null || . "$RIG/steps/engine.sh"
+declare -F step_away >/dev/null || . "$RIG/steps/away.sh"
 declare -F gait_stats >/dev/null || . "$RIG/steps/gait-stats.sh"
 declare -F step_gaits >/dev/null || . "$RIG/steps/gaits.sh"
 declare -F step_pickpocket >/dev/null || . "$RIG/steps/pickpocket.sh"

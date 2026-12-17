@@ -59,3 +59,27 @@ TEST("retire: one disabled long since that keeps its 3D is told, and never delet
 	CHECK(!Retire::Stuck(Disabled(false, 10min, 90000)));
 	CHECK(!Retire::Stuck(Standing(true, 10min)));
 }
+
+TEST("retire: a body the game took back with its cell is remembered, and sent out once when it is back")
+{
+	using Look = Retire::Lost::Look;
+	Retire::Lost lost;
+	lost.Add(0);
+	lost.Add(0xFF000A9D);
+	lost.Add(0xFF000A9D);
+	lost.Add(0xFF000AB3);
+	CHECK(lost.Ids().size() == 2);
+	CHECK(lost.Returned([](std::uint32_t) { return Look::kAway; }).empty());
+	CHECK(lost.Ids().size() == 2);
+	const auto back = lost.Returned([](std::uint32_t a_id) { return a_id == 0xFF000A9D ? Look::kBack : Look::kAway; });
+	CHECK(back == std::vector<std::uint32_t>{ 0xFF000A9D });
+	CHECK(lost.Ids() == std::vector<std::uint32_t>{ 0xFF000AB3 });
+	// an id the game gave to another thing since is forgotten, never sent out
+	CHECK(lost.Returned([](std::uint32_t) { return Look::kNotOurs; }).empty());
+	CHECK(lost.Ids().empty());
+	for (std::uint32_t id = 1; id <= Retire::Lost::MOST + 1; ++id) {
+		lost.Add(id);
+	}
+	CHECK(lost.Ids().size() == Retire::Lost::MOST);
+	CHECK(lost.Ids().front() == 2);
+}

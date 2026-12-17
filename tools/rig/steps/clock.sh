@@ -58,7 +58,7 @@ CLOCK_BACK_SLACK=${CLOCK_BACK_SLACK:-1.0}  # game hours the VM's move back may f
 CLOCK_SCALE=${CLOCK_SCALE:-40}          # the host's timescale for the timescale legs
 CLOCK_VM_SCALE=${CLOCK_VM_SCALE:-7}     # the timescale the VM's console sets for itself
 CLOCK_CITY_WAIT=${CLOCK_CITY_WAIT:-30}   # s: until the player reads as inside them
-CLOCK_CITY=${CLOCK_CITY:-Whiterun}      # a cell inside a walled city's walls (a child worldspace on Tamriel's climate), for coc
+CLOCK_CITY=${CLOCK_CITY:-WhiterunOrigin}      # a cell inside a walled city's walls (a child worldspace on Tamriel's climate), for coc
 CLOCK_HOW=; CLOCK_RAN_PEAK=0.000; CLOCK_MENUS=
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -515,7 +515,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"pad button b") s $w menu 0; s $w rights 0; echo "button b" ;;
 			"console set gamehour to "*) v=${c##* }; s $w hour "$v"; fchange $w; echo ran ;;
 			"console set timescale to "*) v=$(awk -v v="${c##* }" 'BEGIN{printf "%.2f\n", v}'); s $w scale "$v"; fchange $w; echo ran ;;
-			"console coc Whiterun") s $w place 0001A26F; fsync; echo ran ;;
+			"console coc $CLOCK_CITY") s $w place 0001A26F; fsync; echo ran ;;
 			"console coc "*) s $w place 0000003C; fsync; echo ran ;;
 			"console save "*)
 				if [ "$(g vm own)" != - ]; then inc vm scaleBacks; say vm "Clock: timescale $(g vm scale) -> $(g vm own) (our own, for the save)"; fi
@@ -578,16 +578,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake rawsky; o=$(run 20 clock_city_leg vm host)
 	t "city: ... and with the VM inside" "$(count "$o" '^FAIL vm: under the sky of the land'),$(count "$o" '^FAIL vm \(inside the walls\): its sky')" 1,1
 	fake good; dcfake=$(declare -f dc)
-	dc() { case "$2" in "console coc Whiterun") echo ran ;; *) _dc_fake "$@" ;; esac; }
+	dc() { case "$2" in "console coc $CLOCK_CITY") echo ran ;; *) _dc_fake "$@" ;; esac; }
 	eval "_dc_fake ${dcfake#dc }"
 	o=$(CLOCK_CITY_WAIT=1 run 21 clock_city_leg host vm)
-	t "city: a coc that did not leave the player in another worldspace is the rig's (RIG), not a FAIL" "$(count "$o" '^RIG +host: inside Whiterun'),$(count "$o" '^FAIL ')" 1,0
+	t "city: a coc that did not leave the player in another worldspace is the rig's (RIG), not a FAIL" "$(count "$o" "^RIG +host: inside $CLOCK_CITY"),$(count "$o" '^FAIL ')" 1,0
 	eval "$dcfake"
 
 	fake good; o=$(run 22 step_clock)
 	t "step: all well, no FAIL, RIG or WARN" "$(count "$o" '^(FAIL|RIG|RIGFAULT|WARN) ')" 0
 	t "step: ... the host followed nobody" "$(count "$o" '^PASS host: (lineUps|hourSets|backSets|midnightSteps)')" 4
-	t "step: ... both city legs made, and no override left in either game" "$(count "$o" '^PASS (host|vm): inside Whiterun'),$(count "$o" '^PASS (host|vm): no weather override left')" 2,2
+	t "step: ... both city legs made, and no override left in either game" "$(count "$o" "^PASS (host|vm): inside $CLOCK_CITY"),$(count "$o" '^PASS (host|vm): no weather override left')" 2,2
 	t "step: ... what MQ101 reads is in the report" "$(count "$o" '^PASS (host|vm): its clock is ready: mq101=')" 2
 	fake none; o=$(run 23 step_clock)
 	t "step: with no clock sync it fails at once" "$(count "$o" '^FAIL vm: follows the host.s clock')" 1

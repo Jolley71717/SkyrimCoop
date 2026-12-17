@@ -137,6 +137,9 @@ namespace RemotePlayers
 			bool                             toldStuck = false;
 		};
 		std::vector<Grave> graveyard;
+		// The bodies the game took back with their cell, which it makes again when the cell loads (main thread).
+		Retire::Lost  lost;
+		std::uint64_t lostBack = 0;  // of them, those that came back and were sent out
 
 		// Stand-ins taken out of the world for the save being written (their form ids), for the co-save; and those the
 		// co-save of a loaded save named, removed once the load is done.
@@ -622,6 +625,8 @@ namespace RemotePlayers
 			return npc && npc->IsPreset();
 		}
 
+		bool IsCurrentStandIn(const RE::Actor* a_actor);
+
 		bool InGraveyard(RE::FormID a_id)
 		{
 			return std::ranges::any_of(graveyard, [&](const Grave& a_grave) { return a_grave.id == a_id; });
@@ -639,6 +644,29 @@ namespace RemotePlayers
 			std::scoped_lock l{ lock };
 			retiring[a_actor] = id;
 			CountWatched();
+		}
+
+		// Those the game took back and made again with their cell are sent out, in the tick they are first seen in. One with
+		// no handle or cell is still being taken back (+2DC620 takes the handles; the object may stay listed for a while).
+		void SendOutReturned()
+		{
+			for (const auto id : lost.Returned([](std::uint32_t a_id) {
+					 const auto form = RE::TESForm::LookupByID(a_id);
+					 if (!form) {
+						 return Retire::Lost::Look::kAway;
+					 }
+					 const auto actor = form->As<RE::Actor>();
+					 if (!actor || !IsStandInBase(actor->GetObjectReference()) || IsCurrentStandIn(actor) || actor->IsDeleted() || InGraveyard(a_id)) {
+						 return Retire::Lost::Look::kNotOurs;
+					 }
+					 return actor->IsHandleValid() && actor->GetParentCell() ? Retire::Lost::Look::kBack : Retire::Lost::Look::kAway;
+				 })) {
+				if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
+					++lostBack;
+					logs::info("Players: old stand-in {:08X} came back with its cell: sent out ({} so far)", id, lostBack);
+					SendOut(actor, Clock::now());
+				}
+			}
 		}
 
 		void LetGo(const Grave& a_grave)
@@ -662,6 +690,9 @@ namespace RemotePlayers
 				if (!actor || actor->GetFormID() != a_grave.id) {
 					logs::info("Players: stand-in {:08X} is gone{} (the game let go of it)", a_grave.id, a_grave.deleted ? "" : " before it was deleted");
 					LetGo(a_grave);
+					if (!a_grave.deleted) {
+						lost.Add(a_grave.id);  // its cell's changes may have it: it would come back with the cell
+					}
 					return true;
 				}
 				if (a_save) {
@@ -714,6 +745,8 @@ namespace RemotePlayers
 				a_remote.body = {};
 				SendOut(actor.get(), a_remote.placedAt);
 				logs::info("Players: player {}'s stand-in {:08X} taken away ({})", a_id, a_remote.standInId, a_why);
+			} else {
+				lost.Add(a_remote.standInId);
 			}
 			{
 				std::scoped_lock l{ lock };
@@ -988,6 +1021,7 @@ namespace RemotePlayers
 
 	void TendGraveyard()
 	{
+		SendOutReturned();
 		Tend(false);
 	}
 
@@ -1008,6 +1042,7 @@ namespace RemotePlayers
 		// Those on their way out go with the world too: the load lets go of every reference this game placed.
 		retiring.clear();
 		graveyard.clear();
+		lost.Clear();  // the loaded save's own are named by its co-save (AfterLoad)
 		CountWatched();
 	}
 
@@ -1032,6 +1067,12 @@ namespace RemotePlayers
 		// (Retire.h: that crashed both games). Those disabled a while ago are deleted now; the others a second after the
 		// save, and the co-save names them all, so a load of this save removes any it kept.
 		Tend(true);
+		// And those put by with an unloaded cell: the save keeps them there, and they would come back with it.
+		for (const auto id : lost.Ids()) {
+			if (std::ranges::find(takenForSave, id) == takenForSave.end()) {
+				takenForSave.push_back(id);
+			}
+		}
 		if (taken > 0 || !takenForSave.empty() || !players.empty()) {
 			logs::info("Save: {} stand-in(s) taken out of the world before the save, {} named in the co-save; placed again after", taken, takenForSave.size());
 		}
@@ -1079,6 +1120,8 @@ namespace RemotePlayers
 			if (actor && IsStandInBase(actor->GetObjectReference()) && !actor->IsDeleted()) {
 				SendOut(actor, {});
 				++named;
+			} else if (!actor) {
+				lost.Add(id);  // in no loaded cell, if the save kept it at all: sent out when its cell loads
 			}
 		}
 		std::size_t swept = 0;
@@ -1125,8 +1168,8 @@ namespace RemotePlayers
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
 			deleted += grave.deleted ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) driven speed={} direction={} channels={} posesKept={} freed={} retold={} from={} {}", players.size(),
-			standIns.load(), graveyard.size(), disabled, deleted, speedsDriven.load(), directionsDriven.load(), drive.Size(), posesKept.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", ActorEngine::Describe());
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) lost={} (back={}) driven speed={} direction={} channels={} posesKept={} freed={} retold={} from={} {}", players.size(),
+			standIns.load(), graveyard.size(), disabled, deleted, lost.Ids().size(), lostBack, speedsDriven.load(), directionsDriven.load(), drive.Size(), posesKept.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
 		// rig's `forms` step checks an item is on the actor). Read before the lock: the game's inventory has its own.
