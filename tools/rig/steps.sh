@@ -28,8 +28,8 @@ NEAR=${NEAR:-1500}                       # units: two players further apart than
 # the route. The host's lane is 130 u south of the VM's and it never goes north of it, so neither walks into the other's
 # stand-in at rest. Runs, a sprint along the road, then two walks back; the host's last one stops short of where its first
 # leg ends, so that leg is a real one when the route is walked again. Another SMOKE_CELL needs its own legs.
-MOVE_LEGS_VM=${MOVE_LEGS_VM:-"@17290,-46700,1.0 @17290,-47347,1.0 @18550,-47347,1.0,sprint @17900,-47347,0.35 @17290,-47347,0.35"}
-MOVE_LEGS_HOST=${MOVE_LEGS_HOST:-"@17290,-47480,1.0 @18450,-47440,1.0,sprint @17900,-47480,0.35 @17600,-47480,0.35"}
+MOVE_LEGS_VM=${MOVE_LEGS_VM:-"@18300,-47347,1.0 @17290,-47347,1.0 @18550,-47347,1.0,sprint @17900,-47347,0.35 @17290,-47347,0.35"}
+MOVE_LEGS_HOST=${MOVE_LEGS_HOST:-"@17400,-47480,1.0 @18500,-47350,1.0,sprint @17900,-47421,0.35 @17600,-47456,0.35"}   # the line from (17400,-47480) to (18500,-47350): clear of the rock near (18017,-47467) the player climbs
 # The limits a stand-in is held to. A friend's state is drawn about 100 ms late (src/game/StateBuffer.h), about 40 u at a
 # run; the samples of the two games are not taken at the same moment either.
 LIMIT_REST=${LIMIT_REST:-60}            # u: the stand-in from its friend once both stand still
@@ -206,14 +206,15 @@ move_stats() {
 			n++; e = sqrt(($2-$6)^2 + ($3-$7)^2); s += e; if (e > mx) mx = e
 			if (n == 1) { x0 = $2; y0 = $3; sx0 = $6; sy0 = $7 }
 			x1 = $2; y1 = $3; sx1 = $6; sy1 = $7
-			if ($5 > 10) { mv++; if ($9 != "none" && $9 > 0 && (NF < 12 || $12 + 0 > 15)) legs++ }
+			if ($5 > 10) { mv++; if ($9 != "none" && $9 > 0 && (NF < 12 || $12 + 0 > 15)) legs++; if ($12 == "unseen") un++ }
 			if ($10 == "1") { sp++; if ($11 ~ /r/) spshown++ } else { nsp++; if ($11 ~ /r/) falsesp++ }
 		}
 		END {
 			moved = sqrt((x1-x0)^2 + (y1-y0)^2); smoved = sqrt((sx1-sx0)^2 + (sy1-sy0)^2)
-			printf "n=%d moved=%.0f smoved=%.0f follow=%.0f mean=%.0f max=%.0f moving=%d legs=%.0f sprinting=%d sprintshown=%.0f falsesprint=%.0f\n", n, moved, smoved,
-				(moved > 0 ? 100 * smoved / moved : 0), (n ? s / n : -1), mx, mv, (mv ? 100 * legs / mv : 0),
+			printf "n=%d moved=%.0f smoved=%.0f follow=%.0f mean=%.0f max=%.0f moving=%d legs=%.0f sprinting=%d sprintshown=%.0f falsesprint=%.0f", n, moved, smoved,
+				(moved > 0 ? 100 * smoved / moved : 0), (n ? s / n : -1), mx, mv, (mv > un ? 100 * legs / (mv - un) : 0),
 				sp, (sp ? 100 * spshown / sp : 0), (nsp ? 100 * falsesp / nsp : 0)
+			printf un ? " unseen=%d\n" : "\n", un
 		}' "$1"
 }
 # shown_has <letter> <standins reply>: the stand-in shows that gait (shown= m moving, s sneaking, r sprinting, j in the air, w swimming)
@@ -348,8 +349,19 @@ step_move() {
 	watcher=$(other "$mover")
 	section "move: the $mover's player moves, the $watcher watches"
 	[ "$mover" = vm ] && legs=$MOVE_LEGS_VM || legs=$MOVE_LEGS_HOST
+	watch "$watcher"
 	for leg in $legs; do i=$((i + 1)); move_leg "$mover" "$watcher" "$leg" "$mover leg $i"; done
+	unwatch "$watcher"
 }
+# watch <who>: that player's camera follows its stand-in of the friend (`lookat`, the pad's right stick) until unwatch: the
+# game gives a body out of view no pose (+6B6300), so a stand-in nobody looks at has no legs to judge (stride=unseen)
+watch() {
+	local id r; id=$(dc "$1" standins | grep -oE 'standin=[0-9A-F]{8}' | head -1 | cut -d= -f2)
+	r=$(dc "$1" "lookat ${id:-none}")
+	[[ $r == looking* ]] || { echo "     $1 does not look at its stand-in: $r"; return 0; }
+	sleep 3; echo "     $1 looks at its stand-in: $(dc "$1" lookat)"
+}
+unwatch() { dc "$1" 'lookat stop' >/dev/null; dc "$1" 'pad off' >/dev/null; }
 step_move_vm() { step_move vm; }
 step_move_host() { step_move host; }
 # leg_target <leg's x> <its y> <the player's "x y z">: the place "x y" the leg ends at
@@ -369,6 +381,7 @@ sprint_press() {
 	SPRINT_REPLY=""
 	local now=${EPOCHREALTIME/[.,]/}; now=$((now / 1000))
 	[ "$(field graphSprint "$2")" = 1 ] && return 0
+	[ "$(field sprintAsked "$2")" = 1 ] && return 0   # the toggle is on already: a press now would turn it off again
 	_cmp "$(field speed "$2")" '>' 100 || return 0
 	local dir; dir=$(field dir "$2")
 	[[ $dir =~ ^[0-9]+$ ]] && [ "$dir" -gt "$SPRINT_DIR" ] && [ "$dir" -lt $((256 - SPRINT_DIR)) ] && return 0
@@ -384,9 +397,10 @@ move_leg() {
 	p0=$(pos_of "$mover"); [ -n "$p0" ] || { rig_broken game "$label: the walk" "$mover's player has no place ($(dc "$mover" where | cut -c1-80))"; return; }
 	read -r tx ty < <(leg_target "$dx" "$dy" "$p0")
 	want=$(dist2 "$p0" "$tx $ty 0")
+	if [ "$how" = sprint ]; then dc "$mover" "lookat $tx $ty" >/dev/null; sleep 3; dc "$mover" 'lookat stop' >/dev/null; fi   # faces the way first: no turn in it
 	r=$(dc "$mover" "walkto $tx $ty $speed $radius 60")
 	[[ $r == walking* ]] || { rig_broken input "$label: the walk" "$mover's walkto refused: $r"; return; }
-	f=$A_OUT/samples-${label//[ ()]/-}.csv; echo "i,mx,my,mz,mspeed,sx,sy,sz,sgraph,msprint,sshown,sstride" > "$f"
+	f=$A_OUT/samples-${label//[ ()]/-}.csv; echo "i,mx,my,mz,mspeed,sx,sy,sz,sgraph,msprint,sshown,sstride,masked,mdir,mstamina" > "$f"
 	# a sprint leg is short in time: no pause between its samples, and the walk's end is asked for at every third only
 	local pause=0.2 most=90 ask=1; [ "$how" = sprint ] && { pause=0; most=180; ask=3; }
 	for ((k = 1; k <= most; k++)); do
@@ -396,7 +410,7 @@ move_leg() {
 			[[ -z $r || $r == button* ]] || { still "$mover"; rig_broken input "$label: the sprint" "$mover's pad refused lb: $r"; return; }
 		fi
 		m=$(xyz 'pos=' "$mp"); s=$(xyz ' at=' "$sp"); m=${m:-"  "}; s=${s:-"  "}   # a missing place keeps its three columns
-		echo "$k,${m// /,},$(field speed "$mp"),${s// /,},$(field graphSpeed "$sp"),$(field graphSprint "$mp"),$(field shown "$sp"),$(field stride "$sp")" >> "$f"
+		echo "$k,${m// /,},$(field speed "$mp"),${s// /,},$(field graphSpeed "$sp"),$(field graphSprint "$mp"),$(field shown "$sp"),$(field stride "$sp"),$(field sprintAsked "$mp"),$(field dir "$mp"),$(field stamina "$mp")" >> "$f"
 		[ $((k % ask)) = 0 ] && { st=$(dc "$mover" walkto); [[ $st == "not walking"* ]] && break; }
 		[ "$pause" = 0 ] || sleep "$pause"
 	done
@@ -421,7 +435,7 @@ move_leg() {
 	if [ "$(field moving "$stats")" -lt 2 ] 2>/dev/null; then
 		rig_fault walk "$label: the stand-in's legs" "fewer than 2 samples of $mover moving: the leg is too short to judge"; return
 	fi
-	expect_ge "$label: the stand-in's legs move (its foot swings while its friend moves)" "$(field legs "$stats")" "$LIMIT_LEGS" %
+	legs_seen "$label: the stand-in's legs move (its foot swings while its friend moves)" "$stats"
 	if [ "$how" = sprint ]; then sprint_judge "$label" "$mover" "$stats"
 	else
 		expect_le "$label: the stand-in shows no sprint while its friend does not" "$(field falsesprint "$stats")" "$LIMIT_FALSE_SPRINT" %
@@ -432,6 +446,14 @@ move_leg() {
 	r=$(field graphSpeed "$(dc "$watcher" standins)")
 	expect_le "$label: at rest, the stand-in's legs stop (graph Speed)" "$r" 5
 	expect_eq "$label: at rest, the stand-in shows no sprint" "$(field shown "$(dc "$watcher" standins)" | tr -cd 'r')" ""
+}
+
+# legs_seen <check> <stats line>: a stand-in's legs, judged on the samples in which the watcher saw it (move_stats and
+# gait_stats leave the others out); fewer than 2 of those is the rig's fault, not the mod's
+legs_seen() {
+	local un; un=$(field unseen "$2"); un=${un:-0}
+	if [ $(($(field moving "$2") - un)) -lt 2 ]; then rig_fault input "$1" "the watcher did not have it in view ($un samples of it unseen): no legs to judge"; return; fi
+	expect_ge "$1" "$(field legs "$2")" "$LIMIT_LEGS" %
 }
 
 # sprint_judge <label> <mover> <move_stats line>: a sprint leg's check. The press is the rig's input: a mover that never
@@ -643,6 +665,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "sprint_press: a running player gets the press" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=370 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
 	t "sprint_press: not while the player still turns onto the leg" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=31 graphSprint=0'; echo "$SPRINT_REPLY")" ""
 	t "sprint_press: one who runs nearly the way they face gets it" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=246 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
+	t "sprint_press: none while the sprint is asked for and not shown yet" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=0 graphSprint=0 sprintAsked=1'; echo "$SPRINT_REPLY")" ""
+	printf 'h\n1,0,0,0,300,0,0,0,300,0,m---,unseen\n2,9,0,0,300,9,0,0,300,0,m---,60\n3,18,0,0,300,18,0,0,300,0,m---,0\n' > "$d/unseen.csv"
+	t "move_stats: legs out of view are not judged" "$(st=$(move_stats "$d/unseen.csv" | tr '\n' ' '); echo "$(field moving "$st"),$(field legs "$st"),$(field unseen "$st")")" 3,50,1
+	t "legs_seen: never in view is a rig fault" "$(legs_seen legs 'moving=5 legs=0 unseen=5' | grep -c '^RIG')" 1
+	t "legs_seen: in view and still is a FAIL" "$(legs_seen legs 'moving=5 legs=0' | grep -c '^FAIL')" 1
 	t "sprint_press: a sprinting player gets none (it would end the sprint)" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=500 graphSprint=1'; echo "$SPRINT_REPLY")" ""
 	t "sprint_press: no second press within 0.7 s" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=370 graphSprint=0'; sprint_press vm 'speed=370 graphSprint=0'; echo "$SPRINT_REPLY")" ""
 	t "move_stats: legs % (a 'none' graph read counts as still)" "$(field legs "$st")" 67

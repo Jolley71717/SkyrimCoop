@@ -44,7 +44,7 @@
 #      back (none left lying).
 #   8. Both are put back in the harness's cell (coc).
 
-DROPS_CELL=${DROPS_CELL:-RiverwoodSleepingGiantInn}  # an interior near the coc marker: both players stand close
+DROPS_CELL=${DROPS_CELL:-Riverwood}  # outside: in the inn a walk to a drop ended in the fire pit, where the player burned to death
 DROPS_GOLD=${DROPS_GOLD:-40}                         # gold each player is given to drop
 DROPS_WAIT=${DROPS_WAIT:-20}                         # s: an item comes to rest (5 s at most), is offered, swapped, placed
 DROPS_AIM_STEPS=${DROPS_AIM_STEPS:-12}               # looks down (the right stick, DROPS_AIM_MS each) before a RIG
@@ -194,7 +194,8 @@ drops_menu() {
 	sleep 1
 	m=$(dc "$who" "drops menu $item")
 	[ "$(field has "$m")" = 1 ] || { rig_fault state "$who: its inventory menu lists $item" "$m"; drops_menu_close "$who"; return 1; }
-	dc "$who" 'pad button right' >/dev/null; sleep 0.5
+	# from the categories into the list: pressed again while nothing is selected (the first may come as the menu still opens)
+	for k in 1 2 3; do dc "$who" 'pad button right' >/dev/null; sleep 0.8; [ "$(field selected "$(dc "$who" 'drops menu')")" != none ] && break; done
 	for ((i = 0; i < DROPS_MENU_STEPS; i++)); do
 		drops_menu_sel "$who" "$item" && break
 		if [ "$downs" -ge "$DROPS_MENU_LIST" ]; then

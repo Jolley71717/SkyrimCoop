@@ -199,6 +199,7 @@ namespace VirtualPad
 		};
 		std::optional<Walking> walking;
 		std::string            lastWalk = "none yet";
+		std::optional<PadPlan::WalkCommand> looking;  // lookat's target (its speed, radius and timeout are not used)
 
 		constexpr auto STEER_HOLD = std::chrono::milliseconds(500);  // the sticks fall back to the middle if the ticks stop
 
@@ -225,6 +226,45 @@ namespace VirtualPad
 				return std::nullopt;
 			}
 			return ref->GetPosition();
+		}
+
+		// The way the camera looks, degrees as a heading; the player's own where there is no camera. In third person the
+		// right stick turns the camera round a player who stands, not the player.
+		float CameraYaw(const RE::PlayerCharacter* a_player)
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			const auto root = camera ? camera->cameraRoot.get() : nullptr;
+			if (!root) {
+				return a_player->GetAngleZ() * PadPlan::TO_DEGREES;
+			}
+			const auto& turn = root->world.rotate;
+			return PadPlan::Bearing(turn.entry[0][1], turn.entry[1][1]);
+		}
+
+		std::string DescribeLook(const RE::PlayerCharacter* a_player)
+		{
+			if (!looking) {
+				return "not looking";
+			}
+			const auto target = Target(*looking);
+			if (!target) {
+				return "looking; the target is gone";
+			}
+			const auto me = a_player->GetPosition();
+			return std::format("looking off={:.0f}", PadPlan::AngleDiff(PadPlan::Bearing(target->x - me.x, target->y - me.y), CameraYaw(a_player)));
+		}
+
+		// One tick of a lookat.
+		void LookFrame(const RE::PlayerCharacter* a_player)
+		{
+			const auto target = Target(*looking);
+			float      turn = 0.0f;
+			if (target) {
+				const auto me = a_player->GetPosition();
+				turn = PadPlan::Look(target->x - me.x, target->y - me.y, CameraYaw(a_player), PadPlan::SteerSettings{});
+			}
+			std::scoped_lock l{ lock };
+			pad.SetStick(true, turn, 0.0f, Clock::now() + STEER_HOLD);
 		}
 
 		std::string DescribeWalk(const Walking& a_walk, const RE::NiPoint3& a_me, float a_distance)
@@ -297,12 +337,14 @@ namespace VirtualPad
 			if (walking) {
 				EndWalk("stopped by pad off");
 			}
+			looking.reset();
 			LetGo();
 			return "let go of everything (still plugged in) " + Status();
 		case Kind::kUnplug:
 			if (walking) {
 				EndWalk("stopped by pad unplug");
 			}
+			looking.reset();
 			LetGo();
 			plugged = false;
 			logs::info("Pad: the virtual pad is unplugged");
@@ -375,12 +417,44 @@ namespace VirtualPad
 			std::hypot(target->x - me.x, target->y - me.y), command.speed, command.radius);
 	}
 
+	std::string LookAt(std::string_view a_args)
+	{
+		if (hooked.empty()) {
+			return "error: the game's XInput isn't hooked (see the log)";
+		}
+		auto parsed = PadPlan::ParseWalk(a_args);
+		if (const auto error = std::get_if<std::string>(&parsed)) {
+			return "error: usage: lookat <refHex | x y> | lookat stop | lookat";
+		}
+		const auto& command = std::get<PadPlan::WalkCommand>(parsed);
+		using Kind = PadPlan::WalkCommand::Kind;
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->GetParentCell()) {
+			return "error: not in game";
+		}
+		if (command.kind == Kind::kStop) {
+			looking.reset();
+			return "stopped looking";
+		}
+		if (command.kind != Kind::kStatus) {
+			if (!Target(command)) {
+				return "error: no such reference";
+			}
+			Plug();
+			looking = command;
+		}
+		return DescribeLook(player);
+	}
+
 	void Frame()
 	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
 		if (!walking) {
+			if (looking && player && player->GetParentCell()) {
+				LookFrame(player);
+			}
 			return;
 		}
-		const auto player = RE::PlayerCharacter::GetSingleton();
 		if (!player || !player->GetParentCell()) {
 			EndWalk("stopped: not in game");
 			return;

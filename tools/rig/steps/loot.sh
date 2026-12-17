@@ -47,7 +47,8 @@
 #   9. Both are put back in the harness's cell (coc).
 
 LOOT_CELL=${LOOT_CELL:-RiverwoodSleepingGiantInn}  # containers (chests, barrels, sacks) near the coc marker
-LOOT_FREE_CELL=${LOOT_FREE_CELL:-Riverwood}        # where an unowned container is looked for when LOOT_CELL has none
+LOOT_FREE_CELL=${LOOT_FREE_CELL:-QASmoke}          # where an unowned container is looked for when LOOT_CELL has none (the game's test cell: nothing hostile)
+LOOT_FREE_SKIP=${LOOT_FREE_SKIP-04026B6F 04026B72} # ... but not these: its chests of over 650 items
 LOOT_BODY_CELL=${LOOT_BODY_CELL:-Riverwood}        # chickens and dogs, killed by console in both games
 LOOT_NEAR=${LOOT_NEAR:-1800}                       # u: how far from each player the containers are looked for
 LOOT_BODY_NEAR=${LOOT_BODY_NEAR:-4000}             # u: ... and the creatures
@@ -323,6 +324,7 @@ loot_free() {
 	doors_coc "$LOOT_FREE_CELL" >&2 || return 1
 	sleep 3
 	list=$(dc host "loot near $LOOT_NEAR"); vlist=$(dc vm "loot near $LOOT_NEAR")
+	for id in $LOOT_FREE_SKIP; do list=${list//ref=$id /ref=skipped }; done
 	if id=$(loot_pick "$list" "$vlist" container unowned); then echo "$id"; return 0; fi
 	rig_unhealed state "both: an unowned container near both players (the menu's legs)" \
 		"none within $LOOT_NEAR u of both in $LOOT_CELL or $LOOT_FREE_CELL: $(loot_kinds "$list" | cut -c1-200); set LOOT_FREE_CELL" >&2

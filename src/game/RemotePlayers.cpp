@@ -96,6 +96,7 @@ namespace RemotePlayers
 				Clock::time_point at;
 				float             ahead;
 				float             aside;
+				bool              seen;
 			};
 			std::deque<Sample> samples;
 
@@ -111,13 +112,19 @@ namespace RemotePlayers
 				}
 				const auto  off = foot->world.translate - root->world.translate;
 				const float heading = a_actor->GetAngleZ();
-				samples.push_back({ a_now, off.x * std::sin(heading) + off.y * std::cos(heading), off.x * std::cos(heading) - off.y * std::sin(heading) });
+				samples.push_back({ a_now, off.x * std::sin(heading) + off.y * std::cos(heading), off.x * std::cos(heading) - off.y * std::sin(heading),
+					!root->GetFlags().any(RE::NiAVObject::Flag::kNotVisible) });
 			}
 
 			[[nodiscard]] std::string Read(Clock::time_point a_now) const
 			{
 				if (samples.size() < 5 || a_now - samples.back().at > 500ms) {
 					return "none";
+				}
+				// A body out of view is told so in each animation update (SE 1.7.104 +6B6300 reads the root's "not visible"
+				// bit, +F4 bit 20) and its bones stay put: no stride to read, whatever its graph does.
+				if (!std::ranges::all_of(samples, &Sample::seen)) {
+					return "unseen";
 				}
 				const auto [back, front] = std::ranges::minmax(samples, {}, &Sample::ahead);
 				const auto [left, right] = std::ranges::minmax(samples, {}, &Sample::aside);
@@ -162,7 +169,8 @@ namespace RemotePlayers
 			bool              heldByAnimation = false;  // its graph's bAnimationDriven as last read (under lock)
 			std::string       lastEvent;                // the last event its graph was sent, "-" before it if turned away (under lock)
 			std::optional<Clock::time_point> lastEventAt;
-			Gait::DriftWatch  sneakDrift, sprintDrift;  // under lock
+			Gait::DriftWatch  sneakDrift, sprintDrift, airDrift;  // under lock
+			Gait::Air         air;  // under lock: how it goes up and down while off the ground
 			std::optional<Clock::time_point> actedAt;  // when its last action was played (under lock; Gait::Doing::acting)
 
 			// What its friend does (Acted): played on its graph at the moment the stand-in is drawn at (under lock).
@@ -764,6 +772,7 @@ namespace RemotePlayers
 			bool       stuck = false;
 			bool       isNews = false;
 			std::string last;
+			std::string told;
 			{
 				std::scoped_lock l{ lock };
 				const auto       player = players.find(a_player);
@@ -772,6 +781,7 @@ namespace RemotePlayers
 				}
 				auto& remote = player->second;
 				stuck = remote.stuck.Check(driven && a_may, a_moving, now);
+				told = remote.lastEvent;
 				isNews = driven && !remote.heldByAnimation && a_may && heldSaid < 20;
 				remote.heldByAnimation = driven;
 				if (isNews) {
@@ -800,32 +810,53 @@ namespace RemotePlayers
 			const auto idle = process->middleHigh->lastIdlePlayed;
 			const auto count = ++freed;
 			if (count <= 20) {
-				logs::info("Players: player {}'s stand-in {:08X} {}, its graph held by an animation (last idle {:08X}): stopped ({} so far)", a_player,
-					a_actor->GetFormID(), a_moving ? "glided" : "stood", idle ? idle->GetFormID() : 0, count);
+				logs::info("Players: player {}'s stand-in {:08X} {}, its graph held by an animation (last idle {:08X}, last told {}): stopped ({} so far):{}", a_player,
+					a_actor->GetFormID(), a_moving ? "glided" : "stood", idle ? idle->GetFormID() : 0, told.empty() ? "nothing" : told, count, GraphReadings(a_actor));
 			}
 			process->StopCurrentIdle(a_actor, true);
 			return true;
 		}
 
 		// Compares what a stand-in's graph does with what it was told, after it was told: its IsSneaking and IsSprinting. One
-		// that took the event and left the state since (or never came to it) is told again at the next update.
-		// a_may: Gait::MayCorrect; while not, the count starts over.
+		// that took the event and left the state since (or never came to it) is told again at the next update. One still in a
+		// jump (bInJumpState) whose friend is on the ground is told the jump's end.
+		// a_may: Gait::MayCorrect; while not, the counts start over.
 		void Compare(RE::Actor* a_actor, std::uint32_t a_player, bool a_may)
 		{
 			bool sneaks = false, sprints = false;
 			const bool hasSneak = a_actor->GetGraphVariableBool(Name("IsSneaking"), sneaks);
 			const bool hasSprint = a_actor->GetGraphVariableBool(Name("IsSprinting"), sprints);
+			bool jumps = false;
+			(void)a_actor->GetGraphVariableBool(Name("bInJumpState"), jumps);
+			bool land = false;
+			{
+				std::scoped_lock l{ lock };
+				const auto       player = players.find(a_player);
+				if (player == players.end() || player->second.standInId != a_actor->GetFormID()) {
+					return;
+				}
+				auto& remote = player->second;
+				if (!a_may || remote.shown.inAir) {
+					remote.sneakDrift = {};
+					remote.sprintDrift = {};
+					remote.airDrift = {};
+					return;
+				}
+				land = remote.airDrift.Check(false, jumps, Clock::now());
+			}
+			if (land) {
+				const bool taken = a_actor->NotifyAnimationGraph(Name("JumpLandEnd"));
+				if (const auto count = ++retold; count <= 20) {
+					logs::info("Players: player {}'s stand-in {:08X} is still in a jump on the ground: told JumpLandEnd ({}; {} so far)", a_player,
+						a_actor->GetFormID(), taken ? "taken" : "turned away", count);
+				}
+			}
 			std::scoped_lock l{ lock };
 			const auto       player = players.find(a_player);
 			if (player == players.end() || player->second.standInId != a_actor->GetFormID()) {
 				return;
 			}
-			auto& remote = player->second;
-			if (!a_may || remote.shown.inAir) {
-				remote.sneakDrift = {};
-				remote.sprintDrift = {};
-				return;
-			}
+			auto&      remote = player->second;
 			const auto now = Clock::now();
 			const auto check = [&](bool a_has, Gait::DriftWatch& a_watch, bool& a_told, bool a_reads, std::string_view a_what) {
 				if (!a_has || !a_watch.Check(a_told, a_reads, now)) {
@@ -1199,7 +1230,8 @@ namespace RemotePlayers
 							const auto way = remote.buffer.PathVelocity(Clock::now());
 							velocity = { way[0], way[1], way[2] };
 							body = remote.body;
-							step = Gait::Next(remote.shown, sample->state, sample->held, SwimsAsMode(a_this));
+							remote.air.See((sample->state.flags & Protocol::kJumping) != 0, velocity.z);
+							step = Gait::Next(remote.shown, sample->state, sample->held, remote.air, SwimsAsMode(a_this));
 							if (seated) {
 								step.events.clear();
 							} else if (eventsHere) {
@@ -2153,7 +2185,7 @@ namespace RemotePlayers
 				std::vector<std::string> actions;
 				{
 					std::scoped_lock l{ lock };
-					step = Gait::Next(remote.shown, sample->state, sample->held, SwimsAsMode(actor.get()));
+					step = Gait::Next(remote.shown, sample->state, sample->held, remote.air, SwimsAsMode(actor.get()));
 					if (Riding::Seated(actor.get()) || Furniture::Held(actor.get()) || Pairs::Held(actor.get())) {
 						step.events.clear();  // in the saddle (Riding.h) or furniture (Furniture.h): its walk is told again once it is out
 					} else {

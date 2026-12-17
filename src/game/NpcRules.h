@@ -265,7 +265,7 @@ namespace NpcRules
 	// compared without case, as the game's string cache keeps them. An idle's end (IdleStop) is played: an actor's AI ends
 	// its idle before it walks (+6F0E30, the actions IdleStop and IdleStopInstant), a copy's does not, and an idle that
 	// drives it and is never ended turns the walk away.
-	inline constexpr std::array<std::string_view, 13> LOCAL_EVENTS{
+	inline constexpr std::array<std::string_view, 17> LOCAL_EVENTS{
 		"moveStart",
 		"moveStop",
 		"SneakStart",
@@ -274,7 +274,11 @@ namespace NpcRules
 		"SprintStop",
 		"JumpStandingStart",
 		"JumpDirectionalStart",
+		"JumpFall",
+		"JumpFallDirectional",
 		"JumpLand",
+		"JumpLandDirectional",
+		"JumpLandEnd",
 		"SwimStart",
 		"SwimStop",
 		"turnStart",

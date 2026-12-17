@@ -25,6 +25,11 @@ namespace VirtualPad
 	// point, re-aimed each tick, until within the radius; progress goes to the log once a second.
 	std::string WalkTo(std::string_view a_args);
 
-	// Each tick on the main thread: steps a walkto.
+	// lookat <refHex | x y> | lookat stop | lookat, on the main thread: turns the camera after a reference or a point with
+	// the right stick, each tick, until stopped; a walkto goes before it. A body out of view gets no pose from the game
+	// (RemotePlayers.cpp, Stride), so whoever judges a stand-in's legs must look at it.
+	std::string LookAt(std::string_view a_args);
+
+	// Each tick on the main thread: steps a walkto, or else a lookat.
 	void Frame();
 }
