@@ -41,6 +41,7 @@ DOORS_MECH_NEAR=${DOORS_MECH_NEAR:-20000}            # u: the mechanism, from th
 DOORS_USE_REACH=${DOORS_USE_REACH:-1000}             # u: RefRules::USE_REACH, the stand-in's reach for a friend's use
 DOORS_WAIT=${DOORS_WAIT:-10}                         # s: for a word to reach the other game and be applied there
 DOORS_EFFECT_NEAR=${DOORS_EFFECT_NEAR:-3000}         # u: the references near the mechanism whose open states are compared
+DOORS_SWING=${DOORS_SWING:-4}                        # s: before a use, for a door that was just moved to stop swinging
 DOORS_SETTLE=${DOORS_SETTLE:-6}                      # s: after a use, for its script to run in both games (RefRules::SETTLE is 3 s)
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -115,8 +116,11 @@ doors_own() {
 	rig_fault input "$1" "$2's own reference did not change (want $4=$5): $(dc "$2" "ref $3" | cut -c1-200)"; return 1
 }
 # doors_run <check> <who> <command> <want>: a dev command whose reply must be <want>; a rig fault otherwise
+# A use waits first: the game ignores one made while the door still swings (SE 1.7.104 +1D9590 returns when its "open" or
+# "close" sequence runs), and `ref` reads a swinging door as where it is going.
 doors_run() {
-	local r; r=$(dc "$2" "$3")
+	local r; case "$3" in "use "*) sleep "$DOORS_SWING" ;; esac
+	r=$(dc "$2" "$3")
 	[ "$r" = "$4" ] && return 0
 	rig_broken input "$1" "$2: '$3' replied '$r'"; return 1
 }
