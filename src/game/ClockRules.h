@@ -42,6 +42,9 @@ namespace ClockRules
 	// The owner's day count moved further than this since the last report (either way): it loaded another save, so the
 	// hours are lined up again rather than followed.
 	inline constexpr double MAX_FOLLOW_HOURS = 72.0;
+	// Hours two clocks may be apart when they are lined up (about a game minute): a friend that joins gets the owner's
+	// time, not one up to MAX_HOUR_DRIFT off it for the whole session.
+	inline constexpr double LINED_UP = 0.02;
 	// A move forward stops here and lets the game roll the date over itself.
 	inline constexpr float BEFORE_MIDNIGHT = 23.99f;
 	// A weather eased in that has not taken by then is forced.
@@ -99,17 +102,19 @@ namespace ClockRules
 			// allows (the owner loaded an earlier save) would never be followed: it lines up again too.
 			const bool stale = dayOffset && std::fabs(HourGap(a_owner.gameHour, a_hour + delta)) > MAX_HOUR_DRIFT;
 			const bool unreachable = delta < -MAX_HOUR_DRIFT && a_hour + delta < 0.0;
+			double slack = MAX_HOUR_DRIFT;
 			if (!dayOffset || a_owner.playerId != owner || std::fabs(delta) > MAX_FOLLOW_HOURS || stale || unreachable) {
 				delta = LineUp(a_owner.gameHour, a_hour);
 				dayOffset = a_days + delta / 24.0 - a_owner.daysPassed;
 				owner = a_owner.playerId;
 				++lineUps;
+				slack = LINED_UP;
 			}
-			if (delta > MAX_HOUR_DRIFT) {
+			if (delta > slack) {
 				advanceLeft = delta;
 				return Advance(a_hour);
 			}
-			if (delta < -MAX_HOUR_DRIFT && a_hour + delta >= 0.0) {
+			if (delta < -slack && a_hour + delta >= 0.0) {
 				++backSets;
 				return Set{ static_cast<float>(a_hour + delta), delta / 24.0 };
 			}

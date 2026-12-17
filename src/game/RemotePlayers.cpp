@@ -197,22 +197,50 @@ namespace RemotePlayers
 
 		// Sends a step's events to a stand-in's graph and keeps the count of those taken and turned away. One turned away
 		// is sent again next time (what the graph shows stays what it was).
+		// The variables a locomotion graph is known by, each as it reads or "none".
+		std::string GraphReadings(RE::Actor* a_actor)
+		{
+			std::string out = std::format("{:08X}", a_actor->GetFormID());
+			for (const auto name : { "Speed", "Direction", "SpeedSampled", "TurnDelta", "SpeedWalk", "SpeedRun" }) {
+				float v = 0;
+				out += a_actor->GetGraphVariableFloat(Name(name), v) ? std::format(" {}={:.2f}", name, v) : std::format(" {}=none", name);
+			}
+			for (const auto name : { "IsSprinting", "IsSneaking", "bInJumpState", "IsRunning", "bAnimationDriven", "bMotionDriven", "IsEquipping" }) {
+				bool v = false;
+				out += a_actor->GetGraphVariableBool(Name(name), v) ? std::format(" {}={}", name, v ? 1 : 0) : std::format(" {}=none", name);
+			}
+			for (const auto name : { "iState", "iSyncIdleLocomotion", "iState_NPCSneaking", "iState_NPCDefault", "iSyncSprintState", "iSyncForwardState" }) {
+				std::int32_t v = 0;
+				out += a_actor->GetGraphVariableInt(Name(name), v) ? std::format(" {}={}", name, v) : std::format(" {}=none", name);
+			}
+			return out;
+		}
+
 		void TellGraph(RE::Actor* a_actor, std::uint32_t a_player, const Gait::Step& a_step, const Gait::Shown& a_was)
 		{
 			if (a_step.events.empty()) {
 				return;
 			}
-			std::string   refused;
-			std::uint64_t taken = 0;
+			std::vector<std::string_view> turned;
+			std::uint64_t                 taken = 0;
 			for (const auto event : a_step.events) {
 				if (a_actor->NotifyAnimationGraph(Name(event))) {
 					++taken;
 				} else {
-					refused = event;
+					turned.push_back(event);
 				}
 			}
-			std::scoped_lock l{ lock };
-			const auto       player = players.find(a_player);
+			const std::string refused{ turned.empty() ? std::string_view{} : turned.back() };
+			// What the graph is doing as it turns an event away, read before the lock: nothing of the game is called under it.
+			// Once for each event it goes on turning away: that one is sent again every update.
+			const auto isNews = [&] {
+				std::scoped_lock l{ lock };
+				const auto       player = players.find(a_player);
+				return player != players.end() && player->second.lastRefused != refused;
+			};
+			const std::string readings = !turned.empty() && isNews() ? GraphReadings(a_actor) : std::string{};
+			std::scoped_lock  l{ lock };
+			const auto        player = players.find(a_player);
 			if (player == players.end() || player->second.standInId != a_actor->GetFormID()) {
 				return;
 			}
@@ -223,11 +251,11 @@ namespace RemotePlayers
 			}
 			remote.takenEvents += taken;
 			if (!refused.empty()) {
-				remote.shown = a_was;
+				remote.shown = Gait::After(a_was, a_step.shown, turned);
 				++remote.refusedEvents;
-				if (remote.lastRefused != refused || remote.refusedEvents == 1) {
-					logs::info("Players: player {}'s stand-in {:08X}: its graph turned {} away ({} times so far; sent from the {})", a_player, remote.standInId,
-						refused, remote.refusedEvents, eventsFromTick ? "tick" : "update");
+				if (remote.lastRefused != refused) {
+					logs::info("Players: player {}'s stand-in {:08X}: its graph turned {} away ({} times so far; sent from the {}):{}", a_player, remote.standInId,
+						refused, remote.refusedEvents, eventsFromTick ? "tick" : "update", readings.substr(std::min<std::size_t>(readings.size(), 8)));
 				}
 				remote.lastRefused = refused;
 			} else {
@@ -805,7 +833,8 @@ namespace RemotePlayers
 			}
 		}
 		if (named + swept > 0) {
-			logs::warn("Load: removed {} stand-in(s) the save brought back ({} named by the co-save, {} found by the sweep)", named + swept, named, swept);
+			// Those the co-save names are expected (a save is written with them on their way out); one it does not is not.
+			spdlog::log(swept > 0 ? spdlog::level::warn : spdlog::level::info, "Load: removed {} stand-in(s) the save brought back ({} named by the co-save, {} found by the sweep)", named + swept, named, swept);
 		} else {
 			logs::info("Load: no stand-in in this save (the co-save named {}{})", namedByLoad.size(), SweepWanted() ? "" : "; no sweep: no session or stand-in in this game");
 		}
@@ -925,7 +954,11 @@ namespace RemotePlayers
 			}
 			++live;
 			if (list.size() < 400) {
-				list += std::format(" {:08X}{}", actor->GetFormID(), IsCurrentStandIn(actor) ? "(ours)" : "");
+				// A cell's unloading takes its actors' handles away (+2DC620) and may leave the object behind for a while: one
+				// with no handle, cell or 3D is out of the world though it is still listed.
+				const auto cell = actor->GetParentCell();
+				list += std::format(" {:08X}({}handle={},cell={:08X},attached={},3d={},refs={})", actor->GetFormID(), IsCurrentStandIn(actor) ? "ours," : "",
+					actor->IsHandleValid() ? 1 : 0, cell ? cell->GetFormID() : 0, cell && cell->IsAttached() ? 1 : 0, actor->Is3DLoaded() ? 1 : 0, actor->QRefCount());
 			}
 		}
 		std::size_t ours = 0;
@@ -970,20 +1003,6 @@ namespace RemotePlayers
 			std::int32_t v = 0;
 			return actor->GetGraphVariableInt(Name(words[2]), v) ? std::format("{}={}", words[2], v) : std::format("{}: none", words[2]);
 		}
-		// The variables a locomotion graph is known by, each as it reads or "none".
-		std::string out = std::format("{:08X}", actor->GetFormID());
-		for (const auto name : { "Speed", "Direction", "SpeedSampled", "TurnDelta", "SpeedWalk", "SpeedRun" }) {
-			float v = 0;
-			out += actor->GetGraphVariableFloat(Name(name), v) ? std::format(" {}={:.2f}", name, v) : std::format(" {}=none", name);
-		}
-		for (const auto name : { "IsSprinting", "IsSneaking", "bInJumpState", "IsRunning", "bAnimationDriven", "bMotionDriven", "IsEquipping" }) {
-			bool v = false;
-			out += actor->GetGraphVariableBool(Name(name), v) ? std::format(" {}={}", name, v ? 1 : 0) : std::format(" {}=none", name);
-		}
-		for (const auto name : { "iState", "iSyncIdleLocomotion", "iState_NPCSneaking", "iState_NPCDefault" }) {
-			std::int32_t v = 0;
-			out += actor->GetGraphVariableInt(Name(name), v) ? std::format(" {}={}", name, v) : std::format(" {}=none", name);
-		}
-		return out;
+		return GraphReadings(actor.get());
 	}
 }

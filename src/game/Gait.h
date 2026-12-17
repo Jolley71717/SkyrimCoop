@@ -67,4 +67,23 @@ namespace Gait
 		step.shown = now;
 		return step;
 	}
+
+	// What the graph shows when it turned a_refused away out of a step from a_was to a_shown. A start it did not take is
+	// not shown, and is sent again. A stop it did not take had nothing to stop (the moveStop before a SprintStop ends the
+	// sprint too): it is done, or it would be sent again every frame and the rest would stay shown with it.
+	[[nodiscard]] inline Shown After(const Shown& a_was, Shown a_shown, const std::vector<std::string_view>& a_refused)
+	{
+		for (const auto event : a_refused) {
+			if (event == "moveStart") {
+				a_shown.moving = a_was.moving;
+			} else if (event == "SneakStart") {
+				a_shown.sneaking = a_was.sneaking;
+			} else if (event == "SprintStart") {
+				a_shown.sprinting = a_was.sprinting;
+			} else if (event == "JumpStandingStart" || event == "JumpDirectionalStart") {
+				a_shown.inAir = a_was.inAir;
+			}
+		}
+		return a_shown;
+	}
 }

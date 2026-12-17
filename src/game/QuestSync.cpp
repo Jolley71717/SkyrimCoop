@@ -453,16 +453,18 @@ namespace QuestSync
 			}
 		}
 
-		// The shared quests this game polls: those that run.
-		template <class F>
-		void EachRunning(F&& a_each)
+		// The shared quests that a_wanted.
+		template <class W, class F>
+		void EachShared(W&& a_wanted, F&& a_each)
 		{
 			for (const auto& known : catalog) {
-				if (known.cls == Class::kShared && known.quest->IsEnabled()) {
+				if (known.cls == Class::kShared && a_wanted(known.quest)) {
 					a_each(known.quest);
 				}
 			}
 		}
+
+		bool Runs(RE::TESQuest* a_quest) { return a_quest->IsEnabled(); }
 
 		QuestRules::QuestRead ReadOf(RE::TESQuest* a_quest)
 		{
@@ -475,12 +477,12 @@ namespace QuestSync
 			return read;
 		}
 
-		// The host's world: every shared quest that runs, its done stages (or, with the done bit not trusted, its current
+		// The host's world: every shared quest that runs or is over (a quest stops when it ends), its done stages (or, with the done bit not trusted, its current
 		// stage and the ones set while this game ran), objectives (with the stage each is read at) and end.
 		std::vector<Entry> World()
 		{
 			std::vector<QuestRules::QuestRead> reads;
-			EachRunning([&](RE::TESQuest* a_quest) {
+			EachShared(Started, [&](RE::TESQuest* a_quest) {
 				auto read = ReadOf(a_quest);
 				if (bit && bit->trusted) {
 					for (const auto& s : Stages(a_quest)) {
@@ -504,7 +506,7 @@ namespace QuestSync
 		std::vector<Entry> Polled()
 		{
 			std::vector<Entry> out;
-			EachRunning([&](RE::TESQuest* a_quest) {
+			EachShared(Runs, [&](RE::TESQuest* a_quest) {
 				const auto some = QuestRules::ObjectivesAndEnd(ReadOf(a_quest));
 				out.insert(out.end(), some.begin(), some.end());
 			});
@@ -782,6 +784,8 @@ namespace QuestSync
 					if (resend.value == 0) {
 						continue;
 					}
+				} else if (const auto quest = !mine && resend.kind == Entry::kStage ? QuestOf(resend.questId) : nullptr; quest && (quest->IsCompleted() || Failed(quest))) {
+					resend.value = Entry::OVER;
 				}
 				if (!mine) {
 					view.MarkOut(resend);

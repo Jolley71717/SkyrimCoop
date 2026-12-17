@@ -89,3 +89,19 @@ TEST("gait: the direction is the fraction of a turn the state packed")
 	state.direction = 64;  // a quarter turn: strafing right
 	CHECK(Gait::Next({}, state, false).direction == 0.25f);
 }
+
+TEST("gait: a stop the graph turns away is done, a start it turns away is sent again")
+{
+	const Gait::Shown sprinting{ .moving = true, .sprinting = true };
+	const auto        rest = Gait::Next(sprinting, Moving(0.0f), false);
+	CHECK(Gait::After(sprinting, rest.shown, { "SprintStop" }) == Gait::Shown{});
+	CHECK(Gait::After(sprinting, rest.shown, { "moveStop", "SprintStop" }) == Gait::Shown{});
+	const auto go = Gait::Next(Gait::Shown{}, Moving(450.0f, Protocol::kSprinting), false);
+	const auto walked = Gait::After(Gait::Shown{}, go.shown, { "SprintStart" });
+	CHECK(walked.moving);
+	CHECK(!walked.sprinting);
+	const auto again = Gait::Next(walked, Moving(450.0f, Protocol::kSprinting), false);
+	REQUIRE(again.events.size() == 1);
+	CHECK(again.events[0] == "SprintStart");
+	CHECK(Gait::After(Gait::Shown{}, go.shown, {}) == go.shown);
+}

@@ -51,7 +51,9 @@ namespace Protocol
 	//    each with its own copy, until one player takes it; the server grants each item to the first who asks, and makes
 	//    the session agree with what each world holds after its welcome and every load. Written on top of 10 (loot) beside
 	//    10 (faces, another branch): whichever is merged later renumbers; the messages (49-54) do not clash.
-	inline constexpr std::uint16_t VERSION = 11;
+	// 12: a quest over before the session (QuestEntry::OVER): the host says the quests its world has finished, each stage
+	//    marked so, and a game that never started one does not play it through.
+	inline constexpr std::uint16_t VERSION = 12;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -400,13 +402,14 @@ namespace Protocol
 	{
 		enum Kind : std::uint8_t
 		{
-			kStage = 0,      // stage `index` is done
+			kStage = 0,      // stage `index` is done (value OVER: of a quest over in the host's world before the session)
 			kObjective = 1,  // objective `index` is in state `value` (RE::QUEST_OBJECTIVE_STATE: 0 dormant to 5)
 			kCompleted = 2,  // the quest is completed (index and value 0)
 			kFailed = 3,     // the quest failed (index and value 0)
 		};
 		static constexpr std::uint8_t KIND_MAX = kFailed;
 		static constexpr std::uint8_t OBJECTIVE_STATE_MAX = 5;
+		static constexpr std::uint8_t OVER = 1;
 
 		// In a kQuestAnswer, why the session did not take it as new (value holds it).
 		enum Answer : std::uint8_t
@@ -1336,7 +1339,8 @@ namespace Protocol
 				return std::nullopt;
 			}
 			const bool badValue = type == MessageType::kQuestAnswer ? e.value > QuestEntry::ANSWER_MAX
-			                                                         : (e.kind == QuestEntry::kObjective && e.value > QuestEntry::OBJECTIVE_STATE_MAX);
+			                                                         : (e.kind == QuestEntry::kObjective && e.value > QuestEntry::OBJECTIVE_STATE_MAX) ||
+			                                                               (e.kind == QuestEntry::kStage && e.value > QuestEntry::OVER);
 			if (badValue) {
 				return std::nullopt;
 			}
