@@ -1,0 +1,143 @@
+#include "Test.h"
+
+#include "game/EngineDrive.h"
+#include "game/StateBuffer.h"
+
+// An actor moved along its path by the engine's own step (src/game/EngineDrive.h).
+
+namespace
+{
+	using namespace std::chrono_literals;
+	using EngineDrive::Snap;
+	using EngineDrive::Vec;
+
+	const EngineDrive::Clock::time_point T0{ 100s };
+
+	bool Near(float a, float b, float a_by = 0.01f) { return std::abs(a - b) <= a_by; }
+}
+
+TEST("engine drive: a step ahead in the world is ahead in the actor's frame, whichever way it faces")
+{
+	constexpr float quarter = std::numbers::pi_v<float> / 2.0f;
+	const auto      ahead = EngineDrive::ToLocal({ 10.0f, 0.0f, 0.0f }, quarter);  // facing +x, going +x
+	CHECK(Near(ahead.x, 0.0f) && Near(ahead.y, 10.0f));
+	const auto right = EngineDrive::ToLocal({ 10.0f, 0.0f, 0.0f }, 0.0f);  // facing +y, going +x
+	CHECK(Near(right.x, 10.0f) && Near(right.y, 0.0f));
+	for (const float heading : { 0.3f, 2.0f, 4.5f, -1.0f }) {
+		const auto back = EngineDrive::ToWorld(EngineDrive::ToLocal({ 3.0f, -7.0f, 2.0f }, heading), heading);
+		CHECK(Near(back.x, 3.0f) && Near(back.y, -7.0f) && Near(back.z, 2.0f));
+	}
+}
+
+TEST("engine drive: it turns the short way round")
+{
+	CHECK(Near(EngineDrive::TurnBy(6.2f, 0.1f), 0.1832f));
+	CHECK(Near(EngineDrive::TurnBy(0.1f, 6.2f), -0.1832f));
+	CHECK(EngineDrive::TurnBy(NAN, 1.0f) == 0.0f);
+}
+
+TEST("engine drive: on its path it moves at the path's speed, across the ground only")
+{
+	const auto step = EngineDrive::Plan({ 0, 0, 0 }, { 0, 0, 40.0f }, { 0, 300.0f, 90.0f }, 0.02f);
+	CHECK(Near(step.y, 6.0f) && Near(step.x, 0.0f) && step.z == 0.0f);
+	const auto none = EngineDrive::Plan({ 0, 0, 0 }, { 5, 5, 0 }, { 0, 300.0f, 0 }, 0.0f);
+	CHECK(none.Length() == 0.0f);
+	CHECK(EngineDrive::Plan({ NAN, 0, 0 }, {}, {}, 0.02f).Length() == 0.0f);
+}
+
+TEST("engine drive: a body off its path is caught up with, no faster than the cap and never backwards at a run")
+{
+	Vec at{ 100.0f, 0, 0 };
+	for (int i = 0; i < 120; ++i) {
+		const auto step = EngineDrive::Plan(at, {}, {}, 1.0f / 60.0f);
+		CHECK(step.Length() <= EngineDrive::DEFAULT.catchUpMax / 60.0f + 0.001f);
+		at = at + step;
+	}
+	CHECK(at.LengthXY() < 1.0f);
+	const auto ahead = EngineDrive::Plan({ 0, 100.0f, 0 }, {}, { 0, 60.0f, 0 }, 0.02f);
+	CHECK(ahead.y >= -0.001f);
+}
+
+TEST("engine drive: what can't be caught up with is put in place")
+{
+	const Vec here{};
+	CHECK(EngineDrive::Check(here, { 10, 0, 0 }, true, true, false) == Snap::kNone);
+	CHECK(EngineDrive::Check(here, { 10, 0, 0 }, false, true, false) == Snap::kSpace);
+	CHECK(EngineDrive::Check(here, { 10, 0, 0 }, true, false, false) == Snap::kBody);
+	CHECK(EngineDrive::Check(here, { 200, 0, 0 }, true, true, false) == Snap::kFar);
+	CHECK(EngineDrive::Check(here, { NAN, 0, 0 }, true, true, false) == Snap::kFar);
+	CHECK(EngineDrive::Check(here, { 0, 0, -200 }, true, true, false) == Snap::kFarUp);
+	CHECK(EngineDrive::Check(here, {}, true, true, true) == Snap::kStall);
+}
+
+TEST("engine drive: only the actor a target was set for is moved, and only while it is set")
+{
+	EngineDrive::Table<int> table;
+	table.Set(1, 0xFF000801, { { 0, 6.0f, 0 }, { 0, 300.0f, 0 }, 0.0f }, T0);
+	CHECK(table.Take(1, 0xFF000801, {}, 0.0f, 0.02f, T0 + 10ms).has_value());
+	CHECK(!table.Take(1, 0xFF000802, {}, 0.0f, 0.02f, T0 + 10ms).has_value());
+	CHECK(!table.Take(2, 0xFF000801, {}, 0.0f, 0.02f, T0 + 10ms).has_value());
+	CHECK(!table.Take(1, 0xFF000801, {}, 0.0f, 0.02f, T0 + 300ms).has_value());
+	table.Erase(1);
+	CHECK(!table.Take(1, 0xFF000801, {}, 0.0f, 0.02f, T0).has_value());
+}
+
+TEST("engine drive: an actor the engine's step does not run for is found stalled, and one it does is not")
+{
+	EngineDrive::Table<int> table;
+	for (auto t = 0ms; t <= 400ms; t += 20ms) {
+		table.Set(1, 1, {}, T0 + t);
+		table.Set(2, 2, {}, T0 + t);
+		(void)table.Take(2, 2, {}, 0.0f, 0.02f, T0 + t);
+		if (t == 200ms) {
+			CHECK(!table.Stalled(1, 1, T0 + t));
+		}
+	}
+	CHECK(table.Stalled(1, 1, T0 + 400ms));
+	CHECK(!table.Stalled(2, 2, T0 + 400ms));
+	// Set again after a gap (a jump placed it meanwhile): it starts over.
+	table.Set(1, 1, {}, T0 + 2s);
+	CHECK(!table.Stalled(1, 1, T0 + 2s));
+}
+
+// A friend running and turning, sent 20 times a second, drawn at 60 frames, moved by the planned steps alone.
+TEST("engine drive: a body given only planned steps stays on a running friend's path")
+{
+	StateBuffer::Buffer buffer;
+	Vec                 at;
+	bool                started = false;
+	float               worst = 0.0f;
+	std::uint32_t       sequence = 0;
+	const auto          pathAt = [](float s) { return Vec{ 400.0f * std::sin(s), 400.0f * (1.0f - std::cos(s)), 0.0f }; };  // 400 u/s
+	auto                nextSend = 0.0f;
+	for (int frame = 0; frame < 600; ++frame) {
+		const float s = static_cast<float>(frame) / 60.0f;
+		const auto  now = T0 + std::chrono::duration_cast<EngineDrive::Clock::duration>(std::chrono::duration<float>(s));
+		if (s >= nextSend) {
+			const auto            p = pathAt(s);
+			Protocol::PlayerState state;
+			state.sequence = ++sequence;
+			state.worldspace = 0x3C;
+			state.x = p.x;
+			state.y = p.y;
+			state.speed = 400.0f;
+			state.sentMs = 1000 + static_cast<std::uint32_t>(s * 1000.0f);
+			(void)buffer.Push(state, now);
+			nextSend += 0.05f;
+		}
+		buffer.Frame(now);
+		const auto sample = buffer.Sample(now);
+		CHECK(sample.has_value());
+		const Vec to{ sample->state.x, sample->state.y, 0.0f };
+		if (!started || s < 1.0f) {
+			at = to;
+			started = true;
+			continue;
+		}
+		worst = (std::max)(worst, (to - at).LengthXY());
+		const auto way = buffer.PathVelocity(now);
+		const auto step = EngineDrive::ToLocal(EngineDrive::Plan(at, to, { way[0], way[1], way[2] }, 1.0f / 60.0f), s);
+		at = at + EngineDrive::ToWorld(step, s);
+	}
+	CHECK(worst < 12.0f);
+}
