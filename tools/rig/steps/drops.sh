@@ -49,6 +49,8 @@ DROPS_GOLD=${DROPS_GOLD:-40}                         # gold each player is given
 DROPS_WAIT=${DROPS_WAIT:-20}                         # s: an item comes to rest (5 s at most), is offered, swapped, placed
 DROPS_AIM_STEPS=${DROPS_AIM_STEPS:-12}               # looks down (the right stick, DROPS_AIM_MS each) before a RIG
 DROPS_AIM_MS=${DROPS_AIM_MS:-120}
+DROPS_AIM_TURNS=${DROPS_AIM_TURNS-1 -2 3 -4}       # then turned this many looks aside (right, -left) and up or down again: a dagger is narrow
+DROPS_TURN_MS=${DROPS_TURN_MS:-60}
 DROPS_MENU_STEPS=${DROPS_MENU_STEPS:-40}             # pad moves in the inventory menu before a RIG
 DROPS_MENU_LIST=${DROPS_MENU_LIST:-12}               # downs in one category's list before the next category
 DROPS_MENU_DROP=${DROPS_MENU_DROP:-x}                # the pad button of the inventory menu's Drop
@@ -230,12 +232,13 @@ drops_menu() {
 drops_less() { local c; c=$(drops_n "$1" "$2"); is_num "$c" && [ "$c" -lt "$3" ]; }
 
 # drops_aim <who> <id>: that game's player walks up to its copy of the drop (real movement), looks down with the right
-# stick until its crosshair is on it, and presses a (Take). 1 and a RIG when the crosshair never was on it. DROPS_DOWN:
+# stick until its crosshair is on it (not on it all the way down: turned a little aside, and up again, DROPS_AIM_TURNS),
+# and presses a (Take). 1 and a RIG when the crosshair never was on it. DROPS_DOWN:
 # the steps it looked down (drops_level looks up as many).
 DROPS_DOWN=0
 drops_level() { local i; for ((i = 0; i < $2; i++)); do dc "$1" "pad stick r 0 0.5 $DROPS_AIM_MS" >/dev/null; sleep 0.6; done; }
 drops_aim() {
-	local who=$1 id=$2 copy r st k i
+	local who=$1 id=$2 copy r st k i turn way=1 turned=0
 	DROPS_DOWN=0
 	copy=$(field copy "$(drops_line "$(dc "$who" 'drops list')" "$id")")
 	[[ $copy =~ ^[0-9A-F]{8}$ ]] || { rig_fault state "$who: has a copy of drop $id to walk up to" "copy='$copy'"; return 1; }
@@ -243,16 +246,27 @@ drops_aim() {
 	[[ $r == walking* ]] || { rig_fault input "$who: walks up to its copy of drop $id" "walkto replied '$r'"; return 1; }
 	for ((k = 0; k < 50; k++)); do st=$(dc "$who" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done
 	still "$who"; sleep 1
-	for ((i = 0; i < DROPS_AIM_STEPS; i++)); do
+	for turn in 0 $DROPS_AIM_TURNS; do
+		if [ "$turn" != 0 ]; then
+			for ((i = 0; i < ${turn#-}; i++)); do
+				dc "$who" "pad stick r $([ "$turn" -gt 0 ] && echo 0.5 || echo -0.5) 0 $DROPS_TURN_MS" >/dev/null; sleep 0.6
+				drops_aimed "$who" "$id" && break
+			done
+			turned=$((turned + turn))
+		fi
+		for ((i = 0; i < DROPS_AIM_STEPS; i++)); do
+			drops_aimed "$who" "$id" && break 2
+			dc "$who" "pad stick r 0 $([ $way = 1 ] && echo -0.5 || echo 0.5) $DROPS_AIM_MS" >/dev/null; DROPS_DOWN=$((DROPS_DOWN + way)); sleep 0.6
+		done
 		drops_aimed "$who" "$id" && break
-		dc "$who" "pad stick r 0 -0.5 $DROPS_AIM_MS" >/dev/null; DROPS_DOWN=$((DROPS_DOWN + 1)); sleep 0.6
+		way=$((-way))
 	done
 	if ! drops_aimed "$who" "$id"; then
-		rig_fault input "$who: its crosshair on its copy of drop $id (walked up, looked down $DROPS_DOWN steps)" "$(drops_line "$(dc "$who" 'drops list')" "$id" | cut -c1-220)"
+		rig_fault input "$who: its crosshair on its copy of drop $id (walked up, looked down $DROPS_AIM_STEPS steps, then aside: $DROPS_AIM_TURNS)" "$(drops_line "$(dc "$who" 'drops list')" "$id" | cut -c1-220)"
 		drops_level "$who" "$DROPS_DOWN"; DROPS_DOWN=0
 		return 1
 	fi
-	pass "$who: its crosshair is on its copy of drop $id" "after $DROPS_DOWN look(s) down"
+	pass "$who: its crosshair is on its copy of drop $id" "after $DROPS_DOWN look(s) down, $turned aside"
 	r=$(dc "$who" 'pad button a')
 	[[ $r == button* ]] || { rig_fault input "$who: presses a (Take) on its copy of drop $id" "the pad replied '$r'"; drops_level "$who" "$DROPS_DOWN"; DROPS_DOWN=0; return 1; }
 	return 0
@@ -455,9 +469,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# down moves the selection, the weapon is the entry at MENUAT; x (MENUX=1) drops the selected weapon, or with more
 	# than one held shows the quantity box, which a takes (one); b shuts the box, leaves the list, then shuts the menu.
 	fake() {
-		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; SWAP=${2:-1}; AIMAT=${3:-3}; NAMED=${4:-1}; MENUAT=${5:-3}; MENUX=${6:-1}
+		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; SWAP=${2:-1}; AIMAT=${3:-3}; NAMED=${4:-1}; MENUAT=${5:-3}; MENUX=${6:-1}; YAWAT=0
 		: > "$FK/list"; echo 10 > "$FK/next"
-		for w in host vm; do echo 50 > "$FK/$w.0000000F"; echo 0 > "$FK/$w.swapped"; echo 0 > "$FK/$w.pitch"; done
+		for w in host vm; do echo 50 > "$FK/$w.0000000F"; echo 0 > "$FK/$w.swapped"; echo 0 > "$FK/$w.pitch"; echo 0 > "$FK/$w.yaw"; done
 	}
 	WEAPON=0001397E
 	# fdrop <who> <item> <n>: the fake's drop (the dev channel's, or the menu's)
@@ -474,7 +488,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	get() { cat "$FK/$1.$2" 2>/dev/null || echo 0; }
 	put() { echo "$3" > "$FK/$1.$2"; }
 	us() { [ "$1" = host ] && echo 1 || echo 2; }
-	aimed() { [ "$(get "$1" pitch)" -ge "$AIMAT" ] && echo 1 || echo 0; }
+	aimed() { [ "$(get "$1" pitch)" -ge "$AIMAT" ] && [ "$(get "$1" yaw)" = "$YAWAT" ] && echo 1 || echo 0; }
 	take() {  # take <who> <id>: the fake's grant
 		local line n; line=$(grep -E "^id=$2 " "$FK/list"); [ -n "$line" ] || return 1
 		[ "$SHARE" = 1 ] || [ "$(field who "$line")" = "$1" ] || return 1
@@ -508,6 +522,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					"judged=$([ "$(get "$w" noref)" -gt 0 ] && echo "noref:$(get "$w" noref)" || echo -) hooked=1 named=$([ "$(get "$w" reports)" -gt 0 ] && echo "call:$(get "$w" reports)" || echo -) calls=0 callsForgotten=0" ;;
 			"walkto "*) [ "${a[1]}" = stop ] && echo stopped || echo "walking to ${a[1]}" ;;
 			walkto) echo "not walking" ;;
+			"pad stick r 0.5 0 "*) put "$w" yaw $(( $(get "$w" yaw) + 1 )); echo "right stick" ;;
+			"pad stick r -0.5 0 "*) put "$w" yaw $(( $(get "$w" yaw) - 1 )); echo "right stick" ;;
 			"pad stick r 0 -"*) put "$w" pitch $(( $(get "$w" pitch) + 1 )); echo "right stick" ;;
 			"pad stick r 0 "*) put "$w" pitch $(( $(get "$w" pitch) - 1 )); echo "right stick" ;;
 			"pad button a")
@@ -548,6 +564,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "take with the pad: walked up, crosshair on the copy, a: passes" "$(verdicts "$o")" "PASS=5 "
 	t "take with the pad: ... looked down, then level again" "$(grep -c '^PASS vm: its crosshair is on its copy of drop 10: after 3 look' <<<"$o"),$(get vm pitch)" 1,0
 	t "take with the pad: ... the counts" "$(get host 0000000F),$(get vm 0000000F)" 43,57
+	fake 1; YAWAT=-1; run 20 drops_drop host 0000000F 7 >/dev/null; o=$(run 21 drops_take vm 10 0000000F 7 aim)
+	t "take with the pad: a copy a little to the left is found, and level again" "$(verdicts "$o"),$(grep -c 'look(s) down, -1 aside' <<<"$o"),$(get vm pitch)" "PASS=5 ,1,0"
 	fake 1 1 99; run 8 drops_drop host 0000000F 7 >/dev/null; o=$(run 9 drops_take vm 10 0000000F 7 aim)
 	t "take with the pad: a crosshair never on the copy is RIG (the dev take stands in), never FAIL" "$(verdicts "$o")" "PASS=4 RIG=1 "
 	t "take with the pad: ... level again" "$(get vm pitch)" 0
