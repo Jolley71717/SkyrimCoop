@@ -1,5 +1,5 @@
 #!/bin/bash
-# steps/actions.sh: the rig step `actions` (protocol 9, docs/DESIGN.md "Players"), sourced by steps.sh. A friend's
+# steps/actions.sh: the rig step `actions` (protocol 14, docs/DESIGN.md "Players"), sourced by steps.sh. A friend's
 # stand-in holds what they hold and does what they do: draws and puts away, swings, power attacks, blocks, bashes, draws
 # and looses a bow (a conjured one too), casts from each hand, shouts; and it deals nothing in the watcher's game (its
 # friend's game deals it all). Not run in a game yet.
