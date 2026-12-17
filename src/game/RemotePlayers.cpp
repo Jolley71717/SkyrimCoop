@@ -2,14 +2,14 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "game/ActorEngine.h"
 #include "game/Gait.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/Retire.h"
 #include "game/StateBuffer.h"
-
-#include <Windows.h>
+#include "game/VtableHook.h"
 
 namespace RemotePlayers
 {
@@ -50,6 +50,7 @@ namespace RemotePlayers
 			std::string   lastRefused;
 			Protocol::PlayerState lastDrawn;
 			bool          hasDrawn = false;
+			ActorEngine::Body body;  // the update hook's alone: how the engine last moved the stand-in (ActorEngine.h)
 		};
 
 		std::mutex                                lock;  // players' buffers and graph state, byActor and retiring
@@ -194,26 +195,6 @@ namespace RemotePlayers
 			}
 		}
 
-		// Puts a_hook in a vtable's slot when the function there is the game's own: in its image, not another plugin's
-		// hook (whose own original we would call twice) or junk. a_original holds the function the slot held before the
-		// slot changes (a job thread may call the hook at once); false: not hooked, a_original left as it was.
-		template <class Fn>
-		bool HookSlot(std::uintptr_t a_vtable, std::size_t a_index, Fn a_hook, Fn& a_original, std::string_view a_what)
-		{
-			const auto slot = a_vtable + sizeof(void*) * a_index;
-			const auto current = *reinterpret_cast<const std::uintptr_t*>(slot);
-			const auto image = reinterpret_cast<std::uintptr_t>(REX::W32::GetModuleHandleW(nullptr));
-			MEMORY_BASIC_INFORMATION info{};
-			if (!::VirtualQuery(reinterpret_cast<void*>(current), &info, sizeof(info)) || reinterpret_cast<std::uintptr_t>(info.AllocationBase) != image) {
-				logs::error("Players: the {} slot holds {:#x}, outside the game's image: not hooked", a_what, current);
-				return false;
-			}
-			a_original = reinterpret_cast<Fn>(current);
-			REL::safe_write(slot, reinterpret_cast<std::uintptr_t>(a_hook));
-			logs::info("Players: hooked the {} (game+{:X})", a_what, current - image);
-			return true;
-		}
-
 		// Sends a step's events to a stand-in's graph and keeps the count of those taken and turned away. One turned away
 		// is sent again next time (what the graph shows stays what it was).
 		void TellGraph(RE::Actor* a_actor, std::uint32_t a_player, const Gait::Step& a_step, const Gait::Shown& a_was)
@@ -261,6 +242,8 @@ namespace RemotePlayers
 				return;
 			}
 			std::optional<StateBuffer::Sampled> sample;
+			EngineDrive::Vec                    velocity;  // its path's
+			ActorEngine::Body                   body;
 			Gait::Step                          step;
 			Gait::Shown                         was;
 			bool                                ours = false;
@@ -277,6 +260,9 @@ namespace RemotePlayers
 						auto& remote = player->second;
 						sample = remote.buffer.Sample(Clock::now());
 						if (sample) {
+							const auto way = remote.buffer.PathVelocity(Clock::now());
+							velocity = { way[0], way[1], way[2] };
+							body = remote.body;
 							was = remote.shown;
 							step = Gait::Next(remote.shown, sample->state, sample->held);
 							if (eventsHere) {
@@ -296,8 +282,23 @@ namespace RemotePlayers
 			// Its own AI never runs: no packages, no combat, no greetings. Where its friend is, the engine's no-AI update
 			// places its 3D.
 			if (sample) {
-				a_this->SetPosition({ sample->state.x, sample->state.y, sample->state.z }, true);
-				a_this->SetHeading(sample->state.heading);
+				// On the ground the engine's own movement step may carry it there (ActorEngine.h). In the air or in water it is
+				// placed, as it is whenever the engine can't: its character controller would keep it on the ground.
+				const auto& to = sample->state;
+				const bool  ground = (to.flags & (Protocol::kJumping | Protocol::kSwimming)) == 0;
+				if (!ground) {
+					ActorEngine::Release(a_this, body);
+				}
+				if (!ground || !ActorEngine::Move(a_this, { { to.x, to.y, to.z }, velocity, to.heading }, to.cell ? to.cell : to.worldspace, body)) {
+					a_this->SetPosition({ to.x, to.y, to.z }, true);
+					a_this->SetHeading(to.heading);
+				}
+				{
+					std::scoped_lock l{ lock };
+					if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
+						player->second.body = body;
+					}
+				}
 				SetMoveFlags(a_this, step, sample->state);
 				// What its graph's Speed and Direction channels give it from now on (SpeedPoll, DirectionPoll).
 				drive.Set(a_this, a_this->GetFormID(), { step.speed, step.direction }, Clock::now());
@@ -429,6 +430,8 @@ namespace RemotePlayers
 			const bool same = actor && actor->GetFormID() == a_remote.standInId;
 			if (same) {
 				drive.Erase(actor.get());
+				ActorEngine::Forget(actor.get());
+				a_remote.body = {};
 				SendOut(actor.get(), a_remote.placedAt);
 				logs::info("Players: player {}'s stand-in {:08X} taken away ({})", a_id, a_remote.standInId, a_why);
 			}
@@ -571,16 +574,17 @@ namespace RemotePlayers
 	{
 		REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_Character[0] };
 		characterVtable = vtable.address();
-		if (!HookSlot<UpdateFn>(characterVtable, UPDATE_INDEX, &UpdateHook, originalUpdate, "Character update")) {
+		if (!VtableHook::Put<UpdateFn>(characterVtable, UPDATE_INDEX, &UpdateHook, originalUpdate, "Character update")) {
 			logs::error("Players: without the Character update hook no stand-in is placed");
 			return false;
 		}
 		hooked = true;
+		ActorEngine::Install();  // without it, stand-ins are placed each frame as before
 		// Without these, stand-ins are placed and moved as before; their legs stand still.
 		REL::Relocation<std::uintptr_t> speedChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorSpeedChannel_[0] };
 		REL::Relocation<std::uintptr_t> directionChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorDirectionChannel_[0] };
-		const bool speed = HookSlot<PollFn>(speedChannel.address(), CHANNEL_POLL_INDEX, &SpeedPoll, originalSpeedPoll, "graph's Speed channel");
-		const bool direction = speed && HookSlot<PollFn>(directionChannel.address(), CHANNEL_POLL_INDEX, &DirectionPoll, originalDirectionPoll, "graph's Direction channel");
+		const bool speed = VtableHook::Put<PollFn>(speedChannel.address(), CHANNEL_POLL_INDEX, &SpeedPoll, originalSpeedPoll, "graph's Speed channel");
+		const bool direction = speed && VtableHook::Put<PollFn>(directionChannel.address(), CHANNEL_POLL_INDEX, &DirectionPoll, originalDirectionPoll, "graph's Direction channel");
 		if (!direction) {
 			logs::warn("Players: the graph's {} channel is not ours: stand-ins' legs won't follow their friends'", speed ? "Direction" : "Speed");
 		}
@@ -691,6 +695,7 @@ namespace RemotePlayers
 		}
 		// The graveyard goes on (TendGraveyard, each tick, session or not).
 		drive.Clear();
+		ActorEngine::Clear();
 		std::scoped_lock l{ lock };
 		players.clear();
 		byActor.clear();
@@ -705,10 +710,12 @@ namespace RemotePlayers
 	void ForgetStandIns()
 	{
 		drive.Clear();
+		ActorEngine::Clear();
 		std::scoped_lock l{ lock };
 		for (auto& [id, remote] : players) {
 			remote.standIn = {};
 			remote.standInId = 0;
+			remote.body = {};
 			remote.dressed = false;
 			remote.shown = {};
 			remote.buffer.Clear();  // the states before the load are of another moment
@@ -832,8 +839,8 @@ namespace RemotePlayers
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
 			deleted += grave.deleted ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) driven speed={} direction={} channels={} from={}", players.size(),
-			standIns.load(), graveyard.size(), disabled, deleted, speedsDriven.load(), directionsDriven.load(), drive.Size(), eventsFromTick ? "tick" : "hook");
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) driven speed={} direction={} channels={} from={} {}", players.size(),
+			standIns.load(), graveyard.size(), disabled, deleted, speedsDriven.load(), directionsDriven.load(), drive.Size(), eventsFromTick ? "tick" : "hook", ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
 		// rig's `forms` step checks an item is on the actor). Read before the lock: the game's inventory has its own.
