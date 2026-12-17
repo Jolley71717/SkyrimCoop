@@ -11,6 +11,9 @@
 #include "game/StateBuffer.h"
 #include "game/VtableHook.h"
 
+// wingdi.h makes a macro of the name of BGSDefaultObjectManager's own function.
+#undef GetObject
+
 namespace RemotePlayers
 {
 	namespace
@@ -216,6 +219,22 @@ namespace RemotePlayers
 			return out;
 		}
 
+		// A sprint's start and end as the game makes its own player's (+761490, through +7AE440): the default actions 0x41
+		// and 0x42, tried. The action picks the event the actor's graph takes as it is now; the bare event is turned away.
+		bool SprintAction(RE::Actor* a_actor, bool a_start)
+		{
+			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
+			const auto action = objects ? objects->GetObject<RE::BGSAction>(a_start ? RE::DEFAULT_OBJECT::kActionSprintStart : RE::DEFAULT_OBJECT::kActionSprintStop) : nullptr;
+			const std::unique_ptr<RE::TESActionData> data{ action ? RE::TESActionData::Create() : nullptr };
+			if (!data) {
+				return false;
+			}
+			data->source.reset(a_actor);
+			data->action = action;
+			data->priority = RE::ActionInput::Priority::kTry;
+			return data->Process();
+		}
+
 		void TellGraph(RE::Actor* a_actor, std::uint32_t a_player, const Gait::Step& a_step, const Gait::Shown& a_was)
 		{
 			if (a_step.events.empty()) {
@@ -224,7 +243,8 @@ namespace RemotePlayers
 			std::vector<std::string_view> turned;
 			std::uint64_t                 taken = 0;
 			for (const auto event : a_step.events) {
-				if (a_actor->NotifyAnimationGraph(Name(event))) {
+				const bool sprint = event == "SprintStart" || event == "SprintStop";
+				if (a_actor->NotifyAnimationGraph(Name(event)) || (sprint && SprintAction(a_actor, event == "SprintStart"))) {
 					++taken;
 				} else {
 					turned.push_back(event);
