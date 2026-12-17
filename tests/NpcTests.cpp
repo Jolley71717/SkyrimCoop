@@ -798,6 +798,30 @@ TEST("npc rules: a copy plays its runner's events but not the walk's own, whatev
 	CHECK(!Replayed("attack\nStart"));
 }
 
+TEST("npc rules: a copy's turned-away events: the last few named in one word, and the first ones logged")
+{
+	using namespace NpcRules;
+	RecentNames recent;
+	CHECK(recent.Line() == "none");
+	recent.Add("attackStart");
+	CHECK(recent.Line() == "attackStart");
+	recent.Add("odd name,here");
+	CHECK(recent.Line() == "attackStart,odd_name_here");
+	for (const auto name : { "a", "b", "c", "d" }) {
+		recent.Add(name);
+	}
+	CHECK(recent.Line() == "a,b,c,d");  // only the last MAX, oldest first
+	recent.Add("");
+	CHECK(recent.Line() == "b,c,d,_");
+
+	CHECK(RefusalsToLog(0, 0, 3) == 3u);
+	CHECK(RefusalsToLog(REFUSALS_LOGGED - 2, 0, 5) == 2u);  // the copy's cap
+	CHECK(RefusalsToLog(REFUSALS_LOGGED, 0, 1) == 0u);
+	CHECK(RefusalsToLog(0, REFUSALS_LOGGED_ALL - 1, 5) == 1u);  // the session's cap
+	CHECK(RefusalsToLog(0, REFUSALS_LOGGED_ALL + 7, 5) == 0u);
+	CHECK(RefusalsToLog(0, 0, 0) == 0u);
+}
+
 TEST("npc rules: a copy's events play when it is drawn at their time, in order, and stale ones are dropped")
 {
 	using namespace NpcRules;

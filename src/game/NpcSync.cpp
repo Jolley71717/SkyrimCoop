@@ -21,6 +21,7 @@
 #include "game/Riding.h"
 #include "game/SpaceRules.h"
 #include "game/SpellRules.h"
+#include "game/StandInRules.h"
 #include "game/StateBuffer.h"
 #include "game/VtableHook.h"
 #include "game/Water.h"
@@ -142,6 +143,11 @@ namespace NpcSync
 			std::uint64_t         refloats = 0;  // the water moved it off the height it is shown at (RemotePlayers::HoldDepth)
 			float                 drift = 0.0f;  // the engine's last update's move off its height while swimming
 			std::string           lastRefused;
+			NpcRules::RecentNames refusedRecent;       // the last few of them (the dev reply's refusedLast=)
+			std::uint64_t         refusalsLogged = 0;  // of them, logged with its graph state (NpcRules::RefusalsToLog)
+			// Its weapon drawn or put away as its runner's state says (StandInRules::DrawFix, DrawWeaponMagicHands, as a
+			// stand-in's), for when its runner's own draw event never reached its graph or was turned away there.
+			StandInRules::DrawFix drawFix;
 			// Spells (SpellRules.h): another game runs its NPC (the effect hook refuses what such a copy makes); it holds a
 			// spell or a voice (its magicka is kept up while mirrored); its runner's cast events its graph took and turned
 			// away, and the last cast it played; the magicka given back.
@@ -161,6 +167,7 @@ namespace NpcSync
 		std::mutex                                copyLock;
 		std::map<Key, Copy>                       copies;
 		std::unordered_map<RE::Actor*, Key>       copyByActor;
+		std::uint64_t                             refusalsLoggedAll = 0;  // under copyLock: copies' turned-away events logged this session
 
 		// The graph events of the NPCs we run, as the hook heard them (any thread).
 		struct Heard
@@ -653,11 +660,37 @@ namespace NpcSync
 		}
 
 		// ---- moving a copy (the hook) ----
+		// The state of a copy's graph that decides whether it takes its runner's event, for the log of one it turned away.
+		// The event goes to the graph manager's graphs as it is (IAnimationGraphManagerHolder::NotifyAnimationGraph,
+		// SE 1.7.104 +554220, into +BC0C90): taken when a graph's current state has a transition for it. Which states those
+		// are is the behavior files' (data, not code): a swing, say, has one only once the weapon is out.
+		std::string CopyGraphState(RE::Actor* a_actor, bool a_runnerDrawn)
+		{
+			const auto graphInt = [&](std::string_view a_name) {
+				int value = 0;
+				return a_actor->GetGraphVariableInt(Name(a_name), value) ? std::to_string(value) : std::string{ "?" };
+			};
+			const auto graphBool = [&](std::string_view a_name) {
+				bool value = false;
+				return a_actor->GetGraphVariableBool(Name(a_name), value) ? std::string{ value ? "1" : "0" } : std::string{ "?" };
+			};
+			const auto state = a_actor->AsActorState();
+			const auto right = a_actor->GetEquippedObject(false);
+			return std::format("weapon state {} (its runner's drawn={}), iState={} bAnimationDriven={} IsAttacking={} IsEquipping={} iRightHandType={} combat={} sit={} bleedout={} right={:08X} 3D={}",
+				state ? static_cast<int>(std::to_underlying(state->GetWeaponState())) : -1, a_runnerDrawn ? 1 : 0, graphInt("iState"), graphBool("bAnimationDriven"),
+				graphBool("IsAttacking"), graphBool("IsEquipping"), graphInt("iRightHandType"), a_actor->IsInCombat() ? 1 : 0,
+				state ? static_cast<int>(std::to_underlying(state->GetSitSleepState())) : -1, state && state->IsBleedingOut() ? 1 : 0, right ? right->GetFormID() : 0,
+				a_actor->Is3DLoaded() ? 1 : 0);
+		}
+
 		// Tells a copy's graph its walk's events (a_step's) and its runner's (a_events), and counts what it took and turned
 		// away. A walk event turned away is not asked again (a creature's graph may have no sneak or sprint at all), but a
-		// swim event is, SWIM_TRIES times for one change (Gait::Settle).
-		void TellCopy(RE::Actor* a_actor, const Key& a_key, const Gait::Step& a_step, const std::vector<NpcRules::Event>& a_events)
+		// swim event is, SWIM_TRIES times for one change (Gait::Settle). Of its runner's events turned away, the first
+		// a_logLeft are logged with its graph's state (NpcRules::RefusalsToLog).
+		void TellCopy(RE::Actor* a_actor, const Key& a_key, const Gait::Step& a_step, const std::vector<NpcRules::Event>& a_events, bool a_runnerDrawn, std::size_t a_logLeft)
 		{
+			std::vector<std::string>                         refusedNames;  // the runner's events turned away
+			std::vector<std::pair<std::string, std::string>> turnedAway;    // the first a_logLeft of them, each with the graph's state then
 			std::uint64_t played = 0;
 			std::uint64_t refused = 0;
 			std::uint64_t walkRefused = 0;
@@ -691,15 +724,32 @@ namespace NpcSync
 					++refused;
 					lastRefused = event.name;
 					castsRefused += cast ? 1 : 0;
+					refusedNames.push_back(event.name);
+					if (turnedAway.size() < a_logLeft) {
+						turnedAway.emplace_back(event.name, CopyGraphState(a_actor, a_runnerDrawn));
+					}
 				}
 			}
+			std::size_t   toLog = 0;
+			std::uint32_t runner = 0;
 			if (played == 0 && refused == 0 && results.empty()) {
 				return;
 			}
-			const auto       settled = Gait::Settle(a_step.shown, results, false);
-			std::scoped_lock l{ copyLock };
-			if (const auto it = copies.find(a_key); it != copies.end()) {
+			const auto settled = Gait::Settle(a_step.shown, results, false);
+			{
+				std::scoped_lock l{ copyLock };
+				const auto       it = copies.find(a_key);
+				if (it == copies.end()) {
+					return;
+				}
 				auto& copy = it->second;
+				for (const auto& name : refusedNames) {
+					copy.refusedRecent.Add(name);
+				}
+				runner = copy.feed.runner;
+				toLog = NpcRules::RefusalsToLog(copy.refusalsLogged, refusalsLoggedAll, turnedAway.size());
+				copy.refusalsLogged += toLog;
+				refusalsLoggedAll += toLog;
 				copy.played += played;
 				copy.refused += refused;
 				copy.walkRefused += walkRefused;
@@ -719,6 +769,52 @@ namespace NpcSync
 				if (!lastRefused.empty()) {
 					copy.lastRefused = lastRefused;
 				}
+			}
+			for (std::size_t i = 0; i < toLog && i < turnedAway.size(); ++i) {
+				logs::info("NPCs: copy {:08X} of {:08X} turned away its runner's (player {}) {}: {}", a_actor->GetFormID(), a_key.id, runner,
+					turnedAway[i].first, turnedAway[i].second);
+			}
+		}
+
+		// A copy's weapon, spells or fists drawn or put away as its runner's state says (a_wanted), the game's own way, as a
+		// stand-in's (StandInRules::DrawFix). Its runner's AI drew with Actor::DrawWeaponMagicHands (SE 1.7.104 +675930,
+		// Character's vfunc 0xA6): the game's draw action asked of the graph, the weapon state then kDrawing, or kWantToDraw
+		// when the graph turned it away; its sheathe the same. Its copy gets that action's graph event, if its runner's graph
+		// event hook heard it, and if it came while the copy was drawn (a copy not drawn yet, or one whose events went stale,
+		// never gets it); a graph that turned it away, or never had it, stays put away, and every swing and block of its
+		// runner's after that has no way into it. The runner's drawn flag (Actor::IsWeaponDrawn: kDrawn to kSheathing) is
+		// set only once its draw is done, after its draw event, so a copy whose graph took that event is on its way already
+		// and is not told twice. Not for a copy that is dead or has no 3D.
+		void DrawAsRunner(RE::Actor* a_actor, const Key& a_key, bool a_wanted, Clock::time_point a_now)
+		{
+			const auto state = a_actor->AsActorState();
+			if (!state || a_actor->IsDead() || !a_actor->Is3DLoaded()) {
+				return;
+			}
+			const auto weapon = static_cast<StandInRules::Weapon>(std::to_underlying(state->GetWeaponState()));
+			using A = StandInRules::DrawFix::Ask;
+			auto          ask = A::kNone;
+			std::uint64_t told = 0;
+			std::uint32_t runner = 0;
+			{
+				std::scoped_lock l{ copyLock };
+				const auto       it = copies.find(a_key);
+				if (it == copies.end() || it->second.actorId != a_actor->GetFormID()) {
+					return;
+				}
+				ask = it->second.drawFix.Due(a_wanted, weapon, true, a_now);
+				told = it->second.drawFix.asks + it->second.drawFix.fixes;
+				runner = it->second.feed.runner;
+			}
+			if (ask == A::kNone) {
+				return;
+			}
+			a_actor->DrawWeaponMagicHands(a_wanted);
+			if (told <= 3) {
+				const auto after = state->GetWeaponState();
+				logs::info("NPCs: copy {:08X} of {:08X} told to {} as its runner (player {}) has it ({}; its weapon state {} -> {})", a_actor->GetFormID(), a_key.id,
+					a_wanted ? "draw" : "put away", runner, ask == A::kFirst ? "its runner's state changed" : "the last time did not hold", std::to_underlying(weapon),
+					std::to_underlying(after));
 			}
 		}
 
@@ -2581,6 +2677,7 @@ namespace NpcSync
 				TakeAwaySpawn(key, copy, "the session ended");
 			}
 			copies.clear();
+			refusalsLoggedAll = 0;
 			copyByActor.clear();
 			RemotePlayers::SetCopies(0);
 			othersCopyIds.Assign({});
@@ -2915,6 +3012,8 @@ namespace NpcSync
 		Gait::Step                          step;
 		GaitDrive::Values                   legs;
 		std::vector<NpcRules::Event>        events;
+		bool                                runnerDrawn = false;  // its runner has its weapon, spells or fists out, as drawn now
+		std::size_t                         logLeft = 0;          // its runner's events turned away it may still log
 		// A copy our player sits on is ridden here: the engine moves it until its runner hands it over (a mount goes
 		// with its rider, NpcRules::Facts::ridden). A copy seated on its mount (Riding.h) is carried by the engine: not
 		// placed, and its walk not told.
@@ -2967,6 +3066,8 @@ namespace NpcSync
 				copy.shown = step.shown;
 			}
 			events = copy.actions.DueEvents(now - StateBuffer::Buffer::Delay());
+			runnerDrawn = (sample->state.flags & Protocol::kWeaponDrawn) != 0;
+			logLeft = NpcRules::RefusalsToLog(copy.refusalsLogged, refusalsLoggedAll, NpcRules::REFUSALS_LOGGED);
 			// A flyer in the air: its graph's flight values are its runner's latest (they come with the states, and change
 			// slowly next to the delay a copy is drawn at).
 			if ((sample->state.flags & Protocol::kFlying) != 0 || NpcRules::HoldsDeath(copy.crashAt, std::nullopt, now)) {
@@ -2982,7 +3083,7 @@ namespace NpcSync
 		if (seated) {
 			RemotePlayers::DriveLegs(a_actor, { step.speed, step.direction });
 			a_actor->UpdateNoAI(a_delta);
-			TellCopy(a_actor, key, step, events);
+			TellCopy(a_actor, key, step, events, runnerDrawn, logLeft);
 			return true;
 		}
 		// Its AI does not run: where its runner has it, turned its way (a flyer pitched too, and a swimmer under water),
@@ -3012,8 +3113,10 @@ namespace NpcSync
 				it->second.refloats += held ? 1 : 0;
 			}
 		}
-		TellCopy(a_actor, key, step, events);
-		RemotePlayers::FinishDraw(a_actor);  // a draw or a sheathe still wanted, asked again as the game's own update would
+		// Its weapon as its runner has it, before its runner's events: a swing has no way into a graph whose weapon is away.
+		DrawAsRunner(a_actor, key, runnerDrawn, now);
+		TellCopy(a_actor, key, step, events, runnerDrawn, logLeft);
+		RemotePlayers::FinishDraw(a_actor, runnerDrawn);  // a draw or a sheathe still wanted, asked again as the game's own update would (its runner's wish)
 		return true;
 	}
 
@@ -3428,7 +3531,8 @@ namespace NpcSync
 				}
 				float graphSpeed = 0.0f;
 				const bool hasSpeed = actor && actor->GetGraphVariableFloat(Name("Speed"), graphSpeed);
-				// played/refused: the runner's events; walkRefused: the walk's own (Gait.h); gear: its runner's gear came,
+				// played/refused: the runner's events; refusedLast: the last few of those turned away (NpcRules::RecentNames);
+				// drawAsks/drawFixes: told to draw or put away as its runner has it (DrawAsRunner); walkRefused: the walk's own (Gait.h); gear: its runner's gear came,
 				// geared: it was dressed; wears/left/hands/ammo/lacks: what it wears and holds, read back after (NpcRules::CheckGear),
 				// and dressed=1 when that is all of it apart from what it lacks (?: not read back yet).
 				std::string wears = " wears=? dressed=?";
@@ -3438,9 +3542,9 @@ namespace NpcSync
 						w.right && w.left ? std::string{ "ok" } : std::format("{}/{}", w.right ? "ok" : "differs", w.left ? "ok" : "differs"), w.ammo ? "ok" : "differs", c.gearLacks,
 						w.Complete(c.gearLacks) ? 1 : 0);
 				}
-				out += std::format(" runner={} mode={} target={} apart={} base={:08X} states={} drawn={} played={} refused={} walkRefused={}{} gear={} geared={}{} graphSpeed={} twin={} adopted={}",
+				out += std::format(" runner={} mode={} target={} apart={} base={:08X} states={} drawn={} played={} refused={} walkRefused={}{} refusedLast={} drawAsks={} drawFixes={} gear={} geared={}{} graphSpeed={} twin={} adopted={}",
 					c.feed.runner, NpcRules::ModeName(c.mode), target, apart, c.base, c.buffer.snapshots.size(), c.drawn, c.played, c.refused, c.walkRefused,
-					c.lastRefused.empty() ? "" : " last=" + c.lastRefused, c.gear ? 1 : 0, c.geared ? 1 : 0, wears, hasSpeed ? std::format("{:.0f}", graphSpeed) : "none", c.twin ? 1 : 0, adopted.contains(c.actorId) ? 1 : 0);
+					c.lastRefused.empty() ? "" : " last=" + c.lastRefused, c.refusedRecent.Line(), c.drawFix.asks, c.drawFix.fixes, c.gear ? 1 : 0, c.geared ? 1 : 0, wears, hasSpeed ? std::format("{:.0f}", graphSpeed) : "none", c.twin ? 1 : 0, adopted.contains(c.actorId) ? 1 : 0);
 			}
 		}
 		return out;
