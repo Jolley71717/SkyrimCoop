@@ -54,5 +54,7 @@ namespace Effects
 
 	// Developer channel `effects`: ours held back and sent by route and kind, dropped and why; theirs put on, refused and
 	// why; Slow Times sent, shared and not (too far, elsewhere). `effects last`: the last sent and put on.
+	// For the rig, `effects poison <poison hex>` and `effects poison made <magic effect hex> <magnitude> <seconds>`: the
+	// weapon in our player's right hand poisoned for one blow, by a poison of the load order or one made for it.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

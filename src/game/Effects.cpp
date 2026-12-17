@@ -8,12 +8,14 @@
 
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <format>
 #include <map>
 #include <mutex>
 #include <optional>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 // The rules' numbers are the game's.
 static_assert(EffectRules::kSlowTime == std::to_underlying(RE::EffectArchetypes::ArchetypeID::kSlowTime));
@@ -624,9 +626,77 @@ namespace Effects
 		}
 	}
 
+	namespace
+	{
+		std::optional<std::uint32_t> Number(std::string_view a_text, int a_base)
+		{
+			std::uint32_t out = 0;
+			const auto    end = a_text.data() + a_text.size();
+			const auto    read = std::from_chars(a_text.data(), end, out, a_base);
+			return read.ec == std::errc{} && read.ptr == end ? std::optional{ out } : std::nullopt;
+		}
+
+		// `effects poison ...`: poisons the weapon in our player's right hand, for one blow, as the game's own menu does
+		// (InventoryEntryData's poisoning, +22A1C0, ID 16024: a weapon already poisoned keeps its own). With `made`, a
+		// poison of our player's own, of that one effect, made as the alchemy table makes it (+63F320, ID 36168).
+		std::string PoisonCommand(const std::vector<std::string_view>& a_words)
+		{
+			constexpr auto USAGE = "error: usage: effects poison <poison hex> | effects poison made <magic effect hex> <magnitude> <seconds>";
+			const auto     player = RE::PlayerCharacter::GetSingleton();
+			const bool     made = a_words.size() == 5 && a_words[1] == "made";
+			if (!player || (!made && a_words.size() != 2)) {
+				return USAGE;
+			}
+			const auto id = Number(a_words[made ? 2 : 1], 16);
+			const auto form = id ? RE::TESForm::LookupByID(*id) : nullptr;
+			const auto entry = player->GetEquippedEntryData(false);
+			if (!form) {
+				return "refused: no such form";
+			}
+			if (!entry || !entry->object || !entry->object->IsWeapon() || !entry->extraLists || entry->extraLists->empty()) {
+				return "refused: no weapon in the right hand";
+			}
+			if (entry->IsPoisoned()) {
+				return "refused: poisoned already";
+			}
+			if (!made) {
+				const auto poison = form->As<RE::AlchemyItem>();
+				if (!poison || !poison->IsPoison()) {
+					return "refused: no poison";
+				}
+				entry->PoisonObject(poison, 1);
+				return std::format("poisoned={} poison={:08X}", entry->IsPoisoned() ? 1 : 0, poison->GetFormID());
+			}
+			const auto base = form->As<RE::EffectSetting>();
+			const auto magnitude = Number(a_words[3], 10);
+			const auto seconds = Number(a_words[4], 10);
+			const auto manager = RE::BGSCreatedObjectManager::GetSingleton();
+			if (!base || !magnitude || !seconds || !manager) {
+				return USAGE;
+			}
+			RE::BSTArray<RE::Effect> effects;
+			auto&                    effect = effects.emplace_back();
+			effect.effectItem.magnitude = static_cast<float>(*magnitude);
+			effect.effectItem.duration = *seconds;
+			effect.effectItem.area = 0;
+			effect.baseEffect = base;
+			// Counted by the engine's own manager, which its own kind of pointer tells (the weapon holds it after).
+			RE::CreatedObjPtr<RE::AlchemyItem> poison;
+			manager->AddPoison(reinterpret_cast<RE::BSTSmartPointer<RE::AlchemyItem>&>(poison), effects);
+			if (!poison) {
+				return "refused: not made";
+			}
+			entry->PoisonObject(poison.get(), 1);
+			return std::format("poisoned={} poison={:08X} made=1", entry->IsPoisoned() ? 1 : 0, poison->GetFormID());
+		}
+	}
+
 	std::string Command(std::string_view a_args)
 	{
 		const auto words = DevLine::Words(a_args);
+		if (!words.empty() && words[0] == "poison") {
+			return PoisonCommand(words);
+		}
 		if (!words.empty() && words[0] == "last") {
 			return std::format("sent: {} | put on: {}", lastSent.empty() ? "none" : lastSent, lastApplied.empty() ? "none" : lastApplied);
 		}
