@@ -71,6 +71,15 @@ namespace Protocol
 	//      shooter's origin and aim.
 	//    - who sits, lies, leans or works in what furniture (kSits, message type 58): a player's chair, bed or crafting
 	//      station, and those of the NPCs a game runs, so the others put the actor that shows them in the same one.
+	// 15: conversations (Line, Talk; docs/DESIGN.md "Conversations"): the lines said in a player's conversation (what
+	//    the NPC says, the topic the player picks) go to the others, who see them in the subtitle area and hear the
+	//    recording from the speaker; one player at a time talks with an NPC (the server's talk book), and a friend's own
+	//    talk with an NPC someone else talks with is closed.
+	// 16: what a mechanism's use did (UseEffects; docs/DESIGN.md "Doors, locks and mechanisms", "What a use did"): a use
+	//    (Activation) carries its number in the user's game and the items the mechanism's own scripts name that the user
+	//    held (a claw, a key), lent to the stand-in that makes the use in the other games; the user's game then says what
+	//    the use did near the mechanism (the animations played on activators, the references enabled or disabled), and
+	//    each other game makes what its own stand-in's use did not.
 	// 17: loose objects (kObjectHolds, kObjectRests, kAskObjectRests: message types 65-67): what a player holds with Z or
 	//    telekinesis, where it was let go of, and where a loose object their player, spell or NPC moved came to rest, so
 	//    it lies in the same place in every game. (15 and 16 are the conversations' and the mechanisms' changes on the
@@ -81,6 +90,10 @@ namespace Protocol
 	// 21: an NPC's gear says its voice too (NpcGear::voice: the shout or power it has ready), so a copy readies what its
 	//    runner's NPC has, as it holds the spells in its hands. (The two lines of changes waiting to land each numbered
 	//    their own; this one is renumbered when it lands.)
+	// 22: what a player takes from the world (Pickup; docs/DESIGN.md "Taken from the world"): a loose item of the load order
+	//    a player picks up is out of every world (disabled there), and a plant or tree a player harvests is harvested in
+	//    every world; the server keeps both for whoever joins or loads later, with who took it and, for a harvest, when by
+	//    the session's clock (a plant grows back on its own schedule), and never sends a player their own.
 	// 24: paired animations (kPairs, message type 76): a kill move, a sneak kill, a creature's or a dragon's kill move, a
 	//    vampire's feeding: the game that runs the actor that begins one says it, and every other game plays the same
 	//    pair on the actors that show both there. (As with 21: renumbered when it lands; 22 and 23 are other changes'.)
@@ -129,7 +142,16 @@ namespace Protocol
 	// 35: a friend's weather magic asked of the clock owner (WeatherAsk, message types 91-92; docs/DESIGN.md "Time and
 	//    weather"): Clear Skies, Storm Call, the sun arrow or a mod's weather spell cast in a friend's game is set in the
 	//    owner's game, and let go there when the magic ends.
-	inline constexpr std::uint16_t VERSION = 35;
+	// 36: quest runs and their aliases (QuestRun, message types 93-94; docs/DESIGN.md "Quests", "Runs and aliases"): the
+	//    host's game says each shared quest and radiant job it starts, the references and locations its aliases hold, and
+	//    a radiant job's stop; a friend's game starts the quest with those in its aliases (or forces them into a quest
+	//    running there), so every game does the same job, and a radiant job begun again is a new run whose old stages are
+	//    not its own.
+	// 37: world traps (Trap, message types 97-99; docs/DESIGN.md "Traps"): a one-shot trap (a tripwire, a trapped chest's
+	//    or door's hinge, a rigged rockfall, a breakaway floor, a magic trap's soul gem) one game sets off or disarms is
+	//    spent in every game, and a bear trap is snapped or set again in every game; the server keeps them for whoever
+	//    joins or loads later and never sends a player their own.
+	inline constexpr std::uint16_t VERSION = 37;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -217,7 +239,6 @@ namespace Protocol
 		kDropGone = 53,        // server -> everyone: a dropped item was taken (by takerId: that game takes it) or is back with its owner
 		kDropList = 54,        // server -> one game: every item lying in the session now (the answer to its kDropRecord)
 		kRides = 55,  // both ways, reliable: who rides what (a player, the NPCs a game runs); the server names the sender
-		// 56: the quest runs' (another branch).
 		kShots = 57,  // both ways, reliable: projectiles our player and the NPCs a game runs launched; the server names the sender
 		kSits = 58,   // both ways, reliable: who is in what furniture (a player, the NPCs a game runs); the server names the sender
 		kPlayerActions = 59,  // client -> server, reliable: our player's graph events (attacks, blocks, casts, shouts...)
@@ -249,6 +270,20 @@ namespace Protocol
 		kBodies = 69,          // both ways, reliable: a body's fall at its death, its bones at rest (the server names the sender; 0: the session's)
 		kWeatherAsk = 91,        // client -> server, reliable: our player's weather magic, for the clock owner to set (or let go)
 		kRemoteWeatherAsk = 92,  // server -> the clock owner alone: a friend's ask, with its player id
+		kQuestRun = 93,        // host -> server, reliable: a quest started (a run), its aliases' references read, or a radiant job stopped
+		kRemoteQuestRun = 94,  // server -> the others: the host's word (and every run that is on, to a joiner and to one that loaded)
+		kLine = 95,        // client -> server, reliable: a line said in our player's conversation, or its end
+		kRemoteLine = 96,  // server -> the others: that player's line (never kept: a joiner hears only what is said after)
+		kTalk = 61,        // client -> server, reliable: our player talks with this NPC (again every few seconds), or no longer
+		kTalkAnswer = 62,  // server -> the asker alone: who talks with that NPC (the asker: it is theirs)
+		kUseEffects = 63,        // client -> server, reliable: what our player's use of a mechanism did near it (a batch)
+		kRemoteUseEffects = 64,  // server -> the others: what that player's use did, for them to make what theirs did not
+		kPickups = 71,        // client -> server, reliable: loose items our player picked up, plants and trees it harvested
+		kRemotePickups = 72,  // server -> the others: that player's (and every kept one not theirs, to a joiner and an asker)
+		kAskPickups = 73,     // client -> server, reliable: send me every kept pickup again (after a load)
+		kTraps = 97,        // client -> server, reliable: world traps spent (or a bear trap set again) in our game
+		kRemoteTraps = 98,  // server -> the others: that player's (and every kept one not theirs, to a joiner and an asker)
+		kAskTraps = 99,     // client -> server, reliable: send me every kept trap again (after a load)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -490,13 +525,63 @@ namespace Protocol
 		return a_known;
 	}
 
+	// An item lent with a use: its base form (in the session's numbering) and how many the user held (at most 0xFFFF).
+	struct LentItem
+	{
+		std::uint32_t base = 0;
+		std::uint16_t count = 0;
+		bool operator==(const LentItem&) const = default;
+	};
+	// The most items one use lends: what a mechanism's scripts name is a claw, a key, a gem or two.
+	inline constexpr std::size_t MAX_LENT = 16;
+
 	// A player used a mechanism: an activator such as a lever, a pull chain, a button, a rotating pillar or a claw door's
-	// keyhole. refId in the session's numbering; playerId set by the server (kRemoteActivate), none in kActivate.
+	// keyhole. refId in the session's numbering; playerId set by the server (kRemoteActivate), none in kActivate. seq is
+	// the user's game's number for the use (from 1, rising), which its effects (UseEffects) name. lent: the items the
+	// mechanism's own scripts name that the user held (a claw door's claw, a key, a soul gem), each at most once: the
+	// stand-in that makes the use in another game holds them while it does, so a script that checks what its user carries
+	// finds them there too.
 	struct Activation
 	{
-		std::uint32_t refId = 0;
-		std::uint32_t playerId = 0;
+		std::uint32_t         refId = 0;
+		std::uint32_t         playerId = 0;
+		std::uint32_t         seq = 0;
+		std::vector<LentItem> lent;
 		bool operator==(const Activation&) const = default;
+	};
+
+	// What a use did near its mechanism in the user's game, one thing each: an animation event played on a reference (an
+	// activator's: the claw door's rings and its fall, a pillar's turn, a gate an activator raises), or a reference
+	// enabled or disabled (a wall that opens a hidden way, a bridge put there). atMs: when, after the use, in the user's
+	// game (at most 0xFFFF). event: the animation event's name (kAnim only; none otherwise).
+	struct UseEffect
+	{
+		enum What : std::uint8_t
+		{
+			kAnim = 0,
+			kEnable = 1,
+			kDisable = 2,
+		};
+		std::uint32_t ref = 0;
+		std::uint8_t  what = kAnim;
+		std::uint16_t atMs = 0;
+		std::string   event;
+		bool operator==(const UseEffect&) const = default;
+	};
+	inline constexpr std::uint8_t USE_EFFECT_MAX = UseEffect::kDisable;
+	inline constexpr std::size_t  MAX_USE_EFFECTS = 32;  // in one message (a use's go in as many as it takes)
+	inline constexpr std::size_t  MAX_ANIM_EVENT = 64;   // bytes of an animation event's name
+
+	// A batch of what one use did (kUseEffects from the user's game, playerId 0; kRemoteUseEffects from the server, the
+	// user's player id): the use's number (Activation::seq), its mechanism (0: one the reader lacks), and 1 to
+	// MAX_USE_EFFECTS effects, in the order they happened.
+	struct UseEffects
+	{
+		std::uint32_t          playerId = 0;
+		std::uint32_t          seq = 0;
+		std::uint32_t          mechanism = 0;
+		std::vector<UseEffect> effects;
+		bool operator==(const UseEffects&) const = default;
 	};
 
 	// The server's answer to a report it did not take (kRefRefused), to the reporter alone: every report is answered, so
@@ -594,6 +679,106 @@ namespace Protocol
 	{
 		std::uint32_t playerId = 0;
 		bool operator==(const QuestReset&) const = default;
+	};
+
+	// One alias of a quest, a reference alias or a location alias, as the host's game holds it filled (docs/DESIGN.md,
+	// "Quests", "Runs and aliases"). aliasId is the quest's own numbering (the same in every game that has the quest);
+	// refId is a form in the session's numbering, and only with kRef (a reference) or kLoc (a location).
+	struct AliasFill
+	{
+		enum Kind : std::uint8_t
+		{
+			kEmpty = 0,    // the alias holds nothing (an optional one the quest did not fill, or one a script cleared)
+			kRef = 1,      // a reference alias that holds refId, a reference of the load order
+			kRuntime = 2,  // it holds a form the host's game made as it ran (a created alias's actor): no other game has it
+			kUnknown = 3,  // it holds a form of a plugin the reading game lacks (FormTranslate.h), or one the host's game could
+			               // not read (a location while the engine's layout is not confirmed there): that game's own pick stays
+			kLoc = 4,      // a location alias that holds refId, a location of the load order
+		};
+		static constexpr std::uint8_t KIND_MAX = kLoc;
+
+		std::uint32_t aliasId = 0;
+		std::uint32_t refId = 0;
+		std::uint8_t  kind = kEmpty;
+		bool operator==(const AliasFill&) const = default;
+	};
+
+	// A run of a quest: the host's game started a shared quest or a radiant job (a run, numbered by the host's game, never
+	// twice in its session), read the references its aliases hold (kFilled, with them; again whenever they change), or
+	// stopped a radiant job (kStopped). kQuestRun from the host (playerId 0), kRemoteQuestRun from the server (the host's
+	// player id; 0 for the session's word sent again: to a joiner, or after a load).
+	struct QuestRun
+	{
+		enum Flags : std::uint8_t
+		{
+			kFresh = 1 << 0,    // a radiant job begun (again): the quest's stages of an earlier run are not this run's
+			kFilled = 1 << 1,   // fills holds the references the quest's reference aliases hold now
+			kStopped = 1 << 2,  // the radiant job stopped: the run is over (its stages go with it)
+		};
+		static constexpr std::uint8_t FLAGS_ALL = kFresh | kFilled | kStopped;
+
+		std::uint32_t          playerId = 0;
+		std::uint32_t          questId = 0;
+		std::uint32_t          run = 0;
+		std::uint8_t           flags = 0;
+		std::vector<AliasFill> fills;  // with kFilled only, by alias id, at most MAX_ALIAS_FILLS
+		bool operator==(const QuestRun&) const = default;
+	};
+	// The most aliases a run names (a quest has a few dozen at most; the radiant trackers a few hundred, and those are
+	// untyped, never shared): past it the rest are each game's own picks.
+	inline constexpr std::size_t MAX_ALIAS_FILLS = 256;
+
+	// A line said in a player's conversation (docs/DESIGN.md, "Conversations"): one response of what the NPC they talk
+	// with says (its subtitle as the talker's game shows it, and the recording it plays), or the topic the player picked
+	// (their own line: Skyrim's player is not voiced). kLine from the talker (playerId 0), kRemoteLine from the server
+	// (the talker's player id). kEnd says the talker's line of that number ended there (the talker skipped it, or the
+	// conversation was left): a reader still playing it ends it too.
+	struct Line
+	{
+		enum Kind : std::uint8_t
+		{
+			kSay = 0,
+			kEnd = 1,
+		};
+		enum Speaker : std::uint8_t
+		{
+			kTalker = 0,  // the talking player themselves (the topic they picked): their stand-in says it
+			kRef = 1,     // a reference (the NPC): `speaker`, or none the reader has (0), when `name` shows who it was
+		};
+		std::uint32_t playerId = 0;
+		std::uint8_t  kind = kSay;
+		std::uint8_t  speakerKind = kRef;
+		std::uint32_t speaker = 0;   // with kRef: the reference saying it; 0 for one the reader's game lacks
+		std::uint32_t info = 0;      // the dialogue response's info (TESTopicInfo); 0: not known, or the reader lacks it
+		std::uint8_t  response = 0;  // its response number, from 1; 0: not known
+		std::uint32_t seq = 0;       // the talker's number for the line, from 1, rising; kEnd names the line it ends
+		std::string   name;          // with kRef: the speaker's name as the talker's game shows it, for a reader without it
+		std::string   text;          // with kSay: what is said, never blank
+		std::string   voice;         // with kSay: the recording's path under Data (Sound\Voice\...); empty: none
+		bool operator==(const Line&) const = default;
+	};
+	// A line's text, a speaker's name and a recording's path at most (bytes of UTF-8: a response is a sentence or three,
+	// some languages take three bytes a character; a path is at most Windows' 260 characters).
+	inline constexpr std::size_t MAX_LINE_TEXT = 1024;
+	inline constexpr std::size_t MAX_SPEAKER_NAME = 128;
+	inline constexpr std::size_t MAX_VOICE_PATH = 260;
+
+	// Our player talks with an NPC (on), said when the conversation starts and again every few seconds while it goes on,
+	// or no longer (off). The server keeps one talker for each NPC and answers each "on" with who that is (TalkAnswer).
+	struct Talk
+	{
+		std::uint32_t ref = 0;  // the NPC
+		bool          on = true;
+		bool operator==(const Talk&) const = default;
+	};
+
+	// Who talks with an NPC, to the player who asked: themselves (it is theirs), or another player (busy: their game
+	// ends its own talk with it).
+	struct TalkAnswer
+	{
+		std::uint32_t ref = 0;
+		std::uint32_t holderId = 0;
+		bool operator==(const TalkAnswer&) const = default;
 	};
 
 	// A game's clock and weather (kClock, playerId 0; kRemoteClock, the clock owner's player id). Its forms are the
@@ -1745,6 +1930,127 @@ namespace Protocol
 		       angle(a_shot.heading) && amount(a_shot.power) && amount(a_shot.scale);
 	}
 
+	// What a player took from the world (docs/DESIGN.md, "Taken from the world"): a loose item reference of the load order
+	// it picked up (kTaken: out of every world), or a plant or tree it harvested (kHarvested: harvested in every world, and
+	// growing back there on that world's own schedule). ref and base in the session's numbering (FormTranslate.h: an entry
+	// whose reference or base the reading game lacks is left out); base is the reference's base form, by which the reader
+	// checks its own reference is the same thing. playerId and ageHours are the server's (none in kPickups): who took it,
+	// and for a harvest how long ago in game hours by the session's clock (AGE_UNKNOWN when it can't say; 0 for one passed
+	// on as it comes).
+	struct Pickup
+	{
+		enum Kind : std::uint8_t
+		{
+			kTaken = 0,
+			kHarvested = 1,
+		};
+		static constexpr std::uint8_t KIND_MAX = kHarvested;
+		static constexpr float        AGE_UNKNOWN = -1.0f;
+
+		std::uint32_t ref = 0;
+		std::uint32_t base = 0;
+		std::uint8_t  kind = kTaken;
+		std::uint32_t playerId = 0;
+		float         ageHours = AGE_UNKNOWN;
+
+		bool operator==(const Pickup&) const = default;
+	};
+	// The most entries in one batch, and the most pickups the server keeps for a session (a long evening picks up a few
+	// hundred things; an auto-loot mod a few thousand). Past it a new one is not kept or passed on (said once).
+	inline constexpr std::size_t MAX_PICKUP_BATCH = 64;
+	inline constexpr std::size_t MAX_PICKUPS = 32768;
+	// The oldest age a harvest is said with: a million game days (a save of years of play is a few thousand).
+	inline constexpr float MAX_PICKUP_AGE_HOURS = 24.0e6f;
+
+	// kPickups (a game's own: playerId and ageHours none) and kRemotePickups (the server's; catchUp: kept ones sent to a
+	// joiner or an asker, not one just taken).
+	struct PickupBatch
+	{
+		bool                catchUp = false;
+		std::vector<Pickup> entries;
+
+		bool operator==(const PickupBatch&) const = default;
+	};
+
+	// The kinds of world trap a session shares (src/game/TrapRules.h says how each is told by its scripts). One-shot kinds
+	// are spent once for good; a bear trap is a toggle: a player sets it again.
+	enum class TrapKind : std::uint8_t
+	{
+		kNone = 0,
+		kTripwire = 1,   // a tripwire (script Tripwire): snapped, it sets off what it is linked to
+		kHinge = 2,      // a trapped chest's or door's hinge trigger (TrapTriggerHinge): set off, or disarmed
+		kRockfall = 3,   // a rigged rockfall (TrapRiggedRockfall): falls once
+		kBreakaway = 4,  // a breakaway floor or bridge (TrapBreakAwayBase): breaks once
+		kBearTrap = 5,   // a bear trap (TrapBear): snapped shut, or set open again
+		kSoulGem = 6,    // a magic trap's soul gem (trapSoulGemController): taken off, the trap disarmed
+	};
+	inline constexpr std::uint8_t TRAP_KIND_MAX = 6;
+	[[nodiscard]] constexpr bool TrapToggles(TrapKind a_kind) { return a_kind == TrapKind::kBearTrap; }
+
+	// A world trap of the load order that one game spent (docs/DESIGN.md, "Traps"): it went off (kFired), a player disarmed
+	// it (kDisarmed), or, for a bear trap only, a player set it open again (kArmed). ref and base in the session's numbering
+	// (FormTranslate.h: one a game lacks is left out); base is the reference's base form, by which the reader checks its
+	// own reference is the same trap. playerId is the server's (none in kTraps): whose word the session holds.
+	struct Trap
+	{
+		enum Phase : std::uint8_t
+		{
+			kFired = 1,
+			kDisarmed = 2,
+			kArmed = 3,
+		};
+		static constexpr std::uint8_t PHASE_MAX = kArmed;
+
+		std::uint32_t ref = 0;
+		std::uint32_t base = 0;
+		TrapKind      kind = TrapKind::kNone;
+		std::uint8_t  phase = kFired;
+		std::uint32_t playerId = 0;
+
+		bool operator==(const Trap&) const = default;
+	};
+	// The most entries in one batch, and the most traps the server keeps for a session (a dungeon holds a few dozen; a long
+	// evening a few hundred). Past it a new one is not kept or passed on (said once).
+	inline constexpr std::size_t MAX_TRAP_BATCH = 64;
+	inline constexpr std::size_t MAX_TRAPS = 8192;
+
+	// Whether a word is one the session can hold: a kind known, a phase known, and kArmed only for a toggle (a one-shot
+	// trap is never set again by a word).
+	[[nodiscard]] constexpr bool TrapWordFits(TrapKind a_kind, std::uint8_t a_phase)
+	{
+		const auto kind = static_cast<std::uint8_t>(a_kind);
+		if (kind == 0 || kind > TRAP_KIND_MAX || a_phase == 0 || a_phase > Trap::PHASE_MAX) {
+			return false;
+		}
+		return a_phase != Trap::kArmed || TrapToggles(a_kind);
+	}
+
+	// Whether a word replaces the one the session holds (none: a_old empty). A one-shot trap keeps its first word: spent is
+	// spent, whoever says it again (a friend's stand-in set it off there too). A toggle keeps its last word of the other
+	// side (a bear trap snapped, set again, snapped); a word of the same side again is no news.
+	[[nodiscard]] constexpr bool TrapSupersedes(TrapKind a_kind, std::uint8_t a_new, std::optional<std::uint8_t> a_old)
+	{
+		if (!a_old) {
+			return true;
+		}
+		if (!TrapToggles(a_kind)) {
+			return false;
+		}
+		const bool shutNow = a_new != Trap::kArmed;  // fired or disarmed: shut
+		const bool shutBefore = *a_old != Trap::kArmed;
+		return shutNow != shutBefore;
+	}
+
+	// kTraps (a game's own: playerId none) and kRemoteTraps (the server's; catchUp: kept ones sent to a joiner or an asker,
+	// not one just spent).
+	struct TrapBatch
+	{
+		bool              catchUp = false;
+		std::vector<Trap> entries;
+
+		bool operator==(const TrapBatch&) const = default;
+	};
+
 	// ---- serialization -------------------------------------------------------------
 
 	// The longest start of a_text that is at most a_maxBytes long and doesn't end inside a UTF-8 character: a cut name
@@ -2480,13 +2786,21 @@ namespace Protocol
 		return msg;
 	}
 
-	// kActivate: refId. kRemoteActivate: refId, then playerId.
+	// kActivate: refId, seq, a count (0 to MAX_LENT), then each lent item: base, count. kRemoteActivate: refId, playerId,
+	// then the same. None for a lent item of no base or no count, or past MAX_LENT.
 	inline std::vector<std::uint8_t> Encode(const Activation& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
 		w.U32(a_msg.refId);
 		if (a_type == MessageType::kRemoteActivate) {
 			w.U32(a_msg.playerId);
+		}
+		w.U32(a_msg.seq);
+		const auto count = (std::min)(a_msg.lent.size(), MAX_LENT);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.lent[i].base);
+			w.U16(a_msg.lent[i].count);
 		}
 		return w.Data();
 	}
@@ -2504,6 +2818,79 @@ namespace Protocol
 		msg.refId = r.U32();
 		if (type == MessageType::kRemoteActivate) {
 			msg.playerId = r.U32();
+		}
+		msg.seq = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_LENT) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			LentItem item;
+			item.base = r.U32();
+			item.count = r.U16();
+			if (item.base == 0 || item.count == 0) {
+				return std::nullopt;
+			}
+			msg.lent.push_back(item);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kUseEffects: seq, mechanism, a count (1 to MAX_USE_EFFECTS), then each effect: ref, what, atMs, event (a string,
+	// kAnim only). kRemoteUseEffects: playerId first. None for no effect, an effect of no reference, a kind not known, an
+	// animation of no event, or another kind with one.
+	inline std::vector<std::uint8_t> Encode(const UseEffects& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteUseEffects) {
+			w.U32(a_msg.playerId);
+		}
+		w.U32(a_msg.seq);
+		w.U32(a_msg.mechanism);
+		const auto count = (std::min)(a_msg.effects.size(), MAX_USE_EFFECTS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& effect = a_msg.effects[i];
+			w.U32(effect.ref);
+			w.U8(effect.what);
+			w.U16(effect.atMs);
+			w.Str(effect.what == UseEffect::kAnim ? std::string_view{ effect.event } : std::string_view{}, MAX_ANIM_EVENT);
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const UseEffects& a_msg) { return Encode(a_msg, MessageType::kUseEffects); }
+
+	inline std::optional<UseEffects> DecodeUseEffects(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kUseEffects && type != MessageType::kRemoteUseEffects) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		UseEffects msg;
+		if (type == MessageType::kRemoteUseEffects) {
+			msg.playerId = r.U32();
+		}
+		msg.seq = r.U32();
+		msg.mechanism = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_USE_EFFECTS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			UseEffect effect;
+			effect.ref = r.U32();
+			effect.what = r.U8();
+			effect.atMs = r.U16();
+			effect.event = r.Str(MAX_ANIM_EVENT);
+			if (!r.Ok() || effect.ref == 0 || effect.what > USE_EFFECT_MAX || (effect.what == UseEffect::kAnim) == effect.event.empty()) {
+				return std::nullopt;
+			}
+			msg.effects.push_back(std::move(effect));
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;
@@ -2610,6 +2997,194 @@ namespace Protocol
 			msg.playerId = r.U32();
 		}
 		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kQuestRun (no player id: the server knows whose it is) or kRemoteQuestRun (the host's player id first): questId,
+	// run, flags, then with kFilled a count (0 to MAX_ALIAS_FILLS) and each fill: aliasId, refId, kind. Without kFilled no
+	// fills are written. None for no quest, run 0, a flag not known, kFilled with kStopped, a kind not known, a form with
+	// a kind that names none (or none with kRef or kLoc), or a count past MAX_ALIAS_FILLS. Encode writes at most
+	// MAX_ALIAS_FILLS fills.
+	inline std::vector<std::uint8_t> Encode(const QuestRun& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteQuestRun) {
+			w.U32(a_msg.playerId);
+		}
+		w.U32(a_msg.questId);
+		w.U32(a_msg.run);
+		w.U8(a_msg.flags);
+		if ((a_msg.flags & QuestRun::kFilled) != 0) {
+			const auto count = (std::min)(a_msg.fills.size(), MAX_ALIAS_FILLS);
+			w.U16(static_cast<std::uint16_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& f = a_msg.fills[i];
+				w.U32(f.aliasId);
+				w.U32(f.refId);
+				w.U8(f.kind);
+			}
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const QuestRun& a_msg) { return Encode(a_msg, MessageType::kQuestRun); }
+
+	inline std::optional<QuestRun> DecodeQuestRun(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kQuestRun && type != MessageType::kRemoteQuestRun) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		QuestRun msg;
+		if (type == MessageType::kRemoteQuestRun) {
+			msg.playerId = r.U32();
+		}
+		msg.questId = r.U32();
+		msg.run = r.U32();
+		msg.flags = r.U8();
+		if (!r.Ok() || msg.questId == 0 || msg.run == 0 || (msg.flags & ~QuestRun::FLAGS_ALL) != 0 ||
+			((msg.flags & QuestRun::kFilled) != 0 && (msg.flags & QuestRun::kStopped) != 0)) {
+			return std::nullopt;
+		}
+		if ((msg.flags & QuestRun::kFilled) != 0) {
+			const auto count = r.U16();
+			if (!r.Ok() || count > MAX_ALIAS_FILLS) {
+				return std::nullopt;
+			}
+			msg.fills.reserve(count);
+			for (std::uint16_t i = 0; i < count; ++i) {
+				AliasFill f;
+				f.aliasId = r.U32();
+				f.refId = r.U32();
+				f.kind = r.U8();
+				if (!r.Ok() || f.kind > AliasFill::KIND_MAX || (f.kind == AliasFill::kRef || f.kind == AliasFill::kLoc) != (f.refId != 0)) {
+					return std::nullopt;
+				}
+				msg.fills.push_back(f);
+			}
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// A text with nothing to read in it (empty, or only spaces and the control characters the Reader drops).
+	[[nodiscard]] inline bool BlankText(std::string_view a_text)
+	{
+		return std::ranges::all_of(a_text, [](char a_c) { return a_c == ' ' || static_cast<unsigned char>(a_c) < 0x20; });
+	}
+
+	// kLine (no player id: the server knows whose it is) or kRemoteLine (the talker's player id first): kind, speakerKind,
+	// speaker, info, response, seq, then the name (Str), the text and the voice (LongStr). None for a kind or speaker kind
+	// not known; a kSay with a blank text; a kEnd with a text, a recording or no line number; a line of the talker
+	// themselves naming a reference, an info, a response, a name or a recording (their own line is the topic's text alone);
+	// a response with no info; any text past its MAX_*.
+	inline std::vector<std::uint8_t> Encode(const Line& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteLine) {
+			w.U32(a_msg.playerId);
+		}
+		w.U8(a_msg.kind);
+		w.U8(a_msg.speakerKind);
+		w.U32(a_msg.speaker);
+		w.U32(a_msg.info);
+		w.U8(a_msg.response);
+		w.U32(a_msg.seq);
+		w.Str(a_msg.name, MAX_SPEAKER_NAME);
+		w.LongStr(a_msg.text, MAX_LINE_TEXT);
+		w.LongStr(a_msg.voice, MAX_VOICE_PATH);
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const Line& a_msg) { return Encode(a_msg, MessageType::kLine); }
+
+	inline std::optional<Line> DecodeLine(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kLine && type != MessageType::kRemoteLine) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		Line msg;
+		if (type == MessageType::kRemoteLine) {
+			msg.playerId = r.U32();
+		}
+		msg.kind = r.U8();
+		msg.speakerKind = r.U8();
+		msg.speaker = r.U32();
+		msg.info = r.U32();
+		msg.response = r.U8();
+		msg.seq = r.U32();
+		msg.name = r.Str(MAX_SPEAKER_NAME);
+		msg.text = r.LongStr(MAX_LINE_TEXT);
+		msg.voice = r.LongStr(MAX_VOICE_PATH);
+		if (!r.AtEnd() || msg.seq == 0 || (msg.kind != Line::kSay && msg.kind != Line::kEnd) ||
+			(msg.speakerKind != Line::kTalker && msg.speakerKind != Line::kRef)) {
+			return std::nullopt;
+		}
+		if (msg.kind == Line::kSay ? BlankText(msg.text) : (!msg.text.empty() || !msg.voice.empty())) {
+			return std::nullopt;
+		}
+		if (msg.speakerKind == Line::kTalker && (msg.speaker != 0 || msg.info != 0 || msg.response != 0 || !msg.name.empty() || !msg.voice.empty())) {
+			return std::nullopt;
+		}
+		if (msg.response != 0 && msg.info == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kTalk: ref, on (0 or 1). None for no NPC or an "on" that is neither.
+	inline std::vector<std::uint8_t> Encode(const Talk& a_msg)
+	{
+		Writer w{ MessageType::kTalk };
+		w.U32(a_msg.ref);
+		w.U8(a_msg.on ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<Talk> DecodeTalk(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kTalk) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		Talk msg;
+		msg.ref = r.U32();
+		const auto on = r.U8();
+		if (!r.AtEnd() || msg.ref == 0 || on > 1) {
+			return std::nullopt;
+		}
+		msg.on = on == 1;
+		return msg;
+	}
+
+	// kTalkAnswer: ref, holderId. None for no NPC or no holder (an answer always names who has it).
+	inline std::vector<std::uint8_t> Encode(const TalkAnswer& a_msg)
+	{
+		Writer w{ MessageType::kTalkAnswer };
+		w.U32(a_msg.ref);
+		w.U32(a_msg.holderId);
+		return w.Data();
+	}
+
+	inline std::optional<TalkAnswer> DecodeTalkAnswer(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kTalkAnswer) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		TalkAnswer msg;
+		msg.ref = r.U32();
+		msg.holderId = r.U32();
+		if (!r.AtEnd() || msg.ref == 0 || msg.holderId == 0) {
 			return std::nullopt;
 		}
 		return msg;
@@ -5051,6 +5626,175 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	// kPickups: a count (1 to MAX_PICKUP_BATCH), then each entry: ref, base, kind. kRemotePickups: a flags byte (1: catchUp)
+	// first, and each entry with playerId and ageHours after its kind. None for no entry, an entry of no reference or no
+	// base, a kind not known, or an age that is no number, below 0 and not AGE_UNKNOWN, or past MAX_PICKUP_AGE_HOURS.
+	inline std::vector<std::uint8_t> Encode(const PickupBatch& a_msg, MessageType a_type)
+	{
+		Writer     w{ a_type };
+		const bool remote = a_type == MessageType::kRemotePickups;
+		if (remote) {
+			w.U8(a_msg.catchUp ? 1 : 0);
+		}
+		const auto count = (std::min)(a_msg.entries.size(), MAX_PICKUP_BATCH);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& entry = a_msg.entries[i];
+			w.U32(entry.ref);
+			w.U32(entry.base);
+			w.U8(entry.kind);
+			if (remote) {
+				w.U32(entry.playerId);
+				w.F32(entry.ageHours);
+			}
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const PickupBatch& a_msg) { return Encode(a_msg, MessageType::kPickups); }
+
+	[[nodiscard]] inline bool PickupAgeFits(float a_age)
+	{
+		return std::isfinite(a_age) && (a_age == Pickup::AGE_UNKNOWN || (a_age >= 0.0f && a_age <= MAX_PICKUP_AGE_HOURS));
+	}
+
+	inline std::optional<PickupBatch> DecodePickupBatch(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kPickups && type != MessageType::kRemotePickups) {
+			return std::nullopt;
+		}
+		const bool remote = type == MessageType::kRemotePickups;
+		Reader     r{ a_data };
+		r.U8();
+		PickupBatch msg;
+		if (remote) {
+			const auto flags = r.U8();
+			if (flags > 1) {
+				return std::nullopt;
+			}
+			msg.catchUp = flags == 1;
+		}
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_PICKUP_BATCH) {
+			return std::nullopt;
+		}
+		msg.entries.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			Pickup entry;
+			entry.ref = r.U32();
+			entry.base = r.U32();
+			entry.kind = r.U8();
+			if (remote) {
+				entry.playerId = r.U32();
+				entry.ageHours = r.F32();
+			}
+			if (!r.Ok() || entry.ref == 0 || entry.base == 0 || entry.kind > Pickup::KIND_MAX || !PickupAgeFits(entry.ageHours)) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(entry);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// a_entries in batches of MAX_PICKUP_BATCH, each encoded as a_type (marked catchUp for kRemotePickups); none for none.
+	inline std::vector<std::vector<std::uint8_t>> PickupBatches(const std::vector<Pickup>& a_entries, MessageType a_type, bool a_catchUp = false)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_entries.size(); at += MAX_PICKUP_BATCH) {
+			PickupBatch batch;
+			batch.catchUp = a_catchUp;
+			const auto end = (std::min)(a_entries.size(), at + MAX_PICKUP_BATCH);
+			batch.entries.assign(a_entries.begin() + static_cast<std::ptrdiff_t>(at), a_entries.begin() + static_cast<std::ptrdiff_t>(end));
+			out.push_back(Encode(batch, a_type));
+		}
+		return out;
+	}
+
+	// kTraps: a count (1 to MAX_TRAP_BATCH), then each entry: ref, base, kind, phase. kRemoteTraps: a flags byte (1:
+	// catchUp) first, and each entry with playerId after its phase. None for no entry, an entry of no reference or no base,
+	// or a kind and phase the session can't hold (TrapWordFits).
+	inline std::vector<std::uint8_t> Encode(const TrapBatch& a_msg, MessageType a_type)
+	{
+		Writer     w{ a_type };
+		const bool remote = a_type == MessageType::kRemoteTraps;
+		if (remote) {
+			w.U8(a_msg.catchUp ? 1 : 0);
+		}
+		const auto count = (std::min)(a_msg.entries.size(), MAX_TRAP_BATCH);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& entry = a_msg.entries[i];
+			w.U32(entry.ref);
+			w.U32(entry.base);
+			w.U8(static_cast<std::uint8_t>(entry.kind));
+			w.U8(entry.phase);
+			if (remote) {
+				w.U32(entry.playerId);
+			}
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const TrapBatch& a_msg) { return Encode(a_msg, MessageType::kTraps); }
+
+	inline std::optional<TrapBatch> DecodeTrapBatch(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kTraps && type != MessageType::kRemoteTraps) {
+			return std::nullopt;
+		}
+		const bool remote = type == MessageType::kRemoteTraps;
+		Reader     r{ a_data };
+		r.U8();
+		TrapBatch msg;
+		if (remote) {
+			const auto flags = r.U8();
+			if (flags > 1) {
+				return std::nullopt;
+			}
+			msg.catchUp = flags == 1;
+		}
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_TRAP_BATCH) {
+			return std::nullopt;
+		}
+		msg.entries.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			Trap entry;
+			entry.ref = r.U32();
+			entry.base = r.U32();
+			entry.kind = static_cast<TrapKind>(r.U8());
+			entry.phase = r.U8();
+			if (remote) {
+				entry.playerId = r.U32();
+			}
+			if (!r.Ok() || entry.ref == 0 || entry.base == 0 || !TrapWordFits(entry.kind, entry.phase)) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(entry);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// a_entries in batches of MAX_TRAP_BATCH, each encoded as a_type (marked catchUp for kRemoteTraps); none for none.
+	inline std::vector<std::vector<std::uint8_t>> TrapBatches(const std::vector<Trap>& a_entries, MessageType a_type, bool a_catchUp = false)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_entries.size(); at += MAX_TRAP_BATCH) {
+			TrapBatch batch;
+			batch.catchUp = a_catchUp;
+			const auto end = (std::min)(a_entries.size(), at + MAX_TRAP_BATCH);
+			batch.entries.assign(a_entries.begin() + static_cast<std::ptrdiff_t>(at), a_entries.begin() + static_cast<std::ptrdiff_t>(end));
+			out.push_back(Encode(batch, a_type));
+		}
+		return out;
 	}
 
 	// ---- load orders ---------------------------------------------------------------

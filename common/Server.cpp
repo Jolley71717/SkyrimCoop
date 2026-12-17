@@ -9,13 +9,17 @@
 #include "MadeBook.h"
 #include "NpcBook.h"
 #include "NpcFates.h"
+#include "PickupBook.h"
+#include "TrapBook.h"
 #include "QuestBook.h"
 #include "BodyBook.h"
 #include "ObjectBook.h"
+#include "QuestRuns.h"
 #include "Redact.h"
 #include "RefBook.h"
 #include "RideBook.h"
 #include "SitBook.h"
+#include "TalkBook.h"
 #include "Text.h"
 #include "TokenBucket.h"
 
@@ -89,6 +93,12 @@ namespace
 		TokenBucket questAskBudget{ 2.0, 0.2 };
 		bool        questAsksOwed = false;
 		std::uint64_t questsDropped = 0;
+		// Quest runs (docs/DESIGN.md, "Quests", "Runs and aliases"): the host's game alone says them, one per quest
+		// started, a few with its snapshot, and again when an alias changes; past a burst of 512 then 64 a second one is
+		// dropped (said once, counted): a game saying more is broken, not busy.
+		TokenBucket runBudget{ 512.0, 64.0 };
+		std::uint64_t runsDropped = 0;
+		bool          toldNotRunHost = false;
 		// The clock (docs/DESIGN.md, "Time and weather"): every game says its own every 5 s and on a change; only the
 		// clock owner's is passed on, a burst of 4 then one a second. Past the budget the newest is kept and owed, as looks.
 		Clock::time_point joinedAt{};
@@ -115,6 +125,34 @@ namespace
 		// never dropped (one follows each held ask at most), so the owner is never left holding a friend's weather.
 		TokenBucket       weatherAskBudget{ 4.0, 0.5 };
 		bool              toldOwnAsk = false;
+		// Conversations (docs/DESIGN.md, "Conversations"): lines, a burst of 16 then 4 a second (an NPC says a response
+		// every second or two; a player skipping through them says more); past it dropped (said once, counted): a line is
+		// of the moment, never owed. Talks, 8 then 2 a second (a game says its talk every 5 s); past it dropped: the game
+		// says it again. A line of an NPC from a player who does not talk with it (another player does) is dropped too.
+		TokenBucket   lineBudget{ 16.0, 4.0 };
+		TokenBucket   talkBudget{ 8.0, 2.0 };
+		std::uint64_t linesDropped = 0;
+		std::uint64_t linesNotTheirs = 0;
+		std::uint64_t talksDropped = 0;
+		// What a mechanism's use did (docs/DESIGN.md, "Doors, locks and mechanisms", "What a use did"): batches, a burst
+		// of 16 then 4 a second (a use's go out every half second for 10 s, a few uses at once); past it dropped (said
+		// once, counted): the other games keep what their own stand-in's use did.
+		TokenBucket   useEffectBudget{ 16.0, 4.0 };
+		std::uint64_t effectsDropped = 0;
+		// What a player took from the world (docs/DESIGN.md, "Taken from the world"): batches, a burst of 32 then 8 a second
+		// (a game sends at most four a second, each up to 64 entries: an auto-loot mod's sweep); past it dropped (said once,
+		// counted): a game saying more is broken, not busy. Asks for every kept one again, as for doors: owed past the budget.
+		TokenBucket   pickupBudget{ 32.0, 8.0 };
+		TokenBucket   pickupAskBudget{ 2.0, 0.2 };
+		bool          pickupAsksOwed = false;
+		std::uint64_t pickupsDropped = 0;
+		// World traps (docs/DESIGN.md, "Traps"): batches, a burst of 16 then 4 a second (a game sends at most four a second,
+		// and a dungeon's traps go off a few at a time); past it dropped (said once, counted). Asks for every kept one again,
+		// as for pickups: owed past the budget.
+		TokenBucket   trapBudget{ 16.0, 4.0 };
+		TokenBucket   trapAskBudget{ 2.0, 0.2 };
+		bool          trapAsksOwed = false;
+		std::uint64_t trapsDropped = 0;
 		bool        toldNotHost = false;
 		// Hits on copies sent on (NpcFates.h): a burst of 64, then 20 a second (a flurry of daggers, a flame spell's
 		// ticks on a few copies). Past it, a hit is answered kBusy, never dropped: the hitter gives the drop back.
@@ -279,6 +317,10 @@ void Server::Run()
 	// session, and cleared when the host's game says its world is new (kQuestReset).
 	QuestBook quests;
 	bool      questsFullSaid = false;
+	// ... and the runs of its quests (common/QuestRuns.h): the host's word on each quest its game started, the
+	// references in its aliases, and the radiant jobs stopped. Kept and cleared with the quests.
+	QuestRuns questRuns;
+	bool      questRunsFullSaid = false;
 	// The session's clock: the clock owner's last report, kept for whoever joins (a new session starts with none).
 	std::optional<Protocol::ClockState> sessionClock;
 	// Who runs each NPC (common/NpcBook.h), and the last gear each runner reported of its NPCs, for whoever joins after.
@@ -312,6 +354,14 @@ void Server::Run()
 	// The items dropped for the others to take (common/DropStore.h): the server grants each one to a single taker.
 	DropStore drops;
 	std::uint64_t dupRisk = 0;
+	// Who talks with which NPC (common/TalkBook.h): one player at a time. A new session starts it empty.
+	TalkBook talks;
+	// What players took from the world (common/PickupBook.h), in the table's numbering: a new session starts it empty.
+	PickupBook pickups;
+	bool       pickupsFullSaid = false;
+	// What became of the world's traps (common/TrapBook.h), in the table's numbering: a new session starts it empty.
+	TrapBook traps;
+	bool     trapsFullSaid = false;
 
 	const auto send = [&](const PeerKey& a_to, const std::vector<std::uint8_t>& a_packet, bool a_reliable) {
 		transports[a_to.first]->Send(a_to.second, a_packet, a_reliable);
@@ -439,6 +489,8 @@ void Server::Run()
 	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why) {
 		log(std::format("server: player {} left ({})", a_peer.playerId, a_why));
 		broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_peer.playerId }), true, &a_key);
+		// The NPC they talked with is free for the others.
+		(void)talks.Left(a_peer.playerId);
 		// Their drops still lying go with them: their game puts each back in its world as it leaves the session.
 		const auto withdrawn = drops.Left(a_peer.playerId);
 		for (const auto& gone : withdrawn) {
@@ -505,9 +557,37 @@ void Server::Run()
 		}
 	};
 
-	// Every kept quest entry to one game, the session's word (player id 0), in the book's order.
+	// Every run that is on, then every kept quest entry to one game, the session's word (player id 0), in the books'
+	// order: the runs first, so a game starts a quest with the host's references in its aliases before its stages.
 	const auto sendQuests = [&](const PeerKey& a_to) {
+		for (const auto& run : questRuns.Live()) {
+			send(a_to, Protocol::Encode(run, MT::kRemoteQuestRun), true);
+		}
 		for (const auto& packet : Protocol::Batches(quests.All(), MT::kRemoteQuests, 0)) {
+			send(a_to, packet, true);
+		}
+	};
+
+	// The session clock's day now (the owner's GameDaysPassed, a report at most a few seconds old), by which a harvest is
+	// dated and aged: none without a clock.
+	const auto sessionDay = [&]() -> std::optional<double> {
+		if (!sessionClock) {
+			return std::nullopt;
+		}
+		return static_cast<double>(sessionClock->daysPassed);
+	};
+
+	// Every kept pickup not that player's own to one game (a joiner, or one that loaded a save), each harvest aged by the
+	// session's clock, marked a catch-up.
+	const auto sendPickups = [&](const PeerKey& a_to, std::uint32_t a_playerId) {
+		for (const auto& packet : Protocol::PickupBatches(pickups.For(a_playerId, sessionDay()), MT::kRemotePickups, true)) {
+			send(a_to, packet, true);
+		}
+	};
+
+	// Every kept trap not that player's own to one game (a joiner, or one that loaded a save), marked a catch-up.
+	const auto sendTraps = [&](const PeerKey& a_to, std::uint32_t a_playerId) {
+		for (const auto& packet : Protocol::TrapBatches(traps.For(a_playerId), MT::kRemoteTraps, true)) {
 			send(a_to, packet, true);
 		}
 	};
@@ -633,6 +713,8 @@ void Server::Run()
 			refsFullSaid = false;
 			quests.Clear();        // ... and the quests
 			questsFullSaid = false;
+			questRuns.Clear();     // ... and their runs
+			questRunsFullSaid = false;
 			sessionClock.reset();  // ... and its clock was another world's
 			loot.Restart((std::uint64_t{ random() } << 32) | random());  // ... and its loot, under a new log id
 			lootFullSaid = false;
@@ -642,6 +724,11 @@ void Server::Run()
 			sits.Clear();          // nor who sat where
 			objects.Clear();       // nor where its loose objects lay
 			bodies.Clear();        // nor how its dead lie
+			talks.Clear();  // ... and who talked with whom
+			pickups.Clear();  // ... and what was taken from its world
+			pickupsFullSaid = false;
+			traps.Clear();  // ... and what became of its traps
+			trapsFullSaid = false;
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -698,6 +785,8 @@ void Server::Run()
 		// The session's doors, after the players: what was opened, closed, locked and picked before they came.
 		sendRefs(a_key);
 		sendQuests(a_key);  // ... and its quests: the stages done, the objectives, the ends
+		sendPickups(a_key, a_peer.playerId);  // ... and what the others took from the world (theirs is in their world)
+		sendTraps(a_key, a_peer.playerId);    // ... and the traps the others set off or disarmed
 		// ... and its clock, while the game that said it still owns it (a report is at most a few seconds old)
 		if (sessionClock && sessionClock->playerId != a_peer.playerId && sessionClock->playerId == clockOwner()) {
 			send(a_key, Protocol::Encode(*sessionClock, MT::kRemoteClock), true);
@@ -848,7 +937,110 @@ void Server::Run()
 					}
 					break;
 				}
-				broadcast(Protocol::Encode(Protocol::Activation{ use->refId, a_peer.playerId }, MT::kRemoteActivate), true, &a_key);
+				auto passed = *use;  // its number and the items it lends go with it
+				passed.playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(passed, MT::kRemoteActivate), true, &a_key);
+			}
+			break;
+		case MT::kUseEffects:
+			// What a use did in its user's game: of the moment, passed on to the others, never kept (a joiner's world is
+			// the host's save's, and a door it moved is a door's state, kept as any other).
+			if (auto effects = Protocol::DecodeUseEffects(a_data)) {
+				if (!a_peer.useEffectBudget.Take(Clock::now())) {
+					if (a_peer.effectsDropped++ == 0) {
+						log(std::format("server: player {} says what its uses did faster than the server passes it on; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				effects->playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(*effects, MT::kRemoteUseEffects), true, &a_key);
+			}
+			break;
+		case MT::kPickups:
+			// Each entry new to the session is kept and goes to the others (never back to its picker: its world has it); the
+			// rest are what the session holds already. Never answered: a game paces itself well under the budget, and one past
+			// it is dropped (said once, counted).
+			if (const auto batch = Protocol::DecodePickupBatch(a_data)) {
+				if (!a_peer.pickupBudget.Take(Clock::now())) {
+					if (a_peer.pickupsDropped++ == 0) {
+						log(std::format("server: player {} says what it took from the world faster than the server passes it on; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				std::vector<Protocol::Pickup> news;
+				const auto                    day = sessionDay();
+				for (const auto& entry : batch->entries) {
+					Protocol::Pickup out;
+					switch (pickups.Report(entry, a_peer.playerId, day, out)) {
+					case PickupBook::Take::kNews:
+						news.push_back(out);
+						break;
+					case PickupBook::Take::kFull:
+						if (!std::exchange(pickupsFullSaid, true)) {
+							log(std::format("server: the session keeps {} things taken from the world, its most; a new one is not kept or passed on", pickups.Size()));
+						}
+						break;
+					case PickupBook::Take::kSame:
+					case PickupBook::Take::kRefused:
+						break;
+					}
+				}
+				for (const auto& packet : Protocol::PickupBatches(news, MT::kRemotePickups)) {
+					broadcast(packet, true, &a_key);
+				}
+			}
+			break;
+		case MT::kAskPickups:
+			if (a_data.size() == 1) {
+				if (a_peer.pickupAskBudget.Take(Clock::now())) {
+					a_peer.pickupAsksOwed = false;
+					sendPickups(a_key, a_peer.playerId);
+				} else {
+					a_peer.pickupAsksOwed = true;  // answered from the loop once the budget has room: never dropped
+				}
+			}
+			break;
+		case MT::kTraps:
+			// Each entry new to the session is kept and goes to the others (never back to its reporter: its world spent the
+			// trap); the rest are what the session holds already. Never answered: a game paces itself well under the budget,
+			// and one past it is dropped (said once, counted).
+			if (const auto batch = Protocol::DecodeTrapBatch(a_data)) {
+				if (!a_peer.trapBudget.Take(Clock::now())) {
+					if (a_peer.trapsDropped++ == 0) {
+						log(std::format("server: player {} says what became of its traps faster than the server passes it on; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				std::vector<Protocol::Trap> news;
+				for (const auto& entry : batch->entries) {
+					Protocol::Trap out;
+					switch (traps.Report(entry, a_peer.playerId, out)) {
+					case TrapBook::Take::kNews:
+						news.push_back(out);
+						break;
+					case TrapBook::Take::kFull:
+						if (!std::exchange(trapsFullSaid, true)) {
+							log(std::format("server: the session keeps {} traps, its most; a new one is not kept or passed on", traps.Size()));
+						}
+						break;
+					case TrapBook::Take::kSame:
+					case TrapBook::Take::kRefused:
+						break;
+					}
+				}
+				for (const auto& packet : Protocol::TrapBatches(news, MT::kRemoteTraps)) {
+					broadcast(packet, true, &a_key);
+				}
+			}
+			break;
+		case MT::kAskTraps:
+			if (a_data.size() == 1) {
+				if (a_peer.trapAskBudget.Take(Clock::now())) {
+					a_peer.trapAsksOwed = false;
+					sendTraps(a_key, a_peer.playerId);
+				} else {
+					a_peer.trapAsksOwed = true;  // answered from the loop once the budget has room: never dropped
+				}
 			}
 			break;
 		case MT::kAskRefStates:
@@ -881,6 +1073,12 @@ void Server::Run()
 					for (const auto& e : batch->entries) {
 						E out;
 						auto answer = e;
+						if (questRuns.Stopped(e.questId)) {
+							// a radiant job whose run is over: a word from that run must not start it again anywhere
+							answer.value = E::kRefused;
+							answers.push_back(answer);
+							continue;
+						}
 						switch (quests.Report(e, out)) {
 						case QuestBook::Take::kNews:
 							news.push_back(out);
@@ -931,7 +1129,39 @@ void Server::Run()
 				}
 				quests.Clear();
 				questsFullSaid = false;
+				questRuns.Clear();
+				questRunsFullSaid = false;
 				broadcast(Protocol::Encode(Protocol::QuestReset{ a_peer.playerId }, true), true, &a_key);
+			}
+			break;
+		case MT::kQuestRun:
+			// The host's game started a quest, read its aliases or stopped a radiant job: kept, and passed on to the others
+			// when new. Only the host's game says runs: a friend's quests started there are its own picks.
+			if (auto run = Protocol::DecodeQuestRun(a_data)) {
+				if (a_peer.playerId != hostId || hostId == 0) {
+					if (!std::exchange(a_peer.toldNotRunHost, true)) {
+						log(std::format("server: player {} is not the host: its quest runs are not passed on", a_peer.playerId));
+					}
+					break;
+				}
+				if (!a_peer.runBudget.Take(Clock::now())) {
+					if (a_peer.runsDropped++ == 0) {
+						log(std::format("server: player {} says quest runs faster than the server passes them on; the rest are dropped", a_peer.playerId));
+					}
+					break;
+				}
+				const auto result = questRuns.Report(*run);
+				if (result.take == QuestRuns::Take::kFull && !std::exchange(questRunsFullSaid, true)) {
+					log(std::format("server: the session keeps {} quests' runs, its most; a new one is not kept or passed on", questRuns.Quests()));
+				}
+				if (result.take != QuestRuns::Take::kNews) {
+					break;
+				}
+				if (result.forget) {
+					quests.Forget(run->questId);  // a radiant job begun again or stopped: what the session had of it was another run's
+				}
+				run->playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(*run, MT::kRemoteQuestRun), true, &a_key);
 			}
 			break;
 		case MT::kClock:
@@ -1682,6 +1912,53 @@ void Server::Run()
 				}
 			}
 			break;
+		case MT::kTalk:
+			// One talker for each NPC (common/TalkBook.h): every "on" is answered to the asker alone with who talks with it
+			// (themselves: theirs; another player: busy, and their game ends its own talk). Past the budget it is dropped,
+			// unanswered: the game says it again in a few seconds, and talks on meanwhile.
+			if (const auto talk = Protocol::DecodeTalk(a_data)) {
+				const auto now = Clock::now();
+				if (!a_peer.talkBudget.Take(now)) {
+					if (a_peer.talksDropped++ == 0) {
+						log(std::format("server: player {} says who it talks with faster than the server takes it; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				if (!talk->on) {
+					(void)talks.Release(a_peer.playerId, talk->ref);
+					break;
+				}
+				const auto claimed = talks.Claim(a_peer.playerId, talk->ref, now);
+				if (!claimed.granted) {
+					log(std::format("server: player {} would talk with {:08X}, which player {} talks with: told it is busy", a_peer.playerId, talk->ref, claimed.holder));
+				}
+				send(a_key, Protocol::Encode(Protocol::TalkAnswer{ talk->ref, claimed.holder }), true);
+			}
+			break;
+		case MT::kLine:
+			// A line is of the moment: passed on to the others as it comes, never kept (a joiner hears what is said after it
+			// joined). An NPC's line only from the player who talks with it; one the session cannot name passes (nobody else
+			// can talk with it). Past the budget it is dropped.
+			if (auto line = Protocol::DecodeLine(a_data)) {
+				const auto now = Clock::now();
+				if (line->kind == Protocol::Line::kSay && line->speakerKind == Protocol::Line::kRef && line->speaker != 0 &&
+					!talks.Holds(a_peer.playerId, line->speaker, now)) {
+					if (a_peer.linesNotTheirs++ == 0) {
+						log(std::format("server: player {} sent a line of {:08X}, whom they do not talk with (player {} does); not passed on (counted after this)",
+							a_peer.playerId, line->speaker, talks.HolderOf(line->speaker, now)));
+					}
+					break;
+				}
+				if (!a_peer.lineBudget.Take(now)) {
+					if (a_peer.linesDropped++ == 0) {
+						log(std::format("server: player {} sends lines faster than the server passes them on; dropped (counted after this)", a_peer.playerId));
+					}
+					break;
+				}
+				line->playerId = a_peer.playerId;
+				broadcast(Protocol::Encode(*line, MT::kRemoteLine), true, &a_key);
+			}
+			break;
 		case MT::kHeartbeat:
 			if (const auto beat = Protocol::DecodeHeartbeat(a_data); beat && a_peer.heartbeats.Take(Clock::now())) {
 				// Unreliable, as the heartbeat itself is sent: a resend would measure the resend, not the connection.
@@ -1741,6 +2018,14 @@ void Server::Run()
 			if (peer.joined && peer.asksOwed && peer.askBudget.Take(now)) {
 				peer.asksOwed = false;
 				sendRefs(key);
+			}
+			if (peer.joined && peer.pickupAsksOwed && peer.pickupAskBudget.Take(now)) {
+				peer.pickupAsksOwed = false;
+				sendPickups(key, peer.playerId);
+			}
+			if (peer.joined && peer.trapAsksOwed && peer.trapAskBudget.Take(now)) {
+				peer.trapAsksOwed = false;
+				sendTraps(key, peer.playerId);
 			}
 			if (peer.joined && peer.clockOwed && sessionClock && sessionClock->playerId == peer.playerId && peer.clockBudget.Take(now)) {
 				peer.clockOwed = false;

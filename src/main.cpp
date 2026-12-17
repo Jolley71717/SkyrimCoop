@@ -35,6 +35,9 @@
 #include "game/VirtualKeys.h"
 #include "game/VirtualPad.h"
 #include "game/WorldClock.h"
+#include "game/Conversations.h"
+#include "game/Pickups.h"
+#include "game/Traps.h"
 #include "game/WorldObjects.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
@@ -208,6 +211,15 @@ namespace
 		if (!WorldClock::Install()) {
 			logs::warn("Clock: a friend's weather magic stays in their own game; a session still runs");
 		}
+		if (!Pickups::Install()) {
+			logs::warn("Pickups: what players take from the world is not shared in this game; a session still runs");
+		}
+		if (!Traps::Install()) {
+			logs::warn("Traps: world traps are not shared in this game; a session still runs");
+		}
+		if (!Conversations::Install()) {
+			logs::warn("Talk: conversations are not shared in this game; a session still runs");
+		}
 		if (!RemotePlayers::Install()) {
 			logs::warn("Players: no stand-ins in this game (the Character update is not hooked); a session still runs");
 		} else {
@@ -273,6 +285,8 @@ namespace
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
+			QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
+			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 			// data is not a pointer here: it is whether the load worked.
@@ -281,9 +295,12 @@ namespace
 			WorldObjects::AfterLoad();   // the loaded world's doors are the save's: the session's words are asked for again
 			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
+			Conversations::AfterLoad();  // ... and our conversation, read afresh
 			LootSync::AfterLoad();       // ... and its loot: the save's ledger, the session's moves it lacks asked for
 			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session
 			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
+			Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
+			Traps::AfterLoad();          // ... and its traps: the session's words asked for again
 			CheckSteam();
 			break;
 		case SKSE::MessagingInterface::kNewGame:
@@ -299,12 +316,16 @@ namespace
 			Party::ForgetWorld();
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();
+			Conversations::BeforeLoad();
 			WorldObjects::AfterLoad();
 			QuestSync::AfterLoad();
 			WorldClock::AfterLoad();
+			Conversations::AfterLoad();
 			LootSync::AfterLoad();
 			DropSync::NewGame();
 			MapShare::AfterLoad();
+			Pickups::NewGame();
+			Traps::NewGame();
 			CheckSteam();
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
@@ -316,6 +337,7 @@ namespace
 			Shots::BeforeSave();    // our launches ended first: none is in the save
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
+			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			RemotePlayers::BeforeSave();
 			WorldClock::BeforeSave();  // ... and our own timescale goes into it, not the session's
 			DropSync::BeforeSave();    // ... and no copy of a dropped item is in it
@@ -331,12 +353,14 @@ namespace
 	// The co-save: the list of stand-ins taken out of the world for the save (RemotePlayers), so a load can remove any
 	// that the save brought back, and the loot ledger (LootSync): which of the session's moves of loot this world holds,
 	// and the ones still waiting for their holder; and the dropped items' record (DropSync): which of the session's drops
-	// left this world and which it took in, and the copies taken out for the save. Nothing else of a session is kept.
+	// left this world and which it took in, and the copies taken out for the save; and the radiant jobs that ran for the
+	// session's runs (QuestSync), so a load stops one no run claims. Nothing else of a session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
 		RemotePlayers::WriteCoSave(a_intf);
 		LootSync::WriteCoSave(a_intf);
 		DropSync::WriteCoSave(a_intf);
+		QuestSync::WriteCoSave(a_intf);
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -351,6 +375,8 @@ namespace
 				LootSync::ReadCoSave(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_DROPS) {
 				DropSync::ReadCoSave(a_intf, version, length);
+			} else if (type == QuestSync::COSAVE_RUNS) {
+				QuestSync::ReadCoSave(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}
@@ -372,6 +398,7 @@ namespace
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
 		DropSync::RevertCoSave();
+		QuestSync::RevertCoSave();
 	}
 
 	// False when the plugin must not load into this game.

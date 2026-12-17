@@ -16,12 +16,15 @@
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
+#include "game/Conversations.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
+#include "game/Pickups.h"
 #include "game/QuestSync.h"
+#include "game/Traps.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/Effects.h"
@@ -367,7 +370,28 @@ namespace DevCommands
 			return error.empty() ? "ran" : "error: " + error;
 		}
 
-		// refs [near [radius [kind]]] | ref <hex> | use <hex> | script <hex>: doors, locks and mechanisms (WorldObjects).
+		// mainmenu: back to the main menu, as the pause menu's Quit to Main Menu (the engine's reset flag, RE::Main::resetGame,
+		// which SKSE's Game.QuitToMainMenu sets): the world goes; nothing here leaves the session. The rig's way to a host
+		// world that is new without loading a save on the host (a coc from the main menu after it). Not tried in a game yet:
+		// the rig reads `where` for the main menu, and the session, after it.
+		std::string MainMenu(std::string_view a_args)
+		{
+			if (!a_args.empty()) {
+				return "error: usage: mainmenu";
+			}
+			const auto main = RE::Main::GetSingleton();
+			if (!main) {
+				return "error: the game's main object is not there";
+			}
+			if (!LocalPlayer::InWorld()) {
+				return "error: not in the world";
+			}
+			logs::info("Dev: back to the main menu (the developer channel's mainmenu)");
+			main->resetGame = true;
+			return "ok";
+		}
+
+		// refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex>: doors, locks and mechanisms (WorldObjects).
 		std::string Refs(std::string_view a_args)
 		{
 			return WorldObjects::Command(a_args);
@@ -388,7 +412,18 @@ namespace DevCommands
 			return WorldObjects::Scripts(a_args);
 		}
 
-		// quests [pick [n]] | quest <editor id or hex>: shared quests (QuestSync)
+		// anims <hex> | enables <hex> [radius]: what a mechanism's use did near it (WorldObjects, UseRules)
+		std::string AnimsCommand(std::string_view a_args)
+		{
+			return WorldObjects::Anims(a_args);
+		}
+
+		std::string EnablesCommand(std::string_view a_args)
+		{
+			return WorldObjects::Enables(a_args);
+		}
+
+		// quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex>: shared quests (QuestSync)
 		std::string Quests(std::string_view a_args)
 		{
 			return QuestSync::Command(a_args);
@@ -415,6 +450,24 @@ namespace DevCommands
 		std::string DropsCommand(std::string_view a_args)
 		{
 			return DropSync::Command(a_args);
+		}
+
+		// pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref> | take <ref>]: what players take from the world (Pickups)
+		std::string PickupsCommand(std::string_view a_args)
+		{
+			return Pickups::Command(a_args);
+		}
+
+		// traps [near [radius] | pick <kind> [armed|spent] [radius] | ref <ref> | use <ref>]: world traps (Traps)
+		std::string TrapsCommand(std::string_view a_args)
+		{
+			return Traps::Command(a_args);
+		}
+
+		// talk [status] | talk pick [n] | talk subs: conversations, one player's seen and heard by the others (Conversations)
+		std::string TalkCommand(std::string_view a_args)
+		{
+			return Conversations::Command(a_args);
 		}
 
 		struct Entry
@@ -457,15 +510,21 @@ namespace DevCommands
 			{ "lookat", LookAt },
 			{ "keys", Keys },
 			{ "console", ConsoleCommand },
+			{ "mainmenu", MainMenu },
 			{ "refs", Refs },
 			{ "ref", Ref },
 			{ "use", UseCommand },
 			{ "script", Script },
+			{ "anims", AnimsCommand },
+			{ "enables", EnablesCommand },
 			{ "quests", Quests },
 			{ "quest", Quest },
 			{ "clock", ClockCommand },
 			{ "loot", LootCommand },
 			{ "drops", DropsCommand },
+			{ "pickups", PickupsCommand },
+			{ "traps", TrapsCommand },
+			{ "talk", TalkCommand },
 		};
 	}
 
@@ -481,7 +540,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | party | markers [span <deg>] | mapshare | travel [follow] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | keys ... | console <command> | refs [near [radius [kind]]] | ref <hex> | use <hex> | script <hex> | quests [pick [n]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | party | markers [span <deg>] | mapshare | travel [follow] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | keys ... | console <command> | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs]";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

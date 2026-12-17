@@ -7,6 +7,7 @@
 #include "Redact.h"
 #include "Server.h"
 #include "Text.h"
+#include "game/Conversations.h"
 #include "game/DropSync.h"
 #include "game/Face.h"
 #include "game/Bodies.h"
@@ -20,6 +21,8 @@
 #include "game/MapShare.h"
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
+#include "game/Pickups.h"
+#include "game/Traps.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
@@ -275,6 +278,7 @@ namespace Session
 					WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
 					QuestSync::Welcomed(playerId, playerId == hostId);  // ... and its quests (the host's game says its own)
 					WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
+					Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again
 					LootSync::Welcomed(playerId);    // ... and its loot: the moves this world lacks asked for
 					DropSync::Welcomed(playerId, msg->sessionId);  // ... and its dropped items: this world's record told
 					Pairs::Started(playerId);
@@ -284,6 +288,8 @@ namespace Session
 					Knocks::Started(playerId);
 					Party::Started();
 					MapShare::Started();
+					Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
+					Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
 					logs::info("Session: in the session as player {} (the host is player {}){}", playerId, hostId,
 						role == Role::kFriend ? std::format(", {} ms after asking", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - joinedAt).count()) : "");
 				}
@@ -313,6 +319,7 @@ namespace Session
 					Knocks::Left(msg->playerId);
 					Party::Left(msg->playerId);
 					LooseObjects::Left(msg->playerId);
+					Conversations::Left(msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kRemoteState:
@@ -341,6 +348,11 @@ namespace Session
 					WorldObjects::Used(*msg);
 				}
 				break;
+			case Protocol::MessageType::kRemoteUseEffects:
+				if (const auto msg = Protocol::DecodeUseEffects(a_data); msg && welcomed && msg->playerId != playerId) {
+					WorldObjects::HeardEffects(*msg);
+				}
+				break;
 			case Protocol::MessageType::kRemoteQuests:
 				if (const auto msg = Protocol::DecodeQuestBatch(a_data); msg && welcomed) {
 					QuestSync::Heard(*msg);
@@ -351,6 +363,11 @@ namespace Session
 					QuestSync::Answered(*msg);
 				}
 				break;
+			case Protocol::MessageType::kRemoteQuestRun:
+				if (const auto msg = Protocol::DecodeQuestRun(a_data); msg && welcomed) {
+					QuestSync::HeardRun(*msg);
+				}
+				break;
 			case Protocol::MessageType::kQuestReset:
 				if (const auto msg = Protocol::DecodeQuestReset(a_data, true); msg && welcomed && msg->playerId != playerId) {
 					QuestSync::HostReset(msg->playerId);
@@ -359,6 +376,16 @@ namespace Session
 			case Protocol::MessageType::kRemoteClock:
 				if (const auto msg = Protocol::DecodeClockState(a_data); msg && welcomed) {
 					WorldClock::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteLine:
+				if (const auto msg = Protocol::DecodeLine(a_data); msg && welcomed && msg->playerId != playerId) {
+					Conversations::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kTalkAnswer:
+				if (const auto msg = Protocol::DecodeTalkAnswer(a_data); msg && welcomed) {
+					Conversations::Answered(*msg);
 				}
 				break;
 			case Protocol::MessageType::kRemoteLoot:
@@ -534,6 +561,16 @@ namespace Session
 			case Protocol::MessageType::kRemoteWeatherAsk:
 				if (const auto msg = Protocol::DecodeWeatherAsk(a_data); msg && welcomed) {
 					WorldClock::HeardAsk(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemotePickups:
+				if (const auto msg = Protocol::DecodePickupBatch(a_data); msg && welcomed) {
+					Pickups::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteTraps:
+				if (const auto msg = Protocol::DecodeTrapBatch(a_data); msg && welcomed) {
+					Traps::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kHeartbeatAck:
@@ -736,6 +773,7 @@ namespace Session
 		WorldObjects::Clear();
 		QuestSync::Clear();
 		WorldClock::Clear();
+		Conversations::Clear();
 		LootSync::Clear();
 		DropSync::Clear();  // our items lying there go back to our world
 		StandInPeace::Clear();
@@ -743,6 +781,8 @@ namespace Session
 		FriendMarkers::Clear();
 		MapShare::Clear();
 		TravelTogether::Clear();
+		Pickups::Clear();   // what was taken out of this world stays out: this world's now
+		Traps::Clear();     // what was made here stays made: this world's now
 		Reset();
 		role = Role::kNone;
 		lastEnd = std::string{ a_why };
@@ -792,6 +832,7 @@ namespace Session
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			QuestSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			WorldClock::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			Conversations::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			LootSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
@@ -806,10 +847,12 @@ namespace Session
 			Party::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			MapShare::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
-		} else {
-			Downed::Frame(0, {});
 			LooseObjects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Bodies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Pickups::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			Traps::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+		} else {
+			Downed::Frame(0, {});
 		}
 		RemotePlayers::Frame();
 		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop

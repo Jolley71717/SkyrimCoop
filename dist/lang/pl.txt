@@ -116,3 +116,7 @@ travel.refused_combat = Nie można podążyć podczas walki.
 travel.refused_weight = Masz zbyt duże obciążenie, aby podążyć.
 travel.refused_now = Teraz nie można podążyć.
 travel.refused_place = Stąd nie można szybko podróżować.
+
+talk.line = {speaker}: „{line}”
+talk.busy = {name} rozmawia teraz z: {player}.
+talk.another = inny gracz

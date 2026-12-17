@@ -116,3 +116,7 @@ travel.refused_combat = 戰鬥中無法跟隨。
 travel.refused_weight = 負重過多，無法跟隨。
 travel.refused_now = 現在無法跟隨。
 travel.refused_place = 無法從這裡快速旅行。
+
+talk.line = {speaker}：{line}
+talk.busy = {name}正在與{player}交談。
+talk.another = 另一名玩家

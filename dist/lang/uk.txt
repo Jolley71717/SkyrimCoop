@@ -116,3 +116,7 @@ travel.refused_combat = Не можна вирушити слідом під ч�
 travel.refused_weight = Завеликий вантаж, щоб вирушити слідом.
 travel.refused_now = Зараз не можна вирушити слідом.
 travel.refused_place = Звідси не можна швидко подорожувати.
+
+talk.line = {speaker}: «{line}»
+talk.busy = {name} розмовляє з: {player}.
+talk.another = інший гравець

@@ -143,5 +143,12 @@ namespace Text
 		{ "travel.refused_weight", "You are carrying too much to follow." },
 		{ "travel.refused_now", "You can't follow right now." },
 		{ "travel.refused_place", "You can't fast travel from here." },
+
+		// --- Conversations (src/game/Conversations.cpp): a friend's conversation line as a notice (the speaker's name,
+		// then the line), and our own talk with an NPC ended because another player talks with it (the NPC's name, then
+		// that player's, or talk.another when this game has no name for them) ---
+		{ "talk.line", "{speaker}: {line}" },
+		{ "talk.busy", "{name} is talking with {player}." },
+		{ "talk.another", "another player" },
 	};
 }

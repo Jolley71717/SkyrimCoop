@@ -116,3 +116,7 @@ travel.refused_combat = Нельзя последовать во время бо
 travel.refused_weight = Слишком большой груз, чтобы последовать.
 travel.refused_now = Сейчас нельзя последовать.
 travel.refused_place = Отсюда нельзя быстро перемещаться.
+
+talk.line = {speaker}: «{line}»
+talk.busy = {name} разговаривает с: {player}.
+talk.another = другой игрок

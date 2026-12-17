@@ -116,3 +116,7 @@ travel.refused_combat = No puedes seguirle en combate.
 travel.refused_weight = Llevas demasiado peso para seguirle.
 travel.refused_now = Ahora no puedes seguirle.
 travel.refused_place = No puedes viajar rápido desde aquí.
+
+talk.line = {speaker}: «{line}»
+talk.busy = {name} está hablando con {player}.
+talk.another = otro jugador
