@@ -12,6 +12,7 @@
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
+#include "game/VirtualKeys.h"
 #include "game/VirtualPad.h"
 #include "game/WorldClock.h"
 #include "game/DropSync.h"
@@ -196,6 +197,7 @@ namespace
 		const auto ini = RE::INISettingCollection::GetSingleton();
 		const auto audio = ini ? ini->GetSetting("bEnableAudio:Audio") : nullptr;
 		logs::info("Config: the game's sound is {} ([Audio] bEnableAudio)", !audio ? "unknown" : audio->GetBool() ? "on" : "off");
+		VirtualKeys::Install();  // developer channel only; the game has made its input devices by now
 		GameThread::Install(OnFrame);
 	}
 
