@@ -126,6 +126,8 @@ namespace FormTranslate
 		case MT::kObjectHolds:
 		case MT::kObjectRests:
 		case MT::kBodies:
+		case MT::kWeatherAsk:
+		case MT::kRemoteWeatherAsk:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -443,6 +445,26 @@ namespace FormTranslate
 		// A race the other side lacks reads 0 (a Nord there), a worn item it lacks is left out, and a held object (each
 		// hand's, the ammunition, the voice) it lacks reads 0 with its unnamed bit set: the stand-in keeps what it has
 		// there rather than show an empty hand.
+		// A weather ask, written back with its own type: a release names no forms; an ask to set a weather needs both its
+		// worldspace and its weather on the other side, else it is kDrop (nothing could be set from it).
+		inline void ApplyWeatherAsk(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeWeatherAsk(a_packet);
+			if (!msg || msg->release) {
+				return;
+			}
+			a_ctx.Detail(msg->worldspace);
+			a_ctx.Detail(msg->weather);
+			if (msg->worldspace == 0 || msg->weather == 0) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
+			}
+		}
+
 		inline void MapLooks(Context& a_ctx, Protocol::PlayerLooks& a_looks)
 		{
 			a_ctx.Detail(a_looks.race);
@@ -763,6 +785,10 @@ namespace FormTranslate
 			detail::Apply<Protocol::Bodies>(a_packet, ctx, Protocol::DecodeBodies, [&](Protocol::Bodies& a_msg) {
 				ctx.Entries(a_msg.bodies, [&](Protocol::Body& a_body) { return ctx.Npc(a_body.key) && ctx.WholePlace(a_body.cell, a_body.worldspace); });
 			});
+			break;
+		case MT::kWeatherAsk:
+		case MT::kRemoteWeatherAsk:
+			detail::ApplyWeatherAsk(a_packet, ctx, *type);
 			break;
 		default:
 			break;

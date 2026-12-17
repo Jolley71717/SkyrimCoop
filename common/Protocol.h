@@ -126,6 +126,9 @@ namespace Protocol
 	//    kNpcMadeAnswers: message types 89-90): the server pairs the one each game made of the same thing, and a friend's
 	//    game shows the maker's through its own (docs/DESIGN.md, "Run-time NPCs"). (As with 21: renumbered when it lands;
 	//    25-33 and types 77-88 are other changes'; 32 and 85 are claimed twice there already.)
+	// 35: a friend's weather magic asked of the clock owner (WeatherAsk, message types 91-92; docs/DESIGN.md "Time and
+	//    weather"): Clear Skies, Storm Call, the sun arrow or a mod's weather spell cast in a friend's game is set in the
+	//    owner's game, and let go there when the magic ends.
 	inline constexpr std::uint16_t VERSION = 35;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -244,6 +247,8 @@ namespace Protocol
 		kObjectRests = 66,     // both ways, reliable: let go of, came to rest, picked up (the server names the sender; 0: the session's)
 		kAskObjectRests = 67,  // client -> server, reliable: send me every kept place again (after a load), bodies' too
 		kBodies = 69,          // both ways, reliable: a body's fall at its death, its bones at rest (the server names the sender; 0: the session's)
+		kWeatherAsk = 91,        // client -> server, reliable: our player's weather magic, for the clock owner to set (or let go)
+		kRemoteWeatherAsk = 92,  // server -> the clock owner alone: a friend's ask, with its player id
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -608,6 +613,19 @@ namespace Protocol
 	// few hundred at most): a number past either is no game's.
 	inline constexpr float MAX_DAYS_PASSED = 1.0e6f;
 	inline constexpr float MAX_TIME_SCALE = 100000.0f;
+
+	// A friend's weather magic (kWeatherAsk, playerId 0; kRemoteWeatherAsk to the clock owner, the asker's player id):
+	// set this weather under the sky of this worldspace (held: as an override, until a release), or let go of the one
+	// this player asked before (release: no forms).
+	struct WeatherAsk
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t worldspace = 0;  // the sky the asker stands under (ClockRules::SkyWorld)
+		std::uint32_t weather = 0;
+		bool          held = false;
+		bool          release = false;
+		bool operator==(const WeatherAsk&) const = default;
+	};
 
 	// The most entries in one batch (a few hundred bytes: one reliable packet).
 	inline constexpr std::size_t MAX_QUEST_BATCH = 64;
@@ -4992,6 +5010,48 @@ namespace Protocol
 	inline constexpr std::size_t MAX_NPC_DEATHS_SIZE = 1 + 4 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4 + 1);
 	static_assert(MAX_NPC_HEALTHS_SIZE <= MAX_MESSAGE_SIZE && MAX_NPC_DEATHS_SIZE <= MAX_MESSAGE_SIZE);
 	static_assert(MAX_NPC_HITS <= 0xFF && MAX_NPC_HEALTHS <= MAX_NPCS);
+
+	// kWeatherAsk (no player id: the server knows whose it is) or kRemoteWeatherAsk (the asker's player id first). Flags:
+	// bit 0 held, bit 1 release.
+	inline std::vector<std::uint8_t> Encode(const WeatherAsk& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteWeatherAsk) {
+			w.U32(a_msg.playerId);
+		}
+		w.U32(a_msg.release ? 0 : a_msg.worldspace);
+		w.U32(a_msg.release ? 0 : a_msg.weather);
+		w.U8(static_cast<std::uint8_t>(a_msg.release ? 2 : (a_msg.held ? 1 : 0)));  // a release is never held
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const WeatherAsk& a_msg) { return Encode(a_msg, MessageType::kWeatherAsk); }
+
+	// An ask to set nothing (no worldspace or weather), a release naming forms, or unknown flags is no message.
+	inline std::optional<WeatherAsk> DecodeWeatherAsk(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kWeatherAsk && type != MessageType::kRemoteWeatherAsk) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		WeatherAsk msg;
+		if (type == MessageType::kRemoteWeatherAsk) {
+			msg.playerId = r.U32();
+		}
+		msg.worldspace = r.U32();
+		msg.weather = r.U32();
+		const auto flags = r.U8();
+		msg.held = (flags & 1) != 0;
+		msg.release = (flags & 2) != 0;
+		if (!r.AtEnd() || (flags & ~3) != 0) {
+			return std::nullopt;
+		}
+		if (msg.release ? (msg.worldspace != 0 || msg.weather != 0 || msg.held) : (msg.worldspace == 0 || msg.weather == 0)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
 
 	// ---- load orders ---------------------------------------------------------------
 
