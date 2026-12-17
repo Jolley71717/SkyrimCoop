@@ -24,6 +24,8 @@
 #include <cmath>
 #include <deque>
 #include <numbers>
+#include <unordered_set>
+#include <Windows.h>
 
 // wingdi.h makes a macro of the name of BGSDefaultObjectManager's own function.
 #undef GetObject
@@ -150,6 +152,7 @@ namespace RemotePlayers
 			std::uint64_t           actionsIn = 0;
 			std::uint64_t           actionsUnplaced = 0;  // came while it had no stand-in here: not played
 			std::string             lastActionRefused;
+			std::vector<std::pair<std::string, Clock::time_point>> again;  // actions its graph turned away, tried again a while (StandInRules::ACTION_RETRY)
 			float                   aim = 0.0f;  // the pitch it aims at (StandInRules::AimPitch)
 			// What it did here, its friend's game being the one that deals it all (the hooks and event sinks, under lock):
 			// effects of its spells refused and let take hold (on itself), its blows and casts, health its blows took
@@ -184,7 +187,6 @@ namespace RemotePlayers
 			std::vector<std::uint32_t> wornLogged;  // the worn list last said in the log
 			Clock::time_point       nextCheck{};
 			Clock::time_point       redressAfter{};
-			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away by hand when its graph disagrees
 
 			// Its face (main thread): what its friend's game sent, whether it goes on (FaceRules::Fits), the copy of the
 			// preset it stands on with it (none: the preset itself), the face that copy shows (its hash; 0: the preset's),
@@ -200,7 +202,58 @@ namespace RemotePlayers
 			bool                                faceGivenUp = false;
 			std::uint64_t                       faceRemakes = 0;
 			Clock::time_point                   faceRemakeAfter{};
+			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
+			StandInRules::EquipNudge equipNudge;  // an equip whose model load stays pending, finished the game's own way
+			// Frames (not asks) that told it again, as the game's own update would: one slow draw counts dozens (under lock).
+			std::uint64_t           drawsFinished = 0;
 		};
+
+		// The game's weapon states, as StandInRules reads them.
+		static_assert(std::to_underlying(RE::WEAPON_STATE::kSheathed) == std::to_underlying(StandInRules::Weapon::kSheathed) &&
+						  std::to_underlying(RE::WEAPON_STATE::kWantToDraw) == std::to_underlying(StandInRules::Weapon::kWantToDraw) &&
+						  std::to_underlying(RE::WEAPON_STATE::kDrawing) == std::to_underlying(StandInRules::Weapon::kDrawing) &&
+						  std::to_underlying(RE::WEAPON_STATE::kDrawn) == std::to_underlying(StandInRules::Weapon::kDrawn) &&
+						  std::to_underlying(RE::WEAPON_STATE::kWantToSheathe) == std::to_underlying(StandInRules::Weapon::kWantToSheathe) &&
+						  std::to_underlying(RE::WEAPON_STATE::kSheathing) == std::to_underlying(StandInRules::Weapon::kSheathing),
+			"StandInRules::Weapon follows RE::WEAPON_STATE");
+
+		std::optional<StandInRules::Weapon> WeaponOf(RE::Actor* a_actor)
+		{
+			const auto state = a_actor ? a_actor->AsActorState() : nullptr;
+			return state ? std::optional{ static_cast<StandInRules::Weapon>(std::to_underlying(state->GetWeaponState())) } : std::nullopt;
+		}
+
+		// What asked a graph event or a weapon state change, for the rig's log: own calls (this plugin's) are marked.
+		thread_local int ownCalls = 0;
+		struct Own
+		{
+			Own() { ++ownCalls; }
+			~Own() { --ownCalls; }
+		};
+		std::atomic<int> traceLines{ 0 };
+		std::atomic<int>                heldOff{ 0 };
+		std::mutex                      drawnLock;
+		std::unordered_set<RE::FormID> drawnIds;  // stand-ins whose friend has the weapon, spells or fists out (HoldsOffSheathe)
+		constexpr int    TRACE_MAX = 400;
+
+		// The middle-high process's hand model loads: pending (+0x1F8 right, +0x1FA left; 0xFFFF none) and last loaded
+		// (+0x304, +0x306), Skyrim SE 1.7.104 (StandInRules::EquipNudge). None without middle-high data.
+		struct EquipLoad
+		{
+			std::uint16_t right = 0xFFFF, left = 0xFFFF, loadedRight = 0xFFFF, loadedLeft = 0xFFFF;
+			[[nodiscard]] bool Pending() const { return left != 0xFFFF || right != 0xFFFF; }
+			[[nodiscard]] std::string Line() const { return std::format("{:04X}/{:04X} loaded={:04X}/{:04X}", right, left, loadedRight, loadedLeft); }
+		};
+
+		std::optional<EquipLoad> EquipLoadOf(RE::Actor* a_actor)
+		{
+			const auto process = a_actor ? a_actor->GetActorRuntimeData().currentProcess : nullptr;
+			const auto data = process ? process->middleHigh : nullptr;
+			if (!data) {
+				return std::nullopt;
+			}
+			return EquipLoad{ data->unk1F8, data->unk1FA, data->unk304, data->unk306 };
+		}
 
 		std::mutex                                lock;  // players' buffers and graph state, byActor and retiring
 		std::unordered_map<std::uint32_t, Remote> players;
@@ -490,6 +543,7 @@ namespace RemotePlayers
 			std::uint64_t refusals = 0;
 			std::uint64_t swimTaken = 0;
 			std::uint64_t swimRefused = 0;
+			const Own own;
 			for (const auto event : a_step.events) {
 				const bool sprint = event == Gait::SPRINT_START || event == Gait::SPRINT_STOP;
 				const bool ok = (sprint && SprintAction(a_actor, event == Gait::SPRINT_START)) || a_actor->NotifyAnimationGraph(Name(event));
@@ -768,12 +822,30 @@ namespace RemotePlayers
 		// Plays a friend's actions that are due on their stand-in's graph, and counts each by kind, played or turned away.
 		void PlayActions(RE::Actor* a_actor, std::uint32_t a_player, const std::vector<std::string>& a_events)
 		{
-			if (a_events.empty()) {
+			const auto now = Clock::now();
+			// What its graph turned away last time and still counts, then the new ones.
+			std::vector<std::pair<std::string, Clock::time_point>> todo;
+			{
+				std::scoped_lock l{ lock };
+				if (const auto player = players.find(a_player); player != players.end() && player->second.standInId == a_actor->GetFormID()) {
+					for (auto& [event, born] : player->second.again) {
+						if (now - born < StandInRules::ACTION_RETRY) {
+							todo.emplace_back(std::move(event), born);
+						}
+					}
+					player->second.again.clear();
+				}
+			}
+			for (const auto& event : a_events) {
+				todo.emplace_back(event, now);
+			}
+			if (todo.empty()) {
 				return;
 			}
+			const Own own;
 			std::vector<std::pair<std::string_view, bool>> results;
-			results.reserve(a_events.size());
-			for (const auto& event : a_events) {
+			results.reserve(todo.size());
+			for (const auto& [event, born] : todo) {
 				results.emplace_back(event, a_actor->NotifyAnimationGraph(Name(event)));
 			}
 			std::scoped_lock l{ lock };
@@ -784,19 +856,26 @@ namespace RemotePlayers
 			auto& remote = player->second;
 			remote.lastEvent = std::format("{}{}", results.back().second ? "" : "-", results.back().first);
 			remote.lastEventAt = Clock::now();
-			for (const auto& [event, taken] : results) {
+			for (std::size_t i = 0; i < results.size(); ++i) {
+				const auto& [event, taken] = results[i];
 				if (taken) {
 					if (remote.played.Total() == 0) {
 						logs::info("Players: player {}'s stand-in {:08X} played its friend's first action ({})", a_player, remote.standInId, event);
 					}
 					remote.played.Add(event);
 				} else {
-					if (remote.refused.Total() == 0 || remote.lastActionRefused != event) {
+					const bool again = todo[i].second != now;  // a retry: counted and logged the first time
+					if (!again && (remote.refused.Total() == 0 || remote.lastActionRefused != event)) {
 						logs::info("Players: player {}'s stand-in {:08X}: its graph turned its friend's {} away ({} turned away so far)", a_player, remote.standInId, event,
 							remote.refused.Total() + 1);
 					}
-					remote.refused.Add(event);
+					if (!again) {
+						remote.refused.Add(event);
+					}
 					remote.lastActionRefused = std::string{ event };
+					if (now - todo[i].second < StandInRules::ACTION_RETRY) {
+						remote.again.emplace_back(todo[i]);
+					}
 				}
 			}
 		}
@@ -1185,6 +1264,23 @@ namespace RemotePlayers
 			if (sample) {
 				Compare(a_this, playerId, Gait::MayCorrect(doing));
 			}
+			// A draw or a sheathe its graph turned away is asked again, as the game's own update would, with its friend's
+			// wish (FinishDraw).
+			if (sample && RemotePlayers::FinishDraw(a_this, (sample->state.flags & Protocol::kWeaponDrawn) != 0)) {
+				std::scoped_lock l{ lock };
+				if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
+					++player->second.drawsFinished;
+				}
+			}
+			if (sample) {
+				RemotePlayers::TraceState(a_this);
+				std::scoped_lock held{ drawnLock };
+				if ((sample->state.flags & Protocol::kWeaponDrawn) != 0) {
+					drawnIds.insert(a_this->GetFormID());
+				} else {
+					drawnIds.erase(a_this->GetFormID());
+				}
+			}
 		}
 
 		// ---- placing and taking away ----
@@ -1378,6 +1474,7 @@ namespace RemotePlayers
 			a_remote.faceShown = 0;
 			a_remote.faceTried = 0;
 			a_remote.watch = {};
+			a_remote.equipNudge.Reset();
 			a_remote.placeAfter = Clock::now() + RESPAWN_AFTER;
 		}
 
@@ -1502,6 +1599,7 @@ namespace RemotePlayers
 			a_remote.voiceWanted = 0;
 			a_remote.voiceJudged = false;
 			a_remote.drawFix.Reset();
+			a_remote.equipNudge.Reset();
 			a_remote.placedAt = Clock::now();
 			++a_remote.placed;
 			{
@@ -1731,23 +1829,40 @@ namespace RemotePlayers
 			}
 		}
 
-		// Its weapon drawn or put away by hand when its graph has not followed its friend's (StandInRules::DrawFix).
+		// Its weapon, spells or fists drawn or put away as its friend's are, the game's own way (StandInRules::DrawFix):
+		// told the moment they part, once it holds what its friend holds, and again if the state went back.
 		void FixDraw(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, const Protocol::PlayerState& a_state, Clock::time_point a_now)
 		{
-			const auto state = a_actor->AsActorState();
-			if (!state) {
+			const auto weapon = WeaponOf(a_actor);
+			if (!weapon) {
 				return;
 			}
-			using WS = RE::WEAPON_STATE;
-			const auto weapon = state->GetWeaponState();
-			const bool busy = weapon == WS::kWantToDraw || weapon == WS::kDrawing || weapon == WS::kWantToSheathe || weapon == WS::kSheathing;
 			const bool wanted = (a_state.flags & Protocol::kWeaponDrawn) != 0;
-			if (a_remote.drawFix.Due(wanted, weapon == WS::kDrawn, busy, a_now)) {
-				a_actor->DrawWeaponMagicHands(wanted);
-				if (a_remote.drawFix.fixes <= 3) {
-					logs::info("Players: player {}'s stand-in {:08X} {} its weapon by hand: its graph had not followed its friend's ({} times so far)", a_id,
-						a_remote.standInId, wanted ? "drew" : "put away", a_remote.drawFix.fixes);
+			const bool ready = a_remote.dressed && a_remote.checked && a_actor->Is3DLoaded();
+			// An equip whose hands' models stay pending holds every draw back (StandInRules::EquipNudge): finished the
+			// game's own way.
+			const Own own;
+			if (const auto load = EquipLoadOf(a_actor); ready && load && a_remote.equipNudge.Due(load->Pending(), a_now)) {
+				a_actor->OnItemEquipped(false);
+				const auto after = EquipLoadOf(a_actor);
+				if (a_remote.equipNudge.nudges <= 3) {
+					logs::info("Players: player {}'s stand-in {:08X} had an equip pending (hand loads {}), finished it: now {}; weapon state {}", a_id,
+						a_remote.standInId, load->Line(), after ? after->Line() : std::string{ "none" }, std::to_underlying(*weapon));
 				}
+				return;  // its state read again on the next tick
+			}
+			using A = StandInRules::DrawFix::Ask;
+			const auto ask = a_remote.drawFix.Due(wanted, *weapon, ready, a_now);
+			if (ask == A::kNone) {
+				return;
+			}
+			a_actor->DrawWeaponMagicHands(wanted);
+			const auto now = WeaponOf(a_actor);
+			if (ask == A::kFirst ? a_remote.drawFix.asks <= 2 : a_remote.drawFix.fixes <= 3) {
+				logs::info("Players: player {}'s stand-in {:08X} told to {} ({}; its weapon state {} -> {}{})", a_id, a_remote.standInId,
+					wanted ? "draw" : "put away", ask == A::kFirst ? "its friend did" : "the last time did not hold", std::to_underlying(*weapon),
+					now ? static_cast<int>(std::to_underlying(*now)) : -1,
+					ask == A::kAgain ? std::format("; {} times so far", a_remote.drawFix.fixes) : std::string{});
 			}
 		}
 
@@ -2303,6 +2418,75 @@ namespace RemotePlayers
 		return true;
 	}
 
+	// Actor::Update ends so (Skyrim SE 1.7.104): while the weapon state is kWantToDraw or kWantToSheathe it calls
+	// DrawWeaponMagicHands again with that wish. UpdateNoAI, all a stand-in or a copy gets, does not. A stand-in is told its
+	// friend's wish instead (StandInRules::FinishWish).
+	bool FinishDraw(RE::Actor* a_actor, std::optional<bool> a_friendDrawn)
+	{
+		const Own own;
+		const auto weapon = WeaponOf(a_actor);
+		const auto again = weapon ? StandInRules::FinishWish(*weapon, a_friendDrawn) : std::nullopt;
+		if (!again) {
+			return false;
+		}
+		a_actor->DrawWeaponMagicHands(*again);
+		return true;
+	}
+
+	void TraceEvent(RE::TESObjectREFR* a_ref, const char* a_event, bool a_taken)
+	{
+		if (!a_event || !a_ref || a_ref->GetFormID() < 0xFF000000 || traceLines.load(std::memory_order_relaxed) >= TRACE_MAX || !Watching()) {
+			return;
+		}
+		const auto actor = a_ref->As<RE::Actor>();
+		if (!actor || actor == RE::PlayerCharacter::GetSingleton() || !IsStandInBase(actor->GetObjectReference())) {
+			return;
+		}
+		std::string lower{ a_event };
+		std::ranges::transform(lower, lower.begin(), [](unsigned char a_c) { return static_cast<char>(std::tolower(a_c)); });
+		constexpr std::array words{ "weap", "equip", "sheath", "draw", "attack", "cast", "block", "bash", "bow", "magic", "idle", "stagger", "interrupt" };
+		if (std::ranges::none_of(words, [&](std::string_view a_w) { return lower.contains(a_w); })) {
+			return;
+		}
+		++traceLines;
+		const auto weapon = WeaponOf(actor);
+		logs::info("Players: trace stand-in {:08X} graph event {} {} by {} (weapon state {}, thread {})", actor->GetFormID(), a_event, a_taken ? "taken" : "turned away",
+			ownCalls > 0 ? "us" : "the game", weapon ? static_cast<int>(std::to_underlying(*weapon)) : -1, GetCurrentThreadId());
+	}
+
+	bool HoldsOffSheathe(RE::TESObjectREFR* a_ref, const char* a_event)
+	{
+		if (!a_event || !a_ref || ownCalls > 0 || a_ref->GetFormID() < 0xFF000000 || !StandInRules::HoldsOffSheathe(a_event, false, true)) {
+			return false;
+		}
+		std::scoped_lock l{ drawnLock };
+		if (!drawnIds.contains(a_ref->GetFormID())) {
+			return false;
+		}
+		if (heldOff.fetch_add(1, std::memory_order_relaxed) < 3) {
+			logs::info("Players: stand-in {:08X}: the game's {} turned away, its friend has it out", a_ref->GetFormID(), a_event);
+		}
+		return true;
+	}
+
+	void TraceState(RE::Actor* a_actor)
+	{
+		static std::mutex                     traceLock;
+		static std::unordered_map<RE::FormID, int> last;
+		const auto                            weapon = WeaponOf(a_actor);
+		const int                             now = weapon ? static_cast<int>(std::to_underlying(*weapon)) : -1;
+		if (traceLines.load(std::memory_order_relaxed) >= TRACE_MAX) {
+			return;
+		}
+		std::scoped_lock l{ traceLock };
+		const auto [it, added] = last.try_emplace(a_actor->GetFormID(), now);
+		if (!added && it->second != now) {
+			++traceLines;
+			logs::info("Players: trace stand-in {:08X} weapon state {} -> {} (thread {})", a_actor->GetFormID(), it->second, now, GetCurrentThreadId());
+			it->second = now;
+		}
+	}
+
 	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt)
 	{
 		drive.Erase(a_actor);
@@ -2402,12 +2586,25 @@ namespace RemotePlayers
 			int         drawnNow = -1;  // its weapon drawn (1), put away (0), no stand-in (-1)
 			float       angleX = 0.0f;
 			std::uint32_t baseShouts = 0;  // the shouts its base keeps now (Gear::BaseShouts)
+			int         weaponState = -1;  // the game's weapon state (StandInRules::Weapon), -1: none
+			std::string process = "none";   // its process: high, low (no middle-high data), none
+			int         responses = -1;     // its process has the animation event handlers (1) or not (0)
+			std::string equipLoad = "none";  // its hands' model loads, pending and loaded (EquipLoad)
 		};
 		std::unordered_map<std::uint32_t, Read> reads;
 		for (const auto& [id, remote] : players) {
 			if (const auto actor = remote.standIn.get(); actor && actor->GetFormID() == remote.standInId) {
-				const auto state = actor->AsActorState();
-				reads[id] = { state ? (state->GetWeaponState() == RE::WEAPON_STATE::kDrawn ? 1 : 0) : -1, actor->GetAngleX(), Gear::BaseShouts(actor.get()) };
+				const auto weapon = WeaponOf(actor.get());
+				Read read{ weapon ? (*weapon == StandInRules::Weapon::kDrawn ? 1 : 0) : -1, actor->GetAngleX(), Gear::BaseShouts(actor.get()) };
+				read.weaponState = weapon ? static_cast<int>(std::to_underlying(*weapon)) : -1;
+				if (const auto process = actor->GetActorRuntimeData().currentProcess) {
+					read.process = process->InHighProcess() ? "high" : process->middleHigh ? "middle" : "low";
+					read.responses = process->middleHigh ? (process->middleHigh->animResponse ? 1 : 0) : 0;
+				}
+				if (const auto load = EquipLoadOf(actor.get())) {
+					read.equipLoad = load->Line();
+				}
+				reads[id] = read;
 			}
 		}
 		std::scoped_lock l{ lock };
@@ -2415,12 +2612,12 @@ namespace RemotePlayers
 			const auto read = reads.contains(id) ? reads[id] : Read{};
 			const auto wanted = remote.hasDrawn ? ((remote.lastDrawn.flags & Protocol::kWeaponDrawn) != 0 ? 1 : 0) : -1;
 			const auto handOk = [&](bool a_ok) { return remote.checked ? (a_ok ? "1" : "0") : "?"; };
-			out += std::format(" | player {} standin={:08X} in={} unplaced={} waiting={} lost={} played={} byKind={} refused={} refusedKinds={}{} drawn={} wanted={} drawFixes={}"
+			out += std::format(" | player {} standin={:08X} in={} unplaced={} waiting={} lost={} played={} byKind={} refused={} refusedKinds={}{} drawn={} wanted={} drawFixes={} weaponState={} drawAsks={} drawsFinished={} process={} responses={} equipLoad={} equipNudges={}"
 							   " aim={:.2f} angleX={:.2f} right={:08X}:{} left={:08X}:{} ammo={:08X}:{} voice={:08X}/{:08X} gearOk={} missing={} refusedForms={} redressed={} baseShouts={}/{}"
 							   " ammoGiven={} magicRefused={} magicKept={} blows={} casts={} damaged={} dealt={:.1f} undone={:.1f}",
 				id, remote.standInId, remote.actionsIn, remote.actionsUnplaced, remote.actions.Size(), remote.actions.Dropped(), remote.played.Total(),
 				remote.played.Line(), remote.refused.Total(), remote.refused.Line(), remote.lastActionRefused.empty() ? "" : " lastRefused=" + remote.lastActionRefused,
-				read.drawnNow, wanted, remote.drawFix.fixes, remote.aim, read.angleX, remote.gear.right, handOk(remote.held.right), remote.gear.left,
+				read.drawnNow, wanted, remote.drawFix.fixes, read.weaponState, remote.drawFix.asks, remote.drawsFinished, read.process, read.responses, read.equipLoad, remote.equipNudge.nudges, remote.aim, read.angleX, remote.gear.right, handOk(remote.held.right), remote.gear.left,
 				handOk(remote.held.left), remote.gear.ammo, handOk(remote.held.ammo), remote.looks ? remote.looks->voice : 0u, remote.voiceShown,
 				remote.checked ? (remote.held.Complete(remote.gearMissing) && !StandInRules::VoiceDrifted(remote.voiceWanted, !remote.voiceJudged, remote.voiceShown) ? "1" : "0") : "?",
 				remote.gearMissing, remote.refusedForms, remote.redressed, read.baseShouts, remote.baseShouts,
@@ -2546,7 +2743,7 @@ namespace RemotePlayers
 		const bool self = !words.empty() && words[0] == "self";  // this game's own player, to compare a stand-in with
 		const auto id = words.empty() || self ? std::nullopt : DevLine::Number(words[0]);
 		if (!id && !self) {
-			return "error: usage: graph <player id> [vars | event <name> | float <name> | bool <name> | int <name>] | graph self [the same] | graph from hook|tick";
+			return "error: usage: graph <player id> [vars | weapon | equip | active | event <name> | float <name> | bool <name> | int <name>] | graph self [the same] | graph from hook|tick";
 		}
 		RE::NiPointer<RE::Actor> actor;
 		if (self) {
@@ -2574,6 +2771,62 @@ namespace RemotePlayers
 			}
 			std::int32_t v = 0;
 			return actor->GetGraphVariableInt(Name(words[2]), v) ? std::format("{}={}", words[2], v) : std::format("{}: none", words[2]);
+		}
+		if (what == "weapon") {
+			// What a draw, an attack, a block and a cast are known by: the game's weapon state and the graph's own.
+			const auto weapon = WeaponOf(actor.get());
+			std::string out = std::format("{:08X} weaponState={}", actor->GetFormID(), weapon ? static_cast<int>(std::to_underlying(*weapon)) : -1);
+			const auto load = EquipLoadOf(actor.get());
+			out += std::format(" equipLoad={}", load ? load->Line() : std::string{ "none" });
+			for (const auto name : { "iRightHandType", "iLeftHandType", "iEquippedItemState", "iWantBlock", "iState", "iLeftHandEquipped" }) {
+				std::int32_t v = 0;
+				out += actor->GetGraphVariableInt(Name(name), v) ? std::format(" {}={}", name, v) : std::format(" {}=none", name);
+			}
+			for (const auto name : { "bEquipOk", "IsEquipping", "IsUnequipping", "IsAttackReady", "IsAttacking", "IsBlocking", "IsCastingRight", "IsCastingLeft",
+					 "bWantCastLeft", "bWantCastRight", "bAllowRotation", "bAnimationDriven", "IsStaggering", "IsRecoiling", "bInJumpState" }) {
+				bool v = false;
+				out += actor->GetGraphVariableBool(Name(name), v) ? std::format(" {}={}", name, v ? 1 : 0) : std::format(" {}=none", name);
+			}
+			return out;
+		}
+		if (what == "equip" && !self) {
+			// The game's own end of an equip (Actor::OnItemEquipped), once: what it changes in the hand loads and the weapon state.
+			const auto line = [&] {
+				const auto weapon = WeaponOf(actor.get());
+				const auto load = EquipLoadOf(actor.get());
+				return std::format("weaponState={} equipLoad={}", weapon ? static_cast<int>(std::to_underlying(*weapon)) : -1, load ? load->Line() : std::string{ "none" });
+			};
+			const auto before = line();
+			actor->OnItemEquipped(false);
+			return std::format("{:08X} equip: before {} after {}", actor->GetFormID(), before, line());
+		}
+		if (what == "active") {
+			// The graph's active nodes by name (its states among them): where it stands when it turns events away.
+			RE::BSTSmartPointer<RE::BSAnimationGraphManager> manager;
+			if (!actor->GetAnimationGraphManager(manager) || !manager) {
+				return std::format("{:08X} active: no graph", actor->GetFormID());
+			}
+			RE::BSSpinLockGuard guard{ manager->GetRuntimeData().updateLock };  // never while the graph updates
+			const auto          index = manager->GetRuntimeData().activeGraph;
+			if (index >= manager->graphs.size() || !manager->graphs[index]) {
+				return std::format("{:08X} active: no graph", actor->GetFormID());
+			}
+			const auto behavior = manager->graphs[index]->behaviorGraph;
+			if (!behavior || !behavior->activeNodes) {
+				return std::format("{:08X} active: no behavior", actor->GetFormID());
+			}
+			const auto& nodes = *behavior->activeNodes;
+			std::string out = std::format("{:08X} active={}:", actor->GetFormID(), nodes.size());
+			for (std::int32_t i = 0; i < nodes.size(); ++i) {
+				// The node's name is not read: the layout of an active node's template is not one this build can trust (a
+				// bad pointer crashed the game here), so its address is all it says.
+				out += std::format(" {:X}", reinterpret_cast<std::uintptr_t>(nodes[i].nodeTemplate));
+				if (out.size() > 3000) {
+					out += " ...";
+					break;
+				}
+			}
+			return out;
 		}
 		return GraphReadings(actor.get());
 	}

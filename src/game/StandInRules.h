@@ -21,7 +21,7 @@
 
 // What a friend's stand-in does, holds and is let do in this game (docs/DESIGN.md, "Players"): which of a player's graph
 // events go to the others and how fast, what kind of action each is (for the developer channel and the rig), what the
-// stand-in is dressed in and given, when its weapon is drawn by hand because its graph did not draw it, how it aims, and
+// stand-in is dressed in and given, how its weapon is drawn and put away (the game's own way), how it aims, and
 // which of its spells' effects take hold here. A stand-in shows what its friend does; it never deals anything: its
 // friend's own game deals every blow, shot and spell (a hit on a copy of an NPC goes to the NPC's runner, NpcSync), so
 // one dealt here too would land twice. The game's side is src/game/RemotePlayers.cpp and src/game/PlayerActions.cpp. No
@@ -445,45 +445,183 @@ namespace StandInRules
 
 	// ---- drawn or put away ----
 
-	// A stand-in draws and puts away its weapon by its friend's graph events (Unequip, WeapEquip, a spell's draw), played
-	// as they come. If its weapon state still disagrees with its friend's (an event its graph turned away, one lost to
-	// the budget, a stand-in placed with its friend's weapon out), the game is told to draw or sheathe it, after GRACE
-	// of disagreeing while neither is under way, and no sooner than COOL after the last time.
-	class DrawFix
+	// An actor's weapon state, as the game keeps it (RE::WEAPON_STATE, static_asserted in RemotePlayers.cpp): what
+	// Actor::DrawWeaponMagicHands and the draw and sheathe animation events move it through.
+	enum class Weapon : std::uint8_t
+	{
+		kSheathed = 0,
+		kWantToDraw = 1,
+		kDrawing = 2,
+		kDrawn = 3,
+		kWantToSheathe = 4,
+		kSheathing = 5,
+	};
+
+	// The game draws and puts away an actor's weapon, spells or fists through Actor::DrawWeaponMagicHands (read from
+	// Skyrim SE 1.7.104): it asks the actor's graph for the draw or the sheathe through the game's action (ActionDraw,
+	// ActionSheathe: the graph event that fits what the actor holds, a sword, a bow, a spell, its fists) and, when the
+	// graph turns it away (its animation not done yet, say), leaves the actor wanting to (kWantToDraw, kWantToSheathe).
+	// Actor::Update asks again at its end on every update while the actor still wants to; the no-AI update a stand-in
+	// gets (UpdateNoAI) never does, so a stand-in asked once at a moment its graph was busy stayed wanting forever and
+	// its graph never drew. What the game's own update would ask, if anything: draw (true), sheathe (false), nothing.
+	[[nodiscard]] constexpr std::optional<bool> AskAgain(Weapon a_state)
+	{
+		if (a_state == Weapon::kWantToDraw) {
+			return true;
+		}
+		if (a_state == Weapon::kWantToSheathe) {
+			return false;
+		}
+		return std::nullopt;
+	}
+
+	// What a stand-in still wanting to draw or put away is told on its update: its friend's wish when known (a draw
+	// left wanting is turned to a sheathe when its friend put it away, and the other way; the game turns a wanted
+	// sheathe into drawn at once when told to draw), else what the game's own update would ask (AskAgain). Nothing when
+	// it wants nothing.
+	[[nodiscard]] constexpr std::optional<bool> FinishWish(Weapon a_state, std::optional<bool> a_friendDrawn)
+	{
+		const auto again = AskAgain(a_state);
+		return again && a_friendDrawn ? a_friendDrawn : again;
+	}
+
+	// The game puts a stand-in's weapon away on its own (rig, 2026-11-24: an Unequip event of the game's, about a second
+	// after each draw, as an NPC without a fight lowers it); a stand-in's weapon state is its friend's. The game's own
+	// event that would put it away is turned away while its friend has it out; this plugin's own events (its friend's
+	// sheathe played, a fix) pass. Every kind: sword, bow, spells, shouts and fists all go away by these events.
+	// An action its friend did that its graph turns away (a swing while its draw is still on, a cast while its hands are
+	// busy) is tried again each update for this long.
+	inline constexpr auto ACTION_RETRY = 1200ms;
+
+	[[nodiscard]] constexpr bool HoldsOffSheathe(std::string_view a_event, bool a_ours, bool a_friendDrawn)
+	{
+		return a_friendDrawn && !a_ours && (a_event == "Unequip" || a_event == "weaponSheathe");
+	}
+
+	// Skyrim SE 1.7.104: an actor's draw is only asked of its graph once the models of what its hands hold have loaded.
+	// While an equip's model load is pending (the middle-high process's hand load ids, +0x1F8 and +0x1FA, not 0xFFFF),
+	// DrawWeaponMagicHands leaves it wanting to draw without asking. Actor::OnItemEquipped (vfunc 0xB2) checks the load
+	// and, once it is done, finishes the equip: the hands' 3D and graph variables, the draw, and the ids back to 0xFFFF.
+	// A stand-in whose load stays pending past WAIT is given that call, no oftener than every COOL (nudges: the rig's
+	// equipNudges=).
+	class EquipNudge
 	{
 	public:
-		static constexpr auto GRACE = 1500ms;
-		static constexpr auto COOL = 3s;
+		static constexpr auto WAIT = 1s;
+		static constexpr auto COOL = 1s;
 
-		// a_wanted: its friend has it drawn; a_shown: the stand-in has; a_busy: the stand-in is drawing or sheathing now.
-		[[nodiscard]] bool Due(bool a_wanted, bool a_shown, bool a_busy, Clock::time_point a_now)
+		[[nodiscard]] bool Due(bool a_pending, Clock::time_point a_now)
 		{
-			if (a_wanted == a_shown || a_busy) {
+			if (!a_pending) {
 				since.reset();
 				return false;
 			}
 			if (!since) {
 				since = a_now;
 			}
-			if (a_now - *since < GRACE || (last && a_now - *last < COOL)) {
+			if (a_now - *since < WAIT || (last && a_now - *last < COOL)) {
 				return false;
 			}
 			last = a_now;
-			since.reset();
-			++fixes;
+			++nudges;
 			return true;
 		}
 
-		// A new stand-in: nothing it disagreed about before counts.
 		void Reset()
 		{
 			since.reset();
 			last.reset();
 		}
 
-		std::uint64_t fixes = 0;
+		std::uint64_t nudges = 0;
 
 	private:
+		std::optional<Clock::time_point> since;
+		std::optional<Clock::time_point> last;
+	};
+
+	// Drawn or put away, done or under way: where the state stands or is heading (kDrawing, kDrawn and kWantToDraw
+	// toward drawn).
+	[[nodiscard]] constexpr bool TowardDrawn(Weapon a_state)
+	{
+		return a_state == Weapon::kWantToDraw || a_state == Weapon::kDrawing || a_state == Weapon::kDrawn;
+	}
+
+	[[nodiscard]] constexpr bool Settled(Weapon a_state)
+	{
+		return a_state == Weapon::kDrawn || a_state == Weapon::kSheathed;
+	}
+
+	// A stand-in draws and puts away as its friend does, the game's own way: told to (DrawWeaponMagicHands) the moment
+	// its friend's drawn flag and its own weapon state part (kFirst), once it holds what its friend holds (a_ready),
+	// so it draws the friend's sword and not its fists; the game then finishes it (AskAgain). Its friend's own graph
+	// events (WeapEquip, Unequip, a spell's) are played too, as they come: whichever its graph takes first, the
+	// animation's weaponDraw or weaponSheathe event sets the state. If after that ask the state still is the other
+	// one, settled, for GRACE (something put it back: a draw turned away and given up), it is told again (kAgain), no
+	// sooner than COOL after the last time; those are counted (fixes: the rig's drawFixes=).
+	class DrawFix
+	{
+	public:
+		static constexpr auto GRACE = 1500ms;
+		static constexpr auto COOL = 3s;
+
+		enum class Ask : std::uint8_t
+		{
+			kNone,
+			kFirst,  // its friend's drawn flag changed (or a new stand-in): told now
+			kAgain,  // told before, and its state went back: told again
+		};
+
+		// a_wanted: its friend has it drawn; a_state: the stand-in's weapon state; a_ready: it holds what its friend does.
+		[[nodiscard]] Ask Due(bool a_wanted, Weapon a_state, bool a_ready, Clock::time_point a_now)
+		{
+			if (!a_ready) {
+				since.reset();
+				return Ask::kNone;
+			}
+			if (TowardDrawn(a_state) == a_wanted) {
+				// There, or on its way there (the game finishes a want: AskAgain), told or by its friend's own events:
+				// remembered as told, so its friend's next change is told at once and not left to the grace.
+				asked = a_wanted;
+				since.reset();
+				return Ask::kNone;
+			}
+			if (asked != a_wanted) {
+				asked = a_wanted;
+				since.reset();
+				last = a_now;
+				++asks;
+				return Ask::kFirst;
+			}
+			if (!Settled(a_state)) {
+				since.reset();  // sheathing while its friend draws, or the other way: told already, under way
+				return Ask::kNone;
+			}
+			if (!since) {
+				since = a_now;
+			}
+			if (a_now - *since < GRACE || (last && a_now - *last < COOL)) {
+				return Ask::kNone;
+			}
+			last = a_now;
+			since.reset();
+			++fixes;
+			return Ask::kAgain;
+		}
+
+		// A new stand-in: nothing it was told before counts (it is told its friend's state again when it is ready).
+		void Reset()
+		{
+			asked.reset();
+			since.reset();
+			last.reset();
+		}
+
+		std::uint64_t asks = 0;   // told as its friend's drawn flag changed
+		std::uint64_t fixes = 0;  // told again: the first time did not hold
+
+	private:
+		std::optional<bool>              asked;
 		std::optional<Clock::time_point> since;
 		std::optional<Clock::time_point> last;
 	};

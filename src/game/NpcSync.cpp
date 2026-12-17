@@ -185,7 +185,11 @@ namespace NpcSync
 
 		bool NotifyHook(RE::IAnimationGraphManagerHolder* a_this, const RE::BSFixedString& a_event)
 		{
+			if (RemotePlayers::HoldsOffSheathe(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str())) {
+				return false;
+			}
 			const bool taken = originalNotify(a_this, a_event);
+			RemotePlayers::TraceEvent(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str(), taken);
 			if (!taken || recording.load(std::memory_order_relaxed) == 0) {
 				return taken;
 			}
@@ -1837,6 +1841,7 @@ namespace NpcSync
 			}
 		}
 		TellCopy(a_actor, key, step, events);
+		RemotePlayers::FinishDraw(a_actor);  // a draw or a sheathe still wanted, asked again as the game's own update would
 		return true;
 	}
 
