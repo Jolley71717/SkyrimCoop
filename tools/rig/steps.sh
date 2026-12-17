@@ -509,6 +509,8 @@ step_final() {
 	done
 	expect_zero "host: never saved in the run" "$(grep -caE 'Save: saving' "$A_OUT/logdelta-host.txt")"
 	expect_zero "host: never loaded in the run" "$(grep -caE 'Load: about to load' "$A_OUT/logdelta-host.txt")"
+	echo "     vm: loads in the run: $(grep -caE 'Load: about to load' "$A_OUT/logdelta-vm.txt")"
+	expect_zero "vm: its player never died in the run (a death loads its last save)" "$(grep -caE 'about to load .*our player is dead' "$A_OUT/logdelta-vm.txt")"
 	crash_scan "final"
 }
 
