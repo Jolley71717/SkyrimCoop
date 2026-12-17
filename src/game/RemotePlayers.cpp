@@ -11,6 +11,8 @@
 #include "game/StateBuffer.h"
 #include "game/VtableHook.h"
 
+#include <cmath>
+#include <deque>
 #include <numbers>
 
 // wingdi.h makes a macro of the name of BGSDefaultObjectManager's own function.
@@ -31,6 +33,45 @@ namespace RemotePlayers
 		// A friend whose race this game lacks (a race mod only they have: their looks name race 0, FormTranslate.h) is
 		// shown as a Nord, which every game has (Skyrim.esm's NordRace).
 		constexpr RE::FormID NORD_RACE = 0x00013746;
+
+		// How far a stand-in's left foot swung under it lately, in game units (dev `standins`: stride=): whether its legs
+		// really move, which none of its graph's variables say. Looked at only while somebody asks.
+		struct Stride
+		{
+			struct Sample
+			{
+				Clock::time_point at;
+				float             ahead;
+				float             aside;
+			};
+			std::deque<Sample> samples;
+
+			void Look(RE::Actor* a_actor, Clock::time_point a_now)
+			{
+				while (!samples.empty() && a_now - samples.front().at > 800ms) {
+					samples.pop_front();
+				}
+				const auto root = a_actor->Get3D();
+				const auto foot = root ? root->GetObjectByName("NPC L Foot [Lft ]") : nullptr;
+				if (!foot) {
+					return;
+				}
+				const auto  off = foot->world.translate - root->world.translate;
+				const float heading = a_actor->GetAngleZ();
+				samples.push_back({ a_now, off.x * std::sin(heading) + off.y * std::cos(heading), off.x * std::cos(heading) - off.y * std::sin(heading) });
+			}
+
+			[[nodiscard]] std::string Read(Clock::time_point a_now) const
+			{
+				if (samples.size() < 5 || a_now - samples.back().at > 500ms) {
+					return "none";
+				}
+				const auto [back, front] = std::ranges::minmax(samples, {}, &Sample::ahead);
+				const auto [left, right] = std::ranges::minmax(samples, {}, &Sample::aside);
+				return std::format("{:.0f}", std::hypot(front.ahead - back.ahead, right.aside - left.aside));
+			}
+		};
+		Clock::time_point strideUntil{};  // main thread
 
 		struct Remote
 		{
@@ -55,6 +96,7 @@ namespace RemotePlayers
 			std::string   lastRefused;
 			Protocol::PlayerState lastDrawn;
 			bool          hasDrawn = false;
+			Stride            stride;  // main thread
 			ActorEngine::Body body;  // the update hook's alone: how the engine last moved the stand-in (ActorEngine.h)
 		};
 
@@ -155,7 +197,8 @@ namespace RemotePlayers
 		// (0x61) or MoveStop (0x62) in the actor's process' queue, and as the direction changes side MoveForward to MoveRight
 		// (0x66 to 0x69). Once every channel is polled the graph update (+BC0680) has the actor run its queue (+6B62E0,
 		// +6F31A0). Those actions are what starts the walk: they send the graph's event and set its iSyncIdleLocomotion and
-		// iSyncForwardState (+6E2250), and a graph that never had them turns moveStart and SprintStart away and slides.
+		// iSyncForwardState (+6E2250). With the value alone given after the poll a stand-in's legs ran, but its graph turned
+		// moveStart away, and SprintStart too at times.
 		//
 		// So each poll is hooked: for the time of the engine's own poll, a stand-in's process holds its friend's speed and
 		// direction. The engine then gives the graph both, and queues the actions, as for any actor. The process gets its own
@@ -757,6 +800,9 @@ namespace RemotePlayers
 			if (!remote.dressed) {
 				Dress(id, remote, actor.get());
 			}
+			if (now < strideUntil) {
+				remote.stride.Look(actor.get(), now);
+			}
 			if (eventsFromTick && actor->Is3DLoaded()) {
 				Gait::Step  step;
 				Gait::Shown was;
@@ -917,6 +963,7 @@ namespace RemotePlayers
 
 	std::string Describe()
 	{
+		strideUntil = Clock::now() + 30s;
 		std::size_t disabled = 0;
 		std::size_t deleted = 0;
 		for (const auto& grave : graveyard) {
@@ -960,18 +1007,13 @@ namespace RemotePlayers
 				float v = 0.0f;
 				return actor && actor->GetGraphVariableFloat(Name(a_name), v) ? std::vformat(a_format, std::make_format_args(v)) : std::string{ "none" };
 			};
-			// The graph walks: what the engine's MoveStart action sets on it, not what it was asked for.
-			const auto walks = [&] {
-				std::int32_t v = 0;
-				return actor && actor->GetGraphVariableInt(Name("iSyncIdleLocomotion"), v) && v != 0;
-			};
 			const auto& newest = remote.buffer.snapshots.empty() ? std::optional<Protocol::PlayerState>{} : std::optional{ remote.buffer.snapshots.back().state };
-			out += std::format(" | player {} standin={:08X} placed={} dressed={} at={} target={} graphSpeed={} graphDir={} graphSampled={} shown={}{}{}{} drawn={} refused={}{} taken={} states={} newest={} dist={}",
+			out += std::format(" | player {} standin={:08X} placed={} dressed={} at={} target={} graphSpeed={} graphDir={} graphSampled={} shown={}{}{}{} stride={} drawn={} refused={}{} taken={} states={} newest={} dist={}",
 				id, remote.standInId, remote.placed, remote.dressed ? 1 : 0, at,
 				remote.hasDrawn ? std::format("({:.0f},{:.0f},{:.0f}) speed={:.0f} dir={:.3f} flags={:#04x}", remote.lastDrawn.x, remote.lastDrawn.y, remote.lastDrawn.z, remote.lastDrawn.speed,
 					Protocol::UnpackDirection(remote.lastDrawn.direction), remote.lastDrawn.flags) : "none",
-				graphFloat("Speed", "{:.0f}"), graphFloat("Direction", "{:.3f}"), graphFloat("SpeedSampled", "{:.0f}"), walks() ? "m" : "-", remote.shown.sneaking ? "s" : "-", remote.shown.sprinting ? "r" : "-",
-				remote.shown.inAir ? "j" : "-", remote.drawn, remote.refusedEvents, remote.lastRefused.empty() ? "" : " last=" + remote.lastRefused, remote.takenEvents,
+				graphFloat("Speed", "{:.0f}"), graphFloat("Direction", "{:.3f}"), graphFloat("SpeedSampled", "{:.0f}"), remote.shown.moving ? "m" : "-", remote.shown.sneaking ? "s" : "-", remote.shown.sprinting ? "r" : "-",
+				remote.shown.inAir ? "j" : "-", remote.stride.Read(Clock::now()), remote.drawn, remote.refusedEvents, remote.lastRefused.empty() ? "" : " last=" + remote.lastRefused, remote.takenEvents,
 				remote.buffer.snapshots.size(),
 				newest ? std::format("({:.0f},{:.0f},{:.0f}) in {:08X}", newest->x, newest->y, newest->z, newest->cell ? newest->cell : newest->worldspace) : "none",
 				here && newest ? std::format("{:.0f}", SameSpace(*here, *newest) ? Distance(*here, *newest) : -1.0f) : "?");
