@@ -46,7 +46,7 @@ namespace WorldObjects
 	// The session ended.
 	void Clear();
 
-	// Developer channel: `refs` (counts), `refs near [radius]` (this class's loaded references near our player), `ref
+	// Developer channel: `refs` (counts), `refs near [radius [kind]]` (this class's loaded references near our player), `ref
 	// <hex id>` (one reference), `use <hex id>` (our player uses it, as the activate key does).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 	[[nodiscard]] std::string One(std::string_view a_args);

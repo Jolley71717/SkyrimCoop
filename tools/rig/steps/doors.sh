@@ -273,7 +273,7 @@ step_doors() {
 
 	section "mechanisms: a friend's use is made by their stand-in"
 	if doors_coc "$DOORS_MECH_CELL"; then
-		list=$(dc vm "refs near $DOORS_MECH_NEAR")
+		list=$(dc vm "refs near $DOORS_MECH_NEAR mechanism")
 		if id=$(doors_pick "$list" mechanism "$DOORS_MECH_NAME"); then
 			doors_use vm "$id"
 			doors_use host "$id"
