@@ -496,6 +496,55 @@ namespace NpcRules
 		std::uint64_t     dropped = 0;
 	};
 
+	// ---- its runner's events its graph turned away ----
+
+	// The last few names of a copy's runner's events its graph turned away, oldest first, for the dev reply
+	// (refusedLast=): one word, the names joined by commas, a space or a comma in a name made an underscore; "none" before
+	// any.
+	class RecentNames
+	{
+	public:
+		static constexpr std::size_t MAX = 4;
+
+		void Add(std::string_view a_name)
+		{
+			std::string name{ a_name.substr(0, Protocol::MAX_EVENT_NAME) };
+			std::ranges::replace_if(name, [](char a_c) { return a_c == ' ' || a_c == ','; }, '_');
+			names.push_back(std::move(name));
+			while (names.size() > MAX) {
+				names.pop_front();
+			}
+		}
+
+		[[nodiscard]] std::string Line() const
+		{
+			if (names.empty()) {
+				return "none";
+			}
+			std::string out;
+			for (const auto& name : names) {
+				out += out.empty() ? "" : ",";
+				out += name.empty() ? "_" : name;
+			}
+			return out;
+		}
+
+	private:
+		std::deque<std::string> names;
+	};
+
+	// Each turned-away event is logged with the copy's graph state, the first REFUSALS_LOGGED of each copy and no more
+	// than REFUSALS_LOGGED_ALL in a session: how many of a_new more to log, a_copy and a_all logged so far.
+	inline constexpr std::uint64_t REFUSALS_LOGGED = 12;
+	inline constexpr std::uint64_t REFUSALS_LOGGED_ALL = 200;
+
+	[[nodiscard]] constexpr std::size_t RefusalsToLog(std::uint64_t a_copy, std::uint64_t a_all, std::size_t a_new)
+	{
+		const auto copyLeft = a_copy < REFUSALS_LOGGED ? REFUSALS_LOGGED - a_copy : 0;
+		const auto allLeft = a_all < REFUSALS_LOGGED_ALL ? REFUSALS_LOGGED_ALL - a_all : 0;
+		return static_cast<std::size_t>((std::min)({ copyLeft, allLeft, static_cast<std::uint64_t>(a_new) }));
+	}
+
 	// A spawn's copy that lies dead here (a summoned or commanded dragon, shot down) is kept, though its runner sends no
 	// more states for it, while our player is in its space within MIRROR_WITHIN of it, for at most SPAWN_BODY_KEEP. Its own
 	// death scripts run here as a load-order NPC's body's do (a dragon's soul absorbed once our player comes near, its skin

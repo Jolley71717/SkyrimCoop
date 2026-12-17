@@ -382,7 +382,11 @@ npcs_fight() {
 	if wait_until "$NPC_FIGHT_WAIT" _npcs_fight_played "$watcher" "$key" "$p0" "$runner"; then
 		played=$(npc_col "$(_npcs_rows "$watcher")" "$key" 8); refused=$(npc_col "$(_npcs_rows "$watcher")" "$key" 9)
 		pass "$label: the copy played its runner's events" "$key: played $p0 -> $played (refused $refused)"
-		expect_le "$label: the copy turns away fewer of its runner's events than it plays" "$((refused))" "$((played - p0))" "refused, of $((played - p0)) played"
+		# which ones it turned away (the plugin's log says each with the copy's graph state: "turned away its runner's"),
+		# and how often it was told to draw or put away as its runner has it
+		one=$(dc "$watcher" "npcs $key")
+		expect_le "$label: the copy turns away fewer of its runner's events than it plays" "$((refused))" "$((played - p0))" \
+			"refused, of $((played - p0)) played (last turned away: $(field refusedLast "$one"); drawAsks $(field drawAsks "$one"), drawFixes $(field drawFixes "$one"), weapon $(field weapon "$one"))"
 	else
 		sent1=$(field actionsSent "$(dc "$runner" npcs)")
 		if [ "$NPCS_FOUGHT" != 1 ]; then
