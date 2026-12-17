@@ -29,7 +29,7 @@ NEAR=${NEAR:-1500}                       # units: two players further apart than
 # stand-in at rest. Runs, a sprint along the road, then two walks back; the host's last one stops short of where its first
 # leg ends, so that leg is a real one when the route is walked again. Another SMOKE_CELL needs its own legs.
 MOVE_LEGS_VM=${MOVE_LEGS_VM:-"@17290,-46700,1.0 @17290,-47347,1.0 @18550,-47347,1.0,sprint @17900,-47347,0.35 @17290,-47347,0.35"}
-MOVE_LEGS_HOST=${MOVE_LEGS_HOST:-"@17290,-47480,1.0 @18550,-47480,1.0,sprint @17900,-47480,0.35 @17600,-47480,0.35"}
+MOVE_LEGS_HOST=${MOVE_LEGS_HOST:-"@17290,-47480,1.0 @18450,-47440,1.0,sprint @17900,-47480,0.35 @17600,-47480,0.35"}
 # The limits a stand-in is held to. A friend's state is drawn about 100 ms late (src/game/StateBuffer.h), about 40 u at a
 # run; the samples of the two games are not taken at the same moment either.
 LIMIT_REST=${LIMIT_REST:-60}            # u: the stand-in from its friend once both stand still
@@ -40,7 +40,7 @@ LIMIT_FOLLOW=${LIMIT_FOLLOW:-80}        # %: the stand-in covers at least this m
 LIMIT_LEGS=${LIMIT_LEGS:-50}            # %: of the samples where the friend moves, the stand-in's graph Speed is above 0 in this many
 LIMIT_JOIN_MS=${LIMIT_JOIN_MS:-20000}   # ms: a join slower than this is a WARN
 LIMIT_SPRINT=${LIMIT_SPRINT:-50}        # %: of the samples where the friend sprints, the stand-in shows a sprint (shown r) in this many
-MIN_SPRINT_SAMPLES=${MIN_SPRINT_SAMPLES:-4}  # a sprint leg with fewer samples where the friend sprints is not judged (RIG)
+MIN_SPRINT_SAMPLES=${MIN_SPRINT_SAMPLES:-3}  # a sprint leg with fewer samples where the friend sprints is not judged (RIG)
 LIMIT_FALSE_SPRINT=${LIMIT_FALSE_SPRINT:-10}  # %: in a leg with no sprint, the stand-in shows one in at most this many samples
 LIMIT_HEADING=${LIMIT_HEADING:-0.15}    # rad: at rest, the stand-in faces within this of the way its friend faces
 MIN_TICK_RATE=${MIN_TICK_RATE:-20}      # ticks/s: a game slower than this (a display asleep, a starved machine) is the rig's fault
@@ -355,8 +355,8 @@ move_leg() {
 	r=$(dc "$mover" "walkto $tx $ty $speed $radius 60")
 	[[ $r == walking* ]] || { rig_broken input "$label: the walk" "$mover's walkto refused: $r"; return; }
 	f=$A_OUT/samples-${label//[ ()]/-}.csv; echo "i,mx,my,mz,mspeed,sx,sy,sz,sgraph,msprint,sshown" > "$f"
-	# a sprint leg is short in time: no pause between its samples (each costs three dev-channel calls)
-	local pause=0.5 most=60; [ "$how" = sprint ] && { pause=0; most=150; }
+	# a sprint leg is short in time: no pause between its samples, and the walk's end is asked for at every third only
+	local pause=0.2 most=90 ask=1; [ "$how" = sprint ] && { pause=0; most=180; ask=3; }
 	for ((k = 1; k <= most; k++)); do
 		mp=$(dc "$mover" where); sp=$(dc "$watcher" standins)
 		if [ "$how" = sprint ]; then
@@ -365,12 +365,16 @@ move_leg() {
 		fi
 		m=$(xyz 'pos=' "$mp"); s=$(xyz ' at=' "$sp"); m=${m:-"  "}; s=${s:-"  "}   # a missing place keeps its three columns
 		echo "$k,${m// /,},$(field speed "$mp"),${s// /,},$(field graphSpeed "$sp"),$(field graphSprint "$mp"),$(field shown "$sp")" >> "$f"
-		st=$(dc "$mover" walkto); [[ $st == "not walking"* ]] && break
+		[ $((k % ask)) = 0 ] && { st=$(dc "$mover" walkto); [[ $st == "not walking"* ]] && break; }
 		[ "$pause" = 0 ] || sleep "$pause"
 	done
 	still "$mover"; sleep 2
 	st0=$(dc "$mover" walkto)
 	stats=$(move_stats "$f"); echo "     $label: $stats (samples in $f)"
+	if [ "$how" = sprint ]; then   # what both games say of the sprint once it is over, for a stand-in that goes on with it
+		echo "     $label, after: $mover: $(dc "$mover" where | cut -c1-320)"
+		echo "     $label, after: $watcher: $(dc "$watcher" standins | cut -c1-600)"
+	fi
 	# the walk is the rig's input: one that never got going is a rig fault, and the step runs once more
 	r=$(dist2 "$p0" "$(pos_of "$mover")")
 	if ! is_num "$r" || [ "$r" -lt $((want / 2)) ]; then
@@ -382,6 +386,9 @@ move_leg() {
 	expect_le "$label: mean distance stand-in to friend while moving" "$(field mean "$stats")" "$LIMIT_MEAN" u
 	warn_gt "$label: mean distance stand-in to friend while moving (soft)" "$(field mean "$stats")" "$SOFT_MEAN" u
 	expect_le "$label: largest distance stand-in to friend while moving" "$(field max "$stats")" "$LIMIT_MAX" u
+	if [ "$(field moving "$stats")" -lt 2 ] 2>/dev/null; then
+		rig_fault walk "$label: the stand-in's legs" "fewer than 2 samples of $mover moving: the leg is too short to judge"; return
+	fi
 	expect_ge "$label: the stand-in's legs move (graph Speed above 0 while its friend moves)" "$(field legs "$stats")" "$LIMIT_LEGS" %
 	if [ "$how" = sprint ]; then sprint_judge "$label" "$mover" "$stats"
 	else
