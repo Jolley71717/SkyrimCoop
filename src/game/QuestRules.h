@@ -471,7 +471,8 @@ namespace QuestRules
 		kFarPast,     // ... said as the session's word (a join, a load: no friend did it now): dropped, not made
 		kPassed,      // a stage below the current one of a quest started here: this game went past it (done, or a
 		              // branch it did not take), so it is never set again (its fragment would run twice): dropped
-		kNotStarted,  // an objective or end of a quest not started here (its stages bring it, or were not made): dropped
+		kNotStarted,  // an objective or end of a quest not started here (its stages bring it, or were not made), or a stage
+		              // of one that was over in the host's world before the session: dropped, never played through here
 	};
 
 	[[nodiscard]] constexpr std::string_view VerdictName(Verdict a_verdict)
@@ -513,6 +514,9 @@ namespace QuestRules
 		}
 		if (a_entry.kind != Entry::kStage) {
 			return a_here.started ? Verdict::kMake : Verdict::kNotStarted;
+		}
+		if (a_entry.value == Entry::OVER && !a_here.started) {
+			return Verdict::kNotStarted;
 		}
 		if (a_here.started && a_entry.index < a_here.current) {
 			return Verdict::kPassed;
@@ -777,7 +781,7 @@ namespace QuestRules
 
 	// The entries of a snapshot, in the order a game behind makes them: quest by quest (by form ID), each one's stages
 	// in ascending order (the order a quest's own scripts set them, nearly always), then its objectives that are not
-	// dormant, then its end.
+	// dormant, then its end. The stages of a quest that has ended say so (Entry::OVER).
 	[[nodiscard]] inline std::vector<Entry> Snapshot(std::vector<QuestRead> a_quests)
 	{
 		std::ranges::sort(a_quests, {}, &QuestRead::questId);
@@ -789,8 +793,9 @@ namespace QuestRules
 			std::ranges::sort(q.done);
 			const auto [first, last] = std::ranges::unique(q.done);
 			q.done.erase(first, last);
+			const std::uint8_t over = q.completed || q.failed ? Entry::OVER : 0;
 			for (const auto stage : q.done) {
-				out.push_back({ q.questId, Entry::kStage, stage, 0 });
+				out.push_back({ q.questId, Entry::kStage, stage, over });
 			}
 			const auto rest = ObjectivesAndEnd(std::move(q));
 			out.insert(out.end(), rest.begin(), rest.end());

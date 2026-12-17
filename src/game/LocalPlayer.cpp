@@ -209,8 +209,12 @@ namespace LocalPlayer
 		const bool hasSneak = player->GetGraphVariableBool("IsSneaking", sneaking);
 		float      graphSpeed = -1.0f;
 		const bool hasSpeed = player->GetGraphVariableFloat("Speed", graphSpeed);
-		return std::format("cell={:08X} world={:08X} pos=({:.0f},{:.0f},{:.0f}) heading={:.3f} speed={:.0f} graphSpeed={} dir={} pitch={} flags={:#04x} graphSprint={} graphSneak={} menus={}",
+		// Why a sprint does not start: the sprint button's toggle (+7B3B40 flips it; +761490 clears it with the stick not
+		// forward or with no stamina), and the stamina.
+		const bool  asked = player->GetPlayerFlags().isSprinting;
+		const float stamina = player->AsActorValueOwner()->GetActorValue(RE::ActorValue::kStamina);
+		return std::format("cell={:08X} world={:08X} pos=({:.0f},{:.0f},{:.0f}) heading={:.3f} speed={:.0f} graphSpeed={} dir={} pitch={} flags={:#04x} graphSprint={} graphSneak={} sprintAsked={} stamina={:.0f} menus={}",
 			state->cell, state->worldspace, state->x, state->y, state->z, state->heading, state->speed, hasSpeed ? std::format("{:.0f}", graphSpeed) : "none",
-			state->direction, state->pitch, state->flags, hasSprint ? (sprinting ? "1" : "0") : "none", hasSneak ? (sneaking ? "1" : "0") : "none", OpenMenus());
+			state->direction, state->pitch, state->flags, hasSprint ? (sprinting ? "1" : "0") : "none", hasSneak ? (sneaking ? "1" : "0") : "none", asked ? 1 : 0, stamina, OpenMenus());
 	}
 }

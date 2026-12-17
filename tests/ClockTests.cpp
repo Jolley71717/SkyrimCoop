@@ -331,6 +331,23 @@ TEST("clock rules: the first report lines the hours up, moving the day count wit
 	CHECK(follower.lineUps == 1u);
 }
 
+TEST("clock rules: clocks a little apart are lined up when a friend joins, and left alone after")
+{
+	// The first rig run's: 11.014 and 10.793, under the drift, and a join left them so for good.
+	Follower forward;
+	const auto set = forward.Follow(Owner(11.014f, 10.4589f), 10.793f, 3.4497);
+	REQUIRE(set);
+	CHECK(Near(set->hour, 11.014, 1e-3));
+	CHECK(forward.lineUps == 1u);
+	Follower back;
+	const auto earlier = back.Follow(Owner(10.793f, 10.4497f), 11.014f, 3.4589);
+	REQUIRE(earlier);
+	CHECK(Near(earlier->hour, 10.793, 1e-3));
+	Follower level;
+	CHECK(!level.Follow(Owner(10.793f, 10.4497f), 10.80f, 3.45));  // within a game minute
+	CHECK(level.lineUps == 1u);
+}
+
 TEST("clock rules: the owner's sleep is followed by the day count, through midnight one day at a time")
 {
 	// Lined up at 20:00; the owner sleeps eight hours, to 04:00 of its next day.

@@ -32,6 +32,7 @@ namespace
 	constexpr std::uint8_t Type(MT a_type) { return static_cast<std::uint8_t>(a_type); }
 
 	QuestEntry Stage(std::uint32_t a_quest, std::uint16_t a_stage) { return { a_quest, QuestEntry::kStage, a_stage, 0 }; }
+	QuestEntry Over(std::uint32_t a_quest, std::uint16_t a_stage) { return { a_quest, QuestEntry::kStage, a_stage, QuestEntry::OVER }; }
 	QuestEntry Objective(std::uint32_t a_quest, std::uint16_t a_index, std::uint8_t a_state, std::uint16_t a_at = 0) { return { a_quest, QuestEntry::kObjective, a_index, a_state, a_at }; }
 	QuestEntry Completed(std::uint32_t a_quest) { return { a_quest, QuestEntry::kCompleted, 0, 0 }; }
 	QuestEntry Failed(std::uint32_t a_quest) { return { a_quest, QuestEntry::kFailed, 0, 0 }; }
@@ -97,6 +98,10 @@ TEST("quests: a batch goes to the server and back, its reporter named on the way
 TEST("quests: a batch that can't be read is none: empty, a kind not known, a state or an answer out of range, short or long")
 {
 	CHECK(!Protocol::DecodeQuestBatch(Report({})));  // empty
+	const auto over = Protocol::DecodeQuestBatch(Report({ Over(0x10, 5) }));
+	REQUIRE(over);
+	CHECK(over->entries[0] == Over(0x10, 5));
+	CHECK(!Protocol::DecodeQuestBatch(Report({ QuestEntry{ 0x10, QuestEntry::kStage, 5, 2 } })));
 	auto packet = Report({ Stage(0x10, 5) });
 	auto bad = packet;
 	bad[1 + 1 + 4] = static_cast<std::uint8_t>(QuestEntry::KIND_MAX + 1);  // type, count, questId, then the kind
@@ -208,6 +213,13 @@ TEST("quest book: a stage once done stays done, and the same stage again is not 
 	QuestEntry out;
 	CHECK(book.Report(Stage(0x10, 10), out) == QuestBook::Take::kNews);
 	CHECK(out == Stage(0x10, 10));
+	CHECK(book.Report(Over(0x10, 10), out) == QuestBook::Take::kSame);
+	CHECK(out == Stage(0x10, 10));  // done in the session: it stays so
+	{
+		QuestBook before;
+		CHECK(before.Report(Over(0x11, 10), out) == QuestBook::Take::kNews);
+		CHECK(before.All().at(0) == Over(0x11, 10));
+	}
 	CHECK(book.Report(Stage(0x10, 10), out) == QuestBook::Take::kSame);
 	CHECK(book.Report(Stage(0x10, 5), out) == QuestBook::Take::kNews);  // a lower stage is a stage too
 	CHECK(book.Report({ 0x10, QuestEntry::kStage, 20, 9 }, out) == QuestBook::Take::kNews);
@@ -580,6 +592,10 @@ TEST("quest judge: made only where this game shares the quest and is behind; a m
 	CHECK(Judge(Stage(1, 10), 2, at30) == Verdict::kPassed);
 	CHECK(Judge(Stage(1, 40), 2, at30) == Verdict::kMake);
 	CHECK(Judge(Stage(1, 10), 0, at30) == Verdict::kPassed);
+	// A quest over before the session: caught up with by a game that is in it, never played through by one that is not.
+	CHECK(Judge(Over(1, 10), 0, shared) == Verdict::kNotStarted);
+	CHECK(Judge(Over(1, 10), 0, at30) == Verdict::kPassed);
+	CHECK(Judge(Over(1, 200), 0, at30) == Verdict::kMake);
 	CHECK(QuestRules::VerdictName(Verdict::kPassed) == "passed");
 }
 
@@ -930,7 +946,7 @@ TEST("quest snapshot: quest by quest, stages ascending and once each, then the o
 	reads.push_back({ .questId = 0x10, .done = { 5 }, .objectives = {}, .failed = true });
 	reads.push_back({ .questId = 0xFF000001, .done = { 5 } });  // runtime: never said
 	const auto out = QuestRules::Snapshot(reads);
-	const std::vector<QuestEntry> want{ Stage(0x10, 5), Failed(0x10), Stage(0x20, 10), Stage(0x20, 20), Stage(0x20, 30), Objective(0x20, 1, 3, 30), Completed(0x20) };
+	const std::vector<QuestEntry> want{ Over(0x10, 5), Failed(0x10), Over(0x20, 10), Over(0x20, 20), Over(0x20, 30), Objective(0x20, 1, 3, 30), Completed(0x20) };
 	CHECK(out == want);
 }
 
