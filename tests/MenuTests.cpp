@@ -261,13 +261,14 @@ TEST("menu: a password is seen only while it is typed")
 	(void)Select(model, world, "settings");
 	const auto shown = model.Show(world);
 	CHECK(RowOf(shown, "set:sPassword")->value == Text::Get("value.set"));
-	CHECK(RowOf(shown, "set:sPassword")->personal);
+	CHECK(!RowOf(shown, "set:sPassword")->personal);  // "Set" gives nothing away
 	for (const auto& row : shown.rows) {
 		CHECK(row.value.find("sweetroll") == std::string::npos);
 	}
 	(void)Select(model, world, "set:sPassword");
 	REQUIRE(model.Typing());
 	CHECK(RowOf(model.Show(world), "set:sPassword")->value == "sweetroll_");
+	CHECK(RowOf(model.Show(world), "set:sPassword")->personal);
 	for (int i = 0; i < 20; ++i) {
 		(void)model.Press(Key::kErase, world);
 	}
