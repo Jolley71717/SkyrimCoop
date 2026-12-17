@@ -377,11 +377,23 @@ namespace RemotePlayers
 		std::atomic<std::uint64_t> posesKept{ 0 };  // picks not made for stand-ins (dev `standins`: posesKept=)
 		std::atomic<std::uint64_t> freed{ 0 };      // graphs freed by FreeStuck (freed=)
 
+		// A stand-in of ours, in the world or on its way out, by its form id too: the game may have put another actor where a
+		// freed one was. Under lock.
+		bool IsOurs(RE::Actor* a_actor)
+		{
+			if (const auto gone = retiring.find(a_actor); gone != retiring.end() && gone->second == a_actor->GetFormID()) {
+				return true;
+			}
+			const auto it = byActor.find(a_actor);
+			const auto player = it != byActor.end() ? players.find(it->second) : players.end();
+			return player != players.end() && player->second.standInId == a_actor->GetFormID();
+		}
+
 		void IdlePickHook(RE::AIProcess* a_process, RE::Actor* a_actor)
 		{
 			if (a_actor && watched.load(std::memory_order_relaxed) != 0) {
 				std::scoped_lock l{ lock };
-				if (byActor.contains(a_actor) || retiring.contains(a_actor)) {
+				if (IsOurs(a_actor)) {
 					posesKept.fetch_add(1, std::memory_order_relaxed);
 					return;
 				}
