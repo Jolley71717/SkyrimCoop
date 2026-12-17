@@ -1,8 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 // How a stand-in leaves the world: in two steps, never both in one frame (RemotePlayers' graveyard).
 //
@@ -61,4 +64,97 @@ namespace Retire
 	{
 		return a_facts.sinceDisabled && a_facts.has3D && *a_facts.sinceDisabled >= LOAD_WAIT;
 	}
+
+	// The bodies the game took back before they were deleted, by form id. When a cell unloads (our player travelled far
+	// away) the game takes its actors' handles away and puts them by with the cell's changes, and it makes them again,
+	// ids and all, when the cell next loads: a second body of a friend, which nobody held (seen on the rig: the host went
+	// to Whiterun and back, and its friend's old stand-in stood in Riverwood again). So each is remembered, and sent out
+	// as soon as it is back. A save made meanwhile keeps it with the cell: the co-save names these too.
+	//
+	// The same holds for every actor this game placed: the unload (+2DC620) asks nothing about what an actor is, only
+	// whether it is the player or persistent, and all are placed non-persistent. So the copies of other games' spawns and
+	// made NPCs are remembered here as well, each with the base it was placed from.
+	class Lost
+	{
+	public:
+		static constexpr std::size_t MOST = 256;  // the oldest is forgotten past it (the co-save takes 1024 ids)
+
+		struct Body
+		{
+			std::uint32_t id = 0;
+			std::uint32_t base = 0;  // the base of the actor as it was placed; 0: a stand-in (any preset)
+
+			bool operator==(const Body&) const = default;
+		};
+
+		void Add(std::uint32_t a_id, std::uint32_t a_base = 0)
+		{
+			if (a_id == 0 || std::ranges::find(bodies, a_id, &Body::id) != bodies.end()) {
+				return;
+			}
+			if (bodies.size() >= MOST) {
+				bodies.erase(bodies.begin());
+			}
+			bodies.push_back({ a_id, a_base });
+		}
+
+		// The id is a new actor's now (this game just placed one with it): it is no lost body's.
+		void Forget(std::uint32_t a_id)
+		{
+			std::erase_if(bodies, [&](const Body& a_body) { return a_body.id == a_id; });
+		}
+
+		enum class Look
+		{
+			kAway,    // not in the world: kept
+			kBack,    // back, and nobody's: send it out
+			kNotOurs  // the id is another thing's now, or a stand-in that is held: forgotten
+		};
+
+		// What one is now, from what the game says of its id.
+		struct Facts
+		{
+			bool standIn = false;  // it was a stand-in: its base (a preset) is enough to know it by
+			bool form = false;     // the id names something in the game now
+			bool idInUse = false;  // the game keeps the id for something in its changes (+618130)
+			bool ours = false;     // it names an actor of the base ours had
+			bool held = false;     // and it is one we hold, or one already on its way out
+			bool here = false;     // with a handle and a cell: it stands in the world
+		};
+
+		// A run-time id the game let go of altogether may be given to a new actor (+1BD9F0 lowers the next one to give), but
+		// never while the changes hold it (+1BDA30 skips those). A copy's base is any NPC's, so a copy is waited for only
+		// while its id is kept for it: an NPC the game makes later with a freed id is never taken for ours.
+		[[nodiscard]] static constexpr Look Judge(const Facts& a_facts)
+		{
+			if (!a_facts.form) {
+				return a_facts.standIn || a_facts.idInUse ? Look::kAway : Look::kNotOurs;
+			}
+			if (!a_facts.ours || a_facts.held) {
+				return Look::kNotOurs;
+			}
+			return a_facts.here ? Look::kBack : Look::kAway;
+		}
+
+		// a_look: what each one is now. Those back are taken off the list and given.
+		template <class Fn>
+		[[nodiscard]] std::vector<std::uint32_t> Returned(Fn&& a_look)
+		{
+			std::vector<std::uint32_t> back;
+			std::erase_if(bodies, [&](const Body& a_body) {
+				const Look look = a_look(a_body);
+				if (look == Look::kBack) {
+					back.push_back(a_body.id);
+				}
+				return look != Look::kAway;
+			});
+			return back;
+		}
+
+		[[nodiscard]] const std::vector<Body>& All() const { return bodies; }
+		void Clear() { bodies.clear(); }
+
+	private:
+		std::vector<Body> bodies;
+	};
 }

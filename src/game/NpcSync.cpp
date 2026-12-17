@@ -118,6 +118,7 @@ namespace NpcSync
 			// never placed, never taken out, only let go of
 			bool                  twin = false;
 			Clock::time_point     placedAt{};
+			RE::FormID            placedBase = 0;  // the base of the actor we placed, as the game made it
 			Clock::time_point     placeAfter{};
 			std::optional<Protocol::NpcGear> gear;
 			bool                  geared = false;
@@ -271,7 +272,12 @@ namespace NpcSync
 		// Copies we placed of a friend's made NPC, ours since its maker let go of it while it stood here (MadeRules::
 		// LetGo::kAdopt): placed by this game, so taken out before every save, when it leaves our loaded world, and at the
 		// session's end, as a copy is.
-		std::map<RE::FormID, RE::ActorHandle> adopted;
+		struct Adoptee
+		{
+			RE::ActorHandle handle;
+			RE::FormID      base = 0;  // of the actor as it was placed (RemotePlayers::PutBy)
+		};
+		std::map<RE::FormID, Adoptee> adopted;
 		std::vector<Protocol::NpcMade>        madeToSay;  // said with the next frame's messages
 		struct MadeCounts
 		{
@@ -800,6 +806,9 @@ namespace NpcSync
 				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} taken away ({})", a_copy.actorId, a_key.spawner, a_key.id, a_why);
 			} else if (actor) {
 				LetCopyGo(actor.get());
+			} else if (a_copy.spawned && a_copy.actorId != 0) {
+				RemotePlayers::PutBy(a_copy.actorId, a_copy.placedBase);
+				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} left with its cell ({}): taken out if it comes back", a_copy.actorId, a_key.spawner, a_key.id, a_why);
 			}
 			copyByActor.erase(actor.get());
 			a_copy.handle = {};
@@ -824,6 +833,7 @@ namespace NpcSync
 			if (!actor) {
 				return nullptr;
 			}
+			RemotePlayers::NotPutBy(actor->GetFormID());
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
 			actor->SetHeading(a_at.heading);
 			// Another game's summon: nothing to say to it here.
@@ -1213,6 +1223,8 @@ namespace NpcSync
 					if (actor && !gone) {
 						RemotePlayers::TakeOut(actor.get(), a_now);
 						logs::info("NPCs: {:08X}, a friend's made NPC kept here, left our loaded world: taken out", it->first);
+					} else if (!actor) {
+						RemotePlayers::PutBy(it->first, adoptedIt->second.base);
 					}
 					++madeCounts.adoptedOut;
 					adopted.erase(adoptedIt);
@@ -1743,7 +1755,7 @@ namespace NpcSync
 									adoptee.rules.source = their->second.source;
 									adoptee.rules.adopted = true;
 									ourMade[copy.actorId] = adoptee;
-									adopted[copy.actorId] = held->GetHandle();
+									adopted[copy.actorId] = { held->GetHandle(), copy.placedBase };
 									++madeCounts.adopted;
 									logs::info("NPCs: player {}'s made NPC {:08X} is nobody's now and stands here: our copy {:08X} of it is kept as ours{}", key.spawner, key.id,
 										copy.actorId, held->IsDead() ? " (a body)" : "");
@@ -1922,6 +1934,7 @@ namespace NpcSync
 					copy.actorId = actor->GetFormID();
 					copy.spawned = true;
 					copy.placedAt = a_now;
+					copy.placedBase = actor->GetObjectReference() ? actor->GetObjectReference()->GetFormID() : 0;
 					copy.geared = false;
 					copy.mirror = true;
 					copyByActor[actor] = job.key;
@@ -2596,8 +2609,11 @@ namespace NpcSync
 		// Copies of friends' made NPCs kept as ours were placed by this game: they go as copies do. Our own made NPCs stay
 		// our world's (each its quest's or script's), never touched.
 		const auto now = Clock::now();
-		for (const auto& [id, handle] : adopted) {
-			if (const auto actor = handle.get(); actor && actor->GetFormID() == id && !actor->IsDeleted()) {
+		for (const auto& [id, kept] : adopted) {
+			const auto actor = kept.handle.get();
+			if (!actor) {
+				RemotePlayers::PutBy(id, kept.base);
+			} else if (actor->GetFormID() == id && !actor->IsDeleted()) {
 				RemotePlayers::TakeOut(actor.get(), now);
 			}
 		}
@@ -3177,8 +3193,11 @@ namespace NpcSync
 		// are (the stand-ins' save guard names them), their ends said so the friends' copies of them go too.
 		const auto  now = Clock::now();
 		std::size_t out = 0;
-		for (const auto& [id, handle] : adopted) {
-			if (const auto actor = handle.get(); actor && actor->GetFormID() == id && !actor->IsDeleted()) {
+		for (const auto& [id, kept] : adopted) {
+			const auto actor = kept.handle.get();
+			if (!actor) {
+				RemotePlayers::PutBy(id, kept.base);  // before the stand-ins' save guard, which names these too
+			} else if (actor->GetFormID() == id && !actor->IsDeleted()) {
 				RemotePlayers::TakeOut(actor.get(), now);
 				++out;
 			}

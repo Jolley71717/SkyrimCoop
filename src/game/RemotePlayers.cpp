@@ -370,6 +370,9 @@ namespace RemotePlayers
 			const RE::TESNPC* copy = nullptr;
 		};
 		std::vector<Grave> graveyard;
+		// The bodies the game took back with their cell, which it makes again when the cell loads (main thread).
+		Retire::Lost  lost;
+		std::uint64_t lostBack = 0;  // of them, those that came back and were sent out
 
 		// Actors this game placed (stand-ins, and copies of other games' spawns) taken out of the world for the save being
 		// written, for the co-save: each one's form id and its base's; and those the co-save of a loaded save named,
@@ -1461,6 +1464,22 @@ namespace RemotePlayers
 			return npc && npc->IsPreset();
 		}
 
+		bool IsCurrentStandIn(const RE::Actor* a_actor);
+
+		// Whether a_base is a body's that was placed from a_placed (a form id; 0: a stand-in). A stand-in's may be its
+		// preset or the copy of it that has its friend's face; an NPC placed from a leveled list stands on a base made as
+		// the game ran, another one each time it is made.
+		bool IsBodyBase(const RE::TESBoundObject* a_base, RE::FormID a_placed)
+		{
+			if (!a_base) {
+				return false;
+			}
+			if (a_placed == 0 || IsStandInBase(RE::TESForm::LookupByID<RE::TESNPC>(a_placed))) {
+				return IsStandInBase(a_base);
+			}
+			return a_base->GetFormID() == a_placed || (FormIds::IsRuntime(a_placed) && FormIds::IsRuntime(a_base->GetFormID()) && a_base->Is(RE::FormType::NPC));
+		}
+
 		bool InGraveyard(RE::FormID a_id)
 		{
 			return std::ranges::any_of(graveyard, [&](const Grave& a_grave) { return a_grave.id == a_id; });
@@ -1514,6 +1533,23 @@ namespace RemotePlayers
 			++presetsPutBack;
 		}
 
+		// What a lost body's id is now (Retire::Lost::Judge). One with no handle or cell is still being taken back (+2DC620
+		// takes the handles; the object may stay listed for a while).
+		Retire::Lost::Look LookAtLost(const Retire::Lost::Body& a_body)
+		{
+			const auto form = RE::TESForm::LookupByID(a_body.id);
+			const auto actor = form ? form->As<RE::Actor>() : nullptr;
+			const auto changes = RE::BGSSaveLoadGame::GetSingleton();
+			return Retire::Lost::Judge({
+				.standIn = a_body.base == 0 || IsStandInBase(RE::TESForm::LookupByID<RE::TESNPC>(a_body.base)),
+				.form = form != nullptr,
+				.idInUse = changes && changes->IsFormIDInUse(a_body.id),
+				.ours = actor && IsBodyBase(actor->GetObjectReference(), a_body.base),
+				.held = actor && (IsCurrentStandIn(actor) || actor->IsDeleted() || InGraveyard(a_body.id)),
+				.here = actor && actor->IsHandleValid() && actor->GetParentCell(),
+			});
+		}
+
 		void LetGo(const Grave& a_grave)
 		{
 			std::scoped_lock l{ lock };
@@ -1535,6 +1571,9 @@ namespace RemotePlayers
 				if (!actor || actor->GetFormID() != a_grave.id) {
 					logs::info("Players: stand-in {:08X} is gone{} (the game let go of it)", a_grave.id, a_grave.deleted ? "" : " before it was deleted");
 					LetGo(a_grave);
+					if (!a_grave.deleted) {
+						lost.Add(a_grave.id, a_grave.base);  // its cell's changes may have it: it would come back with the cell
+					}
 					return true;
 				}
 				if (a_save) {
@@ -1600,6 +1639,8 @@ namespace RemotePlayers
 				a_remote.body = {};
 				SendOut(actor.get(), a_remote.placedAt);
 				logs::info("Players: player {}'s stand-in {:08X} taken away ({})", a_id, a_remote.standInId, a_why);
+			} else {
+				lost.Add(a_remote.standInId);
 			}
 			{
 				std::scoped_lock l{ lock };
@@ -1763,6 +1804,7 @@ namespace RemotePlayers
 				a_remote.placeAfter = Clock::now() + 30s;
 				return;
 			}
+			lost.Forget(actor->GetFormID());
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
 			actor->SetHeading(a_at.heading);
 			// Nothing a player does to a stand-in reaches the preset NPC under it: talking, pickpocketing, trading,
@@ -2363,6 +2405,17 @@ namespace RemotePlayers
 		CountWatched();
 	}
 
+	void SendOutReturned()
+	{
+		for (const auto id : lost.Returned(LookAtLost)) {
+			if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
+				++lostBack;
+				logs::info("Players: old {} {:08X} came back with its cell: sent out ({} so far)", IsStandInBase(actor->GetObjectReference()) ? "stand-in" : "copy of an NPC", id, lostBack);
+				SendOut(actor, Clock::now());
+			}
+		}
+	}
+
 	void TendGraveyard()
 	{
 		Tend(false);
@@ -2390,6 +2443,7 @@ namespace RemotePlayers
 		// Those on their way out go with the world too: the load lets go of every reference this game placed.
 		retiring.clear();
 		graveyard.clear();
+		lost.Clear();  // the loaded save's own are named by its co-save (AfterLoad)
 		CountWatched();
 	}
 
@@ -2414,6 +2468,12 @@ namespace RemotePlayers
 		// (Retire.h: that crashed both games). Those disabled a while ago are deleted now; the others a second after the
 		// save, and the co-save names them all, so a load of this save removes any it kept.
 		Tend(true);
+		// And those put by with an unloaded cell: the save keeps them there, and they would come back with it.
+		for (const auto& body : lost.All()) {
+			if (std::ranges::find(takenForSave, body.id, &Taken::id) == takenForSave.end()) {
+				takenForSave.push_back({ body.id, body.base });
+			}
+		}
 		if (taken > 0 || !takenForSave.empty() || !players.empty()) {
 			logs::info("Save: {} stand-in(s) taken out of the world before the save, {} named in the co-save; placed again after", taken, takenForSave.size());
 		}
@@ -2471,10 +2531,12 @@ namespace RemotePlayers
 			// are its own, and one this game placed holds the id it was saved with.
 			const auto actor = RE::TESForm::LookupByID<RE::Actor>(taken.id);
 			const auto base = actor ? actor->GetObjectReference() : nullptr;
-			const bool ours = base && (taken.base != 0 ? base->GetFormID() == taken.base : IsStandInBase(base));
+			const bool ours = IsBodyBase(base, taken.base);
 			if (ours && !actor->IsDeleted()) {
 				SendOut(actor, {});
 				++named;
+			} else if (!actor) {
+				lost.Add(taken.id, taken.base);  // in no loaded cell, if the save kept it at all: sent out when its cell loads
 			}
 		}
 		std::size_t swept = 0;
@@ -2794,6 +2856,18 @@ namespace RemotePlayers
 		SendOut(a_actor, a_placedAt);
 	}
 
+	void PutBy(RE::FormID a_id, RE::FormID a_base)
+	{
+		if (a_base != 0) {
+			lost.Add(a_id, a_base);
+		}
+	}
+
+	void NotPutBy(RE::FormID a_id)
+	{
+		lost.Forget(a_id);
+	}
+
 	std::string Describe()
 	{
 		strideUntil = Clock::now() + 30s;
@@ -2803,8 +2877,8 @@ namespace RemotePlayers
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
 			deleted += grave.deleted ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) driven speed={} direction={} flight={} channels={} posesKept={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} {}",
-			players.size(), standIns.load(), graveyard.size(), disabled, deleted, speedsDriven.load(), directionsDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) lost={} (back={}) driven speed={} direction={} flight={} channels={} posesKept={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} {}",
+			players.size(), standIns.load(), graveyard.size(), disabled, deleted, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
 			recelled, recelledMounts, no3dTaken, ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the

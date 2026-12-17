@@ -148,6 +148,13 @@ namespace RemotePlayers
 	// notify hook turns it away (StandInRules::HoldsOffSheathe).
 	bool HoldsOffSheathe(RE::TESObjectREFR* a_ref, const char* a_event);
 	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt);
+	// An actor this game placed from a_base is gone and was never taken out: the game put it by with its unloaded cell and
+	// makes it again with that cell. Sent out when it is back (Retire::Lost). NotPutBy: the id is an actor's just placed.
+	void PutBy(RE::FormID a_id, RE::FormID a_base);
+	void NotPutBy(RE::FormID a_id);
+	// Those put by that are back in the world go on their way out (each tick, session or not, before the session's frame:
+	// its scan would take a copy that is back for an NPC of this game's own).
+	void SendOutReturned();
 
 	// Developer channel: `standins` (one line each), `strays` (placed actors of a preset base in the loaded game:
 	// 0 outside a session means nothing of a session was saved), `graph <player> [event <name> | vars | weapon | equip | active]`.

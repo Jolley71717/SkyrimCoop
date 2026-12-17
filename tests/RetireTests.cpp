@@ -59,3 +59,58 @@ TEST("retire: one disabled long since that keeps its 3D is told, and never delet
 	CHECK(!Retire::Stuck(Disabled(false, 10min, 90000)));
 	CHECK(!Retire::Stuck(Standing(true, 10min)));
 }
+
+TEST("retire: a body the game took back with its cell is remembered, and sent out once when it is back")
+{
+	using Look = Retire::Lost::Look;
+	Retire::Lost lost;
+	lost.Add(0);
+	lost.Add(0xFF000A9D);
+	lost.Add(0xFF000A9D);
+	lost.Add(0xFF000AB3);
+	CHECK(lost.All().size() == 2);
+	CHECK(lost.Returned([](const Retire::Lost::Body&) { return Look::kAway; }).empty());
+	CHECK(lost.All().size() == 2);
+	const auto back = lost.Returned([](const Retire::Lost::Body& a_body) { return a_body.id == 0xFF000A9D ? Look::kBack : Look::kAway; });
+	CHECK(back == std::vector<std::uint32_t>{ 0xFF000A9D });
+	CHECK(lost.All().size() == 1);
+	CHECK(lost.All().front().id == 0xFF000AB3);
+	// an id the game gave to another thing since is forgotten, never sent out
+	CHECK(lost.Returned([](const Retire::Lost::Body&) { return Look::kNotOurs; }).empty());
+	CHECK(lost.All().empty());
+	for (std::uint32_t id = 1; id <= Retire::Lost::MOST + 1; ++id) {
+		lost.Add(id);
+	}
+	CHECK(lost.All().size() == Retire::Lost::MOST);
+	CHECK(lost.All().front().id == 2);
+}
+
+TEST("retire: a copy of another game's NPC the game took back is waited for only while its id is kept for it")
+{
+	using Lost = Retire::Lost;
+	using Look = Lost::Look;
+	// put by with its cell, then back in the world
+	CHECK((Lost::Judge({ .idInUse = true }) == Look::kAway));
+	CHECK((Lost::Judge({ .form = true, .idInUse = true, .ours = true }) == Look::kAway));
+	CHECK((Lost::Judge({ .form = true, .idInUse = true, .ours = true, .here = true }) == Look::kBack));
+	// let go of altogether: the next NPC the game makes may have the id, and is the game's
+	CHECK((Lost::Judge({}) == Look::kNotOurs));
+	// a stand-in is known by its preset alone
+	CHECK((Lost::Judge({ .standIn = true }) == Look::kAway));
+	// another thing's id now, or one held or on its way out already
+	CHECK((Lost::Judge({ .form = true, .idInUse = true, .here = true }) == Look::kNotOurs));
+	CHECK((Lost::Judge({ .form = true, .idInUse = true, .ours = true, .held = true, .here = true }) == Look::kNotOurs));
+}
+
+TEST("retire: a lost body keeps the base it was placed from, and its id is forgotten once a new actor has it")
+{
+	Retire::Lost lost;
+	lost.Add(0xFF000A9D, 0x00013BB9);
+	lost.Add(0xFF000AB3);
+	CHECK(lost.All().front().id == 0xFF000A9D);
+	CHECK(lost.All().front().base == 0x00013BB9);
+	lost.Forget(0xFF000A9D);
+	lost.Forget(0xFF000001);
+	CHECK(lost.All().size() == 1);
+	CHECK(lost.All().front().id == 0xFF000AB3);
+}

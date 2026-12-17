@@ -158,6 +158,7 @@ namespace
 		}
 		NoFirstRunPrompts();
 		Menu::Frame();  // before the session: what the player chose is done in this tick
+		RemotePlayers::SendOutReturned();  // before the session's frame: its scan never sees one
 		Session::Frame();
 		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
 		RunInBackground();
