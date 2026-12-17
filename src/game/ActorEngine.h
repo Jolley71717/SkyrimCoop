@@ -13,6 +13,8 @@ namespace ActorEngine
 		std::uint32_t space = 0;
 		bool          moved = false;  // the engine's step moved it last frame
 		std::optional<EngineDrive::Clock::time_point> asideSince;  // EngineDrive::IsAside from then on
+		EngineDrive::Snap snap = EngineDrive::Snap::kNone;  // the last time it was put on its path, and when
+		EngineDrive::Clock::time_point                snapAt{};
 	};
 
 	// Hooks Character's ModifyMovementData. False: not hooked, and On() stays false.

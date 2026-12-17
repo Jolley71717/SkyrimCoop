@@ -137,6 +137,9 @@ namespace RemotePlayers
 			Stride            stride;  // main thread
 			ActorEngine::Body body;  // the update hook's alone: how the engine last moved the stand-in (ActorEngine.h)
 			Gait::StuckWatch  stuck;  // under lock
+			bool              heldByAnimation = false;  // its graph's bAnimationDriven as last read (under lock)
+			std::string       lastEvent;                // the last event its graph was sent, "-" before it if turned away (under lock)
+			std::optional<Clock::time_point> lastEventAt;
 			Gait::DriftWatch  sneakDrift, sprintDrift;  // under lock
 			std::optional<Clock::time_point> actedAt;  // when its last action was played (under lock; Gait::Doing::acting)
 
@@ -532,6 +535,8 @@ namespace RemotePlayers
 					a_player, remote.standInId, settled.swimming ? Gait::SWIM_START : Gait::SWIM_STOP, Gait::SWIM_TRIES, remote.swimGivenUp);
 			}
 			remote.shown = settled;
+			remote.lastEvent = std::format("{}{}", results.back().second ? "" : "-", results.back().first);
+			remote.lastEventAt = Clock::now();
 			if (!refused.empty()) {
 				remote.refusedEvents += refusals;
 				if (remote.lastRefused != refused) {
@@ -544,21 +549,29 @@ namespace RemotePlayers
 
 		// Standing poses. The hooked update is not all of an actor's AI: the process lists run the rest on their own (+679D50,
 		// for an actor with kProcessMe; its process' part is +6E67C0 -> +704C70), and there an actor that stands is given a
-		// random pose (+6F22F0, which tries the default action ActionIdle). Six in ten of a person's are "animation driven"
+		// random pose (+6F22F0, which tries the default action ActionIdle through +6F0A20). Six in ten of a person's are "animation driven"
 		// (the game's idles AnimationDrivenIdleRoot: a hand on the hip), which a graph leaves only when told to stop. An
-		// NPC's AI tells it before it walks; nothing told a stand-in's, so its graph turned moveStart and SprintStart away
+		// NPC's AI tells it before it walks; nothing told a stand-in's, so its graph turned the walk and SprintStart away
 		// and it glided along, hand on hip. A player's own character has none of these poses, so a stand-in is given none.
 		//
 		// A copy of an NPC another game runs is no different: its own process picks poses here that its runner's NPC does not
 		// make, on top of those that come as its runner's graph events (NpcSync). So it is given none either while this game
-		// moves it (the leg channels' table knows it: GaitDrive.h). Not in or by furniture: each game's engine plays the
-		// furniture's own idles (Furniture.h), and this pick is what makes them.
+		// moves it (the leg channels' table knows it: GaitDrive.h). Not in or by furniture, nor on the way in or out: each
+		// game's engine plays the furniture's own idles (Furniture.h), and this pick is what makes them.
+		//
+		// The pick is stopped where every way to it ends: AIProcess::SetupSpecialIdle (+6F0A20), asked for ActionIdle (0x40)
+		// with no idle named. +6F22F0 asks it from four places (+706C93 and +705221 in +704C70, +746AAE, +8F8767), and
+		// +6F1BF0, +6F1FD0, +70D2F0, +7319D0, +788C60, +7FADF0 and others ask it themselves. An idle asked for by name (a
+		// script's, a furniture's, a killmove's) goes through, the first few said: the next to look at if one still sticks.
 		//
 		// kProcessMe can't be taken off instead: without it the game no longer calls the update we move the stand-in in
 		// (+7833D0 calls the no-AI one).
-		constexpr std::size_t IDLE_PICK_CALL = 0x2023;  // of +704C70: the call of +6F22F0 (Skyrim SE 1.7.104, +706C93)
-		using IdlePickFn = void (*)(RE::AIProcess*, RE::Actor*);
-		IdlePickFn                 originalIdlePick = nullptr;
+		// Its first instruction (mov [rsp+18h], r8d), of the 5 bytes a jump takes and the same wherever it stands.
+		constexpr std::array<std::uint8_t, 5> SPECIAL_IDLE_START{ 0x44, 0x89, 0x44, 0x24, 0x18 };
+		constexpr std::size_t                 OTHER_IDLES = 12;  // the idles let through that are said, each once
+		using SpecialIdleFn = bool (*)(RE::AIProcess*, RE::Actor*, RE::DEFAULT_OBJECT, RE::TESIdleForm*, bool, bool, RE::TESObjectREFR*);
+		SpecialIdleFn              originalSpecialIdle = nullptr;
+		std::vector<std::pair<std::uint32_t, RE::FormID>> otherIdles;  // under lock
 		std::atomic<std::uint64_t> posesKept{ 0 };  // picks not made for stand-ins and copies (dev `standins`: posesKept=)
 		std::atomic<std::uint64_t> freed{ 0 };      // graphs freed by FreeStuck (freed=)
 		std::atomic<std::uint64_t> retold{ 0 };     // sneaks and sprints told again by Compare (retold=)
@@ -575,34 +588,72 @@ namespace RemotePlayers
 			return player != players.end() && player->second.standInId == a_actor->GetFormID();
 		}
 
-		void IdlePickHook(RE::AIProcess* a_process, RE::Actor* a_actor)
+		// Whether the game has this actor in, or on its way in or out of, a seat, a bed or a saddle.
+		bool SitsOrRides(RE::Actor* a_actor)
 		{
-			if (a_actor && Watching() && !Furniture::Held(a_actor)) {
-				bool ours = copies.load(std::memory_order_relaxed) != 0 && drive.Get(a_actor, a_actor->GetFormID(), Clock::now()).has_value();
-				if (!ours && watched.load(std::memory_order_relaxed) != 0) {
-					std::scoped_lock l{ lock };
-					ours = IsOursUnderLock(a_actor);
-				}
-				if (ours) {
-					posesKept.fetch_add(1, std::memory_order_relaxed);
-					return;
-				}
-			}
-			originalIdlePick(a_process, a_actor);
+			const auto state = a_actor->AsActorState();
+			return state && state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
 		}
 
-		// The one call is put to ours only if it is the call it should be: in another version of the game it may not be.
+		// A stand-in or a copy of an NPC this game moves. Any thread.
+		bool IsMoved(RE::Actor* a_actor)
+		{
+			if (copies.load(std::memory_order_relaxed) != 0 && drive.Get(a_actor, a_actor->GetFormID(), Clock::now())) {
+				return true;
+			}
+			if (watched.load(std::memory_order_relaxed) == 0) {
+				return false;
+			}
+			std::scoped_lock l{ lock };
+			return IsOursUnderLock(a_actor);
+		}
+
+		bool SpecialIdleHook(RE::AIProcess* a_process, RE::Actor* a_actor, RE::DEFAULT_OBJECT a_action, RE::TESIdleForm* a_idle, bool a_check, bool a_force, RE::TESObjectREFR* a_target)
+		{
+			if (a_actor && Watching() && IsMoved(a_actor)) {
+				if (a_action == RE::DEFAULT_OBJECT::kActionIdle && !a_idle) {
+					if (!Furniture::Held(a_actor) && !SitsOrRides(a_actor)) {
+						posesKept.fetch_add(1, std::memory_order_relaxed);
+						return false;  // what it says itself when there is no pose to give
+					}
+				} else {
+					const std::pair key{ static_cast<std::uint32_t>(a_action), a_idle ? a_idle->GetFormID() : 0 };
+					bool            isNew = false;
+					{
+						std::scoped_lock l{ lock };
+						if (otherIdles.size() < OTHER_IDLES && std::ranges::find(otherIdles, key) == otherIdles.end()) {
+							otherIdles.push_back(key);
+							isNew = true;
+						}
+					}
+					if (isNew) {
+						logs::info("Players: {:08X} given an idle by the game: action {:02X}, idle {:08X} (let through)", a_actor->GetFormID(), key.first, key.second);
+					}
+				}
+			}
+			return originalSpecialIdle(a_process, a_actor, a_action, a_idle, a_check, a_force, a_target);
+		}
+
+		// The function's entry is made a jump to ours, and its first instruction, with a jump to the rest, is the original.
+		// Only if it starts as it should: in another version of the game, or hooked by another plugin, it may not.
 		bool HookIdlePick()
 		{
-			const auto call = REL::RelocationID(0, 39637).address() + IDLE_PICK_CALL;
-			const auto target = REL::RelocationID(0, 39281).address();
-			if (*reinterpret_cast<const std::uint8_t*>(call) != 0xE8 || call + 5 + *reinterpret_cast<const std::int32_t*>(call + 1) != target) {
-				logs::warn("Players: the game's pick of a standing pose is not where it should be: not hooked");
+			const auto entry = REL::RelocationID(38290, 39256).address();
+			if (std::memcmp(reinterpret_cast<const void*>(entry), SPECIAL_IDLE_START.data(), SPECIAL_IDLE_START.size()) != 0) {
+				logs::warn("Players: the game's pick of a standing pose does not start as it should: not hooked");
 				return false;
 			}
 			SKSE::AllocTrampoline(64);
-			originalIdlePick = reinterpret_cast<IdlePickFn>(target);
-			SKSE::GetTrampoline().write_call<5>(call, &IdlePickHook);
+			auto& trampoline = SKSE::GetTrampoline();
+			// The 5 bytes; jmp [rip+0]; where to.
+			constexpr std::array<std::uint8_t, 6> JUMP{ 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 };
+			const auto                            rest = entry + SPECIAL_IDLE_START.size();
+			const auto gateway = static_cast<std::uint8_t*>(trampoline.allocate(SPECIAL_IDLE_START.size() + JUMP.size() + sizeof(rest)));
+			std::memcpy(gateway, SPECIAL_IDLE_START.data(), SPECIAL_IDLE_START.size());
+			std::memcpy(gateway + SPECIAL_IDLE_START.size(), JUMP.data(), JUMP.size());
+			std::memcpy(gateway + SPECIAL_IDLE_START.size() + JUMP.size(), &rest, sizeof(rest));
+			originalSpecialIdle = reinterpret_cast<SpecialIdleFn>(gateway);
+			trampoline.write_branch<5>(entry, &SpecialIdleHook);
 			logs::info("Hooks: hooked the pick of a standing pose");
 			return true;
 		}
@@ -617,7 +668,7 @@ namespace RemotePlayers
 				.swimming = (a_state.flags & Protocol::kSwimming) != 0,
 				.inAir = (a_state.flags & Protocol::kJumping) != 0,
 				.acting = (a_actedAt && Clock::now() - *a_actedAt < Gait::ACTED) ||
-				          (state && (state->IsStaggered() || state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal)),
+				          (state && (state->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone || state->IsStaggered() || state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal)),
 			};
 		}
 
@@ -625,18 +676,44 @@ namespace RemotePlayers
 		// does (+6F0E30, AIProcess::StopCurrentIdle). True: freed now, and it is to be given no speed for this update, so
 		// that the engine starts its walk again.
 		// a_may: Gait::MayCorrect (an attack's, a stagger's or a chair's animation rightly drives it).
-		bool FreeStuck(RE::Actor* a_actor, std::uint32_t a_player, bool a_moving, bool a_may)
+		// a_body: how the engine last moved it, for the log: each time an animation takes hold is said, the first 20.
+		int  heldSaid = 0;  // under lock
+		bool FreeStuck(RE::Actor* a_actor, std::uint32_t a_player, bool a_moving, bool a_may, const ActorEngine::Body& a_body)
 		{
 			bool driven = false;
-			if (a_may) {
-				(void)a_actor->GetGraphVariableBool(Name("bAnimationDriven"), driven);
-			}
+			(void)a_actor->GetGraphVariableBool(Name("bAnimationDriven"), driven);
+			const auto now = Clock::now();
+			bool       stuck = false;
+			bool       isNews = false;
+			std::string last;
 			{
 				std::scoped_lock l{ lock };
 				const auto       player = players.find(a_player);
-				if (player == players.end() || !player->second.stuck.Check(driven, a_moving, Clock::now())) {
+				if (player == players.end()) {
 					return false;
 				}
+				auto& remote = player->second;
+				stuck = remote.stuck.Check(driven && a_may, a_moving, now);
+				isNews = driven && !remote.heldByAnimation && a_may && heldSaid < 20;
+				remote.heldByAnimation = driven;
+				if (isNews) {
+					++heldSaid;
+					const auto ago = [&](Clock::time_point a_when) { return std::chrono::duration_cast<std::chrono::milliseconds>(now - a_when).count(); };
+					last = std::format("last event {}, last put on its path {}",
+						remote.lastEventAt ? std::format("{} {} ms ago", remote.lastEvent, ago(*remote.lastEventAt)) : "none",
+						a_body.snap != EngineDrive::Snap::kNone ? std::format("{} {} ms ago", EngineDrive::Name(a_body.snap), ago(a_body.snapAt)) : "never");
+				}
+			}
+			if (isNews) {
+				float turn = 0.0f;
+				(void)a_actor->GetGraphVariableFloat(Name("TurnDelta"), turn);
+				const auto process = a_actor->GetActorRuntimeData().currentProcess;
+				const auto idle = process && process->middleHigh ? process->middleHigh->lastIdlePlayed : nullptr;
+				logs::info("Players: player {}'s stand-in {:08X}: an animation took hold of its graph while its friend {}: {}; TurnDelta {:.2f}, last idle {:08X} ({})", a_player,
+					a_actor->GetFormID(), a_moving ? "moves" : "stands", last, turn, idle ? idle->GetFormID() : 0, heldSaid);
+			}
+			if (!stuck) {
+				return false;
 			}
 			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			if (!process || !process->high || !process->middleHigh) {
@@ -645,8 +722,8 @@ namespace RemotePlayers
 			const auto idle = process->middleHigh->lastIdlePlayed;
 			const auto count = ++freed;
 			if (count <= 20) {
-				logs::info("Players: player {}'s stand-in {:08X} glided, its graph held by an animation (last idle {:08X}): stopped ({} so far)", a_player,
-					a_actor->GetFormID(), idle ? idle->GetFormID() : 0, count);
+				logs::info("Players: player {}'s stand-in {:08X} {}, its graph held by an animation (last idle {:08X}): stopped ({} so far)", a_player,
+					a_actor->GetFormID(), a_moving ? "glided" : "stood", idle ? idle->GetFormID() : 0, count);
 			}
 			process->StopCurrentIdle(a_actor, true);
 			return true;
@@ -705,6 +782,8 @@ namespace RemotePlayers
 				return;
 			}
 			auto& remote = player->second;
+			remote.lastEvent = std::format("{}{}", results.back().second ? "" : "-", results.back().first);
+			remote.lastEventAt = Clock::now();
 			for (const auto& [event, taken] : results) {
 				if (taken) {
 					if (remote.played.Total() == 0) {
@@ -1043,7 +1122,7 @@ namespace RemotePlayers
 				return;
 			}
 			// Its own update never runs; where its friend is, the engine's no-AI update places its 3D. (Its process' part of
-			// the AI does run: see IdlePickHook.)
+			// the AI does run: see SpecialIdleHook.)
 			Gait::Doing doing;
 			if (sample) {
 				const auto& to = sample->state;
@@ -1071,7 +1150,7 @@ namespace RemotePlayers
 					// as its friend swims under water, level otherwise.
 					a_this->data.angle.x = aim;
 					ShowMoves(a_this, Gait::Bits(step, to));
-					again = FreeStuck(a_this, playerId, step.speed > 0.0f, Gait::MayCorrect(doing));
+					again = FreeStuck(a_this, playerId, step.speed > 0.0f, Gait::MayCorrect(doing), body);
 				}
 				// What its graph's Speed and Direction channels give it from now on (SpeedPoll, DirectionPoll).
 				drive.Set(a_this, a_this->GetFormID(), { again ? 0.0f : step.speed, step.direction }, Clock::now());

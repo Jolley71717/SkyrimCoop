@@ -93,6 +93,8 @@ namespace ActorEngine
 			a_actor->SetPosition({ a_target.position.x, a_target.position.y, a_target.position.z }, true);
 			a_actor->SetHeading(a_target.heading);
 			lastSnap = snap;
+			a_body.snap = snap;
+			a_body.snapAt = now;
 			const auto count = ++snaps;
 			if (count <= 20) {
 				logs::info("Engine: {:08X} put on its path ({}; {:.0f} u off, {:.0f} up or down; {} so far)", id, EngineDrive::Name(snap),
@@ -102,7 +104,7 @@ namespace ActorEngine
 			worst = off;
 		}
 		table.Set(a_actor, id, a_target, now);
-		a_body = { .controller = controller, .space = a_space, .moved = true, .asideSince = a_body.asideSince };
+		a_body = { .controller = controller, .space = a_space, .moved = true, .asideSince = a_body.asideSince, .snap = a_body.snap, .snapAt = a_body.snapAt };
 		return true;
 	}
 

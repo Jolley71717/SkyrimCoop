@@ -128,8 +128,24 @@ TEST("gait: a graph an animation holds a second into a walk is stuck, once each 
 	CHECK(!watch.Check(true, true, t0 + 1010ms));
 	CHECK(!watch.Check(false, true, t0 + 1500ms));  // free for a moment: counted from the start again
 	CHECK(!watch.Check(true, true, t0 + 2100ms));
-	CHECK(!watch.Check(true, false, t0 + 2500ms));  // a pose while it stands is no harm
-	CHECK(!watch.Check(true, true, t0 + 3300ms));
+	CHECK(!watch.Check(true, false, t0 + 2500ms));  // its friend stopped: counted anew
+	CHECK(!watch.Check(true, true, t0 + 3300ms));   // and again as they walk on
+	CHECK(watch.Check(true, true, t0 + 4300ms));
+}
+
+TEST("gait: a graph held while its friend stands is freed after two seconds, so it is free before the next walk")
+{
+	Gait::StuckWatch watch;
+	using namespace std::chrono_literals;
+	const auto       t0 = Gait::StuckWatch::Clock::time_point{};
+	CHECK(!watch.Check(true, false, t0));
+	CHECK(!watch.Check(true, false, t0 + 1900ms));
+	CHECK(watch.Check(true, false, t0 + 2000ms));
+	CHECK(!watch.Check(true, false, t0 + 2010ms));
+	CHECK(watch.Check(true, false, t0 + 4010ms));   // still held: tried again
+	CHECK(!watch.Check(false, false, t0 + 5000ms));
+	CHECK(!watch.Check(true, false, t0 + 5100ms));
+	CHECK(!watch.Check(false, false, t0 + 6000ms));  // it ended by itself
 }
 
 TEST("gait: a sneak or sprint the graph does not show is told again, three times at most")
@@ -168,7 +184,8 @@ TEST("gait: an attack's, a chair's, a swim's or a jump's animation is never cut 
 	CHECK(!Gait::MayCorrect({ .swimming = true }));
 	CHECK(!Gait::MayCorrect({ .inAir = true }));
 	CHECK(!Gait::MayCorrect({ .acting = true }));
-	CHECK(Gait::ACTED > Gait::STUCK);  // else a power attack on the move could be taken for a pose that stuck
+	CHECK(Gait::ACTED > Gait::STUCK);  // else a power attack could be taken for a pose that stuck
+	CHECK(Gait::ACTED > Gait::STUCK_STANDING);
 }
 
 // ---- in water, and what a graph turned away ----

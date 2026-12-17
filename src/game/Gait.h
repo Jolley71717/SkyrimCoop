@@ -109,8 +109,10 @@ namespace Gait
 	}
 
 	// Whether a stand-in's graph is stuck: its root still driven by an animation (bAnimationDriven: a pose, a stagger) this
-	// long into its friend's walk, so it glides in that pose. True once each time, then counts again.
+	// long into its friend's walk, so it glides in that pose; or this long (STUCK_STANDING) while its friend just stands,
+	// so that it is free before the next walk starts. True once each time, then counts again. A start or a stop counts anew.
 	inline constexpr std::chrono::milliseconds STUCK{ 1000 };
+	inline constexpr std::chrono::milliseconds STUCK_STANDING{ 2000 };
 	class StuckWatch
 	{
 	public:
@@ -118,14 +120,15 @@ namespace Gait
 
 		[[nodiscard]] bool Check(bool a_animationDriven, bool a_moving, Clock::time_point a_now)
 		{
-			if (!a_animationDriven || !a_moving) {
+			if (!a_animationDriven) {
 				since.reset();
 				return false;
 			}
-			if (!since) {
+			if (!since || moving != a_moving) {
 				since = a_now;
+				moving = a_moving;
 			}
-			if (a_now - *since < STUCK) {
+			if (a_now - *since < (a_moving ? STUCK : STUCK_STANDING)) {
 				return false;
 			}
 			since.reset();
@@ -134,6 +137,7 @@ namespace Gait
 
 	private:
 		std::optional<Clock::time_point> since;
+		bool                             moving = false;
 	};
 
 	// Whether the graph has really done what it was told: one state of it (a sneak, a sprint) against what it was last told.
@@ -181,7 +185,7 @@ namespace Gait
 		bool seated = false;    // in the saddle (Riding.h), or in, by or on its way in or out of furniture (Furniture.h)
 		bool swimming = false;  // as its friend's state says
 		bool inAir = false;
-		bool acting = false;  // an animation that may well drive it: an action played lately (ACTED), a stagger, a fall
+		bool acting = false;  // an animation that may well drive it: an action played lately (ACTED), an attack, a stagger, a fall
 
 		bool operator==(const Doing&) const = default;
 	};
