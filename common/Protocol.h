@@ -77,6 +77,14 @@ namespace Protocol
 	// 24: paired animations (kPairs, message type 76): a kill move, a sneak kill, a creature's or a dragon's kill move, a
 	//    vampire's feeding: the game that runs the actor that begins one says it, and every other game plays the same
 	//    pair on the actors that show both there. (As with 21: renumbered when it lands; 22 and 23 are other changes'.)
+
+	// 26: an NPC's state carries its graph's flight values (NpcGraph: TurnDelta, PitchDelta, TargetSpeed), which the
+	//    engine feeds a graph from the actor's movement and a copy has none of, so a copied dragon banks, climbs and
+	//    dives as its runner's does; and whether it is a body that died flying and still crashes (NpcGraph::crash).
+	//    (As with 21: renumbered when it lands; 25 is another change's.)
+	//    With it, under the same number (the dragon souls change is stacked on it and lands with it): a hit's kHitScript (a
+	//    kill of a copy no blow explains, sent to its runner as a death) and kHitEssential (that kill was a KillEssential).
+	//    Should the dragons' change ship without it, these two take a number of their own.
 	inline constexpr std::uint16_t VERSION = 35;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -861,6 +869,38 @@ namespace Protocol
 		bool operator==(const NpcOwners&) const = default;
 	};
 
+	// The values an NPC's graph is fed from its movement besides Speed and Direction (the engine's graph data channels:
+	// ActorTurnDeltaChannel, ActorPitchDeltaChannel, ActorTargetSpeedChannel), as its runner's graph had them. A copy's AI
+	// never runs, so its movement feeds it none of them; a flyer's graph blends its flight by them (banking, climbing,
+	// diving, flapping or gliding: docs/DESIGN.md, "Dragons"). TurnDelta and PitchDelta in thousandths (the graph's own
+	// units), TargetSpeed in whole units per second; all 0 for an NPC whose race does not fly (its copy's graph keeps the
+	// engine's). crash: the NPC died flying and its body still falls or slides (NpcRules::Crash): its runner goes on
+	// sending where it is, and every copy follows it there before it dies.
+	struct NpcGraph
+	{
+		std::int16_t turnDelta = 0;
+		std::int16_t pitchDelta = 0;
+		std::int16_t targetSpeed = 0;
+		bool         crash = false;
+
+		bool operator==(const NpcGraph&) const = default;
+	};
+
+	inline constexpr float GRAPH_DELTA_SCALE = 1000.0f;
+	inline constexpr float GRAPH_SPEED_SCALE = 1.0f;
+
+	[[nodiscard]] inline std::int16_t PackGraphValue(float a_value, float a_scale)
+	{
+		if (!std::isfinite(a_value)) {
+			return 0;
+		}
+		return static_cast<std::int16_t>(std::clamp(std::lround(a_value * a_scale), -32767L, 32767L));
+	}
+	[[nodiscard]] inline float UnpackGraphValue(std::int16_t a_value, float a_scale)
+	{
+		return static_cast<float>(a_value) / a_scale;
+	}
+
 	// One NPC's state: base is the NPC its game made it of (its leveled pick's, for one placed from a leveled list; 0
 	// when not known), which a spawn's copy is placed from and a copy's look is checked against. state.sequence counts
 	// that NPC's states.
@@ -869,6 +909,7 @@ namespace Protocol
 		NpcKey        key;
 		std::uint32_t base = 0;
 		PlayerState   state;
+		NpcGraph      graph;
 		bool operator==(const NpcState&) const = default;
 	};
 
@@ -948,7 +989,12 @@ namespace Protocol
 		kHitSpell = 1 << 3,     // a spell, a staff, a scroll or an enchantment's effect
 		kHitKilling = 1 << 4,   // it brought the copy to nothing: the NPC dies of it
 		kHitKillMove = 1 << 5,  // a kill move (the copy died in our player's paired animation)
-		kHitAllFlags = kHitPower | kHitSneak | kHitBash | kHitSpell | kHitKilling | kHitKillMove,
+		kHitScript = 1 << 6,    // a kill of the copy no blow explains (a script's Kill or KillEssential, the console's kill):
+		                        // the NPC dies of it where it is not essential, else only with kHitEssential (refused otherwise:
+		                        // Skyrim alone only knocks it down); its killer is the hitter's player with kHitKilling, else none
+		kHitEssential = 1 << 7, // with kHitScript only: a KillEssential (the copy was essential here until the kill): it dies
+		                        // even where it is essential
+		kHitAllFlags = kHitPower | kHitSneak | kHitBash | kHitSpell | kHitKilling | kHitKillMove | kHitScript | kHitEssential,
 	};
 
 	// seq counts the hitter's hits for the session (from 1), so each answer names the one it answers.
@@ -2738,6 +2784,11 @@ namespace Protocol
 			WriteKey(w, a_msg.npcs[i].key);
 			w.U32(a_msg.npcs[i].base);
 			WriteState(w, a_msg.npcs[i].state);
+			const auto& graph = a_msg.npcs[i].graph;
+			w.U16(static_cast<std::uint16_t>(graph.turnDelta));
+			w.U16(static_cast<std::uint16_t>(graph.pitchDelta));
+			w.U16(static_cast<std::uint16_t>(graph.targetSpeed));
+			w.U8(graph.crash ? 1 : 0);
 		}
 		return w.Data();
 	}
@@ -2759,6 +2810,10 @@ namespace Protocol
 			npc.key = ReadKey(r);
 			npc.base = r.U32();
 			npc.state = ReadState(r);
+			npc.graph.turnDelta = static_cast<std::int16_t>(r.U16());
+			npc.graph.pitchDelta = static_cast<std::int16_t>(r.U16());
+			npc.graph.targetSpeed = static_cast<std::int16_t>(r.U16());
+			npc.graph.crash = r.U8() != 0;
 			if (r.Ok() && (npc.key.id == 0 || !npc.state.IsFinite())) {
 				return std::nullopt;
 			}
@@ -2896,7 +2951,8 @@ namespace Protocol
 			hit.seq = r.U32();
 			hit.share = r.F32();
 			hit.flags = r.U8();
-			if (r.Ok() && (hit.key.id == 0 || hit.seq == 0 || !IsShare(hit.share) || (hit.flags & ~kHitAllFlags) != 0)) {
+			if (r.Ok() && (hit.key.id == 0 || hit.seq == 0 || !IsShare(hit.share) || (hit.flags & ~kHitAllFlags) != 0 ||
+			                (hit.flags & (kHitScript | kHitEssential)) == kHitEssential)) {
 				return std::nullopt;
 			}
 			msg.hits.push_back(hit);
@@ -3384,7 +3440,8 @@ namespace Protocol
 	inline constexpr std::size_t KEY_BYTES = 8;
 	inline constexpr std::size_t STATE_BYTES = 4 + 4 + 4 + 4 * 5 + 1 + 4 + 1 + 1;
 	inline constexpr std::size_t MAX_NPC_OWNERS_SIZE = 1 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4);
-	inline constexpr std::size_t MAX_NPC_STATES_SIZE = 1 + 4 + 1 + MAX_NPC_STATES * (KEY_BYTES + 4 + STATE_BYTES);
+	inline constexpr std::size_t GRAPH_BYTES = 2 * 3 + 1;
+	inline constexpr std::size_t MAX_NPC_STATES_SIZE = 1 + 4 + 1 + MAX_NPC_STATES * (KEY_BYTES + 4 + STATE_BYTES + GRAPH_BYTES);
 	inline constexpr std::size_t MAX_NPC_ACTIONS_SIZE = 1 + 4 + 1 + MAX_NPC_ACTIONS * (KEY_BYTES + 4 + 1 + MAX_EVENT_NAME);
 	static_assert(MAX_NPC_OWNERS_SIZE <= MAX_MESSAGE_SIZE && MAX_NPC_ACTIONS_SIZE <= MAX_MESSAGE_SIZE);
 	static_assert(MAX_NPC_STATES_SIZE <= 1200, "a batch of NPC states stays about one datagram");

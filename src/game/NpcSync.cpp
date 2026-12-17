@@ -83,6 +83,8 @@ namespace NpcSync
 			bool                             aliveUnrun = false;  // last seen alive while no other game ran it (a death here after is ours to say)
 			bool                             raisedUnrun = false;  // raised here on purpose while another game ran it: asked for until it is ours
 			std::uint64_t                    castsSent = 0;  // its graph's cast events said (SpellRules::CastEvent), while we ran it
+			bool                             flying = false;  // the last state sent of it said it flies
+			NpcRules::Crash                  crash;           // its body's fall, once it died flying
 		};
 		std::map<Key, Loaded> loaded;
 		// The numbers of the states of every NPC we ran this session (not forgotten with its loaded entry).
@@ -111,6 +113,8 @@ namespace NpcSync
 			bool                  geared = false;
 			std::size_t           gearLacks = 0;  // what its last dressing counted missing (PlanGear)
 			std::optional<NpcRules::GearShown> wears;  // its gear read back after it was dressed (none: not yet)
+			NpcRules::Dressing    dressing;  // a body is not dressed; dressed again once it stands
+			std::optional<Clock::time_point> bodySince;  // a spawn's copy dead here: since when (NpcRules::KeepsSpawnBody)
 			Clock::time_point     nextWearCheck{};
 			bool                  saidLook = false;
 			Protocol::PlayerState lastDrawn;
@@ -134,6 +138,12 @@ namespace NpcSync
 			std::uint64_t         castsRefused = 0;
 			std::string           lastCast;
 			float                 magickaBack = 0.0f;
+			// A flyer's (NpcRules::Crash, Protocol::NpcGraph): its runner's latest graph values, and when a state last said its
+			// body crashes (its runner's death is held meanwhile: NpcRules::HoldsDeath).
+			Protocol::NpcGraph               graph;
+			std::optional<Clock::time_point> crashAt;
+			std::optional<Clock::time_point> flyingAt;  // when a state last said it flies
+			std::uint64_t                    crashStates = 0;
 		};
 		std::mutex                                copyLock;
 		std::map<Key, Copy>                       copies;
@@ -179,6 +189,8 @@ namespace NpcSync
 			std::uint64_t statesSent = 0, statesIn = 0, actionsSent = 0, actionsIn = 0, gearSent = 0, gearIn = 0, gearMissing = 0, gearSkipped = 0, gearTakenOff = 0;
 			std::uint64_t spawnsPlaced = 0, spawnsTaken = 0, unshared = 0, lookDiffers = 0;
 			std::uint64_t fallbackSilent = 0, fallbackElsewhere = 0, fallbackFar = 0;
+			// Flyers shot down (NpcRules::Crash): bodies we ran followed to where they lay still; crash states of others' came.
+			std::uint64_t crashes = 0, crashStatesIn = 0;
 			// A friend's hits on NPCs we run: came, applied; the healths and deaths we said and heard; NPCs killed as
 			// they loaded for the session's word; copies set to a share.
 			std::uint64_t hitsIn = 0, hitsApplied = 0, healthsSent = 0, healthsIn = 0, deathsSent = 0, deathsIn = 0, killsOnLoad = 0, healthSets = 0;
@@ -455,6 +467,18 @@ namespace NpcSync
 			return fly == FS::kTakeOff || fly == FS::kCruising || fly == FS::kHovering || fly == FS::kLanding || fly == FS::kAction;
 		}
 
+		// Whether a state's place is in a cell this game has loaded: inside, its cell is; outside, the exterior cell under it
+		// is attached (within the loaded grid).
+		bool OverLoadedCell(const Protocol::PlayerState& a_state)
+		{
+			if (a_state.cell != 0) {
+				return true;
+			}
+			const auto tes = RE::TES::GetSingleton();
+			const auto cell = tes ? tes->GetCell(RE::NiPoint3{ a_state.x, a_state.y, a_state.z }) : nullptr;
+			return cell && cell->IsAttached();
+		}
+
 		std::optional<Protocol::PlayerState> Read(RE::Actor* a_actor)
 		{
 			auto state = Space(a_actor);
@@ -505,6 +529,20 @@ namespace NpcSync
 			}
 			RE::NiPointer<RE::Actor> mount;
 			return a_player->GetMount(mount) && mount.get() == a_actor;
+		}
+
+		// A flyer's graph's flight values, as its copies' graphs are given them (Protocol::NpcGraph); none for an NPC whose
+		// race does not fly. a_crash: it is a body that died flying and still falls.
+		Protocol::NpcGraph GraphOf(RE::Actor* a_actor, NpcRules::Kind a_kind, bool a_crash)
+		{
+			Protocol::NpcGraph graph;
+			graph.crash = a_crash;
+			if (a_kind == NpcRules::Kind::kDragon) {
+				graph.turnDelta = Protocol::PackGraphValue(GraphFloat(a_actor, "TurnDelta", 0.0f), Protocol::GRAPH_DELTA_SCALE);
+				graph.pitchDelta = Protocol::PackGraphValue(GraphFloat(a_actor, "PitchDelta", 0.0f), Protocol::GRAPH_DELTA_SCALE);
+				graph.targetSpeed = Protocol::PackGraphValue(GraphFloat(a_actor, "TargetSpeed", 0.0f), Protocol::GRAPH_SPEED_SCALE);
+			}
+			return graph;
 		}
 
 		NpcRules::Kind KindOf(RE::Actor* a_actor)
@@ -1084,6 +1122,16 @@ namespace NpcSync
 			return it != owners.end() && it->second == ourId;
 		}
 
+		std::optional<bool> OwedKill(RE::FormID a_id);  // the kill hook's, below
+
+		// Our copy of a_key follows its runner's crashing body (NpcRules::HoldsDeath): the session's death waits for the crash.
+		bool CrashHeld(const Key& a_key, Clock::time_point a_now)
+		{
+			std::scoped_lock l{ copyLock };
+			const auto       it = copies.find(a_key);
+			return it != copies.end() && NpcRules::HoldsDeath(it->second.crashAt, it->second.flyingAt, a_now);
+		}
+
 		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends)
 		{
 			{
@@ -1155,8 +1203,10 @@ namespace NpcSync
 				// (CopyHealth::LookOfDead)
 				if (sessionDead.contains(key) && looks != CopyHealth::DeadLooks::kSessionsRaise && CopyHealth::KillsOnLoad(ourId == hostId, ourDeaths.contains(key))) {
 					const bool alive = looks == CopyHealth::DeadLooks::kRisen;
-					// (one in a kill move or another pair is left to it, and killed after it if it lives)
-					if (!alive || (!actor->IsInKillMove() && !Pairs::Held(actor.get()))) {
+					// (one in a kill move or another pair is left to it, and a copy whose runner's body crashes is left to its
+					// crash, and either is killed after if it lives; meanwhile it stays here, never asked for, so nobody takes
+					// over a falling body)
+					if (!alive || NpcRules::KillsSessionDeadNow(actor->IsInKillMove() || Pairs::Held(actor.get()), CrashHeld(key, a_now))) {
 						const auto risenBefore = deadHere.risen;
 						switch (deadHere.Look(npc.id, alive, a_now)) {
 						case CopyHealth::DeadDo::kKill:
@@ -1192,6 +1242,15 @@ namespace NpcSync
 					}
 				} else {
 					deadHere.Forget(npc.id);
+				}
+				// A kill held here while another game ran it, which no blow explains (a script's: a quest here waits on that
+				// death), and its runner never dealt: this game runs it now, so it is put on here.
+				if (ours && !actor->IsDead()) {
+					if (const auto owed = OwedKill(npc.id)) {
+						logs::info("NPCs: {:08X} is ours now, and a script's kill held here while another game ran it is still owed: killed", key.id);
+						OnWord word;
+						actor->KillImpl(*owed ? player : nullptr, 0.0f, true, false);
+					}
 				}
 				// A body is nobody's to run, unless we ran it as it died (its death is ours to say), or it died here while
 				// nobody ran it, after this game saw it alive this session (whoever's blow it was: our player's, an NPC's we
@@ -1236,6 +1295,7 @@ namespace NpcSync
 				facts.riddenThere = ridden == RiddenBy::kTheirs;
 				facts.followsUs = facts.ridden || (player && FollowsUs(actor.get(), player));
 				facts.spawn = key.IsSpawn();
+				facts.crashing = npc.crash.Active();
 				const auto ask = NpcRules::Decide(facts, a_now);
 				if (ask == NpcRules::Ask::kNone) {
 					continue;
@@ -1284,12 +1344,31 @@ namespace NpcSync
 						++counts.gearSent;
 					}
 				}
-				if (a_now < npc.nextState || actor->IsDead()) {
-					continue;  // a body's place is its fall's (shared with deaths), not a walk's
+				// A body's place is its fall's (shared with deaths), not a walk's; but one that died flying is followed while
+				// it falls and slides (NpcRules::Crash), so its copies die where it comes to rest.
+				const bool dead = actor->IsDead();
+				if (dead) {
+					if (!npc.crash.Started() && npc.flying) {
+						logs::info("NPCs: {:08X} died flying: its copies follow its body until it lies still", npc.id);
+					}
+					npc.crash.Died(npc.flying, a_now);
+				} else if (npc.crash.Started()) {
+					npc.crash.Reset();
+				}
+				if (a_now < npc.nextState || (dead && !npc.crash.Active())) {
+					continue;
 				}
 				auto state = Read(actor.get());
 				if (!state) {
 					continue;
+				}
+				if (dead && !npc.crash.Follow(state->x, state->y, state->z, a_now)) {
+					++counts.crashes;
+					logs::info("NPCs: {:08X}'s body lies still: its copies die there", npc.id);
+					continue;
+				}
+				if (!dead) {
+					npc.flying = (state->flags & Protocol::kFlying) != 0;
 				}
 				std::optional<float> nearest;
 				const auto           consider = [&](const Protocol::PlayerState& a_player) {
@@ -1308,7 +1387,7 @@ namespace NpcSync
 				npc.nextState = a_now - npc.nextState < every ? npc.nextState + every : a_now + every;
 				state->sequence = sequences.Next(key);
 				state->sentMs = Protocol::SentMs(a_now);
-				states.npcs.push_back({ key, BaseOf(actor.get()), *state });
+				states.npcs.push_back({ key, BaseOf(actor.get()), *state, GraphOf(actor.get(), npc.kind, dead) });
 				if (states.npcs.size() >= Protocol::MAX_NPC_STATES) {
 					flush();
 				}
@@ -1377,11 +1456,27 @@ namespace NpcSync
 					copy.othersRun = othersRun;
 					copy.buffer.Frame(a_now);
 					const auto sample = copy.buffer.Sample(a_now);
+					// A spawn's copy lying dead near our player is kept a while (NpcRules::KeepsSpawnBody): its death scripts run.
+					bool keepBody = false;
+					if (key.IsSpawn()) {
+						const auto held = copy.handle.get();
+						const auto body = held && held->GetFormID() == copy.actorId && !held->IsDeleted() && held->IsDead() ? held.get() : nullptr;
+						if (body) {
+							copy.bodySince = copy.bodySince.value_or(a_now);
+							std::optional<float> fromUs;
+							if (const auto at = Read(body); at && a_here && SameSpace(*at, *a_here)) {
+								fromUs = Distance(*at, *a_here);
+							}
+							keepBody = NpcRules::KeepsSpawnBody(true, fromUs, a_now - *copy.bodySince);
+						} else {
+							copy.bodySince.reset();
+						}
+					}
 					// Ours now, or nobody's for a while: forgotten (a spawn's copy goes with it). Nobody's a short while:
 					// kept (its own AI shows it) until another game takes it.
 					if (!othersRun) {
 						const bool fresh = !copy.buffer.snapshots.empty() && a_now - copy.buffer.snapshots.back().stamp < FORGET_COPY;
-						if (!nobody || !fresh) {
+						if ((!nobody || !fresh) && !keepBody) {
 							const auto held = copy.handle.get();
 							TakeAwaySpawn(key, copy, nobody ? "nobody runs it" : "run here now");
 							if (held) {
@@ -1415,7 +1510,11 @@ namespace NpcSync
 						}
 					}
 					const bool sameSpace = sample && a_here && SameSpace(sample->state, *a_here);
-					const auto mode = NpcRules::CopyMode(sample.has_value() && othersRun, sameSpace, sameSpace ? std::optional{ Distance(sample->state, *a_here) } : std::nullopt);
+					const bool inTheAir = sample && ((sample->state.flags & Protocol::kFlying) != 0 || NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now));
+					const auto fromUs = sameSpace ? std::optional{ Distance(sample->state, *a_here) } : std::nullopt;
+					// A flyer past MIRROR_WITHIN is followed only over cells this game has loaded (NpcRules::FLYER_MIRROR_WITHIN).
+					const bool overLoaded = !(inTheAir && fromUs && *fromUs > NpcRules::MIRROR_WITHIN) || OverLoadedCell(sample->state);
+					const auto mode = NpcRules::CopyMode(sample.has_value() && othersRun, sameSpace, fromUs, inTheAir, overLoaded);
 					if (mode != copy.mode && copy.mode == NpcRules::Mode::kMirror) {
 						counts.fallbackSilent += mode == NpcRules::Mode::kSilent ? 1 : 0;
 						counts.fallbackElsewhere += mode == NpcRules::Mode::kElsewhere ? 1 : 0;
@@ -1428,7 +1527,7 @@ namespace NpcSync
 						const bool want = mode == NpcRules::Mode::kMirror && copy.base != 0;
 						if (want && !actor && a_now >= copy.placeAfter) {
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
-						} else if (!want && actor) {
+						} else if (!want && actor && !keepBody) {
 							TakeAwaySpawn(key, copy, NpcRules::ModeName(mode));
 							actor = nullptr;
 						}
@@ -1448,9 +1547,11 @@ namespace NpcSync
 					}
 					copy.mirror = mirror;
 					if (actor) {
-						if (copy.gear && !copy.geared) {
+						// A body keeps what its own game's death scripts put on it (NpcRules::Dressing).
+						const bool dress = copy.dressing.Allowed(Up(actor), copy.geared);
+						if (dress && copy.gear && !copy.geared) {
 							work.push_back({ .key = key });
-						} else if (copy.gear && a_now >= copy.nextWearCheck) {
+						} else if (dress && copy.gear && a_now >= copy.nextWearCheck) {
 							copy.nextWearCheck = a_now + WEAR_CHECK_EVERY;
 							work.push_back({ .key = key, .check = true });
 						}
@@ -1680,6 +1781,140 @@ namespace NpcSync
 			return (playerTarget != 0 && playerTarget == a_actor->GetHandle().native_handle()) || (actorTarget != 0 && actorTarget == a_player->GetHandle().native_handle());
 		}
 
+		// ---- a copy dies here only on its runner's word (CopyHealth::DiesHere) ----
+
+		// Actor::KillImpl, hooked in Character's vtable (any thread: the engine's damage jobs, scripts). A copy of an NPC
+		// another game runs that something here would kill (an NPC's blow of this game, a friend's stand-in's shot, a fall,
+		// a script's Kill, our player's blow) is held at one point of health instead: its own death scripts would run at
+		// once (a dragon's soul given and its skin turned to bones, a kill counted, a quest stage) for an NPC that lives in
+		// its runner's game, and it would be raised REVIVE_AFTER later. Our player's held blow goes to the runner as a
+		// killing blow (CopyHealth::Seen::heldByUs); the copy dies when its runner says its NPC died (killed OnWord). A kill
+		// no blow explains (its health not brought to nothing: a script's Kill or KillEssential, a scene's execution, the
+		// console's kill) is owed until the NPC dies (CopyHealth::HeldKills): sent to its runner as a death, and put on here
+		// if this game comes to run it. Our player's kill move with it is let through: the paired move kills its victim (its
+		// killing blow goes as ever).
+		using KillFn = void (*)(RE::Actor*, RE::Actor*, float, bool, bool);
+		constexpr std::size_t       KILL_INDEX = 0x10E;  // Actor::KillImpl
+		KillFn                      originalKill = nullptr;
+		std::atomic<std::uint64_t>  deathsHeld{ 0 };        // kills of copies held here
+		std::atomic<std::uint64_t>  deathsHeldOurs{ 0 };    // of them, our player's blow
+		std::atomic<std::uint64_t>  deathsLetMoves{ 0 };    // our player's kill moves on copies, let through
+		std::atomic<std::uint64_t>  deathsHeldScript{ 0 };  // of them, kills no blow explains (a script's, the console's)
+		std::atomic<std::uint64_t>  owedKillsPut{ 0 };      // of those, put on here when this game came to run the NPC
+		std::atomic<std::uint64_t>  deathsHeldEssential{ 0 };  // kills no blow explains of copies essential here: refused, owing nothing
+		std::atomic<std::uint64_t>  scriptKillsRefused{ 0 };   // a friend's such kill of an NPC we run, essential here, refused
+		std::mutex                  heldLock;
+		CopyHealth::HeldKills       held;  // under heldLock: what is owed of the kills held here
+
+		void KillHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_sendEvent, bool a_ragdollInstant)
+		{
+			if (a_this && !killingOnWord && othersCopyIds.Contains(a_this->GetFormID()) && !a_this->IsDead()) {
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				if (!CopyHealth::DiesHere(false, InKillMoveWith(player, a_this))) {
+					// A blow brings its health to nothing before the kill; a script's (or the console's) kill leaves it as it
+					// was. One in a kill move (a friend's stand-in's) is the move's, whose killing blow its runner gets.
+					bool noBlow = false;
+					if (const auto values = a_this->AsActorValueOwner()) {
+						const float health = values->GetActorValue(RE::ActorValue::kHealth);
+						noBlow = std::isfinite(health) && health > 0.0f && !a_this->IsInKillMove();
+						if (std::isfinite(health) && health < 1.0f) {
+							values->RestoreActorValue(RE::ActorValue::kHealth, 1.0f - health);
+						}
+					}
+					const bool ours = player && a_attacker == player;
+					// Essential here (read after a KillEssential has taken the flag off): the engine's refusal, owing
+					// nothing; Skyrim alone would only knock it down.
+					const bool refusedHere = noBlow && !CopyHealth::OwesScriptKill(a_this->IsEssential());
+					bool       dropped = false;
+					{
+						std::scoped_lock l{ heldLock };
+						if (refusedHere) {
+							++deathsHeldEssential;
+						} else if (noBlow) {
+							dropped = !held.Script(a_this->GetFormID(), ours, Clock::now());
+							++deathsHeldScript;
+						} else if (ours) {
+							held.Blow(a_this->GetFormID(), Clock::now());
+							++deathsHeldOurs;
+						}
+					}
+					const auto n = deathsHeld.fetch_add(1);
+					if (refusedHere) {
+						logs::info("NPCs: copy {:08X} is essential here: a kill no blow explains (a script's or the console's) is refused, as alone, and owes nothing",
+							a_this->GetFormID());
+					} else if (dropped) {
+						logs::warn("NPCs: copy {:08X}: a kill no blow explains is held but not owed: {} kills owed already", a_this->GetFormID(), CopyHealth::HeldKills::MOST);
+					} else if (n < 20 || noBlow) {
+						logs::info("NPCs: copy {:08X} would have died here ({}): held at one point until its runner says it died", a_this->GetFormID(),
+							noBlow ? "a kill no blow explains, a script's or the console's: sent to its runner as a death" :
+							ours   ? "our player's blow, sent as a killing blow" :
+							a_attacker ? "another's blow, its runner's to deal" : "no attacker");
+					}
+					return;
+				}
+				++deathsLetMoves;
+			}
+			originalKill(a_this, a_attacker, a_damage, a_sendEvent, a_ragdollInstant);
+		}
+
+		// What is owed of the kills held of a living copy, at a look with (a_canSend) or without its runner's word;
+		// a_essential: it is essential here now (a kill of it soon after, not essential, is a KillEssential).
+		CopyHealth::HeldKills::Due LookHeld(RE::FormID a_id, bool a_canSend, bool a_essential, Clock::time_point a_now)
+		{
+			std::scoped_lock l{ heldLock };
+			return held.Look(a_id, a_canSend, a_essential, a_now);
+		}
+
+		void HeldDead(RE::FormID a_id)
+		{
+			std::scoped_lock l{ heldLock };
+			held.Dead(a_id);
+		}
+
+		// The actor that shows a copy here (0: none), and the form id a load-order NPC has whether shown or not.
+		std::array<RE::FormID, 2> CopyIdsOf(const Key& a_key)
+		{
+			std::array<RE::FormID, 2> ids{ a_key.IsSpawn() ? 0 : a_key.id, 0 };
+			std::scoped_lock          l{ copyLock };
+			if (const auto it = copies.find(a_key); it != copies.end() && it->second.actorId != ids[0]) {
+				ids[1] = it->second.actorId;
+			}
+			return ids;
+		}
+
+		void HeldDeadKey(const Key& a_key)
+		{
+			const auto       ids = CopyIdsOf(a_key);
+			std::scoped_lock l{ heldLock };
+			for (const auto id : ids) {
+				if (id != 0) {
+					held.Dead(id);
+				}
+			}
+		}
+
+		void HeldAnswered(const Key& a_key)
+		{
+			const auto       ids = CopyIdsOf(a_key);
+			std::scoped_lock l{ heldLock };
+			for (const auto id : ids) {
+				if (id != 0) {
+					held.Answered(id);
+				}
+			}
+		}
+
+		// This game runs the NPC now: a kill held here no blow explained, still owed (true: our player its killer).
+		std::optional<bool> OwedKill(RE::FormID a_id)
+		{
+			std::scoped_lock l{ heldLock };
+			const auto       owed = held.Run(a_id);
+			if (owed) {
+				++owedKillsPut;
+			}
+			return owed;
+		}
+
 		// Who killed an NPC we ran: the player its killer shows (our player, or a friend's stand-in), else the friend
 		// whose hit we applied to it last, a moment ago; 0: no player.
 		std::uint32_t KillerOf(RE::Actor* a_actor, const Loaded& a_npc, Clock::time_point a_now)
@@ -1780,6 +2015,7 @@ namespace NpcSync
 				RE::ActorHandle handle;
 				RE::FormID      id = 0;
 				std::uint32_t   runner = 0;
+				bool            crashing = false;  // NpcRules::HoldsDeath
 			};
 			std::vector<Shown> shown;
 			{
@@ -1787,7 +2023,7 @@ namespace NpcSync
 				for (const auto& [key, copy] : copies) {
 					const auto owner = owners.find(key);
 					if (copy.actorId != 0 && owner != owners.end() && owner->second != ourId) {
-						shown.push_back({ key, copy.handle, copy.actorId, owner->second });
+						shown.push_back({ key, copy.handle, copy.actorId, owner->second, NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now) });
 					}
 				}
 			}
@@ -1822,13 +2058,24 @@ namespace NpcSync
 				// the body: never killed again for it, the caster's summon until it ends.
 				const bool dead = actor->IsDead() || (copy.RunnerDead() && Reanimated(actor.get()));
 				const auto killer = dead ? actor->GetKiller() : nullptr;
+				// What is owed of a kill held here: sent once its runner's word is here, nothing once it is dead.
+				CopyHealth::HeldKills::Due owed;
+				if (dead || copy.RunnerDead()) {
+					HeldDead(one.id);
+				} else {
+					owed = LookHeld(one.id, copy.RunnersWord().has_value(), actor->IsEssential(), a_now);
+				}
 				// What our player's lasting effects on it take, and whether our player killed it: only those of ours count.
 				const CopyHealth::Seen seen{ .share = CopyHealth::ShareOf(HealthOf(actor.get()), max),
 					.dead = dead,
 					.inKillMove = actor->IsInKillMove(),
+					.crashing = one.crashing,
 					.floor = 1.0f / max,
 					.ourDrain = dead ? 0.0f : OurDrainOn(actor.get(), max, player),
-					.killedByUs = killer && player && killer == player };
+					.killedByUs = killer && player && killer == player,
+					.heldByUs = owed.byUs,
+					.heldScript = owed.script,
+					.heldEssential = owed.essential };
 				auto ourHit = OurHitOn(one.id);
 				if (InKillMoveWith(player, actor.get())) {
 					// Our player's kill move on this copy (the paired move has no hit event); a follower's kill move on it,
@@ -1873,6 +2120,8 @@ namespace NpcSync
 				}
 			}
 			flush();
+			std::scoped_lock l{ heldLock };
+			held.Forget(a_now);
 		}
 
 		Copy& CopyOf(const Key& a_key, std::uint32_t a_runner)  // under copyLock
@@ -1897,6 +2146,9 @@ namespace NpcSync
 		REL::Relocation<std::uintptr_t> character{ RE::VTABLE_Character[0] };
 		if (!VtableHook::Slot<ResurrectFn>(character.address(), RESURRECT_INDEX, &ResurrectHook, originalResurrect, "NPCs", "Character's resurrect")) {
 			logs::warn("NPCs: without the resurrect hook, a raise of the session's dead counts only once this game saw the body rise while loaded");
+		}
+		if (!VtableHook::Slot<KillFn>(character.address(), KILL_INDEX, &KillHook, originalKill, "NPCs", "Character's kill")) {
+			logs::warn("NPCs: without the kill hook, a copy something here kills dies here before its runner's NPC (and is raised after)");
 		}
 		if (!VtableHook::Slot<NotifyFn>(holder.address(), 1, &NotifyHook, originalNotify, "NPCs", "Character's graph notify")) {
 			logs::warn("NPCs: without the graph notify hook, copies of the NPCs this game runs show their walk but not their attacks or other actions");
@@ -1968,6 +2220,10 @@ namespace NpcSync
 			RemotePlayers::SetCopies(0);
 			othersCopyIds.Assign({});
 			othersCopyList.clear();
+		}
+		{
+			std::scoped_lock l{ heldLock };
+			held.Clear();
 		}
 		madeEnding.clear();
 		ResetLetGo();
@@ -2088,6 +2344,15 @@ namespace NpcSync
 			auto& copy = CopyOf(npc.key, a_msg.runner);
 			copy.base = npc.base;
 			copy.buffer.Push(npc.state, now);
+			copy.graph = npc.graph;
+			if ((npc.state.flags & Protocol::kFlying) != 0 && !npc.graph.crash) {
+				copy.flyingAt = now;
+			}
+			if (npc.graph.crash) {
+				copy.crashAt = now;
+				++copy.crashStates;
+				++counts.crashStatesIn;
+			}
 			++counts.statesIn;
 		}
 	}
@@ -2154,14 +2419,31 @@ namespace NpcSync
 			const auto               by = ActorOfPlayer(a_msg.hitter, hold);
 			const auto               max = actor->GetActorValueMax(RE::ActorValue::kHealth);
 			const auto               damage = CopyHealth::DamageOf(hit.share, max);
-			const bool               killing = (hit.flags & Protocol::kHitKilling) != 0 || HealthOf(actor.get()) - damage <= 0.0f;
+			// A kill no blow explains in the hitter's game (a script's, the console's), by the hitter's player only if the
+			// script named them: it dies of it unless it is essential here; an essential one dies only of a KillEssential
+			// (the kill that ignores the flag), and refuses any other, as Skyrim alone would only knock it down. Refused, it
+			// is left as it is and the answer says it lives, so the hitter sends it no more (CopyHealth::OnScriptKill).
+			const bool               script = (hit.flags & Protocol::kHitScript) != 0;
+			const auto               scriptKill = script ? CopyHealth::OnScriptKill(actor->IsEssential(), (hit.flags & Protocol::kHitEssential) != 0) : CopyHealth::ScriptKill::kKill;
+			if (script && scriptKill == CopyHealth::ScriptKill::kRefuse) {
+				if (scriptKillsRefused.fetch_add(1) < 20) {
+					logs::info("NPCs: player {}'s script kill of {:08X} refused: it is essential here, and it was no KillEssential", a_msg.hitter, hit.key.id);
+				}
+				answer.verdict = Protocol::HitVerdict::kApplied;
+				answer.share = CopyHealth::ShareOf(HealthOf(actor.get()), max);
+				answersOwed.answers.push_back(answer);
+				continue;
+			}
+			const bool killing = script || (hit.flags & Protocol::kHitKilling) != 0 || HealthOf(actor.get()) - damage <= 0.0f;
 			run.lastHitter = a_msg.hitter;
 			run.lastHitAt = now;
 			if ((hit.flags & Protocol::kHitKillMove) != 0) {
 				run.killMoveAt = now;
 			}
-			if (killing && !actor->IsEssential()) {
-				actor->KillImpl(by, damage, true, false);  // killed first, so the friend is its killer
+			if (script && scriptKill == CopyHealth::ScriptKill::kKillEssential) {
+				actor->KillImmediate();  // the kill that ignores the essential flag (a KillEssential's, there)
+			} else if (killing && (script || !actor->IsEssential())) {
+				actor->KillImpl(script && (hit.flags & Protocol::kHitKilling) == 0 ? nullptr : by, damage, true, false);  // killed first, so the friend is its killer
 			}
 			if (const auto values = actor->AsActorValueOwner(); values && damage > 0.0f) {
 				values->DamageActorValue(RE::ActorValue::kHealth, damage);  // an essential one goes down
@@ -2185,7 +2467,9 @@ namespace NpcSync
 				continue;  // ours now (what the copy took stands), or not our hit
 			}
 			const auto refusedBefore = healthCounts.refused;
-			it->second.Answer(answer.seq, answer.verdict, answer.share, healthCounts);
+			if (it->second.Answer(answer.seq, answer.verdict, answer.share, healthCounts)) {
+				HeldAnswered(answer.key);  // a script's kill its runner settled: sent no more (still owed for a take-over)
+			}
 			// The first refusals, then one in a hundred: a refused hit is given back, which a player sees.
 			if (healthCounts.refused != refusedBefore && (healthCounts.refused <= 20 || healthCounts.refused % 100 == 0)) {
 				logs::info("NPCs: our hit {} on {:08X} was refused ({}): given back ({} refused in all)", answer.seq, answer.key.id, static_cast<int>(answer.verdict), healthCounts.refused);
@@ -2230,6 +2514,9 @@ namespace NpcSync
 			if (!Runs(death.key) && (health.size() < Protocol::MAX_NPCS || health.contains(death.key))) {
 				health[death.key].Died();
 			}
+			// Whatever kill of it was held here is owed no more, loaded or not: one left over would kill it again if it is
+			// raised and this game comes to run it.
+			HeldDeadKey(death.key);
 		}
 	}
 
@@ -2239,6 +2526,7 @@ namespace NpcSync
 		Key                                 key;
 		std::optional<StateBuffer::Sampled> sample;
 		Gait::Step                          step;
+		GaitDrive::Values                   legs;
 		std::vector<std::string>            events;
 		// A copy our player sits on is ridden here: the engine moves it until its runner hands it over (a mount goes
 		// with its rider, NpcRules::Facts::ridden). A copy seated on its mount (Riding.h) is carried by the engine: not
@@ -2291,6 +2579,14 @@ namespace NpcSync
 				copy.shown = step.shown;
 			}
 			events = copy.actions.Due(now - StateBuffer::Buffer::Delay());
+			// A flyer in the air: its graph's flight values are its runner's latest (they come with the states, and change
+			// slowly next to the delay a copy is drawn at).
+			if ((sample->state.flags & Protocol::kFlying) != 0 || NpcRules::HoldsDeath(copy.crashAt, std::nullopt, now)) {
+				legs.flight = true;
+				legs.turnDelta = Protocol::UnpackGraphValue(copy.graph.turnDelta, Protocol::GRAPH_DELTA_SCALE);
+				legs.pitchDelta = Protocol::UnpackGraphValue(copy.graph.pitchDelta, Protocol::GRAPH_DELTA_SCALE);
+				legs.targetSpeed = Protocol::UnpackGraphValue(copy.graph.targetSpeed, Protocol::GRAPH_SPEED_SCALE);
+			}
 			copy.lastDrawn = sample->state;
 			copy.hasDrawn = true;
 			++copy.drawn;
@@ -2314,7 +2610,9 @@ namespace NpcSync
 			a_actor->data.angle.x = 0.0f;
 		}
 		RemotePlayers::ShowMoves(a_actor, Gait::Bits(step, sample->state));
-		RemotePlayers::DriveLegs(a_actor, { step.speed, step.direction });
+		legs.speed = step.speed;
+		legs.direction = step.direction;
+		RemotePlayers::DriveLegs(a_actor, legs);
 		a_actor->UpdateNoAI(a_delta);
 		// In water, at its runner's depth: the water's pull to the surface does not lift it.
 		float      drift = 0.0f;
@@ -2422,13 +2720,13 @@ namespace NpcSync
 				"actionsSent={} actionsIn={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} gearSkipped={} gearTakenOff={} spawnsPlaced={} "
 				"spawnsTaken={} unshared={} lookDiffers={} fallbacks={}/{}/{} hooked={} hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} "
 				"hitsIn={} hitsInApplied={} healthsSent={} healthsIn={} deathsSent={} deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
-				"pairActionsSent={} heldActionsDropped={}",
+				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
+				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsPlaced, counts.spawnsTaken, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost, healthCounts.givenBack,
-				healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn, healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.sessionRaises, raisesHooked.load(),
-				healthCounts.saveKills, healthCounts.revived, counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load());
+				healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn, healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived, counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(), healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(), scriptKillsRefused.load());
 		}
 		// One line per NPC: `npcs list`, or `npcs <form id>` for one. Its local form id, who runs it, its kind, where its
 		// actor is here (at=) and, for a copy, where its runner's state puts it (target=) and how far apart they are.

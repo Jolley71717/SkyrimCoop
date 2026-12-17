@@ -520,6 +520,56 @@ namespace RemotePlayers
 			}
 		}
 
+		// ---- a flyer's graph: TurnDelta, PitchDelta and TargetSpeed (Protocol::NpcGraph) ----
+		// A dragon's flight graph blends by three more channels' values: <..., ActorTurnDeltaChannel>, <..., ActorPitchDeltaChannel>
+		// and <..., ActorTargetSpeedChannel>, read from the actor's movement as Speed is, so none of them moves for a copy whose
+		// AI is off (it flew straight, its wings as at rest). They are hooked as Speed's is, and a copy of a flyer in the air
+		// has its runner's values written after the engine's. Where each keeps its actor, from its poll (Skyrim SE 1.7.104):
+		// TurnDelta at 28, as Speed does, its last raw turn being at 20 (+6C0980); PitchDelta and TargetSpeed, which keep no
+		// data of their own, at 20 (+6C07F0, +6C08E0). The dev command `standins` counts what was driven.
+		constexpr std::size_t               BARE_CHANNEL_ACTOR = 0x20;
+		PollFn                              originalTurnDeltaPoll = nullptr;
+		PollFn                              originalPitchDeltaPoll = nullptr;
+		PollFn                              originalTargetSpeedPoll = nullptr;
+		std::atomic<std::uint64_t>          flightDriven{ 0 };
+
+		std::optional<GaitDrive::Values> FlightFor(void* a_channel, std::size_t a_actorAt)
+		{
+			if (!drive.AnyFlight() || !Watching()) {
+				return std::nullopt;
+			}
+			const auto actor = *reinterpret_cast<RE::Actor* const*>(static_cast<std::byte*>(a_channel) + a_actorAt);
+			const auto values = actor ? drive.Get(actor, actor->GetFormID(), Clock::now()) : std::nullopt;
+			return values && values->flight ? values : std::nullopt;
+		}
+
+		void TurnDeltaPoll(void* a_channel, bool a_flag)
+		{
+			originalTurnDeltaPoll(a_channel, a_flag);
+			if (const auto values = FlightFor(a_channel, CHANNEL_ACTOR)) {
+				FloatAt(a_channel, CHANNEL_VALUE) = values->turnDelta;
+				flightDriven.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+
+		void PitchDeltaPoll(void* a_channel, bool a_flag)
+		{
+			originalPitchDeltaPoll(a_channel, a_flag);
+			if (const auto values = FlightFor(a_channel, BARE_CHANNEL_ACTOR)) {
+				FloatAt(a_channel, CHANNEL_VALUE) = values->pitchDelta;
+				flightDriven.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+
+		void TargetSpeedPoll(void* a_channel, bool a_flag)
+		{
+			originalTargetSpeedPoll(a_channel, a_flag);
+			if (const auto values = FlightFor(a_channel, BARE_CHANNEL_ACTOR)) {
+				FloatAt(a_channel, CHANNEL_VALUE) = values->targetSpeed;
+				flightDriven.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+
 		template <class Fn>
 		bool HookSlot(std::uintptr_t a_vtable, std::size_t a_index, Fn a_hook, Fn& a_original, std::string_view a_what)
 		{
@@ -2002,6 +2052,15 @@ namespace RemotePlayers
 		if (!direction) {
 			logs::warn("Players: the graph's {} channel is not ours: stand-ins' legs won't follow their friends'", speed ? "Direction" : "Speed");
 		}
+		// Without these, a copied dragon flies where its runner's does, its wings and turns its own graph's.
+		REL::Relocation<std::uintptr_t> turnDeltaChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorTurnDeltaChannel_[0] };
+		REL::Relocation<std::uintptr_t> pitchDeltaChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorPitchDeltaChannel_[0] };
+		REL::Relocation<std::uintptr_t> targetSpeedChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorTargetSpeedChannel_[0] };
+		if (!HookSlot<PollFn>(turnDeltaChannel.address(), CHANNEL_POLL_INDEX, &TurnDeltaPoll, originalTurnDeltaPoll, "graph's TurnDelta channel") ||
+			!HookSlot<PollFn>(pitchDeltaChannel.address(), CHANNEL_POLL_INDEX, &PitchDeltaPoll, originalPitchDeltaPoll, "graph's PitchDelta channel") ||
+			!HookSlot<PollFn>(targetSpeedChannel.address(), CHANNEL_POLL_INDEX, &TargetSpeedPoll, originalTargetSpeedPoll, "graph's TargetSpeed channel")) {
+			logs::warn("Players: a flight channel is not ours: copied dragons fly where their runners' do, but bank and flap as their own graphs say");
+		}
 		// What a stand-in does to others here: nothing (its spells' effects on Character are hooked once one is placed).
 		HookPlayerMagic();
 		if (!HookSlot<HealthDamageFn>(characterVtable, HEALTH_DAMAGE_INDEX, &CharacterHealthDamage, originalCharacterHealthDamage, "Character health damage")) {
@@ -2615,8 +2674,9 @@ namespace RemotePlayers
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
 			deleted += grave.deleted ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) driven speed={} direction={} channels={} posesKept={} freed={} retold={} from={} {}", players.size(),
-			standIns.load(), graveyard.size(), disabled, deleted, speedsDriven.load(), directionsDriven.load(), drive.Size(), posesKept.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", ActorEngine::Describe());
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) driven speed={} direction={} flight={} channels={} posesKept={} freed={} retold={} from={} {}",
+		players.size(), standIns.load(), graveyard.size(), disabled, deleted, speedsDriven.load(), directionsDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook",
+		ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
 		// rig's `forms` step checks an item is on the actor). Read before the lock: the game's inventory has its own.
