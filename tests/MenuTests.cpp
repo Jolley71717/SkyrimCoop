@@ -342,7 +342,8 @@ TEST("menu: the language list has every language the mod ships, in its own words
 	}
 	CHECK(files == listed);
 
-	// Fifteen and "back": more than the page shows at once, so the list moves with the player.
+	// In a Russian game there are more than the page shows at once, so the list moves with the player.
+	Text::SetGameLanguage("ru");
 	Model model;
 	auto  world = Playing();
 	(void)Select(model, world, "settings");
@@ -359,6 +360,27 @@ TEST("menu: the language list has every language the mod ships, in its own words
 	const auto pick = model.Click(3, world);
 	REQUIRE(pick);
 	CHECK(pick->value == "de");
+	Text::SetGameLanguage("en");
+}
+
+TEST("menu: a language the game's font has no letters for is not offered")
+{
+	const auto offers = [](std::string_view a_game, std::string_view a_code) {
+		Text::SetGameLanguage(std::string{ a_game });
+		const bool found = MenuRows::OptionOf(MenuRows::Options(*MenuRows::Find("sLanguage")), a_code) >= 0;
+		Text::SetGameLanguage("en");
+		return found;
+	};
+	CHECK(offers("en", "de"));
+	CHECK(offers("en", "pl"));
+	CHECK(!offers("en", "ru"));
+	CHECK(!offers("en", "ja"));
+	CHECK(!offers("en", "zh-cn"));
+	CHECK(offers("ru", "uk"));
+	CHECK(!offers("ru", "ja"));
+	CHECK(offers("ja", "ja"));
+	CHECK(offers("zh-tw", "zh-cn"));
+	CHECK(offers("ja", "en"));
 }
 
 TEST("menu: the menu key is the next key pressed, but none the menu itself needs")

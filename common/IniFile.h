@@ -66,7 +66,8 @@ namespace IniFile
 	[[nodiscard]] inline std::string SetValue(std::string_view a_text, std::string_view a_key, std::string_view a_value)
 	{
 		const std::string_view eol = a_text.find("\r\n") != std::string_view::npos ? "\r\n" : "\n";
-		const std::string      line = std::string{ a_key } + " = " + std::string{ a_value };
+		// an empty value as the shipped file has it: no space after the "="
+		const std::string      line = std::string{ a_key } + (a_value.empty() ? " =" : " = ") + std::string{ a_value };
 
 		std::string out;
 		out.reserve(a_text.size() + line.size() + eol.size());

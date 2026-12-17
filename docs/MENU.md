@@ -23,7 +23,8 @@ The game does not pause while the menu is open, because the other players' games
 - `src/game/MenuModel.h`: the pages, what a key or a click does, and where things are on the screen. No game in it, so `tests/MenuTests.cpp` walks through all of it.
 - `src/game/Menu.cpp`: the game's side: a menu of the game's own UI, the input, the drawing, and carrying out what was chosen.
 - `src/game/MenuMovie.h`: the bytes of the movie file. Skyrim shows a menu only as a movie file, so the mod ships an empty one and draws on it. The build writes it as `Menu.swf` beside the DLL (`tools/menu-movie`); it goes in `Data\Interface\SkyrimCoop\`, and no compiled file is committed. Fallout 4's movie can't be used: it is ActionScript 3, and Skyrim's player runs ActionScript 2.
-- The texts are in `src/TextEnglish.h` and `dist/lang`, in all 14 languages.
+- The texts are in `src/TextEnglish.h` and `dist/lang`, in all 14 languages. The language list leaves out those the
+  game's font has no letters for (Russian in an English game); `sLanguage` in the ini still takes them.
 
 ## On the rig
 
@@ -31,4 +32,4 @@ The developer command `menu` says what the menu shows (`open`, `page`, `focus`, 
 
 ## What has been checked
 
-The unit tests cover the pages, the settings and the movie file. The menu has not been seen in the game yet: the drawing, the font, the mouse and the held controls still have to be tried there.
+The unit tests cover the pages, the settings and the movie file. Seen in the game (on the rig, an English game): every page but the name and password boxes, the font, the arrow keys, Enter and Esc, typing a port, the mouse pointer, click, wheel and right button, the player held still while it is open, hosting, a friend joining through "Join a friend", and stopping. Not tried there yet: a typed name or password, Ctrl+V, a new menu key, the controller, the invitation, joining by address, and the menu in another language.

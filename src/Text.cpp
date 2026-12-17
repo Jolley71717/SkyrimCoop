@@ -35,6 +35,7 @@ namespace Text
 
 	void Load()
 	{
+		SetGameLanguage(CodeFor(GameLanguage()));
 		const auto& configured = Config::Get().language;
 		const bool  fromIni = !configured.empty();
 		const auto  asked = fromIni ? configured : GameLanguage();
