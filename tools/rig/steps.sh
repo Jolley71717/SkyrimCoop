@@ -69,6 +69,7 @@ declare -A STEP_INFO=(
 	[peace]="in each game, its stand-in of the other player is a ghost in no fight with the four hooks in; that game's player walks up to it with its virtual pad and swings a sword, casts Flames and Firebolt (console) at it: nothing lands, no bounty, no fight, no actor turns on it; a wolf placed at it (console) never picks it in 15 s, and made to fight it with the console is turned away or told to stop (steps/peace.sh)"
 	[npcspells]="each way, a person one game runs is armed with spells and a power (dev set-up) and the other game's copy of it, taught them by the console, holds each; a spell the copy does not know is never taught to it (lacks); the copy's summon cast from the console is refused by the effect hook, and one let through is ended by the scan; set on its runner's player, the copy plays its runner's casts (steps/npcspells.sh)"
 	[pairs]="each way, the mover's player plays a kill move idle on a person the mover runs (dev set-up, as an injected attack), an NPC of the mover's on another, and the mover's player on a person the watcher runs: the mover says the pair once (and holds its copy of a victim it does not run), the watcher plays it on the stand-in and the copies (or its own NPC) and both halves take it close together, none of its events is sent as an action or said back, the victim dies once in both games (the mover's player its killer), and the actors are let go and the stand-in placed again (steps/pairs.sh)"
+	[made]="each way, an NPC one game's console places by its player (a script's PlaceAtMe; nobody commands it) is shared as that game's and copied in the other where it stands; one placed in both games at one load-order NPC is one NPC (the second's own shows the first's, no copy either way); the VM saves holding them and lives, its twin a twin again; the VM leaves and the host keeps its copy of the VM's as its own, and joined again the VM's own shows that one; a quest's created alias started in both games (MADE_QUEST) is shared once (steps/made.sh)"
 	[forms]="(only when named) the VM's plugins in another order: it joins, and an armor each puts on is on the other's stand-in as that game's own form (steps/forms.sh)"
 	[doors]="a door, a load door and a container one game locks are locked in the other, and unlocked back; a door one opens is open in the other, and after the VM loads a save or joins again; a pillar one player uses is used by their stand-in, and its script and the gates near it read the same in both (steps/doors.sh)"
 	[quests]="a shared quest neither game has started: a stage, an objective and an end one game does is made in the other by the session's word (its made= count and its log say so), both ways; after the VM loads a save, joins again and the host hosts anew (its snapshot) the VM makes the session's stages; MQ101 is each player's own; no stage made moved a player (steps/quests.sh)"
@@ -78,9 +79,9 @@ declare -A STEP_INFO=(
 	[engine]="the move legs again with each friend moved by the game's own movement step (standins move on), then off again (steps/engine.sh)"
 	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
 )
-STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace npcspells pairs forms doors quests clock loot pickpocket drops engine final"
+STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace npcspells pairs made forms doors quests clock loot pickpocket drops engine final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
-SESSION_STEPS="see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace npcspells pairs forms doors quests clock loot pickpocket drops engine"
+SESSION_STEPS="see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace npcspells pairs made forms doors quests clock loot pickpocket drops engine"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
 OPTIN_STEPS="forms"
@@ -592,6 +593,7 @@ declare -F step_sit >/dev/null || . "$RIG/steps/sit.sh"
 declare -F step_peace >/dev/null || . "$RIG/steps/peace.sh"
 declare -F step_npcspells >/dev/null || . "$RIG/steps/npcspells.sh"
 declare -F step_pairs >/dev/null || . "$RIG/steps/pairs.sh"
+declare -F step_made >/dev/null || . "$RIG/steps/made.sh"
 
 # --- self-test: the steps' reading of the games, both games faked ------------------------------------------------
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then

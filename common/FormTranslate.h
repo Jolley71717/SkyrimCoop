@@ -116,6 +116,7 @@ namespace FormTranslate
 		case MT::kPairs:
 		case MT::kNpcEffects:
 		case MT::kSlowTimes:
+		case MT::kNpcMades:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -135,6 +136,7 @@ namespace FormTranslate
 		case MT::kQuestReset:
 		case MT::kPlayerActions:  // a player's graph events: names, no form
 		case MT::kRemoteActions:
+		case MT::kNpcMadeAnswers:  // spawns alone (a maker's own ids, never translated) and a verdict
 			return false;
 		}
 		return false;  // a type this version does not know
@@ -670,6 +672,21 @@ namespace FormTranslate
 		// Slow Time: a magic item the other side lacks reads none, which its reader refuses (nothing to put on its player).
 		case MT::kSlowTimes:
 			detail::Apply<Protocol::SlowTime>(a_packet, ctx, Protocol::DecodeSlowTime, [&](Protocol::SlowTime& a_msg) { ctx.Detail(a_msg.item); });
+			break;
+		// Run-time NPCs: each is a spawn (its maker's own id, never translated). What made it: a quest, a made form, a pick
+		// or a race the other side lacks reads 0 (a quest of 0 is no alias match: MadeBook::Twins; a pick of 0 can't be
+		// placed), and a place it lacks is nowhere (no match by place either).
+		case MT::kNpcMades:
+			detail::Apply<Protocol::NpcMades>(a_packet, ctx, Protocol::DecodeNpcMades, [&](Protocol::NpcMades& a_msg) {
+				for (auto& made : a_msg.mades) {
+					auto& s = made.source;
+					ctx.Detail(s.quest);
+					ctx.Detail(s.made);
+					ctx.Detail(s.pick);
+					ctx.Detail(s.body);
+					ctx.Place(s.cell, s.worldspace);
+				}
+			});
 			break;
 		default:
 			break;
