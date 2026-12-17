@@ -19,6 +19,7 @@
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
+#include "game/Pairs.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
@@ -234,6 +235,13 @@ namespace DevCommands
 			return Shots::Command(a_args);
 		}
 
+		// pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]]: kill moves and other paired animations
+		// said and played, actors held by them (Pairs::Command).
+		std::string PairsCommand(std::string_view a_args)
+		{
+			return Pairs::Command(a_args);
+		}
+
 		// peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]]: the world leaving the stand-ins alone, what was turned away and told to stop, each stand-in's
 		// ghost flag and what landed on it, our player's bounty (StandInPeace::Command).
 		std::string PeaceCommand(std::string_view a_args)
@@ -349,6 +357,7 @@ namespace DevCommands
 			{ "sit", SitCommand },
 			{ "peace", PeaceCommand },
 			{ "shots", ShotsCommand },
+			{ "pairs", PairsCommand },
 			{ "strays", Strays },
 			{ "npcs", Npcs },
 			{ "graph", Graph },
@@ -380,7 +389,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | keys ... | console <command> | refs [near [radius [kind]]] | ref <hex> | use <hex> | script <hex> | quests [pick [n]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | keys ... | console <command> | refs [near [radius [kind]]] | ref <hex> | use <hex> | script <hex> | quests [pick [n]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

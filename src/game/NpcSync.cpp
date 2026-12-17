@@ -4,12 +4,16 @@
 #include "FormIds.h"
 #include "game/CopyHealth.h"
 #include "game/Furniture.h"
+#include "game/PairRules.h"
+#include "game/Pairs.h"
 #include "game/Gait.h"
 #include "game/Gear.h"
 #include "game/LocalPlayer.h"
 #include "game/NpcRules.h"
+#include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
+#include "game/SpellRules.h"
 #include "game/StateBuffer.h"
 #include "game/VtableHook.h"
 #include "game/Water.h"
@@ -44,6 +48,8 @@ namespace NpcSync
 		// this often after that (its own scripts may change it).
 		constexpr auto WEAR_CHECK_AFTER = 500ms;
 		constexpr auto WEAR_CHECK_EVERY = 2s;
+		// A mirrored copy holding a spell or a voice has the magicka it spent here given back this often (SpellRules::MagickaBack).
+		constexpr auto MAGICKA_EVERY = 250ms;
 		constexpr std::size_t MAX_PENDING_EVENTS = 512;
 		// Skyrim.esm's keyword for people (every race a person is of has it).
 		constexpr RE::FormID ACTOR_TYPE_NPC = 0x00013794;
@@ -75,6 +81,8 @@ namespace NpcSync
 			Clock::time_point                lastHitAt{};
 			std::optional<Clock::time_point> killMoveAt;  // last seen in a kill move
 			bool                             aliveUnrun = false;  // last seen alive while no other game ran it (a death here after is ours to say)
+			bool                             raisedUnrun = false;  // raised here on purpose while another game ran it: asked for until it is ours
+			std::uint64_t                    castsSent = 0;  // its graph's cast events said (SpellRules::CastEvent), while we ran it
 		};
 		std::map<Key, Loaded> loaded;
 		// The numbers of the states of every NPC we ran this session (not forgotten with its loaded entry).
@@ -116,6 +124,15 @@ namespace NpcSync
 			std::uint64_t         refloats = 0;  // the water moved it off the height it is shown at (RemotePlayers::HoldDepth)
 			float                 drift = 0.0f;  // the engine's last update's move off its height while swimming
 			std::string           lastRefused;
+			// Spells (SpellRules.h): another game runs its NPC (the effect hook refuses what such a copy makes); it holds a
+			// spell or a voice (its magicka is kept up while mirrored); its runner's cast events its graph took and turned
+			// away, and the last cast it played; the magicka given back.
+			bool                  othersRun = false;
+			bool                  holdsMagic = false;
+			std::uint64_t         castsPlayed = 0;
+			std::uint64_t         castsRefused = 0;
+			std::string           lastCast;
+			float                 magickaBack = 0.0f;
 		};
 		std::mutex                                copyLock;
 		std::map<Key, Copy>                       copies;
@@ -133,6 +150,8 @@ namespace NpcSync
 		std::vector<Heard>            heard;
 		std::atomic<std::size_t>      recording{ 0 };
 		std::atomic<std::uint64_t>    eventsLost{ 0 };
+		std::atomic<std::uint64_t>    heldActionsDropped{ 0 };  // a copy's runner's actions dropped while a pair held it (Pairs::Held)
+		std::uint64_t                 pairActionsSent = 0;      // events of a pair's (PairRules::PairEvent) sent as an NPC's actions: none should be
 
 		// The last moment our player fought each actor: a blow either way, or its combat target was our player (any thread).
 		std::mutex                                   fightLock;
@@ -148,7 +167,9 @@ namespace NpcSync
 		std::set<Key>                    hitApplied;      // NPCs we run whose health goes out at once (a friend's hit applied)
 		std::map<Key, Protocol::NpcDeath> sessionDead;    // every NPC the session has dead (its runner's word), and how
 		std::set<Key>                    ourDeaths;       // of those, the ones this game said
-		std::unordered_set<RE::FormID>   killedOnLoad;    // actors killed for the session's word since the world loaded
+		CopyHealth::DeadHere             deadHere;        // the session's dead killed here, since the world loaded
+		std::mutex                       raiseLock;
+		CopyHealth::Raises               raises;          // under raiseLock: deliberate raises seen here (ResurrectHook, the scan)
 
 		// Counts for the developer channel.
 		struct Counts
@@ -160,8 +181,48 @@ namespace NpcSync
 			// A friend's hits on NPCs we run: came, applied; the healths and deaths we said and heard; NPCs killed as
 			// they loaded for the session's word; copies set to a share.
 			std::uint64_t hitsIn = 0, hitsApplied = 0, healthsSent = 0, healthsIn = 0, deathsSent = 0, deathsIn = 0, killsOnLoad = 0, healthSets = 0;
+			std::uint64_t sessionRaises = 0;  // the session's dead raised on purpose here (CopyHealth::Raises)
+			// Spells (SpellRules.h): a copy's voice readied as its runner's, or not known here; magicka given back to copies
+			// (times); actors a stand-in or another game's NPC's copy made here, ended by their effect's dispel or taken out.
+			// madeEnded: found (each once); madeDispelled: its making effect dispelled (each try that found one);
+			// madeRemoved: a runtime one handed to the way out (RemotePlayers::TakeOut); madeRaised: a load-order one (a
+			// raised corpse of the world, a thrall), never deleted.
+			std::uint64_t voicesSet = 0, voicesLacked = 0, magickaTopUps = 0, madeEnded = 0, madeDispelled = 0, madeRemoved = 0, madeRaised = 0;
 		};
 		Counts counts;
+		// A copy's effects refused by kind (SpellRules::CopyMagic; any thread: the effect hook), and whether they are
+		// (`npcs spells refuse off`: the rig lets one through to see the scan end what it made).
+		std::array<std::atomic<std::uint64_t>, static_cast<std::size_t>(SpellRules::CopyMagic::kCount)> copyMagicRefused{};
+		std::atomic<bool>                                                                               refuseCopyMagic{ true };
+		bool                                                                                            magicHookAsked = false;
+		// The copies of NPCs another game runs, by form id, for the effect hook on any thread (no lock: PeaceRules::IdSet,
+		// written by TendCopies when the copies change). Far above any scene's; past it, the rest are not judged (said once).
+		constexpr std::size_t                                                                           MAX_COPY_IDS = 512;
+		PeaceRules::IdSet<MAX_COPY_IDS>                                                                 othersCopyIds;
+		// This thread kills a copy on its runner's (or the session's) word: the kill hook lets it through (KillHook).
+		thread_local bool killingOnWord = false;
+		class OnWord
+		{
+		public:
+			OnWord() { killingOnWord = true; }
+			~OnWord() { killingOnWord = false; }
+			OnWord(const OnWord&) = delete;
+			OnWord& operator=(const OnWord&) = delete;
+		};
+		std::vector<std::uint32_t>                                                                      othersCopyList;
+		bool                                                                                            saidCopyIdsFull = false;
+		// Actors a stand-in or a copy made here, on their way out (SpellRules::NextMade): when their effect's dispel was
+		// last tried, whether it found one, and whether a runtime one was handed to the way out.
+		struct MadeEnding
+		{
+			std::optional<Clock::time_point> triedAt;
+			bool                             dispelled = false;
+			bool                             takenOut = false;
+		};
+		std::unordered_map<RE::FormID, MadeEnding>                                                       madeEnding;
+		Clock::time_point                                                                               nextMagicka{};
+		// What `npcs spells arm` taught an NPC we run (its form id, the spell's), taken back by `arm ... 0`.
+		std::set<std::pair<RE::FormID, RE::FormID>>                                                    armTaught;
 
 		// ---- the graph's names (a BSFixedString takes the game's string cache's lock) ----
 		const RE::BSFixedString& Name(std::string_view a_text)
@@ -174,6 +235,43 @@ namespace NpcSync
 				it = names.emplace(std::string{ a_text }, RE::BSFixedString{ a_text }).first;
 			}
 			return it->second;
+		}
+
+		// A body a spell or an effect has up again for a while (Raise Zombie, Dead Thrall, Reanimate Corpse, the Vampire
+		// Lord's raise: life state kReanimate): its caster's summon, which ends as ash, never the NPC living again. The
+		// session's dead are never killed again for it, and its runner never says it lives (CopyHealth::DeadHere).
+		bool Reanimated(RE::Actor* a_actor)
+		{
+			const auto state = a_actor->AsActorState();
+			return state && state->GetLifeState() == RE::ACTOR_LIFE_STATE::kReanimate;
+		}
+
+		// ---- the engine's resurrect: Actor::Resurrect, hooked in Character's vtable (any thread) ----
+		// Papyrus's Actor.Resurrect and the console's `resurrect` both end in it. A dead actor raised through it while its 3D
+		// is loaded is noted (CopyHealth::Raises): the scan has it as a deliberate raise, the session's, in whichever game,
+		// never killed again for the session's death. Our own raise of a copy (its runner's NPC lives) is not one.
+		using ResurrectFn = void (*)(RE::Actor*, bool, bool);
+		constexpr std::size_t      RESURRECT_INDEX = 0xAB;  // Actor::Resurrect
+		ResurrectFn                originalResurrect = nullptr;
+		std::atomic<std::uint64_t> raisesHooked{ 0 };
+		thread_local bool          ourRaise = false;
+		class OurRaise
+		{
+		public:
+			OurRaise() { ourRaise = true; }
+			~OurRaise() { ourRaise = false; }
+			OurRaise(const OurRaise&) = delete;
+			OurRaise& operator=(const OurRaise&) = delete;
+		};
+
+		void ResurrectHook(RE::Actor* a_this, bool a_resetInventory, bool a_attach3D)
+		{
+			if (a_this && !ourRaise && a_this->IsDead() && a_this->Is3DLoaded() && !a_this->IsPlayerRef()) {
+				++raisesHooked;
+				std::scoped_lock l{ raiseLock };
+				raises.Hooked(a_this->GetFormID(), Clock::now());
+			}
+			originalResurrect(a_this, a_resetInventory, a_attach3D);
 		}
 
 		// ---- the graph event hook: IAnimationGraphManagerHolder::NotifyAnimationGraph of every Character ----
@@ -201,8 +299,13 @@ namespace NpcSync
 			}
 			std::scoped_lock l{ eventLock };
 			// The engine's furniture play (sitting down, the idle, getting up) is not sent: each game plays its own
-			// (Furniture.h; it takes no lock).
-			if (runIds.contains(id) && !Furniture::EngineOwnsEvents(static_cast<RE::Actor*>(ref))) {
+			// (Furniture.h; it takes no lock). Nor is a paired animation's (a kill move): its beginning is said as a pair, and
+			// every game plays the whole pair itself (Pairs.h; its lock is taken after this one, never before).
+			const auto actor = static_cast<RE::Actor*>(ref);
+			if (runIds.contains(id)) {
+				Pairs::Noted(actor, name);
+			}
+			if (runIds.contains(id) && !Furniture::EngineOwnsEvents(actor) && !Pairs::EventsStay(actor)) {
 				if (heard.size() < MAX_PENDING_EVENTS) {
 					heard.push_back({ id, Protocol::SentMs(Clock::now()), std::string{ name } });
 				} else {
@@ -449,6 +552,7 @@ namespace NpcSync
 			gear.right = held(right, Protocol::kRightUnnamed);
 			gear.left = held(left, Protocol::kLeftUnnamed);
 			gear.ammo = held(a_actor->GetCurrentAmmo(), Protocol::kAmmoUnnamed);
+			gear.voice = held(Gear::VoiceOf(a_actor), Protocol::kVoiceUnnamed);  // the shout or power it has ready
 			return gear;
 		}
 
@@ -463,7 +567,10 @@ namespace NpcSync
 			std::uint64_t walkRefused = 0;
 			std::uint64_t swimTaken = 0;
 			std::uint64_t swimRefused = 0;
+			std::uint64_t castsPlayed = 0;
+			std::uint64_t castsRefused = 0;
 			std::string   lastRefused;
+			std::string   lastCast;
 			std::vector<std::pair<std::string_view, bool>> results;
 			results.reserve(a_step.events.size());
 			for (const auto event : a_step.events) {
@@ -477,11 +584,17 @@ namespace NpcSync
 				}
 			}
 			for (const auto& event : a_events) {
+				const bool cast = SpellRules::CastEvent(event);
 				if (a_actor->NotifyAnimationGraph(Name(event))) {
 					++played;
+					if (cast) {
+						++castsPlayed;
+						lastCast = event;
+					}
 				} else {
 					++refused;
 					lastRefused = event;
+					castsRefused += cast ? 1 : 0;
 				}
 			}
 			if (played == 0 && refused == 0 && results.empty()) {
@@ -496,6 +609,11 @@ namespace NpcSync
 				copy.walkRefused += walkRefused;
 				copy.swimTaken += swimTaken;
 				copy.swimRefused += swimRefused;
+				copy.castsPlayed += castsPlayed;
+				copy.castsRefused += castsRefused;
+				if (!lastCast.empty()) {
+					copy.lastCast = lastCast;
+				}
 				if (settled.swimGivenUp) {
 					++copy.swimGivenUp;
 				}
@@ -686,6 +804,183 @@ namespace NpcSync
 			return last && last.get() == a_actor;
 		}
 
+		// ---- spells (SpellRules.h; main thread) ----
+
+		// Who made an actor this game made as it ran, of those the scan does not share: a friend's stand-in, a copy of an
+		// NPC another game runs, or anyone else.
+		SpellRules::MadeBy MadeByOf(RE::Actor* a_commander)
+		{
+			if (!a_commander) {
+				return SpellRules::MadeBy::kNobody;
+			}
+			if (RemotePlayers::IsOurs(a_commander)) {
+				return SpellRules::MadeBy::kStandIn;
+			}
+			std::scoped_lock l{ copyLock };
+			const auto       byActor = copyByActor.find(a_commander);
+			const auto       copy = byActor != copyByActor.end() ? copies.find(byActor->second) : copies.end();
+			return copy != copies.end() && copy->second.othersRun && copy->second.actorId == a_commander->GetFormID() ? SpellRules::MadeBy::kOthersCopy :
+			                                                                                                            SpellRules::MadeBy::kOther;
+		}
+
+		// The effect that made a_made (a summon's, on its caster; a raised corpse's or a command's, on itself) dispelled:
+		// the engine's own end of it (the summon's light, the corpse falls). False: none found.
+		bool DispelMaker(RE::Actor* a_made, RE::Actor* a_commander)
+		{
+			for (auto* holder : { a_commander, a_made }) {
+				const auto target = holder ? holder->AsMagicTarget() : nullptr;
+				const auto list = target ? target->GetActiveEffectList() : nullptr;
+				if (!list) {
+					continue;
+				}
+				for (auto* effect : *list) {
+					if (!effect) {
+						continue;
+					}
+					RE::ActorHandle commanded;
+					if (const auto summon = skyrim_cast<RE::SummonCreatureEffect*>(effect)) {
+						commanded = summon->commandedActor;
+					} else if (const auto command = skyrim_cast<RE::CommandEffect*>(effect)) {
+						commanded = command->commandedActor;
+					} else {
+						continue;
+					}
+					if (const auto actor = commanded.get(); actor && actor.get() == a_made) {
+						effect->Dispel(true);
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// Whether an actor stands in the world as one alive (a raised corpse is: its life state is the raise's, not death).
+		bool Up(RE::Actor* a_actor)
+		{
+			const auto state = a_actor->AsActorState();
+			return !a_actor->IsDead() || (state && state->IsReanimated());
+		}
+
+		// An actor a stand-in or another game's NPC's copy made here, as the scan found it: ended after the scan's loop
+		// over the process lists (EndMades), never inside it.
+		struct Made
+		{
+			RE::ActorHandle    actor;
+			RE::FormID         id = 0;
+			RE::ActorHandle    commander;
+			SpellRules::MadeBy by = SpellRules::MadeBy::kNobody;
+		};
+
+		// Who made it, as an actor that made one (an actor this game shows for another game) is said.
+		std::string_view MadeByName(SpellRules::MadeBy a_by)
+		{
+			return a_by == SpellRules::MadeBy::kStandIn ? "the stand-in" : "the copy";
+		}
+
+		// Each actor a stand-in or another game's NPC's copy made here, a step further out (SpellRules::NextMade): its
+		// making effect dispelled; a runtime one with none, or still there after, handed to the stand-ins' way out
+		// (RemotePlayers::TakeOut: disabled, deleted only once the game has taken it out); a load-order one never deleted.
+		void EndMades(const std::vector<Made>& a_made, Clock::time_point a_now)
+		{
+			for (const auto& made : a_made) {
+				const auto actor = made.actor.get();
+				if (!actor || actor->GetFormID() != made.id || actor->IsDeleted() || actor->IsDisabled()) {
+					continue;
+				}
+				const bool loadOrder = !FormIds::IsRuntime(made.id);
+				const auto commander = made.commander.get();
+				auto [it, fresh] = madeEnding.try_emplace(made.id);
+				auto& ending = it->second;
+				if (fresh) {
+					++counts.madeEnded;
+					counts.madeRaised += loadOrder ? 1 : 0;
+				}
+				const auto facts = [&] {
+					return SpellRules::MadeFacts{ .loadOrder = loadOrder,
+						.sinceTried = ending.triedAt ? std::optional{ a_now - *ending.triedAt } : std::nullopt,
+						.dispelled = ending.dispelled,
+						.takenOut = ending.takenOut };
+				};
+				auto step = SpellRules::NextMade(facts());
+				if (step == SpellRules::MadeStep::kDispel) {
+					const bool first = !ending.triedAt;
+					ending.triedAt = a_now;
+					ending.dispelled = DispelMaker(actor.get(), commander.get());
+					counts.madeDispelled += ending.dispelled ? 1 : 0;
+					if (first || !ending.dispelled) {
+						logs::info("NPCs: {:08X} ({}, made here by {} {:08X}) {}: its game makes the real one", made.id, loadOrder ? "of the load order" : "made as the game ran",
+							MadeByName(made.by), commander ? commander->GetFormID() : 0,
+							ending.dispelled ? "ended by its effect's dispel" : loadOrder ? "has no effect of it found; left (never deleted), tried again" : "has no effect of it found; taken out");
+					}
+					step = SpellRules::NextMade(facts());
+				}
+				if (step == SpellRules::MadeStep::kTakeOut) {
+					ending.takenOut = true;
+					++counts.madeRemoved;
+					logs::info("NPCs: {:08X} (made here by {} {:08X}) taken out of the world{}", made.id, MadeByName(made.by), commander ? commander->GetFormID() : 0,
+						ending.dispelled ? ": still there after its effect's dispel" : "");
+					RemotePlayers::TakeOut(actor.get(), {});
+				}
+			}
+		}
+
+		// A copy's voice readied as its runner's NPC's (a shout or a power): one it does not know is not taught to a copy
+		// of a load-order NPC (it stays in its save), only to a spawn's copy (a_mayAdd); an unnamed one leaves its own.
+		void ReadyVoice(const Protocol::NpcGear& a_gear, bool a_mayAdd, RE::Actor* a_actor)
+		{
+			if ((a_gear.unnamed & Protocol::kVoiceUnnamed) != 0) {
+				return;
+			}
+			const auto held = Gear::VoiceOf(a_actor);
+			if ((held ? held->GetFormID() : 0u) == a_gear.voice) {
+				return;
+			}
+			if (a_gear.voice != 0 && !a_mayAdd && !Gear::Knows(a_actor, a_gear.voice)) {
+				++counts.voicesLacked;
+				return;
+			}
+			if (Gear::SetVoice(a_actor, a_gear.voice, a_mayAdd)) {
+				counts.voicesSet += a_gear.voice != 0 ? 1 : 0;
+			} else {
+				++counts.voicesLacked;
+			}
+		}
+
+		// The magicka a mirrored copy spent here given back (SpellRules::MagickaBack): its runner's NPC is the truth of it.
+		void GiveMagickaBack(const Key& a_key)
+		{
+			RE::NiPointer<RE::Actor> actor;
+			bool                     mirror = false;
+			bool                     magic = false;
+			{
+				std::scoped_lock l{ copyLock };
+				const auto       it = copies.find(a_key);
+				if (it == copies.end() || it->second.actorId == 0) {
+					return;
+				}
+				actor = it->second.handle.get();
+				mirror = it->second.mirror;
+				magic = it->second.holdsMagic;
+				if (!actor || actor->GetFormID() != it->second.actorId) {
+					return;
+				}
+			}
+			const auto values = actor->AsActorValueOwner();
+			if (!values || actor->IsDead()) {
+				return;
+			}
+			const float back = SpellRules::MagickaBack(mirror, magic, -actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kMagicka));
+			if (back <= 0.0f) {
+				return;
+			}
+			values->RestoreActorValue(RE::ActorValue::kMagicka, back);
+			++counts.magickaTopUps;
+			std::scoped_lock l{ copyLock };
+			if (const auto it = copies.find(a_key); it != copies.end()) {
+				it->second.magickaBack += back;
+			}
+		}
+
 		void Scan(Clock::time_point a_now)
 		{
 			const auto lists = RE::ProcessLists::GetSingleton();
@@ -702,7 +997,27 @@ namespace NpcSync
 					}
 				}
 			}
-			std::set<Key> found;
+			std::set<Key>     found;
+			std::vector<Made> made;  // ended after the loop (EndMades): nothing in it changes the lists it walks
+			// One a stand-in or another game's NPC's copy commands here (its own AI's conjuring, reanimating or commanding, a
+			// cast the effect hook did not see) is ended: that game makes the real one (SpellRules::EndsMade).
+			const auto madeHere = [&](RE::Actor* a_actor) {
+				if (!Up(a_actor)) {
+					return false;
+				}
+				const auto by = a_actor->GetCommandingActor();
+				if (!by || by.get() == player) {
+					return false;
+				}
+				const auto kind = MadeByOf(by.get());
+				if (!SpellRules::EndsMade(kind)) {
+					return false;
+				}
+				if (made.size() < Protocol::MAX_NPCS) {
+					made.push_back({ a_actor->GetHandle(), a_actor->GetFormID(), by->GetHandle(), kind });
+				}
+				return true;
+			};
 			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
 				for (const auto& handle : *handles) {
 					const auto actor = handle.get();
@@ -718,11 +1033,20 @@ namespace NpcSync
 						// Made as this game ran: shared as our spawn when our player or an NPC we run commands it (every
 						// summon, raised corpse and thrall, whoever cast it); any other (a quest's or an encounter's,
 						// which every game makes its own of) is not shared yet. A horse of ours is (NpcRules::SharedRuntime).
-						if (!loaded.contains(Key{ id, ourId }) && !NpcRules::SharedRuntime(CommanderOf(actor.get(), player), OurMount(actor.get(), player))) {
-							++counts.unshared;
+						const auto commander = CommanderOf(actor.get(), player);
+						if (!loaded.contains(Key{ id, ourId }) && !NpcRules::SharedRuntime(commander, OurMount(actor.get(), player))) {
+							// One a stand-in or another game's NPC's copy made here: ended after the loop, never shared.
+							if (commander != NpcRules::Commander::kOther || !madeHere(actor.get())) {
+								++counts.unshared;
+							}
 							continue;
 						}
 						key.spawner = ourId;
+					} else {
+						// An NPC of the load order (a corpse of the world raised, a thrall, a commanded creature) that a
+						// stand-in or another game's NPC's copy commands here: its raise or command ended after the loop,
+						// never the NPC (it stays this world's, found and shared as any other).
+						static_cast<void>(madeHere(actor.get()));
 					}
 					found.insert(key);
 					auto& npc = loaded[key];
@@ -737,9 +1061,15 @@ namespace NpcSync
 					}
 				}
 			}
+			std::erase_if(madeEnding, [&](const auto& a_entry) { return std::ranges::none_of(made, [&](const Made& a_m) { return a_m.id == a_entry.first; }); });
+			EndMades(made, a_now);
 			// Gone from this game's loaded world: one we ran is let go of (the next scan of the others' games claims it).
 			for (auto it = loaded.begin(); it != loaded.end();) {
 				if (!found.contains(it->first)) {
+					{
+						std::scoped_lock l{ raiseLock };
+						raises.Unloaded(it->second.id);
+					}
 					it = loaded.erase(it);
 				} else {
 					++it;
@@ -755,6 +1085,10 @@ namespace NpcSync
 
 		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends)
 		{
+			{
+				std::scoped_lock l{ raiseLock };
+				raises.Forget(a_now);
+			}
 			const auto           player = RE::PlayerCharacter::GetSingleton();
 			Protocol::NpcClaims  msg;
 			const auto           flush = [&] {
@@ -777,18 +1111,86 @@ namespace NpcSync
 				}
 				const auto owner = owners.find(key);
 				const bool ours = owner != owners.end() && owner->second == ourId;
-				// The session has it dead (a death said while it was not loaded here, or before we joined) and it lives
-				// here: killed, not asked for (CopyHealth::KillsOnLoad: the host's game keeps its own save's word).
-				if (!actor->IsDead() && sessionDead.contains(key) && CopyHealth::KillsOnLoad(ourId == hostId, ourDeaths.contains(key))) {
-					// (one in a kill move is left to the move, and killed after it if it lives)
-					if (!actor->IsInKillMove() && killedOnLoad.insert(npc.id).second) {
-						++counts.killsOnLoad;
-						const auto& death = sessionDead[key];
-						const auto  by = RemotePlayers::StandInOf(death.killer);
-						logs::info("NPCs: {:08X} is dead in the session (player {}'s kill) and lives here: killed as it loaded", key.id, death.killer);
-						actor->KillImpl(by.get(), 0.0f, true, false);
+				const bool reanimated = Reanimated(actor.get());
+				bool       raisedHere = false;
+				{
+					std::scoped_lock l{ raiseLock };
+					raisedHere = raises.Look(npc.id, actor->IsDead(), reanimated, a_now);
+				}
+				const auto looks = CopyHealth::LookOfDead(actor->IsDead(), reanimated, ours, npc.deathSent, raisedHere);
+				// Raised here on purpose (a quest's Resurrect, the console's resurrect: CopyHealth::Raises), in whichever game:
+				// the session's raise. It lives here from now; this game asks to run it (as a fight) and, once it does, its
+				// health says it lives, which ends the session's death in every game (the server's too) and raises its copies.
+				if (raisedHere && looks == CopyHealth::DeadLooks::kSessionsRaise && sessionDead.contains(key)) {
+					++counts.sessionRaises;
+					logs::info("NPCs: {:08X} is dead in the session and was raised here (a script's or the console's): the session's raise{}", key.id,
+						ours ? ", said now" : ", said once this game runs it");
+					sessionDead.erase(key);
+					ourDeaths.erase(key);
+					deadHere.Forget(npc.id);
+					health.erase(key);  // a copy's runner's death kills it here no more
+					npc.deathSent = false;
+					npc.reporter.Reset();
+					npc.raisedUnrun = !ours;
+				}
+				if (npc.raisedUnrun) {
+					if (ours || actor->IsDead()) {
+						npc.raisedUnrun = false;
+					} else {
+						NoteFight(npc.id, a_now);  // asked for until it is ours
 					}
-					continue;
+				}
+				// The session has it dead (a death said while it was not loaded here, or before we joined) and it lives
+				// here: killed, not asked for (CopyHealth::KillsOnLoad: the host's game keeps its own save's word). A kill
+				// that does not take is tried again, the engine's kill then the one that ignores the essential flag; one seen
+				// dead here that lives again by no word of the session's (this game's respawn of its cell, a script's or the
+				// console's raise in a game that does not run it) is killed again (CopyHealth::DeadHere). Never killed again:
+				// - a deliberate raise in any game (CopyHealth::Raises: the engine's resurrect, or one seen dead here that
+				//   rose while it stayed loaded), or a raise in the game that runs it of one it saw die while it ran it: the
+				//   session's raise, which SendFates says (its health) once this game runs it, and the session has it alive
+				//   again;
+				// - a body a spell or an effect has up for a while (Reanimated: a thrall, a zombie): the caster's summon,
+				//   looked at as the body it still is, and never run.
+				// (CopyHealth::LookOfDead)
+				if (sessionDead.contains(key) && looks != CopyHealth::DeadLooks::kSessionsRaise && CopyHealth::KillsOnLoad(ourId == hostId, ourDeaths.contains(key))) {
+					const bool alive = looks == CopyHealth::DeadLooks::kRisen;
+					// (one in a kill move or another pair is left to it, and killed after it if it lives)
+					if (!alive || (!actor->IsInKillMove() && !Pairs::Held(actor.get()))) {
+						const auto risenBefore = deadHere.risen;
+						switch (deadHere.Look(npc.id, alive, a_now)) {
+						case CopyHealth::DeadDo::kKill:
+							{
+								++counts.killsOnLoad;
+								const auto& death = sessionDead[key];
+								const auto  by = RemotePlayers::StandInOf(death.killer);
+								const auto  tries = deadHere.Tries(npc.id);
+								if (tries == 1) {
+									logs::info("NPCs: {:08X} is dead in the session (player {}'s kill) and lives here{}: killed", key.id, death.killer,
+										deadHere.risen != risenBefore ? " again (it rose here after it died)" : " as it loaded");
+								} else {
+									logs::warn("NPCs: {:08X} is dead in the session and still lives here: killed again (try {} of {})", key.id, tries, CopyHealth::KILL_TRIES);
+								}
+								OnWord word;  // the session's word (a copy's kill passes the kill hook as its runner's death does)
+								if (tries % 2 == 1) {
+									actor->KillImpl(by.get(), 0.0f, true, false);
+								} else {
+									actor->KillImmediate();
+								}
+								break;
+							}
+						case CopyHealth::DeadDo::kGiveUp:
+							logs::warn("NPCs: {:08X} is dead in the session but this game keeps it alive after {} kills: left alive here, never run (is it essential here only?)", key.id,
+								CopyHealth::KILL_TRIES);
+							break;
+						case CopyHealth::DeadDo::kNothing:
+							break;
+						}
+					}
+					if (alive || reanimated) {
+						continue;  // (a reanimated body is its caster's: never asked for, never run)
+					}
+				} else {
+					deadHere.Forget(npc.id);
 				}
 				// A body is nobody's to run, unless we ran it as it died (its death is ours to say), or it died here while
 				// nobody ran it, after this game saw it alive this session (whoever's blow it was: our player's, an NPC's we
@@ -933,6 +1335,10 @@ namespace NpcSync
 				if (key == keyOf.end() || !Runs(key->second)) {
 					continue;
 				}
+				if (SpellRules::CastEvent(event.event)) {
+					++loaded[key->second].castsSent;
+				}
+				pairActionsSent += PairRules::PairEvent(event.event) ? 1 : 0;  // (Pairs::EventsStay keeps them: the rig reads 0)
 				actions.actions.push_back({ key->second, event.sentMs, std::move(event.event) });
 				if (actions.actions.size() >= Protocol::MAX_NPC_ACTIONS) {
 					counts.actionsSent += actions.actions.size();
@@ -955,6 +1361,7 @@ namespace NpcSync
 				Key                   key;
 				bool                  place = false;
 				bool                  check = false;  // read its gear back (else: dress it)
+				bool                  magicka = false;  // give back the magicka it spent here (else: its gear)
 				std::uint32_t         base = 0;
 				Protocol::PlayerState at;
 			};
@@ -966,6 +1373,7 @@ namespace NpcSync
 					const auto owner = owners.find(key);
 					const bool nobody = owner == owners.end();
 					const bool othersRun = !nobody && owner->second != ourId;
+					copy.othersRun = othersRun;
 					copy.buffer.Frame(a_now);
 					const auto sample = copy.buffer.Sample(a_now);
 					// Ours now, or nobody's for a while: forgotten (a spawn's copy goes with it). Nobody's a short while:
@@ -1067,6 +1475,28 @@ namespace NpcSync
 					}
 				}
 				RemotePlayers::SetCopies(copyByActor.size());
+				std::vector<std::uint32_t> others;
+				for (const auto& [key, copy] : copies) {
+					if (copy.othersRun && copy.actorId != 0) {
+						others.push_back(copy.actorId);
+					}
+				}
+				std::ranges::sort(others);
+				if (others != othersCopyList) {
+					if (!othersCopyIds.Assign(others) && !saidCopyIdsFull) {
+						saidCopyIdsFull = true;
+						logs::warn("NPCs: more than {} copies: the effects of the rest are not judged (what they make here is still ended by the scan)", MAX_COPY_IDS);
+					}
+					othersCopyList = std::move(others);
+				}
+				if (a_now >= nextMagicka) {
+					nextMagicka = a_now + MAGICKA_EVERY;
+					for (const auto& [key, copy] : copies) {
+						if (copy.mirror && copy.holdsMagic && copy.actorId != 0) {
+							work.push_back({ .key = key, .magicka = true });
+						}
+					}
+				}
 			}
 			ResetLetGo();
 			// What calls the game at length (placing, equipping) runs outside the lock: the hook takes it on job threads,
@@ -1101,6 +1531,10 @@ namespace NpcSync
 						job.at.y, job.at.z);
 					continue;
 				}
+				if (job.magicka) {
+					GiveMagickaBack(job.key);
+					continue;
+				}
 				RE::NiPointer<RE::Actor> actor;
 				Protocol::NpcGear        gear;
 				bool                     mayAdd = false;
@@ -1117,10 +1551,20 @@ namespace NpcSync
 				if (!actor || !actor->Is3DLoaded()) {
 					continue;
 				}
+				if (!magicHookAsked) {
+					// The effect hook that keeps a copy from making anything here goes in with the first copy dressed, if
+					// no stand-in put it in yet.
+					magicHookAsked = true;
+					RemotePlayers::HookMagic(actor.get());
+				}
 				if (job.check) {
 					// Read back what it wears and holds now, a while after it was dressed.
-					const auto shown = Gear::Check(gear, actor.get(), Gear::Spells::kLeft);  // spells in a copy's hands are not shared yet
+					const auto shown = Gear::Check(gear, actor.get());
+					const bool magic = Gear::HoldsMagic(actor.get());
 					std::scoped_lock l{ copyLock };
+					if (const auto it = copies.find(job.key); it != copies.end() && it->second.actorId == actor->GetFormID()) {
+						it->second.holdsMagic = magic;
+					}
 					if (const auto it = copies.find(job.key); it != copies.end() && it->second.actorId == actor->GetFormID() && it->second.gear == gear && it->second.geared) {
 						if (!shown.Complete(it->second.gearLacks) && (!it->second.wears || it->second.wears->Complete(it->second.gearLacks))) {
 							logs::info("NPCs: copy {:08X} of {:08X} does not show its runner's gear: wears {}/{} of it, {} left on, hands {}/{}, ammo {} ({} it lacks)", actor->GetFormID(),
@@ -1131,9 +1575,12 @@ namespace NpcSync
 					}
 					continue;
 				}
-				const auto dressed = Gear::Dress(gear, mayAdd, actor.get(), Gear::Spells::kLeft);
+				const auto dressed = Gear::Dress(gear, mayAdd, actor.get());
+				ReadyVoice(gear, mayAdd, actor.get());
+				const bool       magic = Gear::HoldsMagic(actor.get());
 				std::scoped_lock l{ copyLock };
 				if (const auto it = copies.find(job.key); it != copies.end() && it->second.actorId == actor->GetFormID() && it->second.gear == gear) {
+					it->second.holdsMagic = magic;
 					it->second.geared = true;
 					it->second.gearLacks = dressed.missing;
 					it->second.wears.reset();
@@ -1296,8 +1743,12 @@ namespace NpcSync
 					}
 					continue;
 				}
+				if (npc.deathSent && Reanimated(actor.get())) {
+					continue;  // up as a thrall or a zombie (Reanimated): still dead to the session, never said alive
+				}
 				if (npc.deathSent) {
-					// Raised (a spell, a script): its health says so, and the session has it alive again.
+					// Raised (a quest's Resurrect, a script, the console): its health says so, and the session has it alive
+					// again.
 					npc.deathSent = false;
 					npc.reporter.Reset();
 					sessionDead.erase(key);
@@ -1365,8 +1816,10 @@ namespace NpcSync
 				if (health.size() >= Protocol::MAX_NPCS && !health.contains(one.key)) {
 					continue;
 				}
-				auto&      copy = health[one.key];
-				const bool dead = actor->IsDead();
+				auto& copy = health[one.key];
+				// A copy whose runner has it dead and that a spell here has up as a thrall or a zombie (Reanimated) is still
+				// the body: never killed again for it, the caster's summon until it ends.
+				const bool dead = actor->IsDead() || (copy.RunnerDead() && Reanimated(actor.get()));
 				const auto killer = dead ? actor->GetKiller() : nullptr;
 				// What our player's lasting effects on it take, and whether our player killed it: only those of ours count.
 				const CopyHealth::Seen seen{ .share = CopyHealth::ShareOf(HealthOf(actor.get()), max),
@@ -1402,12 +1855,16 @@ namespace NpcSync
 						RE::NiPointer<RE::Actor> hold;
 						const auto               by = death != sessionDead.end() ? ActorOfPlayer(death->second.killer, hold) : nullptr;
 						logs::info("NPCs: copy {:08X} of {:08X} killed: its runner (player {}) said it died", one.id, one.key.id, one.runner);
+						OnWord word;
 						actor->KillImpl(by, 0.0f, true, false);
 					}
 					break;
 				case CopyHealth::Do::kRevive:
 					logs::info("NPCs: copy {:08X} of {:08X} raised: it lives in its runner's game (player {}) at {:.0f}%", one.id, one.key.id, one.runner, step.share * 100.0f);
-					actor->Resurrect(false, true);
+					{
+						OurRaise raise;  // not a deliberate raise of the session's dead (ResurrectHook)
+						actor->Resurrect(false, true);
+					}
 					SetShare(actor.get(), step.share, max);
 					break;
 				case CopyHealth::Do::kNothing:
@@ -1436,6 +1893,10 @@ namespace NpcSync
 			events->AddEventSink<RE::TESHitEvent>(&hitSink);
 		}
 		REL::Relocation<std::uintptr_t> holder{ RE::VTABLE_Character[3] };
+		REL::Relocation<std::uintptr_t> character{ RE::VTABLE_Character[0] };
+		if (!VtableHook::Slot<ResurrectFn>(character.address(), RESURRECT_INDEX, &ResurrectHook, originalResurrect, "NPCs", "Character's resurrect")) {
+			logs::warn("NPCs: without the resurrect hook, a raise of the session's dead counts only once this game saw the body rise while loaded");
+		}
 		if (!VtableHook::Slot<NotifyFn>(holder.address(), 1, &NotifyHook, originalNotify, "NPCs", "Character's graph notify")) {
 			logs::warn("NPCs: without the graph notify hook, copies of the NPCs this game runs show their walk but not their attacks or other actions");
 			return false;
@@ -1504,7 +1965,10 @@ namespace NpcSync
 			copies.clear();
 			copyByActor.clear();
 			RemotePlayers::SetCopies(0);
+			othersCopyIds.Assign({});
+			othersCopyList.clear();
 		}
+		madeEnding.clear();
 		ResetLetGo();
 		{
 			std::scoped_lock l{ eventLock };
@@ -1530,7 +1994,9 @@ namespace NpcSync
 		hitApplied.clear();
 		sessionDead.clear();
 		ourDeaths.clear();
-		killedOnLoad.clear();
+		deadHere.Clear();
+		std::scoped_lock r{ raiseLock };
+		raises.Clear();
 	}
 
 	void Owners(const Protocol::NpcOwners& a_msg)
@@ -1736,8 +2202,13 @@ namespace NpcSync
 			if (Runs(npc.key) || (health.size() >= Protocol::MAX_NPCS && !health.contains(npc.key))) {
 				continue;  // ours now (an old runner's last word), or too many
 			}
-			health[npc.key].Word(npc.share);
-			// It lives: the session has it dead no more (its runner raised it).
+			auto& copy = health[npc.key];
+			copy.Word(npc.share);
+			// It lives: the session has it dead no more (its runner raised it, or a game that raised it runs it now). A body
+			// here is raised for it, the host's included (CopyHealth::Copy::SessionRaised).
+			if (sessionDead.contains(npc.key)) {
+				copy.SessionRaised();
+			}
 			sessionDead.erase(npc.key);
 			ourDeaths.erase(npc.key);
 		}
@@ -1778,7 +2249,20 @@ namespace NpcSync
 		}
 		// Getting in or out of furniture (Furniture.h), the engine's own update runs for it (its sit procedure is the AI's),
 		// for a few seconds at most. In it, or waiting by furniture another actor is in, it is not placed, its walk not told.
+		// The same in a paired animation played here (Pairs.h: a kill move): the engine's pairing places both actors.
 		if (Furniture::Assisted(a_actor)) {
+			return false;
+		}
+		// Its runner's actions meanwhile are dropped: they are its walk and its fight from before the pair, and played once
+		// it is let go they would pull it out of the pair's end (its death, or where the pairing left it).
+		if (Pairs::Held(a_actor)) {
+			std::scoped_lock l{ copyLock };
+			if (const auto byActor = copyByActor.find(a_actor); byActor != copyByActor.end()) {
+				if (const auto it = copies.find(byActor->second); it != copies.end() && it->second.actorId == a_actor->GetFormID()) {
+					heldActionsDropped.fetch_add(it->second.actions.Size(), std::memory_order_relaxed);
+					it->second.actions.Clear();
+				}
+			}
 			return false;
 		}
 		const bool seated = Riding::Seated(a_actor) || Furniture::Held(a_actor);
@@ -1863,9 +2347,16 @@ namespace NpcSync
 		}
 		copyByActor.clear();
 		RemotePlayers::SetCopies(0);
+		othersCopyIds.Assign({});
+		othersCopyList.clear();
+		madeEnding.clear();
 		loaded.clear();
 		// The new world's actors are new ones: the session's dead are killed again as they load; our hits were on the old.
-		killedOnLoad.clear();
+		deadHere.Clear();
+		{
+			std::scoped_lock r{ raiseLock };
+			raises.Clear();
+		}
 		hitApplied.clear();
 		std::scoped_lock f{ fightLock };
 		ourHits.clear();
@@ -1887,9 +2378,17 @@ namespace NpcSync
 		}
 	}
 
+	namespace
+	{
+		std::string Spells(const std::vector<std::string_view>& a_words);  // `npcs spells` (below)
+	}
+
 	std::string Describe(std::string_view a_args)
 	{
 		const auto words = DevLine::Words(a_args);
+		if (!words.empty() && words[0] == "spells") {
+			return Spells(words);
+		}
 		std::array<std::size_t, static_cast<std::size_t>(NpcRules::Kind::kCount)> kinds{};
 		std::size_t run = 0;
 		for (const auto& [key, npc] : loaded) {
@@ -1920,13 +2419,14 @@ namespace NpcSync
 				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} letGo={} graphsReset={} statesSent={} statesIn={} "
 				"actionsSent={} actionsIn={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} gearSkipped={} gearTakenOff={} spawnsPlaced={} "
 				"spawnsTaken={} unshared={} lookDiffers={} fallbacks={}/{}/{} hooked={} hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} "
-				"hitsIn={} hitsInApplied={} healthsSent={} healthsIn={} deathsSent={} deathsIn={} copyKills={} killsOnLoad={} saveKills={} revived={} healthSets={} dead={}",
+				"hitsIn={} hitsInApplied={} healthsSent={} healthsIn={} deathsSent={} deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
+				"pairActionsSent={} heldActionsDropped={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsPlaced, counts.spawnsTaken, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost, healthCounts.givenBack,
-				healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn, healthCounts.kills, counts.killsOnLoad,
-				healthCounts.saveKills, healthCounts.revived, counts.healthSets, sessionDead.size());
+				healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn, healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.sessionRaises, raisesHooked.load(),
+				healthCounts.saveKills, healthCounts.revived, counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load());
 		}
 		// One line per NPC: `npcs list`, or `npcs <form id>` for one. Its local form id, who runs it, its kind, where its
 		// actor is here (at=) and, for a copy, where its runner's state puts it (target=) and how far apart they are.
@@ -2107,6 +2607,285 @@ namespace NpcSync
 			}
 		}
 		return out;
+	}
+
+	bool RefusesCopyMagic(const RE::Actor* a_caster, std::int32_t a_archetype)
+	{
+		const auto kind = SpellRules::JudgeCopyMagic(a_archetype);
+		if (kind == SpellRules::CopyMagic::kLet || !a_caster || !refuseCopyMagic.load(std::memory_order_relaxed) || !othersCopyIds.Contains(a_caster->GetFormID())) {
+			return false;
+		}
+		if (copyMagicRefused[static_cast<std::size_t>(kind)].fetch_add(1, std::memory_order_relaxed) == 0) {
+			logs::info("NPCs: a copy's effect that would {} here was refused, the first of its kind ({:08X}; its runner's game makes the real one; counted in `npcs spells`)",
+				SpellRules::CopyMagicName(kind), a_caster->GetFormID());
+		}
+		return true;
+	}
+
+	namespace
+	{
+		std::string HexOrNone(const RE::TESForm* a_form)
+		{
+			return std::format("{:08X}", a_form ? a_form->GetFormID() : 0u);
+		}
+
+		// `npcs spells find <aimed|self|summon|power>`: a spell of the load order of that kind, for the rig: aimed, a
+		// one-handed spell cast at a target; self, a one-handed spell on its caster (a heal, a flesh spell; no summon, no
+		// bound weapon); summon, one whose costliest effect conjures a creature; power, a lesser power or a power. The
+		// lowest id of Skyrim.esm first.
+		std::string FindSpell(std::string_view a_kind)
+		{
+			using RE::MagicSystem::Delivery;
+			using RE::MagicSystem::SpellType;
+			const auto dh = RE::TESDataHandler::GetSingleton();
+			if (!dh) {
+				return "none: no data yet";
+			}
+			if (a_kind != "aimed" && a_kind != "self" && a_kind != "summon" && a_kind != "power") {
+				return "error: usage: npcs spells find <aimed|self|summon|power>";
+			}
+			RE::SpellItem* best = nullptr;
+			for (const auto spell : dh->GetFormArray<RE::SpellItem>()) {
+				if (!spell || std::string_view{ spell->GetName() }.empty()) {
+					continue;
+				}
+				const auto effect = spell->GetCostliestEffectItem();
+				const auto setting = effect ? effect->baseEffect : nullptr;
+				if (!setting) {
+					continue;
+				}
+				const auto archetype = static_cast<std::int32_t>(std::to_underlying(setting->GetArchetype()));
+				const auto type = spell->GetSpellType();
+				const auto delivery = spell->GetDelivery();
+				const bool oneHand = type == SpellType::kSpell && !Gear::TwoHanded(spell);
+				bool       fits = false;
+				if (a_kind == "aimed") {
+					fits = oneHand && delivery == Delivery::kAimed && archetype != SpellRules::kArchSummonCreature;
+				} else if (a_kind == "self") {
+					fits = oneHand && delivery == Delivery::kSelf && SpellRules::JudgeCopyMagic(archetype) == SpellRules::CopyMagic::kLet && archetype != SpellRules::kArchBoundWeapon;
+				} else if (a_kind == "summon") {
+					fits = type == SpellType::kSpell && archetype == SpellRules::kArchSummonCreature;
+				} else {
+					fits = (type == SpellType::kLesserPower || type == SpellType::kPower) && SpellRules::JudgeCopyMagic(archetype) == SpellRules::CopyMagic::kLet;
+				}
+				if (fits && (!best || spell->GetFormID() < best->GetFormID())) {
+					best = spell;
+				}
+			}
+			if (!best) {
+				return std::format("none: no {} spell", a_kind);
+			}
+			return std::format("spell id={:08X} kind={} casting={} name=\"{}\"", best->GetFormID(), a_kind,
+				best->GetCastingType() == RE::MagicSystem::CastingType::kConcentration ? "held" : "ff", best->GetName());
+		}
+
+		// `npcs spells arm <local id> <right|left|voice> <spell id | 0>`: the rig's set-up of an NPC this game runs: the
+		// spell (or power, or shout for the voice) taught if it does not know it and put in that hand; 0 empties the hand
+		// (or the voice) and takes back what arm taught it that it no longer holds.
+		std::string Arm(const std::vector<std::string_view>& a_words)
+		{
+			const auto local = a_words.size() == 5 ? FormId(a_words[2]) : std::nullopt;
+			const auto id = a_words.size() == 5 ? FormId(a_words[4]) : std::nullopt;
+			const auto handWord = a_words.size() == 5 ? a_words[3] : std::string_view{};
+			if (!local || !id || (handWord != "right" && handWord != "left" && handWord != "voice")) {
+				return "error: usage: npcs spells arm <local id> <right|left|voice> <spell id | 0>";
+			}
+			const auto actor = RE::TESForm::LookupByID<RE::Actor>(*local);
+			const auto key = actor ? KeyOf(actor) : std::nullopt;
+			if (!actor || !key || !Runs(*key)) {
+				return std::format("error: {:08X} is no NPC this game runs", *local);
+			}
+			const bool voice = handWord == "voice";
+			const auto hand = handWord == "left" ? NpcRules::Hand::kLeft : NpcRules::Hand::kRight;
+			const auto holds = [&] {
+				return voice ? HexOrNone(Gear::VoiceOf(actor)) : HexOrNone(actor->GetEquippedObject(hand == NpcRules::Hand::kLeft));
+			};
+			if (*id == 0) {
+				if (voice) {
+					Gear::SetVoice(actor, 0, false);
+				} else if (const auto held = actor->GetEquippedObject(hand == NpcRules::Hand::kLeft); Gear::IsSpell(held)) {
+					// DeselectSpell empties both hands of it: the other hand's, when it held the same, is put back.
+					const bool other = actor->GetEquippedObject(hand != NpcRules::Hand::kLeft) == held;
+					actor->DeselectSpell(held->As<RE::SpellItem>());
+					if (other) {
+						static_cast<void>(Gear::EquipOne(actor, held, hand == NpcRules::Hand::kLeft ? NpcRules::Hand::kRight : NpcRules::Hand::kLeft));
+					}
+				}
+				std::size_t untaught = 0;
+				for (auto it = armTaught.begin(); it != armTaught.end();) {
+					const auto spell = it->first == actor->GetFormID() ? RE::TESForm::LookupByID<RE::SpellItem>(it->second) : nullptr;
+					const bool held = spell && (actor->GetEquippedObject(false) == spell || actor->GetEquippedObject(true) == spell || Gear::VoiceOf(actor) == spell);
+					if (spell && !held) {
+						actor->RemoveSpell(spell);
+						++untaught;
+						it = armTaught.erase(it);
+					} else {
+						++it;
+					}
+				}
+				return std::format("cleared {} holds={} untaught={}", handWord, holds(), untaught);
+			}
+			const auto form = RE::TESForm::LookupByID(*id);
+			const auto spell = form && Gear::IsSpell(form) ? form->As<RE::SpellItem>() : nullptr;
+			if (!spell && !(voice && form && form->Is(RE::FormType::Shout))) {
+				return std::format("error: {:08X} is no spell{}", *id, voice ? ", power or shout" : "");
+			}
+			bool taught = false;
+			if (spell && !actor->HasSpell(spell)) {
+				actor->AddSpell(spell);
+				armTaught.emplace(actor->GetFormID(), spell->GetFormID());
+				taught = true;
+			}
+			if (voice) {
+				if (!Gear::SetVoice(actor, *id, true)) {
+					return std::format("error: the voice refused {:08X} (taught={})", *id, taught ? 1 : 0);
+				}
+			} else if (const auto why = Gear::EquipOne(actor, form, hand); !why.empty()) {
+				return std::format("error: {} (taught={})", why, taught ? 1 : 0);
+			}
+			return std::format("armed {} {:08X} taught={} holds={}", handWord, *id, taught ? 1 : 0, holds());
+		}
+
+		// How many actors a stand-in or another game's NPC's copy commands here now (up: alive or raised; enabled), made as
+		// the game ran (a summon) or of the load order (a raised corpse, a thrall).
+		std::size_t MadeNow()
+		{
+			const auto lists = RE::ProcessLists::GetSingleton();
+			std::size_t n = 0;
+			if (!lists) {
+				return n;
+			}
+			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
+				for (const auto& handle : *handles) {
+					const auto actor = handle.get();
+					if (!actor || actor->IsDisabled() || actor->IsDeleted() || !Up(actor.get())) {
+						continue;
+					}
+					const auto by = actor->GetCommandingActor();
+					n += by && SpellRules::EndsMade(MadeByOf(by.get())) ? 1 : 0;
+				}
+			}
+			return n;
+		}
+
+		// `npcs spells [<form id>]`: the counts, then each copy that holds or should hold a spell or a voice (its runner's
+		// against its own, each hand judged: SpellRules::JudgeHand), its magicka and the casts its graph played, and each
+		// NPC this game runs that holds one, with the casts it said. One NPC asked for is listed whatever it holds.
+		std::string Spells(const std::vector<std::string_view>& a_words)
+		{
+			if (a_words.size() >= 2 && a_words[1] == "find") {
+				return a_words.size() == 3 ? FindSpell(a_words[2]) : "error: usage: npcs spells find <aimed|self|summon|power>";
+			}
+			if (a_words.size() >= 2 && a_words[1] == "arm") {
+				return Arm(a_words);
+			}
+			if (a_words.size() >= 2 && a_words[1] == "refuse") {
+				if (a_words.size() != 3 || (a_words[2] != "on" && a_words[2] != "off")) {
+					return "error: usage: npcs spells refuse <on|off>";
+				}
+				refuseCopyMagic = a_words[2] == "on";
+				return std::format("refuse={}", refuseCopyMagic ? 1 : 0);
+			}
+			if (a_words.size() >= 2 && a_words[1] == "knows") {
+				// Whether an actor (any: the rig asks of a copy before its console teaches it) knows a spell, a power or a
+				// shout, so the step takes back only what it taught.
+				const auto local = a_words.size() == 4 ? FormId(a_words[2]) : std::nullopt;
+				const auto id = a_words.size() == 4 ? FormId(a_words[3]) : std::nullopt;
+				if (!local || !id) {
+					return "error: usage: npcs spells knows <local id> <spell id>";
+				}
+				const auto actor = RE::TESForm::LookupByID<RE::Actor>(*local);
+				if (!actor) {
+					return std::format("error: {:08X} is no actor", *local);
+				}
+				if (!Gear::IsMagic(*id)) {
+					return std::format("error: {:08X} is no spell, power or shout", *id);
+				}
+				return std::format("knows={}", Gear::Knows(actor, *id) ? 1 : 0);
+			}
+			const auto only = a_words.size() == 2 ? FormId(a_words[1]) : std::nullopt;
+			if (a_words.size() > 2 || (a_words.size() == 2 && !only)) {
+				return "error: usage: npcs spells [<form id> | find <kind> | arm <local id> <right|left|voice> <spell id | 0> | knows <local id> <spell id> | refuse <on|off>]";
+			}
+			const auto  madeNow = MadeNow();
+			std::string refused;
+			for (std::size_t i = 1; i < copyMagicRefused.size(); ++i) {
+				refused += std::format("{}{}:{}", refused.empty() ? "" : ",", SpellRules::CopyMagicName(static_cast<SpellRules::CopyMagic>(i)), copyMagicRefused[i].load());
+			}
+			std::uint64_t castsSent = 0;
+			for (const auto& [key, npc] : loaded) {
+				castsSent += npc.castsSent;
+			}
+			std::string   rows;
+			std::size_t   others = 0;
+			std::size_t   holding = 0;
+			std::uint64_t played = 0;
+			std::uint64_t turned = 0;
+			std::array<std::size_t, 5> states{};
+			{
+				std::scoped_lock l{ copyLock };
+				for (const auto& [key, copy] : copies) {
+					if (!copy.othersRun || copy.actorId == 0) {
+						continue;
+					}
+					++others;
+					holding += copy.holdsMagic ? 1 : 0;
+					played += copy.castsPlayed;
+					turned += copy.castsRefused;
+					const auto actor = copy.handle.get();
+					if (!actor || actor->GetFormID() != copy.actorId) {
+						continue;
+					}
+					const auto  gear = copy.gear.value_or(Protocol::NpcGear{});
+					const auto  [right, left] = Gear::HeldObjects(actor.get());
+					const auto  voice = Gear::VoiceOf(actor.get());
+					const bool  spawned = copy.spawned;
+					std::string hands;
+					bool        magic = false;
+					const auto  judge = [&](std::string_view a_name, std::uint32_t a_want, std::uint8_t a_bit, const RE::TESForm* a_held) {
+						const auto held = a_held ? a_held->GetFormID() : 0u;
+						const bool wantMagic = Gear::IsMagic(a_want);
+						magic = magic || wantMagic || Gear::IsMagic(held);
+						const auto state = SpellRules::JudgeHand(a_want, (gear.unnamed & a_bit) != 0, held, wantMagic, Gear::Knows(actor.get(), a_want), spawned);
+						++states[static_cast<std::size_t>(state)];
+						hands += std::format(" {}={:08X}/{:08X}:{}", a_name, a_want, held, SpellRules::HandName(state));
+					};
+					judge("right", gear.right, Protocol::kRightUnnamed, right);
+					judge("left", gear.left, Protocol::kLeftUnnamed, left);
+					judge("voice", gear.voice, Protocol::kVoiceUnnamed, voice);
+					const bool asked = only && (*only == key.id || *only == copy.actorId);
+					if ((!magic && !asked) || (only && !asked)) {
+						continue;
+					}
+					const auto values = actor->AsActorValueOwner();
+					rows += std::format(" | {:08X}{} local={:08X} role=copy runner={} mirror={} gear={}{} magicka={:.0f}/{:.0f} magickaBack={:.0f} castsPlayed={} castsRefused={} lastCast={}", key.id,
+						key.IsSpawn() ? std::format(" spawner={}", key.spawner) : "", copy.actorId, copy.feed.runner, copy.mirror ? 1 : 0, copy.gear ? 1 : 0, hands,
+						values ? values->GetActorValue(RE::ActorValue::kMagicka) : 0.0f, actor->GetActorValueMax(RE::ActorValue::kMagicka), copy.magickaBack, copy.castsPlayed,
+						copy.castsRefused, copy.lastCast.empty() ? "none" : copy.lastCast);
+				}
+			}
+			for (const auto& [key, npc] : loaded) {
+				if (!Runs(key)) {
+					continue;
+				}
+				const auto actor = npc.handle.get();
+				if (!actor || actor->GetFormID() != npc.id) {
+					continue;
+				}
+				const bool asked = only && (*only == key.id || *only == npc.id);
+				if ((only && !asked) || (!asked && !Gear::HoldsMagic(actor.get()))) {
+					continue;
+				}
+				const auto [right, left] = Gear::HeldObjects(actor.get());
+				rows += std::format(" | {:08X}{} local={:08X} role=run right={} left={} voice={} castsSent={}", key.id, key.IsSpawn() ? std::format(" spawner={}", key.spawner) : "", npc.id,
+					HexOrNone(right), HexOrNone(left), HexOrNone(Gear::VoiceOf(actor.get())), npc.castsSent);
+			}
+			return std::format("spells copies={} holding={} hands=shown:{},lacks:{},unnamed:{},differs:{} castsPlayed={} castsRefused={} castsSent={} voicesSet={} voicesLacked={} "
+							   "magickaTopUps={} refuse={} refused={} madeEnded={} madeDispelled={} madeRemoved={} madeRaised={} madeNow={}{}",
+				others, holding, states[static_cast<std::size_t>(SpellRules::Hand::kShown)], states[static_cast<std::size_t>(SpellRules::Hand::kLacks)],
+				states[static_cast<std::size_t>(SpellRules::Hand::kUnnamed)], states[static_cast<std::size_t>(SpellRules::Hand::kDiffers)], played, turned, castsSent, counts.voicesSet,
+				counts.voicesLacked, counts.magickaTopUps, refuseCopyMagic ? 1 : 0, refused, counts.madeEnded, counts.madeDispelled, counts.madeRemoved, counts.madeRaised, madeNow, rows);
+		}
 	}
 
 	std::string Swim()

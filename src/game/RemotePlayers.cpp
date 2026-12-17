@@ -12,9 +12,11 @@
 #include "game/Gear.h"
 #include "game/LocalPlayer.h"
 #include "game/NpcSync.h"
+#include "game/Pairs.h"
 #include "game/PeaceRules.h"
 #include "game/Retire.h"
 #include "game/Riding.h"
+#include "game/SpellRules.h"
 #include "game/StandInPeace.h"
 #include "game/StandInRules.h"
 #include "game/StateBuffer.h"
@@ -50,6 +52,15 @@ namespace RemotePlayers
 		constexpr auto CHECK_EVERY = 1s;
 		constexpr auto REDRESS_COOL = 5s;
 
+		// The life states StandInRules names (a stand-in that fell here), the game's own numbers.
+		using LS = RE::ACTOR_LIFE_STATE;
+		static_assert(StandInRules::kLifeAlive == std::to_underlying(LS::kAlive) && StandInRules::kLifeDying == std::to_underlying(LS::kDying) &&
+						  StandInRules::kLifeDead == std::to_underlying(LS::kDead) && StandInRules::kLifeUnconscious == std::to_underlying(LS::kUnconcious) &&
+						  StandInRules::kLifeReanimate == std::to_underlying(LS::kReanimate) && StandInRules::kLifeRecycle == std::to_underlying(LS::kRecycle) &&
+						  StandInRules::kLifeRestrained == std::to_underlying(LS::kRestrained) &&
+						  StandInRules::kLifeEssentialDown == std::to_underlying(LS::kEssentialDown) && StandInRules::kLifeBleedout == std::to_underlying(LS::kBleedout),
+			"StandInRules' life states are the game's");
+
 		// The kinds of magic effect StandInRules names, the game's own numbers.
 		using ArchetypeID = RE::EffectArchetypes::ArchetypeID;
 		static_assert(StandInRules::kArchNone == std::to_underlying(ArchetypeID::kNone) && StandInRules::kValueModifier == std::to_underlying(ArchetypeID::kValueModifier) &&
@@ -66,6 +77,15 @@ namespace RemotePlayers
 					  StandInRules::kSpawnHazard == std::to_underlying(ArchetypeID::kSpawnHazard) && StandInRules::kEtherealize == std::to_underlying(ArchetypeID::kEtherealize) &&
 					  StandInRules::kSpawnScriptedRef == std::to_underlying(ArchetypeID::kSpawnScriptedRef),
 			"StandInRules' magic effect kinds are the game's");
+		static_assert(SpellRules::kArchNone == std::to_underlying(ArchetypeID::kNone) && SpellRules::kArchCommandSummoned == std::to_underlying(ArchetypeID::kCommandSummoned) &&
+					  SpellRules::kArchLock == std::to_underlying(ArchetypeID::kLock) && SpellRules::kArchOpen == std::to_underlying(ArchetypeID::kOpen) &&
+					  SpellRules::kArchBoundWeapon == std::to_underlying(ArchetypeID::kBoundWeapon) &&
+					  SpellRules::kArchSummonCreature == std::to_underlying(ArchetypeID::kSummonCreature) &&
+					  SpellRules::kArchTelekinesis == std::to_underlying(ArchetypeID::kTelekinesis) && SpellRules::kArchReanimate == std::to_underlying(ArchetypeID::kReanimate) &&
+					  SpellRules::kArchSlowTime == std::to_underlying(ArchetypeID::kSlowTime) &&
+					  SpellRules::kArchSpawnScriptedRef == std::to_underlying(ArchetypeID::kSpawnScriptedRef) &&
+					  SpellRules::kArchGrabActor == std::to_underlying(ArchetypeID::kGrabActor),
+			"SpellRules' magic effect kinds are the game's");
 
 		// How far a stand-in's left foot swung under it lately, in game units (dev `standins`: stride=): whether its legs
 		// really move, which none of its graph's variables say. Looked at only while somebody asks.
@@ -187,6 +207,10 @@ namespace RemotePlayers
 			std::vector<std::uint32_t> wornLogged;  // the worn list last said in the log
 			Clock::time_point       nextCheck{};
 			Clock::time_point       redressAfter{};
+			// Its stand-ins that fell here (died, bled out, were knocked out: StandInRules::Falls), each taken away and a
+			// new one placed; how the last one fell.
+			StandInRules::Falls     falls;
+			StandInRules::Fall      lastFall = StandInRules::Fall::kStanding;
 
 			// Its face (main thread): what its friend's game sent, whether it goes on (FaceRules::Fits), the copy of the
 			// preset it stands on with it (none: the preset itself), the face that copy shows (its hash; 0: the preset's),
@@ -912,11 +936,17 @@ namespace RemotePlayers
 			const bool onItself = caster && caster->AsMagicTarget() == a_this;
 			const bool casterWatched = caster && watchedIds.Contains(caster->GetFormID());
 			const bool targetWatched = !onItself && target && watchedIds.Contains(target->GetFormID());
+			const auto base = a_data.effect ? a_data.effect->baseEffect : nullptr;
+			const auto archetype = base ? static_cast<std::int32_t>(std::to_underlying(base->GetArchetype())) : StandInRules::kArchNone;
+			// A copy of an NPC another game runs makes or moves nothing here (SpellRules::JudgeCopyMagic): its runner's
+			// game makes the real summon, the real raised corpse. Asked only of the archetypes that would (NpcSync's
+			// lookup of its copies takes no lock: an id set).
+			if (caster && !casterWatched && SpellRules::Judged(archetype) && NpcSync::RefusesCopyMagic(caster, archetype)) {
+				return false;
+			}
 			if (!casterWatched && !targetWatched) {
 				return true;
 			}
-			const auto base = a_data.effect ? a_data.effect->baseEffect : nullptr;
-			const auto archetype = base ? static_cast<std::int32_t>(std::to_underlying(base->GetArchetype())) : StandInRules::kArchNone;
 			std::scoped_lock l{ lock };
 			const auto       leaving = [](RE::Actor* a_actor) {
 				const auto gone = a_actor ? retiring.find(a_actor) : retiring.end();
@@ -1154,7 +1184,7 @@ namespace RemotePlayers
 			// turned or told its walk (its actions still play: a mounted swing, a bow from the saddle).
 			// The same in furniture (Furniture.h): in it, getting in or out, or waiting by the furniture its friend is in,
 			// the engine and the furniture's marker place it, not its friend's states.
-			const bool                          seated = Riding::Seated(a_this) || Furniture::Held(a_this);
+			const bool                          seated = Riding::Seated(a_this) || Furniture::Held(a_this) || Pairs::Held(a_this);
 			{
 				std::scoped_lock l{ lock };
 				if (const auto gone = retiring.find(a_this); gone != retiring.end() && gone->second == a_this->GetFormID()) {
@@ -1202,6 +1232,13 @@ namespace RemotePlayers
 			}
 			// Its own update never runs; where its friend is, the engine's no-AI update places its 3D. (Its process' part of
 			// the AI does run: see SpecialIdleHook.)
+			// One that fell here (StandInRules::FallOf: killed by a console or a script, brought down) is no longer its
+			// friend's: it is neither placed nor told its friend's walk and actions (a body would be dragged along), and the
+			// next tick takes it away and places another (Frame).
+			const auto lifeState = a_this->AsActorState();
+			if (lifeState && StandInRules::FallOf(std::to_underlying(lifeState->GetLifeState()), false) != StandInRules::Fall::kStanding) {
+				sample.reset();
+			}
 			Gait::Doing doing;
 			if (sample) {
 				const auto& to = sample->state;
@@ -1236,7 +1273,7 @@ namespace RemotePlayers
 			}
 			// Getting in or out of furniture, the engine's own update runs for it (its sit procedure is the AI's), for a few
 			// seconds at most (SitRules::ENTRY_MAX, STAND_WAIT).
-			if (Furniture::Assisted(a_this)) {
+			if (Furniture::Assisted(a_this) || Pairs::Held(a_this)) {
 				originalUpdate(a_this, a_delta);
 			} else {
 				a_this->UpdateNoAI(a_delta);
@@ -1334,6 +1371,8 @@ namespace RemotePlayers
 			Riding::Release(a_actor);
 			// And out of its furniture (Furniture.h), for the same reason.
 			Furniture::Release(a_actor);
+			// And out of any paired animation playing here (Pairs.h): the other actor is let go with it.
+			Pairs::Release(a_actor);
 			// The co-save names the preset even for one standing on a copy of it: it has the preset back before any save
 			// (PutPresetBack), and a load looks for an actor of that base.
 			const auto base = a_actor->GetObjectReference();
@@ -1513,6 +1552,22 @@ namespace RemotePlayers
 			}
 		}
 
+		// Talking, pickpocketing, trading, follower commands and looting its body (a dead actor's container menu is an
+		// activation too): all blocked, the prompt hidden where the game knows that flag.
+		void BlockActivation(RE::Actor* a_actor)
+		{
+			a_actor->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
+				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
+				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), true);
+		}
+
+		// Whether a stand-in fell here (StandInRules::FallOf): its life state, and the engine's own word on its death.
+		StandInRules::Fall FallOf(RE::Actor* a_actor)
+		{
+			const auto state = a_actor->AsActorState();
+			return StandInRules::FallOf(state ? std::to_underlying(state->GetLifeState()) : StandInRules::kLifeAlive, a_actor->IsDead());
+		}
+
 		// Whether its friend's face goes on a stand-in standing on a_preset (FaceRules::Fits), and the face it should show
 		// then (its hash; 0: the preset's). The wanted face leaves out a full copy book: a stand-in placed with its preset's
 		// face for that reason is not placed again and again.
@@ -1574,11 +1629,9 @@ namespace RemotePlayers
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
 			actor->SetHeading(a_at.heading);
 			// Nothing a player does to a stand-in reaches the preset NPC under it: talking, pickpocketing, trading,
-			// follower commands and any other activation are all one activation, blocked here (the prompt is hidden
-			// too where the game knows that flag). It is a friend, not an NPC with dialogue of its own.
-			actor->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
-				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
-				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), true);
+			// follower commands and any other activation are all one activation, blocked here (BlockActivation). It is
+			// a friend, not an NPC with dialogue of its own.
+			BlockActivation(actor);
 			if (!a_remote.name.empty()) {
 				actor->SetDisplayName(a_remote.name, true);
 			}
@@ -1784,7 +1837,7 @@ namespace RemotePlayers
 			const auto  looks = Allowed(*a_remote.looks, refused);
 			a_remote.refusedForms = refused;
 			a_remote.gear = StandInRules::GearFor(looks);
-			const auto dressed = Gear::Dress(a_remote.gear, true, a_actor, Gear::Spells::kHands);
+			const auto dressed = Gear::Dress(a_remote.gear, true, a_actor);
 			a_remote.gearMissing = dressed.missing;
 			TopUpAmmo(a_remote, a_actor);
 			// Its friend's voice, or none when they have none ready; one their game could not name is left as it is.
@@ -1810,7 +1863,7 @@ namespace RemotePlayers
 		void Check(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
 		{
 			a_remote.nextCheck = a_now + CHECK_EVERY;
-			a_remote.held = Gear::Check(a_remote.gear, a_actor, Gear::Spells::kHands);
+			a_remote.held = Gear::Check(a_remote.gear, a_actor);
 			a_remote.wornShown = a_remote.held.matched;
 			a_remote.checked = true;
 			const auto voice = Gear::VoiceOf(a_actor);
@@ -2048,6 +2101,26 @@ namespace RemotePlayers
 				TakeAway(id, remote, "gone");
 				continue;
 			}
+			// One that fell here (StandInRules::Falls): taken away at once and another placed, its friend being up. A pair it
+			// is held in (a kill move) ends first. Until then it is a body wearing its friend's gear, and never looted: its
+			// activation, blocked when it was placed, is blocked again in case a script opened it (BlockActivation).
+			if (actor && remote.standInId != 0 && FallOf(actor.get()) != StandInRules::Fall::kStanding) {
+				BlockActivation(actor.get());
+			}
+			if (actor && remote.standInId != 0 && !Pairs::Held(actor.get())) {
+				if (const auto fall = FallOf(actor.get()); fall != StandInRules::Fall::kStanding) {
+					const auto wait = remote.falls.Fell(now);
+					remote.lastFall = fall;
+					if (remote.falls.total <= 3 || wait != Clock::duration::zero()) {
+						logs::warn("Players: player {}'s stand-in {:08X} is {} here (life state {}): taken away, another placed{} ({} so far)", id, remote.standInId,
+							StandInRules::FallName(fall), actor->AsActorState() ? std::to_underlying(actor->AsActorState()->GetLifeState()) : 0u,
+							wait != Clock::duration::zero() ? " in 10 s: they keep falling" : "", remote.falls.total);
+					}
+					TakeAway(id, remote, fall == StandInRules::Fall::kDead ? "it died here" : "it fell here");
+					remote.placeAfter = now + RESPAWN_AFTER + wait;
+					continue;
+				}
+			}
 			const bool wanted = here && sample && remote.looks && SameSpace(*here, sample->state) && Distance(*here, sample->state) < (actor ? HIDE_BEYOND : SHOW_WITHIN);
 			if (!wanted) {
 				if (actor) {
@@ -2081,7 +2154,7 @@ namespace RemotePlayers
 				{
 					std::scoped_lock l{ lock };
 					step = Gait::Next(remote.shown, sample->state, sample->held, SwimsAsMode(actor.get()));
-					if (Riding::Seated(actor.get()) || Furniture::Held(actor.get())) {
+					if (Riding::Seated(actor.get()) || Furniture::Held(actor.get()) || Pairs::Held(actor.get())) {
 						step.events.clear();  // in the saddle (Riding.h) or furniture (Furniture.h): its walk is told again once it is out
 					} else {
 						remote.shown = step.shown;
@@ -2247,6 +2320,13 @@ namespace RemotePlayers
 		return players.size();
 	}
 
+	void HookMagic(RE::Actor* a_character)
+	{
+		if (a_character && !a_character->IsPlayerRef()) {
+			HookCharacterMagic(a_character);
+		}
+	}
+
 	bool IsOurs(const RE::Actor* a_actor)
 	{
 		if (!a_actor) {
@@ -2301,9 +2381,10 @@ namespace RemotePlayers
 		for (const auto& [id, remote] : players) {
 			const auto read = reads.contains(id) ? reads[id] : Read{};
 			out += std::format(" | standin player={} id={:08X} ghost={} processGhost={} inCombat={} combatTarget={:08X} crimeFaction={:08X} hp={:.1f} hpMax={:.1f} dead={}"
-							   " bleedout={} hitsOn={} woundsOn={} healthBack={:.1f} magicOn={} blows={} magicRefused={}",
+							   " bleedout={} hitsOn={} woundsOn={} healthBack={:.1f} magicOn={} blows={} magicRefused={} fell={} fellWaits={} lastFall={}",
 				id, remote.standInId, read.ghost, read.processGhost, read.inCombat, read.target, read.crime, read.health, read.healthMax, read.dead, read.bleedout,
-				remote.hitsOn, remote.woundsOn, remote.healthBack, remote.magicOnRefused, remote.blows, remote.magicRefused);
+				remote.hitsOn, remote.woundsOn, remote.healthBack, remote.magicOnRefused, remote.blows, remote.magicRefused, remote.falls.total, remote.falls.waits,
+				StandInRules::FallName(remote.lastFall));
 		}
 		return out;
 	}
