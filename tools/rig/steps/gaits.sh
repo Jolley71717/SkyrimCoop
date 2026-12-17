@@ -12,10 +12,10 @@
 # the leg is made once more, and a second miss is a rig fault: nothing was strafed, so nothing is judged.
 
 # Each leg: name, stick x, stick y, how long (ms), the direction it must show (a turn: 0 ahead, 0.25 right, 0.5 back), sneak
-GAITS=${GAITS:-"run-right,1,0,2200,0.25 run-left,-1,0,2200,0.75 walk-right,0.35,0,3000,0.25 walk-left,-0.35,0,3000,0.75 walk-back,0,-0.35,2000,0.5 walk-ahead,0,0.35,2000,0 walk-ahead-right,0.25,0.25,2000,0.125 walk-back-left,-0.25,-0.25,2000,0.625 sneak-right,1,0,2500,0.25,sneak sneak-left,-1,0,2500,0.75,sneak sneak-ahead,0,0.5,2000,0,sneak"}
+GAITS=${GAITS:-"run-right,1,0,4000,0.25 run-left,-1,0,4000,0.75 walk-right,0.35,0,4500,0.25 walk-left,-0.35,0,4500,0.75 walk-back,0,-0.35,4000,0.5 walk-ahead,0,0.35,4000,0 walk-ahead-right,0.25,0.25,4000,0.125 walk-back-left,-0.25,-0.25,4000,0.625 sneak-right,1,0,4500,0.25,sneak sneak-left,-1,0,4500,0.75,sneak sneak-ahead,0,0.5,4000,0,sneak"}
 GAIT_FROM=${GAIT_FROM:-"17700 -47480"}        # where it starts from: south of the road ...
 GAIT_AT=${GAIT_AT:-"17700 -47347"}            # ... to its middle, so the player looks north and strafes along the road
-GAIT_MIN=${GAIT_MIN:-4}                       # moving samples at least, to judge a leg
+GAIT_MIN=${GAIT_MIN:-3}                       # moving samples at least, to judge a leg (one takes ~0.7 s on the rig)
 GAIT_SHARE=${GAIT_SHARE:-50}                  # %: of the moving samples, the mover itself went the way asked in this many
 LIMIT_DIR=${LIMIT_DIR:-0.120}                 # of a turn: the mean gap of the two directions
 LIMIT_TURN=${LIMIT_TURN:-0.250}               # rad: the mean gap of the two headings
@@ -71,7 +71,7 @@ gait_leg() {
 # gait_sneaking <mover> <0|1>: the mover sneaks or stands; 1 when the press did not take
 gait_sneaking() {
 	local i
-	for i in 1 2; do
+	for i in 1 2 3; do
 		[ "$(field graphSneak "$(dc "$1" where)")" = "$2" ] && return 0
 		dc "$1" 'pad button ls 150' >/dev/null; sleep 1.5
 	done

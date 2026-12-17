@@ -37,7 +37,7 @@ LIMIT_MEAN=${LIMIT_MEAN:-150}           # u: the mean distance while moving (a F
 SOFT_MEAN=${SOFT_MEAN:-80}              # u: ... a WARN above it
 LIMIT_MAX=${LIMIT_MAX:-400}             # u: the largest distance while moving
 LIMIT_FOLLOW=${LIMIT_FOLLOW:-80}        # %: the stand-in covers at least this much of its friend's way
-LIMIT_LEGS=${LIMIT_LEGS:-50}            # %: of the samples where the friend moves, the stand-in's graph Speed is above 0 in this many
+LIMIT_LEGS=${LIMIT_LEGS:-50}            # %: of the samples where the friend moves, the stand-in's graph has a Speed and walks (shown m) in this many
 LIMIT_JOIN_MS=${LIMIT_JOIN_MS:-20000}   # ms: a join slower than this is a WARN
 LIMIT_SPRINT=${LIMIT_SPRINT:-50}        # %: of the samples where the friend sprints, the stand-in shows a sprint (shown r) in this many
 MIN_SPRINT_SAMPLES=${MIN_SPRINT_SAMPLES:-3}  # a sprint leg with fewer samples where the friend sprints is not judged (RIG)
@@ -181,7 +181,7 @@ move_stats() {
 			n++; e = sqrt(($2-$6)^2 + ($3-$7)^2); s += e; if (e > mx) mx = e
 			if (n == 1) { x0 = $2; y0 = $3; sx0 = $6; sy0 = $7 }
 			x1 = $2; y1 = $3; sx1 = $6; sy1 = $7
-			if ($5 > 10) { mv++; if ($9 != "none" && $9 > 0) legs++ }
+			if ($5 > 10) { mv++; if ($9 != "none" && $9 > 0 && (NF < 11 || $11 ~ /m/)) legs++ }
 			if ($10 == "1") { sp++; if ($11 ~ /r/) spshown++ } else { nsp++; if ($11 ~ /r/) falsesp++ }
 		}
 		END {
@@ -392,7 +392,7 @@ move_leg() {
 	if [ "$(field moving "$stats")" -lt 2 ] 2>/dev/null; then
 		rig_fault walk "$label: the stand-in's legs" "fewer than 2 samples of $mover moving: the leg is too short to judge"; return
 	fi
-	expect_ge "$label: the stand-in's legs move (graph Speed above 0 while its friend moves)" "$(field legs "$stats")" "$LIMIT_LEGS" %
+	expect_ge "$label: the stand-in's legs move (its graph walks while its friend moves)" "$(field legs "$stats")" "$LIMIT_LEGS" %
 	if [ "$how" = sprint ]; then sprint_judge "$label" "$mover" "$stats"
 	else
 		expect_le "$label: the stand-in shows no sprint while its friend does not" "$(field falsesprint "$stats")" "$LIMIT_FALSE_SPRINT" %

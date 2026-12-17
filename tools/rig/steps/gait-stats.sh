@@ -7,7 +7,7 @@
 #   n, moving             samples used, and those where the mover's speed is above 10; the next six look at these only
 #   mean, max             the distance between the two, u
 #   dirgap, headgap       the mean gap of the directions (of a turn) and of the headings (rad), each the short way round
-#   legs, side            % where the stand-in's legs move; % where the mover went to a side
+#   legs, side            % where the stand-in's graph has a speed and walks (m); % where the mover went to a side
 #   sneakshown            % of all samples where the mover sneaks in which the stand-in shows it (s)
 #   falsesneak            % of all the others in which it shows it
 gait_stats() {
@@ -21,7 +21,7 @@ gait_stats() {
 			mv++; e = sqrt(($2-$8)^2 + ($3-$9)^2); sum += e; if (e > mx) mx = e
 			d = $6 / 256; if ($12 != "" && $12 != "none") { dn++; dsum += round(d - $12, 1) }
 			if ($10 != "" && $10 != "none") { hn++; hsum += round($4 - $10, 2 * atan2(0, -1)) }
-			if ($11 + 0 > 0) legs++
+			if ($11 + 0 > 0 && $13 ~ /m/) legs++
 			if ((d >= 0.125 && d <= 0.375) || (d >= 0.625 && d <= 0.875)) side++
 		}
 		END {
