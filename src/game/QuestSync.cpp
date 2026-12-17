@@ -320,7 +320,7 @@ namespace QuestSync
 		bool Run(const std::string& a_command)
 		{
 			NoteThread();
-			if (!Console::Run(a_command)) {
+			if (!Console::Run(a_command).empty()) {  // the reason it did not run; empty when it did
 				++counts.noRun;
 				return false;
 			}
