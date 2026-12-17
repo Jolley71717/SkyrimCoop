@@ -219,7 +219,12 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
 			// Which save is loaded: the line a report of "an old save" is read by.
-			logs::info("Load: about to load \"{}\"", MessageText(a_msg));
+			// A dead player's game loads its last save by itself: the line says so.
+			{
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				const bool died = player && player->Is3DLoaded() && player->IsDead();
+				logs::info("Load: about to load \"{}\"{}", MessageText(a_msg), died ? " (our player is dead)" : "");
+			}
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
