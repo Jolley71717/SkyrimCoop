@@ -51,7 +51,9 @@ step_engine() {
 		for mover in vm host; do
 			watcher=$(other "$mover"); i=0
 			[ "$mover" = vm ] && legs=$MOVE_LEGS_VM || legs=$MOVE_LEGS_HOST
+			watch "$watcher"   # a body out of view gets no pose: no legs to judge (as step_move)
 			for leg in $legs; do i=$((i + 1)); engine_leg "$mover" "$watcher" "$leg" "engine $mover leg $i"; done
+			unwatch "$watcher"
 		done
 	fi
 	engine_mode on
