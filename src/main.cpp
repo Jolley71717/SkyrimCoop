@@ -11,6 +11,7 @@
 #include "game/GameThread.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
+#include "game/Menu.h"
 #include "game/RemotePlayers.h"
 #include "game/VirtualKeys.h"
 #include "game/VirtualPad.h"
@@ -136,6 +137,7 @@ namespace
 			DevCommands::Frame();
 		}
 		NoFirstRunPrompts();
+		Menu::Frame();  // before the session: what the player chose is done in this tick
 		Session::Frame();
 		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
 		RunInBackground();
@@ -190,6 +192,7 @@ namespace
 		if (!RemotePlayers::Install()) {
 			logs::warn("Players: no stand-ins in this game (the Character update is not hooked); a session still runs");
 		}
+		Menu::Install();
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
 		RunInBackground();  // before the first tick: the main menu must not stall either

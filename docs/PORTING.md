@@ -21,7 +21,7 @@ Nothing here has been run in a game. The "Skyrim equivalent" entries name classe
 | `src/game/` (everything that touches the game) | 137,400 | four stubs, about 170 lines; all of it is to be redone |
 | `server/`, `bot/` | 930 | about 330, cut down to the small protocol |
 | `tests/` | 120,300 | about 2,900: the tests of everything carried |
-| `ui/` (the in-game menu, Flash) | | nothing yet |
+| `ui/` (the in-game menu, Flash) | | none needed: the plugin draws the menu itself (MENU.md) |
 | `tools/`, `.github/`, `dist/`, docs | | packaging, promotion, hooks and all workflows carried; the first test's rig scripts written new (`tools/rig/`, below) |
 
 ## `common/`: no game, no Windows
@@ -152,7 +152,7 @@ Not carried yet:
 
 ## The menu (`ui/`)
 
-F4Multiplayer's menu is Flash, built from ActionScript 3 source by an open-source compiler in its workflows; no compiled file is committed. Skyrim's menus use ActionScript 2, which needs a different open-source compiler. Nothing is carried; the rule (source only, built by the workflows, vetted like code) is. `.github/scripts/vet.py` still knows the ActionScript 3 toolchain and does nothing with it here.
+F4Multiplayer's menu is Flash, built from ActionScript 3 source by an open-source compiler in its workflows; no compiled file is committed. Skyrim's menus use ActionScript 2, which needs a different open-source compiler. Nothing is carried but the layout and the rule (source only, no compiled file committed): the plugin draws the menu itself on an empty movie the build writes ([MENU.md](MENU.md)). `.github/scripts/vet.py` still knows the ActionScript 3 toolchain and does nothing with it here.
 
 ## Tools
 

@@ -7,6 +7,7 @@
 #include "Redact.h"
 #include "Server.h"
 #include "game/DropSync.h"
+#include "Text.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
@@ -64,6 +65,9 @@ namespace Session
 		std::uint64_t                     statesIn = 0;
 		std::uint64_t                     looksSent = 0;
 		std::string                       lastEnd = "none";
+		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
+		std::string                       problem;
+		bool                              turnedAway = false;  // the host said why, so the end of the connection says nothing more
 		// This game's edge to the session's form IDs (common/FormTranslate.h): our load order as the hello sent it, and
 		// the session's plugin table once the server sends it (before the welcome, and again whenever it grows). Until
 		// then the mapper is the identity, and nothing that carries a form is sent or read before the welcome.
@@ -80,6 +84,8 @@ namespace Session
 		void Reset()
 		{
 			welcomed = false;
+			turnedAway = false;
+			names.clear();
 			playerId = 0;
 			hostId = 0;
 			sentLooks.reset();
@@ -187,6 +193,7 @@ namespace Session
 		void Join(SteamApi::SteamId a_host)
 		{
 			Reset();
+			problem.clear();
 			role = Role::kFriend;
 			client = std::make_unique<SteamClient>();
 			client->Connect(SteamTransport::FormatAddress(a_host), Config::Get().port);
@@ -234,16 +241,19 @@ namespace Session
 			case Protocol::MessageType::kReject:
 				if (const auto msg = Protocol::DecodeReject(a_data)) {
 					logs::warn("Session: the host turned us away: {}", Redact::OneLine(msg->reason));
-					lastEnd = "turned away";
+					turnedAway = true;
+					Tell(Text::Reject(msg->reason));
 				}
 				break;
 			case Protocol::MessageType::kPlayerJoined:
 				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && msg->playerId != playerId) {
+					names[msg->playerId] = msg->name;
 					RemotePlayers::Joined(msg->playerId, msg->name);
 				}
 				break;
 			case Protocol::MessageType::kPlayerLeft:
 				if (const auto msg = Protocol::DecodePlayerLeft(a_data)) {
+					names.erase(msg->playerId);
 					RemotePlayers::Left(msg->playerId);
 					WorldClock::Left(msg->playerId);
 				}
@@ -408,6 +418,7 @@ namespace Session
 		const bool  steam = config.steam && config.transport != "enet";
 		if (steam && !Steam::Available()) {
 			a_why = "Steam is not available: " + Steam::Unavailable();
+			Tell(Text::Get("menu.no_steam"));
 			return false;
 		}
 		Server::Options options{
@@ -425,17 +436,34 @@ namespace Session
 		if (!server->Start(options, std::move(extra))) {
 			server.reset();
 			a_why = std::format("the session server could not start (UDP port {} in use?)", config.port);
+			Tell(Text::Format("notice.port", { { "port", config.port } }));
 			return false;
 		}
 		if (steam) {
 			Steam::StartHosting(config.maxPlayers);
 		}
 		Reset();
+		problem.clear();
 		role = Role::kHost;
 		client = std::make_unique<NetClient>();
 		client->Connect("127.0.0.1", config.port);
 		joinedAt = Clock::now();
 		logs::info("Session: hosting ({}, up to {} players)", steam ? "friends join through Steam" : "direct UDP", config.maxPlayers);
+		return true;
+	}
+
+	bool JoinAddress(const std::string& a_address)
+	{
+		if (role != Role::kNone) {
+			return false;
+		}
+		Reset();
+		problem.clear();
+		role = Role::kFriend;
+		client = std::make_unique<NetClient>();
+		client->Connect(a_address, Config::Get().port);
+		joinedAt = Clock::now();
+		logs::info("Session: joining an address over UDP");
 		return true;
 	}
 
@@ -493,7 +521,14 @@ namespace Session
 				break;
 			case ClientConnection::Event::Type::kDisconnected:
 				logs::info("Session: the connection to the {} ended", role == Role::kHost ? "session server" : "host");
-				Leave(welcomed ? "the connection ended" : "could not get in");
+				{
+					const bool told = turnedAway;
+					const auto why = Text::Get(welcomed ? "notice.lost" : "notice.not_in");
+					Leave(told ? "turned away" : welcomed ? "the connection ended" : "could not get in");
+					if (!told) {
+						Tell(why);
+					}
+				}
 				return;
 			}
 		}
@@ -506,6 +541,30 @@ namespace Session
 			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 		}
 		RemotePlayers::Frame();
+	}
+
+	Status Now()
+	{
+		Status status{ .host = role == Role::kHost, .joining = role == Role::kFriend, .welcomed = welcomed };
+		for (const auto& [id, name] : names) {
+			status.others.push_back(name);
+		}
+		if (rttMs >= 0) {
+			status.pingMs = static_cast<int>(std::lround(rttMs));
+		}
+		return status;
+	}
+
+	const std::string& Problem()
+	{
+		return problem;
+	}
+
+	// Never in the log: the text may hold what another player's game sent (a changed server's refusal).
+	void Tell(std::string a_text)
+	{
+		problem = std::move(a_text);
+		RE::SendHUDMessage::ShowHUDMessage(problem.c_str());
 	}
 
 	bool Active()

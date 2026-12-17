@@ -41,6 +41,7 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"sLogLevel = debug\n"
 		"bRunInBackground = false\n"
 		"bDevChannel = true\n"
+		"iKeyMenu = 0\n"
 		"iDevChannelPort = 7795\n";
 	std::vector<std::string> notes;
 	const auto               values = Settings::Parse(text, &notes);
@@ -58,6 +59,7 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(!values.runInBackground);
 	CHECK(values.devChannel);
 	CHECK(values.devChannelPort == 7795);
+	CHECK(values.menuKey == 0);
 	CHECK(Settings::Parse("").runInBackground);  // on unless the player turns it off
 }
 
