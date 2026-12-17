@@ -350,11 +350,11 @@ namespace QuestSync
 			}
 			const auto standIn = RemotePlayers::StandInOf(a_playerId);
 			const auto player = Player();
-			if (!standIn || !player) {
+			if (!standIn || standIn->IsDisabled() || standIn->IsDeleted() || !standIn->Is3DLoaded() || !player) {
 				return false;
 			}
 			const auto a = PlaceOf(player);
-			const auto b = PlaceOf(standIn);
+			const auto b = PlaceOf(standIn.get());
 			return a.space != 0 && a.space == b.space && std::hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= QuestRules::NEAR_FRIEND;
 		}
 

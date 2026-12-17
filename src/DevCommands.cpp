@@ -8,14 +8,22 @@
 #include "Redact.h"
 #include "game/ActorEngine.h"
 #include "game/Console.h"
+#include "game/DropSync.h"
+#include "game/Face.h"
+#include "game/Furniture.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
-#include "game/DropSync.h"
 #include "game/LootSync.h"
+#include "game/NpcSync.h"
+#include "game/PlayerActions.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Riding.h"
+#include "game/Shots.h"
+#include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
 #include "game/VirtualPad.h"
+#include "game/Water.h"
 #include "game/WorldClock.h"
 #include "game/WorldObjects.h"
 #include "net/Session.h"
@@ -167,6 +175,72 @@ namespace DevCommands
 			return RemotePlayers::Describe();
 		}
 
+		// actions [equip <right|left|ammo|voice> <hex form id>]: what our player's graph did and was sent (PlayerActions),
+		// and what each friend's stand-in played of theirs, holds, and did here (RemotePlayers::Actions); equip: the rig's
+		// set-up of our player's hands.
+		std::string ActionsCommand(std::string_view a_args)
+		{
+			const auto words = DevLine::Words(a_args);
+			if (!words.empty() && words[0] == "equip") {
+				return PlayerActions::Equip(a_args.substr(a_args.find("equip") + 5));
+			}
+			if (!words.empty()) {
+				return "error: usage: actions [equip <right|left|ammo|voice> <hex form id>]";
+			}
+			return PlayerActions::Describe() + " | " + RemotePlayers::Actions();
+		}
+
+		// faces [nudge [undo]]: our player's face as it is read and was sent (Face), and each friend's on their stand-in
+		// (RemotePlayers::Faces); nudge: the rig changes our face (a slider and the hair colour), undo puts it back.
+		std::string FacesCommand(std::string_view a_args)
+		{
+			const auto words = DevLine::Words(a_args);
+			if (!words.empty() && words[0] == "nudge") {
+				return Face::Nudge(words.size() > 1 ? words[1] : std::string_view{});
+			}
+			if (!words.empty()) {
+				return "error: usage: faces [nudge [undo]]";
+			}
+			return Face::Describe(Session::SessionFaceHash) + " | " + RemotePlayers::Faces(Session::SessionFaceHash);
+		}
+
+		std::string Npcs(std::string_view a_args)
+		{
+			return NpcSync::Describe(a_args);
+		}
+
+		// swim [find [radius]]: our player in water, each stand-in's and the copies' (Water::Command).
+		std::string SwimCommand(std::string_view a_args)
+		{
+			return Water::Command(a_args);
+		}
+
+		// ride [find [radius] | base]: who rides what, ours and each rider another game says rides (Riding::Command).
+		std::string RideCommand(std::string_view a_args)
+		{
+			return Riding::Command(a_args);
+		}
+
+		// sit [find <kind> [radius] | off <id>]: who sits in what, ours and each actor another game says is in furniture
+		// (Furniture::Command).
+		std::string SitCommand(std::string_view a_args)
+		{
+			return Furniture::Command(a_args);
+		}
+
+		// shots [find <kind> | last]: projectiles said and launched, natives ended (Shots::Command).
+		std::string ShotsCommand(std::string_view a_args)
+		{
+			return Shots::Command(a_args);
+		}
+
+		// peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]]: the world leaving the stand-ins alone, what was turned away and told to stop, each stand-in's
+		// ghost flag and what landed on it, our player's bounty (StandInPeace::Command).
+		std::string PeaceCommand(std::string_view a_args)
+		{
+			return StandInPeace::Command(a_args);
+		}
+
 		std::string Strays(std::string_view)
 		{
 			return RemotePlayers::Strays();
@@ -268,7 +342,15 @@ namespace DevCommands
 			{ "where", Where },
 			{ "menu", MenuCommand },
 			{ "standins", StandIns },
+			{ "actions", ActionsCommand },
+			{ "faces", FacesCommand },
+			{ "swim", SwimCommand },
+			{ "ride", RideCommand },
+			{ "sit", SitCommand },
+			{ "peace", PeaceCommand },
+			{ "shots", ShotsCommand },
 			{ "strays", Strays },
+			{ "npcs", Npcs },
 			{ "graph", Graph },
 			{ "pad", Pad },
 			{ "walkto", WalkTo },
@@ -298,7 +380,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | strays | graph <player> [...] | pad ... | walkto ... | keys ... | console <command> | refs [near [radius [kind]]] | ref <hex> | use <hex> | script <hex> | quests [pick [n]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | keys ... | console <command> | refs [near [radius [kind]]] | ref <hex> | use <hex> | script <hex> | quests [pick [n]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

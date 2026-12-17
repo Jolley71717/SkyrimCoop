@@ -8,17 +8,23 @@
 #include "Protocol.h"
 #include "RuntimeSupport.h"
 #include "Text.h"
+#include "game/DropSync.h"
+#include "game/Furniture.h"
 #include "game/GameThread.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
+#include "game/LootSync.h"
 #include "game/Menu.h"
+#include "game/NpcSync.h"
+#include "game/PlayerActions.h"
+#include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Riding.h"
+#include "game/Shots.h"
+#include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
 #include "game/VirtualPad.h"
 #include "game/WorldClock.h"
-#include "game/DropSync.h"
-#include "game/LootSync.h"
-#include "game/QuestSync.h"
 #include "game/WorldObjects.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
@@ -191,8 +197,15 @@ namespace
 		}
 		if (!RemotePlayers::Install()) {
 			logs::warn("Players: no stand-ins in this game (the Character update is not hooked); a session still runs");
+		} else {
+			StandInPeace::Install();  // the world's AI leaves the stand-ins alone (says why if not)
 		}
 		Menu::Install();
+		if (!NpcSync::Install()) {
+			logs::warn("NPCs: copies of the NPCs this game runs show no actions in the others' games (the graph notify is not hooked)");
+		}
+		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
+		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
 		RunInBackground();  // before the first tick: the main menu must not stall either
@@ -230,6 +243,10 @@ namespace
 				const bool died = player && player->Is3DLoaded() && player->IsDead();
 				logs::info("Load: about to load \"{}\"{}", MessageText(a_msg), died ? " (our player is dead)" : "");
 			}
+			Riding::ForgetWorld();
+			Furniture::ForgetWorld();
+			Shots::ForgetWorld();
+			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
@@ -245,6 +262,10 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kNewGame:
 			logs::info("Load: a new game started");
+			Riding::ForgetWorld();
+			Furniture::ForgetWorld();
+			Shots::ForgetWorld();
+			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();
 			WorldObjects::AfterLoad();
 			QuestSync::AfterLoad();
@@ -256,6 +277,8 @@ namespace
 		case SKSE::MessagingInterface::kSaveGame:
 			// Sent before the game writes the save: no stand-in is in the world while it does.
 			logs::info("Save: saving \"{}\"", MessageText(a_msg));
+			Shots::BeforeSave();    // our launches ended first: none is in the save
+			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			RemotePlayers::BeforeSave();
 			WorldClock::BeforeSave();  // ... and our own timescale goes into it, not the session's
 			DropSync::BeforeSave();    // ... and no copy of a dropped item is in it
@@ -299,6 +322,10 @@ namespace
 
 	void OnRevert(SKSE::SerializationInterface*)
 	{
+		Riding::ForgetWorld();
+		Furniture::ForgetWorld();
+		Shots::ForgetWorld();
+		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();
 		DropSync::RevertCoSave();

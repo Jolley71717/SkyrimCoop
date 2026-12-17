@@ -6,13 +6,22 @@
 #include "Protocol.h"
 #include "Redact.h"
 #include "Server.h"
-#include "game/DropSync.h"
 #include "Text.h"
+#include "game/DropSync.h"
+#include "game/Face.h"
+#include "game/FaceRules.h"
+#include "game/Furniture.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
+#include "game/NpcSync.h"
+#include "game/PlayerActions.h"
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Riding.h"
+#include "game/Shots.h"
+#include "game/StandInPeace.h"
+#include "game/Water.h"
 #include "game/WorldClock.h"
 #include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
@@ -33,6 +42,10 @@ namespace Session
 
 		constexpr auto STATE_EVERY = 50ms;  // 20 states a second (StateBuffer's delay holds two of them)
 		constexpr auto LOOKS_EVERY = 1s;    // looks are read this often and sent when they changed
+		// What the hands hold is read this often alone, and the looks go at once when it changed: a sword taken out, a
+		// spell readied or a bow put away is on the others' stand-in before the swing, cast or shot that follows it.
+		constexpr auto HANDS_EVERY = 100ms;
+		constexpr auto FACE_EVERY = 1s;  // our face is read this often, on its own timer (FaceRules::Settle counts on it)
 		constexpr auto BEAT_EVERY = 2s;
 
 		enum class Role
@@ -51,6 +64,8 @@ namespace Session
 		std::uint32_t                     sequence = 0;
 		Clock::time_point                 nextState{};
 		Clock::time_point                 nextLooks{};
+		Clock::time_point                 nextHands{};
+		Clock::time_point                 nextFace{};
 		Clock::time_point                 nextBeat{};
 		Clock::time_point                 joinedAt{};
 		// The looks last sent on this connection. The contract with the server: a game sends its looks after every
@@ -58,12 +73,17 @@ namespace Session
 		// whenever they change. What comes the other way is another player's game's word: RemotePlayers takes a race
 		// only as the race of a load-order preset and a worn id only as a TESObjectARMO.
 		std::optional<Protocol::PlayerLooks> sentLooks;
+		// Our face, the same way: sent after every welcome and when it changed (FaceRules::Settle: once it holds still).
+		std::optional<Protocol::PlayerFace> sentFace;
+		FaceRules::Settle                   faceSettle;
+		std::uint64_t                       facesSent = 0;
 		std::unordered_map<std::uint32_t, Clock::time_point> beats;  // heartbeat token -> when it went
 		std::uint32_t                     beatToken = 0;
 		float                             rttMs = -1.0f;
 		std::uint64_t                     statesSent = 0;
 		std::uint64_t                     statesIn = 0;
 		std::uint64_t                     looksSent = 0;
+		std::uint64_t                     actionsSent = 0;  // our player's graph events sent (PlayerActions)
 		std::string                       lastEnd = "none";
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
 		std::string                       problem;
@@ -89,6 +109,9 @@ namespace Session
 			playerId = 0;
 			hostId = 0;
 			sentLooks.reset();
+			sentFace.reset();
+			faceSettle.Reset();
+			PlayerActions::Recording(false);
 			beats.clear();
 			rttMs = -1.0f;
 			forms = {};
@@ -228,7 +251,14 @@ namespace Session
 					playerId = msg->playerId;
 					hostId = msg->hostId;
 					sentLooks.reset();
-					nextState = nextLooks = nextBeat = Clock::now();
+					sentFace.reset();
+					faceSettle.Reset();
+					nextState = nextLooks = nextHands = nextFace = nextBeat = Clock::now();
+					PlayerActions::Recording(true);
+					NpcSync::Started(playerId, hostId);
+					Riding::Started(playerId);
+					Furniture::Started(playerId);
+					Shots::Started(playerId);
 					WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
 					QuestSync::Welcomed(playerId, playerId == hostId);  // ... and its quests (the host's game says its own)
 					WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
@@ -256,6 +286,8 @@ namespace Session
 					names.erase(msg->playerId);
 					RemotePlayers::Left(msg->playerId);
 					WorldClock::Left(msg->playerId);
+					Riding::Left(msg->playerId);
+					Furniture::Left(msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kRemoteState:
@@ -334,6 +366,71 @@ namespace Session
 					DropSync::Listed(*msg);
 				}
 				break;
+			case Protocol::MessageType::kRemoteFace:
+				if (const auto msg = Protocol::DecodeRemoteFace(a_data); msg && msg->playerId != playerId) {
+					RemotePlayers::Faced(msg->playerId, msg->face);
+				}
+				break;
+			case Protocol::MessageType::kRemoteActions:
+				if (const auto msg = Protocol::DecodeRemoteActions(a_data); msg && msg->playerId != playerId) {
+					RemotePlayers::Acted(msg->playerId, msg->actions);
+				}
+				break;
+			case Protocol::MessageType::kNpcOwners:
+				if (const auto msg = Protocol::DecodeNpcOwners(a_data)) {
+					NpcSync::Owners(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcStates:
+				if (const auto msg = Protocol::DecodeNpcStates(a_data); msg && msg->runner != playerId) {
+					NpcSync::States(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcActions:
+				if (const auto msg = Protocol::DecodeNpcActions(a_data); msg && msg->runner != playerId) {
+					NpcSync::Actions(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcGear:
+				if (const auto msg = Protocol::DecodeNpcGear(a_data); msg && msg->runner != playerId) {
+					NpcSync::Gear(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcHits:
+				if (const auto msg = Protocol::DecodeNpcHits(a_data); msg && msg->hitter != playerId) {
+					NpcSync::Hits(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcHitAnswers:
+				if (const auto msg = Protocol::DecodeNpcHitAnswers(a_data)) {
+					NpcSync::HitAnswers(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcHealths:
+				if (const auto msg = Protocol::DecodeNpcHealths(a_data); msg && msg->runner != playerId) {
+					NpcSync::Healths(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcDeaths:
+				if (const auto msg = Protocol::DecodeNpcDeaths(a_data); msg && msg->runner != playerId) {
+					NpcSync::Deaths(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRides:
+				if (const auto msg = Protocol::DecodeRides(a_data); msg && msg->sender != playerId) {
+					Riding::Rides(*msg);
+				}
+				break;
+			case Protocol::MessageType::kSits:
+				if (const auto msg = Protocol::DecodeSits(a_data); msg && msg->sender != playerId) {
+					Furniture::Sits(*msg);
+				}
+				break;
+			case Protocol::MessageType::kShots:
+				if (const auto msg = Protocol::DecodeShots(a_data); msg && msg->sender != playerId) {
+					Shots::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kHeartbeatAck:
 				if (const auto msg = Protocol::DecodeHeartbeat(a_data)) {
 					if (const auto it = beats.find(msg->token); it != beats.end()) {
@@ -360,14 +457,48 @@ namespace Session
 					++statesSent;
 				}
 			}
+			if (a_now >= nextHands) {
+				nextHands = a_now + HANDS_EVERY;
+				if (const auto hands = LocalPlayer::Hands(); hands && sentLooks &&
+					*hands != Gear::Hands{ sentLooks->right, sentLooks->left, sentLooks->ammo, sentLooks->voice, sentLooks->unnamed }) {
+					nextLooks = a_now;
+				}
+			}
 			if (a_now >= nextLooks) {
 				nextLooks = a_now + LOOKS_EVERY;
 				if (const auto looks = LocalPlayer::Looks(); looks && looks != sentLooks) {
 					Send(Protocol::Encode(*looks), true);
+					// Said when the body or the armor changed; a hand's change (many a fight) is counted only.
+					const bool body = !sentLooks || sentLooks->race != looks->race || sentLooks->female != looks->female || sentLooks->worn != looks->worn;
 					sentLooks = looks;
 					++looksSent;
-					logs::info("Session: sent our looks (race {:08X}, {}, {} worn items)", looks->race, looks->female ? "female" : "male", looks->worn.size());
+					if (body) {
+						logs::info("Session: sent our looks (race {:08X}, {}, {} worn items)", looks->race, looks->female ? "female" : "male", looks->worn.size());
+					}
 				}
+			}
+			// Our face, on its own timer (a change of hands starts the looks early, never this): the first of the session at
+			// once, a change once two reads a second apart agree, and nothing while a face editor is open, then the face as
+			// it was left once it closes (FaceRules::Settle).
+			if (a_now >= nextFace) {
+				nextFace = a_now + FACE_EVERY;
+				if (const auto read = Face::Read()) {
+					const bool editing = Face::Editing();
+					if (editing && !faceSettle.Editing()) {
+						logs::info("Session: a face editor is open: our face is sent when it closes");
+					}
+					if (const auto face = faceSettle.Next(*read, sentFace, editing)) {
+						Send(Protocol::Encode(*face), true);
+						sentFace = face;
+						++facesSent;
+						Face::Sent(*face);  // which says it in the log
+					}
+				}
+			}
+			// What our player did since the last tick: reliable, in order, so a swing is never played without its end.
+			for (auto actions = PlayerActions::Take(); !actions.empty(); actions = PlayerActions::Take()) {
+				actionsSent += actions.size();
+				Send(Protocol::Encode(Protocol::PlayerActions{ std::move(actions) }), true);
 			}
 			if (a_now >= nextBeat) {
 				nextBeat = a_now + BEAT_EVERY;
@@ -485,12 +616,17 @@ namespace Session
 				Steam::Leave();
 			}
 		}
+		Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
+		Riding::Clear();  // riders off their mounts before the stand-ins and copies go
+		Furniture::Clear();  // and sitters out of their furniture
+		NpcSync::Clear();
 		RemotePlayers::Clear();
 		WorldObjects::Clear();
 		QuestSync::Clear();
 		WorldClock::Clear();
 		LootSync::Clear();
 		DropSync::Clear();  // our items lying there go back to our world
+		StandInPeace::Clear();
 		Reset();
 		role = Role::kNone;
 		lastEnd = std::string{ a_why };
@@ -533,14 +669,21 @@ namespace Session
 			}
 		}
 		if (welcomed) {
+			PlayerActions::Sample();  // what the game shows our player doing, for the rig (dev `actions` seen=)
+			Water::Sample();          // our player in and out of the water, for the rig (dev `swim`)
 			SendOurs(Clock::now());
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			QuestSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			WorldClock::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			LootSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Riding::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Furniture::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Shots::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 		}
 		RemotePlayers::Frame();
+		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop
 	}
 
 	Status Now()
@@ -601,13 +744,21 @@ namespace Session
 		return std::string{ FormsCommand::USAGE };
 	}
 
+	std::uint32_t SessionFaceHash(const Protocol::PlayerFace& a_face)
+	{
+		const auto bytes = Protocol::Encode(a_face);
+		const auto result = FormTranslate::Translate(forms, FormTranslate::Way::kToSession, bytes);
+		const auto face = Protocol::DecodePlayerFace(result.kind == FormTranslate::Result::Kind::kChanged ? std::span<const std::uint8_t>{ result.packet } : std::span<const std::uint8_t>{ bytes });
+		return face ? FaceRules::Hash(*face) : 0;
+	}
+
 	std::string Describe()
 	{
 		const auto status = client ? client->GetStatus() : ClientConnection::Status::kDisconnected;
-		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} rtt={} serverPlayers={} lastEnd={}",
+		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} lastEnd={}",
 			role == Role::kHost ? "host" : role == Role::kFriend ? "friend" : "none",
 			status == ClientConnection::Status::kConnected ? "up" : status == ClientConnection::Status::kConnecting ? "connecting" : "down",
-			welcomed ? 1 : 0, playerId, hostId, RemotePlayers::Count(), statesSent, statesIn, looksSent, rttMs < 0 ? std::string{ "?" } : std::format("{:.0f}", rttMs),
+			welcomed ? 1 : 0, playerId, hostId, RemotePlayers::Count(), statesSent, statesIn, looksSent, facesSent, actionsSent, rttMs < 0 ? std::string{ "?" } : std::format("{:.0f}", rttMs),
 			server ? std::to_string(server->Players()) : std::string{ "-" }, lastEnd);
 	}
 }

@@ -523,7 +523,9 @@ namespace WorldObjects
 	void Used(const Protocol::Activation& a_use)
 	{
 		const auto ref = RefRules::Shareable(a_use.refId) ? Find(a_use.refId) : nullptr;
-		const auto standIn = RemotePlayers::StandInOf(a_use.playerId);
+		// Their stand-in, in the world now (enabled, its 3D there): one on its way in or out uses nothing.
+		const auto shown = RemotePlayers::StandInOf(a_use.playerId);
+		const auto standIn = shown && !shown->IsDisabled() && !shown->IsDeleted() && shown->Is3DLoaded() ? shown.get() : nullptr;
 		const auto facts = ref ? FactsOf(ref) : RefRules::Facts{};
 		const auto verdict = RefRules::JudgeUse({
 			.loaded = ref && ref->Is3DLoaded() && !ref->IsDisabled(),

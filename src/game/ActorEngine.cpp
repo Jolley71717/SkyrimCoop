@@ -45,7 +45,7 @@ namespace ActorEngine
 	bool Install()
 	{
 		REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_Character[0] };
-		if (!VtableHook::Put<ModifyFn>(vtable.address(), MODIFY_INDEX, &ModifyHook, originalModify, "Character movement step")) {
+		if (!VtableHook::Slot<ModifyFn>(vtable.address(), MODIFY_INDEX, &ModifyHook, originalModify, "Engine", "Character movement step")) {
 			logs::warn("Engine: without the movement step hook, friends are placed each frame as before");
 			return false;
 		}

@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/Gait.h"
+#include "game/GaitDrive.h"
 
 namespace RE
 {
@@ -16,8 +18,9 @@ namespace SKSE
 // send (docs/DESIGN.md, "The other players").
 //
 // A stand-in is a plain NPC of the friend's race and sex, wearing the armor they wear, named as they are. Its base is
-// one of the game's own character-creation presets (an NPC of the load order, never a form made at run time), and the
-// game never runs its AI: the actor update of every Character goes through our hook, which for a stand-in places it
+// one of the game's own character-creation presets (an NPC of the load order), or a copy of it made at run time with
+// its friend's face on it (src/game/Face.h); one on a copy has the preset back as its base before any save, so no save
+// holds an actor on a form made at run time. The game never runs its AI: the actor update of every Character goes through our hook, which for a stand-in places it
 // where its friend is (StateBuffer), turns it, runs the engine's no-AI update and drives its animation graph (Gait; the
 // graph's Speed and Direction through the engine's own channels for them, GaitDrive).
 //
@@ -38,8 +41,15 @@ namespace RemotePlayers
 
 	// A state of a player who has joined, as it came; one of a player who has not is dropped.
 	void Moved(std::uint32_t a_playerId, const Protocol::PlayerState& a_state);
-	// What a player's character looks like; a stand-in already there is made again if it changed.
+	// What a player's character looks like: a stand-in already there is made again for another body (race, sex,
+	// weight), or dressed again for other gear (what they wear, hold in each hand, shoot and have in their voice).
 	void Looked(std::uint32_t a_playerId, const Protocol::PlayerLooks& a_looks);
+	// What a player did (their graph's events: attacks, blocks, casts, shouts, draws), each played on their stand-in at
+	// the moment it is drawn at. Those of a player with no stand-in here are counted and dropped.
+	void Acted(std::uint32_t a_playerId, const std::vector<Protocol::PlayerAction>& a_actions);
+	// A player's face (head parts, sliders, tint layers): their stand-in is placed again on a copy of its preset with it,
+	// when it is for that preset's race and sex (src/game/FaceRules.h, Fits).
+	void Faced(std::uint32_t a_playerId, const Protocol::PlayerFace& a_face);
 
 	// Once a tick: places, dresses and takes away stand-ins as the players and this game's world say.
 	void Frame();
@@ -66,17 +76,74 @@ namespace RemotePlayers
 
 	[[nodiscard]] std::size_t Count();
 
-	// That player's stand-in, placed in this world now (enabled, its 3D there); null when there is none. Main thread:
-	// what a friend's use of a mechanism is made by (src/game/WorldObjects.cpp).
-	[[nodiscard]] RE::Actor* StandInOf(std::uint32_t a_playerId);
+	// For the copies of other games' NPCs (NpcSync), which go through the same hooks:
+	// Whether an actor is one of this game's stand-ins, or an actor of ours on its way out of the world.
+	[[nodiscard]] bool IsOurs(const RE::Actor* a_actor);
+	// Whether an actor was made as a stand-in is (made as the game ran, of a preset base), this game's now or one a save
+	// kept: what the rig's `shots strays` asks of a projectile's shooter after a load. Main thread.
+	[[nodiscard]] bool MadeAsStandIn(const RE::Actor* a_actor);
+	// The stand-in that shows a_playerId here (none: not placed), and the player a stand-in shows (0: it is none). Main
+	// thread.
+	[[nodiscard]] RE::NiPointer<RE::Actor> StandInOf(std::uint32_t a_playerId);
+	[[nodiscard]] std::uint32_t            PlayerOf(const RE::Actor* a_actor);
+	// The moment on this game's clock a friend's a_sentMs was (none: not known yet), for their shots (src/game/Shots.h).
+	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point> SenderTime(std::uint32_t a_playerId, std::uint32_t a_sentMs);
+	// Each friend's newest state, as it came (their place, for who is nearest an NPC).
+	[[nodiscard]] std::vector<Protocol::PlayerState> FriendStates();
+	// Whether a form id is one of this game's stand-ins, or one of ours on its way out of the world, and whether there is
+	// any: with no lock, for the engine hooks on any thread (StandInPeace.h, PeaceRules::IdSet).
+	[[nodiscard]] bool IsStandInId(RE::FormID a_id);
+	[[nodiscard]] bool AnyStandIn();
+	// Developer channel `peace` (the stand-ins' part, StandInPeace::Command): per player, its stand-in, whether the engine
+	// counts it a ghost (weapons and spells pass through it) and its process's flag, whether it is in combat and with
+	// whom, its crime faction, the hits that landed on it here and the effects put on it refused (none and any), its own
+	// blows and its effects refused.
+	[[nodiscard]] std::string Peace();
+	// How many copies NpcSync moves: while any, the actor update hook asks NpcSync::UpdateCopy about every Character
+	// that is not a stand-in, and the leg channels look actors up.
+	void SetCopies(std::size_t a_count);
+	// What a copy's graph is given for Speed and Direction from now on (GaitDrive.h), and no more.
+	void DriveLegs(RE::Actor* a_actor, GaitDrive::Values a_values);
+	void StopLegs(RE::Actor* a_actor);
+	// The actor state's movement bits of an actor this game moves for another (a stand-in or a copy), as Gait::Bits
+	// worked them out: one place sets them for both.
+	void ShowMoves(RE::Actor* a_actor, const Gait::MoveBits& a_bits);
+	// Whether its graph goes into and out of swimming (its race walks; a fish's is always in water): Gait::Next's a_swimEvents.
+	[[nodiscard]] bool SwimsAsMode(const RE::Actor* a_actor);
+	// In water: placed again where it is shown after the engine's update when that moved it off its height
+	// (Gait::Refloat: the water's pull to the surface). True when it was. a_drift: how far the engine's update moved it
+	// up (down negative) off the height it was shown at, put back or not, when it is shown swimming (for `swim`: what the
+	// engine did, not where the plugin put it after).
+	bool HoldDepth(RE::Actor* a_actor, const Protocol::PlayerState& a_state, float* a_drift = nullptr);
+	// An actor this game placed (a copy of a spawn) goes out of the world as a stand-in does: disabled, then deleted
+	// (Retire.h), its AI off meanwhile, taken out before a save and named in the co-save until it is gone.
+	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt);
 
 	// Developer channel: `standins` (one line each), `strays` (placed actors of a preset base in the loaded game:
 	// 0 outside a session means nothing of a session was saved), `graph <player> [event <name> | vars]`.
 	[[nodiscard]] std::string Describe();
+	// Developer channel `actions` (the stand-ins' part): per player, the actions that came and were played or turned
+	// away by kind, the weapon drawn against its friend's, what each hand holds against the looks, and what it did here
+	// (its spells' effects refused, blows, casts, health taken and given back).
+	[[nodiscard]] std::string Actions();
 	[[nodiscard]] std::string Strays();
+	// Developer channel `faces` (the stand-ins' part): per player, the face that came (its hash, and a_sessionHash's: with
+	// its forms in the session's numbering, the same in every game), whether it goes on (fit=), the base the stand-in
+	// stands on, its preset and its copy, whether it has a head, its watch, what its built head shows (shown3d=: the
+	// copy's head parts under its face node, none of the preset's left out, its hair's tint) and how much of the face the
+	// copy holds (agree=1: all of it); and the faces given up, the presets put back and named for saves, and those put
+	// back while still loading.
+	[[nodiscard]] std::string Faces(const std::function<std::uint32_t(const Protocol::PlayerFace&)>& a_sessionHash);
 	[[nodiscard]] std::string Graph(std::string_view a_args);
+	// Developer channel `swim` (the stand-ins' part, after ours: Water::Command): per player, whether its friend swims and
+	// is under water as the states say, what its graph was told (shown), what its actor state, the engine's flags and its
+	// character controller say, its height against its friend's (depthErr), the water's height there, its pitch against
+	// its friend's, its body as drawn (Water::BodyRise), the swim events its graph took and turned away and the changes
+	// given up, how often the water moved it off the height it was shown at (refloats) and the engine's last move of it
+	// (drift).
+	[[nodiscard]] std::string Swim();
 
 	// The co-save record's type: "SKST" (stand-ins).
 	inline constexpr std::uint32_t COSAVE_STANDINS = 0x54534B53;
-	inline constexpr std::uint32_t COSAVE_STANDINS_VERSION = 1;
+	inline constexpr std::uint32_t COSAVE_STANDINS_VERSION = 2;  // 2: each actor's base too (copies of spawns are in it)
 }

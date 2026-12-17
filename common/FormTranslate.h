@@ -23,9 +23,9 @@
 // was in still goes, for every message carrying forms today:
 // - a place (a player state's cell and worldspace, as a pair) becomes "nowhere this game has" (both 0), so the reader
 //   shows no one there rather than someone in the wrong cell;
-// - an entry of a list is left out: a worn item;
-// - a detail becomes 0, which the message reads as none: a race (the stand-in falls back to a race every game has); a
-//   clock's worldspace and weather (a weather of a worldspace with none goes with it: nothing is forced from it);
+// - an entry of a list is left out: a worn item, a head part of a face;
+// - a detail becomes 0, which the message reads as none: a race (the stand-in falls back to a race every game has), a
+//   face's hair colour, complexion or skin (the stand-in keeps its preset's); a clock's worldspace and weather (a weather of a worldspace with none goes with it: nothing is forced from it);
 // - the reference a door's state or a mechanism's use is about becomes 0, which no game applies and the server keeps
 //   nothing of: a door of a plugin some game lacks is that game's own;
 // - an entry of a quest batch whose quest has no ID is left out (a mod's quest some game lacks is that game's own); a
@@ -37,7 +37,8 @@
 // - a dropped item (kReportDrop, kDropPlaced, each of a kDropList) whose base, enchantment or poison has no ID on the
 //   other side has its base made 0: going out, the server refuses it (the session can't name that item, so it stays its
 //   dropper's own); coming in, this game places no copy of it (it would be another item), and still knows the drop, so
-//   it hears who takes it. Its place is a place or nowhere (both 0), as a player's state's is: nowhere is placed by none.
+//   it hears who takes it. Its place is a place or nowhere (both 0), as a player's state's is: nowhere is placed by none;
+// - an NPC the other side lacks is left out of the NPC messages' lists, and so is an NPC's state in a place it lacks.
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -98,6 +99,20 @@ namespace FormTranslate
 		case MT::kReportDrop:
 		case MT::kDropPlaced:
 		case MT::kDropList:
+		case MT::kNpcClaims:
+		case MT::kNpcOwners:
+		case MT::kNpcStates:
+		case MT::kNpcActions:
+		case MT::kNpcGear:
+		case MT::kNpcHits:
+		case MT::kNpcHitAnswers:
+		case MT::kNpcHealths:
+		case MT::kNpcDeaths:
+		case MT::kPlayerFace:
+		case MT::kRemoteFace:
+		case MT::kRides:
+		case MT::kShots:
+		case MT::kSits:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -115,6 +130,8 @@ namespace FormTranslate
 		case MT::kAskRefStates:
 		case MT::kAskQuests:
 		case MT::kQuestReset:
+		case MT::kPlayerActions:  // a player's graph events: names, no form
+		case MT::kRemoteActions:
 			return false;
 		}
 		return false;  // a type this version does not know
@@ -196,6 +213,43 @@ namespace FormTranslate
 				a_worldspace = 0;
 				out.placeless = true;
 				changed = true;
+			}
+
+			// An NPC (Protocol::NpcKey): a load-order reference goes by its plugin, false when it has no ID on the other
+			// side; a spawn's id is its spawner's game's own runtime reference, never translated (no other game has it).
+			bool Npc(Protocol::NpcKey& a_key)
+			{
+				return a_key.IsSpawn() || (a_key.id != 0 && Key(a_key.id));
+			}
+
+			// A place that must be had whole (an NPC's): false when either half has no ID on the other side.
+			bool WholePlace(std::uint32_t& a_cell, std::uint32_t& a_worldspace)
+			{
+				auto cell = a_cell;
+				auto worldspace = a_worldspace;
+				if (!Key(cell) || !Key(worldspace)) {
+					return false;
+				}
+				a_cell = cell;
+				a_worldspace = worldspace;
+				return true;
+			}
+
+			// The entries of a list a_keep says have IDs on the other side (mapping them as it goes); the rest are left out.
+			template <class T, class Keep>
+			void Entries(std::vector<T>& a_list, Keep a_keep)
+			{
+				std::vector<T> kept;
+				kept.reserve(a_list.size());
+				for (auto& entry : a_list) {
+					if (a_keep(entry)) {
+						kept.push_back(std::move(entry));
+					}
+				}
+				const auto left = a_list.size() - kept.size();
+				a_list = std::move(kept);
+				out.entries += static_cast<std::uint32_t>(left);
+				changed = changed || left != 0;
 			}
 		};
 
@@ -369,10 +423,37 @@ namespace FormTranslate
 			}
 		}
 
+		// A race the other side lacks reads 0 (a Nord there), a worn item it lacks is left out, and a held object (each
+		// hand's, the ammunition, the voice) it lacks reads 0 with its unnamed bit set: the stand-in keeps what it has
+		// there rather than show an empty hand.
 		inline void MapLooks(Context& a_ctx, Protocol::PlayerLooks& a_looks)
 		{
 			a_ctx.Detail(a_looks.race);
 			a_ctx.Ids(a_looks.worn);
+			const auto held = [&](std::uint32_t& a_id, std::uint8_t a_bit) {
+				const bool had = a_id != 0;
+				a_ctx.Detail(a_id);
+				if (had && a_id == 0) {
+					a_looks.unnamed = static_cast<std::uint8_t>(a_looks.unnamed | a_bit);
+				}
+			};
+			held(a_looks.right, Protocol::kRightUnnamed);
+			held(a_looks.left, Protocol::kLeftUnnamed);
+			held(a_looks.ammo, Protocol::kAmmoUnnamed);
+			held(a_looks.voice, Protocol::kVoiceUnnamed);
+		}
+
+		// A face: a race the other side lacks reads 0 (the face is then put on no stand-in: it is for that race), a head
+		// part it lacks is left out (partTypes still says the friend has one of that kind: the stand-in keeps its preset's
+		// there), and a hair colour, complexion or skin it lacks reads 0 (the colour itself travels beside its form; the
+		// preset's complexion and skin stay).
+		inline void MapFace(Context& a_ctx, Protocol::PlayerFace& a_face)
+		{
+			a_ctx.Detail(a_face.race);
+			a_ctx.Ids(a_face.headParts);
+			a_ctx.Detail(a_face.hairColor);
+			a_ctx.Detail(a_face.faceDetails);
+			a_ctx.Detail(a_face.skin);
 		}
 	}
 
@@ -432,6 +513,133 @@ namespace FormTranslate
 			break;
 		case MT::kDropList:
 			detail::ApplyDropList(a_packet, ctx);
+			break;
+		case MT::kPlayerFace:
+			detail::Apply<Protocol::PlayerFace>(a_packet, ctx, Protocol::DecodePlayerFace, [&](Protocol::PlayerFace& a_face) { detail::MapFace(ctx, a_face); });
+			break;
+		case MT::kRemoteFace:
+			detail::Apply<Protocol::RemoteFace>(a_packet, ctx, Protocol::DecodeRemoteFace, [&](Protocol::RemoteFace& a_msg) { detail::MapFace(ctx, a_msg.face); });
+			break;
+		// NPCs: one the other side lacks (a mod's) is left out of every list; a state somewhere the other side lacks is
+		// left out too (no copy can stand there); a base it lacks reads 0 (a spawn of it can't be placed); gear of an NPC it
+		// lacks names no NPC (id 0, which the reader skips), and worn items or held objects it lacks are left out or 0.
+		case MT::kNpcClaims:
+			detail::Apply<Protocol::NpcClaims>(a_packet, ctx, Protocol::DecodeNpcClaims, [&](Protocol::NpcClaims& a_msg) {
+				ctx.Entries(a_msg.claims, [&](Protocol::NpcClaim& a_claim) { return ctx.Npc(a_claim.key); });
+			});
+			break;
+		case MT::kNpcOwners:
+			detail::Apply<Protocol::NpcOwners>(a_packet, ctx, Protocol::DecodeNpcOwners, [&](Protocol::NpcOwners& a_msg) {
+				ctx.Entries(a_msg.owners, [&](Protocol::NpcOwner& a_owner) { return ctx.Npc(a_owner.key); });
+			});
+			break;
+		case MT::kNpcStates:
+			detail::Apply<Protocol::NpcStates>(a_packet, ctx, Protocol::DecodeNpcStates, [&](Protocol::NpcStates& a_msg) {
+				ctx.Entries(a_msg.npcs, [&](Protocol::NpcState& a_npc) {
+					if (!ctx.Npc(a_npc.key) || !ctx.WholePlace(a_npc.state.cell, a_npc.state.worldspace)) {
+						return false;
+					}
+					ctx.Detail(a_npc.base);
+					return true;
+				});
+			});
+			break;
+		case MT::kNpcActions:
+			detail::Apply<Protocol::NpcActions>(a_packet, ctx, Protocol::DecodeNpcActions, [&](Protocol::NpcActions& a_msg) {
+				ctx.Entries(a_msg.actions, [&](Protocol::NpcAction& a_action) { return ctx.Npc(a_action.key); });
+			});
+			break;
+		case MT::kNpcGear:
+			detail::Apply<Protocol::NpcGear>(a_packet, ctx, Protocol::DecodeNpcGear, [&](Protocol::NpcGear& a_msg) {
+				if (!ctx.Npc(a_msg.key)) {
+					a_msg.key = {};
+					++ctx.out.fields;
+					ctx.changed = true;
+				}
+				// A worn item with no ID on the other side is left out, its body slots said (the copy keeps its own
+				// there); a held one is 0, the hand said to hold something unnamed (not an empty hand).
+				std::vector<Protocol::WornItem> kept;
+				kept.reserve(a_msg.worn.size());
+				for (auto item : a_msg.worn) {
+					if (ctx.Key(item.id)) {
+						kept.push_back(item);
+					} else {
+						a_msg.unnamedSlots |= item.slots;
+						++ctx.out.entries;
+						ctx.changed = true;
+					}
+				}
+				a_msg.worn = std::move(kept);
+				const auto held = [&](std::uint32_t& a_id, std::uint8_t a_bit) {
+					const bool had = a_id != 0;
+					ctx.Detail(a_id);
+					if (had && a_id == 0) {
+						a_msg.unnamed |= a_bit;
+					}
+				};
+				held(a_msg.right, Protocol::kRightUnnamed);
+				held(a_msg.left, Protocol::kLeftUnnamed);
+				held(a_msg.ammo, Protocol::kAmmoUnnamed);
+			});
+			break;
+		// NPC health and deaths: an NPC the other side lacks is left out of each list (it has no copy to hurt or kill).
+		case MT::kNpcHits:
+			detail::Apply<Protocol::NpcHits>(a_packet, ctx, Protocol::DecodeNpcHits, [&](Protocol::NpcHits& a_msg) {
+				ctx.Entries(a_msg.hits, [&](Protocol::NpcHit& a_hit) { return ctx.Npc(a_hit.key); });
+			});
+			break;
+		case MT::kNpcHitAnswers:
+			detail::Apply<Protocol::NpcHitAnswers>(a_packet, ctx, Protocol::DecodeNpcHitAnswers, [&](Protocol::NpcHitAnswers& a_msg) {
+				ctx.Entries(a_msg.answers, [&](Protocol::NpcHitAnswer& a_answer) { return ctx.Npc(a_answer.key); });
+			});
+			break;
+		case MT::kNpcHealths:
+			detail::Apply<Protocol::NpcHealths>(a_packet, ctx, Protocol::DecodeNpcHealths, [&](Protocol::NpcHealths& a_msg) {
+				ctx.Entries(a_msg.npcs, [&](Protocol::NpcHealth& a_npc) { return ctx.Npc(a_npc.key); });
+			});
+			break;
+		case MT::kNpcDeaths:
+			detail::Apply<Protocol::NpcDeaths>(a_packet, ctx, Protocol::DecodeNpcDeaths, [&](Protocol::NpcDeaths& a_msg) {
+				ctx.Entries(a_msg.deaths, [&](Protocol::NpcDeath& a_death) { return ctx.Npc(a_death.key); });
+			});
+			break;
+		// Rides: an NPC rider the other side lacks is left out (it has no copy to seat); a mount it lacks becomes none (id
+		// 0), the ride kept, so the rider is shown on foot rather than not at all.
+		case MT::kRides:
+			detail::Apply<Protocol::Rides>(a_packet, ctx, Protocol::DecodeRides, [&](Protocol::Rides& a_msg) {
+				ctx.Entries(a_msg.rides, [&](Protocol::Ride& a_ride) { return a_ride.player != 0 || ctx.Npc(a_ride.rider); });
+				for (auto& ride : a_msg.rides) {
+					if (ride.mount.id != 0 && !ctx.Npc(ride.mount)) {
+						ride.mount = {};
+						++ctx.out.fields;
+						ctx.changed = true;
+					}
+				}
+			});
+			break;
+		// Shots: one whose record or NPC the other side lacks is left out (nothing to launch, or no copy to launch it
+		// from); a source it lacks (a mod's bow, a player-made poison) becomes none, and the shot still flies.
+		case MT::kShots:
+			detail::Apply<Protocol::Shots>(a_packet, ctx, Protocol::DecodeShots, [&](Protocol::Shots& a_msg) {
+				ctx.Entries(a_msg.shots, [&](Protocol::Shot& a_shot) { return (a_shot.player != 0 || ctx.Npc(a_shot.npc)) && ctx.Key(a_shot.projectile); });
+				for (auto& shot : a_msg.shots) {
+					for (auto* id : { &shot.weapon, &shot.ammo, &shot.spell, &shot.enchant, &shot.poison }) {
+						ctx.Detail(*id);
+					}
+				}
+			});
+			break;
+		// Furniture: an NPC the other side lacks is left out (it has no copy to sit down); a reference it lacks (a mod's,
+		// or one made as the game ran) becomes none and its base, if it has that, finds it by place (SitRules::Pick); a
+		// base it lacks becomes none too, and the friend is shown standing beside it.
+		case MT::kSits:
+			detail::Apply<Protocol::Sits>(a_packet, ctx, Protocol::DecodeSits, [&](Protocol::Sits& a_msg) {
+				ctx.Entries(a_msg.sits, [&](Protocol::Sit& a_sit) { return a_sit.player != 0 || ctx.Npc(a_sit.rider); });
+				for (auto& sit : a_msg.sits) {
+					ctx.Detail(sit.furniture);
+					ctx.Detail(sit.base);
+				}
+			});
 			break;
 		default:
 			break;
