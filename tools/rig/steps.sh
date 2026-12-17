@@ -54,6 +54,9 @@ declare -A STEP_INFO=(
 	[move_vm]="the VM's player runs, sprints and walks (virtual pad); the host's stand-in follows, legs moving, sprinting when it does, facing its way at rest"
 	[move_host]="the host's player runs, sprints and walks; the VM's stand-in of it follows the same way"
 	[gait]="sneak and jump, each way: the watcher's stand-in shows it"
+	[gaits]="runs, walks and sneaks left, right, back and at an angle, each way: the stand-in goes the same way, legs moving, facing as its friend does (steps/gaits.sh)"
+	[menu]="the F1 menu in both games: every page and setting (each put back), keyboard and controller; the host hosts and the VM joins its Steam friend through the menu, leaves and stops through it (steps/menu.sh)"
+	[pickpocket]="what one player picks from a living person's pockets is gone from them in the other's game while they live, which never stops, both ways (steps/pickpocket.sh)"
 	[save_rejoin]="the VM saves mid-session (no stand-in in the save), leaves, rejoins, loads that save; the host ends the session and hosts again"
 	[forms]="(only when named) the VM's plugins in another order: it joins, and an armor each puts on is on the other's stand-in as that game's own form (steps/forms.sh)"
 	[doors]="a door, a load door and a container one game locks are locked in the other, and unlocked back; a door one opens is open in the other, and after the VM loads a save or joins again; a pillar one player uses is used by their stand-in, and its script and the gates near it read the same in both (steps/doors.sh)"
@@ -64,9 +67,9 @@ declare -A STEP_INFO=(
 	[engine]="the move legs again with each friend moved by the game's own movement step (standins move on), then off again (steps/engine.sh)"
 	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
 )
-STEPS="preflight world join see move_vm move_host gait save_rejoin forms doors quests clock loot drops engine final"
+STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin forms doors quests clock loot pickpocket drops engine final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
-SESSION_STEPS="see move_vm move_host gait save_rejoin forms doors quests clock loot drops engine"
+SESSION_STEPS="see move_vm move_host gait gaits save_rejoin forms doors quests clock loot pickpocket drops engine"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
 OPTIN_STEPS="forms"
@@ -522,6 +525,11 @@ declare -F step_clock >/dev/null || . "$RIG/steps/clock.sh"
 declare -F step_loot >/dev/null || . "$RIG/steps/loot.sh"
 declare -F step_drops >/dev/null || . "$RIG/steps/drops.sh"
 declare -F step_engine >/dev/null || . "$RIG/steps/engine.sh"
+declare -F gait_stats >/dev/null || . "$RIG/steps/gait-stats.sh"
+declare -F step_gaits >/dev/null || . "$RIG/steps/gaits.sh"
+declare -F step_pickpocket >/dev/null || . "$RIG/steps/pickpocket.sh"
+declare -F menu_ids >/dev/null || . "$RIG/steps/menu-read.sh"
+declare -F step_menu >/dev/null || . "$RIG/steps/menu.sh"
 
 # --- self-test: the steps' reading of the games, both games faked ------------------------------------------------
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then

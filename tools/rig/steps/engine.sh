@@ -10,7 +10,7 @@
 # 2. Each leg, both ways (move_leg). After each: the watcher's engine really moved the stand-in (engSteps= went up by at least
 #    ENGINE_STEPS), and it was put on its path at most ENGINE_SNAPS times (engSnaps=: a body held back by a wall, a slope or
 #    the mode not taking). Without the first a pass would only say that placing it still works.
-# 3. The mode goes off in both games, whatever came before, so the steps after run as they always have.
+# 3. The mode goes on again in both games, whatever came before: it is how friends are moved by default.
 
 ENGINE_STEPS=${ENGINE_STEPS:-60}   # engine steps at least in a leg (about a second of frames)
 ENGINE_SNAPS=${ENGINE_SNAPS:-5}    # times it may be put on its path in a leg
@@ -54,7 +54,7 @@ step_engine() {
 			for leg in $legs; do i=$((i + 1)); engine_leg "$mover" "$watcher" "$leg" "engine $mover leg $i"; done
 		done
 	fi
-	engine_mode off
+	engine_mode on
 }
 
 # --- self-test ---------------------------------------------------------------------------------------------------
