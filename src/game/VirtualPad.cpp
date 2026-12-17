@@ -200,6 +200,7 @@ namespace VirtualPad
 		std::optional<Walking> walking;
 		std::string            lastWalk = "none yet";
 		std::optional<PadPlan::WalkCommand> looking;  // lookat's target (its speed, radius and timeout are not used)
+		bool                                lookAim = false;  // lookat ... aim: the camera's pitch on the target too
 
 		constexpr auto STEER_HOLD = std::chrono::milliseconds(500);  // the sticks fall back to the middle if the ticks stop
 
@@ -241,6 +242,51 @@ namespace VirtualPad
 			return PadPlan::Bearing(turn.entry[0][1], turn.entry[1][1]);
 		}
 
+		// The camera's pitch, degrees up; the player's own where there is no camera (its angle x is + down). The camera's
+		// forward axis is its rotation's second column, as CameraYaw reads it; the crosshair's line starts at the camera.
+		float CameraPitch(const RE::PlayerCharacter* a_player)
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			const auto root = camera ? camera->cameraRoot.get() : nullptr;
+			if (!root) {
+				return -a_player->GetAngleX() * PadPlan::TO_DEGREES;
+			}
+			return PadPlan::PitchOf(root->world.rotate.entry[2][1]);
+		}
+
+		// Where the crosshair's line starts: the camera; the player's eyes, roughly, where there is none.
+		RE::NiPoint3 LookFrom(const RE::PlayerCharacter* a_player)
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			const auto root = camera ? camera->cameraRoot.get() : nullptr;
+			if (!root) {
+				auto at = a_player->GetPosition();
+				at.z += 120.0f;
+				return at;
+			}
+			return root->world.translate;
+		}
+
+		// How far, degrees, the aim at the target's chest is above (+) or below (-) the camera's pitch; none unless asked
+		// (lookat <ref> aim).
+		std::optional<float> PitchOff(const RE::PlayerCharacter* a_player, const RE::NiPoint3& a_target)
+		{
+			if (!lookAim || !looking || looking->kind != PadPlan::WalkCommand::Kind::kRef) {
+				return std::nullopt;
+			}
+			const auto  from = LookFrom(a_player);
+			const float want = PadPlan::PitchTo(std::hypot(a_target.x - from.x, a_target.y - from.y), a_target.z + PadPlan::AIM_HEIGHT - from.z);
+			return want - CameraPitch(a_player);
+		}
+
+		// What the game's crosshair is on now, where its player's blows and aimed spells go: its form id, or none.
+		std::string Crosshair()
+		{
+			const auto pick = RE::CrosshairPickData::GetSingleton();
+			const auto on = pick ? pick->GetActiveTarget().get() : nullptr;
+			return on ? std::format("{:08X}", on->GetFormID()) : std::string{ "none" };
+		}
+
 		std::string DescribeLook(const RE::PlayerCharacter* a_player)
 		{
 			if (!looking) {
@@ -251,7 +297,9 @@ namespace VirtualPad
 				return "looking; the target is gone";
 			}
 			const auto me = a_player->GetPosition();
-			return std::format("looking off={:.0f}", PadPlan::AngleDiff(PadPlan::Bearing(target->x - me.x, target->y - me.y), CameraYaw(a_player)));
+			const auto pitch = PitchOff(a_player, *target);
+			return std::format("looking off={:.0f}{} on={}", PadPlan::AngleDiff(PadPlan::Bearing(target->x - me.x, target->y - me.y), CameraYaw(a_player)),
+				pitch ? std::format(" pitchOff={:.0f}", *pitch) : std::string{}, Crosshair());
 		}
 
 		// One tick of a lookat.
@@ -259,12 +307,16 @@ namespace VirtualPad
 		{
 			const auto target = Target(*looking);
 			float      turn = 0.0f;
+			float      tilt = 0.0f;
 			if (target) {
 				const auto me = a_player->GetPosition();
 				turn = PadPlan::Look(target->x - me.x, target->y - me.y, CameraYaw(a_player), PadPlan::SteerSettings{});
+				if (const auto pitch = PitchOff(a_player, *target)) {
+					tilt = PadPlan::LookPitch(*pitch, PadPlan::SteerSettings{});
+				}
 			}
 			std::scoped_lock l{ lock };
-			pad.SetStick(true, turn, 0.0f, Clock::now() + STEER_HOLD);
+			pad.SetStick(true, turn, tilt, Clock::now() + STEER_HOLD);
 		}
 
 		std::string DescribeWalk(const Walking& a_walk, const RE::NiPoint3& a_me, float a_distance)
@@ -422,9 +474,10 @@ namespace VirtualPad
 		if (hooked.empty()) {
 			return "error: the game's XInput isn't hooked (see the log)";
 		}
-		auto parsed = PadPlan::ParseWalk(a_args);
+		const auto [words, aim] = PadPlan::SplitAim(a_args);
+		auto parsed = PadPlan::ParseWalk(words);
 		if (const auto error = std::get_if<std::string>(&parsed)) {
-			return "error: usage: lookat <refHex | x y> | lookat stop | lookat";
+			return "error: usage: lookat <refHex> [aim] | lookat <x y> | lookat stop | lookat";
 		}
 		const auto& command = std::get<PadPlan::WalkCommand>(parsed);
 		using Kind = PadPlan::WalkCommand::Kind;
@@ -434,6 +487,7 @@ namespace VirtualPad
 		}
 		if (command.kind == Kind::kStop) {
 			looking.reset();
+			lookAim = false;
 			return "stopped looking";
 		}
 		if (command.kind != Kind::kStatus) {
@@ -442,6 +496,7 @@ namespace VirtualPad
 			}
 			Plug();
 			looking = command;
+			lookAim = aim && command.kind == Kind::kRef;
 		}
 		return DescribeLook(player);
 	}

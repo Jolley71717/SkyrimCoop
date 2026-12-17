@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -461,6 +462,41 @@ namespace PadPlan
 		}
 		const float off = AngleDiff(Bearing(a_dx, a_dy), a_yawDegrees);
 		return std::abs(off) > a_settings.turnDeadband ? std::clamp(off / a_settings.turnFull, -1.0f, 1.0f) * a_settings.turnMax : 0.0f;
+	}
+
+	// ---- lookat ... aim: the camera's pitch as well, so the crosshair (where the player's spells and blows go) is on it ----
+
+	// How high over a target's feet `lookat <ref> aim` looks: a person's chest (a grown person stands about 128 u).
+	inline constexpr float AIM_HEIGHT = 80.0f;
+
+	// The pitch, degrees up (+) or down (-), of a look along a_flat on the ground's plane and a_dz up.
+	inline float PitchTo(float a_flat, float a_dz) { return std::atan2(a_dz, a_flat) * TO_DEGREES; }
+
+	// The pitch of a forward vector whose upward part is a_forwardZ (of length 1).
+	inline float PitchOf(float a_forwardZ) { return std::asin(std::clamp(a_forwardZ, -1.0f, 1.0f)) * TO_DEGREES; }
+
+	// The right stick's up-down push toward a pitch a_offDegrees above the camera's (+ up: the game's pad looks up as the
+	// stick is pushed up, unless its look is inverted), as Look turns.
+	inline float LookPitch(float a_offDegrees, const SteerSettings& a_settings)
+	{
+		return std::abs(a_offDegrees) > a_settings.turnDeadband ? std::clamp(a_offDegrees / a_settings.turnFull, -1.0f, 1.0f) * a_settings.turnMax : 0.0f;
+	}
+
+	// `lookat <target> aim`: the target's words, and whether the last word asked for the pitch too.
+	inline std::pair<std::string_view, bool> SplitAim(std::string_view a_args)
+	{
+		while (!a_args.empty() && (a_args.back() == ' ' || a_args.back() == '\t')) {
+			a_args.remove_suffix(1);
+		}
+		constexpr std::string_view AIM = "aim";
+		if (a_args.size() > AIM.size() && a_args.ends_with(AIM) && (a_args[a_args.size() - AIM.size() - 1] == ' ' || a_args[a_args.size() - AIM.size() - 1] == '\t')) {
+			a_args.remove_suffix(AIM.size());
+			while (!a_args.empty() && (a_args.back() == ' ' || a_args.back() == '\t')) {
+				a_args.remove_suffix(1);
+			}
+			return { a_args, true };
+		}
+		return { a_args, false };
 	}
 
 	// A walk's progress: arrived, given up as stuck (no ground gained for a while: a wall, or a game that drops the
