@@ -269,6 +269,10 @@ quests_objective_legs() {
 quests_end_leg() {
 	local doer=$1 quest=$2 watcher before pat
 	watcher=$(other "$doer"); pat="Quests: completed $quest here"
+	# one the watcher has ended already (a stage can end a quest) leaves nothing for the session's word to do
+	if _quests_completed "$watcher" "$quest"; then
+		rig_fault input "$watcher: has not completed $quest before the $doer does" "$(quests_line "$watcher" "$quest" | cut -c1-120)"; return 1
+	fi
 	before=$(quests_before "$watcher" "$pat")
 	quests_run "$doer: completes $quest (console completequest: the input)" "$doer" "console completequest $quest" ran || return 1
 	if ! wait_until "$QUESTS_WAIT" _quests_completed "$doer" "$quest"; then
@@ -382,7 +386,8 @@ step_quests() {
 			quests_snapshot "$quest"
 		fi
 		section "quests: a quest's end, both ways"
-		quests_end_leg vm "$quest"
+		# a quest of its own each way: the one above went through its stages, which may have ended it
+		quests_start vm && quests_end_leg vm "$QUEST"
 		quests_start host && quests_end_leg host "$QUEST"
 	fi
 
@@ -568,6 +573,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 0; fadd vm DA03 20; fadd host DA03 20; o=$(run 13 quests_end_leg host DA03)
 	t "end: with no sync fails" "$(count "$o" '^FAIL vm: DA03 the host completed')" 1
 
+	fake 1; fadd vm DA03 20; fadd host DA03 20; fdo host DA03 end; o=$(run 13b quests_end_leg vm DA03)
+	t "end: one the other game has ended already is the rig's (RIG), never a FAIL" "$(count "$o" '^RIG '),$(count "$o" '^FAIL ')" 1,0
+
 	fake 1; fadd vm DA03 10; fadd host DA03 10; QSTAGES=(20 30 40); o=$(run 14 quests_snapshot DA03)
 	t "snapshot: the stage the host set with no session is made in the VM from its snapshot" "$(verdicts "$o")" "PASS=5 "
 	fake 0; fadd vm DA03 10; fadd host DA03 10; QSTAGES=(20 30 40); o=$(run 15 quests_snapshot DA03)
@@ -579,7 +587,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the whole step: all passes with the mod at work, and fails with each part of it missing
 	fake 1; o=$(run 20 step_quests)
 	t "step: all well, no FAIL, RIG or WARN" "$(count "$o" '^(FAIL|RIG|RIGFAULT|WARN) ')" 0
-	t "step: ... every made check passed (stages, objectives, ends, load, rejoin, snapshot)" "$(count "$o" '^PASS .*was made here by the session.s word')" 13
+	t "step: ... every made check passed (stages, objectives, ends, load, rejoin, snapshot)" "$(count "$o" '^PASS .*was made here by the session.s word')" 14
 	fake 2; o=$(run 21 step_quests)
 	t "step: the other game's own scripts doing the same never pass the made checks" "$(count "$o" '^PASS .*was made here by the session.s word')" 0
 	fake 0; o=$(run 22 step_quests)

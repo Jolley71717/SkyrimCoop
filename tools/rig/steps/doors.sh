@@ -223,6 +223,8 @@ doors_states() { local w=$1 id out=""; shift; for id in "$@"; do out+="$id=$(fie
 doors_use() {
 	local user=$1 id=$2 watcher made0 refused0 sent0 ids
 	watcher=$(other "$user")
+	# the watcher first: from the cell's entrance the user would be too far for it to have a stand-in of them at all
+	doors_run "$watcher: put at the $DOORS_MECH_NAME $id too (console player.moveto: placement)" "$watcher" "console player.moveto $id" ran || return
 	doors_run "$user: put at the $DOORS_MECH_NAME $id (console player.moveto: placement)" "$user" "console player.moveto $id" ran || return
 	sleep 3
 	wait_until 20 doors_near "$watcher" "$id" ||

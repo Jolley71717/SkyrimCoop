@@ -57,6 +57,7 @@ CLOCK_WAIT_SLACK=${CLOCK_WAIT_SLACK:-0.3}  # game hours the host's wait may diff
 CLOCK_BACK_SLACK=${CLOCK_BACK_SLACK:-1.0}  # game hours the VM's move back may fall short of its wait (the host's clock ran on during it)
 CLOCK_SCALE=${CLOCK_SCALE:-40}          # the host's timescale for the timescale legs
 CLOCK_VM_SCALE=${CLOCK_VM_SCALE:-7}     # the timescale the VM's console sets for itself
+CLOCK_CITY_WAIT=${CLOCK_CITY_WAIT:-30}   # s: until the player reads as inside them
 CLOCK_CITY=${CLOCK_CITY:-Whiterun}      # a cell inside a walled city's walls (a child worldspace on Tamriel's climate), for coc
 CLOCK_HOW=; CLOCK_RAN_PEAK=0.000; CLOCK_MENUS=
 
@@ -323,11 +324,13 @@ clock_back() {
 
 # clock_city_leg <who inside> <who outside>: one player inside CLOCK_CITY's walls (a child worldspace on Tamriel's climate),
 # the other outside them: one sky (world=), and a weather the host changes to is the VM's, whichever is inside
+_clock_apart() { local a b; a=$(clock_hex "$(clock_of "$1")" place); b=$(clock_hex "$(clock_of "$2")" place); [ -n "$a" ] && [ "$a" != "$b" ]; }
 clock_city_leg() {
 	local in=$1 out=$2 c o place wx where
 	clock_console "$in: inside $CLOCK_CITY's walls, the scene (console coc)" "$in" "coc $CLOCK_CITY" || return 1
 	sleep 3
 	wait_until 90 in_world "$in" || { rig_unhealed state "$in: in the world inside $CLOCK_CITY's walls" "$(dc "$in" where | cut -c1-120)"; return 1; }
+	wait_until "$CLOCK_CITY_WAIT" _clock_apart "$in" "$out"   # the game may still read as the old place after the coc's load
 	c=$(clock_of "$in"); o=$(clock_of "$out")
 	place=$(clock_hex "$c" place)
 	if [ "$(field outside "$c")" != 1 ] || [ -z "$place" ] || [ "$place" = "$(clock_hex "$o" place)" ] || [ "$(field outside "$o")" != 1 ]; then
@@ -577,7 +580,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake good; dcfake=$(declare -f dc)
 	dc() { case "$2" in "console coc Whiterun") echo ran ;; *) _dc_fake "$@" ;; esac; }
 	eval "_dc_fake ${dcfake#dc }"
-	o=$(run 21 clock_city_leg host vm)
+	o=$(CLOCK_CITY_WAIT=1 run 21 clock_city_leg host vm)
 	t "city: a coc that did not leave the player in another worldspace is the rig's (RIG), not a FAIL" "$(count "$o" '^RIG +host: inside Whiterun'),$(count "$o" '^FAIL ')" 1,0
 	eval "$dcfake"
 

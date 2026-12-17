@@ -77,6 +77,20 @@ OPTIN_STEPS="forms"
 # --- small readers ---------------------------------------------------------------------------------------------
 # wait_until <seconds> <command...>: until the command succeeds, every second
 wait_until() { local t=$1 i; shift; for ((i = 0; i < t; i++)); do "$@" && return 0; sleep 1; [ $((i % 30)) = 29 ] && lock_keepalive; done; "$@"; }
+# strays_in_world <strays reply>: how many of the actors it lists that are not "ours" are in the world: with a handle, a
+# cell or 3D. One with none of them is an object the game has not freed yet (a cell's unloading, SE 1.7.104 +2DC620).
+strays_in_world() { grep -oE '[0-9A-F]{8}\([^)]*\)' <<<"$1" | grep -v 'ours,' | grep -cvE 'handle=0,cell=0+,attached=0,3d=0,'; }
+# expect_no_strays <label> <who>: none within STRAYS_WAIT; the whole reply is kept when there is one. What is left only as
+# an object out of the world is a WARN; a reply that does not say is a FAIL.
+STRAYS_WAIT=${STRAYS_WAIT:-20}
+_no_strays() { [ "$(field strays "$(dc "$1" strays)")" = 0 ]; }
+expect_no_strays() {
+	wait_until "$STRAYS_WAIT" _no_strays "$2"
+	local r n; r=$(dc "$2" strays); n=$(field strays "$r")
+	if [ "$n" = 0 ]; then pass "$1" 0
+	elif is_num "$n" && [[ $r == *"handle="* ]] && [ "$(strays_in_world "$r")" = 0 ]; then warn "$1" "out of the world, not freed yet: $r"
+	else fail "$1" "$r"; fi
+}
 in_world() { local w; w=$(dc "$1" where); [[ $w == cell=* ]] && [[ $w == *" modal=0"* ]]; }
 pos_of() { xyz 'pos=' "$(dc "$1" where)"; }               # "x y z" of that game's player
 standin_at() { xyz ' at=' "$(dc "$1" standins)"; }         # "x y z" of that game's stand-in of its friend
@@ -311,7 +325,7 @@ step_see() {
 		a=$(standin_at $w); b=$(pos_of $o)
 		expect_le "$w: the stand-in stands where the $o's player stands" "$(dist2 "$a" "$b")" "$LIMIT_REST" u
 		facing "$w: the stand-in faces the way the $o's player faces" "$w"
-		expect_zero "$w: no stray stand-ins" "$(field strays "$(dc $w strays)")"
+		expect_no_strays "$w: no stray stand-ins" $w
 		a=$(field received "$(dc $w 'session status')"); sleep 3; b=$(field received "$(dc $w 'session status')")
 		is_num "$a" && is_num "$b" && expect_ge "$w: its friend's states keep coming (3 s)" "$((b - a))" 20 states || fail "$w: its friend's states keep coming (3 s)" "received '$a' then '$b'"
 	done
@@ -466,7 +480,7 @@ step_save_rejoin() {
 	if [ "$(dc vm ping)" != pong ]; then fail "vm: the game lives through its save" "its dev channel went silent after the save (a crash? see the crash scan)"; _rig_stop "the VM's game went down" "after its save mid-session"; return; fi
 	pass "vm: the game lives through its save" "its dev channel answers"
 	expect_ge "vm: its log says it saved" "$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)" $((saves + 1))
-	expect_zero "vm: no stray stand-ins after its save" "$(field strays "$(dc vm strays)")"
+	expect_no_strays "vm: no stray stand-ins after its save" vm
 	wait_until 15 placed vm && pass "vm: its stand-in of the host is back after the save" "$(dc vm standins | grep -o 'standin=[0-9A-F]* placed=[0-9]*' | head -1)" || fail "vm: its stand-in of the host is back after the save" "$(dc vm standins | cut -c1-160)"
 	# the save took it out of the world (none is written into a save) and placed it again: its placements went up
 	if is_num "$n0"; then expect_ge "vm: its save took the stand-in out and placed it again (placements)" "$(placements vm)" $((n0 + 1))
@@ -476,8 +490,8 @@ step_save_rejoin() {
 	section "leave: the VM leaves, then joins again"
 	r=$(dc vm 'session leave'); [[ $r == left* ]] || fail "vm: leaves" "$r"
 	gone_from host && pass "host: the VM's stand-in goes when it leaves" "$(dc host standins | cut -c1-80)" || fail "host: the VM's stand-in goes when it leaves" "$(dc host standins | cut -c1-200)"
-	expect_zero "host: no stray stand-ins after the VM left" "$(field strays "$(dc host strays)")"
-	expect_zero "vm: no stray stand-ins after it left" "$(field strays "$(dc vm strays)")"
+	expect_no_strays "host: no stray stand-ins after the VM left" host
+	expect_no_strays "vm: no stray stand-ins after it left" vm
 	if r=$(vm_join) && wait_until 90 joined_both; then pass "vm: joins again" "$(dc vm 'session status' | cut -c1-80)"; else fail "vm: joins again" "$r"; return; fi
 	wait_until 30 placed host && wait_until 30 placed vm && pass "both: stand-ins placed again after the rejoin" "" || fail "both: stand-ins placed again after the rejoin" "host $(dc host standins | grep -o 'standin=[0-9A-F]* placed=[0-9]* dressed=[01] at=[^ ]*' | head -1), vm $(dc vm standins | grep -o 'standin=[0-9A-F]* placed=[0-9]* dressed=[01] at=[^ ]*' | head -1)"
 
@@ -486,7 +500,7 @@ step_save_rejoin() {
 	sleep 5
 	if wait_until 90 in_world vm; then pass "vm: back in the world after its load" "$(dc vm where | cut -c1-80)"; else fail "vm: back in the world after its load" "$(dc vm where | cut -c1-160)"; return; fi
 	sleep 5
-	expect_zero "vm: no stray stand-ins after the load (none came back from the save)" "$(field strays "$(dc vm strays)")"
+	expect_no_strays "vm: no stray stand-ins after the load (none came back from the save)" vm
 	wait_until 30 welcomed vm && pass "vm: still in the session after its load" "" || fail "vm: still in the session after its load" "$(dc vm 'session status' | cut -c1-160)"
 	wait_until 30 placed vm && pass "vm: its stand-in of the host is back after the load" "" || fail "vm: its stand-in of the host is back after the load" "$(dc vm standins | cut -c1-160)"
 
@@ -495,8 +509,8 @@ step_save_rejoin() {
 	gone_from vm && pass "vm: the host's stand-in goes when the host ends the session" "" || fail "vm: the host's stand-in goes when the host ends the session" "$(dc vm standins | cut -c1-200)"
 	s=$(dc vm 'session status')
 	[ "$(field connection "$s")" != up ] && pass "vm: its connection is down" "$(field connection "$s")" || fail "vm: its connection is down" "$s"
-	expect_zero "host: no stray stand-ins after ending" "$(field strays "$(dc host strays)")"
-	expect_zero "vm: no stray stand-ins after the host ended" "$(field strays "$(dc vm strays)")"
+	expect_no_strays "host: no stray stand-ins after ending" host
+	expect_no_strays "vm: no stray stand-ins after the host ended" vm
 	dc vm 'session leave' >/dev/null; dc host 'steam stophost' >/dev/null; sleep 3
 	if r=$(session_up); then pass "both: in one session again" ""; else fail "both: in one session again" "$r"; fi
 }
@@ -510,7 +524,7 @@ step_final() {
 	local w
 	for w in host vm; do
 		[ "$(dc $w ping)" = pong ] && pass "$w: still running" "" || fail "$w: still running" "its dev channel gives no answer"
-		expect_zero "$w: no stray stand-ins" "$(field strays "$(dc $w strays)")"
+		expect_no_strays "$w: no stray stand-ins" $w
 		log_check $w "$w"
 		log_privacy $w "$w"
 	done
@@ -612,6 +626,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "move_stats: legs % (a 'none' graph read counts as still)" "$(field legs "$st")" 67
 	printf 'i,mx,my,mz,mspeed,sx,sy,sz,sgraph\n' > "$d/none.csv"
 	t "move_stats: no samples" "$(field n "$(move_stats "$d/none.csv")")" 0
+	STRAYS_WAIT=0
 	# step_see on two faked games: good replies pass, a stand-in far off and a stray fail
 	fake() {  # fake <standins> <strays>: both games give these replies
 		FS_STANDINS=$1; FS_STRAYS=$2; FS_N=$(mktemp); echo 0 > "$FS_N"   # a file: each reply is read in a subshell
@@ -624,6 +639,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sd=$d/see2; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init see >/dev/null; fake "${STANDINS/at=(17230,-47200,-128)/at=(17600,-47200,-128)}" 'strays=1 standins=1 presetActors=2 FF000900'; step_see; a_summary ) 2>&1 ); r=$?
 	t "step_see: a stand-in 375 u off fails" "$(grep -c '^FAIL .*the stand-in stands where.*375 u, more than 60' <<<"$o")" 2
 	t "step_see: a stray fails" "$(grep -c '^FAIL .*no stray stand-ins' <<<"$o")" 2
+	OUT='FF000AB3(handle=0,cell=00000000,attached=0,3d=0,refs=1)' OURS='FF000993(ours,handle=1,cell=00009C4D,attached=1,3d=1,refs=9)'
+	t "strays: an object out of the world is not in it" "$(strays_in_world "strays=1 standins=1 presetActors=2 $OUT $OURS")" 0
+	t "strays: one with a cell is" "$(strays_in_world "strays=1 standins=1 presetActors=2 ${OUT/cell=00000000/cell=00009C4D} $OURS")" 1
+	dc() { echo "strays=1 standins=1 presetActors=2 $OUT $OURS"; }
+	o=$( ( A_OUT=$d/str1; mkdir -p "$A_OUT"; a_init x >/dev/null; expect_no_strays "host: none" host ) 2>&1 )
+	t "strays: one out of the world is a WARN" "$(grep -c '^WARN' <<<"$o"),$(grep -c '^FAIL' <<<"$o")" 1,0
+	dc() { echo "strays=1 standins=1 presetActors=2 ${OUT/handle=0/handle=1} $OURS"; }
+	o=$( ( A_OUT=$d/str2; mkdir -p "$A_OUT"; a_init x >/dev/null; expect_no_strays "host: none" host ) 2>&1 )
+	t "strays: one in the world fails, with the whole reply" "$(grep -c '^FAIL host: none: strays=1 .*FF000AB3' <<<"$o")" 1
 	sd=$d/see3; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init see >/dev/null; fake "$NEVER" 'strays=0'; step_see; a_summary ) 2>&1 )
 	t "step_see: a stand-in never placed fails" "$(grep -c '^FAIL .*a stand-in of the .* is placed' <<<"$o")" 2
 	sd=$d/see3b; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init see >/dev/null; fake "$TAKEN" 'strays=0'; step_see; a_summary ) 2>&1 )
