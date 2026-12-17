@@ -11,7 +11,9 @@
 #include "game/DropSync.h"
 #include "game/Face.h"
 #include "game/FriendMarkers.h"
+#include "game/Bodies.h"
 #include "game/Furniture.h"
+#include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
@@ -263,6 +265,19 @@ namespace DevCommands
 			return Furniture::Command(a_args);
 		}
 
+		// bodies [probe <id>]: the dead's falls and rests, ours and the runners' (Bodies::Command).
+		std::string BodiesCommand(std::string_view a_args)
+		{
+			return Bodies::Command(a_args);
+		}
+
+		// objects [probe <id> | near [radius] | grab | held]: loose objects' holds, let-gos and rests, ours and the friends'
+		// (LooseObjects::Command).
+		std::string ObjectsCommand(std::string_view a_args)
+		{
+			return LooseObjects::Command(a_args);
+		}
+
 		// shots [find <kind> | last]: projectiles said and launched, natives ended (Shots::Command).
 		std::string ShotsCommand(std::string_view a_args)
 		{
@@ -426,6 +441,8 @@ namespace DevCommands
 			{ "mapshare", MapShareCommand },
 			{ "travel", TravelCommand },
 			{ "peace", PeaceCommand },
+			{ "objects", ObjectsCommand },
+			{ "bodies", BodiesCommand },
 			{ "shots", ShotsCommand },
 			{ "pairs", PairsCommand },
 			{ "effects", EffectsCommand },
@@ -464,7 +481,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | party | markers [span <deg>] | mapshare | travel [follow] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | keys ... | console <command> | refs [near [radius [kind]]] | ref <hex> | use <hex> | script <hex> | quests [pick [n]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | standins [move on|off] | party | markers [span <deg>] | mapshare | travel [follow] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | keys ... | console <command> | refs [near [radius [kind]]] | ref <hex> | use <hex> | script <hex> | quests [pick [n]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

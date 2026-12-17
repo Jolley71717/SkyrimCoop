@@ -9,8 +9,10 @@
 #include "RuntimeSupport.h"
 #include "Text.h"
 #include "game/DropSync.h"
+#include "game/Bodies.h"
 #include "game/Furniture.h"
 #include "game/FriendMarkers.h"
+#include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
@@ -213,6 +215,7 @@ namespace
 			logs::warn("NPCs: copies of the NPCs this game runs show no actions in the others' games (the graph notify is not hooked)");
 		}
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
+		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
@@ -260,6 +263,8 @@ namespace
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
 			Knocks::ForgetWorld();
+			LooseObjects::ForgetWorld();
+			Bodies::ForgetWorld();
 			Shots::ForgetWorld();
 			Party::ForgetWorld();
 			NpcSync::ForgetWorld();
@@ -285,6 +290,8 @@ namespace
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
 			Knocks::ForgetWorld();
+			LooseObjects::ForgetWorld();
+			Bodies::ForgetWorld();
 			Shots::ForgetWorld();
 			Party::ForgetWorld();
 			NpcSync::ForgetWorld();
@@ -304,6 +311,7 @@ namespace
 			Pairs::BeforeSave();    // actors held by a pair let go: placed by their states again
 			Downed::BeforeSave();   // our flags never in a save (back next frame while down)
 			Shots::BeforeSave();    // our launches ended first: none is in the save
+			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			RemotePlayers::BeforeSave();
 			WorldClock::BeforeSave();  // ... and our own timescale goes into it, not the session's
@@ -353,6 +361,8 @@ namespace
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
 		Knocks::ForgetWorld();
+		LooseObjects::ForgetWorld();
+		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
 		NpcSync::ForgetWorld();

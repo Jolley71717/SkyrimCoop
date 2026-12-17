@@ -9,6 +9,8 @@
 #include "Text.h"
 #include "game/DropSync.h"
 #include "game/Face.h"
+#include "game/Bodies.h"
+#include "game/LooseObjects.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
 #include "game/FriendMarkers.h"
@@ -267,6 +269,8 @@ namespace Session
 					NpcSync::Started(playerId, hostId);
 					Riding::Started(playerId);
 					Furniture::Started(playerId);
+					LooseObjects::Started(playerId);
+					Bodies::Started(playerId);
 					Shots::Started(playerId);
 					WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
 					QuestSync::Welcomed(playerId, playerId == hostId);  // ... and its quests (the host's game says its own)
@@ -308,6 +312,7 @@ namespace Session
 					Downed::Left(msg->playerId);
 					Knocks::Left(msg->playerId);
 					Party::Left(msg->playerId);
+					LooseObjects::Left(msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kRemoteState:
@@ -469,6 +474,21 @@ namespace Session
 			case Protocol::MessageType::kSits:
 				if (const auto msg = Protocol::DecodeSits(a_data); msg && msg->sender != playerId) {
 					Furniture::Sits(*msg);
+				}
+				break;
+			case Protocol::MessageType::kObjectHolds:
+				if (const auto msg = Protocol::DecodeObjectHolds(a_data); msg && msg->sender != playerId) {
+					LooseObjects::Holds(*msg);
+				}
+				break;
+			case Protocol::MessageType::kObjectRests:
+				if (const auto msg = Protocol::DecodeObjectRests(a_data); msg && (msg->sender == 0 || msg->sender != playerId)) {
+					LooseObjects::Rests(*msg);
+				}
+				break;
+			case Protocol::MessageType::kBodies:
+				if (const auto msg = Protocol::DecodeBodies(a_data); msg && (msg->sender == 0 || msg->sender != playerId)) {
+					Bodies::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kShots:
@@ -704,6 +724,8 @@ namespace Session
 		Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
 		Riding::Clear();  // riders off their mounts before the stand-ins and copies go
 		Furniture::Clear();  // and sitters out of their furniture
+		LooseObjects::Clear();  // what friends held falls
+		Bodies::Clear();
 		NpcSync::Clear();
 		RemotePlayers::Clear();
 		WorldObjects::Clear();
@@ -781,6 +803,8 @@ namespace Session
 			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 		} else {
 			Downed::Frame(0, {});
+			LooseObjects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Bodies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 		}
 		RemotePlayers::Frame();
 		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop

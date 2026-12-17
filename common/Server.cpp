@@ -10,6 +10,8 @@
 #include "NpcBook.h"
 #include "NpcFates.h"
 #include "QuestBook.h"
+#include "BodyBook.h"
+#include "ObjectBook.h"
 #include "Redact.h"
 #include "RefBook.h"
 #include "RideBook.h"
@@ -157,6 +159,14 @@ namespace
 		// dropped: the others hold their actor down until it comes.
 		TokenBucket knockBudget{ 64.0, 32.0 };
 		bool        toldKnocksDropped = false;
+		// Loose objects (common/ObjectBook.h): holds of what the player holds, 20 a second (a game sends 15 while it
+		// moves), past it dropped (the next one says it); let-gos and rests, a burst of 24, then 6 a second (a blast
+		// throws a room's clutter about), past it kept and owed, never dropped.
+		TokenBucket objectHoldBudget{ 20.0, 20.0 };
+		TokenBucket objectRestBudget{ 24.0, 6.0 };
+		// Bodies of the dead (common/BodyBook.h): a burst of 16, then 4 a second (a game says each death's fall and its
+		// rest once); past it kept and owed, never dropped.
+		TokenBucket bodyBudget{ 16.0, 4.0 };
 		bool        toldUnknown = false;
 	};
 
@@ -283,6 +293,10 @@ void Server::Run()
 	Clock::time_point nextMerge{};
 	// The map markers the session's players discovered (common/MapBook.h), for whoever joins after.
 	MapBook::Book mapBook;
+	// Loose objects: who holds or threw what, and where each came to rest (common/ObjectBook.h), for whoever joins after.
+	ObjectBook::Book objects;
+	// Bodies of the dead: each one's last rest, from its runner (common/BodyBook.h), for whoever joins or loads after.
+	BodyBook::Book bodies;
 
 	std::random_device random;
 	const auto         sessionId = (std::uint64_t{ random() } << 32) | random();
@@ -349,6 +363,74 @@ void Server::Run()
 			}
 		}
 	};
+	// The same for loose objects' rests (as many as one message holds: Protocol::ObjectRestsFit, by count and parts);
+	// sender 0 is the session's word.
+	const auto sendObjectRests = [&](const PeerKey* a_to, const PeerKey* a_except, const std::vector<Protocol::ObjectRest>& a_rests, bool a_full, std::uint32_t a_sender = 0) {
+		for (std::size_t first = 0;;) {
+			const auto end = Protocol::ObjectRestsFit(a_rests, first);
+			if (end == first && !(a_full && first == 0)) {
+				break;
+			}
+			Protocol::ObjectRests msg{ .sender = a_sender, .full = a_full && first == 0 };
+			msg.rests.assign(a_rests.begin() + static_cast<std::ptrdiff_t>(first), a_rests.begin() + static_cast<std::ptrdiff_t>(end));
+			if (a_to) {
+				send(*a_to, Protocol::Encode(msg), true);
+			} else {
+				broadcast(Protocol::Encode(msg), true, a_except);
+			}
+			if (end == first) {
+				break;  // a full list of none: its empty first alone
+			}
+			first = end;
+		}
+	};
+	// Bodies, MAX_BODIES a message; sender 0 is the session's word. Every body the session still has dead, to a_to.
+	const auto sendBodies = [&](const PeerKey& a_to, std::vector<Protocol::Body> a_bodies, bool a_full) {
+		for (std::size_t first = 0; first < a_bodies.size() || (a_full && first == 0); first += Protocol::MAX_BODIES) {
+			Protocol::Bodies msg{ .sender = 0, .full = a_full && first == 0 };
+			const auto       end = (std::min)(a_bodies.size(), first + Protocol::MAX_BODIES);
+			for (auto i = first; i < end; ++i) {
+				msg.bodies.push_back(std::move(a_bodies[i]));
+			}
+			send(a_to, Protocol::Encode(msg), true);
+		}
+	};
+	const auto deadBodies = [&]() { return bodies.All([&](const Protocol::NpcKey& a_npc) { return fates.IsDead(a_npc); }); };
+	// A game's bodies within its budget: only from the NPC's runner (or anyone's while nobody runs it, or the game that said
+	// its fall, for its rest) and while the session has it dead, to the others with the sender named; a rest kept.
+	const auto judgeBodies = [&](const PeerKey& a_key, const Peer& a_peer, std::vector<Protocol::Body> a_bodies, Clock::time_point a_now) {
+		std::erase_if(a_bodies, [&](const Protocol::Body& a_body) {
+			const auto owner = npcs.Owner(a_body.key);
+			const bool mayTell = owner == 0 || owner == a_peer.playerId || (a_body.kind == Protocol::BodyKind::kRest && bodies.FellBy(a_body.key, a_peer.playerId));
+			return bodies.Take(a_peer.playerId, a_body, mayTell, fates.IsDead(a_body.key), a_now) != BodyBook::Verdict::kPass;
+		});
+		for (std::size_t first = 0; first < a_bodies.size(); first += Protocol::MAX_BODIES) {
+			Protocol::Bodies msg{ .sender = a_peer.playerId };
+			const auto       end = (std::min)(a_bodies.size(), first + Protocol::MAX_BODIES);
+			msg.bodies.assign(a_bodies.begin() + static_cast<std::ptrdiff_t>(first), a_bodies.begin() + static_cast<std::ptrdiff_t>(end));
+			broadcast(Protocol::Encode(msg), true, &a_key);
+		}
+	};
+	// A player's let-gos and rests judged by the book (common/ObjectBook.h): those that stand go to the others (the
+	// sender named), and a rest that came second is answered with the one that stands, to its game alone.
+	const auto judgeObjectRests = [&](const PeerKey& a_key, const Peer& a_peer, const std::vector<Protocol::ObjectRest>& a_rests, Clock::time_point a_now) {
+		std::vector<Protocol::ObjectRest> pass;
+		std::vector<Protocol::ObjectRest> answers;
+		for (const auto& rest : a_rests) {
+			const auto answer = objects.Rest(a_peer.playerId, rest, a_now);
+			if (answer.Passes()) {
+				pass.push_back(rest);
+			} else if (answer.rest) {
+				answers.push_back(*answer.rest);
+			}
+		}
+		if (!pass.empty()) {
+			sendObjectRests(nullptr, &a_key, pass, false, a_peer.playerId);
+		}
+		if (!answers.empty()) {
+			sendObjectRests(&a_key, nullptr, answers, false);
+		}
+	};
 	// A joined player is gone: the others hear it.
 	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why) {
 		log(std::format("server: player {} left ({})", a_peer.playerId, a_why));
@@ -389,6 +471,9 @@ void Server::Run()
 		if (auto ended = sits.Leave(a_peer.playerId); !ended.empty()) {
 			sendSits(nullptr, &a_key, std::move(ended), false);
 		}
+		// What they held or threw is nobody's now (the others' games end a hold that stops coming).
+		objects.Leave(a_peer.playerId);
+		bodies.Leave(a_peer.playerId);
 	};
 
 	// Whose clock is the session's: the host's game while it is in, else the player in the session longest (a dedicated
@@ -551,6 +636,8 @@ void Server::Run()
 			fates.Clear();         // and the deaths and wounds of the last one are not this one's
 			rides.Clear();         // nor its rides
 			sits.Clear();          // nor who sat where
+			objects.Clear();       // nor where its loose objects lay
+			bodies.Clear();        // nor how its dead lie
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -653,6 +740,14 @@ void Server::Run()
 		// The map markers the session found, as the session's (finder 0: no notice of who found each).
 		for (auto& part : mapBook.All()) {
 			send(a_key, Protocol::Encode(Protocol::MapMarkers{ 0, std::move(part) }), true);
+		}
+		// Where the session's loose objects came to rest (the session's word: sender 0).
+		if (auto all = objects.All(); !all.empty()) {
+			sendObjectRests(&a_key, nullptr, all, true);
+		}
+		// How its dead lie (after the deaths: a copy is laid once it is dead).
+		if (auto all = deadBodies(); !all.empty()) {
+			sendBodies(a_key, std::move(all), true);
 		}
 		broadcast(Protocol::Encode(Protocol::PlayerJoined{ a_peer.playerId, a_peer.name }), true, &a_key);
 		players = countPlayers();
@@ -1333,6 +1428,66 @@ void Server::Run()
 				}
 			}
 			break;
+		case MT::kObjectHolds:
+			// What a player holds: passed on with the holder named, unless another player holds it (that game alone hears
+			// the holder's last hold, reliably, so it lets go); past the budget dropped (the next hold says it).
+			if (const auto msg = Protocol::DecodeObjectHolds(a_data)) {
+				const auto                       now = Clock::now();
+				std::vector<Protocol::ObjectHold> pass;
+				for (const auto& hold : msg->holds) {
+					if (!a_peer.objectHoldBudget.Take(now)) {
+						continue;
+					}
+					const auto answer = objects.Hold(a_peer.playerId, hold, now);
+					if (answer.Passes()) {
+						pass.push_back(hold);
+					} else if (answer.hold) {
+						send(a_key, Protocol::Encode(Protocol::ObjectHolds{ .sender = answer.holder, .holds = { *answer.hold } }), true);
+					}
+				}
+				if (!pass.empty()) {
+					broadcast(Protocol::Encode(Protocol::ObjectHolds{ .sender = a_peer.playerId, .holds = std::move(pass) }), false, &a_key);
+				}
+			}
+			break;
+		case MT::kObjectRests:
+			// Let-gos, rests and pickups of a player's game: judged and passed on within the budget, the rest owed.
+			if (const auto msg = Protocol::DecodeObjectRests(a_data); msg && !msg->full) {
+				const auto                        now = Clock::now();
+				std::vector<Protocol::ObjectRest> due;
+				for (const auto& rest : msg->rests) {
+					if (!objects.Owes(a_peer.playerId) && a_peer.objectRestBudget.Take(now)) {
+						due.push_back(rest);
+					} else {
+						objects.Owe(a_peer.playerId, rest);
+					}
+				}
+				judgeObjectRests(a_key, a_peer, due, now);
+			}
+			break;
+		case MT::kAskObjectRests:
+			// After a load: every kept place again, the whole list (a game forgets the places it was waiting to put).
+			if (Protocol::DecodeAskObjectRests(a_data)) {
+				sendObjectRests(&a_key, nullptr, objects.All(), true);
+				sendBodies(a_key, deadBodies(), true);
+			}
+			break;
+		case MT::kBodies:
+			// A body's fall and rest, only from its NPC's runner (or anyone's while nobody runs it) and while the session has
+			// it dead: to the others with the sender named, a rest kept for joiners.
+			if (auto msg = Protocol::DecodeBodies(a_data); msg && !msg->full) {
+				const auto                  now = Clock::now();
+				std::vector<Protocol::Body> due;
+				for (const auto& body : msg->bodies) {
+					if (!bodies.Owes(a_peer.playerId) && a_peer.bodyBudget.Take(now)) {
+						due.push_back(body);
+					} else {
+						bodies.Owe(a_peer.playerId, body);
+					}
+				}
+				judgeBodies(a_key, a_peer, std::move(due), now);
+			}
+			break;
 		case MT::kShots:
 			// To the others, the sender named: a player's own shots and those of the NPCs its game runs, each within the
 			// sender's budget (past it dropped, said once).
@@ -1601,6 +1756,26 @@ void Server::Run()
 				}
 				if (!pass.empty()) {
 					sendSits(nullptr, &key, std::move(pass), false, peer.playerId);
+				}
+			}
+			if (peer.joined && objects.Owes(peer.playerId)) {
+				std::vector<Protocol::ObjectRest> due;
+				Protocol::ObjectRest              rest;
+				while (due.size() < Protocol::MAX_OBJECT_RESTS && objects.Owes(peer.playerId) && peer.objectRestBudget.Take(now) && objects.NextOwed(peer.playerId, rest)) {
+					due.push_back(rest);
+				}
+				if (!due.empty()) {
+					judgeObjectRests(key, peer, due, now);
+				}
+			}
+			if (peer.joined && bodies.Owes(peer.playerId)) {
+				std::vector<Protocol::Body> due;
+				Protocol::Body              body;
+				while (due.size() < Protocol::MAX_BODIES && bodies.Owes(peer.playerId) && peer.bodyBudget.Take(now) && bodies.NextOwed(peer.playerId, body)) {
+					due.push_back(body);
+				}
+				if (!due.empty()) {
+					judgeBodies(key, peer, std::move(due), now);
 				}
 			}
 			if (!peer.joined && peer.connectedAt != Clock::time_point::max() && now - peer.connectedAt > options.helloTimeout) {

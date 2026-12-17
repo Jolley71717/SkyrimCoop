@@ -123,6 +123,9 @@ namespace FormTranslate
 		case MT::kRemoteStatus:
 		case MT::kMapMarkers:
 		case MT::kTrip:
+		case MT::kObjectHolds:
+		case MT::kObjectRests:
+		case MT::kBodies:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -145,6 +148,7 @@ namespace FormTranslate
 		case MT::kNpcMadeAnswers:  // spawns alone (a maker's own ids, never translated) and a verdict
 		case MT::kDowned:  // a player's down: a player id and a state
 		case MT::kHelpUp:
+		case MT::kAskObjectRests:  // the type alone
 			return false;
 		}
 		return false;  // a type this version does not know
@@ -738,6 +742,26 @@ namespace FormTranslate
 			detail::Apply<Protocol::Trip>(a_packet, ctx, Protocol::DecodeTrip, [&](Protocol::Trip& a_trip) {
 				ctx.Detail(a_trip.destination);
 				ctx.Place(a_trip.fromCell, a_trip.fromWorld);
+			});
+			break;
+		// Loose objects: an object the other side lacks (a mod's it does not have; a runtime reference never maps) is left
+		// out, and so is a rest in a cell or worldspace it lacks. A drop's id is the session's own, never a form.
+		case MT::kObjectHolds:
+			detail::Apply<Protocol::ObjectHolds>(a_packet, ctx, Protocol::DecodeObjectHolds, [&](Protocol::ObjectHolds& a_msg) {
+				ctx.Entries(a_msg.holds, [&](Protocol::ObjectHold& a_hold) { return a_hold.key.kind != Protocol::ObjectKind::kRef || ctx.Key(a_hold.key.id); });
+			});
+			break;
+		case MT::kObjectRests:
+			detail::Apply<Protocol::ObjectRests>(a_packet, ctx, Protocol::DecodeObjectRests, [&](Protocol::ObjectRests& a_msg) {
+				ctx.Entries(a_msg.rests, [&](Protocol::ObjectRest& a_rest) {
+					return (a_rest.key.kind != Protocol::ObjectKind::kRef || ctx.Key(a_rest.key.id)) && ctx.WholePlace(a_rest.cell, a_rest.worldspace);
+				});
+			});
+			break;
+		// Bodies: an NPC, cell or worldspace the other side lacks leaves the body out (bones are names, no form).
+		case MT::kBodies:
+			detail::Apply<Protocol::Bodies>(a_packet, ctx, Protocol::DecodeBodies, [&](Protocol::Bodies& a_msg) {
+				ctx.Entries(a_msg.bodies, [&](Protocol::Body& a_body) { return ctx.Npc(a_body.key) && ctx.WholePlace(a_body.cell, a_body.worldspace); });
 			});
 			break;
 		default:

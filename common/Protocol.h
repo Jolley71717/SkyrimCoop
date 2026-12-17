@@ -71,6 +71,13 @@ namespace Protocol
 	//      shooter's origin and aim.
 	//    - who sits, lies, leans or works in what furniture (kSits, message type 58): a player's chair, bed or crafting
 	//      station, and those of the NPCs a game runs, so the others put the actor that shows them in the same one.
+	// 17: loose objects (kObjectHolds, kObjectRests, kAskObjectRests: message types 65-67): what a player holds with Z or
+	//    telekinesis, where it was let go of, and where a loose object their player, spell or NPC moved came to rest, so
+	//    it lies in the same place in every game. (15 and 16 are the conversations' and the mechanisms' changes on the
+	//    other line; whichever change lands later renumbers.)
+	// 19: bodies of the dead (kBodies, message type 69): how an NPC's body fell at its death and where its ragdoll's bones
+	//    came to rest, from its runner, so a copy's body falls the same way and lies in the same place. (18 and type 68
+	//    are the quests' ended-quest snapshot on the other line; as with 17: whichever change lands later renumbers.)
 	// 21: an NPC's gear says its voice too (NpcGear::voice: the shout or power it has ready), so a copy readies what its
 	//    runner's NPC has, as it holds the spells in its hands. (The two lines of changes waiting to land each numbered
 	//    their own; this one is renumbered when it lands.)
@@ -78,6 +85,9 @@ namespace Protocol
 	//    vampire's feeding: the game that runs the actor that begins one says it, and every other game plays the same
 	//    pair on the actors that show both there. (As with 21: renumbered when it lands; 22 and 23 are other changes'.)
 
+	// 25: a loose object of several bodies (a hanging chain, a cage, a heap of bones) rests whole: a kObjectRests rest
+	//    carries the place of each of its loose bodies by name (ObjectPart). (20 to 24 are other changes of the stack: as
+	//    with 17, whichever change lands later renumbers.)
 	// 26: an NPC's state carries its graph's flight values (NpcGraph: TurnDelta, PitchDelta, TargetSpeed), which the
 	//    engine feeds a graph from the actor's movement and a copy has none of, so a copied dragon banks, climbs and
 	//    dives as its runner's does; and whether it is a body that died flying and still crashes (NpcGraph::crash).
@@ -229,6 +239,11 @@ namespace Protocol
 		// 81-82: another change's.
 		kMapMarkers = 83,  // both ways, reliable: map markers a player discovered; the server names the finder (0: the session's book)
 		kTrip = 84,        // both ways, reliable: a player's fast travel or carriage ride began; the server names the traveller
+		// 59-64: the conversations' and the mechanisms' (each in its own change).
+		kObjectHolds = 65,     // both ways, on the state channel: the loose object our player holds, in the holder's frame
+		kObjectRests = 66,     // both ways, reliable: let go of, came to rest, picked up (the server names the sender; 0: the session's)
+		kAskObjectRests = 67,  // client -> server, reliable: send me every kept place again (after a load), bodies' too
+		kBodies = 69,          // both ways, reliable: a body's fall at its death, its bones at rest (the server names the sender; 0: the session's)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -1498,6 +1513,206 @@ namespace Protocol
 		const bool place = InWorld(a_sit.x) && InWorld(a_sit.y) && InWorld(a_sit.z);
 		const bool end = a_sit.on || (a_sit.furniture == 0 && a_sit.base == 0);
 		return who && place && end && static_cast<std::uint8_t>(a_sit.kind) < SIT_KIND_COUNT;
+	}
+
+	// ---- loose objects (docs/DESIGN.md, "Loose objects") ----
+	// A loose object is a reference of the load order whose 3D holds one rigid body physics moves (clutter, an item lying
+	// about, a moveable static). The game whose player, spell or NPC moved it says where it went: what its player holds
+	// (kObjectHolds, in the holder's frame), where it was let go of and how fast, and where it came to rest (kObjectRests).
+	// The server lets one player hold an object at a time, keeps the first rest of a move for a few seconds, keeps where
+	// each object rests for whoever joins or loads later (common/ObjectBook.h), and passes the rest on.
+
+	// At most this many in one message (a joiner's full list is sent in as many as it takes).
+	inline constexpr std::size_t MAX_OBJECT_RESTS = 64;
+	// A game holds one object at a time (the grab and telekinesis hold one); room for a few.
+	inline constexpr std::size_t MAX_OBJECT_HOLDS = 4;
+	// The fastest a let-go may fly, in units a second (the sister project's HavokGuard cap).
+	inline constexpr float MAX_OBJECT_SPEED = 5000.0f;
+	// How far from its holder a held object may be (the grab holds it a few units ahead; telekinesis pulls it from as far
+	// as its range reaches, and is drawn all the way in).
+	inline constexpr float MAX_HOLD_REACH = 4096.0f;
+
+	// What names a loose object. kRef: a reference of the load order (its form id, translated at the edge). kDrop: a
+	// dropped item's copy by its drop id (the drops' change on the other line), refused until the two meet.
+	enum class ObjectKind : std::uint8_t
+	{
+		kRef = 0,
+		kDrop = 1,
+	};
+	inline constexpr std::uint8_t OBJECT_KIND_COUNT = 2;
+
+	struct ObjectKey
+	{
+		ObjectKind    kind = ObjectKind::kRef;
+		std::uint32_t id = 0;
+		auto operator<=>(const ObjectKey&) const = default;
+	};
+
+	// A rotation as a unit quaternion (Havok's own: x, y, z, w).
+	struct Quat
+	{
+		float x = 0, y = 0, z = 0, w = 1;
+		bool operator==(const Quat&) const = default;
+	};
+
+	// Whether a_q is a rotation: finite, and of length 1 within a few hundredths.
+	[[nodiscard]] inline bool QuatHolds(const Quat& a_q)
+	{
+		if (!std::isfinite(a_q.x) || !std::isfinite(a_q.y) || !std::isfinite(a_q.z) || !std::isfinite(a_q.w)) {
+			return false;
+		}
+		const auto length = a_q.x * a_q.x + a_q.y * a_q.y + a_q.z * a_q.z + a_q.w * a_q.w;
+		return length > 0.94f && length < 1.06f;
+	}
+
+	// What a player holds, in the holder's frame: right, ahead and up of where the holder stands (their feet), and the
+	// body's rotation turned back by the holder's heading, so the others draw it in front of the stand-in wherever that is.
+	struct ObjectHold
+	{
+		ObjectKey key;
+		float     right = 0, ahead = 0, up = 0;
+		Quat      rot;
+		bool operator==(const ObjectHold&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the holder.
+	struct ObjectHolds
+	{
+		std::uint32_t           sender = 0;
+		std::vector<ObjectHold> holds;
+		bool operator==(const ObjectHolds&) const = default;
+	};
+
+	enum class RestKind : std::uint8_t
+	{
+		kLetGo = 0,  // it left its holder's hands here, at that velocity: it flies on
+		kRest = 1,   // it came to rest here
+		kGone = 2,   // it left the world (picked up): no place is kept
+	};
+	inline constexpr std::uint8_t REST_KIND_COUNT = 3;
+
+	// An object of several rigid bodies (a hanging chain, a cage, a heap of bones; at most MAX_OBJECT_PARTS) rests whole:
+	// the place and rotation of each of its loose bodies, named by a hash of its node's name (ObjectRules::PartNames: the
+	// mesh is the same in every game). One rest's parts lie within MAX_PART_REACH of its place; a message holds at most
+	// MAX_PARTS_PER_MESSAGE in all (ObjectRestsFit).
+	inline constexpr std::size_t MAX_OBJECT_PARTS = 32;
+	inline constexpr float       MAX_PART_REACH = 2048.0f;
+	inline constexpr std::size_t MAX_PARTS_PER_MESSAGE = 256;
+
+	struct ObjectPart
+	{
+		std::uint32_t name = 0;  // ObjectRules::PartNames of its body's node
+		float         x = 0, y = 0, z = 0;
+		Quat          rot;
+		bool operator==(const ObjectPart&) const = default;
+	};
+
+	// Where a loose object is: its cell (an interior) or worldspace (outside), its body's place and rotation (the lead's,
+	// for an object of several: its first loose body), and for a let-go its velocity in units a second (0 for the
+	// others). parts: an object of several bodies' every loose body, a kRest's only (none for an object of one).
+	struct ObjectRest
+	{
+		ObjectKey     key;
+		RestKind      kind = RestKind::kRest;
+		std::uint32_t cell = 0;
+		std::uint32_t worldspace = 0;
+		float         x = 0, y = 0, z = 0;
+		Quat          rot;
+		float         vx = 0, vy = 0, vz = 0;
+		std::vector<ObjectPart> parts;
+		bool operator==(const ObjectRest&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the game that moved it, or 0 for the session's word (the kept places, to a
+	// joiner or after a load; the place that stands, to a game whose rest came second). full: the first of a whole list
+	// of the kept places: a game forgets every place it was waiting to put before it.
+	struct ObjectRests
+	{
+		std::uint32_t           sender = 0;
+		bool                    full = false;
+		std::vector<ObjectRest> rests;
+		bool operator==(const ObjectRests&) const = default;
+	};
+
+	// Whether a key names something: a known kind, and an id.
+	[[nodiscard]] inline bool ObjectKeyHolds(const ObjectKey& a_key)
+	{
+		return static_cast<std::uint8_t>(a_key.kind) < OBJECT_KIND_COUNT && a_key.id != 0;
+	}
+
+	// Whether a hold can be: a key, an offset within MAX_HOLD_REACH, a rotation.
+	[[nodiscard]] inline bool ObjectHoldHolds(const ObjectHold& a_hold)
+	{
+		if (!ObjectKeyHolds(a_hold.key) || !std::isfinite(a_hold.right) || !std::isfinite(a_hold.ahead) || !std::isfinite(a_hold.up)) {
+			return false;
+		}
+		const auto reach2 = a_hold.right * a_hold.right + a_hold.ahead * a_hold.ahead + a_hold.up * a_hold.up;
+		return reach2 <= MAX_HOLD_REACH * MAX_HOLD_REACH && QuatHolds(a_hold.rot);
+	}
+
+	// Whether a part can be: a name, a place a game can hold within MAX_PART_REACH of its object's, a rotation.
+	[[nodiscard]] inline bool ObjectPartHolds(const ObjectPart& a_part, float a_x, float a_y, float a_z)
+	{
+		if (a_part.name == 0 || !InWorld(a_part.x) || !InWorld(a_part.y) || !InWorld(a_part.z) || !QuatHolds(a_part.rot)) {
+			return false;
+		}
+		const auto dx = a_part.x - a_x;
+		const auto dy = a_part.y - a_y;
+		const auto dz = a_part.z - a_z;
+		return dx * dx + dy * dy + dz * dz <= MAX_PART_REACH * MAX_PART_REACH;
+	}
+
+	// Whether a rest can be: a key, a known kind, a place a game can hold, a rotation; a velocity only for a let-go, and
+	// at most MAX_OBJECT_SPEED; parts only for a kRest, at most MAX_OBJECT_PARTS, each holding and no two of one name.
+	[[nodiscard]] inline bool ObjectRestHolds(const ObjectRest& a_rest)
+	{
+		if (!ObjectKeyHolds(a_rest.key) || static_cast<std::uint8_t>(a_rest.kind) >= REST_KIND_COUNT) {
+			return false;
+		}
+		if (!InWorld(a_rest.x) || !InWorld(a_rest.y) || !InWorld(a_rest.z) || !QuatHolds(a_rest.rot)) {
+			return false;
+		}
+		if (!std::isfinite(a_rest.vx) || !std::isfinite(a_rest.vy) || !std::isfinite(a_rest.vz)) {
+			return false;
+		}
+		const auto speed2 = a_rest.vx * a_rest.vx + a_rest.vy * a_rest.vy + a_rest.vz * a_rest.vz;
+		if (!(a_rest.kind == RestKind::kLetGo ? speed2 <= MAX_OBJECT_SPEED * MAX_OBJECT_SPEED : speed2 == 0.0f)) {
+			return false;
+		}
+		if (a_rest.parts.empty()) {
+			return true;
+		}
+		if (a_rest.kind != RestKind::kRest || a_rest.parts.size() > MAX_OBJECT_PARTS) {
+			return false;
+		}
+		for (std::size_t i = 0; i < a_rest.parts.size(); ++i) {
+			if (!ObjectPartHolds(a_rest.parts[i], a_rest.x, a_rest.y, a_rest.z)) {
+				return false;
+			}
+			for (std::size_t j = 0; j < i; ++j) {
+				if (a_rest.parts[j].name == a_rest.parts[i].name) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	// The end of the rests from a_first that one message holds: at most MAX_OBJECT_RESTS, and MAX_PARTS_PER_MESSAGE parts
+	// in all (a rest's own parts never part: one rest's are at most MAX_OBJECT_PARTS). Past a_first unless none is left.
+	[[nodiscard]] inline std::size_t ObjectRestsFit(const std::vector<ObjectRest>& a_rests, std::size_t a_first)
+	{
+		std::size_t end = a_first;
+		std::size_t parts = 0;
+		while (end < a_rests.size() && end - a_first < MAX_OBJECT_RESTS) {
+			const auto more = (std::min)(a_rests[end].parts.size(), MAX_OBJECT_PARTS);
+			if (end > a_first && parts + more > MAX_PARTS_PER_MESSAGE) {
+				break;
+			}
+			parts += more;
+			++end;
+		}
+		return end;
 	}
 
 	// Whether a shot can be: one shooter (a player and no NPC, or an NPC of id != 0), a record, a known kind, hand and
@@ -4322,6 +4537,361 @@ namespace Protocol
 	inline constexpr std::size_t KNOCK_BYTES = (4 + 8) + 4 + 1 + 1 + 6 * 4;
 	inline constexpr std::size_t MAX_KNOCKS_SIZE = 1 + 4 + 1 + MAX_KNOCKS * KNOCK_BYTES;
 	static_assert(MAX_KNOCKS <= 0xFF && MAX_KNOCKS_SIZE <= 2048, "a message of knocks stays small");
+
+	inline void WriteObjectKey(Writer& a_writer, const ObjectKey& a_key)
+	{
+		a_writer.U8(static_cast<std::uint8_t>(a_key.kind));
+		a_writer.U32(a_key.id);
+	}
+	inline ObjectKey ReadObjectKey(Reader& a_reader)
+	{
+		ObjectKey key;
+		key.kind = static_cast<ObjectKind>(a_reader.U8());
+		key.id = a_reader.U32();
+		return key;
+	}
+	inline void WriteQuat(Writer& a_writer, const Quat& a_q)
+	{
+		for (const auto v : { a_q.x, a_q.y, a_q.z, a_q.w }) {
+			a_writer.F32(v);
+		}
+	}
+	inline Quat ReadQuat(Reader& a_reader)
+	{
+		Quat q;
+		for (auto* v : { &q.x, &q.y, &q.z, &q.w }) {
+			*v = a_reader.F32();
+		}
+		return q;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ObjectHolds& a_msg)
+	{
+		Writer     w{ MessageType::kObjectHolds };
+		const auto count = (std::min)(a_msg.holds.size(), MAX_OBJECT_HOLDS);
+		w.U32(a_msg.sender);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& hold = a_msg.holds[i];
+			WriteObjectKey(w, hold.key);
+			for (const auto v : { hold.right, hold.ahead, hold.up }) {
+				w.F32(v);
+			}
+			WriteQuat(w, hold.rot);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_OBJECT_HOLDS, or a hold that does not hold (ObjectHoldHolds).
+	inline std::optional<ObjectHolds> DecodeObjectHolds(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		ObjectHolds msg;
+		msg.sender = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_OBJECT_HOLDS) {
+			return std::nullopt;
+		}
+		msg.holds.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			ObjectHold hold;
+			hold.key = ReadObjectKey(r);
+			for (auto* v : { &hold.right, &hold.ahead, &hold.up }) {
+				*v = r.F32();
+			}
+			hold.rot = ReadQuat(r);
+			if (r.Ok() && !ObjectHoldHolds(hold)) {
+				return std::nullopt;
+			}
+			msg.holds.push_back(hold);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t OBJECT_HOLD_BYTES = 5 + 3 * 4 + 4 * 4;
+	inline constexpr std::size_t MAX_OBJECT_HOLDS_SIZE = 1 + 4 + 1 + MAX_OBJECT_HOLDS * OBJECT_HOLD_BYTES;
+	static_assert(MAX_OBJECT_HOLDS_SIZE <= 1200, "holds stay one datagram");
+
+	inline std::vector<std::uint8_t> Encode(const ObjectRests& a_msg)
+	{
+		Writer     w{ MessageType::kObjectRests };
+		const auto count = ObjectRestsFit(a_msg.rests, 0);
+		w.U32(a_msg.sender);
+		w.U8(a_msg.full ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& rest = a_msg.rests[i];
+			WriteObjectKey(w, rest.key);
+			w.U8(static_cast<std::uint8_t>(rest.kind));
+			w.U32(rest.cell);
+			w.U32(rest.worldspace);
+			for (const auto v : { rest.x, rest.y, rest.z }) {
+				w.F32(v);
+			}
+			WriteQuat(w, rest.rot);
+			// Only a let-go flies: whatever the caller left in the others' velocity is not written.
+			const bool flies = rest.kind == RestKind::kLetGo;
+			for (const auto v : { rest.vx, rest.vy, rest.vz }) {
+				w.F32(flies ? v : 0.0f);
+			}
+			// Only a rest has parts.
+			const auto parts = rest.kind == RestKind::kRest ? (std::min)(rest.parts.size(), MAX_OBJECT_PARTS) : 0;
+			w.U8(static_cast<std::uint8_t>(parts));
+			for (std::size_t p = 0; p < parts; ++p) {
+				const auto& part = rest.parts[p];
+				w.U32(part.name);
+				for (const auto v : { part.x, part.y, part.z }) {
+					w.F32(v);
+				}
+				WriteQuat(w, part.rot);
+			}
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_OBJECT_RESTS or MAX_PARTS_PER_MESSAGE, a rest that does not hold (ObjectRestHolds), or a full
+	// that is not 0 or 1.
+	inline std::optional<ObjectRests> DecodeObjectRests(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		ObjectRests msg;
+		msg.sender = r.U32();
+		const auto full = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || full > 1 || count > MAX_OBJECT_RESTS) {
+			return std::nullopt;
+		}
+		msg.full = full == 1;
+		msg.rests.reserve(count);
+		std::size_t partsRead = 0;
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			ObjectRest rest;
+			rest.key = ReadObjectKey(r);
+			rest.kind = static_cast<RestKind>(r.U8());
+			rest.cell = r.U32();
+			rest.worldspace = r.U32();
+			for (auto* v : { &rest.x, &rest.y, &rest.z }) {
+				*v = r.F32();
+			}
+			rest.rot = ReadQuat(r);
+			for (auto* v : { &rest.vx, &rest.vy, &rest.vz }) {
+				*v = r.F32();
+			}
+			const auto parts = r.U8();
+			partsRead += parts;
+			if (!r.Ok() || parts > MAX_OBJECT_PARTS || partsRead > MAX_PARTS_PER_MESSAGE) {
+				return std::nullopt;
+			}
+			rest.parts.resize(parts);
+			for (auto& part : rest.parts) {
+				part.name = r.U32();
+				for (auto* v : { &part.x, &part.y, &part.z }) {
+					*v = r.F32();
+				}
+				part.rot = ReadQuat(r);
+			}
+			if (r.Ok() && !ObjectRestHolds(rest)) {
+				return std::nullopt;
+			}
+			msg.rests.push_back(rest);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t OBJECT_REST_BYTES = 5 + 1 + 4 + 4 + 3 * 4 + 4 * 4 + 3 * 4 + 1;  // and its parts
+	inline constexpr std::size_t OBJECT_PART_BYTES = 4 + 3 * 4 + 4 * 4;
+	inline constexpr std::size_t MAX_OBJECT_RESTS_SIZE = 1 + 4 + 1 + 1 + MAX_OBJECT_RESTS * OBJECT_REST_BYTES + MAX_PARTS_PER_MESSAGE * OBJECT_PART_BYTES;
+	static_assert(MAX_OBJECT_RESTS <= 0xFF && MAX_OBJECT_PARTS <= 0xFF && MAX_OBJECT_PARTS <= MAX_PARTS_PER_MESSAGE && MAX_OBJECT_RESTS_SIZE <= 16384,
+		"a message of rests stays small");
+
+	// After a load: every place the session keeps, again (the type alone).
+	inline std::vector<std::uint8_t> EncodeAskObjectRests()
+	{
+		return Writer{ MessageType::kAskObjectRests }.Data();
+	}
+	[[nodiscard]] inline bool DecodeAskObjectRests(std::span<const std::uint8_t> a_data)
+	{
+		return a_data.size() == 1 && a_data[0] == static_cast<std::uint8_t>(MessageType::kAskObjectRests);
+	}
+
+	// ---- bodies of the dead (docs/DESIGN.md, "Bodies") ----
+	// The runner of an NPC says how its body fell at its death (kFall: the pelvis's velocity from the killing blow) and,
+	// once its ragdoll settled, where its bones lie (kRest: each bone named by a hash of its node's name, the skeleton
+	// being the race's and the same in every game). A copy's body falls the same way and is laid the same.
+
+	// At most this many bones of a body (a person's ragdoll has about 15, a dragon's several times that; a body with more is
+	// never sent: a body is laid whole or not at all).
+	inline constexpr std::size_t MAX_BONES = 96;
+	// At most this many bodies in one message.
+	inline constexpr std::size_t MAX_BODIES = 4;
+	// A bone farther than this from its body's place does not hold (a dragon's wings reach far, a body never this far).
+	inline constexpr float MAX_BONE_REACH = 4096.0f;
+
+	enum class BodyKind : std::uint8_t
+	{
+		kFall = 0,  // it died now and falls with this velocity (no bones)
+		kRest = 1,  // its ragdoll came to rest: its bones
+	};
+	inline constexpr std::uint8_t BODY_KIND_COUNT = 2;
+
+	struct Bone
+	{
+		std::uint32_t name = 0;  // BodyRules::NameHash of the bone's node name
+		float         x = 0, y = 0, z = 0;
+		Quat          rot;
+		bool operator==(const Bone&) const = default;
+	};
+
+	struct Body
+	{
+		NpcKey            key;
+		BodyKind          kind = BodyKind::kRest;
+		std::uint32_t     cell = 0;        // its interior cell, or 0 outside
+		std::uint32_t     worldspace = 0;  // its worldspace outside, or 0
+		float             x = 0, y = 0, z = 0;  // the reference's place
+		float             vx = 0, vy = 0, vz = 0;  // kFall only
+		std::vector<Bone> bones;                // kRest only
+		bool operator==(const Body&) const = default;
+	};
+
+	struct Bodies
+	{
+		std::uint32_t     sender = 0;
+		bool              full = false;
+		std::vector<Body> bodies;
+		bool operator==(const Bodies&) const = default;
+	};
+
+	[[nodiscard]] inline bool BoneHolds(const Bone& a_bone, float a_x, float a_y, float a_z)
+	{
+		if (a_bone.name == 0 || !InWorld(a_bone.x) || !InWorld(a_bone.y) || !InWorld(a_bone.z) || !QuatHolds(a_bone.rot)) {
+			return false;
+		}
+		const auto dx = a_bone.x - a_x;
+		const auto dy = a_bone.y - a_y;
+		const auto dz = a_bone.z - a_z;
+		return dx * dx + dy * dy + dz * dz <= MAX_BONE_REACH * MAX_BONE_REACH;
+	}
+
+	[[nodiscard]] inline bool BodyHolds(const Body& a_body)
+	{
+		if (a_body.key.id == 0 || static_cast<std::uint8_t>(a_body.kind) >= BODY_KIND_COUNT) {
+			return false;
+		}
+		if (!InWorld(a_body.x) || !InWorld(a_body.y) || !InWorld(a_body.z)) {
+			return false;
+		}
+		if (!std::isfinite(a_body.vx) || !std::isfinite(a_body.vy) || !std::isfinite(a_body.vz)) {
+			return false;
+		}
+		const auto speed2 = a_body.vx * a_body.vx + a_body.vy * a_body.vy + a_body.vz * a_body.vz;
+		if (a_body.kind == BodyKind::kFall) {
+			return speed2 <= MAX_OBJECT_SPEED * MAX_OBJECT_SPEED && a_body.bones.empty();
+		}
+		if (speed2 != 0.0f || a_body.bones.empty() || a_body.bones.size() > MAX_BONES) {
+			return false;
+		}
+		for (const auto& bone : a_body.bones) {
+			if (!BoneHolds(bone, a_body.x, a_body.y, a_body.z)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Bodies& a_msg)
+	{
+		Writer     w{ MessageType::kBodies };
+		const auto count = (std::min)(a_msg.bodies.size(), MAX_BODIES);
+		w.U32(a_msg.sender);
+		w.U8(a_msg.full ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& body = a_msg.bodies[i];
+			const bool  falls = body.kind == BodyKind::kFall;
+			WriteKey(w, body.key);
+			w.U8(static_cast<std::uint8_t>(body.kind));
+			w.U32(body.cell);
+			w.U32(body.worldspace);
+			for (const auto v : { body.x, body.y, body.z }) {
+				w.F32(v);
+			}
+			for (const auto v : { body.vx, body.vy, body.vz }) {
+				w.F32(falls ? v : 0.0f);
+			}
+			const auto bones = falls ? 0 : (std::min)(body.bones.size(), MAX_BONES);
+			w.U8(static_cast<std::uint8_t>(bones));
+			for (std::size_t b = 0; b < bones; ++b) {
+				const auto& bone = body.bones[b];
+				w.U32(bone.name);
+				for (const auto v : { bone.x, bone.y, bone.z }) {
+					w.F32(v);
+				}
+				WriteQuat(w, bone.rot);
+			}
+		}
+		return w.Data();
+	}
+
+	inline std::optional<Bodies> DecodeBodies(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Bodies msg;
+		msg.sender = r.U32();
+		const auto full = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || full > 1 || count > MAX_BODIES) {
+			return std::nullopt;
+		}
+		msg.full = full == 1;
+		msg.bodies.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			Body body;
+			body.key = ReadKey(r);
+			body.kind = static_cast<BodyKind>(r.U8());
+			body.cell = r.U32();
+			body.worldspace = r.U32();
+			for (auto* v : { &body.x, &body.y, &body.z, &body.vx, &body.vy, &body.vz }) {
+				*v = r.F32();
+			}
+			const auto bones = r.U8();
+			if (!r.Ok() || bones > MAX_BONES) {
+				return std::nullopt;
+			}
+			body.bones.reserve(bones);
+			for (std::uint8_t b = 0; b < bones && r.Ok(); ++b) {
+				Bone bone;
+				bone.name = r.U32();
+				for (auto* v : { &bone.x, &bone.y, &bone.z }) {
+					*v = r.F32();
+				}
+				bone.rot = ReadQuat(r);
+				body.bones.push_back(bone);
+			}
+			if (r.Ok() && !BodyHolds(body)) {
+				return std::nullopt;
+			}
+			msg.bodies.push_back(std::move(body));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t BONE_BYTES = 4 + 3 * 4 + 4 * 4;
+	inline constexpr std::size_t BODY_BYTES = 8 + 1 + 4 + 4 + 3 * 4 + 3 * 4 + 1;  // and its bones
+	inline constexpr std::size_t MAX_BODIES_SIZE = 1 + 4 + 1 + 1 + MAX_BODIES * (BODY_BYTES + MAX_BONES * BONE_BYTES);
+	static_assert(MAX_BONES <= 0xFF && MAX_BODIES <= 0xFF && MAX_BODIES_SIZE <= 16384, "a message of bodies stays small");
 
 	inline void WritePlayerActions(Writer& a_writer, const std::vector<PlayerAction>& a_actions)
 	{
