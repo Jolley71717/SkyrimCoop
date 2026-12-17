@@ -373,7 +373,8 @@ TEST("menu: a language the game's font has no letters for is not offered")
 		return found;
 	};
 	CHECK(offers("en", "de"));
-	CHECK(offers("en", "pl"));
+	CHECK(!offers("en", "pl"));
+	CHECK(offers("pl", "pl"));
 	CHECK(!offers("en", "ru"));
 	CHECK(!offers("en", "ja"));
 	CHECK(!offers("en", "zh-cn"));
