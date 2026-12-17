@@ -151,7 +151,12 @@ namespace Protocol
 	//    or door's hinge, a rigged rockfall, a breakaway floor, a magic trap's soul gem) one game sets off or disarms is
 	//    spent in every game, and a bear trap is snapped or set again in every game; the server keeps them for whoever
 	//    joins or loads later and never sends a player their own.
-	inline constexpr std::uint16_t VERSION = 37;
+	// 38: damage complete (docs/DESIGN.md "Combat"; message types 100-102): what a player's own enchantment or poison does
+	//    to an NPC another game runs (kMadeEffects), the look of an effect that took hold (a burn, frost, a shock) shown on
+	//    the same NPC or player in every game (kLooks), and who follows each player, so friends' companions come to no
+	//    harm by friends (kAllies); kNpcEffects carries health's effects too now (for their look and their other half:
+	//    what they take from health still goes as a hit).
+	inline constexpr std::uint16_t VERSION = 38;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -281,6 +286,9 @@ namespace Protocol
 		kQuestResetSeen = 70,  // client -> server, reliable: our game heard the host's reset: its quest reports are of the new world now
 		kQuestReward = 74,        // client -> server, reliable: our player got a shared quest's reward in a conversation
 		kRemoteQuestReward = 75,  // server -> the others: that player's reward (never kept: a joiner gets only what comes after)
+		kMadeEffects = 100,  // client -> server -> the NPC's runner alone, reliable: our player's own enchantments' and poisons' effects on copies
+		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
+		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -4842,6 +4850,250 @@ namespace Protocol
 		}
 		return msg;
 	}
+
+	// ---- effects of what a player made, the look of effects, and friends' companions (protocol 38) ----
+	// docs/DESIGN.md, "Combat" and "Magic on NPCs".
+
+	// The game's longest effects are days; anything past this is no duration (and no area) a game made.
+	inline constexpr std::uint32_t MAX_EFFECT_SECONDS = 1000000;
+	inline constexpr std::uint32_t MAX_EFFECT_AREA = 100000;
+	// MagicSystem::SpellType's highest and CastingType's: a scroll's.
+	inline constexpr std::uint8_t MAX_SPELL_TYPE = 13;
+	inline constexpr std::uint8_t MAX_CASTING_TYPE = 3;
+
+	// One effect of an enchantment or a poison its player made: no other game has that item, so it is said by what it is
+	// made of. base: the magic effect; type and casting: the item's kind (an enchantment, a poison) and how it is cast, as
+	// the engine asks them of the item an effect came with; the rest as NpcEffect's.
+	struct MadeEffect
+	{
+		NpcKey        key;
+		std::uint32_t base = 0;
+		std::uint32_t source = 0;
+		float         magnitude = 0;
+		float         power = 1;
+		std::uint32_t seconds = 0;
+		std::uint32_t area = 0;
+		std::uint8_t  type = 0;
+		std::uint8_t  casting = 0;
+		std::uint8_t  castingSource = 0;
+		std::uint8_t  flags = 0;
+		bool operator==(const MadeEffect&) const = default;
+	};
+
+	// caster: 0 from a game; the server names the game that sent them.
+	struct MadeEffects
+	{
+		std::uint32_t           caster = 0;
+		std::vector<MadeEffect> effects;
+		bool operator==(const MadeEffects&) const = default;
+	};
+
+	[[nodiscard]] inline bool MadeEffectHolds(const MadeEffect& a_effect)
+	{
+		return a_effect.key.id != 0 && a_effect.base != 0 && IsEffectAmount(a_effect.magnitude) && IsEffectAmount(a_effect.power) && a_effect.seconds <= MAX_EFFECT_SECONDS &&
+		       a_effect.area <= MAX_EFFECT_AREA && a_effect.type <= MAX_SPELL_TYPE && a_effect.casting <= MAX_CASTING_TYPE && a_effect.castingSource <= MAX_CASTING_SOURCE &&
+		       (a_effect.flags & ~kEffectAllFlags) == 0;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const MadeEffects& a_msg)
+	{
+		Writer     w{ MessageType::kMadeEffects };
+		const auto count = (std::min)(a_msg.effects.size(), MAX_NPC_EFFECTS);
+		w.U32(a_msg.caster);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& effect = a_msg.effects[i];
+			WriteKey(w, effect.key);
+			w.U32(effect.base);
+			w.U32(effect.source);
+			w.F32(effect.magnitude);
+			w.F32(effect.power);
+			w.U32(effect.seconds);
+			w.U32(effect.area);
+			w.U8(effect.type);
+			w.U8(effect.casting);
+			w.U8(effect.castingSource);
+			w.U8(effect.flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_EFFECTS, or an effect that does not hold (MadeEffectHolds).
+	inline std::optional<MadeEffects> DecodeMadeEffects(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		MadeEffects msg;
+		msg.caster = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_NPC_EFFECTS) {
+			return std::nullopt;
+		}
+		msg.effects.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			MadeEffect effect;
+			effect.key = ReadKey(r);
+			effect.base = r.U32();
+			effect.source = r.U32();
+			effect.magnitude = r.F32();
+			effect.power = r.F32();
+			effect.seconds = r.U32();
+			effect.area = r.U32();
+			effect.type = r.U8();
+			effect.casting = r.U8();
+			effect.castingSource = r.U8();
+			effect.flags = r.U8();
+			if (r.Ok() && !MadeEffectHolds(effect)) {
+				return std::nullopt;
+			}
+			msg.effects.push_back(effect);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MADE_EFFECT_BYTES = 8 + 4 * 2 + 4 * 2 + 4 * 2 + 4;
+	inline constexpr std::size_t MAX_MADE_EFFECTS_SIZE = 1 + 4 + 1 + MAX_NPC_EFFECTS * MADE_EFFECT_BYTES;
+	static_assert(MAX_MADE_EFFECTS_SIZE <= 1200, "a message of made effects stays one datagram");
+
+	inline constexpr std::size_t MAX_LOOKS = 32;
+	// A look is shown at most this long at a time; a longer burn is said again as it nears its end.
+	inline constexpr float MAX_LOOK_SECONDS = 15.0f;
+
+	enum LookFlags : std::uint8_t
+	{
+		kLookRunnerHas = 1 << 0,  // the effect itself went to the NPC's runner too (kNpcEffects): its look shows there by itself
+	};
+
+	// The look of one effect that took hold where it was said from: player, whom it is on when that is a player (else 0 and
+	// key the NPC); base, the magic effect whose shader and art show; seconds, how long.
+	struct Look
+	{
+		std::uint32_t player = 0;
+		NpcKey        key;
+		std::uint32_t base = 0;
+		float         seconds = 0;
+		std::uint8_t  flags = 0;
+		bool operator==(const Look&) const = default;
+	};
+
+	// sender: 0 from a game; the server names it.
+	struct Looks
+	{
+		std::uint32_t     sender = 0;
+		std::vector<Look> looks;
+		bool operator==(const Looks&) const = default;
+	};
+
+	[[nodiscard]] inline bool LookHolds(const Look& a_look)
+	{
+		return (a_look.player != 0) != (a_look.key.id != 0) && a_look.base != 0 && std::isfinite(a_look.seconds) && a_look.seconds > 0.0f && a_look.seconds <= MAX_LOOK_SECONDS &&
+		       (a_look.flags & ~kLookRunnerHas) == 0;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Looks& a_msg)
+	{
+		Writer     w{ MessageType::kLooks };
+		const auto count = (std::min)(a_msg.looks.size(), MAX_LOOKS);
+		w.U32(a_msg.sender);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& look = a_msg.looks[i];
+			w.U32(look.player);
+			WriteKey(w, look.key);
+			w.U32(look.base);
+			w.F32(look.seconds);
+			w.U8(look.flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_LOOKS, or a look that does not hold (LookHolds).
+	inline std::optional<Looks> DecodeLooks(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Looks msg;
+		msg.sender = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_LOOKS) {
+			return std::nullopt;
+		}
+		msg.looks.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			Look look;
+			look.player = r.U32();
+			look.key = ReadKey(r);
+			look.base = r.U32();
+			look.seconds = r.F32();
+			look.flags = r.U8();
+			if (r.Ok() && !LookHolds(look)) {
+				return std::nullopt;
+			}
+			msg.looks.push_back(look);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t LOOK_BYTES = 4 + 8 + 4 + 4 + 1;
+	inline constexpr std::size_t MAX_LOOKS_SIZE = 1 + 4 + 1 + MAX_LOOKS * LOOK_BYTES;
+	static_assert(MAX_LOOKS <= 0xFF && MAX_LOOKS_SIZE <= 1200, "a message of looks stays one datagram");
+
+	// More companions than a player can have by far (followers, a horse, summons, raised dead).
+	inline constexpr std::size_t MAX_ALLIES = 32;
+
+	// player: 0 from a game; the server names it. npcs: every NPC its game runs that follows its player (none: none does).
+	struct Allies
+	{
+		std::uint32_t       player = 0;
+		std::vector<NpcKey> npcs;
+		bool operator==(const Allies&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const Allies& a_msg)
+	{
+		Writer     w{ MessageType::kAllies };
+		const auto count = (std::min)(a_msg.npcs.size(), MAX_ALLIES);
+		w.U32(a_msg.player);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.npcs[i]);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_ALLIES, or an NPC of no id.
+	inline std::optional<Allies> DecodeAllies(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Allies msg;
+		msg.player = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_ALLIES) {
+			return std::nullopt;
+		}
+		msg.npcs.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			const auto key = ReadKey(r);
+			if (r.Ok() && key.id == 0) {
+				return std::nullopt;
+			}
+			msg.npcs.push_back(key);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MAX_ALLIES_SIZE = 1 + 4 + 1 + MAX_ALLIES * 8;
+	static_assert(MAX_ALLIES <= 0xFF && MAX_ALLIES_SIZE <= 1200, "a message of companions stays one datagram");
 
 	// ---- run-time NPCs (kNpcMades, kNpcMadeAnswers; docs/DESIGN.md "Run-time NPCs") ----
 

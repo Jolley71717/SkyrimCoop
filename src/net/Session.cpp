@@ -29,6 +29,8 @@
 #include "game/Riding.h"
 #include "game/Downed.h"
 #include "game/Pairs.h"
+#include "game/Allies.h"
+#include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
@@ -285,6 +287,7 @@ namespace Session
 					DropSync::Welcomed(playerId, msg->sessionId);  // ... and its dropped items: this world's record told
 					Pairs::Started(playerId);
 					Effects::Started(playerId);
+					Allies::Started(playerId);
 					Downed::Started(playerId);
 					Reactions::Started(playerId);
 					Knocks::Started(playerId);
@@ -547,6 +550,21 @@ namespace Session
 					Effects::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kMadeEffects:
+				if (const auto msg = Protocol::DecodeMadeEffects(a_data)) {
+					Effects::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kLooks:
+				if (const auto msg = Protocol::DecodeLooks(a_data); msg && msg->sender != playerId) {
+					Effects::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kAllies:
+				if (const auto msg = Protocol::DecodeAllies(a_data); msg && msg->player != playerId) {
+					Allies::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kSlowTimes:
 				if (const auto msg = Protocol::DecodeSlowTime(a_data); msg && msg->player != playerId) {
 					Effects::Heard(*msg);
@@ -775,6 +793,8 @@ namespace Session
 		Knocks::Clear();  // actors held by a knock let go (their Paralysis values taken back)
 		Pairs::Clear();   // actors held by a pair let go first
 		Effects::Clear();
+		Allies::Clear();
+		Damage::Clear();
 		Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
 		Reactions::Clear();
 		Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
@@ -857,6 +877,7 @@ namespace Session
 			Shots::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Pairs::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Effects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Allies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Reactions::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Downed::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });

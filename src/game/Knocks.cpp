@@ -1,6 +1,7 @@
 #include "game/Knocks.h"
 
 #include "DevLine.h"
+#include "game/Allies.h"
 #include "game/Furniture.h"
 #include "game/KnockRules.h"
 #include "game/NpcSync.h"
@@ -122,7 +123,7 @@ namespace Knocks
 			float         launchMax = 0.0f;
 			std::uint64_t heard = 0, upHeard = 0, upUnknown = 0, playedPush = 0, playedParalysis = 0, inPlace = 0, failed = 0, joined = 0, took = 0;
 			std::uint64_t keptDown = 0, byValue = 0, byCall = 0, letUp = 0, ended = 0, noTake = 0, gaveUp = 0, released = 0, died = 0, handedOver = 0, holdFull = 0;
-			std::uint64_t nativeCopies = 0, nativeStandIns = 0, asked = 0, askHeard = 0, askApplied = 0, savedBack = 0;
+			std::uint64_t alliesSpared = 0, nativeCopies = 0, nativeStandIns = 0, asked = 0, askHeard = 0, askApplied = 0, savedBack = 0;
 			std::uint64_t askedParalysis = 0, askUpSent = 0, quietLetGo = 0;
 			std::uint64_t paraApplied = 0, paraMore = 0, askUpHeard = 0, askLetUp = 0, askGaveUp = 0, askLeft = 0, askByCall = 0;
 			float         restGapLast = -1.0f, restGapMax = -1.0f, speedLast = -1.0f, wantedLast = -1.0f;
@@ -419,6 +420,10 @@ namespace Knocks
 					// (our player's stand-in's spell, poison or enchantment) takes none, and a hit carries only health. (A
 					// stand-in's player's game decides its own.)
 					if (said.phase != Protocol::KnockPhase::kDown || !one.copy || !hold || hold->asked) {
+						continue;
+					}
+					if (Allies::IsFriends(id)) {
+						++counts.alliesSpared;  // a friend's companion: what struck it here strikes it, if at all, in its own game
 						continue;
 					}
 					auto ask = KnockRules::ToWire(one.side, said, Protocol::SentMs(said.when), true);
@@ -756,7 +761,7 @@ namespace Knocks
 				"knocks ours watched={} saidDown={} saidUp={} saidPush={} saidParalysis={} launchMax={:.0f} | theirs heard={} played={} playedPush={} playedParalysis={} "
 				"inPlace={} refused={} failed={} joined={} took={} keptDown={} byValue={} byCall={} letUp={} ended={} noTake={} gaveUp={} released={} died={} handedOver={} "
 				"holdFull={} upHeard={} upUnknown={} restGapLast={} restGapMax={} heldNow={} waiting={} late={} dropped={} | native copies={} standIns={} asked={} "
-				"askedParalysis={} askUpSent={} quiet={} quietLetGo={} quietSkipped={} "
+				"alliesSpared={} askedParalysis={} askUpSent={} quiet={} quietLetGo={} quietSkipped={} "
 				"| asks askHeard={} applied={} askRefused={} paraApplied={} paraMore={} askUpHeard={} askLetUp={} askGaveUp={} askLeft={} askByCall={} askKeptNow={} "
 				"| scale perMagnitude={:.0f} learnt={} ignored={} speedLast={} wantedLast={} | savedBack={} eventsKept={}",
 				ours.Size(), counts.saidDown, counts.saidUp, counts.saidPush, counts.saidParalysis, counts.launchMax, counts.heard,
@@ -765,7 +770,7 @@ namespace Knocks
 				counts.handedOver, counts.holdFull, counts.upHeard, counts.upUnknown,
 				counts.restGapLast < 0.0f ? std::string{ "none" } : std::format("{:.0f}", counts.restGapLast),
 				counts.restGapMax < 0.0f ? std::string{ "none" } : std::format("{:.0f}", counts.restGapMax), holds.size(), inbox.Size(), inbox.late, inbox.dropped,
-				counts.nativeCopies, counts.nativeStandIns, counts.asked, counts.askedParalysis, counts.askUpSent, quiet.Size(), counts.quietLetGo, quiet.skipped,
+				counts.nativeCopies, counts.nativeStandIns, counts.asked, counts.alliesSpared, counts.askedParalysis, counts.askUpSent, quiet.Size(), counts.quietLetGo, quiet.skipped,
 				counts.askHeard, counts.askApplied, askVerdicts.Others(), counts.paraApplied, counts.paraMore, counts.askUpHeard, counts.askLetUp, counts.askGaveUp,
 				counts.askLeft, counts.askByCall, raised.size(), scale.SpeedPerMagnitude(), scale.learnt,
 				scale.ignored, counts.speedLast < 0.0f ? std::string{ "none" } : std::format("{:.0f}", counts.speedLast),

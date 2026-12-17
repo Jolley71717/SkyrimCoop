@@ -50,7 +50,7 @@
 # Nothing moves by a script: the players stand where the npcs step left them, the NPC is the cell's own. The console is
 # used for set-up and for the injected casts only, each said in the run.
 
-COMBAT_SPELL=${COMBAT_SPELL:-0012FCD0}            # Skyrim.esm's Firebolt
+COMBAT_SPELL=${COMBAT_SPELL:-00012FD0}            # Skyrim.esm's Firebolt
 COMBAT_CRIME_FACTION=${COMBAT_CRIME_FACTION:-000267EA}  # Skyrim.esm's CrimeFactionWhiterun (Riverwood's hold)
 COMBAT_FIRST=${COMBAT_FIRST:-0.7}                 # the share of its health the runner's console leaves its NPC at first
 COMBAT_LOW=${COMBAT_LOW:-0.1}                     # ... before it is killed by the hitter's casts

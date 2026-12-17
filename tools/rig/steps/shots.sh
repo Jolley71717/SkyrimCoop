@@ -37,7 +37,7 @@
 #      health it took given back: `actions` damaged=/undone=; neither is a miss, a WARN), and the watcher's player
 #      keeps its health (within 1).
 # An NPC's shots, each way (the runner's NPC shoots, the watcher's copy of it is read), the watcher's player given
-# SHOTS_HEALTH more health for them (set-up, taken back after); each NPC casts Firebolt (SHOTS_NPC_SPELL) at the
+# SHOTS_HEALTH more health for them (set-up, taken back after); each NPC casts Fireball (SHOTS_NPC_SPELL) at the
 # runner's stand-in of the watcher's player from the runner's console (`<ref>.cast`, set-up: the scene's shot, as the
 # harness's injected gunfire is), so in the watcher's game its copy's launch flies at the watcher's own player:
 #   4. a person the runner runs that the watcher shows as a copy;
@@ -70,7 +70,7 @@ SHOTS_END=${SHOTS_END:-16}         # s: every launch of a game ended by then (Sh
                                    # for a rune, which the save leg ends first)
 SHOTS_KINDS=${SHOTS_KINDS:-"missile flame beam lobber"}
 SHOTS_ONCE=${SHOTS_ONCE:-"arrow missile lobber"}   # the kinds one press launches one of (not a held stream)
-SHOTS_NPC_SPELL=${SHOTS_NPC_SPELL:-0001C789}       # Skyrim.esm's Firebolt: what each NPC casts at the stand-in
+SHOTS_NPC_SPELL=${SHOTS_NPC_SPELL:-0001C789}       # Skyrim.esm's Fireball: what each NPC casts at the stand-in
 SHOTS_SUMMON_SPELL=${SHOTS_SUMMON_SPELL:-000204C3} # Skyrim.esm's Conjure Flame Atronach
 SHOTS_HEALTH=${SHOTS_HEALTH:-2000}                 # the health the watcher's player is given for the NPC legs
 
@@ -538,7 +538,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "hooked" "$(dc() { echo "$S"; }; sh_hooked host && echo yes)" yes
 	t "hooked: not six" "$(dc() { echo "${S/hooked=7/hooked=6}"; }; sh_hooked host || echo no)" no
 	t "none live: one is" "$(dc() { echo "$S"; }; sh_none_live host || echo no)" no
-	t "found: a spell" "$(sh_found 'spell=0001C789 projectile=0001C788 kind=missile casting=ff shout=0 name="Firebolt"' spell)" 0001C789
+	t "found: a spell" "$(sh_found 'spell=0001C789 projectile=0001C788 kind=missile casting=ff shout=0 name="Fireball"' spell)" 0001C789
 	t "found: a crossbow" "$(sh_found 'weapon=0200F19F ammo=0200CAB9 name="Crossbow"' ammo)" 0200CAB9
 	t "found: none" "$(sh_found 'none: no spell launches a beam' spell)" ""
 	t "once: an arrow, a missile, a rune" "$(for k in arrow missile lobber flame beam cone; do sh_once $k && echo -n "$k "; done)" "arrow missile lobber "

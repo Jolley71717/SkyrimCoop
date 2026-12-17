@@ -1,6 +1,7 @@
 #include "game/Pairs.h"
 
 #include "DevLine.h"
+#include "game/Allies.h"
 #include "game/Furniture.h"
 #include "game/NpcSync.h"
 #include "game/PairRules.h"
@@ -112,7 +113,7 @@ namespace Pairs
 
 		struct Counts
 		{
-			std::uint64_t byEvent = 0, byFlag = 0, ambiguous = 0, notPaired = 0, stale = 0, heldNotSaid = 0, noPartner = 0, victimStandIn = 0, unshared = 0, gone = 0;
+			std::uint64_t byEvent = 0, byFlag = 0, ambiguous = 0, notPaired = 0, stale = 0, heldNotSaid = 0, noPartner = 0, victimStandIn = 0, alliesSpared = 0, unshared = 0, gone = 0;
 			std::uint64_t copyHolds = 0, copyHoldsEnded = 0, holdFull = 0;
 			std::uint64_t heard = 0, failed = 0, second = 0, took = 0, ended = 0, noTake = 0, gaveUp = 0, released = 0, playedOnOurs = 0;
 			PairRules::KindCounts    said;
@@ -255,6 +256,11 @@ namespace Pairs
 			const bool kill = a_actor->IsInKillMove() || partner->IsInKillMove() || PairRules::Lower(a_event).find("killmove") != std::string::npos;
 			// A copy partner is held from now, whatever is said (the engine's pairing places it here, not its runner's states).
 			HoldPartner(a_actor, partner.get(), a_event, kill, a_now);
+			if (kill && Allies::Between(a_actor, partner.get())) {
+				// Ours on a friend's companion: friendly fire is off. It dies neither here (NpcSync's kill hook) nor there.
+				++counts.alliesSpared;
+				return;
+			}
 			Side victim;
 			if (partner.get() == player) {
 				victim.player = ourId.load();
@@ -572,11 +578,11 @@ namespace Pairs
 		{
 			return std::format(
 				"pairs ours attackerEvents={} victimEvents={} endEvents={} said={} byEvent={} byFlag={} saidKinds={} coalesced={} outboxDropped={} ambiguous={} notPaired={} "
-				"stale={} heldNotSaid={} noPartner={} victimStandIn={} unshared={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
+				"stale={} heldNotSaid={} noPartner={} victimStandIn={} alliesSpared={} unshared={} gone={} notedLost={} eventsKept={} copyHolds={} copyHoldsEnded={} holdFull={} | theirs heard={} "
 				"played={} playedKinds={} refused={} failed={} second={} took={} ended={} noTake={} gaveUp={} released={} playedOnOurs={} heldNow={} waiting={} late={} dropped={} "
 				"| idles={} events={}",
 				heardByRole[1].load(), heardByRole[2].load(), heardByRole[3].load(), outbox.said, counts.byEvent, counts.byFlag, counts.said.Line(), outbox.coalesced,
-				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, counts.unshared, counts.gone,
+				outbox.dropped, counts.ambiguous, counts.notPaired, counts.stale, counts.heldNotSaid, counts.noPartner, counts.victimStandIn, counts.alliesSpared, counts.unshared, counts.gone,
 				notedLost.load(), eventsKept.load(), counts.copyHolds, counts.copyHoldsEnded, counts.holdFull, counts.heard, counts.playedKinds.Total(), counts.playedKinds.Line(), counts.verdicts.Refused(), counts.failed, counts.second, counts.took, counts.ended,
 				counts.noTake, counts.gaveUp, counts.released, counts.playedOnOurs, played.size(), inbox.Size(), inbox.late, inbox.dropped, idles.size(), index.Size());
 		}

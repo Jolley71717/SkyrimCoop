@@ -58,7 +58,7 @@ PEACE_CLEAR_WAIT=${PEACE_CLEAR_WAIT:-12}              # s: for the cast line thr
 PEACE_HEALTH=${PEACE_HEALTH:-5000}                    # the health the player is given while the wolf is out
 PEACE_SWORD=${PEACE_SWORD:-00012EB7}                  # Iron Sword
 PEACE_FLAMES=${PEACE_FLAMES:-00012FCD}                # Flames
-PEACE_FIREBOLT=${PEACE_FIREBOLT:-0012FCD0}            # Firebolt, cast from the console
+PEACE_FIREBOLT=${PEACE_FIREBOLT:-00012FD0}            # Firebolt, cast from the console
 PEACE_CRIME_FACTION=${PEACE_CRIME_FACTION:-000267EA}  # CrimeFactionWhiterun (Riverwood's hold): a bounty paid back
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -376,7 +376,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					fight) echo 1 > "$FP/fighting" ;;
 				esac; echo ok ;;
 			"vm pad trigger r 1 2500") fp_inc magicka 20; fp_inc magic; echo ok ;;
-			"vm console player.cast 0012FCD0 FF0008AE") fp_inc magic; [ "$FP_MODE" = bystander ] && { fp_inc elsewhere; fp_inc bounty 40; }; echo ran ;;
+			"vm console player.cast 00012FD0 FF0008AE") fp_inc magic; [ "$FP_MODE" = bystander ] && { fp_inc elsewhere; fp_inc bounty 40; }; echo ran ;;
 			"vm console player.paycrimegold"*) echo 0 > "$FP/bounty"; echo ran ;;
 			"vm console FF0008AE.placeatme 00023ABE 1") [ "$FP_MODE" = noplace ] || echo 1 > "$FP/placed"; echo ran ;;
 			"vm console FF000900.startcombat FF0008AE") echo 1 > "$FP/forced"; [ "$FP_MODE" = silent ] || [ "$FP_MODE" = stuck ] || fp_inc refused; echo ran ;;

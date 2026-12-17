@@ -310,7 +310,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "refused: move" "$(ns_refused "$R" move)" 1
 	t "refused: lock" "$(ns_refused "$R" lock)" 0
 	t "refused: none read" "$(ns_refused "" summon)" 0
-	t "found: the id" "$(ns_found 'spell id=0001C789 kind=aimed casting=ff name="Firebolt"')" 0001C789
+	t "found: the id" "$(ns_found 'spell id=0001C789 kind=aimed casting=ff name="Fireball"')" 0001C789
 	t "found: none" "$(ns_found 'none: no power spell')" ""
 	t "rose" "$(ns_rose 1 2 && echo yes)" yes
 	t "rose: not equal" "$(ns_rose 2 2 || echo no)" no
@@ -371,7 +371,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm npcs list") [ "$FN_MODE" = nopick ] && { echo "npcs=0"; return; }
 				echo 'npcs=1 | 0001A67C local=0001A67C owner=2 role=run kind=human at=(100,200,0) dead=0 child=0' ;;
 			"host npcs list") echo 'npcs=1 | 0001A67C local=0001A67C owner=2 role=copy kind=human at=(110,200,0) dead=0 child=0 runner=2 mode=mirror' ;;
-			"vm npcs spells find aimed") echo 'spell id=0001C789 kind=aimed casting=ff name="Firebolt"' ;;
+			"vm npcs spells find aimed") echo 'spell id=0001C789 kind=aimed casting=ff name="Fireball"' ;;
 			"vm npcs spells find self") echo 'spell id=00012FCC kind=self casting=held name="Healing"' ;;
 			"vm npcs spells find summon") [ "$FN_MODE" = nofind ] && { echo "none: no summon spell"; return; }; echo 'spell id=000640B6 kind=summon casting=ff name="Conjure Familiar"' ;;
 			"vm npcs spells find power") [ "$FN_MODE" = nopower ] && { echo "none: no power spell"; return; }; echo 'spell id=00013E07 kind=power casting=ff name="Power"' ;;

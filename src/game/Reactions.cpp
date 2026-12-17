@@ -1,5 +1,6 @@
 #include "game/Reactions.h"
 
+#include "game/Allies.h"
 #include "game/Furniture.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
@@ -84,7 +85,8 @@ namespace Reactions
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				const RE::TESObjectREFR* other = cause->IsPlayerRef() ? target : target->IsPlayerRef() ? cause : nullptr;
-				if (other && other->IsActor()) {
+				// A blow between friends (a friend's companion and our player) does nothing in their game: no stagger goes there.
+				if (other && other->IsActor() && !Allies::IsFriends(other->GetFormID())) {
 					std::scoped_lock l{ lock };
 					judge.Touched(other->GetFormID(), Clock::now());
 				}

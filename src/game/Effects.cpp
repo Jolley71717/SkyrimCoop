@@ -2,17 +2,21 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "game/Damage.h"
 #include "game/EffectRules.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <format>
 #include <map>
 #include <mutex>
 #include <optional>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 // The rules' numbers are the game's.
 static_assert(EffectRules::kSlowTime == std::to_underlying(RE::EffectArchetypes::ArchetypeID::kSlowTime));
@@ -22,6 +26,8 @@ static_assert(EffectRules::kVampireLord == std::to_underlying(RE::EffectArchetyp
 static_assert(EffectRules::kAbsorb == std::to_underlying(RE::EffectArchetypes::ArchetypeID::kAbsorb));
 static_assert(EffectRules::AV_HEALTH == std::to_underlying(RE::ActorValue::kHealth));
 static_assert(Protocol::MAX_CASTING_SOURCE == std::to_underlying(RE::MagicSystem::CastingSource::kInstant));
+static_assert(Protocol::MAX_CASTING_TYPE == std::to_underlying(RE::MagicSystem::CastingType::kScroll));
+static_assert(Protocol::MAX_SPELL_TYPE == std::to_underlying(RE::MagicSystem::SpellType::kScroll));
 
 namespace Effects
 {
@@ -46,11 +52,33 @@ namespace Effects
 			std::uint8_t  flags = 0;
 			std::int32_t  archetype = EffectRules::kArchNone;
 			EffectRules::Route route = EffectRules::Route::kRunner;
+			// Of an item the player made (no other game has it): what it is made of.
+			std::uint32_t madeOf = 0;  // its magic effect; 0: not made
+			std::uint32_t seconds = 0;
+			std::uint32_t area = 0;
+			std::uint8_t  type = 0;
+			std::uint8_t  casting = 0;
+		};
+		// A look the hook noted.
+		struct NotedLook
+		{
+			RE::FormID    target = 0;
+			std::uint32_t base = 0;
+			float         seconds = 0;
+			std::uint8_t  flags = 0;
 		};
 		std::mutex                       notedLock;
 		std::vector<Noted>               noted;
 		std::optional<Protocol::SlowTime> slowNoted;
 		constexpr std::size_t            MAX_NOTED = 128;
+		std::vector<NotedLook>           looksNoted;  // under notedLock, as the book of them
+		EffectRules::LookBook            lookBook;
+
+		// The spells made here to put on what friends' own enchantments and poisons do (a form made as the game runs, never
+		// in a save's list of spells known). An effect in force points at its spell, so one is never changed or freed.
+		using MadeKey = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t, std::uint8_t, std::uint8_t>;  // effect, seconds, area, type, casting
+		std::map<MadeKey, RE::SpellItem*> madeSpells;  // main thread
+		constexpr std::size_t             MAX_MADE_SPELLS = 256;
 
 		EffectRules::Repeats<RE::FormID> repeats;  // main thread
 
@@ -61,6 +89,10 @@ namespace Effects
 			std::uint64_t heldBack = 0, both = 0, sent = 0, noKey = 0, notOthers = 0, repeats = 0, overflow = 0, noIndex = 0;
 			// Theirs: put on, refused by the game, and why not put on.
 			std::uint64_t heard = 0, applied = 0, refusedByGame = 0, notOurs = 0, noActor = 0, dead = 0, noItem = 0, noStandIn = 0;
+			// What players made: ours sent, theirs put on, and no more room for another kind of it.
+			std::uint64_t madeSent = 0, madeApplied = 0, madeFull = 0;
+			// Looks: ours said; theirs heard, shown, and not (not here, the effect itself is, nothing to show).
+			std::uint64_t looksSent = 0, looksHeard = 0, looksShown = 0, looksNotHere = 0, looksOurs = 0, looksNone = 0;
 			// Slow Time: ours sent; theirs shared, too far, elsewhere, refused.
 			std::uint64_t slowSent = 0, slowHeard = 0, slowShared = 0, slowFar = 0, slowElsewhere = 0, slowRefused = 0;
 		};
@@ -107,6 +139,59 @@ namespace Effects
 			return { item, item->effects[a_index] };
 		}
 
+		std::int32_t ValueOf(RE::ActorValue a_value) { return static_cast<std::int32_t>(std::to_underlying(a_value)); }
+
+		EffectRules::Route RouteOf(const RE::EffectSetting* a_base, std::int32_t a_archetype)
+		{
+			using Flag = RE::EffectSetting::EffectSettingData::Flag;
+			if (!a_base) {
+				return EffectRules::OnCopy(a_archetype, -1);
+			}
+			const bool dual = a_archetype == EffectRules::kDualValueModifier;
+			return EffectRules::OnCopy(a_archetype, ValueOf(a_base->data.primaryAV),
+				{ .second = dual ? ValueOf(a_base->data.secondaryAV) : -1, .harms = a_base->data.flags.any(Flag::kDetrimental, Flag::kHostile), .recovers = a_base->data.flags.all(Flag::kRecover) });
+		}
+
+		bool HasLook(const RE::EffectSetting* a_base) { return a_base && (a_base->data.effectShader || a_base->data.hitEffectArt); }
+
+		// The item a friend's own enchantment or poison is put on by: made here, of that one magic effect.
+		std::pair<RE::MagicItem*, RE::Effect*> SpellFor(const Protocol::MadeEffect& a_effect)
+		{
+			const auto form = RE::TESForm::LookupByID(a_effect.base);
+			const auto base = form ? form->As<RE::EffectSetting>() : nullptr;
+			if (!base) {
+				return { nullptr, nullptr };
+			}
+			const MadeKey key{ a_effect.base, a_effect.seconds, a_effect.area, a_effect.type, a_effect.casting };
+			if (const auto it = madeSpells.find(key); it != madeSpells.end()) {
+				return { it->second, it->second->effects[0] };
+			}
+			if (madeSpells.size() >= MAX_MADE_SPELLS) {
+				++counts.madeFull;
+				return { nullptr, nullptr };
+			}
+			const auto factory = RE::IFormFactory::GetConcreteFormFactoryByType<RE::SpellItem>();
+			const auto spell = factory ? factory->Create() : nullptr;
+			if (!spell) {
+				return { nullptr, nullptr };
+			}
+			const auto effect = new RE::Effect();
+			effect->effectItem.magnitude = a_effect.magnitude;
+			effect->effectItem.duration = a_effect.seconds;
+			effect->effectItem.area = a_effect.area;
+			effect->baseEffect = base;
+			spell->effects.push_back(effect);
+			spell->avEffectSetting = base;
+			spell->hostileCount = base->IsHostile() ? 1 : 0;
+			spell->data.spellType = static_cast<RE::MagicSystem::SpellType>(a_effect.type);
+			spell->data.castingType = static_cast<RE::MagicSystem::CastingType>(a_effect.casting);
+			spell->data.delivery = RE::MagicSystem::Delivery::kTouch;
+			// No ward or spell absorption takes an enchantment or a poison.
+			spell->data.flags.set(RE::SpellItem::SpellFlag::kNoAbsorb);
+			madeSpells.emplace(key, spell);
+			return { spell, effect };
+		}
+
 		// Puts an effect on a_target as the game would have, the hook letting it through (Applying).
 		bool Apply(RE::Actor* a_target, RE::Actor* a_caster, RE::MagicItem* a_item, RE::Effect* a_effect, std::uint32_t a_source, float a_magnitude, float a_power,
 			std::uint8_t a_castingSource, std::uint8_t a_flags)
@@ -130,6 +215,9 @@ namespace Effects
 			data.castingSource = static_cast<RE::MagicSystem::CastingSource>(a_castingSource);
 			data.areaTarget = (a_flags & Protocol::kEffectArea) != 0;
 			data.dualCasted = (a_flags & Protocol::kEffectDual) != 0;
+			if (a_caster && !a_caster->IsPlayerRef()) {
+				Damage::CountedElsewhere(a_caster);
+			}
 			applying = true;
 			const bool took = target->AddTarget(data);
 			applying = false;
@@ -161,6 +249,8 @@ namespace Effects
 			std::scoped_lock l{ notedLock };
 			noted.clear();
 			slowNoted.reset();
+			looksNoted.clear();
+			lookBook.Clear();
 		}
 		repeats.Clear();
 	}
@@ -176,11 +266,14 @@ namespace Effects
 			return false;
 		}
 		const auto base = a_data.effect ? a_data.effect->baseEffect : nullptr;
-		const auto av = base ? static_cast<std::int32_t>(std::to_underlying(base->data.primaryAV)) : -1;
-		// A spell, enchantment or poison our player made (a run-time form): no other game has it, taken here as before.
-		const bool madeHere = a_data.magicItem && FormIds::IsRuntime(a_data.magicItem->GetFormID());
-		const auto route = EffectRules::OnCopy(a_archetype, av, madeHere);
+		const auto route = RouteOf(base, a_archetype);
 		if (route == EffectRules::Route::kHere) {
+			return false;
+		}
+		// Of a spell, enchantment or poison our player made (a run-time form): no other game has it, so it goes as what it is
+		// made of. A magic effect made as the game ran (none of the game's own) can't be named at all: taken here.
+		const bool madeHere = a_data.magicItem && FormIds::IsRuntime(a_data.magicItem->GetFormID());
+		if (madeHere && (!base || FormIds::IsRuntime(base->GetFormID()))) {
 			return false;
 		}
 		const auto index = IndexOf(a_data.magicItem, a_data.effect);
@@ -203,6 +296,14 @@ namespace Effects
 			.flags = FlagsOf(a_data),
 			.archetype = a_archetype,
 			.route = route });
+		if (madeHere) {
+			auto& one = noted.back();
+			one.madeOf = base->GetFormID();
+			one.seconds = (std::min)(a_data.effect->effectItem.duration, Protocol::MAX_EFFECT_SECONDS);
+			one.area = (std::min)(a_data.effect->effectItem.area, Protocol::MAX_EFFECT_AREA);
+			one.type = static_cast<std::uint8_t>(std::to_underlying(a_data.magicItem->GetSpellType()));
+			one.casting = static_cast<std::uint8_t>(std::to_underlying(a_data.magicItem->GetCastingType()));
+		}
 		if (route == EffectRules::Route::kRunner) {
 			heldByKind[KindSlot(a_archetype)].fetch_add(1, std::memory_order_relaxed);
 			++counts.heldBack;
@@ -210,6 +311,37 @@ namespace Effects
 		}
 		++counts.both;
 		return false;
+	}
+
+	namespace
+	{
+		void NoteLookOn(RE::Actor* a_target, const RE::EffectSetting* a_base, float a_seconds, std::uint8_t a_flags)
+		{
+			const auto seconds = EffectRules::LookSeconds(a_seconds, Protocol::MAX_LOOK_SECONDS);
+			std::scoped_lock l{ notedLock };
+			if (looksNoted.size() < MAX_NOTED && lookBook.Due(a_target->GetFormID(), a_base->GetFormID(), seconds, Clock::now())) {
+				looksNoted.push_back({ a_target->GetFormID(), a_base->GetFormID(), seconds, a_flags });
+			}
+		}
+	}
+
+	void NoteLook(RE::MagicTarget* a_target, const RE::MagicTarget::AddTargetData& a_data)
+	{
+		const auto base = a_data.effect ? a_data.effect->baseEffect : nullptr;
+		if (applying || !active.load(std::memory_order_relaxed) || !a_target || !HasLook(base) || FormIds::IsRuntime(base->GetFormID())) {
+			return;
+		}
+		const auto ref = a_target->MagicTargetIsActor() ? a_target->GetTargetStatsObject() : nullptr;
+		const auto target = ref && ref->IsActor() ? static_cast<RE::Actor*>(ref) : nullptr;
+		const auto caster = a_data.caster && a_data.caster->IsActor() ? static_cast<RE::Actor*>(a_data.caster) : nullptr;
+		// A player's own on themselves shows on their stand-in as it casts (StandInRules::MagicKept). An NPC's on an NPC shows
+		// in each game by its own copies.
+		if (!target || target == caster || RemotePlayers::IsStandInId(target->GetFormID()) || (!target->IsPlayerRef() && !(caster && caster->IsPlayerRef()))) {
+			return;
+		}
+		const bool runnerHas = !target->IsPlayerRef() && NpcSync::OthersCopy(target) &&
+		                       RouteOf(base, static_cast<std::int32_t>(std::to_underlying(base->GetArchetype()))) != EffectRules::Route::kHere;
+		NoteLookOn(target, base, static_cast<float>(a_data.effect->effectItem.duration), runnerHas ? Protocol::kLookRunnerHas : 0);
 	}
 
 	void NoteSelf(RE::Actor* a_caster, const RE::MagicTarget::AddTargetData& a_data, std::int32_t a_archetype)
@@ -235,9 +367,11 @@ namespace Effects
 		}
 		std::vector<Noted>               ours;
 		std::optional<Protocol::SlowTime> slow;
+		std::vector<NotedLook>            looks;
 		{
 			std::scoped_lock l{ notedLock };
 			ours.swap(noted);
+			looks.swap(looksNoted);
 			slow.swap(slowNoted);
 		}
 		const auto now = Clock::now();
@@ -246,6 +380,37 @@ namespace Effects
 			++counts.slowSent;
 			logs::info("Effects: our Slow Time ({:08X} #{}, rate {:.2f}) said, for the players near to share", slow->item, slow->index, slow->magnitude);
 		}
+		Protocol::Looks shown;
+		for (const auto& look : looks) {
+			const auto     actor = RE::TESForm::LookupByID<RE::Actor>(look.target);
+			Protocol::Look one{ .base = look.base, .seconds = look.seconds, .flags = look.flags };
+			if (!actor) {
+				continue;
+			}
+			if (actor->IsPlayerRef()) {
+				one.player = ourId;
+			} else if (const auto key = NpcSync::KeyOf(actor)) {
+				one.key = *key;
+			} else {
+				continue;  // no NPC the others have
+			}
+			shown.looks.push_back(one);
+			if (shown.looks.size() >= Protocol::MAX_LOOKS) {
+				break;  // a flood in one tick: the next of each comes with its burn
+			}
+		}
+		if (!shown.looks.empty()) {
+			counts.looksSent += shown.looks.size();
+			a_send(Protocol::Encode(shown), false);
+		}
+		Protocol::MadeEffects made;
+		const auto            flushMade = [&] {
+			if (!made.effects.empty()) {
+				counts.madeSent += made.effects.size();
+				a_send(Protocol::Encode(made), true);
+				made.effects.clear();
+			}
+		};
 		Protocol::NpcEffects msg;
 		const auto           flush = [&] {
 			if (!msg.effects.empty()) {
@@ -270,6 +435,25 @@ namespace Effects
 				++counts.repeats;
 				continue;
 			}
+			lastSent = std::format("{:08X} #{} (kind {}, {}{}) on {:08X} (runner player {})", one.madeOf != 0 ? one.madeOf : one.item, one.index, one.archetype,
+				EffectRules::RouteName(one.route), one.madeOf != 0 ? ", made" : "", key->id, runner);
+			if (one.madeOf != 0) {
+				made.effects.push_back({ .key = *key,
+					.base = one.madeOf,
+					.source = FormIds::IsRuntime(one.source) ? 0 : one.source,
+					.magnitude = Protocol::IsEffectAmount(one.magnitude) ? one.magnitude : 0.0f,
+					.power = Protocol::IsEffectAmount(one.power) ? one.power : 1.0f,
+					.seconds = one.seconds,
+					.area = one.area,
+					.type = (std::min)(one.type, Protocol::MAX_SPELL_TYPE),
+					.casting = (std::min)(one.casting, Protocol::MAX_CASTING_TYPE),
+					.castingSource = (std::min)(one.castingSource, Protocol::MAX_CASTING_SOURCE),
+					.flags = one.flags });
+				if (made.effects.size() >= Protocol::MAX_NPC_EFFECTS) {
+					flushMade();
+				}
+				continue;
+			}
 			msg.effects.push_back({ .key = *key,
 				.item = one.item,
 				.index = one.index,
@@ -278,12 +462,112 @@ namespace Effects
 				.power = Protocol::IsEffectAmount(one.power) ? one.power : 1.0f,
 				.castingSource = (std::min)(one.castingSource, Protocol::MAX_CASTING_SOURCE),
 				.flags = one.flags });
-			lastSent = std::format("{:08X} #{} (kind {}, {}) on {:08X} (runner player {})", one.item, one.index, one.archetype, EffectRules::RouteName(one.route), key->id, runner);
 			if (msg.effects.size() >= Protocol::MAX_NPC_EFFECTS) {
 				flush();
 			}
 		}
 		flush();
+		flushMade();
+	}
+
+	namespace
+	{
+		// The NPC we run a friend's effect is for, or none with why not counted.
+		RE::NiPointer<RE::Actor> OursFor(const Protocol::NpcKey& a_key, bool a_standIn)
+		{
+			++counts.heard;
+			if (NpcSync::RunnerOf(a_key) != ourId) {
+				++counts.notOurs;  // handed over meanwhile: its new runner's copy was hit, not its NPC
+				return nullptr;
+			}
+			auto actor = NpcSync::ActorOf(a_key);
+			if (!actor || actor->IsDisabled() || !actor->Is3DLoaded()) {
+				++counts.noActor;
+				return nullptr;
+			}
+			if (actor->IsDead()) {
+				++counts.dead;
+				return nullptr;
+			}
+			if (!a_standIn) {
+				++counts.noStandIn;  // no caster to blame here (its player's stand-in is not placed): not put on
+				return nullptr;
+			}
+			return actor;
+		}
+
+		// A friend's effect put on here shows here; one their game held back from its copy (a fear, a calm) shows nowhere
+		// else yet: said to the others.
+		void SayLookOf(RE::Actor* a_actor, const RE::Effect* a_effect)
+		{
+			const auto base = a_effect->baseEffect;
+			if (HasLook(base) && RouteOf(base, static_cast<std::int32_t>(std::to_underlying(base->GetArchetype()))) == EffectRules::Route::kRunner) {
+				NoteLookOn(a_actor, base, static_cast<float>(a_effect->effectItem.duration), 0);
+			}
+		}
+	}
+
+	void Heard(const Protocol::MadeEffects& a_msg)
+	{
+		if (!active || a_msg.caster == ourId) {
+			return;
+		}
+		const auto standIn = RemotePlayers::StandInOf(a_msg.caster);
+		for (const auto& effect : a_msg.effects) {
+			const auto actor = OursFor(effect.key, standIn != nullptr);
+			if (!actor) {
+				continue;
+			}
+			const auto [item, one] = SpellFor(effect);
+			if (!item) {
+				++counts.noItem;
+				continue;
+			}
+			if (Apply(actor.get(), standIn.get(), item, one, effect.source, effect.magnitude, effect.power, effect.castingSource, effect.flags)) {
+				++counts.applied;
+				++counts.madeApplied;
+				const auto kind = static_cast<std::int32_t>(std::to_underlying(one->baseEffect->GetArchetype()));
+				++appliedByKind[KindSlot(kind)];
+				SayLookOf(actor.get(), one);
+				lastApplied = std::format("{:08X} made (kind {}) on {:08X} from player {}", effect.base, kind, actor->GetFormID(), a_msg.caster);
+			} else {
+				++counts.refusedByGame;
+			}
+		}
+	}
+
+	void Heard(const Protocol::Looks& a_msg)
+	{
+		if (!active || a_msg.sender == ourId) {
+			return;
+		}
+		for (const auto& look : a_msg.looks) {
+			++counts.looksHeard;
+			if (look.player == 0 && (look.flags & Protocol::kLookRunnerHas) != 0 && NpcSync::RunnerOf(look.key) == ourId) {
+				++counts.looksOurs;  // the effect itself is put on our NPC, and shows by itself
+				continue;
+			}
+			const auto actor = look.player != 0 ? RemotePlayers::StandInOf(look.player) : NpcSync::ActorOf(look.key);
+			if (!actor || actor->IsPlayerRef() || actor->IsDisabled() || !actor->Is3DLoaded()) {
+				++counts.looksNotHere;
+				continue;
+			}
+			const auto form = RE::TESForm::LookupByID(look.base);
+			const auto base = form ? form->As<RE::EffectSetting>() : nullptr;
+			if (!HasLook(base)) {
+				++counts.looksNone;
+				continue;
+			}
+			// What the engine's own effect shows as it takes hold (its hit shader and its hit art), with nothing behind it
+			// (+2F7420, ID 19872; +36D190, ID 22769: a model or a shader on the actor for a time, no magic effect).
+			if (base->data.effectShader) {
+				actor->ApplyEffectShader(base->data.effectShader, look.seconds);
+			}
+			if (base->data.hitEffectArt) {
+				actor->ApplyArtObject(base->data.hitEffectArt, look.seconds);
+			}
+			++counts.looksShown;
+		}
 	}
 
 	void Heard(const Protocol::NpcEffects& a_msg)
@@ -293,18 +577,8 @@ namespace Effects
 		}
 		const auto standIn = RemotePlayers::StandInOf(a_msg.caster);
 		for (const auto& effect : a_msg.effects) {
-			++counts.heard;
-			if (NpcSync::RunnerOf(effect.key) != ourId) {
-				++counts.notOurs;  // handed over meanwhile: its new runner's copy was hit, not its NPC
-				continue;
-			}
-			const auto actor = NpcSync::ActorOf(effect.key);
-			if (!actor || actor->IsDisabled() || !actor->Is3DLoaded()) {
-				++counts.noActor;
-				continue;
-			}
-			if (actor->IsDead()) {
-				++counts.dead;
+			const auto actor = OursFor(effect.key, standIn != nullptr);
+			if (!actor) {
 				continue;
 			}
 			const auto [item, one] = EffectOf(effect.item, effect.index);
@@ -312,14 +586,11 @@ namespace Effects
 				++counts.noItem;
 				continue;
 			}
-			if (!standIn) {
-				++counts.noStandIn;  // no caster to blame here (its player's stand-in is not placed): not put on
-				continue;
-			}
 			if (Apply(actor.get(), standIn.get(), item, one, effect.source, effect.magnitude, effect.power, effect.castingSource, effect.flags)) {
 				++counts.applied;
 				const auto kind = static_cast<std::int32_t>(std::to_underlying(one->baseEffect->GetArchetype()));
 				++appliedByKind[KindSlot(kind)];
+				SayLookOf(actor.get(), one);
 				lastApplied = std::format("{:08X} #{} (kind {}) on {:08X} from player {}", effect.item, effect.index, kind, actor->GetFormID(), a_msg.caster);
 			} else {
 				++counts.refusedByGame;  // resisted, absorbed, a ward, an immune NPC: the game's own say
@@ -359,9 +630,77 @@ namespace Effects
 		}
 	}
 
+	namespace
+	{
+		std::optional<std::uint32_t> Number(std::string_view a_text, int a_base)
+		{
+			std::uint32_t out = 0;
+			const auto    end = a_text.data() + a_text.size();
+			const auto    read = std::from_chars(a_text.data(), end, out, a_base);
+			return read.ec == std::errc{} && read.ptr == end ? std::optional{ out } : std::nullopt;
+		}
+
+		// `effects poison ...`: poisons the weapon in our player's right hand, for one blow, as the game's own menu does
+		// (InventoryEntryData's poisoning, +22A1C0, ID 16024: a weapon already poisoned keeps its own). With `made`, a
+		// poison of our player's own, of that one effect, made as the alchemy table makes it (+63F320, ID 36168).
+		std::string PoisonCommand(const std::vector<std::string_view>& a_words)
+		{
+			constexpr auto USAGE = "error: usage: effects poison <poison hex> | effects poison made <magic effect hex> <magnitude> <seconds>";
+			const auto     player = RE::PlayerCharacter::GetSingleton();
+			const bool     made = a_words.size() == 5 && a_words[1] == "made";
+			if (!player || (!made && a_words.size() != 2)) {
+				return USAGE;
+			}
+			const auto id = Number(a_words[made ? 2 : 1], 16);
+			const auto form = id ? RE::TESForm::LookupByID(*id) : nullptr;
+			const auto entry = player->GetEquippedEntryData(false);
+			if (!form) {
+				return "refused: no such form";
+			}
+			if (!entry || !entry->object || !entry->object->IsWeapon() || !entry->extraLists || entry->extraLists->empty()) {
+				return "refused: no weapon in the right hand";
+			}
+			if (entry->IsPoisoned()) {
+				return "refused: poisoned already";
+			}
+			if (!made) {
+				const auto poison = form->As<RE::AlchemyItem>();
+				if (!poison || !poison->IsPoison()) {
+					return "refused: no poison";
+				}
+				entry->PoisonObject(poison, 1);
+				return std::format("poisoned={} poison={:08X}", entry->IsPoisoned() ? 1 : 0, poison->GetFormID());
+			}
+			const auto base = form->As<RE::EffectSetting>();
+			const auto magnitude = Number(a_words[3], 10);
+			const auto seconds = Number(a_words[4], 10);
+			const auto manager = RE::BGSCreatedObjectManager::GetSingleton();
+			if (!base || !magnitude || !seconds || !manager) {
+				return USAGE;
+			}
+			RE::BSTArray<RE::Effect> effects;
+			auto&                    effect = effects.emplace_back();
+			effect.effectItem.magnitude = static_cast<float>(*magnitude);
+			effect.effectItem.duration = *seconds;
+			effect.effectItem.area = 0;
+			effect.baseEffect = base;
+			// Counted by the engine's own manager, which its own kind of pointer tells (the weapon holds it after).
+			RE::CreatedObjPtr<RE::AlchemyItem> poison;
+			manager->AddPoison(reinterpret_cast<RE::BSTSmartPointer<RE::AlchemyItem>&>(poison), effects);
+			if (!poison) {
+				return "refused: not made";
+			}
+			entry->PoisonObject(poison.get(), 1);
+			return std::format("poisoned={} poison={:08X} made=1", entry->IsPoisoned() ? 1 : 0, poison->GetFormID());
+		}
+	}
+
 	std::string Command(std::string_view a_args)
 	{
 		const auto words = DevLine::Words(a_args);
+		if (!words.empty() && words[0] == "poison") {
+			return PoisonCommand(words);
+		}
 		if (!words.empty() && words[0] == "last") {
 			return std::format("sent: {} | put on: {}", lastSent.empty() ? "none" : lastSent, lastApplied.empty() ? "none" : lastApplied);
 		}
@@ -385,9 +724,10 @@ namespace Effects
 		}
 		return std::format(
 			"active={} ours: heldBack={} both={} sent={} noKey={} notOthers={} repeats={} overflow={} noIndex={} waiting={} byKind={} | theirs: heard={} applied={} refusedByGame={} "
-			"notOurs={} noActor={} dead={} noItem={} noStandIn={} byKind={} | slowTime: sent={} heard={} shared={} far={} elsewhere={} refused={}",
+			"notOurs={} noActor={} dead={} noItem={} noStandIn={} byKind={} | slowTime: sent={} heard={} shared={} far={} elsewhere={} refused={} | made: sent={} applied={} full={} | "
+			"looks: sent={} heard={} shown={} notHere={} ours={} none={}",
 			active ? 1 : 0, c.heldBack, c.both, c.sent, c.noKey, c.notOthers, c.repeats, c.overflow, c.noIndex, waiting, held.empty() ? "none" : held, c.heard, c.applied,
 			c.refusedByGame, c.notOurs, c.noActor, c.dead, c.noItem, c.noStandIn, applied.empty() ? "none" : applied, c.slowSent, c.slowHeard, c.slowShared, c.slowFar, c.slowElsewhere,
-			c.slowRefused);
+			c.slowRefused, c.madeSent, c.madeApplied, c.madeFull, c.looksSent, c.looksHeard, c.looksShown, c.looksNotHere, c.looksOurs, c.looksNone);
 	}
 }

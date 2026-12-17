@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 // An NPC's health and death in every game (docs/DESIGN.md, "NPC health and deaths"), the parts that need no game: what
@@ -19,9 +20,12 @@
 // - Our player's hit on a copy is a numbered request (Protocol::NpcHit) that ends in one answer: applied (the runner's
 //   health after it comes with it), or refused, which gives the drop back at once. A hit never answered is given back
 //   after LOST_AFTER, the one timer left.
-// - Our player's hit is what its hit event explains (one drop, within HIT_REACH), and what our player's lasting effects
-//   on the copy take as they tick (a burn, a poison, an enchantment's, a concentration spell's): only their share, at
-//   their magnitude, never a window in which any drop counts.
+// - What our player took from the copy is counted as the engine takes it (src/game/Damage.h: the health-damage call names
+//   who dealt it, to the point, with armor, resistances and difficulty in it): a blow, a spell, every tick of a burn, a
+//   poison or a cloak (Seen::ourDamage). It is sent whole: a blow at once, however small; a lasting effect's ticks put
+//   together, one hit per TICK_EVERY, and what is left of them once they stopped for TICKS_OVER, so nothing is lost to
+//   rounding, to the frame a word comes in, or at a burn's end. Without that count (its hook refused), our player's hit
+//   is what its hit event explains: one drop, within HIT_REACH.
 // - What our player's hits did not do to a copy (a blow of an NPC's copy, a friend's stand-in, a trap, a fire, its own
 //   regeneration) is set back once it has stood JUDGE_AFTER: those are the runner's game's to deal, to its NPC.
 //   An NPC's blow is dealt in the game that runs the NPC it lands on, by the attacker's copy there, so a fight between
@@ -43,18 +47,25 @@ namespace CopyHealth
 	inline constexpr float EPSILON = 0.005f;      // half a percent: a change below it is left until it adds up
 	inline constexpr auto  JUDGE_AFTER = 100ms;   // a change no hit of ours explains stands this long before it goes back
 	inline constexpr auto  HIT_REACH = 1s;        // a drop this soon after our player's hit on the copy is that hit's
-	inline constexpr float DRAIN_MARGIN = 1.25f;  // our lasting effects may take this much more than their magnitude says
-	inline constexpr float DRAIN_HOLD = 0.25f;    // s: what our effects may take is held this long at most, unused (and EPSILON)
+	inline constexpr auto  TICK_EVERY = 250ms;    // what our lasting effects take from one copy goes as one hit this often at most
+	inline constexpr auto  TICKS_OVER = 300ms;    // nothing taken by them for this long: what is left goes, however little
 	inline constexpr auto  LOST_AFTER = 120s;     // a hit never answered: given back (the server answers for a runner that left)
 	inline constexpr auto  REVIVE_AFTER = 5s;     // a copy dead here while its runner's NPC lives is raised after this
 	inline constexpr auto  KILL_AGAIN = 2s;       // a kill the game did not take is tried again after this
 	inline constexpr auto  REPORT_EVERY = 250ms;  // a runner says one NPC's health at most this often (its hits' answers: at once)
 	inline constexpr std::size_t MAX_IN_FLIGHT = 64;
 
+	// What our player took from a copy since the last look, as shares of its most (Damage.h counts it as the engine does).
+	struct OurDamage
+	{
+		float blow = 0;    // by blows (a weapon's, an arrow's, an explosion's own)
+		float effect = 0;  // by effects (a spell's, a burn's tick, a poison's, an enchantment's, a cloak's)
+	};
+
 	// What a copy shows now: its health as a share of its most, dead or not, in a kill move or not; the least share a
 	// living copy is ever set to (one point of its most): a runner's NPC down at none (an essential one) is no death here;
-	// what our player's lasting effects on it take a second (a share of its most: a burn, a poison, an enchantment's,
-	// a concentration spell's, each at its magnitude); and, dead, whether our player is its killer.
+	// what our player took from it since the last look (none: not counted in this game, its hook refused); and, dead,
+	// whether our player is its killer.
 	struct Seen
 	{
 		float share = 1;
@@ -62,7 +73,7 @@ namespace CopyHealth
 		bool  inKillMove = false;
 		bool  crashing = false;  // its runner's body still crashes (NpcRules::Crash): its death waits
 		float floor = 0;
-		float ourDrain = 0;
+		std::optional<OurDamage> ourDamage;
 		bool  killedByUs = false;
 		bool  heldByUs = false;    // our player's blow would have killed it here since the last look, and it was held (DiesHere)
 		bool  heldScript = false;  // a kill of it here that no blow explains (a script's, the console's) is owed (HeldKills)
@@ -98,10 +109,11 @@ namespace CopyHealth
 
 	// Whether a copy of an NPC another game runs may die here: on its runner's word (or the session's: it is dead in the
 	// session), or in our player's kill move with it (the paired move kills its victim; its killing blow is sent). Any
-	// other kill (a blow, a fall, a script's) is held: the copy is left at one point of health.
-	[[nodiscard]] constexpr bool DiesHere(bool a_onRunnersWord, bool a_inOurKillMove)
+	// other kill (a blow, a fall, a script's) is held: the copy is left at one point of health. A friend's companion dies
+	// of no kill move of ours either: friendly fire is off (DamageRules).
+	[[nodiscard]] constexpr bool DiesHere(bool a_onRunnersWord, bool a_inOurKillMove, bool a_friendsCompanion = false)
 	{
-		return a_onRunnersWord || a_inOurKillMove;
+		return a_onRunnersWord || (a_inOurKillMove && !a_friendsCompanion);
 	}
 
 	// Our player's last hit on the copy (a hit event of theirs on it, or the kill move they are in with it, paired).
@@ -139,6 +151,8 @@ namespace CopyHealth
 		std::uint64_t revived = 0;    // copies raised for their runner's NPC living
 		std::uint64_t saveKills = 0;  // bodies of the host's save its runner had alive: killing blows sent
 		std::uint64_t heldKills = 0;  // our player's blows that would have killed a copy here, held: killing blows sent
+		std::uint64_t ticks = 0;        // of those sent, our lasting effects' (several ticks in one)
+		std::uint64_t again = 0;        // past the server's budget: kept, and sent again a little later
 		std::uint64_t scriptKills = 0;  // kills here no blow explains (a script's, the console's), held: sent as deaths
 		bool operator==(const Counts&) const = default;
 	};
@@ -194,7 +208,15 @@ namespace CopyHealth
 				scriptKill.reset();
 			}
 			const auto taken = it->share;
+			const bool counted = it->counted;
 			inFlight.erase(it);
+			if (counted && a_verdict == Protocol::HitVerdict::kBusy) {
+				// Past our budget at the server: what our player took is still ours to say. Kept, and sent again.
+				++a_counts.again;
+				pendingEffect += taken;
+				holdTicks = true;
+				return false;
+			}
 			switch (a_verdict) {
 			case Protocol::HitVerdict::kApplied:
 				++a_counts.applied;
@@ -235,20 +257,22 @@ namespace CopyHealth
 			if (a_ourHit && a_now - a_ourHit->at <= HIT_REACH) {
 				ours = a_ourHit;
 			}
-			// What our player's lasting effects on it may have taken since the last look: their share alone, held a moment.
-			if (a_seen.ourDrain > 0.0f && !a_seen.dead && lastLook) {
-				const auto rate = a_seen.ourDrain * DRAIN_MARGIN;
-				const auto seconds = std::chrono::duration<float>(a_now - *lastLook).count();
-				drainCredit = (std::min)(drainCredit + rate * (std::max)(seconds, 0.0f), rate * DRAIN_HOLD + EPSILON);
-			} else if (a_seen.ourDrain <= 0.0f || a_seen.dead) {
-				drainCredit = 0.0f;
+			// What our player took since the last look, counted as the engine took it.
+			if (a_seen.ourDamage) {
+				pendingBlow += Amount(a_seen.ourDamage->blow);
+				if (const auto effect = Amount(a_seen.ourDamage->effect); effect > 0.0f) {
+					pendingEffect += effect;
+					tickedAt = a_now;
+				}
 			}
-			lastLook = a_now;
-			const auto book = [&](float a_share, std::uint8_t a_flags) {
+			if (runnerDead || a_seen.dead) {
+				ForgetPending();  // dead: its killing blow, if ours, is all it stood at
+			}
+			const auto book = [&](float a_share, std::uint8_t a_flags, bool a_counted = false) {
 				Step step{ .what = Do::kSend };
 				step.hit = { .key = a_key, .seq = a_nextSeq(), .share = std::clamp(a_share, 0.0f, 1.0f), .flags = a_flags };
 				if (inFlight.size() < MAX_IN_FLIGHT) {
-					inFlight.push_back({ step.hit.seq, step.hit.share, a_now });
+					inFlight.push_back({ step.hit.seq, step.hit.share, a_now, a_counted });
 				}
 				++a_counts.sent;
 				changeSince.reset();
@@ -299,7 +323,8 @@ namespace CopyHealth
 			seenAlive = true;
 
 			if (!word) {
-				word = std::clamp(a_seen.share, 0.0f, 1.0f);  // no word yet: what it shows is where it starts
+				// No word yet: what it shows is where it starts, and what our player just took from it is still to be said.
+				word = std::clamp(a_seen.share + pendingBlow + pendingEffect, 0.0f, 1.0f);
 				return {};
 			}
 			// Our player's blow would have killed it, and it was held at one point: a killing blow of all it stood at goes to
@@ -310,7 +335,9 @@ namespace CopyHealth
 			// script named them.
 			if ((a_seen.heldByUs || a_seen.heldScript) && !heldKill) {
 				const auto left = *Expected();
-				if (left > EPSILON || a_seen.heldScript) {
+				// (Counted, all it stood at may be on its way already, in hits that do not say it dies.)
+				if (left > EPSILON || a_seen.heldScript || (a_seen.ourDamage && !inFlight.empty())) {
+					ForgetPending();
 					if (ours) {
 						bookedHit = ours->at;  // its drop is this blow's: not booked again
 					}
@@ -326,27 +353,37 @@ namespace CopyHealth
 					return step;
 				}
 			}
-			const auto expected = (std::max)(*Expected(), a_seen.floor);
-			const auto diff = a_seen.share - expected;
-			// A drop our player's hit explains: booked and sent at once. A hit event explains one drop (a runner's word that
-			// differs from what the copy took is set, never sent again as more hits).
 			const bool fresh = ours && (!bookedHit || ours->at > *bookedHit);
-			if (diff < -EPSILON && fresh) {
+			if (a_seen.ourDamage) {
+				// Our player's, counted: sent whatever the copy shows this frame (a word or an answer about to be set changes
+				// nothing of what was taken), never more than it has left.
+				const auto left = *Expected();
+				pendingBlow = (std::min)(pendingBlow, left);
+				pendingEffect = (std::min)(pendingEffect, left - pendingBlow);
+				if (pendingBlow > 0.0f) {
+					if (fresh) {
+						bookedHit = ours->at;
+					}
+					return book(std::exchange(pendingBlow, 0.0f), fresh ? static_cast<std::uint8_t>(ours->flags & ~Protocol::kHitKilling) : std::uint8_t{ 0 }, true);
+				}
+				if (std::exchange(holdTicks, false)) {
+					sentTicksAt = a_now;
+				}
+				const bool over = !tickedAt || a_now - *tickedAt >= TICKS_OVER;
+				if (pendingEffect > 0.0f && (pendingEffect >= EPSILON || over) && (!sentTicksAt || a_now - *sentTicksAt >= TICK_EVERY)) {
+					sentTicksAt = a_now;
+					++a_counts.ticks;
+					return book(std::exchange(pendingEffect, 0.0f), Protocol::kHitSpell, true);
+				}
+			}
+			const auto expected = (std::max)(*Expected() - pendingEffect, a_seen.floor);
+			const auto diff = a_seen.share - expected;
+			// Not counted here: a drop our player's hit explains is booked and sent at once. A hit event explains one drop (a
+			// runner's word that differs from what the copy took is set, never sent again as more hits). What our player's
+			// kill move takes before it kills has no blow of its own, counted or not.
+			if (diff < -EPSILON && fresh && (!a_seen.ourDamage || (ours->flags & Protocol::kHitKillMove) != 0)) {
 				bookedHit = ours->at;
 				return book(-diff, static_cast<std::uint8_t>(ours->flags & ~Protocol::kHitKilling));
-			}
-			// A drop our player's lasting effects explain, as they tick: their share of it alone (what they may have taken
-			// since, DRAIN_MARGIN over their magnitude), never what another's blow took in the same moment; that is judged
-			// as anything else. Not in the frame a word or an answer is set (a refused one is not sent again).
-			if (diff < -EPSILON && !setOwed && drainCredit >= EPSILON) {
-				const auto take = (std::min)(-diff, drainCredit);
-				drainCredit -= take;
-				const auto since = changeSince;
-				auto       step = book(take, Protocol::kHitSpell);
-				if (-diff - take > EPSILON) {
-					changeSince = since.value_or(a_now);  // the rest is none of ours: set back once it has stood
-				}
-				return step;
 			}
 			if (std::fabs(diff) <= EPSILON) {
 				setOwed = false;
@@ -384,7 +421,17 @@ namespace CopyHealth
 			std::uint32_t     seq = 0;
 			float             share = 0;
 			Clock::time_point at{};
+			bool              counted = false;  // what our player took, counted: sent again if the server is busy
 		};
+
+		[[nodiscard]] static float Amount(float a_share) { return std::isfinite(a_share) ? std::clamp(a_share, 0.0f, 1.0f) : 0.0f; }
+
+		void ForgetPending()
+		{
+			pendingBlow = 0.0f;
+			pendingEffect = 0.0f;
+			holdTicks = false;
+		}
 
 		std::optional<float>             word;
 		std::vector<Flying>              inFlight;
@@ -395,8 +442,11 @@ namespace CopyHealth
 		std::optional<std::uint32_t>     heldKill;  // alive here: our held killing blow on its way (its number)
 		std::optional<std::uint32_t>     scriptKill;  // of them, a held kill no blow explains (kHitScript)
 		std::optional<Clock::time_point> bookedHit;  // the hit event whose drop was booked last
-		std::optional<Clock::time_point> lastLook;
-		float                            drainCredit = 0;  // what our lasting effects on it may still take (a share)
+		float                            pendingBlow = 0;    // what our player took of it, not sent yet (shares): by blows,
+		float                            pendingEffect = 0;  // and by effects
+		bool                             holdTicks = false;  // the server was busy: the next goes TICK_EVERY from now
+		std::optional<Clock::time_point> tickedAt;           // our effects last took from it
+		std::optional<Clock::time_point> sentTicksAt;        // what they took was last sent
 		std::optional<Clock::time_point> changeSince;
 		std::optional<Clock::time_point> deadSince;
 		std::optional<Clock::time_point> killTried;
