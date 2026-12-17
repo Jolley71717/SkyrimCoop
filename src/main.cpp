@@ -12,6 +12,7 @@
 #include "game/Bodies.h"
 #include "game/Damage.h"
 #include "game/Furniture.h"
+#include "game/HelpBoxes.h"
 #include "game/FriendMarkers.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
@@ -158,6 +159,7 @@ namespace
 			DevCommands::Frame();
 		}
 		NoFirstRunPrompts();
+		HelpBoxes::Frame();  // the rig only: no tutorial box
 		Menu::Frame();  // before the session: what the player chose is done in this tick
 		RemotePlayers::SendOutReturned();  // before the session's frame: its scan never sees one
 		Session::Frame();
@@ -245,6 +247,7 @@ namespace
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
+		HelpBoxes::Frame();  // the rig only: no tutorial box
 		RunInBackground();  // before the first tick: the main menu must not stall either
 		// Whether the game's sound is on: the rig's VM, which has no audio device, runs with it off (tools/rig/start.ps1).
 		const auto ini = RE::INISettingCollection::GetSingleton();

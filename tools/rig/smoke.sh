@@ -330,6 +330,7 @@ if [ $mode = run ]; then
 			in_world $w && continue
 			wait_until 20 in_world $w && continue
 			if [[ $(dc $w where) == "not in world"* ]]; then place $w "state before $1: $w in the world" || return 1
+			elif close_boxes $w "state before $1: $w in the world"; then continue
 			else rig_unhealed state "state before $1: $w in the world" "a box stays open: $(dc $w where | grep -o 'menus=.*')"; return 1; fi
 		done
 		guard_rate "$1"

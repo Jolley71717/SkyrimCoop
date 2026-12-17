@@ -288,6 +288,7 @@ step_world() {
 	local w a b d
 	for w in host vm; do
 		if in_world $w; then pass "$w: in the world with no box open" "$(dc $w where | cut -c1-90)"; continue; fi
+		close_boxes $w "$w: in the world with no box open" && continue
 		place $w "$w: in the world with no box open"
 	done
 	a=$(pos_of host); b=$(pos_of vm); d=$(dist2 "$a" "$b")
@@ -308,7 +309,22 @@ place() {
 	local r
 	r=$(dc "$1" "console coc $SMOKE_CELL")
 	if [ "$r" = ran ] && wait_until 90 in_world "$1"; then healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; fi
+	close_boxes "$1" "$2" && { healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; }
 	rig_unhealed state "$2" "$1: coc $SMOKE_CELL ('$r') did not leave the player in the world with no box open: $(dc "$1" where | cut -c1-120)"
+	return 1
+}
+# close_boxes <who> <check>: the player is in the world but a box holds its input (`where`: modal=1), e.g. the tutorial
+# the game opens at a first conjuration cast. A tutorial box is closed the way the game closes it (dev `boxes close`: a
+# hide message, as its own button sends, src/game/HelpBoxes.h), a HEAL said in the run; 0 when the player is then in the
+# world with no box open within 10 s. Any other box (a message box, a book, the lock) is not closed; 1, its name said.
+# The plugin keeps the game's tutorials off on the rig (bShowTutorials, in memory), so this is the fallback.
+close_boxes() {
+	local r
+	[[ $(dc "$1" where) == cell=* ]] || return 1
+	r=$(dc "$1" 'boxes close')
+	if [[ $r != closed=* ]] || [ "$(field closed "$r")" = none ]; then echo "     $1: no box closed (boxes close: ${r:-no reply})"; return 1; fi
+	if wait_until 10 in_world "$1"; then healed "$2" "$1: the game's $(field closed "$r") box closed (dev boxes close, as its own button does)"; return 0; fi
+	echo "     $1: boxes close ($r) left a box open: $(dc "$1" where | grep -o 'menus=.*')"
 	return 1
 }
 
@@ -627,6 +643,22 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "in_world" "$(dc() { echo "$WHERE"; }; in_world host && echo yes)" yes
 	t "in_world: a modal box is not" "$(dc() { echo "${WHERE/modal=0/modal=1}"; }; in_world host || echo no)" no
 	t "in_world: the main menu is not" "$(dc() { echo 'not in world menus=Main_Menu modal=0'; }; in_world host || echo no)" no
+	# close_boxes: a tutorial box (`where` modal=1) closed with `boxes close` is a HEAL; a box it does not close is not
+	fb() {  # fb <boxes close reply> <where after it>: the game's replies; the box is up until boxes close is asked
+		FB=$(mktemp); FB_REPLY=$1; FB_AFTER=$2
+		dc() { case "$2" in where) if [ -s "$FB" ]; then echo "$FB_AFTER"; else echo "${WHERE/menus=HUD_Menu modal=0/menus=HUD_Menu,Tutorial_Menu modal=1}"; fi ;;
+			'boxes close') echo asked > "$FB"; echo "$FB_REPLY" ;; *) echo ok ;; esac; }
+	}
+	o=$( ( A_OUT=$d/cb1; mkdir -p "$A_OUT"; a_init cb >/dev/null; fb 'closed=Tutorial_Menu left=none tutorials=off' "$WHERE"; close_boxes host "state before npcs: host in the world" && echo closed ) 2>&1 )
+	t "close_boxes: a tutorial box closed is a HEAL" "$(grep -c '^HEAL state before npcs: host in the world: host: the game.s Tutorial_Menu box closed' <<<"$o"),$(grep -c '^closed$' <<<"$o")" 1,1
+	o=$( ( A_OUT=$d/cb2; mkdir -p "$A_OUT"; a_init cb >/dev/null; fb 'closed=none left=MessageBoxMenu tutorials=off' "$WHERE"; close_boxes host "x" || echo kept ) 2>&1 )
+	t "close_boxes: a message box is not closed, and said" "$(grep -c '^HEAL' <<<"$o"),$(grep -c 'no box closed (boxes close: closed=none left=MessageBoxMenu' <<<"$o"),$(grep -c '^kept$' <<<"$o")" 0,1,1
+	o=$( ( A_OUT=$d/cb3; mkdir -p "$A_OUT"; a_init cb >/dev/null; fb 'closed=Tutorial_Menu left=none tutorials=off' "${WHERE/modal=0/modal=1}"; close_boxes host "x" || echo kept ) 2>&1 )
+	t "close_boxes: a box still up after it is not a HEAL" "$(grep -c '^HEAL' <<<"$o"),$(grep -c 'left a box open' <<<"$o"),$(grep -c '^kept$' <<<"$o")" 0,1,1
+	o=$( ( A_OUT=$d/cb4; mkdir -p "$A_OUT"; a_init cb >/dev/null; fb x x; dc() { case "$2" in where) echo 'not in world menus=Main_Menu modal=0' ;; *) echo "asked $2" ;; esac; }; close_boxes host "x" || echo kept ) 2>&1 )
+	t "close_boxes: at the main menu nothing is asked" "$(grep -c 'asked' <<<"$o"),$(grep -c '^kept$' <<<"$o")" 0,1
+	o=$( ( A_OUT=$d/cb5; mkdir -p "$A_OUT"; a_init cb >/dev/null; fb 'error: unknown command '"'"'boxes'"'"' (try help)' "$WHERE"; close_boxes host "x" || echo kept ) 2>&1 )
+	t "close_boxes: an older plugin without boxes is no HEAL" "$(grep -c '^HEAL' <<<"$o"),$(grep -c '^kept$' <<<"$o")" 0,1
 	t "pos_of" "$(dc() { echo "$WHERE"; }; pos_of host)" "17225 -47204 -128"
 	t "standin_at: the stand-in's own place" "$(dc() { echo "$STANDINS"; }; standin_at host)" "17230 -47200 -128"
 	t "placed" "$(dc() { echo "$STANDINS"; }; placed host && echo yes)" yes
