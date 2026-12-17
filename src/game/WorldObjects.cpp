@@ -633,7 +633,8 @@ namespace WorldObjects
 			return "error: usage: use <hex id of a reference loaded here>";
 		}
 		logs::info("World: the developer channel has our player use {:08X}", ref->GetFormID());
-		return ref->ActivateRef(player, 0, nullptr, 0, false) ? "used" : "error: the game refused it";
+		// The stack's own count, as the game passes it (+1648F0 into +2F11B0): with 0, a dropped stack gives nothing.
+		return ref->ActivateRef(player, 0, nullptr, ref->extraList.GetCount(), false) ? "used" : "error: the game refused it";
 	}
 
 	std::string Scripts(std::string_view a_args)
