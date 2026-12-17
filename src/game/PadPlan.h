@@ -453,6 +453,16 @@ namespace PadPlan
 		return out;
 	}
 
+	// The right stick alone toward a target, for one who stands and watches it: a_yawDegrees is the way the camera looks.
+	inline float Look(float a_dx, float a_dy, float a_yawDegrees, const SteerSettings& a_settings)
+	{
+		if (a_dx == 0.0f && a_dy == 0.0f) {
+			return 0.0f;
+		}
+		const float off = AngleDiff(Bearing(a_dx, a_dy), a_yawDegrees);
+		return std::abs(off) > a_settings.turnDeadband ? std::clamp(off / a_settings.turnFull, -1.0f, 1.0f) * a_settings.turnMax : 0.0f;
+	}
+
 	// A walk's progress: arrived, given up as stuck (no ground gained for a while: a wall, or a game that drops the
 	// player's input), or out of time.
 	class Walk

@@ -46,7 +46,7 @@ gait_judge() {
 	expect_le "$1: largest distance stand-in to friend" "$(field max "$2")" "$LIMIT_MAX" u
 	expect_le "$1: the stand-in steps the way its friend does (graph Direction)" "$(field dirgap "$2")" "$LIMIT_DIR" "of a turn"
 	expect_le "$1: the stand-in faces the way its friend does" "$(field headgap "$2")" "$LIMIT_TURN" rad
-	expect_ge "$1: the stand-in's legs move" "$(field legs "$2")" "$LIMIT_LEGS" %
+	legs_seen "$1: the stand-in's legs move" "$2"
 	if [ "${4:-}" = sneak ]; then expect_ge "$1: the stand-in sneaks while its friend does" "$(field sneakshown "$2")" "$LIMIT_SNEAK" %
 	else expect_le "$1: the stand-in does not sneak while its friend does not" "$(field falsesneak "$2")" 10 %; fi
 }
@@ -90,12 +90,14 @@ step_gaits() {
 		done
 		x=$(dist2 "$(pos_of "$mover")" "$GAIT_AT 0")
 		if ! is_num "$x" || [ "$x" -gt 300 ]; then rig_fault walk "$mover: stands on the road" "'$x' u from $GAIT_AT"; continue; fi
+		watch "$watcher"
 		for leg in $GAITS; do
 			sneak=0; [[ $leg == *,sneak ]] && sneak=1
 			if ! gait_sneaking "$mover" $sneak; then rig_fault input "$mover ${leg%%,*}: sneaking is $sneak" "the left stick press did not take"; continue; fi
 			gait_leg "$mover" "$watcher" "$leg"
 		done
 		gait_sneaking "$mover" 0 || rig_fault input "$mover: stands up again" "the left stick press did not take"
+		unwatch "$watcher"
 	done
 }
 _gait_there() { [[ $(dc "$1" walkto) == "not walking"* ]]; }

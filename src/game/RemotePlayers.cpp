@@ -43,6 +43,7 @@ namespace RemotePlayers
 				Clock::time_point at;
 				float             ahead;
 				float             aside;
+				bool              seen;
 			};
 			std::deque<Sample> samples;
 
@@ -58,13 +59,19 @@ namespace RemotePlayers
 				}
 				const auto  off = foot->world.translate - root->world.translate;
 				const float heading = a_actor->GetAngleZ();
-				samples.push_back({ a_now, off.x * std::sin(heading) + off.y * std::cos(heading), off.x * std::cos(heading) - off.y * std::sin(heading) });
+				samples.push_back({ a_now, off.x * std::sin(heading) + off.y * std::cos(heading), off.x * std::cos(heading) - off.y * std::sin(heading),
+					!root->GetFlags().any(RE::NiAVObject::Flag::kNotVisible) });
 			}
 
 			[[nodiscard]] std::string Read(Clock::time_point a_now) const
 			{
 				if (samples.size() < 5 || a_now - samples.back().at > 500ms) {
 					return "none";
+				}
+				// A body out of view is told so in each animation update (SE 1.7.104 +6B6300 reads the root's "not visible"
+				// bit, +F4 bit 20) and its bones stay put: no stride to read, whatever its graph does.
+				if (!std::ranges::all_of(samples, &Sample::seen)) {
+					return "unseen";
 				}
 				const auto [back, front] = std::ranges::minmax(samples, {}, &Sample::ahead);
 				const auto [left, right] = std::ranges::minmax(samples, {}, &Sample::aside);
