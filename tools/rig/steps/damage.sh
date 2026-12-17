@@ -66,6 +66,10 @@ DAMAGE_OVER=${DAMAGE_OVER:-40}             # s at most: for a burn or a poison t
 DAMAGE_TOL=${DAMAGE_TOL:-0.025}            # both games' health agree, and a loss counts once, within this share
 DAMAGE_SELF_TOL=${DAMAGE_SELF_TOL:-4}      # points: a player's loss against what its game counted
 DAMAGE_REACH=${DAMAGE_REACH:-110}          # u: how near the hitter's player walks to the copy
+DAMAGE_CAST_REACH=${DAMAGE_CAST_REACH:-300}  # u: ... for a cast from the console (a blast's area kept off the caster)
+DAMAGE_WALK=${DAMAGE_WALK:-30}             # s at most: a walk up to it
+DAMAGE_AIM_OFF=${DAMAGE_AIM_OFF:-8}        # degrees: the camera on the chest of what it looks at, either way, within this
+DAMAGE_AIM_WAIT=${DAMAGE_AIM_WAIT:-4}      # s at most: for the camera to get there
 DAMAGE_SWINGS=${DAMAGE_SWINGS:-4}          # swings at most, until one lands
 DAMAGE_LEFT=${DAMAGE_LEFT:-6}              # points left before the killing burn
 DAMAGE_WOUND=${DAMAGE_WOUND:-60}           # points off the player to be healed
@@ -136,14 +140,44 @@ dm_hold() {
 	act_press "$1" "button x 100"; sleep "$ACTIONS_SETTLE"
 	act_own_drawn "$1" || { rig_fault input "$3: the $1's press" "X left its hands down"; return 1; }
 }
-# dm_near <hitter> <copy>: walks up to the copy with the pad and keeps its eyes on it (a fight moves: not judged here, a
-# deed that then misses is the rig's)
+# _dm_aimed <who>: its camera is on what it looks at, both ways (`lookat`: off= and pitchOff= within DAMAGE_AIM_OFF)
+_dm_aimed() {
+	local r o p; r=$(dc "$1" lookat); o=$(field off "$r"); p=$(field pitchOff "$r")
+	is_num "$o" && is_num "$p" && _cmp "${o#-}" "<=" "$DAMAGE_AIM_OFF" && _cmp "${p#-}" "<=" "$DAMAGE_AIM_OFF"
+}
+# dm_near <hitter> <id> [<reach>]: walks up to it with the pad (within DAMAGE_REACH, or the reach given), then turns and
+# pitches its camera onto its chest (`lookat <id> aim`: the right stick, as a hand on a pad would), where the crosshair
+# sends its blows and aimed spells, and keeps it there. The camera used to turn only: it kept whatever pitch the walk
+# left, and a stream, a cast or a swing went over or under the NPC. A fight moves: not judged here; a deed that then
+# misses is the rig's, said with DM_AIM (the last `lookat` reply) and how far the NPC was.
+DM_AIM=""
 dm_near() {
 	local k
 	dc "$1" "lookat stop" >/dev/null
-	dc "$1" "walkto $2 0.7 $DAMAGE_REACH 15" >/dev/null
-	for ((k = 0; k < 17; k++)); do _npcs_walk_over "$1" && break; sleep 1; done
-	dc "$1" "lookat $2" >/dev/null; sleep 1
+	dc "$1" "walkto $2 0.7 ${3:-$DAMAGE_REACH} $DAMAGE_WALK" >/dev/null
+	for ((k = 0; k <= DAMAGE_WALK; k++)); do _npcs_walk_over "$1" && break; sleep 1; done
+	dc "$1" "lookat $2 aim" >/dev/null
+	wait_until "$DAMAGE_AIM_WAIT" _dm_aimed "$1"
+	DM_AIM=$(dc "$1" lookat)
+}
+# _dm_scene <hitter> <id>: where the hitter's aim and the NPC were, for a deed that missed
+_dm_scene() {
+	local at; at=$(combat_one "$(_combat_one "$1" "$2")" at | tr -d '()' | tr ',' ' ')
+	echo "${DM_AIM:-no aim}; $(dist2 "$(pos_of "$1")" "$at") u from it"
+}
+# _dm_runs <who> <id>: that game runs the NPC (role=run)
+_dm_runs() { [ "$(combat_one "$(_combat_one "$1" "$2")" role)" = run ]; }
+# dm_kept <runner> <NPC> <label>: the runner still runs its NPC, and its player stays the NPC's foe (`startcombat` again,
+# set-up): the NPC turns on whoever hurt it last, the other player's stand-in in the runner's game, and once it no
+# longer targets the runner's player that game stops claiming it while the other's player fights it, which then takes
+# it over (NpcBook, as docs/DESIGN.md "NPCs" says). A rig fault (false) when it changed hands: what this step checks, a
+# friend's deed on a copy, is then no longer the scene, and the runner's console would change a copy.
+dm_kept() {
+	if ! _dm_runs "$1" "$2"; then
+		rig_fault state "$3: the $1 still runs its NPC" "it changed hands (the other player's fight took it over): $(_combat_one "$1" "$2" | cut -c1-160)"
+		return 1
+	fi
+	dc "$1" "console $2.startcombat player" >/dev/null
 }
 # dm_swing <hitter> <copy>: swings until a blow takes health of the copy
 dm_swing() {
@@ -159,7 +193,7 @@ dm_swing() {
 # effects had taken from the copy as a held stream was let go.
 DM_RELEASED=""
 dm_do() {
-	local h=$1 id=$2 kind=$3 label=$4 r spell
+	local h=$1 id=$2 kind=$3 label=$4 r spell i
 	DM_RELEASED=""
 	case $kind in
 		flames | wall)
@@ -169,14 +203,19 @@ dm_do() {
 			act_press "$h" "trigger r 1 $DAMAGE_HOLD" "wait:$(awk -v m="$DAMAGE_HOLD" 'BEGIN { print m / 1000 }')"
 			DM_RELEASED=$(_dm_us "$h" "$id" lasting) ;;
 		rune | fireball)
+			# The console's cast (+351660) has the player's caster cast it with the copy as its target; a player's aimed
+			# spell goes where its crosshair is, so the player first faces the copy and aims at it, from a few steps off
+			# (DAMAGE_CAST_REACH: a blast's area kept off the caster).
 			spell=$DAMAGE_RUNE; [ "$kind" = fireball ] && spell=$DAMAGE_FIREBALL
+			dm_near "$h" "$id" "$DAMAGE_CAST_REACH"
 			r=$(dc "$h" "console player.cast $spell $id")
 			[ "$r" = ran ] || { rig_fault input "$label: the cast (console)" "$r"; return 1; }
-			say "$label: the $h's player casts $spell at the copy (console: an injected attack)" ;;
+			say "$label: the $h's player casts $spell at the copy (console: an injected attack; $DM_AIM)" ;;
 		cloak)
+			# The cloak burns who stands within its few steps: the player keeps walking up to the copy while it lasts.
 			r=$(dc "$h" "console player.cast $DAMAGE_CLOAK_SPELL player")
 			[ "$r" = ran ] || { rig_fault input "$label: the cast (console)" "$r"; return 1; }
-			dm_near "$h" "$id"; sleep "$DAMAGE_CLOAK"
+			for ((i = 0; i < DAMAGE_CLOAK; i += 2)); do dm_near "$h" "$id"; sleep 2; done
 			dc "$h" "console player.dispelspell $DAMAGE_CLOAK_SPELL" >/dev/null ;;
 		poison)
 			dm_hold "$h" "$DAMAGE_SWORD" "$label" || return 1
@@ -194,6 +233,7 @@ dm_do() {
 dm_kind() {
 	local runner=$1 rid=$2 hitter=$3 wid=$4 kind=$5 label="$6: $5" by u0 w0 w1 o0 h0 h1 rmax wmax taken others lost said
 	by=$(dm_wanted "$kind")
+	dm_kept "$runner" "$rid" "$label" || return
 	dc "$runner" "console $rid.restoreav health $COMBAT_RESTORE" >/dev/null
 	wait_until "$NPC_WAIT" _dm_same "$runner" "$rid" "$hitter" "$wid" || say "$label: the two games' health of the NPC differ before it ($(_combat_hp "$runner" "$rid") / $(_combat_hp "$hitter" "$wid"))"
 	u0=$(_dm_us "$hitter" "$wid"); w0=$(_dm_us "$hitter" "$wid" "$by"); o0=$(dm_others "$(_dm_on "$runner" "$rid")"); h0=$(_combat_hp "$runner" "$rid")
@@ -202,7 +242,7 @@ dm_kind() {
 		if _dm_up "$hitter" "$wid" "[a-z]+" "$u0"; then
 			fail "$label: it takes health of the copy as our player's ($by)" "only another way: $(_dm_on "$hitter" "$wid" | cut -c1-200)"
 		else
-			rig_fault input "$label: it reaches the copy" "nothing of our player's took health of $wid: $(_dm_on "$hitter" "$wid" | cut -c1-200)"
+			rig_fault input "$label: it reaches the copy" "nothing of our player's took health of $wid: $(_dm_on "$hitter" "$wid" | cut -c1-160); aim: $(_dm_scene "$hitter" "$wid")"
 		fi
 		return
 	fi
@@ -232,19 +272,27 @@ dm_kind() {
 
 # dm_made_leg <runner> <hitter> <copy> <label>: what a player made reaches the NPC
 dm_made_leg() {
-	local runner=$1 hitter=$2 wid=$3 label="$4: a poison the player made (paralysis)" r s0 a0
+	local runner=$1 rid=$2 hitter=$3 wid=$4 label="$5: a poison the player made (paralysis)" r s0 a0 last
+	dm_kept "$runner" "$rid" "$label" || return
 	dm_hold "$hitter" "$DAMAGE_SWORD" "$label" || return
 	r=$(dc "$hitter" "effects poison made $DAMAGE_PARALYSIS 1 4")
 	[[ $r == poisoned=1* ]] || { rig_fault state "$label: made and put on the sword (set-up)" "$r"; return; }
 	s0=$(dm_made "$(dc "$hitter" effects)" sent); a0=$(dm_made "$(dc "$runner" effects)" applied)
 	dm_swing "$hitter" "$wid"
 	if ! wait_until "$DAMAGE_WAIT" _dm_made_up "$hitter" sent "$s0"; then
-		rig_fault input "$label: it reaches the copy" "made: sent=$s0 -> $(dm_made "$(dc "$hitter" effects)" sent)"; return
+		rig_fault input "$label: it reaches the copy" "made: sent=$s0 -> $(dm_made "$(dc "$hitter" effects)" sent); the $runner runs its NPC: $(_dm_runs "$runner" "$rid" && echo yes || echo no); aim: $(_dm_scene "$hitter" "$wid")"; return
+	fi
+	# What the hitter sent, and on which NPC: its own `effects last` (the runner's names what the runner sent, as a
+	# hitter itself, in the other leg). A poisoned blow that landed on another NPC (the first leg's stands close by) is
+	# the scene's.
+	last=$(dc "$hitter" 'effects last')
+	if [[ $last == *", made) on "* && $last != *", made) on ${DM_KEY:-$wid} "* ]]; then
+		rig_fault input "$label: it reaches the copy" "the $hitter's made poison went on another NPC: $(cut -c1-200 <<<"$last")"; return
 	fi
 	if wait_until "$DAMAGE_WAIT" _dm_made_up "$runner" applied "$a0"; then
 		pass "$label: the $runner puts it on its NPC" "applied $a0 -> $(dm_made "$(dc "$runner" effects)" applied)"
 	else
-		fail "$label: the $runner puts it on its NPC" "sent by the $hitter, applied $a0 -> $(dm_made "$(dc "$runner" effects)" applied): $(dc "$runner" 'effects last' | cut -c1-200)"
+		fail "$label: the $runner puts it on its NPC" "the $hitter $(cut -c1-140 <<<"$last"); the $runner applied $a0 -> $(dm_made "$(dc "$runner" effects)" applied), runs it: $(_dm_runs "$runner" "$rid" && echo yes || echo no), $(sh_part "$(dc "$runner" effects)" theirs: | cut -c1-200)"
 	fi
 	sleep 5  # until it can move again
 }
@@ -279,15 +327,20 @@ dm_burn_kill() {
 	m=$(combat_one "$(_combat_one "$runner" "$rid")" max); is_num "$m" || { rig_broken game "$label" "no max="; return; }
 	share=$(awk -v l="$DAMAGE_LEFT" -v m="$m" 'BEGIN { printf "%.4f\n", l / m }')
 	dm_hold "$hitter" "$DAMAGE_FLAMES" "$label" || return
+	# Only the game that runs it sets its health: a copy's own change is set back to its runner's word (CopyHealth). The
+	# first run's set-up went to a game that no longer ran it (role=copy there) and never showed.
+	dm_kept "$runner" "$rid" "$label" || return
 	combat_bring "$runner" "$rid" "$share" || { rig_broken input "$label: set-up" "the $runner's console refused damageav"; return; }
 	say "$label: set-up (console): the $runner's $rid brought to $DAMAGE_LEFT points"
-	wait_until "$NPC_WAIT" _dm_same "$runner" "$rid" "$hitter" "$wid"
+	if ! wait_until "$NPC_WAIT" _dm_same "$runner" "$rid" "$hitter" "$wid"; then
+		fail "$label: the $runner's set health reaches its copy" "$(_combat_hp "$runner" "$rid") there, $(_combat_hp "$hitter" "$wid") here after $NPC_WAIT s"
+	fi
 	for i in 1 2 3; do
 		dm_near "$hitter" "$wid"; act_press "$hitter" "trigger r 1 1000"
 		wait_until 4 _combat_dead "$runner" "$rid" 1 && break
 	done
 	if ! _combat_dead "$runner" "$rid" 1; then
-		fail "$label: the $runner's NPC dies of it" "$(_combat_one "$runner" "$rid" | cut -c1-200); $(_dm_on "$hitter" "$wid" | cut -c1-160)"; return
+		fail "$label: the $runner's NPC dies of it" "$(_combat_one "$runner" "$rid" | cut -c1-200); $(_dm_on "$hitter" "$wid" | cut -c1-160); aim: $(_dm_scene "$hitter" "$wid")"; return
 	fi
 	pass "$label: the $runner's NPC dies of it" "$(_dm_on "$hitter" "$wid" | cut -c1-160)"
 	if wait_until "$NPC_WAIT" _combat_dead "$hitter" "$wid" 1; then pass "$label: its copy is dead too" ""
@@ -298,10 +351,17 @@ dm_burn_kill() {
 
 # dm_heal <healer> <healed> <label>: Healing Hands held on a friend heals them in their own game
 dm_heal() {
-	local a=$1 b=$2 label="$3: the $1's Healing Hands heal the $2's player" h0 h1 f0 f1 m0 m1 r
-	dc "$a" "lookat stop" >/dev/null
-	act_walk_near "$a" "$b" || return
+	local a=$1 b=$2 label="$3: the $1's Healing Hands heal the $2's player" h0 h1 f0 f1 m0 m1 r sid d
+	# Walked up and aimed as at the copy (dm_near): the actions step's walk-up (a slow walk of 20 s, judged by the body's
+	# heading) left the healer 1156 u short once and, 65 u off, facing away the other time; what the hands need is the
+	# camera on the friend.
+	sid=$(_dm_standin "$a") || { rig_fault state "$label: the $a's stand-in of the $b's player" "none"; return; }
 	dm_hold "$a" "$DAMAGE_HEAL" "$label" || return
+	dm_near "$a" "$sid"
+	d=$(dist2 "$(pos_of "$a")" "$(standin_at "$a")")
+	if ! is_num "$d" || [ "$d" -gt $((DAMAGE_REACH * 3)) ] || ! _dm_aimed "$a"; then
+		rig_fault walk "$label: the $a walks up to the $b's player and looks at it" "${d:-?} u from it; ${DM_AIM:-no aim}"; return
+	fi
 	r=$(dc "$b" "console player.damageav health $DAMAGE_WOUND"); [ "$r" = ran ] || { rig_fault input "$label: set-up" "$r"; return; }
 	h0=$(_dm_player_hp "$b"); f0=$(_dm_helped "$b"); m0=$(act_own_field "$a" magickaSpent)
 	act_press "$a" "trigger r 1 3000" wait:4
@@ -329,6 +389,7 @@ damage_way() {
 		warn "$label: an NPC to hurt" "the $runner runs none, alive, grown, not essential or protected, that the $hitter shows as a copy"; return
 	fi
 	r=$COMBAT_R; w=$COMBAT_W
+	DM_KEY=""; [[ $COMBAT_KEY =~ ^[0-9A-F]{8}$ ]] && DM_KEY=$COMBAT_KEY
 	say "$label: the NPC: $COMBAT_KEY, a $COMBAT_KIND ($r in the $runner's game, its copy $w in the $hitter's)"
 	if ! combat_engage "$runner" "$r" "$label"; then npccombat_putback "$runner" "$hitter" "$r"; return; fi
 	dm_steady "$runner" "$r" on; dm_steady "$hitter" "$w" on
@@ -339,7 +400,7 @@ damage_way() {
 	say "$label: set-up (console): the NPC, its copy and both players given $DAMAGE_HEALTH health, none of it coming back by itself; the $hitter's player given $DAMAGE_HEALTH magicka, the spells and the swords"
 
 	for kind in $DAMAGE_KINDS; do dm_kind "$runner" "$r" "$hitter" "$w" "$kind" "$label"; done
-	dm_made_leg "$runner" "$hitter" "$w" "$label"
+	dm_made_leg "$runner" "$r" "$hitter" "$w" "$label"
 	dc "$hitter" "lookat stop" >/dev/null
 
 	# the enemy's fire, at each player
@@ -470,14 +531,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "hurt: three misses are a WARN" "$(fake_hurt miss)" "WARN "
 	t "hurt: a friend's effect that takes health fails" "$(fake_hurt friend)" "PASS FAIL "
 
-	# A killing burn, faked. DB_MODE: ok, alive (it never dies), nobody (the runner names no killer), copylives.
+	# A killing burn, faked. DB_MODE: ok, alive (it never dies), nobody (the runner names no killer), copylives, handed
+	# (the hitter's game took the NPC over: the runner's console would change a copy).
 	fake_burn() {
 		DB=$d/db.$RANDOM; DB_MODE=$1; echo 0 > "$DB"
 		dm_hold() { return 0; }; dm_near() { :; }
 		act_press() { [ "$DB_MODE" = alive ] || echo 1 > "$DB"; }
-		dc() { local x k=2; x=$(cat "$DB"); [ "$1" = vm ] && [ "$DB_MODE" = copylives ] && x=0; [ "$1" = host ] && [ "$DB_MODE" = nobody ] && k=0
+		dc() { local x k=2 role=copy; x=$(cat "$DB"); [ "$1" = host ] && [ "$DB_MODE" != handed ] && role=run; [ "$1" = vm ] && [ "$DB_MODE" = copylives ] && x=0; [ "$1" = host ] && [ "$DB_MODE" = nobody ] && k=0
 			case "$2" in
-				'npcs '*) echo "npcs=1 | 0001A690 hp=0.100 dead=$x sessionDead=$x killer=$k health=50 max=50" ;;
+				'npcs '*) echo "npcs=1 | 0001A690 role=$role hp=0.100 dead=$x sessionDead=$x killer=$k health=50 max=50" ;;
 				'damage on '*) echo "0001A690: us.lasting=3/6.0" ;;
 				*) echo ran ;; esac; }
 		( A_OUT=$d/db$RANDOM; mkdir -p "$A_OUT"; a_init db >/dev/null; dm_burn_kill host 0001A690 vm 0001A690 2 t >/dev/null; verdicts )
@@ -486,29 +548,35 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "killing burn: it never dies fails" "$(fake_burn alive)" "FAIL "
 	t "killing burn: no killer named fails" "$(fake_burn nobody)" "PASS PASS FAIL PASS "
 	t "killing burn: a copy that lives on fails" "$(fake_burn copylives)" "PASS FAIL PASS PASS "
+	t "killing burn: an NPC that changed hands is the rig's" "$(fake_burn handed)" "RIG "
 
-	# What a player made, faked. DP_MODE: ok, miss, lost (sent, never put on).
+	# What a player made, faked. DP_MODE: ok, miss, lost (sent, never put on), elsewhere (the blow landed on another NPC).
 	fake_made() {
 		DP=$d/dp.$RANDOM; DP_MODE=$1; echo 0 > "$DP"
 		dm_hold() { return 0; }; dm_swing() { [ "$DP_MODE" = miss ] || echo 1 > "$DP"; }
-		dc() { local n a; n=$(cat "$DP"); a=$n; [ "$DP_MODE" = lost ] && a=0
+		dc() { local n a o; n=$(cat "$DP"); a=$n; [ "$DP_MODE" = lost ] && a=0
 			case "$2" in
 				'effects poison made '*) echo "poisoned=1 poison=FF000900 made=1" ;;
+				'effects last') o=0001A690; [ "$DP_MODE" = elsewhere ] && o=0001348C; echo "sent: FF000900 #0 (kind 0, both, made) on $o (runner player 1) | put on: none" ;;
+				'npcs '*) echo "npcs=1 | 0001A690 role=run hp=1.000" ;;
 				effects) echo "active=1 ours: sent=7 | made: sent=$n applied=$a full=0 | looks: sent=0" ;;
 				*) echo ran ;; esac; }
-		( A_OUT=$d/dp$RANDOM; mkdir -p "$A_OUT"; a_init dp >/dev/null; dm_made_leg host vm 0001A690 t >/dev/null; verdicts )
+		( A_OUT=$d/dp$RANDOM; mkdir -p "$A_OUT"; a_init dp >/dev/null; dm_made_leg host 0001A690 vm 0001A690 t >/dev/null; verdicts )
 	}
 	t "made: put on by the runner" "$(fake_made ok)" "PASS "
 	t "made: a miss is the rig's" "$(fake_made miss)" "RIG "
 	t "made: sent and never put on fails" "$(fake_made lost)" "FAIL "
+	t "made: a blow on another NPC is the rig's" "$(fake_made elsewhere)" "RIG "
 
-	# Healing Hands, faked. DE_MODE: ok, refused (the help turned away), nopress (nothing cast).
+	# Healing Hands, faked. DE_MODE: ok, refused (the help turned away), nopress (nothing cast), far (the walk fell short).
 	fake_heal() {
 		DE=$d/de.$RANDOM; DE_MODE=$1; echo 0 > "$DE"; echo 0 > "$DE.m"
-		act_walk_near() { return 0; }; dm_hold() { return 0; }
+		dm_hold() { return 0; }; dm_near() { DM_AIM="looking off=1 pitchOff=2 on=FF000801"; }; _dm_aimed() { return 0; }
+		pos_of() { echo "0 0 0"; }; standin_at() { [ "$DE_MODE" = far ] && echo "1156 0 0" || echo "90 0 0"; }
 		act_press() { [ "$DE_MODE" = nopress ] && return; echo 40 > "$DE.m"; [ "$DE_MODE" = refused ] || echo 1 > "$DE"; }
 		dc() { local n; n=$(cat "$DE"); case "$2" in
 			peace) echo "peace friendsHelped=$n" ;;
+			standins) echo "standins=1 standin=FF000801" ;;
 			actions) echo "actions hp=$((340 + n * 30)).0/400.0 magickaSpent=$(cat "$DE.m") | player 1 standin=FF000801" ;;
 			*) echo ran ;; esac; }
 		( A_OUT=$d/de$RANDOM; mkdir -p "$A_OUT"; a_init de >/dev/null; dm_heal vm host t >/dev/null; verdicts )
@@ -516,6 +584,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "heal: a friend's hands heal" "$(fake_heal ok)" "PASS "
 	t "heal: refused fails" "$(fake_heal refused)" "FAIL "
 	t "heal: nothing cast is the rig's" "$(fake_heal nopress)" "RIG "
+	t "heal: a walk that fell short is the rig's" "$(fake_heal far)" "RIG "
 
 	# the step is wired into the harness: in STEPS after peace and before final, a session step, run by default
 	t "damage is a step" "$(case " $STEPS " in *" damage "*) echo yes ;; esac)" yes

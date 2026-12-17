@@ -396,3 +396,26 @@ TEST("virtual pad: parse walk options")
 	CHECK(WalkRefused("100 200 0.5 40 9999"));
 	CHECK(WalkRefused("stop now"));
 }
+
+TEST("virtual pad: lookat ... aim pitches the camera at the target's chest")
+{
+	CHECK(Near(PadPlan::PitchTo(100.0f, 100.0f), 45.0f));
+	CHECK(Near(PadPlan::PitchTo(100.0f, -100.0f), -45.0f));
+	CHECK(Near(PadPlan::PitchTo(0.0f, 50.0f), 90.0f));  // straight above
+	CHECK(Near(PadPlan::PitchOf(0.0f), 0.0f));
+	CHECK(Near(PadPlan::PitchOf(1.0f), 90.0f));
+	CHECK(Near(PadPlan::PitchOf(-2.0f), -90.0f));  // out of range: clamped, never NaN
+	CHECK(PadPlan::LookPitch(20.0f, {}) > 0.0f);     // the aim above: the stick up
+	CHECK(PadPlan::LookPitch(-20.0f, {}) < 0.0f);
+	CHECK(PadPlan::LookPitch(2.0f, {}) == 0.0f);     // within the dead band
+	CHECK(Near(PadPlan::LookPitch(180.0f, {}), 0.6f));  // no further than the turn's furthest push
+	const auto [words, aim] = PadPlan::SplitAim("0001348C aim");
+	CHECK(words == "0001348C");
+	CHECK(aim);
+	const auto [plain, none] = PadPlan::SplitAim("0001348C");
+	CHECK(plain == "0001348C");
+	CHECK(!none);
+	CHECK(!PadPlan::SplitAim("aim").second);       // the word alone names no target
+	CHECK(!PadPlan::SplitAim("0001348Caim").second);
+	CHECK(PadPlan::SplitAim("0001348C aim  ").second);
+}
