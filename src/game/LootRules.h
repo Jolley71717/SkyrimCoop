@@ -26,7 +26,8 @@
 // coffins, Dwemer and mod containers), and the body of every actor kind once it is dead (people, creatures, dragons,
 // horses, a follower or a summon that died; an ash pile's or a dragon's remains are its actor's inventory). What stays
 // each player's own:
-// - a living actor's inventory (a follower's or a horse's pack, a pickpocket's take, a stand-in): never reported;
+// - a living actor's inventory (a follower's or a horse's pack, a stand-in), but for what a player picks from their
+//   pockets or slips into them: that is shared, and made in the other games while that person lives;
 // - a merchant's chest (any faction's vendor container), and anything moved while the barter menu is open or just shut;
 // - keys, books (notes, journals, skill books and spell tomes: each player reads their own), quest items, and an
 //   instance with its own extras (tempered, enchanted or poisoned by a player, renamed, a soul gem a player filled): a
@@ -135,7 +136,7 @@ namespace LootRules
 	inline constexpr auto BARTER_GRACE = std::chrono::seconds(1);
 
 	// The holder's part of the scope: whether moves at it are the session's at all (the emptied marker asks only this).
-	[[nodiscard]] constexpr Scope HolderScope(const Holder& a_holder, bool a_barter)
+	[[nodiscard]] constexpr Scope HolderScope(const Holder& a_holder, bool a_barter, bool a_pocket = false)
 	{
 		if (a_holder.kind == HolderKind::kOther) {
 			return Scope::kNotHolder;
@@ -149,7 +150,7 @@ namespace LootRules
 		if (a_holder.vendor) {
 			return Scope::kVendor;
 		}
-		if (a_holder.kind == HolderKind::kActor && !a_holder.dead) {
+		if (a_holder.kind == HolderKind::kActor && !a_holder.dead && !a_pocket) {
 			return Scope::kLiving;
 		}
 		return Scope::kShared;
@@ -181,9 +182,9 @@ namespace LootRules
 
 	// Whether our player's move of a_item at a_holder is the session's: the holder first (what it is decides for all its
 	// items), then the item.
-	[[nodiscard]] constexpr Scope Of(const Holder& a_holder, const Item& a_item, bool a_barter)
+	[[nodiscard]] constexpr Scope Of(const Holder& a_holder, const Item& a_item, bool a_barter, bool a_pocket = false)
 	{
-		const auto holder = HolderScope(a_holder, a_barter);
+		const auto holder = HolderScope(a_holder, a_barter, a_pocket);
 		return holder != Scope::kShared ? holder : ItemScope(a_item);
 	}
 
@@ -202,12 +203,12 @@ namespace LootRules
 		Verdict verdict = Verdict::kSkip;
 		Scope   scope = Scope::kShared;
 	};
-	[[nodiscard]] constexpr Judged Judge(bool a_loaded, const Holder& a_holder, const Item& a_item, bool a_emptied)
+	[[nodiscard]] constexpr Judged Judge(bool a_loaded, const Holder& a_holder, const Item& a_item, bool a_emptied, bool a_pocket = false)
 	{
 		if (!a_loaded) {
 			return { Verdict::kWait, Scope::kShared };
 		}
-		auto holder = HolderScope(a_holder, false);
+		auto holder = HolderScope(a_holder, false, a_pocket);
 		if (holder == Scope::kLiving) {
 			return { Verdict::kDead, holder };
 		}
@@ -374,7 +375,7 @@ namespace LootRules
 		{
 			std::uint64_t n = 0;
 			for (const auto& o : out) {
-				if (!o.before && o.move.kind == LootEntry::kPut && o.move.holderId == a_holder && o.move.itemId == a_item) {
+				if (!o.before && o.move.Puts() && o.move.holderId == a_holder && o.move.itemId == a_item) {
 					n += o.move.count;
 				}
 			}
