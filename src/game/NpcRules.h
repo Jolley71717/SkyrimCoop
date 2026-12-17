@@ -372,7 +372,7 @@ namespace NpcRules
 	// compared without case, as the game's string cache keeps them. An idle's end (IdleStop) is played: an actor's AI ends
 	// its idle before it walks (+6F0E30, the actions IdleStop and IdleStopInstant), a copy's does not, and an idle that
 	// drives it and is never ended turns the walk away.
-	inline constexpr std::array<std::string_view, 17> LOCAL_EVENTS{
+	inline constexpr std::array<std::string_view, 18> LOCAL_EVENTS{
 		"moveStart",
 		"moveStop",
 		"SneakStart",
@@ -390,6 +390,7 @@ namespace NpcRules
 		"SwimStop",
 		"turnStart",
 		"turnStop",
+		"StartIdleAnimationDriven",  // each game's engine sends its own (+725EF0), and it is kept from these (Gait::KeptFrom)
 	};
 
 	[[nodiscard]] inline bool SameName(std::string_view a_a, std::string_view a_b)

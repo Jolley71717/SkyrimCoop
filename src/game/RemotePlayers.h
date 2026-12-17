@@ -147,6 +147,9 @@ namespace RemotePlayers
 	// True when the game's own event would put away the weapon, spells or fists of a stand-in whose friend has them out: the
 	// notify hook turns it away (StandInRules::HoldsOffSheathe).
 	bool HoldsOffSheathe(RE::TESObjectREFR* a_ref, const char* a_event);
+	// True for StartIdleAnimationDriven (Gait::KeptFrom) when it is sent to a stand-in, or to a copy of an NPC its runner's
+	// states move: the notify hook turns it away. Any thread.
+	bool KeepsDriven(RE::TESObjectREFR* a_ref, const char* a_event);
 	void TakeOut(RE::Actor* a_actor, std::chrono::steady_clock::time_point a_placedAt);
 	// An actor this game placed from a_base is gone and was never taken out: the game put it by with its unloaded cell and
 	// makes it again with that cell. Sent out when it is back (Retire::Lost). NotPutBy: the id is an actor's just placed.

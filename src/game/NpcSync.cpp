@@ -345,7 +345,8 @@ namespace NpcSync
 
 		bool NotifyHook(RE::IAnimationGraphManagerHolder* a_this, const RE::BSFixedString& a_event)
 		{
-			if (RemotePlayers::HoldsOffSheathe(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str())) {
+			if (RemotePlayers::HoldsOffSheathe(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str()) ||
+				RemotePlayers::KeepsDriven(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str())) {
 				return false;
 			}
 			const bool taken = originalNotify(a_this, a_event);

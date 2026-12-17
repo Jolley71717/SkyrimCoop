@@ -428,3 +428,12 @@ TEST("gait: no event Gait sends is one a copy also plays from its runner's actio
 		CHECK(!NpcRules::Replayed(event));
 	}
 }
+
+TEST("gait: the engine's idle-driven event is kept from a stand-in, its walk's events are not")
+{
+	CHECK(Gait::KeptFrom("StartIdleAnimationDriven"));
+	CHECK(Gait::KeptFrom("startidleanimationdriven"));  // the game's strings are one whatever their case
+	CHECK(!Gait::KeptFrom("StartAnimationDriven"));
+	CHECK(!Gait::KeptFrom("moveStart"));
+	CHECK(!Gait::KeptFrom(""));
+}

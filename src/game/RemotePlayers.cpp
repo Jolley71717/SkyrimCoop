@@ -267,6 +267,35 @@ namespace RemotePlayers
 			return state ? std::optional{ static_cast<StandInRules::Weapon>(std::to_underlying(state->GetWeaponState())) } : std::nullopt;
 		}
 
+		// The last events each stand-in's graph got, whoever sent them (TraceEvent), for the log's "glided" line. A lock of its
+		// own, that nothing else is taken under: events come on any thread, some from code that holds other locks.
+		constexpr std::size_t                                   MOST_HEARD = 6;
+		std::mutex                                              heardLock;
+		std::unordered_map<RE::FormID, std::deque<std::string>> heardBy;
+
+		void NoteHeard(RE::FormID a_id, std::string_view a_event, std::string_view a_how)
+		{
+			auto             line = std::format("{:%T}:{}{}", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()), a_event, a_how);
+			std::scoped_lock l{ heardLock };
+			auto&            heard = heardBy[a_id];
+			heard.push_back(std::move(line));
+			if (heard.size() > MOST_HEARD) {
+				heard.pop_front();
+			}
+		}
+
+		std::string Heard(RE::FormID a_id)
+		{
+			std::scoped_lock l{ heardLock };
+			std::string      out;
+			if (const auto it = heardBy.find(a_id); it != heardBy.end()) {
+				for (const auto& event : it->second) {
+					out += ' ' + event;
+				}
+			}
+			return out;
+		}
+
 		// What asked a graph event or a weapon state change, for the rig's log: own calls (this plugin's) are marked.
 		thread_local int ownCalls = 0;
 		struct Own
@@ -731,6 +760,8 @@ namespace RemotePlayers
 		SpecialIdleFn              originalSpecialIdle = nullptr;
 		std::vector<std::pair<std::uint32_t, RE::FormID>> otherIdles;  // under lock
 		std::atomic<std::uint64_t> posesKept{ 0 };  // picks not made for stand-ins and copies (dev `standins`: posesKept=)
+		std::atomic<std::uint64_t> drivenKept{ 0 };  // StartIdleAnimationDriven turned away from stand-ins (dev `standins`: drivenKept=)
+		std::atomic<std::uint64_t> drivenKeptCopies{ 0 };  // and from copies of NPCs (drivenKeptCopies=)
 		std::atomic<std::uint64_t> freed{ 0 };      // graphs freed by FreeStuck (freed=)
 		std::atomic<std::uint64_t> retold{ 0 };     // sneaks and sprints told again by Compare (retold=)
 
@@ -844,7 +875,7 @@ namespace RemotePlayers
 			bool       stuck = false;
 			bool       isNews = false;
 			std::string last;
-			std::string told;
+			std::string told, heard;
 			{
 				std::scoped_lock l{ lock };
 				const auto       player = players.find(a_player);
@@ -875,6 +906,7 @@ namespace RemotePlayers
 			if (!stuck) {
 				return false;
 			}
+			heard = Heard(a_actor->GetFormID());
 			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			if (!process || !process->high || !process->middleHigh) {
 				return false;
@@ -882,8 +914,8 @@ namespace RemotePlayers
 			const auto idle = process->middleHigh->lastIdlePlayed;
 			const auto count = ++freed;
 			if (count <= 20) {
-				logs::info("Players: player {}'s stand-in {:08X} {}, its graph held by an animation (last idle {:08X}, last told {}): stopped ({} so far):{}", a_player,
-					a_actor->GetFormID(), a_moving ? "glided" : "stood", idle ? idle->GetFormID() : 0, told.empty() ? "nothing" : told, count, GraphReadings(a_actor));
+				logs::info("Players: player {}'s stand-in {:08X} {}, its graph held by an animation (last idle {:08X}, last told {}; its graph got, UTC:{}): stopped ({} so far):{}", a_player,
+					a_actor->GetFormID(), a_moving ? "glided" : "stood", idle ? idle->GetFormID() : 0, told.empty() ? "nothing" : told, heard.empty() ? " nothing" : heard, count, GraphReadings(a_actor));
 			}
 			process->StopCurrentIdle(a_actor, true);
 			return true;
@@ -1552,6 +1584,10 @@ namespace RemotePlayers
 
 		void LetGo(const Grave& a_grave)
 		{
+			{
+				std::scoped_lock h{ heardLock };
+				heardBy.erase(a_grave.id);
+			}
 			std::scoped_lock l{ lock };
 			std::erase_if(retiring, [&](const auto& a_entry) { return a_entry.second == a_grave.id; });
 			CountWatched();
@@ -2443,6 +2479,10 @@ namespace RemotePlayers
 		// Those on their way out go with the world too: the load lets go of every reference this game placed.
 		retiring.clear();
 		graveyard.clear();
+		{
+			std::scoped_lock h{ heardLock };
+			heardBy.clear();
+		}
 		lost.Clear();  // the loaded save's own are named by its co-save (AfterLoad)
 		CountWatched();
 	}
@@ -2798,6 +2838,9 @@ namespace RemotePlayers
 
 	void TraceEvent(RE::TESObjectREFR* a_ref, const char* a_event, bool a_taken)
 	{
+		if (a_event && a_ref && IsStandInId(a_ref->GetFormID())) {
+			NoteHeard(a_ref->GetFormID(), a_event, a_taken ? "" : "(turned away)");
+		}
 		if (!a_event || !a_ref || a_ref->GetFormID() < 0xFF000000 || traceLines.load(std::memory_order_relaxed) >= TRACE_MAX || !Watching()) {
 			return;
 		}
@@ -2815,6 +2858,26 @@ namespace RemotePlayers
 		const auto weapon = WeaponOf(actor);
 		logs::info("Players: trace stand-in {:08X} graph event {} {} by {} (weapon state {}, thread {})", actor->GetFormID(), a_event, a_taken ? "taken" : "turned away",
 			ownCalls > 0 ? "us" : "the game", weapon ? static_cast<int>(std::to_underlying(*weapon)) : -1, GetCurrentThreadId());
+	}
+
+	bool KeepsDriven(RE::TESObjectREFR* a_ref, const char* a_event)
+	{
+		if (!a_event || !a_ref || !Watching() || !Gait::KeptFrom(a_event)) {
+			return false;
+		}
+		const auto id = a_ref->GetFormID();
+		if (IsStandInId(id)) {
+			drivenKept.fetch_add(1, std::memory_order_relaxed);
+			NoteHeard(id, a_event, "(kept from it)");
+			return true;
+		}
+		// A copy moved by its runner's states has its legs' values set each frame; one the engine has, or left to its own
+		// AI, has none.
+		if (copies.load(std::memory_order_relaxed) != 0 && drive.Get(static_cast<RE::Actor*>(a_ref), id, Clock::now())) {
+			drivenKeptCopies.fetch_add(1, std::memory_order_relaxed);
+			return true;
+		}
+		return false;
 	}
 
 	bool HoldsOffSheathe(RE::TESObjectREFR* a_ref, const char* a_event)
@@ -2877,8 +2940,8 @@ namespace RemotePlayers
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
 			deleted += grave.deleted ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) lost={} (back={}) driven speed={} direction={} flight={} channels={} posesKept={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} {}",
-			players.size(), standIns.load(), graveyard.size(), disabled, deleted, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) lost={} (back={}) driven speed={} direction={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} {}",
+			players.size(), standIns.load(), graveyard.size(), disabled, deleted, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
 			recelled, recelledMounts, no3dTaken, ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
