@@ -383,10 +383,11 @@ leg_target() {
 # press turns it (SprintHandler, SE 1.7.104 +7B3B40), and the game turns it off again while the stick is not forward or
 # points to the side (+761490). So a press at a standing start, or in the turn onto the leg, is lost, and holding the button
 # does nothing more. The turn onto the leg is read from dir= (the way the player moves from the way they face, 256 to a
-# turn): seen on the rig, presses at 65 and 31 did nothing and one at 246 sprinted, so none further off than SPRINT_DIR.
+# turn): seen on the rig, presses at 65 and 31 did nothing and ones at 246 and 0 sprinted. A walk along the road reads 234
+# to 245 all the way (its facing a little off its path), so SPRINT_DIR is 24: a narrower one never pressed at all.
 # Not sooner than 0.7 s after the last one: a second press before the graph shows the first turns it off.
 # Call it in this shell, not in $(): it keeps the time. The pad's reply is in SPRINT_REPLY, empty when nothing was pressed.
-SPRINT_PRESSED=0; SPRINT_REPLY=""; SPRINT_DIR=${SPRINT_DIR:-12}
+SPRINT_PRESSED=0; SPRINT_REPLY=""; SPRINT_DIR=${SPRINT_DIR:-24}
 sprint_press() {
 	SPRINT_REPLY=""
 	local now=${EPOCHREALTIME/[.,]/}; now=$((now / 1000))
@@ -684,6 +685,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "sprint_press: a running player gets the press" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=370 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
 	t "sprint_press: not while the player still turns onto the leg" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=31 graphSprint=0'; echo "$SPRINT_REPLY")" ""
 	t "sprint_press: one who runs nearly the way they face gets it" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=246 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
+	t "sprint_press: one who runs along the road, its facing a little off its path, gets it" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=234 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
 	t "sprint_press: none while the sprint is asked for and not shown yet" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=0 graphSprint=0 sprintAsked=1'; echo "$SPRINT_REPLY")" ""
 	printf 'h\n1,0,0,0,300,0,0,0,300,0,m---,unseen\n2,9,0,0,300,9,0,0,300,0,m---,60\n3,18,0,0,300,18,0,0,300,0,m---,0\n' > "$d/unseen.csv"
 	t "move_stats: legs out of view are not judged" "$(st=$(move_stats "$d/unseen.csv" | tr '\n' ' '); echo "$(field moving "$st"),$(field legs "$st"),$(field unseen "$st")")" 3,50,1
