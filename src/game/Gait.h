@@ -166,6 +166,16 @@ namespace Gait
 		int                              tries = 0;
 	};
 
+	// An event of the engine's own that a stand-in's graph is not to get. When a pose is stopped at once (+6F0E30), or by
+	// whatever else sets its process' one-second timer (MiddleHigh +200), the engine's next updates send an actor that
+	// follows no path StartIdleAnimationDriven (+725EF0): its graph is an animation's then, not its walk's. A stand-in
+	// never follows a path, so it got that while its friend walked. Turned away, the engine lets the timer run out.
+	[[nodiscard]] inline bool KeptFrom(std::string_view a_event)
+	{
+		constexpr std::string_view DRIVEN = "StartIdleAnimationDriven";
+		return std::ranges::equal(a_event, DRIVEN, [](char a_left, char a_right) { return (a_left | 0x20) == (a_right | 0x20); });
+	}
+
 	// What the graph shows when it turned a_refused away out of a step from a_was to a_shown. A start it did not take is
 	// not shown, and is sent again. A stop it did not take had nothing to stop (a walk that stops ends the sprint too): it
 	// is done, or it would be sent again every frame and the rest would stay shown with it.

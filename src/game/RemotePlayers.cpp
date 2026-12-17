@@ -109,6 +109,7 @@ namespace RemotePlayers
 			Gait::DriftWatch  sneakDrift, sprintDrift, airDrift;  // under lock
 			Gait::Air         air;        // under lock: how it goes up and down while off the ground
 			std::string       lastTold;   // under lock: the last event its graph was sent
+			std::deque<std::string> heard;  // under lock: the last events its graph got, whoever sent them (GraphEventHook)
 		};
 
 		std::mutex                                lock;  // players' buffers and graph state, byActor and retiring
@@ -388,6 +389,7 @@ namespace RemotePlayers
 		constexpr std::size_t IDLE_PICK_CALL = 0x2023;  // of +704C70: the call of +6F22F0 (Skyrim SE 1.7.104, +706C93)
 		using IdlePickFn = void (*)(RE::AIProcess*, RE::Actor*);
 		IdlePickFn                 originalIdlePick = nullptr;
+		std::atomic<std::uint64_t> drivenKept{ 0 };  // StartIdleAnimationDriven turned away (dev `standins`: drivenKept=)
 		std::atomic<std::uint64_t> posesKept{ 0 };  // picks not made for stand-ins (dev `standins`: posesKept=)
 		std::atomic<std::uint64_t> freed{ 0 };      // graphs freed by FreeStuck (freed=)
 		std::atomic<std::uint64_t> retold{ 0 };     // sneaks and sprints told again by Compare (retold=)
@@ -416,6 +418,43 @@ namespace RemotePlayers
 			originalIdlePick(a_process, a_actor);
 		}
 
+		// ---- the graph event hook: IAnimationGraphManagerHolder::NotifyAnimationGraph of every Character ----
+		// The holder's vtable is Character's fourth (TESObjectREFR's bases: TESForm, BSHandleRefObject,
+		// BSTEventSink<BSAnimationGraphEvent>, IAnimationGraphManagerHolder); slot 1 is the notify, for whoever sends.
+		using NotifyFn = bool (*)(RE::IAnimationGraphManagerHolder*, const RE::BSFixedString&);
+		NotifyFn              originalNotify = nullptr;
+		constexpr std::size_t MOST_HEARD = 6;
+
+		bool GraphEventHook(RE::IAnimationGraphManagerHolder* a_this, const RE::BSFixedString& a_event)
+		{
+			const auto name = a_event.c_str();
+			if (!name || watched.load(std::memory_order_relaxed) == 0) {
+				return originalNotify(a_this, a_event);
+			}
+			const auto actor = static_cast<RE::Actor*>(static_cast<RE::TESObjectREFR*>(a_this));
+			{
+				std::scoped_lock l{ lock };
+				if (!IsOurs(actor)) {
+					// not a stand-in: below, without the lock
+				} else if (Gait::KeptFrom(name)) {
+					drivenKept.fetch_add(1, std::memory_order_relaxed);
+					return false;
+				}
+			}
+			const bool       taken = originalNotify(a_this, a_event);
+			std::scoped_lock l{ lock };
+			if (const auto it = byActor.find(actor); it != byActor.end()) {
+				if (const auto player = players.find(it->second); player != players.end() && player->second.standInId == actor->GetFormID()) {
+					auto& heard = player->second.heard;
+					heard.push_back(std::format("{:%T}:{}{}", std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now()), name, taken ? "" : "(turned away)"));
+					if (heard.size() > MOST_HEARD) {
+						heard.pop_front();
+					}
+				}
+			}
+			return taken;
+		}
+
 		// The one call is put to ours only if it is the call it should be: in another version of the game it may not be.
 		bool HookIdlePick()
 		{
@@ -439,7 +478,7 @@ namespace RemotePlayers
 		{
 			bool driven = false;
 			(void)a_actor->GetGraphVariableBool(Name("bAnimationDriven"), driven);
-			std::string told;
+			std::string told, heard;
 			{
 				std::scoped_lock l{ lock };
 				const auto       player = players.find(a_player);
@@ -447,6 +486,9 @@ namespace RemotePlayers
 					return false;
 				}
 				told = player->second.lastTold;
+				for (const auto& event : player->second.heard) {
+					heard += ' ' + event;
+				}
 			}
 			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			if (!process || !process->high || !process->middleHigh) {
@@ -455,8 +497,8 @@ namespace RemotePlayers
 			const auto idle = process->middleHigh->lastIdlePlayed;
 			const auto count = ++freed;
 			if (count <= 20) {
-				logs::info("Players: player {}'s stand-in {:08X} glided, its graph held by an animation (last idle {:08X}, last told {}): stopped ({} so far):{}", a_player,
-					a_actor->GetFormID(), idle ? idle->GetFormID() : 0, told.empty() ? "nothing" : told, count, GraphReadings(a_actor));
+				logs::info("Players: player {}'s stand-in {:08X} glided, its graph held by an animation (last idle {:08X}, last told {}; its graph got, UTC:{}): stopped ({} so far):{}", a_player,
+					a_actor->GetFormID(), idle ? idle->GetFormID() : 0, told.empty() ? "nothing" : told, heard.empty() ? " nothing" : heard, count, GraphReadings(a_actor));
 			}
 			process->StopCurrentIdle(a_actor, true);
 			return true;
@@ -893,6 +935,8 @@ namespace RemotePlayers
 		}
 		hooked = true;
 		HookIdlePick();
+		REL::Relocation<std::uintptr_t> holder{ RE::VTABLE_Character[3] };
+		(void)VtableHook::Put<NotifyFn>(holder.address(), 1, &GraphEventHook, originalNotify, "graph events of characters");
 		ActorEngine::Install();  // without it, stand-ins are placed each frame as before
 		// Without these, stand-ins are placed and moved as before; their legs stand still.
 		REL::Relocation<std::uintptr_t> speedChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorSpeedChannel_[0] };
@@ -1168,8 +1212,8 @@ namespace RemotePlayers
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
 			deleted += grave.deleted ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) lost={} (back={}) driven speed={} direction={} channels={} posesKept={} freed={} retold={} from={} {}", players.size(),
-			standIns.load(), graveyard.size(), disabled, deleted, lost.Ids().size(), lostBack, speedsDriven.load(), directionsDriven.load(), drive.Size(), posesKept.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", ActorEngine::Describe());
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) lost={} (back={}) driven speed={} direction={} channels={} posesKept={} drivenKept={} freed={} retold={} from={} {}", players.size(),
+			standIns.load(), graveyard.size(), disabled, deleted, lost.Ids().size(), lostBack, speedsDriven.load(), directionsDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
 		// rig's `forms` step checks an item is on the actor). Read before the lock: the game's inventory has its own.

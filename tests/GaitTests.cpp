@@ -154,3 +154,12 @@ TEST("gait: a sneak or sprint the graph does not show is told again, three times
 	CHECK(!watch.Check(false, false, t0 + 9900ms));
 	CHECK(!watch.Check(false, true, t0 + 10000ms));
 }
+
+TEST("gait: the engine's idle-driven event is kept from a stand-in, its walk's events are not")
+{
+	CHECK(Gait::KeptFrom("StartIdleAnimationDriven"));
+	CHECK(Gait::KeptFrom("startidleanimationdriven"));  // the game's strings are one whatever their case
+	CHECK(!Gait::KeptFrom("StartAnimationDriven"));
+	CHECK(!Gait::KeptFrom("moveStart"));
+	CHECK(!Gait::KeptFrom(""));
+}
