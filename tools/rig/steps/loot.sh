@@ -52,6 +52,7 @@ LOOT_BODY_CELL=${LOOT_BODY_CELL:-Riverwood}        # chickens and dogs, killed b
 LOOT_NEAR=${LOOT_NEAR:-1800}                       # u: how far from each player the containers are looked for
 LOOT_BODY_NEAR=${LOOT_BODY_NEAR:-4000}             # u: ... and the creatures
 LOOT_GOLD=${LOOT_GOLD:-20}                         # gold the VM's player is given and puts in
+LOOT_LEAVE_OUT=${LOOT_LEAVE_OUT:-}                 # legs to leave out of this run, "menu" (6 and 7) and "body" (8): each is a WARN "not tested"
 LOOT_WAIT=${LOOT_WAIT:-10}                         # s: for a move to reach the other game and be made there
 LOOT_GOLD_ID=0000000F                              # Skyrim.esm's gold
 
@@ -328,6 +329,9 @@ loot_free() {
 	return 1
 }
 
+# loot_left_out <leg> <what>: LOOT_LEAVE_OUT names that leg: said as not tested, never passed over in silence
+loot_left_out() { case " $LOOT_LEAVE_OUT " in *" $1 "*) warn "loot: not tested in this run: $2" "left out by LOOT_LEAVE_OUT" ;; *) return 1 ;; esac; }
+
 step_loot() {
 	local list vlist chest free weapon book creature w g=$LOOT_GOLD_ID
 	section "loot: what one player takes from or puts into a container is so in the other's copy"
@@ -354,7 +358,8 @@ step_loot() {
 	loot_again "$chest"
 
 	section "loot: a container the host has open in its menu is not written to until the menu shuts"
-	if free=$(loot_free "$list" "$vlist"); then
+	if loot_left_out menu "the open menu and Take All"; then :
+	elif free=$(loot_free "$list" "$vlist"); then
 		loot_menu_hold "$free"
 
 		section "loot: a Take All that empties a container empties the other's copy of what was taken"
@@ -363,7 +368,8 @@ step_loot() {
 
 
 	section "loot: a body's inventory is shared once dead in both games; a living actor's never"
-	if doors_coc "$LOOT_BODY_CELL"; then
+	if loot_left_out body "a body's inventory"; then :
+	elif doors_coc "$LOOT_BODY_CELL"; then
 		sleep 3
 		list=$(dc host "loot near $LOOT_BODY_NEAR"); vlist=$(dc vm "loot near $LOOT_BODY_NEAR")
 		if creature=$(loot_pick "$list" "$vlist" npc); then
@@ -457,6 +463,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "trade: ... and both copies hold 5 less" "$(get host 0001A6B0 0000000F),$(get vm 0001A6B0 0000000F)" 12,12
 	fake 0; o=$(run 3 loot_trade vm put 0001A6B0 0000000F 7)
 	t "trade: a put not shared fails on the other" "$(grep -c '^FAIL host: its copy of 0001A6B0 holds the 7 of 0000000F the vm put more' <<<"$o")" 1
+	t "left out: the leg named is a warning, not silence" "$(LOOT_LEAVE_OUT="menu body"; warn() { echo "WARN $1"; }; loot_left_out body "bodies" && echo out)" $'WARN loot: not tested in this run: bodies\nout'
+	t "left out: nothing named, nothing left out" "$(LOOT_LEAVE_OUT=; loot_left_out menu "menus" || echo in)" in
 	fake 1; echo 20 > "$FK/host.0001A6B0.0000000F"; o=$(run 4 loot_trade host take 0001A6B0 0000000F 5)
 	t "trade: copies that differ before compare what the move changed" "$(verdicts "$o")" "PASS=2 "
 	t "trade: ... 15 and 5" "$(get host 0001A6B0 0000000F),$(get vm 0001A6B0 0000000F)" 15,5

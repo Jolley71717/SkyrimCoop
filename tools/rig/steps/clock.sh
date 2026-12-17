@@ -183,17 +183,17 @@ clock_wait() {
 
 # clock_follow_leg: the host's wait through midnight, followed by the VM with its date and day count
 clock_follow_leg() {
-	local v0 v1 d0 d1 h0 h1 steps0 day0 lines0 fit hw0 moved
+	local v0 v1 d0 d1 h0 h1 steps0 day0 lines0 fit hw0 moved from
 	clock_console "host: its hour to $CLOCK_START, the scene (console set gamehour)" host "set gamehour to $CLOCK_START" || return
 	clock_expect_together "vm: lined up with the host's hour $CLOCK_START" || return
 	v0=$(clock_of vm); d0=$(field days "$v0"); h0=$(field hour "$v0"); steps0=$(field midnightSteps "$v0"); day0=$(field day "$v0")
 	lines0=$(clock_said vm 'Clock: forward')
-	hw0=$(clock_key host hour)
+	hw0=$(clock_key host hour); from=$SECONDS
 	clock_wait "host: waits $CLOCK_HOURS hours, through midnight" host "$CLOCK_HOURS" || return
 	# The host follows nobody: its own hour moved as far as it waited, or the wait was not the one asked (the rig's input).
 	moved=$(clock_forward "$hw0" "$(clock_key host hour)")
 	if clock_le "$(clock_sum "$CLOCK_HOURS" "-$CLOCK_WAIT_SLACK")" "$moved" && clock_le "$moved" "$(clock_sum "$CLOCK_HOURS" "$CLOCK_WAIT_SLACK")"; then
-		pass "host: its wait made the $CLOCK_HOURS hours asked (it follows nobody)" "hour $hw0 -> $(clock_key host hour), $moved h"
+		pass "host: its wait made the $CLOCK_HOURS hours asked (it follows nobody)" "hour $hw0 -> $(clock_key host hour), $moved h, in $((SECONDS - from)) s at timescale $(clock_key host scale)"
 	else
 		rig_fault input "host: its wait made the $CLOCK_HOURS hours asked" "its hour moved ${moved:-?} h ($hw0 -> $(clock_key host hour)): the Wait menu did not take the pad as asked (its slider, pad right)"; return
 	fi
@@ -212,7 +212,7 @@ clock_runs() { awk -v s="$1" -v t="$2" 'BEGIN{printf "%.3f\n", s * t / 3600}'; }
 
 # clock_own_wait_leg: the VM's own wait runs untouched and is undone after it ends; the host's clock does not move
 clock_own_wait_leg() {
-	local n=$CLOCK_VM_HOURS h0 back0 hostHour lines0 ended0 size from ran
+	local n=$CLOCK_VM_HOURS h0 back0 hostHour lines0 ended0 size from ran real
 	h0=$(clock_key vm hour)
 	if ! clock_le "$(clock_sum "$h0" "$n")" 23.5; then
 		rig_fault state "vm: its wait of $n hours stays within its day" "its hour is ${h0:-?}: the leg needs it before $(clock_sum 23.5 "-$n") (the host's wait leaves it near 1.5)"; return
@@ -231,9 +231,9 @@ clock_own_wait_leg() {
 	fi
 	h0=$(clock_forward "$hostHour" "$(clock_key host hour)")
 	# The host's clock runs on by itself while the VM waits: no more than the real seconds since at its timescale.
-	ran=$(clock_runs $((SECONDS - from)) "$(clock_key host scale)")
-	if clock_le "$h0" "$(clock_sum "$ran" "$CLOCK_SLACK")"; then pass "host: its clock did not move for the VM's wait" "it ran $h0 h meanwhile, by itself up to $ran h"
-	else fail "host: its clock did not move for the VM's wait" "it moved $h0 h, by itself up to $ran h"; fi
+	real=$((SECONDS - from)); ran=$(clock_runs "$real" "$(clock_key host scale)")
+	if clock_le "$h0" "$(clock_sum "$ran" "$CLOCK_SLACK")"; then pass "host: its clock did not move for the VM's wait" "it ran $h0 h in $real s at timescale $(clock_key host scale), by itself up to $ran h"
+	else fail "host: its clock did not move for the VM's wait" "it moved $h0 h in $real s at timescale $(clock_key host scale), by itself up to $ran h"; fi
 }
 
 # clock_scale_leg <host's own timescale>: the host's timescale is the VM's; the VM's own goes into its save and comes back
