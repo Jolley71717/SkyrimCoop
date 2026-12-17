@@ -21,11 +21,15 @@ SMOKE_CELL=${SMOKE_CELL:-Riverwood}      # where both players are put with coc w
 JOIN=${JOIN:-url}                        # url: the VM's Steam is given steam://joinlobby (an invite's path); dev: steam join <id>
 SAVE_NAME=${SAVE_NAME:-SkyrimCoopRig}    # the VM's test save (never the host's)
 NEAR=${NEAR:-1500}                       # units: two players further apart than this are put together again with coc
-# Each mover's legs, "dx,dy,speed[,sprint]" (pad stick 0-1; sprint: lb held the whole leg): a run, a sprint, then two
-# walks, round a rectangle so the scene ends where it began. Each leg ends facing a new way (the facing checks at rest).
-# The sprint leg is twice as long as the run (about 3 s at a sprint), so it gets enough samples to judge.
-MOVE_LEGS_VM=${MOVE_LEGS_VM:-"0,700,1.0 1400,0,1.0,sprint 0,-700,0.35 -1400,0,0.35"}
-MOVE_LEGS_HOST=${MOVE_LEGS_HOST:-"1400,0,1.0 0,-700,1.0,sprint -1400,0,0.35 0,700,0.35"}
+# Each mover's legs, "x,y,speed[,sprint]" (pad stick 0-1). "@x,y" is a place in the world, "dx,dy" is counted from where
+# the player stands. The default legs are places in Riverwood, on or close to lines a player has walked on the rig:
+# north from where coc puts them, then along the road. Counted from the player, the legs met a fence or a house whenever
+# the start was a little off, and a second attempt began where the first had stuck. From a place, an attempt goes back to
+# the route. The host's lane is 130 u south of the VM's and it never goes north of it, so neither walks into the other's
+# stand-in at rest. Runs, a sprint along the road, then two walks back; the host's last one stops short of where its first
+# leg ends, so that leg is a real one when the route is walked again. Another SMOKE_CELL needs its own legs.
+MOVE_LEGS_VM=${MOVE_LEGS_VM:-"@17290,-46700,1.0 @17290,-47347,1.0 @18550,-47347,1.0,sprint @17900,-47347,0.35 @17290,-47347,0.35"}
+MOVE_LEGS_HOST=${MOVE_LEGS_HOST:-"@17290,-47480,1.0 @18550,-47480,1.0,sprint @17900,-47480,0.35 @17600,-47480,0.35"}
 # The limits a stand-in is held to. A friend's state is drawn about 100 ms late (src/game/StateBuffer.h), about 40 u at a
 # run; the samples of the two games are not taken at the same moment either.
 LIMIT_REST=${LIMIT_REST:-60}            # u: the stand-in from its friend once both stand still
@@ -320,26 +324,45 @@ step_move() {
 }
 step_move_vm() { step_move vm; }
 step_move_host() { step_move host; }
-# move_leg <mover> <watcher> "dx,dy,speed[,sprint]" <label>
+# leg_target <leg's x> <its y> <the player's "x y z">: the place "x y" the leg ends at
+leg_target() {
+	if [[ $1 == @* ]]; then echo "${1#@} $2"
+	else awk -v p="$3" -v dx="$1" -v dy="$2" 'BEGIN{split(p, a, " "); printf "%.0f %.0f\n", a[1]+dx, a[2]+dy}'; fi
+}
+# sprint_press <mover> <its where reply>: taps lb when the mover runs but does not sprint. The game's sprint is a toggle: one
+# press turns it (SprintHandler, SE 1.7.104 +7B3B40), and the game turns it off again while the stick is not forward or
+# points to the side (+761490). So a press at a standing start, or in the turn onto the leg, is lost, and holding the button
+# does nothing more. Not sooner than 0.7 s after the last one: a second press before the graph shows the first turns it off.
+# Call it in this shell, not in $(): it keeps the time. The pad's reply is in SPRINT_REPLY, empty when nothing was pressed.
+SPRINT_PRESSED=0; SPRINT_REPLY=""
+sprint_press() {
+	SPRINT_REPLY=""
+	local now=${EPOCHREALTIME/[.,]/}; now=$((now / 1000))
+	[ "$(field graphSprint "$2")" = 1 ] && return 0
+	_cmp "$(field speed "$2")" '>' 100 || return 0
+	[ $((now - SPRINT_PRESSED)) -ge 700 ] || return 0
+	SPRINT_PRESSED=$now
+	SPRINT_REPLY=$(dc "$1" 'pad button lb 150'); SPRINT_REPLY=${SPRINT_REPLY:-no reply}
+}
+# move_leg <mover> <watcher> "x,y,speed[,sprint]" <label>
 move_leg() {
-	local mover=$1 watcher=$2 label=$4 dx dy speed how p0 tx ty r f k mp sp m s st want st0 stats a b radius=20
+	local mover=$1 watcher=$2 label=$4 dx dy speed how p0 tx ty r f k mp sp m s st want st0 stats a b radius=60
 	IFS=, read -r dx dy speed how <<<"$3"
 	[ "$how" = sprint ] && { label="$label (sprint)"; radius=80; }   # a sprint turns wide: a wider arrival, no circling
 	p0=$(pos_of "$mover"); [ -n "$p0" ] || { rig_broken game "$label: the walk" "$mover's player has no place ($(dc "$mover" where | cut -c1-80))"; return; }
-	read -r tx ty < <(awk -v p="$p0" -v dx="$dx" -v dy="$dy" 'BEGIN{split(p, a, " "); printf "%.0f %.0f\n", a[1]+dx, a[2]+dy}')
+	read -r tx ty < <(leg_target "$dx" "$dy" "$p0")
 	want=$(dist2 "$p0" "$tx $ty 0")
-	r=$(dc "$mover" "walkto $tx $ty $speed 60 $radius")
+	r=$(dc "$mover" "walkto $tx $ty $speed $radius 60")
 	[[ $r == walking* ]] || { rig_broken input "$label: the walk" "$mover's walkto refused: $r"; return; }
-	# sprint: lb held for the whole leg, over the walk's stick (the walk's end lets go of every button)
-	if [ "$how" = sprint ]; then
-		r=$(dc "$mover" 'pad button lb 30000')
-		[[ $r == button* ]] || { still "$mover"; rig_broken input "$label: the sprint" "$mover's pad refused lb: $r"; return; }
-	fi
 	f=$A_OUT/samples-${label//[ ()]/-}.csv; echo "i,mx,my,mz,mspeed,sx,sy,sz,sgraph,msprint,sshown" > "$f"
 	# a sprint leg is short in time: no pause between its samples (each costs three dev-channel calls)
 	local pause=0.5 most=60; [ "$how" = sprint ] && { pause=0; most=150; }
 	for ((k = 1; k <= most; k++)); do
 		mp=$(dc "$mover" where); sp=$(dc "$watcher" standins)
+		if [ "$how" = sprint ]; then
+			sprint_press "$mover" "$mp"; r=$SPRINT_REPLY
+			[[ -z $r || $r == button* ]] || { still "$mover"; rig_broken input "$label: the sprint" "$mover's pad refused lb: $r"; return; }
+		fi
 		m=$(xyz 'pos=' "$mp"); s=$(xyz ' at=' "$sp"); m=${m:-"  "}; s=${s:-"  "}   # a missing place keeps its three columns
 		echo "$k,${m// /,},$(field speed "$mp"),${s// /,},$(field graphSpeed "$sp"),$(field graphSprint "$mp"),$(field shown "$sp")" >> "$f"
 		st=$(dc "$mover" walkto); [[ $st == "not walking"* ]] && break
@@ -372,12 +395,12 @@ move_leg() {
 	expect_eq "$label: at rest, the stand-in shows no sprint" "$(field shown "$(dc "$watcher" standins)" | tr -cd 'r')" ""
 }
 
-# sprint_judge <label> <mover> <move_stats line>: a sprint leg's check. The hold is the rig's input: a mover that never
+# sprint_judge <label> <mover> <move_stats line>: a sprint leg's check. The press is the rig's input: a mover that never
 # sprinted is a rig fault, as a walk that never got going, and so are too few sprinting samples to judge a share (one or
 # two samples that fall in the ~100 ms before the stand-in shows it would be a coin toss, not the mod's failure).
 sprint_judge() {
 	local n; n=$(field sprinting "$3")
-	if ! is_num "$n" || [ "$n" = 0 ]; then rig_fault input "$1: the sprint" "lb held, but the $2's graphSprint never read 1"
+	if ! is_num "$n" || [ "$n" = 0 ]; then rig_fault input "$1: the sprint" "lb pressed while it ran, but the $2's graphSprint never read 1"
 	elif [ "$n" -lt "$MIN_SPRINT_SAMPLES" ]; then rig_fault input "$1: the sprint" "too few sprinting samples ($n, fewer than $MIN_SPRINT_SAMPLES) to judge"
 	else expect_ge "$1: the stand-in sprints while its friend sprints (shown r)" "$(field sprintshown "$3")" "$LIMIT_SPRINT" "% of $n samples"; fi
 }
@@ -557,6 +580,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "move_stats: mean" "$(field mean "$st")" 26
 	t "move_stats: max" "$(field max "$st")" 40
 	t "move_stats: moving samples" "$(field moving "$st")" 3
+	t "leg_target: counted from the player" "$(leg_target 0 700 '100.4 -200 5')" "100 500"
+	t "leg_target: a place" "$(leg_target @17290 -47347 '100 -200 5')" "17290 -47347"
+	t "sprint_press: not before the player runs" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=20 graphSprint=0'; echo "$SPRINT_REPLY")" ""
+	t "sprint_press: a running player gets the press" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=370 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
+	t "sprint_press: a sprinting player gets none (it would end the sprint)" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=500 graphSprint=1'; echo "$SPRINT_REPLY")" ""
+	t "sprint_press: no second press within 0.7 s" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=370 graphSprint=0'; sprint_press vm 'speed=370 graphSprint=0'; echo "$SPRINT_REPLY")" ""
 	t "move_stats: legs % (a 'none' graph read counts as still)" "$(field legs "$st")" 67
 	printf 'i,mx,my,mz,mspeed,sx,sy,sz,sgraph\n' > "$d/none.csv"
 	t "move_stats: no samples" "$(field n "$(move_stats "$d/none.csv")")" 0
