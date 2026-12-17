@@ -179,7 +179,8 @@ namespace Effects
 		const auto av = base ? static_cast<std::int32_t>(std::to_underlying(base->data.primaryAV)) : -1;
 		// A spell, enchantment or poison our player made (a run-time form): no other game has it, taken here as before.
 		const bool madeHere = a_data.magicItem && FormIds::IsRuntime(a_data.magicItem->GetFormID());
-		const auto route = EffectRules::OnCopy(a_archetype, av, madeHere);
+		const bool recovers = base && base->data.flags.all(RE::EffectSetting::EffectSettingData::Flag::kRecover);
+		const auto route = EffectRules::OnCopy(a_archetype, av, madeHere, recovers);
 		if (route == EffectRules::Route::kHere) {
 			return false;
 		}

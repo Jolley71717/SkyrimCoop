@@ -25,6 +25,7 @@
 #include "game/Riding.h"
 #include "game/Downed.h"
 #include "game/Pairs.h"
+#include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
@@ -719,6 +720,7 @@ namespace Session
 		Knocks::Clear();  // actors held by a knock let go (their Paralysis values taken back)
 		Pairs::Clear();   // actors held by a pair let go first
 		Effects::Clear();
+		Damage::Clear();
 		Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
 		Reactions::Clear();
 		Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there

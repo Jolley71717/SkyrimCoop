@@ -4,6 +4,7 @@
 #include "FormIds.h"
 #include "game/CellKeep.h"
 #include "game/CopyHealth.h"
+#include "game/Damage.h"
 #include "game/Furniture.h"
 #include "game/PairRules.h"
 #include "game/Pairs.h"
@@ -405,8 +406,7 @@ namespace NpcSync
 			}
 
 			// The hit's kind, as Protocol::NpcHitFlags: a spell's (a spell, a scroll, an enchantment, a poison, an
-			// ingredient, or a staff's) is said so. It explains one drop as a blow's does; what its lasting effects take
-			// after is judged by OurDrainOn, as they tick, never by a window after it.
+			// ingredient, or a staff's) is said so. How much our player took is counted apart, as the engine takes it (Damage.h).
 			static std::uint8_t FlagsOf(const RE::TESHitEvent& a_event)
 			{
 				using Flag = RE::TESHitEvent::Flag;
@@ -2023,7 +2023,8 @@ namespace NpcSync
 			if (!values) {
 				return;
 			}
-			const auto change = CopyHealth::ChangeTo(a_share, a_max, values->GetActorValue(RE::ActorValue::kHealth));
+			const Damage::OnWord word;  // no one's damage
+			const auto           change = CopyHealth::ChangeTo(a_share, a_max, values->GetActorValue(RE::ActorValue::kHealth));
 			if (change > 0.0f) {
 				values->RestoreActorValue(RE::ActorValue::kHealth, change);
 			} else if (change < 0.0f) {
@@ -2044,38 +2045,15 @@ namespace NpcSync
 			return a_hold.get();
 		}
 
-		// What our player's lasting effects on a_actor take from its health a second, as a share of a_most: each active
-		// harmful effect our player cast on its health that lasts (a burn, a poison, an enchantment's, a concentration
-		// spell's), at its magnitude (health a second, its resistances counted). An instant one comes with its hit event.
-		// Another's effects (a follower's, a summon's, a trap's) are not ours: what they take is the runner's game's to deal.
-		float OurDrainOn(RE::Actor* a_actor, float a_most, RE::PlayerCharacter* a_player)
+		// What our player took from a_actor since the last look, as shares of a_most (Damage.h; none: not counted here).
+		std::optional<CopyHealth::OurDamage> OursOn(const RE::Actor* a_actor, float a_most)
 		{
-			const auto target = a_actor ? a_actor->AsMagicTarget() : nullptr;
-			if (!target || !a_player || !std::isfinite(a_most) || a_most <= 0.0f) {
-				return 0.0f;
+			auto ours = Damage::TakeOurs(a_actor->GetFormID());
+			if (ours) {
+				ours->blow /= a_most;
+				ours->effect /= a_most;
 			}
-			const auto ours = a_player->GetHandle();
-			float      perSecond = 0.0f;
-			target->VisitActiveEffects([&](RE::ActiveEffect* a_effect) {
-				using Flag = RE::ActiveEffect::Flag;
-				using Archetype = RE::EffectSetting::Archetype;
-				if (!a_effect || a_effect->flags.any(Flag::kInactive) || a_effect->flags.any(Flag::kDispelled) || a_effect->caster != ours) {
-					return RE::BSContainer::ForEachResult::kContinue;
-				}
-				const auto base = a_effect->GetBaseObject();
-				if (!base || !base->IsDetrimental()) {
-					return RE::BSContainer::ForEachResult::kContinue;
-				}
-				const auto archetype = base->GetArchetype();
-				const bool drains = archetype == Archetype::kValueModifier || archetype == Archetype::kDualValueModifier || archetype == Archetype::kAbsorb;
-				const bool onHealth = base->data.primaryAV == RE::ActorValue::kHealth || (archetype == Archetype::kDualValueModifier && base->data.secondaryAV == RE::ActorValue::kHealth);
-				const bool lasts = a_effect->duration > 0.0f || (a_effect->spell && a_effect->spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration);
-				if (drains && onHealth && lasts && std::isfinite(a_effect->magnitude)) {
-					perSecond += std::fabs(a_effect->magnitude);
-				}
-				return RE::BSContainer::ForEachResult::kContinue;
-			});
-			return perSecond / a_most;
+			return ours;
 		}
 
 		// Our player and a_actor in one kill move together: each in a kill move, one the other's partner (its process's
@@ -2134,7 +2112,8 @@ namespace NpcSync
 							values->RestoreActorValue(RE::ActorValue::kHealth, 1.0f - health);
 						}
 					}
-					const bool ours = player && a_attacker == player;
+					// Our player's: their blow, or a burn of theirs the engine names no attacker for (an effect not flagged hostile).
+					const bool ours = player && (a_attacker == player || (!a_attacker && Damage::InOurEffect()));
 					// Essential here (read after a KillEssential has taken the flag off): the engine's refusal, owing
 					// nothing; Skyrim alone would only knock it down.
 					const bool refusedHere = noBlow && !CopyHealth::OwesScriptKill(a_this->IsEssential());
@@ -2381,13 +2360,13 @@ namespace NpcSync
 				} else {
 					owed = LookHeld(one.id, copy.RunnersWord().has_value(), actor->IsEssential(), a_now);
 				}
-				// What our player's lasting effects on it take, and whether our player killed it: only those of ours count.
+				// What our player took from it, and whether our player killed it: only what is ours counts.
 				const CopyHealth::Seen seen{ .share = CopyHealth::ShareOf(HealthOf(actor.get()), max),
 					.dead = dead,
 					.inKillMove = actor->IsInKillMove(),
 					.crashing = one.crashing,
 					.floor = 1.0f / max,
-					.ourDrain = dead ? 0.0f : OurDrainOn(actor.get(), max, player),
+					.ourDamage = OursOn(actor.get(), max),
 					.killedByUs = killer && player && killer == player,
 					.heldByUs = owed.byUs,
 					.heldScript = owed.script,
@@ -2831,6 +2810,7 @@ namespace NpcSync
 				actor->KillImpl(script && (hit.flags & Protocol::kHitKilling) == 0 ? nullptr : by, damage, true, false);  // killed first, so the friend is its killer
 			}
 			if (const auto values = actor->AsActorValueOwner(); values && damage > 0.0f) {
+				const Damage::OnWord word;                                  // the friend's, counted in their game
 				values->DamageActorValue(RE::ActorValue::kHealth, damage);  // an essential one goes down
 			}
 			answer.verdict = Protocol::HitVerdict::kApplied;
@@ -3330,7 +3310,7 @@ namespace NpcSync
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} healthsSent={} healthsIn={} deathsSent={} "
 				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
-				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={}",
+				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsPlaced, counts.spawnsTaken, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
@@ -3339,7 +3319,7 @@ namespace NpcSync
 				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
 				healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(),
-				scriptKillsRefused.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted);
+				scriptKillsRefused.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again);
 		}
 		// One line per NPC: `npcs list`, or `npcs <form id>` for one. Its local form id, who runs it, its kind, where its
 		// actor is here (at=) and, for a copy, where its runner's state puts it (target=) and how far apart they are.

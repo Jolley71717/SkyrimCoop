@@ -1,0 +1,291 @@
+#include "game/Damage.h"
+
+#include "DevLine.h"
+#include "game/DamageRules.h"
+#include "game/NpcSync.h"
+#include "game/RemotePlayers.h"
+#include "game/VtableHook.h"
+
+#include <array>
+#include <atomic>
+#include <charconv>
+#include <cmath>
+#include <format>
+#include <map>
+#include <mutex>
+#include <unordered_map>
+
+namespace Damage
+{
+	namespace
+	{
+		using Clock = std::chrono::steady_clock;
+		using DamageRules::By;
+		using DamageRules::Counted;
+		using DamageRules::Dealer;
+		using DamageRules::On;
+
+		// The effect changing a value on this thread now (ModifyHook), innermost last.
+		struct Now
+		{
+			RE::ActiveEffect* effect = nullptr;
+			bool              lasting = false;
+			bool              recovers = false;
+		};
+		thread_local Now  now;
+		thread_local bool onWord = false;
+
+		// What our player took from each copy, in points, until NpcSync's next look at it.
+		struct Taken
+		{
+			CopyHealth::OurDamage points;
+			Clock::time_point     at{};
+		};
+		constexpr std::size_t                 MAX_COPIES = 512;
+		constexpr auto                        KEPT = std::chrono::seconds{ 10 };  // not looked at for this long (it left): forgotten
+		std::mutex                            lock;
+		std::unordered_map<RE::FormID, Taken> taken;
+		std::atomic<bool>                     counting{ false };
+
+		// Every kind of loss seen: the times and the points. And, per actor, by dealer, for the rig (bounded).
+		struct Cell
+		{
+			std::uint64_t times = 0;
+			double        points = 0;
+		};
+		template <class E>
+		constexpr std::size_t Size = static_cast<std::size_t>(E::kCount);
+		std::array<std::array<std::array<Cell, Size<By>>, Size<On>>, Size<Dealer>> cells{};  // under lock
+		constexpr std::size_t                                                      MAX_ACTORS = 256;
+		std::map<RE::FormID, std::array<std::array<Cell, Size<By>>, Size<Dealer>>> perActor;  // under lock
+		std::atomic<std::uint64_t>                                                 recovering{ 0 };  // losses an effect gives back as it ends
+
+		Dealer DealerOf(const RE::Actor* a_actor)
+		{
+			if (!a_actor) {
+				return Dealer::kNobody;
+			}
+			if (a_actor->IsPlayerRef()) {
+				return Dealer::kOurPlayer;
+			}
+			if (RemotePlayers::IsStandInId(a_actor->GetFormID())) {
+				return Dealer::kStandIn;
+			}
+			return NpcSync::OthersCopy(a_actor) ? Dealer::kCopy : Dealer::kRunHere;
+		}
+
+		On OnOf(const RE::Actor* a_actor)
+		{
+			if (a_actor->IsPlayerRef()) {
+				return On::kOurPlayer;
+			}
+			if (RemotePlayers::IsStandInId(a_actor->GetFormID())) {
+				return On::kStandIn;
+			}
+			return NpcSync::OthersCopy(a_actor) ? On::kCopy : On::kRunHere;
+		}
+
+		// ValueModifierEffect::ModifyActorValue (slot 0x20): +5E7630 for a value modifier, an absorb, an accumulating, a peak
+		// and a target's value modifier; +5C6C20 for a dual one (it calls the first per value) and +5E6CE0 for one with
+		// conditions. Each class has its own table, so each gets its own hook.
+		constexpr std::size_t MODIFY_INDEX = 0x20;
+		using ModifyFn = void (*)(RE::ValueModifierEffect*, RE::Actor*, float, RE::ActorValue);
+		constexpr std::size_t           EFFECT_CLASSES = 7;
+		std::array<ModifyFn, EFFECT_CLASSES> originalModify{};
+
+		template <std::size_t I>
+		void ModifyHook(RE::ValueModifierEffect* a_this, RE::Actor* a_actor, float a_value, RE::ActorValue a_which)
+		{
+			const auto before = now;
+			const auto base = a_this ? a_this->GetBaseObject() : nullptr;
+			const bool held = a_this && a_this->spell && a_this->spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
+			now = { .effect = a_this,
+				.lasting = a_this && (a_this->duration > 0.0f || held),
+				.recovers = base && base->data.flags.all(RE::EffectSetting::EffectSettingData::Flag::kRecover) };
+			originalModify[I](a_this, a_actor, a_value, a_which);
+			now = before;
+		}
+
+		// Actor::HandleHealthDamage (slot 0x104, +6CC3D0): called once for each loss of health, after the value changed
+		// (+6C5220), with the attacker (or none) and the final amount, and what kills an actor whose health is gone.
+		constexpr std::size_t HEALTH_DAMAGE_INDEX = 0x104;
+		using HealthDamageFn = void (*)(RE::Actor*, RE::Actor*, float);
+		HealthDamageFn originalCharacter = nullptr;
+		HealthDamageFn originalPlayer = nullptr;
+
+		void Note(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage)
+		{
+			if (!a_this || onWord || a_damage == 0.0f || !std::isfinite(a_damage) || !counting.load(std::memory_order_relaxed)) {
+				return;
+			}
+			RE::NiPointer<RE::Actor> caster;
+			auto                     dealer = a_attacker;
+			if (!dealer && now.effect) {
+				caster = now.effect->caster.get();  // the engine names no attacker for an effect not flagged hostile
+				dealer = caster.get();
+			}
+			const auto from = DealerOf(dealer);
+			const auto on = OnOf(a_this);
+			const auto by = !now.effect ? By::kBlow : now.lasting ? By::kLasting : By::kEffect;
+			const bool recovers = now.effect && now.recovers;
+			const auto counted = DamageRules::Judge(from, on);
+			const auto points = std::fabs(a_damage);
+			const auto id = a_this->GetFormID();
+			if (recovers) {
+				recovering.fetch_add(1, std::memory_order_relaxed);
+			}
+			std::scoped_lock l{ lock };
+			auto&            cell = cells[static_cast<std::size_t>(from)][static_cast<std::size_t>(on)][static_cast<std::size_t>(by)];
+			++cell.times;
+			cell.points += points;
+			if (perActor.size() < MAX_ACTORS || perActor.contains(id)) {
+				auto& one = perActor[id][static_cast<std::size_t>(from)][static_cast<std::size_t>(by)];
+				++one.times;
+				one.points += points;
+			}
+			if (DamageRules::Adds(counted, recovers) && (taken.size() < MAX_COPIES || taken.contains(id))) {
+				auto& ours = taken[id];
+				(by == By::kBlow ? ours.points.blow : ours.points.effect) += points;
+				ours.at = Clock::now();
+			}
+		}
+
+		void CharacterHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage)
+		{
+			Note(a_this, a_attacker, a_damage);
+			originalCharacter(a_this, a_attacker, a_damage);
+		}
+
+		void PlayerHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage)
+		{
+			Note(a_this, a_attacker, a_damage);
+			originalPlayer(a_this, a_attacker, a_damage);
+		}
+
+		template <std::size_t I>
+		bool HookEffect(REL::VariantID a_vtable, std::string_view a_what)
+		{
+			REL::Relocation<std::uintptr_t> table{ a_vtable };
+			return VtableHook::Slot<ModifyFn>(table.address(), MODIFY_INDEX, &ModifyHook<I>, originalModify[I], "Damage", a_what);
+		}
+	}
+
+	bool Install()
+	{
+		bool effects = HookEffect<0>(RE::VTABLE_ValueModifierEffect[0], "value modifier's change");
+		effects = HookEffect<1>(RE::VTABLE_AbsorbEffect[0], "absorb's change") && effects;
+		effects = HookEffect<2>(RE::VTABLE_AccumulatingValueModifierEffect[0], "accumulating modifier's change") && effects;
+		effects = HookEffect<3>(RE::VTABLE_PeakValueModifierEffect[0], "peak modifier's change") && effects;
+		effects = HookEffect<4>(RE::VTABLE_TargetValueModifierEffect[0], "target modifier's change") && effects;
+		effects = HookEffect<5>(RE::VTABLE_DualValueModifierEffect[0], "dual modifier's change") && effects;
+		effects = HookEffect<6>(RE::VTABLE_ValueAndConditionsEffect[0], "conditional modifier's change") && effects;
+		if (!effects) {
+			logs::warn("Damage: an effect's change is not hooked: a burn the game names no attacker for is not known as our player's, and it counts as a blow");
+		}
+		REL::Relocation<std::uintptr_t> player{ RE::VTABLE_PlayerCharacter[0] };
+		REL::Relocation<std::uintptr_t> character{ RE::VTABLE_Character[0] };
+		if (!VtableHook::Slot<HealthDamageFn>(player.address(), HEALTH_DAMAGE_INDEX, &PlayerHook, originalPlayer, "Damage", "player's health damage")) {
+			logs::warn("Damage: what our player loses is not counted (`damage`)");
+		}
+		counting = VtableHook::Slot<HealthDamageFn>(character.address(), HEALTH_DAMAGE_INDEX, &CharacterHook, originalCharacter, "Damage", "Character health damage");
+		if (!counting) {
+			logs::warn("Damage: what our player takes from a copy is not counted: each drop is judged by its hit event, and a burn after it is not sent");
+		}
+		return counting;
+	}
+
+	void Clear()
+	{
+		std::scoped_lock l{ lock };
+		taken.clear();
+		perActor.clear();
+	}
+
+	std::optional<CopyHealth::OurDamage> TakeOurs(RE::FormID a_copy)
+	{
+		if (!counting) {
+			return std::nullopt;
+		}
+		std::scoped_lock l{ lock };
+		CopyHealth::OurDamage out;
+		if (const auto it = taken.find(a_copy); it != taken.end()) {
+			out = it->second.points;
+			taken.erase(it);
+		}
+		if (!taken.empty()) {
+			const auto at = Clock::now();
+			std::erase_if(taken, [&](const auto& a_one) { return a_one.first != a_copy && at - a_one.second.at > KEPT; });
+		}
+		return out;
+	}
+
+	bool InEffect()
+	{
+		return now.effect != nullptr;
+	}
+
+	bool InOurEffect()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		return now.effect && player && now.effect->caster == player->GetHandle();
+	}
+
+	OnWord::OnWord() :
+		before(onWord)
+	{
+		onWord = true;
+	}
+
+	OnWord::~OnWord()
+	{
+		onWord = before;
+	}
+
+	std::string Command(std::string_view a_args)
+	{
+		const auto       words = DevLine::Words(a_args);
+		std::scoped_lock l{ lock };
+		if (!words.empty() && words[0] == "reset") {
+			cells = {};
+			perActor.clear();
+			recovering = 0;
+			return "counted from nothing";
+		}
+		if (words.size() >= 2 && words[0] == "on") {
+			std::string_view text{ words[1] };
+			if (text.starts_with("0x") || text.starts_with("0X")) {
+				text.remove_prefix(2);
+			}
+			std::uint32_t id = 0;
+			if (std::from_chars(text.data(), text.data() + text.size(), id, 16).ec != std::errc{}) {
+				return "damage on <form id>";
+			}
+			std::string out = std::format("{:08X}:", id);
+			if (const auto it = perActor.find(id); it != perActor.end()) {
+				for (std::size_t d = 0; d < Size<Dealer>; ++d) {
+					for (std::size_t b = 0; b < Size<By>; ++b) {
+						if (const auto& cell = it->second[d][b]; cell.times != 0) {
+							out += std::format(" {}.{}={}/{:.1f}", DamageRules::Name(static_cast<Dealer>(d)), DamageRules::Name(static_cast<By>(b)), cell.times, cell.points);
+						}
+					}
+				}
+			} else {
+				out += " nothing";
+			}
+			return out;
+		}
+		std::string out = std::format("counting={} recovering={}", counting ? 1 : 0, recovering.load());
+		for (std::size_t d = 0; d < Size<Dealer>; ++d) {
+			for (std::size_t o = 0; o < Size<On>; ++o) {
+				for (std::size_t b = 0; b < Size<By>; ++b) {
+					if (const auto& cell = cells[d][o][b]; cell.times != 0) {
+						const auto counted = DamageRules::Judge(static_cast<Dealer>(d), static_cast<On>(o));
+						out += std::format(" {}>{}.{}={}/{:.1f}:{}", DamageRules::Name(static_cast<Dealer>(d)), DamageRules::Name(static_cast<On>(o)),
+							DamageRules::Name(static_cast<By>(b)), cell.times, cell.points, DamageRules::Name(counted));
+					}
+				}
+			}
+		}
+		return out;
+	}
+}

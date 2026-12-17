@@ -10,6 +10,7 @@
 #include "Text.h"
 #include "game/DropSync.h"
 #include "game/Bodies.h"
+#include "game/Damage.h"
 #include "game/Furniture.h"
 #include "game/FriendMarkers.h"
 #include "game/LooseObjects.h"
@@ -205,6 +206,7 @@ namespace
 		if (!DropSync::Install()) {
 			logs::warn("Drops: dropped items are not given in this game; a session still runs");
 		}
+		Damage::Install();  // every loss of health, who dealt it and how (says why if not); before the others' hooks of the same call
 		if (!RemotePlayers::Install()) {
 			logs::warn("Players: no stand-ins in this game (the Character update is not hooked); a session still runs");
 		} else {

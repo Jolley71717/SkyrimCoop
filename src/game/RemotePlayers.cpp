@@ -3,6 +3,7 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/ActorEngine.h"
+#include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Face.h"
 #include "game/FaceRules.h"
@@ -1140,10 +1141,12 @@ namespace RemotePlayers
 		HealthDamageFn        originalCharacterHealthDamage = nullptr;
 		HealthDamageFn        originalPlayerHealthDamage = nullptr;
 
-		// Health a stand-in's blow took here: counted, and given back (its friend's game deals that blow).
-		void AfterHealthDamage(RE::Actor* a_target, RE::Actor* a_attacker, float a_damage)
+		// Health a stand-in's blow took here: counted, and given back (its friend's game deals that blow), before the
+		// engine's own handling of it (+6CC3D0), which kills one whose health is gone. An effect's is let be: the only ones
+		// of a stand-in that take hold are its friend's, put on an NPC we run by their game's word (Effects), and its own.
+		void BeforeHealthDamage(RE::Actor* a_target, RE::Actor* a_attacker, float a_damage)
 		{
-			if (!a_attacker || a_attacker == a_target || a_damage == 0.0f || !Watching()) {
+			if (!a_attacker || a_attacker == a_target || a_damage == 0.0f || !Watching() || Damage::InEffect()) {
 				return;
 			}
 			const float amount = std::abs(a_damage);
@@ -1213,18 +1216,20 @@ namespace RemotePlayers
 			// fall, no kill move), and again after, for anything that handling took. Its friend's game is the one hurt.
 			const bool standIn = a_this && a_damage != 0.0f && watched.load(std::memory_order_relaxed) != 0 && watchedIds.Contains(a_this->GetFormID());
 			float      back = standIn ? GiveBackHealth(a_this) : 0.0f;
+			if (!standIn) {
+				BeforeHealthDamage(a_this, a_attacker, a_damage);
+			}
 			originalCharacterHealthDamage(a_this, a_attacker, a_damage);
 			if (standIn) {
 				back += GiveBackHealth(a_this);
 				CountWound(a_this, a_attacker, a_damage, back);
 			}
-			AfterHealthDamage(a_this, a_attacker, a_damage);
 		}
 
 		void PlayerHealthDamage(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage)
 		{
+			BeforeHealthDamage(a_this, a_attacker, a_damage);
 			originalPlayerHealthDamage(a_this, a_attacker, a_damage);
-			AfterHealthDamage(a_this, a_attacker, a_damage);
 		}
 
 		// A stand-in's blows and casts as the game reports them (dev `actions`: blows=, casts=): what the rig compares with

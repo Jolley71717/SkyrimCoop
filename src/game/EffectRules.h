@@ -89,8 +89,10 @@ namespace EffectRules
 
 	// a_archetype: the effect's kind; a_actorValue: the value it changes (its first; -1 or any for a kind that changes
 	// none); a_madeHere: its spell, enchantment or poison was made in this game as it ran (a player's own enchantment,
-	// poison or potion): no other game has it to put on, so it is taken here as before.
-	[[nodiscard]] constexpr Route OnCopy(std::int32_t a_archetype, std::int32_t a_actorValue, bool a_madeHere = false)
+	// poison or potion): no other game has it to put on, so it is taken here as before; a_recovers: what it changes comes
+	// back as it ends (its Recover flag: a Ravage poison, Marked for Death), so on health it is no damage to add up but a
+	// state of the NPC, its runner's.
+	[[nodiscard]] constexpr Route OnCopy(std::int32_t a_archetype, std::int32_t a_actorValue, bool a_madeHere = false, bool a_recovers = false)
 	{
 		if (a_madeHere) {
 			return Route::kHere;
@@ -103,7 +105,7 @@ namespace EffectRules
 		case kValueAndParts:
 		case kAccumulateMagnitude:
 		case kPeakValueModifier:
-			return a_actorValue == AV_HEALTH ? Route::kHere : Route::kRunner;
+			return a_actorValue == AV_HEALTH && !a_recovers ? Route::kHere : Route::kRunner;
 		// An absorb gives to its caster: our player, here (put on in the runner's game it would give to the stand-in).
 		case kAbsorb:
 		// What makes or moves something in this world, or fills our player's soul gem: ours.

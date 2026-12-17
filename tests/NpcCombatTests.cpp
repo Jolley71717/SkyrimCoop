@@ -549,58 +549,160 @@ TEST("copy health: a spell's hit event explains one drop, as a blow's; a later d
 
 namespace
 {
-	// A copy looked at every 20 ms for a_for, our player's lasting effects on it taking a_drain a second and a_alsoOnce
-	// more on the second look (another's blow): what was sent as ours, and the copy as the game would show it after.
+	// A copy looked at every 20 ms for a_for, our player's lasting effects taking a_drain a second of it, counted as the
+	// engine takes it, and a_alsoOnce more on the second look (another's blow, not counted as ours); then a second with
+	// none. Each hit is answered (applied) after 60 ms if a_answers: what was sent as ours, the hits, the most the runner's
+	// NPC and the copy differed at the end.
 	struct Ticks
 	{
-		float sent = 0;
-		float shown = 1;
-		bool  allSpell = true;
+		float       sent = 0;
+		float       shown = 1;
+		float       runner = 1;
+		std::size_t hits = 0;
+		bool        allSpell = true;
 	};
-}
-static Ticks Tick(Run& a_r, float a_drain, std::chrono::milliseconds a_for, float a_alsoOnce = 0)
-{
-	Ticks out;
-	a_r.Look({ .share = 1.0f, .ourDrain = a_drain });
-	for (auto at = 20ms, i = 0ms; at <= a_for; at += 20ms, i += 20ms) {
-		a_r.t += 20ms;
-		out.shown -= a_drain * 0.02f + (i == 20ms ? a_alsoOnce : 0.0f);
-		const auto step = a_r.Look({ .share = out.shown, .ourDrain = a_drain });
-		if (step.what == Do::kSend) {
-			out.sent += step.hit.share;
-			out.allSpell = out.allSpell && step.hit.flags == Protocol::kHitSpell;
-		} else if (step.what == Do::kSet) {
-			out.shown = step.share;
+
+	Ticks Tick(Run& a_r, float a_drain, std::chrono::milliseconds a_for, float a_alsoOnce = 0, bool a_answers = true)
+	{
+		using Ours = CopyHealth::OurDamage;
+		Ticks                                                           out;
+		std::vector<std::pair<Steady::time_point, Protocol::NpcHit>> coming;
+		a_r.Look({ .share = 1.0f, .ourDamage = Ours{} });
+		for (auto at = 20ms; at <= a_for + 1000ms; at += 20ms) {
+			a_r.t += 20ms;
+			const float took = at <= a_for ? a_drain * 0.02f : 0.0f;
+			out.shown -= took + (at == 40ms ? a_alsoOnce : 0.0f);
+			while (a_answers && !coming.empty() && coming.front().first <= a_r.t) {
+				out.runner -= coming.front().second.share;
+				a_r.copy.Answer(coming.front().second.seq, Verdict::kApplied, out.runner, a_r.counts);
+				coming.erase(coming.begin());
+			}
+			const auto step = a_r.Look({ .share = out.shown, .ourDamage = Ours{ .effect = took } });
+			if (step.what == Do::kSend) {
+				out.sent += step.hit.share;
+				++out.hits;
+				out.allSpell = out.allSpell && step.hit.flags == Protocol::kHitSpell;
+				coming.emplace_back(a_r.t + 60ms, step.hit);
+			} else if (step.what == Do::kSet) {
+				out.shown = step.share;
+			}
 		}
+		return out;
 	}
-	return out;
 }
 
-TEST("copy health: our player's lasting effects on a copy are ours as they tick, their share alone; another's blow then is set back")
+TEST("copy health: what our player's burn takes from a copy is sent whole, however small its ticks and whenever its answers come")
 {
-	// A burn of 2 % a second for two seconds: about 4 % sent, nothing set back.
+	// A burn of 2 % a second for two seconds (0.04 % a frame): all 4 % sent, a few hits, nothing set back, and both games
+	// show the same health after it.
 	Run burn;
 	const auto alone = Tick(burn, 0.02f, 2000ms);
-	CHECK(alone.sent > 0.04f - 2 * CopyHealth::EPSILON);
-	CHECK(alone.sent <= 0.0401f);
+	CHECK(Near(alone.sent, 0.04f));
 	CHECK(alone.allSpell);
+	CHECK(alone.hits <= 9u);
+	CHECK(burn.counts.ticks == alone.hits);
 	CHECK(burn.counts.givenBack == 0u);
 	CHECK(burn.counts.takenBack == 0u);
+	CHECK(Near(alone.runner, 0.96f));
+	CHECK(std::fabs(alone.shown - alone.runner) <= CopyHealth::EPSILON);
 
-	// The same burn while a follower's axe takes 20 %: the axe is never sent as ours (at most the burn's own share and its
-	// margin), and it is set back once it stood.
+	// One so small it never comes to half a percent (a dying flame on a dragon): sent once it is over.
+	Run ember;
+	const auto small = Tick(ember, 0.001f, 1000ms);
+	CHECK(Near(small.sent, 0.001f));
+	CHECK(small.hits == 1u);
+
+	// A hard one (30 % a second): four hits a second at most, whole.
+	Run blaze;
+	const auto hard = Tick(blaze, 0.3f, 2000ms);
+	CHECK(Near(hard.sent, 0.6f));
+	CHECK(hard.hits <= 10u);
+	CHECK(Near(hard.runner, 0.4f));
+}
+
+TEST("copy health: another's blow while our burn ticks is never sent as ours, however near; it is set back")
+{
 	Run axe;
 	const auto mixed = Tick(axe, 0.02f, 2000ms, 0.2f);
-	CHECK(mixed.sent <= 0.02f * 2 * CopyHealth::DRAIN_MARGIN + CopyHealth::EPSILON);
+	CHECK(Near(mixed.sent, 0.04f));
 	CHECK(mixed.allSpell);
-	CHECK(axe.counts.givenBack >= 1u);
-	CHECK(mixed.shown > 0.9f);  // the axe's drop given back: only the burn's ticks stand (sent, in flight)
+	CHECK(axe.counts.givenBack + axe.counts.sent >= 1u);
+	CHECK(std::fabs(mixed.shown - 0.96f) <= CopyHealth::EPSILON);  // the axe's 20 % given back
+
+	// Our own blow in the same frame as a follower's: ours alone goes, with its event's flags.
+	using Ours = CopyHealth::OurDamage;
+	Run both;
+	both.Look({ .share = 1.0f, .ourDamage = Ours{} });
+	const auto blow = both.Look({ .share = 0.6f, .ourDamage = Ours{ .blow = 0.1f } }, both.Hit(Protocol::kHitPower));
+	CHECK(blow.what == Do::kSend);
+	CHECK(Near(blow.hit.share, 0.1f));
+	CHECK(blow.hit.flags == Protocol::kHitPower);
 
 	// No effect of ours on it (a follower's burn, a trap's poison): nothing is ours, every drop is set back.
 	Run theirs;
 	const auto none = Tick(theirs, 0.0f, 500ms, 0.1f);
 	CHECK(none.sent == 0.0f);
-	CHECK(theirs.counts.givenBack >= 1u);
+	CHECK(theirs.counts.givenBack == 1u);
+	CHECK(Near(none.shown, 1.0f));
+}
+
+TEST("copy health: our counted blow is sent however small, in the frame a word comes too, and as the first thing seen of a copy")
+{
+	using Ours = CopyHealth::OurDamage;
+	Run r;
+	r.Look({ .share = 1.0f, .ourDamage = Ours{} });
+	const auto scratch = r.Look({ .share = 0.998f, .ourDamage = Ours{ .blow = 0.002f } });  // a dagger on a dragon
+	CHECK(scratch.what == Do::kSend);
+	CHECK(Near(scratch.hit.share, 0.002f));
+	r.copy.Word(0.5f);
+	const auto inWord = r.Look({ .share = 0.9f, .ourDamage = Ours{ .blow = 0.098f } });
+	CHECK(inWord.what == Do::kSend);
+	CHECK(Near(inWord.hit.share, 0.098f));
+	const auto set = r.Look({ .share = 0.9f, .ourDamage = Ours{} });
+	CHECK(set.what == Do::kSet);
+	CHECK(Near(set.share, 0.5f - 0.1f));
+
+	Run first;  // our arrow lands as the copy is first looked at
+	CHECK(first.Look({ .share = 0.7f, .ourDamage = Ours{ .blow = 0.3f } }).what == Do::kNothing);
+	CHECK(Near(*first.copy.RunnersWord(), 1.0f));
+	const auto said = first.Look({ .share = 0.7f, .ourDamage = Ours{} });
+	CHECK(said.what == Do::kSend);
+	CHECK(Near(said.hit.share, 0.3f));
+}
+
+TEST("copy health: a counted hit the server was too busy for is kept and sent again, never given back; a killing blow closes the count")
+{
+	using Ours = CopyHealth::OurDamage;
+	Run r;
+	r.Look({ .share = 1.0f, .ourDamage = Ours{} });
+	const auto hit = r.Look({ .share = 0.8f, .ourDamage = Ours{ .blow = 0.2f } });
+	REQUIRE(hit.what == Do::kSend);
+	r.copy.Answer(hit.hit.seq, Verdict::kBusy, 0.0f, r.counts);
+	CHECK(r.counts.refused == 0u);
+	CHECK(r.counts.again == 1u);
+	r.t += 20ms;
+	CHECK(r.Look({ .share = 0.8f, .ourDamage = Ours{} }).what == Do::kNothing);
+	r.t += CopyHealth::TICK_EVERY;
+	const auto again = r.Look({ .share = 0.8f, .ourDamage = Ours{} });
+	CHECK(again.what == Do::kSend);
+	CHECK(Near(again.hit.share, 0.2f));
+	r.copy.Answer(again.hit.seq, Verdict::kApplied, 0.8f, r.counts);
+
+	// A burn that takes the last of it: held at one point, the killing blow all it stood at, and nothing after it.
+	const auto kill = r.Look({ .share = 0.001f, .floor = 0.001f, .ourDamage = Ours{ .effect = 0.9f }, .heldByUs = true });
+	CHECK(kill.what == Do::kSend);
+	CHECK((kill.hit.flags & Protocol::kHitKilling) != 0);
+	CHECK(Near(kill.hit.share, 0.8f));
+	r.t += 1s;
+	CHECK(r.Look({ .share = 0.001f, .floor = 0.001f, .ourDamage = Ours{} }).what == Do::kNothing);
+
+	// The ticks that brought it down went a moment before the blow that would have killed it: it is said to die all the same.
+	Run late;
+	late.Look({ .share = 0.1f, .floor = 0.001f, .ourDamage = Ours{} });
+	CHECK(late.Look({ .share = 0.001f, .floor = 0.001f, .ourDamage = Ours{ .effect = 0.1f } }).what == Do::kSend);
+	const auto dies = late.Look({ .share = 0.001f, .floor = 0.001f, .ourDamage = Ours{}, .heldByUs = true });
+	CHECK(dies.what == Do::kSend);
+	CHECK((dies.hit.flags & Protocol::kHitKilling) != 0);
 }
 
 TEST("copy health: a copy our player killed sends its killing blow once, as all it had left, a kill move said so")

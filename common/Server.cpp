@@ -112,9 +112,10 @@ namespace
 		std::optional<Protocol::DropRecord> dropRecordOwed;
 		std::uint64_t                       dropsRefused = 0;
 		bool        toldNotHost = false;
-		// Hits on copies sent on (NpcFates.h): a burst of 64, then 20 a second (a flurry of daggers, a flame spell's
-		// ticks on a few copies). Past it, a hit is answered kBusy, never dropped: the hitter gives the drop back.
-		TokenBucket hitBudget{ 64.0, 20.0 };
+		// Hits on copies sent on (NpcFates.h): a burst of 64, then 60 a second (a flurry of daggers; a wall of flames and
+		// a cloak on fifteen copies, each one's ticks four hits a second). Past it, a hit is answered kBusy, never dropped:
+		// the hitter sends it again (CopyHealth), or gives the drop back.
+		TokenBucket hitBudget{ 64.0, 60.0 };
 		// A player's graph events passed on, each one: a burst of 96, then 48 a second (a player's fight sends a few a
 		// second: a swing is two or three, a cast two). Past it, an event is dropped, never kept: a stand-in shows
 		// the next one.

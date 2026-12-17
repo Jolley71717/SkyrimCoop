@@ -24,6 +24,7 @@
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
+#include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Downed.h"
 #include "game/Pairs.h"
@@ -311,6 +312,13 @@ namespace DevCommands
 			return Effects::Command(a_args);
 		}
 
+		// damage [reset | on <form id>]: every loss of health dealt here, who to whom and how, and what is counted of it
+		// (Damage::Command).
+		std::string DamageCommand(std::string_view a_args)
+		{
+			return Damage::Command(a_args);
+		}
+
 		// knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>]: knockdowns said and
 		// played, actors held by them, asks (Knocks::Command).
 		std::string KnocksCommand(std::string_view a_args)
@@ -446,6 +454,7 @@ namespace DevCommands
 			{ "shots", ShotsCommand },
 			{ "pairs", PairsCommand },
 			{ "effects", EffectsCommand },
+			{ "damage", DamageCommand },
 			{ "downed", DownedCommand },
 			{ "reactions", ReactionsCommand },
 			{ "knocks", KnocksCommand },
