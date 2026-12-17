@@ -6,9 +6,9 @@
 #include <string_view>
 #include <vector>
 
-// What a stand-in's animation graph is told so its legs do what its friend's do: the graph's own variables (Speed,
-// Direction) each frame, given to it through the engine's own channels for them (GaitDrive.h), and its events when the
-// friend starts or stops moving, sneaking, sprinting or jumping. The names are those of Skyrim's character behavior
+// What a stand-in's animation graph is told so its legs do what its friend's do: its speed and direction each frame,
+// given to the engine's own channels for them (GaitDrive.h), which start, stop and turn the walk themselves, and its
+// events when the friend starts or stops sneaking, sprinting or jumping. The names are those of Skyrim's character behavior
 // graph as the game's own movement sends them; whether each is taken is logged on the rig (RemotePlayers' `graph`
 // probe). No game here, so it is unit-tested.
 namespace Gait
@@ -47,7 +47,6 @@ namespace Gait
 				 .sprinting = !a_held && (a_state.flags & Protocol::kSprinting) != 0,
 				 .inAir = inAir && !a_held,
 		};
-		// Sneaking first: it changes which walk the move events start.
 		if (now.sneaking != a_was.sneaking) {
 			step.events.push_back(now.sneaking ? "SneakStart" : "SneakStop");
 		}
@@ -55,9 +54,6 @@ namespace Gait
 			step.events.push_back(now.moving ? "JumpDirectionalStart" : "JumpStandingStart");
 		} else if (!now.inAir && a_was.inAir) {
 			step.events.push_back("JumpLand");
-		}
-		if (now.moving != a_was.moving) {
-			step.events.push_back(now.moving ? "moveStart" : "moveStop");
 		}
 		if (now.sprinting != a_was.sprinting) {
 			step.events.push_back(now.sprinting ? "SprintStart" : "SprintStop");
@@ -69,14 +65,12 @@ namespace Gait
 	}
 
 	// What the graph shows when it turned a_refused away out of a step from a_was to a_shown. A start it did not take is
-	// not shown, and is sent again. A stop it did not take had nothing to stop (the moveStop before a SprintStop ends the
-	// sprint too): it is done, or it would be sent again every frame and the rest would stay shown with it.
+	// not shown, and is sent again. A stop it did not take had nothing to stop (a walk that stops ends the sprint too): it
+	// is done, or it would be sent again every frame and the rest would stay shown with it.
 	[[nodiscard]] inline Shown After(const Shown& a_was, Shown a_shown, const std::vector<std::string_view>& a_refused)
 	{
 		for (const auto event : a_refused) {
-			if (event == "moveStart") {
-				a_shown.moving = a_was.moving;
-			} else if (event == "SneakStart") {
+			if (event == "SneakStart") {
 				a_shown.sneaking = a_was.sneaking;
 			} else if (event == "SprintStart") {
 				a_shown.sprinting = a_was.sprinting;

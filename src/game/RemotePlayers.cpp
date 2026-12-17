@@ -11,6 +11,8 @@
 #include "game/StateBuffer.h"
 #include "game/VtableHook.h"
 
+#include <numbers>
+
 // wingdi.h makes a macro of the name of BGSDefaultObjectManager's own function.
 #undef GetObject
 
@@ -147,14 +149,26 @@ namespace RemotePlayers
 		// high-process actor's movement job (the process lists' movement jobs, then Actor's movement update) sets both
 		// each frame from the actor's movement controller's desired movement, which is none for an actor whose AI never
 		// runs: whatever was set on a stand-in's graph read 0 again at its next update, and its legs stood still while it
-		// slid along. So each poll is hooked: after the engine's, a stand-in's channel holds its friend's value, which
-		// the graph then reads. Nothing else of the actor changes: its movement controller still moves it by nothing.
+		// slid along.
+		//
+		// The polls do more than read (+7C6A10, +7C6D60): as the speed passes 5 a poll puts the default action MoveStart
+		// (0x61) or MoveStop (0x62) in the actor's process' queue, and as the direction changes side MoveForward to MoveRight
+		// (0x66 to 0x69). Once every channel is polled the graph update (+BC0680) has the actor run its queue (+6B62E0,
+		// +6F31A0). Those actions are what starts the walk: they send the graph's event and set its iSyncIdleLocomotion and
+		// iSyncForwardState (+6E2250), and a graph that never had them turns moveStart and SprintStart away and slides.
+		//
+		// So each poll is hooked: for the time of the engine's own poll, a stand-in's process holds its friend's speed and
+		// direction. The engine then gives the graph both, and queues the actions, as for any actor. The process gets its own
+		// back after: its movement controller still moves it by nothing.
 		//
 		// A channel: its vtable at 0, the variable's name at 10, the value the graph is given at 18, the channel's own
 		// data at 20 (ActorSpeedChannel: the last raw speed and the scale), the actor at 28 (Skyrim SE 1.7.104).
 		constexpr std::size_t CHANNEL_POLL_INDEX = 1;
 		constexpr std::size_t CHANNEL_VALUE = 0x18;
+		constexpr std::size_t CHANNEL_SCALE = 0x24;
 		constexpr std::size_t CHANNEL_ACTOR = 0x28;
+		constexpr std::size_t PROCESS_DIRECTION = 0xB8;  // radians, what +6AF1B0 reads
+		constexpr std::size_t PROCESS_SPEED = 0x2A8;     // what +6AF0D0 reads
 		using PollFn = void (*)(void*, bool);
 		PollFn originalSpeedPoll = nullptr;
 		PollFn originalDirectionPoll = nullptr;
@@ -175,26 +189,47 @@ namespace RemotePlayers
 			return actor ? drive.Get(actor, actor->GetFormID(), Clock::now()) : std::nullopt;
 		}
 
-		float& ChannelValue(void* a_channel)
+		float& FloatAt(void* a_object, std::size_t a_offset)
 		{
-			return *reinterpret_cast<float*>(static_cast<std::byte*>(a_channel) + CHANNEL_VALUE);
+			return *reinterpret_cast<float*>(static_cast<std::byte*>(a_object) + a_offset);
+		}
+
+		// The engine's own poll, with a_value in place of what the actor's process holds at a_offset.
+		void PollWith(PollFn a_poll, void* a_channel, bool a_flag, std::size_t a_offset, float a_value)
+		{
+			const auto actor = *reinterpret_cast<RE::Actor* const*>(static_cast<std::byte*>(a_channel) + CHANNEL_ACTOR);
+			const auto process = actor->GetActorRuntimeData().currentProcess;
+			const auto middle = process ? process->middleHigh : nullptr;
+			if (!middle) {
+				a_poll(a_channel, a_flag);
+				return;
+			}
+			auto&       held = FloatAt(middle, a_offset);
+			const float own = held;
+			held = a_value;
+			a_poll(a_channel, a_flag);
+			held = own;
 		}
 
 		void SpeedPoll(void* a_channel, bool a_flag)
 		{
-			originalSpeedPoll(a_channel, a_flag);
 			if (const auto values = DrivenFor(a_channel)) {
-				ChannelValue(a_channel) = values->speed;
+				PollWith(originalSpeedPoll, a_channel, a_flag, PROCESS_SPEED, values->speed * FloatAt(a_channel, CHANNEL_SCALE));
+				FloatAt(a_channel, CHANNEL_VALUE) = values->speed;
 				speedsDriven.fetch_add(1, std::memory_order_relaxed);
+			} else {
+				originalSpeedPoll(a_channel, a_flag);
 			}
 		}
 
 		void DirectionPoll(void* a_channel, bool a_flag)
 		{
-			originalDirectionPoll(a_channel, a_flag);
 			if (const auto values = DrivenFor(a_channel)) {
-				ChannelValue(a_channel) = values->direction;
+				PollWith(originalDirectionPoll, a_channel, a_flag, PROCESS_DIRECTION, values->direction * 2.0f * std::numbers::pi_v<float>);
+				FloatAt(a_channel, CHANNEL_VALUE) = values->direction;
 				directionsDriven.fetch_add(1, std::memory_order_relaxed);
+			} else {
+				originalDirectionPoll(a_channel, a_flag);
 			}
 		}
 
@@ -220,7 +255,7 @@ namespace RemotePlayers
 		}
 
 		// A sprint's start and end as the game makes its own player's (+761490, through +7AE440): the default actions 0x41
-		// and 0x42, tried. The action picks the event the actor's graph takes as it is now; the bare event is turned away.
+		// and 0x42, tried. The action picks the event the actor's graph takes as it is now, and sets the sprint's own variables.
 		bool SprintAction(RE::Actor* a_actor, bool a_start)
 		{
 			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
@@ -244,7 +279,7 @@ namespace RemotePlayers
 			std::uint64_t                 taken = 0;
 			for (const auto event : a_step.events) {
 				const bool sprint = event == "SprintStart" || event == "SprintStop";
-				if (a_actor->NotifyAnimationGraph(Name(event)) || (sprint && SprintAction(a_actor, event == "SprintStart"))) {
+				if ((sprint && SprintAction(a_actor, event == "SprintStart")) || a_actor->NotifyAnimationGraph(Name(event))) {
 					++taken;
 				} else {
 					turned.push_back(event);
@@ -925,12 +960,17 @@ namespace RemotePlayers
 				float v = 0.0f;
 				return actor && actor->GetGraphVariableFloat(Name(a_name), v) ? std::vformat(a_format, std::make_format_args(v)) : std::string{ "none" };
 			};
+			// The graph walks: what the engine's MoveStart action sets on it, not what it was asked for.
+			const auto walks = [&] {
+				std::int32_t v = 0;
+				return actor && actor->GetGraphVariableInt(Name("iSyncIdleLocomotion"), v) && v != 0;
+			};
 			const auto& newest = remote.buffer.snapshots.empty() ? std::optional<Protocol::PlayerState>{} : std::optional{ remote.buffer.snapshots.back().state };
 			out += std::format(" | player {} standin={:08X} placed={} dressed={} at={} target={} graphSpeed={} graphDir={} graphSampled={} shown={}{}{}{} drawn={} refused={}{} taken={} states={} newest={} dist={}",
 				id, remote.standInId, remote.placed, remote.dressed ? 1 : 0, at,
 				remote.hasDrawn ? std::format("({:.0f},{:.0f},{:.0f}) speed={:.0f} dir={:.3f} flags={:#04x}", remote.lastDrawn.x, remote.lastDrawn.y, remote.lastDrawn.z, remote.lastDrawn.speed,
 					Protocol::UnpackDirection(remote.lastDrawn.direction), remote.lastDrawn.flags) : "none",
-				graphFloat("Speed", "{:.0f}"), graphFloat("Direction", "{:.3f}"), graphFloat("SpeedSampled", "{:.0f}"), remote.shown.moving ? "m" : "-", remote.shown.sneaking ? "s" : "-", remote.shown.sprinting ? "r" : "-",
+				graphFloat("Speed", "{:.0f}"), graphFloat("Direction", "{:.3f}"), graphFloat("SpeedSampled", "{:.0f}"), walks() ? "m" : "-", remote.shown.sneaking ? "s" : "-", remote.shown.sprinting ? "r" : "-",
 				remote.shown.inAir ? "j" : "-", remote.drawn, remote.refusedEvents, remote.lastRefused.empty() ? "" : " last=" + remote.lastRefused, remote.takenEvents,
 				remote.buffer.snapshots.size(),
 				newest ? std::format("({:.0f},{:.0f},{:.0f}) in {:08X}", newest->x, newest->y, newest->z, newest->cell ? newest->cell : newest->worldspace) : "none",
@@ -996,12 +1036,17 @@ namespace RemotePlayers
 			logs::info("Players: the stand-ins' graph events are sent from the {} from now on", eventsFromTick ? "tick" : "update hook");
 			return std::format("graph events from the {}", words[1]);
 		}
-		const auto id = words.empty() ? std::nullopt : DevLine::Number(words[0]);
-		if (!id) {
-			return "error: usage: graph <player id> [vars | event <name> | float <name> | bool <name> | int <name>] | graph from hook|tick";
+		const bool self = !words.empty() && words[0] == "self";  // this game's own player, to compare a stand-in with
+		const auto id = words.empty() || self ? std::nullopt : DevLine::Number(words[0]);
+		if (!id && !self) {
+			return "error: usage: graph <player id> [vars | event <name> | float <name> | bool <name> | int <name>] | graph self [the same] | graph from hook|tick";
 		}
-		const auto it = players.find(static_cast<std::uint32_t>(*id));
-		const auto actor = it != players.end() ? it->second.standIn.get() : RE::NiPointer<RE::Actor>{};
+		RE::NiPointer<RE::Actor> actor;
+		if (self) {
+			actor.reset(RE::PlayerCharacter::GetSingleton());
+		} else if (const auto it = players.find(static_cast<std::uint32_t>(*id)); it != players.end()) {
+			actor = it->second.standIn.get();
+		}
 		if (!actor) {
 			return "error: that player has no stand-in";
 		}
