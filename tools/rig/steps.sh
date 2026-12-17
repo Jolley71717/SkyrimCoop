@@ -335,14 +335,18 @@ leg_target() {
 # sprint_press <mover> <its where reply>: taps lb when the mover runs but does not sprint. The game's sprint is a toggle: one
 # press turns it (SprintHandler, SE 1.7.104 +7B3B40), and the game turns it off again while the stick is not forward or
 # points to the side (+761490). So a press at a standing start, or in the turn onto the leg, is lost, and holding the button
-# does nothing more. Not sooner than 0.7 s after the last one: a second press before the graph shows the first turns it off.
+# does nothing more. The turn onto the leg is read from dir= (the way the player moves from the way they face, 256 to a
+# turn): seen on the rig, presses at 65 and 31 did nothing and one at 246 sprinted, so none further off than SPRINT_DIR.
+# Not sooner than 0.7 s after the last one: a second press before the graph shows the first turns it off.
 # Call it in this shell, not in $(): it keeps the time. The pad's reply is in SPRINT_REPLY, empty when nothing was pressed.
-SPRINT_PRESSED=0; SPRINT_REPLY=""
+SPRINT_PRESSED=0; SPRINT_REPLY=""; SPRINT_DIR=${SPRINT_DIR:-12}
 sprint_press() {
 	SPRINT_REPLY=""
 	local now=${EPOCHREALTIME/[.,]/}; now=$((now / 1000))
 	[ "$(field graphSprint "$2")" = 1 ] && return 0
 	_cmp "$(field speed "$2")" '>' 100 || return 0
+	local dir; dir=$(field dir "$2")
+	[[ $dir =~ ^[0-9]+$ ]] && [ "$dir" -gt "$SPRINT_DIR" ] && [ "$dir" -lt $((256 - SPRINT_DIR)) ] && return 0
 	[ $((now - SPRINT_PRESSED)) -ge 700 ] || return 0
 	SPRINT_PRESSED=$now
 	SPRINT_REPLY=$(dc "$1" 'pad button lb 150'); SPRINT_REPLY=${SPRINT_REPLY:-no reply}
@@ -601,6 +605,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "leg_target: a place" "$(leg_target @17290 -47347 '100 -200 5')" "17290 -47347"
 	t "sprint_press: not before the player runs" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=20 graphSprint=0'; echo "$SPRINT_REPLY")" ""
 	t "sprint_press: a running player gets the press" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=370 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
+	t "sprint_press: not while the player still turns onto the leg" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=31 graphSprint=0'; echo "$SPRINT_REPLY")" ""
+	t "sprint_press: one who runs nearly the way they face gets it" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=246 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
 	t "sprint_press: a sprinting player gets none (it would end the sprint)" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=500 graphSprint=1'; echo "$SPRINT_REPLY")" ""
 	t "sprint_press: no second press within 0.7 s" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=370 graphSprint=0'; sprint_press vm 'speed=370 graphSprint=0'; echo "$SPRINT_REPLY")" ""
 	t "move_stats: legs % (a 'none' graph read counts as still)" "$(field legs "$st")" 67
