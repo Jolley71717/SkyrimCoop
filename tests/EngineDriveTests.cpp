@@ -141,3 +141,10 @@ TEST("engine drive: a body given only planned steps stays on a running friend's 
 	}
 	CHECK(worst < 12.0f);
 }
+
+TEST("engine drive: a body that stands away from where its friend stands is aside, one that still walks there is not")
+{
+	CHECK(EngineDrive::IsAside({ 17405, -47568, -159 }, { 17386, -47523, -87 }, {}));  // seen on the rig: under a rock its friend stood on
+	CHECK(!EngineDrive::IsAside({ 0, 0, 0 }, { 20, 10, 5 }, {}));
+	CHECK(!EngineDrive::IsAside({ 0, 0, 0 }, { 100, 0, 0 }, { 300, 0, 0 }));
+}

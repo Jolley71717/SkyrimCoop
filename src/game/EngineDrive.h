@@ -100,6 +100,7 @@ namespace EngineDrive
 		kFar,    // off its path across the ground by more than snapXY
 		kFarUp,  // ... or up or down by more than snapZ
 		kStall,  // the engine's step has not run for it for STALLED
+		kAside,  // its friend stands, and it has stood elsewhere for ASIDE (a ledge it did not get up)
 	};
 
 	[[nodiscard]] constexpr const char* Name(Snap a_snap)
@@ -115,9 +116,21 @@ namespace EngineDrive
 			return "farUp";
 		case Snap::kStall:
 			return "stall";
+		case Snap::kAside:
+			return "aside";
 		default:
 			return "none";
 		}
+	}
+
+	// A friend who stands while the body has stood further off than this, up or down too, for ASIDE: the engine's step can't
+	// get it there.
+	inline constexpr float                     ASIDE_OFF = 40.0f;   // u
+	inline constexpr float                     STANDING = 10.0f;    // u/s
+	inline constexpr std::chrono::milliseconds ASIDE{ 1000 };
+	[[nodiscard]] inline bool IsAside(const Vec& a_found, const Vec& a_target, const Vec& a_velocity)
+	{
+		return a_velocity.LengthXY() < STANDING && (a_target - a_found).Length() > ASIDE_OFF;
 	}
 
 	// Whether a body must be put on its path this frame, before the engine is asked to move it on.

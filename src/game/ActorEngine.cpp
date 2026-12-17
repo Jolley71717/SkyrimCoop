@@ -79,9 +79,17 @@ namespace ActorEngine
 		const auto now = Clock::now();
 		const auto id = a_actor->GetFormID();
 		const auto found = ToVec(a_actor->GetPosition());
-		const auto snap = EngineDrive::Check(found, a_target.position, a_body.space == a_space || !a_body.moved, a_body.controller == controller && a_body.moved,
+		auto       snap = EngineDrive::Check(found, a_target.position, a_body.space == a_space || !a_body.moved, a_body.controller == controller && a_body.moved,
 			table.Stalled(a_actor, id, now));
+		if (!EngineDrive::IsAside(found, a_target.position, a_target.velocity)) {
+			a_body.asideSince.reset();
+		} else if (!a_body.asideSince) {
+			a_body.asideSince = now;
+		} else if (snap == Snap::kNone && now - *a_body.asideSince > EngineDrive::ASIDE) {
+			snap = Snap::kAside;
+		}
 		if (snap != Snap::kNone) {
+			a_body.asideSince.reset();
 			a_actor->SetPosition({ a_target.position.x, a_target.position.y, a_target.position.z }, true);
 			a_actor->SetHeading(a_target.heading);
 			lastSnap = snap;
@@ -94,7 +102,7 @@ namespace ActorEngine
 			worst = off;
 		}
 		table.Set(a_actor, id, a_target, now);
-		a_body = { .controller = controller, .space = a_space, .moved = true };
+		a_body = { .controller = controller, .space = a_space, .moved = true, .asideSince = a_body.asideSince };
 		return true;
 	}
 

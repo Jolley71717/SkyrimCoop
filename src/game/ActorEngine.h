@@ -12,6 +12,7 @@ namespace ActorEngine
 		const void*   controller = nullptr;
 		std::uint32_t space = 0;
 		bool          moved = false;  // the engine's step moved it last frame
+		std::optional<EngineDrive::Clock::time_point> asideSince;  // EngineDrive::IsAside from then on
 	};
 
 	// Hooks Character's ModifyMovementData. False: not hooked, and On() stays false.

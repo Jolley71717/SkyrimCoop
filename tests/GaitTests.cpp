@@ -95,3 +95,18 @@ TEST("gait: a stop the graph turns away is done, a start it turns away is sent a
 	CHECK(again.events[0] == "SprintStart");
 	CHECK(Gait::After(Gait::Shown{}, go.shown, {}) == go.shown);
 }
+
+TEST("gait: a graph an animation holds a second into a walk is stuck, once each time")
+{
+	Gait::StuckWatch watch;
+	using namespace std::chrono_literals;
+	const auto       t0 = Gait::StuckWatch::Clock::time_point{};
+	CHECK(!watch.Check(true, true, t0));
+	CHECK(!watch.Check(true, true, t0 + 900ms));
+	CHECK(watch.Check(true, true, t0 + 1000ms));
+	CHECK(!watch.Check(true, true, t0 + 1010ms));
+	CHECK(!watch.Check(false, true, t0 + 1500ms));  // free for a moment: counted from the start again
+	CHECK(!watch.Check(true, true, t0 + 2100ms));
+	CHECK(!watch.Check(true, false, t0 + 2500ms));  // a pose while it stands is no harm
+	CHECK(!watch.Check(true, true, t0 + 3300ms));
+}
