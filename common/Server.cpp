@@ -136,13 +136,20 @@ namespace
 		// begin a few at a time). Past it one is dropped, never kept: the pair is over by the time a budget would let it go.
 		TokenBucket pairBudget{ 16.0, 8.0 };
 		bool        toldPairsDropped = false;
-		// Magic effects on NPCs other games run passed to their runners (kNpcEffects): a burst of 64, then 32 a second (a
-		// shout's cone or an explosion reaches a crowd at once, a few effects each; a concentration spell puts its effects on
-		// again about ten times a second). Past it one is dropped (said once): a spell cast again is the player's to do.
-		TokenBucket effectBudget{ 64.0, 32.0 };
+		// Magic effects on NPCs other games run passed to their runners (kNpcEffects, kMadeEffects, one budget): a burst of
+		// 96, then 64 a second (a shout's cone or an explosion reaches a crowd at once, a few effects each; a flame stream, a
+		// wall of flames or a cloak puts its effect on each again, which a game sends at most four times a second). Past it
+		// one is dropped (said once): a spell cast again is the player's to do, and its health went as a hit.
+		TokenBucket effectBudget{ 96.0, 64.0 };
 		bool        toldEffectsDropped = false;
 		// Slow Times passed on (kSlowTimes): a burst of 4, then one a second (a shout's cooldown is longer).
 		TokenBucket slowTimeBudget{ 4.0, 1.0 };
+		// Looks of effects passed on (kLooks), each one: a burst of 64, then 32 a second (each is said about once a second
+		// at most while it lasts). Past it one is dropped, never kept: a burn still burning is said again.
+		TokenBucket lookBudget{ 64.0, 32.0 };
+		// A player's companions (kAllies): a burst of 8, then 2 a second (a change now and then, and all of them every few
+		// seconds). Past it dropped: the next says them all.
+		TokenBucket allyBudget{ 8.0, 2.0 };
 		// Its player's down (kDowned): the last said, kept while it waits for help or gets up, for a joiner. Downs said
 		// pass a burst of 8, then 2 a second (a change now and then, a wait's seconds every 5 s); helps asked a burst of 4,
 		// then 1 a second (one per downed friend every 3 s). Past either, dropped (the next says it again), said once.
@@ -1539,6 +1546,50 @@ void Server::Run()
 						send(*to, Protocol::Encode(effects), true);
 					}
 				}
+			}
+			break;
+		case MT::kMadeEffects:
+			// As kNpcEffects, within the same budget.
+			if (const auto msg = Protocol::DecodeMadeEffects(a_data)) {
+				const auto                                     now = Clock::now();
+				std::map<std::uint32_t, Protocol::MadeEffects> toRunners;
+				for (const auto& effect : msg->effects) {
+					const auto runner = npcs.Owner(effect.key);
+					if (runner == 0 || runner == a_peer.playerId || !peerOf(runner) || !a_peer.effectBudget.Take(now)) {
+						continue;
+					}
+					auto& out = toRunners[runner];
+					out.caster = a_peer.playerId;
+					out.effects.push_back(effect);
+				}
+				for (const auto& [runner, effects] : toRunners) {
+					if (const auto to = peerOf(runner)) {
+						send(*to, Protocol::Encode(effects), true);
+					}
+				}
+			}
+			break;
+		case MT::kLooks:
+			// To the others, the sender named: on its own player, or on any NPC somebody runs (its player's spell took hold on
+			// its copy there). It only shows, so it goes unreliably.
+			if (auto msg = Protocol::DecodeLooks(a_data)) {
+				const auto now = Clock::now();
+				std::erase_if(msg->looks, [&](const Protocol::Look& a_look) {
+					const bool holds = a_look.player != 0 ? a_look.player == a_peer.playerId : npcs.Owner(a_look.key) != 0;
+					return !holds || !a_peer.lookBudget.Take(now);
+				});
+				if (!msg->looks.empty()) {
+					msg->sender = a_peer.playerId;
+					broadcast(Protocol::Encode(*msg), false, &a_key);
+				}
+			}
+			break;
+		case MT::kAllies:
+			// To the others, the player named: those its game runs, all of them each time, none too (none follows it now).
+			if (auto msg = Protocol::DecodeAllies(a_data); msg && a_peer.allyBudget.Take(Clock::now())) {
+				std::erase_if(msg->npcs, [&](const Protocol::NpcKey& a_npc) { return !npcs.Runs(a_peer.playerId, a_npc); });
+				msg->player = a_peer.playerId;
+				broadcast(Protocol::Encode(*msg), true, &a_key);
 			}
 			break;
 		case MT::kSlowTimes:

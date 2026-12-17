@@ -117,6 +117,9 @@ namespace FormTranslate
 		case MT::kPairs:
 		case MT::kNpcEffects:
 		case MT::kSlowTimes:
+		case MT::kMadeEffects:
+		case MT::kLooks:
+		case MT::kAllies:
 		case MT::kNpcMades:
 		case MT::kKnocks:
 		case MT::kPlayerStatus:
@@ -700,6 +703,26 @@ namespace FormTranslate
 		// Slow Time: a magic item the other side lacks reads none, which its reader refuses (nothing to put on its player).
 		case MT::kSlowTimes:
 			detail::Apply<Protocol::SlowTime>(a_packet, ctx, Protocol::DecodeSlowTime, [&](Protocol::SlowTime& a_msg) { ctx.Detail(a_msg.item); });
+			break;
+		// What a player's own enchantment or poison does, and the look of an effect: one on an NPC the other side lacks, or
+		// of a magic effect it lacks (a mod's), is left out; a source it lacks is none.
+		case MT::kMadeEffects:
+			detail::Apply<Protocol::MadeEffects>(a_packet, ctx, Protocol::DecodeMadeEffects, [&](Protocol::MadeEffects& a_msg) {
+				ctx.Entries(a_msg.effects, [&](Protocol::MadeEffect& a_effect) { return ctx.Npc(a_effect.key) && ctx.Key(a_effect.base); });
+				for (auto& effect : a_msg.effects) {
+					ctx.Detail(effect.source);
+				}
+			});
+			break;
+		case MT::kLooks:
+			detail::Apply<Protocol::Looks>(a_packet, ctx, Protocol::DecodeLooks, [&](Protocol::Looks& a_msg) {
+				ctx.Entries(a_msg.looks, [&](Protocol::Look& a_look) { return (a_look.player != 0 || ctx.Npc(a_look.key)) && ctx.Key(a_look.base); });
+			});
+			break;
+		// Friends' companions: one the other side lacks is not there to be spared.
+		case MT::kAllies:
+			detail::Apply<Protocol::Allies>(a_packet, ctx, Protocol::DecodeAllies,
+				[&](Protocol::Allies& a_msg) { ctx.Entries(a_msg.npcs, [&](Protocol::NpcKey& a_npc) { return ctx.Npc(a_npc); }); });
 			break;
 		// Run-time NPCs: each is a spawn (its maker's own id, never translated). What made it: a quest, a made form, a pick
 		// or a race the other side lacks reads 0 (a quest of 0 is no alias match: MadeBook::Twins; a pick of 0 can't be

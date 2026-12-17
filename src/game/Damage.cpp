@@ -1,7 +1,9 @@
 #include "game/Damage.h"
 
 #include "DevLine.h"
+#include "game/Allies.h"
 #include "game/DamageRules.h"
+#include "game/EffectRules.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "game/VtableHook.h"
@@ -59,6 +61,8 @@ namespace Damage
 		constexpr std::size_t                                                      MAX_ACTORS = 256;
 		std::map<RE::FormID, std::array<std::array<Cell, Size<By>>, Size<Dealer>>> perActor;  // under lock
 		std::atomic<std::uint64_t>                                                 recovering{ 0 };  // losses an effect gives back as it ends
+		Cell                                                                       held;             // a friend's effects' health not taken here (under lock)
+		std::map<RE::FormID, Cell>                                                 heldOn;           // ... by the NPC, bounded as perActor
 
 		Dealer DealerOf(const RE::Actor* a_actor)
 		{
@@ -71,7 +75,10 @@ namespace Damage
 			if (RemotePlayers::IsStandInId(a_actor->GetFormID())) {
 				return Dealer::kStandIn;
 			}
-			return NpcSync::OthersCopy(a_actor) ? Dealer::kCopy : Dealer::kRunHere;
+			if (NpcSync::OthersCopy(a_actor)) {
+				return Allies::IsFriends(a_actor->GetFormID()) ? Dealer::kFriendAlly : Dealer::kCopy;
+			}
+			return Allies::IsOurs(a_actor->GetFormID()) ? Dealer::kOurAlly : Dealer::kRunHere;
 		}
 
 		On OnOf(const RE::Actor* a_actor)
@@ -82,7 +89,10 @@ namespace Damage
 			if (RemotePlayers::IsStandInId(a_actor->GetFormID())) {
 				return On::kStandIn;
 			}
-			return NpcSync::OthersCopy(a_actor) ? On::kCopy : On::kRunHere;
+			if (NpcSync::OthersCopy(a_actor)) {
+				return Allies::IsFriends(a_actor->GetFormID()) ? On::kFriendAlly : On::kCopy;
+			}
+			return Allies::IsOurs(a_actor->GetFormID()) ? On::kOurAlly : On::kRunHere;
 		}
 
 		// ValueModifierEffect::ModifyActorValue (slot 0x20): +5E7630 for a value modifier, an absorb, an accumulating, a peak
@@ -93,16 +103,62 @@ namespace Damage
 		constexpr std::size_t           EFFECT_CLASSES = 7;
 		std::array<ModifyFn, EFFECT_CLASSES> originalModify{};
 
+		// A friend's effect on an NPC we run (Effects puts it on, their stand-in its caster) changes everything it would but
+		// health for good: that was taken from the copy in their game and comes as their hit (EffectRules::HoldsHealth). True
+		// when the change was settled here. A dual effect's other half is done by the plain modifier's own function
+		// (+5E7630), as its class does it (+5C6C20).
+		template <std::size_t I>
+		bool HoldHealth(RE::ValueModifierEffect* a_this, RE::Actor* a_actor, float a_value, RE::ActorValue a_which)
+		{
+			if (a_value >= 0.0f || !a_this || !a_actor) {
+				return false;
+			}
+			const auto caster = a_this->caster.get();
+			if (!caster || caster.get() == a_actor || !RemotePlayers::IsStandInId(caster->GetFormID())) {
+				return false;
+			}
+			const auto holds = [&](RE::ActorValue a_av) { return EffectRules::HoldsHealth(true, static_cast<std::int32_t>(std::to_underlying(a_av)), a_value, now.recovers); };
+			const auto first = a_which == RE::ActorValue::kNone ? a_this->actorValue : a_which;
+			RE::DualValueModifierEffect* dual = nullptr;
+			if constexpr (I == 5) {
+				dual = static_cast<RE::DualValueModifierEffect*>(a_this);
+			}
+			const auto second = dual ? dual->GetAdditionalActorValue() : RE::ActorValue::kNone;
+			const float share = dual ? dual->GetSecondaryAVWeight() : 0.0f;
+			const bool  holdsFirst = holds(first);
+			const bool  holdsSecond = dual && second != RE::ActorValue::kNone && holds(second);
+			if (!holdsFirst && !holdsSecond) {
+				return false;
+			}
+			if (!holdsFirst) {
+				originalModify[0](a_this, a_actor, a_value, first);
+			} else if (dual && second != RE::ActorValue::kNone && !holdsSecond) {
+				originalModify[0](a_this, a_actor, a_value * share, second);
+			}
+			const float points = (holdsFirst ? -a_value : 0.0f) + (holdsSecond ? -a_value * share : 0.0f);
+			std::scoped_lock l{ lock };
+			++held.times;
+			held.points += points;
+			if (const auto id = a_actor->GetFormID(); heldOn.size() < MAX_ACTORS || heldOn.contains(id)) {
+				auto& one = heldOn[id];
+				++one.times;
+				one.points += points;
+			}
+			return true;
+		}
+
 		template <std::size_t I>
 		void ModifyHook(RE::ValueModifierEffect* a_this, RE::Actor* a_actor, float a_value, RE::ActorValue a_which)
 		{
 			const auto before = now;
 			const auto base = a_this ? a_this->GetBaseObject() : nullptr;
-			const bool held = a_this && a_this->spell && a_this->spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
+			const bool stream = a_this && a_this->spell && a_this->spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
 			now = { .effect = a_this,
-				.lasting = a_this && (a_this->duration > 0.0f || held),
+				.lasting = a_this && (a_this->duration > 0.0f || stream),
 				.recovers = base && base->data.flags.all(RE::EffectSetting::EffectSettingData::Flag::kRecover) };
-			originalModify[I](a_this, a_actor, a_value, a_which);
+			if (!HoldHealth<I>(a_this, a_actor, a_value, a_which)) {
+				originalModify[I](a_this, a_actor, a_value, a_which);
+			}
 			now = before;
 		}
 
@@ -199,6 +255,7 @@ namespace Damage
 		std::scoped_lock l{ lock };
 		taken.clear();
 		perActor.clear();
+		heldOn.clear();
 	}
 
 	std::optional<CopyHealth::OurDamage> TakeOurs(RE::FormID a_copy)
@@ -248,6 +305,8 @@ namespace Damage
 		if (!words.empty() && words[0] == "reset") {
 			cells = {};
 			perActor.clear();
+			heldOn.clear();
+			held = {};
 			recovering = 0;
 			return "counted from nothing";
 		}
@@ -272,9 +331,12 @@ namespace Damage
 			} else {
 				out += " nothing";
 			}
+			if (const auto it = heldOn.find(id); it != heldOn.end()) {
+				out += std::format(" held={}/{:.1f}", it->second.times, it->second.points);
+			}
 			return out;
 		}
-		std::string out = std::format("counting={} recovering={}", counting ? 1 : 0, recovering.load());
+		std::string out = std::format("counting={} recovering={} held={}/{:.1f}", counting ? 1 : 0, recovering.load(), held.times, held.points);
 		for (std::size_t d = 0; d < Size<Dealer>; ++d) {
 			for (std::size_t o = 0; o < Size<On>; ++o) {
 				for (std::size_t b = 0; b < Size<By>; ++b) {

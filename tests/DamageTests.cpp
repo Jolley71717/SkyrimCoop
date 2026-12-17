@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "game/AllyRules.h"
 #include "game/DamageRules.h"
 #include "game/EffectRules.h"
 
@@ -89,7 +90,30 @@ TEST("damage rules: health an effect gives back as it ends is no damage to add u
 	CHECK(!DamageRules::Adds(Counted::kStands, false));
 	using EffectRules::OnCopy;
 	using EffectRules::Route;
-	CHECK(OnCopy(EffectRules::kValueModifier, EffectRules::AV_HEALTH, false, true) == Route::kRunner);
-	CHECK(OnCopy(EffectRules::kPeakValueModifier, EffectRules::AV_HEALTH, false, true) == Route::kRunner);
-	CHECK(OnCopy(EffectRules::kValueModifier, EffectRules::AV_HEALTH, false, false) == Route::kHere);
+	CHECK(OnCopy(EffectRules::kValueModifier, EffectRules::AV_HEALTH, { .recovers = true }) == Route::kRunner);
+	CHECK(OnCopy(EffectRules::kPeakValueModifier, EffectRules::AV_HEALTH, { .recovers = true }) == Route::kRunner);
+	CHECK(OnCopy(EffectRules::kValueModifier, EffectRules::AV_HEALTH) == Route::kBoth);
+}
+
+TEST("ally rules: companions are said at each change and every SAY_EVERY while there are any; a friend's are believed BELIEVED long")
+{
+	using namespace AllyRules;
+	using namespace std::chrono_literals;
+	const Clock::time_point t{ 100s };
+	Saying<int>             saying;
+	CHECK(!saying.Due({}, t));  // none, and none ever said
+	CHECK(saying.Due({ 1 }, t));
+	CHECK(!saying.Due({ 1 }, t + 1s));
+	CHECK(saying.Due({ 1, 2 }, t + 1s));
+	CHECK(saying.Due({ 1, 2 }, t + 1s + SAY_EVERY));
+	CHECK(saying.Due({}, t + 7s));
+	CHECK(!saying.Due({}, t + 60s));
+
+	Friends<int> friends;
+	friends.Heard(2, { 10, 11 }, t);
+	friends.Heard(3, { 12 }, t + 10s);
+	CHECK(friends.Now(t + 1s).size() == 3u);
+	friends.Heard(2, { 11 }, t + 2s);
+	CHECK((friends.Now(t + 11s) == std::vector<std::pair<std::uint32_t, int>>{ { 2u, 11 }, { 3u, 12 } }));
+	CHECK((friends.Now(t + 2s + BELIEVED) == std::vector<std::pair<std::uint32_t, int>>{ { 3u, 12 } }));
 }

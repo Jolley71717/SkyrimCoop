@@ -4,6 +4,7 @@
 #include "FormIds.h"
 #include "game/CellKeep.h"
 #include "game/CopyHealth.h"
+#include "game/Allies.h"
 #include "game/Damage.h"
 #include "game/Furniture.h"
 #include "game/PairRules.h"
@@ -2113,7 +2114,8 @@ namespace NpcSync
 						}
 					}
 					// Our player's: their blow, or a burn of theirs the engine names no attacker for (an effect not flagged hostile).
-					const bool ours = player && (a_attacker == player || (!a_attacker && Damage::InOurEffect()));
+					// Never on a friend's companion (friendly fire is off): no blow there is owed.
+					const bool ours = player && (a_attacker == player || (!a_attacker && Damage::InOurEffect())) && !Allies::IsFriends(a_this->GetFormID());
 					// Essential here (read after a KillEssential has taken the flag off): the engine's refusal, owing
 					// nothing; Skyrim alone would only knock it down.
 					const bool refusedHere = noBlow && !CopyHealth::OwesScriptKill(a_this->IsEssential());

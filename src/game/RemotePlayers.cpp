@@ -3,7 +3,9 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/ActorEngine.h"
+#include "game/Allies.h"
 #include "game/Damage.h"
+#include "game/EffectRules.h"
 #include "game/Effects.h"
 #include "game/Face.h"
 #include "game/FaceRules.h"
@@ -1013,6 +1015,9 @@ namespace RemotePlayers
 		// player). Any health its blows still take (an arrow, say) is given back and counted (HandleHealthDamage).
 		using AddTargetFn = bool (*)(RE::MagicTarget*, RE::MagicTarget::AddTargetData&);
 		constexpr std::size_t ADD_TARGET_INDEX = 1;
+		std::atomic<std::uint64_t> alliesSpared{ 0 };     // effects of a friend on a friend's companion, or of theirs on ours, refused
+		std::atomic<std::uint64_t> allyBlowsSpared{ 0 };  // ... and blows, given back
+		std::atomic<std::uint64_t> friendsHelped{ 0 };    // friends' spells that helped our player
 		AddTargetFn           originalCharacterAddTarget = nullptr;
 		AddTargetFn           originalPlayerAddTarget = nullptr;
 		bool                  characterMagicTried = false;
@@ -1045,8 +1050,16 @@ namespace RemotePlayers
 			if (caster && !casterWatched && SpellRules::Judged(archetype) && NpcSync::RefusesCopyMagic(caster, archetype)) {
 				return false;
 			}
-			// Our player's on a copy of an NPC another game runs: what that game deals (all but health and what makes or moves
-			// something here) is held back and sent to it (Effects.h). Our player's on themselves: a Slow Time is said.
+			const bool harmful = base && base->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kHostile, RE::EffectSetting::EffectSettingData::Flag::kDetrimental);
+			// Friendly fire is off: our player's or their companions' spell, its blast, its burn and the hazard it leaves do
+			// nothing to a friend's companion, nor a friend's companion's to ours.
+			if (harmful && Allies::Between(caster, target)) {
+				alliesSpared.fetch_add(1, std::memory_order_relaxed);
+				return false;
+			}
+			// Our player's on a copy of an NPC another game runs: what that game deals (all but an absorb and what makes or moves
+			// something here) is held back, or taken here too, and sent to it (Effects.h). Our player's on themselves: a Slow
+			// Time is said.
 			if (onItself) {
 				Effects::NoteSelf(caster, a_data, archetype);
 			} else if (caster && target && Effects::Forwards(caster, target, a_data, archetype)) {
@@ -1065,7 +1078,14 @@ namespace RemotePlayers
 			}
 			const auto casterRemote = caster ? RemoteOf(caster) : nullptr;
 			const auto targetRemote = !onItself && target ? RemoteOf(target) : nullptr;
-			switch (PeaceRules::JudgeMagic(casterRemote != nullptr, targetRemote != nullptr, onItself, StandInRules::MagicKept(onItself, archetype))) {
+			const bool helpsUs = casterRemote && target && target->IsPlayerRef() &&
+			                     EffectRules::HelpsPlayer(archetype, harmful, a_data.magicItem && a_data.magicItem->GetCastingType() == RE::MagicSystem::CastingType::kConstantEffect);
+			switch (PeaceRules::JudgeMagic(casterRemote != nullptr, targetRemote != nullptr, onItself, StandInRules::MagicKept(onItself, archetype), helpsUs)) {
+			case PeaceRules::Magic::kHelps:
+				if (friendsHelped.fetch_add(1, std::memory_order_relaxed) == 0) {
+					logs::info("Players: stand-in {:08X}'s spell helps our player, the first (a friend's heal)", casterRemote->standInId);
+				}
+				return true;
 			case PeaceRules::Magic::kKept:
 				++casterRemote->magicKept;
 				return true;
@@ -1088,12 +1108,20 @@ namespace RemotePlayers
 
 		bool CharacterAddTarget(RE::MagicTarget* a_this, RE::MagicTarget::AddTargetData& a_data)
 		{
-			return LetMagic(a_this, a_data) && originalCharacterAddTarget(a_this, a_data);
+			if (!LetMagic(a_this, a_data) || !originalCharacterAddTarget(a_this, a_data)) {
+				return false;
+			}
+			Effects::NoteLook(a_this, a_data);
+			return true;
 		}
 
 		bool PlayerAddTarget(RE::MagicTarget* a_this, RE::MagicTarget::AddTargetData& a_data)
 		{
-			return LetMagic(a_this, a_data) && originalPlayerAddTarget(a_this, a_data);
+			if (!LetMagic(a_this, a_data) || !originalPlayerAddTarget(a_this, a_data)) {
+				return false;
+			}
+			Effects::NoteLook(a_this, a_data);
+			return true;
 		}
 
 		// Character's magic target vtable, read from a placed stand-in (a Character: Place checks), so no index into the
@@ -1146,7 +1174,19 @@ namespace RemotePlayers
 		// of a stand-in that take hold are its friend's, put on an NPC we run by their game's word (Effects), and its own.
 		void BeforeHealthDamage(RE::Actor* a_target, RE::Actor* a_attacker, float a_damage)
 		{
-			if (!a_attacker || a_attacker == a_target || a_damage == 0.0f || !Watching() || Damage::InEffect()) {
+			if (!a_attacker || a_attacker == a_target || a_damage == 0.0f || Damage::InEffect()) {
+				return;
+			}
+			// A friend's companion's blow on our player or on ours (its effects are refused as they land, LetMagic). Our
+			// own side's blow on a friend's companion falls on a copy: set back with the rest of it (DamageRules::Judge).
+			if (Allies::IsFriends(a_attacker->GetFormID()) && Allies::Between(a_attacker, a_target)) {
+				allyBlowsSpared.fetch_add(1, std::memory_order_relaxed);
+				if (const auto values = a_target->AsActorValueOwner(); values && !a_target->IsDead()) {
+					values->RestoreActorValue(RE::ActorValue::kHealth, std::abs(a_damage));
+				}
+				return;
+			}
+			if (!Watching()) {
 				return;
 			}
 			const float amount = std::abs(a_damage);
@@ -2561,7 +2601,8 @@ namespace RemotePlayers
 			}
 		}
 		std::scoped_lock l{ lock };
-		std::string      out = std::format(" ourHitsElsewhere={} lastHitElsewhere={:08X}", ourHitsElsewhere, lastHitElsewhere);
+		std::string      out = std::format(" ourHitsElsewhere={} lastHitElsewhere={:08X} alliesSpared={} allyBlowsSpared={} friendsHelped={}", ourHitsElsewhere, lastHitElsewhere,
+			alliesSpared.load(), allyBlowsSpared.load(), friendsHelped.load());
 		for (const auto& [id, remote] : players) {
 			const auto read = reads.contains(id) ? reads[id] : Read{};
 			out += std::format(" | standin player={} id={:08X} ghost={} processGhost={} inCombat={} combatTarget={:08X} crimeFaction={:08X} hp={:.1f} hpMax={:.1f} dead={}"

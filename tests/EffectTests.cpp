@@ -4,6 +4,7 @@
 #include "Protocol.h"
 #include "ServerFixture.h"
 #include "game/EffectRules.h"
+#include "game/PeaceRules.h"
 
 #include <chrono>
 #include <cmath>
@@ -255,7 +256,7 @@ TEST("effect server: a caster's effects past its budget are dropped")
 	for (const auto& [msg, reliable] : SentOf<Protocol::NpcEffects>(f, 1, MT::kNpcEffects, Protocol::DecodeNpcEffects)) {
 		passed += msg.effects.size();
 	}
-	CHECK(passed >= 64u);
+	CHECK(passed >= 96u);
 	CHECK(passed < 10u * Protocol::MAX_NPC_EFFECTS);
 }
 
@@ -280,18 +281,213 @@ TEST("effect server: a player's Slow Time goes to the others, the player named, 
 	CHECK(SentOf<Protocol::SlowTime>(f, 1, MT::kSlowTimes, Protocol::DecodeSlowTime).size() < 20u);
 }
 
+// ---- what players made, looks and companions (protocol 38) ----
+
+namespace
+{
+	// A player's own paralysis poison on a bandit.
+	Protocol::MadeEffect Poison(Protocol::NpcKey a_key = BANDIT)
+	{
+		return Protocol::MadeEffect{ .key = a_key, .base = 0x00073F30, .source = 0x00012EB7, .magnitude = 0.0f, .power = 1.0f, .seconds = 7, .area = 0, .type = 5, .casting = 1, .castingSource = 1 };
+	}
+	Protocol::Look Burn(Protocol::NpcKey a_key = BANDIT) { return Protocol::Look{ .key = a_key, .base = 0x00012FD0, .seconds = 1.0f }; }
+	Protocol::Look BurnOn(std::uint32_t a_player) { return Protocol::Look{ .player = a_player, .base = 0x00012FD0, .seconds = 4.0f }; }
+}
+
+TEST("damage protocol: made effects, looks and companions read back as written, as messages 100 to 102, and carry forms")
+{
+	static_assert(Protocol::VERSION >= 38);
+	static_assert(static_cast<std::uint8_t>(MT::kMadeEffects) == 100);
+	static_assert(static_cast<std::uint8_t>(MT::kLooks) == 101);
+	static_assert(static_cast<std::uint8_t>(MT::kAllies) == 102);
+	const Protocol::MadeEffects made{ .caster = 2, .effects = { Poison(), Poison(WOLF_OF_1) } };
+	CHECK(Protocol::DecodeMadeEffects(Protocol::Encode(made)) == made);
+	auto flagged = Burn(WOLF_OF_1);
+	flagged.flags = Protocol::kLookRunnerHas;
+	const Protocol::Looks looks{ .sender = 3, .looks = { Burn(), flagged, BurnOn(3) } };
+	CHECK(Protocol::DecodeLooks(Protocol::Encode(looks)) == looks);
+	const Protocol::Allies allies{ .player = 1, .npcs = { BANDIT, WOLF_OF_1 } };
+	CHECK(Protocol::DecodeAllies(Protocol::Encode(allies)) == allies);
+	CHECK(Protocol::DecodeAllies(Protocol::Encode(Protocol::Allies{ .player = 1 })) == Protocol::Allies{ .player = 1 });
+	for (const auto type : { MT::kMadeEffects, MT::kLooks, MT::kAllies }) {
+		CHECK(FormTranslate::CarriesForms(type));
+	}
+}
+
+TEST("damage protocol: the most fit in a datagram; more, or one that does not hold, is refused")
+{
+	Protocol::MadeEffects made;
+	Protocol::Looks       looks;
+	Protocol::Allies      allies;
+	made.effects.assign(Protocol::MAX_NPC_EFFECTS, Poison());
+	looks.looks.assign(Protocol::MAX_LOOKS, Burn());
+	allies.npcs.assign(Protocol::MAX_ALLIES, BANDIT);
+	auto madeBytes = Protocol::Encode(made);
+	auto lookBytes = Protocol::Encode(looks);
+	auto allyBytes = Protocol::Encode(allies);
+	CHECK(madeBytes.size() == Protocol::MAX_MADE_EFFECTS_SIZE);
+	CHECK(lookBytes.size() == Protocol::MAX_LOOKS_SIZE);
+	CHECK(allyBytes.size() == Protocol::MAX_ALLIES_SIZE);
+	CHECK(Protocol::DecodeMadeEffects(madeBytes) == made);
+	CHECK(Protocol::DecodeLooks(lookBytes) == looks);
+	CHECK(Protocol::DecodeAllies(allyBytes) == allies);
+	madeBytes[5]++;
+	lookBytes[5]++;
+	allyBytes[5]++;
+	CHECK(!Protocol::DecodeMadeEffects(madeBytes));
+	CHECK(!Protocol::DecodeLooks(lookBytes));
+	CHECK(!Protocol::DecodeAllies(allyBytes));
+
+	const auto madeRefused = [](auto a_change) {
+		auto effect = Poison();
+		a_change(effect);
+		return !Protocol::DecodeMadeEffects(Protocol::Encode(Protocol::MadeEffects{ .effects = { effect } }));
+	};
+	CHECK(madeRefused([](auto& a_e) { a_e.key = {}; }));
+	CHECK(madeRefused([](auto& a_e) { a_e.base = 0; }));
+	CHECK(madeRefused([](auto& a_e) { a_e.magnitude = std::nanf(""); }));
+	CHECK(madeRefused([](auto& a_e) { a_e.power = -1.0f; }));
+	CHECK(madeRefused([](auto& a_e) { a_e.seconds = Protocol::MAX_EFFECT_SECONDS + 1; }));
+	CHECK(madeRefused([](auto& a_e) { a_e.area = Protocol::MAX_EFFECT_AREA + 1; }));
+	CHECK(madeRefused([](auto& a_e) { a_e.type = Protocol::MAX_SPELL_TYPE + 1; }));
+	CHECK(madeRefused([](auto& a_e) { a_e.casting = Protocol::MAX_CASTING_TYPE + 1; }));
+	CHECK(madeRefused([](auto& a_e) { a_e.castingSource = Protocol::MAX_CASTING_SOURCE + 1; }));
+	CHECK(madeRefused([](auto& a_e) { a_e.flags = 4; }));
+	const auto lookRefused = [](auto a_change) {
+		auto look = Burn();
+		a_change(look);
+		return !Protocol::DecodeLooks(Protocol::Encode(Protocol::Looks{ .looks = { look } }));
+	};
+	CHECK(lookRefused([](auto& a_l) { a_l.key = {}; }));
+	CHECK(lookRefused([](auto& a_l) { a_l.player = 1; }));  // on a player and an NPC both
+	CHECK(lookRefused([](auto& a_l) { a_l.base = 0; }));
+	CHECK(lookRefused([](auto& a_l) { a_l.seconds = 0.0f; }));
+	CHECK(lookRefused([](auto& a_l) { a_l.seconds = std::nanf(""); }));
+	CHECK(lookRefused([](auto& a_l) { a_l.seconds = Protocol::MAX_LOOK_SECONDS + 1.0f; }));
+	CHECK(lookRefused([](auto& a_l) { a_l.flags = 2; }));
+	CHECK(!Protocol::DecodeAllies(Protocol::Encode(Protocol::Allies{ .npcs = { {} } })));
+}
+
+TEST("damage form translate: an NPC or a magic effect the reader lacks is left out; a source it lacks is none; a player's look is kept")
+{
+	const Edges            e;
+	const Protocol::NpcKey ofExtra{ 0x04000ABC, 0 };
+	const Protocol::NpcKey ofB{ 0x03000ABC, 0 };
+	const Protocol::NpcKey inGuest{ 0x01000ABC, 0 };
+	auto                   poison = Poison(ofB);
+	poison.source = 0x04000777;
+	auto extraBase = Poison();
+	extraBase.base = 0x04000456;
+	const auto made = Protocol::DecodeMadeEffects(e.HostToGuest(Protocol::Encode(Protocol::MadeEffects{ .caster = 1, .effects = { poison, extraBase, Poison(ofExtra) } })));
+	REQUIRE(made);
+	REQUIRE(made->effects.size() == 1u);
+	CHECK((made->effects[0].key == inGuest));
+	CHECK(made->effects[0].source == 0u);
+	CHECK(made->effects[0].base == 0x00073F30u);
+
+	const auto looks = Protocol::DecodeLooks(e.HostToGuest(Protocol::Encode(Protocol::Looks{ .sender = 1, .looks = { Burn(ofB), Burn(ofExtra), BurnOn(1) } })));
+	REQUIRE(looks);
+	REQUIRE(looks->looks.size() == 2u);
+	CHECK((looks->looks[0].key == inGuest));
+	CHECK(looks->looks[1].player == 1u);
+
+	const auto allies = Protocol::DecodeAllies(e.HostToGuest(Protocol::Encode(Protocol::Allies{ .player = 1, .npcs = { ofExtra, ofB, WOLF_OF_1 } })));
+	REQUIRE(allies);
+	CHECK(allies->npcs == std::vector<Protocol::NpcKey>({ inGuest, WOLF_OF_1 }));
+}
+
+TEST("damage server: a made effect goes to its NPC's runner alone; a look to every other player; companions only of those the sender runs")
+{
+	Fixture f;
+	AllIn(f, 3);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { BANDIT, Why::kHave } } }));
+	f.fake->Deliver(3, Protocol::Encode(Protocol::NpcClaims{ .claims = { { DRAGON, Why::kHave } } }));
+	Forget(f, { 1, 2, 3 });
+
+	f.fake->Deliver(2, Protocol::Encode(Protocol::MadeEffects{ .caster = 99, .effects = { Poison(BANDIT), Poison(WOLF_OF_1) } }));
+	REQUIRE(f.fake->Settle());
+	const auto made = SentOf<Protocol::MadeEffects>(f, 1, MT::kMadeEffects, Protocol::DecodeMadeEffects);
+	REQUIRE(made.size() == 1u);
+	CHECK(made[0].first.caster == 2u);
+	CHECK(made[0].first.effects == std::vector<Protocol::MadeEffect>({ Poison(BANDIT) }));
+	CHECK(f.fake->Take(2).empty());
+	CHECK(f.fake->Take(3).empty());
+
+	// A look on an NPC somebody runs and on the sender; not on another player, nor on an NPC nobody runs.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Looks{ .sender = 99, .looks = { Burn(BANDIT), BurnOn(2), BurnOn(1), Burn(WOLF_OF_1) } }));
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { PeerId{ 1 }, PeerId{ 3 } }) {
+		const auto looks = SentOf<Protocol::Looks>(f, peer, MT::kLooks, Protocol::DecodeLooks);
+		REQUIRE(looks.size() == 1u);
+		CHECK(looks[0].first.sender == 2u);
+		CHECK(looks[0].first.looks == std::vector<Protocol::Look>({ Burn(BANDIT), BurnOn(2) }));
+	}
+	CHECK(f.fake->Take(2).empty());
+
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Allies{ .player = 99, .npcs = { BANDIT, DRAGON } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Allies{}));
+	REQUIRE(f.fake->Settle());
+	const auto allies = SentOf<Protocol::Allies>(f, 2, MT::kAllies, Protocol::DecodeAllies);
+	REQUIRE(allies.size() == 2u);
+	CHECK(allies[0].second);
+	CHECK((allies[0].first == Protocol::Allies{ .player = 1, .npcs = { BANDIT } }));
+	CHECK((allies[1].first == Protocol::Allies{ .player = 1 }));
+	CHECK(SentOf<Protocol::Allies>(f, 1, MT::kAllies, Protocol::DecodeAllies).empty());
+}
+
+TEST("damage server: looks, companions and made effects past their budgets are dropped")
+{
+	Fixture f;
+	AllIn(f, 2);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { BANDIT, Why::kHave } } }));
+	Forget(f, { 1, 2 });
+	Protocol::Looks       looks;
+	Protocol::MadeEffects made;
+	looks.looks.assign(Protocol::MAX_LOOKS, Burn());
+	made.effects.assign(Protocol::MAX_NPC_EFFECTS, Poison());
+	for (int i = 0; i < 20; ++i) {
+		f.fake->Deliver(2, Protocol::Encode(looks));
+		f.fake->Deliver(2, Protocol::Encode(made));
+		f.fake->Deliver(2, Protocol::Encode(Protocol::Allies{}));
+	}
+	REQUIRE(f.fake->Settle());
+	std::size_t shown = 0, put = 0, said = 0;
+	for (const auto& sent : f.fake->TakeSent(1)) {
+		if (const auto one = Protocol::PeekType(sent.data) == MT::kLooks ? Protocol::DecodeLooks(sent.data) : std::nullopt) {
+			shown += one->looks.size();
+			CHECK(!sent.reliable);
+		} else if (const auto effects = Protocol::PeekType(sent.data) == MT::kMadeEffects ? Protocol::DecodeMadeEffects(sent.data) : std::nullopt) {
+			put += effects->effects.size();
+		} else if (Protocol::PeekType(sent.data) == MT::kAllies) {
+			++said;
+		}
+	}
+	CHECK(shown >= 64u);
+	CHECK(shown < 20u * Protocol::MAX_LOOKS);
+	CHECK(put >= 96u);
+	CHECK(put < 20u * Protocol::MAX_NPC_EFFECTS);
+	CHECK(said >= 8u);
+	CHECK(said < 20u);
+}
+
 // ---- the rules ----
 
-TEST("effect rules: what a shout or a spell does to an NPC goes to its runner; its health stays here, and what makes or moves something here")
+TEST("effect rules: what a shout or a spell does to an NPC goes to its runner; what takes its health is taken in both, and what makes or moves something here")
 {
 	using namespace EffectRules;
 	constexpr std::int32_t STAMINA = 26;
 	constexpr std::int32_t SPEED_MULT = 30;
 	// Unrelenting Force: its push to the runner, its health damage here.
 	CHECK(OnCopy(kStagger, -1) == Route::kRunner);
-	CHECK(OnCopy(kValueModifier, AV_HEALTH) == Route::kHere);
-	// Fire and Frost Breath: the fire's and the frost's on health here; frost's slow, its push and paralysis to the runner.
-	CHECK(OnCopy(kDualValueModifier, AV_HEALTH) == Route::kHere);
+	CHECK(OnCopy(kValueModifier, AV_HEALTH) == Route::kBoth);
+	// Fire and Frost Breath: the fire's and the frost's on health in both; frost's slow, its push and paralysis to the runner.
+	CHECK(OnCopy(kDualValueModifier, AV_HEALTH) == Route::kBoth);
+	// A dual one whose second value is health, too.
+	CHECK(OnCopy(kDualValueModifier, STAMINA, { .second = AV_HEALTH }) == Route::kBoth);
+	CHECK(OnCopy(kDualValueModifier, STAMINA, { .second = 25 }) == Route::kRunner);
+	// What gives health (Healing Hands on a friend's follower) is the real NPC's; what gives it back as it ends, too.
+	CHECK(OnCopy(kValueModifier, AV_HEALTH, { .harms = false }) == Route::kRunner);
+	CHECK(OnCopy(kValueModifier, AV_HEALTH, { .recovers = true }) == Route::kRunner);
 	CHECK(OnCopy(kPeakValueModifier, SPEED_MULT) == Route::kRunner);
 	CHECK(OnCopy(kParalysis, -1) == Route::kRunner);
 	// Dismay, Kyne's Peace, Disarm, Dragonrend's and Soul Tear's scripts, Marked for Death's armor, a stamina drain.
@@ -301,7 +497,8 @@ TEST("effect rules: what a shout or a spell does to an NPC goes to its runner; i
 	CHECK(OnCopy(kDisarm, -1) == Route::kRunner);
 	CHECK(OnCopy(kScript, -1) == Route::kRunner);
 	CHECK(OnCopy(kValueModifier, STAMINA) == Route::kRunner);
-	CHECK(OnCopy(kAccumulateMagnitude, AV_HEALTH) == Route::kHere);
+	CHECK(OnCopy(kAccumulateMagnitude, AV_HEALTH) == Route::kBoth);
+	CHECK(OnCopy(kAbsorb, AV_HEALTH) == Route::kHere);
 	CHECK(OnCopy(kTurnUndead, -1) == Route::kRunner);
 	CHECK(OnCopy(kBanish, -1) == Route::kRunner);
 	CHECK(OnCopy(kDispel, -1) == Route::kRunner);
@@ -318,16 +515,61 @@ TEST("effect rules: what a shout or a spell does to an NPC goes to its runner; i
 	CHECK(OnCopy(kInvisibility, -1) == Route::kBoth);
 	CHECK(OnCopy(kEtherealize, -1) == Route::kBoth);
 	CHECK(RouteName(Route::kRunner) == "runner");
-	// A player's own enchantment, poison or potion (made as the game ran): no other game has it, so all of it stays here.
-	CHECK(OnCopy(kParalysis, -1, true) == Route::kHere);
-	CHECK(OnCopy(kDemoralize, -1, true) == Route::kHere);
-	CHECK(OnCopy(kInvisibility, -1, true) == Route::kHere);
-	CHECK(OnCopy(kParalysis, -1, false) == Route::kRunner);
+
 	// Every kind is sorted: a kind the game has but the list names not goes to the runner.
 	for (std::int32_t kind = kValueModifier; kind <= kVampireLord; ++kind) {
 		const auto route = OnCopy(kind, -1);
 		CHECK((route == Route::kHere || route == Route::kRunner || route == Route::kBoth));
 	}
+}
+
+TEST("effect rules: a friend's effect put on here takes no health for good: it comes as their hit; everything else it does stands")
+{
+	using namespace EffectRules;
+	CHECK(HoldsHealth(true, AV_HEALTH, -8.0f, false));
+	CHECK(!HoldsHealth(true, AV_HEALTH, 8.0f, false));   // a heal
+	CHECK(!HoldsHealth(true, AV_HEALTH, -8.0f, true));   // given back as it ends: the runner's alone
+	CHECK(!HoldsHealth(true, 26, -8.0f, false));         // frost's stamina, shock's magicka
+	CHECK(!HoldsHealth(false, AV_HEALTH, -8.0f, false));  // our player's, an NPC's, a trap's
+}
+
+TEST("effect rules: a friend's heal or cure helps our player; nothing harmful, lasting for ever or of another kind does")
+{
+	using namespace EffectRules;
+	CHECK(HelpsPlayer(kValueModifier, false, false));
+	CHECK(HelpsPlayer(kCureDisease, false, false));
+	CHECK(!HelpsPlayer(kValueModifier, true, false));
+	CHECK(!HelpsPlayer(kPeakValueModifier, false, true));
+	CHECK(!HelpsPlayer(kScript, false, false));
+	CHECK(!HelpsPlayer(kSummonCreature, false, false));
+	CHECK(!HelpsPlayer(kAbsorb, false, false));
+	CHECK(PeaceRules::JudgeMagic(true, false, false, false, true) == PeaceRules::Magic::kHelps);
+	CHECK(PeaceRules::JudgeMagic(true, false, false, false) == PeaceRules::Magic::kRefused);
+	CHECK(PeaceRules::JudgeMagic(true, true, false, false, true) == PeaceRules::Magic::kRefusedOn);
+}
+
+TEST("effect rules: a look is said once while it lasts, and again as it nears its end")
+{
+	using namespace EffectRules;
+	CHECK(LookSeconds(0.0f, 15.0f) == 1.0f);
+	CHECK(LookSeconds(4.0f, 15.0f) == 4.0f);
+	CHECK(LookSeconds(60.0f, 15.0f) == 15.0f);
+	const Clock::time_point t0{ 100s };
+	LookBook                book;
+	CHECK(book.Due(1, 0x10, 1.0f, t0));
+	CHECK(!book.Due(1, 0x10, 1.0f, t0 + 500ms));
+	CHECK(book.Due(1, 0x11, 1.0f, t0 + 500ms));
+	CHECK(book.Due(2, 0x10, 1.0f, t0 + 500ms));
+	CHECK(book.Due(1, 0x10, 1.0f, t0 + 850ms));
+	CHECK(!book.Due(1, 0x10, 1.0f, t0 + 1500ms));
+	// Full of looks that last: no more until one is over.
+	book.Clear();
+	for (std::uint32_t i = 0; i < LookBook::MAX_KEPT; ++i) {
+		CHECK(book.Due(100 + i, 0x10, 15.0f, t0));
+	}
+	CHECK(!book.Due(1, 0x10, 1.0f, t0 + 1s));
+	CHECK(book.Due(1, 0x10, 1.0f, t0 + 16s));
+	CHECK(book.Size() == 1u);
 }
 
 TEST("effect rules: the Slow Time shout alone is shared, with a player in the same space within reach of the shouter")
