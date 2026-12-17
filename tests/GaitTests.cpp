@@ -437,3 +437,16 @@ TEST("gait: the engine's idle-driven event is kept from a stand-in, its walk's e
 	CHECK(!Gait::KeptFrom("moveStart"));
 	CHECK(!Gait::KeptFrom(""));
 }
+
+TEST("gait: a stand-in does nothing of an NPC's own, but sits and plays the idles it is given by name")
+{
+	using Gait::Act;
+	for (const auto act : { Act::kPose, Act::kWarning, Act::kTalking, Act::kListening, Act::kPathStart, Act::kPathEnd }) {
+		CHECK(Gait::ActKept(act, false, false));
+	}
+	CHECK(!Gait::ActKept(Act::kPose, true, false));  // a kill move
+	CHECK(!Gait::ActKept(Act::kPose, false, true));  // the chair's own idles
+	for (const auto act : { Act::kWarning, Act::kTalking, Act::kListening, Act::kPathStart, Act::kPathEnd }) {
+		CHECK(Gait::ActKept(act, true, true));
+	}
+}

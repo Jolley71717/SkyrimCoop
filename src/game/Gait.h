@@ -259,6 +259,25 @@ namespace Gait
 		return std::ranges::equal(a_event, DRIVEN, [](char a_left, char a_right) { return (a_left | 0x20) == (a_right | 0x20); });
 	}
 
+	// What an NPC does of itself, as the game's default actions: a pose while it stands, a warning, a gesture as it talks or
+	// listens, a turn as a path begins or ends. The idles under them hold its graph until it is told to stop.
+	enum class Act
+	{
+		kPose,  // ActionIdle: also the action of every idle asked for by name
+		kWarning,
+		kTalking,
+		kListening,
+		kPathStart,
+		kPathEnd,
+	};
+
+	// Whether a stand-in is kept from an act. a_named: the action names its idle (a kill move of ours, a script's). a_seated:
+	// it sits, rides or is held by furniture, whose own idles come as poses.
+	[[nodiscard]] constexpr bool ActKept(Act a_act, bool a_named, bool a_seated)
+	{
+		return a_act != Act::kPose || (!a_named && !a_seated);
+	}
+
 	// What the graph shows after a step's events, each taken (true) or turned away (false), in the order sent.
 	// a_retry (a stand-in's): a start it did not take is not shown, so that event alone is sent again on the next step. A
 	// stop it did not take had nothing to stop (a walk that stops ends the sprint too): it is done, or it would be sent again

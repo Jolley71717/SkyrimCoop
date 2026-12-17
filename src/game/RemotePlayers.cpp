@@ -826,28 +826,92 @@ namespace RemotePlayers
 			return originalSpecialIdle(a_process, a_actor, a_action, a_idle, a_check, a_force, a_target);
 		}
 
-		// The function's entry is made a jump to ours, and its first instruction, with a jump to the rest, is the original.
-		// Only if it starts as it should: in another version of the game, or hooked by another plugin, it may not.
-		bool HookIdlePick()
+		// A function's entry is made a jump to ours, and its first instruction, with a jump to the rest, is the original. Only
+		// if it starts as it should: in another version of the game, or hooked by another plugin, it may not. 33 bytes of the
+		// trampoline each (main.cpp gets it): 19 here, 14 for the branch.
+		template <class Fn>
+		bool HookEntry(std::uintptr_t a_entry, const std::array<std::uint8_t, 5>& a_start, Fn a_ours, Fn& a_original, std::string_view a_what)
 		{
-			const auto entry = REL::RelocationID(38290, 39256).address();
-			if (std::memcmp(reinterpret_cast<const void*>(entry), SPECIAL_IDLE_START.data(), SPECIAL_IDLE_START.size()) != 0) {
-				logs::warn("Players: the game's pick of a standing pose does not start as it should: not hooked");
+			if (std::memcmp(reinterpret_cast<const void*>(a_entry), a_start.data(), a_start.size()) != 0) {
+				logs::warn("Players: the game's {} does not start as it should: not hooked, stand-ins may be held by poses", a_what);
 				return false;
 			}
-			SKSE::AllocTrampoline(64);
 			auto& trampoline = SKSE::GetTrampoline();
 			// The 5 bytes; jmp [rip+0]; where to.
 			constexpr std::array<std::uint8_t, 6> JUMP{ 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 };
-			const auto                            rest = entry + SPECIAL_IDLE_START.size();
-			const auto gateway = static_cast<std::uint8_t*>(trampoline.allocate(SPECIAL_IDLE_START.size() + JUMP.size() + sizeof(rest)));
-			std::memcpy(gateway, SPECIAL_IDLE_START.data(), SPECIAL_IDLE_START.size());
-			std::memcpy(gateway + SPECIAL_IDLE_START.size(), JUMP.data(), JUMP.size());
-			std::memcpy(gateway + SPECIAL_IDLE_START.size() + JUMP.size(), &rest, sizeof(rest));
-			originalSpecialIdle = reinterpret_cast<SpecialIdleFn>(gateway);
-			trampoline.write_branch<5>(entry, &SpecialIdleHook);
-			logs::info("Hooks: hooked the pick of a standing pose");
+			const auto                            rest = a_entry + a_start.size();
+			const auto gateway = static_cast<std::uint8_t*>(trampoline.allocate(a_start.size() + JUMP.size() + sizeof(rest)));
+			std::memcpy(gateway, a_start.data(), a_start.size());
+			std::memcpy(gateway + a_start.size(), JUMP.data(), JUMP.size());
+			std::memcpy(gateway + a_start.size() + JUMP.size(), &rest, sizeof(rest));
+			a_original = reinterpret_cast<Fn>(gateway);
+			trampoline.write_branch<5>(a_entry, a_ours);
+			logs::info("Hooks: hooked the {}", a_what);
 			return true;
+		}
+
+		bool HookIdlePick()
+		{
+			return HookEntry<SpecialIdleFn>(REL::RelocationID(38290, 39256).address(), SPECIAL_IDLE_START, &SpecialIdleHook, originalSpecialIdle, "pick of a standing pose");
+		}
+
+		// What else an NPC does of itself: one that talks or listens is given a gesture, one whose package begins or ends a path
+		// a turn, one that warns a warning, each a default action tried on it, and the idles under those hold its graph
+		// (bAnimationDriven) as a pose does (seen on the rig before a hold: MotionDrivenIdle, IdleHDLeft, IdleHDRightAngry,
+		// NPC_TurnToWalkLeft90 and 180). A player's own character does none of it, so a stand-in is kept from those actions,
+		// whoever tries them: every action of every actor is done by +6DFBC0 (TESActionData::Process, +78DB80, and 13 more
+		// calls). Stand-ins only: a copy's gestures are its runner's to say (NpcSync).
+		//
+		// The pose's action also carries the idles asked for by name: +6F0A20 puts the idle in the data (+48, animObjIdle)
+		// before it is done, and the queued one keeps it (+71BDF0). Our kill moves are played so (Pairs: PlayIdle). Those go
+		// through here as they do in SpecialIdleHook, and so does the pose of one that sits or rides.
+		constexpr std::array<std::uint8_t, 5> ACTION_START{ 0x48, 0x89, 0x4C, 0x24, 0x08 };  // mov [rsp+8],rcx (Skyrim SE 1.7.104)
+		using ActionFn = bool (*)(void*, RE::TESActionData*);
+		ActionFn originalAction = nullptr;
+
+		// Which of Gait's acts an action is.
+		std::optional<Gait::Act> ActOf(const RE::BGSAction* a_action)
+		{
+			constexpr std::array ACTS{
+				std::pair{ RE::DEFAULT_OBJECT::kActionIdle, Gait::Act::kPose },
+				std::pair{ RE::DEFAULT_OBJECT::kActionIdleWarn, Gait::Act::kWarning },
+				std::pair{ RE::DEFAULT_OBJECT::kActionTalkingIdle, Gait::Act::kTalking },
+				std::pair{ RE::DEFAULT_OBJECT::kActionListenIdle, Gait::Act::kListening },
+				std::pair{ RE::DEFAULT_OBJECT::kActionPathStart, Gait::Act::kPathStart },
+				std::pair{ RE::DEFAULT_OBJECT::kActionPathEnd, Gait::Act::kPathEnd },
+			};
+			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
+			if (objects) {
+				for (const auto& [object, act] : ACTS) {
+					if (objects->GetObject<RE::BGSAction>(object) == a_action) {
+						return act;
+					}
+				}
+			}
+			return std::nullopt;
+		}
+
+		bool ActionHook(void* a_this, RE::TESActionData* a_data)
+		{
+			if (a_data && a_data->action && a_data->source && watched.load(std::memory_order_relaxed) != 0) {
+				const auto actor = a_data->source->As<RE::Actor>();
+				bool       ours = false;
+				if (actor && watchedIds.Contains(actor->GetFormID())) {
+					std::scoped_lock l{ lock };
+					ours = IsOursUnderLock(actor);
+				}
+				const auto act = ours ? ActOf(a_data->action) : std::nullopt;
+				if (act && Gait::ActKept(*act, a_data->animObjIdle != nullptr, Furniture::Held(actor) || SitsOrRides(actor))) {
+					posesKept.fetch_add(1, std::memory_order_relaxed);
+					return false;  // what the engine is told when no idle of the action fits
+				}
+			}
+			return originalAction(a_this, a_data);
+		}
+
+		bool HookActions()
+		{
+			return HookEntry<ActionFn>(REL::RelocationID(0, 38949).address(), ACTION_START, &ActionHook, originalAction, "doing of an action");
 		}
 
 		// What else has hold of a stand-in than its walk (Gait::Doing). a_seated: in the saddle or held by furniture; its own sit
@@ -1419,7 +1483,7 @@ namespace RemotePlayers
 				return;
 			}
 			// Its own update never runs; where its friend is, the engine's no-AI update places its 3D. (Its process' part of
-			// the AI does run: see SpecialIdleHook.)
+			// the AI does run: see SpecialIdleHook and ActionHook.)
 			// One that fell here (StandInRules::FallOf: killed by a console or a script, brought down) is no longer its
 			// friend's: it is neither placed nor told its friend's walk and actions (a body would be dragged along), and the
 			// next tick takes it away and places another (Frame).
@@ -2220,6 +2284,7 @@ namespace RemotePlayers
 		}
 		hooked = true;
 		HookIdlePick();
+		HookActions();
 		ActorEngine::Install();  // without it, stand-ins are placed each frame as before
 		// Without these, stand-ins are placed and moved as before; their legs stand still.
 		REL::Relocation<std::uintptr_t> speedChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorSpeedChannel_[0] };
