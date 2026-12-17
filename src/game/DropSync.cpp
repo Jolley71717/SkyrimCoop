@@ -14,6 +14,9 @@
 #include <map>
 #include <set>
 
+// Windows.h (through the library) renames every GetObject to GetObjectA; InventoryEntryData::GetObject is meant here.
+#undef GetObject
+
 namespace DropSync
 {
 	namespace
