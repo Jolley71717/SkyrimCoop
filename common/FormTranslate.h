@@ -105,6 +105,7 @@ namespace FormTranslate
 		case MT::kNpcActions:
 		case MT::kNpcGear:
 		case MT::kNpcHits:
+		case MT::kNpcReactions:
 		case MT::kNpcHitAnswers:
 		case MT::kNpcHealths:
 		case MT::kNpcDeaths:
@@ -137,6 +138,8 @@ namespace FormTranslate
 		case MT::kPlayerActions:  // a player's graph events: names, no form
 		case MT::kRemoteActions:
 		case MT::kNpcMadeAnswers:  // spawns alone (a maker's own ids, never translated) and a verdict
+		case MT::kDowned:  // a player's down: a player id and a state
+		case MT::kHelpUp:
 			return false;
 		}
 		return false;  // a type this version does not know
@@ -592,6 +595,11 @@ namespace FormTranslate
 		case MT::kNpcHits:
 			detail::Apply<Protocol::NpcHits>(a_packet, ctx, Protocol::DecodeNpcHits, [&](Protocol::NpcHits& a_msg) {
 				ctx.Entries(a_msg.hits, [&](Protocol::NpcHit& a_hit) { return ctx.Npc(a_hit.key); });
+			});
+			break;
+		case MT::kNpcReactions:
+			detail::Apply<Protocol::NpcReactions>(a_packet, ctx, Protocol::DecodeNpcReactions, [&](Protocol::NpcReactions& a_msg) {
+				ctx.Entries(a_msg.reactions, [&](Protocol::NpcReaction& a_reaction) { return ctx.Npc(a_reaction.key); });
 			});
 			break;
 		case MT::kNpcHitAnswers:

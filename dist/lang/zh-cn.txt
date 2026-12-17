@@ -94,3 +94,10 @@ notice.port = 开房失败：UDP 端口 {port} 是否被其他程序占用？
 notice.not_saved = 无法保存设置。SkyrimCoop.ini 是否为只读？
 notice.no_answer = Steam 没能让你进入好友的游戏。请让好友邀请你，或再试一次。
 notice.no_menu = 无法载入 SkyrimCoop 菜单。请重新安装模组。
+
+down.you = 你倒下了。留在你身边的朋友可以扶你起来。你还有 {n} 秒。
+down.left = 还剩 {n} 秒让朋友扶你起来。
+down.friend = {player} 倒下了。留在其身边即可扶其起来。
+down.helping = 正在扶起 {player}...
+down.helped_them = 你扶起了 {player}。
+down.helped_you = {player} 扶你起来了。

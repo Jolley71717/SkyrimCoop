@@ -94,3 +94,10 @@ notice.port = No se pudo hospedar: ¿otro programa está usando el puerto UDP {p
 notice.not_saved = No se pudo guardar el cambio. ¿SkyrimCoop.ini está protegido contra escritura?
 notice.no_answer = Steam no te dejó entrar al juego de tu amigo. Pide una invitación o intenta otra vez.
 notice.no_menu = No se pudo cargar el menú de SkyrimCoop. Vuelve a instalar el mod.
+
+down.you = Caíste. Un amigo que se quede a tu lado puede levantarte. Tienes {n} segundos.
+down.left = Quedan {n} segundos para que un amigo te levante.
+down.friend = {player} cayó. Quédate a su lado para levantarlo.
+down.helping = Levantando a {player}...
+down.helped_them = Levantaste a {player}.
+down.helped_you = {player} te levantó.

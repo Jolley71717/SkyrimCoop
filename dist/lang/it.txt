@@ -94,3 +94,10 @@ notice.port = Impossibile ospitare: la porta UDP {port} è usata da un altro pro
 notice.not_saved = Impossibile salvare l'impostazione. SkyrimCoop.ini è protetto da scrittura?
 notice.no_answer = Steam non ti ha fatto entrare nella partita del tuo amico. Chiedi un invito o riprova.
 notice.no_menu = Impossibile caricare il menu di SkyrimCoop. Installa di nuovo la mod.
+
+down.you = Sei a terra. Un amico che resta al tuo fianco può rialzarti. Hai {n} secondi.
+down.left = Restano {n} secondi perché un amico ti rialzi.
+down.friend = {player} è a terra. Resta al suo fianco per rialzarlo.
+down.helping = Stai rialzando {player}...
+down.helped_them = Hai rialzato {player}.
+down.helped_you = {player} ti ha rialzato.

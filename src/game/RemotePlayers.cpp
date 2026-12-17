@@ -15,6 +15,7 @@
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
 #include "game/PeaceRules.h"
+#include "game/Reactions.h"
 #include "game/Retire.h"
 #include "game/Riding.h"
 #include "game/SpellRules.h"
@@ -181,7 +182,7 @@ namespace RemotePlayers
 			std::uint64_t           actionsIn = 0;
 			std::uint64_t           actionsUnplaced = 0;  // came while it had no stand-in here: not played
 			std::string             lastActionRefused;
-			std::vector<std::pair<std::string, Clock::time_point>> again;  // actions its graph turned away, tried again a while (StandInRules::ACTION_RETRY)
+			std::vector<std::pair<NpcRules::Event, Clock::time_point>> again;  // actions its graph turned away, tried again a while (StandInRules::ACTION_RETRY)
 			float                   aim = 0.0f;  // the pitch it aims at (StandInRules::AimPitch)
 			// What it did here, its friend's game being the one that deals it all (the hooks and event sinks, under lock):
 			// effects of its spells refused and let take hold (on itself), its blows and casts, health its blows took
@@ -926,11 +927,11 @@ namespace RemotePlayers
 
 
 		// Plays a friend's actions that are due on their stand-in's graph, and counts each by kind, played or turned away.
-		void PlayActions(RE::Actor* a_actor, std::uint32_t a_player, const std::vector<std::string>& a_events)
+		void PlayActions(RE::Actor* a_actor, std::uint32_t a_player, const std::vector<NpcRules::Event>& a_events)
 		{
 			const auto now = Clock::now();
 			// What its graph turned away last time and still counts, then the new ones.
-			std::vector<std::pair<std::string, Clock::time_point>> todo;
+			std::vector<std::pair<NpcRules::Event, Clock::time_point>> todo;
 			{
 				std::scoped_lock l{ lock };
 				if (const auto player = players.find(a_player); player != players.end() && player->second.standInId == a_actor->GetFormID()) {
@@ -952,7 +953,7 @@ namespace RemotePlayers
 			std::vector<std::pair<std::string_view, bool>> results;
 			results.reserve(todo.size());
 			for (const auto& [event, born] : todo) {
-				results.emplace_back(event, a_actor->NotifyAnimationGraph(Name(event)));
+				results.emplace_back(event.name, Reactions::Play(a_actor, event));  // a stagger as far and the same way as its friend's
 			}
 			std::scoped_lock l{ lock };
 			const auto       player = players.find(a_player);
@@ -1265,7 +1266,7 @@ namespace RemotePlayers
 			Gait::Step                          step;
 			bool                                ours = false;
 			std::uint32_t                       playerId = 0;
-			std::vector<std::string>            actions;
+			std::vector<NpcRules::Event>        actions;
 			float                               aim = 0.0f;
 			std::optional<Clock::time_point>    actedAt;
 			const bool                          eventsHere = !eventsFromTick.load(std::memory_order_relaxed);
@@ -1301,7 +1302,7 @@ namespace RemotePlayers
 							// Its friend's actions, each at the moment it was done, as the stand-in is drawn (a delay behind),
 							// told its graph where its legs' events are (the tick, in tick mode: Frame).
 							if (eventsHere) {
-								actions = remote.actions.Due(Clock::now() - StateBuffer::Buffer::Delay());
+								actions = remote.actions.DueEvents(Clock::now() - StateBuffer::Buffer::Delay());
 								if (!actions.empty()) {
 									remote.actedAt = Clock::now();
 								}
@@ -2174,7 +2175,7 @@ namespace RemotePlayers
 			return;
 		}
 		for (const auto& action : a_actions) {
-			remote.actions.Push(action.event, action.sentMs ? remote.buffer.sender.At(action.sentMs) : std::nullopt, now);
+			remote.actions.Push(NpcRules::Event{ action.event, action.stagger }, action.sentMs ? remote.buffer.sender.At(action.sentMs) : std::nullopt, now);
 		}
 	}
 
@@ -2249,7 +2250,7 @@ namespace RemotePlayers
 			FixDraw(id, remote, actor.get(), sample->state, now);
 			if (eventsFromTick && actor->Is3DLoaded()) {
 				Gait::Step  step;
-				std::vector<std::string> actions;
+				std::vector<NpcRules::Event> actions;
 				{
 					std::scoped_lock l{ lock };
 					step = Gait::Next(remote.shown, sample->state, sample->held, remote.air, SwimsAsMode(actor.get()));
@@ -2258,7 +2259,7 @@ namespace RemotePlayers
 					} else {
 						remote.shown = step.shown;
 					}
-					actions = remote.actions.Due(now - StateBuffer::Buffer::Delay());
+					actions = remote.actions.DueEvents(now - StateBuffer::Buffer::Delay());
 					if (!actions.empty()) {
 						remote.actedAt = now;
 					}
@@ -2512,6 +2513,13 @@ namespace RemotePlayers
 			return {};
 		}
 		return actor;
+	}
+
+	std::string NameOf(std::uint32_t a_playerId)
+	{
+		std::scoped_lock l{ lock };
+		const auto       it = players.find(a_playerId);
+		return it == players.end() ? std::string{} : it->second.name;
 	}
 
 	std::uint32_t PlayerOf(const RE::Actor* a_actor)

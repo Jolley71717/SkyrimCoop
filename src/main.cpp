@@ -20,7 +20,9 @@
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
+#include "game/Downed.h"
 #include "game/Pairs.h"
+#include "game/Reactions.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
@@ -205,6 +207,7 @@ namespace
 		if (!NpcSync::Install()) {
 			logs::warn("NPCs: copies of the NPCs this game runs show no actions in the others' games (the graph notify is not hooked)");
 		}
+		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
@@ -248,6 +251,7 @@ namespace
 			Riding::ForgetWorld();
 			Furniture::ForgetWorld();
 			Pairs::ForgetWorld();
+			Downed::ForgetWorld();
 			Shots::ForgetWorld();
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
@@ -268,6 +272,7 @@ namespace
 			Riding::ForgetWorld();
 			Furniture::ForgetWorld();
 			Pairs::ForgetWorld();
+			Downed::ForgetWorld();
 			Shots::ForgetWorld();
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();
@@ -282,6 +287,7 @@ namespace
 			// Sent before the game writes the save: no stand-in is in the world while it does.
 			logs::info("Save: saving \"{}\"", MessageText(a_msg));
 			Pairs::BeforeSave();    // actors held by a pair let go: placed by their states again
+			Downed::BeforeSave();   // our flags never in a save (back next frame while down)
 			Shots::BeforeSave();    // our launches ended first: none is in the save
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			RemotePlayers::BeforeSave();
@@ -330,6 +336,7 @@ namespace
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
+		Downed::ForgetWorld();
 		Shots::ForgetWorld();
 		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();

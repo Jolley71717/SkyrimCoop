@@ -115,5 +115,13 @@ namespace Text
 		{ "notice.not_saved", "The setting could not be saved. Is SkyrimCoop.ini write-protected?" },
 		{ "notice.no_answer", "Steam did not let you into your friend's game. Ask for an invite, or try again." },
 		{ "notice.no_menu", "The SkyrimCoop menu could not be loaded. Install the mod again." },
+
+		// --- A player brought down and helped up (src/game/Downed.cpp), on the screen's top left ---
+		{ "down.you", "You are down. A friend who stays by your side can help you up. You have {n} seconds." },
+		{ "down.left", "{n} seconds left for a friend to help you up." },
+		{ "down.friend", "{player} is down. Stay by their side to help them up." },
+		{ "down.helping", "Helping {player} up..." },
+		{ "down.helped_them", "You helped {player} up." },
+		{ "down.helped_you", "{player} helped you up." },
 	};
 }

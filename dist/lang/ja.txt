@@ -94,3 +94,10 @@ notice.port = ホストできませんでした。UDPポート{port}をほかの
 notice.not_saved = 設定を保存できませんでした。SkyrimCoop.iniが書き込み禁止になっていませんか？
 notice.no_answer = Steamからフレンドのゲームに入れませんでした。招待してもらうか、もう一度試してください。
 notice.no_menu = SkyrimCoopのメニューを読み込めませんでした。MODをもう一度インストールしてください。
+
+down.you = あなたは倒れました。そばにいる仲間が助け起こせます。残り {n} 秒です。
+down.left = 仲間に助け起こしてもらうまで残り {n} 秒。
+down.friend = {player} が倒れました。そばにいて助け起こしてください。
+down.helping = {player} を助け起こしています...
+down.helped_them = {player} を助け起こしました。
+down.helped_you = {player} があなたを助け起こしました。

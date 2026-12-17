@@ -94,3 +94,10 @@ notice.port = No se ha podido crear la partida: ¿usa otro programa el puerto UD
 notice.not_saved = No se ha podido guardar el ajuste. ¿Está SkyrimCoop.ini protegido contra escritura?
 notice.no_answer = Steam no te ha dejado entrar en la partida de tu amigo. Pide una invitación o inténtalo otra vez.
 notice.no_menu = No se ha podido cargar el menú de SkyrimCoop. Instala el mod de nuevo.
+
+down.you = Has caído. Un amigo que se quede a tu lado puede levantarte. Tienes {n} segundos.
+down.left = Quedan {n} segundos para que un amigo te levante.
+down.friend = {player} ha caído. Quédate a su lado para levantarlo.
+down.helping = Levantando a {player}...
+down.helped_them = Has levantado a {player}.
+down.helped_you = {player} te ha levantado.
