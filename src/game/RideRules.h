@@ -89,10 +89,31 @@ namespace RideRules
 	}
 
 	// One rider's seat: what to do each tick to have it where its player or runner says it is.
+	//
+	// Boarding: wanted on a mount here, not on it yet, and a round of tries under way or the engine getting it on or off.
+	// A boarding rider is left to the engine as a seated one is (not placed where its friend is): its friend in the saddle
+	// is about 128 u above the ground, and a stand-in put there falls, is in a jump when the next try comes, and is put up
+	// there again each time the movement drive finds it below its path (the f6 run: 15 s of that after a save re-made it).
 	class Seat
 	{
 	public:
 		Act Step(const SeatFacts& a_facts, Clock::time_point a_now)
+		{
+			const auto act = Next(a_facts, a_now);
+			boarding = a_facts.wanted && !seated && !givenUp && (a_facts.busy || roundStart.has_value());
+			return act;
+		}
+
+		[[nodiscard]] bool Seated() const { return seated; }
+		[[nodiscard]] bool Boarding() const { return boarding; }
+		[[nodiscard]] bool GivenUp() const { return givenUp; }
+		[[nodiscard]] int  Rounds() const { return rounds; }
+		[[nodiscard]] Act  LastTried() const { return tried; }
+		[[nodiscard]] Act  SeatedBy() const { return seatedBy; }  // the last try before it was seen seated (none: it was on already)
+		[[nodiscard]] std::uint32_t Dismounts() const { return dismounts; }
+
+	private:
+		Act Next(const SeatFacts& a_facts, Clock::time_point a_now)
 		{
 			seated = a_facts.wanted && a_facts.onWanted;
 			if (a_facts.onOther || (!a_facts.wanted && a_facts.onWanted)) {
@@ -150,14 +171,6 @@ namespace RideRules
 			return Act::kNone;
 		}
 
-		[[nodiscard]] bool Seated() const { return seated; }
-		[[nodiscard]] bool GivenUp() const { return givenUp; }
-		[[nodiscard]] int  Rounds() const { return rounds; }
-		[[nodiscard]] Act  LastTried() const { return tried; }
-		[[nodiscard]] Act  SeatedBy() const { return seatedBy; }  // the last try before it was seen seated (none: it was on already)
-		[[nodiscard]] std::uint32_t Dismounts() const { return dismounts; }
-
-	private:
 		Act Tried(Act a_act)
 		{
 			tried = a_act;
@@ -171,6 +184,7 @@ namespace RideRules
 		}
 
 		bool                             seated = false;
+		bool                             boarding = false;
 		bool                             givenUp = false;
 		int                              rounds = 0;
 		int                              step = 0;

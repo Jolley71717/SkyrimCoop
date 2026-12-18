@@ -265,6 +265,24 @@ shield_off() {
 	dc "$1" "console player.restoreav health $((${2:-$PLAYER_SHIELD} * 2))" >/dev/null
 	dc "$1" "console player.modav health -${2:-$PLAYER_SHIELD}" >/dev/null
 }
+# foes_off <who>: no NPC that game runs is left fighting its player. Each one in combat (`npcs list`: role=run combat=1)
+# whose combat target is that game's player (`npcs <local>`: targetsUs=1) is taken out of the fight (`stopcombat`,
+# set-up) and said; FOES_OFF is how many. A step that set one NPC on a player (startcombat) and stopped only that one
+# leaves those who joined its fight (its friends of the town) on the player, unshielded: in the f6 run the VM's
+# Riverwood people shot its player down after the ride step's save, and again after the load of that save.
+FOES_OFF=0
+foes_off() {
+	local who=$1 id ids names=""
+	FOES_OFF=0
+	ids=$(dc "$who" 'npcs list' | awk 'BEGIN { RS = " [|] " } NR > 1 && / role=run / && / combat=1/ { for (i = 1; i <= NF; i++) if ($i ~ /^local=/) { sub(/^local=/, "", $i); print $i } }')
+	for id in $ids; do
+		[ "$(field targetsUs "$(dc "$who" "npcs $id")")" = 1 ] || continue
+		dc "$who" "console $id.stopcombat" >/dev/null
+		FOES_OFF=$((FOES_OFF + 1)); names="$names $id"
+	done
+	[ "$FOES_OFF" -gt 0 ] && say "set-up (console): $FOES_OFF NPC(s) the $who runs still fought its player: out of the fight (stopcombat):$names"
+	return 0
+}
 # down_phase <downed reply>: our player's phase (Downed::Describe: up, down, gettingUp, bledOut); down_now: down or bled out
 down_phase() { field phase "$1"; }
 down_now() { case $(down_phase "$1") in down | bledOut) return 0 ;; esac; return 1; }

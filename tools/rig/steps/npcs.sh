@@ -410,6 +410,7 @@ npcs_fight() {
 	if [ "$setav" = 1 ]; then
 		dc "$runner" "console $local.setav confidence $conf0" >/dev/null; dc "$runner" "console $local.setav aggression $aggr0" >/dev/null
 	fi
+	foes_off "$runner"   # every NPC that joined the fight out of it too, before the shield goes
 	shield_off "$runner" "$NPC_FIGHT_HEALTH"
 }
 

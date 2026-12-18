@@ -349,6 +349,7 @@ npccombat_putback() {
 	if [ "$COMBAT_ENGAGED" = 1 ]; then
 		dc "$1" "console $3.stopcombat" >/dev/null
 		[ -n "$COMBAT_CONF0" ] && { dc "$1" "console $3.setav confidence $COMBAT_CONF0" >/dev/null; dc "$1" "console $3.setav aggression $COMBAT_AGGR0" >/dev/null; }
+		foes_off "$1"; foes_off "$2"   # every NPC that joined the fight (its friends) out of it too, before the shield goes
 		shield_off "$1" "$NPC_FIGHT_HEALTH"   # wounds healed first: no player left at 0, downed
 		COMBAT_ENGAGED=0
 		say "npccombat: put back (console): the $1's $3 out of the fight${COMBAT_CONF0:+ (confidence $COMBAT_CONF0, aggression $COMBAT_AGGR0)}, the $1's player's health"
