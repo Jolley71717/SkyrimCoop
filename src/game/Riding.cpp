@@ -52,6 +52,7 @@ namespace Riding
 		// The riders this game has seated: the update hooks leave their place to the engine (any thread).
 		std::mutex                     seatLock;
 		std::unordered_set<RE::FormID> seated;
+		std::unordered_set<RE::FormID> boarding;  // getting on (RideRules::Seat::Boarding): left to the engine too
 
 		struct Counts
 		{
@@ -74,13 +75,18 @@ namespace Riding
 			return a_rider.player != 0 ? std::format("player={}", a_rider.player) : std::format("npc={}", KeyText(a_rider.npc));
 		}
 
-		void SetSeated(RE::FormID a_id, bool a_seated)
+		void SetSeated(RE::FormID a_id, bool a_seated, bool a_boarding = false)
 		{
 			std::scoped_lock l{ seatLock };
 			if (a_seated) {
 				seated.insert(a_id);
 			} else {
 				seated.erase(a_id);
+			}
+			if (a_boarding && !a_seated) {
+				boarding.insert(a_id);
+			} else {
+				boarding.erase(a_id);
 			}
 		}
 
@@ -247,6 +253,11 @@ namespace Riding
 		void Tend(const Rider& a_rider, Wanted& a_wanted, Clock::time_point a_now)
 		{
 			const auto rider = RiderActor(a_rider);
+			// Another actor shows the rider now (a stand-in made again after a save, a copy placed again): the old one's
+			// form id is let go of, a run-time id the game may give another actor.
+			if (const auto now = rider ? rider->GetFormID() : 0; a_wanted.riderActor != 0 && a_wanted.riderActor != now) {
+				SetSeated(a_wanted.riderActor, false);
+			}
 			const auto believed = StillBelieved(a_rider, a_wanted);
 			// An NPC's ride said by a game that runs it no more: kept as it is a moment, for its new runner to say it (the
 			// same ride, then it stays seated; its end, then it gets off), not pulled off its horse at every handover.
@@ -311,7 +322,7 @@ namespace Riding
 				break;
 			}
 			const bool nowSeated = a_wanted.seat.Seated();
-			SetSeated(rider->GetFormID(), nowSeated);
+			SetSeated(rider->GetFormID(), nowSeated, a_wanted.seat.Boarding());
 			a_wanted.gap = -1.0f;
 			if (mount) {
 				const auto mountAt = mount->GetPosition();
@@ -596,6 +607,7 @@ namespace Riding
 		{
 			std::scoped_lock l{ seatLock };
 			seated.clear();
+			boarding.clear();
 		}
 		active = false;
 		ourId = 0;
@@ -613,6 +625,7 @@ namespace Riding
 		}
 		std::scoped_lock l{ seatLock };
 		seated.clear();
+		boarding.clear();
 	}
 
 	bool Release(RE::Actor* a_actor, RideRules::Leave& a_leave)
@@ -699,6 +712,15 @@ namespace Riding
 		return !seated.empty() && seated.contains(a_actor->GetFormID());
 	}
 
+	bool Boarding(const RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return false;
+		}
+		std::scoped_lock l{ seatLock };
+		return !boarding.empty() && boarding.contains(a_actor->GetFormID());
+	}
+
 	std::string Command(std::string_view a_args)
 	{
 		const auto words = DevLine::Words(a_args);
@@ -728,9 +750,9 @@ namespace Riding
 			}
 		}
 		for (const auto& [rider, want] : wanted) {
-			out += std::format(" | rider {} on={} mount={} mountHere={:08X} riderHere={:08X} engineOn={} onOther={} busy={} seated={} rounds={} tried={} seatedBy={} givenUp={} gap={:.0f} quicks={} holds={} dismounts={} sender={} handover={} heard={} mx={:.0f} my={:.0f}",
+			out += std::format(" | rider {} on={} mount={} mountHere={:08X} riderHere={:08X} engineOn={} onOther={} busy={} seated={} boarding={} rounds={} tried={} seatedBy={} givenUp={} gap={:.0f} quicks={} holds={} dismounts={} sender={} handover={} heard={} mx={:.0f} my={:.0f}",
 				RiderText(rider), want.on ? 1 : 0, KeyText(want.mount), want.mountActor, want.riderActor, want.engineOn ? 1 : 0, want.onOther ? 1 : 0, want.busy ? 1 : 0,
-				want.seat.Seated() ? 1 : 0, want.seat.Rounds(), RideRules::ActName(want.seat.LastTried()), RideRules::ActName(want.seat.SeatedBy()), want.seat.GivenUp() ? 1 : 0,
+				want.seat.Seated() ? 1 : 0, want.seat.Boarding() ? 1 : 0, want.seat.Rounds(), RideRules::ActName(want.seat.LastTried()), RideRules::ActName(want.seat.SeatedBy()), want.seat.GivenUp() ? 1 : 0,
 				want.gap, want.saddle.Quicks(), want.saddle.Holds(), want.seat.Dismounts(), want.sender, want.held ? 1 : 0, want.heard, want.mountX, want.mountY);
 		}
 		out += std::format(" | rides sent={} heard={} notBelieved={} lacked={} activates={} consoles={} quicks={} dismounts={} holds={} releases={} handedToUs={} leaveDismounts={} leaveStuck={} lostDismounts={} lostCannot={}", counts.sent, counts.heard,

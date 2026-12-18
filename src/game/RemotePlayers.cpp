@@ -1612,10 +1612,11 @@ namespace RemotePlayers
 			std::optional<Clock::time_point>    actedAt;
 			const bool                          eventsHere = !eventsFromTick.load(std::memory_order_relaxed);
 			// Seated on the copy of its friend's horse (Riding.h): the engine carries it in the saddle, so it is not placed,
-			// turned or told its walk (its actions still play: a mounted swing, a bow from the saddle).
+			// turned or told its walk (its actions still play: a mounted swing, a bow from the saddle). Getting on it too
+			// (Riding::Boarding): placed at its friend's saddle height it falls, and the drive puts it back up there (RideRules::Seat).
 			// The same in furniture (Furniture.h): in it, getting in or out, or waiting by the furniture its friend is in,
 			// the engine and the furniture's marker place it, not its friend's states.
-			const bool                          seated = Riding::Seated(a_this) || Furniture::Held(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this);
+			const bool                          seated = Riding::Seated(a_this) || Riding::Boarding(a_this) || Furniture::Held(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this);
 			{
 				std::scoped_lock l{ lock };
 				if (const auto gone = retiring.find(a_this); gone != retiring.end() && gone->second == a_this->GetFormID()) {
@@ -2732,7 +2733,7 @@ namespace RemotePlayers
 				{
 					std::scoped_lock l{ lock };
 					step = Gait::Next(remote.shown, sample->state, sample->held, remote.air, SwimsAsMode(actor.get()));
-					if (Riding::Seated(actor.get()) || Furniture::Held(actor.get()) || Pairs::Held(actor.get()) || Knocks::Held(actor.get())) {
+					if (Riding::Seated(actor.get()) || Riding::Boarding(actor.get()) || Furniture::Held(actor.get()) || Pairs::Held(actor.get()) || Knocks::Held(actor.get())) {
 						step.events.clear();  // in the saddle (Riding.h) or furniture (Furniture.h): its walk is told again once it is out
 					} else {
 						remote.shown = step.shown;

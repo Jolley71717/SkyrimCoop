@@ -1,6 +1,7 @@
 #include "game/Downed.h"
 
 #include "Text.h"
+#include "game/Damage.h"
 #include "game/DownRules.h"
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
@@ -150,6 +151,8 @@ namespace Downed
 			}
 			if (a_step.wentDown) {
 				logs::info("Downed: our player is down; waiting {} s for a friend's help", DownRules::BLEED_OUT.count());
+				// What took its health, blow by blow (Damage): the evidence of a down nobody expected.
+				logs::info("Downed: our player's last losses (30 s): {}", Damage::OurLosses(std::chrono::seconds{ 30 }));
 				Show(Text::Format("down.you", { { "n", static_cast<int>(DownRules::BLEED_OUT.count()) } }));
 			}
 			if (a_step.remind != 0) {
@@ -315,7 +318,7 @@ namespace Downed
 		if (oursOn || baseOurs || actorOurs || noRecoveryOurs) {
 			if (const auto player = RE::PlayerCharacter::GetSingleton()) {
 				AllOff(player);
-				logs::info("Downed: our flags off for the save (back next frame while down; phase {})", DownRules::PhaseName(self.Now()));
+				logs::info("Downed: our flags off for the save (back next frame while a friend is here; phase {})", DownRules::PhaseName(self.Now()));
 			}
 		}
 	}
@@ -349,6 +352,10 @@ namespace Downed
 			player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential) ? 1 : 0, player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery) ? 1 : 0, state ? std::to_underlying(state->GetLifeState()) : 0u,
 			c.downs, c.helped, c.helpsRefused, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, helpsIn, helpsSent, downsHeard, kneels,
 			kneelsTurnedAway);
+		// Our player's health now, and its most: a down read beside what took it (`damage ours`).
+		if (const auto values = player ? player->AsActorValueOwner() : nullptr) {
+			out += std::format(" health={:.1f} max={:.1f}", values->GetActorValue(RE::ActorValue::kHealth), player->GetActorValueMax(RE::ActorValue::kHealth));
+		}
 		for (const auto& [id, f] : friends) {
 			out += std::format(" | friend player={} said={} secondsLeft={} kneeling={} approaches={} helpsSent={} kneelTurnedAway={}", id, DownRules::SaidName(f.said),
 				f.secondsLeft, f.kneel.Kneeling() ? 1 : 0, f.helper.approaches, f.helper.sent, f.kneel.turnedAway);

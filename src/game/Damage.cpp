@@ -65,6 +65,22 @@ namespace Damage
 		Cell                                                                       held;             // a friend's effects' health not taken here (under lock)
 		std::map<RE::FormID, Cell>                                                 heldOn;           // ... by the NPC, bounded as perActor
 
+		// Our player's last losses, newest last (under lock): who dealt each and how, for the log when our player goes down
+		// (Downed) and `damage ours`.
+		struct Loss
+		{
+			RE::FormID        dealer = 0;  // the attacker, or the effect's caster (0: none named)
+			RE::FormID        item = 0;    // the effect's spell, poison or enchantment (0: a blow)
+			Dealer            from = Dealer::kNobody;
+			By                by = By::kBlow;
+			float             points = 0;
+			float             after = 0;   // our player's health after it
+			Clock::time_point at{};
+		};
+		constexpr std::size_t       OUR_LOSSES = 12;
+		std::array<Loss, OUR_LOSSES> ourLosses{};
+		std::size_t                 ourLossCount = 0;  // every one ever noted; the newest is at (count - 1) % OUR_LOSSES
+
 		// The handles of the casters other games count for (CountedElsewhere): an effect keeps its caster's handle when the
 		// stand-in is gone, or no stand-in any more (its body waits to go).
 		constexpr std::size_t             MAX_CASTERS = 256;
@@ -206,7 +222,24 @@ namespace Damage
 			if (recovers) {
 				recovering.fetch_add(1, std::memory_order_relaxed);
 			}
+			float after = 0.0f;
+			if (on == On::kOurPlayer) {
+				if (const auto values = a_this->AsActorValueOwner()) {
+					after = values->GetActorValue(RE::ActorValue::kHealth);
+				}
+			}
 			std::scoped_lock l{ lock };
+			if (on == On::kOurPlayer) {
+				const auto spell = now.effect ? now.effect->spell : nullptr;
+				ourLosses[ourLossCount % OUR_LOSSES] = { .dealer = dealer ? dealer->GetFormID() : 0,
+					.item = spell ? spell->GetFormID() : 0,
+					.from = from,
+					.by = by,
+					.points = points,
+					.after = after,
+					.at = Clock::now() };
+				++ourLossCount;
+			}
 			auto&            cell = cells[static_cast<std::size_t>(from)][static_cast<std::size_t>(on)][static_cast<std::size_t>(by)];
 			++cell.times;
 			cell.points += points;
@@ -330,9 +363,30 @@ namespace Damage
 		onWord = before;
 	}
 
+	std::string OurLosses(std::chrono::milliseconds a_within)
+	{
+		const auto       at = Clock::now();
+		std::scoped_lock l{ lock };
+		std::string      out;
+		const auto       kept = std::min(ourLossCount, OUR_LOSSES);
+		for (std::size_t i = ourLossCount - kept; i < ourLossCount; ++i) {
+			const auto& one = ourLosses[i % OUR_LOSSES];
+			const auto  ago = std::chrono::duration_cast<std::chrono::milliseconds>(at - one.at);
+			if (ago > a_within) {
+				continue;
+			}
+			out += std::format("{}{:.1f} by {:08X} ({} {}{}) {:.1f} s ago, health {:.1f} after", out.empty() ? "" : "; ", one.points, one.dealer, DamageRules::Name(one.from),
+				DamageRules::Name(one.by), one.item != 0 ? std::format(" {:08X}", one.item) : std::string{}, static_cast<double>(ago.count()) / 1000.0, one.after);
+		}
+		return out.empty() ? std::string{ "none" } : out;
+	}
+
 	std::string Command(std::string_view a_args)
 	{
-		const auto       words = DevLine::Words(a_args);
+		const auto words = DevLine::Words(a_args);
+		if (!words.empty() && words[0] == "ours") {
+			return std::format("ours: {}", OurLosses(std::chrono::minutes{ 10 }));
+		}
 		std::scoped_lock l{ lock };
 		if (!words.empty() && words[0] == "reset") {
 			cells = {};

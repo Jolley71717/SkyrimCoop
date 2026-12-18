@@ -2,6 +2,7 @@
 
 #include "game/CopyHealth.h"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -49,7 +50,13 @@ namespace Damage
 		bool before;
 	};
 
-	// Developer channel `damage [reset | on <form id>]`: every kind of loss seen here, who by whom how, the times, the
-	// points and what is counted; `on`: what was taken from one actor here, by dealer; `reset`: from nothing.
+	// Our player's last losses of health (at most 12) within a_within, oldest first: the points, the dealer's form id and
+	// kind, a blow or an effect (its spell), how long ago, and the health left; "none". For the log when our player goes
+	// down (Downed) and `damage ours`.
+	[[nodiscard]] std::string OurLosses(std::chrono::milliseconds a_within);
+
+	// Developer channel `damage [reset | on <form id> | ours]`: every kind of loss seen here, who by whom how, the times,
+	// the points and what is counted; `on`: what was taken from one actor here, by dealer; `ours`: our player's last
+	// losses one by one (OurLosses, the last 10 minutes); `reset`: from nothing.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

@@ -39,7 +39,9 @@
 # An NPC on a horse of the load order, each way (the mover's game runs the NPC):
 #   8. A person the mover runs near it that the watcher shows as a copy, and a horse reference of Skyrim.esm no one
 #      rides (`ride order`) brought to the watcher's player with the watcher's console `moveto player` (set-up), so
-#      the watcher's game runs it first. The mover's console `<person>.mountactor <horse>` puts the person on it
+#      the watcher's game runs it first. The person is brought beside the horse in the mover's game (`moveto <horse>`
+#      RIDE_NPC_SIDE u aside, set-up; out of any fight first: `stopcombat`), as the engine's mount asks (+6D3720: within a
+#      game setting's reach of the mount). The mover's console `<person>.mountactor <horse>` puts the person on it
 #      (set-up; not on after RIDE_WAIT is a rig fault): the engine's own mount of an NPC (MountActor, +36A570, calls
 #      +6ABE40, which gives an NPC in high process a mount package and the rest a MountInteraction). `<horse>.activate
 #      <person>` seated no one on the rig: a horse's activation is the player's way on, not an NPC's.
@@ -53,6 +55,7 @@
 RIDE_WAIT=${RIDE_WAIT:-10}            # s: for a ride to start or end in the mover's game, and to show in the watcher's
 RIDE_REACH=${RIDE_REACH:-130}         # u: the mover walks to within this of the horse before it mounts
 RIDE_AIM_WAIT=${RIDE_AIM_WAIT:-8}     # s: for the right stick to bring the crosshair onto the horse (`lookat <id> aim`)
+RIDE_NPC_SIDE=${RIDE_NPC_SIDE:-90}   # u: the NPC way's person brought this far beside its horse before mountactor (set-up)
 RIDE_GO=${RIDE_GO:-4000}              # ms: the ride forward, read each second
 RIDE_GAP=${RIDE_GAP:-50}              # u: how much further from the copy of its horse the stand-in may be while it rides than
                                       # seated at rest. gap= is the rider's and the mount's positions apart, the saddle's
@@ -163,8 +166,16 @@ RD_ID=""
 
 # ride_save <host's id>: the VM saves while its stand-in of the host's player is seated (never the host)
 ride_save() {
-	local id=$1 r rel0 saves
+	local id=$1 r rel0 saves hp0 hp1 foes=0
 	section "ride: the VM saves while its stand-in of the host is seated (the host never saves)"
+	# No NPC left fighting a player by an earlier step (set-up): one there is said, and taken out of the fight; and the VM's
+	# player's health read before and after the leg, with what took any of it (`downed` health=, `damage ours`).
+	foes_off vm; foes=$FOES_OFF; foes_off host; foes=$((foes + FOES_OFF))
+	if [ "$foes" -gt 0 ]; then
+		warn "ride save: no NPC fights a player before the save (set-up)" "$foes did (an earlier step's fight left them on: taken out of it now)"
+	fi
+	hp0=$(field health "$(dc vm downed)")
+	say "ride save: the VM's player has ${hp0:-?} health before the save; its last losses: $(dc vm 'damage ours' | cut -c1-300)"
 	rel0=$(field releases "$(rd_counts "$(dc vm ride)")")
 	saves=$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)
 	r=$(dc vm "console save $SAVE_NAME"); [ "$r" = ran ] || { fail "ride save: the VM saves" "the console refused: $r"; return 1; }
@@ -186,6 +197,15 @@ ride_save() {
 		pass "ride save: the VM's stand-in of the host is seated again after the save" "$(rd_rider "$(dc vm ride)" "$id" | cut -c1-200)"
 	else
 		fail "ride save: the VM's stand-in of the host is seated again after the save" "$(rd_rider "$(dc vm ride)" "$id" | cut -c1-200)"
+	fi
+	# the VM's player through the leg: not down, and its health kept (a loss is said with what dealt it)
+	r=$(dc vm downed); hp1=$(field health "$r")
+	if down_now "$r"; then
+		fail "ride save: the VM's player is up after the save leg" "$(cut -c1-200 <<<"$r"); its last losses: $(dc vm 'damage ours' | cut -c1-300)"
+	elif is_num "$hp0" && is_num "$hp1" && _cmp "$hp1" '<' "$hp0"; then
+		warn "ride save: the VM's player keeps its health through the save leg" "$hp0 -> $hp1; its last losses: $(dc vm 'damage ours' | cut -c1-300)"
+	else
+		pass "ride save: the VM's player keeps its health through the save leg" "${hp0:-?} -> ${hp1:-?}"
 	fi
 }
 
@@ -388,6 +408,11 @@ ride_npc_way() {
 		say "ride npc: the horse $horse brought to the $w's player (set-up); run by $(rd_owner "$w" "$horse"), not the $w: its letting go is not what hands it over"
 	fi
 	was=$(rd_owner "$w" "$horse")
+	# The person beside the horse in the mover's game, out of any fight (set-up): the engine's mount refuses a rider farther
+	# from the mount than a game setting's reach (+6D3720, which +6ABE40 asks first); f6's person stood where it was, on=0.
+	dc "$m" "console $local.stopcombat" >/dev/null
+	dc "$m" "console $local.moveto $horse $RIDE_NPC_SIDE 0 0" >/dev/null
+	say "ride npc: the $m's person $key brought beside the horse $horse with the console (moveto, $RIDE_NPC_SIDE u aside; set-up)"
 	sleep 2
 	r=$(dc "$m" "console $local.mountactor $horse")
 	if [ "$r" != ran ] || ! wait_until "$RIDE_WAIT" rd_npc_said "$m" "$key" "$horse"; then
@@ -590,10 +615,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# save ok: lives (1), its log (1), released (1), no stray (1), seated again (1)
-	t "save: all of it works" "$(fake_keep ok save)" "PASS:5 "
-	t "save: a stand-in taken out still seated fails" "$(fake_keep norelease save)" "FAIL:1 PASS:4 "
-	t "save: a stray after the save fails" "$(fake_keep stray save)" "FAIL:1 PASS:4 "
-	t "save: a stand-in not seated again fails" "$(fake_keep noseat save)" "FAIL:1 PASS:4 "
+	t "save: all of it works" "$(fake_keep ok save)" "PASS:6 "
+	t "save: a stand-in taken out still seated fails" "$(fake_keep norelease save)" "FAIL:1 PASS:5 "
+	t "save: a stray after the save fails" "$(fake_keep stray save)" "FAIL:1 PASS:5 "
+	t "save: a stand-in not seated again fails" "$(fake_keep noseat save)" "FAIL:1 PASS:5 "
 	# rejoin, the host rides and the VM watches: lives (1), strays (2), joins (1), seated again (1)
 	t "rejoin (host rides): all of it works" "$(fake_keep ok rejoin host vm)" "id=1 PASS:5 "
 	t "rejoin (host rides): not seated again fails" "$(fake_keep rejoinoff rejoin host vm)" "id=1 FAIL:1 PASS:4 "

@@ -384,6 +384,46 @@ TEST("ride seat: seated once the engine has it on its mount, by whichever try it
 	CHECK(already.SeatedBy() == Act::kNone);
 }
 
+TEST("ride seat: boarding (left to the engine, not placed at its friend's saddle) while a round is tried or the engine gets it on; not between rounds, seated or given up")
+{
+	RideRules::Seat      seat;
+	auto                 t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = false };
+	CHECK(seat.Step(facts, t) == Act::kNone);
+	CHECK(!seat.Boarding());  // not ready, nothing tried yet: its friend's place
+	facts.ready = true;
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+	CHECK(seat.Boarding());
+	facts.busy = true;  // the engine getting it on
+	CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+	CHECK(seat.Boarding());
+	facts.busy = false;
+	CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kConsole);
+	CHECK(seat.Boarding());
+	CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);  // the round ends
+	CHECK(!seat.Boarding());  // between rounds it follows its friend again
+	facts.onWanted = true;
+	CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH + RideRules::ROUND_GAP) == Act::kNone);
+	CHECK(seat.Seated());
+	CHECK(!seat.Boarding());
+	// Given up: its friend's place again.
+	RideRules::Seat never;
+	facts = { .wanted = true, .ready = true };
+	for (int round = 0; round < RideRules::MAX_ROUNDS; ++round) {
+		CHECK(never.Step(facts, t) == Act::kActivate);
+		CHECK(never.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kConsole);
+		CHECK(never.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+		t += RideRules::ROUND_LENGTH + RideRules::ROUND_GAP;
+	}
+	CHECK(never.GivenUp());
+	facts.busy = true;
+	CHECK(never.Step(facts, t) == Act::kNone);
+	CHECK(!never.Boarding());
+	// Not wanted on a mount: never boarding.
+	CHECK(never.Step(RideRules::SeatFacts{ .busy = true }, t) == Act::kNone);
+	CHECK(!never.Boarding());
+}
+
 TEST("ride saddle: a seated rider far from its mount for a second is finished onto it, then put back each second; near, or not long, nothing")
 {
 	RideRules::SaddleWatch watch;
