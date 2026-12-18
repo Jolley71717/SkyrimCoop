@@ -314,6 +314,21 @@ TEST("clock rules: the hours line up forward, or back within the day, never back
 	CHECK(Near(LineUp(6.0, 6.0), 0.0));
 }
 
+TEST("clock rules: a change of weather under way keeps its hours when our clock moves, forward, back, or across midnight")
+{
+	// The engine's reading: hour less mark, 24 added when the hour is below the mark.
+	const auto age = [](float a_hour, float a_mark) { return a_hour < a_mark ? a_hour + 24.0f - a_mark : a_hour - a_mark; };
+	CHECK(Near(KeepWeatherAge(10.0f, 10.1f, 13.1f), 13.0f));  // forward by 3 hours: 0.1 h since the mark still
+	CHECK(Near(age(13.1f, KeepWeatherAge(10.0f, 10.1f, 13.1f)), 0.1f));
+	CHECK(Near(KeepWeatherAge(10.0f, 10.1f, 6.1f), 6.0f));  // back within the day: not read as a day on
+	CHECK(Near(age(6.1f, KeepWeatherAge(10.0f, 10.1f, 6.1f)), 0.1f));
+	CHECK(Near(KeepWeatherAge(23.9f, 23.95f, 0.15f), 0.1f));  // forward through midnight
+	CHECK(Near(KeepWeatherAge(23.9f, 0.05f, 2.0f), 1.85f));   // a mark before midnight, the hour after it
+	CHECK(Near(KeepWeatherAge(1.0f, 1.2f, 0.1f), 23.9f));     // back past the mark: before midnight
+	CHECK(Near(age(0.1f, KeepWeatherAge(1.0f, 1.2f, 0.1f)), 0.2f));
+	CHECK(Near(KeepWeatherAge(5.0f, 5.0f, 8.0f), 8.0f));      // a change just begun stays just begun
+}
+
 TEST("clock rules: the first report lines the hours up, moving the day count with them")
 {
 	Follower follower;

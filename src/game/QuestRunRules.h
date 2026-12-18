@@ -404,7 +404,10 @@ namespace QuestRunRules
 					return false;  // not the run this game knows of (the server passes on a stop of the run on only), or again
 				}
 				auto& q = it->second;
-				if (a_here.radiant && OursPhase(q)) {
+				// one that ran here for the run and stopped here on its own before this stop came (its own scripts, or its
+				// last stage made from the session's word: StoppedHere) ends here as the run's too, said by Due (kEnd)
+				const bool endedFirst = q.selfEnded && !a_here.running && !a_here.starting;
+				if (a_here.radiant && (OursPhase(q) || endedFirst)) {
 					q.phase = Phase::kStopping;
 					q.since = a_now;
 					return false;
@@ -700,14 +703,19 @@ namespace QuestRunRules
 		}
 
 		// Our game stopped a_questId itself (its event): a run it ran here is not run here any more. A stop made for a
-		// restart is the restart's. Nothing is left over of it to stop after a load or the host's reset.
-		void StoppedHere(std::uint32_t a_questId)
+		// restart is the restart's. Nothing is left over of it to stop after a load or the host's reset. True when it ran
+		// here for a run (or was kept to judge as left over) and stopped on its own: the caller says so. The host's stop of
+		// that run, when it comes, ends the run here (Hear, then Due: kEnd), as when the job stops on its own after it.
+		bool StoppedHere(std::uint32_t a_questId)
 		{
+			bool       ran = false;
 			const auto it = quests.find(a_questId);
 			if (it != quests.end() && it->second.phase == Phase::kRunning) {
 				it->second.phase = Phase::kEnded;
+				it->second.selfEnded = true;
+				ran = true;
 			}
-			candidates.erase(a_questId);
+			return candidates.erase(a_questId) > 0 || ran;
 		}
 
 		// Our game started a_questId by itself, for no run of the session's (its event): it is this game's own job now,
@@ -870,6 +878,7 @@ namespace QuestRunRules
 			bool               stopFirst = false;  // an earlier run's job, still stopping here, to stop before this run starts
 			bool               wasOurs = false;  // an earlier run of the quest ran here as the session's
 			bool               late = false;     // runs here after it was given up: its dropped stages to be made again
+			bool               selfEnded = false;  // ran here for the run and stopped here on its own before the run's stop
 			Phase              phase = Phase::kWaiting;
 			Clock::time_point  since{};
 			Clock::time_point  nextForce{};

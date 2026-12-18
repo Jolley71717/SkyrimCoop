@@ -16,11 +16,14 @@
 #   protected, shown by the other game as a copy); no person is a rig fault, no copy of the watcher's a WARN.
 #   0. Set-up (said in the run, as the rig's injected attacks are): the mover's dev channel knocks the actor with the
 #      engine's own knock (`knocks push <local> KNOCKS_MAGNITUDE`, thrown backwards) or paralyses it (`knocks paralyze
-#      <local> on`: its Paralysis value, the engine's paralysis knock); refused is a rig fault.
+#      <local> on`: its Paralysis value, the engine's paralysis knock); refused is a rig fault. An NPC busy in either
+#      game just before (`knocks state` busy=: a pair, furniture, a saddle; the mover's own NPC sitting) is a rig fault:
+#      a friend's down on a busy actor is refused by design (KnockRules::Judge).
 #   1. Said: within KNOCKS_WAIT the mover said it down (`knocks` saidDown= up; `knocks last`: said actor=<side> ...
 #      kind=push or paralysis). Not said is a FAIL.
 #   2. Played: within KNOCKS_WAIT the watcher played it on its copy or stand-in (played= up; `knocks last`: played
-#      actor=<side>). Not played is a FAIL, with what it was refused for.
+#      actor=<side>). Not played is a FAIL, with what it was refused for; refused as busy (refused=busy: up: it sat down
+#      or was paired since the set-up read it free) is a rig fault, by design.
 #   3. Took: within KNOCKS_WAIT the watcher's actor went down (took= up). Played and never down (noTake= up) is a FAIL.
 #   4. Not said back: the watcher said no down of its own (saidDown= unchanged: its copy or stand-in is not its own).
 #   5. Kept here: the mover's eventsKept= rose (the knocked actor's graph events stayed in its game). Not risen is a WARN
@@ -93,6 +96,9 @@ kn_names_actor() { [[ $1 == "actor=$2 "* ]]; }
 
 # kn_get <who> <field>: a count of that game's `knocks`
 kn_get() { field "$2" "$(dc "$1" knocks)"; }
+# kn_refused_n <who> <verdict>: how many of the friends' downs that game refused for that verdict (`knocks` refused=busy:1,far:2;
+# 0 when none)
+kn_refused_n() { local n; n=$(tr ',' '\n' <<<"$(kn_get "$1" refused)" | sed -n "s/^$2://p" | head -1); echo "${n:-0}"; }
 # kn_rose <who> <field> <before>: that count rose since
 kn_rose() { pr_rose_n "$3" "$(kn_get "$1" "$2")"; }
 # kn_said <who> <saidDown before> <side> <kind>: that game said a knock down since, the last said that actor and kind
@@ -169,10 +175,20 @@ kn_save() {
 # actor in the mover's game and reads both; false (a rig fault said) when the set-up was refused
 kn_leg() {
 	local m=$1 w=$2 label=$3 side=$4 kind=$5 ml=$6 wl=$7 player=$8 r mid
-	local ms0 mu0 me0 ws0 wp0 wt0 wn0 wu0 wg0 played=0 released=0 g
+	local ms0 mu0 me0 ws0 wp0 wt0 wn0 wu0 wg0 wb0 bm bw played=0 released=0 g
 	ms0=$(kn_get "$m" saidDown); mu0=$(kn_get "$m" saidUp); me0=$(kn_get "$m" eventsKept)
 	ws0=$(kn_get "$w" saidDown); wp0=$(kn_get "$w" played); wt0=$(kn_get "$w" took); wn0=$(kn_get "$w" noTake)
-	wu0=$(kn_get "$w" upHeard); wg0=$(kn_get "$w" gaveUp)
+	wu0=$(kn_get "$w" upHeard); wg0=$(kn_get "$w" gaveUp); wb0=$(kn_refused_n "$w" busy)
+	# A friend's down on a busy actor is refused by design (KnockRules::Judge: in a pair, furniture or a saddle): an NPC
+	# that sat down since it was picked (the f6 run: the host's paralysed person refused busy in the vm) is no test of a
+	# knock played. Read again just before the knock (the mover's own NPC sitting is busy=sitting there).
+	if [ -n "$wl" ]; then
+		bm=$(kn_busy "$m" "$ml"); bw=$(kn_busy "$w" "$wl")
+		if [ -n "$bm$bw" ]; then
+			rig_fault state "$label: the actor knocked is busy in neither game (set-up)" "the $m's $ml: ${bm:-none}, the $w's $wl: ${bw:-none}: a down on it is refused as busy"
+			return 1
+		fi
+	fi
 	if [ "$kind" = paralysis ]; then
 		r=$(dc "$m" "knocks paralyze $ml on")
 		[[ $r == on* ]] || { rig_fault input "$label: the $m paralyses $ml (dev set-up)" "$r"; return 1; }
@@ -192,8 +208,12 @@ kn_leg() {
 	if wait_until "$KNOCKS_WAIT" kn_played "$w" "$wp0" "$side"; then
 		played=1
 		pass "$label: the $w knocks the actor that shows it" "played $wp0 -> $(kn_get "$w" played): $(kn_part "$(dc "$w" 'knocks last')" played | cut -c1-180)"
+	elif [ "$(kn_refused_n "$w" busy)" -gt "$wb0" ]; then
+		# refused as busy (by design) when it came, though free just before: it went busy meanwhile (sat down)
+		rig_fault state "$label: the $w knocks the actor that shows it" "refused busy $wb0 -> $(kn_refused_n "$w" busy): the $w's ${wl:-stand-in} went busy (a pair, furniture, a saddle) as the down came, and a busy actor's down is refused by design (KnockRules::Judge)${wl:+; busy now: the $w's $(kn_busy "$w" "$wl"), the $m's $(kn_busy "$m" "$ml")}"
 	else
-		fail "$label: the $w knocks the actor that shows it" "played $wp0 -> $(kn_get "$w" played) heard=$(kn_get "$w" heard) refused=$(kn_get "$w" refused) failed=$(kn_get "$w" failed) late=$(kn_get "$w" late)${wl:+ busy=$(kn_busy "$w" "$wl")}; last: $(dc "$w" 'knocks last' | cut -c1-160)"
+		# (`knocks last`'s said is the watcher's own word, not the mover's: only its played is read here)
+		fail "$label: the $w knocks the actor that shows it" "played $wp0 -> $(kn_get "$w" played) heard=$(kn_get "$w" heard) refused=$(kn_get "$w" refused) failed=$(kn_get "$w" failed) late=$(kn_get "$w" late)${wl:+ busy=$(kn_busy "$w" "$wl")}; the $w's last played: $(kn_part "$(dc "$w" 'knocks last')" played | cut -c1-160)"
 	fi
 	# 3. took
 	if [ "$played" = 1 ]; then
@@ -562,7 +582,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# person (0001B111) the VM shows as a copy. The VM's player is player 2, the host's player 1. A dev knock plays all of
 	# it at once (sleep and the waits are instant): said, played, taken, up, let go; a paralysis holds until it is off.
 	# FK_MODE: ok; nosay (no down said: a FAIL each leg but the ask); noplay (the watcher plays nothing: a FAIL each leg, no
-	# took, kept, let-go, rest or placed read); notake (played, never down: a FAIL each leg); saidback (the watcher said
+	# took, kept, let-go, rest or placed read); busy (the watcher refuses each down as busy: the rig's each leg); busynow (each NPC
+	# busy just before its knock: the rig's); notake (played, never down: a FAIL each leg); saidback (the watcher said
 	# one: a FAIL each leg); noevents (no event kept: a WARN each leg); noup (never up: up and let go FAIL each leg, the
 	# stand-in not placed); far (rest far apart: a WARN each push leg); gaveup (held to the end: a WARN each leg);
 	# unplaced (the stand-in left where it fell: a FAIL); nokeep (the paralysed copy not kept down: a FAIL); noask (the
@@ -578,7 +599,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local g f
 		for g in vm host; do
 			for f in saidDown saidUp eventsKept played took noTake upHeard gaveUp ended keptDown letUp savedBack asked copies joined applied heldNow held kept paraon \
-				askedParalysis askUpSent paraApplied askLetUp askKept; do echo 0 > "$FK/$g.$f"; done
+				askedParalysis askUpSent paraApplied askLetUp askKept busy; do echo 0 > "$FK/$g.$f"; done
 			echo 40 > "$FK/$g.restGapLast"; echo 0.0 > "$FK/$g.paralysis"; echo none > "$FK/$g.lsaid"; echo none > "$FK/$g.lplayed"; echo none > "$FK/$g.lasked"
 		done
 		echo 0 > "$FK/gap"; echo 0 > "$FK/saved"; echo none > "$FK/paraover"
@@ -626,6 +647,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			[ "$FK_MODE" = noevents ] || fk_inc "$m.eventsKept" 3
 			[ "$FK_MODE" = saidback ] && fk_inc "$w.saidDown"
 			[ "$FK_MODE" = noplay ] && return 0
+			[ "$FK_MODE" = busy ] && { fk_inc "$w.busy"; return 0; }
 			fk_inc "$w.played"; fk_set "$w.lplayed" "actor=$s phase=down kind=$3 at=(100,200,0) speed=500 on FF000AAA"
 			if [ "$FK_MODE" = notake ]; then fk_inc "$w.noTake"; else fk_inc "$w.took"; fi
 			fk_set "$w.heldNow" 1; fk_set "$w.held" 1
@@ -637,7 +659,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			local m=$1 w; w=$(fk_other "$1"); local s; s=$(fk_side "$m" "$2")
 			[ "$FK_MODE" = noup ] && return 0
 			fk_inc "$m.saidUp"; fk_set "$m.lsaid" "actor=$s phase=up kind=$3 at=(110,200,0) speed=0"
-			[ "$FK_MODE" = noplay ] && return 0
+			case "$FK_MODE" in noplay|busy) return 0 ;; esac
 			fk_inc "$w.upHeard"
 			[ "$(fk_get "$w.kept")" = 1 ] && fk_inc "$w.letUp"
 			fk_set "$w.kept" 0; fk_set "$w.paralysis" 0.0
@@ -658,7 +680,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		}
 		fk_report() {
 			local g=$1
-			echo "knocks ours watched=1 saidDown=$(fk_get "$g.saidDown") saidUp=$(fk_get "$g.saidUp") saidPush=0 saidParalysis=0 launchMax=500 | theirs heard=1 played=$(fk_get "$g.played") playedPush=0 playedParalysis=0 inPlace=0 refused=$([ "$FK_MODE" = noplay ] && echo far:1 || echo none) failed=0 joined=$(fk_get "$g.joined") took=$(fk_get "$g.took") keptDown=$(fk_get "$g.keptDown") byValue=0 byCall=0 letUp=$(fk_get "$g.letUp") ended=$(fk_get "$g.ended") noTake=$(fk_get "$g.noTake") gaveUp=$(fk_get "$g.gaveUp") released=0 died=0 handedOver=0 holdFull=0 upHeard=$(fk_get "$g.upHeard") upUnknown=0 restGapLast=$(fk_get "$g.restGapLast") restGapMax=600 heldNow=$(fk_get "$g.heldNow") waiting=0 late=0 dropped=0 | native copies=$(fk_get "$g.copies") standIns=0 asked=$(fk_get "$g.asked") askedParalysis=$(fk_get "$g.askedParalysis") askUpSent=$(fk_get "$g.askUpSent") quiet=0 quietLetGo=0 quietSkipped=0 | asks askHeard=1 applied=$(fk_get "$g.applied") askRefused=$([ "$FK_MODE" = noapply ] && echo busy:1 || echo none) paraApplied=$(fk_get "$g.paraApplied") paraMore=0 askUpHeard=1 askLetUp=$(fk_get "$g.askLetUp") askGaveUp=0 askLeft=0 askByCall=0 askKeptNow=$(fk_get "$g.askKept") | scale perMagnitude=120 learnt=0 ignored=0 speedLast=none wantedLast=none | savedBack=$(fk_get "$g.savedBack") eventsKept=$(fk_get "$g.eventsKept")"
+			echo "knocks ours watched=1 saidDown=$(fk_get "$g.saidDown") saidUp=$(fk_get "$g.saidUp") saidPush=0 saidParalysis=0 launchMax=500 | theirs heard=1 played=$(fk_get "$g.played") playedPush=0 playedParalysis=0 inPlace=0 refused=$(case "$FK_MODE" in noplay) echo far:1 ;; busy) echo "already:1,busy:$(fk_get "$g.busy")" ;; *) echo none ;; esac) failed=0 joined=$(fk_get "$g.joined") took=$(fk_get "$g.took") keptDown=$(fk_get "$g.keptDown") byValue=0 byCall=0 letUp=$(fk_get "$g.letUp") ended=$(fk_get "$g.ended") noTake=$(fk_get "$g.noTake") gaveUp=$(fk_get "$g.gaveUp") released=0 died=0 handedOver=0 holdFull=0 upHeard=$(fk_get "$g.upHeard") upUnknown=0 restGapLast=$(fk_get "$g.restGapLast") restGapMax=600 heldNow=$(fk_get "$g.heldNow") waiting=0 late=0 dropped=0 | native copies=$(fk_get "$g.copies") standIns=0 asked=$(fk_get "$g.asked") askedParalysis=$(fk_get "$g.askedParalysis") askUpSent=$(fk_get "$g.askUpSent") quiet=0 quietLetGo=0 quietSkipped=0 | asks askHeard=1 applied=$(fk_get "$g.applied") askRefused=$([ "$FK_MODE" = noapply ] && echo busy:1 || echo none) paraApplied=$(fk_get "$g.paraApplied") paraMore=0 askUpHeard=1 askLetUp=$(fk_get "$g.askLetUp") askGaveUp=0 askLeft=0 askByCall=0 askKeptNow=$(fk_get "$g.askKept") | scale perMagnitude=120 learnt=0 ignored=0 speedLast=none wantedLast=none | savedBack=$(fk_get "$g.savedBack") eventsKept=$(fk_get "$g.eventsKept")"
 		}
 		fk_one() {  # $1 game, $2 the NPC
 			local role kind=human
@@ -694,12 +716,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					[ "$FK_MODE" = refused ] && { echo "refused: the actor is dead or not loaded"; return; }
 					fk_down "$g" "$3" paralysis; fk_set "$g.paraon" 1
 					local w; w=$(fk_other "$g")
-					if [ "$FK_MODE" != noplay ] && [ "$FK_MODE" != nokeep ]; then fk_inc "$w.keptDown"; fk_set "$w.kept" 1; fk_set "$w.paralysis" 1.0; fi
+					if [ "$FK_MODE" != noplay ] && [ "$FK_MODE" != nokeep ] && [ "$FK_MODE" != busy ]; then fk_inc "$w.keptDown"; fk_set "$w.kept" 1; fk_set "$w.paralysis" 1.0; fi
 					echo "on id=$3 paralysis=1.0 knock=1" ;;
 				*" knocks paralyze "*" off")
 					if [ "$(fk_get "$g.paraon")" = 1 ]; then fk_set "$g.paraon" 0; fk_up "$g" "$3" paralysis; fi
 					echo "off id=$3 raised=1 paralysis=0.0" ;;
-				*" knocks state "*) echo "state id=$3 knock=0 phase=standing resting=0 paralysis=$(fk_get "$g.paralysis") dead=0 held=$(fk_get "$g.held") kept=$(fk_get "$g.kept") askKept=$(fk_get "$g.askKept") quiet=0 askUpOwed=0 at=(0,0,0)" ;;
+				*" knocks state "*) echo "state id=$3 knock=0 phase=standing resting=0 paralysis=$(fk_get "$g.paralysis") dead=0 held=$(fk_get "$g.held") kept=$(fk_get "$g.kept") askKept=$(fk_get "$g.askKept") quiet=0 askUpOwed=0 busy=$([ "$FK_MODE" = busynow ] && echo furniture || echo none) at=(0,0,0)" ;;
 				*" knocks last") echo "said $(fk_get "$g.lsaid") | played $(fk_get "$g.lplayed") | asked $(fk_get "$g.lasked")" ;;
 				*" knocks list") echo "held=$(fk_get "$g.heldNow")" ;;
 				*" knocks holds") echo "holds none" ;;
@@ -726,6 +748,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "ways: all of it" "$(fake_kn ok)" "PASS:48"
 	t "ways: no down said fails, each leg but the asks" "$(fake_kn nosay)" "FAIL:4 PASS:44"
 	t "ways: nothing played fails, nothing after it read" "$(fake_kn noplay)" "FAIL:4 PASS:30"
+	t "ways: a down refused as busy (the actor went busy since it was picked) is the rig's, each leg" "$(fake_kn busy)" "PASS:30 RIG:4"
+	t "ways: an actor busy just before its knock is the rig's, each NPC leg" "$(fake_kn busynow)" "PASS:23 RIG:3"
 	t "ways: played and never down fails" "$(fake_kn notake)" "FAIL:4 PASS:44"
 	t "ways: a knock said back fails" "$(fake_kn saidback)" "FAIL:4 PASS:44"
 	t "ways: no event kept is a WARN" "$(fake_kn noevents)" "PASS:44 WARN:4"

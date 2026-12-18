@@ -1640,8 +1640,9 @@ namespace QuestSync
 					if (keeper.Stopped(event.quest, now)) {
 						++counts.stopsHeld;
 					}
-				} else {
-					follower.StoppedHere(event.quest);
+				} else if (follower.StoppedHere(event.quest)) {
+					logs::info("Quests: {} stopped here by its own scripts while it ran for a run of the host's (run {}): nothing of it left to stop here",
+						QuestName(event.quest), follower.RunOf(event.quest));
 				}
 				continue;
 			}

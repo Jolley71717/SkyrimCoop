@@ -70,6 +70,7 @@ DAMAGE_FIRE_SWORD=${DAMAGE_FIRE_SWORD:-00049BB8}     # and one enchanted with fi
 DAMAGE_HEALTH=${DAMAGE_HEALTH:-300}        # the health the NPC, its copy and both players are given (taken back after)
 DAMAGE_HOLD=${DAMAGE_HOLD:-2500}           # ms: a stream held
 DAMAGE_CLOAK=${DAMAGE_CLOAK:-6}            # s: beside the copy with the cloak on
+DAMAGE_CLOAK_FLOOR=${DAMAGE_CLOAK_FLOOR:-0.5}  # share: the copy's health the walk beside it stops at (its burns go on)
 DAMAGE_WAIT=${DAMAGE_WAIT:-6}              # s: for a deed to take health at all
 DAMAGE_OVER=${DAMAGE_OVER:-40}             # s at most: for a burn or a poison to end
 DAMAGE_TOL=${DAMAGE_TOL:-0.025}            # both games' health agree, and a loss counts once, within this share
@@ -104,11 +105,14 @@ dm_others() { dm_less "$(dm_points "$1" "[A-Za-z]+[.][a-z]+")" "$(dm_points "$1"
 # dm_rose <before> <after>: by more than a tenth of a point
 dm_rose() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(b > a + 0.1) }'; }
 # dm_once <share the runner's NPC lost> <points taken from the copy> <the copy's most> <points others took there> <the
-# runner's most> [<tolerance>]: "once", "more" (counted again), "less" (missed), "unread"
+# runner's most> [<tolerance>] [<share it had>]: "once", "emptied" (it lost all it had and more was taken from the copy:
+# no game takes more than the health left), "more" (counted again), "less" (missed), "unread"
 dm_once() {
-	awk -v l="$1" -v p="$2" -v cm="$3" -v o="$4" -v rm="$5" -v t="${6:-$DAMAGE_TOL}" 'BEGIN {
+	awk -v l="$1" -v p="$2" -v cm="$3" -v o="$4" -v rm="$5" -v t="${6:-$DAMAGE_TOL}" -v had="${7:-}" 'BEGIN {
 		if (cm <= 0 || rm <= 0) { print "unread"; exit }
-		d = l - (p / cm + o / rm); print (d > t ? "more" : d < -t ? "less" : "once") }'
+		w = p / cm + o / rm; d = l - w
+		if (had != "" && d < -t && l >= had - t && w >= had - t) { print "emptied"; exit }
+		print (d > t ? "more" : d < -t ? "less" : "once") }'
 }
 # dm_wanted <kind>: the way that kind takes health (`damage on`: lasting, effect), a pattern
 dm_wanted() { case $1 in flames | wall | cloak | poison) echo lasting ;; rune | fireball | enchanted) echo "effect|lasting" ;; esac; }
@@ -128,6 +132,7 @@ _dm_same() { combat_close "$(_combat_hp "$1" "$2")" "$(_combat_hp "$3" "$4")" "$
 _dm_player_hp() { local h; h=$(act_own_field "$1" hp); echo "${h%%/*}"; }
 _dm_more() { is_num "$1" && is_num "$2" && [ "$2" -gt "$1" ]; }
 _dm_helped() { field friendsHelped "$(dc "$1" peace)"; }
+_dm_helped_up() { _dm_more "$2" "$(_dm_helped "$1")"; }
 _dm_made_up() { _dm_more "$3" "$(dm_made "$(dc "$1" effects)" "$2")"; }
 _dm_looks_up() { _dm_more "$3" "$(dm_looks "$(dc "$1" effects)" "$2")"; }
 # _dm_standin <who>: that game's stand-in of its friend; nothing when it has none
@@ -199,6 +204,11 @@ _dm_runs() { [ "$(combat_one "$(_combat_one "$1" "$2")" role)" = run ]; }
 # friend's deed on a copy, is then no longer the scene, and the runner's console would change a copy.
 dm_kept() {
 	local one why
+	# An NPC an earlier deed killed has nothing left to take: what follows would be the scene's, not the mod's.
+	if _combat_dead "$1" "$2" 1; then
+		rig_fault state "$3: the $1's NPC is alive" "an earlier deed killed it: $(_combat_one "$1" "$2" | cut -c1-160)"
+		return 1
+	fi
 	if ! _dm_runs "$1" "$2"; then
 		# A runner also lets go of an NPC gone from its loaded world (NpcSync's scan: none of its high or middle-high actors
 		# with 3D), and the friend's game that has it asks for it (docs/DESIGN.md "NPCs"): no fight took it then. Its row
@@ -271,7 +281,13 @@ dm_do() {
 			# The cloak burns who stands within its few steps: the player keeps walking up to the copy while it lasts.
 			r=$(dc "$h" "console player.cast $DAMAGE_CLOAK_SPELL player instant")
 			[ "$r" = ran ] || { rig_fault input "$label: the cast (console)" "$r"; return 1; }
-			for ((i = 0; i < DAMAGE_CLOAK; i += 2)); do dm_near "$h" "$id"; sleep 2; done
+			# The walk beside it stops once the copy is down to DAMAGE_CLOAK_FLOOR: the cloak's burns go on after it. The
+			# f6 run's 6 s took 453.7 points from an NPC of 408 (the burns outlasting the cloak) and killed it; every later
+			# deed of that way then fell on a dead NPC (the poison, the made poison's dead=, the killing burn's set health).
+			for ((i = 0; i < DAMAGE_CLOAK; i += 2)); do
+				_cmp "$(_combat_hp "$h" "$id")" "<" "$DAMAGE_CLOAK_FLOOR" && break
+				dm_near "$h" "$id"; sleep 2
+			done
 			dc "$h" "console player.dispelspell $DAMAGE_CLOAK_SPELL" >/dev/null ;;
 		poison)
 			dm_hold "$h" "$DAMAGE_SWORD" "$label" || return 1
@@ -318,8 +334,9 @@ dm_kind() {
 	rmax=$(combat_one "$(_combat_one "$runner" "$rid")" max); wmax=$(combat_one "$(_combat_one "$hitter" "$wid")" max)
 	lost=$(awk -v a="$h0" -v b="$h1" 'BEGIN { printf "%.4f\n", a - b }')
 	said="its NPC $h0 -> $h1 of $rmax; $taken points taken from the copy (of $wmax), $others by others there; $(_dm_on "$runner" "$rid" | grep -o 'held=[^ ]*')"
-	case $(dm_once "$lost" "$taken" "${wmax:-0}" "$others" "${rmax:-0}") in
+	case $(dm_once "$lost" "$taken" "${wmax:-0}" "$others" "${rmax:-0}" "$DAMAGE_TOL" "$h0") in
 		once) pass "$label: the $runner's NPC loses it once" "$said" ;;
+		emptied) pass "$label: the $runner's NPC loses it once" "all it had (more was taken from the copy than it held): $said" ;;
 		more) fail "$label: the $runner's NPC loses it once" "more than was taken: $said" ;;
 		less) fail "$label: the $runner's NPC loses it once" "less than was taken: $said" ;;
 		*) rig_broken game "$label: the $runner's NPC loses it once" "no max= read: $said" ;;
@@ -427,10 +444,17 @@ dm_burn_kill() {
 	if ! wait_until "$NPC_WAIT" _dm_same "$runner" "$rid" "$hitter" "$wid"; then
 		fail "$label: the $runner's set health reaches its copy" "$(_combat_hp "$runner" "$rid") there, $(_combat_hp "$hitter" "$wid") here after $NPC_WAIT s"
 	fi
+	# Held as long as the flames leg holds it (DAMAGE_HOLD). A stream that never took any health of the copy (our player's
+	# points on it unchanged) is the aim's, as in the flames leg: the f6 run's host held it 1 s three times and the VM's
+	# copy showed no new point of ours (us.lasting 581.2 before and after), so its NPC lived at 0.100.
+	local u0; u0=$(_dm_us "$hitter" "$wid")
 	for i in 1 2 3; do
-		dm_near "$hitter" "$wid"; act_press "$hitter" "trigger r 1 1000"
+		dm_near "$hitter" "$wid"; act_press "$hitter" "trigger r 1 $DAMAGE_HOLD"
 		wait_until 4 _combat_dead "$runner" "$rid" 1 && break
 	done
+	if ! _combat_dead "$runner" "$rid" 1 && ! dm_rose "$u0" "$(_dm_us "$hitter" "$wid")"; then
+		rig_fault input "$label: the burn reaches the copy" "nothing of our player's took health of $wid: $(_dm_on "$hitter" "$wid" | cut -c1-160); aim: $(_dm_scene "$hitter" "$wid")"; return
+	fi
 	if ! _combat_dead "$runner" "$rid" 1; then
 		fail "$label: the $runner's NPC dies of it" "$(_combat_one "$runner" "$rid" | cut -c1-200); $(_dm_on "$hitter" "$wid" | cut -c1-160); aim: $(_dm_scene "$hitter" "$wid")"; return
 	fi
@@ -457,10 +481,16 @@ dm_heal() {
 	r=$(dc "$b" "console player.damageav health $DAMAGE_WOUND"); [ "$r" = ran ] || { rig_fault input "$label: set-up" "$r"; return; }
 	h0=$(_dm_player_hp "$b"); f0=$(_dm_helped "$b"); m0=$(act_own_field "$a" magickaSpent)
 	act_press "$a" "trigger r 1 3000" wait:4
+	# The friend's game launches it from its stand-in a moment later (Shots): its help is waited for, not read once.
+	wait_until "$DAMAGE_WAIT" _dm_helped_up "$b" "$f0"
 	h1=$(_dm_player_hp "$b"); f1=$(_dm_helped "$b"); m1=$(act_own_field "$a" magickaSpent)
 	if _dm_more "$f0" "$f1" && dm_rose "$h0" "$h1"; then pass "$label" "hp $h0 -> $h1, friendsHelped $f0 -> $f1"
 	elif ! act_more "$m0" "$m1"; then rig_fault input "$label: the press" "the $a spent no magicka ($m0 -> $m1)"
-	else fail "$label" "hp $h0 -> $h1, friendsHelped $f0 -> $f1"; fi
+	else
+		# Said with what the friend's game did with its stand-in's magic (refused as harm, kept) and what it launched,
+		# so a miss of the relaunch is told from a refusal.
+		fail "$label" "hp $h0 -> $h1 (wounded by $DAMAGE_WOUND), friendsHelped $f0 -> $f1; the $b's peace: $(dc "$b" peace | grep -o 'magic[A-Za-z]*=[^ ]*' | tr '\n' ' '); its shots: $(dc "$b" shots | cut -c1-160)"
+	fi
 	dc "$b" "console player.restoreav health $DAMAGE_WOUND" >/dev/null
 }
 
@@ -635,6 +665,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "once: not, twice" "$(dm_once 0.20 35 350 0 350)" more
 	t "once: not, never" "$(dm_once 0.00 35 350 0 350)" less
 	t "once: no most health read" "$(dm_once 0.00 35 0 0 350)" unread
+	t "once: emptied, more taken than it had" "$(dm_once 1.00 453.7 408 0 408 0.025 1.00)" emptied
+	t "once: emptied only when all it had went" "$(dm_once 0.50 453.7 408 0 408 0.025 1.00)" less
 	t "rose: a small burn" "$(dm_rose 1.0 1.2 && echo yes)" yes
 	t "rose: not" "$(dm_rose 1.0 1.0 || echo no)" no
 	t "every kind has its way of taking" "$(for k in $DAMAGE_KINDS; do [ -n "$(dm_wanted "$k")" ] || echo "$k"; done)" ""
@@ -719,18 +751,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# A killing burn, faked. DB_MODE: ok, alive (it never dies), nobody (the runner names no killer), copylives, handed
 	# (the hitter's game took the NPC over: the runner's console would change a copy).
 	fake_burn() {
-		DB=$d/db.$RANDOM; DB_MODE=$1; echo 0 > "$DB"
+		DB=$d/db.$RANDOM; DB_MODE=$1; echo 0 > "$DB"; echo 6 > "$DB.u"
 		dm_hold() { return 0; }; dm_near() { :; }
-		act_press() { [ "$DB_MODE" = alive ] || echo 1 > "$DB"; }
+		act_press() { [ "$DB_MODE" = missed ] || echo $(($(cat "$DB.u") + 5)) > "$DB.u"; [ "$DB_MODE" = alive ] || [ "$DB_MODE" = missed ] || echo 1 > "$DB"; }
 		dc() { local x k=2 role=copy; x=$(cat "$DB"); [ "$1" = host ] && [ "$DB_MODE" != handed ] && role=run; [ "$1" = vm ] && [ "$DB_MODE" = copylives ] && x=0; [ "$1" = host ] && [ "$DB_MODE" = nobody ] && k=0
 			case "$2" in
 				'npcs '*) echo "npcs=1 | 0001A690 role=$role hp=0.100 dead=$x sessionDead=$x killer=$k health=50 max=50" ;;
-				'damage on '*) echo "0001A690: us.lasting=3/6.0" ;;
+				'damage on '*) echo "0001A690: us.lasting=3/$(cat "$DB.u").0" ;;
 				*) echo ran ;; esac; }
 		( A_OUT=$d/db$RANDOM; mkdir -p "$A_OUT"; a_init db >/dev/null; dm_burn_kill host 0001A690 vm 0001A690 2 t >/dev/null; verdicts )
 	}
 	t "killing burn: dead in both, the hitter its killer" "$(fake_burn ok)" "PASS PASS PASS PASS "
 	t "killing burn: it never dies fails" "$(fake_burn alive)" "FAIL "
+	t "killing burn: a stream that never reached the copy is the rig's" "$(fake_burn missed)" "RIG "
 	t "killing burn: no killer named fails" "$(fake_burn nobody)" "PASS PASS FAIL PASS "
 	t "killing burn: a copy that lives on fails" "$(fake_burn copylives)" "PASS FAIL PASS PASS "
 	t "killing burn: an NPC that changed hands is the rig's" "$(fake_burn handed)" "RIG "

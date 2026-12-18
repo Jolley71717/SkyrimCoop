@@ -63,6 +63,17 @@ namespace ClockRules
 		return gap <= -12.0 ? gap + 24.0 : gap;
 	}
 
+	// The sky's weather mark (Sky::lastWeatherUpdate) after our clock moved a_from -> a_to, so the engine reads the same
+	// hours since it as before the move. The engine (Sky::Update) reads them as hour less mark, 24 added when the hour is
+	// below the mark; a weather's change runs by those hours, so a mark our move leaves behind would end the change at
+	// once, and one kept at the hour would never end it.
+	[[nodiscard]] inline float KeepWeatherAge(float a_mark, float a_from, float a_to)
+	{
+		const float age = a_from < a_mark ? a_from + 24.0f - a_mark : a_from - a_mark;
+		const float mark = a_to - age;
+		return mark < 0.0f ? mark + 24.0f : mark;
+	}
+
 	// Hours to move so the local clock reads the owner's time of day: forward, or back if that stays within the same
 	// day (never back across midnight).
 	[[nodiscard]] inline double LineUp(double a_ownerHour, double a_localHour)
