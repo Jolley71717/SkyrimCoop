@@ -12,10 +12,18 @@
 # What it does (the replies are the plugin's dev commands `refs near`, `ref <id>`, `use <id>`, `script <id>`,
 # `anims <id>`, `enables <id>`, `refs` and `refs refuse <on|off>`, and steps/doors.sh's helpers):
 #   1. Both players are put in each of CLAWS_CELLS in turn (coc: console placement, said) until the VM lists a mechanism
-#      within CLAWS_NEAR whose scripts name an item (`wants=` on its line: the items a use of it would lend).
-#   2. The VM's player is given the first item it wants (console `player.additem`: set-up) and put at it (console
-#      `player.moveto`: placement to reach it, said); the host's stand-in of the VM must come within the use's reach. The
-#      VM uses it: its use lends the item (`lent=` sent up), the host's stand-in makes the use (`uses=` made up) holding
+#      within CLAWS_NEAR whose scripts name an item (`wants=` on its line: the items a use of it would lend). A cell the
+#      coc did not land in (a name the game lacks leaves both where they were: `where` must read the cell's id) is
+#      skipped with a WARN. Only mechanisms are listed (`refs near <r> mechanism`: the reply holds the 40 nearest). Those
+#      whose name matches CLAWS_SKIP are passed over: a harvest or mining activator (Nirnroot, an ore vein) is a named
+#      activator, so a mechanism to the plugin, but its scripts name what a use gives (the root, the pickaxe it mines
+#      with), not what it checks its user for; `refs near` gives no base type to tell them apart by. Names matching
+#      CLAWS_PREFER are tried first (a claw door's keyhole), the rest nearest first.
+#   2. The VM's player is given the first item it wants (console `player.additem`: set-up); the watcher, then the user,
+#      is put at it (console `player.moveto`: placement to reach it, said, as steps/doors.sh does: from the cell's
+#      entrance the watcher may have no stand-in of the user near it); the host's stand-in of the VM must come within
+#      the use's reach. The VM uses it: its use lends the item (`lent=` sent up), the host's stand-in makes the use
+#      (`uses=` made up) holding
 #      the item (`lent=` here up). After CLAWS_SETTLE (the 10 s watch, the 5 s match of a use made there, and slack):
 #      what the VM's use did (`effects=` captured) reached the host (`mirror=` heard up by as many), and the host's
 #      stand-in's run, holding the item, did all of it itself: `mirror=` made unchanged, matched and already up by as many
@@ -37,24 +45,42 @@
 #      then `refs refuse off`.
 #   5. Both are put back in the harness's cell (coc).
 
-CLAWS_CELLS=${CLAWS_CELLS:-BleakFallsSanctum01 BleakFallsBarrow02}  # cells searched in turn for a mechanism that wants an item
+# Cells searched in turn for a mechanism that wants an item, each "EditorID=cell form id" (the id `where` must read
+# after the coc; "EditorID" alone: any interior). BleakFallsBarrow02 is Bleak Falls Sanctum (Skyrim.esm CELL 000371DD):
+# the Golden Claw's door, its Keyhole 0004E2B9 (HallofStoriesKeyholeScript, myMiscObject: the claw). There is no
+# BleakFallsSanctum01.
+CLAWS_CELLS=${CLAWS_CELLS:-BleakFallsBarrow02=000371DD}
 CLAWS_NEAR=${CLAWS_NEAR:-20000}      # u: the mechanisms listed, from the cell's coc marker (the most refs near takes)
+CLAWS_PREFER=${CLAWS_PREFER:-Keyhole}  # ERE on the name (spaces as _): tried first
+CLAWS_SKIP=${CLAWS_SKIP:-'(^|_)(Nirnroot|Vein|Deposit|Stone)$'}  # ERE on the name: harvest and mining activators, never tried
 CLAWS_WAIT=${CLAWS_WAIT:-10}         # s: for the use to reach the other game and its stand-in to make it
 CLAWS_SETTLE=${CLAWS_SETTLE:-18}     # s: after that, for the watch (UseRules::WATCH_FOR, 10 s), the match (5 s for a use made there) and the loans (10 s) to end
 CLAWS_TRIES=${CLAWS_TRIES:-3}        # mechanisms tried, each way, until a use changes something the rig reads
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
-# claws_wanting <refs near reply>: "id item" for each loaded reference whose scripts name an item (its first), nearest first
+# claws_wanting <refs near reply>: "id item" for each loaded mechanism whose scripts name an item (its first), those
+# named as CLAWS_PREFER first, then the rest, nearest first in each; none named as CLAWS_SKIP
 claws_wanting() {
-	local line w
+	local line w name
+	local -a first=() rest=()
 	while IFS= read -r line; do
-		[ "$(field loaded "$line")" = 1 ] || continue
+		[ "$(field kind "$line")" = mechanism ] && [ "$(field loaded "$line")" = 1 ] || continue
 		w=$(field wants "$line")
 		[ -n "$w" ] && [ "$w" != - ] || continue
-		echo "$(field ref "$line") ${w%%,*}"
+		name=$(field name "$line")
+		[ -z "$CLAWS_SKIP" ] || ! grep -qE "$CLAWS_SKIP" <<<"$name" || continue
+		if [ -n "$CLAWS_PREFER" ] && grep -qE "$CLAWS_PREFER" <<<"$name"; then first+=("$(field ref "$line") ${w%%,*}")
+		else rest+=("$(field ref "$line") ${w%%,*}"); fi
 	done < <(doors_lines "$1")
+	[ ${#first[@]} -eq 0 ] || printf '%s\n' "${first[@]}"
+	[ ${#rest[@]} -eq 0 ] || printf '%s\n' "${rest[@]}"
 	return 0
+}
+# claws_landed <where reply> <cell form id|->: the player is in that interior cell (any interior for -)
+claws_landed() {
+	[ "$(field world "$1")" = 00000000 ] || return 1
+	[ "$2" = - ] || [ "$(field cell "$1")" = "$2" ]
 }
 # claws_part <refs reply> <uses|lent|effects|mirror> <n>: the n-th count of that field (uses=sent/made/refused,
 # lent=sent/kept/here/back/gone/out/moved/undone, effects=captured/cut/batches/early,
@@ -111,6 +137,8 @@ _claws_use() {
 	local user=$1 watcher=$2 id=$3 item=$4 what=$5 mode=$6 last=${7:-1} u0 w0 u1 w1 n captured here a0 own
 	local -a ids
 	CLAWS_CHANGED=0
+	# the watcher first: from the cell's entrance the user would be too far for it to have a stand-in of them near it
+	doors_run "$watcher: put at the $what $id too (console player.moveto: placement)" "$watcher" "console player.moveto $id" ran || return
 	doors_run "$user: put at the $what $id (console player.moveto: placement)" "$user" "console player.moveto $id" ran || return
 	sleep 3
 	wait_until 20 doors_near "$watcher" "$id" ||
@@ -225,19 +253,25 @@ claws_try() {
 }
 
 step_claws() {
-	local cell list id item r s did e
+	local entry cell cid where list="" id item r s did e
 	local -a found=() rest=()
 	section "claws: a mechanism whose script checks its user's items works for a friend (the items lent to their stand-in)"
-	for cell in $CLAWS_CELLS; do
+	for entry in $CLAWS_CELLS; do
+		cell=${entry%%=*}; cid=-; [ "$cell" = "$entry" ] || cid=${entry#*=}
 		doors_coc "$cell" || return
+		where=$(dc vm where)
+		if ! claws_landed "$where" "$cid"; then
+			warn "vm: put in $cell by its coc (the cell it names: ${cid/#-/an interior})" "it is in $(space_in "$where") (a name the game lacks leaves it where it was): the next cell is tried"
+			continue
+		fi
 		sleep 3
-		list=$(dc vm "refs near $CLAWS_NEAR")
+		list=$(dc vm "refs near $CLAWS_NEAR mechanism")
 		[[ $list == near=* ]] || { rig_broken game "vm: lists the mechanisms near it" "$(cut -c1-160 <<<"$list")"; return; }
 		mapfile -t found < <(claws_wanting "$list")
 		[ ${#found[@]} -gt 0 ] && break
 	done
 	if [ ${#found[@]} -eq 0 ]; then
-		rig_unhealed state "vm: a mechanism whose scripts name an item (wants=)" "none within $CLAWS_NEAR u in $CLAWS_CELLS: $(doors_kinds "$list" | cut -c1-200)"
+		rig_unhealed state "vm: a mechanism whose scripts name an item (wants=), not a harvest one ($CLAWS_SKIP)" "none within $CLAWS_NEAR u in $CLAWS_CELLS: $(doors_kinds "$list" | cut -c1-200)"
 	else
 		echo "     vm: wanting items: ${found[*]}"
 		claws_try vm - "${found[@]}"
@@ -255,7 +289,7 @@ step_claws() {
 
 	section "claws: a script that does nothing for a stand-in: what the use did is made in the other game"
 	if doors_coc "$DOORS_MECH_CELL"; then
-		list=$(dc vm "refs near $DOORS_MECH_NEAR")
+		list=$(dc vm "refs near $DOORS_MECH_NEAR mechanism")  # mechanisms only: the reply holds the 40 nearest
 		if id=$(doors_pick "$list" mechanism "$DOORS_MECH_NAME"); then
 			claws_use vm "$id" - "$DOORS_MECH_NAME" refuse
 			claws_use host "$id" - "$DOORS_MECH_NAME" refuse
@@ -281,9 +315,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	W1='ref=000C0005 kind=mechanism open=- locked=0 level=- loaded=1 known=-/-/- dist=300 at=(1,2,3) enabled=1 wants=000999B3,00012345 name=Claw_Door'
 	W2='ref=000C0006 kind=mechanism open=- locked=0 level=- loaded=0 known=-/-/- dist=400 at=(1,2,3) enabled=1 wants=000999B4 name=Keyhole'
 	W3='ref=000C0007 kind=mechanism open=- locked=0 level=- loaded=1 known=-/-/- dist=500 at=(1,2,3) enabled=1 wants=- name=Lever'
-	W4='ref=000C0008 kind=activator open=0 locked=0 level=- loaded=1 known=-/-/- dist=600 at=(1,2,3) enabled=1 wants=0001AAAA name=Altar'
-	t "wanting: the loaded ones that name an item, each with its first" "$(claws_wanting "near=4 | $W1 | $W2 | $W3 | $W4" | tr '\n' ' ')" "000C0005 000999B3 000C0008 0001AAAA "
+	W4='ref=000C0008 kind=mechanism open=- locked=0 level=- loaded=1 known=-/-/- dist=600 at=(1,2,3) enabled=1 wants=0001AAAA name=Altar'
+	W5='ref=0005A7FF kind=mechanism open=0 locked=0 level=- loaded=1 known=-/-/- dist=100 at=(1,2,3) enabled=1 wants=00059B86 name=Nirnroot'
+	W6='ref=0010D4C6 kind=mechanism open=- locked=0 level=- loaded=1 known=-/-/- dist=150 at=(1,2,3) enabled=1 wants=000E3C16 name=Iron_Ore_Vein'
+	W7='ref=0004E2B9 kind=mechanism open=- locked=0 level=- loaded=1 known=-/-/- dist=900 at=(1,2,3) enabled=1 wants=000999B3 name=Keyhole'
+	W8='ref=000C0009 kind=activator open=0 locked=0 level=- loaded=1 known=-/-/- dist=50 at=(1,2,3) enabled=1 wants=0001AAAB name=-'
+	t "wanting: the loaded mechanisms that name an item, each with its first" "$(claws_wanting "near=4 | $W1 | $W2 | $W3 | $W4" | tr '\n' ' ')" "000C0005 000999B3 000C0008 0001AAAA "
 	t "wanting: none from a build with no wants=" "$(claws_wanting 'near=1 | ref=000C0005 kind=mechanism loaded=1 name=Claw_Door' | wc -l | tr -d ' ')" 0
+	t "wanting: a harvest or mining activator never; a keyhole first, the rest nearest first; no unnamed activator" "$(claws_wanting "near=6 | $W8 | $W5 | $W6 | $W1 | $W4 | $W7" | tr '\n' ' ')" "0004E2B9 000999B3 000C0005 000999B3 000C0008 0001AAAA "
+	t "wanting: harvest ones only is none" "$(claws_wanting "near=2 | $W5 | $W6" | wc -l | tr -d ' ')" 0
+	t "landed: the cell named, an interior" "$(claws_landed 'cell=000371DD world=00000000 pos=(0,0,0)' 000371DD && echo y),$(claws_landed 'cell=000371DE world=00000000' 000371DD || echo n),$(claws_landed 'cell=00009750 world=0000003C' - || echo n),$(claws_landed 'cell=000371DE world=00000000' - && echo y)" y,n,n,y
 	R='installed=1 uses=4/2/1 lastRefused=- lent=5/1/3/2/1/0 effects=7/0/2 mirror=9/4/5/0/0/1/0 notes=0 refuse=0 hooked=1'
 	t "part: lent here" "$(claws_part "$R" lent 3)" 3
 	t "part: lent out" "$(claws_part "$R" lent 6)" 0
@@ -384,6 +425,26 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# a stand-in out of reach: RIG, and no use made
 	cdef; o=$(dc() { case "$2" in "console player"*) echo ran ;; standins) echo "standin=FF0008AE placed=1 at=(9000,1000,0)" ;; "ref 000C0005") echo "ref=000C0005 kind=mechanism at=(1000,1000,0) name=Claw_Door" ;; esac; }; run 17 claws_use vm 000C0005 000999B3 Claw_Door)
 	t "reach: a stand-in out of reach is RIG, and no use is made" "$(grep -c '^RIG .*host: its stand-in of the vm comes within reach' <<<"$o"),$(fails "$o")" 1,0
+
+	# the step's picks, its uses stubbed: a coc that did not land is passed over (no exterior pick), harvest ones never
+	# tried, the keyhole first; the pillar found among the mechanisms
+	o=$(
+		doors_coc() { echo "$1" >"$d/at"; }
+		claws_try() { echo "TRY $*"; CLAWS_DID=; }
+		claws_use() { echo "USE $*"; }
+		dc() {
+			case "$2" in
+				where) if [ "$(cat "$d/at")" = BleakFallsBarrow02 ]; then echo "cell=000371DD world=00000000 pos=(0,0,0)"; else echo "cell=00009750 world=0000003C pos=(0,0,0)"; fi ;;
+				"refs near 20000 mechanism") if [ "$(cat "$d/at")" = BleakFallsBarrow01 ]; then echo "near=2 | $W5 | ref=000AA8CD kind=mechanism loaded=1 dist=4000 wants=- name=Pillar"; else echo "near=4 | $W5 | $W6 | $W1 | $W7"; fi ;;
+				"script "*) echo same ;;
+				*) echo "error: the fake has no '$2'" ;;
+			esac
+		}
+		CLAWS_CELLS="BleakFallsSanctum01 BleakFallsBarrow02=000371DD" run s1 step_claws
+	)
+	t "step: a coc that did not land is a WARN and the next cell is tried" "$(grep -c '^WARN vm: put in BleakFallsSanctum01 by its coc' <<<"$o"),$(fails "$o"),$(grep -c '^RIG' <<<"$o")" 1,0,0
+	t "step: the keyhole tried first, no harvest one" "$(grep '^TRY vm' <<<"$o")" "TRY vm - 0004E2B9 000999B3 000C0005 000999B3"
+	t "step: the pillar picked from the mechanisms, used both ways" "$(grep -c '^USE vm 000AA8CD - Pillar refuse' <<<"$o"),$(grep -c '^USE host 000AA8CD - Pillar refuse' <<<"$o")" 1,1
 
 	# the step is wired into the harness: in STEPS before jobsreset, a session step, in the default run
 	t "claws is a step, before jobsreset" "$(case " $STEPS " in *" claws "*" jobsreset "*) echo yes;; esac)" yes
