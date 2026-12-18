@@ -16,14 +16,20 @@
 #      each, so a run from coc shows whether the opening's test holds there); the VM follows the host's (owner= the host's
 #      player number, heard= going up); the host follows nobody (heard=0).
 #   2. Both read the same hour (within CLOCK_SLACK) and timescale.
-#   3. The host's wait through midnight: the host's hour is set to CLOCK_START (console `set gamehour`: the scene, said in
-#      the report) and the VM lines up; then the host's player waits CLOCK_HOURS hours in the game's Wait menu (the pad:
-#      back opens it, right adds an hour, a waits; when the menu does not take the pad, `set gamehour` stands in for it,
-#      said as HEAL). The host follows nobody, so its own hour must have moved the hours asked: a wait of another size is
-#      the rig's input (RIG), never the mod's. The VM reads the host's hour again, its date rolled over (a midnight step),
-#      and its day count moved with its hours (a game's day count and hour move together; a follower that moves one
-#      without the other breaks every timer in its save).
-#   4. The VM's wait: the VM's player waits CLOCK_VM_HOURS hours in its Wait menu (long enough that the host's reports
+#   3. The host's wait through midnight: the host's hour is set forward to CLOCK_START (console `set gamehour`: the scene,
+#      said in the report) and the VM lines up. The set is always a move forward of CLOCK_SET_MIN or more (clock_start_from):
+#      a follower lets two clocks drift up to ClockRules::MAX_HOUR_DRIFT (0.25 h) apart, so a set by less is not followed,
+#      by design, and a set back is no wait. When the hour is already past CLOCK_START it goes CLOCK_SET_MIN on from where
+#      it is, and from 23.5 - CLOCK_SET_MIN on nothing is set: a wait from there crosses midnight as it is. Then the
+#      host's player waits CLOCK_HOURS hours in the game's Wait menu (the pad: back opens it, right adds an hour, a waits;
+#      when the menu does not take the pad, `set gamehour` stands in for it, said as HEAL). The host follows nobody, so
+#      its own hour must have moved the hours asked: a wait of another size is the rig's input (RIG), never the mod's.
+#      The VM reads the host's hour again, its date rolled over (a midnight step), and its day count moved with its hours
+#      (a game's day count and hour move together; a follower that moves one without the other breaks every timer in its
+#      save).
+#   4. The VM's wait: when the VM's hour is too late in its day for CLOCK_VM_HOURS more (the host's wait in 3 was not
+#      made), the host first waits on past midnight to about CLOCK_VM_FROM, as in 3, and the VM follows it there (the
+#      leg's set-up). Then the VM's player waits CLOCK_VM_HOURS hours in its Wait menu (long enough that the host's reports
 #      come while it runs). Its menu must shut by itself: a wait that ran and left the menu open is a FAIL (a player stuck
 #      in it), never healed. Within CLOCK_WAIT of its end it is back at the host's hour, by one move back after the wait
 #      (its log says its wait held the session's clock and ended; never a move under the wait), as big as the wait (RIG
@@ -64,6 +70,8 @@ CLOCK_SKY_WAIT=${CLOCK_SKY_WAIT:-45}    # s: a weather eased in, forced after 30
 CLOCK_SLACK=${CLOCK_SLACK:-0.1}         # game hours two clocks may differ by when read (6 game minutes, 18 real seconds at timescale 20)
 CLOCK_DAYS_SLACK=${CLOCK_DAYS_SLACK:-0.1}  # game hours the day count may move apart from the hour over a follow
 CLOCK_START=${CLOCK_START:-22.5}        # the host's hour before its wait, so a wait of CLOCK_HOURS crosses midnight
+CLOCK_SET_MIN=${CLOCK_SET_MIN:-0.5}     # game hours the host's set before its wait moves forward at least (past ClockRules::MAX_HOUR_DRIFT, 0.25)
+CLOCK_VM_FROM=${CLOCK_VM_FROM:-1.5}     # the hour past midnight the own-wait leg's set-up brings both games to when the VM's is too late in its day
 CLOCK_HOURS=${CLOCK_HOURS:-3}           # hours the host's wait asks for
 CLOCK_VM_HOURS=${CLOCK_VM_HOURS:-11}    # hours the VM's wait asks for: from about 1.5 (where the host's wait left it), within its day, and long enough to overlap the host's 5 s reports
 CLOCK_MENU_WAIT=${CLOCK_MENU_WAIT:-60}  # s: a wait's menu to shut by itself once it took the wait
@@ -91,6 +99,14 @@ clock_forward() { is_num "$1" && is_num "$2" || return 0; awk -v a="$1" -v b="$2
 clock_days_fit() {
 	is_num "$1" && is_num "$2" && is_num "$3" && is_num "$4" || return 0
 	awk -v d0="$1" -v h0="$2" -v d1="$3" -v h1="$4" 'BEGIN{dd = (d1 - d0) * 24; dh = h1 - h0; while (dd - dh > 12) dh += 24; while (dh - dd > 12) dh -= 24; r = dd - dh; if (r < 0) r = -r; printf "%.3f\n", r}'
+}
+# clock_start_from <hour now>: the hour the host's console sets before its wait through midnight, always a move forward
+# of CLOCK_SET_MIN or more within the day (never back: a game's time goes back only by the console, and a set within
+# MAX_HOUR_DRIFT of the hour is not followed): CLOCK_START when it is that far ahead, else CLOCK_SET_MIN on from now;
+# empty when that would pass 23.5 (the wait crosses midnight from where the hour is). 2 decimals.
+clock_start_from() {
+	is_num "$1" || { printf '%s\n' "$CLOCK_START"; return 0; }
+	awk -v h="$1" -v s="$CLOCK_START" -v m="$CLOCK_SET_MIN" 'BEGIN{if (h + m <= s) printf "%.2f\n", s; else if (h + m <= 23.5) printf "%.2f\n", h + m}'
 }
 # clock_le <a> <b>: a <= b, as numbers
 clock_le() { is_num "$1" && is_num "$2" && awk -v a="$1" -v b="$2" 'BEGIN{exit !(a <= b)}'; }
@@ -202,9 +218,14 @@ clock_wait() {
 
 # clock_follow_leg: the host's wait through midnight, followed by the VM with its date and day count
 clock_follow_leg() {
-	local v0 v1 d0 d1 h0 h1 steps0 day0 lines0 fit hw0 moved from
-	clock_console "host: its hour to $CLOCK_START, the scene (console set gamehour)" host "set gamehour to $CLOCK_START" || return
-	clock_expect_together "vm: lined up with the host's hour $CLOCK_START" || return
+	local v0 v1 d0 d1 h0 h1 steps0 day0 lines0 fit hw0 moved from start now
+	now=$(clock_key host hour); start=$(clock_start_from "$now")
+	if [ -n "$start" ]; then
+		clock_console "host: its hour forward $now -> $start, the scene (console set gamehour)" host "set gamehour to $start" || return
+		clock_expect_together "vm: lined up with the host's hour $start" || return
+	else
+		clock_expect_together "vm: reads the host's hour $now (late enough that the wait crosses midnight from it, nothing set)" || return
+	fi
 	v0=$(clock_of vm); d0=$(field days "$v0"); h0=$(field hour "$v0"); steps0=$(field midnightSteps "$v0"); day0=$(field day "$v0")
 	lines0=$(clock_said vm 'Clock: forward')
 	hw0=$(clock_key host hour); from=$SECONDS
@@ -231,8 +252,16 @@ clock_runs() { awk -v s="$1" -v t="$2" 'BEGIN{printf "%.3f\n", s * t / 3600}'; }
 
 # clock_own_wait_leg: the VM's own wait runs untouched and is undone after it ends; the host's clock does not move
 clock_own_wait_leg() {
-	local n=$CLOCK_VM_HOURS h0 back0 hostHour lines0 ended0 size from ran real
+	local n=$CLOCK_VM_HOURS h0 back0 hostHour lines0 ended0 size from ran real k
 	h0=$(clock_key vm hour)
+	if is_num "$h0" && ! clock_le "$(clock_sum "$h0" "$n")" 23.5; then
+		# Too late in its day (the host's wait before was not made): the host waits on past midnight to about
+		# CLOCK_VM_FROM, as a game's time moves, and the VM follows it there.
+		k=$(awk -v h="$h0" -v f="$CLOCK_VM_FROM" 'BEGIN{k = int(24 + f - h + 0.5); if (k < 1) k = 1; print k}')
+		clock_wait "host: waits $k hours past midnight, for the VM's wait to fit in its day (the leg's set-up)" host "$k" || return
+		clock_expect_together "vm: reads the host's hour after its set-up wait" || return
+		h0=$(clock_key vm hour)
+	fi
 	if ! clock_le "$(clock_sum "$h0" "$n")" 23.5; then
 		rig_fault state "vm: its wait of $n hours stays within its day" "its hour is ${h0:-?}: the leg needs it before $(clock_sum 23.5 "-$n") (the host's wait leaves it near 1.5)"; return
 	fi
@@ -620,6 +649,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "follow: hours followed without the day count fail the day count check" "$(count "$o" '^FAIL vm: its day count moved with its hours'),$(count "$o" '^FAIL vm: its date rolled over')" 1,1
 	fake none; o=$(run 3 clock_follow_leg)
 	t "follow: nothing followed fails the line-up" "$(count "$o" '^FAIL vm: lined up with the host')" 1
+	t "start: CLOCK_START when it is far enough ahead" "$(clock_start_from 9.000)" 22.50
+	t "start: CLOCK_START from just before it" "$(clock_start_from 21.990)" 22.50
+	t "start: past it (the f11 run's 22.661), on from now, never back" "$(clock_start_from 22.661)" 23.16
+	t "start: too late to set forward within the day: nothing set" "$(clock_start_from 23.200)" ""
+	t "start: an unread hour is CLOCK_START" "$(clock_start_from x)" 22.5
+	fake good; s host hour 22.661; s vm hour 22.612; o=$(run 3b clock_follow_leg)
+	t "follow: from past CLOCK_START (the f11 run: 22.661), set forward from there, and the leg passes" "$(count "$o" '^(FAIL|RIG|WARN|HEAL) '),$(count "$o" '^PASS ')" 0,8
+	t "follow: ... the set is the forward one" "$(count "$o" '^PASS vm: lined up with the host.s hour 23.16')" 1
+	fake good; s host hour 23.3; s vm hour 23.3; o=$(run 3c clock_follow_leg)
+	t "follow: too late in the day for a set: nothing set, the wait crosses midnight from there" "$(count "$o" '^(FAIL|RIG|WARN|HEAL) '),$(count "$o" '^PASS ')" 0,8
 	fake good 0; o=$(run 4 clock_follow_leg)
 	t "follow: a Wait menu that does not take the pad is healed by the console, and the leg still passes" "$(count "$o" '^HEAL '),$(count "$o" '^(FAIL|RIG) ')" 1,0
 	fake good noright; o=$(run 5 clock_follow_leg)
@@ -637,7 +676,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake underwait; s host hour 1.5; s vm hour 1.5; o=$(run 10 clock_own_wait_leg)
 	t "own wait: pulled back while the wait ran fails (two moves back, no end of the wait said)" "$(count "$o" '^FAIL vm: moved back once'),$(count "$o" '^FAIL vm: its log says its own wait held')" 1,1
 	fake good; s host hour 13.0; s vm hour 13.0; o=$(run 11 clock_own_wait_leg)
-	t "own wait: a wait that would cross the VM's midnight is not made (RIG)" "$(verdicts "$o")" "RIG=1 "
+	t "own wait: too late in the VM's day, the host first waits past midnight, then the leg is made" "$(verdicts "$o")" "PASS=9 "
+	t "own wait: ... its set-up is the host's wait, followed by the VM" "$(count "$o" '^PASS host: waits 13 hours past midnight'),$(count "$o" '^PASS vm: reads the host.s hour after its set-up wait')" 1,1
+	fake good; s host hour 22.749; s vm hour 22.749; o=$(run 11b clock_own_wait_leg)
+	t "own wait: where the failed wait before left it (22.749, the f11 run), set up and made" "$(verdicts "$o")" "PASS=9 "
+	fake good noright; s host hour 13.0; s vm hour 13.0; o=$(run 11c clock_own_wait_leg)
+	t "own wait: a set-up wait that left the VM's day still too short is not made (RIG)" "$(count "$o" '^RIG '),$(count "$o" '^FAIL ')" 1,0
 
 	fake good; o=$(run 12 clock_scale_leg 20.00)
 	t "scale: followed, kept, into the save, back on leaving, again after the rejoin and the load, its save its own" "$(count "$o" '^(FAIL|RIG|WARN) '),$(count "$o" '^PASS ')" 0,17
