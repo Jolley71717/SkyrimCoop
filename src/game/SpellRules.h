@@ -113,9 +113,16 @@ namespace SpellRules
 	// process lists (NpcSync gathers them and ends them after it), and never disabled and deleted in one frame: the
 	// disable's task, run later in the task pool on an actor the delete took out of its cell, crashed both games of the
 	// first two-player test (Retire.h).
-	//   1. Its making effect is dispelled (a summon's on its caster, a raise's or a command's on itself): the engine's own
-	//      end of it, which takes a summon out of the world itself (so one just dispelled is never also deleted here) and
-	//      lets a raised corpse fall.
+	//   0. A summon (a runtime actor its caster's SummonCreatureEffect made) is never ended by that effect's dispel: the
+	//      effect's Finish (SE 1.7.104 +5E3540, vtable slot 0x15) kills a summon whose process is high, one loaded near
+	//      (+6779C0, the kill with no killer), so it dies here, its death's explosion and all: the rig's player went down
+	//      beside a copy whose Flame Atronach the scan dispelled. It is ended quietly instead (kQuiet): the engine's own
+	//      release of it from its caster (+6D8AC0, the first call of both of Finish's ways), its pin to its caster undone
+	//      (+204BA0, Finish's last call), the effect's handle of it cleared and the effect dispelled (Finish then finds no
+	//      actor and only ends the summoning light), and the actor handed to the way out (disabled, then deleted: no
+	//      death). Any summon of any plugin, known by the effect's class, never by creature.
+	//   1. Any other making effect is dispelled (a raise's or a command's on itself): the engine's own end of it, which
+	//      lets a raised corpse fall and a commanded one go.
 	//   2. A runtime actor (a summon) with no such effect found, or still there MADE_GRACE after its dispel, is handed to
 	//      the stand-ins' way out (RemotePlayers::TakeOut: disabled, then deleted only once its 3D is gone; Retire.h).
 	//   3. A load-order actor (a raised corpse of the world, a commanded NPC) is never disabled or deleted: it is an NPC of
@@ -128,6 +135,7 @@ namespace SpellRules
 		kDispel,   // try its making effect's dispel now
 		kWait,     // leave it be this time
 		kTakeOut,  // hand it to the way out (a runtime actor only)
+		kQuiet,    // a summon: released, its effect ended naming no actor, and handed to the way out at once (step 0)
 	};
 
 	struct MadeFacts
@@ -136,12 +144,16 @@ namespace SpellRules
 		std::optional<Duration> sinceTried;         // since its dispel was last tried (none: never)
 		bool                    dispelled = false;  // that try found its effect and dispelled it
 		bool                    takenOut = false;   // handed to the way out already
+		bool                    summon = false;     // its making effect found is a summon's (SummonCreatureEffect)
 	};
 
 	[[nodiscard]] constexpr MadeStep NextMade(const MadeFacts& a_facts)
 	{
 		if (a_facts.takenOut) {
 			return MadeStep::kWait;
+		}
+		if (a_facts.summon && !a_facts.loadOrder) {
+			return MadeStep::kQuiet;  // never its dispel: that kills it here (step 0)
 		}
 		if (!a_facts.sinceTried) {
 			return MadeStep::kDispel;

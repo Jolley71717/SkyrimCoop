@@ -92,6 +92,27 @@ TEST("made here: how it is ended, a step each scan: dispelled first, never delet
 	}
 }
 
+TEST("made here: a summon is never ended by its effect's dispel (that kills it, death explosion and all): quietly, at once")
+{
+	using SpellRules::MadeStep;
+	using namespace std::chrono_literals;
+	// Found with its summon effect: ended quietly the first time, whatever was tried before.
+	CHECK(SpellRules::NextMade({ .summon = true }) == MadeStep::kQuiet);
+	for (const auto since : { 0s, 1s, 10s, 3600s }) {
+		for (const bool dispelled : { false, true }) {
+			CHECK(SpellRules::NextMade({ .sinceTried = since, .dispelled = dispelled, .summon = true }) == MadeStep::kQuiet);
+			// Never the dispel step, in any state.
+			CHECK(SpellRules::NextMade({ .sinceTried = since, .dispelled = dispelled, .summon = true }) != MadeStep::kDispel);
+		}
+	}
+	// Once handed to the way out: nothing more.
+	CHECK(SpellRules::NextMade({ .takenOut = true, .summon = true }) == MadeStep::kWait);
+	// A load-order actor is never a summon's to take out (a summon is made as the game runs): the raise's way.
+	CHECK(SpellRules::NextMade({ .loadOrder = true, .summon = true }) == MadeStep::kDispel);
+	// No summon effect found: as before (dispel tried, then taken out).
+	CHECK(SpellRules::NextMade({}) == MadeStep::kDispel);
+}
+
 TEST("cast events: only a cast's start and its release are casts; a cast broken off or put away is none")
 {
 	using SpellRules::Cast;

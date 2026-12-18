@@ -127,6 +127,7 @@ namespace NpcSync
 			std::optional<Protocol::NpcGear> gear;
 			bool                  geared = false;
 			std::size_t           gearLacks = 0;  // what its last dressing counted missing (PlanGear)
+			std::uint8_t          handRedresses = 0;  // dressed again for this gear as its hands held other than its runner's (NpcRules::RedressesHands)
 			std::optional<NpcRules::GearShown> wears;  // its gear read back after it was dressed (none: not yet)
 			NpcRules::Dressing    dressing;  // a body is not dressed; dressed again once it stands
 			std::optional<Clock::time_point> bodySince;  // a spawn's copy dead here: since when (NpcRules::KeepsSpawnBody)
@@ -229,8 +230,10 @@ namespace NpcSync
 			// (times); actors a stand-in or another game's NPC's copy made here, ended by their effect's dispel or taken out.
 			// madeEnded: found (each once); madeDispelled: its making effect dispelled (each try that found one);
 			// madeRemoved: a runtime one handed to the way out (RemotePlayers::TakeOut); madeRaised: a load-order one (a
-			// raised corpse of the world, a thrall), never deleted.
-			std::uint64_t voicesSet = 0, voicesLacked = 0, magickaTopUps = 0, madeEnded = 0, madeDispelled = 0, madeRemoved = 0, madeRaised = 0;
+			// raised corpse of the world, a thrall), never deleted. madeQuiet: a summon ended with no death (released,
+			// its effect ended naming no actor, then taken out: SpellRules, step 0); counted in madeRemoved too. handRedresses: a copy dressed again as its hands
+			// held other than its runner's (NpcRules::RedressesHands).
+			std::uint64_t voicesSet = 0, voicesLacked = 0, magickaTopUps = 0, madeEnded = 0, madeDispelled = 0, madeRemoved = 0, madeRaised = 0, madeQuiet = 0, handRedresses = 0;
 		};
 		Counts counts;
 		// A copy's effects refused by kind (SpellRules::CopyMagic; any thread: the effect hook), and whether they are
@@ -1100,9 +1103,15 @@ namespace NpcSync
 			                                                                                                            SpellRules::MadeBy::kOther;
 		}
 
-		// The effect that made a_made (a summon's, on its caster; a raised corpse's or a command's, on itself) dispelled:
-		// the engine's own end of it (the summon's light, the corpse falls). False: none found.
-		bool DispelMaker(RE::Actor* a_made, RE::Actor* a_commander)
+		// The effect that made a_made: a summon's (on its caster), or a raised corpse's or a command's (on itself). Read on
+		// the main thread and used at once: never kept (the engine frees an effect as it ends).
+		struct Maker
+		{
+			RE::ActiveEffect*          effect = nullptr;
+			RE::SummonCreatureEffect* summon = nullptr;  // set when it is a summon's
+		};
+
+		Maker FindMaker(RE::Actor* a_made, RE::Actor* a_commander)
 		{
 			for (auto* holder : { a_commander, a_made }) {
 				const auto target = holder ? holder->AsMagicTarget() : nullptr;
@@ -1115,7 +1124,8 @@ namespace NpcSync
 						continue;
 					}
 					RE::ActorHandle commanded;
-					if (const auto summon = skyrim_cast<RE::SummonCreatureEffect*>(effect)) {
+					const auto      summon = skyrim_cast<RE::SummonCreatureEffect*>(effect);
+					if (summon) {
 						commanded = summon->commandedActor;
 					} else if (const auto command = skyrim_cast<RE::CommandEffect*>(effect)) {
 						commanded = command->commandedActor;
@@ -1123,12 +1133,35 @@ namespace NpcSync
 						continue;
 					}
 					if (const auto actor = commanded.get(); actor && actor.get() == a_made) {
-						effect->Dispel(true);
-						return true;
+						return { effect, summon };
 					}
 				}
 			}
-			return false;
+			return {};
+		}
+
+		// A summon ended with no death (SpellRules, "How such an actor is ended", step 0). The effect's own end
+		// (SummonCreatureEffect::Finish, SE 1.7.104 +5E3540) kills a summon loaded near (+6779C0) and so sets off whatever its
+		// death does (a Flame Atronach's burst); it takes the other way, its release, a delete and its unpinning, only
+		// for one in a lower process. So the parts of that other way that touch the caster are run here, as Finish runs
+		// them: the summon's release from its caster (+6D8AC0, Finish's first call either way: the caster's commanded list
+		// and the summon's commanding actor emptied, through +726CE0), and its pin to its caster undone (+204BA0, Finish's
+		// last; the pin, +2049C0, was put when the summon was made, +5E3A50). Then the effect's handle of the summon is
+		// cleared, so its dispel's Finish finds no actor (it looks the handle up first and, with none, only ends the
+		// summoning light), and the actor itself goes the stand-ins' way out (disabled, then deleted: Retire.h). Main thread.
+		void EndSummonQuietly(RE::SummonCreatureEffect* a_effect, RE::Actor* a_summon, RE::Actor* a_caster)
+		{
+			using ReleaseFn = void (*)(RE::Actor*, RE::ActiveEffect*);
+			using UnpinFn = bool (*)(void*, RE::TESObjectREFR*, RE::TESObjectREFR*, bool);
+			static REL::Relocation<ReleaseFn>     release{ REL::RelocationID(0, 38800) };  // +6D8AC0
+			static REL::Relocation<UnpinFn>       unpin{ REL::RelocationID(0, 15331) };    // +204BA0
+			static REL::Relocation<std::uintptr_t> pins{ REL::RelocationID(0, 400326) };  // +219E5B8, its first argument (unused by it)
+			release(a_summon, a_effect);
+			if (a_caster) {
+				static_cast<void>(unpin(*reinterpret_cast<void* const*>(pins.address()), a_summon, a_caster, false));
+			}
+			a_effect->commandedActor.reset();
+			a_effect->Dispel(true);
 		}
 
 		// Whether an actor stands in the world as one alive (a raised corpse is: its life state is the raise's, not death).
@@ -1172,17 +1205,34 @@ namespace NpcSync
 					++counts.madeEnded;
 					counts.madeRaised += loadOrder ? 1 : 0;
 				}
+				const auto maker = ending.takenOut ? Maker{} : FindMaker(actor.get(), commander.get());
 				const auto facts = [&] {
 					return SpellRules::MadeFacts{ .loadOrder = loadOrder,
 						.sinceTried = ending.triedAt ? std::optional{ a_now - *ending.triedAt } : std::nullopt,
 						.dispelled = ending.dispelled,
-						.takenOut = ending.takenOut };
+						.takenOut = ending.takenOut,
+						.summon = maker.summon != nullptr };
 				};
 				auto step = SpellRules::NextMade(facts());
+				if (step == SpellRules::MadeStep::kQuiet) {
+					ending.triedAt = a_now;
+					ending.takenOut = true;
+					++counts.madeQuiet;
+					++counts.madeRemoved;
+					logs::info("NPCs: {:08X} (made as the game ran, made here by {} {:08X}): its summon ended with no death (released, its effect ended, taken out "
+							   "of the world): its game makes the real one",
+						made.id, MadeByName(made.by), commander ? commander->GetFormID() : 0);
+					EndSummonQuietly(maker.summon, actor.get(), commander.get());
+					RemotePlayers::TakeOut(actor.get(), {});
+					continue;
+				}
 				if (step == SpellRules::MadeStep::kDispel) {
 					const bool first = !ending.triedAt;
 					ending.triedAt = a_now;
-					ending.dispelled = DispelMaker(actor.get(), commander.get());
+					ending.dispelled = maker.effect != nullptr;
+					if (maker.effect) {
+						maker.effect->Dispel(true);
+					}
 					counts.madeDispelled += ending.dispelled ? 1 : 0;
 					if (first || !ending.dispelled) {
 						logs::info("NPCs: {:08X} ({}, made here by {} {:08X}) {}: its game makes the real one", made.id, loadOrder ? "of the load order" : "made as the game ran",
@@ -2160,6 +2210,13 @@ namespace NpcSync
 								it->second.gearLacks);
 						}
 						it->second.wears = shown;
+						if (NpcRules::RedressesHands(shown, it->second.handRedresses)) {
+							++it->second.handRedresses;
+							it->second.geared = false;  // dressed again by the next pass (only its hands change: PlanGear)
+							++counts.handRedresses;
+							logs::info("NPCs: copy {:08X} of {:08X} holds other than its runner's NPC (hands {}/{}): dressed again ({} of {})", actor->GetFormID(), job.key.id,
+								shown.right ? "ok" : "differ", shown.left ? "ok" : "differ", it->second.handRedresses, NpcRules::HAND_REDRESSES);
+						}
 					}
 					continue;
 				}
@@ -2948,6 +3005,7 @@ namespace NpcSync
 		auto& copy = CopyOf(a_msg.key, a_msg.runner);
 		copy.gear = a_msg;
 		copy.geared = false;
+		copy.handRedresses = 0;
 		++counts.gearIn;
 	}
 
@@ -4049,10 +4107,10 @@ namespace NpcSync
 					HexOrNone(right), HexOrNone(left), HexOrNone(Gear::VoiceOf(actor.get())), npc.castsSent);
 			}
 			return std::format("spells copies={} holding={} hands=shown:{},lacks:{},unnamed:{},differs:{} castsPlayed={} castsRefused={} castsSent={} voicesSet={} voicesLacked={} "
-							   "magickaTopUps={} refuse={} refused={} madeEnded={} madeDispelled={} madeRemoved={} madeRaised={} madeNow={}{}",
+							   "magickaTopUps={} refuse={} refused={} madeEnded={} madeDispelled={} madeRemoved={} madeRaised={} madeQuiet={} handRedresses={} madeNow={}{}",
 				others, holding, states[static_cast<std::size_t>(SpellRules::Hand::kShown)], states[static_cast<std::size_t>(SpellRules::Hand::kLacks)],
 				states[static_cast<std::size_t>(SpellRules::Hand::kUnnamed)], states[static_cast<std::size_t>(SpellRules::Hand::kDiffers)], played, turned, castsSent, counts.voicesSet,
-				counts.voicesLacked, counts.magickaTopUps, refuseCopyMagic ? 1 : 0, refused, counts.madeEnded, counts.madeDispelled, counts.madeRemoved, counts.madeRaised, madeNow, rows);
+				counts.voicesLacked, counts.magickaTopUps, refuseCopyMagic ? 1 : 0, refused, counts.madeEnded, counts.madeDispelled, counts.madeRemoved, counts.madeRaised, counts.madeQuiet, counts.handRedresses, madeNow, rows);
 		}
 	}
 
