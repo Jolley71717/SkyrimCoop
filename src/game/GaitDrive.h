@@ -9,7 +9,7 @@
 #include <unordered_map>
 #include <utility>
 
-// The speed and direction each stand-in's legs go by, as its graph is to be given them.
+// The speed and direction each stand-in's legs go by, and the pitch it looks at, as its graph is to be given them.
 //
 // The engine does not keep what is set on an actor's graph for Speed and Direction: as the graph updates, it pulls both
 // from the actor through one channel each (BSTAnimationGraphDataChannel<Actor, float, ActorSpeedChannel> and
@@ -26,7 +26,9 @@ namespace GaitDrive
 	// What a stand-in's graph is given: Speed in the graph's own units (its friend's graph's, as sent), Direction as a
 	// fraction of a turn from where it faces. A copy of a flyer in the air (its runner's state says it flies, or its body
 	// crashes) also has its graph's flight values driven (Protocol::NpcGraph: the channels TurnDelta, PitchDelta and
-	// TargetSpeed); with flight false those stay the engine's.
+	// TargetSpeed); with flight false those stay the engine's. A stand-in also has its graph's Pitch driven, its friend's
+	// look (Gait::LookPitch: radians, up positive, what the process holds for the Pitch channel's poll); with look false
+	// (an NPC copy) that stays the engine's.
 	struct Values
 	{
 		float speed = 0.0f;
@@ -35,6 +37,8 @@ namespace GaitDrive
 		float turnDelta = 0.0f;
 		float pitchDelta = 0.0f;
 		float targetSpeed = 0.0f;
+		bool  look = false;
+		float lookPitch = 0.0f;
 
 		bool operator==(const Values&) const = default;
 	};

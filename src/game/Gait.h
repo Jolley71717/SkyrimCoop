@@ -375,6 +375,24 @@ namespace Gait
 		return DivePitch(a_state).value_or(0.0f);
 	}
 
+	// ---- where it looks ----
+
+	// The pitch a friend looks at, as the game holds its own player's for the graph: radians, up positive (Skyrim SE
+	// 1.7.104). The player's movement update (+67C380) sets its process' pitch (middle-high +B0, through +723430) to minus
+	// its angle x each frame, the player only (an NPC's comes from its movement controller, and only in the air or water);
+	// the graph's Pitch channel (BSTAnimationGraphDataChannel<Actor, float, ActorPitchChannel>, poll +6C07A0 through
+	// +7C6B70 and +6AF1D0) gives the graph that times GRAPH_DEGREES. The aim offsets of bows, crossbows and spells, the
+	// upper body's look and any behavior a mod adds read that variable. A friend's state carries that same angle
+	// (LocalPlayer: -angle x, in degrees), so its stand-in's process holds this through the engine's own poll
+	// (GaitDrive.h): drawn or not, in water or not, as the friend's own graph has it.
+	[[nodiscard]] inline float LookPitch(const Protocol::PlayerState& a_state)
+	{
+		return static_cast<float>(a_state.pitch) * std::numbers::pi_v<float> / 180.0f;
+	}
+
+	// The Pitch channel's scale, the game's own (+182480C): radians to the graph's degrees.
+	inline constexpr float GRAPH_DEGREES = 57.29578f;
+
 	// The water's own pull (a swimmer floats up to the surface) must not take an actor from the depth it is shown at:
 	// one whose height moved more than this in the engine's update is put back where it is shown (and counted).
 	inline constexpr float REFLOAT_DRIFT = 8.0f;

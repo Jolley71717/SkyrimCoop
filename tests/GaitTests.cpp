@@ -450,3 +450,20 @@ TEST("gait: a stand-in does nothing of an NPC's own, but sits and plays the idle
 		CHECK(Gait::ActKept(act, true, true));
 	}
 }
+
+TEST("gait: a friend's look is given to its stand-in's graph as the game gives its own player's, up positive")
+{
+	const auto radians = [](float a_degrees) { return a_degrees * std::numbers::pi_v<float> / 180.0f; };
+	auto       state = Moving(0.0f);
+	state.pitch = Protocol::PackPitch(30.0f);  // looking up, as LocalPlayer sends it (minus the angle x)
+	CHECK(std::fabs(Gait::LookPitch(state) - radians(30.0f)) < 1e-5f);
+	// The graph's Pitch the engine makes of it (the channel's own scale): the friend's degrees again.
+	CHECK(std::fabs(Gait::LookPitch(state) * Gait::GRAPH_DEGREES - 30.0f) < 1e-3f);
+	state.pitch = Protocol::PackPitch(-75.0f);  // down
+	CHECK(std::fabs(Gait::LookPitch(state) * Gait::GRAPH_DEGREES - -75.0f) < 1e-3f);
+	// Drawn or not, in water or not: the player's own graph has it in every state.
+	state.flags = Protocol::kSwimming | Protocol::kUnderwater;
+	CHECK(std::fabs(Gait::LookPitch(state) - radians(-75.0f)) < 1e-5f);
+	state.pitch = 0;
+	CHECK(Gait::LookPitch(state) == 0.0f);
+}
