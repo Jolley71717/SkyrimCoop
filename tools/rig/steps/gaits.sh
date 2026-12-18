@@ -2,7 +2,8 @@
 # steps/gaits.sh: the rig step `gaits` (docs/DESIGN.md, "The other players"), sourced by steps.sh. Every way a player moves,
 # each way round: runs and walks left, right, back and at an angle, and sneaks along and sideways, pushed with the virtual
 # pad's stick (no walkto: that turns the player to where it goes). The other game's stand-in must go the same way, at the
-# same place, facing the same way, with its legs moving, and sneak when its friend does. Not run in a game yet.
+# same place, facing the same way, with its legs moving, and sneak when its friend does. Then the player looks up and down
+# with the right stick, standing, and the stand-in's graph Pitch must follow its look. Not run in a game yet.
 #
 #   step_gaits                                  the step (in the default run, after gait)
 #   bash tools/rig/steps/gaits.sh selftest      its reading, both games faked (CI runs it)
@@ -97,10 +98,48 @@ step_gaits() {
 			gait_leg "$mover" "$watcher" "$leg"
 		done
 		gait_sneaking "$mover" 0 || rig_fault input "$mover: stands up again" "the left stick press did not take"
+		gait_look "$mover" "$watcher"
 		unwatch "$watcher"
 	done
 }
 _gait_there() { [[ $(dc "$1" walkto) == "not walking"* ]]; }
+
+# ---- where the player looks: the right stick up and down, the stand-in's graph Pitch follows (Gait::LookPitch) ----
+# Each hold: name, the right stick's y, how long (ms). Up, down past level, then back near level.
+LOOKS=${LOOKS:-"up,0.6,900 down,-0.6,1800 level,0.6,900"}
+LOOK_SETTLE=${LOOK_SETTLE:-1}                 # s after a hold: the stand-in is drawn 120 ms behind its friend
+LOOK_SPAN=${LOOK_SPAN:-20}                    # degrees: the mover's own pitch went over at least this, or nothing is judged
+LIMIT_LOOK=${LIMIT_LOOK:-6}                   # degrees: the largest gap of the stand-in's graph Pitch to its friend's look
+
+# look_stats <csv of "mover pitch,stand-in graphPitch">: n, the mover's span, the largest gap, the samples with no Pitch
+look_stats() {
+	awk -F, 'NR > 1 { n++; if ($2 == "" || $2 == "none") { none++; next }
+			if (!k++ || $1 < lo) lo = $1; if (k == 1 || $1 > hi) hi = $1; g = $2 - $1; if (g < 0) g = -g; if (g > gap) gap = g }
+		END { printf "n=%d span=%.0f gap=%.1f none=%d\n", n, k ? hi - lo : 0, gap, none }' "$1"
+}
+
+# look_judge <label> <look_stats line>
+look_judge() {
+	if [ "$(field none "$2")" != 0 ]; then fail "$1: the stand-in's graph has a Pitch" "$2"; return; fi
+	if ! _cmp "$(field span "$2")" '>=' "$LOOK_SPAN"; then rig_fault input "$1" "the player's own pitch went over less than $LOOK_SPAN degrees: nothing to judge ($2)"; return; fi
+	expect_le "$1: the stand-in's graph Pitch is its friend's look" "$(field gap "$2")" "$LIMIT_LOOK" deg
+}
+
+# gait_look <mover> <watcher>: the mover looks up and down with its pad's right stick, standing; after each hold, its own
+# pitch against its stand-in's graph Pitch in the watcher's game
+gait_look() {
+	local f=$A_OUT/samples-look-$1.csv hold name y ms mp sp
+	echo "mover,standin" > "$f"
+	still "$1"
+	for hold in $LOOKS; do
+		IFS=, read -r name y ms <<<"$hold"
+		dc "$1" "pad stick r 0 $y $ms" >/dev/null; sleep "$(awk -v m="$ms" -v s="$LOOK_SETTLE" 'BEGIN { print m / 1000 + s }')"
+		mp=$(dc "$1" where); sp=$(dc "$2" standins)
+		echo "$(field pitch "$mp"),$(field graphPitch "$sp")" >> "$f"
+		echo "     $1 looks $name: pitch=$(field pitch "$mp"), the $2's stand-in sentPitch=$(field sentPitch "$sp") graphPitch=$(field graphPitch "$sp") lookAt=$(field lookAt "$sp")"
+	done
+	look_judge "$1 looks up and down" "$(look_stats "$f")"
+}
 
 # --- self-test ---------------------------------------------------------------------------------------------------
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
@@ -123,5 +162,18 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	gait_sample host vm "$d/s.csv" 100
 	t "gait_sample: a row in the order the reading wants" "$(sed -n 2p "$d/s.csv")" "1,10,20,1.000,300,64,1,12,20,1.000,300,0.250,ms--,80"
 	t "gait_stats reads what gait_sample writes" "$(gait_stats "$d/s.csv" | grep -o 'mean=.*' )" "mean=2 max=2 dirgap=0.000 headgap=0.000 legs=100 side=100 sneakshown=100 falsesneak=0"
+	f=$d/l.csv; printf '%s\n' mover,standin 30,29.5 -40,-38.0 -5,-5.0 > "$f"
+	t "look_stats: span, largest gap" "$(look_stats "$f")" "n=3 span=70 gap=2.0 none=0"
+	t "look_judge: a stand-in whose Pitch follows passes" "$(look_judge look "$(look_stats "$f")" | grep -c '^PASS')" 1
+	printf '%s\n' mover,standin 30,0.0 -40,0.0 -5,0.0 > "$f"
+	t "look_judge: a stand-in that stays level fails" "$(look_judge look "$(look_stats "$f")" | grep -c '^FAIL')" 1
+	printf '%s\n' mover,standin 30,none -40,none > "$f"
+	t "look_judge: a graph with no Pitch fails" "$(look_judge look "$(look_stats "$f")" | grep -c '^FAIL')" 1
+	printf '%s\n' mover,standin 2,2.0 -3,-3.0 0,0.0 > "$f"
+	t "look_judge: a player whose stick did not turn its look is a rig fault" "$(look_judge look "$(look_stats "$f")" | grep -c '^RIG')" 1
+	dc() { case "$2" in where) echo 'cell=00000000 world=0000003C pos=(10,20,30) heading=1.000 speed=0 graphSpeed=0 dir=0 pitch=-25 flags=0x01 graphSprint=0 graphSneak=0 menus=HUD_Menu modal=0' ;;
+		standins) echo 'players=1 standins=1 driven speed=5 direction=5 pitch=5 flight=0 | player 2 standin=FF0008AE placed=1 at=(12,20,30) heading=1.000 graphSpeed=0 equippedIds=none sentPitch=-25 graphPitch=-24.6 lookAt=0' ;; esac; }
+	still() { :; }; LOOKS="up,0.6,1" LOOK_SETTLE=0
+	t "gait_look: a row of the mover's pitch and the stand-in's graph Pitch" "$(gait_look host vm >/dev/null; sed -n 2p "$A_OUT/samples-look-host.csv")" "-25,-24.6"
 	rm -rf "$d"; exit $bad
 fi

@@ -527,12 +527,12 @@ namespace RemotePlayers
 
 		// The values to give a channel's actor, if it is a stand-in or an NPC copy this game moves. The polls run as graphs
 		// update, on the game's job threads: only the table's own lock is taken (GaitDrive.h), never the players' one.
-		std::optional<GaitDrive::Values> DrivenFor(void* a_channel)
+		std::optional<GaitDrive::Values> DrivenFor(void* a_channel, std::size_t a_actorAt = CHANNEL_ACTOR)
 		{
 			if (!Watching()) {
 				return std::nullopt;
 			}
-			const auto actor = *reinterpret_cast<RE::Actor* const*>(static_cast<std::byte*>(a_channel) + CHANNEL_ACTOR);
+			const auto actor = *reinterpret_cast<RE::Actor* const*>(static_cast<std::byte*>(a_channel) + a_actorAt);
 			return actor ? drive.Get(actor, actor->GetFormID(), Clock::now()) : std::nullopt;
 		}
 
@@ -542,9 +542,9 @@ namespace RemotePlayers
 		}
 
 		// The engine's own poll, with a_value in place of what the actor's process holds at a_offset.
-		void PollWith(PollFn a_poll, void* a_channel, bool a_flag, std::size_t a_offset, float a_value)
+		void PollWith(PollFn a_poll, void* a_channel, bool a_flag, std::size_t a_offset, float a_value, std::size_t a_actorAt = CHANNEL_ACTOR)
 		{
-			const auto actor = *reinterpret_cast<RE::Actor* const*>(static_cast<std::byte*>(a_channel) + CHANNEL_ACTOR);
+			const auto actor = *reinterpret_cast<RE::Actor* const*>(static_cast<std::byte*>(a_channel) + a_actorAt);
 			const auto process = actor->GetActorRuntimeData().currentProcess;
 			const auto middle = process ? process->middleHigh : nullptr;
 			if (!middle) {
@@ -627,6 +627,30 @@ namespace RemotePlayers
 			if (const auto values = FlightFor(a_channel, BARE_CHANNEL_ACTOR)) {
 				FloatAt(a_channel, CHANNEL_VALUE) = values->targetSpeed;
 				flightDriven.fetch_add(1, std::memory_order_relaxed);
+			}
+		}
+
+		// ---- where a friend looks: the graph's Pitch (Gait::LookPitch) ----
+		// The game gives its own player's graph the pitch it looks at through <..., ActorPitchChannel>: its poll (+6C07A0)
+		// reads the process' pitch (middle-high +B0, through +7C6B70 and +6AF1D0) times the game's 57.29578 (+182480C), and
+		// for the player only, the movement update (+67C380) sets that pitch to minus its angle x each frame (+723430). A
+		// stand-in is no player, so its graph read its movement controller's pitch: level. The poll is hooked as Speed's
+		// is: for the time of the engine's own poll a stand-in's process holds its friend's pitch, the engine makes the
+		// graph's value of it, and the process gets its own back. The channel keeps no data of its own: its actor is at 20
+		// (+6B0650 builds it). NPC copies are left to the engine: their runner sends their angle x, which is not what an
+		// NPC's channel reads (its movement controller's pitch, set in the air or water only).
+		constexpr std::size_t      PROCESS_PITCH = 0xB0;  // radians, up positive: what +6AF1D0 reads
+		PollFn                     originalPitchPoll = nullptr;
+		std::atomic<std::uint64_t> pitchesDriven{ 0 };
+
+		void PitchPoll(void* a_channel, bool a_flag)
+		{
+			const auto values = DrivenFor(a_channel, BARE_CHANNEL_ACTOR);
+			if (values && values->look) {
+				PollWith(originalPitchPoll, a_channel, a_flag, PROCESS_PITCH, values->lookPitch, BARE_CHANNEL_ACTOR);
+				pitchesDriven.fetch_add(1, std::memory_order_relaxed);
+			} else {
+				originalPitchPoll(a_channel, a_flag);
 			}
 		}
 
@@ -1657,8 +1681,11 @@ namespace RemotePlayers
 					ShowMoves(a_this, Gait::Bits(step, to));
 					again = FreeStuck(a_this, playerId, step.speed > 0.0f, Gait::MayCorrect(doing), body);
 				}
-				// What its graph's Speed and Direction channels give it from now on (SpeedPoll, DirectionPoll).
-				drive.Set(a_this, a_this->GetFormID(), { again ? 0.0f : step.speed, step.direction }, Clock::now());
+				// What its graph's Speed, Direction and Pitch channels give it from now on (SpeedPoll, DirectionPoll, PitchPoll).
+				GaitDrive::Values values{ again ? 0.0f : step.speed, step.direction };
+				values.look = true;
+				values.lookPitch = Gait::LookPitch(to);
+				drive.Set(a_this, a_this->GetFormID(), values, Clock::now());
 			}
 			// Getting in or out of furniture, the engine's own update runs for it (its sit procedure is the AI's), for a few
 			// seconds at most (SitRules::ENTRY_MAX, STAND_WAIT).
@@ -2454,6 +2481,11 @@ namespace RemotePlayers
 		if (!direction) {
 			logs::warn("Players: the graph's {} channel is not ours: stand-ins' legs won't follow their friends'", speed ? "Direction" : "Speed");
 		}
+		// Without it, a stand-in's graph is level whatever its friend looks at: its aim and upper body don't follow.
+		REL::Relocation<std::uintptr_t> pitchChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorPitchChannel_[0] };
+		if (!HookSlot<PollFn>(pitchChannel.address(), CHANNEL_POLL_INDEX, &PitchPoll, originalPitchPoll, "graph's Pitch channel")) {
+			logs::warn("Players: the graph's Pitch channel is not ours: stand-ins won't look or aim up and down as their friends do");
+		}
 		// Without these, a copied dragon flies where its runner's does, its wings and turns its own graph's.
 		REL::Relocation<std::uintptr_t> turnDeltaChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorTurnDeltaChannel_[0] };
 		REL::Relocation<std::uintptr_t> pitchDeltaChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorPitchDeltaChannel_[0] };
@@ -3211,8 +3243,8 @@ namespace RemotePlayers
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
 			deleted += grave.deleted ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) lost={} (back={}) driven speed={} direction={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} {}",
-			players.size(), standIns.load(), graveyard.size(), disabled, deleted, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} {}",
+			players.size(), standIns.load(), graveyard.size(), disabled, deleted, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), pitchesDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
 			recelled, recelledMounts, no3dTaken, ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
@@ -3250,6 +3282,12 @@ namespace RemotePlayers
 				return actor && actor->GetGraphVariableFloat(Name(a_name), v) ? std::vformat(a_format, std::make_format_args(v)) : std::string{ "none" };
 			};
 			const auto& newest = remote.buffer.snapshots.empty() ? std::optional<Protocol::PlayerState>{} : std::optional{ remote.buffer.snapshots.back().state };
+			// Where it looks: its friend's pitch as drawn (degrees, up positive), its graph's Pitch (the channel's value,
+			// PitchPoll) and its graph's bHeadTracking (the LookAt channel: the engine's own head tracking, not driven).
+			bool       tracking = false;
+			const bool hasTracking = actor && actor->GetGraphVariableBool(Name("bHeadTracking"), tracking);
+			const auto look = std::format(" sentPitch={} graphPitch={} lookAt={}", remote.hasDrawn ? std::to_string(remote.lastDrawn.pitch) : "none",
+				graphFloat("Pitch", "{:.1f}"), hasTracking ? (tracking ? "1" : "0") : "none");
 			out += std::format(" | player {} standin={:08X} placed={} dressed={} at={} target={} graphSpeed={} graphDir={} graphSampled={} shown={}{}{}{}{} stride={} drawn={} refused={}{} taken={} states={} newest={} dist={}",
 				id, remote.standInId, remote.placed, remote.dressed ? 1 : 0, at,
 				remote.hasDrawn ? std::format("({:.0f},{:.0f},{:.0f}) speed={:.0f} dir={:.3f} flags={:#04x}", remote.lastDrawn.x, remote.lastDrawn.y, remote.lastDrawn.z, remote.lastDrawn.speed,
@@ -3290,6 +3328,7 @@ namespace RemotePlayers
 			const auto on = equipped.find(id);
 			out += std::format(" why={} cell={} named={} aimed={} race={:08X} worn={}/{} wornIds={} equippedIds={}", SpaceRules::WhyName(remote.why), cellNote, named, aimed ? 1 : 0, remote.looks ? remote.looks->race : 0u, remote.wornShown,
 				remote.looks ? remote.looks->worn.size() : 0u, wornIds.empty() ? "none" : wornIds, on == equipped.end() || on->second.empty() ? "none" : on->second);
+			out += look;
 		}
 		return out;
 	}

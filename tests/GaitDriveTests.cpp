@@ -80,3 +80,19 @@ TEST("gait drive: a flyer's flight values are held for it, and counted while any
 	table.Clear();
 	CHECK(!table.AnyFlight());
 }
+
+TEST("gait drive: a stand-in's look is held with its legs; a copy's stays the engine's")
+{
+	GaitDrive::Table<int> table;
+	GaitDrive::Values standIn{ 150.0f, 0.0f };
+	standIn.look = true;
+	standIn.lookPitch = 0.5f;
+	table.Set(1, 0xFF000801, standIn, T0);
+	const auto got = table.Get(1, 0xFF000801, T0);
+	REQUIRE(got.has_value());
+	CHECK(got->look);
+	CHECK(got->lookPitch == 0.5f);
+	// A copy's values (NpcSync) never set look: its Pitch channel is the engine's.
+	table.Set(2, 0xFF000802, { 150.0f, 0.0f }, T0);
+	CHECK(!table.Get(2, 0xFF000802, T0)->look);
+}
