@@ -38,9 +38,12 @@
 #      at it; the watcher launched exactly one, it reached the watcher's player (`shots` hits onPlayer= up, or the
 #      health it took given back: `actions` damaged=/undone=; neither is a miss, a WARN), and the watcher's player
 #      keeps its health (within 1).
-# An NPC's shots, each way (the runner's NPC shoots, the watcher's copy of it is read), the watcher's player given
-# SHOTS_HEALTH more health for them (set-up, taken back after); each NPC casts Fireball (SHOTS_NPC_SPELL) at the
-# runner's stand-in of the watcher's player from the runner's console (`<ref>.cast`, set-up: the scene's shot, as the
+# An NPC's shots, each way (the runner's NPC shoots, the watcher's copy of it is read). First the runner's player walks
+# SHOTS_CLEAR u away from its stand-in of the watcher's player with its virtual pad (set-up: a Fireball's blast there
+# reached it; one that ends nearer than SHOTS_CLEAR_MIN is a rig fault and no NPC casts), and the watcher's player gets
+# no health back by itself (healratemult, set-up: regeneration is a share of the most health, and the shield's large
+# most healed a hit's loss before the read). Each NPC casts Fireball (SHOTS_NPC_SPELL) at the runner's stand-in of
+# the watcher's player from the runner's console (`<ref>.cast`, set-up: the scene's shot, as the
 # harness's injected gunfire is), so in the watcher's game its copy's launch flies at the watcher's own player:
 #   4. a person the runner runs that the watcher shows as a copy;
 #   5. a summon of the runner's player (a Flame Atronach, SHOTS_SUMMON_SPELL, conjured from the console): the shot is
@@ -64,6 +67,9 @@
 #      joins again.
 # Said for the record: the natives each game ended, its turned-back aims (aim reaimed= reaimedLate=), late and far
 # shots. Not on the rig yet: wards and barriers, a staff, explosions' damage.
+# No player is ever downed: every leg here (each way, each NPC way, the save) runs with BOTH players given PLAYER_SHIELD
+# health (steps.sh shield_on), taken back after however the leg ended (sh_shielded): a Fireball's blast or a stray
+# reaches whoever stands near, the runner's own player too. The run's watch of the host's `downed` stays on all along.
 
 SHOTS_WAIT=${SHOTS_WAIT:-5}        # s: for a friend's shot to be launched in the watcher's game
 SHOTS_SETTLE=${SHOTS_SETTLE:-2}    # s: after a press, for the mover's game to have launched and said it
@@ -74,7 +80,8 @@ SHOTS_KINDS=${SHOTS_KINDS:-"missile flame beam lobber"}
 SHOTS_ONCE=${SHOTS_ONCE:-"arrow missile lobber"}   # the kinds one press launches one of (not a held stream)
 SHOTS_NPC_SPELL=${SHOTS_NPC_SPELL:-0001C789}       # Skyrim.esm's Fireball: what each NPC casts at the stand-in
 SHOTS_SUMMON_SPELL=${SHOTS_SUMMON_SPELL:-000204C3} # Skyrim.esm's Conjure Flame Atronach
-SHOTS_HEALTH=${SHOTS_HEALTH:-2000}                 # the health the watcher's player is given for the NPC legs
+SHOTS_CLEAR=${SHOTS_CLEAR:-1000}                   # u: the runner's player walks this far from the NPCs' target
+SHOTS_CLEAR_MIN=${SHOTS_CLEAR_MIN:-600}            # u: nearer to it than this, no NPC casts (a Fireball's blast: ~320 u)
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
@@ -453,14 +460,47 @@ sh_npc_cast() {
 	esac
 }
 
+# sh_away <from x y z> <at x y z> <distance>: "x y" that far from <from>, on the way from it through <at> (+x when the
+# two are at one place)
+sh_away() {
+	awk -v a="$1" -v b="$2" -v r="$3" 'BEGIN { split(a, p, " "); split(b, q, " "); dx = q[1] - p[1]; dy = q[2] - p[2]
+		d = sqrt(dx * dx + dy * dy); if (d < 1) { dx = 1; dy = 0; d = 1 }
+		printf "%.0f %.0f\n", p[1] + dx / d * r, p[2] + dy / d * r }'
+}
+
+# sh_clear <runner> <label>: the runner's player walks SHOTS_CLEAR u away from its stand-in of the watcher's player (the
+# NPCs' target) with its virtual pad; false (a rig fault) when it has no place or ends nearer than SHOTS_CLEAR_MIN
+sh_clear() {
+	local m=$1 label="$2: the $1's player stands clear of the NPCs' target (set-up)" me at tx ty r k d
+	me=$(pos_of "$m"); at=$(standin_at "$m")
+	if [ -z "$me" ] || [ -z "$at" ]; then
+		rig_fault state "$label" "no place for the $m's player ('$me') or its stand-in ('$at')"
+		return 1
+	fi
+	read -r tx ty <<<"$(sh_away "$at" "$me" "$SHOTS_CLEAR")"
+	dc "$m" "lookat stop" >/dev/null
+	r=$(dc "$m" "walkto $tx $ty 1 60 30")
+	[[ $r == walking* ]] || { rig_fault input "$label" "the $m's walkto refused: $r"; return 1; }
+	for ((k = 0; k < 30; k++)); do [[ $(dc "$m" walkto) == "not walking"* ]] && break; sleep 1; done
+	still "$m"
+	d=$(dist2 "$(pos_of "$m")" "$(standin_at "$m")")
+	if ! is_num "$d" || [ "$d" -lt "$SHOTS_CLEAR_MIN" ]; then
+		rig_fault walk "$label" "the $m ended ${d:-?} u from its stand-in (at least $SHOTS_CLEAR_MIN wanted): no NPC casts"
+		return 1
+	fi
+	say "$label: $d u from it"
+}
+
 # shots_npc <runner> <watcher>: a person, a summon and a creature (a dragon first) of the runner's shoot at the watcher's
-# player's stand-in; the watcher's copies launch it
+# player's stand-in, the runner's player standing clear of it; the watcher's copies launch it. Run shielded (step_shots).
 shots_npc() {
-	local m=$1 w=$2 mid pick key local kind label
+	local m=$1 w=$2 mid pick key local kind label back k
 	section "shots npc: the $m's NPCs shoot, the $w launches it from their copies"
 	mid=$(field player "$(dc "$m" 'session status')")
-	dc "$w" "console player.modav health $SHOTS_HEALTH" >/dev/null
-	say "shots npc: the $w's player given $SHOTS_HEALTH more health for the NPCs' shots (set-up, taken back after)"
+	back=$(pos_of "$m")
+	sh_clear "$m" "shots npc" || return 0
+	dc "$w" "console player.modav healratemult -100" >/dev/null
+	say "shots npc: the $w's player gets no health back by itself while the NPCs shoot (set-up, undone after)"
 	# A person.
 	label="shots npc ($m's person casts, $w watches)"
 	pick=$(sh_pick "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" human)
@@ -497,19 +537,36 @@ shots_npc() {
 		read -r key local kind <<<"$pick"
 		sh_npc_cast "$m" "$w" "shots npc ($m's $kind casts, $w watches)" "$key" "$local"
 	fi
-	shield_off "$w" "$SHOTS_HEALTH"   # wounds healed first: no player left at 0, downed
+	dc "$w" "console player.modav healratemult 100" >/dev/null
+	# back where it stood (set-up, as well as the walk goes): the legs and steps after find the players near each other
+	if [ -n "$back" ]; then
+		dc "$m" "walkto ${back% *} 1 60 30" >/dev/null
+		for ((k = 0; k < 30; k++)); do [[ $(dc "$m" walkto) == "not walking"* ]] && break; sleep 1; done
+		still "$m"
+	fi
+}
+
+# sh_shielded <leg> [args...]: the leg run with both players given PLAYER_SHIELD health (steps.sh shield_on), taken back
+# after however the leg ended (shield_off heals the wounds first: no player left at 0, downed)
+sh_shielded() {
+	local x rc
+	for x in host vm; do shield_on $x >/dev/null; done
+	say "shots: both players given $PLAYER_SHIELD more health for the leg (set-up, taken back after)"
+	"$@"; rc=$?
+	for x in host vm; do shield_off $x; done
+	return $rc
 }
 
 step_shots() {
 	local w
 	for w in host vm; do still $w; done
-	shots_way vm host
-	shots_way host vm
-	shots_npc vm host
-	shots_npc host vm
+	sh_shielded shots_way vm host
+	sh_shielded shots_way host vm
+	sh_shielded shots_npc vm host
+	sh_shielded shots_npc host vm
 	section "shots: what each game launched for the other"
 	for w in host vm; do shots_end $w; done
-	shots_save
+	sh_shielded shots_save
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------
@@ -715,15 +772,40 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		npcs_spawn_of() { echo "FF000900:2 FF000900"; }
 		_npcs_copy_shown() { [ "$FL_MODE" != unshown ]; }
 		npc_rows() { :; }; pos_of() { echo "0 0 0"; }
-		dc() { case "$1 $2" in "vm session status") echo "role=client connection=up welcomed=1 player=2" ;; *) echo ran ;; esac; }
+		sh_clear() { [ "$FL_MODE" != noclear ] && return 0; rig_fault walk "$2: clear" "ended 150 u from it"; return 1; }
+		dc() { case "$1 $2" in "vm session status") echo "role=client connection=up welcomed=1 player=2" ;; "vm walkto") echo "not walking" ;; *) echo "$1 $2" >> "$FLC.dc"; echo ran ;; esac; }
 		( A_OUT=$d/fl$RANDOM; mkdir -p "$A_OUT"; a_init fl >/dev/null; shots_npc vm host >/dev/null
-		  echo "$(cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}')casts=$(grep -c . "$FLC")$(grep -q 'FF000900:2 FF000900 spawn' "$FLC" && echo ' spawn')" )
+		  echo "$(cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}')casts=$(grep -c . "$FLC")$(grep -q 'FF000900:2 FF000900 spawn' "$FLC" && echo ' spawn') heal=$(cat "$FLC.dc" 2>/dev/null | grep -c 'host console player.modav healratemult')" )
 	}
-	t "npc legs: a person, a summon (by its spawn key) and a creature cast" "$(fake_npc_legs ok)" "casts=3 spawn"
-	t "npc legs: no person is the rig's, the rest goes on" "$(fake_npc_legs noperson)" "RIG:1 casts=2 spawn"
-	t "npc legs: no summon is the rig's, the rest goes on" "$(fake_npc_legs nosummon)" "RIG:1 casts=2"
-	t "npc legs: a summon the watcher never shows fails" "$(fake_npc_legs unshown)" "FAIL:1 casts=2"
-	t "npc legs: no creature near is a WARN" "$(fake_npc_legs nocreature)" "WARN:1 casts=2 spawn"
+	# heal=2: the watcher's own healing stopped for the casts and given back after
+	t "npc legs: a person, a summon (by its spawn key) and a creature cast" "$(fake_npc_legs ok)" "casts=3 spawn heal=2"
+	t "npc legs: no person is the rig's, the rest goes on" "$(fake_npc_legs noperson)" "RIG:1 casts=2 spawn heal=2"
+	t "npc legs: no summon is the rig's, the rest goes on" "$(fake_npc_legs nosummon)" "RIG:1 casts=2 heal=2"
+	t "npc legs: a summon the watcher never shows fails" "$(fake_npc_legs unshown)" "FAIL:1 casts=2 heal=2"
+	t "npc legs: no creature near is a WARN" "$(fake_npc_legs nocreature)" "WARN:1 casts=2 spawn heal=2"
+	t "npc legs: a runner that cannot stand clear of the target: no NPC casts (the rig's)" "$(fake_npc_legs noclear)" "RIG:1 casts=0 heal=0"
+
+	# Standing clear: the way away from the target, and the walk's end read
+	t "away: from the target through the runner" "$(sh_away "100 100 0" "100 400 0" 1000)" "100 1100"
+	t "away: at one place, along +x" "$(sh_away "5 5 0" "5 5 0" 1000)" "1005 5"
+	fake_clear() {
+		FC=$d/fc.$RANDOM; mkdir -p "$FC"; echo "150 0 0" > "$FC/me"; FC_MODE=$1
+		pos_of() { cat "$FC/me"; }; standin_at() { echo "0 0 0"; }; still() { :; }; sleep() { :; }
+		dc() { case "$2" in
+			"walkto 1000 0 1 60 30") [ "$FC_MODE" = refused ] && { echo "refused"; return; }; [ "$FC_MODE" = stuck ] && echo "400 0 0" > "$FC/me" || echo "990 0 0" > "$FC/me"; echo "walking to 1000,0" ;;
+			walkto) echo "not walking" ;;
+			*) echo ran ;; esac; }
+		( A_OUT=$d/fc$RANDOM; mkdir -p "$A_OUT"; a_init fc >/dev/null; sh_clear vm x >/dev/null && echo -n "clear "; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+	}
+	t "clear: the runner walks 1000 u off the target" "$(fake_clear ok)" "clear "
+	t "clear: a walk that ends near the target is the rig's" "$(fake_clear stuck)" "RIG:1 "
+	t "clear: a refused walk is the rig's" "$(fake_clear refused)" "RIG:1 "
+
+	# Every leg shielded: both players given PLAYER_SHIELD before it and taken back after, also when it ends early
+	t "shielded: both players, around the leg, even one that ends early" "$(dc() { echo "$1 $2" >> "$d/sh"; }; leg() { echo "leg" >> "$d/sh"; return 1; }
+		sh_shielded leg >/dev/null; echo "rc=$? $(tr '\n' ';' < "$d/sh")"; rm -f "$d/sh")" \
+		"rc=1 host console player.modav health $PLAYER_SHIELD;vm console player.modav health $PLAYER_SHIELD;leg;host console player.restoreav health $((PLAYER_SHIELD * 2));host console player.modav health -$PLAYER_SHIELD;vm console player.restoreav health $((PLAYER_SHIELD * 2));vm console player.modav health -$PLAYER_SHIELD;"
+	t "shielded: every leg of the step" "$(declare -f step_shots | grep -cE '^\s+sh_shielded shots_(way|npc|save)')" 5
 
 	# The save and the load alone, faked: FV_MODE ok, kept (the rune came back from the save without its shooter),
 	# norecord (no lobbed spell's record: the load not tried, the rig's)
