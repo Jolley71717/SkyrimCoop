@@ -15,18 +15,22 @@
 #   1. Shared (made_way <maker> <watcher>): the maker's console places one by its player (set-up). Within MADE_WAIT its
 #      `npcs made` lists it (ours local=<id> made=<base>) as shared (phase=shared; a twin, with no other game's there, is
 #      a FAIL; never answered a FAIL); the watcher hears what made it (theirs <id> spawner=<maker>) and shows a copy of it
-#      (`npcs list`: <id>:<maker> role=copy) within MADE_NEAR of where the maker has it. Each way.
+#      (`npcs list`: <id>:<maker> role=copy) within MADE_NEAR of where the maker has it. The host's way first; the vm's
+#      way after 2 and 3, for 4.
+#   Between the legs, what a leg placed is taken away (made_drop: disabled and deleted, gone from its game's made NPCs
+#   and from the other's copies), so the server's book holds only the next leg's own: one of the same base within
+#   MadeBook's SAME_SPOT (512 u) of another game's is its twin by design, and both players stand together.
 #   2. Paired (made_twin <first> <second>): the first's console places one at a load-order NPC both games show (set-up:
 #      `<its local id>.placeatme`), then, once it is shared, the second's at the same NPC. Within MADE_WAIT the second's
 #      own is a twin of the first's (phase=twin twin=<first's id>@<first>; shared is a FAIL: the NPC is twice in both
 #      games), the second's `npcs list` row of the first's key has twin=1 and its own NPC as the local, and the first
 #      shows no copy of the second's (a row <second's id>:<second> is a FAIL). No such NPC is a rig fault.
-#   3. Saved (made_save): the VM saves while it holds a twin and a friend's copy (never the host): its game lives, its log
+#   3. Saved (made_save): the VM saves while it holds a twin of the host's (never the host): its game lives, its log
 #      says it saved, no stray stand-in, and within MADE_WAIT the twin is a twin again (twin=1).
-#   4. Kept (made_keep): the VM's one from 1 is shown by the host as a copy; the VM leaves the session: within MADE_WAIT
-#      the host keeps it as its own (`npcs made` adoptedIn= up, ours ... adopted=1 for its copy's id); kept as a copy
-#      that went is a FAIL. The VM joins again: within MADE_WAIT its own (still in its world) is a twin of the host's kept
-#      one (phase=twin twin=<the host's local>@<the host>), so the horse is one NPC again.
+#   4. Kept (made_keep): the VM's one from its way of 1 is shown by the host as a copy; the VM leaves the session: within
+#      MADE_WAIT the host keeps it as its own (`npcs made` adoptedIn= up, ours ... adopted=1 for its copy's id); kept as a
+#      copy that went is a FAIL. The VM joins again: within MADE_WAIT its own (still in its world) is a twin of the host's
+#      kept one (phase=twin twin=<the host's local>@<the host>), so the horse is one NPC again.
 #   5. A quest's created alias (made_quest): only when MADE_QUEST names a quest (`npcs made quests` lists those that
 #      create an NPC at a fixed reference). Both consoles start it (`startquest <edid>`), the host's first: within
 #      MADE_WAIT one game's alias NPC is shared (quest=<id>) and the other's a twin of it. Stopped after (`stopquest`).
@@ -159,7 +163,7 @@ made_way() {
 	if wait_until "$MADE_WAIT" _mr_answered "$m" "$id" && _mr_phase "$m" "$id" shared; then
 		pass "$label: the $m shares it as its own" "$(dc "$m" 'npcs made' | tr '|' '\n' | grep "local=$id" | cut -c1-200)"
 	else
-		fail "$label: the $m shares it as its own" "phase $(mr_col "$(_mr_ours "$m")" "$id" 2) after $MADE_WAIT s (twin: no other game made one there; asked: never answered)"
+		fail "$label: the $m shares it as its own" "phase $(mr_col "$(_mr_ours "$m")" "$id" 2) twin=$(mr_col "$(_mr_ours "$m")" "$id" 4) after $MADE_WAIT s (twin: another game's of $MADE_BASE stands within MadeBook's SAME_SPOT, put back before this leg; asked: never answered)"
 		return 0
 	fi
 	if wait_until "$MADE_WAIT" _mr_copy "$w" "$key"; then
@@ -300,6 +304,29 @@ made_quest() {
 	say "made: put back (console): $edid stopped in both"
 }
 
+# _mr_dropped <who> <local> <watcher> <key>: that game lists it no more, and the watcher shows no copy of it
+_mr_dropped() { [ -z "$(mr_col "$(_mr_ours "$1")" "$2" 2)" ] && ! _mr_copy "$3" "$4"; }
+# mr_placed_by <who> <"who id" lines>: the local ids that game's console placed, in order
+mr_placed_by() { awk -v w="$1" '$1 == w { print $2 }' <<<"$2"; }
+
+# made_drop <who> <local> <watcher> <key> <label>: the console takes one it placed away before the next leg (disable,
+# delete: its game says a shared one gone and the server's book forgets it, MadeBook::Gone), out of MADE_PLACED, and waits
+# until its game lists it no more (NpcSync's TendOurMade) and the watcher shows no copy of it. The f9 run left the host's
+# horse of the first leg standing by both players: the vm's, placed by its player next, was within MadeBook's SAME_SPOT
+# (512 u) of it, of one base, so the server answered it a twin of the host's (MadeBook::Twins), as it is built to (a
+# script's PlaceAtMe at one marker in both games is one NPC), and the leg failed on the scene, not the mod.
+made_drop() {
+	local who=$1 id=$2 w=$3 key=$4 label=$5 one rest=()
+	dc "$who" "console $id.disable" >/dev/null; dc "$who" "console $id.markfordelete" >/dev/null
+	for one in "${MADE_PLACED[@]}"; do [ "$one" = "$who $id" ] || rest+=("$one"); done
+	MADE_PLACED=(${rest[@]+"${rest[@]}"})
+	if wait_until "$MADE_WAIT" _mr_dropped "$who" "$id" "$w" "$key"; then
+		say "$label: set-up (console): the $who's $id disabled and deleted; gone from its made NPCs and the $w's copies"
+	else
+		rig_fault state "$label: the $who's $id taken away (set-up)" "after $MADE_WAIT s: the $who: $(dc "$who" 'npcs made' | tr '|' '\n' | grep "local=$id" | cut -c1-160); the $w: $(mr_row "$(dc "$w" 'npcs list')" "$key" role)"
+	fi
+}
+
 made_putback() {
 	local one who id
 	for one in "${MADE_PLACED[@]}"; do
@@ -310,16 +337,26 @@ made_putback() {
 	MADE_PLACED=()
 }
 
+# Each leg on its own: what an earlier leg placed is taken away before the next (made_drop), so the server's book holds
+# only the leg's own when it answers. Two horses of one base within MadeBook's SAME_SPOT are one NPC to it (Twins): the
+# f9 run left the host's horse of the first leg by both players, and the vm's, placed by its player next, was its twin.
 step_made() {
-	local g vmid s
+	local g vmid id key own
 	for g in host vm; do still $g; done
 	MADE_PLACED=(); MADE_TWIN=""
 	made_way host vm
-	made_way vm host
-	vmid=""
-	for s in "${MADE_PLACED[@]}"; do [[ $s == vm\ * ]] && vmid=${s#vm }; done
+	for id in $(mr_placed_by host "$(printf '%s\n' ${MADE_PLACED[@]+"${MADE_PLACED[@]}"})"); do
+		made_drop host "$id" vm "$id:$(_mr_pid host)" "made: before the next leg"
+	done
 	made_twin host vm
 	made_save
+	if [ -n "$MADE_TWIN" ]; then
+		read -r key own <<<"$MADE_TWIN"
+		made_drop vm "$own" host "$own:$(_mr_pid vm)" "made: before the next leg"
+		made_drop host "${key%%:*}" vm "$key" "made: before the next leg"
+	fi
+	made_way vm host
+	vmid=$(mr_placed_by vm "$(printf '%s\n' ${MADE_PLACED[@]+"${MADE_PLACED[@]}"})" | tail -1)
 	[ -n "$vmid" ] && made_keep "$vmid"
 	made_quest
 	made_putback
@@ -366,6 +403,32 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	Q='quests=2 | quest=00039F82 edid=WICourier alias=3 creates=000E5F1C at=2 atFill=1 forced=1 forcedRef=0001A2B3 | quest=000AAAAA edid= alias=1 creates=000E5F1D at=0 atFill=0 forced=0 forcedRef=00000000'
 	t "quest edid" "$(mr_quest_edid "$Q" 00039F82)" WICourier
 	t "quest edid: not listed" "$(mr_quest_edid "$Q" 00012345)" ""
+
+	# What each console placed, and one taken away before the next leg (made_drop), both games faked.
+	t "placed by: that game's, in order" "$(mr_placed_by host $'host FF000801\nvm FF000901\nhost FF000802' | tr '\n' ' ')" "FF000801 FF000802 "
+	t "placed by: none" "$(mr_placed_by vm 'host FF000801')" ""
+	fake_drop() {  # <stays: no|yes>: the maker lists it until the disable (or always), the watcher's copy with it
+		local d; d=$(mktemp -d); echo 0 > "$d/off"; DROP_STAYS=$1
+		dc() { local off; off=$(cat "$d/off"); case "$2" in
+			*.disable) [ "$DROP_STAYS" = yes ] || echo 1 > "$d/off"; echo ran ;;
+			'npcs made') [ "$off" = 1 ] && echo "ours=0" || echo "ours=1 | ours local=FF000801 phase=shared adopted=0 twin=none made=00068D6E" ;;
+			'npcs list') [ "$off" = 1 ] && echo "npcs=0" || echo "npcs=1 | FF000801 spawner=1 local=FF000C01 owner=1 role=copy at=(1,2,3)" ;;
+			*) echo ran ;; esac; }
+		sleep() { :; }
+		( A_OUT=$d/run; mkdir -p "$A_OUT"; a_init droptest >/dev/null; MADE_PLACED=("host FF000801" "vm FF000901")
+			made_drop host FF000801 vm FF000801:1 t >/dev/null; echo "${MADE_PLACED[*]} | $(cut -f1 "$A_RESULTS" | tr '\n' ' ')" )
+		rm -rf "$d"
+	}
+	t "drop: gone in both, out of the list" "$(fake_drop no)" "vm FF000901 | "
+	t "drop: still there is the rig's" "$(fake_drop yes)" "vm FF000901 | RIG "
+	# The legs' order: each leg's horses taken away before the next, the vm's way last (made_keep keeps its horse).
+	t "order: each leg alone" "$(
+		still() { :; }; section() { :; }; say() { :; }; _mr_pid() { [ "$1" = host ] && echo 1 || echo 2; }; dc() { echo ran; }
+		made_way() { echo "way:$1"; MADE_PLACED+=("$1 FF00$1"); }
+		made_twin() { echo twin; MADE_PLACED+=("host FF00t1" "vm FF00t2"); MADE_TWIN="FF00t1:1 FF00t2"; }
+		made_save() { echo save; }; made_keep() { echo "keep:$1"; }; made_quest() { :; }; made_putback() { echo "putback:${#MADE_PLACED[@]}"; }
+		made_drop() { echo "drop:$1:$2"; local one rest=(); for one in "${MADE_PLACED[@]}"; do [ "$one" = "$1 $2" ] || rest+=("$one"); done; MADE_PLACED=(${rest[@]+"${rest[@]}"}); }
+		step_made | tr '\n' ' ')" "way:host drop:host:FF00host twin save drop:vm:FF00t2 drop:host:FF00t1 way:vm keep:FF00vm putback:1 "
 
 	[ $bad -eq 0 ] && echo "made.sh selftest: all ok" || echo "made.sh selftest: FAILED"
 	exit $bad
