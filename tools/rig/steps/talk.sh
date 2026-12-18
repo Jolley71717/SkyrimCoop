@@ -98,6 +98,13 @@ talk_open() {
 	if [ "$r" = used ] && wait_until 5 talk_open_with "$who" "$npc"; then
 		pass "$who: talks with $npc (the dev use stands in)" "$(dc "$who" talk | cut -c1-120)"; return 0
 	fi
+	# The activation went in (the game's own TESNPC::Activate, +3C05C0, took it: 'used') from a talker standing up, and
+	# no talk opened: the game turned the talk down (the NPC's state, or a copy of an NPC the other game runs), which
+	# is the mod's or the game's to answer, not the rig's: a FAIL that says who runs the NPC, and the run goes on. A
+	# talker still sneaking (its activation opens pockets) or a 'use' that did not go in is the rig's (RIGFAULT).
+	if [ "$r" = used ] && ! sneaks "$(dc "$who" where)"; then
+		fail "$who: talks with $npc" "'use' replied 'used' and no talk opened: the game turned it down; npc: $(dc "$who" "npcs $npc" | cut -c1-160); $(talk_why "$who")"; return 1
+	fi
 	rig_unhealed input "$who: talks with $npc" "'use' replied '$r'; $(talk_why "$who")"; return 1
 }
 
@@ -261,7 +268,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# SNEAK=1: both players sneak at the start (a sneak's a and use open pockets, never a talk); STICK=0: the left stick
 	# press does not take. AIM=0: the right stick never brings the crosshair onto the NPC (only the dev use opens the menu).
 	fake() {
-		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; VOICE=${2:-1}; OPENS=${3:-1}; BUSY=${4:-1}; TOPIC=${5:-1}; ANSWER=${6:-1}; STALE=${7:-0}; UNREAD=${8:-0}; SNEAK=${9:-0}; STICK=${10:-1}; AIM=${11:-1}
+		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; VOICE=${2:-1}; OPENS=${3:-1}; BUSY=${4:-1}; TOPIC=${5:-1}; ANSWER=${6:-1}; STALE=${7:-0}; UNREAD=${8:-0}; SNEAK=${9:-0}; STICK=${10:-1}; AIM=${11:-1}; USE=${12:-1}
 		for w in host vm; do
 			sed -e "s/us=2/us=$([ $w = host ] && echo 1 || echo 2)/; s/menu=1/menu=0/; s/partner=0001A6A4/partner=00000000/; s/current=0001A6A4/current=00000000/" \
 				-e 's/said=3/said=0/; s/playerLines=1/playerLines=0/; s/talks=2/talks=0/; s/heard=4/heard=0/; s/subtitled=2/subtitled=0/; s/noticed=1/noticed=0/; s/voiced=2/voiced=0/' \
@@ -317,7 +324,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				elif [ "$(cat "$FK/$w.walked")" = 1 ] && [ "$OPENS" = 1 ] && [ "$(cat "$FK/$w.aimed")" = 1 ]; then open "$w"; fi
 				echo "button a" ;;
 			"pad button b") put "$w" menu 0; put "$w" partner 00000000; put "$w" current 00000000; echo "button b" ;;
-			"use "*) [ "$(cat "$FK/$w.sneak")" = 1 ] || open "$w"; echo used ;;
+			"use "*) [ "$(cat "$FK/$w.sneak")" = 1 ] || [ "$USE" = 0 ] || open "$w"; echo used ;;
 			where) echo "cell=0001605E world=00000000 flags=0x0$(cat "$FK/$w.sneak") graphSneak=$(cat "$FK/$w.sneak") menus=HUD_Menu modal=0" ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
@@ -351,6 +358,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: ... the reason names its flags" "$(grep -c "^RIG.*stands up before it talks.*flags=0x01" <<<"$o")" 1
 	fake 1 1 1 1 1 1 0 0 0 1 0; o=$(run 16 talk_way vm 0001A6A4)
 	t "way: a crosshair never on the NPC is RIG with the aim said (the dev use stands in)" "$(verdicts "$o"),$(grep -c "^RIG.*aim: looking off=40 pitchOff=20 on=none" <<<"$o")" "PASS=17 RIG=1 ,1"
+	fake 1 1 1 1 1 1 0 0 0 1 0 0; o=$(run 17 talk_way vm 0001A6A4)
+	t "way: a talk the game turns down (a standing talker's use went in, no menu) fails, never RIGFAULT" "$(grep -c "^FAIL vm: talks with 0001A6A4.*the game turned it down" <<<"$o"),$(grep -c "^RIGFAULT" <<<"$o")" 1,0
 	fake 1; o=$(run 6 talk_busy 0001A6A4)
 	t "busy: the VM's talk with the host's NPC is ended: passes" "$(verdicts "$o")" "PASS=6 "
 	fake 1 1 1 0; o=$(run 7 talk_busy 0001A6A4)
