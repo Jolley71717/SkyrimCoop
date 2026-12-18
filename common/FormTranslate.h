@@ -135,6 +135,7 @@ namespace FormTranslate
 		case MT::kMadeEffects:
 		case MT::kLooks:
 		case MT::kAllies:
+		case MT::kPlayerHits:
 		case MT::kNpcMades:
 		case MT::kKnocks:
 		case MT::kPlayerStatus:
@@ -991,6 +992,16 @@ namespace FormTranslate
 		case MT::kAllies:
 			detail::Apply<Protocol::Allies>(a_packet, ctx, Protocol::DecodeAllies,
 				[&](Protocol::Allies& a_msg) { ctx.Entries(a_msg.npcs, [&](Protocol::NpcKey& a_npc) { return ctx.Npc(a_npc); }); });
+			break;
+		// What an NPC did to a player: one by an NPC the other side lacks, or of a magic item it lacks (a mod's spell), is left
+		// out; a source it lacks becomes none.
+		case MT::kPlayerHits:
+			detail::Apply<Protocol::PlayerHits>(a_packet, ctx, Protocol::DecodePlayerHits, [&](Protocol::PlayerHits& a_msg) {
+				ctx.Entries(a_msg.hits, [&](Protocol::PlayerHit& a_hit) { return ctx.Npc(a_hit.attacker) && ctx.Key(a_hit.item); });
+				for (auto& hit : a_msg.hits) {
+					ctx.Detail(hit.source);
+				}
+			});
 			break;
 		// Run-time NPCs: each is a spawn (its maker's own id, never translated). What made it: a quest, a made form, a pick
 		// or a race the other side lacks reads 0 (a quest of 0 is no alias match: MadeBook::Twins; a pick of 0 can't be

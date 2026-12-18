@@ -204,6 +204,10 @@ namespace
 		// A player's companions (kAllies): a burst of 8, then 2 a second (a change now and then, and all of them every few
 		// seconds). Past it dropped: the next says them all.
 		TokenBucket allyBudget{ 8.0, 2.0 };
+		// What NPCs a game runs did to friends' stand-ins, passed to each friend's game (kPlayerHits): a burst of 32, then 16 a
+		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
+		TokenBucket playerHitBudget{ 32.0, 16.0 };
+		bool        toldPlayerHitsDropped = false;
 		// Its player's down (kDowned): the last said, kept while it waits for help or gets up, for a joiner. Downs said
 		// pass a burst of 8, then 2 a second (a change now and then, a wait's seconds every 5 s); helps asked a burst of 4,
 		// then 1 a second (one per downed friend every 3 s). Past either, dropped (the next says it again), said once.
@@ -1900,6 +1904,34 @@ void Server::Run()
 				std::erase_if(msg->npcs, [&](const Protocol::NpcKey& a_npc) { return !npcs.Runs(a_peer.playerId, a_npc); });
 				msg->player = a_peer.playerId;
 				broadcast(Protocol::Encode(*msg), true, &a_key);
+			}
+			break;
+		case MT::kPlayerHits:
+			// To the victim's game alone, the sender named: only hits by an NPC the sender's game runs (the server's own book), on
+			// another player who is here. Each within the sender's budget (past it dropped, said once).
+			if (auto msg = Protocol::DecodePlayerHits(a_data); msg && msg->victim != a_peer.playerId && peerOf(msg->victim)) {
+				const auto now = Clock::now();
+				bool       dropped = false;
+				std::erase_if(msg->hits, [&](const Protocol::PlayerHit& a_hit) {
+					if (!npcs.Runs(a_peer.playerId, a_hit.attacker)) {
+						return true;
+					}
+					if (!a_peer.playerHitBudget.Take(now)) {
+						dropped = true;
+						return true;
+					}
+					return false;
+				});
+				if (dropped && !a_peer.toldPlayerHitsDropped) {
+					a_peer.toldPlayerHitsDropped = true;
+					log(std::format("server: player {} sends its NPCs' hits on players faster than they are passed on: the rest are dropped (said once)", a_peer.playerId));
+				}
+				if (!msg->hits.empty()) {
+					msg->sender = a_peer.playerId;
+					if (const auto to = peerOf(msg->victim)) {
+						send(*to, Protocol::Encode(*msg), true);
+					}
+				}
 			}
 			break;
 		case MT::kSlowTimes:

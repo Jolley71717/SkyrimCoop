@@ -1,5 +1,5 @@
 #!/bin/bash
-# steps/damage.sh: the rig step `damage` (protocol 38, docs/DESIGN.md "Combat"), sourced by steps.sh. Damage of every
+# steps/damage.sh: the rig step `damage` (protocol 39, docs/DESIGN.md "Combat"), sourced by steps.sh. Damage of every
 # kind that goes on after the hit, or reaches its target another way than a blow, counts once: a held stream and its
 # burn, a wall's, a rune's, a blast's, a cloak's, a poisoned and an enchanted weapon's, a killing burn's; an enemy's fire
 # hurts each player in that player's own game; a friend's healing hands heal. Not run in a game yet.
@@ -36,6 +36,12 @@
 #      counted there (`damage`: the losses on `us` add up to what its health lost, within DAMAGE_SELF_TOL points), the
 #      hitter's from the copy (copy>us up), and none of it an effect of the other player's stand-in (standIn>us). The
 #      burn's look is said to the other game (`effects` looks: sent= there, heard= here).
+#   3b. One pipe for an NPC's hit on a player (protocol 39): the runner's NPC casts a target-actor spell that takes health
+#      (`playerhits find` in the runner's game: the load order's lowest-id one; none is a WARN) at its stand-in of the
+#      hitter's player. No copy replays that kind, so the runner's game sends it (`playerhits` sent= up there; none is a
+#      FAIL) and the hitter's game puts it on its player once (applied= up; heard but not taken, notTaken= up, is a WARN:
+#      its resistance or ward; never heard a FAIL), none heard twice (dupes= unchanged), and its loss is counted
+#      (`damage`, within DAMAGE_SELF_TOL points of what its health lost).
 #   4. A killing burn: the health set-up undone, the runner's console leaves its NPC DAMAGE_LEFT points and the hitter
 #      holds Flames on the copy. It dies in both games, the hitter's player named its killer in both. Raised and healed
 #      after (npccombat's npccombat_putback).
@@ -332,6 +338,41 @@ dm_made_leg() {
 
 # dm_hurt <victim> <label> <dealer> <caster> <NPC> <target>: the caster's game's NPC casts Firebolt at the target; the
 # victim's player loses health once, from that dealer, in its own game
+_dm_ph() { field "$2" "$(dc "$1" playerhits)"; }
+_dm_ph_up() { _dm_more "$3" "$(_dm_ph "$1" "$2")"; }
+
+# dm_sent <runner> <NPC> <hitter> <stand-in> <label>: the runner's NPC casts a target-actor spell at its stand-in of the
+# hitter's player; the runner's game sends it and the hitter's puts it on its player, once (one pipe, protocol 39)
+dm_sent() {
+	local runner=$1 npc=$2 hitter=$3 sid=$4 label="$5: a target-actor spell at the $3's player (its runner's to send)" spell r s0 a0 n0 u0 d0 h0 d1 h1 lost counted all="[A-Za-z]+>us[.][a-z]+"
+	spell=$(field spell "$(dc "$runner" 'playerhits find')")
+	if ! [[ $spell =~ ^[0-9A-F]{8}$ ]]; then warn "$label" "no target-actor spell that takes health in the load order ($spell)"; return; fi
+	s0=$(_dm_ph "$runner" sent); a0=$(_dm_ph "$hitter" applied); n0=$(_dm_ph "$hitter" notTaken); u0=$(_dm_ph "$hitter" dupes)
+	d0=$(dc "$hitter" damage); h0=$(_dm_player_hp "$hitter")
+	r=$(dc "$runner" "console $npc.cast $spell $sid")
+	[ "$r" = ran ] || { rig_fault input "$label: the cast (console)" "$r"; return; }
+	if ! wait_until "$DAMAGE_WAIT" _dm_ph_up "$runner" sent "$s0"; then
+		fail "$label: the $runner's game sends it" "spell $spell; sent $s0 -> $(_dm_ph "$runner" sent): $(dc "$runner" playerhits | cut -c1-200)"; return
+	fi
+	pass "$label: the $runner's game sends it" "spell $spell; sent $s0 -> $(_dm_ph "$runner" sent)"
+	if wait_until "$DAMAGE_WAIT" _dm_ph_up "$hitter" applied "$a0"; then
+		pass "$label: the $hitter puts it on its player" "applied $a0 -> $(_dm_ph "$hitter" applied); $(dc "$hitter" 'playerhits last' | cut -c1-160)"
+	elif _dm_ph_up "$hitter" notTaken "$n0"; then
+		warn "$label: the $hitter puts it on its player" "heard, not taken by the game (a resistance, a ward): notTaken $n0 -> $(_dm_ph "$hitter" notTaken)"; return
+	else
+		fail "$label: the $hitter puts it on its player" "applied $a0 -> $(_dm_ph "$hitter" applied): $(dc "$hitter" playerhits | cut -c1-200)"; return
+	fi
+	expect_eq "$label: heard once (dupes=)" "$(_dm_ph "$hitter" dupes)" "$u0"
+	sleep 2; d1=$(dc "$hitter" damage); h1=$(_dm_player_hp "$hitter")
+	if ! is_num "$h0" || ! is_num "$h1"; then rig_broken game "$label" "no hp= in the $hitter's actions ($h0, $h1)"; return; fi
+	lost=$(dm_less "$h0" "$h1"); counted=$(dm_less "$(dm_points "$d1" "$all")" "$(dm_points "$d0" "$all")")
+	if dm_near_to "$lost" "$counted" "$DAMAGE_SELF_TOL" && dm_rose 0 "$lost"; then
+		pass "$label: the $hitter's player loses health to it, counted once" "hp $h0 -> $h1 ($lost), counted $counted"
+	else
+		fail "$label: the $hitter's player loses health to it, counted once" "hp $h0 -> $h1 ($lost), counted $counted"
+	fi
+}
+
 dm_hurt() {
 	local v=$1 label=$2 dealer=$3 caster=$4 npc=$5 target=$6 from="$3>us[.](effect|lasting)" all="[A-Za-z]+>us[.][a-z]+" friend="standIn>us[.](effect|lasting)" d0 d1 h0 h1 lost counted i r
 	d0=$(dc "$v" damage); h0=$(_dm_player_hp "$v")
@@ -447,7 +488,7 @@ damage_way() {
 	# the enemy's fire, at each player
 	sid=$(_dm_standin "$runner")
 	l0=$(dm_looks "$(dc "$hitter" effects)" heard); k0=$(dm_looks "$(dc "$runner" effects)" sent)
-	if [ -n "$sid" ]; then dm_hurt "$hitter" "$label: the NPC's fire at the $hitter's player" copy "$runner" "$r" "$sid"
+	if [ -n "$sid" ]; then dm_hurt "$hitter" "$label: the NPC's fire at the $hitter's player" copy "$runner" "$r" "$sid"; dm_sent "$runner" "$r" "$hitter" "$sid" "$label"
 	else rig_fault state "$label: the $runner's stand-in of the $hitter's player" "none"; fi
 	dm_hurt "$runner" "$label: the NPC's fire at the $runner's player" runHere "$runner" "$r" player
 	if ! _dm_looks_up "$runner" sent "$k0"; then
@@ -571,6 +612,34 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "hurt: more lost than counted fails" "$(fake_hurt double)" "FAIL PASS "
 	t "hurt: three misses are a WARN" "$(fake_hurt miss)" "WARN "
 	t "hurt: a friend's effect that takes health fails" "$(fake_hurt friend)" "PASS FAIL "
+
+	# A target-actor spell at a friend, faked (protocol 39's pipe). DS_MODE: ok, none (no such spell), unsent (the runner
+	# sent nothing), lost (sent, never put on), resisted (heard, not taken), dupe (heard twice), uncounted (its loss not counted).
+	fake_sent() {
+		DS=$d/ds.$RANDOM; DS_MODE=$1; echo 0 > "$DS"
+		dc() { local c s=0 a=0 n=0 u=0 hp=400 p=0; c=$(cat "$DS")
+			if [ "$c" != 0 ]; then
+				[ "$DS_MODE" != unsent ] && s=1
+				case $DS_MODE in ok | dupe | uncounted) a=1; hp=380; p=20 ;; resisted) n=1 ;; esac
+				[ "$DS_MODE" = dupe ] && u=1; [ "$DS_MODE" = uncounted ] && p=0
+			fi
+			case "$2" in
+				'playerhits find') [ "$DS_MODE" = none ] && echo "spell=none" || echo "spell=0002B96B magnitude=20.0" ;;
+				'playerhits last') echo "sent: none | applied: #1" ;;
+				playerhits) echo "playerHits active=1 run=00000001 sent=$s spared=0 unsent=0 heard=$((a + n)) applied=$a refused=$n dupes=$u notTaken=$n noItem=0" ;;
+				damage) echo "counting=1 copy>us.effect=1/$p.0:stands" ;;
+				actions) echo "actions hooked=1 hp=$hp.0/400.0 | player 1 standin=FF000801" ;;
+				*.cast*) echo 1 > "$DS"; echo ran ;;
+				*) echo ran ;; esac; }
+		( A_OUT=$d/ds$RANDOM; mkdir -p "$A_OUT"; a_init ds >/dev/null; dm_sent host 0001A690 vm FF000801 t >/dev/null; verdicts )
+	}
+	t "sent: sent, put on once, counted" "$(fake_sent ok)" "PASS PASS PASS PASS "
+	t "sent: no such spell is a WARN" "$(fake_sent none)" "WARN "
+	t "sent: never sent fails" "$(fake_sent unsent)" "FAIL "
+	t "sent: never put on fails" "$(fake_sent lost)" "PASS FAIL "
+	t "sent: resisted is a WARN" "$(fake_sent resisted)" "PASS WARN "
+	t "sent: heard twice fails" "$(fake_sent dupe)" "PASS PASS FAIL PASS "
+	t "sent: its loss not counted fails" "$(fake_sent uncounted)" "PASS PASS PASS FAIL "
 
 	# A killing burn, faked. DB_MODE: ok, alive (it never dies), nobody (the runner names no killer), copylives, handed
 	# (the hitter's game took the NPC over: the runner's console would change a copy).

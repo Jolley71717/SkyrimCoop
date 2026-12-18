@@ -576,9 +576,18 @@ namespace ShotRules
 		std::map<Ident, Entry> entries;
 	};
 
-	// What this game's launches for friends hit, as the game reports its hits (the shooter, the projectile's record): a
-	// hit goes on the oldest launch of that shooter and record not hit yet (within HIT_FOR of it), else it is that
-	// launch's hit again. On our player is counted apart: what the rig reads to tell one hit from none or two.
+	// What this game's launches for friends hit, as the game reports its hits (the shooter, the projectile's record, the
+	// actor hit): a hit goes on the oldest launch of that shooter and record not hit yet (within HIT_FOR of it), else it is
+	// that launch's hit again. On our player is counted apart: what the rig reads to tell one hit from none or two.
+	// The engine reports one spell projectile's hit twice: once by its impact (+6CD2F0 to +6CA640, whose hit event goes at
+	// +6CA86A) and once more as each effect of its spell takes hold (MagicTarget::AddTarget, +6D7B90, sends a hit event naming
+	// the effect's projectile record, EffectSetting data +0x60, unless the effect is flagged no hit event). So a report on the
+	// same actor by the same shooter and record within ECHO of a hit is that same hit (an echo, counted apart), not a second:
+	// the rig's "counted twice" (againOnPlayer) on a creature's spell was this.
+	// Both reports come in the one impact's handling (a frame or so); no shooter casts or draws twice within it (a spell of
+	// many projectiles at once, a mod's, has its others go unhit).
+	inline constexpr auto ECHO = 50ms;
+
 	class HitBook
 	{
 	public:
@@ -589,6 +598,7 @@ namespace ShotRules
 			kNone,   // no launch of ours of that shooter and record
 			kFirst,  // a launch's first hit
 			kAgain,  // a launch hit already
+			kEcho,   // the engine's second report of a hit just counted (its spell's effect taking hold)
 		};
 
 		void Launched(std::uintptr_t a_shooter, std::uint32_t a_base, Clock::time_point a_now)
@@ -597,12 +607,18 @@ namespace ShotRules
 			if (entries.size() >= MAX) {
 				entries.pop_front();
 			}
-			entries.push_back({ a_shooter, a_base, a_now, false });
+			entries.push_back({ a_shooter, a_base, a_now, false, 0, {} });
 		}
 
-		Took Hit(std::uintptr_t a_shooter, std::uint32_t a_base, bool a_onPlayer, Clock::time_point a_now)
+		Took Hit(std::uintptr_t a_shooter, std::uint32_t a_base, std::uintptr_t a_target, bool a_onPlayer, Clock::time_point a_now)
 		{
 			Prune(a_now);
+			for (const auto& e : entries) {
+				if (e.hit && e.shooter == a_shooter && e.base == a_base && e.target == a_target && a_now >= e.hitAt && a_now - e.hitAt <= ECHO) {
+					++echoes;
+					return Took::kEcho;
+				}
+			}
 			Entry* again = nullptr;
 			for (auto& e : entries) {
 				if (e.shooter != a_shooter || e.base != a_base) {
@@ -610,6 +626,8 @@ namespace ShotRules
 				}
 				if (!e.hit) {
 					e.hit = true;
+					e.target = a_target;
+					e.hitAt = a_now;
 					++hits;
 					onPlayer += a_onPlayer ? 1 : 0;
 					return Took::kFirst;
@@ -619,6 +637,8 @@ namespace ShotRules
 			if (!again) {
 				return Took::kNone;
 			}
+			again->target = a_target;
+			again->hitAt = a_now;
 			++hitsAgain;
 			onPlayerAgain += a_onPlayer ? 1 : 0;
 			return Took::kAgain;
@@ -631,6 +651,7 @@ namespace ShotRules
 		std::uint64_t onPlayer = 0;       // of those, our player
 		std::uint64_t hitsAgain = 0;      // a launch's second hit or more
 		std::uint64_t onPlayerAgain = 0;  // of those, on our player
+		std::uint64_t echoes = 0;         // the engine's second report of one hit (ECHO), not counted as a hit
 
 	private:
 		void Prune(Clock::time_point a_now)
@@ -646,6 +667,8 @@ namespace ShotRules
 			std::uint32_t     base;
 			Clock::time_point at;
 			bool              hit;
+			std::uintptr_t    target;
+			Clock::time_point hitAt;
 		};
 		std::deque<Entry> entries;
 	};
