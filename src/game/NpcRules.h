@@ -245,12 +245,15 @@ namespace NpcRules
 	};
 
 	// a_overLoaded: where its runner has it is over a cell this game has loaded (asked only of a flyer past MIRROR_WITHIN).
-	// a_talksWithUs: it is the speaker of our player's conversation (MenuTopicManager::speaker, the Dialogue Menu open).
-	// Such a copy is left to its own AI for the talk, whoever runs it. A mirrored copy gets UpdateNoAI in place of
-	// Actor::Update (slot 0xAD), and a speaker says its lines as it updates: Actor::UpdateInDialogue (+68CC00, slot 0x4C)
-	// plays the response, whose subtitle (+984080, +6F4050) is HighProcessData::voiceSubtitle (+0x218), what the talk
-	// sends. The rig's talk with a copy (the other game had it since its own talk) opened the menu and sent no greeting
-	// (said=0). The talk claims the NPC meanwhile (a talk is a fight: Decide), which the server may
+	// a_talksWithUs: it is the speaker of our player's conversation (MenuTopicManager::speaker, the Dialogue Menu open),
+	// or the actor our player just activated (Conversations::TalkTarget: the greeting begins on the activation).
+	// Such a copy is left to its own AI for the talk, whoever runs it: a mirrored copy gets UpdateNoAI in place of
+	// Actor::Update (slot 0xAD, +67A7E0), which tends its sounds. The speaker's lines do not come from that update: the
+	// MenuTopicManager calls Actor::UpdateInDialogue (+68CC00, slot 0x4C) itself, on an advance (+5EFE90) and each frame
+	// while the menu is open (+5F0730), and the per-actor process update (+679D50, from the process lists) sets its
+	// sound and voice done (UpdateSoundCallBack +68E150, Actor+0xE8 0x180), mirrored or not. So this alone did not give
+	// the rig's talk with a copy its greeting (said=0 again with it). The talk claims the NPC meanwhile (a talk is a
+	// fight: Decide), which the server may
 	// hold with its runner for a while (common/NpcBook.h, TAKEOVER_COOLDOWN); the talk goes on regardless.
 	[[nodiscard]] inline Mode CopyMode(bool a_recentState, bool a_sameSpace, std::optional<float> a_fromOurPlayer, bool a_inTheAir = false, bool a_overLoaded = true,
 		bool a_talksWithUs = false)

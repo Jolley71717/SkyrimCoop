@@ -95,9 +95,11 @@ namespace TalkRules
 	// ---- the talker's side: which subtitles are lines ------------------------------------------------------------------
 
 	// The subtitle of the NPC our player talks with, read each tick (the engine's HighProcessData::voiceSubtitle, which it
-	// keeps after the line ends): a line to send each time it changes to something to read. A line said again with the
-	// same text (a greeting said twice) is the same subtitle: after the engine says a new line begins (Begin, from its
-	// topic event), the same text read SAME_AGAIN later is that line again; read sooner, it is the old one still up.
+	// keeps after the line ends): a line to send each time it changes to something to read, or each time the speaker
+	// begins to talk again (a_talking: its voice is being said; the sister project's line watch, which goes by the actor's
+	// talking edge, never by an event). A line said again with the same text (a greeting said twice) is the same subtitle:
+	// it is a new line when the speaker begins talking again, or, after the engine says a new line begins (Begin, from its
+	// topic event), when the same text is read SAME_AGAIN later; read sooner, it is the old one still up.
 	class LineWatch
 	{
 	public:
@@ -110,9 +112,11 @@ namespace TalkRules
 			armedAt = a_now;
 		}
 
-		// The subtitle read now: true when it is a new line to send.
-		bool Read(std::string_view a_text, Clock::time_point a_now)
+		// The subtitle read now, and whether its speaker talks now: true when it is a new line to send.
+		bool Read(std::string_view a_text, Clock::time_point a_now, bool a_talking = false)
 		{
+			const bool began = a_talking && !wasTalking;
+			wasTalking = a_talking;
 			if (SubtitleTime::Blank(a_text)) {
 				return false;
 			}
@@ -121,7 +125,7 @@ namespace TalkRules
 				armed = false;
 				return true;
 			}
-			if (armed && a_now - armedAt >= SAME_AGAIN) {
+			if (began || (armed && a_now - armedAt >= SAME_AGAIN)) {
 				armed = false;
 				return true;
 			}
@@ -133,22 +137,26 @@ namespace TalkRules
 		{
 			last.clear();
 			armed = false;
+			wasTalking = false;
 		}
 
 		// The watch turns to a speaker (a talk begins, or the session is new): what its subtitle says now is not sent, since
 		// the engine keeps a speaker's last subtitle after the line ends (its goodbye, or an ambient line, from before this
-		// talk). A line it began at a_begunAt (its topic event, heard before the watch turned to it) arms the watch as Begin
-		// does: the same text read SAME_AGAIN after that begin is that line, and a changed text is a new line as ever.
+		// talk), unless the speaker is saying it now (its greeting, begun on our player's activation before the watch
+		// turned: the next Read that finds it talking sends it). A line it began at a_begunAt (its topic event, heard
+		// before the watch turned to it) arms the watch as Begin does.
 		void Prime(std::string_view a_text, std::optional<Clock::time_point> a_begunAt)
 		{
 			last = SubtitleTime::Blank(a_text) ? std::string{} : std::string{ a_text };
 			armed = a_begunAt.has_value();
 			armedAt = a_begunAt.value_or(Clock::time_point{});
+			wasTalking = false;
 		}
 
 	private:
 		std::string       last;
 		bool              armed = false;
+		bool              wasTalking = false;
 		Clock::time_point armedAt{};
 	};
 
@@ -317,6 +325,72 @@ namespace TalkRules
 		bool              granted = false;
 		Clock::time_point saidAt{};
 		Clock::time_point lingerUntil{};
+	};
+
+	// ---- the NPC our player is about to talk with, and a menu with no speaker ------------------------------------------
+
+	// Our player's activation of an actor starts its greeting at once (TESNPC::Activate, +3C05C0), before the Dialogue
+	// Menu is open with it: the NPC our player talks with is the menu's speaker (MenuTopicManager::speaker) while it has
+	// one, else the actor our player activated within ACTIVATED_FOR. A copy another game runs is left to its own AI from
+	// that activation (NpcRules::CopyMode, kTalking), so its own update (Actor::Update, +67A7E0, which tends its voice's
+	// sound) runs while its greeting is said, and not one tick after the menu opened.
+	inline constexpr auto ACTIVATED_FOR = 2s;
+
+	[[nodiscard]] inline std::uint32_t TalkTarget(std::uint32_t a_speaker, std::uint32_t a_activated, Clock::duration a_sinceActivated)
+	{
+		if (a_speaker != 0) {
+			return a_speaker;
+		}
+		return a_activated != 0 && a_sinceActivated >= Clock::duration::zero() && a_sinceActivated <= ACTIVATED_FOR ? a_activated : 0;
+	}
+
+	// A Dialogue Menu open with no speaker: the engine ended the talk (MenuTopicManager's end, +5F0AD0, writes no
+	// speaker, +5EE910) before the menu was there to close (it closes it, +98E450, only once the menu exists), so the
+	// menu opens empty and stays: nothing in it can be said or picked. It is shut as the engine shuts it, at once, and
+	// again every SHUT_AGAIN while it is still open, MAX_SHUTS times a menu. Its NPC (the menu's last speaker, or the
+	// actor our player activated) is still claimed for CLAIM_FOR: the session's answer that another player talks with it
+	// is heard (busyClosed, and its notice) as for any talk of ours it ends.
+	class Speakerless
+	{
+	public:
+		static constexpr auto        SHUT_AGAIN = 1s;
+		static constexpr std::size_t MAX_SHUTS = 3;
+		static constexpr auto        CLAIM_FOR = 2s;
+
+		// Once a tick: whether to shut the menu now. a_npc: the NPC it was for (0: none known).
+		bool Frame(bool a_open, bool a_hasSpeaker, std::uint32_t a_npc, Clock::time_point a_now)
+		{
+			if (!a_open || a_hasSpeaker) {
+				shuts = 0;
+				return false;
+			}
+			if (a_npc != 0) {
+				claimed = a_npc;
+				claimUntil = a_now + CLAIM_FOR;
+			}
+			if (shuts >= MAX_SHUTS || (shuts > 0 && a_now - shutAt < SHUT_AGAIN)) {
+				return false;
+			}
+			++shuts;
+			shutAt = a_now;
+			return true;
+		}
+
+		// The NPC still claimed for a menu that had no speaker (0: none, or its time is over).
+		[[nodiscard]] std::uint32_t Claimed(Clock::time_point a_now) const { return a_now < claimUntil ? claimed : 0; }
+
+		void Clear()
+		{
+			shuts = 0;
+			claimed = 0;
+			claimUntil = {};
+		}
+
+	private:
+		std::size_t       shuts = 0;
+		Clock::time_point shutAt{};
+		std::uint32_t     claimed = 0;
+		Clock::time_point claimUntil{};
 	};
 
 	// ---- the hearer's side ---------------------------------------------------------------------------------------------

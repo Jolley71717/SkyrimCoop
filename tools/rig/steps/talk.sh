@@ -208,7 +208,7 @@ talk_fresh() {
 }
 
 # talk_busy_why: the VM's talk fields that say why its talk was not ended (the whole line is cut short)
-talk_busy_why() { dc vm talk | tr ' ' '\n' | grep -E '^(menu|partner|current|granted|busy|holder|started|talks|busyRefused|busyClosed|noSpeakerMenu)=' | tr '\n' ' '; }
+talk_busy_why() { dc vm talk | tr ' ' '\n' | grep -E '^(menu|partner|current|granted|busy|holder|started|talks|busyRefused|busyClosed|noSpeakerMenu|noSpeakerShut)=' | tr '\n' ' '; }
 
 # talk_busy <npc>: the host talks with the NPC again (its last line from before held back), the VM uses it: the VM's
 # talk is ended (busyClosed up, its menu shut) and none of its lines reach the host

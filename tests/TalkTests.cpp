@@ -526,6 +526,27 @@ TEST("talk rules: a subtitle is a new line when it changes, or when the same wor
 	CHECK(watch.Read("Farewell.", t0 + 14s));
 }
 
+TEST("talk rules: a speaker that begins to talk again says a new line, even with the words left up (no topic event needed)")
+{
+	LineWatch  watch;
+	const auto t0 = std::chrono::steady_clock::now();
+	// A talk begins: the subtitle up is its last line of before, not talking: held back.
+	watch.Prime("Hello there.", std::nullopt);
+	CHECK(!watch.Read("Hello there.", t0, false));
+	// Its greeting has the same words: it talks again, so it is a line, once.
+	CHECK(watch.Read("Hello there.", t0 + 1s, true));
+	CHECK(!watch.Read("Hello there.", t0 + 2s, true));
+	CHECK(!watch.Read("Hello there.", t0 + 3s, false));
+	// Greeting already said as the watch turned to it (begun on the activation): sent on the first read.
+	watch.Prime("What do you need?", std::nullopt);
+	CHECK(watch.Read("What do you need?", t0 + 4s, true));
+	// A new text while talking is a new line as ever.
+	CHECK(watch.Read("Off with you.", t0 + 5s, true));
+	CHECK(!watch.Read(" ", t0 + 6s, true));  // blank: nothing, and the edge is used
+	watch.Clear();
+	CHECK(watch.Read("Off with you.", t0 + 7s, true));
+}
+
 TEST("talk rules: a talk's start never sends the subtitle left up from before (a goodbye, an ambient line); its greeting goes")
 {
 	LineWatch  watch;
@@ -593,6 +614,41 @@ TEST("talk rules: each speaker's last begun line is kept a while; a line ends on
 	CHECK(!EndsLine(INFO, INFO + 1));
 	CHECK(EndsLine(0, INFO));
 	CHECK(EndsLine(INFO, 0));
+}
+
+TEST("talk rules: the NPC our player talks with is the menu's speaker, else the actor it activated just now")
+{
+	using namespace std::chrono_literals;
+	CHECK(TalkTarget(HULDA, 0x1234, 10s) == HULDA);
+	CHECK(TalkTarget(HULDA, 0, 0s) == HULDA);
+	CHECK(TalkTarget(0, HULDA, 0s) == HULDA);
+	CHECK(TalkTarget(0, HULDA, ACTIVATED_FOR) == HULDA);
+	CHECK(TalkTarget(0, HULDA, ACTIVATED_FOR + 1ms) == 0u);
+	CHECK(TalkTarget(0, HULDA, -1s) == 0u);
+	CHECK(TalkTarget(0, 0, 0s) == 0u);
+}
+
+TEST("talk rules: a menu with no speaker is shut at once, again a while later, and its NPC claimed a while")
+{
+	Speakerless menu;
+	const auto  t0 = std::chrono::steady_clock::now();
+	CHECK(!menu.Frame(false, false, HULDA, t0));                 // no menu
+	CHECK(!menu.Frame(true, true, HULDA, t0));                   // a speaker: a talk as ever
+	CHECK(menu.Claimed(t0) == 0u);
+	CHECK(menu.Frame(true, false, HULDA, t0));                   // no speaker: shut at once
+	CHECK(menu.Claimed(t0) == HULDA);
+	CHECK(!menu.Frame(true, false, HULDA, t0 + 100ms));          // its hide plays out
+	CHECK(menu.Frame(true, false, HULDA, t0 + Speakerless::SHUT_AGAIN));  // still open: again
+	CHECK(menu.Frame(true, false, 0, t0 + 2 * Speakerless::SHUT_AGAIN));
+	CHECK(!menu.Frame(true, false, 0, t0 + 10s));                // MAX_SHUTS a menu
+	CHECK(menu.Claimed(t0 + Speakerless::SHUT_AGAIN + Speakerless::CLAIM_FOR - 1ms) == HULDA);
+	CHECK(menu.Claimed(t0 + Speakerless::SHUT_AGAIN + Speakerless::CLAIM_FOR) == 0u);
+	CHECK(!menu.Frame(false, false, 0, t0 + 11s));               // closed: the next menu starts afresh
+	CHECK(menu.Frame(true, false, 0, t0 + 12s));                 // a menu with no NPC known is shut too
+	CHECK(menu.Claimed(t0 + 12s) == 0u);
+	menu.Frame(true, false, HULDA, t0 + 20s);
+	menu.Clear();
+	CHECK(menu.Claimed(t0 + 20s) == 0u);
 }
 
 TEST("talk rules: the talk is said on start, every REFRESH, off LINGER after; busy ends ours once and keeps its lines home")

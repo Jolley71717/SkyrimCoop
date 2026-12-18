@@ -3,6 +3,7 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/CellKeep.h"
+#include "game/Conversations.h"
 #include "game/CopyHealth.h"
 #include "game/Allies.h"
 #include "game/Damage.h"
@@ -1874,13 +1875,12 @@ namespace NpcSync
 				Protocol::PlayerState at;
 			};
 			std::vector<Work> work;
-			// The speaker of our player's conversation (its Dialogue Menu open): a copy of it runs its own AI for the talk,
-			// so it says its lines here (NpcRules::CopyMode, kTalking).
+			// The speaker of our player's conversation (its Dialogue Menu open), or the actor our player just activated (its
+			// greeting begins on the activation, before the menu opens: Conversations::TalkTarget): a copy of it runs its own
+			// AI for the talk, so it says its lines here (NpcRules::CopyMode, kTalking).
 			RE::Actor* talkingWith = nullptr;
-			if (const auto topics = RE::MenuTopicManager::GetSingleton(); topics && topics->menuOpen) {
-				if (const auto speaker = topics->speaker.get()) {
-					talkingWith = speaker->As<RE::Actor>();
-				}
+			if (const auto target = Conversations::TalkTarget(); target != 0) {
+				talkingWith = RE::TESForm::LookupByID<RE::Actor>(target);
 			}
 			{
 				std::scoped_lock l{ copyLock };

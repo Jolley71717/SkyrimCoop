@@ -43,6 +43,10 @@ namespace Conversations
 	// A player left: nothing of their lines is waited on.
 	void Left(std::uint32_t a_playerId);
 
+	// The NPC our player talks with (the Dialogue Menu's speaker) or is about to (the actor it activated just now: its
+	// greeting begins then, before the menu is open): TalkRules::TalkTarget. 0: none. Main thread.
+	[[nodiscard]] std::uint32_t TalkTarget();
+
 	// A save is about to be loaded or a new game started: friends' lines' sounds and subtitles go with the world.
 	void BeforeLoad();
 	// A save was loaded or a new game started: our conversation is read afresh.
