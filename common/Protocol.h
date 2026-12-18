@@ -169,7 +169,11 @@ namespace Protocol
 	//    (UseEffects) as a mechanism's use does; each other game sets it off through the trigger's own scripts, with its
 	//    own player as the one who walked in when that player is near it, else with the friend's stand-in; and a friend's
 	//    stand-in sets off no shared trigger by its own walk there (the friend's word is the one source).
-	inline constexpr std::uint16_t VERSION = 41;
+	// 42: the Steam connection's opening (src/steam/SteamLink.h): a player opens with OPEN and a number of the connection
+	//    and says hello only on the host's ACCEPT of that number; a goodbye carries it too. A keepalive opens nothing
+	//    now, so a player who leaves and joins again at once is never taken in by its old connection's messages. (An
+	//    older player is never accepted over Steam: it waits out its 30 s and says the host did not answer.)
+	inline constexpr std::uint16_t VERSION = 42;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
