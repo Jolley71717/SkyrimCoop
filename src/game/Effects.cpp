@@ -529,6 +529,7 @@ namespace Effects
 				const auto kind = static_cast<std::int32_t>(std::to_underlying(one->baseEffect->GetArchetype()));
 				++appliedByKind[KindSlot(kind)];
 				SayLookOf(actor.get(), one);
+				NpcSync::FriendsEffect(effect.key, a_msg.caster);  // theirs at its death, as a hit of theirs is (its killer)
 				lastApplied = std::format("{:08X} made (kind {}) on {:08X} from player {}", effect.base, kind, actor->GetFormID(), a_msg.caster);
 			} else {
 				++counts.refusedByGame;
@@ -591,6 +592,7 @@ namespace Effects
 				const auto kind = static_cast<std::int32_t>(std::to_underlying(one->baseEffect->GetArchetype()));
 				++appliedByKind[KindSlot(kind)];
 				SayLookOf(actor.get(), one);
+				NpcSync::FriendsEffect(effect.key, a_msg.caster);  // theirs at its death, as a hit of theirs is (its killer)
 				lastApplied = std::format("{:08X} #{} (kind {}) on {:08X} from player {}", effect.item, effect.index, kind, actor->GetFormID(), a_msg.caster);
 			} else {
 				++counts.refusedByGame;  // resisted, absorbed, a ward, an immune NPC: the game's own say

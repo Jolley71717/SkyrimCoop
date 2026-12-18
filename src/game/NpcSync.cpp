@@ -3517,6 +3517,11 @@ namespace NpcSync
 					out += std::format(" health={:.0f} max={:.0f} essential={} protected={}", values->GetActorValue(RE::ActorValue::kHealth), actor->GetActorValueMax(RE::ActorValue::kHealth),
 						actor->IsEssential() ? 1 : 0, actor->IsProtected() ? 1 : 0);
 				}
+				// whom it fights here: targetsUs, our player is its combat target; fought, this game's fight with it counts
+				// (FIGHT_HOLD: what keeps this game's fight claim of it going; the rig's damage step holds its runner's)
+				const auto target = actor->GetActorRuntimeData().currentCombatTarget.get();
+				const auto player = RE::PlayerCharacter::GetSingleton();
+				out += std::format(" targetsUs={} fought={}", target && target.get() == player ? 1 : 0, FoughtLately(actor->GetFormID(), Clock::now()) ? 1 : 0);
 			}
 			if (copy != copies.end()) {
 				const auto& c = copy->second;
@@ -3585,6 +3590,17 @@ namespace NpcSync
 			return key;
 		}
 		return std::nullopt;
+	}
+
+	void FriendsEffect(const Protocol::NpcKey& a_key, std::uint32_t a_player)
+	{
+		if (!active || a_player == 0 || a_player == ourId || !Runs(a_key)) {
+			return;
+		}
+		if (const auto npc = loaded.find(a_key); npc != loaded.end()) {
+			npc->second.lastHitter = a_player;
+			npc->second.lastHitAt = Clock::now();
+		}
 	}
 
 	std::uint32_t RunnerOf(const Protocol::NpcKey& a_key)

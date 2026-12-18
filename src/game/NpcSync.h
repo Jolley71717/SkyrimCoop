@@ -54,6 +54,9 @@ namespace NpcSync
 	// Health and deaths (docs/DESIGN.md, "NPC health and deaths"): a friend's hits on NPCs this game runs, the answers
 	// to ours on copies, the runners' word of their NPCs' health, and their deaths.
 	void Hits(const Protocol::NpcHits& a_msg);
+	// Main thread: a friend's effect (their poison, enchantment, burn) took hold on an NPC we run (src/game/Effects.h): it
+	// counts as theirs at its death as a hit of theirs does (KILLER_HOLD), so a burn that kills names them its killer.
+	void FriendsEffect(const Protocol::NpcKey& a_key, std::uint32_t a_player);
 	void HitAnswers(const Protocol::NpcHitAnswers& a_msg);
 	void Healths(const Protocol::NpcHealths& a_msg);
 	void Deaths(const Protocol::NpcDeaths& a_msg);
