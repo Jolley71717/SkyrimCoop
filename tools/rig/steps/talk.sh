@@ -47,8 +47,6 @@ talk_ref() { local r; r=$(field ref "$1"); [[ $r =~ ^[0-9A-F]{8}$ ]] && [ "$r" !
 talk_shown() { local s n; s=$(field subtitled "$1"); n=$(field noticed "$1"); is_num "$s" && is_num "$n" && echo $((s + n)); }
 # talk_menu_with <talk reply> <npc>: its Dialogue Menu is open with that NPC
 talk_menu_with() { [ "$(field menu "$1")" = 1 ] && [ "$(field partner "$1")" = "$2" ]; }
-# talk_sneaks <where reply>: the engine says its player sneaks (flags= bit 0, LocalPlayer's Actor::IsSneaking)
-talk_sneaks() { local f; f=$(field flags "$1"); [[ $f =~ ^0x[0-9a-fA-F]+$ ]] && (((f & 1) != 0)); }
 # talk_on <lookat reply> <npc>: the crosshair is on that NPC
 talk_on() { [ "$(field on "$1")" = "$2" ]; }
 # talk_over <talk reply>: no talk of ours, none lingering, no menu
@@ -67,18 +65,9 @@ talk_heard_same() { [ "$(talk_n "$2" lastHeard)" = "$(talk_n "$1" lastSaid)" ] &
 # (hashes of their own: an NPC's answer never stands in for it)
 talk_topic_same() { local p; p=$(talk_n "$1" lastPicked); [ -n "$p" ] && [ "$p" != 00000000 ] && [ "$(talk_n "$2" lastHeardTalker)" = "$p" ]; }
 
-# talk_stand <who>: that game's player stands (left stick, real input) if the engine says it sneaks; 1 when it still does
-talk_stand() {
-	local i
-	for i in 1 2 3; do
-		talk_sneaks "$(dc "$1" where)" || return 0
-		dc "$1" 'pad button ls 150' >/dev/null; sleep 1.5
-	done
-	! talk_sneaks "$(dc "$1" where)"
-}
 talk_aimed() { talk_on "$(dc "$1" lookat)" "$2"; }
 # talk_why <who>: what may have kept the menu shut (its sneak, its menus, the talk) for a rig fault's reason
-talk_why() { echo "$(dc "$1" where | grep -oE '(flags|graphSneak|menus)=[^ ]*' | tr '\n' ' ')$(dc "$1" talk | cut -c1-160)"; }
+talk_why() { echo "$(stand_why "$1")$(dc "$1" talk | cut -c1-160)"; }
 
 # talk_open <who> <npc>: that game's player stands (the step before may leave it sneaking: a sneak's activation of a
 # person opens their pockets, +3C05C0), walks up to the NPC (real movement), puts its crosshair on it (`lookat <npc> aim`,
@@ -87,7 +76,7 @@ talk_why() { echo "$(dc "$1" where | grep -oE '(flags|graphSneak|menus)=[^ ]*' |
 talk_open() {
 	local who=$1 npc=$2 r st k aim
 	dc "$who" "lookat stop" >/dev/null
-	talk_stand "$who" || rig_fault input "$who: stands up before it talks (a sneak's activation opens pockets)" "the left stick press did not take: $(dc "$who" where | grep -oE '(flags|graphSneak)=[^ ]*' | tr '\n' ' ')"
+	stand_up "$who" || rig_fault input "$who: stands up before it talks (a sneak's activation opens pockets)" "the left stick press did not take: $(stand_why "$who")"
 	r=$(dc "$who" "walkto $npc 0.3 $TALK_NEAR 20")
 	if [[ $r == walking* ]]; then
 		for ((k = 0; k < 50; k++)); do st=$(dc "$who" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done
@@ -104,7 +93,7 @@ talk_open() {
 	else
 		rig_fault input "$who: walks up to $npc" "walkto replied '$r'"
 	fi
-	talk_stand "$who" || true
+	stand_up "$who" || true
 	r=$(dc "$who" "use $npc")
 	if [ "$r" = used ] && wait_until 5 talk_open_with "$who" "$npc"; then
 		pass "$who: talks with $npc (the dev use stands in)" "$(dc "$who" talk | cut -c1-120)"; return 0
@@ -197,7 +186,7 @@ talk_busy() {
 	wait_until 5 talk_ge host granted 1 || fail "host: the session says the talk with $npc is its own" "$(dc host talk | cut -c1-200)"
 	if [ -n "$l0" ] && [ "$l0" != 00000000 ] && is_num "$q0"; then talk_fresh host "$l0" "$q0" "$s0"; fi
 	b0=$(talk_n vm busyClosed); r0=$(talk_n vm busyRefused); h0=$(talk_n host heard); ht0=$(talk_n host heardTalker)
-	talk_stand vm || true  # its use while sneaking would open pockets
+	stand_up vm || true  # its use while sneaking would open pockets
 	r=$(dc vm "use $npc")
 	[ "$r" = used ] || { rig_unhealed input "vm: uses $npc while the host talks with it" "'use' replied '$r'"; talk_leave host; return; }
 	if wait_until 10 talk_ge vm busyClosed $((b0 + 1)); then pass "vm: its talk with $npc is ended: the host talks with it" "busyClosed=$(talk_n vm busyClosed)"
