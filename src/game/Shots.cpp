@@ -433,7 +433,7 @@ namespace Shots
 				const bool onPlayer = a_event->target && a_event->target.get() == RE::PlayerCharacter::GetSingleton();
 				const auto shooter = ShooterKey(a_event->cause.get());
 				std::scoped_lock l{ lock };
-				if (hitBook.Hit(shooter, base, onPlayer, Clock::now()) == ShotRules::HitBook::Took::kFirst && onPlayer && hitBook.onPlayer == 1) {
+				if (hitBook.Hit(shooter, base, reinterpret_cast<std::uintptr_t>(a_event->target.get()), onPlayer, Clock::now()) == ShotRules::HitBook::Took::kFirst && onPlayer && hitBook.onPlayer == 1) {
 					logs::info("Shots: a friend's shot launched here hit our player (shooter {:08X}, record {:08X})", a_event->cause->GetFormID(), base);
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -869,7 +869,7 @@ namespace Shots
 			out += std::format(" | theirs in={} launched={} byKind={} dual={} late={} inboxDropped={} queued={} noShooter={} far={} unknown={} full={} launchFailed={} runByUs={} unmirrored={}",
 				counts.in, counts.launched.Total(), counts.launched.Line(), counts.launchedDual, inbox.late, inbox.dropped, inbox.Size(), counts.noShooter, counts.tooFar, counts.unknown,
 				counts.full, counts.launchFailed, counts.runByUs, counts.unmirrored);
-			out += std::format(" | hits hit={} onPlayer={} again={} againOnPlayer={}", hits.hits, hits.onPlayer, hits.hitsAgain, hits.onPlayerAgain);
+			out += std::format(" | hits hit={} onPlayer={} again={} againOnPlayer={} echoes={}", hits.hits, hits.onPlayer, hits.hitsAgain, hits.onPlayerAgain, hits.echoes);
 			out += std::format(" | natives ended={} byKind={} skipped={} ending={} survived={} lingering={}", shared.nativeEnded, shared.nativeByKind.Line(), shared.skipped, endingSize,
 				counts.survived, counts.lingering);
 			out += std::format(" | flying oursSeen={} raced={} pending={} live={} liveArrows={} gone={} endedStuck={} endedOld={} endedSave={} endWaits={} endMissed={} untracked={} tracked={}",

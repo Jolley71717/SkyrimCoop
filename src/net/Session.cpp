@@ -35,6 +35,7 @@
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Party.h"
+#include "game/PlayerHits.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/TravelTogether.h"
@@ -288,6 +289,7 @@ namespace Session
 					Pairs::Started(playerId);
 					Effects::Started(playerId);
 					Allies::Started(playerId);
+					PlayerHits::Started(playerId);
 					Downed::Started(playerId);
 					Reactions::Started(playerId);
 					Knocks::Started(playerId);
@@ -560,6 +562,11 @@ namespace Session
 					Effects::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kPlayerHits:
+				if (const auto msg = Protocol::DecodePlayerHits(a_data); msg && msg->sender != playerId) {
+					PlayerHits::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kAllies:
 				if (const auto msg = Protocol::DecodeAllies(a_data); msg && msg->player != playerId) {
 					Allies::Heard(*msg);
@@ -794,6 +801,7 @@ namespace Session
 		Pairs::Clear();   // actors held by a pair let go first
 		Effects::Clear();
 		Allies::Clear();
+		PlayerHits::Clear();
 		Damage::Clear();
 		Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
 		Reactions::Clear();
@@ -878,6 +886,7 @@ namespace Session
 			Pairs::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Effects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Allies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Reactions::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Downed::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });

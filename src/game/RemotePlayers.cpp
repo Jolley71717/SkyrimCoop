@@ -19,6 +19,7 @@
 #include "game/Pairs.h"
 #include "game/Knocks.h"
 #include "game/Party.h"
+#include "game/PlayerHits.h"
 #include "game/PeaceRules.h"
 #include "game/Reactions.h"
 #include "game/Retire.h"
@@ -1291,8 +1292,12 @@ namespace RemotePlayers
 		// taken only when one of the two is a stand-in or on its way out (watchedIds, read with no lock).
 		bool LetMagic(RE::MagicTarget* a_this, const RE::MagicTarget::AddTargetData& a_data)
 		{
-			if (!Watching() || !a_this || Effects::Applying()) {
-				return true;  // (Applying: a friend's effect on an NPC we run, or their Slow Time, put on by Effects with their stand-in as caster)
+			if (!a_this || Effects::Applying() || PlayerHits::Applying()) {
+				return true;  // (Applying: a friend's effect on an NPC we run, or their Slow Time, put on by Effects with their stand-in as caster; or
+				              // an NPC's hit on our player that its runner's game sent, put on by PlayerHits)
+			}
+			if (!Watching()) {
+				return true;
 			}
 			// The caster when it is an actor (a trap or a hazard casts too: never a stand-in).
 			const auto casterRef = a_data.caster;
@@ -1324,6 +1329,17 @@ namespace RemotePlayers
 				Effects::NoteSelf(caster, a_data, archetype);
 			} else if (caster && target && Effects::Forwards(caster, target, a_data, archetype)) {
 				return false;
+			}
+			// One pipe for what NPCs do to players (PlayerHitRules): a copy's target-actor effect on our player is its runner's to
+			// send, and an NPC of ours's on a friend's stand-in is sent to that friend's game (it is refused here below, as every
+			// effect on a stand-in is).
+			if (caster && target && !onItself) {
+				if (target->IsPlayerRef() && PlayerHits::RefusesFromCopy(caster, a_data)) {
+					return false;
+				}
+				if (targetWatched && !casterWatched) {
+					PlayerHits::NoteOnStandIn(caster, target, a_data);
+				}
 			}
 			if (!casterWatched && !targetWatched) {
 				return true;
@@ -1547,8 +1563,11 @@ namespace RemotePlayers
 					const auto target = a_event->target.get();
 					const auto cause = a_event->cause.get();
 					if (const auto remote = RemoteOf(target)) {
+						// One source per hit (PlayerHitRules): what lands on a friend is decided in their own game, from its copy of the
+						// dealer; here it is refused (its effects at AddTarget, its health given back), counted.
+						PlayerHits::CountStandInHit();
 						if (++remote->hitsOn == 1) {
-							logs::warn("Players: stand-in {:08X} was hit here by {:08X} (weapons and spells should pass through it; counted in `peace`)", remote->standInId,
+							logs::info("Players: stand-in {:08X} was hit here by {:08X}: refused here, its friend's game decides what lands on them (the first; counted in `peace` and `playerhits`)", remote->standInId,
 								cause ? cause->GetFormID() : 0u);
 						}
 					} else if (target && cause && target != cause && target->IsActor() && cause == RE::PlayerCharacter::GetSingleton() &&

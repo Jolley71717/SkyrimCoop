@@ -156,7 +156,12 @@ namespace Protocol
 	//    the same NPC or player in every game (kLooks), and who follows each player, so friends' companions come to no
 	//    harm by friends (kAllies); kNpcEffects carries health's effects too now (for their look and their other half:
 	//    what they take from health still goes as a hit).
-	inline constexpr std::uint16_t VERSION = 38;
+	// 39: one pipe for what NPCs do to players (docs/DESIGN.md "Combat"; message type 103): an effect an NPC puts on a friend's
+	//    stand-in by a delivery no copy of it replays (a target-actor spell: a script's, a mod's, an AI package's) is refused
+	//    on the stand-in in the NPC's runner's game and sent to the friend's game as a numbered hit (kPlayerHits), which puts
+	//    it on its real player with its copy of the NPC as the caster; the same delivery from a copy on our player is refused
+	//    there, so each hit has one source.
+	inline constexpr std::uint16_t VERSION = 39;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -289,6 +294,7 @@ namespace Protocol
 		kMadeEffects = 100,  // client -> server -> the NPC's runner alone, reliable: our player's own enchantments' and poisons' effects on copies
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
+		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -5094,6 +5100,111 @@ namespace Protocol
 
 	inline constexpr std::size_t MAX_ALLIES_SIZE = 1 + 4 + 1 + MAX_ALLIES * 8;
 	static_assert(MAX_ALLIES <= 0xFF && MAX_ALLIES_SIZE <= 1200, "a message of companions stays one datagram");
+
+	// ---- what an NPC does to a player, sent to that player's game (protocol 39; docs/DESIGN.md "Combat") ----
+	// An NPC's effect on a friend's stand-in that no copy of the NPC replays in the friend's game (a target-actor spell) is
+	// refused on the stand-in and goes to the friend's game, which puts it on its own player: its armor, resistances, wards,
+	// perks and god mode are its own. Each hit is numbered by its sender (seq, within one run of the sender's game: run), so
+	// one heard twice is put on once.
+
+	inline constexpr std::size_t MAX_PLAYER_HITS = 16;
+
+	// One hit: attacker, the NPC as the session names it; item, index, source, magnitude, power, castingSource and flags as
+	// NpcEffect's (the runner's game reckoned magnitude and power as it put the effect on the stand-in).
+	struct PlayerHit
+	{
+		std::uint32_t seq = 0;
+		NpcKey        attacker;
+		std::uint32_t item = 0;
+		std::uint8_t  index = 0;
+		std::uint32_t source = 0;
+		float         magnitude = 0;
+		float         power = 1;
+		std::uint8_t  castingSource = 0;
+		std::uint8_t  flags = 0;
+		bool operator==(const PlayerHit&) const = default;
+	};
+
+	// sender: 0 from a game; the server names it. victim: the player whose stand-in it landed on. run: the sender's own
+	// number for this run of its game (its seq starts again with it).
+	struct PlayerHits
+	{
+		std::uint32_t          sender = 0;
+		std::uint32_t          victim = 0;
+		std::uint32_t          run = 0;
+		std::vector<PlayerHit> hits;
+		bool operator==(const PlayerHits&) const = default;
+	};
+
+	[[nodiscard]] inline bool PlayerHitHolds(const PlayerHit& a_hit)
+	{
+		return a_hit.seq != 0 && a_hit.attacker.id != 0 && a_hit.item != 0 && IsEffectAmount(a_hit.magnitude) && IsEffectAmount(a_hit.power) &&
+		       a_hit.castingSource <= MAX_CASTING_SOURCE && (a_hit.flags & ~kEffectAllFlags) == 0;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerHits& a_msg)
+	{
+		Writer     w{ MessageType::kPlayerHits };
+		const auto count = (std::min)(a_msg.hits.size(), MAX_PLAYER_HITS);
+		w.U32(a_msg.sender);
+		w.U32(a_msg.victim);
+		w.U32(a_msg.run);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& hit = a_msg.hits[i];
+			w.U32(hit.seq);
+			WriteKey(w, hit.attacker);
+			w.U32(hit.item);
+			w.U8(hit.index);
+			w.U32(hit.source);
+			w.F32(hit.magnitude);
+			w.F32(hit.power);
+			w.U8(hit.castingSource);
+			w.U8(hit.flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_PLAYER_HITS, a hit that does not hold (PlayerHitHolds), or bytes left over. An empty list
+	// reads (the translation may leave every hit out).
+	inline std::optional<PlayerHits> DecodePlayerHits(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		PlayerHits msg;
+		msg.sender = r.U32();
+		msg.victim = r.U32();
+		msg.run = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_PLAYER_HITS) {
+			return std::nullopt;
+		}
+		msg.hits.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			PlayerHit hit;
+			hit.seq = r.U32();
+			hit.attacker = ReadKey(r);
+			hit.item = r.U32();
+			hit.index = r.U8();
+			hit.source = r.U32();
+			hit.magnitude = r.F32();
+			hit.power = r.F32();
+			hit.castingSource = r.U8();
+			hit.flags = r.U8();
+			if (r.Ok() && !PlayerHitHolds(hit)) {
+				return std::nullopt;
+			}
+			msg.hits.push_back(hit);
+		}
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t PLAYER_HIT_BYTES = 4 + 8 + 4 + 1 + 4 + 4 + 4 + 1 + 1;
+	inline constexpr std::size_t MAX_PLAYER_HITS_SIZE = 1 + 4 + 4 + 4 + 1 + MAX_PLAYER_HITS * PLAYER_HIT_BYTES;
+	static_assert(MAX_PLAYER_HITS <= 0xFF && MAX_PLAYER_HITS_SIZE <= 1200, "a message of players' hits stays one datagram");
 
 	// ---- run-time NPCs (kNpcMades, kNpcMadeAnswers; docs/DESIGN.md "Run-time NPCs") ----
 

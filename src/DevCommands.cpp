@@ -30,6 +30,7 @@
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/Allies.h"
+#include "game/PlayerHits.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Downed.h"
@@ -338,6 +339,12 @@ namespace DevCommands
 			return Allies::Command(a_args);
 		}
 
+		// playerhits [last | find]: what NPCs did to players by the one pipe (PlayerHits::Command).
+		std::string PlayerHitsCommand(std::string_view a_args)
+		{
+			return PlayerHits::Command(a_args);
+		}
+
 		// knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>]: knockdowns said and
 		// played, actors held by them, asks (Knocks::Command).
 		std::string KnocksCommand(std::string_view a_args)
@@ -532,6 +539,7 @@ namespace DevCommands
 			{ "effects", EffectsCommand },
 			{ "damage", DamageCommand },
 			{ "allies", AlliesCommand },
+			{ "playerhits", PlayerHitsCommand },
 			{ "downed", DownedCommand },
 			{ "reactions", ReactionsCommand },
 			{ "knocks", KnocksCommand },

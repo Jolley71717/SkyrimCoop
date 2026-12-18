@@ -597,8 +597,8 @@ TEST("shot rules: a projectile is its object and its id together: a freed id giv
 
 	ShotRules::HitBook hits;
 	hits.Launched(0xA000, 0x0003BE11, t0);
-	CHECK(hits.Hit(0xB000, 0x0003BE11, true, t0) == ShotRules::HitBook::Took::kNone);  // another shooter's
-	CHECK(hits.Hit(0xA000, 0x0003BE12, true, t0) == ShotRules::HitBook::Took::kNone);  // another record
+	CHECK(hits.Hit(0xB000, 0x0003BE11, 0xC000, true, t0) == ShotRules::HitBook::Took::kNone);  // another shooter's
+	CHECK(hits.Hit(0xA000, 0x0003BE12, 0xC000, true, t0) == ShotRules::HitBook::Took::kNone);  // another record
 	CHECK(hits.onPlayer == 0u);
 }
 
@@ -706,14 +706,14 @@ TEST("shot rules: hit book: a launch's first hit counts once, on our player apar
 	const auto         t0 = Steady::now();
 	hits.Launched(0xA000, 0x0003BE11, t0);
 	hits.Launched(0xA000, 0x0003BE11, t0 + 100ms);
-	CHECK(hits.Hit(0xA000, 0x0003BE11, true, t0 + 200ms) == ShotRules::HitBook::Took::kFirst);
-	CHECK(hits.Hit(0xA000, 0x0003BE11, false, t0 + 300ms) == ShotRules::HitBook::Took::kFirst);  // the second launch
-	CHECK(hits.Hit(0xA000, 0x0003BE11, true, t0 + 400ms) == ShotRules::HitBook::Took::kAgain);   // a third hit: twice
+	CHECK(hits.Hit(0xA000, 0x0003BE11, 0xC000, true, t0 + 200ms) == ShotRules::HitBook::Took::kFirst);
+	CHECK(hits.Hit(0xA000, 0x0003BE11, 0xC000, false, t0 + 300ms) == ShotRules::HitBook::Took::kFirst);  // the second launch
+	CHECK(hits.Hit(0xA000, 0x0003BE11, 0xC000, true, t0 + 400ms) == ShotRules::HitBook::Took::kAgain);   // a third hit: twice
 	CHECK(hits.hits == 2u);
 	CHECK(hits.onPlayer == 1u);
 	CHECK(hits.hitsAgain == 1u);
 	CHECK(hits.onPlayerAgain == 1u);
-	CHECK(hits.Hit(0xA000, 0x0003BE11, true, t0 + ShotRules::HIT_FOR + 1s) == ShotRules::HitBook::Took::kNone);
+	CHECK(hits.Hit(0xA000, 0x0003BE11, 0xC000, true, t0 + ShotRules::HIT_FOR + 1s) == ShotRules::HitBook::Took::kNone);
 	CHECK(hits.Size() == 0u);
 	for (std::size_t i = 0; i < ShotRules::HitBook::MAX + 5; ++i) {
 		hits.Launched(0xA000, 0x0003BE11, t0 + std::chrono::milliseconds(i));
@@ -721,4 +721,24 @@ TEST("shot rules: hit book: a launch's first hit counts once, on our player apar
 	CHECK(hits.Size() == ShotRules::HitBook::MAX);
 	hits.Clear();
 	CHECK(hits.Size() == 0u);
+}
+
+TEST("shot rules: hit book: the engine's second report of one spell hit (its effect taking hold, +6D7B90) is an echo, not a hit again")
+{
+	using namespace std::chrono_literals;
+	ShotRules::HitBook hits;
+	const auto         t0 = Steady::now();
+	hits.Launched(0xA000, 0x0003BE11, t0);
+	CHECK(hits.Hit(0xA000, 0x0003BE11, 0xC000, true, t0 + 300ms) == ShotRules::HitBook::Took::kFirst);               // the impact
+	CHECK(hits.Hit(0xA000, 0x0003BE11, 0xC000, true, t0 + 300ms) == ShotRules::HitBook::Took::kEcho);                // the effect's
+	CHECK(hits.Hit(0xA000, 0x0003BE11, 0xC000, true, t0 + 300ms + ShotRules::ECHO) == ShotRules::HitBook::Took::kEcho);
+	CHECK(hits.onPlayer == 1u);
+	CHECK(hits.onPlayerAgain == 0u);
+	CHECK(hits.echoes == 2u);
+	// another actor at once is a hit again (an area's), and the same actor later too (a second projectile)
+	CHECK(hits.Hit(0xA000, 0x0003BE11, 0xD000, false, t0 + 310ms) == ShotRules::HitBook::Took::kAgain);
+	CHECK(hits.Hit(0xA000, 0x0003BE11, 0xC000, true, t0 + 600ms) == ShotRules::HitBook::Took::kAgain);
+	CHECK(hits.onPlayerAgain == 1u);
+	// another shooter's or record's report is never an echo of it
+	CHECK(hits.Hit(0xB000, 0x0003BE11, 0xC000, true, t0 + 600ms) == ShotRules::HitBook::Took::kNone);
 }
