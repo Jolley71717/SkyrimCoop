@@ -548,11 +548,15 @@ leg_target() {
 # press turns it (SprintHandler, SE 1.7.104 +7B3B40), and the game turns it off again while the stick is not forward or
 # points to the side (+761490). So a press at a standing start, or in the turn onto the leg, is lost, and holding the button
 # does nothing more. The turn onto the leg is read from dir= (the way the player moves from the way they face, 256 to a
-# turn): seen on the rig, presses at 65 and 31 did nothing and ones at 246 and 0 sprinted. A walk along the road reads 234
-# to 245 all the way (its facing a little off its path), so SPRINT_DIR is 24: a narrower one never pressed at all.
+# turn): seen on the rig, presses at 65 and 31 did nothing and ones at 246 and 0 sprinted. What +761490 asks each frame:
+# the toggle on, the player running, on no mount, not over its carry weight (+685FC0), in no attack, stamina above 0, the
+# stick's forward part above 0 and its side part under fSprintStopThreshold:Controls (0.5): a run more than 30 degrees
+# off the way the player faces (dir 21 from 0 or 256) has its sprint ended the next frame. So SPRINT_DIR is 20. (A walk
+# once read 234 to 245 the whole way along the road: walkto's turn was inside the game's thumb dead zone, PadPlan::TurnPush.)
 # Not sooner than 0.7 s after the last one: a second press before the graph shows the first turns it off.
-# Call it in this shell, not in $(): it keeps the time. The pad's reply is in SPRINT_REPLY, empty when nothing was pressed.
-SPRINT_PRESSED=0; SPRINT_REPLY=""; SPRINT_DIR=${SPRINT_DIR:-24}
+# Call it in this shell, not in $(): it keeps the time. The pad's reply is in SPRINT_REPLY, empty when nothing was pressed;
+# SPRINT_PRESSES counts the presses (move_leg zeroes it for each sprint leg).
+SPRINT_PRESSED=0; SPRINT_PRESSES=0; SPRINT_REPLY=""; SPRINT_DIR=${SPRINT_DIR:-20}
 sprint_press() {
 	SPRINT_REPLY=""
 	local now=${EPOCHREALTIME/[.,]/}; now=$((now / 1000))
@@ -562,7 +566,7 @@ sprint_press() {
 	local dir; dir=$(field dir "$2")
 	[[ $dir =~ ^[0-9]+$ ]] && [ "$dir" -gt "$SPRINT_DIR" ] && [ "$dir" -lt $((256 - SPRINT_DIR)) ] && return 0
 	[ $((now - SPRINT_PRESSED)) -ge 700 ] || return 0
-	SPRINT_PRESSED=$now
+	SPRINT_PRESSED=$now; SPRINT_PRESSES=$((SPRINT_PRESSES + 1))
 	SPRINT_REPLY=$(dc "$1" 'pad button lb 150'); SPRINT_REPLY=${SPRINT_REPLY:-no reply}
 }
 # move_leg <mover> <watcher> "x,y,speed[,sprint]" <label>
@@ -578,7 +582,7 @@ move_leg() {
 	[[ $r == walking* ]] || { rig_broken input "$label: the walk" "$mover's walkto refused: $r"; return; }
 	f=$A_OUT/samples-${label//[ ()]/-}.csv; echo "i,mx,my,mz,mspeed,sx,sy,sz,sgraph,msprint,sshown,sstride,masked,mdir,mstamina" > "$f"
 	# a sprint leg is short in time: no pause between its samples, and the walk's end is asked for at every third only
-	local pause=0.2 most=90 ask=1; [ "$how" = sprint ] && { pause=0; most=180; ask=3; }
+	local pause=0.2 most=90 ask=1; [ "$how" = sprint ] && { pause=0; most=180; ask=3; SPRINT_PRESSES=0; }
 	for ((k = 1; k <= most; k++)); do
 		mp=$(dc "$mover" where); sp=$(dc "$watcher" standins)
 		if [ "$how" = sprint ]; then
@@ -604,15 +608,17 @@ move_leg() {
 	fi
 	pass "$label: the walk" "$mover moved $r of $want u at speed $speed ($(cut -c1-60 <<<"$st0"))"
 	[ "$(field n "$stats")" -gt 0 ] 2>/dev/null || { fail "$label: the $watcher's stand-in is seen while its friend moves" "no sample had both places: $(dc "$watcher" standins | cut -c1-160)"; return; }
+	# a leg too short to sample (a run again that starts near the leg's end) is judged not at all: its share of the way
+	# covered is a ratio of two or three samples, the stand-in's ~100 ms behind (0 % on the rig)
+	if [ "$(field moving "$stats")" -lt 2 ] 2>/dev/null; then
+		rig_fault walk "$label: the stand-in's legs" "fewer than 2 samples of $mover moving: the leg is too short to judge"; return
+	fi
 	expect_ge "$label: the stand-in covers its friend's way" "$(field follow "$stats")" "$LIMIT_FOLLOW" %
 	expect_le "$label: mean distance stand-in to friend while moving" "$(field mean "$stats")" "$LIMIT_MEAN" u
 	warn_gt "$label: mean distance stand-in to friend while moving (soft)" "$(field mean "$stats")" "$SOFT_MEAN" u
 	expect_le "$label: largest distance stand-in to friend while moving" "$(field max "$stats")" "$LIMIT_MAX" u
-	if [ "$(field moving "$stats")" -lt 2 ] 2>/dev/null; then
-		rig_fault walk "$label: the stand-in's legs" "fewer than 2 samples of $mover moving: the leg is too short to judge"; return
-	fi
 	legs_seen "$label: the stand-in's legs move (its foot swings while its friend moves)" "$stats"
-	if [ "$how" = sprint ]; then sprint_judge "$label" "$mover" "$stats"
+	if [ "$how" = sprint ]; then sprint_judge "$label" "$mover" "$stats" "$SPRINT_PRESSES"
 	else
 		expect_le "$label: the stand-in shows no sprint while its friend does not" "$(field falsesprint "$stats")" "$LIMIT_FALSE_SPRINT" %
 	fi
@@ -632,12 +638,13 @@ legs_seen() {
 	expect_ge "$1" "$(field legs "$2")" "$LIMIT_LEGS" %
 }
 
-# sprint_judge <label> <mover> <move_stats line>: a sprint leg's check. The press is the rig's input: a mover that never
+# sprint_judge <label> <mover> <move_stats line> [presses]: a sprint leg's check. The press is the rig's input: a mover that never
 # sprinted is a rig fault, as a walk that never got going, and so are too few sprinting samples to judge a share (one or
 # two samples that fall in the ~100 ms before the stand-in shows it would be a coin toss, not the mod's failure).
 sprint_judge() {
 	local n; n=$(field sprinting "$3")
-	if ! is_num "$n" || [ "$n" = 0 ]; then rig_fault input "$1: the sprint" "lb pressed while it ran, but the $2's graphSprint never read 1"
+	if { ! is_num "$n" || [ "$n" = 0 ]; } && [ "${4:-}" = 0 ]; then rig_fault input "$1: the sprint" "lb never pressed: the $2 never ran within $SPRINT_DIR of the way it faced (dir)"
+	elif ! is_num "$n" || [ "$n" = 0 ]; then rig_fault input "$1: the sprint" "lb pressed${4:+ $4 time(s)} while it ran, but the $2's graphSprint never read 1"
 	elif [ "$n" -lt "$MIN_SPRINT_SAMPLES" ]; then rig_fault input "$1: the sprint" "too few sprinting samples ($n, fewer than $MIN_SPRINT_SAMPLES) to judge"
 	else expect_ge "$1: the stand-in sprints while its friend sprints (shown r)" "$(field sprintshown "$3")" "$LIMIT_SPRINT" "% of $n samples"; fi
 }
@@ -897,7 +904,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "sprint_press: a running player gets the press" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=370 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
 	t "sprint_press: not while the player still turns onto the leg" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=31 graphSprint=0'; echo "$SPRINT_REPLY")" ""
 	t "sprint_press: one who runs nearly the way they face gets it" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=246 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
-	t "sprint_press: one who runs along the road, its facing a little off its path, gets it" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=234 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
+	t "sprint_press: one who runs 25 degrees off the way they face gets it" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=238 graphSprint=0'; echo "$SPRINT_REPLY")" "button pad button lb 150"
+	t "sprint_press: none 33 degrees off (the stick's side part past fSprintStopThreshold: +761490 ends it)" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=232 graphSprint=0'; echo "$SPRINT_REPLY")" ""
+	t "sprint_press: presses are counted" "$(dc() { echo "button $2"; }; SPRINT_PRESSED=0; SPRINT_PRESSES=0; sprint_press vm 'speed=370 dir=0 graphSprint=0'; echo "$SPRINT_PRESSES")" 1
 	t "sprint_press: none while the sprint is asked for and not shown yet" "$(dc() { echo "button $2"; }; sprint_press vm 'speed=342 dir=0 graphSprint=0 sprintAsked=1'; echo "$SPRINT_REPLY")" ""
 	printf 'h\n1,0,0,0,300,0,0,0,300,0,m---,unseen\n2,9,0,0,300,9,0,0,300,0,m---,60\n3,18,0,0,300,18,0,0,300,0,m---,0\n' > "$d/unseen.csv"
 	t "move_stats: legs out of view are not judged" "$(st=$(move_stats "$d/unseen.csv" | tr '\n' ' '); echo "$(field moving "$st"),$(field legs "$st"),$(field unseen "$st")")" 3,50,1
@@ -953,6 +962,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 ' i,mx,my,mz,mspeed,sx,sy,sz,sgraph,msprint,sshown 1,0,0,0,400,0,0,0,300,0,m--- 2,0,100,0,600,0,60,0,500,1,m--- 3,0,300,0,600,0,260,0,500,0,m-r- 4,0,500,0,0,0,490,0,0,0,---- > "$d/onesprint.csv"
 	o=$(sj 2 "$d/onesprint.csv"); t "sprint_judge: one sprinting sample, not shown yet, is RIG and not FAIL" "$(grep -c '^RIG .*too few sprinting samples (1' <<<"$o"),$(grep -c '^FAIL ' <<<"$o")" 1,0
 	o=$(sj 3 "$d/falsesprint.csv"); t "sprint_judge: no sprinting sample is RIG" "$(grep -c '^RIG .*never read 1' <<<"$o"),$(grep -c '^FAIL ' <<<"$o")" 1,0
+	sjp() { local sd=$d/sjp$1; mkdir -p "$sd"; ( A_OUT=$sd; a_init sj >/dev/null; sprint_judge "vm leg 2 (sprint)" vm "$(move_stats "$2")" "$3"; a_summary ) 2>&1; }
+	o=$(sjp 1 "$d/falsesprint.csv" 0); t "sprint_judge: no sprint and no press says lb was never pressed" "$(grep -c '^RIG .*lb never pressed' <<<"$o"),$(grep -c 'lb pressed' <<<"$o")" 1,0
+	o=$(sjp 2 "$d/falsesprint.csv" 3); t "sprint_judge: no sprint after presses says how many" "$(grep -c '^RIG .*lb pressed 3 time(s) while it ran' <<<"$o")" 1
+	o=$(sjp 3 "$d/sprint.csv" 0); t "sprint_judge: a sprint with no press of ours is judged all the same" "$(grep -c '^PASS .*sprints while its friend sprints' <<<"$o")" 1
 	printf '%s
 ' i,mx,my,mz,mspeed,sx,sy,sz,sgraph,msprint,sshown 1,0,0,0,600,0,0,0,500,1,m--- 2,0,100,0,600,0,60,0,500,1,m--- 3,0,300,0,600,0,260,0,500,1,m--- 4,0,500,0,600,0,460,0,500,1,m-r- 5,0,700,0,600,0,660,0,500,1,m--- > "$d/sprintnotshown.csv"
 	o=$(sj 4 "$d/sprintnotshown.csv"); t "sprint_judge: 5 samples, 20% shown, fails" "$(grep -c '^FAIL .*sprints while its friend sprints.*20' <<<"$o")" 1

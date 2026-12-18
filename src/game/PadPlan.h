@@ -430,7 +430,24 @@ namespace PadPlan
 		float turnFull = 60.0f;    // degrees off the target's bearing at which the right stick is pushed all the way
 		float turnMax = 0.6f;      // the right stick's furthest push
 		float turnDeadband = 3.0f; // degrees: closer to the bearing than this, no turn
+		float turnLeast = 0.32f;   // the right stick's smallest push: past the game's own dead zone (TurnPush)
 	};
+
+	// The right stick's push for a turn a_offDegrees off (+ right, or up). The game reads no turn from a thumb inside its
+	// dead zone: the pad's poll (Skyrim SE 1.7.104 +E7ADA0) scales each thumb through +CFBBF0 with fRThumbDeadzone:Controls
+	// (0.25) and fRThumbDeadzoneMax (0.97). A push in proportion to the miss, as before, was dead under 25 degrees: a
+	// walkto left its player up to 30 degrees off its path the whole way (dir 234 to 245 on the rig), the left stick doing
+	// the rest sideways, and a lookat left the camera as far off. So any turn past the dead band starts at turnLeast and
+	// grows to turnMax at turnFull: within a few degrees of the bearing it still turns, slowly.
+	inline float TurnPush(float a_offDegrees, const SteerSettings& a_settings)
+	{
+		const float size = std::abs(a_offDegrees);
+		if (!(size > a_settings.turnDeadband)) {
+			return 0.0f;
+		}
+		const float push = a_settings.turnLeast + (a_settings.turnMax - a_settings.turnLeast) * std::clamp(size / a_settings.turnFull, 0.0f, 1.0f);
+		return a_offDegrees < 0.0f ? -push : push;
+	}
 
 	// One frame's sticks toward a target: the left stick pushes toward it as the player faces now (so a heading that is
 	// off still moves straight at it), and the right stick turns the player to face it, as a hand on a pad would.
@@ -448,9 +465,7 @@ namespace PadPlan
 		const float r = off / TO_DEGREES;
 		out.leftX = std::sin(r) * push;
 		out.leftY = std::cos(r) * push;
-		if (std::abs(off) > a_settings.turnDeadband) {
-			out.rightX = std::clamp(off / a_settings.turnFull, -1.0f, 1.0f) * a_settings.turnMax;
-		}
+		out.rightX = TurnPush(off, a_settings);
 		return out;
 	}
 
@@ -460,8 +475,7 @@ namespace PadPlan
 		if (a_dx == 0.0f && a_dy == 0.0f) {
 			return 0.0f;
 		}
-		const float off = AngleDiff(Bearing(a_dx, a_dy), a_yawDegrees);
-		return std::abs(off) > a_settings.turnDeadband ? std::clamp(off / a_settings.turnFull, -1.0f, 1.0f) * a_settings.turnMax : 0.0f;
+		return TurnPush(AngleDiff(Bearing(a_dx, a_dy), a_yawDegrees), a_settings);
 	}
 
 	// ---- lookat ... aim: the camera's pitch as well, so the crosshair (where the player's spells and blows go) is on it ----
@@ -479,7 +493,7 @@ namespace PadPlan
 	// stick is pushed up, unless its look is inverted), as Look turns.
 	inline float LookPitch(float a_offDegrees, const SteerSettings& a_settings)
 	{
-		return std::abs(a_offDegrees) > a_settings.turnDeadband ? std::clamp(a_offDegrees / a_settings.turnFull, -1.0f, 1.0f) * a_settings.turnMax : 0.0f;
+		return TurnPush(a_offDegrees, a_settings);
 	}
 
 	// `lookat <target> aim`: the target's words, and whether the last word asked for the pitch too.
