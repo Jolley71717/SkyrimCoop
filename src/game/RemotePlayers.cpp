@@ -401,6 +401,7 @@ namespace RemotePlayers
 			bool                             deleted = false;
 			bool                             toldStuck = false;
 			bool                             toldHeld = false;  // the log said once it waits for its cell or a load
+			bool                             heldNow = false;   // its cell is not attached, or a load: out of sight, left to the game (Retire::MayTouch)
 			// The copy of a preset it stood on with its friend's face (Face.h), until its 3D is gone and it is deleted: no
 			// other face is written into that copy meanwhile (FaceRules::CopyBook, a_inUse).
 			const RE::TESNPC* copy = nullptr;
@@ -1928,7 +1929,8 @@ namespace RemotePlayers
 					.cellAttached = cell && cell->IsAttached(),
 					.inWorld = inWorld,
 				};
-				if (!Retire::MayTouch(facts) && !a_grave.toldHeld) {
+				a_grave.heldNow = !Retire::MayTouch(facts);
+				if (a_grave.heldNow && !a_grave.toldHeld) {
 					// Its disable's task would run after the load unloads its cell (Retire.h): the game takes it with the
 					// cell (it is gone, then remembered as lost), or it is disabled once the cell is attached again.
 					a_grave.toldHeld = true;
@@ -3256,12 +3258,14 @@ namespace RemotePlayers
 		strideUntil = Clock::now() + 30s;
 		std::size_t disabled = 0;
 		std::size_t deleted = 0;
+		std::size_t held = 0;  // not deleted, its cell detached: out of sight until the game takes it with the cell
 		for (const auto& grave : graveyard) {
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
 			deleted += grave.deleted ? 1 : 0;
+			held += !grave.deleted && grave.heldNow ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} {}",
-			players.size(), standIns.load(), graveyard.size(), disabled, deleted, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), pitchesDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={} held={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} {}",
+			players.size(), standIns.load(), graveyard.size(), disabled, deleted, held, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), pitchesDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
 			recelled, recelledMounts, no3dTaken, ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
