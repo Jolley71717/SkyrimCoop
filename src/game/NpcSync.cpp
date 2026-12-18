@@ -114,6 +114,7 @@ namespace NpcSync
 			NpcRules::Mode        mode = NpcRules::Mode::kSilent;
 			bool                  mirror = false;  // the hook moves it now
 			Clock::time_point     nextCellCheck{};  // when a mirrored copy is next checked to be in the cell under it (CellKeep.h)
+			Clock::time_point     nextFarSnap{};    // when a far copy loaded here may next be placed at its runner's (NpcRules::FarSnaps)
 			RE::FormID            actorId = 0;     // the actor that shows it here (0: none)
 			RE::ActorHandle       handle;
 			bool                  spawned = false;  // that actor is one this game placed (a spawn's copy)
@@ -216,6 +217,10 @@ namespace NpcSync
 			std::uint64_t crashes = 0, crashStatesIn = 0;
 			// Mirrored copies moved into the cell under them (CellKeep.h), and copies in the saddle whose mount was moved.
 			std::uint64_t recelled = 0, recelledMounts = 0;
+			// Far copies loaded here placed where their runners have them (NpcRules::FarSnaps).
+			std::uint64_t farSnaps = 0;
+			// Our player's commanded actors (its process' list) at the last scan, and of those, how many neither process list held.
+			std::size_t ourCommanded = 0, ourCommandedOutside = 0;
 			// A friend's hits on NPCs we run: came, applied; the healths and deaths we said and heard; NPCs killed as
 			// they loaded for the session's word; copies set to a share.
 			std::uint64_t hitsIn = 0, hitsApplied = 0, healthsSent = 0, healthsIn = 0, deathsSent = 0, deathsIn = 0, killsOnLoad = 0, healthSets = 0;
@@ -1394,8 +1399,29 @@ namespace NpcSync
 				}
 				return true;
 			};
+			// The actors in high and middle-high process, and our player's commanded actors as its own process lists them
+			// (MiddleHighProcessData::commandedActors, +0x100: every summon, raised corpse and thrall the engine counts as
+			// the player's), so a summon not in either process list yet is found all the same (the rig's summons were
+			// in no `npcs list` after the pad's cast and the console's).
+			std::vector<RE::ActorHandle> scanned;
+			scanned.reserve(lists->highActorHandles.size() + lists->middleHighActorHandles.size() + 8);
 			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
-				for (const auto& handle : *handles) {
+				scanned.insert(scanned.end(), handles->begin(), handles->end());
+			}
+			std::size_t commanded = 0, commandedOutside = 0;
+			if (const auto process = player->GetActorRuntimeData().currentProcess; process && process->middleHigh) {
+				for (const auto& data : process->middleHigh->commandedActors) {
+					++commanded;
+					if (std::ranges::none_of(scanned, [&](const RE::ActorHandle& a_h) { return a_h.native_handle() == data.commandedActor.native_handle(); })) {
+						++commandedOutside;
+						scanned.push_back(data.commandedActor);
+					}
+				}
+			}
+			counts.ourCommanded = commanded;
+			counts.ourCommandedOutside = commandedOutside;
+			{
+				for (const auto& handle : scanned) {
 					const auto actor = handle.get();
 					if (!actor || actor.get() == player || actor->IsDeleted() || actor->IsDisabled() || !actor->Is3DLoaded()) {
 						continue;
@@ -1793,6 +1819,7 @@ namespace NpcSync
 				bool                  check = false;  // read its gear back (else: dress it)
 				bool                  magicka = false;  // give back the magicka it spent here (else: its gear)
 				bool                  recell = false;   // keep it in the cell under it (CellKeep.h)
+				bool                  snap = false;     // a far copy: placed at its runner's (at), its AI left running (NpcRules::FarSnaps)
 				std::uint32_t         base = 0;
 				Protocol::PlayerState at;
 			};
@@ -1964,6 +1991,15 @@ namespace NpcSync
 						copy.nextCellCheck = a_now + SpaceRules::CELL_CHECK_EVERY;
 						work.push_back({ .key = key, .recell = true });
 					}
+					// Far, but loaded here: placed at its runner's once it strayed (NpcRules::FarSnaps), then kept in the cell under it.
+					if (actor && sample && a_now >= copy.nextFarSnap) {
+						const auto p = actor->GetPosition();
+						const float off = std::hypot(p.x - sample->state.x, p.y - sample->state.y, p.z - sample->state.z);
+						if (NpcRules::FarSnaps(mode, !actor->IsDead(), off)) {
+							copy.nextFarSnap = a_now + NpcRules::FAR_SNAP_EVERY;
+							work.push_back({ .key = key, .snap = true, .at = sample->state });
+						}
+					}
 					if (actor) {
 						// A body keeps what its own game's death scripts put on it (NpcRules::Dressing).
 						const bool dress = copy.dressing.Allowed(Up(actor), copy.geared);
@@ -2054,6 +2090,22 @@ namespace NpcSync
 				}
 				if (job.magicka) {
 					GiveMagickaBack(job.key);
+					continue;
+				}
+				if (job.snap) {
+					RE::NiPointer<RE::Actor> actor;
+					{
+						std::scoped_lock l{ copyLock };
+						if (const auto it = copies.find(job.key); it != copies.end() && !it->second.mirror && it->second.mode == NpcRules::Mode::kFar && it->second.actorId != 0) {
+							actor = it->second.handle.get();
+						}
+					}
+					if (actor && actor->Is3DLoaded() && !actor->IsDead()) {
+						actor->SetPosition({ job.at.x, job.at.y, job.at.z }, true);
+						actor->SetHeading(job.at.heading);
+						++counts.farSnaps;
+						CellKeep::Keep(actor.get());
+					}
 					continue;
 				}
 				if (job.recell) {
@@ -3484,7 +3536,7 @@ namespace NpcSync
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} healthsSent={} healthsIn={} deathsSent={} "
 				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
-				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={}",
+				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsPlaced, counts.spawnsTaken, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
@@ -3493,7 +3545,7 @@ namespace NpcSync
 				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
 				healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(),
-				scriptKillsRefused.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again);
+				scriptKillsRefused.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside);
 		}
 		// One line per NPC: `npcs list`, or `npcs <form id>` for one. Its local form id, who runs it, its kind, where its
 		// actor is here (at=) and, for a copy, where its runner's state puts it (target=) and how far apart they are.

@@ -273,6 +273,19 @@ namespace NpcRules
 		return Mode::kMirror;
 	}
 
+	// A copy left to its own AI for being far (kFar: past MIRROR_WITHIN of our player) is still loaded here when it stands
+	// in the loaded grid (five by five cells: 8192 u along an axis, more on a slant), and walks its own way there while its
+	// runner's NPC walks its own: the rig saw grazing elk and wolves 8000-11000 u off its player shown nowhere near their
+	// runners'. Such a copy, alive, is placed where its runner has it once it is FAR_SNAP off, at most every FAR_SNAP_EVERY,
+	// its AI left running (the update hook places only mirrored copies, and an actor this far is not updated each frame).
+	// So whoever looks out that far, or walks up to it, sees it about where it is in its runner's game.
+	inline constexpr float FAR_SNAP = 512.0f;
+	inline constexpr auto  FAR_SNAP_EVERY = 2s;
+	[[nodiscard]] constexpr bool FarSnaps(Mode a_mode, bool a_alive, float a_offRunner)
+	{
+		return a_mode == Mode::kFar && a_alive && a_offRunner > FAR_SNAP;
+	}
+
 	// A copy the furniture holds (Furniture::Held: not placed by its runner's states) only waiting by the furniture its
 	// runner is in, not in it (its sit state normal: ActorState's word at +8, bits 14-17, as SetSitSleepState +6C2CC0
 	// writes it), stays held only within WAIT_BY_MOST of where its runner is. Farther, it is placed where its runner is

@@ -634,6 +634,18 @@ TEST("npc rules: states go 20 a second in a fight or near a player, else 10")
 	CHECK(SendEvery(false, std::nullopt) == Clock::duration{ SLOW_EVERY });
 }
 
+TEST("npc rules: a far copy loaded here is placed at its runner's once it strayed past FAR_SNAP")
+{
+	using namespace NpcRules;
+	CHECK(FarSnaps(Mode::kFar, true, FAR_SNAP + 1.0f));
+	CHECK(!FarSnaps(Mode::kFar, true, FAR_SNAP));        // near enough: its own AI walks it
+	CHECK(!FarSnaps(Mode::kFar, false, 5000.0f));        // a body lies where it fell
+	CHECK(!FarSnaps(Mode::kMirror, true, 5000.0f));      // the update hook places a mirrored one
+	CHECK(!FarSnaps(Mode::kSilent, true, 5000.0f));      // no recent state to place it by
+	CHECK(!FarSnaps(Mode::kElsewhere, true, 5000.0f));   // its runner has it in another space
+	CHECK(!FarSnaps(Mode::kTalking, true, 5000.0f));
+}
+
 TEST("npc rules: a copy follows its runner only with a recent state in our player's space and reach")
 {
 	using namespace NpcRules;

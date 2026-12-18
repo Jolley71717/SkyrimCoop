@@ -12,8 +12,10 @@
 #   2. Copies stand where their runners have them: each NPC one game runs is, in the other, a copy following its
 #      runner (role=copy) within NPC_COPY_LIMIT of where the runner's game has it, for NPC_COPY_SHARE % of them (the two
 #      games are read one after the other and a copy is drawn about 120 ms behind: a walking NPC is a few dozen units
-#      off). And in each game on its own, each copy's actor stands where it was last drawn (apart=, one machine, no
-#      read gap): NPC_APART_LIMIT, for NPC_APART_SHARE % of them.
+#      off). A copy past NpcRules::MIRROR_WITHIN (8000 u) of the watcher's player, still loaded in its grid, runs its
+#      own AI (role=other mode=far) and is placed at its runner's once it strays past FAR_SNAP: it counts within
+#      NPC_FAR_LIMIT. A body (dead, silent) is not counted. And in each game on its own, each copy's actor stands
+#      where it was last drawn (apart=, one machine, no read gap): NPC_APART_LIMIT, for NPC_APART_SHARE % of them.
 #   3. Gear: every copy whose runner's gear came (gear=1) has it on within NPC_WAIT, as the plugin reads it back from
 #      the copy's actor after dressing it (dressed=1: every worn item of the runner's on but those it lacks, each hand and
 #      the quiver as the runner's, nothing left on that the runner's NPC took off); the items copies lack are said
@@ -52,6 +54,7 @@
 
 NPC_COPY_LIMIT=${NPC_COPY_LIMIT:-150}    # u: a copy from where its runner's game has the NPC (two machines)
 NPC_COPY_SHARE=${NPC_COPY_SHARE:-80}     # %: of the copies, at least this many within NPC_COPY_LIMIT
+NPC_FAR_LIMIT=${NPC_FAR_LIMIT:-768}     # u: a far copy (left to its own AI past 8000 u) from its runner's NPC: NpcRules::FAR_SNAP (512) and a walk's 2 s
 NPC_APART_LIMIT=${NPC_APART_LIMIT:-40}   # u: a copy's actor from the runner's state it was last drawn at (one machine)
 NPC_APART_SHARE=${NPC_APART_SHARE:-90}   # %: of the mirrored copies, at least this many within NPC_APART_LIMIT
 NPC_NEAR=${NPC_NEAR:-2000}               # u: the NPCs near the staying player that the hand-over check follows
@@ -121,12 +124,22 @@ npcs_agree() {
 		END { printf "both=%d agreed=%d bad=%s\n", both, agreed, bad ? bad : "none" }' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
 }
 
-# npcs_copies <runner rows> <watcher rows> <runner's player id>: "copies=N within=N share=P mean=D max=D off=<key>:<d>,...":
-# each NPC the runner runs and the watcher lists, how far the watcher's copy is from the runner's NPC (on the ground)
+# npcs_copies <runner rows> <watcher rows> <runner's player id>: "copies=N within=N share=P mean=D max=D off=<key>:<d>,...
+# far=N bodies=N": each NPC the runner runs and the watcher lists, how far the watcher's copy is from the runner's NPC (on
+# the ground). A copy left to its own AI for being far from the watcher's player (role=other mode=far: past
+# NpcRules::MIRROR_WITHIN, still loaded in the watcher's grid) is placed at its runner's once it strays past
+# NpcRules::FAR_SNAP: it counts as within when within NPC_FAR_LIMIT (far=, how many were judged so). A body (dead here,
+# its runner sending no states of it: silent) lies where its own game's death left it and is not counted (bodies=).
 npcs_copies() {
-	awk -v me="$3" -v lim="$NPC_COPY_LIMIT" 'NF == 0 { next } FILENAME == ARGV[1] { if ($2 == me && $3 == "run" && $5 != "-") { rx[$1] = $5; ry[$1] = $6 } next }
+	awk -v me="$3" -v lim="$NPC_COPY_LIMIT" -v flim="$NPC_FAR_LIMIT" 'NF == 0 { next } FILENAME == ARGV[1] { if ($2 == me && $3 == "run" && $5 != "-") { rx[$1] = $5; ry[$1] = $6 } next }
 		($1 in rx) {
+			if ($3 == "other" && $13 == "silent" && $15 == "1") { bodies++; next }
 			n++
+			if ($3 == "other" && $13 == "far" && $5 != "-") {
+				far++; d = sqrt(($5 - rx[$1]) ^ 2 + ($6 - ry[$1]) ^ 2)
+				if (d <= flim) within++; else off = off (off ? "," : "") $1 ":far/" sprintf("%.0f", d)
+				next
+			}
 			# not shown as a copy: its role here, the mode its copy is in (silent: no recent state, elsewhere, far) and "unloaded"
 			# when this game has no actor of it drawn, "dead" when its actor here is a body
 			if ($3 != "copy" || $5 == "-") { off = off (off ? "," : "") $1 ":" ($3 == "copy" ? "nowhere" : $3 ($13 != "-" && $13 != "mirror" ? "/" $13 : "") ($5 == "-" ? "/unloaded" : "") ($15 == "1" ? "/dead" : "")); next }
@@ -134,7 +147,7 @@ npcs_copies() {
 			if (d <= lim) within++; else off = off (off ? "," : "") $1 ":" sprintf("%.0f", d)
 			placed++
 		}
-		END { printf "copies=%d within=%d share=%d mean=%.0f max=%.0f off=%s\n", n, within, n ? int(100 * within / n) : 0, placed ? sum / placed : 0, max, off ? off : "none" }' \
+		END { printf "copies=%d within=%d share=%d mean=%.0f max=%.0f off=%s far=%d bodies=%d\n", n, within, n ? int(100 * within / n) : 0, placed ? sum / placed : 0, max, off ? off : "none", far, bodies }' \
 		<(printf '%s\n' "$1") <(printf '%s\n' "$2")
 }
 
@@ -159,6 +172,16 @@ npcs_gear() {
 		}
 		END { printf "withgear=%d dressed=%d undressed=%s\n", n, g, bad ? bad : "none" }' <<<"$1"
 }
+
+# npcs_summon_why <npcs reply>: what the game's own books say of our player's summons, for a summon not listed: its
+# player's commanded actors (the engine's list: none means no summon was made), those in neither process list, the
+# runtime actors not shared (one a stand-in or copy commands) and the kinds loaded
+npcs_summon_why() {
+	echo "ourCommanded=$(field ourCommanded "$1") ourCommandedOutside=$(field ourCommandedOutside "$1") unshared=$(field unshared "$1") loaded=$(field loaded "$1") kinds=$(field kinds "$1")"
+}
+
+# npcs_shown <rows>: how many copies this game shows (role=copy: mirrored, its runner another game)
+npcs_shown() { awk '$3 == "copy" { n++ } END { print n + 0 }' <<<"$1"; }
 
 # npcs_events <rows>: "copies=N played=P refused=R": the runner's events the mirrored copies played and turned away
 npcs_events() {
@@ -442,7 +465,7 @@ npcs_spawn() {
 			dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return
 		fi
 		if ! wait_until 8 _npcs_spawned "$caster" "$cid"; then
-			rig_fault state "$label: the summon" "no summon of the $caster's player in its npcs list after the pad's cast and the console's: $(dc "$caster" npcs | cut -c1-160)"
+			rig_fault state "$label: the summon" "no summon of the $caster's player in its npcs list after the pad's cast and the console's: $(npcs_summon_why "$(dc "$caster" npcs)")"
 			dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return
 		fi
 	fi
@@ -506,7 +529,10 @@ step_npcs() {
 	for w in host vm; do
 		if wait_until "$NPC_WAIT" _npcs_geared "$w"; then
 			g=$(npcs_gear "$(_npcs_rows $w)")
-			if [ "$(field withgear "$g")" = 0 ]; then warn "npcs: the $w's copies have their runners' gear on" "no copy has its runner's gear yet ($g)"
+			if [ "$(npcs_shown "$(_npcs_rows $w)")" = 0 ]; then
+				# every NPC both list is run here (the f6 run: the host ran all 24): no copy, so no gear to come
+				say "npcs: the $w shows no copy (it runs every NPC both games list): no copy's gear to check that way"
+			elif [ "$(field withgear "$g")" = 0 ]; then warn "npcs: the $w's copies have their runners' gear on" "no copy has its runner's gear yet ($g; the $w's gearIn=$(field gearIn "$(dc $w npcs)"), the $(other $w)'s gearSent=$(field gearSent "$(dc "$(other $w)" npcs)"))"
 			else pass "npcs: the $w's copies have their runners' gear on" "$g; gearMissing=$(field gearMissing "$(dc $w npcs)") gearTakenOff=$(field gearTakenOff "$(dc $w npcs)")"; fi
 		else
 			g=$(npcs_gear "$(_npcs_rows $w)"); s=$(field undressed "$g"); s=${s%%,*}
@@ -569,9 +595,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "agree: one only the host lists is not counted" "$(field both "$(npcs_agree "$H" "$(head -1 <<<"$V")")")" 1
 	t "agree: no NPCs" "$(npcs_agree "" "")" "both=0 agreed=0 bad=none"
 	t "agree: the VM lists none" "$(npcs_agree "$H" "")" "both=0 agreed=0 bad=none"
-	t "copies: host's NPCs in the VM (one 30 u off, the spawn's copy 300 off)" "$(npcs_copies "$H" "$V" 1)" "copies=2 within=1 share=50 mean=165 max=300 off=FF000801:1:300"
-	t "copies: the VM's NPC in the host" "$(npcs_copies "$V" "$H" 2)" "copies=1 within=1 share=100 mean=10 max=10 off=none"
+	t "copies: host's NPCs in the VM (one 30 u off, the spawn's copy 300 off)" "$(npcs_copies "$H" "$V" 1)" "copies=2 within=1 share=50 mean=165 max=300 off=FF000801:1:300 far=0 bodies=0"
+	t "copies: the VM's NPC in the host" "$(npcs_copies "$V" "$H" 2)" "copies=1 within=1 share=100 mean=10 max=10 off=none far=0 bodies=0"
 	t "copies: one not shown as a copy" "$(field off "$(npcs_copies "$V" "$(sed 's/^0001A680 2 copy/0001A680 2 other/' <<<"$H")" 2)")" "0001A680:other"
+	t "copies: a far copy (its own AI past 8000 u) within NPC_FAR_LIMIT counts" "$(npcs_copies "$V" "$(awk '$1 == "0001A680" { $3 = "other"; $13 = "far" } { print }' <<<"$H")" 2)" "copies=1 within=1 share=100 mean=0 max=0 off=none far=1 bodies=0"
+	t "copies: a far copy past NPC_FAR_LIMIT is off" "$(field off "$(npcs_copies "$V" "$(awk '$1 == "0001A680" { $3 = "other"; $13 = "far"; $5 = 2000 } { print }' <<<"$H")" 2)")" "0001A680:far/1490"
+	t "copies: a body (silent, dead here) is not counted" "$(npcs_copies "$V" "$(awk '$1 == "0001A680" { $3 = "other"; $13 = "silent"; $15 = 1 } { print }' <<<"$H")" 2)" "copies=0 within=0 share=0 mean=0 max=0 off=none far=0 bodies=1"
+	t "summon why: the engine's count of our commanded actors" "$(npcs_summon_why 'active=1 loaded=24 unshared=0 kinds=human:10,summon:0 farSnaps=0 ourCommanded=0 ourCommandedOutside=0')" "ourCommanded=0 ourCommandedOutside=0 unshared=0 loaded=24 kinds=human:10,summon:0"
+	t "shown: the VM's copies" "$(npcs_shown "$V")" 2
+	t "shown: none" "$(npcs_shown "$(npc_rows 'npcs=1 | 0001A67C local=0001A67C owner=1 role=run kind=human at=(1,2,3) dead=0')")" 0
 	t "apart: the VM's copies, the spawn's 290 u from where it was drawn" "$(npcs_apart "$V")" "copies=2 within=1 share=50 max=290 off=FF000801:1:290"
 	t "apart: the host's" "$(npcs_apart "$H")" "copies=1 within=1 share=100 max=5 off=none"
 	t "apart: none drawn" "$(npcs_apart "$(npc_rows 'npcs=1 | 0001A67C local=0001A67C owner=2 role=copy kind=human at=none dead=0 runner=2 mode=mirror target=none apart=? played=0 refused=0 gear=0 geared=0')")" "copies=0 within=0 share=0 max=0 off=none"
