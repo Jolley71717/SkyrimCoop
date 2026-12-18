@@ -406,7 +406,7 @@ step_drops() {
 			expect_eq "vm: its copy of drop $id is the same weapon" "$(field base "$(drops_line "$(dc vm 'drops list')" "$id")")" "$weapon"
 			drops_take vm "$id" "$weapon" 1 aim
 		fi
-	else rig_unhealed state "both: find the same weapon to drop" "host found '$weapon'"; fi
+	else rig_setup state "both: find the same weapon to drop" "host found '$weapon'"; fi
 
 	section "drops: an item dropped through the inventory menu (the pad's Drop) lies in the other's world, both ways"
 	if [ -n "$weapon" ] && [ "$weapon" != none ] && [ "$weapon" = "$(field found "$(dc vm 'loot find weapon')")" ]; then
@@ -415,7 +415,7 @@ step_drops() {
 			[ "$(drops_n "$w" "$weapon")" = 0 ] && { drops_give "$w" "$weapon" 1 || continue; }
 			drops_menu "$w" "$weapon" && drops_take "$(other "$w")" "$DROP_ID" "$weapon" "$DROP_N"
 		done
-	else rig_unhealed state "both: find the same weapon to drop through the menu" "host found '$weapon'"; fi
+	else rig_setup state "both: find the same weapon to drop through the menu" "host found '$weapon'"; fi
 
 	section "drops: two players taking one item at once: one has it"
 	drops_drop host "$g" 3 && drops_both "$DROP_ID" "$g" 3

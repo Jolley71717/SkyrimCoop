@@ -270,7 +270,7 @@ step_doors() {
 			doors_again "$door"
 		}
 	else
-		rig_unhealed state "host: an unlocked door near it" "none within $DOORS_NEAR u in $DOORS_CELL: $(doors_kinds "$list" | cut -c1-200)"
+		rig_setup state "host: an unlocked door near it" "none within $DOORS_NEAR u in $DOORS_CELL: $(doors_kinds "$list" | cut -c1-200)"
 	fi
 
 	section "mechanisms: a friend's use is made by their stand-in"
@@ -280,7 +280,7 @@ step_doors() {
 			doors_use vm "$id"
 			doors_use host "$id"
 		else
-			rig_unhealed state "vm: a mechanism named $DOORS_MECH_NAME near it" "none within $DOORS_MECH_NEAR u in $DOORS_MECH_CELL: $(doors_kinds "$list" | cut -c1-200)"
+			rig_setup state "vm: a mechanism named $DOORS_MECH_NAME near it" "none within $DOORS_MECH_NEAR u in $DOORS_MECH_CELL: $(doors_kinds "$list" | cut -c1-200)"
 		fi
 	fi
 

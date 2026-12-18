@@ -397,7 +397,7 @@ step_pickups() {
 		if pk_pick host item "$PICKUPS_RADIUS" >/dev/null && pk_pick vm item "$PICKUPS_RADIUS" >/dev/null; then found=$cell; break; fi
 		warn "both: a loose item each may take in $cell" "host: $(dc host "pickups pick item $PICKUPS_RADIUS" | cut -c1-120)"
 	done
-	if [ -z "$found" ]; then rig_unhealed state "both: a cell of PICKUPS_CELLS with a loose item each may take" "$PICKUPS_CELLS"
+	if [ -z "$found" ]; then rig_setup state "both: a cell of PICKUPS_CELLS with a loose item each may take" "$PICKUPS_CELLS"
 	else
 		pk_item host
 		pk_item vm

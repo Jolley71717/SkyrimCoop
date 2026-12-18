@@ -271,7 +271,7 @@ step_talk() {
 	near0h=$(dc host lines); near0v=$(dc vm lines)
 	npc=$(talk_ref "$(dc host 'talk pick')")
 	if [ -z "$npc" ] || [ "$npc" != "$(talk_ref "$(dc vm 'talk pick')")" ]; then
-		rig_unhealed state "both: pick the same NPC to talk with" "host '$(dc host 'talk pick')', vm '$(dc vm 'talk pick')'"; return
+		rig_setup state "both: pick the same NPC to talk with" "host '$(dc host 'talk pick')', vm '$(dc vm 'talk pick')'"; return
 	fi
 	pass "both: pick the same NPC to talk with" "$npc"
 	for w in host vm; do echo "     $w: $(dc $w 'talk subs')"; done

@@ -137,7 +137,7 @@ loot_find() {
 	local h v
 	h=$(field found "$(dc host "loot find $1")"); v=$(field found "$(dc vm "loot find $1")")
 	if [ -n "$h" ] && [ "$h" != none ] && [ "$h" = "$v" ]; then echo "$h"; return 0; fi
-	rig_unhealed state "both: find the same $1 to move" "host found '$h', vm '$v'" >&2; return 1
+	rig_setup state "both: find the same $1 to move" "host found '$h', vm '$v'" >&2; return 1
 }
 
 # loot_trade <mover> <take|put> <holder> <item> <n>: the mover moves it; its copy and the other's change by as much
@@ -326,7 +326,7 @@ loot_free() {
 	list=$(dc host "loot near $LOOT_NEAR"); vlist=$(dc vm "loot near $LOOT_NEAR")
 	for id in $LOOT_FREE_SKIP; do list=${list//ref=$id /ref=skipped }; done
 	if id=$(loot_pick "$list" "$vlist" container unowned); then echo "$id"; return 0; fi
-	rig_unhealed state "both: an unowned container near both players (the menu's legs)" \
+	rig_setup state "both: an unowned container near both players (the menu's legs)" \
 		"none within $LOOT_NEAR u of both in $LOOT_CELL or $LOOT_FREE_CELL: $(loot_kinds "$list" | cut -c1-200); set LOOT_FREE_CELL" >&2
 	return 1
 }
@@ -345,7 +345,7 @@ step_loot() {
 	[[ $vlist == near=* ]] || { rig_broken game "vm: lists the containers near it" "$(cut -c1-160 <<<"$vlist")"; return; }
 	echo "     host: $(cut -c1-600 <<<"$list")"
 	chest=$(loot_pick "$list" "$vlist" container) ||
-		{ rig_unhealed state "both: a container near both players" "none within $LOOT_NEAR u of both in $LOOT_CELL: $(loot_kinds "$list" | cut -c1-200)"; return; }
+		{ rig_setup state "both: a container near both players" "none within $LOOT_NEAR u of both in $LOOT_CELL: $(loot_kinds "$list" | cut -c1-200)"; return; }
 	loot_give vm "$g" "$LOOT_GOLD" && loot_trade vm put "$chest" "$g" "$LOOT_GOLD" && loot_trade host take "$chest" "$g" 5
 	if weapon=$(loot_find weapon); then
 		loot_give host "$weapon" 1 && loot_trade host put "$chest" "$weapon" 1 && loot_trade vm take "$chest" "$weapon" 1
@@ -377,7 +377,7 @@ step_loot() {
 		if creature=$(loot_pick "$list" "$vlist" npc); then
 			loot_body "$creature"
 		else
-			rig_unhealed state "both: a creature alive near both players" "none within $LOOT_BODY_NEAR u of both in $LOOT_BODY_CELL: $(loot_kinds "$list" | cut -c1-200)"
+			rig_setup state "both: a creature alive near both players" "none within $LOOT_BODY_NEAR u of both in $LOOT_BODY_CELL: $(loot_kinds "$list" | cut -c1-200)"
 		fi
 	fi
 
