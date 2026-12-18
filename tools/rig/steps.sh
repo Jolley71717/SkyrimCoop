@@ -158,9 +158,12 @@ placements() { field placed "$(dc "$1" standins)"; }      # how many times that 
 # the deleted ones too, which the game holds until it frees them (minutes, on the rig): leaving=0 does not come soon. What
 # must be 0 is the rest: leaving minus deleted (those still waiting for their disable, and those disabled and not yet
 # deleted, the "(disabled=" count).
+# A stand-in whose cell is not attached (held=) is out of sight: the mod leaves it to the game, which takes it with its
+# cell (Retire::MayTouch, the crash at the coc); it counts as gone.
 gone_in() {
-	local l d; l=$(field leaving "$1"); d=$(sed -n 's/.* deleted=\([0-9]*\)).*/\1/p' <<<"$1" | head -1)
-	[ "$(field players "$1")" = 0 ] && [ "$(field standins "$1")" = 0 ] && is_num "$l" && is_num "$d" && [ "$l" -eq "$d" ]
+	local l d h; l=$(field leaving "$1"); d=$(sed -n 's/.* deleted=\([0-9]*\)[ )].*/\1/p' <<<"$1" | head -1)
+	h=$(sed -n 's/.* held=\([0-9]*\)).*/\1/p' <<<"$1" | head -1); is_num "$h" || h=0
+	[ "$(field players "$1")" = 0 ] && [ "$(field standins "$1")" = 0 ] && is_num "$l" && is_num "$d" && [ "$l" -eq $((d + h)) ]
 }
 # space_in <where reply>: the space a player is in, "world <id>" outside, "cell <id>" inside (every interior reads
 # world=00000000, so two interiors are told apart by their cell); empty when not in the world
@@ -858,6 +861,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "gone: no friend, deleted ones held (leaving=3 deleted=3)" "$(gone_in "$G" && echo yes)" yes
 	t "gone: one disabled, not yet deleted, is not" "$(gone_in "${G/(disabled=0 deleted=3)/(disabled=1 deleted=2)}" || echo no)" no
 	t "gone: one waiting for its disable is not" "$(gone_in "${G/(disabled=0 deleted=3)/(disabled=0 deleted=2)}" || echo no)" no
+	H='players=0 standins=0 leaving=8 (disabled=0 deleted=7 held=1) lost=0 (back=0) driven speed=10'
+	t "gone: one held in a detached cell is out of sight (leaving=8 deleted=7 held=1)" "$(gone_in "$H" && echo yes)" yes
+	t "gone: one waiting and not held is not (held=0)" "$(gone_in "${H/held=1/held=0}" || echo no)" no
 	t "gone: a friend still there is not" "$(gone_in "${G/players=0/players=1}" || echo no)" no
 	t "gone: a stand-in still placed is not" "$(gone_in "${G/standins=0/standins=1}" || echo no)" no
 	t "gone: the 2026-11-22 rig reply after a leave" "$(gone_in 'players=0 standins=0 leaving=4 (disabled=0 deleted=4) driven speed=1 direction=1 channels=2 from=hook' && echo yes)" yes
