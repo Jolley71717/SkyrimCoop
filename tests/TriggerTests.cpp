@@ -159,3 +159,13 @@ TEST("server: a trigger's set-off goes to the others with its kind, not back to 
 	f.fake->Deliver(1, Protocol::Encode(Protocol::RefState{ .refId = 0x50, .open = Protocol::RefState::kYes }));  // then a door, to all
 	CHECK(CountOf(f.fake->TakeThrough(1, Type(MT::kRemoteRefState)), MT::kRemoteActivate) == 0);
 }
+
+TEST("triggers: an enter during a load is never said, and bShareTriggers off says none")
+{
+	CHECK(TriggerRules::Said(true, true));
+	// Put into one by a coc or a door while the loading screen is up: not a walk, nothing read near it.
+	CHECK(!TriggerRules::Said(true, false));
+	// bShareTriggers off (players' default): nothing said or read, in the world or not.
+	CHECK(!TriggerRules::Said(false, true));
+	CHECK(!TriggerRules::Said(false, false));
+}

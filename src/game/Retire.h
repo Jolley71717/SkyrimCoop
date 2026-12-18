@@ -20,12 +20,22 @@
 // And a stand-in whose 3D is still being loaded is not disabled until it is in, or a long while has passed: the loader
 // builds the graph of the actor it loads.
 //
+// Nor is one touched (disabled or deleted) while its cell is not attached, or while our player is not in the world (a
+// load: a coc, a door, a save loading). An actor's Disable (+6754E0) only queues a task (+6693D0, kind 0x50), which the
+// main thread runs at ProcessLists' next drain (+667270 -> +669920 -> the reference's own Disable, +2F2D70); that one
+// takes the actor's process down and makes it a new movement controller from its form id (+6A5360 -> +6B6F30). A
+// detached cell is the one a load unloads next, and the unload takes the run-time actors in it (id cleared, deleted, out
+// of the cell) while the queued task still holds one. The task then made the controller of an actor of id 0 and read
+// through its null actor (+7964D0, [rcx+0x1F8]): the host's crash of the full-8 rig run (2026-12-18), 16 ms after it
+// disabled a stand-in its player had left behind in a cell our player had just left with a coc. One in a detached cell
+// is left as it is: the game takes it with its cell (Lost, below), or it is disabled when its cell is attached again.
+//
 // No game here, so it is unit-tested.
 namespace Retire
 {
 	using Duration = std::chrono::steady_clock::duration;
 
-	// Longest wait for a stand-in's 3D to come in before it is disabled anyway (one whose cell is not loaded never has
+	// Longest wait for a stand-in's 3D to come in, its cell attached, before it is disabled anyway (one may never get
 	// any). Also how long a disabled one may keep its 3D before the log says so.
 	inline constexpr auto LOAD_WAIT = std::chrono::seconds(15);
 	// Marked for deletion no sooner than this after it was disabled, and only once this many ticks have run since: the
@@ -46,11 +56,22 @@ namespace Retire
 		Duration                sincePlaced{};
 		std::optional<Duration> sinceDisabled;  // since it was disabled on its way out (none: not yet)
 		std::uint64_t           ticksSinceDisabled = 0;
+		bool                    cellAttached = true;  // its parent cell is attached (no cell: not)
+		bool                    inWorld = true;       // our player is in the world: no load under way
 	};
+
+	// Whether the world lets a stand-in be disabled or deleted now (see the top).
+	[[nodiscard]] constexpr bool MayTouch(const Facts& a_facts)
+	{
+		return a_facts.cellAttached && a_facts.inWorld;
+	}
 
 	// What to do with a stand-in on its way out, now.
 	[[nodiscard]] constexpr Step Next(const Facts& a_facts)
 	{
+		if (!MayTouch(a_facts)) {
+			return Step::kWait;
+		}
 		if (!a_facts.sinceDisabled) {
 			return a_facts.has3D || a_facts.sincePlaced >= LOAD_WAIT ? Step::kDisable : Step::kWait;
 		}
