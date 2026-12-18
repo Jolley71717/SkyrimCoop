@@ -84,9 +84,14 @@ namespace Shots
 			std::uint64_t firsts = 0, oursSeen = 0, nativeEnded = 0, skipped = 0, candidatesDropped = 0, raced = 0;
 			std::uint64_t reaimed = 0, reaimedLate = 0;
 			float         aimErrMax = 0.0f, turnedMax = 0.0f, aimLeftMax = 0.0f;
+			// The nearest the last friend's shot launched here came to our player's middle, u (-1: none yet), read after
+			// each of its updates: a miss told from a hit the game made no hit of (the rig reads it when a stand-in's arrow
+			// at our player is not reported hitting it).
+			float         nearPlayer = -1.0f;
 			ShotRules::KindCounts nativeByKind;
 		};
 		HookCounts hookCounts;
+		Ident      lastLaunch{};  // the last friend's shot launched here (nearPlayer)
 
 		// Main thread only.
 		ShotRules::Outbox  outbox;
@@ -391,8 +396,17 @@ namespace Shots
 			if (const auto watcher = flightWatcher.load(std::memory_order_relaxed); watcher && a_this) {
 				watcher(a_this);  // before Left: the main thread does not end it while it is read
 			}
+			std::optional<float> closest;
+			if (const auto player = RE::PlayerCharacter::GetSingleton(); player && a_this) {
+				auto middle = player->GetPosition();
+				middle.z += 0.5f * player->GetHeight();
+				closest = a_this->GetPosition().GetDistance(middle);  // read for the record only: a torn read skews it, no more
+			}
 			std::scoped_lock l{ lock };
 			tracker.Left(step.ident);
+			if (closest && std::isfinite(*closest) && step.ident == lastLaunch && (hookCounts.nearPlayer < 0.0f || *closest < hookCounts.nearPlayer)) {
+				hookCounts.nearPlayer = *closest;
+			}
 			if (before) {
 				if (!step.fix) {
 					hookCounts.aimLeftMax = (std::max)(hookCounts.aimLeftMax, *before);
@@ -558,6 +572,8 @@ namespace Shots
 					hookCounts.raced += tracker.AddOurs(*p, aim, a_now) ? 1 : 0;
 					trackedCount.store(tracker.Count(), std::memory_order_relaxed);
 					hitBook.Launched(ShooterKey(actor.get()), base->GetFormID(), a_now);
+					lastLaunch = *p;
+					hookCounts.nearPlayer = -1.0f;
 				}
 			}
 			if (!p) {
@@ -877,6 +893,7 @@ namespace Shots
 				counts.endMissed, counts.untracked, tracked);
 			out += std::format(" | aim reaimed={} reaimedLate={} errMax={:.1f} turned={:.1f} left={:.1f}", shared.reaimed, shared.reaimedLate, shared.aimErrMax, shared.turnedMax,
 				shared.aimLeftMax);
+			out += std::format(" near={:.0f}", shared.nearPlayer);
 			out += std::format(" | hook firsts={} sight={} dropped={}", shared.firsts, sightSize, shared.candidatesDropped);
 			for (const auto& [player, stats] : perPlayer) {
 				out += std::format(" | from player={} in={} launched={} npcIn={} npcLaunched={}", player, stats.in, stats.launched, stats.npcIn, stats.npcLaunched);

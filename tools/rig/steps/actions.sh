@@ -283,6 +283,14 @@ act_harm_read() {
 	echo "${h%%/*} $(field magicRefused "$f") $(field casts "$f") $(field blows "$f") $(field damaged "$f") $(field undone "$f")"
 }
 
+# act_shots <watcher>: what its game did with its friend's last shot (dev `shots`: launched by kind, the hits, the aim
+# and near=, the nearest the last launch came to its player's middle, u; -1 for none launched): a miss from a hit the game
+# made nothing of
+act_shots() {
+	local s; s=$(dc "$1" shots)
+	awk 'BEGIN { RS = " [|] " } { sub(/\n$/, "") } $1 == "theirs" || $1 == "hits" || $1 == "aim" { printf "%s%s", (n++ ? "; " : ""), $0 }' <<<"$s" | cut -c1-400
+}
+
 # act_up_by <label> <before> <after> [fail|warn]: after is above before
 act_up_by() {
 	if is_num "$2" && is_num "$3" && [ "$3" -gt "$2" ]; then pass "$1" "$2 -> $3"; elif [ "${4:-fail}" = warn ]; then warn "$1" "${2:-?} -> ${3:-?}"; else fail "$1" "${2:-?} -> ${3:-?}"; fi
@@ -322,7 +330,11 @@ act_harm() {
 	act_try "$m" "$w" "$m looses an arrow at the $w's player" bow "trigger r 1 1500" || return 1
 	sleep 1  # the arrow's flight
 	read -r hp mr c b d u <<<"$(act_harm_read "$w")"
-	act_up_by "$m's arrow at the $w's player: the $w's stand-in's arrow hits it (blows=)" "$b0" "$b"
+	if is_num "$b0" && is_num "$b" && [ "$b" -gt "$b0" ]; then
+		pass "$m's arrow at the $w's player: the $w's stand-in's arrow hits it (blows=)" "$b0 -> $b"
+	else
+		fail "$m's arrow at the $w's player: the $w's stand-in's arrow hits it (blows=)" "${b0:-?} -> ${b:-?}; the $w's shots: $(act_shots "$w")"
+	fi
 	act_unharmed "$m's arrow at the $w's player: the $w's player keeps its health" "$hp0" "$hp" "$d0" "$d" "$u0" "$u"
 	act_draw "$m" "$w" "$m puts the bow away" 0
 }
@@ -433,6 +445,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "proof: stamina is not a cast's" "$(act_proof 'seen=none staminaSpent=0.0' 'seen=none staminaSpent=9.0' cast || echo none)" none
 	t "proof: nothing" "$(act_proof 'seen=attack:1 staminaSpent=1.0' 'seen=attack:1 staminaSpent=1.0' attack || echo none)" none
 	t "harm read: the watcher's health and its stand-in's deeds" "$(dc() { echo "$A"; }; act_harm_read host)" "120.0 3 1 2 0 0.0"
+	t "shots: what the watcher did with the last shot" "$(dc() { echo 'shots active=1 hooked=7/7 | theirs in=2 launched=2 byKind=arrow:2 | hits hit=0 onPlayer=0 | natives ended=1 | aim reaimed=1 reaimedLate=0 errMax=3.0 turned=0.0 left=0.2 near=41 | hook firsts=3'; }; act_shots host)" \
+		"theirs in=2 launched=2 byKind=arrow:2; hits hit=0 onPlayer=0; aim reaimed=1 reaimedLate=0 errMax=3.0 turned=0.0 left=0.2 near=41"
 
 	# the step's way, both games faked: the mover's pad presses make its game do that kind (seen=, stamina and magicka
 	# spent), its graph hear it, and the watcher's stand-in play it, as the plugin does. FA_MODE: ok, nohook (the mover's
