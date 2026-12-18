@@ -5,6 +5,7 @@
 #include "game/EntryHook.h"
 #include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
+#include "game/Shots.h"
 #include "game/VtableHook.h"
 #include "net/FormsCommand.h"
 
@@ -82,7 +83,7 @@ namespace StandInPeace
 		}
 
 		// Whether the engine's asking a_asker about a_other is turned away (PeaceRules::Refused); counted. Any thread.
-		bool Turned(Ask a_ask, const RE::Actor* a_asker, const RE::TESObjectREFR* a_other, bool a_friendsEffect = false)
+		bool Turned(Ask a_ask, const RE::Actor* a_asker, const RE::TESObjectREFR* a_other, bool a_friendsDeed = false)
 		{
 			const auto i = static_cast<std::size_t>(a_ask);
 			asked[i].fetch_add(1, std::memory_order_relaxed);
@@ -91,7 +92,7 @@ namespace StandInPeace
 			}
 			const bool askerIs = IsStandIn(a_asker);
 			const bool otherIs = IsStandIn(a_other);
-			if (!PeaceRules::Refused(askerIs, otherIs, a_friendsEffect)) {
+			if (!PeaceRules::Refused(askerIs, otherIs, a_friendsDeed)) {
 				return false;
 			}
 			refused[i].fetch_add(1, std::memory_order_relaxed);
@@ -109,9 +110,13 @@ namespace StandInPeace
 
 		bool CheckTarget(RE::Actor* a_this, RE::TESObjectREFR& a_target)
 		{
-			// Effects::Applying (thread_local): a friend's effect being put on an NPC we run, their stand-in its caster; Character's
-			// AddTarget (+6D7B90) asks the caster this before a hostile effect takes hold.
-			if (Turned(Ask::kTarget, a_this, &a_target, Effects::Applying())) {
+			// A friend's deed, not the stand-in's AI, so let through (PeaceRules::Refused):
+			// - Effects::Applying (thread_local): a friend's effect being put on an NPC we run, their stand-in its caster;
+			//   Character's AddTarget (+6D7B90) asks the caster this before a hostile effect takes hold.
+			// - Shots::InImpactOf (thread_local): the impacts of a friend's arrow launched here from their stand-in; the
+			//   projectile's impact (+802F40, ID 44218) asks its shooter this before it makes the hit (+6CD2F0, 38627).
+			//   Refused, a friend's arrow struck and never hit (the rig's arrow at a player, on every run till now).
+			if (Turned(Ask::kTarget, a_this, &a_target, Effects::Applying() || Shots::InImpactOf(a_this))) {
 				return false;
 			}
 			return originalCheckTarget(a_this, a_target);

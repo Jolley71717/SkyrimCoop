@@ -107,8 +107,9 @@ TEST("peace asks: a stand-in is no one's target, talker, crowd or threat, and as
 	CHECK(PeaceRules::Refused(true, false));   // the stand-in asked about anyone (getting into furniture, its own update runs)
 	CHECK(PeaceRules::Refused(true, true));    // one stand-in about another
 	CHECK(!PeaceRules::Refused(false, false));  // a wolf about our player, a guard about a bandit: untouched
-	// A friend's effect put on our NPC, their stand-in its caster: the engine's asking the stand-in about its target is the
-	// friend's deed, let through; never about another stand-in, nor anyone's asking about a stand-in.
+	// A friend's effect put on our NPC, their stand-in its caster, or the impact of a friend's arrow launched from their
+	// stand-in on our player or an NPC: the engine's asking the stand-in about its target is the friend's deed, let
+	// through; never about another stand-in, nor anyone's asking about a stand-in.
 	CHECK(!PeaceRules::Refused(true, false, true));
 	CHECK(PeaceRules::Refused(true, true, true));
 	CHECK(PeaceRules::Refused(false, true, true));

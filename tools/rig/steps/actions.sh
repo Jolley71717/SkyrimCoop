@@ -34,7 +34,7 @@
 #      The weapon drawn and put away is read on the stand-in itself (drawn=; a FAIL says its weaponState=, process=,
 #      responses=, equipLoad= and equipNudges=, and the run says its graph's weapon variables and active nodes), and a draw the stand-in had to be told again (drawFixes= up: the first did not hold) is a WARN.
 #   3. It deals nothing here: the mover walks up to the watcher's player with its virtual pad (`walkto` the stand-in of
-#      it, ACTIONS_REACH u), then turns and pitches its camera onto its chest with the right stick (`lookat <id> aim`,
+#      it, ACTIONS_REACH u, and back out first when nearer than ACTIONS_NEAREST), then turns and pitches its camera onto its chest with the right stick (`lookat <id> aim`,
 #      kept there until after the shout; a walk that does not get there, or a camera never within ACTIONS_AIM_OFF of
 #      it, is a rig fault), casts Flames at it (magicka spent,
 #      or a rig fault), then looses an arrow at it, then shouts at it. In the watcher's game, its stand-in cast
@@ -51,6 +51,7 @@
 ACTIONS_WAIT=${ACTIONS_WAIT:-5}       # s: for the stand-in to hold or play what its friend does
 ACTIONS_SETTLE=${ACTIONS_SETTLE:-2}   # s: after a press, for the mover's graph to have taken it
 ACTIONS_REACH=${ACTIONS_REACH:-150}   # u: how near the mover walks to the watcher's player before it casts and shoots
+ACTIONS_NEAREST=${ACTIONS_NEAREST:-100} # u: and no nearer: a cast from nearer leaves the hand at or in the watcher's player
 ACTIONS_AIM_OFF=${ACTIONS_AIM_OFF:-8}   # degrees: the mover's camera on the watcher's player's chest, either way, within this
 ACTIONS_AIM_WAIT=${ACTIONS_AIM_WAIT:-6} # s: for the right stick to bring the camera onto it (`lookat <id> aim`)
 ACTIONS_MAGICKA=${ACTIONS_MAGICKA:-1000}  # the mover's magicka (its base, set and filled from the console): Bound Bow costs
@@ -264,12 +265,30 @@ act_walk_near() {
 	[[ $r == walking* ]] || { rig_fault input "$label" "the $m's walkto refused: $r"; return 1; }
 	for ((k = 0; k < 25; k++)); do [[ $(dc "$m" walkto) == "not walking"* ]] && break; sleep 1; done
 	still "$m"
+	# Too near is no place to cast from either, and a walk only closes in (one begun nearer than ACTIONS_REACH ends where
+	# it began). The f9 run's VM ended 49 u off the host's player (f8's, 149 u), its hand about at the host's player's
+	# body: its Flames laid nothing on it (magicRefused 0 -> 0), where the host's, 62 u off, did (0 -> 16). It walks back
+	# out along the line between them to ACTIONS_REACH first (`walkto <x> <y>`: the pad, as any walk).
+	d=$(dist2 "$(pos_of "$m")" "$(standin_at "$m")")
+	if is_num "$d" && [ "$d" -lt "$ACTIONS_NEAREST" ]; then
+		local back
+		back=$(awk -v a="$(pos_of "$m")" -v b="$(standin_at "$m")" -v r="$ACTIONS_REACH" 'BEGIN {
+			split(a, p, " "); split(b, q, " "); dx = p[1] - q[1]; dy = p[2] - q[2]; l = sqrt(dx * dx + dy * dy)
+			if (l < 1) { dx = 1; dy = 0; l = 1 }
+			printf "%.0f %.0f\n", q[1] + dx / l * r, q[2] + dy / l * r }')
+		say "actions: the $m is $d u from the $w's player, nearer than $ACTIONS_NEAREST: it walks back out to $back (set-up)"
+		r=$(dc "$m" "walkto $back 0.5 30 10")
+		if [[ $r == walking* ]]; then
+			for ((k = 0; k < 12; k++)); do [[ $(dc "$m" walkto) == "not walking"* ]] && break; sleep 1; done
+		fi
+		still "$m"
+	fi
 	dc "$m" "lookat $sid aim" >/dev/null
 	wait_until "$ACTIONS_AIM_WAIT" act_aimed "$m"
 	look=$(dc "$m" lookat)
 	d=$(dist2 "$(pos_of "$m")" "$(standin_at "$m")")
-	if ! is_num "$d" || [ "$d" -gt $((ACTIONS_REACH * 2)) ] || ! act_aimed "$m"; then
-		rig_fault walk "$label" "the $m ended ${d:-?} u from the $w's player, its camera: ${look:-?} (within $ACTIONS_AIM_OFF degrees wanted)"
+	if ! is_num "$d" || [ "$d" -gt $((ACTIONS_REACH * 2)) ] || [ "$d" -lt "$ACTIONS_NEAREST" ] || ! act_aimed "$m"; then
+		rig_fault walk "$label" "the $m ended ${d:-?} u from the $w's player ($ACTIONS_NEAREST to $((ACTIONS_REACH * 2)) wanted), its camera: ${look:-?} (within $ACTIONS_AIM_OFF degrees wanted)"
 		dc "$m" "lookat stop" >/dev/null
 		return 1
 	fi
@@ -288,7 +307,7 @@ act_harm_read() {
 # made nothing of
 act_shots() {
 	local s; s=$(dc "$1" shots)
-	awk 'BEGIN { RS = " [|] " } { sub(/\n$/, "") } $1 == "theirs" || $1 == "hits" || $1 == "aim" { printf "%s%s", (n++ ? "; " : ""), $0 }' <<<"$s" | cut -c1-400
+	awk 'BEGIN { RS = " [|] " } { sub(/\n$/, "") } $1 == "theirs" || $1 == "hits" || $1 == "aim" { printf "%s%s", (n++ ? "; " : ""), $0 }' <<<"$s" | cut -c1-520
 }
 
 # act_up_by <label> <before> <after> [fail|warn]: after is above before

@@ -10,6 +10,7 @@
 namespace RE
 {
 	class Projectile;
+	class TESObjectREFR;
 }
 
 // Projectiles, the game's side (docs/DESIGN.md, "Projectiles"; the rules are src/game/ShotRules.h). Every projectile an
@@ -47,6 +48,12 @@ namespace Shots
 	// kDataLoaded; nullptr: none.
 	using FlightFn = void (*)(RE::Projectile*);
 	void WatchFlights(FlightFn a_watcher);
+
+	// Whether this thread is running the impacts of a friend's shot launched here (Projectile::ProcessImpacts, hooked
+	// for the seven classes) whose shooter is a_standIn. The engine asks the shooter whether what its arrow struck is a
+	// valid target (+802F40 -> CheckValidTarget) before it makes the hit: that asking is the friend's deed, not the
+	// stand-in's AI (StandInPeace lets it through). Any thread.
+	[[nodiscard]] bool InImpactOf(const RE::TESObjectREFR* a_standIn);
 
 	// Welcomed into a session as a_ourId.
 	void Started(std::uint32_t a_ourId);
