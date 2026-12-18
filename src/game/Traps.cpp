@@ -738,10 +738,12 @@ namespace Traps
 		}
 
 		// pick <kind|oneshot|any> [armed|spent] [radius]: the nearest trap of that kind of the load order, loaded, reading
-		// armed (the default) or spent: for the rig to walk to.
-		std::string PickCommand(const std::vector<std::string_view>& a_words)
+		// armed (the default) or spent: for the rig to walk to. picks (the same words): every such trap, nearest first, up to
+		// MAX_PICKS ("picks=N | line | line"): the rig takes the first the other's world holds so too, not only the nearest.
+		std::string PickCommand(const std::vector<std::string_view>& a_words, bool a_all)
 		{
-			constexpr auto USAGE = "error: usage: traps pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius]";
+			constexpr std::size_t MAX_PICKS = 20;
+			constexpr auto USAGE = "error: usage: traps pick|picks <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius]";
 			if (a_words.size() < 2 || a_words.size() > 4) {
 				return USAGE;
 			}
@@ -766,17 +768,23 @@ namespace Traps
 			if (!LocalPlayer::InWorld()) {
 				return "error: not in the world";
 			}
+			std::size_t count = 0;
+			std::string lines;
 			for (const auto& spot : FindNear(*radius)) {
 				const auto side = TrapRules::Armed(spot.look);
 				if (FormIds::IsRuntime(spot.ref->GetFormID()) || !Loaded(spot.ref) || spot.distance < 0.0f || !side || *side != wantArmed) {
 					continue;
 				}
 				const bool match = sort == "any" || (sort == "oneshot" && !Protocol::TrapToggles(spot.read.kind)) || sort == KindName(spot.read.kind);
-				if (match) {
+				if (match && !a_all) {
 					return Line(spot);
 				}
+				if (match && count < MAX_PICKS) {
+					++count;
+					lines += " | " + Line(spot);
+				}
 			}
-			return "none";
+			return a_all ? std::format("picks={}{}", count, lines) : "none";
 		}
 
 		// use <ref hex>: our player's activation of a trap within reach (the rig walks there first), as the activate key does:
@@ -840,8 +848,8 @@ namespace Traps
 		if (!words.empty() && words[0] == "near") {
 			return NearCommand(words);
 		}
-		if (!words.empty() && words[0] == "pick") {
-			return PickCommand(words);
+		if (!words.empty() && (words[0] == "pick" || words[0] == "picks")) {
+			return PickCommand(words, words[0] == "picks");
 		}
 		if (!words.empty() && words[0] == "use") {
 			return UseCommand(words);  // not under the state lock: an activation sends its events from inside the call
@@ -871,6 +879,6 @@ namespace Traps
 		if (words[0] == "ref") {
 			return RefCommand(words);
 		}
-		return "error: usage: traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>]";
+		return "error: usage: traps [near [radius] | pick|picks <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>]";
 	}
 }

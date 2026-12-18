@@ -17,6 +17,7 @@
 #     rig_fault walk|input|state "name" "reason"  # a check the rig could not make this time (RIG, not FAIL)
 #     healed "name" "how"                  # a rig state put right before a step (HEAL: no verdict, listed)
 #     rig_unhealed state "name" "reason"   # a rig state that stayed wrong: the step's checks not made (RIGFAULT, never a PASS)
+#     rig_setup state "name" "reason"      # a step's own scene not found: its legs not made (RIGFAULT), the breaker not tripped
 #     a_attempt_mark; a_attempt_rig; a_attempt_void [first]  # smoke.sh's one re-run of a step that met a rig fault
 #     a_summary                            # one screen: counts, every FAIL, RIGFAULT, RIG, HEAL, VOID and WARN, the times;
 #                                          # exits with the number of failed checks (0 = PASS)
@@ -74,7 +75,7 @@ warn() { record WARN "$1" "$2"; }
 # failures that proved nothing). A failure of the mod is a plain fail and never trips it.
 RIG_BREAK_AT=${RIG_BREAK_AT:-2}
 _rig_last_signal() { awk -F'\t' '($1=="FAIL" && index($4, "rig broken (") == 1) || ($1=="VOID" && index($4, "[was FAIL] rig broken (") == 1) || ($1=="RIGFAULT" && index($4, "rig fault (") == 1) {s=substr($4, index($4, "(") + 1); s=substr(s, 1, index(s, ")") - 1)} END{print s}' "$A_RESULTS" 2>/dev/null; }
-_rig_broken_count() { awk -F'\t' '($1=="FAIL" && index($4, "rig broken (") == 1) || ($1=="VOID" && index($4, "[was FAIL] rig broken (") == 1) || $1=="RIGFAULT" {n++} END{print n+0}' "$A_RESULTS" 2>/dev/null; }
+_rig_broken_count() { awk -F'\t' '($1=="FAIL" && index($4, "rig broken (") == 1) || ($1=="VOID" && index($4, "[was FAIL] rig broken (") == 1) || ($1=="RIGFAULT" && index($4, "rig fault (") == 1) {n++} END{print n+0}' "$A_RESULTS" 2>/dev/null; }
 _rig_stop() {  # _rig_stop <signal> [why]: the run ends here, its verdict FAIL
 	A_RIG_STOPPED=1
 	if [ -n "${2:-}" ]; then
@@ -102,6 +103,12 @@ healed() {  # healed <what> <how>
 rig_unhealed() {  # rig_unhealed <signal> <what> <reason>
 	record RIGFAULT "$2" "rig fault ($1), not healed: $3"
 	[ "$(_rig_broken_count)" -ge "$RIG_BREAK_AT" ] && [ -z "$A_RIG_STOPPED" ] && _rig_stop "$1"
+	return 0
+}
+# A step's own scene not found (no trap of the kind in its cells, nobody to pickpocket): its legs are not made (RIGFAULT,
+# listed with the rest) but the rig is sound, so the breaker does not count it and the run goes on to the next step.
+rig_setup() {  # rig_setup <signal> <what> <reason>
+	record RIGFAULT "$2" "rig set-up missing ($1), the step's legs not made: $3"
 	return 0
 }
 # An attempt at a step: a_attempt_mark before it; a_attempt_rig says whether it met a rig fault (prints the signals); and
@@ -392,6 +399,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	has "rig_unhealed: listed" "$o" "rig fault (state), not healed: vm: a box stays open"; has "rig_unhealed: VERDICT RIG" "$o" "VERDICT: RIG"
 	o=$(brk 'rig_unhealed state "s1" "x" >/dev/null; rig_unhealed state "s2" "y" >/dev/null; section b2')
 	hasnt "rig_unhealed: two stop the run" "$o" REACHED
+	o=$(brk 'rig_setup state "s1" "x" >/dev/null; rig_setup state "s2" "y" >/dev/null; rig_unhealed state "s3" "z" >/dev/null; section b2; echo REACHED')
+	has "rig_setup: a step's scene not found never trips the breaker, nor with one rig fault more" "$o" REACHED
+	o=$(brk 'rig_setup state "s1" "no trap" >/dev/null; pass "c" ok >/dev/null')
+	has "rig_setup: listed" "$o" "rig set-up missing (state), the step's legs not made: no trap"; has "rig_setup: VERDICT RIG" "$o" "VERDICT: RIG"
 	[ $bad -eq 0 ] && echo "assert.sh selftest: all ok" || echo "assert.sh selftest: FAILED"
 	rm -rf "$d" "$CHECKS"; exit $bad
 fi

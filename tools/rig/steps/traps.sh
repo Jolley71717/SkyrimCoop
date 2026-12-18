@@ -57,6 +57,7 @@ TRAPS_BEAR_CELLS=${TRAPS_BEAR_CELLS:-"WarehouseTraps HonningbrewMeadery02 Irkngt
 TRAPS_GEM_CELLS=${TRAPS_GEM_CELLS:-"WarehouseTraps HobsFallCave01 Valthume02"}           # ... for a soul gem in its trap
 TRAPS_WAIT=${TRAPS_WAIT:-20}      # s: a word is told, passed on and made (four batches a second, read four times a second)
 TRAPS_RADIUS=${TRAPS_RADIUS:-4000}  # how far the walker looks for a trap
+TRAPS_FIND_WAIT=${TRAPS_FIND_WAIT:-15}  # s at most: after a coc, each game asked again each second for a trap both worlds hold
 TRAPS_PAST=${TRAPS_PAST:-250}       # u: how far past a tripwire the walker walks on (its trigger is a few units across)
 TRAPS_APPROACH=${TRAPS_APPROACH:-250}  # u: how near a one-shot trap the walker comes before it walks on through it
 TRAPS_NEAR=${TRAPS_NEAR:-150}        # u: how near a bear trap or a soul gem the user comes to use it (the use reaches 250)
@@ -126,19 +127,37 @@ tr_god() {
 	healed "both: god mode $1 for the traps step (console tgm)" "a trap that goes off hits whoever walked into it"
 }
 
+# tr_lines <picks reply>: its traps, one line each ("picks=N | line | line"; a lone pick line is one)
+tr_lines() { if [[ $1 == picks=* ]]; then sed 's/ | /\n/g' <<<"$1" | tail -n +2; elif [[ $1 == ref=* ]]; then echo "$1"; fi; }
+
 # tr_pick <who> <sort> [armed|spent]: prints the nearest trap of that sort that game reads so, which the other's world
-# holds too, of the same base and kind, reading so too; 1 when there is none
+# holds too, of the same base and kind, reading so too; 1 when there is none. Each one that game lists (`traps picks`,
+# nearest first; a game without it gives its nearest only) is tried in turn, so one the other's world lacks or reads
+# otherwise (taken there already, its script not bound yet) passes it by. TR_PICK_WHY: why none, for the rig's line.
+TR_PICK_WHY=""
 tr_pick() {
-	local who=$1 sort=$2 want=${3:-armed} r ref base kind o
+	local who=$1 sort=$2 want=${3:-armed} r line ref base kind o mine=0
 	o=$(other "$who")
-	r=$(dc "$who" "traps pick $sort $want $TRAPS_RADIUS")
-	ref=$(tr_found "$r") || return 1
-	base=$(field base "$r"); kind=$(field kind "$r")
-	r=$(tr_ref "$o" "$ref")
-	tr_is "$r" base "$base" && tr_is "$r" kind "$kind" || return 1
-	if [ "$want" = armed ]; then tr_armed_reply "$r" || return 1; else tr_spent_reply "$r" || return 1; fi
-	echo "$ref"
+	r=$(dc "$who" "traps picks $sort $want $TRAPS_RADIUS")
+	[[ $r == picks=* ]] || r=$(dc "$who" "traps pick $sort $want $TRAPS_RADIUS")
+	TR_PICK_WHY="$who: none within $TRAPS_RADIUS u ($(cut -c1-80 <<<"$r"))"
+	while IFS= read -r line; do
+		ref=$(tr_found "$line") || continue
+		mine=$((mine + 1))
+		base=$(field base "$line"); kind=$(field kind "$line")
+		r=$(tr_ref "$o" "$ref")
+		if tr_is "$r" base "$base" && tr_is "$r" kind "$kind" && { if [ "$want" = armed ]; then tr_armed_reply "$r"; else tr_spent_reply "$r"; fi; }; then
+			echo "$ref"; return 0
+		fi
+		TR_PICK_WHY="$who: $mine $want, none so in $o's world; the last, $ref ($kind $base): $o reads $(cut -c1-140 <<<"$r")"
+	done < <(tr_lines "$r")
+	return 1
 }
+
+# tr_has <who> <sort> [armed|spent]: tr_pick found one (printing nothing). Asked through wait_until for TRAPS_FIND_WAIT after a
+# coc: a cell just entered has its references' scripts bound as their 3D loads, and a trap without its script reads as none
+tr_has() { tr_pick "$@" >/dev/null; }
+tr_both_bear() { tr_has host bear && tr_has vm bear; }
 
 # tr_walked <who>: waits for that game's walk to end (at most 25 s)
 tr_walked() { local k st; for ((k = 0; k < 50; k++)); do st=$(dc "$1" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done; still "$1"; sleep 1; }
@@ -218,8 +237,7 @@ tr_cell() {
 	local cell
 	for cell in $TRAPS_CELLS; do
 		doors_coc "$cell" || continue
-		sleep 3
-		"$@" && return 0
+		wait_until "$TRAPS_FIND_WAIT" "$@" && return 0
 		warn "both: an armed one-shot trap each may walk through in $cell" "host: $(dc host "traps pick oneshot armed $TRAPS_RADIUS" | cut -c1-120)"
 	done
 	return 1
@@ -356,12 +374,11 @@ tr_bear() {
 # here, or each of TRAPS_GEM_CELLS in turn (coc: console placement); 1 when none has one
 tr_gem_cell() {
 	local cell
-	tr_pick "$1" soulgem >/dev/null && return 0
+	tr_has "$1" soulgem && return 0
 	for cell in $TRAPS_GEM_CELLS; do
 		doors_coc "$cell" || continue
-		sleep 3
-		tr_pick "$1" soulgem >/dev/null && return 0
-		warn "$1: a soul gem in its magic trap both worlds hold in $cell" "$(dc "$1" "traps pick soulgem armed $TRAPS_RADIUS" | cut -c1-120)"
+		wait_until "$TRAPS_FIND_WAIT" tr_has "$1" soulgem && return 0
+		warn "$1: a soul gem in its magic trap both worlds hold in $cell" "$TR_PICK_WHY"
 	done
 	return 1
 }
@@ -404,28 +421,27 @@ step_traps() {
 		section "traps: a player who joins again hears what went off while it was away (the VM rejoins)"
 		tr_rejoin
 	else
-		rig_unhealed state "both: a cell of TRAPS_CELLS with an armed one-shot trap each may walk through" "$TRAPS_CELLS"
+		rig_setup state "both: a cell of TRAPS_CELLS with an armed one-shot trap each may walk through" "$TRAPS_CELLS"
 	fi
 
 	section "traps: a bear trap one player snaps shut or sets open is so in the other's world"
 	for cell in $TRAPS_BEAR_CELLS; do
 		doors_coc "$cell" || continue
-		sleep 3
-		if tr_pick host bear >/dev/null && tr_pick vm bear >/dev/null; then found=$cell; break; fi
-		warn "both: an open bear trap each may use in $cell" "host: $(dc host "traps pick bear armed $TRAPS_RADIUS" | cut -c1-120)"
+		if wait_until "$TRAPS_FIND_WAIT" tr_both_bear; then found=$cell; break; fi
+		warn "both: an open bear trap each may use in $cell" "$TR_PICK_WHY"
 	done
 	if [ -n "$found" ]; then
 		tr_bear host
 		tr_bear vm
 	else
-		rig_unhealed state "both: a cell of TRAPS_BEAR_CELLS with an open bear trap" "$TRAPS_BEAR_CELLS"
+		rig_setup state "both: a cell of TRAPS_BEAR_CELLS with an open bear trap" "$TRAPS_BEAR_CELLS"
 	fi
 
 	section "traps: a magic trap's soul gem one player takes is taken in the other's world, and that trap stops"
 	# Each way finds its own gem: the one the host took is gone from both worlds, and a cell may hold one gem only.
 	for w in host vm; do
 		if tr_gem_cell "$w"; then tr_gem "$w"
-		else rig_unhealed state "$w: a cell of TRAPS_GEM_CELLS with a soul gem in its magic trap both worlds hold" "$TRAPS_GEM_CELLS"; fi
+		else rig_setup state "$w: a cell of TRAPS_GEM_CELLS with a soul gem in its magic trap both worlds hold" "$TRAPS_GEM_CELLS"; fi
 	done
 
 	for w in host vm; do echo "     $w: $(dc $w traps | tr ' ' '\n' | grep -E '^(offmain|tracked|owned|waiting|made|verdicts|quieted|farToggles|standInNearer|ourUses|left|leftTold|dispatchFailed|refused|watchRefused|overflow)=' | tr '\n' ' ')"; done
@@ -590,6 +606,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "gem: one only taken out of the other's world (its trap still set, casting) fails" "$(grep -c '^FAIL vm: the soul gem 0002C001 the other took is disarmed' <<<"$o")" 1
 	fake 1; put vm 0002C001.off 1; o=$(run 15 tr_gem host)
 	t "gem: one the other's world holds taken already is no test (RIG), never FAIL" "$(verdicts "$o" | grep -c FAIL),$(grep -c '^RIG' <<<"$o")" 0,1
+	# picks: the nearest gem the other's world reads taken is passed by for the next it holds in its trap too
+	pk() { ( dc() { case "$2" in
+		"traps picks "*) [ "$PK" = old ] && echo "error: usage" || echo "picks=2 | ref=0002C001 base=0002E4F1 kind=soulgem look=armed dist=100 | ref=0002C002 base=0002E4F1 kind=soulgem look=armed dist=900" ;;
+		"traps pick "*) echo "ref=0002C001 base=0002E4F1 kind=soulgem look=armed dist=100" ;;
+		"traps ref 0002C001") echo "ref=0002C001 found=1 base=0002E4F1 kind=soulgem look=disarmed disabled=1" ;;
+		"traps ref 0002C002") echo "ref=0002C002 found=1 base=0002E4F1 kind=soulgem look=armed disabled=0" ;; esac; }
+		tr_pick host soulgem armed || echo "none: $TR_PICK_WHY" ); }
+	t "pick: the first of picks the other's world holds so too, not only the nearest" "$(pk)" 0002C002
+	t "pick: a game without picks: its nearest only, and why none" "$(PK=old pk | cut -c1-60)" "none: host: 1 armed, none so in vm's world; the last, 0002C0"
 
 	# the step is wired into the harness: in STEPS before final, a session step, in the default run
 	t "traps is a step, before final" "$(case " $STEPS " in *" traps "*"final "*) echo yes;; esac)" yes

@@ -175,7 +175,7 @@ quests_start() {
 	watcher=$(other "$doer")
 	for ((tries = 0; tries < QUESTS_PICKS; tries++)); do
 		if ! picked=$(quests_pick); then
-			rig_unhealed state "both: a shared quest neither game has started" "none in the VM's first $QUESTS_TRIES picks (passed over:${QUESTS_SKIP:- none}; $(dc vm 'quests pick 0' | cut -c1-80))"
+			rig_setup state "both: a shared quest neither game has started" "none in the VM's first $QUESTS_TRIES picks (passed over:${QUESTS_SKIP:- none}; $(dc vm 'quests pick 0' | cut -c1-80))"
 			return 1
 		fi
 		read -r quest stages <<<"$picked"
@@ -198,7 +198,7 @@ quests_start() {
 			quests_by_session "$watcher" "$quest's stage $s" "$before" "$pat"
 		return 0
 	done
-	rig_unhealed state "both: a shared quest whose first stage takes in the $doer" "$QUESTS_PICKS picks did not take:$QUESTS_SKIP"
+	rig_setup state "both: a shared quest whose first stage takes in the $doer" "$QUESTS_PICKS picks did not take:$QUESTS_SKIP"
 	return 1
 }
 

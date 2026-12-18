@@ -13,6 +13,10 @@
 
 PICK_TRIES=${PICK_TRIES:-4}
 PICK_NEAR=${PICK_NEAR:-4000}    # u: how far people are looked for
+# Tried in turn (coc: console placement, said) when nobody lives near both where the step begins: interiors whose
+# keepers live there (the Sleeping Giant's and the Bannered Mare's innkeepers).
+PICK_CELLS=${PICK_CELLS:-"RiverwoodSleepingGiantInn WhiterunBanneredMare"}
+PICK_FIND_WAIT=${PICK_FIND_WAIT:-15}  # s at most: after a coc, asked again each second for the people there (loaded as the cell is)
 
 # pick_people <host's loot near> <vm's loot near>: the living people (not creatures) loaded in both, nearest first
 pick_people() {
@@ -64,14 +68,31 @@ pick_once() {
 	return 0
 }
 
+# pick_here: PICK_PEOPLE, the people living near both players now (pick_people); 1 when there are none
+pick_here() { PICK_PEOPLE=$(pick_people "$(dc host "loot near $PICK_NEAR")" "$(dc vm "loot near $PICK_NEAR")"); [ -n "$PICK_PEOPLE" ]; }
+# pick_find: people near both: here, or in each of PICK_CELLS in turn (both put there with coc, said; PICK_MOVED set);
+# 1 when none has any
+PICK_MOVED=""
+pick_find() {
+	local cell
+	pick_here && return 0
+	for cell in $PICK_CELLS; do
+		doors_coc "$cell" || continue
+		PICK_MOVED=1
+		wait_until "$PICK_FIND_WAIT" pick_here && return 0
+		warn "both: a living person near both players in $cell" "none within $PICK_NEAR u"
+	done
+	return 1
+}
+
 step_pickpocket() {
 	local thief watcher who people tries done
 	section "pickpocket: what a player picks from a living person's pockets is gone in the other's game"
 	for thief in vm host; do
 		watcher=$(other "$thief"); tries=0; done=""
 		dc "$thief" 'console player.setav pickpocket 100' >/dev/null; dc "$thief" 'console player.setav sneak 100' >/dev/null
-		people=$(pick_people "$(dc host "loot near $PICK_NEAR")" "$(dc vm "loot near $PICK_NEAR")")
-		[ -n "$people" ] || { rig_unhealed state "both: a living person near both players" "none within $PICK_NEAR u"; return; }
+		pick_find || { rig_setup state "both: a living person near both players" "none within $PICK_NEAR u here nor in $PICK_CELLS"; break; }
+		people=$PICK_PEOPLE
 		for who in $people; do
 			[ $((tries += 1)) -le "$PICK_TRIES" ] || break
 			pick_once "$thief" "$watcher" "$who" && { done=1; break; }
@@ -79,6 +100,7 @@ step_pickpocket() {
 		[ -n "$done" ] || rig_fault input "$thief: picks a pocket" "nothing taken in $PICK_TRIES tries"
 		stand_up "$thief" || rig_fault input "$thief: stands up again" "menus shut and the left stick clicked, still: $(stand_why "$thief")"
 	done
+	[ -z "$PICK_MOVED" ] || doors_coc "$SMOKE_CELL"
 }
 
 # --- self-test ---------------------------------------------------------------------------------------------------
@@ -93,5 +115,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "pick_lost: the gold" "$(pick_lost "$A" "${A/:42:/:12:}")" "0000000F 30"
 	t "pick_lost: nothing" "$(pick_lost "$A" "$A")" ""
 	t "pick_lost: the last one of it" "$(pick_lost "$A" 'ref=000000A2 items=1 | 0000000F:42:misc:shared')" "00012EB7 1"
+	# pick_find: nobody here, the first cell empty too, the second has a person: both put there, a WARN for the first
+	find_fake() { ( FC=""; wait_until() { local t=$1; shift; "$@"; }; doors_coc() { FC=$1; }; warn() { echo "WARN $1"; }
+		dc() { [ "$FC" = B ] && echo "near=1 | ref=000000A2 $P" || echo "near=0"; }
+		PICK_CELLS="A B"; pick_find && echo "found $PICK_PEOPLE in $FC moved=$PICK_MOVED" ); }
+	t "pick_find: tried in each of PICK_CELLS until both find a person" "$(find_fake | tr '\n' ';')" "WARN both: a living person near both players in A;found 000000A2 in B moved=1;"
 	rm -rf "$d"; exit $bad
 fi

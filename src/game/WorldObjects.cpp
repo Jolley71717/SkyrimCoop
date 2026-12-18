@@ -82,6 +82,7 @@ namespace WorldObjects
 			std::uint64_t usesSent = 0;  // our player's uses of a mechanism
 			std::uint64_t usesMade = 0;  // a friend's, made here by their stand-in
 			std::uint64_t usesRefused = 0;
+			std::uint64_t usesHeld = 0;  // ... held a moment first, their stand-in not there yet (RefRules::Holds)
 			std::uint64_t asks = 0;      // every kept word asked for again (a load)
 			std::uint64_t notTaken = 0;  // our reports the server answered with a refusal (busy, full, refused)
 			std::uint64_t resent = 0;    // ... of them sent again (busy)
@@ -92,6 +93,15 @@ namespace WorldObjects
 		};
 		Counts      counts;
 		std::string lastRefused = "none";
+		// Friends' uses held a moment for their stand-in (RefRules::Holds), judged again each frame: since when each was heard.
+		struct HeldUse
+		{
+			Protocol::Activation use;
+			Clock::time_point    since;
+		};
+		std::vector<HeldUse>  heldUses;
+		constexpr std::size_t MAX_HELD_USES = 16;
+		void                  Use(const Protocol::Activation& a_use, std::optional<Clock::time_point> a_heldSince);
 
 		// ---- what a use did (UseRules; docs/DESIGN.md, "What a use did") ----
 		std::uint32_t         useSeq = 0;  // our player's uses of a mechanism, numbered from 1
@@ -1436,6 +1446,7 @@ namespace WorldObjects
 			mirror.Clear();
 			triggerRecent.Clear();
 			heldForRide.clear();
+			heldUses.clear();
 			loans.Clear();
 			{
 				std::lock_guard guard{ movesLock };
@@ -1483,6 +1494,10 @@ namespace WorldObjects
 		for (const auto& batch : capture.Due(now)) {
 			a_send(Protocol::Encode(batch));
 			++useCounts.effectBatches;
+		}
+		// Friends' uses held a moment for their stand-in (RefRules::Holds): judged again, made now or at last refused.
+		for (const auto& held : std::exchange(heldUses, {})) {
+			Use(held.use, held.since);
 		}
 		MakeEffects(now);
 		ReadLentMoves();
@@ -1557,6 +1572,13 @@ namespace WorldObjects
 
 	void Used(const Protocol::Activation& a_use)
 	{
+		Use(a_use, std::nullopt);
+	}
+
+	namespace
+	{
+	void Use(const Protocol::Activation& a_use, std::optional<Clock::time_point> a_heldSince)
+	{
 		const auto ref = RefRules::Shareable(a_use.refId) ? Find(a_use.refId) : nullptr;
 		// Their stand-in, in the world now (enabled, its 3D there): one on its way in or out uses nothing.
 		const auto shown = RemotePlayers::StandInOf(a_use.playerId);
@@ -1597,21 +1619,39 @@ namespace WorldObjects
 			return;
 		}
 		const auto facts = ref ? FactsOf(ref) : RefRules::Facts{};
+		const auto standInDistance = ref && standIn ? Distance(standIn, ref) : -1.0f;
 		const auto verdict = RefRules::JudgeUse({
 			.loaded = ref && ref->Is3DLoaded() && !ref->IsDisabled(),
 			.mechanism = RefRules::Of(facts).use,
 			.standIn = standIn != nullptr,
-			.standInDistance = ref && standIn ? Distance(standIn, ref) : -1.0f,
+			.standInDistance = standInDistance,
 			.trap = Traps::IsTrap(ref),
 		});
-		// Its effects (what it did in the user's game) are timed from now here, made or not: a use not made here is
-		// followed by its effects alone.
-		mirror.UseHeard(a_use.playerId, a_use.seq, Clock::now());
+		// Its effects (what it did in the user's game) are timed from when it was first heard here, made or not: a use not
+		// made here is followed by its effects alone.
+		const auto now = Clock::now();
+		if (!a_heldSince) {
+			mirror.UseHeard(a_use.playerId, a_use.seq, now);
+		}
 		listening.store(true, std::memory_order_relaxed);
 		if (verdict != RefRules::UseVerdict::kUse || refuseUses) {
+			// Refused only for where their stand-in is right now (none in the world yet, or still on its way after a
+			// jump): held and judged again each frame for a moment (RefRules::Holds). Its effects wait as for a use made
+			// here meanwhile, so the stand-in's run, if it comes, is not doubled by them.
+			if (!refuseUses && RefRules::Holds(verdict) && now - a_heldSince.value_or(now) < RefRules::USE_HOLD && heldUses.size() < MAX_HELD_USES) {
+				if (!a_heldSince) {
+					++counts.usesHeld;
+					mirror.MadeHere(a_use.playerId, a_use.seq);
+					logs::info("World: player {} used {:08X}; held a moment: {} (stand-in at {:.0f} u)", a_use.playerId, a_use.refId, RefRules::UseVerdictName(verdict),
+						standInDistance);
+				}
+				heldUses.push_back({ a_use, a_heldSince.value_or(now) });
+				return;
+			}
 			++counts.usesRefused;
 			lastRefused = verdict != RefRules::UseVerdict::kUse ? RefRules::UseVerdictName(verdict) : "dev refuse";
-			logs::info("World: player {} used {:08X}; not made here: {}", a_use.playerId, a_use.refId, lastRefused);
+			logs::info("World: player {} used {:08X}; not made here: {}{} (stand-in {}, at {:.0f} u)", a_use.playerId, a_use.refId, lastRefused,
+				a_heldSince ? " after it was held" : "", standIn ? "in the world" : shown ? "not in the world (disabled or no 3D)" : "none", standInDistance);
 			return;
 		}
 		// As the activate key does for a player, with the stand-in as the one who uses it: the mechanism's own script runs
@@ -1631,6 +1671,7 @@ namespace WorldObjects
 		++counts.usesMade;
 		logs::info("World: player {} used {:08X} ({}), use {}; their stand-in used it here{}", a_use.playerId, a_use.refId, RefRules::KindName(facts), a_use.seq,
 			a_use.lent.empty() ? "" : std::format(", holding {} lent item(s) while it does", a_use.lent.size()));
+	}
 	}
 
 	void HeardEffects(const Protocol::UseEffects& a_effects)
@@ -1687,13 +1728,13 @@ namespace WorldObjects
 			       // of them taken back out of a holder the session shares), effects=captured/cut/batches/early (our uses';
 			       // early: animations read before the tick began the watch), mirror=heard/matched/made/already/unloaded/
 			       // doubled/waiting/kind (friends' uses' effects here; doubled: our own run's repeats held back; kind: an
-			       // enable or disable not made for its kind)
-			       std::format(" lent={}/{}/{}/{}/{}/{}/{}/{} effects={}/{}/{}/{} mirror={}/{}/{}/{}/{}/{}/{}/{} notes={} refuse={} hooked={}",
+			       // enable or disable not made for its kind), usesHeld= friends' uses held a moment for their stand-in (RefRules::Holds)
+			       std::format(" lent={}/{}/{}/{}/{}/{}/{}/{} effects={}/{}/{}/{} mirror={}/{}/{}/{}/{}/{}/{}/{} notes={} refuse={} hooked={} usesHeld={}",
 					   Counted(useCounts.lentSent), Counted(useCounts.keptNamed), Counted(useCounts.lentHere), Counted(useCounts.lentBack),
 					   Counted(useCounts.lentGone), loans.Out(), Counted(useCounts.lentMoved), Counted(useCounts.lentUndone), Counted(capture.captured),
 					   Counted(capture.cut), Counted(useCounts.effectBatches), Counted(useCounts.early), Counted(seen.heard), Counted(seen.matched),
 					   Counted(useCounts.made), Counted(useCounts.already), Counted(useCounts.unloaded), Counted(seen.doubled), seen.waiting,
-					   Counted(useCounts.refusedKind), Counted(useCounts.notes), refuseUses ? 1 : 0, hooked ? 1 : 0) +
+					   Counted(useCounts.refusedKind), Counted(useCounts.notes), refuseUses ? 1 : 0, hooked ? 1 : 0, Counted(counts.usesHeld)) +
 			       // trigger areas: triggers=entered/said/paced/notShared/heard/ours/standIn/refused/dropped/hooks (our
 			       // player's walks into triggers, said, held within the report gap, of no shared class; friends' set-offs
 			       // heard, made here with our player or their stand-in, not made; stand-ins' own trigger events not sent to
