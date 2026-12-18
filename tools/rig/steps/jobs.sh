@@ -80,6 +80,8 @@ JOBS_TRIES=${JOBS_TRIES:-30}  # `quests runpick <class> <n>`: how many to look t
 JOBS_PICKS=${JOBS_PICKS:-5}   # picks the engine would not start in the game that starts it, before the step gives up (RIG)
 JOBS_SETTLE=${JOBS_SETTLE:-3}  # s: a job the step started must still run this long after (its start-up may stop it again)
 JOBS_SKIP=""                  # the quests picked already in this run (passed over by the next pick)
+JOBS_SELFEND=""               # jobs seen ending on their own scripts while a run held them: passed over by every later
+                              # pick (jobsreset's too), as a leg that needs the job to run on can't tell that end from ours
 JOBS_LOCS=0                   # 1 when both games can share locations (step 1)
 JOBS_B0=0                     # the VM's log lines saying it started JOB for the host's run, before the host started it
 JOBS_N0=0                     # ... saying so with N > 0 references given
@@ -139,7 +141,7 @@ jobs_pick() {
 		r=$(dc "$2" "quests runpick $1 $n $mode")
 		[[ $r == quest=* ]] || return 1
 		name=$(field quest "$r")
-		case " $JOBS_SKIP " in *" $name "*) continue ;; esac
+		case " $JOBS_SKIP $JOBS_SELFEND " in *" $name "*) continue ;; esac
 		jobs_still host "$name" && jobs_still vm "$name" || continue
 		echo "$name"; return 0
 	done
@@ -256,9 +258,31 @@ jobs_stop_leg() {
 	if is_num "$stops0" && is_num "$ended0" && is_num "$stops1" && is_num "$ended1"; then
 		expect_ge "vm: ended the run for the host's stop (stopsMade= + endedHere=)" $((stops1 + ended1)) $((stops0 + ended0 + 1))
 		echo "     vm: stopsMade=$stops0->$stops1 endedHere=$ended0->$ended1 norun=$(jobs_count vm norun)"
+		[ "$ended1" -gt "$ended0" ] && jobs_selfend "$job" "it stopped in the VM on its own before the host's stop reached it"
 	else fail "vm: ended the run for the host's stop (stopsMade= + endedHere=)" "stopsMade=${stops0:-?}->${stops1:-?} endedHere=${ended0:-?}->${ended1:-?}: $(dc vm quests | cut -c1-120)"; fi
 	expect_ge "vm: its log says $job stopped there for the host's stop" "$(quests_said vm "$pat")" $((${before:-0} + 1))
 	expect_eq "vm: the session's word on the run that ended is gone" "$(field session "$(dc vm "quest $job")")" -
+}
+
+# jobs_selfend <job> <why>: the job ends on its own scripts (MQGreybeardCall stops itself once its call is heard): no
+# later pick takes it
+jobs_selfend() {
+	case " $JOBS_SELFEND " in *" $1 "*) return 0 ;; esac
+	JOBS_SELFEND="$JOBS_SELFEND $1"
+	echo "     $1: $2: a job that ends itself, passed over by every later pick"
+}
+
+# jobs_rejoin_pick <job>: the rejoin leg with the job, or, when it ends itself (it would end in the host while the VM is
+# out), with another radiant job the host starts for it (stopped after)
+jobs_rejoin_pick() {
+	local job=$1 other
+	case " $JOBS_SELFEND " in *" $job "*) ;; *) jobs_rejoin_leg "$job"; return ;; esac
+	echo "     $job ends itself: the rejoin is made with another radiant job"
+	jobs_still host "$job" || dc host "console stopquest $job" >/dev/null
+	jobs_begin radiant host plain "" soft || return 1
+	other=$JOB
+	jobs_start_leg "$other" 0 && jobs_rejoin_leg "$other"
+	jobs_still host "$other" || dc host "console stopquest $other" >/dev/null
 }
 
 # jobs_again_leg <job>: the host starts the job again: a new run, and the VM runs it as that run, started for it
@@ -290,6 +314,7 @@ jobs_rejoin_leg() {
 	# a job whose own scripts end it (MQGreybeardCall stops itself once its call is heard) may end in the host while the
 	# VM is out: then there is no run left to take (the host's live=0), the pick's doing, not the mod's
 	if jobs_still host "$job"; then
+		jobs_selfend "$job" "it ended in the host on its own while the VM was out"
 		rig_fault state "host: $job still runs after the VM joined again" "it ended in the host on its own while the VM was out: $(jobs_line host "$job" | cut -c1-120); its log: $(log_since_mark host "Quests: .*$job" | tail -2 | cut -c1-140 | tr '\n' '|')"
 		return 1
 	fi
@@ -425,7 +450,15 @@ step_jobsreset() {
 	else rig_fault state "both: still in one session after the host's world is new" "host: $(dc host 'session status' | cut -c1-100); vm: $(dc vm 'session status' | cut -c1-100)"; return; fi
 	if wait_until "$JOBS_WAIT" _jobs_newer vm "Quests: the host.s world is new" "$w0"; then pass "vm: heard the host's world is new" "its log: 'the host's world is new'"
 	else fail "vm: heard the host's world is new" "log lines ${w0:-?}->$(quests_said vm "Quests: the host.s world is new")"; fi
-	jobs_orphan_check "$job" "$o0" "$l0" "the host's world is new (the host's run is in no world now)"
+	# a job whose own scripts end it may stop in the VM before the session's runs are judged again (START_WAIT after the
+	# VM heard the world is new): nothing is left over to stop then (StopOrphans passes over a quest that runs no more),
+	# the pick's doing, not the mod's
+	if jobs_still vm "$job" && [ "$(jobs_count vm orphansStopped)" = "$o0" ]; then
+		jobs_selfend "$job" "it stopped in the VM before the host's new world was judged"
+		rig_fault state "vm: $job still runs when the host's world is new" "it ended on its own scripts first, nothing left over to stop: $(jobs_line vm "$job" | cut -c1-120)"
+	else
+		jobs_orphan_check "$job" "$o0" "$l0" "the host's world is new (the host's run is in no world now)"
+	fi
 	jobs_still host "$job" || dc host "console stopquest $job" >/dev/null
 	place vm "jobsreset: the VM's player near the host's again (coc: console placement)" || true
 }
@@ -473,7 +506,7 @@ step_jobs() {
 				section "jobs: the job begun again is a new run, in the VM too"
 				if jobs_again_leg "$job"; then
 					section "jobs: the VM joins again and takes the job its game runs as the host's run"
-					jobs_rejoin_leg "$job"
+					jobs_rejoin_pick "$job"
 				fi
 			fi
 		fi
@@ -699,6 +732,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 1; fput vm BQ01 running 1; t "pick: one running in a game is passed over" "$(jobs_pick radiant host)" BQ02
 	fake 1; JOBS_SKIP=" BQ01 BQ02"; t "pick: one picked before is passed over" "$(jobs_pick radiant host)" BQ03
 	fake 1; JOBS_SKIP=" BQ01 BQ02 BQ03"; t "pick: none" "$(jobs_pick radiant host || echo none)" none
+	fake 1; JOBS_SKIP=""; JOBS_SELFEND=" BQ01"; t "pick: a job that ends itself is passed over" "$(jobs_pick radiant host)" BQ02
+	JOBS_SELFEND=""; jobs_selfend BQ01 x >/dev/null; jobs_selfend BQ01 x >/dev/null; t "selfend: said once" "$JOBS_SELFEND" " BQ01"
+	JOBS_SELFEND=""
 	fake 1; t "pick: a location job by its mode" "$(jobs_pick radiant host loc),$(jobs_pick radiant host event)" LQ01,EQ01
 
 	fake 1 BQ01; o=$(run 1 jobs_begin radiant host)

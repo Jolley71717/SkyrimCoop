@@ -106,6 +106,33 @@ ns_knows() { [ "$(dc "$1" "npcs spells knows $2 $3")" = knows=1 ]; }
 # are taken back: one it knew before the step keeps it).
 NS_KEY=""; NS_MLOCAL=""; NS_WLOCAL=""; NS_AIMED=""; NS_SELF=""; NS_SUMMON=""; NS_POWER=""; NS_ARMED=""; NS_TAUGHT=""
 
+# ns_take <runner> <watcher> <label> <runner's player id>: the runner runs no person the watcher shows (the watcher's
+# game came to the cell first and runs them all: NpcBook gives an NPC nobody runs to the first game that asks). The
+# runner's player talks to the nearest person the watcher runs (dev use: TESNPC::Activate, +3C05C0, the set-up), which
+# takes it over (NpcSync: the dialogue's speaker counts as a fight), and leaves the talk (b). NS_PICK: "<key> <runner's
+# local id> human" once the runner runs it; false when it did not take.
+NS_TAKE_WAIT=${NS_TAKE_WAIT:-15}  # s: the take-over to reach both books after the talk
+NS_PICK=""
+_ns_runs() { NS_PICK=$(sh_pick "$(npc_rows "$(dc "$1" 'npcs list')")" "$(npc_rows "$(dc "$2" 'npcs list')")" "$3" "$(pos_of "$1")" human); [ -n "$NS_PICK" ] && [[ $NS_PICK == "$4 "* ]]; }
+ns_take() {
+	local m=$1 w=$2 label=$3 mid=$4 wid other key mlocal r i
+	NS_PICK=""
+	wid=$(field player "$(dc "$w" 'session status')")
+	other=$(sh_pick "$(npc_rows "$(dc "$w" 'npcs list')")" "$(npc_rows "$(dc "$m" 'npcs list')")" "$wid" "$(pos_of "$m")" human)
+	[ -n "$other" ] || return 1
+	key=${other%% *}
+	mlocal=$(npc_col "$(npc_rows "$(dc "$m" 'npcs list')")" "$key" 14)
+	[[ $mlocal =~ ^[0-9A-F]{8}$ ]] || return 1
+	stand_up "$m" >/dev/null 2>&1 || true
+	r=$(dc "$m" "use $mlocal")
+	say "$label: set-up (dev use): the $m runs no person the $w shows; its player talks to the $w's $key (its copy $mlocal), which takes it over: '$r'"
+	sleep 2
+	for ((i = 0; i < 5; i++)); do in_world "$m" && break; dc "$m" 'pad button b' >/dev/null; sleep 1; done
+	if wait_until "$NS_TAKE_WAIT" _ns_runs "$m" "$w" "$mid" "$key"; then return 0; fi
+	say "$label: set-up: the talk did not take $key over: $(dc "$m" "npcs $key" | cut -c1-160)"
+	NS_PICK=""; return 1
+}
+
 # ns_setup <runner> <watcher> <label>: the person picked, the spells found, the copy taught, the runner's NPC armed;
 # false (a rig fault said) when the way cannot go on
 ns_setup() {
@@ -113,6 +140,7 @@ ns_setup() {
 	NS_KEY=""; NS_MLOCAL=""; NS_WLOCAL=""; NS_AIMED=""; NS_SELF=""; NS_SUMMON=""; NS_POWER=""; NS_TAUGHT=""
 	mid=$(field player "$(dc "$m" 'session status')")
 	pick=$(sh_pick "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" human)
+	if [ -z "$pick" ] && ns_take "$m" "$w" "$label" "$mid"; then pick=$NS_PICK; fi
 	if [ -z "$pick" ]; then rig_fault state "$label: a person the $m runs that the $w shows (set-up)" "$(dc "$m" npcs | cut -c1-200)"; return 1; fi
 	read -r NS_KEY NS_MLOCAL _ <<<"$pick"
 	NS_WLOCAL=$(npc_col "$(npc_rows "$(dc "$w" 'npcs list')")" "$NS_KEY" 14)
@@ -368,9 +396,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		dc() { case "$1 $2" in
 			"vm session status") echo "role=client connection=up welcomed=1 player=2" ;;
 			"vm where"|"host where") echo "cell=0000A1B2 world=0000003C pos=(100,200,0) modal=0" ;;
+			"host session status") echo "role=host connection=up welcomed=1 player=1" ;;
+			"vm use 0001A67C") [ "$FN_MODE" = taken ] && : > "$FN/taken"; echo used ;;
 			"vm npcs list") [ "$FN_MODE" = nopick ] && { echo "npcs=0"; return; }
+				[ "$FN_MODE" = taken ] && [ ! -e "$FN/taken" ] && { echo "npcs=1 | 0001A67C local=0001A67C owner=1 role=copy kind=human at=(100,200,0) dead=0 child=0 runner=1 mode=mirror"; return; }
 				echo 'npcs=1 | 0001A67C local=0001A67C owner=2 role=run kind=human at=(100,200,0) dead=0 child=0' ;;
-			"host npcs list") echo 'npcs=1 | 0001A67C local=0001A67C owner=2 role=copy kind=human at=(110,200,0) dead=0 child=0 runner=2 mode=mirror' ;;
+			"host npcs list") [ "$FN_MODE" = taken ] && [ ! -e "$FN/taken" ] && { echo "npcs=1 | 0001A67C local=0001A67C owner=1 role=run kind=human at=(110,200,0) dead=0 child=0"; return; }
+				echo 'npcs=1 | 0001A67C local=0001A67C owner=2 role=copy kind=human at=(110,200,0) dead=0 child=0 runner=2 mode=mirror' ;;
 			"vm npcs spells find aimed") echo 'spell id=0001C789 kind=aimed casting=ff name="Fireball"' ;;
 			"vm npcs spells find self") echo 'spell id=00012FCC kind=self casting=held name="Healing"' ;;
 			"vm npcs spells find summon") [ "$FN_MODE" = nofind ] && { echo "none: no summon spell"; return; }; echo 'spell id=000640B6 kind=summon casting=ff name="Conjure Familiar"' ;;
@@ -409,6 +441,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# hands (1), lacks (1), refused (1), ended (1), casts (1) and no more turned away than played (1)
 	t "way: all of it" "$(fake_ns ok)" "PASS:6 refuse=1"
 	t "way: no person is the rig's" "$(fake_ns nopick)" "RIG:1 refuse=1"
+	t "way: a person the host runs, taken over by the vm.s talk (set-up)" "$(NS_TAKE_WAIT=2 fake_ns taken)" "PASS:6 refuse=1"
 	t "way: no summon spell is the rig's" "$(fake_ns nofind)" "RIG:1 refuse=1"
 	t "way: no power skips the voice with a WARN (the guard's sword and shield never pass for spells)" "$(fake_ns nopower)" "PASS:6 WARN:1 refuse=1"
 	t "way: a refused arm is the rig's, and undone" "$(fake_ns noarm)" "RIG:1 refuse=1"

@@ -206,6 +206,49 @@ welcomed() { local s; s=$(dc "$1" 'session status'); [ "$(field welcomed "$s")" 
 joined_both() { welcomed vm && [ "$(field players "$(dc host 'session status')")" -ge 1 ] 2>/dev/null; }
 still() { dc "$1" 'walkto stop' >/dev/null; dc "$1" 'pad off' >/dev/null; }
 
+# ---- a walk up to a reference, round what stands in the way (pickups, traps) ------------------------------------------
+# walk_up <who> <ref> <near> <distfn> [timeout s] [tries]: that game's player walks up to the reference (walkto: real
+# movement with the virtual pad, never placed) until <distfn> <who> <ref> prints a distance within <near> (the reach the
+# step's use is measured by). walkto steers straight at its target, so a counter, a table, a rock or a wall stops it
+# ("stuck": no ground gained for 4 s): each walk that ends short is followed by a side step (walkto x y: 250 u across the
+# line to the reference, left then right in turn, from where the player stands; `ref <ref>` gives where it lies) and a
+# walk again, slower, up to <tries> walks. 0 once within <near>; 1 when not. WALK_END says how the last walk ended (the
+# walkto status) and WALK_DIST how far the player stood after it, for the caller's RIG.
+WALK_SIDESTEP=${WALK_SIDESTEP:-250}
+WALK_END=""; WALK_DIST=""
+# walk_wait <who> <s>: waits for that game's walk to end (at most s, and a little over); WALK_END its status
+walk_wait() { local k st=""; for ((k = 0; k < $2 * 2 + 4; k++)); do st=$(dc "$1" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done; WALK_END=${st#not walking; }; still "$1"; sleep 1; }
+# walk_side <px> <py> <tx> <ty> <d> <side 1|-1>: the point d units across the line from the player (px,py) to the target
+# (tx,ty), to its left (1) or right (-1), a quarter of d on toward the target, as whole units; nothing with no line
+walk_side() { awk -v px="$1" -v py="$2" -v tx="$3" -v ty="$4" -v d="$5" -v s="$6" 'BEGIN { dx = tx - px; dy = ty - py; l = sqrt(dx * dx + dy * dy); if (l < 1) exit 1; ux = dx / l; uy = dy / l; printf "%d %d\n", px - uy * d * s + ux * d / 4, py + ux * d * s + uy * d / 4 }'; }
+# walk_at <reply with at=(x,y,z)> / walk_pos <where reply with pos=(x,y,z)>: "x y z"
+walk_at() { sed -n 's/.*at=(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p' <<<"$1" | head -1; }
+walk_pos() { sed -n 's/.*pos=(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p' <<<"$1" | head -1; }
+walk_up() {
+	local who=$1 ref=$2 near=$3 distfn=$4 timeout=${5:-40} tries=${6:-4} n r speed radius p t to side=1
+	WALK_END=""; WALK_DIST=""
+	radius=$(awk -v n="$near" 'BEGIN { r = int(n * 0.6); if (r > 90) r = 90; if (r < 40) r = 40; print r }')
+	still "$who"; dc "$who" "lookat stop" >/dev/null
+	for ((n = 1; n <= tries; n++)); do
+		if [ "$n" = 1 ]; then speed=0.6; else speed=0.4; fi
+		r=$(dc "$who" "walkto $ref $speed $radius $timeout")
+		[[ $r == walking* ]] || { WALK_END="walkto replied '$r'"; return 1; }
+		walk_wait "$who" "$timeout"
+		WALK_DIST=$("$distfn" "$who" "$ref")
+		is_num "$WALK_DIST" && awk -v d="$WALK_DIST" -v n="$near" 'BEGIN { exit !(d >= 0 && d <= n) }' && return 0
+		[ "$n" = "$tries" ] && break
+		# Short of it: a side step round what stopped the walk, then the walk again.
+		read -r p <<<"$(walk_pos "$(dc "$who" where)")"; read -r t <<<"$(walk_at "$(dc "$who" "ref $ref")")"
+		# shellcheck disable=SC2086
+		if [ -n "$p" ] && [ -n "$t" ] && to=$(walk_side ${p% *} ${t% *} "$WALK_SIDESTEP" "$side"); then
+			r=$(dc "$who" "walkto $to 0.5 40 10")
+			[[ $r == walking* ]] && walk_wait "$who" 10
+		fi
+		side=$((-side))
+	done
+	return 1
+}
+
 # ---- no player is ever downed in a run ------------------------------------------------------------------------------
 # A player brought to 0 health in a session is downed (src/game/Downed.h): helped by nobody in DownRules::BLEED_OUT
 # (45 s) they die, and the host's death loads a save, which a run must never do. Every step that lets an NPC, a spell or
