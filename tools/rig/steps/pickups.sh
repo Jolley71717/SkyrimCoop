@@ -50,6 +50,9 @@ PICKUPS_FLORA_CELL=${PICKUPS_FLORA_CELL:-Riverwood}  # an exterior with plants (
 PICKUPS_WAIT=${PICKUPS_WAIT:-20}                     # s: a pickup is told, passed on and made (four batches a second)
 PICKUPS_RADIUS=${PICKUPS_RADIUS:-1500}               # how far the picker looks for an item
 PICKUPS_FLORA_RADIUS=${PICKUPS_FLORA_RADIUS:-4000}   # ... and for a plant
+PICKUPS_NEAR=${PICKUPS_NEAR:-150}                    # u: a walk up to a reference ends this near (the take reaches 250)
+PICKUPS_WALK=${PICKUPS_WALK:-40}                     # s at most: one walk up to it
+PICKUPS_WALKS=${PICKUPS_WALKS:-3}                    # walks up to it before the take is tried anyway
 PICKUPS_BOOK_TAKE=${PICKUPS_BOOK_TAKE:-"a x"}        # pad buttons tried in turn for Take in the Book Menu (each only while the
                                                      # menu is up and the book still there; b shuts it)
 
@@ -115,16 +118,27 @@ pk_pick() {
 	echo "$ref"
 }
 
-# pk_take <who> <ref>: that game's player walks up to the reference (walkto: real movement) and activates it (the dev
-# channel's take, refused out of reach). 1 and a RIG when it could not.
+# pk_take <who> <ref>: that game's player walks up to the reference (walkto: real movement, never placed) until it stands
+# within PICKUPS_NEAR of it (a walk that ends short, stuck on a table or a rock, or timed out, is walked again, slower and
+# nearer, up to PICKUPS_WALKS times), turns its camera onto it (`lookat <ref> aim`: the right stick, as damage.sh and
+# talk.sh do), and activates it (the dev channel's take, refused past its reach of 250 u). 1 and a RIG when it could not:
+# the last walk's end and how far the player stood are said.
 pk_take() {
-	local who=$1 ref=$2 r k st
-	r=$(dc "$who" "walkto $ref 0.3 70 20")
-	[[ $r == walking* ]] || { rig_fault input "$who: walks up to $ref" "walkto replied '$r'"; return 1; }
-	for ((k = 0; k < 50; k++)); do st=$(dc "$who" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done
-	still "$who"; sleep 1
+	local who=$1 ref=$2 r k st="" n dist="" speed radius
+	still "$who"; dc "$who" "lookat stop" >/dev/null
+	for ((n = 1; n <= PICKUPS_WALKS; n++)); do
+		if [ "$n" = 1 ]; then speed=0.6; radius=90; else speed=0.3; radius=50; fi
+		r=$(dc "$who" "walkto $ref $speed $radius $PICKUPS_WALK")
+		[[ $r == walking* ]] || { rig_fault input "$who: walks up to $ref" "walkto replied '$r'"; return 1; }
+		for ((k = 0; k < PICKUPS_WALK * 2 + 4; k++)); do st=$(dc "$who" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done
+		still "$who"; sleep 1
+		dist=$(field dist "$(pk_ref "$who" "$ref")")
+		is_num "$dist" && awk -v d="$dist" -v n="$PICKUPS_NEAR" 'BEGIN { exit !(d >= 0 && d <= n) }' && break
+	done
+	dc "$who" "lookat $ref aim" >/dev/null; sleep 1.5
 	r=$(dc "$who" "pickups take $ref")
-	[ "$r" = activated ] || { rig_fault walk "$who: takes $ref within reach" "'pickups take' replied '$r'"; return 1; }
+	dc "$who" "lookat stop" >/dev/null
+	[ "$r" = activated ] || { rig_fault walk "$who: takes $ref within reach" "'pickups take' replied '$r'; after $((n > PICKUPS_WALKS ? PICKUPS_WALKS : n)) walk(s) it stood ${dist:-?} u from it; the walk: ${st#not walking; }"; return 1; }
 	return 0
 }
 
@@ -421,6 +435,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			pickups) echo "installed=1 takes=$(get "$w" sent) takesNoRef=0 takesOtherBase=0 sent=$(get "$w" sent) harvestsSent=$(get "$w" harvestsSent) applied=$(get "$w" applied) asks=$(get "$w" asks) catchUps=$(get "$w" catchUps) judged=book:$(get "$w" book) offmain=0" ;;
 			"walkto "*) [ "${a[1]}" = stop ] && echo stopped || echo "walking to ${a[1]}" ;;
 			walkto) echo "not walking" ;;
+			"lookat stop") echo "stopped looking" ;;
+			"lookat "*) echo "looking at ${a[1]}" ;;
 			"pad off") echo off ;;
 			"pad button "*) fpress "$w" "${a[2]}" ;;
 			where) echo "cell=0000ABCD world=00000000 pos=(1,2,3) heading=0 speed=0 menus=HUD_Menu$([ "$(get "$w" menu)" = none ] || echo ",$(get "$w" menu)") modal=0" ;;

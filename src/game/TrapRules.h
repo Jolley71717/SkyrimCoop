@@ -49,6 +49,11 @@ namespace TrapRules
 	// Our player within this of a toggle (a bear trap) is the one who changed it: a change with nobody of ours near is a
 	// friend's stand-in's or an NPC's, told by the game where it happened.
 	inline constexpr float TOGGLE_REACH = 1024.0f;
+	// Our player activated a trap within this before a change of it (a bear trap snapped or set open, a soul gem taken):
+	// the change is ours, wherever a friend's stand-in stands. A stand-in activates nothing here; the bear trap's and the
+	// gem's scripts change in their OnActivate, which the game's Papyrus sink of TESActivateEvent sends (+9DB090), from the
+	// same event Traps.cpp's sink hears.
+	inline constexpr auto USE_CREDIT = std::chrono::seconds(10);
 	// No friend's stand-in in the trap's cell or space (Watch::Read).
 	inline constexpr float NO_STAND_IN = -1.0f;
 	// A move longer than this between two reads is a jump (a load door, a placement, a load): only where it is now counts.
@@ -273,7 +278,8 @@ namespace TrapRules
 	// call). A change is told when the trap read the other way for SETTLE first: a one-shot trap set and then spent, a
 	// bear trap snapped or set again with our player near. Never one this game made from a word within APPLY_QUIET, and
 	// never one with a friend's stand-in nearer to it than our player: that friend set it off (their stand-in walks the
-	// same path here a moment later), and their game tells it, so the session credits it to the one who did.
+	// same path here a moment later), and their game tells it, so the session credits it to the one who did; unless our
+	// player used it within USE_CREDIT (an activation: no stand-in activates anything here).
 	class Watch
 	{
 	public:
@@ -326,7 +332,8 @@ namespace TrapRules
 				++quieted;
 				return std::nullopt;  // ours, made from the session's word
 			}
-			if (StandInNearer(a_playerDistance, a_standInDistance)) {
+			const bool ourUse = s.usedAt && a_now - *s.usedAt < USE_CREDIT;
+			if (!ourUse && StandInNearer(a_playerDistance, a_standInDistance)) {
 				++standInNearer;
 				return std::nullopt;  // a friend's, told by their game
 			}
@@ -339,6 +346,16 @@ namespace TrapRules
 				return std::nullopt;  // a one-shot trap set again (a cell reset): each game's own
 			}
 			return PhaseOf(a_look);
+		}
+
+		// Our player activated a_ref just now (a bear trap snapped or set open, a soul gem taken): a change of it within
+		// USE_CREDIT is ours, wherever a friend's stand-in stands.
+		void Used(std::uint32_t a_ref, Clock::time_point a_now)
+		{
+			if (const auto it = seen.find(a_ref); it != seen.end()) {
+				it->second.usedAt = a_now;
+				++uses;
+			}
 		}
 
 		// This game made the session's word on a_ref just now.
@@ -373,6 +390,7 @@ namespace TrapRules
 		[[nodiscard]] std::uint64_t Quieted() const { return quieted; }
 		[[nodiscard]] std::uint64_t FarToggles() const { return farToggles; }
 		[[nodiscard]] std::uint64_t StandInsNearer() const { return standInNearer; }
+		[[nodiscard]] std::uint64_t Uses() const { return uses; }
 
 		// Whether a friend's stand-in is nearer to a trap than our player (our player out of its cell or space is farther
 		// than any stand-in in it).
@@ -392,12 +410,14 @@ namespace TrapRules
 			Clock::time_point                since{};  // ... since then
 			std::optional<bool>              settled;  // the side it held for SETTLE, until it changes
 			std::optional<Clock::time_point> appliedAt;
+			std::optional<Clock::time_point> usedAt;  // our player's last activation of it
 		};
 		std::unordered_map<std::uint32_t, Seen> seen;
 		std::uint64_t                           refused = 0;
 		std::uint64_t                           quieted = 0;
 		std::uint64_t                           farToggles = 0;
 		std::uint64_t                           standInNearer = 0;
+		std::uint64_t                           uses = 0;
 	};
 
 	// Our words, paced: a batch at most every PACE. A newer word on a queued trap replaces it.
