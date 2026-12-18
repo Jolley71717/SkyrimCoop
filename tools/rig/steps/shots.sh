@@ -79,7 +79,6 @@ SHOTS_END=${SHOTS_END:-16}         # s: every launch of a game ended by then (Sh
                                    # for a rune, which the save leg ends first)
 SHOTS_KINDS=${SHOTS_KINDS:-"missile flame beam lobber"}
 SHOTS_ONCE=${SHOTS_ONCE:-"arrow missile lobber"}   # the kinds one press launches one of (not a held stream)
-SHOTS_RUNE_DOWN=${SHOTS_RUNE_DOWN:-3}  # short pushes down of the right stick before a rune's cast: aimed at the ground (+5CE750)
 SHOTS_NPC_SPELL=${SHOTS_NPC_SPELL:-0001C789}       # Skyrim.esm's Fireball: what each NPC casts at the stand-in
 SHOTS_SUMMON_SPELL=${SHOTS_SUMMON_SPELL:-000204C3} # Skyrim.esm's Conjure Flame Atronach
 SHOTS_CLEAR=${SHOTS_CLEAR:-1000}                   # u: the runner's player walks this far from the NPCs' target
@@ -212,17 +211,23 @@ sh_crossbow() {
 	sh_bow "$m" "$w" "$m shoots a bolt" "$weapon" "$ammo" "trigger r 1 400"
 }
 
-# sh_look_down <who> <-0.5 down|0.5 up>: SHOTS_RUNE_DOWN short pushes of the right stick that way (npcs.sh's npcs_look);
-# down lets go of the camera's hold on the watcher's player first (`lookat stop`), up gives it back (`lookat <id> aim`)
-sh_look_down() {
-	local who=$1 y=$2 i sid
-	[ "$y" = -0.5 ] && dc "$who" "lookat stop" >/dev/null
-	for ((i = 0; i < SHOTS_RUNE_DOWN; i++)); do dc "$who" "pad stick r 0 $y 250" >/dev/null; sleep 0.6; done
-	if [ "$y" != -0.5 ]; then
-		sid=$(field standin "$(dc "$who" standins)")
-		[[ $sid =~ ^[0-9A-F]{8}$ ]] && [ "$sid" != 00000000 ] && dc "$who" "lookat $sid aim" >/dev/null
+# sh_look_ground <who> <down|up>: down turns and pitches its camera onto the ground just short of the feet of its stand-in
+# of the other player (`lookat <id> ground`, PadPlan GROUND_SHORT) for a rune; up gives it back to that player's chest
+# (`lookat <id> aim`). A target-location spell's projectile is launched only when the cast's pick is static, terrain
+# or ground (+5CE750, ID 34451: collision layers 1, 13, 17), never an actor: the f9 run's host stood 150 u off with its
+# crosshair on the stand-in (on=FF000F04), and the three fixed pushes down the right stick it then had left it on the
+# stand-in's legs: magicka spent, nothing launched, no lobber said. The VM, 204 u off, was pitched past the feet.
+sh_look_ground() {
+	local who=$1 way=$2 sid look
+	sid=$(field standin "$(dc "$who" standins)")
+	if ! [[ $sid =~ ^[0-9A-F]{8}$ ]] || [ "$sid" = 00000000 ]; then
+		say "shots: the $who has no stand-in to aim its camera by (set-up)"
+		return 0
 	fi
-	say "shots: the $who's camera $([ "$y" = -0.5 ] && echo "pitched down $SHOTS_RUNE_DOWN pushes for the rune (set-up)" || echo "back up on the other player (set-up)")"
+	if [ "$way" = down ]; then dc "$who" "lookat $sid ground" >/dev/null; else dc "$who" "lookat $sid aim" >/dev/null; fi
+	wait_until "$ACTIONS_AIM_WAIT" act_aimed "$who"
+	look=$(dc "$who" lookat)
+	say "shots: the $who's camera $([ "$way" = down ] && echo "on the ground short of the other player's feet for the rune" || echo "back up on the other player") (set-up; ${look:-?})"
 }
 
 # sh_spell_of <mover> <kind>: the spell of that kind the mover's load order has (taught to it, set-up); nothing: none
@@ -247,10 +252,10 @@ sh_spell() {
 	# A rune (a lobber of a target-location spell) is launched only at the ground: the engine's caster launches a
 	# target-location spell's projectile only when its aim's pick is static, terrain or ground (SE 1.7.104 +5CE750:
 	# collision layers 1, 13, 17), never at an actor, so one aimed at the stand-in spent its magicka and launched nothing.
-	[ "$kind" = lobber ] && sh_look_down "$m" -0.5
+	[ "$kind" = lobber ] && sh_look_ground "$m" down
 	sh_try "$m" "$w" "$m casts $spell ($kind)" "$kind" cast "trigger r 1 1500"
 	rc=$?
-	[ "$kind" = lobber ] && sh_look_down "$m" 0.5
+	[ "$kind" = lobber ] && sh_look_ground "$m" up
 	act_draw "$m" "$w" "$m lowers its hands" 0
 	return $rc
 }
@@ -376,7 +381,9 @@ shots_save() {
 	act_equip host vm right "$spell" "host readies the rune $spell" || return 0
 	act_draw host vm "host raises its hands for the rune" 1 || return 0
 	e0=$(sh_get vm flying endedSave)
+	sh_look_ground host down   # a rune leaves the hand only at the ground (+5CE750): the f9 run's, aimed anywhere, never did
 	act_press host "trigger r 1 1500"
+	dc host "lookat stop" >/dev/null
 	sleep "$SHOTS_SETTLE"
 	if ! wait_until "$SHOTS_WAIT" sh_field_up vm flying live 0; then
 		rig_fault state "shots save: a launch of the VM's lies when it saves (set-up)" "the VM has none live ($(sh_part "$(dc vm shots)" flying | cut -c1-200))"

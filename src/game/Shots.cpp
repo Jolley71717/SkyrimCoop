@@ -34,6 +34,9 @@ namespace Shots
 
 		// Projectile::UpdateImpl, the update of every projectile class (SE and AE; this plugin is not built for VR).
 		constexpr std::size_t UPDATE_SLOT = 0xAB;
+		// Projectile::ProcessImpacts, the next slot: Projectile's per-frame update (+7FA5D0, ID 44122) calls it after
+		// UpdateImpl returns, on the same thread, so the update hook does not cover it.
+		constexpr std::size_t IMPACTS_SLOT = 0xAC;
 		// The projectiles the hook saw at their first update, for the main thread to say (each said by the next frame).
 		constexpr std::size_t MAX_CANDIDATES = 256;
 		// Before a save, how long a launch of ours being updated right then is waited for (it is ended once that is over).
@@ -58,6 +61,13 @@ namespace Shots
 		} };
 		std::array<UpdateFn, CLASSES.size()> originals{};
 		std::size_t                          hooked = 0;
+
+		using ImpactsFn = bool (*)(RE::Projectile*);
+		std::array<ImpactsFn, CLASSES.size()> originalImpacts{};
+		std::size_t                           impactsHooked = 0;
+		// The shooter of the friend's shot launched here whose impacts this thread runs now (none: nullptr).
+		thread_local const RE::TESObjectREFR* impactShooter = nullptr;
+		std::atomic<std::uint64_t>            impactsRun{ 0 };  // impacts of friends' shots run with their shooter known
 		std::atomic<FlightFn>                flightWatcher{ nullptr };
 
 		std::atomic<bool>          active{ false };
@@ -430,6 +440,45 @@ namespace Shots
 			return { &UpdateHook<I>... };
 		}
 		const auto HOOKS = HooksFor(std::make_index_sequence<CLASSES.size()>{});
+
+		// The impacts of every projectile, after its update, on the thread that updates it. A friend's shot launched here
+		// from their stand-in: its shooter is known to this thread while they run. What the game does with each impact
+		// (+7FA910, ID 44123, reached from the arrow's +7DDEC0 (43697) through the missile's +7F2AB0 (44028)): a projectile
+		// with weapon damage or a spell, shot by an actor, that struck an actor, is a hit made by +802F40 (44218) only if
+		// the shooter finds that actor a valid target (Actor::CheckValidTarget, slot 0xD6, +6C9340 (38560) for Character;
+		// it then hits through +6CD2F0 (38627): HitData +7F0030, the hit event). StandInPeace refuses every target a
+		// stand-in's AI asks about, so before this every arrow of a friend's struck our player and made no hit: the rig's
+		// near=28 with blows unchanged, on every run. The question is the friend's shot's, not the stand-in's AI's.
+		template <std::size_t I>
+		bool ImpactsHook(RE::Projectile* a_this)
+		{
+			RE::NiPointer<RE::TESObjectREFR> shooter;
+			if (a_this && active.load(std::memory_order_relaxed) && trackedCount.load(std::memory_order_relaxed) > 0) {
+				bool ours = false;
+				{
+					std::scoped_lock l{ lock };
+					ours = tracker.IsOurs(IdentOf(a_this));
+				}
+				if (ours) {
+					shooter = a_this->GetProjectileRuntimeData().shooter.get();  // its handle, read outside our lock
+				}
+			}
+			if (!shooter) {
+				return originalImpacts[I](a_this);
+			}
+			impactsRun.fetch_add(1, std::memory_order_relaxed);
+			const auto before = std::exchange(impactShooter, shooter.get());
+			const bool result = originalImpacts[I](a_this);
+			impactShooter = before;
+			return result;
+		}
+
+		template <std::size_t... I>
+		constexpr std::array<ImpactsFn, sizeof...(I)> ImpactHooksFor(std::index_sequence<I...>)
+		{
+			return { &ImpactsHook<I>... };
+		}
+		const auto IMPACT_HOOKS = ImpactHooksFor(std::make_index_sequence<CLASSES.size()>{});
 
 		// What the game reports each projectile hit: put on the launch of ours it was (the hit book).
 		struct HitSink final : RE::BSTEventSink<RE::TESHitEvent>
@@ -885,7 +934,8 @@ namespace Shots
 			out += std::format(" | theirs in={} launched={} byKind={} dual={} late={} inboxDropped={} queued={} noShooter={} far={} unknown={} full={} launchFailed={} runByUs={} unmirrored={}",
 				counts.in, counts.launched.Total(), counts.launched.Line(), counts.launchedDual, inbox.late, inbox.dropped, inbox.Size(), counts.noShooter, counts.tooFar, counts.unknown,
 				counts.full, counts.launchFailed, counts.runByUs, counts.unmirrored);
-			out += std::format(" | hits hit={} onPlayer={} again={} againOnPlayer={} echoes={}", hits.hits, hits.onPlayer, hits.hitsAgain, hits.onPlayerAgain, hits.echoes);
+			out += std::format(" | hits hit={} onPlayer={} again={} againOnPlayer={} echoes={} impacts={} impactsHooked={}/{}", hits.hits, hits.onPlayer, hits.hitsAgain,
+				hits.onPlayerAgain, hits.echoes, impactsRun.load(std::memory_order_relaxed), impactsHooked, CLASSES.size());
 			out += std::format(" | natives ended={} byKind={} skipped={} ending={} survived={} lingering={}", shared.nativeEnded, shared.nativeByKind.Line(), shared.skipped, endingSize,
 				counts.survived, counts.lingering);
 			out += std::format(" | flying oursSeen={} raced={} pending={} live={} liveArrows={} gone={} endedStuck={} endedOld={} endedSave={} endWaits={} endMissed={} untracked={} tracked={}",
@@ -909,9 +959,15 @@ namespace Shots
 			if (VtableHook::Slot<UpdateFn>(vtable.address(), UPDATE_SLOT, HOOKS[i], originals[i], "Shots", CLASSES[i].what)) {
 				++hooked;
 			}
+			if (VtableHook::Slot<ImpactsFn>(vtable.address(), IMPACTS_SLOT, IMPACT_HOOKS[i], originalImpacts[i], "Shots", "projectile impacts")) {
+				++impactsHooked;
+			}
 		}
 		if (hooked < CLASSES.size()) {
 			logs::warn("Shots: {} of {} projectile classes hooked: the others' projectiles of the rest are neither said nor shown", hooked, CLASSES.size());
+		}
+		if (impactsHooked < CLASSES.size()) {
+			logs::warn("Shots: {} of {} projectile classes' impacts hooked: a friend's arrow launched here from the rest hits no one", impactsHooked, CLASSES.size());
 		}
 		if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
 			events->AddEventSink<RE::TESHitEvent>(&hitSink);
@@ -922,6 +978,8 @@ namespace Shots
 	bool AllHooked() { return hooked == CLASSES.size(); }
 
 	void WatchFlights(FlightFn a_watcher) { flightWatcher.store(a_watcher, std::memory_order_relaxed); }
+
+	bool InImpactOf(const RE::TESObjectREFR* a_standIn) { return a_standIn && impactShooter == a_standIn; }
 
 	void Started(std::uint32_t a_ourId)
 	{

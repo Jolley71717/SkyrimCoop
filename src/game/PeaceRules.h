@@ -124,14 +124,18 @@ namespace PeaceRules
 	// one's to talk to, watch or flee from, and asks none of that of anyone itself (its AI never runs; while the engine
 	// gets it into or out of furniture its own update does run, a few seconds, and it must pick no fight then either).
 	// Every other actor's asking about every other is the engine's, as it was.
-	// a_friendsEffect: Effects is putting on an NPC we run what a friend's game dealt (their poison, their enchantment, an
-	// effect they made), that friend's stand-in named its caster. Character's AddTarget (+6D7B90) asks the caster whether
-	// its target is a valid one (CheckValidTarget, slot 0xD6) before a hostile effect takes hold: refused there, every
-	// friend's hostile effect was refused by the game (`effects` refusedByGame=). That asking is the friend's deed, not
-	// the stand-in's AI: let through to the engine (+6C9340: an actor in no fight finds any target valid).
-	[[nodiscard]] constexpr bool Refused(bool a_askerIsStandIn, bool a_otherIsStandIn, bool a_friendsEffect = false)
+	// a_friendsDeed: the asking is a friend's deed done here through their stand-in, not the stand-in's AI: let through to
+	// the engine (+6C9340, ID 38560: an actor in no fight finds any target valid), when what it asks about is no stand-in.
+	// - Effects is putting on an NPC we run what a friend's game dealt (their poison, their enchantment, an effect they
+	//   made), that friend's stand-in named its caster. Character's AddTarget (+6D7B90) asks the caster whether its target
+	//   is a valid one (CheckValidTarget, slot 0xD6) before a hostile effect takes hold: refused there, every friend's
+	//   hostile effect was refused by the game (`effects` refusedByGame=).
+	// - The impacts of a friend's arrow launched here from their stand-in (Shots): a projectile's impact on an actor
+	//   (+802F40, ID 44218) asks its shooter the same before it makes the hit (+6CD2F0, 38627): refused there, a friend's
+	//   arrow struck and never hit. What the hit takes is given back (RemotePlayers: a stand-in deals nothing here).
+	[[nodiscard]] constexpr bool Refused(bool a_askerIsStandIn, bool a_otherIsStandIn, bool a_friendsDeed = false)
 	{
-		if (a_friendsEffect && a_askerIsStandIn && !a_otherIsStandIn) {
+		if (a_friendsDeed && a_askerIsStandIn && !a_otherIsStandIn) {
 			return false;
 		}
 		return a_askerIsStandIn || a_otherIsStandIn;
