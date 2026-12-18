@@ -133,6 +133,7 @@ namespace NpcSync
 			bool                  saidLook = false;
 			Protocol::PlayerState lastDrawn;
 			bool                  hasDrawn = false;
+			std::uint64_t         waitPlaced = 0;  // frames placed while the furniture held it only waiting by, far off its runner (NpcRules::FurnitureHolds)
 			std::uint64_t         drawn = 0;
 			std::uint64_t         played = 0;   // runner's events its graph took
 			std::uint64_t         refused = 0;  // runner's events its graph turned away
@@ -3041,7 +3042,16 @@ namespace NpcSync
 			}
 			return false;
 		}
-		const bool seated = Riding::Seated(a_actor) || Furniture::Held(a_actor);
+		const bool riding = Riding::Seated(a_actor);
+		const bool furnitureHeld = !riding && Furniture::Held(a_actor);
+		// In furniture, getting in or out as the engine has it (its sit state not normal), or only waiting by the furniture
+		// its runner is in: then held only near its runner (NpcRules::FurnitureHolds).
+		bool inFurniture = false;
+		if (furnitureHeld) {
+			const auto actorState = a_actor->AsActorState();
+			inFurniture = !actorState || actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
+		}
+		bool seated = riding || furnitureHeld;
 		{
 			std::scoped_lock l{ copyLock };
 			const auto       byActor = copyByActor.find(a_actor);
@@ -3057,6 +3067,11 @@ namespace NpcSync
 			sample = copy.buffer.Sample(now);
 			if (!sample) {
 				return false;
+			}
+			if (furnitureHeld) {
+				const auto p = a_actor->GetPosition();
+				seated = NpcRules::FurnitureHolds(true, inFurniture, std::hypot(p.x - sample->state.x, p.y - sample->state.y, p.z - sample->state.z));
+				copy.waitPlaced += seated ? 0 : 1;
 			}
 			copy.air.See((sample->state.flags & Protocol::kJumping) != 0, copy.buffer.PathVelocity(now)[2]);
 			step = Gait::Next(copy.shown, sample->state, sample->held, copy.air, RemotePlayers::SwimsAsMode(a_actor));
@@ -3542,9 +3557,9 @@ namespace NpcSync
 						w.right && w.left ? std::string{ "ok" } : std::format("{}/{}", w.right ? "ok" : "differs", w.left ? "ok" : "differs"), w.ammo ? "ok" : "differs", c.gearLacks,
 						w.Complete(c.gearLacks) ? 1 : 0);
 				}
-				out += std::format(" runner={} mode={} target={} apart={} base={:08X} states={} drawn={} played={} refused={} walkRefused={}{} refusedLast={} drawAsks={} drawFixes={} gear={} geared={}{} graphSpeed={} twin={} adopted={}",
+				out += std::format(" runner={} mode={} target={} apart={} base={:08X} states={} drawn={} played={} refused={} walkRefused={}{} refusedLast={} drawAsks={} drawFixes={} gear={} geared={}{} graphSpeed={} twin={} adopted={} waitPlaced={}",
 					c.feed.runner, NpcRules::ModeName(c.mode), target, apart, c.base, c.buffer.snapshots.size(), c.drawn, c.played, c.refused, c.walkRefused,
-					c.lastRefused.empty() ? "" : " last=" + c.lastRefused, c.refusedRecent.Line(), c.drawFix.asks, c.drawFix.fixes, c.gear ? 1 : 0, c.geared ? 1 : 0, wears, hasSpeed ? std::format("{:.0f}", graphSpeed) : "none", c.twin ? 1 : 0, adopted.contains(c.actorId) ? 1 : 0);
+					c.lastRefused.empty() ? "" : " last=" + c.lastRefused, c.refusedRecent.Line(), c.drawFix.asks, c.drawFix.fixes, c.gear ? 1 : 0, c.geared ? 1 : 0, wears, hasSpeed ? std::format("{:.0f}", graphSpeed) : "none", c.twin ? 1 : 0, adopted.contains(c.actorId) ? 1 : 0, c.waitPlaced);
 			}
 		}
 		return out;

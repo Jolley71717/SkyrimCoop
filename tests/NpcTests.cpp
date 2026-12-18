@@ -655,6 +655,17 @@ TEST("npc rules: a copy follows its runner only with a recent state in our playe
 	CHECK(ModeName(Mode::kFar) == "far");
 }
 
+TEST("npc rules: a copy waiting by its runner's furniture is held only near its runner, one in furniture always")
+{
+	using namespace NpcRules;
+	CHECK(!FurnitureHolds(false, false, 0.0f));
+	CHECK(!FurnitureHolds(false, true, 0.0f));
+	CHECK(FurnitureHolds(true, true, 250.0f));  // in it, or getting in or out: the engine and the marker place it
+	CHECK(FurnitureHolds(true, false, WAIT_BY_MOST));
+	CHECK(!FurnitureHolds(true, false, WAIT_BY_MOST + 1.0f));  // waiting by it, far off its runner: placed
+	CHECK(!FurnitureHolds(true, false, 252.0f));
+}
+
 TEST("npc protocol: a graph's flight values are packed to their units, and a value the graph cannot hold is 0 or held at the end")
 {
 	CHECK(Protocol::PackGraphValue(0.5f, Protocol::GRAPH_DELTA_SCALE) == 500);

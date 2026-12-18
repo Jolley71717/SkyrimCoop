@@ -261,6 +261,19 @@ namespace NpcRules
 		return Mode::kMirror;
 	}
 
+	// A copy the furniture holds (Furniture::Held: not placed by its runner's states) only waiting by the furniture its
+	// runner is in, not in it (its sit state normal: ActorState's word at +8, bits 14-17, as SetSitSleepState +6C2CC0
+	// writes it), stays held only within WAIT_BY_MOST of where its runner is. Farther, it is placed where its runner is
+	// (in its runner's furniture's spot, standing, until a way in takes), and held there from then on. Held where it
+	// stood, it was left up to Furniture's HOLD_RADIUS (256 u) off its runner for as long as no way in took: every round
+	// tried (3 x 8 s, 5 s apart), or for good when they were given up, or when the furniture is not here (the rig saw
+	// copies 59-252 u off their seated runners and off where they were drawn).
+	inline constexpr float WAIT_BY_MOST = 32.0f;
+	[[nodiscard]] constexpr bool FurnitureHolds(bool a_held, bool a_inFurniture, float a_fromRunner)
+	{
+		return a_held && (a_inFurniture || a_fromRunner <= WAIT_BY_MOST);
+	}
+
 	// ---- a flyer's crash ----
 
 	// A flyer that dies in the air (a dragon shot down) falls and slides along the ground before it lies still, in its
