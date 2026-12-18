@@ -8,6 +8,7 @@
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/Traps.h"
+#include "Config.h"
 #include "game/TriggerEvents.h"
 #include "game/TriggerRules.h"
 #include "game/UseRules.h"
@@ -518,7 +519,7 @@ namespace WorldObjects
 		{
 			static RE::BSEventNotifyControl Thunk(RE::BSTEventSink<E>* a_this, const E* a_event, RE::BSTEventSource<E>* a_source)
 			{
-				if (a_event && a_event->caster && a_event->target && RemotePlayers::AnyStandIn() && RemotePlayers::IsStandInId(a_event->target->GetFormID()) &&
+				if (a_event && a_event->caster && a_event->target && Config::Get().shareTriggers && RemotePlayers::AnyStandIn() && RemotePlayers::IsStandInId(a_event->target->GetFormID()) &&
 					TriggerRules::DropStandInEvent(true, TriggerClassOf(a_event->caster.get()))) {
 					++triggerCounts.dropped;
 					return RE::BSEventNotifyControl::kContinue;
@@ -1085,6 +1086,9 @@ namespace WorldObjects
 		void LookTrigger(const Event& a_event, const SendFn& a_send, Clock::time_point a_now)
 		{
 			++triggerCounts.entered;
+			if (!Config::Get().shareTriggers) {  // bShareTriggers off: our walks stay ours (counted as entered only)
+				return;
+			}
 			const auto at = a_event.read ? a_event.at : a_now;
 			if (!triggerRecent.Entered(a_event.ref, at)) {
 				return;
@@ -1562,6 +1566,11 @@ namespace WorldObjects
 			// it, else with their stand-in; its effects in their game are timed from now, made here or not.
 			const auto now = Clock::now();
 			++triggerCounts.heard;
+			if (!Config::Get().shareTriggers) {  // bShareTriggers off: a friend's walk is not set off here
+				++triggerCounts.refused;
+				lastTrigger = "off (bShareTriggers)";
+				return;
+			}
 			const auto verdict = TriggerRules::Judge({
 				.loaded = TriggerHere(ref),
 				.trigger = ref ? TriggerClassOf(ref) : TriggerRules::Class::kRuntime,

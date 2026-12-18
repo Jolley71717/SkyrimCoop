@@ -47,6 +47,9 @@ namespace Settings
 		// Map markers a friend discovers in the session go on our map, ready for fast travel, and ours go on theirs
 		// (src/game/MapShare.h). Off: neither.
 		bool shareMap = true;
+		// Trigger areas a friend walks into are set off in our game too, and ours in theirs (src/game/TriggerRules.h).
+		// Off until tested in a game: each game's triggers are its own player's, as before.
+		bool shareTriggers = false;
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
@@ -152,6 +155,9 @@ namespace Settings
 		}
 		if (const auto share = IniFile::GetValue(a_text, "bShareMap")) {
 			values.shareMap = detail::ParseBool(*share, values.shareMap);
+		}
+		if (const auto share = IniFile::GetValue(a_text, "bShareTriggers")) {
+			values.shareTriggers = detail::ParseBool(*share, values.shareTriggers);
 		}
 		if (const auto key = IniFile::GetValue(a_text, "iFollowKey")) {
 			std::uint32_t number = 0;
