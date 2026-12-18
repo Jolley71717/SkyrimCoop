@@ -57,6 +57,7 @@ namespace Riding
 		{
 			std::uint64_t sent = 0, heard = 0, notBelieved = 0, lacked = 0;
 			std::uint64_t activates = 0, consoles = 0, quicks = 0, dismounts = 0, holds = 0, releases = 0, handedToUs = 0;
+			std::uint64_t leaveDismounts = 0, leaveStuck = 0, lostDismounts = 0, lostCannot = 0;  // RideRules::Leave, LostMount
 		};
 		Counts counts;
 
@@ -101,6 +102,65 @@ namespace Riding
 		{
 			const auto d = a_a - a_b;
 			return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+		}
+
+		// The game's own way off a mount (Actor::Dismount, +6AC260, AE 37906; the body of Papyrus' Actor.Dismount): for a
+		// rider on a mount (+285A30) and not getting on or off, out of a jump, with room to get off (for the player:
+		// +725C00 and +1063E80), it gives the rider the dismount package (procedure
+		// 0x16) and its mount its own (+6AC730, behind a check of the mount's process), and marks both getting off; the
+		// engine plays the rest, the camera's way back to the player included. False: refused. Main thread.
+		bool GameDismount(RE::Actor* a_rider)
+		{
+			if (!a_rider) {
+				return false;
+			}
+			using func_t = bool(RE::Actor*);
+			static REL::Relocation<func_t*> func{ REL::RelocationID(0, 37906) };
+			return func(a_rider);
+		}
+
+		// The last time our player was asked off a mount another part of the plugin holds (HoldForOurRide).
+		std::optional<Clock::time_point> holdAsked;
+		// Our player's mount taken out of the world by anything else (RideRules::LostMount).
+		RideRules::LostMount lostMount;
+		RE::FormID           lostMountId = 0;
+
+		// Our player still on a mount that is disabled or deleted (a script, a quest, the console): off it the game's way
+		// while the game can, before its process is gone and the camera reads it (RideRules.h, "An actor leaving the world").
+		void WatchOurMount(Clock::time_point a_now)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto mount = player ? MountOf(player) : RE::NiPointer<RE::Actor>{};
+			RideRules::LostFacts facts;
+			facts.aboard = mount != nullptr;
+			facts.gone = mount && (mount->IsDisabled() || mount->IsDeleted());
+			facts.hasProcess = mount && mount->GetActorRuntimeData().currentProcess != nullptr;
+			facts.busy = player && GettingOnOrOff(player);
+			if (facts.gone && mount->GetFormID() != lostMountId) {
+				lostMountId = mount->GetFormID();
+				logs::warn("Riding: our player's mount {:08X} was taken out of the world (disabled {}, deleted {}, AI process {}) with our player on it",
+					lostMountId, mount->IsDisabled() ? 1 : 0, mount->IsDeleted() ? 1 : 0, facts.hasProcess ? 1 : 0);
+			}
+			if (!facts.gone) {
+				lostMountId = 0;
+			}
+			switch (lostMount.Step(facts, a_now)) {
+			case RideRules::LostAct::kDismount:
+				{
+					++counts.lostDismounts;
+					const bool started = GameDismount(player);
+					logs::info("Riding: our player gets off {:08X}, taken out of the world, the game's way ({}; try {} of {})", mount->GetFormID(),
+						started ? "the engine took it" : "the engine refused", lostMount.Tries(), RideRules::LOST_TRIES);
+					break;
+				}
+			case RideRules::LostAct::kCannot:
+				++counts.lostCannot;
+				logs::warn("Riding: our player is still on {:08X}, taken out of the world, and the game offers no safe way off it now ({}): left to the player",
+					mount->GetFormID(), facts.hasProcess ? "it refused each try" : "it has no AI process left");
+				break;
+			case RideRules::LostAct::kNone:
+				break;
+			}
 		}
 
 		// ---- ours ----
@@ -438,6 +498,7 @@ namespace Riding
 
 	void Frame(const SendFn& a_send)
 	{
+		WatchOurMount(Clock::now());
 		if (!active) {
 			return;
 		}
@@ -542,6 +603,9 @@ namespace Riding
 
 	void ForgetWorld()
 	{
+		lostMount = {};
+		lostMountId = 0;
+		holdAsked.reset();
 		for (auto& [rider, want] : wanted) {
 			want.seat = {};
 			want.saddle = {};
@@ -551,23 +615,79 @@ namespace Riding
 		seated.clear();
 	}
 
-	void Release(RE::Actor* a_actor)
+	bool Release(RE::Actor* a_actor, RideRules::Leave& a_leave)
 	{
 		if (!a_actor) {
-			return;
+			return true;
 		}
-		bool released = false;
-		if (MountOf(a_actor)) {
-			a_actor->StopInteractingQuick(true);
-			released = true;
+		const auto               player = RE::PlayerCharacter::GetSingleton();
+		const auto               mount = MountOf(a_actor);
+		RE::NiPointer<RE::Actor> rider;
+		if (!a_actor->GetMountedBy(rider)) {
+			rider.reset();
 		}
-		if (RE::NiPointer<RE::Actor> rider; a_actor->GetMountedBy(rider) && rider) {
-			rider->StopInteractingQuick(true);
-			SetSeated(rider->GetFormID(), false);
-			released = true;
+		RideRules::LeaveFacts facts;
+		facts.ourPlayer = player && rider && rider.get() == player;
+		facts.other = mount != nullptr || (rider && !facts.ourPlayer);
+		facts.busy = GettingOnOrOff(a_actor) || (rider && GettingOnOrOff(rider.get()));
+		const auto now = Clock::now();
+		const auto act = a_leave.Step(facts, now);
+		switch (act) {
+		case RideRules::LeaveAct::kDismount:
+			{
+				++counts.leaveDismounts;
+				const bool started = GameDismount(player);
+				logs::info("Riding: our player rides {:08X}, which leaves the world: our player gets off it the game's way first ({}; ask {})", a_actor->GetFormID(),
+					started ? "the engine took it" : "the engine refused: asked again", a_leave.Asks());
+				break;
+			}
+		case RideRules::LeaveAct::kQuick:
+			if (mount) {
+				a_actor->StopInteractingQuick(true);
+			}
+			if (rider && !facts.ourPlayer) {
+				rider->StopInteractingQuick(true);
+				SetSeated(rider->GetFormID(), false);
+			}
+			++counts.releases;
+			break;
+		case RideRules::LeaveAct::kGo:
+			if (a_leave.Waited()) {
+				logs::info("Riding: {:08X} is in no ride of ours now{}: on its way out of the world", a_actor->GetFormID(),
+					facts.ourPlayer || facts.other ? " (its other rider's wait is over)" : "");
+			}
+			SetSeated(a_actor->GetFormID(), false);
+			return true;
+		case RideRules::LeaveAct::kWait:
+			break;
 		}
-		SetSeated(a_actor->GetFormID(), false);
-		counts.releases += released ? 1 : 0;
+		if (a_leave.TellStuck(facts, now)) {
+			++counts.leaveStuck;
+			logs::warn("Riding: our player is still on {:08X}, which is on its way out of the world: it stays until our player is off", a_actor->GetFormID());
+		}
+		return false;
+	}
+
+	bool HoldForOurRide(RE::TESObjectREFR* a_ref, std::string_view a_why)
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto actor = a_ref ? a_ref->As<RE::Actor>() : nullptr;
+		if (!player || !actor) {
+			return false;
+		}
+		const auto mount = MountOf(player);
+		if (!mount || mount.get() != actor) {
+			return false;
+		}
+		const auto now = Clock::now();
+		if (!GettingOnOrOff(player) && (!holdAsked || now - *holdAsked >= RideRules::LEAVE_ASK_EVERY)) {
+			holdAsked = now;
+			++counts.leaveDismounts;
+			const bool started = GameDismount(player);
+			logs::info("Riding: our player rides {:08X}, which {}: held until our player is off; our player gets off it the game's way ({})", actor->GetFormID(), a_why,
+				started ? "the engine took it" : "the engine refused: asked again");
+		}
+		return true;
 	}
 
 	bool Seated(const RE::Actor* a_actor)
@@ -613,8 +733,9 @@ namespace Riding
 				want.seat.Seated() ? 1 : 0, want.seat.Rounds(), RideRules::ActName(want.seat.LastTried()), RideRules::ActName(want.seat.SeatedBy()), want.seat.GivenUp() ? 1 : 0,
 				want.gap, want.saddle.Quicks(), want.saddle.Holds(), want.seat.Dismounts(), want.sender, want.held ? 1 : 0, want.heard, want.mountX, want.mountY);
 		}
-		out += std::format(" | rides sent={} heard={} notBelieved={} lacked={} activates={} consoles={} quicks={} dismounts={} holds={} releases={} handedToUs={}", counts.sent, counts.heard,
-			counts.notBelieved, counts.lacked, counts.activates, counts.consoles, counts.quicks, counts.dismounts, counts.holds, counts.releases, counts.handedToUs);
+		out += std::format(" | rides sent={} heard={} notBelieved={} lacked={} activates={} consoles={} quicks={} dismounts={} holds={} releases={} handedToUs={} leaveDismounts={} leaveStuck={} lostDismounts={} lostCannot={}", counts.sent, counts.heard,
+			counts.notBelieved, counts.lacked, counts.activates, counts.consoles, counts.quicks, counts.dismounts, counts.holds, counts.releases, counts.handedToUs,
+			counts.leaveDismounts, counts.leaveStuck, counts.lostDismounts, counts.lostCannot);
 		return out;
 	}
 }

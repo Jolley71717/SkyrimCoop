@@ -527,3 +527,126 @@ TEST("ride acts: each try has a name for the developer channel")
 		CHECK(RideRules::ActName(act) != "?");
 	}
 }
+
+// An actor leaving the world while in a ride (RideRules.h): the crash the rig saw was a horse deleted under our player.
+
+TEST("ride leave: an actor in no ride goes at once, and nothing is asked")
+{
+	RideRules::Leave leave;
+	const auto       t = Steady::now();
+	CHECK(leave.Step({}, t) == RideRules::LeaveAct::kGo);
+	CHECK(!leave.Waited());
+	CHECK(leave.Asks() == 0u);
+}
+
+TEST("ride leave: a mount our player rides is never let go while our player is on it; our player is asked off the game's way, again each few seconds")
+{
+	using LA = RideRules::LeaveAct;
+	RideRules::Leave        leave;
+	const auto              t = Steady::now();
+	RideRules::LeaveFacts   on{ .ourPlayer = true };
+	CHECK(leave.Step(on, t) == LA::kDismount);  // the game's own way off: never the quick end for our player
+	CHECK(leave.OurPlayer());                   // its AI left running meanwhile
+	CHECK(leave.Step(on, t + 1s) == LA::kWait);
+	CHECK(leave.Step(on, t + RideRules::LEAVE_ASK_EVERY) == LA::kDismount);  // refused (no room to get off): asked again
+	// Long past the others' wait, still on: still waited for, and the log is told once.
+	CHECK(leave.Step(on, t + 10min) == LA::kDismount);
+	CHECK(leave.Step(on, t + 10min + 1s) == LA::kWait);
+	CHECK(leave.TellStuck(on, t + 10min));
+	CHECK(!leave.TellStuck(on, t + 11min));
+	// Getting off now (the engine plays it): waited, nothing asked.
+	RideRules::LeaveFacts gettingOff{ .ourPlayer = true, .busy = true };
+	CHECK(leave.Step(gettingOff, t + 20min) == LA::kWait);
+	// Off: it goes.
+	CHECK(leave.Step({}, t + 20min + 1s) == LA::kGo);
+	CHECK(!leave.OurPlayer());
+	CHECK(leave.Waited());
+	CHECK(leave.Asks() == 3u);
+}
+
+TEST("ride leave: our player's getting on or off is never cut short, however long it takes")
+{
+	using LA = RideRules::LeaveAct;
+	RideRules::Leave      leave;
+	const auto            t = Steady::now();
+	RideRules::LeaveFacts busy{ .ourPlayer = true, .busy = true };
+	CHECK(leave.Step(busy, t) == LA::kWait);
+	CHECK(leave.Step(busy, t + 1min) == LA::kWait);
+	CHECK(leave.Asks() == 0u);
+	CHECK(leave.TellStuck(busy, t + 1min));
+}
+
+TEST("ride leave: a stand-in or a copy on it, or it on a mount, is got off quickly, then it goes after a short wait")
+{
+	using LA = RideRules::LeaveAct;
+	RideRules::Leave      leave;
+	const auto            t = Steady::now();
+	RideRules::LeaveFacts other{ .other = true };
+	CHECK(leave.Step(other, t) == LA::kQuick);
+	CHECK(!leave.OurPlayer());  // retiring at once (its AI off), as before
+	CHECK(leave.Step(other, t + 1s) == LA::kWait);
+	CHECK(leave.Step(other, t + RideRules::LEAVE_ASK_EVERY) == LA::kQuick);
+	CHECK(leave.Step(other, t + RideRules::LEAVE_WAIT_OTHERS) == LA::kGo);  // the quick end never took: it goes anyway
+	CHECK(!leave.TellStuck(other, t + 1h));  // only our player's wait is told
+
+	RideRules::Leave      busyLeave;
+	RideRules::LeaveFacts busy{ .other = true, .busy = true };
+	CHECK(busyLeave.Step(busy, t) == LA::kWait);
+	CHECK(busyLeave.Step(busy, t + RideRules::LEAVE_WAIT_OTHERS) == LA::kGo);
+
+	RideRules::Leave      offSoon;
+	CHECK(offSoon.Step(other, t) == LA::kQuick);
+	CHECK(offSoon.Step({}, t + 100ms) == LA::kGo);  // off by the next tick
+}
+
+TEST("ride leave: our player and a stand-in both in the ride: our player's rule holds it")
+{
+	using LA = RideRules::LeaveAct;
+	RideRules::Leave      leave;
+	const auto            t = Steady::now();
+	RideRules::LeaveFacts both{ .ourPlayer = true, .other = true };
+	CHECK(leave.Step(both, t) == LA::kDismount);
+	CHECK(leave.Step(both, t + RideRules::LEAVE_WAIT_OTHERS + 1s) == LA::kDismount);
+	CHECK(leave.Step(both, t + 1h) == LA::kDismount);  // never kGo while our player is on it
+}
+
+TEST("ride lost mount: our player's mount taken out of the world by anything else: off the game's way while it has its process, a few tries, then said once")
+{
+	using LA = RideRules::LostAct;
+	RideRules::LostMount lost;
+	const auto           t = Steady::now();
+	CHECK(lost.Step({ .aboard = true, .gone = false, .hasProcess = true }, t) == LA::kNone);  // a mount in the world
+	CHECK(lost.Step({ .aboard = false, .gone = true }, t) == LA::kNone);                       // on foot
+	RideRules::LostFacts gone{ .aboard = true, .gone = true, .hasProcess = true };
+	CHECK(lost.Step(gone, t) == LA::kDismount);
+	CHECK(lost.Step(gone, t + 1s) == LA::kNone);
+	for (int i = 1; i < RideRules::LOST_TRIES; ++i) {
+		CHECK(lost.Step(gone, t + i * RideRules::LEAVE_ASK_EVERY) == LA::kDismount);
+	}
+	CHECK(lost.Tries() == RideRules::LOST_TRIES);
+	CHECK(lost.Step(gone, t + 1h) == LA::kCannot);  // refused each time: said once
+	CHECK(lost.Step(gone, t + 2h) == LA::kNone);
+	// Off: a new mount lost later starts over.
+	CHECK(lost.Step({ .aboard = false }, t + 3h) == LA::kNone);
+	CHECK(lost.Tries() == 0);
+	CHECK(lost.Step(gone, t + 4h) == LA::kDismount);
+}
+
+TEST("ride lost mount: a mount with no process left, or our player getting off: nothing the game offers is forced")
+{
+	using LA = RideRules::LostAct;
+	RideRules::LostMount lost;
+	const auto           t = Steady::now();
+	CHECK(lost.Step({ .aboard = true, .gone = true, .hasProcess = true, .busy = true }, t) == LA::kNone);  // the engine is at it
+	CHECK(lost.Step({ .aboard = true, .gone = true, .hasProcess = false }, t + 1s) == LA::kCannot);
+	CHECK(lost.Step({ .aboard = true, .gone = true, .hasProcess = false }, t + 2s) == LA::kNone);
+	CHECK(lost.Tries() == 0);
+}
+
+TEST("ride leave: every act has a name")
+{
+	using LA = RideRules::LeaveAct;
+	for (const auto act : { LA::kGo, LA::kWait, LA::kDismount, LA::kQuick }) {
+		CHECK(RideRules::LeaveActName(act) != "?");
+	}
+}

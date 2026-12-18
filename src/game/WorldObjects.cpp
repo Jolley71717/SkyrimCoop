@@ -6,6 +6,7 @@
 #include "game/LootSync.h"
 #include "game/RefRules.h"
 #include "game/RemotePlayers.h"
+#include "game/Riding.h"
 #include "game/Traps.h"
 #include "game/UseRules.h"
 #include "game/VtableHook.h"
@@ -174,6 +175,11 @@ namespace WorldObjects
 			UseRules::Mirror book;
 		};
 		LockedMirror mirror;
+		// A friend's use's disable of the mount our player rides here, held until our player is off it (Riding::
+		// HoldForOurRide: the game's own way off first; RideRules.h, "An actor leaving the world"), at most RIDE_HOLD_MOST,
+		// then dropped: never disabled under our player. Main thread.
+		constexpr auto RIDE_HOLD_MOST = std::chrono::seconds(60);
+		std::vector<std::pair<UseRules::Mirror::Make, Clock::time_point>> heldForRide;
 		// Items lent to stand-ins for a friend's use: from the tick, from SKSE's save message (BeforeSave, on the main
 		// thread) and from the container event's sink (which asks whether a stand-in lends what it moved); so under a lock.
 		struct LockedLoans
@@ -834,7 +840,24 @@ namespace WorldObjects
 		// A friend's use's effects that are due: made here, each where this game's own run of the use did not.
 		void MakeEffects(Clock::time_point a_now)
 		{
-			for (const auto& make : mirror.Due(a_now)) {
+			std::vector<UseRules::Mirror::Make> due;
+			std::erase_if(heldForRide, [&](const auto& a_held) {
+				const auto ref = Find(a_held.first.effect.ref);
+				if (ref && Riding::HoldForOurRide(ref, "a friend's use disables")) {
+					if (a_now - a_held.second < RIDE_HOLD_MOST) {
+						return false;
+					}
+					logs::warn("World: player {}'s use {} disables {:08X}, which our player still rides after {} s: not disabled here", a_held.first.player,
+						a_held.first.seq, a_held.first.effect.ref, std::chrono::duration_cast<std::chrono::seconds>(RIDE_HOLD_MOST).count());
+					return true;
+				}
+				due.push_back(a_held.first);
+				return true;
+			});
+			for (auto& make : mirror.Due(a_now)) {
+				due.push_back(std::move(make));
+			}
+			for (const auto& make : due) {
 				const auto& effect = make.effect;
 				const auto  ref = Find(effect.ref);
 				const auto  cell = ref ? ref->GetParentCell() : nullptr;
@@ -872,6 +895,10 @@ namespace WorldObjects
 				}
 				if (ref->IsDisabled() == wantDisabled) {
 					++useCounts.already;
+					continue;
+				}
+				if (wantDisabled && Riding::HoldForOurRide(ref, "a friend's use disables")) {
+					heldForRide.emplace_back(make, a_now);
 					continue;
 				}
 				NoteThread("a friend's use's enable or disable made");
@@ -1194,6 +1221,7 @@ namespace WorldObjects
 			capture.Clear();
 			enables.Clear();
 			mirror.Clear();
+			heldForRide.clear();
 			loans.Clear();
 			{
 				std::lock_guard guard{ movesLock };

@@ -400,6 +400,11 @@ namespace RemotePlayers
 			// The copy of a preset it stood on with its friend's face (Face.h), until its 3D is gone and it is deleted: no
 			// other face is written into that copy meanwhile (FaceRules::CopyBook, a_inUse).
 			const RE::TESNPC* copy = nullptr;
+			// Off its mount, or its rider off it, before it is disabled (Riding::Release): our player on it is waited for.
+			// One our player rides is listed as retiring (its AI off) only once our player is off: it still runs its own.
+			RideRules::Leave leave;
+			bool             rideFree = false;
+			bool             listed = false;  // in retiring
 		};
 		std::vector<Grave> graveyard;
 		// The bodies the game took back with their cell, which it makes again when the cell loads (main thread).
@@ -1636,9 +1641,11 @@ namespace RemotePlayers
 			if (InGraveyard(id)) {
 				return;
 			}
-			// Off its mount first, or its rider off it (Riding.h): no actor leaves the world, or goes in a save, still
-			// in a ride with one that stays.
-			Riding::Release(a_actor);
+			// Off its mount first, or its rider off it (Riding.h): no actor leaves the world still in a ride with one that
+			// stays, above all a horse our player rides (RideRules.h, "An actor leaving the world"). The first step now;
+			// the graveyard's tend asks again until it is free, and disables it only then.
+			RideRules::Leave leave;
+			const bool       rideFree = Riding::Release(a_actor, leave);
 			// And out of its furniture (Furniture.h), for the same reason.
 			Furniture::Release(a_actor);
 			// And out of any paired animation playing here (Pairs.h): the other actor is let go with it.
@@ -1655,7 +1662,13 @@ namespace RemotePlayers
 				.id = id,
 				.base = named ? named->GetFormID() : 0,
 				.placedAt = a_placedAt,
-				.copy = preset ? base->As<RE::TESNPC>() : nullptr });
+				.copy = preset ? base->As<RE::TESNPC>() : nullptr,
+				.leave = leave,
+				.rideFree = rideFree,
+				.listed = !leave.OurPlayer() });
+			if (leave.OurPlayer()) {
+				return;  // listed as retiring once our player is off (Tend)
+			}
 			std::scoped_lock l{ lock };
 			retiring[a_actor] = id;
 			CountWatched();
@@ -1728,6 +1741,21 @@ namespace RemotePlayers
 				}
 				if (a_grave.deleted) {
 					return false;  // held until the game frees it, so the hook never runs its AI meanwhile
+				}
+				if (!a_grave.rideFree && !a_grave.disabledAt) {
+					if (!Riding::Release(actor.get(), a_grave.leave)) {
+						if (a_save) {
+							logs::info("Players: {:08X} is still in a ride with our player: left as it is for this save (the co-save names it)", a_grave.id);
+						}
+						return false;
+					}
+					a_grave.rideFree = true;
+				}
+				if (!a_grave.listed && !a_grave.leave.OurPlayer()) {
+					a_grave.listed = true;
+					std::scoped_lock l{ lock };
+					retiring[actor.get()] = a_grave.id;
+					CountWatched();
 				}
 				const Retire::Facts facts{
 					.has3D = actor->Is3DLoaded(),
