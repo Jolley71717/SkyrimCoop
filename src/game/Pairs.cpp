@@ -604,7 +604,29 @@ namespace Pairs
 			return out;
 		}
 
-		std::string Find(std::string_view a_kind)
+		// An idle's own conditions and those of every idle above it in the idle tree (ANAM: KillMoveShortBlade00 above
+		// KillMoveShortB00, KillMoveShortRoot00 above that), which the engine's choice of a kill move reads from the root
+		// down: true for that attacker on that victim (the run-on-target ones read the victim). Each is read FITS_READS
+		// times, so one behind a GetRandomPercent counts only when it held every time. The rig's dual-wield pick
+		// (KillMoveDualWield, 0001BBC2: both hands a sword or a dagger, GetEquippedItemType 1-2) was refused for a player
+		// and NPCs holding one weapon.
+		constexpr int FITS_READS = 5;
+		bool Fits(RE::TESIdleForm* a_idle, RE::Actor* a_attacker, RE::Actor* a_victim)
+		{
+			int depth = 0;
+			for (auto idle = a_idle; idle && depth < 32; idle = idle->parentIdle, ++depth) {
+				for (int i = 0; i < FITS_READS; ++i) {
+					if (!idle->conditions.IsTrue(a_attacker, a_victim)) {
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		// `pairs find <kill|feed|any> [<attacker> <victim>]`: the lowest-id paired idle of that kind; with the two actors
+		// (local ids, hex; 14 is our player), the lowest-id one whose conditions hold for them (Fits): fits= how many did.
+		std::string Find(std::string_view a_kind, RE::Actor* a_attacker = nullptr, RE::Actor* a_victim = nullptr)
 		{
 			const auto wanted = [&](const Idle& a_idle) {
 				const auto event = PairRules::Lower(a_idle.event);
@@ -616,20 +638,31 @@ namespace Pairs
 				}
 				return true;
 			};
+			const bool  judged = a_attacker && a_victim;
 			const Idle* best = nullptr;
 			std::size_t of = 0;
+			std::size_t fits = 0;
 			for (const auto& idle : idles) {
-				if (wanted(idle)) {
-					++of;
-					if (!best || idle.id < best->id) {
-						best = &idle;
+				if (!wanted(idle)) {
+					continue;
+				}
+				++of;
+				if (judged) {
+					const auto form = RE::TESForm::LookupByID<RE::TESIdleForm>(idle.id);
+					if (!form || !Fits(form, a_attacker, a_victim)) {
+						continue;
 					}
+					++fits;
+				}
+				if (!best || idle.id < best->id) {
+					best = &idle;
 				}
 			}
+			const auto fitsText = judged ? std::format(" fits={}", fits) : std::string{};
 			if (!best) {
-				return std::format("none of=0 idles={}", idles.size());
+				return std::format("none of={}{} idles={}", of, fitsText, idles.size());
 			}
-			return std::format("idle id={:08X} event={} editor={} of={}", best->id, best->event, best->editor.empty() ? "-" : best->editor, of);
+			return std::format("idle id={:08X} event={} editor={} of={}{}", best->id, best->event, best->editor.empty() ? "-" : best->editor, of, fitsText);
 		}
 
 		// `pairs play <idle> <victim> [<attacker>]`: the rig's set-up (an injected attack).
@@ -860,14 +893,24 @@ namespace Pairs
 			return std::format("holds theirs {} | ours {}", lastHoldTheirs, lastHoldOurs);
 		}
 		if (words[0] == "find") {
-			if (words.size() != 2 || (words[1] != "kill" && words[1] != "feed" && words[1] != "any")) {
-				return "usage: pairs find <kill|feed|any>";
+			if ((words.size() != 2 && words.size() != 4) || (words[1] != "kill" && words[1] != "feed" && words[1] != "any")) {
+				return "usage: pairs find <kill|feed|any> [<attacker> <victim>]";
 			}
-			return Find(words[1]);
+			if (words.size() == 2) {
+				return Find(words[1]);
+			}
+			const auto attackerId = FormsCommand::ParseHex(words[2]);
+			const auto victimId = FormsCommand::ParseHex(words[3]);
+			const auto attacker = attackerId ? RE::TESForm::LookupByID<RE::Actor>(*attackerId) : nullptr;
+			const auto victim = victimId ? RE::TESForm::LookupByID<RE::Actor>(*victimId) : nullptr;
+			if (!attacker || !victim || attacker == victim) {
+				return "refused: no such actors";
+			}
+			return Find(words[1], attacker, victim);
 		}
 		if (words[0] == "play") {
 			return PlayCommand(words);
 		}
-		return "usage: pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]]";
+		return "usage: pairs [last | list | holds | find <kill|feed|any> [<attacker> <victim>] | play <idle> <victim> [attacker]]";
 	}
 }

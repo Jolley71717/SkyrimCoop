@@ -35,10 +35,12 @@
 #   3. A creature: the game's console places a wolf (PEACE_CREATURE, hostile to everyone) at the stand-in (set-up; the
 #      game's player is given PEACE_HEALTH health for it, and after, its wounds are healed (restoreav) before the
 #      modifier is taken back, so the bites never leave it at 0: on the host a death would load a save) and finds it
-#      (`peace find`; none is a rig fault). For PEACE_WATCH s it is read each second: it never has the stand-in as its
-#      combat target (PASS; it may fight our player). A wolf dead before the watch ends (Riverwood's hunters and guards)
-#      is a rig fault: the watch proved nothing. Picked and then told to stop by the sweep (calmed= rose) is a WARN: the
-#      engine chose it on a path the target check does not see. Still on the stand-in at the end is a FAIL. Then the
+#      (`peace find`, the nearest living one; none is a rig fault), given PEACE_WOLF_HEALTH health (console modav,
+#      set-up: Riverwood's guards and hunters killed the unhurt ones within 6 s). For PEACE_WATCH s it is read each
+#      second (by its id: another one found is a rig fault): it never has the stand-in as its combat target (PASS; it
+#      may fight our player). A wolf dead before the watch ends (Riverwood's hunters and guards) is a rig fault:
+#      the watch proved nothing. Picked and then told to stop by the sweep (calmed= rose) is a WARN: the engine chose
+#      it on a path the target check does not see. Still on the stand-in at the end is a FAIL. Then the
 #      console makes it fight the stand-in (`<wolf>.startcombat <stand-in>`): within PEACE_WAIT it is not on the
 #      stand-in, refused at the check (targetRefused= rose) or told to stop (calmed= rose); neither rose is a WARN (the
 #      console may have set nothing). Still on the stand-in is a FAIL; dead by then is a rig fault. The other game has no
@@ -56,6 +58,7 @@ PEACE_REACH=${PEACE_REACH:-120}                       # u: the player walks to w
 PEACE_SWINGS=${PEACE_SWINGS:-3}                       # swings of the sword at the stand-in
 PEACE_CLEAR_WAIT=${PEACE_CLEAR_WAIT:-12}              # s: for the cast line through the stand-in to clear
 PEACE_HEALTH=${PEACE_HEALTH:-5000}                    # the health the player is given while the wolf is out
+PEACE_WOLF_HEALTH=${PEACE_WOLF_HEALTH:-3000}          # the health the wolf is given (console modav) so the scene's guards cannot kill it first
 PEACE_SWORD=${PEACE_SWORD:-00012EB7}                  # Iron Sword
 PEACE_FLAMES=${PEACE_FLAMES:-00012FCD}                # Flames
 PEACE_FIREBOLT=${PEACE_FIREBOLT:-00012FD0}            # Firebolt, cast from the console
@@ -224,13 +227,16 @@ peace_creature() {
 		peace_creature_undo "$g" ""; return
 	fi
 	wid=$(pc_found "$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND")" id)
+	# it must outlive the watch: Riverwood's guards and hunters killed the last run's within 6 s; given
+	# PEACE_WOLF_HEALTH, and read by its own id (a corpse of the same base, or another wolf, is not it)
+	dc "$g" "console $wid.modav health $PEACE_WOLF_HEALTH" >/dev/null
 	say "peace: the $g's console placed the wolf $wid at the stand-in $sid (set-up; the $g's player has +$PEACE_HEALTH health)"
 
 	# the watch: it never picks the stand-in (a dead wolf proves nothing)
 	for ((i = 0; i < PEACE_WATCH; i++)); do
 		f=$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND")
-		if [ "$(pc_found "$f" dead)" = 1 ]; then
-			rig_fault state "$label: the wolf lives through the watch" "dead after $i of $PEACE_WATCH s (the scene's hunters or guards?): the watch proves nothing"
+		if [ "$(pc_found "$f" dead)" = 1 ] || [ "$(pc_found "$f" id)" != "$wid" ]; then
+			rig_fault state "$label: the wolf lives through the watch" "dead or gone after $i of $PEACE_WATCH s (the scene's hunters or guards?): the watch proves nothing; $f"
 			peace_creature_undo "$g" "$wid"; return
 		fi
 		[ "$(pc_found "$f" targetStandIn)" = 1 ] && picked=$((picked + 1))

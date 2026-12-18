@@ -10,9 +10,10 @@
 # A player, each way (the mover sits, the watcher's stand-in of it is read), both players near each other:
 #   1. `sit find <sit|station>` in the mover: the nearest free furniture of that kind (sit: a chair or a bench; work: a
 #      crafting station, furniture with a bench type that opens a crafting menu, never a chopping block or an ore vein:
-#      those need a tool). No seat near is a rig fault (the scene); no crafting station near is a WARN (that leg is not
-#      tried).
-#   2. The mover walks to within SIT_REACH of it with its virtual pad, turns its view with the right stick until its
+#      those need a tool). No seat near is a rig fault (the scene); no crafting station within SIT_STATION_RANGE is a WARN
+#      (that leg is not tried).
+#   2. The mover walks to within SIT_REACH of it with its virtual pad (by its reference, given time for the distance),
+#      turns and pitches its view onto it with the right stick (`lookat <id> aim`; then short turns) until its
 #      crosshair is on it (`sit find`: aimed=1, the same id; never on it is a rig fault) and presses A (the game's own
 #      activation). Not in it after SIT_WAIT (`sit`: ours in=1 furn=<that id>) is a rig fault.
 #   3. In the watcher, the stand-in of the mover is in its copy of that furniture within SIT_WAIT (its sitter part:
@@ -39,8 +40,14 @@
 
 SIT_WAIT=${SIT_WAIT:-12}              # s: for a sit to start or end in the mover's game, and to show in the watcher's
 SIT_NPC_WAIT=${SIT_NPC_WAIT:-20}      # s: for an NPC to walk to its furniture and be in it
-SIT_REACH=${SIT_REACH:-110}           # u: the mover walks to within this of the furniture before it presses A
+SIT_REACH=${SIT_REACH:-110}           # u: the mover walks to within this of the furniture before it presses A (within
+                                      # 150, as the other steps' walks now end)
+SIT_WALK_SPEED=${SIT_WALK_SPEED:-150}  # u a second the walk to it is given at full stick (its time: the distance over this, + 20 s)
+SIT_AIM_WAIT=${SIT_AIM_WAIT:-6}        # s: for the right stick to bring the crosshair onto it (`lookat <id> aim`)
 SIT_RANGE=${SIT_RANGE:-3000}          # u: furniture is looked for within this of the mover
+SIT_STATION_RANGE=${SIT_STATION_RANGE:-6000}  # u: a crafting station, within this: Riverwood's nearest (Hilde's tanning rack,
+                                      # 00104F3E at (20347,-46423)) is about 3400 u from the scene's start, and the
+                                      # forge's grindstone and workbench further; the last run found none within 3000
 SIT_TURNS=${SIT_TURNS:-16}            # short turns of the view to put the crosshair on it (16 x 22 degrees: all round)
 SIT_CELL=${SIT_CELL:-RiverwoodSleepingGiantInn}  # the interior the watcher goes to and back from (Skyrim.esm's)
 
@@ -150,12 +157,13 @@ sit_cell() {
 
 # sit_way <mover> <watcher> <sit|work>: the mover's player in a seat or at a crafting station
 sit_way() {
-	local m=$1 w=$2 kind=$3 label="sit $3 ($1 sits, $2 watches)" id found furn fx fy i part k0 k1 fk
+	local m=$1 w=$2 kind=$3 label="sit $3 ($1 sits, $2 watches)" id found furn dist secs i part k0 k1 fk range
 	id=$(field player "$(dc "$m" 'session status')")
 	# 1. furniture by the mover. A player's work leg takes a crafting station only (`sit find station`: a bench type,
 	# a crafting menu): a work spot with none (a chopping block, an ore vein) needs a tool the player may not carry.
 	fk=$(st_find_kind "$kind")
-	found=$(dc "$m" "sit find $fk $SIT_RANGE")
+	range=$SIT_RANGE; [ "$kind" = work ] && range=$SIT_STATION_RANGE
+	found=$(dc "$m" "sit find $fk $range")
 	furn=$(st_find "$found" id)
 	if [ -n "$furn" ] && [ "$kind" = work ] && ! st_station "$found"; then
 		warn "$label: a free crafting station near the $m (that leg is not tried)" "sit find $fk gave a work spot with no bench type (no crafting menu): $found"
@@ -170,16 +178,23 @@ sit_way() {
 		return
 	fi
 	say "sit: the $m walks to the $kind furniture $furn ($found)"
-	# 2. in it with the game's own activation
-	fx=$(st_find "$found" x); fy=$(st_find "$found" y)
-	[[ $(dc "$m" "walkto $fx $fy 0.5 $SIT_REACH 30") == walking* ]] && wait_until 35 st_walk_over "$m"
+	# 2. in it with the game's own activation: walked up to by its reference (the walk's time from how far it is: the
+	# last run's 30 s at half speed ended 533 and 561 u short of a seat 2800 u off), then the camera turned and pitched
+	# onto it with the right stick (`lookat <id> aim`, as damage.sh and actions.sh aim), and the old sweep if that missed
+	dist=$(st_find "$found" dist); is_num "${dist%.*}" || dist=$SIT_RANGE
+	secs=$(( ${dist%.*} / SIT_WALK_SPEED + 20 ))
+	dc "$m" "lookat stop" >/dev/null
+	[[ $(dc "$m" "walkto $furn 1.0 $SIT_REACH $secs") == walking* ]] && wait_until $((secs + 5)) st_walk_over "$m"
 	still "$m"
+	dc "$m" "lookat $furn aim" >/dev/null
+	wait_until "$SIT_AIM_WAIT" st_aimed "$m" "$fk" "$furn"
+	dc "$m" "lookat stop" >/dev/null
 	for ((i = 0; i < SIT_TURNS; i++)); do
 		st_aimed "$m" "$fk" "$furn" && break
 		dc "$m" 'pad stick r 0.5 0 150' >/dev/null; sleep 0.4
 	done
 	if ! st_aimed "$m" "$fk" "$furn"; then
-		rig_fault input "$label: the $m's crosshair on the furniture (set-up)" "$(dc "$m" 'sit find '"$fk"' 600')"
+		rig_fault input "$label: the $m's crosshair on the furniture (set-up)" "$(dc "$m" 'sit find '"$fk"' 600'); walked with ${secs}s for ${dist} u"
 		return
 	fi
 	k0=$(field eventsKept "$(st_counts "$(dc "$m" sit)")")

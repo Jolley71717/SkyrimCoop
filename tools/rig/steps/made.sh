@@ -37,6 +37,11 @@ MADE_WAIT=${MADE_WAIT:-15}        # s: for an NPC to be said, answered, shared a
 MADE_NEAR=${MADE_NEAR:-200}       # u: a copy this near where its maker has it
 MADE_BASE=${MADE_BASE:-00068D5C}  # what the consoles place: a plain horse of Skyrim.esm (ride.sh's)
 MADE_QUEST=${MADE_QUEST:-}        # a quest's form id (hex) from `npcs made quests` to start in both games; empty: not tried
+# No default, on purpose: Skyrim.esm has no quest whose created alias makes an NPC at the player or near Riverwood
+# (each one `npcs made quests` can list creates it at a fixed marker far off: dunIronbindQST 0006CD54, Salma and Beem-Ja
+# at a campfire at (71097,57490); CWfortSungardQST 0005222D, soldiers at (-68844,-25560); DA13's skeevers; the Whiterun
+# arena's fighter), and an NPC made in a cell neither game has loaded is never seen by `npcs made`. Set it with the
+# rig's players beside that marker, by a scene of their own; started from Riverwood it would only be a rig fault.
 MADE_PLACED=()                    # "<who> <local id>" of each NPC the consoles placed, for the put-back
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
