@@ -349,6 +349,9 @@ knocks_para_way() {
 		rig_fault state "$label: an NPC the $m runs, neither essential nor protected, that the $w shows (set-up)" "$(dc "$m" npcs | cut -c1-200)"
 		return 0
 	fi
+	# A paralysis on a busy actor is refused as a push is (KnockRules::Judge): the last run's paralysed person was the
+	# push leg's, sitting in the vm (refused=busy:2), so it takes the same pick of one neither game has busy.
+	kn_pick_free "$m" "$w" "$foes" "$label"
 	local key=$COMBAT_KEY rl=$COMBAT_R wl=$COMBAT_W
 	say "$label: set-up: $key (the $m's $rl, the $w's copy $wl)"
 	kn_leg "$m" "$w" "$label" "npc:$key" paralysis "$rl" "$wl" 0 || true

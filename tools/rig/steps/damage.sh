@@ -12,7 +12,10 @@
 #   0. Set-up, said in the run: a person the runner runs (else a creature), neither essential nor protected, that the
 #      hitter shows as a copy, set on the runner's player so its runner keeps it (npccombat's combat_pick and
 #      combat_engage; none is a WARN, no fight a rig fault). The console gives it and its copy DAMAGE_HEALTH more health,
-#      stops their health coming back by itself (healratemult), and teaches the hitter's player the spells.
+#      stops their health coming back by itself (healratemult), and teaches the hitter's player the spells. Before that,
+#      all three together (dm_gather): the NPC comes to the runner's player (else that player walks up to it), and the
+#      hitter's player walks up to the runner's; short of it is a rig fault. When the runner runs none, its game first
+#      takes one over (dm_take: its console sets its copy of one the hitter runs on its player).
 #   1. For each kind: the NPC's health is given back, the hitter's player does it, and once nothing more is taken:
 #        flames    Flames held on it with the pad for DAMAGE_HOLD ms, then let go: the copy goes on losing health to a
 #                  lasting effect after the release (`damage on <copy>`: us.lasting= up again; none is a WARN: the
@@ -74,6 +77,10 @@ DAMAGE_SELF_TOL=${DAMAGE_SELF_TOL:-4}      # points: a player's loss against wha
 DAMAGE_REACH=${DAMAGE_REACH:-110}          # u: how near the hitter's player walks to the copy
 DAMAGE_CAST_REACH=${DAMAGE_CAST_REACH:-300}  # u: ... for a cast from the console (a blast's area kept off the caster)
 DAMAGE_WALK=${DAMAGE_WALK:-30}             # s at most: a walk up to it
+DAMAGE_FIGHT_NEAR=${DAMAGE_FIGHT_NEAR:-700}  # u: the NPC fights this near the runner's player before the deeds
+DAMAGE_COME=${DAMAGE_COME:-30}             # s at most: for the NPC, set on the runner's player, to come to it
+DAMAGE_PAIR=${DAMAGE_PAIR:-500}            # u: the hitter's player walks up to the runner's this near before the deeds
+DAMAGE_TAKE=${DAMAGE_TAKE:-20}             # s at most: for the runner's game to take over an NPC its player fights
 DAMAGE_AIM_OFF=${DAMAGE_AIM_OFF:-8}        # degrees: the camera on the chest of what it looks at, either way, within this
 DAMAGE_AIM_WAIT=${DAMAGE_AIM_WAIT:-4}      # s at most: for the camera to get there
 DAMAGE_SWINGS=${DAMAGE_SWINGS:-4}          # swings at most, until one lands
@@ -165,12 +172,15 @@ _dm_aimed() {
 # sends its blows and aimed spells, and keeps it there. The camera used to turn only: it kept whatever pitch the walk
 # left, and a stream, a cast or a swing went over or under the NPC. A fight moves: not judged here; a deed that then
 # misses is the rig's, said with DM_AIM (the last `lookat` reply) and how far the NPC was.
+# DM_WALK keeps the walk's own word as it ended (`walkto`: its last, how close it came), said with a deed that missed.
 DM_AIM=""
+DM_WALK=""
 dm_near() {
-	local k
+	local k r
 	dc "$1" "lookat stop" >/dev/null
-	dc "$1" "walkto $2 0.7 ${3:-$DAMAGE_REACH} $DAMAGE_WALK" >/dev/null
+	r=$(dc "$1" "walkto $2 0.7 ${3:-$DAMAGE_REACH} $DAMAGE_WALK")
 	for ((k = 0; k <= DAMAGE_WALK; k++)); do _npcs_walk_over "$1" && break; sleep 1; done
+	DM_WALK=$(dc "$1" walkto); [[ $r == walking* ]] || DM_WALK="refused: $r"
 	dc "$1" "lookat $2 aim" >/dev/null
 	wait_until "$DAMAGE_AIM_WAIT" _dm_aimed "$1"
 	DM_AIM=$(dc "$1" lookat)
@@ -178,7 +188,7 @@ dm_near() {
 # _dm_scene <hitter> <id>: where the hitter's aim and the NPC were, for a deed that missed
 _dm_scene() {
 	local at; at=$(combat_one "$(_combat_one "$1" "$2")" at | tr -d '()' | tr ',' ' ')
-	echo "${DM_AIM:-no aim}; $(dist2 "$(pos_of "$1")" "$at") u from it"
+	echo "${DM_AIM:-no aim}; $(dist2 "$(pos_of "$1")" "$at") u from it; walk: $(cut -c1-140 <<<"${DM_WALK:-none}")"
 }
 # _dm_runs <who> <id>: that game runs the NPC (role=run)
 _dm_runs() { [ "$(combat_one "$(_combat_one "$1" "$2")" role)" = run ]; }
@@ -188,8 +198,15 @@ _dm_runs() { [ "$(combat_one "$(_combat_one "$1" "$2")" role)" = run ]; }
 # it over (NpcBook, as docs/DESIGN.md "NPCs" says). A rig fault (false) when it changed hands: what this step checks, a
 # friend's deed on a copy, is then no longer the scene, and the runner's console would change a copy.
 dm_kept() {
+	local one why
 	if ! _dm_runs "$1" "$2"; then
-		rig_fault state "$3: the $1 still runs its NPC" "it changed hands (the other player's fight took it over): $(_combat_one "$1" "$2" | cut -c1-160); the other side: $(_combat_one "$(other "$1")" "${DM_KEY:-$2}" | grep -o 'owner=[^ ]*\|role=[^ ]*\|combat=[^ ]*\|targetsUs=[^ ]*\|fought=[^ ]*' | tr '\n' ' ')"
+		# A runner also lets go of an NPC gone from its loaded world (NpcSync's scan: none of its high or middle-high actors
+		# with 3D), and the friend's game that has it asks for it (docs/DESIGN.md "NPCs"): no fight took it then. Its row
+		# here has no actor (at=none local=00000000), and the other side says fought=0. The last run's did so at once.
+		one=$(_combat_one "$1" "$2")
+		if [ "$(combat_one "$one" at)" = none ]; then why="the $1 no longer has it loaded: let go as it left its loaded world, the $(other "$1")'s game took it"
+		else why="it changed hands (the other player's fight took it over)"; fi
+		rig_fault state "$3: the $1 still runs its NPC" "$why: $(cut -c1-160 <<<"$one"); the other side: $(_combat_one "$(other "$1")" "${DM_KEY:-$2}" | grep -o 'owner=[^ ]*\|role=[^ ]*\|combat=[^ ]*\|targetsUs=[^ ]*\|fought=[^ ]*' | tr '\n' ' ')"
 		return 1
 	fi
 	dc "$1" "console $2.startcombat player" >/dev/null
@@ -398,12 +415,13 @@ dm_hurt() {
 # dm_burn_kill <runner> <NPC> <hitter> <copy> <hitter's id> <label>: an NPC nearly dead burns to death
 dm_burn_kill() {
 	local runner=$1 rid=$2 hitter=$3 wid=$4 hid=$5 label="$6: a killing burn" m share i
-	m=$(combat_one "$(_combat_one "$runner" "$rid")" max); is_num "$m" || { rig_broken game "$label" "no max="; return; }
+	# Only the game that runs it sets its health: a copy's own change is set back to its runner's word (CopyHealth). The
+	# first run's set-up went to a game that no longer ran it (role=copy there) and never showed. Asked first: a runner
+	# that no longer has it reads no max= (the last run's "no max=" was that, not the game's).
+	dm_kept "$runner" "$rid" "$label" || return
+	m=$(combat_one "$(_combat_one "$runner" "$rid")" max); is_num "$m" || { rig_broken game "$label" "no max= of the NPC it runs: $(_combat_one "$runner" "$rid" | cut -c1-160)"; return; }
 	share=$(awk -v l="$DAMAGE_LEFT" -v m="$m" 'BEGIN { printf "%.4f\n", l / m }')
 	dm_hold "$hitter" "$DAMAGE_FLAMES" "$label" || return
-	# Only the game that runs it sets its health: a copy's own change is set back to its runner's word (CopyHealth). The
-	# first run's set-up went to a game that no longer ran it (role=copy there) and never showed.
-	dm_kept "$runner" "$rid" "$label" || return
 	combat_bring "$runner" "$rid" "$share" || { rig_broken input "$label: set-up" "the $runner's console refused damageav"; return; }
 	say "$label: set-up (console): the $runner's $rid brought to $DAMAGE_LEFT points"
 	if ! wait_until "$NPC_WAIT" _dm_same "$runner" "$rid" "$hitter" "$wid"; then
@@ -460,6 +478,54 @@ dm_steady() {
 	dc "$1" "console $2.modav healratemult $m" >/dev/null
 }
 
+# _dm_within <who> <id> <u>: that game's player is within that far of that NPC or copy there
+_dm_within() { local d; d=$(_combat_reach "$1" "$2"); is_num "$d" && [ "$d" -le "$3" ]; }
+# _dm_paired <hitter>: its player within DAMAGE_PAIR of its stand-in of the runner's
+_dm_paired() { local d; d=$(dist2 "$(pos_of "$1")" "$(standin_at "$1")"); is_num "$d" && [ "$d" -le "$DAMAGE_PAIR" ]; }
+
+# dm_gather <runner> <NPC> <hitter> <copy> <label>: all three together before the deeds; a rig fault (false) when not.
+# The last run picked the runner's nearest person, 3284 u off in Riverwood, and the hitter's walk up to it (DAMAGE_WALK)
+# never got there; the runner then let go of its NPC as it left its loaded world, and the friend's game took it (dm_kept),
+# so every later deed was on an NPC the hitter's own game ran. Now the NPC, set on the runner's player, comes to it (its
+# own fight's pathing; within DAMAGE_COME); when it does not, the runner's player walks up to it (the pad). Then the
+# hitter's player walks up to the runner's (its stand-in there). No one is placed: both walk, and the NPC fights near both,
+# loaded in both games for the whole step, as the hold (DESIGN "Who runs it") needs.
+dm_gather() {
+	local runner=$1 rid=$2 hitter=$3 wid=$4 label="$5: the NPC fights by both players (set-up)" sid
+	if ! wait_until "$DAMAGE_COME" _dm_within "$runner" "$rid" "$DAMAGE_FIGHT_NEAR"; then
+		say "$label: $rid is $(_combat_reach "$runner" "$rid") u from the $runner's player after $DAMAGE_COME s: the $runner's player walks up to it"
+		dm_near "$runner" "$rid" $((DAMAGE_FIGHT_NEAR / 2)); dc "$runner" "lookat stop" >/dev/null
+	fi
+	if ! _dm_within "$runner" "$rid" "$DAMAGE_FIGHT_NEAR"; then
+		rig_fault walk "$label" "the $runner's player $(_combat_reach "$runner" "$rid") u from it (at most $DAMAGE_FIGHT_NEAR); walk: $(cut -c1-140 <<<"${DM_WALK:-none}")"; return 1
+	fi
+	sid=$(_dm_standin "$hitter") || { rig_fault state "$label: the $hitter's stand-in of the $runner's player" "none"; return 1; }
+	_dm_paired "$hitter" || { dm_near "$hitter" "$sid" $((DAMAGE_PAIR / 2)); dc "$hitter" "lookat stop" >/dev/null; }
+	if ! _dm_paired "$hitter" || ! _dm_within "$hitter" "$wid" $((DAMAGE_FIGHT_NEAR + DAMAGE_PAIR)); then
+		rig_fault walk "$label" "the $hitter's player $(dist2 "$(pos_of "$hitter")" "$(standin_at "$hitter")") u from the $runner's (at most $DAMAGE_PAIR), $(_combat_reach "$hitter" "$wid") u from the copy; walk: $(cut -c1-140 <<<"${DM_WALK:-none}")"; return 1
+	fi
+	say "$label: the $runner's player $(_combat_reach "$runner" "$rid") u from $rid, the $hitter's $(_combat_reach "$hitter" "$wid") u from its copy"
+}
+
+# dm_take <runner> <hitter> <label>: the runner's game takes over an NPC the hitter's runs, so the way has one to hurt.
+# Both players stand together and the host's game, asked first, runs every NPC near them: the VM ran none the last run
+# (the WARN). The runner's console sets its copy of the hitter's nearest person (else creature) on the runner's player
+# (startcombat, set-up): its player fought by it, the runner's game claims it as a fight (NpcRules::Decide, kFight), and
+# the book gives it over while the hitter's player has not fought it (common/NpcBook.h). False when none changed hands
+# within DAMAGE_TAKE (said).
+dm_take() {
+	local runner=$1 hitter=$2 label="$3: the $1's game takes over an NPC to hurt (set-up)" hid foes
+	hid=$(field player "$(dc "$hitter" 'session status')")
+	foes=$(combat_foes "$(_npcs_rows "$hitter")" "$(_npcs_rows "$runner")" "$hid" "$(pos_of "$runner")" human)
+	combat_pick "$hitter" "$foes" "$label" || { say "$label: the $hitter runs none to take either"; return 1; }
+	say "$label: the $runner's console sets its copy $COMBAT_W of $COMBAT_KEY on its player (startcombat), to take it over"
+	dc "$runner" "console $COMBAT_W.startcombat player" >/dev/null
+	if wait_until "$DAMAGE_TAKE" _dm_runs "$runner" "$COMBAT_W"; then say "$label: $COMBAT_KEY is the $runner's now"; return 0; fi
+	say "$label: $COMBAT_KEY not the $runner's after $DAMAGE_TAKE s: $(_combat_one "$runner" "$COMBAT_W" | cut -c1-160)"
+	dc "$runner" "console $COMBAT_W.stopcombat" >/dev/null
+	return 1
+}
+
 damage_way() {
 	local runner=$1 hitter=$2 label="damage: the $2 hurts the $1's NPC" rid hid foes r w x kind sid l0 k0
 	section "$label"
@@ -467,14 +533,23 @@ damage_way() {
 	if ! is_num "$rid" || ! is_num "$hid"; then rig_broken game "$label" "no player ids (runner '$rid', hitter '$hid')"; return; fi
 	foes=$(combat_foes "$(_npcs_rows "$runner")" "$(_npcs_rows "$hitter")" "$rid" "$(pos_of "$runner")" human)
 	if ! combat_pick "$runner" "$foes" "$label"; then
-		warn "$label: an NPC to hurt" "the $runner runs none, alive, grown, not essential or protected, that the $hitter shows as a copy"; return
+		dm_take "$runner" "$hitter" "$label" && foes=$(combat_foes "$(_npcs_rows "$runner")" "$(_npcs_rows "$hitter")" "$rid" "$(pos_of "$runner")" human)
+		if ! combat_pick "$runner" "$foes" "$label"; then
+			warn "$label: an NPC to hurt" "the $runner runs none, alive, grown, not essential or protected, that the $hitter shows as a copy, and took none over"; return
+		fi
 	fi
 	r=$COMBAT_R; w=$COMBAT_W
 	DM_KEY=""; [[ $COMBAT_KEY =~ ^[0-9A-F]{8}$ ]] && DM_KEY=$COMBAT_KEY
 	say "$label: the NPC: $COMBAT_KEY, a $COMBAT_KIND ($r in the $runner's game, its copy $w in the $hitter's)"
 	if ! combat_engage "$runner" "$r" "$label"; then npccombat_putback "$runner" "$hitter" "$r"; return; fi
-	dm_steady "$runner" "$r" on; dm_steady "$hitter" "$w" on
+	# both players shielded while the NPC comes to the fight and they gather (the down guard stays the backstop)
 	for x in "$runner" "$hitter"; do dm_steady "$x" player on; done
+	if ! dm_holding "$runner" "$r" dm_gather "$runner" "$r" "$hitter" "$w" "$label"; then
+		npccombat_putback "$runner" "$hitter" "$r"
+		for x in "$runner" "$hitter"; do dm_steady "$x" player off; done
+		return
+	fi
+	dm_steady "$runner" "$r" on; dm_steady "$hitter" "$w" on
 	for x in "$DAMAGE_FLAMES" "$DAMAGE_WALL" "$DAMAGE_HEAL"; do dc "$hitter" "console player.addspell $x" >/dev/null; done
 	for x in "$DAMAGE_SWORD" "$DAMAGE_FIRE_SWORD"; do dc "$hitter" "console player.additem $x 1" >/dev/null; done
 	dc "$hitter" "console player.modav magicka $DAMAGE_HEALTH" >/dev/null
@@ -659,6 +734,28 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "killing burn: no killer named fails" "$(fake_burn nobody)" "PASS PASS FAIL PASS "
 	t "killing burn: a copy that lives on fails" "$(fake_burn copylives)" "PASS FAIL PASS PASS "
 	t "killing burn: an NPC that changed hands is the rig's" "$(fake_burn handed)" "RIG "
+
+	# The gathering before the deeds, faked. DG_MODE: ok (it comes, the hitter walks up), walk (it never comes, the
+	# runner's player walks up to it), far (it stays off, the walk falls short), apart (the hitter's walk falls short).
+	fake_gather() {
+		DG=$d/dg.$RANDOM; DG_MODE=$1; echo 3284 > "$DG"; echo 900 > "$DG.h"
+		_combat_reach() { [ "$1" = host ] && cat "$DG" || echo 400; }
+		dm_near() { DM_WALK="not walking; last: arrived"
+			if [ "$1" = host ]; then [ "$DG_MODE" = far ] || echo 300 > "$DG"
+			else [ "$DG_MODE" = apart ] || echo 200 > "$DG.h"; fi; }
+		pos_of() { echo "0 0 0"; }; standin_at() { echo "$(cat "$DG.h") 0 0"; }
+		[ "$DG_MODE" = ok ] && echo 300 > "$DG"
+		dc() { case "$2" in standins) echo "standins=1 standin=FF000801 at=(1,1,1)" ;; *) echo ran ;; esac; }
+		( A_OUT=$d/dg$RANDOM; mkdir -p "$A_OUT"; a_init dg >/dev/null; dm_gather host 0001A690 vm 0001A690 t >/dev/null && echo gathered; verdicts )
+	}
+	t "gather: it comes, the hitter walks up" "$(fake_gather ok)" "gathered"
+	t "gather: it never comes, the runner walks up to it" "$(fake_gather walk)" "gathered"
+	t "gather: it stays off is the rig's" "$(fake_gather far)" "RIG "
+	t "gather: the hitter's walk short is the rig's" "$(fake_gather apart)" "RIG "
+
+	# The runner's game no longer has its NPC: said as let go, not as a fight's takeover
+	t "kept: an NPC gone from the runner's world is said so" "$(dc() { case "$2" in 'npcs '*) [ "$1" = host ] && echo "npcs=1 | 0001A690 local=00000000 owner=2 role=other kind=? at=none" || echo "npcs=1 | 0001A690 local=0001A690 owner=2 role=run fought=0" ;; esac; }
+		( A_OUT=$d/dkp; mkdir -p "$A_OUT"; a_init dkp >/dev/null; dm_kept host 0001A690 t >/dev/null; cut -f4 "$A_RESULTS" | grep -c 'no longer has it loaded' ))" 1
 
 	# What a player made, faked. DP_MODE: ok, miss, lost (sent, never put on), elsewhere (the blow landed on another NPC).
 	fake_made() {
