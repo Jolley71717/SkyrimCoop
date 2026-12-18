@@ -37,6 +37,12 @@ namespace Shots
 		// Projectile::ProcessImpacts, the next slot: Projectile's per-frame update (+7FA5D0, ID 44122) calls it after
 		// UpdateImpl returns, on the same thread, so the update hook does not cover it.
 		constexpr std::size_t IMPACTS_SLOT = 0xAC;
+		// The hits a projectile's move collected (slot 190, +8009C0 (ID 44204) in all seven classes): an arrow or missile
+		// moves by a cast of its phantom (+7FFB90, ID 44199, from the missile's UpdateImpl +7F2310 (44027), which the
+		// arrow's +7DE080 (43704) calls), and that hands what it struck to this slot inside UpdateImpl. For an actor struck
+		// by a shot with weapon damage it makes the hit there and then (+802F40, ID 44218) and marks the impact done
+		// (impact +0x48), so ProcessImpacts (+7FA910) skips it: this is where an arrow hits a person.
+		constexpr std::size_t MOVE_HITS_SLOT = 0xBE;
 		// The projectiles the hook saw at their first update, for the main thread to say (each said by the next frame).
 		constexpr std::size_t MAX_CANDIDATES = 256;
 		// Before a save, how long a launch of ours being updated right then is waited for (it is ended once that is over).
@@ -68,6 +74,11 @@ namespace Shots
 		// The shooter of the friend's shot launched here whose impacts this thread runs now (none: nullptr).
 		thread_local const RE::TESObjectREFR* impactShooter = nullptr;
 		std::atomic<std::uint64_t>            impactsRun{ 0 };  // impacts of friends' shots run with their shooter known
+		using MoveHitsFn = bool (*)(RE::Projectile*, void*);   // the projectile, the move's hkpAllCdPointCollector
+		std::array<MoveHitsFn, CLASSES.size()> originalMoveHits{};
+		std::size_t                            moveHitsHooked = 0;
+		std::atomic<std::uint64_t>             moveHitsRun{ 0 };  // move hits of friends' shots run with their shooter known
+		std::atomic<std::uint64_t>             impactAsks{ 0 };   // the shooter asked about what its shot struck (let through)
 		std::atomic<FlightFn>                flightWatcher{ nullptr };
 
 		std::atomic<bool>          active{ false };
@@ -447,22 +458,26 @@ namespace Shots
 		// with weapon damage or a spell, shot by an actor, that struck an actor, is a hit made by +802F40 (44218) only if
 		// the shooter finds that actor a valid target (Actor::CheckValidTarget, slot 0xD6, +6C9340 (38560) for Character;
 		// it then hits through +6CD2F0 (38627): HitData +7F0030, the hit event). StandInPeace refuses every target a
-		// stand-in's AI asks about, so before this every arrow of a friend's struck our player and made no hit: the rig's
-		// near=28 with blows unchanged, on every run. The question is the friend's shot's, not the stand-in's AI's.
+		// stand-in's AI asks about; the question is the friend's shot's, not the stand-in's AI's. Most of an arrow's hits are
+		// not made here but in its move (MoveHitsHook, below), which marks the impact done first.
+		// The shooter of a_this when it is a friend's shot launched here; else none.
+		RE::NiPointer<RE::TESObjectREFR> OursShooter(RE::Projectile* a_this)
+		{
+			if (!a_this || !active.load(std::memory_order_relaxed) || trackedCount.load(std::memory_order_relaxed) == 0) {
+				return {};
+			}
+			bool ours = false;
+			{
+				std::scoped_lock l{ lock };
+				ours = tracker.IsOurs(IdentOf(a_this));
+			}
+			return ours ? a_this->GetProjectileRuntimeData().shooter.get() : RE::NiPointer<RE::TESObjectREFR>{};  // read outside our lock
+		}
+
 		template <std::size_t I>
 		bool ImpactsHook(RE::Projectile* a_this)
 		{
-			RE::NiPointer<RE::TESObjectREFR> shooter;
-			if (a_this && active.load(std::memory_order_relaxed) && trackedCount.load(std::memory_order_relaxed) > 0) {
-				bool ours = false;
-				{
-					std::scoped_lock l{ lock };
-					ours = tracker.IsOurs(IdentOf(a_this));
-				}
-				if (ours) {
-					shooter = a_this->GetProjectileRuntimeData().shooter.get();  // its handle, read outside our lock
-				}
-			}
+			const auto shooter = OursShooter(a_this);
 			if (!shooter) {
 				return originalImpacts[I](a_this);
 			}
@@ -479,6 +494,30 @@ namespace Shots
 			return { &ImpactsHook<I>... };
 		}
 		const auto IMPACT_HOOKS = ImpactHooksFor(std::make_index_sequence<CLASSES.size()>{});
+
+		// The hits of a friend's shot's move (MOVE_HITS_SLOT), with its shooter known to this thread while they run, as
+		// for its impacts: an arrow that strikes a person is hit there, not in ProcessImpacts (round one hooked only that,
+		// and the rig's arrows still made no hit: impacts ran, blows did not move).
+		template <std::size_t I>
+		bool MoveHitsHook(RE::Projectile* a_this, void* a_collector)
+		{
+			const auto shooter = OursShooter(a_this);
+			if (!shooter) {
+				return originalMoveHits[I](a_this, a_collector);
+			}
+			moveHitsRun.fetch_add(1, std::memory_order_relaxed);
+			const auto before = std::exchange(impactShooter, shooter.get());
+			const bool result = originalMoveHits[I](a_this, a_collector);
+			impactShooter = before;
+			return result;
+		}
+
+		template <std::size_t... I>
+		constexpr std::array<MoveHitsFn, sizeof...(I)> MoveHitsHooksFor(std::index_sequence<I...>)
+		{
+			return { &MoveHitsHook<I>... };
+		}
+		const auto MOVE_HITS_HOOKS = MoveHitsHooksFor(std::make_index_sequence<CLASSES.size()>{});
 
 		// What the game reports each projectile hit: put on the launch of ours it was (the hit book).
 		struct HitSink final : RE::BSTEventSink<RE::TESHitEvent>
@@ -934,8 +973,9 @@ namespace Shots
 			out += std::format(" | theirs in={} launched={} byKind={} dual={} late={} inboxDropped={} queued={} noShooter={} far={} unknown={} full={} launchFailed={} runByUs={} unmirrored={}",
 				counts.in, counts.launched.Total(), counts.launched.Line(), counts.launchedDual, inbox.late, inbox.dropped, inbox.Size(), counts.noShooter, counts.tooFar, counts.unknown,
 				counts.full, counts.launchFailed, counts.runByUs, counts.unmirrored);
-			out += std::format(" | hits hit={} onPlayer={} again={} againOnPlayer={} echoes={} impacts={} impactsHooked={}/{}", hits.hits, hits.onPlayer, hits.hitsAgain,
-				hits.onPlayerAgain, hits.echoes, impactsRun.load(std::memory_order_relaxed), impactsHooked, CLASSES.size());
+			out += std::format(" | hits hit={} onPlayer={} again={} againOnPlayer={} echoes={} impacts={} impactsHooked={}/{} moveHits={} moveHitsHooked={}/{} asked={}",
+				hits.hits, hits.onPlayer, hits.hitsAgain, hits.onPlayerAgain, hits.echoes, impactsRun.load(std::memory_order_relaxed), impactsHooked, CLASSES.size(),
+				moveHitsRun.load(std::memory_order_relaxed), moveHitsHooked, CLASSES.size(), impactAsks.load(std::memory_order_relaxed));
 			out += std::format(" | natives ended={} byKind={} skipped={} ending={} survived={} lingering={}", shared.nativeEnded, shared.nativeByKind.Line(), shared.skipped, endingSize,
 				counts.survived, counts.lingering);
 			out += std::format(" | flying oursSeen={} raced={} pending={} live={} liveArrows={} gone={} endedStuck={} endedOld={} endedSave={} endWaits={} endMissed={} untracked={} tracked={}",
@@ -962,12 +1002,18 @@ namespace Shots
 			if (VtableHook::Slot<ImpactsFn>(vtable.address(), IMPACTS_SLOT, IMPACT_HOOKS[i], originalImpacts[i], "Shots", "projectile impacts")) {
 				++impactsHooked;
 			}
+			if (VtableHook::Slot<MoveHitsFn>(vtable.address(), MOVE_HITS_SLOT, MOVE_HITS_HOOKS[i], originalMoveHits[i], "Shots", "projectile move hits")) {
+				++moveHitsHooked;
+			}
 		}
 		if (hooked < CLASSES.size()) {
 			logs::warn("Shots: {} of {} projectile classes hooked: the others' projectiles of the rest are neither said nor shown", hooked, CLASSES.size());
 		}
 		if (impactsHooked < CLASSES.size()) {
-			logs::warn("Shots: {} of {} projectile classes' impacts hooked: a friend's arrow launched here from the rest hits no one", impactsHooked, CLASSES.size());
+			logs::warn("Shots: {} of {} projectile classes' impacts hooked: a friend's shot launched here from the rest hits no one", impactsHooked, CLASSES.size());
+		}
+		if (moveHitsHooked < CLASSES.size()) {
+			logs::warn("Shots: {} of {} projectile classes' move hits hooked: a friend's arrow launched here from the rest hits no one", moveHitsHooked, CLASSES.size());
 		}
 		if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
 			events->AddEventSink<RE::TESHitEvent>(&hitSink);
@@ -979,7 +1025,14 @@ namespace Shots
 
 	void WatchFlights(FlightFn a_watcher) { flightWatcher.store(a_watcher, std::memory_order_relaxed); }
 
-	bool InImpactOf(const RE::TESObjectREFR* a_standIn) { return a_standIn && impactShooter == a_standIn; }
+	bool InImpactOf(const RE::TESObjectREFR* a_standIn)
+	{
+		if (!a_standIn || impactShooter != a_standIn) {
+			return false;
+		}
+		impactAsks.fetch_add(1, std::memory_order_relaxed);
+		return true;
+	}
 
 	void Started(std::uint32_t a_ourId)
 	{

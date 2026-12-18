@@ -39,7 +39,9 @@
 #      applied= up). Neither is a rig fault (a miss), the first alone a FAIL.
 #   3. An enemy's fire, at each player: the runner's NPC casts Firebolt at the runner's stand-in of the hitter's player,
 #      then at the runner's own (the console's cast, set-up). Each player loses health in its own game, all of it
-#      counted there (`damage`: the losses on `us` add up to what its health lost, within DAMAGE_SELF_TOL points), the
+#      counted there (`damage`: the losses on `us` that stand add up to what its health lost, within DAMAGE_SELF_TOL
+#      points; a blow the plugin gave back in that same moment, a stand-in's explosion say, `:back`, is left out (likely the
+#      f10 run's 19.6 more counted than lost), the
 #      hitter's from the copy (copy>us up), and none of it an effect of the other player's stand-in (standIn>us). The
 #      burn's look is said to the other game (`effects` looks: sent= there, heard= here).
 #   3b. One pipe for an NPC's hit on a player (protocol 39): the runner's NPC casts a target-actor spell that takes health
@@ -97,12 +99,24 @@ DAMAGE_KINDS=${DAMAGE_KINDS:-"flames wall rune fireball cloak poison enchanted"}
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
-# dm_points <damage reply> <what stands before the "=", a pattern>: the points of every cell so named, added up
-# ("us[.]lasting", "copy>us[.][a-z]+"); 0 when none
+# dm_points <damage reply> <what stands before the "=", a pattern> [kept|back]: the points of every cell so named, added
+# up ("us[.]lasting", "copy>us[.][a-z]+"); 0 when none. back: only the blows given back; kept: all but those. A cell
+# reads "<dealer>>us.<by>=<times>/<points>:<stands|sent|back>" (Damage::Command). A blow judged ":back" (a stand-in's
+# blow or explosion, a friend's companion's) is counted as the engine took it (Actor::HandleHealthDamage, slot 0x104,
+# called by +6C5220 with the change itself) and given back by the plugin in that same call (RemotePlayers
+# BeforeHealthDamage), so the player's health never shows it. An effect judged ":back" is refused as it lands, never
+# given back: one that took health anyway is a real loss (and the friend check's FAIL).
 dm_points() {
-	awk -v want="$2" 'BEGIN { RS = "[ \n]+"; s = 0 } { i = index($0, "="); if (i == 0) next
+	awk -v want="$2" -v only="${3:-}" 'BEGIN { RS = "[ \n]+"; s = 0 } { i = index($0, "="); if (i == 0) next
 		name = substr($0, 1, i - 1); if (name !~ ("^(" want ")$")) next
-		split(substr($0, i + 1), v, "[/:]"); s += v[2] } END { printf "%.1f\n", s }' <<<"$1"
+		split(substr($0, i + 1), v, "[/:]"); given = v[3] == "back" && name ~ /[.]blow$/
+		if (only == "kept" && given) next; if (only == "back" && !given) next
+		s += v[2] } END { printf "%.1f\n", s }' <<<"$1"
+}
+# dm_counted <damage reply before> <after> <pattern>: what the player lost in between that stands (dm_points kept), and
+# what was given back, as "<kept> <back>"
+dm_counted() {
+	echo "$(dm_less "$(dm_points "$2" "$3" kept)" "$(dm_points "$1" "$3" kept)") $(dm_less "$(dm_points "$2" "$3" back)" "$(dm_points "$1" "$3" back)")"
 }
 # dm_less <a> <b>: a less b
 dm_less() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f\n", a - b }'; }
@@ -415,7 +429,7 @@ _dm_ph_up() { _dm_more "$3" "$(_dm_ph "$1" "$2")"; }
 # dm_sent <runner> <NPC> <hitter> <stand-in> <label>: the runner's NPC casts a target-actor spell at its stand-in of the
 # hitter's player; the runner's game sends it and the hitter's puts it on its player, once (one pipe, protocol 39)
 dm_sent() {
-	local runner=$1 npc=$2 hitter=$3 sid=$4 label="$5: a target-actor spell at the $3's player (its runner's to send)" spell r s0 a0 n0 u0 d0 h0 d1 h1 lost counted all="[A-Za-z]+>us[.][a-z]+"
+	local runner=$1 npc=$2 hitter=$3 sid=$4 label="$5: a target-actor spell at the $3's player (its runner's to send)" spell r s0 a0 n0 u0 d0 h0 d1 h1 lost counted back all="[A-Za-z]+>us[.][a-z]+"
 	spell=$(field spell "$(dc "$runner" 'playerhits find')")
 	if ! [[ $spell =~ ^[0-9A-F]{8}$ ]]; then warn "$label" "no target-actor spell that takes health in the load order ($spell)"; return; fi
 	s0=$(_dm_ph "$runner" sent); a0=$(_dm_ph "$hitter" applied); n0=$(_dm_ph "$hitter" notTaken); u0=$(_dm_ph "$hitter" dupes)
@@ -439,16 +453,16 @@ dm_sent() {
 	expect_eq "$label: heard once (dupes=)" "$(_dm_ph "$hitter" dupes)" "$u0"
 	sleep 2; d1=$(dc "$hitter" damage); h1=$(_dm_player_hp "$hitter")
 	if ! is_num "$h0" || ! is_num "$h1"; then rig_broken game "$label" "no hp= in the $hitter's actions ($h0, $h1)"; return; fi
-	lost=$(dm_less "$h0" "$h1"); counted=$(dm_less "$(dm_points "$d1" "$all")" "$(dm_points "$d0" "$all")")
+	lost=$(dm_less "$h0" "$h1"); read -r counted back <<<"$(dm_counted "$d0" "$d1" "$all")"
 	if dm_near_to "$lost" "$counted" "$DAMAGE_SELF_TOL" && dm_rose 0 "$lost"; then
-		pass "$label: the $hitter's player loses health to it, counted once" "hp $h0 -> $h1 ($lost), counted $counted"
+		pass "$label: the $hitter's player loses health to it, counted once" "hp $h0 -> $h1 ($lost), counted $counted (given back $back)"
 	else
-		fail "$label: the $hitter's player loses health to it, counted once" "hp $h0 -> $h1 ($lost), counted $counted"
+		fail "$label: the $hitter's player loses health to it, counted once" "hp $h0 -> $h1 ($lost), counted $counted (given back $back); $(dc "$hitter" 'damage ours' | cut -c1-400)"
 	fi
 }
 
 dm_hurt() {
-	local v=$1 label=$2 dealer=$3 caster=$4 npc=$5 target=$6 from="$3>us[.](effect|lasting)" all="[A-Za-z]+>us[.][a-z]+" friend="standIn>us[.](effect|lasting)" d0 d1 h0 h1 lost counted i r
+	local v=$1 label=$2 dealer=$3 caster=$4 npc=$5 target=$6 from="$3>us[.](effect|lasting)" all="[A-Za-z]+>us[.][a-z]+" friend="standIn>us[.](effect|lasting)" d0 d1 h0 h1 lost counted back i r
 	d0=$(dc "$v" damage); h0=$(_dm_player_hp "$v")
 	for i in 1 2 3; do
 		r=$(dc "$caster" "console $npc.cast $DAMAGE_FIREBOLT $target instant")
@@ -457,14 +471,14 @@ dm_hurt() {
 	done
 	sleep 2; d1=$(dc "$v" damage); h1=$(_dm_player_hp "$v")
 	if ! is_num "$h0" || ! is_num "$h1"; then rig_broken game "$label" "no hp= in the $v's actions ($h0, $h1)"; return; fi
-	lost=$(dm_less "$h0" "$h1"); counted=$(dm_less "$(dm_points "$d1" "$all")" "$(dm_points "$d0" "$all")")
+	lost=$(dm_less "$h0" "$h1"); read -r counted back <<<"$(dm_counted "$d0" "$d1" "$all")"
 	if ! dm_rose "$(dm_points "$d0" "$from")" "$(dm_points "$d1" "$from")"; then
 		warn "$label: the $v's player loses health to it, once" "three casts, none took any (hp $h0 -> $h1): misses"; return
 	fi
 	if dm_near_to "$lost" "$counted" "$DAMAGE_SELF_TOL"; then
-		pass "$label: the $v's player loses health to it, once" "hp $h0 -> $h1 ($lost), counted $counted"
+		pass "$label: the $v's player loses health to it, once" "hp $h0 -> $h1 ($lost), counted $counted (given back $back)"
 	else
-		fail "$label: the $v's player loses health to it, once" "hp $h0 -> $h1 ($lost), counted $counted"
+		fail "$label: the $v's player loses health to it, once" "hp $h0 -> $h1 ($lost), counted $counted (given back $back); $(dc "$v" 'damage ours' | cut -c1-400)"
 	fi
 	expect_eq "$label: none of it an effect of a friend's stand-in" "$(dm_points "$d1" "$friend")" "$(dm_points "$d0" "$friend")"
 }
@@ -820,14 +834,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "kind: nothing after the release is a WARN" "$(fake_kind noburn)" "PASS WARN PASS PASS "
 	t "kind: a copy left at another health fails" "$(fake_kind apart)" "PASS PASS FAIL PASS "
 
-	# An enemy's fire at a player, faked. DH_MODE: ok, double (more health lost than counted), miss, friend (a stand-in's
+	# An enemy's fire at a player, faked. DH_MODE: ok, double (more health lost than counted), miss, back (a stand-in's blow
+	# given back meanwhile: counted, never lost), friend (a stand-in's
 	# effect took some).
 	fake_hurt() {
 		DH=$d/dh.$RANDOM; DH_MODE=$1; echo 0 > "$DH"
-		dc() { local c hp=400 p=0 s=0; c=$(cat "$DH"); [ "$DH_MODE" = miss ] && c=0
-			if [ "$c" != 0 ]; then p=25; hp=375; [ "$DH_MODE" = double ] && hp=350; [ "$DH_MODE" = friend ] && { s=5; hp=370; }; fi
+		dc() { local c hp=400 p=0 s=0 b=0.0; c=$(cat "$DH"); [ "$DH_MODE" = miss ] && c=0
+			if [ "$c" != 0 ]; then p=25; hp=375; [ "$DH_MODE" = double ] && hp=350; [ "$DH_MODE" = friend ] && { s=5; hp=370; }; [ "$DH_MODE" = back ] && b=19.6; fi
 			case "$2" in
-				damage) echo "counting=1 copy>us.effect=1/$p.0:stands standIn>us.effect=1/$s.0:back" ;;
+				damage) echo "counting=1 copy>us.effect=1/$p.0:stands standIn>us.effect=1/$s.0:back standIn>us.blow=1/$b:back" ;;
 				actions) echo "actions hooked=1 hp=$hp.0/400.0 | player 1 standin=FF000801" ;;
 				*.cast*) echo 1 > "$DH"; echo ran ;;
 				*) echo ran ;; esac; }
@@ -837,6 +852,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "hurt: more lost than counted fails" "$(fake_hurt double)" "FAIL PASS "
 	t "hurt: three misses are a WARN" "$(fake_hurt miss)" "WARN "
 	t "hurt: a friend's effect that takes health fails" "$(fake_hurt friend)" "PASS FAIL "
+	t "hurt: a stand-in's blow given back meanwhile is not a loss" "$(fake_hurt back)" "PASS PASS "
+	t "points: kept leaves out the blows given back" "$(dm_points "$ALL standIn>us.blow=1/19.6:back" "[A-Za-z]+>us[.][a-z]+" kept)" 43.0
+	t "points: back is the blows given back" "$(dm_points "$ALL standIn>us.blow=1/19.6:back" "[A-Za-z]+>us[.][a-z]+" back)" 19.6
+	t "counted: kept and given back between two replies" "$(dm_counted "$ALL" "$ALL standIn>us.blow=1/19.6:back runHere>us.effect=1/3.0:stands" "[A-Za-z]+>us[.][a-z]+")" "3.0 19.6"
 
 	# A target-actor spell at a friend, faked (protocol 39's pipe). DS_MODE: ok, none (no such spell), unsent (the runner
 	# sent nothing), lost (sent, never put on), resisted (heard, not taken), dupe (heard twice), uncounted (its loss not counted).

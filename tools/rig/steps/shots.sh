@@ -168,7 +168,7 @@ sh_try() {
 			SH_RIG=1
 			rig_fault input "$label: the $m's cast" "its graph heard the cast ($h0 -> $h1) but it spent no magicka ($g0 -> $g1): it never left the hand, so no $kind was made"
 		elif is_num "$h0" && is_num "$h1" && [ "$h1" -gt "$h0" ]; then
-			fail "$label: the $m's game says the shot" "its graph heard the $ak ($h0 -> $h1), magicka spent $g0 -> $g1, and no $kind was said ($s0 -> $s1; $(sh_part "$(dc "$m" shots)" ours | cut -c1-200))"
+			fail "$label: the $m's game says the shot" "its graph heard the $ak ($h0 -> $h1), magicka spent $g0 -> $g1, and no $kind was said ($s0 -> $s1; $(sh_part "$(dc "$m" shots)" ours | cut -c1-200))${SH_LOOK:+; $SH_LOOK}"
 		else
 			SH_RIG=1
 			rig_fault input "$label: the $m's press" "its graph heard no $ak ($h0 -> $h1) and no $kind was said ($s0 -> $s1)"
@@ -217,17 +217,43 @@ sh_crossbow() {
 # or ground (+5CE750, ID 34451: collision layers 1, 13, 17), never an actor: the f9 run's host stood 150 u off with its
 # crosshair on the stand-in (on=FF000F04), and the three fixed pushes down the right stick it then had left it on the
 # stand-in's legs: magicka spent, nothing launched, no lobber said. The VM, 204 u off, was pitched past the feet.
+# The f10 run's VM cast it at the host's stand-in still seated on its horse (the ride step had left the host's player
+# on it), and 60 u short of a rider's feet is its horse: no lobber said again. So down looks at a point on the ground
+# our player stands on, SHOTS_RUNE_AHEAD toward the stand-in (half the way when it is nearer than twice that), where
+# no one, nor anyone's mount, stands (`lookat <x y> ground`); the stand-in's own `ground` only when a place is missing.
+# What the look came to is kept in SH_LOOK for the rune's verdict.
+SHOTS_RUNE_AHEAD=${SHOTS_RUNE_AHEAD:-100}
+SH_LOOK=""
 sh_look_ground() {
-	local who=$1 way=$2 sid look
+	local who=$1 way=$2 sid look spot
 	sid=$(field standin "$(dc "$who" standins)")
 	if ! [[ $sid =~ ^[0-9A-F]{8}$ ]] || [ "$sid" = 00000000 ]; then
 		say "shots: the $who has no stand-in to aim its camera by (set-up)"
+		SH_LOOK="no stand-in to aim by"
 		return 0
 	fi
-	if [ "$way" = down ]; then dc "$who" "lookat $sid ground" >/dev/null; else dc "$who" "lookat $sid aim" >/dev/null; fi
+	if [ "$way" = down ]; then
+		spot=$(sh_rune_spot "$(pos_of "$who")" "$(standin_at "$who")")
+		if [ -n "$spot" ]; then dc "$who" "lookat $spot ground" >/dev/null; else dc "$who" "lookat $sid ground" >/dev/null; fi
+	else
+		dc "$who" "lookat $sid aim" >/dev/null
+	fi
 	wait_until "$ACTIONS_AIM_WAIT" act_aimed "$who"
 	look=$(dc "$who" lookat)
-	say "shots: the $who's camera $([ "$way" = down ] && echo "on the ground short of the other player's feet for the rune" || echo "back up on the other player") (set-up; ${look:-?})"
+	[ "$way" = down ] && SH_LOOK="camera on the ground at ${spot:-the feet of the stand-in}: ${look:-?}"
+	say "shots: the $who's camera $([ "$way" = down ] && echo "on the ground at ${spot:-the feet of the other player} for the rune" || echo "back up on the other player") (set-up; ${look:-?})"
+}
+
+# sh_rune_spot "<x y z of the mover>" "<x y z of the stand-in>": "x y" on the way to the stand-in, SHOTS_RUNE_AHEAD from
+# the mover (half the way when nearer); nothing when either place is missing or they stand on one spot
+sh_rune_spot() {
+	[ -n "$1" ] && [ -n "$2" ] || return 0
+	awk -v a="$1" -v b="$2" -v r="$SHOTS_RUNE_AHEAD" 'BEGIN {
+		split(a, p, " "); split(b, q, " "); dx = q[1] - p[1]; dy = q[2] - p[2]; d = sqrt(dx * dx + dy * dy)
+		if (d < 1) exit
+		s = (d < 2 * r ? d / 2 : r) / d
+		printf "%.0f %.0f\n", p[1] + dx * s, p[2] + dy * s
+	}'
 }
 
 # sh_spell_of <mover> <kind>: the spell of that kind the mover's load order has (taught to it, set-up); nothing: none
@@ -252,6 +278,7 @@ sh_spell() {
 	# A rune (a lobber of a target-location spell) is launched only at the ground: the engine's caster launches a
 	# target-location spell's projectile only when its aim's pick is static, terrain or ground (SE 1.7.104 +5CE750:
 	# collision layers 1, 13, 17), never at an actor, so one aimed at the stand-in spent its magicka and launched nothing.
+	SH_LOOK=""
 	[ "$kind" = lobber ] && sh_look_ground "$m" down
 	sh_try "$m" "$w" "$m casts $spell ($kind)" "$kind" cast "trigger r 1 1500"
 	rc=$?
@@ -628,6 +655,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "part: hook" "$(field firsts "$(sh_part "$S" hook)")" 12
 	t "part: shots" "$(field hooked "$(sh_part "$S" shots)")" 7/7
 	t "part: none" "$(sh_part "$S" nothing)" ""
+	t "rune spot: SHOTS_RUNE_AHEAD toward the stand-in" "$(sh_rune_spot "0 0 0" "300 0 50")" "100 0"
+	t "rune spot: half the way when it is near" "$(sh_rune_spot "10 10 0" "10 130 0")" "10 70"
+	t "rune spot: none without a place" "$(sh_rune_spot "" "300 0 0")" ""
+	t "rune spot: none on one spot" "$(sh_rune_spot "5 5 0" "5 5 0")" ""
 	t "from: that player's" "$(field npcLaunched "$(sh_from "$S" 2)")" 2
 	t "from: not player 2 in player 12" "$(field in "$(sh_from "$S" 12)")" 1
 	t "from: none" "$(sh_from "$S" 3)" ""

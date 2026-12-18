@@ -269,13 +269,19 @@ namespace VirtualPad
 
 		// How far, degrees, the aim at the target's chest is above (+) or below (-) the camera's pitch; none unless asked
 		// (lookat <ref> aim), or at the ground short of its feet (lookat <ref> ground).
+		// A point (lookat <x y> ground) is on the ground our player stands on, and looked at itself, not short of it.
 		std::optional<float> PitchOff(const RE::PlayerCharacter* a_player, const RE::NiPoint3& a_target)
 		{
-			if (!lookAim || !looking || looking->kind != PadPlan::WalkCommand::Kind::kRef) {
+			if (!lookAim || !looking) {
+				return std::nullopt;
+			}
+			const bool point = looking->kind == PadPlan::WalkCommand::Kind::kPoint;
+			if (!point && looking->kind != PadPlan::WalkCommand::Kind::kRef) {
 				return std::nullopt;
 			}
 			const auto  from = LookFrom(a_player);
-			const auto [flat, up] = PadPlan::AimPoint(lookAim, std::hypot(a_target.x - from.x, a_target.y - from.y), a_target.z - from.z);
+			const float flatTo = std::hypot(a_target.x - from.x, a_target.y - from.y);
+			const auto [flat, up] = point ? std::pair{ flatTo, a_player->GetPosition().z - from.z } : PadPlan::AimPoint(lookAim, flatTo, a_target.z - from.z);
 			const float want = PadPlan::PitchTo(flat, up);
 			return want - CameraPitch(a_player);
 		}
@@ -478,7 +484,7 @@ namespace VirtualPad
 		const auto [words, aim] = PadPlan::SplitAim(a_args);
 		auto parsed = PadPlan::ParseWalk(words);
 		if (const auto error = std::get_if<std::string>(&parsed)) {
-			return "error: usage: lookat <refHex> [aim | ground] | lookat <x y> | lookat stop | lookat";
+			return "error: usage: lookat <refHex> [aim | ground] | lookat <x y> [ground] | lookat stop | lookat";
 		}
 		const auto& command = std::get<PadPlan::WalkCommand>(parsed);
 		using Kind = PadPlan::WalkCommand::Kind;
@@ -497,7 +503,8 @@ namespace VirtualPad
 			}
 			Plug();
 			looking = command;
-			lookAim = command.kind == Kind::kRef ? aim : PadPlan::kAimNone;
+			// A point takes `ground` only (a chest is a ref's).
+			lookAim = command.kind == Kind::kRef || aim == PadPlan::kAimGround ? aim : PadPlan::kAimNone;
 		}
 		return DescribeLook(player);
 	}
