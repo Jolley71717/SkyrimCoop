@@ -3,9 +3,11 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "Text.h"
+#include "TokenBucket.h"
 #include "game/GameThread.h"
 #include "game/LineSounds.h"
 #include "game/LocalPlayer.h"
+#include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "game/SubtitleTime.h"
 #include "game/TalkRules.h"
@@ -153,6 +155,50 @@ namespace Conversations
 			std::uint64_t offMain = 0;
 		};
 		Counts counts;
+
+		// Lines said near a player (kNear; the dev line `lines`).
+		struct LineCounts
+		{
+			// ours: begun by an actor near us (its talking edge), and what came of it
+			std::uint64_t begun = 0;
+			std::uint64_t sent = 0;
+			std::uint64_t sentVoiced = 0;  // with a recording's path
+			std::uint64_t repeat = 0;      // the same words again within NearWatch::REPEAT
+			std::uint64_t budget = 0;      // past our budget (NEAR_BURST, NEAR_PER_SECOND)
+			std::uint64_t ourTalk = 0;     // our talk's NPC: the talk sends it
+			std::uint64_t copy = 0;        // a copy of another game's NPC said it here (its own AI ran): its runner sends it
+			std::uint64_t notRun = 0;
+			std::uint64_t unshared = 0;
+			std::uint64_t tooFar = 0;
+			std::uint64_t creature = 0;
+			// friends': heard, and what came of it
+			std::uint64_t heard = 0;
+			std::uint64_t played = 0;
+			std::uint64_t subtitled = 0;   // put in the subtitle area
+			std::uint64_t listed = 0;      // ... and still there CHECK_LISTED after
+			std::uint64_t dropped = 0;     // ... and taken out by the engine at once
+			std::uint64_t voiceOnly = 0;   // its text not shown: the game would not show a nearby line now
+			std::uint64_t missing = 0;     // no recording of that path here
+			std::uint64_t unplayed = 0;    // a recording here the audio manager would not play
+			std::uint64_t silent = 0;      // this game's sound is off
+			std::uint64_t noSpeaker = 0;   // no copy of the speaker loaded here, in our space
+			std::uint64_t farHere = 0;
+			std::uint64_t saysItself = 0;  // our copy says a line of its own now
+			std::uint64_t ourTalkHere = 0; // the NPC our player talks with: our talk says it
+			std::uint64_t repeats = 0;
+			std::uint64_t tooMany = 0;
+			std::uint64_t selfSaid = 0;    // a talk's line (kRef) of an NPC whose copy here says a line of its own: skipped
+		};
+		LineCounts lineCounts;
+
+		// Our near lines' budget: a burst of NEAR_BURST, then NEAR_PER_SECOND (the server's is the same, per player).
+		constexpr double NEAR_BURST = 8.0;
+		constexpr double NEAR_PER_SECOND = 2.0;
+		constexpr auto   NEAR_FORGET = 10s;  // an actor not seen in the high process this long: its watch forgotten
+		TokenBucket          nearBudget{ NEAR_BURST, NEAR_PER_SECOND };
+		TalkRules::NearWatch nearWatch;
+		std::uint32_t        lastNear = 0;       // our last near line sent: its text's hash, for the rig
+		std::uint32_t        lastNearHeard = 0;  // a friend's last near line heard: the same
 
 		// ---- our talk ------------------------------------------------------------------------------------------------------
 
@@ -359,7 +405,23 @@ namespace Conversations
 			std::uint32_t info = 0;
 			std::uint8_t  number = 0;
 			std::string   voice;
+			bool          descriptor = false;  // the engine plays a sound descriptor for it, not its voice file (a growl)
 		};
+
+		// The response a_response, the a_number-th of a_info's item. Its voice (DialogueResponse +0x18) is the path the
+		// engine built for this speaker's voice type as it made the item (DialogueResponse's maker +5ED020, AE 35249: the
+		// speaker's voice type, its quest and info, through +3ED0B0, AE 25502, "Data\Sound\Voice", "%s_%08X_%u"); a
+		// response with a sound descriptor (+0x30) is played by it instead (+71EB00, AE 39771), never by its file.
+		Response ResponseOf(const RE::DialogueResponse& a_response, const RE::TESTopicInfo* a_info, std::uint32_t a_number)
+		{
+			Response found;
+			found.info = a_info ? a_info->GetFormID() : 0;
+			found.number = found.info != 0 && a_number <= 255 ? static_cast<std::uint8_t>(a_number) : 0;
+			const auto voice = a_response.voice.c_str();
+			found.voice = voice ? voice : "";
+			found.descriptor = a_response.voiceSound != nullptr;
+			return found;
+		}
 
 		std::optional<Response> InList(RE::BSSimpleList<RE::DialogueResponse*>& a_list, const RE::TESTopicInfo* a_info, std::string_view a_text)
 		{
@@ -368,15 +430,45 @@ namespace Conversations
 				++number;
 				const auto text = response ? response->text.c_str() : nullptr;
 				if (text && a_text == text) {
-					Response found;
-					found.info = a_info ? a_info->GetFormID() : 0;
-					found.number = found.info != 0 && number <= 255 ? static_cast<std::uint8_t>(number) : 0;
-					const auto voice = response->voice.c_str();
-					found.voice = voice ? voice : "";
-					return found;
+					return ResponseOf(*response, a_info, number);
 				}
 			}
 			return std::nullopt;
+		}
+
+		// The response the actor's dialogue item is saying now, when its text is a_text: the item the engine keeps on the
+		// actor's process for every line it says through it (HighProcessData::greetTopic, +0x360, set with the subtitle,
+		// +0x218, from the item's current response by +70ABF0, AE 39643, which then speaks it: +71EDF0, AE 39772), its
+		// current response (DialogueItem::currentResponse, as +5EC790, AE 35224, reads it); else the item's response with
+		// that text (the engine may have moved on to its next one). Read under a reference of our own.
+		std::optional<Response> FromItem(RE::Actor* a_actor, std::string_view a_text)
+		{
+			const auto high = a_actor ? a_actor->GetHighProcess() : nullptr;
+			if (!high) {
+				return std::nullopt;
+			}
+			auto item = high->greetTopic;
+			if (!item) {
+				return std::nullopt;
+			}
+			if (const auto node = item->currentResponse; node && node->item) {
+				const auto text = node->item->text.c_str();
+				if (text && a_text == text) {
+					std::uint32_t number = 0;
+					std::uint32_t at = 0;
+					for (const auto response : item->responses) {
+						if (++number > 255) {
+							break;
+						}
+						if (response == node->item) {
+							at = number;
+							break;
+						}
+					}
+					return ResponseOf(*node->item, item->info, at);
+				}
+			}
+			return InList(item->responses, item->info, a_text);
 		}
 
 		// The most nodes walked in the menu's lists, and responses copied of a topic: a list longer than any menu shows is
@@ -463,12 +555,8 @@ namespace Conversations
 		// recording is not known, the text still goes).
 		std::optional<Response> FindResponse(RE::Actor* a_actor, std::string_view a_text)
 		{
-			if (const auto high = a_actor->GetHighProcess()) {
-				if (auto greeting = high->greetTopic) {
-					if (auto found = InList(greeting->responses, greeting->info, a_text)) {
-						return found;
-					}
-				}
+			if (auto found = FromItem(a_actor, a_text)) {
+				return found;
 			}
 			if (picked.listed) {
 				std::uint32_t number = 0;
@@ -513,7 +601,9 @@ namespace Conversations
 			if (const auto found = FindResponse(a_actor, a_text)) {
 				line.info = found->info;
 				line.response = found->number;
-				line.voice = TalkRules::VoiceBase(found->voice).value_or(std::string{});
+				if (!found->descriptor) {
+					line.voice = TalkRules::VoiceBase(found->voice).value_or(std::string{});
+				}
 			}
 			a_send(Protocol::Encode(line));
 			++counts.said;
@@ -697,6 +787,134 @@ namespace Conversations
 			if (watch.Read(text, a_now, Talking(actor))) {
 				SayNpcLine(actor, text, a_send, a_now);
 			}
+		}
+
+		// ---- lines said near our player (kNear) ----------------------------------------------------------------------------
+
+		// A creature: a race our player can't talk with (a wolf, a skeever, a dragon's roar; a dragon that talks is heard by
+		// its recordings: TalkRules::JudgeNear).
+		bool IsCreature(RE::Actor* a_actor)
+		{
+			const auto race = a_actor->GetRace();
+			return race && !race->data.flags.any(RE::RACE_DATA::Flag::kAllowPCDialogue);
+		}
+
+		// Whether our copy of an NPC says a line of its own now: its voice not done, with words up (an actor that never
+		// spoke has none, whatever its bit says).
+		bool SaysItself(RE::Actor* a_actor)
+		{
+			return a_actor && Talking(a_actor) && !SubtitleTime::Blank(SubtitleOf(a_actor));
+		}
+
+		bool OurTalkWith(std::uint32_t a_ref)
+		{
+			return a_ref != 0 && (a_ref == watched || a_ref == claimer.Current() || a_ref == claimer.Lingering());
+		}
+
+		void SayNear(RE::Actor* a_actor, const std::string& a_text, const std::optional<Response>& a_found, const SendFn& a_send)
+		{
+			Line line;
+			line.kind = Line::kSay;
+			line.speakerKind = Line::kNear;
+			line.speaker = a_actor->GetFormID();
+			line.seq = ++seq;
+			line.name = NameOfRef(a_actor);
+			line.text = a_text;
+			if (a_found) {
+				line.info = a_found->info;
+				line.response = a_found->number;
+				if (!a_found->descriptor) {
+					line.voice = TalkRules::VoiceBase(a_found->voice).value_or(std::string{});
+				}
+			}
+			a_send(Protocol::Encode(line));
+			++lineCounts.sent;
+			lineCounts.sentVoiced += line.voice.empty() ? 0 : 1;
+			lastNear = Hash(a_text);
+		}
+
+		// Every actor in the game's high process list (the ones near enough to have a voice and a subtitle) is watched for
+		// a line it begins, as the sister project watches them: its talking edge (TalkRules::NearWatch, Talking) and its
+		// subtitle (HighProcessData::voiceSubtitle, +0x218, which +70ABF0, AE 39643, sets from the line's response as it
+		// begins it, for a hello, idle chatter, a combat taunt or a scene's line alike: they all go through the actor's
+		// dialogue item, +70A780, AE 39642). A line of an NPC our game runs, out of our talk, near our player, goes to the
+		// session (TalkRules::JudgeNear); every other is counted by why not.
+		void FrameNear(const SendFn& a_send, Clock::time_point a_now)
+		{
+			const auto lists = RE::ProcessLists::GetSingleton();
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!lists || !player) {
+				return;
+			}
+			std::unordered_map<std::uint32_t, bool> ours;  // the NPCs our game runs, and whether the session can name them
+			for (const auto& [key, actor] : NpcSync::RunActors()) {
+				if (actor) {
+					ours.emplace(actor->GetFormID(), !key.IsSpawn() && !FormIds::IsRuntime(actor->GetFormID()));
+				}
+			}
+			for (auto& handle : lists->highActorHandles) {
+				const auto pointer = handle.get();
+				const auto actor = pointer.get();
+				if (!actor || actor == player || !actor->GetHighProcess()) {
+					continue;
+				}
+				const auto id = actor->GetFormID();
+				const auto text = SubtitleOf(actor);
+				const auto read = nearWatch.See(id, text, Talking(actor), a_now);
+				if (read == TalkRules::NearWatch::Read::kNone) {
+					continue;
+				}
+				++lineCounts.begun;
+				if (read == TalkRules::NearWatch::Read::kRepeat) {
+					++lineCounts.repeat;
+					continue;
+				}
+				const auto              run = ours.find(id);
+				std::optional<Response> found;
+				TalkRules::NearActor    seen;
+				seen.ourTalk = OurTalkWith(id);
+				seen.othersCopy = NpcSync::OthersCopy(actor);
+				seen.runs = run != ours.end();
+				seen.shareable = seen.runs && run->second;
+				seen.distance = DistanceTo(actor);
+				if (seen.runs && !seen.othersCopy && !seen.ourTalk) {
+					found = FromItem(actor, text);
+					seen.creature = IsCreature(actor);
+					seen.recorded = found && !found->descriptor && !found->voice.empty();
+				}
+				switch (TalkRules::JudgeNear(seen)) {
+				case TalkRules::NearWhy::kSend:
+					if (!nearBudget.Take(a_now)) {
+						++lineCounts.budget;
+						break;
+					}
+					SayNear(actor, text, found, a_send);
+					break;
+				case TalkRules::NearWhy::kPlayer:
+					break;
+				case TalkRules::NearWhy::kOurTalk:
+					++lineCounts.ourTalk;
+					break;
+				case TalkRules::NearWhy::kCopy:
+					// A copy said a line of its own here: its AI ran (our talk with it, or its runner's states late). Its
+					// runner's line of the moment is not played here meanwhile (TalkRules::HearNear, kSaysItself).
+					++lineCounts.copy;
+					break;
+				case TalkRules::NearWhy::kNotRun:
+					++lineCounts.notRun;
+					break;
+				case TalkRules::NearWhy::kUnshared:
+					++lineCounts.unshared;
+					break;
+				case TalkRules::NearWhy::kFar:
+					++lineCounts.tooFar;
+					break;
+				case TalkRules::NearWhy::kCreature:
+					++lineCounts.creature;
+					break;
+				}
+			}
+			nearWatch.Forget(a_now, NEAR_FORGET);
 		}
 
 		// ---- friends' lines: the sound -----------------------------------------------------------------------------------
@@ -907,17 +1125,21 @@ namespace Conversations
 					it->checked = true;
 					if (!Listed(*it)) {
 						// The engine took it out (or never shows a line it did not add): the notice instead.
-						++counts.dropped;
+						// A line said near has no notice (chatter is no news), and is counted in `lines`, not `talk`.
+						const bool nearLine = it->notice.empty();
+						++(nearLine ? lineCounts.dropped : counts.dropped);
 						if (++subtitleDrops >= MAX_SUBTITLE_DROPS && !subtitlesOff) {
 							subtitlesOff = true;
 							logs::info("Talk: the game took {} of friends' lines out of its subtitle area at once: notices only for the rest of the session", subtitleDrops);
 						}
-						Notice(it->notice);
-						++counts.noticed;
+						if (!nearLine) {
+							Notice(it->notice);
+							++counts.noticed;
+						}
 						it = up.erase(it);
 						continue;
 					}
-					++counts.subtitled;
+					++(it->notice.empty() ? lineCounts.listed : counts.subtitled);
 				}
 				if (a_now >= it->until) {
 					TakeDown(*it);
@@ -935,7 +1157,87 @@ namespace Conversations
 			lastOf.clear();
 		}
 
+		// ---- friends' lines said near them (kNear) --------------------------------------------------------------------
+
+		// A friend's line said near them by an NPC their game runs: played at our copy of it through the game's audio (a
+		// 3D sound that follows its head, through the dialogue output model, with a hard end: Play) and its text put in
+		// the subtitle area as the game shows a nearby NPC's line (TalkRules::HearNear). Never a notice.
+		void HeardNear(const Line& a_line)
+		{
+			++lineCounts.heard;
+			const auto now = Clock::now();
+			const auto ref = a_line.speaker != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_line.speaker) : nullptr;
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			TalkRules::NearHeard heard;
+			heard.distance = actor && !actor->IsDead() ? DistanceTo(actor) : std::nullopt;
+			heard.saysItself = SaysItself(actor);
+			heard.ourTalk = OurTalkWith(a_line.speaker);
+			const auto how = TalkRules::HearNear(heard, GeneralSubtitles() && !subtitlesOff, DialogueOpen());
+			switch (how) {
+			case TalkRules::NearHear::kNoSpeaker:
+				++lineCounts.noSpeaker;
+				return;
+			case TalkRules::NearHear::kFar:
+				++lineCounts.farHere;
+				return;
+			case TalkRules::NearHear::kSaysItself:
+				++lineCounts.saysItself;
+				return;
+			case TalkRules::NearHear::kOurTalk:
+				++lineCounts.ourTalkHere;
+				return;
+			case TalkRules::NearHear::kVoice:
+			case TalkRules::NearHear::kVoiceSubtitle:
+				break;
+			}
+			const auto key = TalkRules::KeyOf(a_line.playerId, a_line.speaker);
+			switch (hearing.Judge(key, a_line.text, now)) {
+			case TalkRules::Hearing::Verdict::kRepeat:
+				++lineCounts.repeats;
+				return;
+			case TalkRules::Hearing::Verdict::kTooMany:
+				++lineCounts.tooMany;
+				return;
+			case TalkRules::Hearing::Verdict::kShow:
+				break;
+			}
+			lastNearHeard = Hash(a_line.text);
+			std::optional<double> seconds;
+			if (!a_line.voice.empty()) {
+				// Speak counts in `talk`; a line said near is counted in `lines`, and the talk's counts are left as they were.
+				const auto talkCounts = counts;
+				seconds = Speak(actor, a_line, key);
+				lineCounts.played += counts.voiced - talkCounts.voiced;
+				lineCounts.missing += counts.missing - talkCounts.missing;
+				lineCounts.unplayed += counts.unplayed - talkCounts.unplayed;
+				lineCounts.silent += counts.silent - talkCounts.silent;
+				counts.voiced = talkCounts.voiced;
+				counts.missing = talkCounts.missing;
+				counts.unplayed = talkCounts.unplayed;
+				counts.silent = talkCounts.silent;
+			}
+			if (how == TalkRules::NearHear::kVoiceSubtitle &&
+				ShowSubtitle(actor, a_line, key, std::string{}, SubtitleTime::ShowFor(seconds, a_line.text), heard.distance.value_or(0.0f), now)) {
+				++lineCounts.subtitled;
+				return;
+			}
+			++lineCounts.voiceOnly;
+		}
+
 		// ---- the dev line ------------------------------------------------------------------------------------------------
+
+		// `lines`: the lines said near a player, ours and friends'.
+		std::string DescribeLines()
+		{
+			const auto& c = lineCounts;
+			return std::format(
+				"begun={} sent={} sentVoiced={} repeat={} budget={} ourTalk={} copy={} notRun={} unshared={} far={} creature={} lastNear={:08X} "
+				"heard={} played={} missing={} unplayed={} silent={} subtitled={} listed={} dropped={} voiceOnly={} noSpeaker={} farHere={} saysItself={} ourTalkHere={} "
+				"repeats={} tooMany={} selfSaid={} lastNearHeard={:08X} watched={} audio={} general={}",
+				c.begun, c.sent, c.sentVoiced, c.repeat, c.budget, c.ourTalk, c.copy, c.notRun, c.unshared, c.tooFar, c.creature, lastNear, c.heard, c.played, c.missing,
+				c.unplayed, c.silent, c.subtitled, c.listed, c.dropped, c.voiceOnly, c.noSpeaker, c.farHere, c.saysItself, c.ourTalkHere, c.repeats, c.tooMany, c.selfSaid,
+				lastNearHeard, nearWatch.Size(), AudioOn() ? 1 : 0, GeneralSubtitles() ? 1 : 0);
+		}
 
 		// `talk pick [n]`: the n-th NPC near our player who can talk with it (alive, enabled, loaded, not hostile, of a race
 		// that talks with the player, not a stand-in or a runtime one), lowest form ID first.
@@ -1029,6 +1331,7 @@ namespace Conversations
 		watched = 0;  // the watch turns again next tick, primed: the line up now is not sent again (TurnWatch)
 		openLine = {};
 		hearing.Clear();
+		nearWatch.Clear();
 		lastOf.clear();
 		subtitleDrops = 0;
 		subtitlesOff = false;
@@ -1043,11 +1346,16 @@ namespace Conversations
 			return;
 		}
 		FrameTalk(a_send, now);
+		FrameNear(a_send, now);  // after the talk: its NPC is known (OurTalkWith)
 	}
 
 	void Heard(const Line& a_line)
 	{
 		if (a_line.playerId == 0 || a_line.playerId == ourId) {
+			return;
+		}
+		if (a_line.speakerKind == Line::kNear) {
+			HeardNear(a_line);
 			return;
 		}
 		const auto now = Clock::now();
@@ -1080,6 +1388,12 @@ namespace Conversations
 				++counts.noSpeaker;
 			}
 			speaker = nullptr;
+		}
+		// Our copy of the NPC says a line of its own now (its own AI ran a moment): the engine's voice is the one heard, as
+		// in the sister project; the friend's would say the same over it.
+		if (a_line.speakerKind == Line::kRef && speaker && SaysItself(speaker->As<RE::Actor>())) {
+			++lineCounts.selfSaid;
+			return;
 		}
 		const auto show = TalkRules::HowToShow(where, GeneralSubtitles() && !subtitlesOff, DialogueOpen());
 		if (show == TalkRules::Show::kFar) {
@@ -1171,6 +1485,7 @@ namespace Conversations
 		wasOpen = false;
 		openLine = {};
 		begins.Clear();
+		nearWatch.Clear();
 		picked = {};
 		noSpeakerMenu.Clear();
 		(void)TakeQueue();
@@ -1186,6 +1501,7 @@ namespace Conversations
 		watched = 0;
 		openLine = {};
 		begins.Clear();
+		nearWatch.Clear();
 		picked = {};
 		wasOpen = false;
 		ourId = 0;
@@ -1209,5 +1525,14 @@ namespace Conversations
 			return Subs();
 		}
 		return "error: usage: talk [status] | talk pick [n] | talk subs";
+	}
+
+	std::string Lines(std::string_view a_args)
+	{
+		const auto words = DevLine::Words(a_args);
+		if (words.empty() || words[0] == "status") {
+			return DescribeLines();
+		}
+		return "error: usage: lines [status]";
 	}
 }

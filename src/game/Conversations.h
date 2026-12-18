@@ -21,6 +21,11 @@
 // settings would show one, as a notice otherwise, and nowhere when the speaker is far; its recording is played from the
 // speaker as a 3D sound with a hard end (src/game/LineSounds.h), never through the dialogue system.
 //
+// Every game also watches each actor in the game's high process list for the lines it begins (its talking edge and its
+// subtitle): one of an NPC it runs, out of its own talk and near its player (a hello, chatter, a combat taunt, a scene's
+// line), goes to the session as a line said near (kNear), and each friend near plays it at their copy of that NPC, its
+// text in their subtitle area as the game shows a nearby line (TalkRules::JudgeNear, NearWatch, HearNear).
+//
 // From the tick only (GameThread) and SKSE's messages on the main thread; the topic event's sink only queues.
 namespace Conversations
 {
@@ -59,4 +64,7 @@ namespace Conversations
 	// talk with it, lowest form ID first: both games in one place pick the same) and `talk subs` (the game's subtitle
 	// settings and what its subtitle list holds).
 	[[nodiscard]] std::string Command(std::string_view a_args);
+
+	// Developer channel: `lines` (one line: the lines said near a player, ours and friends', by what came of them).
+	[[nodiscard]] std::string Lines(std::string_view a_args);
 }

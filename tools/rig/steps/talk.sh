@@ -33,7 +33,11 @@
 #      clear it, or greet with the same words). The VM uses the same NPC (`use`, the dev activation): the VM's talk is
 #      ended (busyClosed= up, its menu shut; busyRefused= up in its place is a FAIL that names isGreetingPlayer) and none
 #      of its lines reach the host. The host leaves.
-#   4. Both are put back in the harness's cell (coc).
+#   4. Lines said near a player (protocol 40; `lines`, sent= and heard=): every line an NPC one game runs said near its
+#      player while the step ran (a hello as a player walked by, the inn's chatter) reaches the other game: a game whose
+#      sent= rose has the other's heard= rise within TALK_WAIT (else a FAIL). Nothing sent by either is a WARN: no NPC
+#      chose to speak, not a fault.
+#   5. Both are put back in the harness's cell (coc).
 
 TALK_CELL=${TALK_CELL:-RiverwoodSleepingGiantInn}  # an interior with people to talk with, near the coc marker
 TALK_WAIT=${TALK_WAIT:-15}                         # s: a greeting, a line's way to the other game, a topic's answer
@@ -233,11 +237,38 @@ talk_busy() {
 	talk_leave host
 }
 
+# Lines said near a player (protocol 40): `lines` sent= and heard=.
+near_ge() { local v; v=$(field "$2" "$(dc "$1" lines)"); is_num "$v" && [ "$v" -ge "$3" ]; }
+near_why() { dc "$1" lines | tr ' ' '\n' | grep -E '^(begun|sent|repeat|budget|ourTalk|copy|notRun|unshared|far|creature|heard|played|subtitled|listed|dropped|missing|unplayed|silent|voiceOnly|noSpeaker|farHere|saysItself|ourTalkHere|repeats|tooMany)=' | tr '\n' ' '; }
+
+# talk_near <host's lines before> <vm's lines before>: each game that sent a line said near its player since has the other
+# hear one (heard= up) within TALK_WAIT; neither sending any is a WARN (no NPC chose to speak).
+talk_near() {
+	local w o before theirs s0 s1 h0 any=0
+	for w in host vm; do
+		o=$(other "$w")
+		if [ "$w" = host ]; then before=$1; theirs=$2; else before=$2; theirs=$1; fi
+		s0=$(field sent "$before"); s1=$(field sent "$(dc "$w" lines)"); h0=$(field heard "$theirs")
+		if ! is_num "$s0" || ! is_num "$s1" || ! is_num "$h0"; then
+			fail "$w: says its lines said near (dev lines)" "before '$(cut -c1-80 <<<"$before")', now '$(dc "$w" lines | cut -c1-80)'"; continue
+		fi
+		[ "$s1" -gt "$s0" ] || continue
+		any=1
+		if wait_until "$TALK_WAIT" near_ge "$o" heard $((h0 + 1)); then
+			pass "$o: hears lines said near $w by NPCs $w runs" "sent=$((s1 - s0)) heard=$(( $(field heard "$(dc "$o" lines)") - h0 ))"
+		else
+			fail "$o: hears lines said near $w by NPCs $w runs" "$w sent $((s1 - s0)); $o: $(near_why "$o")"
+		fi
+	done
+	[ $any = 1 ] || warn "both: an NPC either game runs says a line near its player (a hello, chatter)" "none sent: host $(near_why host); vm $(near_why vm)"
+}
+
 step_talk() {
-	local npc w
+	local npc w near0h near0v
 	section "talk: one player talks with an NPC, the other sees and hears it"
 	doors_coc "$TALK_CELL" || return
 	sleep 3
+	near0h=$(dc host lines); near0v=$(dc vm lines)
 	npc=$(talk_ref "$(dc host 'talk pick')")
 	if [ -z "$npc" ] || [ "$npc" != "$(talk_ref "$(dc vm 'talk pick')")" ]; then
 		rig_unhealed state "both: pick the same NPC to talk with" "host '$(dc host 'talk pick')', vm '$(dc vm 'talk pick')'"; return
@@ -255,6 +286,10 @@ step_talk() {
 	talk_busy "$npc"
 
 	for w in host vm; do echo "     $w: $(dc $w talk | tr ' ' '\n' | grep -E '^(dropped|missing|unplayed|silent|far|noSpeaker|repeats|tooMany|cutLong|cutCrowded|cutEnded|offmain|events|eventsDropped)=' | tr '\n' ' ')"; done
+
+	section "talk: lines said near each player by NPCs its game runs"
+	talk_near "$near0h" "$near0v"
+	for w in host vm; do echo "     $w: $(near_why $w)"; done
 
 	section "talk: both back in $SMOKE_CELL"
 	doors_coc "$SMOKE_CELL"
@@ -334,6 +369,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local w=$1 c=$2 a; read -ra a <<<"$c"
 		case "$c" in
 			talk) cat "$FK/$w" ;;
+			lines) cat "$FK/$w.lines" 2>/dev/null || echo "error: the fake has no lines" ;;
 			"talk pick") echo "ref=0001A6A4 dist=212 of=3" ;;
 			"talk subs") echo "general=1 dialogue=1 manager=1 listed=0 ours=0 off=0 drops=0" ;;
 			"walkto stop") echo stopped ;;
@@ -407,6 +443,21 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: an aim is judged by the camera (off= and pitchOff= near) when the crosshair pick says none" "$(talk_aim_ok "looking off=-5 pitchOff=3 on=none" 0001A6A4 && echo y),$(talk_aim_ok "looking off=-48 pitchOff=-20 on=none" 0001A6A4 || echo n),$(talk_aim_ok "looking off=40 pitchOff=20 on=0001A6A4" 0001A6A4 && echo y)" y,n,y
 	fake 1 1 1 0; o=$(run 19 talk_busy 0001A6A4)
 	t "busy: a fail says the talk's own fields, busyClosed= among them" "$(grep -c "^FAIL vm: its talk with 0001A6A4 is ended.*busyClosed=" <<<"$o")" 1
+
+	# Lines said near a player: each game's `lines` (sent=, heard=) before, and now (nearly <host sent> <host heard> <vm sent>
+	# <vm heard>, from a start of 0 each).
+	L='begun=0 sent=0 sentVoiced=0 repeat=0 budget=0 ourTalk=0 copy=0 notRun=0 unshared=0 far=0 creature=0 lastNear=00000000 heard=0 played=0 subtitled=0 voiceOnly=0 noSpeaker=0 farHere=0 saysItself=0 ourTalkHere=0 repeats=0 tooMany=0 selfSaid=0 lastNearHeard=00000000 watched=4 audio=1 general=1'
+	nearly() { fake 1; sed -e "s/ sent=0/ sent=$1/; s/ heard=0/ heard=$2/" <<<"$L" > "$FK/host.lines"; sed -e "s/ sent=0/ sent=$3/; s/ heard=0/ heard=$4/" <<<"$L" > "$FK/vm.lines"; }
+	nearly 2 1 1 2; o=$(run 20 talk_near "$L" "$L")
+	t "near: lines sent each way are heard by the other: passes" "$(verdicts "$o")" "PASS=2 "
+	nearly 2 0 0 0; o=$(run 21 talk_near "$L" "$L")
+	t "near: a line sent and never heard fails, with the hearer's reasons" "$(verdicts "$o"),$(grep -c "^FAIL vm: hears lines said near host.*noSpeaker=" <<<"$o")" "FAIL=1 ,1"
+	nearly 0 0 0 0; o=$(run 22 talk_near "$L" "$L")
+	t "near: no line said near either player is a WARN, never a FAIL" "$(verdicts "$o")" "WARN=1 "
+	nearly 0 0 1 0; o=$(run 23 talk_near "$L" "$L")
+	t "near: only the way that sent is judged" "$(verdicts "$o"),$(grep -c "^FAIL host: hears lines said near vm" <<<"$o")" "FAIL=1 ,1"
+	fake 1; o=$(run 24 talk_near "$L" "$L")
+	t "near: a game with no lines command fails (a plugin without it)" "$(grep -c '^FAIL .*says its lines said near' <<<"$o")" 2
 
 	# the step is wired into the harness: in STEPS before final, a session step, in the default run
 	t "talk is a step, before final" "$(case " $STEPS " in *" talk "*"final "*) echo yes;; esac)" yes

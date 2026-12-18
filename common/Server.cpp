@@ -140,10 +140,16 @@ namespace
 		// every second or two; a player skipping through them says more); past it dropped (said once, counted): a line is
 		// of the moment, never owed. Talks, 8 then 2 a second (a game says its talk every 5 s); past it dropped: the game
 		// says it again. A line of an NPC from a player who does not talk with it (another player does) is dropped too.
+		// Lines said near a player (kNear, protocol 40), a budget of their own, a burst of 8 then 2 a second (the game
+		// sends at most that: Conversations' near budget), so a crowd's chatter never takes a talk's lines' room; one of an
+		// NPC the sender does not run (nor talk with) is dropped.
 		TokenBucket   lineBudget{ 16.0, 4.0 };
+		TokenBucket   nearBudget{ 8.0, 2.0 };
 		TokenBucket   talkBudget{ 8.0, 2.0 };
 		std::uint64_t linesDropped = 0;
 		std::uint64_t linesNotTheirs = 0;
+		std::uint64_t nearDropped = 0;
+		std::uint64_t nearNotRun = 0;
 		std::uint64_t talksDropped = 0;
 		// What a mechanism's use did (docs/DESIGN.md, "Doors, locks and mechanisms", "What a use did"): batches, a burst
 		// of 16 then 4 a second (a use's go out every half second for 10 s, a few uses at once); past it dropped (said
@@ -2101,6 +2107,26 @@ void Server::Run()
 			// can talk with it). Past the budget it is dropped.
 			if (auto line = Protocol::DecodeLine(a_data)) {
 				const auto now = Clock::now();
+				if (line->speakerKind == Protocol::Line::kNear) {
+					// A line said near the sender's player: only from the NPC's runner (or who talks with it), whom every
+					// other game shows a copy of; an NPC the session cannot name has no copy anywhere, and is dropped.
+					if (line->speaker == 0 || (!npcs.Runs(a_peer.playerId, Protocol::NpcKey{ line->speaker, 0 }) && !talks.Holds(a_peer.playerId, line->speaker, now))) {
+						if (a_peer.nearNotRun++ == 0) {
+							log(std::format("server: player {} sent a line said near them by {:08X}, which they do not run (player {} does); not passed on (counted after this)",
+								a_peer.playerId, line->speaker, npcs.Owner(Protocol::NpcKey{ line->speaker, 0 })));
+						}
+						break;
+					}
+					if (!a_peer.nearBudget.Take(now)) {
+						if (a_peer.nearDropped++ == 0) {
+							log(std::format("server: player {} sends lines said near them faster than the server passes them on; dropped (counted after this)", a_peer.playerId));
+						}
+						break;
+					}
+					line->playerId = a_peer.playerId;
+					broadcast(Protocol::Encode(*line, MT::kRemoteLine), true, &a_key);
+					break;
+				}
 				if (line->kind == Protocol::Line::kSay && line->speakerKind == Protocol::Line::kRef && line->speaker != 0 &&
 					!talks.Holds(a_peer.playerId, line->speaker, now)) {
 					if (a_peer.linesNotTheirs++ == 0) {
