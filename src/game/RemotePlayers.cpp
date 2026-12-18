@@ -3433,17 +3433,23 @@ namespace RemotePlayers
 	{
 		const auto  actors = PresetActors();
 		std::size_t live = 0;
+		std::size_t held = 0;
 		std::string list;
 		for (const auto actor : actors) {
 			if (actor->IsDisabled()) {
 				continue;
 			}
 			++live;
+			// A friend's stand-in on its way out whose cell is detached (or a load under way) is left to the game, which takes
+			// it with its cell (Retire::MayTouch: touching it then crashed the game at a coc): held, not a stray. `standins`
+			// counts the same ones (held=).
+			const bool isHeld = std::ranges::any_of(graveyard, [&](const Grave& a_grave) { return a_grave.id == actor->GetFormID() && !a_grave.deleted && a_grave.heldNow; });
+			held += isHeld ? 1 : 0;
 			if (list.size() < 400) {
 				// A cell's unloading takes its actors' handles away (+2DC620) and may leave the object behind for a while: one
 				// with no handle, cell or 3D is out of the world though it is still listed.
 				const auto cell = actor->GetParentCell();
-				list += std::format(" {:08X}({}handle={},cell={:08X},attached={},3d={},refs={})", actor->GetFormID(), IsCurrentStandIn(actor) ? "ours," : "",
+				list += std::format(" {:08X}({}handle={},cell={:08X},attached={},3d={},refs={})", actor->GetFormID(), IsCurrentStandIn(actor) ? "ours," : isHeld ? "held," : "",
 					actor->IsHandleValid() ? 1 : 0, cell ? cell->GetFormID() : 0, cell && cell->IsAttached() ? 1 : 0, actor->Is3DLoaded() ? 1 : 0, actor->QRefCount());
 			}
 		}
@@ -3451,7 +3457,7 @@ namespace RemotePlayers
 		for (const auto& [id, remote] : players) {
 			ours += remote.standInId != 0 ? 1 : 0;
 		}
-		return std::format("strays={} standins={} presetActors={}{}", live - (std::min)(live, ours), ours, live, list);
+		return std::format("strays={} standins={} held={} presetActors={}{}", live - (std::min)(live, ours + held), ours, held, live, list);
 	}
 
 	std::string Swim()

@@ -73,6 +73,21 @@ namespace PlayerHitRules
 		return a_casterIsCopy && a_pipe == Pipe::kRunner;
 	}
 
+	// In the victim's game, a melee blow of a copy of another game's NPC that the engine is about to land on our player.
+	// The engine's own hit (Actor's hit on a target, +6CD2F0, AE 38627) lands an NPC's blow on whoever stands in its swing
+	// (+6CBEE0, AE 38603, takes the nearest actor in reach and cone, +866260), and refuses it only when the attacker is in
+	// combat and its combat group does not hold the target (+5610D0, AE 33230): a fighter harms only those it fights. A
+	// copy is in no fight here (its AI is off; its runner's game fights), so that check never runs for it, and a copy
+	// swinging at its runner's player, whom our player stood beside, struck our player: run B of f10, a Riverwood
+	// townsman fighting the VM's player (a pickpocket it caught) downed the host's. So the check is made here instead:
+	// the blow lands only on a player it fights here. That is one it is hostile to (a bandit: its factions or a crime
+	// here), or one who fought it (our player's blow on it lately), or its own combat target here (a copy whose AI ran).
+	// Its runner's game refuses the same blow on our stand-in in any case (StandInPeace: no fight holds a stand-in).
+	[[nodiscard]] constexpr bool CopyBlowLands(bool a_hostileToUs, bool a_weStruckIt, bool a_targetsUs)
+	{
+		return a_hostileToUs || a_weStruckIt || a_targetsUs;
+	}
+
 	// In the victim's game, a hit its friend's game sent.
 	enum class Heard : std::uint8_t
 	{

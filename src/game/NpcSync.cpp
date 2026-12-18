@@ -194,6 +194,9 @@ namespace NpcSync
 		std::unordered_map<RE::FormID, Clock::time_point> fights;
 		// Our player's last hit on each actor, from its hit event (under fightLock): what a drop on a copy is judged by.
 		std::unordered_map<RE::FormID, CopyHealth::OurHit> ourHits;
+		// Our player's last blow on each actor (under fightLock), its fight for FIGHT_HOLD: a copy's blow lands on our player
+		// only when it fights them here (PlayerHitRules::CopyBlowLands); its own blow on us does not make it our fight.
+		std::unordered_map<RE::FormID, Clock::time_point> struck;
 
 		// ---- health and deaths (docs/DESIGN.md, "NPC health and deaths"; main thread) ----
 		std::map<Key, CopyHealth::Copy>  health;  // each copy's (CopyHealth.h), by its NPC
@@ -425,6 +428,7 @@ namespace NpcSync
 					if (other == target) {
 						// Our player's hit: a drop on a copy of it is that hit's (CopyHealth::Copy::Look).
 						ourHits[target->GetFormID()] = { now, FlagsOf(*a_event) };
+						struck[target->GetFormID()] = now;
 					}
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -470,6 +474,7 @@ namespace NpcSync
 			std::scoped_lock l{ fightLock };
 			std::erase_if(fights, [&](const auto& a_entry) { return a_now - a_entry.second >= NpcRules::FIGHT_HOLD; });
 			std::erase_if(ourHits, [&](const auto& a_entry) { return a_now - a_entry.second.at > CopyHealth::HIT_REACH; });
+			std::erase_if(struck, [&](const auto& a_entry) { return a_now - a_entry.second >= NpcRules::FIGHT_HOLD; });
 		}
 
 		std::optional<CopyHealth::OurHit> OurHitOn(RE::FormID a_id)
@@ -2857,6 +2862,7 @@ namespace NpcSync
 			std::scoped_lock l{ fightLock };
 			fights.clear();
 			ourHits.clear();
+			struck.clear();
 		}
 		loaded.clear();
 		sequences.Clear();
@@ -3401,6 +3407,7 @@ namespace NpcSync
 		hitApplied.clear();
 		std::scoped_lock f{ fightLock };
 		ourHits.clear();
+		struck.clear();
 	}
 
 	void BeforeSave()
@@ -3815,6 +3822,13 @@ namespace NpcSync
 			}
 		}
 		return out;
+	}
+
+	bool StruckByUs(RE::FormID a_id)
+	{
+		std::scoped_lock l{ fightLock };
+		const auto       it = struck.find(a_id);
+		return it != struck.end() && Clock::now() - it->second < NpcRules::FIGHT_HOLD;
 	}
 
 	bool OthersCopy(const RE::Actor* a_actor)
