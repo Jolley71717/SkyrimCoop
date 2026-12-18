@@ -390,7 +390,7 @@ namespace DevCommands
 				return "error: usage: console <command>";
 			}
 			logs::info("Console: running a command from the developer channel: {}", Redact::OneLine(a_args));
-			const std::string error = Console::Run(a_args);
+			const std::string error = Console::Run(a_args, true);
 			return error.empty() ? "ran" : "error: " + error;
 		}
 

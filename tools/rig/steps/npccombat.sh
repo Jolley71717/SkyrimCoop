@@ -138,11 +138,14 @@ combat_bring() {
 }
 
 # combat_cast <hitter> <copy id> <until command...>: casts at the copy, a second and a half apart, until the command
-# succeeds or COMBAT_CASTS were cast; 0 when it succeeded
+# succeeds or COMBAT_CASTS were cast; 0 when it succeeded. 2 at once, with COMBAT_REFUSED the reply, when the console
+# refuses a cast (the dev console says so: a cast the game never ran is no miss to wait out)
+COMBAT_REFUSED=""
 combat_cast() {
-	local who=$1 id=$2 i; shift 2
+	local who=$1 id=$2 i r; shift 2
 	for ((i = 0; i < COMBAT_CASTS; i++)); do
-		dc "$who" "console player.cast $COMBAT_SPELL $id instant" >/dev/null
+		r=$(dc "$who" "console player.cast $COMBAT_SPELL $id instant")
+		[ "$r" = ran ] || { COMBAT_REFUSED=${r:-no reply}; return 2; }
 		sleep 1; "$@" && return 0; sleep 1
 		"$@" && return 0
 	done
@@ -207,7 +210,7 @@ combat_engage() {
 # npccombat_way <runner> <hitter> [<kind: creature|human>]: one NPC the runner runs (of that kind if it has one), its copy
 # hit and killed by the hitter's player
 npccombat_way() {
-	local runner=$1 hitter=$2 want=${3:-creature} label="npccombat: the $2 hits the $1's ${3:-creature}" rid hid foes key rlocal wlocal kind hp0 w0 sent0 applied0 in0 kills0
+	local runner=$1 hitter=$2 want=${3:-creature} label="npccombat: the $2 hits the $1's ${3:-creature}" rid hid foes key rlocal wlocal kind hp0 w0 sent0 applied0 in0 kills0 rc
 	section "$label"
 	rid=$(field player "$(dc "$runner" 'session status')"); hid=$(field player "$(dc "$hitter" 'session status')")
 	if ! is_num "$rid" || ! is_num "$hid"; then rig_broken game "$label" "no player ids (runner '$rid', hitter '$hid')"; return; fi
@@ -240,7 +243,12 @@ npccombat_way() {
 	sent0=$(_combat_count "$hitter" hitsSent); applied0=$(_combat_count "$hitter" hitsApplied); in0=$(_combat_count "$runner" hitsInApplied)
 	if ! is_num "$sent0" || ! is_num "$applied0" || ! is_num "$in0"; then rig_broken game "$label" "no hit counts in the npcs replies"; return; fi
 	say "$label: the $hitter's player casts Firebolt ($COMBAT_SPELL) at the copy (console: an injected attack)"
-	if combat_cast "$hitter" "$wlocal" _combat_up "$hitter" hitsSent "$sent0"; then
+	rc=0; combat_cast "$hitter" "$wlocal" _combat_up "$hitter" hitsSent "$sent0" || rc=$?
+	if [ $rc = 2 ]; then
+		rig_fault input "$label: the hit on the copy" "the $hitter's console refused the cast at $wlocal: $COMBAT_REFUSED"
+		npccombat_putback "$runner" "$hitter" "$rlocal"; return
+	fi
+	if [ $rc = 0 ]; then
 		pass "$label: the hit on the copy is sent" "hitsSent $sent0 -> $(_combat_count "$hitter" hitsSent)"
 		if wait_until "$NPC_WAIT" _combat_up "$hitter" hitsApplied "$applied0" && _combat_up "$runner" hitsInApplied "$in0"; then
 			pass "$label: the runner applied it" "the $hitter's hitsApplied $applied0 -> $(_combat_count "$hitter" hitsApplied), the $runner's hitsInApplied $in0 -> $(_combat_count "$runner" hitsInApplied)"
@@ -272,7 +280,12 @@ npccombat_way() {
 		say "$label: set-up (console): the $runner's $rlocal brought to $COMBAT_LOW of its health"
 		wait_until "$NPC_WAIT" _combat_follows "$hitter" "$wlocal" "$runner" "$rlocal" >/dev/null
 	fi
-	if combat_cast "$hitter" "$wlocal" _combat_dead "$runner" "$rlocal" 1; then
+	rc=0; combat_cast "$hitter" "$wlocal" _combat_dead "$runner" "$rlocal" 1 || rc=$?
+	if [ $rc = 2 ]; then
+		rig_fault input "$label: the kill" "the $hitter's console refused the cast at $wlocal: $COMBAT_REFUSED"
+		npccombat_putback "$runner" "$hitter" "$rlocal"; return
+	fi
+	if [ $rc = 0 ]; then
 		pass "$label: the $hitter's hits kill the $runner's NPC" "$(_combat_one "$runner" "$rlocal" | grep -o 'dead=[01]\|sessionDead=[01] killer=[0-9]*' | tr '\n' ' ')"
 		if wait_until "$NPC_WAIT" _combat_dead "$hitter" "$wlocal" 1; then
 			pass "$label: the copy is dead in the $hitter's game too, and the session has it dead" "$(_combat_one "$hitter" "$wlocal" | grep -o 'dead=[01]\|sessionDead=[01] killer=[0-9]*' | tr '\n' ' ')"
@@ -435,7 +448,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the step, both games faked: the runner's NPC and the hitter's copy, each cast taking 0.1 off both, the kill and the
 	# raise as the plugin does them. FK_MODE: ok (all works), nosend (the copy takes hits, none is sent), miss (no cast
 	# hits), noapply (sent, never applied), nokill (the copy dies, the runner's NPC does not), essential (every foe is),
-	# nofight (startcombat never starts a fight), taken (the hits take the NPC over).
+	# nofight (startcombat never starts a fight), taken (the hits take the NPC over), refused (the console refuses every cast).
 	fake_fight() {
 		FK=$d/fk.$RANDOM; mkdir -p "$FK"; echo 1.000 > "$FK/rhp"; echo 1.000 > "$FK/whp"; echo 0 > "$FK/dead"; echo 0 > "$FK/killer"
 		echo 0 > "$FK/sent"; echo 0 > "$FK/applied"; echo 0 > "$FK/in"; echo 0 > "$FK/kills"; echo 0 > "$FK/combat"; echo 1 > "$FK/owner"; FK_MODE=$1
@@ -462,13 +475,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				local h; h=$(awk -v d="${2##* }" -v r="$(cat "$FK/rhp")" 'BEGIN { printf "%.3f", r - d / 200 }'); fk_set rhp "$h"; fk_set whp "$h"; echo ran ;;
 			*player.cast*)
 				[ "$FK_MODE" = miss ] && { echo ran; return; }
+				[ "$FK_MODE" = refused ] && { echo "error: the game refused it: it did not compile (a missing or unknown parameter: see its console)"; return; }
 				[ "$FK_MODE" = taken ] && fk_set owner 2
 				fk_sub whp 0.1
 				[ "$FK_MODE" = nosend ] && { echo ran; return; }
 				fk_set sent $(($(cat "$FK/sent") + 1))
 				[ "$FK_MODE" = noapply ] && { echo ran; return; }
 				fk_sub rhp 0.1; fk_set applied $(($(cat "$FK/applied") + 1)); fk_set in $(($(cat "$FK/in") + 1))
-				if [ "$(cat "$FK/rhp")" = 0.000 ] && [ "$FK_MODE" != nokill ]; then fk_set dead 1; fk_set killer 2; fi ;;
+				if [ "$(cat "$FK/rhp")" = 0.000 ] && [ "$FK_MODE" != nokill ]; then fk_set dead 1; fk_set killer 2; fi
+				echo ran ;;   # as the dev console answers a cast that ran
 			*startcombat*) [ "$FK_MODE" = nofight ] || fk_set combat 1; echo ran ;;
 			*stopcombat*) fk_set combat 0; echo ran ;;
 			*restoreav*) if [ "$1" = vm ]; then
@@ -484,6 +499,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: all of it works" "$(fake_fight ok)" "PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS "
 	t "way: a copy that takes the hit and sends none fails" "$(fake_fight nosend)" "PASS FAIL FAIL "
 	t "way: a cast that never hits is the scene's (RIG), not the mod's" "$(fake_fight miss)" "PASS RIG "
+	t "way: a cast the console refuses is the rig's at once (RIG), no casts waited out" "$(fake_fight refused)" "PASS RIG "
 	t "way: a hit never applied fails" "$(fake_fight noapply)" "PASS PASS FAIL FAIL PASS PASS PASS FAIL "
 	t "way: a runner's NPC that never dies of the hits fails" "$(fake_fight nokill)" "PASS PASS PASS PASS PASS PASS PASS FAIL "
 	t "way: a copy that keeps a drop no hit explains fails (a double blow)" "$(fake_fight keepdrop)" "PASS PASS PASS PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS PASS "
