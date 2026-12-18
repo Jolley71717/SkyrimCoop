@@ -13,8 +13,12 @@
 # playerLines=/lastPicked= and heardTalker=/lastHeardTalker=, never mixed), `talk pick` (the NPC near our player who can
 # talk, lowest form ID first: both games pick the same) and `talk subs`):
 #   1. Both players are put in TALK_CELL with coc (console placement, said), near each other, and both pick the same NPC.
-#   2. Each way (the VM talks with the host watching, then the host with the VM watching): the talker walks up to the NPC
-#      (walkto, real movement) and presses a (Activate; a menu that does not open is RIG, and the dev `use` stands in).
+#   2. Each way (the VM talks with the host watching, then the host with the VM watching): the talker stands up if it
+#      sneaks (left stick; the engine's own sneak flag, where's flags= bit 0: a sneaking player's activation of a person
+#      opens their pockets, never a talk, TESNPC::Activate +3C05C0 via IsSneaking +3CCAA0, and the pickpocket step before
+#      may leave it sneaking), walks up to the NPC (walkto, real movement), puts its crosshair on it (`lookat <npc> aim`,
+#      the right stick, as damage.sh) and presses a (Activate; a menu that does not open is RIG, and the dev `use` stands
+#      in).
 #      Its Dialogue Menu is open with that NPC, and it says the talk to the session (talks= up). The NPC greets: the
 #      talker sends the line (said= up); within TALK_WAIT the watcher hears it (heard= up, lastHeard= the talker's
 #      lastSaid=, lastFrom= the talker), shows it (subtitled= or noticed= up) and, where the game has sound (the host:
@@ -33,6 +37,7 @@
 TALK_CELL=${TALK_CELL:-RiverwoodSleepingGiantInn}  # an interior with people to talk with, near the coc marker
 TALK_WAIT=${TALK_WAIT:-15}                         # s: a greeting, a line's way to the other game, a topic's answer
 TALK_NEAR=${TALK_NEAR:-110}                        # units: the walk up to the NPC ends this near
+TALK_AIM_WAIT=${TALK_AIM_WAIT:-6}                  # s: for the right stick to bring the crosshair onto the NPC
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
@@ -42,6 +47,8 @@ talk_ref() { local r; r=$(field ref "$1"); [[ $r =~ ^[0-9A-F]{8}$ ]] && [ "$r" !
 talk_shown() { local s n; s=$(field subtitled "$1"); n=$(field noticed "$1"); is_num "$s" && is_num "$n" && echo $((s + n)); }
 # talk_menu_with <talk reply> <npc>: its Dialogue Menu is open with that NPC
 talk_menu_with() { [ "$(field menu "$1")" = 1 ] && [ "$(field partner "$1")" = "$2" ]; }
+# talk_on <lookat reply> <npc>: the crosshair is on that NPC
+talk_on() { [ "$(field on "$1")" = "$2" ]; }
 # talk_over <talk reply>: no talk of ours, none lingering, no menu
 talk_over() { [ "$(field menu "$1")" = 0 ] && [ "$(field current "$1")" = 00000000 ] && [ "$(field lingering "$1")" = 00000000 ]; }
 
@@ -58,28 +65,40 @@ talk_heard_same() { [ "$(talk_n "$2" lastHeard)" = "$(talk_n "$1" lastSaid)" ] &
 # (hashes of their own: an NPC's answer never stands in for it)
 talk_topic_same() { local p; p=$(talk_n "$1" lastPicked); [ -n "$p" ] && [ "$p" != 00000000 ] && [ "$(talk_n "$2" lastHeardTalker)" = "$p" ]; }
 
-# talk_open <who> <npc>: that game's player walks up to the NPC (real movement) and presses a; its Dialogue Menu is open
-# with it. A menu that does not open is RIG (the input), and the dev `use` stands in. 1 when no menu opens at all.
+talk_aimed() { talk_on "$(dc "$1" lookat)" "$2"; }
+# talk_why <who>: what may have kept the menu shut (its sneak, its menus, the talk) for a rig fault's reason
+talk_why() { echo "$(stand_why "$1")$(dc "$1" talk | cut -c1-160)"; }
+
+# talk_open <who> <npc>: that game's player stands (the step before may leave it sneaking: a sneak's activation of a
+# person opens their pockets, +3C05C0), walks up to the NPC (real movement), puts its crosshair on it (`lookat <npc> aim`,
+# the right stick) and presses a; its Dialogue Menu is open with it. A menu that does not open is RIG (the input), and
+# the dev `use` stands in. 1 when no menu opens at all.
 talk_open() {
-	local who=$1 npc=$2 r st k
+	local who=$1 npc=$2 r st k aim
+	dc "$who" "lookat stop" >/dev/null
+	stand_up "$who" || rig_fault input "$who: stands up before it talks (a sneak's activation opens pockets)" "the left stick press did not take: $(stand_why "$who")"
 	r=$(dc "$who" "walkto $npc 0.3 $TALK_NEAR 20")
 	if [[ $r == walking* ]]; then
 		for ((k = 0; k < 50; k++)); do st=$(dc "$who" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done
 		still "$who"; sleep 1
+		dc "$who" "lookat $npc aim" >/dev/null
+		wait_until "$TALK_AIM_WAIT" talk_aimed "$who" "$npc"
+		aim=$(dc "$who" lookat); dc "$who" "lookat stop" >/dev/null
 		r=$(dc "$who" 'pad button a')
 		if [[ $r == button* ]] && wait_until 5 talk_open_with "$who" "$npc"; then
 			pass "$who: walked up to $npc and talks with it (a)" "$(dc "$who" talk | cut -c1-120)"; return 0
 		fi
-		rig_fault input "$who: walked up to $npc and talks with it (a)" "the pad replied '$r'; $(dc "$who" talk | cut -c1-160)"
+		rig_fault input "$who: walked up to $npc and talks with it (a)" "the pad replied '$r'; aim: $aim; $(talk_why "$who")"
 		talk_leave "$who" quiet
 	else
 		rig_fault input "$who: walks up to $npc" "walkto replied '$r'"
 	fi
+	stand_up "$who" || true
 	r=$(dc "$who" "use $npc")
 	if [ "$r" = used ] && wait_until 5 talk_open_with "$who" "$npc"; then
 		pass "$who: talks with $npc (the dev use stands in)" "$(dc "$who" talk | cut -c1-120)"; return 0
 	fi
-	rig_unhealed input "$who: talks with $npc" "'use' replied '$r'; $(dc "$who" talk | cut -c1-160)"; return 1
+	rig_unhealed input "$who: talks with $npc" "'use' replied '$r'; $(talk_why "$who")"; return 1
 }
 
 # talk_leave <who> [quiet]: that game's player leaves the conversation (b, until no menu is open and its talk is over)
@@ -167,6 +186,7 @@ talk_busy() {
 	wait_until 5 talk_ge host granted 1 || fail "host: the session says the talk with $npc is its own" "$(dc host talk | cut -c1-200)"
 	if [ -n "$l0" ] && [ "$l0" != 00000000 ] && is_num "$q0"; then talk_fresh host "$l0" "$q0" "$s0"; fi
 	b0=$(talk_n vm busyClosed); r0=$(talk_n vm busyRefused); h0=$(talk_n host heard); ht0=$(talk_n host heardTalker)
+	stand_up vm || true  # its use while sneaking would open pockets
 	r=$(dc vm "use $npc")
 	[ "$r" = used ] || { rig_unhealed input "vm: uses $npc while the host talks with it" "'use' replied '$r'"; talk_leave host; return; }
 	if wait_until 10 talk_ge vm busyClosed $((b0 + 1)); then pass "vm: its talk with $npc is ended: the host talks with it" "busyClosed=$(talk_n vm busyClosed)"
@@ -238,14 +258,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# TOPIC=0: the topic is sent and never reaches the other. ANSWER=0: the topic's answer has no words (no line).
 	# STALE=1: a talk's start sends the NPC's last line of the talk before again (the bug primed= is for). UNREAD=1: the
 	# topic picked is not found in the menu's lists (topicUnlisted=), so never sent.
+	# SNEAK=1: both players sneak at the start (a sneak's a and use open pockets, never a talk); STICK=0: the left stick
+	# press does not take. AIM=0: the right stick never brings the crosshair onto the NPC (only the dev use opens the menu).
 	fake() {
-		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; VOICE=${2:-1}; OPENS=${3:-1}; BUSY=${4:-1}; TOPIC=${5:-1}; ANSWER=${6:-1}; STALE=${7:-0}; UNREAD=${8:-0}
+		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; VOICE=${2:-1}; OPENS=${3:-1}; BUSY=${4:-1}; TOPIC=${5:-1}; ANSWER=${6:-1}; STALE=${7:-0}; UNREAD=${8:-0}; SNEAK=${9:-0}; STICK=${10:-1}; AIM=${11:-1}
 		for w in host vm; do
 			sed -e "s/us=2/us=$([ $w = host ] && echo 1 || echo 2)/; s/menu=1/menu=0/; s/partner=0001A6A4/partner=00000000/; s/current=0001A6A4/current=00000000/" \
 				-e 's/said=3/said=0/; s/playerLines=1/playerLines=0/; s/talks=2/talks=0/; s/heard=4/heard=0/; s/subtitled=2/subtitled=0/; s/noticed=1/noticed=0/; s/voiced=2/voiced=0/' \
 				-e 's/lastSaid=9E1C2A44/lastSaid=00000000/' \
 				-e "s/audio=1/audio=$([ $w = host ] && echo 1 || echo 0)/; s/granted=1/granted=0/" <<<"$S" > "$FK/$w"
-			echo 0 > "$FK/$w.walked"
+			echo 0 > "$FK/$w.walked"; echo "$SNEAK" > "$FK/$w.sneak"; echo 0 > "$FK/$w.aimed"
 		done
 	}
 	get() { field "$2" "$(cat "$FK/$1")"; }
@@ -282,16 +304,21 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"talk pick") echo "ref=0001A6A4 dist=212 of=3" ;;
 			"talk subs") echo "general=1 dialogue=1 manager=1 listed=0 ours=0 off=0 drops=0" ;;
 			"walkto stop") echo stopped ;;
+			"lookat stop") echo stopped ;;
+			"lookat "*" aim") [ "$AIM" = 1 ] && echo 1 > "$FK/$w.aimed"; echo "looking at ${a[1]}" ;;
+			lookat) if [ "$(cat "$FK/$w.aimed")" = 1 ]; then echo "looking off=1 pitchOff=0 on=0001A6A4"; else echo "looking off=40 pitchOff=20 on=none"; fi ;;
+			"pad button ls 150") [ "$STICK" = 1 ] && echo $((1 - $(cat "$FK/$w.sneak"))) > "$FK/$w.sneak"; echo "button ls" ;;
 			"walkto "*) echo 1 > "$FK/$w.walked"; echo "walking to ${a[1]}" ;;
 			walkto) echo "not walking" ;;
 			"pad off") echo off ;;
 			"pad button a")
 				if [ "$(get "$w" menu)" = 1 ]; then if [ "$UNREAD" = 1 ]; then inc "$w" topicUnlisted; else pick "$w" 2222BBBB; fi; if [ "$ANSWER" = 1 ]; then say "$w" 3333CCCC; fi
-				elif [ "$(cat "$FK/$w.walked")" = 1 ] && [ "$OPENS" = 1 ]; then open "$w"; fi
+				elif [ "$(cat "$FK/$w.sneak")" = 1 ]; then :  # a sneak's activation opens pockets, never a talk
+				elif [ "$(cat "$FK/$w.walked")" = 1 ] && [ "$OPENS" = 1 ] && [ "$(cat "$FK/$w.aimed")" = 1 ]; then open "$w"; fi
 				echo "button a" ;;
 			"pad button b") put "$w" menu 0; put "$w" partner 00000000; put "$w" current 00000000; echo "button b" ;;
-			"use "*) open "$w"; echo used ;;
-			where) echo "cell=0001605E world=00000000 modal=0" ;;
+			"use "*) [ "$(cat "$FK/$w.sneak")" = 1 ] || open "$w"; echo used ;;
+			where) echo "cell=0001605E world=00000000 flags=0x0$(cat "$FK/$w.sneak") graphSneak=$(cat "$FK/$w.sneak") menus=HUD_Menu modal=0" ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
 	}
@@ -317,6 +344,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: an answer with no words is a WARN, never a FAIL" "$(verdicts "$o")" "PASS=12 WARN=1 "
 	fake 1 1 1 1 1 1 0 1; o=$(run 13 talk_way vm 0001A6A4)
 	t "way: a topic the plugin could not read fails (never an input fault)" "$(grep -c "^FAIL vm: sends the topic its player picked (a): the topic was not read" <<<"$o"),$(grep -c "^RIG " <<<"$o")" 1,0
+	fake 1 1 1 1 1 1 0 0 1; o=$(run 14 talk_way vm 0001A6A4)
+	t "way: a talker left sneaking stands up (left stick) first, then talks: passes" "$(verdicts "$o"),$(cat "$FK/vm.sneak")" "PASS=17 ,0"
+	fake 1 1 1 1 1 1 0 0 1 0; o=$(run 15 talk_way vm 0001A6A4)
+	t "way: a talker that cannot stand up is RIG (its sneak said), never FAIL" "$(grep -c "^RIGFAULT vm: talks with" <<<"$o"),$(grep -c "^FAIL" <<<"$o")" 1,0
+	t "way: ... the reason names its flags" "$(grep -c "^RIG.*stands up before it talks.*flags=0x01" <<<"$o")" 1
+	fake 1 1 1 1 1 1 0 0 0 1 0; o=$(run 16 talk_way vm 0001A6A4)
+	t "way: a crosshair never on the NPC is RIG with the aim said (the dev use stands in)" "$(verdicts "$o"),$(grep -c "^RIG.*aim: looking off=40 pitchOff=20 on=none" <<<"$o")" "PASS=17 RIG=1 ,1"
 	fake 1; o=$(run 6 talk_busy 0001A6A4)
 	t "busy: the VM's talk with the host's NPC is ended: passes" "$(verdicts "$o")" "PASS=6 "
 	fake 1 1 1 0; o=$(run 7 talk_busy 0001A6A4)

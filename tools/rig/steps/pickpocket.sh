@@ -46,12 +46,12 @@ pick_once() {
 	r=$(dc "$thief" "use $who")
 	if ! wait_until 5 _loot_menu "$thief" "$who"; then
 		echo "     $thief: no pockets opened for $who ($r; $(dc "$thief" where | grep -o 'menus=[^ ]*'))"
-		dc "$thief" 'pad button b' >/dev/null; sleep 1; return 1
+		shut_menus "$thief"; return 1  # B only while a menu is up (steps.sh WORK_MENUS)
 	fi
 	ticks0=$(field ticks "$(dc "$watcher" status)"); sleep 1
 	dc "$thief" 'pad button a' >/dev/null; sleep 1.5
 	ticks1=$(field ticks "$(dc "$watcher" status)")
-	dc "$thief" 'pad button b' >/dev/null; sleep 1
+	shut_menus "$thief"  # the pockets, unless a theft caught shut them already
 	after=$(dc "$thief" "loot inv $who")
 	read -r item n < <(pick_lost "$before" "$after")
 	[ -n "${item:-}" ] || { echo "     $thief: nothing taken from $who (caught, or the press did not take)"; return 1; }
@@ -77,7 +77,7 @@ step_pickpocket() {
 			pick_once "$thief" "$watcher" "$who" && { done=1; break; }
 		done
 		[ -n "$done" ] || rig_fault input "$thief: picks a pocket" "nothing taken in $PICK_TRIES tries"
-		dc "$thief" 'pad button b' >/dev/null; gait_sneaking "$thief" 0 || rig_fault input "$thief: stands up again" "the left stick press did not take"
+		stand_up "$thief" || rig_fault input "$thief: stands up again" "menus shut and the left stick clicked, still: $(stand_why "$thief")"
 	done
 }
 

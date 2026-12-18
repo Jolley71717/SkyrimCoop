@@ -113,6 +113,39 @@ expect_no_strays() {
 	else fail "$1" "$r"; fi
 }
 in_world() { local w; w=$(dc "$1" where); [[ $w == cell=* ]] && [[ $w == *" modal=0"* ]]; }
+# Menus a player works in, that the pad's B shuts (names as `where` lists them, spaces as _). B with none of them up is
+# not "nothing": in the world it opens the Tween Menu (skills, items, map, magic), and a press of another button then
+# goes to that menu, not to the player (the pickpocket step's "stands up again": B after the pockets had shut).
+WORK_MENUS='TweenMenu|ContainerMenu|Dialogue_Menu|InventoryMenu|MagicMenu|StatsMenu|MapMenu|Journal_Menu|BarterMenu|GiftMenu|FavoritesMenu|Lockpicking_Menu|Book_Menu|Training_Menu|Sleep/Wait_Menu|Crafting_Menu|MessageBoxMenu|Console'
+# menu_up <where reply>: a menu the player works in is open, or a modal one
+menu_up() { [[ $1 == *" modal=1"* ]] || grep -qE "menus=([^ ]*,)?($WORK_MENUS)(,| |$)" <<<"$1"; }
+# shut_menus <who>: B, a second apart, while such a menu is up (never with none: see WORK_MENUS); 1 when one stays up
+shut_menus() {
+	local i
+	for i in 1 2 3 4; do
+		menu_up "$(dc "$1" where)" || return 0
+		dc "$1" 'pad button b' >/dev/null; sleep 1
+	done
+	! menu_up "$(dc "$1" where)"
+}
+# sneaks <where reply>: the engine says its player sneaks (flags= bit 0: LocalPlayer's Actor::IsSneaking, the state the
+# game's own code reads, as TESNPC::Activate +3C05C0 does through +3CCAA0, where a sneak's activation of a person opens
+# their pockets and never a talk)
+sneaks() { local f; f=$(field flags "$1"); [[ $f =~ ^0x[0-9a-fA-F]+$ ]] && (((f & 1) != 0)); }
+# stand_up <who>: that game's player stands, by real input: its menus shut first (a press in a menu goes to the menu),
+# then the left stick clicked (sneak is a toggle on it), read again from the engine's flag 1.5 s after each click, so a
+# click that took is never undone by the next. 1 when it still sneaks (or a menu stayed up).
+stand_up() {
+	local i
+	shut_menus "$1" || return 1
+	for i in 1 2 3; do
+		sneaks "$(dc "$1" where)" || return 0
+		dc "$1" 'pad button ls 150' >/dev/null; sleep 1.5
+	done
+	! sneaks "$(dc "$1" where)"
+}
+# stand_why <who>: its sneak and menus, for a rig fault's reason
+stand_why() { dc "$1" where | grep -oE '(flags|graphSneak|menus|modal)=[^ ]*' | tr '\n' ' '; }
 pos_of() { xyz 'pos=' "$(dc "$1" where)"; }               # "x y z" of that game's player
 standin_at() { xyz ' at=' "$(dc "$1" standins)"; }         # "x y z" of that game's stand-in of its friend
 # placed <who>: that game's stand-in of its friend is in the world now: it has a form id and a place. The reply's placed=
@@ -643,6 +676,37 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "in_world" "$(dc() { echo "$WHERE"; }; in_world host && echo yes)" yes
 	t "in_world: a modal box is not" "$(dc() { echo "${WHERE/modal=0/modal=1}"; }; in_world host || echo no)" no
 	t "in_world: the main menu is not" "$(dc() { echo 'not in world menus=Main_Menu modal=0'; }; in_world host || echo no)" no
+	# menus a player works in, and standing up by real input: a fake player whose B shuts the menu up (or, with none,
+	# opens the Tween Menu, as the game's B does), whose left stick click toggles its sneak unless a menu is up (the
+	# press goes to the menu), and whose where says both. SU_STICK=0: a click that never takes; SU_STUCK=1: a menu B
+	# does not shut. Each press is counted.
+	t "menu_up: only the HUD is none" "$(menu_up "$WHERE" || echo no)" no
+	t "menu_up: the Tween Menu" "$(menu_up "${WHERE/menus=HUD_Menu/menus=HUD_Menu,TweenMenu}" && echo yes)" yes
+	t "menu_up: the Dialogue Menu, first in the list" "$(menu_up "${WHERE/menus=HUD_Menu/menus=Dialogue_Menu,HUD_Menu}" && echo yes)" yes
+	t "menu_up: a modal one" "$(menu_up "${WHERE/modal=0/modal=1}" && echo yes)" yes
+	t "sneaks: flags bit 0" "$(sneaks "${WHERE/flags=0x00/flags=0x05}" && echo yes),$(sneaks "${WHERE/flags=0x00/flags=0x04}" || echo no),$(sneaks 'not in world menus=none modal=0' || echo no)" yes,no,no
+	SU=$d/su
+	su_fake() { mkdir -p "$SU"; echo "$1" > "$SU/sneak"; echo "${2:-}" > "$SU/menu"; : > "$SU/presses"; SU_STICK=${3:-1}; SU_STUCK=${4:-0}; }
+	su_run() {
+		( dc() {
+			local m s; m=$(cat "$SU/menu"); s=$(cat "$SU/sneak")
+			case "$2" in
+				where) echo "${WHERE/flags=0x00/flags=0x0$s}" | sed "s/menus=HUD_Menu/menus=HUD_Menu${m:+,$m}/" ;;
+				'pad button b') echo b >> "$SU/presses"; if [ -z "$m" ]; then echo TweenMenu > "$SU/menu"; elif [ "$SU_STUCK" != 1 ]; then : > "$SU/menu"; fi; echo "button b" ;;
+				'pad button ls 150') echo ls >> "$SU/presses"; [ -z "$m" ] && [ "$SU_STICK" = 1 ] && echo $((1 - s)) > "$SU/sneak"; echo "button ls" ;;
+			esac
+		}; "$@" ) && echo ok || echo no
+	}
+	su_left() { echo "$(cat "$SU/sneak"),$(cat "$SU/menu"),$(tr '\n' ' ' < "$SU/presses")"; }
+	su_fake 1; t "stand_up: a sneaking player in the world: one click" "$(su_run stand_up host),$(su_left)" "ok,0,,ls "
+	su_fake 0; t "stand_up: one standing already: no press at all" "$(su_run stand_up host),$(su_left)" "ok,0,,"
+	su_fake 1 ContainerMenu; t "stand_up: the pockets still open: B shuts them, then the click" "$(su_run stand_up host),$(su_left)" "ok,0,,b ls "
+	su_fake 1; su_run dc host 'pad button b' >/dev/null
+	t "stand_up: B with no menu up opened the Tween Menu (the old pickpocket end); it is shut, then the click" "$(su_run stand_up host),$(su_left)" "ok,0,,b b ls "
+	su_fake 1 TweenMenu 1 1; t "stand_up: a menu that stays up: no click, 1" "$(su_run stand_up host),$(su_left)" "no,1,TweenMenu,b b b b "
+	su_fake 1 "" 0; t "stand_up: a click that never takes: three, then 1" "$(su_run stand_up host),$(su_left)" "no,1,,ls ls ls "
+	su_fake 0 InventoryMenu; t "shut_menus: B until none is up, never once more" "$(su_run shut_menus host),$(su_left)" "ok,0,,b "
+	t "stand_why: its sneak and menus" "$(dc() { echo "${WHERE/menus=HUD_Menu/menus=HUD_Menu,TweenMenu}"; }; stand_why host)" "flags=0x00 graphSneak=0 menus=HUD_Menu,TweenMenu modal=0 "
 	# close_boxes: a tutorial box (`where` modal=1) closed with `boxes close` is a HEAL; a box it does not close is not
 	fb() {  # fb <boxes close reply> <where after it>: the game's replies; the box is up until boxes close is asked
 		FB=$(mktemp); FB_REPLY=$1; FB_AFTER=$2
