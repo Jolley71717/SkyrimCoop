@@ -914,6 +914,13 @@ namespace NpcSync
 				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} taken away ({})", a_copy.actorId, a_key.spawner, a_key.id, a_why);
 			} else if (actor) {
 				LetCopyGo(actor.get());
+			} else if (const auto there = a_copy.spawned && a_copy.actorId != 0 ? RE::TESForm::LookupByID<RE::Actor>(a_copy.actorId) : nullptr;
+					   a_copy.spawned && a_copy.actorId != 0 && (!there || there->IsDeleted())) {
+				// Gone from our world already: the game itself took it out (a summon's copy, dead with its runner's
+				// summon, dissolved and deleted as any dead summon is) before its runner's word came. Taken away all the
+				// same: it was counted nowhere, and the rig read spawnsTaken 0 -> 0 with the copy gone from the list.
+				++counts.spawnsTaken;
+				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} was gone from our world already ({})", a_copy.actorId, a_key.spawner, a_key.id, a_why);
 			} else if (a_copy.spawned && a_copy.actorId != 0) {
 				RemotePlayers::PutBy(a_copy.actorId, a_copy.placedBase);
 				logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} left with its cell ({}): taken out if it comes back", a_copy.actorId, a_key.spawner, a_key.id, a_why);
