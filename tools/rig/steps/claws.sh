@@ -47,7 +47,11 @@
 #   A mechanism whose script answers its player only (its own `allowNonPlayerActivation` off, as the claw door's
 #   keyhole's) does nothing for a stand-in, whatever it is lent: in step 2 what the use did is then made in the other
 #   game and must be all there (`mirror=` matched, already and made), a WARN saying the lend is shown by its loan only.
-#   5. Both are put back in the harness's cell (coc).
+#   5. Trigger areas (protocol 41): both put in each of CLAWS_TRIGGER_CELLS in turn until the VM lists a shared trigger
+#      box (`refs triggers`: class=shared, enabled); the VM is put into one (console `player.moveto`: placement into its
+#      volume), then the host into another (the same when one only): the walker says it, the other hears it and sets
+#      it off there (claws_trigger). Both have the script machine's trigger sinks hooked.
+#   6. Both are put back in the harness's cell (coc).
 
 # Cells searched in turn for a mechanism that wants an item, each "EditorID=cell form id" (the id `where` must read
 # after the coc; "EditorID" alone: any interior). BleakFallsBarrow02 is Bleak Falls Sanctum (Skyrim.esm CELL 000371DD):
@@ -60,6 +64,8 @@ CLAWS_SKIP=${CLAWS_SKIP:-'(^|_)(Nirnroot|Vein|Deposit|Stone)$'}  # ERE on the na
 CLAWS_WAIT=${CLAWS_WAIT:-10}         # s: for the use to reach the other game and its stand-in to make it
 CLAWS_SETTLE=${CLAWS_SETTLE:-18}     # s: after that, for the watch (UseRules::WATCH_FOR, 10 s), the match (5 s for a use made there) and the loans (10 s) to end
 CLAWS_TRIES=${CLAWS_TRIES:-3}        # mechanisms tried, each way, until a use changes something the rig reads
+# Cells searched in turn for a shared trigger box (a dungeon's ambush and scene triggers answer OnTriggerEnter).
+CLAWS_TRIGGER_CELLS=${CLAWS_TRIGGER_CELLS:-BleakFallsBarrow02 BleakFallsBarrow01}
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
@@ -274,6 +280,54 @@ claws_try() {
 	return 0
 }
 
+# ---- trigger areas (protocol 41, docs/DESIGN.md "Trigger areas") --------------------------------------------------
+
+# claws_triggers_shared <refs triggers reply>: the shared, enabled trigger boxes listed, one id a line, nearest first
+claws_triggers_shared() {
+	local line
+	while IFS= read -r line; do
+		[ "$(field class "$line")" = shared ] && [ "$(field enabled "$line")" = 1 ] || continue
+		field ref "$line"
+	done < <(doors_lines "$1")
+}
+# claws_trig <refs reply> <n>: the n-th trigger count (triggers=entered/said/paced/notShared/heard/ours/standIn/
+# refused/dropped/hooks), 0 when it is not a number
+claws_trig() { local v; v=$(field triggers "$1" | cut -d/ -f"$2"); if is_num "$v"; then echo "$v"; else echo 0; fi; }
+
+# claws_trigger <user> <id>: the user is put into the shared trigger box (console player.moveto: placement into its
+# volume, said); its game says the walk (triggers= said up), the other hears it (heard up) and sets it off there, with
+# its player or the user's stand-in (ours or standIn up). One the other game did not set off is a WARN with its verdict
+# (lastTrigger=): its player far and no stand-in placed is the rig's placement, not the mod. Both have the script
+# machine's three trigger sinks hooked (hooks 3: a stand-in's own walk sets off no shared trigger).
+claws_trigger() {
+	local user=$1 id=$2 watcher u0 w0 u1 w1 made g r
+	watcher=$(other "$user")
+	u0=$(dc "$user" refs); w0=$(dc "$watcher" refs)
+	for g in "$user" "$watcher"; do
+		r=$(dc "$g" refs)
+		if [ "$(claws_trig "$r" 10)" = 3 ]; then pass "$g: the script machine's three trigger sinks hooked" "triggers=$(field triggers "$r")"
+		else fail "$g: the script machine's three trigger sinks hooked" "triggers=$(field triggers "$r")"; fi
+	done
+	doors_run "$user: put into the trigger box $id (console player.moveto: placement into its volume)" "$user" "console player.moveto $id" ran || return
+	sleep "$CLAWS_WAIT"
+	u1=$(dc "$user" refs); w1=$(dc "$watcher" refs)
+	if [ "$(claws_trig "$u1" 2)" -gt "$(claws_trig "$u0" 2)" ]; then
+		pass "$user: says its walk into the trigger box $id" "triggers=$(field triggers "$u1")"
+	else
+		fail "$user: says its walk into the trigger box $id" "triggers before $(field triggers "$u0") after $(field triggers "$u1")"; return
+	fi
+	if [ "$(claws_trig "$w1" 5)" -le "$(claws_trig "$w0" 5)" ]; then
+		fail "$watcher: heard the $user's walk into the trigger box $id" "triggers before $(field triggers "$w0") after $(field triggers "$w1")"; return
+	fi
+	pass "$watcher: heard the $user's walk into the trigger box $id" "triggers=$(field triggers "$w1")"
+	made=$(($(claws_trig "$w1" 6) + $(claws_trig "$w1" 7) - $(claws_trig "$w0" 6) - $(claws_trig "$w0" 7)))
+	if [ "$made" -gt 0 ]; then
+		pass "$watcher: set the trigger box $id off too" "lastTrigger=$(field lastTrigger "$w1")"
+	else
+		warn "$watcher: set the trigger box $id off too" "not set off there: lastTrigger=$(field lastTrigger "$w1")"
+	fi
+}
+
 step_claws() {
 	local entry cell cid where list="" id id2 item r s did e
 	local -a found=() rest=() pillars=()
@@ -329,6 +383,23 @@ step_claws() {
 		else
 			rig_unhealed state "vm: a mechanism named $DOORS_MECH_NAME near it" "none within $DOORS_MECH_NEAR u in $DOORS_MECH_CELL: $(doors_kinds "$list" | cut -c1-200)"
 		fi
+	fi
+
+	section "claws: a trigger box one player walks into is set off in the other game too"
+	local -a boxes=()
+	for cell in $CLAWS_TRIGGER_CELLS; do
+		doors_coc "$cell" || return
+		sleep 3
+		list=$(dc vm "refs triggers $CLAWS_NEAR")
+		[[ $list == triggers=* ]] || { rig_broken game "vm: lists the trigger boxes near it" "$(cut -c1-160 <<<"$list")"; return; }
+		mapfile -t boxes < <(claws_triggers_shared "$list")
+		[ ${#boxes[@]} -gt 0 ] && break
+	done
+	if [ ${#boxes[@]} -eq 0 ]; then
+		rig_unhealed state "vm: a shared trigger box (class=shared: of the load order, a script answers OnTriggerEnter)" "none within $CLAWS_NEAR u in $CLAWS_TRIGGER_CELLS: $(cut -c1-200 <<<"$list")"
+	else
+		claws_trigger vm "${boxes[0]}"
+		claws_trigger host "${boxes[1]:-${boxes[0]}}"
 	fi
 
 	section "claws: both back in $SMOKE_CELL"
@@ -467,9 +538,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		doors_coc() { echo "$1" >"$d/at"; }
 		claws_try() { echo "TRY $*"; CLAWS_DID=; }
 		claws_use() { echo "USE $*"; }
+		claws_trigger() { echo "TRIG $*"; }
 		dc() {
 			case "$2" in
 				where) if [ "$(cat "$d/at")" = BleakFallsBarrow02 ]; then echo "cell=000371DD world=00000000 pos=(0,0,0)"; else echo "cell=00009750 world=0000003C pos=(0,0,0)"; fi ;;
+				"refs triggers 20000") if [ "$(cat "$d/at")" = BleakFallsBarrow01 ]; then echo "triggers=2 | ref=000B0001 class=noscript dist=10 enabled=1 enter=- | ref=000B0002 class=shared dist=20 enabled=1 enter=defaultActivateSelfTrigger"; else echo "triggers=1 | ref=000B0003 class=shared dist=5 enabled=0 enter=X"; fi ;;
 				"refs near 20000 mechanism") if [ "$(cat "$d/at")" = BleakFallsBarrow01 ]; then echo "near=3 | $W5 | ref=000AA8CD kind=mechanism loaded=1 dist=4000 wants=- name=Pillar | ref=000AA8CB kind=mechanism loaded=1 dist=4100 wants=- name=Pillar"; else echo "near=4 | $W5 | $W6 | $W1 | $W7"; fi ;;
 				"script "*) echo same ;;
 				*) echo "error: the fake has no '$2'" ;;
@@ -480,6 +553,41 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "step: a coc that did not land is a WARN and the next cell is tried" "$(grep -c '^WARN vm: put in BleakFallsSanctum01 by its coc' <<<"$o"),$(fails "$o"),$(grep -c '^RIG' <<<"$o")" 1,0,0
 	t "step: the keyhole tried first, no harvest one" "$(grep '^TRY vm' <<<"$o")" "TRY vm - 0004E2B9 000999B3 000C0005 000999B3"
 	t "step: a pillar each way, picked from the mechanisms" "$(grep -c '^USE vm 000AA8CD - Pillar refuse' <<<"$o"),$(grep -c '^USE host 000AA8CB - Pillar refuse' <<<"$o")" 1,1
+
+	t "step: the first cell with an enabled shared trigger box, each way" "$(grep '^TRIG ' <<<"$o" | tr '\n' ' ')" "TRIG vm 000B0002 TRIG host 000B0002 "
+
+	# trigger areas: the reading
+	T='triggers=3 | ref=000B0001 class=noscript dist=10 enabled=1 enter=- | ref=000B0002 class=shared dist=20 enabled=0 enter=A | ref=000B0004 class=shared dist=30 enabled=1 enter=B,C | ref=000B0005 class=runtime dist=40 enabled=1 enter=-'
+	t "triggers: the shared, enabled ones" "$(claws_triggers_shared "$T" | tr '\n' ' ')" "000B0004 "
+	t "trig: a count, 0 when not a number" "$(claws_trig 'installed=1 triggers=4/2/1/1/3/1/1/1/0/3 lastTrigger=x' 2),$(claws_trig 'installed=1 triggers=4/2/1/1/3/1/1/1/0/3' 10),$(claws_trig 'error: x' 2)" 2,3,0
+
+	# trigger areas: both games faked; the user walks into 000B0004, the other sets it off (F_TV: with whom, F_TH: heard)
+	tdef() { F_TU=$d/tin; rm -f "$F_TU"; F_TS=1 F_TH=1 F_TV=standIn F_HK=3; }
+	tdc() {
+		local u=0 ours=0 st=0 ref=0 v="none"
+		[ -e "$F_TU" ] && u=1
+		case "$2" in
+			"console player.moveto 000B0004") touch "$F_TU"; echo ran ;;
+			refs)
+				if [ "$1" = vm ]; then echo "installed=1 triggers=$u/$((u * F_TS))/0/0/0/0/0/0/0/$F_HK lastTrigger=none"
+				else
+					case $F_TV in ours) ours=$u ;; standIn) st=$u ;; *) ref=$u ;; esac
+					[ $u = 1 ] && v=$F_TV
+					echo "installed=1 triggers=0/0/0/0/$((u * F_TH))/$ours/$st/$ref/0/$F_HK lastTrigger=$v"
+				fi ;;
+			*) echo "error: the fake has no '$2'" ;;
+		esac
+	}
+	tdef; o=$(dc() { tdc "$@"; }; run t1 claws_trigger vm 000B0004)
+	t "trigger: said, heard, set off with the stand-in, hooked in both passes" "$(fails "$o"),$(grep -c '^WARN' <<<"$o"),$(grep -c '^PASS host: set the trigger box 000B0004 off too' <<<"$o"),$(grep -c '^PASS .*three trigger sinks hooked' <<<"$o")" 0,0,1,2
+	tdef; F_TV=our_player_far; o=$(dc() { tdc "$@"; }; run t2 claws_trigger vm 000B0004)
+	t "trigger: heard but not set off there is a WARN with its verdict" "$(fails "$o"),$(grep -c '^WARN host: set the trigger box 000B0004 off too.*our_player_far' <<<"$o")" 0,1
+	tdef; F_TS=0; o=$(dc() { tdc "$@"; }; run t3 claws_trigger vm 000B0004)
+	t "trigger: a walk not said fails" "$(grep -c '^FAIL vm: says its walk into the trigger box' <<<"$o")" 1
+	tdef; F_TH=0; o=$(dc() { tdc "$@"; }; run t4 claws_trigger vm 000B0004)
+	t "trigger: a walk not heard fails" "$(grep -c '^FAIL host: heard the vm.s walk' <<<"$o")" 1
+	tdef; F_HK=2; o=$(dc() { tdc "$@"; }; run t5 claws_trigger vm 000B0004)
+	t "trigger: a sink not hooked fails" "$(grep -c '^FAIL .*three trigger sinks hooked' <<<"$o")" 2
 
 	# the step is wired into the harness: in STEPS before jobsreset, a session step, in the default run
 	t "claws is a step, before jobsreset" "$(case " $STEPS " in *" claws "*" jobsreset "*) echo yes;; esac)" yes
