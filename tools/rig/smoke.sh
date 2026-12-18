@@ -28,13 +28,15 @@
 #   6. the summary and the verdict.
 #
 # --only/--skip pick steps by name (--list shows them). --cell (default Riverwood) is where coc puts the players.
-# --join url (default) gives the VM's Steam the lobby's steam://joinlobby address, the path an accepted invite takes;
-# --join dev tells the VM's game the lobby id. --keep leaves both games running and in the world after the run; the rest
-# of the restore (the ini files, --build's install undone and both DLLs checked, the game tasks, the Saves listings) is
-# then done by --restore <run folder>, once both games are closed. CHECK_DLL=<md5> fails the run unless both machines
-# run that build.
+# --join dev (the default, about 17 s a join) tells the VM's game the lobby id; --join url gives the VM's Steam the
+# lobby's steam://joinlobby address, the path an accepted invite takes (about 2 min a join, rejoins too: the menu group
+# and the soak pass it; a run whose --only names menu and that names no join takes url). --keep leaves both games
+# running and in the world after the run; the rest of the restore (the ini files, --build's install undone and both DLLs
+# checked, the game tasks, the Saves listings) is then done by --restore <run folder>, once both games are closed.
+# CHECK_DLL=<md5> fails the run unless both machines run that build.
 #
 # Hold the rig: bash $STAGE/rigq.sh take <name>, then SKYRIMCOOP_RIG_OWNER=<name>. Fallout 4 must not be running.
+join_asked=${JOIN:-}   # a JOIN from the environment, before steps.sh gives its default
 . "$(dirname "${BASH_SOURCE[0]}")/assert.sh"
 . "$RIG/crashlib.sh"
 . "$RIG/steps.sh"
@@ -47,7 +49,7 @@ while [ $# -gt 0 ]; do
 	--skip) skip=${2//,/ }; shift ;;
 	--build) build=$2; shift ;;
 	--cell) SMOKE_CELL=$2; shift ;;
-	--join) JOIN=$2; shift ;;
+	--join) JOIN=$2; join_asked=$2; shift ;;
 	--keep) keep=1 ;;
 	--list) mode=list ;;
 	--restore) mode=restore; restore_from=$2; shift ;;
@@ -57,6 +59,8 @@ while [ $# -gt 0 ]; do
 	shift
 done
 for s in $only $skip; do case " $STEPS " in *" $s "*) ;; *) echo "no step '$s' (steps: $STEPS)"; exit 2 ;; esac; done
+# the menu group keeps the invite's path: --only naming menu, with no join asked for, joins by steam://joinlobby
+case " $only " in *" menu "*) [ -n "$join_asked" ] || { JOIN=url; echo "--only names menu: --join url (an invite's path)"; } ;; esac
 [ "$JOIN" = url ] || [ "$JOIN" = dev ] || { echo "--join url or --join dev"; exit 2; }
 [[ $SMOKE_CELL =~ ^[A-Za-z0-9_]+$ ]] || { echo "--cell takes a cell's editor id (letters, digits and _ only)"; exit 2; }
 [ -z "$build" ] || { [ -f "$build/SkyrimCoop.dll" ] && [ -f "$build/SkyrimCoop.pdb" ]; } || { echo "--build: no SkyrimCoop.dll and SkyrimCoop.pdb in '$build'"; exit 2; }

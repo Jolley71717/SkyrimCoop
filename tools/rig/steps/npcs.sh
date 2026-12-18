@@ -410,7 +410,7 @@ npcs_fight() {
 # npcs_spawn <caster> <watcher>: the caster's player conjures with the pad (the console if the pad makes none); the
 # watcher shows the summon as a copy; killed, it is taken away there
 npcs_spawn() {
-	local caster=$1 watcher=$2 label="npcs: the $1 conjures, the $2 shows the summon" cid taken0 pick key local
+	local caster=$1 watcher=$2 label="npcs: the $1 conjures, the $2 shows the summon" cid taken0 pick key local r
 	section "$label"
 	cid=$(field player "$(dc "$caster" 'session status')")
 	is_num "$cid" || { rig_broken game "$label" "no player id for the $caster"; return; }
@@ -422,7 +422,11 @@ npcs_spawn() {
 	dc "$caster" 'pad trigger r 1 2500' >/dev/null; sleep 3; still "$caster"
 	if ! wait_until 8 _npcs_spawned "$caster" "$cid"; then
 		healed "$label: the cast" "the pad's cast made no summon in 8 s: the $caster's console casts it (player.cast)"
-		dc "$caster" "console player.cast $NPC_SPELL player instant" >/dev/null
+		r=$(dc "$caster" "console player.cast $NPC_SPELL player instant")
+		if [ "$r" != ran ]; then   # a cast the console refused makes no summon: nothing to wait for
+			rig_fault input "$label: the summon" "the pad's cast made none and the $caster's console refused its cast: ${r:-no reply}"
+			dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return
+		fi
 		if ! wait_until 8 _npcs_spawned "$caster" "$cid"; then
 			rig_fault state "$label: the summon" "no summon of the $caster's player in its npcs list after the pad's cast and the console's: $(dc "$caster" npcs | cut -c1-160)"
 			dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return
@@ -660,7 +664,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "fight: ... no FAIL" "$(grep -c 'FAIL' <<<"$o")" 0
 
 	# the summon, faked: the pad's cast makes one (or only the console's does); the watcher shows it, then takes it away
-	spawn() {  # spawn <made by: pad|console|none> <watcher shows: yes|no>: the summon's verdicts
+	spawn() {  # spawn <made by: pad|console|none|refused (the console refuses its cast)> <watcher shows: yes|no>: the summon's verdicts
 		SP=$d/sp; echo 0 > "$SP"; SP_BY=$1; SP_SHOWS=$2
 		dc() { local n; n=$(cat "$SP"); case "$2" in
 			'npcs list') if [ "$1" = host ]; then [ "$n" -ge 1 ] && [ "$n" -lt 3 ] && echo "npcs=1 | FF000900 spawner=1 local=FF000900 owner=1 role=run kind=summon at=(150,250,0) dead=0" || echo 'npcs=0'
@@ -669,7 +673,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			npcs) if [ "$1" = vm ] && [ "$n" -ge 3 ]; then echo 'spawnsTaken=1'; else echo 'spawnsTaken=0'; fi ;;
 			'session status') if [ "$1" = host ]; then echo 'player=1'; else echo 'player=2'; fi ;;
 			'pad trigger'*) [ "$SP_BY" = pad ] && echo 1 > "$SP"; echo "right trigger" ;;
-			*'player.cast'*) [ "$SP_BY" = console ] && echo 1 > "$SP"; echo ran ;;
+			*'player.cast'*) [ "$SP_BY" = refused ] && { echo 'error: the game refused it: it did not compile'; return; }; [ "$SP_BY" = console ] && echo 1 > "$SP"; echo ran ;;
 			*'.kill') echo 3 > "$SP"; echo ran ;;
 			console*) echo ran ;;
 			*) echo ok ;; esac; }
@@ -679,6 +683,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "spawn: the console's cast when the pad made none (a HEAL)" "$(spawn console yes)" "HEAL PASS PASS PASS "
 	t "spawn: never shown in the watcher: FAIL" "$(spawn pad no)" "PASS FAIL PASS "
 	t "spawn: no summon at all is the rig's (RIG), not the mod's" "$(spawn none yes)" "HEAL RIG "
+	t "spawn: the console's cast refused is the rig's at once (RIG)" "$(spawn refused yes)" "HEAL RIG "
 
 	# the walk along the route, faked: each walkto lands on its point, unless the point is behind a fence
 	walk() {  # walk <route> <blocked point "x y" or none> <detour gets past: yes|no>: npcs_walk_route's exit and output

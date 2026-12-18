@@ -4,7 +4,7 @@
 
 namespace Console
 {
-	std::string Run(std::string_view a_command)
+	std::string Run(std::string_view a_command, bool a_tellRefused)
 	{
 		// "<ref id>.<command>" runs on that reference. The compiler, given no target, ignores the prefix and runs
 		// nothing, so the reference is looked up here and passed as the target (src/ConsoleTarget.h).
@@ -25,7 +25,16 @@ namespace Console
 		}
 		script->SetCommand(split.id != 0 ? split.command : a_command);
 		script->CompileAndRun(target);
+		// A command the compiler refuses (a missing parameter, an object it cannot find) is never run: the game says why
+		// only in its console ("Missing parameter %s.  Compiled script not saved!", +34A130 from the parsers +347AC0 and
+		// +349870). The compile (+34A280, called by CompileAndRun +343D00 through +347930) clears the header's
+		// isCompiled first and sets it only when the whole command compiled, so a refusal is told here, not "ran".
+		const bool compiled = script->header.isCompiled;
 		delete script;
+		if (!compiled && a_tellRefused) {
+			logs::info("Console: the game refused the command: it did not compile (its console says why)");
+			return "the game refused it: it did not compile (a missing or unknown parameter: see its console)";
+		}
 		return {};
 	}
 }

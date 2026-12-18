@@ -18,7 +18,7 @@ declare -F crash_scan >/dev/null || . "$RIG/crashlib.sh"
 
 VM_RUN=${VM_RUN:-C:/F4MP/in-vm-run.ps1}
 SMOKE_CELL=${SMOKE_CELL:-Riverwood}      # where both players are put with coc when a game is at its main menu (open ground)
-JOIN=${JOIN:-url}                        # url: the VM's Steam is given steam://joinlobby (an invite's path); dev: steam join <id>
+JOIN=${JOIN:-dev}                        # dev: steam join <id> (about 17 s); url: the VM's Steam is given steam://joinlobby (an invite's path, about 2 min; the menu group and the soak)
 SAVE_NAME=${SAVE_NAME:-SkyrimCoopRig}    # the VM's test save (never the host's)
 NEAR=${NEAR:-1500}                       # units: two players further apart than this are put together again with coc
 # Each mover's legs, "x,y,speed[,sprint]" (pad stick 0-1). "@x,y" is a place in the world, "dx,dy" is counted from where
@@ -49,7 +49,7 @@ MIN_TICK_RATE=${MIN_TICK_RATE:-20}      # ticks/s: a game slower than this (a di
 declare -A STEP_INFO=(
 	[preflight]="both games run the same build, 1.7.104, the Address Library, Steam, the tick; the host loaded no save"
 	[world]="both players in the world with no box open, near each other (coc $SMOKE_CELL from the main menu if not)"
-	[join]="the host hosts, the VM joins over Steam (an invite's path), both say so; the join's time"
+	[join]="the host hosts, the VM joins over Steam (by lobby id; --join url: an invite's path), both say so; the join's time"
 	[see]="each game has a stand-in of the other, placed, dressed and named, where its friend stands and facing its way; no strays"
 	[move_vm]="the VM's player runs, sprints and walks (virtual pad); the host's stand-in follows, legs moving, sprinting when it does, facing its way at rest"
 	[move_host]="the host's player runs, sprints and walks; the VM's stand-in of it follows the same way"
