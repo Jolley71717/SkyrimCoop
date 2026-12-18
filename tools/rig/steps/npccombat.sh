@@ -122,6 +122,18 @@ _combat_follows() {
 	[ -z "${5:-}" ] || combat_below "$r" "$5"
 }
 _combat_count() { field "$2" "$(dc "$1" npcs)"; }
+# _combat_reach <who> <id>: how far that game's player is from that NPC or copy there (u; ? when not read)
+_combat_reach() {
+	local at p; at=$(combat_one "$(_combat_one "$1" "$2")" at | tr -d "()" | tr "," " "); p=$(pos_of "$1")
+	awk -v a="$at" -v b="$p" 'BEGIN { n = split(a, x, " "); m = split(b, y, " "); if (n < 3 || m < 3) { print "?"; exit } printf "%.0f\n", sqrt((x[1] - y[1]) ^ 2 + (x[2] - y[2]) ^ 2 + (x[3] - y[3]) ^ 2) }'
+}
+# _combat_hits <hitter> <runner> <NPC id>: the hits both ways (the hitter's sent and their answers, the runner's heard and
+# applied) and what the runner's game saw taken from its NPC, by whom (`damage on`): where a hit that took nothing went
+_combat_hits() {
+	local h r
+	h=$(dc "$1" npcs); r=$(dc "$2" npcs)
+	echo "the $1's hitsSent=$(field hitsSent "$h") applied=$(field hitsApplied "$h") refused=$(field hitsRefused "$h") lost=$(field hitsLost "$h"), the $2's hitsIn=$(field hitsIn "$r") applied=$(field hitsInApplied "$r"); the $2's damage $(dc "$2" "damage on $3" | cut -c1-160)"
+}
 _combat_up() { local n; n=$(_combat_count "$1" "$2"); is_num "$n" && [ "$n" -gt "$3" ]; }
 # _combat_dead <who> <id> <0|1>: that game's NPC (or copy) is dead (1) or alive (0), and the session has it so
 _combat_dead() { local o; o=$(_combat_one "$1" "$2"); [ "$(combat_one "$o" dead)" = "$3" ] && [ "$(combat_one "$o" sessionDead)" = "$3" ]; }
@@ -258,7 +270,7 @@ npccombat_way() {
 		if wait_until "$NPC_WAIT" _combat_follows "$hitter" "$wlocal" "$runner" "$rlocal" "$hp0"; then
 			pass "$label: both show the NPC at the same health after it" "hp $hp0 -> $(_combat_hp "$runner" "$rlocal") there, $(_combat_hp "$hitter" "$wlocal") here"
 		else
-			fail "$label: both show the NPC at the same health after it" "the $runner's hp $hp0 -> $(_combat_hp "$runner" "$rlocal"), the $hitter's copy $(_combat_one "$hitter" "$wlocal" | grep -o 'hp=[^ ]* word=[^ ]* inFlight=[^ ]*')"
+			fail "$label: both show the NPC at the same health after it" "the $runner's hp $hp0 -> $(_combat_hp "$runner" "$rlocal"), the $hitter's copy $(_combat_one "$hitter" "$wlocal" | grep -o 'hp=[^ ]* word=[^ ]* inFlight=[^ ]*'); $(_combat_hits "$hitter" "$runner" "$rlocal")"
 		fi
 		if [ "$(combat_one "$(_combat_one "$runner" "$rlocal")" owner)" = "$rid" ]; then
 			pass "$label: the $runner still runs it (its player fights it: the hits took nothing over)" ""
@@ -271,7 +283,7 @@ npccombat_way() {
 	elif combat_below "$(_combat_hp "$hitter" "$wlocal")" "$w0"; then
 		fail "$label: the hit on the copy is sent" "the copy's hp $w0 -> $(_combat_hp "$hitter" "$wlocal") in the $hitter's game, but no hit went (hitsSent $sent0): the runner never hears of it"
 	else
-		rig_fault state "$label: the hit on the copy" "$COMBAT_CASTS casts at $wlocal never hit it (hp $w0, hitsSent $sent0): the spell, the line of sight, or the distance"
+		rig_fault state "$label: the hit on the copy" "$COMBAT_CASTS casts at $wlocal never hit it (hp $w0, hitsSent $sent0, the $hitter's player $(_combat_reach "$hitter" "$wlocal") u from it; $(dc "$hitter" "damage on $wlocal" | cut -c1-120)): the spell, the line of sight, or the distance"
 		npccombat_putback "$runner" "$hitter" "$rlocal"; return
 	fi
 
@@ -295,7 +307,7 @@ npccombat_way() {
 		expect_eq "$label: the $runner's game names the $hitter's player its killer" "$(combat_one "$(_combat_one "$runner" "$rlocal")" killer)" "$hid"
 		expect_eq "$label: the $hitter's game names its player the killer" "$(combat_one "$(_combat_one "$hitter" "$wlocal")" killer)" "$hid"
 	else
-		fail "$label: the $hitter's hits kill the $runner's NPC" "$COMBAT_CASTS casts: the $runner's $(_combat_one "$runner" "$rlocal" | cut -c1-200) / the $hitter's $(_combat_one "$hitter" "$wlocal" | grep -o 'hp=[^ ]* word=[^ ]* inFlight=[^ ]*')"
+		fail "$label: the $hitter's hits kill the $runner's NPC" "$COMBAT_CASTS casts: the $runner's $(_combat_one "$runner" "$rlocal" | grep -o 'dead=[01]\|hp=[^ ]*\|health=[^ ]*\|max=[^ ]*\|essential=[01]\|protected=[01]' | tr '\n' ' ') / the $hitter's $(_combat_one "$hitter" "$wlocal" | grep -o 'hp=[^ ]* word=[^ ]* inFlight=[^ ]*'); $(_combat_hits "$hitter" "$runner" "$rlocal")"
 		npccombat_putback "$runner" "$hitter" "$rlocal"; return
 	fi
 

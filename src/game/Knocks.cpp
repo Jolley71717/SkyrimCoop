@@ -807,9 +807,13 @@ namespace Knocks
 			const auto at = PosOf(actor);
 			const auto hold = HoldOf(actor->GetFormID());
 			const auto keptForAsk = std::ranges::any_of(raised, [&](const auto& a_entry) { return a_entry.second.id == actor->GetFormID() && a_entry.second.kept; });
-			return std::format("state id={:08X} knock={} phase={} resting={} paralysis={:.1f} dead={} held={} kept={} askKept={} quiet={} askUpOwed={} at=({:.0f},{:.0f},{:.0f})",
+			// busy: why a friend's down on it would be refused here as busy (Busy), the first reason; none: it is not
+			const auto busy = actor->IsInKillMove() ? "killMove" : Pairs::Held(actor) ? "pair" : Furniture::Held(actor) ? "furniture" : Riding::Seated(actor) ? "seated" :
+			                  actor->IsOnMount()    ? "mount" :
+			                                          "none";
+			return std::format("state id={:08X} knock={} phase={} resting={} paralysis={:.1f} dead={} held={} kept={} askKept={} quiet={} askUpOwed={} busy={} at=({:.0f},{:.0f},{:.0f})",
 				actor->GetFormID(), state, KnockRules::NameOf(KnockRules::PhaseOf(state)), KnockRules::Resting(state) ? 1 : 0, ParalysisOf(actor), actor->IsDead() ? 1 : 0,
-				hold ? 1 : 0, hold && hold->kept ? 1 : 0, keptForAsk ? 1 : 0, quiet.Has(actor->GetFormID()) ? 1 : 0, hold && hold->askUpOwed ? 1 : 0, at.x, at.y, at.z);
+				hold ? 1 : 0, hold && hold->kept ? 1 : 0, keptForAsk ? 1 : 0, quiet.Has(actor->GetFormID()) ? 1 : 0, hold && hold->askUpOwed ? 1 : 0, busy, at.x, at.y, at.z);
 		}
 
 		// `knocks push <local> <magnitude> [<from local>]`: the rig's set-up (an injected push).

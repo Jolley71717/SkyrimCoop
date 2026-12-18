@@ -2128,6 +2128,22 @@ namespace NpcSync
 			return values ? values->GetActorValue(RE::ActorValue::kHealth) : 0.0f;
 		}
 
+		// The engine's damage to health with no attacker. ActorValueOwner::ModActorValue (vtable slot 6: Character's thunk
+		// +6C51F0 to +6C5220) takes a fifth argument the library's declaration leaves out: the attacker +6C5220 hands
+		// Actor::HandleHealthDamage (slot 0x104, +6CC3D0) whenever health falls. Left out, it is whatever the caller's stack
+		// holds there; a friend's stand-in read there is that stand-in's blow, which RemotePlayers gives back at once, and a
+		// friend's hit applied here takes nothing. Named here: none.
+		void DamageHealth(RE::Actor* a_actor, float a_points)
+		{
+			const auto values = a_actor ? a_actor->AsActorValueOwner() : nullptr;
+			if (!values || !std::isfinite(a_points) || a_points <= 0.0f) {
+				return;
+			}
+			using ModFn = void (*)(RE::ActorValueOwner*, RE::ACTOR_VALUE_MODIFIER, RE::ActorValue, float, RE::Actor*);
+			const auto mod = reinterpret_cast<ModFn>((*reinterpret_cast<std::uintptr_t* const*>(values))[6]);
+			mod(values, RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kHealth, -a_points, nullptr);
+		}
+
 		// Its health set to a_share of its most (a damage or a restore: no hit, no event).
 		void SetShare(RE::Actor* a_actor, float a_share, float a_max)
 		{
@@ -2140,7 +2156,7 @@ namespace NpcSync
 			if (change > 0.0f) {
 				values->RestoreActorValue(RE::ActorValue::kHealth, change);
 			} else if (change < 0.0f) {
-				values->DamageActorValue(RE::ActorValue::kHealth, -change);
+				DamageHealth(a_actor, -change);
 			}
 		}
 
@@ -2206,6 +2222,7 @@ namespace NpcSync
 		std::atomic<std::uint64_t>  owedKillsPut{ 0 };      // of those, put on here when this game came to run the NPC
 		std::atomic<std::uint64_t>  deathsHeldEssential{ 0 };  // kills no blow explains of copies essential here: refused, owing nothing
 		std::atomic<std::uint64_t>  scriptKillsRefused{ 0 };   // a friend's such kill of an NPC we run, essential here, refused
+		std::atomic<std::uint64_t>  killsLeftAlive{ 0 };       // a friend's killing blow on an NPC we run that left it alive here
 		std::mutex                  heldLock;
 		CopyHealth::HeldKills       held;  // under heldLock: what is owed of the kills held here
 
@@ -2929,9 +2946,14 @@ namespace NpcSync
 			} else if (killing && (script || !actor->IsEssential())) {
 				actor->KillImpl(script && (hit.flags & Protocol::kHitKilling) == 0 ? nullptr : by, damage, true, false);  // killed first, so the friend is its killer
 			}
-			if (const auto values = actor->AsActorValueOwner(); values && damage > 0.0f) {
-				const Damage::OnWord word;                                  // the friend's, counted in their game
-				values->DamageActorValue(RE::ActorValue::kHealth, damage);  // an essential one goes down
+			if (damage > 0.0f) {
+				const Damage::OnWord word;          // the friend's, counted in their game
+				DamageHealth(actor.get(), damage);  // an essential one goes down
+			}
+			if (killing && !actor->IsDead() && killsLeftAlive.fetch_add(1) < 20) {
+				logs::info("NPCs: player {}'s killing blow {} on {:08X} left it alive here: health {:.1f} of {:.1f}, essential={} protected={} life state {}", a_msg.hitter,
+					hit.seq, hit.key.id, HealthOf(actor.get()), max, actor->IsEssential() ? 1 : 0, actor->IsProtected() ? 1 : 0,
+					static_cast<int>(actor->AsActorState()->GetLifeState()));
 			}
 			answer.verdict = Protocol::HitVerdict::kApplied;
 			answer.share = actor->IsDead() ? 0.0f : CopyHealth::ShareOf(HealthOf(actor.get()), max);

@@ -77,7 +77,7 @@ KNOCKS_MAGNITUDE=${KNOCKS_MAGNITUDE:-20}    # the push's magnitude (the engine's
 KNOCKS_PARA_HOLD=${KNOCKS_PARA_HOLD:-3}     # s: a paralysed NPC kept so before it is let up
 # Skyrim.esm's Paralyze (not checked in a game yet: a cast that paralyses nothing is a rig fault that names this; the
 # console's `help paralyze 4` lists the right one)
-KNOCKS_PARA_SPELL=${KNOCKS_PARA_SPELL:-0007E8DF}
+KNOCKS_PARA_SPELL=${KNOCKS_PARA_SPELL:-0005AD5F}
 KNOCKS_PARA_SPELL_S=${KNOCKS_PARA_SPELL_S:-10}  # s: the spell's paralysis lasts about this long
 KNOCKS_PARA_LAST=${KNOCKS_PARA_LAST:-30}    # s: after that, for the copy's paralysis to end and the runner's NPC to be let up
 KNOCKS_QUIET_WAIT=${KNOCKS_QUIET_WAIT:-12}  # s: a hold let go is not taken again as the game's own knock this long after
@@ -193,7 +193,7 @@ kn_leg() {
 		played=1
 		pass "$label: the $w knocks the actor that shows it" "played $wp0 -> $(kn_get "$w" played): $(kn_part "$(dc "$w" 'knocks last')" played | cut -c1-180)"
 	else
-		fail "$label: the $w knocks the actor that shows it" "played $wp0 -> $(kn_get "$w" played) heard=$(kn_get "$w" heard) refused=$(kn_get "$w" refused) failed=$(kn_get "$w" failed) late=$(kn_get "$w" late); last: $(dc "$w" 'knocks last' | cut -c1-160)"
+		fail "$label: the $w knocks the actor that shows it" "played $wp0 -> $(kn_get "$w" played) heard=$(kn_get "$w" heard) refused=$(kn_get "$w" refused) failed=$(kn_get "$w" failed) late=$(kn_get "$w" late)${wl:+ busy=$(kn_busy "$w" "$wl")}; last: $(dc "$w" 'knocks last' | cut -c1-160)"
 	fi
 	# 3. took
 	if [ "$played" = 1 ]; then
@@ -283,6 +283,30 @@ kn_putback() {
 	say "knocks: put back: the $1's $2 has no paralysis of the rig's and is out of combat"
 }
 
+# kn_busy <who> <local>: why that game would refuse a friend's down on that actor as busy (`knocks state` busy=: furniture,
+# a pair, a seat, a mount); empty when it would not (none, or not said)
+kn_busy() { local b; b=$(field busy "$(dc "$1" "knocks state $2")"); [ -n "$b" ] && [ "$b" != none ] && echo "$b"; return 0; }
+
+# kn_pick_free <mover> <watcher> <foes> <label>: of the foes combat_pick may take (that kind first, the nearest first), the
+# first that neither game has busy: a person the watcher's copy shows sitting (KnockRules: a busy actor is refused, as the
+# runner's sitting NPC's copy is held in its furniture) is no test of a knock played. combat_pick's choice stands, said,
+# when all of that kind are busy. Sets COMBAT_KEY, COMBAT_R, COMBAT_W and COMBAT_KIND as combat_pick does.
+kn_pick_free() {
+	local m=$1 w=$2 foes=$3 label=$4 k r wl kd bm bw first_key=$COMBAT_KEY first_r=$COMBAT_R first_w=$COMBAT_W first_kind=$COMBAT_KIND
+	while read -r k r wl kd; do
+		[ -n "$k" ] && [ "$kd" = "$first_kind" ] || continue
+		combat_pick "$m" "$k $r $wl $kd" "$label" >/dev/null || continue
+		bm=$(kn_busy "$m" "$r"); bw=$(kn_busy "$w" "$wl")
+		if [ -z "$bm$bw" ]; then
+			[ "$k" = "$first_key" ] || say "$label: $first_key is busy (the $m: $(kn_busy "$m" "$first_r" || true), the $w: $(kn_busy "$w" "$first_w" || true)): $k instead"
+			return 0
+		fi
+	done <<<"$foes"
+	COMBAT_KEY=$first_key; COMBAT_R=$first_r; COMBAT_W=$first_w; COMBAT_KIND=$first_kind
+	say "$label: every $first_kind near is busy in one game or the other: $first_key (the $m: $(kn_busy "$m" "$first_r" || true), the $w: $(kn_busy "$w" "$first_w" || true))"
+	return 0
+}
+
 # knocks_npc_way <mover> <watcher> <human|creature>: an NPC of that kind the mover runs, pushed
 knocks_npc_way() {
 	local m=$1 w=$2 kind=$3 label mid foes
@@ -299,6 +323,7 @@ knocks_npc_way() {
 		return 0
 	fi
 	[ "$COMBAT_KIND" = "$kind" ] || say "$label: no $kind: the $COMBAT_KIND $COMBAT_KEY is knocked"
+	kn_pick_free "$m" "$w" "$foes" "$label"
 	local key=$COMBAT_KEY rl=$COMBAT_R wl=$COMBAT_W
 	say "$label: set-up: $key (the $m's $rl, the $w's copy $wl)"
 	kn_leg "$m" "$w" "$label" "npc:$key" push "$rl" "$wl" 0 || true
