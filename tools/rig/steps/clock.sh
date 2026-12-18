@@ -40,9 +40,13 @@
 #      VM's own weather changes to a snowy one the same way; it is undone within CLOCK_SKY_WAIT and the host's sky stays.
 #      Following, the VM holds the host's weather against its own climate (pinned=1; protocol 35).
 #   7. Weather magic (protocol 35), outside as 6: the VM's player casts CLOCK_SKY_SPELL (Clear Skies, the shout's third word,
-#      as a spell: console `player.cast`, the input, said) on itself. Within CLOCK_MAGIC_WAIT the VM asks the host for the
-#      weather its spell holds (asks= up, magicAsked= that weather); the host holds it (asked= the same, askSets= up) and
-#      its sky turns to it within CLOCK_SKY_WAIT, the VM's too. The VM's effects are dispelled (console
+#      as a spell: console `player.cast <spell> player instant`, the input, said) on itself. The console's Cast takes three
+#      words: its third, "Source (Optional)", is marked required in the game's table (+207EA90, the 31st command), so the
+#      compiler (+347AC0) turns a cast without it away ("Missing parameter") and nothing is cast, while the dev channel
+#      still replies 'ran' (CLOCK_SKY_SOURCE: instant, the caster a script's Spell.Cast uses). Within CLOCK_MAGIC_WAIT
+#      the VM asks the host for the weather its spell holds (asks= up, magicAsked= that weather); the host holds it
+#      (asked= the same, askSets= up) and its sky turns to it within CLOCK_SKY_WAIT, the VM's too. The VM's effects are
+#      dispelled (console
 #      `player.dispelallspells`): the VM says so (askReleases= up), the host lets the weather go (asked=00000000, askLetGo=
 #      up), and the VM follows the host's sky again, pinned.
 #   8. The walled city, both ways: one player is put inside CLOCK_CITY's walls (console coc: the scene, said), a child
@@ -68,6 +72,7 @@ CLOCK_VM_SCALE=${CLOCK_VM_SCALE:-7}     # the timescale the VM's console sets fo
 CLOCK_CITY_WAIT=${CLOCK_CITY_WAIT:-30}   # s: until the player reads as inside them
 CLOCK_CITY=${CLOCK_CITY:-WhiterunOrigin}      # a cell inside a walled city's walls (a child worldspace on Tamriel's climate), for coc
 CLOCK_SKY_SPELL=${CLOCK_SKY_SPELL:-00078BA4}  # VoiceClearSkiesSelf3 (Skyrim.esm): its script holds a clear weather as an override until the effect ends
+CLOCK_SKY_SOURCE=${CLOCK_SKY_SOURCE:-instant}  # the cast's source (left, right, voice or instant): required by the console's Cast
 CLOCK_MAGIC_WAIT=${CLOCK_MAGIC_WAIT:-20}      # s: a weather magic's ask to reach the host (its script runs a few frames after the effect starts), or its end
 CLOCK_HOW=; CLOCK_RAN_PEAK=0.000; CLOCK_MENUS=
 
@@ -337,9 +342,9 @@ _clock_let_go() { _clock_key_is host asked 00000000 && _clock_above host askLetG
 clock_magic_leg() {
 	local asks0 rel0 lets0 mine
 	asks0=$(clock_count vm asks); rel0=$(clock_count vm askReleases); lets0=$(clock_count host askLetGo)
-	clock_console "vm: casts $CLOCK_SKY_SPELL on itself (console player.cast: the input)" vm "player.cast $CLOCK_SKY_SPELL player" || return 1
+	clock_console "vm: casts $CLOCK_SKY_SPELL on itself (console player.cast, source $CLOCK_SKY_SOURCE: the input)" vm "player.cast $CLOCK_SKY_SPELL player $CLOCK_SKY_SOURCE" || return 1
 	if wait_until "$CLOCK_MAGIC_WAIT" _clock_above vm asks "$asks0"; then pass "vm: its weather magic asked of the host" "asks=$(clock_count vm asks) magicAsked=$(clock_key vm magicAsked) magicWindows=$(clock_count vm magicWindows)"
-	else fail "vm: its weather magic asked of the host" "asks=$(clock_count vm asks) magicWindows=$(clock_count vm magicWindows) magic=$(clock_key vm magic) weather=$(clock_key vm weather) override=$(clock_key vm override)"; return 1; fi
+	else fail "vm: its weather magic asked of the host" "asks=$(clock_count vm asks) magicWindows=$(clock_count vm magicWindows) magicSkipped=$(clock_count vm magicSkipped) magic=$(clock_key vm magic) weather=$(clock_key vm weather) override=$(clock_key vm override)"; return 1; fi
 	mine=$(clock_hex "$(clock_of vm)" magicAsked)
 	if [ -z "$mine" ] || [ "$mine" = 00000000 ]; then
 		fail "vm: its spell holds its weather (magicAsked=)" "magicAsked=$(clock_key vm magicAsked) magic=$(clock_key vm magic) override=$(clock_key vm override): asked as not held, so the host never lets it go"
@@ -579,7 +584,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"pad button b") s $w menu 0; s $w rights 0; echo "button b" ;;
 			"console set gamehour to "*) v=${c##* }; s $w hour "$v"; fchange $w; echo ran ;;
 			"console set timescale to "*) v=$(awk -v v="${c##* }" 'BEGIN{printf "%.2f\n", v}'); s $w scale "$v"; fchange $w; echo ran ;;
-			"console player.cast "*) fcast $w; echo ran ;;
+			# the game's compiler turns a Cast without its source word away and casts nothing; the dev channel still says ran
+			"console player.cast "*" "*" "*) fcast $w; echo ran ;;
+			"console player.cast "*) echo ran ;;
 			"console player.dispelallspells") fdispel $w; echo ran ;;
 			"console coc $CLOCK_CITY") s $w place 0001A26F; fsync; echo ran ;;
 			"console coc "*) s $w place 0000003C; fsync; echo ran ;;
