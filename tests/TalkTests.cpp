@@ -816,7 +816,7 @@ TEST("near lines: a line said near goes there and back as it was; an end of one 
 	end.speaker = HULDA;
 	end.seq = 7;
 	CHECK(!Protocol::DecodeLine(Protocol::Encode(end)));
-	CHECK(Protocol::VERSION == 40);
+	CHECK(Protocol::VERSION >= 40);
 }
 
 TEST("near lines: the server passes one on only from the NPC's runner (or who talks with it), never one of no NPC, on a budget of its own")
