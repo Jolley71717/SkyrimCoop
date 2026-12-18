@@ -433,23 +433,26 @@ TEST("shot rules: outbox: each shot is said; a held stream at most once per gap 
 	CHECK(flood.Waiting() == 0u);
 }
 
-TEST("shot rules: first sight: new only at a projectile's first update while it is young; a new one in a freed one's memory is new")
+TEST("shot rules: first sight: new only at a projectile's first update while it is young; a new one in a freed one's memory is new, even with its id")
 {
 	ShotRules::FirstSight sight;
 	const auto            t0 = Steady::now();
-	CHECK(sight.New(0x1000, 0xFF000001, 0.0f, t0));
-	CHECK(!sight.New(0x1000, 0xFF000001, 0.016f, t0));
-	CHECK(sight.New(0x1000, 0xFF000002, 0.0f, t0));  // the same memory, another projectile
-	CHECK(!sight.New(0x2000, 0xFF000003, 5.0f, t0));  // an arrow in a wall, seen for the first time: not new
-	CHECK(!sight.New(0x2000, 0xFF000003, 0.0f, t0));  // and never after
-	CHECK(!sight.New(0x3000, 0xFF000004, std::nanf(""), t0));
+	CHECK(sight.New(0x1000, 0xFF000001, 0x100001, 0.0f, t0));
+	CHECK(!sight.New(0x1000, 0xFF000001, 0x100001, 0.016f, t0));
+	CHECK(sight.New(0x1000, 0xFF000002, 0x100002, 0.0f, t0));  // the same memory, another projectile
+	// The same memory and the freed id given again (a missile's memory taken by a Flames or a rune): its handle is new.
+	CHECK(sight.New(0x1000, 0xFF000001, 0x200001, 0.0f, t0));
+	CHECK(!sight.New(0x1000, 0xFF000001, 0x200001, 0.033f, t0));
+	CHECK(!sight.New(0x2000, 0xFF000003, 0x100003, 5.0f, t0));  // an arrow in a wall, seen for the first time: not new
+	CHECK(!sight.New(0x2000, 0xFF000003, 0x100003, 0.0f, t0));  // and never after
+	CHECK(!sight.New(0x3000, 0xFF000004, 0x100004, std::nanf(""), t0));
 	// Full: the oldest go first.
 	ShotRules::FirstSight full;
 	for (std::uintptr_t i = 0; i < ShotRules::FirstSight::MAX + 10; ++i) {
-		(void)full.New(0x10000 + i, 0xFF000000 + static_cast<std::uint32_t>(i), 0.0f, t0 + std::chrono::milliseconds(i));
+		(void)full.New(0x10000 + i, 0xFF000000 + static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(i), 0.0f, t0 + std::chrono::milliseconds(i));
 	}
 	CHECK(full.Size() <= ShotRules::FirstSight::MAX);
-	CHECK(full.New(0x10000, 0xFF000000, 0.0f, t0 + 2s));  // the first, forgotten
+	CHECK(full.New(0x10000, 0xFF000000, 0, 0.0f, t0 + 2s));  // the first, forgotten
 	full.Clear();
 	CHECK(full.Size() == 0u);
 }

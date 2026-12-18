@@ -293,17 +293,21 @@ namespace ShotRules
 	};
 
 	// Which projectiles the update hook has seen: a projectile is new at its first update only (never seen, and younger
-	// than YOUNG: an arrow lying in a wall is not new again once it is forgotten). Keyed by the object and its form id, so
-	// a new projectile in a freed one's memory is new.
+	// than YOUNG: an arrow lying in a wall is not new again once it is forgotten). Keyed by the object, its form id and
+	// its reference handle. The object and the id alone are not enough: Projectile::Launch (SE 1.7.104 +7F9300) asks the
+	// game's heap for a Flames' and a missile's object at 0x1E8 bytes and a rune's at 0x1F0, so a new one may be made in
+	// a freed one's memory, and the game may give it that one's freed 0xFF id too: it was then taken for one seen before
+	// and never said (on the rig, a player's Flames and rune were cast and never said, their classes hooked). A handle's
+	// age changes for every reference its slot is given, so a new projectile has a new handle wherever it is made.
 	class FirstSight
 	{
 	public:
 		static constexpr std::size_t MAX = 1024;
 		static constexpr auto        FORGET_AFTER = 60s;
 
-		bool New(std::uintptr_t a_object, std::uint32_t a_formId, float a_livingTime, Clock::time_point a_now)
+		bool New(std::uintptr_t a_object, std::uint32_t a_formId, std::uint32_t a_handle, float a_livingTime, Clock::time_point a_now)
 		{
-			const auto key = std::pair{ a_object, a_formId };
+			const auto key = std::tuple{ a_object, a_formId, a_handle };
 			if (seen.contains(key)) {
 				return false;
 			}
@@ -321,7 +325,7 @@ namespace ShotRules
 		[[nodiscard]] std::size_t Size() const { return seen.size(); }
 
 	private:
-		std::map<std::pair<std::uintptr_t, std::uint32_t>, Clock::time_point> seen;
+		std::map<std::tuple<std::uintptr_t, std::uint32_t, std::uint32_t>, Clock::time_point> seen;
 	};
 
 	// What becomes of a projectile at its first update.

@@ -299,9 +299,12 @@ namespace Shots
 				return {};  // never new again (and NaN is never new)
 			}
 			const auto now = Clock::now();
+			// Its handle, read outside our lock (the game's handle table takes its own): every launch made one
+			// (Projectile::Launch hands it out), and its age tells this projectile from an earlier one in the same memory.
+			const auto handle = a_projectile->GetHandle().native_handle();
 			{
 				std::scoped_lock l{ lock };
-				if (!sight.New(p.object, p.id, rd.livingTime, now)) {
+				if (!sight.New(p.object, p.id, handle, rd.livingTime, now)) {
 					return {};
 				}
 				++hookCounts.firsts;
