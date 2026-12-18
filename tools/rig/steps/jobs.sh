@@ -17,20 +17,23 @@
 #   2. A radiant job: the host's `quests runpick radiant <n>` names one that a console start can begin (a reference alias
 #      filled by its conditions; no alias, reference or location, that needs the Story Manager's event); the first that
 #      runs in neither game is taken. The host starts it with `quests start` (the engine's own start, as the Story Manager
-#      starts a job: the input, said). A pick the engine would not start there is stopped and passed over for the next,
-#      JOBS_PICKS of them (RIG after). Within JOBS_WAIT the host says the run with its aliases' references (live=1,
-#      fills= not -), and the VM runs the job as the host's run (phase=running, running=1) with every reference the host's
-#      aliases hold held by its own (refSame=1: the references; its locations are the location legs' and may stay its own
-#      pick where a game cannot read them), its plugin log saying "Quests: started <quest> here for the host's run ...:
-#      starting". The start itself took them, not the forcing every 2 s after (the start checks): the VM's start gave
-#      every reference the host said (atStart= equal to the host's refs=; a WARN when the rest were not loaded in the VM),
-#      its log says so with N > 0 ("with N of its aliases given the host's references"), and no reference its start gave
-#      had to be forced after it ran (missed=0).
+#      starts a job: the input, said). A pick the engine would not start there (running=1 is its start done: the
+#      engine's start flag cleared), or whose start-up stops it again within JOBS_SETTLE (it never ran: no start event,
+#      no run), is stopped and passed over for the next, JOBS_PICKS of them (RIG after). Within JOBS_WAIT the host
+#      says the run with its aliases' references (live=1, fills= not -), and the VM runs the job as the host's run
+#      (phase=running, running=1) with every reference the host's aliases hold held by its own (refSame=1: the
+#      references; its locations are the location legs' and may stay its own pick where a game cannot read them), its
+#      plugin log saying "Quests: started <quest> here for the host's run ...: starting". The start itself took them,
+#      not the forcing every 2 s after (the start checks): the VM's start gave every reference the host said (atStart=
+#      equal to the host's refs=; a WARN when the rest were not loaded in the VM), its log says so with N > 0 ("with N of
+#      its aliases given the host's references"), and no reference its start gave had to be forced after it ran
+#      (missed=0).
 #   3. Its stages both ways: the host sets the next stage (console setstage), the VM makes it from the session's word;
 #      the VM sets the next, the host makes it (steps/quests.sh's leg: made=, and the plugin log's line).
 #   4. The host stops the job (console stopquest: the input): within JOBS_WAIT it stops in the VM (stopsMade= up, its log
 #      "Quests: stopped <quest> here"), and the VM's session word on it is gone (session=-).
-#   5. The host starts the job again: a new run (run= higher), and the VM runs it again as that run, started with the
+#   5. The host starts the job again: a new run (run= higher, read once it moved on: the host's game begins the run
+#      on the frame after the engine says the start), and the VM runs it again as that run, started with the
 #      host's references (the start checks).
 #   6. The VM leaves and joins again while the job runs in both: it takes the job as the host's run (runsAdopted= up,
 #      its log "Quests: <quest> ran here already: it is the host's run"), with the host's references. The host stops the
@@ -74,6 +77,7 @@ JOBS_WAIT=${JOBS_WAIT:-20}    # s: a run to reach the VM and its quest to run th
 JOBS_QUIET=${JOBS_QUIET:-8}   # s: how long a game's own job is watched for not reaching the other game
 JOBS_TRIES=${JOBS_TRIES:-30}  # `quests runpick <class> <n>`: how many to look through for one that runs in neither game
 JOBS_PICKS=${JOBS_PICKS:-5}   # picks the engine would not start in the game that starts it, before the step gives up (RIG)
+JOBS_SETTLE=${JOBS_SETTLE:-3}  # s: a job the step started must still run this long after (its start-up may stop it again)
 JOBS_SKIP=""                  # the quests picked already in this run (passed over by the next pick)
 JOBS_LOCS=0                   # 1 when both games can share locations (step 1)
 JOBS_B0=0                     # the VM's log lines saying it started JOB for the host's run, before the host started it
@@ -160,13 +164,15 @@ jobs_begin() {
 		JOBS_B0=$(quests_said vm "$(jobs_started_pat "$q")"); JOBS_N0=$(quests_said vm "$(jobs_given_pat "$q")")
 		r=$(dc "$who" "quests start $q${at:+ $at}")
 		[[ $r == quest=* ]] || { rig_broken input "$who: starts $q (quests start${at:+ $at}: the input)" "replied '$r'"; return 1; }
-		if wait_until 10 jobs_running "$who" "$q"; then
+		# running= is the engine's start done (the plugin reads its start flag, cleared as the start event goes); a quest
+		# whose start-up stops it again ran for a moment only (no start event, no run): it must still run JOBS_SETTLE later
+		if wait_until 10 jobs_running "$who" "$q" && { sleep "$JOBS_SETTLE"; jobs_running "$who" "$q"; }; then
 			JOB=$q
 			echo "     $what: $q, started by the $who's game (quests start${at:+ $at}: the engine's own start, as the Story Manager starts a job)"
 			pass "$who: starts $what: $q (quests start${at:+ $at}: the input)" "$(jobs_line "$who" "$q" | cut -c1-120)"
 			return 0
 		fi
-		echo "     $q: the engine would not start it in the $who's game (its aliases may not fill where the players stand): the next pick"
+		echo "     $q: the engine would not start it in the $who's game, or its start-up stopped it again (its aliases may not fill where the players stand): the next pick"
 		dc "$who" "console stopquest $q" >/dev/null
 	done
 	if [ -n "$soft" ]; then
@@ -257,6 +263,9 @@ jobs_again_leg() {
 	r=$(dc host "quests start $job")
 	[[ $r == quest=* ]] || { rig_broken input "host: starts $job again (quests start: the input)" "replied '$r'"; return 1; }
 	wait_until 10 jobs_running host "$job" || { rig_fault input "host: starts $job again (quests start: the input)" "the engine would not: $(jobs_line host "$job")"; return 1; }
+	# the host's game begins the run as it hears the start's event (on its next frame after the engine's start is done):
+	# read once its number moved on, not at the first running=1
+	wait_until "$JOBS_WAIT" _jobs_newrun "$job" "$run0"
 	run1=$(field run "$(jobs_q host "$job")")
 	if is_num "$run0" && is_num "$run1" && [ "$run1" -gt "$run0" ]; then pass "host: $job begun again is a new run" "run $run0 -> $run1"
 	else fail "host: $job begun again is a new run" "run $run0 -> $run1"; fi
@@ -409,6 +418,8 @@ step_jobsreset() {
 	place vm "jobsreset: the VM's player near the host's again (coc: console placement)" || true
 }
 _jobs_out() { ! in_world "$1"; }
+# _jobs_newrun <job> <run before>: the host says a run of the job other than (after) that one
+_jobs_newrun() { local r; r=$(field run "$(jobs_q host "$1")"); is_num "$r" && is_num "$2" && [ "$r" -gt "$2" ]; }
 _jobs_newer() { [ "$(quests_said "$1" "$2")" -gt "${3:-0}" ]; }
 
 jobs_counts() {
@@ -490,7 +501,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	bad=0; d=$(mktemp -d); CHECKS=$d; A_OUT=$d/run; a_init jobstest >/dev/null
 	t() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; bad=1; fi; }
 	sleep() { :; }; lock_keepalive() { :; }
-	JOBS_WAIT=2; JOBS_QUIET=0; QUESTS_WAIT=2
+	JOBS_WAIT=2; JOBS_QUIET=0; QUESTS_WAIT=2; JOBS_SETTLE=0
 
 	t "refs: the load order's references, by alias" "$(jobs_refs 3:0001A2B3,0:-,1:rt,2:?,10:00012345,4:L00018A5A)" "3:0001A2B3 10:00012345 "
 	t "refs: none" "$(jobs_refs -)" ""

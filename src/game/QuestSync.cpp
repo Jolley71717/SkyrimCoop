@@ -37,6 +37,7 @@ namespace QuestSync
 		std::vector<StageEvent> queue;  // under queueLock
 		constexpr std::size_t   MAX_QUEUED = 1024;
 		std::uint64_t           queueDropped = 0;  // under queueLock
+		std::atomic<std::uint64_t> failedStarts{ 0 };  // start events of a start that failed (the sink, any thread)
 
 		// Every quest of the game, judged once by its record (QuestRules::Classify), built on the first frame in the world.
 		struct Known
@@ -158,6 +159,9 @@ namespace QuestSync
 			std::uint64_t stopsOld = 0;      // ... an earlier run's job stopped here for a new run of it
 			std::uint64_t orphansStopped = 0;  // ... radiant jobs started for a run that no run claimed after a reset or load
 			std::uint64_t startsOffMain = 0;   // starts for a run made off the game's main thread
+			std::uint64_t runsCaught = 0;      // the host's game: runs begun for a quest that ran with no start event heard
+			std::uint64_t startsBegun = 0;     // ... start events of a quest whose run was begun already (the snapshot, a catch-up)
+			std::uint64_t stagesWaited = 0;    // ... stages of a shared quest set before its start was done: said after its run's start
 		};
 		Counts      counts;
 		std::size_t endedSaid = 0;  // World(): the ended quests it read
@@ -167,6 +171,9 @@ namespace QuestSync
 		std::string lastRun = "none";
 		std::string lastStartThread = "none";  // where the last start for a run ran: main or off (the tick's thread)
 		std::string lastOrphan = "none";
+		// ForceFills' lines said once in the session (QuestRunRules::SaidOnce): a location apart, a reference not loaded
+		QuestRunRules::SaidOnce locApartSaid;
+		QuestRunRules::SaidOnce notLoadedSaid;
 
 		// The co-save (WriteCoSave, ReadCoSave): the radiant jobs this game runs, or ran, for the session's runs, so that a
 		// load of a save made while one ran for a run stops it when no run claims it. Kept by the tick (savedRuns, every
@@ -357,7 +364,15 @@ namespace QuestSync
 
 		// ---- runs and aliases (QuestRunRules.h) ----
 
-		bool Running(RE::TESQuest* a_quest) { return a_quest->IsEnabled() && !a_quest->IsStarting(); }
+		// A start (or a stop) under way: the engine's quest manager sets flag 0x80 of the quest's flags (CommonLib's
+		// kStageWait) as it takes a started quest in, runs its start-up, and clears it as the start is done, the moment it
+		// sends the start event (SE 1.7.104 +53AD40, +53C260 for a stop). A quest whose start-up stops it again never gets
+		// that event (+53AD40 moves it to its stopping list with the flag still set). EnsureQuestStarted (+3D0CB0) reads
+		// the same flag on an enabled quest.
+		bool StartUnderWay(const RE::TESQuest* a_quest) { return a_quest->data.flags.any(RE::QuestFlag::kStageWait); }
+
+		// The quest runs: enabled, its start done (not under way, no promotion task).
+		bool Running(RE::TESQuest* a_quest) { return a_quest->IsEnabled() && !a_quest->IsStarting() && !StartUnderWay(a_quest); }
 
 		QuestRunRules::Here HereRun(RE::TESQuest* a_quest)
 		{
@@ -369,7 +384,7 @@ namespace QuestSync
 			here.exists = true;
 			here.shared = cls == Class::kShared;
 			here.radiant = cls == Class::kRadiant;
-			here.starting = a_quest->IsEnabled() && a_quest->IsStarting();
+			here.starting = a_quest->IsEnabled() && (a_quest->IsStarting() || StartUnderWay(a_quest));
 			here.running = Running(a_quest);
 			// a radiant job ends again and again: only a shared quest ended here is ended for good
 			here.ended = !here.radiant && !a_quest->IsEnabled() && (a_quest->IsCompleted() || Failed(a_quest));
@@ -582,7 +597,8 @@ namespace QuestSync
 			for (const auto& f : compare.force) {
 				const auto ref = RefOf(f.refId);
 				if (!ref) {
-					if (follower.NotLoaded(id, f)) {
+					// counted once a run (the follower), said once a session for the quest, alias and reference
+					if (follower.NotLoaded(id, f) && notLoadedSaid.First(id, f.aliasId, f.refId)) {
 						logs::info("Quests: {} (the host's run {}): the host's reference {:08X} of its alias {} is not loaded here yet: forced once it is (said once)",
 							QuestName(id), follower.RunOf(id), f.refId, f.aliasId);
 					}
@@ -594,7 +610,7 @@ namespace QuestSync
 			}
 			counts.forced += forcedNow;
 			for (const auto& l : compare.locs) {
-				if (follower.LocApart(id, l)) {
+				if (follower.LocApart(id, l) && locApartSaid.First(id, l.aliasId, l.refId)) {
 					logs::warn("Quests: {} (the host's run {}): its location alias {} holds another location here than the host's {:08X}; a location is given only at "
 							   "a start (said once)",
 						QuestName(id), follower.RunOf(id), l.aliasId, l.refId);
@@ -917,6 +933,12 @@ namespace QuestSync
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESQuestStartStopEvent* a_event, RE::BSTEventSource<RE::TESQuestStartStopEvent>*) override
 			{
 				if (a_event && a_event->formID != 0) {
+					// a queued start the engine could not make is sent as started and failed (SE 1.7.104 +53A370): no start,
+					// and no stop either (the quest never ran)
+					if (a_event->started && a_event->failed) {
+						failedStarts.fetch_add(1, std::memory_order_relaxed);
+						return RE::BSEventNotifyControl::kContinue;
+					}
 					Queue({ a_event->formID, 0, a_event->started ? StageEvent::kStart : StageEvent::kStop });
 				}
 				return RE::BSEventNotifyControl::kContinue;
@@ -1430,8 +1452,12 @@ namespace QuestSync
 			const auto run = keeper.Started(id, a_class == Class::kRadiant, a_fresh);
 			SendRun(a_send, run);
 			lastRun = std::format("{} run {}", QuestName(id), run.run);
-			if (a_class == Class::kRadiant && a_fresh) {
-				ForgetQuest(id);
+			// a fresh run's stages so far go after its start word: a radiant job's were not the session's before it; a shared
+			// quest's set while its start was under way waited for it (Keeper::StageWaits)
+			if (a_fresh) {
+				if (a_class == Class::kRadiant) {
+					ForgetQuest(id);
+				}
 				std::vector<std::uint16_t> stages;
 				if (const auto it = seen.find(id); it != seen.end()) {
 					stages.assign(it->second.begin(), it->second.end());
@@ -1592,7 +1618,10 @@ namespace QuestSync
 				// the host's game: a shared quest or a radiant job begun here is a run of the session's
 				if (host && quest && !FormIds::IsRuntime(event.quest)) {
 					const auto cls = ClassOf(quest);
-					if (cls == Class::kShared || cls == Class::kRadiant) {
+					if ((cls == Class::kShared || cls == Class::kRadiant) && !keeper.Begins(event.quest)) {
+						// begun already while its start was under way (the snapshot, or the catch-up below): the same start
+						++counts.startsBegun;
+					} else if (cls == Class::kShared || cls == Class::kRadiant) {
 						BeginRun(a_send, quest, cls, true, now, news);
 						logs::info("Quests: {} started here: run {} of the session's{}", QuestName(event.quest), keeper.RunOf(event.quest),
 							cls == Class::kRadiant ? " (a radiant job: every game does this one, with this game's targets)" : "");
@@ -1620,6 +1649,11 @@ namespace QuestSync
 			maker.Done(event.quest, event.stage, now);
 			Unpark(event.quest, now);
 			if (quest && SharedHere(quest)) {
+				if (host && ClassOf(quest) == Class::kShared && keeper.StageWaits(event.quest, quest->IsEnabled())) {
+					// its start-up stage, set before the engine says the start: said after the run's start word (BeginRun)
+					++counts.stagesWaited;
+					continue;
+				}
 				OfferStage(Entry{ event.quest, Entry::kStage, event.stage, 0 }, now, news);
 			}
 		}
@@ -1630,6 +1664,17 @@ namespace QuestSync
 		RestoreSettled(now);
 		if (host) {
 			if (now >= nextPoll) {
+				// a shared quest or radiant job that runs with no run: its start event was not heard (Keeper::Unbegun); begun
+				// now as the event would have (a late event of the same start then begins nothing: Keeper::Begins)
+				for (const auto& known : catalog) {
+					if ((known.cls == Class::kShared || known.cls == Class::kRadiant) && !FormIds::IsRuntime(known.quest->GetFormID()) &&
+						keeper.Unbegun(known.quest->GetFormID(), Running(known.quest))) {
+						BeginRun(a_send, known.quest, known.cls, true, now, news);
+						++counts.runsCaught;
+						logs::info("Quests: {} runs here with no start of it heard (its start event did not come): run {} of the session's from now",
+							QuestName(known.quest->GetFormID()), keeper.RunOf(known.quest->GetFormID()));
+					}
+				}
 				for (const auto id : keeper.LiveQuests()) {
 					const auto quest = QuestOf(id);
 					if (quest && Running(quest)) {
@@ -2148,10 +2193,10 @@ namespace QuestSync
 			const auto  cls = QuestRules::ClassName(ClassOf(quest));
 			if (host) {
 				const auto said = keeper.Fills(id);
-				return std::format("quest={} id={:08X} class={} role=host run={} live={} fills={} refs={} locs={} here={} running={} locations={}", QuestName(id), id,
+				return std::format("quest={} id={:08X} class={} role=host run={} live={} fills={} refs={} locs={} here={} running={} locations={} startUnderWay={}", QuestName(id), id,
 					cls, keeper.RunOf(id), keeper.Live(id) ? 1 : 0, said ? QuestRunRules::Describe(*said) : "-"s,
 					said ? QuestRunRules::CountOf(*said, Fill::kRef) : 0, said ? QuestRunRules::CountOf(*said, Fill::kLoc) : 0, here, Running(quest) ? 1 : 0,
-					locations);
+					locations, StartUnderWay(quest) ? 1 : 0);
 			}
 			const auto said = follower.Fills(id);
 			const auto compare = said ? QuestRunRules::Against(*said, fills) : QuestRunRules::Compare{};
@@ -2159,12 +2204,12 @@ namespace QuestSync
 			const auto c = follower.CountsOf(id);
 			return std::format("quest={} id={:08X} class={} role=friend run={} phase={} heard={} here={} running={} same={} refSame={} locSame={} force={} locsApart={} "
 							   "matched={} runtime={} unknown={} unread={} extra={} locations={} wasOurs={} startedHere={} atStart={} locAtStart={} noneAtStart={} "
-							   "ownAtStart={} notLoadedAtStart={} missed={} later={} notLoaded={} locApart={} retries={} restarted={}",
+							   "ownAtStart={} notLoadedAtStart={} missed={} later={} notLoaded={} locApart={} retries={} restarted={} startUnderWay={}",
 				QuestName(id), id, cls, follower.RunOf(id), phase ? QuestRunRules::PhaseName(*phase) : "none", said ? QuestRunRules::Describe(*said) : "-"s, here,
 				Running(quest) ? 1 : 0, said && compare.Same() ? 1 : 0, said && compare.RefsSame() ? 1 : 0, said && compare.LocsSame() ? 1 : 0, compare.force.size(),
 				compare.locs.size(), compare.same,
 				compare.runtime, compare.unknown, compare.unread, compare.extra, locations, follower.WasOurs(id) ? 1 : 0, c.startedHere ? 1 : 0, c.start.refs, c.start.locs,
-				c.start.nones, c.start.own, c.start.notLoaded, c.missed, c.later, c.notLoaded, c.locApart, c.retries, c.restarted ? 1 : 0);
+				c.start.nones, c.start.own, c.start.notLoaded, c.missed, c.later, c.notLoaded, c.locApart, c.retries, c.restarted ? 1 : 0, StartUnderWay(quest) ? 1 : 0);
 		}
 
 		// `quests runpick <radiant|shared> [n] [plain|loc|event]`: the n-th quest of the class (from 0) with an editor ID
@@ -2243,7 +2288,7 @@ namespace QuestSync
 							   "eventsDropped={} offmain={} norun={} runs={} runsSent={} runsHeard={} runsStarted={} runsAdopted={} runsGaveUp={} forced={} "
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
-							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} startsOffMain={} lastStartThread={} lastRun={}",
+							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} startsOffMain={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
@@ -2260,7 +2305,8 @@ namespace QuestSync
 				Counted(counts.restartsMade), Counted(counts.rewanted), Counted(follower.NotLoadedCount()), Counted(follower.LocApartCount()), rewritten.size(),
 				locSlot ? std::format("+0x{:X}", LOC_SLOT_BASE + *locSlot * sizeof(std::uintptr_t)) : "none"s, QuestRunRules::LocStateName(locCheck.Now()),
 				locCheck.Held(), locCheck.Samples(), Counted(counts.locUnread), Counted(counts.stopsHeld), Counted(counts.endsSaid), Counted(counts.endedHere),
-				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, Counted(counts.startsOffMain), lastStartThread, lastRun);
+				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, Counted(counts.startsOffMain), lastStartThread, lastRun,
+				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)));
 		}
 		if (words[0] == "run" || words[0] == "start") {
 			return RunCommand(words);

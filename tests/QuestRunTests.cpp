@@ -376,6 +376,57 @@ TEST("quest keeper: each start is a new run, never numbered twice, fresh for a r
 	CHECK(QuestRunRules::FillOf(4, 0x00012345) == Ref(4, 0x00012345));
 }
 
+TEST("quest keeper: a start begun before its event is one run; a shared quest's stages wait for its run; a run with no start heard is caught")
+{
+	QuestRunRules::Keeper keeper;
+	// the engine says a start once it is done: a quest the snapshot (or the catch-up) began while it started is the same
+	// start when its event comes, not a new run
+	CHECK(keeper.Begins(0x10));
+	CHECK(keeper.Unbegun(0x10, true));
+	CHECK(!keeper.Unbegun(0x10, false));  // not running (its start under way, or stopped): nothing to catch
+	const auto a = keeper.Started(0x10, false, false);
+	CHECK(!keeper.Begins(0x10));
+	CHECK(!keeper.Unbegun(0x10, true));
+	CHECK(keeper.RunOf(0x10) == a.run);
+	// a radiant job begun by the catch-up, then its late event: still the one run
+	const auto b = keeper.Started(0x20, true);
+	CHECK(!keeper.Begins(0x20));
+	// its stop held, then a start: a new run (the old one's stop said first)
+	CHECK(keeper.Stopped(0x20, T0));
+	CHECK(keeper.Begins(0x20));
+	CHECK(!keeper.Unbegun(0x20, true));  // its stop is still held: the start's event begins the next run
+	REQUIRE(keeper.StopNow(0x20));
+	CHECK(keeper.Begins(0x20));
+	CHECK(keeper.Started(0x20, true).run > b.run);
+	// a shared quest's stop ends its run: its next start is a new one
+	CHECK(!keeper.Stopped(0x10, T0));
+	CHECK(keeper.Begins(0x10));
+
+	// a shared quest's stage set while its start is under way (enabled, no run yet) waits for the run's start word; one
+	// of a quest that runs as a run, or one that is not enabled (its last stage after its stop), goes as it comes
+	CHECK(keeper.StageWaits(0x30, true));
+	CHECK(!keeper.StageWaits(0x30, false));
+	keeper.Started(0x30, false);
+	CHECK(!keeper.StageWaits(0x30, true));
+}
+
+TEST("said once: a quest's alias and form said once while the game runs, whatever its run")
+{
+	QuestRunRules::SaidOnce said;
+	CHECK(said.First(0x10, 2, 0x1234));
+	CHECK(!said.First(0x10, 2, 0x1234));  // the next run of it, the runs heard again after a load or a rejoin
+	CHECK(said.First(0x10, 2, 0x1235));   // another location
+	CHECK(said.First(0x10, 3, 0x1234));   // another alias
+	CHECK(said.First(0x11, 2, 0x1234));   // another quest
+	CHECK(said.Size() == 4);
+	for (std::uint32_t i = 0; said.Size() < QuestRunRules::SaidOnce::MAX; ++i) {
+		said.First(0x99, i, 0);
+	}
+	CHECK(!said.First(0x12, 0, 0));  // full: nothing more is said
+	said.Clear();
+	CHECK(said.First(0x10, 2, 0x1234));
+}
+
 // ---- a friend's game: the host's runs, made here -----------------------------------------------------------------
 
 TEST("quest follower: a run not running here is started with its fills, held until it runs, then forced every FORCE_EVERY")
