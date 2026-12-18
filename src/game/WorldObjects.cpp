@@ -8,6 +8,8 @@
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/Traps.h"
+#include "game/TriggerEvents.h"
+#include "game/TriggerRules.h"
 #include "game/UseRules.h"
 #include "game/VtableHook.h"
 #include "net/FormsCommand.h"
@@ -35,6 +37,7 @@ namespace WorldObjects
 				kOpenClose,
 				kLock,
 				kUse,
+				kTrigger,  // our player walked into a trigger volume (TriggerRules)
 			};
 			Kind        kind = Kind::kOpenClose;
 			RE::FormID  ref = 0;
@@ -252,6 +255,24 @@ namespace WorldObjects
 		};
 		UseCounts useCounts;
 
+		// ---- trigger areas (TriggerRules; docs/DESIGN.md, "Trigger areas") ----
+		TriggerRules::Recent triggerRecent;  // our player's walks into triggers (the tick's)
+		struct TriggerCounts
+		{
+			using N = std::atomic<std::uint64_t>;
+			N entered{ 0 };    // our player walked into a trigger (the engine's enter event)
+			N said{ 0 };       // ... a shared one, said to the session
+			N notShared{ 0 };  // ... one of no other class (runtime, no OnTriggerEnter, a trap's)
+			N heard{ 0 };      // a friend's set-off heard
+			N ours{ 0 };       // ... set off here with our player
+			N standIn{ 0 };    // ... set off here with their stand-in
+			N refused{ 0 };    // ... not set off here (TriggerRules::Verdict, the last in lastTrigger)
+			N dropped{ 0 };    // a stand-in's own trigger event here not sent to a shared trigger's scripts (the hook)
+			N hookedEvents{ 0 };  // how many of the three sinks are hooked (0 to 3)
+		};
+		TriggerCounts triggerCounts;
+		std::string   lastTrigger = "none";
+
 		// The last time our player used a mechanism (the activate event's sink, Clock ticks; 0 for never): the hook reads
 		// animation events for LISTEN_GRACE after it, whether or not the tick has set `listening` yet.
 		std::atomic<Clock::rep> ownUseAt{ 0 };
@@ -412,6 +433,129 @@ namespace WorldObjects
 		RE::TESObjectREFR* Find(RE::FormID a_id)
 		{
 			return a_id != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id) : nullptr;
+		}
+
+		// Whether a bound script of a_ref answers OnTriggerEnter: a function of that name in the script's own type or one
+		// it extends, in the empty state or a named one (TriggerRules). The names of the scripts that do go to a_names when
+		// asked (the developer channel). Any thread: the script machine's bound scripts are read under its own lock.
+		bool AnswersEnter(RE::TESObjectREFR* a_ref, std::string* a_names = nullptr)
+		{
+			using namespace RE::BSScript;
+			const auto vm = Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!a_ref || !policy) {
+				return false;
+			}
+			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
+			if (handle == policy->EmptyHandle()) {
+				return false;
+			}
+			const auto named = [](const RE::BSTSmartPointer<IFunction>& a_func) {
+				return a_func && TriggerRules::SameName(a_func->GetName().c_str(), TriggerRules::ENTER_EVENT);
+			};
+			bool                answers = false;
+			RE::BSSpinLockGuard guard{ vm->attachedScriptsLock };
+			const auto          it = vm->attachedScripts.find(handle);
+			if (it == vm->attachedScripts.end()) {
+				return false;
+			}
+			for (const auto& script : it->second) {
+				const auto object = script.get();
+				const auto type = object ? object->GetTypeInfo() : nullptr;
+				bool        found = false;
+				std::size_t depth = 0;
+				for (auto link = static_cast<const ObjectTypeInfo*>(type); link && !found && depth < 16; link = link->GetParent(), ++depth) {
+					const auto funcs = link->GetMemberFuncIter();
+					for (std::uint32_t i = 0; funcs && i < link->GetNumMemberFuncs() && !found; ++i) {
+						found = named(funcs[i].func);
+					}
+					const auto states = link->GetNamedStateIter();
+					for (std::uint32_t s = 0; states && s < link->GetNumNamedStates() && !found; ++s) {
+						const auto stateFuncs = states[s].GetFuncIter();
+						for (std::uint32_t i = 0; stateFuncs && i < states[s].GetNumFuncs() && !found; ++i) {
+							found = named(stateFuncs[i].func);
+						}
+					}
+				}
+				if (found) {
+					answers = true;
+					if (!a_names) {
+						break;
+					}
+					*a_names += std::format("{}{}", a_names->empty() ? "" : ",", type->GetName() ? type->GetName() : "?");
+				}
+			}
+			return answers;
+		}
+
+		// What a reference that sent a trigger event is (TriggerRules::Of reads it).
+		TriggerRules::Class TriggerClassOf(RE::TESObjectREFR* a_ref)
+		{
+			if (!a_ref) {
+				return TriggerRules::Class::kNoScript;
+			}
+			return TriggerRules::Of({
+				.shareable = RefRules::Shareable(a_ref->GetFormID()),
+				.answersEnter = AnswersEnter(a_ref),
+				.trap = Traps::IsTrap(a_ref),
+			});
+		}
+
+		// The trigger's cell is attached here (a trigger box has no 3D of its own to be loaded).
+		bool TriggerHere(RE::TESObjectREFR* a_ref)
+		{
+			const auto cell = a_ref ? a_ref->GetParentCell() : nullptr;
+			return a_ref && !a_ref->IsDeleted() && !a_ref->IsDisabled() && cell && cell->IsAttached();
+		}
+
+		// The script machine's sinks of the three trigger events (SkyrimVM+0x158 OnTrigger +9E0000, +0x160 OnTriggerEnter
+		// +9E01A0, +0x168 OnTriggerLeave +9E0340: each sends the Papyrus event to the trigger's scripts and relays it to its
+		// aliases, +9E3580), slot 1 of each sink's vtable: a friend's stand-in in a shared trigger is not sent to its scripts
+		// (TriggerRules::DropStandInEvent), so the friend's word is the trigger's one source here. Any other reference's
+		// event, and any other trigger's, goes on to the game's own sink. On whichever thread the trigger's update runs.
+		template <class E>
+		struct StandInTriggerHook
+		{
+			static RE::BSEventNotifyControl Thunk(RE::BSTEventSink<E>* a_this, const E* a_event, RE::BSTEventSource<E>* a_source)
+			{
+				if (a_event && a_event->caster && a_event->target && RemotePlayers::AnyStandIn() && RemotePlayers::IsStandInId(a_event->target->GetFormID()) &&
+					TriggerRules::DropStandInEvent(true, TriggerClassOf(a_event->caster.get()))) {
+					++triggerCounts.dropped;
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				return Original(a_this, a_event, a_source);
+			}
+			static inline RE::BSEventNotifyControl (*Original)(RE::BSTEventSink<E>*, const E*, RE::BSTEventSource<E>*) = nullptr;
+		};
+
+		template <class E>
+		bool HookTriggerSink(RE::SkyrimVM* a_vm, std::string_view a_what)
+		{
+			const auto sink = static_cast<RE::BSTEventSink<E>*>(a_vm);
+			const auto vtable = *reinterpret_cast<const std::uintptr_t*>(sink);
+			return VtableHook::Slot(vtable, 0x1, StandInTriggerHook<E>::Thunk, StandInTriggerHook<E>::Original, "World"sv, a_what);
+		}
+
+		// A friend's set-off, made here: OnTriggerEnter sent to the trigger's scripts and relayed to its aliases with
+		// a_actor as the one who walked in, as the game's own sink does (+9E01A0: SendEvent, then RelayEvent +9E3580). The
+		// script machine copies the argument as it sends (the game's sink passes one on its stack), so it is ours to keep.
+		bool SetOff(RE::TESObjectREFR* a_trigger, RE::TESObjectREFR* a_actor)
+		{
+			using namespace RE::BSScript;
+			const auto skyrimVM = RE::SkyrimVM::GetSingleton();
+			const auto vm = Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!skyrimVM || !policy || !a_trigger || !a_actor) {
+				return false;
+			}
+			const auto handle = policy->GetHandleForObject(a_trigger->GetFormType(), a_trigger);
+			if (handle == policy->EmptyHandle()) {
+				return false;
+			}
+			RE::BSFixedString                               name{ TriggerRules::ENTER_EVENT.data() };
+			RE::FunctionArguments<RE::TESObjectREFR*> args{ std::move(a_actor) };
+			skyrimVM->SendAndRelayEvent(handle, &name, &args, nullptr);
+			return true;
 		}
 
 		// The game writes here (the lock, the open state, a stand-in's use) are made from the tick, which until the frame
@@ -736,7 +880,7 @@ namespace WorldObjects
 		{
 			std::vector<std::pair<std::uint32_t, bool>> out;
 			const auto tes = RE::TES::GetSingleton();
-			if (!tes || !a_mechanism || !a_mechanism->Is3DLoaded()) {
+			if (!tes || !a_mechanism || !(a_mechanism->Is3DLoaded() || TriggerHere(a_mechanism))) {  // a trigger box has no 3D
 				return out;
 			}
 			tes->ForEachReferenceInRange(a_mechanism, UseRules::EFFECT_REACH, [&](RE::TESObjectREFR* a_ref) {
@@ -934,10 +1078,45 @@ namespace WorldObjects
 			}
 		}
 
+		// Our player walked into a trigger (the engine's enter event, queued by its sink): a shared one is said as a use of
+		// it (kTrigger), at most once in TriggerRules::REPORT_GAP, and what it does near it is watched as a mechanism use's
+		// effects are (UseRules::Capture), from now: its scripts' OnTriggerEnter is queued by the script machine, so it
+		// runs after the sink, mostly after this read.
+		void LookTrigger(const Event& a_event, const SendFn& a_send, Clock::time_point a_now)
+		{
+			++triggerCounts.entered;
+			const auto at = a_event.read ? a_event.at : a_now;
+			if (!triggerRecent.Entered(a_event.ref, at)) {
+				return;
+			}
+			const auto ref = Find(a_event.ref);
+			const auto kind = ref ? TriggerClassOf(ref) : TriggerRules::Class::kRuntime;
+			if (kind != TriggerRules::Class::kShared) {
+				++triggerCounts.notShared;
+				return;
+			}
+			Protocol::Activation use{ .refId = a_event.ref, .seq = ++useSeq, .kind = Protocol::Activation::kTrigger };
+			a_send(Protocol::Encode(use));
+			++triggerCounts.said;
+			capture.Begin(use.seq, a_event.ref, at);
+			lastBegunAt = a_now;
+			listening.store(true, std::memory_order_relaxed);
+			for (const auto& [id, disabled] : a_event.baseline) {
+				enables.Baseline(id, disabled);
+			}
+			nextEnableScan = a_now + RefRules::SCAN_EVERY;
+			ScanEnables(a_now);  // what changed since the sink's read
+			logs::info("World: our player walked into trigger {:08X}, use {}; the others set it off too", a_event.ref, use.seq);
+		}
+
 		// A queued event, read now: the part of the reference it is about, reported if the session doesn't know it.
 		void Look(const Event& a_event, const SendFn& a_send, Clock::time_point a_now)
 		{
 			if (!RefRules::Shareable(a_event.ref)) {
+				return;
+			}
+			if (a_event.kind == Event::Kind::kTrigger) {
+				LookTrigger(a_event, a_send, a_now);
 				return;
 			}
 			const auto ref = Find(a_event.ref);
@@ -1091,9 +1270,28 @@ namespace WorldObjects
 			public RE::BSTEventSink<RE::TESOpenCloseEvent>,
 			public RE::BSTEventSink<RE::TESLockChangedEvent>,
 			public RE::BSTEventSink<RE::TESActivateEvent>,
-			public RE::BSTEventSink<RE::TESContainerChangedEvent>
+			public RE::BSTEventSink<RE::TESContainerChangedEvent>,
+			public RE::BSTEventSink<RE::TESTriggerEnterEvent>
 		{
 		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESTriggerEnterEvent* a_event, RE::BSTEventSource<RE::TESTriggerEnterEvent>*) override
+			{
+				// Only our player's walks: a stand-in's or an NPC's is not said (the friend's own game says theirs).
+				if (a_event && a_event->caster && IsOurPlayer(a_event->target.get())) {
+					Event event{ .kind = Event::Kind::kTrigger, .ref = a_event->caster->GetFormID(), .byOurPlayer = true, .read = true, .at = Clock::now() };
+					// A shared one's neighbours' enabling is read now, before its scripts' OnTriggerEnter runs (the script
+					// machine queues it), as a use's is in its activate event's sink (ReadUse); its animations from now.
+					const auto trigger = a_event->caster.get();
+					if (RefRules::Shareable(event.ref) && TriggerHere(trigger) && TriggerClassOf(trigger) == TriggerRules::Class::kShared) {
+						ownUseAt.store(event.at.time_since_epoch().count(), std::memory_order_relaxed);
+						mirror.OurUse();
+						event.baseline = EnableReads(trigger);
+					}
+					Queue(std::move(event));
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESOpenCloseEvent* a_event, RE::BSTEventSource<RE::TESOpenCloseEvent>*) override
 			{
 				if (a_event && a_event->ref) {
@@ -1188,8 +1386,19 @@ namespace WorldObjects
 		events->AddEventSink<RE::TESLockChangedEvent>(&sinks);
 		events->AddEventSink<RE::TESActivateEvent>(&sinks);
 		events->AddEventSink<RE::TESContainerChangedEvent>(&sinks);
+		events->AddEventSink<RE::TESTriggerEnterEvent>(&sinks);
 		installed = true;
-		logs::info("World: watching doors, locks and mechanisms (open, close, lock and use events)");
+		logs::info("World: watching doors, locks, mechanisms and trigger areas (open, close, lock, use and trigger events)");
+		if (const auto vm = RE::SkyrimVM::GetSingleton(); vm && triggerCounts.hookedEvents.load() == 0) {
+			// Trigger areas: a friend's stand-in sets off no shared trigger by its own walk (TriggerRules). Without these
+			// hooks a stand-in's walk sets one off as before, as well as the friend's word.
+			const int count = (HookTriggerSink<RE::TESTriggerEvent>(vm, "script machine's trigger (inside) events"sv) ? 1 : 0) +
+			                  (HookTriggerSink<RE::TESTriggerEnterEvent>(vm, "script machine's trigger enter events"sv) ? 1 : 0) +
+			                  (HookTriggerSink<RE::TESTriggerLeaveEvent>(vm, "script machine's trigger leave events"sv) ? 1 : 0);
+			triggerCounts.hookedEvents = static_cast<std::uint64_t>(count);
+		} else if (!vm) {
+			logs::warn("World: the script machine is not there; a friend's stand-in sets off triggers by its own walk too");
+		}
 		if (!hooked) {
 			// What a use did: the animation events sent to plain references' graphs (activators, movable statics), read
 			// while a use is watched or a friend's made here. Without it a use's animations are not said nor matched (the
@@ -1221,6 +1430,7 @@ namespace WorldObjects
 			capture.Clear();
 			enables.Clear();
 			mirror.Clear();
+			triggerRecent.Clear();
 			heldForRide.clear();
 			loans.Clear();
 			{
@@ -1347,6 +1557,36 @@ namespace WorldObjects
 		// Their stand-in, in the world now (enabled, its 3D there): one on its way in or out uses nothing.
 		const auto shown = RemotePlayers::StandInOf(a_use.playerId);
 		const auto standIn = shown && !shown->IsDisabled() && !shown->IsDeleted() && shown->Is3DLoaded() ? shown.get() : nullptr;
+		if (a_use.kind == Protocol::Activation::kTrigger) {
+			// A trigger the friend walked into (TriggerRules): set off here through its scripts, with our player when near
+			// it, else with their stand-in; its effects in their game are timed from now, made here or not.
+			const auto now = Clock::now();
+			++triggerCounts.heard;
+			const auto verdict = TriggerRules::Judge({
+				.loaded = TriggerHere(ref),
+				.trigger = ref ? TriggerClassOf(ref) : TriggerRules::Class::kRuntime,
+				.ourDistance = Distance(Player(), ref),
+				.ourLately = triggerRecent.OursLately(a_use.refId, now),
+				.standIn = standIn != nullptr,
+			});
+			mirror.UseHeard(a_use.playerId, a_use.seq, now);
+			listening.store(true, std::memory_order_relaxed);
+			const auto actor = verdict == TriggerRules::Verdict::kOurPlayer ? static_cast<RE::TESObjectREFR*>(Player()) :
+			                   verdict == TriggerRules::Verdict::kStandIn   ? static_cast<RE::TESObjectREFR*>(standIn) :
+			                                                                  nullptr;
+			NoteThread("a friend's trigger set off");
+			if (!actor || !SetOff(ref, actor)) {
+				++triggerCounts.refused;
+				lastTrigger = actor ? "the script machine took no event" : TriggerRules::VerdictName(verdict);
+				logs::info("World: player {} walked into trigger {:08X}; not set off here: {}", a_use.playerId, a_use.refId, lastTrigger);
+				return;
+			}
+			++(verdict == TriggerRules::Verdict::kOurPlayer ? triggerCounts.ours : triggerCounts.standIn);
+			mirror.MadeHere(a_use.playerId, a_use.seq);  // its own scripts do what it did, as a rule: its effects wait longer
+			lastTrigger = TriggerRules::VerdictName(verdict);
+			logs::info("World: player {} walked into trigger {:08X}, use {}; {} here", a_use.playerId, a_use.refId, a_use.seq, lastTrigger);
+			return;
+		}
 		const auto facts = ref ? FactsOf(ref) : RefRules::Facts{};
 		const auto verdict = RefRules::JudgeUse({
 			.loaded = ref && ref->Is3DLoaded() && !ref->IsDisabled(),
@@ -1444,7 +1684,51 @@ namespace WorldObjects
 					   Counted(useCounts.lentGone), loans.Out(), Counted(useCounts.lentMoved), Counted(useCounts.lentUndone), Counted(capture.captured),
 					   Counted(capture.cut), Counted(useCounts.effectBatches), Counted(useCounts.early), Counted(seen.heard), Counted(seen.matched),
 					   Counted(useCounts.made), Counted(useCounts.already), Counted(useCounts.unloaded), Counted(seen.doubled), seen.waiting,
-					   Counted(useCounts.refusedKind), Counted(useCounts.notes), refuseUses ? 1 : 0, hooked ? 1 : 0);
+					   Counted(useCounts.refusedKind), Counted(useCounts.notes), refuseUses ? 1 : 0, hooked ? 1 : 0) +
+			       // trigger areas: triggers=entered/said/paced/notShared/heard/ours/standIn/refused/dropped/hooks (our
+			       // player's walks into triggers, said, held within the report gap, of no shared class; friends' set-offs
+			       // heard, made here with our player or their stand-in, not made; stand-ins' own trigger events not sent to
+			       // a shared trigger's scripts; the script machine's trigger sinks hooked, of 3), lastTrigger= the last
+			       // friend's set-off's verdict (spaces as _)
+			       std::format(" triggers={}/{}/{}/{}/{}/{}/{}/{}/{}/{} lastTrigger={}", Counted(triggerCounts.entered), Counted(triggerCounts.said),
+					   Counted(triggerRecent.paced), Counted(triggerCounts.notShared), Counted(triggerCounts.heard), Counted(triggerCounts.ours),
+					   Counted(triggerCounts.standIn), Counted(triggerCounts.refused), Counted(triggerCounts.dropped), Counted(triggerCounts.hookedEvents),
+					   [] {
+						   std::string s = lastTrigger;
+						   std::ranges::replace(s, ' ', '_');
+						   return s;
+					   }());
+		}
+		if (words[0] == "triggers") {
+			// The trigger boxes within the radius (a reference with a primitive), nearest first, at most 40: each one's
+			// class (TriggerRules), its scripts that answer OnTriggerEnter, where it is. The rig picks one to walk into.
+			const auto radius = words.size() >= 2 ? DevLine::Number(words[1]) : std::optional<std::uint64_t>{ 3000 };
+			const auto player = Player();
+			const auto tes = RE::TES::GetSingleton();
+			if (words.size() > 2 || !radius || *radius == 0 || *radius > 20000) {
+				return "error: usage: refs triggers [radius 1-20000]";
+			}
+			if (!player || !tes || !LocalPlayer::InWorld()) {
+				return "error: not in the world";
+			}
+			std::vector<std::pair<float, RE::TESObjectREFR*>> found;
+			tes->ForEachReferenceInRange(player, static_cast<float>(*radius), [&](RE::TESObjectREFR* a_ref) {
+				if (a_ref && a_ref != player && a_ref->extraList.HasType(RE::ExtraDataType::kPrimitive)) {
+					found.emplace_back(Distance(player, a_ref), a_ref);
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			std::ranges::sort(found, {}, &std::pair<float, RE::TESObjectREFR*>::first);
+			std::string out = std::format("triggers={}", found.size());
+			for (std::size_t i = 0; i < found.size() && i < 40; ++i) {
+				const auto  ref = found[i].second;
+				std::string scripts;
+				AnswersEnter(ref, &scripts);
+				const auto at = ref->GetPosition();
+				out += std::format(" | ref={:08X} class={} dist={:.0f} at=({:.0f},{:.0f},{:.0f}) enabled={} enter={}", ref->GetFormID(),
+					TriggerRules::ClassName(TriggerClassOf(ref)), found[i].first, at.x, at.y, at.z, ref->IsDisabled() ? 0 : 1, scripts.empty() ? "-" : scripts);
+			}
+			return out;
 		}
 		if (words[0] == "refuse") {
 			if (words.size() != 2 || (words[1] != "on" && words[1] != "off")) {
