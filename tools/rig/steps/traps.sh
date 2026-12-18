@@ -58,6 +58,10 @@ TRAPS_GEM_CELLS=${TRAPS_GEM_CELLS:-"WarehouseTraps HobsFallCave01 Valthume02"}  
 TRAPS_WAIT=${TRAPS_WAIT:-20}      # s: a word is told, passed on and made (four batches a second, read four times a second)
 TRAPS_RADIUS=${TRAPS_RADIUS:-4000}  # how far the walker looks for a trap
 TRAPS_PAST=${TRAPS_PAST:-250}       # u: how far past a tripwire the walker walks on (its trigger is a few units across)
+TRAPS_APPROACH=${TRAPS_APPROACH:-250}  # u: how near a one-shot trap the walker comes before it walks on through it
+TRAPS_NEAR=${TRAPS_NEAR:-150}        # u: how near a bear trap or a soul gem the user comes to use it (the use reaches 250)
+TRAPS_WALK=${TRAPS_WALK:-40}         # s at most: one walk up to a trap
+TRAPS_WALKS=${TRAPS_WALKS:-3}        # walks up to it (each after a side step round what stopped the last)
 TRAPS_KINDS=${TRAPS_KINDS:-"tripwire breakaway"}  # one-shot kinds a walk through sets off, tried in turn
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -139,16 +143,19 @@ tr_pick() {
 # tr_walked <who>: waits for that game's walk to end (at most 25 s)
 tr_walked() { local k st; for ((k = 0; k < 50; k++)); do st=$(dc "$1" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done; still "$1"; sleep 1; }
 
-# tr_approach <who> <ref> <radius>: that game's player walks up to the reference, to within radius (walkto: real movement)
+tr_dist() { field dist "$(tr_ref "$1" "$2")"; }
+
+# tr_approach <who> <ref> <near>: that game's player walks up to the trap, to within near (walk_up, as pickups': walkto,
+# real movement, with a side step round what stops it); 1 and a RIG when it could not
 tr_approach() {
-	local r
-	r=$(dc "$1" "walkto $2 0.3 $3 20")
-	[[ $r == walking* ]] || { rig_fault input "$1: walks up to $2" "walkto replied '$r'"; return 1; }
-	tr_walked "$1"
+	walk_up "$1" "$2" "$3" tr_dist "$TRAPS_WALK" "$TRAPS_WALKS" && return 0
+	rig_fault walk "$1: walks up to $2 (within $3 u)" "it stood ${WALK_DIST:-?} u from it; the walk: ${WALK_END:-none}"
+	return 1
 }
 
 # tr_through <who> <ref>: that game's player walks on through the trap from where it stands, to TRAPS_PAST units past it
-# (walkto x y: real movement, never placed)
+# (walkto x y: real movement, never placed). A walk that left it armed (stopped short, or past its trigger's side) is
+# walked again by the trap itself: up to its middle (walk_up), then on to the same point.
 tr_through() {
 	local who=$1 ref=$2 p t to r
 	p=$(tr_pos "$(dc "$who" where)")
@@ -158,6 +165,11 @@ tr_through() {
 	r=$(dc "$who" "walkto $to 0.5 40 20")
 	[[ $r == walking* ]] || { rig_fault input "$who: walks through $ref (to $to)" "walkto replied '$r'"; return 1; }
 	tr_walked "$who"
+	tr_spent "$who" "$ref" && return 0
+	walk_up "$who" "$ref" 60 tr_dist 15 2
+	r=$(dc "$who" "walkto $to 0.5 40 20")
+	[[ $r == walking* ]] && tr_walked "$who"
+	return 0
 }
 
 # tr_heard_made <o> <what> <ref> <heard before> <live> <quiet> <nothing>: the other's game heard the word (heard= up) and
@@ -187,7 +199,7 @@ tr_oneshot() {
 	for kind in $TRAPS_KINDS; do ref=$(tr_pick "$who" "$kind") && break; done
 	[ -n "$ref" ] || { rig_fault state "$who: finds an armed one-shot trap ($TRAPS_KINDS) that $o's world holds armed too" "$(dc "$who" "traps pick oneshot armed $TRAPS_RADIUS" | cut -c1-200)"; return 1; }
 	s0=$(tr_count "$who" sent); os0=$(tr_count "$o" sent); h0=$(tr_count "$o" heard); read -ra v0 <<<"$(tr_verdicts "$o")"
-	tr_approach "$who" "$ref" 400 || return 1
+	tr_approach "$who" "$ref" "$TRAPS_APPROACH" || return 1
 	tr_through "$who" "$ref" || return 1
 	if wait_until 10 tr_spent "$who" "$ref"; then pass "$who: walked through the $kind $ref and set it off" "$(tr_ref "$who" "$ref" | cut -c1-160)"
 	else rig_fault walk "$who: walked through the $kind $ref and set it off" "$(tr_ref "$who" "$ref" | cut -c1-160); $(dc "$who" where | cut -c1-80)"; return 1; fi
@@ -296,7 +308,7 @@ tr_oneshot_alone() {
 		ref=""
 	done
 	[ -n "$ref" ] || { rig_fault state "$who: finds an armed one-shot trap the VM's world holds armed too" "$(dc "$who" "traps pick oneshot armed $TRAPS_RADIUS" | cut -c1-200)"; return 1; }
-	tr_approach "$who" "$ref" 400 || return 1
+	tr_approach "$who" "$ref" "$TRAPS_APPROACH" || return 1
 	tr_through "$who" "$ref" || return 1
 	if wait_until 10 tr_spent "$who" "$ref"; then pass "$who: walked through the $kind $ref and set it off" "$(tr_ref "$who" "$ref" | cut -c1-160)"
 	else rig_fault walk "$who: walked through the $kind $ref and set it off" "$(tr_ref "$who" "$ref" | cut -c1-160)"; return 1; fi
@@ -311,7 +323,7 @@ tr_bear() {
 	ref=$(tr_pick "$who" bear armed) || { rig_fault state "$who: finds an open bear trap that $o's world holds open too" "$(dc "$who" "traps pick bear armed $TRAPS_RADIUS" | cut -c1-200)"; return 1; }
 	local os0
 	s0=$(tr_count "$who" sent); os0=$(tr_count "$o" sent); u0=$(tr_uses "$(dc "$who" refs)" 1); m0=$(tr_uses "$(dc "$o" refs)" 2)
-	tr_approach "$who" "$ref" 100 || return 1
+	tr_approach "$who" "$ref" "$TRAPS_NEAR" || return 1
 	r=$(dc "$who" "traps use $ref")
 	[ "$r" = activated ] || { rig_fault walk "$who: snaps the bear trap $ref shut within reach" "'traps use' replied '$r'"; return 1; }
 	if wait_until 10 tr_spent "$who" "$ref"; then pass "$who: snapped the bear trap $ref shut" "$(tr_ref "$who" "$ref" | cut -c1-160)"
@@ -361,7 +373,7 @@ tr_gem() {
 	o=$(other "$who")
 	ref=$(tr_pick "$who" soulgem armed) || { rig_fault state "$who: finds a soul gem in its magic trap that $o's world holds so too" "$(dc "$who" "traps pick soulgem armed $TRAPS_RADIUS" | cut -c1-200)"; return 1; }
 	s0=$(tr_count "$who" sent); h0=$(tr_count "$o" heard); read -ra v0 <<<"$(tr_verdicts "$o")"
-	tr_approach "$who" "$ref" 100 || return 1
+	tr_approach "$who" "$ref" "$TRAPS_NEAR" || return 1
 	r=$(dc "$who" "traps use $ref")
 	[ "$r" = activated ] || { rig_fault walk "$who: takes the soul gem $ref within reach" "'traps use' replied '$r'"; return 1; }
 	if wait_until 10 tr_spent "$who" "$ref"; then pass "$who: took the soul gem $ref off its magic trap" "$(tr_ref "$who" "$ref" | cut -c1-160)"

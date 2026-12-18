@@ -40,9 +40,13 @@
 #   4. A script that does nothing for a stand-in: both put in DOORS_MECH_CELL, at its DOORS_MECH_NAME (the pillar). The
 #      watcher refuses friends' uses (`refs refuse on`, the plugin's stand-in for such a script); the user uses it: the
 #      watcher refused it (`uses=` refused up), and when the user's game read what it did, the watcher made it
-#      (`mirror=` made up) and the pillar's last animation reads the same in both. Both ways (the watcher's own run made
-#      nothing, so its script is one turn behind until the other way; after both, a script that differs is a WARN),
-#      then `refs refuse off`.
+#      (`mirror=` made up) and the pillar's last animation reads the same in both. Both ways, each on its own pillar
+#      (the watcher's own run made nothing, so its script is a turn behind its graph there: its own use of that pillar
+#      would send the turn its graph made already, which the graph does not take, and change nothing; one pillar only
+#      is a WARN, used both ways, and its scripts compared after), then `refs refuse off`.
+#   A mechanism whose script answers its player only (its own `allowNonPlayerActivation` off, as the claw door's
+#   keyhole's) does nothing for a stand-in, whatever it is lent: in step 2 what the use did is then made in the other
+#   game and must be all there (`mirror=` matched, already and made), a WARN saying the lend is shown by its loan only.
 #   5. Both are put back in the harness's cell (coc).
 
 # Cells searched in turn for a mechanism that wants an item, each "EditorID=cell form id" (the id `where` must read
@@ -105,6 +109,15 @@ claws_twice() {
 	echo "$twice"
 }
 
+# claws_named <refs near reply> <name>: the loaded mechanisms of that name, one id a line, nearest first
+claws_named() {
+	local line
+	while IFS= read -r line; do
+		[ "$(field kind "$line")" = mechanism ] && [ "$(field loaded "$line")" = 1 ] && [ "$(field name "$line")" = "$2" ] || continue
+		field ref "$line"
+	done < <(doors_lines "$1")
+}
+
 # ---- the checks (each reads both games through dc) ----------------------------------------------------------------
 
 # _claws_reached <watcher> <its refs before> <mode>: the friend's use reached it (made by its stand-in, or refused)
@@ -134,7 +147,7 @@ claws_save() {
 # CLAWS_CHANGED: 1 when the use changed something the rig reads. One that changed nothing is a WARN when another
 # mechanism is tried after it (last 0), a RIG when not (last 1).
 _claws_use() {
-	local user=$1 watcher=$2 id=$3 item=$4 what=$5 mode=$6 last=${7:-1} u0 w0 u1 w1 n captured here a0 own
+	local user=$1 watcher=$2 id=$3 item=$4 what=$5 mode=$6 last=${7:-1} u0 w0 u1 w1 n captured here a0 own made
 	local -a ids
 	CLAWS_CHANGED=0
 	# the watcher first: from the cell's entrance the user would be too far for it to have a stand-in of them near it
@@ -186,11 +199,20 @@ _claws_use() {
 		if [ "$mode" = refuse ]; then
 			expect_ge "$watcher: made what the $user's use did, its stand-in having made nothing" "$(claws_part "$w1" mirror 3)" $(($(claws_num "$w0" mirror 3) + 1))
 		else
-			# the stand-in's run, holding what was lent, did it all: had the lend done nothing, the watcher would have
-			# made what its run missed
-			expect_eq "$watcher: its stand-in's run of the $user's use did all of it itself (mirror= made unchanged)" "$(claws_part "$w1" mirror 3)" "$(claws_part "$w0" mirror 3)"
 			own=$(($(claws_num "$w1" mirror 2) + $(claws_num "$w1" mirror 4) - $(claws_num "$w0" mirror 2) - $(claws_num "$w0" mirror 4)))
-			expect_ge "$watcher: its own run matched what the $user's use did (mirror= matched and already up)" "$own" "$captured"
+			made=$(($(claws_num "$w1" mirror 3) - $(claws_num "$w0" mirror 3)))
+			if [ "$made" -gt 0 ] && [[ $E_S0W == *"::allowNonPlayerActivation_var=0"* ]]; then
+				# a script that answers its player only (the claw door's keyhole, HallofStoriesKeyholeScript: its own
+				# allowNonPlayerActivation is off) does nothing for a stand-in, whatever it holds: what the use did is
+				# then made there (as for a refused use), and the lend is shown by its loan alone
+				expect_ge "$watcher: what the $user's use did is all there, its own run's or made (mirror= matched, already and made up; its script answers its player only)" $((own + made)) "$captured"
+				warn "$watcher: its stand-in's run of the $user's use did nothing: the $what's script answers its player only (allowNonPlayerActivation off)" "made $made of $captured; the lend is shown by its loan, not by what the use did"
+			else
+				# the stand-in's run, holding what was lent, did it all: had the lend done nothing, the watcher would have
+				# made what its run missed
+				expect_eq "$watcher: its stand-in's run of the $user's use did all of it itself (mirror= made unchanged)" "$(claws_part "$w1" mirror 3)" "$(claws_part "$w0" mirror 3)"
+				expect_ge "$watcher: its own run matched what the $user's use did (mirror= matched and already up)" "$own" "$captured"
+			fi
 		fi
 	fi
 	echo "     $watcher: mirror=$(field mirror "$w1") (heard/matched/made/already/unloaded/doubled/waiting/kind) lent=$(field lent "$w1")"
@@ -253,8 +275,8 @@ claws_try() {
 }
 
 step_claws() {
-	local entry cell cid where list="" id item r s did e
-	local -a found=() rest=()
+	local entry cell cid where list="" id id2 item r s did e
+	local -a found=() rest=() pillars=()
 	section "claws: a mechanism whose script checks its user's items works for a friend (the items lent to their stand-in)"
 	for entry in $CLAWS_CELLS; do
 		cell=${entry%%=*}; cid=-; [ "$cell" = "$entry" ] || cid=${entry#*=}
@@ -290,12 +312,20 @@ step_claws() {
 	section "claws: a script that does nothing for a stand-in: what the use did is made in the other game"
 	if doors_coc "$DOORS_MECH_CELL"; then
 		list=$(dc vm "refs near $DOORS_MECH_NEAR mechanism")  # mechanisms only: the reply holds the 40 nearest
-		if id=$(doors_pick "$list" mechanism "$DOORS_MECH_NAME"); then
+		mapfile -t pillars < <(claws_named "$list" "$DOORS_MECH_NAME")
+		if [ ${#pillars[@]} -gt 0 ]; then
+			# Each way its own pillar. The refusing game's script stays where it was while its pillar is shown turned
+			# (docs/DESIGN.md "Not yet"), so its own next use of that pillar sends the turn its graph has made already,
+			# which the graph does not take: the use reads as having changed nothing.
+			id=${pillars[0]}; id2=${pillars[1]:-${pillars[0]}}
+			[ "$id2" != "$id" ] || warn "vm: a second $DOORS_MECH_NAME for the reverse" "one only in $DOORS_MECH_CELL: it again (the host's graph is a turn ahead of its script there: its use may change nothing)"
 			claws_use vm "$id" - "$DOORS_MECH_NAME" refuse
-			claws_use host "$id" - "$DOORS_MECH_NAME" refuse
-			r=$(dc host "script $id"); s=$(dc vm "script $id")
-			if [ "$r" = "$s" ]; then pass "both: the $DOORS_MECH_NAME's script reads the same after one refused use each way" "$(cut -c1-120 <<<"$r")"
-			else warn "both: the $DOORS_MECH_NAME's script reads the same after one refused use each way" "host [$(cut -c1-120 <<<"$r")] vm [$(cut -c1-120 <<<"$s")]"; fi
+			claws_use host "$id2" - "$DOORS_MECH_NAME" refuse
+			if [ "$id2" = "$id" ]; then
+				r=$(dc host "script $id"); s=$(dc vm "script $id")
+				if [ "$r" = "$s" ]; then pass "both: the $DOORS_MECH_NAME's script reads the same after one refused use each way" "$(cut -c1-120 <<<"$r")"
+				else warn "both: the $DOORS_MECH_NAME's script reads the same after one refused use each way" "host [$(cut -c1-120 <<<"$r")] vm [$(cut -c1-120 <<<"$s")]"; fi
+			fi
 		else
 			rig_unhealed state "vm: a mechanism named $DOORS_MECH_NAME near it" "none within $DOORS_MECH_NEAR u in $DOORS_MECH_CELL: $(doors_kinds "$list" | cut -c1-200)"
 		fi
@@ -376,6 +406,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "claw: lent, made, said, its own run did it all, back and the same in both passes" "$(fails "$o"),$(grep -cE '^(WARN|RIG) ' <<<"$o"),$(grep -c '^PASS host: its stand-in.s run of the vm.s use did all of it itself' <<<"$o"),$(grep -c '^PASS host: its own run matched what the vm.s use did' <<<"$o"),$(grep -c '^PASS host: no animation played twice' <<<"$o")" 0,0,1,1,1
 	cdef; F_MADE=2; o=$(claw 1b)
 	t "claw: a lend that did nothing (the watcher made what its run missed) fails" "$(grep -c '^FAIL host: its stand-in.s run of the vm.s use did all of it itself' <<<"$o"),$(fails "$o")" 1,1
+	N0='ref=000C0005 scripts=1 | ClawDoor state=- ::allowNonPlayerActivation_var=0'
+	cdef; F_MADE=1 F_MATCH=2; o=$(S0=$N0; claw 1e)
+	t "claw: a script that answers its player only, what it missed made there, passes with a WARN" "$(grep -c '^PASS host: what the vm.s use did is all there' <<<"$o"),$(grep -c '^WARN host: its stand-in.s run of the vm.s use did nothing' <<<"$o"),$(fails "$o")" 1,1,0
+	cdef; F_MADE=1 F_MATCH=1; o=$(S0=$N0; claw 1f)
+	t "claw: a script that answers its player only, less made than said, fails" "$(grep -c '^FAIL host: what the vm.s use did is all there' <<<"$o")" 1
 	cdef; F_MATCH=1; o=$(claw 1c)
 	t "claw: its own run matching fewer than said fails" "$(grep -c '^FAIL host: its own run matched what the vm.s use did' <<<"$o"),$(fails "$o")" 1,1
 	cdef; F_EV='*Open,Open'; o=$(claw 1d)
@@ -435,7 +470,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		dc() {
 			case "$2" in
 				where) if [ "$(cat "$d/at")" = BleakFallsBarrow02 ]; then echo "cell=000371DD world=00000000 pos=(0,0,0)"; else echo "cell=00009750 world=0000003C pos=(0,0,0)"; fi ;;
-				"refs near 20000 mechanism") if [ "$(cat "$d/at")" = BleakFallsBarrow01 ]; then echo "near=2 | $W5 | ref=000AA8CD kind=mechanism loaded=1 dist=4000 wants=- name=Pillar"; else echo "near=4 | $W5 | $W6 | $W1 | $W7"; fi ;;
+				"refs near 20000 mechanism") if [ "$(cat "$d/at")" = BleakFallsBarrow01 ]; then echo "near=3 | $W5 | ref=000AA8CD kind=mechanism loaded=1 dist=4000 wants=- name=Pillar | ref=000AA8CB kind=mechanism loaded=1 dist=4100 wants=- name=Pillar"; else echo "near=4 | $W5 | $W6 | $W1 | $W7"; fi ;;
 				"script "*) echo same ;;
 				*) echo "error: the fake has no '$2'" ;;
 			esac
@@ -444,7 +479,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	)
 	t "step: a coc that did not land is a WARN and the next cell is tried" "$(grep -c '^WARN vm: put in BleakFallsSanctum01 by its coc' <<<"$o"),$(fails "$o"),$(grep -c '^RIG' <<<"$o")" 1,0,0
 	t "step: the keyhole tried first, no harvest one" "$(grep '^TRY vm' <<<"$o")" "TRY vm - 0004E2B9 000999B3 000C0005 000999B3"
-	t "step: the pillar picked from the mechanisms, used both ways" "$(grep -c '^USE vm 000AA8CD - Pillar refuse' <<<"$o"),$(grep -c '^USE host 000AA8CD - Pillar refuse' <<<"$o")" 1,1
+	t "step: a pillar each way, picked from the mechanisms" "$(grep -c '^USE vm 000AA8CD - Pillar refuse' <<<"$o"),$(grep -c '^USE host 000AA8CB - Pillar refuse' <<<"$o")" 1,1
 
 	# the step is wired into the harness: in STEPS before jobsreset, a session step, in the default run
 	t "claws is a step, before jobsreset" "$(case " $STEPS " in *" claws "*" jobsreset "*) echo yes;; esac)" yes
