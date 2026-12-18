@@ -97,6 +97,8 @@ claws_landed() {
 # mirror=heard/matched/made/already/unloaded/doubled/waiting/kind)
 claws_part() { field "$2" "$1" | cut -d/ -f"$3"; }
 # claws_num: as claws_part, 0 when it is not a number (for sums; the counts were checked to be there first)
+# claws_refused <refs reply>: its lastRefused= (a verdict's name may hold spaces: up to the next field, asks=)
+claws_refused() { sed -n 's/.* lastRefused=\(.*\) asks=.*/\1/p' <<<"$1"; }
 claws_num() { local v; v=$(claws_part "$@"); if is_num "$v"; then echo "$v"; else echo 0; fi; }
 # claws_twice <anims reply> [n]: how many animations made there for a friend's use (*Event) were followed by the same
 # event sent by the game itself, among the events listed after the first n (those since the leg began)
@@ -183,6 +185,9 @@ _claws_use() {
 		expect_ge "$watcher: refused the $user's use (refs refuse on)" "$(claws_part "$w1" uses 3)" $(($(claws_num "$w0" uses 3) + 1))
 	else
 		expect_ge "$watcher: its stand-in of the $user uses the $what too" "$(claws_part "$w1" uses 2)" $(($(claws_num "$w0" uses 2) + 1))
+		# not made: why, as its game judged it (a refusal's verdict, uses held a moment for the stand-in), and where the stand-in stood
+		[ "$(claws_num "$w1" uses 2)" -gt "$(claws_num "$w0" uses 2)" ] ||
+			warn "$watcher: why its stand-in did not use the $what (its game's verdict)" "uses=$(field uses "$w1") lastRefused=$(claws_refused "$w1") usesHeld=$(field usesHeld "$w1"); stand-in at ($(standin_at "$watcher")), the $what at ($(xyz ' at=' "$(dc "$watcher" "ref $id")"))"
 		[ "$item" = - ] || expect_ge "$watcher: lends its stand-in of the $user the item for the use" "$(claws_part "$w1" lent 3)" $(($(claws_num "$w0" lent 3) + 1))
 	fi
 	[ "$mode" != save ] || claws_save "$watcher" "$w1"
@@ -347,7 +352,7 @@ step_claws() {
 		[ ${#found[@]} -gt 0 ] && break
 	done
 	if [ ${#found[@]} -eq 0 ]; then
-		rig_unhealed state "vm: a mechanism whose scripts name an item (wants=), not a harvest one ($CLAWS_SKIP)" "none within $CLAWS_NEAR u in $CLAWS_CELLS: $(doors_kinds "$list" | cut -c1-200)"
+		rig_setup state "vm: a mechanism whose scripts name an item (wants=), not a harvest one ($CLAWS_SKIP)" "none within $CLAWS_NEAR u in $CLAWS_CELLS: $(doors_kinds "$list" | cut -c1-200)"
 	else
 		echo "     vm: wanting items: ${found[*]}"
 		claws_try vm - "${found[@]}"
@@ -381,7 +386,7 @@ step_claws() {
 				else warn "both: the $DOORS_MECH_NAME's script reads the same after one refused use each way" "host [$(cut -c1-120 <<<"$r")] vm [$(cut -c1-120 <<<"$s")]"; fi
 			fi
 		else
-			rig_unhealed state "vm: a mechanism named $DOORS_MECH_NAME near it" "none within $DOORS_MECH_NEAR u in $DOORS_MECH_CELL: $(doors_kinds "$list" | cut -c1-200)"
+			rig_setup state "vm: a mechanism named $DOORS_MECH_NAME near it" "none within $DOORS_MECH_NEAR u in $DOORS_MECH_CELL: $(doors_kinds "$list" | cut -c1-200)"
 		fi
 	fi
 
@@ -396,7 +401,7 @@ step_claws() {
 		[ ${#boxes[@]} -gt 0 ] && break
 	done
 	if [ ${#boxes[@]} -eq 0 ]; then
-		rig_unhealed state "vm: a shared trigger box (class=shared: of the load order, a script answers OnTriggerEnter)" "none within $CLAWS_NEAR u in $CLAWS_TRIGGER_CELLS: $(cut -c1-200 <<<"$list")"
+		rig_setup state "vm: a shared trigger box (class=shared: of the load order, a script answers OnTriggerEnter)" "none within $CLAWS_NEAR u in $CLAWS_TRIGGER_CELLS: $(cut -c1-200 <<<"$list")"
 	else
 		claws_trigger vm "${boxes[0]}"
 		claws_trigger host "${boxes[1]:-${boxes[0]}}"

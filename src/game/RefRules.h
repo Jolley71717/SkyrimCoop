@@ -242,6 +242,16 @@ namespace RefRules
 		return UseVerdict::kUse;
 	}
 
+	// A friend's use refused only for where their stand-in is at that moment (none in the world yet, or still on its way
+	// there after a jump: the use's word can come before the stand-in's place does) is held and judged again each frame,
+	// for USE_HOLD at most, then refused. The rest are refused at once: nothing that soon would change them.
+	inline constexpr auto USE_HOLD = std::chrono::milliseconds(3000);
+
+	constexpr bool Holds(UseVerdict a_verdict)
+	{
+		return a_verdict == UseVerdict::kNoStandIn || a_verdict == UseVerdict::kTooFar;
+	}
+
 	constexpr const char* UseVerdictName(UseVerdict a_verdict)
 	{
 		switch (a_verdict) {
