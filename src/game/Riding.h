@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "game/RideRules.h"
 
 #include <functional>
 #include <string>
@@ -30,8 +31,14 @@ namespace Riding
 	void Clear();
 	// A load or a new game takes the world: no actor of the old one is held; riders are seated again in the new one.
 	void ForgetWorld();
-	// An actor of ours on its way out of the world (a stand-in, a copy of a spawn): off its mount, or its rider off it.
-	void Release(RE::Actor* a_actor);
+	// An actor of ours on its way out of the world (a stand-in, a copy of a spawn): off its mount, or its rider off it,
+	// before it is disabled (RideRules::Leave). Asked each tick until it says true: free to go. Our player on it is got
+	// off the game's own way (Actor::Dismount) and waited for, however long; a stand-in or a copy, quickly, at most
+	// RideRules::LEAVE_WAIT_OTHERS.
+	[[nodiscard]] bool Release(RE::Actor* a_actor, RideRules::Leave& a_leave);
+	// a_ref is our player's mount: our player is asked off it the game's own way (at most every LEAVE_ASK_EVERY) and
+	// true is returned, so the caller holds its disable until our player is off. a_why: for the log.
+	[[nodiscard]] bool HoldForOurRide(RE::TESObjectREFR* a_ref, std::string_view a_why);
 	// Whether this game seated a_actor on its mount and the engine has it there (any thread).
 	[[nodiscard]] bool Seated(const RE::Actor* a_actor);
 	// Developer channel `ride`: ours (on a mount or not, the mount's key and actor, the rides said), then each rider

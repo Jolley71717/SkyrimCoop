@@ -306,6 +306,163 @@ namespace RideRules
 		std::set<Rider>                   handed;
 	};
 
+	// ---- An actor leaving the world while in a ride ----
+	//
+	// The engine does not get a rider off a mount that is disabled or deleted: our player stays in the saddle of a horse
+	// with no AI process left, the camera's target still that horse (PlayerCamera::SetMountCamera, +8F9AA0, sets the
+	// target to the mount), and the next time the third-person camera's free rotation ends
+	// (ThirdPersonState::SetFreeRotationMode, +8FDB50, AE 50904, from PlayerCamera::Update +8F8680) it turns that horse
+	// (Actor::SetHeading, +693050, AE 37611), which, for a mount whose rider is the player, writes the heading into the
+	// mount's process (+723430, AE 39879) and reads a null one: the crash the rig saw 100 s after its console deleted the
+	// horse the host rode. So nothing of ours leaves the world while our player rides it.
+	//
+	// Leave: an actor this game sends out of the world (a stand-in, a copy of a spawn: RemotePlayers' graveyard) is
+	// disabled only once it is in no ride. Our player on it: got off the game's own way (Actor::Dismount, +6AC260, AE
+	// 37906, the Papyrus Actor.Dismount's body: the dismount package and animation on both, the camera back through the
+	// engine's own end of the ride), asked again every LEAVE_ASK_EVERY while the engine refuses (no room to get off, a
+	// jump), and waited for however long it takes: never quick (StopInteractingQuick ends the interaction; that it also ends the
+	// camera's horse mode is not shown). A stand-in or a copy on it, or it on a mount: the engine's quick end (StopInteractingQuick,
+	// +6D2A40, AE 38697), asked again each LEAVE_ASK_EVERY, and after LEAVE_WAIT_OTHERS it goes anyway (no camera of ours
+	// reads either of them; as before this rule). While the engine gets anyone on or off, it waits.
+	inline constexpr auto LEAVE_ASK_EVERY = 3s;
+	inline constexpr auto LEAVE_WAIT_OTHERS = 5s;
+	// Our player still on it this long: the log says so once (it stays in the world until our player is off).
+	inline constexpr auto LEAVE_STUCK = 15s;
+
+	struct LeaveFacts
+	{
+		bool ourPlayer = false;  // our player rides it
+		bool other = false;      // it rides a mount, or another actor (a stand-in, a copy, an NPC) rides it
+		bool busy = false;       // the engine is getting it, or its rider, on or off now
+	};
+
+	enum class LeaveAct : std::uint8_t
+	{
+		kGo,        // in no ride (or its other rider's wait is over): on its way out
+		kWait,      // not yet
+		kDismount,  // our player off it, the game's way (Actor::Dismount)
+		kQuick,     // off its mount, or its rider off it, at once (Actor::StopInteractingQuick)
+	};
+
+	[[nodiscard]] constexpr std::string_view LeaveActName(LeaveAct a_act)
+	{
+		switch (a_act) {
+		case LeaveAct::kGo:
+			return "go";
+		case LeaveAct::kWait:
+			return "wait";
+		case LeaveAct::kDismount:
+			return "dismount";
+		case LeaveAct::kQuick:
+			return "quick";
+		}
+		return "?";
+	}
+
+	class Leave
+	{
+	public:
+		LeaveAct Step(const LeaveFacts& a_facts, Clock::time_point a_now)
+		{
+			ourPlayer = a_facts.ourPlayer;
+			if (!a_facts.ourPlayer && !a_facts.other) {
+				return LeaveAct::kGo;
+			}
+			since = since.value_or(a_now);
+			if (!a_facts.ourPlayer && a_now - *since >= LEAVE_WAIT_OTHERS) {
+				return LeaveAct::kGo;
+			}
+			if (a_facts.busy) {
+				return LeaveAct::kWait;
+			}
+			if (asked && a_now - *asked < LEAVE_ASK_EVERY) {
+				return LeaveAct::kWait;
+			}
+			asked = a_now;
+			++asks;
+			return a_facts.ourPlayer ? LeaveAct::kDismount : LeaveAct::kQuick;
+		}
+
+		// Our player on it for LEAVE_STUCK since it was sent out: true once (the log says so).
+		[[nodiscard]] bool TellStuck(const LeaveFacts& a_facts, Clock::time_point a_now)
+		{
+			if (told || !a_facts.ourPlayer || !since || a_now - *since < LEAVE_STUCK) {
+				return false;
+			}
+			told = true;
+			return true;
+		}
+
+		[[nodiscard]] bool          Waited() const { return since.has_value(); }  // it was in a ride when sent out, or since
+		[[nodiscard]] std::uint32_t Asks() const { return asks; }
+		// Our player was on it at the last step (its AI is left running meanwhile).
+		[[nodiscard]] bool OurPlayer() const { return ourPlayer; }
+
+	private:
+		bool                             ourPlayer = false;
+		std::optional<Clock::time_point> since;
+		std::optional<Clock::time_point> asked;
+		std::uint32_t                    asks = 0;
+		bool                             told = false;
+	};
+
+	// LostMount: our player's mount taken out of the world by anything else (a script, a quest, the console, a friend's
+	// use): seen disabled or deleted while our player is still on it. The game's own way off (Actor::Dismount) is tried
+	// while the mount still has its AI process (Dismount reads it only behind its own null checks, but the engine's way off
+	// plays on both), every LEAVE_ASK_EVERY, LOST_TRIES times. A mount with no process left, or still refused after those
+	// tries: nothing the game offers gets our player off safely (StopInteractingQuick's end of the ride reads the mount's
+	// movement controller, +73CD00, and is not shown to end the camera's horse mode): the log says so once, nothing done.
+	inline constexpr int LOST_TRIES = 5;
+
+	struct LostFacts
+	{
+		bool aboard = false;      // our player is on a mount
+		bool gone = false;        // that mount is disabled or deleted
+		bool hasProcess = false;  // and still has its AI process
+		bool busy = false;        // the engine is getting our player on or off now
+	};
+
+	enum class LostAct : std::uint8_t
+	{
+		kNone,
+		kDismount,  // Actor::Dismount on our player
+		kCannot,    // no safe way off: said once
+	};
+
+	class LostMount
+	{
+	public:
+		LostAct Step(const LostFacts& a_facts, Clock::time_point a_now)
+		{
+			if (!a_facts.aboard || !a_facts.gone) {
+				*this = {};
+				return LostAct::kNone;
+			}
+			if (a_facts.busy) {
+				return LostAct::kNone;
+			}
+			if (!a_facts.hasProcess || tries >= LOST_TRIES) {
+				if (told) {
+					return LostAct::kNone;
+				}
+				told = true;
+				return LostAct::kCannot;
+			}
+			if (asked && a_now - *asked < LEAVE_ASK_EVERY) {
+				return LostAct::kNone;
+			}
+			asked = a_now;
+			++tries;
+			return LostAct::kDismount;
+		}
+		[[nodiscard]] int Tries() const { return tries; }
+
+	private:
+		std::optional<Clock::time_point> asked;
+		int                              tries = 0;
+		bool                             told = false;
+	};
+
 	// A ride a friend's game says, as this game takes it: a player's only from that player, an NPC's only from the game
 	// that runs it now (a_runner: who this game was told runs it; 0 nobody).
 	[[nodiscard]] inline bool Believed(const Protocol::Ride& a_ride, std::uint32_t a_sender, std::uint32_t a_runner)
