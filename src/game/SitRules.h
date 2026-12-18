@@ -33,7 +33,8 @@
 //   placed where its friend or runner is. A copy is never kept at a seat its runner has left.
 // - Held: an actor in furniture, getting in or out, or near (HOLD_RADIUS) the furniture its friend is in, is not placed
 //   by its friend's states (they would stand it on the chair), nor told its walk: it stays where it stood as they sat
-//   down when no way in takes. Which actor is held or assisted is kept per sit (Marks), so none stays so once it goes.
+//   down when no way in takes; a copy of an NPC only waiting by it is held only near its runner (NpcRules::
+//   FurnitureHolds). Which actor is held or assisted is kept per sit (Marks), so none stays so once it goes.
 // - Out: the engine's getting up is started by the actor's sit state, written in its own update (StandState), never
 //   from the tick: the word it is in holds the actor's life, knock and fly states, which its update writes too.
 // - Events: a graph event an actor's graph takes while the engine has it in furniture, getting in or out (and not on a

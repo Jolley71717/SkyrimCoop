@@ -121,7 +121,9 @@ npcs_copies() {
 	awk -v me="$3" -v lim="$NPC_COPY_LIMIT" 'NF == 0 { next } FILENAME == ARGV[1] { if ($2 == me && $3 == "run" && $5 != "-") { rx[$1] = $5; ry[$1] = $6 } next }
 		($1 in rx) {
 			n++
-			if ($3 != "copy" || $5 == "-") { off = off (off ? "," : "") $1 ":" ($3 == "copy" ? "nowhere" : $3); next }
+			# not shown as a copy: its role here, the mode its copy is in (silent: no recent state, elsewhere, far) and "unloaded"
+			# when this game has no actor of it drawn, "dead" when its actor here is a body
+			if ($3 != "copy" || $5 == "-") { off = off (off ? "," : "") $1 ":" ($3 == "copy" ? "nowhere" : $3 ($13 != "-" && $13 != "mirror" ? "/" $13 : "") ($5 == "-" ? "/unloaded" : "") ($15 == "1" ? "/dead" : "")); next }
 			d = sqrt(($5 - rx[$1]) ^ 2 + ($6 - ry[$1]) ^ 2); sum += d; if (d > max) max = d
 			if (d <= lim) within++; else off = off (off ? "," : "") $1 ":" sprintf("%.0f", d)
 			placed++
