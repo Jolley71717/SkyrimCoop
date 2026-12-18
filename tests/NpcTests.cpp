@@ -647,6 +647,12 @@ TEST("npc rules: a copy follows its runner only with a recent state in our playe
 	CHECK(CopyMode(true, true, FLYER_MIRROR_WITHIN + 1.0f, true) == Mode::kFar);
 	CHECK(CopyMode(true, false, std::nullopt, true) == Mode::kElsewhere);
 	CHECK(CopyMode(false, true, 1000.0f, true) == Mode::kSilent);
+	// The speaker of our player's talk runs its own AI, wherever its runner has it: it says its lines in its own update.
+	CHECK(CopyMode(true, true, 1000.0f, false, true, true) == Mode::kTalking);
+	CHECK(CopyMode(false, true, 1000.0f, false, true, true) == Mode::kTalking);
+	CHECK(CopyMode(true, false, std::nullopt, false, true, true) == Mode::kTalking);
+	CHECK(CopyMode(true, true, 1000.0f, false, true, false) == Mode::kMirror);
+	CHECK(ModeName(Mode::kTalking) == "talking");
 	// Past MIRROR_WITHIN only over a loaded cell: the loaded grid can end nearer than FLYER_MIRROR_WITHIN.
 	CHECK(CopyMode(true, true, MIRROR_WITHIN + 1.0f, true, false) == Mode::kFar);
 	CHECK(CopyMode(true, true, MIRROR_WITHIN, true, false) == Mode::kMirror);

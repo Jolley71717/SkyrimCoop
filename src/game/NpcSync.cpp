@@ -211,7 +211,7 @@ namespace NpcSync
 			std::uint64_t claims = 0, granted = 0, refused = 0, released = 0, hands = 0, letGo = 0, graphsReset = 0;
 			std::uint64_t statesSent = 0, statesIn = 0, actionsSent = 0, actionsIn = 0, echoesSkipped = 0, gearSent = 0, gearIn = 0, gearMissing = 0, gearSkipped = 0, gearTakenOff = 0;
 			std::uint64_t spawnsPlaced = 0, spawnsTaken = 0, unshared = 0, lookDiffers = 0;
-			std::uint64_t fallbackSilent = 0, fallbackElsewhere = 0, fallbackFar = 0;
+			std::uint64_t fallbackSilent = 0, fallbackElsewhere = 0, fallbackFar = 0, fallbackTalking = 0;
 			// Flyers shot down (NpcRules::Crash): bodies we ran followed to where they lay still; crash states of others' came.
 			std::uint64_t crashes = 0, crashStatesIn = 0;
 			// Mirrored copies moved into the cell under them (CellKeep.h), and copies in the saddle whose mount was moved.
@@ -1797,6 +1797,14 @@ namespace NpcSync
 				Protocol::PlayerState at;
 			};
 			std::vector<Work> work;
+			// The speaker of our player's conversation (its Dialogue Menu open): a copy of it runs its own AI for the talk,
+			// so it says its lines here (NpcRules::CopyMode, kTalking).
+			RE::Actor* talkingWith = nullptr;
+			if (const auto topics = RE::MenuTopicManager::GetSingleton(); topics && topics->menuOpen) {
+				if (const auto speaker = topics->speaker.get()) {
+					talkingWith = speaker->As<RE::Actor>();
+				}
+			}
 			{
 				std::scoped_lock l{ copyLock };
 				for (auto it = copies.begin(); it != copies.end();) {
@@ -1915,11 +1923,12 @@ namespace NpcSync
 					const auto fromUs = sameSpace ? std::optional{ Distance(sample->state, *a_here) } : std::nullopt;
 					// A flyer past MIRROR_WITHIN is followed only over cells this game has loaded (NpcRules::FLYER_MIRROR_WITHIN).
 					const bool overLoaded = !(inTheAir && fromUs && *fromUs > NpcRules::MIRROR_WITHIN) || OverLoadedCell(sample->state);
-					const auto mode = NpcRules::CopyMode(sample.has_value() && othersRun, sameSpace, fromUs, inTheAir, overLoaded);
+					const auto mode = NpcRules::CopyMode(sample.has_value() && othersRun, sameSpace, fromUs, inTheAir, overLoaded, actor && !key.IsSpawn() && actor == talkingWith);
 					if (mode != copy.mode && copy.mode == NpcRules::Mode::kMirror) {
 						counts.fallbackSilent += mode == NpcRules::Mode::kSilent ? 1 : 0;
 						counts.fallbackElsewhere += mode == NpcRules::Mode::kElsewhere ? 1 : 0;
 						counts.fallbackFar += mode == NpcRules::Mode::kFar ? 1 : 0;
+						counts.fallbackTalking += mode == NpcRules::Mode::kTalking ? 1 : 0;
 					}
 					copy.mode = mode;
 					if (key.IsSpawn() && !copy.twin) {
@@ -3449,7 +3458,7 @@ namespace NpcSync
 			return std::format(
 				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} letGo={} graphsReset={} statesSent={} statesIn={} "
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
-				"gearSkipped={} gearTakenOff={} spawnsPlaced={} spawnsTaken={} unshared={} lookDiffers={} fallbacks={}/{}/{} recelled={} recelledMounts={} hooked={} "
+				"gearSkipped={} gearTakenOff={} spawnsPlaced={} spawnsTaken={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} healthsSent={} healthsIn={} deathsSent={} "
 				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
@@ -3457,7 +3466,7 @@ namespace NpcSync
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsPlaced, counts.spawnsTaken, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
-				counts.fallbackFar, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
+				counts.fallbackFar, counts.fallbackTalking, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
 				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,
 				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
