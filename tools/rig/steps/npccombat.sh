@@ -26,9 +26,10 @@
 #      sent (hitsSent= up), reaches the runner and is applied there (the hitter's hitsApplied= and the runner's
 #      hitsInApplied= up), and both games show the NPC at the same health after it; the runner still runs it (owner=).
 #      A copy that took the hit and sent none is a FAIL; a cast that never hit the copy is the scene's (RIG).
-#  3b. The core rule: what no hit of ours explains is set back. COMBAT_SETTLE after the last cast (its hit event out of
-#      reach), the hitter's console damages its copy by COMBAT_SETBACK of its most (`damageav`: no hit, as another NPC's
-#      blow or a trap would): within COMBAT_SETBACK_WAIT the copy is back where it was (its runner's word) and the
+#  3a. The core rule, run before 3 while the NPC lives at its runner's word (the first hit can kill a small creature):
+#      what no hit of ours explains is set back. COMBAT_SETTLE first (any hit event out of reach), the hitter's console
+#      damages its copy by COMBAT_SETBACK of its most (`damageav`: no hit, as another NPC's blow or a trap would):
+#      within COMBAT_SETBACK_WAIT the copy is back where it was (its runner's word) and the
 #      hitter's givenBack= is up. Then the same with `restoreav` (a heal no runner said): back, takenBack= up. A copy
 #      that keeps either is the double blow, or the heal on hit, this design is for: FAIL.
 #   4. The kill: the runner's console brings its NPC to COMBAT_LOW (set-up), and the hitter casts until it dies. The
@@ -169,15 +170,19 @@ combat_cast() {
 # back where it was within COMBAT_SETBACK_WAIT, the hitter's givenBack= (down) or takenBack= (up) counting it.
 combat_setback() {
 	local runner=$1 rlocal=$2 hitter=$3 wlocal=$4 label=$5 what cmd counter o m h0 c0 n
-	say "$label: waiting $COMBAT_SETTLE s: the last cast's hit event out of reach, so the next change is no hit of ours"
+	say "$label: waiting $COMBAT_SETTLE s: any hit event out of reach, so the next change is no hit of ours"
 	sleep "$COMBAT_SETTLE"
+	o=$(_combat_one "$hitter" "$wlocal")
+	if [ "$(combat_one "$o" dead)" = 1 ] || ! combat_below 0.05 "$(combat_one "$o" hp)"; then
+		rig_fault state "$label: a change no hit of ours explains is set back" "the copy has no life to set back (these legs need a living NPC): $(cut -c1-200 <<<"$o")"; return
+	fi
 	for what in drop gain; do
 		if [ "$what" = drop ]; then cmd=damageav; counter=givenBack; else cmd=restoreav; counter=takenBack; fi
 		o=$(_combat_one "$hitter" "$wlocal"); m=$(combat_one "$o" max); h0=$(combat_one "$o" hp); c0=$(_combat_count "$hitter" "$counter")
 		if ! is_num "$m" || ! is_num "$h0" || ! is_num "$c0"; then
 			rig_broken game "$label: a $what no hit of ours explains is set back" "no max=, hp= or $counter= in the $hitter's replies: $(cut -c1-200 <<<"$o")"; return
 		fi
-		n=$(awk -v m="$m" -v s="$COMBAT_SETBACK" 'BEGIN { printf "%.0f\n", m * s }')
+		n=$(awk -v m="$m" -v s="$COMBAT_SETBACK" 'BEGIN { n = m * s; printf "%.0f\n", (n < 1 ? 1 : n) }')
 		if [ "$(dc "$hitter" "console $wlocal.$cmd health $n")" != ran ]; then
 			rig_broken input "$label: a $what no hit of ours explains is set back" "the $hitter's console refused $cmd"; return
 		fi
@@ -250,6 +255,10 @@ npccombat_way() {
 		fail "$label: the copy shows its runner's word" "after $NPC_WAIT s: the $runner's $(_combat_one "$runner" "$rlocal" | cut -c1-200) / the $hitter's $(_combat_one "$hitter" "$wlocal" | cut -c1-240)"
 	fi
 
+	# 3a. what no hit of ours explains is set back: before the first hit, while the NPC lives at its runner's word (the
+	# first Firebolt can kill a small creature outright, and a dead copy has no health to set back)
+	combat_setback "$runner" "$rlocal" "$hitter" "$wlocal" "$label"
+
 	# 3. the hitter's hit
 	hp0=$(_combat_hp "$runner" "$rlocal"); w0=$(_combat_hp "$hitter" "$wlocal")
 	sent0=$(_combat_count "$hitter" hitsSent); applied0=$(_combat_count "$hitter" hitsApplied); in0=$(_combat_count "$runner" hitsInApplied)
@@ -278,8 +287,6 @@ npccombat_way() {
 			fail "$label: the $runner still runs it (its player fights it: the hits took nothing over)" "the $runner's $(_combat_one "$runner" "$rlocal" | cut -c1-200)"
 			npccombat_putback "$runner" "$hitter" "$rlocal"; return
 		fi
-		# 3b. what no hit of ours explains is set back
-		combat_setback "$runner" "$rlocal" "$hitter" "$wlocal" "$label"
 	elif combat_below "$(_combat_hp "$hitter" "$wlocal")" "$w0"; then
 		fail "$label: the hit on the copy is sent" "the copy's hp $w0 -> $(_combat_hp "$hitter" "$wlocal") in the $hitter's game, but no hit went (hitsSent $sent0): the runner never hears of it"
 	else
@@ -510,16 +517,18 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		( A_OUT=$d/fk$RANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null; npccombat_way host vm >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}
 	t "way: all of it works" "$(fake_fight ok)" "PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS "
-	t "way: a copy that takes the hit and sends none fails" "$(fake_fight nosend)" "PASS FAIL FAIL "
-	t "way: a cast that never hits is the scene's (RIG), not the mod's" "$(fake_fight miss)" "PASS RIG "
-	t "way: a cast the console refuses is the rig's at once (RIG), no casts waited out" "$(fake_fight refused)" "PASS RIG "
-	t "way: a hit never applied fails" "$(fake_fight noapply)" "PASS PASS FAIL FAIL PASS PASS PASS FAIL "
+	t "way: a copy that takes the hit and sends none fails" "$(fake_fight nosend)" "PASS PASS PASS FAIL FAIL "
+	t "way: a cast that never hits is the scene's (RIG), not the mod's" "$(fake_fight miss)" "PASS PASS PASS RIG "
+	t "way: a cast the console refuses is the rig's at once (RIG), no casts waited out" "$(fake_fight refused)" "PASS PASS PASS RIG "
+	t "way: a hit never applied fails" "$(fake_fight noapply)" "PASS PASS PASS PASS FAIL FAIL PASS FAIL "
 	t "way: a runner's NPC that never dies of the hits fails" "$(fake_fight nokill)" "PASS PASS PASS PASS PASS PASS PASS FAIL "
-	t "way: a copy that keeps a drop no hit explains fails (a double blow)" "$(fake_fight keepdrop)" "PASS PASS PASS PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS PASS "
-	t "way: a copy that keeps a gain no runner said fails (heal on hit)" "$(fake_fight keepgain)" "PASS PASS PASS PASS PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS "
+	# keepdrop, keepgain: the copy kept off its runner's word fails the next leg that reads its word too (the set-back legs
+	# now run before the first hit, on a living NPC)
+	t "way: a copy that keeps a drop no hit explains fails (a double blow)" "$(fake_fight keepdrop)" "PASS FAIL PASS PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS PASS "
+	t "way: a copy that keeps a gain no runner said fails (heal on hit)" "$(fake_fight keepgain)" "PASS PASS FAIL PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS PASS "
 	t "way: only essential NPCs is a WARN" "$(fake_fight essential)" "WARN "
 	t "way: an NPC that never fights its runner's player is the scene's (RIG)" "$(fake_fight nofight)" "RIG "
-	t "way: hits that take the NPC over from its fighting runner fail" "$(fake_fight taken)" "PASS PASS PASS PASS FAIL "
+	t "way: hits that take the NPC over from its fighting runner fail" "$(fake_fight taken)" "PASS PASS PASS PASS PASS PASS FAIL "
 
 	# the session's dead reach a game that joins: the VM out, the host kills, the VM joins and has it dead. FR_MODE: ok, or
 	# noload (the VM's game keeps it alive).

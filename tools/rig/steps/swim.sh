@@ -14,7 +14,8 @@
 # its head, which tips down when the body dives). What the plugin set (shown=, swimming=, pitch=, depthErr=) is checked
 # too, as the plugin's own part.
 #
-# Each way (the mover swims, the watcher's stand-in of it is read), both players outside near each other:
+# Both players are first put in SWIM_CELL (coc, set-up, said; by the river at Riverwood's bridge) and are put back in
+# SMOKE_CELL at the end. Each way (the mover swims, the watcher's stand-in of it is read), both players outside near each other:
 #   1. Water deep enough to swim in near the mover (its `swim find`: the nearest point where the water is SWIM_DEPTH
 #      deeper than the land, there and all round it; none within SWIM_RADIUS looks again out to SWIM_WIDE, the most
 #      `swim find` reads (WaterRules::MAX_RADIUS: two cells, inside the five by five loaded round the player); none
@@ -48,12 +49,18 @@
 SWIM_RADIUS=${SWIM_RADIUS:-4096}        # u: how far `swim find` looks from the mover
 SWIM_WIDE=${SWIM_WIDE:-8192}            # u: the second look when none is that near (the g3 run: none in 4096 of Riverwood)
 SWIM_SPOT=${SWIM_SPOT:-}                # "x y": water to swim in, when the scene has none within SWIM_RADIUS (outside)
+# Where both players are put (coc: console placement, said, before the checks; empty: where they stand). Riverwood
+# has no water to swim in near it: read from Skyrim.esm's land (VHGT) and its cells' water (XCLW, -250 here), the deepest
+# within 4096 u of its marker, the pool below the falls by the mill (17792,-43264), is 158 u deep and 134 round it,
+# short of the plugin's 160 (the f6 run's walks to the bridge's river, 8000 u off, stopped 5797 and 7503 u short).
+# RiverwoodBridge's marker (22583,-37847) stands on the river's bank: water 160 u deep there and all round lies 1642 u
+# from it. Both are put back in SMOKE_CELL after.
+SWIM_CELL=${SWIM_CELL-RiverwoodBridge}
 # "x y": the water taken when `swim find` finds none out to SWIM_WIDE (empty: none, a rig fault). The river by
-# Riverwood's bridge (cell 5,-10, RiverwoodBridge; water at -250): read from Skyrim.esm's land, the nearest point to the coc
-# marker where the water is 180 u deeper than the land at it and at 8 points 192 u round it (the plugin's rule asks
-# 160), about 8800 u from where the last run stood, beyond `swim find`'s farthest look (8192: that run's "none"). Not
-# yet swum in a game.
-SWIM_FALLBACK=${SWIM_FALLBACK-22144 -40576}
+# Riverwood's bridge (cell 5,-10; water at -250): read from Skyrim.esm's land, the nearest point to SWIM_CELL's marker
+# where the water is 190 u deeper than the land (440 down), and at least 166 at 8 points 192 u round it (the plugin's
+# rule asks 160): `swim find` should find it or one like it itself. Not yet swum in a game.
+SWIM_FALLBACK=${SWIM_FALLBACK-23040 -39424}
 SWIM_WAIT=${SWIM_WAIT:-10}              # s: for the game to say a player swims, and a state to reach the other game
 SWIM_ARRIVE=${SWIM_ARRIVE:-80}          # u: the mover walks to within this of the spot (deep all round it: swim find)
 SWIM_REACH=${SWIM_REACH:-300}           # u: a mover that stopped further than this from the spot did not get there (the walk's)
@@ -374,9 +381,17 @@ swim_way() {
 
 step_swim() {
 	local w
+	if [ -n "$SWIM_CELL" ]; then
+		section "swim: both put in $SWIM_CELL, by water to swim in (set-up)"
+		doors_coc "$SWIM_CELL" || return
+	fi
 	for w in host vm; do still $w; done
 	swim_way vm host
 	swim_way host vm
+	if [ -n "$SWIM_CELL" ]; then
+		section "swim: both back in $SMOKE_CELL"
+		doors_coc "$SMOKE_CELL"
+	fi
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------
@@ -538,6 +553,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a fish's copy told to swim fails" "$(fake_swim fishtold | grep -o 'FAIL:[0-9]*')" "FAIL:1"
 
 	# the step is wired into the harness: in STEPS before final, a session step, run by default
+	t "swim: both are put by the river at Riverwood's bridge first" "$SWIM_CELL" RiverwoodBridge
 	t "swim is a step" "$(case " $STEPS " in *" swim "*) echo yes ;; esac)" yes
 	t "swim comes before final" "$(sed 's/ final.*//' <<<" $STEPS " | grep -c ' swim')" 1
 	t "swim needs a session" "$(case " $SESSION_STEPS " in *" swim "*) echo yes ;; esac)" yes
