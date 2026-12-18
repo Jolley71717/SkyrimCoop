@@ -116,6 +116,18 @@ Proof, on the rig, both directions:
 - A dialogue one player is in does not lock the other out of the world or leave them stuck.
 - An audit lists every quest in the base game as shared, shared with limits, or not shared, with the reason: nothing is left as "unknown".
 
+## Next, after the first merge to main
+
+Decided by the maintainer: these come straight after the first big merge.
+
+**Shared quests, the next step.**
+- A runtime classifier: the rows that say a stage moves the player, freezes them or takes their screen are made today by an offline scan of the base game's scripts (`tools/questscan`), so a mod's quest has none. Instead, each game reads a stage's fragment and what it calls at run time and decides from that. It acts on its own only when it is sure; anything else is logged and made as usual, and a scanned row always wins. This follows the sister project's 2.0 plan, so mods' quests work without hand rows.
+- The follow offer: a far friend asked to follow when a stage would move them, instead of the stage only being held back.
+- The hostile hold: a stage that turns a faction hostile waits until no one of that faction is near a friend.
+- A player-facing page of the campaign: every journal quest by its in-game name, grouped as the journal groups it, with its status (shared, shared with limits, each their own, not shared yet), written from the same scan.
+
+**Start new with friends.** From the main menu, the host picks a new game with friends: a waiting room shows who joined and who is ready, and the host's start starts a new game in every game at once. Each game plays its own Helgen opening, never set from another game (setting another game's opening soft-locks in the sister project), held in step at a few gathering points: waking in the cart (friends seen as fellow prisoners), making a character at the gate (the others wait), the execution. From the dragon's attack (`MQ101DragonAttack`, already shared) it is a normal session. To read in the game first: the cart scene's seats, holding an opening scene without breaking its timers, hosting from the main menu.
+
 ## After that
 
 Not planned in detail: a menu in the game for hosting and joining, followers, houses and Hearthfire, the Creation Club content of the Anniversary Edition, other languages, larger groups, Proton and the Steam Deck, mods in the load order. The sister project's order of doing these is the first guess for this one.
