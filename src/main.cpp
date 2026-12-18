@@ -149,10 +149,67 @@ namespace
 		}
 	}
 
+	// A world started anew with no save loaded: SKSE's kNewGame, or a coc from the main menu after our player was in a world
+	// (a new game is started by the main menu's own StartNewGame callback, +958690, which only its button reaches; a coc
+	// from the main menu goes round it, and the rig, which reaches a host's new world so, heard no new world after one:
+	// no kNewGame came). Everything of the old world goes; the host's
+	// game says its world's quests again, and its friends stop the jobs they ran for its old runs.
+	void NewWorld(std::string_view a_how)
+	{
+		logs::info("Load: a new game started ({})", a_how);
+		Riding::ForgetWorld();
+		Furniture::ForgetWorld();
+		Pairs::ForgetWorld();
+		Downed::ForgetWorld();
+		Knocks::ForgetWorld();
+		LooseObjects::ForgetWorld();
+		Bodies::ForgetWorld();
+		Shots::ForgetWorld();
+		Party::ForgetWorld();
+		NpcSync::ForgetWorld();
+		RemotePlayers::ForgetStandIns();
+		Conversations::BeforeLoad();
+		WorldObjects::AfterLoad();
+		QuestSync::AfterLoad();
+		QuestRewards::AfterLoad();
+		WorldClock::AfterLoad();
+		Conversations::AfterLoad();
+		LootSync::AfterLoad();
+		DropSync::NewGame();
+		MapShare::AfterLoad();
+		Pickups::NewGame();
+		Traps::NewGame();
+		CheckSteam();
+	}
+
+	// The main menu came up after our player had been in a world, and no load or new game has been said since: the next
+	// world our player is in is a new one (main thread: the frame and SKSE's messages).
+	bool everInWorld = false;
+	bool mainMenuSince = false;
+	bool loadingSave = false;  // between kPreLoadGame and kPostLoadGame: the main menu up then is a load's, never a coc's
+
+	void WatchNewWorld()
+	{
+		const bool inWorld = LocalPlayer::InWorld();
+		if (!inWorld) {
+			const auto ui = RE::UI::GetSingleton();
+			if (everInWorld && !loadingSave && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
+				mainMenuSince = true;
+			}
+			return;
+		}
+		everInWorld = true;
+		if (mainMenuSince) {
+			mainMenuSince = false;
+			NewWorld("in a world from the main menu with no save loaded: a coc");
+		}
+	}
+
 	// About once a frame on the main thread (GameThread). Steam first, so a friend's first message is let in
 	// (SessionRequested) before the probe reads its channel.
 	void OnFrame()
 	{
+		WatchNewWorld();
 		if (Config::Get().steam) {
 			Steam::Frame();
 			SteamProbe::Frame();
@@ -276,6 +333,8 @@ namespace
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
+			mainMenuSince = false;  // a load: its world is said by kPostLoadGame
+			loadingSave = true;
 			// Which save is loaded: the line a report of "an old save" is read by.
 			// A dead player's game loads its last save by itself: the line says so.
 			{
@@ -299,6 +358,8 @@ namespace
 			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
+			mainMenuSince = false;
+			loadingSave = false;
 			// data is not a pointer here: it is whether the load worked.
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
@@ -315,30 +376,8 @@ namespace
 			CheckSteam();
 			break;
 		case SKSE::MessagingInterface::kNewGame:
-			logs::info("Load: a new game started");
-			Riding::ForgetWorld();
-			Furniture::ForgetWorld();
-			Pairs::ForgetWorld();
-			Downed::ForgetWorld();
-			Knocks::ForgetWorld();
-			LooseObjects::ForgetWorld();
-			Bodies::ForgetWorld();
-			Shots::ForgetWorld();
-			Party::ForgetWorld();
-			NpcSync::ForgetWorld();
-			RemotePlayers::ForgetStandIns();
-			Conversations::BeforeLoad();
-			WorldObjects::AfterLoad();
-			QuestSync::AfterLoad();
-			QuestRewards::AfterLoad();
-			WorldClock::AfterLoad();
-			Conversations::AfterLoad();
-			LootSync::AfterLoad();
-			DropSync::NewGame();
-			MapShare::AfterLoad();
-			Pickups::NewGame();
-			Traps::NewGame();
-			CheckSteam();
+			mainMenuSince = false;
+			NewWorld("SKSE's new game");
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
 			// Sent before the game writes the save: no stand-in is in the world while it does.

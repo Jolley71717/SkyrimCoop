@@ -39,6 +39,41 @@ namespace Traps
 		std::mutex                     ownLock;
 		std::unordered_set<RE::FormID> owned;
 
+		// Our player's activations of traps, from the game's TESActivateEvent (sent from inside the activation, any lock held
+		// or none: the dev channel's use calls it with the state lock free), read at the next Read: its own lock.
+		constexpr std::size_t   MAX_USES = 64;
+		std::mutex              useLock;
+		std::vector<RE::FormID> usesHeard;
+
+		class UseSink : public RE::BSTEventSink<RE::TESActivateEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				if (!a_event || !a_event->objectActivated || !a_event->actionRef) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				const auto by = a_event->actionRef.get();
+				const auto what = a_event->objectActivated.get();
+				if (!by || by->GetFormID() != 0x14 || !what) {  // our player (0x14), never a stand-in
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				const auto id = what->GetFormID();
+				{
+					std::lock_guard guard{ ownLock };
+					if (!owned.contains(id)) {
+						return RE::BSEventNotifyControl::kContinue;  // not a trap read here
+					}
+				}
+				std::lock_guard guard{ useLock };
+				if (usesHeard.size() < MAX_USES) {
+					usesHeard.push_back(id);
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		UseSink useSink;
+
 		// Everything below, between the tick and SKSE's callbacks on the main thread. Never held while sending.
 		std::mutex stateLock;
 
@@ -424,6 +459,13 @@ namespace Traps
 			if (!player) {
 				return;
 			}
+			{
+				std::lock_guard guard{ useLock };
+				for (const auto id : usesHeard) {
+					watch.Used(id, a_now);
+				}
+				usesHeard.clear();
+			}
 			// Who could have set a trap off since the last read, each with the way they came (who crossed a tripwire is
 			// told by that way, not by where they stand now).
 			const auto playerAt = PointOf(player->GetPosition());
@@ -503,6 +545,14 @@ namespace Traps
 	bool Install()
 	{
 		std::lock_guard guard{ stateLock };
+		if (installed) {
+			return true;
+		}
+		if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
+			events->AddEventSink<RE::TESActivateEvent>(&useSink);
+		} else {
+			logs::warn("Traps: the game's event source is not there; a trap our player uses with a friend's stand-in nearer is left to the friend's game");
+		}
 		installed = true;
 		logs::info("Traps: tripwires, trapped hinges, rockfalls, breakaway floors, bear traps and magic traps' soul gems are shared");
 		return true;
@@ -752,6 +802,16 @@ namespace Traps
 			return "activated";
 		}
 
+		// One of a reference's coordinates (0 x, 1 y, 2 z) as whole units, "-" with no reference: the rig walks by them.
+		std::string Coord(const RE::TESObjectREFR* a_ref, int a_axis)
+		{
+			if (!a_ref) {
+				return "-";
+			}
+			const auto at = a_ref->GetPosition();
+			return std::format("{:.0f}", a_axis == 0 ? at.x : a_axis == 1 ? at.y : at.z);
+		}
+
 		std::string RefCommand(const std::vector<std::string_view>& a_words)
 		{
 			const auto id = a_words.size() == 2 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
@@ -767,10 +827,10 @@ namespace Traps
 			const auto now = Clock::now();
 			const auto entry = waiting.Find(*id);
 			return std::format("ref={:08X} found={} base={:08X} kind={} look={} state={} disabled={} destroyed={} loaded={} watched={} settled={} waiting={} word={} "
-							   "attempts={} dist={:.0f}",
+							   "attempts={} x={} y={} z={} dist={:.0f}",
 				*id, ref ? 1 : 0, base ? base->GetFormID() : 0, KindName(read.kind), TrapRules::LookName(look), state, ref && ref->IsDisabled() ? 1 : 0,
 				ref && ref->IsDestroyed() ? 1 : 0, ref && Loaded(ref) ? 1 : 0, tracked.contains(*id) ? 1 : 0, watch.Settled(*id, now) ? 1 : 0, entry ? 1 : 0,
-				entry ? PhaseName(entry->word.phase) : "-", entry ? entry->attempts : 0, ref ? Distance(Player(), ref) : -1.0f);
+				entry ? PhaseName(entry->word.phase) : "-", entry ? entry->attempts : 0, Coord(ref, 0), Coord(ref, 1), Coord(ref, 2), ref ? Distance(Player(), ref) : -1.0f);
 		}
 	}
 
@@ -800,12 +860,12 @@ namespace Traps
 				ownedNow = owned.size();
 			}
 			return std::format("installed={} us={} session={} tracked={} owned={} watched={} waiting={} queued={} finds={} found={} reads={} left={} leftTold={} "
-							   "sent={} heard={} catchUps={} asks={} made={} verdicts={} quieted={} farToggles={} standInNearer={} dispatchFailed={} refused={} "
+							   "sent={} heard={} catchUps={} asks={} made={} verdicts={} quieted={} farToggles={} standInNearer={} ourUses={} dispatchFailed={} refused={} "
 							   "watchRefused={} overflow={} offmain={}",
 				installed ? 1 : 0, ourId, active ? 1 : 0, tracked.size(), ownedNow, watch.Size(), waiting.Size(), outbox.Size(), Counted(counts.finds),
 				Counted(counts.found), Counted(counts.reads), Counted(counts.left), Counted(counts.leftTold), Counted(counts.sent), Counted(counts.heard),
 				Counted(counts.catchUps), Counted(counts.asks), Counted(counts.made), verdicts.empty() ? std::string{ "-" } : verdicts, Counted(watch.Quieted()),
-				Counted(watch.FarToggles()), Counted(watch.StandInsNearer()), Counted(counts.dispatchFailed), Counted(waiting.Refused()), Counted(watch.Refused()),
+				Counted(watch.FarToggles()), Counted(watch.StandInsNearer()), Counted(watch.Uses()), Counted(counts.dispatchFailed), Counted(waiting.Refused()), Counted(watch.Refused()),
 				Counted(outbox.Overflow()), Counted(counts.offMain));
 		}
 		if (words[0] == "ref") {

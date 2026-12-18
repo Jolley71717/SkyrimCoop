@@ -565,6 +565,24 @@ TEST("trap rules: a change with a friend's stand-in nearer to the trap than our 
 	// ... and set open again by our player, who stands at it now: ours.
 	CHECK(!watch.Read(4, b, Look::kFired, 80.0f, T0 + 7s, 600.0f));
 	CHECK(watch.Read(4, b, Look::kArmed, 80.0f, T0 + 8s, 600.0f).has_value());
+
+	// A bear trap our player used (an activation) while the friend's stand-in stood nearer (the friend had used it a
+	// moment before and stays at it): ours, told; neither game would tell it otherwise.
+	CHECK(!watch.Read(5, b, Look::kArmed, 95.0f, T0, 40.0f));
+	CHECK(!watch.Read(5, b, Look::kArmed, 95.0f, T0 + 3s, 40.0f));
+	watch.Used(5, T0 + 3s);
+	CHECK(watch.Uses() == 1);
+	CHECK(!watch.Read(5, b, Look::kBusy, 95.0f, T0 + 4s, 40.0f));
+	const auto used = watch.Read(5, b, Look::kFired, 95.0f, T0 + 5s, 40.0f);
+	REQUIRE(used);
+	CHECK(*used == Trap::kFired);
+	CHECK(watch.StandInsNearer() == 2);
+	// ... but a change long after our use, the stand-in nearer: theirs again.
+	CHECK(!watch.Read(5, b, Look::kArmed, 95.0f, T0 + 20s, 40.0f));
+	CHECK(watch.StandInsNearer() == 3);
+	// A use of a trap not read here is nothing.
+	watch.Used(99, T0);
+	CHECK(watch.Uses() == 1);
 }
 
 TEST("trap rules: a trap read once more as it leaves the world is told when that read is news: a magic trap's gem taken")

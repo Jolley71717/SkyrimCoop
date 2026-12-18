@@ -917,9 +917,18 @@ namespace Pickups
 				return "error: not in the world";
 			}
 			const auto aimed = Aimed();
+			// A loose item a floor above or below our player (an inn's upper room, its cellar) is no walk's: the rig's walk
+			// steers straight at it and ends under it, out of reach. Plants stand on slopes: a walk climbs to them.
+			constexpr float PICK_RISE = 160.0f;
+			const auto      player = Player();
+			const float     playerZ = player ? player->GetPositionZ() : 0.0f;
+			const bool      plantSort = sort == "flora" || sort == "tree";
 			for (const auto& spot : FindNear(*radius)) {
 				if (FormIds::IsRuntime(spot.ref->GetFormID()) || QuestAlias(spot.ref) || !spot.ref->GetParentCell() || spot.distance < 0.0f ||
 					spot.ref->IsCrimeToActivate() || spot.ref->IsActivationBlocked() || !spot.ref->Is3DLoaded()) {
+					continue;
+				}
+				if (!plantSort && std::abs(spot.ref->GetPositionZ() - playerZ) > PICK_RISE) {
 					continue;
 				}
 				bool match = false;

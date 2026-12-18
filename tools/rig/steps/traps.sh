@@ -92,8 +92,9 @@ tr_spent() { tr_spent_reply "$(tr_ref "$1" "$2")"; }
 tr_armed() { tr_armed_reply "$(tr_ref "$1" "$2")"; }
 tr_ge() { local n; n=$(tr_count "$1" "$2"); [ "$n" -ge "$3" ] 2>/dev/null; }
 tr_disarmed() { tr_disarmed_reply "$(tr_ref "$1" "$2")"; }
-# tr_verdicts <who>: "live quiet nothing", the words that game judged so far
-tr_verdicts() { local v; v=$(field verdicts "$(dc "$1" traps)"); echo "$(tr_vcount "$v" live) $(tr_vcount "$v" quiet) $(tr_vcount "$v" nothing)"; }
+# tr_verdicts <who>: "live quiet nothing", the words that game judged so far; live counts every word made its own way: set
+# off live, a soul gem disarmed (disarm), a bear trap set open again (rearm)
+tr_verdicts() { local v; v=$(field verdicts "$(dc "$1" traps)"); echo "$(( $(tr_vcount "$v" live) + $(tr_vcount "$v" disarm) + $(tr_vcount "$v" rearm) )) $(tr_vcount "$v" quiet) $(tr_vcount "$v" nothing)"; }
 # tr_judged <who> <live> <quiet> <nothing>: a word was judged there since those counts (any of the three up)
 tr_judged() { local now; read -ra now <<<"$(tr_verdicts "$1")"; [ "${now[0]}" -gt "$2" ] || [ "${now[1]}" -gt "$3" ] || [ "${now[2]}" -gt "$4" ]; } 2>/dev/null
 # tr_quiet_past <who> <quiet>: that game made a word quietly since that count
@@ -153,7 +154,7 @@ tr_through() {
 	p=$(tr_pos "$(dc "$who" where)")
 	t=$(tr_xy "$(tr_ref "$who" "$ref")")
 	# shellcheck disable=SC2086
-	to=$(tr_past $p $t "$TRAPS_PAST") || { rig_fault state "$who: stands apart from $ref to walk through it" "player at '$p', trap at '$t'"; return 1; }
+	is_num "${t%% *}" && is_num "${t##* }" && to=$(tr_past $p $t "$TRAPS_PAST") || { rig_fault state "$who: stands apart from $ref to walk through it" "player at '$p', trap at '$t'"; return 1; }
 	r=$(dc "$who" "walkto $to 0.5 40 20")
 	[[ $r == walking* ]] || { rig_fault input "$who: walks through $ref (to $to)" "walkto replied '$r'"; return 1; }
 	tr_walked "$who"
@@ -339,6 +340,20 @@ tr_bear() {
 	else fail "$o: never told the bear trap $ref's changes as its own" "sent was '$os0': $(dc "$o" traps | cut -c1-300)"; fi
 }
 
+# tr_gem_cell <who>: both players where that game finds a soul gem in its magic trap that the other's world holds so too:
+# here, or each of TRAPS_GEM_CELLS in turn (coc: console placement); 1 when none has one
+tr_gem_cell() {
+	local cell
+	tr_pick "$1" soulgem >/dev/null && return 0
+	for cell in $TRAPS_GEM_CELLS; do
+		doors_coc "$cell" || continue
+		sleep 3
+		tr_pick "$1" soulgem >/dev/null && return 0
+		warn "$1: a soul gem in its magic trap both worlds hold in $cell" "$(dc "$1" "traps pick soulgem armed $TRAPS_RADIUS" | cut -c1-120)"
+	done
+	return 1
+}
+
 # tr_gem <who>: that game's player takes a magic trap's soul gem off its trap (an activation); its game tells it (read as
 # the gem left the world); the other's heard and made the word, and its gem reads "disarmed" there (its trap stops)
 tr_gem() {
@@ -395,21 +410,13 @@ step_traps() {
 	fi
 
 	section "traps: a magic trap's soul gem one player takes is taken in the other's world, and that trap stops"
-	found=""
-	for cell in $TRAPS_GEM_CELLS; do
-		doors_coc "$cell" || continue
-		sleep 3
-		if tr_pick host soulgem >/dev/null && tr_pick vm soulgem >/dev/null; then found=$cell; break; fi
-		warn "both: a soul gem in its magic trap each may take in $cell" "host: $(dc host "traps pick soulgem armed $TRAPS_RADIUS" | cut -c1-120)"
+	# Each way finds its own gem: the one the host took is gone from both worlds, and a cell may hold one gem only.
+	for w in host vm; do
+		if tr_gem_cell "$w"; then tr_gem "$w"
+		else rig_unhealed state "$w: a cell of TRAPS_GEM_CELLS with a soul gem in its magic trap both worlds hold" "$TRAPS_GEM_CELLS"; fi
 	done
-	if [ -n "$found" ]; then
-		tr_gem host
-		tr_gem vm
-	else
-		rig_unhealed state "both: a cell of TRAPS_GEM_CELLS with a soul gem in its magic trap" "$TRAPS_GEM_CELLS"
-	fi
 
-	for w in host vm; do echo "     $w: $(dc $w traps | tr ' ' '\n' | grep -E '^(offmain|tracked|owned|waiting|made|verdicts|quieted|farToggles|standInNearer|left|leftTold|dispatchFailed|refused|watchRefused|overflow)=' | tr '\n' ' ')"; done
+	for w in host vm; do echo "     $w: $(dc $w traps | tr ' ' '\n' | grep -E '^(offmain|tracked|owned|waiting|made|verdicts|quieted|farToggles|standInNearer|ourUses|left|leftTold|dispatchFailed|refused|watchRefused|overflow)=' | tr '\n' ' ')"; done
 
 	section "traps: god mode off, both back in $SMOKE_CELL"
 	tr_god off
@@ -446,6 +453,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "uses: sent, made, refused" "$(tr_uses 'installed=1 uses=4/2/1 lastRefused=- lent=5' 1),$(tr_uses 'installed=1 uses=4/2/1 lastRefused=-' 2),$(tr_uses 'uses=4/2/1' 3)" 4,2,1
 
 	t "verdict counts: each named, none when absent or '-'" "$(tr_vcount 'live:3,quiet:12,nothing:1' quiet),$(tr_vcount 'live:3,nothing:1' quiet),$(tr_vcount - live),$(tr_vcount '' nothing)" 12,0,0,0
+	t "verdicts: a soul gem disarmed and a bear trap set open count as words made their own way" "$(dc() { echo 'installed=1 verdicts=nothing:2,live:1,disarm:1,rearm:1 quieted=0'; }; tr_verdicts vm)" "3 0 2"
+	t "through: a trap with no place said is a RIG, never a walk to nowhere" "$(dc() { case "$2" in where) echo 'cell=1 world=0 pos=(70,-435,0) heading=0';; *) echo 'ref=000247B7 found=1 base=1 kind=tripwire look=armed dist=9';; esac; }; rig_fault() { echo "RIG $3"; }; tr_through host 000247B7)" "RIG player at '70 -435', trap at ' '"
 	t "disarmed: a gem reading disarmed, gone or not" "$(tr_disarmed_reply "$(sed 's/look=fired/look=disarmed/; s/disabled=0/disabled=1/' <<<"$R")" && echo yes)" yes
 	t "disarmed: a gem only disabled (its trap still set) is not" "$(tr_disarmed_reply "$(sed 's/look=fired/look=armed/; s/disabled=0/disabled=1/' <<<"$R")" || echo no)" no
 
