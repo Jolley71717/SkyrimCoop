@@ -10,7 +10,7 @@
 #   bash tools/rig/steps/peace.sh selftest     the step's reading, no game and no rig (CI runs it)
 #
 # In each game (the game where the stand-in of the other player lives), both players near each other:
-#   1. State: the four hooks are in (`peace`: hooks=target:1,talk:1,watch:1,flee:1; one out is a FAIL), the stand-in is a
+#   1. State: the five hooks are in (`peace`: hooks=target:1,talk:1,watch:1,flee:1,attack:1; one out is a FAIL), the stand-in is a
 #      ghost to the engine (its part: ghost=1; the flag is kept on after each of its updates), it is in no fight and has
 #      no combat target of its own.
 #   2. Friendly fire: the game's player is given an Iron Sword (`actions equip`, set-up), walks up to the stand-in with
@@ -42,7 +42,8 @@
 #      the watch proved nothing. Picked and then told to stop by the sweep (calmed= rose) is a WARN: the engine chose
 #      it on a path the target check does not see. Still on the stand-in at the end is a FAIL. Then the
 #      console makes it fight the stand-in (`<wolf>.startcombat <stand-in>`): within PEACE_WAIT it is not on the
-#      stand-in, refused at the check (targetRefused= rose) or told to stop (calmed= rose); neither rose is a WARN (the
+#      stand-in, refused at a check (targetRefused= or attackRefused= rose: the may-it-attack check is the one a creature's
+#      fight asks, before the stand-in could join its combat group's targets) or told to stop (calmed= rose); neither rose is a WARN (the
 #      console may have set nothing). Still on the stand-in is a FAIL; dead by then is a rig fault. The other game has no
 #      actor fighting its stand-in either, and the stand-in is whole after it all. The wolf is disabled and marked for
 #      deletion after.
@@ -70,8 +71,10 @@ PEACE_CRIME_FACTION=${PEACE_CRIME_FACTION:-000267EA}  # CrimeFactionWhiterun (Ri
 pc_head() { echo "${1%% | *}"; }
 # pc_standin <peace reply> <stand-in id>: that stand-in's part ("standin player=N id=ID ..."); nothing when not listed
 pc_standin() { awk -v p="id=$2" 'BEGIN { RS = " [|] " } { sub(/\n$/, "") } $1 == "standin" && $3 == p { print; exit }' <<<"$1"; }
-# pc_hooks_in <peace reply>: all four hooks in
-pc_hooks_in() { [ "$(tr ',' '\n' <<<"$(field hooks "$(pc_head "$1")")" | grep -c ':1$')" = 4 ]; }
+# pc_hooks_in <peace reply>: all five hooks in (target, talk, watch, flee, attack)
+pc_hooks_in() { [ "$(tr ',' '\n' <<<"$(field hooks "$(pc_head "$1")")" | grep -c ':1$')" = 5 ]; }
+# pc_turned <peace head>: askings about a stand-in turned away at the target check and the may-it-attack check together
+pc_turned() { local t a; t=$(field targetRefused "$1"); a=$(field attackRefused "$1"); is_num "$t" || t=0; is_num "$a" || a=0; echo $((t + a)); }
 # pc_found <peace find reply> <field>: a field of the actor found; nothing when none
 pc_found() { [[ $1 == "actor id="* ]] && field "$2" "$1"; }
 # pc_kind <byKind list> <kind>: how many of that kind ("attack:3,cast:1"), 0 when none
@@ -111,8 +114,8 @@ peace_state() {
 	local g=$1 label="peace state ($1's game)" r sid part
 	section "peace: the $g's game leaves its stand-in of the $(other "$g")'s player alone"
 	r=$(dc "$g" peace)
-	if pc_hooks_in "$r"; then pass "$label: the four hooks are in" "$(field hooks "$(pc_head "$r")")"
-	else fail "$label: the four hooks are in" "$(field hooks "$(pc_head "$r")") (see the log's Peace: lines)"; fi
+	if pc_hooks_in "$r"; then pass "$label: the five hooks are in" "$(field hooks "$(pc_head "$r")")"
+	else fail "$label: the five hooks are in" "$(field hooks "$(pc_head "$r")") (see the log's Peace: lines)"; fi
 	sid=$(pc_sid "$g")
 	if [ -z "$sid" ]; then rig_fault state "$label: a stand-in of the $(other "$g")'s player placed (set-up)" "$(dc "$g" standins | cut -c1-200)"; return; fi
 	part=$(pc_standin "$r" "$sid")
@@ -244,13 +247,13 @@ peace_creature() {
 		sleep 1
 	done
 	c1=$(pc_head "$(dc "$g" peace)")
-	say "peace: in $PEACE_WATCH s the wolf fought the $g's player: $onus; the target check turned away $(field targetRefused "$c0") -> $(field targetRefused "$c1"), the sweep told $(field calmed "$c0") -> $(field calmed "$c1") to stop"
+	say "peace: in $PEACE_WATCH s the wolf fought the $g's player: $onus; the target and attack checks turned away $(pc_turned "$c0") -> $(pc_turned "$c1") (attackRefused $(field attackRefused "$c0") -> $(field attackRefused "$c1")), the sweep told $(field calmed "$c0") -> $(field calmed "$c1") to stop"
 	if pc_on_standin "$g"; then
 		fail "$label: the wolf never fights the stand-in in $PEACE_WATCH s" "it has the stand-in as its target at the end ($picked of $PEACE_WATCH reads); calmed $(field calmed "$c0") -> $(field calmed "$c1"), givenUp=$(field givenUp "$c1")"
 	elif [ "$picked" -gt 0 ]; then
 		warn "$label: the wolf never fights the stand-in in $PEACE_WATCH s" "it picked it in $picked of $PEACE_WATCH reads and was told to stop (calmed $(field calmed "$c0") -> $(field calmed "$c1")): a path the target check does not see"
 	else
-		pass "$label: the wolf never fights the stand-in in $PEACE_WATCH s" "alive throughout; targetRefused $(field targetRefused "$c0") -> $(field targetRefused "$c1")"
+		pass "$label: the wolf never fights the stand-in in $PEACE_WATCH s" "alive throughout; turned away $(pc_turned "$c0") -> $(pc_turned "$c1") (targetRefused=$(field targetRefused "$c1") attackRefused=$(field attackRefused "$c1"))"
 	fi
 
 	# made to fight it
@@ -264,13 +267,13 @@ peace_creature() {
 			c3=$(pc_head "$(dc "$g" peace)")
 			if pc_wolf_dead "$g"; then
 				rig_fault state "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "the wolf died first: off it proves nothing"
-			elif pc_rose "$(field calmed "$c2")" "$(field calmed "$c3")" || pc_rose "$(field targetRefused "$c2")" "$(field targetRefused "$c3")"; then
-				pass "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "targetRefused $(field targetRefused "$c2") -> $(field targetRefused "$c3"), calmed $(field calmed "$c2") -> $(field calmed "$c3")"
+			elif pc_rose "$(field calmed "$c2")" "$(field calmed "$c3")" || pc_rose "$(pc_turned "$c2")" "$(pc_turned "$c3")"; then
+				pass "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "turned away $(pc_turned "$c2") -> $(pc_turned "$c3") (attackRefused=$(field attackRefused "$c3")), calmed $(field calmed "$c2") -> $(field calmed "$c3")"
 			else
-				warn "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "off it, but nothing was turned away or told to stop (targetRefused=$(field targetRefused "$c3") calmed=$(field calmed "$c3")): did startcombat set anything?"
+				warn "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "off it, but nothing was turned away or told to stop (targetRefused=$(field targetRefused "$c3") attackRefused=$(field attackRefused "$c3") calmed=$(field calmed "$c3")): did startcombat set anything?"
 			fi
 		else
-			fail "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "$(dc "$g" 'peace targeting' | cut -c1-200); $(pc_head "$(dc "$g" peace)" | grep -o 'calmed=[0-9]*\|givenUp=[0-9]*\|targetRefused=[0-9]*' | tr '\n' ' ')"
+			fail "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "$(dc "$g" 'peace targeting' | cut -c1-200); $(pc_head "$(dc "$g" peace)" | grep -o 'calmed=[0-9]*\|givenUp=[0-9]*\|targetRefused=[0-9]*\|attackRefused=[0-9]*' | tr '\n' ' ')"
 		fi
 	fi
 	expect_zero "$label: no actor of the $o's game fights its stand-in either (targeting=)" "$(field targeting "$(dc "$o" 'peace targeting')")"
@@ -298,12 +301,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sleep() { :; }; lock_keepalive() { :; }
 
 	# a reply in the format the plugin writes (StandInPeace::Command, RemotePlayers::Peace)
-	R='peace hooks=target:1,talk:1,watch:1,flee:1 targetAsked=12 targetRefused=9 talkAsked=3 talkRefused=1 watchAsked=0 watchRefused=0 fleeAsked=0 fleeRefused=0 sweeps=40 calmed=1 givenUp=0 targeting=0 standInsFighting=0 standInsStopped=0 lastStandInStopped=00000000 book=1 bookGivenUp=0 lastAsker=0001A68A lastAsk=target lastStandIn=FF0008AE lastCalmed=FF000900 lastCalmedFrom=FF0008AE ghostSet=2 noProcess=0 bounty=0 ourHitsElsewhere=1 lastHitElsewhere=0001A68A | standin player=2 id=FF0008AE ghost=1 processGhost=1 inCombat=0 combatTarget=00000000 crimeFaction=00000000 hp=120.0 hpMax=120.0 dead=0 bleedout=0 hitsOn=0 woundsOn=0 healthBack=0.0 magicOn=3 blows=0 magicRefused=1 | standin player=12 id=FF0008B0 ghost=0 processGhost=-1 inCombat=1 combatTarget=00000014 crimeFaction=00000000 hp=80.5 hpMax=120.0 dead=0 bleedout=1 hitsOn=2 woundsOn=2 healthBack=39.5 magicOn=0 blows=0 magicRefused=0'
+	R='peace hooks=target:1,talk:1,watch:1,flee:1,attack:1 targetAsked=12 targetRefused=9 talkAsked=3 talkRefused=1 watchAsked=0 watchRefused=0 fleeAsked=0 fleeRefused=0 attackAsked=40 attackRefused=6 sweeps=40 calmed=1 givenUp=0 targeting=0 standInsFighting=0 standInsStopped=0 lastStandInStopped=00000000 book=1 bookGivenUp=0 lastAsker=0001A68A lastAsk=target lastStandIn=FF0008AE lastCalmed=FF000900 lastCalmedFrom=FF0008AE ghostSet=2 noProcess=0 bounty=0 ourHitsElsewhere=1 lastHitElsewhere=0001A68A | standin player=2 id=FF0008AE ghost=1 processGhost=1 inCombat=0 combatTarget=00000000 crimeFaction=00000000 hp=120.0 hpMax=120.0 dead=0 bleedout=0 hitsOn=0 woundsOn=0 healthBack=0.0 magicOn=3 blows=0 magicRefused=1 | standin player=12 id=FF0008B0 ghost=0 processGhost=-1 inCombat=1 combatTarget=00000014 crimeFaction=00000000 hp=80.5 hpMax=120.0 dead=0 bleedout=1 hitsOn=2 woundsOn=2 healthBack=39.5 magicOn=0 blows=0 magicRefused=0'
 	t "head: the counts only" "$(field hitsOn "$(pc_head "$R")")" ""
 	t "head: bounty" "$(field bounty "$(pc_head "$R")")" 0
 	t "head: our hits elsewhere" "$(field ourHitsElsewhere "$(pc_head "$R")")" 1
 	t "hooks: all in" "$(pc_hooks_in "$R" && echo yes)" yes
 	t "hooks: one out" "$(pc_hooks_in "${R/flee:1/flee:0}" || echo no)" no
+	t "hooks: the attack check out" "$(pc_hooks_in "${R/attack:1/attack:0}" || echo no)" no
+	t "hooks: an older build's four are not all" "$(pc_hooks_in "${R/,attack:1/}" || echo no)" no
+	t "turned: target and attack together" "$(pc_turned "$(pc_head "$R")")" 15
+	t "turned: an older build's target alone" "$(pc_turned 'peace targetRefused=4 calmed=0')" 4
+	t "turned: none read is 0" "$(pc_turned 'peace calmed=0')" 0
 	t "standin: that one's part" "$(field magicOn "$(pc_standin "$R" FF0008AE)")" 3
 	t "standin: the other's" "$(field hitsOn "$(pc_standin "$R" FF0008B0)")" 2
 	t "standin: none not listed" "$(pc_standin "$R" FF0008AF)" ""
@@ -348,7 +356,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm where") if [ "$FP_MODE" = far ]; then echo "cell=0000A1B2 world=0000003C pos=(100,900,0) modal=0"; else echo "cell=0000A1B2 world=0000003C pos=(100,120,0) modal=0"; fi ;;
 			"vm peace")
 				[ "$FP_MODE" = nohooks ] && hooks=0; [ "$FP_MODE" = noghost ] && ghost=0
-				echo "peace hooks=target:$hooks,talk:1,watch:1,flee:1 targetAsked=20 targetRefused=$(cat "$FP/refused") sweeps=10 calmed=$(cat "$FP/calmed") givenUp=0 targeting=0 standInsFighting=$(cat "$FP/fighting") standInsStopped=0 lastStandInStopped=00000000 book=0 ghostSet=$ghost noProcess=0 bounty=$(cat "$FP/bounty") ourHitsElsewhere=$(cat "$FP/elsewhere") lastHitElsewhere=0001A68A | standin player=1 id=FF0008AE ghost=$ghost processGhost=$ghost inCombat=$(cat "$FP/fighting") combatTarget=00000000 crimeFaction=00000000 hp=$(cat "$FP/hp") hpMax=100.0 dead=0 bleedout=$(cat "$FP/kneel") hitsOn=$(cat "$FP/hits") woundsOn=$(cat "$FP/wounds") healthBack=0.0 magicOn=$(cat "$FP/magic") blows=0 magicRefused=0" ;;
+				echo "peace hooks=target:1,talk:1,watch:1,flee:1,attack:$hooks targetAsked=20 targetRefused=0 attackAsked=40 attackRefused=$(cat "$FP/refused") sweeps=10 calmed=$(cat "$FP/calmed") givenUp=0 targeting=0 standInsFighting=$(cat "$FP/fighting") standInsStopped=0 lastStandInStopped=00000000 book=0 ghostSet=$ghost noProcess=0 bounty=$(cat "$FP/bounty") ourHitsElsewhere=$(cat "$FP/elsewhere") lastHitElsewhere=0001A68A | standin player=1 id=FF0008AE ghost=$ghost processGhost=$ghost inCombat=$(cat "$FP/fighting") combatTarget=00000000 crimeFaction=00000000 hp=$(cat "$FP/hp") hpMax=100.0 dead=0 bleedout=$(cat "$FP/kneel") hitsOn=$(cat "$FP/hits") woundsOn=$(cat "$FP/wounds") healthBack=0.0 magicOn=$(cat "$FP/magic") blows=0 magicRefused=0" ;;
 			"vm peace targeting") [ "$FP_MODE" = targeted ] && [ "$(cat "$FP/attack")" -gt 0 ] && targeting=1
 				[ "$targeting" = 1 ] && echo "targeting=1 standInsFighting=0 | 0001A68A base=0001A68B standIn=FF0008AE dead=0" || echo "targeting=0 standInsFighting=0" ;;
 			"host peace targeting") [ "$FP_MODE" = copyfights ] && echo "targeting=1 standInsFighting=0 | FF000901 base=00023ABE standIn=FF0008B2 dead=0" || echo "targeting=0 standInsFighting=0" ;;

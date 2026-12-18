@@ -9,7 +9,9 @@
 // and our player's swing or spell on it would be an assault on a person of this game. None of that is the friend:
 //   - the engine's asking an actor's AI about a stand-in is turned away where it asks, in the Character class's own
 //     functions (CheckValidTarget: a combat target; InitiateDialogue: a conversation; InitiateSpectator: a crowd;
-//     InitiateFlee: a threat), and a stand-in asks none of it itself;
+//     InitiateFlee: a threat) and in Actor::CanAttackActor (+68C060), which every combat group member is asked before an
+//     actor joins the group's targets (+818870), the one list every actor's target selector picks from: a creature's
+//     way to a fight, which never asks CheckValidTarget. A stand-in asks none of it itself;
 //   - an actor seen with a stand-in as its combat target all the same (a console's startcombat, a path the hooks do not
 //     see) is told to stop fighting, twice a second at most once per actor each 2 s (PeaceRules::CalmBook), and a
 //     stand-in seen in a fight itself (its engine-run furniture update, a console's startcombat naming it) is taken out of
@@ -26,7 +28,8 @@
 // Main thread, but AfterUpdate (the actor update hook) and the hooks (the engine's AI and combat jobs).
 namespace StandInPeace
 {
-	// At kDataLoaded, after RemotePlayers::Install: hooks the four Character functions. Says in the log what it could not
+	// At kDataLoaded, after RemotePlayers::Install: hooks the four Character functions and Actor::CanAttackActor's entry
+	// (+68C060, the check a creature's fight asks: a stand-in joins no combat group's targets). Says in the log what it could not
 	// (the sweep still runs then).
 	void Install();
 	// In a stand-in's own update, after the engine's (RemotePlayers' update hook, on the thread that updates it): the
@@ -38,7 +41,7 @@ namespace StandInPeace
 	// The session ended: the book of actors told to stop is emptied.
 	void Clear();
 	// Developer channel `peace`: whether each hook is in and how often it was asked and turned away (by kind: target,
-	// talk, watch, flee), the sweep's counts (calmed=: actors told to stop fighting a stand-in; givenUp=; targeting=: those
+	// talk, watch, flee, attack), the sweep's counts (calmed=: actors told to stop fighting a stand-in; givenUp=; targeting=: those
 	// seen fighting one at the last sweep; standInsFighting=: stand-ins in a fight then; standInsStopped=: stand-ins taken
 	// out of one; the book's size), the last actor turned away or told and about which stand-in, the ghost flag kept
 	// (ghostSet=: times set again after an update; noProcess=), our player's bounty in every crime faction together

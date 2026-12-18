@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "game/Effects.h"
+#include "game/EntryHook.h"
 #include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
 #include "game/VtableHook.h"
@@ -32,6 +33,21 @@ namespace StandInPeace
 		DialogueFn    originalDialogue = nullptr;
 		SpectatorFn   originalSpectator = nullptr;
 		FleeFn        originalFlee = nullptr;
+
+		// Actor::CanAttackActor (+68C060, ID 37532; CommonLib's Actor::CanAttackActor): whether a_this may attack a_target at
+		// all. A creature never asks CheckValidTarget on its way to a fight: what the rig saw (a wolf on the stand-in in 9 of
+		// 15 reads, the target check asked once). Its fight is its combat group's: CombatGroup::AddTarget (+818870, 44704)
+		// puts an actor on the group's target list only if every member may attack it (+818D90, 44708, asks this of each),
+		// and every actor's target selector (CombatTargetSelectorStandard, +862040; its pick +8622E0) chooses among that
+		// list alone. Every way an actor comes to a target goes through AddTarget: the combat manager's start of a fight
+		// (+852060, 46873, which also asks this before it makes the controller), Actor::StartCombat with a fight going
+		// (+6C93B0 -> +560FC0), a group's merging (+8198E0) and our player's (+854300). A member's joining asks it of each
+		// target (+819430), a hit's reaction asks it of the attacker (+6CCC50), the group's detection of the rest
+		// (+6FDE70). Refused here, a stand-in is on no group's list, so no actor of any kind can pick it, nor be made to by
+		// a console's startcombat. The entry: mov [rsp+8], rbx; push rdi (Skyrim SE 1.7.104).
+		constexpr std::array<std::uint8_t, 6> CAN_ATTACK_START{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57 };
+		using CanAttackFn = bool (*)(RE::Actor*, RE::Actor*);
+		CanAttackFn originalCanAttack = nullptr;
 
 		// Per kind of asking (PeaceRules::Ask): hooked, asked at all, turned away (any thread).
 		std::array<bool, ASKS>                       hooked{};
@@ -99,6 +115,14 @@ namespace StandInPeace
 				return false;
 			}
 			return originalCheckTarget(a_this, a_target);
+		}
+
+		bool CanAttack(RE::Actor* a_this, RE::Actor* a_target)
+		{
+			if (Turned(Ask::kAttack, a_this, a_target)) {
+				return false;
+			}
+			return originalCanAttack(a_this, a_target);
 		}
 
 		void Dialogue(RE::Actor* a_this, RE::Actor* a_target, RE::PackageLocation* a_first, RE::PackageLocation* a_second)
@@ -230,6 +254,8 @@ namespace StandInPeace
 		hooked[static_cast<std::size_t>(Ask::kTalk)] = HookSlot<DialogueFn>(address, INITIATE_DIALOGUE_INDEX, &Dialogue, originalDialogue, "Character dialogue start");
 		hooked[static_cast<std::size_t>(Ask::kWatch)] = HookSlot<SpectatorFn>(address, INITIATE_SPECTATOR_INDEX, &Spectator, originalSpectator, "Character spectator start");
 		hooked[static_cast<std::size_t>(Ask::kFlee)] = HookSlot<FleeFn>(address, INITIATE_FLEE_INDEX, &Flee, originalFlee, "Character flee start");
+		hooked[static_cast<std::size_t>(Ask::kAttack)] = EntryHook::Hook<CanAttackFn>(REL::RelocationID(0, 37532).address(), CAN_ATTACK_START, &CanAttack,
+			originalCanAttack, "Peace", "actor's may-it-attack check", "a creature may still make a friend's stand-in its combat target; the sweep tells it to stop");
 		if (!hooked[static_cast<std::size_t>(Ask::kTarget)]) {
 			logs::warn("Peace: NPCs here may pick a friend's stand-in as a combat target; the sweep tells them to stop");
 		}

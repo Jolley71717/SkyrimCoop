@@ -117,7 +117,22 @@ TEST("peace asks: a stand-in is no one's target, talker, crowd or threat, and as
 	CHECK(PeaceRules::Name(Ask::kTalk) == "talk");
 	CHECK(PeaceRules::Name(Ask::kWatch) == "watch");
 	CHECK(PeaceRules::Name(Ask::kFlee) == "flee");
-	CHECK(static_cast<int>(Ask::kCount) == 4);
+	CHECK(PeaceRules::Name(Ask::kAttack) == "attack");
+	CHECK(static_cast<int>(Ask::kCount) == 5);
+}
+
+TEST("peace asks: may-it-attack (a creature's way to a fight) refuses a stand-in either way, and every hook kind has a name")
+{
+	// Actor::CanAttackActor, asked of each combat group member before a target joins the group's list: a wolf (hostile to
+	// all) may not attack the stand-in it stands beside, the stand-in no one, our player not the stand-in; a wolf our
+	// player, as the engine says. No friend's-effect exception: the hook never passes one (that is the target check's).
+	CHECK(PeaceRules::Refused(false, true));
+	CHECK(PeaceRules::Refused(true, false));
+	CHECK(!PeaceRules::Refused(false, false));
+	for (int i = 0; i < static_cast<int>(Ask::kCount); ++i) {
+		CHECK(PeaceRules::Name(static_cast<Ask>(i)) != "?");
+	}
+	CHECK(PeaceRules::Name(Ask::kCount) == "?");
 }
 
 TEST("peace calm: an actor fighting a stand-in is told to stop, again only after the cool-down")
