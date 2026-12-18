@@ -7,6 +7,7 @@
 #include "game/Damage.h"
 #include "game/EffectRules.h"
 #include "game/Effects.h"
+#include "game/EntryHook.h"
 #include "game/Face.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
@@ -964,30 +965,11 @@ namespace RemotePlayers
 			return originalSpecialIdle(a_process, a_actor, a_action, a_idle, a_check, a_force, a_target);
 		}
 
-		// A function's entry is made a jump to ours, and its first instructions, with a jump to the rest, are the original. Only
-		// if it starts as it should: in another version of the game, or hooked by another plugin, it may not. a_start
-		// is whole instructions, the 5 bytes a jump takes or more, none of which cares where it stands. Of the trampoline
-		// (main.cpp gets it) a hook takes the start's size and 14 here, and 14 for the branch.
+		// A function's entry made a jump to ours (src/game/EntryHook.h).
 		template <class Fn, std::size_t N>
 		bool HookEntry(std::uintptr_t a_entry, const std::array<std::uint8_t, N>& a_start, Fn a_ours, Fn& a_original, std::string_view a_what)
 		{
-			static_assert(N >= 5);
-			if (std::memcmp(reinterpret_cast<const void*>(a_entry), a_start.data(), a_start.size()) != 0) {
-				logs::warn("Players: the game's {} does not start as it should: not hooked, stand-ins may be held by poses", a_what);
-				return false;
-			}
-			auto& trampoline = SKSE::GetTrampoline();
-			// The start; jmp [rip+0]; where to.
-			constexpr std::array<std::uint8_t, 6> JUMP{ 0xFF, 0x25, 0x00, 0x00, 0x00, 0x00 };
-			const auto                            rest = a_entry + a_start.size();
-			const auto gateway = static_cast<std::uint8_t*>(trampoline.allocate(a_start.size() + JUMP.size() + sizeof(rest)));
-			std::memcpy(gateway, a_start.data(), a_start.size());
-			std::memcpy(gateway + a_start.size(), JUMP.data(), JUMP.size());
-			std::memcpy(gateway + a_start.size() + JUMP.size(), &rest, sizeof(rest));
-			a_original = reinterpret_cast<Fn>(gateway);
-			trampoline.write_branch<5>(a_entry, a_ours);
-			logs::info("Hooks: hooked the {}", a_what);
-			return true;
+			return EntryHook::Hook(a_entry, a_start, a_ours, a_original, "Players", a_what, "stand-ins may be held by poses");
 		}
 
 		bool HookIdlePick()

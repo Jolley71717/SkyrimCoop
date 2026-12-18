@@ -95,6 +95,10 @@ namespace PeaceRules
 		kTalk,    // start a conversation with it (Actor::InitiateDialogue)
 		kWatch,   // gather to watch it (Actor::InitiateSpectator: a brawl's crowd)
 		kFlee,    // flee from it (Actor::InitiateFlee)
+		kAttack,  // may it attack it at all (Actor::CanAttackActor, +68C060): asked of every member of a combat group
+		          // before a target joins the group's list (CombatGroup::AddTarget, +818870, by +818D90), the one list each
+		          // actor's target selector picks from (+8622E0); the way a creature's fight begins, which never asks
+		          // CheckValidTarget
 		kCount
 	};
 
@@ -109,6 +113,8 @@ namespace PeaceRules
 			return "watch";
 		case Ask::kFlee:
 			return "flee";
+		case Ask::kAttack:
+			return "attack";
 		default:
 			return "?";
 		}
