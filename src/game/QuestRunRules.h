@@ -172,6 +172,22 @@ namespace QuestRunRules
 			return it != quests.end() && it->second.live && it->second.stopping;
 		}
 
+		// Whether our game's start event of a_questId begins a run. The engine says a start only once it is done (the
+		// start event goes as the quest's start-up is over, SE 1.7.104 +53AD40), so the quest can be begun before its
+		// event: by the snapshot (it ran, still starting, as the world was said) or by Unbegun's catch-up. That start is
+		// the same one, not a new run. A radiant job whose stop is held begins a new run (its stop said first, StopNow).
+		[[nodiscard]] bool Begins(std::uint32_t a_questId) const { return !Live(a_questId) || Stopping(a_questId); }
+
+		// Whether a stage our game set of a shared quest waits for the quest's run: the quest is enabled and its run is
+		// not begun yet, so its start is under way (the engine sets the start-up stage before it says the start). Said
+		// after the run's start word (BeginRun says the stages seen so far), a friend starts the quest for the run with
+		// the host's references instead of by that stage (with its own picks).
+		[[nodiscard]] bool StageWaits(std::uint32_t a_questId, bool a_enabled) const { return a_enabled && !Live(a_questId); }
+
+		// Whether a quest that runs in our game (its start done) has no run: its start event was never heard (a start the
+		// sink did not see). The caller begins its run, as the event would have (polled).
+		[[nodiscard]] bool Unbegun(std::uint32_t a_questId, bool a_running) const { return a_running && !Live(a_questId); }
+
 		// Whether a_questId runs as the session's here (its stages reported), a stop held included.
 		[[nodiscard]] bool Live(std::uint32_t a_questId) const
 		{
@@ -235,6 +251,45 @@ namespace QuestRunRules
 		}
 		std::unordered_map<std::uint32_t, Quest> quests;
 		std::uint32_t                            counter = 0;
+	};
+
+	// A line about a quest's alias and a form (a location apart from the host's, a reference not loaded) said once while
+	// the game runs: the run's counts (Follower) start again with each run and each time the session's runs are heard
+	// anew (a load, a rejoin, the host's world new, each giving the same quest another run number), so a line kept by
+	// them alone came again and again for one quest (17 times in 37 minutes for one). The same quest, alias and form is
+	// the same fact in every run and session; the counts still count each run. At MAX keys, nothing more is said.
+	class SaidOnce
+	{
+	public:
+		static constexpr std::size_t MAX = 4096;
+
+		// True the first time in the session for that quest, alias and form.
+		bool First(std::uint32_t a_questId, std::uint32_t a_aliasId, std::uint32_t a_formId)
+		{
+			if (keys.size() >= MAX) {
+				return false;
+			}
+			return keys.insert({ a_questId, a_aliasId, a_formId }).second;
+		}
+		void                      Clear() { keys.clear(); }
+		[[nodiscard]] std::size_t Size() const { return keys.size(); }
+
+	private:
+		struct Key
+		{
+			std::uint32_t quest = 0;
+			std::uint32_t alias = 0;
+			std::uint32_t form = 0;
+			bool          operator==(const Key&) const = default;
+		};
+		struct Hash
+		{
+			std::size_t operator()(const Key& a_k) const noexcept
+			{
+				return std::hash<std::uint64_t>{}((std::uint64_t{ a_k.quest } << 32) | a_k.alias) ^ (std::hash<std::uint32_t>{}(a_k.form) * 0x9E3779B97F4A7C15ull);
+			}
+		};
+		std::unordered_set<Key, Hash> keys;
 	};
 
 	// ---- a friend's game: the host's runs, made here ---------------------------------------------------------------
