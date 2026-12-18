@@ -12,7 +12,9 @@
 #   1. Set-up of the mover's hands from its console and developer channel (as the console sets a scene up, said in the
 #      run): an iron sword, an iron shield, a hunting bow and iron arrows given (`player.additem`), Flames, Healing and
 #      Bound Bow taught (`player.addspell`), Unrelenting Force's first word taught and unlocked (`player.addshout`,
-#      `teachword`, `unlockword`); then each put in a hand, the quiver or the voice (`actions equip`). The set-up is read
+#      `teachword`, `unlockword`), ACTIONS_MAGICKA magicka (`player.setav magicka`, and `player.restoreav magicka`
+#      before each cast: Bound Bow costs more than a new character has); then each put in a hand, the quiver or the
+#      voice (`actions equip`). X is pressed only when the hands are not already as a leg wants them (a toggle). The set-up is read
 #      back from the mover's own game (its `actions` right=, left=, ammo=, voice=): one that did not take (a console
 #      command that did nothing, an equip the game refused) is a rig fault, never blamed on the sync, and ends that way.
 #      Then the watcher's stand-in holds the same within ACTIONS_WAIT (its `right=`, `left=`, `ammo=`: the id and 1
@@ -32,7 +34,9 @@
 #      The weapon drawn and put away is read on the stand-in itself (drawn=; a FAIL says its weaponState=, process=,
 #      responses=, equipLoad= and equipNudges=, and the run says its graph's weapon variables and active nodes), and a draw the stand-in had to be told again (drawFixes= up: the first did not hold) is a WARN.
 #   3. It deals nothing here: the mover walks up to the watcher's player with its virtual pad (`walkto` the stand-in of
-#      it, ACTIONS_REACH u; a walk that does not get there facing it is a rig fault), casts Flames at it (magicka spent,
+#      it, ACTIONS_REACH u), then turns and pitches its camera onto its chest with the right stick (`lookat <id> aim`,
+#      kept there until after the shout; a walk that does not get there, or a camera never within ACTIONS_AIM_OFF of
+#      it, is a rig fault), casts Flames at it (magicka spent,
 #      or a rig fault), then looses an arrow at it, then shouts at it. In the watcher's game, its stand-in cast
 #      (casts= up), its Flames' effects on the watcher's player were refused (magicRefused= up), its arrow hit
 #      (blows= up), and the watcher's player kept its health (hp=, within 1): each a FAIL if not; after the shout, its
@@ -47,7 +51,11 @@
 ACTIONS_WAIT=${ACTIONS_WAIT:-5}       # s: for the stand-in to hold or play what its friend does
 ACTIONS_SETTLE=${ACTIONS_SETTLE:-2}   # s: after a press, for the mover's graph to have taken it
 ACTIONS_REACH=${ACTIONS_REACH:-150}   # u: how near the mover walks to the watcher's player before it casts and shoots
-ACTIONS_FACE=${ACTIONS_FACE:-0.5}     # rad: how far off facing the watcher's player the mover may end its walk
+ACTIONS_AIM_OFF=${ACTIONS_AIM_OFF:-8}   # degrees: the mover's camera on the watcher's player's chest, either way, within this
+ACTIONS_AIM_WAIT=${ACTIONS_AIM_WAIT:-6} # s: for the right stick to bring the camera onto it (`lookat <id> aim`)
+ACTIONS_MAGICKA=${ACTIONS_MAGICKA:-1000}  # the mover's magicka (its base, set and filled from the console): Bound Bow costs
+                                          # more than a new character's 100, casts in a row drain it, and a cast the game
+                                          # refuses for want of magicka never begins (no graph event, no projectile)
 ACTIONS_SWORD=${ACTIONS_SWORD:-00012EB7}    # Skyrim.esm's Iron Sword
 ACTIONS_SHIELD=${ACTIONS_SHIELD:-00012EB6}  # Iron Shield
 ACTIONS_BOW=${ACTIONS_BOW:-00013985}        # Hunting Bow
@@ -117,8 +125,13 @@ act_setup() {
 	dc "$m" "console player.addshout $ACTIONS_SHOUT" >/dev/null
 	dc "$m" "console player.teachword $ACTIONS_WORD" >/dev/null
 	dc "$m" "console player.unlockword $ACTIONS_WORD" >/dev/null
-	say "actions: $m given a sword, a shield, a bow, arrows, Flames, Healing, Bound Bow and Unrelenting Force from its console (set-up; each read back as it is equipped)"
+	dc "$m" "console player.setav magicka $ACTIONS_MAGICKA" >/dev/null
+	act_fill "$m"
+	say "actions: $m given a sword, a shield, a bow, arrows, Flames, Healing, Bound Bow, Unrelenting Force and $ACTIONS_MAGICKA magicka from its console (set-up; each read back as it is equipped)"
 }
+
+# act_fill <who>: that player's magicka filled from its console before a cast (set-up; ACTIONS_MAGICKA says why)
+act_fill() { dc "$1" "console player.restoreav magicka $ACTIONS_MAGICKA" >/dev/null; }
 
 # act_shown <watcher> <hand|ammo|voice> <id> <label>: the watcher's stand-in holds the id there within ACTIONS_WAIT
 act_shown() {
@@ -180,12 +193,19 @@ act_draw_why() {
 	say "actions: $1's stand-in of player $id: $(dc "$1" graph "$id" weapon | head -c 1500)"
 	say "actions: $1's stand-in of player $id: $(dc "$1" graph "$id" active | head -c 1500)"
 }
-# act_draw <mover> <watcher> <label> <0|1>: X draws (1) or puts away (0) the mover's weapon; the stand-in follows
+# act_draw <mover> <watcher> <label> <0|1>: X draws (1) or puts away (0) the mover's weapon; the stand-in follows. X is
+# a toggle: hands already as wanted (a leg before ended early, a trigger drew them) are left so, not pressed the other
+# way (a failed Bound Bow left them raised, X then lowered them and Flames' trigger only drew them again)
 act_draw() {
-	local m=$1 w=$2 label=$3 want=$4 f0
+	local m=$1 w=$2 label=$3 want=$4 f0 now=0
 	f0=$(act_field "$w" drawFixes)
-	act_press "$m" "button x 100"
-	sleep "$ACTIONS_SETTLE"
+	act_own_drawn "$m" && now=1
+	if [ "$now" = "$want" ]; then
+		say "actions: $label: the $m's hands are $([ "$want" = 1 ] && echo out || echo away) already: X not pressed"
+	else
+		act_press "$m" "button x 100"
+		sleep "$ACTIONS_SETTLE"
+	fi
 	if [ "$want" = 1 ] && ! act_own_drawn "$m"; then rig_fault input "$label: the $m's press" "X left the $m's weapon away ($(dc "$m" where | grep -o 'flags=[^ ]*'))"; return 1; fi
 	if [ "$want" = 0 ] && act_own_drawn "$m"; then rig_fault input "$label: the $m's press" "X left the $m's weapon out"; return 1; fi
 	wait_until "$ACTIONS_WAIT" act_drawn "$w" "$want" && pass "$label: the $w's stand-in follows" "drawn=$want" || {
@@ -204,9 +224,11 @@ act_bound_bow() {
 	act_equip "$m" "$w" right "$ACTIONS_BOUND" "$m readies Bound Bow" || return 1
 	act_draw "$m" "$w" "$m raises its hands" 1 || return 1
 	rf0=$(act_field "$w" refusedForms)
+	act_fill "$m"
 	act_press "$m" "trigger r 1 2000"
 	if ! wait_until "$ACTIONS_WAIT" act_bound "$m"; then
-		rig_fault input "$m casts Bound Bow: the press" "no conjured weapon in the $m's hands ($(act_own "$(dc "$m" actions)" | grep -o 'right=.*'))"
+		rig_fault input "$m casts Bound Bow: the press" "no conjured weapon in the $m's hands ($(act_own "$(dc "$m" actions)" | grep -o 'magickaSpent=.*'))"
+		act_own_drawn "$m" && { act_press "$m" "button x 100"; sleep "$ACTIONS_SETTLE"; }   # hands down for the next leg
 		return 1
 	fi
 	bow=$(act_own_field "$m" right); arrow=$(act_own_field "$m" ammo)
@@ -222,29 +244,36 @@ act_bound_bow() {
 
 # ---- it deals nothing here ----
 
-# act_face_off <who>: how far (rad) that game's player faces from its stand-in of its friend (heading 0 is +y, clockwise)
-act_face_off() {
-	local p s h; p=$(pos_of "$1"); s=$(standin_at "$1"); h=$(field heading "$(dc "$1" where)")
-	[ -n "$p" ] && [ -n "$s" ] && is_num "$h" || return 0
-	angle_diff "$(awk -v a="$p" -v b="$s" 'BEGIN{split(a, p, " "); split(b, q, " "); printf "%.4f\n", atan2(q[1] - p[1], q[2] - p[2])}')" "$h"
+# act_aimed <who>: its camera is on what it looks at, both ways (`lookat`: off= and pitchOff= within ACTIONS_AIM_OFF)
+act_aimed() {
+	local r o p; r=$(dc "$1" lookat); o=$(field off "$r"); p=$(field pitchOff "$r")
+	is_num "$o" && is_num "$p" && _cmp "${o#-}" "<=" "$ACTIONS_AIM_OFF" && _cmp "${p#-}" "<=" "$ACTIONS_AIM_OFF"
 }
 
-# act_walk_near <mover> <watcher>: the mover walks with its virtual pad up to its stand-in of the watcher's player and
-# ends facing it; a walk that does not get there is a rig fault (false)
+# act_walk_near <mover> <watcher>: the mover walks with its virtual pad up to its stand-in of the watcher's player, then
+# turns and pitches its camera onto its chest with the right stick (`lookat <id> aim`, as damage.sh's dm_near) and keeps
+# it there until `lookat stop`: casts, arrows and shouts go where the camera looks, and a walk ends with the body turned
+# any way (the g3 run judged the body's heading: 1.4 and 1.8 rad off at 45 u). A walk that does not get there, or a
+# camera never on it, is a rig fault (false).
 act_walk_near() {
-	local m=$1 w=$2 label="$1 walks up to the $2's player" sid r k d off
+	local m=$1 w=$2 label="$1 walks up to the $2's player" sid r k d look
 	sid=$(field standin "$(dc "$m" standins)")
 	if ! [[ $sid =~ ^[0-9A-F]{8}$ ]] || [ "$sid" = 00000000 ]; then rig_fault state "$label" "the $m has no stand-in of the $w's player to walk to"; return 1; fi
+	dc "$m" "lookat stop" >/dev/null
 	r=$(dc "$m" "walkto $sid 0.5 $ACTIONS_REACH 20")
 	[[ $r == walking* ]] || { rig_fault input "$label" "the $m's walkto refused: $r"; return 1; }
 	for ((k = 0; k < 25; k++)); do [[ $(dc "$m" walkto) == "not walking"* ]] && break; sleep 1; done
-	still "$m"; sleep 1
-	d=$(dist2 "$(pos_of "$m")" "$(standin_at "$m")"); off=$(act_face_off "$m")
-	if ! is_num "$d" || [ "$d" -gt $((ACTIONS_REACH * 2)) ] || ! is_num "$off" || _cmp "$off" ">" "$ACTIONS_FACE"; then
-		rig_fault walk "$label" "the $m ended ${d:-?} u from the $w's player, ${off:-?} rad off facing it"
+	still "$m"
+	dc "$m" "lookat $sid aim" >/dev/null
+	wait_until "$ACTIONS_AIM_WAIT" act_aimed "$m"
+	look=$(dc "$m" lookat)
+	d=$(dist2 "$(pos_of "$m")" "$(standin_at "$m")")
+	if ! is_num "$d" || [ "$d" -gt $((ACTIONS_REACH * 2)) ] || ! act_aimed "$m"; then
+		rig_fault walk "$label" "the $m ended ${d:-?} u from the $w's player, its camera: ${look:-?} (within $ACTIONS_AIM_OFF degrees wanted)"
+		dc "$m" "lookat stop" >/dev/null
 		return 1
 	fi
-	pass "$label" "the $m is $d u from the $w's player, $off rad off facing it"
+	pass "$label" "the $m is $d u from the $w's player, its camera on it ($look)"
 }
 
 # act_harm_read <watcher>: "hp magicRefused casts blows damaged undone": the watcher's player's health and what its
@@ -275,6 +304,7 @@ act_harm() {
 	act_equip "$m" "$w" right "$ACTIONS_FLAMES" "$m readies Flames for the $w's player" || return 1
 	act_draw "$m" "$w" "$m raises its hands at the $w's player" 1 || return 1
 	read -r hp0 mr0 c0 b0 d0 u0 <<<"$(act_harm_read "$w")"
+	act_fill "$m"
 	g0=$(act_own_field "$m" magickaSpent)
 	act_press "$m" "trigger r 1 2500"
 	sleep "$ACTIONS_SETTLE"
@@ -327,7 +357,9 @@ actions_way() {
 	act_equip "$m" "$w" right "$ACTIONS_FLAMES" "$m readies Flames in the right hand" || return
 	act_equip "$m" "$w" left "$ACTIONS_HEAL" "$m readies Healing in the left hand" || return
 	act_draw "$m" "$w" "$m raises its hands" 1
+	act_fill "$m"
 	act_try "$m" "$w" "$m casts Flames (right, held)" cast "trigger r 1 1500"
+	act_fill "$m"
 	act_try "$m" "$w" "$m casts Healing (left, held)" cast "trigger l 1 1500"
 	act_draw "$m" "$w" "$m lowers its hands" 0
 	# at the watcher's player: it deals nothing there
@@ -340,6 +372,7 @@ actions_way() {
 	read -r hp mr _ _ d u <<<"$(act_harm_read "$w")"
 	act_unharmed "$m's shout: the $w's player keeps its health" "$hp0" "$hp" "$d0" "$d" "$u0" "$u"
 	act_up_by "$m's shout: its effects on the $w's player are refused (magicRefused=; a WARN: the shout may have missed)" "$mr0" "$mr" warn
+	dc "$m" "lookat stop" >/dev/null   # its camera was kept on the watcher's player since the walk up (act_walk_near)
 	act_own_drawn "$m" && act_press "$m" "button x 100"
 }
 
@@ -399,8 +432,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "proof: a cast's magicka" "$(act_proof 'seen=none magickaSpent=0.0' 'seen=none magickaSpent=12.0' cast)" "magicka spent 0.0 -> 12.0"
 	t "proof: stamina is not a cast's" "$(act_proof 'seen=none staminaSpent=0.0' 'seen=none staminaSpent=9.0' cast || echo none)" none
 	t "proof: nothing" "$(act_proof 'seen=attack:1 staminaSpent=1.0' 'seen=attack:1 staminaSpent=1.0' attack || echo none)" none
-	t "face: facing its stand-in" "$(pos_of() { echo '0 0 0'; }; standin_at() { echo '0 100 0'; }; dc() { echo 'heading=0.000'; }; act_face_off host)" "0.000"
-	t "face: its stand-in to the east, facing north" "$(pos_of() { echo '0 0 0'; }; standin_at() { echo '100 0 0'; }; dc() { echo 'heading=0.000'; }; act_face_off host)" "1.571"
 	t "harm read: the watcher's health and its stand-in's deeds" "$(dc() { echo "$A"; }; act_harm_read host)" "120.0 3 1 2 0 0.0"
 
 	# the step's way, both games faked: the mover's pad presses make its game do that kind (seen=, stamina and magicka
@@ -409,11 +440,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# hears none: the mod's), mute (heard and sent, the stand-in plays none), nohold (the stand-in never holds what its
 	# friend does), noequip (the mover's own hands never take the set-up: the rig's), handdraw (each draw the stand-in
 	# makes by hand), burn (the stand-in's Flames and arrow hurt the watcher's player, nothing refused), unbound (the
-	# watcher refuses the conjured bow and its arrows), farwalk (the walk to the watcher never gets there).
+	# watcher refuses the conjured bow and its arrows), farwalk (the walk to the watcher never gets there), noaim (the
+	# camera never comes onto the watcher's player), nofill (the console's magicka fill does nothing: a new character's
+	# 100 casts no Bound Bow). As in the game, a cast trigger with the hands down only raises them.
 	fake_actions() {
 		FA=$d/fa.$RANDOM; mkdir -p "$FA"; FA_MODE=$1
 		for k in attack power block bash bow cast shout draw; do echo 0 > "$FA/h_$k"; echo 0 > "$FA/s_$k"; echo 0 > "$FA/p_$k"; done
 		for k in drawn fixes stamina magicka bound walked refused casts magicRefused blows damaged; do echo 0 > "$FA/$k"; done
+		echo 100 > "$FA/mana"
 		echo 120 > "$FA/hp"
 		for k in right left ammo voice; do echo 00000000 > "$FA/$k"; echo 00000000 > "$FA/o_$k"; done
 		fa_by() { local k out=""; for k in attack power block bash bow cast shout draw; do [ "$(cat "$FA/$1_$k")" -gt 0 ] && out+="${out:+,}$k:$(cat "$FA/$1_$k")"; done; echo "${out:-none}"; }
@@ -425,6 +459,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		}
 		fa_flames_at() { [ "$(cat "$FA/walked")" = 1 ] || return 0; fa_inc casts; if [ "$FA_MODE" = burn ]; then fa_inc hp -10; else fa_inc magicRefused; fi; }
 		fa_arrow_at() { [ "$(cat "$FA/walked")" = 1 ] || return 0; fa_inc blows; [ "$FA_MODE" = burn ] && { fa_inc hp -5; fa_inc damaged; }; return 0; }
+		# fa_hands: a cast trigger with the hands down raises them (no cast): true when they were up
+		fa_hands() { [ "$(cat "$FA/drawn")" = 1 ] && return 0; echo 1 > "$FA/drawn"; fa_add draw; return 1; }
 		dc() { local v; case "$2" in
 			actions) if [ "$1" = vm ]; then
 					echo "actions hooked=$([ "$FA_MODE" = nohook ] && echo 0 || echo 1) recording=1 heard=1 byKind=$(fa_by h) sent=1 dropped=0 last=none seen=$(fa_by s) staminaSpent=$(cat "$FA/stamina").0 magickaSpent=$(cat "$FA/magicka").0 right=$(cat "$FA/o_right") left=$(cat "$FA/o_left") ammo=$(cat "$FA/o_ammo") voice=$(cat "$FA/o_voice") unnamed=0 bound=$(cat "$FA/bound") hp=100.0/100.0 | magicHooks character=1 player=1 | player 1 standin=FF000801 played=0 byKind=none refused=0 drawn=0 drawFixes=0 damaged=0 baseShouts=2/2"
@@ -441,20 +477,26 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			'pad trigger r 1 150') [ "$FA_MODE" = deaf ] && return
 				if [ -f "$FA/blocking" ]; then fa_add bash; fa_inc stamina 20; rm -f "$FA/blocking"; else fa_add attack; fi; echo ok ;;
 			'pad trigger r 1 1200') [ "$FA_MODE" = deaf ] || { fa_add power; fa_inc stamina 25; }; echo ok ;;
-			'pad trigger r 1 2000') [ "$FA_MODE" = deaf ] && return; fa_add cast; fa_inc magicka 30
+			'pad trigger r 1 2000') [ "$FA_MODE" = deaf ] && return
+				[ "$(cat "$FA/o_right")" = "$ACTIONS_BOUND" ] && [ "$(cat "$FA/mana")" -lt 150 ] && { echo ok; return; }   # too dear: no cast at all
+				fa_add cast; fa_inc magicka 30
 				if [ "$(cat "$FA/o_right")" = "$ACTIONS_BOUND" ]; then echo 1 > "$FA/bound"; echo 00058F60 > "$FA/o_right"; echo 0010B0A7 > "$FA/o_ammo"
 					if [ "$FA_MODE" = unbound ]; then fa_inc refused 2; echo 00000000 > "$FA/right"; echo 00000000 > "$FA/ammo"; else echo 00058F60 > "$FA/right"; echo 0010B0A7 > "$FA/ammo"; fi
 				fi; echo ok ;;
-			'pad trigger l 1 1500') [ "$FA_MODE" = deaf ] && return; if [ "$(cat "$FA/o_left")" = "$ACTIONS_HEAL" ]; then fa_add cast; fa_inc magicka 10; else fa_add block; fi; echo ok ;;
+			'pad trigger l 1 1500') [ "$FA_MODE" = deaf ] && return
+				if [ "$(cat "$FA/o_left")" = "$ACTIONS_HEAL" ]; then fa_hands && { fa_add cast; fa_inc magicka 10; }; else fa_add block; fi; echo ok ;;
 			'pad trigger l 1 2000') [ "$FA_MODE" = deaf ] || { touch "$FA/blocking"; fa_add block; }; echo ok ;;
 			'pad trigger r 1 1500') [ "$FA_MODE" = deaf ] && return
-				case $(cat "$FA/o_right") in "$ACTIONS_BOW"|00058F60) fa_add bow; fa_arrow_at ;; *) fa_add cast; fa_inc magicka 15 ;; esac; echo ok ;;
+				case $(cat "$FA/o_right") in "$ACTIONS_BOW"|00058F60) fa_add bow; fa_arrow_at ;; *) fa_hands && { fa_add cast; fa_inc magicka 15; } ;; esac; echo ok ;;
 			'pad trigger r 1 2500') [ "$FA_MODE" = deaf ] && return; fa_add cast; fa_inc magicka 25; fa_flames_at; echo ok ;;
 			'pad button rb 300') [ "$FA_MODE" = deaf ] || { fa_add shout; [ "$(cat "$FA/walked")" = 1 ] && [ "$FA_MODE" != burn ] && fa_inc magicRefused; }; echo ok ;;
 			standins) echo "players=1 | player 2 standin=FF000801 placed=1 dressed=1 at=(100,$([ "$(cat "$FA/walked")" = 1 ] && echo 300 || echo 2000),0) heading=3.142" ;;
 			where) echo "cell=00000000 world=0000003C pos=(100,200,0) heading=0.000 flags=0x0$(( $(cat "$FA/drawn") * 4 )) modal=0" ;;
 			walkto\ FF000801*) [ "$FA_MODE" = farwalk ] || echo 1 > "$FA/walked"; echo "walking to FF000801" ;;
 			walkto) echo 'not walking' ;;
+			'lookat FF000801 aim') echo 'looking off=30 pitchOff=10 on=none' ;;
+			lookat) if [ "$FA_MODE" = noaim ]; then echo 'looking off=40 pitchOff=20 on=none'; else echo 'looking off=2 pitchOff=-1 on=FF000801'; fi ;;
+			'console player.restoreav magicka '*) [ "$FA_MODE" = nofill ] || echo 1000 > "$FA/mana"; echo ran ;;
 			console*) echo ran ;;
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fa$RANDOM; mkdir -p "$A_OUT"; a_init fa >/dev/null; actions_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
@@ -479,6 +521,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a stand-in whose Flames and arrow hurt the watcher's player fails" "$(fake_actions burn | grep -o 'FAIL:[0-9]*')" "FAIL:3"
 	t "way: a conjured bow refused by the watcher fails" "$(fake_actions unbound | grep -o 'FAIL:[0-9]*')" "FAIL:3"
 	t "way: a walk to the watcher that never gets there is the rig's" "$(fake_actions farwalk | grep -o 'FAIL:[0-9]*\|RIG:[0-9]*' | tr '\n' ' ')" "RIG:1 "
+	t "way: a camera that never comes onto the watcher's player is the rig's" "$(fake_actions noaim | grep -o 'FAIL:[0-9]*\|RIG:[0-9]*' | tr '\n' ' ')" "RIG:1 "
+	# nofill: Bound Bow, too dear, is the rig's (one RIG); its leg puts the hands down, so the casts after it are made
+	# (the g3 run: X then lowered the hands it had left raised, and Flames' trigger only raised them): its 5 checks short
+	t "way: a Bound Bow the game will not cast is the rig's, and the casts after it are still made" "$(fake_actions nofill)" "PASS:40 RIG:1 "
+	# X is a toggle: hands already as wanted are not pressed the other way
+	t "draw: hands already out are not pressed again" "$(X=$d/x.$RANDOM; dc() { case "$2" in where) echo 'pos=(1,2,3) flags=0x04 modal=0' ;; 'pad button x 100') echo pressed >> "$X" ;; actions) echo "$A" ;; esac; }; ( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; act_draw vm host 'vm draws' 1 >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); cat "$X" 2>/dev/null)" "PASS "
 
 	# the step is wired into the harness: in STEPS before final, a session step, run by default
 	t "actions is a step" "$(case " $STEPS " in *" actions "*) echo yes ;; esac)" yes

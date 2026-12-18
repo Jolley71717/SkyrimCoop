@@ -12,15 +12,17 @@
 #   1. A horse by the mover: its `ride base` (a plain horse of Skyrim.esm) placed with the console's
 #      `player.placeatme <base> 1` (set-up: a horse made as the game ran, shared as the mover's own once it rides it).
 #      `ride find` must give that horse back (the same base, a runtime id), or nothing is ridden or deleted: a rig fault.
-#   2. The mover walks to within RIDE_REACH of it with its virtual pad, then turns its view with the right stick until
-#      its crosshair is on it (`ride find`: aimed=1; never on it is a rig fault), and presses A (the game's own
-#      activation: mounting). Not on it after RIDE_WAIT, or its ride never naming a shared mount (mount=none: the scan
+#   2. The mover walks to within RIDE_REACH of it with its virtual pad, then turns and pitches its view with the right
+#      stick (`lookat <id> aim`) until its crosshair is on it (`ride find`: aimed=1 within RIDE_AIM_WAIT; never on it is
+#      a rig fault), and presses A (the game's own activation: mounting). Not on it after RIDE_WAIT, or its ride never
+#      naming a shared mount (mount=none: the scan
 #      has not shared the horse), is a rig fault.
 #   3. At rest: in the watcher, the stand-in of the mover is a rider on the copy of the mover's horse (the same mount
 #      key), the engine has it on that mount and it counts as seated (seated=1 engineOn=1 onOther=0).
-#   4. It rides forward (the left stick, RIDE_GO ms), and the watcher's `ride` is read each second while it goes: the
+#   4. It rides forward (the left stick, RIDE_GO ms), and the watcher's `ride` is read every RIDE_SAMPLE ms while it goes: the
 #      copy of the horse must go RIDE_MOVED or more (else the carry is not tested: a rig fault), the stand-in stays
-#      seated in every sample, its largest gap= from its mount is at most RIDE_GAP (under the plugin's own put-back at
+#      seated in every sample, its largest gap= from its mount is at most RIDE_GAP above its gap= seated at rest (read
+#      once the engine is done seating it: busy=0; under the plugin's own put-back at
 #      150 u), and the plugin never put it back (holds= did not rise: the engine carried it). A quick put-on during the
 #      ride (quicks= rose) is a WARN: the engine had it on the mount but not in the saddle.
 #   5. Removal while seated (the class of the stand-in removal crash): when the VM watches, the VM saves (never the
@@ -28,9 +30,12 @@
 #      (releases= rose), no stray, and it is seated again after. Each way, the VM leaves while the mover still rides:
 #      both games live, no stray, the host's seated stand-in of the VM (when the VM rides) got off first; the VM joins
 #      again and the watcher's stand-in is seated again on the horse (the VM's new id and mount key when it rides).
-#   6. The mover presses A again (getting off). Not off after RIDE_WAIT is a rig fault. In the watcher, the stand-in is
-#      off too within RIDE_WAIT (no rider part, or on=0 engineOn=0).
-#   7. The horse goes (`<id>.disable`, then `markfordelete`, set-up).
+#   6. The mover presses A again (getting off) once its horse stands still (its player moves under 10 u in half a
+#      second) and the mount is done (getting=0). Not off after RIDE_WAIT is a rig fault. In the watcher, the stand-in
+#      is off too within RIDE_WAIT (no rider part, or on=0 engineOn=0).
+#   7. The horse goes (`<id>.disable`, then `markfordelete`, set-up), and never under its rider, whatever ended the way:
+#      a rider still on is got off by `player.dismountactor` (the console's own command, set-up), and one still on after
+#      that leaves the horse in the world, a rig fault (a horse deleted under its rider crashed a game in MountInteraction).
 # An NPC on a horse of the load order, each way (the mover's game runs the NPC):
 #   8. A person the mover runs near it that the watcher shows as a copy, and a horse reference of Skyrim.esm no one
 #      rides (`ride order`) brought to the watcher's player with the watcher's console `moveto player` (set-up), so
@@ -45,9 +50,13 @@
 
 RIDE_WAIT=${RIDE_WAIT:-10}            # s: for a ride to start or end in the mover's game, and to show in the watcher's
 RIDE_REACH=${RIDE_REACH:-130}         # u: the mover walks to within this of the horse before it mounts
-RIDE_TURNS=${RIDE_TURNS:-16}          # short turns of the view to put the crosshair on the horse (16 x 22 degrees: all round)
+RIDE_AIM_WAIT=${RIDE_AIM_WAIT:-8}     # s: for the right stick to bring the crosshair onto the horse (`lookat <id> aim`)
 RIDE_GO=${RIDE_GO:-4000}              # ms: the ride forward, read each second
-RIDE_GAP=${RIDE_GAP:-100}             # u: the stand-in from the copy of its horse while it rides (the plugin puts it back at 150)
+RIDE_GAP=${RIDE_GAP:-50}              # u: how much further from the copy of its horse the stand-in may be while it rides than
+                                      # seated at rest. gap= is the rider's and the mount's positions apart, the saddle's
+                                      # height and more: 109 to 130 u at rest in the g3 run, so a limit on gap= itself (100)
+                                      # failed a rider in its seat. The plugin puts one back past 150 (holds=, judged too).
+RIDE_SAMPLE=${RIDE_SAMPLE:-500}       # ms: the ride read this often (four reads a second apart missed too much)
 RIDE_MOVED=${RIDE_MOVED:-300}         # u: the copy of the horse goes at least this far in the ride, or the carry is not tested
 RIDE_NPC_WAIT=${RIDE_NPC_WAIT:-20}    # s: for the NPC's horse to go to its rider's game
 
@@ -105,13 +114,47 @@ rd_npc_seated() { rd_seated_in "$(rd_rider_npc "$(dc "$1" ride)" "$2")"; }
 rd_npc_off() { rd_off_in "$(rd_rider_npc "$(dc "$1" ride)" "$2")"; }
 rd_aimed() { [ "$(rd_find "$(dc "$1" 'ride find 600')" aimed)" = 1 ]; }
 rd_walk_over() { [[ $(dc "$1" walkto) == "not walking"* ]]; }
+# rd_settled <who> <player id>: that game's stand-in of the player is seated and the engine is done seating it (busy=0)
+rd_settled() { local p; p=$(rd_rider "$(dc "$1" ride)" "$2"); rd_seated_in "$p" && [ "$(field busy "$p")" = 0 ]; }
 # rd_owner <who> <NPC key>: who runs it, as that game's book says
 rd_owner() { npc_col "$(npc_rows "$(dc "$1" 'npcs list')")" "$2" 2; }
 rd_run_by() { [ "$(rd_owner "$1" "$2")" = "$3" ]; }
 rd_run_by_both() { rd_run_by host "$1" "$2" && rd_run_by vm "$1" "$2"; }
 
-# rd_gone <mover> <horse id>: the horse placed for the step goes (set-up)
+# rd_gone <mover> <horse id>: the horse placed for the step goes (set-up). Never call it while a player rides it: the
+# engine keeps the rider's mount links (MountInteraction) to a deleted horse and the game later crashes reading them
+# (a host crashed 100 s after a disable and markfordelete under its rider). rd_leave gets the rider off first.
 rd_gone() { dc "$1" "console $2.disable" >/dev/null; dc "$1" "console $2.markfordelete" >/dev/null; }
+# rd_still <who>: its player has not moved 10 u in half a second (a horse at a standstill under it)
+rd_still() { local a b d; a=$(pos_of "$1"); sleep 0.5; b=$(pos_of "$1"); d=$(dist2 "$a" "$b"); is_num "$d" && [ "$d" -le 10 ]; }
+# rd_dismount <mover>: A again (the game's own activation dismounts a mounted player), pressed once the horse stands
+# still and the mount is done (getting=0); true once its ride says on=0
+rd_dismount() {
+	local m=$1
+	still "$m"; dc "$m" 'lookat stop' >/dev/null
+	wait_until "$RIDE_WAIT" rd_still "$m" >/dev/null
+	wait_until "$RIDE_WAIT" rd_getting_done "$m" >/dev/null
+	dc "$m" 'pad button a' >/dev/null
+	wait_until "$RIDE_WAIT" rd_on "$m" 0
+}
+rd_getting_done() { [ "$(field getting "$(rd_ours "$(dc "$1" ride)")")" = 0 ]; }
+# rd_leave <mover> <horse id> <label>: the horse goes, its rider off it first. A rider A did not get off is got off with
+# the console's DismountActor (set-up: the game's own command; its handler reads as +36A6D0, "The actor is not mounted"); a
+# rider still on then (or a ride that can't be read) leaves the horse where it is, a rig fault: never deleted under it.
+rd_leave() {
+	local m=$1 horse=$2 label=$3
+	if ! rd_on "$m" 0; then
+		if ! rd_dismount "$m"; then
+			dc "$m" 'console player.dismountactor' >/dev/null
+			if ! wait_until "$RIDE_WAIT" rd_on "$m" 0; then
+				rig_fault input "$label: the $m's player is off its horse before the horse goes (set-up)" "A and the console's DismountActor left it on ($(rd_ours "$(dc "$m" ride)")): the horse $horse is left in the world, not deleted under its rider"
+				return 1
+			fi
+			say "ride: the $m's player got off by the console's DismountActor (set-up), A did not get it off"
+		fi
+	fi
+	rd_gone "$m" "$horse"
+}
 
 # The mover's id after a rejoin (ride_rejoin sets it: the VM's id is new).
 RD_ID=""
@@ -181,7 +224,7 @@ ride_rejoin() {
 
 # ride_way <mover> <watcher>
 ride_way() {
-	local m=$1 w=$2 label="ride ($1 rides, $2 watches)" base r found horse hbase hx hy i id mkey part part0 seatedBy n seatedN gapMax g moved q0 h0 q1 h1
+	local m=$1 w=$2 label="ride ($1 rides, $2 watches)" base r found horse hbase hx hy i id mkey part part0 seatedBy n seatedN gapMax g moved q0 h0 q1 h1 rest
 	id=$(field player "$(dc "$m" 'session status')")
 	# 1. a horse by the mover
 	base=$(rd_base "$(dc "$m" 'ride base')")
@@ -209,23 +252,24 @@ ride_way() {
 	r=$(dc "$m" "walkto $hx $hy 0.5 $RIDE_REACH 30")
 	[[ $r == walking* ]] && wait_until 35 rd_walk_over "$m"
 	still "$m"
-	for ((i = 0; i < RIDE_TURNS; i++)); do
-		rd_aimed "$m" && break
-		dc "$m" 'pad stick r 0.5 0 150' >/dev/null; sleep 0.4
-	done
-	if ! rd_aimed "$m"; then
-		rig_fault input "$label: the $m's crosshair on its horse (set-up)" "$(dc "$m" 'ride find 600')"
-		rd_gone "$m" "$horse"; return
+	# the right stick turns and pitches the camera onto it (`lookat <id> aim`, as damage.sh's dm_near): turns alone kept
+	# the walk's pitch, and at 125 u the crosshair went over the horse in every turn of the g3 run (aimed=0)
+	dc "$m" "lookat $horse aim" >/dev/null
+	if ! wait_until "$RIDE_AIM_WAIT" rd_aimed "$m"; then
+		rig_fault input "$label: the $m's crosshair on its horse (set-up)" "$(dc "$m" 'ride find 600'); camera: $(dc "$m" lookat)"
+		dc "$m" 'lookat stop' >/dev/null
+		rd_leave "$m" "$horse" "$label"; return
 	fi
 	dc "$m" 'pad button a' >/dev/null
+	sleep 1; dc "$m" 'lookat stop' >/dev/null
 	if ! wait_until "$RIDE_WAIT" rd_on "$m" 1; then
 		rig_fault input "$label: the $m's player gets on its horse (A on it; set-up)" "$(rd_ours "$(dc "$m" ride)")"
-		rd_gone "$m" "$horse"; return
+		rd_leave "$m" "$horse" "$label"; return
 	fi
 	# its ride names the horse once the scan (every 250 ms) has shared it
 	if ! mkey=$(wait_until "$RIDE_WAIT" rd_mkey "$m"); then
 		rig_fault state "$label: the $m's horse is shared once it rides it (its ride names a mount key)" "$(rd_ours "$(dc "$m" ride)")"
-		dc "$m" 'pad button a' >/dev/null; sleep 3; rd_gone "$m" "$horse"; return
+		rd_leave "$m" "$horse" "$label"; return
 	fi
 	say "ride: the $m's player rides $mkey ($(rd_ours "$(dc "$m" ride)"))"
 
@@ -243,13 +287,14 @@ ride_way() {
 		fail "$label: the $w seats it on its copy of the $m's horse (mount=$mkey)" "the $w has mount=$(field mount "$part") mountHere=$(field mountHere "$part")"
 	fi
 
-	# 4. the ride: carried by the engine, read each second while the horse goes
+	# 4. the ride: carried by the engine, read every RIDE_SAMPLE ms while the horse goes
 	if rd_seated_in "$part"; then
-		part0=$part; q0=$(field quicks "$part0"); h0=$(field holds "$part0")
+		wait_until "$RIDE_WAIT" rd_settled "$w" "$id" && part=$(rd_rider "$(dc "$w" ride)" "$id")
+		part0=$part; q0=$(field quicks "$part0"); h0=$(field holds "$part0"); rest=$(field gap "$part0")
 		dc "$m" "pad stick l 0 1 $RIDE_GO" >/dev/null
-		n=$((RIDE_GO / 1000)); seatedN=0; gapMax=""
+		n=$((RIDE_GO / RIDE_SAMPLE)); seatedN=0; gapMax=""
 		for ((i = 0; i < n; i++)); do
-			sleep 1
+			sleep "$(awk -v ms="$RIDE_SAMPLE" 'BEGIN { printf "%.3f", ms / 1000 }')"
 			part=$(rd_rider "$(dc "$w" ride)" "$id")
 			rd_seated_in "$part" || continue
 			seatedN=$((seatedN + 1)); g=$(field gap "$part")
@@ -259,7 +304,7 @@ ride_way() {
 		moved=$(rd_moved "$part0" "$part")
 		q1=$(field quicks "$part"); h1=$(field holds "$part")
 		if ! is_num "$moved" || [ "$moved" -lt "$RIDE_MOVED" ]; then
-			rig_fault input "$label: the $m's horse goes forward under its rider (for the carry check)" "its copy in the $w's game went ${moved:-?} u in $n s (want $RIDE_MOVED u): $(cut -c1-200 <<<"$part")"
+			rig_fault input "$label: the $m's horse goes forward under its rider (for the carry check)" "its copy in the $w's game went ${moved:-?} u in $RIDE_GO ms (want $RIDE_MOVED u): $(cut -c1-200 <<<"$part")"
 		else
 			say "ride: the $w's copy of the horse went $moved u while the $m rode"
 			if [ "$seatedN" = "$n" ]; then
@@ -268,9 +313,13 @@ ride_way() {
 				fail "$label: riding, the $w's stand-in stays seated on its mount (each of $n samples)" "seated in $seatedN of $n: $(cut -c1-200 <<<"$part")"
 			fi
 			if [ "$seatedN" -gt 0 ]; then
-				expect_le "$label: riding, the $w's stand-in is in its saddle (largest gap= of $seatedN samples)" "$gapMax" "$RIDE_GAP" u
+				if is_num "$rest" && is_num "$gapMax"; then
+					expect_le "$label: riding, the $w's stand-in stays in its saddle (largest gap= of $seatedN samples over its $rest u seated at rest)" "$(awk -v a="$gapMax" -v b="$rest" 'BEGIN { printf "%.0f", a - b }')" "$RIDE_GAP" u
+				else
+					fail "$label: riding, the $w's stand-in stays in its saddle (largest gap= of $seatedN samples over its gap seated at rest)" "no gap read (at rest: ${rest:-none}, riding: ${gapMax:-none})"
+				fi
 			else
-				fail "$label: riding, the $w's stand-in is in its saddle (largest gap= of the samples)" "no sample seated"
+				fail "$label: riding, the $w's stand-in stays in its saddle (largest gap= of the samples over its gap seated at rest)" "no sample seated"
 			fi
 			if is_num "$h0" && is_num "$h1" && [ "$h1" -le "$h0" ]; then
 				pass "$label: riding, the engine carries the $w's stand-in (never put back by the plugin: holds=)" "holds=$h0 -> $h1"
@@ -295,11 +344,10 @@ ride_way() {
 		fail "$label: a seated stand-in for the save and leave checks" "the $w's stand-in is not seated: those checks are not made"
 	fi
 
-	# 6. off again
-	dc "$m" 'pad button a' >/dev/null
-	if ! wait_until "$RIDE_WAIT" rd_on "$m" 0; then
-		rig_fault input "$label: the $m's player gets off its horse (A again; set-up)" "$(rd_ours "$(dc "$m" ride)")"
-		rd_gone "$m" "$horse"; return
+	# 6. off again: A once the horse stands still (rd_dismount); not off is the press's, and the horse goes only once off
+	if ! rd_dismount "$m"; then
+		rig_fault input "$label: the $m's player gets off its horse (A again, the horse still; set-up)" "$(rd_ours "$(dc "$m" ride)")"
+		rd_leave "$m" "$horse" "$label"; return
 	fi
 	if wait_until "$RIDE_WAIT" rd_off "$w" "$id"; then
 		pass "$label: the $w's stand-in gets off with its friend" "$(rd_counts "$(dc "$w" ride)")"
@@ -308,7 +356,7 @@ ride_way() {
 	fi
 
 	# 7. the horse goes
-	rd_gone "$m" "$horse"
+	rd_leave "$m" "$horse" "$label"
 }
 
 # ride_npc_way <mover> <watcher>: a person the mover runs rides a horse of the load order
@@ -431,21 +479,24 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "npc pick: the nearest person the mover runs and the watcher shows; no child, creature or spawn" "$(rd_npc_pick "$ROWS_M" "$ROWS_W" 2 "0 0 0")" "0001A001 0001A001"
 	t "npc pick: none the watcher shows" "$(rd_npc_pick "$ROWS_M" "" 2 "0 0 0")" ""
 
-	# The player way, both games faked: the mover's console places a horse, its view turns onto it (aimed after a few
-	# turns), A gets it on and off; the watcher's stand-in follows as the plugin would, its copy of the horse going on
+	# The player way, both games faked: the mover's console places a horse, its view turns onto it (`lookat`: aimed after
+	# it), A gets it on and off; the watcher's stand-in follows as the plugin would, its copy of the horse going on
 	# each read while the mover rides. The save and the rejoin are faked apart (below). FR_MODE: ok, nobase (no horse
 	# base: the rig's), otherhorse (ride find gives a horse of another base: the rig's), noaim (the rig's), nomount (A
 	# does not get it on: the rig's), unshared (its ride names no mount: the rig's), stood (the horse does not go: the
 	# rig's), noseat (the stand-in is never seated), wrongmount (seated on another mount), far (out of its saddle while it
-	# rides), held (the plugin put it back while it rode), quick (a quick put-on while it rode: a WARN), stuckon (it stays
+	# rides; seat: as far as at rest, a saddle's height), noff (A does not get it off), stuck (nothing gets it off), held (the plugin put it back while it rode), quick (a quick put-on while it rode: a WARN), stuckon (it stays
 	# on after its friend got off), unseated (seated at rest, off its mount while its friend rides).
 	fake_ride() {
 		FR=$d/fr.$RANDOM; mkdir -p "$FR"; FR_MODE=$1
-		echo 0 > "$FR/placed"; echo 0 > "$FR/turns"; echo 0 > "$FR/on"; echo 0 > "$FR/rode"; echo 0 > "$FR/reads"; echo 0 > "$FR/keeps"
+		echo 0 > "$FR/placed"; echo 0 > "$FR/turns"; echo 0 > "$FR/on"; echo 0 > "$FR/rode"; echo 0 > "$FR/reads"; echo 0 > "$FR/keeps"; echo 0 > "$FR/gone"
 		dc() { local on rode part gap seated eng mk reads mx q h; case "$1 $2" in
 			"vm session status") echo "role=client connection=up welcomed=1 player=2 host=0 players=2" ;;
 			"vm ride base") [ "$FR_MODE" = nobase ] && echo "base none" || echo "base=00068D5C" ;;
 			"vm console player.placeatme 00068D5C 1") echo 1 > "$FR/placed"; echo ran ;;
+			"vm console FF000AB0.disable") [ "$(cat "$FR/on")" = 1 ] && echo 2 > "$FR/gone" || echo 1 > "$FR/gone"; echo ran ;;
+			"vm console player.dismountactor") [ "$FR_MODE" != stuck ] && echo 0 > "$FR/on"; echo ran ;;
+			"vm where") echo "pos=(500,600,0)" ;;
 			"vm console "*) echo ran ;;
 			"vm ride find 600")
 				if [ "$(cat "$FR/placed")" = 1 ]; then
@@ -454,10 +505,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				else echo "mount none"; fi ;;
 			"vm walkto "[0-9]*) echo "walking to (500,600)" ;;
 			*" walkto") echo "not walking; last: arrived" ;;
-			"vm pad stick r"*) echo $(( $(cat "$FR/turns") + 1 )) > "$FR/turns"; echo ok ;;
+			"vm lookat FF000AB0 aim") echo 3 > "$FR/turns"; echo "looking off=0 pitchOff=0 on=none" ;;
 			"vm pad stick l"*) echo 1 > "$FR/rode"; echo ok ;;
 			"vm pad button a")
-				if [ "$(cat "$FR/on")" = 1 ]; then echo 0 > "$FR/on"; elif [ "$FR_MODE" != nomount ]; then echo 1 > "$FR/on"; fi
+				if [ "$(cat "$FR/on")" = 1 ]; then [ "$FR_MODE" = noff ] || [ "$FR_MODE" = stuck ] || echo 0 > "$FR/on"
+				elif [ "$FR_MODE" != nomount ]; then echo 1 > "$FR/on"; fi
 				echo ok ;;
 			"vm ride")
 				on=$(cat "$FR/on"); mk=none; [ "$on" = 1 ] && [ "$FR_MODE" != unshared ] && mk=FF000AB0@2
@@ -470,7 +522,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				if [ "$on" = 1 ]; then
 					seated=1; eng=1; gap=14; mk=FF000AB0@2; mx=$((500 + 150 * reads)); q=0; h=0
 					case "$FR_MODE" in
-						noseat) seated=0; eng=0 ;; wrongmount) mk=FF000AB1@2 ;; far) [ "$rode" = 1 ] && gap=130 ;; stood) mx=500 ;;
+						noseat) seated=0; eng=0 ;; wrongmount) mk=FF000AB1@2 ;; far) [ "$rode" = 1 ] && gap=130 ;; seat) gap=130 ;; stood) mx=500 ;;
 						held) h=$reads ;; quick) [ "$rode" = 1 ] && q=1 ;; unseated) [ "$rode" = 1 ] && { seated=0; eng=0; } ;;
 					esac
 					part=" | rider player=2 on=1 mount=$mk mountHere=FF0009AA riderHere=FF0008AE engineOn=$eng onOther=0 busy=0 seated=$seated rounds=0 tried=activate seatedBy=activate givenUp=0 gap=$gap quicks=$q holds=$h dismounts=0 sender=2 handover=0 heard=1 mx=$mx my=600"
@@ -478,13 +530,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				echo "ours on=0 mount=none mountActor=00000000 getting=0 said=0 sent=0$part | rides sent=0 heard=2 notBelieved=0 lacked=0 activates=1 consoles=0 quicks=0 dismounts=0 holds=0 releases=0" ;;
 			*) echo ok ;; esac; }
 		( ride_save() { echo 1 > "$FR/keeps"; }; ride_rejoin() { echo 1 > "$FR/keeps"; RD_ID=2; }
-			A_OUT=$d/fr$RANDOM; mkdir -p "$A_OUT"; a_init fr >/dev/null; ride_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; [ "$(cat "$FR/keeps")" = 1 ] && echo -n "kept" )
+			A_OUT=$d/fr$RANDOM; mkdir -p "$A_OUT"; a_init fr >/dev/null; ride_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; [ "$(cat "$FR/keeps")" = 1 ] && echo -n "kept"; case $(cat "$FR/placed")$(cat "$FR/gone") in 10) echo -n " left" ;; 12) echo -n " UNDER" ;; esac )
 	}
 	# ok: seated (1), on the copy of the mover's horse (1), stays seated (1), in its saddle (1), carried (1), off (1); the
 	# save and rejoin run (kept)
 	t "way: all of it works" "$(fake_ride ok)" "PASS:6 kept"
 	t "way: no horse base is the rig's, and nothing else is tried" "$(fake_ride nobase)" "RIG:1 "
-	t "way: a horse found of another base is the rig's, and is not ridden" "$(fake_ride otherhorse)" "RIG:1 "
+	t "way: a horse found of another base is the rig's, and is neither ridden nor deleted" "$(fake_ride otherhorse)" "RIG:1  left"
 	t "way: a crosshair never on the horse is the rig's" "$(fake_ride noaim)" "RIG:1 "
 	t "way: a mover A does not mount is the rig's" "$(fake_ride nomount)" "RIG:1 "
 	t "way: a ride that never names its horse is the rig's" "$(fake_ride unshared)" "RIG:1 "
@@ -494,11 +546,18 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a stand-in never seated fails" "$(fake_ride noseat)" "FAIL:2 PASS:2 "
 	t "way: a stand-in seated on another mount fails" "$(fake_ride wrongmount)" "FAIL:1 PASS:5 kept"
 	t "way: a stand-in out of its saddle while it rides fails" "$(fake_ride far)" "FAIL:1 PASS:5 kept"
+	# seat: 130 u from its mount at rest and riding (the g3 run: rider and mount positions are a saddle's height apart)
+	t "way: a stand-in as far from its mount riding as seated at rest passes" "$(fake_ride seat)" "PASS:6 kept"
 	t "way: a stand-in the plugin put back while it rode fails" "$(fake_ride held)" "FAIL:1 PASS:5 kept"
 	t "way: a quick put-on while it rode is a WARN" "$(fake_ride quick)" "PASS:6 WARN:1 kept"
 	t "way: a stand-in still on after its friend got off fails" "$(fake_ride stuckon)" "FAIL:1 PASS:5 kept"
 	# unseated: stays seated (1), its saddle (1: no sample seated), no save or rejoin (1)
 	t "way: a stand-in that falls off while its friend rides fails" "$(fake_ride unseated)" "FAIL:3 PASS:4 "
+	# noff: A does not get it off (the rig's), the console's DismountActor does, and the horse goes only then
+	t "way: a rider A leaves on is got off by the console before its horse goes" "$(fake_ride noff)" "PASS:5 RIG:1 kept"
+	# stuck: neither gets it off: two rig faults, and the horse is left in the world, never deleted under its rider
+	t "way: a rider no one gets off keeps its horse (never deleted under it)" "$(fake_ride stuck)" "PASS:5 RIG:2 kept left"
+	t "way: a horse no one mounted goes" "$(fake_ride nomount)" "RIG:1 "
 
 	# The save and the rejoin with a seated stand-in, both games faked. FK_MODE: ok, norelease (the save took the
 	# stand-in out still seated), stray (a stray after the save), noseat (not seated again after the save), rejoinoff

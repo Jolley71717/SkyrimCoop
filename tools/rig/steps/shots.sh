@@ -24,7 +24,9 @@
 #        - the shout (Unrelenting Force, RB): a cone, in both games.
 #      For each: the mover's game said it (its `shots` ours byKind= of that kind went up). When it said none, the
 #      mover's graph is asked whether the press did anything (its `actions` heard byKind=): it did, and nothing was
-#      said, is a FAIL; it did nothing is the press's (a rig fault, which ends that way). Then the watcher launched that
+#      said, is a FAIL; it did nothing is the press's (a rig fault, which ends that way), and so is a cast its graph
+#      began that spent no magicka (`actions` magickaSpent=: it never left the hand; each cast is given its magicka
+#      first, actions.sh's act_fill). Then the watcher launched that
 #      kind from its stand-in (`shots` theirs byKind=) within SHOTS_WAIT: FAIL if not. Nothing flies twice: for each
 #      one-shot press (an arrow, a bolt, a fire-and-forget spell, the dual cast) the watcher launched exactly one
 #      (theirs launched= up by 1) and saw exactly one launch of its own fly (flying oursSeen= up by 1: a native of the
@@ -143,17 +145,22 @@ sh_exactly_one() {
 # that kind, and the watcher launches it from its stand-in of the mover; one of a one-shot kind (sh_once) exactly once.
 # False when it did not (SH_RIG=1: the press's).
 sh_try() {
-	local m=$1 w=$2 label=$3 kind=$4 ak=$5 s0 l0 h0 s1 h1 a0 o0; shift 5
+	local m=$1 w=$2 label=$3 kind=$4 ak=$5 s0 l0 h0 s1 h1 a0 o0 g0 g1; shift 5
 	SH_RIG=0
+	[ "$ak" = cast ] && act_fill "$m"
 	s0=$(sh_count "$m" ours "$kind"); l0=$(sh_count "$w" theirs "$kind"); h0=$(act_heard "$m" "$ak")
-	a0=$(sh_get "$w" theirs launched); o0=$(sh_get "$w" flying oursSeen)
+	a0=$(sh_get "$w" theirs launched); o0=$(sh_get "$w" flying oursSeen); g0=$(act_own_field "$m" magickaSpent)
 	act_press "$m" "$@"
 	sleep "$SHOTS_SETTLE"
 	s1=$(sh_count "$m" ours "$kind")
 	if ! is_num "$s0" || ! is_num "$s1" || [ "$s1" -le "$s0" ]; then
-		h1=$(act_heard "$m" "$ak")
-		if is_num "$h0" && is_num "$h1" && [ "$h1" -gt "$h0" ]; then
-			fail "$label: the $m's game says the shot" "its graph heard the $ak ($h0 -> $h1), and no $kind was said ($s0 -> $s1; $(sh_part "$(dc "$m" shots)" ours | cut -c1-200))"
+		h1=$(act_heard "$m" "$ak"); g1=$(act_own_field "$m" magickaSpent)
+		if [ "$ak" = cast ] && is_num "$h0" && is_num "$h1" && [ "$h1" -gt "$h0" ] && is_num "$g0" && is_num "$g1" && ! act_more "$g0" "$g1"; then
+			# the graph began a cast that never left the hand (it spent nothing): no projectile to say, the scene's
+			SH_RIG=1
+			rig_fault input "$label: the $m's cast" "its graph heard the cast ($h0 -> $h1) but it spent no magicka ($g0 -> $g1): it never left the hand, so no $kind was made"
+		elif is_num "$h0" && is_num "$h1" && [ "$h1" -gt "$h0" ]; then
+			fail "$label: the $m's game says the shot" "its graph heard the $ak ($h0 -> $h1), magicka spent $g0 -> $g1, and no $kind was said ($s0 -> $s1; $(sh_part "$(dc "$m" shots)" ours | cut -c1-200))"
 		else
 			SH_RIG=1
 			rig_fault input "$label: the $m's press" "its graph heard no $ak ($h0 -> $h1) and no $kind was said ($s0 -> $s1)"
@@ -228,6 +235,7 @@ sh_dual() {
 	act_equip "$m" "$w" right "$spell" "$m readies $spell in the right hand" || { SH_RIG=1; return 1; }
 	act_equip "$m" "$w" left "$spell" "$m readies $spell in the left hand" || { SH_RIG=1; return 1; }
 	act_draw "$m" "$w" "$m raises both hands" 1 || { SH_RIG=1; return 1; }
+	act_fill "$m"
 	d0=$(sh_get "$m" ours dual); l0=$(sh_get "$w" theirs dual)
 	a0=$(sh_get "$w" theirs launched); o0=$(sh_get "$w" flying oursSeen)
 	act_press "$m" "trigger l 1 1500" "trigger r 1 1500"
@@ -275,6 +283,7 @@ sh_harm() {
 		warn "$label: it reaches the $w's player" "no hit on it (hits onPlayer $p0 -> $p, health taken $d0 -> $d): a miss, so its harm was not tried; hp $hp0 -> $hp"
 	fi
 	act_draw "$m" "$w" "$label: the $m puts the bow away" 0
+	dc "$m" "lookat stop" >/dev/null   # its camera was kept on the watcher's player since the walk up (act_walk_near)
 }
 _sh_more_f() { is_num "$1" && is_num "$2" && _cmp "$2" '>' "$1"; }
 
@@ -563,17 +572,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the watcher), nocrossbow (no crossbow in the load order: a WARN), nodual (the two triggers make two casts, no dual:
 	# a WARN), lostdual (a dual said, launched as a single), harm (the watcher's player loses health to the stand-in's
 	# arrow), miss (the arrow hits nothing: a WARN), twice (a native taken for ours flies too: two launches seen for
-	# each one-shot press), nonative (the stand-in's replays launch nothing of their own: a WARN).
+	# each one-shot press), nonative (the stand-in's replays launch nothing of their own: a WARN), nomana (a cast the
+	# graph began spends no magicka and launches nothing: the rig's, never the mod's).
 	fake_shots() {
 		FS=$d/fs.$RANDOM; mkdir -p "$FS"; FS_MODE=$1
 		for k in arrow missile flame beam lobber cone; do echo 0 > "$FS/o_$k"; echo 0 > "$FS/t_$k"; done
-		for k in bow cast shout sent launched seen natives odual tdual left hp_lost onplayer; do echo 0 > "$FS/$k"; done
+		for k in bow cast shout sent launched seen natives odual tdual left hp_lost onplayer mana; do echo 0 > "$FS/$k"; done
 		echo none > "$FS/right"; echo none > "$FS/lefthand"
 		fs_by() { local k out=""; for k in arrow missile flame beam lobber cone; do [ "$(cat "$FS/$1_$k")" -gt 0 ] && out+="${out:+,}$k:$(cat "$FS/$1_$k")"; done; echo "${out:-none}"; }
 		fs_inc() { echo $(( $(cat "$FS/$1") + ${2:-1} )) > "$FS/$1"; }
 		fs_kind_of() { case $1 in "$ACTIONS_BOW"|0200F19F) echo arrow ;; 00000A01) echo missile ;; 00000A02) echo flame ;; 00000A03) echo beam ;; 00000A04) echo lobber ;; *) echo none ;; esac; }
 		fs_shot() {  # fs_shot <kind> <graph kind> [dual]: the mover's game launches it
 			fs_inc "$2"
+			if [ "$2" = cast ]; then [ "$FS_MODE" = nomana ] && return; fs_inc mana 10; fi
 			[ "$FS_MODE" = unsaid ] && return
 			fs_inc "o_$1"; fs_inc sent; [ "${3:-}" = dual ] && fs_inc odual
 			[ "$FS_MODE" = unshown ] && return
@@ -595,7 +606,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				echo "shots active=1 hooked=$hooked | ours seen=1 sent=$(cat "$FS/sent") byKind=$(fs_by o) npc=0 dual=$(cat "$FS/odual") coalesced=0 dropped=0 | theirs in=0 launched=0 byKind=none dual=0 | hits hit=0 onPlayer=0 again=0 againOnPlayer=0 | natives ended=0 survived=0 | flying oursSeen=0 live=0 | aim left=0.0 | hook firsts=1" ;;
 			"host shots")
 				echo "shots active=1 hooked=7/7 | ours seen=0 sent=0 byKind=none npc=0 dual=0 | theirs in=1 launched=$(cat "$FS/launched") byKind=$(fs_by t) dual=$(cat "$FS/tdual") launchFailed=0 | hits hit=$(cat "$FS/onplayer") onPlayer=$(cat "$FS/onplayer") again=0 againOnPlayer=0 | natives ended=$(cat "$FS/natives") survived=0 | flying oursSeen=$(cat "$FS/seen") live=0 | aim left=0.0 | hook firsts=0" ;;
-			"vm actions") echo "actions hooked=1 byKind=bow:$(cat "$FS/bow"),cast:$(cat "$FS/cast"),shout:$(cat "$FS/shout") | player 1 standin=FF000801" ;;
+			"vm actions") echo "actions hooked=1 byKind=bow:$(cat "$FS/bow"),cast:$(cat "$FS/cast"),shout:$(cat "$FS/shout") magickaSpent=$(cat "$FS/mana").0 | player 1 standin=FF000801" ;;
 			"host actions") echo "actions hooked=1 byKind=none hp=$((120 - $(cat "$FS/hp_lost"))).0/120.0 | player 2 standin=FF0008AE magicRefused=0 casts=0 blows=0 damaged=0 undone=0.0" ;;
 			"vm shots find crossbow") [ "$FS_MODE" = nocrossbow ] && echo "none: no crossbow or bolt in the load order" || echo 'weapon=0200F19F ammo=0200CAB9 name="Crossbow"' ;;
 			"vm shots find missile") echo 'spell=00000A01 projectile=00000B01 kind=missile casting=ff shout=0 name="Bolt"' ;;
@@ -633,6 +644,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a dual cast launched as a single fails" "$(fake_shots lostdual)" "FAIL:1 PASS:25 "
 	t "way: a stand-in's arrow that hurts the watcher's player fails" "$(fake_shots harm)" "FAIL:1 PASS:26 "
 	t "way: a stand-in's arrow that hits nothing is a WARN, not a PASS" "$(fake_shots miss)" "PASS:25 WARN:1 "
+	# nomana: the arrow and the bolt (3 each), then the missile's cast spent nothing: the rig's, and ends the way
+	t "way: a cast that spent no magicka is the rig's, never the mod's, and ends the way" "$(fake_shots nomana)" "PASS:7 RIG:1 "
 	# twice: the arrow, the bolt, the missile, the rune, the dual and the arrow at the watcher each seen twice (6)
 	t "way: a native taken for ours (two fly for one press) fails" "$(fake_shots twice)" "FAIL:6 PASS:21 "
 	t "way: replays that launch no native of their own are a WARN" "$(fake_shots nonative)" "PASS:26 WARN:1 "

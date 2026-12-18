@@ -16,7 +16,9 @@
 #
 # Each way (the mover swims, the watcher's stand-in of it is read), both players outside near each other:
 #   1. Water deep enough to swim in near the mover (its `swim find`: the nearest point where the water is SWIM_DEPTH
-#      deeper than the land, there and all round it; none is a rig fault, and SWIM_SPOT="x y" names one).
+#      deeper than the land, there and all round it; none within SWIM_RADIUS looks again out to SWIM_WIDE, the most
+#      `swim find` reads (WaterRules::MAX_RADIUS: two cells, inside the five by five loaded round the player); none
+#      then is a rig fault, and SWIM_SPOT="x y" names one).
 #   2. The watcher walks to within SWIM_WATCH of it and the mover walks to within SWIM_ARRIVE of it, both with their
 #      virtual pads (walkto): the game's own swimming. A mover that is not swimming there is a rig fault.
 #   3. A stroke forward (the left stick): the watcher's stand-in is shown swimming (friendSwims=1 swimming=1 shown=w,
@@ -44,6 +46,7 @@
 #   floated a stand-in off its depth in all (refloats=) and the engine's last move of it (drift=).
 
 SWIM_RADIUS=${SWIM_RADIUS:-4096}        # u: how far `swim find` looks from the mover
+SWIM_WIDE=${SWIM_WIDE:-8192}            # u: the second look when none is that near (the g3 run: none in 4096 of Riverwood)
 SWIM_SPOT=${SWIM_SPOT:-}                # "x y": water to swim in, when the scene has none within SWIM_RADIUS (outside)
 SWIM_WAIT=${SWIM_WAIT:-10}              # s: for the game to say a player swims, and a state to reach the other game
 SWIM_ARRIVE=${SWIM_ARRIVE:-80}          # u: the mover walks to within this of the spot (deep all round it: swim find)
@@ -218,6 +221,10 @@ swim_way() {
 		say "swim: the water named by SWIM_SPOT: ($x,$y)"
 	else
 		f=$(dc "$m" "swim find $SWIM_RADIUS")
+		if [ -z "$(sw_spot "$f")" ] && [ "$SWIM_WIDE" -gt "$SWIM_RADIUS" ]; then
+			say "swim: no water deep enough within $SWIM_RADIUS u ($(field looked "$f") points read): looking out to $SWIM_WIDE u"
+			f=$(dc "$m" "swim find $SWIM_WIDE")
+		fi
 		read -r x y <<<"$(sw_spot "$f")"
 		if [ -z "$y" ]; then
 			rig_fault state "$label: water to swim in near the scene (set-up)" "swim find: ${f:0:160}; SWIM_SPOT=\"x y\" names a lake's or a river's deep water near $SMOKE_CELL"
@@ -417,7 +424,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# The step's way, both games faked: the mover walks into the water at the spot and swims there, dives when its view
 	# is down and its left stick pushed, comes up when its view is up, walks out at where it began; the watcher's
 	# stand-in follows as the plugin would, its body drawn tipping with its friend's. Its console moves the NPCs it runs
-	# into the water, where the watcher's copies of them swim; a fish's copy is always there. FW_MODE: ok, nospot (no
+	# into the water, where the watcher's copies of them swim; a fish's copy is always there. FW_MODE: ok, far (none within
+	# 4096 u, found by the look out to 8192), nospot (no
 	# water near: the rig's), dry (the spot is not water the mover swims in: the rig's), noshow (the stand-in is never
 	# shown swimming), nocontrol (the stand-in's engine never has it swimming), jitter (at rest the engine moves it off
 	# its depth every frame), refused (its graph turns the swim events away: given up), float (under water the stand-in
@@ -445,7 +453,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			echo "$out | copy 0002B000 base=00023ABA walks=0 runnerSwims=0 shown=- under=0 engineSwimming=0 charState=5 swimTaken=$ft swimRefused=0 swimGivenUp=0 refloats=0 drift=0 z=-300 runnerZ=-300 depthErr=0"
 		}
 		dc() { local s u v z fz fu pt tk gu sh sw cs es tip ob sb rf; case "$1 $2" in
-			"vm swim find"*) [ "$FW_MODE" = nospot ] && echo "none radius=4096 looked=3217 from=(0,0)" || echo "spot=(2000,1000) depth=240 dist=2236 radius=4096 looked=310 from=(0,0)" ;;
+			"vm swim find 8192") [ "$FW_MODE" = nospot ] && echo "none radius=8192 looked=12853 from=(0,0)" || echo "spot=(2000,1000) depth=240 dist=2236 radius=8192 looked=12853 from=(0,0)" ;;
+			"vm swim find"*) [ "$FW_MODE" = nospot ] || [ "$FW_MODE" = far ] && echo "none radius=4096 looked=3217 from=(0,0)" || echo "spot=(2000,1000) depth=240 dist=2236 radius=4096 looked=310 from=(0,0)" ;;
 			*" walkto "[0-9-]*)
 				set -- "$1" ${2#walkto }; echo "$2 $3" > "$FW/$1"
 				if [ "$1" = vm ]; then
@@ -493,6 +502,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# down (1), angle (1), body (1); came up (1), level (1); copies: two NPCs x shown, engine, events, refloat rate (8),
 	# the fish told nothing (1); out (1), took both (1), none given up (1): 25
 	t "way: all of it works" "$(fake_swim ok)" "PASS:25 "
+	t "way: water only past SWIM_RADIUS is found by the wider look" "$(fake_swim far)" "PASS:25 "
 	t "way: no water near is the rig's, and nothing else is tried" "$(fake_swim nospot)" "RIG:1 "
 	t "way: a spot the mover does not swim in is the rig's" "$(fake_swim dry)" "RIG:1 "
 	# noshow: not shown swimming (1); the rest of it holds (its engine, depth, body), and out of the water it is not
