@@ -74,8 +74,131 @@ namespace StandInRules
 		return false;
 	}
 
+	// ---- a hand's cast, as the game runs it ----
+
+	// The game casts a hand's spell through that hand's magic caster, never through a graph event alone (SE 1.7.104): the
+	// player's attack press asks the caster for the cast (the attack block handler +7B3FE0 / +7B1FB0, then
+	// MagicCaster's request +5CA260: the caster's state 1, then ActorMagicCaster::RequestCastImpl +5BF370, which sets the
+	// graph's bWantCastLeft/Right). The graph answers that with its BeginCast annotation, whose handler (+7CC870) starts
+	// the charge only for a caster in state 1, and the caster itself then does the hand's actions, each picking its event
+	// by Skyrim.esm's idles: its charge ActionLeft/RightAttack (StartChargeImpl +5BF420: "MLh_SpellAimedStart",
+	// "MLh_SpellSelfConcentrationStart", "MLh_WardStart", "DualMagic_SpellAimedStart", ...), its ready ActionLeft/RightReady
+	// ("M?h_SpellReady_Event", +5BF500), its cast ActionLeft/RightRelease ("M?h_SpellRelease_Event", +5BF5C0) and its end or
+	// interruption ActionLeft/RightInterrupt ("M?h_Equipped_Event", +5BF6A0; the action table at +20B4850). So those events,
+	// played bare on a stand-in whose caster was never asked, find its graph where no cast began, and it turns them all
+	// away (rig: a friend's Healing held, 2 cast events and the hand's end refused both ways). A friend's cast step is
+	// played on the stand-in's own caster instead, the game's way, and its own caster sends its graph the events.
+	enum class CastHand : std::uint8_t
+	{
+		kLeft,
+		kRight,
+		kDual,  // both hands, one spell (the left caster, dual: Actor +6D6930)
+	};
+
+	enum class CastStep : std::uint8_t
+	{
+		kStart,      // the charge's event: the hand's cast was asked for
+		kReady,      // a fire-and-forget spell charged, held ready
+		kRelease,    // let go (fire and forget), or a held one's stream begun
+		kInterrupt,  // the hand back to holding its spell: the cast ended or broken off
+	};
+
+	struct CastPlay
+	{
+		CastHand hand = CastHand::kLeft;
+		CastStep step = CastStep::kStart;
+		bool operator==(const CastPlay&) const = default;
+	};
+
+	// A friend's graph event as a hand's cast step, or none (any other event, played bare as before). Any case.
+	[[nodiscard]] inline std::optional<CastPlay> CastPlayOf(std::string_view a_event)
+	{
+		const auto startsWith = [&](std::string_view a_part) {
+			return a_part.size() <= a_event.size() && NpcRules::SameName(a_event.substr(0, a_part.size()), a_part);
+		};
+		const auto endsWith = [&](std::string_view a_rest, std::string_view a_part) {
+			return a_part.size() <= a_rest.size() && NpcRules::SameName(a_rest.substr(a_rest.size() - a_part.size()), a_part);
+		};
+		CastHand         hand{};
+		std::string_view rest;
+		if (startsWith("MLh_")) {
+			hand = CastHand::kLeft;
+			rest = a_event.substr(4);
+		} else if (startsWith("MRh_")) {
+			hand = CastHand::kRight;
+			rest = a_event.substr(4);
+		} else if (startsWith("DualMagic_")) {
+			// A dual cast is the left caster's: only its start is the dual's own event; it readies, releases and ends as
+			// the left hand.
+			rest = a_event.substr(10);
+			return rest.size() > 5 && endsWith(rest, "Start") ? std::optional{ CastPlay{ CastHand::kDual, CastStep::kStart } } : std::nullopt;
+		} else {
+			return std::nullopt;
+		}
+		if (NpcRules::SameName(rest, "Equipped_Event")) {
+			return CastPlay{ hand, CastStep::kInterrupt };
+		}
+		if (NpcRules::SameName(rest, "SpellReady_Event")) {
+			return CastPlay{ hand, CastStep::kReady };
+		}
+		if (NpcRules::SameName(rest, "SpellRelease_Event")) {
+			return CastPlay{ hand, CastStep::kRelease };
+		}
+		if (rest.size() > 5 && endsWith(rest, "Start")) {
+			return CastPlay{ hand, CastStep::kStart };
+		}
+		return std::nullopt;
+	}
+
+	// A magic caster's state, the game's numbers (MagicCaster +0x30; CommonLib names few of them): asked for (1), charging
+	// to ready (2), ready (3), starting its cast (4), charging a held one (5), casting (6), then its end (7 to 9).
+	inline constexpr std::uint32_t kCasterNone = 0;
+	inline constexpr std::uint32_t kCasterReady = 3;
+	inline constexpr std::uint32_t kCasterEnding = 7;
+
+	enum class CastDo : std::uint8_t
+	{
+		kAsk,        // ask its caster for the cast (+5CA260, or the dual one +6D6930)
+		kCast,       // a ready fire-and-forget one let go: its caster's cast started (+5CDC00), as the player's release does
+		kInterrupt,  // its caster's cast broken off (MagicCaster::InterruptCast, +5CAAE0): its caster sends the hand's end
+		kShown,      // its own caster is already there or gets there by itself: played
+		kWait,       // not there yet (still charging): turned away for now, tried again (ACTION_RETRY)
+		kBare,       // its caster has nothing under way to take it: the event played bare on its graph, as before (its
+		             // answer counted); so is any cast step of a hand that holds no spell
+	};
+
+	// What a friend's cast step does to the stand-in's caster for that hand, by its state now. A held (concentration) spell
+	// goes from its charge straight into its cast (+5BF500), and the player's release breaks it off (+7B3FE0, states 5
+	// and 6); a fire-and-forget one waits ready (3) for the release, which starts its cast (+5CDC00), and ends by itself
+	// once cast, its caster sending the hand's end (+5BF6A0).
+	[[nodiscard]] constexpr CastDo CastDoOf(CastStep a_step, std::uint32_t a_state, bool a_held)
+	{
+		const bool idle = a_state == kCasterNone;
+		const bool before = a_state > kCasterNone && a_state < kCasterReady;  // asked, charging to ready
+		const bool going = a_state >= kCasterReady && a_state <= kCasterEnding;
+		switch (a_step) {
+		case CastStep::kStart:
+			return idle ? CastDo::kAsk : CastDo::kShown;
+		case CastStep::kReady:
+			return idle ? CastDo::kBare : CastDo::kShown;
+		case CastStep::kRelease:
+			if (a_state == kCasterReady && !a_held) {
+				return CastDo::kCast;
+			}
+			if (before || (a_state == kCasterReady && a_held)) {
+				return CastDo::kWait;
+			}
+			return going ? CastDo::kShown : CastDo::kBare;
+		case CastStep::kInterrupt:
+			// The hand is back already (its own cast ended, its own caster sent the end), a fire-and-forget cast let go
+			// ends by itself, and one ending ends: shown. One broken off before it was let go, and a held one, are ended.
+			return idle || a_state > kCasterEnding || (!a_held && going && a_state > kCasterReady) ? CastDo::kShown : CastDo::kInterrupt;
+		}
+		return CastDo::kBare;
+	}
+
 	// The most telling word first: a power bash is a bash, a bow's attack a bow's, a shout a shout (its cast is the
-	// voice's), a spell put in a hand a draw.
+	// voice's), a hand's cast step a cast (CastPlayOf), a spell put in a hand a draw.
 	[[nodiscard]] inline Act ActOf(std::string_view a_event)
 	{
 		// (a paired idle's own event begins "pa_": PairRules::RoleOf)
@@ -96,6 +219,9 @@ namespace StandInRules
 		}
 		if (Has(a_event, "block")) {
 			return Act::kBlock;
+		}
+		if (CastPlayOf(a_event)) {
+			return Act::kCast;  // a hand's cast step, its end ("MLh_Equipped_Event") too: not a draw
 		}
 		if (Has(a_event, "equip")) {
 			return Act::kDraw;
