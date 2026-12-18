@@ -1512,7 +1512,18 @@ namespace WorldObjects
 		}
 		logs::info("World: the developer channel has our player use {:08X}", ref->GetFormID());
 		// The stack's own count, as the game passes it (+1648F0 into +2F11B0): with 0, a dropped stack gives nothing.
-		return ref->ActivateRef(player, 0, nullptr, ref->extraList.GetCount(), false) ? "used" : "error: the game refused it";
+		// A reference whose script blocks its activation (BlockActivation: ExtraFlags bit 0, read by +172810) is used
+		// all the same: +2F11B0 queues its activate event for the scripts (+2FA990) and returns false, having skipped
+		// only the game's own handling (an ore vein's, a harvest's). The rig counts what the event did (refs: uses=).
+		const bool blocked = ref->IsActivationBlocked();
+		if (ref->ActivateRef(player, 0, nullptr, ref->extraList.GetCount(), false)) {
+			return "used";
+		}
+		if (blocked) {
+			logs::info("World: {:08X} blocks its activation: its activate event went to its scripts alone", ref->GetFormID());
+			return "used";
+		}
+		return "error: the game refused it";
 	}
 
 	std::string Scripts(std::string_view a_args)

@@ -32,7 +32,7 @@
 #   6. Both are put back in the harness's cell (coc).
 
 DOORS_CELL=${DOORS_CELL:-RiverwoodSleepingGiantInn}  # plain doors, the inn's load door, containers
-DOORS_MECH_CELL=${DOORS_MECH_CELL:-BleakFallsBarrow01}
+DOORS_MECH_CELL=${DOORS_MECH_CELL:-BleakFallsBarrow01}  # Bleak Falls Temple (CELL 000371DE): its three Pillars 000AA8CB-CD (defaultPuzzlePillarScript)
 DOORS_MECH_NAME=${DOORS_MECH_NAME:-Pillar}           # the mechanism's name as the line has it (spaces as _)
 DOORS_LOCK=${DOORS_LOCK:-50}                         # the console lock's number: adept (the wire's level 2)
 DOORS_NEAR=${DOORS_NEAR:-1800}                       # u: how far from each player the doors and containers are looked for
