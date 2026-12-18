@@ -80,7 +80,41 @@ namespace Conversations
 			}
 		};
 		Sink sink;
-		bool installed = false;
+
+		// The actor our player activated last, and when (TalkRules::TalkTarget): its greeting begins on that activation,
+		// before the Dialogue Menu is open with it. The event comes on the main thread; kept under queueLock all the same.
+		std::uint32_t     activated = 0;  // under queueLock
+		Clock::time_point activatedAt{};  // under queueLock
+
+		class ActivateSink : public RE::BSTEventSink<RE::TESActivateEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				if (!a_event || !a_event->objectActivated || !a_event->actionRef) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				const auto by = a_event->actionRef->As<RE::Actor>();
+				const auto actor = a_event->objectActivated->As<RE::Actor>();
+				// Our player's activation of a living actor while standing (a sneak's opens its pockets: no talk).
+				if (!by || !by->IsPlayerRef() || by->IsSneaking() || !actor || actor->IsPlayerRef() || actor->IsDead()) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				std::lock_guard lock{ queueLock };
+				activated = actor->GetFormID();
+				activatedAt = Clock::now();
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		ActivateSink activateSink;
+		bool         installed = false;
+
+		// The actor our player activated last, and how long ago (0: none).
+		std::pair<std::uint32_t, Clock::duration> Activated(Clock::time_point a_now)
+		{
+			std::lock_guard lock{ queueLock };
+			return { activated, activated != 0 ? a_now - activatedAt : Clock::duration::zero() };
+		}
 
 		// ---- what is counted (the dev line `talk`) -----------------------------------------------------------------------
 
@@ -97,7 +131,8 @@ namespace Conversations
 			std::uint64_t endsOther = 0;    // an end of another topic info than the line's: not its end
 			std::uint64_t topicUnlisted = 0;  // a picked topic not found in the menu's lists: not read
 			std::uint64_t topicBusy = 0;      // the menu's lock held elsewhere: the topic read next tick
-			std::uint64_t menuNoSpeaker = 0;  // a Dialogue Menu open with no speaker (MenuTopicManager::speaker): not ours to claim
+			std::uint64_t menuNoSpeaker = 0;  // a Dialogue Menu open with no speaker (MenuTopicManager::speaker)
+			std::uint64_t noSpeakerShut = 0;  // such a menu shut as the engine shuts one (TalkRules::Speakerless)
 			// friends' lines
 			std::uint64_t heard = 0;        // an NPC's lines
 			std::uint64_t heardTalker = 0;  // the talker's own (the topics they pick)
@@ -147,6 +182,7 @@ namespace Conversations
 		OpenLine                   openLine;     // our NPC's last line, until its end is said
 		bool                       wasOpen = false;
 		bool                       speakerless = false;  // this menu was counted in menuNoSpeaker
+		TalkRules::Speakerless     noSpeakerMenu;        // a menu with no speaker: shut, its NPC still claimed a while
 		bool                       startedByPlayer = false;
 		const void*                pickedDialogue = nullptr;  // the topic last picked (or there when the menu opened): compared only
 		std::optional<std::string> pickedText;                // its text (none: not read when the menu opened)
@@ -307,6 +343,14 @@ namespace Conversations
 			const auto high = a_actor ? a_actor->GetHighProcess() : nullptr;
 			const auto text = high ? high->voiceSubtitle.c_str() : nullptr;
 			return text ? std::string{ text } : std::string{};
+		}
+
+		// Whether the actor is saying a line now: its voice not done (Actor boolBits kVoiceFileDone, 0x100), which
+		// Actor::UpdateInDialogue (+68CC00) clears as it says a response (+68D490) and UpdateSoundCallBack (+68E150) and
+		// StopCurrentDialogue (+6A1630) set again once it is over. The sister project goes by the same edge (IsTalking).
+		bool Talking(RE::Actor* a_actor)
+		{
+			return a_actor && !a_actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kVoiceFileDone);
 		}
 
 		// The response the engine is saying with that text: its info, its number (from 1) and its recording's path.
@@ -522,6 +566,27 @@ namespace Conversations
 			}
 		}
 
+		// The Dialogue Menu shut as the engine shuts it (+98E450): kHide with a BSUIMessageData whose flag (+0x20) is set,
+		// which the menu (DialogueMenu::ProcessMessage +92A5A0) plays out (StartHideMenu) before it asks to go (+92AC00,
+		// kHide with no data); its close event then has the MenuTopicManager end the talk with its speaker, if any
+		// (+5EE850, shutMenu). A kHide with no data is that last step alone: the menu goes without its own close.
+		void ShutMenu()
+		{
+			NoteThread();
+			RE::BSUIMessageData::SendUIBoolMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, true);
+		}
+
+		// The NPC a menu with no speaker was for: the menu's last speaker (MenuTopicManager::lastSpeaker), else the actor
+		// our player activated just now (TalkRules::TalkTarget). 0: none known.
+		std::uint32_t SpeakerlessNpc(RE::MenuTopicManager* a_topics, Clock::time_point a_now)
+		{
+			if (const auto last = a_topics->lastSpeaker.get(); last && last->As<RE::Actor>() && !last->IsPlayerRef()) {
+				return last->GetFormID();
+			}
+			const auto [id, since] = Activated(a_now);
+			return TalkRules::TalkTarget(0, id, since);
+		}
+
 		void FrameTalk(const SendFn& a_send, Clock::time_point a_now)
 		{
 			const auto topics = Topics();
@@ -550,6 +615,14 @@ namespace Conversations
 			if (!open) {
 				speakerless = false;
 			}
+			// A menu with no speaker is shut at once: nothing in it can be said or picked (TalkRules::Speakerless). Its NPC
+			// is claimed meanwhile, so the session's answer that another player talks with it is heard as ever (Answered).
+			if (noSpeakerMenu.Frame(open, partner != nullptr, open && !partner ? SpeakerlessNpc(topics, a_now) : 0, a_now)) {
+				++counts.noSpeakerShut;
+				logs::info("Talk: the Dialogue Menu open with no speaker is shut (its NPC {:08X} claimed a while)", noSpeakerMenu.Claimed(a_now));
+				ShutMenu();
+			}
+			const auto speakerlessClaim = partnerId == 0 ? noSpeakerMenu.Claimed(a_now) : 0;
 			if (open && !wasOpen) {
 				// A talk begins: our player's (a greeting of the NPC's is not; Answered leaves that one running), and the
 				// topic there when the menu opened is no line of this talk (its pointer compared only; its text when read).
@@ -564,7 +637,7 @@ namespace Conversations
 				picked = *read;  // kept for the linger: the goodbye's recording is found in the copy
 			}
 
-			for (const auto& say : claimer.Frame(partnerId, a_now)) {
+			for (const auto& say : claimer.Frame(partnerId != 0 ? partnerId : speakerlessClaim, a_now)) {
 				a_send(Protocol::Encode(Protocol::Talk{ say.ref, say.on }));
 				++counts.talks;
 			}
@@ -603,7 +676,10 @@ namespace Conversations
 			}
 
 			// The NPC's lines: the one we talk with, or the one whose goodbye is still said.
-			const auto who = claimer.Current() != 0 ? claimer.Current() : claimer.Lingering();
+			// (none for a menu that had no speaker: its NPC is claimed, nothing of it is said)
+			const auto who = speakerlessClaim != 0 && claimer.Current() == speakerlessClaim ? 0
+			               : claimer.Current() != 0                                       ? claimer.Current()
+			                                                                              : claimer.Lingering();
 			if (who != watched) {
 				if (openLine.seq != 0 && openLine.speaker == watched) {
 					SayEnd(a_send);  // the conversation was left: a line still said ends here
@@ -618,7 +694,7 @@ namespace Conversations
 				return;  // a talking activator, a thing: no process, no subtitle to read (docs/DESIGN.md, "Not yet")
 			}
 			const auto text = SubtitleOf(actor);
-			if (watch.Read(text, a_now)) {
+			if (watch.Read(text, a_now, Talking(actor))) {
 				SayNpcLine(actor, text, a_send, a_now);
 			}
 		}
@@ -918,13 +994,13 @@ namespace Conversations
 				"installed={} us={} menu={} partner={:08X} current={:08X} lingering={:08X} granted={} busy={} holder={} started={} said={} playerLines={} ends={} "
 				"talks={} lastSaid={:08X} heard={} subtitled={} noticed={} dropped={} voiced={} missing={} unplayed={} silent={} far={} noSpeaker={} repeats={} "
 				"tooMany={} busyRefused={} busyClosed={} sounds={} cutLong={} cutCrowded={} cutEnded={} subUp={} subsOff={} lastHeard={:08X} lastFrom={} audio={} "
-				"offmain={} events={} eventsDropped={} lastPicked={:08X} heardTalker={} lastHeardTalker={:08X} primed={} endsOther={} topicUnlisted={} topicBusy={} noSpeakerMenu={}",
+				"offmain={} events={} eventsDropped={} lastPicked={:08X} heardTalker={} lastHeardTalker={:08X} primed={} endsOther={} topicUnlisted={} topicBusy={} noSpeakerMenu={} noSpeakerShut={}",
 				installed ? 1 : 0, ourId, DialogueOpen() ? 1 : 0, partner ? partner->GetFormID() : 0, claimer.Current(), claimer.Lingering(), claimer.Granted() ? 1 : 0,
 				claimer.Busy() ? 1 : 0, claimer.Holder(), startedByPlayer ? 1 : 0, counts.said, counts.playerLines, counts.ends, counts.talks, lastSaid, counts.heard,
 				counts.subtitled, counts.noticed, counts.dropped, counts.voiced, counts.missing, counts.unplayed, counts.silent, counts.farAway, counts.noSpeaker,
 				counts.repeats, counts.tooMany, counts.busyRefused, counts.busyClosed, sounds.Kept(), counts.cutLong, counts.cutCrowded, counts.cutEnded, up.size(),
 				subtitlesOff ? 1 : 0, lastHeard, lastFrom, AudioOn() ? 1 : 0, counts.offMain, eventsSeen.load(), dropped, lastPicked, counts.heardTalker, lastHeardTalker,
-				counts.primed, counts.endsOther, counts.topicUnlisted, counts.topicBusy, counts.menuNoSpeaker);
+				counts.primed, counts.endsOther, counts.topicUnlisted, counts.topicBusy, counts.menuNoSpeaker, counts.noSpeakerShut);
 		}
 	}
 
@@ -939,6 +1015,7 @@ namespace Conversations
 			return false;
 		}
 		events->AddEventSink<RE::TESTopicInfoEvent>(&sink);
+		events->AddEventSink<RE::TESActivateEvent>(&activateSink);
 		installed = true;
 		logs::info("Talk: watching the dialogue's topic events; conversations are read each tick");
 		return true;
@@ -1056,18 +1133,23 @@ namespace Conversations
 		}
 		++counts.busyClosed;
 		logs::info("Talk: player {} talks with {:08X}: our talk with it is ended", a_answer.holderId, a_answer.ref);
-		NoteThread();
-		// Shut as the engine shuts it (+98E450): kHide with a BSUIMessageData whose flag (+0x20) is set, which the menu
-		// (DialogueMenu::ProcessMessage +92A5A0) plays out (StartHideMenu) before it asks to go (+92AC00, kHide with no
-		// data); its close event then has the MenuTopicManager end the talk with its speaker (+5EE850, shutMenu). A kHide
-		// with no data is that last step alone: the menu goes without its own close.
-		RE::BSUIMessageData::SendUIBoolMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, true);
+		// Shut as the engine shuts it (ShutMenu), unless a menu with no speaker was shut already (TalkRules::Speakerless).
+		if (DialogueOpen()) {
+			ShutMenu();
+		}
 		const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_answer.ref);
 		std::string holder = RemotePlayers::NameOf(a_answer.holderId);
 		if (holder.empty()) {
 			holder = Text::Get("talk.another");
 		}
 		Notice(Text::Format("talk.busy", { { "name", NameOfRef(ref) }, { "player", holder } }));
+	}
+
+	std::uint32_t TalkTarget()
+	{
+		const auto partner = Partner();
+		const auto [id, since] = Activated(Clock::now());
+		return TalkRules::TalkTarget(partner ? partner->GetFormID() : 0, id, since);
 	}
 
 	void Left(std::uint32_t a_playerId)
@@ -1090,6 +1172,7 @@ namespace Conversations
 		openLine = {};
 		begins.Clear();
 		picked = {};
+		noSpeakerMenu.Clear();
 		(void)TakeQueue();
 	}
 
@@ -1098,6 +1181,7 @@ namespace Conversations
 		EndEverything();
 		hearing.Clear();
 		claimer.Clear();
+		noSpeakerMenu.Clear();
 		watch.Clear();
 		watched = 0;
 		openLine = {};
