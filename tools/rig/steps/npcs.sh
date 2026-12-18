@@ -437,6 +437,9 @@ npcs_fight() {
 	shield_off "$runner" "$NPC_FIGHT_HEALTH"
 }
 
+# npcs_hands_out <who>: that game's player has its hands out (where's flags, kWeaponDrawn 0x04; actions.sh's act_own_drawn)
+npcs_hands_out() { local f; f=$(field flags "$(dc "$1" where)"); [[ $f =~ ^0x[0-9a-fA-F]+$ ]] && [ $(( f & 4 )) -ne 0 ]; }
+
 # npcs_look <who> <-0.5 down|0.5 up>: NPC_LOOK_DOWN short pushes of the right stick that way (drops.sh's look down)
 npcs_look() { local i; for ((i = 0; i < NPC_LOOK_DOWN; i++)); do dc "$1" "pad stick r 0 $2 250" >/dev/null; sleep 0.6; done; }
 
@@ -454,7 +457,16 @@ npcs_spawn() {
 	dc "$caster" "console player.restoreav magicka $NPC_MAGICKA" >/dev/null
 	say "$label: set-up (console): the $caster's player has $NPC_MAGICKA magicka, filled"
 	dc "$caster" "console player.equipspell $NPC_SPELL 1" >/dev/null
-	dc "$caster" 'pad button x' >/dev/null; sleep 2
+	# X is a toggle: pressed only when the hands are away (a step before left them out, and X then put them away, so the
+	# trigger only raised them again and nothing was cast in 8 s). The camera's hold on the other player let go first: the
+	# summon's spell is a target-location one, launched only at a static, terrain or ground pick (+5CE750), never at an
+	# actor, and a `lookat` left on pulls the view back up from the stick's pushes down.
+	dc "$caster" "lookat stop" >/dev/null
+	if npcs_hands_out "$caster"; then
+		say "$label: set-up: the $caster's hands are out already: X not pressed"
+	else
+		dc "$caster" 'pad button x' >/dev/null; sleep 2
+	fi
 	npcs_look "$caster" -0.5
 	dc "$caster" 'pad trigger r 1 2500' >/dev/null; sleep 3; still "$caster"
 	npcs_look "$caster" 0.5

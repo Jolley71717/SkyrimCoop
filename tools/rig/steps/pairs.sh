@@ -19,7 +19,9 @@
 #      (`pairs play <idle> <victim>`: the engine's own paired idle, as a kill move the game chose); refused is a rig
 #      fault.
 #   1. Said: within PAIRS_WAIT the mover said the pair (`pairs` said= up; `pairs last`: said attacker=player:<mover>
-#      victim=npc:<key> ... kind=kill or sneak). Not said is a FAIL.
+#      victim=npc:<key> ... kind=kill or sneak). Not said is a FAIL. Not said and no paired event in the mover's graph at all
+#      (`pairs` attackerEvents= unchanged: the engine took the play and never began it) is a rig fault (the set-up's).
+#      Before a player's play its hands are raised (X, only when away: pr_hands).
 #   2. Played: within PAIRS_WAIT the watcher played it on the stand-in and the copy (`pairs` played= up; `pairs last`:
 #      played attacker=player:<mover> victim=npc:<key>). Not played is a FAIL, with what the watcher refused it for.
 #   3. Took: within PAIRS_WAIT either actor is in the kill move in the watcher's game (took= up). Played and never in it
@@ -174,7 +176,7 @@ pr_putback() {
 # watcher's. Cross: the watcher runs the victim (the mover's is a copy of it).
 pr_leg() {
 	local m=$1 w=$2 label=$3 idle=$4 vl=$5 vkey=$6 wl=$7 al=$8 aside=$9 player=${10} cross=${11:-0} mid r
-	local ms0 ws0 wp0 wt0 we0 wg0 wn0 wo0 mc0 mk0 mk1 played=0 took=0 copyheld=0 released=0 md wd rd cd runner rl cname rname cg cl h v
+	local ma0 ms0 ws0 wp0 wt0 we0 wg0 wn0 wo0 mc0 mk0 mk1 played=0 took=0 copyheld=0 released=0 md wd rd cd runner rl cname rname cg cl h v
 	mid=$(field player "$(dc "$m" 'session status')")
 	if [ "$cross" = 1 ]; then
 		runner=$w; rl=$wl; rname="the $w's NPC"; cname="the $m's copy"; cg=$m; cl=$vl
@@ -184,7 +186,7 @@ pr_leg() {
 	pr_low "$runner" "$rl"
 	ms0=$(pr_get "$m" said); ws0=$(pr_get "$w" said); wp0=$(pr_get "$w" played); wt0=$(pr_get "$w" took)
 	we0=$(pr_get "$w" ended); wg0=$(pr_get "$w" gaveUp); wn0=$(pr_get "$w" noTake); wo0=$(pr_get "$w" playedOnOurs)
-	mc0=$(pr_get "$m" copyHolds)
+	mc0=$(pr_get "$m" copyHolds); ma0=$(pr_get "$m" attackerEvents)
 	if [ "$player" = 1 ]; then mk0=$(pr_killmoves "$m"); else mk0=$(pr_npc_pairacts "$m"); fi
 	r=$(dc "$m" "pairs play $idle $vl${al:+ $al}")
 	if [[ $r != played* ]]; then
@@ -196,6 +198,11 @@ pr_leg() {
 	# 1. said
 	if wait_until "$PAIRS_WAIT" pr_said "$m" "$ms0" "$aside" "npc:$vkey"; then
 		pass "$label: the $m says the pair" "said $ms0 -> $(pr_get "$m" said): $(pr_said_part "$(dc "$m" 'pairs last')" | cut -c1-160)"
+	elif ! pr_rose "$m" attackerEvents "$ma0"; then
+		# The engine took the play (PlayIdle +6F0A20 queues it, +703360, and says yes) and never began it: no pair's
+		# event reached the attacker's graph, so there was no pair to say. The injected attack's, not the sync's.
+		rig_fault input "$label: the $m's kill move $idle begins in its graph (dev set-up)" "no paired event (attackerEvents $ma0 -> $(pr_get "$m" attackerEvents)) in $PAIRS_WAIT s after the play: $(dc "$m" where | grep -o 'flags=[^ ]*')"
+		return 1
 	else
 		fail "$label: the $m says the pair" "said $ms0 -> $(pr_get "$m" said), last: $(dc "$m" 'pairs last' | cut -c1-200); $(dc "$m" pairs | cut -d'|' -f1 | cut -c1-260)"
 	fi
@@ -325,6 +332,18 @@ pr_idle() {
 	pr_found "$r" || rig_fault state "$2: a kill move idle whose conditions hold for $3 on $4 (set-up)" "$r" >&2
 }
 
+# pr_hands <mover> <label>: the mover's player's hands out (X, a toggle: pressed only when they are away). A kill move is
+# an attack's end: the behavior takes a weapon's kill move event only with the weapon out, and `pairs find kill` then
+# picks one for what the hands hold (GetEquippedItemType in the tree's conditions). Set-up, said.
+pr_hands() {
+	local f
+	f=$(field flags "$(dc "$1" where)")
+	if [[ $f =~ ^0x[0-9a-fA-F]+$ ]] && [ $(( f & 4 )) -ne 0 ]; then return 0; fi
+	dc "$1" 'pad button x 100' >/dev/null; sleep 2
+	f=$(field flags "$(dc "$1" where)")
+	say "$2: set-up (pad): the $1's hands raised with X (flags=${f:-?})"
+}
+
 # pairs_way <mover> <watcher>: the mover's player's kill move on a person the mover runs
 pairs_way() {
 	local m=$1 w=$2 label="pairs ($1's player kills, $2 watches)" mid foes idle
@@ -336,6 +355,7 @@ pairs_way() {
 		return 0
 	fi
 	[ "$COMBAT_KIND" = human ] || say "$label: no person: the $COMBAT_KIND $COMBAT_KEY is the victim (a person's kill move may not fit it)"
+	pr_hands "$m" "$label"
 	idle=$(pr_idle "$m" "$label" 00000014 "$COMBAT_R") || true
 	[ -n "$idle" ] || return 0
 	local key=$COMBAT_KEY rl=$COMBAT_R wl=$COMBAT_W
@@ -382,6 +402,7 @@ pairs_cross_way() {
 		return 0
 	fi
 	[ "$COMBAT_KIND" = human ] || say "$label: no person: the $COMBAT_KIND $COMBAT_KEY is the victim (a person's kill move may not fit it)"
+	pr_hands "$m" "$label"
 	idle=$(pr_idle "$m" "$label" 00000014 "$COMBAT_W") || true
 	[ -n "$idle" ] || return 0
 	local key=$COMBAT_KEY rl=$COMBAT_R cl=$COMBAT_W
@@ -447,7 +468,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# (0001B111) that the VM shows as a copy. The VM's player is player 2, the host's player 1.
 	# FP_MODE: ok; nopick (no person: the rig's; and no NPC leg: a WARN; and no copy for the cross leg: a WARN); lonely
 	# (one person: the NPC leg a WARN); noidle (no kill move idle: the rig's, each leg); refused (the engine refuses the
-	# play: the rig's, each leg); nosay (the VM says nothing: a FAIL each leg); noplay (the host plays nothing: a FAIL each
+	# play: the rig's, each leg); nostart (the engine took the play and never began it, no paired event: the rig's, each
+	# leg); nosay (the VM says nothing: a FAIL each leg); noplay (the host plays nothing: a FAIL each
 	# leg, no took or let-go read); notake (played, never in it: a FAIL each leg); replayed (the VM's player sent kill move
 	# actions: a FAIL); npcreplayed (the VM sent its NPC's kill move events as actions: a FAIL); saidback (the host said
 	# one: a FAIL each leg); nodeath (neither dies: a WARN each leg); copyalive (the copy never dies: a FAIL each leg);
@@ -459,7 +481,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# it: a WARN). FP_LEGS: the legs run (default: the player's and the NPC's).
 	fake_pr() {
 		FP=$d/fp.$RANDOM; mkdir -p "$FP"; FP_MODE=$1
-		local f; for f in msaid wsaid played took ended gaveup notake held mkill npa kept rdead wdead killer mcopy onours; do echo 0 > "$FP/$f"; done
+		local f; for f in mstart msaid wsaid played took ended gaveup notake held mkill npa kept rdead wdead killer mcopy onours; do echo 0 > "$FP/$f"; done
 		echo 0 > "$FP/gap"; : > "$FP/undo"; echo none > "$FP/htheirs"; echo none > "$FP/hours"
 		fp_inc() { echo $(( $(cat "$FP/$1") + ${2:-1} )) > "$FP/$1"; }
 		fp_set() { echo "$2" > "$FP/$1"; }
@@ -467,7 +489,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			local sawv=1 apart=40 cross=0
 			[ "$2" = 0001B111 ] && cross=1
 			[ "$FP_MODE" = refused ] && { echo "refused: the engine would not play it"; return; }
-			[ "$FP_MODE" = nosay ] || fp_inc msaid
+			[ "$FP_MODE" = nostart ] || fp_inc mstart
+			[ "$FP_MODE" = nosay ] || [ "$FP_MODE" = nostart ] || fp_inc msaid
 			fp_inc kept 6
 			[ "$FP_MODE" = replayed ] && [ -z "$1" ] && fp_inc mkill 2
 			[ "$FP_MODE" = npcreplayed ] && [ -n "$1" ] && fp_inc npa 2
@@ -503,7 +526,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		fp_report() {  # $1: vm or host
 			local said; [ "$1" = vm ] && said=$(cat "$FP/msaid") || said=$(cat "$FP/wsaid")
 			if [ "$1" = vm ]; then
-				echo "pairs ours attackerEvents=1 victimEvents=0 endEvents=0 said=$said byEvent=$said byFlag=0 saidKinds=kill:$said coalesced=0 outboxDropped=0 ambiguous=0 notPaired=0 stale=0 heldNotSaid=0 noPartner=0 victimStandIn=0 unshared=0 gone=0 notedLost=0 eventsKept=$(cat "$FP/kept") copyHolds=$(cat "$FP/mcopy") copyHoldsEnded=$(cat "$FP/mcopy") holdFull=0 | theirs heard=0 played=0 playedKinds=none refused=none failed=0 second=0 took=0 ended=0 noTake=0 gaveUp=0 released=0 playedOnOurs=0 heldNow=0 waiting=0 late=0 dropped=0 | idles=40 events=38"
+				echo "pairs ours attackerEvents=$(( 1 + $(cat "$FP/mstart") )) victimEvents=0 endEvents=0 said=$said byEvent=$said byFlag=0 saidKinds=kill:$said coalesced=0 outboxDropped=0 ambiguous=0 notPaired=0 stale=0 heldNotSaid=0 noPartner=0 victimStandIn=0 unshared=0 gone=0 notedLost=0 eventsKept=$(cat "$FP/kept") copyHolds=$(cat "$FP/mcopy") copyHoldsEnded=$(cat "$FP/mcopy") holdFull=0 | theirs heard=0 played=0 playedKinds=none refused=none failed=0 second=0 took=0 ended=0 noTake=0 gaveUp=0 released=0 playedOnOurs=0 heldNow=0 waiting=0 late=0 dropped=0 | idles=40 events=38"
 			else
 				echo "pairs ours attackerEvents=0 victimEvents=0 endEvents=0 said=$said byEvent=0 byFlag=0 saidKinds=none coalesced=0 outboxDropped=0 ambiguous=0 notPaired=0 stale=0 heldNotSaid=0 noPartner=0 victimStandIn=0 unshared=0 gone=0 notedLost=0 eventsKept=0 copyHolds=0 copyHoldsEnded=0 holdFull=0 | theirs heard=$(cat "$FP/msaid") played=$(cat "$FP/played") playedKinds=kill:$(cat "$FP/played") refused=$([ "$FP_MODE" = noplay ] && echo far:1 || echo none) failed=0 second=0 took=$(cat "$FP/took") ended=$(cat "$FP/ended") noTake=$(cat "$FP/notake") gaveUp=$(cat "$FP/gaveup") released=0 playedOnOurs=$(cat "$FP/onours") heldNow=$(cat "$FP/held") waiting=0 late=0 dropped=0 | idles=40 events=38"
 			fi
@@ -565,6 +588,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: no idle is the rig's, both legs" "$(fake_pr noidle)" "RIG:2"
 	t "way: a refused play is the rig's, both legs" "$(fake_pr refused)" "RIG:2"
 	t "way: a pair not said fails" "$(fake_pr nosay)" "FAIL:2 PASS:19"
+	t "way: a play the engine never began (no paired event) is the rig's, both legs" "$(fake_pr nostart)" "RIG:2"
 	t "way: a pair not played fails, neither took nor let go read" "$(fake_pr noplay)" "FAIL:2 PASS:10"
 	t "way: a pair played that never took fails" "$(fake_pr notake)" "FAIL:2 PASS:15"
 	t "way: the kill move's events sent as actions fail" "$(fake_pr replayed)" "FAIL:1 PASS:20"
