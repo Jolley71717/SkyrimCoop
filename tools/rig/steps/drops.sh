@@ -302,7 +302,9 @@ drops_take() {
 drops_both() {
 	local id=$1 item=$2 n=$3 h0 v0 h1 v1 w
 	h0=$(drops_n host "$item"); v0=$(drops_n vm "$item")
-	dc host "drops take $id" >/dev/null & dc vm "drops take $id" >/dev/null; wait
+	# Each take waits on its own pid: a bare wait would also wait on every other child of the run (a watcher), forever.
+	local ph; dc host "drops take $id" >/dev/null & ph=$!; dc vm "drops take $id" >/dev/null
+	{ local t; for t in $(seq 60); do kill -0 "$ph" 2>/dev/null || break; sleep 1; done; kill "$ph" 2>/dev/null; wait "$ph" 2>/dev/null; } || true
 	sleep 5
 	wait_until "$DROPS_WAIT" drops_unlisted host "$id"
 	h1=$(drops_n host "$item"); v1=$(drops_n vm "$item")
