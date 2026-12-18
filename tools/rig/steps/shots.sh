@@ -47,13 +47,14 @@
 # harness's injected gunfire is), so in the watcher's game its copy's launch flies at the watcher's own player:
 #   4. a person the runner runs that the watcher shows as a copy;
 #   5. a summon of the runner's player (a Flame Atronach, SHOTS_SUMMON_SPELL, conjured from the console): the shot is
-#      said under the summon's spawn key (`shots last`: npc=<id>@<spawner>);
+#      said under the summon's spawn key (`shots last`: npc=<id>@<spawner>); its hit harms no one (a friend's companion:
+#      friendly fire is off, docs/DESIGN.md "Combat"), so the watcher's player keeps its health; lost is a FAIL;
 #   6. a creature the runner runs that the watcher shows as a copy, a dragon first when one is near: no hands, and a
 #      big one's breath leaves far from its feet.
 #   For each: the runner's game said an NPC's shot (ours npc= up; nothing said while a projectile was seen is a FAIL,
 #   nothing at all the console's: a rig fault), the watcher launched it from the copy (`from player=<runner>`
 #   npcLaunched= up within SHOTS_WAIT) and none was too far to launch (theirs far= unchanged), and the watcher's player
-#   was hit once by it and lost health (hits onPlayer= up by exactly 1, againOnPlayer= unchanged; no hit is a WARN: a
+#   was hit once by it and lost health (the summon's: kept it, 5) (hits onPlayer= up by exactly 1, againOnPlayer= unchanged; no hit is a WARN: a
 #   miss).
 # After both ways, in each game:
 #   7. Every launch it made for a friend flew on its shooter's aim: the worst error read after the fix (`shots` aim
@@ -470,6 +471,15 @@ sh_npc_cast() {
 		1)
 			if [ "$a" != "$a0" ]; then
 				fail "$label: the copy's shot hits the $w's player once" "hit again (againOnPlayer $a0 -> $a): counted twice"
+			elif [ -n "$spawn" ]; then
+				# A summon of the runner's player is that player's companion, so the watcher's friend's: friendly fire is
+				# off (docs/DESIGN.md "Combat", "Friendly fire and Downed": spared again in the friend's game, the copy a
+				# friend's companion there). Its hit lands and harms no one.
+				if is_num "$hp0" && is_num "$hp" && _cmp "$hp" '<' "$hp0"; then
+					fail "$label: the copy's shot hits the $w's player once, and spares it (a friend's summon)" "hp $hp0 -> $hp: a friend's companion harmed the $w's player ($(dc "$w" peace | cut -c1-160))"
+				else
+					pass "$label: the copy's shot hits the $w's player once, and spares it (a friend's summon)" "onPlayer $p0 -> $p, hp $hp0 -> $hp; $(dc "$w" peace | grep -o 'alliesSpared=[^ ]*\|allyBlowsSpared=[^ ]*' | tr '\n' ' ')"
+				fi
 			elif is_num "$hp0" && is_num "$hp" && _cmp "$hp" '<' "$hp0"; then
 				pass "$label: the copy's shot hits the $w's player once, and harms it" "onPlayer $p0 -> $p, hp $hp0 -> $hp"
 			else
@@ -749,9 +759,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# One NPC's cast, faked: FN_MODE ok, refused (the console refused the cast: the rig's), unsaid (a projectile seen,
 	# no NPC's shot said), unshown (said, never launched by the watcher), far (launched, one too far), miss (no hit on
 	# the watcher's player: a WARN), twice (two launches hit it), again (one launch hit it twice), harmless (hit, no
-	# health lost), nospawn (a summon's said as a load-order NPC's)
+	# health lost), nospawn (a summon's said as a load-order NPC's), harmspawn (a summon's hit takes health:
+	# a friend's companion harmed the watcher). With a spawn the hit spares the watcher's player (friendly fire is off)
 	fake_npc_cast() {
-		FN=$d/fn.$RANDOM; mkdir -p "$FN"; FN_MODE=$1; echo 0 > "$FN/cast"
+		FN=$d/fn.$RANDOM; mkdir -p "$FN"; FN_MODE=$1; FN_SPAWN=${2:-}; echo 0 > "$FN/cast"
 		dc() { local c; c=$(cat "$FN/cast"); case "$1 $2" in
 			"vm session status") echo "role=client connection=up welcomed=1 player=2" ;;
 			"vm standins") echo "players=1 | player 1 standin=FF000801 placed=1" ;;
@@ -765,15 +776,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				[ "$FN_MODE" = far ] && far=$c; [ "$FN_MODE" = miss ] && p=0; [ "$FN_MODE" = twice ] && p=$((c * 2)); [ "$FN_MODE" = again ] && a=$c
 				echo "shots active=1 hooked=7/7 | theirs launched=$l far=$far | hits hit=$p onPlayer=$p again=$a againOnPlayer=$a | from player=2 in=0 launched=0 npcIn=$c npcLaunched=$l" ;;
 			"host actions")
-				local hp=5120; [ "$c" = 1 ] && [ "$FN_MODE" != harmless ] && [ "$FN_MODE" != miss ] && hp=5095
+				local hp=5120; [ "$c" = 1 ] && [ "$FN_MODE" != harmless ] && [ "$FN_MODE" != miss ] && { [ -z "$FN_SPAWN" ] || [ "$FN_MODE" = harmspawn ]; } && hp=5095
 				echo "actions hooked=1 byKind=none hp=$hp.0/5120.0 | player 2 standin=FF0008AE damaged=0 undone=0.0" ;;
 			*) echo ran ;; esac; }
 		( A_OUT=$d/fn$RANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null; sh_npc_cast vm host "npc" 0001A001 0001A001 ${2:-} >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: said (1), launched (1), none too far (1), hit once and harmed (1)
 	t "npc: said by its runner, launched from the copy, not too far, hits the watcher's player once" "$(fake_npc_cast ok)" "PASS:4 "
-	t "npc: a summon's said under its spawn key" "$(fake_npc_cast ok spawn)" "PASS:5 "
+	t "npc: a summon's said under its spawn key, its hit spares the watcher's player" "$(fake_npc_cast ok spawn)" "PASS:5 "
 	t "npc: a summon's said as a load-order NPC's fails" "$(fake_npc_cast nospawn spawn)" "FAIL:1 PASS:4 "
+	t "npc: a summon's hit that takes the watcher's health fails (a friend's companion)" "$(fake_npc_cast harmspawn spawn)" "FAIL:1 PASS:4 "
 	t "npc: a console that refuses the cast is the rig's" "$(fake_npc_cast refused)" "RIG:1 "
 	t "npc: a projectile seen and no NPC's shot said fails" "$(fake_npc_cast unsaid)" "FAIL:1 "
 	t "npc: said and never launched from the copy fails" "$(fake_npc_cast unshown)" "FAIL:1 PASS:1 "
