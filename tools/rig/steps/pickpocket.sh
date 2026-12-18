@@ -17,6 +17,24 @@ PICK_NEAR=${PICK_NEAR:-4000}    # u: how far people are looked for
 # keepers live there (the Sleeping Giant's and the Bannered Mare's innkeepers).
 PICK_CELLS=${PICK_CELLS:-"RiverwoodSleepingGiantInn WhiterunBanneredMare"}
 PICK_FIND_WAIT=${PICK_FIND_WAIT:-15}  # s at most: after a coc, asked again each second for the people there (loaded as the cell is)
+PICK_CRIME_FACTION=${PICK_CRIME_FACTION:-000267EA}  # Skyrim.esm's CrimeFactionWhiterun (Riverwood's hold, and Whiterun's)
+
+# pick_calm <thief> <person>: after a try, nobody left fighting a player over it. A theft the game caught is a crime in
+# the thief's game (+759B90 to the alarm, +6827E0): the person and those who saw it fight the thief there, and the
+# thief's bounty brings the guards. Left so, in run B of f10 a person (0001348C, most likely over a caught try) fought the VM's
+# player through the drops step after, downed it six times, and its copy's swings downed the host's player beside it.
+# Set-up (console, said): the person out of its fight and its alarm in both games, the thief's bounty in the hold paid,
+# and every NPC either game runs still fighting its player out of the fight (foes_off).
+pick_calm() {
+	local w foes=0
+	for w in host vm; do
+		dc $w "console $2.stopcombat" >/dev/null
+		dc $w "console $2.stopcombatalarmonactor" >/dev/null
+	done
+	dc "$1" "console player.paycrimegold 0 0 $PICK_CRIME_FACTION" >/dev/null
+	foes_off host; foes=$FOES_OFF; foes_off vm; foes=$((foes + FOES_OFF))
+	say "pickpocket: set-up (console): $2 out of any fight and alarm in both games, the $1's bounty in the hold paid; $foes NPC(s) still fighting a player stopped"
+}
 
 # pick_people <host's loot near> <vm's loot near>: the living people (not creatures) loaded in both, nearest first
 pick_people() {
@@ -95,7 +113,9 @@ step_pickpocket() {
 		people=$PICK_PEOPLE
 		for who in $people; do
 			[ $((tries += 1)) -le "$PICK_TRIES" ] || break
-			pick_once "$thief" "$watcher" "$who" && { done=1; break; }
+			if pick_once "$thief" "$watcher" "$who"; then done=1; fi
+			pick_calm "$thief" "$who"
+			[ -z "$done" ] || break
 		done
 		[ -n "$done" ] || rig_fault input "$thief: picks a pocket" "nothing taken in $PICK_TRIES tries"
 		stand_up "$thief" || rig_fault input "$thief: stands up again" "menus shut and the left stick clicked, still: $(stand_why "$thief")"
@@ -120,5 +140,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		dc() { [ "$FC" = B ] && echo "near=1 | ref=000000A2 $P" || echo "near=0"; }
 		PICK_CELLS="A B"; pick_find && echo "found $PICK_PEOPLE in $FC moved=$PICK_MOVED" ); }
 	t "pick_find: tried in each of PICK_CELLS until both find a person" "$(find_fake | tr '\n' ';')" "WARN both: a living person near both players in A;found 000000A2 in B moved=1;"
+	# pick_calm: the person out of its fight and alarm in both games, the thief's bounty paid, and the vm's NPC still on
+	# its player (role=run combat=1 targetsUs=1) stopped; none of the host's
+	calm_fake() { ( dc() { case "$2" in
+			'npcs list') [ "$1" = vm ] && echo "npcs n=2 | 0001348C local=0001348C role=run combat=1 | 0001348A local=0001348A role=run combat=0" || echo "npcs n=0" ;;
+			'npcs 0001348C') echo "0001348C targetsUs=1" ;;
+			console*) echo "$1:${2#console }" >&2; echo ran ;;
+		esac; }; say() { echo "SAY $*" >&2; }; pick_calm vm 0001348C ) 2>&1 | tr '\n' ';'; }
+	t "pick_calm: the person calmed in both, the thief's bounty paid, a foe still on a player stopped" "$(calm_fake)" "host:0001348C.stopcombat;host:0001348C.stopcombatalarmonactor;vm:0001348C.stopcombat;vm:0001348C.stopcombatalarmonactor;vm:player.paycrimegold 0 0 000267EA;vm:0001348C.stopcombat;SAY set-up (console): 1 NPC(s) the vm runs still fought its player: out of the fight (stopcombat): 0001348C;SAY pickpocket: set-up (console): 0001348C out of any fight and alarm in both games, the vm's bounty in the hold paid; 1 NPC(s) still fighting a player stopped;"
 	rm -rf "$d"; exit $bad
 fi

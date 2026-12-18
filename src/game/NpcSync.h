@@ -110,6 +110,9 @@ namespace NpcSync
 	// For the effect hook (any thread, no lock): whether a_actor is a copy of an NPC another game runs (src/game/Effects.h:
 	// our player's magic on it is dealt in its runner's game).
 	[[nodiscard]] bool                                                             OthersCopy(const RE::Actor* a_actor);
+	// For the melee hit hook (PlayerHits; any thread): whether our player struck a_id in the last NpcRules::FIGHT_HOLD
+	// (its blows on our player do not count).
+	[[nodiscard]] bool                                                             StruckByUs(RE::FormID a_id);
 	// For bodies (src/game/Bodies.h), main thread: the NPCs whose deaths this game said since the last call (every one:
 	// one it ran as it died, and one that died here while nobody ran it, said once its claim was granted).
 	[[nodiscard]] std::vector<Protocol::NpcKey>                                    TakeDeathsSaid();

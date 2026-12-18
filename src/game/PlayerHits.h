@@ -21,6 +21,10 @@ namespace PlayerHits
 {
 	using SendFn = std::function<void(std::vector<std::uint8_t>, bool)>;
 
+	// The melee swing's hits, hooked at load: a copy's blow lands on our player only when it fights them here
+	// (PlayerHitRules::CopyBlowLands). False (said in the log) when the game's code is not as it should be.
+	bool Install();
+
 	void Started(std::uint32_t a_ourId);
 	// Once a tick in a session after the welcome: what the hook noted, sent to each friend's game.
 	void Frame(const SendFn& a_send);

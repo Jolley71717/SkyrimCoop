@@ -98,9 +98,11 @@ OPTIN_STEPS="forms"
 # --- small readers ---------------------------------------------------------------------------------------------
 # wait_until <seconds> <command...>: until the command succeeds, every second
 wait_until() { local t=$1 i; shift; for ((i = 0; i < t; i++)); do "$@" && return 0; sleep 1; [ $((i % 30)) = 29 ] && lock_keepalive; done; "$@"; }
-# strays_in_world <strays reply>: how many of the actors it lists that are not "ours" are in the world: with a handle, a
-# cell or 3D. One with none of them is an object the game has not freed yet (a cell's unloading, SE 1.7.104 +2DC620).
-strays_in_world() { grep -oE '[0-9A-F]{8}\([^)]*\)' <<<"$1" | grep -v 'ours,' | grep -cvE 'handle=0,cell=0+,attached=0,3d=0,'; }
+# strays_in_world <strays reply>: how many of the actors it lists that are not "ours" nor "held" (a friend's stand-in on its
+# way out left for the game to take with its detached cell, Retire::MayTouch; the mod counts it in held=, not strays=) are
+# in the world: with a handle, a cell or 3D. One with none of them is an object the game has not freed yet (a cell's
+# unloading, SE 1.7.104 +2DC620).
+strays_in_world() { grep -oE '[0-9A-F]{8}\([^)]*\)' <<<"$1" | grep -vE '\((ours|held),' | grep -cvE 'handle=0,cell=0+,attached=0,3d=0,'; }
 # expect_no_strays <label> <who>: none within STRAYS_WAIT; the whole reply is kept when there is one. What is left only as
 # an object out of the world is a WARN; a reply that does not say is a FAIL.
 STRAYS_WAIT=${STRAYS_WAIT:-20}
@@ -939,6 +941,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	OUT='FF000AB3(handle=0,cell=00000000,attached=0,3d=0,refs=1)' OURS='FF000993(ours,handle=1,cell=00009C4D,attached=1,3d=1,refs=9)'
 	t "strays: an object out of the world is not in it" "$(strays_in_world "strays=1 standins=1 presetActors=2 $OUT $OURS")" 0
 	t "strays: one with a cell is" "$(strays_in_world "strays=1 standins=1 presetActors=2 ${OUT/cell=00000000/cell=00009C4D} $OURS")" 1
+	# f10 run A's final step: two friends' stand-ins on their way out, held for their detached cells (Retire::MayTouch)
+	HELD='FF000ED9(held,handle=1,cell=000371DD,attached=0,3d=1,refs=2) FF000ED0(held,handle=1,cell=000371DE,attached=0,3d=1,refs=2)'
+	t "strays: held ones (left for the game to take with their cells) are not strays" "$(strays_in_world "strays=0 standins=1 held=2 presetActors=3 $OURS $HELD")" 0
+	dc() { echo "strays=0 standins=1 held=2 presetActors=3 $OURS $HELD"; }
+	o=$( ( A_OUT=$d/str0; mkdir -p "$A_OUT"; a_init x >/dev/null; expect_no_strays "host: none" host ) 2>&1 )
+	t "strays: held ones pass (strays=0 held=2)" "$(grep -c '^PASS host: none' <<<"$o")" 1
 	dc() { echo "strays=1 standins=1 presetActors=2 $OUT $OURS"; }
 	o=$( ( A_OUT=$d/str1; mkdir -p "$A_OUT"; a_init x >/dev/null; expect_no_strays "host: none" host ) 2>&1 )
 	t "strays: one out of the world is a WARN" "$(grep -c '^WARN' <<<"$o"),$(grep -c '^FAIL' <<<"$o")" 1,0

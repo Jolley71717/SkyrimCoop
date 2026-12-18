@@ -186,6 +186,12 @@ jobs_begin() {
 	return 1
 }
 
+# _jobs_selfended <quest>: the VM ran the radiant job as the host's present run and its own scripts stopped it there (its
+# phase=ended for that run, its log's own-stop line)
+_jobs_selfended() {
+	local v; v=$(jobs_q vm "$1")
+	[ "$(field phase "$v")" = ended ] && [ "$(field run "$v")" = "$(field run "$(jobs_q host "$1")")" ] && _jobs_said vm "$(jobs_ownstop_pat "$1")" 1
+}
 # jobs_follows <quest> <before: the VM's log lines> <pattern>: the host says the run with its references, and the VM runs
 # the quest as the host's run with them, its log saying how (a start for the run, or taking the one it ran already)
 jobs_follows() {
@@ -193,6 +199,12 @@ jobs_follows() {
 	if wait_until "$JOBS_WAIT" jobs_said "$quest"; then pass "host: says $quest's run and its aliases' references" "$(jobs_line host "$quest" | cut -c1-160)"
 	else fail "host: says $quest's run and its aliases' references" "$(jobs_line host "$quest")"; return 1; fi
 	if wait_until "$JOBS_WAIT" jobs_ours "$quest"; then pass "vm: runs $quest as the host's run, its aliases holding the host's references" "vm: $(jobs_line vm "$quest" | cut -c1-160)"
+	elif _jobs_selfended "$quest"; then
+		# phase=ended for a radiant job is only QuestRunRules::Follower::StoppedHere: it ran in the VM as this run (started
+		# there for it) and the VM's game stopped it with no stop of the mod's (its own scripts). f10 run A's jobsreset: CR12
+		# at a Dawnguard location. The pick's doing, not the mod's: passed over by every later pick.
+		jobs_selfend "$quest" "it ran in the VM for the host's run and its own scripts stopped it there"
+		rig_fault state "vm: runs $quest as the host's run, its aliases holding the host's references" "it ran there and its own scripts stopped it (its log: '$quest stopped here by its own scripts'): vm: $(jobs_line vm "$quest" | cut -c1-120)"; return 1
 	else fail "vm: runs $quest as the host's run, its aliases holding the host's references" "vm: $(jobs_line vm "$quest"); host: $(jobs_line host "$quest" | cut -c1-120)"; return 1; fi
 	lines=$(quests_said vm "$pat")
 	if is_num "$lines" && [ "$lines" -gt "${before:-0}" ]; then pass "vm: $quest runs there by the host's run (not by its own start)" "its log: '$pat'"
@@ -251,6 +263,19 @@ jobs_stop_leg() {
 	# a job whose own scripts end it (MQGreybeardCall) may have stopped in the VM before the host's stop: the run still ends
 	# there on the stop (the plugin's kEnd: endedHere=), said once the stop is heard, not at once
 	own=$(quests_said vm "$(jobs_ownstop_pat "$job")")
+	# a job whose own scripts end it may have ended in the host before the stop too (f10 run A: MQGreybeardCall set the
+	# rest of its stages itself, then stopped in both games): the host's run is over with nothing to stop, and the VM ends
+	# its run for that end (kEnd or kStop, said in its log since the step began). That is the leg made: it ended itself.
+	if jobs_still host "$job"; then
+		if wait_until "$JOBS_WAIT" _jobs_said vm "$pat" 1; then
+			pass "vm: ended the run when $job ended itself in the host before its stop (nothing left to stop)" "$(quests_said vm "$pat") end line(s); $(jobs_line vm "$job" | cut -c1-100)"
+			expect_eq "vm: the session's word on the run that ended is gone" "$(field session "$(dc vm "quest $job")")" -
+		else
+			fail "vm: ended the run when $job ended itself in the host before its stop" "no '$pat' in its log: $(jobs_line vm "$job")"
+		fi
+		jobs_selfend "$job" "it ended in the host on its own before the host's stop"
+		return 0
+	fi
 	jobs_still vm "$job" && echo "     vm: $job runs no more there before the host's stop (${own:-0} own-stop lines: its own scripts ended it first)"
 	quests_run "host: stops $job (console stopquest: the input)" host "console stopquest $job" ran || return 1
 	wait_until 10 jobs_still host "$job" || { rig_fault input "host: stops $job (console stopquest: the input)" "it still runs: $(jobs_line host "$job")"; return 1; }
@@ -481,6 +506,8 @@ step_jobsreset() {
 _jobs_out() { ! in_world "$1"; }
 # _jobs_runended <stopsMade before> <endedHere before>: the VM ended a run since (stopped it, or said it stopped on its own)
 _jobs_runended() { local s e; s=$(jobs_count vm stopsMade); e=$(jobs_count vm endedHere); is_num "$s" && is_num "$e" && is_num "$1" && is_num "$2" && [ $((s + e)) -gt $(($1 + $2)) ]; }
+# _jobs_said <who> <pattern> <n>: that game's log says it n times or more since the step began
+_jobs_said() { local c; c=$(quests_said "$1" "$2"); is_num "$c" && [ "$c" -ge "$3" ]; }
 # _jobs_newrun <job> <run before>: the host says a run of the job other than (after) that one
 _jobs_newrun() { local r; r=$(field run "$(jobs_q host "$1")"); is_num "$r" && is_num "$2" && [ "$r" -gt "$2" ]; }
 _jobs_newer() { [ "$(quests_said "$1" "$2")" -gt "${3:-0}" ]; }
@@ -804,6 +831,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "orphan: a job that stopped with no orphan stop and no own-stop line still fails" "$(count "$o" '^FAIL vm: stopped it as a job no run claims')" 1
 	fake 1; dc host "quests start BQ01" >/dev/null; SELFENDVM=1; o=$(run 7 jobs_stop_leg BQ01)
 	t "stop: a job its own scripts stopped in the VM first: the host's stop ends the run there (endedHere=), passed over after" "$(count "$o" '^PASS vm: ended the run for the host.s stop'),$(count "$o" '^PASS vm: its log says BQ01 stopped there'),$(count "$o" '^FAIL '),$(count "$o" 'BQ01: it stopped in the VM on its own before')" 1,1,0,1
+	# f10 run A: MQGreybeardCall set the rest of its stages itself and ended in the host before the step's stop; the VM had
+	# ended its run for that end already (nothing for the stop to add)
+	fake 1; dc host "quests start BQ01" >/dev/null; dc host "console stopquest BQ01" >/dev/null; o=$(run 7b jobs_stop_leg BQ01)
+	t "stop: a job that ended itself in the host before the stop, the VM's run ended for it: PASS, passed over after, no FAIL" "$(count "$o" '^PASS vm: ended the run when BQ01 ended itself in the host'),$(count "$o" '^FAIL '),$(count "$o" 'BQ01: it ended in the host on its own before the host.s stop')" 1,0,1
+	fake 1; dc host "quests start BQ01" >/dev/null; fput host BQ01 running 0; fput host BQ01 live 0; o=$(run 7c jobs_stop_leg BQ01)
+	t "stop: a job that ended itself in the host while the VM's run never ended there still fails" "$(count "$o" '^FAIL vm: ended the run when BQ01 ended itself in the host')" 1
+	# f10 run A's jobsreset: CR12 ran in the VM for the host's run and its own scripts stopped it there (phase=ended)
+	fake 1; dc host "quests start BQ01" >/dev/null; fput vm BQ01 phase ended; fput vm BQ01 running 0
+	flog vm "Quests: BQ01 stopped here by its own scripts while it ran for a run of the host's (run 1): nothing of it left to stop here"
+	o=$(run 7d jobs_follows BQ01 0 "$(jobs_started_pat BQ01)")
+	t "follows: a job the VM ran for the run and its own scripts stopped there: RIG (the pick), passed over, not FAIL" "$(count "$o" '^(RIG|RIGFAULT) .*vm: runs BQ01 as the host.s run'),$(count "$o" '^FAIL '),$(count "$o" 'BQ01: it ran in the VM for the host.s run and its own scripts stopped it')" 1,0,1
+	fake 1; dc host "quests start BQ01" >/dev/null; fput vm BQ01 phase ended; fput vm BQ01 running 0; o=$(run 7e jobs_follows BQ01 0 "$(jobs_started_pat BQ01)")
+	t "follows: phase=ended with no own-stop line in its log still fails" "$(count "$o" '^FAIL vm: runs BQ01 as the host.s run')" 1
 	fake 2; o=$(run 3 step_jobs)
 	t "step: the VM's own start of the same quest never passes for the host's run" "$(count "$o" '^PASS vm: runs .* as the host.s run'),$( [ "$(count "$o" '^FAIL vm: runs BQ01 as the host.s run')" -ge 1 ] && echo failed)" 0,failed
 	fake 3; o=$(run 3b step_jobs)

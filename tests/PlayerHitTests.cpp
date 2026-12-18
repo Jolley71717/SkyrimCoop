@@ -123,6 +123,14 @@ TEST("player hit rules: a copy's target-actor effect on our player is refused (i
 	CHECK(!RefusesFromCopy(false, Pipe::kRunner));  // an NPC our game runs: no one else sends it
 }
 
+TEST("player hit rules: a copy's blow lands only on a player it fights here (the engine's own check for a fighter)")
+{
+	CHECK(!CopyBlowLands(false, false, false));  // a townsman fighting its runner's player: our player beside them is spared
+	CHECK(CopyBlowLands(true, false, false));    // a bandit: hostile to our player here
+	CHECK(CopyBlowLands(false, true, false));    // our player struck it lately: their fight
+	CHECK(CopyBlowLands(false, false, true));    // its combat target here is our player (its AI ran)
+}
+
 TEST("player hit rules: a hit heard is put on once, spared from a friend's companion, and waits for nobody")
 {
 	CHECK(JudgeHeard(true, false, true, true) == Heard::kApply);

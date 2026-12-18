@@ -159,7 +159,8 @@ namespace RemotePlayers
 	// its scan would take a copy that is back for an NPC of this game's own).
 	void SendOutReturned();
 
-	// Developer channel: `standins` (one line each), `strays` (placed actors of a preset base in the loaded game:
+	// Developer channel: `standins` (one line each), `strays` (placed actors of a preset base in the loaded game, less our
+	// stand-ins (ours,) and those on their way out held for their detached cells (held=, held,):
 	// 0 outside a session means nothing of a session was saved), `graph <player> [event <name> | vars | weapon | equip | active]`.
 	[[nodiscard]] std::string Describe();
 	// Developer channel `actions` (the stand-ins' part): per player, the actions that came and were played or turned

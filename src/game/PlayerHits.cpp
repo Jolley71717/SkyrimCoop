@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstring>
 #include <format>
 #include <map>
 #include <mutex>
@@ -100,6 +101,73 @@ namespace PlayerHits
 		{
 			return a_player && a_player->Get3D() && !a_player->IsDead() && a_player->GetParentCell();
 		}
+
+		// ---- a copy's melee blow lands only on a player it fights here (PlayerHitRules::CopyBlowLands) ----
+		// The engine's melee swing hit (+6CBEE0, AE 38603) calls the actor's hit on a target (+6CD2F0, AE 38627: attacker,
+		// target, projectile (none for a blow), left hand) twice: for the extra targets a sweep perk adds (+6CC2EA) and for
+		// the one the swing found (+6CC33A). Both calls are ours, the game's called after for every blow but a copy's on our
+		// player that does not fight them. Shots and spells are not these calls: a copy launches its runner's at its aim.
+		using HitMeFn = void (*)(RE::Actor*, RE::Actor*, RE::Projectile*, bool);
+		constexpr std::uintptr_t SWEEP_CALL = 0x40A;  // +6CC2EA - +6CBEE0
+		constexpr std::uintptr_t SWING_CALL = 0x45A;  // +6CC33A - +6CBEE0
+		HitMeFn                  originalHitMe = nullptr;
+		std::atomic<std::uint64_t> copyBlowsRefused{ 0 };  // a copy's blow on our player who it does not fight here
+		std::atomic<std::uint64_t> copyBlowsLet{ 0 };      // ... on our player who it does
+		std::atomic<RE::FormID>    lastRefused{ 0 };
+
+		bool CopyBlowRefused(RE::Actor* a_attacker, RE::Actor* a_target, RE::Projectile* a_projectile)
+		{
+			if (a_projectile || !a_attacker || !a_target || !a_target->IsPlayerRef() || a_attacker->IsPlayerRef() || !NpcSync::OthersCopy(a_attacker)) {
+				return false;
+			}
+			const auto target = a_attacker->GetActorRuntimeData().currentCombatTarget.get();
+			if (PlayerHitRules::CopyBlowLands(a_attacker->IsHostileToActor(a_target), NpcSync::StruckByUs(a_attacker->GetFormID()), target && target.get() == a_target)) {
+				copyBlowsLet.fetch_add(1, std::memory_order_relaxed);
+				return false;
+			}
+			if (copyBlowsRefused.fetch_add(1, std::memory_order_relaxed) == 0) {
+				logs::info("PlayerHits: a blow of {:08X}, a copy of another game's NPC, on our player who it does not fight here: refused (its runner's fight is not ours)",
+					a_attacker->GetFormID());
+			}
+			lastRefused = a_attacker->GetFormID();
+			return true;
+		}
+
+		void HitMe(RE::Actor* a_attacker, RE::Actor* a_target, RE::Projectile* a_projectile, bool a_leftHand)
+		{
+			if (CopyBlowRefused(a_attacker, a_target, a_projectile)) {
+				return;
+			}
+			originalHitMe(a_attacker, a_target, a_projectile, a_leftHand);
+		}
+
+		// The call at a_site, if it is the game's call of a_hitMe (E8 and its offset), made a call of ours.
+		bool HookCall(std::uintptr_t a_site, std::uintptr_t a_hitMe, std::string_view a_what)
+		{
+			const auto code = reinterpret_cast<const std::uint8_t*>(a_site);
+			std::int32_t rel = 0;
+			std::memcpy(&rel, code + 1, sizeof(rel));
+			if (code[0] != 0xE8 || a_site + 5 + static_cast<std::intptr_t>(rel) != a_hitMe) {
+				logs::warn("PlayerHits: the game's melee swing does not call its hit as it should ({}): not hooked, a copy's swing may strike our player beside its runner's foe",
+					a_what);
+				return false;
+			}
+			SKSE::GetTrampoline().write_call<5>(a_site, &HitMe);
+			return true;
+		}
+	}
+
+	bool Install()
+	{
+		const auto swing = REL::RelocationID(0, 38603).address();
+		const auto hitMe = REL::RelocationID(0, 38627).address();
+		originalHitMe = reinterpret_cast<HitMeFn>(hitMe);
+		bool all = HookCall(swing + SWEEP_CALL, hitMe, "a sweep's extra target");
+		all = HookCall(swing + SWING_CALL, hitMe, "the swing's target") && all;
+		if (all) {
+			logs::info("PlayerHits: hooked the melee swing's hits (a copy's blow lands only on a player it fights)");
+		}
+		return all;
 	}
 
 	void Started(std::uint32_t a_ourId)
@@ -322,8 +390,9 @@ namespace PlayerHits
 		const auto refused = counts.friendly.load() + counts.noPlayer.load() + counts.notTaken.load() + counts.noItem.load() + counts.noCaster.load();
 		return std::format(
 			"playerHits active={} run={:08X} sent={} spared={} unsent={} heard={} applied={} refused={} dupes={} notTaken={} noItem={} friendly={} noPlayer={} "
-			"noCaster={} fromCopyRefused={} standInHits={}",
+			"noCaster={} fromCopyRefused={} standInHits={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X}",
 			active ? 1 : 0, run, counts.sent.load(), counts.spared.load(), counts.unsent.load(), counts.heard.load(), counts.applied.load(), refused, counts.dupes.load(),
-			counts.notTaken.load(), counts.noItem.load(), counts.friendly.load(), counts.noPlayer.load(), counts.noCaster.load(), counts.fromCopyRefused.load(), counts.standInHits.load());
+			counts.notTaken.load(), counts.noItem.load(), counts.friendly.load(), counts.noPlayer.load(), counts.noCaster.load(), counts.fromCopyRefused.load(), counts.standInHits.load(),
+			copyBlowsRefused.load(), copyBlowsLet.load(), lastRefused.load());
 	}
 }
