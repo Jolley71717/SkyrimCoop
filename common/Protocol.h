@@ -161,7 +161,10 @@ namespace Protocol
 	//    on the stand-in in the NPC's runner's game and sent to the friend's game as a numbered hit (kPlayerHits), which puts
 	//    it on its real player with its copy of the NPC as the caster; the same delivery from a copy on our player is refused
 	//    there, so each hit has one source.
-	inline constexpr std::uint16_t VERSION = 39;
+	// 40: lines said near a player (docs/DESIGN.md "Conversations", "Lines near a player"): a line's speaker kind kNear, a
+	//    line an NPC the sender's game runs says out of any talk (a hello, idle chatter, a combat taunt, a scene's line),
+	//    passed on by the server only from that NPC's runner, on a budget of its own.
+	inline constexpr std::uint16_t VERSION = 40;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -756,7 +759,8 @@ namespace Protocol
 	// with says (its subtitle as the talker's game shows it, and the recording it plays), or the topic the player picked
 	// (their own line: Skyrim's player is not voiced). kLine from the talker (playerId 0), kRemoteLine from the server
 	// (the talker's player id). kEnd says the talker's line of that number ended there (the talker skipped it, or the
-	// conversation was left): a reader still playing it ends it too.
+	// conversation was left): a reader still playing it ends it too. Since protocol 40 also a line said near the sender's
+	// player by an NPC its game runs, out of any talk (kNear).
 	struct Line
 	{
 		enum Kind : std::uint8_t
@@ -768,6 +772,8 @@ namespace Protocol
 		{
 			kTalker = 0,  // the talking player themselves (the topic they picked): their stand-in says it
 			kRef = 1,     // a reference (the NPC): `speaker`, or none the reader has (0), when `name` shows who it was
+			kNear = 2,    // an NPC the sender's game runs, said near its player out of any talk (a hello, chatter, a
+			              // combat taunt, a scene's line): `speaker`; a kSay only (no end: each game ends it by its length)
 		};
 		std::uint32_t playerId = 0;
 		std::uint8_t  kind = kSay;
@@ -3140,7 +3146,7 @@ namespace Protocol
 	// speaker, info, response, seq, then the name (Str), the text and the voice (LongStr). None for a kind or speaker kind
 	// not known; a kSay with a blank text; a kEnd with a text, a recording or no line number; a line of the talker
 	// themselves naming a reference, an info, a response, a name or a recording (their own line is the topic's text alone);
-	// a response with no info; any text past its MAX_*.
+	// an end of a line said near (kNear); a response with no info; any text past its MAX_*.
 	inline std::vector<std::uint8_t> Encode(const Line& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
@@ -3182,7 +3188,10 @@ namespace Protocol
 		msg.text = r.LongStr(MAX_LINE_TEXT);
 		msg.voice = r.LongStr(MAX_VOICE_PATH);
 		if (!r.AtEnd() || msg.seq == 0 || (msg.kind != Line::kSay && msg.kind != Line::kEnd) ||
-			(msg.speakerKind != Line::kTalker && msg.speakerKind != Line::kRef)) {
+			(msg.speakerKind != Line::kTalker && msg.speakerKind != Line::kRef && msg.speakerKind != Line::kNear)) {
+			return std::nullopt;
+		}
+		if (msg.speakerKind == Line::kNear && msg.kind != Line::kSay) {
 			return std::nullopt;
 		}
 		if (msg.kind == Line::kSay ? BlankText(msg.text) : (!msg.text.empty() || !msg.voice.empty())) {

@@ -507,6 +507,12 @@ namespace DevCommands
 			return Conversations::Command(a_args);
 		}
 
+		// lines [status]: the lines said near a player (an NPC our game runs, out of a talk), ours and friends' (Conversations)
+		std::string LinesCommand(std::string_view a_args)
+		{
+			return Conversations::Lines(a_args);
+		}
+
 		struct Entry
 		{
 			std::string_view name;
@@ -567,6 +573,7 @@ namespace DevCommands
 			{ "pickups", PickupsCommand },
 			{ "traps", TrapsCommand },
 			{ "talk", TalkCommand },
+			{ "lines", LinesCommand },
 		};
 	}
 

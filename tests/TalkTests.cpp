@@ -5,6 +5,7 @@
 #include "TalkBook.h"
 #include "game/TalkRules.h"
 
+#include <algorithm>
 #include <chrono>
 #include <format>
 #include <limits>
@@ -124,8 +125,8 @@ TEST("talk: a line no game could say is none: no number, a blank line, an end wi
 	line.kind = 2;
 	CHECK(refused(line));
 	line = Said(HULDA, "Hello.");
-	line.speakerKind = 2;
-	CHECK(refused(line));
+	line.speakerKind = 3;
+	CHECK(refused(line));  // a speaker kind not known (kNear, 2, is one since protocol 40)
 	line = Said(HULDA, "Hello.");
 	line.kind = Line::kEnd;
 	CHECK(refused(line));  // an end with a text
@@ -782,4 +783,179 @@ TEST("talk rules: a line's end cuts its sound only when much of it is left, or i
 	CHECK(!CutOnEnd(t0, 4.0, t0 + 10s));          // over already
 	CHECK(CutOnEnd(t0, std::nullopt, t0 + 10s));  // not known
 	CHECK(CutOnEnd(t0, -1.0, t0));
+}
+
+// ---- lines said near a player (protocol 40) -------------------------------------------------------------------------
+
+namespace
+{
+	Line Near(std::uint32_t a_speaker, std::string a_text, std::uint32_t a_seq = 1)
+	{
+		auto line = Said(a_speaker, std::move(a_text), a_seq);
+		line.speakerKind = Line::kNear;
+		return line;
+	}
+}
+
+TEST("near lines: a line said near goes there and back as it was; an end of one is none (each game ends it by its length)")
+{
+	const auto said = Near(HULDA, "Need something?", 7);
+	const auto sent = Protocol::DecodeLine(Protocol::Encode(said));
+	REQUIRE(sent);
+	CHECK(*sent == said);
+	auto remote = said;
+	remote.playerId = 3;
+	const auto heard = Protocol::DecodeLine(Protocol::Encode(remote, MT::kRemoteLine));
+	REQUIRE(heard);
+	CHECK(*heard == remote);
+	CHECK(heard->speakerKind == Line::kNear);
+
+	Line end;
+	end.kind = Line::kEnd;
+	end.speakerKind = Line::kNear;
+	end.speaker = HULDA;
+	end.seq = 7;
+	CHECK(!Protocol::DecodeLine(Protocol::Encode(end)));
+	CHECK(Protocol::VERSION == 40);
+}
+
+TEST("near lines: the server passes one on only from the NPC's runner (or who talks with it), never one of no NPC, on a budget of its own")
+{
+	Fixture    f;
+	const auto a = f.Join(1, Fixture::MakeHello("A", 0x1111));
+	const auto b = f.Join(2, Fixture::MakeHello("B", 0x2222));
+	REQUIRE(a);
+	REQUIRE(b);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { { HULDA, 0 }, Protocol::ClaimWhy::kHave } } }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+
+	// A runs Hulda: her hello goes to B as A's, never back to A.
+	f.fake->Deliver(1, Protocol::Encode(Near(HULDA, "Welcome to the Bannered Mare.", 1)));
+	REQUIRE(f.fake->Settle());
+	const auto toB = LinesIn(f.fake->Take(2));
+	REQUIRE(toB.size() == 1u);
+	CHECK(toB[0].playerId == a->playerId);
+	CHECK(toB[0].speakerKind == Line::kNear);
+	CHECK(toB[0].speaker == HULDA);
+	CHECK(toB[0].voice == Said(HULDA, "").voice);
+	CHECK(LinesIn(f.fake->Take(1)).empty());
+
+	// B's copy said it too (its own AI ran a moment): not B's to send. Said once.
+	f.fake->Deliver(2, Protocol::Encode(Near(HULDA, "Welcome to the Bannered Mare.", 1)));
+	f.fake->Deliver(2, Protocol::Encode(Near(HULDA, "Again.", 2)));
+	REQUIRE(f.LoggedSoon(std::format("player {} sent a line said near them by {:08X}, which they do not run (player {} does)", b->playerId, HULDA, a->playerId)));
+	// ... and a line of no NPC the session can name has no copy anywhere.
+	f.fake->Deliver(1, Protocol::Encode(Near(0, "A runtime one.", 2)));
+	REQUIRE(f.fake->Settle());
+	CHECK(LinesIn(f.fake->Take(1)).empty());
+	CHECK(LinesIn(f.fake->Take(2)).empty());
+	CHECK(std::ranges::count_if(f.LogLines(), [](const std::string& a_line) { return a_line.find("which they do not run") != std::string::npos; }) == 2);  // once for B, once for A's runtime one
+
+	// A crowd's chatter past its budget is dropped, and leaves the talk's lines their room.
+	for (std::uint32_t i = 1; i <= 30; ++i) {
+		f.fake->Deliver(1, Protocol::Encode(Near(HULDA, std::format("Chatter {}.", i), 10 + i)));
+	}
+	REQUIRE(f.LoggedSoon(std::format("player {} sends lines said near them faster than the server passes them on", a->playerId)));
+	f.fake->Deliver(1, Protocol::Encode(Picked("What's for sale?", 100)));
+	REQUIRE(f.fake->Settle());
+	const auto later = LinesIn(f.fake->Take(2));
+	const auto nearCount = std::ranges::count_if(later, [](const Line& a_line) { return a_line.speakerKind == Line::kNear; });
+	CHECK(nearCount >= 7);  // the burst, less the hello before
+	CHECK(nearCount < 30);
+	CHECK(std::ranges::any_of(later, [](const Line& a_line) { return a_line.speakerKind == Line::kTalker; }));
+}
+
+TEST("near rules: a line is ours to send when our game runs its NPC, out of our talk, near, nameable, and no growl")
+{
+	NearActor ours;
+	ours.runs = true;
+	ours.shareable = true;
+	ours.distance = 800.0f;
+	CHECK(JudgeNear(ours) == NearWhy::kSend);
+	auto a = ours;
+	a.player = true;
+	CHECK(JudgeNear(a) == NearWhy::kPlayer);
+	a = ours;
+	a.ourTalk = true;
+	CHECK(JudgeNear(a) == NearWhy::kOurTalk);  // the talk's watch sends it, with its end
+	a = ours;
+	a.othersCopy = true;
+	CHECK(JudgeNear(a) == NearWhy::kCopy);  // another game runs it: its line comes from there
+	a = ours;
+	a.runs = false;
+	a.shareable = false;
+	CHECK(JudgeNear(a) == NearWhy::kNotRun);
+	a = ours;
+	a.shareable = false;
+	CHECK(JudgeNear(a) == NearWhy::kUnshared);  // a spawn or a runtime NPC
+	a = ours;
+	a.distance = LINE_RANGE + 1.0f;
+	CHECK(JudgeNear(a) == NearWhy::kFar);
+	a.distance = LINE_RANGE;
+	CHECK(JudgeNear(a) == NearWhy::kSend);
+	a.distance = std::nullopt;  // another space
+	CHECK(JudgeNear(a) == NearWhy::kFar);
+	a.distance = std::numeric_limits<float>::quiet_NaN();
+	CHECK(JudgeNear(a) == NearWhy::kFar);
+	a = ours;
+	a.creature = true;
+	CHECK(JudgeNear(a) == NearWhy::kCreature);  // a wolf's growl
+	a.recorded = true;
+	CHECK(JudgeNear(a) == NearWhy::kSend);  // a dragon's recorded words
+}
+
+TEST("near rules: a line begins on the talking edge or a new subtitle while talking; the words left up, and a repeat within 5 s, are none")
+{
+	NearWatch  w;
+	const auto t0 = std::chrono::steady_clock::now();
+	constexpr std::uint32_t A = 0x00013BBF, B = 0x00013BBD;
+	// First seen, quiet, with an old line still up: nothing.
+	CHECK(w.See(A, "Old words.", false, t0) == NearWatch::Read::kNone);
+	CHECK(w.See(A, "Old words.", false, t0 + 100ms) == NearWatch::Read::kNone);
+	// It begins a hello: the edge with its subtitle.
+	CHECK(w.See(A, "Hello there.", true, t0 + 200ms) == NearWatch::Read::kNew);
+	CHECK(w.See(A, "Hello there.", true, t0 + 300ms) == NearWatch::Read::kNone);  // still saying it
+	// The next response of the same info, while still talking.
+	CHECK(w.See(A, "Fine day.", true, t0 + 2s) == NearWatch::Read::kNew);
+	CHECK(w.See(A, "Fine day.", false, t0 + 3s) == NearWatch::Read::kNone);  // done; the words stay up
+	// The same words begun again within REPEAT: a repeat, never sent twice.
+	CHECK(w.See(A, "Fine day.", true, t0 + 4s) == NearWatch::Read::kRepeat);
+	CHECK(w.See(A, "Fine day.", false, t0 + 4500ms) == NearWatch::Read::kNone);
+	CHECK(w.See(A, "Fine day.", true, t0 + 8s) == NearWatch::Read::kNew);  // past it
+	// Talking with nothing to read (a growl): none.
+	CHECK(w.See(B, "", true, t0) == NearWatch::Read::kNone);
+	CHECK(w.See(B, " ", false, t0 + 1s) == NearWatch::Read::kNone);
+	// One first seen mid-line (it came into the high process saying it): sent.
+	NearWatch fresh;
+	CHECK(fresh.See(B, "Watch your step.", true, t0) == NearWatch::Read::kNew);
+	// Actors gone from the list are forgotten; never more than MAX_ACTORS kept.
+	w.Forget(t0 + 8s + NearWatch::REPEAT, 1s);
+	CHECK(w.Size() == 0u);
+	for (std::uint32_t i = 0; i < NearWatch::MAX_ACTORS + 10; ++i) {
+		(void)w.See(0x00020000 + i, "", false, t0 + std::chrono::milliseconds(i));
+	}
+	CHECK(w.Size() == NearWatch::MAX_ACTORS);
+}
+
+TEST("near rules: a friend's near line plays at our copy only, never over its own line or our talk, its text as the game shows a nearby line")
+{
+	NearHeard heard;
+	heard.distance = 600.0f;
+	CHECK(HearNear(heard, true, false) == NearHear::kVoiceSubtitle);
+	CHECK(HearNear(heard, false, false) == NearHear::kVoice);  // General Subtitles off: heard, not read
+	CHECK(HearNear(heard, true, true) == NearHear::kVoice);    // in our own conversation: the game shows its lines alone
+	heard.distance = HEAR_RANGE + 100.0f;
+	CHECK(HearNear(heard, true, false) == NearHear::kVoice);  // past the subtitles' range, still in the voice's
+	heard.distance = LINE_RANGE + 1.0f;
+	CHECK(HearNear(heard, true, false) == NearHear::kFar);
+	heard.distance = std::nullopt;
+	CHECK(HearNear(heard, true, false) == NearHear::kNoSpeaker);  // no copy here: chatter is never a notice
+	heard.distance = 300.0f;
+	heard.saysItself = true;
+	CHECK(HearNear(heard, true, false) == NearHear::kSaysItself);  // our copy's own AI said a line: not doubled
+	heard.saysItself = false;
+	heard.ourTalk = true;
+	CHECK(HearNear(heard, true, false) == NearHear::kOurTalk);  // our player talks with it: our talk says its lines
 }

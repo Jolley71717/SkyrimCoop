@@ -494,4 +494,171 @@ namespace TalkRules
 		const auto length = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(std::min(*a_seconds, 600.0)));
 		return a_now + END_KEEP < a_started + length;
 	}
+
+	// ---- lines said near a player (protocol 40: Protocol::Line::kNear) ---------------------------------------------------
+
+	// How near our player a line must be said to be sent (an NPC our game runs), and to be played here (our copy of the
+	// speaker): about 43 m, as far as a voice carries through the game's dialogue output model before it fades out.
+	inline constexpr float LINE_RANGE = 3000.0f;
+
+	// An actor in the game's high process list, as the near watch sees it when it begins a line.
+	struct NearActor
+	{
+		bool                 player = false;      // our own player (its lines are the topics it picks: the talk sends them)
+		bool                 ourTalk = false;     // the NPC our player talks with, or whose goodbye lingers: the talk sends it
+		bool                 othersCopy = false;  // a copy of an NPC another game runs: that game sends its lines
+		bool                 runs = false;        // an NPC our game runs (NpcSync's book)
+		bool                 shareable = false;   // one the session can name (a load-order reference, not a spawn or a runtime one)
+		bool                 creature = false;    // a race our player can't talk with
+		bool                 recorded = false;    // its line names a recording (a voice file, not a sound descriptor)
+		std::optional<float> distance;            // from our player, in the same space; none: another space, or not loaded
+	};
+
+	enum class NearWhy
+	{
+		kSend,
+		kPlayer,    // our player's: the talk's
+		kOurTalk,   // our talk's NPC: the talk's watch sends it, with its end
+		kCopy,      // another game runs it and sends it
+		kNotRun,    // nobody runs it yet, or another game does: not ours to send
+		kUnshared,  // a spawn or a runtime NPC: no other game can name it
+		kFar,       // past LINE_RANGE, or in another space
+		kCreature,  // a creature's growl: a sound descriptor, no recording and nothing to read (the sister project's rule)
+	};
+
+	// Whether a line an actor near us begins is ours to send: an NPC our game runs, out of our own talk, near our player,
+	// one the others can name, and no creature's growl.
+	[[nodiscard]] inline NearWhy JudgeNear(const NearActor& a_actor)
+	{
+		if (a_actor.player) {
+			return NearWhy::kPlayer;
+		}
+		if (a_actor.ourTalk) {
+			return NearWhy::kOurTalk;
+		}
+		if (a_actor.othersCopy) {
+			return NearWhy::kCopy;
+		}
+		if (!a_actor.runs) {
+			return NearWhy::kNotRun;
+		}
+		if (!a_actor.shareable) {
+			return NearWhy::kUnshared;
+		}
+		if (!a_actor.distance || !std::isfinite(*a_actor.distance) || *a_actor.distance > LINE_RANGE) {
+			return NearWhy::kFar;
+		}
+		if (a_actor.creature && !a_actor.recorded) {
+			return NearWhy::kCreature;
+		}
+		return NearWhy::kSend;
+	}
+
+	// The lines every actor near us begins, read each tick from the engine's own state (the sister project's watch): a line
+	// begins when the actor's voice goes from done to not done (its talking edge), or when its subtitle changes while it
+	// talks (the next response of the same info); the subtitle the game keeps after a line ends is never one. The same
+	// actor saying the same words again within REPEAT is not sent again (a hello said twice as a player walks by). Each
+	// actor's watch is kept while it is seen; Forget drops one not seen for a while (it left the high process).
+	class NearWatch
+	{
+	public:
+		static constexpr auto        REPEAT = 5s;
+		static constexpr std::size_t MAX_ACTORS = 256;
+
+		enum class Read
+		{
+			kNone,    // no line begins
+			kNew,     // a line to judge and send
+			kRepeat,  // the same words again within REPEAT
+		};
+
+		Read See(std::uint32_t a_actor, std::string_view a_text, bool a_talking, Clock::time_point a_now)
+		{
+			auto it = std::ranges::find(actors, a_actor, &Entry::id);
+			const bool fresh = it == actors.end();
+			if (fresh) {
+				if (actors.size() >= MAX_ACTORS) {
+					actors.erase(std::ranges::min_element(actors, {}, &Entry::seen));
+				}
+				actors.push_back({ a_actor });
+				it = std::prev(actors.end());
+			}
+			auto&      entry = *it;
+			const bool began = a_talking && (fresh || !entry.talking);
+			const bool changed = a_text != entry.text;
+			entry.talking = a_talking;
+			entry.seen = a_now;
+			if (changed) {
+				entry.text = std::string{ a_text };
+			}
+			if (!a_talking || SubtitleTime::Blank(a_text) || !(began || changed)) {
+				return Read::kNone;
+			}
+			if (entry.sent == a_text && a_now - entry.sentAt < REPEAT) {
+				return Read::kRepeat;
+			}
+			entry.sent = std::string{ a_text };
+			entry.sentAt = a_now;
+			return Read::kNew;
+		}
+
+		void Forget(Clock::time_point a_now, Clock::duration a_unseenFor)
+		{
+			std::erase_if(actors, [&](const Entry& a_e) { return a_now - a_e.seen >= a_unseenFor; });
+		}
+
+		void               Clear() { actors.clear(); }
+		[[nodiscard]] auto Size() const { return actors.size(); }
+
+	private:
+		struct Entry
+		{
+			std::uint32_t     id = 0;
+			std::string       text;
+			bool              talking = false;
+			Clock::time_point seen{};
+			std::string       sent;
+			Clock::time_point sentAt{};
+		};
+		std::vector<Entry> actors;
+	};
+
+	// A friend's line said near them (kNear), as this game hears it: from our copy of the speaker only (a line of an NPC
+	// this game has no copy of here is never a notice: chatter is no news), never when our copy says a line of its own
+	// (it runs its own AI a moment: the engine's voice is the one heard) or when it is the NPC our player talks with (our
+	// talk says its lines), and only within LINE_RANGE. Its text goes in the subtitle area as the game shows a nearby
+	// NPC's line (General Subtitles on, within HEAR_RANGE, our player in no conversation); otherwise only its voice.
+	struct NearHeard
+	{
+		std::optional<float> distance;  // our copy of the speaker, from our player; none: not here
+		bool                 saysItself = false;
+		bool                 ourTalk = false;
+	};
+
+	enum class NearHear
+	{
+		kVoice,          // played; its text not shown (the game would not show a nearby line now)
+		kVoiceSubtitle,  // played, and its text in the subtitle area over our copy
+		kNoSpeaker,
+		kFar,
+		kSaysItself,
+		kOurTalk,
+	};
+
+	[[nodiscard]] inline NearHear HearNear(const NearHeard& a_heard, bool a_generalSubtitles, bool a_inConversation)
+	{
+		if (!a_heard.distance || !std::isfinite(*a_heard.distance)) {
+			return NearHear::kNoSpeaker;
+		}
+		if (*a_heard.distance > LINE_RANGE) {
+			return NearHear::kFar;
+		}
+		if (a_heard.ourTalk) {
+			return NearHear::kOurTalk;
+		}
+		if (a_heard.saysItself) {
+			return NearHear::kSaysItself;
+		}
+		return *a_heard.distance <= HEAR_RANGE && a_generalSubtitles && !a_inConversation ? NearHear::kVoiceSubtitle : NearHear::kVoice;
+	}
 }
