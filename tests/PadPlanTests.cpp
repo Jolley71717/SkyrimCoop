@@ -311,6 +311,22 @@ TEST("virtual pad: steer small error no turn")
 	CHECK(sticks.leftX > 0.0f);
 }
 
+// The game reads no turn from a right thumb inside its dead zone (fRThumbDeadzone:Controls, 0.25: +E7ADA0, +CFBBF0): a
+// turn 10 or 25 degrees off pushes past it, or the player runs that far off its path (and its sprint is ended, +761490).
+TEST("virtual pad: a small turn pushes past the game's dead zone")
+{
+	constexpr float GAME_DEAD_ZONE = 0.25f;
+	const auto      ten = PadPlan::Steer(176.0f, 1000.0f, 0.0f, {});  // about 10 degrees right
+	CHECK(ten.rightX > GAME_DEAD_ZONE);
+	const auto twentyFive = PadPlan::Steer(-466.0f, 1000.0f, 0.0f, {});  // about 25 degrees left
+	CHECK(twentyFive.rightX < -GAME_DEAD_ZONE);
+	CHECK(twentyFive.rightX < ten.rightX * -1.0f);  // further off, a larger push
+	CHECK(PadPlan::Look(176.0f, 1000.0f, 0.0f, {}) > GAME_DEAD_ZONE);
+	CHECK(PadPlan::LookPitch(-10.0f, {}) < -GAME_DEAD_ZONE);
+	CHECK(PadPlan::TurnPush(2.0f, {}) == 0.0f);  // within the dead band: none
+	CHECK(Near(PadPlan::TurnPush(90.0f, {}), PadPlan::SteerSettings{}.turnMax));
+}
+
 TEST("virtual pad: walk arrives")
 {
 	PadPlan::Walk walk{ START, 60s };
