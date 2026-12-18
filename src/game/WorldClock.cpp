@@ -188,6 +188,11 @@ namespace WorldClock
 		{
 			const auto from = a_calendar->gameHour->value;
 			a_calendar->gameHour->value = a_set.hour;
+			// A change of weather under way runs by the hours since the sky's mark (Sky::Update, +412810): our move
+			// carries the mark with it, so the change goes on as it was (KeepWeatherYoung).
+			if (const auto sky = RE::Sky::GetSingleton(); sky && sky->lastWeather) {
+				sky->lastWeatherUpdate = ClockRules::KeepWeatherAge(sky->lastWeatherUpdate, from, a_set.hour);
+			}
 			a_calendar->gameDaysPassed->value = (std::max)(0.0f, a_calendar->gameDaysPassed->value + static_cast<float>(a_set.days));
 			logs::info("Clock: {} {:.2f} -> {:.2f} (player {}'s clock)", a_why, from, a_set.hour, follower.Owner());
 		}
@@ -243,10 +248,21 @@ namespace WorldClock
 		// magic) is let go on the sky's next frame, and the climate's roll is what our magic watch sees: asked as a weather
 		// not held. While we follow the owner's sky its weather is the session's, never our climate's, so the mark is kept
 		// at our hour now: an override holds as it would just after a change of weather, until its script lets it go.
+		// Never while a change of weather is under way (Sky::lastWeather set): the same update runs the change by those
+		// hours (Sky::currentWeatherPct, the hours since the mark over the weather's transition time, accelerated by
+		// flag 8) and ends it (lastWeather cleared) only once they reach it; a mark kept at our hour held every change at
+		// its start for ever. While a change runs, current weather is the one going in, and no new override (Sky::SetWeather
+		// +415440 only sets overrideWeather +0x60; Clear Skies' Weather.SetActive) becomes the current weather until it
+		// ends: a friend's weather spell stayed out of its own sky, its sky the pin it last eased in. A change starts
+		// (Sky::Update) by marking the hour, and lasts well under the climate's span, so an override is not let go
+		// meanwhile; our clock's moves carry the mark along (Shift).
 		void KeepWeatherYoung(RE::Sky* a_sky, const Protocol::ClockState& a_owner)
 		{
 			const auto calendar = Calendar();
 			const auto here = HereSky();
+			if (a_sky->lastWeather) {
+				return;
+			}
 			if (calendar && here.outside && here.worldspace != 0 && here.worldspace == a_owner.worldspace) {
 				a_sky->lastWeatherUpdate = calendar->gameHour->value;
 			}
@@ -488,6 +504,14 @@ namespace WorldClock
 			return std::format("weather={:08X} kind={} of={}", found[a_skip]->GetFormID(), a_kind, found.size());
 		}
 
+		// The weather a change under way is leaving (Sky::lastWeather, cleared when the change ends: Sky::Update +412810),
+		// 0 none: the rig sees a change that never ends.
+		std::uint32_t Fading()
+		{
+			const auto sky = RE::Sky::GetSingleton();
+			return sky && sky->lastWeather ? sky->lastWeather->GetFormID() : 0;
+		}
+
 		std::string Describe()
 		{
 			const auto c = Calendar();
@@ -503,7 +527,7 @@ namespace WorldClock
 				"override={} owner={} heard={} heardAge={:.1f} ownerHour={} ownerWeather={:08X} offset={} moving={:.3f} reports={} lineUps={} hourSets={} "
 				"backSets={} midnightSteps={} forced={} eased={} held={} scaleSets={} scaleBacks={} place={:08X} waiting={} waits={} mq101={} canMove={} "
 				"pinned={} pins={} pinReleases={} saveUnpins={} magic={} magicWindows={} magicSkipped={} asks={} askReleases={} magicAsked={:08X} asked={:08X} askedBy={} askSets={} askIgnored={} "
-				"askLetGo={} joinedDays={}",
+				"askLetGo={} joinedDays={} fading={:08X}",
 				Ready() ? 1 : 0, opening.holds ? 1 : 0, c->gameHour->value, c->gameDaysPassed->value, c->rawDaysPassed, c->midnightsPassed,
 				c->gameDay ? c->gameDay->value : 0.0f, c->gameMonth ? c->gameMonth->value + 1.0f : 0.0f, c->timeScale->value,
 				kept ? std::format("{:.2f}", *kept) : std::string{ "-" }, here.outside ? 1 : 0, here.worldspace, here.weather, here.overridden ? 1 : 0,
@@ -514,7 +538,7 @@ namespace WorldClock
 				opening.found ? std::format("{}/{}/{}", opening.running ? "running" : "stopped", opening.completed ? "completed" : "open", opening.stage) : std::string{ "-" },
 				opening.canMove ? 1 : 0, here.pinned ? 1 : 0, weather.pins, weather.releases, saveUnpins, magic.Holds() ? 1 : 0, magic.windows, castsSkipped.load(std::memory_order_relaxed), magic.asks, magic.releases, magic.Asked().value_or(0),
 				keeper.Weather(), keeper.By(), keeper.sets, keeper.ignored, keeper.releases,
-				saveDays.joined ? std::format("{:.3f}", *saveDays.joined) : std::string{ "-" });
+				saveDays.joined ? std::format("{:.3f}", *saveDays.joined) : std::string{ "-" }, Fading());
 		}
 	}
 

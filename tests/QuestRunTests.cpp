@@ -556,6 +556,29 @@ TEST("quest follower: the host's stop of a radiant job this game runs for it sto
 	e.StoppedHere(0x12);
 	CHECK(e.Due(0x12, stopped, T0 + 2s, true) == Act::kEnd);
 	CHECK(e.Quests().empty());
+	// one that stopped here on its own BEFORE the host's stop came (MQGreybeardCall's scripts end it in each game): the
+	// stop still ends the run here, said (kEnd), not dropped unsaid; nothing is stopped
+	QuestRunRules::Follower b;
+	b.Hear(Start(0x13, 1, true), job, T0);
+	CHECK(b.Due(0x13, job, T0) == Act::kAdopt);
+	CHECK(b.StoppedHere(0x13));   // ran here for the run: the caller says it stopped on its own
+	CHECK(!b.StoppedHere(0x13));  // once
+	CHECK(b.PhaseOf(0x13) == Phase::kEnded);
+	CHECK(b.Due(0x13, stopped, T0 + 1s) == Act::kNothing);
+	CHECK(!b.Hear(Stop(0x13, 1), stopped, T0 + 2s));
+	CHECK(b.PhaseOf(0x13) == Phase::kStopping);
+	CHECK(b.Due(0x13, stopped, T0 + 2s) == Act::kEnd);
+	CHECK(b.Quests().empty());
+	// ... but one that ran again here since (the game's own start) is not ended for the run: the stop says to forget
+	QuestRunRules::Follower a;
+	a.Hear(Start(0x14, 1, true), job, T0);
+	CHECK(a.Due(0x14, job, T0) == Act::kAdopt);
+	CHECK(a.StoppedHere(0x14));
+	CHECK(a.Hear(Stop(0x14, 1), job, T0 + 2s));
+	CHECK(a.Due(0x14, job, T0 + 2s) == Act::kNothing);
+	// a job of this game's own (no run) that stops says nothing
+	QuestRunRules::Follower n;
+	CHECK(!n.StoppedHere(0x15));
 
 	// A stop of a run this game never ran for the host stops nothing here (a friend's own job stays its own).
 	QuestRunRules::Follower g;

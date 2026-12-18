@@ -807,9 +807,16 @@ namespace Knocks
 			const auto at = PosOf(actor);
 			const auto hold = HoldOf(actor->GetFormID());
 			const auto keptForAsk = std::ranges::any_of(raised, [&](const auto& a_entry) { return a_entry.second.id == actor->GetFormID() && a_entry.second.kept; });
-			// busy: why a friend's down on it would be refused here as busy (Busy), the first reason; none: it is not
+			// busy: why a friend's down on it would be refused here as busy (Busy), the first reason; none: it is not. Also
+			// sitting: one of ours (our player, an NPC this game runs: no friend's down comes for it) in a sit or sleep state,
+			// so the other games hold the actor that shows it in that furniture and refuse its down there as busy (the rig
+			// picks the NPC it knocks by this; Busy is not changed).
+			const auto actorState = actor->AsActorState();
+			const bool ours = !NpcSync::OthersCopy(actor) && !RemotePlayers::IsStandInId(actor->GetFormID());
+			const bool sitting = ours && actorState && actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
 			const auto busy = actor->IsInKillMove() ? "killMove" : Pairs::Held(actor) ? "pair" : Furniture::Held(actor) ? "furniture" : Riding::Seated(actor) ? "seated" :
 			                  actor->IsOnMount()    ? "mount" :
+			                  sitting               ? "sitting" :
 			                                          "none";
 			return std::format("state id={:08X} knock={} phase={} resting={} paralysis={:.1f} dead={} held={} kept={} askKept={} quiet={} askUpOwed={} busy={} at=({:.0f},{:.0f},{:.0f})",
 				actor->GetFormID(), state, KnockRules::NameOf(KnockRules::PhaseOf(state)), KnockRules::Resting(state) ? 1 : 0, ParalysisOf(actor), actor->IsDead() ? 1 : 0,

@@ -245,15 +245,20 @@ jobs_stage_legs() {
 
 # jobs_stop_leg <job>: the host stops the radiant job; it stops in the VM, and the VM's session word on it goes
 jobs_stop_leg() {
-	local job=$1 stops0 ended0 stops1 ended1 pat before
+	local job=$1 stops0 ended0 stops1 ended1 pat before own
 	stops0=$(jobs_count vm stopsMade); ended0=$(jobs_count vm endedHere)
 	pat=$(jobs_stop_pat "$job"); before=$(quests_said vm "$pat")
+	# a job whose own scripts end it (MQGreybeardCall) may have stopped in the VM before the host's stop: the run still ends
+	# there on the stop (the plugin's kEnd: endedHere=), said once the stop is heard, not at once
+	own=$(quests_said vm "$(jobs_ownstop_pat "$job")")
+	jobs_still vm "$job" && echo "     vm: $job runs no more there before the host's stop (${own:-0} own-stop lines: its own scripts ended it first)"
 	quests_run "host: stops $job (console stopquest: the input)" host "console stopquest $job" ran || return 1
 	wait_until 10 jobs_still host "$job" || { rig_fault input "host: stops $job (console stopquest: the input)" "it still runs: $(jobs_line host "$job")"; return 1; }
 	if wait_until "$JOBS_WAIT" jobs_still vm "$job"; then pass "vm: $job stops there when the host's stops" "$(jobs_line vm "$job" | cut -c1-120)"
 	else fail "vm: $job stops there when the host's stops" "$(jobs_line vm "$job")"; return 1; fi
 	# the run ends there either way (QuestRunRules::Follower::Due): the VM stops the job (kStop: stopsMade=), or the job
 	# had stopped there on its own by then (kEnd: endedHere=: a job whose own scripts end it, as MQGreybeardCall's do)
+	wait_until "$JOBS_WAIT" _jobs_runended "$stops0" "$ended0"
 	stops1=$(jobs_count vm stopsMade); ended1=$(jobs_count vm endedHere)
 	if is_num "$stops0" && is_num "$ended0" && is_num "$stops1" && is_num "$ended1"; then
 		expect_ge "vm: ended the run for the host's stop (stopsMade= + endedHere=)" $((stops1 + ended1)) $((stops0 + ended0 + 1))
@@ -357,6 +362,8 @@ jobs_order() {
 	is_num "$a" && is_num "$b" && [ "$a" -lt "$b" ]
 }
 jobs_stop_pat() { echo "Quests: (stopped $1 here|$1 stopped here on its own)"; }
+# jobs_ownstop_pat <quest>: the VM's log line of a job it ran for a run of the host's that its own scripts stopped (no stop of ours)
+jobs_ownstop_pat() { echo "Quests: $1 stopped here by its own scripts while it ran for a run of the host.s"; }
 
 # jobs_end_leg <job>: the host sets the job's last stage, which ends it there (its fragment completes and stops it: a
 # stage and the stop in one frame); the VM makes that stage from the session's word before the job stops there, and
@@ -394,12 +401,19 @@ jobs_end_leg() {
 
 # jobs_orphan_check <job> <orphans before> <lines before> <why>: within JOBS_WAIT + 10 s (the session's runs had 10 s to
 # claim it) the VM stops the job it ran for a run the host's world has no more: it stops there, orphansStopped= is up,
-# and its log says so
+# and its log says so. <own before>: the VM's lines of the job stopped by its own scripts (jobs_ownstop_pat) before: a job
+# that stopped there on its own while the runs were being judged left nothing over to stop (Follower::StoppedHere): the
+# pick's doing (RIG), not a missed stop
 jobs_orphan_check() {
-	local job=$1 o0=$2 l0=$3 why=$4 pat
+	local job=$1 o0=$2 l0=$3 why=$4 s0=${5:-} pat
 	pat="Quests: stopped $job here: it ran for a run of the host.s"
 	if wait_until $((JOBS_WAIT + 10)) jobs_still vm "$job"; then pass "vm: $job stops there after $why (no run of the host's claims it)" "$(jobs_line vm "$job" | cut -c1-120)"
 	else fail "vm: $job stops there after $why (no run of the host's claims it)" "it runs on: $(jobs_line vm "$job" | cut -c1-160); candidates=$(jobs_count vm candidates)"; return 1; fi
+	if is_num "$o0" && [ "$(jobs_count vm orphansStopped)" = "$o0" ] && [ "$(quests_said vm "$(jobs_ownstop_pat "$job")")" -gt "${s0:-0}" ]; then
+		jobs_selfend "$job" "it stopped in the VM on its own scripts before it was judged left over"
+		rig_fault state "vm: stopped it as a job no run claims (orphansStopped=)" "it stopped there on its own scripts first (its log: '$job stopped here by its own scripts'), nothing left over to stop"
+		return 0
+	fi
 	if is_num "$o0"; then expect_ge "vm: stopped it as a job no run claims (orphansStopped=)" "$(jobs_count vm orphansStopped)" $((o0 + 1))
 	else fail "vm: stopped it as a job no run claims (orphansStopped=)" "no orphansStopped= before: $(dc vm quests | cut -c1-120)"; fi
 	expect_ge "vm: its log says it stopped $job as no run's" "$(quests_said vm "$pat")" $((${l0:-0} + 1))
@@ -408,7 +422,7 @@ jobs_orphan_check() {
 # jobs_load_leg: a radiant job the host starts runs in the VM; the VM saves with it running, the host stops the job (it
 # stops in the VM), and the VM loads that save: the job comes back running from the save, and the VM stops it there.
 jobs_load_leg() {
-	local job o0 l0 r
+	local job o0 l0 s0 r
 	jobs_begin radiant host || return 1
 	job=$JOB
 	jobs_start_leg "$job" 0 || { dc host "console stopquest $job" >/dev/null; return 1; }
@@ -420,19 +434,20 @@ jobs_load_leg() {
 	if wait_until "$JOBS_WAIT" jobs_still vm "$job"; then pass "vm: $job stops there when the host's stops" "$(jobs_line vm "$job" | cut -c1-120)"
 	else fail "vm: $job stops there when the host's stops" "$(jobs_line vm "$job")"; return 1; fi
 	o0=$(jobs_count vm orphansStopped); l0=$(quests_said vm "Quests: stopped $job here: it ran for a run of the host.s")
+	s0=$(quests_said vm "$(jobs_ownstop_pat "$job")")
 	r=$(dc vm "console load $SAVE_NAME"); [ "$r" = ran ] || { rig_broken input "vm: loads its save ($job running in it)" "'console load' replied '$r'"; return 1; }
 	sleep 5
 	if wait_until 90 in_world vm; then pass "vm: back in the world after its load" "$(dc vm where | cut -c1-80)"; else fail "vm: back in the world after its load" "$(dc vm where | cut -c1-160)"; return 1; fi
 	wait_until 30 welcomed vm || { fail "vm: still in the session after its load" "$(dc vm 'session status' | cut -c1-160)"; return 1; }
 	echo "     vm: its log after the load: $(log_since_mark vm 'Quests: the loaded save ran' | tail -1 | cut -c1-200)"
-	jobs_orphan_check "$job" "$o0" "$l0" "its load (the save ran it for a run that is over)"
+	jobs_orphan_check "$job" "$o0" "$l0" "its load (the save ran it for a run that is over)" "$s0"
 }
 
 # step_jobsreset: the host's world new while a job runs (the host's game to the main menu, then coc: its world started
 # anew, as when it loads a save from before the job; the host never loads a save on the rig): the VM stops the job it ran
 # for the host's run, which that world does not have. Last before final: the host's world after it is a new one.
 step_jobsreset() {
-	local job o0 l0 w0 r
+	local job o0 l0 s0 w0 r
 	section "jobsreset: the host's world new mid-job: the VM stops the job it ran for the host's run"
 	for r in host vm; do jobs_status $r || return; done
 	JOBS_SKIP=""
@@ -440,6 +455,7 @@ step_jobsreset() {
 	job=$JOB
 	jobs_start_leg "$job" 0 || { dc host "console stopquest $job" >/dev/null; return; }
 	o0=$(jobs_count vm orphansStopped); l0=$(quests_said vm "Quests: stopped $job here: it ran for a run of the host.s")
+	s0=$(quests_said vm "$(jobs_ownstop_pat "$job")")
 	w0=$(quests_said vm "Quests: the host.s world is new")
 	r=$(dc host mainmenu); [ "$r" = ok ] || { rig_broken input "host: to the main menu (mainmenu: the input)" "replied '$r'"; dc host "console stopquest $job" >/dev/null; return; }
 	wait_until 60 _jobs_out host || { rig_fault input "host: to the main menu (mainmenu: the input)" "still in the world: $(dc host where | cut -c1-120)"; return; }
@@ -457,12 +473,14 @@ step_jobsreset() {
 		jobs_selfend "$job" "it stopped in the VM before the host's new world was judged"
 		rig_fault state "vm: $job still runs when the host's world is new" "it ended on its own scripts first, nothing left over to stop: $(jobs_line vm "$job" | cut -c1-120)"
 	else
-		jobs_orphan_check "$job" "$o0" "$l0" "the host's world is new (the host's run is in no world now)"
+		jobs_orphan_check "$job" "$o0" "$l0" "the host's world is new (the host's run is in no world now)" "$s0"
 	fi
 	jobs_still host "$job" || dc host "console stopquest $job" >/dev/null
 	place vm "jobsreset: the VM's player near the host's again (coc: console placement)" || true
 }
 _jobs_out() { ! in_world "$1"; }
+# _jobs_runended <stopsMade before> <endedHere before>: the VM ended a run since (stopped it, or said it stopped on its own)
+_jobs_runended() { local s e; s=$(jobs_count vm stopsMade); e=$(jobs_count vm endedHere); is_num "$s" && is_num "$e" && is_num "$1" && is_num "$2" && [ $((s + e)) -gt $(($1 + $2)) ]; }
 # _jobs_newrun <job> <run before>: the host says a run of the job other than (after) that one
 _jobs_newrun() { local r; r=$(field run "$(jobs_q host "$1")"); is_num "$r" && is_num "$2" && [ "$r" -gt "$2" ]; }
 _jobs_newer() { [ "$(quests_said "$1" "$2")" -gt "${3:-0}" ]; }
@@ -569,7 +587,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	JOBS=" BQ01 BQ02 BQ03 LQ01 EQ01 EQ02 "
 	fake() {  # fake <share> [quest the host's engine never starts] [leak] [locs] [loc apart] [the VM's locs] [plain jobs' locs]
 		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; NOSTART=${2:-}; LEAK=${3:-0}; LOCS=${4:-1}; LOCAPART=${5:-0}; JOBS_SKIP=""
-		LOCSVM=${6:-$LOCS}; PLAINLOCS=${7:-0}; ENDBUG=0; ORPHANBUG=0; STOPSELF=1
+		LOCSVM=${6:-$LOCS}; PLAINLOCS=${7:-0}; ENDBUG=0; ORPHANBUG=0; STOPSELF=1; SELFENDVM=0
 		for w in host vm; do echo 0 > "$FK/$w.made"; : > "$FK/$w.log"; done
 		echo 0 > "$FK/away"; echo 0 > "$FK/runs"; echo 0 > "$FK/stops"; echo 0 > "$FK/adopted"; for c in orphans held ended menu; do echo 0 > "$FK/$c"; done; : > "$FK/saved"
 	}
@@ -617,6 +635,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		fput "$w" "$q" running 0
 		[ "$w" = host ] || return 0
 		fput host "$q" live 0
+		# SELFENDVM=1: the job's own scripts had stopped it in the VM first; the host's stop ends the run there, said (kEnd)
+		if [ "$SELFENDVM" = 1 ] && [ "$SHARE" = 1 ] && ! away && [ "$(fget vm "$q" phase none)" = running ]; then
+			fput vm "$q" running 0; fput vm "$q" phase none; fput vm "$q" session -; fbump ended
+			flog vm "Quests: $q stopped here by its own scripts while it ran for a run of the host's (run $(fget host "$q" run 0)): nothing of it left to stop here"
+			flog vm "Quests: $q stopped here on its own at its end (the host's run $(fget host "$q" run 0) of the radiant job is over too)"
+			return 0
+		fi
 		if [ "$SHARE" = 1 ] && ! away && [ "$(fget vm "$q" phase none)" = running ]; then
 			fput vm "$q" running 0; fput vm "$q" phase none; fput vm "$q" session -; fbump stops
 			flog vm "Quests: stopped $q here (the host's run $(fget host "$q" run 0) of the radiant job is over)"
@@ -703,7 +728,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				if [ "$w" = host ] && [ "$(cat "$FK/menu")" = 1 ]; then  # a new world: the VM hears it, its jobs for runs are no run's
 					echo 0 > "$FK/menu"
 					flog vm "Quests: the host's world is new (player 1 loaded a save or came in): its quests follow"
-					for q in $JOBS; do [ "$(fget vm "$q" phase none)" = running ] && { fput vm "$q" phase none; frun_over "$q"; }; done
+					for q in $JOBS; do [ "$(fget vm "$q" phase none)" = running ] && { fput vm "$q" phase none; if [ "$SELFENDVM" = 1 ]; then fput vm "$q" running 0; flog vm "Quests: $q stopped here by its own scripts while it ran for a run of the host's (run 0): nothing of it left to stop here"; else frun_over "$q"; fi; }; done
 				fi
 				echo ran ;;
 			where) if [ "$w" = host ] && [ "$(cat "$FK/menu")" = 1 ]; then echo "error: not in the world"; else echo "cell=0000003C x=0 y=0 z=0 modal=0"; fi ;;
@@ -771,6 +796,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "reset: the VM stopped the job the host's new world does not have" "$(count "$o" '^PASS vm: heard the host.s world is new'),$(count "$o" '^PASS vm: BQ01 stops there after the host.s world is new'),$(count "$o" '^PASS vm: stopped it as a job no run claims'),$(count "$o" '^PASS host: at the main menu')" 1,1,1,1
 	fake 1; ORPHANBUG=1; o=$(run 6o step_jobsreset)
 	t "reset: a job the host's new world does not have running on in the VM fails" "$(count "$o" '^FAIL vm: BQ01 stops there after the host.s world is new')" 1
+	fake 1; SELFENDVM=1; o=$(run 6s step_jobsreset)
+	t "reset: a job its own scripts stop in the VM before it is judged left over: RIG (the pick), not FAIL" "$(count "$o" '^(RIG|RIGFAULT) '),$(count "$o" '^FAIL '),$(count "$o" 'BQ01: it stopped in the VM .*a job that ends itself')" 1,0,1
+	fake 1; flog vm "Quests: BQ01 stopped here by its own scripts while it ran for a run of the host's (run 0): nothing of it left to stop here"; o=$(run 6t jobs_orphan_check BQ01 0 0 "the host's world is new" 0)
+	t "orphan: a job that stopped on its own scripts while the runs were judged (its log says so): RIG, not FAIL" "$(count "$o" '^(RIG|RIGFAULT) .*vm: stopped it as a job no run claims'),$(count "$o" '^FAIL ')" 1,0
+	fake 1; o=$(run 6u jobs_orphan_check BQ01 0 0 "the host's world is new" 0)
+	t "orphan: a job that stopped with no orphan stop and no own-stop line still fails" "$(count "$o" '^FAIL vm: stopped it as a job no run claims')" 1
+	fake 1; dc host "quests start BQ01" >/dev/null; SELFENDVM=1; o=$(run 7 jobs_stop_leg BQ01)
+	t "stop: a job its own scripts stopped in the VM first: the host's stop ends the run there (endedHere=), passed over after" "$(count "$o" '^PASS vm: ended the run for the host.s stop'),$(count "$o" '^PASS vm: its log says BQ01 stopped there'),$(count "$o" '^FAIL '),$(count "$o" 'BQ01: it stopped in the VM on its own before')" 1,1,0,1
 	fake 2; o=$(run 3 step_jobs)
 	t "step: the VM's own start of the same quest never passes for the host's run" "$(count "$o" '^PASS vm: runs .* as the host.s run'),$( [ "$(count "$o" '^FAIL vm: runs BQ01 as the host.s run')" -ge 1 ] && echo failed)" 0,failed
 	fake 3; o=$(run 3b step_jobs)
