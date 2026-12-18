@@ -77,7 +77,7 @@ KNOCKS_MAGNITUDE=${KNOCKS_MAGNITUDE:-20}    # the push's magnitude (the engine's
 KNOCKS_PARA_HOLD=${KNOCKS_PARA_HOLD:-3}     # s: a paralysed NPC kept so before it is let up
 # Skyrim.esm's Paralyze (not checked in a game yet: a cast that paralyses nothing is a rig fault that names this; the
 # console's `help paralyze 4` lists the right one)
-KNOCKS_PARA_SPELL=${KNOCKS_PARA_SPELL:-0007E8DF}
+KNOCKS_PARA_SPELL=${KNOCKS_PARA_SPELL:-0005AD5F}
 KNOCKS_PARA_SPELL_S=${KNOCKS_PARA_SPELL_S:-10}  # s: the spell's paralysis lasts about this long
 KNOCKS_PARA_LAST=${KNOCKS_PARA_LAST:-30}    # s: after that, for the copy's paralysis to end and the runner's NPC to be let up
 KNOCKS_QUIET_WAIT=${KNOCKS_QUIET_WAIT:-12}  # s: a hold let go is not taken again as the game's own knock this long after
