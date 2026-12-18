@@ -496,21 +496,46 @@ namespace PadPlan
 		return TurnPush(a_offDegrees, a_settings);
 	}
 
-	// `lookat <target> aim`: the target's words, and whether the last word asked for the pitch too.
-	inline std::pair<std::string_view, bool> SplitAim(std::string_view a_args)
+	// What `lookat <ref>` pitches the camera onto: nothing (it turns only), the target's chest (`aim`: where a blow or an
+	// aimed spell goes), or the ground just short of its feet (`ground`). A target-location spell (Fire Rune) cast by our
+	// player is launched only when the crosshair's pick is static, terrain or ground (+5CE750: collision layers 1, 13 and
+	// 17); on an actor it is never launched. Unscoped so a test of it reads as a yes or no.
+	enum Aim : std::uint8_t
+	{
+		kAimNone = 0,
+		kAimChest,
+		kAimGround
+	};
+
+	// How far short of a target's feet `lookat <ref> ground` looks: on the ground before it, not on its legs.
+	inline constexpr float GROUND_SHORT = 60.0f;
+
+	// Where to look, as (along the ground, up) from the camera, for a target a_flat away along the ground whose feet are
+	// a_dz above the camera.
+	inline std::pair<float, float> AimPoint(Aim a_aim, float a_flat, float a_dz)
+	{
+		if (a_aim == kAimGround) {
+			return { (std::max)(a_flat - GROUND_SHORT, a_flat * 0.5f), a_dz };
+		}
+		return { a_flat, a_dz + AIM_HEIGHT };
+	}
+
+	// `lookat <target> aim|ground`: the target's words, and what the last word asked the pitch to be on.
+	inline std::pair<std::string_view, Aim> SplitAim(std::string_view a_args)
 	{
 		while (!a_args.empty() && (a_args.back() == ' ' || a_args.back() == '\t')) {
 			a_args.remove_suffix(1);
 		}
-		constexpr std::string_view AIM = "aim";
-		if (a_args.size() > AIM.size() && a_args.ends_with(AIM) && (a_args[a_args.size() - AIM.size() - 1] == ' ' || a_args[a_args.size() - AIM.size() - 1] == '\t')) {
-			a_args.remove_suffix(AIM.size());
-			while (!a_args.empty() && (a_args.back() == ' ' || a_args.back() == '\t')) {
-				a_args.remove_suffix(1);
+		for (const auto& [word, aim] : { std::pair{ std::string_view{ "aim" }, kAimChest }, std::pair{ std::string_view{ "ground" }, kAimGround } }) {
+			if (a_args.size() > word.size() && a_args.ends_with(word) && (a_args[a_args.size() - word.size() - 1] == ' ' || a_args[a_args.size() - word.size() - 1] == '\t')) {
+				a_args.remove_suffix(word.size());
+				while (!a_args.empty() && (a_args.back() == ' ' || a_args.back() == '\t')) {
+					a_args.remove_suffix(1);
+				}
+				return { a_args, aim };
 			}
-			return { a_args, true };
 		}
-		return { a_args, false };
+		return { a_args, kAimNone };
 	}
 
 	// A walk's progress: arrived, given up as stuck (no ground gained for a while: a wall, or a game that drops the

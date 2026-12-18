@@ -200,7 +200,7 @@ namespace VirtualPad
 		std::optional<Walking> walking;
 		std::string            lastWalk = "none yet";
 		std::optional<PadPlan::WalkCommand> looking;  // lookat's target (its speed, radius and timeout are not used)
-		bool                                lookAim = false;  // lookat ... aim: the camera's pitch on the target too
+		PadPlan::Aim                         lookAim = PadPlan::kAimNone;  // lookat ... aim|ground: the camera's pitch too
 
 		constexpr auto STEER_HOLD = std::chrono::milliseconds(500);  // the sticks fall back to the middle if the ticks stop
 
@@ -268,14 +268,15 @@ namespace VirtualPad
 		}
 
 		// How far, degrees, the aim at the target's chest is above (+) or below (-) the camera's pitch; none unless asked
-		// (lookat <ref> aim).
+		// (lookat <ref> aim), or at the ground short of its feet (lookat <ref> ground).
 		std::optional<float> PitchOff(const RE::PlayerCharacter* a_player, const RE::NiPoint3& a_target)
 		{
 			if (!lookAim || !looking || looking->kind != PadPlan::WalkCommand::Kind::kRef) {
 				return std::nullopt;
 			}
 			const auto  from = LookFrom(a_player);
-			const float want = PadPlan::PitchTo(std::hypot(a_target.x - from.x, a_target.y - from.y), a_target.z + PadPlan::AIM_HEIGHT - from.z);
+			const auto [flat, up] = PadPlan::AimPoint(lookAim, std::hypot(a_target.x - from.x, a_target.y - from.y), a_target.z - from.z);
+			const float want = PadPlan::PitchTo(flat, up);
 			return want - CameraPitch(a_player);
 		}
 
@@ -477,7 +478,7 @@ namespace VirtualPad
 		const auto [words, aim] = PadPlan::SplitAim(a_args);
 		auto parsed = PadPlan::ParseWalk(words);
 		if (const auto error = std::get_if<std::string>(&parsed)) {
-			return "error: usage: lookat <refHex> [aim] | lookat <x y> | lookat stop | lookat";
+			return "error: usage: lookat <refHex> [aim | ground] | lookat <x y> | lookat stop | lookat";
 		}
 		const auto& command = std::get<PadPlan::WalkCommand>(parsed);
 		using Kind = PadPlan::WalkCommand::Kind;
@@ -487,7 +488,7 @@ namespace VirtualPad
 		}
 		if (command.kind == Kind::kStop) {
 			looking.reset();
-			lookAim = false;
+			lookAim = PadPlan::kAimNone;
 			return "stopped looking";
 		}
 		if (command.kind != Kind::kStatus) {
@@ -496,7 +497,7 @@ namespace VirtualPad
 			}
 			Plug();
 			looking = command;
-			lookAim = aim && command.kind == Kind::kRef;
+			lookAim = command.kind == Kind::kRef ? aim : PadPlan::kAimNone;
 		}
 		return DescribeLook(player);
 	}

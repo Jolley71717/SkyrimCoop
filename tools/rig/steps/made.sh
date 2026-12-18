@@ -10,7 +10,8 @@
 #
 # The console's `placeatme` stands for a script's PlaceAtMe: it makes a run-time NPC nobody commands, as a script does
 # (a summon or a mount is commanded; those are the `npcs` and `ride` steps'). MADE_BASE is a plain horse of Skyrim.esm
-# (ride.sh's), so nothing placed fights anyone.
+# (EncHorsePalomino, an actor base), so nothing placed fights anyone. PlaceAtMe takes a base object (+347AC0 refuses
+# anything else: "Invalid object"); 00068D5C, the base it had, is a placed reference, and every placing was refused.
 #   1. Shared (made_way <maker> <watcher>): the maker's console places one by its player (set-up). Within MADE_WAIT its
 #      `npcs made` lists it (ours local=<id> made=<base>) as shared (phase=shared; a twin, with no other game's there, is
 #      a FAIL; never answered a FAIL); the watcher hears what made it (theirs <id> spawner=<maker>) and shows a copy of it
@@ -35,7 +36,7 @@
 
 MADE_WAIT=${MADE_WAIT:-15}        # s: for an NPC to be said, answered, shared and copied (ASK_AGAIN 5 s, and more)
 MADE_NEAR=${MADE_NEAR:-200}       # u: a copy this near where its maker has it
-MADE_BASE=${MADE_BASE:-00068D5C}  # what the consoles place: a plain horse of Skyrim.esm (ride.sh's)
+MADE_BASE=${MADE_BASE:-00068D6E}  # what the consoles place: EncHorsePalomino, a plain horse (NPC_) of Skyrim.esm
 MADE_QUEST=${MADE_QUEST:-}        # a quest's form id (hex) from `npcs made quests` to start in both games; empty: not tried
 # No default, on purpose: Skyrim.esm has no quest whose created alias makes an NPC at the player or near Riverwood
 # (each one `npcs made quests` can list creates it at a fixed marker far off: dunIronbindQST 0006CD54, Salma and Beem-Ja
