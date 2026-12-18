@@ -382,8 +382,11 @@ namespace StandInPeace
 				return "actor none (not in the world)";
 			}
 			const auto               from = player->GetPosition();
+			// The nearest living one, else the nearest dead one: a corpse of that base near the player (a wild wolf the
+			// scene's guards killed) must not stand for the one the rig just placed (it read as dead at once on the rig).
 			RE::NiPointer<RE::Actor> best;
 			float                    bestDistance = static_cast<float>(*radius);
+			bool                     bestDead = true;
 			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
 				for (const auto& handle : *handles) {
 					const auto actor = handle.get();
@@ -395,9 +398,14 @@ namespace StandInPeace
 						continue;
 					}
 					const auto distance = actor->GetPosition().GetDistance(from);
-					if (distance <= bestDistance) {
+					const bool dead = actor->IsDead();
+					if (distance > static_cast<float>(*radius) || (dead && !bestDead)) {
+						continue;
+					}
+					if (!best || (bestDead && !dead) || distance <= bestDistance) {
 						best = actor;
 						bestDistance = distance;
+						bestDead = dead;
 					}
 				}
 			}

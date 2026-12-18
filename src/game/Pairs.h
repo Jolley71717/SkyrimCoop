@@ -68,7 +68,7 @@ namespace Pairs
 	// `pairs list`: each pair held here (a friend's played here, or a copy held as our actor's partner: from=here), with
 	// whether each actor is in it now and was ever, and how far apart they are. `pairs holds`: the last of each let go (sawA,
 	// sawV: each side seen in it; apartMax: the most they were apart while both were). `pairs find <kill|feed|any>`: the lowest-id paired idle of that kind (a kill
-	// move's event holds "KillMove", a feeding's "Feed"), for the rig. `pairs play <idle> <victim> [<attacker>]`: our
+	// move's event holds "KillMove", a feeding's "Feed"; `[<attacker> <victim>]`: the lowest whose idle-tree conditions hold for them), for the rig. `pairs play <idle> <victim> [<attacker>]`: our
 	// player (or an NPC this game runs, by its local id) plays that paired idle on the victim (local ids, hex): the rig's
 	// set-up, as its injected attacks are.
 	[[nodiscard]] std::string Command(std::string_view a_args);

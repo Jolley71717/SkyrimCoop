@@ -48,6 +48,12 @@
 SWIM_RADIUS=${SWIM_RADIUS:-4096}        # u: how far `swim find` looks from the mover
 SWIM_WIDE=${SWIM_WIDE:-8192}            # u: the second look when none is that near (the g3 run: none in 4096 of Riverwood)
 SWIM_SPOT=${SWIM_SPOT:-}                # "x y": water to swim in, when the scene has none within SWIM_RADIUS (outside)
+# "x y": the water taken when `swim find` finds none out to SWIM_WIDE (empty: none, a rig fault). The river by
+# Riverwood's bridge (cell 5,-10, RiverwoodBridge; water at -250): read from Skyrim.esm's land, the nearest point to the coc
+# marker where the water is 180 u deeper than the land at it and at 8 points 192 u round it (the plugin's rule asks
+# 160), about 8800 u from where the last run stood, beyond `swim find`'s farthest look (8192: that run's "none"). Not
+# yet swum in a game.
+SWIM_FALLBACK=${SWIM_FALLBACK-22144 -40576}
 SWIM_WAIT=${SWIM_WAIT:-10}              # s: for the game to say a player swims, and a state to reach the other game
 SWIM_ARRIVE=${SWIM_ARRIVE:-80}          # u: the mover walks to within this of the spot (deep all round it: swim find)
 SWIM_REACH=${SWIM_REACH:-300}           # u: a mover that stopped further than this from the spot did not get there (the walk's)
@@ -226,6 +232,11 @@ swim_way() {
 			f=$(dc "$m" "swim find $SWIM_WIDE")
 		fi
 		read -r x y <<<"$(sw_spot "$f")"
+		if [ -z "$y" ] && [ -n "$SWIM_FALLBACK" ]; then
+			say "swim: no water deep enough within $SWIM_WIDE u (${f:0:120}): the river named by SWIM_FALLBACK, ($SWIM_FALLBACK)"
+			read -r x y <<<"$SWIM_FALLBACK"
+			f="spot=($x,$y) depth=? dist=$(dist2 "$p0" "$x $y 0")"
+		fi
 		if [ -z "$y" ]; then
 			rig_fault state "$label: water to swim in near the scene (set-up)" "swim find: ${f:0:160}; SWIM_SPOT=\"x y\" names a lake's or a river's deep water near $SMOKE_CELL"
 			return
@@ -503,7 +514,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the fish told nothing (1); out (1), took both (1), none given up (1): 25
 	t "way: all of it works" "$(fake_swim ok)" "PASS:25 "
 	t "way: water only past SWIM_RADIUS is found by the wider look" "$(fake_swim far)" "PASS:25 "
-	t "way: no water near is the rig's, and nothing else is tried" "$(fake_swim nospot)" "RIG:1 "
+	t "way: no water near and no SWIM_FALLBACK is the rig's, and nothing else is tried" "$(SWIM_FALLBACK= fake_swim nospot)" "RIG:1 "
+	t "way: no water near takes SWIM_FALLBACK" "$(SWIM_FALLBACK="2000 1000" fake_swim nospot)" "PASS:25 "
 	t "way: a spot the mover does not swim in is the rig's" "$(fake_swim dry)" "RIG:1 "
 	# noshow: not shown swimming (1); the rest of it holds (its engine, depth, body), and out of the water it is not
 	t "way: a stand-in never shown swimming fails" "$(fake_swim noshow | grep -o 'FAIL:[0-9]*')" "FAIL:1"

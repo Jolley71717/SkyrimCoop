@@ -39,8 +39,10 @@
 # An NPC on a horse of the load order, each way (the mover's game runs the NPC):
 #   8. A person the mover runs near it that the watcher shows as a copy, and a horse reference of Skyrim.esm no one
 #      rides (`ride order`) brought to the watcher's player with the watcher's console `moveto player` (set-up), so
-#      the watcher's game runs it first. The mover's console `<horse>.activate <person>` puts the person on it (set-up;
-#      not on after RIDE_WAIT is a rig fault).
+#      the watcher's game runs it first. The mover's console `<person>.mountactor <horse>` puts the person on it
+#      (set-up; not on after RIDE_WAIT is a rig fault): the engine's own mount of an NPC (MountActor, +36A570, calls
+#      +6ABE40, which gives an NPC in high process a mount package and the rest a MountInteraction). `<horse>.activate
+#      <person>` seated no one on the rig: a horse's activation is the player's way on, not an NPC's.
 #   9. In the watcher, the copy of that person is seated on its copy of the horse (the load-order key: Key{id, 0}); the
 #      horse goes with its rider (the watcher lets go of it, the mover asks for it): both games' books say the mover runs
 #      it within RIDE_NPC_WAIT.
@@ -387,9 +389,9 @@ ride_npc_way() {
 	fi
 	was=$(rd_owner "$w" "$horse")
 	sleep 2
-	r=$(dc "$m" "console $horse.activate $local")
+	r=$(dc "$m" "console $local.mountactor $horse")
 	if [ "$r" != ran ] || ! wait_until "$RIDE_WAIT" rd_npc_said "$m" "$key" "$horse"; then
-		rig_fault input "$label: the $m's person $key gets on the horse $horse (the console's activate; set-up)" "console: $r; $(dc "$m" ride | cut -c1-220)"
+		rig_fault input "$label: the $m's person $key gets on the horse $horse (the console's mountactor; set-up)" "console: $r; $(dc "$m" ride | cut -c1-220)"
 		dc "$m" "ride off $local" >/dev/null
 		return
 	fi
@@ -602,7 +604,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# The NPC way, both games faked: the VM runs a person, the host is given a load-order horse with its console and
 	# runs it, the VM's console sets the person on it; the host's copy follows as the plugin would. FN_MODE: ok, noperson
 	# (the VM runs no person the host shows: the rig's), nohorse (no load-order horse: the rig's), nomount (the console's
-	# activate does not seat the person: the rig's), noseat (the host's copy is never seated), kept (the host keeps
+	# mountactor does not seat the person: the rig's), noseat (the host's copy is never seated), kept (the host keeps
 	# running the horse), stuckon (the copy stays on after the person got off).
 	fake_npc() {
 		FN=$d/fn.$RANDOM; mkdir -p "$FN"; FN_MODE=$1; echo 0 > "$FN/moved"; echo 0 > "$FN/on"
@@ -618,7 +620,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				echo "npcs=2 | 0001A001 local=0001A001 owner=2 role=copy kind=human at=(100,0,0) dead=0 child=0 | 00097E1E local=00097E1E owner=$owner role=$([ "$owner" = 1 ] && echo run || echo copy) kind=horse at=(50,0,0) dead=0 child=0" ;;
 			"host ride order") [ "$FN_MODE" = nohorse ] && echo "horse none" || echo "horse id=00097E1E base=00068D5C loaded=0 dist=9000 seen=3" ;;
 			"host console 00097E1E.moveto player") echo 1 > "$FN/moved"; echo ran ;;
-			"vm console 00097E1E.activate 0001A001") [ "$FN_MODE" != nomount ] && echo 1 > "$FN/on"; echo ran ;;
+			"vm console 0001A001.mountactor 00097E1E") [ "$FN_MODE" != nomount ] && echo 1 > "$FN/on"; echo ran ;;
 			"vm ride off 0001A001") echo 0 > "$FN/on"; echo "off: 0001A001" ;;
 			"vm ride")
 				on=$(cat "$FN/on")
@@ -636,7 +638,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "npc: all of it works" "$(fake_npc ok)" "PASS:4 "
 	t "npc: no person to ride is the rig's" "$(fake_npc noperson)" "RIG:1 "
 	t "npc: no load-order horse is the rig's" "$(fake_npc nohorse)" "RIG:1 "
-	t "npc: a console activate that seats no one is the rig's" "$(fake_npc nomount)" "RIG:1 "
+	t "npc: a console mountactor that seats no one is the rig's" "$(fake_npc nomount)" "RIG:1 "
 	t "npc: a copy never seated fails" "$(fake_npc noseat)" "FAIL:1 PASS:3 "
 	t "npc: a horse that stays with the watcher fails" "$(fake_npc kept)" "FAIL:1 PASS:3 "
 	t "npc: a copy still on after the person got off fails" "$(fake_npc stuckon)" "FAIL:1 PASS:3 "

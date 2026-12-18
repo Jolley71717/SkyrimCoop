@@ -12,8 +12,9 @@
 # npcspells:
 #   0. Set-up (said in the run): a person the mover runs, neither essential nor protected, that the watcher shows as a
 #      copy (npccombat.sh's combat_foes and combat_pick, people first; none is a rig fault). A kill move's idle: PAIRS_IDLE
-#      when set, else the mover's `pairs find kill` (the lowest-id paired idle whose event holds "KillMove"; none is a
-#      rig fault). The victim brought to PAIRS_LOW of its health with the mover's console (`damageav`, as a blow would).
+#      when set, else the mover's `pairs find kill <attacker> <victim>` (the lowest-id paired idle whose event holds
+#      "KillMove" and whose idle-tree conditions hold for that attacker on that victim; none is a rig fault).
+#      The victim brought to PAIRS_LOW of its health with the mover's console (`damageav`, as a blow would).
 #      Then the injected attack: the mover's dev channel plays the idle on its player with the victim as its target
 #      (`pairs play <idle> <victim>`: the engine's own paired idle, as a kill move the game chose); refused is a rig
 #      fault.
@@ -312,13 +313,16 @@ pr_leg() {
 	return 0
 }
 
-# pr_idle <mover> <label>: the kill move idle to play (PAIRS_IDLE, else the mover's `pairs find kill`); a rig fault
-# said and nothing when none
+# pr_idle <mover> <label> <attacker local> <victim local>: the kill move idle to play (PAIRS_IDLE, else the mover's
+# `pairs find kill <attacker> <victim>`: the lowest-id kill move whose own conditions and those of every idle above it
+# in the idle tree hold for that attacker on that victim, as the engine's choice reads them: the weapon in each hand,
+# the victim's kind). The lowest-id kill move of all, KillMoveDualWield (0001BBC2), wants a sword or a dagger in both
+# hands: the engine refused it for a player and NPCs holding one weapon. A rig fault said and nothing when none fits.
 pr_idle() {
 	local r
 	if [ -n "$PAIRS_IDLE" ]; then echo "$PAIRS_IDLE"; return; fi
-	r=$(dc "$1" 'pairs find kill')
-	pr_found "$r" || rig_fault state "$2: a kill move idle in the load order (set-up)" "$r" >&2
+	r=$(dc "$1" "pairs find kill $3 $4")
+	pr_found "$r" || rig_fault state "$2: a kill move idle whose conditions hold for $3 on $4 (set-up)" "$r" >&2
 }
 
 # pairs_way <mover> <watcher>: the mover's player's kill move on a person the mover runs
@@ -332,7 +336,7 @@ pairs_way() {
 		return 0
 	fi
 	[ "$COMBAT_KIND" = human ] || say "$label: no person: the $COMBAT_KIND $COMBAT_KEY is the victim (a person's kill move may not fit it)"
-	idle=$(pr_idle "$m" "$label") || true
+	idle=$(pr_idle "$m" "$label" 00000014 "$COMBAT_R") || true
 	[ -n "$idle" ] || return 0
 	local key=$COMBAT_KEY rl=$COMBAT_R wl=$COMBAT_W
 	say "$label: set-up: the victim $key (the $m's $rl, the $w's copy $wl), the idle $idle"
@@ -358,7 +362,7 @@ pairs_npc_way() {
 		warn "$label: two people the $m runs that the $w shows" "fewer than two, neither essential nor protected: an NPC's kill move is not tried"
 		return 0
 	fi
-	idle=$(pr_idle "$m" "$label") || true
+	idle=$(pr_idle "$m" "$label" "$al" "$vl") || true
 	[ -n "$idle" ] || return 0
 	say "$label: set-up: $ak (the $m's $al) kills $vk (the $m's $vl, the $w's copy $vw) with $idle"
 	pr_leg "$m" "$w" "$label" "$idle" "$vl" "$vk" "$vw" "$al" "npc:$ak" 0 || true
@@ -378,7 +382,7 @@ pairs_cross_way() {
 		return 0
 	fi
 	[ "$COMBAT_KIND" = human ] || say "$label: no person: the $COMBAT_KIND $COMBAT_KEY is the victim (a person's kill move may not fit it)"
-	idle=$(pr_idle "$m" "$label") || true
+	idle=$(pr_idle "$m" "$label" 00000014 "$COMBAT_W") || true
 	[ -n "$idle" ] || return 0
 	local key=$COMBAT_KEY rl=$COMBAT_R cl=$COMBAT_W
 	say "$label: set-up: the victim $key (the $w's $rl, the $m's copy $cl), the idle $idle"
@@ -533,7 +537,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm npcs 0001"*|"host npcs 0001"*) fp_one "$1" "${2#npcs }" ;;
 			"vm npcs") echo "npcs run=2 copies=1 pairActionsSent=$(cat "$FP/npa")" ;;
 			"host npcs") echo "npcs run=1 copies=2 pairActionsSent=0" ;;
-			"vm pairs find kill") [ "$FP_MODE" = noidle ] && { echo "none of=0 idles=0"; return; }; echo "idle id=000E1E6D event=pa_KillMove1HMDecap editor=KillMove1HMDecap of=12" ;;
+			"vm pairs find kill "*) [ "$FP_MODE" = noidle ] && { echo "none of=0 idles=0"; return; }; echo "idle id=000E1E6D event=pa_KillMove1HMDecap editor=KillMove1HMDecap of=12" ;;
 			"vm pairs play 000E1E6D "*) set -- $2; fp_play "${5:-}" "$4" ;;
 			"vm pairs"|"host pairs") fp_report "$1" ;;
 			"vm pairs last"|"host pairs last") fp_last "$1" ;;

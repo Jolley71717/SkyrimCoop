@@ -27,9 +27,13 @@
 #      within NPC_FIGHT_WAIT, and turns fewer away than it plays. An NPC that never drew a weapon nor entered combat in
 #      its runner's game is the scene's (RIG); one that fought while its runner's hook heard nothing (actionsSent= not
 #      up) is a FAIL: copies would show the walk and no attack.
-#   6. Summons, both ways: each player in turn learns Conjure Familiar (console addspell, set-up) and casts it with the
-#      virtual pad (X readies the hands, the right trigger casts); should the pad make no summon, the console casts it
-#      (a HEAL line says so). The caster's game shares it as its spawn (role=run, key <id>:<player>), the other shows a
+#   6. Summons, both ways: each player in turn learns Conjure Flame Atronach (console addspell, set-up), is given
+#      NPC_MAGICKA magicka and has it filled (console setav and restoreav, set-up: the spell costs 150, a new
+#      character has 100, and a cast it cannot pay for never begins), looks down NPC_LOOK_DOWN short pushes of the right
+#      stick (a target-location spell lands where the crosshair meets the ground) and casts it with the virtual pad (X
+#      readies the hands, the right trigger casts), then looks up as much again; should the pad make no summon, the
+#      console casts it (a HEAL line says so). Conjure Familiar (000640B6, cost 107) made none in the last run from the
+#      pad or the console; the Flame Atronach made one from this same console line in the shots step. The caster's game shares it as its spawn (role=run, key <id>:<player>), the other shows a
 #      copy of it (role=copy) within NPC_WAIT; killed with the console, it is taken away there (spawnsTaken= up). The
 #      spell is taken back after.
 #   7. Hand-over, both ways, by real movement along a fixed route (NPC_ROUTE: Riverwood's road north towards Whiterun,
@@ -60,7 +64,9 @@ NPC_FIGHT_AGGRESSION=${NPC_FIGHT_AGGRESSION:-1}  # (1: aggressive), set for the 
 NPC_WAIT=${NPC_WAIT:-20}                 # s: for the books to agree, for gear, for a hand-over, for a summon's copy
 NPC_FIGHT_WAIT=${NPC_FIGHT_WAIT:-20}     # s: for a copy to play its fighting runner's events
 NPC_FIGHT_HEALTH=${NPC_FIGHT_HEALTH:-5000}  # the health a player is given for the fight (taken back after)
-NPC_SPELL=${NPC_SPELL:-000640B6}         # Skyrim.esm's Conjure Familiar
+NPC_SPELL=${NPC_SPELL:-000204C3}         # Skyrim.esm's Conjure Flame Atronach (as shots.sh's SHOTS_SUMMON_SPELL)
+NPC_MAGICKA=${NPC_MAGICKA:-1000}         # the caster's magicka for the summon (as actions.sh's ACTIONS_MAGICKA)
+NPC_LOOK_DOWN=${NPC_LOOK_DOWN:-3}        # short pushes down of the right stick before the cast (as many up after)
 NPC_DETOUR=${NPC_DETOUR:-600}            # u: a side-step round what stopped a walk
 # Riverwood's road north towards Whiterun, from the coc marker at about (17225,-47204): x,y points. A first guess, never
 # walked yet: the first rig turn shows whether each point is reached (each leg is said), and new points go here.
@@ -407,6 +413,9 @@ npcs_fight() {
 	shield_off "$runner" "$NPC_FIGHT_HEALTH"
 }
 
+# npcs_look <who> <-0.5 down|0.5 up>: NPC_LOOK_DOWN short pushes of the right stick that way (drops.sh's look down)
+npcs_look() { local i; for ((i = 0; i < NPC_LOOK_DOWN; i++)); do dc "$1" "pad stick r 0 $2 250" >/dev/null; sleep 0.6; done; }
+
 # npcs_spawn <caster> <watcher>: the caster's player conjures with the pad (the console if the pad makes none); the
 # watcher shows the summon as a copy; killed, it is taken away there
 npcs_spawn() {
@@ -417,9 +426,14 @@ npcs_spawn() {
 	taken0=$(field spawnsTaken "$(dc "$watcher" npcs)"); is_num "$taken0" || taken0=0
 	[ "$(dc "$caster" "console player.addspell $NPC_SPELL")" = ran ] || { rig_broken input "$label: the spell's set-up" "the $caster's console refused addspell"; return; }
 	say "$label: set-up (console): the $caster's player learns $NPC_SPELL"
+	dc "$caster" "console player.setav magicka $NPC_MAGICKA" >/dev/null
+	dc "$caster" "console player.restoreav magicka $NPC_MAGICKA" >/dev/null
+	say "$label: set-up (console): the $caster's player has $NPC_MAGICKA magicka, filled"
 	dc "$caster" "console player.equipspell $NPC_SPELL 1" >/dev/null
 	dc "$caster" 'pad button x' >/dev/null; sleep 2
+	npcs_look "$caster" -0.5
 	dc "$caster" 'pad trigger r 1 2500' >/dev/null; sleep 3; still "$caster"
+	npcs_look "$caster" 0.5
 	if ! wait_until 8 _npcs_spawned "$caster" "$cid"; then
 		healed "$label: the cast" "the pad's cast made no summon in 8 s: the $caster's console casts it (player.cast)"
 		r=$(dc "$caster" "console player.cast $NPC_SPELL player instant")
