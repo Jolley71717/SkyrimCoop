@@ -177,6 +177,7 @@ _dm_aimed() {
 # sends its blows and aimed spells, and keeps it there. The camera used to turn only: it kept whatever pitch the walk
 # left, and a stream, a cast or a swing went over or under the NPC. A fight moves: not judged here; a deed that then
 # misses is the rig's, said with DM_AIM (the last `lookat` reply) and how far the NPC was.
+# DM_LOOK=ground: the camera on the ground just short of its feet instead (`lookat <id> ground`: a rune's pick).
 # DM_WALK keeps the walk's own word as it ended (`walkto`: its last, how close it came), said with a deed that missed.
 DM_AIM=""
 DM_WALK=""
@@ -186,7 +187,7 @@ dm_near() {
 	r=$(dc "$1" "walkto $2 0.7 ${3:-$DAMAGE_REACH} $DAMAGE_WALK")
 	for ((k = 0; k <= DAMAGE_WALK; k++)); do _npcs_walk_over "$1" && break; sleep 1; done
 	DM_WALK=$(dc "$1" walkto); [[ $r == walking* ]] || DM_WALK="refused: $r"
-	dc "$1" "lookat $2 aim" >/dev/null
+	dc "$1" "lookat $2 ${DM_LOOK:-aim}" >/dev/null
 	wait_until "$DAMAGE_AIM_WAIT" _dm_aimed "$1"
 	DM_AIM=$(dc "$1" lookat)
 }
@@ -197,17 +198,24 @@ _dm_scene() {
 }
 # _dm_runs <who> <id>: that game runs the NPC (role=run)
 _dm_runs() { [ "$(combat_one "$(_combat_one "$1" "$2")" role)" = run ]; }
-# dm_kept <runner> <NPC> <label>: the runner still runs its NPC, and its player stays the NPC's foe (`startcombat` again,
+# dm_kept <runner> <NPC> <label> [<hitter> <copy>]: the NPC is alive (one an earlier deed killed is raised by the runner's
+# console, set-up, and must live again in both games), the runner still runs its NPC, and its player stays the NPC's foe (`startcombat` again,
 # set-up): the NPC turns on whoever hurt it last, the other player's stand-in in the runner's game, and once it no
 # longer targets the runner's player that game stops claiming it while the other's player fights it, which then takes
 # it over (NpcBook, as docs/DESIGN.md "NPCs" says). A rig fault (false) when it changed hands: what this step checks, a
 # friend's deed on a copy, is then no longer the scene, and the runner's console would change a copy.
 dm_kept() {
 	local one why
-	# An NPC an earlier deed killed has nothing left to take: what follows would be the scene's, not the mod's.
+	# An NPC an earlier deed killed has nothing left to take. The f8 run's cloak burned the host's NPC to death (its burns
+	# outlast the walk's stop at DAMAGE_CLOAK_FLOOR) and the four deeds after it were lost as the rig's. Its runner raises it
+	# (`resurrect 1`, as npccombat_putback does; set-up, said) and it must be alive in both games before the deed.
 	if _combat_dead "$1" "$2" 1; then
-		rig_fault state "$3: the $1's NPC is alive" "an earlier deed killed it: $(_combat_one "$1" "$2" | cut -c1-160)"
-		return 1
+		dc "$1" "console $2.resurrect 1" >/dev/null
+		say "$3: set-up (console): the $1 raises $2, killed by an earlier deed (resurrect)"
+		if ! wait_until $((NPC_WAIT + COMBAT_REVIVE)) _combat_dead "$1" "$2" 0 || { [ -n "${4:-}" ] && ! wait_until $((NPC_WAIT + COMBAT_REVIVE)) _combat_dead "$4" "$5" 0; }; then
+			rig_fault state "$3: the $1's NPC is alive" "an earlier deed killed it, and raised it is not alive in both games after $((NPC_WAIT + COMBAT_REVIVE)) s: $(_combat_one "$1" "$2" | cut -c1-160)"
+			return 1
+		fi
 	fi
 	if ! _dm_runs "$1" "$2"; then
 		# A runner also lets go of an NPC gone from its loaded world (NpcSync's scan: none of its high or middle-high actors
@@ -273,7 +281,11 @@ dm_do() {
 			# spell goes where its crosshair is, so the player first faces the copy and aims at it, from a few steps off
 			# (DAMAGE_CAST_REACH: a blast's area kept off the caster).
 			spell=$DAMAGE_RUNE; [ "$kind" = fireball ] && spell=$DAMAGE_FIREBALL
-			dm_near "$h" "$id" "$DAMAGE_CAST_REACH"
+			# A rune is a target-location spell: our player's is launched only when the crosshair's pick is static, terrain or
+			# ground (+5CE750), never an actor, so its camera looks at the ground just short of the copy's feet (`lookat <id>
+			# ground`); the f8 run's, aimed at the chest, never left the hand, both ways.
+			local look=aim; [ "$kind" = rune ] && look=ground
+			DM_LOOK=$look dm_near "$h" "$id" "$DAMAGE_CAST_REACH"
 			r=$(dc "$h" "console player.cast $spell $id instant")
 			[ "$r" = ran ] || { rig_fault input "$label: the cast (console)" "$r"; return 1; }
 			say "$label: the $h's player casts $spell at the copy (console: an injected attack; $DM_AIM)" ;;
@@ -301,20 +313,28 @@ dm_do() {
 	return 0
 }
 
+# _dm_reach <hitter>: what of its player's reached a copy (`effects`: heldBack= sent to the runner, both= taken here
+# too) and what it launched (`shots`: seen=), so a deed that took nothing tells one that never landed (nothing put on a
+# copy) from one that landed and was not counted. The f8 run's spells said only that nothing was taken.
+_dm_reach() {
+	local e s; e=$(dc "$1" effects); s=$(dc "$1" shots)
+	echo "heldBack=$(field heldBack "$e") both=$(field both "$e") seen=$(field seen "$s")"
+}
 # dm_kind <runner> <NPC> <hitter> <copy> <kind> <label>: one kind, done and judged
 dm_kind() {
 	local runner=$1 rid=$2 hitter=$3 wid=$4 kind=$5 label="$6: $5" by u0 w0 w1 o0 h0 h1 rmax wmax taken others lost said
 	by=$(dm_wanted "$kind")
-	dm_kept "$runner" "$rid" "$label" || return
+	dm_kept "$runner" "$rid" "$label" "$hitter" "$wid" || return
 	dc "$runner" "console $rid.restoreav health $COMBAT_RESTORE" >/dev/null
 	wait_until "$NPC_WAIT" _dm_same "$runner" "$rid" "$hitter" "$wid" || say "$label: the two games' health of the NPC differ before it ($(_combat_hp "$runner" "$rid") / $(_combat_hp "$hitter" "$wid"))"
 	u0=$(_dm_us "$hitter" "$wid"); w0=$(_dm_us "$hitter" "$wid" "$by"); o0=$(dm_others "$(_dm_on "$runner" "$rid")"); h0=$(_combat_hp "$runner" "$rid")
+	local e0; e0=$(_dm_reach "$hitter")
 	dm_do "$hitter" "$wid" "$kind" "$label" || return
 	if ! wait_until "$DAMAGE_WAIT" _dm_up "$hitter" "$wid" "$by" "$w0"; then
 		if _dm_up "$hitter" "$wid" "[a-z]+" "$u0"; then
 			fail "$label: it takes health of the copy as our player's ($by)" "only another way: $(_dm_on "$hitter" "$wid" | cut -c1-200)"
 		else
-			rig_fault input "$label: it reaches the copy" "nothing of our player's took health of $wid: $(_dm_on "$hitter" "$wid" | cut -c1-160); aim: $(_dm_scene "$hitter" "$wid")"
+			rig_fault input "$label: it reaches the copy" "nothing of our player's took health of $wid: $(_dm_on "$hitter" "$wid" | cut -c1-160); aim: $(_dm_scene "$hitter" "$wid"); ours put on copies and launched, before -> after: $e0 -> $(_dm_reach "$hitter")"
 		fi
 		return
 	fi
@@ -346,7 +366,7 @@ dm_kind() {
 # dm_made_leg <runner> <hitter> <copy> <label>: what a player made reaches the NPC
 dm_made_leg() {
 	local runner=$1 rid=$2 hitter=$3 wid=$4 label="$5: a poison the player made (paralysis)" r s0 a0 last
-	dm_kept "$runner" "$rid" "$label" || return
+	dm_kept "$runner" "$rid" "$label" "$hitter" "$wid" || return
 	dm_hold "$hitter" "$DAMAGE_SWORD" "$label" || return
 	r=$(dc "$hitter" "effects poison made $DAMAGE_PARALYSIS 1 4")
 	[[ $r == poisoned=1* ]] || { rig_fault state "$label: made and put on the sword (set-up)" "$r"; return; }
@@ -383,7 +403,10 @@ dm_sent() {
 	if ! [[ $spell =~ ^[0-9A-F]{8}$ ]]; then warn "$label" "no target-actor spell that takes health in the load order ($spell)"; return; fi
 	s0=$(_dm_ph "$runner" sent); a0=$(_dm_ph "$hitter" applied); n0=$(_dm_ph "$hitter" notTaken); u0=$(_dm_ph "$hitter" dupes)
 	d0=$(dc "$hitter" damage); h0=$(_dm_player_hp "$hitter")
-	r=$(dc "$runner" "console $npc.cast $spell $sid")
+	# Cast's third parameter (its source: left, right, voice or instant) is not optional: without it the compiler
+	# refuses the command ("Missing parameter Source (Optional)", +347AC0: the name says optional, its flag does not),
+	# as the f8 run's two casts were.
+	r=$(dc "$runner" "console $npc.cast $spell $sid instant")
 	[ "$r" = ran ] || { rig_fault input "$label: the cast (console)" "$r"; return; }
 	if ! wait_until "$DAMAGE_WAIT" _dm_ph_up "$runner" sent "$s0"; then
 		fail "$label: the $runner's game sends it" "spell $spell; sent $s0 -> $(_dm_ph "$runner" sent): $(dc "$runner" playerhits | cut -c1-200)"; return
@@ -435,7 +458,7 @@ dm_burn_kill() {
 	# Only the game that runs it sets its health: a copy's own change is set back to its runner's word (CopyHealth). The
 	# first run's set-up went to a game that no longer ran it (role=copy there) and never showed. Asked first: a runner
 	# that no longer has it reads no max= (the last run's "no max=" was that, not the game's).
-	dm_kept "$runner" "$rid" "$label" || return
+	dm_kept "$runner" "$rid" "$label" "$hitter" "$wid" || return
 	m=$(combat_one "$(_combat_one "$runner" "$rid")" max); is_num "$m" || { rig_broken game "$label" "no max= of the NPC it runs: $(_combat_one "$runner" "$rid" | cut -c1-160)"; return; }
 	share=$(awk -v l="$DAMAGE_LEFT" -v m="$m" 'BEGIN { printf "%.4f\n", l / m }')
 	dm_hold "$hitter" "$DAMAGE_FLAMES" "$label" || return
@@ -736,7 +759,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				playerhits) echo "playerHits active=1 run=00000001 sent=$s spared=0 unsent=0 heard=$((a + n)) applied=$a refused=$n dupes=$u notTaken=$n noItem=0" ;;
 				damage) echo "counting=1 copy>us.effect=1/$p.0:stands" ;;
 				actions) echo "actions hooked=1 hp=$hp.0/400.0 | player 1 standin=FF000801" ;;
-				*.cast*) echo 1 > "$DS"; echo ran ;;
+				*.cast*" instant") echo 1 > "$DS"; echo ran ;;
+				*.cast*) echo "error: the game refused it: it did not compile" ;;
 				*) echo ran ;; esac; }
 		( A_OUT=$d/ds$RANDOM; mkdir -p "$A_OUT"; a_init ds >/dev/null; dm_sent host 0001A690 vm FF000801 t >/dev/null; verdicts )
 	}
@@ -789,6 +813,20 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# The runner's game no longer has its NPC: said as let go, not as a fight's takeover
 	t "kept: an NPC gone from the runner's world is said so" "$(dc() { case "$2" in 'npcs '*) [ "$1" = host ] && echo "npcs=1 | 0001A690 local=00000000 owner=2 role=other kind=? at=none" || echo "npcs=1 | 0001A690 local=0001A690 owner=2 role=run fought=0" ;; esac; }
 		( A_OUT=$d/dkp; mkdir -p "$A_OUT"; a_init dkp >/dev/null; dm_kept host 0001A690 t >/dev/null; cut -f4 "$A_RESULTS" | grep -c 'no longer has it loaded' ))" 1
+
+	# An NPC an earlier deed killed is raised by its runner and the deed goes on; one that stays dead is the rig's.
+	# DK_MODE: up (the resurrect takes in both games), stays (it never lives again).
+	fake_raise() {
+		DK=$d/dk.$RANDOM; DK_MODE=$1; echo 1 > "$DK"
+		dc() { case "$2" in
+			'npcs '*) local x; x=$(cat "$DK"); echo "npcs=1 | 0001A690 local=0001A690 owner=1 role=run dead=$x sessionDead=$x hp=0.5" ;;
+			*resurrect*) [ "$DK_MODE" = up ] && echo 0 > "$DK"; echo ran ;;
+			*) echo ran ;; esac; }
+		wait_until() { local s=$1; shift; "$@"; }
+		( A_OUT=$d/dk$RANDOM; mkdir -p "$A_OUT"; a_init dk >/dev/null; dm_kept host 0001A690 t vm FF000901 >/dev/null && echo kept; verdicts )
+	}
+	t "kept: a dead NPC is raised, the deed goes on" "$(fake_raise up)" "kept"
+	t "kept: a raised NPC still dead is the rig's" "$(fake_raise stays)" "RIG "
 
 	# What a player made, faked. DP_MODE: ok, miss, lost (sent, never put on), elsewhere (the blow landed on another NPC).
 	fake_made() {

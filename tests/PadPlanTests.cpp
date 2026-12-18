@@ -434,4 +434,15 @@ TEST("virtual pad: lookat ... aim pitches the camera at the target's chest")
 	CHECK(!PadPlan::SplitAim("aim").second);       // the word alone names no target
 	CHECK(!PadPlan::SplitAim("0001348Caim").second);
 	CHECK(PadPlan::SplitAim("0001348C aim  ").second);
+	const auto [low, ground] = PadPlan::SplitAim("0001348C ground");
+	CHECK(low == "0001348C");
+	CHECK(ground == PadPlan::kAimGround);
+	CHECK(aim == PadPlan::kAimChest);
+	CHECK(!PadPlan::SplitAim("ground").second);
+	// The ground short of its feet: a rune's pick (+5CE750) on the ground before the target, never on it.
+	CHECK(Near(PadPlan::AimPoint(PadPlan::kAimGround, 300.0f, -120.0f).first, 240.0f));
+	CHECK(Near(PadPlan::AimPoint(PadPlan::kAimGround, 300.0f, -120.0f).second, -120.0f));
+	CHECK(Near(PadPlan::AimPoint(PadPlan::kAimGround, 80.0f, -120.0f).first, 40.0f));  // never behind the camera
+	CHECK(Near(PadPlan::AimPoint(PadPlan::kAimChest, 300.0f, -120.0f).second, -40.0f));
+	CHECK(PadPlan::PitchTo(PadPlan::AimPoint(PadPlan::kAimGround, 300.0f, -120.0f).first, -120.0f) < PadPlan::PitchTo(300.0f, -40.0f));
 }
