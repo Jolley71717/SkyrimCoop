@@ -161,7 +161,13 @@ namespace Protocol
 	//    on the stand-in in the NPC's runner's game and sent to the friend's game as a numbered hit (kPlayerHits), which puts
 	//    it on its real player with its copy of the NPC as the caster; the same delivery from a copy on our player is refused
 	//    there, so each hit has one source.
-	inline constexpr std::uint16_t VERSION = 39;
+	// 41: trigger areas (Activation::kind; docs/DESIGN.md "Trigger areas"): a trigger volume our player walks into (its
+	//    scripts answer OnTriggerEnter) goes to the others as a use of the trigger (kTrigger), with what it did near it
+	//    (UseEffects) as a mechanism's use does; each other game sets it off through the trigger's own scripts, with its
+	//    own player as the one who walked in when that player is near it, else with the friend's stand-in; and a friend's
+	//    stand-in sets off no shared trigger by its own walk there (the friend's word is the one source). 40 is another
+	//    branch's.
+	inline constexpr std::uint16_t VERSION = 41;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -551,15 +557,24 @@ namespace Protocol
 	// the user's game's number for the use (from 1, rising), which its effects (UseEffects) name. lent: the items the
 	// mechanism's own scripts name that the user held (a claw door's claw, a key, a soul gem), each at most once: the
 	// stand-in that makes the use in another game holds them while it does, so a script that checks what its user carries
-	// finds them there too.
+	// finds them there too. kind (protocol 41): kUse, a mechanism used (an activation); kTrigger, a trigger volume the user
+	// walked into (docs/DESIGN.md "Trigger areas"): the others set it off through its scripts' OnTriggerEnter, never by an
+	// activation, and it lends nothing. A use's seq and a trigger's are one count: their effects name either.
 	struct Activation
 	{
+		enum Kind : std::uint8_t
+		{
+			kUse = 0,
+			kTrigger = 1,
+		};
 		std::uint32_t         refId = 0;
 		std::uint32_t         playerId = 0;
 		std::uint32_t         seq = 0;
 		std::vector<LentItem> lent;
+		std::uint8_t          kind = kUse;
 		bool operator==(const Activation&) const = default;
 	};
+	inline constexpr std::uint8_t ACTIVATION_KIND_MAX = Activation::kTrigger;
 
 	// What a use did near its mechanism in the user's game, one thing each: an animation event played on a reference (an
 	// activator's: the claw door's rings and its fall, a pillar's turn, a gate an activator raises), or a reference
@@ -2810,8 +2825,9 @@ namespace Protocol
 		return msg;
 	}
 
-	// kActivate: refId, seq, a count (0 to MAX_LENT), then each lent item: base, count. kRemoteActivate: refId, playerId,
-	// then the same. None for a lent item of no base or no count, or past MAX_LENT.
+	// kActivate: refId, seq, kind, a count (0 to MAX_LENT), then each lent item: base, count. kRemoteActivate: refId,
+	// playerId, then the same. None for a lent item of no base or no count, past MAX_LENT, a kind not known, or a trigger
+	// that lends (a trigger's lent items are never written).
 	inline std::vector<std::uint8_t> Encode(const Activation& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
@@ -2820,7 +2836,8 @@ namespace Protocol
 			w.U32(a_msg.playerId);
 		}
 		w.U32(a_msg.seq);
-		const auto count = (std::min)(a_msg.lent.size(), MAX_LENT);
+		w.U8(a_msg.kind);
+		const auto count = a_msg.kind == Activation::kTrigger ? std::size_t{ 0 } : (std::min)(a_msg.lent.size(), MAX_LENT);
 		w.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
 			w.U32(a_msg.lent[i].base);
@@ -2844,8 +2861,9 @@ namespace Protocol
 			msg.playerId = r.U32();
 		}
 		msg.seq = r.U32();
+		msg.kind = r.U8();
 		const auto count = r.U8();
-		if (!r.Ok() || count > MAX_LENT) {
+		if (!r.Ok() || count > MAX_LENT || msg.kind > ACTIVATION_KIND_MAX || (msg.kind == Activation::kTrigger && count != 0)) {
 			return std::nullopt;
 		}
 		for (std::uint8_t i = 0; i < count; ++i) {
