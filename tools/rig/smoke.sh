@@ -20,6 +20,9 @@
 #      a game under 20 ticks a second (its display asleep?) or a state that stays wrong is a RIGFAULT and the step is not
 #      run. A step that meets a rig fault (a walk that never got going, a press that never reached the game) runs once
 #      more, its lines from the fault on set aside (VOID). Two rig-broken failures stop the run (the breaker).
+#      All along, a watch reads the host's `downed` every 2 s (steps.sh down_watch): its player down (a step let it be
+#      hurt to 0) closes the host's game before the bleed-out can end in a death and a loaded save, and stops the run
+#      (rig broken); each step's guard checks both games the same way.
 #   5. restores, always, even after a stop or Ctrl-C: pads off, sessions left, the VM's test save moved aside (never
 #      deleted), leftover join tasks removed; then (unless --keep) both games closed, both ini files put back byte for
 #      byte, --build's install undone and both DLLs checked to be the ones from before, start.ps1's game tasks removed
@@ -182,6 +185,7 @@ games_down() { ! running_host "$GAME_EXE" && ! running_vm "$GAME_EXE"; }
 SMOKE_ENDED=""
 smoke_restore() {
 	[ -n "$SMOKE_ENDED" ] && return; SMOKE_ENDED=1
+	[ -n "${DOWN_FLAG:-}" ] && : > "$DOWN_FLAG.off"   # the watch of the host's downed ends (the restore leaves the session)
 	local b=$A_OUT/backup w r stamp
 	section "restore"
 	if [ -z "${BACKUP_OK:-}" ]; then warn "restore: nothing to put back" "the run stopped before its backup was whole: it changed nothing on either machine, and leaves them as they are"; return; fi
@@ -264,7 +268,11 @@ if [ $mode = run ]; then
 	rig_guard || exit 2
 	a_init smoke
 	a_log_to "$A_OUT/run.log"   # a tee that Ctrl-C does not kill, so the restore still runs and is logged
-	trap a_interrupted INT TERM
+	# a TERM from the watch of the host's downed (steps.sh down_watch) stops the run as rig broken; any other signal is an
+	# interrupted run
+	DOWN_FLAG=$A_OUT/host-downed
+	smoke_signal() { trap '' INT TERM PIPE; down_stopped "$DOWN_FLAG" || a_interrupted; exit 1; }
+	trap smoke_signal INT TERM
 	lock_keepalive
 	section "set-up"
 	no_fallout || _rig_stop "Fallout 4 runs" "Fallout 4 runs on the rig: one game at a time"
@@ -295,6 +303,7 @@ if [ $mode = run ]; then
 	no_host_load "set-up: "
 	vm_token_fetch && tunnel || rig_broken ssh "set-up: the VM's dev channel is reachable" "no token read, or no tunnel made"
 	log_mark host; log_mark vm; crash_mark
+	down_watch $$ "$DOWN_FLAG" &
 
 	# run <step>: one step behind the state guard; a rig fault in a step that can run again runs it once more
 	RERUN_STEPS="see move_vm move_host gait"
@@ -333,6 +342,7 @@ if [ $mode = run ]; then
 			elif close_boxes $w "state before $1: $w in the world"; then continue
 			else rig_unhealed state "state before $1: $w in the world" "a box stays open: $(dc $w where | grep -o 'menus=.*')"; return 1; fi
 		done
+		guard_down "$1" || return 1
 		guard_rate "$1"
 	}
 	# guard_session <step>: both games in one session; joined again once if not (a HEAL), else the run stops: nothing

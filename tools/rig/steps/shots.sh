@@ -497,7 +497,7 @@ shots_npc() {
 		read -r key local kind <<<"$pick"
 		sh_npc_cast "$m" "$w" "shots npc ($m's $kind casts, $w watches)" "$key" "$local"
 	fi
-	dc "$w" "console player.modav health -$SHOTS_HEALTH" >/dev/null
+	shield_off "$w" "$SHOTS_HEALTH"   # wounds healed first: no player left at 0, downed
 }
 
 step_shots() {

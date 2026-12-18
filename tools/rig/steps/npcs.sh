@@ -373,7 +373,7 @@ npcs_fight() {
 	if [ "$(dc "$runner" "console player.modav health $NPC_FIGHT_HEALTH")" != ran ] || [ "$(dc "$runner" "console $local.startcombat player")" != ran ]; then
 		rig_broken input "$label: the fight's set-up" "the $runner's console refused modav or startcombat"
 		[ "$setav" = 1 ] && { dc "$runner" "console $local.setav confidence $conf0" >/dev/null; dc "$runner" "console $local.setav aggression $aggr0" >/dev/null; }
-		dc "$runner" "console player.modav health -$NPC_FIGHT_HEALTH" >/dev/null; return
+		shield_off "$runner" "$NPC_FIGHT_HEALTH"; return
 	fi
 	if [ "$setav" = 1 ]; then
 		say "$label: set-up (console): the $runner's player +$NPC_FIGHT_HEALTH health; $local ($key) confidence $conf0 -> $NPC_FIGHT_CONFIDENCE, aggression $aggr0 -> $NPC_FIGHT_AGGRESSION, set on it with startcombat"
@@ -404,7 +404,7 @@ npcs_fight() {
 	if [ "$setav" = 1 ]; then
 		dc "$runner" "console $local.setav confidence $conf0" >/dev/null; dc "$runner" "console $local.setav aggression $aggr0" >/dev/null
 	fi
-	dc "$runner" "console player.modav health -$NPC_FIGHT_HEALTH" >/dev/null
+	shield_off "$runner" "$NPC_FIGHT_HEALTH"
 }
 
 # npcs_spawn <caster> <watcher>: the caster's player conjures with the pad (the console if the pad makes none); the

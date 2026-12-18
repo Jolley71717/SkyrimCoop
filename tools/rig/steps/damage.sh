@@ -136,9 +136,18 @@ dm_hold() {
 	if ! wait_until "$ACTIONS_WAIT" act_own_holds "$1" right "$2"; then
 		rig_fault state "$3: the $1's right hand (set-up)" "holds $(act_own_field "$1" right), not $2"; return 1
 	fi
+	# Its magicka filled first (a spell in the hand of a player left with none is not raised; the actions step's act_fill).
+	# X is a toggle: pressed only while the hands are down, and once more if the first press did not take (the actions
+	# step's act_draw), each judged by the game's own drawn flag within ACTIONS_WAIT.
+	dc "$1" "console player.restoreav magicka $DAMAGE_HEALTH" >/dev/null
 	act_own_drawn "$1" && return 0
-	act_press "$1" "button x 100"; sleep "$ACTIONS_SETTLE"
-	act_own_drawn "$1" || { rig_fault input "$3: the $1's press" "X left its hands down"; return 1; }
+	local i
+	for i in 1 2; do
+		act_press "$1" "button x 100"
+		wait_until "$ACTIONS_WAIT" act_own_drawn "$1" && return 0
+	done
+	rig_fault input "$3: the $1's press" "X left its hands down, twice ($(dc "$1" where | grep -o 'flags=[^ ]*'); downed: $(down_phase "$(dc "$1" downed)"))"
+	return 1
 }
 # _dm_aimed <who>: its camera is on what it looks at, both ways (`lookat`: off= and pitchOff= within DAMAGE_AIM_OFF)
 _dm_aimed() {
@@ -174,10 +183,34 @@ _dm_runs() { [ "$(combat_one "$(_combat_one "$1" "$2")" role)" = run ]; }
 # friend's deed on a copy, is then no longer the scene, and the runner's console would change a copy.
 dm_kept() {
 	if ! _dm_runs "$1" "$2"; then
-		rig_fault state "$3: the $1 still runs its NPC" "it changed hands (the other player's fight took it over): $(_combat_one "$1" "$2" | cut -c1-160)"
+		rig_fault state "$3: the $1 still runs its NPC" "it changed hands (the other player's fight took it over): $(_combat_one "$1" "$2" | cut -c1-160); the other side: $(_combat_one "$(other "$1")" "${DM_KEY:-$2}" | grep -o 'owner=[^ ]*\|role=[^ ]*\|combat=[^ ]*\|targetsUs=[^ ]*\|fought=[^ ]*' | tr '\n' ' ')"
 		return 1
 	fi
 	dc "$1" "console $2.startcombat player" >/dev/null
+}
+# The runner keeps its NPC only while its own player's fight with it counts (NpcBook: a fight claim of the other game's
+# wins once the runner's has not been said for TAKEOVER_COOLDOWN; NpcRules: the runner's counts FIGHT_HOLD after the NPC
+# last targeted its player). The NPC hurt by the other player's deeds (put on it with that player's stand-in as their
+# caster) turns from the runner's player, or drops out of the fight, and a deed that lasts (a burn, a poison, the wait
+# for it to end) outlasts the hold: the last run's NPC changed hands at the enchanted sword, the made poison and the
+# killing burn. So while each deed lasts, the runner's console sets the NPC on its player again every DAMAGE_FIGHT_EVERY s
+# whenever it no longer targets it (`npcs <id>` targetsUs=0; set-up, said in the run).
+DAMAGE_FIGHT_EVERY=${DAMAGE_FIGHT_EVERY:-3}
+DM_KEEPER=""
+# dm_fight_on <runner> <NPC>: the keeper started (in the background); dm_fight_off: stopped
+dm_fight_on() {
+	dm_fight_off
+	( while :; do
+		[ "$(field targetsUs "$(dc "$1" "npcs $2")")" = 1 ] || dc "$1" "console $2.startcombat player" >/dev/null
+		command sleep "$DAMAGE_FIGHT_EVERY"
+	done ) &
+	DM_KEEPER=$!
+}
+dm_fight_off() { [ -n "$DM_KEEPER" ] && kill "$DM_KEEPER" 2>/dev/null; DM_KEEPER=""; return 0; }
+# dm_holding <runner> <NPC> <function> <args...>: that function run with the runner's fight kept going
+dm_holding() {
+	local r=$1 id=$2 rc; shift 2
+	dm_fight_on "$r" "$id"; "$@"; rc=$?; dm_fight_off; return $rc
 }
 # dm_swing <hitter> <copy>: swings until a blow takes health of the copy
 dm_swing() {
@@ -372,10 +405,17 @@ dm_heal() {
 	dc "$b" "console player.restoreav health $DAMAGE_WOUND" >/dev/null
 }
 
-# dm_steady <who> <id|player> <on|off>: DAMAGE_HEALTH more health and none back by itself (set-up), and undone
+# dm_steady <who> <id|player> <on|off>: DAMAGE_HEALTH more health and none back by itself (set-up), and undone. A player
+# is given PLAYER_SHIELD (steps.sh shield_on) instead: the NPC's fire, its fight and the friend's flames all reach the
+# players, and one brought to 0 is downed, then dead in DownRules::BLEED_OUT, the host's death loading a save (the last
+# run's host player fell to -2.2 with DAMAGE_HEALTH). Its undo heals the wounds before taking the shield back.
 dm_steady() {
 	local s="" m=-100; [ "$3" = off ] && { s=-; m=100; }
-	dc "$1" "console $2.modav health $s$DAMAGE_HEALTH" >/dev/null
+	if [ "$2" = player ]; then
+		if [ "$3" = off ]; then shield_off "$1"; else shield_on "$1" >/dev/null; fi
+	else
+		dc "$1" "console $2.modav health $s$DAMAGE_HEALTH" >/dev/null
+	fi
 	dc "$1" "console $2.modav healratemult $m" >/dev/null
 }
 
@@ -397,10 +437,11 @@ damage_way() {
 	for x in "$DAMAGE_FLAMES" "$DAMAGE_WALL" "$DAMAGE_HEAL"; do dc "$hitter" "console player.addspell $x" >/dev/null; done
 	for x in "$DAMAGE_SWORD" "$DAMAGE_FIRE_SWORD"; do dc "$hitter" "console player.additem $x 1" >/dev/null; done
 	dc "$hitter" "console player.modav magicka $DAMAGE_HEALTH" >/dev/null
-	say "$label: set-up (console): the NPC, its copy and both players given $DAMAGE_HEALTH health, none of it coming back by itself; the $hitter's player given $DAMAGE_HEALTH magicka, the spells and the swords"
+	say "$label: set-up (console): the NPC and its copy given $DAMAGE_HEALTH health, both players $PLAYER_SHIELD, none of it coming back by itself; the $hitter's player given $DAMAGE_HEALTH magicka, the spells and the swords"
 
-	for kind in $DAMAGE_KINDS; do dm_kind "$runner" "$r" "$hitter" "$w" "$kind" "$label"; done
-	dm_made_leg "$runner" "$r" "$hitter" "$w" "$label"
+	# each deed with the runner's fight kept going (dm_fight_on): the NPC stays the runner's while the hitter hurts it
+	for kind in $DAMAGE_KINDS; do dm_holding "$runner" "$r" dm_kind "$runner" "$r" "$hitter" "$w" "$kind" "$label"; done
+	dm_holding "$runner" "$r" dm_made_leg "$runner" "$r" "$hitter" "$w" "$label"
 	dc "$hitter" "lookat stop" >/dev/null
 
 	# the enemy's fire, at each player
@@ -419,7 +460,7 @@ damage_way() {
 
 	# the killing burn, at its own health again; then the friend healed
 	dm_steady "$runner" "$r" off; dm_steady "$hitter" "$w" off
-	dm_burn_kill "$runner" "$r" "$hitter" "$w" "$hid" "$label"
+	dm_holding "$runner" "$r" dm_burn_kill "$runner" "$r" "$hitter" "$w" "$hid" "$label"
 	sleep "$COMBAT_FIGHT_HOLD"
 	npccombat_putback "$runner" "$hitter" "$r"
 	dm_heal "$hitter" "$runner" "$label"

@@ -205,6 +205,61 @@ guard_rate() {
 welcomed() { local s; s=$(dc "$1" 'session status'); [ "$(field welcomed "$s")" = 1 ] && [ "$(field connection "$s")" = up ]; }
 joined_both() { welcomed vm && [ "$(field players "$(dc host 'session status')")" -ge 1 ] 2>/dev/null; }
 still() { dc "$1" 'walkto stop' >/dev/null; dc "$1" 'pad off' >/dev/null; }
+
+# ---- no player is ever downed in a run ------------------------------------------------------------------------------
+# A player brought to 0 health in a session is downed (src/game/Downed.h): helped by nobody in DownRules::BLEED_OUT
+# (45 s) they die, and the host's death loads a save, which a run must never do. Every step that lets an NPC, a spell or
+# a fight hurt a player gives that player PLAYER_SHIELD health first (shield_on) and takes it back after (shield_off),
+# and the watch below stops the run at once if a player went down all the same.
+PLAYER_SHIELD=${PLAYER_SHIELD:-5000}
+DOWN_WATCH_EVERY=${DOWN_WATCH_EVERY:-2}   # s: how often the watch reads the host's `downed`
+# shield_on <who> [<points>]: that player given that much more health (PLAYER_SHIELD) from its console; the reply ("ran")
+shield_on() { dc "$1" "console player.modav health ${2:-$PLAYER_SHIELD}"; }
+# shield_off <who> [<points>]: given back, its wounds healed first: current health is base + modifier - damage, so taking
+# the modifier back from a hurt player could leave it at 0 or below, downed (peace.sh's pc_health_back). restoreav heals
+# no more than the damage there is.
+shield_off() {
+	dc "$1" "console player.restoreav health $((${2:-$PLAYER_SHIELD} * 2))" >/dev/null
+	dc "$1" "console player.modav health -${2:-$PLAYER_SHIELD}" >/dev/null
+}
+# down_phase <downed reply>: our player's phase (Downed::Describe: up, down, gettingUp, bledOut); down_now: down or bled out
+down_phase() { field phase "$1"; }
+down_now() { case $(down_phase "$1") in down | bledOut) return 0 ;; esac; return 1; }
+# down_watch <the run's pid> <flag file>: in the background for the whole run (smoke.sh), every DOWN_WATCH_EVERY s, the
+# host's `downed`. Our player down there: the reply goes into the flag file, the host's game is closed before its
+# bleed-out ends (no help comes in a run: its death would load a save; down_close_host), and the run is sent TERM (its
+# trap stops it as rig broken, down_stopped). Ends with the run, or once <flag file>.off exists (the restore).
+down_watch() {
+	local r
+	while kill -0 "$1" 2>/dev/null && [ ! -e "$2.off" ]; do
+		r=$(dc host downed)
+		if down_now "$r"; then
+			printf '%s\n' "$r" > "$2"
+			down_close_host
+			kill -TERM "$1" 2>/dev/null
+			return 0
+		fi
+		command sleep "$DOWN_WATCH_EVERY"
+	done
+}
+down_close_host() { bash "$RIG/start.sh" stop --host-only >/dev/null 2>&1; }
+# down_stopped <flag file>: the watch saw the host's player down: the run stops here, rig broken (true); false when not
+down_stopped() {
+	[ -s "$1" ] || return 1
+	_rig_stop "the host's player was downed" "Downed says our player is down in the host's game ($(cut -c1-160 "$1")): the step let a player be hurt to 0 health (its set-up must give PLAYER_SHIELD health, shield_on); the host's game was closed before its bleed-out could end in a death and a loaded save"
+	return 0
+}
+# guard_down <step>: before a step, neither player is down (the watch runs only in a whole run); one that is stops the run
+guard_down() {
+	local w r
+	for w in host vm; do
+		r=$(dc $w downed)
+		down_now "$r" || continue
+		[ $w = host ] && down_close_host
+		_rig_stop "the $w's player was downed" "before $1: Downed says our player is down in the $w's game ($(cut -c1-160 <<<"$r")): a step let a player be hurt to 0 health"
+		return 1
+	done
+}
 alive() { local w; for w in host vm; do if [ "$(dc $w ping)" = pong ]; then echo -n "$w=up "; else echo -n "$w=DOWN "; fi; done; }
 
 # vm_join: the VM joins the host's lobby: JOIN=url gives the VM's Steam client the lobby's steam://joinlobby address (the
@@ -840,6 +895,36 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	printf '%s
 ' i,mx,my,mz,mspeed,sx,sy,sz,sgraph,msprint,sshown 1,0,0,0,600,0,0,0,500,1,m--- 2,0,100,0,600,0,60,0,500,1,m--- 3,0,300,0,600,0,260,0,500,1,m--- 4,0,500,0,600,0,460,0,500,1,m-r- 5,0,700,0,600,0,660,0,500,1,m--- > "$d/sprintnotshown.csv"
 	o=$(sj 4 "$d/sprintnotshown.csv"); t "sprint_judge: 5 samples, 20% shown, fails" "$(grep -c '^FAIL .*sprints while its friend sprints.*20' <<<"$o")" 1
+	# no player downed: the shield given and taken back (wounds healed first), and the watch of the host's `downed`
+	DN=$d/dn; mkdir -p "$DN"
+	t "shield: given" "$(dc() { echo "$2"; }; shield_on vm)" "console player.modav health 5000"
+	t "shield: taken back, wounds healed first" "$(dc() { echo "$2"; }; shield_off host 300 | tr '\n' ';')" "" # replies thrown away
+	t "shield: the order" "$(dc() { echo "$2" >> "$DN/order"; }; shield_off host 300; tr '\n' ';' < "$DN/order")" "console player.restoreav health 600;console player.modav health -300;"
+	DOWNED_UP='phase=up said=up secondsLeft=0 oursOn=1 essential=1 noRecovery=0 lifeState=0 downs=0'
+	t "down_now: up is not" "$(down_now "$DOWNED_UP" || echo no)" no
+	t "down_now: down" "$(down_now "${DOWNED_UP/phase=up/phase=down}" && echo yes)" yes
+	t "down_now: bled out" "$(down_now "${DOWNED_UP/phase=up/phase=bledOut}" && echo yes)" yes
+	t "down_now: getting up is not" "$(down_now "${DOWNED_UP/phase=up/phase=gettingUp}" || echo no)" no
+	t "down_now: no reply is not" "$(down_now "" || echo no)" no
+	# the watch, both ways: a run (a sleeping process) that the host's down stops, with the host's game closed first
+	dw() {  # dw <phase after 2 reads>: what the watch did
+		echo 0 > "$DN/n"; rm -f "$DN/flag" "$DN/flag.off" "$DN/closed"
+		( DOWN_WATCH_EVERY=0; DW_PHASE=$1
+		  dc() { local n; n=$(($(cat "$DN/n") + 1)); echo $n > "$DN/n"; [ $n -ge 3 ] && echo "phase=$DW_PHASE said=waiting" || echo "phase=up said=up"; }
+		  down_close_host() { echo closed > "$DN/closed"; }
+		  command sleep 30 & pid=$!
+		  [ "$1" = up ] && ( command sleep 0.5; : > "$DN/flag.off" ) &
+		  down_watch "$pid" "$DN/flag"; command sleep 0.2
+		  if kill -0 "$pid" 2>/dev/null; then echo "run:alive"; kill "$pid"; else echo "run:stopped"; fi
+		  echo "closed:$(cat "$DN/closed" 2>/dev/null || echo no) flag:$(cut -c1-10 "$DN/flag" 2>/dev/null || echo none)" ) 2>/dev/null | tr '\n' ' '
+	}
+	t "down_watch: the host's player down: its game closed, the run sent TERM" "$(dw down)" "run:stopped closed:closed flag:phase=down "
+	t "down_watch: up all along: nothing done, ends with the restore's .off" "$(dw up)" "run:alive closed:no flag:none "
+	t "down_stopped: a flag stops the run as rig broken" "$( (A_OUT=$d/ds; a_init ds >/dev/null; a_on_stop() { :; }; a_summary() { :; }; printf 'phase=down said=waiting\n' > "$DN/f2"; down_stopped "$DN/f2" >/dev/null && cut -f1,3 "$A_RESULTS") | tr '\t' ' ')" "FAIL run stopped: the host's player was downed"
+	t "down_stopped: no flag, not stopped" "$(down_stopped "$DN/none" || echo no)" no
+	t "guard_down: a player down stops the run" "$( (A_OUT=$d/gd; a_init gd >/dev/null; a_on_stop() { :; }; a_summary() { :; }; down_close_host() { :; }; dc() { [ "$1" = vm ] && echo "phase=down" || echo "phase=up"; }; guard_down x >/dev/null || echo stopped) )" stopped
+	t "guard_down: both up, on" "$(dc() { echo "phase=up"; }; guard_down x && echo on)" on
+
 	# the step list: every step has its function and its line
 	for s in $STEPS; do
 		declare -F "step_$s" >/dev/null || { echo "FAIL step $s has no step_$s"; bad=1; }

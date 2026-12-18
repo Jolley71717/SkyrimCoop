@@ -1,6 +1,7 @@
 #include "game/StandInPeace.h"
 
 #include "DevLine.h"
+#include "game/Effects.h"
 #include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
 #include "game/VtableHook.h"
@@ -65,7 +66,7 @@ namespace StandInPeace
 		}
 
 		// Whether the engine's asking a_asker about a_other is turned away (PeaceRules::Refused); counted. Any thread.
-		bool Turned(Ask a_ask, const RE::Actor* a_asker, const RE::TESObjectREFR* a_other)
+		bool Turned(Ask a_ask, const RE::Actor* a_asker, const RE::TESObjectREFR* a_other, bool a_friendsEffect = false)
 		{
 			const auto i = static_cast<std::size_t>(a_ask);
 			asked[i].fetch_add(1, std::memory_order_relaxed);
@@ -74,7 +75,7 @@ namespace StandInPeace
 			}
 			const bool askerIs = IsStandIn(a_asker);
 			const bool otherIs = IsStandIn(a_other);
-			if (!PeaceRules::Refused(askerIs, otherIs)) {
+			if (!PeaceRules::Refused(askerIs, otherIs, a_friendsEffect)) {
 				return false;
 			}
 			refused[i].fetch_add(1, std::memory_order_relaxed);
@@ -92,7 +93,9 @@ namespace StandInPeace
 
 		bool CheckTarget(RE::Actor* a_this, RE::TESObjectREFR& a_target)
 		{
-			if (Turned(Ask::kTarget, a_this, &a_target)) {
+			// Effects::Applying (thread_local): a friend's effect being put on an NPC we run, their stand-in its caster; Character's
+			// AddTarget (+6D7B90) asks the caster this before a hostile effect takes hold.
+			if (Turned(Ask::kTarget, a_this, &a_target, Effects::Applying())) {
 				return false;
 			}
 			return originalCheckTarget(a_this, a_target);
