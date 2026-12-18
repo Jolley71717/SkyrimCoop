@@ -399,6 +399,7 @@ namespace RemotePlayers
 			std::uint64_t                    disabledTick = 0;
 			bool                             deleted = false;
 			bool                             toldStuck = false;
+			bool                             toldHeld = false;  // the log said once it waits for its cell or a load
 			// The copy of a preset it stood on with its friend's face (Face.h), until its 3D is gone and it is deleted: no
 			// other face is written into that copy meanwhile (FaceRules::CopyBook, a_inUse).
 			const RE::TESNPC* copy = nullptr;
@@ -453,6 +454,7 @@ namespace RemotePlayers
 		std::uint64_t                    presetsPutBack = 0;
 		std::uint64_t                    presetsNamed = 0;   // stand-ins on a copy sent out, their preset named for the co-save
 		std::uint64_t                    putBackLoading = 0;  // ... given their preset back before a save while their 3D was still loading
+		std::uint64_t                    heldForCell = 0;     // ... left as they were for a while: their cell detached, or a load (Retire::MayTouch)
 		std::optional<Clock::time_point> repairOursAt;
 		bool                             oursRepaired = false;
 		constexpr auto                   REPAIR_OURS_AFTER = 2s;
@@ -1903,6 +1905,7 @@ namespace RemotePlayers
 			}
 			const auto now = Clock::now();
 			const auto tick = GameThread::Ticks();
+			const bool inWorld = LocalPlayer::InWorld();  // a load under way: nothing is disabled or deleted (Retire.h)
 			std::erase_if(graveyard, [&](Grave& a_grave) {
 				const auto actor = a_grave.actor.get();
 				if (!actor || actor->GetFormID() != a_grave.id) {
@@ -1934,12 +1937,24 @@ namespace RemotePlayers
 					retiring[actor.get()] = a_grave.id;
 					CountWatched();
 				}
+				const auto          cell = actor->GetParentCell();
 				const Retire::Facts facts{
 					.has3D = actor->Is3DLoaded(),
 					.sincePlaced = now - a_grave.placedAt,
 					.sinceDisabled = a_grave.disabledAt ? std::optional{ now - *a_grave.disabledAt } : std::nullopt,
 					.ticksSinceDisabled = a_grave.disabledAt ? tick - a_grave.disabledTick : 0,
+					.cellAttached = cell && cell->IsAttached(),
+					.inWorld = inWorld,
 				};
+				if (!Retire::MayTouch(facts) && !a_grave.toldHeld) {
+					// Its disable's task would run after the load unloads its cell (Retire.h): the game takes it with the
+					// cell (it is gone, then remembered as lost), or it is disabled once the cell is attached again.
+					a_grave.toldHeld = true;
+					++heldForCell;
+					logs::info("Players: stand-in {:08X} left as it is for now: {} ({} so far)", a_grave.id,
+						!facts.inWorld ? "our player is not in the world (a load)" : cell ? std::format("its cell {:08X} is not attached", cell->GetFormID()) : std::string{ "it has no cell" },
+						heldForCell);
+				}
 				switch (Retire::Next(facts)) {
 				case Retire::Step::kDisable:
 					actor->Disable();
@@ -3404,8 +3419,8 @@ namespace RemotePlayers
 
 	std::string Faces(const std::function<std::uint32_t(const Protocol::PlayerFace&)>& a_sessionHash)
 	{
-		std::string out = std::format("facesGivenUp={} oursGivenUp={} presetsPutBack={} presetsNamed={} putBackLoading={} oursRepaired={}", facesGivenUp, oursGivenUp,
-			presetsPutBack, presetsNamed, putBackLoading, oursRepaired ? 1 : 0);
+		std::string out = std::format("facesGivenUp={} oursGivenUp={} presetsPutBack={} presetsNamed={} putBackLoading={} heldForCell={} oursRepaired={}", facesGivenUp, oursGivenUp,
+			presetsPutBack, presetsNamed, putBackLoading, heldForCell, oursRepaired ? 1 : 0);
 		for (const auto& [id, remote] : players) {
 			const auto actor = remote.standIn.get();
 			const bool here = actor && actor->GetFormID() == remote.standInId;

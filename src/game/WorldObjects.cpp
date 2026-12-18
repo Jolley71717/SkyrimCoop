@@ -43,6 +43,7 @@ namespace WorldObjects
 			Kind        kind = Kind::kOpenClose;
 			RE::FormID  ref = 0;
 			bool        byOurPlayer = false;
+			bool        byLoad = false;  // kTrigger: our player was put in during a load, not walked in (TriggerRules::Said)
 			// Our player's use of a mechanism, read in the activate event's sink as it was made, before the mechanism's
 			// script ran (UseRules: "what a use did"): when, what it lends, and the references near it enabled or not.
 			bool                                         read = false;
@@ -274,6 +275,7 @@ namespace WorldObjects
 			N entered{ 0 };    // our player walked into a trigger (the engine's enter event)
 			N said{ 0 };       // ... a shared one, said to the session
 			N notShared{ 0 };  // ... one of no other class (runtime, no OnTriggerEnter, a trap's)
+			N byLoad{ 0 };     // ... one our player was put into during a load (a coc, a door), not walked into: not said
 			N heard{ 0 };      // a friend's set-off heard
 			N ours{ 0 };       // ... set off here with our player
 			N standIn{ 0 };    // ... set off here with their stand-in
@@ -1099,6 +1101,11 @@ namespace WorldObjects
 			if (!Config::Get().shareTriggers) {  // bShareTriggers off: our walks stay ours (counted as entered only)
 				return;
 			}
+			if (a_event.byLoad) {
+				++triggerCounts.byLoad;
+				logs::info("World: our player was put into trigger {:08X} during a load, not walked in: not said", a_event.ref);
+				return;
+			}
 			const auto at = a_event.read ? a_event.at : a_now;
 			if (!triggerRecent.Entered(a_event.ref, at)) {
 				return;
@@ -1293,10 +1300,14 @@ namespace WorldObjects
 				// Only our player's walks: a stand-in's or an NPC's is not said (the friend's own game says theirs).
 				if (a_event && a_event->caster && IsOurPlayer(a_event->target.get())) {
 					Event event{ .kind = Event::Kind::kTrigger, .ref = a_event->caster->GetFormID(), .byOurPlayer = true, .read = true, .at = Clock::now() };
+					// bShareTriggers off: only counted (LookTrigger), nothing read. Put in during a load (a coc, a door):
+					// not said, nothing read near it (TriggerRules::Said).
+					const bool share = Config::Get().shareTriggers;
+					event.byLoad = share && !TriggerRules::Said(share, LocalPlayer::InWorld());
 					// A shared one's neighbours' enabling is read now, before its scripts' OnTriggerEnter runs (the script
 					// machine queues it), as a use's is in its activate event's sink (ReadUse); its animations from now.
 					const auto trigger = a_event->caster.get();
-					if (RefRules::Shareable(event.ref) && TriggerHere(trigger) && TriggerClassOf(trigger) == TriggerRules::Class::kShared) {
+					if (share && !event.byLoad && RefRules::Shareable(event.ref) && TriggerHere(trigger) && TriggerClassOf(trigger) == TriggerRules::Class::kShared) {
 						ownUseAt.store(event.at.time_since_epoch().count(), std::memory_order_relaxed);
 						mirror.OurUse();
 						event.baseline = EnableReads(trigger);
@@ -1735,14 +1746,14 @@ namespace WorldObjects
 					   Counted(capture.cut), Counted(useCounts.effectBatches), Counted(useCounts.early), Counted(seen.heard), Counted(seen.matched),
 					   Counted(useCounts.made), Counted(useCounts.already), Counted(useCounts.unloaded), Counted(seen.doubled), seen.waiting,
 					   Counted(useCounts.refusedKind), Counted(useCounts.notes), refuseUses ? 1 : 0, hooked ? 1 : 0, Counted(counts.usesHeld)) +
-			       // trigger areas: triggers=entered/said/paced/notShared/heard/ours/standIn/refused/dropped/hooks (our
+			       // trigger areas: triggers=entered/said/paced/notShared/heard/ours/standIn/refused/dropped/hooks/byLoad (our
 			       // player's walks into triggers, said, held within the report gap, of no shared class; friends' set-offs
 			       // heard, made here with our player or their stand-in, not made; stand-ins' own trigger events not sent to
-			       // a shared trigger's scripts; the script machine's trigger sinks hooked, of 3), lastTrigger= the last
+			       // a shared trigger's scripts; the script machine's trigger sinks hooked, of 3; our player put into one by a load, not said), lastTrigger= the last
 			       // friend's set-off's verdict (spaces as _)
-			       std::format(" triggers={}/{}/{}/{}/{}/{}/{}/{}/{}/{} lastTrigger={}", Counted(triggerCounts.entered), Counted(triggerCounts.said),
+			       std::format(" triggers={}/{}/{}/{}/{}/{}/{}/{}/{}/{}/{} lastTrigger={}", Counted(triggerCounts.entered), Counted(triggerCounts.said),
 					   Counted(triggerRecent.paced), Counted(triggerCounts.notShared), Counted(triggerCounts.heard), Counted(triggerCounts.ours),
-					   Counted(triggerCounts.standIn), Counted(triggerCounts.refused), Counted(triggerCounts.dropped), Counted(triggerCounts.hookedEvents),
+					   Counted(triggerCounts.standIn), Counted(triggerCounts.refused), Counted(triggerCounts.dropped), Counted(triggerCounts.hookedEvents), Counted(triggerCounts.byLoad),
 					   [] {
 						   std::string s = lastTrigger;
 						   std::ranges::replace(s, ' ', '_');

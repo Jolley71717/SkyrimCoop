@@ -114,3 +114,32 @@ TEST("retire: a lost body keeps the base it was placed from, and its id is forgo
 	CHECK(lost.All().size() == 1);
 	CHECK(lost.All().front().id == 0xFF000AB3);
 }
+
+TEST("retire: nothing is disabled or deleted while its cell is detached or a load is under way (the host's crash of full-8)")
+{
+	// Left behind by a coc: no 3D, placed long ago, its cell detached. Its disable's task would run after the load's
+	// unload took the actor (+669920 kind 0x50 -> +2F2D70 -> +6B6F30 -> +7964D0 on an actor of id 0).
+	auto left = Standing(false, 10min);
+	left.cellAttached = false;
+	CHECK(!Retire::MayTouch(left));
+	CHECK(Retire::Next(left) == Retire::Step::kWait);
+	auto withIts3D = Standing(true, 0ms);
+	withIts3D.cellAttached = false;
+	CHECK(Retire::Next(withIts3D) == Retire::Step::kWait);
+	// A loading screen up: neither step, whatever else holds.
+	auto loading = Standing(true, 10min);
+	loading.inWorld = false;
+	CHECK(Retire::Next(loading) == Retire::Step::kWait);
+	auto settledButLoading = Disabled(false, 5s, 500);
+	settledButLoading.inWorld = false;
+	CHECK(Retire::Next(settledButLoading) == Retire::Step::kWait);
+	auto settledDetached = Disabled(false, 5s, 500);
+	settledDetached.cellAttached = false;
+	CHECK(Retire::Next(settledDetached) == Retire::Step::kWait);
+	// Its cell attached again, our player in the world: the steps go on as before.
+	left.cellAttached = true;
+	CHECK(Retire::MayTouch(left));
+	CHECK(Retire::Next(left) == Retire::Step::kDisable);
+	settledDetached.cellAttached = true;
+	CHECK(Retire::Next(settledDetached) == Retire::Step::kDelete);
+}

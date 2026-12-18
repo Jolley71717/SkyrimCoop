@@ -110,6 +110,14 @@ namespace TriggerRules
 	inline constexpr auto OWN_WINDOW = std::chrono::seconds(10);
 	inline constexpr std::size_t MAX_RECENT = 256;
 
+	// Our player put into a trigger while a load is under way (a coc, a door, a save loaded: the loading screen up, our
+	// player not yet in the world) did not walk in: that enter is not said, and nothing near the trigger is read, while
+	// the load's cells are attached and the old ones unloaded. Only bShareTriggers on asks (its sink reads nothing else).
+	[[nodiscard]] constexpr bool Said(bool a_shareTriggers, bool a_inWorld)
+	{
+		return a_shareTriggers && a_inWorld;
+	}
+
 	// When our player last walked into each trigger (the engine's enter event, whether said or not).
 	class Recent
 	{
