@@ -49,8 +49,9 @@ namespace Shots
 	using FlightFn = void (*)(RE::Projectile*);
 	void WatchFlights(FlightFn a_watcher);
 
-	// Whether this thread is running the impacts of a friend's shot launched here (Projectile::ProcessImpacts, hooked
-	// for the seven classes) whose shooter is a_standIn. The engine asks the shooter whether what its arrow struck is a
+	// Whether this thread is running the hits of a friend's shot launched here (the hits its move collected, slot 0xBE
+	// +8009C0, where an arrow strikes a person; and Projectile::ProcessImpacts; both hooked for the seven classes) whose
+	// shooter is a_standIn. A true answer is counted (dev `shots`: asked=). The engine asks the shooter whether what its arrow struck is a
 	// valid target (+802F40 -> CheckValidTarget) before it makes the hit: that asking is the friend's deed, not the
 	// stand-in's AI (StandInPeace lets it through). Any thread.
 	[[nodiscard]] bool InImpactOf(const RE::TESObjectREFR* a_standIn);
