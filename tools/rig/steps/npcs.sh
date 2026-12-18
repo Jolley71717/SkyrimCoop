@@ -420,7 +420,7 @@ npcs_spawn() {
 	dc "$caster" 'pad trigger r 1 2500' >/dev/null; sleep 3; still "$caster"
 	if ! wait_until 8 _npcs_spawned "$caster" "$cid"; then
 		healed "$label: the cast" "the pad's cast made no summon in 8 s: the $caster's console casts it (player.cast)"
-		dc "$caster" "console player.cast $NPC_SPELL player" >/dev/null
+		dc "$caster" "console player.cast $NPC_SPELL player instant" >/dev/null
 		if ! wait_until 8 _npcs_spawned "$caster" "$cid"; then
 			rig_fault state "$label: the summon" "no summon of the $caster's player in its npcs list after the pad's cast and the console's: $(dc "$caster" npcs | cut -c1-160)"
 			dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return

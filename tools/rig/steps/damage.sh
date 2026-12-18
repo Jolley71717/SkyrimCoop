@@ -208,12 +208,12 @@ dm_do() {
 			# (DAMAGE_CAST_REACH: a blast's area kept off the caster).
 			spell=$DAMAGE_RUNE; [ "$kind" = fireball ] && spell=$DAMAGE_FIREBALL
 			dm_near "$h" "$id" "$DAMAGE_CAST_REACH"
-			r=$(dc "$h" "console player.cast $spell $id")
+			r=$(dc "$h" "console player.cast $spell $id instant")
 			[ "$r" = ran ] || { rig_fault input "$label: the cast (console)" "$r"; return 1; }
 			say "$label: the $h's player casts $spell at the copy (console: an injected attack; $DM_AIM)" ;;
 		cloak)
 			# The cloak burns who stands within its few steps: the player keeps walking up to the copy while it lasts.
-			r=$(dc "$h" "console player.cast $DAMAGE_CLOAK_SPELL player")
+			r=$(dc "$h" "console player.cast $DAMAGE_CLOAK_SPELL player instant")
 			[ "$r" = ran ] || { rig_fault input "$label: the cast (console)" "$r"; return 1; }
 			for ((i = 0; i < DAMAGE_CLOAK; i += 2)); do dm_near "$h" "$id"; sleep 2; done
 			dc "$h" "console player.dispelspell $DAMAGE_CLOAK_SPELL" >/dev/null ;;
@@ -303,7 +303,7 @@ dm_hurt() {
 	local v=$1 label=$2 dealer=$3 caster=$4 npc=$5 target=$6 from="$3>us[.](effect|lasting)" all="[A-Za-z]+>us[.][a-z]+" friend="standIn>us[.](effect|lasting)" d0 d1 h0 h1 lost counted i r
 	d0=$(dc "$v" damage); h0=$(_dm_player_hp "$v")
 	for i in 1 2 3; do
-		r=$(dc "$caster" "console $npc.cast $DAMAGE_FIREBOLT $target")
+		r=$(dc "$caster" "console $npc.cast $DAMAGE_FIREBOLT $target instant")
 		[ "$r" = ran ] || { rig_fault input "$label: the cast (console)" "$r"; return; }
 		sleep 3; dm_rose "$(dm_points "$d0" "$from")" "$(dm_points "$(dc "$v" damage)" "$from")" && break
 	done

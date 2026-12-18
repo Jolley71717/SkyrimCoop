@@ -184,7 +184,7 @@ ns_lacks() {
 ns_refused_leg() {
 	local w=$1 label="$2: the $1's copy's summon is refused here" h0 h1 r0 r1 e0 r
 	h0=$(dc "$w" 'npcs spells'); r0=$(ns_refused "$h0" summon); e0=$(field madeEnded "$(ns_head "$h0")")
-	r=$(dc "$w" "console $NS_WLOCAL.cast $NS_SUMMON $NS_WLOCAL")
+	r=$(dc "$w" "console $NS_WLOCAL.cast $NS_SUMMON $NS_WLOCAL instant")
 	if [ "$r" != ran ]; then rig_fault input "$label: the copy casts the summon (console set-up)" "the console refused: $r"; return; fi
 	say "$label: set-up (console): the $w's copy $NS_WLOCAL cast $NS_SUMMON on itself"
 	sleep "$NPCSPELLS_SETTLE"
@@ -208,7 +208,7 @@ ns_ended_leg() {
 	r=$(dc "$w" 'npcs spells refuse off')
 	if [ "$r" != refuse=0 ]; then rig_fault state "$label: the copy's effects let through (dev set-up)" "$r"; return; fi
 	e0=$(ns_get "$w" madeEnded)
-	r=$(dc "$w" "console $NS_WLOCAL.cast $NS_SUMMON $NS_WLOCAL")
+	r=$(dc "$w" "console $NS_WLOCAL.cast $NS_SUMMON $NS_WLOCAL instant")
 	if [ "$r" != ran ]; then
 		rig_fault input "$label: the copy casts the summon (console set-up)" "the console refused: $r"
 	else
@@ -387,7 +387,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host npcs spells refuse off") echo 0 > "$FN/refuse"; echo "refuse=0" ;;
 			"host npcs spells refuse on") echo 1 > "$FN/refuse"; echo "refuse=1" ;;
 			"host shots") echo "shots active=1 hooked=7/7 | theirs launched=$(cat "$FN/launched") | from player=2 in=0 launched=0 npcIn=$(cat "$FN/launched") npcLaunched=$(cat "$FN/launched")" ;;
-			"host console 0001A67C.cast 000640B6 0001A67C") fn_cast; echo ran ;;
+			"host console 0001A67C.cast 000640B6 0001A67C instant") fn_cast; echo ran ;;
 			"host console 0001A67C.addspell "*) set -- $2; echo "addspell ${3#*addspell }" >> "$FN/undo"; echo ran ;;
 			"host console 0001A67C.removespell "*) set -- $2; echo "removespell ${3#*removespell }" >> "$FN/undo"; echo ran ;;
 			"vm npcs 0001A67C") echo "npcs 0001A67C | role=run confidence=1 aggression=0" ;;

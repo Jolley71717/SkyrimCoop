@@ -163,7 +163,7 @@ peace_fire() {
 			rig_fault input "$label: the $g's player casts Flames at the stand-in" "no magicka spent ($m0 -> $m1)"
 			dc "$g" 'pad button x 100' >/dev/null; still "$g"; return
 		fi
-		r=$(dc "$g" "console player.cast $PEACE_FIREBOLT $sid")
+		r=$(dc "$g" "console player.cast $PEACE_FIREBOLT $sid instant")
 		[ "$r" = ran ] || { rig_fault input "$label: the $g's player casts Firebolt at the stand-in (console: an injected attack)" "the console refused: $r"; dc "$g" 'pad button x 100' >/dev/null; return; }
 		sleep 2
 	fi
@@ -376,7 +376,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					fight) echo 1 > "$FP/fighting" ;;
 				esac; echo ok ;;
 			"vm pad trigger r 1 2500") fp_inc magicka 20; fp_inc magic; echo ok ;;
-			"vm console player.cast 00012FD0 FF0008AE") fp_inc magic; [ "$FP_MODE" = bystander ] && { fp_inc elsewhere; fp_inc bounty 40; }; echo ran ;;
+			"vm console player.cast 00012FD0 FF0008AE instant") fp_inc magic; [ "$FP_MODE" = bystander ] && { fp_inc elsewhere; fp_inc bounty 40; }; echo ran ;;
 			"vm console player.paycrimegold"*) echo 0 > "$FP/bounty"; echo ran ;;
 			"vm console FF0008AE.placeatme 00023ABE 1") [ "$FP_MODE" = noplace ] || echo 1 > "$FP/placed"; echo ran ;;
 			"vm console FF000900.startcombat FF0008AE") echo 1 > "$FP/forced"; [ "$FP_MODE" = silent ] || [ "$FP_MODE" = stuck ] || fp_inc refused; echo ran ;;

@@ -411,7 +411,7 @@ knocks_para_ask_way() {
 	say "$label: set-up: $key (the $w's $rl, the $m's copy $cl)"
 	ma0=$(kn_get "$m" askedParalysis); mj0=$(kn_get "$m" joined); mg0=$(kn_get "$m" gaveUp); mu0=$(kn_get "$m" askUpSent)
 	wa0=$(kn_get "$w" paraApplied); ws0=$(kn_get "$w" saidDown); wu0=$(kn_get "$w" saidUp); wl0=$(kn_get "$w" askLetUp)
-	r=$(dc "$m" "console player.cast $KNOCKS_PARA_SPELL $cl")
+	r=$(dc "$m" "console player.cast $KNOCKS_PARA_SPELL $cl instant")
 	if [ "$r" != ran ]; then
 		rig_fault input "$label: the $m's player casts a paralysis at its copy $cl (the rig's injected attack)" "the console refused: $r"
 		return 0

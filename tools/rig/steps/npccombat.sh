@@ -142,7 +142,7 @@ combat_bring() {
 combat_cast() {
 	local who=$1 id=$2 i; shift 2
 	for ((i = 0; i < COMBAT_CASTS; i++)); do
-		dc "$who" "console player.cast $COMBAT_SPELL $id" >/dev/null
+		dc "$who" "console player.cast $COMBAT_SPELL $id instant" >/dev/null
 		sleep 1; "$@" && return 0; sleep 1
 		"$@" && return 0
 	done

@@ -410,7 +410,7 @@ sh_npc_cast() {
 	fi
 	n0=$(sh_get "$m" ours npc); f0=$(sh_get "$m" hook firsts); l0=$(sh_npc_launched "$w" "$mid"); far0=$(sh_get "$w" theirs far)
 	p0=$(sh_get "$w" hits onPlayer); a0=$(sh_get "$w" hits againOnPlayer); read -r hp0 _ <<<"$(act_harm_read "$w")"
-	r=$(dc "$m" "console $local.cast $SHOTS_NPC_SPELL $sid")
+	r=$(dc "$m" "console $local.cast $SHOTS_NPC_SPELL $sid instant")
 	if [ "$r" != ran ]; then
 		rig_fault input "$label: the $m's $key casts $SHOTS_NPC_SPELL (the console's cast; set-up)" "the console refused: $r"
 		return 0
@@ -473,7 +473,7 @@ shots_npc() {
 	# A summon: a spawn, said under its spawn key.
 	label="shots npc ($m's summon casts, $w watches)"
 	dc "$m" "console player.addspell $SHOTS_SUMMON_SPELL" >/dev/null
-	dc "$m" "console player.cast $SHOTS_SUMMON_SPELL player" >/dev/null
+	dc "$m" "console player.cast $SHOTS_SUMMON_SPELL player instant" >/dev/null
 	say "$label: set-up (console): the $m's player conjures $SHOTS_SUMMON_SPELL"
 	if ! wait_until 8 _npcs_spawned "$m" "$mid"; then
 		rig_fault state "$label: the summon (set-up)" "no summon of the $m's player in its npcs list: $(dc "$m" npcs | cut -c1-160)"
@@ -676,7 +676,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		dc() { local c; c=$(cat "$FN/cast"); case "$1 $2" in
 			"vm session status") echo "role=client connection=up welcomed=1 player=2" ;;
 			"vm standins") echo "players=1 | player 1 standin=FF000801 placed=1" ;;
-			"vm console 0001A001.cast $SHOTS_NPC_SPELL FF000801") [ "$FN_MODE" = refused ] && { echo "refused"; return; }; echo 1 > "$FN/cast"; echo ran ;;
+			"vm console 0001A001.cast $SHOTS_NPC_SPELL FF000801 instant") [ "$FN_MODE" = refused ] && { echo "refused"; return; }; echo 1 > "$FN/cast"; echo ran ;;
 			"vm shots last") [ "$FN_MODE" = nospawn ] && echo "said npc=0001A001 missile projectile=0001C788 | launched none" || echo "said npc=0001A001@2 missile projectile=0001C788 | launched none" ;;
 			"vm shots")
 				local n=$c; [ "$FN_MODE" = unsaid ] && n=0
