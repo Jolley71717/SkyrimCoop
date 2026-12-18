@@ -30,8 +30,9 @@
 #      (missed=0).
 #   3. Its stages both ways: the host sets the next stage (console setstage), the VM makes it from the session's word;
 #      the VM sets the next, the host makes it (steps/quests.sh's leg: made=, and the plugin log's line).
-#   4. The host stops the job (console stopquest: the input): within JOBS_WAIT it stops in the VM (stopsMade= up, its log
-#      "Quests: stopped <quest> here"), and the VM's session word on it is gone (session=-).
+#   4. The host stops the job (console stopquest: the input): within JOBS_WAIT it stops in the VM and its run ends there
+#      (stopsMade= or endedHere= up: stopped there, or stopped there on its own by then; its log "Quests: stopped
+#      <quest> here" or "<quest> stopped here on its own"), and the VM's session word on it is gone (session=-).
 #   5. The host starts the job again: a new run (run= higher, read once it moved on: the host's game begins the run
 #      on the frame after the engine says the start), and the VM runs it again as that run, started with the
 #      host's references (the start checks).
@@ -242,16 +243,21 @@ jobs_stage_legs() {
 
 # jobs_stop_leg <job>: the host stops the radiant job; it stops in the VM, and the VM's session word on it goes
 jobs_stop_leg() {
-	local job=$1 stops0 pat before
-	stops0=$(jobs_count vm stopsMade)
-	pat="Quests: stopped $job here"; before=$(quests_said vm "$pat")
+	local job=$1 stops0 ended0 stops1 ended1 pat before
+	stops0=$(jobs_count vm stopsMade); ended0=$(jobs_count vm endedHere)
+	pat=$(jobs_stop_pat "$job"); before=$(quests_said vm "$pat")
 	quests_run "host: stops $job (console stopquest: the input)" host "console stopquest $job" ran || return 1
 	wait_until 10 jobs_still host "$job" || { rig_fault input "host: stops $job (console stopquest: the input)" "it still runs: $(jobs_line host "$job")"; return 1; }
 	if wait_until "$JOBS_WAIT" jobs_still vm "$job"; then pass "vm: $job stops there when the host's stops" "$(jobs_line vm "$job" | cut -c1-120)"
 	else fail "vm: $job stops there when the host's stops" "$(jobs_line vm "$job")"; return 1; fi
-	if is_num "$stops0"; then expect_ge "vm: stopped it for the host's stop (stopsMade=)" "$(jobs_count vm stopsMade)" $((stops0 + 1))
-	else fail "vm: stopped it for the host's stop (stopsMade=)" "no stopsMade= before: $(dc vm quests | cut -c1-120)"; fi
-	expect_ge "vm: its log says it stopped $job for the host's stop" "$(quests_said vm "$pat")" $((${before:-0} + 1))
+	# the run ends there either way (QuestRunRules::Follower::Due): the VM stops the job (kStop: stopsMade=), or the job
+	# had stopped there on its own by then (kEnd: endedHere=: a job whose own scripts end it, as MQGreybeardCall's do)
+	stops1=$(jobs_count vm stopsMade); ended1=$(jobs_count vm endedHere)
+	if is_num "$stops0" && is_num "$ended0" && is_num "$stops1" && is_num "$ended1"; then
+		expect_ge "vm: ended the run for the host's stop (stopsMade= + endedHere=)" $((stops1 + ended1)) $((stops0 + ended0 + 1))
+		echo "     vm: stopsMade=$stops0->$stops1 endedHere=$ended0->$ended1 norun=$(jobs_count vm norun)"
+	else fail "vm: ended the run for the host's stop (stopsMade= + endedHere=)" "stopsMade=${stops0:-?}->${stops1:-?} endedHere=${ended0:-?}->${ended1:-?}: $(dc vm quests | cut -c1-120)"; fi
+	expect_ge "vm: its log says $job stopped there for the host's stop" "$(quests_said vm "$pat")" $((${before:-0} + 1))
 	expect_eq "vm: the session's word on the run that ended is gone" "$(field session "$(dc vm "quest $job")")" -
 }
 
@@ -281,6 +287,12 @@ jobs_rejoin_leg() {
 	r=$(dc vm 'session leave'); [[ $r == left* ]] || { fail "vm: leaves" "$r"; return 1; }
 	gone_from host || fail "host: the VM's stand-in goes when it leaves" "$(dc host standins | cut -c1-160)"
 	if r=$(vm_join) && wait_until 90 joined_both; then pass "vm: joins again" "$(dc vm 'session status' | cut -c1-80)"; else fail "vm: joins again" "$r"; return 1; fi
+	# a job whose own scripts end it (MQGreybeardCall stops itself once its call is heard) may end in the host while the
+	# VM is out: then there is no run left to take (the host's live=0), the pick's doing, not the mod's
+	if jobs_still host "$job"; then
+		rig_fault state "host: $job still runs after the VM joined again" "it ended in the host on its own while the VM was out: $(jobs_line host "$job" | cut -c1-120); its log: $(log_since_mark host "Quests: .*$job" | tail -2 | cut -c1-140 | tr '\n' '|')"
+		return 1
+	fi
 	jobs_follows "$job" "$before" "$(jobs_adopted_pat "$job")" || return 1
 	if is_num "$adopted0"; then expect_ge "vm: took the job its game ran as the host's run (runsAdopted=)" "$(jobs_count vm runsAdopted)" $((adopted0 + 1))
 	else fail "vm: took the job its game ran as the host's run (runsAdopted=)" "no runsAdopted= before: $(dc vm quests | cut -c1-120)"; fi

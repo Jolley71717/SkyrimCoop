@@ -233,12 +233,32 @@ namespace WorldClock
 			return true;
 		}
 
+		// The engine's sky update (+412810, Sky::Update) lets go of any override, and rolls its climate's next weather (flag
+		// 0x200000), once the current weather is older than the climate's span: Sky::currentGameHour less
+		// Sky::lastWeatherUpdate (24 hours added when the hour reads below the mark) above (255 - the climate's byte +0x7C)
+		// * 22 / 255 + 1 game hours. Only a change of weather in that update and Sky::ForceWeather (+415540) restart the
+		// mark; Sky::SetWeather (+415440, which Weather.SetActive runs: Clear Skies' and Storm Call's scripts) and our pin
+		// leave it. Following moves our hour (forward by the owner's hours, back within the day: read as a day on), so under
+		// the owner's sky the mark goes stale and every override set here (the pin, an eased weather, our player's weather
+		// magic) is let go on the sky's next frame, and the climate's roll is what our magic watch sees: asked as a weather
+		// not held. While we follow the owner's sky its weather is the session's, never our climate's, so the mark is kept
+		// at our hour now: an override holds as it would just after a change of weather, until its script lets it go.
+		void KeepWeatherYoung(RE::Sky* a_sky, const Protocol::ClockState& a_owner)
+		{
+			const auto calendar = Calendar();
+			const auto here = HereSky();
+			if (calendar && here.outside && here.worldspace != 0 && here.worldspace == a_owner.worldspace) {
+				a_sky->lastWeatherUpdate = calendar->gameHour->value;
+			}
+		}
+
 		void FollowWeather(const Protocol::ClockState& a_owner, Clock::time_point a_now)
 		{
 			const auto sky = RE::Sky::GetSingleton();
 			if (!sky) {
 				return;
 			}
+			KeepWeatherYoung(sky, a_owner);
 			if (magic.Holds()) {
 				// Our player's magic may be changing our sky: nothing followed or pinned until it has (ClockRules::MagicWatch).
 				if (QuietUnpin(pinned)) {
