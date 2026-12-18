@@ -898,6 +898,18 @@ namespace NpcRules
 		return out;
 	}
 
+	// Whether a copy whose hands, read back, hold other than its runner's NPC's is dressed again. Its own game can equip
+	// over what the dressing put there (a copy dressed with its runner's spells was read back holding its own warhammer,
+	// so its runner's casts were never shown), and the check only said so. Its hands are dressed again, at most
+	// HAND_REDRESSES times for one gear (a hand the copy lacks and cannot be given would never match): a gear the runner
+	// sends again starts the count again.
+	inline constexpr std::uint8_t HAND_REDRESSES = 3;
+
+	[[nodiscard]] constexpr bool RedressesHands(const GearShown& a_shown, std::uint8_t a_done)
+	{
+		return (!a_shown.right || !a_shown.left) && a_done < HAND_REDRESSES;
+	}
+
 	// ---- which actors made as a game ran are shared ----
 
 	// Who commands an actor this game made as it ran (a runtime reference, FF).

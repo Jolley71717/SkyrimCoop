@@ -78,6 +78,7 @@ SHOTS_END=${SHOTS_END:-16}         # s: every launch of a game ended by then (Sh
                                    # for a rune, which the save leg ends first)
 SHOTS_KINDS=${SHOTS_KINDS:-"missile flame beam lobber"}
 SHOTS_ONCE=${SHOTS_ONCE:-"arrow missile lobber"}   # the kinds one press launches one of (not a held stream)
+SHOTS_RUNE_DOWN=${SHOTS_RUNE_DOWN:-3}  # short pushes down of the right stick before a rune's cast: aimed at the ground (+5CE750)
 SHOTS_NPC_SPELL=${SHOTS_NPC_SPELL:-0001C789}       # Skyrim.esm's Fireball: what each NPC casts at the stand-in
 SHOTS_SUMMON_SPELL=${SHOTS_SUMMON_SPELL:-000204C3} # Skyrim.esm's Conjure Flame Atronach
 SHOTS_CLEAR=${SHOTS_CLEAR:-1000}                   # u: the runner's player walks this far from the NPCs' target
@@ -210,6 +211,19 @@ sh_crossbow() {
 	sh_bow "$m" "$w" "$m shoots a bolt" "$weapon" "$ammo" "trigger r 1 400"
 }
 
+# sh_look_down <who> <-0.5 down|0.5 up>: SHOTS_RUNE_DOWN short pushes of the right stick that way (npcs.sh's npcs_look);
+# down lets go of the camera's hold on the watcher's player first (`lookat stop`), up gives it back (`lookat <id> aim`)
+sh_look_down() {
+	local who=$1 y=$2 i sid
+	[ "$y" = -0.5 ] && dc "$who" "lookat stop" >/dev/null
+	for ((i = 0; i < SHOTS_RUNE_DOWN; i++)); do dc "$who" "pad stick r 0 $y 250" >/dev/null; sleep 0.6; done
+	if [ "$y" != -0.5 ]; then
+		sid=$(field standin "$(dc "$who" standins)")
+		[[ $sid =~ ^[0-9A-F]{8}$ ]] && [ "$sid" != 00000000 ] && dc "$who" "lookat $sid aim" >/dev/null
+	fi
+	say "shots: the $who's camera $([ "$y" = -0.5 ] && echo "pitched down $SHOTS_RUNE_DOWN pushes for the rune (set-up)" || echo "back up on the other player (set-up)")"
+}
+
 # sh_spell_of <mover> <kind>: the spell of that kind the mover's load order has (taught to it, set-up); nothing: none
 sh_spell_of() {
 	local m=$1 kind=$2 r spell
@@ -229,8 +243,13 @@ sh_spell() {
 	say "shots: $m taught $spell ($kind) from its console (set-up)"
 	act_equip "$m" "$w" right "$spell" "$m readies $spell ($kind)" || { SH_RIG=1; return 1; }
 	act_draw "$m" "$w" "$m raises its hands for $spell" 1 || { SH_RIG=1; return 1; }
+	# A rune (a lobber of a target-location spell) is launched only at the ground: the engine's caster launches a
+	# target-location spell's projectile only when its aim's pick is static, terrain or ground (SE 1.7.104 +5CE750:
+	# collision layers 1, 13, 17), never at an actor, so one aimed at the stand-in spent its magicka and launched nothing.
+	[ "$kind" = lobber ] && sh_look_down "$m" -0.5
 	sh_try "$m" "$w" "$m casts $spell ($kind)" "$kind" cast "trigger r 1 1500"
 	rc=$?
+	[ "$kind" = lobber ] && sh_look_down "$m" 0.5
 	act_draw "$m" "$w" "$m lowers its hands" 0
 	return $rc
 }
@@ -494,7 +513,7 @@ sh_clear() {
 # shots_npc <runner> <watcher>: a person, a summon and a creature (a dragon first) of the runner's shoot at the watcher's
 # player's stand-in, the runner's player standing clear of it; the watcher's copies launch it. Run shielded (step_shots).
 shots_npc() {
-	local m=$1 w=$2 mid pick key local kind label back k
+	local m=$1 w=$2 mid pick key local kind label back k sr ss
 	section "shots npc: the $m's NPCs shoot, the $w launches it from their copies"
 	mid=$(field player "$(dc "$m" 'session status')")
 	back=$(pos_of "$m")
@@ -516,7 +535,10 @@ shots_npc() {
 	dc "$m" "console player.cast $SHOTS_SUMMON_SPELL player instant" >/dev/null
 	say "$label: set-up (console): the $m's player conjures $SHOTS_SUMMON_SPELL"
 	if ! wait_until 8 _npcs_spawned "$m" "$mid"; then
-		rig_fault state "$label: the summon (set-up)" "no summon of the $m's player in its npcs list: $(dc "$m" npcs | cut -c1-160)"
+		sr=$(dc "$m" npcs); ss=$(dc "$m" "npcs spells")
+		# The made-actor fields (whether the summon was made and judged ours) and the magic the $m refused, not the head
+		# of the line (its refused= counts NPC claims, not magic)
+		rig_fault state "$label: the summon (set-up)" "no summon of the $m's player in its npcs list: made=$(field made "$sr") madeShared=$(field madeShared "$sr") unshared=$(field unshared "$sr") ourCommanded=$(field ourCommanded "$sr") ourCommandedOutside=$(field ourCommandedOutside "$sr"), its spells: refuse=$(field refuse "$ss") refused=$(field refused "$ss") madeEnded=$(field madeEnded "$ss")"
 	else
 		read -r key local <<<"$(npcs_spawn_of "$(_npcs_rows "$m")" "$mid")"
 		if ! wait_until "$NPC_WAIT" _npcs_copy_shown "$w" "$key"; then

@@ -1439,3 +1439,19 @@ TEST("npc rules: a spell leaves a hand by a deselect that empties both, so a han
 		CHECK(steps.reselect.empty());
 	}
 }
+
+TEST("gear check: a copy whose hands hold other than its runner's is dressed again, a few times for one gear")
+{
+	NpcRules::GearShown shown;
+	CHECK(!NpcRules::RedressesHands(shown, 0));  // its hands are its runner's: never
+	shown.right = false;                         // its own game equipped its own weapon over the runner's spell
+	CHECK(NpcRules::RedressesHands(shown, 0));
+	CHECK(NpcRules::RedressesHands(shown, NpcRules::HAND_REDRESSES - 1));
+	CHECK(!NpcRules::RedressesHands(shown, NpcRules::HAND_REDRESSES));  // a hand it lacks: given up
+	shown.right = true;
+	shown.left = false;
+	CHECK(NpcRules::RedressesHands(shown, 1));
+	// Worn armor short or ammo different, hands right: not this rule's (the check only says it).
+	NpcRules::GearShown armor{ .named = 3, .matched = 1, .ammo = false };
+	CHECK(!NpcRules::RedressesHands(armor, 0));
+}
