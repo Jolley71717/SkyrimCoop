@@ -275,9 +275,9 @@ mirror_compass() {
 	r=$(dc "$1" "describe standin"); c=$(field compass "$r"); age=$(field compassAge "$r")
 	unwatch "$1"
 	case $c in
-	1) if is_num "$age" && [ "$age" -le "$MIRROR_COMPASS_AGE" ]; then pass "mirror: the $1's compass marks its friend (looking at its stand-in)" "compass=1 read ${age} ms ago"
+	1) if is_num "$age" && [ "$age" -le "$MIRROR_COMPASS_AGE" ]; then pass "mirror: the $1's compass marks its friend (looking at its stand-in)" "compass=1 by $(field compassBy "$r") read ${age} ms ago"
 	   else warn "mirror: the $1's compass marks its friend (looking at its stand-in)" "compass=1 but read ${age:-?} ms ago"; fi ;;
-	0) fail "mirror: the $1's compass marks its friend (looking at its stand-in)" "our layer of friends on the compass is empty or hidden: $(dc "$1" markers | cut -c1-200)" ;;
+	0) fail "mirror: the $1's compass marks its friend (looking at its stand-in)" "neither the game's compass nor our layer shows the friend: $(dc "$1" markers | cut -c1-200)" ;;
 	*) warn "mirror: the $1's compass marks its friend (looking at its stand-in)" "the HUD was never read (compass=${c:-?}): ${r:0:120}" ;;
 	esac
 }
