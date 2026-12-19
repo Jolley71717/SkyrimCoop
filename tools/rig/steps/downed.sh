@@ -74,7 +74,8 @@ DOWNED_OVER=${DOWNED_OVER:-100}               # points: damaged beyond the healt
 DOWNED_APART=${DOWNED_APART:-450}             # u: the players at least this far apart before a down (DownRules' HELP_RANGE 300)
 DOWNED_FAR=${DOWNED_FAR:-700}                 # u: ... before the bleed-out leg's down (nobody near for 45 s)
 DOWNED_NEAR=${DOWNED_NEAR:-180}               # u: the helper walks this near its stand-in of the downed player
-DOWNED_WALK=${DOWNED_WALK:-25}                # s at most: a walk
+DOWNED_WALK=${DOWNED_WALK:-12}                # s at most: a walk (the bleed-out's 45 s hold the D and W checks, the walk and the help)
+DOWNED_WALK_RADIUS=${DOWNED_WALK_RADIUS:-130}  # u: a walk ends this near (a kneeling stand-in stopped the pad 150 u off, f14)
 DOWNED_HELP_WAIT=${DOWNED_HELP_WAIT:-10}      # s: for the help to be sent once near (DownRules' HELP_TIME 2 s, and more)
 DOWNED_UP_WAIT=${DOWNED_UP_WAIT:-24}          # s: for the helped player to be up (DownRules' GET_UP_MAX 20 s, and more)
 DOWNED_HOST_MOST=${DOWNED_HOST_MOST:-32}      # s: the host's player up by this long after its down, or its game is closed
@@ -294,7 +295,7 @@ downed_help_way() {
 	dn_down_checks "$m" "$w" "$label" "$mid" "$k0" "$ta0" "$fta0"
 	# H0: the watcher walks up to its stand-in of the mover
 	sid=$(field standin "$(dc "$w" standins)")
-	if [[ $sid =~ ^[0-9A-F]{8}$ ]] && [ "$sid" != 00000000 ] && walk_up "$w" "$sid" "$DOWNED_NEAR" dn_dist "$DOWNED_WALK" 3; then
+	if [[ $sid =~ ^[0-9A-F]{8}$ ]] && [ "$sid" != 00000000 ] && walk_up "$w" "$sid" "$DOWNED_NEAR" dn_dist "$DOWNED_WALK" 2 "$DOWNED_WALK_RADIUS"; then
 		pass "$label: H0 the $w walks up to the $m's player with its pad" "$WALK_DIST u from its stand-in"
 	else
 		rig_fault walk "$label: H0 the $w walks up to the $m's player with its pad" "stand-in ${sid:-none}; the walk ended ${WALK_DIST:-?} u off: ${WALK_END:-none}"

@@ -221,13 +221,15 @@ joined_both() {
 still() { dc "$1" 'walkto stop' >/dev/null; dc "$1" 'pad off' >/dev/null; }
 
 # ---- a walk up to a reference, round what stands in the way (pickups, traps) ------------------------------------------
-# walk_up <who> <ref> <near> <distfn> [timeout s] [tries]: that game's player walks up to the reference (real movement,
+# walk_up <who> <ref> <near> <distfn> [timeout s] [tries] [radius]: that game's player walks up to the reference (real movement,
 # never placed) until <distfn> <who> <ref> prints a distance within <near> (the reach the step's use is measured by). The
 # first walk is path_to's (below): on the navmesh by the engine (pathto), then the pad's walkto with the time left. walkto
 # steers straight at its target, so a counter, a table, a rock or a wall stops it ("stuck": no ground gained for 4 s):
 # each walk that ends short is followed by a side step (walkto x y: 250 u across the line to the reference, left then
 # right in turn, from where the player stands; `ref <ref>` gives where it lies) and a walkto again, slower, up to <tries>
-# walks. 0 once within <near>; 1 when not. WALK_END says how the last walk ended (its status) and WALK_DIST how far the
+# walks (none when it is within <near> already). A walk ends <radius> u off (default 60% of <near>, 40 to 90): a
+# kneeling or wide target stops a walk further out than 90 (f14: a downed stand-in, stuck 150 u off). 0 once within
+# <near>; 1 when not. WALK_END says how the last walk ended (its status) and WALK_DIST how far the
 # player stood after it, for the caller's RIG.
 WALK_SIDESTEP=${WALK_SIDESTEP:-250}
 WALK_END=""; WALK_DIST=""
@@ -240,9 +242,11 @@ walk_side() { awk -v px="$1" -v py="$2" -v tx="$3" -v ty="$4" -v d="$5" -v s="$6
 walk_at() { sed -n 's/.*at=(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p' <<<"$1" | head -1; }
 walk_pos() { sed -n 's/.*pos=(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p' <<<"$1" | head -1; }
 walk_up() {
-	local who=$1 ref=$2 near=$3 distfn=$4 timeout=${5:-40} tries=${6:-4} n r rc radius p t to side=1
+	local who=$1 ref=$2 near=$3 distfn=$4 timeout=${5:-40} tries=${6:-4} radius=$7 n r rc p t to side=1
 	WALK_END=""; WALK_DIST=""
-	radius=$(awk -v n="$near" 'BEGIN { r = int(n * 0.6); if (r > 90) r = 90; if (r < 40) r = 40; print r }')
+	[ -n "$radius" ] || radius=$(awk -v n="$near" 'BEGIN { r = int(n * 0.6); if (r > 90) r = 90; if (r < 40) r = 40; print r }')
+	WALK_DIST=$("$distfn" "$who" "$ref")
+	is_num "$WALK_DIST" && awk -v d="$WALK_DIST" -v n="$near" 'BEGIN { exit !(d >= 0 && d <= n) }' && { WALK_END="near already"; return 0; }
 	still "$who"; dc "$who" "lookat stop" >/dev/null
 	for ((n = 1; n <= tries; n++)); do
 		if [ "$n" = 1 ]; then
