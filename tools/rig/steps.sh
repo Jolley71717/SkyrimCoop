@@ -213,7 +213,11 @@ guard_rate() {
 	return 0
 }
 welcomed() { local s; s=$(dc "$1" 'session status'); [ "$(field welcomed "$s")" = 1 ] && [ "$(field connection "$s")" = up ]; }
-joined_both() { welcomed vm && [ "$(field players "$(dc host 'session status')")" -ge 1 ] 2>/dev/null; }
+joined_both() {
+	welcomed vm && [ "$(field players "$(dc host 'session status')")" -ge 1 ] 2>/dev/null || return 1
+	[ "$JOIN" = url-first ] && [ -n "${JOIN_MARK:-}" ] && [ ! -e "$JOIN_MARK" ] && : > "$JOIN_MARK"   # the first session: dev from now on
+	return 0
+}
 still() { dc "$1" 'walkto stop' >/dev/null; dc "$1" 'pad off' >/dev/null; }
 
 # ---- a walk up to a reference, round what stands in the way (pickups, traps) ------------------------------------------
@@ -423,6 +427,10 @@ guard_down() {
 }
 alive() { local w; for w in host vm; do if [ "$(dc $w ping)" = pong ]; then echo -n "$w=up "; else echo -n "$w=DOWN "; fi; done; }
 
+# join_way: how the next join goes, url or dev. --join url-first: url (the invite's path) until the run's first session is
+# made, then dev for every rejoin (about 17 s, not about 2 min). The first session is marked by a file in the run folder
+# (JOIN_MARK, set by smoke.sh), so a step's subshell sees it too.
+join_way() { if [ "$JOIN" = url-first ]; then if [ -n "${JOIN_MARK:-}" ] && [ -e "$JOIN_MARK" ]; then echo dev; else echo url; fi; else echo "$JOIN"; fi; }
 # vm_join: the VM joins the host's lobby: JOIN=url gives the VM's Steam client the lobby's steam://joinlobby address (the
 # path an accepted invite takes), JOIN=dev tells its game the lobby id. The address names the host's Steam id: it is
 # passed from one game to the other and never printed or written; the VM's scheduled task that held it is removed.
@@ -430,7 +438,7 @@ vm_join() {
 	local lobby url task started gone
 	lobby=$(field lobby "$(dc host status)")
 	[ -n "$lobby" ] && [ "$lobby" != 0 ] || { echo "the host has no lobby"; return 1; }
-	if [ "$JOIN" = dev ]; then
+	if [ "$(join_way)" = dev ]; then
 		[ "$(dc vm "steam join $lobby")" = joining ] || { echo "the VM's game refused to join"; return 1; }
 		return 0
 	fi
@@ -578,11 +586,11 @@ close_boxes() {
 }
 
 step_join() {
-	section "join: the host hosts, the VM joins over Steam ($JOIN)"
-	local r ms
+	local r ms way; way=$(join_way)   # read before the join: a url-first run's first join marks the session made
+	section "join: the host hosts, the VM joins over Steam ($way)"
 	dc vm 'session leave' >/dev/null; dc host 'session leave' >/dev/null; dc host 'steam stophost' >/dev/null; sleep 3
 	if r=$(session_up); then
-		pass "the VM joins the host's session ($([ "$JOIN" = url ] && echo "steam://joinlobby, an invite's path" || echo "by lobby id"))" "vm: $(dc vm 'session status' | cut -c1-80)"
+		pass "the VM joins the host's session ($([ "$way" = url ] && echo "steam://joinlobby, an invite's path" || echo "by lobby id"))" "vm: $(dc vm 'session status' | cut -c1-80)"
 	else
 		fail "the VM joins the host's session" "$r"; return
 	fi
