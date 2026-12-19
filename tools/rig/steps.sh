@@ -325,11 +325,17 @@ path_to() {
 PLAYER_SHIELD=${PLAYER_SHIELD:-5000}
 DOWN_WATCH_EVERY=${DOWN_WATCH_EVERY:-2}   # s: how often the watch reads the host's `downed`
 # shield_on <who> [<points>]: that player given that much more health (PLAYER_SHIELD) from its console; the reply ("ran")
-shield_on() { dc "$1" "console player.modav health ${2:-$PLAYER_SHIELD}"; }
+# shield_on/shield_off are counted per game (SHIELD_GIVEN): shield_off takes back only a shield this run gave and has
+# not taken back. In f13 a leg that gave one game its shield took back both games' at its put-back, and the host lost
+# 5000 it was never given (100 -> -4900, downed by the rig's own set-up).
+declare -A SHIELD_GIVEN=()
+shield_on() { SHIELD_GIVEN[$1]=$(( ${SHIELD_GIVEN[$1]:-0} + 1 )); dc "$1" "console player.modav health ${2:-$PLAYER_SHIELD}"; }
 # shield_off <who> [<points>]: given back, its wounds healed first: current health is base + modifier - damage, so taking
 # the modifier back from a hurt player could leave it at 0 or below, downed (peace.sh's pc_health_back). restoreav heals
 # no more than the damage there is.
 shield_off() {
+	if [ "${SHIELD_GIVEN[$1]:-0}" -le 0 ]; then say "shield: the $1's player has no shield of ours to take back (none given, or taken back already)"; return 0; fi
+	SHIELD_GIVEN[$1]=$(( SHIELD_GIVEN[$1] - 1 ))
 	dc "$1" "console player.restoreav health $((${2:-$PLAYER_SHIELD} * 2))" >/dev/null
 	dc "$1" "console player.modav health -${2:-$PLAYER_SHIELD}" >/dev/null
 }
@@ -1097,8 +1103,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# no player downed: the shield given and taken back (wounds healed first), and the watch of the host's `downed`
 	DN=$d/dn; mkdir -p "$DN"
 	t "shield: given" "$(dc() { echo "$2"; }; shield_on vm)" "console player.modav health 5000"
-	t "shield: taken back, wounds healed first" "$(dc() { echo "$2"; }; shield_off host 300 | tr '\n' ';')" "" # replies thrown away
-	t "shield: the order" "$(dc() { echo "$2" >> "$DN/order"; }; shield_off host 300; tr '\n' ';' < "$DN/order")" "console player.restoreav health 600;console player.modav health -300;"
+	t "shield: none given, none taken back" "$(dc() { echo "$2"; }; say() { :; }; shield_off host; echo done)" "done"
+	t "shield: one given, one taken back" "$(dc() { echo "$2"; }; say() { :; }; shield_on vm >/dev/null; shield_off vm; shield_off vm; echo "${SHIELD_GIVEN[vm]}")" "0"
+	t "shield: taken back, wounds healed first" "$(dc() { echo "$2"; }; SHIELD_GIVEN[host]=1; shield_off host 300 | tr '\n' ';')" "" # replies thrown away
+	t "shield: the order" "$(dc() { echo "$2" >> "$DN/order"; }; SHIELD_GIVEN[host]=1; shield_off host 300; tr '\n' ';' < "$DN/order")" "console player.restoreav health 600;console player.modav health -300;"
 	DOWNED_UP='phase=up said=up secondsLeft=0 oursOn=1 essential=1 noRecovery=0 lifeState=0 downs=0'
 	t "down_now: up is not" "$(down_now "$DOWNED_UP" || echo no)" no
 	t "down_now: down" "$(down_now "${DOWNED_UP/phase=up/phase=down}" && echo yes)" yes
