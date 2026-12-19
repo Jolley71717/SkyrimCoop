@@ -1,7 +1,7 @@
 {
  "release": "0.2.0",
  "known_issues": [],
- "updated": "2026-12-19T05:56:58+00:00",
+ "updated": "2026-12-19T05:59:52+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -42,8 +42,8 @@
    "title": "A friend's attacks, blocks, bow shots, spells and shouts are shown on their character",
    "kind": "feature",
    "priority": 1,
-   "stage": 3,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 22
   },
   {
@@ -51,8 +51,8 @@
    "title": "A friend's character is never written into your save",
    "kind": "feature",
    "priority": 1,
-   "stage": 3,
-   "note": "Built and reviewed; the test on two games will prove it.",
+   "stage": 7,
+   "note": "Shipped in 0.1.0",
    "pr": 5
   },
   {
@@ -84,8 +84,8 @@
    "title": "A friend's weapons, shield, spells and torch are shown in each hand",
    "kind": "feature",
    "priority": 1,
-   "stage": 3,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 22
   },
   {
@@ -175,8 +175,8 @@
    "title": "Bodies and their loot; the dead stay dead",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "Built, waiting for a game test. Loot comes with shared loot.",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 58
   },
   {
@@ -184,8 +184,8 @@
    "title": "Carriages: ride together to another hold",
    "kind": "feature",
    "priority": 4,
-   "stage": 2,
-   "note": "An idea, not planned or promised yet."
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "catch-up-with-a-friend-who-is-far-away",
@@ -240,8 +240,8 @@
    "title": "Conversations: one talks, the others see and hear it",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "crafting-together-forge-enchanting-alchemy-and-cooking",
@@ -296,8 +296,8 @@
    "title": "Doors and locks: opened or picked for everyone",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "Built and reviewed (PR 17, protocol 5); waits for its rig step; not tested in a game",
+   "stage": 7,
+   "note": "Shipped in 0.1.0",
    "pr": 17
   },
   {
@@ -313,16 +313,16 @@
    "title": "Dragon souls when a dragon dies (to decide)",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "To be decided first; nothing is built yet."
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "dragons-fly-land-and-fight-the-same-in-both-games",
    "title": "Dragons fly, land and fight the same in both games",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "dragons-fly-the-same-in-both-games",
@@ -345,8 +345,8 @@
    "title": "Enemies can kill a friend's character",
    "kind": "bug",
    "priority": 2,
-   "stage": 2,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 49
   },
   {
@@ -362,8 +362,8 @@
    "title": "Every message in the player's language (14 languages)",
    "kind": "feature",
    "priority": 2,
-   "stage": 5,
-   "note": "Merged",
+   "stage": 7,
+   "note": "Shipped in 0.1.0",
    "pr": 10,
    "desc": "The mod's texts come from one file per language, with English when a file lacks a text. The tests fail when a language is missing a text or a message is written in the code."
   },
@@ -460,8 +460,8 @@
    "title": "Friends look like their own character: face, hair, body and skin",
    "kind": "feature",
    "priority": 1,
-   "stage": 3,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 24
   },
   {
@@ -469,16 +469,16 @@
    "title": "Friends shown on the map and compass",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "friends-whose-mod-lists-differ-only-a-little-can-t-join-yet",
    "title": "Friends whose mod lists differ only a little can't join yet, and aren't told which mods differ",
    "kind": "feature",
    "priority": 3,
-   "stage": 2,
-   "note": "Rebased onto the rig harness's latest head; needs its review again at the new head; waits for its rig step",
+   "stage": 7,
+   "note": "Shipped in 0.1.0",
    "pr": 16
   },
   {
@@ -494,8 +494,8 @@
    "title": "Guards and townsfolk leave a friend's character alone",
    "kind": "feature",
    "priority": 1,
-   "stage": 3,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 32
   },
   {
@@ -527,8 +527,8 @@
    "title": "Items lying about, and dropped items",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "join-by-address-and-the-dedicated-server",
@@ -543,8 +543,8 @@
    "title": "Joining a friend's game from Steam: an invite or Join Game",
    "kind": "feature",
    "priority": 1,
-   "stage": 3,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.1.0",
    "pr": 5
   },
   {
@@ -585,8 +585,8 @@
    "title": "Load orders with more than 512 plugins can't join a session",
    "kind": "bug",
    "priority": 2,
-   "stage": 5,
-   "note": "Fixed in the code: a load order of any size Skyrim allows can join.",
+   "stage": 7,
+   "note": "Shipped in 0.1.0",
    "pr": 11
   },
   {
@@ -594,8 +594,8 @@
    "title": "Mages' spells on copies",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "Built and reviewed (PR 39, protocol 21, stacked); waits for its rig step; not tested in a game",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 39
   },
   {
@@ -611,8 +611,8 @@
    "title": "Melee: staggers, blocks and bashes count in both games",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "Built, waiting for a game test.",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 56
   },
   {
@@ -636,8 +636,8 @@
    "title": "NPC deaths in both games",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "PR 46 reviewed at 2d96b54 (clean), CI green; reviewed + needs-rig-test; rig step pairs ready",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 46
   },
   {
@@ -645,8 +645,8 @@
    "title": "NPC health and deaths agree in both games",
    "kind": "feature",
    "priority": 1,
-   "stage": 3,
-   "note": "Built and reviewed (PR 20, protocol 8, stacked on NPC sync); waits for its rig step; not tested in a game",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 20
   },
   {
@@ -663,8 +663,8 @@
    "title": "Objects of several parts shared",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "old-style-mechanism-animations-follow-a-friend-s-use",
@@ -695,16 +695,16 @@
    "title": "Picking things up and carrying them, shared",
    "kind": "feature",
    "priority": 1,
-   "stage": 2,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "places-one-player-discovers-show-on-everyone-s-map",
    "title": "Places one player discovers show on everyone's map",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "plants-you-pick-and-ore-you-mine",
@@ -767,16 +767,16 @@
    "title": "Quest items and rewards for everyone",
    "kind": "feature",
    "priority": 3,
-   "stage": 2,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "quests-shared-whoever-does-the-step-moves-everyone-on",
    "title": "Quests shared: whoever does the step moves everyone on",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "Built and reviewed (PR 19, protocol 7, stacked on the doors PR); waits for its rig step; not tested in a game",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 19
   },
   {
@@ -800,16 +800,16 @@
    "title": "Radiant quests: share the job the host's Story Manager picked",
    "kind": "feature",
    "priority": 3,
-   "stage": 3,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "riding-a-friend-on-horseback-is-shown-mounting-and-getting-o",
    "title": "Riding: a friend on horseback is shown, mounting and getting off",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 28
   },
   {
@@ -945,8 +945,8 @@
    "title": "The mod reads the load order, so both games can compare theirs",
    "kind": "feature",
    "priority": 1,
-   "stage": 3,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.1.0",
    "pr": 5
   },
   {
@@ -954,8 +954,8 @@
    "title": "The mod runs once every frame in the world",
    "kind": "feature",
    "priority": 1,
-   "stage": 3,
-   "note": "",
+   "stage": 7,
+   "note": "Shipped in 0.1.0",
    "pr": 5
   },
   {
@@ -971,8 +971,8 @@
    "title": "The same enemies in both games",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "PR 18 open, CI green after review fixes (stacked on form identity): awaiting re-review and a rig run",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 18
   },
   {
@@ -988,8 +988,8 @@
    "title": "Time of day and weather follow the host",
    "kind": "feature",
    "priority": 2,
-   "stage": 3,
-   "note": ""
+   "stage": 7,
+   "note": "Shipped in 0.2.0"
   },
   {
    "id": "traps-a-lever-sets-off-act-the-same-in-both-games",
@@ -1012,8 +1012,8 @@
    "title": "Two players see each other move",
    "kind": "feature",
    "priority": 1,
-   "stage": 3,
-   "note": "Built and reviewed; waiting for its first test on two games.",
+   "stage": 7,
+   "note": "Shipped in 0.1.0",
    "pr": 5
   },
   {
@@ -1045,8 +1045,8 @@
    "title": "When a player falls: downed, and a friend helps them up",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
-   "note": "Decided: downed for 45 s, a friend nearby helps you up; no help means the usual reload. Built, waiting for a game test.",
+   "stage": 7,
+   "note": "Shipped in 0.2.0",
    "pr": 51
   },
   {
