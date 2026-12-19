@@ -26,8 +26,10 @@
 // - Seat: rounds of ways in (the furniture activated by the actor, the console's activate 2 s later), each waiting for
 //   the actor's and the furniture's 3D; while the engine gets it in, its own update runs for the actor (Assist: a
 //   stand-in's or a copy's AI never runs otherwise, and the engine's sit procedure is the AI's), at most ENTRY_MAX; one
-//   that stalls getting in is taken out (quick) and the rounds go on; 3 rounds 5 s apart, then given up. Out of it (its
-//   friend got up, or it is in other furniture): first the engine's own getting up (want-to-stand or want-to-wake, its
+//   that stalls getting in is taken out (quick) and the rounds go on; 3 rounds 5 s apart, then given up (a round cut
+//   short by it being in other furniture counts). Out of it (its
+//   friend got up, or it is in other furniture: in, getting in or up; another its AI only picked, at a normal sit
+//   state, is not, see Occupying): first the engine's own getting up (want-to-stand or want-to-wake, its
 //   update assisting), then, if it is not up after STAND_WAIT, at once (the engine's quick stop); if that has not got it
 //   out after QUICK_MAX tries, it is let go of (Free): no longer held, its sit state made normal in its own update, and
 //   placed where its friend or runner is. A copy is never kept at a seat its runner has left.
@@ -342,6 +344,18 @@ namespace SitRules
 		bool     inOther = false;   // its AI process names another (or any, while none is wanted)
 	};
 
+	// Whether the furniture its AI process names is one it is in (or getting in or out of), not only one its AI has picked.
+	// The engine names it (middle-high process +0x208, read by +725300 and Actor::GetOccupiedFurniture) apart from the sit
+	// state: its AI's furniture search writes it as it picks one to walk to (+7199E0, called from +704C70) with the state
+	// still normal, and the furniture play's +7246A0 writes it with any state. So at a normal sit state another furniture
+	// named is a pick, not a seat: no getting up or quick stop gets it "out" (+6D2A40 at state 0 clears it through
+	// +71FEC0, and the AI picks it again), and activating the wanted one writes its own over it (+7246A0). The wanted one
+	// named at a normal state is the engine starting to get it in: occupied, as before.
+	[[nodiscard]] constexpr bool Occupying(bool a_inWanted, bool a_inOther, SitState a_state)
+	{
+		return a_inWanted || (a_inOther && a_state != SitState::kNormal);
+	}
+
 	enum class Act : std::uint8_t
 	{
 		kNone,
@@ -378,10 +392,17 @@ namespace SitRules
 		Act Step(const SeatFacts& a_facts, Clock::time_point a_now)
 		{
 			assist = false;
-			const bool occupies = a_facts.inWanted || a_facts.inOther;
+			const bool occupies = Occupying(a_facts.inWanted, a_facts.inOther, a_facts.state);
+			const bool inOther = a_facts.inOther && occupies;  // another only picked (state normal) is not "in" it
 			seated = a_facts.wanted && a_facts.inWanted && Settled(a_facts.state);
 			// Out: it is in other furniture, or in any while none is wanted (its friend got up).
-			if (a_facts.inOther || (!a_facts.wanted && (occupies || a_facts.state != SitState::kNormal))) {
+			if (inOther || (!a_facts.wanted && (occupies || a_facts.state != SitState::kNormal))) {
+				// A round cut short by it being in other furniture counts: one put in the wrong furniture each round
+				// (and let go of from it) is given up after MAX_ROUNDS like any, never activated without end.
+				if (a_facts.wanted && roundStart) {
+					++rounds;
+					givenUp = givenUp || rounds >= MAX_ROUNDS;
+				}
 				ResetRounds();
 				enterSince.reset();
 				return Out(a_facts.state, a_now);

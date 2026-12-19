@@ -669,6 +669,71 @@ TEST("sit seat: one that gets out on the first quick stop is never let go of")
 	CHECK(!seat.Freed());
 }
 
+
+TEST("sit seat: another furniture its AI only picked (sit state normal) is not one it is in: activated, never let go of, bounded")
+{
+	const auto t = Steady::now();
+	// The rig's (f15): a copy at state 0 whose process still named another furniture was taken out at once, let go of,
+	// activated into its own, and named the other again: about once a second without end.
+	CHECK(!SitRules::Occupying(false, true, State::kNormal));
+	CHECK(SitRules::Occupying(false, true, State::kIsSitting));
+	CHECK(SitRules::Occupying(false, true, State::kWantToSit));
+	CHECK(SitRules::Occupying(true, false, State::kNormal));  // the wanted one named: the engine starts to get it in
+	CHECK(!SitRules::Occupying(false, false, State::kWantToStand));
+	CHECK(!SitRules::Held(false, false, State::kNormal, SitRules::Occupying(false, true, State::kNormal)));  // placed
+	{
+		SitRules::Seat      seat;
+		SitRules::SeatFacts facts{ .wanted = true, .ready = true, .state = State::kNormal, .inOther = true };
+		std::uint32_t       activates = 0;
+		std::uint32_t       consoles = 0;
+		for (int i = 0; i <= 120; ++i) {
+			const auto act = seat.Step(facts, t + i * 500ms);
+			CHECK(act != Act::kQuick);
+			CHECK(act != Act::kFree);
+			CHECK(act != Act::kStand);
+			activates += act == Act::kActivate ? 1 : 0;
+			consoles += act == Act::kConsole ? 1 : 0;
+		}
+		CHECK(activates == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+		CHECK(consoles == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+		CHECK(seat.GivenUp());
+		CHECK(!seat.Freed());
+		CHECK(seat.Quicks() == 0u);
+		// The activate took after all: seated.
+		CHECK(seat.Step({ .wanted = true, .ready = true, .state = State::kIsSitting, .inWanted = true }, t + 61s) == Act::kNone);
+		CHECK(seat.Seated());
+	}
+	{
+		// Its friend got up: a pick of its AI at state normal is left alone (no quick stop, no let-go), and it is placed.
+		SitRules::Seat seat;
+		for (int i = 0; i < 20; ++i) {
+			CHECK(seat.Step({ .wanted = false, .state = State::kNormal, .inOther = true }, t + i * 1s) == Act::kNone);
+		}
+		CHECK(seat.Quicks() == 0u);
+		CHECK(seat.Frees() == 0u);
+	}
+}
+
+TEST("sit seat: one put in other furniture by each round's activate is let go of each time, and given up after MAX_ROUNDS")
+{
+	auto           at = Steady::now();
+	SitRules::Seat seat;
+	std::uint32_t  activates = 0;
+	bool           inOther = false;
+	for (int i = 0; i < 400; ++i) {
+		// Each activate puts it in other furniture (getting up, as the engine has it), which only a let-go gets it out of.
+		const SitRules::SeatFacts facts = inOther ? SitRules::SeatFacts{ .wanted = true, .ready = true, .state = State::kWantToStand, .inOther = true } :
+		                                            SitRules::SeatFacts{ .wanted = true, .ready = true };
+		const auto act = seat.Step(facts, at);
+		activates += act == Act::kActivate ? 1 : 0;
+		inOther = act == Act::kActivate || (inOther && act != Act::kFree);
+		at += 250ms;
+	}
+	CHECK(activates == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+	CHECK(seat.GivenUp());
+	CHECK(seat.Frees() == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+}
+
 TEST("sit acts: each try has a name for the developer channel")
 {
 	for (const auto act : { Act::kNone, Act::kActivate, Act::kConsole, Act::kStand, Act::kQuick, Act::kFree }) {
