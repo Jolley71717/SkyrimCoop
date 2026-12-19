@@ -1059,7 +1059,6 @@ namespace DropSync
 		std::lock_guard guard{ stateLock };
 		++counts.gone;
 		const DropRules::HeardGone heard{ .toUs = a_gone.takerId != 0 && a_gone.takerId == ourId,
-			.waiting = claims.Waiting(a_gone.dropId),
 			.nonce = a_gone.nonce,
 			.ourNonce = worldNonce };
 		if (DropRules::EndsClaim(heard)) {

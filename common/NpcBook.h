@@ -125,6 +125,18 @@ namespace NpcBook
 			return out;
 		}
 
+		// a_player's own player struck a_key, which a_player runs (its applied answer for its own blow, NpcFates::RouteAnswer
+		// ownBlow): fought, as by its kFight claim, so a takeover waits TAKEOVER_COOLDOWN. Its fight claim comes only every
+		// CLAIM_EVERY; until then a takeover granted at the health the claimer's copy shows would lose that blow (the TLA+
+		// spec NpcBlow, finding F7). Nothing for an NPC a_player does not run.
+		void Fought(std::uint32_t a_player, const Protocol::NpcKey& a_key, Clock::time_point a_now)
+		{
+			const auto it = entries.find(a_key);
+			if (a_player != 0 && it != entries.end() && it->second.owner == a_player) {
+				it->second.fought = a_now;
+			}
+		}
+
 		[[nodiscard]] std::uint32_t Owner(const Protocol::NpcKey& a_key) const
 		{
 			const auto it = entries.find(a_key);

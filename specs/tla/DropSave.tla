@@ -111,13 +111,13 @@ Server(g) ==
    picked up at once with our copy there (Pick), given back with none. The code asks nothing of our claims
    (claims.Answered only). Fix "claimedonly" (DropRules HeardGone): a claim carries its game's world number, one more
    at each load (ClaimDrop's nonce, echoed by the server's kDropGone; the record's reconcile echoes 0); a grant
-   to us answering no claim of ours made since our last load (AnswersClaim) is not picked up and not given back:
+   to us answering no claim of ours made since our last load (AnswersClaim: its number, ended or not) is not picked up and not given back:
    off our list, our copy removed (the load's record settles it), and a claim of ours made since still waits
    (EndsClaim). A grant to another ends our claim. Taken by another (or a grant to us of a drop our list lacks): off our list, our copy removed. *)
 Hear(g) ==
     /\ s2c[g] # <<>>
     /\ LET m == Head(s2c[g])
-           ours == claimed[g] /\ m.k = "gone" /\ m.t = g /\ m.e = Epoch(g)
+           ours == m.k = "gone" /\ m.t = g /\ m.e = Epoch(g)
            fix == "claimedonly" \in Fixes
        IN
        /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]

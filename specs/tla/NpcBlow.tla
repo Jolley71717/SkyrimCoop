@@ -44,10 +44,11 @@ VARIABLES
     hit,       \* hit[h]: h's blow: "none", "flight", "applied" (answered so), "given" (given back), "own" (dealt on its own run, or standing as it took the NPC over)
     sOwner,    \* the server's table: who runs it (NoP: nobody)
     lastRun,   \* NpcFates' lastRunner: who ran it before the latest hand-over (NoP: none)
+    sFought,   \* NpcBook's fought: the runner's own blow said lately (fix "passon": its applied answer, NpcBook::Fought)
     c2s, s2c,  \* the links: reliable, in order, one each way per game
     claims, releases
 
-vars == <<view, hp, word, hit, sOwner, lastRun, c2s, s2c, claims, releases>>
+vars == <<view, hp, word, hit, sOwner, lastRun, sFought, c2s, s2c, claims, releases>>
 
 Msgs ==
     [k : {"hit", "blow"}, h : Games] \cup
@@ -63,6 +64,7 @@ TypeOK ==
     /\ hit \in [Games -> {"none", "flight", "applied", "given", "own"}]
     /\ sOwner \in Games \cup {NoP}
     /\ lastRun \in Games \cup {NoP}
+    /\ sFought \in BOOLEAN
     /\ c2s \in [Games -> Seq(Msgs)]
     /\ s2c \in [Games -> Seq(Msgs)]
     /\ claims \in 0..MaxClaims /\ releases \in 0..MaxReleases
@@ -74,6 +76,7 @@ Init ==
     /\ hit = [g \in Games |-> "none"]
     /\ sOwner = First
     /\ lastRun = NoP
+    /\ sFought = FALSE
     /\ c2s = [g \in Games |-> <<>>]
     /\ s2c = [g \in Games |-> <<>>]
     /\ claims = 0 /\ releases = 0
@@ -89,7 +92,7 @@ HitCopy(g) ==
     /\ hit' = [hit EXCEPT ![g] = "flight"]
     /\ hp' = [hp EXCEPT ![g] = @ - 1]
     /\ c2s' = Send(g, [k |-> "hit", h |-> g])
-    /\ UNCHANGED <<view, word, sOwner, lastRun, s2c, claims, releases>>
+    /\ UNCHANGED <<view, word, sOwner, lastRun, sFought, s2c, claims, releases>>
 
 (* g's player strikes the NPC g runs: dealt there, its health said (Healths). Fix "passon" (NpcSync SendFates,
    Damage::TakeOursOnRun): also said as a blow dealt, an applied answer of its own sent before the health, so the
@@ -102,14 +105,14 @@ HitOwn(g) ==
               THEN [c2s EXCEPT ![g] = Append(Append(@, [k |-> "ans", h |-> g, v |-> "applied", s |-> hp[g] - 1]),
                                               [k |-> "word", s |-> hp[g] - 1])]
               ELSE Send(g, [k |-> "word", s |-> hp[g] - 1])
-    /\ UNCHANGED <<view, word, sOwner, lastRun, s2c, claims, releases>>
+    /\ UNCHANGED <<view, word, sOwner, lastRun, sFought, s2c, claims, releases>>
 
 (* g offers to run it (NpcClaims: its player fights it, or nobody runs it). *)
 Claim(g) ==
     /\ g \in Claimers /\ claims < MaxClaims /\ view[g] # g
     /\ c2s' = Send(g, [k |-> "claim"])
     /\ claims' = claims + 1
-    /\ UNCHANGED <<view, hp, word, hit, sOwner, lastRun, s2c, releases>>
+    /\ UNCHANGED <<view, hp, word, hit, sOwner, lastRun, sFought, s2c, releases>>
 
 (* g lets go of it (no longer loaded, its player far): not run here from now. *)
 Release(g) ==
@@ -118,7 +121,7 @@ Release(g) ==
     /\ word' = [word EXCEPT ![g] = hp[g]]
     /\ c2s' = Send(g, [k |-> "release"])
     /\ releases' = releases + 1
-    /\ UNCHANGED <<hp, hit, sOwner, lastRun, s2c, claims>>
+    /\ UNCHANGED <<hp, hit, sOwner, lastRun, sFought, s2c, claims>>
 
 (* A hit unanswered: given back after LOST_AFTER, once nothing about it is on its way. *)
 About(m, h) == m.k \in {"hit", "blow", "ans"} /\ m.h = h
@@ -127,7 +130,7 @@ Lost(h) ==
     /\ hit[h] = "flight" /\ ~OnItsWay(h)
     /\ hit' = [hit EXCEPT ![h] = "given"]
     /\ hp' = [hp EXCEPT ![h] = word[h]]
-    /\ UNCHANGED <<view, word, sOwner, lastRun, c2s, s2c, claims, releases>>
+    /\ UNCHANGED <<view, word, sOwner, lastRun, sFought, c2s, s2c, claims, releases>>
 
 (* ---- the server ---- *)
 
@@ -146,7 +149,7 @@ Server(g) ==
                  /\ s2c' = IF sOwner = NoP THEN To(g, [k |-> "ans", h |-> g, v |-> "nobody", s |-> 0])
                            ELSE IF sOwner = g THEN To(g, [k |-> "ans", h |-> g, v |-> "yours", s |-> 0])
                            ELSE To(sOwner, m)
-                 /\ UNCHANGED <<sOwner, lastRun>>
+                 /\ UNCHANGED <<sOwner, lastRun, sFought>>
             [] m.k = "ans" ->
                  \* the code (NpcFates::RouteAnswer): from the runner or the last runner, to the hitter (not back to
                  \* the game that sent it: its own blow). Fix "passon": an applied answer from the last runner is also
@@ -158,24 +161,29 @@ Server(g) ==
                                 THEN [toHitter EXCEPT ![sOwner] = Append(@, [k |-> "blow", h |-> m.h])]
                                 ELSE toHitter
                            ELSE s2c
+                 /\ sFought' = (sFought \/ ("passon" \in Fixes /\ sOwner = g /\ m.h = g /\ m.v = "applied"))
                  /\ UNCHANGED <<sOwner, lastRun>>
             [] m.k = "word" ->
                  /\ s2c' = IF sOwner = g THEN ToOthers(g, m) ELSE s2c
-                 /\ UNCHANGED <<sOwner, lastRun>>
+                 /\ UNCHANGED <<sOwner, lastRun, sFought>>
             [] m.k = "claim" ->
                  \* NpcBook::Claim: nobody runs it: granted; a takeover: refused within TAKEOVER_COOLDOWN (5 s) of the
-                 \* last hand-over, taken here to outlast every message that hand-over set off (Quiet)
-                 IF sOwner # g /\ (sOwner = NoP \/ lastRun = NoP \/ Quiet(g))
+                 \* last hand-over, taken here to outlast every message that hand-over set off (Quiet); and so, fix "passon",
+                 \* within it of the runner's own blow (NpcBook::Fought, from its applied answer: the runner's health with it
+                 \* is out by then)
+                 IF sOwner # g /\ (sOwner = NoP \/ (lastRun = NoP /\ ~sFought) \/ Quiet(g))
                  THEN /\ sOwner' = g
+                      /\ sFought' = FALSE
                       /\ lastRun' = IF sOwner # NoP THEN sOwner ELSE lastRun
                       /\ s2c' = ToAll([k |-> "owner", o |-> g])
-                 ELSE UNCHANGED <<sOwner, lastRun, s2c>>
+                 ELSE UNCHANGED <<sOwner, lastRun, sFought, s2c>>
             [] m.k = "release" ->
                  IF sOwner = g
                  THEN /\ sOwner' = NoP
+                      /\ sFought' = FALSE
                       /\ lastRun' = g
                       /\ s2c' = ToAll([k |-> "owner", o |-> NoP])
-                 ELSE UNCHANGED <<sOwner, lastRun, s2c>>
+                 ELSE UNCHANGED <<sOwner, lastRun, sFought, s2c>>
     /\ UNCHANGED <<view, hp, word, hit, claims, releases>>
 
 (* ---- a game hears the server ---- *)
@@ -233,7 +241,7 @@ Hear(g) ==
                          /\ UNCHANGED <<hp, word>>
                     ELSE /\ word' = IF view[g] = g /\ m.o # g THEN [word EXCEPT ![g] = hp[g]] ELSE word
                          /\ UNCHANGED <<hp, hit, c2s>>
-    /\ UNCHANGED <<sOwner, lastRun, claims, releases>>
+    /\ UNCHANGED <<sOwner, lastRun, sFought, claims, releases>>
 
 Next ==
     \E g \in Games :

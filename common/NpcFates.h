@@ -153,12 +153,16 @@ namespace NpcFates
 		//   counts and the new runner, which runs the NPC from its copy's health, lacks it. Not when the new runner is the
 		//   hitter, whose copy took that blow already and whose blow stands as it takes the NPC over (the TLA+ spec
 		//   NpcBlow, findings F6 and F7: the old runner's answer for its own player's blow carries that blow too).
+		// - `ownBlow` when it is the runner's applied answer for its own player's blow: the server takes it as that player
+		//   fighting the NPC (NpcBook::Fought), so no takeover is granted before the runner's health with that blow is heard
+		//   (F7: the first blow, before the runner's fight claim reaches the server).
 		// Anything from another game is refused: its answer would set the copy's health in the hitter's game.
 		struct AnswerRoute
 		{
 			bool                    refused = false;
 			bool                    toHitter = false;
 			std::optional<Protocol::NpcHit> passOn;  // to a_owner, as a hit of answer.hitter's
+			bool                    ownBlow = false;  // the runner's own player's blow, dealt on its own run
 		};
 
 		[[nodiscard]] AnswerRoute RouteAnswer(std::uint32_t a_sender, std::uint32_t a_owner, const Protocol::NpcHitAnswer& a_answer, Clock::time_point a_now) const
@@ -171,6 +175,7 @@ namespace NpcFates
 				return out;
 			}
 			out.toHitter = a_answer.hitter != a_sender;
+			out.ownBlow = runs && a_answer.hitter == a_sender && a_answer.verdict == Protocol::HitVerdict::kApplied && a_answer.blow > 0.0f;
 			if (ran && a_answer.verdict == Protocol::HitVerdict::kApplied && a_answer.blow > 0.0f && a_owner != 0 && a_owner != a_answer.hitter &&
 				!dead.contains(a_answer.key)) {
 				out.passOn = Protocol::NpcHit{ .key = a_answer.key, .seq = a_answer.seq, .share = a_answer.blow, .flags = a_answer.flags };

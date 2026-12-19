@@ -399,6 +399,13 @@ TEST("npc fates: a blow the last runner dealt after a takeover goes on to the ru
 	CHECK(!route.refused);
 	CHECK(!route.toHitter);
 	CHECK(!route.passOn);
+	// ... but it is her player fighting it (F7): the server holds off a takeover (NpcBook::Fought). Not Cy's hit's answer,
+	// nor her own blow that dealt nothing.
+	CHECK(route.ownBlow);
+	CHECK(!book.RouteAnswer(1, 1, cysHit, now).ownBlow);
+	auto noBlow = adasBlow;
+	noBlow.blow = 0.0f;
+	CHECK(!book.RouteAnswer(1, 1, noBlow, now).ownBlow);
 
 	// Bo (2) took it over. Ada's game dealt Cy's hit before it heard (F6): Cy hears it, and Bo deals it as Cy's.
 	book.HandedOver(GUARD, 1, now);
@@ -408,6 +415,7 @@ TEST("npc fates: a blow the last runner dealt after a takeover goes on to the ru
 	CHECK((*route.passOn == Protocol::NpcHit{ GUARD, 7, 0.1f, Protocol::kHitPower }));
 	// Ada's own blow in that moment (F7): Bo deals it as Ada's.
 	route = book.RouteAnswer(1, 2, adasBlow, now + 1s);
+	CHECK(!route.ownBlow);  // no longer hers to fight for
 	CHECK(!route.toHitter);
 	REQUIRE(route.passOn.has_value());
 	CHECK((*route.passOn == Protocol::NpcHit{ GUARD, 4, 0.2f, 0 }));

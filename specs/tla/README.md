@@ -90,7 +90,7 @@ movement; the host saves or loads only in a step about saving, with its saves ba
 | F4 | KillLoot, `KillLoot_SaveRace` | A take queued in the frame a save is made is read after the copy is taken away: a dupe. | Read LootSync's queue in BeforeSave before NpcSync's. |
 | F5 | KillLoot, `KillLoot_Raise` | A spawn raised again stands in the other game as a copy without its activation block. | Set the block again when the copy revives. |
 | F6 | NpcBlow, `NpcBlow_Three` | With three games, a blow the old runner deals as another game takes the NPC over is never in the new runner's NPC. | The server passes an old runner's dealt blow to the runner. |
-| F7 | NpcBlow, `NpcBlow_OwnHit` | The runner's own player's blow, struck as another game takes the NPC over, is lost (its health word is refused). | Said also as an applied answer of its own, passed on like F6. |
+| F7 | NpcBlow, `NpcBlow_OwnHit` | The runner's own player's blow, struck as another game takes the NPC over, is lost (its health word is refused). | Said also as an applied answer of its own: it holds a takeover off as a fight claim does, and one granted first gets it passed on like F6. |
 | F8 | SeatLoop, `SeatLoop_Eject` | A copy that its own AI gets up while its runner sits is put back without end (seated resets its rounds). | Rounds start over only when the runner's sit changes. |
 | F9 | SeatLoop, `SeatLoop_AIPick` | A copy whose own AI keeps sitting it in other furniture while its runner stands is taken out without end. | Keep the out tries and the let-go while the runner stands. |
 | F10 | DropSave, `DropSave_Load` | A grant of a claim sent just before a load is picked up after the load, while the load's record lays the item out again: a dupe. | A claim carries the world's number (one more at each load), echoed by the grant; pick up only on a grant answering a claim made since the last load. |
@@ -205,9 +205,11 @@ CLAIM_EVERY), so this needs the runner's player's first blow, before its fight c
 Rig recipe: two games; the host fights an NPC it runs while the joiner also fights it until it takes it over; watch the
 health in both games around the takeover (the host's blow should show in the joiner's NPC).
 
-Fix (NpcBlow_FixOwnHit passes; `NpcSync.cpp` SendFates, `Damage::TakeOursOnRun`): a runner also says its own player's
-blow as an applied answer of its own, before its health, which the server passes on to a runner that took over (F6's
-path); counted as `ownBlowsSaid`.
+Fix (NpcBlow_FixOwnHit passes; `NpcSync.cpp` SendFates, `Damage::TakeOursOnRun`, `NpcBook::Fought`): a runner also
+says its own player's blow as an applied answer of its own, before its health; counted as `ownBlowsSaid`. The server
+takes it as that player fighting the NPC (as its fight claim, which comes only every CLAIM_EVERY), so a takeover waits
+TAKEOVER_COOLDOWN, by when the health with the blow is out; a takeover granted before the answer arrives gets the
+blow passed on to the new runner (F6's path).
 
 Rig check: `npccombat` leg 3b (the runner casts at its own NPC; ownBlowsSaid= rises and both show one health).
 

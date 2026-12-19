@@ -1668,6 +1668,9 @@ void Server::Run()
 						++refused;
 						continue;
 					}
+					if (route.ownBlow) {
+						npcs.Fought(a_peer.playerId, answer.key, now);  // no takeover before its health with that blow (TLA+ NpcBlow F7)
+					}
 					if (route.toHitter) {
 						toHitters[answer.hitter].answers.push_back(answer);
 					}

@@ -719,21 +719,20 @@ TEST("drop claims: one per item until answered or CLAIM_RETRY passes, at most MA
 
 TEST("drop grants: picked up only as the answer to a claim of ours made in this world; one from before a load, or the record's, is not (TLA+ DropSave F10)")
 {
-	// Our world's number is 2 (one load since the first). Our claim waits.
-	CHECK(AnswersClaim({ .toUs = true, .waiting = true, .nonce = 2, .ourNonce = 2 }));
-	CHECK(EndsClaim({ .toUs = true, .waiting = true, .nonce = 2, .ourNonce = 2 }));
+	// Our world's number is 2 (one load since the first). A grant of our claim of this world, waiting or ended by a
+	// grant to another first (given back, then granted to us): picked up.
+	CHECK(AnswersClaim({ .toUs = true, .nonce = 2, .ourNonce = 2 }));
+	CHECK(EndsClaim({ .toUs = true, .nonce = 2, .ourNonce = 2 }));
 	// The grant of a claim made before the load (it reached the server first): not picked up, and a claim made since
 	// still waits for its own answer.
-	CHECK(!AnswersClaim({ .toUs = true, .waiting = true, .nonce = 1, .ourNonce = 2 }));
-	CHECK(!EndsClaim({ .toUs = true, .waiting = true, .nonce = 1, .ourNonce = 2 }));
-	CHECK(!AnswersClaim({ .toUs = true, .waiting = false, .nonce = 1, .ourNonce = 2 }));  // the load forgot that claim
+	CHECK(!AnswersClaim({ .toUs = true, .nonce = 1, .ourNonce = 2 }));
+	CHECK(!EndsClaim({ .toUs = true, .nonce = 1, .ourNonce = 2 }));
 	// The record's reconcile names us with no claim's number: our world has the take already.
-	CHECK(!AnswersClaim({ .toUs = true, .waiting = false, .nonce = 0, .ourNonce = 2 }));
-	CHECK(!AnswersClaim({ .toUs = true, .waiting = true, .nonce = 0, .ourNonce = 2 }));
+	CHECK(!AnswersClaim({ .toUs = true, .nonce = 0, .ourNonce = 2 }));
 	// Gone to another (or back to its owner): never ours, and our claim of it ends.
-	CHECK(!AnswersClaim({ .toUs = false, .waiting = true, .nonce = 2, .ourNonce = 2 }));
-	CHECK(EndsClaim({ .toUs = false, .waiting = true, .nonce = 2, .ourNonce = 2 }));
-	CHECK(EndsClaim({ .toUs = false, .waiting = true, .nonce = 0, .ourNonce = 2 }));
+	CHECK(!AnswersClaim({ .toUs = false, .nonce = 2, .ourNonce = 2 }));
+	CHECK(EndsClaim({ .toUs = false, .nonce = 2, .ourNonce = 2 }));
+	CHECK(EndsClaim({ .toUs = false, .nonce = 0, .ourNonce = 2 }));
 }
 
 TEST("drop take: done once the copy left the world and the count rose; picked up again while it lies there, given back after TAKE_TRIES")
