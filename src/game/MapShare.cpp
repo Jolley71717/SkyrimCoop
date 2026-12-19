@@ -5,7 +5,10 @@
 #include "game/LocalPlayer.h"
 #include "game/MapRules.h"
 #include "game/RemotePlayers.h"
+#include "net/FormsCommand.h"
 
+#include <algorithm>
+#include <charconv>
 #include <format>
 #include <map>
 #include <optional>
@@ -248,8 +251,88 @@ namespace MapShare
 		return PlaceOf(a_ref);
 	}
 
-	std::string Command(std::string_view)
+	std::string Command(std::string_view a_args)
 	{
+		if (!scanned) {
+			Scan();
+		}
+		const auto words = [&] {
+			std::vector<std::string_view> out;
+			for (std::size_t at = 0; at < a_args.size();) {
+				const auto start = a_args.find_first_not_of(' ', at);
+				if (start == std::string_view::npos) {
+					break;
+				}
+				const auto end = (std::min)(a_args.find(' ', start), a_args.size());
+				out.push_back(a_args.substr(start, end - start));
+				at = end;
+			}
+			return out;
+		}();
+		// One marker as this map has it (flags read from the game's own MapMarkerData: kVisible, kCanTravelTo), where it
+		// stands and how far from our player; its place's name is not said, only whether it has one.
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto line = [&](RE::TESObjectREFR* a_ref) {
+			const auto flags = FlagsOf(a_ref->GetFormID()).value_or(0);
+			const auto at = a_ref->GetPosition();
+			const auto world = a_ref->GetWorldspace();
+			const bool here = player && world && world == player->GetWorldspace();
+			return std::format("ref={:08X} visible={} travel={} world={:08X} at=({:.0f},{:.0f},{:.0f}) dist={} named={}", a_ref->GetFormID(),
+				(flags & Protocol::kMarkerVisible) ? 1 : 0, (flags & Protocol::kMarkerTravel) ? 1 : 0, world ? world->GetFormID() : 0, at.x, at.y, at.z,
+				here ? std::format("{:.0f}", player->GetPosition().GetDistance(at)) : std::string{ "-" }, PlaceOf(a_ref->GetFormID()).empty() ? 0 : 1);
+		};
+		if (!words.empty() && words[0] == "ref") {
+			const auto id = words.size() > 1 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
+			const auto ref = id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*id) : nullptr;
+			if (!ref || !DataOf(ref->GetFormID())) {
+				return "error: usage: mapshare ref <hex id of a map marker>";
+			}
+			return line(ref);
+		}
+		if (!words.empty() && words[0] == "add") {
+			// add <ref>: the marker put on our own map, ready for fast travel, by the game's own call quests use to show a
+			// place (ObjectReference.AddToMap(true)): our next read finds it as any discovery of ours and tells the others
+			const auto id = words.size() > 1 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
+			const auto ref = id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*id) : nullptr;
+			if (!ref || !DataOf(ref->GetFormID())) {
+				return "error: usage: mapshare add <hex id of a map marker>";
+			}
+			if (!AddToMap(ref->GetFormID(), true)) {
+				return "error: ObjectReference.AddToMap could not be called";
+			}
+			logs::info("Map: the developer channel puts {:08X} on our map (AddToMap)", ref->GetFormID());
+			return std::format("adding {:08X} (AddToMap)", ref->GetFormID());
+		}
+		if (!words.empty() && words[0] == "near") {
+			// near [radius] [lacking]: the markers of places in our player's worldspace within radius (20000 by default),
+			// nearest first, the first 40; with lacking, only those our map has no fast travel to
+			float radius = 20000.0f;
+			if (words.size() > 1) {
+				const auto [end, error] = std::from_chars(words[1].data(), words[1].data() + words[1].size(), radius);
+				if (error != std::errc{} || !(radius > 0.0f)) {
+					return "error: usage: mapshare near [radius] [lacking]";
+				}
+			}
+			if (!player || !player->GetWorldspace()) {
+				return "error: our player is not outside";
+			}
+			const bool lacking = words.size() > 2 && words[2] == "lacking";
+			std::vector<std::pair<float, RE::TESObjectREFR*>> found;
+			for (const auto id : markers) {
+				const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+				if (ref && ref->GetWorldspace() == player->GetWorldspace() && !(lacking && (FlagsOf(id).value_or(0) & Protocol::kMarkerTravel) != 0)) {
+					if (const auto d = player->GetPosition().GetDistance(ref->GetPosition()); d <= radius) {
+						found.emplace_back(d, ref);
+					}
+				}
+			}
+			std::ranges::sort(found, {}, &std::pair<float, RE::TESObjectREFR*>::first);
+			std::string out = std::format("near={}", found.size());
+			for (std::size_t i = 0; i < found.size() && i < 40; ++i) {
+				out += " | " + line(found[i].second);
+			}
+			return out;
+		}
 		std::size_t visible = 0;
 		std::size_t discovered = 0;
 		for (const auto ref : markers) {

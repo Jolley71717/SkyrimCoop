@@ -1390,10 +1390,23 @@ namespace WorldObjects
 					}
 				}
 			}
-			return std::format("ref={:08X} kind={} open={} locked={} level={} loaded={} known={}/{}/{} dist={:.0f} at=({:.0f},{:.0f},{:.0f}) enabled={} wants={} name={}",
+			// children=: the references it activates when it is used (hex ids, comma between; "-" for none): the
+			// game's own list on the parent, ExtraActivateRefChildren, which a reference's init builds from each
+			// activate parent its record names (SE 1.7.104 +15D650 adds it to the parent through +168B30). The rig
+			// picks a lever's gate by it.
+			std::string children;
+			if (const auto kids = a_ref->extraList.GetByType<RE::ExtraActivateRefChildren>()) {
+				for (const auto data : kids->children) {
+					const auto child = data ? data->activateRef.get() : RE::NiPointer<RE::TESObjectREFR>{};
+					if (child) {
+						children += std::format("{}{:08X}", children.empty() ? "" : ",", child->GetFormID());
+					}
+				}
+			}
+			return std::format("ref={:08X} kind={} open={} locked={} level={} loaded={} known={}/{}/{} dist={:.0f} at=({:.0f},{:.0f},{:.0f}) enabled={} wants={} children={} name={}",
 				a_ref->GetFormID(), RefRules::KindName(facts), value(read.open), value(read.locked), level(read.lockLevel), a_ref->Is3DLoaded() ? 1 : 0,
 				known ? value(known->open) : "-", known ? value(known->locked) : "-", known ? level(known->lockLevel) : "-", dist, at.x, at.y, at.z,
-				a_ref->IsDisabled() ? 0 : 1, wants.empty() ? "-" : wants, name);
+				a_ref->IsDisabled() ? 0 : 1, wants.empty() ? "-" : wants, children.empty() ? "-" : children, name);
 		}
 	}
 

@@ -24,6 +24,7 @@ namespace TravelTogether
 	void Heard(const Protocol::Trip& a_trip);
 	// Leaving the session.
 	void Clear();
-	// Dev channel `travel [follow]`: trips said and heard, the offer standing, follows and refusals; `follow` presses the key.
+	// Dev channel `travel [follow | go <marker> | topics]`: trips said and heard, the offer standing, follows and refusals;
+	// `follow` presses the key, `go` fast travels our player by Game.FastTravel, `topics` lists an open talk's topics.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

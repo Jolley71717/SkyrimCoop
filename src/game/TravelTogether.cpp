@@ -6,6 +6,7 @@
 #include "game/MapShare.h"
 #include "game/RemotePlayers.h"
 #include "game/TravelRules.h"
+#include "net/FormsCommand.h"
 
 #include <atomic>
 #include <format>
@@ -25,6 +26,7 @@ namespace TravelTogether
 		std::uint64_t                                      tripsHeard = 0;
 		std::uint64_t                                      offersMade = 0;
 		std::uint64_t                                      follows = 0;
+		std::uint64_t                                      goes = 0;  // the developer channel's own trips (travel go)
 		std::uint64_t                                      controlsOff = 0;  // follows the game's fast travel controls refused
 		std::uint64_t                                      placeOff = 0;     // offers not made: fast travel is off where the trip began
 		std::map<TravelRules::Refusal, std::uint64_t>      refused;
@@ -188,22 +190,58 @@ namespace TravelTogether
 			a_send(Protocol::Encode(trip), true);
 		}
 
-		// The game's own fast travel to the offer's marker, once the game says fast travel is not taken by a scene.
-		void Go(std::uint32_t a_destination)
+		// The game's own fast travel (Game.FastTravel, SE 1.7.104 +A240A0: it queues the player's move to the reference,
+		// naming the reference as the move's fast travel marker, through +743E50), from the main thread. False when it
+		// could not be called.
+		bool FastTravel(std::uint32_t a_destination, std::string_view a_why)
 		{
 			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 			const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_destination);
 			if (!vm || !ref) {
-				logs::warn("Travel: can't follow to {:08X}: {}", a_destination, ref ? "no Papyrus" : "no such reference here");
-				return;
+				logs::warn("Travel: can't {} {:08X}: {}", a_why, a_destination, ref ? "no Papyrus" : "no such reference here");
+				return false;
 			}
 			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
-			if (vm->DispatchStaticCall("Game", "FastTravel", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(ref)), none)) {
+			if (!vm->DispatchStaticCall("Game", "FastTravel", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(ref)), none)) {
+				logs::warn("Travel: Game.FastTravel to {:08X} could not be called", a_destination);
+				return false;
+			}
+			return true;
+		}
+
+		// The game's own fast travel to the offer's marker, once the game says fast travel is not taken by a scene.
+		void Go(std::uint32_t a_destination)
+		{
+			if (FastTravel(a_destination, "follow to")) {
 				++follows;
 				logs::info("Travel: following to {:08X}", a_destination);
-			} else {
-				logs::warn("Travel: Game.FastTravel to {:08X} could not be called", a_destination);
 			}
+		}
+
+		// The open talk's topics in the menu's order (MenuTopicManager's dialogueList, the list the Dialogue Menu shows):
+		// each one's topic and quest, and the topic's editor ID where the game keeps one. No words: the rig picks a
+		// carriage driver's topic by its form.
+		std::string Topics()
+		{
+			const auto topics = RE::MenuTopicManager::GetSingleton();
+			const auto ui = RE::UI::GetSingleton();
+			if (!topics || !ui || !ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME) || !topics->dialogueList) {
+				return "error: no talk is open";
+			}
+			const auto  speaker = topics->speaker.get();
+			std::string list;
+			std::size_t n = 0;
+			for (const auto dialogue : *topics->dialogueList) {
+				if (!dialogue) {
+					continue;
+				}
+				const auto  topic = dialogue->parentTopic;
+				const auto  quest = dialogue->parentQuest;
+				const char* edid = topic ? topic->formEditorID.c_str() : nullptr;
+				list += std::format(" | i={} topic={:08X} quest={:08X} edid={}", n++, topic ? topic->GetFormID() : 0, quest ? quest->GetFormID() : 0,
+					edid && *edid ? edid : "-");
+			}
+			return std::format("topics={} speaker={:08X}{}", n, speaker ? speaker->GetFormID() : 0, list);
 		}
 
 		// Game.IsFastTravelControlsEnabled's answer (a script or scene can take fast travel away), on the Papyrus thread:
@@ -344,6 +382,29 @@ namespace TravelTogether
 			pressed = true;
 			return "follow pressed (taken next frame)";
 		}
+		if (a_args == "topics") {
+			return Topics();
+		}
+		if (a_args.starts_with("go")) {
+			// go <marker>: our player fast travels to a map marker by the game's own call, as a quest's script does (the
+			// map's fast travel queues the same move); said to the others as any trip of ours is
+			const auto rest = a_args.substr(2);
+			const auto first = rest.find_first_not_of(' ');
+			const auto id = first == std::string_view::npos ? std::nullopt : FormsCommand::ParseHex(rest.substr(first));
+			const auto ref = id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*id) : nullptr;
+			if (!ref || !ref->extraList.GetByType<RE::ExtraMapMarker>()) {
+				return "error: usage: travel go <hex id of a map marker>";
+			}
+			if (!LocalPlayer::InWorld()) {
+				return "error: our player is not in the world";
+			}
+			if (!FastTravel(ref->GetFormID(), "travel to")) {
+				return "error: Game.FastTravel could not be called (see the log)";
+			}
+			++goes;
+			logs::info("Travel: the developer channel has our player fast travel to {:08X}", ref->GetFormID());
+			return std::format("going to {:08X} (Game.FastTravel)", ref->GetFormID());
+		}
 		const auto offer = offers.Live(Clock::now());
 		std::string refusals;
 		for (const auto& [why, count] : refused) {
@@ -351,9 +412,9 @@ namespace TravelTogether
 		}
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto here = player ? (PlaceOff(player) ? "off" : "on") : "?";
-		return std::format("key={} installed={} sent={} last={} heard={} offers={} offer={} follows={} controlsOff={} placeOff={} here={} refused:{}",
+		return std::format("key={} installed={} sent={} last={} heard={} offers={} offer={} follows={} goes={} controlsOff={} placeOff={} here={} refused:{}",
 			TravelRules::KeyName(Config::Get().followKey), installed ? 1 : 0, tripsSent, lastTrip, tripsHeard, offersMade,
-			offer ? std::format("{:08X} from player {}", offer->destination, offer->traveller) : std::string{ "none" }, follows, controlsOff, placeOff, here,
+			offer ? std::format("{:08X} from player {}", offer->destination, offer->traveller) : std::string{ "none" }, follows, goes, controlsOff, placeOff, here,
 			refusals.empty() ? std::string{ " none" } : refusals);
 	}
 }
