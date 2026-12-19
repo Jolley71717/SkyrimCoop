@@ -29,7 +29,7 @@ Bugs are sorted by what they do to a session:
 
 The plugin is loaded by SKSE into the current Steam version of Skyrim Special Edition and does nothing but report.
 
-Written: the version check (1.7.104 tested, 1.6.317 and later warned, older refused), the Address Library check, a stand-in tick through SKSE's task queue, the developer channel (loopback, a token file, off unless the ini turns it on), and the first test's Steam steps. The rig scripts (`tools/rig/`: install, first start, start, the lobby test, fetching logs) are written and have run the first test. Still to write: reading the load order (`src/game/LoadOrder`), so the log's plugin count is real.
+Written: the version check (1.7.104 tested, 1.6.317 and later warned, 1.5.97 on its own addresses, other older builds refused), the Address Library check, a stand-in tick through SKSE's task queue, the developer channel (loopback, a token file, off unless the ini turns it on), and the first test's Steam steps. The rig scripts (`tools/rig/`: install, first start, start, the lobby test, fetching logs) are written and have run the first test. Still to write: reading the load order (`src/game/LoadOrder`), so the log's plugin count is real.
 
 The first test (`tools/rig/lobbytest.sh`, [GETTING-STARTED.md](GETTING-STARTED.md), "The first test") is the first proof, and answers the project's biggest open question before any engine work:
 

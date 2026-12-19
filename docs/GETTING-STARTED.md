@@ -101,5 +101,5 @@ The same two machines and the same lock as F4Multiplayer's tests ([AGENTS.md](..
 
 The full list is in [DESIGN.md](DESIGN.md). The ones this page touches:
 
-- The tested version is now 1.7.104. Older Anniversary Edition builds (1.6.317 and later) load with a warning; 1.5.97 is refused.
+- The tested version is now 1.7.104. Older Anniversary Edition builds (1.6.317 and later) load with a warning; 1.5.97 loads on its own engine addresses (docs/DESIGN.md, "Both game lines"; not tested in a game yet). Other 1.5 builds are refused.
 - Proton and the Steam Deck: the start-up log reports them, nothing more is planned yet.

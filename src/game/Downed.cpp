@@ -192,7 +192,7 @@ namespace Downed
 					// person or above (its id above 8; bleedout is 11), so it never left this view and the warning came
 					// every 2 s.
 					using end_t = void(RE::PlayerCamera*, bool);
-					static REL::Relocation<end_t> endBleedout{ REL::RelocationID(0, 50824) };  // +8F9EB0
+					static REL::Relocation<end_t> endBleedout{ REL::RelocationID(49891, 50824) };  // +8F9EB0; SE +84C280
 					endBleedout(camera, false);
 				}
 			}

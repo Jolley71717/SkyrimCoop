@@ -325,7 +325,7 @@ jobs:
         shell: pwsh
         env:
           XMAKE_PKG_INSTALLDIR: ${{ runner.temp }}/xmake-packages
-        run: xmake f -y -m releasedbg -a x64 -p windows --vs=2022 --skyrim_vr=n --skse_patch_safety=n
+        run: xmake f -y -m releasedbg -a x64 -p windows --vs=2022 --skyrim_se=y --skyrim_ae=y --skyrim_vr=n --skse_patch_safety=n
 
       - name: Build
         id: build

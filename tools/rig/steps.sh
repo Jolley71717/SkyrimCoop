@@ -517,6 +517,7 @@ step_preflight() {
 		pass "$w: the dev channel answers" "protocol $(field protocol "$s")"
 		expect_eq "$w: game version" "$(field game "$s")" 1.7.104.0
 		expect_eq "$w: the Address Library resolved" "$(field addrlib "$s")" ok
+		runtime_judge "$w" "$(field game "$s")" "$(field runtime "$s")" "$(field seoff "$s")"
 		expect_ge "$w: the tick runs" "$(field ticks "$s")" 1
 		expect_eq "$w: Steam usable" "$(field steam "$s")" ready
 		expect_eq "$w: Steam app" "$(field app "$s")" "$APP_ID"
@@ -534,6 +535,17 @@ step_preflight() {
 	if [ -n "$a" ] && [ "$a" = "$b" ]; then pass "the same SkyrimCoop.dll on both" "md5 $a"; else fail "the same SkyrimCoop.dll on both" "host '${a:-none}', vm '${b:-none}'"; fi
 	if [ -n "${CHECK_DLL:-}" ]; then expect_eq "the DLL is the build asked for (CHECK_DLL)" "$a" "$CHECK_DLL"; fi
 	no_host_load ""
+}
+# runtime_judge <who> <game version> <runtime=> <seoff=>: the plugin runs on the line of its game (docs/DESIGN.md, "Both game
+# lines"): SE on 1.5.97, AE on 1.6 and later. On AE no feature is off; on SE the ones turned off there (src/RuntimeFeatures.h)
+# are told, a warning, not a failure: the run goes on without them.
+runtime_judge() {
+	local want=AE
+	[ "$2" = 1.5.97.0 ] && want=SE
+	expect_eq "$1: the plugin runs on its game's line ($2)" "$3" "$want"
+	if [ "$want" = AE ]; then expect_eq "$1: no feature is off on this line" "$4" 0
+	elif [ "$4" = 0 ]; then pass "$1: no feature is off on the Special Edition" "seoff=0"
+	else warn "$1: features off on the Special Edition" "seoff=$4: the plugin's log lists them at startup"; fi
 }
 # no_host_load <label prefix>: the host's game has loaded no save since it started (turn 1 of 2026-11-21 loaded the
 # maintainer's own through Continue). One that did is not run on: whatever happens next would happen to that save's
@@ -954,6 +966,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# a stand-in taken away (a save, out of range): its id 0, no place, its count of placements unchanged
 	TAKEN='players=1 standins=0 leaving=1 (disabled=1 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=00000000 placed=1 dressed=0 at=none target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=none aimed=0'
 	NEVER='players=1 standins=0 leaving=0 (disabled=0 deleted=0) driven speed=0 direction=0 channels=2 from=hook | player 2 standin=00000000 placed=0 dressed=0 at=none target=none graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=0 refused=0 taken=0 states=0 newest=none dist=? named=none aimed=0'
+	t "runtime_judge: AE on 1.7.104" "$(runtime_judge host 1.7.104.0 AE 0 | grep -c '^PASS')" 2
+	t "runtime_judge: SE on 1.7.104 fails" "$(runtime_judge host 1.7.104.0 SE 0 | grep -c '^FAIL')" 1
+	t "runtime_judge: a feature off on AE fails" "$(runtime_judge host 1.7.104.0 AE 2 | grep -c '^FAIL')" 1
+	t "runtime_judge: SE on 1.5.97, all on" "$(runtime_judge vm 1.5.97.0 SE 0 | grep -c '^PASS')" 2
+	t "runtime_judge: SE on 1.5.97, some off, warns" "$(runtime_judge vm 1.5.97.0 SE 3 | grep -c '^WARN')" 1
+	t "runtime_judge: an old build without runtime= fails" "$(runtime_judge vm 1.7.104.0 '' '' | grep -c '^FAIL')" 2
 	t "in_world" "$(dc() { echo "$WHERE"; }; in_world host && echo yes)" yes
 	t "in_world: a modal box is not" "$(dc() { echo "${WHERE/modal=0/modal=1}"; }; in_world host || echo no)" no
 	t "in_world: the main menu is not" "$(dc() { echo 'not in world menus=Main_Menu modal=0'; }; in_world host || echo no)" no

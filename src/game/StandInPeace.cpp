@@ -36,7 +36,7 @@ namespace StandInPeace
 		SpectatorFn   originalSpectator = nullptr;
 		FleeFn        originalFlee = nullptr;
 
-		// Actor::CanAttackActor (+68C060, ID 37532; CommonLib's Actor::CanAttackActor): whether a_this may attack a_target at
+		// Actor::CanAttackActor (+68C060, ID 37532; SE +5E7500, ID 36532; CommonLib's Actor::CanAttackActor): whether a_this may attack a_target at
 		// all. A creature never asks CheckValidTarget on its way to a fight: what the rig saw (a wolf on the stand-in in 9 of
 		// 15 reads, the target check asked once). Its fight is its combat group's: CombatGroup::AddTarget (+818870, 44704)
 		// puts an actor on the group's target list only if every member may attack it (+818D90, 44708, asks this of each),
@@ -46,8 +46,9 @@ namespace StandInPeace
 		// (+6C93B0 -> +560FC0), a group's merging (+8198E0) and our player's (+854300). A member's joining asks it of each
 		// target (+819430), a hit's reaction asks it of the attacker (+6CCC50), the group's detection of the rest
 		// (+6FDE70). Refused here, a stand-in is on no group's list, so no actor of any kind can pick it, nor be made to by
-		// a console's startcombat. The entry: mov [rsp+8], rbx; push rdi (Skyrim SE 1.7.104).
+		// a console's startcombat. The entry: mov [rsp+8], rbx; push rdi (1.7.104). SE: mov [rsp+18h], rbx; push rdi.
 		constexpr std::array<std::uint8_t, 6> CAN_ATTACK_START{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57 };
+		constexpr std::array<std::uint8_t, 6> CAN_ATTACK_START_SE{ 0x48, 0x89, 0x5C, 0x24, 0x18, 0x57 };
 		using CanAttackFn = bool (*)(RE::Actor*, RE::Actor*);
 		CanAttackFn originalCanAttack = nullptr;
 
@@ -286,7 +287,8 @@ namespace StandInPeace
 		hooked[static_cast<std::size_t>(Ask::kTalk)] = HookSlot<DialogueFn>(address, INITIATE_DIALOGUE_INDEX, &Dialogue, originalDialogue, "Character dialogue start");
 		hooked[static_cast<std::size_t>(Ask::kWatch)] = HookSlot<SpectatorFn>(address, INITIATE_SPECTATOR_INDEX, &Spectator, originalSpectator, "Character spectator start");
 		hooked[static_cast<std::size_t>(Ask::kFlee)] = HookSlot<FleeFn>(address, INITIATE_FLEE_INDEX, &Flee, originalFlee, "Character flee start");
-		hooked[static_cast<std::size_t>(Ask::kAttack)] = EntryHook::Hook<CanAttackFn>(REL::RelocationID(0, 37532).address(), CAN_ATTACK_START, &CanAttack,
+		hooked[static_cast<std::size_t>(Ask::kAttack)] = EntryHook::Hook<CanAttackFn>(REL::RelocationID(36532, 37532).address(),  // +68C060; SE +5E7500
+			REL::Module::IsSE() ? CAN_ATTACK_START_SE : CAN_ATTACK_START, &CanAttack,
 			originalCanAttack, "Peace", "actor's may-it-attack check", "a creature may still make a friend's stand-in its combat target; the sweep tells it to stop");
 		if (!hooked[static_cast<std::size_t>(Ask::kTarget)]) {
 			logs::warn("Peace: NPCs here may pick a friend's stand-in as a combat target; the sweep tells them to stop");
@@ -304,12 +306,12 @@ namespace StandInPeace
 			noProcess.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
-		// The game's own SetGhost (+675770, ID 37276), as the console's SetGhost (+35C1E0): Actor::IsGhost (+6756B0, ID 37275), which
+		// The game's own SetGhost (+675770, ID 37276; SE +5D25E0, ID 36287), as the console's SetGhost (+35C1E0): Actor::IsGhost (+6756B0, ID 37275), which
 		// the hit and combat code asks, reads the cached flag only while the reference holds ExtraGhost (0x1F); the flag alone
 		// left IsGhost false on the rig, and a wolf's bite landed. SetGhost adds the extra, sets the flag and marks the change.
 		if (!a_standIn->IsGhost()) {
 			using SetGhostFn = void(RE::Actor*, bool);
-			static REL::Relocation<SetGhostFn*> setGhost{ REL::RelocationID(0, 37276) };
+			static REL::Relocation<SetGhostFn*> setGhost{ REL::RelocationID(36287, 37276) };  // +675770; SE +5D25E0
 			setGhost(a_standIn, true);
 			cached->flags.set(RE::CachedValues::Flags::kActorIsGhost);
 			if (ghostSet.fetch_add(1, std::memory_order_relaxed) == 0 && !ghostTold.exchange(true)) {

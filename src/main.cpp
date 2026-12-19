@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "Platform.h"
 #include "Protocol.h"
+#include "RuntimeFeatures.h"
 #include "RuntimeSupport.h"
 #include "Text.h"
 #include "game/DropSync.h"
@@ -246,7 +247,7 @@ namespace
 			DevCommands::NoteStart(a_runtime.string("."), "missing");
 			return false;
 		}
-		const auto offset = REL::RelocationID(516943, 403449).offset();
+		const auto offset = REL::RelocationID(516943, 403449).offset();  // +3230530; SE +2F26BF8
 		logs::info("Address Library: {} ({} bytes) resolved an address (the game's main object at offset {:#x})", AddressLibraryFile::Name(a_runtime.major(),
 			a_runtime.minor(), a_runtime.patch(), a_runtime.build()), size, offset);
 		DevCommands::NoteStart(a_runtime.string("."), "ok");
@@ -461,15 +462,37 @@ namespace
 		QuestSync::RevertCoSave();
 	}
 
+	// Which runtime CommonLib picked (its addresses are that line's), and every feature turned off on it.
+	void LogRuntime()
+	{
+		const bool se = REL::Module::IsSE();
+		logs::info("Runtime: {} ({} Address Library ids)", se ? "SE (Special Edition line, 1.5.97)" : "AE (Anniversary Edition line)", se ? "SE" : "AE");
+		if (!se) {
+			logs::info("Runtime: no feature is off on this runtime");
+			return;
+		}
+		if (RuntimeFeatures::OFF_ON_SE.empty()) {
+			logs::info("Runtime: no feature is off on this runtime");
+		}
+		for (const auto& feature : RuntimeFeatures::OFF_ON_SE) {
+			logs::warn("Runtime: off on this runtime: {} ({}): its 1.5.97 engine code is not matched yet", feature.what, feature.key);
+		}
+	}
+
 	// False when the plugin must not load into this game.
 	bool CheckRuntime(const REL::Version& a_runtime)
 	{
 		const auto shown = a_runtime.string(".");
 		switch (RuntimeSupport::Judge(a_runtime.major(), a_runtime.minor(), a_runtime.patch())) {
 		case RuntimeSupport::Verdict::kRefused:
-			logs::error("This is game version {}: SkyrimCoop needs Skyrim Special Edition {}.{}.{} or later (Skyrim VR and the 2011 game are not supported). Not loaded.",
-				shown, RuntimeSupport::OLDEST[0], RuntimeSupport::OLDEST[1], RuntimeSupport::OLDEST[2]);
+			logs::error("This is game version {}: SkyrimCoop needs Skyrim Special Edition {}.{}.{}, or {}.{}.{} or later (Skyrim VR and the 2011 game are not supported). Not loaded.",
+				shown, RuntimeSupport::SPECIAL_EDITION[0], RuntimeSupport::SPECIAL_EDITION[1], RuntimeSupport::SPECIAL_EDITION[2], RuntimeSupport::OLDEST[0],
+				RuntimeSupport::OLDEST[1], RuntimeSupport::OLDEST[2]);
 			return false;
+		case RuntimeSupport::Verdict::kSpecialEdition:
+			logs::info("Game version {}: the Special Edition line (SE runtime), on its own engine addresses; tested on {}.{}.{}, the Anniversary line", shown,
+				RuntimeSupport::TESTED[0], RuntimeSupport::TESTED[1], RuntimeSupport::TESTED[2]);
+			return true;
 		case RuntimeSupport::Verdict::kOlder:
 			logs::warn("Game version {}: older than {}.{}.{}, the version the mod is tested on. It may work; nothing is promised.", shown,
 				RuntimeSupport::TESTED[0], RuntimeSupport::TESTED[1], RuntimeSupport::TESTED[2]);
@@ -522,6 +545,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	if (!CheckAddressLibrary(a_skse->RuntimeVersion())) {
 		return false;
 	}
+	LogRuntime();
 
 	Platform::LogStartup();
 	Config::Load();

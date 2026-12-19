@@ -113,14 +113,16 @@ TEST("settings: a long player name is cut at the protocol's limit, and an empty 
 }
 
 
-TEST("runtime support: 1.7.104 is the tested build, the rest of the Anniversary line warns, 1.5.97 and older are refused")
+TEST("runtime support: 1.7.104 is the tested build, the rest of the Anniversary line warns, 1.5.97 loads as the Special Edition, other 1.5 builds are refused")
 {
 	using RuntimeSupport::Judge;
 	using RuntimeSupport::Verdict;
 	// Skyrim VR reports 1.4.15.
 	CHECK(Judge(1, 4, 15) == Verdict::kRefused);
 	CHECK(Judge(1, 5, 80) == Verdict::kRefused);
-	CHECK(Judge(1, 5, 97) == Verdict::kRefused);
+	CHECK(Judge(1, 5, 39) == Verdict::kRefused);
+	CHECK(Judge(1, 5, 97) == Verdict::kSpecialEdition);
+	CHECK(Judge(1, 5, 98) == Verdict::kRefused);
 	CHECK(Judge(1, 6, 316) == Verdict::kRefused);
 	CHECK(Judge(0, 9, 9999) == Verdict::kRefused);
 	CHECK(Judge(1, 6, 317) == Verdict::kOlder);

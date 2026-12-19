@@ -15,7 +15,7 @@ See CONTRIBUTING.md. In short:
 
 ```bash
 git submodule update --init
-xmake config -m releasedbg --skyrim_vr=n --skse_patch_safety=n
+xmake config -m releasedbg --skyrim_se=y --skyrim_ae=y --skyrim_vr=n --skse_patch_safety=n
 xmake build -y
 build/windows/x64/releasedbg/SkyrimCoopTests.exe   # exit code = failed tests; a substring runs only matching tests
 ```

@@ -86,6 +86,9 @@ namespace FriendMarkers
 		// hands the store to the compass's Flash (SetCompassMarkers). Ours are added the same way, before it: the game's
 		// compass draws them as its own, whatever HUD is installed. The type is the compass's player-set marker's (the
 		// types the compass movie gave, +9388C0: Quest, QuestDoor, PlayerSet, Enemy, Locations, Undiscovered).
+		// SE (1.5.97): the Compass's Update (+882070) has the add and the hand-over in a function of their own (+8823F0),
+		// called first; the store's add is +885FE0 (the same arguments, at most 48), the store +2F4CA00, the types
+		// +2F4C950 in the same order (+8822A0).
 		using CompassUpdateFn = void (*)(RE::Compass*);
 		using AddMarkerFn = bool (*)(void* a_store, void* a_values, float* a_places, const std::uint32_t* a_handle, std::uint32_t a_type);
 		constexpr std::size_t COMPASS_UPDATE_SLOT = 1;
@@ -122,9 +125,9 @@ namespace FriendMarkers
 			std::uint64_t           added = 0, refused = 0;
 			std::set<std::uint32_t> shownNow;
 			if (!wanted.empty()) {
-				static REL::Relocation<AddMarkerFn> addMarker{ REL::RelocationID(0, 51728) };  // +93C540
-				const auto store = reinterpret_cast<void*>(REL::RelocationID(0, 406154).address());  // +32567B0
-				const auto types = reinterpret_cast<const std::uint32_t*>(REL::RelocationID(0, 406118).address());  // +32566A8
+				static REL::Relocation<AddMarkerFn> addMarker{ REL::RelocationID(50851, 51728) };  // +93C540; SE +885FE0
+				const auto store = reinterpret_cast<void*>(REL::RelocationID(519611, 406154).address());  // +32567B0; SE +2F4CA00
+				const auto types = reinterpret_cast<const std::uint32_t*>(REL::RelocationID(519587, 406118).address());  // +32566A8; SE +2F4C950
 				for (const auto& [id, handle] : wanted) {
 					if (addMarker(store, store, nullptr, &handle, types[PLAYER_SET_TYPE])) {
 						++added;

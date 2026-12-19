@@ -98,11 +98,32 @@ and a virtual machine, each with its own Steam account that owns the game) is me
 
 ### Product constraints
 
-- Skyrim Special Edition and Anniversary Edition on Steam, through SKSE64, CommonLibSSE-NG and the Address Library.
+- Skyrim Special Edition (1.5.97) and Anniversary Edition (1.6.317 and later) on Steam, in one DLL, through SKSE64,
+  CommonLibSSE-NG and the Address Library.
   Not the 2011 game ("Legendary Edition"), not Skyrim VR, not the GOG or Microsoft Store versions, for now.
 - Played over Steam (lobbies, invites, the relay), with join by address second. Not through a VPN service. No
   features for one mod manager only. The project is GPL.
 - The host's save is the one world; friends follow. docs/DESIGN.md records the decisions.
+
+### Both game lines in one DLL (docs/DESIGN.md, "Both game lines")
+
+- One SkyrimCoop.dll runs on 1.5.97 (the Special Edition line, "SE") and on 1.6.317 and later (the Anniversary Edition
+  line, "AE"; 1.7.104 is the tested build). Every new engine reference supports both as it is written, never one now
+  and the other later.
+- Every engine reference names both versions: `REL::RelocationID(seId, aeId)` with a comment giving both addresses, the
+  AE one and the SE one marked SE (`// +6AC260; SE +605F70`). Each is read in its own game's decompile, matched by
+  callers, strings, structure and references, never guessed from neighbouring ids. The maintainer's decompiles are
+  local only, never in the repository or online: `tools/skyrim-text` (1.7.104) and `tools/skyrim-text-1597` (1.5.97),
+  the same layout (`decomp/*.c` headed `// +RVA (ID n) name`, `functions.tsv`, `refs.tsv`, `strings.tsv`,
+  `vtables.tsv`).
+- A patch at an offset inside a function, a byte check before a patch and a hook's expected first instructions each
+  have their SE value, read in the 1.5.97 exe. Struct members whose offset differs between the lines go through
+  CommonLibSSE-NG's runtime-data accessors (`GetActorRuntimeData()`, `GetPlayerRuntimeData()`), never a fixed offset.
+  Vtable slots are checked in both decompiles' `vtables.tsv`.
+- What cannot be matched with confidence is not guessed: its feature goes on `src/RuntimeFeatures.h`'s off-on-SE list,
+  its reference is written `RelocationID(0, aeId)` with `// SE: off, <key>` on the line, and the plugin logs it at
+  startup. `tests/RuntimeIdTests.cpp` fails the build's tests on any other 0 SE id, or a reference whose line names no
+  SE address.
 
 ### New bugs and requests go on the tracker
 

@@ -121,7 +121,7 @@ namespace Riding
 				return false;
 			}
 			using func_t = bool(RE::Actor*);
-			static REL::Relocation<func_t*> func{ REL::RelocationID(0, 37906) };
+			static REL::Relocation<func_t*> func{ REL::RelocationID(36882, 37906) };  // +6AC260; SE +605F70
 			return func(a_rider);
 		}
 
