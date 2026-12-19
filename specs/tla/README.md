@@ -30,11 +30,11 @@ constant) and must pass.
 
 | Spec | Models | Checks |
 | --- | --- | --- |
-| `SavePath` | One game's stand-ins through a save and a load: `RemotePlayers` BeforeSave (KeepOutOfSave's temporary flag, TakeAway, the graveyard's `Tend(true)`, PutPresetBack), WriteCoSave, ForgetStandIns, AfterLoad (send out named actors, sweep preset actors), TakeFlagsOff, the graveyard's steps, rides (`Riding::Release`, `RideRules` Leave), cell unload and load (`Retire` Lost). Engine: AddChange +616CE0 skips bit 14; unload +2DC620 and +64DAB0; the form map +1E5D60. | `NoRuntimeBaseSaved`: no actor on a run-time base in a save. `NoStandInSaved`, `SavedAreNamed`: each actor a save holds is named by its co-save. `OneStandIn`: at most one live stand-in per friend. |
+| `SavePath` | One game's stand-ins through a save and a load: the frame's "gone from the world" check (an `ActorHandle`, which never names a later actor under the same id), `RemotePlayers` BeforeSave (KeepOutOfSave's temporary flag, TakeAway, the graveyard's `Tend(true)`, PutPresetBack), WriteCoSave, ForgetStandIns, AfterLoad (send out named actors, sweep preset actors), TakeFlagsOff, the graveyard's steps, rides (`Riding::Release`, `RideRules` Leave), cell unload and load (`Retire` Lost). Engine: AddChange +616CE0 skips bit 14; unload +2DC620 and +64DAB0; the form map +1E5D60. | `NoRuntimeBaseSaved`: no actor on a run-time base in a save. `NoStandInSaved`, `SavedAreNamed`: each actor a save holds is named by its co-save. `OneStandIn`: at most one live stand-in per friend. |
 | `DeathLoad` | `SaveGuard`'s pick of the save a death reloads (`SaveGuardRules` ForDeath) against the engine's own reload (+7600F0, ID 40748; +7544B0, ID 40559), the save list's fill (+624B40), new games (+624840 draws an unused character id). | `DeathLoadsOwn`: a death never loads another character's save. |
 | `KillLoot` | A spawn killed in the host's game (A) and its copy in the joiner's (B): the copy's death (CopyHealth), NpcSync's block lifted on death, the keep of the copy's body (`NpcRules` KeepsSpawnBody, 300 s), raise (CopyHealth revive), container menus, `LootSync` (queue, frame read, keyed by spawner via `NpcSync::KeyOf`; frame before NpcSync's), the server passing moves on, NpcSync BeforeSave taking spawn copies away. | `NoDupeAtRest`, `NoLossAtRest`: each stack once in the session at rest. `BodiesAgreeAtRest`. `NoLiveCopyActivated`: a living copy is never activated. |
-| `DropSave` | One dropped item, two games, the joiner saving and loading: claims (`DropSync` TendClaims), the server's grant (`common/Drops`), `DropSync::Gone` (picked at once, or given back when the copy is gone), TendGrants (JudgeTake), BeforeSave (JudgeTakeAtSave), AfterLoad and the server's record reconcile (kDropRecord). Picking up is taken as one step (the copy is out of the world once ActivateRef +2F11B0 returns, as DropSync's comment says). | `ExactlyOneAtRest`: the item is held by exactly one player or lies in the session. |
-| `NpcBlow` | Who runs an NPC (the server's `NpcBook` claims, kNpcOwners), a player's blow on a copy (kNpcHits routed by `NpcFates::RouteHit`), the runner dealing it (`NpcSync::Hits`, answers before healths), the server passing answers on only from the runner or the one that ran it lately (`RanLately`) and healths only from the runner (`Said`), takeover (`NpcSync::Owners`: health.erase, blows in flight standing), release, unanswered hits given back. 2 to 3 games. | `BlowsCount`: at rest the NPC's health is less exactly the blows dealt. `CopiesAgree`: every game shows the runner's health at rest. |
+| `DropSave` | One dropped item, two games, the joiner saving and loading: claims (`DropSync` TendClaims), the server's grant (`common/Drops`), `DropSync::Gone` (picked at once, or given back when the copy is gone), TendGrants (JudgeTake), BeforeSave (JudgeTakeAtSave), AfterLoad (copies, grants and claims forgotten; the session's list of what lies there kept) and the server's record reconcile (kDropRecord, `DropStore::Reconcile`). Picking up is taken as one step (the copy is out of the world once ActivateRef +2F11B0 returns, as DropSync's comment says). | `ExactlyOneAtRest`: the item is held by exactly one player or lies in the session. |
+| `NpcBlow` | Who runs an NPC (the server's `NpcBook` claims, kNpcOwners), a player's blow on a copy (kNpcHits routed by `NpcFates::RouteHit`), the runner dealing it (`NpcSync::Hits`, answers before healths), the server passing answers on only from the runner or the one that ran it lately (`RanLately`) and healths only from the runner (`Said`), takeover (`NpcSync::Owners`: health.erase, blows in flight standing; `NpcBook::Claim`'s TAKEOVER_COOLDOWN taken to outlast every message of the last hand-over; its "runner's player fought it lately" refusal is not modelled), release, unanswered hits given back. 2 to 3 games. | `BlowsCount`: at rest the NPC's health is less exactly the blows dealt. `CopiesAgree`: every game shows the runner's health at rest. |
 | `SeatLoop` | One copy's seat (`SitRules::Seat::Step`, run each tick by Furniture): rounds (activate, console at 2 s, 8 s rounds, 5 s gaps, 3 rounds), stalls (6 s), out of furniture (stand, quick, free). Time in 1 s steps. The engine gets it in (+7CCDB0, +7CCEA0), stalls, gets it up; optionally its own AI gets it up or sits it elsewhere. | `ActsBounded`: while its runner's sit does not change, the rule asks the engine for a few acts at most. |
 
 Not modelled here: the foe rule of stand-ins (`StandInPeace`: IsFoe, CalmBook, TurnOn) and `QuestSync`. QuestSync does
@@ -61,7 +61,9 @@ What each model gives (CI, TLC 1.7.4):
 | KillLoot_SaveRace | violates NoDupeAtRest (F4) | see CI |
 | KillLoot_Raise | violates NoLiveCopyActivated (F5) | see CI |
 | KillLoot_Fixed | pass | see CI |
-| DropSave_Calm, DropSave_Joiner | pass | see CI |
+| DropSave_Calm | pass | see CI |
+| DropSave_Load | violates ExactlyOneAtRest (F10) | see CI |
+| DropSave_FixLoad | pass | see CI |
 | NpcBlow_Calm | pass | see CI |
 | NpcBlow_Three | violates BlowsCount (F6) | see CI |
 | NpcBlow_FixThree | pass | see CI |
@@ -89,6 +91,7 @@ movement; the host saves or loads only in a step about saving, with its saves ba
 | F7 | NpcBlow, `NpcBlow_OwnHit` | The runner's own player's blow, struck as another game takes the NPC over, is lost (its health word is refused). | Say it as a dealt blow, passed on like F6. |
 | F8 | SeatLoop, `SeatLoop_Eject` | A copy that its own AI gets up while its runner sits is put back without end (seated resets its rounds). | Rounds start over only when the runner's sit changes. |
 | F9 | SeatLoop, `SeatLoop_AIPick` | A copy whose own AI keeps sitting it in other furniture while its runner stands is taken out without end. | Keep the out tries and the let-go while the runner stands. |
+| F10 | DropSave, `DropSave_Load` | A grant of a claim sent just before a load is picked up after the load, while the load's record lays the item out again: a dupe. | Pick up only on a grant answering a claim made since the last load. |
 
 ### F1: a stand-in in a ride is saved on its run-time base
 
@@ -174,6 +177,9 @@ deal (and the runner says its health after it).
 Events (NpcBlow_OwnHit): a runs the NPC and its player strikes it; a deals it and says its health. Before the server reads
 that health, b's claim is granted: b runs it from the health its copy shows, without the blow; a's word is refused.
 
+A takeover is refused while the runner's own player fought the NPC in the last 5 s (its fight claims, every
+CLAIM_EVERY), so this needs the runner's player's first blow, before its fight claim reaches the server.
+
 Rig recipe: two games; the host fights an NPC it runs while the joiner also fights it until it takes it over; watch the
 health in both games around the takeover (the host's blow should show in the joiner's NPC).
 
@@ -199,12 +205,31 @@ Events (SeatLoop_AIPick): the copy's runner stands; its own AI sits it in anothe
 Rig recipe: the joiner stands next to a bench or chair; watch the host's view of the copy for sitting and being taken
 out over and over.
 
-Fix (SeatLoop_FixAIPick passes): keep the out tries and the let-go while the runner's sit is unchanged.
+Fix (SeatLoop_FixAIPick passes): keep the out tries (the stand and the quicks) and the let-go while the runner's sit is
+unchanged.
+
+### F10: a grant from before a load picked up after it
+
+Events (DropSave_Load): the joiner presses Take on a dropped item (a claim goes to the server) and loads a save at once,
+before the grant comes back. AfterLoad forgets its copies, grants and claims, but not the session's list of what lies
+there, and sends the save's record (it lacks the take). The server reads the claim first and grants it, then the record:
+the take is not in that world, so the item lies there again (`DropStore::Reconcile`, returned) and everyone hears so.
+Meanwhile the joiner's game has placed a copy from its list; the grant arrives, `Gone` finds the copy and picks it up
+(it asks nothing of the claims a load cleared). The joiner holds the item and it lies in the session too.
+
+Rig recipe: the host drops an item near the joiner (back up the joiner's saves first). The joiner makes a save, then
+looks at the item, presses Take and quickloads in the same moment (take, then the quickload key at once), repeated a few
+times. After each load, check whether the joiner holds the item while the host still sees it lying there. Restore the
+saves byte for byte.
+
+Fix (DropSave_FixLoad passes): a claim carries a nonce (here the game's load count) that the grant echoes; `Gone` picks up
+only on a grant answering a claim made since the last load, and lets any other go without picking up or giving back
+(the load's record settles it).
 
 ## Other results
 
 - DeathLoad: SaveGuard's pick holds (DeathLoad_Calm). DeathLoad_GameAlone shows the engine's own behaviour the guard
   fixes, kept as a check that the model sees it.
 - KillLoot_Race: two players taking the same stack at once both have it; DESIGN.md states this limit.
-- DropSave: a take in flight at a save is finished by JudgeTakeAtSave and the load's record reconcile keeps exactly one
-  item, given the pickup is one step.
+- DropSave: with no load (DropSave_Calm), a take in flight at a save is finished by JudgeTakeAtSave and exactly one item
+  stays, given the pickup is one step.

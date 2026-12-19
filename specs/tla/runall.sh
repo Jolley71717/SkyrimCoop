@@ -12,7 +12,8 @@ table="| Model | Expected | Got | Distinct states | Depth / trace | Time |
 | --- | --- | --- | --- | --- | --- |"
 bad=0
 ran=0
-# read the manifest from a descriptor of its own: TLC must not eat it as its standard input
+# read the manifest from a descriptor of its own: TLC must not eat it as its standard input; without carriage returns
+# (the repository checks text files out with CRLF line ends, Linux too)
 while read -r cfg spec minutes expect inv rest <&3; do
 	case "$cfg" in '' | '#'*) continue ;; esac
 	name="$(basename "$cfg" .cfg)"
@@ -62,7 +63,9 @@ $row"
 		esac
 		echo "::error file=specs/tla/$cfg::$name: $why"
 	fi
-done 3< models.txt
+done 3<<EOF
+$(tr -d '\r' < models.txt)
+EOF
 if [ "$ran" -eq 0 ]; then
 	echo "::error::no model of models.txt matches: $*"
 	exit 1

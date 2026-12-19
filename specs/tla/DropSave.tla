@@ -43,8 +43,12 @@ VARIABLES
 
 vars == <<srv, lyingAt, copy, grant, inv, rec, c2s, s2c, claims, claimed, sInv, sRec, haveSave, saves, loads>>
 
-ToServer == {[k |-> "take"], [k |-> "giveback"], [k |-> "record", r |-> TRUE], [k |-> "record", r |-> FALSE]}
-ToGame == {[k |-> "gone", t |-> g] : g \in Games} \cup {[k |-> "placed"]}
+NoE == MaxLoads + 1   \* the record reconcile's grant: answers no claim
+ToServer == {[k |-> "take", e |-> e] : e \in 0..MaxLoads} \cup {[k |-> "giveback"], [k |-> "record", r |-> TRUE], [k |-> "record", r |-> FALSE]}
+ToGame == {[k |-> "gone", t |-> g, e |-> e] : g \in Games, e \in 0..NoE} \cup {[k |-> "placed"]}
+
+(* A game's load count: B's loads (A never loads). *)
+Epoch(g) == IF g = "B" THEN loads ELSE 0
 
 TypeOK ==
     /\ srv \in Games \cup {"lying"}
@@ -78,8 +82,8 @@ Broadcast(m) == [g \in Games |-> Append(s2c[g], m)]
 (* Our player's Take on the copy: a claim (TendClaims). *)
 Claim(g) ==
     /\ g \in Takers /\ claims[g] < MaxClaims
-    /\ copy[g] /\ ~grant[g] /\ ~claimed[g]
-    /\ c2s' = [c2s EXCEPT ![g] = Append(@, [k |-> "take"])]
+    /\ copy[g] /\ ~grant[g]
+    /\ c2s' = [c2s EXCEPT ![g] = Append(@, [k |-> "take", e |-> Epoch(g)])]
     /\ claims' = [claims EXCEPT ![g] = @ + 1]
     /\ claimed' = [claimed EXCEPT ![g] = TRUE]
     /\ UNCHANGED <<srv, lyingAt, copy, grant, inv, rec, s2c, sInv, sRec, haveSave, saves, loads>>
@@ -92,32 +96,37 @@ Server(g) ==
     /\ LET m == Head(c2s[g]) IN
        /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
        /\ CASE m.k = "take" ->
-                 IF srv = "lying" THEN srv' = g /\ s2c' = Broadcast([k |-> "gone", t |-> g])
+                 IF srv = "lying" THEN srv' = g /\ s2c' = Broadcast([k |-> "gone", t |-> g, e |-> m.e])
                  ELSE UNCHANGED <<srv, s2c>>
             [] m.k = "giveback" ->
                  IF srv = g THEN srv' = "lying" /\ s2c' = Broadcast([k |-> "placed"])
                  ELSE UNCHANGED <<srv, s2c>>
             [] m.k = "record" ->
-                 IF m.r /\ srv = "lying" THEN srv' = g /\ s2c' = Broadcast([k |-> "gone", t |-> g])
+                 IF m.r /\ srv = "lying" THEN srv' = g /\ s2c' = Broadcast([k |-> "gone", t |-> g, e |-> NoE])
                  ELSE IF ~m.r /\ srv = g THEN srv' = "lying" /\ s2c' = Broadcast([k |-> "placed"])
                  ELSE UNCHANGED <<srv, s2c>>
     /\ UNCHANGED <<lyingAt, copy, grant, inv, rec, claims, claimed, sInv, sRec, haveSave, saves, loads>>
 
 (* g hears the server (DropSync Gone, Placed). A grant to us of a drop our list has, not granted already:
    picked up at once with our copy there (Pick), given back with none. The code asks nothing of our claims
-   (claims.Answered only); fix "claimedonly": a grant of no claim of ours (a claim from before a load) is given
-   back too. Taken by another (or a grant to us of a drop our list lacks): off our list, our copy removed. *)
+   (claims.Answered only). Fix "claimedonly": a claim carries its game's load count (a nonce the grant echoes);
+   a grant answering no claim of ours made since our last load (one from before the load, or the record's
+   reconcile) is not picked up and not given back: off our list, our copy removed (the load's record settles
+   it). Taken by another (or a grant to us of a drop our list lacks): off our list, our copy removed. *)
 Hear(g) ==
     /\ s2c[g] # <<>>
-    /\ LET m == Head(s2c[g]) IN
+    /\ LET m == Head(s2c[g])
+           ours == claimed[g] /\ m.k = "gone" /\ m.e = Epoch(g)
+           fix == "claimedonly" \in Fixes
+       IN
        /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
        /\ IF m.k = "placed"
           THEN /\ lyingAt' = [lyingAt EXCEPT ![g] = TRUE]
                /\ UNCHANGED <<copy, grant, inv, c2s, claimed>>
-          ELSE /\ claimed' = [claimed EXCEPT ![g] = FALSE]   \* claims.Answered
-               /\ IF m.t = g /\ ~grant[g] /\ lyingAt[g]
+          ELSE /\ claimed' = IF ~fix \/ ours THEN [claimed EXCEPT ![g] = FALSE] ELSE claimed   \* claims.Answered
+               /\ IF m.t = g /\ ~grant[g] /\ lyingAt[g] /\ (fix => ours)
                   THEN /\ lyingAt' = [lyingAt EXCEPT ![g] = FALSE]
-                       /\ IF copy[g] /\ ("claimedonly" \in Fixes => claimed[g])
+                       /\ IF copy[g]
                           THEN /\ grant' = [grant EXCEPT ![g] = TRUE]
                                /\ copy' = [copy EXCEPT ![g] = FALSE]
                                /\ inv' = [inv EXCEPT ![g] = @ + 1]
