@@ -220,6 +220,14 @@ namespace TalkRules
 
 	// ---- the topic our player picks -----------------------------------------------------------------------------------
 
+	// Whether a topic of that DIALOGUE_TYPE (TESTopic::data.type; -1 for none) is one a player picks from the dialogue
+	// menu: the menu lists branched topics only, player and command dialogue (kPlayerDialogue 0, kCommandDialogue 1, below
+	// kBranchedTotal 2). A greeting (miscellaneous, 7), whose copy the engine stores at a talk's start (+5EF4C0), is not.
+	[[nodiscard]] constexpr bool PickableType(int a_type)
+	{
+		return a_type >= 0 && a_type < 2;
+	}
+
 	// Whether the topic read from the menu (MenuTopicManager::lastSelectedDialogue, a_at; its text a_text) is a new pick
 	// of our player's, to be sent as its line: a dialogue other than the one before (a_before), its text changed, or the
 	// same topic picked again (a_again: the NPC began the answer to it once more). The dialogue there is the manager's

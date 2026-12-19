@@ -628,6 +628,11 @@ TEST("talk rules: a topic our player picks is sent once, the engine's copy of it
 	// The menu opens on the greeting's copy: its text is no line, and it is no new pick.
 	CHECK(!NewPick(&greeting, &greeting, "Hello.", hello, false));
 	CHECK(!NewPick(&greeting, nullptr, "", none, false));  // a greeting's topic has no text
+	CHECK(PickableType(0));   // player dialogue: a row the menu lists
+	CHECK(PickableType(1));   // command dialogue
+	CHECK(!PickableType(7));  // miscellaneous: a greeting's copy (+5EF4C0) is no pick
+	CHECK(!PickableType(2));  // scene dialogue
+	CHECK(!PickableType(-1)); // no topic
 	// A pick: a new copy, sent once; read again the next tick, not sent again.
 	CHECK(NewPick(&copy, &greeting, "Need any work?", hello, false));
 	CHECK(!NewPick(&copy, &copy, "Need any work?", work, false));

@@ -214,6 +214,7 @@ namespace Conversations
 		{
 			const void*                                      at = nullptr;  // the engine's dialogue: compared, never read
 			bool                                             copied = false;  // read and copied (an info there: ReadTopic)
+			bool                                             notRow = false;  // the engine's copy of a line no player picks (a greeting): not a pick
 			std::string                                      text;
 			std::uint32_t                                    info = 0;
 			std::vector<std::pair<std::string, std::string>> responses;  // each one's text and recording
@@ -509,7 +510,13 @@ namespace Conversations
 			Topic topic;
 			const auto dialogue = a_topics->lastSelectedDialogue;
 			topic.at = dialogue;
-			if (dialogue && dialogue->parentTopicInfo) {
+			// Only a row the player can click is a pick: the menu lists branched topics only (player and command dialogue,
+			// DIALOGUE_TYPE below kBranchedTotal). The copy a talk's start stores there (+5EF4C0) is the greeting's, a
+			// miscellaneous topic: f15 sent it as the player's line and the other game took the NPC's greeting for the talker's.
+			const auto parent = dialogue ? dialogue->parentTopic : nullptr;
+			if (dialogue && dialogue->parentTopicInfo && !TalkRules::PickableType(parent ? static_cast<int>(parent->data.type.underlying()) : -1)) {
+				topic.notRow = true;
+			} else if (dialogue && dialogue->parentTopicInfo) {
 				topic.copied = true;
 				const auto text = dialogue->topicText.c_str();
 				topic.text = text ? text : "";
@@ -665,7 +672,7 @@ namespace Conversations
 			std::optional<Topic> read;
 			if (open) {
 				read = ReadTopic(topics);
-				if (read && read->at && !read->copied && read->at != unlistedAt) {
+				if (read && read->at && !read->copied && !read->notRow && read->at != unlistedAt) {
 					unlistedAt = read->at;
 					if (counts.topicUnlisted++ == 0) {
 						logs::info("Talk: the topic last picked has no topic info in the engine (lastSelectedDialogue); not read (counted in `talk` as topicUnlisted)");
