@@ -697,6 +697,100 @@ namespace DevCommands
 			});
 		}
 
+		// ---- a face's fingerprint (DevLine::FaceFingerprint) ----
+		//
+		// Read where the engine keeps each part of a face, the player's and an NPC's alike save for the tints, in the parts
+		// the engine itself lists when it writes a face out (SE 1.7.104 +3C6BD0): race (TESNPC +0x158), sex, FaceData's
+		// sliders and preset parts (TESNPC +0x258), the hair colour (HeadRelatedData's, else the race's default for the
+		// sex, as the hair colour getter +3BF670 falls back), the weight (+0x1FC), the head parts that are no extra part
+		// (an NPC's overlays when it has any, +3C8C00, else its own list at +0x238/+0x240), and the tints: the player's
+		// are its own masks (PlayerCharacter's tint list, its overlay masks when set: +73F650), each a race mask's texture
+		// with a colour and an alpha; an NPC's are its layers (TESNPC +0x260), a race mask's index with a colour and a
+		// value. Both named by the race's mask index; one drawn at nothing (alpha or value 0) is left out.
+
+		std::uint32_t Rgb(const RE::Color& a_color)
+		{
+			return (static_cast<std::uint32_t>(a_color.red) << 16) | (static_cast<std::uint32_t>(a_color.green) << 8) | a_color.blue;
+		}
+
+		bool SamePath(std::string_view a_a, std::string_view a_b)
+		{
+			const auto norm = [](char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+			return a_a.size() == a_b.size() && std::ranges::equal(a_a, a_b, {}, norm, norm);
+		}
+
+		DevLine::FaceParts FaceOf(RE::TESNPC* a_npc, RE::PlayerCharacter* a_player)
+		{
+			DevLine::FaceParts face;
+			const bool female = a_npc->GetSex() == RE::SEX::kFemale;
+			const auto race = a_npc->race;
+			const auto raceData = race ? race->faceRelatedData[female ? RE::SEXES::kFemale : RE::SEXES::kMale] : nullptr;
+			face.race = Token(race);
+			face.sex = female ? "f" : "m";
+			const auto addPart = [&](const RE::BGSHeadPart* a_part) {
+				if (a_part && !a_part->flags.any(RE::BGSHeadPart::Flag::kIsExtraPart)) {
+					face.headParts.push_back(Token(a_part));
+				}
+			};
+			if (a_npc->HasOverlays()) {
+				const auto overlays = a_npc->GetBaseOverlays();
+				for (std::uint32_t i = 0, n = a_npc->GetNumBaseOverlays(); overlays && i < n; ++i) {
+					addPart(overlays[i]);
+				}
+			} else {
+				for (std::int8_t i = 0; a_npc->headParts && i < a_npc->numHeadParts; ++i) {
+					addPart(a_npc->headParts[i]);
+				}
+			}
+			const auto head = a_npc->headRelatedData;
+			if (const auto hair = head && head->hairColor ? head->hairColor : raceData ? raceData->defaultHairColor : nullptr) {
+				face.hairRgb = Rgb(hair->color);
+			}
+			if (a_npc->faceData) {
+				face.morphs.assign(std::begin(a_npc->faceData->morphs), std::end(a_npc->faceData->morphs));
+				face.presets.assign(std::begin(a_npc->faceData->parts), std::end(a_npc->faceData->parts));
+			}
+			face.weight = a_npc->weight;
+			if (a_player) {
+				const auto masks = a_player->GetTintList();
+				for (std::uint32_t i = 0; masks && i < masks->size(); ++i) {
+					const auto mask = (*masks)[i];
+					if (!mask || !mask->texture || !std::isfinite(mask->alpha) || std::lround(mask->alpha * 100.0f) <= 0) {
+						continue;
+					}
+					std::uint16_t index = 0xFFFF;  // a mask its race does not list (a face editor's own)
+					const auto assets = raceData ? raceData->tintMasks : nullptr;
+					for (std::uint32_t k = 0; assets && k < assets->size(); ++k) {
+						const auto asset = (*assets)[k];
+						if (asset && SamePath(asset->texture.file.textureName.c_str(), mask->texture->textureName.c_str())) {
+							index = asset->texture.index;
+							break;
+						}
+					}
+					face.tints.emplace_back(index, Rgb(mask->color));
+				}
+			} else if (a_npc->tintLayers) {
+				for (const auto layer : *a_npc->tintLayers) {
+					if (layer && layer->interpolationValue > 0) {
+						face.tints.emplace_back(layer->tintIndex, Rgb(layer->tintColor));
+					}
+				}
+			}
+			return face;
+		}
+
+		// The face's fields: face= (the hash of all of it) and its parts, so a difference shows which.
+		void AddFace(std::vector<std::pair<std::string, std::string>>& a_fields, const DevLine::FaceParts& a_face)
+		{
+			const auto print = DevLine::FaceFingerprint(a_face);
+			a_fields.emplace_back("face", print.face);
+			a_fields.emplace_back("headParts", print.headParts);
+			a_fields.emplace_back("hairColor", print.hairColor);
+			a_fields.emplace_back("tintColors", print.tintColors);
+			a_fields.emplace_back("morphs", print.morphs);
+			a_fields.emplace_back("weight", print.weight);
+		}
+
 		// describe <player | standin [N] | hex form id>: one actor as this game has it loaded, one key=value word each
 		// (DevLine::Fields; the rig splits them a line each to diff two games' answers). Forms are named the same in every
 		// game (DevLine::FormToken), persons as Person says.
@@ -726,6 +820,12 @@ namespace DevCommands
 			case DevLine::DescribeTarget::Kind::kForm:
 				actor = RE::TESForm::LookupByID<RE::Actor>(target->value);
 				what = "ref";
+				// a base NPC (a stand-in's preset): only its face, as its base holds it
+				if (const auto npc = actor ? nullptr : RE::TESForm::LookupByID<RE::TESNPC>(target->value)) {
+					std::vector<std::pair<std::string, std::string>> f{ { "what", "base" }, { "found", "1" }, { "id", std::format("{:08X}", npc->GetFormID()) } };
+					AddFace(f, FaceOf(npc, nullptr));
+					return DevLine::Fields(f);
+				}
 				break;
 			}
 			if (!actor) {
@@ -750,6 +850,15 @@ namespace DevCommands
 				tints = base->tintLayers->size();
 			}
 			add("tints", std::to_string(tints));
+			// the face's fingerprint, and for a stand-in the preset its base is a copy of (describe <preset> reads that
+			// one's face: a stand-in showing it shows the preset, not its friend)
+			if (base) {
+				AddFace(f, FaceOf(base, actor->IsPlayerRef() ? static_cast<RE::PlayerCharacter*>(actor) : nullptr));
+			}
+			if (RemotePlayers::PlayerOf(actor) != 0) {
+				const auto preset = Face::PresetOf(actor->GetActorBase());
+				add("preset", preset ? std::format("{:08X}", preset->GetFormID()) : "none");
+			}
 			const auto skin = ReadSkin(actor);
 			add("3d", flag(skin.loaded));
 			add("face3d", flag(skin.face));

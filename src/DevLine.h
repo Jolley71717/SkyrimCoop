@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
+#include <format>
 #include <charconv>
 #include <utility>
 #include <cstddef>
@@ -231,6 +233,87 @@ namespace DevLine
 		for (const auto& [key, value] : a_fields) {
 			out += (out.empty() ? "" : " ") + key + "=" + Value(value);
 		}
+		return out;
+	}
+
+	// ---- a face's fingerprint (describe; the rig's mirror check proves a stand-in shows its own friend's face) ----------
+	//
+	// What the engine itself lists as a character's face when it writes one out (SE 1.7.104 +3C6BD0: sex, race, the 19
+	// sliders and 4 preset parts of FaceData, the hair colour, the weight, each head part that is no extra part, each
+	// tint mask's colour), gathered by the caller from where the engine keeps it for a player and for an NPC, and hashed
+	// here the same way for both: forms as FormToken, lists sorted (the order the engine holds them in is not the face),
+	// numbers rounded (a slider to 0.01, the weight to 0.1) so a float sent and read back compares.
+	struct FaceParts
+	{
+		std::string                race;       // FormToken
+		std::string                sex;        // "m", "f"
+		std::vector<std::string>   headParts;  // FormTokens, any order
+		std::optional<std::uint32_t> hairRgb;  // 0xRRGGBB; none: no hair colour
+		std::vector<std::pair<std::uint16_t, std::uint32_t>> tints;  // the race's tint mask index, 0xRRGGBB; any order
+		std::vector<float>         morphs;     // FaceData's sliders (empty: no FaceData); unset ones any value past 1e30
+		std::vector<std::int32_t>  presets;    // FaceData's preset parts
+		float                      weight = 0.0f;
+	};
+
+	struct FacePrint
+	{
+		std::string face;        // the hash of all of it: 8 hex digits
+		std::string headParts;   // the parts, sorted, comma joined ("none")
+		std::string hairColor;   // RRGGBB or none
+		std::string tintColors;  // index:RRGGBB, sorted, comma joined ("none")
+		std::string morphs;      // the hash of the rounded sliders and preset parts: 8 hex digits, or none
+		std::string weight;      // to 0.1
+	};
+
+	// FNV-1a, 32 bits: the same in every game and every build.
+	[[nodiscard]] constexpr std::uint32_t Fnv1a(std::string_view a_text)
+	{
+		std::uint32_t hash = 2166136261u;
+		for (const char c : a_text) {
+			hash = (hash ^ static_cast<std::uint8_t>(c)) * 16777619u;
+		}
+		return hash;
+	}
+
+	// A number rounded to a_steps a unit, as text ("u": not set, or not finite).
+	[[nodiscard]] inline std::string Rounded(float a_value, float a_steps)
+	{
+		if (!std::isfinite(a_value) || std::fabs(a_value) > 1e30f) {
+			return "u";
+		}
+		return std::to_string(std::lround(static_cast<double>(a_value) * a_steps));
+	}
+
+	[[nodiscard]] inline FacePrint FaceFingerprint(const FaceParts& a_face)
+	{
+		FacePrint out;
+		out.headParts = TokenList(a_face.headParts);
+		out.hairColor = a_face.hairRgb ? std::format("{:06X}", *a_face.hairRgb & 0xFFFFFFu) : "none";
+		auto tints = a_face.tints;
+		std::ranges::sort(tints);
+		tints.erase(std::unique(tints.begin(), tints.end()), tints.end());
+		std::vector<std::string> tintWords;
+		for (const auto& [index, rgb] : tints) {
+			tintWords.push_back(std::format("{}:{:06X}", index, rgb & 0xFFFFFFu));
+		}
+		out.tintColors = tintWords.empty() ? "none" : "";
+		for (const auto& word : tintWords) {
+			out.tintColors += (out.tintColors.empty() ? "" : ",") + word;
+		}
+		std::string morphs;
+		for (const auto v : a_face.morphs) {
+			morphs += Rounded(v, 100.0f) + ",";
+		}
+		morphs += "/";
+		for (const auto v : a_face.presets) {
+			morphs += std::to_string(v) + ",";
+		}
+		out.morphs = a_face.morphs.empty() && a_face.presets.empty() ? "none" : std::format("{:08X}", Fnv1a(morphs));
+		out.weight = Rounded(a_face.weight, 10.0f);
+		out.weight = out.weight == "u" ? "u" : std::format("{:.1f}", std::lround(static_cast<double>(a_face.weight) * 10.0) / 10.0);
+		const auto all = std::format("race={}|sex={}|parts={}|hair={}|tints={}|morphs={}|weight={}", a_face.race, a_face.sex, out.headParts,
+			out.hairColor, out.tintColors, morphs, out.weight);
+		out.face = std::format("{:08X}", Fnv1a(all));
 		return out;
 	}
 }

@@ -7,7 +7,10 @@
 # save. Each of those is a difference between two games' loaded state, which this check reads.
 #
 #   step_mirror                                  the step (in the default run, right after see: the join's state)
-#   mirror_players <label>                       each player against its stand-in in the other game, both ways
+#   mirror_faces <label>                         the faces first (below): the rig characters' differ, no stand-in shows
+#                                                its preset's or its own game's player's, each player's is on its stand-in
+#   mirror_players <label> [noface]              each player against its stand-in in the other game, both ways, and its
+#                                                face on it (a player's own face changed since the step: a regression)
 #   mirror_npcs <label> [max]                    up to max NPCs each game runs against their copies in the other
 #   mirror_npc <label> <runner> <its local id> <other> <the copy's local id>   one NPC and its copy
 #   mirror_kill <label> <runner> <rlocal> <hitter> <wlocal>   after a kill: mirror_npc, and the hitter (not the runner)
@@ -38,7 +41,7 @@ MIRROR_INLINE=${MIRROR_INLINE:-$([ "${VM_SSH:-}" = selftest-no-vm ] && echo 0 ||
 MIRROR_MUST_PLAYER="race sex headparts tints 3d face3d faceGeom faceDiffuse faceTint skinGeom skinDiffuse worn biped right left cell world dead"
 MIRROR_SHOULD_PLAYER="skinTint combat target healthShare"
 MIRROR_MUST_NPC="race sex headparts tints 3d face3d faceGeom faceDiffuse faceTint skinGeom skinDiffuse worn biped right left cell world dead healthShare"
-MIRROR_SHOULD_NPC="skinTint combat target"
+MIRROR_SHOULD_NPC="skinTint combat target face"
 
 mirror_inline() { [ "$MIRROR_INLINE" = 1 ] || return 0; "$@"; }
 
@@ -105,13 +108,106 @@ mirror_pair() {
 	mirror_compare "$1" "$2" "$3 $4" "$a" "$5 $6" "$b"
 }
 
-# mirror_players <label>: each player against its stand-in in the other game
+# ---- faces: the stand-in shows THAT player's own face ---------------------------------------------------------------
+# describe's face= is a hash of what the engine builds a head from (DevLine::FaceFingerprint: the head parts, the face
+# sliders and preset parts, the tint layers' colours, the hair colour, race, sex, weight), read from the player's own
+# face data in its game and from the stand-in's base in the other; its parts are printed too, so a failure says which.
+# Two rig characters with one face would prove nothing, nor would a stand-in showing its preset's face: both are checked
+# first (mirror_faces), then each player against its stand-in both ways, and each stand-in against the player of the
+# game it stands in (a swapped face, or the same default on both).
+MIRROR_FACE_KEYS="headParts hairColor tintColors morphs weight"
+declare -A MIRROR_FACE0=()   # each player's face= as the mirror step read it: a later one that differs is a regression
+MIRROR_SAME_FACES=0          # the two rig characters share a face: no face is compared (it would prove nothing)
+
+# mirror_face_diff <A's reply> <B's reply>: "key: A | B; " for each face part that differs
+mirror_face_diff() { local k out=""; for k in $MIRROR_FACE_KEYS; do [ "$(field "$k" "$1")" = "$(field "$k" "$2")" ] || out+="$k: $(field "$k" "$1") | $(field "$k" "$2"); "; done; echo "${out%; }"; }
+# mirror_face_same_parts <A's reply> <B's reply>: the face parts that are the same
+mirror_face_same_parts() { local k out=""; for k in $MIRROR_FACE_KEYS; do [ "$(field "$k" "$1")" = "$(field "$k" "$2")" ] && out+="$k=$(field "$k" "$1") "; done; echo "${out% }"; }
+# mirror_face_ok <reply>: describe gave a face
+mirror_face_ok() { [ "$(field found "$1")" = 1 ] && [[ $(field face "$1") =~ ^[0-9A-F]{8}$ ]]; }
+# mirror_face_save <label> <A's name> <A's reply> <B's name> <B's reply>: the two faces side by side in mirror.txt
+mirror_face_save() {
+	[ -n "${A_OUT:-}" ] || return 0
+	local k
+	{ echo "## face: $1 ($2 | $4)"; for k in face $MIRROR_FACE_KEYS race sex; do
+		printf '%s %s: %s | %s\n' "$([ "$(field "$k" "$3")" = "$(field "$k" "$5")" ] && echo " " || echo "*")" "$k" "$(field "$k" "$3")" "$(field "$k" "$5")"; done; } >>"$A_OUT/mirror.txt" 2>/dev/null
+}
+
+# (c) mirror_face_match <label> <player's game> <its player's reply> <other game> <its stand-in's reply>: the same face;
+# and the player's own face as the mirror step first read it (a change since is a regression)
+mirror_face_match() {
+	local label=$1 w=$2 p=$3 o=$4 s=$5
+	[ "$MIRROR_SAME_FACES" = 1 ] && return 0
+	mirror_face_save "$label" "$w player" "$p" "$o standin" "$s"
+	if ! mirror_face_ok "$p" || ! mirror_face_ok "$s"; then fail "$label: the $w's player's face on its stand-in in the $o's game" "no face read: ${p:0:80} / ${s:0:80}"; return; fi
+	if [ "$(field face "$p")" = "$(field face "$s")" ]; then pass "$label: the $w's player's face on its stand-in in the $o's game" "face=$(field face "$p")"
+	else fail "$label: the $w's player's face on its stand-in in the $o's game" "face $(field face "$p") | $(field face "$s"): $(mirror_face_diff "$p" "$s")"; fi
+	local was=${MIRROR_FACE0[$w]:-}
+	if [ -n "$was" ] && [ "$was" != "$(field face "$p")" ]; then fail "$label: the $w's player's own face is the one it had at the mirror step" "face $was -> $(field face "$p") ($(mirror_face_diff "$(cat "$A_OUT/mirror-face0-$w.txt" 2>/dev/null)" "$p"))"; fi
+}
+
+# mirror_faces <label>: (a) the rig characters' faces differ, (b) no stand-in shows its preset's face, (c) each player's
+# face on its stand-in in the other game, (d) no stand-in shows the face of the player of the game it stands in.
+# 1 when faces can't be compared (the same, or not read).
+mirror_faces() {
+	local label=$1 w o p s pr preset
+	declare -A P=() S=()
+	if ! mirror_ids; then fail "$label: mirror: both players' ids" "host '${MIRROR_ID[host]}', vm '${MIRROR_ID[vm]}'"; return 1; fi
+	for w in host vm; do
+		o=$(other "$w")
+		P[$w]=$(dc "$w" "describe player")
+		S[$o]=$(dc "$o" "describe standin ${MIRROR_ID[$w]}")   # S[g]: the stand-in in g's game (of the other's player)
+	done
+	for w in host vm; do
+		mirror_face_ok "${P[$w]}" || { fail "$label: the $w's player's face is read" "${P[$w]:0:160}"; return 1; }
+	done
+	# (a) a precondition: two faces that are the same prove nothing
+	mirror_face_save "$label: the two rig characters" "host player" "${P[host]}" "vm player" "${P[vm]}"
+	if [ "$(field face "${P[host]}")" = "$(field face "${P[vm]}")" ]; then
+		MIRROR_SAME_FACES=1
+		fail "$label: the two rig characters have different faces" "both rig characters share a face: give them different faces (face=$(field face "${P[host]}"); the same: $(mirror_face_same_parts "${P[host]}" "${P[vm]}"))"
+		return 1
+	fi
+	MIRROR_SAME_FACES=0
+	pass "$label: the two rig characters have different faces" "host $(field face "${P[host]}"), vm $(field face "${P[vm]}"); they differ in: $(mirror_face_diff "${P[host]}" "${P[vm]}" | grep -o '[a-zA-Z]*:' | tr -d ':' | tr '\n' ' ')"
+	for w in host vm; do
+		MIRROR_FACE0[$w]=$(field face "${P[$w]}")
+		[ -n "${A_OUT:-}" ] && echo "${P[$w]}" >"$A_OUT/mirror-face0-$w.txt"
+	done
+	for w in host vm; do
+		o=$(other "$w"); s=${S[$w]}
+		if ! mirror_face_ok "$s"; then fail "$label: the $w's stand-in's face is read" "${s:0:160}"; continue; fi
+		# (b) not its preset's face
+		preset=$(field preset "$s")
+		if ! [[ $preset =~ ^[0-9A-F]{8}$ ]]; then
+			warn "$label: the $w's stand-in shows its friend's face, not its preset's" "the preset it was made from is not known here (preset=${preset:-?}): not compared"
+		else
+			pr=$(dc "$w" "describe $preset")
+			mirror_face_save "$label: the $w's stand-in and its preset" "$w standin" "$s" "$w preset $preset" "$pr"
+			if ! mirror_face_ok "$pr"; then warn "$label: the $w's stand-in shows its friend's face, not its preset's" "the preset $preset's face not read: ${pr:0:120}"
+			elif [ "$(field face "$s")" = "$(field face "$pr")" ]; then fail "$label: the $w's stand-in shows its friend's face, not its preset's" "it shows the preset $preset's face (face=$(field face "$s"))"
+			else pass "$label: the $w's stand-in shows its friend's face, not its preset's" "face $(field face "$s"), the preset $preset's $(field face "$pr")"; fi
+		fi
+		# (d) not the face of the player of this game (a swapped face, or one default on both)
+		if [ "$(field face "$s")" = "$(field face "${P[$w]}")" ]; then fail "$label: the $w's stand-in does not show the $w's own player's face" "it shows the $w's player's face (face=$(field face "$s")): a swapped or a default face"
+		else pass "$label: the $w's stand-in does not show the $w's own player's face" "$(field face "$s") / the $w's player's $(field face "${P[$w]}")"; fi
+	done
+	# (c) each player's face on its stand-in in the other game
+	for w in host vm; do o=$(other "$w"); mirror_face_match "$label" "$w" "${P[$w]}" "$o" "${S[$o]}"; done
+	return 0
+}
+
+# mirror_players <label> [noface]: each player against its stand-in in the other game, and its face on it (c; not with
+# noface: mirror_faces just did)
 mirror_players() {
-	local w o
+	local w o a b
 	if ! mirror_ids; then fail "$1: mirror: both players' ids" "host '${MIRROR_ID[host]}', vm '${MIRROR_ID[vm]}'"; return; fi
 	for w in host vm; do
 		o=$(other "$w")
-		mirror_pair "$1: the $w's player and its stand-in in the $o's game" player "$w" player "$o" "standin ${MIRROR_ID[$w]}"
+		a=$(mirror_norm "$(dc "$w" "describe player")" "${MIRROR_ID[$w]}")
+		b=$(mirror_norm "$(dc "$o" "describe standin ${MIRROR_ID[$w]}")" "${MIRROR_ID[$o]}")
+		mirror_compare "$1: the $w's player and its stand-in in the $o's game" player "$w player" "$a" "$o standin ${MIRROR_ID[$w]}" "$b"
+		[ "${2:-}" = noface ] || mirror_face_match "$1" "$w" "$a" "$o" "$b"
 	done
 }
 
@@ -190,7 +286,8 @@ step_mirror() {
 	local w
 	section "mirror: each person as both games have them loaded, side by side"
 	for w in host vm; do still "$w"; done
-	mirror_players "mirror"
+	mirror_faces "mirror"   # first: faces that are the same prove nothing (a), then (b) (c) (d)
+	mirror_players "mirror" noface
 	for w in host vm; do mirror_compass "$w"; done
 	mirror_npcs "mirror" "$MIRROR_NPCS"
 	for w in host vm; do expect_no_strays "mirror: $w: its friend stands there once (no stray stand-ins)" "$w"; done
@@ -259,10 +356,43 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		*) echo ok ;;
 		esac
 	}
-	o=$(mirror_players "join"); t "players: both ways pass" "$(n PASS) $(n FAIL)" "2 0"
+	o=$(mirror_players "join" noface); t "players: both ways pass" "$(n PASS) $(n FAIL)" "2 0"
 	echo "${S/faceDiffuse=1/faceDiffuse=0}" >"$d/vm-standin"
-	o=$(mirror_players "join"); t "players: the vm's stand-in of the host with no face diffuse fails, the other way passes" "$(n PASS) $(n FAIL)" "1 1"
+	o=$(mirror_players "join" noface); t "players: the vm's stand-in of the host with no face diffuse fails, the other way passes" "$(n PASS) $(n FAIL)" "1 1"
 	echo "$S" >"$d/vm-standin"
+	# faces (DevLine::FaceFingerprint's fields): the host's player, the vm's, and a preset, each its own
+	FH='face=AAAA0001 headParts=Skyrim.esm:0E4BA9,Skyrim.esm:051622 hairColor=2A1C14 tintColors=2:5A2020,7:C8A08C morphs=11111111 weight=50.0'
+	FV='face=BBBB0002 headParts=Skyrim.esm:0E4BA9,Skyrim.esm:051623 hairColor=40301E tintColors=7:B08070 morphs=22222222 weight=50.0'
+	FP='face=CCCC0003 headParts=Skyrim.esm:0E4BA9,Skyrim.esm:051624 hairColor=101010 tintColors=none morphs=33333333 weight=50.0'
+	faces() {  # <host player> <vm player> <host's stand-in in the vm's game> <vm's stand-in in the host's game>
+		echo "$D $1" >"$d/host-player"; echo "$D $2" >"$d/vm-player"
+		echo "$S $3 preset=00013746" >"$d/vm-standin"; echo "${S/what=standin:1/what=standin:2} $4 preset=00013747" >"$d/host-standin"
+		echo "what=base found=1 id=00013746 $FP" >"$d/vm-00013746"; echo "what=base found=1 id=00013747 ${FP/CCCC0003/CCCC0004}" >"$d/host-00013747"
+	}
+	faces "$FH" "$FV" "$FH" "$FV"
+	o=$(mirror_faces "faces"); t "faces: all well: (a) differ, (b) not the preset's x2, (d) not the own player's x2, (c) x2" "$(n PASS) $(n FAIL) $(n WARN)" "7 0 0"
+	t "faces: ... side by side in mirror.txt" "$(grep -c '^  face: AAAA0001 | AAAA0001' "$A_OUT/mirror.txt")" 1
+	faces "$FH" "${FV/BBBB0002/AAAA0001}" "$FH" "$FH"
+	o=$(mirror_faces "faces"); t "faces: (a) the two rig characters share a face: a FAIL, and nothing compared" "$(n PASS) $(n FAIL)" "0 1"
+	t "faces: ... saying so, and which parts are the same" "$(grep -c 'both rig characters share a face: give them different faces.*the same: weight=50.0' <<<"$o")" 1
+	o=$(MIRROR_SAME_FACES=1 mirror_face_match "x" host "$D $FH" vm "$D $FV"); t "faces: once they share a face, no face is compared" "$o" ""
+	faces "$FH" "$FV" "$FP" "$FV"
+	echo "what=base found=1 id=00013746 $FP" >"$d/vm-00013746"
+	o=$(mirror_faces "faces"); t "faces: (b) a stand-in showing its preset's face fails, and (c) its friend's face is not on it" "$(grep -c "FAIL.*the vm's stand-in shows its friend's face, not its preset's\|FAIL.*the host's player's face on its stand-in" <<<"$o")" 2
+	t "faces: ... naming the parts that differ" "$(grep -c 'hairColor: 2A1C14 | 101010' <<<"$o")" 1
+	faces "$FH" "$FV" "${FH/AAAA0001/AAAA0009}" "$FV"
+	o=$(mirror_faces "faces"); t "faces: (c) a stand-in with another face than its friend's fails, the other way passes" "$(grep -c "FAIL.*the host's player's face on its stand-in" <<<"$o") $(grep -c "PASS.*the vm's player's face on its stand-in" <<<"$o")" "1 1"
+	faces "$FH" "$FV" "$FV" "$FH"
+	o=$(mirror_faces "faces"); t "faces: (d) swapped faces: each stand-in shows its own game's player: both fail, and (c) both fail" "$(grep -c "FAIL.*does not show the .*'s own player's face" <<<"$o") $(grep -c "FAIL.*player's face on its stand-in" <<<"$o")" "2 2"
+	faces "$FH" "$FV" "$FH" "$FV"; echo "$S $FH preset=none" >"$d/vm-standin"
+	o=$(mirror_faces "faces"); t "faces: a preset not known is a warning, not compared" "$(n WARN) $(n FAIL)" "1 0"
+	# a regression: the face read at the mirror step, another later (a gear change, a cell change, a load)
+	faces "$FH" "$FV" "$FH" "$FV"; mirror_faces "faces" >/dev/null
+	t "faces: the step keeps each player's face" "${MIRROR_FACE0[host]} ${MIRROR_FACE0[vm]}" "AAAA0001 BBBB0002"
+	o=$(mirror_players "later"); t "faces: later, the same faces pass (c) both ways" "$(grep -c "PASS.*player's face on its stand-in" <<<"$o") $(n FAIL)" "2 0"
+	faces "${FH/AAAA0001/AAAA0005}" "$FV" "${FH/AAAA0001/AAAA0005}" "$FV"
+	o=$(mirror_players "later"); t "faces: later, a player's own face changed since the step is a regression" "$(grep -c "FAIL.*own face is the one it had at the mirror step" <<<"$o")" 1
+	faces "$FH" "$FV" "$FH" "$FV"
 	echo "${D/target=none/target=player}" >"$d/host-0001A690"; echo "${D/target=none/target=standin:1}" >"$d/vm-0001A690"
 	o=$(mirror_npcs "npcs"); t "npcs: the host's NPC fighting the host's player matches its copy fighting the host's stand-in" "$(n PASS) $(n FAIL) $(n WARN)" "2 0 1"
 	t "npcs: ... the vm runs none the host copies (a warning)" "$(grep -c 'an NPC the vm runs' <<<"$o")" 1
