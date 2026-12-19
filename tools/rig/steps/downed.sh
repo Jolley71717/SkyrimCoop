@@ -52,6 +52,9 @@
 #   H5. Its flags after: oursOn=1 essential=1 noRecovery=0 (the next down held too). Not is a FAIL.
 #   H6. The watcher sees it up: within DOWNED_WAIT its friend part says said=up kneeling=0. Not is a FAIL.
 #   H7. Its pad moves it again: a walk of DOWNED_MOVE u away (then across) moves it at least half that. Not is a FAIL.
+#   H9. Its camera settles: DOWNED_CAMERA_WAIT s after H7, the log's "the camera stayed in its bleedout view" said 0 or
+#       1 time for this down, cameraFixes= up by 0 or 1 and camerasStuck=0. More is a FAIL (the warning came every 2 s
+#       when the end the mod asked for was one the engine ignores in the bleedout view).
 #   H8. Put back: its health restored (restoreav), and oursOn, essential, noRecovery and lifeState as before the leg.
 #       Not is a FAIL.
 #   The bleed-out leg (the VM):
@@ -62,6 +65,8 @@
 #   B3. The time runs out: within DOWNED_BLEED_WAIT its log says "Downed: no help came: our player dies". Not is a FAIL
 #       (and the host walks up and helps it, to put it back).
 #   B4. The death loads its save: its log says it is about to load because its player is dead. Not is a FAIL.
+#   B4b. It is a save of its own character, the one it made at B0: the load names $SAVE_NAME and the mod's judge of the
+#       game's reload (src/game/SaveGuard.h) said "this character's" or "is loaded instead". Not is a FAIL.
 #   B5. Back: within DOWNED_LOAD_WAIT the VM is in the world, still welcomed in the session, up (phase=up lifeState=0)
 #       and held again (oursOn=1 essential=1). Not is a FAIL.
 #   B6. The host sees it up (said=up kneeling=0), and never loaded (no "Load: about to load" in its log). Not is a FAIL.
@@ -78,6 +83,7 @@ DOWNED_WALK=${DOWNED_WALK:-12}                # s at most: a walk (the bleed-out
 DOWNED_WALK_RADIUS=${DOWNED_WALK_RADIUS:-130}  # u: a walk ends this near (a kneeling stand-in stopped the pad 150 u off, f14)
 DOWNED_HELP_WAIT=${DOWNED_HELP_WAIT:-10}      # s: for the help to be sent once near (DownRules' HELP_TIME 2 s, and more)
 DOWNED_UP_WAIT=${DOWNED_UP_WAIT:-24}          # s: for the helped player to be up (DownRules' GET_UP_MAX 20 s, and more)
+DOWNED_CAMERA_WAIT=${DOWNED_CAMERA_WAIT:-8}   # s after the up: DownRules' CAMERA_STRAY 1 s and 3 CAMERA_RETRY 2 s, and more
 DOWNED_HOST_MOST=${DOWNED_HOST_MOST:-32}      # s: the host's player up by this long after its down, or its game is closed
 DOWNED_PAUSE=${DOWNED_PAUSE:-60}              # s: the watch's pause for the host's leg (steps.sh down_pause)
 DOWNED_LEFT_LEAST=${DOWNED_LEFT_LEAST:-30}    # s: a fresh down has at least this much of its bleed-out left
@@ -148,6 +154,22 @@ dn_wait_log() {
 	local i
 	for ((i = 0; i <= $3; i += DOWNED_LOG_EVERY)); do dn_logged "$1" "$2" && return 0; sleep "$DOWNED_LOG_EVERY"; lock_keepalive; done
 	dn_logged "$1" "$2"
+}
+
+# dn_camera_warnings <who>: how many times that game's log has said its camera stayed in the bleedout view since the mark
+dn_camera_warnings() { log_since_mark "$1" "Downed: the camera stayed in its bleedout view" | grep -c .; }
+# dn_camera_settles <who> <label> <cameraFixes before> <warnings before>: H9, after the up and DOWNED_CAMERA_WAIT more,
+# the camera left its bleedout view: the warning said 0 or 1 time for this down (it came every 2 s, 16 times and more,
+# when the end asked was one the engine ignores in that view), cameraFixes= up by 0 or 1, camerasStuck= 0
+dn_camera_settles() {
+	local who=$1 label=$2 cf0=$3 cw0=$4 r t cf cw
+	sleep "$DOWNED_CAMERA_WAIT"
+	r=$(dc "$who" downed); t=$(dn_top "$r"); cf=$(field cameraFixes "$t"); cw=$(dn_camera_warnings "$who")
+	if is_num "$cf" && is_num "$cf0" && [ $((cf - cf0)) -le 1 ] && [ $((cw - cw0)) -le 1 ] && [ "$(field camerasStuck "$t")" = 0 ]; then
+		pass "$label: H9 its camera settles after the up (the bleedout-view warning 0 or 1 time)" "cameraFixes $cf0 -> $cf, warnings $cw0 -> $cw, camerasStuck=0"
+	else
+		fail "$label: H9 its camera settles after the up (the bleedout-view warning 0 or 1 time)" "cameraFixes ${cf0:-none} -> ${cf:-none}, warnings $cw0 -> $cw, camerasStuck=$(field camerasStuck "$t") ($DOWNED_CAMERA_WAIT s after the up)"
+	fi
 }
 
 # dn_keep_away <walker> <label> <u>: the walker's player at least that far from its stand-in of the other's; walks away
@@ -272,7 +294,7 @@ dn_moves() {
 # downed_help_way <mover> <watcher>: the mover's player down, the watcher's walks up and helps it up. 0 when the down
 # held (down, not dead): the later legs need it; 1 when it did not, or the set-up failed.
 downed_help_way() {
-	local m=$1 w=$2 label="downed ($1's player down, the $2's helps)" mid wid r0 r t sid held=1 t0
+	local m=$1 w=$2 label="downed ($1's player down, the $2's helps)" mid wid r0 r t sid held=1 t0 cf0 cw0
 	local k0 ta0 fta0 ws0 wfs0 hi0 hp0 gu0 su0 nu0
 	section "downed: the $m's player brought down, the $w's helps it up"
 	mid=$(dn_id "$m"); wid=$(dn_id "$w")
@@ -283,6 +305,7 @@ downed_help_way() {
 	k0=$(dn_get "$w" kneels); ta0=$(dn_get "$w" kneelsTurnedAway); fta0=$(dn_fget "$w" "$mid" kneelTurnedAway)
 	ws0=$(dn_get "$w" helpsSent); wfs0=$(dn_fget "$w" "$mid" helpsSent)
 	hi0=$(dn_get "$m" helpsIn); hp0=$(dn_get "$m" helped); gu0=$(dn_get "$m" gotUp); su0=$(dn_get "$m" standUps); nu0=$(dn_get "$m" neverUp)
+	cf0=$(dn_get "$m" cameraFixes); cw0=$(dn_camera_warnings "$m")
 	[ "$m" = host ] && down_pause downed "$DOWNED_PAUSE"
 	t0=$SECONDS
 	if ! dn_bring_down "$m" "$label" "$r0"; then
@@ -337,6 +360,7 @@ downed_help_way() {
 		if wait_until "$DOWNED_WAIT" dn_seen "$w" "$mid" up 0; then pass "$label: H6 the $w sees it up, its stand-in standing" "$(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-120)"
 		else fail "$label: H6 the $w sees it up, its stand-in standing" "$(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-160) after $DOWNED_WAIT s (said=up kneeling=0 wanted)"; fi
 		dn_moves "$m" "$label"
+		dn_camera_settles "$m" "$label" "$cf0" "$cw0"
 	fi
 	# H8: put back
 	dc "$m" "console player.restoreav health $DOWNED_HEAL" >/dev/null
@@ -351,6 +375,20 @@ downed_help_way() {
 		return 1
 	fi
 	return 0
+}
+
+# dn_own_save <label>: B4b, the death loaded a save of the VM's own character: the save it made at B0 ($SAVE_NAME), the
+# mod's judge of the reload said so (SaveGuard: "Death: ... this character's" or "... is loaded instead"), and never "no
+# save of this character" (the main menu)
+dn_own_save() {
+	local label=$1 loaded judged
+	loaded=$(log_since_mark vm "about to load .*our player is dead" | tail -1)
+	judged=$(log_since_mark vm "Death: the (reload after a death|death box's Reload): " | tail -1)
+	if [[ $loaded == *"\"$SAVE_NAME"* ]] && [[ $judged == *"this character's"* || $judged == *"is loaded instead"* ]]; then
+		pass "$label: B4b the death loads a save of its own character, the one it made" "$(cut -c1-160 <<<"$judged")"
+	else
+		fail "$label: B4b the death loads a save of its own character, the one it made" "loaded: $(cut -c1-120 <<<"${loaded:-none}"); judged: $(cut -c1-160 <<<"${judged:-not judged: the reload not hooked?}")"
+	fi
 }
 
 # dn_save <label>: B0, the VM saves (never the host) before its bleed-out: false (a rig fault said) when it did not
@@ -410,7 +448,9 @@ downed_bleed_way() {
 		say "$label: put back: the host walked up to help the VM's player ($(dn_get vm phase)), its health restored"
 		return 0
 	fi
-	if dn_wait_log vm "about to load .*our player is dead" "$DOWNED_WAIT"; then pass "$label: B4 the death loads its save" "its log: about to load, our player is dead"
+	if dn_wait_log vm "about to load .*our player is dead" "$DOWNED_WAIT"; then
+		pass "$label: B4 the death loads its save" "its log: about to load, our player is dead"
+		dn_own_save "$label"
 	else fail "$label: B4 the death loads its save" "no \"about to load ... (our player is dead)\" in its log"; fi
 	if wait_until "$DOWNED_LOAD_WAIT" in_world vm && wait_until 30 welcomed vm && wait_until "$DOWNED_WAIT" dn_is_up vm; then
 		r=$(dc vm downed)
@@ -479,17 +519,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# tried); unseen (the watcher's game never sees it down: W1, W2 FAIL); turned (the kneel turned away: W2); nograph
 	# (no bleed-out node: W3 WARN); nowalk (the helper's walk goes nowhere: H0 the rig's, no help); nohelp (near, no help
 	# sent: H1-H3 FAIL; the host's leg closes its game and stops the run); noup (helped, still down: H3 FAIL; the host's
-	# stops the run); byhand (stood up by hand: a WARN); lowhealth (H4); stuck (its pad moves it no more: H7); nobleed
+	# stops the run); byhand (stood up by hand: a WARN); lowhealth (H4); stuck (its pad moves it no more: H7); camera (the
+	# bleedout-view warning 3 times after the up: H9); nobleed
 	# (the time never runs out: B3 FAIL, put back); noback (the VM not back after its load: B5 FAIL); helpfar (the host
 	# helps from afar: B2 FAIL); hostload (the host loaded too: B6 FAIL); nosave (the VM's save not in its log: the
-	# rig's, no bleed-out); hostdies (the host's down reads dead: a FAIL, its game closed, the run stopped).
+	# rig's, no bleed-out); hostdies (the host's down reads dead: a FAIL, its game closed, the run stopped); othersave (the death loads
+	# another character's save: B4b FAIL).
 	fake_dn() {
 		FD=$d/fd.$RANDOM; mkdir -p "$FD"; FD_MODE=$1
 		# the state: one file of assignments, read by sourcing it (no fork: a selftest of hundreds of replies)
 		local g f
 		: > "$FD/s"
 		for g in host vm; do
-			for f in downs helped helpsIn helpsSent gotUp standUps bledOut neverUp kills kneels turned fapproaches fhelpsSent fturned downsHeard life left norec fkneel closed gone; do echo "${g}_$f=0" >> "$FD/s"; done
+			for f in downs helped helpsIn helpsSent gotUp standUps bledOut neverUp kills cf kneels turned fapproaches fhelpsSent fturned downsHeard life left norec fkneel closed gone; do echo "${g}_$f=0" >> "$FD/s"; done
 			echo "${g}_phase=up ${g}_said=up ${g}_health=120 ${g}_fsaid=up" >> "$FD/s"; : > "$FD/$g.log"
 		done
 		echo "host_x=0 vm_x=1000 bleeding=0 stuck=0" >> "$FD/s"
@@ -507,7 +549,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				"$DOWNED_LOG_EVERY")
 					fd_load
 					if [ "$bleeding" = 1 ] && [ "$FD_MODE" != nobleed ]; then
-						fd_set bleeding 0; fd_log vm "Downed: no help came: our player dies (1 kill(s) asked)"; fd_log vm "Load: about to load \"$SAVE_NAME\" (our player is dead)"
+						fd_set bleeding 0; fd_log vm "Downed: no help came: our player dies (1 kill(s) asked)"; if [ "$FD_MODE" = othersave ]; then fd_log vm "Load: about to load \"Save9_55667788_0_4F74\" (our player is dead)"; else fd_log vm "Death: the reload after a death: the last save \"$SAVE_NAME\" is this character's (1A2B3C4D): loaded as the game does"; fd_log vm "Load: about to load \"$SAVE_NAME\" (our player is dead)"; fi
 						fd_inc vm_bledOut; fd_inc vm_kills
 						echo "vm_phase=up vm_said=up vm_life=0 vm_left=0 vm_norec=0 vm_health=120 host_fsaid=up host_fkneel=0" >> "$FD/s"
 						[ "$FD_MODE" = noback ] && fd_set vm_gone 1
@@ -542,6 +584,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			if [ "$FD_MODE" = lowhealth ]; then fd_set "${m}_health" 5; else fd_set "${m}_health" 36; fi
 			[ "$FD_MODE" = byhand ] && fd_inc "${m}_standUps"
 			[ "$FD_MODE" = stuck ] && fd_set stuck 2
+			if [ "$FD_MODE" = camera ]; then local i; for i in 1 2 3; do fd_inc "${m}_cf"; fd_log "$m" "Downed: the camera stayed in its bleedout view with nobody down: ended as the engine ends it ($i so far)"; done; fi
 			return 0
 		}
 		dc() {
@@ -549,14 +592,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			if [ "$g" = host ]; then o=vm; gid=1; oid=2; else o=host; gid=2; oid=1; fi
 			fd_load
 			local -n P=${g}_phase S=${g}_said L=${g}_left NR=${g}_norec LS=${g}_life DW=${g}_downs HP=${g}_helped GU=${g}_gotUp SU=${g}_standUps \
-				BO=${g}_bledOut NU=${g}_neverUp KI=${g}_kills HI=${g}_helpsIn HS=${g}_helpsSent DH=${g}_downsHeard KN=${g}_kneels TA=${g}_turned \
+				BO=${g}_bledOut NU=${g}_neverUp KI=${g}_kills CF=${g}_cf HI=${g}_helpsIn HS=${g}_helpsSent DH=${g}_downsHeard KN=${g}_kneels TA=${g}_turned \
 				HE=${g}_health FS=${g}_fsaid FK=${g}_fkneel FA=${g}_fapproaches FH=${g}_fhelpsSent FT=${g}_fturned OL=${o}_left GX=${g}_x OX=${o}_x
 			case "$*" in
 				"session status") [ "$g" = vm ] && [ "$vm_gone" = 1 ] && { echo "role=client connection=down welcomed=0 player=2"; return; }
 					echo "role=x connection=up welcomed=1 player=$gid" ;;
 				downed)
 					local on=1; [ "$FD_MODE" = noflag ] && on=0
-					echo "phase=$P said=$S secondsLeft=$L oursOn=$on essential=$on noRecovery=$NR lifeState=$LS downs=$DW helped=$HP helpsRefused=0 gotUp=$GU upElsewise=0 flagless=0 standUps=$SU bledOut=$BO neverUp=$NU kills=$KI cameraFixes=0 helpsIn=$HI helpsSent=$HS downsHeard=$DH kneels=$KN kneelsTurnedAway=$TA health=$HE.0 max=120.0$( [ "$DH$FA$FT" = 000 ] || echo " | friend player=$oid said=$FS secondsLeft=$OL kneeling=$FK approaches=$FA helpsSent=$FH kneelTurnedAway=$FT")" ;;  # a friend listed once heard (Downed::Describe)
+					echo "phase=$P said=$S secondsLeft=$L oursOn=$on essential=$on noRecovery=$NR lifeState=$LS downs=$DW helped=$HP helpsRefused=0 gotUp=$GU upElsewise=0 flagless=0 standUps=$SU bledOut=$BO neverUp=$NU kills=$KI cameraFixes=$CF camerasStuck=0 helpsIn=$HI helpsSent=$HS downsHeard=$DH kneels=$KN kneelsTurnedAway=$TA health=$HE.0 max=120.0$( [ "$DH$FA$FT" = 000 ] || echo " | friend player=$oid said=$FS secondsLeft=$OL kneeling=$FK approaches=$FA helpsSent=$FH kneelTurnedAway=$FT")" ;;  # a friend listed once heard (Downed::Describe)
 				where) [ "$g" = vm ] && [ "$vm_gone" = 1 ] && { echo "not in world (loading)"; return; }
 					echo "cell=00000000 world=0000003C pos=($GX,200,0) heading=1.000 flags=0x00 menus=HUD_Menu modal=0" ;;
 				standins) echo "players=1 standins=1 leaving=0 (disabled=0 deleted=0) | player $oid standin=FF00000$oid placed=1 dressed=1 at=($OX,200,0) heading=1.000" ;;
@@ -588,31 +631,33 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			[ "${FD_PAUSE:-}" = 1 ] && printf ' pause:%s' "$([ -e "$DOWN_FLAG.pause" ] && echo left || echo none)"
 			return 0 )
 	}
-	# the whole step: each help leg 17 lines (held, D1-D4, W1-W3, H0-H8), the bleed-out 16 (held, B0, D1-D4, W1-W3,
-	# B1-B5, B6 twice); a mode that is about one leg runs that leg alone (V the VM's down, H the host's, B the bleed-out)
+	# the whole step: each help leg 18 lines (held, D1-D4, W1-W3, H0-H9), the bleed-out 17 (held, B0, D1-D4, W1-W3,
+	# B1-B5, B4b, B6 twice); a mode that is about one leg runs that leg alone (V the VM's down, H the host's, B the bleed-out)
 	V='downed_help_way vm host'; H='downed_help_way host vm'; B='downed_bleed_way'
-	t "downed: all of it" "$(FD_DEATHS=1 fake_dn ok)" "PASS:50 deaths:1"
+	t "downed: all of it" "$(FD_DEATHS=1 fake_dn ok)" "PASS:53 deaths:1"
 	t "downed: the flag not on fails, and nothing is damaged" "$(fake_dn noflag)" "FAIL:1 WARN:1"
 	t "downed: damage that takes nothing is the rig's" "$(fake_dn nodown)" "PASS:1 RIG:1 WARN:1"
 	t "downed: dead, not down, fails, and the later legs are not tried" "$(FD_DEATHS=1 fake_dn dies)" "FAIL:1 PASS:1 WARN:1 deaths:0"
 	t "downed: still down after no help: the later legs are not tried" "$(FD_DEATHS=1 fake_dn nohelp)" "FAIL:3 PASS:9 WARN:1 deaths:0"
-	t "downed: the host's player dead fails, its game closed, the run stopped" "$(fake_dn hostdies)" "FAIL:2 PASS:18 closed stopped"
-	t "downed: never seen down fails W1 and W2" "$(FD_LEGS=$V fake_dn unseen)" "FAIL:2 PASS:15"
-	t "downed: the kneel turned away fails W2 (and W1: not kneeling)" "$(FD_LEGS=$V fake_dn turned)" "FAIL:2 PASS:15"
-	t "downed: no bleed-out node is a WARN" "$(FD_LEGS=$V fake_dn nograph)" "PASS:16 WARN:1"
+	t "downed: the host's player dead fails, its game closed, the run stopped" "$(fake_dn hostdies)" "FAIL:2 PASS:19 closed stopped"
+	t "downed: never seen down fails W1 and W2" "$(FD_LEGS=$V fake_dn unseen)" "FAIL:2 PASS:16"
+	t "downed: the kneel turned away fails W2 (and W1: not kneeling)" "$(FD_LEGS=$V fake_dn turned)" "FAIL:2 PASS:16"
+	t "downed: no bleed-out node is a WARN" "$(FD_LEGS=$V fake_dn nograph)" "PASS:17 WARN:1"
 	t "downed: the helper's walk going nowhere is the rig's, and no help came" "$(FD_LEGS=$V fake_dn nowalk)" "FAIL:3 PASS:8 RIG:1"
-	t "downed: stood up by hand is a WARN" "$(FD_LEGS=$V fake_dn byhand)" "PASS:17 WARN:1"
-	t "downed: too little health after fails" "$(FD_LEGS=$V fake_dn lowhealth)" "FAIL:1 PASS:16"
-	t "downed: its pad moving it no more fails" "$(FD_LEGS=$V fake_dn stuck)" "FAIL:1 PASS:16"
-	t "downed: the host's leg ends its pause" "$(FD_LEGS=$H FD_PAUSE=1 DOWN_FLAG=$d/dnflag1 fake_dn ok)" "PASS:17 pause:none"
+	t "downed: stood up by hand is a WARN" "$(FD_LEGS=$V fake_dn byhand)" "PASS:18 WARN:1"
+	t "downed: too little health after fails" "$(FD_LEGS=$V fake_dn lowhealth)" "FAIL:1 PASS:17"
+	t "downed: its pad moving it no more fails" "$(FD_LEGS=$V fake_dn stuck)" "FAIL:1 PASS:17"
+	t "downed: a camera that stays in its bleedout view after the up fails H9" "$(FD_LEGS=$V fake_dn camera)" "FAIL:1 PASS:17"
+	t "downed: the host's leg ends its pause" "$(FD_LEGS=$H FD_PAUSE=1 DOWN_FLAG=$d/dnflag1 fake_dn ok)" "PASS:18 pause:none"
 	t "downed: the host not helped: its game closed, the run stopped" "$(FD_LEGS=$H FD_PAUSE=1 DOWN_FLAG=$d/dnflag2 fake_dn nohelp)" "FAIL:4 PASS:9 closed stopped pause:left"
 	t "downed: the host helped and still down: its game closed, the run stopped" "$(FD_LEGS=$H fake_dn noup)" "FAIL:2 PASS:11 closed stopped"
-	t "downed: the bleed-out counts its death as meant" "$(FD_LEGS=$B FD_DEATHS=1 fake_dn ok)" "PASS:16 deaths:1"
+	t "downed: the bleed-out counts its death as meant" "$(FD_LEGS=$B FD_DEATHS=1 fake_dn ok)" "PASS:17 deaths:1"
 	t "downed: the VM's save not in its log is the rig's, and it is not downed" "$(FD_LEGS=$B FD_DEATHS=1 fake_dn nosave)" "PASS:1 RIG:1 deaths:0"
 	t "downed: the time never running out fails, it is helped up, no death counted" "$(FD_LEGS=$B FD_DEATHS=1 fake_dn nobleed)" "FAIL:2 PASS:10 deaths:0"
-	t "downed: help from afar fails" "$(FD_LEGS=$B fake_dn helpfar)" "FAIL:1 PASS:15"
-	t "downed: the VM not back after its load fails" "$(FD_LEGS=$B fake_dn noback)" "FAIL:1 PASS:15"
-	t "downed: the host's load fails" "$(FD_LEGS=$B fake_dn hostload)" "FAIL:1 PASS:15"
+	t "downed: help from afar fails" "$(FD_LEGS=$B fake_dn helpfar)" "FAIL:1 PASS:16"
+	t "downed: the VM not back after its load fails" "$(FD_LEGS=$B fake_dn noback)" "FAIL:1 PASS:16"
+	t "downed: the host's load fails" "$(FD_LEGS=$B fake_dn hostload)" "FAIL:1 PASS:16"
+	t "downed: a death that loads another character's save fails B4b" "$(FD_LEGS=$B fake_dn othersave)" "FAIL:1 PASS:16"
 
 	# the step is wired into the harness: in STEPS before final, a session step, run by default
 	t "downed is a step" "$(case " $STEPS " in *" downed "*) echo yes ;; esac)" yes

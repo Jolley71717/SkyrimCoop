@@ -24,9 +24,11 @@ namespace SKSE
 // where its friend is (StateBuffer), turns it, runs the engine's no-AI update and drives its animation graph (Gait; the
 // graph's Speed and Direction through the engine's own channels for them, GaitDrive).
 //
-// A stand-in is never saved (docs/DESIGN.md, "Nothing of the session in a save"): every one is taken out of the world
-// before the game writes a save (BeforeSave, from SKSE's kSaveGame: disabled then, deleted a second later, never both in
-// one frame) and placed again after; the co-save lists the ones taken out, and after a load any of them, or any other
+// A stand-in is never saved (docs/DESIGN.md, "Nothing of the session in a save"): before the game writes a save
+// (BeforeSave, from SKSE's kSaveGame) one standing in a cell stays where it is, drawn, kept out of the save by the
+// engine's temporary flag until the next frame (ThroughSave.h); one that can't stay (seated, riding, out of a cell) is
+// taken out of the world (disabled then, deleted a second later, never both in one frame) and placed again after. The
+// co-save lists them all, and after a load any of them, or any other
 // placed actor of a preset base, is removed (AfterLoad; that
 // sweep only runs when this game has a reason to look, so another mod's preset actors are left alone otherwise).
 //
@@ -65,7 +67,8 @@ namespace RemotePlayers
 	// come back once the new world is there).
 	void ForgetStandIns();
 
-	// SKSE's kSaveGame, before the game writes the save: every stand-in is taken out of the world.
+	// SKSE's kSaveGame, before the game writes the save: every stand-in is kept out of it, staying in the world when it
+	// can (ThroughSave.h), taken out of the world when not.
 	void BeforeSave();
 	// The co-save's record of the stand-ins taken out for this save, and its reading at a load.
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);

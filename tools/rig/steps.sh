@@ -58,7 +58,7 @@ declare -A STEP_INFO=(
 	[gaits]="runs, walks and sneaks left, right, back and at an angle, each way: the stand-in goes the same way, legs moving, facing as its friend does; its friend looks up and down (right stick) and its graph Pitch follows (steps/gaits.sh)"
 	[menu]="the F1 menu in both games: every page and setting (each put back), keyboard and controller; the host hosts and the VM joins its Steam friend through the menu, leaves and stops through it (steps/menu.sh)"
 	[pickpocket]="what one player picks from a living person's pockets is gone from them in the other's game while they live, which never stops, both ways (steps/pickpocket.sh)"
-	[save_rejoin]="the VM saves mid-session (no stand-in in the save), leaves, rejoins, loads that save; the host ends the session and hosts again"
+	[save_rejoin]="the VM saves mid-session (no stand-in in the save; each friend's stand-in stays in the world through it, exactly one in each game), leaves, rejoins, loads that save; the host ends the session and hosts again"
 	[npcs]="every NPC near both players has one runner both games agree on; copies stand where their runners have them and wear their gear; a fighting NPC's copy plays its actions, a summon cast with the pad is shared, both ways; walking the road away hands NPCs over, both ways (steps/npcs.sh)"
 	[npccombat]="a player's hits on a copy of an NPC the other game runs reach that game and are applied there; both show the same health; the hits kill it there, dead in both with the hitter its killer; raised, it lives in both; the runner's own kill kills the copy; a change no hit explains is set back; a creature one way, a person the other; an NPC killed while the VM is out is dead in its game when it joins again (steps/npccombat.sh)"
 	[actions]="each way, the mover's hands given a sword and shield, a bow and arrows, Bound Bow, Flames and Healing, a shout (console and dev set-up, read back), and the watcher's stand-in holds each; the mover draws, swings, power attacks, blocks, bashes, looses an arrow (a conjured one too), casts from each hand and shouts with its virtual pad, and the stand-in plays each kind (an action the mover's game did that its hook never heard fails); it walks up to the watcher's player and casts, shoots and shouts at it: the stand-in does the same there, all refused, the watcher keeps its health; no shout taught to a stand-in's base (steps/actions.sh)"
@@ -810,10 +810,11 @@ gait_jump() {
 
 step_save_rejoin() {
 	section "save: the VM saves mid-session (the host never saves)"
-	local r s saves n0
+	local r s saves n0 id0 hid0
 	# the run's mark stays where it is (final's log checks read from it): the save's line is counted before and after
 	saves=$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)
 	n0=$(placements vm)
+	id0=$(field standin "$(dc vm standins)"); hid0=$(field standin "$(dc host standins)")
 	r=$(dc vm "console save $SAVE_NAME"); [ "$r" = ran ] || { fail "vm: saves mid-session" "the console refused: $r"; return; }
 	sleep 8
 	if [ "$(dc vm ping)" != pong ]; then fail "vm: the game lives through its save" "its dev channel went silent after the save (a crash? see the crash scan)"; _rig_stop "the VM's game went down" "after its save mid-session"; return; fi
@@ -821,10 +822,11 @@ step_save_rejoin() {
 	expect_ge "vm: its log says it saved" "$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)" $((saves + 1))
 	expect_no_strays "vm: no stray stand-ins after its save" vm
 	wait_until 15 placed vm && pass "vm: its stand-in of the host is back after the save" "$(dc vm standins | grep -o 'standin=[0-9A-F]* placed=[0-9]*' | head -1)" || fail "vm: its stand-in of the host is back after the save" "$(dc vm standins | cut -c1-160)"
-	# the save took it out of the world (none is written into a save) and placed it again: its placements went up
-	if is_num "$n0"; then expect_ge "vm: its save took the stand-in out and placed it again (placements)" "$(placements vm)" $((n0 + 1))
-	else fail "vm: its save took the stand-in out and placed it again (placements)" "no placed= count before the save: $(dc vm standins | cut -c1-160)"; fi
+	save_kept_check vm "$id0" "$n0"
 	placed host && pass "host: its stand-in of the VM stays through the VM's save" "$(dc host standins | grep -o 'standin=[0-9A-F]*' | head -1)" || fail "host: its stand-in of the VM stays through the VM's save" "$(dc host standins | cut -c1-160)"
+	expect_eq "host: its stand-in of the VM is the same one after the VM's save" "$(field standin "$(dc host standins)")" "$hid0"
+	expect_eq "vm: exactly one stand-in after its save (live actors of a stand-in base, presetActors less held=)" "$(standins_live vm)" 1
+	expect_eq "host: exactly one stand-in after the VM's save (live actors of a stand-in base, presetActors less held=)" "$(standins_live host)" 1
 
 	section "leave: the VM leaves, then joins again"
 	r=$(dc vm 'session leave'); [[ $r == left* ]] || fail "vm: leaves" "$r"
@@ -852,6 +854,21 @@ step_save_rejoin() {
 	expect_no_strays "vm: no stray stand-ins after the host ended" vm
 	dc vm 'session leave' >/dev/null; dc host 'steam stophost' >/dev/null; sleep 3
 	if r=$(session_up); then pass "both: in one session again" ""; else fail "both: in one session again" "$r"; fi
+}
+# standins_live <who>: the live actors of a stand-in base in that game's loaded world (`strays`: presetActors counts the
+# enabled ones, held= those on their way out left to their detached cell), so a friend standing there twice reads 2.
+standins_live() { local r a h; r=$(dc "$1" strays); a=$(field presetActors "$r"); h=$(field held "$r"); is_num "$a" && is_num "${h:-0}" && echo $((a - ${h:-0})) || echo "?($r)"; }
+# save_kept_check <who> <stand-in id before> <placements before>: its stand-in stayed in the world through its save (kept out
+# of it by the engine's temporary flag, RemotePlayers::BeforeSave): the same id, not placed again, counted kept, and the
+# flag off again after it (savingFlags=0)
+save_kept_check() {
+	local w=$1 id0=$2 n0=$3 r
+	r=$(dc "$w" standins)
+	expect_eq "$w: its stand-in stayed in the world through its save (the same one)" "$(field standin "$r")" "$id0"
+	if is_num "$n0"; then expect_eq "$w: its save did not take the stand-in out and place it again (placements)" "$(field placed "$r")" "$n0"
+	else fail "$w: its save did not take the stand-in out and place it again (placements)" "no placed= count before the save: $(cut -c1-160 <<<"$r")"; fi
+	expect_ge "$w: the save kept it out of the save while it stayed (keptLastSave=)" "$(field keptLastSave "$r")" 1
+	expect_zero "$w: no form of ours still has the temporary flag after the save (savingFlags=)" "$(field savingFlags "$r")"
 }
 # gone_from <who>: within 30 s, that game has no friend, no stand-in, and every stand-in it sent out is deleted (gone_in;
 # the game frees the deleted ones much later, so leaving= itself does not fall to 0 in a run)
@@ -993,6 +1010,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "placed: taken away (standin=00000000 at=none, placed=1) is not" "$(dc() { echo "$TAKEN"; }; placed host || echo no)" no
 	t "placed: never placed is not" "$(dc() { echo "$NEVER"; }; placed host || echo no)" no
 	t "placements: the count" "$(dc() { echo "${STANDINS/placed=1/placed=3}"; }; placements host)" 3
+	# standins_live and save_kept_check (the VM's save: its stand-in stays, one in each game)
+	t "standins_live: presetActors less held" "$(dc() { echo "strays=0 standins=1 held=1 presetActors=2 FF000A9D(ours,handle=1)"; }; standins_live host)" 1
+	t "standins_live: a friend standing there twice" "$(dc() { echo "strays=1 standins=1 held=0 presetActors=2"; }; standins_live host)" 2
+	t "standins_live: no reply is not a number" "$(dc() { echo "error: no"; }; standins_live host | cut -c1-2)" "?("
+	KEPT="${STANDINS/placed=1/placed=1 keptLastSave=1 savingFlags=0}"
+	o=$( ( A_OUT=$d/sk1; mkdir -p "$A_OUT"; a_init sk >/dev/null; dc() { echo "$KEPT"; }; save_kept_check vm "$(field standin "$STANDINS")" 1 ) 2>&1 )
+	t "save_kept_check: the same stand-in, not placed again, kept, flags off: all pass" "$(grep -c '^PASS' <<<"$o"),$(grep -c '^FAIL' <<<"$o")" 4,0
+	o=$( ( A_OUT=$d/sk2; mkdir -p "$A_OUT"; a_init sk >/dev/null; dc() { echo "${KEPT/placed=1/placed=2}" | sed 's/keptLastSave=1/keptLastSave=0/'; }; save_kept_check vm "$(field standin "$STANDINS")" 1 ) 2>&1 )
+	t "save_kept_check: taken out and placed again (the old way) fails twice" "$(grep -c '^FAIL' <<<"$o")" 2
+	o=$( ( A_OUT=$d/sk3; mkdir -p "$A_OUT"; a_init sk >/dev/null; dc() { echo "${KEPT/savingFlags=0/savingFlags=2}"; }; save_kept_check vm "$(field standin "$STANDINS")" 1 ) 2>&1 )
+	t "save_kept_check: a flag left on fails" "$(grep -c '^FAIL.*savingFlags' <<<"$o")" 1
+	o=$( ( A_OUT=$d/sk4; mkdir -p "$A_OUT"; a_init sk >/dev/null; dc() { echo "$KEPT"; }; save_kept_check vm FF00FFFF 1 ) 2>&1 )
+	t "save_kept_check: another stand-in after the save fails" "$(grep -c '^FAIL.*the same one' <<<"$o")" 1
 	# gone_in: deleted stand-ins the game still holds (leaving=deleted) are gone; one disabled or still waiting is not
 	G='players=0 standins=0 leaving=3 (disabled=0 deleted=3) driven speed=10 direction=10 channels=2 from=hook'
 	t "gone: no friend, deleted ones held (leaving=3 deleted=3)" "$(gone_in "$G" && echo yes)" yes

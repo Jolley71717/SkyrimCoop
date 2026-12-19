@@ -34,6 +34,7 @@
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Party.h"
+#include "game/SaveGuard.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
@@ -307,6 +308,7 @@ namespace
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
 		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
+		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
 		HelpBoxes::Frame();  // the rig only: no tutorial box
@@ -386,7 +388,7 @@ namespace
 			NewWorld("SKSE's new game");
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
-			// Sent before the game writes the save: no stand-in is in the world while it does.
+			// Sent before the game writes the save: no stand-in is in it (kept out by the engine's temporary flag, or taken out of the world).
 			logs::info("Save: saving \"{}\"", MessageText(a_msg));
 			PathTo::BeforeSave();  // the player let go: no save holds it AI-driven (driven again after)
 			Knocks::BeforeSave();   // Paralysis values raised to keep actors down taken back: none is in the save
@@ -490,7 +492,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, PlayerHits' two calls 14 each today; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, PlayerHits' two calls 14 each, SaveGuard's call and jump 14 each today; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(256);

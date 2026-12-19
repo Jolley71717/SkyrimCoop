@@ -19,7 +19,9 @@
 #      for it), shown3d=1 (read from the stand-in's 3D, what the engine built: under its face node, a node named by each
 #      of the copy's head parts, none of the preset's parts the copy left out, and the hair's tint the colour that came),
 #      agree=1 (the copy holds every part, slider, preset part and tint that came, the hair colour, height, skin tone,
-#      complexion and skin) and givenUp=0. Each a FAIL when not, the fields said.
+#      complexion and skin), givenUp=0, and within FACES_TINT_WAIT every face-generated material of its head has the face
+#      tint it was given (tintShown=n/n, n above 0; tint= its colour: the friend's skin tone, or the neutral grey): a head
+#      built at run time gets no tint of its own and showed a dark face. Each a FAIL when not, the fields said.
 #   3. The watcher in first person (its pad's right stick pressed: the game's own view toggle; a press that does not
 #      change the view is a rig fault) for longer than the own-head watch waits: no face given up (oursGivenUp=0,
 #      facesGivenUp=0), our head not asked back (repairs=0), and the stand-in still wears the face. Back to third person.
@@ -32,9 +34,10 @@
 #      node child named by no part of the copy (others3d=) is said too.
 # Then a save while a stand-in stands on a copy (the VM saves, never the host; the host's face on the VM's stand-in):
 #   6. The VM's stand-in wears the host's face first (a FAIL and no save otherwise: the save path with a copy would not
-#      be run). The VM saves under $SAVE_NAME: it lives through it, its stand-in had the preset back as its base
-#      (presetsPutBack= up) and the co-save named the preset (presetsNamed= up), no stray; a stand-in given its preset
-#      back while still loading its 3D (putBackLoading= up) is a WARN. Its stand-in wears the host's face again after.
+#      be run). The VM saves under $SAVE_NAME: it lives through it, its stand-in stayed in the world on its copy (the
+#      same standin=, ownBase=1) kept out of the save (`standins` keptLastSave= at least 1), no stray; a stand-in given
+#      its preset back while still loading its 3D (putBackLoading= up) is a WARN. Its stand-in wears the host's face
+#      again after.
 #   7. The VM leaves the session and loads that save alone: no stray stand-in (strays=0) and no copy of a preset came
 #      back from the save (savedCopies=0: runtime preset NPCs its game did not make). It joins again, and its stand-in
 #      wears the host's face. (smoke.sh moves the VM's $SAVE_NAME saves aside when the run ends.)
@@ -43,6 +46,7 @@
 #   Put back: the mover's face (`faces nudge undo` if a nudge is still on), third person.
 
 FACES_WAIT=${FACES_WAIT:-12}  # s: for a face to settle (two reads a second apart), cross the server, and a stand-in to be placed again with it
+FACES_TINT_WAIT=${FACES_TINT_WAIT:-5}  # s: for a built head to be given its face tint (RemotePlayers' TINT_EVERY 1 s, and more)
 FACES_POV_HOLD=${FACES_POV_HOLD:-5}  # s: in first person, longer than the own-head watch's 2 s
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -76,6 +80,10 @@ fc_said() {
 	local p=$1
 	echo "fit=$(field fit "$p") sessionFace=$(field sessionFace "$p") standin=$(field standin "$p") base=$(field base "$p") preset=$(field preset "$p") copy=$(field copy "$p") ownBase=$(field ownBase "$p") head=$(field head "$p") watch=$(field watch "$p") givenUp=$(field givenUp "$p") shown3d=$(field shown3d "$p") parts3d=$(field parts3d "$p") presetShown=$(field presetShown "$p") hairTint=$(field hairTint "$p") others3d=$(field others3d "$p") agree=$(field agree "$p") $(sed -n 's/.*\(parts=[0-9]*\/[0-9]* .*skin=[01]\).*/\1/p' <<<"$p")"
 }
+# fc_tinted_in <stand-in part>: every face-generated material of its head has the face tint it was given (tintShown=n/n,
+# n above 0: Face::Tint, the dark face's fix); fc_tinted <who>: of that game's stand-in
+fc_tinted_in() { local s; s=$(field tintShown "$1"); [[ $s =~ ^([0-9]+)/([0-9]+)$ ]] && [ "${BASH_REMATCH[2]}" -gt 0 ] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ]; }
+fc_tinted() { fc_tinted_in "$(fc_friend "$(dc "$1" faces)")"; }
 # fc_first <who> [0|1]: that game's player is in first person (or, given 0, not)
 fc_first() { [ "$(fc_own_field "$1" firstPerson)" = "${2:-1}" ]; }
 
@@ -99,6 +107,14 @@ fc_judge() {
 		fail "$label: the copy holds all of the $m's face (agree=)" "$(fc_said "$p")"
 	fi
 	expect_eq "$label: the $w's stand-in's face is not given up (givenUp=)" "$(field givenUp "$p")" 0
+	# the dark face: a head built at run time gets no face tint of its own; every face material must have ours
+	wait_until "$FACES_TINT_WAIT" fc_tinted "$w"
+	p=$(fc_friend "$(dc "$w" faces)")
+	if fc_tinted_in "$p"; then
+		pass "$label: the $w's stand-in's face materials have its face tint, no dark face (tintShown=)" "tint=$(field tint "$p") tintShown=$(field tintShown "$p")"
+	else
+		fail "$label: the $w's stand-in's face materials have its face tint, no dark face (tintShown=)" "tint=$(field tint "$p") tintShown=$(field tintShown "$p") tintOther=$(field tintOther "$p") $(fc_all_field "$w" tintTextures | sed 's/^/tintTextures=/') $(fc_all_field "$w" tintsRefused | sed 's/^/tintsRefused=/')"
+	fi
 	if [ -n "$(field others3d "$p")" ] && [ "$(field others3d "$p")" != 0 ]; then
 		say "$label: the $w's stand-in's face node also has $(field others3d "$p") node(s) named by no part of its copy (a face of before? an overlay?): for a person to look at"
 	fi
@@ -203,14 +219,14 @@ faces_way() {
 # faces_save: the VM saves while its stand-in of the host's player stands on a copy, then loads that save alone, then
 # joins again (the host never saves or loads)
 faces_save() {
-	local h s r saves pp0 pn0 pl0 pl
+	local h s r p saves id0 pl0 pl
 	section "faces: the VM saves while its stand-in of the host's player stands on a copy (the host never saves)"
 	if ! h=$(wait_until "$FACES_WAIT" fc_sent host) || ! wait_until "$FACES_WAIT" fc_wears vm "$h"; then
 		fail "faces save: the VM's stand-in wears the host's face before the save (else the save with a copy is not tried)" "$(fc_said "$(fc_friend "$(dc vm faces)")") (the host's sessionHash=${h:-none})"
 		return
 	fi
 	s=$(dc vm faces)
-	pp0=$(field presetsPutBack "$(fc_all "$s")"); pn0=$(field presetsNamed "$(fc_all "$s")"); pl0=$(field putBackLoading "$(fc_all "$s")")
+	pl0=$(field putBackLoading "$(fc_all "$s")"); id0=$(field standin "$(fc_friend "$s")")
 	saves=$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)
 	r=$(dc vm "console save $SAVE_NAME"); [ "$r" = ran ] || { fail "faces save: the VM saves" "the console refused: $r"; return; }
 	sleep 8
@@ -222,12 +238,15 @@ faces_save() {
 	pass "faces save: the VM's game lives through its save with a stand-in on a copy" "its dev channel answers"
 	expect_ge "faces save: the VM's log says it saved" "$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)" $((saves + 1))
 	s=$(dc vm faces)
-	if is_num "$pp0" && is_num "$pn0"; then
-		expect_ge "faces save: the stand-in had its preset back as its base before the save (presetsPutBack=)" "$(field presetsPutBack "$(fc_all "$s")")" $((pp0 + 1))
-		expect_ge "faces save: the co-save named the preset, not the copy (presetsNamed=)" "$(field presetsNamed "$(fc_all "$s")")" $((pn0 + 1))
+	# the stand-in stays in the world through the save, on its copy, kept out of the save (ThroughSave.h): the friend
+	# no longer vanishes at a save
+	p=$(fc_friend "$s")
+	if [ -n "$id0" ] && [ "$(field standin "$p")" = "$id0" ] && [ "$(field ownBase "$p")" = 1 ]; then
+		pass "faces save: the stand-in stayed in the world on its copy through the save (the same standin=, ownBase=1)" "standin=$id0"
 	else
-		fail "faces save: the VM's counts before the save" "presetsPutBack=${pp0:-none} presetsNamed=${pn0:-none}"
+		fail "faces save: the stand-in stayed in the world on its copy through the save (the same standin=, ownBase=1)" "before standin=${id0:-none}, after $(fc_said "$p")"
 	fi
+	expect_ge "faces save: it was kept out of the save while it stayed (keptLastSave=)" "$(field keptLastSave "$(dc vm standins)")" 1
 	pl=$(field putBackLoading "$(fc_all "$s")")
 	if is_num "$pl" && is_num "$pl0" && [ "$pl" -gt "$pl0" ]; then
 		warn "faces save: no stand-in given its preset back while its 3D was still loading (putBackLoading=)" "$pl0 -> $pl: a head may have been built half from the copy, half from the preset; see the VM's log"
@@ -333,7 +352,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					[ "$FF_MODE" = povgiveup ] && [ "$pov" = 1 ] && { gu=1; echo 1 > "$FF/gaveup"; }
 					[ -f "$FF/gaveup" ] && gu=1
 					[ "$FF_MODE" = nosend ] && h=none
-					echo "read=1 hash=CAFEF00D sessionHash=CAFEF00D sentHash=CAFEF00D tints=12 repairs=0 copiesMade=2 firstPerson=$pov | facesGivenUp=0 oursGivenUp=$gu presetsPutBack=1 presetsNamed=1 putBackLoading=0 oursRepaired=0 | player 2 face=$h sessionFace=$([ "$h" = none ] && echo 00000000 || ff_session "$h") in=2 fit=$([ "$h" = none ] && echo noface || ([ "$gu" = 1 ] && echo givenup) || echo own) standin=$(ff_hex) base=FF000901 preset=00013A2E copy=FF000901 shown=$h ownBase=$([ "$gu" = 1 ] && echo 0 || echo 1) head=1 watch=built givenUp=$gu remakes=$(cat "$FF/remakes") shown3d=$([ "$FF_MODE" = preset3d ] && echo 0 || echo 1) face3d=1 parts3d=$([ "$FF_MODE" = preset3d ] && echo 3/7 || echo 7/7) presetShown=$([ "$FF_MODE" = preset3d ] && echo 2/2 || echo 0/2) hairTint=1 others3d=0 agree=$([ "$FF_MODE" = partial ] && echo 0 || echo 1) parts=7/7 morphs=19 presets=4 tints=$([ "$FF_MODE" = partial ] && echo 9/12 || echo 12/12) hair=1 height=1 body=1 details=1 skin=1"
+					echo "read=1 hash=CAFEF00D sessionHash=CAFEF00D sentHash=CAFEF00D tints=12 repairs=0 copiesMade=2 firstPerson=$pov | facesGivenUp=0 oursGivenUp=$gu presetsPutBack=1 presetsNamed=1 putBackLoading=0 oursRepaired=0 | player 2 face=$h sessionFace=$([ "$h" = none ] && echo 00000000 || ff_session "$h") in=2 fit=$([ "$h" = none ] && echo noface || ([ "$gu" = 1 ] && echo givenup) || echo own) standin=$(ff_hex) base=FF000901 preset=00013A2E copy=FF000901 shown=$h ownBase=$([ "$gu" = 1 ] && echo 0 || echo 1) head=1 watch=built givenUp=$gu remakes=$(cat "$FF/remakes") shown3d=$([ "$FF_MODE" = preset3d ] && echo 0 || echo 1) face3d=1 parts3d=$([ "$FF_MODE" = preset3d ] && echo 3/7 || echo 7/7) presetShown=$([ "$FF_MODE" = preset3d ] && echo 2/2 || echo 0/2) hairTint=1 others3d=0 tint=FF808080 tintShown=$([ "$FF_MODE" = dark ] && echo 0/1 || echo 1/1) tintOther=none agree=$([ "$FF_MODE" = partial ] && echo 0 || echo 1) parts=7/7 morphs=19 presets=4 tints=$([ "$FF_MODE" = partial ] && echo 9/12 || echo 12/12) hair=1 height=1 body=1 details=1 skin=1"
 				fi ;;
 			'pad button rs 100')
 				[ "$FF_MODE" = nopov ] || { [ "$(cat "$FF/pov")" = 1 ] && echo 0 > "$FF/pov" || echo 1 > "$FF/pov"; }
@@ -352,9 +371,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*) echo ok ;; esac; }
 		( A_OUT=$d/ff$RANDOM; mkdir -p "$A_OUT"; a_init ff >/dev/null; faces_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
-	# ok: the face sent (1), its six checks (6), first person's four (4), the changed face sent (1), its six (6), the
-	# stand-in placed again (1), the same hash back and sent again (2), its six (6): 27
-	t "way: all of it works" "$(fake_faces ok)" "PASS:27 "
+	# ok: the face sent (1), its seven checks (7), first person's four (4), the changed face sent (1), its seven (7), the
+	# stand-in placed again (1), the same hash back and sent again (2), its seven (7): 30
+	t "way: all of it works" "$(fake_faces ok)" "PASS:30 "
 	t "way: a mover that reads no face fails, and nothing else is tried" "$(fake_faces noread)" "FAIL:1 "
 	t "way: a face never sent fails, and nothing else is tried" "$(fake_faces nosend)" "FAIL:1 "
 	# preset3d: shown3d fails each time it is judged (3), and in first person the stand-in does not "keep its face" (1)
@@ -365,12 +384,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a changed face the stand-in never takes fails" "$(fake_faces stale | grep -o 'FAIL:[0-9]*')" "FAIL:2"
 	t "way: a nudge that changes nothing is the rig's, and ends the way" "$(fake_faces stuck | grep -o 'FAIL:[0-9]*\|RIG[A-Z]*:[0-9]*' | tr '\n' ' ')" "RIG:1 "
 	t "way: no tint layer read is a WARN" "$(fake_faces notints | grep -o 'WARN:[0-9]*')" "WARN:1"
-	t "way: a view toggle that does nothing is the rig's, and the way goes on" "$(fake_faces nopov | grep -o 'FAIL:[0-9]*\|RIG[A-Z]*:[0-9]*\|PASS:[0-9]*' | tr '\n' ' ')" "PASS:23 RIG:1 "
+	t "way: a stand-in whose face materials lack its tint (the dark face) fails each time it is judged" "$(fake_faces dark | grep -o 'FAIL:[0-9]*')" "FAIL:3"
+	t "way: a view toggle that does nothing is the rig's, and the way goes on" "$(fake_faces nopov | grep -o 'FAIL:[0-9]*\|RIG[A-Z]*:[0-9]*\|PASS:[0-9]*' | tr '\n' ' ')" "PASS:26 RIG:1 "
 	t "way: a face given up in first person fails its first-person checks" "$( (fake_faces povgiveup | grep -qE 'FAIL:([2-9]|[1-9][0-9])') && echo yes)" yes
 
 	# The save: the VM saves with its stand-in on a copy, loads alone, joins again. FS_MODE: ok, nowear (the VM's
-	# stand-in never wears the host's face: no save tried), noputback (the save left the stand-in on its copy), named0
-	# (the co-save named the copy), loading (put back while loading: a WARN), saved (a copy came back from the save),
+	# stand-in never wears the host's face: no save tried), taken (the save took the stand-in out and placed a new one), notkept
+	# (the stand-in was not kept out of the save), loading (put back while loading: a WARN), saved (a copy came back from the save),
 	# crash (the VM's game goes down at the save).
 	fake_save() {
 		FS=$d/fs.$RANDOM; mkdir -p "$FS"; FS_MODE=$1; echo 0 > "$FS/saved"; echo 1 > "$FS/in"
@@ -384,27 +404,25 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host faces") echo "read=1 hash=1A2B3C4D sessionHash=5A2B3C4D sentHash=1A2B3C4D | facesGivenUp=0 oursGivenUp=0 | player 2 sessionFace=CAFEF00D fit=own" ;;
 			"vm faces")
 				s=$(cat "$FS/saved"); pp=$s; pn=$s; pl=0; sc=0
-				[ "$FS_MODE" = noputback ] && pp=0
-				[ "$FS_MODE" = named0 ] && pn=0
 				[ "$FS_MODE" = loading ] && pl=$s
 				[ "$FS_MODE" = saved ] && sc=$s
-				echo "read=1 hash=CAFEF00D sessionHash=CAFEF00D sentHash=CAFEF00D repairs=0 firstPerson=0 runtimePresets=$((1 + sc)) savedCopies=$sc | facesGivenUp=0 oursGivenUp=0 presetsPutBack=$pp presetsNamed=$pn putBackLoading=$pl oursRepaired=0 | player 1 sessionFace=$([ "$FS_MODE" = nowear ] && echo 00000000 || echo 5A2B3C4D) fit=own standin=FF000801 ownBase=1 shown3d=1 agree=1 givenUp=0" ;;
+				echo "read=1 hash=CAFEF00D sessionHash=CAFEF00D sentHash=CAFEF00D repairs=0 firstPerson=0 runtimePresets=$((1 + sc)) savedCopies=$sc | facesGivenUp=0 oursGivenUp=0 presetsPutBack=$pp presetsNamed=$pn putBackLoading=$pl oursRepaired=0 | player 1 sessionFace=$([ "$FS_MODE" = nowear ] && echo 00000000 || echo 5A2B3C4D) fit=own standin=$([ "$FS_MODE" = taken ] && [ "$s" = 1 ] && echo FF000802 || echo FF000801) ownBase=1 shown3d=1 agree=1 givenUp=0" ;;
 			"vm console save"*) echo 1 > "$FS/saved"; echo ran ;;
 			"vm console load"*) echo ran ;;
 			"vm ping") [ "$FS_MODE" = crash ] && [ "$(cat "$FS/saved")" = 1 ] && echo "" || echo pong ;;
 			"vm session leave") echo 0 > "$FS/in"; echo "left role=none" ;;
 			"vm session status") echo "role=friend connection=up welcomed=1" ;;
 			"vm strays") echo "strays=0 standins=1 presetActors=1" ;;
-			*" standins") echo "players=1 | player 1 standin=FF000801 placed=1 dressed=1 at=(1,2,3)" ;;
+			*" standins") echo "players=1 keptLastSave=$([ "$FS_MODE" = notkept ] && echo 0 || cat "$FS/saved") | player 1 standin=FF000801 placed=1 dressed=1 at=(1,2,3)" ;;
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fs$RANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; faces_save >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
-	# ok: lives (1), its log (1), put back (1), named (1), no stray (1), wears again (1); load: no stray (1), no copy (1);
+	# ok: lives (1), its log (1), the same stand-in on its copy (1), kept out of the save (1), no stray (1), wears again (1); load: no stray (1), no copy (1);
 	# joins again (1), wears after (1): 10
 	t "save: all of it works" "$(fake_save ok)" "PASS:10 "
 	t "save: no save tried when the stand-in never wore the face" "$(fake_save nowear)" "FAIL:1 "
-	t "save: a stand-in left on its copy for the save fails" "$(fake_save noputback | grep -o 'FAIL:[0-9]*')" "FAIL:1"
-	t "save: a co-save that named the copy fails" "$(fake_save named0 | grep -o 'FAIL:[0-9]*')" "FAIL:1"
+	t "save: a stand-in taken out and placed again for the save fails" "$(fake_save taken | grep -o 'FAIL:[0-9]*')" "FAIL:1"
+	t "save: a stand-in not kept out of the save fails" "$(fake_save notkept | grep -o 'FAIL:[0-9]*')" "FAIL:1"
 	t "save: put back while loading is a WARN" "$(fake_save loading | grep -o 'WARN:[0-9]*\|FAIL:[0-9]*' | tr '\n' ' ')" "WARN:1 "
 	t "save: a copy that came back from the save fails" "$(fake_save saved | grep -o 'FAIL:[0-9]*')" "FAIL:1"
 	t "save: a game that goes down at the save stops the run" "$(fake_save crash | grep -o 'FAIL:[0-9]*')" "FAIL:2"

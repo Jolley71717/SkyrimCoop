@@ -499,6 +499,29 @@ TEST("downed rules: a bleedout camera with nobody down is ended after a second, 
 	CHECK(!self.Frame(down, t + 20s).fixCamera);
 }
 
+TEST("downed rules: a bleedout camera that stays is ended three times at most, then said once and left")
+{
+	DownRules::Self self;
+	auto            t = Steady::now();
+	auto            facts = Standing();
+	facts.bleedCamera = true;
+	int fixes = 0, stuck = 0;
+	for (int s = 0; s <= 60; ++s) {
+		const auto step = self.Frame(facts, t + std::chrono::seconds{ s });
+		fixes += step.fixCamera;
+		stuck += step.cameraStuck;
+	}
+	CHECK(fixes == DownRules::CAMERA_TRIES);
+	CHECK(stuck == 1);
+	CHECK(self.counts.cameraFixes == static_cast<std::uint64_t>(DownRules::CAMERA_TRIES));
+	CHECK(self.counts.camerasStuck == 1);
+	// It ended, then came again: a new stray, its tries anew.
+	auto clear = Standing();
+	CHECK(!self.Frame(clear, t + 61s).fixCamera);
+	CHECK(!self.Frame(facts, t + 62s).fixCamera);
+	CHECK(self.Frame(facts, t + 64s).fixCamera);
+}
+
 TEST("downed rules: 2000 random frames never leave us down past the bleed-out with nobody acting, nor with our flag on alone and up")
 {
 	std::mt19937 rng{ 7 };

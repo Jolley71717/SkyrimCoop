@@ -31,6 +31,7 @@
 #include "game/StandInPeace.h"
 #include "game/StandInRules.h"
 #include "game/StateBuffer.h"
+#include "game/ThroughSave.h"
 #include "game/VtableHook.h"
 #include "game/Water.h"
 
@@ -252,6 +253,12 @@ namespace RemotePlayers
 			bool                                faceGivenUp = false;
 			std::uint64_t                       faceRemakes = 0;
 			Clock::time_point                   faceRemakeAfter{};
+			// Its face tint (Face::Tint, the dark face's fix): the colour it is given, when it is next looked at (its 3D may
+			// be built again), the face materials given it and whether that was said.
+			std::uint32_t                       tintColor = 0;
+			Clock::time_point                   tintAt{};
+			std::uint64_t                       tintsSet = 0;
+			bool                                tintSaid = false;
 			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
 			StandInRules::EquipNudge equipNudge;  // an equip whose model load stays pending, finished the game's own way
 			// Frames (not asks) that told it again, as the game's own update would: one slow draw counts dozens (under lock).
@@ -426,6 +433,68 @@ namespace RemotePlayers
 		};
 		std::vector<Taken>      takenForSave;
 		std::vector<Taken>      namedByLoad;
+
+		// What stays in the world through the save under way, with the engine's temporary flag until the next frame
+		// (ThroughSave.h), and its counts: stand-ins kept so (all saves, and the last), those taken out all the same
+		// (seated, riding, out of a cell, the book full), and flags taken off after.
+		ThroughSave::Book throughSave;
+		std::uint64_t     keptThroughSaves = 0;
+		std::uint64_t     keptLastSave = 0;
+		std::uint64_t     notKeptForSave = 0;
+		std::uint64_t     flagsTakenOff = 0;
+
+		// BGSSaveLoadGame::RemoveChanges(form id) (+617030, id 35584): the form's entry goes from both change maps, so the
+		// save's write (+618260) has nothing of it to write.
+		void RemoveChanges(RE::FormID a_id)
+		{
+			const auto changes = RE::BGSSaveLoadGame::GetSingleton();
+			if (!changes || a_id == 0) {
+				return;
+			}
+			using func_t = void(RE::BGSSaveLoadGame*, RE::FormID);
+			static REL::Relocation<func_t> func{ REL::RelocationID(0, 35584) };  // +617030
+			func(changes, a_id);
+		}
+
+		// A form of ours (a stand-in, the copy of its preset it stands on) kept out of the save under way while it stays in
+		// the world: the temporary bit first (from here on the engine adds no record for it, +616CE0), then the record it
+		// has goes. False when it is not kept so (the book full, or the bit is the engine's own).
+		bool KeepOutOfSave(RE::TESForm* a_form)
+		{
+			if (!a_form) {
+				return false;
+			}
+			if (throughSave.Has(a_form)) {
+				return true;
+			}
+			const auto flags = throughSave.Keep(a_form->GetFormID(), a_form, a_form->formFlags);
+			if (!flags) {
+				return false;
+			}
+			a_form->formFlags = *flags;
+			RemoveChanges(a_form->GetFormID());
+			return true;
+		}
+
+		// The temporary bit off every form kept through the last save that is still the same form under its id. Once the
+		// save is written: at the next frame, the next save's start, a load.
+		void TakeFlagsOff()
+		{
+			if (throughSave.Empty()) {
+				return;
+			}
+			const auto kept = throughSave.Size();
+			const auto back = throughSave.TakeBack([](std::uint32_t a_id) -> const void* { return RE::TESForm::LookupByID(a_id); });
+			for (const auto& entry : back) {
+				// The same form as it was kept (TakeBack compared it): only its flags are written.
+				auto* const form = static_cast<RE::TESForm*>(const_cast<void*>(entry.form));
+				form->formFlags = ThroughSave::Without(form->formFlags);
+			}
+			flagsTakenOff += back.size();
+			if (back.size() != kept) {
+				logs::warn("Save: {} of the {} form(s) kept through the save are no longer there after it", kept - back.size(), kept);
+			}
+		}
 		bool                    hooked = false;         // the Character update is ours: without it, no stand-in is placed
 		// Stand-ins taken away because their friend's status said travelling, statuses that said it past
 		// SpaceRules::TRAVEL_HIDES_FOR, stand-ins moved into the cell under them, and ones taken away with no 3D (main thread).
@@ -1960,9 +2029,18 @@ namespace RemotePlayers
 						logs::warn("Players: stand-in {:08X} was disabled {} s ago and still has its 3D; left disabled, not deleted", a_grave.id,
 							std::chrono::duration_cast<std::chrono::seconds>(*facts.sinceDisabled).count());
 					} else if (a_save && !a_grave.disabledAt) {
-						logs::info("Players: stand-in {:08X} is still loading its 3D: left as it is for this save (the co-save names it)", a_grave.id);
+						logs::info("Players: stand-in {:08X} is still loading its 3D: kept out of this save, deleted after it (the co-save names it too)", a_grave.id);
 					}
 					break;
+				}
+				if (a_save && !a_grave.deleted) {
+					// On its way out, it is kept out of the save as one that stays is (ThroughSave.h): the save holds nothing
+					// of it, whatever step it is at, even one still loading its 3D, and it goes on its way out after the
+					// save. Its base is left as it is (a copy's head may still be built from it on a job thread).
+					const auto base = actor->GetObjectReference();
+					if (KeepOutOfSave(actor.get()) && (!Face::PresetOf(base) || KeepOutOfSave(base))) {
+						return false;
+					}
 				}
 				if (a_save) {
 					// The save holds it on its preset, whatever step it is at. One still loading its 3D (never disabled)
@@ -2197,6 +2275,30 @@ namespace RemotePlayers
 				base->GetFormID(), preset->GetFormID(), FaceRules::FitName(fit), a_at.x, a_at.y, a_at.z, a_at.cell ? a_at.cell : a_at.worldspace);
 		}
 
+		// A stand-in's face tint, once its head is built and every TINT_EVERY after (its 3D may be built again): the
+		// friend's skin tone on a copy that shows their face, the neutral grey on its preset's own face (FaceRules::
+		// FaceTintColor). The engine gives a head built at run time no tint of its own (the dark face).
+		constexpr auto TINT_EVERY = 1s;
+		void TintStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
+		{
+			if (a_now < a_remote.tintAt || !a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
+				return;
+			}
+			a_remote.tintAt = a_now + TINT_EVERY;
+			const bool onCopy = a_remote.copy && a_remote.face && a_actor->GetActorBase() == a_remote.copy;
+			a_remote.tintColor = onCopy ? FaceRules::FaceTintColor(*a_remote.face) : FaceRules::TINT_GREY;
+			const auto tinted = Face::Tint(a_actor, a_remote.tintColor);
+			a_remote.tintsSet += tinted.set;
+			if (tinted.set > 0) {
+				logs::info("Face: player {}'s stand-in {:08X} given its face tint {:08X} ({}; {} of {} face material(s), which had {})", a_id, a_remote.standInId, a_remote.tintColor,
+					onCopy ? "their skin tone" : "the neutral grey", tinted.set, tinted.materials, tinted.was);
+				a_remote.tintSaid = true;
+			} else if (!tinted.made && !a_remote.tintSaid) {
+				logs::warn("Face: no face tint texture of colour {:08X} for player {}'s stand-in {:08X}; its face is drawn as the engine left it", a_remote.tintColor, a_id, a_remote.standInId);
+				a_remote.tintSaid = true;
+			}
+		}
+
 		// A placed stand-in's face: placed again (no sooner than FACE_REMAKE_COOL after the last time) when the face it
 		// should show is not the one it was placed for (a face came, changed, or was given up), and its head watched while
 		// it stands on a copy (FaceRules::Watch): built again once, then its friend's face given up for the session when
@@ -2212,6 +2314,7 @@ namespace RemotePlayers
 				TakeAway(a_id, a_remote, "their face changed");
 				return true;
 			}
+			TintStep(a_id, a_remote, a_actor, a_now);
 			if (!a_remote.copy) {
 				return false;
 			}
@@ -2775,11 +2878,13 @@ namespace RemotePlayers
 
 	void TendGraveyard()
 	{
+		TakeFlagsOff();  // the save is written by the next frame: what stayed through it loses the temporary flag first
 		Tend(false);
 	}
 
 	void ForgetStandIns()
 	{
+		TakeFlagsOff();  // before anything is handed to the load: no form of ours keeps the temporary flag into it
 		drive.Clear();
 		ActorEngine::Clear();
 		Face::ForgetCopies();  // a load may free the copies made before it: new ones are made
@@ -2811,21 +2916,52 @@ namespace RemotePlayers
 	void BeforeSave()
 	{
 		takenForSave.clear();
+		TakeFlagsOff();  // a flag an earlier save left (no frame ran since) comes off first
+		keptLastSave = 0;
 		std::size_t taken = 0;
+		std::size_t kept = 0;
 		for (auto& [id, remote] : players) {
-			if (remote.standInId != 0) {
-				TakeAway(id, remote, "a save is written");
-				++taken;
+			if (remote.standInId == 0) {
+				continue;
 			}
+			// One standing in a cell stays where it is, drawn, kept out of the save all the same (ThroughSave.h): taken out
+			// and placed anew, the friend vanished at every save. One still loading its 3D stays too and finishes after.
+			const auto       actor = remote.standIn.get();
+			const bool       there = actor && actor->GetFormID() == remote.standInId && !actor->IsDeleted();
+			const ThroughSave::StandIn facts{
+				.there = there,
+				.disabled = there && actor->IsDisabled(),
+				.anchored = there && actor->GetParentCell() != nullptr,
+				.seated = there && Furniture::Held(actor.get()),
+				.riding = there && (Riding::Seated(actor.get()) || Riding::Boarding(actor.get())),
+			};
+			if (ThroughSave::Stays(facts)) {
+				const auto base = actor->GetObjectReference();
+				// The stand-in first, then the copy of its preset it stands on (its friend's face), so the save names neither.
+				if (KeepOutOfSave(actor.get()) && (!Face::PresetOf(base) || KeepOutOfSave(base))) {
+					++kept;
+					++keptLastSave;
+					++keptThroughSaves;
+					// Named in the co-save all the same: should a save ever hold it, a load of that save removes it.
+					takenForSave.push_back({ actor->GetFormID(), Face::PresetOf(base) ? Face::PresetOf(base)->GetFormID() : (base ? base->GetFormID() : 0) });
+					logs::info("Players: player {}'s stand-in {:08X} stays in the world through the save, kept out of it", id, remote.standInId);
+					continue;
+				}
+			}
+			++notKeptForSave;
+			logs::info("Players: player {}'s stand-in {:08X} is taken out for the save (there={} disabled={} in a cell={} seated={} riding={})", id, remote.standInId, facts.there,
+				facts.disabled, facts.anchored, facts.seated, facts.riding);
+			TakeAway(id, remote, "a save is written");
+			++taken;
 		}
 		// And any other placed preset actor (one an earlier save brought back that a sweep missed): none is saved.
 		for (const auto actor : SweepWanted() ? PresetActors() : std::vector<RE::Actor*>{}) {
-			if (!actor->IsDisabled() && !InGraveyard(actor->GetFormID())) {
+			if (!actor->IsDisabled() && !InGraveyard(actor->GetFormID()) && !throughSave.Has(actor)) {
 				SendOut(actor, {});
 				++taken;
 			}
 		}
-		// Each is disabled now, so none stands in the world the save is made of; none is deleted in the same frame
+		// Each taken out is disabled now, and kept out of the save while it goes; none is deleted in the same frame
 		// (Retire.h: that crashed both games). Those disabled a while ago are deleted now; the others a second after the
 		// save, and the co-save names them all, so a load of this save removes any it kept.
 		Tend(true);
@@ -2836,7 +2972,8 @@ namespace RemotePlayers
 			}
 		}
 		if (taken > 0 || !takenForSave.empty() || !players.empty()) {
-			logs::info("Save: {} stand-in(s) taken out of the world before the save, {} named in the co-save; placed again after", taken, takenForSave.size());
+			logs::info("Save: {} stand-in(s) stay in the world through the save, kept out of it; {} taken out (placed again after); {} named in the co-save; {} form(s) with the temporary flag until the next frame",
+				kept, taken, takenForSave.size(), throughSave.Size());
 		}
 	}
 
@@ -3264,9 +3401,9 @@ namespace RemotePlayers
 			deleted += grave.deleted ? 1 : 0;
 			held += !grave.deleted && grave.heldNow ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={} held={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} {}",
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={} held={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} keptThroughSave={} keptLastSave={} notKeptForSave={} savingFlags={} flagsTakenOff={} {}",
 			players.size(), standIns.load(), graveyard.size(), disabled, deleted, held, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), pitchesDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
-			recelled, recelledMounts, no3dTaken, ActorEngine::Describe());
+			recelled, recelledMounts, no3dTaken, keptThroughSaves, keptLastSave, notKeptForSave, throughSave.Size(), flagsTakenOff, ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
 		// rig's `forms` step checks an item is on the actor). Read before the lock: the game's inventory has its own.
@@ -3405,8 +3542,8 @@ namespace RemotePlayers
 
 	std::string Faces(const std::function<std::uint32_t(const Protocol::PlayerFace&)>& a_sessionHash)
 	{
-		std::string out = std::format("facesGivenUp={} oursGivenUp={} presetsPutBack={} presetsNamed={} putBackLoading={} heldForCell={} oursRepaired={}", facesGivenUp, oursGivenUp,
-			presetsPutBack, presetsNamed, putBackLoading, heldForCell, oursRepaired ? 1 : 0);
+		std::string out = std::format("facesGivenUp={} oursGivenUp={} presetsPutBack={} presetsNamed={} putBackLoading={} heldForCell={} oursRepaired={} {}", facesGivenUp, oursGivenUp,
+			presetsPutBack, presetsNamed, putBackLoading, heldForCell, oursRepaired ? 1 : 0, Face::DescribeTints());
 		for (const auto& [id, remote] : players) {
 			const auto actor = remote.standIn.get();
 			const bool here = actor && actor->GetFormID() == remote.standInId;
@@ -3415,6 +3552,12 @@ namespace RemotePlayers
 				remote.face ? std::format("{:08X}", FaceRules::Hash(*remote.face)) : std::string{ "none" }, remote.face && a_sessionHash ? a_sessionHash(*remote.face) : 0u, remote.facesIn, FaceRules::FitName(remote.fit), remote.standInId,
 				on ? on->GetFormID() : 0u, remote.base ? remote.base->GetFormID() : 0u, remote.copy ? remote.copy->GetFormID() : 0u, remote.faceShown,
 				here && remote.copy && on == remote.copy ? 1 : 0, here && Face::HasHead(actor.get()) ? 1 : 0, remote.watch.State(), remote.faceGivenUp ? 1 : 0, remote.faceRemakes);
+			// Its face tint as its 3D has it now: the face materials with ours of the colour it was given, of all of them, and
+			// what one without it has (the dark face: a head built at run time gets none of its own).
+			{
+				const auto tint = here ? Face::TintShown(actor.get(), remote.tintColor) : Face::Tinted{};
+				out += std::format(" tint={:08X} tintShown={}/{} tintOther={} tintsSet={}", remote.tintColor, tint.set, tint.materials, tint.was.empty() ? "-" : tint.was, remote.tintsSet);
+			}
 			// What its built head shows, read from its 3D: the copy's head parts under its face node, none of the preset's
 			// the copy left out, its hair the colour that came. Then what the copy holds against what came (all equal when
 			// the face went on the form whole; it says nothing of what the engine built from it).

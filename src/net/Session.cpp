@@ -666,7 +666,7 @@ namespace Session
 				if (const auto read = Face::Read()) {
 					const bool editing = Face::Editing();
 					if (editing && !faceSettle.Editing()) {
-						logs::info("Session: a face editor is open: our face is sent when it closes");
+						logs::info("Session: {}: our face is sent when it closes", Face::FaceEditorOpen() ? "a face editor is open" : "a menu that pauses the game is open");
 					}
 					if (const auto face = faceSettle.Next(*read, sentFace, editing)) {
 						Send(Protocol::Encode(*face), true);

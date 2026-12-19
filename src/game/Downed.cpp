@@ -184,10 +184,20 @@ namespace Downed
 				logs::info("Downed: our player is up again (phase {})", DownRules::PhaseName(self.Now()));
 			}
 			if (a_step.fixCamera) {
-				logs::warn("Downed: the camera stayed in its bleedout view with nobody down: put back in third person ({} so far)", self.counts.cameraFixes);
+				logs::warn("Downed: the camera stayed in its bleedout view with nobody down: ended as the engine ends it ({} so far)", self.counts.cameraFixes);
 				if (const auto camera = RE::PlayerCamera::GetSingleton()) {
-					camera->ForceThirdPerson();
+					// The engine's own end of the bleedout camera (+8F9EB0), what SetLifeState (+693200) calls when the
+					// player's bleedout ends: from the bleedout view it tweens back to the view it came from. Not
+					// PlayerCamera::ForceThirdPerson (+8F8F40): that returns at once when the camera's state is third
+					// person or above (its id above 8; bleedout is 11), so it never left this view and the warning came
+					// every 2 s.
+					using end_t = void(RE::PlayerCamera*, bool);
+					static REL::Relocation<end_t> endBleedout{ REL::RelocationID(0, 50824) };  // +8F9EB0
+					endBleedout(camera, false);
 				}
+			}
+			if (a_step.cameraStuck) {
+				logs::warn("Downed: the camera is still in its bleedout view with nobody down after {} ends: left alone", DownRules::CAMERA_TRIES);
 			}
 			(void)a_now;
 		}
@@ -347,10 +357,10 @@ namespace Downed
 		const auto now = Clock::now();
 		const auto& c = self.counts;
 		std::string out = std::format("phase={} said={} secondsLeft={} oursOn={} essential={} noRecovery={} lifeState={} downs={} helped={} helpsRefused={} gotUp={} upElsewise={} flagless={} standUps={} bledOut={}"
-									  " neverUp={} kills={} cameraFixes={} helpsIn={} helpsSent={} downsHeard={} kneels={} kneelsTurnedAway={}",
+									  " neverUp={} kills={} cameraFixes={} camerasStuck={} helpsIn={} helpsSent={} downsHeard={} kneels={} kneelsTurnedAway={}",
 			DownRules::PhaseName(self.Now()), DownRules::SaidName(self.Says()), self.SecondsLeft(now), oursOn ? 1 : 0,
 			player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential) ? 1 : 0, player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery) ? 1 : 0, state ? std::to_underlying(state->GetLifeState()) : 0u,
-			c.downs, c.helped, c.helpsRefused, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, helpsIn, helpsSent, downsHeard, kneels,
+			c.downs, c.helped, c.helpsRefused, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, c.camerasStuck, helpsIn, helpsSent, downsHeard, kneels,
 			kneelsTurnedAway);
 		// Our player's health now, and its most: a down read beside what took it (`damage ours`).
 		if (const auto values = player ? player->AsActorValueOwner() : nullptr) {

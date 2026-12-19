@@ -44,6 +44,7 @@ namespace DownRules
 	inline constexpr auto  KILL_RETRY = 2s;           // a kill the game did not take is tried again
 	inline constexpr auto  CAMERA_STRAY = 1s;         // a bleedout camera with nobody down this long is ended
 	inline constexpr auto  CAMERA_RETRY = 2s;
+	inline constexpr int   CAMERA_TRIES = 3;          // ends asked for one stray camera; then it is said once and left
 	inline constexpr auto  SAY_EVERY = 5s;            // a down is said again (its seconds left) this often
 	inline constexpr int   REMIND_AT[] = { 30, 10 };  // seconds left told to the downed player (when the bleed-out is longer)
 
@@ -118,6 +119,7 @@ namespace DownRules
 		bool kill = false;
 		bool gotUp = false;
 		bool fixCamera = false;         // end a bleedout camera nobody's down is in
+		bool cameraStuck = false;       // CAMERA_TRIES ends did not take: said once, left alone
 		bool say = false;               // tell the others our down now (Said)
 		int  remind = 0;                // tell our player this many seconds are left (0: nothing)
 	};
@@ -135,6 +137,7 @@ namespace DownRules
 		std::uint64_t neverUp = 0;      // get-ups that never happened: ended in the bleed-out's death
 		std::uint64_t kills = 0;        // kills asked (retries included)
 		std::uint64_t cameraFixes = 0;
+		std::uint64_t camerasStuck = 0; // stray cameras CAMERA_TRIES ends did not end
 	};
 
 	class Self
@@ -256,14 +259,25 @@ namespace DownRules
 				}
 				break;
 			}
-			// A bleedout camera with nobody down in it (a get-up by any path that left it, a knock-down's): ended.
+			// A bleedout camera with nobody down in it (a get-up by any path that left it, a knock-down's): ended. The
+			// engine ends it only when the life state leaves bleedout (SetLifeState +693200 calls the camera's end, +8F9EB0),
+			// and that end does nothing while the camera is still in its transition into the bleedout view, which then lands
+			// with nobody down. A few ends at most; one that does not take is said once and left (no warning every 2 s).
 			if (a_facts.bleedCamera && !a_facts.down && !a_facts.dead) {
 				if (!strayCameraSince) {
 					strayCameraSince = a_now;
+					cameraTries = 0;
 				} else if (a_now - *strayCameraSince >= CAMERA_STRAY && (!cameraFixAt || a_now - *cameraFixAt >= CAMERA_RETRY)) {
 					cameraFixAt = a_now;
-					++counts.cameraFixes;
-					step.fixCamera = true;
+					if (cameraTries < CAMERA_TRIES) {
+						++cameraTries;
+						++counts.cameraFixes;
+						step.fixCamera = true;
+					} else if (cameraTries == CAMERA_TRIES) {
+						++cameraTries;
+						++counts.camerasStuck;
+						step.cameraStuck = true;
+					}
 				}
 			} else {
 				strayCameraSince.reset();
@@ -356,6 +370,7 @@ namespace DownRules
 		std::optional<Clock::time_point> standUpAt;
 		std::optional<Clock::time_point> strayCameraSince;
 		std::optional<Clock::time_point> cameraFixAt;
+		int                              cameraTries = 0;  // ends asked for the stray camera now
 	};
 
 	// ---- helping a friend up ----
