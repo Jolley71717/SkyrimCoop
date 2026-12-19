@@ -42,6 +42,8 @@
 TALK_CELL=${TALK_CELL:-RiverwoodSleepingGiantInn}  # an interior with people to talk with, near the coc marker
 TALK_WAIT=${TALK_WAIT:-15}                         # s: a greeting, a line's way to the other game, a topic's answer
 TALK_NEAR=${TALK_NEAR:-110}                        # units: the walk up to the NPC ends this near
+TALK_WALK=${TALK_WALK:-35}                         # s at most: the walk up (f14: the NPC 900 u off, on its way to a chair; 20 s at 0.3 ended 525 u short)
+TALK_WALK_SPEED=${TALK_WALK_SPEED:-0.6}            # the walk up's speed
 TALK_AIM_WAIT=${TALK_AIM_WAIT:-10}                 # s at most: for the right stick to bring the camera onto the NPC
 TALK_AIM_OFF=${TALK_AIM_OFF:-8}                     # degrees: the camera on the NPC's chest, either way, within this (as damage.sh)
 TALK_PICK_WAIT=${TALK_PICK_WAIT:-3}                 # s: for a press in the menu to send a topic, before the next try
@@ -91,7 +93,7 @@ talk_open() {
 	local who=$1 npc=$2 r rc=0 aim
 	dc "$who" "lookat stop" >/dev/null
 	stand_up "$who" || rig_fault input "$who: stands up before it talks (a sneak's activation opens pockets)" "the left stick press did not take: $(stand_why "$who")"
-	path_to "$who" "$npc" 0.3 "$TALK_NEAR" 20 || rc=$?  # on the navmesh, then the pad
+	path_to "$who" "$npc" "$TALK_WALK_SPEED" "$TALK_NEAR" "$TALK_WALK" || rc=$?  # on the navmesh, then the pad
 	if [ "$rc" != 2 ]; then
 		# f13b: after a pathto (the AI-driven walk) the crosshair stayed on nothing (on=none) though the camera was on the
 		# NPC, and the a opened nothing; in f12 the pad's walkto ended every walk-up and the a opened the menu each time. So
