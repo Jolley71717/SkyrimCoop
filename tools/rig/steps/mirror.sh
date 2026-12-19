@@ -277,5 +277,5 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "inline: off in self-tests" "$(MIRROR_INLINE=0 mirror_inline echo ran)" ""
 	t "inline: on in a run" "$(MIRROR_INLINE=1 mirror_inline echo ran)" ran
 	t "inline: off by default with no VM" "$(VM_SSH=selftest-no-vm bash -c ". '$RIG/steps/mirror.sh' 2>/dev/null; echo \$MIRROR_INLINE")" 0
-	rm -rf "$d"; exit $bad
+	rm -rf "$d"; [ $bad = 0 ] && echo "mirror.sh selftest: all ok"; exit $bad
 fi
