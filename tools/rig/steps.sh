@@ -681,13 +681,19 @@ leg_target() {
 # Call it in this shell, not in $(): it keeps the time. The pad's reply is in SPRINT_REPLY, empty when nothing was pressed;
 # SPRINT_PRESSES counts the presses (move_leg zeroes it for each sprint leg).
 SPRINT_PRESSED=0; SPRINT_PRESSES=0; SPRINT_REPLY=""; SPRINT_DIR=${SPRINT_DIR:-20}
+# fv <var> <key> <reply> and xyzv <var> <prefix> <reply>: field and xyz into a variable, in this shell. In a move leg's
+# sample loop each $(field) is a fork of ~60 ms in Git Bash: twelve of them made a row ~1.2 s, so a sprint leg of ~1250 u
+# had 3 rows and a run of ~950 u had 3 (full-19, 2026-12-19: the sprint legs' "too few sprinting samples" and leg 2's
+# foot swing judged on 3 rows). The pair of dc calls is all a row costs now.
+fv() { local re="(^| )$2=([^ ]*)"; if [[ $3 =~ $re ]]; then printf -v "$1" '%s' "${BASH_REMATCH[2]}"; else printf -v "$1" '%s' ""; fi; }
+xyzv() { local re="$2\\(([-0-9.]*),([-0-9.]*),([-0-9.]*)\\)"; if [[ $3 =~ $re ]]; then printf -v "$1" '%s %s %s' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"; else printf -v "$1" '%s' ""; fi; }
 sprint_press() {
 	SPRINT_REPLY=""
 	local now=${EPOCHREALTIME/[.,]/}; now=$((now / 1000))
-	[ "$(field graphSprint "$2")" = 1 ] && return 0
-	[ "$(field sprintAsked "$2")" = 1 ] && return 0   # the toggle is on already: a press now would turn it off again
-	_cmp "$(field speed "$2")" '>' 100 || return 0
-	local dir; dir=$(field dir "$2")
+	local gs sa spd dir; fv gs graphSprint "$2"; fv sa sprintAsked "$2"; fv spd speed "$2"; fv dir dir "$2"
+	[ "$gs" = 1 ] && return 0
+	[ "$sa" = 1 ] && return 0   # the toggle is on already: a press now would turn it off again
+	spd=${spd%%.*}; [[ $spd =~ ^-?[0-9]+$ ]] && [ "$spd" -gt 100 ] || return 0
 	[[ $dir =~ ^[0-9]+$ ]] && [ "$dir" -gt "$SPRINT_DIR" ] && [ "$dir" -lt $((256 - SPRINT_DIR)) ] && return 0
 	[ $((now - SPRINT_PRESSED)) -ge 700 ] || return 0
 	SPRINT_PRESSED=$now; SPRINT_PRESSES=$((SPRINT_PRESSES + 1))
@@ -701,6 +707,11 @@ move_leg() {
 	p0=$(pos_of "$mover"); [ -n "$p0" ] || { rig_broken game "$label: the walk" "$mover's player has no place ($(dc "$mover" where | cut -c1-80))"; return; }
 	read -r tx ty < <(leg_target "$dx" "$dy" "$p0")
 	want=$(dist2 "$p0" "$tx $ty 0")
+	# a leg that starts near its end has nothing to judge: full-19 (2026-12-19) began host leg 1 132 u from its end, the
+	# player stopped 95 u short (radius 60) and the run's two rig faults stopped the round. Such a leg is passed over.
+	if is_num "$want" && [ "$want" -lt "${MIN_LEG_U:-300}" ]; then
+		echo "     $label: passed over: it starts $want u from its end (under ${MIN_LEG_U:-300} u), nothing to judge"; return
+	fi
 	if [ "$how" = sprint ]; then dc "$mover" "lookat $tx $ty" >/dev/null; sleep 3; dc "$mover" 'lookat stop' >/dev/null; fi   # faces the way first: no turn in it
 	r=$(dc "$mover" "walkto $tx $ty $speed $radius 60")
 	[[ $r == walking* ]] || { rig_broken input "$label: the walk" "$mover's walkto refused: $r"; return; }
@@ -713,8 +724,11 @@ move_leg() {
 			sprint_press "$mover" "$mp"; r=$SPRINT_REPLY
 			[[ -z $r || $r == button* ]] || { still "$mover"; rig_broken input "$label: the sprint" "$mover's pad refused lb: $r"; return; }
 		fi
-		m=$(xyz 'pos=' "$mp"); s=$(xyz ' at=' "$sp"); m=${m:-"  "}; s=${s:-"  "}   # a missing place keeps its three columns
-		echo "$k,${m// /,},$(field speed "$mp"),${s// /,},$(field graphSpeed "$sp"),$(field graphSprint "$mp"),$(field shown "$sp"),$(field stride "$sp"),$(field sprintAsked "$mp"),$(field dir "$mp"),$(field stamina "$mp")" >> "$f"
+		xyzv m 'pos=' "$mp"; xyzv s ' at=' "$sp"; m=${m:-"  "}; s=${s:-"  "}   # a missing place keeps its three columns
+		local c1 c2 c3 c4 c5 c6 c7 c8 c9
+		fv c1 speed "$mp"; fv c2 graphSpeed "$sp"; fv c3 graphSprint "$mp"; fv c4 shown "$sp"; fv c5 stride "$sp"
+		fv c6 sprintAsked "$mp"; fv c7 dir "$mp"; fv c8 stamina "$mp"
+		echo "$k,${m// /,},$c1,${s// /,},$c2,$c3,$c4,$c5,$c6,$c7,$c8" >> "$f"
 		[ $((k % ask)) = 0 ] && { st=$(dc "$mover" walkto); [[ $st == "not walking"* ]] && break; }
 		[ "$pause" = 0 ] || sleep "$pause"
 	done
