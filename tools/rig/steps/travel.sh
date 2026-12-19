@@ -27,7 +27,9 @@
 #   7. The rider walks up to the driver and talks (talk.sh's talk_open: walkto, the crosshair on it, a), picks the
 #      carriage's own topic (`travel topics`: the open talk's topics, in the menu's order; the one that is
 #      CARRIAGE_TOPIC) with the pad (down, a; again while its list is not replaced by the destinations), then the first
-#      destination its quest offers (a topic of that quest that is in neither the first list nor CARRIAGE_NEVERMIND).
+#      destination its quest offers (a topic of that quest that is in neither the first list nor CARRIAGE_NEVERMIND),
+#      each press made once the menu shows its list and takes one (tv_ready: an a while a line plays only skips it),
+#      the destination picked again while the menu comes back on the destinations with no ride said.
 #   8. The ride is said (sent= up, its last= the map marker nearest where the carriage leaves the rider), and the
 #      friend is offered it, takes it with the key and arrives as in 4 and 5 (the rider stands at the carriage's spot,
 #      the friend at the marker nearest it: within CARRIAGE_TOGETHER).
@@ -49,8 +51,9 @@ CARRIAGE_TOPIC=${CARRIAGE_TOPIC:-00017EEF}   # the carriage's topic, "I'd like t
 CARRIAGE_NEVERMIND=${CARRIAGE_NEVERMIND:-000CDF54}  # its "never mind" (DIAL 000CDF54)
 CARRIAGE_GOLD=${CARRIAGE_GOLD:-200}          # gold given to the rider (rides cost 20 to 50)
 CARRIAGE_WAIT=${CARRIAGE_WAIT:-60}           # s: from the destination's pick to the ride said
-CARRIAGE_PICKS=${CARRIAGE_PICKS:-3}          # tries at the carriage topic (an a during the greeting ends the line)
+CARRIAGE_PICKS=${CARRIAGE_PICKS:-3}          # tries at the carriage topic and at its destination (an a while a line plays skips it)
 CARRIAGE_TOGETHER=${CARRIAGE_TOGETHER:-7000} # u: the rider (at the carriage's spot) from the friend (at the marker nearest it: MARKER_NEAR 6000)
+TALK_READY_WAIT=${TALK_READY_WAIT:-20}       # s: for the Dialogue Menu to show its list and take a press (the NPC's line done)
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
@@ -175,8 +178,24 @@ tv_way() {
 	tv_follow "$t" "$f" "$id" "fast travel" "$offers0" "$follows0" "$TRAVEL_TOGETHER"
 }
 
-# tv_choose <who> <i>: the pad's down i times, then a (the menu's first line is where the highlight starts)
-tv_choose() { local k; for ((k = 0; k < $2; k++)); do dc "$1" 'pad button down' >/dev/null; sleep 0.4; done; dc "$1" 'pad button a' >/dev/null; }
+# tv_ready <topics reply>: the Dialogue Menu shows its list and takes a press (shown=1 progress=1: the menu's movie,
+# TravelTogether's MenuState). Only then does an a pick a row: while the NPC's line plays (the movie's TOPIC_CLICKED or
+# SHOW_GREETING) an a only skips the line (SkipText, SE 1.7.104 +92AB30), and with progress off (ALLOW_PROGRESS_DELAY
+# after each change) it does nothing. The engine replaces its list (what `travel topics` lists) at the click (+92AB70 ->
+# +5EFB90), before the answer plays: f14 and f15 saw the destinations listed, pressed a on the first at once while the
+# driver still answered "I'd like to go to...", skipped that line, and the menu stood on the destinations, no pick made.
+# A plugin that does not say (no shown=, or ?) is taken as ready: the picks' tries are all there is then.
+tv_ready() {
+	local s p; s=$(field shown "$1"); p=$(field progress "$1")
+	{ [ "$s" = 1 ] || [ -z "$s" ] || [ "$s" = "?" ]; } && { [ "$p" = 1 ] || [ -z "$p" ] || [ "$p" = "?" ]; }
+}
+tv_menu_ready() { tv_ready "$(dc "$1" 'travel topics')"; }
+# tv_choose <who> <i>: once the menu takes a press (tv_ready, up to TALK_READY_WAIT), the pad's down i times, then a (the
+# menu's first line is where the highlight starts)
+tv_choose() {
+	local k; wait_until "$TALK_READY_WAIT" tv_menu_ready "$1" || true
+	for ((k = 0; k < $2; k++)); do dc "$1" 'pad button down' >/dev/null; sleep 0.4; done; dc "$1" 'pad button a' >/dev/null
+}
 # tv_dests <who> <quest> <the first list's topics...>: the carriage's destinations are listed: the branch topic gone (its
 # list replaced by the branch's own) and a topic of the quest there that the first list had not. f13b: the first list
 # had the carriage quest's 000C41D3 beside the branch topic, so "any other topic of the quest" was true before the pick
@@ -184,6 +203,14 @@ tv_choose() { local k; for ((k = 0; k < $2; k++)); do dc "$1" 'pad button down' 
 tv_dests() {
 	local tp; tp=$(dc "$1" 'travel topics')
 	! tv_topic_at "$tp" "$CARRIAGE_TOPIC" >/dev/null && tv_dest "$tp" "$2" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND" "${@:3}" >/dev/null
+}
+# tv_rode <who> <sent wanted> <quest> <the first list's topics...>: the ride is said (sent= up to that), or the pick did
+# not take: the menu is back on the destinations and takes a press (tv_ready), to be picked again
+tv_rode() {
+	local tp
+	tv_ge "$1" sent "$2" && return 0
+	tp=$(dc "$1" 'travel topics')
+	tv_ready "$tp" && [[ $tp == topics=* ]] && ! tv_topic_at "$tp" "$CARRIAGE_TOPIC" >/dev/null && tv_dest "$tp" "$3" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND" "${@:4}" >/dev/null
 }
 # tv_topics <topics reply>: its topics' ids
 tv_topics() { local line; while IFS= read -r line; do field topic "$line"; done < <(tv_lines "$1"); }
@@ -224,9 +251,18 @@ tv_carriage() {
 	pass "$t: picks the carriage's topic (down $i, a; try $k)" "$(dc "$t" 'travel topics' | cut -c1-160)"
 	# shellcheck disable=SC2086
 	pick=$(tv_dest "$(dc "$t" 'travel topics')" "$q" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND" $top)
-	tv_choose "$t" "${pick% *}"
-	if wait_until "$CARRIAGE_WAIT" tv_ge "$t" sent $((sent0 + 1)); then pass "$t: rides the carriage (topic ${pick#* }); its ride is said" "$(tv_n "$t" last)"
-	else rig_fault input "$t: rides the carriage (topic ${pick#* })" "no trip said: $(dc "$t" travel | cut -c1-200); talk: $(dc "$t" talk | cut -c1-120)"; talk_leave "$t" quiet; return 1; fi
+	# the destination's info starts the ride on its end (TIF__0009E65D, Skyrim.esm INFO 0009E65D: its one fragment is the
+	# info's end, VMAD flags 2, CarriageSystemScript.Travel: gold taken, then Game.FastTravel). A pick that did not take
+	# (the menu back on the destinations, taking a press) is made again, up to CARRIAGE_PICKS times.
+	for ((k = 1; k <= CARRIAGE_PICKS; k++)); do
+		tv_choose "$t" "${pick% *}"
+		sleep 3
+		# shellcheck disable=SC2086
+		wait_until "$CARRIAGE_WAIT" tv_rode "$t" $((sent0 + 1)) "$q" $top
+		tv_ge "$t" sent $((sent0 + 1)) && break
+	done
+	if wait_until "$CARRIAGE_WAIT" tv_ge "$t" sent $((sent0 + 1)); then pass "$t: rides the carriage (topic ${pick#* }, try $k); its ride is said" "$(tv_n "$t" last)"
+	else rig_fault input "$t: rides the carriage (topic ${pick#* }; $CARRIAGE_PICKS tries)" "no trip said: $(dc "$t" travel | cut -c1-200); talk: $(dc "$t" talk | cut -c1-120); topics: $(dc "$t" 'travel topics' | cut -c1-120)"; talk_leave "$t" quiet; return 1; fi
 	dest=$(tv_n "$t" last)
 	[[ $dest =~ ^[0-9A-F]{8}$ ]] || { fail "$t: its ride names a marker the others have" "last=$dest"; return 1; }
 	if wait_until "$TRAVEL_WAIT" tv_moved "$t" "$p0"; then pass "$t: the carriage takes it away" "$(dc "$t" where | cut -c1-80)"
@@ -289,6 +325,25 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	LIST=${TD/000185AD/000C41D3}; t "dests: a first-list topic is no destination; the next one is" "$(tv_dests vm 00017F01 000C41D3 && tv_dest "$LIST" 00017F01 00017EEF 000CDF54 000C41D3)" "1 000185AE"
 	LIST="$TD | i=3 topic=00017EEF quest=00017F01 edid=-"; t "dests: not while the branch topic is still listed" "$(tv_dests vm 00017F01 && echo yes || echo no)" no
 	LIST=$TD; t "dests: the branch's list" "$(tv_dests vm 00017F01 000C41D3 && echo yes || echo no)" yes
+	# the menu takes a press only with its list shown (shown=1 progress=1, TravelTogether's MenuState); an older plugin
+	# that does not say is taken as ready
+	t "ready: list shown, progress on" "$(tv_ready "topics=3 speaker=00013698 state=1 shown=1 progress=1 | i=0 topic=0009E64E quest=00017F01 edid=-" && echo yes || echo no)" yes
+	t "ready: not while the driver answers (TOPIC_CLICKED)" "$(tv_ready "topics=3 speaker=00013698 state=2 shown=0 progress=1 | i=0 topic=0009E64E quest=00017F01 edid=-" && echo yes || echo no)" no
+	t "ready: not with progress off" "$(tv_ready "topics=3 speaker=00013698 state=1 shown=1 progress=0" && echo yes || echo no)" no
+	t "ready: an older plugin (no shown=) is ready" "$(tv_ready "$TD" && echo yes || echo no)" yes
+	t "ready: a movie that does not say (?) is ready" "$(tv_ready "topics=0 speaker=0 state=? shown=? progress=?" && echo yes || echo no)" yes
+	# tv_rode: the ride said, or the menu back on the destinations taking a press (pick again); not while the line plays
+	SENT=0; dc() { case "$2" in travel) echo "key=F7 installed=1 sent=$SENT" ;; *) echo "$LIST" ;; esac; }
+	LIST="${TD/speaker=00013698/speaker=00013698 state=2 shown=0 progress=1}"; t "rode: not while the driver answers" "$(tv_rode vm 1 00017F01 000C41D3 && echo yes || echo no)" no
+	LIST="${TD/speaker=00013698/speaker=00013698 state=1 shown=1 progress=1}"; t "rode: back on the destinations: pick again" "$(tv_rode vm 1 00017F01 000C41D3 && echo yes || echo no)" yes
+	LIST="error: no talk is open"; t "rode: the menu gone, no ride said: wait on" "$(tv_rode vm 1 00017F01 000C41D3 && echo yes || echo no)" no
+	SENT=1; t "rode: the ride said" "$(tv_rode vm 1 00017F01 000C41D3 && echo yes || echo no)" yes
+	# tv_choose waits for the menu to take a press before it presses (the f14/f15 skip)
+	PRESSES=$d/presses; : >"$PRESSES"; echo 0 >"$d/asks"
+	dc() { case "$2" in 'travel topics') N=$(($(cat "$d/asks") + 1)); echo $N >"$d/asks"; if [ $N -lt 3 ]; then echo "topics=1 speaker=0 state=2 shown=0 progress=0"; else echo "topics=1 speaker=0 state=1 shown=1 progress=1"; fi ;;
+		'pad button'*) echo "$(cat "$d/asks") $2" >>"$PRESSES" ;; esac; }
+	tv_choose vm 1; t "choose: pressed only once the list is shown" "$(tr '\n' ',' <"$PRESSES")" "3 pad button down,3 pad button a,"
+	unset -f dc
 	unset -f dc
 
 	# Both games faked: each player's place, its trips and its offer. SHARE=1 is the mod at work (a trip heard is offered

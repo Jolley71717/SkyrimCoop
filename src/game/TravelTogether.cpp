@@ -218,9 +218,42 @@ namespace TravelTogether
 			}
 		}
 
+		// The Dialogue Menu's own state, as its movie has it (Interface/dialoguemenu.swf: class DialogueMenu, placed on
+		// _root as DialogueMenu_mc): shown=1 when its eMenuState is TOPIC_LIST_SHOWN (read from the class, not a number
+		// kept here), progress= its bAllowProgress. The movie decides what an accept press does: on the list shown it
+		// picks the row (GameDelegate "TopicClicked", +92AB70); while a line plays (TOPIC_CLICKED, SHOW_GREETING) it only
+		// skips the line ("SkipText", +92AB30 -> +5F0820); with progress off it does nothing. The engine replaces the
+		// topic list (MenuTopicManager's dialogueList) at the click, before the answer plays, so a new list in `topics` is
+		// not yet one a press can pick from: the menu shows it (ShowDialogueList) once the answer's line is done.
+		// "?" for what the movie does not hold.
+		std::string MenuState()
+		{
+			const auto ui = RE::UI::GetSingleton();
+			RE::GPtr<RE::IMenu> menu;
+			if (ui) {
+				menu = ui->GetMenu(RE::DialogueMenu::MENU_NAME);
+			}
+			RE::GPtr<RE::GFxMovieView> movie;
+			if (menu) {
+				movie = menu->uiMovie;
+			}
+			if (!movie) {
+				return " state=? shown=? progress=?";
+			}
+			RE::GFxValue state;
+			RE::GFxValue shownValue;
+			RE::GFxValue progress;
+			const bool  haveState = movie->GetVariable(&state, "_root.DialogueMenu_mc.eMenuState") && state.IsNumber();
+			const bool  haveShown = movie->GetVariable(&shownValue, "_global.DialogueMenu.TOPIC_LIST_SHOWN") && shownValue.IsNumber();
+			const bool  haveProgress = movie->GetVariable(&progress, "_root.DialogueMenu_mc.bAllowProgress") && progress.IsBool();
+			return std::format(" state={} shown={} progress={}", haveState ? std::format("{}", state.GetNumber()) : "?",
+				haveState && haveShown ? (state.GetNumber() == shownValue.GetNumber() ? "1" : "0") : "?",
+				haveProgress ? (progress.GetBool() ? "1" : "0") : "?");
+		}
+
 		// The open talk's topics in the menu's order (MenuTopicManager's dialogueList, the list the Dialogue Menu shows):
-		// each one's topic and quest, and the topic's editor ID where the game keeps one. No words: the rig picks a
-		// carriage driver's topic by its form.
+		// each one's topic and quest, and the topic's editor ID where the game keeps one, then the menu's own state
+		// (MenuState). No words: the rig picks a carriage driver's topic by its form.
 		std::string Topics()
 		{
 			const auto topics = RE::MenuTopicManager::GetSingleton();
@@ -241,7 +274,7 @@ namespace TravelTogether
 				list += std::format(" | i={} topic={:08X} quest={:08X} edid={}", n++, topic ? topic->GetFormID() : 0, quest ? quest->GetFormID() : 0,
 					edid && *edid ? edid : "-");
 			}
-			return std::format("topics={} speaker={:08X}{}", n, speaker ? speaker->GetFormID() : 0, list);
+			return std::format("topics={} speaker={:08X}{}{}", n, speaker ? speaker->GetFormID() : 0, MenuState(), list);
 		}
 
 		// Game.IsFastTravelControlsEnabled's answer (a script or scene can take fast travel away), on the Papyrus thread:
