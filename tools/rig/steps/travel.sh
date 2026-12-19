@@ -25,8 +25,8 @@
 #      `player.additem`, set-up: a ride costs gold).
 #   7. The rider walks up to the driver and talks (talk.sh's talk_open: walkto, the crosshair on it, a), picks the
 #      carriage's own topic (`travel topics`: the open talk's topics, in the menu's order; the one that is
-#      CARRIAGE_TOPIC) with the pad (down, a), then the first destination its quest offers (a topic of that quest that
-#      is neither CARRIAGE_TOPIC nor CARRIAGE_NEVERMIND).
+#      CARRIAGE_TOPIC) with the pad (down, a; again while its list is not replaced by the destinations), then the first
+#      destination its quest offers (a topic of that quest that is in neither the first list nor CARRIAGE_NEVERMIND).
 #   8. The ride is said (sent= up, its last= the map marker nearest where the carriage leaves the rider), and the
 #      friend is offered it, takes it with the key and arrives as in 4 and 5 (the rider stands at the carriage's spot,
 #      the friend at the marker nearest it: within CARRIAGE_TOGETHER).
@@ -48,6 +48,7 @@ CARRIAGE_TOPIC=${CARRIAGE_TOPIC:-00017EEF}   # the carriage's topic, "I'd like t
 CARRIAGE_NEVERMIND=${CARRIAGE_NEVERMIND:-000CDF54}  # its "never mind" (DIAL 000CDF54)
 CARRIAGE_GOLD=${CARRIAGE_GOLD:-200}          # gold given to the rider (rides cost 20 to 50)
 CARRIAGE_WAIT=${CARRIAGE_WAIT:-60}           # s: from the destination's pick to the ride said
+CARRIAGE_PICKS=${CARRIAGE_PICKS:-3}          # tries at the carriage topic (an a during the greeting ends the line)
 CARRIAGE_TOGETHER=${CARRIAGE_TOGETHER:-7000} # u: the rider (at the carriage's spot) from the friend (at the marker nearest it: MARKER_NEAR 6000)
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -166,11 +167,20 @@ tv_way() {
 
 # tv_choose <who> <i>: the pad's down i times, then a (the menu's first line is where the highlight starts)
 tv_choose() { local k; for ((k = 0; k < $2; k++)); do dc "$1" 'pad button down' >/dev/null; sleep 0.4; done; dc "$1" 'pad button a' >/dev/null; }
-tv_dests() { tv_dest "$(dc "$1" 'travel topics')" "$2" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND" >/dev/null; }
+# tv_dests <who> <quest> <the first list's topics...>: the carriage's destinations are listed: the branch topic gone (its
+# list replaced by the branch's own) and a topic of the quest there that the first list had not. f13b: the first list
+# had the carriage quest's 000C41D3 beside the branch topic, so "any other topic of the quest" was true before the pick
+# took and the rig picked 000C41D3, not a destination: no ride was ever asked for.
+tv_dests() {
+	local tp; tp=$(dc "$1" 'travel topics')
+	! tv_topic_at "$tp" "$CARRIAGE_TOPIC" >/dev/null && tv_dest "$tp" "$2" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND" "${@:3}" >/dev/null
+}
+# tv_topics <topics reply>: its topics' ids
+tv_topics() { local line; while IFS= read -r line; do field topic "$line"; done < <(tv_lines "$1"); }
 
 # tv_carriage <rider> <friend>: the rider takes the carriage, the friend follows
 tv_carriage() {
-	local t=$1 f=$2 w tp i q pick dest p0 sent0 offers0 follows0
+	local t=$1 f=$2 w tp i q k top pick dest p0 sent0 offers0 follows0
 	section "travel: the $t takes the carriage, the $f follows"
 	for w in "$f" "$t"; do
 		doors_run "$w: put at the carriage driver $CARRIAGE_DRIVER (console player.moveto: placement)" "$w" "console player.moveto $CARRIAGE_DRIVER" ran || return 1
@@ -189,12 +199,21 @@ tv_carriage() {
 		rig_setup state "$t: the driver offers the carriage's topic $CARRIAGE_TOPIC" "$(cut -c1-300 <<<"$tp")"; talk_leave "$t" quiet; return 1
 	fi
 	q=$(tv_quest_of "$tp" "$CARRIAGE_TOPIC")
-	tv_choose "$t" "$i"
-	if ! wait_until 10 tv_dests "$t" "$q"; then
-		rig_fault input "$t: picks the carriage's topic (down $i, a)" "the topics now: $(dc "$t" 'travel topics' | cut -c1-300)"; talk_leave "$t" quiet; return 1
+	top=$(tv_topics "$tp")
+	# an a while the driver's greeting still plays ends the line, not picks: the pick again (from the top: the first
+	# line), up to CARRIAGE_PICKS times, while the destinations are not listed
+	for ((k = 1; k <= CARRIAGE_PICKS; k++)); do
+		i=$(tv_topic_at "$(dc "$t" 'travel topics')" "$CARRIAGE_TOPIC") || break
+		tv_choose "$t" "$i"
+		wait_until 10 tv_dests "$t" "$q" $top && break
+	done
+	# shellcheck disable=SC2086
+	if ! tv_dests "$t" "$q" $top; then
+		rig_fault input "$t: picks the carriage's topic (down $i, a; $CARRIAGE_PICKS tries)" "the topics now: $(dc "$t" 'travel topics' | cut -c1-300)"; talk_leave "$t" quiet; return 1
 	fi
-	pass "$t: picks the carriage's topic (down $i, a)" "$(dc "$t" 'travel topics' | cut -c1-160)"
-	pick=$(tv_dest "$(dc "$t" 'travel topics')" "$q" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND")
+	pass "$t: picks the carriage's topic (down $i, a; try $k)" "$(dc "$t" 'travel topics' | cut -c1-160)"
+	# shellcheck disable=SC2086
+	pick=$(tv_dest "$(dc "$t" 'travel topics')" "$q" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND" $top)
 	tv_choose "$t" "${pick% *}"
 	if wait_until "$CARRIAGE_WAIT" tv_ge "$t" sent $((sent0 + 1)); then pass "$t: rides the carriage (topic ${pick#* }); its ride is said" "$(tv_n "$t" last)"
 	else rig_fault input "$t: rides the carriage (topic ${pick#* })" "no trip said: $(dc "$t" travel | cut -c1-200); talk: $(dc "$t" talk | cut -c1-120)"; talk_leave "$t" quiet; return 1; fi
@@ -252,6 +271,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "dest: the first of the quest's that is no other" "$(tv_dest "$TD" 00017F01 00017EEF 000CDF54)" "0 000185AD"
 	t "dest: never mind is never picked" "$(tv_dest "topics=1 speaker=0 | i=0 topic=000CDF54 quest=00017F01 edid=-" 00017F01 00017EEF 000CDF54 || echo none)" none
 	t "dest: the branch list is not a destination list" "$(tv_dest "$TP" 00017F01 00017EEF 000CDF54 || echo none)" none
+	# f13b's first list: the carriage quest's 000C41D3 beside its branch topic
+	T13='topics=2 speaker=00013698 | i=0 topic=00017EEF quest=00017F01 edid=DialogueCarriageBranchTopic | i=1 topic=000C41D3 quest=00017F01 edid=DialogueCarriageSystemLo'
+	t "topics: the first list's ids" "$(tv_topics "$T13" | tr '\n' ' ')" "00017EEF 000C41D3 "
+	dc() { echo "$LIST"; }
+	LIST=$T13; t "dests: f13b's first list is not the destinations" "$(tv_dests vm 00017F01 $(tv_topics "$T13") && echo yes || echo no)" no
+	LIST=${TD/000185AD/000C41D3}; t "dests: a first-list topic is no destination; the next one is" "$(tv_dests vm 00017F01 000C41D3 && tv_dest "$LIST" 00017F01 00017EEF 000CDF54 000C41D3)" "1 000185AE"
+	LIST="$TD | i=3 topic=00017EEF quest=00017F01 edid=-"; t "dests: not while the branch topic is still listed" "$(tv_dests vm 00017F01 && echo yes || echo no)" no
+	LIST=$TD; t "dests: the branch's list" "$(tv_dests vm 00017F01 000C41D3 && echo yes || echo no)" yes
+	unset -f dc
 
 	# Both games faked: each player's place, its trips and its offer. SHARE=1 is the mod at work (a trip heard is offered
 	# and the key follows it), 0 a mod that offers nothing; LAND=0 a fast travel the game never makes.
