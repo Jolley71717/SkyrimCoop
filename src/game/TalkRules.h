@@ -218,6 +218,21 @@ namespace TalkRules
 		return a_open == 0 || a_ended == 0 || a_open == a_ended;
 	}
 
+	// ---- the topic our player picks -----------------------------------------------------------------------------------
+
+	// Whether the topic read from the menu (MenuTopicManager::lastSelectedDialogue, a_at; its text a_text) is a new pick
+	// of our player's, to be sent as its line: a dialogue other than the one before (a_before), its text changed, or the
+	// same topic picked again (a_again: the NPC began the answer to it once more). The dialogue there is the manager's
+	// own copy of the row picked, made when the pick is played out (+5EFE90): the copy before is freed just ahead of the
+	// new one being made, so the new copy may sit at the old one's address; its text, or a_again, tells them apart then.
+	// A blank text is no line (a greeting's topic has none).
+	[[nodiscard]] inline bool NewPick(const void* a_at, const void* a_before, std::string_view a_text,
+		const std::optional<std::string>& a_textBefore, bool a_again)
+	{
+		const bool changed = a_at != a_before || (a_textBefore && a_text != *a_textBefore) || a_again;
+		return changed && !SubtitleTime::Blank(a_text);
+	}
+
 	// ---- the talker's side: the talk as the session hears of it ------------------------------------------------------
 
 	// Our player's talk with an NPC (its reference; 0: none), told to the session (Protocol::Talk): "on" when it starts

@@ -199,7 +199,7 @@ talk_way() {
 	if talk_pick "$t" "$p0"; then pass "$t: sends the topic its player picked (a)" "playerLines=$(talk_n "$t" playerLines) lastPicked=$(talk_n "$t" lastPicked)"
 		talk_heard "$t" "$w" "topic" topic "$ht0" "$sh0" && topicShown=1
 	elif ! talk_ge "$t" topicUnlisted $((tu0 + 1)) && ! talk_ge "$t" topicBusy $((tb0 + 30)); then rig_fault input "$t: sends the topic its player picked (a)" "$(dc "$t" talk | cut -c1-200)"
-	else fail "$t: sends the topic its player picked (a)" "the topic was not read: topicUnlisted=$(talk_n "$t" topicUnlisted) topicBusy=$(talk_n "$t" topicBusy) (the menu's lists or its lock are not as the plugin reads them)"; fi
+	else fail "$t: sends the topic its player picked (a)" "the topic was not read: topicUnlisted=$(talk_n "$t" topicUnlisted) topicBusy=$(talk_n "$t" topicBusy) (the menu's lastSelectedDialogue or its lock are not as the plugin reads them)"; fi
 	if wait_until "$TALK_WAIT" talk_ge "$t" said $((s0 + 1)); then pass "$t: sends $npc's answer" "said=$(talk_n "$t" said)"
 		talk_heard "$t" "$w" "NPC's answer" npc "$h0" $((sh0 + topicShown)) "$v0"
 	else warn "$t: sends $npc's answer" "no new line after the topic (one that opens a menu, or an answer with no words): $(dc "$t" talk | cut -c1-160)"; fi
@@ -332,7 +332,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# heard=/lastHeard= on the other; the talker's own topic is playerLines=/lastPicked= and heardTalker=/lastHeardTalker=.
 	# TOPIC=0: the topic is sent and never reaches the other. ANSWER=0: the topic's answer has no words (no line).
 	# STALE=1: a talk's start sends the NPC's last line of the talk before again (the bug primed= is for). UNREAD=1: the
-	# topic picked is not found in the menu's lists (topicUnlisted=), so never sent.
+	# topic picked is not read (topicUnlisted=: no topic info in the engine's copy), so never sent.
 	# SNEAK=1: both players sneak at the start (a sneak's a and use open pockets, never a talk); STICK=0: the left stick
 	# press does not take. AIM=0: the right stick never brings the crosshair onto the NPC (only the dev use opens the menu).
 	fake() {
