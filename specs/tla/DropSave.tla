@@ -1,0 +1,178 @@
+------------------------------- MODULE DropSave -------------------------------
+(***************************************************************************)
+(* A dropped item taken as a save is made, and that save loaded            *)
+(* (src/game/DropSync.cpp, DropRules.h; the server's common/Drops).        *)
+(* The item lies in the session (the server's lying list); each game shows *)
+(* a copy of it. A take is a claim (kTake); the server grants the first    *)
+(* (kDropGone naming the taker), and the taker's game picks its copy up at *)
+(* once (DropSync Gone -> Pick: TESObjectREFR::ActivateRef +2F11B0, ID     *)
+(* 19796, the copy out of the world once it returns), or gives the take   *)
+(* back when its copy is not there. The next frame records the take        *)
+(* (TendGrants, JudgeTake kDone: record.Took). A save made before that     *)
+(* frame finishes the take (BeforeSave, JudgeTakeAtSave): the copy out of  *)
+(* the world is recorded taken; one still lying there is buried and the    *)
+(* take given back. Every other copy is taken out for the save and placed  *)
+(* again after. A load sends the world's record (kDropRecord); the server   *)
+(* reconciles: a take the record lacks lies there again, one it has is    *)
+(* the taker's.                                                            *)
+(*                                                                          *)
+(* One item; game "A" and game "B" may take it; B saves and loads.         *)
+(***************************************************************************)
+EXTENDS Naturals, Sequences
+
+CONSTANTS
+    Takers,    \* the games whose player may take it: a subset of {"A", "B"}
+    MaxClaims, \* claims in a run, each game
+    MaxSaves,  \* B's saves
+    MaxLoads   \* B's loads of its last save
+
+Games == {"A", "B"}
+
+VARIABLES
+    srv,       \* the server: "lying", or the game it was granted to
+    lyingAt,   \* lyingAt[g]: g's list has it lying (so g shows a copy when near)
+    copy,      \* copy[g]: g's copy is in its world
+    grant,     \* grant[g]: g's take granted, not recorded yet (DropSync grants)
+    inv,       \* inv[g]: g's player holds it
+    rec,       \* rec[g]: g's world's record has the take
+    c2s, s2c,  \* links: in order, one each way per game
+    claims,    \* claims[g]: claims sent
+    sInv, sRec, haveSave, saves, loads
+
+vars == <<srv, lyingAt, copy, grant, inv, rec, c2s, s2c, claims, sInv, sRec, haveSave, saves, loads>>
+
+ToServer == {[k |-> "take"], [k |-> "giveback"], [k |-> "record", r |-> TRUE], [k |-> "record", r |-> FALSE]}
+ToGame == {[k |-> "gone", t |-> g] : g \in Games} \cup {[k |-> "placed"]}
+
+TypeOK ==
+    /\ srv \in Games \cup {"lying"}
+    /\ lyingAt \in [Games -> BOOLEAN]
+    /\ copy \in [Games -> BOOLEAN]
+    /\ grant \in [Games -> BOOLEAN]
+    /\ inv \in [Games -> 0..2]
+    /\ rec \in [Games -> BOOLEAN]
+    /\ c2s \in [Games -> Seq(ToServer)]
+    /\ s2c \in [Games -> Seq(ToGame)]
+    /\ claims \in [Games -> 0..MaxClaims]
+    /\ sInv \in 0..2 /\ sRec \in BOOLEAN /\ haveSave \in BOOLEAN
+    /\ saves \in 0..MaxSaves /\ loads \in 0..MaxLoads
+
+Init ==
+    /\ srv = "lying"
+    /\ lyingAt = [g \in Games |-> TRUE]
+    /\ copy = [g \in Games |-> TRUE]
+    /\ grant = [g \in Games |-> FALSE]
+    /\ inv = [g \in Games |-> 0]
+    /\ rec = [g \in Games |-> FALSE]
+    /\ c2s = [g \in Games |-> <<>>]
+    /\ s2c = [g \in Games |-> <<>>]
+    /\ claims = [g \in Games |-> 0]
+    /\ sInv = 0 /\ sRec = FALSE /\ haveSave = FALSE /\ saves = 0 /\ loads = 0
+
+Broadcast(m) == [g \in Games |-> Append(s2c[g], m)]
+
+(* Our player's Take on the copy: a claim (TendClaims). *)
+Claim(g) ==
+    /\ g \in Takers /\ claims[g] < MaxClaims
+    /\ copy[g] /\ ~grant[g]
+    /\ c2s' = [c2s EXCEPT ![g] = Append(@, [k |-> "take"])]
+    /\ claims' = [claims EXCEPT ![g] = @ + 1]
+    /\ UNCHANGED <<srv, lyingAt, copy, grant, inv, rec, s2c, sInv, sRec, haveSave, saves, loads>>
+
+(* The server: the first claim is granted, everyone told; a give-back lays it there again; a world's record
+   after a load reconciles (Drops::Reconcile): the take it has stays the taker's, the take it lacks lies again. *)
+Server(g) ==
+    /\ c2s[g] # <<>>
+    /\ LET m == Head(c2s[g]) IN
+       /\ c2s' = [c2s EXCEPT ![g] = Tail(@)]
+       /\ CASE m.k = "take" ->
+                 IF srv = "lying" THEN srv' = g /\ s2c' = Broadcast([k |-> "gone", t |-> g])
+                 ELSE UNCHANGED <<srv, s2c>>
+            [] m.k = "giveback" ->
+                 IF srv = g THEN srv' = "lying" /\ s2c' = Broadcast([k |-> "placed"])
+                 ELSE UNCHANGED <<srv, s2c>>
+            [] m.k = "record" ->
+                 IF m.r /\ srv = "lying" THEN srv' = g /\ s2c' = Broadcast([k |-> "gone", t |-> g])
+                 ELSE IF ~m.r /\ srv = g THEN srv' = "lying" /\ s2c' = Broadcast([k |-> "placed"])
+                 ELSE IF srv = "lying" THEN srv' = srv /\ s2c' = [s2c EXCEPT ![g] = Append(@, [k |-> "placed"])]
+                 ELSE UNCHANGED <<srv, s2c>>
+    /\ UNCHANGED <<lyingAt, copy, grant, inv, rec, claims, sInv, sRec, haveSave, saves, loads>>
+
+(* g hears the server (DropSync Gone, Placed). Granted to us with our copy there: picked up at once; with none:
+   given back. Taken by another: our copy removed. *)
+Hear(g) ==
+    /\ s2c[g] # <<>>
+    /\ LET m == Head(s2c[g]) IN
+       /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
+       /\ IF m.k = "placed"
+          THEN /\ lyingAt' = [lyingAt EXCEPT ![g] = TRUE]
+               /\ UNCHANGED <<copy, grant, inv, c2s>>
+          ELSE IF m.t = g /\ ~grant[g] /\ lyingAt[g]
+          THEN /\ lyingAt' = [lyingAt EXCEPT ![g] = FALSE]
+               /\ IF copy[g]
+                  THEN /\ grant' = [grant EXCEPT ![g] = TRUE]
+                       /\ copy' = [copy EXCEPT ![g] = FALSE]
+                       /\ inv' = [inv EXCEPT ![g] = @ + 1]
+                       /\ UNCHANGED c2s
+                  ELSE /\ c2s' = [c2s EXCEPT ![g] = Append(@, [k |-> "giveback"])]
+                       /\ UNCHANGED <<copy, grant, inv>>
+          ELSE /\ lyingAt' = [lyingAt EXCEPT ![g] = FALSE]
+               /\ copy' = IF grant[g] THEN copy ELSE [copy EXCEPT ![g] = FALSE]
+               /\ UNCHANGED <<grant, inv, c2s>>
+    /\ UNCHANGED <<srv, rec, claims, sInv, sRec, haveSave, saves, loads>>
+
+(* A copy placed where the list says it lies (TendCopies). *)
+PlaceCopy(g) ==
+    /\ lyingAt[g] /\ ~copy[g] /\ ~grant[g]
+    /\ copy' = [copy EXCEPT ![g] = TRUE]
+    /\ UNCHANGED <<srv, lyingAt, grant, inv, rec, c2s, s2c, claims, sInv, sRec, haveSave, saves, loads>>
+
+(* The next frame: the take recorded (TendGrants, JudgeTake kDone: the copy left the world, the count rose). *)
+Done(g) ==
+    /\ grant[g] /\ ~copy[g]
+    /\ rec' = [rec EXCEPT ![g] = TRUE]
+    /\ grant' = [grant EXCEPT ![g] = FALSE]
+    /\ UNCHANGED <<srv, lyingAt, copy, inv, c2s, s2c, claims, sInv, sRec, haveSave, saves, loads>>
+
+(* B saves (DropSync::BeforeSave, then the co-save): each grant finished (JudgeTakeAtSave), every copy out. *)
+SaveB ==
+    /\ saves < MaxSaves
+    /\ LET took == grant["B"] /\ ~copy["B"]
+           back == grant["B"] /\ copy["B"]
+           r == rec["B"] \/ took
+       IN /\ rec' = [rec EXCEPT !["B"] = r]
+          /\ c2s' = IF back THEN [c2s EXCEPT !["B"] = Append(@, [k |-> "giveback"])] ELSE c2s
+          /\ sRec' = r
+    /\ grant' = [grant EXCEPT !["B"] = FALSE]
+    /\ copy' = [copy EXCEPT !["B"] = FALSE]
+    /\ sInv' = inv["B"]
+    /\ haveSave' = TRUE
+    /\ saves' = saves + 1
+    /\ UNCHANGED <<srv, lyingAt, inv, s2c, claims, loads>>
+
+(* B loads its last save (DropSync::AfterLoad): the world's own, its list and copies forgotten, its record
+   sent (kDropRecord); the server's answer brings the list again. *)
+LoadB ==
+    /\ haveSave /\ loads < MaxLoads
+    /\ inv' = [inv EXCEPT !["B"] = sInv]
+    /\ rec' = [rec EXCEPT !["B"] = sRec]
+    /\ grant' = [grant EXCEPT !["B"] = FALSE]
+    /\ copy' = [copy EXCEPT !["B"] = FALSE]
+    /\ c2s' = [c2s EXCEPT !["B"] = Append(@, [k |-> "record", r |-> sRec])]
+    /\ lyingAt' = [lyingAt EXCEPT !["B"] = FALSE]
+    /\ loads' = loads + 1
+    /\ UNCHANGED <<srv, s2c, claims, sInv, sRec, haveSave, saves>>
+
+Next ==
+    \/ \E g \in Games : Claim(g) \/ Server(g) \/ Hear(g) \/ PlaceCopy(g) \/ Done(g)
+    \/ SaveB \/ LoadB
+
+Spec == Init /\ [][Next]_vars
+
+AtRest == \A g \in Games : c2s[g] = <<>> /\ s2c[g] = <<>> /\ ~grant[g]
+
+Count == inv["A"] + inv["B"] + (IF srv = "lying" THEN 1 ELSE 0)
+
+(* At rest, exactly one of the item: in a player's hands or lying in the session. *)
+ExactlyOneAtRest == AtRest => Count = 1
+=============================================================================

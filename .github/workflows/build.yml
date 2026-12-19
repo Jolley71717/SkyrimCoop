@@ -2,7 +2,7 @@
 # branches don't all compile on the maintainer's PC. Only people with write access can start it: it runs on their pushes to a
 # branch other than main, and by hand (Actions > Build > Run workflow, or `gh workflow run build.yml -f ref=<ref>`), never for
 # pull requests, so a fork can't spend build time. A pull request from this repository's own branch is built by the
-# push that made it. A push that changes only documents (*.md, docs/, the issue forms) builds nothing.
+# push that made it. A push that changes only documents (*.md, docs/, the issue forms) or the TLA+ specs builds nothing.
 # By hand it builds only this repository's own branches, tags and commits on them: never a pull request's ref or a fork's
 # commit. An outside PR's code is vetted with vet.yml, never built here.
 # The built plugin and the test log are kept for 7 days as the run's artifact "build-<ref>" (`gh run download <run id>`).
@@ -25,6 +25,10 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
       - "LICENSE"
       - "EXCEPTIONS"
+      # the TLA+ specs and their tools build nothing (tla.yml checks them, on Linux)
+      - "specs/**"
+      - "tools/tla/**"
+      - ".github/workflows/tla.yml"
   workflow_dispatch:
     inputs:
       ref:
