@@ -34,12 +34,17 @@
 #      `<furniture>.activate <person>` puts the person in it (set-up). For a seat, none found or the person not in it
 #      after SIT_NPC_WAIT is a rig fault; for the other kinds a WARN (not every scene has a bed or a lean spot near).
 #   7. In the watcher, the copy of that person is in its copy of that furniture (seated=1 inWanted=1, found= the same).
+#   7b. A seat: the watcher's copy, once in, stays in for SIT_HOLD s, seated at every look and no way in or out tried
+#      again (quicks, stalls, stands unchanged: the copy once taken out and put back every few seconds fails); one never
+#      put in has its tries over by then (the same counts for SIT_HOLD_TAIL s more).
 #   8. `sit off <person>` in the mover's game (set-up): the watcher's copy is up within SIT_WAIT.
 # Not on the rig yet: a dragon on its perch, a player in a bed (the game's sleep menu), a handover of an NPC in furniture
 # from one runner to the other, two players on one bench (the unit tests cover their rules).
 
 SIT_WAIT=${SIT_WAIT:-12}              # s: for a sit to start or end in the mover's game, and to show in the watcher's
 SIT_NPC_WAIT=${SIT_NPC_WAIT:-20}      # s: for an NPC to walk to its furniture and be in it
+SIT_HOLD=${SIT_HOLD:-30}             # s: an NPC copy once in a seat stays in it this long, never taken out and put back
+SIT_HOLD_TAIL=${SIT_HOLD_TAIL:-15}   # s: one never put in: its tries are over by SIT_HOLD, none more in this long
 SIT_REACH=${SIT_REACH:-110}           # u: the mover walks to within this of the furniture before it presses A (within
                                       # 150, as the other steps' walks now end)
 SIT_WALK_SPEED=${SIT_WALK_SPEED:-150}  # u a second the walk to it is given at full stick (its time: the distance over this, + 20 s)
@@ -260,6 +265,40 @@ sit_way() {
 }
 
 # sit_npc_way <mover> <watcher> <sit|sleep|lean|work>: a person the mover runs in furniture of that kind
+# st_churn <sitter part>: its ways in and out tried so far (quicks+stalls+stands): unchanged while it is left alone
+st_churn() { echo "$(field quicks "$1")+$(field stalls "$1")+$(field stands "$1")"; }
+
+# sit_hold <watcher> <NPC key> <label>: 7b. the watcher's copy, once in, stays in for SIT_HOLD s (seated at every look,
+# its ways in and out not tried again: never taken out and put back); one never put in has its tries end (the same
+# counts over a further SIT_HOLD_TAIL s: no loop of quick stops and activates)
+sit_hold() {
+	local w=$1 key=$2 label=$3 part c0 c1 i looks=0 lost=0
+	part=$(st_sitter_npc "$(dc "$w" sit)" "$key"); c0=$(st_churn "$part")
+	if st_seated_in "$part"; then
+		for ((i = 0; i < SIT_HOLD; i += 2)); do
+			sleep 2; looks=$((looks + 1))
+			part=$(st_sitter_npc "$(dc "$w" sit)" "$key")
+			st_seated_in "$part" || lost=$((lost + 1))
+		done
+		c1=$(st_churn "$part")
+		if [ "$lost" = 0 ] && [ "$c0" = "$c1" ]; then
+			pass "$label: the $w's copy stays in it for ${SIT_HOLD} s, never taken out and put back" "quicks+stalls+stands $c1"
+		else
+			fail "$label: the $w's copy stays in it for ${SIT_HOLD} s, never taken out and put back" "out at $lost of $looks looks; quicks+stalls+stands $c0 -> $c1; $(echo "$part" | cut -c1-200)"
+		fi
+		return
+	fi
+	sleep "$SIT_HOLD"
+	c0=$(st_churn "$(st_sitter_npc "$(dc "$w" sit)" "$key")")
+	sleep "$SIT_HOLD_TAIL"
+	part=$(st_sitter_npc "$(dc "$w" sit)" "$key"); c1=$(st_churn "$part")
+	if [ "$c0" = "$c1" ]; then
+		pass "$label: the $w's copy, never put in, has its tries end (no loop in ${SIT_HOLD_TAIL} s)" "quicks+stalls+stands $c1 givenUp=$(field givenUp "$part")"
+	else
+		fail "$label: the $w's copy, never put in, has its tries end (no loop in ${SIT_HOLD_TAIL} s)" "quicks+stalls+stands $c0 -> $c1; $(echo "$part" | cut -c1-200)"
+	fi
+}
+
 sit_npc_way() {
 	local m=$1 w=$2 kind=$3 label="sit npc $3 ($1's person, $2 watches)" mid pick key local found furn r part
 	mid=$(field player "$(dc "$m" 'session status')")
@@ -299,6 +338,7 @@ sit_npc_way() {
 	else
 		fail "$label: the $w puts it in the same furniture ($furn)" "found=$(field found "$part") lacked=$(field lacked "$part")"
 	fi
+	[ "$kind" = sit ] && sit_hold "$w" "$key" "$label"
 
 	# 8. up
 	r=$(dc "$m" "sit off $local")
@@ -428,7 +468,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# seat, a WARN for the others), nosit (the console's activate puts no one in: the rig's for a seat, a WARN for the
 	# others), noseat (the host's copy is never put in), stuck (the copy stays in after the person got up).
 	fake_npc_sit() {
-		FN=$d/fn.$RANDOM; mkdir -p "$FN"; FN_MODE=$1; echo 0 > "$FN/in"; echo 0 > "$FN/was"
+		FN=$d/fn.$RANDOM; mkdir -p "$FN"; FN_MODE=$1; echo 0 > "$FN/in"; echo 0 > "$FN/was"; echo 0 > "$FN/q"
 		dc() { local in part seated; case "$1 $2" in
 			"vm session status") echo "player=2" ;;
 			"host session status") echo "player=1" ;;
@@ -444,21 +484,25 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host sit")
 				in=$(cat "$FN/in"); [ "$FN_MODE" = stuck ] && [ "$(cat "$FN/was")" = 1 ] && in=1
 				seated=1; [ "$FN_MODE" = noseat ] && seated=0
-				part=""; [ "$in" = 1 ] && part=" | sitter npc=0001A001 on=1 kind=sleep furn=0001A2E0 base=000F5A1B found=0001A2E0 state=7 occupies=0001A2E0 inWanted=$seated inOther=0 seated=$seated seatedBy=console"
+				local q; q=$(cat "$FN/q"); case "$FN_MODE" in churn) q=$((q + 1)); seated=$((q % 2)) ;; loop) q=$((q + 1)); seated=0 ;; esac; echo "$q" > "$FN/q"
+				part=""; [ "$in" = 1 ] && part=" | sitter npc=0001A001 on=1 kind=sleep furn=0001A2E0 base=000F5A1B found=0001A2E0 state=7 occupies=0001A2E0 inWanted=$seated inOther=0 seated=$seated seatedBy=console quicks=$q stalls=0 stands=0"
 				echo "ours in=0 state=0$part | sits sent=0 heard=1" ;;
 			*) echo ok ;; esac; }
 		( pos_of() { echo "0 0 0"; }; A_OUT=$d/fn$RANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null; sit_npc_way vm host "${FN_KIND:-sit}" >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: in it (1), the same furniture (1), up (1)
-	t "npc: all of it works" "$(fake_npc_sit ok)" "PASS:3 "
+	t "npc: all of it works, and the copy stays in its seat" "$(fake_npc_sit ok)" "PASS:4 "
+	t "npc: a copy taken out and put back again and again fails the hold" "$(fake_npc_sit churn)" "FAIL:1 PASS:3 "
+	t "npc: a copy never put in whose tries never end fails" "$(fake_npc_sit loop)" "FAIL:2 PASS:2 "
+	t "npc: no hold for a bed (only seats)" "$(FN_KIND=sleep fake_npc_sit ok)" "PASS:3 "
 	t "npc: no person is the rig's" "$(fake_npc_sit noperson)" "RIG:1 "
 	t "npc: no seat is the rig's" "$(fake_npc_sit nofurn)" "RIG:1 "
 	t "npc: no bed is a WARN" "$(FN_KIND=sleep fake_npc_sit nofurn)" "WARN:1 "
 	t "npc: a console activate that puts no one in a seat is the rig's" "$(fake_npc_sit nosit)" "RIG:1 "
 	t "npc: one that puts no one in a lean spot is a WARN" "$(FN_KIND=lean fake_npc_sit nosit)" "WARN:1 "
 	# noseat: not in (1), the same furniture is still found (1), up (1)
-	t "npc: a copy never put in fails" "$(fake_npc_sit noseat)" "FAIL:1 PASS:2 "
-	t "npc: a copy still in after the person got up fails" "$(fake_npc_sit stuck)" "FAIL:1 PASS:2 "
+	t "npc: a copy never put in fails" "$(fake_npc_sit noseat)" "FAIL:1 PASS:3 "
+	t "npc: a copy still in after the person got up fails" "$(fake_npc_sit stuck)" "FAIL:1 PASS:3 "
 
 	# the step is wired into the harness: in STEPS before final, a session step, run by default
 	t "sit is a step" "$(case " $STEPS " in *" sit "*) echo yes ;; esac)" yes

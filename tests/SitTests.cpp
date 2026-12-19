@@ -579,7 +579,7 @@ TEST("sit seat: the engine's update assists it in; seated by whichever try took;
 	CHECK(already.Step({ .wanted = false, .ready = true, .state = State::kIsSleeping, .inWanted = true }, t + 1s) == Act::kStand);
 }
 
-TEST("sit seat: one stalled getting in is taken out and the rounds go on; one in other furniture gets up first; one getting up already is assisted")
+TEST("sit seat: one stalled getting in is taken out and its round ends; one in other furniture gets up first; one getting up already is assisted")
 {
 	const auto t = Steady::now();
 	{
@@ -594,9 +594,11 @@ TEST("sit seat: one stalled getting in is taken out and the rounds go on; one in
 		CHECK(seat.Step(facts, t + 1s + SitRules::ENTRY_MAX) == Act::kQuick);
 		CHECK(seat.Stalls() == 1u);
 		CHECK(!seat.Assist());
+		CHECK(seat.Rounds() == 1);  // the stall ended its round
 		facts.inWanted = false;
 		facts.state = State::kNormal;
-		CHECK(seat.Step(facts, t + 7500ms) == Act::kConsole);  // the round goes on
+		CHECK(seat.Step(facts, t + 7500ms) == Act::kNone);  // the next round after ROUND_GAP
+		CHECK(seat.Step(facts, t + 1s + SitRules::ENTRY_MAX + SitRules::ROUND_GAP) == Act::kActivate);
 	}
 	{
 		SitRules::Seat seat;
@@ -621,6 +623,39 @@ TEST("sit seat: one stalled getting in is taken out and the rounds go on; one in
 		CHECK(seat.Step({ .wanted = true, .ready = true, .state = State::kWantToStand, .inWanted = true }, t) == Act::kNone);
 		CHECK(seat.Step({ .wanted = true, .ready = true }, t + 1s) == Act::kActivate);
 	}
+}
+
+TEST("sit seat: a copy that stalls getting in every round is let go of after MAX_ROUNDS and left alone, never taken out and put back without end")
+{
+	const auto t = Steady::now();
+	// The rig's: copies at state 2 (waiting for the sit animation) that never got to 3, taken out at once every 7 s for
+	// minutes. Here the quick stop does not get it out either: it stays at state 2 in the wanted seat.
+	SitRules::Seat      seat;
+	SitRules::SeatFacts facts{ .wanted = true, .ready = true };
+	auto                at = t;
+	int                 activates = 0, quicks = 0, frees = 0;
+	for (int tick = 0; tick < 4000; ++tick, at += 50ms) {  // 200 s
+		const auto act = seat.Step(facts, at);
+		activates += act == Act::kActivate ? 1 : 0;
+		quicks += act == Act::kQuick ? 1 : 0;
+		frees += act == Act::kFree ? 1 : 0;
+		if (act == Act::kActivate) {
+			facts.inWanted = true;
+			facts.state = State::kWaitingForSitAnim;
+		}
+	}
+	CHECK(activates == 1);  // its stalls end the rounds: not activated again while it stays stalled
+	CHECK(quicks == SitRules::MAX_ROUNDS - 1);
+	CHECK(frees == 1);
+	CHECK(seat.Stalls() == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+	CHECK(seat.GivenUp());
+	CHECK(seat.Freed());
+	CHECK(!seat.Assist());
+	CHECK(!SitRules::Held(false, false, facts.state, true, seat.Freed()));  // placed by its runner's states
+	// Its runner's sit ends, and a new one starts: tried again.
+	CHECK(seat.Step({ .wanted = false }, at) == Act::kNone);
+	CHECK(!seat.Freed());
+	CHECK(seat.Step({ .wanted = true, .ready = true }, at + 50ms) == Act::kActivate);
 }
 
 TEST("sit seat: a copy the quick stop does not get out is let go of after QUICK_MAX tries, never held at a seat its runner left")

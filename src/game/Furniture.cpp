@@ -455,8 +455,14 @@ namespace Furniture
 				// The engine's ways out did not get it out: let go of, so it is placed where its friend or runner is (the
 				// update hooks place an actor not held), and out of its furniture in its own update (BeforeUpdate).
 				++counts.frees;
-				logs::info("Furniture: {} still in {:08X} after {} tries at once (state {}): let go of, placed where it is said to be", RiderText(a_rider), a_wanted.occupies,
-					SitRules::QUICK_MAX, a_wanted.state);
+				if (facts.wanted && facts.inWanted && a_wanted.seat.GivenUp()) {
+					// Stalled getting in, round after round (SitRules::Seat: state 2 never moved on to 3).
+					logs::info("Furniture: {} stalled getting in {:08X} in {} rounds (state {}): let go of, no more tries until its sit changes", RiderText(a_rider),
+						a_wanted.occupies, SitRules::MAX_ROUNDS, a_wanted.state);
+				} else {
+					logs::info("Furniture: {} still in {:08X} after {} tries at once (state {}): let go of, placed where it is said to be", RiderText(a_rider), a_wanted.occupies,
+						SitRules::QUICK_MAX, a_wanted.state);
+				}
 				{
 					std::scoped_lock l{ setLock };
 					standIds.erase(id);

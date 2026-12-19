@@ -415,6 +415,7 @@ namespace SitRules
 				ResetRounds();
 				enterSince.reset();
 				givenUp = false;
+				stallFreed = false;
 				rounds = 0;
 				return Act::kNone;
 			}
@@ -428,12 +429,21 @@ namespace SitRules
 				enterSince.reset();
 				rounds = 0;
 				givenUp = false;
+				stallFreed = false;
 				return Act::kNone;
 			}
 			seatedSince.reset();
 			// The engine is getting it in: its own update runs for it (Assist), for at most ENTRY_MAX; past that it is
-			// stalled, taken out, and the rounds go on.
+			// stalled. A stall ends its round (counted toward MAX_ROUNDS like a round that ran out): the rig saw copies
+			// stall at state 2 (kWaitingForSitAnim, which only the furniture's enter animation event moves on to 3:
+			// ChairEnterHandler +7CCDB0, BedEnterHandler +7CCEA0) without end, each stall taken out at once and assisted
+			// again, every 7 s for minutes: in and out of the seat. After MAX_ROUNDS it is let go of (kFree: its sit state
+			// made normal in its own update, as +6D2A40 at state 2 does not always do) and left alone, never assisted or
+			// taken out again, until its runner's sit changes or it is seen in.
 			if (a_facts.inWanted && GettingIn(a_facts.state)) {
+				if (stallFreed) {
+					return Act::kNone;
+				}
 				enterSince = enterSince.value_or(a_now);
 				if (a_now - *enterSince < ENTRY_MAX) {
 					assist = true;
@@ -441,6 +451,12 @@ namespace SitRules
 				}
 				enterSince.reset();
 				++stalls;
+				EndRound(a_now);
+				if (givenUp) {
+					stallFreed = true;
+					++frees;
+					return Act::kFree;
+				}
 				return Quick(a_now);
 			}
 			enterSince.reset();
@@ -465,14 +481,7 @@ namespace SitRules
 				return Tried(Act::kConsole);
 			}
 			if (in >= ROUND_LENGTH) {
-				roundStart.reset();
-				step = 0;
-				++rounds;
-				if (rounds >= MAX_ROUNDS) {
-					givenUp = true;
-				} else {
-					nextRound = a_now + ROUND_GAP;
-				}
+				EndRound(a_now);
 			}
 			return Act::kNone;
 		}
@@ -483,7 +492,7 @@ namespace SitRules
 		[[nodiscard]] bool GivenUp() const { return givenUp; }
 		// Let go of: the ways out did not get it out (QUICK_MAX). Not held for it; tried again only once it is out, or the
 		// sit changes.
-		[[nodiscard]] bool Freed() const { return freed; }
+		[[nodiscard]] bool Freed() const { return freed || stallFreed; }
 		[[nodiscard]] int  Rounds() const { return rounds; }
 		[[nodiscard]] Act  LastTried() const { return tried; }
 		[[nodiscard]] Act  SeatedBy() const { return seatedBy; }  // the last way tried before it was seen in (none: it was in already)
@@ -540,6 +549,19 @@ namespace SitRules
 			return Act::kQuick;
 		}
 
+		// A round over (it ran out, or the engine stalled getting it in): the next after ROUND_GAP, none after MAX_ROUNDS.
+		void EndRound(Clock::time_point a_now)
+		{
+			roundStart.reset();
+			step = 0;
+			++rounds;
+			if (rounds >= MAX_ROUNDS) {
+				givenUp = true;
+			} else {
+				nextRound = a_now + ROUND_GAP;
+			}
+		}
+
 		Act Tried(Act a_act)
 		{
 			tried = a_act;
@@ -557,6 +579,7 @@ namespace SitRules
 		bool                             givenUp = false;
 		bool                             standTried = false;
 		bool                             freed = false;
+		bool                             stallFreed = false;  // let go of after its last stall getting in (kFree), left alone
 		int                              outQuicks = 0;  // at once, tried since it was to get up
 		int                              rounds = 0;
 		int                              step = 0;
