@@ -53,8 +53,8 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 | SavePath_Ride | violates NoRuntimeBaseSaved (F1) | 4 steps |
 | SavePath_FixRide | pass | 173,717 |
 | SavePath_Unload | violates NoRuntimeBaseSaved (F2) | 4 steps |
-| SavePath_FixUnload | pass | see CI |
-| SavePath_Lost | pass | 249,102 |
+| SavePath_FixUnload | pass | 1,244,469 (about 10 min) |
+| SavePath_Lost | pass | 476,304 |
 | DeathLoad_Calm | pass | 411 |
 | DeathLoad_GameAlone | violates DeathLoadsOwn (the engine's own reload, which SaveGuard fixes) | 4 steps |
 | KillLoot_Calm, KillLoot_HostLoots | pass | 33; 166 |
@@ -65,12 +65,12 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 | KillLoot_Fixed | pass | 160 |
 | DropSave_Calm | pass | 2,577 |
 | DropSave_Load | violates ExactlyOneAtRest (F10) | 12 steps |
-| DropSave_FixLoad | pass | 24,066 |
+| DropSave_FixLoad | pass | 24,617 |
 | NpcBlow_Calm | pass | 1,818 |
 | NpcBlow_Three | violates BlowsCount (F6) | 15 steps |
-| NpcBlow_FixThree | pass | 273 |
+| NpcBlow_FixThree | pass | 534 |
 | NpcBlow_OwnHit | violates BlowsCount (F7) | 9 steps |
-| NpcBlow_FixOwnHit | pass | 2,782 |
+| NpcBlow_FixOwnHit | pass | 3,670 |
 | SeatLoop_Calm | pass | 205 |
 | SeatLoop_Eject | violates ActsBounded (F8) | about 60 steps |
 | SeatLoop_FixEject | pass | 4,429 |
