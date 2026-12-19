@@ -93,6 +93,12 @@ talk_open() {
 	stand_up "$who" || rig_fault input "$who: stands up before it talks (a sneak's activation opens pockets)" "the left stick press did not take: $(stand_why "$who")"
 	path_to "$who" "$npc" 0.3 "$TALK_NEAR" 20 || rc=$?  # on the navmesh, then the pad
 	if [ "$rc" != 2 ]; then
+		# f13b: after a pathto (the AI-driven walk) the crosshair stayed on nothing (on=none) though the camera was on the
+		# NPC, and the a opened nothing; in f12 the pad's walkto ended every walk-up and the a opened the menu each time. So
+		# a walk-up ends with the pad's walk (at once when the pathto brought it near).
+		if [ "$PATH_HOW" = pathto ]; then
+			if [[ $(dc "$who" "walkto $npc 0.3 $TALK_NEAR 10") == walking* ]]; then path_wait "$who" walkto 10; fi
+		fi
 		still "$who"; sleep 1
 		dc "$who" "lookat $npc aim" >/dev/null
 		wait_until "$TALK_AIM_WAIT" talk_aimed "$who" "$npc"  # the stick keeps it there until the press
