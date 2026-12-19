@@ -791,3 +791,26 @@ TEST("face rules: what a stand-in's copy holds is compared with what came, piece
 	CHECK(FaceRules::Compare(none, kept).All());
 	CHECK(!FaceRules::Compare(sent, kept).All());
 }
+
+TEST("faces: the tint texture of a face with no skin-tone layer is the shader's neutral grey (the dark face's fix)")
+{
+	Protocol::PlayerFace face;
+	CHECK(FaceRules::FaceTintColor(face) == FaceRules::TINT_GREY);
+	face.tints.push_back({ .index = 3, .path = 0x1234, .color = Protocol::PackColor(200, 10, 10, 255), .value = 100, .type = 1 });  // lips only
+	CHECK(FaceRules::FaceTintColor(face) == FaceRules::TINT_GREY);
+	face.tints.push_back({ .index = 5, .path = 0x5678, .color = Protocol::PackColor(10, 10, 10, 255), .value = 0, .type = FaceRules::TINT_SKIN_TONE });  // at no strength
+	CHECK(FaceRules::FaceTintColor(face) == FaceRules::TINT_GREY);
+}
+
+TEST("faces: the tint texture is the skin tone's colour, drawn toward grey by its strength")
+{
+	Protocol::PlayerFace face;
+	face.tints.push_back({ .index = 5, .path = 0x5678, .color = Protocol::PackColor(228, 178, 148, 255), .value = 100, .type = FaceRules::TINT_SKIN_TONE });
+	CHECK(FaceRules::FaceTintColor(face) == Protocol::PackColor(228, 178, 148, 255));
+	face.tints[0].value = 50;
+	CHECK(FaceRules::FaceTintColor(face) == Protocol::PackColor(178, 153, 138, 255));
+	face.tints[0].value = 250;  // past 100: at full strength
+	CHECK(FaceRules::FaceTintColor(face) == Protocol::PackColor(228, 178, 148, 255));
+	face.tints[0].color = Protocol::PackColor(228, 178, 148, 0);  // the alpha is the texture's own: always opaque
+	CHECK(FaceRules::FaceTintColor(face) >> 24 == 0xFFu);
+}

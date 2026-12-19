@@ -57,9 +57,11 @@ namespace Face
 	};
 	[[nodiscard]] Ours OurHead();
 
-	// A face editor is open: the race menu (which face editor mods open too) or any menu that pauses the game. Our face is
+	// A face editor is open (the race menu, which face editor mods open too) or any menu that pauses the game. Our face is
 	// not sent meanwhile (FaceRules::Settle), and our head not judged.
 	[[nodiscard]] bool Editing();
+	// Of those, the race menu itself is open (the log says which of the two held our face back).
+	[[nodiscard]] bool FaceEditorOpen();
 
 	// What a stand-in's built head shows (FaceRules::Head3D), read from its 3D: a node for each of a_copy's head parts
 	// under its face node, none for a_preset's parts the copy left out, its hair tinted a_hairRgb (0: the copy's colour).
@@ -74,6 +76,22 @@ namespace Face
 		std::size_t notOurs = 0;
 	};
 	[[nodiscard]] RuntimePresets CountRuntimePresets();
+
+	// A stand-in's face tint (the dark face's fix, FaceRules::FaceTintColor): every face-generated material under its face
+	// node given a texture of a_color, made once a colour. materials: those found; set: those given ours now (the rest had
+	// it already); was: what the last one given ours had (a texture's name, "none"); made: the texture is there.
+	struct Tinted
+	{
+		std::size_t materials = 0;
+		std::size_t set = 0;
+		std::string was;
+		bool        made = false;
+	};
+	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color);
+	// What it shows, changing nothing: set counts the materials with our texture of a_color, was names another's.
+	[[nodiscard]] Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color);
+	// The tint textures made, refused and set, and what the last material had before ours (developer channel `faces`).
+	[[nodiscard]] std::string DescribeTints();
 
 	// Its 3D built again on the engine's next update of it (what a face editor asks after changing an NPC's face).
 	void Rebuild(RE::Actor* a_actor);

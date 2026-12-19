@@ -430,6 +430,36 @@ namespace FaceRules
 		bool                             done = false;
 	};
 
+	// ---- the face's tint texture ----
+
+	// A head the engine builds at run time (a stand-in on a copy of its preset) gets no face tint texture: the engine's
+	// face tint comes only from the NPC's precomputed FaceTint file (+3BFC70 builds
+	// "Textures\Actors\Character\FaceGenData\FaceTint\<plugin>\<id>.dds" from the NPC's plugin, and a copy made at run time
+	// has none: TESNPC's copy, +3BDD00, does not copy the plugin it came from), set on the face's material at +3C34C0; the
+	// player's own comes from a render target the race menu draws (+96BE70). So the stand-in's face is drawn with whatever
+	// the head's material had, and showed a dark face. Ours is one colour, laid in a small texture made by the engine's own
+	// calls: the skin tone's colour where the face has a skin-tone layer (the base the engine's tint is composed on), drawn
+	// toward the shader's neutral grey by its strength; that grey (128) otherwise, with which the face shader draws the skin
+	// texture as it is (DefaultGreyMap, 0x80808080, the engine's own default tint).
+	inline constexpr std::uint8_t  TINT_NEUTRAL = 128;
+	inline constexpr std::uint8_t  TINT_SKIN_TONE = 6;  // TintMask::Type::kSkinTone
+	inline constexpr std::uint32_t TINT_GREY = 0xFF808080;
+
+	// The colour of a face's tint texture (Protocol::PackColor, alpha 255).
+	[[nodiscard]] inline std::uint32_t FaceTintColor(const Protocol::PlayerFace& a_face)
+	{
+		const auto skin = std::ranges::find_if(a_face.tints, [](const Protocol::FaceTint& a_tint) { return a_tint.type == TINT_SKIN_TONE && a_tint.value > 0; });
+		if (skin == a_face.tints.end()) {
+			return TINT_GREY;
+		}
+		const float strength = static_cast<float>((std::min)(skin->value, std::uint8_t{ 100 })) / 100.0f;
+		const auto  channel = [&](int a_shift) {
+			const float c = static_cast<float>((skin->color >> a_shift) & 0xFF);
+			return static_cast<std::uint8_t>(std::lround(TINT_NEUTRAL + (c - TINT_NEUTRAL) * strength));
+		};
+		return Protocol::PackColor(channel(0), channel(8), channel(16), 0xFF);
+	}
+
 	// ---- what a stand-in's head shows ----
 
 	// A hair tint as the engine set it on a head's hair (a colour 0-1 a channel, or 0-2 at the scale the library's
