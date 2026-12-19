@@ -1,7 +1,7 @@
 {
- "release": "?",
+ "release": "0.2.0",
  "known_issues": [],
- "updated": "2026-11-24T02:30:04+00:00",
+ "updated": "2026-12-19T05:56:58+00:00",
  "stages": [
   "Queued",
   "Looked into",
@@ -14,11 +14,19 @@
  ],
  "items": [
   {
+   "id": "a-dead-horse-or-summon-s-body-vanishes-in-the-friend-s-game",
+   "title": "A dead horse or summon's body vanishes in the friend's game",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "a-failed-quest-end-is-counted-but-not-made-in-the-other-game",
    "title": "A failed quest end is counted but not made in the other games",
    "kind": "bug",
    "priority": 3,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -26,7 +34,7 @@
    "title": "A friend going through a door, into a cave or out of town leaves and arrives properly",
    "kind": "feature",
    "priority": 1,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -68,7 +76,7 @@
    "title": "A friend's name over their head",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -85,7 +93,7 @@
    "title": "A friend sitting, sleeping or working at a station is shown",
    "kind": "feature",
    "priority": 3,
-   "stage": 2,
+   "stage": 3,
    "note": "",
    "pr": 30
   },
@@ -111,7 +119,7 @@
    "title": "A list of every quest: shared, shared with limits, or not",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -127,6 +135,22 @@
    "title": "A player guide: install, host, invite, and what works so far",
    "kind": "feature",
    "priority": 2,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "altars-that-want-a-weapon-or-armor-follow-a-friend-s-use",
+   "title": "Altars that want a weapon or armor follow a friend's use",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
+   "id": "an-item-dropped-while-a-friend-picks-it-up-can-come-back-aft",
+   "title": "An item dropped while a friend picks it up can come back after a reload",
+   "kind": "bug",
+   "priority": 1,
    "stage": 0,
    "note": ""
   },
@@ -151,15 +175,16 @@
    "title": "Bodies and their loot; the dead stay dead",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 2,
+   "note": "Built, waiting for a game test. Loot comes with shared loot.",
+   "pr": 58
   },
   {
    "id": "carriages-ride-together-to-another-hold",
    "title": "Carriages: ride together to another hold",
    "kind": "feature",
    "priority": 4,
-   "stage": 0,
+   "stage": 2,
    "note": "An idea, not planned or promised yet."
   },
   {
@@ -169,6 +194,14 @@
    "priority": 3,
    "stage": 0,
    "note": "An idea, not planned or promised yet."
+  },
+  {
+   "id": "check-a-friend-s-poisons-enchantments-and-a-ridden-horse-acr",
+   "title": "Check a friend's poisons, enchantments and a ridden horse across save and reload",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "check-the-quest-stage-done-bit-on-the-rig",
@@ -191,7 +224,7 @@
    "title": "Claw doors and item-checking levers used by a friend",
    "kind": "bug",
    "priority": 2,
-   "stage": 0,
+   "stage": 3,
    "note": ""
   },
   {
@@ -207,7 +240,7 @@
    "title": "Conversations: one talks, the others see and hear it",
    "kind": "feature",
    "priority": 2,
-   "stage": 2,
+   "stage": 3,
    "note": ""
   },
   {
@@ -280,7 +313,7 @@
    "title": "Dragon souls when a dragon dies (to decide)",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 2,
    "note": "To be decided first; nothing is built yet."
   },
   {
@@ -288,7 +321,7 @@
    "title": "Dragons fly, land and fight the same in both games",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -312,8 +345,9 @@
    "title": "Enemies can kill a friend's character",
    "kind": "bug",
    "priority": 2,
-   "stage": 1,
-   "note": ""
+   "stage": 2,
+   "note": "",
+   "pr": 49
   },
   {
    "id": "enemy-levels-when-friends-are-at-different-levels",
@@ -386,7 +420,7 @@
    "title": "Fast travel together (to decide)",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
+   "stage": 2,
    "note": "To be decided first; nothing is built yet."
   },
   {
@@ -394,7 +428,7 @@
    "title": "Fill the quest stage rules from a scan of quest fragments",
    "kind": "task",
    "priority": 2,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -435,7 +469,7 @@
    "title": "Friends shown on the map and compass",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -460,8 +494,9 @@
    "title": "Guards and townsfolk leave a friend's character alone",
    "kind": "feature",
    "priority": 1,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "",
+   "pr": 32
   },
   {
    "id": "healing-a-friend-with-restoration-spells",
@@ -521,6 +556,14 @@
    "note": "To be decided first; nothing is built yet."
   },
   {
+   "id": "late-joiners-see-what-earlier-mechanism-uses-did",
+   "title": "Late joiners see what earlier mechanism uses did",
+   "kind": "feature",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "leveled-npcs-look-the-same",
    "title": "Leveled NPCs look the same",
    "kind": "feature",
@@ -551,8 +594,9 @@
    "title": "Mages' spells on copies",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "Built and reviewed (PR 39, protocol 21, stacked); waits for its rig step; not tested in a game",
+   "pr": 39
   },
   {
    "id": "marriage-and-spouses-are-each-player-s-own-to-confirm",
@@ -561,6 +605,15 @@
    "priority": 4,
    "stage": 0,
    "note": "To be decided first; nothing is built yet."
+  },
+  {
+   "id": "melee-staggers-blocks-and-bashes-count-in-both-games",
+   "title": "Melee: staggers, blocks and bashes count in both games",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 2,
+   "note": "Built, waiting for a game test.",
+   "pr": 56
   },
   {
    "id": "misc-quests-find-which-play-the-same-in-every-game-and-share",
@@ -583,8 +636,9 @@
    "title": "NPC deaths in both games",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "PR 46 reviewed at 2d96b54 (clean), CI green; reviewed + needs-rig-test; rig step pairs ready",
+   "pr": 46
   },
   {
    "id": "npc-health-and-deaths-agree-in-both-games",
@@ -605,6 +659,22 @@
    "pr": 30
   },
   {
+   "id": "objects-of-several-parts-shared",
+   "title": "Objects of several parts shared",
+   "kind": "feature",
+   "priority": 2,
+   "stage": 2,
+   "note": ""
+  },
+  {
+   "id": "old-style-mechanism-animations-follow-a-friend-s-use",
+   "title": "Old-style mechanism animations follow a friend's use",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "older-game-versions-1-5-97",
    "title": "Older game versions (1.5.97)",
    "kind": "feature",
@@ -621,11 +691,19 @@
    "note": ""
   },
   {
+   "id": "picking-things-up-and-carrying-them-shared",
+   "title": "Picking things up and carrying them, shared",
+   "kind": "feature",
+   "priority": 1,
+   "stage": 2,
+   "note": ""
+  },
+  {
    "id": "places-one-player-discovers-show-on-everyone-s-map",
    "title": "Places one player discovers show on everyone's map",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -633,8 +711,8 @@
    "title": "Plants you pick and ore you mine",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
-   "note": ""
+   "stage": 3,
+   "note": "Built and reviewed (PR 40, protocol 22, stacked); waits for its rig step; not tested in a game"
   },
   {
    "id": "player-houses-and-hearthfire-building",
@@ -651,6 +729,14 @@
    "priority": 4,
    "stage": 0,
    "note": "An idea, not planned or promised yet."
+  },
+  {
+   "id": "puzzle-scripts-keep-the-same-progress-in-both-games",
+   "title": "Puzzle scripts keep the same progress in both games",
+   "kind": "bug",
+   "priority": 3,
+   "stage": 0,
+   "note": ""
   },
   {
    "id": "quest-aliases-an-npc-a-quest-creates-is-the-same-one-in-ever",
@@ -673,7 +759,7 @@
    "title": "Quest choices kept in script variables are not shared",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -681,7 +767,7 @@
    "title": "Quest items and rewards for everyone",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -698,7 +784,7 @@
    "title": "Quests the host finished before the session are not in its snapshot",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -771,7 +857,7 @@
    "title": "Shouts: a friend's Thu'um is seen, heard and works on enemies",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
@@ -807,9 +893,9 @@
    "note": ""
   },
   {
-   "id": "sword-axe-and-mace-hits-count-in-both-games",
-   "title": "Sword, axe and mace hits count in both games",
-   "kind": "feature",
+   "id": "test-rig-the-dagger-reward-talk-step-does-not-pick-its-line",
+   "title": "Test rig: the dagger reward talk step does not pick its line",
+   "kind": "bug",
    "priority": 2,
    "stage": 0,
    "note": ""
@@ -906,11 +992,19 @@
    "note": ""
   },
   {
+   "id": "traps-a-lever-sets-off-act-the-same-in-both-games",
+   "title": "Traps a lever sets off act the same in both games",
+   "kind": "bug",
+   "priority": 4,
+   "stage": 0,
+   "note": ""
+  },
+  {
    "id": "traps-are-set-off-for-everyone",
    "title": "Traps are set off for everyone",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
+   "stage": 3,
    "note": ""
   },
   {
@@ -947,12 +1041,13 @@
    "note": ""
   },
   {
-   "id": "what-happens-when-a-player-dies-to-decide",
-   "title": "What happens when a player dies (to decide)",
+   "id": "when-a-player-falls-downed-and-a-friend-helps-them-up",
+   "title": "When a player falls: downed, and a friend helps them up",
    "kind": "feature",
    "priority": 2,
-   "stage": 0,
-   "note": "To be decided first; nothing is built yet."
+   "stage": 2,
+   "note": "Decided: downed for 45 s, a friend nearby helps you up; no help means the usual reload. Built, waiting for a game test.",
+   "pr": 51
   },
   {
    "id": "who-is-the-dragonborn-in-co-op-to-decide",
@@ -967,7 +1062,7 @@
    "title": "Word walls: each player learns the word",
    "kind": "feature",
    "priority": 3,
-   "stage": 0,
+   "stage": 2,
    "note": ""
   },
   {
