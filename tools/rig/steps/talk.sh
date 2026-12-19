@@ -88,12 +88,11 @@ talk_why() { echo "$(stand_why "$1")$(dc "$1" talk | cut -c1-160)"; }
 # the right stick) and presses a; its Dialogue Menu is open with it. A menu that does not open is RIG (the input), and
 # the dev `use` stands in. 1 when no menu opens at all.
 talk_open() {
-	local who=$1 npc=$2 r st k aim
+	local who=$1 npc=$2 r rc=0 aim
 	dc "$who" "lookat stop" >/dev/null
 	stand_up "$who" || rig_fault input "$who: stands up before it talks (a sneak's activation opens pockets)" "the left stick press did not take: $(stand_why "$who")"
-	r=$(dc "$who" "walkto $npc 0.3 $TALK_NEAR 20")
-	if [[ $r == walking* ]]; then
-		for ((k = 0; k < 50; k++)); do st=$(dc "$who" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done
+	path_to "$who" "$npc" 0.3 "$TALK_NEAR" 20 || rc=$?  # on the navmesh, then the pad
+	if [ "$rc" != 2 ]; then
 		still "$who"; sleep 1
 		dc "$who" "lookat $npc aim" >/dev/null
 		wait_until "$TALK_AIM_WAIT" talk_aimed "$who" "$npc"  # the stick keeps it there until the press
@@ -105,7 +104,7 @@ talk_open() {
 		rig_fault input "$who: walked up to $npc and talks with it (a)" "the pad replied '$r'; aim: $aim; $(talk_why "$who")"
 		talk_leave "$who" quiet
 	else
-		rig_fault input "$who: walks up to $npc" "walkto replied '$r'"
+		rig_fault input "$who: walks up to $npc" "$PATH_END"
 	fi
 	stand_up "$who" || true
 	r=$(dc "$who" "use $npc")
@@ -377,6 +376,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"lookat "*" aim") [ "$AIM" = 1 ] && echo 1 > "$FK/$w.aimed"; echo "looking at ${a[1]}" ;;
 			lookat) if [ "$(cat "$FK/$w.aimed")" = 1 ]; then echo "looking off=1 pitchOff=0 on=0001A6A4"; else echo "looking off=40 pitchOff=20 on=none"; fi ;;
 			"pad button ls 150") [ "$STICK" = 1 ] && echo $((1 - $(cat "$FK/$w.sneak"))) > "$FK/$w.sneak"; echo "button ls" ;;
+			"pathto stop") echo stopped ;;
+			"pathto "*) echo 1 > "$FK/$w.walked"; echo "pathing to ${a[1]}" ;;
+			pathto) echo "not walking; last: arrived to it" ;;
 			"walkto "*) echo 1 > "$FK/$w.walked"; echo "walking to ${a[1]}" ;;
 			walkto) echo "not walking" ;;
 			"pad off") echo off ;;

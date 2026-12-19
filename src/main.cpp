@@ -23,6 +23,7 @@
 #include "game/MapShare.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
+#include "game/PathTo.h"
 #include "game/PlayerActions.h"
 #include "game/PlayerHits.h"
 #include "game/QuestSync.h"
@@ -158,6 +159,7 @@ namespace
 	void NewWorld(std::string_view a_how)
 	{
 		logs::info("Load: a new game started ({})", a_how);
+		PathTo::ForgetWorld("a new game");  // the player let go before the old world goes
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
@@ -224,6 +226,7 @@ namespace
 		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
 		RunInBackground();
 		VirtualPad::Frame();
+		PathTo::Frame();  // the developer channel's pathto: after walkto's pad
 		DevChannel::Frame();
 	}
 
@@ -344,6 +347,7 @@ namespace
 				const bool died = player && player->Is3DLoaded() && player->IsDead();
 				logs::info("Load: about to load \"{}\"{}", MessageText(a_msg), died ? " (our player is dead)" : "");
 			}
+			PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
 			Riding::ForgetWorld();
 			Furniture::ForgetWorld();
 			Pairs::ForgetWorld();
@@ -384,6 +388,7 @@ namespace
 		case SKSE::MessagingInterface::kSaveGame:
 			// Sent before the game writes the save: no stand-in is in the world while it does.
 			logs::info("Save: saving \"{}\"", MessageText(a_msg));
+			PathTo::BeforeSave();  // the player let go: no save holds it AI-driven (driven again after)
 			Knocks::BeforeSave();   // Paralysis values raised to keep actors down taken back: none is in the save
 			Pairs::BeforeSave();    // actors held by a pair let go: placed by their states again
 			Downed::BeforeSave();   // our flags never in a save (back next frame while down)

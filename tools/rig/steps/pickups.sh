@@ -524,6 +524,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"pickups ref "*) refline "$w" "${a[2]}" ;;
 			"pickups take "*) ftake "$w" "${a[2]}" ;;
 			pickups) echo "installed=1 takes=$(get "$w" sent) takesNoRef=0 takesOtherBase=0 sent=$(get "$w" sent) harvestsSent=$(get "$w" harvestsSent) applied=$(get "$w" applied) asks=$(get "$w" asks) catchUps=$(get "$w" catchUps) judged=book:$(get "$w" book) offmain=0" ;;
+			"pathto "*) [ "${a[1]}" = stop ] && echo stopped || echo "pathing to ${a[1]}" ;;
+			pathto) echo "not walking; last: arrived to it" ;;
 			"walkto "*) [ "${a[1]}" = stop ] && echo stopped || echo "walking to ${a[1]}" ;;
 			walkto) echo "not walking" ;;
 			"lookat stop") echo "stopped looking" ;;

@@ -212,13 +212,14 @@ joined_both() { welcomed vm && [ "$(field players "$(dc host 'session status')")
 still() { dc "$1" 'walkto stop' >/dev/null; dc "$1" 'pad off' >/dev/null; }
 
 # ---- a walk up to a reference, round what stands in the way (pickups, traps) ------------------------------------------
-# walk_up <who> <ref> <near> <distfn> [timeout s] [tries]: that game's player walks up to the reference (walkto: real
-# movement with the virtual pad, never placed) until <distfn> <who> <ref> prints a distance within <near> (the reach the
-# step's use is measured by). walkto steers straight at its target, so a counter, a table, a rock or a wall stops it
-# ("stuck": no ground gained for 4 s): each walk that ends short is followed by a side step (walkto x y: 250 u across the
-# line to the reference, left then right in turn, from where the player stands; `ref <ref>` gives where it lies) and a
-# walk again, slower, up to <tries> walks. 0 once within <near>; 1 when not. WALK_END says how the last walk ended (the
-# walkto status) and WALK_DIST how far the player stood after it, for the caller's RIG.
+# walk_up <who> <ref> <near> <distfn> [timeout s] [tries]: that game's player walks up to the reference (real movement,
+# never placed) until <distfn> <who> <ref> prints a distance within <near> (the reach the step's use is measured by). The
+# first walk is path_to's (below): on the navmesh by the engine (pathto), then the pad's walkto with the time left. walkto
+# steers straight at its target, so a counter, a table, a rock or a wall stops it ("stuck": no ground gained for 4 s):
+# each walk that ends short is followed by a side step (walkto x y: 250 u across the line to the reference, left then
+# right in turn, from where the player stands; `ref <ref>` gives where it lies) and a walkto again, slower, up to <tries>
+# walks. 0 once within <near>; 1 when not. WALK_END says how the last walk ended (its status) and WALK_DIST how far the
+# player stood after it, for the caller's RIG.
 WALK_SIDESTEP=${WALK_SIDESTEP:-250}
 WALK_END=""; WALK_DIST=""
 # walk_wait <who> <s>: waits for that game's walk to end (at most s, and a little over); WALK_END its status
@@ -230,15 +231,22 @@ walk_side() { awk -v px="$1" -v py="$2" -v tx="$3" -v ty="$4" -v d="$5" -v s="$6
 walk_at() { sed -n 's/.*at=(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p' <<<"$1" | head -1; }
 walk_pos() { sed -n 's/.*pos=(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p' <<<"$1" | head -1; }
 walk_up() {
-	local who=$1 ref=$2 near=$3 distfn=$4 timeout=${5:-40} tries=${6:-4} n r speed radius p t to side=1
+	local who=$1 ref=$2 near=$3 distfn=$4 timeout=${5:-40} tries=${6:-4} n r rc radius p t to side=1
 	WALK_END=""; WALK_DIST=""
 	radius=$(awk -v n="$near" 'BEGIN { r = int(n * 0.6); if (r > 90) r = 90; if (r < 40) r = 40; print r }')
 	still "$who"; dc "$who" "lookat stop" >/dev/null
 	for ((n = 1; n <= tries; n++)); do
-		if [ "$n" = 1 ]; then speed=0.6; else speed=0.4; fi
-		r=$(dc "$who" "walkto $ref $speed $radius $timeout")
-		[[ $r == walking* ]] || { WALK_END="walkto replied '$r'"; return 1; }
-		walk_wait "$who" "$timeout"
+		if [ "$n" = 1 ]; then
+			# The first on the navmesh (path_to: pathto, then walkto with the time left); the side steps' after with the pad.
+			rc=0; path_to "$who" "$ref" 0.6 "$radius" "$timeout" || rc=$?
+			WALK_END=$PATH_END
+			[ "$rc" = 2 ] && return 1
+			still "$who"; sleep 1
+		else
+			r=$(dc "$who" "walkto $ref 0.4 $radius $timeout")
+			[[ $r == walking* ]] || { WALK_END="walkto replied '$r'"; return 1; }
+			walk_wait "$who" "$timeout"
+		fi
 		WALK_DIST=$("$distfn" "$who" "$ref")
 		is_num "$WALK_DIST" && awk -v d="$WALK_DIST" -v n="$near" 'BEGIN { exit !(d >= 0 && d <= n) }' && return 0
 		[ "$n" = "$tries" ] && break
@@ -251,6 +259,56 @@ walk_up() {
 		fi
 		side=$((-side))
 	done
+	return 1
+}
+
+# ---- a walk on the navmesh first (pathto), the pad's after (walkto) -------------------------------------------------
+# path_to <who> <target> [speed] [radius] [timeout s]: that game's player goes to the target, a reference (hex) or a point
+# ("x y z", or "x y": z where the player stands), by real movement only. First `pathto`: the engine walks our player on
+# the navmesh as it walks an NPC (src/game/PathTo.h: AI-driven on a Travel package), round a counter, a rock or a house,
+# where walkto's straight line stops. A pathto that does not arrive (refused, by a plugin without it too; stuck; out of
+# time; the player taken back) is followed by the pad's `walkto` straight on, with the time left (PATH_MIN_PAD s at the
+# least). It waits for the walk's end, and stops a walk past its time. 0 when a walk arrived (within the radius on the
+# ground), 1 when it walked but ended short, 2 when neither would start. PATH_HOW says which walk ended it (pathto |
+# walkto), PATH_END how (that walk's last line, "not walking; last: " cut), or both replies when neither started. The
+# caller's own checks (how near it needs to be) stay its own.
+PATH_MIN_PAD=${PATH_MIN_PAD:-5}
+PATH_END=""; PATH_HOW=""
+# path_wait <who> <pathto | walkto> <s>: waits for that game's walk to end (at most s, and a little over; stopped then);
+# PATH_END its last line, "not walking; last: " cut
+path_wait() {
+	local k st=""
+	for ((k = 0; k < $3 * 2 + 4; k++)); do st=$(dc "$1" "$2"); [[ $st == "not walking"* ]] && break; sleep 0.5; done
+	[[ $st == "not walking"* ]] || { dc "$1" "$2 stop" >/dev/null; st=$(dc "$1" "$2"); }
+	st=${st#not walking; }; PATH_END=${st#last: }
+}
+path_to() {
+	local who=$1 target=$2 speed=${3:-0.6} radius=${4:-80} timeout=${5:-40} start=$SECONDS r xy left refused z
+	local -a w
+	PATH_END=""; PATH_HOW=""
+	timeout=${timeout%.*}
+	read -ra w <<<"$target"
+	xy=$target
+	if [ "${#w[@]}" -ge 2 ]; then
+		xy="${w[0]} ${w[1]}"
+		if [ "${#w[@]}" = 2 ]; then z=$(pos_of "$who"); target="$xy ${z##* }"; fi
+	fi
+	r=$(dc "$who" "pathto $target $speed $radius $timeout")
+	if [[ $r == pathing* ]]; then
+		PATH_HOW=pathto; path_wait "$who" pathto "$timeout"
+		[[ $PATH_END == arrived* ]] && return 0
+		say "path_to: $who: pathto $target ended short ($(cut -c1-120 <<<"$PATH_END")): walkto on"
+	else
+		refused="pathto replied '$(cut -c1-120 <<<"$r")'"
+	fi
+	left=$((timeout - (SECONDS - start))); [ "$left" -ge "$PATH_MIN_PAD" ] || left=$PATH_MIN_PAD
+	r=$(dc "$who" "walkto $xy $speed $radius $left")
+	if [[ $r != walking* ]]; then
+		[ -n "$PATH_HOW" ] && return 1  # the pathto's end stands
+		PATH_END="$refused; walkto replied '$(cut -c1-120 <<<"$r")'"; return 2
+	fi
+	PATH_HOW=walkto; path_wait "$who" walkto "$left"
+	[[ $PATH_END == arrived* ]] && return 0
 	return 1
 }
 
@@ -1012,6 +1070,43 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "down_stopped: no flag, not stopped" "$(down_stopped "$DN/none" || echo no)" no
 	t "guard_down: a player down stops the run" "$( (A_OUT=$d/gd; a_init gd >/dev/null; a_on_stop() { :; }; a_summary() { :; }; down_close_host() { :; }; dc() { [ "$1" = vm ] && echo "phase=down" || echo "phase=up"; }; guard_down x >/dev/null || echo stopped) )" stopped
 	t "guard_down: both up, on" "$(dc() { echo "phase=up"; }; guard_down x && echo on)" on
+
+	# path_to: pathto first, walkto with the time left after a pathto short of it; a fake player whose pathto ends as
+	# PT_PATH says (arrived, stuck, refused: an older plugin, or never: still pathing at its time) and whose walkto as PT_PAD
+	# says (arrived, stuck, refused). Each command is kept in order.
+	PT=$d/pt
+	pt_run() {
+		mkdir -p "$PT"; : > "$PT/said"
+		( PT_PATH=$1 PT_PAD=$2
+		  say() { :; }
+		  dc() {
+			echo "$2" >> "$PT/said"
+			case "$2" in
+				where) echo "$WHERE" ;;
+				"pathto stop") SECONDS=$((SECONDS + 25)); echo "stopped; last: stopped (stop) to 0001A2B3 dist=900" ;;  # its time went by
+				"pathto "*) [ "$PT_PATH" = refused ] && echo "error: unknown command 'pathto'" || echo "pathing to ${2#pathto } from (0,0), 900 away" ;;
+				pathto) case "$PT_PATH" in
+					arrived) echo "not walking; last: arrived to 0001A2B3 dist=60 closest=60 at=(1,2,3) after 4.0 s packages=1" ;;
+					stuck) echo "not walking; last: stuck (moved 3 in 5 s) to 0001A2B3 dist=700 closest=650 at=(1,2,3) after 9.0 s packages=1" ;;
+					*) echo "pathing to 0001A2B3 dist=800 closest=800 at=(1,2,3) after 1.0 s packages=1" ;;
+				esac ;;
+				"walkto "*) [ "$PT_PAD" = refused ] && echo "error: the game's XInput isn't hooked" || echo "walking to (1,2) from (0,0), 700 away, speed 0.60, radius 80" ;;
+				walkto) [ "$PT_PAD" = arrived ] && echo "not walking; last: arrived to 0001A2B3 dist=70 closest=70 at=(5,6,7) after 3.0 s" ||
+					echo "not walking; last: stuck to 0001A2B3 dist=600 closest=600 at=(5,6,7) after 8.0 s" ;;
+			esac
+		  }
+		  rc=0; path_to host "$3" 0.6 80 "${4:-20}" || rc=$?
+		  echo "$rc|$PATH_HOW|$(cut -c1-24 <<<"$PATH_END")|$(grep -v '^pathto$\|^walkto$' "$PT/said" | tr '\n' ';')" )
+	}
+	t "path_to: a pathto that arrives is all" "$(pt_run arrived arrived 0001A2B3)" "0|pathto|arrived to 0001A2B3 dist|pathto 0001A2B3 0.6 80 20;"
+	t "path_to: a pathto stuck short: walkto on, and it arrives" "$(pt_run stuck arrived 0001A2B3)" "0|walkto|arrived to 0001A2B3 dist|pathto 0001A2B3 0.6 80 20;walkto 0001A2B3 0.6 80 20;"
+	t "path_to: both short: 1, the walkto's end said" "$(pt_run stuck stuck 0001A2B3)" "1|walkto|stuck to 0001A2B3 dist=6|pathto 0001A2B3 0.6 80 20;walkto 0001A2B3 0.6 80 20;"
+	t "path_to: a plugin without pathto: walkto alone" "$(pt_run refused arrived 0001A2B3)" "0|walkto|arrived to 0001A2B3 dist|pathto 0001A2B3 0.6 80 20;walkto 0001A2B3 0.6 80 20;"
+	t "path_to: neither starts: 2, both replies said" "$(pt_run refused refused 0001A2B3 | cut -d'|' -f1,2,3)" "2||pathto replied 'error: u"
+	t "path_to: a pathto short and no walkto: 1, the pathto's end stands" "$(pt_run stuck refused 0001A2B3 | cut -d'|' -f1-3)" "1|pathto|stuck (moved 3 in 5 s) t"
+	t "path_to: a pathto past its time is stopped, then walkto for at least PATH_MIN_PAD s" "$(pt_run never arrived 0001A2B3 | cut -d'|' -f4)" "pathto 0001A2B3 0.6 80 20;pathto stop;walkto 0001A2B3 0.6 80 5;"
+	t "path_to: a point x y z: pathto to it, walkto to its x y" "$(pt_run stuck arrived "100 -200 30" | cut -d'|' -f4)" "pathto 100 -200 30 0.6 80 20;walkto 100 -200 0.6 80 20;"
+	t "path_to: a point x y: z where the player stands" "$(pt_run arrived arrived "100 -200" | cut -d'|' -f4)" "where;pathto 100 -200 -128 0.6 80 20;"
 
 	# the step list: every step has its function and its line
 	for s in $STEPS; do

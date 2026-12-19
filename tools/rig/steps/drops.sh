@@ -238,13 +238,12 @@ drops_less() { local c; c=$(drops_n "$1" "$2"); is_num "$c" && [ "$c" -lt "$3" ]
 DROPS_DOWN=0
 drops_level() { local i; for ((i = 0; i < $2; i++)); do dc "$1" "pad stick r 0 0.5 $DROPS_AIM_MS" >/dev/null; sleep 0.6; done; }
 drops_aim() {
-	local who=$1 id=$2 copy r st k i turn way=1 turned=0
+	local who=$1 id=$2 copy r rc i turn way=1 turned=0
 	DROPS_DOWN=0
 	copy=$(field copy "$(drops_line "$(dc "$who" 'drops list')" "$id")")
 	[[ $copy =~ ^[0-9A-F]{8}$ ]] || { rig_fault state "$who: has a copy of drop $id to walk up to" "copy='$copy'"; return 1; }
-	r=$(dc "$who" "walkto $copy 0.3 70 20")
-	[[ $r == walking* ]] || { rig_fault input "$who: walks up to its copy of drop $id" "walkto replied '$r'"; return 1; }
-	for ((k = 0; k < 50; k++)); do st=$(dc "$who" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done
+	rc=0; path_to "$who" "$copy" 0.3 70 20 || rc=$?  # on the navmesh, then the pad
+	[ "$rc" != 2 ] || { rig_fault input "$who: walks up to its copy of drop $id" "$PATH_END"; return 1; }
 	still "$who"; sleep 1
 	for turn in 0 $DROPS_AIM_TURNS; do
 		if [ "$turn" != 0 ]; then
@@ -522,6 +521,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			drops)
 				echo "installed=1 us=$(us "$w") claims=0 returned=0 swapped=$(get "$w" swapped) reports=$(get "$w" reports) offmain=0" \
 					"judged=$([ "$(get "$w" noref)" -gt 0 ] && echo "noref:$(get "$w" noref)" || echo -) hooked=1 named=$([ "$(get "$w" reports)" -gt 0 ] && echo "call:$(get "$w" reports)" || echo -) calls=0 callsForgotten=0" ;;
+			"pathto "*) [ "${a[1]}" = stop ] && echo stopped || echo "pathing to ${a[1]}" ;;
+			pathto) echo "not walking; last: arrived to its copy" ;;
 			"walkto "*) [ "${a[1]}" = stop ] && echo stopped || echo "walking to ${a[1]}" ;;
 			walkto) echo "not walking" ;;
 			"pad stick r 0.5 0 "*) put "$w" yaw $(( $(get "$w" yaw) + 1 )); echo "right stick" ;;
