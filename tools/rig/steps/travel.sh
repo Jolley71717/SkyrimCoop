@@ -29,7 +29,9 @@
 #      CARRIAGE_TOPIC) with the pad (down, a; again while its list is not replaced by the destinations), then the first
 #      destination its quest offers (a topic of that quest that is in neither the first list nor CARRIAGE_NEVERMIND),
 #      each press made once the menu shows its list and takes one (tv_ready: an a while a line plays only skips it),
-#      the destination picked again while the menu comes back on the destinations with no ride said.
+#      the destination picked again while the destinations stay listed (the a skipped a line). Then, the talk over, the
+#      rider sits in the carriage (`use CARRIAGE_SEAT`): the destination only readies the ride, sitting starts it
+#      (CarriageSystemScript, bWaitForPlayerToSit).
 #   8. The ride is said (sent= up, its last= the map marker nearest where the carriage leaves the rider), and the
 #      friend is offered it, takes it with the key and arrives as in 4 and 5 (the rider stands at the carriage's spot,
 #      the friend at the marker nearest it: within CARRIAGE_TOGETHER).
@@ -50,7 +52,8 @@ CARRIAGE_DRIVER=${CARRIAGE_DRIVER:-00013698} # Whiterun's carriage driver (Skyri
 CARRIAGE_TOPIC=${CARRIAGE_TOPIC:-00017EEF}   # the carriage's topic, "I'd like to go to..." (DIAL 00017EEF, of quest 00017F01)
 CARRIAGE_NEVERMIND=${CARRIAGE_NEVERMIND:-000CDF54}  # its "never mind" (DIAL 000CDF54)
 CARRIAGE_GOLD=${CARRIAGE_GOLD:-200}          # gold given to the rider (rides cost 20 to 50)
-CARRIAGE_WAIT=${CARRIAGE_WAIT:-60}           # s: from the destination's pick to the ride said
+CARRIAGE_SEAT=${CARRIAGE_SEAT:-001070F0}     # the driver's carriage seat (REFR 001070F0: 00013698's linked ref of keyword LinkCarriageSeat 00107701)
+CARRIAGE_WAIT=${CARRIAGE_WAIT:-60}           # s: from sitting in the carriage to the ride said (vanilla: 6 s of chatter and a fade first)
 CARRIAGE_PICKS=${CARRIAGE_PICKS:-3}          # tries at the carriage topic and at its destination (an a while a line plays skips it)
 CARRIAGE_TOGETHER=${CARRIAGE_TOGETHER:-7000} # u: the rider (at the carriage's spot) from the friend (at the marker nearest it: MARKER_NEAR 6000)
 TALK_READY_WAIT=${TALK_READY_WAIT:-20}       # s: for the Dialogue Menu to show its list and take a press (the NPC's line done)
@@ -204,20 +207,15 @@ tv_dests() {
 	local tp; tp=$(dc "$1" 'travel topics')
 	! tv_topic_at "$tp" "$CARRIAGE_TOPIC" >/dev/null && tv_dest "$tp" "$2" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND" "${@:3}" >/dev/null
 }
-# tv_rode <who> <sent wanted> <quest> <the first list's topics...>: the ride is said (sent= up to that), or the pick did
-# not take: the menu is back on the destinations and takes a press (tv_ready), to be picked again
-tv_rode() {
-	local tp
-	tv_ge "$1" sent "$2" && return 0
-	tp=$(dc "$1" 'travel topics')
-	tv_ready "$tp" && [[ $tp == topics=* ]] && ! tv_topic_at "$tp" "$CARRIAGE_TOPIC" >/dev/null && tv_dest "$tp" "$3" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND" "${@:4}" >/dev/null
-}
+# tv_left_dests <who> <quest> <the first list's topics...>: the destinations are no longer the engine's list (a pick took:
+# the list is replaced at the click) or the talk is over; an a that only skipped a line leaves them listed
+tv_left_dests() { ! tv_dests "$@"; }
 # tv_topics <topics reply>: its topics' ids
 tv_topics() { local line; while IFS= read -r line; do field topic "$line"; done < <(tv_lines "$1"); }
 
 # tv_carriage <rider> <friend>: the rider takes the carriage, the friend follows
 tv_carriage() {
-	local t=$1 f=$2 w tp i q k top pick dest p0 sent0 offers0 follows0
+	local t=$1 f=$2 w tp i q k r top pick dest p0 sent0 offers0 follows0
 	section "travel: the $t takes the carriage, the $f follows"
 	for w in "$f" "$t"; do
 		doors_run "$w: put at the carriage driver $CARRIAGE_DRIVER (console player.moveto: placement)" "$w" "console player.moveto $CARRIAGE_DRIVER" ran || return 1
@@ -251,18 +249,31 @@ tv_carriage() {
 	pass "$t: picks the carriage's topic (down $i, a; try $k)" "$(dc "$t" 'travel topics' | cut -c1-160)"
 	# shellcheck disable=SC2086
 	pick=$(tv_dest "$(dc "$t" 'travel topics')" "$q" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND" $top)
-	# the destination's info starts the ride on its end (TIF__0009E65D, Skyrim.esm INFO 0009E65D: its one fragment is the
-	# info's end, VMAD flags 2, CarriageSystemScript.Travel: gold taken, then Game.FastTravel). A pick that did not take
-	# (the menu back on the destinations, taking a press) is made again, up to CARRIAGE_PICKS times.
+	# the pick takes when the engine's list leaves the destinations (it is replaced at the click, +92AB70 -> +5EFB90); an
+	# a that only skipped a line leaves them listed: picked again, up to CARRIAGE_PICKS times
 	for ((k = 1; k <= CARRIAGE_PICKS; k++)); do
 		tv_choose "$t" "${pick% *}"
-		sleep 3
 		# shellcheck disable=SC2086
-		wait_until "$CARRIAGE_WAIT" tv_rode "$t" $((sent0 + 1)) "$q" $top
-		tv_ge "$t" sent $((sent0 + 1)) && break
+		wait_until 10 tv_left_dests "$t" "$q" $top && break
 	done
-	if wait_until "$CARRIAGE_WAIT" tv_ge "$t" sent $((sent0 + 1)); then pass "$t: rides the carriage (topic ${pick#* }, try $k); its ride is said" "$(tv_n "$t" last)"
-	else rig_fault input "$t: rides the carriage (topic ${pick#* }; $CARRIAGE_PICKS tries)" "no trip said: $(dc "$t" travel | cut -c1-200); talk: $(dc "$t" talk | cut -c1-120); topics: $(dc "$t" 'travel topics' | cut -c1-120)"; talk_leave "$t" quiet; return 1; fi
+	# shellcheck disable=SC2086
+	if ! tv_left_dests "$t" "$q" $top; then
+		rig_fault input "$t: picks the destination ${pick#* } (down ${pick% *}, a; $CARRIAGE_PICKS tries)" "the topics now: $(dc "$t" 'travel topics' | cut -c1-300)"; talk_leave "$t" quiet; return 1
+	fi
+	pass "$t: picks the destination ${pick#* } (down ${pick% *}, a; try $k)" "$(dc "$t" 'travel topics' | cut -c1-160)"
+	# The destination's info (INFO 0009E65D, its one fragment TIF__0009E65D on the info's end) calls
+	# CarriageSystemScript.Travel, which only readies the ride: bWaitForPlayerToSit is true (the script's default;
+	# Skyrim.esm's QUST 00017F01 does not set it), so it fills the PlayerRider alias with the driver's seat (its linked
+	# reference of keyword LinkCarriageSeat 00107701) and returns. The ride starts when the player sits there:
+	# PlayerRiderScript.OnActivate -> PlayerIsSitting (nothing in combat or over weight; the gold taken, controls off, the
+	# driver's chatter, 6 s, a fade) -> SkipToDestinationSimple -> Game.FastTravel(the destination's marker). f16 picked
+	# Dawnstar, never sat, and no ride came. So: the talk over, the rider uses the seat (`use`: its activation by our
+	# player, ActivateRef, as the activate button's).
+	wait_until 15 talk_done "$t" || talk_leave "$t" quiet
+	r=$(dc "$t" "use $CARRIAGE_SEAT")
+	[ "$r" = used ] || { rig_broken input "$t: sits in the carriage's seat $CARRIAGE_SEAT (use)" "use replied '$r'"; return 1; }
+	if wait_until "$CARRIAGE_WAIT" tv_ge "$t" sent $((sent0 + 1)); then pass "$t: sits in the carriage and rides (to topic ${pick#* }'s place); its ride is said" "$(tv_n "$t" last)"
+	else fail "$t: sits in the carriage and rides (to topic ${pick#* }'s place)" "no trip said: $(dc "$t" travel | cut -c1-200); seat: $(dc "$t" "ref $CARRIAGE_SEAT" | cut -c1-160); where: $(dc "$t" where | cut -c1-160)"; return 1; fi
 	dest=$(tv_n "$t" last)
 	[[ $dest =~ ^[0-9A-F]{8}$ ]] || { fail "$t: its ride names a marker the others have" "last=$dest"; return 1; }
 	if wait_until "$TRAVEL_WAIT" tv_moved "$t" "$p0"; then pass "$t: the carriage takes it away" "$(dc "$t" where | cut -c1-80)"
@@ -332,12 +343,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "ready: not with progress off" "$(tv_ready "topics=3 speaker=00013698 state=1 shown=1 progress=0" && echo yes || echo no)" no
 	t "ready: an older plugin (no shown=) is ready" "$(tv_ready "$TD" && echo yes || echo no)" yes
 	t "ready: a movie that does not say (?) is ready" "$(tv_ready "topics=0 speaker=0 state=? shown=? progress=?" && echo yes || echo no)" yes
-	# tv_rode: the ride said, or the menu back on the destinations taking a press (pick again); not while the line plays
-	SENT=0; dc() { case "$2" in travel) echo "key=F7 installed=1 sent=$SENT" ;; *) echo "$LIST" ;; esac; }
-	LIST="${TD/speaker=00013698/speaker=00013698 state=2 shown=0 progress=1}"; t "rode: not while the driver answers" "$(tv_rode vm 1 00017F01 000C41D3 && echo yes || echo no)" no
-	LIST="${TD/speaker=00013698/speaker=00013698 state=1 shown=1 progress=1}"; t "rode: back on the destinations: pick again" "$(tv_rode vm 1 00017F01 000C41D3 && echo yes || echo no)" yes
-	LIST="error: no talk is open"; t "rode: the menu gone, no ride said: wait on" "$(tv_rode vm 1 00017F01 000C41D3 && echo yes || echo no)" no
-	SENT=1; t "rode: the ride said" "$(tv_rode vm 1 00017F01 000C41D3 && echo yes || echo no)" yes
+	# tv_left_dests: a pick took when the destinations are no longer listed (the engine replaced its list, or the talk is
+	# over); a skipped line leaves them listed (picked again)
+	dc() { echo "$LIST"; }
+	LIST="${TD/speaker=00013698/speaker=00013698 state=2 shown=0 progress=1}"; t "left: a skipped line leaves the destinations listed" "$(tv_left_dests vm 00017F01 000C41D3 && echo yes || echo no)" no
+	LIST="$T13"; t "left: the list replaced (the pick took)" "$(tv_left_dests vm 00017F01 00017EEF 000C41D3 && echo yes || echo no)" yes
+	LIST="error: no talk is open"; t "left: the talk over" "$(tv_left_dests vm 00017F01 000C41D3 && echo yes || echo no)" yes
 	# tv_choose waits for the menu to take a press before it presses (the f14/f15 skip)
 	PRESSES=$d/presses; : >"$PRESSES"; echo 0 >"$d/asks"
 	dc() { case "$2" in 'travel topics') N=$(($(cat "$d/asks") + 1)); echo $N >"$d/asks"; if [ $N -lt 3 ]; then echo "topics=1 speaker=0 state=2 shown=0 progress=0"; else echo "topics=1 speaker=0 state=1 shown=1 progress=1"; fi ;;
