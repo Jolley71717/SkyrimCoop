@@ -286,6 +286,10 @@ walk_up() {
 # walkto), PATH_END how (that walk's last line, "not walking; last: " cut), or both replies when neither started. The
 # caller's own checks (how near it needs to be) stay its own.
 PATH_MIN_PAD=${PATH_MIN_PAD:-5}
+# PATH_ENGINE=1 lets path_to try the engine's pathto first. Off: an AI-driven player is the engine moving it, not a player's
+# input, and after pathto walks (f13b, f14) both games read nothing under the crosshair and the vm's pad moved no one;
+# the pad's walkto (every walk through f12) is what a player does.
+PATH_ENGINE=${PATH_ENGINE:-$([ "${VM_SSH:-}" = selftest-no-vm ] && echo 1 || echo 0)}  # the self-tests keep both paths tried
 PATH_END=""; PATH_HOW=""
 # path_wait <who> <pathto | walkto> <s>: waits for that game's walk to end (at most s, and a little over; stopped then);
 # PATH_END its last line, "not walking; last: " cut
@@ -306,7 +310,7 @@ path_to() {
 		xy="${w[0]} ${w[1]}"
 		if [ "${#w[@]}" = 2 ]; then z=$(pos_of "$who"); target="$xy ${z##* }"; fi
 	fi
-	r=$(dc "$who" "pathto $target $speed $radius $timeout")
+	if [ "$PATH_ENGINE" = 1 ]; then r=$(dc "$who" "pathto $target $speed $radius $timeout"); else r="pathto off (PATH_ENGINE=0)"; fi
 	if [[ $r == pathing* ]]; then
 		PATH_HOW=pathto; path_wait "$who" pathto "$timeout"
 		[[ $PATH_END == arrived* ]] && return 0
