@@ -86,7 +86,7 @@ TEST("settings: a value that can't be used keeps the default and is said, withou
 	REQUIRE(notes.size() == 5);
 	CHECK(notes[0] == "sTransport = carrier pigeon is not auto, steam or enet; it is auto");
 	CHECK(notes[1] == "iPort = 70000 is not a port (1 to 65535); it is 7780");
-	CHECK(notes[2] == "iMaxPlayers = 1 is not 2 to 8; it is 4");
+	CHECK(notes[2] == "iMaxPlayers = 1 is not 2 to 16; it is 4");
 	CHECK(notes[3] == "sPassword is longer than 64 characters; no password is used");
 	CHECK(notes[4] == "sLogLevel = loud is not info or debug; it is info");
 	for (const auto& note : notes) {
@@ -100,7 +100,9 @@ TEST("settings: numbers with anything after them are not numbers")
 	CHECK(Settings::Parse("iPort = -1\n").port == Protocol::DEFAULT_PORT);
 	CHECK(Settings::Parse("iPort = 0\n").port == Protocol::DEFAULT_PORT);
 	CHECK(Settings::Parse("iPort = 65535\n").port == 65535);
-	CHECK(Settings::Parse("iMaxPlayers = 9\n").maxPlayers == 4);
+	CHECK(Settings::Parse("iMaxPlayers = 17\n").maxPlayers == 4);
+	CHECK(Settings::Parse("iMaxPlayers = 10\n").maxPlayers == 10);
+	CHECK(Settings::Parse("iMaxPlayers = 16\n").maxPlayers == 16);
 	CHECK(Settings::Parse("iMaxPlayers = 2\n").maxPlayers == 2);
 }
 

@@ -201,8 +201,26 @@ namespace Protocol
 	// and a game checks PluginsFit before it joins, to say why rather than send a cut list.
 	inline constexpr std::size_t MAX_PLUGIN_LIST_BYTES = 480 * 1024;
 	inline constexpr std::size_t MAX_PASSWORD_LENGTH = 64;
-	// The most players a server takes, whatever it is asked for.
-	inline constexpr std::size_t MAX_PLAYERS = 8;
+	// The most players a server takes, whatever it is asked for, and why it is that many: bandwidth. Every player's
+	// states (STATES_PER_SECOND; a kRemoteState is 44 bytes, about 80 on the wire with the IP, UDP and transport
+	// headers) go to every other player, and in a hosted session the host's own game is the server, so its upload
+	// carries (N-1) x (N-1) of them: 16 players are 225 x 20 x 80 = 360 KB/s (about 2.9 Mbit/s) of states alone, what a
+	// home upload carries beside the rest; 17 pass the budget below, 24 would need 6.8 Mbit/s. No limit of the game's is
+	// nearer: each friend is one placed actor (src/game/RemotePlayers.cpp), and the compass takes 48 markers (the store's
+	// add, +93C540, refuses past 0x30); a Steam lobby takes 250 members, ENet 4095 peers. More players need far players'
+	// states sent less often (interest management), a redesign rather than a bigger number here. Everything else sized by
+	// players is sized at run time (the server's tables are maps, the menu's lists scroll, the co-save names actors, not
+	// players), so this constant, with its budget, is the limit (tests/ServerTests.cpp: ten and sixteen players).
+	inline constexpr std::size_t STATES_PER_SECOND = 20;           // each game's own player's (src/net/Session.cpp)
+	inline constexpr std::size_t STATE_WIRE_BYTES = 80;            // a kRemoteState with its headers
+	inline constexpr std::size_t HOST_STATE_BUDGET = 384 * 1024;  // bytes a second, about 3 Mbit/s
+	[[nodiscard]] constexpr std::size_t HostStateBytesPerSecond(std::size_t a_players)
+	{
+		return a_players < 2 ? 0 : (a_players - 1) * (a_players - 1) * STATES_PER_SECOND * STATE_WIRE_BYTES;
+	}
+	inline constexpr std::size_t MAX_PLAYERS = 16;
+	static_assert(HostStateBytesPerSecond(MAX_PLAYERS) <= HOST_STATE_BUDGET && HostStateBytesPerSecond(MAX_PLAYERS + 1) > HOST_STATE_BUDGET,
+		"MAX_PLAYERS is the most players the host's upload budget carries");
 	// Worn items in a player's looks: armor and clothing, of which Skyrim has 32 body slots (BGSBipedObjectForm), with
 	// room to spare.
 	inline constexpr std::size_t MAX_WORN = 40;
@@ -6300,7 +6318,7 @@ namespace Protocol
 
 	// ---- a new game together (docs/DESIGN.md, "Start new with friends"; common/RoomBook.h) ----------------------------
 
-	// The most players a waiting room lists (the server takes at most MAX_PLAYERS; room to spare for a later limit).
+	// The most players a waiting room lists (the server takes at most MAX_PLAYERS; room to spare should interest management raise it).
 	inline constexpr std::size_t MAX_ROOM_MEMBERS = 64;
 	// The most players a gathering point's state names as arrived.
 	inline constexpr std::size_t MAX_GATHER_ARRIVED = 64;

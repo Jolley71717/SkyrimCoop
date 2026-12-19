@@ -116,9 +116,9 @@ TEST("new game together: the room, its start and the gathering points' words com
 
 // ---- the room --------------------------------------------------------------------------------------------------------
 
-TEST("new game together: the host opens the room; it starts once every other player is ready, for 2, 4 and 10 players")
+TEST("new game together: the host opens the room; it starts once every other player is ready, for 2, 4, 10 and 16 players")
 {
-	for (const std::uint32_t count : { 2u, 4u, 10u }) {
+	for (const std::uint32_t count : { 2u, 4u, 10u, 16u }) {
 		auto book = OpenRoom(count);
 		CHECK(book.Open());
 		CHECK(!book.CanStart());
@@ -169,9 +169,9 @@ TEST("new game together: only the host opens and closes the room; closing takes 
 	CHECK(alone.CanStart());
 }
 
-TEST("new game together: a point is let go when every player of the run is there, for 2, 4 and 10 players; each arrival is said once")
+TEST("new game together: a point is let go when every player of the run is there, for 2, 4, 10 and 16 players; each arrival is said once")
 {
-	for (const std::uint32_t count : { 2u, 4u, 10u }) {
+	for (const std::uint32_t count : { 2u, 4u, 10u, 16u }) {
 		auto book = OpenRoom(count);
 		AllReady(book, count);
 		const auto run = book.Start(true);
@@ -402,7 +402,7 @@ TEST("new game together: a game's run holds each point's scene phase until the s
 
 // ---- seats for every rider ------------------------------------------------------------------------------------------
 
-TEST("seats: a cart's free seats keep clear of its own riders and are each SEAT_GAP apart; 2, 4 and 10 riders each get one, in two carts")
+TEST("seats: a cart's free seats keep clear of its own riders and are each SEAT_GAP apart; 2, 4, 10 and 15 riders each get one, in two carts and extra carts behind")
 {
 	// Cart 2 of the opening: the driver at the front, four prisoners on the benches (our player among them).
 	const auto cart2 = CartShape(2, { { 0, 110, 60 }, { -45, -20, 50 }, { 45, -20, 50 }, { -45, 40, 50 }, { 45, 40, 50 } });
@@ -424,19 +424,27 @@ TEST("seats: a cart's free seats keep clear of its own riders and are each SEAT_
 	}
 	const auto capacity = SeatRules::Capacity({ cart2, cart1 });
 	CHECK(capacity >= 10u);
-	for (const std::uint32_t count : { 2u, 4u, 10u }) {
+	for (const std::uint32_t count : { 2u, 4u, 10u, 15u }) {  // 15: the friends of a session of Protocol::MAX_PLAYERS
 		std::vector<std::uint32_t> riders;
 		for (std::uint32_t id = 1; id <= count; ++id) {
 			riders.push_back(id);
 		}
 		const auto plan = SeatRules::Seat({ cart2, cart1 }, riders);
 		CHECK(plan.places.size() == count);
-		CHECK(plan.convoys == 0u);
+		CHECK((plan.convoys == 0u) == (count <= capacity));  // past both carts' seats: extra carts behind
 		std::set<std::pair<std::size_t, std::pair<float, float>>> used;
+		std::set<std::pair<std::size_t, std::pair<float, float>>> usedInConvoy;
+		std::size_t                                               inside = 0;
 		for (const auto& place : plan.places) {
-			REQUIRE(place.vehicle);
+			if (!place.vehicle) {
+				CHECK(place.convoy < plan.convoys);
+				CHECK(usedInConvoy.insert({ place.convoy, { place.spot.x, place.spot.y } }).second);
+				continue;
+			}
+			++inside;
 			CHECK(used.insert({ *place.vehicle, { place.spot.x, place.spot.y } }).second);  // no seat twice
 		}
+		CHECK(inside == (std::min<std::size_t>)(count, capacity));
 		// The first cart fills before the second.
 		CHECK(plan.places.front().vehicle == 0u);
 	}

@@ -59,7 +59,7 @@ namespace Session
 	{
 		using Clock = std::chrono::steady_clock;
 
-		constexpr auto STATE_EVERY = 50ms;  // 20 states a second (StateBuffer's delay holds two of them)
+		constexpr auto STATE_EVERY = std::chrono::milliseconds{ 1000 / Protocol::STATES_PER_SECOND };  // 50 ms (StateBuffer's delay holds two of them)
 		constexpr auto LOOKS_EVERY = 1s;    // looks are read this often and sent when they changed
 		// What the hands hold is read this often alone, and the looks go at once when it changed: a sword taken out, a
 		// spell readied or a bow put away is on the others' stand-in before the swing, cast or shot that follows it.
