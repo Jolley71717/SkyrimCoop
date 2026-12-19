@@ -242,7 +242,7 @@ walk_side() { awk -v px="$1" -v py="$2" -v tx="$3" -v ty="$4" -v d="$5" -v s="$6
 walk_at() { sed -n 's/.*at=(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p' <<<"$1" | head -1; }
 walk_pos() { sed -n 's/.*pos=(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p' <<<"$1" | head -1; }
 walk_up() {
-	local who=$1 ref=$2 near=$3 distfn=$4 timeout=${5:-40} tries=${6:-4} radius=$7 n r rc p t to side=1
+	local who=$1 ref=$2 near=$3 distfn=$4 timeout=${5:-40} tries=${6:-4} radius=${7:-} n r rc p t to side=1
 	WALK_END=""; WALK_DIST=""
 	[ -n "$radius" ] || radius=$(awk -v n="$near" 'BEGIN { r = int(n * 0.6); if (r > 90) r = 90; if (r < 40) r = 40; print r }')
 	WALK_DIST=$("$distfn" "$who" "$ref")
@@ -1219,6 +1219,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "path_to: a pathto past its time is stopped, then walkto for at least PATH_MIN_PAD s" "$(pt_run never arrived 0001A2B3 | cut -d'|' -f4)" "pathto 0001A2B3 0.6 80 20;pathto stop;walkto 0001A2B3 0.6 80 5;"
 	t "path_to: a point x y z: pathto to it, walkto to its x y" "$(pt_run stuck arrived "100 -200 30" | cut -d'|' -f4)" "pathto 100 -200 30 0.6 80 20;walkto 100 -200 0.6 80 20;"
 	t "path_to: a point x y: z where the player stands" "$(pt_run arrived arrived "100 -200" | cut -d'|' -f4)" "where;pathto 100 -200 -128 0.6 80 20;"
+	t "walk_up: six arguments under set -u (f17: radius=$7 unbound ended the run)" "$(bash -uc '. tools/rig/steps.sh >/dev/null 2>&1; d() { echo 10; }; walk_up vm 00000001 50 d 5 3 >/dev/null 2>&1; echo rc=$?' 2>&1 | tail -1)" "rc=0"
+	t "env.sh: the dev channel's exec is braced, so its 2>/dev/null does not stay on for the run" "$(grep -cE '^[[:space:]]*if exec 3<>.* 2>/dev/null' tools/rig/env.sh)" 0
 
 	# the step list: every step has its function and its line
 	for s in $STEPS; do

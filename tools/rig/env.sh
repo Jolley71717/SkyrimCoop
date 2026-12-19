@@ -50,7 +50,7 @@ dc_one() {
 	[ -s "$file" ] || return 1
 	tok=$(tr -d '\r\n ' < "$file")
 	for i in 1 2 3; do
-		if exec 3<>"/dev/tcp/127.0.0.1/$port" 2>/dev/null; then
+		if { exec 3<>"/dev/tcp/127.0.0.1/$port"; } 2>/dev/null; then  # braced: a bare exec's 2>/dev/null would stay on for the whole run (f17: every error hidden)
 			echo "auth $tok" >&3
 			if read -t 5 -r reply <&3 && [ "${reply%$'\r'}" = ok ]; then
 				echo "$cmd" >&3
