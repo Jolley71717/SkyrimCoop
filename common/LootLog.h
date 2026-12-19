@@ -48,7 +48,8 @@ public:
 	// Whether the log would number a_move (its room aside).
 	[[nodiscard]] static bool Takes(const Protocol::LootEntry& a_move)
 	{
-		if (a_move.holderId == 0 || FormIds::IsRuntime(a_move.holderId) || !Protocol::LootMoveReadable(a_move)) {
+		// A runtime holder is taken only as a spawn's (its spawner named: each game finds its own copy of that spawn).
+		if (a_move.holderId == 0 || (FormIds::IsRuntime(a_move.holderId) && a_move.spawner == 0) || !Protocol::LootMoveReadable(a_move)) {
 			return false;
 		}
 		return a_move.kind == Protocol::LootEntry::kEmptied || !FormIds::IsRuntime(a_move.itemId);

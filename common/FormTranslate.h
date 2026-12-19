@@ -433,7 +433,8 @@ namespace FormTranslate
 				std::vector<Protocol::LootEntry> kept;
 				kept.reserve(msg->entries.size());
 				for (auto entry : msg->entries) {
-					if (a_ctx.Key(entry.holderId) && a_ctx.Key(entry.itemId)) {
+					// a spawn's body: its spawner's own id, never translated (as a spawn key's)
+					if ((entry.spawner != 0 || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId)) {
 						kept.push_back(entry);
 					}
 				}
@@ -451,7 +452,9 @@ namespace FormTranslate
 				return;
 			}
 			for (auto& entry : msg->entries) {
-				a_ctx.Detail(entry.holderId);
+				if (entry.spawner == 0) {
+					a_ctx.Detail(entry.holderId);
+				}
 				a_ctx.Detail(entry.itemId);
 			}
 			if (a_ctx.changed) {
