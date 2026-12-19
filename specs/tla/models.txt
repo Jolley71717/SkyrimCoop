@@ -1,0 +1,40 @@
+# The TLC models CI runs (.github/workflows/tla.yml), and what each must give. One per line:
+#   <config.cfg> <Spec> <timeout in minutes> pass
+#   <config.cfg> <Spec> <timeout in minutes> violates <Invariant>
+# pass: TLC explores every state and finds no error. violates: a known finding (README.md) that TLC must still find,
+# as that invariant's violation. A model that gives anything else fails the run: a finding that stops violating means the
+# code or the spec changed, and README.md's findings and results table need updating with it.
+# SavePath (stand-ins through a save and a load)
+SavePath_Calm.cfg        SavePath   10  pass
+SavePath_Ride.cfg        SavePath   10  violates NoRuntimeBaseSaved
+SavePath_FixRide.cfg     SavePath   10  pass
+SavePath_Unload.cfg      SavePath   10  violates NoRuntimeBaseSaved
+SavePath_FixUnload.cfg   SavePath   20  pass
+SavePath_Lost.cfg        SavePath   20  pass
+# DeathLoad (SaveGuard's pick of the save a death reloads)
+DeathLoad_Calm.cfg       DeathLoad  5   pass
+DeathLoad_GameAlone.cfg  DeathLoad  5   violates DeathLoadsOwn
+# KillLoot (a spawn's body and its copy, looted)
+KillLoot_Calm.cfg        KillLoot   5   pass
+KillLoot_HostLoots.cfg   KillLoot   5   pass
+KillLoot_Race.cfg        KillLoot   5   violates NoDupeAtRest
+KillLoot_KeepOut.cfg     KillLoot   5   violates NoDupeAtRest
+KillLoot_SaveRace.cfg    KillLoot   5   violates NoDupeAtRest
+KillLoot_Raise.cfg       KillLoot   5   violates NoLiveCopyActivated
+KillLoot_Fixed.cfg       KillLoot   5   pass
+# DropSave (a dropped item taken as a save is made, and loaded)
+DropSave_Calm.cfg        DropSave   5   pass
+DropSave_Load.cfg        DropSave   5   violates ExactlyOneAtRest
+DropSave_FixLoad.cfg     DropSave   5   pass
+# NpcBlow (who runs an NPC, and blows on it)
+NpcBlow_Calm.cfg         NpcBlow    10  pass
+NpcBlow_Three.cfg        NpcBlow    10  violates BlowsCount
+NpcBlow_FixThree.cfg     NpcBlow    10  pass
+NpcBlow_OwnHit.cfg       NpcBlow    10  violates BlowsCount
+NpcBlow_FixOwnHit.cfg    NpcBlow    10  pass
+# SeatLoop (a copy put in its runner's furniture)
+SeatLoop_Calm.cfg        SeatLoop   5   pass
+SeatLoop_Eject.cfg       SeatLoop   5   violates ActsBounded
+SeatLoop_FixEject.cfg    SeatLoop   5   pass
+SeatLoop_AIPick.cfg      SeatLoop   5   violates ActsBounded
+SeatLoop_FixAIPick.cfg   SeatLoop   5   pass

@@ -66,6 +66,7 @@ namespace LootSync
 		struct Counts
 		{
 			std::uint64_t events = 0;         // queued by the sink
+			std::uint64_t readAtSave = 0;     // of them, read at a save (BeforeSave)
 			std::uint64_t sent = 0;           // our moves sent
 			std::uint64_t again = 0;          // ... of them sent again (busy)
 			std::uint64_t emptiedSent = 0;    // our emptied markers
@@ -804,6 +805,37 @@ namespace LootSync
 		}
 	}
 
+	void BeforeSave()
+	{
+		std::lock_guard guard{ stateLock };
+		if (ourId == 0) {
+			return;  // out of a session the queue waits for the frame (Welcomed forgets it)
+		}
+		// The takes since the last frame, read now (Frame's read, without the send): each one at a spawn's body is named by
+		// the spawn while our copy of it is still here (Queue: SpawnOf), before NpcSync::BeforeSave takes the copies away.
+		// They go out with the next frame's moves.
+		const auto              now = Clock::now();
+		std::vector<RE::FormID> takenFrom;
+		std::size_t             read = 0;
+		for (const auto& event : TakeQueue()) {
+			++counts.events;
+			++read;
+			Look(event, now, takenFrom);
+		}
+		for (const auto holder : takenFrom) {
+			AfterTakes(holder);
+		}
+		if (read > 0) {
+			counts.readAtSave += read;
+			logs::info("Loot: {} move(s) of our player read at the save, before the copies are taken out of it; sent with the next frame", read);
+		}
+	}
+
+	bool MenuShows(RE::FormID a_holder)
+	{
+		return ShownInMenu(a_holder);
+	}
+
 	void AfterLoad()
 	{
 		std::lock_guard guard{ stateLock };
@@ -1115,14 +1147,14 @@ namespace LootSync
 			const auto mark = ledger.Saved();
 			return std::format("installed={} log={:08X} next={} asking={} out={} waiting={} again={} events={} sent={} resent={} emptiedSent={} heard={} made={} "
 							   "takes={} puts={} emptied={} removed={} short={} own={} had={} held={} voided={} waited={} skipped={} asks={} caughtUp={} "
-							   "busy={} full={} refused={} stray={} replaced={} lost={} openHeld={} menu={:08X} dropped={} expired={} eventsDropped={} kept={} offmain={}",
+							   "busy={} full={} refused={} stray={} replaced={} lost={} openHeld={} menu={:08X} dropped={} expired={} eventsDropped={} kept={} offmain={} readAtSave={}",
 				installed ? 1 : 0, static_cast<std::uint32_t>(mark.logId), mark.next, ledger.Asking() ? 1 : 0, ledger.Out(), waiting.Size(), again.Size(),
 				Counted(counts.events), Counted(counts.sent), Counted(counts.again), Counted(counts.emptiedSent), Counted(counts.heard), Counted(counts.made),
 				Counted(counts.takes), Counted(counts.puts), Counted(counts.emptied), Counted(counts.removed), Counted(counts.shortTakes), Counted(counts.own),
 				Counted(counts.had), Counted(counts.held), Counted(counts.voided), Counted(counts.waited), Counted(counts.skipped), Counted(counts.asks),
 				Counted(counts.caughtUp), Counted(counts.busy), Counted(counts.full), Counted(counts.refused), Counted(counts.stray), Counted(counts.replaced),
 				Counted(ledger.Lost()), Counted(counts.openHeld), menuHolder.load(), Counted(waiting.Dropped()), Counted(waiting.Expired()), Counted(dropped),
-				kept.empty() ? "-" : kept, Counted(counts.offMain));
+				kept.empty() ? "-" : kept, Counted(counts.offMain), Counted(counts.readAtSave));
 		}
 		if (words[0] == "near") {
 			return Near(words);

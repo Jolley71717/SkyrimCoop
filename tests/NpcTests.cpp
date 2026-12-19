@@ -768,6 +768,25 @@ TEST("npc rules: a spawn's copy lying dead near our player is kept a while, for 
 	CHECK(!KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP));
 }
 
+TEST("npc rules: a spawn's body our container menu shows is kept however long or far; a living one never (TLA+ KillLoot F3)")
+{
+	using namespace NpcRules;
+	CHECK(KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP, true));              // the keep ran out with the menu open
+	CHECK(KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP + std::chrono::minutes{ 10 }, true));
+	CHECK(KeepsSpawnBody(true, std::nullopt, std::chrono::seconds{ 10 }, true));
+	CHECK(!KeepsSpawnBody(false, 1000.0f, std::chrono::seconds{ 10 }, true));
+	CHECK(!KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP, false));            // shut: it goes as before
+}
+
+TEST("npc rules: a spawn's body opened to be searched is blocked again once it lives; one never opened is left as it is (TLA+ KillLoot F5)")
+{
+	using namespace NpcRules;
+	CHECK(BlocksAgain(true, false));    // raised: blocked again
+	CHECK(!BlocksAgain(true, true));    // still a body: searched as before
+	CHECK(!BlocksAgain(false, false));  // blocked since it was placed
+	CHECK(!BlocksAgain(false, true));
+}
+
 TEST("npc rules: a body is not dressed in its runner's gear, and a copy that stands again is dressed again")
 {
 	using namespace NpcRules;

@@ -176,7 +176,12 @@ namespace Protocol
 	// 43: a spawn's body (LootEntry::spawner): a move at an NPC one game made as it ran (a spawn: its holder that game's
 	//    own runtime reference) names the spawner, so the other games make it in their copy of that spawn's body (a body
 	//    run by the other game could not be searched, and what was taken stayed in it there).
-	inline constexpr std::uint16_t VERSION = 43;
+	// 44: the TLA+ specs' findings (specs/tla): a hit's answer (NpcHitAnswer) carries the blow its runner dealt and the
+	//    hit's flags, and a runner answers its own player's blows on the NPCs it runs too, so the server passes a blow the
+	//    last runner dealt after a takeover on to the new runner (NpcFates::RouteAnswer); a claim of a dropped item and
+	//    its DropGone carry the claimer's number of loads (ClaimDrop::nonce), so a grant answers only the claim made in
+	//    this world (DropRules::Claims).
+	inline constexpr std::uint16_t VERSION = 44;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -1018,6 +1023,9 @@ namespace Protocol
 	{
 		std::uint32_t dropId = 0;
 		DropClaim     op = DropClaim::kTake;
+		// kTake: the claimer's number of its world (its loads and new games so far, from 1), echoed in the DropGone that
+		// answers it, so a grant of a claim made before a load is known as one (DropRules::AnswersClaim). Else 0.
+		std::uint32_t nonce = 0;
 
 		bool operator==(const ClaimDrop&) const = default;
 	};
@@ -1028,6 +1036,7 @@ namespace Protocol
 	{
 		std::uint32_t dropId = 0;
 		std::uint32_t takerId = 0;
+		std::uint32_t nonce = 0;  // the claim's it answers (ClaimDrop::nonce); 0: none (a record's reconcile, a withdrawal)
 
 		bool operator==(const DropGone&) const = default;
 	};
@@ -1388,6 +1397,8 @@ namespace Protocol
 		std::uint32_t seq = 0;
 		HitVerdict    verdict = HitVerdict::kApplied;
 		float         share = 0;  // kApplied: the NPC's health after it, as a share of its most; else 0
+		float         blow = 0;   // kApplied: the share of its most the runner dealt for it (NpcHit::share); else 0
+		std::uint8_t  flags = 0;  // kApplied: the hit's NpcHitFlags, as dealt
 		bool operator==(const NpcHitAnswer&) const = default;
 	};
 
@@ -3591,6 +3602,7 @@ namespace Protocol
 		Writer w{ MessageType::kClaimDrop };
 		w.U32(a_msg.dropId);
 		w.U8(static_cast<std::uint8_t>(a_msg.op));
+		w.U32(a_msg.nonce);
 		return w.Data();
 	}
 
@@ -3605,6 +3617,7 @@ namespace Protocol
 		ClaimDrop  msg;
 		msg.dropId = r.U32();
 		const auto op = r.U8();
+		msg.nonce = r.U32();
 		if (!r.AtEnd() || msg.dropId == 0 || op > static_cast<std::uint8_t>(DropClaim::kKept)) {
 			return std::nullopt;
 		}
@@ -3617,6 +3630,7 @@ namespace Protocol
 		Writer w{ MessageType::kDropGone };
 		w.U32(a_msg.dropId);
 		w.U32(a_msg.takerId);
+		w.U32(a_msg.nonce);
 		return w.Data();
 	}
 
@@ -3630,6 +3644,7 @@ namespace Protocol
 		DropGone msg;
 		msg.dropId = r.U32();
 		msg.takerId = r.U32();
+		msg.nonce = r.U32();
 		if (!r.AtEnd() || msg.dropId == 0) {
 			return std::nullopt;
 		}
@@ -4114,12 +4129,14 @@ namespace Protocol
 			w.U32(a_msg.answers[i].seq);
 			w.U8(static_cast<std::uint8_t>(a_msg.answers[i].verdict));
 			w.F32(a_msg.answers[i].share);
+			w.F32(a_msg.answers[i].blow);
+			w.U8(a_msg.answers[i].flags);
 		}
 		return w.Data();
 	}
 
-	// None for more than MAX_NPC_HITS, an answer of no NPC, no hitter or no hit, an unknown verdict, or a share that is
-	// no share.
+	// None for more than MAX_NPC_HITS, an answer of no NPC, no hitter or no hit, an unknown verdict, a share or a blow that
+	// is no share.
 	inline std::optional<NpcHitAnswers> DecodeNpcHitAnswers(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -4137,7 +4154,9 @@ namespace Protocol
 			answer.seq = r.U32();
 			const auto verdict = r.U8();
 			answer.share = r.F32();
-			if (r.Ok() && (answer.key.id == 0 || answer.hitter == 0 || answer.seq == 0 || verdict >= HIT_VERDICT_COUNT || !IsShare(answer.share))) {
+			answer.blow = r.F32();
+			answer.flags = r.U8();
+			if (r.Ok() && (answer.key.id == 0 || answer.hitter == 0 || answer.seq == 0 || verdict >= HIT_VERDICT_COUNT || !IsShare(answer.share) || !IsShare(answer.blow))) {
 				return std::nullopt;
 			}
 			answer.verdict = static_cast<HitVerdict>(verdict);
@@ -6023,7 +6042,7 @@ namespace Protocol
 	static_assert(MAX_NPC_STATES_SIZE <= 1200, "a batch of NPC states stays about one datagram");
 	static_assert(MAX_NPCS <= 0xFFFF && MAX_NPC_CLAIMS <= 0xFFFF && MAX_NPC_STATES <= 0xFF && MAX_NPC_ACTIONS <= 0xFF);
 	inline constexpr std::size_t MAX_NPC_HITS_SIZE = 1 + 4 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1);
-	inline constexpr std::size_t MAX_NPC_HIT_ANSWERS_SIZE = 1 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1 + 4);
+	inline constexpr std::size_t MAX_NPC_HIT_ANSWERS_SIZE = 1 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1 + 4 + 4 + 1);
 	inline constexpr std::size_t MAX_NPC_REACTIONS_SIZE = 1 + 4 + 1 + MAX_NPC_REACTIONS * (KEY_BYTES + 1 + MAX_EVENT_NAME + 3);
 	static_assert(MAX_NPC_REACTIONS_SIZE <= 1200, "a batch of reactions stays about one datagram");
 	inline constexpr std::size_t MAX_NPC_HEALTHS_SIZE = 1 + 4 + 2 + MAX_NPCS * (KEY_BYTES + 4);

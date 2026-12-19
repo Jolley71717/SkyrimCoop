@@ -15,6 +15,7 @@
 #include "game/Gait.h"
 #include "game/Gear.h"
 #include "game/LocalPlayer.h"
+#include "game/LootSync.h"
 #include "game/MadeRules.h"
 #include "game/NpcRules.h"
 #include "game/PeaceRules.h"
@@ -133,6 +134,7 @@ namespace NpcSync
 			std::optional<NpcRules::GearShown> wears;  // its gear read back after it was dressed (none: not yet)
 			NpcRules::Dressing    dressing;  // a body is not dressed; dressed again once it stands
 			std::optional<Clock::time_point> bodySince;  // a spawn's copy dead here: since when (NpcRules::KeepsSpawnBody)
+			bool                  opened = false;  // its activation block lifted as a body (NpcRules::BlocksAgain)
 			Clock::time_point     nextWearCheck{};
 			bool                  saidLook = false;
 			Protocol::PlayerState lastDrawn;
@@ -217,7 +219,7 @@ namespace NpcSync
 		{
 			std::uint64_t claims = 0, granted = 0, refused = 0, released = 0, hands = 0, letGo = 0, graphsReset = 0;
 			std::uint64_t statesSent = 0, statesIn = 0, actionsSent = 0, actionsIn = 0, echoesSkipped = 0, gearSent = 0, gearIn = 0, gearMissing = 0, gearSkipped = 0, gearTakenOff = 0;
-			std::uint64_t spawnsPlaced = 0, spawnsTaken = 0, bodiesOpened = 0, unshared = 0, lookDiffers = 0;
+			std::uint64_t spawnsPlaced = 0, spawnsTaken = 0, bodiesOpened = 0, bodiesClosed = 0, unshared = 0, lookDiffers = 0;
 			std::uint64_t fallbackSilent = 0, fallbackElsewhere = 0, fallbackFar = 0, fallbackTalking = 0;
 			// Flyers shot down (NpcRules::Crash): bodies we ran followed to where they lay still; crash states of others' came.
 			std::uint64_t crashes = 0, crashStatesIn = 0;
@@ -229,6 +231,7 @@ namespace NpcSync
 			std::size_t ourCommanded = 0, ourCommandedOutside = 0;
 			// A friend's hits on NPCs we run: came, applied; the healths and deaths we said and heard; NPCs killed as
 			// they loaded for the session's word; copies set to a share.
+			std::uint64_t ownBlowsSaid = 0;  // our player's blows on NPCs we run, said as our own applied answers
 			std::uint64_t hitsIn = 0, hitsApplied = 0, healthsSent = 0, healthsIn = 0, deathsSent = 0, deathsIn = 0, killsOnLoad = 0, healthSets = 0;
 			std::uint64_t sessionRaises = 0;  // the session's dead raised on purpose here (CopyHealth::Raises)
 			// Spells (SpellRules.h): a copy's voice readied as its runner's, or not known here; magicka given back to copies
@@ -935,10 +938,20 @@ namespace NpcSync
 			a_copy.handle = {};
 			a_copy.actorId = 0;
 			a_copy.spawned = false;
+			a_copy.opened = false;
 			a_copy.twin = false;  // our own NPC that showed it: only let go of (above), never taken out
 			a_copy.mirror = false;
 			a_copy.geared = false;
 			a_copy.placeAfter = Clock::now() + RESPAWN_AFTER;
+		}
+
+		// A copy blocked to activation: our player can neither talk to it, pickpocket it nor open it (TESObjectREFR::ActivateRef
+		// +2F11B0, ID 19796, refuses a reference whose ExtraFlags hold kBlockActivate), and the crosshair names nothing on it.
+		void BlockActivation(RE::Actor* a_actor)
+		{
+			a_actor->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
+				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
+				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), true);
 		}
 
 		// A new actor of a_base where a_at says (outside copyLock: the game's update of it may run at once on a job thread).
@@ -958,9 +971,7 @@ namespace NpcSync
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
 			actor->SetHeading(a_at.heading);
 			// Another game's summon: nothing to say to it here.
-			actor->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
-				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
-				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), true);
+			BlockActivation(actor);
 			return actor;
 		}
 
@@ -1919,6 +1930,7 @@ namespace NpcSync
 								body->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
 									std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
 									std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), false);
+								copy.opened = true;
 								++counts.bodiesOpened;
 								logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} lies dead here: it may be searched (its loot the session's)", copy.actorId, key.spawner, key.id);
 							}
@@ -1927,9 +1939,17 @@ namespace NpcSync
 							if (const auto at = Read(body); at && a_here && SameSpace(*at, *a_here)) {
 								fromUs = Distance(*at, *a_here);
 							}
-							keepBody = NpcRules::KeepsSpawnBody(true, fromUs, a_now - *copy.bodySince);
+							// Kept while our player's container menu shows it, however long (finding F3 of the TLA+ specs).
+							keepBody = NpcRules::KeepsSpawnBody(true, fromUs, a_now - *copy.bodySince, LootSync::MenuShows(copy.actorId));
 						} else {
 							copy.bodySince.reset();
+							// Raised (TendCopyHealth's kRevive blocks it at once; this catches any other way back to life).
+							if (held && held->GetFormID() == copy.actorId && !held->IsDeleted() && NpcRules::BlocksAgain(copy.opened, held->IsDead())) {
+								BlockActivation(held.get());
+								copy.opened = false;
+								++counts.bodiesClosed;
+								logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} lives again: blocked to activation again", copy.actorId, key.spawner, key.id);
+							}
 						}
 					}
 					// Ours now, or nobody's for a while: forgotten (a spawn's copy goes with it). Nobody's a short while:
@@ -2498,6 +2518,34 @@ namespace NpcSync
 		// The answers to friends' hits, then the health and deaths of the NPCs we run.
 		void SendFates(const SendFn& a_send, Clock::time_point a_now)
 		{
+			// Our player's blows on the NPCs we run, said as applied answers of our own (numbered as our hits on copies
+			// are), ahead of their health: should another game have taken one over meanwhile, the server passes the blow on
+			// to it, as its health from here is no longer the session's (NpcFates::RouteAnswer; finding F7 of the TLA+ specs).
+			for (auto& [key, npc] : loaded) {
+				if (!Runs(key)) {
+					continue;
+				}
+				const auto actor = npc.handle.get();
+				const auto points = actor && actor->GetFormID() == npc.id ? Damage::TakeOursOnRun(npc.id) : 0.0f;
+				if (points <= 0.0f || actor->IsDead()) {
+					continue;
+				}
+				const auto max = actor->GetActorValueMax(RE::ActorValue::kHealth);
+				if (!std::isfinite(max) || max <= 0.0f) {
+					continue;
+				}
+				if (++hitSeq == 0) {
+					++hitSeq;  // 0 is no hit
+				}
+				answersOwed.answers.push_back({ .key = key,
+					.hitter = ourId,
+					.seq = hitSeq,
+					.verdict = Protocol::HitVerdict::kApplied,
+					.share = (std::max)(CopyHealth::ShareOf(HealthOf(actor.get()), max), 0.001f),
+					.blow = (std::min)(points / max, 1.0f) });
+				hitApplied.insert(key);  // its health goes out with it (Reporter::Due)
+				++counts.ownBlowsSaid;
+			}
 			for (std::size_t i = 0; i < answersOwed.answers.size(); i += Protocol::MAX_NPC_HITS) {
 				Protocol::NpcHitAnswers chunk;
 				const auto              begin = answersOwed.answers.begin() + static_cast<std::ptrdiff_t>(i);
@@ -2684,6 +2732,18 @@ namespace NpcSync
 						actor->Resurrect(false, true);
 					}
 					SetShare(actor.get(), step.share, max);
+					{
+						// A spawn's body opened to be searched is blocked to activation again with its raise, in the same
+						// tick: never a living copy our player could open as a container (NpcRules::BlocksAgain, finding F5).
+						std::scoped_lock l{ copyLock };
+						if (const auto it = copies.find(one.key); it != copies.end() && it->second.actorId == one.id && NpcRules::BlocksAgain(it->second.opened, actor->IsDead())) {
+							BlockActivation(actor.get());
+							it->second.opened = false;
+							it->second.bodySince.reset();
+							++counts.bodiesClosed;
+							logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} raised: blocked to activation again", one.id, one.key.spawner, one.key.id);
+						}
+					}
 					break;
 				case CopyHealth::Do::kNothing:
 					break;
@@ -3107,6 +3167,10 @@ namespace NpcSync
 			}
 			answer.verdict = Protocol::HitVerdict::kApplied;
 			answer.share = actor->IsDead() ? 0.0f : CopyHealth::ShareOf(HealthOf(actor.get()), max);
+			// What was dealt for it, for the server to pass on should this game have lost the NPC meanwhile (NpcFates::
+			// RouteAnswer, protocol 44).
+			answer.blow = hit.share;
+			answer.flags = hit.flags;
 			answersOwed.answers.push_back(answer);
 			hitApplied.insert(hit.key);
 			++counts.hitsApplied;
@@ -3622,16 +3686,16 @@ namespace NpcSync
 			return std::format(
 				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} letGo={} graphsReset={} statesSent={} statesIn={} "
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
-				"gearSkipped={} gearTakenOff={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
-				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} healthsSent={} healthsIn={} deathsSent={} "
+				"gearSkipped={} gearTakenOff={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
+				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
 				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
 				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
-				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
+				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, counts.fallbackTalking, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
-				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,
+				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.ownBlowsSaid, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,
 				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
 				healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(),

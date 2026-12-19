@@ -128,6 +128,10 @@ namespace DropSync
 		std::uint32_t ourId = 0;
 		std::uint64_t sessionId = 0;
 		bool          recordDue = false;
+		// The number of this world: our loads and new games so far, from 1. Our claims carry it, and a grant counts only when
+		// it echoes it (DropRules::AnswersClaim).
+		std::uint32_t worldNonce = 1;
+		std::uint64_t staleGrants = 0;  // grants to us that answered no claim of this world: not picked up
 
 		std::vector<Pending>                   pending;
 		DropRules::Naming                      naming;  // which reference each of our drops became
@@ -529,7 +533,7 @@ namespace DropSync
 
 		void Claim(std::uint32_t a_dropId, Protocol::DropClaim a_op)
 		{
-			Send(Protocol::Encode(Protocol::ClaimDrop{ a_dropId, a_op }));
+			Send(Protocol::Encode(Protocol::ClaimDrop{ a_dropId, a_op, a_op == Protocol::DropClaim::kTake ? worldNonce : 0 }));
 		}
 
 		// The reference a drop of a_count of a_base became, found near our player (the third way, DropRules::Naming):
@@ -987,7 +991,9 @@ namespace DropSync
 					Send(Protocol::Encode(mine));
 				}
 				TendPending(now);
-				TendClaims(now);
+				if (!recordDue) {
+					TendClaims(now);  // after the record: the server knows what this world holds before a claim
+				}
 				TendGrants(now);
 				TendCopies(now);
 			}
@@ -1052,10 +1058,21 @@ namespace DropSync
 	{
 		std::lock_guard guard{ stateLock };
 		++counts.gone;
-		claims.Answered(a_gone.dropId);
+		const DropRules::HeardGone heard{ .toUs = a_gone.takerId != 0 && a_gone.takerId == ourId,
+			.nonce = a_gone.nonce,
+			.ourNonce = worldNonce };
+		if (DropRules::EndsClaim(heard)) {
+			claims.Answered(a_gone.dropId);
+		}
 		unconfirmed.Heard(a_gone.dropId);
 		const auto drop = lying.Find(a_gone.dropId);
-		if (a_gone.takerId != 0 && a_gone.takerId == ourId && drop && !grants.contains(a_gone.dropId)) {
+		if (heard.toUs && drop && !grants.contains(a_gone.dropId) && !DropRules::AnswersClaim(heard)) {
+			// Granted to us, but for no claim of this world (one made before a load, or the record's reconcile): not
+			// picked up, not given back; our copy goes, and the record this world sent settles it.
+			++staleGrants;
+			logs::info("Drops: drop {} granted to us for no claim of this world (nonce {}, ours {}): not picked up ({} so far)", a_gone.dropId, a_gone.nonce, worldNonce, staleGrants);
+		}
+		if (heard.toUs && drop && !grants.contains(a_gone.dropId) && DropRules::AnswersClaim(heard)) {
 			++counts.granted;
 			const auto it = copies.find(a_gone.dropId);
 			const auto copy = it != copies.end() ? Ref(it->second, drop->base) : nullptr;
@@ -1151,6 +1168,10 @@ namespace DropSync
 		graveyard.clear();
 		grants.clear();  // the record decides: a take the save lacks lies there again
 		claims.Clear();
+		++worldNonce;  // a world of its own: a grant of a claim made before it is not ours
+		if (worldNonce == 0) {
+			worldNonce = 1;
+		}
 		pending.clear();
 		reported.clear();
 		unconfirmed.Clear();
@@ -1501,14 +1522,14 @@ namespace DropSync
 			return std::format("installed={} us={} session={} lying={} copies={} pending={} reported={} unconfirmed={} claims={} grants={} graveyard={} returns={} "
 							   "made={} taken={} events={} reports={} pickedUp={} refused={} swapped={} kept={} forgotten={} heard={} gone={} placed={} removed={} "
 							   "lost={} unplaceable={} claimsSent={} granted={} took={} unsure={} gaveBack={} returned={} swept={} eventsDropped={} judged={} offmain={} "
-							   "hooked={} named={} naming={} calls={} callsForgotten={} namingFull={}",
+							   "hooked={} named={} naming={} calls={} callsForgotten={} namingFull={} world={} staleGrants={}",
 				installed ? 1 : 0, ourId, sessionId != 0 ? 1 : 0, lying.Size(), copies.size(), pending.size(), reported.size(), unconfirmed.Size(), claims.Size(),
 				grants.size(), graveyard.size(), returns.size(), mine.made.size(), mine.taken.size(), Counted(counts.events), Counted(counts.reports),
 				Counted(counts.pickedUp), Counted(counts.refused), Counted(counts.swapped), Counted(counts.kept), Counted(counts.forgotten), Counted(counts.heard),
 				Counted(counts.gone), Counted(counts.placed), Counted(counts.removed), Counted(counts.lost), Counted(counts.unplaceable), Counted(counts.claimsSent),
 				Counted(counts.granted), Counted(counts.took), Counted(counts.unsure), Counted(counts.gaveBack), Counted(counts.returned), Counted(counts.swept),
 				Counted(dropped), judged.empty() ? "-" : judged, Counted(counts.offMain), hooked ? 1 : 0, named.empty() ? "-" : named, naming.Waiting(),
-				naming.Calls(), Counted(naming.Forgotten()), Counted(counts.namingFull));
+				naming.Calls(), Counted(naming.Forgotten()), Counted(counts.namingFull), worldNonce, Counted(staleGrants));
 		}
 		if (words[0] == "menu") {
 			return MenuCommand(words);

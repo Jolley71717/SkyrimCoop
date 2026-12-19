@@ -117,7 +117,7 @@ TEST("npc combat protocol: the longest of each fits, and one past a limit, cut s
 	Protocol::NpcHitAnswers manyAnswers;
 	for (std::uint32_t i = 0; i < Protocol::MAX_NPC_HITS; ++i) {
 		manyHits.hits.push_back({ { 0x00100000 + i, 0 }, i + 1, 0.5f, Protocol::kHitAllFlags });
-		manyAnswers.answers.push_back({ { 0x00100000 + i, 0 }, 2, i + 1, Verdict::kApplied, 0.5f });
+		manyAnswers.answers.push_back({ { 0x00100000 + i, 0 }, 2, i + 1, Verdict::kApplied, 0.5f, 0.25f, Protocol::kHitAllFlags });
 	}
 	Protocol::NpcHealths manyHealths;
 	Protocol::NpcDeaths  manyDeaths{ .full = true };
@@ -191,6 +191,11 @@ TEST("npc combat protocol: the longest of each fits, and one past a limit, cut s
 	CHECK(!answerOf({ GUARD, 2, 0, Verdict::kApplied, 0.5f }));
 	CHECK(!answerOf({ GUARD, 2, 1, static_cast<Verdict>(Protocol::HIT_VERDICT_COUNT), 0.5f }));
 	CHECK(!answerOf({ GUARD, 2, 1, Verdict::kApplied, 2.0f }));
+	// Protocol 44: the blow dealt and the hit's flags go there and back; a blow that is no share is none.
+	CHECK((answerOf({ GUARD, 2, 1, Verdict::kApplied, 0.5f, 0.25f, Protocol::kHitKilling })->answers[0].blow == 0.25f));
+	CHECK((answerOf({ GUARD, 2, 1, Verdict::kApplied, 0.5f, 0.25f, Protocol::kHitKilling })->answers[0].flags == Protocol::kHitKilling));
+	CHECK(!answerOf({ GUARD, 2, 1, Verdict::kApplied, 0.5f, 1.5f, 0 }));
+	CHECK(!answerOf({ GUARD, 2, 1, Verdict::kApplied, 0.5f, std::nanf(""), 0 }));
 
 	// A health of none is a death, said as one; more than all is none.
 	const auto healthOf = [](float a_share) { return Protocol::DecodeNpcHealths(Protocol::Encode(Protocol::NpcHealths{ .npcs = { { GUARD, a_share } } })); };
@@ -375,6 +380,104 @@ TEST("npc fates: a death from the game that ran it a moment ago is taken, told t
 	book.HandedOver({ 0x00034567, 0 }, 3, now);
 	book.Left(3);
 	CHECK(book.Died(3, 0, { { 0x00034567, 0 }, 0, 0 }, now) == NpcFates::Death::kRefused);
+}
+
+TEST("npc fates: a blow the last runner dealt after a takeover goes on to the runner now as the hitter's hit; the runner's own answers reach the hitter only (TLA+ NpcBlow F6, F7)")
+{
+	NpcFates::Book book;
+	const auto     now = NpcFates::Clock::now();
+	const Protocol::NpcHitAnswer cysHit{ .key = GUARD, .hitter = 3, .seq = 7, .verdict = Verdict::kApplied, .share = 0.6f, .blow = 0.1f, .flags = Protocol::kHitPower };
+
+	// Ada (1) runs the guard: her answer to Cy's (3) hit goes to Cy, nothing more.
+	auto route = book.RouteAnswer(1, 1, cysHit, now);
+	CHECK(!route.refused);
+	CHECK(route.toHitter);
+	CHECK(!route.passOn);
+	// Her answer for her own player's blow goes nowhere.
+	const Protocol::NpcHitAnswer adasBlow{ .key = GUARD, .hitter = 1, .seq = 4, .verdict = Verdict::kApplied, .share = 0.5f, .blow = 0.2f };
+	route = book.RouteAnswer(1, 1, adasBlow, now);
+	CHECK(!route.refused);
+	CHECK(!route.toHitter);
+	CHECK(!route.passOn);
+
+	// Bo (2) took it over. Ada's game dealt Cy's hit before it heard (F6): Cy hears it, and Bo deals it as Cy's.
+	book.HandedOver(GUARD, 1, now);
+	route = book.RouteAnswer(1, 2, cysHit, now + 1s);
+	CHECK(route.toHitter);
+	REQUIRE(route.passOn.has_value());
+	CHECK((*route.passOn == Protocol::NpcHit{ GUARD, 7, 0.1f, Protocol::kHitPower }));
+	// Ada's own blow in that moment (F7): Bo deals it as Ada's.
+	route = book.RouteAnswer(1, 2, adasBlow, now + 1s);
+	CHECK(!route.toHitter);
+	REQUIRE(route.passOn.has_value());
+	CHECK((*route.passOn == Protocol::NpcHit{ GUARD, 4, 0.2f, 0 }));
+	// Not to a new runner that is the hitter (its copy took that blow, and it stands as it takes the NPC over), nor a
+	// refusal, an answer that dealt nothing, or to nobody.
+	CHECK(!book.RouteAnswer(1, 3, cysHit, now + 1s).passOn);
+	auto notHere = cysHit;
+	notHere.verdict = Verdict::kNotHere;
+	notHere.blow = 0.0f;
+	CHECK(!book.RouteAnswer(1, 2, notHere, now + 1s).passOn);
+	auto none = cysHit;
+	none.blow = 0.0f;
+	CHECK(!book.RouteAnswer(1, 2, none, now + 1s).passOn);
+	CHECK(!book.RouteAnswer(1, 0, cysHit, now + 1s).passOn);
+	// Bo's own answers as the runner are passed on to no one.
+	CHECK(!book.RouteAnswer(2, 2, cysHit, now + 1s).passOn);
+	// Past the grace, or from a game that never ran it: refused.
+	CHECK(book.RouteAnswer(1, 2, cysHit, now + NpcFates::DEATH_GRACE + 1ms).refused);
+	CHECK(book.RouteAnswer(4, 2, cysHit, now).refused);
+	// Dead to the session: nothing to deal.
+	CHECK(book.Died(2, 2, { GUARD, 2, 0 }, now + 2s) == NpcFates::Death::kNew);
+	CHECK(!book.RouteAnswer(1, 2, cysHit, now + 2s).passOn);
+}
+
+TEST("npc fates: blows the runner dealt with no health said since go to a game that takes the NPC over before that health comes (TLA+ NpcBlow F6, F7)")
+{
+	NpcFates::Book book;
+	const auto     now = NpcFates::Clock::now();
+	const Protocol::NpcHitAnswer cysHit{ .key = GUARD, .hitter = 3, .seq = 7, .verdict = Verdict::kApplied, .share = 0.6f, .blow = 0.1f, .flags = Protocol::kHitPower };
+	const Protocol::NpcHitAnswer adasBlow{ .key = GUARD, .hitter = 1, .seq = 4, .verdict = Verdict::kApplied, .share = 0.5f, .blow = 0.2f };
+	const Protocol::NpcHitAnswer bosHit{ .key = GUARD, .hitter = 2, .seq = 2, .verdict = Verdict::kApplied, .share = 0.4f, .blow = 0.1f };
+
+	// Ada (1) runs the guard: Cy's hit and her own blow dealt and answered, her health with them not yet heard. Bo (2)
+	// takes it over now: both go to Bo as Cy's and Ada's hits.
+	book.Dealt(1, 1, cysHit);
+	book.Dealt(1, 1, adasBlow);
+	auto blows = book.TakeUnsaid(GUARD, 2);
+	REQUIRE(blows.size() == 2u);
+	CHECK((blows[0] == NpcFates::Book::Unsaid{ 3, { GUARD, 7, 0.1f, Protocol::kHitPower } }));
+	CHECK((blows[1] == NpcFates::Book::Unsaid{ 1, { GUARD, 4, 0.2f, 0 } }));
+	CHECK(book.TakeUnsaid(GUARD, 2).empty());  // handed over once
+
+	// Her health said after them: they are in it, nothing to hand over.
+	book.Dealt(1, 1, cysHit);
+	CHECK(book.Said(1, 1, { GUARD, 0.5f }, now) == NpcFates::Health::kTaken);
+	CHECK(book.TakeUnsaid(GUARD, 2).empty());
+
+	// Not the new runner's own hit (its copy took it, and it stands as it takes the NPC over).
+	book.Dealt(1, 1, bosHit);
+	CHECK(book.TakeUnsaid(GUARD, 2).empty());
+
+	// Only the runner's applied answers with a blow in them: not another game's, a refusal, or one that dealt nothing.
+	book.Dealt(2, 1, cysHit);
+	auto notHere = cysHit;
+	notHere.verdict = Verdict::kNotHere;
+	book.Dealt(1, 1, notHere);
+	auto none = cysHit;
+	none.blow = 0.0f;
+	book.Dealt(1, 1, none);
+	CHECK(book.TakeUnsaid(GUARD, 2).empty());
+
+	// Let go of, dead, or the runner gone: forgotten.
+	book.Dealt(1, 1, cysHit);
+	book.Released(GUARD);
+	CHECK(book.TakeUnsaid(GUARD, 2).empty());
+	book.Dealt(1, 1, cysHit);
+	CHECK(book.Died(1, 1, { GUARD, 1, 0 }, now) == NpcFates::Death::kNew);
+	CHECK(book.TakeUnsaid(GUARD, 2).empty());
+	book.Dealt(1, 1, cysHit);  // dead: not kept
+	CHECK(book.TakeUnsaid(GUARD, 2).empty());
 }
 
 // ---- a copy's health (CopyHealth.h) ----

@@ -55,6 +55,15 @@ namespace LootSync
 
 	void AfterLoad();
 
+	// A save is about to be written (SKSE's kSaveGame, between frames), before NpcSync::BeforeSave takes the copies of
+	// spawns out of it: our player's takes since the last frame are read now, so a take from a spawn's body is named by
+	// the spawn while the copy is still here (the TLA+ spec KillLoot, finding F4). They go out with the next frame.
+	void BeforeSave();
+
+	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
+	// shows there (NpcRules::KeepsSpawnBody). Main thread.
+	[[nodiscard]] bool MenuShows(RE::FormID a_holder);
+
 	// The session ended. The ledger and the moves still waiting stay (they are this world's).
 	void Clear();
 

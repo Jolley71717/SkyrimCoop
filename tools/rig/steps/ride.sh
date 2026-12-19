@@ -27,7 +27,8 @@
 #      ride (quicks= rose) is a WARN: the engine had it on the mount but not in the saddle.
 #   5. Removal while seated (the class of the stand-in removal crash): when the VM watches, the VM saves (never the
 #      host) with its stand-in of the host seated: it lives, the stand-in got off before it left the world
-#      (releases= rose), no stray, and it is seated again after. Each way, the VM leaves while the mover still rides:
+#      (releases= rose), it was kept out of the save while still in its ride (keptInRide= rose: the temporary flag before
+#      the ride check, TLA+ SavePath F1), no stray, and it is seated again after. Each way, the VM leaves while the mover still rides:
 #      both games live, no stray, the host's seated stand-in of the VM (when the VM rides) got off first; the VM joins
 #      again and the watcher's stand-in is seated again on the horse (the VM's new id and mount key when it rides).
 #   6. The mover presses A again (getting off) once its horse stands still (its player moves under 10 u in half a
@@ -166,7 +167,7 @@ RD_ID=""
 
 # ride_save <host's id>: the VM saves while its stand-in of the host's player is seated (never the host)
 ride_save() {
-	local id=$1 r rel0 saves hp0 hp1 foes=0
+	local id=$1 r rel0 kr0 saves hp0 hp1 foes=0
 	section "ride: the VM saves while its stand-in of the host is seated (the host never saves)"
 	# No NPC left fighting a player by an earlier step (set-up): one there is said, and taken out of the fight; and the VM's
 	# player's health read before and after the leg, with what took any of it (`downed` health=, `damage ours`).
@@ -177,6 +178,7 @@ ride_save() {
 	hp0=$(field health "$(dc vm downed)")
 	say "ride save: the VM's player has ${hp0:-?} health before the save; its last losses: $(dc vm 'damage ours' | cut -c1-300)"
 	rel0=$(field releases "$(rd_counts "$(dc vm ride)")")
+	kr0=$(field keptInRide "$(dc vm standins)")
 	saves=$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)
 	r=$(dc vm "console save $SAVE_NAME"); [ "$r" = ran ] || { fail "ride save: the VM saves" "the console refused: $r"; return 1; }
 	sleep 8
@@ -191,6 +193,12 @@ ride_save() {
 		expect_ge "ride save: the stand-in got off its horse before the save took it out (releases=)" "$(field releases "$(rd_counts "$(dc vm ride)")")" $((rel0 + 1))
 	else
 		fail "ride save: the stand-in got off its horse before the save took it out (releases=)" "no releases= count before the save: $(rd_counts "$(dc vm ride)")"
+	fi
+	# TLA+ SavePath F1: the stand-in still in its ride as the save is made is flagged before the ride check, never written
+	if is_num "$kr0"; then
+		expect_ge "ride save: the stand-in in its ride at the save was kept out of it (keptInRide=; TLA+ SavePath F1)" "$(field keptInRide "$(dc vm standins)")" $((kr0 + 1))
+	else
+		fail "ride save: the stand-in in its ride at the save was kept out of it (keptInRide=; TLA+ SavePath F1)" "no keptInRide= count before the save: $(dc vm standins | cut -c1-160)"
 	fi
 	expect_zero "ride save: no stray stand-in after the save (strays=)" "$(field strays "$(dc vm strays)")"
 	if wait_until 30 placed vm && wait_until "$RIDE_WAIT" rd_seated vm "$id"; then
@@ -597,6 +605,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm console save"*) echo 1 > "$FK/saved"; echo ran ;;
 			*" ping") echo pong ;;
 			"vm session leave") echo 0 > "$FK/in"; echo 1 > "$FK/left"; echo "left role=none" ;;
+			"vm standins") echo "players=1 standins=1 keptInRide=$([ "$(cat "$FK/saved")" = 1 ] && [ "$FK_MODE" != noride ] && echo 1 || echo 0)" ;;
 			"vm strays") [ "$FK_MODE" = stray ] && [ "$(cat "$FK/saved")" = 1 ] && echo "strays=1" || echo "strays=0" ;;
 			*" strays") echo "strays=0" ;;
 			"vm ride")
@@ -615,10 +624,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# save ok: lives (1), its log (1), released (1), no stray (1), seated again (1)
-	t "save: all of it works" "$(fake_keep ok save)" "PASS:6 "
-	t "save: a stand-in taken out still seated fails" "$(fake_keep norelease save)" "FAIL:1 PASS:5 "
-	t "save: a stray after the save fails" "$(fake_keep stray save)" "FAIL:1 PASS:5 "
-	t "save: a stand-in not seated again fails" "$(fake_keep noseat save)" "FAIL:1 PASS:5 "
+	t "save: all of it works" "$(fake_keep ok save)" "PASS:7 "
+	t "save: a stand-in taken out still seated fails" "$(fake_keep norelease save)" "FAIL:1 PASS:6 "
+	t "save: a stand-in in its ride not kept out of the save fails (TLA+ SavePath F1)" "$(fake_keep noride save)" "FAIL:1 PASS:6 "
+	t "save: a stray after the save fails" "$(fake_keep stray save)" "FAIL:1 PASS:6 "
+	t "save: a stand-in not seated again fails" "$(fake_keep noseat save)" "FAIL:1 PASS:6 "
 	# rejoin, the host rides and the VM watches: lives (1), strays (2), joins (1), seated again (1)
 	t "rejoin (host rides): all of it works" "$(fake_keep ok rejoin host vm)" "id=1 PASS:5 "
 	t "rejoin (host rides): not seated again fails" "$(fake_keep rejoinoff rejoin host vm)" "id=1 FAIL:1 PASS:4 "

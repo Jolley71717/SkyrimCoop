@@ -442,6 +442,13 @@ namespace RemotePlayers
 		std::uint64_t     keptLastSave = 0;
 		std::uint64_t     notKeptForSave = 0;
 		std::uint64_t     flagsTakenOff = 0;
+		std::uint64_t     keptInRide = 0;  // graves still in a ride at a save, kept out of it all the same (Tend)
+		// Stand-ins in a cell that is not attached, kept out of its changes (the temporary bit) until it is attached again
+		// (ThroughSave::KeptOutWhileDetached), and their counts: kept so, given the bit back off, gone with their cell.
+		ThroughSave::Book detached;
+		std::uint64_t     detachedKept = 0;
+		std::uint64_t     detachedBack = 0;
+		std::uint64_t     detachedGone = 0;
 
 		// BGSSaveLoadGame::RemoveChanges(form id) (+617030, id 35584): the form's entry goes from both change maps, so the
 		// save's write (+618260) has nothing of it to write.
@@ -464,8 +471,8 @@ namespace RemotePlayers
 			if (!a_form) {
 				return false;
 			}
-			if (throughSave.Has(a_form)) {
-				return true;
+			if (throughSave.Has(a_form) || detached.Has(a_form)) {
+				return true;  // (one in a detached cell carries the bit already: KeepDetachedOut)
 			}
 			const auto flags = throughSave.Keep(a_form->GetFormID(), a_form, a_form->formFlags);
 			if (!flags) {
@@ -493,6 +500,62 @@ namespace RemotePlayers
 			flagsTakenOff += back.size();
 			if (back.size() != kept) {
 				logs::warn("Save: {} of the {} form(s) kept through the save are no longer there after it", kept - back.size(), kept);
+			}
+		}
+
+		ThroughSave::InCell InCellOf(RE::Actor* a_actor)
+		{
+			const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
+			return { .there = a_actor && !a_actor->IsDeleted(), .cell = cell != nullptr, .attached = cell && cell->IsAttached() };
+		}
+
+		// Each frame (after TakeFlagsOff): our stand-ins in a cell that is not attached kept out of its changes, and the bit
+		// taken off those whose cell is attached again (ThroughSave::KeptOutWhileDetached, finding F2 of the TLA+ specs).
+		// a_all: every one given back (a load: nothing of ours keeps the bit into it).
+		void KeepDetachedOut(bool a_all)
+		{
+			if (!detached.Empty()) {
+				const auto released = detached.TakeBackIf([](std::uint32_t a_id) -> const void* { return RE::TESForm::LookupByID(a_id); },
+					[&](const void* a_form) {
+						return a_all || !ThroughSave::KeptOutWhileDetached(InCellOf(static_cast<RE::Actor*>(const_cast<void*>(a_form))));
+					});
+				for (const auto& entry : released.back) {
+					auto* const form = static_cast<RE::TESForm*>(const_cast<void*>(entry.form));
+					form->formFlags = ThroughSave::Without(form->formFlags);
+				}
+				detachedBack += released.back.size();
+				detachedGone += released.gone.size();
+				if (!released.gone.empty()) {
+					logs::info("Players: {} stand-in(s) kept out of a detached cell's changes went with the cell ({} so far)", released.gone.size(), detachedGone);
+				}
+			}
+			if (a_all) {
+				return;
+			}
+			const auto look = [&](RE::Actor* a_actor) {
+				if (!a_actor || detached.Has(a_actor) || throughSave.Has(a_actor) || !ThroughSave::KeptOutWhileDetached(InCellOf(a_actor))) {
+					return;
+				}
+				if (const auto flags = detached.Keep(a_actor->GetFormID(), a_actor, a_actor->formFlags)) {
+					a_actor->formFlags = *flags;
+					RemoveChanges(a_actor->GetFormID());
+					++detachedKept;
+					logs::info("Players: stand-in {:08X} is in a detached cell {:08X}: kept out of its changes until it is attached again ({} so far)", a_actor->GetFormID(),
+						a_actor->GetParentCell()->GetFormID(), detachedKept);
+				}
+			};
+			for (auto& [id, remote] : players) {
+				if (remote.standInId == 0) {
+					continue;
+				}
+				if (const auto actor = remote.standIn.get(); actor && actor->GetFormID() == remote.standInId) {
+					look(actor.get());
+				}
+			}
+			for (const auto& grave : graveyard) {
+				if (const auto actor = grave.actor.get(); actor && actor->GetFormID() == grave.id && !grave.deleted) {
+					look(actor.get());
+				}
 			}
 		}
 		bool                    hooked = false;         // the Character update is ours: without it, no stand-in is placed
@@ -1977,7 +2040,18 @@ namespace RemotePlayers
 				if (!a_grave.rideFree && !a_grave.disabledAt) {
 					if (!Riding::Release(actor.get(), a_grave.leave)) {
 						if (a_save) {
-							logs::info("Players: {:08X} is still in a ride with our player: left as it is for this save (the co-save names it)", a_grave.id);
+							// Still in a ride: kept out of the save first, as any grave is below (the engine's AddChange
+							// +616CE0 adds no record for a form with the temporary bit, RemoveChanges +617030 drops the one
+							// it has). Returning before that wrote it on the run-time copy of its preset, a base no load
+							// has (the TLA+ spec SavePath, finding F1).
+							const auto base = actor->GetObjectReference();
+							const bool kept = KeepOutOfSave(actor.get()) && (!Face::PresetOf(base) || KeepOutOfSave(base));
+							if (!kept) {
+								PutPresetBack(actor.get());
+							}
+							++keptInRide;
+							logs::info("Players: {:08X} is still in a ride with our player: left as it is for this save, {} (the co-save names it; {} so far)", a_grave.id,
+								kept ? "kept out of it" : "on its preset", keptInRide);
 						}
 						return false;
 					}
@@ -2879,12 +2953,14 @@ namespace RemotePlayers
 	void TendGraveyard()
 	{
 		TakeFlagsOff();  // the save is written by the next frame: what stayed through it loses the temporary flag first
+		KeepDetachedOut(false);
 		Tend(false);
 	}
 
 	void ForgetStandIns()
 	{
 		TakeFlagsOff();  // before anything is handed to the load: no form of ours keeps the temporary flag into it
+		KeepDetachedOut(true);
 		drive.Clear();
 		ActorEngine::Clear();
 		Face::ForgetCopies();  // a load may free the copies made before it: new ones are made
@@ -3401,9 +3477,9 @@ namespace RemotePlayers
 			deleted += grave.deleted ? 1 : 0;
 			held += !grave.deleted && grave.heldNow ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={} held={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} keptThroughSave={} keptLastSave={} notKeptForSave={} savingFlags={} flagsTakenOff={} {}",
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={} held={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} keptThroughSave={} keptLastSave={} notKeptForSave={} savingFlags={} flagsTakenOff={} keptInRide={} detachedKept={} detachedNow={} detachedBack={} detachedGone={} {}",
 			players.size(), standIns.load(), graveyard.size(), disabled, deleted, held, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), pitchesDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
-			recelled, recelledMounts, no3dTaken, keptThroughSaves, keptLastSave, notKeptForSave, throughSave.Size(), flagsTakenOff, ActorEngine::Describe());
+			recelled, recelledMounts, no3dTaken, keptThroughSaves, keptLastSave, notKeptForSave, throughSave.Size(), flagsTakenOff, keptInRide, detachedKept, detached.Size(), detachedBack, detachedGone, ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
 		// rig's `forms` step checks an item is on the actor). Read before the lock: the game's inventory has its own.
