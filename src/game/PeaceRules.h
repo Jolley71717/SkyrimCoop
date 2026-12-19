@@ -75,6 +75,21 @@ namespace PeaceRules
 			return fits;
 		}
 
+		// a_id added (none: 0, there already, or no room). The same one writer as Assign.
+		bool Add(std::uint32_t a_id) noexcept
+		{
+			if (a_id == 0 || Contains(a_id)) {
+				return a_id != 0;
+			}
+			for (auto& slot : slots) {
+				if (slot.load(std::memory_order_relaxed) == 0) {
+					slot.store(a_id, std::memory_order_release);
+					return true;
+				}
+			}
+			return false;
+		}
+
 		[[nodiscard]] std::size_t Count() const noexcept
 		{
 			return static_cast<std::size_t>(std::count_if(slots.begin(), slots.end(), [](const auto& a_slot) { return a_slot.load(std::memory_order_relaxed) != 0; }));
@@ -86,6 +101,19 @@ namespace PeaceRules
 
 	// Stand-ins here and those on their way out: one per friend, and a few leaving. Far above any session's.
 	inline constexpr std::size_t MAX_WATCHED = 64;
+	// The NPCs this game runs that may fight a friend's stand-in (Foe): those loaded near our player, at most.
+	inline constexpr std::size_t MAX_FOES = 256;
+
+	// Whether an NPC this game runs may fight a friend's stand-in here: an enemy of the players. Its fight with the friend
+	// is this game's to run (it is ours), as its fight with our player is: it picks the stand-in as a target and turns on
+	// it when the friend strikes it, and the friend's game lands its blows on the friend (PlayerHitRules::CopyBlowLands),
+	// while here they pass through the stand-in (the ghost flag). Alive, hostile to the players (to our player here, which
+	// is what its factions and aggression say of any player), and never a guard (a stand-in's deeds are no crime here) nor
+	// one of our player's teammates (a follower). Every other NPC still leaves stand-ins alone (Refused).
+	[[nodiscard]] constexpr bool Foe(bool a_alive, bool a_guard, bool a_teammate, bool a_hostileToPlayers)
+	{
+		return a_alive && !a_guard && !a_teammate && a_hostileToPlayers;
+	}
 
 	// ---- what the engine asks an actor's AI about another ----
 
@@ -133,12 +161,24 @@ namespace PeaceRules
 	// - The impacts of a friend's arrow launched here from their stand-in (Shots): a projectile's impact on an actor
 	//   (+802F40, ID 44218) asks its shooter the same before it makes the hit (+6CD2F0, 38627): refused there, a friend's
 	//   arrow struck and never hit. What the hit takes is given back (RemotePlayers: a stand-in deals nothing here).
-	[[nodiscard]] constexpr bool Refused(bool a_askerIsStandIn, bool a_otherIsStandIn, bool a_friendsDeed = false)
+	// a_askerIsFoe: the asker is an NPC this game runs that may fight a stand-in (Foe): its asking whether a stand-in is a
+	// combat target (kTarget) or one it may attack (kAttack) is let through; the caller passes it for those two alone. A
+	// stand-in still asks nothing of anyone, and no one talks to, watches or flees from one.
+	[[nodiscard]] constexpr bool Refused(bool a_askerIsStandIn, bool a_otherIsStandIn, bool a_friendsDeed = false, bool a_askerIsFoe = false)
 	{
 		if (a_friendsDeed && a_askerIsStandIn && !a_otherIsStandIn) {
 			return false;
 		}
+		if (a_askerIsFoe && !a_askerIsStandIn && a_otherIsStandIn) {
+			return false;
+		}
 		return a_askerIsStandIn || a_otherIsStandIn;
+	}
+
+	// Whether the engine's asking is one a foe is let through for (kTarget, kAttack).
+	[[nodiscard]] constexpr bool FoeMayAsk(Ask a_ask)
+	{
+		return a_ask == Ask::kTarget || a_ask == Ask::kAttack;
 	}
 
 	// ---- an actor seen fighting a stand-in all the same ----

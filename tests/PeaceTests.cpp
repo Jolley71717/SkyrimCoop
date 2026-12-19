@@ -136,6 +136,42 @@ TEST("peace asks: may-it-attack (a creature's way to a fight) refuses a stand-in
 	CHECK(PeaceRules::Name(Ask::kCount) == "?");
 }
 
+TEST("peace foes: an enemy of the players we run may pick a stand-in as its target and attack it; no one else, and only those asks")
+{
+	// A bandit or a wolf we run, alive: our player's enemy here is the friend's too.
+	CHECK(PeaceRules::Foe(true, false, false, true));
+	CHECK(!PeaceRules::Foe(false, false, false, true));  // dead
+	CHECK(!PeaceRules::Foe(true, true, false, true));    // a guard: a stand-in's deeds are no crime here
+	CHECK(!PeaceRules::Foe(true, false, true, true));    // our player's follower
+	CHECK(!PeaceRules::Foe(true, false, false, false));  // a townsperson, a friendly NPC: leaves stand-ins alone
+	// Its asking about a stand-in is let through; a stand-in's asking still is not, nor one stand-in's about another.
+	CHECK(!PeaceRules::Refused(false, true, false, true));
+	CHECK(PeaceRules::Refused(true, false, false, true));
+	CHECK(PeaceRules::Refused(true, true, false, true));
+	CHECK(!PeaceRules::Refused(false, false, false, true));
+	// Only a target or an attack is a foe's to ask: no talk, crowd or flight from a stand-in.
+	CHECK(PeaceRules::FoeMayAsk(Ask::kTarget));
+	CHECK(PeaceRules::FoeMayAsk(Ask::kAttack));
+	CHECK(!PeaceRules::FoeMayAsk(Ask::kTalk));
+	CHECK(!PeaceRules::FoeMayAsk(Ask::kWatch));
+	CHECK(!PeaceRules::FoeMayAsk(Ask::kFlee));
+}
+
+TEST("peace foes: the set takes one more between sweeps, never 0, never twice, none past its room")
+{
+	PeaceRules::IdSet<2> set;
+	const std::array<std::uint32_t, 1> one{ 0x10 };
+	CHECK(set.Assign(one));
+	CHECK(!set.Add(0));
+	CHECK(set.Add(0x10));  // there already
+	CHECK(set.Count() == 1);
+	CHECK(set.Add(0x20));
+	CHECK(set.Contains(0x20));
+	CHECK(!set.Add(0x30));  // full
+	CHECK(!set.Contains(0x30));
+	CHECK(set.Count() == 2);
+}
+
 TEST("peace calm: an actor fighting a stand-in is told to stop, again only after the cool-down")
 {
 	PeaceRules::CalmBook book;

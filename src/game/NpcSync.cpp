@@ -22,6 +22,7 @@
 #include "game/Riding.h"
 #include "game/SpaceRules.h"
 #include "game/SpellRules.h"
+#include "game/StandInPeace.h"
 #include "game/StandInRules.h"
 #include "game/StateBuffer.h"
 #include "game/VtableHook.h"
@@ -3086,6 +3087,12 @@ namespace NpcSync
 				logs::info("NPCs: player {}'s killing blow {} on {:08X} left it alive here: health {:.1f} of {:.1f}, essential={} protected={} life state {}", a_msg.hitter,
 					hit.seq, hit.key.id, HealthOf(actor.get()), max, actor->IsEssential() ? 1 : 0, actor->IsProtected() ? 1 : 0,
 					static_cast<int>(actor->AsActorState()->GetLifeState()));
+			}
+			// An enemy of the players struck by the friend turns on them here, as it would on our player (StandInPeace::
+			// TurnOn: the friend's stand-in made its combat target); its blows pass through the stand-in here, and the
+			// friend's game lands them on the friend, once. Counted in `peace` (turnedOn=).
+			if (!actor->IsDead() && by) {
+				StandInPeace::TurnOn(actor.get(), by);
 			}
 			answer.verdict = Protocol::HitVerdict::kApplied;
 			answer.share = actor->IsDead() ? 0.0f : CopyHealth::ShareOf(HealthOf(actor.get()), max);

@@ -82,7 +82,8 @@ namespace PlayerHitRules
 	// townsman fighting the VM's player (a pickpocket it caught) downed the host's. So the check is made here instead:
 	// the blow lands only on a player it fights here. That is one it is hostile to (a bandit: its factions or a crime
 	// here), or one who fought it (our player's blow on it lately), or its own combat target here (a copy whose AI ran).
-	// Its runner's game refuses the same blow on our stand-in in any case (StandInPeace: no fight holds a stand-in).
+	// Its runner's game refuses the same blow on our stand-in in any case (StandInPeace: a ghost, its wounds given back;
+	// a foe there may fight it, never hurt it).
 	[[nodiscard]] constexpr bool CopyBlowLands(bool a_hostileToUs, bool a_weStruckIt, bool a_targetsUs)
 	{
 		return a_hostileToUs || a_weStruckIt || a_targetsUs;
