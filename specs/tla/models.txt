@@ -23,7 +23,8 @@ KillLoot_Raise.cfg       KillLoot   5   violates NoLiveCopyActivated
 KillLoot_Fixed.cfg       KillLoot   5   pass
 # DropSave (a dropped item taken as a save is made, and loaded)
 DropSave_Calm.cfg        DropSave   5   pass
-DropSave_Joiner.cfg      DropSave   5   pass
+DropSave_Load.cfg        DropSave   5   violates ExactlyOneAtRest
+DropSave_FixLoad.cfg     DropSave   5   pass
 # NpcBlow (who runs an NPC, and blows on it)
 NpcBlow_Calm.cfg         NpcBlow    10  pass
 NpcBlow_Three.cfg        NpcBlow    10  violates BlowsCount

@@ -98,9 +98,19 @@ FlagsOff ==
     /\ book' = {}
     /\ UNCHANGED <<standIn, lost, saved, cosave, haveSave, saves, loads, unloads>>
 
+(* p's stand-in handle (players[p].standIn, an ActorHandle) still names its actor: the same actor, in the world,
+   not on its way out. A handle never names another actor made later under the same id. *)
+Holds(p) ==
+    LET i == standIn[p] IN
+    standIn[p] # NoId /\ obj[i].st = "live" /\ obj[i].p = p /\ ~obj[i].grave /\ ~obj[i].del
+
+(* The frame's per-player check runs for every friend each frame: one whose stand-in is gone from the world is
+   taken away (NoticeGone) before the frame's other steps; Stale holds only between frames. *)
+Stale == \E p \in Players : standIn[p] # NoId /\ ~Holds(p)
+
 (* A friend's stand-in placed (RemotePlayers' frame), standing on the copy of its preset (Face). *)
 Place(p, i) ==
-    /\ book = {}
+    /\ book = {} /\ ~Stale
     /\ standIn[p] = NoId
     /\ obj[i].st = "free"
     /\ obj' = [obj EXCEPT ![i] = [Free EXCEPT !.st = "live", !.p = p, !.copy = TRUE]]
@@ -112,24 +122,24 @@ Place(p, i) ==
    goes to the graveyard; one no longer there is remembered as lost. *)
 TakeAwayObj(p) ==
     LET i == standIn[p] IN
-    IF obj[i].st = "live" /\ ~obj[i].grave /\ ~obj[i].del THEN [obj EXCEPT ![i] = Out(obj[i])] ELSE obj
+    IF Holds(p) THEN [obj EXCEPT ![i] = Out(obj[i])] ELSE obj
 TakeAwayLost(p) ==
-    LET i == standIn[p] IN
-    IF obj[i].st = "live" /\ ~obj[i].grave /\ ~obj[i].del THEN lost ELSE lost \cup {i}
+    IF Holds(p) THEN lost ELSE lost \cup {standIn[p]}
 
 Leave(p) ==
-    /\ book = {}
+    /\ book = {} /\ ~Stale
     /\ standIn[p] # NoId
     /\ obj' = TakeAwayObj(p)
     /\ lost' = TakeAwayLost(p)
     /\ standIn' = [standIn EXCEPT ![p] = NoId]
     /\ UNCHANGED <<book, saved, cosave, haveSave, saves, loads, unloads>>
 
-(* The stand-in's handle no longer names it (its cell unloaded): TakeAway's other branch, lost.Add. *)
+(* The stand-in's handle no longer names it (its cell unloaded, or the flagged actor was let go of): the frame's
+   "gone from the world" check, TakeAway's other branch, lost.Add. *)
 NoticeGone(p) ==
     /\ book = {}
     /\ standIn[p] # NoId
-    /\ obj[standIn[p]].st # "live"
+    /\ ~Holds(p)
     /\ lost' = lost \cup {standIn[p]}
     /\ standIn' = [standIn EXCEPT ![p] = NoId]
     /\ UNCHANGED <<obj, book, saved, cosave, haveSave, saves, loads, unloads>>
@@ -138,7 +148,7 @@ NoticeGone(p) ==
    while still on), then Retire::Next: disabled, then (a second and 30 ticks later, its 3D gone) given its
    preset back and marked for deletion. *)
 GraveStep(i) ==
-    /\ book = {}
+    /\ book = {} /\ ~Stale
     /\ obj[i].st = "live" /\ obj[i].grave /\ ~obj[i].del
     /\ obj' = [obj EXCEPT ![i] =
                  IF ~obj[i].rideFree /\ ~obj[i].dis /\ obj[i].ride
@@ -185,6 +195,7 @@ CellUnload(i) ==
 (* Its cell loads again: the actor is made again under its id. One the lost list names is sent out at once
    (SendOutReturned, Lost::Judge kBack); a current stand-in is its friend's again (held: kNotOurs). *)
 CellLoad(i) ==
+    /\ ~Stale
     /\ obj[i].st = "cell"
     /\ obj' = [obj EXCEPT ![i] = IF i \in lost /\ ~Current(i)
                                  THEN Out([obj[i] EXCEPT !.st = "live"])
@@ -201,11 +212,12 @@ Stays(o, i) == o[i].st = "live" /\ ~o[i].grave /\ ~o[i].del /\ ~o[i].dis /\ ~o[i
 Save ==
     /\ saves < MaxSaves
     /\ LET o0 == [i \in Ids |-> [obj[i] EXCEPT !.flag = FALSE]]                     \* TakeFlagsOff
-           cur == {standIn[p] : p \in {q \in Players : standIn[q] # NoId}}
+           cur == {standIn[p] : p \in {q \in Players : Holds(q)}}
+           gone == {standIn[p] : p \in {q \in Players : standIn[q] # NoId /\ ~Holds(q)}}
            stay == {i \in cur : Stays(o0, i)}                                          \* kept: flagged below
            there(i) == o0[i].st = "live" /\ ~o0[i].grave /\ ~o0[i].del
            o1 == [i \in Ids |-> IF i \in cur \ stay /\ there(i) THEN Out(o0[i]) ELSE o0[i]]   \* TakeAway
-           lost1 == lost \cup {i \in cur \ stay : ~there(i)}
+           lost1 == lost \cup {i \in cur \ stay : ~there(i)} \cup gone
            \* the sweep: any other placed actor on a preset, not disabled, not on its way out, not kept
            sweep == {i \in Ids : o1[i].st = "live" /\ ~o1[i].copy /\ ~o1[i].grave /\ ~o1[i].dis /\ i \notin stay}
            o2 == [i \in Ids |-> IF i \in sweep THEN Out(o1[i]) ELSE o1[i]]
@@ -225,7 +237,7 @@ Save ==
           /\ lost' = lost1
           /\ saved' = {[id |-> i, p |-> o3[i].p, copy |-> o3[i].copy, cell |-> (o3[i].st = "cell")] : i \in written}
           /\ cosave' = stay \cup graves \cup lost1
-          /\ standIn' = [p \in Players |-> IF standIn[p] # NoId /\ standIn[p] \notin stay THEN NoId ELSE standIn[p]]
+          /\ standIn' = [p \in Players |-> IF Holds(p) /\ standIn[p] \in stay THEN standIn[p] ELSE NoId]
     /\ haveSave' = TRUE
     /\ saves' = saves + 1
     /\ UNCHANGED <<loads, unloads>>

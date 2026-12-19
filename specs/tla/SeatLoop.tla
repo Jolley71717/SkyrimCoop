@@ -117,7 +117,7 @@ Step(r) ==
                                        !.seatedAge = None]
             IN OutStep(r0)
        ELSE LET keep == "stayfreed" \in Fixes /\ ~wanted
-                r0 == [r EXCEPT !.outAge = None, !.standTried = FALSE,
+                r0 == [r EXCEPT !.outAge = None, !.standTried = (keep /\ r.standTried),
                                 !.outQuicks = IF keep THEN r.outQuicks ELSE 0,
                                 !.freed = IF keep THEN r.freed ELSE FALSE]
             IN IF ~wanted

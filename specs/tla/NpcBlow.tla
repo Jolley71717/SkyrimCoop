@@ -128,6 +128,9 @@ Lost(h) ==
 
 (* ---- the server ---- *)
 
+(* Nothing else on its way: no message to any game, none from a game but g (whose claim is read now). *)
+Quiet(g) == \A x \in Games : s2c[x] = <<>> /\ (x # g => c2s[x] = <<>>)
+
 ToAll(m) == [x \in Games |-> Append(s2c[x], m)]
 ToOthers(g, m) == [x \in Games |-> IF x = g THEN s2c[x] ELSE Append(s2c[x], m)]
 To(x, m) == [s2c EXCEPT ![x] = Append(@, m)]
@@ -161,7 +164,9 @@ Server(g) ==
                  /\ s2c' = IF sOwner = g THEN ToOthers(g, m) ELSE s2c
                  /\ UNCHANGED <<sOwner, lastRun>>
             [] m.k = "claim" ->
-                 IF sOwner # g
+                 \* NpcBook::Claim: nobody runs it: granted; a takeover: refused within TAKEOVER_COOLDOWN (5 s) of the
+                 \* last hand-over, taken here to outlast every message that hand-over set off (Quiet)
+                 IF sOwner # g /\ (sOwner = NoP \/ lastRun = NoP \/ Quiet(g))
                  THEN /\ sOwner' = g
                       /\ lastRun' = IF sOwner # NoP THEN sOwner ELSE lastRun
                       /\ s2c' = ToAll([k |-> "owner", o |-> g])
