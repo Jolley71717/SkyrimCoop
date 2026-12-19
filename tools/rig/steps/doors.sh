@@ -234,8 +234,12 @@ doors_near() {
 
 # doors_states <who> <ids...>: "id=open" for each, as that game reads them now
 doors_states() { local w=$1 id out=""; shift; for id in "$@"; do out+="$id=$(field open "$(dc "$w" "ref $id")") "; done; echo "$out"; }
+# doors_script_one <who> <id>: that game's `script <id>` reply with its scripts in a fixed (sorted) order. The games list
+# a reference's attached scripts in the order each attached them (f13b: TrapLever then NorLever01SCRIPT in the host,
+# the other way in the vm, the same states in both), so the order alone is no difference.
+doors_script_one() { dc "$1" "script $2" | awk -F' [|] ' '{ printf "%s", $1; n = NF - 1; for (i = 2; i <= NF; i++) s[i - 1] = $i; for (i = 1; i <= n; i++) for (j = i + 1; j <= n; j++) if (s[j] < s[i]) { t = s[i]; s[i] = s[j]; s[j] = t } for (i = 1; i <= n; i++) printf " | %s", s[i]; print "" }'; }
 # doors_scripts <who> <id> [<children, comma between>]: the scripts of the reference and its children, as that game reads them
-doors_scripts() { local w=$1 c out; out=$(dc "$w" "script $2"); for c in ${3//,/ }; do out+=" || $(dc "$w" "script $c")"; done; echo "$out"; }
+doors_scripts() { local w=$1 c out; out=$(doors_script_one "$w" "$2"); for c in ${3//,/ }; do out+=" || $(doors_script_one "$w" "$c")"; done; echo "$out"; }
 
 # doors_use <user> <id> [<children, comma between> [<what>]]: the user is put at the mechanism and uses it; the other
 # game's stand-in of them uses it too, and what it changed in the user's game reads the same in the other. Children (a
