@@ -1,0 +1,311 @@
+#!/bin/bash
+# steps/travel.sh: the rig step `travel` (docs/DESIGN.md "Travel together"), sourced by steps.sh. A player's fast travel
+# is offered to a friend near them, who takes it with the follow key and arrives with them; a carriage ride is offered
+# the same way. Not run in a game yet.
+#
+#   step_travel                                  the step
+#   bash tools/rig/steps/travel.sh selftest      the step's reading and its checks with both games faked (CI runs it)
+#
+# Fast travel, each way (the traveller goes, its friend follows), both players put together in SMOKE_CELL first (coc,
+# console placement, said):
+#   1. A place both maps can fast travel to: `mapshare near TRAVEL_FAR` in each game (MapShare::Command: the map markers
+#      of the player's worldspace, nearest first), the nearest marker that both list with travel=1, at least TRAVEL_MIN
+#      from each player (a trip, not a step). None is a set-up the rig lacks (rig_setup): the maps step shares markers.
+#   2. The traveller fast travels there by the game's own call (`travel go <marker>`: Game.FastTravel, SE 1.7.104
+#      +A240A0, the same queued move the map's own fast travel makes): it must land within TRAVEL_ARRIVE of the marker
+#      (not landing is the rig's input: a RIG verdict) and say its trip (sent= up).
+#   3. The friend, near when it went, is offered the trip: its offers= up with offer=<that marker>, within
+#      TRAVEL_OFFER_WAIT.
+#   4. The friend takes it with the follow key (`travel` key=, F7 by default), pressed on its keyboard (`pad unplug`
+#      first, then `keys press`: the game ignores keys while it sees a pad): follows= up and the offer gone.
+#   5. Both in one space, the friend within TRAVEL_ARRIVE of the marker and within TRAVEL_TOGETHER of the traveller, and
+#      each game's stand-in of the other is placed and within TRAVEL_STANDIN of where that friend stands.
+# A carriage, the rider talking with the driver as a player does (CARRIAGE_DRIVER, Whiterun's by default):
+#   6. Both put at the driver (console `player.moveto`: placement, said), the rider given CARRIAGE_GOLD gold (console
+#      `player.additem`, set-up: a ride costs gold).
+#   7. The rider walks up to the driver and talks (talk.sh's talk_open: walkto, the crosshair on it, a), picks the
+#      carriage's own topic (`travel topics`: the open talk's topics, in the menu's order; the one that is
+#      CARRIAGE_TOPIC) with the pad (down, a), then the first destination its quest offers (a topic of that quest that
+#      is neither CARRIAGE_TOPIC nor CARRIAGE_NEVERMIND).
+#   8. The ride is said (sent= up, its last= the map marker nearest where the carriage leaves the rider), and the
+#      friend is offered it, takes it with the key and arrives as in 4 and 5 (the rider stands at the carriage's spot,
+#      the friend at the marker nearest it: within CARRIAGE_TOGETHER).
+#   9. Both put back together in SMOKE_CELL (coc).
+# Not on the rig: a friend too far to be offered (TravelRules is unit tested), a trip refused (combat, weight), the
+# map's own cursor and its fast travel prompt (the map is driven with the mouse; Game.FastTravel is the move it makes).
+
+TRAVEL_MIN=${TRAVEL_MIN:-8000}               # u: a destination at least this far from each player
+TRAVEL_FAR=${TRAVEL_FAR:-60000}              # u: the markers looked for within this of each player
+TRAVEL_WAIT=${TRAVEL_WAIT:-60}               # s: for a trip to land (a loading screen) and the player to be in the world
+TRAVEL_OFFER_WAIT=${TRAVEL_OFFER_WAIT:-20}   # s: for the friend's game to hear the trip and offer it (TravelRules: 60 s to take it)
+TRAVEL_KEY_WAIT=${TRAVEL_KEY_WAIT:-10}       # s: for the follow key to be taken
+TRAVEL_ARRIVE=${TRAVEL_ARRIVE:-3000}         # u: from the marker, where fast travel puts a player
+TRAVEL_TOGETHER=${TRAVEL_TOGETHER:-4000}     # u: between the two after a trip together
+TRAVEL_STANDIN=${TRAVEL_STANDIN:-600}        # u: a stand-in from where its friend stands, once both are there
+TRAVEL_NEAR=${TRAVEL_NEAR:-3500}             # u: the friend from the traveller before a trip (under TravelRules::FOLLOW_NEAR, 4000)
+CARRIAGE_DRIVER=${CARRIAGE_DRIVER:-00013698} # Whiterun's carriage driver (Skyrim.esm ACHR 00013698, CarriageDriverWhiterun)
+CARRIAGE_TOPIC=${CARRIAGE_TOPIC:-00017EEF}   # the carriage's topic, "I'd like to go to..." (DIAL 00017EEF, of quest 00017F01)
+CARRIAGE_NEVERMIND=${CARRIAGE_NEVERMIND:-000CDF54}  # its "never mind" (DIAL 000CDF54)
+CARRIAGE_GOLD=${CARRIAGE_GOLD:-200}          # gold given to the rider (rides cost 20 to 50)
+CARRIAGE_WAIT=${CARRIAGE_WAIT:-60}           # s: from the destination's pick to the ride said
+CARRIAGE_TOGETHER=${CARRIAGE_TOGETHER:-7000} # u: the rider (at the carriage's spot) from the friend (at the marker nearest it: MARKER_NEAR 6000)
+
+# ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
+
+# tv_lines <reply "head | line | line">: its lines after the head, one a line
+tv_lines() { sed 's/ | /\n/g' <<<"$1" | tail -n +2; }
+# tv_pick <traveller's mapshare near> <friend's mapshare near> <min>: the nearest marker both list with travel=1, at
+# least min from each player; 1 when there is none
+tv_pick() {
+	local line id d other od
+	while IFS= read -r line; do
+		[ "$(field travel "$line")" = 1 ] || continue
+		id=$(field ref "$line"); d=$(field dist "$line")
+		is_num "$d" && [ "${d%.*}" -ge "$3" ] || continue
+		other=$(tv_lines "$2" | grep -m1 "^ref=$id ") || continue
+		od=$(field dist "$other")
+		[ "$(field travel "$other")" = 1 ] && is_num "$od" && [ "${od%.*}" -ge "$3" ] || continue
+		echo "$id"; return 0
+	done < <(tv_lines "$1")
+	return 1
+}
+# tv_key <travel reply>: its follow key as `keys press` names it (lower case); nothing when off
+tv_key() { local k; k=$(field key "$1"); [ -n "$k" ] && [ "$k" != off ] && tr '[:upper:]' '[:lower:]' <<<"$k"; }
+# tv_offer <travel reply>: the marker offered ("none" when no offer stands)
+tv_offer() { field offer "$1"; }
+# tv_topic_at <topics reply> <topic>: where that topic stands in the menu (i=); 1 when it is not there
+tv_topic_at() { local line; line=$(tv_lines "$1" | grep -m1 " topic=$2 ") || return 1; field i "$line"; }
+# tv_quest_of <topics reply> <topic>: that topic's quest
+tv_quest_of() { local line; line=$(tv_lines "$1" | grep -m1 " topic=$2 ") || return 1; field quest "$line"; }
+# tv_dest <topics reply> <quest> <not...>: "i topic" of the first topic of that quest that is none of the others
+tv_dest() {
+	local line all=$1 q=$2 tp x; shift 2
+	while IFS= read -r line; do
+		[ "$(field quest "$line")" = "$q" ] || continue
+		tp=$(field topic "$line")
+		for x in "$@"; do [ "$tp" = "$x" ] && continue 2; done
+		echo "$(field i "$line") $tp"; return 0
+	done < <(tv_lines "$all")
+	return 1
+}
+
+# ---- the checks (each reads both games through dc) ----------------------------------------------------------------
+
+tv_n() { field "$2" "$(dc "$1" travel)"; }
+tv_ge() { local v; v=$(tv_n "$1" "$2"); is_num "$v" && [ "$v" -ge "$3" ]; }
+# tv_marker_at <who> <marker>: "x y z" of that marker as that game has it
+tv_marker_at() { xyz ' at=' "$(dc "$1" "mapshare ref $2")"; }
+# tv_at <who> <marker>: that game's player is in the world within TRAVEL_ARRIVE of the marker
+tv_at() {
+	local d; in_world "$1" || return 1
+	d=$(dist2 "$(pos_of "$1")" "$(tv_marker_at "$1" "$2")")
+	is_num "$d" && [ "$d" -le "$TRAVEL_ARRIVE" ]
+}
+tv_offered() { [ "$(tv_offer "$(dc "$1" travel)")" = "$2" ] && tv_ge "$1" offers "$3"; }
+tv_moved() { local d; in_world "$1" || return 1; d=$(dist2 "$(pos_of "$1")" "$2"); is_num "$d" && [ "$d" -ge "$TRAVEL_MIN" ]; }
+
+# tv_follow <traveller> <friend> <marker> <what> <offers before> <follows before> <together>: the friend is offered the
+# trip, takes it with its key and arrives with the traveller; each stand-in with its friend
+tv_follow() {
+	local t=$1 f=$2 id=$3 what=$4 offers0=$5 follows0=$6 near=$7 key r d
+	if wait_until "$TRAVEL_OFFER_WAIT" tv_offered "$f" "$id" $((offers0 + 1)); then pass "$f: offered the $t's $what (to $id)" "$(dc "$f" travel | cut -c1-160)"
+	else fail "$f: offered the $t's $what (to $id)" "$(dc "$f" travel | cut -c1-240)"; return 1; fi
+	key=$(tv_key "$(dc "$f" travel)")
+	[ -n "$key" ] || { rig_setup state "$f: has a follow key" "$(dc "$f" travel | cut -c1-160)"; return 1; }
+	dc "$f" 'pad unplug' >/dev/null; sleep 1
+	r=$(dc "$f" "keys press $key 100")
+	[[ $r == error* ]] && { rig_broken input "$f: presses its follow key ($key)" "keys replied '$r'"; return 1; }
+	if wait_until "$TRAVEL_KEY_WAIT" tv_ge "$f" follows $((follows0 + 1)); then pass "$f: takes the offer with its follow key ($key)" "follows=$(tv_n "$f" follows)"
+	else fail "$f: takes the offer with its follow key ($key)" "$(dc "$f" travel | cut -c1-240)"; return 1; fi
+	expect_eq "$f: the offer is gone once taken" "$(tv_offer "$(dc "$f" travel)")" none
+	if [ "$what" = "fast travel" ]; then
+		if wait_until "$TRAVEL_WAIT" tv_at "$f" "$id"; then pass "$f: arrives at $id" "$(dc "$f" where | cut -c1-80)"
+		else fail "$f: arrives at $id" "where: $(dc "$f" where | cut -c1-120); the marker at ($(tv_marker_at "$f" "$id"))"; return 1; fi
+	else
+		wait_until "$TRAVEL_WAIT" in_world "$f" || { fail "$f: back in the world after its trip" "$(dc "$f" where | cut -c1-120)"; return 1; }
+	fi
+	expect_eq "$f: in the $t's space" "$(space_in "$(dc "$f" where)")" "$(space_in "$(dc "$t" where)")"
+	d=$(dist2 "$(pos_of "$f")" "$(pos_of "$t")")
+	is_num "$d" && expect_le "$f: with the $t after the $what" "$d" "$near" u || fail "$f: with the $t after the $what" "no places: $(pos_of "$f") / $(pos_of "$t")"
+	tv_standins "$t" "$f"
+}
+
+# tv_standins <a> <b>: each game's stand-in of the other is placed and stands where that friend stands
+tv_standins() {
+	local w o
+	for w in "$1" "$2"; do
+		o=$(other "$w")
+		if ! wait_until 30 placed "$w"; then fail "$w: has its stand-in of the $o where they went" "$(dc "$w" standins | cut -c1-160)"; continue; fi
+		wait_until 15 tv_standin_with "$w"
+		expect_le "$w: its stand-in of the $o stands where the $o stands" "$(dist2 "$(standin_at "$w")" "$(pos_of "$o")")" "$TRAVEL_STANDIN" u
+	done
+}
+tv_standin_with() { local d; d=$(dist2 "$(standin_at "$1")" "$(pos_of "$(other "$1")")"); is_num "$d" && [ "$d" -le "$TRAVEL_STANDIN" ]; }
+
+# tv_way <traveller> <friend>: one fast travel together
+tv_way() {
+	local t=$1 f=$2 tn fn id r d sent0 offers0 follows0
+	section "travel: the $t fast travels, the $f follows"
+	for r in "$t" "$f"; do still "$r"; shut_menus "$r" || true; done
+	d=$(dist2 "$(pos_of "$t")" "$(pos_of "$f")")
+	is_num "$d" && [ "$d" -le "$TRAVEL_NEAR" ] || { rig_fault state "both: near each other before the $t's trip" "${d:-no places} u apart"; return 1; }
+	tn=$(dc "$t" "mapshare near $TRAVEL_FAR"); fn=$(dc "$f" "mapshare near $TRAVEL_FAR")
+	[[ $tn == near=* ]] || { rig_broken game "$t: lists the map markers near it" "$(cut -c1-160 <<<"$tn")"; return 1; }
+	[[ $fn == near=* ]] || { rig_broken game "$f: lists the map markers near it" "$(cut -c1-160 <<<"$fn")"; return 1; }
+	id=$(tv_pick "$tn" "$fn" "$TRAVEL_MIN") ||
+		{ rig_setup state "both: a marker both can fast travel to, $TRAVEL_MIN u or more away" "$t: $(cut -c1-300 <<<"$tn")"; return 1; }
+	sent0=$(tv_n "$t" sent); offers0=$(tv_n "$f" offers); follows0=$(tv_n "$f" follows)
+	is_num "$sent0" && is_num "$offers0" && is_num "$follows0" || { rig_broken game "both: read their trips" "$t $(dc "$t" travel | cut -c1-120); $f $(dc "$f" travel | cut -c1-120)"; return 1; }
+	r=$(dc "$t" "travel go $id")
+	[[ $r == going* ]] || { rig_broken input "$t: fast travels to $id (Game.FastTravel)" "travel go replied '$r'"; return 1; }
+	if wait_until "$TRAVEL_WAIT" tv_at "$t" "$id"; then pass "$t: fast travels to $id (Game.FastTravel)" "$(dc "$t" where | cut -c1-80)"
+	else rig_fault state "$t: fast travels to $id (Game.FastTravel)" "where: $(dc "$t" where | cut -c1-120)"; return 1; fi
+	expect_ge "$t: says its trip" "$(tv_n "$t" sent)" $((sent0 + 1))
+	tv_follow "$t" "$f" "$id" "fast travel" "$offers0" "$follows0" "$TRAVEL_TOGETHER"
+}
+
+# tv_choose <who> <i>: the pad's down i times, then a (the menu's first line is where the highlight starts)
+tv_choose() { local k; for ((k = 0; k < $2; k++)); do dc "$1" 'pad button down' >/dev/null; sleep 0.4; done; dc "$1" 'pad button a' >/dev/null; }
+tv_dests() { tv_dest "$(dc "$1" 'travel topics')" "$2" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND" >/dev/null; }
+
+# tv_carriage <rider> <friend>: the rider takes the carriage, the friend follows
+tv_carriage() {
+	local t=$1 f=$2 w tp i q pick dest p0 sent0 offers0 follows0
+	section "travel: the $t takes the carriage, the $f follows"
+	for w in "$f" "$t"; do
+		doors_run "$w: put at the carriage driver $CARRIAGE_DRIVER (console player.moveto: placement)" "$w" "console player.moveto $CARRIAGE_DRIVER" ran || return 1
+	done
+	sleep 3
+	for w in "$t" "$f"; do wait_until 60 in_world "$w" || { rig_unhealed state "$w: at the carriage" "$(dc "$w" where | cut -c1-120)"; return 1; }; done
+	wait_until 30 placed "$t" && wait_until 30 placed "$f" || { fail "both: each has its stand-in of the other at the carriage" "$(dc "$t" standins | cut -c1-120)"; return 1; }
+	doors_run "$t: given $CARRIAGE_GOLD gold for the ride (console player.additem)" "$t" "console player.additem 0000000F $CARRIAGE_GOLD" ran || return 1
+	p0=$(pos_of "$t")
+	sent0=$(tv_n "$t" sent); offers0=$(tv_n "$f" offers); follows0=$(tv_n "$f" follows)
+	is_num "$sent0" && is_num "$offers0" && is_num "$follows0" || { rig_broken game "both: read their trips" "$(dc "$t" travel | cut -c1-120)"; return 1; }
+	talk_open "$t" "$CARRIAGE_DRIVER" || return 1
+	sleep 2
+	tp=$(dc "$t" 'travel topics')
+	if ! i=$(tv_topic_at "$tp" "$CARRIAGE_TOPIC"); then
+		rig_setup state "$t: the driver offers the carriage's topic $CARRIAGE_TOPIC" "$(cut -c1-300 <<<"$tp")"; talk_leave "$t" quiet; return 1
+	fi
+	q=$(tv_quest_of "$tp" "$CARRIAGE_TOPIC")
+	tv_choose "$t" "$i"
+	if ! wait_until 10 tv_dests "$t" "$q"; then
+		rig_fault input "$t: picks the carriage's topic (down $i, a)" "the topics now: $(dc "$t" 'travel topics' | cut -c1-300)"; talk_leave "$t" quiet; return 1
+	fi
+	pass "$t: picks the carriage's topic (down $i, a)" "$(dc "$t" 'travel topics' | cut -c1-160)"
+	pick=$(tv_dest "$(dc "$t" 'travel topics')" "$q" "$CARRIAGE_TOPIC" "$CARRIAGE_NEVERMIND")
+	tv_choose "$t" "${pick% *}"
+	if wait_until "$CARRIAGE_WAIT" tv_ge "$t" sent $((sent0 + 1)); then pass "$t: rides the carriage (topic ${pick#* }); its ride is said" "$(tv_n "$t" last)"
+	else rig_fault input "$t: rides the carriage (topic ${pick#* })" "no trip said: $(dc "$t" travel | cut -c1-200); talk: $(dc "$t" talk | cut -c1-120)"; talk_leave "$t" quiet; return 1; fi
+	dest=$(tv_n "$t" last)
+	[[ $dest =~ ^[0-9A-F]{8}$ ]] || { fail "$t: its ride names a marker the others have" "last=$dest"; return 1; }
+	if wait_until "$TRAVEL_WAIT" tv_moved "$t" "$p0"; then pass "$t: the carriage takes it away" "$(dc "$t" where | cut -c1-80)"
+	else fail "$t: the carriage takes it away" "where: $(dc "$t" where | cut -c1-120)"; return 1; fi
+	tv_follow "$t" "$f" "$dest" "carriage ride" "$offers0" "$follows0" "$CARRIAGE_TOGETHER"
+}
+
+step_travel() {
+	section "travel: both together in $SMOKE_CELL"
+	doors_coc "$SMOKE_CELL" || return
+	tv_way vm host
+	tv_way host vm
+	section "travel: both together in $SMOKE_CELL again"
+	doors_coc "$SMOKE_CELL" || return
+	tv_carriage vm host
+	section "travel: both back in $SMOKE_CELL"
+	doors_coc "$SMOKE_CELL"
+}
+
+# ---- self-test: the reading, both games faked ---------------------------------------------------------------------
+if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
+	: "${VM_SSH:=selftest-no-vm}"; export SKYRIMCOOP_STAGE=${SKYRIMCOOP_STAGE:-$(mktemp -d)}
+	. "$(dirname "${BASH_SOURCE[0]}")/../steps.sh"
+	bad=0; d=$(mktemp -d); CHECKS=$d; A_OUT=$d/run; a_init traveltest >/dev/null
+	t() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; bad=1; fi; }
+	sleep() { :; }; lock_keepalive() { :; }
+	TRAVEL_WAIT=2 TRAVEL_OFFER_WAIT=2 TRAVEL_KEY_WAIT=2 CARRIAGE_WAIT=2
+
+	# replies in the formats the plugin writes (MapShare::Command, TravelTogether::Command)
+	M1='ref=000162A4 visible=1 travel=1 world=0000003C at=(21941,-44792,0) dist=5275 named=1'
+	M2='ref=000B6CDF visible=1 travel=0 world=0000003C at=(8249,-57383,0) dist=13549 named=1'
+	M3='ref=00016232 visible=1 travel=1 world=0000003C at=(1482,-41162,0) dist=16967 named=1'
+	M4='ref=000D9531 visible=1 travel=1 world=0000003C at=(668,-52576,0) dist=17449 named=1'
+	TN="near=4 | $M1 | $M2 | $M3 | $M4"
+	t "lines" "$(tv_lines "$TN" | wc -l | tr -d ' ')" 4
+	t "pick: the nearest both can travel to, far enough" "$(tv_pick "$TN" "$TN" 8000)" 00016232
+	t "pick: one the friend cannot travel to is passed over" "$(tv_pick "$TN" "near=2 | ${M3/travel=1/travel=0} | $M4" 8000)" 000D9531
+	t "pick: one the friend does not list is passed over" "$(tv_pick "$TN" "near=1 | $M4" 8000)" 000D9531
+	t "pick: one too near the friend is passed over" "$(tv_pick "$TN" "near=2 | ${M3/dist=16967/dist=900} | $M4" 8000)" 000D9531
+	t "pick: none" "$(tv_pick "near=1 | $M1" "near=1 | $M1" 8000 || echo none)" none
+	TR='key=F7 installed=1 sent=2 last=00016232 (marker) from 00000000/0000003C heard=1 offers=3 offer=000162A4 from player 2 follows=1 goes=1 controlsOff=0 placeOff=0 here=on refused: none'
+	t "key: lower case" "$(tv_key "$TR")" f7
+	t "key: off is none" "$(tv_key "${TR/key=F7/key=off}")" ""
+	t "offer" "$(tv_offer "$TR")" 000162A4
+	t "offer: none" "$(tv_offer "${TR/offer=000162A4 from player 2/offer=none}")" none
+	t "last: the marker" "$(field last "$TR")" 00016232
+	TP='topics=4 speaker=00013698 | i=0 topic=00013EAA quest=00013EA0 edid=- | i=1 topic=00017EEF quest=00017F01 edid=DialogueCarriageBranchTopic | i=2 topic=000CDF54 quest=00017F01 edid=- | i=3 topic=0001ABCD quest=00099999 edid=-'
+	t "topic: where it stands" "$(tv_topic_at "$TP" 00017EEF)" 1
+	t "topic: not there" "$(tv_topic_at "$TP" 0009E657 || echo none)" none
+	t "topic: its quest" "$(tv_quest_of "$TP" 00017EEF)" 00017F01
+	TD='topics=4 speaker=00013698 | i=0 topic=000185AD quest=00017F01 edid=- | i=1 topic=000185AE quest=00017F01 edid=- | i=2 topic=000CDF54 quest=00017F01 edid=-'
+	t "dest: the first of the quest's that is no other" "$(tv_dest "$TD" 00017F01 00017EEF 000CDF54)" "0 000185AD"
+	t "dest: never mind is never picked" "$(tv_dest "topics=1 speaker=0 | i=0 topic=000CDF54 quest=00017F01 edid=-" 00017F01 00017EEF 000CDF54 || echo none)" none
+	t "dest: the branch list is not a destination list" "$(tv_dest "$TP" 00017F01 00017EEF 000CDF54 || echo none)" none
+
+	# Both games faked: each player's place, its trips and its offer. SHARE=1 is the mod at work (a trip heard is offered
+	# and the key follows it), 0 a mod that offers nothing; LAND=0 a fast travel the game never makes.
+	fake() {
+		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; LAND=${2:-1}
+		for w in host vm; do echo "17225 -47204 0" > "$FK/$w.pos"; echo 0 > "$FK/$w.sent"; echo 0 > "$FK/$w.offers"; echo none > "$FK/$w.offer"; echo 0 > "$FK/$w.follows"; done
+	}
+	mpos() { case "$1" in 00016232) echo "1482 -41162 0" ;; 000D9531) echo "668 -52576 0" ;; *) echo "21941 -44792 0" ;; esac; }
+	dc() {
+		local w=$1 c=$2 p o; o=$(other "$w")
+		case "$c" in
+			where) read -r p <"$FK/$w.pos"; set -- $p; echo "cell=00000000 world=0000003C pos=($1,$2,$3) heading=0 menus=HUD_Menu modal=0" ;;
+			standins) if [ "${STAY:-0}" = 1 ]; then p="17225 -47204 0"; else read -r p <"$FK/$o.pos"; fi; set -- $p; echo "players=1 standins=1 leaving=0 | player 2 standin=FF0008AE placed=1 dressed=1 at=($1,$(($2 + 100)),$3) heading=0" ;;
+			"mapshare near"*) echo "$TN" ;;
+			"mapshare ref "*) p=$(mpos "${c#mapshare ref }"); set -- $p; echo "ref=${c#mapshare ref } visible=1 travel=1 world=0000003C at=($1,$2,$3) dist=1 named=1" ;;
+			"travel go "*) [ "$LAND" = 1 ] && mpos "${c#travel go }" > "$FK/$w.pos"
+				echo $(($(cat "$FK/$w.sent") + 1)) > "$FK/$w.sent"
+				if [ "$SHARE" = 1 ]; then echo $(($(cat "$FK/$o.offers") + 1)) > "$FK/$o.offers"; echo "${c#travel go }" > "$FK/$o.offer"; fi
+				echo "going to ${c#travel go } (Game.FastTravel)" ;;
+			travel) echo "key=F7 installed=1 sent=$(cat "$FK/$w.sent") last=none heard=0 offers=$(cat "$FK/$w.offers") offer=$(cat "$FK/$w.offer") follows=$(cat "$FK/$w.follows") goes=0 controlsOff=0 placeOff=0 here=on refused: none" ;;
+			"pad unplug"|"pad off"|"walkto stop") echo ok ;;
+			"keys press f7 100") p=$(cat "$FK/$w.offer")
+				if [ "$p" != none ] && [ "${NOKEY:-0}" != 1 ]; then echo $(($(cat "$FK/$w.follows") + 1)) > "$FK/$w.follows"; mpos "$p" | awk '{print $1+300, $2, $3}' > "$FK/$w.pos"; echo none > "$FK/$w.offer"; fi
+				echo "pressed f7" ;;
+			*) echo "error: the fake has no '$c'" ;;
+		esac
+	}
+	run() { local sd=$d/r$1; mkdir -p "$sd"; ( A_OUT=$sd; a_init tt >/dev/null; "${@:2}"; a_summary ) 2>&1; }
+	verdicts() { grep -oE '^(PASS|FAIL|WARN|RIG|RIGFAULT) ' <<<"$1" | tr -d ' ' | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}'; }
+
+	fake 1; o=$(run 1 tv_way vm host)
+	t "way: a trip offered, followed, both there passes" "$(verdicts "$o")" "PASS=10 "
+	t "way: the host followed to the marker" "$(cat "$FK/host.pos")" "1782 -41162 0"
+	fake 0; o=$(run 2 tv_way vm host)
+	t "way: no offer fails on the friend, and no key is pressed" "$(grep -c '^FAIL host: offered the vm.s fast travel' <<<"$o"),$(cat "$FK/host.follows")" 1,0
+	fake 1 0; o=$(run 3 tv_way vm host)
+	t "way: a trip the game never made is RIG, not FAIL" "$(grep -c '^RIG .*vm: fast travels to' <<<"$o"),$(grep -c '^FAIL ' <<<"$o")" 1,0
+	fake 1; echo "30000 -47204 0" > "$FK/host.pos"; o=$(run 4 tv_way vm host)
+	t "way: players apart before is RIG, and nobody travels" "$(grep -c '^RIG .*both: near each other' <<<"$o"),$(cat "$FK/vm.sent")" 1,0
+	fake 1; TN="near=1 | $M1"; o=$(run 5 tv_way vm host)
+	t "way: no marker far enough is a set-up missing" "$(grep -c '^RIGFAULT .*a marker both can fast travel to' <<<"$o"),$(grep -c '^FAIL ' <<<"$o")" 1,0
+	TN="near=4 | $M1 | $M2 | $M3 | $M4"
+	# a follow key the mod never takes: offered, pressed, no follow
+	fake 1; NOKEY=1; o=$(run 6 tv_way vm host); NOKEY=0
+	t "way: the key not taken fails" "$(grep -c '^FAIL host: takes the offer with its follow key' <<<"$o")" 1
+	# stand-ins left where they were after the trip
+	fake 1; STAY=1; o=$(run 7 tv_way vm host); STAY=0
+	t "way: stand-ins left where they were fail" "$(grep -c '^FAIL .*its stand-in of the .* stands where' <<<"$o")" 2
+
+	# the step is wired into the harness: in STEPS before final, a session step, in the default run
+	t "travel is a step, before final" "$(case " $STEPS " in *" travel "*" final "*) echo yes;; esac)" yes
+	t "travel needs a session" "$(case " $SESSION_STEPS " in *" travel "*) echo yes;; esac)" yes
+	t "travel runs by default" "$(case " $OPTIN_STEPS " in *" travel "*) echo no;; *) echo yes;; esac)" yes
+	t "travel has its line" "$([ -n "${STEP_INFO[travel]:-}" ] && echo yes)" yes
+	[ $bad -eq 0 ] && echo "travel.sh selftest: all ok" || echo "travel.sh selftest: FAILED"
+	rm -rf "$d"; exit $bad
+fi
