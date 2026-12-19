@@ -528,6 +528,289 @@ namespace DevCommands
 			return Conversations::Lines(a_args);
 		}
 
+		// ---- describe: one actor as the loaded game has it (the rig's mirror check, tools/rig/steps/mirror.sh) ----------
+		//
+		// Everything here is read from the engine's own state of the actor, never from this plugin's books of it, so two
+		// games' answers about one person (a player and its stand-in in the other game, an NPC and its copy) can be set
+		// side by side: what one game shows and the other does not is a bug the plugin's own reports cannot see.
+
+		// A form as the same text in every game (DevLine::FormToken).
+		std::string Token(const RE::TESForm* a_form)
+		{
+			if (!a_form) {
+				return "none";
+			}
+			const auto id = a_form->GetFormID();
+			const auto file = (id >> 24) == 0xFF ? nullptr : a_form->GetFile(0);
+			return DevLine::FormToken(file ? file->GetFilename() : std::string_view{}, id, file && file->IsLight());
+		}
+
+		// A person as the describing game knows them: "player" (ours), "standin:<player id>" (a friend's), else the
+		// reference's token. The rig turns the first two into the same player's name in both games.
+		std::string Person(RE::Actor* a_actor)
+		{
+			if (!a_actor) {
+				return "none";
+			}
+			if (a_actor->IsPlayerRef()) {
+				return "player";
+			}
+			if (const auto id = RemotePlayers::PlayerOf(a_actor); id != 0) {
+				return std::format("standin:{}", id);
+			}
+			return Token(a_actor);
+		}
+
+		bool Loaded(const RE::NiPointer<RE::NiSourceTexture>& a_texture)
+		{
+			return a_texture && a_texture->rendererTexture;
+		}
+
+		// The face and the skin as the loaded 3D draws them. The head: each geometry under the face node
+		// (BSFaceGenNiNodeSkinned) whose BSLightingShaderProperty (BSGeometry's shader property, +0x128 in SE) has a
+		// FaceGen material (feature 4). Its tint texture is the face's own colouring: the engine puts it there
+		// (material +0xA0, BSLightingShaderMaterialFacegen::tintTexture) from the NPC's FaceGenData\FaceTint\<plugin>\
+		// <id>.dds when it builds the head (SE 1.7.104 +3C34C0: the face head part's geometry, its lighting property's
+		// material, feature 4, its +0xA0 set; the path made at +3BFC70), and from slot 6 of the texture set when one is
+		// given (+1526B00, BSLightingShaderMaterialFacegen::OnLoadTextureSet: slot 2 to +0xB0, 3 to +0xA8, 6 to +0xA0). A
+		// head with no tint texture, or no diffuse, is drawn dark: the "dark face" (missing face texture) a player sees.
+		// The skin: each geometry skinned by a BSDismemberSkinInstance (body, hands, feet: the parts dismemberment
+		// splits) whose lighting material is FaceGenRGBTint (feature 5: skin tinted with the NPC's skin tone), its
+		// diffuse there or not, and its tint colour.
+		struct Skin3D
+		{
+			bool        loaded = false;
+			bool        face = false;
+			int         faceGeom = 0;
+			int         faceDiffuse = 0;
+			int         faceTint = 0;
+			std::string faceTintTex;
+			int         skinGeom = 0;
+			int         skinDiffuse = 0;
+			std::string skinTint;
+		};
+
+		Skin3D ReadSkin(RE::Actor* a_actor)
+		{
+			Skin3D     out;
+			const auto root = a_actor->Get3D(false);
+			if (!root) {
+				return out;
+			}
+			out.loaded = true;
+			using Control = RE::BSVisit::BSVisitControl;
+			using Feature = RE::BSShaderMaterial::Feature;
+			const auto materialOf = [](RE::BSGeometry* a_geometry) -> RE::BSLightingShaderMaterialBase* {
+				const auto property = a_geometry->GetGeometryRuntimeData().shaderProperty.get();
+				const auto lighting = property ? ::netimmerse_cast<RE::BSLightingShaderProperty*>(property) : nullptr;
+				return lighting && lighting->material ? static_cast<RE::BSLightingShaderMaterialBase*>(lighting->material) : nullptr;
+			};
+			static const RE::BSFixedString faceNode{ "BSFaceGenNiNodeSkinned" };
+			if (const auto face = root->GetObjectByName(faceNode)) {
+				out.face = true;
+				RE::BSVisit::TraverseScenegraphGeometries(face, [&](RE::BSGeometry* a_geometry) -> Control {
+					const auto material = materialOf(a_geometry);
+					if (!material || material->GetFeature() != Feature::kFaceGen) {
+						return Control::kContinue;
+					}
+					const auto facegen = static_cast<RE::BSLightingShaderMaterialFacegen*>(material);
+					++out.faceGeom;
+					out.faceDiffuse += Loaded(facegen->diffuseTexture) ? 1 : 0;
+					if (Loaded(facegen->tintTexture)) {
+						++out.faceTint;
+						if (out.faceTintTex.empty()) {
+							out.faceTintTex = facegen->tintTexture->name.c_str();
+						}
+					}
+					return Control::kContinue;
+				});
+			}
+			RE::BSVisit::TraverseScenegraphGeometries(root, [&](RE::BSGeometry* a_geometry) -> Control {
+				const auto skin = a_geometry->GetGeometryRuntimeData().skinInstance.get();
+				if (!skin || !::netimmerse_cast<RE::BSDismemberSkinInstance*>(skin)) {
+					return Control::kContinue;
+				}
+				const auto material = materialOf(a_geometry);
+				if (!material || material->GetFeature() != Feature::kFaceGenRGBTint) {
+					return Control::kContinue;
+				}
+				++out.skinGeom;
+				out.skinDiffuse += Loaded(material->diffuseTexture) ? 1 : 0;
+				if (out.skinTint.empty()) {
+					const auto& c = static_cast<RE::BSLightingShaderMaterialFacegenTint*>(material)->tintColor;
+					const auto  byte = [](float a_v) { return static_cast<int>(std::lround(std::clamp(std::isfinite(a_v) ? a_v : 0.0f, 0.0f, 1.0f) * 255.0f)); };
+					out.skinTint = std::format("{:02X}{:02X}{:02X}", byte(c.red), byte(c.green), byte(c.blue));
+				}
+				return Control::kContinue;
+			});
+			return out;
+		}
+
+		// Whether our layer of friends' marks on the compass (FriendMarkers: skcFriendMarks, drawn with the HUD's own
+		// Flash) holds anything drawn and is shown. The HUD's movie is the UI thread's: read there by a UI task, the answer
+		// kept here; `describe` gives the last one and its age, and asks again.
+		std::atomic<int>           compassDrawn{ -1 };  // -1: never read; 0, 1
+		std::atomic<std::int64_t>  compassAtMs{ 0 };
+		std::atomic<bool>          compassAsked{ false };
+		std::int64_t               NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count(); }
+
+		void AskCompass()
+		{
+			const auto tasks = SKSE::GetTaskInterface();
+			if (!tasks || compassAsked.exchange(true)) {
+				return;
+			}
+			tasks->AddUITask([] {
+				int        drawn = 0;
+				const auto ui = RE::UI::GetSingleton();
+				const auto hud = ui ? ui->GetMenu<RE::HUDMenu>() : RE::GPtr<RE::HUDMenu>{};
+				RE::GFxValue compass;
+				if (hud) {
+					for (const auto object : hud->GetRuntimeData().objects) {
+						if (object && *reinterpret_cast<const std::uintptr_t*>(object) == RE::VTABLE_Compass[0].address() && object->root.IsDisplayObject()) {
+							compass = object->root;
+							break;
+						}
+					}
+					if (!compass.IsDisplayObject() && hud->uiMovie) {
+						hud->uiMovie->GetVariable(&compass, "_root.HUDMovieBaseInstance.CompassShoutMeterHolder.Compass");
+					}
+				}
+				RE::GFxValue layer;
+				if (compass.IsDisplayObject() && compass.GetMember("skcFriendMarks", &layer) && layer.IsDisplayObject()) {
+					RE::GFxValue visible;
+					RE::GFxValue bounds;
+					const std::array<RE::GFxValue, 1> args{ layer };
+					const bool shown = layer.GetMember("_visible", &visible) && visible.IsBool() && visible.GetBool();
+					if (shown && layer.Invoke("getBounds", &bounds, args) && bounds.IsObject()) {
+						RE::GFxValue xMin;
+						RE::GFxValue xMax;
+						if (bounds.GetMember("xMin", &xMin) && bounds.GetMember("xMax", &xMax) && xMin.IsNumber() && xMax.IsNumber() && std::isfinite(xMin.GetNumber()) &&
+							std::isfinite(xMax.GetNumber()) && xMax.GetNumber() > xMin.GetNumber() && xMax.GetNumber() - xMin.GetNumber() < 1e6) {
+							drawn = 1;
+						}
+					}
+				}
+				compassDrawn = drawn;
+				compassAtMs = NowMs();
+				compassAsked = false;
+			});
+		}
+
+		// describe <player | standin [N] | hex form id>: one actor as this game has it loaded, one key=value word each
+		// (DevLine::Fields; the rig splits them a line each to diff two games' answers). Forms are named the same in every
+		// game (DevLine::FormToken), persons as Person says.
+		std::string Describe(std::string_view a_args)
+		{
+			const auto target = DevLine::DescribeArgs(a_args);
+			if (!target) {
+				return "error: usage: describe <player | standin [player id] | hex form id>";
+			}
+			RE::NiPointer<RE::Actor> held;
+			RE::Actor*               actor = nullptr;
+			std::string              what;
+			switch (target->kind) {
+			case DevLine::DescribeTarget::Kind::kPlayer:
+				actor = RE::PlayerCharacter::GetSingleton();
+				what = "player";
+				break;
+			case DevLine::DescribeTarget::Kind::kStandIn:
+				if (target->value != 0) {
+					held = RemotePlayers::StandInOf(target->value);
+				} else if (const auto all = RemotePlayers::StandIns(); !all.empty()) {
+					held = all.front().second;
+				}
+				actor = held.get();
+				what = std::format("standin:{}", actor ? RemotePlayers::PlayerOf(actor) : target->value);
+				break;
+			case DevLine::DescribeTarget::Kind::kForm:
+				actor = RE::TESForm::LookupByID<RE::Actor>(target->value);
+				what = "ref";
+				break;
+			}
+			if (!actor) {
+				return std::format("what={} found=0", what);
+			}
+			std::vector<std::pair<std::string, std::string>> f;
+			const auto add = [&](std::string a_key, std::string a_value) { f.emplace_back(std::move(a_key), std::move(a_value)); };
+			const auto flag = [](bool a_on) { return std::string{ a_on ? "1" : "0" }; };
+			add("what", what);
+			add("found", "1");
+			add("id", std::format("{:08X}", actor->GetFormID()));
+			// race and sex: the actor's own race (a werewolf's form is its race now), its base's sex
+			const auto base = actor->GetActorBase();
+			add("race", Token(actor->GetRace()));
+			add("sex", base ? (base->GetSex() == RE::SEX::kFemale ? "f" : "m") : "none");
+			// head parts and face tints: what the engine builds the head from (the player's tints are its own masks)
+			add("headparts", std::to_string(base ? std::max<int>(base->numHeadParts, 0) : 0));
+			std::size_t tints = 0;
+			if (actor->IsPlayerRef()) {
+				tints = static_cast<RE::PlayerCharacter*>(actor)->GetPlayerRuntimeData().tintMasks.size();
+			} else if (base && base->tintLayers) {
+				tints = base->tintLayers->size();
+			}
+			add("tints", std::to_string(tints));
+			const auto skin = ReadSkin(actor);
+			add("3d", flag(skin.loaded));
+			add("face3d", flag(skin.face));
+			add("faceGeom", std::to_string(skin.faceGeom));
+			add("faceDiffuse", std::to_string(skin.faceDiffuse));
+			add("faceTint", std::to_string(skin.faceTint));
+			add("faceTintTex", skin.faceTintTex);
+			add("skinGeom", std::to_string(skin.skinGeom));
+			add("skinDiffuse", std::to_string(skin.skinDiffuse));
+			add("skinTint", skin.skinTint);
+			// worn: the armor its inventory has worn, slot by slot; biped: what its third-person biped has built (3D there)
+			std::vector<std::string> worn;
+			for (std::uint32_t bit = 0; bit < 32; ++bit) {
+				worn.push_back(Token(actor->GetWornArmor(static_cast<RE::BGSBipedObjectForm::BipedObjectSlot>(1u << bit), true)));
+			}
+			add("worn", DevLine::TokenList(std::move(worn)));
+			std::vector<std::string> biped;
+			if (const auto& anim = actor->GetBiped(false)) {
+				for (const auto& object : anim->objects) {
+					if (object.item && object.partClone) {
+						biped.push_back(Token(object.item));
+					}
+				}
+			}
+			add("biped", DevLine::TokenList(std::move(biped)));
+			add("right", Token(actor->GetEquippedObject(false)));
+			add("left", Token(actor->GetEquippedObject(true)));
+			// where, and how it is
+			const auto p = actor->GetPosition();
+			add("pos", std::format("({:.0f},{:.0f},{:.0f})", p.x, p.y, p.z));
+			add("cell", Token(actor->GetParentCell()));
+			add("world", Token(actor->GetWorldspace()));
+			const auto values = actor->AsActorValueOwner();
+			const float health = values ? values->GetActorValue(RE::ActorValue::kHealth) : 0.0f;
+			const float most = actor->GetActorValueMax(RE::ActorValue::kHealth);
+			add("health", std::format("{:.0f}", health));
+			add("healthMax", std::format("{:.0f}", most));
+			add("healthShare", std::format("{:.3f}", most > 0.0f ? std::clamp(health / most, 0.0f, 1.0f) : 0.0f));
+			add("dead", flag(actor->IsDead()));
+			add("combat", flag(actor->IsInCombat()));
+			const auto foe = actor->GetActorRuntimeData().currentCombatTarget.get();
+			add("target", Person(foe.get()));
+			// whether a save would keep it: made as the game ran (FF), taken out of the save's change records (the
+			// temporary flag 0x4000, which SE 1.7.104 +1E6260 sets as it drops the form's change flags), deleted, disabled
+			const auto formFlags = actor->GetFormFlags();
+			add("created", flag((actor->GetFormID() >> 24) == 0xFF));
+			add("temp", flag((formFlags & RE::TESForm::RecordFlags::kTemporary) != 0));
+			add("deleted", flag(actor->IsDeleted()));
+			add("disabled", flag(actor->IsDisabled()));
+			// markers: a map marker of its own (ExtraMapMarker), and, for a friend's stand-in, our compass layer of
+			// friends drawn (read on the UI thread; its age in ms)
+			add("mapMarker", flag(actor->extraList.HasType(RE::ExtraDataType::kMapMarker)));
+			if (RemotePlayers::PlayerOf(actor) != 0) {
+				AskCompass();
+				const auto drawn = compassDrawn.load();
+				add("compass", drawn < 0 ? "none" : std::to_string(drawn));
+				add("compassAge", drawn < 0 ? "none" : std::to_string(std::max<std::int64_t>(NowMs() - compassAtMs.load(), 0)));
+			}
+			return DevLine::Fields(f);
+		}
+
 		struct Entry
 		{
 			std::string_view name;
@@ -591,6 +874,7 @@ namespace DevCommands
 			{ "traps", TrapsCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },
+			{ "describe", Describe },
 		};
 	}
 
@@ -606,7 +890,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs]";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs] | describe <player | standin [player id] | hex form id>";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

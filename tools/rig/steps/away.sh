@@ -38,6 +38,7 @@ away_leg() {
 	if wait_until 60 placed "$w"; then pass "$w: back, its friend's stand-in is placed again" "$(dc "$w" standins | grep -o 'standin=[^ ]*' | head -1)"
 	else fail "$w: back, its friend's stand-in is placed again" "$(dc "$w" standins | cut -c1-200)"; fi
 	expect_no_strays "$w: back, its friend stands there once (no stray stand-ins)" "$w"
+	mirror_inline mirror_players "away: $w back from a cell change"
 	back=$(away_back "$w")
 	if is_num "$back" && [ "$back" -gt "$back0" ]; then pass "$w: the old stand-in came back with its cell and was sent out" "back=$back0->$back"
 	else warn "$w: the old stand-in came back with its cell and was sent out" "back=$back0->$back: the game brought none back, so this run shows nothing about it"; fi

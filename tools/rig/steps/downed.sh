@@ -424,6 +424,7 @@ downed_bleed_way() {
 	expect_eq "$label: B6 the host never loaded" "$(log_since_mark host 'Load: about to load' | wc -l)" "$n0"
 	dc vm "console player.restoreav health $DOWNED_HEAL" >/dev/null
 	still vm; still host
+	mirror_inline mirror_players "$label: after the VM's death and its load"
 }
 
 step_downed() {

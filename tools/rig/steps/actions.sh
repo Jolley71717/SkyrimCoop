@@ -369,6 +369,7 @@ actions_way() {
 	# melee: sword and shield
 	act_equip "$m" "$w" right "$ACTIONS_SWORD" "$m holds a sword" || return
 	act_equip "$m" "$w" left "$ACTIONS_SHIELD" "$m holds a shield" || return
+	mirror_inline mirror_players "actions: $m changed gear (sword and shield)"
 	act_draw "$m" "$w" "$m draws" 1
 	act_try "$m" "$w" "$m swings" attack "trigger r 1 150"
 	act_try "$m" "$w" "$m power attacks" power "trigger r 1 1200"

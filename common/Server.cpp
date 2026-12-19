@@ -226,6 +226,7 @@ namespace
 		// kept: the moment is over by the time a budget would let it go.
 		TokenBucket reactionBudget{ 32.0, 16.0 };
 		bool        toldReactionsDropped = false;
+		bool        toldAnswersDropped = false;  // hit answers for NPCs it does not run (kNpcHitAnswers): said once
 		// Knockdowns passed on (kKnocks): a burst of 64, then 32 a second of downs and asks (an explosion throws a crowd at
 		// once). Past it one is dropped, never kept: the actor is up by the time a budget would let it go. An up is never
 		// dropped: the others hold their actor down until it comes.
@@ -1644,13 +1645,28 @@ void Server::Run()
 			}
 			break;
 		case MT::kNpcHitAnswers:
-			// A runner's answers, each to its hitter alone.
+			// A runner's answers, each to its hitter alone. Only an NPC's runner answers for it, as only a runner's word
+			// of its health and deaths is passed on (kNpcHealths, kNpcDeaths): the game that runs it now by the server's
+			// own book, or the one that let go of it a moment ago (NpcFates::RanLately), which answers a hit sent to it
+			// before the hand-over. Any other game's answer would set the copy's health in the hitter's game (a forged
+			// kApplied undoes the hitter's hit, a kDead or refusal gives it back): dropped, said once a player.
 			if (const auto msg = Protocol::DecodeNpcHitAnswers(a_data)) {
+				const auto                                       now = Clock::now();
 				std::map<std::uint32_t, Protocol::NpcHitAnswers> toHitters;
+				std::size_t                                      refused = 0;
 				for (const auto& answer : msg->answers) {
-					if (answer.hitter != a_peer.playerId) {
-						toHitters[answer.hitter].answers.push_back(answer);
+					if (answer.hitter == a_peer.playerId) {
+						continue;
 					}
+					if (!npcs.Runs(a_peer.playerId, answer.key) && !fates.RanLately(answer.key, a_peer.playerId, now)) {
+						++refused;
+						continue;
+					}
+					toHitters[answer.hitter].answers.push_back(answer);
+				}
+				if (refused != 0 && !a_peer.toldAnswersDropped) {
+					a_peer.toldAnswersDropped = true;
+					log(std::format("server: player {} answered {} hit(s) on NPCs it does not run: dropped (said once)", a_peer.playerId, refused));
 				}
 				for (const auto& [hitter, answers] : toHitters) {
 					if (const auto to = peerOf(hitter)) {
