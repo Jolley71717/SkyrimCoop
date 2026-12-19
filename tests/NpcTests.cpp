@@ -350,25 +350,6 @@ TEST("npc book: a fight takes an NPC over, but not within the cooldown, nor from
 	CHECK(book.Claim(2, { GUARD, Why::kHave }, later + 1h) == NpcBook::Outcome::kRefused);
 }
 
-TEST("npc book: the runner's own blow, said as its applied answer, holds a takeover off as its fight claim does (TLA+ NpcBlow F7)")
-{
-	NpcBook::Book book;
-	const auto    t = Steady::now();
-	REQUIRE(book.Claim(1, { GUARD, Why::kHave }, t) == NpcBook::Outcome::kGranted);
-	// Player 1's player strikes it long after it came to them, before their fight claim: said as its own blow.
-	const auto blow = t + 1min;
-	book.Fought(1, GUARD, blow);
-	CHECK(book.Claim(2, { GUARD, Why::kFight }, blow + 1s) == NpcBook::Outcome::kRefused);
-	CHECK(book.Owner(GUARD) == 1u);
-	// Another game's word of a blow on it marks nothing, nor one on an NPC nobody runs.
-	book.Fought(2, GUARD, blow + NpcBook::TAKEOVER_COOLDOWN);
-	book.Fought(1, WOLF, blow);
-	CHECK(book.Owner(WOLF) == 0u);
-	// Past the cooldown with no blow since: taken over.
-	CHECK(book.Claim(2, { GUARD, Why::kFight }, blow + NpcBook::TAKEOVER_COOLDOWN) == NpcBook::Outcome::kGranted);
-	CHECK(book.Owner(GUARD) == 2u);
-}
-
 TEST("npc book: a follower goes to its player's game, and stays with the first player it follows")
 {
 	NpcBook::Book book;

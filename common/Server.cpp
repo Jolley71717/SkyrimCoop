@@ -1477,6 +1477,8 @@ void Server::Run()
 				const auto          now = Clock::now();
 				Protocol::NpcOwners changes;
 				Protocol::NpcOwners refused;
+				// Blows the last runner dealt with no health said since (NpcFates::TakeUnsaid), to the claimant by hitter.
+				std::map<std::uint32_t, Protocol::NpcHits> unsaid;
 				for (const auto& claim : msg->claims) {
 					// Who ran it: a death in that game a moment after it lost the NPC still counts (NpcFates::DEATH_GRACE).
 					const auto was = npcs.Owner(claim.key);
@@ -1486,6 +1488,13 @@ void Server::Run()
 						npcGear.erase(claim.key);  // the new runner reports its own
 						if (was != a_peer.playerId) {
 							fates.HandedOver(claim.key, was, now);
+							for (const auto& blow : fates.TakeUnsaid(claim.key, a_peer.playerId)) {
+								auto& hits = unsaid[blow.hitter];
+								hits.hitter = blow.hitter;
+								if (hits.hits.size() < Protocol::MAX_NPC_HITS) {
+									hits.hits.push_back(blow.hit);
+								}
+							}
 						}
 						break;
 					case NpcBook::Outcome::kReleased:
@@ -1505,6 +1514,13 @@ void Server::Run()
 				}
 				if (!changes.owners.empty()) {
 					broadcast(Protocol::Encode(changes), true, nullptr);
+				}
+				// After the owners: the claimant deals them as the runner (TLA+ NpcBlow F6, F7).
+				for (const auto& [hitter, hits] : unsaid) {
+					send(a_key, Protocol::Encode(hits), true);
+				}
+				if (!unsaid.empty()) {
+					log(std::format("server: blow(s) of {} hitter(s) the last runner dealt with no health said since passed on to player {}, who took the NPC(s) over", unsaid.size(), a_peer.playerId));
 				}
 				if (!refused.owners.empty()) {
 					send(a_key, Protocol::Encode(refused), true);
@@ -1668,9 +1684,7 @@ void Server::Run()
 						++refused;
 						continue;
 					}
-					if (route.ownBlow) {
-						npcs.Fought(a_peer.playerId, answer.key, now);  // no takeover before its health with that blow (TLA+ NpcBlow F7)
-					}
+					fates.Dealt(a_peer.playerId, owner, answer);  // until its health with it: a takeover first passes it on
 					if (route.toHitter) {
 						toHitters[answer.hitter].answers.push_back(answer);
 					}
