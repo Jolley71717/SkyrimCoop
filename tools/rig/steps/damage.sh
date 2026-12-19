@@ -88,6 +88,8 @@ DAMAGE_COME=${DAMAGE_COME:-30}             # s at most: for the NPC, set on the 
 DAMAGE_PAIR=${DAMAGE_PAIR:-500}            # u: the hitter's player walks up to the runner's this near before the deeds
 DAMAGE_TAKE=${DAMAGE_TAKE:-20}             # s at most: for the runner's game to take over an NPC its player fights
 DAMAGE_LEVEL=${DAMAGE_LEVEL:-200}          # u: an NPC this far above or below the runner's player is on another level
+DAMAGE_FAR=${DAMAGE_FAR:-2000}            # u: an NPC farther than this from the runner's player goes after the nearer ones (f12: two
+                                            # humans 3300-5000 u off cost 4 min a leg in walks that stuck; a creature 400 u off worked)
                                            # (a bank, a porch, a terrace): tried after those on its level
 DAMAGE_TRIES=${DAMAGE_TRIES:-3}            # NPCs tried at most, each way, until one and both players are together
 DAMAGE_AIM_OFF=${DAMAGE_AIM_OFF:-8}        # degrees: the camera on the chest of what it looks at, either way, within this
@@ -146,11 +148,13 @@ dm_near_to() { awk -v a="$1" -v b="$2" -v t="$3" 'BEGIN { d = a - b; exit !(d <=
 # own z). The f9 run picked the nearest person on the ground, 0001348A, both ways: the players stood at z -274 and -289,
 # and the knocks step later found it sitting at z 89 to 167, some 400 u above them. It never came to the fight, and the
 # pad's walk, straight at it on the ground (VirtualPad::Frame steers by the bearing alone), stuck short both times.
+# Within those, the ones within DAMAGE_FAR of the player (rows' columns 5 and 6) before the farther ones.
 dm_rank() {
-	awk -v p="$3" -v lv="$DAMAGE_LEVEL" 'BEGIN { split(p, q, " ") } NF == 0 { next }
-		FILENAME == ARGV[1] { z[$1] = $7; next }
+	awk -v p="$3" -v lv="$DAMAGE_LEVEL" -v fr="$DAMAGE_FAR" 'BEGIN { split(p, q, " ") } NF == 0 { next }
+		FILENAME == ARGV[1] { z[$1] = $7; x[$1] = $5; y[$1] = $6; next }
 		{ n++; dz = 1e9; if (($1 in z) && z[$1] ~ /^-?[0-9.]+$/ && q[3] ~ /^-?[0-9.]+$/) { dz = z[$1] - q[3]; if (dz < 0) dz = -dz }
-		  printf "%d %06d %s\n", (dz <= lv ? 0 : 1), n, $0 }' <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sort -k1,1n -k2,2n | cut -d' ' -f3-
+		  far = (x[$1] ~ /^-?[0-9.]+$/ && y[$1] ~ /^-?[0-9.]+$/ && q[2] ~ /^-?[0-9.]+$/ && (x[$1] - q[1]) ^ 2 + (y[$1] - q[2]) ^ 2 > fr * fr) ? 1 : 0
+		  printf "%d %d %06d %s\n", (dz <= lv ? 0 : 1), far, n, $0 }' <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sort -k1,1n -k2,2n -k3,3n | cut -d' ' -f4-
 }
 
 # ---- the step -----------------------------------------------------------------------------------------------------
@@ -957,9 +961,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# The way's NPCs in order: on the runner's player's level first (DAMAGE_LEVEL), the order kept within.
 	ROWS=$'0001348A 1 run human 19625 -44254 158 - - - - - - 0001348A 0 0\n00013491 1 run human 20416 -46139 -73 - - - - - - 00013491 0 0\n0001A690 1 run human 17500 -45000 -250 - - - - - - 0001A690 0 0'
 	FOES=$'0001348A 0001348A 0001348A human\n00013491 00013491 00013491 human\n0001A690 0001A690 0001A690 human'
-	t "rank: those on the level first, the order kept" "$(dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001A690 0001348A 00013491 "
-	t "rank: no z for the player keeps the order" "$(dm_rank "$ROWS" "$FOES" "17078 -45054" | cut -d' ' -f1 | tr '\n' ' ')" "0001348A 00013491 0001A690 "
-	t "rank: a wide level takes them all in order" "$(DAMAGE_LEVEL=1000 dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001348A 00013491 0001A690 "
+	t "rank: those on the level first, the order kept" "$(DAMAGE_FAR=1000000 dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001A690 0001348A 00013491 "
+	t "rank: no z for the player keeps the order" "$(DAMAGE_FAR=1000000 dm_rank "$ROWS" "$FOES" "17078 -45054" | cut -d' ' -f1 | tr '\n' ' ')" "0001348A 00013491 0001A690 "
+	t "rank: a wide level takes them all in order" "$(DAMAGE_FAR=1000000 DAMAGE_LEVEL=1000 dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001348A 00013491 0001A690 "
+	t "rank: on one level, those within DAMAGE_FAR first (f12: 3300-5000 u walks stuck)" "$(DAMAGE_LEVEL=1000 dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001A690 0001348A 00013491 "
+	t "rank: all far keeps the order" "$(DAMAGE_LEVEL=1000 DAMAGE_FAR=100 dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001348A 00013491 0001A690 "
 
 	# The pick: busy ones passed over while one is free, those tried passed over, every one busy taken all the same.
 	fake_pick() {
