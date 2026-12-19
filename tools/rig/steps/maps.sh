@@ -39,6 +39,7 @@ MAPS_WALK=${MAPS_WALK:-6000}           # u: a marker the VM walks to when it is 
 MAPS_WALK_WAIT=${MAPS_WALK_WAIT:-90}   # s: the walk to it
 MAPS_WAIT=${MAPS_WAIT:-15}             # s: for a map to read a marker so (the share reads each map every 2 s)
 MAPS_APART=${MAPS_APART:-900}          # u: the friend from the watcher for the compass (a bearing a few units of drift do not swing)
+MAPS_NAME_NEAR=${MAPS_NAME_NEAR:-150}    # u: the friend walks back this near for the names (the crosshair picks only within fActivatePickLength, 180 by default; f14: 900 u off read on=none)
 MAPS_COMPASS_DEG=${MAPS_COMPASS_DEG:-12}  # degrees: the compass's spot of the friend from the bearing the rig works out
 MAPS_DRAW_WAIT=${MAPS_DRAW_WAIT:-8}    # s: for a part to draw the friend
 MAPS_INSIDE=${MAPS_INSIDE:-RiverwoodSleepingGiantInn}  # an interior near SMOKE_CELL with a load door out to it
@@ -161,10 +162,21 @@ mp_compass() {
 
 # mp_names <watcher>: the crosshair on the friend's stand-in; the names part draws them
 mp_names() {
-	local w=$1 f id frames0
+	local w=$1 f id frames0 r
 	f=$(other "$w")
 	id=$(field standin "$(dc "$w" standins)")
 	[[ $id =~ ^[0-9A-F]{8}$ ]] && [ "$id" != 00000000 ] || { fail "$w: has its stand-in of the $f" "$(dc "$w" standins | cut -c1-160)"; return 1; }
+	# the friend walks back near: a crosshair picks nothing past fActivatePickLength (f14: 900 u off, on=none)
+	local wp; wp=$(pos_of "$w")
+	if [ -n "$wp" ]; then
+		set -- $wp
+		r=$(dc "$f" "walkto $(printf %.0f "$1") $(printf %.0f "$2") 0.6 $((MAPS_NAME_NEAR - 40)) 20")
+		[[ $r == walking* ]] && walk_wait "$f" 20
+	fi
+	local apart; apart=$(dist2 "$(pos_of "$w")" "$(pos_of "$f")")
+	if ! is_num "$apart" || awk -v d="$apart" -v n="$MAPS_NAME_NEAR" 'BEGIN { exit !(d > n + 60) }'; then
+		rig_fault walk "$w: the $f walks back within $MAPS_NAME_NEAR u for the names (set-up)" "${apart:-?} u apart: ${WALK_END:-no walk}"; return 1
+	fi
 	frames0=$(mp_frames "$(mp_part "$(dc "$w" markers)" names)")
 	dc "$w" "lookat $id aim" >/dev/null
 	if wait_until "$MAPS_DRAW_WAIT" mp_drawn "$w" names "${frames0:-0}"; then pass "$w: names the $f over their head, its crosshair on them" "$(mp_part "$(dc "$w" markers)" names | cut -c1-160)"
