@@ -27,7 +27,8 @@
 #   2. Each way (the host talks and takes REWARDS_HOST_ITEM, then the VM takes REWARDS_VM_ITEM): the talker walks up to
 #      Eorlund and presses a (talk.sh's talk_open: real movement, the crosshair put on him with the right stick); it waits
 #      for the branch's row (`talk topics`), moves the menu's highlight to it with the pad (up past the top row, then
-#      down to it) and presses a; the pick is read back (picked= the branch: another row picked is RIG, never a FAIL);
+#      down to it) and presses a; the pick is read back (the branch's choices shown, a menu showing them already
+#      passed; picked= a weapon: another row picked is RIG, never a FAIL);
 #      then the weapon's row the same way. The weapon comes to the talker's player from the topic's fragment (its count
 #      up by one: none is RIG, the game's own fragment did not run), its `rewards` infoQuest= is C00, and it leaves (b).
 #      Then within REWARDS_WAIT: the talker judged it a reward (why= reward up by one) and said it (sent= up by one); the
@@ -87,7 +88,8 @@ rewards_n() { field "$2" "$(rewards_of "$1")"; }
 rewards_ge() { local v; v=$(rewards_n "$1" "$2"); is_num "$v" && [ "$v" -ge "$3" ]; }
 rewards_count() { field count "$(dc "$1" "drops count $2")"; }
 rewards_count_ge() { local v; v=$(rewards_count "$1" "$2"); is_num "$v" && [ "$v" -ge "$3" ]; }
-rewards_offered() { [ -n "$(rewards_row "$(dc "$1" 'talk topics')" "$2")" ]; }
+# rewards_offered <who> <topic> [<next>]: the menu shows the topic, or next (its branch's choices)
+rewards_offered() { local r; r=$(dc "$1" 'talk topics'); [ -n "$(rewards_row "$r" "$2")" ] || { [ -n "${3:-}" ] && [ -n "$(rewards_row "$r" "$3")" ]; }; }
 rewards_stage_done() { quests_stage_done "$(dc "$1" "quest $REWARDS_SETUP_QUEST")" "$REWARDS_SETUP_STAGE"; }
 rewards_loaded() { is_num "$(field dist "$(dc "$1" "ref $REWARDS_NPC")")"; }
 rewards_waiting_none() { [ "$(dc "$1" 'rewards list')" = waiting=none ]; }
@@ -98,13 +100,22 @@ rewards_console() {
 	rig_broken input "$1" "console '$3' replied '$r'"; return 1
 }
 
-# rewards_choose <who> <topic> <what>: that game's player picks the topic in its open Dialogue Menu with the pad: the
-# highlight moved up past the top row (the menu may have none, last used by the mouse: the first press makes one), then
-# down to the topic's row, and a; the topic is sent (playerLines= up) and read back as the one picked (picked=). Two
-# tries. 0 picked; 1 the row was never shown (the caller says why); 2 the pad picked nothing or another row (RIG).
+# rewards_choose <who> <topic> <what> [<next>]: that game's player picks the topic in its open Dialogue Menu with the
+# pad: the highlight moved up past the top row (the menu may have none, last used by the mouse: the first press makes
+# one), then down to the topic's row, and a; the topic is sent (playerLines= up) and read back as the one picked
+# (picked=). For a branch, next is a topic of its choices, and the pick is that the menu shows them (next's row, the
+# branch's gone), not playerLines: the plugin says a picked topic only once it finds the engine's lastSelectedDialogue
+# in the menu's lists (Conversations.cpp ReadTopic/InLists, then SayPlayerLine), and a branch's pick swaps the lists
+# for its choices first: f13b live-13, the host's a took the branch (the rows became the five weapons) with
+# playerLines= unchanged and picked=none, and the step pressed again. A menu already showing next (its branch taken
+# before) is passed, nothing pressed. Two tries. 0 picked; 1 the row was never shown (the caller says why); 2 the pad
+# picked nothing or another row (RIG).
 rewards_choose() {
-	local who=$1 topic=$2 what=$3 r rows row p0 i try picked
-	if ! wait_until "$REWARDS_MENU_WAIT" rewards_offered "$who" "$topic"; then return 1; fi
+	local who=$1 topic=$2 what=$3 next=${4:-} r rows row p0 i try picked
+	if ! wait_until "$REWARDS_MENU_WAIT" rewards_offered "$who" "$topic" "$next"; then return 1; fi
+	if [ -n "$next" ] && rewards_in "$who" "$topic" "$next"; then
+		pass "$who: picks $what ($topic): the menu shows its choices already, nothing pressed" "$(dc "$who" 'talk topics' | cut -c1-160)"; return 0
+	fi
 	for try in 1 2; do
 		r=$(dc "$who" 'talk topics'); rows=$(rewards_rows "$r"); row=$(rewards_row "$r" "$topic")
 		[ -n "$rows" ] && [ -n "$row" ] || continue
@@ -112,28 +123,43 @@ rewards_choose() {
 		for ((i = 0; i <= rows; i++)); do dc "$who" 'pad button up' >/dev/null; sleep "$REWARDS_PRESS"; done
 		for ((i = 0; i < row; i++)); do dc "$who" 'pad button down' >/dev/null; sleep "$REWARDS_PRESS"; done
 		dc "$who" 'pad button a' >/dev/null
-		is_num "$p0" && wait_until "$TALK_PICK_WAIT" talk_ge "$who" playerLines $((p0 + 1)) || continue
+		is_num "$p0" && wait_until "$TALK_PICK_WAIT" rewards_went "$who" "$p0" "$topic" "$next" || continue
+		if [ -n "$next" ] && rewards_in "$who" "$topic" "$next"; then
+			pass "$who: picks $what ($topic, row $row of $rows) with the pad" "its choices shown: $(dc "$who" 'talk topics' | cut -c1-160)"; return 0
+		fi
 		picked=$(rewards_picked "$(dc "$who" 'talk topics')")
 		if [ "$picked" = "$topic" ]; then pass "$who: picks $what ($topic, row $row of $rows) with the pad" "picked=$picked"; return 0; fi
 		if [ -z "$picked" ]; then warn "$who: picks $what ($topic, row $row of $rows) with the pad" "a topic went (playerLines= up) and the menu's last pick was not read: the next checks say whether it was this one"; return 0; fi
 		rig_fault input "$who: picks $what ($topic, row $row of $rows) with the pad" "picked $picked, another row (the menu's highlight did not stop at its top row: rows were '$(field shown "$r")')"
 		return 2
 	done
-	rig_fault input "$who: picks $what ($topic) with the pad" "no topic went after two tries: $(dc "$who" 'talk topics' | cut -c1-160); $(dc "$who" talk | cut -c1-120)"
+	rig_fault input "$who: picks $what ($topic) with the pad" "no topic went after two tries: $(dc "$who" 'talk topics' | cut -c1-160); $(rewards_talk_why "$who")"
 	return 2
 }
+# rewards_in <who> <topic> <next>: the menu shows next and not topic (the branch's choices)
+rewards_in() { local r; r=$(dc "$1" 'talk topics'); [ -n "$(rewards_row "$r" "$3")" ] && [ -z "$(rewards_row "$r" "$2")" ]; }
+# rewards_went <who> <playerLines before> <topic> [<next>]: the press took: a line said, or the branch's choices shown
+rewards_went() { talk_ge "$1" playerLines $(($2 + 1)) || { [ -n "${4:-}" ] && rewards_in "$1" "$3" "$4"; }; }
+# rewards_talk_why <who>: the talk's counters that say why a press took nothing (f13b: the VM's two tries at the
+# branch in live-14 and the talk step's picks in live-9 took nothing with said=0, the NPC's greeting never said, each in a
+# talk opened as the NPC was handed to the talker's game; the host's in live-13, said=4, took at once)
+rewards_talk_why() { dc "$1" talk | tr ' ' '\n' | grep -E '^(menu|partner|current|granted|busy|started|said|playerLines|lastPicked|topicUnlisted|topicBusy|noSpeakerMenu)=' | tr '\n' ' '; }
 
 # rewards_way <talker> <topic> <item> <what>: the talker takes the item from Eorlund's topic; the watcher is given it
 # once, the talker not again
 rewards_way() {
-	local t=$1 topic=$2 item=$3 what=$4 w c0t c0w rt rw r k v n rc
+	local t=$1 topic=$2 item=$3 what=$4 w c0t c0w rt rw r k v n rc s0
 	w=$(other "$t")
 	c0t=$(rewards_count "$t" "$item"); c0w=$(rewards_count "$w" "$item"); rt=$(rewards_of "$t"); rw=$(rewards_of "$w")
 	if ! is_num "$c0t" || ! is_num "$c0w" || [ "$(field installed "$rt")" != 1 ] || [ "$(field installed "$rw")" != 1 ]; then
 		rig_broken game "both: read their rewards and their $what" "$t: $(cut -c1-120 <<<"$rt") count=$c0t | $w: $(cut -c1-120 <<<"$rw") count=$c0w"; return
 	fi
+	s0=$(talk_n "$t" said)
 	talk_open "$t" "$REWARDS_NPC" || return
-	rewards_choose "$t" "$REWARDS_BRANCH" "Eorlund's branch (C00EorlundBranchTopic)"; rc=$?
+	# as talk.sh's talk_way: the NPC's greeting said before a topic is picked (a press while none was said took nothing:
+	# rewards_talk_why); not said in time, the picks go on and their fault names said=
+	is_num "$s0" && ! wait_until "$REWARDS_MENU_WAIT" talk_ge "$t" said $((s0 + 1)) && echo "     $t: Eorlund said no greeting in ${REWARDS_MENU_WAIT}s ($(rewards_talk_why "$t"))"
+	rewards_choose "$t" "$REWARDS_BRANCH" "Eorlund's branch (C00EorlundBranchTopic)" "$topic"; rc=$?
 	if [ $rc = 1 ]; then
 		rig_setup state "$t: Eorlund offers his weapons (the branch's row)" "not among the rows in ${REWARDS_MENU_WAIT}s: $(dc "$t" 'talk topics' | cut -c1-200); $REWARDS_SETUP_QUEST: $(dc "$t" "quest $REWARDS_SETUP_QUEST" | grep -oE '(current|done)=[^ ]*' | tr '\n' ' ')(a $REWARDS_VAR of 1 left by a run before closes it too)"
 	fi
@@ -297,7 +323,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake() {
 		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; STAGE=${2:-1}; WRAP=${3:-0}; GIVES=${4:-1}; HOUR=${5:-12}
 		for w in host vm; do
-			echo "us=$([ $w = host ] && echo 1 || echo 2) menu=0 partner=00000000 current=00000000 lingering=00000000 playerLines=0 talks=0" > "$FK/$w"
+			echo "us=$([ $w = host ] && echo 1 || echo 2) menu=0 partner=00000000 current=00000000 lingering=00000000 said=0 playerLines=0 talks=0" > "$FK/$w"
 			echo "installed=1 got=0 own=0 rwhy=0 infoQuest=00000000 sent=0 outboxFull=0 heard=0 waiting=0 waitFull=0 given=0 covered=0 had=0 notShared=0 notHere=0 stale=0 badItem=0 norun=0" > "$FK/$w.r"
 			echo 0 > "$FK/$w.$REWARDS_HOST_ITEM"; echo 0 > "$FK/$w.$REWARDS_VM_ITEM"; echo 0 > "$FK/$w.gwr"; echo 0 > "$FK/$w.c02"
 			echo - > "$FK/$w.rows"; echo -1 > "$FK/$w.hl"; echo none > "$FK/$w.picked"; echo 0 > "$FK/$w.walked"; echo 0 > "$FK/$w.aimed"
@@ -329,9 +355,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			up) if [ "$hl" -lt 0 ]; then hl=$((n - 1)); elif [ "$hl" -gt 0 ]; then hl=$((hl - 1)); elif [ "$WRAP" = 1 ]; then hl=$((n - 1)); fi ;;
 			down) if [ "$hl" -lt 0 ]; then hl=0; elif [ "$hl" -lt $((n - 1)) ]; then hl=$((hl + 1)); elif [ "$WRAP" = 1 ]; then hl=0; fi ;;
 			a)
-				[ "$hl" -ge 0 ] || return 0
+				[ "$hl" -ge 0 ] && [ "${DEAF:-0}" != 1 ] || return 0
 				read -ra x <<<"$(cat "$FK/$w.rows")"; x=${x[$hl]}
-				fi_ "$w" playerLines; echo "$x" > "$FK/$w.picked"
+				if [ "${BQ:-0}" = 1 ] && [ "${x%%:*}" = "$REWARDS_BRANCH" ]; then echo none > "$FK/$w.picked"; else fi_ "$w" playerLines; echo "$x" > "$FK/$w.picked"; fi
 				case ${x%%:*} in
 					"$REWARDS_BRANCH") rows "$w" "$REW_ROWS_ARMS"; hl=0 ;;
 					"$REWARDS_HOST_TOPIC") give "$w" "$REWARDS_HOST_ITEM"; rows "$w" "$(top "$w")"; hl=0 ;;
@@ -369,7 +395,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"pad button a")
 				if [ "$(fg "$w" menu)" = 1 ]; then press "$w" a
 				elif [ "$(cat "$FK/$w.walked")" = 1 ] && [ "$(cat "$FK/$w.aimed")" = 1 ]; then
-					fp "$w" menu 1; fp "$w" partner "$REWARDS_NPC"; fp "$w" current "$REWARDS_NPC"; fi_ "$w" talks; rows "$w" "$(top "$w")"; echo -1 > "$FK/$w.hl"; echo none > "$FK/$w.picked"
+					fp "$w" menu 1; fp "$w" partner "$REWARDS_NPC"; fp "$w" current "$REWARDS_NPC"; fi_ "$w" talks; [ "${DEAF:-0}" = 1 ] || fi_ "$w" said
+					if [ "${INBRANCH:-0}" = 1 ]; then rows "$w" "$REW_ROWS_ARMS"; else rows "$w" "$(top "$w")"; fi; echo -1 > "$FK/$w.hl"; echo none > "$FK/$w.picked"
 				fi; echo "button a" ;;
 			"pad button up" | "pad button down") [ "$(fg "$w" menu)" = 1 ] && press "$w" "${a[2]}"; echo "button ${a[2]}" ;;
 			"pad button b") fp "$w" menu 0; fp "$w" partner 00000000; fp "$w" current 00000000; echo - > "$FK/$w.rows"; echo "button b" ;;
@@ -391,6 +418,21 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "choose: a menu that wraps picks another row: RIG, never a FAIL" "$(verdicts "$o")" "RIG=1 "
 	fake 1; run 6 talk_open host "$REWARDS_NPC" >/dev/null
 	t "choose: a row never shown is 1, no verdict (the caller says why)" "$(mkdir -p "$d/r7"; A_OUT=$d/r7; a_init rc >/dev/null; rewards_choose host "$REWARDS_BRANCH" branch >"$d/r7/out"; echo "$? $(grep -cE "^(PASS|FAIL|WARN|RIG)" "$d/r7/out")")" "1 0"
+	# the branch's pick read from its choices shown: the plugin says no line for it (f13b live-13: the rows became the
+	# weapons, playerLines= unchanged, picked=none); a menu already in the branch is passed with nothing pressed; a press
+	# that takes nothing (live-14: said=0) is RIG naming said=
+	fake 1; BQ=1; echo 1 > "$FK/host.c02"; run 8 talk_open host "$REWARDS_NPC" >/dev/null; o=$(run 9 rewards_choose host "$REWARDS_BRANCH" branch "$REWARDS_HOST_TOPIC")
+	t "choose: a branch whose pick says no line passes once its choices are shown" "$(verdicts "$o")$(fg host playerLines)" "PASS=1 0"
+	o=$(run 40 rewards_choose host "$REWARDS_HOST_TOPIC" sword); BQ=0
+	t "choose: ... then the weapon" "$(verdicts "$o")$(held host "$REWARDS_HOST_ITEM")" "PASS=1 1"
+	fake 1; INBRANCH=1; echo 1 > "$FK/host.c02"; run 41 talk_open host "$REWARDS_NPC" >/dev/null; o=$(run 42 rewards_choose host "$REWARDS_BRANCH" branch "$REWARDS_HOST_TOPIC"); INBRANCH=0
+	t "choose: a menu already in the branch passes, nothing pressed" "$(count "$o" '^PASS .*already, nothing pressed')$(cat "$FK/host.hl")" "1-1"
+	fake 1; DEAF=1; echo 1 > "$FK/host.c02"; run 43 talk_open host "$REWARDS_NPC" >/dev/null; o=$(run 44 rewards_choose host "$REWARDS_BRANCH" branch "$REWARDS_HOST_TOPIC"); DEAF=0
+	t "choose: presses that take nothing are RIG naming said=" "$(count "$o" '^RIG .*no topic went after two tries.* said=0 ')" 1
+	fake 1; BQ=1; echo 1 > "$FK/host.c02"; echo 1 > "$FK/vm.c02"; o=$(run 45 rewards_way host "$REWARDS_HOST_TOPIC" "$REWARDS_HOST_ITEM" sword); BQ=0
+	t "way: with a branch that says no line, all pass" "$(count "$o" '^(FAIL|RIG|RIGFAULT|WARN) ')" 0
+	fake 1; DEAF=1; echo 1 > "$FK/host.c02"; echo 1 > "$FK/vm.c02"; o=$(run 46 rewards_way host "$REWARDS_HOST_TOPIC" "$REWARDS_HOST_ITEM" sword); DEAF=0
+	t "way: no greeting is said before the picks, then RIG, no FAIL" "$(count "$o" 'said no greeting'),$(count "$o" '^RIG '),$(count "$o" '^FAIL ')" 1,1,0
 
 	# the set-up
 	fake 1 1 0 1 23; o=$(run 10 rewards_setup)
