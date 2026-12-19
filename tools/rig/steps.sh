@@ -1225,7 +1225,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		( PT_PATH=$1 PT_PAD=$2
 		  say() { :; }
 		  dc() {
-			echo "$2" >> "$PT/said"
+			# A walkto gets the time left by $SECONDS: a loaded machine that lets a real second pass between the pathto and
+			# it gives 19 for 20, which is right, so it is written as 20.
+			if [[ $2 == "walkto "*" 19" ]]; then echo "${2% 19} 20"; else echo "$2"; fi >> "$PT/said"
 			case "$2" in
 				where) echo "$WHERE" ;;
 				"pathto stop") SECONDS=$((SECONDS + 25)); echo "stopped; last: stopped (stop) to 0001A2B3 dist=900" ;;  # its time went by
