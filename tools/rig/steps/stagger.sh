@@ -66,6 +66,7 @@ STAGGER_SPELL=${STAGGER_SPELL:-00013E09}         # Skyrim.esm's VoiceUnrelenting
 STAGGER_SWORD=${STAGGER_SWORD:-00012EB7}         # an iron sword
 STAGGER_SHIELD=${STAGGER_SHIELD:-00012EB6}       # an iron shield
 STAGGER_CAST_REACH=${STAGGER_CAST_REACH:-300}    # u: the mover stands this near the NPC that casts at it
+STAGGER_NEAR_SLACK=${STAGGER_NEAR_SLACK:-90}      # u: past the reach asked, the mover still counts as near enough
 STAGGER_BLOCK_MS=${STAGGER_BLOCK_MS:-4000}       # ms: the shield held up for each swing
 STAGGER_BLOCK_TRIES=${STAGGER_BLOCK_TRIES:-3}    # forced swings at most
 STAGGER_SWING_EVENT=${STAGGER_SWING_EVENT:-attackStart}   # the attack event sent to the NPC's graph
@@ -97,7 +98,8 @@ sg_id() { field player "$(dc "$1" 'session status')"; }
 sg_pick() {
 	local rid foes
 	rid=$(sg_id "$1")
-	foes=$(combat_foes "$(npc_rows "$(dc "$1" 'npcs list')")" "$(npc_rows "$(dc "$2" 'npcs list')")" "$rid" "$(pos_of "$1")" human)
+	local rows; rows=$(npc_rows "$(dc "$1" 'npcs list')")
+	foes=$(dm_rank "$rows" "$(combat_foes "$rows" "$(npc_rows "$(dc "$2" 'npcs list')")" "$rid" "$(pos_of "$1")" human)" "$(pos_of "$1")")
 	if ! combat_pick "$1" "$foes" "$3"; then
 		rig_setup state "$3: a person the $1 runs, neither essential nor protected, that the $2 shows" "none near: $(dc "$1" npcs | cut -c1-120)"
 		return 1
@@ -140,6 +142,23 @@ sg_strike() {
 	return 1
 }
 
+# sg_bring <runner> <its NPC> <mover> <the NPC's id in the mover's game> <label> [<reach>]: the NPC, set on the runner's
+# player (startcombat, console set-up, as damage.sh's dm_gather), comes to it by its own fight's pathing (DAMAGE_COME);
+# then the mover's player walks up to it (dm_near: path_to, then the pad). False (a set-up missing said) when the mover's
+# player is not within reach of it after. In f13 the mover's blows and the cast hit nothing: the NPC picked stood 1762 u
+# off and the walk never reached it (aim on=none).
+sg_bring() {
+	local runner=$1 rl=$2 m=$3 id=$4 label=$5 reach=${6:-$DAMAGE_REACH}
+	dc "$runner" "console $rl.startcombat player" >/dev/null
+	wait_until "$DAMAGE_COME" _dm_within "$runner" "$rl" "$DAMAGE_FIGHT_NEAR" || dm_near "$runner" "$rl" "$((DAMAGE_FIGHT_NEAR / 2))"
+	dm_near "$m" "$id" "$reach"
+	if ! _dm_within "$m" "$id" $((reach + STAGGER_NEAR_SLACK)); then
+		rig_setup walk "$label: the $m's player within $reach u of $id (set-up)" "$(_combat_reach "$m" "$id") u off; walk: $(cut -c1-140 <<<"${DM_WALK:-none}")"
+		return 1
+	fi
+	say "$label: set-up: $rl set on the $runner's player came; the $m's player $(_combat_reach "$m" "$id") u from $id"
+}
+
 # sg_putback <runner> <other> <runner's NPC> <the other's copy> <striker>: the NPC out of combat at all its health, the
 # striker's bounty paid, the players' shields taken back (wounds healed first)
 sg_putback() {
@@ -161,6 +180,7 @@ stagger_copy_way() {
 	rl=$COMBAT_R; cl=$COMBAT_W
 	shield_on "$m" >/dev/null; shield_on "$w" >/dev/null
 	if ! sg_arm "$m" "$label"; then sg_putback "$w" "$m" "$rl" "$cl" "$m"; return 0; fi
+	if ! sg_bring "$w" "$rl" "$m" "$cl" "$label"; then sg_putback "$w" "$m" "$rl" "$cl" "$m"; return 0; fi
 	s0=$(sg_sent "$m" stagger); j0=$(sg_get "$m" judgedOurs); n0=$(sg_get "$m" notOurs); e0=$(sg_get "$m" echoesSkipped); p0=$(sg_played "$w" stagger)
 	if sg_strike "$m" "$cl" sg_sent_up "$m" stagger "$s0"; then
 		pass "$label: S1 the $m sends its copy's stagger to the runner" "byKind stagger $s0 -> $(sg_sent "$m" stagger) (${SG_CAUSE})"
@@ -176,6 +196,10 @@ stagger_copy_way() {
 		fi
 	else
 		j1=$(sg_get "$m" judgedOurs)
+		if _dm_runs "$m" "$cl"; then
+			rig_fault state "$label: $cl stays a copy in the $m's game while it is struck (set-up)" "the $m's game runs it now (handed over mid-leg; judgedOurs $j0 -> $j1, notCopies counted it): no copy left to stagger"
+			sg_putback "$w" "$m" "$rl" "$cl" "$m"; return 0
+		fi
 		if sg_more "$j0" "$j1"; then
 			fail "$label: S1 the $m sends its copy's stagger to the runner" "reactions judged its player's ($j0 -> $j1), byKind stagger $s0 -> $(sg_sent "$m" stagger): $(dc "$m" reactions | cut -c1-200)"
 		else
@@ -194,6 +218,7 @@ stagger_run_way() {
 	rl=$COMBAT_R; cl=$COMBAT_W
 	shield_on "$m" >/dev/null; shield_on "$w" >/dev/null
 	if ! sg_arm "$m" "$label"; then sg_putback "$m" "$w" "$rl" "$cl" "$m"; return 0; fi
+	if ! sg_bring "$m" "$rl" "$m" "$rl" "$label"; then sg_putback "$m" "$w" "$rl" "$cl" "$m"; return 0; fi
 	n0=$(sg_get "$m" notCopies); h0=$(sg_get "$w" playedHere)
 	if sg_strike "$m" "$rl" sg_up "$m" notCopies "$n0"; then
 		say "$label: the $m's NPC reacted to its player (notCopies $n0 -> $(sg_get "$m" notCopies), ${SG_CAUSE})"
@@ -234,7 +259,7 @@ stagger_player_way() {
 	rl=$COMBAT_R; cl=$COMBAT_W
 	mid=$(sg_id "$m")
 	shield_on "$m" >/dev/null
-	dm_near "$m" "$rl" "$STAGGER_CAST_REACH"
+	if ! sg_bring "$m" "$rl" "$m" "$rl" "$label" "$STAGGER_CAST_REACH"; then sg_putback "$m" "$w" "$rl" "$cl" "$m"; return 0; fi
 	dc "$m" "lookat stop" >/dev/null; still "$m"
 	h0=$(act_own_field "$m" heard); p0=$(sg_get "$w" playedHere)
 	r=$(dc "$m" "console $rl.cast $STAGGER_SPELL player instant")
