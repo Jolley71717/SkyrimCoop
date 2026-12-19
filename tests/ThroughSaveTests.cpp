@@ -94,3 +94,34 @@ TEST("through save: after the save only the forms still under their ids are give
 	CHECK(book.Empty());
 	CHECK(!book.Has(&a));
 }
+
+TEST("through save: a stand-in in a cell that is not attached is kept out of its changes; attached, out of any cell or gone it is not (TLA+ SavePath F2)")
+{
+	CHECK(ThroughSave::KeptOutWhileDetached({ .there = true, .cell = true, .attached = false }));
+	CHECK(!ThroughSave::KeptOutWhileDetached({ .there = true, .cell = true, .attached = true }));
+	CHECK(!ThroughSave::KeptOutWhileDetached({ .there = true, .cell = false, .attached = false }));
+	CHECK(!ThroughSave::KeptOutWhileDetached({ .there = false, .cell = true, .attached = false }));
+}
+
+TEST("through save: the detached book gives back only those let go of and drops the gone, keeping the rest (TLA+ SavePath F2)")
+{
+	ThroughSave::Book book;
+	int               stays = 0;
+	int               back = 0;
+	int               gone = 0;
+	REQUIRE(book.Keep(0xFF000801, &stays, 0).has_value());
+	REQUIRE(book.Keep(0xFF000802, &back, 0).has_value());
+	REQUIRE(book.Keep(0xFF000803, &gone, 0).has_value());
+	const auto now = [&](std::uint32_t a_id) -> const void* {
+		return a_id == 0xFF000801 ? static_cast<const void*>(&stays) : a_id == 0xFF000802 ? static_cast<const void*>(&back) : nullptr;  // the third went with its cell
+	};
+	const auto released = book.TakeBackIf(now, [&](const void* a_form) { return a_form == &back; });
+	REQUIRE(released.back.size() == 1);
+	CHECK(released.back[0].form == &back);
+	REQUIRE(released.gone.size() == 1);
+	CHECK(released.gone[0].id == 0xFF000803u);
+	CHECK(book.Size() == 1);
+	CHECK(book.Has(&stays));
+	CHECK(!book.Has(&back));
+	CHECK(!book.Has(&gone));
+}

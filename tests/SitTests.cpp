@@ -552,7 +552,7 @@ TEST("sit seat: the engine's update assists it in; seated by whichever try took;
 	CHECK(!seat.Assist());
 	CHECK(seat.SeatedBy() == Act::kConsole);
 	CHECK(seat.Seats() == 1u);
-	CHECK(seat.Rounds() == 0);
+	CHECK(seat.Rounds() == 1);  // a seat counts as a round: the rounds start over only when its runner's sit changes
 
 	// Its friend got up: the engine's own getting up, assisted, then out at once if it is not up in time.
 	facts.wanted = false;
@@ -686,10 +686,15 @@ TEST("sit seat: a copy the quick stop does not get out is let go of after QUICK_
 		CHECK(seat.Step(facts, at + i * 1s) == Act::kNone);
 	}
 	CHECK(seat.Quicks() == static_cast<std::uint32_t>(SitRules::QUICK_MAX));
-	// Out at last (its update did it): tried afresh the next time.
+	// Out at last (its update did it). While its runner still stands it stays let go of, its own AI sitting it again or
+	// not: never stood and quick-stopped again (finding F9 of the TLA+ specs).
 	CHECK(seat.Step(SitRules::SeatFacts{}, at + 30s) == Act::kNone);
+	CHECK(seat.Freed());
+	CHECK(seat.Step({ .wanted = false, .state = State::kIsSitting, .inOther = true }, at + 31s) == Act::kNone);
+	// Its runner sits: tried afresh.
+	CHECK(seat.Step({ .wanted = true, .ready = true }, at + 40s) == Act::kActivate);
 	CHECK(!seat.Freed());
-	CHECK(seat.Step({ .wanted = false, .state = State::kIsSitting, .inOther = true }, at + 31s) == Act::kStand);
+	CHECK(seat.Step({ .wanted = false, .state = State::kIsSitting, .inOther = true }, at + 41s) == Act::kStand);
 }
 
 TEST("sit seat: one that gets out on the first quick stop is never let go of")
@@ -767,6 +772,51 @@ TEST("sit seat: one put in other furniture by each round's activate is let go of
 	CHECK(activates == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
 	CHECK(seat.GivenUp());
 	CHECK(seat.Frees() == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+}
+
+TEST("sit seat: one its own AI gets up from the seat each time is put back MAX_ROUNDS times at most, its runner still in it (TLA+ SeatLoop F8)")
+{
+	// The engine as the spec's Eject has it: an activate gets it in, it sits, and its own AI gets it up again.
+	auto           at = Steady::now();
+	SitRules::Seat seat;
+	std::uint32_t  activates = 0;
+	int            phase = 0;  // 0 up, 1 getting in, 2 in it, 3 getting up by itself
+	for (int i = 0; i < 800; ++i) {
+		SitRules::SeatFacts facts{ .wanted = true, .ready = true };
+		facts.state = phase == 1 ? State::kWantToSit : phase == 2 ? State::kIsSitting : phase == 3 ? State::kWantToStand : State::kNormal;
+		facts.inWanted = phase != 0;
+		const auto act = seat.Step(facts, at);
+		activates += act == Act::kActivate || act == Act::kConsole ? 1 : 0;
+		phase = phase == 0 ? (act == Act::kActivate || act == Act::kConsole ? 1 : 0) : (phase + 1) % 4;
+		at += 250ms;
+	}
+	CHECK(activates == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+	CHECK(seat.Seats() == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+	CHECK(seat.GivenUp());
+	// Its runner's sit changes (Furniture makes a new Seat for another furniture; getting up is none wanted): afresh.
+	CHECK(seat.Step({}, at) == Act::kNone);
+	CHECK(!seat.GivenUp());
+	CHECK(seat.Rounds() == 0);
+	CHECK(seat.Step({ .wanted = true, .ready = true }, at + 1s) == Act::kActivate);
+}
+
+TEST("sit seat: one its own AI sits in other furniture again and again while its runner stands is let go of once, never stood up without end (TLA+ SeatLoop F9)")
+{
+	auto           at = Steady::now();
+	SitRules::Seat seat;
+	std::uint32_t  acts = 0;
+	bool           sat = true;  // its AI sat it in a bench of its own
+	for (int i = 0; i < 800; ++i) {
+		const SitRules::SeatFacts facts = sat ? SitRules::SeatFacts{ .state = State::kIsSitting, .inOther = true } : SitRules::SeatFacts{};
+		const auto act = seat.Step(facts, at);
+		acts += act != Act::kNone ? 1 : 0;
+		// Each way out gets it out, and its AI sits it again the next tick.
+		sat = !(act == Act::kStand || act == Act::kQuick || act == Act::kFree);
+		at += 250ms;
+	}
+	CHECK(acts <= static_cast<std::uint32_t>(1 + SitRules::QUICK_MAX + 1));
+	CHECK(seat.Freed());
+	CHECK(seat.Frees() == 1u);
 }
 
 TEST("sit acts: each try has a name for the developer channel")

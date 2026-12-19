@@ -48,6 +48,8 @@ namespace Damage
 		constexpr auto                        KEPT = std::chrono::seconds{ 10 };  // not looked at for this long (it left): forgotten
 		std::mutex                            lock;
 		std::unordered_map<RE::FormID, Taken> taken;
+		// What our player took from each NPC this game runs, in points, until NpcSync says it as its own blow (TakeOursOnRun).
+		std::unordered_map<RE::FormID, Taken> takenOnRun;
 		std::atomic<bool>                     counting{ false };
 
 		// Every kind of loss seen: the times and the points. And, per actor, by dealer, for the rig (bounded).
@@ -248,6 +250,11 @@ namespace Damage
 				++one.times;
 				one.points += points;
 			}
+			if (from == Dealer::kOurPlayer && on == On::kRunHere && !recovers && (takenOnRun.size() < MAX_COPIES || takenOnRun.contains(id))) {
+				auto& ours = takenOnRun[id];
+				(by == By::kBlow ? ours.points.blow : ours.points.effect) += points;
+				ours.at = Clock::now();
+			}
 			if (DamageRules::Adds(counted, recovers) && (taken.size() < MAX_COPIES || taken.contains(id))) {
 				auto& ours = taken[id];
 				(by == By::kBlow ? ours.points.blow : ours.points.effect) += points;
@@ -303,6 +310,7 @@ namespace Damage
 	{
 		std::scoped_lock l{ lock };
 		taken.clear();
+		takenOnRun.clear();
 		perActor.clear();
 		heldOn.clear();
 		casters.clear();
@@ -337,6 +345,24 @@ namespace Damage
 		if (!taken.empty()) {
 			const auto at = Clock::now();
 			std::erase_if(taken, [&](const auto& a_one) { return a_one.first != a_copy && at - a_one.second.at > KEPT; });
+		}
+		return out;
+	}
+
+	float TakeOursOnRun(RE::FormID a_npc)
+	{
+		if (!counting) {
+			return 0.0f;
+		}
+		std::scoped_lock l{ lock };
+		float out = 0.0f;
+		if (const auto it = takenOnRun.find(a_npc); it != takenOnRun.end()) {
+			out = it->second.points.blow + it->second.points.effect;
+			takenOnRun.erase(it);
+		}
+		if (!takenOnRun.empty()) {
+			const auto at = Clock::now();
+			std::erase_if(takenOnRun, [&](const auto& a_one) { return a_one.first != a_npc && at - a_one.second.at > KEPT; });
 		}
 		return out;
 	}

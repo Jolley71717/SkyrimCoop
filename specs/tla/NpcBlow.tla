@@ -91,14 +91,17 @@ HitCopy(g) ==
     /\ c2s' = Send(g, [k |-> "hit", h |-> g])
     /\ UNCHANGED <<view, word, sOwner, lastRun, s2c, claims, releases>>
 
-(* g's player strikes the NPC g runs: dealt there, its health said (Healths). Fix "passon": said as a blow dealt
-   (an applied answer of its own), so the server passes it on to a runner that took the NPC over meanwhile. *)
+(* g's player strikes the NPC g runs: dealt there, its health said (Healths). Fix "passon" (NpcSync SendFates,
+   Damage::TakeOursOnRun): also said as a blow dealt, an applied answer of its own sent before the health, so the
+   server passes it on to a runner that took the NPC over meanwhile. *)
 HitOwn(g) ==
     /\ g \in Hitters /\ hit[g] = "none" /\ view[g] = g /\ hp[g] > 0
     /\ hit' = [hit EXCEPT ![g] = "own"]
     /\ hp' = [hp EXCEPT ![g] = @ - 1]
-    /\ c2s' = Send(g, IF "passon" \in Fixes THEN [k |-> "ans", h |-> g, v |-> "applied", s |-> hp[g] - 1]
-                      ELSE [k |-> "word", s |-> hp[g] - 1])
+    /\ c2s' = IF "passon" \in Fixes
+              THEN [c2s EXCEPT ![g] = Append(Append(@, [k |-> "ans", h |-> g, v |-> "applied", s |-> hp[g] - 1]),
+                                              [k |-> "word", s |-> hp[g] - 1])]
+              ELSE Send(g, [k |-> "word", s |-> hp[g] - 1])
     /\ UNCHANGED <<view, word, sOwner, lastRun, s2c, claims, releases>>
 
 (* g offers to run it (NpcClaims: its player fights it, or nobody runs it). *)
@@ -145,19 +148,15 @@ Server(g) ==
                            ELSE To(sOwner, m)
                  /\ UNCHANGED <<sOwner, lastRun>>
             [] m.k = "ans" ->
-                 \* the code: from the runner or the last runner, to the hitter. Fix "passon": an applied answer
-                 \* carries the runner's health (said to the others with it, judged by the same table), and one
-                 \* from the last runner is dealt by the runner now, unless that is the hitter (its blow stands)
-                 /\ s2c' = IF sOwner = g
-                           THEN IF "passon" \in Fixes /\ m.v = "applied"
-                                THEN [x \in Games |-> IF x = g THEN s2c[x]
-                                                      ELSE IF x = m.h THEN Append(Append(s2c[x], m), [k |-> "word", s |-> m.s])
-                                                      ELSE Append(s2c[x], [k |-> "word", s |-> m.s])]
-                                ELSE To(m.h, m)
+                 \* the code (NpcFates::RouteAnswer): from the runner or the last runner, to the hitter (not back to
+                 \* the game that sent it: its own blow). Fix "passon": an applied answer from the last runner is also
+                 \* dealt by the runner now as the hitter's hit (kNpcHits), unless that is the hitter (its blow stands)
+                 /\ LET toHitter == IF m.h # g THEN To(m.h, m) ELSE s2c IN
+                    s2c' = IF sOwner = g THEN toHitter
                            ELSE IF lastRun = g
                            THEN IF "passon" \in Fixes /\ m.v = "applied" /\ sOwner \notin {NoP, m.h}
-                                THEN [To(m.h, m) EXCEPT ![sOwner] = Append(@, [k |-> "blow", h |-> m.h])]
-                                ELSE To(m.h, m)
+                                THEN [toHitter EXCEPT ![sOwner] = Append(@, [k |-> "blow", h |-> m.h])]
+                                ELSE toHitter
                            ELSE s2c
                  /\ UNCHANGED <<sOwner, lastRun>>
             [] m.k = "word" ->
@@ -189,18 +188,18 @@ Hear(g) ==
                  \* NpcSync::Hits: dealt when we run it, the answer before the health; else kNotHere
                  IF view[g] = g
                  THEN /\ hp' = [hp EXCEPT ![g] = @ - 1]
-                      /\ c2s' = IF "passon" \in Fixes
-                                THEN Send(g, [k |-> "ans", h |-> m.h, v |-> "applied", s |-> hp[g] - 1])
-                                ELSE [c2s EXCEPT ![g] = Append(Append(@, [k |-> "ans", h |-> m.h, v |-> "applied", s |-> hp[g] - 1]),
-                                                                [k |-> "word", s |-> hp[g] - 1])]
+                      /\ c2s' = [c2s EXCEPT ![g] = Append(Append(@, [k |-> "ans", h |-> m.h, v |-> "applied", s |-> hp[g] - 1]),
+                                                      [k |-> "word", s |-> hp[g] - 1])]
                       /\ UNCHANGED <<view, word, hit>>
                  ELSE /\ c2s' = Send(g, [k |-> "ans", h |-> m.h, v |-> "nothere", s |-> 0])
                       /\ UNCHANGED <<view, hp, word, hit>>
             [] m.k = "blow" ->
-                 \* fix "passon": a blow the last runner dealt after it lost the NPC, dealt by the runner
+                 \* fix "passon": a blow the last runner dealt after it lost the NPC, dealt by the runner as a hit
+                 \* (NpcSync::Hits), answered and said like any other
                  IF view[g] = g
                  THEN /\ hp' = [hp EXCEPT ![g] = @ - 1]
-                      /\ c2s' = Send(g, [k |-> "ans", h |-> m.h, v |-> "applied", s |-> hp[g] - 1])
+                      /\ c2s' = [c2s EXCEPT ![g] = Append(Append(@, [k |-> "ans", h |-> m.h, v |-> "applied", s |-> hp[g] - 1]),
+                                                      [k |-> "word", s |-> hp[g] - 1])]
                       /\ UNCHANGED <<view, word, hit>>
                  ELSE UNCHANGED <<view, hp, word, hit, c2s>>
             [] m.k = "ans" ->

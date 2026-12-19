@@ -145,6 +145,39 @@ namespace NpcFates
 			return a_player != 0 && was != lastRunner.end() && was->second.player == a_player && a_now - was->second.at <= DEATH_GRACE;
 		}
 
+		// Where a runner's answer to a hit goes (kNpcHitAnswers), from a_sender, a_owner running the NPC now (0: nobody):
+		// - to its hitter, from the NPC's runner or the game that ran it until a moment ago (RanLately), unless the hitter
+		//   is the sender (a runner's answer for its own player's blow: nothing to tell);
+		// - and passed on to the runner now as a hit of the hitter's (`passOn`), when it is the last runner's applied answer
+		//   with a blow in it (`blow`, the share it dealt): that game dealt it after it lost the NPC, so its health no longer
+		//   counts and the new runner, which runs the NPC from its copy's health, lacks it. Not when the new runner is the
+		//   hitter, whose copy took that blow already and whose blow stands as it takes the NPC over (the TLA+ spec
+		//   NpcBlow, findings F6 and F7: the old runner's answer for its own player's blow carries that blow too).
+		// Anything from another game is refused: its answer would set the copy's health in the hitter's game.
+		struct AnswerRoute
+		{
+			bool                    refused = false;
+			bool                    toHitter = false;
+			std::optional<Protocol::NpcHit> passOn;  // to a_owner, as a hit of answer.hitter's
+		};
+
+		[[nodiscard]] AnswerRoute RouteAnswer(std::uint32_t a_sender, std::uint32_t a_owner, const Protocol::NpcHitAnswer& a_answer, Clock::time_point a_now) const
+		{
+			AnswerRoute out;
+			const bool  runs = a_sender != 0 && a_owner == a_sender;
+			const bool  ran = !runs && RanLately(a_answer.key, a_sender, a_now);
+			if (!runs && !ran) {
+				out.refused = true;
+				return out;
+			}
+			out.toHitter = a_answer.hitter != a_sender;
+			if (ran && a_answer.verdict == Protocol::HitVerdict::kApplied && a_answer.blow > 0.0f && a_owner != 0 && a_owner != a_answer.hitter &&
+				!dead.contains(a_answer.key)) {
+				out.passOn = Protocol::NpcHit{ .key = a_answer.key, .seq = a_answer.seq, .share = a_answer.blow, .flags = a_answer.flags };
+			}
+			return out;
+		}
+
 		// For a joiner: the last word of every NPC run now, and every one the session has dead.
 		[[nodiscard]] std::vector<Protocol::NpcHealth> Healths() const
 		{

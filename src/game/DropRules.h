@@ -202,6 +202,32 @@ namespace DropRules
 		std::map<std::uint32_t, Clock::time_point> out;
 	};
 
+	// A DropGone heard: whether it grants our claim, to pick our copy up as our take. Only a grant to us that answers a
+	// claim of ours still waiting, made in this world (a_nonce, its echo of the claim's number, is a_ourNonce: our loads
+	// and new games so far, from 1). A grant of a claim made before a load (it reached the server first, its answer came
+	// after) is not ours to pick up or give back: the load's record settles it (DropStore::Reconcile). Picked up, the
+	// item was in our player's hands and lying in the session again by that record: two of it (the TLA+ spec DropSave,
+	// finding F10). Nor is the record's own reconcile (nonce 0).
+	struct HeardGone
+	{
+		bool          toUs = false;     // its taker is our player
+		bool          waiting = false;  // our claim of it waits for an answer (Claims::Waiting)
+		std::uint32_t nonce = 0;
+		std::uint32_t ourNonce = 0;
+	};
+
+	[[nodiscard]] constexpr bool AnswersClaim(const HeardGone& a_gone)
+	{
+		return a_gone.toUs && a_gone.waiting && a_gone.nonce != 0 && a_gone.nonce == a_gone.ourNonce;
+	}
+
+	// Whether it ends our claim of it: it went to another (or back to its owner), or it answers ours. A grant to us that
+	// answers no claim of this world leaves a claim made since waiting for its own answer.
+	[[nodiscard]] constexpr bool EndsClaim(const HeardGone& a_gone)
+	{
+		return !a_gone.toUs || AnswersClaim(a_gone);
+	}
+
 	// ---- a take being finished ----------------------------------------------------------------------------------------
 
 	// A take the server granted us: our game picks its copy up as our player's own take, and checks both that the copy

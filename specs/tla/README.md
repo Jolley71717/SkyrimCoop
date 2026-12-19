@@ -53,6 +53,7 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 | SavePath_Ride | violates NoRuntimeBaseSaved (F1) | 4 steps |
 | SavePath_FixRide | pass | 173,717 |
 | SavePath_Unload | violates NoRuntimeBaseSaved (F2) | 4 steps |
+| SavePath_FixUnload | pass | see CI |
 | SavePath_Lost | pass | 249,102 |
 | DeathLoad_Calm | pass | 411 |
 | DeathLoad_GameAlone | violates DeathLoadsOwn (the engine's own reload, which SaveGuard fixes) | 4 steps |
@@ -81,18 +82,18 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 Each is a hypothesis until reproduced in two games. Rig recipes follow the rig's rules: no teleport or injected
 movement; the host saves or loads only in a step about saving, with its saves backed up and restored byte for byte.
 
-| # | Spec, model | What the code allows | Suggested fix |
+| # | Spec, model | What the code allowed | Fix (in the code; its `Fix` model passes) |
 | --- | --- | --- | --- |
 | F1 | SavePath, `SavePath_Ride` | A stand-in in a ride at a save is written to the save on its run-time base. | Flag it before the ride check in `Tend`. |
-| F2 | SavePath, `SavePath_Unload` | A stand-in left in a cell that unloads is put by with the cell's changes, and a later save holds it on its run-time base. | Keep stand-ins out of a cell's changes as it unloads. |
+| F2 | SavePath, `SavePath_Unload` | A stand-in left in a cell that unloads is put by with the cell's changes, and a later save holds it on its run-time base. | Each frame, flag stand-ins and graves whose cell is detached, so its unload keeps nothing of them. |
 | F3 | KillLoot, `KillLoot_KeepOut` | Takes from a spawn's copy body after its 300 s keep runs out, with the menu still open, reach nobody: a dupe. | Keep the copy while our container menu shows it. |
 | F4 | KillLoot, `KillLoot_SaveRace` | A take queued in the frame a save is made is read after the copy is taken away: a dupe. | Read LootSync's queue in BeforeSave before NpcSync's. |
 | F5 | KillLoot, `KillLoot_Raise` | A spawn raised again stands in the other game as a copy without its activation block. | Set the block again when the copy revives. |
 | F6 | NpcBlow, `NpcBlow_Three` | With three games, a blow the old runner deals as another game takes the NPC over is never in the new runner's NPC. | The server passes an old runner's dealt blow to the runner. |
-| F7 | NpcBlow, `NpcBlow_OwnHit` | The runner's own player's blow, struck as another game takes the NPC over, is lost (its health word is refused). | Say it as a dealt blow, passed on like F6. |
+| F7 | NpcBlow, `NpcBlow_OwnHit` | The runner's own player's blow, struck as another game takes the NPC over, is lost (its health word is refused). | Said also as an applied answer of its own, passed on like F6. |
 | F8 | SeatLoop, `SeatLoop_Eject` | A copy that its own AI gets up while its runner sits is put back without end (seated resets its rounds). | Rounds start over only when the runner's sit changes. |
 | F9 | SeatLoop, `SeatLoop_AIPick` | A copy whose own AI keeps sitting it in other furniture while its runner stands is taken out without end. | Keep the out tries and the let-go while the runner stands. |
-| F10 | DropSave, `DropSave_Load` | A grant of a claim sent just before a load is picked up after the load, while the load's record lays the item out again: a dupe. | Pick up only on a grant answering a claim made since the last load. |
+| F10 | DropSave, `DropSave_Load` | A grant of a claim sent just before a load is picked up after the load, while the load's record lays the item out again: a dupe. | A claim carries the world's number (one more at each load), echoed by the grant; pick up only on a grant answering a claim made since the last load. |
 
 ### F1: a stand-in in a ride is saved on its run-time base
 
@@ -108,7 +109,10 @@ stand-in is mounted (or mounting), the host quicksaves. The host's log should sh
 still in a ride and left as it is for this save. Load that save in the host (rig step about saving): look for the actor's
 missing-base warning in the log and the stand-in or a faceless actor in the world. Restore the saves byte for byte.
 
-Fix (SavePath_FixRide passes): in `Tend(true)`, flag the actor (`KeepOutOfSave`) before the ride check returns.
+Fix (SavePath_FixRide passes; `RemotePlayers.cpp` Tend): in `Tend(true)`, the actor is flagged (`KeepOutOfSave`, its preset
+too, or its preset given back) before the ride check returns; counted as `keptInRide`.
+
+Rig check: `ride` step 5 (keptInRide= rises across the host's save while the stand-in rides).
 
 ### F2: a stand-in put by with an unloaded cell is saved
 
@@ -121,8 +125,13 @@ Rig recipe: joiner stands still in a house interior; the host walks out of the c
 until it unloads (walk on into another exterior). Back up saves, host saves, then loads that save and walks back. Watch for
 the stand-in or a faceless actor in the house, and the log. Restore saves.
 
-Fix: flag stand-ins (or take them away) when their cell unloads, not only before a save; or keep them out of the cell's
-changes.
+Fix (SavePath_FixUnload passes; `RemotePlayers.cpp` KeepDetachedOut, `ThroughSave::KeptOutWhileDetached`): each frame,
+after TakeFlagsOff, every stand-in and grave whose cell is not attached gets the temporary flag and its change record
+removed (AddChange +616CE0, RemoveChanges +617030), in a book of its own; the unload (+2DC620, +2E4AC0) then frees it
+and +64DAB0 puts nothing by. The flag comes off when the cell is attached again; a load lets go of the whole book
+(ForgetStandIns). The model assumes a frame runs between a cell's detach and its unload (rig-checked next round).
+
+Rig check: `travel` leg 2b (the traveller's detachedKept= rises once it leaves the cell where its friend's stand-in stands).
 
 ### F3: takes after a spawn copy's keep runs out are not reported
 
@@ -135,7 +144,10 @@ holds the item: two of it.
 Rig recipe: the host kills a spawned NPC (a bandit) near the joiner. About 4.5 minutes after the death the joiner opens
 the body and keeps the menu open past 5 minutes, then takes an item. Check the host's body: it should still hold it.
 
-Fix (in KillLoot_Fixed): `KeepsSpawnBody` true while our container menu shows the copy.
+Fix (in KillLoot_Fixed; `NpcRules::KeepsSpawnBody`'s `a_inOurMenu`, from `LootSync::MenuShows`): the copy is kept
+while our container menu shows it.
+
+Rig check: `loot` spawn leg (LOOT_SPAWN_KEEP: the joiner opens the copy, holds the menu past the keep, takes one; the host's body loses it).
 
 ### F4: a take in the frame of a save is lost
 
@@ -146,7 +158,10 @@ no spawn behind it: not reported, a dupe. One frame wide: unlikely, listed for c
 Rig recipe: hard to time by hand; the joiner takes and quicksaves in one key sequence (take, close, quicksave at once),
 repeated; check the host's body each time.
 
-Fix (in KillLoot_Fixed): LootSync reads its queue in BeforeSave, before NpcSync takes copies away.
+Fix (in KillLoot_Fixed; `main.cpp` kSaveGame, `LootSync::BeforeSave`): LootSync reads its queue before NpcSync's
+BeforeSave takes copies away; what it reads goes out next frame.
+
+Rig check: `loot` spawn leg (the joiner takes one and saves at once; the host's body loses it; readAtSave= said).
 
 ### F5: a raised spawn's copy stands without its activation block
 
@@ -157,7 +172,10 @@ stands again, still unblocked: the joiner's player can talk to it or pickpocket 
 Rig recipe: the host kills a spawned NPC near the joiner, then raises it (raise zombie / dead thrall on it). The joiner
 activates the standing copy: a talk or pickpocket prompt is the finding.
 
-Fix (in KillLoot_Fixed): set the block again when a copy revives.
+Fix (in KillLoot_Fixed; `NpcSync.cpp` BlockActivation, `NpcRules::BlocksAgain`): the block is set again when a copy
+that was opened revives (ActivateRef +2F11B0 refuses a blocked reference).
+
+Rig check: `loot` spawn leg (the host resurrects its spawn; the joiner's copy stands and bodiesClosed= rises).
 
 ### F6: a blow dealt by the old runner is lost (three games)
 
@@ -170,8 +188,11 @@ blow, so this needs a third game.
 Rig recipe: three games (host and two joiners). The host stands by an NPC it runs; joiner 2 fights it so it claims it;
 at the moment of takeover joiner 1 strikes it. Compare the NPC's health in each game afterwards.
 
-Fix (NpcBlow_FixThree passes): the server passes an applied answer from the last runner on to the runner as a blow to
-deal (and the runner says its health after it).
+Fix (NpcBlow_FixThree passes; `NpcFates::RouteAnswer`, Server.cpp kNpcHitAnswers): an applied answer carries the
+blow it dealt; one from the last runner is passed on to the runner now as the hitter's hit (kNpcHits), unless the
+runner is the hitter. The runner deals it, answers and says its health as for any hit.
+
+Rig check: none (three games); unit tests only (`NpcFates::RouteAnswer`).
 
 ### F7: the runner's own blow at a takeover is lost
 
@@ -184,8 +205,11 @@ CLAIM_EVERY), so this needs the runner's player's first blow, before its fight c
 Rig recipe: two games; the host fights an NPC it runs while the joiner also fights it until it takes it over; watch the
 health in both games around the takeover (the host's blow should show in the joiner's NPC).
 
-Fix (NpcBlow_FixOwnHit passes): a runner says its own blow as a dealt blow, which the server passes on to a runner that
-took over (F6's path).
+Fix (NpcBlow_FixOwnHit passes; `NpcSync.cpp` SendFates, `Damage::TakeOursOnRun`): a runner also says its own player's
+blow as an applied answer of its own, before its health, which the server passes on to a runner that took over (F6's
+path); counted as `ownBlowsSaid`.
+
+Rig check: `npccombat` leg 3b (the runner casts at its own NPC; ownBlowsSaid= rises and both show one health).
 
 ### F8: a copy put back in its seat without end
 
@@ -196,7 +220,10 @@ given-up and stall to nothing. Each time, so the activate and stand repeat while
 Rig recipe: the joiner sits in a chair near an NPC the host's player angers, or in furniture its copy's AI wants to leave
 (e.g. a bed at an inn); watch the host's view of the copy for repeated sit and stand, and the log's seat counts.
 
-Fix (SeatLoop_FixEject passes): count a seat as a round; reset rounds only when the runner's sit changes.
+Fix (SeatLoop_FixEject passes; `SitRules.h` Seat::Step): a seat ends its round; rounds start over only when the
+runner's sit changes.
+
+Rig check: `sit` (the copy's rounds stay within SIT_MAX_ROUNDS while the runner sits).
 
 ### F9: a copy taken out of other furniture without end
 
@@ -206,8 +233,10 @@ Events (SeatLoop_AIPick): the copy's runner stands; its own AI sits it in anothe
 Rig recipe: the joiner stands next to a bench or chair; watch the host's view of the copy for sitting and being taken
 out over and over.
 
-Fix (SeatLoop_FixAIPick passes): keep the out tries (the stand and the quicks) and the let-go while the runner's sit is
-unchanged.
+Fix (SeatLoop_FixAIPick passes; `SitRules.h` Seat::Step): the out tries (the stand and the quicks) and the let-go
+are kept while the runner stands.
+
+Rig check: `sit` (after the copy is up, it stays up for SIT_UP_HOLD while the runner stands).
 
 ### F10: a grant from before a load picked up after it
 
@@ -223,9 +252,12 @@ looks at the item, presses Take and quickloads in the same moment (take, then th
 times. After each load, check whether the joiner holds the item while the host still sees it lying there. Restore the
 saves byte for byte.
 
-Fix (DropSave_FixLoad passes): a claim carries a nonce (here the game's load count) that the grant echoes; `Gone` picks up
-only on a grant answering a claim made since the last load, and lets any other go without picking up or giving back
-(the load's record settles it).
+Fix (DropSave_FixLoad passes; `DropRules::HeardGone`, ClaimDrop's and DropGone's nonce, protocol 44): a claim carries
+the game's world number (one more at each load) that the grant echoes (the record's reconcile echoes 0); `Gone` picks
+up only on a grant answering a claim made since the last load, and lets any other go without picking up or giving
+back (the load's record settles it); counted as `staleGrants`. No claim is sent while the load's record is due.
+
+Rig check: `drops` (the joiner takes and loads at once; it does not hold the item and the item still lies there).
 
 ## Other results
 

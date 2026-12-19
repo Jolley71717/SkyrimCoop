@@ -32,6 +32,10 @@
 #      within COMBAT_SETBACK_WAIT the copy is back where it was (its runner's word) and the
 #      hitter's givenBack= is up. Then the same with `restoreav` (a heal no runner said): back, takenBack= up. A copy
 #      that keeps either is the double blow, or the heal on hit, this design is for: FAIL.
+#  3b. The runner's own blow (TLA+ NpcBlow F7): the runner's player casts Firebolt at the NPC it runs (console). The blow
+#      is said as an applied answer of its own (the runner's ownBlowsSaid= up: the server passes it on to a game that took
+#      the NPC over meanwhile), and both games show the NPC at the same health after it. The takeover race itself is a
+#      moment wide; this checks the path it rides on.
 #   4. The kill: the runner's console brings its NPC to COMBAT_LOW (set-up), and the hitter casts until it dies. The
 #      runner's NPC dies of the hitter's hits (dead=1 there), the copy is dead in the hitter's game too, and both games
 #      have it dead for the session, the hitter its killer (sessionDead=1 killer=<the hitter's player>).
@@ -226,8 +230,32 @@ combat_engage() {
 
 # npccombat_way <runner> <hitter> [<kind: creature|human>]: one NPC the runner runs (of that kind if it has one), its copy
 # hit and killed by the hitter's player
+# npccombat_own <runner> <hitter> <NPC id> <copy id> <label>: 3b. the runner's player's own blow on the NPC it runs is said as
+# an applied answer of its own (ownBlowsSaid=; TLA+ NpcBlow F7), and both show the NPC at the same health after it.
+# 1 when the leg could not be made (the rest of the way is left).
+npccombat_own() {
+	local runner=$1 hitter=$2 rlocal=$3 wlocal=$4 label=$5 own0 hp0 rc=0
+	own0=$(_combat_count "$runner" ownBlowsSaid); hp0=$(_combat_hp "$runner" "$rlocal")
+	if ! is_num "$own0"; then fail "$label: the $runner's own blow is said as a blow dealt (ownBlowsSaid=; TLA+ NpcBlow F7)" "no ownBlowsSaid= in the $runner's npcs reply"; return 0; fi
+	say "$label: the $runner's player casts Firebolt ($COMBAT_SPELL) at the NPC it runs (console: an injected attack)"
+	combat_cast "$runner" "$rlocal" _combat_up "$runner" ownBlowsSaid "$own0" || rc=$?
+	if [ $rc = 2 ]; then rig_fault input "$label: the $runner's own blow" "the $runner's console refused the cast at $rlocal: $COMBAT_REFUSED"; return 1; fi
+	if [ $rc = 0 ]; then
+		pass "$label: the $runner's own blow is said as a blow dealt (ownBlowsSaid=; TLA+ NpcBlow F7)" "ownBlowsSaid $own0 -> $(_combat_count "$runner" ownBlowsSaid)"
+	elif combat_below "$(_combat_hp "$runner" "$rlocal")" "$hp0"; then
+		fail "$label: the $runner's own blow is said as a blow dealt (ownBlowsSaid=; TLA+ NpcBlow F7)" "its NPC's hp $hp0 -> $(_combat_hp "$runner" "$rlocal"), ownBlowsSaid $own0: a game taking it over now would never have the blow"
+	else
+		rig_fault state "$label: the $runner's own blow" "$COMBAT_CASTS casts at $rlocal never hit it (hp $hp0): the spell, the line of sight, or the distance"; return 1
+	fi
+	if wait_until "$NPC_WAIT" _combat_follows "$hitter" "$wlocal" "$runner" "$rlocal" "$hp0"; then
+		pass "$label: both show the NPC at the same health after the $runner's own blow" "hp $hp0 -> $(_combat_hp "$runner" "$rlocal") there, $(_combat_hp "$hitter" "$wlocal") here"
+	else
+		fail "$label: both show the NPC at the same health after the $runner's own blow" "the $runner's hp $hp0 -> $(_combat_hp "$runner" "$rlocal"), the $hitter's copy $(_combat_one "$hitter" "$wlocal" | grep -o 'hp=[^ ]* word=[^ ]* inFlight=[^ ]*')"
+	fi
+}
+
 npccombat_way() {
-	local runner=$1 hitter=$2 want=${3:-creature} label="npccombat: the $2 hits the $1's ${3:-creature}" rid hid foes key rlocal wlocal kind hp0 w0 sent0 applied0 in0 kills0 rc
+	local runner=$1 hitter=$2 want=${3:-creature} label="npccombat: the $2 hits the $1's ${3:-creature}" rid hid foes key rlocal wlocal kind hp0 w0 sent0 applied0 in0 kills0 rc own0
 	section "$label"
 	rid=$(field player "$(dc "$runner" 'session status')"); hid=$(field player "$(dc "$hitter" 'session status')")
 	if ! is_num "$rid" || ! is_num "$hid"; then rig_broken game "$label" "no player ids (runner '$rid', hitter '$hid')"; return; fi
@@ -287,6 +315,7 @@ npccombat_way() {
 			fail "$label: the $runner still runs it (its player fights it: the hits took nothing over)" "the $runner's $(_combat_one "$runner" "$rlocal" | cut -c1-200)"
 			npccombat_putback "$runner" "$hitter" "$rlocal"; return
 		fi
+		npccombat_own "$runner" "$hitter" "$rlocal" "$wlocal" "$label" || { npccombat_putback "$runner" "$hitter" "$rlocal"; return; }
 	elif combat_below "$(_combat_hp "$hitter" "$wlocal")" "$w0"; then
 		fail "$label: the hit on the copy is sent" "the copy's hp $w0 -> $(_combat_hp "$hitter" "$wlocal") in the $hitter's game, but no hit went (hitsSent $sent0): the runner never hears of it"
 	else
@@ -469,11 +498,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the step, both games faked: the runner's NPC and the hitter's copy, each cast taking 0.1 off both, the kill and the
 	# raise as the plugin does them. FK_MODE: ok (all works), nosend (the copy takes hits, none is sent), miss (no cast
 	# hits), noapply (sent, never applied), nokill (the copy dies, the runner's NPC does not), essential (every foe is),
-	# nofight (startcombat never starts a fight), taken (the hits take the NPC over), refused (the console refuses every cast).
+	# nofight (startcombat never starts a fight), taken (the hits take the NPC over), refused (the console refuses every cast),
+	# noown (the runner's own blow dealt but never said as one).
 	fake_fight() {
 		FK=$d/fk.$RANDOM; mkdir -p "$FK"; echo 1.000 > "$FK/rhp"; echo 1.000 > "$FK/whp"; echo 0 > "$FK/dead"; echo 0 > "$FK/killer"
 		echo 0 > "$FK/sent"; echo 0 > "$FK/applied"; echo 0 > "$FK/in"; echo 0 > "$FK/kills"; echo 0 > "$FK/combat"; echo 1 > "$FK/owner"; FK_MODE=$1
-		echo 0 > "$FK/gb"; echo 0 > "$FK/tb"
+		echo 0 > "$FK/gb"; echo 0 > "$FK/tb"; echo 0 > "$FK/own"
 		fk_line() {  # fk_line <who> <id>: the one NPC's line, in that game
 			local hp dead killer ess=0; [ "$FK_MODE" = essential ] && ess=1
 			dead=$(cat "$FK/dead"); killer=$(cat "$FK/killer")
@@ -485,7 +515,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		dc() { case "$2" in
 			'npcs list') if [ "$1" = host ]; then echo "$RUN_LIST"; else echo "$SEE_LIST"; fi ;;
 			'npcs '*) fk_line "$1" "${2#npcs }" ;;
-			npcs) if [ "$1" = host ]; then echo "hitsInApplied=$(cat "$FK/in") hitsLost=0"; else echo "hitsSent=$(cat "$FK/sent") hitsApplied=$(cat "$FK/applied") copyKills=$(cat "$FK/kills") hitsLost=0 givenBack=$(cat "$FK/gb") takenBack=$(cat "$FK/tb")"; fi ;;
+			npcs) if [ "$1" = host ]; then echo "hitsInApplied=$(cat "$FK/in") hitsLost=0 ownBlowsSaid=$(cat "$FK/own")"; else echo "hitsSent=$(cat "$FK/sent") hitsApplied=$(cat "$FK/applied") copyKills=$(cat "$FK/kills") hitsLost=0 givenBack=$(cat "$FK/gb") takenBack=$(cat "$FK/tb")"; fi ;;
 			'session status') if [ "$1" = host ]; then echo 'player=1'; else echo 'player=2'; fi ;;
 			where) echo 'cell=00000000 world=0000003C pos=(100,200,0) modal=0' ;;
 			# the hitter's console on its copy: set back, and counted (as the plugin does), unless the mode keeps it
@@ -495,6 +525,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				fi
 				local h; h=$(awk -v d="${2##* }" -v r="$(cat "$FK/rhp")" 'BEGIN { printf "%.3f", r - d / 200 }'); fk_set rhp "$h"; fk_set whp "$h"; echo ran ;;
 			*player.cast*)
+				if [ "$1" = host ]; then  # the runner's own blow: dealt there, shown in the copy, said unless the mode keeps it
+					fk_sub rhp 0.1; fk_sub whp 0.1; [ "$FK_MODE" = noown ] || fk_set own $(($(cat "$FK/own") + 1)); echo ran; return
+				fi
 				[ "$FK_MODE" = miss ] && { echo ran; return; }
 				[ "$FK_MODE" = refused ] && { echo "error: the game refused it: it did not compile (a missing or unknown parameter: see its console)"; return; }
 				[ "$FK_MODE" = taken ] && fk_set owner 2
@@ -517,16 +550,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fk$RANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null; npccombat_way host vm >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}
-	t "way: all of it works" "$(fake_fight ok)" "PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS "
+	t "way: all of it works" "$(fake_fight ok)" "PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS "
+	t "way: a runner's own blow dealt but never said as one fails (TLA+ NpcBlow F7)" "$(fake_fight noown)" "PASS PASS PASS PASS PASS PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS PASS "
 	t "way: a copy that takes the hit and sends none fails" "$(fake_fight nosend)" "PASS PASS PASS FAIL FAIL "
 	t "way: a cast that never hits is the scene's (RIG), not the mod's" "$(fake_fight miss)" "PASS PASS PASS RIG "
 	t "way: a cast the console refuses is the rig's at once (RIG), no casts waited out" "$(fake_fight refused)" "PASS PASS PASS RIG "
-	t "way: a hit never applied fails" "$(fake_fight noapply)" "PASS PASS PASS PASS FAIL FAIL PASS FAIL "
-	t "way: a runner's NPC that never dies of the hits fails" "$(fake_fight nokill)" "PASS PASS PASS PASS PASS PASS PASS FAIL "
+	t "way: a hit never applied fails" "$(fake_fight noapply)" "PASS PASS PASS PASS FAIL FAIL PASS PASS FAIL FAIL "
+	t "way: a runner's NPC that never dies of the hits fails" "$(fake_fight nokill)" "PASS PASS PASS PASS PASS PASS PASS PASS PASS FAIL "
 	# keepdrop, keepgain: the copy kept off its runner's word fails the next leg that reads its word too (the set-back legs
 	# now run before the first hit, on a living NPC)
-	t "way: a copy that keeps a drop no hit explains fails (a double blow)" "$(fake_fight keepdrop)" "PASS FAIL PASS PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS PASS "
-	t "way: a copy that keeps a gain no runner said fails (heal on hit)" "$(fake_fight keepgain)" "PASS PASS FAIL PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS PASS "
+	t "way: a copy that keeps a drop no hit explains fails (a double blow)" "$(fake_fight keepdrop)" "PASS FAIL PASS PASS PASS FAIL PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS "
+	t "way: a copy that keeps a gain no runner said fails (heal on hit)" "$(fake_fight keepgain)" "PASS PASS FAIL PASS PASS FAIL PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS "
 	t "way: only essential NPCs is a WARN" "$(fake_fight essential)" "WARN "
 	t "way: an NPC that never fights its runner's player is the scene's (RIG)" "$(fake_fight nofight)" "RIG "
 	t "way: hits that take the NPC over from its fighting runner fail" "$(fake_fight taken)" "PASS PASS PASS PASS PASS PASS FAIL "

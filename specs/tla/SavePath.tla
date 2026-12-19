@@ -39,7 +39,7 @@ CONSTANTS
     MaxLoads,    \* loads in a run
     MaxUnloads,  \* cell unloads in a run (our player travels away from a stand-in)
     Rides,       \* TRUE: a friend may ride, so its stand-in sits on a mount
-    Fixes        \* suggested fixes (README): a subset of {"flagfirst"}; {} is the code as it is
+    Fixes        \* fixes (README): a subset of {"flagfirst", "unloadflag"}; {} is the code as it was
 
 Ids == 1..MaxIds
 NoId == 0
@@ -49,12 +49,14 @@ VARIABLES
     standIn,   \* standIn[p]: p's current stand-in (RemotePlayers' players[p].standInId), NoId: none
     lost,      \* ids put by with an unloaded cell (Retire::Lost), sent out when they come back
     book,      \* ids given the temporary flag for the last save (ThroughSave::Book), until the next frame
+    det,       \* ids whose actor is in a cell that is not attached (our player left it): the cell may unload
+    dbook,     \* fix "unloadflag": ids given the temporary flag while their cell is detached (RemotePlayers' detached book)
     saved,     \* the actors the last save holds (records of SavedRec)
     cosave,    \* the ids its co-save names (takenForSave)
     haveSave,  \* a save was made
     saves, loads, unloads
 
-vars == <<obj, standIn, lost, book, saved, cosave, haveSave, saves, loads, unloads>>
+vars == <<obj, standIn, lost, book, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
 (* st: "free" (no actor under the id), "live" (in a loaded cell), "cell" (put by with an unloaded cell);
    copy: it stands on the run-time copy of its preset (its friend's face), FALSE: on the preset itself;
@@ -72,6 +74,8 @@ TypeOK ==
     /\ standIn \in [Players -> Ids \cup {NoId}]
     /\ lost \subseteq Ids
     /\ book \subseteq Ids
+    /\ det \subseteq Ids
+    /\ dbook \subseteq Ids
     /\ saved \subseteq SavedRec
     /\ cosave \subseteq Ids
     /\ haveSave \in BOOLEAN
@@ -86,6 +90,7 @@ Current(i) == \E p \in Players : standIn[p] = i
 Init ==
     /\ obj = [i \in Ids |-> Free]
     /\ standIn = [p \in Players |-> NoId]
+    /\ det = {} /\ dbook = {}
     /\ lost = {} /\ book = {} /\ saved = {} /\ cosave = {} /\ haveSave = FALSE
     /\ saves = 0 /\ loads = 0 /\ unloads = 0
 
@@ -94,9 +99,9 @@ Init ==
 (* TakeFlagsOff: the flag off each kept form still there (TakeBack compares the form under the id). *)
 FlagsOff ==
     /\ book # {}
-    /\ obj' = [i \in Ids |-> [obj[i] EXCEPT !.flag = FALSE]]
+    /\ obj' = [i \in Ids |-> [obj[i] EXCEPT !.flag = (i \in dbook)]]   \* the detached book's keep theirs
     /\ book' = {}
-    /\ UNCHANGED <<standIn, lost, saved, cosave, haveSave, saves, loads, unloads>>
+    /\ UNCHANGED <<standIn, lost, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
 (* p's stand-in handle (players[p].standIn, an ActorHandle) still names its actor: the same actor, in the world,
    not on its way out. A handle never names another actor made later under the same id. *)
@@ -116,7 +121,7 @@ Place(p, i) ==
     /\ obj' = [obj EXCEPT ![i] = [Free EXCEPT !.st = "live", !.p = p, !.copy = TRUE]]
     /\ standIn' = [standIn EXCEPT ![p] = i]
     /\ lost' = lost \ {i}   \* Lost::Judge: an id now held by a current stand-in is not ours to send out
-    /\ UNCHANGED <<book, saved, cosave, haveSave, saves, loads, unloads>>
+    /\ UNCHANGED <<book, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
 (* TakeAway (RemotePlayers.cpp): the friend left, travelled, or the session ended. The same actor still there
    goes to the graveyard; one no longer there is remembered as lost. *)
@@ -132,7 +137,7 @@ Leave(p) ==
     /\ obj' = TakeAwayObj(p)
     /\ lost' = TakeAwayLost(p)
     /\ standIn' = [standIn EXCEPT ![p] = NoId]
-    /\ UNCHANGED <<book, saved, cosave, haveSave, saves, loads, unloads>>
+    /\ UNCHANGED <<book, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
 (* The stand-in's handle no longer names it (its cell unloaded, or the flagged actor was let go of): the frame's
    "gone from the world" check, TakeAway's other branch, lost.Add. *)
@@ -142,7 +147,7 @@ NoticeGone(p) ==
     /\ ~Holds(p)
     /\ lost' = lost \cup {standIn[p]}
     /\ standIn' = [standIn EXCEPT ![p] = NoId]
-    /\ UNCHANGED <<obj, book, saved, cosave, haveSave, saves, loads, unloads>>
+    /\ UNCHANGED <<obj, book, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
 (* Tend(false), one grave's step: the ride first (Riding::Release until free, or LEAVE_WAIT_OTHERS over: kGo
    while still on), then Retire::Next: disabled, then (a second and 30 ticks later, its 3D gone) given its
@@ -156,13 +161,35 @@ GraveStep(i) ==
                  ELSE IF ~obj[i].dis
                       THEN [obj[i] EXCEPT !.rideFree = TRUE, !.dis = TRUE, !.ride = FALSE]
                       ELSE [obj[i] EXCEPT !.del = TRUE, !.copy = FALSE]]
-    /\ UNCHANGED <<standIn, lost, book, saved, cosave, haveSave, saves, loads, unloads>>
+    /\ UNCHANGED <<standIn, lost, book, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
 (* The engine frees a deleted actor; the graveyard lets go of it (gone, deleted: not lost). *)
 FreeDeleted(i) ==
     /\ obj[i].st = "live" /\ obj[i].del
     /\ obj' = [obj EXCEPT ![i] = Free]
+    /\ det' = det \ {i}
+    /\ dbook' = dbook \ {i}   \* the detached book drops a form no longer under its id (TakeBackIf: gone)
     /\ UNCHANGED <<standIn, lost, book, saved, cosave, haveSave, saves, loads, unloads>>
+
+(* Fix "unloadflag" (RemotePlayers' KeepDetachedOut, each frame after TakeFlagsOff): an actor of ours whose cell is
+   detached gets the temporary flag (ThroughSave::KeptOutWhileDetached; AddChange +616CE0 adds no record for it,
+   RemoveChanges +617030 drops the one it has), so an unload takes it with nothing left of it (+64DAB0). *)
+KeepDetached(i) ==
+    /\ "unloadflag" \in Fixes
+    /\ book = {} /\ ~Stale
+    /\ i \in det /\ i \notin dbook
+    /\ obj[i].st = "live" /\ ~obj[i].del /\ ~obj[i].flag
+    /\ obj' = [obj EXCEPT ![i].flag = TRUE]
+    /\ dbook' = dbook \cup {i}
+    /\ UNCHANGED <<standIn, lost, book, det, saved, cosave, haveSave, saves, loads, unloads>>
+
+(* And its flag off once its cell is attached again (our player came back before it unloaded); a form no longer
+   there leaves the book (TakeBackIf: gone). *)
+GiveBackDetached(i) ==
+    /\ i \in dbook /\ i \notin det
+    /\ obj' = IF obj[i].st = "live" THEN [obj EXCEPT ![i].flag = FALSE] ELSE obj
+    /\ dbook' = dbook \ {i}
+    /\ UNCHANGED <<standIn, lost, book, det, saved, cosave, haveSave, saves, loads, unloads>>
 
 (* ---- the engine and the friends ---- *)
 
@@ -172,25 +199,43 @@ Mount(i) ==
     /\ Rides
     /\ obj[i].st = "live" /\ ~obj[i].grave /\ ~obj[i].ride /\ Current(i)
     /\ obj' = [obj EXCEPT ![i].ride = TRUE]
-    /\ UNCHANGED <<standIn, lost, book, saved, cosave, haveSave, saves, loads, unloads>>
+    /\ UNCHANGED <<standIn, lost, book, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
 Dismount(i) ==
     /\ obj[i].st = "live" /\ obj[i].ride
     /\ obj' = [obj EXCEPT ![i].ride = FALSE]
-    /\ UNCHANGED <<standIn, lost, book, saved, cosave, haveSave, saves, loads, unloads>>
+    /\ UNCHANGED <<standIn, lost, book, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
-(* Our player travels away: the actor's cell unloads (+2DC620). Put by with the cell's changes, unless it holds
-   the temporary flag (+64DAB0: then it is not, and is gone). A grave whose actor is gone is let go of and
-   remembered as lost (Tend: "gone before it was deleted"). *)
-CellUnload(i) ==
+(* Our player travels away: the actor's cell is detached (no longer in the loaded area), and may unload. *)
+Detach(i) ==
     /\ unloads < MaxUnloads
+    /\ obj[i].st = "live" /\ ~obj[i].del /\ i \notin det
+    /\ det' = det \cup {i}
+    /\ unloads' = unloads + 1
+    /\ UNCHANGED <<obj, standIn, lost, book, dbook, saved, cosave, haveSave, saves, loads>>
+
+(* Our player comes back before it unloads: attached again. *)
+Reattach(i) ==
+    /\ i \in det /\ obj[i].st = "live"
+    /\ det' = det \ {i}
+    /\ UNCHANGED <<obj, standIn, lost, book, dbook, unloads, saved, cosave, haveSave, saves, loads>>
+
+(* The detached cell unloads (+2DC620). Put by with the cell's changes, unless it holds the temporary flag
+   (+64DAB0: then it is not, and is gone). A grave whose actor is gone is let go of and remembered as lost
+   (Tend: "gone before it was deleted"). With fix "unloadflag" a frame runs between the detach and the unload, so
+   KeepDetached comes first. Assumed, not read: an unload in the same frame as its detach would keep it with the
+   cell as before (rig-checked next round). *)
+CellUnload(i) ==
+    /\ i \in det
     /\ obj[i].st = "live" /\ ~obj[i].del
+    /\ "unloadflag" \in Fixes => (i \in dbook \/ obj[i].flag)
     /\ obj' = [obj EXCEPT ![i] =
                  IF obj[i].flag THEN Free
                  ELSE [obj[i] EXCEPT !.st = "cell", !.grave = FALSE, !.ride = FALSE, !.dis = FALSE, !.rideFree = TRUE]]
     /\ lost' = IF obj[i].grave THEN lost \cup {i} ELSE lost
-    /\ unloads' = unloads + 1
-    /\ UNCHANGED <<standIn, book, saved, cosave, haveSave, saves, loads>>
+    /\ det' = det \ {i}
+    /\ dbook' = dbook \ {i}
+    /\ UNCHANGED <<standIn, book, unloads, saved, cosave, haveSave, saves, loads>>
 
 (* Its cell loads again: the actor is made again under its id. One the lost list names is sent out at once
    (SendOutReturned, Lost::Judge kBack); a current stand-in is its friend's again (held: kNotOurs). *)
@@ -201,7 +246,7 @@ CellLoad(i) ==
                                  THEN Out([obj[i] EXCEPT !.st = "live"])
                                  ELSE [obj[i] EXCEPT !.st = "live"]]
     /\ lost' = lost \ {i}
-    /\ UNCHANGED <<standIn, book, saved, cosave, haveSave, saves, loads, unloads>>
+    /\ UNCHANGED <<standIn, book, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
 (* ---- a save: BeforeSave, the engine's write, the co-save (one step: no frame runs between them) ---- *)
 
@@ -211,7 +256,7 @@ Stays(o, i) == o[i].st = "live" /\ ~o[i].grave /\ ~o[i].del /\ ~o[i].dis /\ ~o[i
 
 Save ==
     /\ saves < MaxSaves
-    /\ LET o0 == [i \in Ids |-> [obj[i] EXCEPT !.flag = FALSE]]                     \* TakeFlagsOff
+    /\ LET o0 == [i \in Ids |-> [obj[i] EXCEPT !.flag = (i \in dbook)]]   \* TakeFlagsOff (the detached book keeps its flags)
            cur == {standIn[p] : p \in {q \in Players : Holds(q)}}
            gone == {standIn[p] : p \in {q \in Players : standIn[q] # NoId /\ ~Holds(q)}}
            stay == {i \in cur : Stays(o0, i)}                                          \* kept: flagged below
@@ -240,7 +285,7 @@ Save ==
           /\ standIn' = [p \in Players |-> IF Holds(p) /\ standIn[p] \in stay THEN standIn[p] ELSE NoId]
     /\ haveSave' = TRUE
     /\ saves' = saves + 1
-    /\ UNCHANGED <<loads, unloads>>
+    /\ UNCHANGED <<det, dbook, loads, unloads>>
 
 (* ---- a load of the last save: ForgetStandIns (kPreLoadGame), the engine's read, AfterLoad ---- *)
 Load ==
@@ -260,6 +305,8 @@ Load ==
           /\ lost' = {i \in cosave : o0[i].st # "live"}
     /\ standIn' = [p \in Players |-> NoId]
     /\ book' = {}
+    /\ det' = {}
+    /\ dbook' = {}   \* ForgetStandIns: KeepDetachedOut(true) lets go of every one
     /\ loads' = loads + 1
     /\ UNCHANGED <<saved, cosave, haveSave, saves, unloads>>
 
@@ -268,6 +315,7 @@ Next ==
     \/ \E p \in Players, i \in Ids : Place(p, i)
     \/ \E p \in Players : Leave(p) \/ NoticeGone(p)
     \/ \E i \in Ids : GraveStep(i) \/ FreeDeleted(i) \/ Mount(i) \/ Dismount(i) \/ CellUnload(i) \/ CellLoad(i)
+    \/ \E i \in Ids : Detach(i) \/ Reattach(i) \/ KeepDetached(i) \/ GiveBackDetached(i)
     \/ Save
     \/ Load
 

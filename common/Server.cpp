@@ -1390,11 +1390,14 @@ void Server::Run()
 					(void)drops.Keep(a_peer.playerId, claim->dropId);
 					break;
 				case C::kTake:
-					if (const auto gone = drops.Take(a_peer.playerId, claim->dropId)) {
+					// Each answer echoes the claim's number of its world (ClaimDrop::nonce): the claimer picks up only a
+					// grant of a claim it made since its last load (DropRules::AnswersClaim).
+					if (auto gone = drops.Take(a_peer.playerId, claim->dropId)) {
+						gone->nonce = claim->nonce;
 						broadcast(Protocol::Encode(*gone), true, nullptr);
 					} else {
 						// Taken already (or never lying): the claimer alone hears who has it, so it stops asking.
-						send(a_key, Protocol::Encode(Protocol::DropGone{ claim->dropId, drops.TakerOf(claim->dropId) }), true);
+						send(a_key, Protocol::Encode(Protocol::DropGone{ claim->dropId, drops.TakerOf(claim->dropId), claim->nonce }), true);
 					}
 					break;
 				case C::kGiveBack:
@@ -1653,16 +1656,39 @@ void Server::Run()
 			if (const auto msg = Protocol::DecodeNpcHitAnswers(a_data)) {
 				const auto                                       now = Clock::now();
 				std::map<std::uint32_t, Protocol::NpcHitAnswers> toHitters;
+				// A blow the last runner dealt after it lost the NPC, to the runner now as the hitter's hit (NpcFates::
+				// RouteAnswer): by runner, then by hitter.
+				std::map<std::uint32_t, std::map<std::uint32_t, Protocol::NpcHits>> passOn;
 				std::size_t                                      refused = 0;
+				std::size_t                                      passed = 0;
 				for (const auto& answer : msg->answers) {
-					if (answer.hitter == a_peer.playerId) {
-						continue;
-					}
-					if (!npcs.Runs(a_peer.playerId, answer.key) && !fates.RanLately(answer.key, a_peer.playerId, now)) {
+					const auto owner = npcs.Owner(answer.key);
+					const auto route = fates.RouteAnswer(a_peer.playerId, owner, answer, now);
+					if (route.refused) {
 						++refused;
 						continue;
 					}
-					toHitters[answer.hitter].answers.push_back(answer);
+					if (route.toHitter) {
+						toHitters[answer.hitter].answers.push_back(answer);
+					}
+					if (route.passOn && peerOf(owner)) {
+						auto& hits = passOn[owner][answer.hitter];
+						hits.hitter = answer.hitter;
+						if (hits.hits.size() < Protocol::MAX_NPC_HITS) {
+							hits.hits.push_back(*route.passOn);
+							++passed;
+						}
+					}
+				}
+				for (const auto& [runner, byHitter] : passOn) {
+					if (const auto to = peerOf(runner)) {
+						for (const auto& [hitter, hits] : byHitter) {
+							send(*to, Protocol::Encode(hits), true);
+						}
+					}
+				}
+				if (passed != 0) {
+					log(std::format("server: {} blow(s) player {} dealt after it lost the NPC(s) passed on to their runner now", passed, a_peer.playerId));
 				}
 				if (refused != 0 && !a_peer.toldAnswersDropped) {
 					a_peer.toldAnswersDropped = true;

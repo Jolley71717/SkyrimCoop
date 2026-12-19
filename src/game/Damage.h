@@ -28,6 +28,11 @@ namespace Damage
 	// game (its hook was refused), so a drop is judged by its hit event (CopyHealth).
 	[[nodiscard]] std::optional<CopyHealth::OurDamage> TakeOurs(RE::FormID a_copy);
 
+	// What our player took from an NPC this game runs since the last call, in points of health (main thread; 0: none, or
+	// not counted). The engine dealt it there and it shows in the NPC's health; NpcSync says it as our own blow too (an
+	// applied answer of ours), so a takeover in that moment passes it on to the new runner (NpcFates::RouteAnswer).
+	[[nodiscard]] float TakeOursOnRun(RE::FormID a_npc);
+
 	// Whether this thread is in an effect's change of a value, and whether our player cast that effect: what a loss or a
 	// kill now is of.
 	[[nodiscard]] bool InEffect();

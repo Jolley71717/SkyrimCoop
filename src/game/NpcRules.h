@@ -591,12 +591,23 @@ namespace NpcRules
 	// A spawn's copy that lies dead here (a summoned or commanded dragon, shot down) is kept, though its runner sends no
 	// more states for it, while our player is in its space within MIRROR_WITHIN of it, for at most SPAWN_BODY_KEEP. Its own
 	// death scripts run here as a load-order NPC's body's do (a dragon's soul absorbed once our player comes near, its skin
-	// turned to bones; docs/DESIGN.md, "Dragon souls and word walls"), and taking it away would cut them off.
+	// turned to bones; docs/DESIGN.md, "Dragon souls and word walls"), and taking it away would cut them off. And while our
+	// player's container menu shows it (a_inOurMenu: LootSync's menu holder), however long or far: taken away under the
+	// open menu, the takes after it named a container no longer there (the TLA+ spec KillLoot, finding F3).
 	inline constexpr auto SPAWN_BODY_KEEP = std::chrono::seconds{ 300 };
 
-	[[nodiscard]] inline bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, Clock::duration a_deadFor)
+	[[nodiscard]] inline bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, Clock::duration a_deadFor, bool a_inOurMenu = false)
 	{
-		return a_dead && a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN && a_deadFor < SPAWN_BODY_KEEP;
+		return a_dead && (a_inOurMenu || (a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN && a_deadFor < SPAWN_BODY_KEEP));
+	}
+
+	// A spawn's copy placed here blocked to activation (a living one is nothing to say to here) has the block lifted once it
+	// lies dead, to be searched. Should it live again (raised in its runner's game, then here: CopyHealth's kRevive), the
+	// block goes back on at once: else our player could talk to it, pickpocket it or open its inventory as a container
+	// (the TLA+ spec KillLoot, finding F5). a_opened: its block was lifted as a body.
+	[[nodiscard]] constexpr bool BlocksAgain(bool a_opened, bool a_deadNow)
+	{
+		return a_opened && !a_deadNow;
 	}
 
 	// ---- its gear ----

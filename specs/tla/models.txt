@@ -9,6 +9,7 @@ SavePath_Calm.cfg        SavePath   10  pass
 SavePath_Ride.cfg        SavePath   10  violates NoRuntimeBaseSaved
 SavePath_FixRide.cfg     SavePath   10  pass
 SavePath_Unload.cfg      SavePath   10  violates NoRuntimeBaseSaved
+SavePath_FixUnload.cfg   SavePath   20  pass
 SavePath_Lost.cfg        SavePath   20  pass
 # DeathLoad (SaveGuard's pick of the save a death reloads)
 DeathLoad_Calm.cfg       DeathLoad  5   pass

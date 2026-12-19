@@ -405,15 +405,22 @@ namespace SitRules
 				}
 				ResetRounds();
 				enterSince.reset();
+				seatedSince.reset();
 				return Out(a_facts.state, a_now);
 			}
 			outSince.reset();
-			standTried = false;
-			outQuicks = 0;
-			freed = false;
+			// Its out-tries are kept while its runner stands (none wanted): one let go of (kFree) after the ways out failed
+			// is left alone though its own AI sits it again and gets it up, never stood and quick-stopped without end (the
+			// TLA+ spec SeatLoop, finding F9). They start over once its runner sits.
+			if (a_facts.wanted) {
+				standTried = false;
+				outQuicks = 0;
+				freed = false;
+			}
 			if (!a_facts.wanted) {
 				ResetRounds();
 				enterSince.reset();
+				seatedSince.reset();
 				givenUp = false;
 				stallFreed = false;
 				rounds = 0;
@@ -424,12 +431,15 @@ namespace SitRules
 					seatedSince = a_now;
 					seatedBy = tried;
 					++seats;
+					// Each seat counts as a round: the rounds start over only when its runner's sit changes (Furniture
+					// makes a new Seat, or none is wanted), never as it is seen in. One its own AI gets up from the seat
+					// each time is put back MAX_ROUNDS times at most, then left standing by it, never in and out of the
+					// seat without end (the TLA+ spec SeatLoop, finding F8).
+					ResetRounds();
+					EndRound(a_now);
+					nextRound.reset();
 				}
-				ResetRounds();
 				enterSince.reset();
-				rounds = 0;
-				givenUp = false;
-				stallFreed = false;
 				return Act::kNone;
 			}
 			seatedSince.reset();

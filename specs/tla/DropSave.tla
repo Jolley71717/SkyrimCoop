@@ -109,10 +109,11 @@ Server(g) ==
 
 (* g hears the server (DropSync Gone, Placed). A grant to us of a drop our list has, not granted already:
    picked up at once with our copy there (Pick), given back with none. The code asks nothing of our claims
-   (claims.Answered only). Fix "claimedonly": a claim carries its game's load count (a nonce the grant echoes);
-   a grant answering no claim of ours made since our last load (one from before the load, or the record's
-   reconcile) is not picked up and not given back: off our list, our copy removed (the load's record settles
-   it). Taken by another (or a grant to us of a drop our list lacks): off our list, our copy removed. *)
+   (claims.Answered only). Fix "claimedonly" (DropRules HeardGone): a claim carries its game's world number, one more
+   at each load (ClaimDrop's nonce, echoed by the server's kDropGone; the record's reconcile echoes 0); a grant
+   to us answering no claim of ours made since our last load (AnswersClaim) is not picked up and not given back:
+   off our list, our copy removed (the load's record settles it), and a claim of ours made since still waits
+   (EndsClaim). A grant to another ends our claim. Taken by another (or a grant to us of a drop our list lacks): off our list, our copy removed. *)
 Hear(g) ==
     /\ s2c[g] # <<>>
     /\ LET m == Head(s2c[g])
@@ -123,7 +124,7 @@ Hear(g) ==
        /\ IF m.k = "placed"
           THEN /\ lyingAt' = [lyingAt EXCEPT ![g] = TRUE]
                /\ UNCHANGED <<copy, grant, inv, c2s, claimed>>
-          ELSE /\ claimed' = IF ~fix \/ ours THEN [claimed EXCEPT ![g] = FALSE] ELSE claimed   \* claims.Answered
+          ELSE /\ claimed' = IF ~fix \/ ours \/ m.t # g THEN [claimed EXCEPT ![g] = FALSE] ELSE claimed   \* claims.Answered (DropRules EndsClaim)
                /\ IF m.t = g /\ ~grant[g] /\ lyingAt[g] /\ (fix => ours)
                   THEN /\ lyingAt' = [lyingAt EXCEPT ![g] = FALSE]
                        /\ IF copy[g]
