@@ -50,6 +50,22 @@ menu.keys = Strzałki: ruch    Enter: wybierz    Esc: wstecz
 menu.keys_pad = Krzyżak: ruch    A: wybierz    B: wstecz
 menu.keys_typing = Pisz    Enter: gotowe    Esc: anuluj
 menu.keys_press = Naciśnij nowy klawisz    Esc: anuluj
+menu.together = Zacznij od nowa ze znajomymi
+menu.together.what = Hostuj nową grę od samego początku. Znajomi dołączają tutaj, a każda gra zaczyna wstęp razem.
+menu.room = Poczekalnia
+menu.room.what = Kto jest we wspólnej nowej grze i kto jest gotowy.
+menu.room.body = Każdy, kto tu dołączy, zaczyna nową grę razem z tobą. Host ją rozpoczyna, gdy wszyscy są gotowi.
+menu.room.started = Nowa gra się zaczyna...
+menu.room.member = Gracz w poczekalni.
+menu.ready = Jestem gotowy
+menu.ready.what = Zgłoś, że jesteś gotowy. Wybierz ponownie, aby to cofnąć.
+menu.start = Rozpocznij nową grę
+menu.start.what = Każda gra w poczekalni zaczyna wstęp w tej samej chwili.
+menu.start.wait = Wszyscy muszą być gotowi, zanim nowa gra się zacznie.
+value.ready = Gotowy
+value.waiting = Niegotowy
+value.host = Gospodarz
+gather.wait = Czekanie, aż znajomi dołączą ({there} z {all} jest na miejscu).
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = Wł.

@@ -50,6 +50,22 @@ menu.keys = Flèches : bouger    Entrée : choisir    Échap : retour
 menu.keys_pad = Croix : bouger    A : choisir    B : retour
 menu.keys_typing = Tapez    Entrée : terminé    Échap : annuler
 menu.keys_press = Appuyez sur la nouvelle touche    Échap : annuler
+menu.together = Nouvelle partie entre amis
+menu.together.what = Hébergez une nouvelle partie depuis le tout début. Vos amis vous rejoignent ici, et chaque jeu commence l'introduction ensemble.
+menu.room = Salle d'attente
+menu.room.what = Qui participe à la nouvelle partie commune, et qui est prêt.
+menu.room.body = Tous ceux qui vous rejoignent ici commencent la nouvelle partie avec vous. L'hôte la lance quand tout le monde est prêt.
+menu.room.started = La nouvelle partie commence...
+menu.room.member = Un joueur dans la salle d'attente.
+menu.ready = Je suis prêt
+menu.ready.what = Indiquez que vous êtes prêt. Sélectionnez-le à nouveau pour l'annuler.
+menu.start = Lancer la nouvelle partie
+menu.start.what = Chaque jeu de la salle commence l'introduction en même temps.
+menu.start.wait = Tout le monde doit être prêt avant de lancer la nouvelle partie.
+value.ready = Prêt
+value.waiting = Pas prêt
+value.host = Hôte
+gather.wait = En attente de vos amis ({there} sur {all} sont là).
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = Oui

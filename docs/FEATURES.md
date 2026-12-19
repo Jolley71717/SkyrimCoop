@@ -356,6 +356,10 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's opening rule (its Vault 111), with Skyrim's Helgen quest and the start room of the alternate-start mods most players use.
 
+**Starting together.** Friends can also start a new game together from the main menu: a waiting room, the host's start in every game at once, and the Helgen opening played in each game, held in step where everyone gathers: the cart (with a seat for every friend, however many), the making of characters at the gate (those done wait for the rest), the execution.
+
+*How:* [DESIGN.md](DESIGN.md), "Start new with friends": gathering points as data, each game's scene phase held by the engine's own end check, never another game's stage set. Written for the room, the cart and the gate; not seen in a game yet.
+
 **The menu.** A menu in the game: host, invite, join a friend, who is here, the host's rules, compare mods. Until it exists, hosting and inviting are an ini setting and the console.
 
 *How:* Skyrim's menus are Flash files in ActionScript 2, built from source by the workflows; no compiled file is committed.

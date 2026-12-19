@@ -4,6 +4,7 @@
 #include "Text.h"
 #include "game/LocalPlayer.h"
 #include "game/MenuModel.h"
+#include "game/NewGame.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
 
@@ -323,6 +324,7 @@ namespace Menu
 			world.asking = steamBy != Clock::time_point{};
 			world.notice = Session::Problem();
 			world.settings = Config::Saved();
+			world.room = NewGame::Room();
 			return world;
 		}
 
@@ -430,6 +432,15 @@ namespace Menu
 				if (std::string why; !Session::Host(why)) {
 					logs::warn("Menu: hosting failed: {}", why);
 				}
+				break;
+			case Kind::kTogether:
+				NewGame::Together();
+				break;
+			case Kind::kReady:
+				NewGame::Ready(a_command.value == "true");
+				break;
+			case Kind::kStartTogether:
+				NewGame::StartTogether();
 				break;
 			case Kind::kInvite:
 				if (!Steam::OpenInviteDialog()) {
@@ -636,7 +647,7 @@ namespace Menu
 			for (const auto& row : shown.rows) {
 				rows += std::format("{}{}{}{}", rows.empty() ? "" : ",", row.id, row.enabled ? "" : "(off)", row.personal || row.value.empty() ? std::string{} : ":" + row.value);
 			}
-			constexpr std::array PAGES{ "main"sv, "friends"sv, "stop"sv, "settings"sv, "options"sv };
+			constexpr std::array PAGES{ "main"sv, "friends"sv, "stop"sv, "settings"sv, "options"sv, "room"sv };
 			const auto [x, y] = CursorOnStage();
 			const auto controls = RE::PlayerControls::GetSingleton();
 			return std::format("open={} page={} focus={} top={} typing={} waiting={} movie={} titleWidth={} cursor={:.0f},{:.0f} held={} problem={} rows={}", open ? 1 : 0,

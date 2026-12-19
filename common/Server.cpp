@@ -18,6 +18,7 @@
 #include "Redact.h"
 #include "RefBook.h"
 #include "RideBook.h"
+#include "RoomBook.h"
 #include "SitBook.h"
 #include "TalkBook.h"
 #include "Text.h"
@@ -72,6 +73,10 @@ namespace
 		// then, and no player fast travels that often.
 		TokenBucket tripBudget{ 4.0, 0.5 };
 		std::uint64_t tripsDropped = 0;
+		// The waiting room and the gathering points of a new game together (kRoomWord, kRoomStart, kGatherArrived): a player
+		// presses ready, the host start, a game reaches a point a few times in an opening. A burst of 8, then 2 a second;
+		// past it a word is dropped (a game says its state again when it changes).
+		TokenBucket roomBudget{ 8.0, 2.0 };
 		// Heartbeats answered: a burst of twenty, then ten a second (the game sends a few a second at most).
 		TokenBucket heartbeats{ 20.0, 10.0 };
 		// Doors and mechanisms (docs/DESIGN.md, "Doors, locks and mechanisms"): reports of a reference's state, a burst of
@@ -393,6 +398,9 @@ void Server::Run()
 	// What became of the world's traps (common/TrapBook.h), in the table's numbering: a new session starts it empty.
 	TrapBook traps;
 	bool     trapsFullSaid = false;
+	// The waiting room of a new game together and its run's gathering points (common/RoomBook.h): a new session starts it
+	// empty.
+	RoomBook::Book room;
 
 	const auto send = [&](const PeerKey& a_to, const std::vector<std::uint8_t>& a_packet, bool a_reliable) {
 		transports[a_to.first]->Send(a_to.second, a_packet, a_reliable);
@@ -520,6 +528,13 @@ void Server::Run()
 	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why) {
 		log(std::format("server: player {} left ({})", a_peer.playerId, a_why));
 		broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_peer.playerId }), true, &a_key);
+		// Out of the waiting room and its run: a gathering point that waited only for them is let go.
+		for (const auto& state : room.Left(a_peer.playerId)) {
+			broadcast(Protocol::Encode(state), true, &a_key);
+		}
+		if (room.Open()) {
+			broadcast(Protocol::Encode(room.Room()), true, &a_key);
+		}
 		// The NPC they talked with is free for the others.
 		(void)talks.Left(a_peer.playerId);
 		// Their drops still lying go with them: their game puts each back in its world as it leaves the session.
@@ -874,6 +889,12 @@ void Server::Run()
 			sendBodies(a_key, std::move(all), true);
 		}
 		broadcast(Protocol::Encode(Protocol::PlayerJoined{ a_peer.playerId, a_peer.name }), true, &a_key);
+		// In the waiting room (a started run's room: not one of its players). Everyone hears the room while it is open; a
+		// joiner of a closed one hears nothing (a game knows none till told: closed and empty).
+		room.Joined(a_peer.playerId, a_peer.name, a_peer.playerId == hostId);
+		if (room.Open()) {
+			broadcast(Protocol::Encode(room.Room()), true, nullptr);
+		}
 		players = countPlayers();
 		log(std::format("server: player {} joined from {}{} ({} in the session)", a_peer.playerId, transports[a_key.first]->Describe(a_key.second),
 			a_peer.playerId == hostId ? ", the host" : "", countPlayers()));
@@ -1465,6 +1486,37 @@ void Server::Run()
 				}
 				trip->traveller = a_peer.playerId;
 				broadcast(Protocol::Encode(*trip), true, &a_key);
+			}
+			break;
+		case MT::kRoomWord:
+		case MT::kRoomStart:
+		case MT::kGatherArrived:
+			// A new game together (common/RoomBook.h): the host opens the room and starts it, everyone says ready, each game
+			// says the gathering points it reaches. Within one budget; past it the word is dropped.
+			if (!a_peer.roomBudget.Take(Clock::now())) {
+				break;
+			}
+			if (*type == MT::kRoomWord) {
+				if (const auto word = Protocol::DecodeRoomWord(a_data); word && room.Word(a_peer.playerId, *word, a_peer.playerId == hostId)) {
+					broadcast(Protocol::Encode(room.Room()), true, nullptr);
+				}
+			} else if (*type == MT::kRoomStart) {
+				if (Protocol::DecodeRoomStart(a_data)) {
+					if (const auto run = room.Start(a_peer.playerId == hostId)) {
+						log(std::format("server: the host started a new game together (run {}, {} player(s))", *run, room.Runners()));
+						broadcast(Protocol::Encode(room.Room()), true, nullptr);
+						broadcast(Protocol::Encode(Protocol::RoomStart{ *run }), true, nullptr);
+					}
+				}
+			} else if (const auto arrived = Protocol::DecodeGatherArrived(a_data)) {
+				if (const auto state = room.Arrive(a_peer.playerId, *arrived, Clock::now())) {
+					if (state->released) {
+						log(std::format("server: gathering point {} of run {} is let go: everyone is there", state->point, state->run));
+					}
+					broadcast(Protocol::Encode(*state), true, nullptr);
+				} else if (const auto late = room.State(arrived->point); late && arrived->run == room.Run()) {
+					send(a_key, Protocol::Encode(*late), true);  // said again, or after the point was let go: its state, to them
+				}
 			}
 			break;
 		case MT::kNpcClaims:
@@ -2206,6 +2258,12 @@ void Server::Run()
 					break;
 				}
 			}
+		}
+
+		// Gathering points whose wait is over are let go.
+		for (const auto& state : room.Tick(Clock::now())) {
+			log(std::format("server: gathering point {} of run {} is let go: its wait is over", state.point, state.run));
+			broadcast(Protocol::Encode(state), true, nullptr);
 		}
 
 		// A connection that never says hello holds one of the few spare slots: dropped after a while. Its kDisconnect
