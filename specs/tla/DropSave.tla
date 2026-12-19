@@ -116,7 +116,7 @@ Server(g) ==
 Hear(g) ==
     /\ s2c[g] # <<>>
     /\ LET m == Head(s2c[g])
-           ours == claimed[g] /\ m.k = "gone" /\ m.e = Epoch(g)
+           ours == claimed[g] /\ m.k = "gone" /\ m.t = g /\ m.e = Epoch(g)
            fix == "claimedonly" \in Fixes
        IN
        /\ s2c' = [s2c EXCEPT ![g] = Tail(@)]
