@@ -56,7 +56,7 @@ PICKUPS_NEAR=${PICKUPS_NEAR:-150}                    # u: a walk up to a referen
 PICKUPS_WALK=${PICKUPS_WALK:-40}                     # s at most: one walk up to it
 PICKUPS_WALKS=${PICKUPS_WALKS:-3}                    # walks up to one (each after a side step round what stopped the last)
 PICKUPS_TRIES=${PICKUPS_TRIES:-4}                    # references of a sort walked up to in turn before the leg is a RIG
-PICKUPS_RISE=${PICKUPS_RISE:-160}                    # u: one higher or lower than our player is on another level, never walked to
+PICKUPS_RISE=${PICKUPS_RISE:-100}                    # u: one higher or lower than our player (its feet) is on a shelf or another level, never walked to (f12: 160 let in shelf items whose walks stuck at 190-240 u)
 PICKUPS_BOOK_CELLS=${PICKUPS_BOOK_CELLS:-"WarehouseBookshelves RiftenEsbernsVault"}  # tried in turn when the item cell has no book
                                                      # (loose books no one owns, in Skyrim.esm)
 PICKUPS_BOOK_TAKE=${PICKUPS_BOOK_TAKE:-"a x"}        # pad buttons tried in turn for Take in the Book Menu (each only while the
