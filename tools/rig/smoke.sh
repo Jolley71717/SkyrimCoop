@@ -195,6 +195,7 @@ smoke_restore() {
 	local b=$A_OUT/backup w r stamp
 	section "restore"
 	if [ -z "${BACKUP_OK:-}" ]; then warn "restore: nothing to put back" "the run stopped before its backup was whole: it changed nothing on either machine, and leaves them as they are"; return; fi
+	mirror_apart_undo   # steps/mirror.sh: the faces the run set apart put back, in memory
 	forms_restore   # steps/forms.sh: the VM's load order put back if that step left it changed (it closes the VM's game then)
 	for w in host vm; do still $w; done
 	dc vm 'session leave' >/dev/null; dc host 'session leave' >/dev/null; dc host 'steam stophost' >/dev/null

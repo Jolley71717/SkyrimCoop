@@ -282,10 +282,59 @@ mirror_compass() {
 	esac
 }
 
+
+# ---- the rig characters' faces set apart (dev `faces distinct`) ------------------------------------------------------
+# A run starts both games from the main menu with coc: both players are the game's default new character, one face, so
+# (a) would fail every run. Before the session (step_world) each game's player is given a face of its own, in memory
+# only: the VM set 1, the host set 2 (another hair, hair colour, a tint, two sliders and the weight), the 3D built again,
+# the face sent to the friend by the normal path. Put back at the run's end (smoke_restore). The host never saves; the
+# VM saves only its test save ($SAVE_NAME), moved aside at the end, and loads only that save, made in the run after this.
+MIRROR_APART_SETS=${MIRROR_APART_SETS:-"vm:1 host:2"}
+MIRROR_FACE_WAIT=${MIRROR_FACE_WAIT:-30}   # s for a face set apart to reach the friend's stand-in (sent once it holds still)
+# mirror_faces_arrived: each player's face= is its stand-in's in the other game
+mirror_faces_arrived() {
+	local w o
+	mirror_ids || return 1
+	for w in host vm; do
+		o=$(other "$w")
+		[ "$(field face "$(dc "$w" "describe player")")" = "$(field face "$(dc "$o" "describe standin ${MIRROR_ID[$w]}")")" ] || return 1
+	done
+}
+# mirror_apart: each game's player set apart once (again after a game was started anew: its reply says so)
+mirror_apart() {
+	local ws w set r
+	for ws in $MIRROR_APART_SETS; do
+		w=${ws%%:*}; set=${ws#*:}
+		r=$(dc "$w" "faces distinct $set")
+		case $r in
+		distinct*) MIRROR_APART_NOW=1; [ -n "${A_OUT:-}" ] && : >"$A_OUT/faces-apart-$w"
+			healed "faces: the $w's player has a face of its own for the run" "set-up (dev faces distinct $set, in memory): $(grep -o 'face=[^ ]*' <<<"$r") $(grep -o 'hairColor=[^ ]*' <<<"$r") $(grep -o 'tintColors=[^ ]*' <<<"$r") $(grep -o 'weight=[^ ]*' <<<"$r")" ;;
+		*already*) ;;
+		*) warn "faces: the $w's player has a face of its own for the run" "faces distinct $set: ${r:-no reply}: the two rig characters may share a face (the mirror step's check (a) says)" ;;
+		esac
+	done
+}
+# mirror_apart_undo: each face set apart put back (at the run's end)
+mirror_apart_undo() {
+	local w r
+	for w in host vm; do
+		[ -e "${A_OUT:-/nonexistent}/faces-apart-$w" ] || continue
+		r=$(dc "$w" "faces distinct undo")
+		rm -f "$A_OUT/faces-apart-$w"
+		case $r in
+		"put back"*) pass "restore: the $w's player's own face put back" "$(grep -o 'face=[^ ]*' <<<"$r")" ;;
+		*"nothing made distinct"*) say "restore: the $w's player's face: nothing to put back (its game started anew since)" ;;
+		*) warn "restore: the $w's player's own face put back" "faces distinct undo: ${r:-no reply} (in memory only: gone once its game closes)" ;;
+		esac
+	done
+}
+
 step_mirror() {
 	local w
 	section "mirror: each person as both games have them loaded, side by side"
 	for w in host vm; do still "$w"; done
+	MIRROR_APART_NOW=0; mirror_inline mirror_apart   # a run with no world step: the faces set apart here (once a run)
+	[ "$MIRROR_APART_NOW" = 1 ] && { wait_until "$MIRROR_FACE_WAIT" mirror_faces_arrived || warn "mirror: the faces set apart reached both stand-ins" "not within $MIRROR_FACE_WAIT s: the checks below say what each shows"; }
 	mirror_faces "mirror"   # first: faces that are the same prove nothing (a), then (b) (c) (d)
 	mirror_players "mirror" noface
 	for w in host vm; do mirror_compass "$w"; done
@@ -407,5 +456,29 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "inline: off in self-tests" "$(MIRROR_INLINE=0 mirror_inline echo ran)" ""
 	t "inline: on in a run" "$(MIRROR_INLINE=1 mirror_inline echo ran)" ran
 	t "inline: off by default with no VM" "$(VM_SSH=selftest-no-vm bash -c ". '$RIG/steps/mirror.sh' 2>/dev/null; echo \$MIRROR_INLINE")" 0
+	# the faces set apart (faces distinct): both games start as the default character, one face
+	eval "$(declare -f dc | sed '1s/^dc /dc_old /')"
+	FD='face=DEFA0001 headParts=Skyrim.esm:0E4BA9,Skyrim.esm:051622 hairColor=2A1C14 tintColors=none morphs=none weight=50.0'
+	rm -f "$d"/apart-*
+	dc() {
+		case "$2" in
+		'faces distinct undo') if [ -e "$d/apart-$1" ]; then rm -f "$d/apart-$1"; echo "put back set=0 $FD"; else echo "error: nothing made distinct"; fi ;;
+		'faces distinct '*) if [ -e "$d/apart-$1" ]; then echo "error: already distinct (faces distinct undo first)"; else echo "${2#faces distinct }" >"$d/apart-$1"; echo "distinct set=${2#faces distinct } face=$([ "$1" = vm ] && echo 5E700001 || echo 5E700002) hairColor=40301E tintColors=3:961E1E weight=10.0"; fi ;;
+		'describe player') if [ -e "$d/apart-$1" ]; then echo "$D face=$([ "$1" = vm ] && echo 5E700001 || echo 5E700002) headParts=Skyrim.esm:0E4BA9,Skyrim.esm:05162$(cat "$d/apart-$1") hairColor=40301E tintColors=3:961E1E morphs=4444444$(cat "$d/apart-$1") weight=10.0"; else echo "$D $FD"; fi ;;
+		*) dc_old "$@" ;;
+		esac
+	}
+	o=$(mirror_faces "apart"); t "apart: two default characters share a face: (a) fails" "$(grep -c "FAIL.*both rig characters share a face" <<<"$o")" 1
+	vm0=$(field face "$(dc vm 'describe player')")
+	o=$(mirror_apart); t "apart: each game's player set apart, said as set-up (HEAL)" "$(n HEAL)" 2
+	t "apart: the VM's describe face= changed" "$([ "$(field face "$(dc vm 'describe player')")" != "$vm0" ] && echo changed)" changed
+	o=$(mirror_faces "apart"); t "apart: (a) passes afterwards" "$(grep -c "PASS.*the two rig characters have different faces" <<<"$o") $(grep -c 'share a face' <<<"$o")" "1 0"
+	o=$(mirror_apart); t "apart: twice is once (nothing said)" "$(n HEAL) $(n WARN)" "0 0"
+	MIRROR_APART_NOW=0; mirror_apart >/dev/null; t "apart: nothing new: not waited for" "$MIRROR_APART_NOW" 0
+	: >"$A_OUT/faces-apart-host"; : >"$A_OUT/faces-apart-vm"
+	o=$(mirror_apart_undo); t "apart: put back at the end, both" "$(n PASS)" 2
+	t "apart: ... and the VM's face is the default's again" "$(field face "$(dc vm 'describe player')")" "$vm0"
+	o=$(mirror_apart_undo); t "apart: nothing left to put back" "$(n PASS) $(n WARN)" "0 0"
+	o=$(dc() { echo "error: our player has no face to change (no base or race)"; }; mirror_apart); t "apart: a game that can't is a warning" "$(n WARN)" 2
 	rm -rf "$d"; [ $bad = 0 ] && echo "mirror.sh selftest: all ok"; exit $bad
 fi
