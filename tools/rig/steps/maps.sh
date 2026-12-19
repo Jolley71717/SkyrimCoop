@@ -26,7 +26,8 @@
 #   5. The watcher puts its crosshair on the stand-in (`lookat <stand-in> aim`: the right stick): its names part draws
 #      the friend ("player <n> at=(x,y)").
 #   6. The watcher opens its map with its Quick Map key (`pad unplug`, `keys press m`): MapMenu up, its world part
-#      drawn with the friend on it; then the local map (`keys press l`): the local part draws the friend (at= or off);
+#      drawn with the friend on it; then the local map (`keys press l`, again until the map has flown in and takes it:
+#      mp_local): the local part draws the friend (at= or off);
 #      the map shut again (`keys press m`, then b until no menu).
 #   7. The friend goes inside (coc MAPS_INSIDE: console placement, said): the watcher's compass and world map draw them
 #      at the way in (" wayIn").
@@ -42,6 +43,8 @@ MAPS_APART=${MAPS_APART:-900}          # u: the friend from the watcher for the 
 MAPS_NAME_NEAR=${MAPS_NAME_NEAR:-150}    # u: the friend walks back this near for the names (the crosshair picks only within fActivatePickLength, 180 by default; f14: 900 u off read on=none)
 MAPS_COMPASS_DEG=${MAPS_COMPASS_DEG:-12}  # degrees: the compass's spot of the friend from the bearing the rig works out
 MAPS_DRAW_WAIT=${MAPS_DRAW_WAIT:-8}    # s: for a part to draw the friend
+MAPS_LOCAL_TRIES=${MAPS_LOCAL_TRIES:-6}  # presses of l to switch the map to its local map (dropped while the camera flies in)
+MAPS_LOCAL_WAIT=${MAPS_LOCAL_WAIT:-2}  # s: after each, for the local part to be drawn
 MAPS_INSIDE=${MAPS_INSIDE:-RiverwoodSleepingGiantInn}  # an interior near SMOKE_CELL with a load door out to it
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -97,6 +100,21 @@ mp_drawn() {
 	[ "${4:-}" != wayIn ] || [[ $s == *" wayIn" ]]
 }
 mp_menu() { [[ $(dc "$1" where) == *MapMenu* ]]; }
+# mp_shown <who> <part> <frames before>: that part was drawn again (the local part counts only while the local map shows)
+mp_shown() { local n; n=$(mp_frames "$(mp_part "$(dc "$1" markers)" "$2")"); is_num "$n" && [ "$n" -gt "$3" ]; }
+# mp_local <watcher> <local frames before>: its open map switched to the local map (l: the LocalMap user event, PC
+# controlmap 0x26). The game drops that event until the map's camera has flown in: MapMenu's LocalMap toggle (SE 1.7.104
+# +99ED20, from its user-event message +99C180 case 7) acts only while the camera at +304A0 is in a World state
+# (+996A00), not the Transition it opens in (its arrival callback +99F000 turns the markers on). So l is pressed again
+# until the local part is drawn: one taken goes local, one dropped does nothing.
+mp_local() {
+	local w=$1 lf=$2 n
+	for ((n = 0; n < MAPS_LOCAL_TRIES; n++)); do
+		dc "$w" 'keys press l 100' >/dev/null
+		wait_until "$MAPS_LOCAL_WAIT" mp_shown "$w" local "$lf" && return 0
+	done
+	return 1
+}
 
 # mp_way <finder> <other>: the finder discovers a marker both lack; the other's map has it after
 mp_way() {
@@ -196,8 +214,8 @@ mp_map() {
 	if wait_until "$MAPS_DRAW_WAIT" mp_drawn "$w" world "${wf:-0}" "$in"; then pass "$w: its world map draws the $f${in:+ at the way in}" "$(mp_part "$(dc "$w" markers)" world | cut -c1-160)"
 	else fail "$w: its world map draws the $f${in:+ at the way in}" "$(mp_part "$(dc "$w" markers)" world | cut -c1-200)"; fi
 	if [ -z "$in" ]; then
-		dc "$w" 'keys press l 100' >/dev/null
-		if wait_until "$MAPS_DRAW_WAIT" mp_drawn "$w" local "${lf:-0}"; then pass "$w: its local map draws the $f (l)" "$(mp_part "$(dc "$w" markers)" local | cut -c1-160)"
+		if ! mp_local "$w" "${lf:-0}"; then fail "$w: its local map draws the $f (l)" "not local after $MAPS_LOCAL_TRIES presses of l: $(mp_part "$(dc "$w" markers)" local | cut -c1-160)"
+		elif wait_until "$MAPS_DRAW_WAIT" mp_drawn "$w" local "${lf:-0}"; then pass "$w: its local map draws the $f (l)" "$(mp_part "$(dc "$w" markers)" local | cut -c1-160)"
 		else fail "$w: its local map draws the $f (l)" "$(mp_part "$(dc "$w" markers)" local | cut -c1-200)"; fi
 	fi
 	dc "$w" 'keys press m 100' >/dev/null; sleep 1
@@ -241,7 +259,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	bad=0; d=$(mktemp -d); CHECKS=$d; A_OUT=$d/run; a_init mapstest >/dev/null
 	t() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; bad=1; fi; }
 	sleep() { :; }; lock_keepalive() { :; }
-	MAPS_WAIT=2 MAPS_DRAW_WAIT=2 MAPS_WALK_WAIT=2
+	MAPS_WAIT=2 MAPS_DRAW_WAIT=2 MAPS_WALK_WAIT=2 MAPS_LOCAL_TRIES=3 MAPS_LOCAL_WAIT=1
 
 	# replies in the formats the plugin writes (MapShare::Command, FriendMarkers::Command)
 	L1='ref=000B6CDF visible=1 travel=0 world=0000003C at=(8249,-57383,0) dist=13549 named=1'
@@ -322,21 +340,25 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	cfake -200; o=$(run c2 mp_compass host); t "compass: drawn off the bearing fails" "$(grep -c '^FAIL host: its compass draws the vm at their bearing' <<<"$o")" 1
 	cfake ""; o=$(run c3 mp_compass host); t "compass: not drawn fails" "$(grep -c '^FAIL host: its compass draws the vm' <<<"$o")" 1
 
-	# the map: opened with m, the friend on the world and local maps
+	# the map: opened with m, the friend on the world and local maps. Like the game, the first <drop> presses of l are
+	# dropped (the camera still flying in); the world part is drawn while it is not local, the local part while it is
 	mfake() {
-		MW=$1 MO=$d/mopen MF=$d/mframes; rm -f "$MO"; echo 0 > "$MF"
+		MW=$1 MD=${2:-0} MO=$d/mopen ML=$d/mlocal MF=$d/mframes MLF=$d/mlframes MP=$d/lpresses; rm -f "$MO" "$ML"; echo 0 > "$MF"; echo 0 > "$MLF"; echo 0 > "$MP"
 		dc() {
 			case "$2" in
 				where) if [ -e "$MO" ]; then echo "cell=00000000 world=0000003C pos=(0,0,0) menus=HUD_Menu,MapMenu modal=0"; else echo "cell=00000000 world=0000003C pos=(0,0,0) menus=HUD_Menu modal=0"; fi ;;
-				"keys press m 100") if [ -e "$MO" ]; then rm -f "$MO"; else touch "$MO"; fi; echo pressed ;;
-				"keys press l 100") echo pressed ;;
-				markers) echo $(($(cat "$MF") + 1)) > "$MF"; local s=""; [ -e "$MO" ] && [ "$MW" = 1 ] && s=" player 2 at=(10,20)"
-					echo "hooks hud=1 map=1 friends=1 here=(cell 00000000 map 0000003C) span=180 | compass frames=1 c | names frames=0 HUD | world frames=$(cat "$MF") world map$s | local frames=$(cat "$MF") local map camera=yes$s" ;;
+				"keys press m 100") if [ -e "$MO" ]; then rm -f "$MO" "$ML"; else touch "$MO"; fi; echo pressed ;;
+				"keys press l 100") echo $(($(cat "$MP") + 1)) > "$MP"; [ -e "$MO" ] && [ "$(cat "$MP")" -gt "$MD" ] && touch "$ML"; echo pressed ;;
+				markers) local s=""; [ -e "$MO" ] && [ "$MW" = 1 ] && s=" player 2 at=(10,20)"
+					if [ -e "$ML" ]; then echo $(($(cat "$MLF") + 1)) > "$MLF"; elif [ -e "$MO" ]; then echo $(($(cat "$MF") + 1)) > "$MF"; fi
+					echo "hooks hud=1 map=1 friends=1 here=(cell 00000000 map 0000003C) span=180 | compass frames=1 c | names frames=0 HUD | world frames=$(cat "$MF") world map$s | local frames=$(cat "$MLF") local map camera=yes$s" ;;
 				*) echo ok ;;
 			esac
 		}
 	}
 	mfake 1; o=$(run m1 mp_map vm); t "map: opened, the friend on both maps, shut" "$(verdicts "$o")" "PASS=3 "
+	mfake 1 2; o=$(run m3 mp_map vm); t "map: l dropped while the map flies in is pressed again" "$(verdicts "$o"),$(cat "$MP")" "PASS=3 ,3"
+	mfake 1 9; o=$(run m4 mp_map vm); t "map: never local fails, l pressed MAPS_LOCAL_TRIES times" "$(grep -c '^FAIL vm: its local map draws the host (l).*not local after 3 presses' <<<"$o"),$(cat "$MP")" 1,3
 	mfake 0; o=$(run m2 mp_map vm); t "map: the friend not drawn fails on both maps" "$(grep -c '^FAIL vm: its world map draws' <<<"$o"),$(grep -c '^FAIL vm: its local map draws' <<<"$o")" 1,1
 
 	# the step is wired into the harness: in STEPS before final, a session step, in the default run
