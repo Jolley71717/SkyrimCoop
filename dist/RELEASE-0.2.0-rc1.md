@@ -38,7 +38,7 @@ Known issues (planned for the next versions):
 - A friend's summoned creature can stay in your game for a while after it vanishes in theirs.
 - Misc quests (the small favours tab) and container contents aren't shared yet.
 - Up to 8 players can join (4 by default; change it in the menu), but only two players together have been tested so far. If you play with three or more, tell us how it goes.
-- Other mods that change the world, the quests or the player are untested. Start with a vanilla game (the Anniversary content is fine).
+- Other mods that change the world, the quests or the player are untested. Start with a vanilla game. Only the Special Edition, with its four free Creation Club files, has been tested; the Anniversary Edition's extra content loads like any other plugins but is untested.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
 How it was tested: two PCs, each running Skyrim with its own Steam account, played this version through scripted runs of about 1,400 checks in both directions: joining and rejoining, movement, melee, bows, spells and shouts, damage, NPCs, quests and radiant jobs, conversations, doors, gates and levers, staggers, being downed and helped up, the map, fast travel and carriages, loot, drops, riding, time and leaving. The tests ran in English only. Neither game crashed. The unit tests pass. Joining by Steam invite from the menu was tested too.
