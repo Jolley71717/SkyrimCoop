@@ -109,7 +109,9 @@ talk_open() {
 		if [[ $r == button* ]] && wait_until 5 talk_open_with "$who" "$npc"; then
 			pass "$who: walked up to $npc and talks with it (a)" "$(dc "$who" talk | cut -c1-120)"; return 0
 		fi
-		rig_fault input "$who: walked up to $npc and talks with it (a)" "the pad replied '$r'; aim: $aim; $(talk_why "$who")"
+		# pickinfo: why the crosshair pick passed it by (its sit state and furniture as +40B1E0 reads them, its 3D, the
+		# pick's own targets and hit point).
+		rig_fault input "$who: walked up to $npc and talks with it (a)" "the pad replied '$r'; aim: $aim; pick: $(dc "$who" "pickinfo $npc"); $(talk_why "$who")"
 		talk_leave "$who" quiet
 	else
 		rig_fault input "$who: walks up to $npc" "$PATH_END"
@@ -381,6 +383,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"talk subs") echo "general=1 dialogue=1 manager=1 listed=0 ours=0 off=0 drops=0" ;;
 			"walkto stop") echo stopped ;;
 			"lookat stop") echo stopped ;;
+			"pickinfo "*) echo "ref=${a[1]} loaded3D=1 player=150 rootOff=0 sit=0 furniture=none refusedBy40B1E0=0 dead=0 pick: target=none targetActor=none grab=none hit=(0,0,0)" ;;
 			"lookat "*" aim") [ "$AIM" = 1 ] && echo 1 > "$FK/$w.aimed"; echo "looking at ${a[1]}" ;;
 			lookat) if [ "$(cat "$FK/$w.aimed")" = 1 ]; then echo "looking off=1 pitchOff=0 on=0001A6A4"; else echo "looking off=40 pitchOff=20 on=none"; fi ;;
 			"pad button ls 150") [ "$STICK" = 1 ] && echo $((1 - $(cat "$FK/$w.sneak"))) > "$FK/$w.sneak"; echo "button ls" ;;
@@ -431,7 +434,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a talker that cannot stand up is RIG (its sneak said), never FAIL" "$(grep -c "^RIGFAULT vm: talks with" <<<"$o"),$(grep -c "^FAIL" <<<"$o")" 1,0
 	t "way: ... the reason names its flags" "$(grep -c "^RIG.*stands up before it talks.*flags=0x01" <<<"$o")" 1
 	fake 1 1 1 1 1 1 0 0 0 1 0; o=$(run 16 talk_way vm 0001A6A4)
-	t "way: a crosshair never on the NPC is RIG with the aim said (the dev use stands in)" "$(verdicts "$o"),$(grep -c "^RIG.*aim: looking off=40 pitchOff=20 on=none" <<<"$o")" "PASS=17 RIG=1 ,1"
+	t "way: a crosshair never on the NPC is RIG with the aim said (the dev use stands in)" "$(verdicts "$o"),$(grep -c "^RIG.*aim: looking off=40 pitchOff=20 on=none; pick: ref=0001A6A4 loaded3D=1 .*sit=0 furniture=none refusedBy40B1E0=0 .*pick: target=none" <<<"$o")" "PASS=17 RIG=1 ,1"
 	fake 1 1 1 1 1 1 0 0 0 1 0 0; o=$(run 17 talk_way vm 0001A6A4)
 	t "way: a talk the game turns down (a standing talker's use went in, no menu) fails, never RIGFAULT" "$(grep -c "^FAIL vm: talks with 0001A6A4.*the game turned it down" <<<"$o"),$(grep -c "^RIGFAULT" <<<"$o")" 1,0
 	fake 1; o=$(run 6 talk_busy 0001A6A4)
