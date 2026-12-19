@@ -95,21 +95,26 @@ namespace MapShare
 			logs::info("Map: {} map markers of places in the load order", markers.size());
 		}
 
-		// The game's own way onto the map (the Papyrus function quests use), which the save keeps.
+		// The game's own way onto the map, done as the game does it and kept by the save. ObjectReference.AddToMap's
+		// native (+A44D40, registered at +A4A610 as NativeFunction1<TESObjectREFR, void, bool>): the marker's
+		// MapMarkerData (ExtraMapMarker on the ref's extra list, +301120) gets kVisible (+190B10), the ref is marked
+		// changed with 0x80000000 so the save writes the flags (TESForm::AddChange, vtable +0x50), and, asked to,
+		// kCanTravelTo (+190B50). Not dispatched through Papyrus: VirtualMachine::DispatchMethodCall2 calls a method of a
+		// script object bound to the ref's handle, and a map marker has no script bound, so it returned false for the
+		// marker (rig f13b: "ObjectReference.AddToMap could not be called"). The native's own "Map marker added" notice
+		// is left out: a friend's find has ours (map.found). Main thread only (Frame and the developer channel).
 		bool AddToMap(std::uint32_t a_ref, bool a_travel)
 		{
 			const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ref);
-			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
-			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			if (!ref || !policy) {
+			const auto data = DataOf(a_ref);
+			if (!ref || !data) {
 				return false;
 			}
-			const auto handle = policy->GetHandleForObject(RE::TESObjectREFR::FORMTYPE, ref);
-			if (handle == policy->EmptyHandle()) {
-				return false;
-			}
-			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
-			return vm->DispatchMethodCall2(handle, "ObjectReference", "AddToMap", RE::MakeFunctionArguments(static_cast<bool>(a_travel)), none);
+			const auto before = data->flags.underlying();
+			const auto after = MapRules::AddedToMap(before, a_travel);
+			data->flags = static_cast<RE::MapMarkerData::Flag>(after);
+			ref->AddChange(0x80000000);  // as +A44D40: the map marker's flags are the save's to keep
+			return true;
 		}
 
 		// Our finds since the last read go to the session; the first read after a welcome or a load is the start.
@@ -290,7 +295,7 @@ namespace MapShare
 			return line(ref);
 		}
 		if (!words.empty() && words[0] == "add") {
-			// add <ref>: the marker put on our own map, ready for fast travel, by the game's own call quests use to show a
+			// add <ref>: the marker put on our own map, ready for fast travel, by what the game does when a quest shows a
 			// place (ObjectReference.AddToMap(true)): our next read finds it as any discovery of ours and tells the others
 			const auto id = words.size() > 1 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
 			const auto ref = id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*id) : nullptr;
@@ -298,7 +303,7 @@ namespace MapShare
 				return "error: usage: mapshare add <hex id of a map marker>";
 			}
 			if (!AddToMap(ref->GetFormID(), true)) {
-				return "error: ObjectReference.AddToMap could not be called";
+				return "error: the marker could not be put on our map";
 			}
 			logs::info("Map: the developer channel puts {:08X} on our map (AddToMap)", ref->GetFormID());
 			return std::format("adding {:08X} (AddToMap)", ref->GetFormID());

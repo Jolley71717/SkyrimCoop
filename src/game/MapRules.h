@@ -17,7 +17,7 @@ namespace MapRules
 
 	// How often our player's markers are read for new finds (a discovery is not in a hurry: a few hundred lookups each).
 	inline constexpr auto POLL_EVERY = 2s;
-	// Heard markers put on our map each frame at most (each a Papyrus call): a joiner's book of hundreds takes seconds,
+	// Heard markers put on our map each frame at most (each a few lookups): a joiner's book of hundreds takes seconds,
 	// not one frame.
 	inline constexpr std::size_t APPLY_PER_TICK = 8;
 	// "Found" notices: at most this many in NOTICE_WINDOW (a friend who discovers a town and its five farms at once is
@@ -36,6 +36,16 @@ namespace MapRules
 	[[nodiscard]] constexpr bool Lacks(std::uint8_t a_have, std::uint8_t a_want)
 	{
 		return Gained(a_have, a_want) != 0;
+	}
+
+	// The game's MapMarkerData::flags (byte +0x10) as ObjectReference.AddToMap(a_travel) leaves them: the native behind
+	// it (+A44D40, registered at +A4A610) sets kVisible (bit 0, +190B10) and, when asked, kCanTravelTo (bit 1, +190B50);
+	// it never clears one, and the other bits are left alone.
+	inline constexpr std::uint8_t ENGINE_VISIBLE = 1 << 0;
+	inline constexpr std::uint8_t ENGINE_TRAVEL = 1 << 1;
+	[[nodiscard]] constexpr std::uint8_t AddedToMap(std::uint8_t a_engineFlags, bool a_travel)
+	{
+		return static_cast<std::uint8_t>(a_engineFlags | ENGINE_VISIBLE | (a_travel ? ENGINE_TRAVEL : 0));
 	}
 
 	// a_markers in messages' worth, at most a_most each, in order.

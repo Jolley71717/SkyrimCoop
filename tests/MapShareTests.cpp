@@ -261,3 +261,12 @@ TEST("map share: at most three notices in five seconds; more again once the olde
 	CHECK(!feed.Take(t + 5s));
 	CHECK(feed.Take(t + 20s));
 }
+
+TEST("map share: putting a marker on the map sets what AddToMap sets: seen, and travel when asked; nothing is cleared")
+{
+	CHECK(MapRules::AddedToMap(0, false) == MapRules::ENGINE_VISIBLE);
+	CHECK(MapRules::AddedToMap(0, true) == (MapRules::ENGINE_VISIBLE | MapRules::ENGINE_TRAVEL));
+	CHECK(MapRules::AddedToMap(MapRules::ENGINE_TRAVEL, false) == (MapRules::ENGINE_VISIBLE | MapRules::ENGINE_TRAVEL));
+	CHECK(MapRules::AddedToMap(0x04, true) == (0x04 | MapRules::ENGINE_VISIBLE | MapRules::ENGINE_TRAVEL));  // kShowAllHidden kept
+	CHECK(MapRules::AddedToMap(0xFF, false) == 0xFF);
+}
