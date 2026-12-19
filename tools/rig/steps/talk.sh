@@ -200,7 +200,7 @@ talk_heard() {
 	if wait_until 5 $same "$t" "$w"; then pass "$w: the line it heard is the one $t said ($what)" "$last=$(talk_n "$w" $last)"
 	else fail "$w: the line it heard is the one $t said ($what)" "$w $last=$(talk_n "$w" $last) lastFrom=$(talk_n "$w" lastFrom); $t lastSaid=$(talk_n "$t" lastSaid) lastPicked=$(talk_n "$t" lastPicked) us=$(talk_n "$t" us)"; fi
 	if wait_until 5 talk_shown_ge "$w" $((s0 + 1)); then pass "$w: shows $t's $what (subtitle area or notice)" "subtitled=$(talk_n "$w" subtitled) noticed=$(talk_n "$w" noticed) dropped=$(talk_n "$w" dropped)"
-	else fail "$w: shows $t's $what (subtitle area or notice)" "$(dc "$w" talk | cut -c1-200); $(dc "$w" 'talk subs')"; ok=1; fi
+	else fail "$w: shows $t's $what (subtitle area or notice)" "$(dc "$w" talk | cut -c1-900); $(dc "$w" 'talk subs')"; ok=1; fi
 	[ -n "$v0" ] || return $ok
 	if [ "$(talk_n "$w" audio)" != 1 ]; then
 		warn "$w: plays $t's $what from the NPC" "its game's sound is off (the rig's VM): not checked here"; return $ok
