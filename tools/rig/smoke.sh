@@ -22,7 +22,8 @@
 #      more, its lines from the fault on set aside (VOID). Two rig-broken failures stop the run (the breaker).
 #      All along, a watch reads the host's `downed` every 2 s (steps.sh down_watch): its player down (a step let it be
 #      hurt to 0) closes the host's game before the bleed-out can end in a death and a loaded save, and stops the run
-#      (rig broken); each step's guard checks both games the same way.
+#      (rig broken); each step's guard checks both games the same way. The downed step alone pauses it for its own down
+#      of the host's player (steps.sh down_pause: never past 12 s before the bleed-out ends); each step's end ends a pause.
 #   5. restores, always, even after a stop or Ctrl-C: pads off, sessions left, the VM's test save moved aside (never
 #      deleted), leftover join tasks removed; then (unless --keep) both games closed, both ini files put back byte for
 #      byte, --build's install undone and both DLLs checked to be the ones from before, start.ps1's game tasks removed
@@ -318,14 +319,14 @@ if [ $mode = run ]; then
 		lock_keepalive
 		case " world join preflight final " in *" $s "*) ;; *) guard_world "$s" || return 0 ;; esac
 		case " $SESSION_STEPS " in *" $s "*) guard_session "$s" || return 0 ;; esac
-		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"
+		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume   # a pause of the watch (steps/downed.sh) ends with its step
 		case " $RERUN_STEPS " in *" $s "*) ;; *) return 0 ;; esac
 		if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
 			a_attempt_void
 			healed "$s: run again after a rig fault" "$sig"
 			# the second attempt starts from a checked state too (a walk that stuck is stopped, both in the world)
 			guard_world "$s" || return 0
-			A_AGAIN=1; a_attempt_mark; "step_$s"; A_AGAIN=""
+			A_AGAIN=1; a_attempt_mark; "step_$s"; down_resume; A_AGAIN=""
 			if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
 				a_attempt_void "$first"
 				rig_unhealed walk "$s: a rig fault in both attempts" "$sig"
@@ -433,6 +434,7 @@ if [ $mode = selftest ]; then
 	grep -q 'a_log_to "$A_OUT/run.log"' "$me" && ! grep -qE '^[^#]*exec > >\(tee ' "$me" && echo "ok   the run's log goes through a_log_to (a tee Ctrl-C does not kill)" || { echo "FAIL the run's log does not go through a_log_to"; bad=1; }
 	o=$(env -u SKYRIMCOOP_SKIP_LOCK_CHECK SKYRIMCOOP_RIG_OWNER=someone bash "$me" --only see 2>&1); r=$?   # never a real run
 	t "a run without the rig's lock is refused" "$r" 2; case "$o" in *"nobody holds the rig"*) echo "ok   ... saying why";; *) echo "FAIL ... saying why: [$o]"; bad=1;; esac
+	t "run() ends any pause of the watch after each step it runs" "$(sed -n '/^	run() {/,/^	}/p' "$me" | grep -c '"step_$s"; down_resume')" 2
 	for s in $STEPS; do grep -q "\`$s\`" "$RIG/README.md" || { echo "FAIL README.md does not describe step $s"; bad=1; }; done
 	echo "ok   README.md names every step"
 	only=""; skip="see"; selected see && { echo "FAIL selected: a skipped step"; bad=1; } || echo "ok   selected: a skipped step is not run"

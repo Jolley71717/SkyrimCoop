@@ -72,6 +72,8 @@ declare -A STEP_INFO=(
 	[pairs]="each way, the mover's player plays a kill move idle on a person the mover runs (dev set-up, as an injected attack), an NPC of the mover's on another, and the mover's player on a person the watcher runs: the mover says the pair once (and holds its copy of a victim it does not run), the watcher plays it on the stand-in and the copies (or its own NPC) and both halves take it close together, none of its events is sent as an action or said back, the victim dies once in both games (the mover's player its killer), and the actors are let go and the stand-in placed again (steps/pairs.sh)"
 	[made]="each way, an NPC one game's console places by its player (a script's PlaceAtMe; nobody commands it) is shared as that game's and copied in the other where it stands; one placed in both games at one load-order NPC is one NPC (the second's own shows the first's, no copy either way); the VM saves holding them and lives, its twin a twin again; the VM leaves and the host keeps its copy of the VM's as its own, and joined again the VM's own shows that one; a quest's created alias started in both games (MADE_QUEST) is shared once (steps/made.sh)"
 	[knocks]="each way, a person, a creature and the player the mover runs pushed down and a person paralysed (dev set-up, as an injected attack): the mover says it down and up, the watcher knocks its copy or stand-in the same way, holds it, keeps a paralysed copy down (and through a VM save) and lets it go, none of its events is sent as an action or said back, and a push or a paralysis spell of the mover's on its copy of the watcher's NPC is asked of the watcher, which knocks its NPC (a paralysis held until the mover says it is over), and a hold let go while down is not taken again (steps/knocks.sh)"
+	[stagger]="each way, the mover's player staggers a copy of an NPC the other game runs with a power attack from its virtual pad (Unrelenting Force cast at it from the console when no blow staggers it): the stagger goes to the NPC's runner and is played there; its own NPC staggered, the other game's copy plays it; its player staggered by Unrelenting Force an NPC of its game casts at it (console), the other game's stand-in plays it; it blocks an NPC of its game set on it (left trigger held), and the blocked hit's reaction plays in the other game (none in the time is a WARN) (steps/stagger.sh)"
+	[downed]="the VM's player brought to no health with the console (damageav) goes down, not dead; the host sees it down (its stand-in kneels), walks up with its pad and helps it up; both say it up, its health back, its pad moves it again; the host's player the same with the VM helping (the watch of the host's downed paused for that leg alone, only after the VM's down held, and the host's game closed if it is not up in time); the VM down again with nobody near: its time runs out, it dies and loads the save it made first, back in the session up again; the host never loads; flags as before (steps/downed.sh)"
 	[forms]="(only when named) the VM's plugins in another order: it joins, and an armor each puts on is on the other's stand-in as that game's own form (steps/forms.sh)"
 	[doors]="a door, a load door and a container one game locks are locked in the other, and unlocked back; a door one opens is open in the other, and after the VM loads a save or joins again; a pillar one player uses is used by their stand-in, and its script and the gates near it read the same in both (steps/doors.sh)"
 	[quests]="a shared quest neither game has started: a stage, an objective and an end one game does is made in the other by the session's word (its made= count and its log say so), both ways; after the VM loads a save, joins again and the host hosts anew (its snapshot) the VM makes the session's stages; MQ101 is each player's own; no stage made moved a player (steps/quests.sh)"
@@ -88,9 +90,9 @@ declare -A STEP_INFO=(
 	[away]="each player goes far away and comes back: its friend stands there once, the old stand-in sent out (steps/away.sh)"
 	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
 )
-STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks forms doors quests jobs clock loot pickpocket drops engine talk claws pickups traps away jobsreset final"
+STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk claws pickups traps away jobsreset final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
-SESSION_STEPS="see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks forms doors quests jobs clock loot pickpocket drops engine talk claws pickups traps away jobsreset"
+SESSION_STEPS="see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk claws pickups traps away jobsreset"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
 OPTIN_STEPS="forms"
@@ -294,12 +296,13 @@ down_now() { case $(down_phase "$1") in down | bledOut) return 0 ;; esac; return
 # down_watch <the run's pid> <flag file>: in the background for the whole run (smoke.sh), every DOWN_WATCH_EVERY s, the
 # host's `downed`. Our player down there: the reply goes into the flag file, the host's game is closed before its
 # bleed-out ends (no help comes in a run: its death would load a save; down_close_host), and the run is sent TERM (its
-# trap stops it as rig broken, down_stopped). Ends with the run, or once <flag file>.off exists (the restore).
+# trap stops it as rig broken, down_stopped). Ends with the run, or once <flag file>.off exists (the restore). A pause of
+# the downed step's (down_pause, below) holds it off for that step's own down while it is still safe.
 down_watch() {
 	local r
 	while kill -0 "$1" 2>/dev/null && [ ! -e "$2.off" ]; do
 		r=$(dc host downed)
-		if down_now "$r"; then
+		if down_now "$r" && ! down_paused "$2" "$r"; then
 			printf '%s\n' "$r" > "$2"
 			down_close_host
 			kill -TERM "$1" 2>/dev/null
@@ -309,6 +312,37 @@ down_watch() {
 	done
 }
 down_close_host() { bash "$RIG/start.sh" stop --host-only >/dev/null 2>&1; }
+# The downed step (steps/downed.sh) downs the host's player on purpose, once, while the VM's walks up to help it. For
+# that leg alone it pauses the watch (down_pause): a pause file beside the flag, with its own end time (at most
+# DOWN_PAUSE_MOST s). The watch holds off only while the pause has not ended AND the host's player is still down with
+# more than DOWN_PAUSE_MARGIN s of its bleed-out left: a bled-out player, or one near the end of its time, stops the run
+# as ever (its death would load a save). smoke.sh's run() ends any pause after every step (down_resume), so a pause
+# never outlives the step that made it and no other step runs under it. Outside a whole run (no DOWN_FLAG) both do
+# nothing.
+DOWN_PAUSE_MOST=${DOWN_PAUSE_MOST:-90}       # s: a pause ends by itself this long after it began, at most
+DOWN_PAUSE_MARGIN=${DOWN_PAUSE_MARGIN:-12}   # s: a paused watch acts all the same once the bleed-out has this little left
+_now_s() { date +%s; }
+# down_pause <step> [<s>]: the watch holds off for that step's down of the host's player, s at most (DOWN_PAUSE_MOST)
+down_pause() {
+	[ -n "${DOWN_FLAG:-}" ] || return 0
+	local s=${2:-$DOWN_PAUSE_MOST}
+	is_num "$s" && [ "$s" -le "$DOWN_PAUSE_MOST" ] || s=$DOWN_PAUSE_MOST
+	printf '%s %s\n' "$(( $(_now_s) + s ))" "$1" > "$DOWN_FLAG.pause"
+	say "the watch of the host's downed paused for $1 (at most $s s, never past $DOWN_PAUSE_MARGIN s before a bleed-out ends)"
+}
+# down_resume: the watch acts again (smoke.sh's run() calls it after every step)
+down_resume() { [ -n "${DOWN_FLAG:-}" ] && rm -f "$DOWN_FLAG.pause"; return 0; }
+# down_paused <flag file> <downed reply>: the watch holds off for this reading: a pause not yet ended, the player down
+# (not bled out) with more than DOWN_PAUSE_MARGIN s left
+down_paused() {
+	local until left
+	[ -s "$1.pause" ] || return 1
+	read -r until _ < "$1.pause"
+	is_num "$until" && [ "$(_now_s)" -lt "$until" ] || return 1
+	[ "$(down_phase "$2")" = down ] || return 1
+	left=$(field secondsLeft "$2")
+	is_num "$left" && _cmp "$left" ">" "$DOWN_PAUSE_MARGIN"
+}
 # down_stopped <flag file>: the watch saw the host's player down: the run stops here, rig broken (true); false when not
 down_stopped() {
 	[ -s "$1" ] || return 1
@@ -740,6 +774,17 @@ step_save_rejoin() {
 gone_from() { wait_until 30 _gone "$1"; }
 _gone() { gone_in "$(dc "$1" standins)"; }
 
+# The VM's deaths the run meant: the downed step lets the VM's player bleed out once, after a save of its own
+# (deaths_expected_add), and none else. A file in the run's folder, so a step run alone counts too.
+deaths_expected() { local n; n=$(cat "$A_OUT/vm-deaths-expected" 2>/dev/null); is_num "$n" && echo "$n" || echo 0; }
+deaths_expected_add() { echo $(( $(deaths_expected) + 1 )) > "$A_OUT/vm-deaths-expected"; }
+# final_vm_deaths <deaths read in the VM's log>: none, or exactly those a step meant
+final_vm_deaths() {
+	local want; want=$(deaths_expected)
+	if [ "$want" = 0 ]; then expect_zero "vm: its player never died in the run (a death loads its last save)" "$1"
+	else expect_eq "vm: its player died only where the downed step let it bleed out ($want, each after a save of its own)" "$1" "$want"; fi
+}
+
 step_final() {
 	section "final: both games, the logs, no crash"
 	local w
@@ -752,7 +797,7 @@ step_final() {
 	expect_zero "host: never saved in the run" "$(grep -caE 'Save: saving' "$A_OUT/logdelta-host.txt")"
 	expect_zero "host: never loaded in the run" "$(grep -caE 'Load: about to load' "$A_OUT/logdelta-host.txt")"
 	echo "     vm: loads in the run: $(grep -caE 'Load: about to load' "$A_OUT/logdelta-vm.txt")"
-	expect_zero "vm: its player never died in the run (a death loads its last save)" "$(grep -caE 'about to load .*our player is dead' "$A_OUT/logdelta-vm.txt")"
+	final_vm_deaths "$(grep -caE 'about to load .*our player is dead' "$A_OUT/logdelta-vm.txt")"
 	crash_scan "final"
 }
 
@@ -785,6 +830,8 @@ declare -F step_npcspells >/dev/null || . "$RIG/steps/npcspells.sh"
 declare -F step_pairs >/dev/null || . "$RIG/steps/pairs.sh"
 declare -F step_made >/dev/null || . "$RIG/steps/made.sh"
 declare -F step_knocks >/dev/null || . "$RIG/steps/knocks.sh"
+declare -F step_stagger >/dev/null || . "$RIG/steps/stagger.sh"
+declare -F step_downed >/dev/null || . "$RIG/steps/downed.sh"
 declare -F step_talk >/dev/null || . "$RIG/steps/talk.sh"
 declare -F step_claws >/dev/null || . "$RIG/steps/claws.sh"
 declare -F step_pickups >/dev/null || . "$RIG/steps/pickups.sh"
@@ -1012,6 +1059,41 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "down_stopped: no flag, not stopped" "$(down_stopped "$DN/none" || echo no)" no
 	t "guard_down: a player down stops the run" "$( (A_OUT=$d/gd; a_init gd >/dev/null; a_on_stop() { :; }; a_summary() { :; }; down_close_host() { :; }; dc() { [ "$1" = vm ] && echo "phase=down" || echo "phase=up"; }; guard_down x >/dev/null || echo stopped) )" stopped
 	t "guard_down: both up, on" "$(dc() { echo "phase=up"; }; guard_down x && echo on)" on
+	# the downed step's pause of the watch: only while it has not ended and the host's player is down with time left
+	DP=$DN/pf; _now_s() { echo 1000; }
+	DPD="${DOWNED_UP/phase=up/phase=down}"; DPD=${DPD/secondsLeft=0/secondsLeft=30}
+	rm -f "$DP.pause"; t "down_paused: no pause, not paused" "$(down_paused "$DP" "$DPD" || echo no)" no
+	echo "1060 downed" > "$DP.pause"; t "down_paused: a pause, down with 30 s left" "$(down_paused "$DP" "$DPD" && echo yes)" yes
+	t "down_paused: ... 12 s left is the margin: acts" "$(down_paused "$DP" "${DPD/secondsLeft=30/secondsLeft=12}" || echo no)" no
+	t "down_paused: ... bled out: acts" "$(down_paused "$DP" "${DPD/phase=down/phase=bledOut}" || echo no)" no
+	t "down_paused: ... no time read: acts" "$(down_paused "$DP" "${DPD/secondsLeft=30/secondsLeft=x}" || echo no)" no
+	echo "999 downed" > "$DP.pause"; t "down_paused: a pause that has ended: acts" "$(down_paused "$DP" "$DPD" || echo no)" no
+	t "down_pause: no run (no DOWN_FLAG), nothing written" "$(rm -f "$DP.pause"; DOWN_FLAG=""; down_pause downed >/dev/null; [ -e "$DP.pause" ] && echo written || echo none)" none
+	t "down_pause: its end, at most DOWN_PAUSE_MOST" "$(DOWN_FLAG=$DP; down_pause downed 900 >/dev/null; cat "$DP.pause")" "$((1000 + DOWN_PAUSE_MOST)) downed"
+	t "down_pause: a shorter one as asked" "$(DOWN_FLAG=$DP; down_pause downed 40 >/dev/null; cat "$DP.pause")" "1040 downed"
+	t "down_resume: the pause gone" "$(DOWN_FLAG=$DP; down_resume; [ -e "$DP.pause" ] && echo kept || echo gone)" gone
+	# the watch, paused: a down with time left is let be; bled out stops the run all the same
+	dwp() {  # dwp <phase after 2 reads> <secondsLeft>: what the paused watch did
+		echo 0 > "$DN/n"; rm -f "$DN/flag" "$DN/flag.off" "$DN/closed"; echo "2000 downed" > "$DN/flag.pause"
+		( DOWN_WATCH_EVERY=0; DW_PHASE=$1; DW_LEFT=$2
+		  dc() { local n; n=$(($(cat "$DN/n") + 1)); echo $n > "$DN/n"; [ $n -ge 3 ] && echo "phase=$DW_PHASE said=waiting secondsLeft=$DW_LEFT" || echo "phase=up said=up secondsLeft=0"; }
+		  down_close_host() { echo closed > "$DN/closed"; }
+		  command sleep 30 & pid=$!
+		  ( command sleep 0.5; : > "$DN/flag.off" ) &
+		  down_watch "$pid" "$DN/flag"; command sleep 0.2
+		  if kill -0 "$pid" 2>/dev/null; then echo "run:alive"; kill "$pid"; else echo "run:stopped"; fi
+		  echo "closed:$(cat "$DN/closed" 2>/dev/null || echo no)" ) 2>/dev/null | tr '\n' ' '
+	}
+	t "down_watch, paused: the host down with time left is let be" "$(dwp down 30)" "run:alive closed:no "
+	t "down_watch, paused: near its end it acts" "$(dwp down 5)" "run:stopped closed:closed "
+	t "down_watch, paused: bled out it acts" "$(dwp bledOut 0)" "run:stopped closed:closed "
+	rm -f "$DN/flag.pause"; unset -f _now_s; _now_s() { date +%s; }
+	# the final's deaths: none meant, none allowed; the downed step's one, exactly that one
+	fd() { ( A_OUT=$d/fd$1; a_init fd >/dev/null; A_OUT=$d/fd$1; for ((i = 0; i < $2; i++)); do deaths_expected_add; done; final_vm_deaths "$3" >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); }
+	t "final: no death meant, none" "$(fd 1 0 0)" "PASS "
+	t "final: no death meant, one" "$(fd 2 0 1)" "FAIL "
+	t "final: the downed step's one, one" "$(fd 3 1 1)" "PASS "
+	t "final: the downed step's one, two" "$(fd 4 1 2)" "FAIL "
 
 	# the step list: every step has its function and its line
 	for s in $STEPS; do
