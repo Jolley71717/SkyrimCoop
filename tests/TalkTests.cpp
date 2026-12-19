@@ -617,6 +617,31 @@ TEST("talk rules: each speaker's last begun line is kept a while; a line ends on
 	CHECK(EndsLine(INFO, 0));
 }
 
+TEST("talk rules: a topic our player picks is sent once, the engine's copy of it told apart even at the same address")
+{
+	// The manager's copy of the row picked (+5EFE90): a new copy each pick, never one of the menu's rows.
+	int greeting = 0;
+	int copy = 0;
+	const std::optional<std::string> none;
+	const std::optional<std::string> hello{ "Hello." };
+	const std::optional<std::string> work{ "Need any work?" };
+	// The menu opens on the greeting's copy: its text is no line, and it is no new pick.
+	CHECK(!NewPick(&greeting, &greeting, "Hello.", hello, false));
+	CHECK(!NewPick(&greeting, nullptr, "", none, false));  // a greeting's topic has no text
+	// A pick: a new copy, sent once; read again the next tick, not sent again.
+	CHECK(NewPick(&copy, &greeting, "Need any work?", hello, false));
+	CHECK(!NewPick(&copy, &copy, "Need any work?", work, false));
+	// The next pick's copy made where the one before was freed: its text tells it apart.
+	CHECK(NewPick(&copy, &copy, "What do you have for sale?", work, false));
+	// The same topic picked again at the same address: the NPC's answer begun again tells it apart.
+	CHECK(NewPick(&copy, &copy, "Need any work?", work, true));
+	// The menu opened with the lock held elsewhere: no text before, the pointer alone.
+	CHECK(NewPick(&copy, &greeting, "Need any work?", none, false));
+	CHECK(!NewPick(&copy, &copy, "Need any work?", none, false));
+	// A blank topic is never sent.
+	CHECK(!NewPick(&copy, &greeting, "  ", hello, true));
+}
+
 TEST("talk rules: the NPC our player talks with is the menu's speaker, else the actor it activated just now")
 {
 	using namespace std::chrono_literals;

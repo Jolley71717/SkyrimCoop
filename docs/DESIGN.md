@@ -575,7 +575,7 @@ The same line from the same speaker again within 5 seconds is shown once (`repea
 - A forcegreet in two games at once (both players near an NPC who walks up to speak) plays in both; the server lets the first through and the other game keeps its lines.
 - Talking activators (a shrine, a skull that speaks) and the player's own shouts are not lines.
 - Who talks with an NPC is not yet the NPC's sync: an NPC the talker's game moves as it talks (turning, a gesture) moves there only, until NPCs are synced.
-- Read from the engine and checked on the rig: whether a line put in the game's subtitle list stays there (`talk subs`, `dropped=`); the sound flags the voice plays with; that the game keeps a speaker's last subtitle up (`primed=`); that the topic picked is in the menu's lists while it is said (`topicUnlisted=`); and that `isGreetingPlayer` is set for an NPC's forcegreet only, never for the greeting of a talk our player began (else every busy talk is kept open: `busyRefused=` in place of `busyClosed=`).
+- Read from the engine and checked on the rig: whether a line put in the game's subtitle list stays there (`talk subs`, `dropped=`); the sound flags the voice plays with; that the game keeps a speaker's last subtitle up (`primed=`); that the topic picked is read from the manager's own copy of its row, lastSelectedDialogue, made at the pick (+5EFE90) and never one of the menu's rows (`topicUnlisted=`: a copy with no topic info); and that `isGreetingPlayer` is set for an NPC's forcegreet only, never for the greeting of a talk our player began (else every busy talk is kept open: `busyRefused=` in place of `busyClosed=`).
 
 ## The menu
 

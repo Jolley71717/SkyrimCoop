@@ -131,7 +131,7 @@ namespace Conversations
 			std::uint64_t busyClosed = 0;   // our talk with an NPC another player talks with, ended
 			std::uint64_t primed = 0;       // a subtitle already up when the watch turned to its speaker: not sent
 			std::uint64_t endsOther = 0;    // an end of another topic info than the line's: not its end
-			std::uint64_t topicUnlisted = 0;  // a picked topic not found in the menu's lists: not read
+			std::uint64_t topicUnlisted = 0;  // a picked topic the engine holds with no info (+5ED830 built none): not read
 			std::uint64_t topicBusy = 0;      // the menu's lock held elsewhere: the topic read next tick
 			std::uint64_t menuNoSpeaker = 0;  // a Dialogue Menu open with no speaker (MenuTopicManager::speaker)
 			std::uint64_t noSpeakerShut = 0;  // such a menu shut as the engine shuts one (TalkRules::Speakerless)
@@ -213,7 +213,7 @@ namespace Conversations
 		struct Topic
 		{
 			const void*                                      at = nullptr;  // the engine's dialogue: compared, never read
-			bool                                             listed = false;  // found in the menu's lists, and copied
+			bool                                             copied = false;  // read and copied (an info there: ReadTopic)
 			std::string                                      text;
 			std::uint32_t                                    info = 0;
 			std::vector<std::pair<std::string, std::string>> responses;  // each one's text and recording
@@ -233,7 +233,7 @@ namespace Conversations
 		const void*                pickedDialogue = nullptr;  // the topic last picked (or there when the menu opened): compared only
 		std::optional<std::string> pickedText;                // its text (none: not read when the menu opened)
 		Topic                      picked;                    // its copy, read while the menu was open (the linger's goodbye uses it)
-		const void*                unlistedAt = nullptr;      // the last picked topic not found in the menu's lists (counted once)
+		const void*                unlistedAt = nullptr;      // the last picked topic not read (counted once)
 		Clock::time_point          pickedAt{};
 		bool                       pickAgain = false;
 		std::uint32_t              lastSaid = 0;    // the NPC's last line sent: its text's hash, for the rig
@@ -471,48 +471,26 @@ namespace Conversations
 			return InList(item->responses, item->info, a_text);
 		}
 
-		// The most nodes walked in the menu's lists, and responses copied of a topic: a list longer than any menu shows is
+		// The most nodes walked in the menu's list, and responses copied of a topic: a list longer than any menu shows is
 		// not one (walked no further).
 		constexpr std::size_t MAX_LIST_WALK = 1024;
 		constexpr std::size_t MAX_RESPONSES = 64;
 		constexpr std::uint32_t LOCK_BUSY_SAY = 120;  // ticks in a row the menu's lock is not free: said once (about 2 s)
 
-		// Whether a_dialogue is one of the topics the open menu holds: the ones shown (dialogueList), and the ones above
-		// them, a topic's choices having replaced its list (dialogueListStack). Under the manager's lock; pointers compared
-		// only, a_dialogue never read.
-		bool InLists(RE::MenuTopicManager* a_topics, const RE::MenuTopicManager::Dialogue* a_dialogue)
-		{
-			std::size_t walked = 0;
-			const auto  inList = [&](RE::BSSimpleList<RE::MenuTopicManager::Dialogue*>* a_list) {
-				if (!a_list) {
-					return false;
-				}
-				for (const auto entry : *a_list) {
-					if (entry == a_dialogue) {
-						return true;
-					}
-					if (++walked >= MAX_LIST_WALK) {
-						return false;
-					}
-				}
-				return false;
-			};
-			if (inList(a_topics->dialogueList)) {
-				return true;
-			}
-			for (auto node = a_topics->dialogueListStack; node && walked < MAX_LIST_WALK; node = node->next) {
-				++walked;
-				if (inList(node->item)) {
-					return true;
-				}
-			}
-			return false;
-		}
-
 		// The topic our player picked last, copied (its text, its info, each response's text and recording), read only
-		// while the menu is open (the caller's to check), under the manager's own lock, and only once the engine's pointer
-		// (lastSelectedDialogue) is found in the lists the menu holds: one left from a menu closed before may name a list
-		// the engine freed, and is never read (listed false). None when the lock is held elsewhere: read again next tick.
+		// while the menu is open (the caller's to check), under the manager's own lock. None when the lock is held
+		// elsewhere: read again next tick.
+		//
+		// What the engine holds there (MenuTopicManager::lastSelectedDialogue, +0x38) is never one of the menu's rows.
+		// A click (the menu's "TopicClicked", +92AB70) takes the lock, points selectedResponseNode (+0x18) at the row's
+		// node (+5EE6D0) and plays the pick out (+5EFB90, then +5EFE90): that frees the copy held before (+5F2420) and
+		// makes a NEW Dialogue (0x58 bytes, +5ED830) from the row's quest (+0x28), topic (+0x50) and info (+0x30), with
+		// its own text and responses, and stores it at +0x38. A talk's start (+5EF4C0) stores the greeting's copy there
+		// the same way, and the talk's end (+5EE910, from +5F0AD0 and the manager's destructor +5F2520) frees it and
+		// writes null. Each of those writes is under the lock (criticalSection, +0x40), so under it the pointer is null or
+		// the manager's own live copy. (The plugin once read it only when found in the menu's lists: the copy never is,
+		// so no pick was ever read.) A copy with no info (+5ED830 builds nothing without a topic and an info) is not
+		// read: counted as topicUnlisted.
 		std::optional<Topic> ReadTopic(RE::MenuTopicManager* a_topics)
 		{
 			static_assert(sizeof(REX::W32::CRITICAL_SECTION) == sizeof(::CRITICAL_SECTION));
@@ -531,8 +509,8 @@ namespace Conversations
 			Topic topic;
 			const auto dialogue = a_topics->lastSelectedDialogue;
 			topic.at = dialogue;
-			if (dialogue && InLists(a_topics, dialogue)) {
-				topic.listed = true;
+			if (dialogue && dialogue->parentTopicInfo) {
+				topic.copied = true;
 				const auto text = dialogue->topicText.c_str();
 				topic.text = text ? text : "";
 				topic.info = dialogue->parentTopicInfo ? dialogue->parentTopicInfo->GetFormID() : 0;
@@ -558,7 +536,7 @@ namespace Conversations
 			if (auto found = FromItem(a_actor, a_text)) {
 				return found;
 			}
-			if (picked.listed) {
+			if (picked.copied) {
 				std::uint32_t number = 0;
 				for (const auto& [text, voice] : picked.responses) {
 					++number;
@@ -687,10 +665,10 @@ namespace Conversations
 			std::optional<Topic> read;
 			if (open) {
 				read = ReadTopic(topics);
-				if (read && read->at && !read->listed && read->at != unlistedAt) {
+				if (read && read->at && !read->copied && read->at != unlistedAt) {
 					unlistedAt = read->at;
 					if (counts.topicUnlisted++ == 0) {
-						logs::info("Talk: the topic last picked is in none of the dialogue menu's lists; not read (counted in `talk` as topicUnlisted)");
+						logs::info("Talk: the topic last picked has no topic info in the engine (lastSelectedDialogue); not read (counted in `talk` as topicUnlisted)");
 					}
 				}
 			}
@@ -718,12 +696,12 @@ namespace Conversations
 				// topic there when the menu opened is no line of this talk (its pointer compared only; its text when read).
 				startedByPlayer = !topics->isGreetingPlayer;
 				pickedDialogue = read ? read->at : topics->lastSelectedDialogue;
-				pickedText = read && read->listed ? std::optional{ read->text } : std::nullopt;
+				pickedText = read && read->copied ? std::optional{ read->text } : std::nullopt;
 				picked = {};
 				pickAgain = false;
 			}
 			wasOpen = open;
-			if (read && read->listed) {
+			if (read && read->copied) {
 				picked = *read;  // kept for the linger: the goodbye's recording is found in the copy
 			}
 
@@ -739,7 +717,7 @@ namespace Conversations
 						watch.Begin(a_now);
 					}
 					// The NPC begins its answer to the topic picked: picked again, when that topic's text is unchanged.
-					if (open && picked.listed && picked.info != 0 && picked.info == event.info && event.speaker == partnerId && a_now - pickedAt >= PICK_AGAIN) {
+					if (open && picked.copied && picked.info != 0 && picked.info == event.info && event.speaker == partnerId && a_now - pickedAt >= PICK_AGAIN) {
 						pickAgain = true;
 					}
 				} else if (openLine.seq != 0 && event.speaker == openLine.speaker) {
@@ -754,9 +732,8 @@ namespace Conversations
 			}
 
 			// Our player's own line first: it is said before the NPC answers it.
-			if (open && read && read->listed && claimer.Talking()) {
-				const bool changed = read->at != pickedDialogue || (pickedText && read->text != *pickedText) || pickAgain;
-				if (changed && !SubtitleTime::Blank(read->text)) {
+			if (open && read && read->copied && claimer.Talking()) {
+				if (TalkRules::NewPick(read->at, pickedDialogue, read->text, pickedText, pickAgain)) {
 					SayPlayerLine(read->text, a_send);
 					pickedAt = a_now;
 				}
@@ -1273,8 +1250,9 @@ namespace Conversations
 		}
 
 		// The rows the open Dialogue Menu shows, in its order, for the rig to move the highlight to one topic and verify the
-		// pick: shown=<row>:<topic>:<info>,... picked=<topic>:<info> (the last topic picked, when it is in the menu's lists;
-		// else none). The rows are the engine's own: the list fill (+92B0D0) walks dialogueList from its head (+5EE620: the
+		// pick: shown=<row>:<topic>:<info>,... picked=<topic>:<info> (the last topic picked: the manager's copy of its row,
+		// which names the row's topic and info, +5ED830 setting the topic at +38 and +50 alike; none when no copy is held:
+		// ReadTopic). The rows are the engine's own: the list fill (+92B0D0) walks dialogueList from its head (+5EE620: the
 		// head node skipped when skipHeadResponse, +B7, is set), takes each node's dialogue (+5EE800) until a node with
 		// none (+5EE6A0), and passes over a dialogue whose byte +4A is set (hidden); it gives the menu each one it keeps in
 		// that order, unsorted. Read under the manager's own lock, as ReadTopic is; pointers to the topic and its info only.
@@ -1309,7 +1287,7 @@ namespace Conversations
 				++rows;
 			}
 			const auto last = topics->lastSelectedDialogue;
-			const bool listed = last && InLists(topics, last);
+			const bool listed = last != nullptr;  // the manager's own copy, live under the lock (ReadTopic)
 			if (listed) {
 				pickedTopic = last->parentTopic ? last->parentTopic->GetFormID() : 0u;
 				pickedInfo = last->parentTopicInfo ? last->parentTopicInfo->GetFormID() : 0u;
