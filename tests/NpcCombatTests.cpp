@@ -1098,6 +1098,42 @@ TEST("npc combat server: a hit on a copy goes to its runner alone, the hitter na
 	CHECK(f.fake->Take(1).empty());
 }
 
+TEST("npc combat server: only an NPC's runner answers hits on it; another game's answer goes nowhere; one that let go of it a moment ago still may")
+{
+	Fixture f;
+	AllIn(f, 3);
+	f.fake->Deliver(1, Protocol::Encode(Claims({ { GUARD, Why::kHave } })));
+	f.fake->Deliver(2, Protocol::Encode(Claims({ { WOLF, Why::kHave } })));
+	Forget(f, { 1, 2, 3 });
+
+	// Bo runs the wolf, not the guard: his answers for Ada's guard, to Cy, are dropped (said once); his wolf's goes.
+	const Protocol::NpcHitAnswer forged{ GUARD, 3, 4, Verdict::kApplied, 1.0f };
+	const Protocol::NpcHitAnswer wolf{ WOLF, 3, 5, Verdict::kApplied, 0.5f };
+	f.fake->Deliver(2, Protocol::Encode(Protocol::NpcHitAnswers{ .answers = { forged, wolf, { GUARD, 3, 6, Verdict::kDead, 0.0f } } }));
+	REQUIRE(f.fake->Settle());
+	const auto toCy = SentOf<Protocol::NpcHitAnswers>(f, 3, MT::kNpcHitAnswers, Protocol::DecodeNpcHitAnswers);
+	REQUIRE(toCy.size() == 1u);
+	CHECK(toCy[0].first.answers == std::vector<Protocol::NpcHitAnswer>({ wolf }));
+	CHECK(f.LoggedSoon("server: player 2 answered 2 hit(s) on NPCs it does not run: dropped (said once)"));
+	CHECK(f.fake->Take(1).empty());
+
+	// An answer for an NPC nobody runs goes nowhere either.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::NpcHitAnswers{ .answers = { { ATRONACH_OF_1, 3, 7, Verdict::kApplied, 0.2f } } }));
+	REQUIRE(f.fake->Settle());
+	CHECK(f.fake->Take(3).empty());
+
+	// Ada lets go of her guard and Bo's game takes it: Ada's answer to a hit sent to her before the hand-over still goes.
+	f.fake->Deliver(1, Protocol::Encode(Claims({ { GUARD, Why::kRelease } })));
+	f.fake->Deliver(2, Protocol::Encode(Claims({ { GUARD, Why::kHave } })));
+	Forget(f, { 1, 2, 3 });
+	const Protocol::NpcHitAnswer late{ GUARD, 3, 8, Verdict::kApplied, 0.6f };
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcHitAnswers{ .answers = { late } }));
+	REQUIRE(f.fake->Settle());
+	const auto lateToCy = SentOf<Protocol::NpcHitAnswers>(f, 3, MT::kNpcHitAnswers, Protocol::DecodeNpcHitAnswers);
+	REQUIRE(lateToCy.size() == 1u);
+	CHECK(lateToCy[0].first.answers == std::vector<Protocol::NpcHitAnswer>({ late }));
+}
+
 TEST("npc combat server: a hit that can go nowhere is answered by the server: nobody runs it, the hitter does, it is dead, past the budget")
 {
 	Fixture f;

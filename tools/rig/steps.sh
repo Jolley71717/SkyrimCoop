@@ -51,6 +51,7 @@ declare -A STEP_INFO=(
 	[world]="both players in the world with no box open, near each other (coc $SMOKE_CELL from the main menu if not)"
 	[join]="the host hosts, the VM joins over Steam (by lobby id; --join url: an invite's path), both say so; the join's time"
 	[see]="each game has a stand-in of the other, placed, dressed and named, where its friend stands and facing its way; no strays"
+	[mirror]="each person read in both games as the game has it loaded (dev describe: the engine's state, not the mod's books) and compared field by field, both ways: each player against its stand-in in the other game, and NPCs each game runs against their copies: race, sex, head parts and tints, the face's and the skin's textures on the loaded 3D (a dark face), worn armor and the built biped, each hand, cell, place, dead, health (an NPC's), combat and its target; each game's compass marks its friend; no strays. The same check runs after a gear change (actions), a fight and a kill (npccombat, where the non-runner also opens the killed copy's body), a cell change (away) and a death (downed) (steps/mirror.sh)"
 	[move_vm]="the VM's player runs, sprints and walks (virtual pad); the host's stand-in follows, legs moving, sprinting when it does, facing its way at rest"
 	[move_host]="the host's player runs, sprints and walks; the VM's stand-in of it follows the same way"
 	[gait]="sneak and jump, each way: the watcher's stand-in shows it"
@@ -93,9 +94,9 @@ declare -A STEP_INFO=(
 	[maps]="a place one player discovers (the VM by walking to it, the host by the game's AddToMap) is discovered and fast-travelable on the other's map, both ways; each friend is drawn on the other's compass at their bearing, named over their head with the crosshair on them, on the world map (m) and the local map (l), and at the way in once inside (steps/maps.sh)"
 	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
 )
-STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps jobsreset final"
+STEPS="preflight world menu join see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps jobsreset final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
-SESSION_STEPS="see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps jobsreset"
+SESSION_STEPS="see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps jobsreset"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
 OPTIN_STEPS="forms"
@@ -894,6 +895,7 @@ declare -F step_loot >/dev/null || . "$RIG/steps/loot.sh"
 declare -F step_drops >/dev/null || . "$RIG/steps/drops.sh"
 declare -F step_engine >/dev/null || . "$RIG/steps/engine.sh"
 declare -F step_away >/dev/null || . "$RIG/steps/away.sh"
+declare -F step_mirror >/dev/null || . "$RIG/steps/mirror.sh"
 declare -F gait_stats >/dev/null || . "$RIG/steps/gait-stats.sh"
 declare -F step_gaits >/dev/null || . "$RIG/steps/gaits.sh"
 declare -F step_pickpocket >/dev/null || . "$RIG/steps/pickpocket.sh"

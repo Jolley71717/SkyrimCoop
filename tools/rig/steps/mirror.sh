@@ -1,0 +1,281 @@
+#!/bin/bash
+# steps/mirror.sh: the rig step `mirror` and the mirror checks other steps make, sourced by steps.sh. Two-sided: each
+# person is read in BOTH games as the game has it loaded (dev `describe`, src/DevCommands.cpp: the engine's own state of
+# the actor, never the plugin's books of it), and the two answers are set side by side. Live play found what the plugin's
+# own reports never showed: a stand-in with a dark face (its face texture missing), a copy's body that could not be
+# searched, enemies fighting only the player whose game runs them, no compass mark for a friend, extra stand-ins after a
+# save. Each of those is a difference between two games' loaded state, which this check reads.
+#
+#   step_mirror                                  the step (in the default run, right after see: the join's state)
+#   mirror_players <label>                       each player against its stand-in in the other game, both ways
+#   mirror_npcs <label> [max]                    up to max NPCs each game runs against their copies in the other
+#   mirror_npc <label> <runner> <its local id> <other> <the copy's local id>   one NPC and its copy
+#   mirror_kill <label> <runner> <rlocal> <hitter> <wlocal>   after a kill: mirror_npc, and the hitter (not the runner)
+#                                                opens the killed copy's body (dev `use`): a ContainerMenu must open
+#   mirror_inline <function> <args...>           the hook the other steps call (one line each): runs the check in a
+#                                                run, nothing in their self-tests (MIRROR_INLINE)
+#   bash tools/rig/steps/mirror.sh selftest      its reading, both games faked (CI runs it)
+#
+# What is compared (describe's key=value words, a line each in $A_OUT/mirror.txt):
+#   must (a FAIL when they differ): race, sex, head part and tint counts, the 3D loaded, the face node, the head's
+#     FaceGen geometries and how many have their diffuse and their tint texture (the dark face), the skin geometries and
+#     their diffuse, worn armor (the inventory's), the biped's built 3D, each hand, cell and worldspace, dead; for an NPC
+#     its health share too (within MIRROR_HEALTH)
+#   should (a WARN): the skin's tint colour, in combat and whom it fights (the persons named the same in both games:
+#     "player" and "standin:N" become p:<player id>); a player's health share against its stand-in's
+#   place: within MIRROR_POS u on the ground (MIRROR_POS_DEAD for a body: each game's ragdoll falls its own way)
+# Form ids are compared as describe names them, "<plugin>:<id in it>", so two load orders compare.
+
+MIRROR_POS=${MIRROR_POS:-150}             # u: a stand-in or a copy from the one it shows, both at rest
+MIRROR_POS_DEAD=${MIRROR_POS_DEAD:-400}   # u: a body from the runner's
+MIRROR_HEALTH=${MIRROR_HEALTH:-0.05}      # a share of the most: an NPC's health in two games
+MIRROR_NPCS=${MIRROR_NPCS:-2}             # NPCs each way in the whole step (each pair is two describes: kept short)
+MIRROR_BODY_WAIT=${MIRROR_BODY_WAIT:-5}   # s for a body's ContainerMenu to open
+MIRROR_COMPASS_AGE=${MIRROR_COMPASS_AGE:-5000}  # ms: a compass read older than this is stale (a WARN)
+# The hooks in other steps run in a run, never in those steps' self-tests (whose fakes know no describe).
+MIRROR_INLINE=${MIRROR_INLINE:-$([ "${VM_SSH:-}" = selftest-no-vm ] && echo 0 || echo 1)}
+
+MIRROR_MUST_PLAYER="race sex headparts tints 3d face3d faceGeom faceDiffuse faceTint skinGeom skinDiffuse worn biped right left cell world dead"
+MIRROR_SHOULD_PLAYER="skinTint combat target healthShare"
+MIRROR_MUST_NPC="race sex headparts tints 3d face3d faceGeom faceDiffuse faceTint skinGeom skinDiffuse worn biped right left cell world dead healthShare"
+MIRROR_SHOULD_NPC="skinTint combat target"
+
+mirror_inline() { [ "$MIRROR_INLINE" = 1 ] || return 0; "$@"; }
+
+# mirror_norm <describe reply> <the describing game's player id>: persons named the same in both games
+mirror_norm() { sed -E "s/(^| )target=player( |$)/\1target=p:$2\2/; s/(^| )target=standin:([0-9]+)( |$)/\1target=p:\2\3/" <<<"$1"; }
+# mirror_value <key> <reply>: one field (field reads the first word of that key)
+mirror_value() { field "$1" "$2"; }
+# mirror_share_near <a> <b>: two health shares within MIRROR_HEALTH
+mirror_share_near() { is_num "$1" && is_num "$2" && awk -v a="$1" -v b="$2" -v t="$MIRROR_HEALTH" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d <= t) }'; }
+
+# mirror_compare <label> <kind player|npc> <A's name> <A's reply> <B's name> <B's reply>: the fields side by side
+mirror_compare() {
+	local label=$1 kind=$2 an=$3 a=$4 bn=$5 b=$6 must should key va vb bad="" soft="" d tol
+	if [ "$(field found "$a")" != 1 ] || [ "$(field found "$b")" != 1 ]; then
+		fail "$label: both games have it loaded" "$an: ${a:-no reply} / $bn: ${b:-no reply}"
+		return
+	fi
+	if [ "$kind" = player ]; then must=$MIRROR_MUST_PLAYER; should=$MIRROR_SHOULD_PLAYER; else must=$MIRROR_MUST_NPC; should=$MIRROR_SHOULD_NPC; fi
+	for key in $must; do
+		va=$(mirror_value "$key" "$a"); vb=$(mirror_value "$key" "$b")
+		if [ "$key" = healthShare ]; then mirror_share_near "$va" "$vb" && continue
+		elif [ "$va" = "$vb" ]; then continue; fi
+		bad+="$key: $va | $vb; "
+	done
+	for key in $should; do
+		va=$(mirror_value "$key" "$a"); vb=$(mirror_value "$key" "$b")
+		if [ "$key" = healthShare ]; then mirror_share_near "$va" "$vb" && continue
+		elif [ "$va" = "$vb" ]; then continue; fi
+		soft+="$key: $va | $vb; "
+	done
+	tol=$MIRROR_POS; { [ "$(field dead "$a")" = 1 ] || [ "$(field dead "$b")" = 1 ]; } && tol=$MIRROR_POS_DEAD
+	d=$(dist2 "$(xyz 'pos=' "$a")" "$(xyz 'pos=' "$b")")
+	if ! is_num "$d"; then bad+="pos: $(field pos "$a") | $(field pos "$b"); "
+	elif [ "$d" -gt "$tol" ]; then bad+="pos: ${d} u apart (at most $tol); "; fi
+	mirror_save "$label" "$an" "$a" "$bn" "$b"
+	if [ -z "$bad" ]; then pass "$label: the same in both games ($an | $bn)" "$(field race "$a") $(field worn "$a" | cut -c1-80) ${d:-?} u apart"
+	else fail "$label: the same in both games ($an | $bn)" "${bad%; }"; fi
+	[ -z "$soft" ] || warn "$label: ... and alike in how it fights and looks ($an | $bn)" "${soft%; }"
+}
+
+# mirror_save <label> <A's name> <A's reply> <B's name> <B's reply>: both answers, a key=value line each, side by side
+# in $A_OUT/mirror.txt (diff-able: "key: A | B", the differing ones marked with *)
+mirror_save() {
+	[ -n "${A_OUT:-}" ] || return 0
+	{
+		echo "## $1 ($2 | $4)"
+		join -t $'\t' -a 1 -a 2 -e - -o 0,1.2,2.2 <(tr ' ' '\n' <<<"$3" | sed -n 's/=/\t/p' | sort -t $'\t' -k1,1) <(tr ' ' '\n' <<<"$5" | sed -n 's/=/\t/p' | sort -t $'\t' -k1,1) |
+			awk -F'\t' '{ printf "%s %s: %s | %s\n", ($2 == $3 ? " " : "*"), $1, $2, $3 }'
+	} >>"$A_OUT/mirror.txt" 2>/dev/null
+}
+
+# mirror_ids: MIRROR_ID[host], MIRROR_ID[vm], each game's player id in the session; 1 when either is not known
+declare -A MIRROR_ID=()
+mirror_ids() {
+	local w; for w in host vm; do MIRROR_ID[$w]=$(field player "$(dc "$w" 'session status')"); done
+	is_num "${MIRROR_ID[host]}" && is_num "${MIRROR_ID[vm]}" && [ "${MIRROR_ID[host]}" != 0 ] && [ "${MIRROR_ID[vm]}" != 0 ]
+}
+
+# mirror_pair <label> <kind> <who A> <what A> <who B> <what B>: describe in each game, persons named alike, compared
+mirror_pair() {
+	local a b
+	a=$(mirror_norm "$(dc "$3" "describe $4")" "${MIRROR_ID[$3]}")
+	b=$(mirror_norm "$(dc "$5" "describe $6")" "${MIRROR_ID[$5]}")
+	mirror_compare "$1" "$2" "$3 $4" "$a" "$5 $6" "$b"
+}
+
+# mirror_players <label>: each player against its stand-in in the other game
+mirror_players() {
+	local w o
+	if ! mirror_ids; then fail "$1: mirror: both players' ids" "host '${MIRROR_ID[host]}', vm '${MIRROR_ID[vm]}'"; return; fi
+	for w in host vm; do
+		o=$(other "$w")
+		mirror_pair "$1: the $w's player and its stand-in in the $o's game" player "$w" player "$o" "standin ${MIRROR_ID[$w]}"
+	done
+}
+
+# mirror_rows <npcs list reply>: one NPC a line
+mirror_rows() { sed 's/ | /\n/g' <<<"$1" | tail -n +2 | grep -v '^\.\.\.$'; }
+# mirror_key <row>: its key, as both games write it (its id, and the spawner of a spawn)
+mirror_key() { awk '{ k = $1; for (i = 2; i <= NF; i++) if ($i ~ /^spawner=/) k = k " " $i; print k }' <<<"$1"; }
+# mirror_local <npcs list reply> <key> <role>: the local id of that NPC with that role there; nothing when none
+mirror_local() {
+	local row
+	while IFS= read -r row; do
+		[ "$(mirror_key "$row")" = "$2" ] && [ "$(field role "$row")" = "$3" ] && { field local "$row"; return 0; }
+	done < <(mirror_rows "$1")
+	return 1
+}
+
+# mirror_npc <label> <runner> <its local id> <other> <the copy's local id>
+mirror_npc() {
+	mirror_ids || { fail "$1: mirror: both players' ids" "host '${MIRROR_ID[host]}', vm '${MIRROR_ID[vm]}'"; return; }
+	mirror_pair "$1: the $2's NPC $3 and its copy $5 in the $4's game" npc "$2" "$3" "$4" "$5"
+}
+
+# mirror_npcs <label> [max]: up to max NPCs each game runs that the other has a copy of, the first its list names
+mirror_npcs() {
+	local label=$1 max=${2:-$MIRROR_NPCS} r o rl ol row key olocal n
+	mirror_ids || { fail "$label: mirror: both players' ids" "host '${MIRROR_ID[host]}', vm '${MIRROR_ID[vm]}'"; return; }
+	for r in host vm; do
+		o=$(other "$r"); rl=$(dc "$r" 'npcs list'); ol=$(dc "$o" 'npcs list'); n=0
+		while IFS= read -r row; do
+			[ "$n" -ge "$max" ] && break
+			[ "$(field role "$row")" = run ] || continue
+			key=$(mirror_key "$row")
+			olocal=$(mirror_local "$ol" "$key" copy) || continue
+			n=$((n + 1))
+			mirror_pair "$label: the $r's NPC $key and its copy in the $o's game" npc "$r" "$(field local "$row")" "$o" "$olocal"
+		done < <(mirror_rows "$rl")
+		[ "$n" -gt 0 ] || warn "$label: an NPC the $r runs that the $o shows as a copy, to compare" "none here: $(cut -c1-160 <<<"$rl")"
+	done
+}
+
+# mirror_body <label> <who> <the body's local id>: that game's player opens the body (dev use: activated as the player
+# activates it); its ContainerMenu must open. Shut again after.
+_mirror_container() { grep -qE 'menus=([^ ]*,)?ContainerMenu(,| |$)' <<<"$(dc "$1" where)"; }
+mirror_body() {
+	local r
+	r=$(dc "$2" "use $3")
+	if [ "$r" != used ]; then fail "$1: the $2 opens the killed copy's body" "use $3: ${r:-no reply}"; return; fi
+	if wait_until "$MIRROR_BODY_WAIT" _mirror_container "$2"; then pass "$1: the $2 opens the killed copy's body" "its ContainerMenu is open"
+	else fail "$1: the $2 opens the killed copy's body" "no ContainerMenu in $MIRROR_BODY_WAIT s: $(dc "$2" where | grep -oE '(menus|modal)=[^ ]*' | tr '\n' ' ')"; fi
+	shut_menus "$2" || warn "$1: the $2's menus shut again" "$(dc "$2" where | grep -o 'menus=[^ ]*')"
+}
+
+# mirror_kill <label> <runner> <rlocal> <hitter> <wlocal>: after a kill, the NPC against its copy, and the body opened
+# where it is a copy (the non-runner's game)
+mirror_kill() {
+	mirror_npc "$1: after the kill" "$2" "$3" "$4" "$5"
+	mirror_body "$1: after the kill" "$4" "$5"
+}
+
+# mirror_compass <who>: that game looks at its stand-in of the friend (watch: lookat); the compass must mark the friend
+mirror_compass() {
+	local r c age
+	watch "$1"
+	dc "$1" "describe standin" >/dev/null; sleep 1   # the first asks the UI thread; the second reads its answer
+	r=$(dc "$1" "describe standin"); c=$(field compass "$r"); age=$(field compassAge "$r")
+	unwatch "$1"
+	case $c in
+	1) if is_num "$age" && [ "$age" -le "$MIRROR_COMPASS_AGE" ]; then pass "mirror: the $1's compass marks its friend (looking at its stand-in)" "compass=1 read ${age} ms ago"
+	   else warn "mirror: the $1's compass marks its friend (looking at its stand-in)" "compass=1 but read ${age:-?} ms ago"; fi ;;
+	0) fail "mirror: the $1's compass marks its friend (looking at its stand-in)" "our layer of friends on the compass is empty or hidden: $(dc "$1" markers | cut -c1-200)" ;;
+	*) warn "mirror: the $1's compass marks its friend (looking at its stand-in)" "the HUD was never read (compass=${c:-?}): ${r:0:120}" ;;
+	esac
+}
+
+step_mirror() {
+	local w
+	section "mirror: each person as both games have them loaded, side by side"
+	for w in host vm; do still "$w"; done
+	mirror_players "mirror"
+	for w in host vm; do mirror_compass "$w"; done
+	mirror_npcs "mirror" "$MIRROR_NPCS"
+	for w in host vm; do expect_no_strays "mirror: $w: its friend stands there once (no stray stand-ins)" "$w"; done
+}
+
+# --- self-test ---------------------------------------------------------------------------------------------------
+if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
+	: "${VM_SSH:=selftest-no-vm}"; export SKYRIMCOOP_STAGE=${SKYRIMCOOP_STAGE:-$(mktemp -d)}
+	RIG=$(cd "$(dirname "$0")/.." && pwd); . "$RIG/steps.sh"
+	bad=0; d=$(mktemp -d); CHECKS=$d; A_OUT=$d/run; a_init mirrortest >/dev/null
+	t() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; bad=1; fi; }
+	wait_until() { "${@:2}"; }; sleep() { :; }; lock_keepalive() { :; }; STRAYS_WAIT=0
+	n() { grep -c "^$1" <<<"$o"; }
+
+	# describe's replies, as DevCommands.cpp writes them
+	D='what=player found=1 id=00000014 race=Skyrim.esm:013746 sex=m headparts=7 tints=12 3d=1 face3d=1 faceGeom=1 faceDiffuse=1 faceTint=1 faceTintTex=textures\actors\character\facegendata\facetint\skyrim.esm\00000007.dds skinGeom=3 skinDiffuse=3 skinTint=C8A08C worn=Skyrim.esm:012E46,Skyrim.esm:012E4B biped=Skyrim.esm:012E46,Skyrim.esm:012E4B,Skyrim.esm:0D64D3 right=Skyrim.esm:012EB7 left=none pos=(100,200,0) cell=none world=Skyrim.esm:00003C health=200 healthMax=200 healthShare=1.000 dead=0 combat=0 target=none created=0 temp=0 deleted=0 disabled=0 mapMarker=0'
+	S=${D/what=player/what=standin:1}; S=${S/id=00000014/id=FF000D05}; S=${S/created=0/created=1}; S="$S compass=1 compassAge=400"
+	t "norm: our player is p:<our id>" "$(field target "$(mirror_norm "${D/target=none/target=player}" 2)")" p:2
+	t "norm: a stand-in is p:<its player>" "$(field target "$(mirror_norm "${D/target=none/target=standin:1}" 2)")" p:1
+	t "norm: an NPC stays as it is" "$(field target "$(mirror_norm "${D/target=none/target=Skyrim.esm:01A690}" 2)")" Skyrim.esm:01A690
+	t "share: near" "$(mirror_share_near 0.500 0.540 && echo y)" y
+	t "share: far" "$(mirror_share_near 0.500 0.600 || echo n)" n
+	o=$(mirror_compare "same" player host "$D" vm "$S"); t "compare: the same passes" "$(n PASS) $(n FAIL) $(n WARN)" "1 0 0"
+	o=$(mirror_compare "dark face" player host "$D" vm "${S/faceTint=1/faceTint=0}"); t "compare: a stand-in with no face tint (a dark face) fails" "$(n FAIL)" 1
+	t "compare: ... naming the field" "$(grep -c 'faceTint: 1 | 0' <<<"$o")" 1
+	o=$(mirror_compare "worn" player host "$D" vm "${S/worn=Skyrim.esm:012E46,/worn=}"); t "compare: other armor fails" "$(n FAIL)" 1
+	o=$(mirror_compare "far" player host "$D" vm "${S/pos=(100,200,0)/pos=(400,200,0)}"); t "compare: 300 u apart fails" "$(n FAIL)" 1
+	o=$(mirror_compare "near" player host "$D" vm "${S/pos=(100,200,0)/pos=(200,200,0)}"); t "compare: 100 u apart passes" "$(n PASS) $(n FAIL)" "1 0"
+	o=$(mirror_compare "body" npc host "${D/dead=0/dead=1}" vm "${S/dead=0/dead=1}"); t "compare: two bodies the same pass" "$(n PASS) $(n FAIL)" "1 0"
+	o=$(mirror_compare "body far" npc host "${D/dead=0/dead=1}" vm "${S/pos=(100,200,0)/pos=(400,200,0)}"); t "compare: dead in one game, alive in the other, fails" "$(n FAIL)" 1
+	t "compare: ... a body has the wider place limit" "$(grep -c 'pos:' <<<"$o")" 0
+	o=$(mirror_compare "fight" npc host "${D/combat=0/combat=1}" vm "$S"); t "compare: a fight only one game shows is a warning" "$(n PASS) $(n FAIL) $(n WARN)" "1 0 1"
+	o=$(mirror_compare "hp" npc host "${D/healthShare=1.000/healthShare=0.500}" vm "$S"); t "compare: an NPC's health apart fails" "$(n FAIL)" 1
+	o=$(mirror_compare "hp player" player host "${D/healthShare=1.000/healthShare=0.500}" vm "$S"); t "compare: a player's health against its stand-in's is a warning" "$(n FAIL) $(n WARN)" "0 1"
+	o=$(mirror_compare "gone" player host "$D" vm "what=standin:1 found=0"); t "compare: a stand-in not there fails" "$(n FAIL)" 1
+	o=$(mirror_compare "silent" player host "$D" vm ""); t "compare: no reply fails" "$(n FAIL)" 1
+	t "save: the side-by-side file marks what differs" "$(grep -c '^\* faceTint: 1 | 0' "$A_OUT/mirror.txt")" 1
+
+	# npcs list rows, as NpcSync writes them
+	L='npcs=3 | 0001A690 local=0001A690 owner=1 role=run kind=creature at=(1,2,3) dead=0 | 0002B000 local=0002B000 owner=2 role=other kind=human at=(1,2,3) dead=0 | FF000801 spawner=1 local=FF000801 owner=1 role=run kind=human at=(1,2,3) dead=0'
+	M='npcs=2 | 0001A690 local=0001A690 owner=1 role=copy kind=creature at=(1,2,3) dead=0 | FF000801 spawner=1 local=FF000C33 owner=1 role=copy kind=? at=(1,2,3) dead=0'
+	t "rows: one a line" "$(mirror_rows "$L" | wc -l | tr -d ' ')" 3
+	t "key: a spawn's names its spawner" "$(mirror_key "$(mirror_rows "$L" | tail -1)")" "FF000801 spawner=1"
+	t "local: the copy's own id" "$(mirror_local "$M" "FF000801 spawner=1" copy)" FF000C33
+	t "local: none of that role" "$(mirror_local "$M" "0001A690" run || echo none)" none
+
+	# both games faked: a session of players 1 (host) and 2 (vm); describe answers from files
+	echo "$D" >"$d/host-player"; echo "${D/what=player/what=player}" >"$d/vm-player"
+	echo "$S" >"$d/vm-standin"; echo "${S/what=standin:1/what=standin:2}" >"$d/host-standin"
+	echo "$D" >"$d/host-0001A690"; echo "$D" >"$d/vm-0001A690"; echo "$D" >"$d/host-FF000801"; echo "$D" >"$d/vm-FF000C33"
+	echo 0 >"$d/menu"
+	dc() {
+		case "$2" in
+		'session status') [ "$1" = host ] && echo "role=host player=1" || echo "role=friend player=2" ;;
+		'describe standin'*) cat "$d/$1-standin" ;;
+		'describe player') cat "$d/$1-player" ;;
+		'describe '*) cat "$d/$1-${2#describe }" 2>/dev/null || echo "what=ref found=0" ;;
+		'npcs list') [ "$1" = host ] && echo "$L" || echo "$M" ;;
+		'use '*) echo used; [ "${BODY:-open}" = open ] && echo 1 >"$d/menu" ;;
+		where) [ "$(cat "$d/menu")" = 1 ] && echo "cell=00000000 world=0000003C pos=(1,2,3) menus=HUD_Menu,ContainerMenu modal=0" || echo "cell=00000000 world=0000003C pos=(1,2,3) menus=HUD_Menu modal=0" ;;
+		'pad button b') echo 0 >"$d/menu"; echo ok ;;
+		standins) echo "players=1 standins=1 | player 2 standin=FF000D05 placed=1 at=(1,2,3)" ;;
+		lookat*) echo "looking at FF000D05" ;;
+		strays) echo "strays=0 standins=1" ;;
+		markers) echo "compass=drawn" ;;
+		*) echo ok ;;
+		esac
+	}
+	o=$(mirror_players "join"); t "players: both ways pass" "$(n PASS) $(n FAIL)" "2 0"
+	echo "${S/faceDiffuse=1/faceDiffuse=0}" >"$d/vm-standin"
+	o=$(mirror_players "join"); t "players: the vm's stand-in of the host with no face diffuse fails, the other way passes" "$(n PASS) $(n FAIL)" "1 1"
+	echo "$S" >"$d/vm-standin"
+	echo "${D/target=none/target=player}" >"$d/host-0001A690"; echo "${D/target=none/target=standin:1}" >"$d/vm-0001A690"
+	o=$(mirror_npcs "npcs"); t "npcs: the host's NPC fighting the host's player matches its copy fighting the host's stand-in" "$(n PASS) $(n FAIL) $(n WARN)" "2 0 1"
+	t "npcs: ... the vm runs none the host copies (a warning)" "$(grep -c 'an NPC the vm runs' <<<"$o")" 1
+	echo "${D/target=none/target=standin:2}" >"$d/vm-0001A690"
+	o=$(mirror_npcs "npcs" 1); t "npcs: a copy fighting the other player is a warning; max 1" "$(n PASS) $(n WARN)" "1 2"
+	o=$(mirror_kill "kill" host 0001A690 vm 0001A690); t "kill: the body opens: all pass" "$(n PASS) $(n FAIL)" "2 0"
+	o=$(BODY=shut mirror_kill "kill" host 0001A690 vm 0001A690); t "kill: a body that can't be searched fails" "$(n FAIL)" 1
+	o=$(mirror_compass host); t "compass: marked" "$(n PASS)" 1
+	echo "${S/compass=1/compass=0}" >"$d/host-standin"; o=$(mirror_compass host); t "compass: not marked fails" "$(n FAIL)" 1
+	echo "${S/compass=1 compassAge=400/}" >"$d/host-standin"; o=$(mirror_compass host); t "compass: never read is a warning" "$(n WARN) $(n FAIL)" "1 0"
+	# the hooks: nothing in other steps' self-tests, the check in a run
+	t "inline: off in self-tests" "$(MIRROR_INLINE=0 mirror_inline echo ran)" ""
+	t "inline: on in a run" "$(MIRROR_INLINE=1 mirror_inline echo ran)" ran
+	t "inline: off by default with no VM" "$(VM_SSH=selftest-no-vm bash -c ". '$RIG/steps/mirror.sh' 2>/dev/null; echo \$MIRROR_INLINE")" 0
+	rm -rf "$d"; [ $bad = 0 ] && echo "mirror.sh selftest: all ok"; exit $bad
+fi

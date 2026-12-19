@@ -137,6 +137,14 @@ namespace NpcFates
 
 		[[nodiscard]] bool IsDead(const Protocol::NpcKey& a_key) const { return dead.contains(a_key); }
 
+		// Whether a_player ran a_key until a moment ago (let go of it or lost it in the last DEATH_GRACE): what it says
+		// of the NPC from before it heard (a hit sent to it, answered) is still its runner's word.
+		[[nodiscard]] bool RanLately(const Protocol::NpcKey& a_key, std::uint32_t a_player, Clock::time_point a_now) const
+		{
+			const auto was = lastRunner.find(a_key);
+			return a_player != 0 && was != lastRunner.end() && was->second.player == a_player && a_now - was->second.at <= DEATH_GRACE;
+		}
+
 		// For a joiner: the last word of every NPC run now, and every one the session has dead.
 		[[nodiscard]] std::vector<Protocol::NpcHealth> Healths() const
 		{

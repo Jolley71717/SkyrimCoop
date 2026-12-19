@@ -67,6 +67,47 @@ TEST("dev line: a command is split from its arguments, and the arguments into wo
 	CHECK(DevLine::Words("").empty());
 }
 
+TEST("dev line: describe names our player, a stand-in by its player id or the first, or a reference by its hex form id")
+{
+	using Kind = DevLine::DescribeTarget::Kind;
+	const auto Is = [](std::string_view a_args, Kind a_kind, std::uint32_t a_value) { return DevLine::DescribeArgs(a_args) == std::optional<DevLine::DescribeTarget>{ DevLine::DescribeTarget{ a_kind, a_value } }; };
+	CHECK(Is("player", Kind::kPlayer, 0));
+	CHECK(Is(" standin ", Kind::kStandIn, 0));
+	CHECK(Is("standin 2", Kind::kStandIn, 2));
+	CHECK(Is("0001A690", Kind::kForm, 0x0001A690));
+	CHECK(Is("0xff000d05", Kind::kForm, 0xFF000D05));
+	CHECK(Is("14", Kind::kForm, 0x14));
+	CHECK(!DevLine::DescribeArgs(""));
+	CHECK(!DevLine::DescribeArgs("0"));
+	CHECK(!DevLine::DescribeArgs("standin 0"));
+	CHECK(!DevLine::DescribeArgs("standin x"));
+	CHECK(!DevLine::DescribeArgs("standin 2 3"));
+	CHECK(!DevLine::DescribeArgs("player 2"));
+	CHECK(!DevLine::DescribeArgs("123456789"));
+	CHECK(!DevLine::DescribeArgs("12g4"));
+	CHECK(DevLine::Hex("0x") == std::nullopt);
+}
+
+TEST("dev line: describe's fields are one word each, forms named the same whatever the load order, lists sorted once")
+{
+	CHECK(DevLine::FormToken("Skyrim.esm", 0x00012E49, false) == "Skyrim.esm:012E49");
+	CHECK(DevLine::FormToken("Dawnguard.esm", 0x02003F7A, false) == "Dawnguard.esm:003F7A");
+	CHECK(DevLine::FormToken("Dawnguard.esm", 0x05003F7A, false) == "Dawnguard.esm:003F7A");  // another load order, the same token
+	CHECK(DevLine::FormToken("ccBGSSSE001-Fish.esm", 0xFE00A801, true) == "ccBGSSSE001-Fish.esm:801");
+	CHECK(DevLine::FormToken("My Armor Mod.esp", 0x0A000D62, false) == "My_Armor_Mod.esp:000D62");
+	CHECK(DevLine::FormToken("Skyrim.esm", 0xFF000D05, false) == "FF:FF000D05");
+	CHECK(DevLine::FormToken("", 0x00000014, false) == "?:00000014");
+	CHECK(DevLine::FormToken("Skyrim.esm", 0, false) == "none");
+
+	CHECK((DevLine::TokenList({ "b:000002", "a:000001", "b:000002", "none" }) == "a:000001,b:000002"));
+	CHECK((DevLine::TokenList({}) == "none"));
+	CHECK((DevLine::TokenList({ "none" }) == "none"));
+
+	CHECK(DevLine::Value("") == "none");
+	CHECK(DevLine::Value("a b\tc") == "a_b_c");
+	CHECK((DevLine::Fields({ { "what", "player" }, { "race", "" }, { "tex", "textures\\a b.dds" } }) == "what=player race=none tex=textures\\a_b.dds"));
+}
+
 TEST("dev line: only the exact token authorises; an empty token never does")
 {
 	CHECK(DevLine::Authorises("auth 0123abcd", "0123abcd"));

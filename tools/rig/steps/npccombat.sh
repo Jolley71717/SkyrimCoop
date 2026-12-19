@@ -313,6 +313,7 @@ npccombat_way() {
 		fi
 		expect_eq "$label: the $runner's game names the $hitter's player its killer" "$(combat_one "$(_combat_one "$runner" "$rlocal")" killer)" "$hid"
 		expect_eq "$label: the $hitter's game names its player the killer" "$(combat_one "$(_combat_one "$hitter" "$wlocal")" killer)" "$hid"
+		mirror_inline mirror_kill "$label" "$runner" "$rlocal" "$hitter" "$wlocal"   # both games alike, and the body searchable where it is a copy
 	else
 		fail "$label: the $hitter's hits kill the $runner's NPC" "$COMBAT_CASTS casts: the $runner's $(_combat_one "$runner" "$rlocal" | grep -o 'dead=[01]\|hp=[^ ]*\|health=[^ ]*\|max=[^ ]*\|essential=[01]\|protected=[01]' | tr '\n' ' ') / the $hitter's $(_combat_one "$hitter" "$wlocal" | grep -o 'hp=[^ ]* word=[^ ]* inFlight=[^ ]*'); $(_combat_hits "$hitter" "$runner" "$rlocal")"
 		npccombat_putback "$runner" "$hitter" "$rlocal"; return
