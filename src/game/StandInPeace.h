@@ -22,7 +22,11 @@
 //     attacker or none) is given back at once in RemotePlayers' health damage hook, before the engine handles the wound
 //     and after: it never weakens, kneels or falls here (it is essential too, and kept full each tick);
 //   - its own harmless blows already deal nothing (RemotePlayers); any fight they would start against it is one of the
-//     above, turned away.
+//     above, turned away;
+//   - but an enemy of the players this game runs (PeaceRules::Foe: hostile, alive, no guard, no follower) fights the friend
+//     here as it fights our player: its asking whether a stand-in is a target or one it may attack is let through, the
+//     sweep leaves its fight alone, and a friend's hit on it turns it on their stand-in (TurnOn). Its blows pass through
+//     the stand-in here; the friend's game lands them on the friend (PlayerHitRules::CopyBlowLands), once.
 // Not run in a game yet; the rig step `peace` (tools/rig/steps/peace.sh) is written for it.
 //
 // Main thread, but AfterUpdate (the actor update hook) and the hooks (the engine's AI and combat jobs).
@@ -38,10 +42,14 @@ namespace StandInPeace
 	// Once a tick in a session, after RemotePlayers::Frame: the sweep of actors fighting a stand-in, and of stand-ins in a
 	// fight (PeaceRules::SWEEP_EVERY).
 	void Frame();
+	// An NPC this game runs struck by a friend (NpcSync's hits, main thread): an enemy of the players (PeaceRules::Foe)
+	// turns on the friend's stand-in (Actor::StartCombat), as it would on our player. True when it was told to.
+	bool TurnOn(RE::Actor* a_npc, RE::Actor* a_standIn);
 	// The session ended: the book of actors told to stop is emptied.
 	void Clear();
 	// Developer channel `peace`: whether each hook is in and how often it was asked and turned away (by kind: target,
-	// talk, watch, flee, attack), the sweep's counts (calmed=: actors told to stop fighting a stand-in; givenUp=; targeting=: those
+	// talk, watch, flee, attack), foes= (NPCs we run that may fight a stand-in, at the last sweep), foeAsksLet= (their
+	// asks about a stand-in let through), turnedOn= and lastTurnedOn= (foes turned on a friend who struck them), the sweep's counts (calmed=: actors told to stop fighting a stand-in; givenUp=; targeting=: those
 	// seen fighting one at the last sweep; standInsFighting=: stand-ins in a fight then; standInsStopped=: stand-ins taken
 	// out of one; the book's size), the last actor turned away or told and about which stand-in, the ghost flag kept
 	// (ghostSet=: times set again after an update; noProcess=), our player's bounty in every crime faction together

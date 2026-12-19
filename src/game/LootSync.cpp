@@ -5,6 +5,7 @@
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/LootRules.h"
+#include "game/NpcSync.h"
 #include "net/FormsCommand.h"
 
 namespace LootSync
@@ -103,6 +104,14 @@ namespace LootSync
 		RE::TESObjectREFR* Find(RE::FormID a_id)
 		{
 			return a_id != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id) : nullptr;
+		}
+
+		// The spawn a runtime actor shows (NpcSync: our own spawn, or our copy of a friend's), none for any other. From the
+		// tick (NpcSync's frame runs on it too), as Riding asks it.
+		std::optional<Protocol::NpcKey> SpawnOf(RE::Actor* a_actor)
+		{
+			auto key = NpcSync::KeyOf(a_actor);
+			return key && key->IsSpawn() ? key : std::nullopt;
 		}
 
 		void NoteThread(std::string_view a_what)
@@ -257,6 +266,7 @@ namespace LootSync
 			if (const auto actor = a_ref->As<RE::Actor>()) {
 				holder.kind = LootRules::HolderKind::kActor;
 				holder.dead = actor->IsDead();
+				holder.spawn = holder.runtime && SpawnOf(actor).has_value();
 			} else if (const auto base = a_ref->GetBaseObject(); base && base->GetFormType() == RE::FormType::Container) {
 				holder.kind = LootRules::HolderKind::kContainer;
 			}
@@ -439,9 +449,34 @@ namespace LootSync
 
 		std::vector<LootEntry> outbox;  // our moves this frame, sent at its end
 
+		// Our move at a spawn's body goes out naming the spawn (its spawner's own id and the spawner), which every game
+		// finds in its own actor of it (protocol 43). Moves already so named (sent again) go as they are.
 		void Queue(const LootEntry& a_move)
 		{
-			outbox.push_back(a_move);
+			auto move = a_move;
+			if (move.spawner == 0 && FormIds::IsRuntime(move.holderId)) {
+				const auto actor = RE::TESForm::LookupByID<RE::Actor>(move.holderId);
+				if (const auto key = actor ? SpawnOf(actor) : std::nullopt) {
+					move.holderId = key->id;
+					move.spawner = key->spawner;
+				}
+			}
+			outbox.push_back(move);
+		}
+
+		// A move the session passed on, its holder made this game's: a spawn's body is our own actor of that spawn (the
+		// spawn itself when it is ours, else our copy of it; 0 when this game shows none now: not made here).
+		LootEntry Localized(const LootEntry& a_move)
+		{
+			auto move = a_move;
+			if (move.spawner != 0) {
+				if (move.spawner != ourId) {
+					const auto actor = NpcSync::ActorOf(Protocol::NpcKey{ .id = move.holderId, .spawner = move.spawner });
+					move.holderId = actor ? actor->GetFormID() : 0;
+				}
+				move.spawner = 0;
+			}
+			return move;
 		}
 
 		// A queued event, read now: reported when the session shares it. A holder whose moves are the session's and our
@@ -680,7 +715,8 @@ namespace LootSync
 		std::uint32_t   made = 0;
 		std::uint32_t   own = 0;
 		std::uint32_t   player = 0;
-		for (const auto& move : a_batch.entries) {
+		for (const auto& heard : a_batch.entries) {
+			const auto move = Localized(heard);
 			if (move.holderId == 0) {
 				continue;  // a holder this game lacks
 			}

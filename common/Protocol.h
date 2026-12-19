@@ -173,7 +173,10 @@ namespace Protocol
 	//    and says hello only on the host's ACCEPT of that number; a goodbye carries it too. A keepalive opens nothing
 	//    now, so a player who leaves and joins again at once is never taken in by its old connection's messages. (An
 	//    older player is never accepted over Steam: it waits out its 30 s and says the host did not answer.)
-	inline constexpr std::uint16_t VERSION = 42;
+	// 43: a spawn's body (LootEntry::spawner): a move at an NPC one game made as it ran (a spawn: its holder that game's
+	//    own runtime reference) names the spawner, so the other games make it in their copy of that spawn's body (a body
+	//    run by the other game could not be searched, and what was taken stayed in it there).
+	inline constexpr std::uint16_t VERSION = 43;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -903,6 +906,9 @@ namespace Protocol
 		std::uint32_t holderId = 0;
 		std::uint32_t itemId = 0;
 		std::uint32_t count = 0;
+		// Not 0: holderId is that player's spawn (its game's own runtime reference, an NPC made as it ran, never
+		// translated; NpcSync's spawn key), shown in every other game by its copy of the spawn (protocol 43).
+		std::uint32_t spawner = 0;
 		std::uint8_t  kind = kTake;
 		std::uint8_t  answer = kBusy;  // kLootAnswer only
 
@@ -3344,6 +3350,7 @@ namespace Protocol
 			w.U32(e.holderId);
 			w.U32(e.itemId);
 			w.U32(e.count);
+			w.U32(e.spawner);
 			w.U8(e.kind);
 			if (a_type == MessageType::kLootAnswer) {
 				w.U8(e.answer);
@@ -3407,6 +3414,7 @@ namespace Protocol
 			e.holderId = r.U32();
 			e.itemId = r.U32();
 			e.count = r.U32();
+			e.spawner = r.U32();
 			e.kind = r.U8();
 			if (type == MessageType::kLootAnswer) {
 				e.answer = r.U8();

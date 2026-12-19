@@ -3,6 +3,7 @@
 #include "DevLine.h"
 #include "game/Effects.h"
 #include "game/EntryHook.h"
+#include "game/NpcSync.h"
 #include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
 #include "game/Shots.h"
@@ -59,6 +60,15 @@ namespace StandInPeace
 		std::atomic<RE::FormID>                      lastStandIn{ 0 };
 		std::atomic<std::uint8_t>                    lastAsk{ static_cast<std::uint8_t>(Ask::kCount) };
 
+		// The NPCs this game runs that may fight a friend's stand-in (PeaceRules::Foe), read by the hooks with no lock;
+		// written on the main thread alone (Frame, TurnOn). Their asking whether a stand-in is a target is let through.
+		PeaceRules::IdSet<PeaceRules::MAX_FOES> foes;
+		std::atomic<std::uint64_t>              foeAsksLet{ 0 };
+		std::atomic<bool>                       foeTold{ false };
+		std::size_t                             foesNow = 0;   // at the last sweep
+		std::uint64_t                           turnedOn = 0;  // foes told to fight a friend's stand-in that struck them
+		RE::FormID                              lastTurnedOn = 0;
+
 		// The ghost flag (AfterUpdate): set again after an update had it off, and stand-ins with no process to hold it.
 		std::atomic<std::uint64_t> ghostSet{ 0 };
 		std::atomic<std::uint64_t> noProcess{ 0 };
@@ -92,7 +102,15 @@ namespace StandInPeace
 			}
 			const bool askerIs = IsStandIn(a_asker);
 			const bool otherIs = IsStandIn(a_other);
-			if (!PeaceRules::Refused(askerIs, otherIs, a_friendsDeed)) {
+			const bool askerFoe = otherIs && !askerIs && PeaceRules::FoeMayAsk(a_ask) && a_asker && foes.Contains(a_asker->GetFormID());
+			if (!PeaceRules::Refused(askerIs, otherIs, a_friendsDeed, askerFoe)) {
+				if (askerFoe && otherIs) {
+					foeAsksLet.fetch_add(1, std::memory_order_relaxed);
+					if (!foeTold.exchange(true)) {
+						logs::info("Peace: {:08X}, an enemy this game runs, asked to {} stand-in {:08X}: let through (it may fight the friend here)",
+							a_asker->GetFormID(), PeaceRules::Name(a_ask), a_other->GetFormID());
+					}
+				}
 				return false;
 			}
 			refused[i].fetch_add(1, std::memory_order_relaxed);
@@ -175,6 +193,15 @@ namespace StandInPeace
 				}
 			}
 			return total;
+		}
+
+		// Whether a_npc, an NPC this game runs, may fight a friend's stand-in now (PeaceRules::Foe). Main thread.
+		// Actor::IsHostileToActor (+68C9D0, ID 37537) asks its combat group, its factions' reaction with its aggression
+		// (+68C170), a crime on the player; Actor::IsGuard reads the guard bit of its bool bits.
+		bool IsFoe(RE::Actor* a_npc)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			return a_npc && player && PeaceRules::Foe(!a_npc->IsDead(), a_npc->IsGuard(), a_npc->IsPlayerTeammate(), a_npc->IsHostileToActor(player));
 		}
 
 		struct Fighter
@@ -308,6 +335,17 @@ namespace StandInPeace
 		}
 		++sweeps;
 		book.Age(now);
+		// The NPCs we run that may fight a stand-in: before the sweep, which leaves their fights with stand-ins alone.
+		{
+			std::vector<std::uint32_t> ids;
+			for (const auto& [key, actor] : NpcSync::RunActors()) {
+				if (IsFoe(actor.get())) {
+					ids.push_back(actor->GetFormID());
+				}
+			}
+			foes.Assign(ids);
+			foesNow = std::min(ids.size(), PeaceRules::MAX_FOES);
+		}
 		std::vector<RE::NiPointer<RE::Actor>> standInsInCombat;
 		const auto                            fighters = FightersOfStandIns(&standInsInCombat);
 		targeting = fighters.size();
@@ -335,6 +373,9 @@ namespace StandInPeace
 			}
 		}
 		for (const auto& fighter : fighters) {
+			if (foes.Contains(fighter.actor->GetFormID())) {
+				continue;  // an enemy we run, fighting the friend here: its fight (PeaceRules::Foe)
+			}
 			switch (book.Seen(fighter.actor->GetFormID(), now)) {
 			case PeaceRules::Calm::kStop:
 				fighter.actor->StopCombat();
@@ -357,8 +398,33 @@ namespace StandInPeace
 		}
 	}
 
+	bool TurnOn(RE::Actor* a_npc, RE::Actor* a_standIn)
+	{
+		if (!a_npc || !a_standIn || !IsStandIn(a_standIn) || !IsFoe(a_npc)) {
+			return false;
+		}
+		foes.Add(a_npc->GetFormID());
+		const auto target = a_npc->GetActorRuntimeData().currentCombatTarget.get();
+		if (target && target.get() == a_standIn) {
+			return false;  // fighting the friend already
+		}
+		// Actor::StartCombat (+6C93B0, ID 38561): with a fight going it adds the target to its combat group (+560FC0, then
+		// CombatGroup::AddTarget +818870, which asks CanAttackActor of each member: a foe's asking is let through), and the
+		// group's target selector (+8622E0) may pick it. It refuses a dead or player asker; a ghost target it does not
+		// check (Actor::IsGhost +6756B0 is asked by the hit code, +6CBEE0 and +6CD2F0, not the target selection).
+		a_npc->StartCombat(a_standIn);
+		++turnedOn;
+		lastTurnedOn = a_npc->GetFormID();
+		if (turnedOn == 1 || turnedOn % 50 == 0) {
+			logs::info("Peace: {:08X} turns on stand-in {:08X}, who struck it ({} so far)", lastTurnedOn, a_standIn->GetFormID(), turnedOn);
+		}
+		return true;
+	}
+
 	void Clear()
 	{
+		foes.Assign({});
+		foesNow = 0;
 		book.Clear();
 		targeting = 0;
 		standInsFighting = 0;
@@ -459,8 +525,10 @@ namespace StandInPeace
 		}
 		const auto last = lastAsk.load(std::memory_order_relaxed);
 		return std::format("peace hooks={}{} sweeps={} calmed={} givenUp={} targeting={} standInsFighting={} standInsStopped={} lastStandInStopped={:08X} book={} bookGivenUp={} "
+						   "foes={} foeAsksLet={} turnedOn={} lastTurnedOn={:08X} "
 						   "lastAsker={:08X} lastAsk={} lastStandIn={:08X} lastCalmed={:08X} lastCalmedFrom={:08X} ghostSet={} noProcess={} bounty={}{}",
-			hooks, asks, sweeps, calmed, givenUp, targeting, standInsFighting, standInsStopped, lastStandInStopped, book.Size(), book.GivenUp(),
+			hooks, asks, sweeps, calmed, givenUp, targeting, standInsFighting, standInsStopped, lastStandInStopped, book.Size(), book.GivenUp(), foesNow,
+			foeAsksLet.load(std::memory_order_relaxed), turnedOn, lastTurnedOn,
 			lastAsker.load(std::memory_order_relaxed),
 			last < ASKS ? PeaceRules::Name(static_cast<Ask>(last)) : std::string_view{ "none" }, lastStandIn.load(std::memory_order_relaxed), lastCalmed, lastCalmedFrom,
 			ghostSet.load(std::memory_order_relaxed), noProcess.load(std::memory_order_relaxed), Bounty(), RemotePlayers::Peace());

@@ -42,6 +42,8 @@
 #   7. A taker's load: the host drops 8 gold, the VM saves, takes it, and loads its save (from before the take). The drop
 #      lies in the host's list again, the VM's gold is the save's, and the VM has a copy of it again; the host takes it
 #      back (none left lying).
+#   7b. A take saved: the host drops 9 gold, the VM takes it and saves at once (the take still being finished). The
+#      VM's gain plus what lies in the session is 9, before and after the VM loads that save; the host's count is unchanged.
 #   8. Both are put back in the harness's cell (coc).
 
 DROPS_CELL=${DROPS_CELL:-Riverwood}  # outside: in the inn a walk to a drop ended in the fire pit, where the player burned to death
@@ -390,6 +392,40 @@ drops_load() {
 	expect_eq "vm: lists its own drop no more after the load" "$(drops_line "$(dc vm 'drops list')" "$id")" ""
 }
 
+# drops_take_save <item>: the host drops, and the VM takes it and saves at once (the take still being finished as the
+# save is made): one of the item across the save. Its count rose and the drop lies nowhere, or (the copy still lay there)
+# the take was given back and the drop lies there again; never both. The VM then loads that save: the item is still one,
+# in its world or lying in the session, and the host's count did not change. The VM's own save, made and loaded for this
+# (the step is about saving); the host never saves.
+drops_take_save() {
+	local item=$1 id r v0 h0 v1 v2 lay1=0 lay2=0
+	drops_drop host "$item" 9 || return
+	id=$DROP_ID
+	v0=$(drops_n vm "$item"); h0=$(drops_n host "$item")
+	r=$(dc vm "drops take $id"); [ "$r" = asked ] || { rig_broken input "vm: takes drop $id" "'drops take' replied '$r'"; return; }
+	r=$(dc vm "console save $SAVE_NAME"); [ "$r" = ran ] || { rig_broken input "vm: saves as it takes" "'console save' replied '$r'"; return; }
+	sleep 8
+	[ "$(dc vm ping)" = pong ] || { fail "vm: the game lives through its save" "its dev channel went silent"; return; }
+	sleep 3
+	v1=$(drops_n vm "$item")
+	drops_listed host "$id" && lay1=1
+	if is_num "$v0" && is_num "$v1"; then
+		expect_eq "both: one of drop $id as the VM saves while taking it (its gain + lying there)" "$(( v1 - v0 + lay1 * 9 ))" 9
+	else fail "vm: reads its count of $item around its save" "$v0 -> $v1"; return; fi
+	r=$(dc vm "console load $SAVE_NAME"); [ "$r" = ran ] || { rig_broken input "vm: loads its save" "'console load' replied '$r'"; return; }
+	sleep 5
+	wait_until 90 in_world vm || { fail "vm: back in the world after its load" "$(dc vm where | cut -c1-160)"; return; }
+	wait_until 30 welcomed vm || { fail "vm: still in the session after its load" "$(dc vm 'session status' | cut -c1-160)"; return; }
+	sleep "$DROPS_WAIT"
+	v2=$(drops_n vm "$item")
+	drops_listed host "$id" && lay2=1
+	if is_num "$v2"; then
+		expect_eq "both: one of drop $id after the VM loads the save it made while taking it (its gain + lying there)" "$(( v2 - v0 + lay2 * 9 ))" 9
+	else fail "vm: reads its count of $item after its load" "$(dc vm "drops count $item")"; fi
+	expect_eq "host: its count of $item did not change with the VM's save and load" "$(drops_n host "$item")" "$h0"
+	[ "$lay2" = 1 ] && drops_take host "$id" "$item" 9
+}
+
 step_drops() {
 	local g=$DROPS_GOLD_ID id weapon w
 	section "drops: an item one player drops lies in the other's world, and the one who takes it has it"
@@ -427,6 +463,9 @@ step_drops() {
 
 	section "drops: a save from before a take, loaded, gives the drop back to the session"
 	drops_taker_load "$g"
+
+	section "drops: a save made while a take is being finished holds one of the item, never two"
+	drops_take_save "$g"
 
 	# How the plugin made its game writes (until the frame hook, off the game's main thread: counted, for the record)
 	# and which way each drop's reference was found (named=event|late|call|search|none; hooked=1: the drop calls read)
@@ -470,7 +509,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# down moves the selection, the weapon is the entry at MENUAT; x (MENUX=1) drops the selected weapon, or with more
 	# than one held shows the quantity box, which a takes (one); b shuts the box, leaves the list, then shuts the menu.
 	fake() {
-		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; SWAP=${2:-1}; AIMAT=${3:-3}; NAMED=${4:-1}; MENUAT=${5:-3}; MENUX=${6:-1}; YAWAT=0
+		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; DUP=0; SWAP=${2:-1}; AIMAT=${3:-3}; NAMED=${4:-1}; MENUAT=${5:-3}; MENUX=${6:-1}; YAWAT=0
 		: > "$FK/list"; echo 10 > "$FK/next"
 		for w in host vm; do echo 50 > "$FK/$w.0000000F"; echo 0 > "$FK/$w.swapped"; echo 0 > "$FK/$w.pitch"; echo 0 > "$FK/$w.yaw"; done
 	}
@@ -493,6 +532,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	take() {  # take <who> <id>: the fake's grant
 		local line n; line=$(grep -E "^id=$2 " "$FK/list"); [ -n "$line" ] || return 1
 		[ "$SHARE" = 1 ] || [ "$(field who "$line")" = "$1" ] || return 1
+		echo "$line" > "$FK/lasttaken"
 		grep -vE "^id=$2 " "$FK/list" > "$FK/list.new"; mv -f "$FK/list.new" "$FK/list"
 		n=$(field count "$line"); put "$1" "$(field base "$line")" $(( $(get "$1" "$(field base "$line")") + n ))
 	}
@@ -545,6 +585,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				if [ "$(get "$w" qty)" = 1 ]; then put "$w" qty 0; elif [ "$(get "$w" inlist)" = 1 ]; then put "$w" inlist 0; else put "$w" menu 0; fi
 				echo "button b" ;;
 			"pad off") echo off ;;
+			ping) echo pong ;;
+			where) echo "cell=0001A26F modal=0" ;;
+			"session status") echo "welcomed=1 connection=up players=1" ;;
+			"console save "*) cp "$FK/$w.0000000F" "$FK/$w.saved"; echo ran ;;
+			"console load "*) cp "$FK/$w.saved" "$FK/$w.0000000F"; [ "$DUP" = 1 ] && cat "$FK/lasttaken" >> "$FK/list"; echo ran ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
 	}
@@ -601,6 +646,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "menu: a menu drop judged noref fails its report" "$(grep -c '^FAIL host: reports its drop of 1 of 0001397E' <<<"$o")" 1
 	fake 1; o=$(run 19 drops_menu host "$WEAPON")
 	t "menu: nothing to drop is RIG (the set-up)" "$(verdicts "$o")" "RIG=1 "
+
+	# A take saved: one of the item across the save and its load; a load that lays the item down again while the save
+	# still holds it (the duplicate) fails
+	fake 1; o=$(run 22 drops_take_save 0000000F)
+	t "take saved: one of it after the save and after its load, the host unchanged: passes" "$(verdicts "$o")" "PASS=10 "
+	fake 1; DUP=1; o=$(run 23 drops_take_save 0000000F)
+	t "take saved: the drop lying again while the loaded save holds it fails" "$(grep -c "^FAIL both: one of drop 10 after the VM loads" <<<"$o")" 1
 
 	# the step is wired into the harness: in STEPS before final, a session step, in the default run
 	t "drops is a step, before final" "$(case " $STEPS " in *" drops "*"final "*) echo yes;; esac)" yes

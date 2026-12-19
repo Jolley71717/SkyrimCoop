@@ -928,3 +928,43 @@ TEST("loot: a pocket move goes over the wire as it is")
 	pick.kind = LootEntry::KIND_MAX + 1;
 	CHECK(!Protocol::LootMoveReadable(pick));
 }
+
+TEST("loot: a spawn's body is the session's, named by its spawner: over the wire as it is, untranslated, numbered by the log")
+{
+	using FormTranslate::Result;
+	using FormTranslate::Way;
+	// The body of an NPC a game made as it ran (a spawn: NpcSync shares it) is shared, dead; any other runtime holder not.
+	const Holder spawnBody{ .kind = HolderKind::kActor, .dead = true, .runtime = true, .spawn = true };
+	CHECK(Of(spawnBody, GOLD, false) == Scope::kShared);
+	CHECK(Of(Holder{ .kind = HolderKind::kActor, .dead = true, .runtime = true }, GOLD, false) == Scope::kRuntimeHolder);
+	auto living = spawnBody;
+	living.dead = false;
+	CHECK(Of(living, GOLD, false) == Scope::kLiving);  // a living spawn's pockets stay its own
+
+	// Player 2's spawn FF000DC4: its game's own id, carried as it is both ways.
+	auto take = Take(0xFF000DC4, 0x0000000F, 12);
+	take.spawner = 2;
+	const auto back = Protocol::DecodeLootBatch(Report({ take }));
+	REQUIRE(back);
+	CHECK(back->entries[0] == take);
+	using Names = std::vector<std::string>;
+	const Names host = Protocol::ComparedLoadOrder({ "Skyrim.esm", "Update.esm" }, {});
+	Names       session;
+	FormIds::Extend(session, host);
+	const FormIds::Mapper edge(host, session);
+	const auto out = FormTranslate::Translate(edge, Way::kToSession, Report({ take }));
+	CHECK(out.kind == Result::Kind::kSame);
+	auto numbered = Numbered(take, 1, 2);
+	const auto in = FormTranslate::Translate(edge, Way::kToLocal, Protocol::Encode(LootBatch{ 0, { numbered } }, MT::kRemoteLoot));
+	CHECK(in.kind == Result::Kind::kSame);  // kept, not left out as a runtime holder with no ID
+
+	// The log numbers it; the same holder with no spawner is a runtime form, refused.
+	LootLog   book;
+	LootEntry out2;
+	CHECK(book.Report(take, 1, out2) == LootLog::Take::kNews);
+	CHECK(out2.spawner == 2);
+	CHECK(book.Report(Take(0xFF000DC4, 0x0000000F, 12), 1, out2) == LootLog::Take::kRefused);
+	auto runtimeItem = take;
+	runtimeItem.itemId = 0xFF000801;
+	CHECK(book.Report(runtimeItem, 1, out2) == LootLog::Take::kRefused);  // a runtime item still is
+}

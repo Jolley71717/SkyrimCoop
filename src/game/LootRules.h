@@ -32,7 +32,9 @@
 // - keys, books (notes, journals, skill books and spell tomes: each player reads their own), quest items, and an
 //   instance with its own extras (tempered, enchanted or poisoned by a player, renamed, a soul gem a player filled): a
 //   move carries the item's base form only, so another game would get a plain copy;
-// - a runtime holder or item (FF: made by one game as it ran, a placed chest, a summoned body, a player's potion).
+// - a runtime holder or item (FF: made by one game as it ran, a placed chest, a summoned body, a player's potion), but
+//   for the body of a session spawn (an NPC a game made as it ran that NpcSync shares: its own, or its copy of a
+//   friend's): moves at it name the spawner (protocol 43), and each game makes them in its own actor of that spawn.
 // Weapons and armor that are plain base forms (all of Skyrim's loot, enchanted loot included: its enchantment is the
 // form's own) are shared like gold, food, ingredients, ammo, potions, soul gems, scrolls and torches.
 namespace LootRules
@@ -72,6 +74,7 @@ namespace LootRules
 		bool       vendor = false;   // some faction's merchant container
 		bool       storage = false;  // the player's own (owned by the player or the player's faction, or in a cell they own)
 		bool       runtime = false;  // a runtime reference (FF)
+		bool       spawn = false;    // ... that is a session spawn's actor here (NpcSync: ours, or a copy of a friend's)
 	};
 
 	// What a game knows of the item of a move.
@@ -141,7 +144,7 @@ namespace LootRules
 		if (a_holder.kind == HolderKind::kOther) {
 			return Scope::kNotHolder;
 		}
-		if (a_holder.runtime) {
+		if (a_holder.runtime && !a_holder.spawn) {
 			return Scope::kRuntimeHolder;
 		}
 		if (a_barter) {
