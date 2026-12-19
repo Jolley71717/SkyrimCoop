@@ -93,8 +93,15 @@ DOWNED_HEAL=${DOWNED_HEAL:-100000}            # points: restoreav after a leg (i
 
 # dn_top <downed reply>: its own part (our player), before the friends'
 dn_top() { sed 's/ | .*//' <<<"$1"; }
-# dn_friend <downed reply> <player id>: that friend's part ("player=<id> said=... kneeling=..."); nothing when none
-dn_friend() { tr '|' '\n' <<<"$1" | sed 's/^ *//; s/ *$//' | sed -n "s/^friend \(player=$2 .*\)/\1/p" | head -1; }
+# dn_friend <downed reply> <player id>: that friend's part ("player=<id> said=... kneeling=..."). Downed::Describe
+# (src/game/Downed.cpp) lists a friend only once it heard a Downed message from it (Heard: friends[player]), and a game
+# sends one only when what it says changes (Tick: step.say or Says() != lastSaid, which starts at up): a friend never
+# down since the session began is not listed. Its part then reads as up, never heard (heard=0), every count 0.
+dn_friend() {
+	local f; f=$(tr '|' '\n' <<<"$1" | sed 's/^ *//; s/ *$//' | sed -n "s/^friend \(player=$2 .*\)/\1/p" | head -1)
+	[ -n "$f" ] && { echo "$f heard=1"; return; }
+	echo "player=$2 said=up secondsLeft=0 kneeling=0 approaches=0 helpsSent=0 kneelTurnedAway=0 heard=0"
+}
 # dn_more <before> <after>: after is a number above before
 dn_more() { is_num "$1" && is_num "$2" && _cmp "$2" ">" "$1"; }
 # dn_dying <downed reply>: its life state is dying (1) or dead (2)
@@ -173,7 +180,8 @@ dn_ready() {
 	fi
 	pass "$label: the $m's player is held by the mod's flag with a friend in session" "oursOn=1 essential=1 noRecovery=0"
 	if ! dn_seen "$w" "$mid" up 0; then
-		rig_fault state "$label: the $w's game says the $m's player up before (set-up)" "$(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-160)"; return 1
+		local wr; wr=$(dc "$w" downed)
+		rig_fault state "$label: the $w's game says the $m's player up before (set-up)" "player ${mid:-(no id read)}: $(dn_friend "$wr" "$mid" | cut -c1-160); the $w's whole reply: ${wr:-(empty)}"; return 1
 	fi
 	return 0
 }
@@ -443,8 +451,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	R='phase=down said=waiting secondsLeft=44 oursOn=1 essential=1 noRecovery=1 lifeState=8 downs=1 helped=0 helpsRefused=0 gotUp=0 upElsewise=0 flagless=0 standUps=0 bledOut=0 neverUp=0 kills=0 cameraFixes=0 helpsIn=0 helpsSent=3 downsHeard=0 kneels=0 kneelsTurnedAway=0 health=0.0 max=120.0 | friend player=1 said=up secondsLeft=0 kneeling=0 approaches=2 helpsSent=1 kneelTurnedAway=0'
 	t "top: ours, not the friend's" "$(field helpsSent "$(dn_top "$R")") $(field said "$(dn_top "$R")")" "3 waiting"
 	t "friend: its part" "$(field helpsSent "$(dn_friend "$R" 1)") $(field said "$(dn_friend "$R" 1)") $(field approaches "$(dn_friend "$R" 1)")" "1 up 2"
-	t "friend: another player's is none" "$(dn_friend "$R" 2)" ""
-	t "friend: not a prefix" "$(dn_friend "${R/player=1 /player=12 }" 1)" ""
+	t "friend: listed is heard" "$(field heard "$(dn_friend "$R" 1)")" 1
+	U="${R%% | *}"   # the host's reply before any down: no friend part (Downed::Describe lists one only once heard)
+	t "friend: unlisted reads up, kneeling 0, never heard" "$(f=$(dn_friend "$U" 2); echo "$(field said "$f") $(field kneeling "$f") $(field heard "$f") $(field helpsSent "$f")")" "up 0 0 0"
+	t "friend: another player's reads unlisted" "$(field heard "$(dn_friend "$R" 2)")" 0
+	t "friend: not a prefix" "$(field heard "$(dn_friend "${R/player=1 /player=12 }" 1)")" 0
 	t "bleeding: 8" "$(dn_bleeding "$R" && echo yes)" yes
 	t "bleeding: 7" "$(dn_bleeding "${R/lifeState=8/lifeState=7}" && echo yes)" yes
 	t "bleeding: 0 is not" "$(dn_bleeding "${R/lifeState=8/lifeState=0}" || echo no)" no
@@ -543,7 +554,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					echo "role=x connection=up welcomed=1 player=$gid" ;;
 				downed)
 					local on=1; [ "$FD_MODE" = noflag ] && on=0
-					echo "phase=$P said=$S secondsLeft=$L oursOn=$on essential=$on noRecovery=$NR lifeState=$LS downs=$DW helped=$HP helpsRefused=0 gotUp=$GU upElsewise=0 flagless=0 standUps=$SU bledOut=$BO neverUp=$NU kills=$KI cameraFixes=0 helpsIn=$HI helpsSent=$HS downsHeard=$DH kneels=$KN kneelsTurnedAway=$TA health=$HE.0 max=120.0 | friend player=$oid said=$FS secondsLeft=$OL kneeling=$FK approaches=$FA helpsSent=$FH kneelTurnedAway=$FT" ;;
+					echo "phase=$P said=$S secondsLeft=$L oursOn=$on essential=$on noRecovery=$NR lifeState=$LS downs=$DW helped=$HP helpsRefused=0 gotUp=$GU upElsewise=0 flagless=0 standUps=$SU bledOut=$BO neverUp=$NU kills=$KI cameraFixes=0 helpsIn=$HI helpsSent=$HS downsHeard=$DH kneels=$KN kneelsTurnedAway=$TA health=$HE.0 max=120.0$( [ "$DH$FA$FT" = 000 ] || echo " | friend player=$oid said=$FS secondsLeft=$OL kneeling=$FK approaches=$FA helpsSent=$FH kneelTurnedAway=$FT")" ;;  # a friend listed once heard (Downed::Describe)
 				where) [ "$g" = vm ] && [ "$vm_gone" = 1 ] && { echo "not in world (loading)"; return; }
 					echo "cell=00000000 world=0000003C pos=($GX,200,0) heading=1.000 flags=0x00 menus=HUD_Menu modal=0" ;;
 				standins) echo "players=1 standins=1 leaving=0 (disabled=0 deleted=0) | player $oid standin=FF00000$oid placed=1 dressed=1 at=($OX,200,0) heading=1.000" ;;
