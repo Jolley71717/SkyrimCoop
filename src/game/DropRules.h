@@ -246,6 +246,23 @@ namespace DropRules
 		return a_take.tries >= TAKE_TRIES ? TakeState::kGiveBack : TakeState::kRetry;
 	}
 
+	// A take still being finished as a save is made (SKSE's kSaveGame, before the co-save is written): it must not wait
+	// for the next frame, or the save holds the item (in our player's hands, or as the copy lying unblocked) while its
+	// record lacks the take, and a load of it has the server lay the item down again: two of it. The copy out of the
+	// world is ours (as kDone and kUnsure keep it), recorded taken before the co-save is written. The copy still lying
+	// there is taken out of the world for the save (named in the co-save) and the take given back to the session: the
+	// save holds no copy and no take, and the session's item lies there again for anyone.
+	enum class SaveTake : std::uint8_t
+	{
+		kTook,      // the copy left the world: the record names the take
+		kGiveBack,  // the copy still lies there: out of the world for the save, given back
+	};
+
+	[[nodiscard]] constexpr SaveTake JudgeTakeAtSave(const TakeFacts& a_take)
+	{
+		return a_take.copyInWorld ? SaveTake::kGiveBack : SaveTake::kTook;
+	}
+
 	// ---- our drops the server hasn't confirmed ------------------------------------------------------------------------
 
 	// Our drops our game took out of its world (kPlaced sent) that the server hasn't yet said lie there. The server forgets

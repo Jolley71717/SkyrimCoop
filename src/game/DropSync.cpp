@@ -1103,11 +1103,29 @@ namespace DropSync
 		std::lock_guard guard{ stateLock };
 		savedOut.clear();
 		std::size_t taken = 0;
-		for (auto it = copies.begin(); it != copies.end();) {
-			if (grants.contains(it->first)) {
-				++it;  // being picked up: ours in a moment
-				continue;
+		// Our takes not finished yet are finished now (DropRules::JudgeTakeAtSave): a grant left to the next frame had
+		// the save hold the item (picked up, or the copy lying unblocked) with a record lacking the take, so a load of it
+		// laid the item down in the session again while the save still had it. The pick-up is the engine's activation
+		// of the copy (TESObjectREFR::ActivateRef, +2F11B0, ID 19796): the copy is out of the world once it is done.
+		for (auto it = grants.begin(); it != grants.end();) {
+			const auto dropId = it->first;
+			const auto grant = it->second;
+			const auto copy = Ref(grant.copy, grant.base);
+			const bool inWorld = copy && InWorld(copy);
+			if (DropRules::JudgeTakeAtSave({ .copyInWorld = inWorld }) == DropRules::SaveTake::kTook) {
+				record.Took(dropId);
+				++counts.took;
+				logs::info("Save: drop {} picked up as the save is made; recorded taken", dropId);
+			} else {
+				Bury(grant.copy, grant.base);
+				Claim(dropId, Protocol::DropClaim::kGiveBack);
+				++counts.gaveBack;
+				logs::info("Save: drop {} still lay there as the save is made; taken out for the save and given back to the session", dropId);
 			}
+			copies.erase(dropId);
+			it = grants.erase(it);
+		}
+		for (auto it = copies.begin(); it != copies.end();) {
 			if (const auto base = BaseOf(it->second); base != 0) {
 				Bury(it->second, base);
 				++taken;

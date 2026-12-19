@@ -727,6 +727,18 @@ TEST("drop take: done once the copy left the world and the count rose; picked up
 	CHECK(JudgeTake(take) == TakeState::kGiveBack);
 }
 
+TEST("drop take at a save: the copy out of the world is recorded taken; the copy still lying there is given back, whatever the tries and the count")
+{
+	TakeFacts take{ .copyInWorld = false, .before = 2, .now = 2, .count = 3, .tries = 1, .sinceTry = 0ms, .sinceGone = std::nullopt };
+	CHECK(JudgeTakeAtSave(take) == SaveTake::kTook);  // the count not risen yet: still ours, as kUnsure keeps it
+	take.now = 5;
+	CHECK(JudgeTakeAtSave(take) == SaveTake::kTook);
+	take = TakeFacts{ .copyInWorld = true, .before = 0, .now = 0, .count = 1, .tries = 1, .sinceTry = 0ms, .sinceGone = std::nullopt };
+	CHECK(JudgeTakeAtSave(take) == SaveTake::kGiveBack);  // never left waiting for the next frame: the save would hold it
+	take.tries = TAKE_TRIES;
+	CHECK(JudgeTakeAtSave(take) == SaveTake::kGiveBack);
+}
+
 TEST("drop unconfirmed: ours taken out of our world wait for the server, at most MAX; those never heard of go back in drop order")
 {
 	Unconfirmed waiting;
