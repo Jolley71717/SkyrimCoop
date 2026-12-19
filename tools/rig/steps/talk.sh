@@ -42,6 +42,7 @@
 TALK_CELL=${TALK_CELL:-RiverwoodSleepingGiantInn}  # an interior with people to talk with, near the coc marker
 TALK_WAIT=${TALK_WAIT:-15}                         # s: a greeting, a line's way to the other game, a topic's answer
 TALK_NEAR=${TALK_NEAR:-110}                        # units: the walk up to the NPC ends this near
+TALK_TRIES=${TALK_TRIES:-3}                        # walk-ups to an NPC that has walked off (its furniture) before the a
 TALK_WALK=${TALK_WALK:-35}                         # s at most: the walk up (f14: the NPC 900 u off, on its way to a chair; 20 s at 0.3 ended 525 u short)
 TALK_WALK_SPEED=${TALK_WALK_SPEED:-0.6}            # the walk up's speed
 TALK_AIM_WAIT=${TALK_AIM_WAIT:-10}                 # s at most: for the right stick to bring the camera onto the NPC
@@ -90,11 +91,17 @@ talk_why() { echo "$(stand_why "$1")$(dc "$1" talk | cut -c1-160)"; }
 # person opens their pockets, +3C05C0), walks up to the NPC (real movement), puts its crosshair on it (`lookat <npc> aim`,
 # the right stick) and presses a; its Dialogue Menu is open with it. A menu that does not open is RIG (the input), and
 # the dev `use` stands in. 1 when no menu opens at all.
+# talk_dist <who> <npc>: how far its player stands from the NPC (pickinfo player=), for walk_up
+talk_dist() { field player "$(dc "$1" "pickinfo $2")"; }
+
 talk_open() {
 	local who=$1 npc=$2 r rc=0 aim
 	dc "$who" "lookat stop" >/dev/null
 	stand_up "$who" || rig_fault input "$who: stands up before it talks (a sneak's activation opens pockets)" "the left stick press did not take: $(stand_why "$who")"
-	path_to "$who" "$npc" "$TALK_WALK_SPEED" "$TALK_NEAR" "$TALK_WALK" || rc=$?  # on the navmesh, then the pad
+	# f16: the pad's straight walk stuck on what stood between (544-713 u off, 12 s): walk_up steps round it and walks
+	# again, as a player does. A walk short of the NPC still goes on to the aim and the a (rc 1, not 2).
+	walk_up "$who" "$npc" "$TALK_NEAR" talk_dist "$TALK_WALK" 3 || rc=1
+	PATH_END=$WALK_END
 	if [ "$rc" != 2 ]; then
 		# f13b: after a pathto (the AI-driven walk) the crosshair stayed on nothing (on=none) though the camera was on the
 		# NPC, and the a opened nothing; in f12 the pad's walkto ended every walk-up and the a opened the menu each time. So
@@ -102,14 +109,25 @@ talk_open() {
 		if [ "$PATH_HOW" = pathto ]; then
 			if [[ $(dc "$who" "walkto $npc 0.3 $TALK_NEAR 10") == walking* ]]; then path_wait "$who" walkto 10; fi
 		fi
-		still "$who"; sleep 1
-		dc "$who" "lookat $npc aim" >/dev/null
-		wait_until "$TALK_AIM_WAIT" talk_aimed "$who" "$npc"  # the stick keeps it there until the press
-		aim=$(dc "$who" lookat); dc "$who" "lookat stop" >/dev/null
-		r=$(dc "$who" 'pad button a')
-		if [[ $r == button* ]] && wait_until 5 talk_open_with "$who" "$npc"; then
-			pass "$who: walked up to $npc and talks with it (a)" "$(dc "$who" talk | cut -c1-120)"; return 0
-		fi
+		# f16: the NPC walked off to its furniture while the player stood and aimed (pickinfo player=561 at the press):
+		# a player walks after it again, so the walk-up is tried again while the NPC is past reach, TALK_TRIES times.
+		local try far
+		for ((try = 1; try <= TALK_TRIES; try++)); do
+			far=$(field player "$(dc "$who" "pickinfo $npc")")
+			if is_num "$far" && awk -v d="$far" -v n="$TALK_NEAR" 'BEGIN { exit !(d > n + 60) }'; then
+				walk_up "$who" "$npc" "$TALK_NEAR" talk_dist 15 2 || true
+			fi
+			still "$who"; sleep 1
+			dc "$who" "lookat $npc aim" >/dev/null
+			wait_until "$TALK_AIM_WAIT" talk_aimed "$who" "$npc"  # the stick keeps it there until the press
+			aim=$(dc "$who" lookat); dc "$who" "lookat stop" >/dev/null
+			r=$(dc "$who" 'pad button a')
+			if [[ $r == button* ]] && wait_until 5 talk_open_with "$who" "$npc"; then
+				pass "$who: walked up to $npc and talks with it (a${try:+, try $try})" "$(dc "$who" talk | cut -c1-120)"; return 0
+			fi
+			far=$(field player "$(dc "$who" "pickinfo $npc")")
+			is_num "$far" && awk -v d="$far" -v n="$TALK_NEAR" 'BEGIN { exit !(d > n + 60) }' || break  # near and still nothing: no walk helps
+		done
 		# pickinfo: why the crosshair pick passed it by (its sit state and furniture as +40B1E0 reads them, its 3D, the
 		# pick's own targets and hit point).
 		rig_fault input "$who: walked up to $npc and talks with it (a)" "the pad replied '$r'; aim: $aim; pick: $(dc "$who" "pickinfo $npc"); $(talk_why "$who")"
