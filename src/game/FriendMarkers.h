@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -29,4 +30,8 @@ namespace FriendMarkers
 	// how many markers the compass was handed), and `markers span <degrees>` sets how much of a turn the
 	// compass shows (the rig measures it).
 	[[nodiscard]] std::string Command(std::string_view a_args);
+
+	// Whether the game's own compass showed this friend (by player id) last frame: its stand-in is loaded here, and our
+	// layer then draws no second mark for it (developer channel `describe`).
+	[[nodiscard]] bool EngineShows(std::uint32_t a_player);
 }

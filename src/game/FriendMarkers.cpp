@@ -613,6 +613,12 @@ namespace FriendMarkers
 		snapshot = {};
 	}
 
+	bool EngineShows(std::uint32_t a_player)
+	{
+		std::scoped_lock l{ lock };
+		return engineShown.contains(a_player);
+	}
+
 	std::string Command(std::string_view a_args)
 	{
 		if (a_args.starts_with("span")) {

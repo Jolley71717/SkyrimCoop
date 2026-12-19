@@ -1092,10 +1092,15 @@ namespace DevCommands
 			// friends drawn (read on the UI thread; its age in ms)
 			add("mapMarker", flag(actor->extraList.HasType(RE::ExtraDataType::kMapMarker)));
 			if (RemotePlayers::PlayerOf(actor) != 0) {
+				// The friend is on the compass when the game's own compass shows it (its stand-in loaded here: the
+				// Compass update hook adds it, +9385B0 through the store's add +93C540) or our layer drew it. Our layer
+				// draws nothing for a friend the engine shows, so its being empty then is right.
 				AskCompass();
-				const auto drawn = compassDrawn.load();
-				add("compass", drawn < 0 ? "none" : std::to_string(drawn));
-				add("compassAge", drawn < 0 ? "none" : std::to_string(std::max<std::int64_t>(NowMs() - compassAtMs.load(), 0)));
+				const auto drawn  = compassDrawn.load();
+				const bool engine = FriendMarkers::EngineShows(RemotePlayers::PlayerOf(actor));
+				add("compass", engine ? "1" : drawn < 0 ? "none" : std::to_string(drawn));
+				add("compassBy", engine ? "engine" : drawn == 1 ? "ours" : "-");
+				add("compassAge", engine ? "0" : drawn < 0 ? "none" : std::to_string(std::max<std::int64_t>(NowMs() - compassAtMs.load(), 0)));
 			}
 			return DevLine::Fields(f);
 		}
