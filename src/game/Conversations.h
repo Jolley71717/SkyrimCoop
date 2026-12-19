@@ -61,8 +61,9 @@ namespace Conversations
 	void Clear();
 
 	// Developer channel: `talk` (one line: our talk, the counts), `talk pick [n]` (the n-th NPC near our player who can
-	// talk with it, lowest form ID first: both games in one place pick the same) and `talk subs` (the game's subtitle
-	// settings and what its subtitle list holds).
+	// talk with it, lowest form ID first: both games in one place pick the same), `talk subs` (the game's subtitle
+	// settings and what its subtitle list holds) and `talk topics` (the rows the open Dialogue Menu shows, in its order,
+	// each row's topic and topic info, and the topic picked last: rows=<n> shown=<row>:<topic>:<info>,... picked=).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 
 	// Developer channel: `lines` (one line: the lines said near a player, ours and friends', by what came of them).

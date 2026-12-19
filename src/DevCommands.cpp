@@ -501,7 +501,7 @@ namespace DevCommands
 			return Traps::Command(a_args);
 		}
 
-		// talk [status] | talk pick [n] | talk subs: conversations, one player's seen and heard by the others (Conversations)
+		// talk [status] | talk pick [n] | talk subs | talk topics (the open menu's rows and the topic picked): conversations, one player's seen and heard by the others (Conversations)
 		std::string TalkCommand(std::string_view a_args)
 		{
 			return Conversations::Command(a_args);
