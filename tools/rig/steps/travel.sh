@@ -13,6 +13,7 @@
 #      from each player (a trip, not a step). None is a set-up the rig lacks (rig_setup): the maps step shares markers.
 #   2. The traveller fast travels there by the game's own call (`travel go <marker>`: Game.FastTravel, SE 1.7.104
 #      +A240A0, the same queued move the map's own fast travel makes): it must land within TRAVEL_ARRIVE of the marker
+#      (where it lands: the marker's linked travel marker, `mapshare ref` lands=; not the marker itself, up to 8770 u off)
 #      (not landing is the rig's input: a RIG verdict) and say its trip (sent= up).
 #   3. The friend, near when it went, is offered the trip: its offers= up with offer=<that marker>, within
 #      TRAVEL_OFFER_WAIT.
@@ -39,7 +40,7 @@ TRAVEL_FAR=${TRAVEL_FAR:-60000}              # u: the markers looked for within 
 TRAVEL_WAIT=${TRAVEL_WAIT:-60}               # s: for a trip to land (a loading screen) and the player to be in the world
 TRAVEL_OFFER_WAIT=${TRAVEL_OFFER_WAIT:-20}   # s: for the friend's game to hear the trip and offer it (TravelRules: 60 s to take it)
 TRAVEL_KEY_WAIT=${TRAVEL_KEY_WAIT:-10}       # s: for the follow key to be taken
-TRAVEL_ARRIVE=${TRAVEL_ARRIVE:-3000}         # u: from the marker, where fast travel puts a player
+TRAVEL_ARRIVE=${TRAVEL_ARRIVE:-3000}         # u: from where fast travel to a marker lands (its lands=), where it puts a player
 TRAVEL_TOGETHER=${TRAVEL_TOGETHER:-4000}     # u: between the two after a trip together
 TRAVEL_STANDIN=${TRAVEL_STANDIN:-600}        # u: a stand-in from where its friend stands, once both are there
 TRAVEL_NEAR=${TRAVEL_NEAR:-3500}             # u: the friend from the traveller before a trip (under TravelRules::FOLLOW_NEAR, 4000)
@@ -93,13 +94,22 @@ tv_dest() {
 
 tv_n() { field "$2" "$(dc "$1" travel)"; }
 tv_ge() { local v; v=$(tv_n "$1" "$2"); is_num "$v" && [ "$v" -ge "$3" ]; }
-# tv_marker_at <who> <marker>: "x y z" of that marker as that game has it
-tv_marker_at() { xyz ' at=' "$(dc "$1" "mapshare ref $2")"; }
+# tv_marker_at <who> <marker>: "x y z" of where fast travel to that marker lands, as that game has it: its lands= (the
+# marker's linked reference, MapShare::Command), at= from a plugin that does not say it. Fast travel lands a player
+# on the marker's linked travel marker, not on the marker: 000162A4 (Riverwood) stands at (21941,-44792), its linked
+# 0001E614 at (19345,-46707), where a rig run's trip put the host, 3226 u from the marker; in Skyrim.esm 74 of the 353
+# linked markers land over TRAVEL_ARRIVE from it, up to 8770 u.
+tv_marker_at() { local r; r=$(dc "$1" "mapshare ref $2"); if [[ $r == *" lands=("* ]]; then xyz ' lands=' "$r"; else xyz ' at=' "$r"; fi; }
 # tv_at <who> <marker>: that game's player is in the world within TRAVEL_ARRIVE of the marker
 tv_at() {
 	local d; in_world "$1" || return 1
 	d=$(dist2 "$(pos_of "$1")" "$(tv_marker_at "$1" "$2")")
 	is_num "$d" && [ "$d" -le "$TRAVEL_ARRIVE" ]
+}
+# tv_far <who> <marker>: why tv_at is not so: how far from where the trip lands, and the whole of where (its menus)
+tv_far() {
+	local w l d; w=$(dc "$1" where); l=$(tv_marker_at "$1" "$2"); d=$(dist2 "$(xyz 'pos=' "$w")" "$l")
+	echo "${d:-?} u from where it lands (${l:-unread}; within $TRAVEL_ARRIVE wanted); where: $(cut -c1-80 <<<"$w") ... $(grep -oE 'menus=.*' <<<"$w")"
 }
 tv_offered() { [ "$(tv_offer "$(dc "$1" travel)")" = "$2" ] && tv_ge "$1" offers "$3"; }
 tv_moved() { local d; in_world "$1" || return 1; d=$(dist2 "$(pos_of "$1")" "$2"); is_num "$d" && [ "$d" -ge "$TRAVEL_MIN" ]; }
@@ -120,7 +130,7 @@ tv_follow() {
 	expect_eq "$f: the offer is gone once taken" "$(tv_offer "$(dc "$f" travel)")" none
 	if [ "$what" = "fast travel" ]; then
 		if wait_until "$TRAVEL_WAIT" tv_at "$f" "$id"; then pass "$f: arrives at $id" "$(dc "$f" where | cut -c1-80)"
-		else fail "$f: arrives at $id" "where: $(dc "$f" where | cut -c1-120); the marker at ($(tv_marker_at "$f" "$id"))"; return 1; fi
+		else fail "$f: arrives at $id" "$(tv_far "$f" "$id")"; return 1; fi
 	else
 		wait_until "$TRAVEL_WAIT" in_world "$f" || { fail "$f: back in the world after its trip" "$(dc "$f" where | cut -c1-120)"; return 1; }
 	fi
@@ -159,7 +169,7 @@ tv_way() {
 	r=$(dc "$t" "travel go $id")
 	[[ $r == going* ]] || { rig_broken input "$t: fast travels to $id (Game.FastTravel)" "travel go replied '$r'"; return 1; }
 	if wait_until "$TRAVEL_WAIT" tv_at "$t" "$id"; then pass "$t: fast travels to $id (Game.FastTravel)" "$(dc "$t" where | cut -c1-80)"
-	else rig_fault state "$t: fast travels to $id (Game.FastTravel)" "where: $(dc "$t" where | cut -c1-120)"; return 1; fi
+	else rig_fault state "$t: fast travels to $id (Game.FastTravel)" "$(tv_far "$t" "$id")"; return 1; fi
 	expect_ge "$t: says its trip" "$(tv_n "$t" sent)" $((sent0 + 1))
 	tv_follow "$t" "$f" "$id" "fast travel" "$offers0" "$follows0" "$TRAVEL_TOGETHER"
 }
@@ -260,21 +270,25 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		for w in host vm; do echo "17225 -47204 0" > "$FK/$w.pos"; echo 0 > "$FK/$w.sent"; echo 0 > "$FK/$w.offers"; echo none > "$FK/$w.offer"; echo 0 > "$FK/$w.follows"; done
 	}
 	mpos() { case "$1" in 00016232) echo "1482 -41162 0" ;; 000D9531) echo "668 -52576 0" ;; *) echo "21941 -44792 0" ;; esac; }
+	# mland <marker>: where fast travel to it lands. LANDS=0: on the marker; 1: on its linked travel marker, said as lands=
+	# (Riverwood's 000162A4 -> 0001E614: 2596 u west and 1915 u south of it); 2: there too, by a plugin that does not say it
+	mland() { mpos "$1" | awk -v l="${LANDS:-0}" '{ if (l != 0) { $1 -= 2596; $2 -= 1915 } print $1, $2, $3 }'; }
 	dc() {
 		local w=$1 c=$2 p o; o=$(other "$w")
 		case "$c" in
 			where) read -r p <"$FK/$w.pos"; set -- $p; echo "cell=00000000 world=0000003C pos=($1,$2,$3) heading=0 menus=HUD_Menu modal=0" ;;
 			standins) if [ "${STAY:-0}" = 1 ]; then p="17225 -47204 0"; else read -r p <"$FK/$o.pos"; fi; set -- $p; echo "players=1 standins=1 leaving=0 | player 2 standin=FF0008AE placed=1 dressed=1 at=($1,$(($2 + 100)),$3) heading=0" ;;
 			"mapshare near"*) echo "$TN" ;;
-			"mapshare ref "*) p=$(mpos "${c#mapshare ref }"); set -- $p; echo "ref=${c#mapshare ref } visible=1 travel=1 world=0000003C at=($1,$2,$3) dist=1 named=1" ;;
-			"travel go "*) [ "$LAND" = 1 ] && mpos "${c#travel go }" > "$FK/$w.pos"
+			"mapshare ref "*) p=$(mpos "${c#mapshare ref }"); set -- $p; echo -n "ref=${c#mapshare ref } visible=1 travel=1 world=0000003C at=($1,$2,$3) dist=1 named=1"
+				if [ "${LANDS:-0}" = 1 ]; then set -- $(mland "${c#mapshare ref }"); echo " lands=($1,$2,$3)"; else echo; fi ;;
+			"travel go "*) [ "$LAND" = 1 ] && mland "${c#travel go }" > "$FK/$w.pos"
 				echo $(($(cat "$FK/$w.sent") + 1)) > "$FK/$w.sent"
 				if [ "$SHARE" = 1 ]; then echo $(($(cat "$FK/$o.offers") + 1)) > "$FK/$o.offers"; echo "${c#travel go }" > "$FK/$o.offer"; fi
 				echo "going to ${c#travel go } (Game.FastTravel)" ;;
 			travel) echo "key=F7 installed=1 sent=$(cat "$FK/$w.sent") last=none heard=0 offers=$(cat "$FK/$w.offers") offer=$(cat "$FK/$w.offer") follows=$(cat "$FK/$w.follows") goes=0 controlsOff=0 placeOff=0 here=on refused: none" ;;
 			"pad unplug"|"pad off"|"walkto stop") echo ok ;;
 			"keys press f7 100") p=$(cat "$FK/$w.offer")
-				if [ "$p" != none ] && [ "${NOKEY:-0}" != 1 ]; then echo $(($(cat "$FK/$w.follows") + 1)) > "$FK/$w.follows"; mpos "$p" | awk '{print $1+300, $2, $3}' > "$FK/$w.pos"; echo none > "$FK/$w.offer"; fi
+				if [ "$p" != none ] && [ "${NOKEY:-0}" != 1 ]; then echo $(($(cat "$FK/$w.follows") + 1)) > "$FK/$w.follows"; mland "$p" | awk '{print $1+300, $2, $3}' > "$FK/$w.pos"; echo none > "$FK/$w.offer"; fi
 				echo "pressed f7" ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
@@ -300,6 +314,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# stand-ins left where they were after the trip
 	fake 1; STAY=1; o=$(run 7 tv_way vm host); STAY=0
 	t "way: stand-ins left where they were fail" "$(grep -c '^FAIL .*its stand-in of the .* stands where' <<<"$o")" 2
+	# fast travel lands on the marker's linked travel marker, not on the marker (a rig run: Riverwood's 000162A4 put the host
+	# 3226 u from it, on 0001E614): read from lands=, the trip passes; a plugin that does not say lands= reads the marker
+	fake 1; LANDS=1; o=$(run 8 tv_way vm host)
+	t "way: a trip that lands on the marker's travel marker (lands=, 3226 u off) passes" "$(verdicts "$o")" "PASS=10 "
+	t "marker: where it lands, lands= read first" "$(tv_marker_at host 000162A4)" "19345 -46707 0"
+	fake 1; LANDS=2; o=$(run 9 tv_way vm host)
+	t "way: ... without lands= (an older plugin) the marker is read, and 3226 u off is RIG, the distance said" "$(grep -c '^RIG .*vm: fast travels to.*3226 u from where it lands' <<<"$o")" 1
+	LANDS=0; t "marker: no lands= reads at=" "$(tv_marker_at host 000162A4)" "21941 -44792 0"
 
 	# the step is wired into the harness: in STEPS before final, a session step, in the default run
 	t "travel is a step, before final" "$(case " $STEPS " in *" travel "*" final "*) echo yes;; esac)" yes

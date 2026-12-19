@@ -270,16 +270,24 @@ namespace MapShare
 			return out;
 		}();
 		// One marker as this map has it (flags read from the game's own MapMarkerData: kVisible, kCanTravelTo), where it
-		// stands and how far from our player; its place's name is not said, only whether it has one.
+		// stands and how far from our player; its place's name is not said, only whether it has one. lands= is where fast
+		// travel to it puts a player: its linked reference with no keyword (XLKR), else the marker itself. The game lands
+		// a traveller on that reference, not on the marker: Riverwood's marker 000162A4 stands at (21941,-44792), its linked
+		// XMarkerHeading 0001E614 at (19345,-46707) with heading 1.00, and a rig run's Game.FastTravel to 000162A4 put the
+		// player at (19345,-46707) heading 1.000. Of Skyrim.esm's 397 markers 353 have one, half over 1873 u off, the
+		// farthest 8770 u (0001A710).
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto line = [&](RE::TESObjectREFR* a_ref) {
 			const auto flags = FlagsOf(a_ref->GetFormID()).value_or(0);
 			const auto at = a_ref->GetPosition();
+			const auto landing = a_ref->GetLinkedRef(nullptr);
+			const auto lands = landing ? landing->GetPosition() : at;
 			const auto world = a_ref->GetWorldspace();
 			const bool here = player && world && world == player->GetWorldspace();
-			return std::format("ref={:08X} visible={} travel={} world={:08X} at=({:.0f},{:.0f},{:.0f}) dist={} named={}", a_ref->GetFormID(),
-				(flags & Protocol::kMarkerVisible) ? 1 : 0, (flags & Protocol::kMarkerTravel) ? 1 : 0, world ? world->GetFormID() : 0, at.x, at.y, at.z,
-				here ? std::format("{:.0f}", player->GetPosition().GetDistance(at)) : std::string{ "-" }, PlaceOf(a_ref->GetFormID()).empty() ? 0 : 1);
+			return std::format("ref={:08X} visible={} travel={} world={:08X} at=({:.0f},{:.0f},{:.0f}) dist={} named={} lands=({:.0f},{:.0f},{:.0f})",
+				a_ref->GetFormID(), (flags & Protocol::kMarkerVisible) ? 1 : 0, (flags & Protocol::kMarkerTravel) ? 1 : 0, world ? world->GetFormID() : 0,
+				at.x, at.y, at.z, here ? std::format("{:.0f}", player->GetPosition().GetDistance(at)) : std::string{ "-" },
+				PlaceOf(a_ref->GetFormID()).empty() ? 0 : 1, lands.x, lands.y, lands.z);
 		};
 		if (!words.empty() && words[0] == "ref") {
 			const auto id = words.size() > 1 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
