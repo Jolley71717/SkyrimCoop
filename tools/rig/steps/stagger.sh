@@ -38,11 +38,21 @@
 #      P2. The watcher's stand-in plays it: its `reactions` playedHere= up. Not is a FAIL, with the stand-in's refused=.
 #      P3. The stand-in's graph staggers (`graph <player> bool IsStaggering` reads 1 once). Not seen is a WARN (it lasts
 #          about a second).
-#   B. A blocked hit (stagger_block_way): a person the mover runs set on the mover's player, which blocks it (left
-#      trigger held STAGGER_BLOCK_MS, up to STAGGER_BLOCK_TRIES times).
-#      Proof: the mover's game heard a reaction its player caused (notCopies= up: the NPC's recoil) or its player's own
-#      (heard= up, last= names a block hit or a recoil). None in the time is a WARN (the NPC's swings are its own: the rig cannot
-#      make one land on the block).
+#   B. A blocked hit (stagger_block_way): a person the mover runs set on the mover's player (combat_engage), given an
+#      iron sword (console additem and equipitem), the mover's player near it with its shield up (left trigger held
+#      STAGGER_BLOCK_MS). The NPC's swing is forced, the game's own way: the console sends its graph the attack event
+#      (`<npc>.SendAnimEvent attackStart`, the console's SendAnimEvent, string +1850790). The attack's HitFrame
+#      annotation reaches HitFrameHandler (vtable +1937FF8 slot 1, +7CCCC0), which (unless the actor's vtable +0x4C8
+#      check says no) calls the melee swing +6CBEE0 (the right hand unless the annotation names the left). That
+#      swing needs a loaded actor with its process (+0xF8), spends its stamina by the attack's data, and picks
+#      its target: the actor in front by its pick (+6CD850), or else each actor within the weapon's reach (+6C80B0: the
+#      weapon's reach, +0x174 of the form) on its line of attack (+867CA0); the hit itself is +6CD2F0. So the
+#      set-up read back before each swing (`npcs <npc>`): its weapon drawn (weapon=1), in combat with the mover's player
+#      (combat=1 targetsUs=1: its AI faces it at its target), and within STAGGER_SWING_REACH of it. Not so after the
+#      set-up is a set-up missing (RIGFAULT), the leg not made. Then up to STAGGER_BLOCK_TRIES swings.
+#      Proof: the blow landed on the block: the mover's game heard a reaction its player caused (notCopies= up: the
+#      NPC's recoil) or its player's own (heard= up, last= names a block hit or a recoil). None after the forced swings
+#      is a FAIL; the console refusing the event is a rig fault.
 #      B1. The watcher plays it: its `reactions` playedHere= up. Not is a FAIL.
 #   Put back after each leg: the NPC out of combat at all its health, the bounty paid, the players' health.
 # Not on the rig yet: a creature's stagger, a bash's (the actions step bashes, judged as an action), a shout's
@@ -56,8 +66,11 @@ STAGGER_SPELL=${STAGGER_SPELL:-00013E09}         # Skyrim.esm's VoiceUnrelenting
 STAGGER_SWORD=${STAGGER_SWORD:-00012EB7}         # an iron sword
 STAGGER_SHIELD=${STAGGER_SHIELD:-00012EB6}       # an iron shield
 STAGGER_CAST_REACH=${STAGGER_CAST_REACH:-300}    # u: the mover stands this near the NPC that casts at it
-STAGGER_BLOCK_MS=${STAGGER_BLOCK_MS:-6000}       # ms: a block held
-STAGGER_BLOCK_TRIES=${STAGGER_BLOCK_TRIES:-3}    # blocks held at most
+STAGGER_BLOCK_MS=${STAGGER_BLOCK_MS:-4000}       # ms: the shield held up for each swing
+STAGGER_BLOCK_TRIES=${STAGGER_BLOCK_TRIES:-3}    # forced swings at most
+STAGGER_SWING_EVENT=${STAGGER_SWING_EVENT:-attackStart}   # the attack event sent to the NPC's graph
+STAGGER_SWING_REACH=${STAGGER_SWING_REACH:-150}  # u: the NPC this near the player before a swing (an iron sword reaches about 100 to 140)
+STAGGER_SWING_WAIT=${STAGGER_SWING_WAIT:-10}     # s: for the set-up to read back ready
 STAGGER_HEAL=${STAGGER_HEAL:-100000}             # points: the NPC's health given back after (restoreav)
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -247,32 +260,72 @@ stagger_player_way() {
 	sg_putback "$m" "$w" "$rl" "$cl" "$m"
 }
 
-# stagger_block_way <mover> <watcher>: B, a person the mover runs set on the mover's player, which blocks its blows;
-# the blocked hit's reaction plays in the watcher's game
+# sg_swing_ready <mover> <NPC>: the NPC set to swing at the mover's player: its weapon drawn, in combat with it (its AI
+# turns it to its target), within STAGGER_SWING_REACH; SG_READY says what it read
+SG_READY=""
+sg_swing_ready() {
+	local o d
+	o=$(_combat_one "$1" "$2")
+	d=$(dist2 "$(pos_of "$1")" "$(combat_one "$o" at | tr -d '()' | tr ',' ' ')")
+	SG_READY="weapon=$(combat_one "$o" weapon) combat=$(combat_one "$o" combat) targetsUs=$(combat_one "$o" targetsUs) ${d:-?} u off"
+	[ "$(combat_one "$o" weapon)$(combat_one "$o" combat)$(combat_one "$o" targetsUs)" = 111 ] && is_num "$d" && _cmp "$d" "<=" "$STAGGER_SWING_REACH"
+}
+
+# sg_landed <mover> <notCopies before> <heard before>: a blow landed on its block; SG_GOT says how it was known
+SG_GOT=""
+sg_landed() {
+	local last; last=$(act_own_field "$1" last)
+	if sg_up "$1" notCopies "$2"; then SG_GOT="its NPC's reaction (notCopies $2 -> $(sg_get "$1" notCopies))"; return 0; fi
+	if sg_more "$3" "$(act_own_field "$1" heard)" && [[ $(tr '[:upper:]' '[:lower:]' <<<"$last") =~ blockhit|recoil ]] && sg_reaction "$last"; then
+		SG_GOT="its player's $last"; return 0
+	fi
+	return 1
+}
+
+# stagger_block_way <mover> <watcher>: B, a person the mover runs set on the mover's player, swinging at it on demand
+# (the console's SendAnimEvent) while it holds its shield up; the blocked hit's reaction plays in the watcher's game
 stagger_block_way() {
-	local m=$1 w=$2 label="stagger (the $1 blocks)" rl cl n0 p0 i got="" last h0
+	local m=$1 w=$2 label="stagger (the $1 blocks)" rl cl n0 p0 h0 i r swung=0
 	section "stagger: the $m's player blocks a person its game runs: the $w plays the blocked hit"
 	sg_pick "$m" "$w" "$label" || return 0
 	rl=$COMBAT_R; cl=$COMBAT_W
 	combat_engage "$m" "$rl" "$label" || { npccombat_putback "$m" "$w" "$rl"; return 0; }
 	if ! sg_arm "$m" "$label" shield; then npccombat_putback "$m" "$w" "$rl"; return 0; fi
-	n0=$(sg_get "$m" notCopies); p0=$(sg_get "$w" playedHere); h0=$(act_own_field "$m" heard)
+	dc "$m" "console $rl.additem $STAGGER_SWORD 1" >/dev/null
+	dc "$m" "console $rl.equipitem $STAGGER_SWORD" >/dev/null
+	say "$label: set-up (console): $rl given an iron sword ($STAGGER_SWORD), equipped; set on the $m's player"
+	dm_near "$m" "$rl"
+	if ! wait_until "$STAGGER_SWING_WAIT" sg_swing_ready "$m" "$rl"; then
+		rig_setup state "$label: $rl ready to swing at the $m's player (set-up)" "$SG_READY after $STAGGER_SWING_WAIT s (weapon=1 combat=1 targetsUs=1 within $STAGGER_SWING_REACH u wanted)"
+		dc "$m" "lookat stop" >/dev/null
+		dc "$m" "console $rl.removeitem $STAGGER_SWORD 1" >/dev/null
+		npccombat_putback "$m" "$w" "$rl"; return 0
+	fi
+	n0=$(sg_get "$m" notCopies); p0=$(sg_get "$w" playedHere); h0=$(act_own_field "$m" heard); SG_GOT=""
 	for ((i = 1; i <= STAGGER_BLOCK_TRIES; i++)); do
-		dm_near "$m" "$rl"
+		sg_swing_ready "$m" "$rl" || { dm_near "$m" "$rl"; wait_until "$STAGGER_SWING_WAIT" sg_swing_ready "$m" "$rl"; }
 		act_press "$m" "trigger l 1 $STAGGER_BLOCK_MS"
 		sleep 1
-		last=$(act_own_field "$m" last)
-		if sg_up "$m" notCopies "$n0"; then got="its NPC's reaction (notCopies $n0 -> $(sg_get "$m" notCopies))"; break; fi
-		if sg_more "$h0" "$(act_own_field "$m" heard)" && [[ $(tr "[:upper:]" "[:lower:]" <<<"$last") =~ blockhit|recoil ]] && sg_reaction "$last"; then got="its player's $last"; break; fi
+		r=$(dc "$m" "console $rl.SendAnimEvent $STAGGER_SWING_EVENT")
+		if [ "$r" != ran ]; then
+			rig_fault input "$label: the $m's console sends $rl its attack ($STAGGER_SWING_EVENT)" "refused: $r"; break
+		fi
+		swung=$((swung + 1))
+		say "$label: set-up (console): $rl sent $STAGGER_SWING_EVENT (swing $i of $STAGGER_BLOCK_TRIES; $SG_READY)"
+		wait_until "$STAGGER_SETTLE" sg_landed "$m" "$n0" "$h0" && break
 	done
 	dc "$m" "lookat stop" >/dev/null
-	if [ -z "$got" ]; then
-		warn "$label: a blow lands on the $m's block" "none in $STAGGER_BLOCK_TRIES blocks of $STAGGER_BLOCK_MS ms (the NPC's swings are its own): not judged"
-	elif wait_until "$STAGGER_WAIT" sg_up "$w" playedHere "$p0"; then
-		pass "$label: B1 the $w plays the blocked hit's reaction" "$got; the $w's playedHere $p0 -> $(sg_get "$w" playedHere)"
-	else
-		fail "$label: B1 the $w plays the blocked hit's reaction" "$got; the $w's playedHere $p0 -> $(sg_get "$w" playedHere) in $STAGGER_WAIT s"
+	if [ -n "$SG_GOT" ]; then
+		pass "$label: a forced swing lands on the $m's block" "$SG_GOT, after $swung swing(s)"
+		if wait_until "$STAGGER_WAIT" sg_up "$w" playedHere "$p0"; then
+			pass "$label: B1 the $w plays the blocked hit's reaction" "the $w's playedHere $p0 -> $(sg_get "$w" playedHere)"
+		else
+			fail "$label: B1 the $w plays the blocked hit's reaction" "$SG_GOT; the $w's playedHere $p0 -> $(sg_get "$w" playedHere) in $STAGGER_WAIT s"
+		fi
+	elif [ "$swung" -gt 0 ]; then
+		fail "$label: a forced swing lands on the $m's block" "$swung swing(s) sent with it ready ($SG_READY): no block hit nor recoil (notCopies $n0 -> $(sg_get "$m" notCopies), heard $h0 -> $(act_own_field "$m" heard), last=$(act_own_field "$m" last)); its health $(act_own_field "$m" hp)"
 	fi
+	dc "$m" "console $rl.removeitem $STAGGER_SWORD 1" >/dev/null
 	npccombat_putback "$m" "$w" "$rl"
 }
 
@@ -315,13 +368,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# nothing (neither: the rig's, each S and R leg); judged (judged ours, never sent: S1 FAIL); noplay (the runner never
 	# plays a friend's stagger: S2 FAIL); noecho (no echo skipped: S3 WARN); nocopy (the copy never plays its runner's:
 	# R1 FAIL); nostagger (the cast staggers no player: the rig's, each P leg); deaf (the player's stagger not heard by
-	# its hook: P1 FAIL); nostand (the stand-in plays nothing: P2 FAIL, P3 WARN); noblock (no blow lands on the block:
-	# a WARN); blocklost (it lands, the watcher plays nothing: B1 FAIL); nopick (no person: set-up missing each leg).
+	# its hook: P1 FAIL); nostand (the stand-in plays nothing: P2 FAIL, P3 WARN); noblock (the forced swing never lands
+	# on the block: a FAIL); blocklost (it lands, the watcher plays nothing: B1 FAIL); unready (the NPC never reads ready
+	# to swing: set-up missing); noevent (the console refuses the attack event: the rig's); late (only the third swing
+	# lands); nopick (no person: set-up missing each leg).
 	fake_st() {
 		FS=$d/fs.$RANDOM; mkdir -p "$FS"; FS_MODE=$1
 		local g f
 		for g in host vm; do
-			for f in sent judged notOurs notCopies playedHere echoes played heard stag sstag; do echo 0 > "$FS/$g.$f"; done
+			for f in sent judged notOurs notCopies playedHere echoes played heard stag sstag blocking swings; do echo 0 > "$FS/$g.$f"; done
 			echo none > "$FS/$g.target"; echo none > "$FS/$g.last"; echo 0 > "$FS/$g.drawn"; echo 00000000 > "$FS/$g.left"; echo 00000000 > "$FS/$g.right"
 		done
 		fs_get() { cat "$FS/$1"; }
@@ -361,7 +416,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		}
 		fs_one() {  # $1 game, $2 the NPC
 			local role; fs_copy "$1" "$2" && role=copy || role=run
-			echo "npcs $2 | $2 local=$2 owner=1 role=$role kind=human at=(100,200,0) dead=0 child=0 weapon=1 combat=1 hp=1.000 sessionDead=0 confidence=1 aggression=0 health=200 max=200 essential=0 protected=0 targetsUs=1 fought=1 runner=1 played=4 refused=0 refusedLast=none"
+			echo "npcs $2 | $2 local=$2 owner=1 role=$role kind=human at=(100,200,0) dead=0 child=0 weapon=$([ "$FS_MODE" = unready ] && echo 0 || echo 1) combat=1 hp=1.000 sessionDead=0 confidence=1 aggression=0 health=200 max=200 essential=0 protected=0 targetsUs=1 fought=1 runner=1 played=4 refused=0 refusedLast=none"
 		}
 		dc() {
 			local g=$1 o; o=$(fs_other "$1"); set -- $2
@@ -380,7 +435,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				"actions equip left "*) fs_set "$g.left" "$4"; echo equipped ;;
 				"pad button x "*) fs_set "$g.drawn" 1; echo ok ;;
 				"pad trigger r "*) fs_hit "$g" "$(fs_get "$g.target")" power; echo ok ;;
-				"pad trigger l "*) [ "$(fs_get "$g.left")" = "$STAGGER_SHIELD" ] && fs_block "$g"; echo ok ;;
+				"pad trigger l "*) [ "$(fs_get "$g.left")" = "$STAGGER_SHIELD" ] && echo 1 > "$FS/$g.blocking"; echo ok ;;
+				"console "*".SendAnimEvent $STAGGER_SWING_EVENT")
+					[ "$FS_MODE" = noevent ] && { echo "error: not a command"; return; }
+					fs_inc "$g.swings"
+					if [ "$FS_MODE" = late ] && [ "$(fs_get "$g.swings")" -lt 3 ]; then echo ran; return; fi
+					[ "$(fs_get "$g.blocking")" = 1 ] && fs_block "$g"; echo ran ;;
 				"graph self bool IsStaggering") echo "IsStaggering=$(fs_get "$g.stag")"; fs_set "$g.stag" 0 ;;
 				"graph "*" bool IsStaggering") echo "IsStaggering=$(fs_get "$g.sstag")"; fs_set "$g.sstag" 0 ;;
 				"graph "*) echo "FF000801 weaponState=0 IsStaggering=0 IsRecoiling=0" ;;
@@ -398,19 +458,22 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			eval "${FS_LEGS:-step_stagger}" >/dev/null 2>&1
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' | sed 's/ $//' )
 	}
-	# each way: S1-S3 (3), R1 (1), P1-P3 (3), B1 (1): 8, both ways 16
-	t "stagger: all of it" "$(fake_st ok)" "PASS:16"
-	t "stagger: the shout staggers when no blow does" "$(fake_st noblow)" "PASS:16"
-	t "stagger: nothing staggered is the rig's, each S and R leg" "$(fake_st nothing)" "PASS:8 RIG:4"
-	t "stagger: judged ours and never sent fails" "$(fake_st judged)" "FAIL:2 PASS:10"
-	t "stagger: the runner never playing a friend's stagger fails" "$(fake_st noplay)" "FAIL:2 PASS:12 WARN:2"
-	t "stagger: no echo skipped is a WARN" "$(fake_st noecho)" "PASS:14 WARN:2"
-	t "stagger: the copy never playing its runner's fails" "$(fake_st nocopy)" "FAIL:2 PASS:14"
-	t "stagger: a cast that staggers no player is the rig's" "$(fake_st nostagger)" "PASS:10 RIG:2"
-	t "stagger: the player's stagger not heard by its hook fails" "$(fake_st deaf)" "FAIL:2 PASS:14"
-	t "stagger: the stand-in playing nothing fails, its graph a WARN" "$(fake_st nostand)" "FAIL:2 PASS:12 WARN:2"
-	t "stagger: no blow on the block is a WARN" "$(fake_st noblock)" "PASS:14 WARN:2"
-	t "stagger: a blocked hit the watcher never plays fails" "$(fake_st blocklost)" "FAIL:2 PASS:14"
+	# each way: S1-S3 (3), R1 (1), P1-P3 (3), the swing landed and B1 (2): 9, both ways 18
+	t "stagger: all of it" "$(fake_st ok)" "PASS:18"
+	t "stagger: the shout staggers when no blow does" "$(fake_st noblow)" "PASS:18"
+	t "stagger: nothing staggered is the rig's, each S and R leg" "$(fake_st nothing)" "PASS:10 RIG:4"
+	t "stagger: judged ours and never sent fails" "$(fake_st judged)" "FAIL:2 PASS:12"
+	t "stagger: the runner never playing a friend's stagger fails" "$(fake_st noplay)" "FAIL:2 PASS:14 WARN:2"
+	t "stagger: no echo skipped is a WARN" "$(fake_st noecho)" "PASS:16 WARN:2"
+	t "stagger: the copy never playing its runner's fails" "$(fake_st nocopy)" "FAIL:2 PASS:16"
+	t "stagger: a cast that staggers no player is the rig's" "$(fake_st nostagger)" "PASS:12 RIG:2"
+	t "stagger: the player's stagger not heard by its hook fails" "$(fake_st deaf)" "FAIL:2 PASS:16"
+	t "stagger: the stand-in playing nothing fails, its graph a WARN" "$(fake_st nostand)" "FAIL:2 PASS:14 WARN:2"
+	t "stagger: a forced swing that never lands on the block fails" "$(fake_st noblock)" "FAIL:2 PASS:14"
+	t "stagger: a blocked hit the watcher never plays fails" "$(fake_st blocklost)" "FAIL:2 PASS:16"
+	t "stagger: an NPC not ready to swing is a set-up missing" "$(fake_st unready)" "PASS:14 RIGFAULT:2"
+	t "stagger: the console refusing the attack event is the rig's" "$(fake_st noevent)" "PASS:14 RIG:2"
+	t "stagger: the third forced swing landing passes" "$(fake_st late)" "PASS:18"
 	t "stagger: no person is a set-up missing, each leg" "$(fake_st nopick)" "RIGFAULT:8"
 
 	# the step is wired into the harness: in STEPS before final, a session step, run by default
