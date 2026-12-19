@@ -48,10 +48,10 @@ MIN_TICK_RATE=${MIN_TICK_RATE:-20}      # ticks/s: a game slower than this (a di
 # Each step's one line, for smoke.sh --list and the README.
 declare -A STEP_INFO=(
 	[preflight]="both games run the same build, 1.7.104, the Address Library, Steam, the tick; the host loaded no save"
-	[world]="both players in the world with no box open, near each other (coc $SMOKE_CELL from the main menu if not)"
+	[world]="both players in the world with no box open, near each other (coc $SMOKE_CELL from the main menu if not); each given a face of its own for the run (faces distinct, in memory, put back at the end)"
 	[join]="the host hosts, the VM joins over Steam (by lobby id; --join url: an invite's path), both say so; the join's time"
 	[see]="each game has a stand-in of the other, placed, dressed and named, where its friend stands and facing its way; no strays"
-	[mirror]="each person read in both games as the game has it loaded (dev describe: the engine's state, not the mod's books) and compared field by field, both ways: each player against its stand-in in the other game, and NPCs each game runs against their copies: race, sex, head parts and tints, the face's and the skin's textures on the loaded 3D (a dark face), worn armor and the built biped, each hand, cell, place, dead, health (an NPC's), combat and its target; each game's compass marks its friend; no strays. The same check runs after a gear change (actions), a fight and a kill (npccombat, where the non-runner also opens the killed copy's body), a cell change (away) and a death (downed) (steps/mirror.sh)"
+	[mirror]="first the faces (dev describe face=, a hash of the head parts, sliders, tint colours, hair colour, race, sex and weight, read from the loaded actor): the two rig characters must not share a face (a FAIL: give them different faces), no stand-in may show its preset's face or the face of its own game's player (swapped or default), and each player's face is its stand-in's in the other game, both ways (again at every later mirror point, where a player's own face changed since is a regression); then each person read in both games as the game has it loaded (dev describe: the engine's state, not the mod's books) and compared field by field, both ways: each player against its stand-in in the other game, and NPCs each game runs against their copies: race, sex, head parts and tints, the face's and the skin's textures on the loaded 3D (a dark face), worn armor and the built biped, each hand, cell, place, dead, health (an NPC's), combat and its target; each game's compass marks its friend; no strays. The same check runs after a gear change (actions), a fight and a kill (npccombat, where the non-runner also opens the killed copy's body), a cell change (away) and a death (downed) (steps/mirror.sh)"
 	[move_vm]="the VM's player runs, sprints and walks (virtual pad); the host's stand-in follows, legs moving, sprinting when it does, facing its way at rest"
 	[move_host]="the host's player runs, sprints and walks; the VM's stand-in of it follows the same way"
 	[gait]="sneak and jump, each way: the watcher's stand-in shows it"
@@ -572,6 +572,7 @@ step_world() {
 		if same_space; then expect_le "the two players are near each other, after coc" "$d" "$NEAR" u
 		else fail "the two players are near each other, after coc" "not in one space: host $(space_in "$(dc host where)"), vm $(space_in "$(dc vm where)")"; fi
 	fi
+	mirror_inline mirror_apart   # the two rig characters given faces of their own before the session (steps/mirror.sh)
 }
 # same_space: both players in one worldspace outside, or in one cell inside
 same_space() { local a; a=$(space_in "$(dc host where)"); [ -n "$a" ] && [ "$a" = "$(space_in "$(dc vm where)")" ]; }

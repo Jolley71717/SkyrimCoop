@@ -6,7 +6,10 @@
 #include "MainQueue.h"
 #include "net/RelayProbe.h"
 
+#include <algorithm>
+#include <bit>
 #include <chrono>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -106,6 +109,90 @@ TEST("dev line: describe's fields are one word each, forms named the same whatev
 	CHECK(DevLine::Value("") == "none");
 	CHECK(DevLine::Value("a b\tc") == "a_b_c");
 	CHECK((DevLine::Fields({ { "what", "player" }, { "race", "" }, { "tex", "textures\\a b.dds" } }) == "what=player race=none tex=textures\\a_b.dds"));
+}
+
+namespace
+{
+	DevLine::FaceParts SomeFace()
+	{
+		DevLine::FaceParts face;
+		face.race = "Skyrim.esm:013746";
+		face.sex = "m";
+		face.headParts = { "Skyrim.esm:0E4BA9", "Skyrim.esm:01BD9F", "Skyrim.esm:051622" };
+		face.hairRgb = 0x2A1C14;
+		face.tints = { { 7, 0xC8A08C }, { 2, 0x5A2020 }, { 11, 0x000000 } };
+		face.morphs = std::vector<float>(19, 0.0f);
+		face.morphs[3] = 0.25f;
+		face.morphs[18] = std::bit_cast<float>(0x7F7FFFFFu);  // not set
+		face.presets = { 2, -1, 0, 1 };
+		face.weight = 50.0f;
+		return face;
+	}
+}
+
+TEST("dev line: a face's fingerprint is the same whatever order the engine holds its parts and tints in")
+{
+	const auto a = DevLine::FaceFingerprint(SomeFace());
+	auto       shuffled = SomeFace();
+	std::ranges::reverse(shuffled.headParts);
+	std::ranges::reverse(shuffled.tints);
+	shuffled.tints.push_back({ 2, 0x5A2020 });  // the same layer twice counts once
+	const auto b = DevLine::FaceFingerprint(shuffled);
+	CHECK(a.face == b.face);
+	CHECK(a.headParts == "Skyrim.esm:01BD9F,Skyrim.esm:051622,Skyrim.esm:0E4BA9");
+	CHECK(a.tintColors == "2:5A2020,7:C8A08C,11:000000");
+	CHECK(a.hairColor == "2A1C14");
+	CHECK(a.weight == "50.0");
+	CHECK(a.face.size() == 8);
+	CHECK(a.morphs.size() == 8);
+	CHECK(b.tintColors == a.tintColors);
+}
+
+TEST("dev line: a face's fingerprint rounds a slider to 0.01 and the weight to 0.1, and tells any real change")
+{
+	const auto a = DevLine::FaceFingerprint(SomeFace());
+	auto       near = SomeFace();
+	near.morphs[3] = 0.2504f;  // a float sent and read back
+	near.weight = 50.04f;
+	CHECK(DevLine::FaceFingerprint(near).face == a.face);
+	CHECK(DevLine::FaceFingerprint(near).morphs == a.morphs);
+	auto slider = SomeFace();
+	slider.morphs[3] = 0.27f;
+	CHECK(DevLine::FaceFingerprint(slider).morphs != a.morphs);
+	CHECK(DevLine::FaceFingerprint(slider).face != a.face);
+	auto unset = SomeFace();
+	unset.morphs[18] = std::numeric_limits<float>::infinity();  // unset either way
+	CHECK(DevLine::FaceFingerprint(unset).face == a.face);
+	auto preset = SomeFace();
+	preset.presets[0] = 3;
+	CHECK(DevLine::FaceFingerprint(preset).morphs != a.morphs);
+	auto hair = SomeFace();
+	hair.hairRgb = 0x2A1C15;
+	CHECK(DevLine::FaceFingerprint(hair).face != a.face);
+	CHECK(DevLine::FaceFingerprint(hair).hairColor == "2A1C15");
+	auto part = SomeFace();
+	part.headParts[0] = "Skyrim.esm:0E4BAA";
+	CHECK(DevLine::FaceFingerprint(part).face != a.face);
+	auto tint = SomeFace();
+	tint.tints[0].second = 0xC8A08D;
+	CHECK(DevLine::FaceFingerprint(tint).face != a.face);
+	auto heavy = SomeFace();
+	heavy.weight = 50.2f;
+	CHECK(DevLine::FaceFingerprint(heavy).face != a.face);
+	auto other = SomeFace();
+	other.sex = "f";
+	CHECK(DevLine::FaceFingerprint(other).face != a.face);
+	other = SomeFace();
+	other.race = "Skyrim.esm:013741";
+	CHECK(DevLine::FaceFingerprint(other).face != a.face);
+	DevLine::FaceParts none;
+	const auto empty = DevLine::FaceFingerprint(none);
+	CHECK(empty.headParts == "none");
+	CHECK(empty.hairColor == "none");
+	CHECK(empty.tintColors == "none");
+	CHECK(empty.morphs == "none");
+	CHECK(DevLine::Fnv1a("") == 2166136261u);
+	CHECK(DevLine::Fnv1a("a") == 0xE40C292Cu);
 }
 
 TEST("dev line: only the exact token authorises; an empty token never does")

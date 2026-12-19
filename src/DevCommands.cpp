@@ -219,14 +219,19 @@ namespace DevCommands
 
 		// faces [nudge [undo]]: our player's face as it is read and was sent (Face), and each friend's on their stand-in
 		// (RemotePlayers::Faces); nudge: the rig changes our face (a slider and the hair colour), undo puts it back.
+		std::string Distinct(std::string_view a_args);
+
 		std::string FacesCommand(std::string_view a_args)
 		{
 			const auto words = DevLine::Words(a_args);
 			if (!words.empty() && words[0] == "nudge") {
 				return Face::Nudge(words.size() > 1 ? words[1] : std::string_view{});
 			}
+			if (!words.empty() && words[0] == "distinct") {
+				return Distinct(words.size() > 1 ? words[1] : std::string_view{});
+			}
 			if (!words.empty()) {
-				return "error: usage: faces [nudge [undo]]";
+				return "error: usage: faces [nudge [undo] | distinct [1 | 2 | undo]]";
 			}
 			return Face::Describe(Session::SessionFaceHash) + " | " + RemotePlayers::Faces(Session::SessionFaceHash);
 		}
@@ -697,6 +702,271 @@ namespace DevCommands
 			});
 		}
 
+		// ---- a face's fingerprint (DevLine::FaceFingerprint) ----
+		//
+		// Read where the engine keeps each part of a face, the player's and an NPC's alike save for the tints, in the parts
+		// the engine itself lists when it writes a face out (SE 1.7.104 +3C6BD0): race (TESNPC +0x158), sex, FaceData's
+		// sliders and preset parts (TESNPC +0x258), the hair colour (HeadRelatedData's, else the race's default for the
+		// sex, as the hair colour getter +3BF670 falls back), the weight (+0x1FC), the head parts that are no extra part
+		// (an NPC's overlays when it has any, +3C8C00, else its own list at +0x238/+0x240), and the tints: the player's
+		// are its own masks (PlayerCharacter's tint list, its overlay masks when set: +73F650), each a race mask's texture
+		// with a colour and an alpha; an NPC's are its layers (TESNPC +0x260), a race mask's index with a colour and a
+		// value. Both named by the race's mask index; one drawn at nothing (alpha or value 0) is left out.
+
+		std::uint32_t Rgb(const RE::Color& a_color)
+		{
+			return (static_cast<std::uint32_t>(a_color.red) << 16) | (static_cast<std::uint32_t>(a_color.green) << 8) | a_color.blue;
+		}
+
+		bool SamePath(std::string_view a_a, std::string_view a_b)
+		{
+			const auto norm = [](char c) { return c == '/' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+			return a_a.size() == a_b.size() && std::ranges::equal(a_a, a_b, {}, norm, norm);
+		}
+
+		DevLine::FaceParts FaceOf(RE::TESNPC* a_npc, RE::PlayerCharacter* a_player)
+		{
+			DevLine::FaceParts face;
+			const bool female = a_npc->GetSex() == RE::SEX::kFemale;
+			const auto race = a_npc->race;
+			const auto raceData = race ? race->faceRelatedData[female ? RE::SEXES::kFemale : RE::SEXES::kMale] : nullptr;
+			face.race = Token(race);
+			face.sex = female ? "f" : "m";
+			const auto addPart = [&](const RE::BGSHeadPart* a_part) {
+				if (a_part && !a_part->flags.any(RE::BGSHeadPart::Flag::kIsExtraPart)) {
+					face.headParts.push_back(Token(a_part));
+				}
+			};
+			if (a_npc->HasOverlays()) {
+				const auto overlays = a_npc->GetBaseOverlays();
+				for (std::uint32_t i = 0, n = a_npc->GetNumBaseOverlays(); overlays && i < n; ++i) {
+					addPart(overlays[i]);
+				}
+			} else {
+				for (std::int8_t i = 0; a_npc->headParts && i < a_npc->numHeadParts; ++i) {
+					addPart(a_npc->headParts[i]);
+				}
+			}
+			const auto head = a_npc->headRelatedData;
+			if (const auto hair = head && head->hairColor ? head->hairColor : raceData ? raceData->defaultHairColor : nullptr) {
+				face.hairRgb = Rgb(hair->color);
+			}
+			if (a_npc->faceData) {
+				face.morphs.assign(std::begin(a_npc->faceData->morphs), std::end(a_npc->faceData->morphs));
+				face.presets.assign(std::begin(a_npc->faceData->parts), std::end(a_npc->faceData->parts));
+			}
+			face.weight = a_npc->weight;
+			if (a_player) {
+				const auto masks = a_player->GetTintList();
+				for (std::uint32_t i = 0; masks && i < masks->size(); ++i) {
+					const auto mask = (*masks)[i];
+					if (!mask || !mask->texture || !std::isfinite(mask->alpha) || std::lround(mask->alpha * 100.0f) <= 0) {
+						continue;
+					}
+					std::uint16_t index = 0xFFFF;  // a mask its race does not list (a face editor's own)
+					const auto assets = raceData ? raceData->tintMasks : nullptr;
+					for (std::uint32_t k = 0; assets && k < assets->size(); ++k) {
+						const auto asset = (*assets)[k];
+						if (asset && SamePath(asset->texture.file.textureName.c_str(), mask->texture->textureName.c_str())) {
+							index = asset->texture.index;
+							break;
+						}
+					}
+					face.tints.emplace_back(index, Rgb(mask->color));
+				}
+			} else if (a_npc->tintLayers) {
+				for (const auto layer : *a_npc->tintLayers) {
+					if (layer && layer->interpolationValue > 0) {
+						face.tints.emplace_back(layer->tintIndex, Rgb(layer->tintColor));
+					}
+				}
+			}
+			return face;
+		}
+
+		// The face's fields: face= (the hash of all of it) and its parts, so a difference shows which.
+		void AddFace(std::vector<std::pair<std::string, std::string>>& a_fields, const DevLine::FaceParts& a_face)
+		{
+			const auto print = DevLine::FaceFingerprint(a_face);
+			a_fields.emplace_back("face", print.face);
+			a_fields.emplace_back("headParts", print.headParts);
+			a_fields.emplace_back("hairColor", print.hairColor);
+			a_fields.emplace_back("tintColors", print.tintColors);
+			a_fields.emplace_back("morphs", print.morphs);
+			a_fields.emplace_back("weight", print.weight);
+		}
+
+		// ---- faces distinct [1 | 2 | undo]: the rig's two characters given faces of their own (tools/rig/steps/mirror.sh) ----
+		//
+		// A run starts both games from the main menu with coc: both players are the game's default new character, one face,
+		// and a stand-in that shows "its friend's face" proves nothing. In memory only (never saved: the host never saves,
+		// the VM's save steps back its save slots up and restore them), and put back at the run's end. Each set (1 or 2)
+		// changes, on our player's base and tint list, what the engine builds a head from:
+		//   - the hair head part: another hair the game offers this race and sex (a playable, non-extra BGSHeadPart of the
+		//     hair type whose valid races list it), swapped in with TESNPC::ChangeHeadPart (+3C5BD0: it builds the base's
+		//     head part list at +0x238 again with the new part in place of the one of the same type, +0x6C);
+		//   - the hair colour: another of the race's (TESRace face data +0xB0), set as `faces nudge` sets it;
+		//   - a tint: one of the race's tint masks other than the skin tone, given a colour and an alpha on the player's own
+		//     tint list (the masks character creation makes, which the engine lists as the face, +3C6BD0);
+		//   - two face sliders, on a FaceData of its own (a copy of the one it had, else unset as a copy of a default face
+		//     gets: Face::Apply);
+		//   - the weight (+0x1FC).
+		// Then the 3D is built again the way the engine resets an actor (Actor::DoReset3D, +739A40, the weight too) with the
+		// hair colour laid on, so the head shows it; the face goes to the friend by the normal path (it holds still: sent),
+		// which the mirror check then verifies on the stand-in. undo puts each part back.
+		struct DistinctWas
+		{
+			RE::BGSHeadPart*          oldHair = nullptr;
+			RE::BGSHeadPart*          newHair = nullptr;
+			RE::BGSColorForm*         hairColor = nullptr;
+			bool                      madeHead = false;
+			RE::TESNPC::FaceData*     oldFace = nullptr;
+			RE::TESNPC::FaceData*     newFace = nullptr;
+			float                     weight = 0.0f;
+			RE::TESTexture*           maskTexture = nullptr;
+			std::uint32_t             maskRgb = 0;
+			int                       set = 0;
+		};
+		std::optional<DistinctWas> distinct;
+
+		std::string Distinct(std::string_view a_args)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto base = player ? player->GetActorBase() : nullptr;
+			const auto race = base ? base->race : nullptr;
+			if (!base || !race) {
+				return "error: our player has no face to change (no base or race)";
+			}
+			const bool female = base->GetSex() == RE::SEX::kFemale;
+			const auto data = race->faceRelatedData[female ? RE::SEXES::kFemale : RE::SEXES::kMale];
+			auto&      masks = player->GetPlayerRuntimeData().tintMasks;
+			const auto done = [&](std::string_view a_what) {
+				player->UpdateHairColor();
+				player->DoReset3D(true);
+				const auto print = DevLine::FaceFingerprint(FaceOf(base, player));
+				logs::info("Face: our face {} for the rig (dev faces distinct)", a_what);
+				return std::format("{} set={} face={} headParts={} hairColor={} tintColors={} morphs={} weight={}", a_what, distinct ? distinct->set : 0, print.face,
+					print.headParts, print.hairColor, print.tintColors, print.morphs, print.weight);
+			};
+			if (a_args == "undo") {
+				if (!distinct) {
+					return "error: nothing made distinct";
+				}
+				const auto was = *distinct;
+				if (was.maskTexture) {
+					// ours, or the one a load of a save made since read back in its place (the VM's save steps): each mask
+					// of that texture and colour, taken off the list and freed (the game's heap, as the engine's own are)
+					for (std::uint32_t i = masks.size(); i-- > 0;) {
+						const auto mask = masks[i];
+						if (mask && mask->texture == was.maskTexture && Rgb(mask->color) == was.maskRgb) {
+							masks.erase(masks.begin() + i);
+							RE::free(mask);
+						}
+					}
+				}
+				if (was.newFace && base->faceData == was.newFace) {
+					base->faceData = was.oldFace;
+					RE::free(was.newFace);
+				}
+				base->weight = was.weight;
+				if (was.madeHead) {
+					base->headRelatedData = nullptr;  // as it was: the race's defaults again (its 16 bytes never freed)
+				} else if (base->headRelatedData) {
+					base->headRelatedData->hairColor = was.hairColor;
+				}
+				if (was.oldHair && was.newHair) {
+					base->ChangeHeadPart(was.oldHair);
+				}
+				distinct.reset();
+				return done("put back");
+			}
+			const int set = a_args.empty() ? 1 : a_args == "1" ? 1 : a_args == "2" ? 2 : 0;
+			if (set == 0) {
+				return "error: usage: faces distinct [1 | 2 | undo]";
+			}
+			if (distinct) {
+				return "error: already distinct (faces distinct undo first)";
+			}
+			DistinctWas was{ .set = set };
+			// the hair: the set-th other hair this race and sex may wear, by form id
+			RE::BGSHeadPart* hair = nullptr;
+			for (std::int8_t i = 0; base->headParts && i < base->numHeadParts; ++i) {
+				if (const auto part = base->headParts[i]; part && part->type == RE::BGSHeadPart::HeadPartType::kHair) {
+					hair = part;
+				}
+			}
+			std::vector<RE::BGSHeadPart*> hairs;
+			if (const auto handler = RE::TESDataHandler::GetSingleton()) {
+				for (const auto part : handler->GetFormArray<RE::BGSHeadPart>()) {
+					if (part && part != hair && part->type == RE::BGSHeadPart::HeadPartType::kHair && part->flags.all(RE::BGSHeadPart::Flag::kPlayable) &&
+						!part->flags.any(RE::BGSHeadPart::Flag::kIsExtraPart) && part->flags.any(female ? RE::BGSHeadPart::Flag::kFemale : RE::BGSHeadPart::Flag::kMale) &&
+						part->validRaces && part->validRaces->HasForm(race)) {
+						hairs.push_back(part);
+					}
+				}
+			}
+			std::ranges::sort(hairs, {}, [](const RE::BGSHeadPart* a_part) { return a_part->GetFormID(); });
+			if (hair && hairs.size() >= static_cast<std::size_t>(set)) {
+				was.oldHair = hair;
+				was.newHair = hairs[set - 1];
+				base->ChangeHeadPart(was.newHair);
+			}
+			// the hair colour: the set-th of the race's that is not the one worn
+			const auto own = base->headRelatedData ? base->headRelatedData->hairColor : nullptr;
+			const auto worn = own ? own : data ? data->defaultHairColor : nullptr;
+			std::vector<RE::BGSColorForm*> colors;
+			for (std::uint32_t i = 0; data && data->availableHairColors && i < data->availableHairColors->size(); ++i) {
+				const auto color = (*data->availableHairColors)[i];
+				if (color && color != worn && (!worn || Rgb(color->color) != Rgb(worn->color))) {
+					colors.push_back(color);
+				}
+			}
+			was.hairColor = own;
+			was.madeHead = base->headRelatedData == nullptr;
+			if (colors.size() >= static_cast<std::size_t>(set)) {
+				base->SetHairColor(colors[set - 1]);
+			}
+			// a tint: the set-th of the race's masks that is not the skin tone, drawn plainly
+			std::vector<RE::TESRace::FaceRelatedData::TintAsset*> assets;
+			for (std::uint32_t i = 0; data && data->tintMasks && i < data->tintMasks->size(); ++i) {
+				const auto asset = (*data->tintMasks)[i];
+				if (asset && asset->texture.skinTone != RE::TESRace::FaceRelatedData::TintAsset::TintLayer::SkinTone::kSkinTone) {
+					assets.push_back(asset);
+				}
+			}
+			if (assets.size() >= static_cast<std::size_t>(set)) {
+				if (const auto mask = RE::calloc<RE::TintMask>(1)) {
+					const auto asset = assets[set - 1];
+					mask->texture = &asset->texture.file;
+					mask->color = set == 1 ? RE::Color{ 150, 30, 30, 255 } : RE::Color{ 30, 60, 150, 255 };
+					mask->alpha = 0.8f;
+					mask->type = static_cast<RE::TintMask::Type>(std::to_underlying(asset->texture.skinTone.get()));
+					masks.push_back(mask);
+					was.maskTexture = mask->texture;
+					was.maskRgb = Rgb(mask->color);
+				}
+			}
+			// two sliders on a FaceData of its own
+			if (const auto face = RE::calloc<RE::TESNPC::FaceData>(1)) {
+				if (base->faceData) {
+					*face = *base->faceData;
+				} else {
+					std::ranges::fill(face->morphs, std::bit_cast<float>(Protocol::FACE_UNSET));
+					std::ranges::fill(face->parts, static_cast<std::int32_t>(Protocol::FACE_UNSET));
+				}
+				face->morphs[0] = set == 1 ? 0.6f : -0.6f;
+				face->morphs[5] = set == 1 ? -0.4f : 0.4f;
+				was.oldFace = base->faceData;
+				was.newFace = face;
+				base->faceData = face;
+			}
+			// the weight, far from the one it had
+			was.weight = base->weight;
+			base->weight = set == 1 ? (base->weight < 50.0f ? 90.0f : 10.0f) : (base->weight < 50.0f ? 70.0f : 30.0f);
+			distinct = was;
+			return done("distinct");
+		}
+
 		// describe <player | standin [N] | hex form id>: one actor as this game has it loaded, one key=value word each
 		// (DevLine::Fields; the rig splits them a line each to diff two games' answers). Forms are named the same in every
 		// game (DevLine::FormToken), persons as Person says.
@@ -726,6 +996,12 @@ namespace DevCommands
 			case DevLine::DescribeTarget::Kind::kForm:
 				actor = RE::TESForm::LookupByID<RE::Actor>(target->value);
 				what = "ref";
+				// a base NPC (a stand-in's preset): only its face, as its base holds it
+				if (const auto npc = actor ? nullptr : RE::TESForm::LookupByID<RE::TESNPC>(target->value)) {
+					std::vector<std::pair<std::string, std::string>> f{ { "what", "base" }, { "found", "1" }, { "id", std::format("{:08X}", npc->GetFormID()) } };
+					AddFace(f, FaceOf(npc, nullptr));
+					return DevLine::Fields(f);
+				}
 				break;
 			}
 			if (!actor) {
@@ -750,6 +1026,15 @@ namespace DevCommands
 				tints = base->tintLayers->size();
 			}
 			add("tints", std::to_string(tints));
+			// the face's fingerprint, and for a stand-in the preset its base is a copy of (describe <preset> reads that
+			// one's face: a stand-in showing it shows the preset, not its friend)
+			if (base) {
+				AddFace(f, FaceOf(base, actor->IsPlayerRef() ? static_cast<RE::PlayerCharacter*>(actor) : nullptr));
+			}
+			if (RemotePlayers::PlayerOf(actor) != 0) {
+				const auto preset = Face::PresetOf(actor->GetActorBase());
+				add("preset", preset ? std::format("{:08X}", preset->GetFormID()) : "none");
+			}
 			const auto skin = ReadSkin(actor);
 			add("3d", flag(skin.loaded));
 			add("face3d", flag(skin.face));
