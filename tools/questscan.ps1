@@ -1,4 +1,4 @@
-# questscan.ps1 [-Data <game Data folder>] [-Write [-Out <header>]] [-Audit] [-Order] [-Choices] [-Dump <editor ID>]
+# questscan.ps1 [-Data <game Data folder>] [-Write [-Out <header>]] [-Audit] [-Order] [-Choices] [-Rewards] [-Dump <editor ID>]
 # Reads Skyrim Special Edition's own files (Skyrim.esm, Update.esm, Dawnguard.esm, HearthFires.esm, Dragonborn.esm and the
 # scripts in Skyrim - Misc.bsa, then the loose ones in Data\Scripts; nothing is written there) and lists every stage of a
 # quest a session may share (a journal type other than misc, an editor ID) whose fragment moves the player, fades the
@@ -12,8 +12,12 @@
 # prints the counts. With -Order: every quest a session may share whose stage fragment sets a lower stage of its own
 # quest (the rules take a higher stage for a later one), and those whose record lets a stage be set again. With -Choices:
 # every quest a session may share whose script property a dialogue line's or a scene's fragment writes (those run only
-# in one game) and whether the quest reads it again, and the globals such fragments set.
-param([string]$Data = 'F:\SteamLibrary\steamapps\common\Skyrim Special Edition\Data', [switch]$Write, [switch]$Audit, [switch]$Order, [switch]$Choices, [string]$Dump,
+# in one game) and whether the quest reads it again, and the globals such fragments set. With -Rewards: every topic info
+# of a quest a session may share whose own fragment gives the player an item (AddItem from nothing, or handed over), judged
+# as the plugin judges it (reward, a stage's, a key), with its topic, speaker, conditions, the topics that lead to it and where
+# its speaker is placed (tools/rig/steps/rewards.sh takes its quest
+# from it).
+param([string]$Data = 'F:\SteamLibrary\steamapps\common\Skyrim Special Edition\Data', [switch]$Write, [switch]$Audit, [switch]$Order, [switch]$Choices, [switch]$Rewards, [string]$Dump,
 	[string]$Out = (Join-Path $PSScriptRoot '..\src\game\StageRows.h'))
 $ErrorActionPreference = 'Stop'
 [System.Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
@@ -21,6 +25,7 @@ Add-Type -TypeDefinition (Get-Content -Raw (Join-Path $PSScriptRoot 'questscan.c
 if ($Dump) { [MoveScan]::Dump($Data, $Dump); return }
 if ($Order) { [MoveScan]::Order($Data); return }
 if ($Choices) { [MoveScan]::Choices($Data); return }
+if ($Rewards) { [MoveScan]::Rewards($Data); return }
 if ($Audit) {
 	$all = [MoveScan]::Audit($Data)
 	[IO.File]::WriteAllText([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\src\game\QuestAudit.h')), [MoveScan]::AuditHeader($all))

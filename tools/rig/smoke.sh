@@ -1,5 +1,5 @@
 #!/bin/bash
-# smoke.sh [--only step,...] [--skip step,...] [--build <folder>] [--cell <cell>] [--join url|dev] [--keep]
+# smoke.sh [--only step,...] [--skip step,...] [--build <folder>] [--cell <cell>] [--join url|dev|url-first] [--keep]
 # smoke.sh --list | --restore <run folder> | --selftest
 #
 # The functional test of two games of Skyrim with a verdict: named steps (steps.sh), each a set of asserting checks read
@@ -34,7 +34,8 @@
 # --only/--skip pick steps by name (--list shows them). --cell (default Riverwood) is where coc puts the players.
 # --join dev (the default, about 17 s a join) tells the VM's game the lobby id; --join url gives the VM's Steam the
 # lobby's steam://joinlobby address, the path an accepted invite takes (about 2 min a join, rejoins too: the menu group
-# and the soak pass it; a run whose --only names menu and that names no join takes url). --keep leaves both games
+# and the soak pass it; a run whose --only names menu and that names no join takes url). --join url-first: url for the run's
+# first join (menu's, or join's when menu is not run), dev for every rejoin after it: one invite's path a run, short rejoins. --keep leaves both games
 # running and in the world after the run; the rest of the restore (the ini files, --build's install undone and both DLLs
 # checked, the game tasks, the Saves listings) is then done by --restore <run folder>, once both games are closed.
 # CHECK_DLL=<md5> fails the run unless both machines run that build.
@@ -65,7 +66,7 @@ done
 for s in $only $skip; do case " $STEPS " in *" $s "*) ;; *) echo "no step '$s' (steps: $STEPS)"; exit 2 ;; esac; done
 # the menu group keeps the invite's path: --only naming menu, with no join asked for, joins by steam://joinlobby
 case " $only " in *" menu "*) [ -n "$join_asked" ] || { JOIN=url; echo "--only names menu: --join url (an invite's path)"; } ;; esac
-[ "$JOIN" = url ] || [ "$JOIN" = dev ] || { echo "--join url or --join dev"; exit 2; }
+case $JOIN in url|dev|url-first) ;; *) echo "--join url, dev or url-first"; exit 2 ;; esac
 [[ $SMOKE_CELL =~ ^[A-Za-z0-9_]+$ ]] || { echo "--cell takes a cell's editor id (letters, digits and _ only)"; exit 2; }
 [ -z "$build" ] || { [ -f "$build/SkyrimCoop.dll" ] && [ -f "$build/SkyrimCoop.pdb" ]; } || { echo "--build: no SkyrimCoop.dll and SkyrimCoop.pdb in '$build'"; exit 2; }
 # a step runs unless --skip names it; with --only, only those named; a step of OPTIN_STEPS (steps.sh) only when --only names it
@@ -272,6 +273,7 @@ fi
 if [ $mode = run ]; then
 	rig_guard || exit 2
 	a_init smoke
+	JOIN_MARK=$A_OUT/joined-once; rm -f "$JOIN_MARK"   # --join url-first: made at the run's first session (steps.sh join_way)
 	a_log_to "$A_OUT/run.log"   # a tee that Ctrl-C does not kill, so the restore still runs and is logged
 	# a TERM from the watch of the host's downed (steps.sh down_watch) stops the run as rig broken; any other signal is an
 	# interrupted run
@@ -376,7 +378,11 @@ if [ $mode = selftest ]; then
 	t "--list names every step" "$(bash "$me" --list | awk '{print $1}' | tr '\n' ' ')" "$STEPS "
 	bash "$me" --only nosuchstep >/dev/null 2>&1; t "--only with an unknown step is refused" "$?" 2
 	bash "$me" --skip see,nosuch >/dev/null 2>&1; t "--skip with an unknown step is refused" "$?" 2
-	bash "$me" --join carrier >/dev/null 2>&1; t "--join other than url or dev is refused" "$?" 2
+	bash "$me" --join carrier >/dev/null 2>&1; t "--join other than url, dev or url-first is refused" "$?" 2
+	( JOIN=url-first; JOIN_MARK=$(mktemp -u); w1=$(join_way); welcomed() { :; }; dc() { echo "players=1"; }; field() { echo 1; }
+	  joined_both; w2=$(join_way); rm -f "$JOIN_MARK"; echo "$w1 $w2" ) > "${TMPDIR:-/tmp}/uf.$$"
+	t "--join url-first: url for the first join, dev once a session is made" "$(cat "${TMPDIR:-/tmp}/uf.$$")" "url dev"; rm -f "${TMPDIR:-/tmp}/uf.$$"
+	t "--join url and dev keep their way" "$(JOIN=url join_way) $(JOIN=dev join_way)" "url dev"
 	bash "$me" --cell 'Riverwood;x' >/dev/null 2>&1; t "--cell with other characters is refused" "$?" 2
 	bash "$me" --build /nonexistent >/dev/null 2>&1; t "--build without a DLL is refused" "$?" 2
 	rd=$(mktemp -d); bash "$me" --restore "$rd" >/dev/null 2>&1; t "--restore of a folder with no backup is refused" "$?" 2

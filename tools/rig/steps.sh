@@ -75,7 +75,7 @@ declare -A STEP_INFO=(
 	[stagger]="each way, the mover's player staggers a copy of an NPC the other game runs with a power attack from its virtual pad (Unrelenting Force cast at it from the console when no blow staggers it): the stagger goes to the NPC's runner and is played there; its own NPC staggered, the other game's copy plays it; its player staggered by Unrelenting Force an NPC of its game casts at it (console), the other game's stand-in plays it; it blocks an NPC of its game set on it (left trigger held), and the blocked hit's reaction plays in the other game (none in the time is a WARN) (steps/stagger.sh)"
 	[downed]="the VM's player brought to no health with the console (damageav) goes down, not dead; the host sees it down (its stand-in kneels), walks up with its pad and helps it up; both say it up, its health back, its pad moves it again; the host's player the same with the VM helping (the watch of the host's downed paused for that leg alone, only after the VM's down held, and the host's game closed if it is not up in time); the VM down again with nobody near: its time runs out, it dies and loads the save it made first, back in the session up again; the host never loads; flags as before (steps/downed.sh)"
 	[forms]="(only when named) the VM's plugins in another order: it joins, and an armor each puts on is on the other's stand-in as that game's own form (steps/forms.sh)"
-	[doors]="a door, a load door and a container one game locks are locked in the other, and unlocked back; a door one opens is open in the other, and after the VM loads a save or joins again; a pillar one player uses is used by their stand-in, and its script and the gates near it read the same in both (steps/doors.sh)"
+	[doors]="a door, a load door and a container one game locks are locked in the other, and unlocked back; a door one opens is open in the other, and after the VM loads a save or joins again; a pillar one player uses is used by their stand-in, and its script and the gates near it read the same in both; a lever that moves a gate (picked by its children=, never a trap) pulled by each moves the gate in both, and one the host pulls while the VM is away reads so once it joins again (steps/doors.sh)"
 	[quests]="a shared quest neither game has started: a stage, an objective and an end one game does is made in the other by the session's word (its made= count and its log say so), both ways; after the VM loads a save, joins again and the host hosts anew (its snapshot) the VM makes the session's stages; MQ101 is each player's own; no stage made moved a player (steps/quests.sh)"
 	[clock]="the host's clock is the session's: its wait through midnight (as long as asked) is the VM's too (the date rolled over, the day count moved with the hours); the VM's own wait runs untouched, its menu shuts by itself, and it is undone once after it, the host's clock never moving; the host's timescale is the VM's, the VM's own goes into its save (read back after a load) and comes back when it leaves; a rejoin and a load line it up again; outside, the host's weather is the VM's (held against its climate), inside a walled city's walls or outside them, the VM's weather spell is the host's sky until it is dispelled, and no weather override is left (steps/clock.sh)"
 	[jobs]="a radiant job and a shared quest the host's game starts run in the VM's as the host's run, their aliases holding the host's references (given by the start there for the run, not forced after, its log says so); jobs with a location, by conditions or by the Story Manager's event, run there at the host's location; their stages go both ways; the host's stop of the job stops it in the VM, begun again it is a new run there too, and a VM that joins again takes it; a job its last stage ends in the host has that stage made in the VM before it stops there; a job a VM's load brings back for a run now over is stopped there; a radiant job the VM starts stays its own (steps/jobs.sh)"
@@ -84,15 +84,18 @@ declare -A STEP_INFO=(
 	[drops]="gold and a dagger one player drops lie in the other's world as a copy blocked from activation, the dropper's own item swapped out of its world; the player who takes it (once with the pad, its crosshair on the copy) has it and it lies in neither, both ways; two taking at once give it to one; the dropper leaving takes what still lies there back to their world, and it does not lie there again once they are back; a save from before a drop, loaded, takes it back from the session; one from before a take gives it back (steps/drops.sh)"
 	[engine]="the move legs again with each friend moved by the game's own movement step (standins move on), then off again (steps/engine.sh)"
 	[talk]="one player talks with an NPC (walks up, a) and the other, near, sees each line in its subtitle area or as a notice (the same line: a hash of its text) and hears the NPC's recording where its game has sound, the greeting, a topic picked (on counters of its own) and its answer, both ways; a talk's start never sends the line left up from before; one player at a time talks with an NPC: a friend using it is told no and its menu shut (steps/talk.sh)"
+	[rewards]="a quest's reward a conversation gives reaches every player once: at the Skyforge (coc, C02 set to 200 by the host's console), each way the talker picks Eorlund's weapon with the pad (the host the sword, the VM the dagger); the talker's game says it (C00's reward) and the other's player is given it once, the talker never again; the weapons taken back and C00's GotWeaponReward reset after (steps/rewards.sh)"
 	[claws]="a mechanism whose script checks its user's items (wants=) works for a friend: the VM, given the item, uses it and the host's stand-in makes the use holding the item lent, given back after; what the use did (its animations, the references it enabled or disabled) reads the same in both, nothing played twice; the reverse with the VM saving while it lends (taken back first); a pillar whose use the watcher refuses has what it did made there, both ways (steps/claws.sh)"
 	[pickups]="a loose item one player takes (walked up to, activated) goes out of the other's world (disabled), both ways; a book stays each player's own, both ways; (the VM saves, loads and rejoins) a save from before the other's take, loaded, has it out again; one from before our own take has it back, ours to take again (never sent our own); a player who joins again hears what was taken while away; a flora and a tree one player harvests read harvested in the other's and show what the harvester's 3D shows, both ways, and in a save loaded out of the session (steps/pickups.sh)"
 	[traps]="a one-shot trap (a tripwire, a breakaway floor) one player walks through (real movement, god mode on) is spent in the other's world, both ways; (the VM saves, loads and rejoins) a save from before the other set one off, loaded, has it spent again; one from before our own has it armed again, never sent its own; a player who joins again hears what went off while it was away; a bear trap one player snaps shut and sets open (an activation) is so in the other's, both ways, never sent as a mechanism's use; a magic trap's soul gem one player takes is disarmed in the other's (its trap stops), both ways; the other's game hears and makes each word and never tells a friend's stand-in's set-off as its own (steps/traps.sh)"
 	[away]="each player goes far away and comes back: its friend stands there once, the old stand-in sent out (steps/away.sh)"
+	[travel]="one player fast travels (the game's own Game.FastTravel) to a marker both maps have and the other, near, is offered the trip and takes it with the follow key (pressed on its keyboard): both arrive there with their stand-ins, both ways; one player rides Whiterun's carriage (talks with the driver, picks the topic and a destination with the pad) and the other follows it the same way (steps/travel.sh)"
+	[maps]="a place one player discovers (the VM by walking to it, the host by the game's AddToMap) is discovered and fast-travelable on the other's map, both ways; each friend is drawn on the other's compass at their bearing, named over their head with the crosshair on them, on the world map (m) and the local map (l), and at the way in once inside (steps/maps.sh)"
 	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
 )
-STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk claws pickups traps away jobsreset final"
+STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps jobsreset final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
-SESSION_STEPS="see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk claws pickups traps away jobsreset"
+SESSION_STEPS="see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps jobsreset"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
 OPTIN_STEPS="forms"
@@ -210,17 +213,22 @@ guard_rate() {
 	return 0
 }
 welcomed() { local s; s=$(dc "$1" 'session status'); [ "$(field welcomed "$s")" = 1 ] && [ "$(field connection "$s")" = up ]; }
-joined_both() { welcomed vm && [ "$(field players "$(dc host 'session status')")" -ge 1 ] 2>/dev/null; }
+joined_both() {
+	welcomed vm && [ "$(field players "$(dc host 'session status')")" -ge 1 ] 2>/dev/null || return 1
+	[ "$JOIN" = url-first ] && [ -n "${JOIN_MARK:-}" ] && [ ! -e "$JOIN_MARK" ] && : > "$JOIN_MARK"   # the first session: dev from now on
+	return 0
+}
 still() { dc "$1" 'walkto stop' >/dev/null; dc "$1" 'pad off' >/dev/null; }
 
 # ---- a walk up to a reference, round what stands in the way (pickups, traps) ------------------------------------------
-# walk_up <who> <ref> <near> <distfn> [timeout s] [tries]: that game's player walks up to the reference (walkto: real
-# movement with the virtual pad, never placed) until <distfn> <who> <ref> prints a distance within <near> (the reach the
-# step's use is measured by). walkto steers straight at its target, so a counter, a table, a rock or a wall stops it
-# ("stuck": no ground gained for 4 s): each walk that ends short is followed by a side step (walkto x y: 250 u across the
-# line to the reference, left then right in turn, from where the player stands; `ref <ref>` gives where it lies) and a
-# walk again, slower, up to <tries> walks. 0 once within <near>; 1 when not. WALK_END says how the last walk ended (the
-# walkto status) and WALK_DIST how far the player stood after it, for the caller's RIG.
+# walk_up <who> <ref> <near> <distfn> [timeout s] [tries]: that game's player walks up to the reference (real movement,
+# never placed) until <distfn> <who> <ref> prints a distance within <near> (the reach the step's use is measured by). The
+# first walk is path_to's (below): on the navmesh by the engine (pathto), then the pad's walkto with the time left. walkto
+# steers straight at its target, so a counter, a table, a rock or a wall stops it ("stuck": no ground gained for 4 s):
+# each walk that ends short is followed by a side step (walkto x y: 250 u across the line to the reference, left then
+# right in turn, from where the player stands; `ref <ref>` gives where it lies) and a walkto again, slower, up to <tries>
+# walks. 0 once within <near>; 1 when not. WALK_END says how the last walk ended (its status) and WALK_DIST how far the
+# player stood after it, for the caller's RIG.
 WALK_SIDESTEP=${WALK_SIDESTEP:-250}
 WALK_END=""; WALK_DIST=""
 # walk_wait <who> <s>: waits for that game's walk to end (at most s, and a little over); WALK_END its status
@@ -232,15 +240,22 @@ walk_side() { awk -v px="$1" -v py="$2" -v tx="$3" -v ty="$4" -v d="$5" -v s="$6
 walk_at() { sed -n 's/.*at=(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p' <<<"$1" | head -1; }
 walk_pos() { sed -n 's/.*pos=(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p' <<<"$1" | head -1; }
 walk_up() {
-	local who=$1 ref=$2 near=$3 distfn=$4 timeout=${5:-40} tries=${6:-4} n r speed radius p t to side=1
+	local who=$1 ref=$2 near=$3 distfn=$4 timeout=${5:-40} tries=${6:-4} n r rc radius p t to side=1
 	WALK_END=""; WALK_DIST=""
 	radius=$(awk -v n="$near" 'BEGIN { r = int(n * 0.6); if (r > 90) r = 90; if (r < 40) r = 40; print r }')
 	still "$who"; dc "$who" "lookat stop" >/dev/null
 	for ((n = 1; n <= tries; n++)); do
-		if [ "$n" = 1 ]; then speed=0.6; else speed=0.4; fi
-		r=$(dc "$who" "walkto $ref $speed $radius $timeout")
-		[[ $r == walking* ]] || { WALK_END="walkto replied '$r'"; return 1; }
-		walk_wait "$who" "$timeout"
+		if [ "$n" = 1 ]; then
+			# The first on the navmesh (path_to: pathto, then walkto with the time left); the side steps' after with the pad.
+			rc=0; path_to "$who" "$ref" 0.6 "$radius" "$timeout" || rc=$?
+			WALK_END=$PATH_END
+			[ "$rc" = 2 ] && return 1
+			still "$who"; sleep 1
+		else
+			r=$(dc "$who" "walkto $ref 0.4 $radius $timeout")
+			[[ $r == walking* ]] || { WALK_END="walkto replied '$r'"; return 1; }
+			walk_wait "$who" "$timeout"
+		fi
 		WALK_DIST=$("$distfn" "$who" "$ref")
 		is_num "$WALK_DIST" && awk -v d="$WALK_DIST" -v n="$near" 'BEGIN { exit !(d >= 0 && d <= n) }' && return 0
 		[ "$n" = "$tries" ] && break
@@ -256,6 +271,56 @@ walk_up() {
 	return 1
 }
 
+# ---- a walk on the navmesh first (pathto), the pad's after (walkto) -------------------------------------------------
+# path_to <who> <target> [speed] [radius] [timeout s]: that game's player goes to the target, a reference (hex) or a point
+# ("x y z", or "x y": z where the player stands), by real movement only. First `pathto`: the engine walks our player on
+# the navmesh as it walks an NPC (src/game/PathTo.h: AI-driven on a Travel package), round a counter, a rock or a house,
+# where walkto's straight line stops. A pathto that does not arrive (refused, by a plugin without it too; stuck; out of
+# time; the player taken back) is followed by the pad's `walkto` straight on, with the time left (PATH_MIN_PAD s at the
+# least). It waits for the walk's end, and stops a walk past its time. 0 when a walk arrived (within the radius on the
+# ground), 1 when it walked but ended short, 2 when neither would start. PATH_HOW says which walk ended it (pathto |
+# walkto), PATH_END how (that walk's last line, "not walking; last: " cut), or both replies when neither started. The
+# caller's own checks (how near it needs to be) stay its own.
+PATH_MIN_PAD=${PATH_MIN_PAD:-5}
+PATH_END=""; PATH_HOW=""
+# path_wait <who> <pathto | walkto> <s>: waits for that game's walk to end (at most s, and a little over; stopped then);
+# PATH_END its last line, "not walking; last: " cut
+path_wait() {
+	local k st=""
+	for ((k = 0; k < $3 * 2 + 4; k++)); do st=$(dc "$1" "$2"); [[ $st == "not walking"* ]] && break; sleep 0.5; done
+	[[ $st == "not walking"* ]] || { dc "$1" "$2 stop" >/dev/null; st=$(dc "$1" "$2"); }
+	st=${st#not walking; }; PATH_END=${st#last: }
+}
+path_to() {
+	local who=$1 target=$2 speed=${3:-0.6} radius=${4:-80} timeout=${5:-40} start=$SECONDS r xy left refused z
+	local -a w
+	PATH_END=""; PATH_HOW=""
+	timeout=${timeout%.*}
+	read -ra w <<<"$target"
+	xy=$target
+	if [ "${#w[@]}" -ge 2 ]; then
+		xy="${w[0]} ${w[1]}"
+		if [ "${#w[@]}" = 2 ]; then z=$(pos_of "$who"); target="$xy ${z##* }"; fi
+	fi
+	r=$(dc "$who" "pathto $target $speed $radius $timeout")
+	if [[ $r == pathing* ]]; then
+		PATH_HOW=pathto; path_wait "$who" pathto "$timeout"
+		[[ $PATH_END == arrived* ]] && return 0
+		say "path_to: $who: pathto $target ended short ($(cut -c1-120 <<<"$PATH_END")): walkto on"
+	else
+		refused="pathto replied '$(cut -c1-120 <<<"$r")'"
+	fi
+	left=$((timeout - (SECONDS - start))); [ "$left" -ge "$PATH_MIN_PAD" ] || left=$PATH_MIN_PAD
+	r=$(dc "$who" "walkto $xy $speed $radius $left")
+	if [[ $r != walking* ]]; then
+		[ -n "$PATH_HOW" ] && return 1  # the pathto's end stands
+		PATH_END="$refused; walkto replied '$(cut -c1-120 <<<"$r")'"; return 2
+	fi
+	PATH_HOW=walkto; path_wait "$who" walkto "$left"
+	[[ $PATH_END == arrived* ]] && return 0
+	return 1
+}
+
 # ---- no player is ever downed in a run ------------------------------------------------------------------------------
 # A player brought to 0 health in a session is downed (src/game/Downed.h): helped by nobody in DownRules::BLEED_OUT
 # (45 s) they die, and the host's death loads a save, which a run must never do. Every step that lets an NPC, a spell or
@@ -264,11 +329,17 @@ walk_up() {
 PLAYER_SHIELD=${PLAYER_SHIELD:-5000}
 DOWN_WATCH_EVERY=${DOWN_WATCH_EVERY:-2}   # s: how often the watch reads the host's `downed`
 # shield_on <who> [<points>]: that player given that much more health (PLAYER_SHIELD) from its console; the reply ("ran")
-shield_on() { dc "$1" "console player.modav health ${2:-$PLAYER_SHIELD}"; }
+# shield_on/shield_off are counted per game (SHIELD_GIVEN): shield_off takes back only a shield this run gave and has
+# not taken back. In f13 a leg that gave one game its shield took back both games' at its put-back, and the host lost
+# 5000 it was never given (100 -> -4900, downed by the rig's own set-up).
+declare -A SHIELD_GIVEN=()
+shield_on() { SHIELD_GIVEN[$1]=$(( ${SHIELD_GIVEN[$1]:-0} + 1 )); dc "$1" "console player.modav health ${2:-$PLAYER_SHIELD}"; }
 # shield_off <who> [<points>]: given back, its wounds healed first: current health is base + modifier - damage, so taking
 # the modifier back from a hurt player could leave it at 0 or below, downed (peace.sh's pc_health_back). restoreav heals
 # no more than the damage there is.
 shield_off() {
+	if [ "${SHIELD_GIVEN[$1]:-0}" -le 0 ]; then say "shield: the $1's player has no shield of ours to take back (none given, or taken back already)"; return 0; fi
+	SHIELD_GIVEN[$1]=$(( SHIELD_GIVEN[$1] - 1 ))
 	dc "$1" "console player.restoreav health $((${2:-$PLAYER_SHIELD} * 2))" >/dev/null
 	dc "$1" "console player.modav health -${2:-$PLAYER_SHIELD}" >/dev/null
 }
@@ -362,6 +433,10 @@ guard_down() {
 }
 alive() { local w; for w in host vm; do if [ "$(dc $w ping)" = pong ]; then echo -n "$w=up "; else echo -n "$w=DOWN "; fi; done; }
 
+# join_way: how the next join goes, url or dev. --join url-first: url (the invite's path) until the run's first session is
+# made, then dev for every rejoin (about 17 s, not about 2 min). The first session is marked by a file in the run folder
+# (JOIN_MARK, set by smoke.sh), so a step's subshell sees it too.
+join_way() { if [ "$JOIN" = url-first ]; then if [ -n "${JOIN_MARK:-}" ] && [ -e "$JOIN_MARK" ]; then echo dev; else echo url; fi; else echo "$JOIN"; fi; }
 # vm_join: the VM joins the host's lobby: JOIN=url gives the VM's Steam client the lobby's steam://joinlobby address (the
 # path an accepted invite takes), JOIN=dev tells its game the lobby id. The address names the host's Steam id: it is
 # passed from one game to the other and never printed or written; the VM's scheduled task that held it is removed.
@@ -369,7 +444,7 @@ vm_join() {
 	local lobby url task started gone
 	lobby=$(field lobby "$(dc host status)")
 	[ -n "$lobby" ] && [ "$lobby" != 0 ] || { echo "the host has no lobby"; return 1; }
-	if [ "$JOIN" = dev ]; then
+	if [ "$(join_way)" = dev ]; then
 		[ "$(dc vm "steam join $lobby")" = joining ] || { echo "the VM's game refused to join"; return 1; }
 		return 0
 	fi
@@ -517,11 +592,11 @@ close_boxes() {
 }
 
 step_join() {
-	section "join: the host hosts, the VM joins over Steam ($JOIN)"
-	local r ms
+	local r ms way; way=$(join_way)   # read before the join: a url-first run's first join marks the session made
+	section "join: the host hosts, the VM joins over Steam ($way)"
 	dc vm 'session leave' >/dev/null; dc host 'session leave' >/dev/null; dc host 'steam stophost' >/dev/null; sleep 3
 	if r=$(session_up); then
-		pass "the VM joins the host's session ($([ "$JOIN" = url ] && echo "steam://joinlobby, an invite's path" || echo "by lobby id"))" "vm: $(dc vm 'session status' | cut -c1-80)"
+		pass "the VM joins the host's session ($([ "$way" = url ] && echo "steam://joinlobby, an invite's path" || echo "by lobby id"))" "vm: $(dc vm 'session status' | cut -c1-80)"
 	else
 		fail "the VM joins the host's session" "$r"; return
 	fi
@@ -833,9 +908,12 @@ declare -F step_knocks >/dev/null || . "$RIG/steps/knocks.sh"
 declare -F step_stagger >/dev/null || . "$RIG/steps/stagger.sh"
 declare -F step_downed >/dev/null || . "$RIG/steps/downed.sh"
 declare -F step_talk >/dev/null || . "$RIG/steps/talk.sh"
+declare -F step_rewards >/dev/null || . "$RIG/steps/rewards.sh"
 declare -F step_claws >/dev/null || . "$RIG/steps/claws.sh"
 declare -F step_pickups >/dev/null || . "$RIG/steps/pickups.sh"
 declare -F step_traps >/dev/null || . "$RIG/steps/traps.sh"
+declare -F step_travel >/dev/null || . "$RIG/steps/travel.sh"
+declare -F step_maps >/dev/null || . "$RIG/steps/maps.sh"
 
 # --- self-test: the steps' reading of the games, both games faked ------------------------------------------------
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
@@ -1033,8 +1111,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# no player downed: the shield given and taken back (wounds healed first), and the watch of the host's `downed`
 	DN=$d/dn; mkdir -p "$DN"
 	t "shield: given" "$(dc() { echo "$2"; }; shield_on vm)" "console player.modav health 5000"
-	t "shield: taken back, wounds healed first" "$(dc() { echo "$2"; }; shield_off host 300 | tr '\n' ';')" "" # replies thrown away
-	t "shield: the order" "$(dc() { echo "$2" >> "$DN/order"; }; shield_off host 300; tr '\n' ';' < "$DN/order")" "console player.restoreav health 600;console player.modav health -300;"
+	t "shield: none given, none taken back" "$(dc() { echo "$2"; }; say() { :; }; shield_off host; echo done)" "done"
+	t "shield: one given, one taken back" "$(dc() { echo "$2"; }; say() { :; }; shield_on vm >/dev/null; shield_off vm; shield_off vm; echo "${SHIELD_GIVEN[vm]}")" "0"
+	t "shield: taken back, wounds healed first" "$(dc() { echo "$2"; }; SHIELD_GIVEN[host]=1; shield_off host 300 | tr '\n' ';')" "" # replies thrown away
+	t "shield: the order" "$(dc() { echo "$2" >> "$DN/order"; }; SHIELD_GIVEN[host]=1; shield_off host 300; tr '\n' ';' < "$DN/order")" "console player.restoreav health 600;console player.modav health -300;"
 	DOWNED_UP='phase=up said=up secondsLeft=0 oursOn=1 essential=1 noRecovery=0 lifeState=0 downs=0'
 	t "down_now: up is not" "$(down_now "$DOWNED_UP" || echo no)" no
 	t "down_now: down" "$(down_now "${DOWNED_UP/phase=up/phase=down}" && echo yes)" yes
@@ -1094,6 +1174,43 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "final: no death meant, one" "$(fd 2 0 1)" "FAIL "
 	t "final: the downed step's one, one" "$(fd 3 1 1)" "PASS "
 	t "final: the downed step's one, two" "$(fd 4 1 2)" "FAIL "
+
+	# path_to: pathto first, walkto with the time left after a pathto short of it; a fake player whose pathto ends as
+	# PT_PATH says (arrived, stuck, refused: an older plugin, or never: still pathing at its time) and whose walkto as PT_PAD
+	# says (arrived, stuck, refused). Each command is kept in order.
+	PT=$d/pt
+	pt_run() {
+		mkdir -p "$PT"; : > "$PT/said"
+		( PT_PATH=$1 PT_PAD=$2
+		  say() { :; }
+		  dc() {
+			echo "$2" >> "$PT/said"
+			case "$2" in
+				where) echo "$WHERE" ;;
+				"pathto stop") SECONDS=$((SECONDS + 25)); echo "stopped; last: stopped (stop) to 0001A2B3 dist=900" ;;  # its time went by
+				"pathto "*) [ "$PT_PATH" = refused ] && echo "error: unknown command 'pathto'" || echo "pathing to ${2#pathto } from (0,0), 900 away" ;;
+				pathto) case "$PT_PATH" in
+					arrived) echo "not walking; last: arrived to 0001A2B3 dist=60 closest=60 at=(1,2,3) after 4.0 s packages=1" ;;
+					stuck) echo "not walking; last: stuck (moved 3 in 5 s) to 0001A2B3 dist=700 closest=650 at=(1,2,3) after 9.0 s packages=1" ;;
+					*) echo "pathing to 0001A2B3 dist=800 closest=800 at=(1,2,3) after 1.0 s packages=1" ;;
+				esac ;;
+				"walkto "*) [ "$PT_PAD" = refused ] && echo "error: the game's XInput isn't hooked" || echo "walking to (1,2) from (0,0), 700 away, speed 0.60, radius 80" ;;
+				walkto) [ "$PT_PAD" = arrived ] && echo "not walking; last: arrived to 0001A2B3 dist=70 closest=70 at=(5,6,7) after 3.0 s" ||
+					echo "not walking; last: stuck to 0001A2B3 dist=600 closest=600 at=(5,6,7) after 8.0 s" ;;
+			esac
+		  }
+		  rc=0; path_to host "$3" 0.6 80 "${4:-20}" || rc=$?
+		  echo "$rc|$PATH_HOW|$(cut -c1-24 <<<"$PATH_END")|$(grep -v '^pathto$\|^walkto$' "$PT/said" | tr '\n' ';')" )
+	}
+	t "path_to: a pathto that arrives is all" "$(pt_run arrived arrived 0001A2B3)" "0|pathto|arrived to 0001A2B3 dist|pathto 0001A2B3 0.6 80 20;"
+	t "path_to: a pathto stuck short: walkto on, and it arrives" "$(pt_run stuck arrived 0001A2B3)" "0|walkto|arrived to 0001A2B3 dist|pathto 0001A2B3 0.6 80 20;walkto 0001A2B3 0.6 80 20;"
+	t "path_to: both short: 1, the walkto's end said" "$(pt_run stuck stuck 0001A2B3)" "1|walkto|stuck to 0001A2B3 dist=6|pathto 0001A2B3 0.6 80 20;walkto 0001A2B3 0.6 80 20;"
+	t "path_to: a plugin without pathto: walkto alone" "$(pt_run refused arrived 0001A2B3)" "0|walkto|arrived to 0001A2B3 dist|pathto 0001A2B3 0.6 80 20;walkto 0001A2B3 0.6 80 20;"
+	t "path_to: neither starts: 2, both replies said" "$(pt_run refused refused 0001A2B3 | cut -d'|' -f1,2,3)" "2||pathto replied 'error: u"
+	t "path_to: a pathto short and no walkto: 1, the pathto's end stands" "$(pt_run stuck refused 0001A2B3 | cut -d'|' -f1-3)" "1|pathto|stuck (moved 3 in 5 s) t"
+	t "path_to: a pathto past its time is stopped, then walkto for at least PATH_MIN_PAD s" "$(pt_run never arrived 0001A2B3 | cut -d'|' -f4)" "pathto 0001A2B3 0.6 80 20;pathto stop;walkto 0001A2B3 0.6 80 5;"
+	t "path_to: a point x y z: pathto to it, walkto to its x y" "$(pt_run stuck arrived "100 -200 30" | cut -d'|' -f4)" "pathto 100 -200 30 0.6 80 20;walkto 100 -200 0.6 80 20;"
+	t "path_to: a point x y: z where the player stands" "$(pt_run arrived arrived "100 -200" | cut -d'|' -f4)" "where;pathto 100 -200 -128 0.6 80 20;"
 
 	# the step list: every step has its function and its line
 	for s in $STEPS; do

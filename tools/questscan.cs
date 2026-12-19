@@ -171,6 +171,130 @@ public static class SkyrimFiles
         });
     }
 
+    // ---------------- ESM: dialogue ----------------
+
+    // A condition (CTDA): its comparison (0 ==, 1 !=, 2 >, 3 >=, 4 <, 5 <=), whether it is OR'd with the next, the
+    // function's index, its first parameter (a form ID as the game loads it, for the functions that take a form) and the
+    // value compared to.
+    public class Cond { public int Op; public bool Or; public int Func; public uint Param; public float Value; }
+    // A topic (DIAL): its editor ID and its quest (QNAM).
+    public class Topic { public uint Id; public string Edid = ""; public uint Quest; }
+    // A topic info (INFO): its topic (the DIAL whose group holds it), its fragment script (TIF__...) and the forms of that
+    // script's object properties by name, its conditions, and the topics it offers next (TCLT: its choices).
+    public class Info
+    {
+        public uint Id; public uint Topic; public string Script = "";
+        public Dictionary<string, uint> Forms = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+        public List<Cond> Conds = new List<Cond>();
+        public List<uint> Choices = new List<uint>();
+    }
+
+    // The condition functions whose first parameter is a form: GetQuestRunning, GetStage, GetStageDone, GetIsID.
+    public static readonly Dictionary<int, string> FORM_FUNCS = new Dictionary<int, string> { { 56, "GetQuestRunning" }, { 58, "GetStage" }, { 59, "GetStageDone" }, { 72, "GetIsID" } };
+
+    // The topics and their infos of one master, as the game loads them (a later file's record replaces the earlier's).
+    public static void Dialogue(string a_path, int a_file, Dictionary<uint, Topic> a_topics, Dictionary<uint, Info> a_infos)
+    {
+        Topic topic = null;
+        Group(a_path, a_file, "DIAL", (type, id, body, at, size, global) =>
+        {
+            if (type == "DIAL")
+            {
+                topic = new Topic { Id = id };
+                for (int s = at, se = at + size; s < se;)
+                {
+                    string st = Encoding.ASCII.GetString(body, s, 4);
+                    int ss = BitConverter.ToUInt16(body, s + 4);
+                    int d = s + 6;
+                    if (st == "EDID") topic.Edid = Encoding.ASCII.GetString(body, d, Math.Max(0, ss - 1));
+                    else if (st == "QNAM" && ss >= 4) topic.Quest = global(BitConverter.ToUInt32(body, d));
+                    s = d + ss;
+                }
+                a_topics[id] = topic;
+                return;
+            }
+            if (type != "INFO" || topic == null) return;
+            var info = new Info { Id = id, Topic = topic.Id };
+            for (int s = at, se = at + size; s < se;)
+            {
+                string st = Encoding.ASCII.GetString(body, s, 4);
+                int ss = BitConverter.ToUInt16(body, s + 4);
+                int d = s + 6;
+                if (st == "TCLT" && ss >= 4) info.Choices.Add(global(BitConverter.ToUInt32(body, d)));
+                else if (st == "CTDA" && ss >= 24)
+                {
+                    int func = BitConverter.ToUInt16(body, d + 8);
+                    uint param = BitConverter.ToUInt32(body, d + 12);
+                    info.Conds.Add(new Cond { Op = body[d] >> 5, Or = (body[d] & 0x01) != 0, Func = func, Param = FORM_FUNCS.ContainsKey(func) ? global(param) : param, Value = BitConverter.ToSingle(body, d + 4) });
+                }
+                else if (st == "VMAD")
+                {
+                    // its scripts (the fragment script's properties among them), then the fragments: an unknown byte, the
+                    // flags (begin, end), the fragment script's name
+                    var r = new Reader { B = body, P = d, End = d + ss };
+                    int version = r.I16();
+                    int format = r.I16();
+                    var scratch = new Quest();
+                    Scripts(r, version, format, scratch, true, global);
+                    info.Forms = scratch.Forms;
+                    if (r.P + 2 < r.End) { r.U8(); r.U8(); info.Script = r.W(); }
+                }
+                s = d + ss;
+            }
+            a_infos[id] = info;
+        });
+    }
+
+    // The editor IDs of one master's records of one type, by form ID as the game loads it.
+    public static void Edids(string a_path, int a_file, string a_type, Dictionary<uint, string> a_into)
+    {
+        Records(a_path, a_file, a_type, (id, body, at, size, global) =>
+        {
+            for (int s = at, se = at + size; s < se;)
+            {
+                int ss = BitConverter.ToUInt16(body, s + 4);
+                if (Encoding.ASCII.GetString(body, s, 4) == "EDID") { a_into[id] = Encoding.ASCII.GetString(body, s + 6, Math.Max(0, ss - 1)); return; }
+                s += 6 + ss;
+            }
+        });
+    }
+
+    // A placed actor (ACHR): its base (NAME), the cell it is in (its editor ID, or its worldspace's with the cell's grid;
+    // a persistent one is in its worldspace's persistent cell, no grid) and where it stands (DATA).
+    public class Placed { public uint Id; public uint Base; public string Cell = ""; public float X, Y, Z; }
+
+    // The actors of one master placed from any of a_bases, as the game loads them.
+    public static void PlacedActors(string a_path, int a_file, HashSet<uint> a_bases, Dictionary<uint, Placed> a_into)
+    {
+        foreach (var group in new[] { "CELL", "WRLD" })
+        {
+            string world = "", cell = "";
+            Group(a_path, a_file, group, (type, id, body, at, size, global) =>
+            {
+                string edid = "", grid = "";
+                uint baseId = 0;
+                float x = 0, y = 0, z = 0;
+                int big = -1;
+                for (int s = at, se = at + size; s + 6 <= se;)
+                {
+                    string st = Encoding.ASCII.GetString(body, s, 4);
+                    int ss = BitConverter.ToUInt16(body, s + 4);
+                    if (big >= 0) { ss = big; big = -1; }
+                    if (st == "XXXX") { big = (int)BitConverter.ToUInt32(body, s + 6); s += 10; continue; }
+                    int d = s + 6;
+                    if (st == "EDID") edid = Encoding.ASCII.GetString(body, d, Math.Max(0, ss - 1));
+                    else if (st == "XCLC" && ss >= 8) grid = string.Format("{0},{1}", BitConverter.ToInt32(body, d), BitConverter.ToInt32(body, d + 4));
+                    else if (st == "NAME" && ss >= 4) baseId = global(BitConverter.ToUInt32(body, d));
+                    else if (st == "DATA" && ss >= 12 && type == "ACHR") { x = BitConverter.ToSingle(body, d); y = BitConverter.ToSingle(body, d + 4); z = BitConverter.ToSingle(body, d + 8); }
+                    s = d + ss;
+                }
+                if (type == "WRLD") world = edid;
+                else if (type == "CELL") cell = edid.Length > 0 ? edid : group == "WRLD" ? world + (grid.Length > 0 ? "(" + grid + ")" : "(persistent)") : "";
+                else if (type == "ACHR" && a_bases.Contains(baseId)) a_into[id] = new Placed { Id = id, Base = baseId, Cell = cell, X = x, Y = y, Z = z };
+            });
+        }
+    }
+
     // ---------------- ESM: image spaces ----------------
 
     // An image space modifier (IMAD): whether it plays over a time and ends (DNAM: animatable, then its duration in
@@ -200,6 +324,13 @@ public static class SkyrimFiles
     // and a_global, which turns a form ID read in that body into the game's. Deleted records are skipped.
     public static void Records(string a_path, int a_file, string a_type, Action<uint, byte[], int, int, Func<uint, uint>> a_each)
     {
+        Group(a_path, a_file, a_type, (type, id, body, at, size, global) => { if (type == a_type) a_each(id, body, at, size, global); });
+    }
+
+    // Every record in one master's top group of a_group, in the file's order, whatever its type (a topic's group holds
+    // the INFO records of each DIAL after it), as Records gives them, each with its type.
+    public static void Group(string a_path, int a_file, string a_group, Action<string, uint, byte[], int, int, Func<uint, uint>> a_each)
+    {
         using (var fs = File.OpenRead(a_path))
         using (var br = new BinaryReader(fs))
         {
@@ -220,7 +351,7 @@ public static class SkyrimFiles
             {
                 var gh = br.ReadBytes(24);
                 uint gsize = BitConverter.ToUInt32(gh, 4);
-                if (Encoding.ASCII.GetString(gh, 8, 4) != a_type) { fs.Position += gsize - 24; continue; }
+                if (Encoding.ASCII.GetString(gh, 8, 4) != a_group) { fs.Position += gsize - 24; continue; }
                 var all = br.ReadBytes((int)gsize - 24);
                 int p = 0;
                 while (p < all.Length)
@@ -234,10 +365,10 @@ public static class SkyrimFiles
                     if ((flags & 0x40000) != 0) { bl = (int)BitConverter.ToUInt32(all, p + 24); body = Inflate(all, p + 28, (int)rsize - 4, bl); bo = 0; }
                     else { body = all; bo = p + 24; bl = (int)rsize; }
                     p += 24 + (int)rsize;
-                    if (rt != a_type || (flags & 0x20) != 0) continue;  // deleted
+                    if ((flags & 0x20) != 0) continue;  // deleted
                     uint gid = loaded(id);
                     if (gid == 0xFFFFFFFF) continue;
-                    a_each(gid, body, bo, bl, loaded);
+                    a_each(rt, gid, body, bo, bl, loaded);
                 }
                 break;
             }
@@ -872,7 +1003,20 @@ public static class MoveScan
         Game.Load(a_data);
         SkyrimFiles.Quest q;
         SkyrimFiles.Imod im;
-        if (!Game.byEdid.TryGetValue(a_edid, out q)) return Game.imodByEdid.TryGetValue(a_edid, out im) ? string.Format("# {0:X8} {1}", im.Id, Describe(im)) : "# no quest or image space " + a_edid;
+        Game.Script any;
+        if (!Game.byEdid.TryGetValue(a_edid, out q) && Game.scripts.TryGetValue(a_edid, out any))
+        {
+            // a script by name (a topic info's fragment, TIF__<info>): its functions, disassembled
+            var all = new StringBuilder();
+            all.AppendLine(string.Format("# script {0} extends {1}", any.Obj.Name, any.Obj.Parent));
+            foreach (var kv in any.Funcs.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                all.AppendLine(kv.Key + ":");
+                foreach (var i in kv.Value.Code) all.AppendLine("    " + SkyrimFiles.Text(i));
+            }
+            return all.ToString();
+        }
+        if (q == null) return Game.imodByEdid.TryGetValue(a_edid, out im) ? string.Format("# {0:X8} {1}", im.Id, Describe(im)) : "# no quest, script or image space " + a_edid;
         var sb = new StringBuilder();
         sb.AppendLine(string.Format("# {0} {1:X8} type={2} flags={3:X4} event={4} file={5} fragments={6} scripts={7}", q.Edid, q.Id, q.Type, q.Flags, q.Event, SkyrimFiles.MASTERS[q.File], q.FragmentScript, string.Join(",", q.Scripts.ToArray())));
         foreach (var st in q.Stages)
@@ -1025,6 +1169,132 @@ public static class MoveScan
         foreach (var g in globals.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase)) sb.AppendLine(string.Format("global {0} set by {1} fragments", g.Key, g.Value));
         sb.AppendLine(string.Format("# dialogue and scene fragment scripts={0} quests={1} properties={2} read by the quest={3} globals={4}", fragments, quests,
             writes.Values.Sum(v => v.Count), read, globals.Count));
+        return sb.ToString();
+    }
+
+    // ---- rewards a conversation gives (docs/DESIGN.md, "Rewards"; tools/rig/steps/rewards.sh) -----------------------
+
+    static readonly string[] ITEM_TYPES = { "ALCH", "AMMO", "ARMO", "BOOK", "INGR", "KEYM", "MISC", "SCRL", "SLGM", "WEAP", "LVLI", "NPC_" };
+    static readonly string[] CMP = { "==", "!=", ">", ">=", "<", "<=" };
+
+    // Whether a fragment script sets a stage of any quest (a stage made in the talk makes the talk's later items the stage's)
+    static bool StagesSet(string a_script)
+    {
+        Game.Script sc;
+        return Game.scripts.TryGetValue(a_script, out sc) && sc.Funcs.Values.Any(f => f.Code.Any(i => i.Op == SkyrimFiles.CALLMETHOD && Is(i.Args[0], "SetStage")));
+    }
+
+    // Every topic info of a quest a session may share whose own fragment (TIF__: it runs only in the game of the player
+    // who talks) gives our player an item from nothing: AddItem on the player (Game.GetPlayer(), or a property whose form
+    // is the player, 00000014). Each is judged as src/game/RewardRules.h judges it in the talker's game: "reward" (shared
+    // with every player), "stage" (a SetStage runs before the AddItem in the fragment: the stage is made in every game,
+    // so the item is counted as the stage's and not shared), "key" (a key is the door's). A RemoveItem that hands an item
+    // from the speaker to the player is "hands" (it comes from a container, each world's own). Each line also says the
+    // topic, the info, who says it (its GetIsID condition) and what must hold for it (its conditions on quests), so a
+    // rig step can set a quest up to just before the reward. Sorted by quest editor ID, then info.
+    public static string Rewards(string a_data)
+    {
+        Game.Load(a_data);
+        var audit = Audit(a_data).ToDictionary(a => a.Quest.Id);
+        var topics = new Dictionary<uint, SkyrimFiles.Topic>();
+        var infos = new Dictionary<uint, SkyrimFiles.Info>();
+        var names = new Dictionary<uint, string>();
+        var keys = new Dictionary<uint, string>();
+        for (int file = 0; file < SkyrimFiles.MASTERS.Length; file++)
+        {
+            var path = Path.Combine(a_data, SkyrimFiles.MASTERS[file]);
+            if (!File.Exists(path)) continue;
+            SkyrimFiles.Dialogue(path, file, topics, infos);
+            foreach (var t in ITEM_TYPES) SkyrimFiles.Edids(path, file, t, names);
+            SkyrimFiles.Edids(path, file, "KEYM", keys);
+        }
+        Func<uint, string> name = id => { string n; SkyrimFiles.Quest q; return names.TryGetValue(id, out n) ? n : Game.quests.TryGetValue(id, out q) ? q.Edid : string.Format("{0:X8}", id); };
+        // an info's conditions but who says it: the quest ones by name, any other as f<index>(<its first parameter>)
+        Func<SkyrimFiles.Info, string> when = v => string.Join(" ", v.Conds.Where(c => c.Func != 72)
+            .Select(c => string.Format("{0}({1}){2}{3}{4}", SkyrimFiles.FORM_FUNCS.ContainsKey(c.Func) ? SkyrimFiles.FORM_FUNCS[c.Func] : "f" + c.Func,
+                SkyrimFiles.FORM_FUNCS.ContainsKey(c.Func) ? name(c.Param) : string.Format("{0:X}", c.Param), CMP[Math.Min(c.Op, 5)], c.Value, c.Or ? "|" : "")).ToArray());
+        var lines = new List<KeyValuePair<string, string>>();
+        var speakers = new Dictionary<string, List<uint>>();  // by a line's key: its info's GetIsID bases
+        int scanned = 0;
+        foreach (var info in infos.Values)
+        {
+            if (info.Script.Length == 0) continue;
+            SkyrimFiles.Topic topic;
+            SkyrimFiles.Quest q;
+            Game.Script sc;
+            if (!topics.TryGetValue(info.Topic, out topic) || !Game.quests.TryGetValue(topic.Quest, out q) || !Game.Typed(q)) continue;
+            if (!Game.scripts.TryGetValue(info.Script, out sc)) continue;
+            ++scanned;
+            foreach (var f in sc.Funcs.Values.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                // each variable's form, when it holds one (a property read, the player)
+                var form = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+                Func<string, uint> formOf = v =>
+                {
+                    uint x;
+                    if (form.TryGetValue(v, out x)) return x;
+                    if (info.Forms.TryGetValue(Bare(v), out x)) return x;
+                    return 0;
+                };
+                bool staged = false;
+                foreach (var i in f.Code)
+                {
+                    if (i.Op == SkyrimFiles.CALLSTATIC && i.Args.Count >= 3 && Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer")) form[i.Args[2]] = 0x14;
+                    else if (i.Op == 28 && i.Args.Count >= 3 && Is(i.Args[1], "self")) { uint x; if (info.Forms.TryGetValue(i.Args[0], out x)) form[i.Args[2]] = x; }  // propget
+                    else if (i.Op == 28 && i.Args.Count >= 3)
+                    {
+                        // a property of a quest's script (GetOwningQuest() cast to it): its form, from the quest's record
+                        var type = TypeOf(f, i.Args[1]);
+                        SkyrimFiles.Quest owner;
+                        uint x;
+                        if (type != null && Game.questOfScript.TryGetValue(type, out owner) && owner.Forms.TryGetValue(i.Args[0], out x)) form[i.Args[2]] = x;
+                    }
+                    else if ((i.Op == SkyrimFiles.ASSIGN || i.Op == SkyrimFiles.CAST) && i.Args.Count >= 2 && formOf(i.Args[1]) != 0) form[i.Args[0]] = formOf(i.Args[1]);
+                    else if (i.Op == SkyrimFiles.CALLMETHOD && Is(i.Args[0], "SetStage")) staged = true;
+                    else if (i.Op == SkyrimFiles.CALLMETHOD && i.Args.Count >= 4 && (Is(i.Args[0], "AddItem") && formOf(i.Args[1]) == 0x14 ||
+                                                                                    Is(i.Args[0], "RemoveItem") && i.Args.Count >= 7 && formOf(i.Args[6]) == 0x14))
+                    {
+                        bool hands = Is(i.Args[0], "RemoveItem");
+                        uint item = formOf(i.Args[3]);
+                        string count = i.Args.Count >= 5 ? (formOf(i.Args[4]) != 0 ? name(formOf(i.Args[4])) : i.Args[4]) : "1";
+                        string verdict = hands ? "hands " : staged ? "stage " : keys.ContainsKey(item) ? "key   " : "reward";
+                        var conds = when(info);
+                        var who = string.Join("/", info.Conds.Where(c => c.Func == 72).Select(c => name(c.Param)).ToArray());
+                        // the infos that offer this topic as a choice: the talk goes through one of them first
+                        var via = string.Join(" ", infos.Values.Where(v => v.Choices.Contains(topic.Id)).Select(v =>
+                        {
+                            SkyrimFiles.Topic t;
+                            return string.Format("{0:X8} {1}[{2}]{3}", v.Topic, topics.TryGetValue(v.Topic, out t) && t.Edid.Length > 0 ? t.Edid : "-", when(v),
+                                v.Script.Length > 0 ? "{" + v.Script + (StagesSet(v.Script) ? " sets a stage" : "") + "}" : "");
+                        }).Distinct().Take(4).ToArray());
+                        if (via.Length > 0) conds += " via: " + via;
+                        string verdictOf; Audited a; verdictOf = audit.TryGetValue(q.Id, out a) ? Plain(a.Verdict) : "?";
+                        speakers[q.Edid + string.Format(" {0:X8}", info.Id)] = info.Conds.Where(c => c.Func == 72).Select(c => c.Param).ToList();
+                        lines.Add(new KeyValuePair<string, string>(q.Edid + string.Format(" {0:X8}", info.Id), string.Format(
+                            "{0} {1} {2:X8} ({3}) topic={4:X8} {5} info={6:X8} {7}.{8} speaker={9} item={10} {11:X8} x{12} when: {13}", verdict, q.Edid, q.Id, verdictOf,
+                            topic.Id, topic.Edid.Length > 0 ? topic.Edid : "-", info.Id, info.Script, f.Name, who.Length > 0 ? who : "-", item != 0 ? name(item) : i.Args[3], item, count,
+                            conds.Length > 0 ? conds : "-")));
+                    }
+                }
+            }
+        }
+        // where each reward's speaker is placed (the rig walks up to that reference)
+        var placed = new Dictionary<uint, SkyrimFiles.Placed>();
+        var bases = new HashSet<uint>(lines.Where(l => l.Value.StartsWith("reward")).SelectMany(l => speakers[l.Key]));
+        for (int file = 0; file < SkyrimFiles.MASTERS.Length; file++)
+        {
+            var path = Path.Combine(a_data, SkyrimFiles.MASTERS[file]);
+            if (File.Exists(path)) SkyrimFiles.PlacedActors(path, file, bases, placed);
+        }
+        var sb = new StringBuilder();
+        foreach (var l in lines.OrderBy(k => k.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var at = l.Value.StartsWith("reward") ? string.Join(" ", placed.Values.Where(p => speakers[l.Key].Contains(p.Base)).Take(3)
+                .Select(p => string.Format("{0:X8}@{1}({2:0},{3:0},{4:0})", p.Id, p.Cell, p.X, p.Y, p.Z)).ToArray()) : "";
+            sb.AppendLine(at.Length > 0 ? l.Value + " at: " + at : l.Value);
+        }
+        sb.AppendLine(string.Format("# topic infos with a fragment, of quests a session may share={0}; items to the player={1}: reward={2} stage={3} key={4} hands={5}", scanned, lines.Count,
+            lines.Count(l => l.Value.StartsWith("reward")), lines.Count(l => l.Value.StartsWith("stage")), lines.Count(l => l.Value.StartsWith("key")), lines.Count(l => l.Value.StartsWith("hands"))));
         return sb.ToString();
     }
 

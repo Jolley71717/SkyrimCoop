@@ -31,6 +31,6 @@ namespace MapShare
 	// for fast travel together, which goes to the one nearest where a carriage lands.
 	[[nodiscard]] const std::vector<std::uint32_t>& Places();
 	[[nodiscard]] std::string PlaceName(std::uint32_t a_ref);
-	// Dev channel `mapshare`.
+	// Dev channel `mapshare [ref <hex> | near [radius] [lacking] | add <hex>]`: the counts; one marker as our map has it; the markers near our player.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

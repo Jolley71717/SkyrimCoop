@@ -88,6 +88,8 @@ DAMAGE_COME=${DAMAGE_COME:-30}             # s at most: for the NPC, set on the 
 DAMAGE_PAIR=${DAMAGE_PAIR:-500}            # u: the hitter's player walks up to the runner's this near before the deeds
 DAMAGE_TAKE=${DAMAGE_TAKE:-20}             # s at most: for the runner's game to take over an NPC its player fights
 DAMAGE_LEVEL=${DAMAGE_LEVEL:-200}          # u: an NPC this far above or below the runner's player is on another level
+DAMAGE_FAR=${DAMAGE_FAR:-2000}            # u: an NPC farther than this from the runner's player goes after the nearer ones (f12: two
+                                            # humans 3300-5000 u off cost 4 min a leg in walks that stuck; a creature 400 u off worked)
                                            # (a bank, a porch, a terrace): tried after those on its level
 DAMAGE_TRIES=${DAMAGE_TRIES:-3}            # NPCs tried at most, each way, until one and both players are together
 DAMAGE_AIM_OFF=${DAMAGE_AIM_OFF:-8}        # degrees: the camera on the chest of what it looks at, either way, within this
@@ -146,11 +148,13 @@ dm_near_to() { awk -v a="$1" -v b="$2" -v t="$3" 'BEGIN { d = a - b; exit !(d <=
 # own z). The f9 run picked the nearest person on the ground, 0001348A, both ways: the players stood at z -274 and -289,
 # and the knocks step later found it sitting at z 89 to 167, some 400 u above them. It never came to the fight, and the
 # pad's walk, straight at it on the ground (VirtualPad::Frame steers by the bearing alone), stuck short both times.
+# Within those, the ones within DAMAGE_FAR of the player (rows' columns 5 and 6) before the farther ones.
 dm_rank() {
-	awk -v p="$3" -v lv="$DAMAGE_LEVEL" 'BEGIN { split(p, q, " ") } NF == 0 { next }
-		FILENAME == ARGV[1] { z[$1] = $7; next }
+	awk -v p="$3" -v lv="$DAMAGE_LEVEL" -v fr="$DAMAGE_FAR" 'BEGIN { split(p, q, " ") } NF == 0 { next }
+		FILENAME == ARGV[1] { z[$1] = $7; x[$1] = $5; y[$1] = $6; next }
 		{ n++; dz = 1e9; if (($1 in z) && z[$1] ~ /^-?[0-9.]+$/ && q[3] ~ /^-?[0-9.]+$/) { dz = z[$1] - q[3]; if (dz < 0) dz = -dz }
-		  printf "%d %06d %s\n", (dz <= lv ? 0 : 1), n, $0 }' <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sort -k1,1n -k2,2n | cut -d' ' -f3-
+		  far = (x[$1] ~ /^-?[0-9.]+$/ && y[$1] ~ /^-?[0-9.]+$/ && q[2] ~ /^-?[0-9.]+$/ && (x[$1] - q[1]) ^ 2 + (y[$1] - q[2]) ^ 2 > fr * fr) ? 1 : 0
+		  printf "%d %d %06d %s\n", (dz <= lv ? 0 : 1), far, n, $0 }' <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sort -k1,1n -k2,2n -k3,3n | cut -d' ' -f4-
 }
 
 # ---- the step -----------------------------------------------------------------------------------------------------
@@ -203,21 +207,22 @@ _dm_aimed() {
 	local r o p; r=$(dc "$1" lookat); o=$(field off "$r"); p=$(field pitchOff "$r")
 	is_num "$o" && is_num "$p" && _cmp "${o#-}" "<=" "$DAMAGE_AIM_OFF" && _cmp "${p#-}" "<=" "$DAMAGE_AIM_OFF"
 }
-# dm_near <hitter> <id> [<reach>]: walks up to it with the pad (within DAMAGE_REACH, or the reach given), then turns and
+# dm_near <hitter> <id> [<reach>]: walks up to it (path_to: on the navmesh, then the pad; within DAMAGE_REACH, or the reach
+# given), then turns and
 # pitches its camera onto its chest (`lookat <id> aim`: the right stick, as a hand on a pad would), where the crosshair
 # sends its blows and aimed spells, and keeps it there. The camera used to turn only: it kept whatever pitch the walk
 # left, and a stream, a cast or a swing went over or under the NPC. A fight moves: not judged here; a deed that then
 # misses is the rig's, said with DM_AIM (the last `lookat` reply) and how far the NPC was.
 # DM_LOOK=ground: the camera on the ground just short of its feet instead (`lookat <id> ground`: a rune's pick).
-# DM_WALK keeps the walk's own word as it ended (`walkto`: its last, how close it came), said with a deed that missed.
+# DM_WALK keeps the walk's own word as it ended (which walk, pathto or walkto, and its last: how close it came), said
+# with a deed that missed.
 DM_AIM=""
 DM_WALK=""
 dm_near() {
-	local k r
+	local rc=0
 	dc "$1" "lookat stop" >/dev/null
-	r=$(dc "$1" "walkto $2 0.7 ${3:-$DAMAGE_REACH} $DAMAGE_WALK")
-	for ((k = 0; k <= DAMAGE_WALK; k++)); do _npcs_walk_over "$1" && break; sleep 1; done
-	DM_WALK=$(dc "$1" walkto); [[ $r == walking* ]] || DM_WALK="refused: $r"
+	path_to "$1" "$2" 0.7 "${3:-$DAMAGE_REACH}" "$DAMAGE_WALK" || rc=$?
+	DM_WALK="$PATH_HOW: $PATH_END"; [ "$rc" = 2 ] && DM_WALK="refused: $PATH_END"
 	dc "$1" "lookat $2 ${DM_LOOK:-aim}" >/dev/null
 	wait_until "$DAMAGE_AIM_WAIT" _dm_aimed "$1"
 	DM_AIM=$(dc "$1" lookat)
@@ -935,14 +940,32 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "gather: the hitter's walk short is a walk short too" "$(fake_gather apart)" "walk:1"
 	t "gather: a walk that sticks side-steps round it" "$(fake_gather stuck)" "gathered"
 	t "gather: one that sticks either side is a walk short" "$(fake_gather wall)" "walk:1"
+	# dm_near's walk: path_to (pathto, then walkto), DM_WALK its end, which dm_walk reads for "stuck". DN_PATH: how the
+	# pathto ends (arrived, stuck, refused); the walkto after sticks, or with DN_PAD=refused never starts.
+	fake_near() {
+		( DN_PATH=$1 DN_PAD=${2:-stuck}; say() { :; }
+		  dc() { case "$2" in
+			"pathto "*) [ "$DN_PATH" = refused ] && echo "error: unknown command" || echo "pathing to 0001A690" ;;
+			pathto) [ "$DN_PATH" = arrived ] && echo "not walking; last: arrived to 0001A690 dist=90" || echo "not walking; last: stuck (moved 2 in 5 s) to 0001A690 dist=900" ;;
+			"walkto "*) [ "$DN_PAD" = refused ] && echo "error: no pad" || echo "walking to (1,1)" ;;
+			walkto) echo "not walking; last: stuck to 0001A690 dist=880" ;;
+			lookat) echo "looking at 0001A690 off=1 pitchOff=1" ;;
+			*) echo ran ;; esac; }
+		  dm_near host 0001A690; cut -c1-30 <<<"$DM_WALK" )
+	}
+	t "near: a pathto that arrives" "$(fake_near arrived)" "pathto: arrived to 0001A690 di"
+	t "near: a pathto and a walkto that stick are stuck (dm_walk side-steps)" "$(fake_near stuck)" "walkto: stuck to 0001A690 dist"
+	t "near: no walk starts is refused" "$(fake_near refused refused | cut -c1-25)" "refused: pathto replied '"
 	t "detour: the side-step of a walk north is to its left first" "$(NPC_DETOUR=600 npcs_detour "0 0 0" "0 1000 0" left)" "-600 300"
 
 	# The way's NPCs in order: on the runner's player's level first (DAMAGE_LEVEL), the order kept within.
 	ROWS=$'0001348A 1 run human 19625 -44254 158 - - - - - - 0001348A 0 0\n00013491 1 run human 20416 -46139 -73 - - - - - - 00013491 0 0\n0001A690 1 run human 17500 -45000 -250 - - - - - - 0001A690 0 0'
 	FOES=$'0001348A 0001348A 0001348A human\n00013491 00013491 00013491 human\n0001A690 0001A690 0001A690 human'
-	t "rank: those on the level first, the order kept" "$(dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001A690 0001348A 00013491 "
-	t "rank: no z for the player keeps the order" "$(dm_rank "$ROWS" "$FOES" "17078 -45054" | cut -d' ' -f1 | tr '\n' ' ')" "0001348A 00013491 0001A690 "
-	t "rank: a wide level takes them all in order" "$(DAMAGE_LEVEL=1000 dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001348A 00013491 0001A690 "
+	t "rank: those on the level first, the order kept" "$(DAMAGE_FAR=1000000 dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001A690 0001348A 00013491 "
+	t "rank: no z for the player keeps the order" "$(DAMAGE_FAR=1000000 dm_rank "$ROWS" "$FOES" "17078 -45054" | cut -d' ' -f1 | tr '\n' ' ')" "0001348A 00013491 0001A690 "
+	t "rank: a wide level takes them all in order" "$(DAMAGE_FAR=1000000 DAMAGE_LEVEL=1000 dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001348A 00013491 0001A690 "
+	t "rank: on one level, those within DAMAGE_FAR first (f12: 3300-5000 u walks stuck)" "$(DAMAGE_LEVEL=1000 dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001A690 0001348A 00013491 "
+	t "rank: all far keeps the order" "$(DAMAGE_LEVEL=1000 DAMAGE_FAR=100 dm_rank "$ROWS" "$FOES" "17078 -45054 -274" | cut -d' ' -f1 | tr '\n' ' ')" "0001348A 00013491 0001A690 "
 
 	# The pick: busy ones passed over while one is free, those tried passed over, every one busy taken all the same.
 	fake_pick() {

@@ -130,7 +130,7 @@ sg_strike() {
 		sleep "$STAGGER_SETTLE"
 		"$@" && { SG_CAUSE="power attack $i of $STAGGER_TRIES (pad)"; return 0; }
 	done
-	r=$(dc "$m" "console player.cast $STAGGER_SPELL $id")
+	r=$(dc "$m" "console player.cast $STAGGER_SPELL $id instant")
 	if [ "$r" = ran ]; then
 		say "stagger: set-up (console): the $m's player cast Unrelenting Force ($STAGGER_SPELL) at $id (no power attack staggered it)"
 		wait_until "$STAGGER_WAIT" "$@" && { SG_CAUSE="Unrelenting Force (console)"; return 0; }
@@ -237,7 +237,7 @@ stagger_player_way() {
 	dm_near "$m" "$rl" "$STAGGER_CAST_REACH"
 	dc "$m" "lookat stop" >/dev/null; still "$m"
 	h0=$(act_own_field "$m" heard); p0=$(sg_get "$w" playedHere)
-	r=$(dc "$m" "console $rl.cast $STAGGER_SPELL player")
+	r=$(dc "$m" "console $rl.cast $STAGGER_SPELL player instant")
 	if [ "$r" != ran ]; then
 		rig_fault input "$label: $rl casts Unrelenting Force at the $m's player (console set-up)" "refused: $r"
 		sg_putback "$m" "$w" "$rl" "$cl" "$m"; return 0
@@ -447,8 +447,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				"walkto 0001"*) fs_set "$g.target" "$2"; echo walking ;;
 				walkto) echo "not walking; arrived" ;;
 				lookat) echo "looking at $(fs_get "$g.target") off=1.0 pitchOff=0.5" ;;
-				"console player.cast $STAGGER_SPELL "*) fs_hit "$g" "$4" cast; echo ran ;;
-				"console "*".cast $STAGGER_SPELL player") fs_staggered "$g"; echo ran ;;
+				"console player.cast $STAGGER_SPELL "*" instant") fs_hit "$g" "$4" cast; echo ran ;;
+				"console "*".cast $STAGGER_SPELL player instant") fs_staggered "$g"; echo ran ;;
 				"console "*) echo ran ;;
 				ping) echo pong ;;
 				*) echo ok ;;

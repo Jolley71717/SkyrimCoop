@@ -41,6 +41,7 @@
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
+#include "game/PathTo.h"
 #include "game/VirtualPad.h"
 #include "game/Water.h"
 #include "game/WorldClock.h"
@@ -260,13 +261,15 @@ namespace DevCommands
 			return FriendMarkers::Command(a_args);
 		}
 
-		// mapshare: the map markers shared: ours read, sent, heard, put on our map, the notices (MapShare::Command).
+		// mapshare [ref <hex> | near [radius] [lacking] | add <hex>]: the map markers shared: ours read, sent, heard, put on our map, the notices; one
+		// marker as our map has it; the markers near our player; one put on our map (MapShare::Command).
 		std::string MapShareCommand(std::string_view a_args)
 		{
 			return MapShare::Command(a_args);
 		}
 
-		// travel [follow]: trips said and heard, the offer standing, follows and refusals; `follow` presses the follow key
+		// travel [follow | go <marker hex> | topics]: trips said and heard, the offer standing, follows and refusals; `follow`
+		// presses the follow key, `go` fast travels our player by the game's own call, `topics` lists an open talk's topics
 		// (TravelTogether::Command).
 		std::string TravelCommand(std::string_view a_args)
 		{
@@ -382,6 +385,12 @@ namespace DevCommands
 		std::string WalkTo(std::string_view a_args)
 		{
 			return VirtualPad::WalkTo(a_args);
+		}
+
+		// pathto ...: our player to a reference or a point on the navmesh, moved by the engine (PathTo.h).
+		std::string PathTo(std::string_view a_args)
+		{
+			return PathTo::Command(a_args);
 		}
 
 		std::string LookAt(std::string_view a_args)
@@ -501,7 +510,7 @@ namespace DevCommands
 			return Traps::Command(a_args);
 		}
 
-		// talk [status] | talk pick [n] | talk subs: conversations, one player's seen and heard by the others (Conversations)
+		// talk [status] | talk pick [n] | talk subs | talk topics (the open menu's rows and the topic picked): conversations, one player's seen and heard by the others (Conversations)
 		std::string TalkCommand(std::string_view a_args)
 		{
 			return Conversations::Command(a_args);
@@ -554,6 +563,7 @@ namespace DevCommands
 			{ "graph", Graph },
 			{ "pad", Pad },
 			{ "walkto", WalkTo },
+			{ "pathto", PathTo },
 			{ "lookat", LookAt },
 			{ "keys", Keys },
 			{ "console", ConsoleCommand },
@@ -589,7 +599,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare | travel [follow] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | keys ... | console <command> | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs]";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | keys ... | console <command> | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs]";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

@@ -1272,6 +1272,52 @@ namespace Conversations
 			return std::format("ref={:08X} dist={:.0f} of={}", found[a_skip].first->GetFormID(), found[a_skip].second, found.size());
 		}
 
+		// The rows the open Dialogue Menu shows, in its order, for the rig to move the highlight to one topic and verify the
+		// pick: shown=<row>:<topic>:<info>,... picked=<topic>:<info> (the last topic picked, when it is in the menu's lists;
+		// else none). The rows are the engine's own: the list fill (+92B0D0) walks dialogueList from its head (+5EE620: the
+		// head node skipped when skipHeadResponse, +B7, is set), takes each node's dialogue (+5EE800) until a node with
+		// none (+5EE6A0), and passes over a dialogue whose byte +4A is set (hidden); it gives the menu each one it keeps in
+		// that order, unsorted. Read under the manager's own lock, as ReadTopic is; pointers to the topic and its info only.
+		std::string ShownTopics()
+		{
+			const auto topics = Topics();
+			if (!topics || !DialogueOpen()) {
+				return "error: no Dialogue Menu open";
+			}
+			const auto section = reinterpret_cast<::CRITICAL_SECTION*>(&topics->criticalSection);
+			if (!::TryEnterCriticalSection(section)) {
+				return "error: the menu's lock is held elsewhere; ask again";
+			}
+			using Node = RE::BSSimpleList<RE::MenuTopicManager::Dialogue*>::Node;
+			std::string   shown;
+			std::size_t   rows = 0;
+			std::size_t   walked = 0;
+			std::uint32_t pickedTopic = 0;
+			std::uint32_t pickedInfo = 0;
+			// The list object begins with its head node, as +5EE620 reads it.
+			auto node = reinterpret_cast<Node*>(topics->dialogueList);
+			if (node && topics->skipHeadResponse) {
+				node = node->next;
+			}
+			for (; node && node->item && walked < MAX_LIST_WALK; node = node->next, ++walked) {
+				const auto dialogue = node->item;
+				if ((dialogue->unk4A & 0xFF) != 0) {
+					continue;  // the byte at +4A: not shown (+92B0D0)
+				}
+				shown += std::format("{}{}:{:08X}:{:08X}", rows == 0 ? "" : ",", rows, dialogue->parentTopic ? dialogue->parentTopic->GetFormID() : 0u,
+					dialogue->parentTopicInfo ? dialogue->parentTopicInfo->GetFormID() : 0u);
+				++rows;
+			}
+			const auto last = topics->lastSelectedDialogue;
+			const bool listed = last && InLists(topics, last);
+			if (listed) {
+				pickedTopic = last->parentTopic ? last->parentTopic->GetFormID() : 0u;
+				pickedInfo = last->parentTopicInfo ? last->parentTopicInfo->GetFormID() : 0u;
+			}
+			::LeaveCriticalSection(section);
+			return std::format("rows={} shown={} picked={}", rows, rows ? shown : "-", listed ? std::format("{:08X}:{:08X}", pickedTopic, pickedInfo) : "none");
+		}
+
 		std::string Subs()
 		{
 			const auto     manager = RE::SubtitleManager::GetSingleton();
@@ -1524,7 +1570,10 @@ namespace Conversations
 		if (words[0] == "subs") {
 			return Subs();
 		}
-		return "error: usage: talk [status] | talk pick [n] | talk subs";
+		if (words[0] == "topics") {
+			return ShownTopics();
+		}
+		return "error: usage: talk [status] | talk pick [n] | talk subs | talk topics";
 	}
 
 	std::string Lines(std::string_view a_args)
