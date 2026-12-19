@@ -44,36 +44,37 @@ a spec of the reset barrier is a next step.
 
 ## Results
 
-What each model gives (CI, TLC 1.7.4):
+What each model gives (CI, TLC 1.7.4, 4 workers). For a pass, the distinct states of the full search; for a violation, the
+length of the trace TLC printed (the shortest it found first; it can differ from run to run with several workers):
 
-| Model | Expected | Distinct states |
+| Model | Expected | States, or trace |
 | --- | --- | --- |
-| SavePath_Calm | pass | see CI |
-| SavePath_Ride | violates NoRuntimeBaseSaved (F1) | see CI |
-| SavePath_FixRide | pass | see CI |
-| SavePath_Unload | violates NoRuntimeBaseSaved (F2) | see CI |
-| SavePath_Lost | pass | see CI |
-| DeathLoad_Calm | pass | see CI |
-| DeathLoad_GameAlone | violates DeathLoadsOwn (the engine's own reload, which SaveGuard fixes) | see CI |
-| KillLoot_Calm, KillLoot_HostLoots | pass | see CI |
-| KillLoot_Race | violates NoDupeAtRest (design limit, DESIGN.md) | see CI |
-| KillLoot_KeepOut | violates NoDupeAtRest (F3) | see CI |
-| KillLoot_SaveRace | violates NoDupeAtRest (F4) | see CI |
-| KillLoot_Raise | violates NoLiveCopyActivated (F5) | see CI |
-| KillLoot_Fixed | pass | see CI |
-| DropSave_Calm | pass | see CI |
-| DropSave_Load | violates ExactlyOneAtRest (F10) | see CI |
-| DropSave_FixLoad | pass | see CI |
-| NpcBlow_Calm | pass | see CI |
-| NpcBlow_Three | violates BlowsCount (F6) | see CI |
-| NpcBlow_FixThree | pass | see CI |
-| NpcBlow_OwnHit | violates BlowsCount (F7) | see CI |
-| NpcBlow_FixOwnHit | pass | see CI |
-| SeatLoop_Calm | pass | see CI |
-| SeatLoop_Eject | violates ActsBounded (F8) | see CI |
-| SeatLoop_FixEject | pass | see CI |
-| SeatLoop_AIPick | violates ActsBounded (F9) | see CI |
-| SeatLoop_FixAIPick | pass | see CI |
+| SavePath_Calm | pass | 27,317 |
+| SavePath_Ride | violates NoRuntimeBaseSaved (F1) | 4 steps |
+| SavePath_FixRide | pass | 173,717 |
+| SavePath_Unload | violates NoRuntimeBaseSaved (F2) | 4 steps |
+| SavePath_Lost | pass | 249,102 |
+| DeathLoad_Calm | pass | 411 |
+| DeathLoad_GameAlone | violates DeathLoadsOwn (the engine's own reload, which SaveGuard fixes) | 4 steps |
+| KillLoot_Calm, KillLoot_HostLoots | pass | 33; 166 |
+| KillLoot_Race | violates NoDupeAtRest (design limit, DESIGN.md) | 16 steps |
+| KillLoot_KeepOut | violates NoDupeAtRest (F3) | about 10 steps |
+| KillLoot_SaveRace | violates NoDupeAtRest (F4) | 9 steps |
+| KillLoot_Raise | violates NoLiveCopyActivated (F5) | 6 to 7 steps |
+| KillLoot_Fixed | pass | 160 |
+| DropSave_Calm | pass | 2,577 |
+| DropSave_Load | violates ExactlyOneAtRest (F10) | 12 steps |
+| DropSave_FixLoad | pass | 24,066 |
+| NpcBlow_Calm | pass | 1,818 |
+| NpcBlow_Three | violates BlowsCount (F6) | 15 steps |
+| NpcBlow_FixThree | pass | 273 |
+| NpcBlow_OwnHit | violates BlowsCount (F7) | 9 steps |
+| NpcBlow_FixOwnHit | pass | 2,782 |
+| SeatLoop_Calm | pass | 205 |
+| SeatLoop_Eject | violates ActsBounded (F8) | about 60 steps |
+| SeatLoop_FixEject | pass | 4,429 |
+| SeatLoop_AIPick | violates ActsBounded (F9) | about 30 steps |
+| SeatLoop_FixAIPick | pass | 116 |
 
 ## Findings
 
