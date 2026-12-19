@@ -550,4 +550,74 @@ namespace VirtualPad
 				PadPlan::AngleDiff(PadPlan::Bearing(dx, dy), yaw), sticks.leftX, sticks.leftY, sticks.rightX);
 		}
 	}
+
+	namespace
+	{
+		// A reference's form id from a raw handle (the crosshair pick's words), or none.
+		std::string RefOf(std::uint32_t a_handle)
+		{
+			if (a_handle == 0) {
+				return "none";
+			}
+			RE::ObjectRefHandle handle;
+			static_assert(sizeof(handle) == sizeof(a_handle));
+			std::memcpy(&handle, &a_handle, sizeof(a_handle));
+			const auto ref = handle.get();
+			return ref ? std::format("{:08X}", ref->GetFormID()) : std::format("stale:{:08X}", a_handle);
+		}
+	}
+
+	std::string PickInfo(std::string_view a_args)
+	{
+		std::uint32_t id = 0;
+		const auto    text = a_args.substr(0, a_args.find(' '));
+		if (text.empty() || std::from_chars(text.data(), text.data() + text.size(), id, 16).ec != std::errc{}) {
+			return "error: usage: pickinfo <refHex>";
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->GetParentCell()) {
+			return "error: not in game";
+		}
+		std::string out;
+		const auto  ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+		if (!ref) {
+			out = std::format("ref={:08X} gone", id);
+		} else {
+			const auto at = ref->GetPosition();
+			const auto root = ref->Get3D();
+			out = std::format("ref={:08X} loaded3D={} player={:.0f}", id, ref->Is3DLoaded() ? 1 : 0, player->GetPosition().GetDistance(at));
+			out += root ? std::format(" rootOff={:.0f}", root->world.translate.GetDistance(at)) : std::string{ " rootOff=none" };
+			if (const auto actor = ref->As<RE::Actor>()) {
+				// What +40B1E0 (the crosshair pick's filter, with +725300 reading the process's occupied furniture,
+				// middle-high +0x208) refuses: an actor whose sit bits (+0xC8, bits 14-17) are not zero and whose
+				// occupied furniture's base has furniture flag bit 25 (kDisablesActivation, TESFurniture +0xE4).
+				const auto state = actor->AsActorState();
+				const auto sit = state ? std::to_underlying(state->GetSitSleepState()) : 0u;
+				const auto process = actor->GetActorRuntimeData().currentProcess;
+				const auto furniture = actor->GetOccupiedFurniture().get();
+				const auto base = furniture && furniture->GetBaseObject() ? furniture->GetBaseObject()->As<RE::TESFurniture>() : nullptr;
+				const bool disables = base && base->furnFlags.all(RE::TESFurniture::ActiveMarker::kDisablesActivation);
+				out += std::format(" sit={} process={} middleHigh={} furniture={}", sit, process ? 1 : 0, process && process->middleHigh ? 1 : 0,
+					furniture ? std::format("{:08X}", furniture->GetFormID()) : std::string{ "none" });
+				if (furniture) {
+					out += std::format(" furnBase={:08X} disablesActivation={}", furniture->GetBaseObject() ? furniture->GetBaseObject()->GetFormID() : 0, disables ? 1 : 0);
+				}
+				out += std::format(" refusedBy40B1E0={} dead={}", sit != 0 && disables ? 1 : 0, actor->IsDead() ? 1 : 0);
+			}
+		}
+		// The pick's own words, read raw at the flat game's offsets (CommonLib's flat layout: +04 target, +08 target actor,
+		// +0C grab, +10 collision point); this build's struct is laid out for VR as well, so its members are not used.
+		if (const auto pick = RE::CrosshairPickData::GetSingleton()) {
+			const auto    base = reinterpret_cast<const std::byte*>(pick);
+			std::uint32_t words[3]{};
+			float         point[3]{};
+			std::memcpy(words, base + 0x04, sizeof(words));
+			std::memcpy(point, base + 0x10, sizeof(point));
+			out += std::format(" pick: target={} targetActor={} grab={} hit=({:.0f},{:.0f},{:.0f})", RefOf(words[0]), RefOf(words[1]), RefOf(words[2]), point[0], point[1],
+				point[2]);
+		} else {
+			out += " pick: none";
+		}
+		return out;
+	}
 }

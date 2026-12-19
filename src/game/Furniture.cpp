@@ -468,7 +468,8 @@ namespace Furniture
 				break;
 			}
 			a_wanted.markerHere = a_wanted.seat.Seated() ? MarkerOf(actor.get()) : Protocol::NO_MARKER;
-			Mark(a_wanted.marks, id, SitRules::Held(saidIn, a_wanted.nearBy, state, occupies != nullptr, a_wanted.seat.Freed()), a_wanted.seat.Assist());
+			Mark(a_wanted.marks, id, SitRules::Held(saidIn, a_wanted.nearBy, state, SitRules::Occupying(facts.inWanted, facts.inOther, state), a_wanted.seat.Freed()),
+				a_wanted.seat.Assist());
 		}
 
 		// An actor let go of (SitRules::Act::kFree), in its own update on the thread that updates it: the engine's quick

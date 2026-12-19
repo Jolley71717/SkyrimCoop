@@ -34,6 +34,11 @@ namespace VirtualPad
 	// (RemotePlayers.cpp, Stride), so whoever judges a stand-in's legs must look at it.
 	std::string LookAt(std::string_view a_args);
 
+	// pickinfo <refHex>: why the crosshair is (not) on a reference: its 3D (loaded, its root's distance from where the
+	// reference is), for an actor its sit state and occupied furniture with that base's activation-disabling flag (what
+	// +40B1E0 refuses a pick by), and the crosshair pick's raw targets and hit point.
+	std::string PickInfo(std::string_view a_args);
+
 	// Each tick on the main thread: steps a walkto, or else a lookat.
 	void Frame();
 }

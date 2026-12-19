@@ -47,6 +47,7 @@ TALK_WALK_SPEED=${TALK_WALK_SPEED:-0.6}            # the walk up's speed
 TALK_AIM_WAIT=${TALK_AIM_WAIT:-10}                 # s at most: for the right stick to bring the camera onto the NPC
 TALK_AIM_OFF=${TALK_AIM_OFF:-8}                     # degrees: the camera on the NPC's chest, either way, within this (as damage.sh)
 TALK_PICK_WAIT=${TALK_PICK_WAIT:-3}                 # s: for a press in the menu to send a topic, before the next try
+TALK_READY_WAIT=${TALK_READY_WAIT:-20}               # s at most: for the Dialogue Menu to show its list and take a press (the NPC's line done)
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
@@ -109,7 +110,9 @@ talk_open() {
 		if [[ $r == button* ]] && wait_until 5 talk_open_with "$who" "$npc"; then
 			pass "$who: walked up to $npc and talks with it (a)" "$(dc "$who" talk | cut -c1-120)"; return 0
 		fi
-		rig_fault input "$who: walked up to $npc and talks with it (a)" "the pad replied '$r'; aim: $aim; $(talk_why "$who")"
+		# pickinfo: why the crosshair pick passed it by (its sit state and furniture as +40B1E0 reads them, its 3D, the
+		# pick's own targets and hit point).
+		rig_fault input "$who: walked up to $npc and talks with it (a)" "the pad replied '$r'; aim: $aim; pick: $(dc "$who" "pickinfo $npc"); $(talk_why "$who")"
 		talk_leave "$who" quiet
 	else
 		rig_fault input "$who: walks up to $npc" "$PATH_END"
@@ -129,13 +132,25 @@ talk_open() {
 	rig_unhealed input "$who: talks with $npc" "'use' replied '$r'; $(talk_why "$who")"; return 1
 }
 
+# talk_ready <travel topics reply>: the Dialogue Menu shows its list and takes a press (shown=1 progress=1, from the
+# menu's movie: TravelTogether's MenuState). An a while the NPC's line plays only skips the line (SkipText, SE 1.7.104
+# +92AB30) and picks nothing; with progress off it does nothing. A plugin that does not say (no shown=, or ?) is taken as
+# ready, as travel.sh's tv_ready.
+talk_ready() {
+	local s p; s=$(field shown "$1"); p=$(field progress "$1")
+	{ [ "$s" = 1 ] || [ -z "$s" ] || [ "$s" = "?" ]; } && { [ "$p" = 1 ] || [ -z "$p" ] || [ "$p" = "?" ]; }
+}
+talk_menu_ready() { talk_ready "$(dc "$1" 'travel topics')"; }
+
 # talk_pick <who> <playerLines before>: its player picks a topic: a (Accept) until a topic is sent (playerLines= up),
 # at most three presses TALK_PICK_WAIT apart; the second and third move the menu's highlight first (up, then down: a
 # press while no topic is highlighted, the menu last used by the mouse, accepts nothing, and one while the NPC still
-# speaks may skip its line). 0 once sent.
+# speaks may skip its line). Each press waits for the menu to take one (talk_menu_ready, up to TALK_READY_WAIT): an a
+# while the NPC's line plays only skips it (talk_ready). 0 once sent.
 talk_pick() {
 	local who=$1 p0=$2 move
 	for move in "" up down; do
+		wait_until "$TALK_READY_WAIT" talk_menu_ready "$who" || true
 		[ -n "$move" ] && { dc "$who" "pad button $move" >/dev/null; sleep 0.5; }
 		dc "$who" 'pad button a' >/dev/null
 		wait_until "$TALK_PICK_WAIT" talk_ge "$who" playerLines $((p0 + 1)) && return 0
@@ -379,8 +394,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			lines) cat "$FK/$w.lines" 2>/dev/null || echo "error: the fake has no lines" ;;
 			"talk pick") echo "ref=0001A6A4 dist=212 of=3" ;;
 			"talk subs") echo "general=1 dialogue=1 manager=1 listed=0 ours=0 off=0 drops=0" ;;
+			"travel topics") echo "topics=2 speaker=0001A6A4 state=3 shown=1 progress=1" ;;
 			"walkto stop") echo stopped ;;
 			"lookat stop") echo stopped ;;
+			"pickinfo "*) echo "ref=${a[1]} loaded3D=1 player=150 rootOff=0 sit=0 furniture=none refusedBy40B1E0=0 dead=0 pick: target=none targetActor=none grab=none hit=(0,0,0)" ;;
 			"lookat "*" aim") [ "$AIM" = 1 ] && echo 1 > "$FK/$w.aimed"; echo "looking at ${a[1]}" ;;
 			lookat) if [ "$(cat "$FK/$w.aimed")" = 1 ]; then echo "looking off=1 pitchOff=0 on=0001A6A4"; else echo "looking off=40 pitchOff=20 on=none"; fi ;;
 			"pad button ls 150") [ "$STICK" = 1 ] && echo $((1 - $(cat "$FK/$w.sneak"))) > "$FK/$w.sneak"; echo "button ls" ;;
@@ -431,7 +448,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a talker that cannot stand up is RIG (its sneak said), never FAIL" "$(grep -c "^RIGFAULT vm: talks with" <<<"$o"),$(grep -c "^FAIL" <<<"$o")" 1,0
 	t "way: ... the reason names its flags" "$(grep -c "^RIG.*stands up before it talks.*flags=0x01" <<<"$o")" 1
 	fake 1 1 1 1 1 1 0 0 0 1 0; o=$(run 16 talk_way vm 0001A6A4)
-	t "way: a crosshair never on the NPC is RIG with the aim said (the dev use stands in)" "$(verdicts "$o"),$(grep -c "^RIG.*aim: looking off=40 pitchOff=20 on=none" <<<"$o")" "PASS=17 RIG=1 ,1"
+	t "way: a crosshair never on the NPC is RIG with the aim said (the dev use stands in)" "$(verdicts "$o"),$(grep -c "^RIG.*aim: looking off=40 pitchOff=20 on=none; pick: ref=0001A6A4 loaded3D=1 .*sit=0 furniture=none refusedBy40B1E0=0 .*pick: target=none" <<<"$o")" "PASS=17 RIG=1 ,1"
 	fake 1 1 1 1 1 1 0 0 0 1 0 0; o=$(run 17 talk_way vm 0001A6A4)
 	t "way: a talk the game turns down (a standing talker's use went in, no menu) fails, never RIGFAULT" "$(grep -c "^FAIL vm: talks with 0001A6A4.*the game turned it down" <<<"$o"),$(grep -c "^RIGFAULT" <<<"$o")" 1,0
 	fake 1; o=$(run 6 talk_busy 0001A6A4)
@@ -451,6 +468,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 1 1 1 1 1 1 0 0 0 1 1 1 3; o=$(run 18 talk_way vm 0001A6A4)
 	t "way: a topic never picked in three presses is RIG, never FAIL" "$(grep -c "^RIG.*sends the topic its player picked" <<<"$o"),$(grep -c "^FAIL" <<<"$o")" 1,0
 	t "way: an aim is judged by the camera (off= and pitchOff= near) when the crosshair pick says none" "$(talk_aim_ok "looking off=-5 pitchOff=3 on=none" 0001A6A4 && echo y),$(talk_aim_ok "looking off=-48 pitchOff=-20 on=none" 0001A6A4 || echo n),$(talk_aim_ok "looking off=40 pitchOff=20 on=0001A6A4" 0001A6A4 && echo y)" y,n,y
+	t "way: a press waits for the menu to show its list and take one (shown=1 progress=1); a plugin that does not say is ready" "$(talk_ready "topics=2 state=3 shown=1 progress=1" && echo y),$(talk_ready "topics=2 state=2 shown=0 progress=1" || echo n),$(talk_ready "topics=2 state=3 shown=1 progress=0" || echo n),$(talk_ready "topics=2 state=? shown=? progress=?" && echo y),$(talk_ready "topics=2" && echo y)" y,n,n,y,y
 	fake 1 1 1 0; o=$(run 19 talk_busy 0001A6A4)
 	t "busy: a fail says the talk's own fields, busyClosed= among them" "$(grep -c "^FAIL vm: its talk with 0001A6A4 is ended.*busyClosed=" <<<"$o")" 1
 

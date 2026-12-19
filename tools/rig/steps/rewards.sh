@@ -119,6 +119,8 @@ rewards_choose() {
 	for try in 1 2; do
 		r=$(dc "$who" 'talk topics'); rows=$(rewards_rows "$r"); row=$(rewards_row "$r" "$topic")
 		[ -n "$rows" ] && [ -n "$row" ] || continue
+		# an a while the NPC's line plays only skips it (SkipText +92AB30): wait for the menu to show its list (talk.sh)
+		declare -F talk_menu_ready >/dev/null && { wait_until "$TALK_READY_WAIT" talk_menu_ready "$who" || true; }
 		p0=$(talk_n "$who" playerLines)
 		for ((i = 0; i <= rows; i++)); do dc "$who" 'pad button up' >/dev/null; sleep "$REWARDS_PRESS"; done
 		for ((i = 0; i < row; i++)); do dc "$who" 'pad button down' >/dev/null; sleep "$REWARDS_PRESS"; done
