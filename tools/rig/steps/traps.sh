@@ -553,6 +553,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			pickups) echo "installed=1 takesTrap=0 trapsLeft=0 applied=0" ;;
 			refs) echo "installed=1 uses=$(get "$w" usent)/$(get "$w" umade)/0 lastRefused=- asks=0" ;;
 			"console tgm") if [ "$F_TGMFAIL" = "$w" ]; then echo "error: no console"; else up "$w" tgm; echo ran; fi ;;
+			"pathto stop") echo stopped ;;
+			"pathto "*) if [[ ${a[1]} =~ ^[0-9A-F]{8}$ ]]; then echo "pathing to ${a[1]}"; else echo "pathing to ${a[1]} ${a[2]} ${a[3]}"; fwalk "$w"; fi ;;
+			pathto) echo "not walking; last: arrived to it" ;;
 			"walkto stop") echo stopped ;;
 			"walkto "*) if [[ ${a[1]} =~ ^[0-9A-F]{8}$ ]]; then echo "walking to ${a[1]}"; else echo "walking to ${a[1]} ${a[2]}"; fwalk "$w"; fi ;;
 			walkto) echo "not walking" ;;
