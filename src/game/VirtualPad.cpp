@@ -199,6 +199,8 @@ namespace VirtualPad
 		};
 		std::optional<Walking> walking;
 		std::string            lastWalk = "none yet";
+		std::optional<PadPlan::WalkCommand> looking;  // lookat's target (its speed, radius and timeout are not used)
+		PadPlan::Aim                         lookAim = PadPlan::kAimNone;  // lookat ... aim|ground: the camera's pitch too
 
 		constexpr auto STEER_HOLD = std::chrono::milliseconds(500);  // the sticks fall back to the middle if the ticks stop
 
@@ -225,6 +227,103 @@ namespace VirtualPad
 				return std::nullopt;
 			}
 			return ref->GetPosition();
+		}
+
+		// The way the camera looks, degrees as a heading; the player's own where there is no camera. In third person the
+		// right stick turns the camera round a player who stands, not the player.
+		float CameraYaw(const RE::PlayerCharacter* a_player)
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			const auto root = camera ? camera->cameraRoot.get() : nullptr;
+			if (!root) {
+				return a_player->GetAngleZ() * PadPlan::TO_DEGREES;
+			}
+			const auto& turn = root->world.rotate;
+			return PadPlan::Bearing(turn.entry[0][1], turn.entry[1][1]);
+		}
+
+		// The camera's pitch, degrees up; the player's own where there is no camera (its angle x is + down). The camera's
+		// forward axis is its rotation's second column, as CameraYaw reads it; the crosshair's line starts at the camera.
+		float CameraPitch(const RE::PlayerCharacter* a_player)
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			const auto root = camera ? camera->cameraRoot.get() : nullptr;
+			if (!root) {
+				return -a_player->GetAngleX() * PadPlan::TO_DEGREES;
+			}
+			return PadPlan::PitchOf(root->world.rotate.entry[2][1]);
+		}
+
+		// Where the crosshair's line starts: the camera; the player's eyes, roughly, where there is none.
+		RE::NiPoint3 LookFrom(const RE::PlayerCharacter* a_player)
+		{
+			const auto camera = RE::PlayerCamera::GetSingleton();
+			const auto root = camera ? camera->cameraRoot.get() : nullptr;
+			if (!root) {
+				auto at = a_player->GetPosition();
+				at.z += 120.0f;
+				return at;
+			}
+			return root->world.translate;
+		}
+
+		// How far, degrees, the aim at the target's chest is above (+) or below (-) the camera's pitch; none unless asked
+		// (lookat <ref> aim), or at the ground short of its feet (lookat <ref> ground).
+		// A point (lookat <x y> ground) is on the ground our player stands on, and looked at itself, not short of it.
+		std::optional<float> PitchOff(const RE::PlayerCharacter* a_player, const RE::NiPoint3& a_target)
+		{
+			if (!lookAim || !looking) {
+				return std::nullopt;
+			}
+			const bool point = looking->kind == PadPlan::WalkCommand::Kind::kPoint;
+			if (!point && looking->kind != PadPlan::WalkCommand::Kind::kRef) {
+				return std::nullopt;
+			}
+			const auto  from = LookFrom(a_player);
+			const float flatTo = std::hypot(a_target.x - from.x, a_target.y - from.y);
+			const auto [flat, up] = point ? std::pair{ flatTo, a_player->GetPosition().z - from.z } : PadPlan::AimPoint(lookAim, flatTo, a_target.z - from.z);
+			const float want = PadPlan::PitchTo(flat, up);
+			return want - CameraPitch(a_player);
+		}
+
+		// What the game's crosshair is on now, where its player's blows and aimed spells go: its form id, or none.
+		std::string Crosshair()
+		{
+			const auto pick = RE::CrosshairPickData::GetSingleton();
+			const auto on = pick ? pick->GetActiveTarget().get() : nullptr;
+			return on ? std::format("{:08X}", on->GetFormID()) : std::string{ "none" };
+		}
+
+		std::string DescribeLook(const RE::PlayerCharacter* a_player)
+		{
+			if (!looking) {
+				return "not looking";
+			}
+			const auto target = Target(*looking);
+			if (!target) {
+				return "looking; the target is gone";
+			}
+			const auto me = a_player->GetPosition();
+			const auto pitch = PitchOff(a_player, *target);
+			return std::format("looking off={:.0f}{} on={}", PadPlan::AngleDiff(PadPlan::Bearing(target->x - me.x, target->y - me.y), CameraYaw(a_player)),
+				pitch ? std::format(" pitchOff={:.0f}", *pitch) : std::string{}, Crosshair());
+		}
+
+		// One tick of a lookat.
+		void LookFrame(const RE::PlayerCharacter* a_player)
+		{
+			const auto target = Target(*looking);
+			float      turn = 0.0f;
+			float      tilt = 0.0f;
+			if (target) {
+				const auto me = a_player->GetPosition();
+				turn = PadPlan::Look(target->x - me.x, target->y - me.y, CameraYaw(a_player), PadPlan::SteerSettings{});
+				if (const auto pitch = PitchOff(a_player, *target)) {
+					tilt = PadPlan::LookPitch(*pitch, PadPlan::SteerSettings{});
+				}
+			}
+			std::scoped_lock l{ lock };
+			pad.SetStick(true, turn, tilt, Clock::now() + STEER_HOLD);
 		}
 
 		std::string DescribeWalk(const Walking& a_walk, const RE::NiPoint3& a_me, float a_distance)
@@ -297,12 +396,14 @@ namespace VirtualPad
 			if (walking) {
 				EndWalk("stopped by pad off");
 			}
+			looking.reset();
 			LetGo();
 			return "let go of everything (still plugged in) " + Status();
 		case Kind::kUnplug:
 			if (walking) {
 				EndWalk("stopped by pad unplug");
 			}
+			looking.reset();
 			LetGo();
 			plugged = false;
 			logs::info("Pad: the virtual pad is unplugged");
@@ -375,12 +476,48 @@ namespace VirtualPad
 			std::hypot(target->x - me.x, target->y - me.y), command.speed, command.radius);
 	}
 
+	std::string LookAt(std::string_view a_args)
+	{
+		if (hooked.empty()) {
+			return "error: the game's XInput isn't hooked (see the log)";
+		}
+		const auto [words, aim] = PadPlan::SplitAim(a_args);
+		auto parsed = PadPlan::ParseWalk(words);
+		if (const auto error = std::get_if<std::string>(&parsed)) {
+			return "error: usage: lookat <refHex> [aim | ground] | lookat <x y> [ground] | lookat stop | lookat";
+		}
+		const auto& command = std::get<PadPlan::WalkCommand>(parsed);
+		using Kind = PadPlan::WalkCommand::Kind;
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->GetParentCell()) {
+			return "error: not in game";
+		}
+		if (command.kind == Kind::kStop) {
+			looking.reset();
+			lookAim = PadPlan::kAimNone;
+			return "stopped looking";
+		}
+		if (command.kind != Kind::kStatus) {
+			if (!Target(command)) {
+				return "error: no such reference";
+			}
+			Plug();
+			looking = command;
+			// A point takes `ground` only (a chest is a ref's).
+			lookAim = command.kind == Kind::kRef || aim == PadPlan::kAimGround ? aim : PadPlan::kAimNone;
+		}
+		return DescribeLook(player);
+	}
+
 	void Frame()
 	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
 		if (!walking) {
+			if (looking && player && player->GetParentCell()) {
+				LookFrame(player);
+			}
 			return;
 		}
-		const auto player = RE::PlayerCharacter::GetSingleton();
 		if (!player || !player->GetParentCell()) {
 			EndWalk("stopped: not in game");
 			return;
@@ -412,5 +549,75 @@ namespace VirtualPad
 			logs::info("Pad: walkto {} yaw={:.0f} off={:.0f} sticks=({:.2f},{:.2f}) turn={:.2f}", DescribeWalk(*walking, me, distance), yaw,
 				PadPlan::AngleDiff(PadPlan::Bearing(dx, dy), yaw), sticks.leftX, sticks.leftY, sticks.rightX);
 		}
+	}
+
+	namespace
+	{
+		// A reference's form id from a raw handle (the crosshair pick's words), or none.
+		std::string RefOf(std::uint32_t a_handle)
+		{
+			if (a_handle == 0) {
+				return "none";
+			}
+			RE::ObjectRefHandle handle;
+			static_assert(sizeof(handle) == sizeof(a_handle));
+			std::memcpy(&handle, &a_handle, sizeof(a_handle));
+			const auto ref = handle.get();
+			return ref ? std::format("{:08X}", ref->GetFormID()) : std::format("stale:{:08X}", a_handle);
+		}
+	}
+
+	std::string PickInfo(std::string_view a_args)
+	{
+		std::uint32_t id = 0;
+		const auto    text = a_args.substr(0, a_args.find(' '));
+		if (text.empty() || std::from_chars(text.data(), text.data() + text.size(), id, 16).ec != std::errc{}) {
+			return "error: usage: pickinfo <refHex>";
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->GetParentCell()) {
+			return "error: not in game";
+		}
+		std::string out;
+		const auto  ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+		if (!ref) {
+			out = std::format("ref={:08X} gone", id);
+		} else {
+			const auto at = ref->GetPosition();
+			const auto root = ref->Get3D();
+			out = std::format("ref={:08X} loaded3D={} player={:.0f}", id, ref->Is3DLoaded() ? 1 : 0, player->GetPosition().GetDistance(at));
+			out += root ? std::format(" rootOff={:.0f}", root->world.translate.GetDistance(at)) : std::string{ " rootOff=none" };
+			if (const auto actor = ref->As<RE::Actor>()) {
+				// What +40B1E0 (the crosshair pick's filter, with +725300 reading the process's occupied furniture,
+				// middle-high +0x208) refuses: an actor whose sit bits (+0xC8, bits 14-17) are not zero and whose
+				// occupied furniture's base has furniture flag bit 25 (kDisablesActivation, TESFurniture +0xE4).
+				const auto state = actor->AsActorState();
+				const auto sit = state ? std::to_underlying(state->GetSitSleepState()) : 0u;
+				const auto process = actor->GetActorRuntimeData().currentProcess;
+				const auto furniture = actor->GetOccupiedFurniture().get();
+				const auto base = furniture && furniture->GetBaseObject() ? furniture->GetBaseObject()->As<RE::TESFurniture>() : nullptr;
+				const bool disables = base && base->furnFlags.all(RE::TESFurniture::ActiveMarker::kDisablesActivation);
+				out += std::format(" sit={} process={} middleHigh={} furniture={}", sit, process ? 1 : 0, process && process->middleHigh ? 1 : 0,
+					furniture ? std::format("{:08X}", furniture->GetFormID()) : std::string{ "none" });
+				if (furniture) {
+					out += std::format(" furnBase={:08X} disablesActivation={}", furniture->GetBaseObject() ? furniture->GetBaseObject()->GetFormID() : 0, disables ? 1 : 0);
+				}
+				out += std::format(" refusedBy40B1E0={} dead={}", sit != 0 && disables ? 1 : 0, actor->IsDead() ? 1 : 0);
+			}
+		}
+		// The pick's own words, read raw at the flat game's offsets (CommonLib's flat layout: +04 target, +08 target actor,
+		// +0C grab, +10 collision point); this build's struct is laid out for VR as well, so its members are not used.
+		if (const auto pick = RE::CrosshairPickData::GetSingleton()) {
+			const auto    base = reinterpret_cast<const std::byte*>(pick);
+			std::uint32_t words[3]{};
+			float         point[3]{};
+			std::memcpy(words, base + 0x04, sizeof(words));
+			std::memcpy(point, base + 0x10, sizeof(point));
+			out += std::format(" pick: target={} targetActor={} grab={} hit=({:.0f},{:.0f},{:.0f})", RefOf(words[0]), RefOf(words[1]), RefOf(words[2]), point[0], point[1],
+				point[2]);
+		} else {
+			out += " pick: none";
+		}
+		return out;
 	}
 }

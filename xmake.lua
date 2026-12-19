@@ -13,7 +13,7 @@ end
 
 -- set project constants
 set_project("SkyrimCoop")
-set_version("0.1.0")
+set_version("0.2.0")
 set_license("GPL-3.0")
 set_languages("c++23")
 set_warnings("allextra")
@@ -89,6 +89,16 @@ target("SkyrimCoop")
     set_pcxxheader("src/pch.h")
     add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32")
 end
+
+-- the movie file the mod's menu is drawn on (src/game/MenuMovie.h): built, then run to write Menu.swf beside the DLL
+target("SkyrimCoopMenuMovie")
+    set_kind("binary")
+    analyze()
+    add_files("tools/menu-movie/*.cpp")
+    add_includedirs("src")
+    after_build(function (target)
+        os.vrunv(target:targetfile(), { path.join(target:targetdir(), "Menu.swf") })
+    end)
 
 -- standalone dedicated server
 target("SkyrimCoopServer")

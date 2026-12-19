@@ -1,0 +1,290 @@
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string_view>
+#include <tuple>
+#include <utility>
+
+// What becomes of our player's magic on a copy of an NPC another game runs (docs/DESIGN.md, "Magic on NPCs"), and of our
+// player's Slow Time. The game's side is src/game/Effects.cpp; no game here: tests/EffectTests.cpp.
+//
+// A copy's AI is off and its runner's game decides what its NPC does, so an effect that changes what an NPC does
+// (staggered, pushed, paralysed, frightened, calmed, enraged, disarmed, slowed, its stamina or magicka drained, a
+// script's doing: Unrelenting Force, Dismay, Kyne's Peace, Disarm, Ice Form, Marked for Death, Dragonrend, every spell,
+// enchantment and poison of those kinds) does nothing that lasts on the copy. Each one is held back here and put on the
+// real NPC in its runner's game, our player's stand-in its caster there, where it does what it would have; the copy
+// shows it as it shows the rest of its runner's NPC (its stagger and its flight are its runner's graph events). What
+// takes health is put on both: here it takes the copy's, which goes as our player's hit (CopyHealth, kNpcHits), the one
+// time it is counted; there the NPC burns, freezes or bleeds and loses the stamina or magicka that comes with it, and
+// the health it would take is held back (HoldsHealth). What gives health (Healing Hands) is the real NPC's alone. What
+// makes or moves something in this world (a summon, a raised corpse, a soul trap, a rune's hazard) stays here: it is our
+// game's. And what only shows on the NPC (invisible, ethereal) is put on both.
+namespace EffectRules
+{
+	using Clock = std::chrono::steady_clock;
+	using namespace std::chrono_literals;
+
+	// The game's kinds of magic effect (EffectArchetypes::ArchetypeID; Effects.cpp checks them against the game's).
+	enum Archetype : std::int32_t
+	{
+		kArchNone = -1,
+		kValueModifier = 0,
+		kScript = 1,
+		kDispel = 2,
+		kCureDisease = 3,
+		kAbsorb = 4,
+		kDualValueModifier = 5,
+		kCalm = 6,
+		kDemoralize = 7,
+		kFrenzy = 8,
+		kDisarm = 9,
+		kCommandSummoned = 10,
+		kInvisibility = 11,
+		kLight = 12,
+		kDarkness = 13,
+		kNightEye = 14,
+		kLock = 15,
+		kOpen = 16,
+		kBoundWeapon = 17,
+		kSummonCreature = 18,
+		kDetectLife = 19,
+		kTelekinesis = 20,
+		kParalysis = 21,
+		kReanimate = 22,
+		kSoulTrap = 23,
+		kTurnUndead = 24,
+		kGuide = 25,
+		kWerewolfFeed = 26,
+		kCureParalysis = 27,
+		kCureAddiction = 28,
+		kCurePoison = 29,
+		kConcussion = 30,
+		kValueAndParts = 31,
+		kAccumulateMagnitude = 32,
+		kStagger = 33,
+		kPeakValueModifier = 34,
+		kCloak = 35,
+		kWerewolf = 36,
+		kSlowTime = 37,
+		kRally = 38,
+		kEnhanceWeapon = 39,
+		kSpawnHazard = 40,
+		kEtherealize = 41,
+		kBanish = 42,
+		kSpawnScriptedRef = 43,
+		kDisguise = 44,
+		kGrabActor = 45,
+		kVampireLord = 46,
+	};
+
+	// RE::ActorValue::kHealth (Effects.cpp checks it).
+	inline constexpr std::int32_t AV_HEALTH = 24;
+
+	enum class Route
+	{
+		kHere,    // taken here alone (an absorb; what makes or moves something here)
+		kRunner,  // held back here, put on the real NPC in its runner's game
+		kBoth,    // taken here and there (what takes health: counted here alone; what only shows on the NPC)
+	};
+
+	// What the game's data says of an effect beside its kind. second: the second value it changes (a dual one's; -1: none);
+	// harms: it takes rather than gives (its Detrimental flag); recovers: what it changes comes back as it ends (its
+	// Recover flag: a Ravage poison, Marked for Death), so on health it is no damage to add up but a state of the NPC, its
+	// runner's.
+	struct Traits
+	{
+		std::int32_t second = -1;
+		bool         harms = true;
+		bool         recovers = false;
+	};
+
+	// a_archetype: the effect's kind; a_actorValue: the value it changes (its first; -1 or any for a kind that changes none).
+	[[nodiscard]] constexpr Route OnCopy(std::int32_t a_archetype, std::int32_t a_actorValue, const Traits& a_traits = {})
+	{
+		switch (a_archetype) {
+		// What changes a value: health taken is taken here, the copy's share going as a hit, and shows there; health given,
+		// and any other value (stamina, magicka, speed, armor, a resistance), is its runner's NPC's.
+		case kValueModifier:
+		case kDualValueModifier:
+		case kValueAndParts:
+		case kAccumulateMagnitude:
+		case kPeakValueModifier:
+			return (a_actorValue == AV_HEALTH || a_traits.second == AV_HEALTH) && a_traits.harms && !a_traits.recovers ? Route::kBoth : Route::kRunner;
+		// An absorb gives to its caster: our player, here (put on in the runner's game it would give to the stand-in).
+		case kAbsorb:
+		// What makes or moves something in this world, or fills our player's soul gem: ours.
+		case kCommandSummoned:
+		case kLock:
+		case kOpen:
+		case kBoundWeapon:
+		case kSummonCreature:
+		case kTelekinesis:
+		case kReanimate:
+		case kSoulTrap:
+		case kSpawnHazard:
+		case kSpawnScriptedRef:
+		case kLight:
+		case kArchNone:
+			return Route::kHere;
+		// What only shows on it (and hides it from its runner's NPCs there).
+		case kInvisibility:
+		case kDarkness:
+		case kNightEye:
+		case kDetectLife:
+		case kEtherealize:
+		case kDisguise:
+			return Route::kBoth;
+		default:
+			// Stagger, push, paralysis, fear, calm, frenzy, disarm, turn undead, banish, a grab (Vampiric Grip: the copy is
+			// put where its runner's NPC is every frame, so the pull is that NPC's), a script (Dragonrend, Soul Tear, Bend Will),
+			// a cure, a dispel, a rally, a werewolf's or a vampire lord's: what its NPC does is its runner's.
+			return Route::kRunner;
+		}
+	}
+
+	// Whether a change an effect makes here is held back because the same effect took it in its caster's game, whence it
+	// comes as a hit: a friend's effect (a stand-in its caster) taking health of an NPC we run, for good.
+	[[nodiscard]] constexpr bool HoldsHealth(bool a_casterIsStandIn, std::int32_t a_actorValue, float a_change, bool a_recovers)
+	{
+		return a_casterIsStandIn && a_actorValue == AV_HEALTH && a_change < 0.0f && !a_recovers;
+	}
+
+	// ---- helping a friend ----
+
+	// Whether a friend's effect their stand-in puts on our player here holds: one that gives (neither hostile nor
+	// detrimental) and changes a value or cures: Healing Hands, Heal Other, Grand Healing. Their game cannot do it (our
+	// stand-in there is no one to heal), and this one launches the same spell from their stand-in at our real player, so
+	// it is given here, once. a_always: one that never ends (an ability's, a worn enchantment's).
+	[[nodiscard]] constexpr bool HelpsPlayer(std::int32_t a_archetype, bool a_harmful, bool a_always)
+	{
+		if (a_harmful || a_always) {
+			return false;
+		}
+		switch (a_archetype) {
+		case kValueModifier:
+		case kDualValueModifier:
+		case kValueAndParts:
+		case kAccumulateMagnitude:
+		case kPeakValueModifier:
+		case kCureDisease:
+		case kCureParalysis:
+		case kCureAddiction:
+		case kCurePoison:
+			return true;
+		default:
+			return false;
+		}
+	}
+
+	[[nodiscard]] constexpr std::string_view RouteName(Route a_route)
+	{
+		switch (a_route) {
+		case Route::kHere:
+			return "here";
+		case Route::kRunner:
+			return "runner";
+		case Route::kBoth:
+			return "both";
+		}
+		return "?";
+	}
+
+	// ---- Slow Time ----
+
+	// Our player's effect on themselves that every player near shares: Slow Time, the shout's alone (a_fromShout: its spell
+	// is a shout's, a voice power), not a perk's, a potion's or a mod's slow-time effect, which stay their player's own
+	// (decided: the shout is the group's moment; a slow on every aim or every sneak attack would slow everyone's game at
+	// one player's whim). The game slows the world but the
+	// player who shouted, in that player's game only; the NPCs another game runs are drawn at their runner's pace, its
+	// own world's (unslowed), so a world slowed in one game only leaves half the fight at full speed. Every other game
+	// whose player is in the same space and within SLOW_TIME_WITHIN of the shouter's stand-in puts the same effect on its
+	// own player: the world slows everywhere and every player near has the edge, as if each had shouted (a co-op
+	// choice: the shout is the group's moment).
+	[[nodiscard]] constexpr bool SharedWithPlayers(std::int32_t a_archetype, bool a_fromShout)
+	{
+		return a_archetype == kSlowTime && a_fromShout;
+	}
+
+	inline constexpr float SLOW_TIME_WITHIN = 8000.0f;
+
+	[[nodiscard]] inline bool SharesSlowTime(bool a_sameSpace, std::optional<float> a_fromShouter)
+	{
+		return a_sameSpace && a_fromShouter && *a_fromShouter <= SLOW_TIME_WITHIN;
+	}
+
+	// ---- how often ----
+
+	// The same effect of the same item on the same NPC is sent once per this (a concentration spell puts its effects on
+	// again several times a second, each a refresh of the one already there; a cone or an explosion puts each on once).
+	inline constexpr auto RESEND_AFTER = 250ms;
+
+	// ---- the look of an effect (kLooks) ----
+
+	// How long a look shows: the effect's own time, an instant one's a second (as long as a hit's flash), a long one's in
+	// pieces of a_most at most.
+	[[nodiscard]] constexpr float LookSeconds(float a_effectSeconds, float a_most)
+	{
+		return a_effectSeconds < 1.0f ? 1.0f : a_effectSeconds > a_most ? a_most : a_effectSeconds;
+	}
+
+	// Which looks are said: one effect's on one actor once, and again only as the one said nears its end (a stream puts its
+	// effect on several times a second), so they never pile up on the actor in the other games.
+	class LookBook
+	{
+	public:
+		static constexpr auto        EARLY = 200ms;
+		static constexpr std::size_t MAX_KEPT = 256;
+
+		[[nodiscard]] bool Due(std::uint32_t a_on, std::uint32_t a_base, float a_seconds, Clock::time_point a_now)
+		{
+			const auto key = std::pair{ a_on, a_base };
+			if (const auto it = until.find(key); it != until.end() && a_now + EARLY < it->second) {
+				return false;
+			}
+			if (until.size() >= MAX_KEPT) {
+				std::erase_if(until, [&](const auto& a_entry) { return a_entry.second <= a_now; });
+				if (until.size() >= MAX_KEPT && !until.contains(key)) {
+					return false;
+				}
+			}
+			until[key] = a_now + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<float>(a_seconds));
+			return true;
+		}
+
+		void Clear() { until.clear(); }
+		[[nodiscard]] std::size_t Size() const { return until.size(); }
+
+	private:
+		std::map<std::pair<std::uint32_t, std::uint32_t>, Clock::time_point> until;
+	};
+
+	template <class Target>
+	class Repeats
+	{
+	public:
+		// Whether this one goes (and from now, counts as sent).
+		bool Due(const Target& a_target, std::uint32_t a_item, std::uint8_t a_index, Clock::time_point a_now)
+		{
+			const auto key = std::tuple{ a_target, a_item, a_index };
+			const auto it = sent.find(key);
+			if (it != sent.end() && a_now - it->second < RESEND_AFTER) {
+				return false;
+			}
+			sent[key] = a_now;
+			if (sent.size() > MAX_KEPT) {
+				std::erase_if(sent, [&](const auto& a_entry) { return a_now - a_entry.second >= RESEND_AFTER; });
+			}
+			return true;
+		}
+
+		void Clear() { sent.clear(); }
+		[[nodiscard]] std::size_t Size() const { return sent.size(); }
+
+	private:
+		static constexpr std::size_t                                                    MAX_KEPT = 256;
+		std::map<std::tuple<Target, std::uint32_t, std::uint8_t>, Clock::time_point> sent;
+	};
+}

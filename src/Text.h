@@ -88,6 +88,7 @@ namespace Text
 		{
 			Table table;                  // the language file's texts, by key
 			std::string code = "en";      // the language they are in
+			std::string game = "en";      // the language the game is in: its font draws that language's letters
 		};
 
 		inline State& Current()
@@ -289,6 +290,30 @@ namespace Text
 	[[nodiscard]] inline const std::string& Language()
 	{
 		return detail::Current().code;
+	}
+
+	// The letters a language is written in. The game loads one language's font: an English game draws boxes for the others.
+	enum class Script
+	{
+		kLatin,   // English and its western neighbours: every font has them
+		kPolish,  // the English font draws ą, ę, ł and ż as boxes (seen in the game)
+		kCyrillic,
+		kJapanese,
+		kChinese,
+	};
+
+	[[nodiscard]] inline Script ScriptOf(std::string_view a_code)
+	{
+		return a_code == "pl" ? Script::kPolish : a_code == "ru" || a_code == "uk" ? Script::kCyrillic : a_code == "ja" ? Script::kJapanese : a_code.starts_with("zh") ? Script::kChinese : Script::kLatin;
+	}
+
+	// The game's own language, set once at startup; and whether its font has a language's letters (kLatin it always has).
+	inline void SetGameLanguage(std::string a_code) { detail::Current().game = std::move(a_code); }
+
+	[[nodiscard]] inline bool GameDraws(std::string_view a_code)
+	{
+		const auto script = ScriptOf(a_code);
+		return script == Script::kLatin || script == ScriptOf(detail::Current().game);
 	}
 
 	// Picks the language (sLanguage in SkyrimCoop.ini, else the game's own sLanguage, else English) and reads its

@@ -1,0 +1,99 @@
+#pragma once
+
+#include "Protocol.h"
+#include "game/RewardRules.h"
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace SKSE
+{
+	class SerializationInterface;
+}
+
+// Shared quests in a session (docs/DESIGN.md, "Quests"; the rules, free of the game, are src/game/QuestRules.h and, for
+// runs and aliases, src/game/QuestRunRules.h).
+// What our game does is read from the game itself: a stage done (TESQuestStageEvent), a quest started or stopped
+// (TESQuestStartStopEvent), and, polled every second, the objectives and ends of the shared quests that run and the
+// references and locations their aliases hold. Each is reported when the session doesn't know it yet. The session's
+// word is made here where this game is behind, by the game's own console commands (setstage, SetObjectiveDisplayed,
+// SetObjectiveCompleted, SetObjectiveFailed, CompleteQuest; a failed end by the quest's own flag), a stage at a time,
+// so each quest's own scripts run here as they ran in the game that did the step. The host's game says its world's quests at its welcome and after each load (kQuestReset, then its
+// runs and its snapshot): the host's save is the world.
+//
+// Runs: the host's game says each shared quest and radiant job it starts (kQuestRun) with the references and locations
+// its aliases hold; a friend's game starts the quest with them (or forces the references into the quest that runs there
+// already, and starts a radiant job held at another location again) before it makes the run's stages, and stops a
+// radiant job the host's game stopped. Given up is not the end: a later word starts it, a later start is the run.
+//
+// From the tick only (GameThread), except the event sinks, which only queue.
+namespace QuestSync
+{
+	using SendFn = std::function<void(std::vector<std::uint8_t>)>;
+
+	// At kDataLoaded: the event sinks. False when the game's event source is not there (said in the log).
+	bool Install();
+
+	// The session let us in as a_playerId (the host's game when a_host): what this game knew of the session's quests
+	// is forgotten; the host's game says its world's quests next.
+	void Welcomed(std::uint32_t a_playerId, bool a_host);
+
+	// Once a tick while in a session and let in: reports what is new here, makes the session's word where this game is
+	// behind, and says the host's world or asks for the session's word again after a load.
+	void Frame(const SendFn& a_send);
+
+	// From the session: its word (kRemoteQuests), an answer to our reports (kQuestAnswer), the host's world new
+	// (kQuestReset, from the server), the host's run of a quest (kRemoteQuestRun).
+	void Heard(const Protocol::QuestBatch& a_batch);
+	void Answered(const Protocol::QuestBatch& a_batch);
+	void HostReset(std::uint32_t a_hostId);
+	// The host's game: its own reset back from the server (kQuestReset with our id), after every word the server passed
+	// on before it; other players' words are made again from here.
+	void ResetEchoed();
+	void HeardRun(const Protocol::QuestRun& a_run);
+
+	// A friend joined or left the session (kPlayerJoined, kPlayerLeft): a stage that moves the player is judged by how
+	// near its doer was as its word came, and a stage held for a friend who left is given up (QuestRules::Maker).
+	void PlayerJoined(std::uint32_t a_playerId);
+	void PlayerLeft(std::uint32_t a_playerId);
+
+	// For quest rewards (src/game/QuestRewards.h): what this game is with a quest (shared here, started, the session's
+	// stages of it still to make, the last one made), whether the session shares a quest here, and whether this game
+	// makes other players' words now (not while the host's game waits for its reset to come back: they are the old
+	// world's).
+	[[nodiscard]] RewardRules::QuestHere QuestHere(std::uint32_t a_questId);
+	[[nodiscard]] bool SharesQuest(std::uint32_t a_questId);
+	[[nodiscard]] bool HearsOthers();
+	// Whether this game is the session's host (its world is the session's).
+	[[nodiscard]] bool HostsWorld();
+
+	// A save is about to load: the alias records rewritten for a run's start are put back.
+	void BeforeLoad();
+
+	// A save was loaded or a new game started: the host's game says its world again; a friend's asks for the session's
+	// word again and makes what its save is behind on.
+	void AfterLoad();
+
+	// The co-save: the radiant jobs this game runs for the session's runs as it saves, so that a load of that save stops
+	// each one no run of the session claims (a job left running for a run that is over). Read before AfterLoad; a revert
+	// (a new game, a save without it) leaves none.
+	inline constexpr std::uint32_t COSAVE_RUNS = 0x52514B53;  // "SKQR"
+	inline constexpr std::uint32_t COSAVE_RUNS_VERSION = 1;
+	void WriteCoSave(SKSE::SerializationInterface* a_intf);
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	void RevertCoSave();
+
+	// The session ended.
+	void Clear();
+
+	// Developer channel: `quests` (counts), `quests pick [n]` (a shared quest not started here, for the rig), `quests
+	// runpick <radiant|shared> [n] [plain|loc|event]` (one a console start can begin, by the kind of aliases it has),
+	// `quests run <id>` (its run and its aliases' references and locations here), `quests start <id> [here | at <location>]`
+	// (started by the engine's own start; with a place, given to the aliases its event fills), `quest <editor id or hex
+	// id>` (one quest: its class, stages, objectives, and the session's word on it).
+	[[nodiscard]] std::string Command(std::string_view a_args);
+	[[nodiscard]] std::string One(std::string_view a_args);
+}

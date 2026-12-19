@@ -5,6 +5,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <compare>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -33,9 +34,146 @@ namespace Protocol
 	// 5: doors, locks and mechanisms (RefState, Activation; docs/DESIGN.md "Doors, locks and mechanisms"): a reference's
 	//    open state and lock are the session's, kept by the server for whoever joins or loads later, and a mechanism a
 	//    player uses (a lever, a pull chain, a pillar) is used in every game by that player's stand-in. Every report is
-	//    answered: the session's word, or kRefRefused. (A branch written at the same time takes 5 for NPCs: whichever
-	//    is merged second moves to 6; the message numbers do not clash.)
-	inline constexpr std::uint16_t VERSION = 5;
+	//    answered: the session's word, or kRefRefused. Message types 24-29.
+	// 7: quests (QuestBatch, docs/DESIGN.md "Quests"): a shared quest's stages, objectives and end are the session's,
+	//    kept by the server for whoever joins or loads later; the host's game says what its world holds at its welcome
+	//    and after each load (kQuestReset, then its quests). Message types 30-34.
+	// 9: the session's clock and weather (ClockState, docs/DESIGN.md "Time and weather"): every game says its time of day,
+	//    day count, timescale and outdoor weather; the server passes on the clock owner's alone (the host's game, else
+	//    the player there longest) and keeps it for whoever joins. Message types 39-40.
+	// 10: containers and loot (LootEntry, docs/DESIGN.md "Containers and loot"): what a player takes from or puts into a
+	//    container or a body is numbered by the server, kept for whoever joins or loads later, and made in every game;
+	//    a holder a player empties is said empty (its other games' own rolls go too). Message types 44-48.
+	// 11: dropped items given (DroppedItem, docs/DESIGN.md "Dropped items"): an item a player drops lies in every game,
+	//    each with its own copy, until one player takes it; the server grants each item to the first who asks, and makes
+	//    the session agree with what each world holds after its welcome and every load. Message types 49-54.
+	// 12: a quest over before the session (QuestEntry::OVER): the host says the quests its world has finished, each stage
+	//    marked so, and a game that never started one does not play it through.
+	// 13: pickpocketing (LootEntry::kPick, kPlant): what a player takes out of or slips into a living person's pockets is
+	//    made in every game at once, not held until that person's death.
+	// 14: the people of the world, and what a player does besides walking. Written on branches of their own, which counted
+	//    6 to 14 for themselves; no game of theirs ever met one of the numbers above, and all of it is 14 here:
+	//    - NPCs are shared: one game runs each (kNpcClaims, kNpcOwners) and the others show a copy of it (kNpcStates,
+	//      kNpcActions, kNpcGear: message types 18-22); a state's kFlying.
+	//    - NPC health and deaths agree in every game: a player's hits on a copy go to the NPC's runner as numbered requests
+	//      it answers (kNpcHits, kNpcHitAnswers); the runner says each NPC's health (kNpcHealths) and its death
+	//      (kNpcDeaths): message types 35-38.
+	//    - a friend's stand-in does what they do: the graph events of each player's actions (kPlayerActions,
+	//      kRemoteActions: message types 59-60), and the looks say what each hand, the quiver and the voice hold.
+	//    - a friend's stand-in has their face: head parts, hair colour, complexion, skin, height, face sliders and tint
+	//      layers (kPlayerFace, kRemoteFace: message types 41-42).
+	//    - a state says whether the one it is of swims with its head under water (StateFlags::kUnderwater), for the dive
+	//      its stand-in or copy shows.
+	//    - who rides what (kRides, message type 55): a player's horse, and the mounts of the NPCs a game runs, so the
+	//      others show the rider in its saddle.
+	//    - every projectile an actor launches (kShots, message type 57): a player's arrows, bolts, spells and shouts, and
+	//      those of the NPCs a game runs, so the others launch the same from the actor that shows the shooter, at the
+	//      shooter's origin and aim.
+	//    - who sits, lies, leans or works in what furniture (kSits, message type 58): a player's chair, bed or crafting
+	//      station, and those of the NPCs a game runs, so the others put the actor that shows them in the same one.
+	// 15: conversations (Line, Talk; docs/DESIGN.md "Conversations"): the lines said in a player's conversation (what
+	//    the NPC says, the topic the player picks) go to the others, who see them in the subtitle area and hear the
+	//    recording from the speaker; one player at a time talks with an NPC (the server's talk book), and a friend's own
+	//    talk with an NPC someone else talks with is closed.
+	// 16: what a mechanism's use did (UseEffects; docs/DESIGN.md "Doors, locks and mechanisms", "What a use did"): a use
+	//    (Activation) carries its number in the user's game and the items the mechanism's own scripts name that the user
+	//    held (a claw, a key), lent to the stand-in that makes the use in the other games; the user's game then says what
+	//    the use did near the mechanism (the animations played on activators, the references enabled or disabled), and
+	//    each other game makes what its own stand-in's use did not.
+	// 17: loose objects (kObjectHolds, kObjectRests, kAskObjectRests: message types 65-67): what a player holds with Z or
+	//    telekinesis, where it was let go of, and where a loose object their player, spell or NPC moved came to rest, so
+	//    it lies in the same place in every game.
+	// 18: the host's world said whole (kQuestWorld; docs/DESIGN.md "Quests"): the host's snapshot (at its welcome and
+	//    after each load) is its own message, and also says the shared quests its world has ended; the server passes it
+	//    on as the session's word (player 0), as to a joiner, so a stage of it that moves a player is the past
+	//    everywhere, and a friend that never started a quest the host ended keeps its word aside until the quest starts
+	//    there. (It replaces what 12 said of such quests: their stages are no longer marked.)
+	// 19: bodies of the dead (kBodies, message type 69): how an NPC's body fell at its death and where its ragdoll's bones
+	//    came to rest, from its runner, so a copy's body falls the same way and lies in the same place.
+	// 20: the host's reset is a line no quest word crosses (kQuestResetSeen; docs/DESIGN.md "Quests"): the server comes
+	//    back to the host with its reset (kQuestReset with its own id), and the host's game makes no other player's word
+	//    heard before it (the old world's); each other game says when it heard the reset, and the server drops its quest
+	//    reports until then (sent from the old world, in flight).
+	// 21: an NPC's gear says its voice too (NpcGear::voice: the shout or power it has ready), so a copy readies what its
+	//    runner's NPC has, as it holds the spells in its hands.
+	// 22: what a player takes from the world (Pickup; docs/DESIGN.md "Taken from the world"): a loose item of the load order
+	//    a player picks up is out of every world (disabled there), and a plant or tree a player harvests is harvested in
+	//    every world; the server keeps both for whoever joins or loads later, with who took it and, for a harvest, when by
+	//    the session's clock (a plant grows back on its own schedule), and never sends a player their own.
+	// 23: quest rewards for everyone (kQuestReward, kRemoteQuestReward; docs/DESIGN.md "Quests", "Rewards"): an item our
+	//    player got from a shared quest's conversation goes to the others, who give their players what their own stages
+	//    did not.
+	// 24: paired animations (kPairs, message type 76): a kill move, a sneak kill, a creature's or a dragon's kill move, a
+	//    vampire's feeding: the game that runs the actor that begins one says it, and every other game plays the same
+	//    pair on the actors that show both there.
+
+	// 25: a loose object of several bodies (a hanging chain, a cage, a heap of bones) rests whole: a kObjectRests rest
+	//    carries the place of each of its loose bodies by name (ObjectPart).
+	// 26: an NPC's state carries its graph's flight values (NpcGraph: TurnDelta, PitchDelta, TargetSpeed), which the
+	//    engine feeds a graph from the actor's movement and a copy has none of, so a copied dragon banks, climbs and
+	//    dives as its runner's does; and whether it is a body that died flying and still crashes (NpcGraph::crash).
+	//    With it, under the same number (the dragon souls change is stacked on it and lands with it): a hit's kHitScript (a
+	//    kill of a copy no blow explains, sent to its runner as a death) and kHitEssential (that kill was a KillEssential).
+	//    Should the dragons' change ship without it, these two take a number of their own.
+	// 27: a player brought down and helped up (kDowned, kHelpUp, message types 77-78): with a friend in the session a player
+	//    a blow would kill kneels and waits for help; a friend near helps them up.
+	// 28: each player's status (kPlayerStatus, kRemoteStatus: message types 79-80): their health, whether a door or a fast
+	//    travel is taking them away, the place they are in and, inside, the way in on the map, so the others show them on
+	//    the compass and the maps and put their health on the name over their head.
+	// 29: a player's magic on an NPC another game runs is dealt by that game (kNpcEffects, message type 81): every effect
+	//    of a spell, a shout, an enchantment or a poison but the health it takes (which kNpcHits carries); and a player's
+	//    Slow Time slows the world for every player near (kSlowTimes, type 82).
+	// 30: the map markers a player discovers (kMapMarkers, message type 83): each game says the markers its player gains
+	//    while in the session, the server keeps them and passes on what is new, and a game puts them on its own map.
+	// 31: fast travel together (kTrip, message type 84): a player's fast travel or carriage ride is said with where they
+	//    left from and the marker they go to, so a friend who was near them may follow.
+	// 32: knockdowns (kKnocks, message type 85): a living actor knocked down or ragdolled (a push, an explosion, a giant's
+	//    blow, a fall, a paralysis) is said by the game that runs it as it goes down and as it gets up, and every other
+	//    game knocks the actor that shows it the same way and keeps it down until then; a knock one game gives a copy (a
+	//    push or a paralysis) is asked of the copy's runner, and a paralysis asked is let up when the asker's copy is up
+	//    (ask-up).
+	// 33: melee hit reactions shared (kNpcReactions, message type 88): a copy's stagger, recoil or blocked-hit reaction our
+	//    player's blow or block caused here goes to the NPC's runner, which plays it on its NPC; and a stagger event sent
+	//    as a player's or an NPC's action carries its size and way (Stagger), so it plays the same in every game.
+	// 34: NPCs a game made as it ran that nobody commands (a quest's created alias, a world encounter, a script's
+	//    PlaceAtMe: most dragons, bandits, ambushes, patrols) are shared as spawns, with what made them (kNpcMades,
+	//    kNpcMadeAnswers: message types 89-90): the server pairs the one each game made of the same thing, and a friend's
+	//    game shows the maker's through its own (docs/DESIGN.md, "Run-time NPCs").
+	// 35: a friend's weather magic asked of the clock owner (WeatherAsk, message types 91-92; docs/DESIGN.md "Time and
+	//    weather"): Clear Skies, Storm Call, the sun arrow or a mod's weather spell cast in a friend's game is set in the
+	//    owner's game, and let go there when the magic ends.
+	// 36: quest runs and their aliases (QuestRun, message types 93-94; docs/DESIGN.md "Quests", "Runs and aliases"): the
+	//    host's game says each shared quest and radiant job it starts, the references and locations its aliases hold, and
+	//    a radiant job's stop; a friend's game starts the quest with those in its aliases (or forces them into a quest
+	//    running there), so every game does the same job, and a radiant job begun again is a new run whose old stages are
+	//    not its own.
+	// 37: world traps (Trap, message types 97-99; docs/DESIGN.md "Traps"): a one-shot trap (a tripwire, a trapped chest's
+	//    or door's hinge, a rigged rockfall, a breakaway floor, a magic trap's soul gem) one game sets off or disarms is
+	//    spent in every game, and a bear trap is snapped or set again in every game; the server keeps them for whoever
+	//    joins or loads later and never sends a player their own.
+	// 38: damage complete (docs/DESIGN.md "Combat"; message types 100-102): what a player's own enchantment or poison does
+	//    to an NPC another game runs (kMadeEffects), the look of an effect that took hold (a burn, frost, a shock) shown on
+	//    the same NPC or player in every game (kLooks), and who follows each player, so friends' companions come to no
+	//    harm by friends (kAllies); kNpcEffects carries health's effects too now (for their look and their other half:
+	//    what they take from health still goes as a hit).
+	// 39: one pipe for what NPCs do to players (docs/DESIGN.md "Combat"; message type 103): an effect an NPC puts on a friend's
+	//    stand-in by a delivery no copy of it replays (a target-actor spell: a script's, a mod's, an AI package's) is refused
+	//    on the stand-in in the NPC's runner's game and sent to the friend's game as a numbered hit (kPlayerHits), which puts
+	//    it on its real player with its copy of the NPC as the caster; the same delivery from a copy on our player is refused
+	//    there, so each hit has one source.
+	// 40: lines said near a player (docs/DESIGN.md "Conversations", "Lines near a player"): a line's speaker kind kNear, a
+	//    line an NPC the sender's game runs says out of any talk (a hello, idle chatter, a combat taunt, a scene's line),
+	//    passed on by the server only from that NPC's runner, on a budget of its own.
+	// 41: trigger areas (Activation::kind; docs/DESIGN.md "Trigger areas"): a trigger volume our player walks into (its
+	//    scripts answer OnTriggerEnter) goes to the others as a use of the trigger (kTrigger), with what it did near it
+	//    (UseEffects) as a mechanism's use does; each other game sets it off through the trigger's own scripts, with its
+	//    own player as the one who walked in when that player is near it, else with the friend's stand-in; and a friend's
+	//    stand-in sets off no shared trigger by its own walk there (the friend's word is the one source).
+	// 42: the Steam connection's opening (src/steam/SteamLink.h): a player opens with OPEN and a number of the connection
+	//    and says hello only on the host's ACCEPT of that number; a goodbye carries it too. A keepalive opens nothing
+	//    now, so a player who leaves and joins again at once is never taken in by its old connection's messages. (An
+	//    older player is never accepted over Steam: it waits out its 30 s and says the host did not answer.)
+	inline constexpr std::uint16_t VERSION = 42;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -84,13 +222,91 @@ namespace Protocol
 		kPlayerLooks = 10,  // client -> server, reliable: what my character looks like (again whenever it changes)
 		kRemoteLooks = 11,  // server -> the others (and each one there, to the one who joined): that player's looks
 		kPluginTable = 12,  // server -> client, reliable: the session's plugin table, before the welcome and when it grows
-		// 13-23 are left for the NPCs' messages, written at the same time on another branch.
+		// 13-17: free.
+		kNpcClaims = 18,    // client -> server, reliable: NPCs this game asks to run, or lets go of
+		kNpcOwners = 19,    // server -> client, reliable: who runs each NPC (every one to a joiner, then each change)
+		kNpcStates = 20,    // both ways, on the state channel: where the NPCs a game runs are (the server names the runner)
+		kNpcActions = 21,   // both ways, reliable: the graph events of the NPCs a game runs, for their copies to play
+		kNpcGear = 22,      // both ways, reliable: what an NPC wears and holds, from the game that runs it
+		// 23: free.
 		kRefState = 24,        // client -> server, reliable: a door's (or a chest's) open state or lock changed here
 		kRemoteRefState = 25,  // server -> everyone, the reporter too: the session's word on it (and each kept one, to a joiner)
 		kActivate = 26,        // client -> server, reliable: our player used a mechanism (a lever, a pull chain, a pillar)
 		kRemoteActivate = 27,  // server -> the others: that player used it, so their stand-in uses it here too
 		kAskRefStates = 28,    // client -> server, reliable: send me every kept RefState again (after a load)
 		kRefRefused = 29,      // server -> the reporter alone, reliable: its kRefState was not taken, and why
+		kQuests = 30,          // client -> server, reliable: stages, objectives and ends of shared quests, new here
+		kRemoteQuests = 31,    // server -> everyone, the reporter too: what is new to the session (and all of it, to a joiner)
+		kQuestAnswer = 32,     // server -> the reporter alone, reliable: its entries that were not new, each with why
+		kAskQuests = 33,       // client -> server, reliable: send me every kept quest entry again (after a load)
+		kQuestReset = 34,      // host -> server: my world is new (a welcome, a load): its quests follow; server -> the others, and back to the host
+		kNpcHits = 35,        // client -> server -> the NPC's runner alone, reliable: our player's hits on copies, numbered
+		kNpcHitAnswers = 36,  // runner (or the server) -> server -> the hitter, reliable: each hit applied, or refused and why
+		kNpcHealths = 37,     // runner -> server -> everyone, reliable: the health of NPCs it runs (to a joiner: the hurt ones)
+		kNpcDeaths = 38,      // runner -> server -> everyone, reliable: NPCs it runs that died (to a joiner: every one dead)
+		kClock = 39,           // client -> server, reliable: our time of day, day count, timescale and weather (every 5 s, and on a change)
+		kRemoteClock = 40,     // server -> the others: the clock owner's (and the kept one, to a joiner)
+		kPlayerFace = 41,     // client -> server, reliable: our character's face (again whenever it changes and settles)
+		kRemoteFace = 42,     // server -> the others (and to a joiner, each one there): that player's face
+		// 43: free.
+		kLoot = 44,            // client -> server, reliable: what our player took from or put into containers and bodies
+		kRemoteLoot = 45,      // server -> everyone, the reporter too: each move numbered, with who made it (a catch-up's too)
+		kAskLoot = 46,         // client -> server, reliable: send me the moves from this number of this log (a welcome, a load)
+		kLootCaughtUp = 47,    // server -> the asker alone: the catch-up is done; the log's id and its next number
+		kLootAnswer = 48,      // server -> the reporter alone, reliable: its moves that were not taken, each with why
+		kReportDrop = 49,      // client -> server, reliable: our player dropped this item for the others to take
+		kClaimDrop = 50,       // client -> server, reliable: take a dropped item, give back one we couldn't take, or answer an offer
+		kDropRecord = 51,      // client -> server, reliable: what our world holds of the session's drops (a welcome, each load)
+		kDropPlaced = 52,      // server -> the dropper alone (an offer, or a refusal: no number), or everyone (it lies there now)
+		kDropGone = 53,        // server -> everyone: a dropped item was taken (by takerId: that game takes it) or is back with its owner
+		kDropList = 54,        // server -> one game: every item lying in the session now (the answer to its kDropRecord)
+		kRides = 55,  // both ways, reliable: who rides what (a player, the NPCs a game runs); the server names the sender
+		kShots = 57,  // both ways, reliable: projectiles our player and the NPCs a game runs launched; the server names the sender
+		kSits = 58,   // both ways, reliable: who is in what furniture (a player, the NPCs a game runs); the server names the sender
+		kPlayerActions = 59,  // client -> server, reliable: our player's graph events (attacks, blocks, casts, shouts...)
+		kRemoteActions = 60,  // server -> the others, reliable: that player's, for their stand-in to play
+		kPairs = 76,  // both ways, reliable: paired animations (kill moves) our player and the NPCs a game runs began
+		kNpcEffects = 81,  // client -> server -> the NPC's runner alone, reliable: our player's magic effects on copies (but health)
+		kSlowTimes = 82,   // client -> server -> the others, reliable: our player's Slow Time, for every player near to share
+		kNpcMades = 89,        // client -> server, reliable: NPCs our game made as it ran, and what made them; server -> the
+		                       // others: each one shared (to a joiner: every one), the maker named
+		kNpcMadeAnswers = 90,  // server -> the maker alone, reliable: each made NPC shared, the twin of another game's, or refused
+		kDowned = 77,  // both ways, reliable: our player is down and waits for help, is getting up, or is up again; the server names the sender
+		kHelpUp = 78,  // client -> server: our player helps that downed player up; server -> that player alone: this player helped you
+		kNpcReactions = 88,  // client -> server: copies' hit reactions our player caused; server -> each NPC's runner alone, the player named
+		kKnocks = 85,  // both ways, reliable: knockdowns of our player and the NPCs a game runs; a knock asked of an NPC's runner
+		kPlayerStatus = 79,  // client -> server, reliable: our player's health, travel and place on the map, when it changes
+		kRemoteStatus = 80,  // server -> the others (and to a joiner, each one there): that player's status
+		kMapMarkers = 83,  // both ways, reliable: map markers a player discovered; the server names the finder (0: the session's book)
+		kTrip = 84,        // both ways, reliable: a player's fast travel or carriage ride began; the server names the traveller
+		kObjectHolds = 65,     // both ways, on the state channel: the loose object our player holds, in the holder's frame
+		kObjectRests = 66,     // both ways, reliable: let go of, came to rest, picked up (the server names the sender; 0: the session's)
+		kAskObjectRests = 67,  // client -> server, reliable: send me every kept place again (after a load), bodies' too
+		kBodies = 69,          // both ways, reliable: a body's fall at its death, its bones at rest (the server names the sender; 0: the session's)
+		kWeatherAsk = 91,        // client -> server, reliable: our player's weather magic, for the clock owner to set (or let go)
+		kRemoteWeatherAsk = 92,  // server -> the clock owner alone: a friend's ask, with its player id
+		kQuestRun = 93,        // host -> server, reliable: a quest started (a run), its aliases' references read, or a radiant job stopped
+		kRemoteQuestRun = 94,  // server -> the others: the host's word (and every run that is on, to a joiner and to one that loaded)
+		kLine = 95,        // client -> server, reliable: a line said in our player's conversation, or its end
+		kRemoteLine = 96,  // server -> the others: that player's line (never kept: a joiner hears only what is said after)
+		kTalk = 61,        // client -> server, reliable: our player talks with this NPC (again every few seconds), or no longer
+		kTalkAnswer = 62,  // server -> the asker alone: who talks with that NPC (the asker: it is theirs)
+		kUseEffects = 63,        // client -> server, reliable: what our player's use of a mechanism did near it (a batch)
+		kRemoteUseEffects = 64,  // server -> the others: what that player's use did, for them to make what theirs did not
+		kPickups = 71,        // client -> server, reliable: loose items our player picked up, plants and trees it harvested
+		kRemotePickups = 72,  // server -> the others: that player's (and every kept one not theirs, to a joiner and an asker)
+		kAskPickups = 73,     // client -> server, reliable: send me every kept pickup again (after a load)
+		kTraps = 97,        // client -> server, reliable: world traps spent (or a bear trap set again) in our game
+		kRemoteTraps = 98,  // server -> the others: that player's (and every kept one not theirs, to a joiner and an asker)
+		kAskTraps = 99,     // client -> server, reliable: send me every kept trap again (after a load)
+		kQuestWorld = 68,  // host -> server, reliable: its world's quests, as kQuests: passed on as the session's word (player 0)
+		kQuestResetSeen = 70,  // client -> server, reliable: our game heard the host's reset: its quest reports are of the new world now
+		kQuestReward = 74,        // client -> server, reliable: our player got a shared quest's reward in a conversation
+		kRemoteQuestReward = 75,  // server -> the others: that player's reward (never kept: a joiner gets only what comes after)
+		kMadeEffects = 100,  // client -> server -> the NPC's runner alone, reliable: our player's own enchantments' and poisons' effects on copies
+		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
+		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
+		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -108,6 +324,8 @@ namespace Protocol
 		kJumping = 1 << 3,  // in the air: jumped, or falling
 		kSwimming = 1 << 4,
 		kMounted = 1 << 5,
+		kFlying = 1 << 6,  // an NPC in flight (a dragon): its height and pitch are its own, not the ground's
+		kUnderwater = 1 << 7,  // swimming with its head under water: its pitch is the one it swims at (Gait::DivePitch)
 	};
 
 	// A player's transform and movement, sampled on the owning client.
@@ -236,8 +454,22 @@ namespace Protocol
 		std::uint32_t token = 0;
 	};
 
+	// A hand (or the quiver, or the voice) holds something the sending game could not name to this one (a form made as
+	// that game ran, or a mod's this game lacks), which is not the same as holding nothing: the one who shows it keeps
+	// its own there (NpcGear::unnamed, PlayerLooks::unnamed).
+	enum GearUnnamed : std::uint8_t
+	{
+		kRightUnnamed = 1 << 0,
+		kLeftUnnamed = 1 << 1,
+		kAmmoUnnamed = 1 << 2,
+		kAllUnnamed = kRightUnnamed | kLeftUnnamed | kAmmoUnnamed,  // the hands and the quiver
+		kVoiceUnnamed = 1 << 3,                                     // the voice too: a player's looks, an NPC's gear
+		kAllLooksUnnamed = kAllUnnamed | kVoiceUnnamed,
+	};
+
 	// What a player's character looks like, as the others' stand-in of them shows it. Form ids in the session's numbering
-	// (PluginTable): a race the reading game lacks reads 0, worn items it lacks are left out (FormTranslate.h).
+	// (PluginTable): a race the reading game lacks reads 0, worn items it lacks are left out, a held one it lacks reads 0
+	// with its unnamed bit set (FormTranslate.h).
 	struct PlayerLooks
 	{
 		std::uint32_t race = 0;  // TESRace form id; 0: not known
@@ -245,6 +477,14 @@ namespace Protocol
 		float         weight = 0.0f;  // the body's weight, 0 to 100
 		// The armor (and clothing) worn, as base form ids, at most MAX_WORN.
 		std::vector<std::uint32_t> worn;
+		// What each hand holds (a weapon, a staff, a spell, a scroll, a torch; a shield is worn armor, and the left hand
+		// names it too), the ammunition, and the voice (the shout or power the player has ready); 0: none. A two-handed
+		// object (a greatsword, a bow, a ritual spell) is the right hand's alone.
+		std::uint32_t right = 0;
+		std::uint32_t left = 0;
+		std::uint32_t ammo = 0;
+		std::uint32_t voice = 0;
+		std::uint8_t  unnamed = 0;  // GearUnnamed bits, kAllLooksUnnamed at most
 
 		[[nodiscard]] bool IsFinite() const { return std::isfinite(weight); }
 		bool operator==(const PlayerLooks&) const = default;
@@ -308,13 +548,72 @@ namespace Protocol
 		return a_known;
 	}
 
+	// An item lent with a use: its base form (in the session's numbering) and how many the user held (at most 0xFFFF).
+	struct LentItem
+	{
+		std::uint32_t base = 0;
+		std::uint16_t count = 0;
+		bool operator==(const LentItem&) const = default;
+	};
+	// The most items one use lends: what a mechanism's scripts name is a claw, a key, a gem or two.
+	inline constexpr std::size_t MAX_LENT = 16;
+
 	// A player used a mechanism: an activator such as a lever, a pull chain, a button, a rotating pillar or a claw door's
-	// keyhole. refId in the session's numbering; playerId set by the server (kRemoteActivate), none in kActivate.
+	// keyhole. refId in the session's numbering; playerId set by the server (kRemoteActivate), none in kActivate. seq is
+	// the user's game's number for the use (from 1, rising), which its effects (UseEffects) name. lent: the items the
+	// mechanism's own scripts name that the user held (a claw door's claw, a key, a soul gem), each at most once: the
+	// stand-in that makes the use in another game holds them while it does, so a script that checks what its user carries
+	// finds them there too. kind (protocol 41): kUse, a mechanism used (an activation); kTrigger, a trigger volume the user
+	// walked into (docs/DESIGN.md "Trigger areas"): the others set it off through its scripts' OnTriggerEnter, never by an
+	// activation, and it lends nothing. A use's seq and a trigger's are one count: their effects name either.
 	struct Activation
 	{
-		std::uint32_t refId = 0;
-		std::uint32_t playerId = 0;
+		enum Kind : std::uint8_t
+		{
+			kUse = 0,
+			kTrigger = 1,
+		};
+		std::uint32_t         refId = 0;
+		std::uint32_t         playerId = 0;
+		std::uint32_t         seq = 0;
+		std::vector<LentItem> lent;
+		std::uint8_t          kind = kUse;
 		bool operator==(const Activation&) const = default;
+	};
+	inline constexpr std::uint8_t ACTIVATION_KIND_MAX = Activation::kTrigger;
+
+	// What a use did near its mechanism in the user's game, one thing each: an animation event played on a reference (an
+	// activator's: the claw door's rings and its fall, a pillar's turn, a gate an activator raises), or a reference
+	// enabled or disabled (a wall that opens a hidden way, a bridge put there). atMs: when, after the use, in the user's
+	// game (at most 0xFFFF). event: the animation event's name (kAnim only; none otherwise).
+	struct UseEffect
+	{
+		enum What : std::uint8_t
+		{
+			kAnim = 0,
+			kEnable = 1,
+			kDisable = 2,
+		};
+		std::uint32_t ref = 0;
+		std::uint8_t  what = kAnim;
+		std::uint16_t atMs = 0;
+		std::string   event;
+		bool operator==(const UseEffect&) const = default;
+	};
+	inline constexpr std::uint8_t USE_EFFECT_MAX = UseEffect::kDisable;
+	inline constexpr std::size_t  MAX_USE_EFFECTS = 32;  // in one message (a use's go in as many as it takes)
+	inline constexpr std::size_t  MAX_ANIM_EVENT = 64;   // bytes of an animation event's name
+
+	// A batch of what one use did (kUseEffects from the user's game, playerId 0; kRemoteUseEffects from the server, the
+	// user's player id): the use's number (Activation::seq), its mechanism (0: one the reader lacks), and 1 to
+	// MAX_USE_EFFECTS effects, in the order they happened.
+	struct UseEffects
+	{
+		std::uint32_t          playerId = 0;
+		std::uint32_t          seq = 0;
+		std::uint32_t          mechanism = 0;
+		std::vector<UseEffect> effects;
+		bool operator==(const UseEffects&) const = default;
 	};
 
 	// The server's answer to a report it did not take (kRefRefused), to the reporter alone: every report is answered, so
@@ -357,6 +656,1448 @@ namespace Protocol
 	// The most reference states the server keeps for a session: a long evening opens a few hundred doors; past this the
 	// oldest word is not dropped, a new reference is refused (common/RefBook.h).
 	inline constexpr std::size_t MAX_REF_STATES = 16384;
+
+	// One thing about a shared quest (docs/DESIGN.md, "Quests"): a stage done, an objective's state, or the quest's end.
+	// questId is in the session's numbering (PluginTable); an entry whose quest the reading game lacks is left out of
+	// its batch (FormTranslate.h). What a stage or an objective is, is the quest's own numbering: the same in every game
+	// that has the quest.
+	struct QuestEntry
+	{
+		enum Kind : std::uint8_t
+		{
+			kStage = 0,      // stage `index` is done
+			kObjective = 1,  // objective `index` is in state `value` (RE::QUEST_OBJECTIVE_STATE: 0 dormant to 5)
+			kCompleted = 2,  // the quest is completed (index and value 0)
+			kFailed = 3,     // the quest failed (index and value 0)
+		};
+		static constexpr std::uint8_t KIND_MAX = kFailed;
+		static constexpr std::uint8_t OBJECTIVE_STATE_MAX = 5;
+
+		// In a kQuestAnswer, why the session did not take it as new (value holds it).
+		enum Answer : std::uint8_t
+		{
+			kSame = 0,     // the session had it already (nothing to pass on)
+			kBusy = 1,     // past that player's budget: report it again a little later
+			kFull = 2,     // the session keeps MAX_QUESTS quests (or MAX_QUEST_ENTRIES of this one) already
+			kRefused = 3,  // no quest (0), a runtime one, a state out of range, or not the host's to say
+		};
+		static constexpr std::uint8_t ANSWER_MAX = kRefused;
+
+		std::uint32_t questId = 0;
+		std::uint8_t  kind = kStage;
+		std::uint16_t index = 0;
+		std::uint8_t  value = 0;
+		// An objective: the quest's current stage in the game that read it, the stage its shown part holds at (a later
+		// stage's own script may withdraw it, so a game at another stage does not show it from this word). 0 otherwise.
+		std::uint16_t stage = 0;
+
+		[[nodiscard]] bool SameThing(const QuestEntry& a_other) const { return questId == a_other.questId && kind == a_other.kind && index == a_other.index; }
+		bool operator==(const QuestEntry&) const = default;
+	};
+
+	// A batch of quest entries: kQuests (a game's news, playerId 0), kQuestWorld (the host's world, its snapshot: playerId
+	// 0), kRemoteQuests (the server's word, with the player
+	// who said it; 0 for the session's word sent again: to a joiner, or after a load), kQuestAnswer (to the reporter
+	// alone; each entry's value is its QuestEntry::Answer, so an objective's state is not said).
+	struct QuestBatch
+	{
+		std::uint32_t           playerId = 0;
+		std::vector<QuestEntry> entries;
+		bool operator==(const QuestBatch&) const = default;
+	};
+
+	// The host's world is new (kQuestReset): from the host, empty; from the server, to the others and back to the host, the host's player id.
+	struct QuestReset
+	{
+		std::uint32_t playerId = 0;
+		bool operator==(const QuestReset&) const = default;
+	};
+
+	// A shared quest's reward (docs/DESIGN.md, "Quests", "Rewards"): an item our player got from nothing in a conversation
+	// for that quest, and how many. kQuestReward from the player who got it (playerId 0), kRemoteQuestReward from the
+	// server to the others (that player's id). Never kept: a game that joins later gets only rewards said after.
+	struct QuestReward
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t questId = 0;
+		std::uint32_t itemId = 0;
+		std::uint32_t count = 0;  // 1 to MAX_REWARD_COUNT
+		bool operator==(const QuestReward&) const = default;
+	};
+	inline constexpr std::uint32_t MAX_REWARD_COUNT = 1'000'000;
+
+	// One alias of a quest, a reference alias or a location alias, as the host's game holds it filled (docs/DESIGN.md,
+	// "Quests", "Runs and aliases"). aliasId is the quest's own numbering (the same in every game that has the quest);
+	// refId is a form in the session's numbering, and only with kRef (a reference) or kLoc (a location).
+	struct AliasFill
+	{
+		enum Kind : std::uint8_t
+		{
+			kEmpty = 0,    // the alias holds nothing (an optional one the quest did not fill, or one a script cleared)
+			kRef = 1,      // a reference alias that holds refId, a reference of the load order
+			kRuntime = 2,  // it holds a form the host's game made as it ran (a created alias's actor): no other game has it
+			kUnknown = 3,  // it holds a form of a plugin the reading game lacks (FormTranslate.h), or one the host's game could
+			               // not read (a location while the engine's layout is not confirmed there): that game's own pick stays
+			kLoc = 4,      // a location alias that holds refId, a location of the load order
+		};
+		static constexpr std::uint8_t KIND_MAX = kLoc;
+
+		std::uint32_t aliasId = 0;
+		std::uint32_t refId = 0;
+		std::uint8_t  kind = kEmpty;
+		bool operator==(const AliasFill&) const = default;
+	};
+
+	// A run of a quest: the host's game started a shared quest or a radiant job (a run, numbered by the host's game, never
+	// twice in its session), read the references its aliases hold (kFilled, with them; again whenever they change), or
+	// stopped a radiant job (kStopped). kQuestRun from the host (playerId 0), kRemoteQuestRun from the server (the host's
+	// player id; 0 for the session's word sent again: to a joiner, or after a load).
+	struct QuestRun
+	{
+		enum Flags : std::uint8_t
+		{
+			kFresh = 1 << 0,    // a radiant job begun (again): the quest's stages of an earlier run are not this run's
+			kFilled = 1 << 1,   // fills holds the references the quest's reference aliases hold now
+			kStopped = 1 << 2,  // the radiant job stopped: the run is over (its stages go with it)
+		};
+		static constexpr std::uint8_t FLAGS_ALL = kFresh | kFilled | kStopped;
+
+		std::uint32_t          playerId = 0;
+		std::uint32_t          questId = 0;
+		std::uint32_t          run = 0;
+		std::uint8_t           flags = 0;
+		std::vector<AliasFill> fills;  // with kFilled only, by alias id, at most MAX_ALIAS_FILLS
+		bool operator==(const QuestRun&) const = default;
+	};
+	// The most aliases a run names (a quest has a few dozen at most; the radiant trackers a few hundred, and those are
+	// untyped, never shared): past it the rest are each game's own picks.
+	inline constexpr std::size_t MAX_ALIAS_FILLS = 256;
+
+	// A line said in a player's conversation (docs/DESIGN.md, "Conversations"): one response of what the NPC they talk
+	// with says (its subtitle as the talker's game shows it, and the recording it plays), or the topic the player picked
+	// (their own line: Skyrim's player is not voiced). kLine from the talker (playerId 0), kRemoteLine from the server
+	// (the talker's player id). kEnd says the talker's line of that number ended there (the talker skipped it, or the
+	// conversation was left): a reader still playing it ends it too. Since protocol 40 also a line said near the sender's
+	// player by an NPC its game runs, out of any talk (kNear).
+	struct Line
+	{
+		enum Kind : std::uint8_t
+		{
+			kSay = 0,
+			kEnd = 1,
+		};
+		enum Speaker : std::uint8_t
+		{
+			kTalker = 0,  // the talking player themselves (the topic they picked): their stand-in says it
+			kRef = 1,     // a reference (the NPC): `speaker`, or none the reader has (0), when `name` shows who it was
+			kNear = 2,    // an NPC the sender's game runs, said near its player out of any talk (a hello, chatter, a
+			              // combat taunt, a scene's line): `speaker`; a kSay only (no end: each game ends it by its length)
+		};
+		std::uint32_t playerId = 0;
+		std::uint8_t  kind = kSay;
+		std::uint8_t  speakerKind = kRef;
+		std::uint32_t speaker = 0;   // with kRef: the reference saying it; 0 for one the reader's game lacks
+		std::uint32_t info = 0;      // the dialogue response's info (TESTopicInfo); 0: not known, or the reader lacks it
+		std::uint8_t  response = 0;  // its response number, from 1; 0: not known
+		std::uint32_t seq = 0;       // the talker's number for the line, from 1, rising; kEnd names the line it ends
+		std::string   name;          // with kRef: the speaker's name as the talker's game shows it, for a reader without it
+		std::string   text;          // with kSay: what is said, never blank
+		std::string   voice;         // with kSay: the recording's path under Data (Sound\Voice\...); empty: none
+		bool operator==(const Line&) const = default;
+	};
+	// A line's text, a speaker's name and a recording's path at most (bytes of UTF-8: a response is a sentence or three,
+	// some languages take three bytes a character; a path is at most Windows' 260 characters).
+	inline constexpr std::size_t MAX_LINE_TEXT = 1024;
+	inline constexpr std::size_t MAX_SPEAKER_NAME = 128;
+	inline constexpr std::size_t MAX_VOICE_PATH = 260;
+
+	// Our player talks with an NPC (on), said when the conversation starts and again every few seconds while it goes on,
+	// or no longer (off). The server keeps one talker for each NPC and answers each "on" with who that is (TalkAnswer).
+	struct Talk
+	{
+		std::uint32_t ref = 0;  // the NPC
+		bool          on = true;
+		bool operator==(const Talk&) const = default;
+	};
+
+	// Who talks with an NPC, to the player who asked: themselves (it is theirs), or another player (busy: their game
+	// ends its own talk with it).
+	struct TalkAnswer
+	{
+		std::uint32_t ref = 0;
+		std::uint32_t holderId = 0;
+		bool operator==(const TalkAnswer&) const = default;
+	};
+
+	// A game's clock and weather (kClock, playerId 0; kRemoteClock, the clock owner's player id). Its forms are the
+	// worldspace the sender stands in outside (0: inside, or a place the reader's game lacks) and the weather there (0:
+	// none said, or one the reader's game lacks); a reader forces no weather from a report without both.
+	struct ClockState
+	{
+		std::uint32_t playerId = 0;
+		float         gameHour = 0.0f;    // GameHour, 0 to under 24
+		float         daysPassed = 0.0f;  // GameDaysPassed: tells a long sleep from a short one, and a load from both
+		float         timeScale = 0.0f;   // TimeScale: game seconds per real second (0 stands time still)
+		std::uint32_t worldspace = 0;
+		std::uint32_t weather = 0;
+		bool operator==(const ClockState&) const = default;
+	};
+	// The most days a clock may say (a save of years of play is a few thousand) and the largest timescale (mods offer a
+	// few hundred at most): a number past either is no game's.
+	inline constexpr float MAX_DAYS_PASSED = 1.0e6f;
+	inline constexpr float MAX_TIME_SCALE = 100000.0f;
+
+	// A friend's weather magic (kWeatherAsk, playerId 0; kRemoteWeatherAsk to the clock owner, the asker's player id):
+	// set this weather under the sky of this worldspace (held: as an override, until a release), or let go of the one
+	// this player asked before (release: no forms).
+	struct WeatherAsk
+	{
+		std::uint32_t playerId = 0;
+		std::uint32_t worldspace = 0;  // the sky the asker stands under (ClockRules::SkyWorld)
+		std::uint32_t weather = 0;
+		bool          held = false;
+		bool          release = false;
+		bool operator==(const WeatherAsk&) const = default;
+	};
+
+	// The most entries in one batch (a few hundred bytes: one reliable packet).
+	inline constexpr std::size_t MAX_QUEST_BATCH = 64;
+	// The most quests the server keeps for a session (Skyrim and its DLC have about 1,400 quests; mods add more), and
+	// the most entries (stages, objectives, its end) it keeps of one quest (a quest has a few dozen stages at most).
+	// Past either, a new one is refused (kFull), never the oldest dropped.
+	inline constexpr std::size_t MAX_QUESTS = 4096;
+	inline constexpr std::size_t MAX_QUEST_ENTRIES = 512;
+
+	// One move of loot (docs/DESIGN.md, "Containers and loot"): a player took `count` of the item `itemId` from the
+	// container or body `holderId`, or put them into it; or the holder was emptied. Forms in the session's numbering; an
+	// entry whose holder or item the reading game lacks is left out of its batch (FormTranslate.h).
+	struct LootEntry
+	{
+		enum Kind : std::uint8_t
+		{
+			kTake = 0,     // `count` of the item went from the holder to the player who made the move
+			kPut = 1,      // `count` of the item went from that player into the holder
+			kEmptied = 2,  // the holder holds nothing the session shares in the sender's game (itemId 0); `count` is the
+			               // sender's ledger as of then (the first number it had not made), so a later put stays
+			kPick = 3,     // a take out of a living person's pockets (the pickpocket menu)
+			kPlant = 4,    // a put into them
+		};
+		static constexpr std::uint8_t KIND_MAX = kPlant;
+
+		[[nodiscard]] constexpr bool Pocket() const { return kind == kPick || kind == kPlant; }
+		[[nodiscard]] constexpr bool Puts() const { return kind == kPut || kind == kPlant; }
+
+		// In a kLootAnswer, why the session did not take it.
+		enum Answer : std::uint8_t
+		{
+			kBusy = 0,     // past that player's budget: report it again a little later
+			kFull = 1,     // the session's log holds MAX_LOOT_LOG moves already: it stays the reporter's game's own
+			kRefused = 2,  // no holder, no item, a runtime form, a count out of range: never taken
+		};
+		static constexpr std::uint8_t ANSWER_MAX = kRefused;
+
+		std::uint32_t number = 0;    // kRemoteLoot: the session's number for it (1 up); 0 otherwise
+		std::uint32_t playerId = 0;  // kRemoteLoot: who made it; 0 otherwise
+		std::uint32_t tag = 0;       // the reporting game's own name for the move, carried back as it was in its echo and
+		                             // its answer: the reporter knows its moves by it (a form may come back as 0)
+		std::uint32_t holderId = 0;
+		std::uint32_t itemId = 0;
+		std::uint32_t count = 0;
+		std::uint8_t  kind = kTake;
+		std::uint8_t  answer = kBusy;  // kLootAnswer only
+
+		bool operator==(const LootEntry&) const = default;
+	};
+
+	// A batch of loot moves: kLoot (a game's own, in the order made), kRemoteLoot (the session's, numbered; `ask` is the
+	// kAskLoot it answers as a catch-up, 0 for a move passed on as it came), kLootAnswer (to the reporter alone, each with
+	// its answer).
+	struct LootBatch
+	{
+		std::uint32_t          ask = 0;
+		std::vector<LootEntry> entries;
+		bool operator==(const LootBatch&) const = default;
+	};
+
+	// kAskLoot: the moves of the log `logId` from `from` on (a game's ledger: what its world holds already). A log id that
+	// is not the server's (0: none; another session's) is answered from the first move. `ask` names it (never 0): its
+	// catch-up and its end carry it, so a game tells the answer to its newest ask from the answers to the asks it made
+	// before (the server owes a game one ask at most, the newest: an older one it replaced is never answered).
+	struct LootAsk
+	{
+		std::uint32_t ask = 1;
+		std::uint64_t logId = 0;
+		std::uint32_t from = 1;
+		bool operator==(const LootAsk&) const = default;
+	};
+
+	// kLootCaughtUp: every move from `from` on has been sent for the ask `ask`; the log is `logId`, its next number `next`.
+	struct LootCaughtUp
+	{
+		std::uint32_t ask = 1;
+		std::uint64_t logId = 0;
+		std::uint32_t from = 1;
+		std::uint32_t next = 1;
+		bool operator==(const LootCaughtUp&) const = default;
+	};
+
+	// The most moves in one batch (a container's Take All is a few dozen: one or two batches).
+	inline constexpr std::size_t MAX_LOOT_BATCH = 64;
+	// The most of one item one move carries (a heap of gold is a few thousand; mods sell in the hundreds of thousands).
+	inline constexpr std::uint32_t MAX_LOOT_COUNT = 1000000;
+	// The most moves the server keeps for a session (an evening loots a few thousand); past it a new move is refused
+	// (kFull) and stays its game's own, never the oldest dropped: a game that loads asks for them by number.
+	inline constexpr std::size_t MAX_LOOT_LOG = 30000;
+
+	// ---- dropped items (protocol 11, docs/DESIGN.md "Dropped items") ------------------------------------------------
+
+	// A player gives an item by dropping it: it then lies in every game at the same spot, as each game's own copy, until
+	// one player takes it, and the server grants each item to one taker (common/DropStore.h): it moves once, never into two
+	// inventories and never into none. A dropped stack is one reference, its count the engine's 16-bit one.
+	inline constexpr std::uint32_t MAX_DROP_COUNT = 32767;
+	// A name the player gave the item (a renamed sword), in bytes of UTF-8.
+	inline constexpr std::size_t MAX_ITEM_NAME_LENGTH = 128;
+	// What a kDropRecord lists at most of each kind (the oldest forgotten past it).
+	inline constexpr std::size_t MAX_DROP_RECORD = 4096;
+	// Drops in one kDropList packet.
+	inline constexpr std::size_t MAX_DROPS_PER_PACKET = 64;
+	// The highest soul a soul gem holds (Skyrim's SOUL_LEVEL: none, petty, lesser, common, greater, grand).
+	inline constexpr std::uint8_t MAX_SOUL = 5;
+
+	// One dropped item, as its dropper's game had it: its base form and count, and what makes it that item and not a
+	// fresh one of its base (tempering, an enchantment and its charge, a poison, a soul, a name the player gave it), and
+	// where it came to rest. In a report (kReportDrop) dropId and ownerId are 0; the server sets them. A kDropPlaced with
+	// dropId 0 is a refusal, to the dropper alone: the item stays theirs, an ordinary one in their world.
+	struct DroppedItem
+	{
+		std::uint32_t dropId = 0;
+		std::uint32_t ownerId = 0;
+		std::uint64_t nonce = 0;            // the dropper's game's own number for it (DropRecord::made); never 0
+		std::uint32_t base = 0;             // a base form: weapon, armor, ammo, potion, ingredient, misc, soul gem, scroll, torch
+		std::uint32_t count = 1;            // 1 .. MAX_DROP_COUNT
+		float         health = -1.0f;       // a tempered weapon's or armor's (above 1); -1: none
+		std::uint32_t enchantment = 0;      // an enchantment of a plugin's on the item itself (not its base's); 0: none
+		std::uint16_t enchantmentMax = 0;   // ... and the charge it holds at most
+		float         charge = -1.0f;       // a weapon's charge left; -1: none (full, or no enchantment)
+		std::uint32_t poison = 0;           // a poison on a weapon; 0: none
+		std::uint32_t poisonCount = 0;      // ... and the hits it has left (at most 65535)
+		std::uint8_t  soul = 0;             // a soul gem's soul, 0 (none) .. MAX_SOUL
+		std::string   name;                 // a name the player gave it; empty: the game's own
+		std::uint32_t cell = 0;             // interior cell form ID, or 0 when outside
+		std::uint32_t worldspace = 0;       // worldspace form ID, or 0 when inside
+		float         x = 0, y = 0, z = 0;  // where it came to rest
+		float         angle = 0;            // its heading there (radians)
+		std::uint32_t takerId = 0;          // in the server's book only (never sent): who took it
+
+		bool operator==(const DroppedItem&) const = default;
+	};
+
+	// kClaimDrop. kTake: the sender's player pressed Take on its copy; the server grants it to the first who asks (kDropGone
+	// naming them), and answers a later one with who has it. kGiveBack: a grant the sender's game could not finish (its
+	// copy gone, a load first): it lies there again for anyone.
+	//
+	// A new drop is offered to its dropper's game alone (kDropPlaced), and lies there for the others only once that game
+	// has taken the item it dropped out of its world: kPlaced says it has. kKept: its player picked the item up again
+	// before the offer came, so it never lay anywhere. An offer that is neither goes when its dropper leaves. So nobody
+	// can take an item that is still in its dropper's world.
+	enum class DropClaim : std::uint8_t
+	{
+		kTake = 0,
+		kGiveBack = 1,
+		kPlaced = 2,
+		kKept = 3,
+	};
+
+	struct ClaimDrop
+	{
+		std::uint32_t dropId = 0;
+		DropClaim     op = DropClaim::kTake;
+
+		bool operator==(const ClaimDrop&) const = default;
+	};
+
+	// kDropGone: the item no longer lies anywhere. takerId: the player it was granted to (their game takes it now; every
+	// other game removes its copy), or 0: it is back with its owner (they left, or their world holds it again).
+	struct DropGone
+	{
+		std::uint32_t dropId = 0;
+		std::uint32_t takerId = 0;
+
+		bool operator==(const DropGone&) const = default;
+	};
+
+	// kDropRecord: what the sender's world holds of the session's drops, as its save had it (the co-save) and its play
+	// since: the drops it made (by nonce) and the ones it took (by drop ID), in sessionId (the welcome's; 0 or another:
+	// its save has no record of this session, so is from before any of it). The server makes the session agree
+	// (DropStore::Reconcile): a drop of theirs not listed is back in their world (a save from before they dropped it), so
+	// it is withdrawn; one they took and don't list isn't in their world (a save from before they took it), so it lies
+	// there again. Answered with kDropList.
+	struct DropRecord
+	{
+		std::uint64_t              sessionId = 0;
+		std::vector<std::uint64_t> made;
+		std::vector<std::uint32_t> taken;
+
+		bool operator==(const DropRecord&) const = default;
+	};
+
+	// kDropList: the items lying in the session, in packets; the last has last set. A game removes its copies of any not
+	// listed by then.
+	struct DropList
+	{
+		bool                     last = true;
+		std::vector<DroppedItem> drops;
+
+		bool operator==(const DropList&) const = default;
+	};
+
+	// ---- faces (docs/DESIGN.md, "Players": "Its face") --------------------------------
+	// A player's face, as the others' stand-in of them shows it: what the game builds a character's head from. Form ids in
+	// the session's numbering: a head part the reading game lacks is left out (partTypes still says the sender had one
+	// of its kind, so the stand-in keeps the preset's there rather than show none), a colour form it lacks reads 0 (the
+	// colour itself is in hairRgb), a complexion or skin it lacks reads 0 (the preset's then).
+
+	inline constexpr std::size_t MAX_FACE_HEAD_PARTS = 32;  // a character has about seven (TESNPC's numHeadParts is a byte)
+	inline constexpr std::size_t MAX_FACE_TINTS = 64;       // a race has about forty tint masks
+	inline constexpr std::size_t FACE_MORPHS = 19;          // TESNPC::FaceData::Morphs::kTotal
+	inline constexpr std::size_t FACE_PRESETS = 4;          // TESNPC::FaceData::Parts::kTotal (nose, unknown, eyes, mouth)
+	inline constexpr std::uint8_t HEAD_PART_TYPES = 7;      // BGSHeadPart::HeadPartType: misc, face, eyes, hair, facial hair, scar, brows
+	inline constexpr std::uint8_t TINT_TYPES = 15;          // TintMask::Type: freckles ... dirt
+	// FaceData's own "not set" (its kDefault): a slider or a preset part the character never had one for.
+	inline constexpr std::uint32_t FACE_UNSET = 0x7F7FFFFF;
+
+	// A colour as four bytes: red, green, blue, alpha (lowest byte first).
+	[[nodiscard]] constexpr std::uint32_t PackColor(std::uint8_t a_r, std::uint8_t a_g, std::uint8_t a_b, std::uint8_t a_a)
+	{
+		return static_cast<std::uint32_t>(a_r) | (static_cast<std::uint32_t>(a_g) << 8) | (static_cast<std::uint32_t>(a_b) << 16) | (static_cast<std::uint32_t>(a_a) << 24);
+	}
+
+	// One tint layer (makeup, war paint, the skin tone, dirt...): which of the race's tint masks (its index, and the hash
+	// of its texture's path, so a race a mod renumbered still finds the same mask: FaceRules::TintIndexFor), its colour and
+	// how strongly it is laid on.
+	struct FaceTint
+	{
+		std::uint16_t index = 0;  // the race's tint mask index (TINI)
+		std::uint32_t path = 0;   // FaceRules::PathHash of the mask's texture
+		std::uint32_t color = 0;  // PackColor
+		std::uint8_t  value = 0;  // 0 to 100 (TINV)
+		std::uint8_t  type = 0;   // TintMask::Type, below TINT_TYPES
+		bool operator==(const FaceTint&) const = default;
+	};
+
+	struct PlayerFace
+	{
+		std::uint32_t              race = 0;  // the race the face is for: applied only to a stand-in of that race and sex
+		bool                       female = false;
+		std::vector<std::uint32_t> headParts;      // BGSHeadPart ids, at most MAX_FACE_HEAD_PARTS
+		std::uint8_t               partTypes = 0;  // bit n: the sender's character has a head part of type n
+		std::uint32_t              hairColor = 0;  // a BGSColorForm id (0: none, or one the reader lacks)
+		std::uint32_t              hairRgb = 0;    // its colour (PackColor): for a colour form the reader lacks, or a runtime one
+		std::uint32_t              faceDetails = 0;  // the complexion: a BGSTextureSet id
+		std::uint32_t              skin = 0;         // the body's skin: a TESObjectARMO id (0: the race's)
+		float                      height = 1.0f;
+		std::array<float, FACE_MORPHS>          morphs{};   // FaceData's sliders (any finite value, FACE_UNSET's bits too)
+		std::array<std::uint32_t, FACE_PRESETS> presets{};  // FaceData's preset parts (signed; FACE_UNSET: not set)
+		std::vector<FaceTint>      tints;         // at most MAX_FACE_TINTS
+		std::uint32_t              bodyTint = 0;  // the skin tone (PackColor)
+
+		bool operator==(const PlayerFace&) const = default;
+	};
+
+	// Another player's face, as the server passes it on.
+	struct RemoteFace
+	{
+		std::uint32_t playerId = 0;
+		PlayerFace    face;
+		bool operator==(const RemoteFace&) const = default;
+	};
+
+	// A preset part a reader may set: not set, none (-1), or one of the 64 a race can offer (its morph flags are 32 bits;
+	// twice that to spare). Any other number is refused: the engine indexes its race's variants by it.
+	[[nodiscard]] constexpr bool FacePresetOk(std::uint32_t a_value)
+	{
+		const auto v = static_cast<std::int32_t>(a_value);
+		return a_value == FACE_UNSET || (v >= -1 && v < 64);
+	}
+
+	// ---- NPCs (docs/DESIGN.md, "NPCs") ----------------------------------------------
+	// Each NPC near a player is run by one game, its AI included; the others show a copy of it, moved by the runner's
+	// states, its graph's events and its gear. The server keeps who runs each (common/NpcBook.h).
+
+	// At most this many claims in one kNpcClaims, states in one kNpcStates (a batch of about 1 KB, so one lost packet
+	// loses little), events in one kNpcActions, and NPCs run in a session at once (the server refuses claims past it).
+	inline constexpr std::size_t MAX_NPC_CLAIMS = 128;
+	inline constexpr std::size_t MAX_NPC_STATES = 20;
+	inline constexpr std::size_t MAX_NPC_ACTIONS = 64;
+	inline constexpr std::size_t MAX_NPCS = 4096;
+	// A graph event's name: Skyrim's are short ("attackStart", "bowAttackStart", "FlyStartCruise").
+	inline constexpr std::size_t MAX_EVENT_NAME = 48;
+
+	// An NPC as every game names it. spawner 0: a reference of the load order (id in the session's numbering: two games
+	// that both have it agree on it). Else id is a reference that player's game made as it ran (FF: a summoned atronach,
+	// a conjured familiar), which no other game has: the others place a copy of it from its base, and only that player's
+	// game ever runs it. Never 0.
+	struct NpcKey
+	{
+		std::uint32_t id = 0;
+		std::uint32_t spawner = 0;
+
+		[[nodiscard]] bool IsSpawn() const { return spawner != 0; }
+		auto operator<=>(const NpcKey&) const = default;
+	};
+
+	enum class ClaimWhy : std::uint8_t
+	{
+		kHave = 0,      // loaded here and nobody runs it: ours if nobody else has asked first
+		kFight = 1,     // our player fights or talks to it: ours unless it changed hands or its runner fought it lately
+		kRelease = 2,   // we let go of it (unloaded here, or our player went far): someone else's to claim
+		kFollower = 3,  // it follows our player: ours, unless it also follows its runner's player
+	};
+	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 4;
+
+	struct NpcClaim
+	{
+		NpcKey   key;
+		ClaimWhy why = ClaimWhy::kHave;
+		bool operator==(const NpcClaim&) const = default;
+	};
+
+	struct NpcClaims
+	{
+		std::vector<NpcClaim> claims;
+		bool operator==(const NpcClaims&) const = default;
+	};
+
+	// owner 0: nobody runs it now.
+	struct NpcOwner
+	{
+		NpcKey        key;
+		std::uint32_t owner = 0;
+		bool operator==(const NpcOwner&) const = default;
+	};
+
+	// full: every NPC someone runs (a joiner's first): a game forgets owners the list doesn't name. Else changes only.
+	struct NpcOwners
+	{
+		bool                  full = false;
+		std::vector<NpcOwner> owners;
+		bool operator==(const NpcOwners&) const = default;
+	};
+
+	// The values an NPC's graph is fed from its movement besides Speed and Direction (the engine's graph data channels:
+	// ActorTurnDeltaChannel, ActorPitchDeltaChannel, ActorTargetSpeedChannel), as its runner's graph had them. A copy's AI
+	// never runs, so its movement feeds it none of them; a flyer's graph blends its flight by them (banking, climbing,
+	// diving, flapping or gliding: docs/DESIGN.md, "Dragons"). TurnDelta and PitchDelta in thousandths (the graph's own
+	// units), TargetSpeed in whole units per second; all 0 for an NPC whose race does not fly (its copy's graph keeps the
+	// engine's). crash: the NPC died flying and its body still falls or slides (NpcRules::Crash): its runner goes on
+	// sending where it is, and every copy follows it there before it dies.
+	struct NpcGraph
+	{
+		std::int16_t turnDelta = 0;
+		std::int16_t pitchDelta = 0;
+		std::int16_t targetSpeed = 0;
+		bool         crash = false;
+
+		bool operator==(const NpcGraph&) const = default;
+	};
+
+	inline constexpr float GRAPH_DELTA_SCALE = 1000.0f;
+	inline constexpr float GRAPH_SPEED_SCALE = 1.0f;
+
+	[[nodiscard]] inline std::int16_t PackGraphValue(float a_value, float a_scale)
+	{
+		if (!std::isfinite(a_value)) {
+			return 0;
+		}
+		return static_cast<std::int16_t>(std::clamp(std::lround(a_value * a_scale), -32767L, 32767L));
+	}
+	[[nodiscard]] inline float UnpackGraphValue(std::int16_t a_value, float a_scale)
+	{
+		return static_cast<float>(a_value) / a_scale;
+	}
+
+	// One NPC's state: base is the NPC its game made it of (its leveled pick's, for one placed from a leveled list; 0
+	// when not known), which a spawn's copy is placed from and a copy's look is checked against. state.sequence counts
+	// that NPC's states.
+	struct NpcState
+	{
+		NpcKey        key;
+		std::uint32_t base = 0;
+		PlayerState   state;
+		NpcGraph      graph;
+		bool operator==(const NpcState&) const = default;
+	};
+
+	// runner: 0 from a game; the server names the game that sent them.
+	struct NpcStates
+	{
+		std::uint32_t         runner = 0;
+		std::vector<NpcState> npcs;
+		bool operator==(const NpcStates&) const = default;
+	};
+
+	// A stagger's size and way, as the graph that took it held them when it did (its staggerMagnitude, 0 to
+	// STAGGER_MOST in 255 steps, and its staggerDirection, a share of a turn from the way the actor faces, in 256 steps):
+	// set on the actor that plays the stagger again, so it plays as big and the same way (game/ReactionRules.h packs them).
+	inline constexpr float STAGGER_MOST = 2.0f;
+
+	struct Stagger
+	{
+		std::uint8_t magnitude = 0;
+		std::uint8_t direction = 0;
+		bool operator==(const Stagger&) const = default;
+	};
+
+	// An event its runner's graph took, when (the runner's clock, as PlayerState::sentMs), for a copy to play at the
+	// same point of its states.
+	struct NpcAction
+	{
+		NpcKey        key;
+		std::uint32_t sentMs = 0;
+		std::string   event;
+		std::optional<Stagger> stagger;  // a stagger's: its size and way
+		bool operator==(const NpcAction&) const = default;
+	};
+
+	struct NpcActions
+	{
+		std::uint32_t          runner = 0;
+		std::vector<NpcAction> actions;
+		bool operator==(const NpcActions&) const = default;
+	};
+
+	// An item an NPC wears: its base form and the body slots it covers (BGSBipedObjectForm's mask), so that a game whose
+	// copy lacks the form still knows which of the copy's own items it stands for.
+	struct WornItem
+	{
+		std::uint32_t id = 0;
+		std::uint32_t slots = 0;
+		bool operator==(const WornItem&) const = default;
+		auto operator<=>(const WornItem&) const = default;
+	};
+
+	// What an NPC wears (armor, at most MAX_WORN) and holds: each hand's weapon, spell, shield or torch, its ammunition,
+	// and its voice (the shout or power it has ready); 0 for none. unnamedSlots: the body slots of worn items left out
+	// (none named to this game), so a copy keeps what it wears there.
+	struct NpcGear
+	{
+		std::uint32_t         runner = 0;
+		NpcKey                key;
+		std::vector<WornItem> worn;
+		std::uint32_t         right = 0;
+		std::uint32_t         left = 0;
+		std::uint32_t         ammo = 0;
+		std::uint32_t         voice = 0;
+		std::uint8_t          unnamed = 0;  // GearUnnamed bits, kAllLooksUnnamed at most
+		std::uint32_t         unnamedSlots = 0;
+		bool operator==(const NpcGear&) const = default;
+	};
+
+	// ---- NPC health and deaths (docs/DESIGN.md, "NPC health and deaths") ----
+	// The game that runs an NPC is the truth of its health. A player's hit on a copy goes to that game as a numbered
+	// request, the share of the copy's most health it took (so the hits to kill are as many in every game, however each
+	// game rolled the NPC's level), and ends in exactly one answer: applied, or refused and why. The runner says the
+	// NPC's health as a share of its most, and its death; only the runner's death counts, once.
+
+	// At most this many hits, answers, healths and deaths in one message (a full list of deaths to a joiner: MAX_NPCS).
+	inline constexpr std::size_t MAX_NPC_HITS = 64;
+	inline constexpr std::size_t MAX_NPC_HEALTHS = 128;
+
+	// A share of an NPC's most health, as one is sent: a number from 0 to 1.
+	[[nodiscard]] inline bool IsShare(float a_value)
+	{
+		return std::isfinite(a_value) && a_value >= 0.0f && a_value <= 1.0f;
+	}
+
+	enum NpcHitFlags : std::uint8_t
+	{
+		kHitPower = 1 << 0,     // a power attack
+		kHitSneak = 1 << 1,     // a sneak attack
+		kHitBash = 1 << 2,      // a bash (shield or weapon)
+		kHitSpell = 1 << 3,     // a spell, a staff, a scroll or an enchantment's effect
+		kHitKilling = 1 << 4,   // it brought the copy to nothing: the NPC dies of it
+		kHitKillMove = 1 << 5,  // a kill move (the copy died in our player's paired animation)
+		kHitScript = 1 << 6,    // a kill of the copy no blow explains (a script's Kill or KillEssential, the console's kill):
+		                        // the NPC dies of it where it is not essential, else only with kHitEssential (refused otherwise:
+		                        // Skyrim alone only knocks it down); its killer is the hitter's player with kHitKilling, else none
+		kHitEssential = 1 << 7, // with kHitScript only: a KillEssential (the copy was essential here until the kill): it dies
+		                        // even where it is essential
+		kHitAllFlags = kHitPower | kHitSneak | kHitBash | kHitSpell | kHitKilling | kHitKillMove | kHitScript | kHitEssential,
+	};
+
+	// seq counts the hitter's hits for the session (from 1), so each answer names the one it answers.
+	struct NpcHit
+	{
+		NpcKey        key;
+		std::uint32_t seq = 0;
+		float         share = 0;  // of the copy's most health
+		std::uint8_t  flags = 0;  // NpcHitFlags
+		bool operator==(const NpcHit&) const = default;
+	};
+
+	// hitter: 0 from a game; the server names the player who hit.
+	struct NpcHits
+	{
+		std::uint32_t       hitter = 0;
+		std::vector<NpcHit> hits;
+		bool operator==(const NpcHits&) const = default;
+	};
+
+	// A copy's hit reaction our player caused here (our blow staggered it, our block made it recoil, our blow landed on
+	// its block), for the NPC's runner to play on its NPC: the graph event, and a stagger's size and way. The runner
+	// plays only reactions (game/ReactionRules.h), so a name that is none is refused there, not here.
+	inline constexpr std::size_t MAX_NPC_REACTIONS = 16;
+
+	struct NpcReaction
+	{
+		NpcKey                 key;
+		std::string            event;
+		std::optional<Stagger> stagger;
+		bool operator==(const NpcReaction&) const = default;
+	};
+
+	// player: 0 from a game; the server names the player whose blow or block it was.
+	struct NpcReactions
+	{
+		std::uint32_t            player = 0;
+		std::vector<NpcReaction> reactions;
+		bool operator==(const NpcReactions&) const = default;
+	};
+
+	enum class HitVerdict : std::uint8_t
+	{
+		kApplied = 0,  // the runner took it off its NPC (share: the NPC's health after)
+		kNobody = 1,   // nobody runs it (the server's answer)
+		kYours = 2,    // the hitter runs it now: what its copy took stands (the server's answer)
+		kDead = 3,     // dead for the session (the server's answer), or dead in the runner's game
+		kNotHere = 4,  // the runner has no such NPC loaded, or no longer runs it
+		kBusy = 5,     // past the hitter's budget (the server's answer)
+	};
+	inline constexpr std::uint8_t HIT_VERDICT_COUNT = 6;
+
+	struct NpcHitAnswer
+	{
+		NpcKey        key;
+		std::uint32_t hitter = 0;
+		std::uint32_t seq = 0;
+		HitVerdict    verdict = HitVerdict::kApplied;
+		float         share = 0;  // kApplied: the NPC's health after it, as a share of its most; else 0
+		bool operator==(const NpcHitAnswer&) const = default;
+	};
+
+	struct NpcHitAnswers
+	{
+		std::vector<NpcHitAnswer> answers;
+		bool operator==(const NpcHitAnswers&) const = default;
+	};
+
+	struct NpcHealth
+	{
+		NpcKey key;
+		float  share = 1;  // of its most health, more than 0: a dead NPC's is its death
+		bool operator==(const NpcHealth&) const = default;
+	};
+
+	// runner: 0 from a game, and on the list the server sends a joiner; the server names the runner.
+	struct NpcHealths
+	{
+		std::uint32_t          runner = 0;
+		std::vector<NpcHealth> npcs;
+		bool operator==(const NpcHealths&) const = default;
+	};
+
+	enum NpcDeathFlags : std::uint8_t
+	{
+		kDeathKillMove = 1 << 0,  // it died in a kill move
+		kDeathAllFlags = kDeathKillMove,
+	};
+
+	// killer: the player whose hit killed it (0: no player's, or not known).
+	struct NpcDeath
+	{
+		NpcKey        key;
+		std::uint32_t killer = 0;
+		std::uint8_t  flags = 0;  // NpcDeathFlags
+		bool operator==(const NpcDeath&) const = default;
+	};
+
+	// full: the session's every dead NPC (a joiner's first). runner: as NpcHealths'.
+	struct NpcDeaths
+	{
+		std::uint32_t         runner = 0;
+		bool                  full = false;
+		std::vector<NpcDeath> deaths;
+		bool operator==(const NpcDeaths&) const = default;
+	};
+
+	// ---- a player's actions (docs/DESIGN.md, "Players") ----
+	// Each event a player's animation graph takes (an attack, a power attack, a block, a bash, a bow drawn and let go, a
+	// cast from either hand, a shout, a weapon drawn or put away), as its game sent it to the graph, for the others'
+	// stand-in of that player to play at the moment it is drawn at (StateBuffer). No form in them: names only. The walk's
+	// own events are not sent (each game works those out from the states, Gait.h).
+
+	// At most this many events in one message (a game sends what a tick heard; a burst waits for the next).
+	inline constexpr std::size_t MAX_PLAYER_ACTIONS = 32;
+
+	struct PlayerAction
+	{
+		std::uint32_t sentMs = 0;  // the sender's clock when its graph took it (PlayerState::sentMs's clock; 0: not known)
+		std::string   event;
+		std::optional<Stagger> stagger;  // a stagger's: its size and way
+		bool operator==(const PlayerAction&) const = default;
+	};
+
+	struct PlayerActions
+	{
+		std::vector<PlayerAction> actions;
+		bool operator==(const PlayerActions&) const = default;
+	};
+
+	struct RemoteActions
+	{
+		std::uint32_t             playerId = 0;
+		std::vector<PlayerAction> actions;
+		bool operator==(const RemoteActions&) const = default;
+	};
+
+	// ---- riding (docs/DESIGN.md, "Riding") ----
+	// Who rides what: a player on their horse, an NPC on its mount. A game says its own player's ride and the rides of the
+	// NPCs it runs, each time one changes; the server passes on only a player's own and an NPC's runner's
+	// (common/RideBook.h) and keeps them for whoever joins after.
+
+	// At most this many rides in one message (a joiner's full list is sent in as many as it takes).
+	inline constexpr std::size_t MAX_RIDES = 64;
+
+	// One rider and its mount. player != 0: that player rides (from a game: its own id, which the server checks); else
+	// rider is the NPC that rides. mount: what it rides (id 0 on a reader's side: a mount that game lacks, so it shows the
+	// rider on foot). on false: it got off.
+	struct Ride
+	{
+		std::uint32_t player = 0;
+		NpcKey        rider;
+		NpcKey        mount;
+		bool          on = false;
+		bool operator==(const Ride&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the game that sent them (0 on a joiner's list). full: the first of a
+	// joiner's list: a game forgets every ride it knew before it.
+	struct Rides
+	{
+		std::uint32_t     sender = 0;
+		bool              full = false;
+		std::vector<Ride> rides;
+		bool operator==(const Rides&) const = default;
+	};
+
+	// ---- projectiles (docs/DESIGN.md, "Projectiles") ----
+	// Every projectile a player or an NPC launches in its own game (an arrow, a bolt, a spell's of any type, a shout's, a
+	// staff's), said as it leaves: what it is, from where, which way and how strong. Every other game launches the same
+	// from the actor that shows the shooter there (a friend's stand-in, an NPC's copy), at the moment that actor is drawn
+	// at. Only the shooter's game deals what its shot hits: a stand-in's launch deals nothing, as its blows do not, and a
+	// copy's deals what its game runs, as its blows do.
+
+	// At most this many shots in one message (a game sends what a tick saw; a burst waits for the next).
+	inline constexpr std::size_t MAX_SHOTS = 32;
+
+	// What kind of projectile it is, by its record's type (BGSProjectile's): the developer channel and the rig count them
+	// by kind, and a game ends the ones it launched by it (an arrow that stuck, a rune that lies).
+	enum class ShotKind : std::uint8_t
+	{
+		kOther = 0,
+		kArrow = 1,    // arrows and crossbow bolts
+		kMissile = 2,  // a fire-and-forget spell's bolt or ball
+		kLobber = 3,   // lobbed: a rune
+		kBeam = 4,     // lightning
+		kFlame = 5,    // a flame stream (Flames, a dragon's breath)
+		kCone = 6,     // a cone (Unrelenting Force)
+		kBarrier = 7,  // a wall
+	};
+	inline constexpr std::uint8_t SHOT_KIND_COUNT = 8;
+
+	enum ShotFlags : std::uint8_t
+	{
+		kShotDual = 1 << 0,  // dual cast: its model's scale and its power are the dual cast's
+		kShotHeld = 1 << 1,  // a concentration spell's: one of a stream while the cast is held
+	};
+	inline constexpr std::uint8_t kShotAllFlags = kShotDual | kShotHeld;
+
+	// A magic caster's hand (MagicSystem::CastingSource's numbers): left, right, other (the voice), instant.
+	inline constexpr std::uint8_t SHOT_SOURCE_COUNT = 4;
+
+	// One projectile. player != 0: that player's (from a game: its own id, which the server checks); else npc, the NPC that
+	// launched it (its runner's word). projectile: its record (a form the reader lacks leaves the shot out). weapon, ammo,
+	// spell (a spell, a scroll, a staff's enchantment, a shout's spell), enchant and poison (an arrow's): its sources, 0
+	// when none or one the reader lacks. pitch and heading: the angles it left at (radians, the game's angle x and z).
+	// power: a bow's draw (1: full) or a spell's power; scale: its model's (a dual cast's is larger).
+	struct Shot
+	{
+		std::uint32_t player = 0;
+		NpcKey        npc;
+		std::uint32_t sentMs = 0;
+		std::uint32_t projectile = 0;
+		std::uint32_t weapon = 0;
+		std::uint32_t ammo = 0;
+		std::uint32_t spell = 0;
+		std::uint32_t enchant = 0;
+		std::uint32_t poison = 0;
+		ShotKind      kind = ShotKind::kOther;
+		std::uint8_t  source = 0;
+		std::uint8_t  flags = 0;
+		float         x = 0, y = 0, z = 0;
+		float         pitch = 0, heading = 0;
+		float         power = 1.0f;
+		float         scale = 1.0f;
+		bool operator==(const Shot&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the game that sent them.
+	struct Shots
+	{
+		std::uint32_t     sender = 0;
+		std::vector<Shot> shots;
+		bool operator==(const Shots&) const = default;
+	};
+
+	// ---- furniture (docs/DESIGN.md, "Furniture") ----
+	// Who sits, lies, leans or works in what: a player in a chair, a bed or at a crafting station, an NPC at its work spot
+	// or a dragon on its perch. A game says its own player's and those of the NPCs it runs, each time one changes; the
+	// server passes on only a player's own and an NPC's runner's (common/SitBook.h) and keeps them for whoever joins after.
+
+	// At most this many in one message (a joiner's full list is sent in as many as it takes).
+	inline constexpr std::size_t MAX_SITS = 48;
+
+	// What the furniture is used for, as the sender's game has it (its sit or sleep state, the furniture's flags and its
+	// bench type): every kind is shown the same way (the engine's own way in); the kind is for the log, the developer
+	// channel and the rig.
+	enum class SitKind : std::uint8_t
+	{
+		kSit = 0,    // a chair, a bench, a stool, a throne
+		kSleep = 1,  // a bed, a bedroll, a coffin
+		kLean = 2,   // a railing, a wall, a counter
+		kWork = 3,   // a crafting station (forge, anvil, grindstone, workbench, tanning rack, smelter, alchemy, enchanting,
+		             // cooking pot) or a work spot (a chopping block, an ore vein, a mill)
+		kPerch = 4,  // a dragon's perch
+	};
+	inline constexpr std::uint8_t SIT_KIND_COUNT = 5;
+
+	// A furniture marker that is not known (the sender's game named none).
+	inline constexpr std::uint8_t NO_MARKER = 0xFF;
+
+	// One actor in one piece of furniture. player != 0: that player (from a game: its own id, which the server checks);
+	// else rider is the NPC. furniture: the reference (0: one that is not of the load order, a runtime one, or one the
+	// reader lacks), base: its record (0: one the reader lacks), x y z: where it stands in the sender's world, to find a
+	// runtime one, or one the reader lacks, by its base and place. marker: which of its markers (NO_MARKER: unknown).
+	// on false: it got up (it names no furniture then).
+	struct Sit
+	{
+		std::uint32_t player = 0;
+		NpcKey        rider;
+		std::uint32_t furniture = 0;
+		std::uint32_t base = 0;
+		float         x = 0, y = 0, z = 0;
+		std::uint8_t  marker = NO_MARKER;
+		SitKind       kind = SitKind::kSit;
+		bool          on = false;
+		bool operator==(const Sit&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the game that sent them (0 on a joiner's list). full: the first of a
+	// joiner's list: a game forgets every sit it knew before it.
+	struct Sits
+	{
+		std::uint32_t    sender = 0;
+		bool             full = false;
+		std::vector<Sit> sits;
+		bool operator==(const Sits&) const = default;
+	};
+
+	// ---- paired animations (docs/DESIGN.md, "Kill moves and paired animations") ----
+	// A paired animation is one the engine plays on two actors at once, the second placed against the first: every kill
+	// move (a weapon's, a sneak kill, an unarmed one, a creature's, a dragon's, a werewolf's or a vampire lord's) and a
+	// vampire's feeding. The game that runs the actor that begins one (its player, or an NPC it runs) says it once; every
+	// other game plays the same pair on the actors that show both there. The server passes on only a player's own and an
+	// NPC's runner's.
+
+	// At most this many in one message (a game sends what a tick saw).
+	inline constexpr std::size_t MAX_PAIRS = 16;
+
+	enum PairFlags : std::uint8_t
+	{
+		kPairKill = 1 << 0,   // a kill move: the second actor dies of it (in the game that runs it)
+		kPairSneak = 1 << 1,  // begun sneaking (a sneak kill)
+	};
+	inline constexpr std::uint8_t kPairAllFlags = kPairKill | kPairSneak;
+
+	// One side of a pair: a player (player != 0; the attacker, from a game, is its own player, which the server checks),
+	// or an NPC (npc.id != 0) as the session names it.
+	struct PairSide
+	{
+		std::uint32_t player = 0;
+		NpcKey        npc;
+		bool operator==(const PairSide&) const = default;
+	};
+
+	// One paired animation. attacker: the actor that began it (the idle is played on it); victim: the one placed against
+	// it. idle: its idle record (0: one the reader lacks, found by its event then); event: the idle's animation event (how
+	// a game finds the idle when the record is none, and what the log and the rig say). x y z heading: where the attacker
+	// began it, in the sender's world.
+	struct Pair
+	{
+		PairSide      attacker;
+		PairSide      victim;
+		std::uint32_t sentMs = 0;
+		std::uint32_t idle = 0;
+		std::string   event;
+		std::uint8_t  flags = 0;
+		float         x = 0, y = 0, z = 0;
+		float         heading = 0;
+		bool operator==(const Pair&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the game that sent them.
+	struct Pairs
+	{
+		std::uint32_t     sender = 0;
+		std::vector<Pair> pairs;
+		bool operator==(const Pairs&) const = default;
+	};
+
+	[[nodiscard]] inline bool PairSideHolds(const PairSide& a_side)
+	{
+		return a_side.player != 0 ? a_side.npc == NpcKey{} : a_side.npc.id != 0;
+	}
+
+	// Whether a pair can be: each side one actor, not the same one twice, an event of printable text, known flags, a place
+	// a game can hold and a heading within a turn either way.
+	[[nodiscard]] inline bool PairHolds(const Pair& a_pair)
+	{
+		const bool sides = PairSideHolds(a_pair.attacker) && PairSideHolds(a_pair.victim) && !(a_pair.attacker == a_pair.victim);
+		const bool event = !a_pair.event.empty() && a_pair.event.size() <= MAX_EVENT_NAME &&
+		                   std::ranges::none_of(a_pair.event, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; });
+		return sides && event && (a_pair.flags & ~kPairAllFlags) == 0 && InWorld(a_pair.x) && InWorld(a_pair.y) && InWorld(a_pair.z) &&
+		       std::isfinite(a_pair.heading) && std::fabs(a_pair.heading) <= 7.0f;
+	}
+
+	// ---- knockdowns (docs/DESIGN.md, "Knockdowns") ----
+	// A living actor knocked down or ragdolled: pushed (Unrelenting Force, an explosion, a giant's or a mammoth's blow, a
+	// power bash's knockdown, a fall) or paralysed (a spell, a poison, Ice Form). The game that runs it (its player's, an
+	// NPC's runner) says it as it goes down and as it gets up; every other game knocks the actor that shows it there the
+	// same way and keeps it down until it gets up. A knock a game gives a copy of an NPC another game runs is asked of that
+	// runner, which knocks its NPC the same way (and then says it as its own); a paralysis asked holds the runner's NPC
+	// until the asker says its copy's paralysis is over (an ask-up).
+
+	// At most this many in one message (a game sends what a tick saw).
+	inline constexpr std::size_t MAX_KNOCKS = 32;
+	// u/s: the fastest launch a knock says (a giant's club sends one flying at a few thousand).
+	inline constexpr float MAX_KNOCK_SPEED = 8000.0f;
+
+	enum class KnockPhase : std::uint8_t
+	{
+		kDown = 1,  // knocked down: where it began, its launch
+		kUp = 2,    // getting up: where it rests
+		kAsk = 3,   // a knock a game gave a copy, to the NPC's runner: where it began, its launch
+		kAskUp = 4,  // the paralysis a game asked is over on its copy, to the NPC's runner: let its NPC up (no launch)
+	};
+
+	// An ask or an ask-up: to the NPC's runner alone.
+	[[nodiscard]] constexpr bool KnockToRunner(KnockPhase a_phase)
+	{
+		return a_phase == KnockPhase::kAsk || a_phase == KnockPhase::kAskUp;
+	}
+
+	enum class KnockKind : std::uint8_t
+	{
+		kPush = 0,       // thrown or fallen: a launch (maybe none: a fall in place)
+		kParalysis = 1,  // paralysed: falls where it stands, down until its paralysis ends
+	};
+
+	// One knock. actor: a player (player != 0: the sender's own, which the server checks) or an NPC (npc.id != 0) as the
+	// session names it. x y z: where it began (down, ask) or where it rests (up), in the sender's world; vx vy vz: its
+	// launch, u/s (down, ask; none for an up).
+	struct Knock
+	{
+		PairSide      actor;
+		std::uint32_t sentMs = 0;
+		KnockPhase    phase = KnockPhase::kDown;
+		KnockKind     kind = KnockKind::kPush;
+		float         x = 0, y = 0, z = 0;
+		float         vx = 0, vy = 0, vz = 0;
+		bool operator==(const Knock&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the game that sent them.
+	struct Knocks
+	{
+		std::uint32_t      sender = 0;
+		std::vector<Knock> knocks;
+		bool operator==(const Knocks&) const = default;
+	};
+
+	// Whether a knock can be: one actor, a known phase and kind, an ask or an ask-up only of an NPC, a place a game can
+	// hold, a launch finite and at most MAX_KNOCK_SPEED, and none for an up or an ask-up.
+	[[nodiscard]] inline bool KnockHolds(const Knock& a_knock)
+	{
+		const auto phase = static_cast<std::uint8_t>(a_knock.phase);
+		const auto kind = static_cast<std::uint8_t>(a_knock.kind);
+		if (!PairSideHolds(a_knock.actor) || phase < 1 || phase > 4 || kind > 1) {
+			return false;
+		}
+		if (KnockToRunner(a_knock.phase) && a_knock.actor.player != 0) {
+			return false;
+		}
+		if (!InWorld(a_knock.x) || !InWorld(a_knock.y) || !InWorld(a_knock.z)) {
+			return false;
+		}
+		if (!std::isfinite(a_knock.vx) || !std::isfinite(a_knock.vy) || !std::isfinite(a_knock.vz)) {
+			return false;
+		}
+		const float speed = std::sqrt(a_knock.vx * a_knock.vx + a_knock.vy * a_knock.vy + a_knock.vz * a_knock.vz);
+		return a_knock.phase == KnockPhase::kUp || a_knock.phase == KnockPhase::kAskUp ? speed == 0.0f : speed <= MAX_KNOCK_SPEED;
+	}
+
+	// Whether a sit can be: one actor (a player and no NPC, or an NPC of id != 0), a known kind, a place a game can hold,
+	// and for an end no furniture.
+	[[nodiscard]] inline bool SitHolds(const Sit& a_sit)
+	{
+		const bool who = a_sit.player != 0 ? a_sit.rider == NpcKey{} : a_sit.rider.id != 0;
+		const bool place = InWorld(a_sit.x) && InWorld(a_sit.y) && InWorld(a_sit.z);
+		const bool end = a_sit.on || (a_sit.furniture == 0 && a_sit.base == 0);
+		return who && place && end && static_cast<std::uint8_t>(a_sit.kind) < SIT_KIND_COUNT;
+	}
+
+	// ---- loose objects (docs/DESIGN.md, "Loose objects") ----
+	// A loose object is a reference of the load order whose 3D holds one rigid body physics moves (clutter, an item lying
+	// about, a moveable static). The game whose player, spell or NPC moved it says where it went: what its player holds
+	// (kObjectHolds, in the holder's frame), where it was let go of and how fast, and where it came to rest (kObjectRests).
+	// The server lets one player hold an object at a time, keeps the first rest of a move for a few seconds, keeps where
+	// each object rests for whoever joins or loads later (common/ObjectBook.h), and passes the rest on.
+
+	// At most this many in one message (a joiner's full list is sent in as many as it takes).
+	inline constexpr std::size_t MAX_OBJECT_RESTS = 64;
+	// A game holds one object at a time (the grab and telekinesis hold one); room for a few.
+	inline constexpr std::size_t MAX_OBJECT_HOLDS = 4;
+	// The fastest a let-go may fly, in units a second (the sister project's HavokGuard cap).
+	inline constexpr float MAX_OBJECT_SPEED = 5000.0f;
+	// How far from its holder a held object may be (the grab holds it a few units ahead; telekinesis pulls it from as far
+	// as its range reaches, and is drawn all the way in).
+	inline constexpr float MAX_HOLD_REACH = 4096.0f;
+
+	// What names a loose object. kRef: a reference of the load order (its form id, translated at the edge). kDrop: a
+	// dropped item's copy by its drop id: not sent yet, refused.
+	enum class ObjectKind : std::uint8_t
+	{
+		kRef = 0,
+		kDrop = 1,
+	};
+	inline constexpr std::uint8_t OBJECT_KIND_COUNT = 2;
+
+	struct ObjectKey
+	{
+		ObjectKind    kind = ObjectKind::kRef;
+		std::uint32_t id = 0;
+		auto operator<=>(const ObjectKey&) const = default;
+	};
+
+	// A rotation as a unit quaternion (Havok's own: x, y, z, w).
+	struct Quat
+	{
+		float x = 0, y = 0, z = 0, w = 1;
+		bool operator==(const Quat&) const = default;
+	};
+
+	// Whether a_q is a rotation: finite, and of length 1 within a few hundredths.
+	[[nodiscard]] inline bool QuatHolds(const Quat& a_q)
+	{
+		if (!std::isfinite(a_q.x) || !std::isfinite(a_q.y) || !std::isfinite(a_q.z) || !std::isfinite(a_q.w)) {
+			return false;
+		}
+		const auto length = a_q.x * a_q.x + a_q.y * a_q.y + a_q.z * a_q.z + a_q.w * a_q.w;
+		return length > 0.94f && length < 1.06f;
+	}
+
+	// What a player holds, in the holder's frame: right, ahead and up of where the holder stands (their feet), and the
+	// body's rotation turned back by the holder's heading, so the others draw it in front of the stand-in wherever that is.
+	struct ObjectHold
+	{
+		ObjectKey key;
+		float     right = 0, ahead = 0, up = 0;
+		Quat      rot;
+		bool operator==(const ObjectHold&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the holder.
+	struct ObjectHolds
+	{
+		std::uint32_t           sender = 0;
+		std::vector<ObjectHold> holds;
+		bool operator==(const ObjectHolds&) const = default;
+	};
+
+	enum class RestKind : std::uint8_t
+	{
+		kLetGo = 0,  // it left its holder's hands here, at that velocity: it flies on
+		kRest = 1,   // it came to rest here
+		kGone = 2,   // it left the world (picked up): no place is kept
+	};
+	inline constexpr std::uint8_t REST_KIND_COUNT = 3;
+
+	// An object of several rigid bodies (a hanging chain, a cage, a heap of bones; at most MAX_OBJECT_PARTS) rests whole:
+	// the place and rotation of each of its loose bodies, named by a hash of its node's name (ObjectRules::PartNames: the
+	// mesh is the same in every game). One rest's parts lie within MAX_PART_REACH of its place; a message holds at most
+	// MAX_PARTS_PER_MESSAGE in all (ObjectRestsFit).
+	inline constexpr std::size_t MAX_OBJECT_PARTS = 32;
+	inline constexpr float       MAX_PART_REACH = 2048.0f;
+	inline constexpr std::size_t MAX_PARTS_PER_MESSAGE = 256;
+
+	struct ObjectPart
+	{
+		std::uint32_t name = 0;  // ObjectRules::PartNames of its body's node
+		float         x = 0, y = 0, z = 0;
+		Quat          rot;
+		bool operator==(const ObjectPart&) const = default;
+	};
+
+	// Where a loose object is: its cell (an interior) or worldspace (outside), its body's place and rotation (the lead's,
+	// for an object of several: its first loose body), and for a let-go its velocity in units a second (0 for the
+	// others). parts: an object of several bodies' every loose body, a kRest's only (none for an object of one).
+	struct ObjectRest
+	{
+		ObjectKey     key;
+		RestKind      kind = RestKind::kRest;
+		std::uint32_t cell = 0;
+		std::uint32_t worldspace = 0;
+		float         x = 0, y = 0, z = 0;
+		Quat          rot;
+		float         vx = 0, vy = 0, vz = 0;
+		std::vector<ObjectPart> parts;
+		bool operator==(const ObjectRest&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the game that moved it, or 0 for the session's word (the kept places, to a
+	// joiner or after a load; the place that stands, to a game whose rest came second). full: the first of a whole list
+	// of the kept places: a game forgets every place it was waiting to put before it.
+	struct ObjectRests
+	{
+		std::uint32_t           sender = 0;
+		bool                    full = false;
+		std::vector<ObjectRest> rests;
+		bool operator==(const ObjectRests&) const = default;
+	};
+
+	// Whether a key names something: a known kind, and an id.
+	[[nodiscard]] inline bool ObjectKeyHolds(const ObjectKey& a_key)
+	{
+		return static_cast<std::uint8_t>(a_key.kind) < OBJECT_KIND_COUNT && a_key.id != 0;
+	}
+
+	// Whether a hold can be: a key, an offset within MAX_HOLD_REACH, a rotation.
+	[[nodiscard]] inline bool ObjectHoldHolds(const ObjectHold& a_hold)
+	{
+		if (!ObjectKeyHolds(a_hold.key) || !std::isfinite(a_hold.right) || !std::isfinite(a_hold.ahead) || !std::isfinite(a_hold.up)) {
+			return false;
+		}
+		const auto reach2 = a_hold.right * a_hold.right + a_hold.ahead * a_hold.ahead + a_hold.up * a_hold.up;
+		return reach2 <= MAX_HOLD_REACH * MAX_HOLD_REACH && QuatHolds(a_hold.rot);
+	}
+
+	// Whether a part can be: a name, a place a game can hold within MAX_PART_REACH of its object's, a rotation.
+	[[nodiscard]] inline bool ObjectPartHolds(const ObjectPart& a_part, float a_x, float a_y, float a_z)
+	{
+		if (a_part.name == 0 || !InWorld(a_part.x) || !InWorld(a_part.y) || !InWorld(a_part.z) || !QuatHolds(a_part.rot)) {
+			return false;
+		}
+		const auto dx = a_part.x - a_x;
+		const auto dy = a_part.y - a_y;
+		const auto dz = a_part.z - a_z;
+		return dx * dx + dy * dy + dz * dz <= MAX_PART_REACH * MAX_PART_REACH;
+	}
+
+	// Whether a rest can be: a key, a known kind, a place a game can hold, a rotation; a velocity only for a let-go, and
+	// at most MAX_OBJECT_SPEED; parts only for a kRest, at most MAX_OBJECT_PARTS, each holding and no two of one name.
+	[[nodiscard]] inline bool ObjectRestHolds(const ObjectRest& a_rest)
+	{
+		if (!ObjectKeyHolds(a_rest.key) || static_cast<std::uint8_t>(a_rest.kind) >= REST_KIND_COUNT) {
+			return false;
+		}
+		if (!InWorld(a_rest.x) || !InWorld(a_rest.y) || !InWorld(a_rest.z) || !QuatHolds(a_rest.rot)) {
+			return false;
+		}
+		if (!std::isfinite(a_rest.vx) || !std::isfinite(a_rest.vy) || !std::isfinite(a_rest.vz)) {
+			return false;
+		}
+		const auto speed2 = a_rest.vx * a_rest.vx + a_rest.vy * a_rest.vy + a_rest.vz * a_rest.vz;
+		if (!(a_rest.kind == RestKind::kLetGo ? speed2 <= MAX_OBJECT_SPEED * MAX_OBJECT_SPEED : speed2 == 0.0f)) {
+			return false;
+		}
+		if (a_rest.parts.empty()) {
+			return true;
+		}
+		if (a_rest.kind != RestKind::kRest || a_rest.parts.size() > MAX_OBJECT_PARTS) {
+			return false;
+		}
+		for (std::size_t i = 0; i < a_rest.parts.size(); ++i) {
+			if (!ObjectPartHolds(a_rest.parts[i], a_rest.x, a_rest.y, a_rest.z)) {
+				return false;
+			}
+			for (std::size_t j = 0; j < i; ++j) {
+				if (a_rest.parts[j].name == a_rest.parts[i].name) {
+					return false;
+				}
+			}
+		}
+		return true;
+	}
+
+	// The end of the rests from a_first that one message holds: at most MAX_OBJECT_RESTS, and MAX_PARTS_PER_MESSAGE parts
+	// in all (a rest's own parts never part: one rest's are at most MAX_OBJECT_PARTS). Past a_first unless none is left.
+	[[nodiscard]] inline std::size_t ObjectRestsFit(const std::vector<ObjectRest>& a_rests, std::size_t a_first)
+	{
+		std::size_t end = a_first;
+		std::size_t parts = 0;
+		while (end < a_rests.size() && end - a_first < MAX_OBJECT_RESTS) {
+			const auto more = (std::min)(a_rests[end].parts.size(), MAX_OBJECT_PARTS);
+			if (end > a_first && parts + more > MAX_PARTS_PER_MESSAGE) {
+				break;
+			}
+			parts += more;
+			++end;
+		}
+		return end;
+	}
+
+	// Whether a shot can be: one shooter (a player and no NPC, or an NPC of id != 0), a record, a known kind, hand and
+	// flags, an origin a game can hold, angles within a turn either way, and a power and scale from 0 to 10.
+	[[nodiscard]] inline bool ShotHolds(const Shot& a_shot)
+	{
+		const bool shooter = a_shot.player != 0 ? a_shot.npc == NpcKey{} : a_shot.npc.id != 0;
+		const auto angle = [](float a_v) { return std::isfinite(a_v) && std::fabs(a_v) <= 7.0f; };
+		const auto amount = [](float a_v) { return std::isfinite(a_v) && a_v >= 0.0f && a_v <= 10.0f; };
+		return shooter && a_shot.projectile != 0 && static_cast<std::uint8_t>(a_shot.kind) < SHOT_KIND_COUNT && a_shot.source < SHOT_SOURCE_COUNT &&
+		       (a_shot.flags & ~kShotAllFlags) == 0 && InWorld(a_shot.x) && InWorld(a_shot.y) && InWorld(a_shot.z) && angle(a_shot.pitch) &&
+		       angle(a_shot.heading) && amount(a_shot.power) && amount(a_shot.scale);
+	}
+
+	// What a player took from the world (docs/DESIGN.md, "Taken from the world"): a loose item reference of the load order
+	// it picked up (kTaken: out of every world), or a plant or tree it harvested (kHarvested: harvested in every world, and
+	// growing back there on that world's own schedule). ref and base in the session's numbering (FormTranslate.h: an entry
+	// whose reference or base the reading game lacks is left out); base is the reference's base form, by which the reader
+	// checks its own reference is the same thing. playerId and ageHours are the server's (none in kPickups): who took it,
+	// and for a harvest how long ago in game hours by the session's clock (AGE_UNKNOWN when it can't say; 0 for one passed
+	// on as it comes).
+	struct Pickup
+	{
+		enum Kind : std::uint8_t
+		{
+			kTaken = 0,
+			kHarvested = 1,
+		};
+		static constexpr std::uint8_t KIND_MAX = kHarvested;
+		static constexpr float        AGE_UNKNOWN = -1.0f;
+
+		std::uint32_t ref = 0;
+		std::uint32_t base = 0;
+		std::uint8_t  kind = kTaken;
+		std::uint32_t playerId = 0;
+		float         ageHours = AGE_UNKNOWN;
+
+		bool operator==(const Pickup&) const = default;
+	};
+	// The most entries in one batch, and the most pickups the server keeps for a session (a long evening picks up a few
+	// hundred things; an auto-loot mod a few thousand). Past it a new one is not kept or passed on (said once).
+	inline constexpr std::size_t MAX_PICKUP_BATCH = 64;
+	inline constexpr std::size_t MAX_PICKUPS = 32768;
+	// The oldest age a harvest is said with: a million game days (a save of years of play is a few thousand).
+	inline constexpr float MAX_PICKUP_AGE_HOURS = 24.0e6f;
+
+	// kPickups (a game's own: playerId and ageHours none) and kRemotePickups (the server's; catchUp: kept ones sent to a
+	// joiner or an asker, not one just taken).
+	struct PickupBatch
+	{
+		bool                catchUp = false;
+		std::vector<Pickup> entries;
+
+		bool operator==(const PickupBatch&) const = default;
+	};
+
+	// The kinds of world trap a session shares (src/game/TrapRules.h says how each is told by its scripts). One-shot kinds
+	// are spent once for good; a bear trap is a toggle: a player sets it again.
+	enum class TrapKind : std::uint8_t
+	{
+		kNone = 0,
+		kTripwire = 1,   // a tripwire (script Tripwire): snapped, it sets off what it is linked to
+		kHinge = 2,      // a trapped chest's or door's hinge trigger (TrapTriggerHinge): set off, or disarmed
+		kRockfall = 3,   // a rigged rockfall (TrapRiggedRockfall): falls once
+		kBreakaway = 4,  // a breakaway floor or bridge (TrapBreakAwayBase): breaks once
+		kBearTrap = 5,   // a bear trap (TrapBear): snapped shut, or set open again
+		kSoulGem = 6,    // a magic trap's soul gem (trapSoulGemController): taken off, the trap disarmed
+	};
+	inline constexpr std::uint8_t TRAP_KIND_MAX = 6;
+	[[nodiscard]] constexpr bool TrapToggles(TrapKind a_kind) { return a_kind == TrapKind::kBearTrap; }
+
+	// A world trap of the load order that one game spent (docs/DESIGN.md, "Traps"): it went off (kFired), a player disarmed
+	// it (kDisarmed), or, for a bear trap only, a player set it open again (kArmed). ref and base in the session's numbering
+	// (FormTranslate.h: one a game lacks is left out); base is the reference's base form, by which the reader checks its
+	// own reference is the same trap. playerId is the server's (none in kTraps): whose word the session holds.
+	struct Trap
+	{
+		enum Phase : std::uint8_t
+		{
+			kFired = 1,
+			kDisarmed = 2,
+			kArmed = 3,
+		};
+		static constexpr std::uint8_t PHASE_MAX = kArmed;
+
+		std::uint32_t ref = 0;
+		std::uint32_t base = 0;
+		TrapKind      kind = TrapKind::kNone;
+		std::uint8_t  phase = kFired;
+		std::uint32_t playerId = 0;
+
+		bool operator==(const Trap&) const = default;
+	};
+	// The most entries in one batch, and the most traps the server keeps for a session (a dungeon holds a few dozen; a long
+	// evening a few hundred). Past it a new one is not kept or passed on (said once).
+	inline constexpr std::size_t MAX_TRAP_BATCH = 64;
+	inline constexpr std::size_t MAX_TRAPS = 8192;
+
+	// Whether a word is one the session can hold: a kind known, a phase known, and kArmed only for a toggle (a one-shot
+	// trap is never set again by a word).
+	[[nodiscard]] constexpr bool TrapWordFits(TrapKind a_kind, std::uint8_t a_phase)
+	{
+		const auto kind = static_cast<std::uint8_t>(a_kind);
+		if (kind == 0 || kind > TRAP_KIND_MAX || a_phase == 0 || a_phase > Trap::PHASE_MAX) {
+			return false;
+		}
+		return a_phase != Trap::kArmed || TrapToggles(a_kind);
+	}
+
+	// Whether a word replaces the one the session holds (none: a_old empty). A one-shot trap keeps its first word: spent is
+	// spent, whoever says it again (a friend's stand-in set it off there too). A toggle keeps its last word of the other
+	// side (a bear trap snapped, set again, snapped); a word of the same side again is no news.
+	[[nodiscard]] constexpr bool TrapSupersedes(TrapKind a_kind, std::uint8_t a_new, std::optional<std::uint8_t> a_old)
+	{
+		if (!a_old) {
+			return true;
+		}
+		if (!TrapToggles(a_kind)) {
+			return false;
+		}
+		const bool shutNow = a_new != Trap::kArmed;  // fired or disarmed: shut
+		const bool shutBefore = *a_old != Trap::kArmed;
+		return shutNow != shutBefore;
+	}
+
+	// kTraps (a game's own: playerId none) and kRemoteTraps (the server's; catchUp: kept ones sent to a joiner or an asker,
+	// not one just spent).
+	struct TrapBatch
+	{
+		bool              catchUp = false;
+		std::vector<Trap> entries;
+
+		bool operator==(const TrapBatch&) const = default;
+	};
 
 	// ---- serialization -------------------------------------------------------------
 
@@ -786,10 +2527,15 @@ namespace Protocol
 		for (std::size_t i = 0; i < count; ++i) {
 			a_writer.U32(a_looks.worn[i]);
 		}
+		a_writer.U32(a_looks.right);
+		a_writer.U32(a_looks.left);
+		a_writer.U32(a_looks.ammo);
+		a_writer.U32(a_looks.voice);
+		a_writer.U8(a_looks.unnamed);
 	}
 
-	// None for more than MAX_WORN items, a sex byte other than 0 or 1, or a weight that is not 0 to 100 (another
-	// player's game sent it: it would go onto a stand-in's body as it is).
+	// None for more than MAX_WORN items, a sex byte other than 0 or 1, a weight that is not 0 to 100 (another player's
+	// game sent it: it would go onto a stand-in's body as it is), or an unnamed bit this version does not know.
 	inline std::optional<PlayerLooks> ReadLooks(Reader& a_reader)
 	{
 		PlayerLooks looks;
@@ -805,7 +2551,12 @@ namespace Protocol
 		for (std::uint8_t i = 0; i < count; ++i) {
 			looks.worn.push_back(a_reader.U32());
 		}
-		if (!a_reader.Ok()) {
+		looks.right = a_reader.U32();
+		looks.left = a_reader.U32();
+		looks.ammo = a_reader.U32();
+		looks.voice = a_reader.U32();
+		looks.unnamed = a_reader.U8();
+		if (!a_reader.Ok() || (looks.unnamed & ~kAllLooksUnnamed) != 0) {
 			return std::nullopt;
 		}
 		return looks;
@@ -850,6 +2601,141 @@ namespace Protocol
 		msg.looks = std::move(*looks);
 		return msg;
 	}
+
+	inline void WriteFace(Writer& a_writer, const PlayerFace& a_face)
+	{
+		a_writer.U32(a_face.race);
+		a_writer.U8(a_face.female ? 1 : 0);
+		const auto parts = (std::min)(a_face.headParts.size(), MAX_FACE_HEAD_PARTS);
+		a_writer.U8(static_cast<std::uint8_t>(parts));
+		for (std::size_t i = 0; i < parts; ++i) {
+			a_writer.U32(a_face.headParts[i]);
+		}
+		a_writer.U8(a_face.partTypes);
+		a_writer.U32(a_face.hairColor);
+		a_writer.U32(a_face.hairRgb);
+		a_writer.U32(a_face.faceDetails);
+		a_writer.U32(a_face.skin);
+		a_writer.F32(a_face.height);
+		for (const float v : a_face.morphs) {
+			a_writer.F32(v);
+		}
+		for (const auto v : a_face.presets) {
+			a_writer.U32(v);
+		}
+		const auto tints = (std::min)(a_face.tints.size(), MAX_FACE_TINTS);
+		a_writer.U8(static_cast<std::uint8_t>(tints));
+		for (std::size_t i = 0; i < tints; ++i) {
+			const auto& t = a_face.tints[i];
+			a_writer.U16(t.index);
+			a_writer.U32(t.path);
+			a_writer.U32(t.color);
+			a_writer.U8(t.value);
+			a_writer.U8(t.type);
+		}
+		a_writer.U32(a_face.bodyTint);
+	}
+
+	// A face no game could have is not read: a part count or a tint count past the limit, a kind of head part or tint no
+	// game knows, a slider or the height not a finite number (or a height no race has), a preset part the engine could
+	// not index, a tint laid on over 100.
+	inline std::optional<PlayerFace> ReadFace(Reader& a_reader)
+	{
+		PlayerFace face;
+		face.race = a_reader.U32();
+		const auto female = a_reader.U8();
+		const auto parts = a_reader.U8();
+		if (!a_reader.Ok() || female > 1 || parts > MAX_FACE_HEAD_PARTS) {
+			return std::nullopt;
+		}
+		face.female = female == 1;
+		face.headParts.reserve(parts);
+		for (std::size_t i = 0; i < parts; ++i) {
+			face.headParts.push_back(a_reader.U32());
+		}
+		face.partTypes = a_reader.U8();
+		face.hairColor = a_reader.U32();
+		face.hairRgb = a_reader.U32();
+		face.faceDetails = a_reader.U32();
+		face.skin = a_reader.U32();
+		face.height = a_reader.F32();
+		for (auto& v : face.morphs) {
+			v = a_reader.F32();
+		}
+		for (auto& v : face.presets) {
+			v = a_reader.U32();
+		}
+		const auto tints = a_reader.U8();
+		if (!a_reader.Ok() || tints > MAX_FACE_TINTS || (face.partTypes >> HEAD_PART_TYPES) != 0 || !std::isfinite(face.height) || face.height < 0.25f ||
+			face.height > 4.0f || !std::ranges::all_of(face.morphs, [](float a_v) { return std::isfinite(a_v); }) ||
+			!std::ranges::all_of(face.presets, [](std::uint32_t a_v) { return FacePresetOk(a_v); })) {
+			return std::nullopt;
+		}
+		face.tints.reserve(tints);
+		for (std::size_t i = 0; i < tints; ++i) {
+			FaceTint t;
+			t.index = a_reader.U16();
+			t.path = a_reader.U32();
+			t.color = a_reader.U32();
+			t.value = a_reader.U8();
+			t.type = a_reader.U8();
+			if (t.value > 100 || t.type >= TINT_TYPES) {
+				return std::nullopt;
+			}
+			face.tints.push_back(t);
+		}
+		face.bodyTint = a_reader.U32();
+		if (!a_reader.Ok()) {
+			return std::nullopt;
+		}
+		return face;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerFace& a_msg)
+	{
+		Writer w{ MessageType::kPlayerFace };
+		WriteFace(w, a_msg);
+		return w.Data();
+	}
+
+	inline std::optional<PlayerFace> DecodePlayerFace(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		auto face = ReadFace(r);
+		if (!face || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return face;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RemoteFace& a_msg)
+	{
+		Writer w{ MessageType::kRemoteFace };
+		w.U32(a_msg.playerId);
+		WriteFace(w, a_msg.face);
+		return w.Data();
+	}
+
+	inline std::optional<RemoteFace> DecodeRemoteFace(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RemoteFace msg;
+		msg.playerId = r.U32();
+		auto face = ReadFace(r);
+		if (!face || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		msg.face = std::move(*face);
+		return msg;
+	}
+
+	// The most bytes a face can be, every list at its longest (the tests encode one); a kRemoteFace is 4 more.
+	inline constexpr std::size_t MAX_FACE_SIZE = 1 + 4 + 1 + 1 + MAX_FACE_HEAD_PARTS * 4 + 1 + 4 * 4 + 4 + FACE_MORPHS * 4 + FACE_PRESETS * 4 + 1 +
+	                                             MAX_FACE_TINTS * (2 + 4 + 4 + 1 + 1) + 4;
+	static_assert(MAX_FACE_SIZE + 4 <= 2048, "a face stays small");
+	static_assert(MAX_FACE_HEAD_PARTS <= 0xFF && MAX_FACE_TINTS <= 0xFF && HEAD_PART_TYPES <= 8);
 
 	inline std::vector<std::uint8_t> Encode(const PluginTable& a_msg)
 	{
@@ -948,13 +2834,23 @@ namespace Protocol
 		return msg;
 	}
 
-	// kActivate: refId. kRemoteActivate: refId, then playerId.
+	// kActivate: refId, seq, kind, a count (0 to MAX_LENT), then each lent item: base, count. kRemoteActivate: refId,
+	// playerId, then the same. None for a lent item of no base or no count, past MAX_LENT, a kind not known, or a trigger
+	// that lends (a trigger's lent items are never written).
 	inline std::vector<std::uint8_t> Encode(const Activation& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
 		w.U32(a_msg.refId);
 		if (a_type == MessageType::kRemoteActivate) {
 			w.U32(a_msg.playerId);
+		}
+		w.U32(a_msg.seq);
+		w.U8(a_msg.kind);
+		const auto count = a_msg.kind == Activation::kTrigger ? std::size_t{ 0 } : (std::min)(a_msg.lent.size(), MAX_LENT);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.lent[i].base);
+			w.U16(a_msg.lent[i].count);
 		}
 		return w.Data();
 	}
@@ -973,10 +2869,3369 @@ namespace Protocol
 		if (type == MessageType::kRemoteActivate) {
 			msg.playerId = r.U32();
 		}
+		msg.seq = r.U32();
+		msg.kind = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_LENT || msg.kind > ACTIVATION_KIND_MAX || (msg.kind == Activation::kTrigger && count != 0)) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			LentItem item;
+			item.base = r.U32();
+			item.count = r.U16();
+			if (item.base == 0 || item.count == 0) {
+				return std::nullopt;
+			}
+			msg.lent.push_back(item);
+		}
 		if (!r.AtEnd()) {
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	// kUseEffects: seq, mechanism, a count (1 to MAX_USE_EFFECTS), then each effect: ref, what, atMs, event (a string,
+	// kAnim only). kRemoteUseEffects: playerId first. None for no effect, an effect of no reference, a kind not known, an
+	// animation of no event, or another kind with one.
+	inline std::vector<std::uint8_t> Encode(const UseEffects& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteUseEffects) {
+			w.U32(a_msg.playerId);
+		}
+		w.U32(a_msg.seq);
+		w.U32(a_msg.mechanism);
+		const auto count = (std::min)(a_msg.effects.size(), MAX_USE_EFFECTS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& effect = a_msg.effects[i];
+			w.U32(effect.ref);
+			w.U8(effect.what);
+			w.U16(effect.atMs);
+			w.Str(effect.what == UseEffect::kAnim ? std::string_view{ effect.event } : std::string_view{}, MAX_ANIM_EVENT);
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const UseEffects& a_msg) { return Encode(a_msg, MessageType::kUseEffects); }
+
+	inline std::optional<UseEffects> DecodeUseEffects(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kUseEffects && type != MessageType::kRemoteUseEffects) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		UseEffects msg;
+		if (type == MessageType::kRemoteUseEffects) {
+			msg.playerId = r.U32();
+		}
+		msg.seq = r.U32();
+		msg.mechanism = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_USE_EFFECTS) {
+			return std::nullopt;
+		}
+		for (std::uint8_t i = 0; i < count; ++i) {
+			UseEffect effect;
+			effect.ref = r.U32();
+			effect.what = r.U8();
+			effect.atMs = r.U16();
+			effect.event = r.Str(MAX_ANIM_EVENT);
+			if (!r.Ok() || effect.ref == 0 || effect.what > USE_EFFECT_MAX || (effect.what == UseEffect::kAnim) == effect.event.empty()) {
+				return std::nullopt;
+			}
+			msg.effects.push_back(std::move(effect));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kQuests, kQuestWorld, kRemoteQuests, kQuestAnswer: playerId (kRemoteQuests only), a count (1 to MAX_QUEST_BATCH), then each
+	// entry: questId, kind, index, value, stage. None for an empty batch, a kind not known, an objective state past
+	// OBJECTIVE_STATE_MAX, or an answer past ANSWER_MAX. Encode writes at most MAX_QUEST_BATCH entries (Batches splits).
+	inline std::vector<std::uint8_t> Encode(const QuestBatch& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteQuests) {
+			w.U32(a_msg.playerId);
+		}
+		const auto count = (std::min)(a_msg.entries.size(), MAX_QUEST_BATCH);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& e = a_msg.entries[i];
+			w.U32(e.questId);
+			w.U8(e.kind);
+			w.U16(e.index);
+			w.U8(e.value);
+			w.U16(e.stage);
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const QuestBatch& a_msg) { return Encode(a_msg, MessageType::kQuests); }
+
+	// a_entries in batches of MAX_QUEST_BATCH, in order, each encoded as a_type with a_playerId (none for no entries).
+	inline std::vector<std::vector<std::uint8_t>> Batches(const std::vector<QuestEntry>& a_entries, MessageType a_type, std::uint32_t a_playerId = 0)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_entries.size(); at += MAX_QUEST_BATCH) {
+			QuestBatch batch{ a_playerId, {} };
+			const auto end = (std::min)(a_entries.size(), at + MAX_QUEST_BATCH);
+			batch.entries.assign(a_entries.begin() + static_cast<std::ptrdiff_t>(at), a_entries.begin() + static_cast<std::ptrdiff_t>(end));
+			out.push_back(Encode(batch, a_type));
+		}
+		return out;
+	}
+
+	inline std::optional<QuestBatch> DecodeQuestBatch(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kQuests && type != MessageType::kQuestWorld && type != MessageType::kRemoteQuests && type != MessageType::kQuestAnswer) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		QuestBatch msg;
+		if (type == MessageType::kRemoteQuests) {
+			msg.playerId = r.U32();
+		}
+		const auto count = r.U8();
+		if (count == 0 || count > MAX_QUEST_BATCH) {
+			return std::nullopt;
+		}
+		msg.entries.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			QuestEntry e;
+			e.questId = r.U32();
+			e.kind = r.U8();
+			e.index = r.U16();
+			e.value = r.U8();
+			e.stage = r.U16();
+			if (e.kind > QuestEntry::KIND_MAX) {
+				return std::nullopt;
+			}
+			const bool badValue = type == MessageType::kQuestAnswer ? e.value > QuestEntry::ANSWER_MAX
+			                                                         : (e.kind == QuestEntry::kObjective && e.value > QuestEntry::OBJECTIVE_STATE_MAX);
+			if (badValue) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(e);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kQuestReset: from the host, nothing more; from the server, the host's player id.
+	inline std::vector<std::uint8_t> Encode(const QuestReset& a_msg, bool a_fromServer)
+	{
+		Writer w{ MessageType::kQuestReset };
+		if (a_fromServer) {
+			w.U32(a_msg.playerId);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<QuestReset> DecodeQuestReset(std::span<const std::uint8_t> a_data, bool a_fromServer)
+	{
+		if (PeekType(a_data) != MessageType::kQuestReset) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		QuestReset msg;
+		if (a_fromServer) {
+			msg.playerId = r.U32();
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kQuestReward (no player id: the server knows whose it is) or kRemoteQuestReward (that player's id first): questId,
+	// itemId, count. None for no quest or no item, a count of 0 or past MAX_REWARD_COUNT, or bytes after it.
+	inline std::vector<std::uint8_t> Encode(const QuestReward& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteQuestReward) {
+			w.U32(a_msg.playerId);
+		}
+		w.U32(a_msg.questId);
+		w.U32(a_msg.itemId);
+		w.U32(a_msg.count);
+		return w.Data();
+	}
+
+	inline std::optional<QuestReward> DecodeQuestReward(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kQuestReward && type != MessageType::kRemoteQuestReward) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		QuestReward msg;
+		if (type == MessageType::kRemoteQuestReward) {
+			msg.playerId = r.U32();
+		}
+		msg.questId = r.U32();
+		msg.itemId = r.U32();
+		msg.count = r.U32();
+		if (!r.Ok() || !r.AtEnd() || msg.questId == 0 || msg.itemId == 0 || msg.count == 0 || msg.count > MAX_REWARD_COUNT) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kQuestRun (no player id: the server knows whose it is) or kRemoteQuestRun (the host's player id first): questId,
+	// run, flags, then with kFilled a count (0 to MAX_ALIAS_FILLS) and each fill: aliasId, refId, kind. Without kFilled no
+	// fills are written. None for no quest, run 0, a flag not known, kFilled with kStopped, a kind not known, a form with
+	// a kind that names none (or none with kRef or kLoc), or a count past MAX_ALIAS_FILLS. Encode writes at most
+	// MAX_ALIAS_FILLS fills.
+	inline std::vector<std::uint8_t> Encode(const QuestRun& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteQuestRun) {
+			w.U32(a_msg.playerId);
+		}
+		w.U32(a_msg.questId);
+		w.U32(a_msg.run);
+		w.U8(a_msg.flags);
+		if ((a_msg.flags & QuestRun::kFilled) != 0) {
+			const auto count = (std::min)(a_msg.fills.size(), MAX_ALIAS_FILLS);
+			w.U16(static_cast<std::uint16_t>(count));
+			for (std::size_t i = 0; i < count; ++i) {
+				const auto& f = a_msg.fills[i];
+				w.U32(f.aliasId);
+				w.U32(f.refId);
+				w.U8(f.kind);
+			}
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const QuestRun& a_msg) { return Encode(a_msg, MessageType::kQuestRun); }
+
+	inline std::optional<QuestRun> DecodeQuestRun(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kQuestRun && type != MessageType::kRemoteQuestRun) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		QuestRun msg;
+		if (type == MessageType::kRemoteQuestRun) {
+			msg.playerId = r.U32();
+		}
+		msg.questId = r.U32();
+		msg.run = r.U32();
+		msg.flags = r.U8();
+		if (!r.Ok() || msg.questId == 0 || msg.run == 0 || (msg.flags & ~QuestRun::FLAGS_ALL) != 0 ||
+			((msg.flags & QuestRun::kFilled) != 0 && (msg.flags & QuestRun::kStopped) != 0)) {
+			return std::nullopt;
+		}
+		if ((msg.flags & QuestRun::kFilled) != 0) {
+			const auto count = r.U16();
+			if (!r.Ok() || count > MAX_ALIAS_FILLS) {
+				return std::nullopt;
+			}
+			msg.fills.reserve(count);
+			for (std::uint16_t i = 0; i < count; ++i) {
+				AliasFill f;
+				f.aliasId = r.U32();
+				f.refId = r.U32();
+				f.kind = r.U8();
+				if (!r.Ok() || f.kind > AliasFill::KIND_MAX || (f.kind == AliasFill::kRef || f.kind == AliasFill::kLoc) != (f.refId != 0)) {
+					return std::nullopt;
+				}
+				msg.fills.push_back(f);
+			}
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// A text with nothing to read in it (empty, or only spaces and the control characters the Reader drops).
+	[[nodiscard]] inline bool BlankText(std::string_view a_text)
+	{
+		return std::ranges::all_of(a_text, [](char a_c) { return a_c == ' ' || static_cast<unsigned char>(a_c) < 0x20; });
+	}
+
+	// kLine (no player id: the server knows whose it is) or kRemoteLine (the talker's player id first): kind, speakerKind,
+	// speaker, info, response, seq, then the name (Str), the text and the voice (LongStr). None for a kind or speaker kind
+	// not known; a kSay with a blank text; a kEnd with a text, a recording or no line number; a line of the talker
+	// themselves naming a reference, an info, a response, a name or a recording (their own line is the topic's text alone);
+	// an end of a line said near (kNear); a response with no info; any text past its MAX_*.
+	inline std::vector<std::uint8_t> Encode(const Line& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteLine) {
+			w.U32(a_msg.playerId);
+		}
+		w.U8(a_msg.kind);
+		w.U8(a_msg.speakerKind);
+		w.U32(a_msg.speaker);
+		w.U32(a_msg.info);
+		w.U8(a_msg.response);
+		w.U32(a_msg.seq);
+		w.Str(a_msg.name, MAX_SPEAKER_NAME);
+		w.LongStr(a_msg.text, MAX_LINE_TEXT);
+		w.LongStr(a_msg.voice, MAX_VOICE_PATH);
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const Line& a_msg) { return Encode(a_msg, MessageType::kLine); }
+
+	inline std::optional<Line> DecodeLine(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kLine && type != MessageType::kRemoteLine) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		Line msg;
+		if (type == MessageType::kRemoteLine) {
+			msg.playerId = r.U32();
+		}
+		msg.kind = r.U8();
+		msg.speakerKind = r.U8();
+		msg.speaker = r.U32();
+		msg.info = r.U32();
+		msg.response = r.U8();
+		msg.seq = r.U32();
+		msg.name = r.Str(MAX_SPEAKER_NAME);
+		msg.text = r.LongStr(MAX_LINE_TEXT);
+		msg.voice = r.LongStr(MAX_VOICE_PATH);
+		if (!r.AtEnd() || msg.seq == 0 || (msg.kind != Line::kSay && msg.kind != Line::kEnd) ||
+			(msg.speakerKind != Line::kTalker && msg.speakerKind != Line::kRef && msg.speakerKind != Line::kNear)) {
+			return std::nullopt;
+		}
+		if (msg.speakerKind == Line::kNear && msg.kind != Line::kSay) {
+			return std::nullopt;
+		}
+		if (msg.kind == Line::kSay ? BlankText(msg.text) : (!msg.text.empty() || !msg.voice.empty())) {
+			return std::nullopt;
+		}
+		if (msg.speakerKind == Line::kTalker && (msg.speaker != 0 || msg.info != 0 || msg.response != 0 || !msg.name.empty() || !msg.voice.empty())) {
+			return std::nullopt;
+		}
+		if (msg.response != 0 && msg.info == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kTalk: ref, on (0 or 1). None for no NPC or an "on" that is neither.
+	inline std::vector<std::uint8_t> Encode(const Talk& a_msg)
+	{
+		Writer w{ MessageType::kTalk };
+		w.U32(a_msg.ref);
+		w.U8(a_msg.on ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<Talk> DecodeTalk(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kTalk) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		Talk msg;
+		msg.ref = r.U32();
+		const auto on = r.U8();
+		if (!r.AtEnd() || msg.ref == 0 || on > 1) {
+			return std::nullopt;
+		}
+		msg.on = on == 1;
+		return msg;
+	}
+
+	// kTalkAnswer: ref, holderId. None for no NPC or no holder (an answer always names who has it).
+	inline std::vector<std::uint8_t> Encode(const TalkAnswer& a_msg)
+	{
+		Writer w{ MessageType::kTalkAnswer };
+		w.U32(a_msg.ref);
+		w.U32(a_msg.holderId);
+		return w.Data();
+	}
+
+	inline std::optional<TalkAnswer> DecodeTalkAnswer(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kTalkAnswer) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		TalkAnswer msg;
+		msg.ref = r.U32();
+		msg.holderId = r.U32();
+		if (!r.AtEnd() || msg.ref == 0 || msg.holderId == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kClock (no player id: the server knows whose it is) or kRemoteClock (the owner's player id first).
+	inline std::vector<std::uint8_t> Encode(const ClockState& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteClock) {
+			w.U32(a_msg.playerId);
+		}
+		w.F32(a_msg.gameHour);
+		w.F32(a_msg.daysPassed);
+		w.F32(a_msg.timeScale);
+		w.U32(a_msg.worldspace);
+		w.U32(a_msg.weather);
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const ClockState& a_msg) { return Encode(a_msg, MessageType::kClock); }
+
+	// A clock no game could have (an hour out of the day, a day count or timescale out of range, not a number) is no
+	// message: a game never moves its clock by it.
+	inline std::optional<ClockState> DecodeClockState(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kClock && type != MessageType::kRemoteClock) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		ClockState msg;
+		if (type == MessageType::kRemoteClock) {
+			msg.playerId = r.U32();
+		}
+		msg.gameHour = r.F32();
+		msg.daysPassed = r.F32();
+		msg.timeScale = r.F32();
+		msg.worldspace = r.U32();
+		msg.weather = r.U32();
+		if (!r.AtEnd() || !std::isfinite(msg.gameHour) || msg.gameHour < 0.0f || msg.gameHour >= 24.0f || !std::isfinite(msg.daysPassed) ||
+			msg.daysPassed < 0.0f || msg.daysPassed > MAX_DAYS_PASSED || !std::isfinite(msg.timeScale) || msg.timeScale < 0.0f ||
+			msg.timeScale > MAX_TIME_SCALE) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kLoot: a count (1 to MAX_LOOT_BATCH), then each move: tag, holderId, itemId, count, kind. kRemoteLoot: the ask it
+	// answers (0: none, moves passed on as they came), the count, then each: number, playerId, tag, holderId, itemId,
+	// count, kind. kLootAnswer: the count, then each move as kLoot has it and its answer. None for an empty batch, a kind not known, an answer past ANSWER_MAX, a take or
+	// put of a count out of 1 to MAX_LOOT_COUNT (or of no item, in kRemoteLoot), an emptied marker that names an item,
+	// or a kRemoteLoot move with no number. Encode writes at most MAX_LOOT_BATCH moves (LootBatches splits).
+	inline std::vector<std::uint8_t> Encode(const LootBatch& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteLoot) {
+			w.U32(a_msg.ask);
+		}
+		const auto count = (std::min)(a_msg.entries.size(), MAX_LOOT_BATCH);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& e = a_msg.entries[i];
+			if (a_type == MessageType::kRemoteLoot) {
+				w.U32(e.number);
+				w.U32(e.playerId);
+			}
+			w.U32(e.tag);
+			w.U32(e.holderId);
+			w.U32(e.itemId);
+			w.U32(e.count);
+			w.U8(e.kind);
+			if (a_type == MessageType::kLootAnswer) {
+				w.U8(e.answer);
+			}
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const LootBatch& a_msg) { return Encode(a_msg, MessageType::kLoot); }
+
+	// a_entries in batches of MAX_LOOT_BATCH, in order, each encoded as a_type (none for no entries); a_ask: the ask a
+	// kRemoteLoot catch-up answers (0: moves passed on as they came).
+	inline std::vector<std::vector<std::uint8_t>> LootBatches(const std::vector<LootEntry>& a_entries, MessageType a_type, std::uint32_t a_ask = 0)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_entries.size(); at += MAX_LOOT_BATCH) {
+			LootBatch  batch{ a_ask, {} };
+			const auto end = (std::min)(a_entries.size(), at + MAX_LOOT_BATCH);
+			batch.entries.assign(a_entries.begin() + static_cast<std::ptrdiff_t>(at), a_entries.begin() + static_cast<std::ptrdiff_t>(end));
+			out.push_back(Encode(batch, a_type));
+		}
+		return out;
+	}
+
+	// Whether a move says something a game could make: a take or a put of an item, 1 to MAX_LOOT_COUNT of it; an emptied
+	// marker of no item. The holder is not judged here (FormTranslate may have made it 0: the server refuses that).
+	[[nodiscard]] inline bool LootMoveReadable(const LootEntry& a_e)
+	{
+		if (a_e.kind > LootEntry::KIND_MAX) {
+			return false;
+		}
+		if (a_e.kind == LootEntry::kEmptied) {
+			return a_e.itemId == 0;
+		}
+		return a_e.itemId != 0 && a_e.count != 0 && a_e.count <= MAX_LOOT_COUNT;
+	}
+
+	inline std::optional<LootBatch> DecodeLootBatch(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kLoot && type != MessageType::kRemoteLoot && type != MessageType::kLootAnswer) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		LootBatch msg;
+		if (type == MessageType::kRemoteLoot) {
+			msg.ask = r.U32();
+		}
+		const auto count = r.U8();
+		if (count == 0 || count > MAX_LOOT_BATCH) {
+			return std::nullopt;
+		}
+		msg.entries.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			LootEntry e;
+			if (type == MessageType::kRemoteLoot) {
+				e.number = r.U32();
+				e.playerId = r.U32();
+			}
+			e.tag = r.U32();
+			e.holderId = r.U32();
+			e.itemId = r.U32();
+			e.count = r.U32();
+			e.kind = r.U8();
+			if (type == MessageType::kLootAnswer) {
+				e.answer = r.U8();
+				if (e.answer > LootEntry::ANSWER_MAX) {
+					return std::nullopt;
+				}
+			}
+			// A game's move and its answer are read even for an item no form names (0: FormTranslate found none on the
+			// other side): the server refuses it, and every move a game sends is answered once.
+			auto judged = e;
+			if (type != MessageType::kRemoteLoot && judged.kind != LootEntry::kEmptied && judged.itemId == 0) {
+				judged.itemId = 1;
+			}
+			if (!LootMoveReadable(judged) || (type == MessageType::kRemoteLoot && e.number == 0)) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(e);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const LootAsk& a_msg)
+	{
+		Writer w{ MessageType::kAskLoot };
+		w.U32(a_msg.ask);
+		w.U64(a_msg.logId);
+		w.U32(a_msg.from);
+		return w.Data();
+	}
+
+	// None for an ask of 0 or a from of 0 (the log's numbers start at 1).
+	inline std::optional<LootAsk> DecodeLootAsk(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kAskLoot) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		LootAsk msg;
+		msg.ask = r.U32();
+		msg.logId = r.U64();
+		msg.from = r.U32();
+		if (!r.AtEnd() || msg.ask == 0 || msg.from == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const LootCaughtUp& a_msg)
+	{
+		Writer w{ MessageType::kLootCaughtUp };
+		w.U32(a_msg.ask);
+		w.U64(a_msg.logId);
+		w.U32(a_msg.from);
+		w.U32(a_msg.next);
+		return w.Data();
+	}
+
+	// None for an ask of 0, a number of 0 (the log's numbers start at 1) or a from past next.
+	inline std::optional<LootCaughtUp> DecodeLootCaughtUp(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kLootCaughtUp) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		LootCaughtUp msg;
+		msg.ask = r.U32();
+		msg.logId = r.U64();
+		msg.from = r.U32();
+		msg.next = r.U32();
+		if (!r.AtEnd() || msg.ask == 0 || msg.next == 0 || msg.from == 0 || msg.from > msg.next) {
+
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// ---- dropped items ----------------------------------------------------------------------------------------------
+
+	namespace detail
+	{
+		inline void WriteDrop(Writer& a_w, const DroppedItem& a_d)
+		{
+			a_w.U32(a_d.dropId);
+			a_w.U32(a_d.ownerId);
+			a_w.U64(a_d.nonce);
+			a_w.U32(a_d.base);
+			a_w.U16(static_cast<std::uint16_t>((std::min)(a_d.count, MAX_DROP_COUNT)));
+			a_w.F32(a_d.health);
+			a_w.U32(a_d.enchantment);
+			a_w.U16(a_d.enchantmentMax);
+			a_w.F32(a_d.charge);
+			a_w.U32(a_d.poison);
+			a_w.U16(static_cast<std::uint16_t>((std::min<std::uint32_t>)(a_d.poisonCount, 0xFFFF)));
+			a_w.U8(a_d.soul);
+			a_w.Str(a_d.name, MAX_ITEM_NAME_LENGTH);
+			a_w.U32(a_d.cell);
+			a_w.U32(a_d.worldspace);
+			a_w.F32(a_d.x);
+			a_w.F32(a_d.y);
+			a_w.F32(a_d.z);
+			a_w.F32(a_d.angle);
+		}
+
+		// Whether a_v is none (-1) or an amount a game holds (a tempered item's health, a weapon's charge).
+		[[nodiscard]] inline bool DropAmount(float a_v)
+		{
+			return a_v == -1.0f || (std::isfinite(a_v) && a_v >= 0.0f && a_v < 1.0e6f);
+		}
+
+		// None for a drop no game could place: no nonce, a count out of 1 to MAX_DROP_COUNT, a soul past MAX_SOUL, a
+		// health or charge that is neither none (-1) nor an amount, a place out of the world, or a heading that is no
+		// number. A base of 0 is read (FormTranslate's "this game lacks it"): the server refuses such a report, and a game
+		// places no copy of it.
+		inline std::optional<DroppedItem> ReadDrop(Reader& a_r)
+		{
+			DroppedItem d;
+			d.dropId = a_r.U32();
+			d.ownerId = a_r.U32();
+			d.nonce = a_r.U64();
+			d.base = a_r.U32();
+			d.count = a_r.U16();
+			d.health = a_r.F32();
+			d.enchantment = a_r.U32();
+			d.enchantmentMax = a_r.U16();
+			d.charge = a_r.F32();
+			d.poison = a_r.U32();
+			d.poisonCount = a_r.U16();
+			d.soul = a_r.U8();
+			d.name = a_r.Str(MAX_ITEM_NAME_LENGTH);
+			d.cell = a_r.U32();
+			d.worldspace = a_r.U32();
+			d.x = a_r.F32();
+			d.y = a_r.F32();
+			d.z = a_r.F32();
+			d.angle = a_r.F32();
+			if (!a_r.Ok() || d.nonce == 0 || d.count == 0 || d.count > MAX_DROP_COUNT || d.soul > MAX_SOUL || !DropAmount(d.health) ||
+				!DropAmount(d.charge) || !InWorld(d.x) || !InWorld(d.y) || !InWorld(d.z) || !std::isfinite(d.angle) || std::fabs(d.angle) > 100.0f) {
+				return std::nullopt;
+			}
+			return d;
+		}
+	}
+
+	// kReportDrop, kDropPlaced: one drop.
+	inline std::vector<std::uint8_t> Encode(const DroppedItem& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		detail::WriteDrop(w, a_msg);
+		return w.Data();
+	}
+
+	inline std::optional<DroppedItem> DecodeDroppedItem(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kReportDrop && type != MessageType::kDropPlaced) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		auto drop = detail::ReadDrop(r);
+		if (!drop || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return drop;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ClaimDrop& a_msg)
+	{
+		Writer w{ MessageType::kClaimDrop };
+		w.U32(a_msg.dropId);
+		w.U8(static_cast<std::uint8_t>(a_msg.op));
+		return w.Data();
+	}
+
+	// None for a drop ID of 0 or a claim not known.
+	inline std::optional<ClaimDrop> DecodeClaimDrop(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kClaimDrop) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		ClaimDrop  msg;
+		msg.dropId = r.U32();
+		const auto op = r.U8();
+		if (!r.AtEnd() || msg.dropId == 0 || op > static_cast<std::uint8_t>(DropClaim::kKept)) {
+			return std::nullopt;
+		}
+		msg.op = static_cast<DropClaim>(op);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const DropGone& a_msg)
+	{
+		Writer w{ MessageType::kDropGone };
+		w.U32(a_msg.dropId);
+		w.U32(a_msg.takerId);
+		return w.Data();
+	}
+
+	inline std::optional<DropGone> DecodeDropGone(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kDropGone) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		DropGone msg;
+		msg.dropId = r.U32();
+		msg.takerId = r.U32();
+		if (!r.AtEnd() || msg.dropId == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kDropRecord: the session, then the made (at most MAX_DROP_RECORD, the newest kept), then the taken (likewise).
+	inline std::vector<std::uint8_t> Encode(const DropRecord& a_msg)
+	{
+		Writer     w{ MessageType::kDropRecord };
+		const auto newest = [](std::size_t a_size) { return a_size > MAX_DROP_RECORD ? a_size - MAX_DROP_RECORD : 0; };
+		w.U64(a_msg.sessionId);
+		const auto madeFrom = newest(a_msg.made.size());
+		w.U16(static_cast<std::uint16_t>(a_msg.made.size() - madeFrom));
+		for (std::size_t i = madeFrom; i < a_msg.made.size(); ++i) {
+			w.U64(a_msg.made[i]);
+		}
+		const auto takenFrom = newest(a_msg.taken.size());
+		w.U16(static_cast<std::uint16_t>(a_msg.taken.size() - takenFrom));
+		for (std::size_t i = takenFrom; i < a_msg.taken.size(); ++i) {
+			w.U32(a_msg.taken[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<DropRecord> DecodeDropRecord(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kDropRecord) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		DropRecord msg;
+		msg.sessionId = r.U64();
+		const auto made = r.U16();
+		if (!r.Ok() || made > MAX_DROP_RECORD) {
+			return std::nullopt;
+		}
+		msg.made.reserve(made);
+		for (std::uint16_t i = 0; i < made; ++i) {
+			msg.made.push_back(r.U64());
+		}
+		const auto taken = r.U16();
+		if (!r.Ok() || taken > MAX_DROP_RECORD) {
+			return std::nullopt;
+		}
+		msg.taken.reserve(taken);
+		for (std::uint16_t i = 0; i < taken; ++i) {
+			msg.taken.push_back(r.U32());
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kDropList: last (0 or 1), a count (0 to MAX_DROPS_PER_PACKET), each drop. Encode writes at most
+	// MAX_DROPS_PER_PACKET drops (DropLists splits).
+	inline std::vector<std::uint8_t> Encode(const DropList& a_msg)
+	{
+		Writer     w{ MessageType::kDropList };
+		const auto count = (std::min)(a_msg.drops.size(), MAX_DROPS_PER_PACKET);
+		w.U8(a_msg.last ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			detail::WriteDrop(w, a_msg.drops[i]);
+		}
+		return w.Data();
+	}
+
+	// None for a drop in it that has no number.
+	inline std::optional<DropList> DecodeDropList(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kDropList) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		DropList   msg;
+		const auto last = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || last > 1 || count > MAX_DROPS_PER_PACKET) {
+			return std::nullopt;
+		}
+		msg.last = last == 1;
+		msg.drops.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			auto drop = detail::ReadDrop(r);
+			if (!drop || drop->dropId == 0) {
+				return std::nullopt;
+			}
+			msg.drops.push_back(std::move(*drop));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// a_drops in packets of MAX_DROPS_PER_PACKET, the last marked last; one empty packet for none (the list's end still
+	// says nothing lies there).
+	inline std::vector<std::vector<std::uint8_t>> DropLists(const std::vector<DroppedItem>& a_drops)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		std::size_t                            at = 0;
+		do {
+			DropList   list;
+			const auto end = (std::min)(a_drops.size(), at + MAX_DROPS_PER_PACKET);
+			list.drops.assign(a_drops.begin() + static_cast<std::ptrdiff_t>(at), a_drops.begin() + static_cast<std::ptrdiff_t>(end));
+			list.last = end == a_drops.size();
+			out.push_back(Encode(list));
+			at = end;
+		} while (at < a_drops.size());
+		return out;
+	}
+
+	inline void WriteKey(Writer& a_writer, const NpcKey& a_key)
+	{
+		a_writer.U32(a_key.id);
+		a_writer.U32(a_key.spawner);
+	}
+
+	inline NpcKey ReadKey(Reader& a_reader)
+	{
+		NpcKey key;
+		key.id = a_reader.U32();
+		key.spawner = a_reader.U32();
+		return key;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcClaims& a_msg)
+	{
+		Writer     w{ MessageType::kNpcClaims };
+		const auto count = (std::min)(a_msg.claims.size(), MAX_NPC_CLAIMS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.claims[i].key);
+			w.U8(static_cast<std::uint8_t>(a_msg.claims[i].why));
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_CLAIMS, a claim of no NPC (id 0) or a reason this version does not know.
+	inline std::optional<NpcClaims> DecodeNpcClaims(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_NPC_CLAIMS) {
+			return std::nullopt;
+		}
+		NpcClaims msg;
+		msg.claims.reserve(count);
+		for (std::uint16_t i = 0; i < count && r.Ok(); ++i) {
+			NpcClaim claim;
+			claim.key = ReadKey(r);
+			const auto why = r.U8();
+			if (claim.key.id == 0 || why >= CLAIM_WHY_COUNT) {
+				return std::nullopt;
+			}
+			claim.why = static_cast<ClaimWhy>(why);
+			msg.claims.push_back(claim);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcOwners& a_msg)
+	{
+		Writer     w{ MessageType::kNpcOwners };
+		const auto count = (std::min)(a_msg.owners.size(), MAX_NPCS);
+		w.U8(a_msg.full ? 1 : 0);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.owners[i].key);
+			w.U32(a_msg.owners[i].owner);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<NpcOwners> DecodeNpcOwners(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto full = r.U8();
+		const auto count = r.U16();
+		if (!r.Ok() || full > 1 || count > MAX_NPCS) {
+			return std::nullopt;
+		}
+		NpcOwners msg;
+		msg.full = full == 1;
+		msg.owners.reserve(count);
+		for (std::uint16_t i = 0; i < count && r.Ok(); ++i) {
+			NpcOwner owner;
+			owner.key = ReadKey(r);
+			owner.owner = r.U32();
+			if (owner.key.id == 0) {
+				return std::nullopt;
+			}
+			msg.owners.push_back(owner);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcStates& a_msg)
+	{
+		Writer     w{ MessageType::kNpcStates };
+		const auto count = (std::min)(a_msg.npcs.size(), MAX_NPC_STATES);
+		w.U32(a_msg.runner);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.npcs[i].key);
+			w.U32(a_msg.npcs[i].base);
+			WriteState(w, a_msg.npcs[i].state);
+			const auto& graph = a_msg.npcs[i].graph;
+			w.U16(static_cast<std::uint16_t>(graph.turnDelta));
+			w.U16(static_cast<std::uint16_t>(graph.pitchDelta));
+			w.U16(static_cast<std::uint16_t>(graph.targetSpeed));
+			w.U8(graph.crash ? 1 : 0);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_STATES, an NPC of id 0 or a place no game could be at.
+	inline std::optional<NpcStates> DecodeNpcStates(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcStates msg;
+		msg.runner = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_NPC_STATES) {
+			return std::nullopt;
+		}
+		msg.npcs.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			NpcState npc;
+			npc.key = ReadKey(r);
+			npc.base = r.U32();
+			npc.state = ReadState(r);
+			npc.graph.turnDelta = static_cast<std::int16_t>(r.U16());
+			npc.graph.pitchDelta = static_cast<std::int16_t>(r.U16());
+			npc.graph.targetSpeed = static_cast<std::int16_t>(r.U16());
+			npc.graph.crash = r.U8() != 0;
+			if (r.Ok() && (npc.key.id == 0 || !npc.state.IsFinite())) {
+				return std::nullopt;
+			}
+			msg.npcs.push_back(npc);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// An action's stagger: a byte 0 for none, 1 for one, then its size and way.
+	inline void WriteStagger(Writer& a_writer, const std::optional<Stagger>& a_stagger)
+	{
+		a_writer.U8(a_stagger ? 1 : 0);
+		if (a_stagger) {
+			a_writer.U8(a_stagger->magnitude);
+			a_writer.U8(a_stagger->direction);
+		}
+	}
+
+	// False for a mark that is neither.
+	inline bool ReadStagger(Reader& a_reader, std::optional<Stagger>& a_stagger)
+	{
+		const auto mark = a_reader.U8();
+		if (mark > 1) {
+			return false;
+		}
+		if (mark == 1) {
+			Stagger stagger;
+			stagger.magnitude = a_reader.U8();
+			stagger.direction = a_reader.U8();
+			a_stagger = stagger;
+		}
+		return true;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcActions& a_msg)
+	{
+		Writer     w{ MessageType::kNpcActions };
+		const auto count = (std::min)(a_msg.actions.size(), MAX_NPC_ACTIONS);
+		w.U32(a_msg.runner);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.actions[i].key);
+			w.U32(a_msg.actions[i].sentMs);
+			w.Str(a_msg.actions[i].event, MAX_EVENT_NAME);
+			WriteStagger(w, a_msg.actions[i].stagger);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_ACTIONS, an NPC of id 0, an empty or too long event name, or a stagger mark past 1.
+	inline std::optional<NpcActions> DecodeNpcActions(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcActions msg;
+		msg.runner = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_NPC_ACTIONS) {
+			return std::nullopt;
+		}
+		msg.actions.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			NpcAction action;
+			action.key = ReadKey(r);
+			action.sentMs = r.U32();
+			action.event = r.Str(MAX_EVENT_NAME);
+			if (!ReadStagger(r, action.stagger)) {
+				return std::nullopt;
+			}
+			if (r.Ok() && (action.key.id == 0 || action.event.empty())) {
+				return std::nullopt;
+			}
+			msg.actions.push_back(std::move(action));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcGear& a_msg)
+	{
+		Writer w{ MessageType::kNpcGear };
+		w.U32(a_msg.runner);
+		WriteKey(w, a_msg.key);
+		const auto count = (std::min)(a_msg.worn.size(), MAX_WORN);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.worn[i].id);
+			w.U32(a_msg.worn[i].slots);
+		}
+		w.U32(a_msg.right);
+		w.U32(a_msg.left);
+		w.U32(a_msg.ammo);
+		w.U32(a_msg.voice);
+		w.U8(a_msg.unnamed);
+		w.U32(a_msg.unnamedSlots);
+		return w.Data();
+	}
+
+	// None for more than MAX_WORN worn items, or an unknown unnamed bit. An NPC of id 0 reads: the translation left it
+	// out (FormTranslate.h), and the reader skips it.
+	inline std::optional<NpcGear> DecodeNpcGear(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcGear msg;
+		msg.runner = r.U32();
+		msg.key = ReadKey(r);
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_WORN) {
+			return std::nullopt;
+		}
+		msg.worn.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			const auto id = r.U32();
+			msg.worn.push_back({ id, r.U32() });
+		}
+		msg.right = r.U32();
+		msg.left = r.U32();
+		msg.ammo = r.U32();
+		msg.voice = r.U32();
+		msg.unnamed = r.U8();
+		msg.unnamedSlots = r.U32();
+		if (!r.AtEnd() || (msg.unnamed & ~kAllLooksUnnamed) != 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcHits& a_msg)
+	{
+		Writer     w{ MessageType::kNpcHits };
+		const auto count = (std::min)(a_msg.hits.size(), MAX_NPC_HITS);
+		w.U32(a_msg.hitter);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.hits[i].key);
+			w.U32(a_msg.hits[i].seq);
+			w.F32(a_msg.hits[i].share);
+			w.U8(a_msg.hits[i].flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_HITS, a hit of no NPC or numbered 0, a share that is no share, or an unknown flag. An
+	// empty list reads (the translation may leave every hit out).
+	inline std::optional<NpcHits> DecodeNpcHits(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcHits msg;
+		msg.hitter = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_NPC_HITS) {
+			return std::nullopt;
+		}
+		msg.hits.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			NpcHit hit;
+			hit.key = ReadKey(r);
+			hit.seq = r.U32();
+			hit.share = r.F32();
+			hit.flags = r.U8();
+			if (r.Ok() && (hit.key.id == 0 || hit.seq == 0 || !IsShare(hit.share) || (hit.flags & ~kHitAllFlags) != 0 ||
+			                (hit.flags & (kHitScript | kHitEssential)) == kHitEssential)) {
+				return std::nullopt;
+			}
+			msg.hits.push_back(hit);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcReactions& a_msg)
+	{
+		Writer     w{ MessageType::kNpcReactions };
+		const auto count = (std::min)(a_msg.reactions.size(), MAX_NPC_REACTIONS);
+		w.U32(a_msg.player);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.reactions[i].key);
+			w.Str(a_msg.reactions[i].event, MAX_EVENT_NAME);
+			WriteStagger(w, a_msg.reactions[i].stagger);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_REACTIONS, an NPC of id 0, an empty or too long event name, a stagger mark past 1, or a
+	// byte too many. An empty list reads (the translation may leave every reaction out).
+	inline std::optional<NpcReactions> DecodeNpcReactions(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcReactions msg;
+		msg.player = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_NPC_REACTIONS) {
+			return std::nullopt;
+		}
+		msg.reactions.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			NpcReaction reaction;
+			reaction.key = ReadKey(r);
+			reaction.event = r.Str(MAX_EVENT_NAME);
+			if (!ReadStagger(r, reaction.stagger)) {
+				return std::nullopt;
+			}
+			if (r.Ok() && (reaction.key.id == 0 || reaction.event.empty())) {
+				return std::nullopt;
+			}
+			msg.reactions.push_back(std::move(reaction));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcHitAnswers& a_msg)
+	{
+		Writer     w{ MessageType::kNpcHitAnswers };
+		const auto count = (std::min)(a_msg.answers.size(), MAX_NPC_HITS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.answers[i].key);
+			w.U32(a_msg.answers[i].hitter);
+			w.U32(a_msg.answers[i].seq);
+			w.U8(static_cast<std::uint8_t>(a_msg.answers[i].verdict));
+			w.F32(a_msg.answers[i].share);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_HITS, an answer of no NPC, no hitter or no hit, an unknown verdict, or a share that is
+	// no share.
+	inline std::optional<NpcHitAnswers> DecodeNpcHitAnswers(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_NPC_HITS) {
+			return std::nullopt;
+		}
+		NpcHitAnswers msg;
+		msg.answers.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			NpcHitAnswer answer;
+			answer.key = ReadKey(r);
+			answer.hitter = r.U32();
+			answer.seq = r.U32();
+			const auto verdict = r.U8();
+			answer.share = r.F32();
+			if (r.Ok() && (answer.key.id == 0 || answer.hitter == 0 || answer.seq == 0 || verdict >= HIT_VERDICT_COUNT || !IsShare(answer.share))) {
+				return std::nullopt;
+			}
+			answer.verdict = static_cast<HitVerdict>(verdict);
+			msg.answers.push_back(answer);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcHealths& a_msg)
+	{
+		Writer     w{ MessageType::kNpcHealths };
+		const auto count = (std::min)(a_msg.npcs.size(), MAX_NPCS);
+		w.U32(a_msg.runner);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.npcs[i].key);
+			w.F32(a_msg.npcs[i].share);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPCS, an NPC of id 0, or a share that is no share (or 0: a death is said as one).
+	inline std::optional<NpcHealths> DecodeNpcHealths(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcHealths msg;
+		msg.runner = r.U32();
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_NPCS) {
+			return std::nullopt;
+		}
+		msg.npcs.reserve(count);
+		for (std::uint16_t i = 0; i < count && r.Ok(); ++i) {
+			NpcHealth npc;
+			npc.key = ReadKey(r);
+			npc.share = r.F32();
+			if (r.Ok() && (npc.key.id == 0 || !IsShare(npc.share) || npc.share <= 0.0f)) {
+				return std::nullopt;
+			}
+			msg.npcs.push_back(npc);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcDeaths& a_msg)
+	{
+		Writer     w{ MessageType::kNpcDeaths };
+		const auto count = (std::min)(a_msg.deaths.size(), MAX_NPCS);
+		w.U32(a_msg.runner);
+		w.U8(a_msg.full ? 1 : 0);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.deaths[i].key);
+			w.U32(a_msg.deaths[i].killer);
+			w.U8(a_msg.deaths[i].flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPCS, an NPC of id 0, or an unknown flag.
+	inline std::optional<NpcDeaths> DecodeNpcDeaths(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcDeaths msg;
+		msg.runner = r.U32();
+		const auto full = r.U8();
+		const auto count = r.U16();
+		if (!r.Ok() || full > 1 || count > MAX_NPCS) {
+			return std::nullopt;
+		}
+		msg.full = full == 1;
+		msg.deaths.reserve(count);
+		for (std::uint16_t i = 0; i < count && r.Ok(); ++i) {
+			NpcDeath death;
+			death.key = ReadKey(r);
+			death.killer = r.U32();
+			death.flags = r.U8();
+			if (r.Ok() && (death.key.id == 0 || (death.flags & ~kDeathAllFlags) != 0)) {
+				return std::nullopt;
+			}
+			msg.deaths.push_back(death);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Rides& a_msg)
+	{
+		Writer     w{ MessageType::kRides };
+		const auto count = (std::min)(a_msg.rides.size(), MAX_RIDES);
+		w.U32(a_msg.sender);
+		w.U8(a_msg.full ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& ride = a_msg.rides[i];
+			w.U32(ride.player);
+			WriteKey(w, ride.player != 0 ? NpcKey{} : ride.rider);
+			WriteKey(w, ride.mount);
+			w.U8(ride.on ? 1 : 0);
+		}
+		return w.Data();
+	}
+
+	// Whether a ride names one rider and a mount that can be: a player (and no NPC) or an NPC of id != 0, and a mount of id
+	// 0 only with no spawner.
+	[[nodiscard]] inline bool RideHolds(const Ride& a_ride)
+	{
+		const bool rider = a_ride.player != 0 ? a_ride.rider == NpcKey{} : a_ride.rider.id != 0;
+		return rider && (a_ride.mount.id != 0 || a_ride.mount.spawner == 0);
+	}
+
+	// None for more than MAX_RIDES, a ride that does not hold (RideHolds), or an on that is not 0 or 1. A mount of id 0
+	// reads: none, or one the reader lacks.
+	inline std::optional<Rides> DecodeRides(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Rides msg;
+		msg.sender = r.U32();
+		const auto full = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || full > 1 || count > MAX_RIDES) {
+			return std::nullopt;
+		}
+		msg.full = full == 1;
+		msg.rides.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			Ride ride;
+			ride.player = r.U32();
+			ride.rider = ReadKey(r);
+			ride.mount = ReadKey(r);
+			const auto on = r.U8();
+			ride.on = on == 1;
+			if (r.Ok() && (on > 1 || !RideHolds(ride))) {
+				return std::nullopt;
+			}
+			msg.rides.push_back(ride);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MAX_RIDES_SIZE = 1 + 4 + 1 + 1 + MAX_RIDES * (4 + 8 + 8 + 1);
+	static_assert(MAX_RIDES <= 0xFF && MAX_RIDES_SIZE <= 2048, "a message of rides stays small");
+
+	inline std::vector<std::uint8_t> Encode(const Shots& a_msg)
+	{
+		Writer     w{ MessageType::kShots };
+		const auto count = (std::min)(a_msg.shots.size(), MAX_SHOTS);
+		w.U32(a_msg.sender);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& shot = a_msg.shots[i];
+			w.U32(shot.player);
+			WriteKey(w, shot.player != 0 ? NpcKey{} : shot.npc);
+			w.U32(shot.sentMs);
+			for (const auto id : { shot.projectile, shot.weapon, shot.ammo, shot.spell, shot.enchant, shot.poison }) {
+				w.U32(id);
+			}
+			w.U8(static_cast<std::uint8_t>(shot.kind));
+			w.U8(shot.source);
+			w.U8(shot.flags);
+			for (const auto v : { shot.x, shot.y, shot.z, shot.pitch, shot.heading, shot.power, shot.scale }) {
+				w.F32(v);
+			}
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_SHOTS, or a shot that does not hold (ShotHolds).
+	inline std::optional<Shots> DecodeShots(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Shots msg;
+		msg.sender = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_SHOTS) {
+			return std::nullopt;
+		}
+		msg.shots.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			Shot shot;
+			shot.player = r.U32();
+			shot.npc = ReadKey(r);
+			shot.sentMs = r.U32();
+			for (auto* id : { &shot.projectile, &shot.weapon, &shot.ammo, &shot.spell, &shot.enchant, &shot.poison }) {
+				*id = r.U32();
+			}
+			shot.kind = static_cast<ShotKind>(r.U8());
+			shot.source = r.U8();
+			shot.flags = r.U8();
+			for (auto* v : { &shot.x, &shot.y, &shot.z, &shot.pitch, &shot.heading, &shot.power, &shot.scale }) {
+				*v = r.F32();
+			}
+			if (r.Ok() && !ShotHolds(shot)) {
+				return std::nullopt;
+			}
+			msg.shots.push_back(shot);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t SHOT_BYTES = 4 + 8 + 4 + 6 * 4 + 3 + 7 * 4;
+	inline constexpr std::size_t MAX_SHOTS_SIZE = 1 + 4 + 1 + MAX_SHOTS * SHOT_BYTES;
+	static_assert(MAX_SHOTS <= 0xFF && MAX_SHOTS_SIZE <= 4096, "a message of shots stays small");
+
+	inline std::vector<std::uint8_t> Encode(const Sits& a_msg)
+	{
+		Writer     w{ MessageType::kSits };
+		const auto count = (std::min)(a_msg.sits.size(), MAX_SITS);
+		w.U32(a_msg.sender);
+		w.U8(a_msg.full ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& sit = a_msg.sits[i];
+			w.U32(sit.player);
+			WriteKey(w, sit.player != 0 ? NpcKey{} : sit.rider);
+			// An end names no furniture: whatever the caller left in it is not written.
+			w.U32(sit.on ? sit.furniture : 0);
+			w.U32(sit.on ? sit.base : 0);
+			for (const auto v : { sit.x, sit.y, sit.z }) {
+				w.F32(v);
+			}
+			w.U8(sit.marker);
+			w.U8(static_cast<std::uint8_t>(sit.kind));
+			w.U8(sit.on ? 1 : 0);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_SITS, a sit that does not hold (SitHolds), or an on or a full that is not 0 or 1.
+	inline std::optional<Sits> DecodeSits(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Sits msg;
+		msg.sender = r.U32();
+		const auto full = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || full > 1 || count > MAX_SITS) {
+			return std::nullopt;
+		}
+		msg.full = full == 1;
+		msg.sits.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			Sit sit;
+			sit.player = r.U32();
+			sit.rider = ReadKey(r);
+			sit.furniture = r.U32();
+			sit.base = r.U32();
+			for (auto* v : { &sit.x, &sit.y, &sit.z }) {
+				*v = r.F32();
+			}
+			sit.marker = r.U8();
+			sit.kind = static_cast<SitKind>(r.U8());
+			const auto on = r.U8();
+			sit.on = on == 1;
+			if (r.Ok() && (on > 1 || !SitHolds(sit))) {
+				return std::nullopt;
+			}
+			msg.sits.push_back(sit);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t SIT_BYTES = 4 + 8 + 4 + 4 + 3 * 4 + 3;
+	inline constexpr std::size_t MAX_SITS_SIZE = 1 + 4 + 1 + 1 + MAX_SITS * SIT_BYTES;
+	static_assert(MAX_SITS <= 0xFF && MAX_SITS_SIZE <= 2048, "a message of sits stays small");
+
+	inline void WritePairSide(Writer& a_writer, const PairSide& a_side)
+	{
+		a_writer.U32(a_side.player);
+		WriteKey(a_writer, a_side.player != 0 ? NpcKey{} : a_side.npc);  // a player's side names no NPC
+	}
+
+	inline PairSide ReadPairSide(Reader& a_reader)
+	{
+		PairSide side;
+		side.player = a_reader.U32();
+		side.npc = ReadKey(a_reader);
+		return side;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Pairs& a_msg)
+	{
+		Writer     w{ MessageType::kPairs };
+		const auto count = (std::min)(a_msg.pairs.size(), MAX_PAIRS);
+		w.U32(a_msg.sender);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& pair = a_msg.pairs[i];
+			WritePairSide(w, pair.attacker);
+			WritePairSide(w, pair.victim);
+			w.U32(pair.sentMs);
+			w.U32(pair.idle);
+			w.Str(pair.event, MAX_EVENT_NAME);
+			w.U8(pair.flags);
+			for (const auto v : { pair.x, pair.y, pair.z, pair.heading }) {
+				w.F32(v);
+			}
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_PAIRS, or a pair that does not hold (PairHolds).
+	inline std::optional<Pairs> DecodePairs(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Pairs msg;
+		msg.sender = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_PAIRS) {
+			return std::nullopt;
+		}
+		msg.pairs.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			Pair pair;
+			pair.attacker = ReadPairSide(r);
+			pair.victim = ReadPairSide(r);
+			pair.sentMs = r.U32();
+			pair.idle = r.U32();
+			pair.event = r.Str(MAX_EVENT_NAME);
+			pair.flags = r.U8();
+			for (auto* v : { &pair.x, &pair.y, &pair.z, &pair.heading }) {
+				*v = r.F32();
+			}
+			if (r.Ok() && !PairHolds(pair)) {
+				return std::nullopt;
+			}
+			msg.pairs.push_back(std::move(pair));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// ---- player status (protocol 28) ------------------------------------------------------------------------------
+
+	enum StatusFlags : std::uint8_t
+	{
+		kStatusTravelling = 1 << 0,  // a load door, a fast travel or a loading screen is taking them away from where they stand
+		kStatusInside = 1 << 1,      // in an interior: the map spot is the way in (mapWorld 0: no way in known)
+	};
+	inline constexpr std::uint8_t kStatusAllFlags = kStatusTravelling | kStatusInside;
+
+	// A player's status: what the others need beside the 20 states a second to show them where the states can't (the
+	// compass and the maps, while far or inside) and to put their health on the name over their head. Sent reliably when
+	// it changes (StatusRules::Worth), kept by the server for a joiner.
+	// health: percent, 0 to 100. location: the place (BGSLocation) they are in, none 0. mapWorld, mapX/Y/Z: inside, the
+	// way in on the map (the worldspace and where they were last outside, or the door out of where they are); outside,
+	// none (their states say where they are). A form the reader lacks reads 0.
+	struct PlayerStatus
+	{
+		std::uint8_t  health = 100;
+		std::uint8_t  flags = 0;
+		std::uint32_t location = 0;
+		std::uint32_t mapWorld = 0;
+		float         mapX = 0, mapY = 0, mapZ = 0;
+		bool operator==(const PlayerStatus&) const = default;
+	};
+
+	struct RemoteStatus
+	{
+		std::uint32_t playerId = 0;
+		PlayerStatus  status;
+		bool operator==(const RemoteStatus&) const = default;
+	};
+
+	// Whether a status can be: a health of at most 100, known flags, a map spot a game can hold and none when there is no
+	// map world.
+	[[nodiscard]] inline bool StatusHolds(const PlayerStatus& a_status)
+	{
+		const bool spot = InWorld(a_status.mapX) && InWorld(a_status.mapY) && InWorld(a_status.mapZ);
+		const bool none = a_status.mapWorld != 0 || (a_status.mapX == 0.0f && a_status.mapY == 0.0f && a_status.mapZ == 0.0f);
+		return a_status.health <= 100 && (a_status.flags & ~kStatusAllFlags) == 0 && spot && none;
+	}
+
+	inline void WriteStatus(Writer& a_writer, const PlayerStatus& a_status)
+	{
+		a_writer.U8(a_status.health);
+		a_writer.U8(a_status.flags);
+		a_writer.U32(a_status.location);
+		a_writer.U32(a_status.mapWorld);
+		for (const auto v : { a_status.mapX, a_status.mapY, a_status.mapZ }) {
+			a_writer.F32(v);
+		}
+	}
+
+	inline std::optional<PlayerStatus> ReadStatus(Reader& a_reader)
+	{
+		PlayerStatus status;
+		status.health = a_reader.U8();
+		status.flags = a_reader.U8();
+		status.location = a_reader.U32();
+		status.mapWorld = a_reader.U32();
+		for (auto* v : { &status.mapX, &status.mapY, &status.mapZ }) {
+			*v = a_reader.F32();
+		}
+		if (!a_reader.Ok() || !StatusHolds(status)) {
+			return std::nullopt;
+		}
+		return status;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerStatus& a_msg)
+	{
+		Writer w{ MessageType::kPlayerStatus };
+		WriteStatus(w, a_msg);
+		return w.Data();
+	}
+
+	// None for a status that does not hold (StatusHolds).
+	inline std::optional<PlayerStatus> DecodePlayerStatus(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		auto status = ReadStatus(r);
+		if (!status || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return status;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RemoteStatus& a_msg)
+	{
+		Writer w{ MessageType::kRemoteStatus };
+		w.U32(a_msg.playerId);
+		WriteStatus(w, a_msg.status);
+		return w.Data();
+	}
+
+	inline std::optional<RemoteStatus> DecodeRemoteStatus(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RemoteStatus msg;
+		msg.playerId = r.U32();
+		auto status = ReadStatus(r);
+		if (!status || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		msg.status = *status;
+		return msg;
+	}
+
+	inline constexpr std::size_t STATUS_BYTES = 1 + 1 + 4 + 4 + 3 * 4;
+
+	// ---- map markers (protocol 30) --------------------------------------------------------------------------------
+
+	enum MarkerFlags : std::uint8_t
+	{
+		kMarkerVisible = 1 << 0,  // on the map
+		kMarkerTravel = 1 << 1,   // discovered: it can be fast travelled to
+	};
+	inline constexpr std::uint8_t kMarkerAllFlags = kMarkerVisible | kMarkerTravel;
+	inline constexpr std::size_t  MAX_MARKERS = 256;
+
+	// A map marker (a reference of the load order with a map marker on it) and what a player has of it.
+	struct MapMarker
+	{
+		std::uint32_t ref = 0;
+		std::uint8_t  flags = 0;
+		bool operator==(const MapMarker&) const = default;
+	};
+
+	// Map markers a player gained (docs/DESIGN.md, "Map markers shared"). Sent by a game with finder 0; the server passes
+	// them on with the finder's player id, or 0 for what the session had before (a joiner's whole book).
+	struct MapMarkers
+	{
+		std::uint32_t          finder = 0;
+		std::vector<MapMarker> markers;
+		bool operator==(const MapMarkers&) const = default;
+	};
+
+	// A marker names a reference and has some known flag, and only known flags.
+	[[nodiscard]] inline bool MarkerHolds(const MapMarker& a_marker)
+	{
+		return a_marker.ref != 0 && a_marker.flags != 0 && (a_marker.flags & ~kMarkerAllFlags) == 0;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const MapMarkers& a_msg)
+	{
+		Writer w{ MessageType::kMapMarkers };
+		w.U32(a_msg.finder);
+		const auto count = (std::min)(a_msg.markers.size(), MAX_MARKERS);
+		w.U16(static_cast<std::uint16_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.markers[i].ref);
+			w.U8(a_msg.markers[i].flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_MARKERS markers, or one that does not hold (MarkerHolds).
+	inline std::optional<MapMarkers> DecodeMapMarkers(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		MapMarkers msg;
+		msg.finder = r.U32();
+		const auto count = r.U16();
+		if (!r.Ok() || count > MAX_MARKERS) {
+			return std::nullopt;
+		}
+		msg.markers.reserve(count);
+		for (std::uint16_t i = 0; i < count && r.Ok(); ++i) {
+			MapMarker marker;
+			marker.ref = r.U32();
+			marker.flags = r.U8();
+			if (r.Ok() && !MarkerHolds(marker)) {
+				return std::nullopt;
+			}
+			msg.markers.push_back(marker);
+		}
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MAX_MAP_MARKERS_SIZE = 1 + 4 + 2 + MAX_MARKERS * (4 + 1);
+
+	// ---- fast travel together (protocol 31) -----------------------------------------------------------------------
+
+	// A player's trip began (docs/DESIGN.md, "Fast travel together"): the reference they travel to (a map marker, or the
+	// marker a carriage takes them to) and where they left from, so a friend near there may follow. Sent by a game with
+	// traveller 0; the server passes it on with the traveller's player id. Not kept: an offer to follow is for then.
+	struct Trip
+	{
+		std::uint32_t traveller = 0;
+		std::uint32_t destination = 0;
+		std::uint32_t fromCell = 0;
+		std::uint32_t fromWorld = 0;
+		float         x = 0, y = 0, z = 0;
+		bool operator==(const Trip&) const = default;
+	};
+
+	// A trip goes somewhere and left from a spot a game can hold (a place the reader lacks reads none: no one is near it).
+	[[nodiscard]] inline bool TripHolds(const Trip& a_trip)
+	{
+		return a_trip.destination != 0 && InWorld(a_trip.x) && InWorld(a_trip.y) && InWorld(a_trip.z);
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Trip& a_msg)
+	{
+		Writer w{ MessageType::kTrip };
+		w.U32(a_msg.traveller);
+		w.U32(a_msg.destination);
+		w.U32(a_msg.fromCell);
+		w.U32(a_msg.fromWorld);
+		for (const auto v : { a_msg.x, a_msg.y, a_msg.z }) {
+			w.F32(v);
+		}
+		return w.Data();
+	}
+
+	// None for a trip that does not hold (TripHolds).
+	inline std::optional<Trip> DecodeTrip(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Trip msg;
+		msg.traveller = r.U32();
+		msg.destination = r.U32();
+		msg.fromCell = r.U32();
+		msg.fromWorld = r.U32();
+		for (auto* v : { &msg.x, &msg.y, &msg.z }) {
+			*v = r.F32();
+		}
+		if (!r.Ok() || !r.AtEnd() || !TripHolds(msg)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t TRIP_SIZE = 1 + 4 * 4 + 3 * 4;
+	static_assert(MAX_MARKERS <= 0xFFFF && MAX_MAP_MARKERS_SIZE <= 2048, "a message of map markers stays small");
+
+	inline constexpr std::size_t PAIR_BYTES = 2 * (4 + 8) + 4 + 4 + 1 + MAX_EVENT_NAME + 1 + 4 * 4;
+	inline constexpr std::size_t MAX_PAIRS_SIZE = 1 + 4 + 1 + MAX_PAIRS * PAIR_BYTES;
+	static_assert(MAX_PAIRS <= 0xFF && MAX_PAIRS_SIZE <= 2048, "a message of pairs stays small");
+
+	// ---- magic on NPCs another game runs, and Slow Time (protocol 29) ----
+	// A player's spell, shout, enchantment or poison on a copy of an NPC another game runs takes hold in that game, on the
+	// real NPC, effect by effect (docs/DESIGN.md, "Magic on NPCs"): the copy here only shows what its runner's game makes
+	// of it. What an effect takes from health is not in it: the copy's own health share goes as a hit (kNpcHits).
+
+	// At most this many in one message (a game sends what a tick saw).
+	inline constexpr std::size_t MAX_NPC_EFFECTS = 16;
+
+	enum NpcEffectFlags : std::uint8_t
+	{
+		kEffectDual = 1 << 0,  // dual cast
+		kEffectArea = 1 << 1,  // it reached the NPC as an area's (an explosion's, a cone's) target
+	};
+	inline constexpr std::uint8_t kEffectAllFlags = kEffectDual | kEffectArea;
+	// MagicSystem::CastingSource: left hand, right hand, other (a voice, a power), instant (a scroll, a potion, a trap).
+	inline constexpr std::uint8_t MAX_CASTING_SOURCE = 3;
+
+	// One effect: key, the NPC as the session names it; item, the magic item it is of (a spell, a shout's word's spell, an
+	// enchantment, a poison, a potion, a scroll, an ingredient); index, which of its effects; source, what dealt it (a
+	// weapon an enchantment or a poison is on; 0: none); magnitude and power as the game reckoned them as it put the
+	// effect on the copy (the caster's skill and perks in them).
+	struct NpcEffect
+	{
+		NpcKey        key;
+		std::uint32_t item = 0;
+		std::uint8_t  index = 0;
+		std::uint32_t source = 0;
+		float         magnitude = 0;
+		float         power = 1;
+		std::uint8_t  castingSource = 0;
+		std::uint8_t  flags = 0;
+		bool operator==(const NpcEffect&) const = default;
+	};
+
+	// caster: 0 from a game; the server names the game that sent them (its player cast them).
+	struct NpcEffects
+	{
+		std::uint32_t          caster = 0;
+		std::vector<NpcEffect> effects;
+		bool operator==(const NpcEffects&) const = default;
+	};
+
+	// A magnitude or a power the game could have reckoned: finite, not below 0, and below a bound no effect reaches.
+	[[nodiscard]] inline bool IsEffectAmount(float a_value)
+	{
+		return std::isfinite(a_value) && a_value >= 0.0f && a_value <= 1.0e6f;
+	}
+
+	[[nodiscard]] inline bool NpcEffectHolds(const NpcEffect& a_effect)
+	{
+		return a_effect.key.id != 0 && a_effect.item != 0 && IsEffectAmount(a_effect.magnitude) && IsEffectAmount(a_effect.power) &&
+		       a_effect.castingSource <= MAX_CASTING_SOURCE && (a_effect.flags & ~kEffectAllFlags) == 0;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcEffects& a_msg)
+	{
+		Writer     w{ MessageType::kNpcEffects };
+		const auto count = (std::min)(a_msg.effects.size(), MAX_NPC_EFFECTS);
+		w.U32(a_msg.caster);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& effect = a_msg.effects[i];
+			WriteKey(w, effect.key);
+			w.U32(effect.item);
+			w.U8(effect.index);
+			w.U32(effect.source);
+			w.F32(effect.magnitude);
+			w.F32(effect.power);
+			w.U8(effect.castingSource);
+			w.U8(effect.flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_EFFECTS, or an effect that does not hold (NpcEffectHolds). An empty list reads (the
+	// translation may leave every effect out).
+	inline std::optional<NpcEffects> DecodeNpcEffects(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcEffects msg;
+		msg.caster = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_NPC_EFFECTS) {
+			return std::nullopt;
+		}
+		msg.effects.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			NpcEffect effect;
+			effect.key = ReadKey(r);
+			effect.item = r.U32();
+			effect.index = r.U8();
+			effect.source = r.U32();
+			effect.magnitude = r.F32();
+			effect.power = r.F32();
+			effect.castingSource = r.U8();
+			effect.flags = r.U8();
+			if (r.Ok() && !NpcEffectHolds(effect)) {
+				return std::nullopt;
+			}
+			msg.effects.push_back(effect);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t NPC_EFFECT_BYTES = 8 + 4 + 1 + 4 + 4 + 4 + 1 + 1;
+	inline constexpr std::size_t MAX_NPC_EFFECTS_SIZE = 1 + 4 + 1 + MAX_NPC_EFFECTS * NPC_EFFECT_BYTES;
+	static_assert(MAX_NPC_EFFECTS <= 0xFF && MAX_NPC_EFFECTS_SIZE <= 1200, "a message of effects stays one datagram");
+
+	// A player's Slow Time (the game's slow-time kind of effect, on themselves): every other game whose player is near
+	// that player's stand-in puts the same effect on its own player, so the world slows in every game and every player has
+	// the edge (a world slowed in one game only would leave the NPCs other games run at full speed there). player: 0 from a
+	// game; the server names it. item and index as NpcEffect's; magnitude, the time's rate (0.3: three tenths).
+	struct SlowTime
+	{
+		std::uint32_t player = 0;
+		std::uint32_t item = 0;
+		std::uint8_t  index = 0;
+		float         magnitude = 0;
+		float         power = 1;
+		bool operator==(const SlowTime&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const SlowTime& a_msg)
+	{
+		Writer w{ MessageType::kSlowTimes };
+		w.U32(a_msg.player);
+		w.U32(a_msg.item);
+		w.U8(a_msg.index);
+		w.F32(a_msg.magnitude);
+		w.F32(a_msg.power);
+		return w.Data();
+	}
+
+	// None for no item, or a rate or power that is no amount.
+	inline std::optional<SlowTime> DecodeSlowTime(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		SlowTime msg;
+		msg.player = r.U32();
+		msg.item = r.U32();
+		msg.index = r.U8();
+		msg.magnitude = r.F32();
+		msg.power = r.F32();
+		if (!r.AtEnd() || msg.item == 0 || !IsEffectAmount(msg.magnitude) || !IsEffectAmount(msg.power)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// ---- effects of what a player made, the look of effects, and friends' companions (protocol 38) ----
+	// docs/DESIGN.md, "Combat" and "Magic on NPCs".
+
+	// The game's longest effects are days; anything past this is no duration (and no area) a game made.
+	inline constexpr std::uint32_t MAX_EFFECT_SECONDS = 1000000;
+	inline constexpr std::uint32_t MAX_EFFECT_AREA = 100000;
+	// MagicSystem::SpellType's highest and CastingType's: a scroll's.
+	inline constexpr std::uint8_t MAX_SPELL_TYPE = 13;
+	inline constexpr std::uint8_t MAX_CASTING_TYPE = 3;
+
+	// One effect of an enchantment or a poison its player made: no other game has that item, so it is said by what it is
+	// made of. base: the magic effect; type and casting: the item's kind (an enchantment, a poison) and how it is cast, as
+	// the engine asks them of the item an effect came with; the rest as NpcEffect's.
+	struct MadeEffect
+	{
+		NpcKey        key;
+		std::uint32_t base = 0;
+		std::uint32_t source = 0;
+		float         magnitude = 0;
+		float         power = 1;
+		std::uint32_t seconds = 0;
+		std::uint32_t area = 0;
+		std::uint8_t  type = 0;
+		std::uint8_t  casting = 0;
+		std::uint8_t  castingSource = 0;
+		std::uint8_t  flags = 0;
+		bool operator==(const MadeEffect&) const = default;
+	};
+
+	// caster: 0 from a game; the server names the game that sent them.
+	struct MadeEffects
+	{
+		std::uint32_t           caster = 0;
+		std::vector<MadeEffect> effects;
+		bool operator==(const MadeEffects&) const = default;
+	};
+
+	[[nodiscard]] inline bool MadeEffectHolds(const MadeEffect& a_effect)
+	{
+		return a_effect.key.id != 0 && a_effect.base != 0 && IsEffectAmount(a_effect.magnitude) && IsEffectAmount(a_effect.power) && a_effect.seconds <= MAX_EFFECT_SECONDS &&
+		       a_effect.area <= MAX_EFFECT_AREA && a_effect.type <= MAX_SPELL_TYPE && a_effect.casting <= MAX_CASTING_TYPE && a_effect.castingSource <= MAX_CASTING_SOURCE &&
+		       (a_effect.flags & ~kEffectAllFlags) == 0;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const MadeEffects& a_msg)
+	{
+		Writer     w{ MessageType::kMadeEffects };
+		const auto count = (std::min)(a_msg.effects.size(), MAX_NPC_EFFECTS);
+		w.U32(a_msg.caster);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& effect = a_msg.effects[i];
+			WriteKey(w, effect.key);
+			w.U32(effect.base);
+			w.U32(effect.source);
+			w.F32(effect.magnitude);
+			w.F32(effect.power);
+			w.U32(effect.seconds);
+			w.U32(effect.area);
+			w.U8(effect.type);
+			w.U8(effect.casting);
+			w.U8(effect.castingSource);
+			w.U8(effect.flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_EFFECTS, or an effect that does not hold (MadeEffectHolds).
+	inline std::optional<MadeEffects> DecodeMadeEffects(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		MadeEffects msg;
+		msg.caster = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_NPC_EFFECTS) {
+			return std::nullopt;
+		}
+		msg.effects.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			MadeEffect effect;
+			effect.key = ReadKey(r);
+			effect.base = r.U32();
+			effect.source = r.U32();
+			effect.magnitude = r.F32();
+			effect.power = r.F32();
+			effect.seconds = r.U32();
+			effect.area = r.U32();
+			effect.type = r.U8();
+			effect.casting = r.U8();
+			effect.castingSource = r.U8();
+			effect.flags = r.U8();
+			if (r.Ok() && !MadeEffectHolds(effect)) {
+				return std::nullopt;
+			}
+			msg.effects.push_back(effect);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MADE_EFFECT_BYTES = 8 + 4 * 2 + 4 * 2 + 4 * 2 + 4;
+	inline constexpr std::size_t MAX_MADE_EFFECTS_SIZE = 1 + 4 + 1 + MAX_NPC_EFFECTS * MADE_EFFECT_BYTES;
+	static_assert(MAX_MADE_EFFECTS_SIZE <= 1200, "a message of made effects stays one datagram");
+
+	inline constexpr std::size_t MAX_LOOKS = 32;
+	// A look is shown at most this long at a time; a longer burn is said again as it nears its end.
+	inline constexpr float MAX_LOOK_SECONDS = 15.0f;
+
+	enum LookFlags : std::uint8_t
+	{
+		kLookRunnerHas = 1 << 0,  // the effect itself went to the NPC's runner too (kNpcEffects): its look shows there by itself
+	};
+
+	// The look of one effect that took hold where it was said from: player, whom it is on when that is a player (else 0 and
+	// key the NPC); base, the magic effect whose shader and art show; seconds, how long.
+	struct Look
+	{
+		std::uint32_t player = 0;
+		NpcKey        key;
+		std::uint32_t base = 0;
+		float         seconds = 0;
+		std::uint8_t  flags = 0;
+		bool operator==(const Look&) const = default;
+	};
+
+	// sender: 0 from a game; the server names it.
+	struct Looks
+	{
+		std::uint32_t     sender = 0;
+		std::vector<Look> looks;
+		bool operator==(const Looks&) const = default;
+	};
+
+	[[nodiscard]] inline bool LookHolds(const Look& a_look)
+	{
+		return (a_look.player != 0) != (a_look.key.id != 0) && a_look.base != 0 && std::isfinite(a_look.seconds) && a_look.seconds > 0.0f && a_look.seconds <= MAX_LOOK_SECONDS &&
+		       (a_look.flags & ~kLookRunnerHas) == 0;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Looks& a_msg)
+	{
+		Writer     w{ MessageType::kLooks };
+		const auto count = (std::min)(a_msg.looks.size(), MAX_LOOKS);
+		w.U32(a_msg.sender);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& look = a_msg.looks[i];
+			w.U32(look.player);
+			WriteKey(w, look.key);
+			w.U32(look.base);
+			w.F32(look.seconds);
+			w.U8(look.flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_LOOKS, or a look that does not hold (LookHolds).
+	inline std::optional<Looks> DecodeLooks(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Looks msg;
+		msg.sender = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_LOOKS) {
+			return std::nullopt;
+		}
+		msg.looks.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			Look look;
+			look.player = r.U32();
+			look.key = ReadKey(r);
+			look.base = r.U32();
+			look.seconds = r.F32();
+			look.flags = r.U8();
+			if (r.Ok() && !LookHolds(look)) {
+				return std::nullopt;
+			}
+			msg.looks.push_back(look);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t LOOK_BYTES = 4 + 8 + 4 + 4 + 1;
+	inline constexpr std::size_t MAX_LOOKS_SIZE = 1 + 4 + 1 + MAX_LOOKS * LOOK_BYTES;
+	static_assert(MAX_LOOKS <= 0xFF && MAX_LOOKS_SIZE <= 1200, "a message of looks stays one datagram");
+
+	// More companions than a player can have by far (followers, a horse, summons, raised dead).
+	inline constexpr std::size_t MAX_ALLIES = 32;
+
+	// player: 0 from a game; the server names it. npcs: every NPC its game runs that follows its player (none: none does).
+	struct Allies
+	{
+		std::uint32_t       player = 0;
+		std::vector<NpcKey> npcs;
+		bool operator==(const Allies&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const Allies& a_msg)
+	{
+		Writer     w{ MessageType::kAllies };
+		const auto count = (std::min)(a_msg.npcs.size(), MAX_ALLIES);
+		w.U32(a_msg.player);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.npcs[i]);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_ALLIES, or an NPC of no id.
+	inline std::optional<Allies> DecodeAllies(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Allies msg;
+		msg.player = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_ALLIES) {
+			return std::nullopt;
+		}
+		msg.npcs.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			const auto key = ReadKey(r);
+			if (r.Ok() && key.id == 0) {
+				return std::nullopt;
+			}
+			msg.npcs.push_back(key);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MAX_ALLIES_SIZE = 1 + 4 + 1 + MAX_ALLIES * 8;
+	static_assert(MAX_ALLIES <= 0xFF && MAX_ALLIES_SIZE <= 1200, "a message of companions stays one datagram");
+
+	// ---- what an NPC does to a player, sent to that player's game (protocol 39; docs/DESIGN.md "Combat") ----
+	// An NPC's effect on a friend's stand-in that no copy of the NPC replays in the friend's game (a target-actor spell) is
+	// refused on the stand-in and goes to the friend's game, which puts it on its own player: its armor, resistances, wards,
+	// perks and god mode are its own. Each hit is numbered by its sender (seq, within one run of the sender's game: run), so
+	// one heard twice is put on once.
+
+	inline constexpr std::size_t MAX_PLAYER_HITS = 16;
+
+	// One hit: attacker, the NPC as the session names it; item, index, source, magnitude, power, castingSource and flags as
+	// NpcEffect's (the runner's game reckoned magnitude and power as it put the effect on the stand-in).
+	struct PlayerHit
+	{
+		std::uint32_t seq = 0;
+		NpcKey        attacker;
+		std::uint32_t item = 0;
+		std::uint8_t  index = 0;
+		std::uint32_t source = 0;
+		float         magnitude = 0;
+		float         power = 1;
+		std::uint8_t  castingSource = 0;
+		std::uint8_t  flags = 0;
+		bool operator==(const PlayerHit&) const = default;
+	};
+
+	// sender: 0 from a game; the server names it. victim: the player whose stand-in it landed on. run: the sender's own
+	// number for this run of its game (its seq starts again with it).
+	struct PlayerHits
+	{
+		std::uint32_t          sender = 0;
+		std::uint32_t          victim = 0;
+		std::uint32_t          run = 0;
+		std::vector<PlayerHit> hits;
+		bool operator==(const PlayerHits&) const = default;
+	};
+
+	[[nodiscard]] inline bool PlayerHitHolds(const PlayerHit& a_hit)
+	{
+		return a_hit.seq != 0 && a_hit.attacker.id != 0 && a_hit.item != 0 && IsEffectAmount(a_hit.magnitude) && IsEffectAmount(a_hit.power) &&
+		       a_hit.castingSource <= MAX_CASTING_SOURCE && (a_hit.flags & ~kEffectAllFlags) == 0;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerHits& a_msg)
+	{
+		Writer     w{ MessageType::kPlayerHits };
+		const auto count = (std::min)(a_msg.hits.size(), MAX_PLAYER_HITS);
+		w.U32(a_msg.sender);
+		w.U32(a_msg.victim);
+		w.U32(a_msg.run);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& hit = a_msg.hits[i];
+			w.U32(hit.seq);
+			WriteKey(w, hit.attacker);
+			w.U32(hit.item);
+			w.U8(hit.index);
+			w.U32(hit.source);
+			w.F32(hit.magnitude);
+			w.F32(hit.power);
+			w.U8(hit.castingSource);
+			w.U8(hit.flags);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_PLAYER_HITS, a hit that does not hold (PlayerHitHolds), or bytes left over. An empty list
+	// reads (the translation may leave every hit out).
+	inline std::optional<PlayerHits> DecodePlayerHits(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		PlayerHits msg;
+		msg.sender = r.U32();
+		msg.victim = r.U32();
+		msg.run = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_PLAYER_HITS) {
+			return std::nullopt;
+		}
+		msg.hits.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			PlayerHit hit;
+			hit.seq = r.U32();
+			hit.attacker = ReadKey(r);
+			hit.item = r.U32();
+			hit.index = r.U8();
+			hit.source = r.U32();
+			hit.magnitude = r.F32();
+			hit.power = r.F32();
+			hit.castingSource = r.U8();
+			hit.flags = r.U8();
+			if (r.Ok() && !PlayerHitHolds(hit)) {
+				return std::nullopt;
+			}
+			msg.hits.push_back(hit);
+		}
+		if (!r.Ok() || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t PLAYER_HIT_BYTES = 4 + 8 + 4 + 1 + 4 + 4 + 4 + 1 + 1;
+	inline constexpr std::size_t MAX_PLAYER_HITS_SIZE = 1 + 4 + 4 + 4 + 1 + MAX_PLAYER_HITS * PLAYER_HIT_BYTES;
+	static_assert(MAX_PLAYER_HITS <= 0xFF && MAX_PLAYER_HITS_SIZE <= 1200, "a message of players' hits stays one datagram");
+
+	// ---- run-time NPCs (kNpcMades, kNpcMadeAnswers; docs/DESIGN.md "Run-time NPCs") ----
+
+	// At most this many in one message (a game's scan finds a few at a time; a joiner's list goes in several).
+	inline constexpr std::size_t MAX_NPC_MADES = 32;
+
+	enum MadeFlags : std::uint8_t
+	{
+		kMadeByAlias = 1 << 0,  // a quest's alias created it (quest, alias name it); else a script or the engine placed it
+		kMadeGone = 1 << 1,     // from its maker: it is gone from its world (deleted or disabled), not only unloaded
+	};
+	inline constexpr std::uint8_t kMadeAllFlags = kMadeByAlias | kMadeGone;
+
+	// What made an NPC a game made as it ran, as every game can name it, and where it stands. quest and alias: the quest
+	// whose "create reference" alias holds it (0 when the reader lacks the quest's plugin), with kMadeByAlias. made: what
+	// it was made as (the alias's created object, or the NPC or leveled NPC a script placed: the same in every game, its
+	// leveled roll aside); pick: the NPC its game rolled (what a copy is placed from); body: its race, or
+	// BODY_PERSON for any person (people of every race move alike). Any of the three may be 0 (not known, or a form the
+	// reader lacks). cell, worldspace, x y z: where it stands (as a PlayerState's place: both 0, nowhere the reader has).
+	struct MadeSource
+	{
+		std::uint8_t  flags = 0;
+		std::uint32_t quest = 0;
+		std::uint32_t alias = 0;
+		std::uint32_t made = 0;
+		std::uint32_t pick = 0;
+		std::uint32_t body = 0;
+		std::uint32_t cell = 0;
+		std::uint32_t worldspace = 0;
+		float         x = 0, y = 0, z = 0;
+
+		[[nodiscard]] bool ByAlias() const { return (flags & kMadeByAlias) != 0; }
+		[[nodiscard]] bool Gone() const { return (flags & kMadeGone) != 0; }
+		bool operator==(const MadeSource&) const = default;
+	};
+
+	// Skyrim.esm's ActorTypeNPC keyword: as a body, any person.
+	inline constexpr std::uint32_t BODY_PERSON = 0x00013794;
+
+	// key: the NPC as its maker's game keys it (a spawn: its own id, spawner the maker).
+	struct NpcMade
+	{
+		NpcKey     key;
+		MadeSource source;
+		bool operator==(const NpcMade&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the maker. full: every one shared (a joiner's first).
+	struct NpcMades
+	{
+		std::uint32_t        sender = 0;
+		bool                 full = false;
+		std::vector<NpcMade> mades;
+		bool operator==(const NpcMades&) const = default;
+	};
+
+	enum class MadeVerdict : std::uint8_t
+	{
+		kShared = 0,   // the maker runs it, shared as its spawn: the server has granted it (kNpcOwners said so first)
+		kTwin = 1,     // another game made the same one first (twin names it): the maker's shows that one
+		kFull = 2,     // past the maker's or the session's number of made NPCs: asked again later
+		kRefused = 3,  // not the maker's spawn to say
+	};
+	inline constexpr std::uint8_t MADE_VERDICT_COUNT = 4;
+
+	struct NpcMadeAnswer
+	{
+		NpcKey      key;
+		MadeVerdict verdict = MadeVerdict::kShared;
+		NpcKey      twin;  // kTwin: the one it shows; else none
+		bool operator==(const NpcMadeAnswer&) const = default;
+	};
+
+	struct NpcMadeAnswers
+	{
+		std::vector<NpcMadeAnswer> answers;
+		bool operator==(const NpcMadeAnswers&) const = default;
+	};
+
+	// Whether a made NPC can be: a spawn (no other game has it), known flags, an alias only with its flag, a place a game
+	// can hold.
+	[[nodiscard]] inline bool MadeHolds(const NpcMade& a_made)
+	{
+		const auto& s = a_made.source;
+		return a_made.key.id != 0 && a_made.key.IsSpawn() && (s.flags & ~kMadeAllFlags) == 0 && (s.ByAlias() || (s.quest == 0 && s.alias == 0)) && InWorld(s.x) &&
+		       InWorld(s.y) && InWorld(s.z);
+	}
+
+	inline void WriteMadeSource(Writer& a_writer, const MadeSource& a_source)
+	{
+		a_writer.U8(a_source.flags);
+		for (const auto v : { a_source.quest, a_source.alias, a_source.made, a_source.pick, a_source.body, a_source.cell, a_source.worldspace }) {
+			a_writer.U32(v);
+		}
+		for (const auto v : { a_source.x, a_source.y, a_source.z }) {
+			a_writer.F32(v);
+		}
+	}
+
+	inline MadeSource ReadMadeSource(Reader& a_reader)
+	{
+		MadeSource source;
+		source.flags = a_reader.U8();
+		for (auto* v : { &source.quest, &source.alias, &source.made, &source.pick, &source.body, &source.cell, &source.worldspace }) {
+			*v = a_reader.U32();
+		}
+		for (auto* v : { &source.x, &source.y, &source.z }) {
+			*v = a_reader.F32();
+		}
+		return source;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcMades& a_msg)
+	{
+		Writer     w{ MessageType::kNpcMades };
+		const auto count = (std::min)(a_msg.mades.size(), MAX_NPC_MADES);
+		w.U32(a_msg.sender);
+		w.U8(a_msg.full ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			WriteKey(w, a_msg.mades[i].key);
+			WriteMadeSource(w, a_msg.mades[i].source);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_MADES, or a made NPC that does not hold (MadeHolds).
+	inline std::optional<NpcMades> DecodeNpcMades(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		NpcMades msg;
+		msg.sender = r.U32();
+		const auto full = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || full > 1 || count > MAX_NPC_MADES) {
+			return std::nullopt;
+		}
+		msg.full = full == 1;
+		msg.mades.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			NpcMade made;
+			made.key = ReadKey(r);
+			made.source = ReadMadeSource(r);
+			if (r.Ok() && !MadeHolds(made)) {
+				return std::nullopt;
+			}
+			msg.mades.push_back(made);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const NpcMadeAnswers& a_msg)
+	{
+		Writer     w{ MessageType::kNpcMadeAnswers };
+		const auto count = (std::min)(a_msg.answers.size(), MAX_NPC_MADES);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& answer = a_msg.answers[i];
+			WriteKey(w, answer.key);
+			w.U8(static_cast<std::uint8_t>(answer.verdict));
+			WriteKey(w, answer.verdict == MadeVerdict::kTwin ? answer.twin : NpcKey{});
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_NPC_MADES, an answer of no spawn, an unknown verdict, or a twin that is no other spawn.
+	inline std::optional<NpcMadeAnswers> DecodeNpcMadeAnswers(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_NPC_MADES) {
+			return std::nullopt;
+		}
+		NpcMadeAnswers msg;
+		msg.answers.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			NpcMadeAnswer answer;
+			answer.key = ReadKey(r);
+			const auto verdict = r.U8();
+			answer.twin = ReadKey(r);
+			if (!r.Ok()) {
+				break;
+			}
+			if (!answer.key.IsSpawn() || answer.key.id == 0 || verdict >= MADE_VERDICT_COUNT) {
+				return std::nullopt;
+			}
+			answer.verdict = static_cast<MadeVerdict>(verdict);
+			const bool twin = answer.verdict == MadeVerdict::kTwin;
+			if (twin ? (!answer.twin.IsSpawn() || answer.twin.id == 0 || answer.twin.spawner == answer.key.spawner) : answer.twin != NpcKey{}) {
+				return std::nullopt;
+			}
+			msg.answers.push_back(answer);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t MADE_BYTES = 8 + 1 + 7 * 4 + 3 * 4;
+	inline constexpr std::size_t MAX_NPC_MADES_SIZE = 1 + 4 + 1 + 1 + MAX_NPC_MADES * MADE_BYTES;
+	static_assert(MAX_NPC_MADES <= 0xFF && MAX_NPC_MADES_SIZE <= 2048, "a message of made NPCs stays small");
+
+	// ---- a player brought down and helped up (docs/DESIGN.md, "Downed and helped up") ----
+	// With a friend in the session, a blow that would kill a player brings them down instead (src/game/DownRules.h). Their
+	// game says so (kDowned: waiting for help, getting up, up), each change and every few seconds while they wait; the
+	// server names the sender, passes it on and keeps a waiting one for a joiner. A friend's game whose player stays near
+	// one that waits asks the server to help them up (kHelpUp naming the downed player); the server passes it to that
+	// player alone, naming the helper, and the downed player's game decides (a help that comes while it does not wait
+	// does nothing).
+
+	// state: DownRules::Said (0 up, 1 waiting for help, 2 getting up). secondsLeft: of the wait, while waiting (else 0).
+	// player: 0 from a game; the server names the sender.
+	struct Downed
+	{
+		std::uint32_t player = 0;
+		std::uint8_t  state = 0;
+		std::uint16_t secondsLeft = 0;
+		bool operator==(const Downed&) const = default;
+	};
+	inline constexpr std::uint8_t DOWNED_STATES = 3;
+
+	// player: from a game, the downed player it helps; from the server, the player who helped.
+	struct HelpUp
+	{
+		std::uint32_t player = 0;
+		bool operator==(const HelpUp&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const Downed& a_msg)
+	{
+		Writer w{ MessageType::kDowned };
+		w.U32(a_msg.player);
+		w.U8(a_msg.state);
+		w.U16(a_msg.secondsLeft);
+		return w.Data();
+	}
+
+	// None for a state past DOWNED_STATES, seconds left while not waiting, or a byte too many.
+	inline std::optional<Downed> DecodeDowned(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Downed msg;
+		msg.player = r.U32();
+		msg.state = r.U8();
+		msg.secondsLeft = r.U16();
+		if (!r.Ok() || !r.AtEnd() || msg.state >= DOWNED_STATES || (msg.state != 1 && msg.secondsLeft != 0)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HelpUp& a_msg)
+	{
+		Writer w{ MessageType::kHelpUp };
+		w.U32(a_msg.player);
+		return w.Data();
+	}
+
+	// None for player 0 (nobody to help, or nobody who helped) or a byte too many.
+	inline std::optional<HelpUp> DecodeHelpUp(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		HelpUp msg;
+		msg.player = r.U32();
+		if (!r.Ok() || !r.AtEnd() || msg.player == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Knocks& a_msg)
+	{
+		Writer     w{ MessageType::kKnocks };
+		const auto count = (std::min)(a_msg.knocks.size(), MAX_KNOCKS);
+		w.U32(a_msg.sender);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& knock = a_msg.knocks[i];
+			WritePairSide(w, knock.actor);
+			w.U32(knock.sentMs);
+			w.U8(static_cast<std::uint8_t>(knock.phase));
+			w.U8(static_cast<std::uint8_t>(knock.kind));
+			for (const auto v : { knock.x, knock.y, knock.z, knock.vx, knock.vy, knock.vz }) {
+				w.F32(v);
+			}
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_KNOCKS, or a knock that does not hold (KnockHolds).
+	inline std::optional<Knocks> DecodeKnocks(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Knocks msg;
+		msg.sender = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_KNOCKS) {
+			return std::nullopt;
+		}
+		msg.knocks.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			Knock knock;
+			knock.actor = ReadPairSide(r);
+			knock.sentMs = r.U32();
+			knock.phase = static_cast<KnockPhase>(r.U8());
+			knock.kind = static_cast<KnockKind>(r.U8());
+			for (auto* v : { &knock.x, &knock.y, &knock.z, &knock.vx, &knock.vy, &knock.vz }) {
+				*v = r.F32();
+			}
+			if (r.Ok() && !KnockHolds(knock)) {
+				return std::nullopt;
+			}
+			msg.knocks.push_back(knock);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t KNOCK_BYTES = (4 + 8) + 4 + 1 + 1 + 6 * 4;
+	inline constexpr std::size_t MAX_KNOCKS_SIZE = 1 + 4 + 1 + MAX_KNOCKS * KNOCK_BYTES;
+	static_assert(MAX_KNOCKS <= 0xFF && MAX_KNOCKS_SIZE <= 2048, "a message of knocks stays small");
+
+	inline void WriteObjectKey(Writer& a_writer, const ObjectKey& a_key)
+	{
+		a_writer.U8(static_cast<std::uint8_t>(a_key.kind));
+		a_writer.U32(a_key.id);
+	}
+	inline ObjectKey ReadObjectKey(Reader& a_reader)
+	{
+		ObjectKey key;
+		key.kind = static_cast<ObjectKind>(a_reader.U8());
+		key.id = a_reader.U32();
+		return key;
+	}
+	inline void WriteQuat(Writer& a_writer, const Quat& a_q)
+	{
+		for (const auto v : { a_q.x, a_q.y, a_q.z, a_q.w }) {
+			a_writer.F32(v);
+		}
+	}
+	inline Quat ReadQuat(Reader& a_reader)
+	{
+		Quat q;
+		for (auto* v : { &q.x, &q.y, &q.z, &q.w }) {
+			*v = a_reader.F32();
+		}
+		return q;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const ObjectHolds& a_msg)
+	{
+		Writer     w{ MessageType::kObjectHolds };
+		const auto count = (std::min)(a_msg.holds.size(), MAX_OBJECT_HOLDS);
+		w.U32(a_msg.sender);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& hold = a_msg.holds[i];
+			WriteObjectKey(w, hold.key);
+			for (const auto v : { hold.right, hold.ahead, hold.up }) {
+				w.F32(v);
+			}
+			WriteQuat(w, hold.rot);
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_OBJECT_HOLDS, or a hold that does not hold (ObjectHoldHolds).
+	inline std::optional<ObjectHolds> DecodeObjectHolds(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		ObjectHolds msg;
+		msg.sender = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || count > MAX_OBJECT_HOLDS) {
+			return std::nullopt;
+		}
+		msg.holds.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			ObjectHold hold;
+			hold.key = ReadObjectKey(r);
+			for (auto* v : { &hold.right, &hold.ahead, &hold.up }) {
+				*v = r.F32();
+			}
+			hold.rot = ReadQuat(r);
+			if (r.Ok() && !ObjectHoldHolds(hold)) {
+				return std::nullopt;
+			}
+			msg.holds.push_back(hold);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t OBJECT_HOLD_BYTES = 5 + 3 * 4 + 4 * 4;
+	inline constexpr std::size_t MAX_OBJECT_HOLDS_SIZE = 1 + 4 + 1 + MAX_OBJECT_HOLDS * OBJECT_HOLD_BYTES;
+	static_assert(MAX_OBJECT_HOLDS_SIZE <= 1200, "holds stay one datagram");
+
+	inline std::vector<std::uint8_t> Encode(const ObjectRests& a_msg)
+	{
+		Writer     w{ MessageType::kObjectRests };
+		const auto count = ObjectRestsFit(a_msg.rests, 0);
+		w.U32(a_msg.sender);
+		w.U8(a_msg.full ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& rest = a_msg.rests[i];
+			WriteObjectKey(w, rest.key);
+			w.U8(static_cast<std::uint8_t>(rest.kind));
+			w.U32(rest.cell);
+			w.U32(rest.worldspace);
+			for (const auto v : { rest.x, rest.y, rest.z }) {
+				w.F32(v);
+			}
+			WriteQuat(w, rest.rot);
+			// Only a let-go flies: whatever the caller left in the others' velocity is not written.
+			const bool flies = rest.kind == RestKind::kLetGo;
+			for (const auto v : { rest.vx, rest.vy, rest.vz }) {
+				w.F32(flies ? v : 0.0f);
+			}
+			// Only a rest has parts.
+			const auto parts = rest.kind == RestKind::kRest ? (std::min)(rest.parts.size(), MAX_OBJECT_PARTS) : 0;
+			w.U8(static_cast<std::uint8_t>(parts));
+			for (std::size_t p = 0; p < parts; ++p) {
+				const auto& part = rest.parts[p];
+				w.U32(part.name);
+				for (const auto v : { part.x, part.y, part.z }) {
+					w.F32(v);
+				}
+				WriteQuat(w, part.rot);
+			}
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_OBJECT_RESTS or MAX_PARTS_PER_MESSAGE, a rest that does not hold (ObjectRestHolds), or a full
+	// that is not 0 or 1.
+	inline std::optional<ObjectRests> DecodeObjectRests(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		ObjectRests msg;
+		msg.sender = r.U32();
+		const auto full = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || full > 1 || count > MAX_OBJECT_RESTS) {
+			return std::nullopt;
+		}
+		msg.full = full == 1;
+		msg.rests.reserve(count);
+		std::size_t partsRead = 0;
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			ObjectRest rest;
+			rest.key = ReadObjectKey(r);
+			rest.kind = static_cast<RestKind>(r.U8());
+			rest.cell = r.U32();
+			rest.worldspace = r.U32();
+			for (auto* v : { &rest.x, &rest.y, &rest.z }) {
+				*v = r.F32();
+			}
+			rest.rot = ReadQuat(r);
+			for (auto* v : { &rest.vx, &rest.vy, &rest.vz }) {
+				*v = r.F32();
+			}
+			const auto parts = r.U8();
+			partsRead += parts;
+			if (!r.Ok() || parts > MAX_OBJECT_PARTS || partsRead > MAX_PARTS_PER_MESSAGE) {
+				return std::nullopt;
+			}
+			rest.parts.resize(parts);
+			for (auto& part : rest.parts) {
+				part.name = r.U32();
+				for (auto* v : { &part.x, &part.y, &part.z }) {
+					*v = r.F32();
+				}
+				part.rot = ReadQuat(r);
+			}
+			if (r.Ok() && !ObjectRestHolds(rest)) {
+				return std::nullopt;
+			}
+			msg.rests.push_back(rest);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t OBJECT_REST_BYTES = 5 + 1 + 4 + 4 + 3 * 4 + 4 * 4 + 3 * 4 + 1;  // and its parts
+	inline constexpr std::size_t OBJECT_PART_BYTES = 4 + 3 * 4 + 4 * 4;
+	inline constexpr std::size_t MAX_OBJECT_RESTS_SIZE = 1 + 4 + 1 + 1 + MAX_OBJECT_RESTS * OBJECT_REST_BYTES + MAX_PARTS_PER_MESSAGE * OBJECT_PART_BYTES;
+	static_assert(MAX_OBJECT_RESTS <= 0xFF && MAX_OBJECT_PARTS <= 0xFF && MAX_OBJECT_PARTS <= MAX_PARTS_PER_MESSAGE && MAX_OBJECT_RESTS_SIZE <= 16384,
+		"a message of rests stays small");
+
+	// After a load: every place the session keeps, again (the type alone).
+	inline std::vector<std::uint8_t> EncodeAskObjectRests()
+	{
+		return Writer{ MessageType::kAskObjectRests }.Data();
+	}
+	[[nodiscard]] inline bool DecodeAskObjectRests(std::span<const std::uint8_t> a_data)
+	{
+		return a_data.size() == 1 && a_data[0] == static_cast<std::uint8_t>(MessageType::kAskObjectRests);
+	}
+
+	// ---- bodies of the dead (docs/DESIGN.md, "Bodies") ----
+	// The runner of an NPC says how its body fell at its death (kFall: the pelvis's velocity from the killing blow) and,
+	// once its ragdoll settled, where its bones lie (kRest: each bone named by a hash of its node's name, the skeleton
+	// being the race's and the same in every game). A copy's body falls the same way and is laid the same.
+
+	// At most this many bones of a body (a person's ragdoll has about 15, a dragon's several times that; a body with more is
+	// never sent: a body is laid whole or not at all).
+	inline constexpr std::size_t MAX_BONES = 96;
+	// At most this many bodies in one message.
+	inline constexpr std::size_t MAX_BODIES = 4;
+	// A bone farther than this from its body's place does not hold (a dragon's wings reach far, a body never this far).
+	inline constexpr float MAX_BONE_REACH = 4096.0f;
+
+	enum class BodyKind : std::uint8_t
+	{
+		kFall = 0,  // it died now and falls with this velocity (no bones)
+		kRest = 1,  // its ragdoll came to rest: its bones
+	};
+	inline constexpr std::uint8_t BODY_KIND_COUNT = 2;
+
+	struct Bone
+	{
+		std::uint32_t name = 0;  // BodyRules::NameHash of the bone's node name
+		float         x = 0, y = 0, z = 0;
+		Quat          rot;
+		bool operator==(const Bone&) const = default;
+	};
+
+	struct Body
+	{
+		NpcKey            key;
+		BodyKind          kind = BodyKind::kRest;
+		std::uint32_t     cell = 0;        // its interior cell, or 0 outside
+		std::uint32_t     worldspace = 0;  // its worldspace outside, or 0
+		float             x = 0, y = 0, z = 0;  // the reference's place
+		float             vx = 0, vy = 0, vz = 0;  // kFall only
+		std::vector<Bone> bones;                // kRest only
+		bool operator==(const Body&) const = default;
+	};
+
+	struct Bodies
+	{
+		std::uint32_t     sender = 0;
+		bool              full = false;
+		std::vector<Body> bodies;
+		bool operator==(const Bodies&) const = default;
+	};
+
+	[[nodiscard]] inline bool BoneHolds(const Bone& a_bone, float a_x, float a_y, float a_z)
+	{
+		if (a_bone.name == 0 || !InWorld(a_bone.x) || !InWorld(a_bone.y) || !InWorld(a_bone.z) || !QuatHolds(a_bone.rot)) {
+			return false;
+		}
+		const auto dx = a_bone.x - a_x;
+		const auto dy = a_bone.y - a_y;
+		const auto dz = a_bone.z - a_z;
+		return dx * dx + dy * dy + dz * dz <= MAX_BONE_REACH * MAX_BONE_REACH;
+	}
+
+	[[nodiscard]] inline bool BodyHolds(const Body& a_body)
+	{
+		if (a_body.key.id == 0 || static_cast<std::uint8_t>(a_body.kind) >= BODY_KIND_COUNT) {
+			return false;
+		}
+		if (!InWorld(a_body.x) || !InWorld(a_body.y) || !InWorld(a_body.z)) {
+			return false;
+		}
+		if (!std::isfinite(a_body.vx) || !std::isfinite(a_body.vy) || !std::isfinite(a_body.vz)) {
+			return false;
+		}
+		const auto speed2 = a_body.vx * a_body.vx + a_body.vy * a_body.vy + a_body.vz * a_body.vz;
+		if (a_body.kind == BodyKind::kFall) {
+			return speed2 <= MAX_OBJECT_SPEED * MAX_OBJECT_SPEED && a_body.bones.empty();
+		}
+		if (speed2 != 0.0f || a_body.bones.empty() || a_body.bones.size() > MAX_BONES) {
+			return false;
+		}
+		for (const auto& bone : a_body.bones) {
+			if (!BoneHolds(bone, a_body.x, a_body.y, a_body.z)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Bodies& a_msg)
+	{
+		Writer     w{ MessageType::kBodies };
+		const auto count = (std::min)(a_msg.bodies.size(), MAX_BODIES);
+		w.U32(a_msg.sender);
+		w.U8(a_msg.full ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& body = a_msg.bodies[i];
+			const bool  falls = body.kind == BodyKind::kFall;
+			WriteKey(w, body.key);
+			w.U8(static_cast<std::uint8_t>(body.kind));
+			w.U32(body.cell);
+			w.U32(body.worldspace);
+			for (const auto v : { body.x, body.y, body.z }) {
+				w.F32(v);
+			}
+			for (const auto v : { body.vx, body.vy, body.vz }) {
+				w.F32(falls ? v : 0.0f);
+			}
+			const auto bones = falls ? 0 : (std::min)(body.bones.size(), MAX_BONES);
+			w.U8(static_cast<std::uint8_t>(bones));
+			for (std::size_t b = 0; b < bones; ++b) {
+				const auto& bone = body.bones[b];
+				w.U32(bone.name);
+				for (const auto v : { bone.x, bone.y, bone.z }) {
+					w.F32(v);
+				}
+				WriteQuat(w, bone.rot);
+			}
+		}
+		return w.Data();
+	}
+
+	inline std::optional<Bodies> DecodeBodies(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Bodies msg;
+		msg.sender = r.U32();
+		const auto full = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || full > 1 || count > MAX_BODIES) {
+			return std::nullopt;
+		}
+		msg.full = full == 1;
+		msg.bodies.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			Body body;
+			body.key = ReadKey(r);
+			body.kind = static_cast<BodyKind>(r.U8());
+			body.cell = r.U32();
+			body.worldspace = r.U32();
+			for (auto* v : { &body.x, &body.y, &body.z, &body.vx, &body.vy, &body.vz }) {
+				*v = r.F32();
+			}
+			const auto bones = r.U8();
+			if (!r.Ok() || bones > MAX_BONES) {
+				return std::nullopt;
+			}
+			body.bones.reserve(bones);
+			for (std::uint8_t b = 0; b < bones && r.Ok(); ++b) {
+				Bone bone;
+				bone.name = r.U32();
+				for (auto* v : { &bone.x, &bone.y, &bone.z }) {
+					*v = r.F32();
+				}
+				bone.rot = ReadQuat(r);
+				body.bones.push_back(bone);
+			}
+			if (r.Ok() && !BodyHolds(body)) {
+				return std::nullopt;
+			}
+			msg.bodies.push_back(std::move(body));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t BONE_BYTES = 4 + 3 * 4 + 4 * 4;
+	inline constexpr std::size_t BODY_BYTES = 8 + 1 + 4 + 4 + 3 * 4 + 3 * 4 + 1;  // and its bones
+	inline constexpr std::size_t MAX_BODIES_SIZE = 1 + 4 + 1 + 1 + MAX_BODIES * (BODY_BYTES + MAX_BONES * BONE_BYTES);
+	static_assert(MAX_BONES <= 0xFF && MAX_BODIES <= 0xFF && MAX_BODIES_SIZE <= 16384, "a message of bodies stays small");
+
+	inline void WritePlayerActions(Writer& a_writer, const std::vector<PlayerAction>& a_actions)
+	{
+		const auto count = (std::min)(a_actions.size(), MAX_PLAYER_ACTIONS);
+		a_writer.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			a_writer.U32(a_actions[i].sentMs);
+			a_writer.Str(a_actions[i].event, MAX_EVENT_NAME);
+			WriteStagger(a_writer, a_actions[i].stagger);
+		}
+	}
+
+	// None for more than MAX_PLAYER_ACTIONS, an empty or too long event name, or a stagger mark past 1.
+	inline std::optional<std::vector<PlayerAction>> ReadPlayerActions(Reader& a_reader)
+	{
+		const auto count = a_reader.U8();
+		if (!a_reader.Ok() || count > MAX_PLAYER_ACTIONS) {
+			return std::nullopt;
+		}
+		std::vector<PlayerAction> out;
+		out.reserve(count);
+		for (std::uint8_t i = 0; i < count && a_reader.Ok(); ++i) {
+			PlayerAction action;
+			action.sentMs = a_reader.U32();
+			action.event = a_reader.Str(MAX_EVENT_NAME);
+			if (!ReadStagger(a_reader, action.stagger)) {
+				return std::nullopt;
+			}
+			if (a_reader.Ok() && action.event.empty()) {
+				return std::nullopt;
+			}
+			out.push_back(std::move(action));
+		}
+		if (!a_reader.Ok()) {
+			return std::nullopt;
+		}
+		return out;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerActions& a_msg)
+	{
+		Writer w{ MessageType::kPlayerActions };
+		WritePlayerActions(w, a_msg.actions);
+		return w.Data();
+	}
+
+	inline std::optional<PlayerActions> DecodePlayerActions(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		auto actions = ReadPlayerActions(r);
+		if (!actions || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		return PlayerActions{ std::move(*actions) };
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RemoteActions& a_msg)
+	{
+		Writer w{ MessageType::kRemoteActions };
+		w.U32(a_msg.playerId);
+		WritePlayerActions(w, a_msg.actions);
+		return w.Data();
+	}
+
+	inline std::optional<RemoteActions> DecodeRemoteActions(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RemoteActions msg;
+		msg.playerId = r.U32();
+		auto actions = ReadPlayerActions(r);
+		if (!actions || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		msg.actions = std::move(*actions);
+		return msg;
+	}
+
+	inline constexpr std::size_t MAX_PLAYER_ACTIONS_SIZE = 1 + 4 + 1 + MAX_PLAYER_ACTIONS * (4 + 1 + MAX_EVENT_NAME + 3);
+	static_assert(MAX_PLAYER_ACTIONS_SIZE <= 2048, "a message of a player's actions stays small");
+
+	// The most bytes each NPC message can be, every list at its longest (the tests encode those): each fits one message.
+	inline constexpr std::size_t KEY_BYTES = 8;
+	inline constexpr std::size_t STATE_BYTES = 4 + 4 + 4 + 4 * 5 + 1 + 4 + 1 + 1;
+	inline constexpr std::size_t MAX_NPC_OWNERS_SIZE = 1 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4);
+	inline constexpr std::size_t GRAPH_BYTES = 2 * 3 + 1;
+	inline constexpr std::size_t MAX_NPC_STATES_SIZE = 1 + 4 + 1 + MAX_NPC_STATES * (KEY_BYTES + 4 + STATE_BYTES + GRAPH_BYTES);
+	inline constexpr std::size_t MAX_NPC_ACTIONS_SIZE = 1 + 4 + 1 + MAX_NPC_ACTIONS * (KEY_BYTES + 4 + 1 + MAX_EVENT_NAME + 3);
+	static_assert(MAX_NPC_OWNERS_SIZE <= MAX_MESSAGE_SIZE && MAX_NPC_ACTIONS_SIZE <= MAX_MESSAGE_SIZE);
+	static_assert(MAX_NPC_STATES_SIZE <= 1200, "a batch of NPC states stays about one datagram");
+	static_assert(MAX_NPCS <= 0xFFFF && MAX_NPC_CLAIMS <= 0xFFFF && MAX_NPC_STATES <= 0xFF && MAX_NPC_ACTIONS <= 0xFF);
+	inline constexpr std::size_t MAX_NPC_HITS_SIZE = 1 + 4 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1);
+	inline constexpr std::size_t MAX_NPC_HIT_ANSWERS_SIZE = 1 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1 + 4);
+	inline constexpr std::size_t MAX_NPC_REACTIONS_SIZE = 1 + 4 + 1 + MAX_NPC_REACTIONS * (KEY_BYTES + 1 + MAX_EVENT_NAME + 3);
+	static_assert(MAX_NPC_REACTIONS_SIZE <= 1200, "a batch of reactions stays about one datagram");
+	inline constexpr std::size_t MAX_NPC_HEALTHS_SIZE = 1 + 4 + 2 + MAX_NPCS * (KEY_BYTES + 4);
+	inline constexpr std::size_t MAX_NPC_DEATHS_SIZE = 1 + 4 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4 + 1);
+	static_assert(MAX_NPC_HEALTHS_SIZE <= MAX_MESSAGE_SIZE && MAX_NPC_DEATHS_SIZE <= MAX_MESSAGE_SIZE);
+	static_assert(MAX_NPC_HITS <= 0xFF && MAX_NPC_HEALTHS <= MAX_NPCS);
+
+	// kWeatherAsk (no player id: the server knows whose it is) or kRemoteWeatherAsk (the asker's player id first). Flags:
+	// bit 0 held, bit 1 release.
+	inline std::vector<std::uint8_t> Encode(const WeatherAsk& a_msg, MessageType a_type)
+	{
+		Writer w{ a_type };
+		if (a_type == MessageType::kRemoteWeatherAsk) {
+			w.U32(a_msg.playerId);
+		}
+		w.U32(a_msg.release ? 0 : a_msg.worldspace);
+		w.U32(a_msg.release ? 0 : a_msg.weather);
+		w.U8(static_cast<std::uint8_t>(a_msg.release ? 2 : (a_msg.held ? 1 : 0)));  // a release is never held
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const WeatherAsk& a_msg) { return Encode(a_msg, MessageType::kWeatherAsk); }
+
+	// An ask to set nothing (no worldspace or weather), a release naming forms, or unknown flags is no message.
+	inline std::optional<WeatherAsk> DecodeWeatherAsk(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kWeatherAsk && type != MessageType::kRemoteWeatherAsk) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		WeatherAsk msg;
+		if (type == MessageType::kRemoteWeatherAsk) {
+			msg.playerId = r.U32();
+		}
+		msg.worldspace = r.U32();
+		msg.weather = r.U32();
+		const auto flags = r.U8();
+		msg.held = (flags & 1) != 0;
+		msg.release = (flags & 2) != 0;
+		if (!r.AtEnd() || (flags & ~3) != 0) {
+			return std::nullopt;
+		}
+		if (msg.release ? (msg.worldspace != 0 || msg.weather != 0 || msg.held) : (msg.worldspace == 0 || msg.weather == 0)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kPickups: a count (1 to MAX_PICKUP_BATCH), then each entry: ref, base, kind. kRemotePickups: a flags byte (1: catchUp)
+	// first, and each entry with playerId and ageHours after its kind. None for no entry, an entry of no reference or no
+	// base, a kind not known, or an age that is no number, below 0 and not AGE_UNKNOWN, or past MAX_PICKUP_AGE_HOURS.
+	inline std::vector<std::uint8_t> Encode(const PickupBatch& a_msg, MessageType a_type)
+	{
+		Writer     w{ a_type };
+		const bool remote = a_type == MessageType::kRemotePickups;
+		if (remote) {
+			w.U8(a_msg.catchUp ? 1 : 0);
+		}
+		const auto count = (std::min)(a_msg.entries.size(), MAX_PICKUP_BATCH);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& entry = a_msg.entries[i];
+			w.U32(entry.ref);
+			w.U32(entry.base);
+			w.U8(entry.kind);
+			if (remote) {
+				w.U32(entry.playerId);
+				w.F32(entry.ageHours);
+			}
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const PickupBatch& a_msg) { return Encode(a_msg, MessageType::kPickups); }
+
+	[[nodiscard]] inline bool PickupAgeFits(float a_age)
+	{
+		return std::isfinite(a_age) && (a_age == Pickup::AGE_UNKNOWN || (a_age >= 0.0f && a_age <= MAX_PICKUP_AGE_HOURS));
+	}
+
+	inline std::optional<PickupBatch> DecodePickupBatch(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kPickups && type != MessageType::kRemotePickups) {
+			return std::nullopt;
+		}
+		const bool remote = type == MessageType::kRemotePickups;
+		Reader     r{ a_data };
+		r.U8();
+		PickupBatch msg;
+		if (remote) {
+			const auto flags = r.U8();
+			if (flags > 1) {
+				return std::nullopt;
+			}
+			msg.catchUp = flags == 1;
+		}
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_PICKUP_BATCH) {
+			return std::nullopt;
+		}
+		msg.entries.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			Pickup entry;
+			entry.ref = r.U32();
+			entry.base = r.U32();
+			entry.kind = r.U8();
+			if (remote) {
+				entry.playerId = r.U32();
+				entry.ageHours = r.F32();
+			}
+			if (!r.Ok() || entry.ref == 0 || entry.base == 0 || entry.kind > Pickup::KIND_MAX || !PickupAgeFits(entry.ageHours)) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(entry);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// a_entries in batches of MAX_PICKUP_BATCH, each encoded as a_type (marked catchUp for kRemotePickups); none for none.
+	inline std::vector<std::vector<std::uint8_t>> PickupBatches(const std::vector<Pickup>& a_entries, MessageType a_type, bool a_catchUp = false)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_entries.size(); at += MAX_PICKUP_BATCH) {
+			PickupBatch batch;
+			batch.catchUp = a_catchUp;
+			const auto end = (std::min)(a_entries.size(), at + MAX_PICKUP_BATCH);
+			batch.entries.assign(a_entries.begin() + static_cast<std::ptrdiff_t>(at), a_entries.begin() + static_cast<std::ptrdiff_t>(end));
+			out.push_back(Encode(batch, a_type));
+		}
+		return out;
+	}
+
+	// kTraps: a count (1 to MAX_TRAP_BATCH), then each entry: ref, base, kind, phase. kRemoteTraps: a flags byte (1:
+	// catchUp) first, and each entry with playerId after its phase. None for no entry, an entry of no reference or no base,
+	// or a kind and phase the session can't hold (TrapWordFits).
+	inline std::vector<std::uint8_t> Encode(const TrapBatch& a_msg, MessageType a_type)
+	{
+		Writer     w{ a_type };
+		const bool remote = a_type == MessageType::kRemoteTraps;
+		if (remote) {
+			w.U8(a_msg.catchUp ? 1 : 0);
+		}
+		const auto count = (std::min)(a_msg.entries.size(), MAX_TRAP_BATCH);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& entry = a_msg.entries[i];
+			w.U32(entry.ref);
+			w.U32(entry.base);
+			w.U8(static_cast<std::uint8_t>(entry.kind));
+			w.U8(entry.phase);
+			if (remote) {
+				w.U32(entry.playerId);
+			}
+		}
+		return w.Data();
+	}
+	inline std::vector<std::uint8_t> Encode(const TrapBatch& a_msg) { return Encode(a_msg, MessageType::kTraps); }
+
+	inline std::optional<TrapBatch> DecodeTrapBatch(std::span<const std::uint8_t> a_data)
+	{
+		const auto type = PeekType(a_data);
+		if (type != MessageType::kTraps && type != MessageType::kRemoteTraps) {
+			return std::nullopt;
+		}
+		const bool remote = type == MessageType::kRemoteTraps;
+		Reader     r{ a_data };
+		r.U8();
+		TrapBatch msg;
+		if (remote) {
+			const auto flags = r.U8();
+			if (flags > 1) {
+				return std::nullopt;
+			}
+			msg.catchUp = flags == 1;
+		}
+		const auto count = r.U8();
+		if (!r.Ok() || count == 0 || count > MAX_TRAP_BATCH) {
+			return std::nullopt;
+		}
+		msg.entries.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			Trap entry;
+			entry.ref = r.U32();
+			entry.base = r.U32();
+			entry.kind = static_cast<TrapKind>(r.U8());
+			entry.phase = r.U8();
+			if (remote) {
+				entry.playerId = r.U32();
+			}
+			if (!r.Ok() || entry.ref == 0 || entry.base == 0 || !TrapWordFits(entry.kind, entry.phase)) {
+				return std::nullopt;
+			}
+			msg.entries.push_back(entry);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// a_entries in batches of MAX_TRAP_BATCH, each encoded as a_type (marked catchUp for kRemoteTraps); none for none.
+	inline std::vector<std::vector<std::uint8_t>> TrapBatches(const std::vector<Trap>& a_entries, MessageType a_type, bool a_catchUp = false)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_entries.size(); at += MAX_TRAP_BATCH) {
+			TrapBatch batch;
+			batch.catchUp = a_catchUp;
+			const auto end = (std::min)(a_entries.size(), at + MAX_TRAP_BATCH);
+			batch.entries.assign(a_entries.begin() + static_cast<std::ptrdiff_t>(at), a_entries.begin() + static_cast<std::ptrdiff_t>(end));
+			out.push_back(Encode(batch, a_type));
+		}
+		return out;
 	}
 
 	// ---- load orders ---------------------------------------------------------------

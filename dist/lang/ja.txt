@@ -10,3 +10,113 @@ reject.mods = MODがホストと異なります。
 
 steam.status_hosting = Skyrim Co-opをホスト中
 steam.status_playing = Skyrim Co-opをプレイ中
+
+# --- The menu (F1; src/game/MenuModel.h) ---
+menu.host = ゲームをホストする
+menu.host.what = フレンドがあなたの世界に参加します。全員があなたのセーブデータで遊びます。
+menu.join = フレンドに参加する
+menu.join.what = 今ホスト中のSteamフレンドを表示します。
+menu.no_steam = 今はSteamを使えません。Steamからゲームを起動するか、直接接続を使ってください。
+menu.address = アドレスで参加する
+menu.address.what = 直接接続用：ホストのアドレス、またはアドレス:ポートを入力します。Ctrl+Vで貼り付け。
+menu.wrong = ここでは使えません。入力した内容を確認してください。
+menu.invite = フレンドを招待する
+menu.invite.what = 招待するSteamフレンドの一覧を開きます。
+menu.stop = ホストをやめる
+menu.stop.what = 参加している全員のセッションが終わります。
+menu.leave = セッションを抜ける
+menu.leave.what = ひとりでプレイを続けます。
+menu.settings = 設定
+menu.settings.what = 名前、ホスト、言語、メニューキーなど。
+menu.close = 閉じる
+menu.friend.what = このフレンドのゲームに参加します。
+menu.again = もう一度探す
+menu.back = 戻る
+menu.next_session = 次のセッションから有効になります。
+menu.next_start = ゲームの再起動後に有効になります。
+menu.type_name = 名前を入力する
+menu.no_friends = 今ホスト中のSteamフレンドはいません。
+menu.looking = ホスト中のフレンドを探しています...
+menu.alone = ひとりでプレイ中です。
+menu.no_save = ひとりでプレイ中です。ホストするにはセーブデータをロードしてください。
+menu.starting = セッションを開始しています...
+menu.joining = 参加しています...
+menu.hosting = ホスト中です。
+menu.joined = フレンドのゲームに参加中です。
+menu.ping = 遅延：{ms}ミリ秒。
+menu.nobody = まだほかに誰もいません。
+menu.with = 一緒にプレイ中：{players}
+menu.keys = 矢印：移動    Enter：決定    Esc：戻る
+menu.keys_pad = 十字キー：移動    A：決定    B：戻る
+menu.keys_typing = 文字を入力    Enter：完了    Esc：キャンセル
+menu.keys_press = 新しいキーを押してください    Esc：キャンセル
+
+# --- The menu's settings: what they can be set to, then each one's name and what it does ---
+value.on = オン
+value.off = オフ
+value.character = キャラクターの名前
+value.steam_name = Steamの名前
+value.automatic = 自動
+value.direct = 直接（UDP）
+value.normal = 簡潔
+value.detailed = 詳細
+value.game_language = ゲームの言語
+value.none = なし
+value.set = 設定済み
+value.chosen = 使用中
+set.name = あなたの名前
+set.name.what = ほかのプレイヤーに表示される名前です。
+set.players = 最大人数
+set.players.what = あなたがホストするセッションに入れる人数です（あなたを含む）。
+set.password = パスワード
+set.password.what = 任意です。セッションの全員が同じものを使います。
+set.autohost = ゲーム開始時にホストする
+set.autohost.what = セーブデータをロードすると自動でホストを始めます。
+set.transport = 接続方法
+set.transport.what = 自動では、使えるときはSteamを使います。直接では、ホスト側でUDPポートを開く必要があります。
+set.port = UDPポート
+set.port.what = 直接接続用です。ホストとフレンドで同じ番号にします。
+set.background = バックグラウンドでも動かす
+set.background.what = セッション中は、ほかのウィンドウに切り替えてもゲームが進みます。その間に傷を負うこともあります。
+set.sharemap = 地図の発見を共有する
+set.sharemap.what = フレンドが発見した場所が自分の地図にも載り、ファストトラベルに使えます。自分の発見も相手の地図に載ります。
+set.language = 言語
+set.language.what = このMODの文章の言語です。
+set.key = メニューキー
+set.key.what = このメニューを開くキーです。
+set.followkey = 同行キー
+set.followkey.what = 近くでファストトラベルや馬車を使ったフレンドについて行くキーです。
+set.steam = Steamを使う
+set.steam.what = オフ：Steamでの招待と参加ができません。問題の原因がSteamかどうかを調べるとき専用です。
+set.log = ログ
+set.log.what = 不具合の報告で求められたときだけ「詳細」にしてください。
+
+# --- What went wrong: shown on the screen and in the menu ---
+notice.lost = セッションとの接続が切れました。
+notice.not_in = ホストに接続できませんでした。
+notice.port = ホストできませんでした。UDPポート{port}をほかのプログラムが使っていませんか？
+notice.not_saved = 設定を保存できませんでした。SkyrimCoop.iniが書き込み禁止になっていませんか？
+notice.no_answer = Steamからフレンドのゲームに入れませんでした。招待してもらうか、もう一度試してください。
+notice.no_menu = SkyrimCoopのメニューを読み込めませんでした。MODをもう一度インストールしてください。
+
+down.you = あなたは倒れました。そばにいる仲間が助け起こせます。残り {n} 秒です。
+down.left = 仲間に助け起こしてもらうまで残り {n} 秒。
+down.friend = {player} が倒れました。そばにいて助け起こしてください。
+down.helping = {player} を助け起こしています...
+down.helped_them = {player} を助け起こしました。
+down.helped_you = {player} があなたを助け起こしました。
+
+party.tag_hurt = {name}（{health}%）
+
+map.found = {player}が{place}を発見しました
+
+travel.offer = {player}が{place}へ移動します。{key}で同行します。
+travel.offer_somewhere = {player}が移動します。{key}で同行します。
+travel.refused_combat = 戦闘中は同行できません。
+travel.refused_weight = 荷物が重すぎて同行できません。
+travel.refused_now = 今は同行できません。
+travel.refused_place = ここからはファストトラベルできません。
+
+talk.line = {speaker}「{line}」
+talk.busy = {name}は{player}と話しています。
+talk.another = 別のプレイヤー

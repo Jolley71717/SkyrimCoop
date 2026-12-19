@@ -3,12 +3,13 @@
 #include "Transport.h"
 #include "net/ClientConnection.h"
 #include "steam/SteamApi.h"
+#include "steam/SteamLink.h"
 
 // Steam networking (ISteamNetworkingMessages): players address each other by Steam ID and traffic
 // goes through Valve's relays, so nobody opens ports and nobody sees anyone's IP address.
 //
-// Each direction has a data channel and a control channel. Control messages are one byte:
-// a keepalive (also the "hello" that opens the connection) or a goodbye.
+// Each direction has a data channel and a control channel. How a connection opens, stays and ends on the control
+// channel (an OPEN and its ACCEPT, keepalives, goodbyes, each connection told apart by its number) is SteamLink's.
 namespace SteamTransport
 {
 	inline constexpr int CHANNEL_TO_SERVER = 0;
@@ -36,25 +37,12 @@ public:
 	[[nodiscard]] std::uint64_t Identity(PeerId a_peer) const override;
 
 private:
-	using Clock = std::chrono::steady_clock;
+	void Receive(int a_channel, SteamLink::Clock::time_point a_now, std::vector<TransportEvent>& a_out);
+	// Sends the control messages and closes the sessions the link asked for.
+	void Apply(SteamLink::Out& a_out);
 
-	struct Peer
-	{
-		SteamApi::SteamId id;
-		Clock::time_point lastHeard;
-		Clock::time_point nextKeepAlive;
-		bool              closing = false;
-		Clock::time_point closeAt;
-	};
-
-	void Receive(int a_channel, Clock::time_point a_now, std::vector<TransportEvent>& a_out);
-	void Forget(std::unordered_map<PeerId, Peer>::iterator a_it);
-
-	std::size_t                                    maxPeers;
-	PeerId                                         nextId = 1;
-	std::unordered_map<PeerId, Peer>               peers;
-	std::unordered_map<SteamApi::SteamId, PeerId>  ids;
-	std::vector<PeerId>                            pendingDisconnects;
+	SteamLink::Host link;
+	std::uint64_t   reported = 0;  // connections replaced by a new one from the same player, said in the log
 };
 
 // A player's side: connects to a host's Steam ID ("steam:<id>").

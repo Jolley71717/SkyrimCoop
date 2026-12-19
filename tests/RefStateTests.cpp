@@ -292,6 +292,13 @@ TEST("refs: a change is reported when our player made it or is near it, and a fr
 	CHECK(JudgeUse({ .loaded = true, .mechanism = true, .standIn = true, .standInDistance = RefRules::USE_REACH + 1.0f }) == UseVerdict::kTooFar);
 	CHECK(JudgeUse({ .loaded = true, .mechanism = true, .standIn = true, .standInDistance = -1.0f }) == UseVerdict::kTooFar);
 	CHECK(std::string_view{ RefRules::UseVerdictName(UseVerdict::kNoStandIn) } == "no stand-in");
+	// A use refused for where the stand-in is right now waits a moment (its place may come after the use); none else does.
+	CHECK(RefRules::Holds(UseVerdict::kNoStandIn));
+	CHECK(RefRules::Holds(UseVerdict::kTooFar));
+	CHECK(!RefRules::Holds(UseVerdict::kUse));
+	CHECK(!RefRules::Holds(UseVerdict::kNotLoaded));
+	CHECK(!RefRules::Holds(UseVerdict::kNotMechanism));
+	CHECK(!RefRules::Holds(UseVerdict::kTrap));
 }
 
 TEST("refs: the session's word changes only what it says and the reference reads otherwise")

@@ -6,9 +6,41 @@
 #include "Protocol.h"
 #include "Redact.h"
 #include "Server.h"
+#include "Text.h"
+#include "game/Conversations.h"
+#include "game/DropSync.h"
+#include "game/Face.h"
+#include "game/Bodies.h"
+#include "game/LooseObjects.h"
+#include "game/FaceRules.h"
+#include "game/Furniture.h"
+#include "game/FriendMarkers.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
+#include "game/LootSync.h"
+#include "game/MapShare.h"
+#include "game/NpcSync.h"
+#include "game/PlayerActions.h"
+#include "game/Pickups.h"
+#include "game/Traps.h"
+#include "game/QuestRewards.h"
+#include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
+#include "game/Riding.h"
+#include "game/Downed.h"
+#include "game/Pairs.h"
+#include "game/Allies.h"
+#include "game/Damage.h"
+#include "game/Effects.h"
+#include "game/Reactions.h"
+#include "game/Knocks.h"
+#include "game/Party.h"
+#include "game/PlayerHits.h"
+#include "game/Shots.h"
+#include "game/StandInPeace.h"
+#include "game/TravelTogether.h"
+#include "game/Water.h"
+#include "game/WorldClock.h"
 #include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
 #include "net/Identity.h"
@@ -28,6 +60,10 @@ namespace Session
 
 		constexpr auto STATE_EVERY = 50ms;  // 20 states a second (StateBuffer's delay holds two of them)
 		constexpr auto LOOKS_EVERY = 1s;    // looks are read this often and sent when they changed
+		// What the hands hold is read this often alone, and the looks go at once when it changed: a sword taken out, a
+		// spell readied or a bow put away is on the others' stand-in before the swing, cast or shot that follows it.
+		constexpr auto HANDS_EVERY = 100ms;
+		constexpr auto FACE_EVERY = 1s;  // our face is read this often, on its own timer (FaceRules::Settle counts on it)
 		constexpr auto BEAT_EVERY = 2s;
 
 		enum class Role
@@ -46,6 +82,8 @@ namespace Session
 		std::uint32_t                     sequence = 0;
 		Clock::time_point                 nextState{};
 		Clock::time_point                 nextLooks{};
+		Clock::time_point                 nextHands{};
+		Clock::time_point                 nextFace{};
 		Clock::time_point                 nextBeat{};
 		Clock::time_point                 joinedAt{};
 		// The looks last sent on this connection. The contract with the server: a game sends its looks after every
@@ -53,13 +91,21 @@ namespace Session
 		// whenever they change. What comes the other way is another player's game's word: RemotePlayers takes a race
 		// only as the race of a load-order preset and a worn id only as a TESObjectARMO.
 		std::optional<Protocol::PlayerLooks> sentLooks;
+		// Our face, the same way: sent after every welcome and when it changed (FaceRules::Settle: once it holds still).
+		std::optional<Protocol::PlayerFace> sentFace;
+		FaceRules::Settle                   faceSettle;
+		std::uint64_t                       facesSent = 0;
 		std::unordered_map<std::uint32_t, Clock::time_point> beats;  // heartbeat token -> when it went
 		std::uint32_t                     beatToken = 0;
 		float                             rttMs = -1.0f;
 		std::uint64_t                     statesSent = 0;
 		std::uint64_t                     statesIn = 0;
 		std::uint64_t                     looksSent = 0;
+		std::uint64_t                     actionsSent = 0;  // our player's graph events sent (PlayerActions)
 		std::string                       lastEnd = "none";
+		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
+		std::string                       problem;
+		bool                              turnedAway = false;  // the host said why, so the end of the connection says nothing more
 		// This game's edge to the session's form IDs (common/FormTranslate.h): our load order as the hello sent it, and
 		// the session's plugin table once the server sends it (before the welcome, and again whenever it grows). Until
 		// then the mapper is the identity, and nothing that carries a form is sent or read before the welcome.
@@ -76,9 +122,14 @@ namespace Session
 		void Reset()
 		{
 			welcomed = false;
+			turnedAway = false;
+			names.clear();
 			playerId = 0;
 			hostId = 0;
 			sentLooks.reset();
+			sentFace.reset();
+			faceSettle.Reset();
+			PlayerActions::Recording(false);
 			beats.clear();
 			rttMs = -1.0f;
 			forms = {};
@@ -116,6 +167,9 @@ namespace Session
 			}
 			auto result = FormTranslate::Translate(forms, FormTranslate::Way::kToSession, a_data);
 			Note(result, FormTranslate::Way::kToSession);
+			if (result.kind == FormTranslate::Result::Kind::kDrop) {
+				return;  // nothing in it the session can name (a quest batch of a mod's quests only)
+			}
 			client->Send(result.kind == FormTranslate::Result::Kind::kChanged ? std::move(result.packet) : std::move(a_data), a_reliable);
 		}
 
@@ -180,6 +234,7 @@ namespace Session
 		void Join(SteamApi::SteamId a_host)
 		{
 			Reset();
+			problem.clear();
 			role = Role::kFriend;
 			client = std::make_unique<SteamClient>();
 			client->Connect(SteamTransport::FormatAddress(a_host), Config::Get().port);
@@ -192,6 +247,9 @@ namespace Session
 			// Every packet is read in this game's numbering of forms.
 			auto translated = FormTranslate::Translate(forms, FormTranslate::Way::kToLocal, a_data);
 			Note(translated, FormTranslate::Way::kToLocal);
+			if (translated.kind == FormTranslate::Result::Kind::kDrop) {
+				return;  // nothing in it this game has
+			}
 			if (translated.kind == FormTranslate::Result::Kind::kChanged) {
 				a_data = translated.packet;
 			}
@@ -211,8 +269,34 @@ namespace Session
 					playerId = msg->playerId;
 					hostId = msg->hostId;
 					sentLooks.reset();
-					nextState = nextLooks = nextBeat = Clock::now();
+					sentFace.reset();
+					faceSettle.Reset();
+					nextState = nextLooks = nextHands = nextFace = nextBeat = Clock::now();
+					PlayerActions::Recording(true);
+					NpcSync::Started(playerId, hostId);
+					Riding::Started(playerId);
+					Furniture::Started(playerId);
+					LooseObjects::Started(playerId);
+					Bodies::Started(playerId);
+					Shots::Started(playerId);
 					WorldObjects::Welcomed(playerId);  // the session's doors follow the welcome
+					QuestSync::Welcomed(playerId, playerId == hostId);  // ... and its quests (the host's game says its own)
+					QuestRewards::Welcomed(playerId);  // ... and its quest rewards: none from before is said or given
+					WorldClock::Welcomed(playerId);  // ... and its clock: lined up afresh with the owner's
+					Conversations::Welcomed(playerId);  // ... and its conversations: a talk under way is said again
+					LootSync::Welcomed(playerId);    // ... and its loot: the moves this world lacks asked for
+					DropSync::Welcomed(playerId, msg->sessionId);  // ... and its dropped items: this world's record told
+					Pairs::Started(playerId);
+					Effects::Started(playerId);
+					Allies::Started(playerId);
+					PlayerHits::Started(playerId);
+					Downed::Started(playerId);
+					Reactions::Started(playerId);
+					Knocks::Started(playerId);
+					Party::Started();
+					MapShare::Started();
+					Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
+					Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
 					logs::info("Session: in the session as player {} (the host is player {}){}", playerId, hostId,
 						role == Role::kFriend ? std::format(", {} ms after asking", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - joinedAt).count()) : "");
 				}
@@ -220,17 +304,31 @@ namespace Session
 			case Protocol::MessageType::kReject:
 				if (const auto msg = Protocol::DecodeReject(a_data)) {
 					logs::warn("Session: the host turned us away: {}", Redact::OneLine(msg->reason));
-					lastEnd = "turned away";
+					turnedAway = true;
+					Tell(Text::Reject(msg->reason));
 				}
 				break;
 			case Protocol::MessageType::kPlayerJoined:
 				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && msg->playerId != playerId) {
+					names[msg->playerId] = msg->name;
 					RemotePlayers::Joined(msg->playerId, msg->name);
+					QuestSync::PlayerJoined(msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kPlayerLeft:
 				if (const auto msg = Protocol::DecodePlayerLeft(a_data)) {
+					names.erase(msg->playerId);
 					RemotePlayers::Left(msg->playerId);
+					WorldClock::Left(msg->playerId);
+					Riding::Left(msg->playerId);
+					Furniture::Left(msg->playerId);
+					Pairs::Left(msg->playerId);
+					Downed::Left(msg->playerId);
+					Knocks::Left(msg->playerId);
+					Party::Left(msg->playerId);
+					LooseObjects::Left(msg->playerId);
+					Conversations::Left(msg->playerId);
+					QuestSync::PlayerLeft(msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kRemoteState:
@@ -259,6 +357,261 @@ namespace Session
 					WorldObjects::Used(*msg);
 				}
 				break;
+			case Protocol::MessageType::kRemoteUseEffects:
+				if (const auto msg = Protocol::DecodeUseEffects(a_data); msg && welcomed && msg->playerId != playerId) {
+					WorldObjects::HeardEffects(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteQuests:
+				if (const auto msg = Protocol::DecodeQuestBatch(a_data); msg && welcomed) {
+					QuestSync::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kQuestAnswer:
+				if (const auto msg = Protocol::DecodeQuestBatch(a_data); msg && welcomed) {
+					QuestSync::Answered(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteQuestRun:
+				if (const auto msg = Protocol::DecodeQuestRun(a_data); msg && welcomed) {
+					QuestSync::HeardRun(*msg);
+				}
+				break;
+			case Protocol::MessageType::kQuestReset:
+				if (const auto msg = Protocol::DecodeQuestReset(a_data, true); msg && welcomed) {
+					if (msg->playerId != playerId) {
+						QuestSync::HostReset(msg->playerId);
+						QuestRewards::HostReset(msg->playerId);  // ... and the rewards heard from its world before are dropped
+					} else {
+						QuestSync::ResetEchoed();  // our own reset, back from the server after every word it passed on before it
+					}
+				}
+				break;
+			case Protocol::MessageType::kRemoteQuestReward:
+				if (const auto msg = Protocol::DecodeQuestReward(a_data); msg && welcomed && msg->playerId != playerId) {
+					QuestRewards::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteClock:
+				if (const auto msg = Protocol::DecodeClockState(a_data); msg && welcomed) {
+					WorldClock::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteLine:
+				if (const auto msg = Protocol::DecodeLine(a_data); msg && welcomed && msg->playerId != playerId) {
+					Conversations::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kTalkAnswer:
+				if (const auto msg = Protocol::DecodeTalkAnswer(a_data); msg && welcomed) {
+					Conversations::Answered(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteLoot:
+				if (const auto msg = Protocol::DecodeLootBatch(a_data); msg && welcomed) {
+					LootSync::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kLootCaughtUp:
+				if (const auto msg = Protocol::DecodeLootCaughtUp(a_data); msg && welcomed) {
+					LootSync::CaughtUp(*msg);
+				}
+				break;
+			case Protocol::MessageType::kLootAnswer:
+				if (const auto msg = Protocol::DecodeLootBatch(a_data); msg && welcomed) {
+					LootSync::Answered(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDropPlaced:
+				if (const auto msg = Protocol::DecodeDroppedItem(a_data); msg && welcomed) {
+					DropSync::Placed(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDropGone:
+				if (const auto msg = Protocol::DecodeDropGone(a_data); msg && welcomed) {
+					DropSync::Gone(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDropList:
+				if (const auto msg = Protocol::DecodeDropList(a_data); msg && welcomed) {
+					DropSync::Listed(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteFace:
+				if (const auto msg = Protocol::DecodeRemoteFace(a_data); msg && msg->playerId != playerId) {
+					RemotePlayers::Faced(msg->playerId, msg->face);
+				}
+				break;
+			case Protocol::MessageType::kRemoteStatus:
+				if (const auto msg = Protocol::DecodeRemoteStatus(a_data); msg && msg->playerId != playerId) {
+					Party::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kMapMarkers:
+				if (const auto msg = Protocol::DecodeMapMarkers(a_data); msg && msg->finder != playerId) {
+					MapShare::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kTrip:
+				if (const auto msg = Protocol::DecodeTrip(a_data); msg && msg->traveller != playerId) {
+					TravelTogether::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteActions:
+				if (const auto msg = Protocol::DecodeRemoteActions(a_data); msg && msg->playerId != playerId) {
+					RemotePlayers::Acted(msg->playerId, msg->actions);
+				}
+				break;
+			case Protocol::MessageType::kNpcOwners:
+				if (const auto msg = Protocol::DecodeNpcOwners(a_data)) {
+					NpcSync::Owners(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcMades:
+				if (const auto msg = Protocol::DecodeNpcMades(a_data); msg && msg->sender != playerId) {
+					NpcSync::Mades(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcMadeAnswers:
+				if (const auto msg = Protocol::DecodeNpcMadeAnswers(a_data)) {
+					NpcSync::MadeAnswers(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcStates:
+				if (const auto msg = Protocol::DecodeNpcStates(a_data); msg && msg->runner != playerId) {
+					NpcSync::States(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcActions:
+				if (const auto msg = Protocol::DecodeNpcActions(a_data); msg && msg->runner != playerId) {
+					NpcSync::Actions(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcGear:
+				if (const auto msg = Protocol::DecodeNpcGear(a_data); msg && msg->runner != playerId) {
+					NpcSync::Gear(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcHits:
+				if (const auto msg = Protocol::DecodeNpcHits(a_data); msg && msg->hitter != playerId) {
+					NpcSync::Hits(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcHitAnswers:
+				if (const auto msg = Protocol::DecodeNpcHitAnswers(a_data)) {
+					NpcSync::HitAnswers(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcHealths:
+				if (const auto msg = Protocol::DecodeNpcHealths(a_data); msg && msg->runner != playerId) {
+					NpcSync::Healths(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcDeaths:
+				if (const auto msg = Protocol::DecodeNpcDeaths(a_data); msg && msg->runner != playerId) {
+					NpcSync::Deaths(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRides:
+				if (const auto msg = Protocol::DecodeRides(a_data); msg && msg->sender != playerId) {
+					Riding::Rides(*msg);
+				}
+				break;
+			case Protocol::MessageType::kSits:
+				if (const auto msg = Protocol::DecodeSits(a_data); msg && msg->sender != playerId) {
+					Furniture::Sits(*msg);
+				}
+				break;
+			case Protocol::MessageType::kObjectHolds:
+				if (const auto msg = Protocol::DecodeObjectHolds(a_data); msg && msg->sender != playerId) {
+					LooseObjects::Holds(*msg);
+				}
+				break;
+			case Protocol::MessageType::kObjectRests:
+				if (const auto msg = Protocol::DecodeObjectRests(a_data); msg && (msg->sender == 0 || msg->sender != playerId)) {
+					LooseObjects::Rests(*msg);
+				}
+				break;
+			case Protocol::MessageType::kBodies:
+				if (const auto msg = Protocol::DecodeBodies(a_data); msg && (msg->sender == 0 || msg->sender != playerId)) {
+					Bodies::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kShots:
+				if (const auto msg = Protocol::DecodeShots(a_data); msg && msg->sender != playerId) {
+					Shots::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kPairs:
+				if (const auto msg = Protocol::DecodePairs(a_data); msg && msg->sender != playerId) {
+					Pairs::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kNpcEffects:
+				if (const auto msg = Protocol::DecodeNpcEffects(a_data)) {
+					Effects::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kMadeEffects:
+				if (const auto msg = Protocol::DecodeMadeEffects(a_data)) {
+					Effects::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kLooks:
+				if (const auto msg = Protocol::DecodeLooks(a_data); msg && msg->sender != playerId) {
+					Effects::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kPlayerHits:
+				if (const auto msg = Protocol::DecodePlayerHits(a_data); msg && msg->sender != playerId) {
+					PlayerHits::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kAllies:
+				if (const auto msg = Protocol::DecodeAllies(a_data); msg && msg->player != playerId) {
+					Allies::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kSlowTimes:
+				if (const auto msg = Protocol::DecodeSlowTime(a_data); msg && msg->player != playerId) {
+					Effects::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kDowned:
+				if (const auto msg = Protocol::DecodeDowned(a_data); msg && msg->player != playerId) {
+					Downed::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kHelpUp:
+				if (const auto msg = Protocol::DecodeHelpUp(a_data); msg && msg->player != playerId) {
+					Downed::HelpedBy(msg->player);
+				}
+				break;
+			case Protocol::MessageType::kNpcReactions:
+				if (const auto msg = Protocol::DecodeNpcReactions(a_data); msg && msg->player != playerId) {
+					Reactions::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kKnocks:
+				if (const auto msg = Protocol::DecodeKnocks(a_data); msg && msg->sender != playerId) {
+					Knocks::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteWeatherAsk:
+				if (const auto msg = Protocol::DecodeWeatherAsk(a_data); msg && welcomed) {
+					WorldClock::HeardAsk(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemotePickups:
+				if (const auto msg = Protocol::DecodePickupBatch(a_data); msg && welcomed) {
+					Pickups::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRemoteTraps:
+				if (const auto msg = Protocol::DecodeTrapBatch(a_data); msg && welcomed) {
+					Traps::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kHeartbeatAck:
 				if (const auto msg = Protocol::DecodeHeartbeat(a_data)) {
 					if (const auto it = beats.find(msg->token); it != beats.end()) {
@@ -285,14 +638,48 @@ namespace Session
 					++statesSent;
 				}
 			}
+			if (a_now >= nextHands) {
+				nextHands = a_now + HANDS_EVERY;
+				if (const auto hands = LocalPlayer::Hands(); hands && sentLooks &&
+					*hands != Gear::Hands{ sentLooks->right, sentLooks->left, sentLooks->ammo, sentLooks->voice, sentLooks->unnamed }) {
+					nextLooks = a_now;
+				}
+			}
 			if (a_now >= nextLooks) {
 				nextLooks = a_now + LOOKS_EVERY;
 				if (const auto looks = LocalPlayer::Looks(); looks && looks != sentLooks) {
 					Send(Protocol::Encode(*looks), true);
+					// Said when the body or the armor changed; a hand's change (many a fight) is counted only.
+					const bool body = !sentLooks || sentLooks->race != looks->race || sentLooks->female != looks->female || sentLooks->worn != looks->worn;
 					sentLooks = looks;
 					++looksSent;
-					logs::info("Session: sent our looks (race {:08X}, {}, {} worn items)", looks->race, looks->female ? "female" : "male", looks->worn.size());
+					if (body) {
+						logs::info("Session: sent our looks (race {:08X}, {}, {} worn items)", looks->race, looks->female ? "female" : "male", looks->worn.size());
+					}
 				}
+			}
+			// Our face, on its own timer (a change of hands starts the looks early, never this): the first of the session at
+			// once, a change once two reads a second apart agree, and nothing while a face editor is open, then the face as
+			// it was left once it closes (FaceRules::Settle).
+			if (a_now >= nextFace) {
+				nextFace = a_now + FACE_EVERY;
+				if (const auto read = Face::Read()) {
+					const bool editing = Face::Editing();
+					if (editing && !faceSettle.Editing()) {
+						logs::info("Session: a face editor is open: our face is sent when it closes");
+					}
+					if (const auto face = faceSettle.Next(*read, sentFace, editing)) {
+						Send(Protocol::Encode(*face), true);
+						sentFace = face;
+						++facesSent;
+						Face::Sent(*face);  // which says it in the log
+					}
+				}
+			}
+			// What our player did since the last tick: reliable, in order, so a swing is never played without its end.
+			for (auto actions = PlayerActions::Take(); !actions.empty(); actions = PlayerActions::Take()) {
+				actionsSent += actions.size();
+				Send(Protocol::Encode(Protocol::PlayerActions{ std::move(actions) }), true);
 			}
 			if (a_now >= nextBeat) {
 				nextBeat = a_now + BEAT_EVERY;
@@ -343,6 +730,7 @@ namespace Session
 		const bool  steam = config.steam && config.transport != "enet";
 		if (steam && !Steam::Available()) {
 			a_why = "Steam is not available: " + Steam::Unavailable();
+			Tell(Text::Get("menu.no_steam"));
 			return false;
 		}
 		Server::Options options{
@@ -360,17 +748,34 @@ namespace Session
 		if (!server->Start(options, std::move(extra))) {
 			server.reset();
 			a_why = std::format("the session server could not start (UDP port {} in use?)", config.port);
+			Tell(Text::Format("notice.port", { { "port", config.port } }));
 			return false;
 		}
 		if (steam) {
 			Steam::StartHosting(config.maxPlayers);
 		}
 		Reset();
+		problem.clear();
 		role = Role::kHost;
 		client = std::make_unique<NetClient>();
 		client->Connect("127.0.0.1", config.port);
 		joinedAt = Clock::now();
 		logs::info("Session: hosting ({}, up to {} players)", steam ? "friends join through Steam" : "direct UDP", config.maxPlayers);
+		return true;
+	}
+
+	bool JoinAddress(const std::string& a_address)
+	{
+		if (role != Role::kNone) {
+			return false;
+		}
+		Reset();
+		problem.clear();
+		role = Role::kFriend;
+		client = std::make_unique<NetClient>();
+		client->Connect(a_address, Config::Get().port);
+		joinedAt = Clock::now();
+		logs::info("Session: joining an address over UDP");
 		return true;
 	}
 
@@ -392,8 +797,35 @@ namespace Session
 				Steam::Leave();
 			}
 		}
+		Knocks::Clear();  // actors held by a knock let go (their Paralysis values taken back)
+		Pairs::Clear();   // actors held by a pair let go first
+		Effects::Clear();
+		Allies::Clear();
+		PlayerHits::Clear();
+		Damage::Clear();
+		Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
+		Reactions::Clear();
+		Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
+		Riding::Clear();  // riders off their mounts before the stand-ins and copies go
+		Furniture::Clear();  // and sitters out of their furniture
+		LooseObjects::Clear();  // what friends held falls
+		Bodies::Clear();
+		NpcSync::Clear();
 		RemotePlayers::Clear();
 		WorldObjects::Clear();
+		QuestSync::Clear();
+		QuestRewards::Clear();
+		WorldClock::Clear();
+		Conversations::Clear();
+		LootSync::Clear();
+		DropSync::Clear();  // our items lying there go back to our world
+		StandInPeace::Clear();
+		Party::Clear();
+		FriendMarkers::Clear();
+		MapShare::Clear();
+		TravelTogether::Clear();
+		Pickups::Clear();   // what was taken out of this world stays out: this world's now
+		Traps::Clear();     // what was made here stays made: this world's now
 		Reset();
 		role = Role::kNone;
 		lastEnd = std::string{ a_why };
@@ -403,6 +835,7 @@ namespace Session
 	void Frame()
 	{
 		LookForJoin();
+		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		if (Config::Get().host && !autoHosted && role == Role::kNone && LocalPlayer::InWorld()) {
 			autoHosted = true;
 			std::string why;
@@ -411,6 +844,7 @@ namespace Session
 			}
 		}
 		if (!client) {
+			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
 		}
 		for (auto& event : client->Poll()) {
@@ -423,15 +857,78 @@ namespace Session
 				break;
 			case ClientConnection::Event::Type::kDisconnected:
 				logs::info("Session: the connection to the {} ended", role == Role::kHost ? "session server" : "host");
-				Leave(welcomed ? "the connection ended" : "could not get in");
+				{
+					const bool told = turnedAway;
+					const auto why = Text::Get(welcomed ? "notice.lost" : "notice.not_in");
+					Leave(told ? "turned away" : welcomed ? "the connection ended" : "could not get in");
+					if (!told) {
+						Tell(why);
+					}
+				}
 				return;
 			}
 		}
 		if (welcomed) {
+			PlayerActions::Sample();  // what the game shows our player doing, for the rig (dev `actions` seen=)
+			Water::Sample();          // our player in and out of the water, for the rig (dev `swim`)
 			SendOurs(Clock::now());
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			QuestSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			QuestRewards::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the quests: a reward goes after its stage
+			WorldClock::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			Conversations::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			LootSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Riding::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Furniture::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Shots::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Pairs::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Effects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Allies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Reactions::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Downed::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Party::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			MapShare::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			LooseObjects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Bodies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Pickups::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			Traps::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+		} else {
+			Downed::Frame(0, {});
 		}
 		RemotePlayers::Frame();
+		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop
+		if (welcomed) {
+			FriendMarkers::Frame();  // after the stand-ins are placed: the compass, the maps and the names drawn from them
+		}
+	}
+
+	Status Now()
+	{
+		Status status{ .host = role == Role::kHost, .joining = role == Role::kFriend, .welcomed = welcomed };
+		for (const auto& [id, name] : names) {
+			status.others.push_back(name);
+		}
+		if (rttMs >= 0) {
+			status.pingMs = static_cast<int>(std::lround(rttMs));
+		}
+		return status;
+	}
+
+	const std::string& Problem()
+	{
+		return problem;
+	}
+
+	// Never in the log: the text may hold what another player's game sent (a changed server's refusal).
+	void Tell(std::string a_text)
+	{
+		problem = std::move(a_text);
+		RE::SendHUDMessage::ShowHUDMessage(problem.c_str());
 	}
 
 	bool Active()
@@ -468,13 +965,21 @@ namespace Session
 		return std::string{ FormsCommand::USAGE };
 	}
 
+	std::uint32_t SessionFaceHash(const Protocol::PlayerFace& a_face)
+	{
+		const auto bytes = Protocol::Encode(a_face);
+		const auto result = FormTranslate::Translate(forms, FormTranslate::Way::kToSession, bytes);
+		const auto face = Protocol::DecodePlayerFace(result.kind == FormTranslate::Result::Kind::kChanged ? std::span<const std::uint8_t>{ result.packet } : std::span<const std::uint8_t>{ bytes });
+		return face ? FaceRules::Hash(*face) : 0;
+	}
+
 	std::string Describe()
 	{
 		const auto status = client ? client->GetStatus() : ClientConnection::Status::kDisconnected;
-		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} rtt={} serverPlayers={} lastEnd={}",
+		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} lastEnd={}",
 			role == Role::kHost ? "host" : role == Role::kFriend ? "friend" : "none",
 			status == ClientConnection::Status::kConnected ? "up" : status == ClientConnection::Status::kConnecting ? "connecting" : "down",
-			welcomed ? 1 : 0, playerId, hostId, RemotePlayers::Count(), statesSent, statesIn, looksSent, rttMs < 0 ? std::string{ "?" } : std::format("{:.0f}", rttMs),
+			welcomed ? 1 : 0, playerId, hostId, RemotePlayers::Count(), statesSent, statesIn, looksSent, facesSent, actionsSent, rttMs < 0 ? std::string{ "?" } : std::format("{:.0f}", rttMs),
 			server ? std::to_string(server->Players()) : std::string{ "-" }, lastEnd);
 	}
 }

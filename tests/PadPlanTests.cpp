@@ -268,6 +268,10 @@ TEST("virtual pad: steer sideways")
 	CHECK(Near(left.leftX, -1.0f));
 	CHECK(left.rightX < 0.0f);
 	// Facing east, a target to the north is to the left.
+	CHECK(PadPlan::Look(0.0f, 1000.0f, 0.0f, {}) == 0.0f);   // a lookat: there already
+	CHECK(PadPlan::Look(1000.0f, 0.0f, 0.0f, {}) > 0.0f);    // east of one who looks north: to the right
+	CHECK(PadPlan::Look(-1000.0f, 0.0f, 0.0f, {}) < 0.0f);
+	CHECK(PadPlan::Look(0.0f, 0.0f, 0.0f, {}) == 0.0f);      // on top of it: no way to turn to
 	const auto north = PadPlan::Steer(0.0f, 1000.0f, 90.0f, {});
 	CHECK(Near(north.leftX, -1.0f));
 	CHECK(north.rightX < 0.0f);
@@ -305,6 +309,22 @@ TEST("virtual pad: steer small error no turn")
 	const auto sticks = PadPlan::Steer(20.0f, 1000.0f, 0.0f, {});  // about 1 degree off
 	CHECK(sticks.rightX == 0.0f);
 	CHECK(sticks.leftX > 0.0f);
+}
+
+// The game reads no turn from a right thumb inside its dead zone (fRThumbDeadzone:Controls, 0.25: +E7ADA0, +CFBBF0): a
+// turn 10 or 25 degrees off pushes past it, or the player runs that far off its path (and its sprint is ended, +761490).
+TEST("virtual pad: a small turn pushes past the game's dead zone")
+{
+	constexpr float GAME_DEAD_ZONE = 0.25f;
+	const auto      ten = PadPlan::Steer(176.0f, 1000.0f, 0.0f, {});  // about 10 degrees right
+	CHECK(ten.rightX > GAME_DEAD_ZONE);
+	const auto twentyFive = PadPlan::Steer(-466.0f, 1000.0f, 0.0f, {});  // about 25 degrees left
+	CHECK(twentyFive.rightX < -GAME_DEAD_ZONE);
+	CHECK(twentyFive.rightX < ten.rightX * -1.0f);  // further off, a larger push
+	CHECK(PadPlan::Look(176.0f, 1000.0f, 0.0f, {}) > GAME_DEAD_ZONE);
+	CHECK(PadPlan::LookPitch(-10.0f, {}) < -GAME_DEAD_ZONE);
+	CHECK(PadPlan::TurnPush(2.0f, {}) == 0.0f);  // within the dead band: none
+	CHECK(Near(PadPlan::TurnPush(90.0f, {}), PadPlan::SteerSettings{}.turnMax));
 }
 
 TEST("virtual pad: walk arrives")
@@ -391,4 +411,38 @@ TEST("virtual pad: parse walk options")
 	CHECK(WalkRefused("100 200 0.5 40 30 9"));
 	CHECK(WalkRefused("100 200 0.5 40 9999"));
 	CHECK(WalkRefused("stop now"));
+}
+
+TEST("virtual pad: lookat ... aim pitches the camera at the target's chest")
+{
+	CHECK(Near(PadPlan::PitchTo(100.0f, 100.0f), 45.0f));
+	CHECK(Near(PadPlan::PitchTo(100.0f, -100.0f), -45.0f));
+	CHECK(Near(PadPlan::PitchTo(0.0f, 50.0f), 90.0f));  // straight above
+	CHECK(Near(PadPlan::PitchOf(0.0f), 0.0f));
+	CHECK(Near(PadPlan::PitchOf(1.0f), 90.0f));
+	CHECK(Near(PadPlan::PitchOf(-2.0f), -90.0f));  // out of range: clamped, never NaN
+	CHECK(PadPlan::LookPitch(20.0f, {}) > 0.0f);     // the aim above: the stick up
+	CHECK(PadPlan::LookPitch(-20.0f, {}) < 0.0f);
+	CHECK(PadPlan::LookPitch(2.0f, {}) == 0.0f);     // within the dead band
+	CHECK(Near(PadPlan::LookPitch(180.0f, {}), 0.6f));  // no further than the turn's furthest push
+	const auto [words, aim] = PadPlan::SplitAim("0001348C aim");
+	CHECK(words == "0001348C");
+	CHECK(aim);
+	const auto [plain, none] = PadPlan::SplitAim("0001348C");
+	CHECK(plain == "0001348C");
+	CHECK(!none);
+	CHECK(!PadPlan::SplitAim("aim").second);       // the word alone names no target
+	CHECK(!PadPlan::SplitAim("0001348Caim").second);
+	CHECK(PadPlan::SplitAim("0001348C aim  ").second);
+	const auto [low, ground] = PadPlan::SplitAim("0001348C ground");
+	CHECK(low == "0001348C");
+	CHECK(ground == PadPlan::kAimGround);
+	CHECK(aim == PadPlan::kAimChest);
+	CHECK(!PadPlan::SplitAim("ground").second);
+	// The ground short of its feet: a rune's pick (+5CE750) on the ground before the target, never on it.
+	CHECK(Near(PadPlan::AimPoint(PadPlan::kAimGround, 300.0f, -120.0f).first, 240.0f));
+	CHECK(Near(PadPlan::AimPoint(PadPlan::kAimGround, 300.0f, -120.0f).second, -120.0f));
+	CHECK(Near(PadPlan::AimPoint(PadPlan::kAimGround, 80.0f, -120.0f).first, 40.0f));  // never behind the camera
+	CHECK(Near(PadPlan::AimPoint(PadPlan::kAimChest, 300.0f, -120.0f).second, -40.0f));
+	CHECK(PadPlan::PitchTo(PadPlan::AimPoint(PadPlan::kAimGround, 300.0f, -120.0f).first, -120.0f) < PadPlan::PitchTo(300.0f, -40.0f));
 }

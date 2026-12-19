@@ -1,0 +1,692 @@
+#include "Test.h"
+
+#include "FormTranslate.h"
+#include "Protocol.h"
+#include "RideBook.h"
+#include "ServerFixture.h"
+#include "game/NpcRules.h"
+#include "game/RideRules.h"
+
+#include <algorithm>
+#include <chrono>
+#include <map>
+#include <string>
+#include <vector>
+
+// Riding (docs/DESIGN.md, "Riding"): who rides what on the wire, the server's book of it, how a game seats a friend's
+// stand-in or a copy on its mount, what it says of its own riders, and how a mount goes with its rider's game.
+
+using namespace std::chrono_literals;
+
+namespace
+{
+	using MT = Protocol::MessageType;
+	using Ride = Protocol::Ride;
+	using Act = RideRules::Act;
+	using Steady = std::chrono::steady_clock;
+
+	constexpr Protocol::NpcKey HORSE{ 0x00068D07, 0 };
+	constexpr Protocol::NpcKey OTHER_HORSE{ 0x00068D08, 0 };
+	constexpr Protocol::NpcKey SOLDIER{ 0x00012345, 0 };
+	constexpr Protocol::NpcKey PLACED_HORSE_OF_1{ 0xFF000801, 1 };
+
+	Ride PlayerOn(std::uint32_t a_player, Protocol::NpcKey a_mount) { return Ride{ .player = a_player, .rider = {}, .mount = a_mount, .on = true }; }
+	Ride PlayerOff(std::uint32_t a_player) { return Ride{ .player = a_player, .rider = {}, .mount = {}, .on = false }; }
+	Ride NpcOn(Protocol::NpcKey a_rider, Protocol::NpcKey a_mount) { return Ride{ .player = 0, .rider = a_rider, .mount = a_mount, .on = true }; }
+	Ride NpcOff(Protocol::NpcKey a_rider) { return Ride{ .player = 0, .rider = a_rider, .mount = {}, .on = false }; }
+
+	using Names = std::vector<std::string>;
+
+	// The host's and a guest's load orders: B.esp is 03 in the host's game and 01 in the guest's; Extra.esp is the
+	// host's alone.
+	struct Edges
+	{
+		Names           host = Protocol::ComparedLoadOrder({ "Skyrim.esm", "Update.esm", "A.esp", "B.esp", "Extra.esp" }, {});
+		Names           guest = Protocol::ComparedLoadOrder({ "Skyrim.esm", "B.esp", "Update.esm", "A.esp" }, {});
+		Names           session;
+		FormIds::Mapper hostEdge;
+		FormIds::Mapper guestEdge;
+
+		Edges()
+		{
+			FormIds::Extend(session, host);
+			FormIds::Extend(session, guest);
+			hostEdge = FormIds::Mapper(host, session);
+			guestEdge = FormIds::Mapper(guest, session);
+		}
+
+		std::vector<std::uint8_t> HostToGuest(const std::vector<std::uint8_t>& a_packet) const
+		{
+			auto       out = FormTranslate::Translate(hostEdge, FormTranslate::Way::kToSession, a_packet);
+			const auto wire = out.kind == FormTranslate::Result::Kind::kChanged ? out.packet : a_packet;
+			auto       in = FormTranslate::Translate(guestEdge, FormTranslate::Way::kToLocal, wire);
+			return in.kind == FormTranslate::Result::Kind::kChanged ? in.packet : wire;
+		}
+	};
+
+	template <class T, class Decode>
+	std::vector<T> SentOf(Fixture& a_fixture, PeerId a_peer, MT a_type, Decode a_decode)
+	{
+		std::vector<T> out;
+		for (auto& sent : a_fixture.fake->TakeSent(a_peer)) {
+			if (Protocol::PeekType(sent.data) == a_type) {
+				CHECK(sent.reliable);
+				if (auto msg = a_decode(sent.data)) {
+					out.push_back(std::move(*msg));
+				}
+			}
+		}
+		return out;
+	}
+
+	void AllIn(Fixture& a_f, PeerId a_count)
+	{
+		const char* names[] = { "Ada", "Bo", "Cy", "Di" };
+		for (PeerId peer = 1; peer <= a_count; ++peer) {
+			REQUIRE(a_f.Join(peer, Fixture::MakeHello(names[peer - 1])));
+		}
+		REQUIRE(a_f.fake->Settle());
+		for (PeerId peer = 1; peer <= a_count; ++peer) {
+			(void)a_f.fake->Take(peer);
+		}
+	}
+
+	auto RunsNone() { return [](const Protocol::NpcKey&) { return false; }; }
+	auto RunsSoldier() { return [](const Protocol::NpcKey& a_key) { return a_key == SOLDIER; }; }
+}
+
+// ---- the message ----
+
+TEST("ride protocol: rides read back as they were written, as message 55 of protocol 14, and carry forms")
+{
+	const Protocol::Rides rides{ .sender = 2, .full = true, .rides = { PlayerOn(2, HORSE), NpcOn(SOLDIER, PLACED_HORSE_OF_1), NpcOff(PLACED_HORSE_OF_1), PlayerOff(3) } };
+	CHECK(Protocol::DecodeRides(Protocol::Encode(rides)) == rides);
+	CHECK(Protocol::PeekType(Protocol::Encode(rides)) == MT::kRides);
+	CHECK(Protocol::DecodeRides(Protocol::Encode(Protocol::Rides{})) == Protocol::Rides{});
+	static_assert(static_cast<int>(MT::kRides) == 55);
+	static_assert(Protocol::VERSION >= 12);
+	CHECK(FormTranslate::CarriesForms(MT::kRides));
+}
+
+TEST("ride protocol: the longest fits; a ride of nobody, a player's naming an NPC, a bad on, a mount of a spawner and no id, or too many are refused")
+{
+	Protocol::Rides many{ .full = true };
+	for (std::uint32_t i = 0; i < Protocol::MAX_RIDES; ++i) {
+		many.rides.push_back(NpcOn({ 0x00100000 + i, 0 }, { 0xFF000100 + i, 1 }));
+	}
+	const auto bytes = Protocol::Encode(many);
+	CHECK(bytes.size() == Protocol::MAX_RIDES_SIZE);
+	CHECK(Protocol::DecodeRides(bytes) == many);
+	// One more is cut at the limit by the writer.
+	many.rides.push_back(NpcOn(SOLDIER, HORSE));
+	CHECK(Protocol::DecodeRides(Protocol::Encode(many))->rides.size() == Protocol::MAX_RIDES);
+
+	CHECK(!Protocol::DecodeRides(Protocol::Encode(Protocol::Rides{ .rides = { NpcOn({ 0, 0 }, HORSE) } })));
+	CHECK(!Protocol::DecodeRides(Protocol::Encode(Protocol::Rides{ .rides = { NpcOn(SOLDIER, { 0, 1 }) } })));
+	// The writer leaves a player's NPC out; written by hand, a player's ride that names one is refused.
+	auto withNpc = Protocol::Encode(Protocol::Rides{ .rides = { PlayerOn(1, HORSE) } });
+	withNpc[1 + 4 + 1 + 1 + 4] = 0x01;
+	CHECK(!Protocol::DecodeRides(withNpc));
+	auto badOn = Protocol::Encode(Protocol::Rides{ .rides = { PlayerOn(1, HORSE) } });
+	badOn.back() = 2;
+	CHECK(!Protocol::DecodeRides(badOn));
+	auto badFull = Protocol::Encode(Protocol::Rides{ .rides = { PlayerOn(1, HORSE) } });
+	badFull[5] = 2;
+	CHECK(!Protocol::DecodeRides(badFull));
+	auto tooMany = Protocol::Encode(Protocol::Rides{});
+	tooMany[6] = static_cast<std::uint8_t>(Protocol::MAX_RIDES + 1);
+	CHECK(!Protocol::DecodeRides(tooMany));
+	auto shortOne = Protocol::Encode(Protocol::Rides{ .rides = { PlayerOn(1, HORSE) } });
+	shortOne.pop_back();
+	CHECK(!Protocol::DecodeRides(shortOne));
+	auto longOne = Protocol::Encode(Protocol::Rides{ .rides = { PlayerOn(1, HORSE) } });
+	longOne.push_back(0);
+	CHECK(!Protocol::DecodeRides(longOne));
+	// A player on foot, a mount none: a ride that holds.
+	CHECK(Protocol::RideHolds(PlayerOff(1)));
+	CHECK(!Protocol::RideHolds(Ride{}));
+}
+
+TEST("ride form translate: an NPC rider the reader lacks is left out; a mount it lacks becomes none, the ride kept")
+{
+	const Edges            e;
+	const Protocol::NpcKey ofB{ 0x03000ABC, 0 };      // B.esp's reference in the host's numbering
+	const Protocol::NpcKey ofExtra{ 0x04000ABC, 0 };  // Extra.esp's: the guest lacks it
+	const Protocol::NpcKey inGuest{ 0x01000ABC, 0 };
+	const Protocol::NpcKey ofSkyrim{ 0x00013BBF, 0 };
+
+	const auto rides = Protocol::DecodeRides(e.HostToGuest(Protocol::Encode(Protocol::Rides{ .sender = 1,
+		.rides = { PlayerOn(1, ofB), PlayerOn(2, ofExtra), NpcOn(ofExtra, ofSkyrim), NpcOn(ofSkyrim, ofExtra), NpcOn(ofB, PLACED_HORSE_OF_1), NpcOff(ofSkyrim) } })));
+	REQUIRE(rides);
+	CHECK(rides->sender == 1u);
+	CHECK(rides->rides == std::vector<Ride>({ PlayerOn(1, inGuest), PlayerOn(2, {}), NpcOn(ofSkyrim, {}), NpcOn(inGuest, PLACED_HORSE_OF_1), NpcOff(ofSkyrim) }));
+}
+
+// ---- the server's book ----
+
+TEST("ride book: a player says only their own ride, an NPC's only its runner; each change once; an end of nothing is nothing")
+{
+	RideBook::Book book;
+	CHECK(book.Take(1, { PlayerOn(1, HORSE) }, RunsNone()) == std::vector<Ride>({ PlayerOn(1, HORSE) }));
+	CHECK(book.Take(1, { PlayerOn(1, HORSE) }, RunsNone()).empty());  // the same again
+	CHECK(book.Take(2, { PlayerOn(1, OTHER_HORSE) }, RunsNone()).empty());  // not Bo's to say
+	CHECK(book.Take(1, { PlayerOn(1, OTHER_HORSE) }, RunsNone()) == std::vector<Ride>({ PlayerOn(1, OTHER_HORSE) }));
+	CHECK(book.Take(1, { NpcOn(SOLDIER, HORSE) }, RunsNone()).empty());  // Ada does not run the soldier
+	CHECK(book.Take(2, { NpcOn(SOLDIER, HORSE) }, RunsSoldier()) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+	CHECK(book.Take(0, { PlayerOn(0, HORSE) }, RunsNone()).empty());
+	CHECK(book.Refused() == 3u);
+	CHECK(book.Count() == 2u);
+	CHECK(book.Take(2, { PlayerOff(2) }, RunsNone()).empty());  // Bo was riding nothing
+	// An end is passed on as an end, whatever mount it names.
+	CHECK(book.Take(1, { Ride{ .player = 1, .rider = {}, .mount = HORSE, .on = false } }, RunsNone()) == std::vector<Ride>({ PlayerOff(1) }));
+	CHECK(book.All() == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+}
+
+TEST("ride book: a player who leaves takes their ride and their NPCs' with them; owed changes go as their newest state")
+{
+	RideBook::Book book;
+	(void)book.Take(1, { PlayerOn(1, HORSE), NpcOn(SOLDIER, OTHER_HORSE) }, RunsSoldier());
+	(void)book.Take(2, { PlayerOn(2, PLACED_HORSE_OF_1) }, RunsNone());
+	const auto ended = book.Leave(1);
+	CHECK(ended.size() == 2u);
+	CHECK(std::ranges::find(ended, PlayerOff(1)) != ended.end());
+	CHECK(std::ranges::find(ended, NpcOff(SOLDIER)) != ended.end());
+	CHECK(book.All() == std::vector<Ride>({ PlayerOn(2, PLACED_HORSE_OF_1) }));
+
+	// Bo's change past the budget is owed; the newest state goes, an end as an end.
+	book.Owe(2, PlayerOn(2, PLACED_HORSE_OF_1));
+	CHECK(book.Owes(2));
+	(void)book.Take(2, { PlayerOff(2) }, RunsNone());
+	Ride next;
+	CHECK(book.NextOwed(2, next));
+	CHECK(next == PlayerOff(2));
+	CHECK(!book.Owes(2));
+	CHECK(!book.NextOwed(2, next));
+	book.Owe(3, PlayerOn(3, HORSE));
+	book.Clear();
+	CHECK(!book.Owes(3));
+	CHECK(book.Count() == 0u);
+}
+
+TEST("ride book: an NPC handed to another game is that game's to say; its same ride from it is passed on, and the old runner's leave does not end it")
+{
+	RideBook::Book book;
+	CHECK(book.Take(1, { NpcOn(SOLDIER, HORSE) }, RunsSoldier()) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+	// The soldier goes to Bo, who says the same ride: a change (its sender), passed on.
+	CHECK(book.Take(2, { NpcOn(SOLDIER, HORSE) }, RunsSoldier()) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+	CHECK(book.Take(2, { NpcOn(SOLDIER, HORSE) }, RunsSoldier()).empty());  // and once only
+	// Ada leaves: the soldier rides on, Bo's word.
+	CHECK(book.Leave(1).empty());
+	CHECK(book.All() == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+	// Bo leaves: it ends.
+	CHECK(book.Leave(2) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	// Handed over on foot: the new runner's end ends it.
+	(void)book.Take(1, { NpcOn(SOLDIER, HORSE) }, RunsSoldier());
+	CHECK(book.Take(2, { NpcOff(SOLDIER) }, RunsSoldier()) == std::vector<Ride>({ NpcOff(SOLDIER) }));
+	CHECK(book.Count() == 0u);
+}
+
+TEST("ride server: a handover's ride goes to every other game, the old runner's too, with the new runner named; the old runner's leave keeps it")
+{
+	Fixture f;
+	AllIn(f, 3);
+	const auto claim = [&](PeerId a_peer, Protocol::ClaimWhy a_why) {
+		f.fake->Deliver(a_peer, Protocol::Encode(Protocol::NpcClaims{ .claims = { { SOLDIER, a_why } } }));
+		REQUIRE(f.fake->Settle());
+		for (PeerId peer = 1; peer <= 3; ++peer) {
+			(void)f.fake->Take(peer);
+		}
+	};
+	claim(1, Protocol::ClaimWhy::kHave);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { NpcOn(SOLDIER, HORSE) } }));
+	REQUIRE(f.fake->Settle());
+	for (PeerId peer = 1; peer <= 3; ++peer) {
+		(void)f.fake->Take(peer);
+	}
+	// Ada lets go of the soldier and Bo takes it; Bo's game says the ride it shows.
+	claim(1, Protocol::ClaimWhy::kRelease);
+	claim(2, Protocol::ClaimWhy::kHave);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Rides{ .rides = { NpcOn(SOLDIER, HORSE) } }));
+	REQUIRE(f.fake->Settle());
+	CHECK(f.fake->Take(2).empty());
+	for (const PeerId peer : { PeerId{ 1 }, PeerId{ 3 } }) {
+		const auto heard = SentOf<Protocol::Rides>(f, peer, MT::kRides, Protocol::DecodeRides);
+		REQUIRE(heard.size() == 1u);
+		CHECK(heard[0].sender == 2u);
+		CHECK(heard[0].rides == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+	}
+	// Ada's late word of it (she runs it no more) is nobody's.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { NpcOff(SOLDIER) } }));
+	REQUIRE(f.fake->Settle());
+	CHECK(SentOf<Protocol::Rides>(f, 3, MT::kRides, Protocol::DecodeRides).empty());
+	// Ada leaves: Cy is told no end of the soldier's ride.
+	f.fake->Drop(1);
+	REQUIRE(f.fake->Settle());
+	for (const auto& msg : SentOf<Protocol::Rides>(f, 3, MT::kRides, Protocol::DecodeRides)) {
+		CHECK(std::ranges::find(msg.rides, NpcOff(SOLDIER)) == msg.rides.end());
+	}
+}
+
+TEST("ride server: a ride goes to the others with its sender named, only from whoever may say it; a joiner hears them all; a leaver's end")
+{
+	Fixture f;
+	AllIn(f, 2);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { SOLDIER, Protocol::ClaimWhy::kHave } } }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+
+	// Bo's word of Ada's ride and of Ada's soldier is nobody's.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Rides{ .rides = { PlayerOn(1, HORSE), NpcOn(SOLDIER, HORSE) } }));
+	REQUIRE(f.fake->Settle());
+	CHECK(f.fake->Take(1).empty());
+	CHECK(f.fake->Take(2).empty());
+
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .sender = 99, .rides = { PlayerOn(1, HORSE), NpcOn(SOLDIER, OTHER_HORSE), PlayerOn(2, HORSE) } }));
+	REQUIRE(f.fake->Settle());
+	CHECK(f.fake->Take(1).empty());
+	const auto toBo = SentOf<Protocol::Rides>(f, 2, MT::kRides, Protocol::DecodeRides);
+	REQUIRE(toBo.size() == 1u);
+	CHECK(toBo[0].sender == 1u);
+	CHECK(!toBo[0].full);
+	CHECK(toBo[0].rides == std::vector<Ride>({ PlayerOn(1, HORSE), NpcOn(SOLDIER, OTHER_HORSE) }));
+
+	// The same again is not passed on.
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { PlayerOn(1, HORSE) } }));
+	REQUIRE(f.fake->Settle());
+	CHECK(f.fake->Take(2).empty());
+
+	// Cy joins: every ride, as a full list.
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	const auto toCy = SentOf<Protocol::Rides>(f, 3, MT::kRides, Protocol::DecodeRides);
+	REQUIRE(toCy.size() == 1u);
+	CHECK(toCy[0].full);
+	CHECK(toCy[0].rides.size() == 2u);
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+
+	// Ada leaves: Bo and Cy get her and her soldier off.
+	f.fake->Drop(1);
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { PeerId{ 2 }, PeerId{ 3 } }) {
+		const auto ends = SentOf<Protocol::Rides>(f, peer, MT::kRides, Protocol::DecodeRides);
+		REQUIRE(ends.size() == 1u);
+		CHECK(ends[0].rides.size() == 2u);
+		CHECK(std::ranges::find(ends[0].rides, PlayerOff(1)) != ends[0].rides.end());
+		CHECK(std::ranges::find(ends[0].rides, NpcOff(SOLDIER)) != ends[0].rides.end());
+	}
+}
+
+// ---- seating a rider ----
+
+TEST("ride seat: the mount activated, then the console, in rounds 5 s apart; given up after 3; the quick put-on is no try")
+{
+	RideRules::Seat      seat;
+	auto                 t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = false };
+	CHECK(seat.Step(facts, t) == Act::kNone);  // not ready: rider or mount still loading
+	facts.ready = true;
+	facts.busy = true;
+	CHECK(seat.Step(facts, t) == Act::kNone);  // the engine is getting it on or off
+	facts.busy = false;
+	for (int round = 0; round < RideRules::MAX_ROUNDS; ++round) {
+		CHECK(seat.Step(facts, t) == Act::kActivate);
+		CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+		CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kConsole);
+		CHECK(seat.Step(facts, t + 3s) == Act::kNone);
+		CHECK(seat.Step(facts, t + 4s) == Act::kNone);  // no third try: the quick put-on takes no mount
+		CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+		CHECK(seat.Rounds() == round + 1);
+		CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH + 1s) == Act::kNone);  // the gap between rounds
+		t += RideRules::ROUND_LENGTH + RideRules::ROUND_GAP;
+	}
+	CHECK(seat.GivenUp());
+	CHECK(seat.Step(facts, t + 1h) == Act::kNone);
+	CHECK(!seat.Seated());
+	// Its player gets off and on again: tried afresh.
+	CHECK(seat.Step(RideRules::SeatFacts{}, t) == Act::kNone);
+	CHECK(!seat.GivenUp());
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+}
+
+TEST("ride seat: seated once the engine has it on its mount, by whichever try it was; off when it should not ride, or rides another")
+{
+	RideRules::Seat      seat;
+	const auto           t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true };
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+	CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kConsole);
+	facts.onWanted = true;
+	CHECK(seat.Step(facts, t + 3s) == Act::kNone);
+	CHECK(seat.Seated());
+	CHECK(seat.SeatedBy() == Act::kConsole);
+	CHECK(seat.Rounds() == 0);
+	// Its player got off: it gets off, once a second at most, not while the engine is busy with it.
+	facts.wanted = false;
+	CHECK(seat.Step(facts, t + 4s) == Act::kDismount);
+	CHECK(!seat.Seated());
+	CHECK(seat.Step(facts, t + 4s + 500ms) == Act::kNone);
+	facts.busy = true;
+	CHECK(seat.Step(facts, t + 6s) == Act::kNone);
+	facts.busy = false;
+	CHECK(seat.Step(facts, t + 6s) == Act::kDismount);
+	CHECK(seat.Dismounts() == 2u);
+	// On another mount than its player's: off it first, then on the right one.
+	facts = { .wanted = true, .ready = true, .onWanted = false, .onOther = true };
+	CHECK(seat.Step(facts, t + 8s) == Act::kDismount);
+	facts.onOther = false;
+	CHECK(seat.Step(facts, t + 8s + 100ms) == Act::kActivate);
+	// Already on when first looked at (a joiner's list, a world loaded): seated, nothing tried.
+	RideRules::Seat already;
+	CHECK(already.Step({ .wanted = true, .ready = true, .onWanted = true }, t) == Act::kNone);
+	CHECK(already.Seated());
+	CHECK(already.SeatedBy() == Act::kNone);
+}
+
+TEST("ride seat: boarding (left to the engine, not placed at its friend's saddle) while a round is tried or the engine gets it on; not between rounds, seated or given up")
+{
+	RideRules::Seat      seat;
+	auto                 t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = false };
+	CHECK(seat.Step(facts, t) == Act::kNone);
+	CHECK(!seat.Boarding());  // not ready, nothing tried yet: its friend's place
+	facts.ready = true;
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+	CHECK(seat.Boarding());
+	facts.busy = true;  // the engine getting it on
+	CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+	CHECK(seat.Boarding());
+	facts.busy = false;
+	CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kConsole);
+	CHECK(seat.Boarding());
+	CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);  // the round ends
+	CHECK(!seat.Boarding());  // between rounds it follows its friend again
+	facts.onWanted = true;
+	CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH + RideRules::ROUND_GAP) == Act::kNone);
+	CHECK(seat.Seated());
+	CHECK(!seat.Boarding());
+	// Given up: its friend's place again.
+	RideRules::Seat never;
+	facts = { .wanted = true, .ready = true };
+	for (int round = 0; round < RideRules::MAX_ROUNDS; ++round) {
+		CHECK(never.Step(facts, t) == Act::kActivate);
+		CHECK(never.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kConsole);
+		CHECK(never.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+		t += RideRules::ROUND_LENGTH + RideRules::ROUND_GAP;
+	}
+	CHECK(never.GivenUp());
+	facts.busy = true;
+	CHECK(never.Step(facts, t) == Act::kNone);
+	CHECK(!never.Boarding());
+	// Not wanted on a mount: never boarding.
+	CHECK(never.Step(RideRules::SeatFacts{ .busy = true }, t) == Act::kNone);
+	CHECK(!never.Boarding());
+}
+
+TEST("ride saddle: a seated rider far from its mount for a second is finished onto it, then put back each second; near, or not long, nothing")
+{
+	RideRules::SaddleWatch watch;
+	const auto             t = Steady::now();
+	const float            far = RideRules::SADDLE_FAR + 1.0f;
+	CHECK(watch.Step(20.0f, t) == Act::kNone);
+	CHECK(watch.Step(far, t) == Act::kNone);
+	CHECK(watch.Step(far, t + 500ms) == Act::kNone);
+	CHECK(watch.Step(far, t + RideRules::SADDLE_HOLD_AFTER) == Act::kQuick);  // the engine's own finish first
+	CHECK(watch.Step(far, t + RideRules::SADDLE_HOLD_AFTER + 500ms) == Act::kNone);
+	CHECK(watch.Step(far, t + 2 * RideRules::SADDLE_HOLD_AFTER) == Act::kHold);  // still far: put back
+	CHECK(watch.Step(far, t + 3 * RideRules::SADDLE_HOLD_AFTER) == Act::kHold);
+	CHECK(watch.Step(10.0f, t + 4s) == Act::kNone);
+	CHECK(watch.Step(far, t + 4s) == Act::kNone);  // far again: a new stretch, the second starts over
+	CHECK(watch.Step(far, t + 5s) == Act::kQuick);
+	CHECK(watch.Quicks() == 2u);
+	CHECK(watch.Holds() == 2u);
+	CHECK(watch.Step(-1.0f, t + 8s) == Act::kNone);  // not seated
+}
+
+TEST("ride handover: an NPC's ride from a game that runs it no more is kept a moment for its new runner, then not believed")
+{
+	RideRules::Handover handover;
+	const auto          t = Steady::now();
+	CHECK(!handover.Holds(false, t));  // believed: nothing held
+	CHECK(handover.Holds(true, t));
+	CHECK(handover.Holds(true, t + RideRules::HANDOVER_WAIT - 1ms));
+	CHECK(!handover.Holds(true, t + RideRules::HANDOVER_WAIT));  // no new word in time: got off
+	CHECK(!handover.Holds(false, t + 10s));  // the new runner said it
+	CHECK(handover.Holds(true, t + 20s));  // a later handover waits afresh
+}
+
+// ---- what a game says of its own riders ----
+
+TEST("ride said: each ride of ours that begins or changes mount is said once, and the end of each said before")
+{
+	using Rider = RideRules::Said::Rider;
+	RideRules::Said said;
+	const Rider     us{ 1, {} };
+	const Rider     soldier{ 0, SOLDIER };
+	CHECK(said.Changes({ { us, {} } }).empty());  // on foot: nothing to say
+	CHECK(said.Changes({ { us, HORSE } }) == std::vector<Ride>({ PlayerOn(1, HORSE) }));
+	CHECK(said.Changes({ { us, HORSE } }).empty());
+	CHECK(said.Changes({ { us, OTHER_HORSE }, { soldier, PLACED_HORSE_OF_1 } }) == std::vector<Ride>({ NpcOn(SOLDIER, PLACED_HORSE_OF_1), PlayerOn(1, OTHER_HORSE) }));
+	// Our player got off; the soldier is no longer ours (or got off): both end.
+	CHECK(said.Changes({ { us, {} } }) == std::vector<Ride>({ NpcOff(SOLDIER), PlayerOff(1) }));
+	CHECK(said.Count() == 0u);
+	CHECK(said.Changes({}).empty());
+}
+
+TEST("ride said: an NPC handed to us that another game said rides is said from here, on its horse or on foot (its end)")
+{
+	using Rider = RideRules::Said::Rider;
+	const Rider soldier{ 0, SOLDIER };
+	const Rider other{ 0, Protocol::NpcKey{ 0x00012346, 0 } };
+	// On its horse here too: said as a new ride (the server passes it on with us as its sender).
+	RideRules::Said riding;
+	riding.HandedOver(soldier);
+	CHECK(riding.Changes({ { soldier, HORSE } }) == std::vector<Ride>({ NpcOn(SOLDIER, HORSE) }));
+	CHECK(riding.Changes({ { soldier, HORSE } }).empty());
+	// On foot here (not in the list, or on a mount shared with no game): its end, once.
+	RideRules::Said onFoot;
+	onFoot.HandedOver(soldier);
+	onFoot.HandedOver(other);
+	CHECK(onFoot.Changes({ { other, {} } }) == std::vector<Ride>({ NpcOff(SOLDIER), NpcOff(other.npc) }));
+	CHECK(onFoot.Changes({}).empty());
+	CHECK(onFoot.Count() == 0u);
+	// A new session forgets it.
+	RideRules::Said cleared;
+	cleared.HandedOver(soldier);
+	cleared.Clear();
+	CHECK(cleared.Changes({}).empty());
+}
+
+TEST("ride believed: a player's ride only from that player, an NPC's only from its runner; a joiner's list from the server")
+{
+	CHECK(RideRules::Believed(PlayerOn(2, HORSE), 2, 0));
+	CHECK(!RideRules::Believed(PlayerOn(2, HORSE), 3, 0));
+	CHECK(RideRules::Believed(PlayerOn(2, HORSE), 0, 0));
+	CHECK(RideRules::Believed(NpcOn(SOLDIER, HORSE), 2, 2));
+	CHECK(!RideRules::Believed(NpcOn(SOLDIER, HORSE), 2, 3));
+	CHECK(!RideRules::Believed(NpcOn(SOLDIER, HORSE), 2, 0));
+	CHECK(RideRules::Believed(NpcOn(SOLDIER, HORSE), 0, 0));
+}
+
+// ---- the mount and the rider's graph ----
+
+TEST("ride events: getting on and off and riding are each game's own, never played again on a stand-in or a copy")
+{
+	for (const auto name : { "HorseEnter", "horseExit", "HORSELOCOMOTION", "MountedCombatStart", "dismount", "DragonRidingStart", "DragonMount" }) {
+		CHECK(NpcRules::MountEvent(name));
+		CHECK(!NpcRules::Replayed(name));
+	}
+	for (const auto name : { "attackStart", "bowAttackStart", "FlyStartCruise", "BeginCastRight", "shoutStart" }) {
+		CHECK(!NpcRules::MountEvent(name));
+		CHECK(NpcRules::Replayed(name));
+	}
+}
+
+TEST("ride claims: a mount our rider sits on is asked for at the claim rate; one another game's NPC rides is let go of")
+{
+	using NpcRules::Ask;
+	using NpcRules::Owner;
+	const auto t = Steady::now();
+
+	NpcRules::Facts theirs{ .owner = Owner::kOther, .followsUs = true, .ridden = true };
+	theirs.lastClaim = t - NpcRules::CLAIM_EVERY;
+	CHECK(NpcRules::Decide(theirs, t) == Ask::kFollower);
+	theirs.lastClaim = t - 500ms;
+	CHECK(NpcRules::Decide(theirs, t) == Ask::kNone);
+	// A follower that is no mount of ours waits the follower's time.
+	NpcRules::Facts follower{ .owner = Owner::kOther, .followsUs = true };
+	follower.lastClaim = t - NpcRules::CLAIM_EVERY;
+	CHECK(NpcRules::Decide(follower, t) == Ask::kNone);
+
+	NpcRules::Facts ours{ .owner = Owner::kUs, .riddenThere = true };
+	CHECK(NpcRules::Decide(ours, t) == Ask::kRelease);
+	ours.lastClaim = t - 500ms;
+	CHECK(NpcRules::Decide(ours, t) == Ask::kNone);
+	// Ours and ridden by ours (two riders' word at once): kept, as our follower.
+	NpcRules::Facts both{ .owner = Owner::kUs, .followsUs = true, .ridden = true, .riddenThere = true };
+	CHECK(NpcRules::Decide(both, t) == Ask::kFollower);
+	// A spawn of ours is never let go of.
+	NpcRules::Facts spawn{ .owner = Owner::kUs, .spawn = true, .riddenThere = true };
+	CHECK(NpcRules::Decide(spawn, t) == Ask::kNone);
+}
+
+TEST("ride share: a horse made as the game ran is shared as our spawn while ours ride it or it is our player's last")
+{
+	using NpcRules::Commander;
+	CHECK(NpcRules::SharedRuntime(Commander::kNobody, true));
+	CHECK(!NpcRules::SharedRuntime(Commander::kNobody, false));
+	CHECK(!NpcRules::SharedRuntime(Commander::kOther, false));
+	CHECK(NpcRules::SharedRuntime(Commander::kOurPlayer, false));
+	CHECK(NpcRules::SharedRuntime(Commander::kOurNpc, false));
+}
+
+TEST("ride acts: each try has a name for the developer channel")
+{
+	for (const auto act : { Act::kNone, Act::kActivate, Act::kConsole, Act::kQuick, Act::kDismount, Act::kHold }) {
+		CHECK(RideRules::ActName(act) != "?");
+	}
+}
+
+// An actor leaving the world while in a ride (RideRules.h): the crash the rig saw was a horse deleted under our player.
+
+TEST("ride leave: an actor in no ride goes at once, and nothing is asked")
+{
+	RideRules::Leave leave;
+	const auto       t = Steady::now();
+	CHECK(leave.Step({}, t) == RideRules::LeaveAct::kGo);
+	CHECK(!leave.Waited());
+	CHECK(leave.Asks() == 0u);
+}
+
+TEST("ride leave: a mount our player rides is never let go while our player is on it; our player is asked off the game's way, again each few seconds")
+{
+	using LA = RideRules::LeaveAct;
+	RideRules::Leave        leave;
+	const auto              t = Steady::now();
+	RideRules::LeaveFacts   on{ .ourPlayer = true };
+	CHECK(leave.Step(on, t) == LA::kDismount);  // the game's own way off: never the quick end for our player
+	CHECK(leave.OurPlayer());                   // its AI left running meanwhile
+	CHECK(leave.Step(on, t + 1s) == LA::kWait);
+	CHECK(leave.Step(on, t + RideRules::LEAVE_ASK_EVERY) == LA::kDismount);  // refused (no room to get off): asked again
+	// Long past the others' wait, still on: still waited for, and the log is told once.
+	CHECK(leave.Step(on, t + 10min) == LA::kDismount);
+	CHECK(leave.Step(on, t + 10min + 1s) == LA::kWait);
+	CHECK(leave.TellStuck(on, t + 10min));
+	CHECK(!leave.TellStuck(on, t + 11min));
+	// Getting off now (the engine plays it): waited, nothing asked.
+	RideRules::LeaveFacts gettingOff{ .ourPlayer = true, .busy = true };
+	CHECK(leave.Step(gettingOff, t + 20min) == LA::kWait);
+	// Off: it goes.
+	CHECK(leave.Step({}, t + 20min + 1s) == LA::kGo);
+	CHECK(!leave.OurPlayer());
+	CHECK(leave.Waited());
+	CHECK(leave.Asks() == 3u);
+}
+
+TEST("ride leave: our player's getting on or off is never cut short, however long it takes")
+{
+	using LA = RideRules::LeaveAct;
+	RideRules::Leave      leave;
+	const auto            t = Steady::now();
+	RideRules::LeaveFacts busy{ .ourPlayer = true, .busy = true };
+	CHECK(leave.Step(busy, t) == LA::kWait);
+	CHECK(leave.Step(busy, t + 1min) == LA::kWait);
+	CHECK(leave.Asks() == 0u);
+	CHECK(leave.TellStuck(busy, t + 1min));
+}
+
+TEST("ride leave: a stand-in or a copy on it, or it on a mount, is got off quickly, then it goes after a short wait")
+{
+	using LA = RideRules::LeaveAct;
+	RideRules::Leave      leave;
+	const auto            t = Steady::now();
+	RideRules::LeaveFacts other{ .other = true };
+	CHECK(leave.Step(other, t) == LA::kQuick);
+	CHECK(!leave.OurPlayer());  // retiring at once (its AI off), as before
+	CHECK(leave.Step(other, t + 1s) == LA::kWait);
+	CHECK(leave.Step(other, t + RideRules::LEAVE_ASK_EVERY) == LA::kQuick);
+	CHECK(leave.Step(other, t + RideRules::LEAVE_WAIT_OTHERS) == LA::kGo);  // the quick end never took: it goes anyway
+	CHECK(!leave.TellStuck(other, t + 1h));  // only our player's wait is told
+
+	RideRules::Leave      busyLeave;
+	RideRules::LeaveFacts busy{ .other = true, .busy = true };
+	CHECK(busyLeave.Step(busy, t) == LA::kWait);
+	CHECK(busyLeave.Step(busy, t + RideRules::LEAVE_WAIT_OTHERS) == LA::kGo);
+
+	RideRules::Leave      offSoon;
+	CHECK(offSoon.Step(other, t) == LA::kQuick);
+	CHECK(offSoon.Step({}, t + 100ms) == LA::kGo);  // off by the next tick
+}
+
+TEST("ride leave: our player and a stand-in both in the ride: our player's rule holds it")
+{
+	using LA = RideRules::LeaveAct;
+	RideRules::Leave      leave;
+	const auto            t = Steady::now();
+	RideRules::LeaveFacts both{ .ourPlayer = true, .other = true };
+	CHECK(leave.Step(both, t) == LA::kDismount);
+	CHECK(leave.Step(both, t + RideRules::LEAVE_WAIT_OTHERS + 1s) == LA::kDismount);
+	CHECK(leave.Step(both, t + 1h) == LA::kDismount);  // never kGo while our player is on it
+}
+
+TEST("ride lost mount: our player's mount taken out of the world by anything else: off the game's way while it has its process, a few tries, then said once")
+{
+	using LA = RideRules::LostAct;
+	RideRules::LostMount lost;
+	const auto           t = Steady::now();
+	CHECK(lost.Step({ .aboard = true, .gone = false, .hasProcess = true }, t) == LA::kNone);  // a mount in the world
+	CHECK(lost.Step({ .aboard = false, .gone = true }, t) == LA::kNone);                       // on foot
+	RideRules::LostFacts gone{ .aboard = true, .gone = true, .hasProcess = true };
+	CHECK(lost.Step(gone, t) == LA::kDismount);
+	CHECK(lost.Step(gone, t + 1s) == LA::kNone);
+	for (int i = 1; i < RideRules::LOST_TRIES; ++i) {
+		CHECK(lost.Step(gone, t + i * RideRules::LEAVE_ASK_EVERY) == LA::kDismount);
+	}
+	CHECK(lost.Tries() == RideRules::LOST_TRIES);
+	CHECK(lost.Step(gone, t + 1h) == LA::kCannot);  // refused each time: said once
+	CHECK(lost.Step(gone, t + 2h) == LA::kNone);
+	// Off: a new mount lost later starts over.
+	CHECK(lost.Step({ .aboard = false }, t + 3h) == LA::kNone);
+	CHECK(lost.Tries() == 0);
+	CHECK(lost.Step(gone, t + 4h) == LA::kDismount);
+}
+
+TEST("ride lost mount: a mount with no process left, or our player getting off: nothing the game offers is forced")
+{
+	using LA = RideRules::LostAct;
+	RideRules::LostMount lost;
+	const auto           t = Steady::now();
+	CHECK(lost.Step({ .aboard = true, .gone = true, .hasProcess = true, .busy = true }, t) == LA::kNone);  // the engine is at it
+	CHECK(lost.Step({ .aboard = true, .gone = true, .hasProcess = false }, t + 1s) == LA::kCannot);
+	CHECK(lost.Step({ .aboard = true, .gone = true, .hasProcess = false }, t + 2s) == LA::kNone);
+	CHECK(lost.Tries() == 0);
+}
+
+TEST("ride leave: every act has a name")
+{
+	using LA = RideRules::LeaveAct;
+	for (const auto act : { LA::kGo, LA::kWait, LA::kDismount, LA::kQuick }) {
+		CHECK(RideRules::LeaveActName(act) != "?");
+	}
+}

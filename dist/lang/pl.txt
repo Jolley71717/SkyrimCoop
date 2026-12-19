@@ -10,3 +10,113 @@ reject.mods = Twoje mody różnią się od modów hosta.
 
 steam.status_hosting = Hostuje Skyrim w trybie co-op
 steam.status_playing = Gra w Skyrim w trybie co-op
+
+# --- The menu (F1; src/game/MenuModel.h) ---
+menu.host = Hostuj grę
+menu.host.what = Znajomi dołączają do twojego świata. Wszyscy grają w twoim zapisie.
+menu.join = Dołącz do znajomego
+menu.join.what = Zobacz, którzy znajomi ze Steam teraz hostują.
+menu.no_steam = Steam jest teraz niedostępny. Uruchom grę przez Steam albo użyj połączenia bezpośredniego.
+menu.address = Dołącz przez adres
+menu.address.what = Do połączenia bezpośredniego: wpisz adres hosta albo adres:port. Ctrl+V wkleja.
+menu.wrong = To tutaj nie zadziała. Sprawdź, co wpisano.
+menu.invite = Zaproś znajomych
+menu.invite.what = Otwiera listę znajomych Steam do zaproszenia.
+menu.stop = Przestań hostować
+menu.stop.what = Sesja kończy się dla wszystkich, którzy w niej są.
+menu.leave = Opuść sesję
+menu.leave.what = Grasz dalej sam.
+menu.settings = Ustawienia
+menu.settings.what = Twoja nazwa, hostowanie, język, klawisz menu i inne.
+menu.close = Zamknij
+menu.friend.what = Dołącz do gry tego znajomego.
+menu.again = Szukaj ponownie
+menu.back = Wstecz
+menu.next_session = Działa od następnej sesji.
+menu.next_start = Działa po ponownym uruchomieniu gry.
+menu.type_name = Wpisz nazwę
+menu.no_friends = Żaden z twoich znajomych ze Steam teraz nie hostuje.
+menu.looking = Szukam znajomych, którzy hostują...
+menu.alone = Grasz sam.
+menu.no_save = Grasz sam. Wczytaj zapis, aby hostować grę.
+menu.starting = Uruchamianie sesji...
+menu.joining = Dołączanie...
+menu.hosting = Hostujesz.
+menu.joined = Jesteś w grze znajomego.
+menu.ping = Opóźnienie: {ms} ms.
+menu.nobody = Nikogo więcej jeszcze tu nie ma.
+menu.with = Grasz z: {players}
+menu.keys = Strzałki: ruch    Enter: wybierz    Esc: wstecz
+menu.keys_pad = Krzyżak: ruch    A: wybierz    B: wstecz
+menu.keys_typing = Pisz    Enter: gotowe    Esc: anuluj
+menu.keys_press = Naciśnij nowy klawisz    Esc: anuluj
+
+# --- The menu's settings: what they can be set to, then each one's name and what it does ---
+value.on = Wł.
+value.off = Wył.
+value.character = Imię twojej postaci
+value.steam_name = Twoja nazwa Steam
+value.automatic = Automatyczne
+value.direct = Bezpośrednie (UDP)
+value.normal = Krótki
+value.detailed = Szczegółowy
+value.game_language = Język gry
+value.none = Brak
+value.set = Ustawione
+value.chosen = W użyciu
+set.name = Twoja nazwa
+set.name.what = Tak widzą cię inni gracze.
+set.players = Najwięcej graczy
+set.players.what = Ilu może być w sesji, którą hostujesz, razem z tobą.
+set.password = Hasło
+set.password.what = Nieobowiązkowe. Wszyscy w sesji potrzebują tego samego.
+set.autohost = Hostuj po uruchomieniu gry
+set.autohost.what = Zaczyna hostować samo, gdy wczytasz zapis.
+set.transport = Połączenie
+set.transport.what = Automatyczne używa Steam, gdy może. Bezpośrednie wymaga otwartego portu UDP po stronie hosta.
+set.port = Port UDP
+set.port.what = Do połączeń bezpośrednich. Host i znajomi potrzebują tego samego.
+set.background = Działaj w tle
+set.background.what = W sesji gra toczy się dalej, gdy przejdziesz do innego okna. Możesz w tym czasie zostać ranny.
+set.sharemap = Udostępniaj odkrycia na mapie
+set.sharemap.what = Miejsca odkryte przez znajomych pojawiają się na twojej mapie, gotowe do szybkiej podróży, a twoje na ich mapie.
+set.language = Język
+set.language.what = Język tekstów moda.
+set.key = Klawisz menu
+set.key.what = Klawisz, który otwiera to menu.
+set.followkey = Klawisz podążania
+set.followkey.what = Klawisz, którym podążasz za znajomym, który w pobliżu szybko podróżuje lub wsiada do powozu.
+set.steam = Używaj Steam
+set.steam.what = Wył.: bez zaproszeń i dołączania przez Steam. Tylko do sprawdzenia, czy problem pochodzi ze Steam.
+set.log = Dziennik
+set.log.what = Wybierz Szczegółowy tylko wtedy, gdy prosi o to zgłoszenie błędu.
+
+# --- What went wrong: shown on the screen and in the menu ---
+notice.lost = Utracono połączenie z sesją.
+notice.not_in = Nie można połączyć się z hostem.
+notice.port = Hostowanie nie powiodło się: czy portu UDP {port} używa inny program?
+notice.not_saved = Nie udało się zapisać ustawienia. Czy SkyrimCoop.ini jest chroniony przed zapisem?
+notice.no_answer = Steam nie wpuścił cię do gry znajomego. Poproś o zaproszenie albo spróbuj ponownie.
+notice.no_menu = Nie udało się wczytać menu SkyrimCoop. Zainstaluj moda ponownie.
+
+down.you = Leżysz. Przyjaciel, który zostanie przy tobie, może cię podnieść. Masz {n} sekund.
+down.left = Zostało {n} sekund, by przyjaciel cię podniósł.
+down.friend = {player} leży. Zostań przy nim, aby go podnieść.
+down.helping = Podnosisz gracza {player}...
+down.helped_them = Podniosłeś gracza {player}.
+down.helped_you = {player} cię podniósł.
+
+party.tag_hurt = {name} ({health}%)
+
+map.found = {player} odkrywa: {place}
+
+travel.offer = {player} – podróż do: {place}. Naciśnij {key}, aby podążyć.
+travel.offer_somewhere = {player} – podróż. Naciśnij {key}, aby podążyć.
+travel.refused_combat = Nie można podążyć podczas walki.
+travel.refused_weight = Masz zbyt duże obciążenie, aby podążyć.
+travel.refused_now = Teraz nie można podążyć.
+travel.refused_place = Stąd nie można szybko podróżować.
+
+talk.line = {speaker}: „{line}”
+talk.busy = {name} rozmawia teraz z: {player}.
+talk.another = inny gracz

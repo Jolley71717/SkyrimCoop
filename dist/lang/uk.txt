@@ -10,3 +10,113 @@ reject.mods = Ваші моди відрізняються від модів х�
 
 steam.status_hosting = Проводить кооперативну гру в Skyrim
 steam.status_playing = Грає в Skyrim у кооперативі
+
+# --- The menu (F1; src/game/MenuModel.h) ---
+menu.host = Створити гру
+menu.host.what = Друзі входять у ваш світ. Усі грають у вашому збереженні.
+menu.join = Приєднатися до друга
+menu.join.what = Подивитися, хто з друзів Steam зараз приймає гравців.
+menu.no_steam = Steam зараз недоступний. Запустіть гру через Steam або скористайтеся прямим з'єднанням.
+menu.address = Увійти за адресою
+menu.address.what = Для прямого з'єднання: введіть адресу хоста або адресу:порт. Ctrl+V вставляє.
+menu.wrong = Тут це не підходить. Перевірте, що ви ввели.
+menu.invite = Запросити друзів
+menu.invite.what = Відкриває список друзів Steam для запрошення.
+menu.stop = Закрити гру для друзів
+menu.stop.what = Сеанс закінчиться для всіх, хто в ньому.
+menu.leave = Вийти із сеансу
+menu.leave.what = Ви продовжите грати самі.
+menu.settings = Налаштування
+menu.settings.what = Ваше ім'я, створення гри, мова, клавіша меню та інше.
+menu.close = Закрити
+menu.friend.what = Увійти в гру цього друга.
+menu.again = Шукати ще раз
+menu.back = Назад
+menu.next_session = Діє з наступного сеансу.
+menu.next_start = Діє після перезапуску гри.
+menu.type_name = Ввести ім'я
+menu.no_friends = Ніхто з ваших друзів Steam зараз не приймає гравців.
+menu.looking = Пошук друзів із відкритою грою...
+menu.alone = Ви граєте самі.
+menu.no_save = Ви граєте самі. Завантажте збереження, щоб створити гру.
+menu.starting = Запуск сеансу...
+menu.joining = Підключення...
+menu.hosting = Ви хост.
+menu.joined = Ви в грі друга.
+menu.ping = Затримка: {ms} мс.
+menu.nobody = Поки що більше нікого немає.
+menu.with = З вами грають: {players}
+menu.keys = Стрілки: вибір    Enter: прийняти    Esc: назад
+menu.keys_pad = Хрестовина: вибір    A: прийняти    B: назад
+menu.keys_typing = Друкуйте    Enter: готово    Esc: скасувати
+menu.keys_press = Натисніть нову клавішу    Esc: скасувати
+
+# --- The menu's settings: what they can be set to, then each one's name and what it does ---
+value.on = Увімк.
+value.off = Вимк.
+value.character = Ім'я вашого персонажа
+value.steam_name = Ваше ім'я у Steam
+value.automatic = Автоматично
+value.direct = Напряму (UDP)
+value.normal = Стислий
+value.detailed = Докладний
+value.game_language = Мова гри
+value.none = Немає
+value.set = Задано
+value.chosen = Вибрано
+set.name = Ваше ім'я
+set.name.what = Так вас бачать інші гравці.
+set.players = Найбільше гравців
+set.players.what = Скільки людей може бути у вашому сеансі, разом із вами.
+set.password = Пароль
+set.password.what = Необов'язковий. У всіх у сеансі він має бути однаковим.
+set.autohost = Створювати гру під час запуску
+set.autohost.what = Гра відкривається для друзів сама, щойно ви завантажите збереження.
+set.transport = З'єднання
+set.transport.what = Автоматично: через Steam, якщо можна. Напряму: хосту потрібен відкритий порт UDP.
+set.port = Порт UDP
+set.port.what = Для прямих з'єднань. У хоста й друзів він має бути однаковим.
+set.background = Працювати у фоні
+set.background.what = Під час сеансу гра триває, коли ви переходите в інше вікно. Вас можуть поранити.
+set.sharemap = Спільні відкриття на мапі
+set.sharemap.what = Місця, відкриті друзями, з’являються на вашій мапі й доступні для швидкої подорожі, а ваші — на їхніх мапах.
+set.language = Мова
+set.language.what = Мова текстів мода.
+set.key = Клавіша меню
+set.key.what = Клавіша, яка відкриває це меню.
+set.followkey = Клавіша слідування
+set.followkey.what = Клавіша, щоб вирушити за другом, який поруч із вами швидко подорожує або їде возом.
+set.steam = Використовувати Steam
+set.steam.what = Вимк.: без запрошень і входу через Steam. Лише щоб з'ясувати, чи пов'язана проблема зі Steam.
+set.log = Журнал
+set.log.what = Вибирайте «Докладний», лише якщо про це просять у звіті про помилку.
+
+# --- What went wrong: shown on the screen and in the menu ---
+notice.lost = Зв'язок із сеансом втрачено.
+notice.not_in = Не вдалося зв'язатися з хостом.
+notice.port = Не вдалося створити гру: порт UDP {port} зайнятий іншою програмою?
+notice.not_saved = Не вдалося зберегти налаштування. Файл SkyrimCoop.ini захищений від запису?
+notice.no_answer = Steam не впустив вас у гру друга. Попросіть запрошення або спробуйте ще раз.
+notice.no_menu = Не вдалося завантажити меню SkyrimCoop. Встановіть мод заново.
+
+down.you = Вас повалено. Друг, який залишиться поруч, може підняти вас. У вас {n} секунд.
+down.left = Залишилося {n} секунд, щоб друг підняв вас.
+down.friend = {player} повалено. Залишайтеся поруч, щоб підняти його.
+down.helping = Ви піднімаєте {player}...
+down.helped_them = Ви підняли {player}.
+down.helped_you = {player} підняв вас.
+
+party.tag_hurt = {name} ({health}%)
+
+map.found = {player}: відкрито місце «{place}»
+
+travel.offer = {player}: подорож до «{place}». Натисніть {key}, щоб вирушити слідом.
+travel.offer_somewhere = {player}: подорож. Натисніть {key}, щоб вирушити слідом.
+travel.refused_combat = Не можна вирушити слідом під час бою.
+travel.refused_weight = Завеликий вантаж, щоб вирушити слідом.
+travel.refused_now = Зараз не можна вирушити слідом.
+travel.refused_place = Звідси не можна швидко подорожувати.
+
+talk.line = {speaker}: «{line}»
+talk.busy = {name} розмовляє з: {player}.
+talk.another = інший гравець

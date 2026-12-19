@@ -1,0 +1,1572 @@
+#include "game/Conversations.h"
+
+#include "DevLine.h"
+#include "FormIds.h"
+#include "Text.h"
+#include "TokenBucket.h"
+#include "game/GameThread.h"
+#include "game/LineSounds.h"
+#include "game/LocalPlayer.h"
+#include "game/NpcSync.h"
+#include "game/RemotePlayers.h"
+#include "game/SubtitleTime.h"
+#include "game/TalkRules.h"
+
+#include <Windows.h>  // TryEnterCriticalSection: the menu's own lock (ReadTopic)
+
+// windows.h names GetObject a macro (GetObjectA); BGSDefaultObjectManager::GetObject is the engine's own.
+#ifdef GetObject
+#	undef GetObject
+#endif
+
+namespace Conversations
+{
+	namespace
+	{
+		using Clock = std::chrono::steady_clock;
+		using Sounds = LineSounds<RE::BSSoundHandle>;
+		using Protocol::Line;
+
+		constexpr std::uint32_t VOICE_FLAGS = 0x10;     // a 3D sound, heard from where it is (as F4Multiplayer's lines)
+		constexpr std::uint32_t VOICE_PRIORITY = 128;
+		constexpr std::uint16_t VOICE_CUT_MS = 100;     // a speaker's next line fades the one before out this fast
+		constexpr std::size_t   MAX_VOICE_READ = 4u << 20;
+		constexpr auto          CUT_LOG_EVERY = 30s;
+		constexpr auto          CHECK_LISTED = 200ms;   // a subtitle we added is looked for again this much later
+		constexpr std::uint64_t MAX_SUBTITLE_DROPS = 3;  // the engine dropped this many of ours: notices for the session
+		constexpr auto          PICK_AGAIN = 1s;         // the same topic picked again, at the earliest
+		constexpr std::size_t   MAX_QUEUED = 256;
+		constexpr float         PICK_RANGE = 1500.0f;    // `talk pick`: NPCs this near our player
+		constexpr auto          BEGUN_FOR_END = 60s;     // a line's info, when its response is not found: the one begun this lately
+
+		// ---- the topic events (the sink only queues; the tick reads them) -----------------------------------------------
+
+		struct TopicEvent
+		{
+			std::uint32_t speaker = 0;
+			std::uint32_t info = 0;
+			bool          begin = true;
+		};
+
+		std::mutex              queueLock;
+		std::vector<TopicEvent> queue;
+		std::uint64_t           eventsDropped = 0;  // under queueLock
+		std::atomic<std::uint64_t> eventsSeen{ 0 };
+
+		void Queue(const TopicEvent& a_event)
+		{
+			std::lock_guard lock{ queueLock };
+			if (queue.size() >= MAX_QUEUED) {
+				++eventsDropped;
+				return;
+			}
+			queue.push_back(a_event);
+		}
+
+		std::vector<TopicEvent> TakeQueue()
+		{
+			std::lock_guard lock{ queueLock };
+			return std::exchange(queue, {});
+		}
+
+		class Sink : public RE::BSTEventSink<RE::TESTopicInfoEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESTopicInfoEvent* a_event, RE::BSTEventSource<RE::TESTopicInfoEvent>*) override
+			{
+				if (a_event && a_event->speakerRef) {
+					++eventsSeen;
+					Queue({ a_event->speakerRef->GetFormID(), a_event->topicInfoFormID, a_event->type.get() == RE::TESTopicInfoEvent::TopicInfoEventType::kTopicBegin });
+				}
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		Sink sink;
+
+		// The actor our player activated last, and when (TalkRules::TalkTarget): its greeting begins on that activation,
+		// before the Dialogue Menu is open with it. The event comes on the main thread; kept under queueLock all the same.
+		std::uint32_t     activated = 0;  // under queueLock
+		Clock::time_point activatedAt{};  // under queueLock
+
+		class ActivateSink : public RE::BSTEventSink<RE::TESActivateEvent>
+		{
+		public:
+			RE::BSEventNotifyControl ProcessEvent(const RE::TESActivateEvent* a_event, RE::BSTEventSource<RE::TESActivateEvent>*) override
+			{
+				if (!a_event || !a_event->objectActivated || !a_event->actionRef) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				const auto by = a_event->actionRef->As<RE::Actor>();
+				const auto actor = a_event->objectActivated->As<RE::Actor>();
+				// Our player's activation of a living actor while standing (a sneak's opens its pockets: no talk).
+				if (!by || !by->IsPlayerRef() || by->IsSneaking() || !actor || actor->IsPlayerRef() || actor->IsDead()) {
+					return RE::BSEventNotifyControl::kContinue;
+				}
+				std::lock_guard lock{ queueLock };
+				activated = actor->GetFormID();
+				activatedAt = Clock::now();
+				return RE::BSEventNotifyControl::kContinue;
+			}
+		};
+		ActivateSink activateSink;
+		bool         installed = false;
+
+		// The actor our player activated last, and how long ago (0: none).
+		std::pair<std::uint32_t, Clock::duration> Activated(Clock::time_point a_now)
+		{
+			std::lock_guard lock{ queueLock };
+			return { activated, activated != 0 ? a_now - activatedAt : Clock::duration::zero() };
+		}
+
+		// ---- what is counted (the dev line `talk`) -----------------------------------------------------------------------
+
+		struct Counts
+		{
+			// our talk
+			std::uint64_t said = 0;         // NPC lines sent
+			std::uint64_t playerLines = 0;  // our player's topics sent
+			std::uint64_t ends = 0;
+			std::uint64_t talks = 0;        // talk words said to the session
+			std::uint64_t busyRefused = 0;  // a greeting of an NPC another player talks with: left to run, kept home
+			std::uint64_t busyClosed = 0;   // our talk with an NPC another player talks with, ended
+			std::uint64_t primed = 0;       // a subtitle already up when the watch turned to its speaker: not sent
+			std::uint64_t endsOther = 0;    // an end of another topic info than the line's: not its end
+			std::uint64_t topicUnlisted = 0;  // a picked topic the engine holds with no info (+5ED830 built none): not read
+			std::uint64_t topicBusy = 0;      // the menu's lock held elsewhere: the topic read next tick
+			std::uint64_t menuNoSpeaker = 0;  // a Dialogue Menu open with no speaker (MenuTopicManager::speaker)
+			std::uint64_t noSpeakerShut = 0;  // such a menu shut as the engine shuts one (TalkRules::Speakerless)
+			// friends' lines
+			std::uint64_t heard = 0;        // an NPC's lines
+			std::uint64_t heardTalker = 0;  // the talker's own (the topics they pick)
+			std::uint64_t subtitled = 0;  // shown in the subtitle area (still listed CHECK_LISTED after)
+			std::uint64_t noticed = 0;
+			std::uint64_t dropped = 0;    // added to the subtitle area and gone at once: shown as a notice instead
+			std::uint64_t voiced = 0;
+			std::uint64_t missing = 0;    // no recording of that path here
+			std::uint64_t unplayed = 0;   // a recording here the audio manager would not play
+			std::uint64_t silent = 0;     // this game's sound is off
+			std::uint64_t farAway = 0;
+			std::uint64_t noSpeaker = 0;  // an NPC named that this game has, not loaded here
+			std::uint64_t repeats = 0;
+			std::uint64_t tooMany = 0;
+			std::uint64_t cutLong = 0;
+			std::uint64_t cutCrowded = 0;
+			std::uint64_t cutEnded = 0;
+			std::uint64_t offMain = 0;
+		};
+		Counts counts;
+
+		// Lines said near a player (kNear; the dev line `lines`).
+		struct LineCounts
+		{
+			// ours: begun by an actor near us (its talking edge), and what came of it
+			std::uint64_t begun = 0;
+			std::uint64_t sent = 0;
+			std::uint64_t sentVoiced = 0;  // with a recording's path
+			std::uint64_t repeat = 0;      // the same words again within NearWatch::REPEAT
+			std::uint64_t budget = 0;      // past our budget (NEAR_BURST, NEAR_PER_SECOND)
+			std::uint64_t ourTalk = 0;     // our talk's NPC: the talk sends it
+			std::uint64_t copy = 0;        // a copy of another game's NPC said it here (its own AI ran): its runner sends it
+			std::uint64_t notRun = 0;
+			std::uint64_t unshared = 0;
+			std::uint64_t tooFar = 0;
+			std::uint64_t creature = 0;
+			// friends': heard, and what came of it
+			std::uint64_t heard = 0;
+			std::uint64_t played = 0;
+			std::uint64_t subtitled = 0;   // put in the subtitle area
+			std::uint64_t listed = 0;      // ... and still there CHECK_LISTED after
+			std::uint64_t dropped = 0;     // ... and taken out by the engine at once
+			std::uint64_t voiceOnly = 0;   // its text not shown: the game would not show a nearby line now
+			std::uint64_t missing = 0;     // no recording of that path here
+			std::uint64_t unplayed = 0;    // a recording here the audio manager would not play
+			std::uint64_t silent = 0;      // this game's sound is off
+			std::uint64_t noSpeaker = 0;   // no copy of the speaker loaded here, in our space
+			std::uint64_t farHere = 0;
+			std::uint64_t saysItself = 0;  // our copy says a line of its own now
+			std::uint64_t ourTalkHere = 0; // the NPC our player talks with: our talk says it
+			std::uint64_t repeats = 0;
+			std::uint64_t tooMany = 0;
+			std::uint64_t selfSaid = 0;    // a talk's line (kRef) of an NPC whose copy here says a line of its own: skipped
+		};
+		LineCounts lineCounts;
+
+		// Our near lines' budget: a burst of NEAR_BURST, then NEAR_PER_SECOND (the server's is the same, per player).
+		constexpr double NEAR_BURST = 8.0;
+		constexpr double NEAR_PER_SECOND = 2.0;
+		constexpr auto   NEAR_FORGET = 10s;  // an actor not seen in the high process this long: its watch forgotten
+		TokenBucket          nearBudget{ NEAR_BURST, NEAR_PER_SECOND };
+		TalkRules::NearWatch nearWatch;
+		std::uint32_t        lastNear = 0;       // our last near line sent: its text's hash, for the rig
+		std::uint32_t        lastNearHeard = 0;  // a friend's last near line heard: the same
+
+		// ---- our talk ------------------------------------------------------------------------------------------------------
+
+		struct OpenLine
+		{
+			std::uint32_t seq = 0;  // 0: none
+			std::uint32_t speaker = 0;
+			std::uint32_t info = 0;  // its topic info (0: not known): only that info's end is its end
+		};
+
+		// The topic our player picked last (MenuTopicManager::lastSelectedDialogue), copied: ReadTopic.
+		struct Topic
+		{
+			const void*                                      at = nullptr;  // the engine's dialogue: compared, never read
+			bool                                             copied = false;  // read and copied (an info there: ReadTopic)
+			bool                                             notRow = false;  // the engine's copy of a line no player picks (a greeting): not a pick
+			std::string                                      text;
+			std::uint32_t                                    info = 0;
+			std::vector<std::pair<std::string, std::string>> responses;  // each one's text and recording
+		};
+
+		std::uint32_t              ourId = 0;
+		TalkRules::Claimer         claimer;
+		TalkRules::LineWatch       watch;
+		TalkRules::Begins          begins;       // the lines the engine began, each speaker's last
+		std::uint32_t              watched = 0;  // whose subtitle the watch reads
+		std::uint32_t              seq = 0;      // our lines' numbers, rising for the plugin's life
+		OpenLine                   openLine;     // our NPC's last line, until its end is said
+		bool                       wasOpen = false;
+		bool                       speakerless = false;  // this menu was counted in menuNoSpeaker
+		TalkRules::Speakerless     noSpeakerMenu;        // a menu with no speaker: shut, its NPC still claimed a while
+		bool                       startedByPlayer = false;
+		const void*                pickedDialogue = nullptr;  // the topic last picked (or there when the menu opened): compared only
+		std::optional<std::string> pickedText;                // its text (none: not read when the menu opened)
+		Topic                      picked;                    // its copy, read while the menu was open (the linger's goodbye uses it)
+		const void*                unlistedAt = nullptr;      // the last picked topic not read (counted once)
+		Clock::time_point          pickedAt{};
+		bool                       pickAgain = false;
+		std::uint32_t              lastSaid = 0;    // the NPC's last line sent: its text's hash, for the rig
+		std::uint32_t              lastPicked = 0;  // our player's last topic sent: its text's hash, for the rig
+
+		// ---- friends' lines ----------------------------------------------------------------------------------------------
+
+		struct Up
+		{
+			RE::ObjectRefHandle speaker;
+			std::string         text;
+			std::string         notice;  // shown instead when the engine drops it
+			std::uint64_t       key = 0;
+			Clock::time_point   checkAt{};
+			Clock::time_point   until{};
+			bool                checked = false;
+		};
+
+		struct LastLine
+		{
+			std::uint32_t seq = 0;
+			std::uint64_t key = 0;
+		};
+
+		Sounds                                      sounds;
+		TalkRules::Hearing                          hearing;
+		std::vector<Up>                             up;  // our lines in the engine's subtitle list
+		std::unordered_map<std::uint32_t, LastLine> lastOf;  // each friend's last line, for its end
+		std::uint64_t                               subtitleDrops = 0;
+		bool                                        subtitlesOff = false;  // the engine drops ours: notices only, this session
+		std::optional<Clock::time_point>            cutLoggedAt;
+		std::uint64_t                               cutUnlogged = 0;
+		std::uint32_t                               lastHeard = 0;        // an NPC's last line shown: its text's hash, for the rig
+		std::uint32_t                               lastHeardTalker = 0;  // a talker's own last line shown: the same
+		std::uint32_t                               lastFrom = 0;
+
+		std::uint32_t Hash(std::string_view a_text)
+		{
+			std::uint32_t hash = 2166136261u;
+			for (const unsigned char c : a_text) {
+				hash ^= c;
+				hash *= 16777619u;
+			}
+			return hash;
+		}
+
+		// The game's writes are made from the tick, which until the frame hook runs on SKSE's task queue: counted when
+		// off the game's main thread, said once.
+		void NoteThread()
+		{
+			if (GameThread::IsLoadThread()) {
+				return;
+			}
+			if (counts.offMain++ == 0) {
+				logs::info("Talk: a subtitle, sound or menu written off the game's main thread (the tick runs on SKSE's task queue until the frame hook is written); "
+						   "counted in `talk` as offmain");
+			}
+		}
+
+		std::string NameOfRef(RE::TESObjectREFR* a_ref)
+		{
+			const auto name = a_ref ? a_ref->GetDisplayFullName() : nullptr;
+			return name ? std::string{ name } : std::string{};
+		}
+
+		void Notice(const std::string& a_text)
+		{
+			NoteThread();
+			RE::SendHUDMessage::ShowHUDMessage(a_text.c_str(), nullptr, false);
+		}
+
+		RE::Setting* FindSetting(const char* a_name)
+		{
+			const auto prefs = RE::INIPrefSettingCollection::GetSingleton();
+			if (const auto setting = prefs ? prefs->GetSetting(a_name) : nullptr) {
+				return setting;
+			}
+			const auto ini = RE::INISettingCollection::GetSingleton();
+			return ini ? ini->GetSetting(a_name) : nullptr;
+		}
+
+		// The game's own: lines said near the player, not to them, shown (Interface, General Subtitles).
+		bool GeneralSubtitles()
+		{
+			static RE::Setting* const setting = FindSetting("bGeneralSubtitles:Interface");
+			return setting && setting->GetBool();
+		}
+
+		bool DialogueSubtitles()
+		{
+			static RE::Setting* const setting = FindSetting("bDialogueSubtitles:Interface");
+			return setting && setting->GetBool();
+		}
+
+		// Whether this game plays sound at all (the rig's VM runs with it off: tools/rig/start.ps1).
+		bool AudioOn()
+		{
+			static RE::Setting* const setting = [] {
+				const auto ini = RE::INISettingCollection::GetSingleton();
+				return ini ? ini->GetSetting("bEnableAudio:Audio") : nullptr;
+			}();
+			return !setting || setting->GetBool();
+		}
+
+		RE::MenuTopicManager* Topics()
+		{
+			return RE::MenuTopicManager::GetSingleton();
+		}
+
+		bool DialogueOpen()
+		{
+			const auto ui = RE::UI::GetSingleton();
+			const auto topics = Topics();
+			return ui && topics && topics->menuOpen && ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME);
+		}
+
+		RE::TESObjectREFR* Partner()
+		{
+			const auto topics = Topics();
+			if (!topics || !DialogueOpen()) {
+				return nullptr;
+			}
+			return topics->speaker.get().get();
+		}
+
+		// The distance from our player to a_ref, in the same place only (one cell inside, one worldspace outside), loaded
+		// and enabled: none otherwise.
+		std::optional<float> DistanceTo(RE::TESObjectREFR* a_ref)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!a_ref || !player || a_ref->IsDisabled() || !a_ref->Is3DLoaded()) {
+				return std::nullopt;
+			}
+			const auto theirs = a_ref->GetParentCell();
+			const auto ours = player->GetParentCell();
+			if (!theirs || !ours) {
+				return std::nullopt;
+			}
+			if (theirs->IsInteriorCell() || ours->IsInteriorCell()) {
+				if (theirs != ours) {
+					return std::nullopt;
+				}
+			} else if (a_ref->GetWorldspace() != player->GetWorldspace()) {
+				return std::nullopt;
+			}
+			return player->GetPosition().GetDistance(a_ref->GetPosition());
+		}
+
+		// ---- our talk: what is said --------------------------------------------------------------------------------------
+
+		std::string SubtitleOf(RE::Actor* a_actor)
+		{
+			const auto high = a_actor ? a_actor->GetHighProcess() : nullptr;
+			const auto text = high ? high->voiceSubtitle.c_str() : nullptr;
+			return text ? std::string{ text } : std::string{};
+		}
+
+		// Whether the actor is saying a line now: its voice not done (Actor boolBits kVoiceFileDone, 0x100), which
+		// Actor::UpdateInDialogue (+68CC00) clears as it says a response (+68D490) and UpdateSoundCallBack (+68E150) and
+		// StopCurrentDialogue (+6A1630) set again once it is over. The sister project goes by the same edge (IsTalking).
+		bool Talking(RE::Actor* a_actor)
+		{
+			return a_actor && !a_actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kVoiceFileDone);
+		}
+
+		// The response the engine is saying with that text: its info, its number (from 1) and its recording's path.
+		struct Response
+		{
+			std::uint32_t info = 0;
+			std::uint8_t  number = 0;
+			std::string   voice;
+			bool          descriptor = false;  // the engine plays a sound descriptor for it, not its voice file (a growl)
+		};
+
+		// The response a_response, the a_number-th of a_info's item. Its voice (DialogueResponse +0x18) is the path the
+		// engine built for this speaker's voice type as it made the item (DialogueResponse's maker +5ED020, AE 35249: the
+		// speaker's voice type, its quest and info, through +3ED0B0, AE 25502, "Data\Sound\Voice", "%s_%08X_%u"); a
+		// response with a sound descriptor (+0x30) is played by it instead (+71EB00, AE 39771), never by its file.
+		Response ResponseOf(const RE::DialogueResponse& a_response, const RE::TESTopicInfo* a_info, std::uint32_t a_number)
+		{
+			Response found;
+			found.info = a_info ? a_info->GetFormID() : 0;
+			found.number = found.info != 0 && a_number <= 255 ? static_cast<std::uint8_t>(a_number) : 0;
+			const auto voice = a_response.voice.c_str();
+			found.voice = voice ? voice : "";
+			found.descriptor = a_response.voiceSound != nullptr;
+			return found;
+		}
+
+		std::optional<Response> InList(RE::BSSimpleList<RE::DialogueResponse*>& a_list, const RE::TESTopicInfo* a_info, std::string_view a_text)
+		{
+			std::uint32_t number = 0;
+			for (const auto response : a_list) {
+				++number;
+				const auto text = response ? response->text.c_str() : nullptr;
+				if (text && a_text == text) {
+					return ResponseOf(*response, a_info, number);
+				}
+			}
+			return std::nullopt;
+		}
+
+		// The response the actor's dialogue item is saying now, when its text is a_text: the item the engine keeps on the
+		// actor's process for every line it says through it (HighProcessData::greetTopic, +0x360, set with the subtitle,
+		// +0x218, from the item's current response by +70ABF0, AE 39643, which then speaks it: +71EDF0, AE 39772), its
+		// current response (DialogueItem::currentResponse, as +5EC790, AE 35224, reads it); else the item's response with
+		// that text (the engine may have moved on to its next one). Read under a reference of our own.
+		std::optional<Response> FromItem(RE::Actor* a_actor, std::string_view a_text)
+		{
+			const auto high = a_actor ? a_actor->GetHighProcess() : nullptr;
+			if (!high) {
+				return std::nullopt;
+			}
+			auto item = high->greetTopic;
+			if (!item) {
+				return std::nullopt;
+			}
+			if (const auto node = item->currentResponse; node && node->item) {
+				const auto text = node->item->text.c_str();
+				if (text && a_text == text) {
+					std::uint32_t number = 0;
+					std::uint32_t at = 0;
+					for (const auto response : item->responses) {
+						if (++number > 255) {
+							break;
+						}
+						if (response == node->item) {
+							at = number;
+							break;
+						}
+					}
+					return ResponseOf(*node->item, item->info, at);
+				}
+			}
+			return InList(item->responses, item->info, a_text);
+		}
+
+		// The most nodes walked in the menu's list, and responses copied of a topic: a list longer than any menu shows is
+		// not one (walked no further).
+		constexpr std::size_t MAX_LIST_WALK = 1024;
+		constexpr std::size_t MAX_RESPONSES = 64;
+		constexpr std::uint32_t LOCK_BUSY_SAY = 120;  // ticks in a row the menu's lock is not free: said once (about 2 s)
+
+		// The topic our player picked last, copied (its text, its info, each response's text and recording), read only
+		// while the menu is open (the caller's to check), under the manager's own lock. None when the lock is held
+		// elsewhere: read again next tick.
+		//
+		// What the engine holds there (MenuTopicManager::lastSelectedDialogue, +0x38) is never one of the menu's rows.
+		// A click (the menu's "TopicClicked", +92AB70) takes the lock, points selectedResponseNode (+0x18) at the row's
+		// node (+5EE6D0) and plays the pick out (+5EFB90, then +5EFE90): that frees the copy held before (+5F2420) and
+		// makes a NEW Dialogue (0x58 bytes, +5ED830) from the row's quest (+0x28), topic (+0x50) and info (+0x30), with
+		// its own text and responses, and stores it at +0x38. A talk's start (+5EF4C0) stores the greeting's copy there
+		// the same way, and the talk's end (+5EE910, from +5F0AD0 and the manager's destructor +5F2520) frees it and
+		// writes null. Each of those writes is under the lock (criticalSection, +0x40), so under it the pointer is null or
+		// the manager's own live copy. (The plugin once read it only when found in the menu's lists: the copy never is,
+		// so no pick was ever read.) A copy with no info (+5ED830 builds nothing without a topic and an info) is not
+		// read: counted as topicUnlisted.
+		std::optional<Topic> ReadTopic(RE::MenuTopicManager* a_topics)
+		{
+			static_assert(sizeof(REX::W32::CRITICAL_SECTION) == sizeof(::CRITICAL_SECTION));
+			const auto section = reinterpret_cast<::CRITICAL_SECTION*>(&a_topics->criticalSection);
+			static std::uint32_t busyStreak = 0;
+			static bool          busySaid = false;
+			if (!::TryEnterCriticalSection(section)) {
+				++counts.topicBusy;
+				if (++busyStreak >= LOCK_BUSY_SAY && !busySaid) {
+					busySaid = true;  // never free in that many ticks: the topics picked are not read (an engine assumption)
+					logs::warn("Talk: the dialogue menu's lock was held elsewhere for {} ticks in a row; the topics our player picks are not read while it is", busyStreak);
+				}
+				return std::nullopt;
+			}
+			busyStreak = 0;
+			Topic topic;
+			const auto dialogue = a_topics->lastSelectedDialogue;
+			topic.at = dialogue;
+			// Only a row the player can click is a pick: the menu lists branched topics only (player and command dialogue,
+			// DIALOGUE_TYPE below kBranchedTotal). The copy a talk's start stores there (+5EF4C0) is the greeting's, a
+			// miscellaneous topic: f15 sent it as the player's line and the other game took the NPC's greeting for the talker's.
+			const auto parent = dialogue ? dialogue->parentTopic : nullptr;
+			if (dialogue && dialogue->parentTopicInfo && !TalkRules::PickableType(parent ? static_cast<int>(parent->data.type.underlying()) : -1)) {
+				topic.notRow = true;
+			} else if (dialogue && dialogue->parentTopicInfo) {
+				topic.copied = true;
+				const auto text = dialogue->topicText.c_str();
+				topic.text = text ? text : "";
+				topic.info = dialogue->parentTopicInfo ? dialogue->parentTopicInfo->GetFormID() : 0;
+				for (const auto response : dialogue->responses) {
+					if (topic.responses.size() >= MAX_RESPONSES) {
+						break;
+					}
+					const auto said = response ? response->text.c_str() : nullptr;
+					const auto voice = response ? response->voice.c_str() : nullptr;
+					topic.responses.emplace_back(said ? said : "", voice ? voice : "");
+				}
+			}
+			::LeaveCriticalSection(section);
+			return topic;
+		}
+
+		// Where a line our NPC says comes from: what it greets with (its process's greeting, held by a reference of our
+		// own while it is read), or the topic our player picked (its copy, made while the menu was open: never the
+		// engine's pointer, which may be gone once the menu closed). None: a line the engine said some other way (its
+		// recording is not known, the text still goes).
+		std::optional<Response> FindResponse(RE::Actor* a_actor, std::string_view a_text)
+		{
+			if (auto found = FromItem(a_actor, a_text)) {
+				return found;
+			}
+			if (picked.copied) {
+				std::uint32_t number = 0;
+				for (const auto& [text, voice] : picked.responses) {
+					++number;
+					if (text == a_text) {
+						Response found;
+						found.info = picked.info;
+						found.number = found.info != 0 && number <= 255 ? static_cast<std::uint8_t>(number) : 0;
+						found.voice = voice;
+						return found;
+					}
+				}
+			}
+			return std::nullopt;
+		}
+
+		void SayEnd(const SendFn& a_send)
+		{
+			if (openLine.seq == 0) {
+				return;
+			}
+			Line end;
+			end.kind = Line::kEnd;
+			end.speakerKind = Line::kRef;
+			end.speaker = openLine.speaker;
+			end.seq = openLine.seq;
+			a_send(Protocol::Encode(end));
+			++counts.ends;
+			openLine = {};
+		}
+
+		void SayNpcLine(RE::Actor* a_actor, const std::string& a_text, const SendFn& a_send, Clock::time_point a_now)
+		{
+			Line line;
+			line.kind = Line::kSay;
+			line.speakerKind = Line::kRef;
+			line.speaker = a_actor->GetFormID();
+			line.seq = ++seq;
+			line.name = NameOfRef(a_actor);
+			line.text = a_text;
+			if (const auto found = FindResponse(a_actor, a_text)) {
+				line.info = found->info;
+				line.response = found->number;
+				if (!found->descriptor) {
+					line.voice = TalkRules::VoiceBase(found->voice).value_or(std::string{});
+				}
+			}
+			a_send(Protocol::Encode(line));
+			++counts.said;
+			lastSaid = Hash(a_text);
+			// Its info, for its end: the response's, or else the one its speaker began last (the line on its subtitle now).
+			auto info = line.info;
+			if (info == 0) {
+				if (const auto begun = begins.Of(line.speaker, a_now, BEGUN_FOR_END)) {
+					info = begun->info;
+				}
+			}
+			openLine = { line.seq, line.speaker, info };
+		}
+
+		void SayPlayerLine(const std::string& a_text, const SendFn& a_send)
+		{
+			Line line;
+			line.kind = Line::kSay;
+			line.speakerKind = Line::kTalker;
+			line.seq = ++seq;
+			line.text = a_text;
+			a_send(Protocol::Encode(line));
+			++counts.playerLines;
+			lastPicked = Hash(a_text);
+		}
+
+		RE::Actor* ActorOf(std::uint32_t a_ref)
+		{
+			const auto ref = a_ref != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ref) : nullptr;
+			return ref ? ref->As<RE::Actor>() : nullptr;
+		}
+
+		// The watch turns to a_who (a talk begins, the NPC before is left for this one, or the session or the world is
+		// new): the subtitle up now is not a line of this talk (the engine keeps a speaker's last one: a goodbye, an
+		// ambient line), unless the engine began a line of it just before (BEGUN_RECENT), which is then sent once it reads
+		// the same SAME_AGAIN after its begin (LineWatch::Prime).
+		void TurnWatch(std::uint32_t a_who, Clock::time_point a_now)
+		{
+			watched = a_who;
+			const auto actor = ActorOf(a_who);
+			if (!actor) {
+				watch.Clear();
+				return;
+			}
+			const auto text = SubtitleOf(actor);
+			const auto begun = begins.Of(a_who, a_now, TalkRules::Begins::BEGUN_RECENT);
+			watch.Prime(text, begun ? std::optional{ begun->at } : std::nullopt);
+			if (!SubtitleTime::Blank(text)) {
+				++counts.primed;
+			}
+		}
+
+		// The Dialogue Menu shut as the engine shuts it (+98E450): kHide with a BSUIMessageData whose flag (+0x20) is set,
+		// which the menu (DialogueMenu::ProcessMessage +92A5A0) plays out (StartHideMenu) before it asks to go (+92AC00,
+		// kHide with no data); its close event then has the MenuTopicManager end the talk with its speaker, if any
+		// (+5EE850, shutMenu). A kHide with no data is that last step alone: the menu goes without its own close.
+		void ShutMenu()
+		{
+			NoteThread();
+			RE::BSUIMessageData::SendUIBoolMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, true);
+		}
+
+		// The NPC a menu with no speaker was for: the menu's last speaker (MenuTopicManager::lastSpeaker), else the actor
+		// our player activated just now (TalkRules::TalkTarget). 0: none known.
+		std::uint32_t SpeakerlessNpc(RE::MenuTopicManager* a_topics, Clock::time_point a_now)
+		{
+			if (const auto last = a_topics->lastSpeaker.get(); last && last->As<RE::Actor>() && !last->IsPlayerRef()) {
+				return last->GetFormID();
+			}
+			const auto [id, since] = Activated(a_now);
+			return TalkRules::TalkTarget(0, id, since);
+		}
+
+		void FrameTalk(const SendFn& a_send, Clock::time_point a_now)
+		{
+			const auto topics = Topics();
+			const bool open = DialogueOpen();
+			const auto partner = open ? Partner() : nullptr;
+			const auto partnerId = partner ? partner->GetFormID() : 0;
+			// The topic picked, read while the menu is open only (ReadTopic); none when its lock is held elsewhere.
+			std::optional<Topic> read;
+			if (open) {
+				read = ReadTopic(topics);
+				if (read && read->at && !read->copied && !read->notRow && read->at != unlistedAt) {
+					unlistedAt = read->at;
+					if (counts.topicUnlisted++ == 0) {
+						logs::info("Talk: the topic last picked has no topic info in the engine (lastSelectedDialogue); not read (counted in `talk` as topicUnlisted)");
+					}
+				}
+			}
+			if (open && !partner && !speakerless) {
+				// Nothing to claim, nothing to send: said once a menu, for the rig (the talk would never reach the session).
+				speakerless = true;
+				const auto last = topics->lastSpeaker.get();
+				if (counts.menuNoSpeaker++ == 0) {
+					logs::info("Talk: the Dialogue Menu is open with no speaker (its last {:08X}): no talk said (counted in `talk` as noSpeakerMenu)", last ? last->GetFormID() : 0);
+				}
+			}
+			if (!open) {
+				speakerless = false;
+			}
+			// A menu with no speaker is shut at once: nothing in it can be said or picked (TalkRules::Speakerless). Its NPC
+			// is claimed meanwhile, so the session's answer that another player talks with it is heard as ever (Answered).
+			if (noSpeakerMenu.Frame(open, partner != nullptr, open && !partner ? SpeakerlessNpc(topics, a_now) : 0, a_now)) {
+				++counts.noSpeakerShut;
+				logs::info("Talk: the Dialogue Menu open with no speaker is shut (its NPC {:08X} claimed a while)", noSpeakerMenu.Claimed(a_now));
+				ShutMenu();
+			}
+			const auto speakerlessClaim = partnerId == 0 ? noSpeakerMenu.Claimed(a_now) : 0;
+			if (open && !wasOpen) {
+				// A talk begins: our player's (a greeting of the NPC's is not; Answered leaves that one running), and the
+				// topic there when the menu opened is no line of this talk (its pointer compared only; its text when read).
+				startedByPlayer = !topics->isGreetingPlayer;
+				pickedDialogue = read ? read->at : topics->lastSelectedDialogue;
+				pickedText = read && read->copied ? std::optional{ read->text } : std::nullopt;
+				picked = {};
+				pickAgain = false;
+			}
+			wasOpen = open;
+			if (read && read->copied) {
+				picked = *read;  // kept for the linger: the goodbye's recording is found in the copy
+			}
+
+			for (const auto& say : claimer.Frame(partnerId != 0 ? partnerId : speakerlessClaim, a_now)) {
+				a_send(Protocol::Encode(Protocol::Talk{ say.ref, say.on }));
+				++counts.talks;
+			}
+
+			for (const auto& event : TakeQueue()) {
+				if (event.begin) {
+					begins.Note(event.speaker, event.info, a_now);
+					if (event.speaker != 0 && event.speaker == watched) {
+						watch.Begin(a_now);
+					}
+					// The NPC begins its answer to the topic picked: picked again, when that topic's text is unchanged.
+					if (open && picked.copied && picked.info != 0 && picked.info == event.info && event.speaker == partnerId && a_now - pickedAt >= PICK_AGAIN) {
+						pickAgain = true;
+					}
+				} else if (openLine.seq != 0 && event.speaker == openLine.speaker) {
+					// The end of the line we sent last, when it is that line's info: an earlier info's end fired late (a
+					// greeting cut short by a topic) is not the answer's.
+					if (TalkRules::EndsLine(openLine.info, event.info)) {
+						SayEnd(a_send);
+					} else {
+						++counts.endsOther;
+					}
+				}
+			}
+
+			// Our player's own line first: it is said before the NPC answers it.
+			if (open && read && read->copied && claimer.Talking()) {
+				if (TalkRules::NewPick(read->at, pickedDialogue, read->text, pickedText, pickAgain)) {
+					SayPlayerLine(read->text, a_send);
+					pickedAt = a_now;
+				}
+				pickedDialogue = read->at;
+				pickedText = read->text;
+				pickAgain = false;
+			}
+
+			// The NPC's lines: the one we talk with, or the one whose goodbye is still said.
+			// (none for a menu that had no speaker: its NPC is claimed, nothing of it is said)
+			const auto who = speakerlessClaim != 0 && claimer.Current() == speakerlessClaim ? 0
+			               : claimer.Current() != 0                                       ? claimer.Current()
+			                                                                              : claimer.Lingering();
+			if (who != watched) {
+				if (openLine.seq != 0 && openLine.speaker == watched) {
+					SayEnd(a_send);  // the conversation was left: a line still said ends here
+				}
+				TurnWatch(who, a_now);
+			}
+			if (who == 0 || !claimer.Shares(who)) {
+				return;
+			}
+			const auto actor = ActorOf(who);
+			if (!actor) {
+				return;  // a talking activator, a thing: no process, no subtitle to read (docs/DESIGN.md, "Not yet")
+			}
+			const auto text = SubtitleOf(actor);
+			if (watch.Read(text, a_now, Talking(actor))) {
+				SayNpcLine(actor, text, a_send, a_now);
+			}
+		}
+
+		// ---- lines said near our player (kNear) ----------------------------------------------------------------------------
+
+		// A creature: a race our player can't talk with (a wolf, a skeever, a dragon's roar; a dragon that talks is heard by
+		// its recordings: TalkRules::JudgeNear).
+		bool IsCreature(RE::Actor* a_actor)
+		{
+			const auto race = a_actor->GetRace();
+			return race && !race->data.flags.any(RE::RACE_DATA::Flag::kAllowPCDialogue);
+		}
+
+		// Whether our copy of an NPC says a line of its own now: its voice not done, with words up (an actor that never
+		// spoke has none, whatever its bit says).
+		bool SaysItself(RE::Actor* a_actor)
+		{
+			return a_actor && Talking(a_actor) && !SubtitleTime::Blank(SubtitleOf(a_actor));
+		}
+
+		bool OurTalkWith(std::uint32_t a_ref)
+		{
+			return a_ref != 0 && (a_ref == watched || a_ref == claimer.Current() || a_ref == claimer.Lingering());
+		}
+
+		void SayNear(RE::Actor* a_actor, const std::string& a_text, const std::optional<Response>& a_found, const SendFn& a_send)
+		{
+			Line line;
+			line.kind = Line::kSay;
+			line.speakerKind = Line::kNear;
+			line.speaker = a_actor->GetFormID();
+			line.seq = ++seq;
+			line.name = NameOfRef(a_actor);
+			line.text = a_text;
+			if (a_found) {
+				line.info = a_found->info;
+				line.response = a_found->number;
+				if (!a_found->descriptor) {
+					line.voice = TalkRules::VoiceBase(a_found->voice).value_or(std::string{});
+				}
+			}
+			a_send(Protocol::Encode(line));
+			++lineCounts.sent;
+			lineCounts.sentVoiced += line.voice.empty() ? 0 : 1;
+			lastNear = Hash(a_text);
+		}
+
+		// Every actor in the game's high process list (the ones near enough to have a voice and a subtitle) is watched for
+		// a line it begins, as the sister project watches them: its talking edge (TalkRules::NearWatch, Talking) and its
+		// subtitle (HighProcessData::voiceSubtitle, +0x218, which +70ABF0, AE 39643, sets from the line's response as it
+		// begins it, for a hello, idle chatter, a combat taunt or a scene's line alike: they all go through the actor's
+		// dialogue item, +70A780, AE 39642). A line of an NPC our game runs, out of our talk, near our player, goes to the
+		// session (TalkRules::JudgeNear); every other is counted by why not.
+		void FrameNear(const SendFn& a_send, Clock::time_point a_now)
+		{
+			const auto lists = RE::ProcessLists::GetSingleton();
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!lists || !player) {
+				return;
+			}
+			std::unordered_map<std::uint32_t, bool> ours;  // the NPCs our game runs, and whether the session can name them
+			for (const auto& [key, actor] : NpcSync::RunActors()) {
+				if (actor) {
+					ours.emplace(actor->GetFormID(), !key.IsSpawn() && !FormIds::IsRuntime(actor->GetFormID()));
+				}
+			}
+			for (auto& handle : lists->highActorHandles) {
+				const auto pointer = handle.get();
+				const auto actor = pointer.get();
+				if (!actor || actor == player || !actor->GetHighProcess()) {
+					continue;
+				}
+				const auto id = actor->GetFormID();
+				const auto text = SubtitleOf(actor);
+				const auto read = nearWatch.See(id, text, Talking(actor), a_now);
+				if (read == TalkRules::NearWatch::Read::kNone) {
+					continue;
+				}
+				++lineCounts.begun;
+				if (read == TalkRules::NearWatch::Read::kRepeat) {
+					++lineCounts.repeat;
+					continue;
+				}
+				const auto              run = ours.find(id);
+				std::optional<Response> found;
+				TalkRules::NearActor    seen;
+				seen.ourTalk = OurTalkWith(id);
+				seen.othersCopy = NpcSync::OthersCopy(actor);
+				seen.runs = run != ours.end();
+				seen.shareable = seen.runs && run->second;
+				seen.distance = DistanceTo(actor);
+				if (seen.runs && !seen.othersCopy && !seen.ourTalk) {
+					found = FromItem(actor, text);
+					seen.creature = IsCreature(actor);
+					seen.recorded = found && !found->descriptor && !found->voice.empty();
+				}
+				switch (TalkRules::JudgeNear(seen)) {
+				case TalkRules::NearWhy::kSend:
+					if (!nearBudget.Take(a_now)) {
+						++lineCounts.budget;
+						break;
+					}
+					SayNear(actor, text, found, a_send);
+					break;
+				case TalkRules::NearWhy::kPlayer:
+					break;
+				case TalkRules::NearWhy::kOurTalk:
+					++lineCounts.ourTalk;
+					break;
+				case TalkRules::NearWhy::kCopy:
+					// A copy said a line of its own here: its AI ran (our talk with it, or its runner's states late). Its
+					// runner's line of the moment is not played here meanwhile (TalkRules::HearNear, kSaysItself).
+					++lineCounts.copy;
+					break;
+				case TalkRules::NearWhy::kNotRun:
+					++lineCounts.notRun;
+					break;
+				case TalkRules::NearWhy::kUnshared:
+					++lineCounts.unshared;
+					break;
+				case TalkRules::NearWhy::kFar:
+					++lineCounts.tooFar;
+					break;
+				case TalkRules::NearWhy::kCreature:
+					++lineCounts.creature;
+					break;
+				}
+			}
+			nearWatch.Forget(a_now, NEAR_FORGET);
+		}
+
+		// ---- friends' lines: the sound -----------------------------------------------------------------------------------
+
+		// The length of a recording, from its start (the lip sync, and the audio's header and packet table:
+		// SubtitleTime::HeaderBytes), read through the game's own file system (loose or in an archive).
+		std::optional<double> SecondsOf(RE::BSResourceNiBinaryStream& a_stream)
+		{
+			std::vector<std::uint8_t> bytes;
+			bool                      ended = false;
+			const auto                readTo = [&](std::size_t a_want) {
+				a_want = (std::min)(a_want, MAX_VOICE_READ);
+				while (!ended && bytes.size() < a_want) {
+					const auto chunk = static_cast<std::uint32_t>((std::min<std::size_t>)(4096, a_want - bytes.size()));
+					const auto at = bytes.size();
+					const auto from = a_stream.tell();
+					bytes.resize(at + chunk);
+					if (!a_stream.read(bytes.data() + at, chunk)) {
+						const auto to = a_stream.tell();
+						bytes.resize(at + (to > from ? (std::min<std::size_t>)(chunk, to - from) : 0));
+						ended = true;  // the file's end
+					}
+				}
+			};
+			readTo(SubtitleTime::HEADER_PROBE);
+			readTo(SubtitleTime::HeaderBytes(bytes));
+			return SubtitleTime::VoiceSeconds(bytes);
+		}
+
+		// Ends a friend's line's sound: faded out and let go, whether the audio manager still says it plays or not. One
+		// still sounding at its hard end, or crowded out, is logged (now and then): it would have run on by itself.
+		void EndSound(Sounds::Entry& a_entry, Sounds::Why a_why)
+		{
+			const bool sounding = a_entry.handle.IsPlaying();
+			a_entry.handle.FadeOutAndRelease(VOICE_CUT_MS);
+			if (!sounding || a_why == Sounds::Why::kNext) {
+				return;
+			}
+			if (a_why == Sounds::Why::kEnded) {
+				++counts.cutEnded;
+				return;
+			}
+			const bool tooLong = a_why == Sounds::Why::kTooLong;
+			++(tooLong ? counts.cutLong : counts.cutCrowded);
+			const auto now = Clock::now();
+			if (cutLoggedAt && now - *cutLoggedAt < CUT_LOG_EVERY) {
+				++cutUnlogged;
+				return;
+			}
+			const auto after = std::chrono::duration<double>(now - a_entry.started).count();
+			const auto length = a_entry.seconds ? std::format("{:.1f} s", *a_entry.seconds) : std::string{ "unknown" };
+			logs::info("Talk: the sound of player {}'s line (speaker {:08X}) still played {:.1f} s after it started (its recording: {}) {}: ended ({} at the end, {} crowded out so far, {} not logged)",
+				static_cast<std::uint32_t>(a_entry.key >> 32), static_cast<std::uint32_t>(a_entry.key), after, length,
+				tooLong ? std::string{ "at its end" } : std::format("with {} newer ones", Sounds::MAX_PLAYING), counts.cutLong, counts.cutCrowded, cutUnlogged);
+			cutLoggedAt = now;
+			cutUnlogged = 0;
+		}
+
+		// Plays a recording at a_speaker and follows it while it lasts: a sound like any other, nothing of the dialogue
+		// system (no conversation, scene or lip sync), with a hard end (LineSounds).
+		bool Play(RE::TESObjectREFR* a_speaker, const std::string& a_file, std::uint64_t a_key, std::optional<double> a_seconds)
+		{
+			const auto audio = RE::BSAudioManager::GetSingleton();
+			if (!audio) {
+				return false;
+			}
+			NoteThread();
+			RE::BSSoundHandle handle;
+			for (const auto& path : { a_file, "data\\" + a_file }) {
+				RE::BSResource::ID id;
+				id.GenerateFromPath(path.c_str());
+				handle = RE::BSSoundHandle{};
+				audio->GetSoundHandleByFile(handle, id, VOICE_FLAGS, VOICE_PRIORITY);
+				if (handle.IsValid()) {
+					break;
+				}
+			}
+			if (!handle.IsValid()) {
+				return false;
+			}
+			if (const auto defaults = RE::BGSDefaultObjectManager::GetSingleton()) {
+				if (const auto model = defaults->GetObject<RE::BGSSoundOutput>(RE::DEFAULT_OBJECTS::kDialogueOutputModel3D)) {
+					handle.SetOutputModel(model);  // how far an NPC's own lines carry, and how they fade
+				}
+			}
+			handle.SetPosition(a_speaker->GetPosition());
+			if (const auto root = a_speaker->Get3D()) {
+				handle.SetObjectToFollow(root);
+			}
+			if (!handle.Play()) {
+				handle.Stop();  // made and never played: let go
+				return false;
+			}
+			sounds.Start(a_key, handle, Clock::now(), a_seconds, EndSound);
+			return true;
+		}
+
+		// The recording of a friend's line, played at its speaker when this game has it: its length (for how long the
+		// subtitle stays up), or none.
+		std::optional<double> Speak(RE::TESObjectREFR* a_speaker, const Line& a_line, std::uint64_t a_key)
+		{
+			const auto base = TalkRules::VoiceBase(a_line.voice);
+			if (!base) {
+				++counts.missing;
+				return std::nullopt;
+			}
+			for (const auto& file : TalkRules::VoiceFiles(*base)) {
+				RE::BSResourceNiBinaryStream stream{ file };
+				if (!stream.good()) {
+					continue;
+				}
+				const auto seconds = SecondsOf(stream);
+				if (!AudioOn()) {
+					++counts.silent;
+				} else if (Play(a_speaker, file, a_key, seconds)) {
+					++counts.voiced;
+				} else {
+					++counts.unplayed;
+					logs::debug("Talk: the audio manager made no sound of a recording player {} named ({})", a_line.playerId, file);
+				}
+				return seconds;
+			}
+			++counts.missing;
+			logs::debug("Talk: no recording here of the one player {}'s line named", a_line.playerId);
+			return std::nullopt;
+		}
+
+		// ---- friends' lines: the subtitle area ---------------------------------------------------------------------------
+
+		bool Listed(const Up& a_up)
+		{
+			const auto manager = RE::SubtitleManager::GetSingleton();
+			if (!manager) {
+				return false;
+			}
+			RE::BSSpinLockGuard guard{ manager->lock };
+			return std::ranges::any_of(manager->subtitles, [&](const RE::SubtitleInfo& a_entry) {
+				const auto text = a_entry.subtitle.c_str();
+				return a_entry.speaker == a_up.speaker && text && a_up.text == text;
+			});
+		}
+
+		// Takes our line out of the engine's list (its speaker's own lines are the engine's to take).
+		void TakeDown(const Up& a_up)
+		{
+			const auto manager = RE::SubtitleManager::GetSingleton();
+			if (!manager) {
+				return;
+			}
+			NoteThread();
+			RE::BSSpinLockGuard guard{ manager->lock };
+			auto&               list = manager->subtitles;
+			for (auto it = list.begin(); it != list.end(); ++it) {
+				const auto text = it->subtitle.c_str();
+				if (it->speaker == a_up.speaker && text && a_up.text == text) {
+					list.erase(it);
+					return;
+				}
+			}
+		}
+
+		template <class Pred>
+		void TakeDownWhere(Pred&& a_pred)
+		{
+			for (auto it = up.begin(); it != up.end();) {
+				if (a_pred(*it)) {
+					TakeDown(*it);
+					it = up.erase(it);
+				} else {
+					++it;
+				}
+			}
+		}
+
+		// A friend's line in the game's subtitle area over a_speaker, as the engine lists a nearby NPC's line, for a_for.
+		// A speaker says one line at a time: its line before goes. False when there is no list to add to.
+		bool ShowSubtitle(RE::TESObjectREFR* a_speaker, const Line& a_line, std::uint64_t a_key, std::string a_notice, std::chrono::milliseconds a_for, float a_distance,
+			Clock::time_point a_now)
+		{
+			const auto manager = RE::SubtitleManager::GetSingleton();
+			if (!manager || !a_speaker) {
+				return false;
+			}
+			const auto handle = a_speaker->GetHandle();
+			if (!handle) {
+				return false;
+			}
+			TakeDownWhere([&](const Up& a_up) { return a_up.key == a_key || a_up.speaker == handle; });
+			NoteThread();
+			{
+				RE::BSSpinLockGuard guard{ manager->lock };
+				RE::SubtitleInfo    entry{};
+				entry.speaker = handle;
+				entry.subtitle = a_line.text.c_str();
+				entry.targetDistance = a_distance;
+				entry.forceDisplay = false;
+				manager->subtitles.push_back(std::move(entry));
+			}
+			up.push_back({ handle, a_line.text, std::move(a_notice), a_key, a_now + CHECK_LISTED, a_now + a_for, false });
+			return true;
+		}
+
+		void FrameHear(Clock::time_point a_now)
+		{
+			sounds.EndDue(a_now, EndSound);
+			for (auto it = up.begin(); it != up.end();) {
+				if (!it->checked && a_now >= it->checkAt) {
+					it->checked = true;
+					if (!Listed(*it)) {
+						// The engine took it out (or never shows a line it did not add): the notice instead.
+						// A line said near has no notice (chatter is no news), and is counted in `lines`, not `talk`.
+						const bool nearLine = it->notice.empty();
+						++(nearLine ? lineCounts.dropped : counts.dropped);
+						if (++subtitleDrops >= MAX_SUBTITLE_DROPS && !subtitlesOff) {
+							subtitlesOff = true;
+							logs::info("Talk: the game took {} of friends' lines out of its subtitle area at once: notices only for the rest of the session", subtitleDrops);
+						}
+						if (!nearLine) {
+							Notice(it->notice);
+							++counts.noticed;
+						}
+						it = up.erase(it);
+						continue;
+					}
+					++(it->notice.empty() ? lineCounts.listed : counts.subtitled);
+				}
+				if (a_now >= it->until) {
+					TakeDown(*it);
+					it = up.erase(it);
+					continue;
+				}
+				++it;
+			}
+		}
+
+		void EndEverything()
+		{
+			sounds.EndAll([](Sounds::Entry& a_entry) { a_entry.handle.FadeOutAndRelease(VOICE_CUT_MS); });
+			TakeDownWhere([](const Up&) { return true; });
+			lastOf.clear();
+		}
+
+		// ---- friends' lines said near them (kNear) --------------------------------------------------------------------
+
+		// A friend's line said near them by an NPC their game runs: played at our copy of it through the game's audio (a
+		// 3D sound that follows its head, through the dialogue output model, with a hard end: Play) and its text put in
+		// the subtitle area as the game shows a nearby NPC's line (TalkRules::HearNear). Never a notice.
+		void HeardNear(const Line& a_line)
+		{
+			++lineCounts.heard;
+			const auto now = Clock::now();
+			const auto ref = a_line.speaker != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_line.speaker) : nullptr;
+			const auto actor = ref ? ref->As<RE::Actor>() : nullptr;
+			TalkRules::NearHeard heard;
+			heard.distance = actor && !actor->IsDead() ? DistanceTo(actor) : std::nullopt;
+			heard.saysItself = SaysItself(actor);
+			heard.ourTalk = OurTalkWith(a_line.speaker);
+			const auto how = TalkRules::HearNear(heard, GeneralSubtitles() && !subtitlesOff, DialogueOpen());
+			switch (how) {
+			case TalkRules::NearHear::kNoSpeaker:
+				++lineCounts.noSpeaker;
+				return;
+			case TalkRules::NearHear::kFar:
+				++lineCounts.farHere;
+				return;
+			case TalkRules::NearHear::kSaysItself:
+				++lineCounts.saysItself;
+				return;
+			case TalkRules::NearHear::kOurTalk:
+				++lineCounts.ourTalkHere;
+				return;
+			case TalkRules::NearHear::kVoice:
+			case TalkRules::NearHear::kVoiceSubtitle:
+				break;
+			}
+			const auto key = TalkRules::KeyOf(a_line.playerId, a_line.speaker);
+			switch (hearing.Judge(key, a_line.text, now)) {
+			case TalkRules::Hearing::Verdict::kRepeat:
+				++lineCounts.repeats;
+				return;
+			case TalkRules::Hearing::Verdict::kTooMany:
+				++lineCounts.tooMany;
+				return;
+			case TalkRules::Hearing::Verdict::kShow:
+				break;
+			}
+			lastNearHeard = Hash(a_line.text);
+			std::optional<double> seconds;
+			if (!a_line.voice.empty()) {
+				// Speak counts in `talk`; a line said near is counted in `lines`, and the talk's counts are left as they were.
+				const auto talkCounts = counts;
+				seconds = Speak(actor, a_line, key);
+				lineCounts.played += counts.voiced - talkCounts.voiced;
+				lineCounts.missing += counts.missing - talkCounts.missing;
+				lineCounts.unplayed += counts.unplayed - talkCounts.unplayed;
+				lineCounts.silent += counts.silent - talkCounts.silent;
+				counts.voiced = talkCounts.voiced;
+				counts.missing = talkCounts.missing;
+				counts.unplayed = talkCounts.unplayed;
+				counts.silent = talkCounts.silent;
+			}
+			if (how == TalkRules::NearHear::kVoiceSubtitle &&
+				ShowSubtitle(actor, a_line, key, std::string{}, SubtitleTime::ShowFor(seconds, a_line.text), heard.distance.value_or(0.0f), now)) {
+				++lineCounts.subtitled;
+				return;
+			}
+			++lineCounts.voiceOnly;
+		}
+
+		// ---- the dev line ------------------------------------------------------------------------------------------------
+
+		// `lines`: the lines said near a player, ours and friends'.
+		std::string DescribeLines()
+		{
+			const auto& c = lineCounts;
+			return std::format(
+				"begun={} sent={} sentVoiced={} repeat={} budget={} ourTalk={} copy={} notRun={} unshared={} far={} creature={} lastNear={:08X} "
+				"heard={} played={} missing={} unplayed={} silent={} subtitled={} listed={} dropped={} voiceOnly={} noSpeaker={} farHere={} saysItself={} ourTalkHere={} "
+				"repeats={} tooMany={} selfSaid={} lastNearHeard={:08X} watched={} audio={} general={}",
+				c.begun, c.sent, c.sentVoiced, c.repeat, c.budget, c.ourTalk, c.copy, c.notRun, c.unshared, c.tooFar, c.creature, lastNear, c.heard, c.played, c.missing,
+				c.unplayed, c.silent, c.subtitled, c.listed, c.dropped, c.voiceOnly, c.noSpeaker, c.farHere, c.saysItself, c.ourTalkHere, c.repeats, c.tooMany, c.selfSaid,
+				lastNearHeard, nearWatch.Size(), AudioOn() ? 1 : 0, GeneralSubtitles() ? 1 : 0);
+		}
+
+		// `talk pick [n]`: the n-th NPC near our player who can talk with it (alive, enabled, loaded, not hostile, of a race
+		// that talks with the player, not a stand-in or a runtime one), lowest form ID first.
+		std::string Pick(std::uint64_t a_skip)
+		{
+			const auto lists = RE::ProcessLists::GetSingleton();
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			if (!lists || !player || !LocalPlayer::InWorld()) {
+				return "error: not in the world";
+			}
+			std::vector<std::pair<RE::Actor*, float>> found;
+			for (auto& handle : lists->highActorHandles) {
+				const auto pointer = handle.get();
+				const auto actor = pointer.get();
+				if (!actor || actor == player || actor->IsDead() || FormIds::IsRuntime(actor->GetFormID())) {
+					continue;
+				}
+				const auto base = actor->GetActorBase();
+				const auto race = actor->GetRace();
+				if (!base || base->IsPreset() || !race || !race->data.flags.any(RE::RACE_DATA::Flag::kAllowPCDialogue) || actor->IsHostileToActor(player)) {
+					continue;
+				}
+				const auto distance = DistanceTo(actor);
+				if (distance && *distance <= PICK_RANGE) {
+					found.emplace_back(actor, *distance);
+				}
+			}
+			std::ranges::sort(found, {}, [](const auto& a_found) { return a_found.first->GetFormID(); });
+			if (a_skip >= found.size()) {
+				return std::format("error: {} NPCs to talk with near, none at {}", found.size(), a_skip);
+			}
+			return std::format("ref={:08X} dist={:.0f} of={}", found[a_skip].first->GetFormID(), found[a_skip].second, found.size());
+		}
+
+		// The rows the open Dialogue Menu shows, in its order, for the rig to move the highlight to one topic and verify the
+		// pick: shown=<row>:<topic>:<info>,... picked=<topic>:<info> (the last topic picked: the manager's copy of its row,
+		// which names the row's topic and info, +5ED830 setting the topic at +38 and +50 alike; none when no copy is held:
+		// ReadTopic). The rows are the engine's own: the list fill (+92B0D0) walks dialogueList from its head (+5EE620: the
+		// head node skipped when skipHeadResponse, +B7, is set), takes each node's dialogue (+5EE800) until a node with
+		// none (+5EE6A0), and passes over a dialogue whose byte +4A is set (hidden); it gives the menu each one it keeps in
+		// that order, unsorted. Read under the manager's own lock, as ReadTopic is; pointers to the topic and its info only.
+		std::string ShownTopics()
+		{
+			const auto topics = Topics();
+			if (!topics || !DialogueOpen()) {
+				return "error: no Dialogue Menu open";
+			}
+			const auto section = reinterpret_cast<::CRITICAL_SECTION*>(&topics->criticalSection);
+			if (!::TryEnterCriticalSection(section)) {
+				return "error: the menu's lock is held elsewhere; ask again";
+			}
+			using Node = RE::BSSimpleList<RE::MenuTopicManager::Dialogue*>::Node;
+			std::string   shown;
+			std::size_t   rows = 0;
+			std::size_t   walked = 0;
+			std::uint32_t pickedTopic = 0;
+			std::uint32_t pickedInfo = 0;
+			// The list object begins with its head node, as +5EE620 reads it.
+			auto node = reinterpret_cast<Node*>(topics->dialogueList);
+			if (node && topics->skipHeadResponse) {
+				node = node->next;
+			}
+			for (; node && node->item && walked < MAX_LIST_WALK; node = node->next, ++walked) {
+				const auto dialogue = node->item;
+				if ((dialogue->unk4A & 0xFF) != 0) {
+					continue;  // the byte at +4A: not shown (+92B0D0)
+				}
+				shown += std::format("{}{}:{:08X}:{:08X}", rows == 0 ? "" : ",", rows, dialogue->parentTopic ? dialogue->parentTopic->GetFormID() : 0u,
+					dialogue->parentTopicInfo ? dialogue->parentTopicInfo->GetFormID() : 0u);
+				++rows;
+			}
+			const auto last = topics->lastSelectedDialogue;
+			const bool listed = last != nullptr;  // the manager's own copy, live under the lock (ReadTopic)
+			if (listed) {
+				pickedTopic = last->parentTopic ? last->parentTopic->GetFormID() : 0u;
+				pickedInfo = last->parentTopicInfo ? last->parentTopicInfo->GetFormID() : 0u;
+			}
+			::LeaveCriticalSection(section);
+			return std::format("rows={} shown={} picked={}", rows, rows ? shown : "-", listed ? std::format("{:08X}:{:08X}", pickedTopic, pickedInfo) : "none");
+		}
+
+		std::string Subs()
+		{
+			const auto     manager = RE::SubtitleManager::GetSingleton();
+			std::size_t    listed = 0;
+			if (manager) {
+				RE::BSSpinLockGuard guard{ manager->lock };
+				listed = manager->subtitles.size();
+			}
+			return std::format("general={} dialogue={} manager={} listed={} ours={} off={} drops={}", GeneralSubtitles() ? 1 : 0, DialogueSubtitles() ? 1 : 0,
+				manager ? 1 : 0, listed, up.size(), subtitlesOff ? 1 : 0, subtitleDrops);
+		}
+
+		std::string Describe()
+		{
+			std::uint64_t dropped = 0;
+			{
+				std::lock_guard lock{ queueLock };
+				dropped = eventsDropped;
+			}
+			const auto partner = Partner();
+			return std::format(
+				"installed={} us={} menu={} partner={:08X} current={:08X} lingering={:08X} granted={} busy={} holder={} started={} said={} playerLines={} ends={} "
+				"talks={} lastSaid={:08X} heard={} subtitled={} noticed={} dropped={} voiced={} missing={} unplayed={} silent={} far={} noSpeaker={} repeats={} "
+				"tooMany={} busyRefused={} busyClosed={} sounds={} cutLong={} cutCrowded={} cutEnded={} subUp={} subsOff={} lastHeard={:08X} lastFrom={} audio={} "
+				"offmain={} events={} eventsDropped={} lastPicked={:08X} heardTalker={} lastHeardTalker={:08X} primed={} endsOther={} topicUnlisted={} topicBusy={} noSpeakerMenu={} noSpeakerShut={}",
+				installed ? 1 : 0, ourId, DialogueOpen() ? 1 : 0, partner ? partner->GetFormID() : 0, claimer.Current(), claimer.Lingering(), claimer.Granted() ? 1 : 0,
+				claimer.Busy() ? 1 : 0, claimer.Holder(), startedByPlayer ? 1 : 0, counts.said, counts.playerLines, counts.ends, counts.talks, lastSaid, counts.heard,
+				counts.subtitled, counts.noticed, counts.dropped, counts.voiced, counts.missing, counts.unplayed, counts.silent, counts.farAway, counts.noSpeaker,
+				counts.repeats, counts.tooMany, counts.busyRefused, counts.busyClosed, sounds.Kept(), counts.cutLong, counts.cutCrowded, counts.cutEnded, up.size(),
+				subtitlesOff ? 1 : 0, lastHeard, lastFrom, AudioOn() ? 1 : 0, counts.offMain, eventsSeen.load(), dropped, lastPicked, counts.heardTalker, lastHeardTalker,
+				counts.primed, counts.endsOther, counts.topicUnlisted, counts.topicBusy, counts.menuNoSpeaker, counts.noSpeakerShut);
+		}
+	}
+
+	bool Install()
+	{
+		if (installed) {
+			return true;
+		}
+		const auto events = RE::ScriptEventSourceHolder::GetSingleton();
+		if (!events) {
+			logs::warn("Talk: the game's event source is not there; conversations are not shared");
+			return false;
+		}
+		events->AddEventSink<RE::TESTopicInfoEvent>(&sink);
+		events->AddEventSink<RE::TESActivateEvent>(&activateSink);
+		installed = true;
+		logs::info("Talk: watching the dialogue's topic events; conversations are read each tick");
+		return true;
+	}
+
+	void Welcomed(std::uint32_t a_playerId)
+	{
+		ourId = a_playerId;
+		claimer.Clear();  // a talk under way is said again on the next tick
+		watch.Clear();
+		watched = 0;  // the watch turns again next tick, primed: the line up now is not sent again (TurnWatch)
+		openLine = {};
+		hearing.Clear();
+		nearWatch.Clear();
+		lastOf.clear();
+		subtitleDrops = 0;
+		subtitlesOff = false;
+	}
+
+	void Frame(const SendFn& a_send)
+	{
+		const auto now = Clock::now();
+		FrameHear(now);
+		if (!LocalPlayer::InWorld()) {
+			(void)TakeQueue();
+			return;
+		}
+		FrameTalk(a_send, now);
+		FrameNear(a_send, now);  // after the talk: its NPC is known (OurTalkWith)
+	}
+
+	void Heard(const Line& a_line)
+	{
+		if (a_line.playerId == 0 || a_line.playerId == ourId) {
+			return;
+		}
+		if (a_line.speakerKind == Line::kNear) {
+			HeardNear(a_line);
+			return;
+		}
+		const auto now = Clock::now();
+		// The speaker in the key: the talker themselves (0), the NPC, or one our game can't name (all of them as one).
+		const auto speakerKey = a_line.speakerKind == Line::kTalker ? 0u : (a_line.speaker != 0 ? a_line.speaker : 0xFFFFFFFFu);
+		const auto key = TalkRules::KeyOf(a_line.playerId, speakerKey);
+		if (a_line.kind == Line::kEnd) {
+			const auto it = lastOf.find(a_line.playerId);
+			if (it != lastOf.end() && it->second.seq == a_line.seq && it->second.key == key) {
+				const bool cut = sounds.End(key, [&](const Sounds::Entry& a_entry) { return TalkRules::CutOnEnd(a_entry.started, a_entry.seconds, now); }, EndSound);
+				if (cut) {
+					TakeDownWhere([&](const Up& a_up) { return a_up.key == key; });
+				}
+				lastOf.erase(it);
+			}
+			return;
+		}
+		const bool own = a_line.speakerKind == Line::kTalker;  // the talker's own line (a topic they picked)
+		++(own ? counts.heardTalker : counts.heard);
+		const auto shown = RemotePlayers::StandInOf(a_line.playerId);
+		const bool here = shown && !shown->IsDisabled() && !shown->IsDeleted() && shown->Is3DLoaded();
+		const auto talker = here ? static_cast<RE::TESObjectREFR*>(shown.get()) : nullptr;
+		RE::TESObjectREFR* speaker = talker;
+		if (a_line.speakerKind == Line::kRef) {
+			speaker = a_line.speaker != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(a_line.speaker) : nullptr;
+		}
+		TalkRules::Where where{ DistanceTo(speaker), DistanceTo(talker) };
+		if (!where.speaker) {
+			if (a_line.speakerKind == Line::kRef && a_line.speaker != 0) {
+				++counts.noSpeaker;
+			}
+			speaker = nullptr;
+		}
+		// Our copy of the NPC says a line of its own now (its own AI ran a moment): the engine's voice is the one heard, as
+		// in the sister project; the friend's would say the same over it.
+		if (a_line.speakerKind == Line::kRef && speaker && SaysItself(speaker->As<RE::Actor>())) {
+			++lineCounts.selfSaid;
+			return;
+		}
+		const auto show = TalkRules::HowToShow(where, GeneralSubtitles() && !subtitlesOff, DialogueOpen());
+		if (show == TalkRules::Show::kFar) {
+			++counts.farAway;
+			return;
+		}
+		switch (hearing.Judge(key, a_line.text, now)) {
+		case TalkRules::Hearing::Verdict::kRepeat:
+			++counts.repeats;
+			return;
+		case TalkRules::Hearing::Verdict::kTooMany:
+			++counts.tooMany;
+			return;
+		case TalkRules::Hearing::Verdict::kShow:
+			break;
+		}
+		(own ? lastHeardTalker : lastHeard) = Hash(a_line.text);
+		lastFrom = a_line.playerId;
+		lastOf[a_line.playerId] = { a_line.seq, key };
+
+		std::string name = a_line.speakerKind == Line::kTalker ? NameOfRef(talker) : a_line.name;
+		if (name.empty()) {
+			name = NameOfRef(speaker);
+		}
+		auto notice = Text::Format("talk.line", { { "speaker", name }, { "line", a_line.text } });
+
+		std::optional<double> seconds;
+		if (speaker && a_line.speakerKind == Line::kRef && !a_line.voice.empty()) {
+			seconds = Speak(speaker, a_line, key);
+		}
+		if (show == TalkRules::Show::kSubtitle && ShowSubtitle(speaker, a_line, key, notice, SubtitleTime::ShowFor(seconds, a_line.text), where.speaker.value_or(0.0f), now)) {
+			return;  // counted as subtitled once still listed (FrameHear)
+		}
+		Notice(notice);
+		++counts.noticed;
+	}
+
+	void Answered(const Protocol::TalkAnswer& a_answer)
+	{
+		if (claimer.Answer(a_answer.ref, a_answer.holderId, ourId) != TalkRules::Claimer::Heard::kBusy) {
+			return;
+		}
+		if (openLine.speaker == a_answer.ref) {
+			openLine = {};  // the server passed none of its lines on: no end to say
+		}
+		if (!startedByPlayer) {
+			// A greeting of the NPC's (a forcegreet): ending it would have the NPC greet again. It runs, its lines kept home.
+			++counts.busyRefused;
+			logs::info("Talk: {:08X} greets our player while player {} talks with it: its lines are not shared", a_answer.ref, a_answer.holderId);
+			return;
+		}
+		++counts.busyClosed;
+		logs::info("Talk: player {} talks with {:08X}: our talk with it is ended", a_answer.holderId, a_answer.ref);
+		// Shut as the engine shuts it (ShutMenu), unless a menu with no speaker was shut already (TalkRules::Speakerless).
+		if (DialogueOpen()) {
+			ShutMenu();
+		}
+		const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_answer.ref);
+		std::string holder = RemotePlayers::NameOf(a_answer.holderId);
+		if (holder.empty()) {
+			holder = Text::Get("talk.another");
+		}
+		Notice(Text::Format("talk.busy", { { "name", NameOfRef(ref) }, { "player", holder } }));
+	}
+
+	std::uint32_t TalkTarget()
+	{
+		const auto partner = Partner();
+		const auto [id, since] = Activated(Clock::now());
+		return TalkRules::TalkTarget(partner ? partner->GetFormID() : 0, id, since);
+	}
+
+	void Left(std::uint32_t a_playerId)
+	{
+		lastOf.erase(a_playerId);
+	}
+
+	void BeforeLoad()
+	{
+		EndEverything();
+		openLine = {};
+		watch.Clear();
+	}
+
+	void AfterLoad()
+	{
+		watch.Clear();
+		watched = 0;
+		wasOpen = false;
+		openLine = {};
+		begins.Clear();
+		nearWatch.Clear();
+		picked = {};
+		noSpeakerMenu.Clear();
+		(void)TakeQueue();
+	}
+
+	void Clear()
+	{
+		EndEverything();
+		hearing.Clear();
+		claimer.Clear();
+		noSpeakerMenu.Clear();
+		watch.Clear();
+		watched = 0;
+		openLine = {};
+		begins.Clear();
+		nearWatch.Clear();
+		picked = {};
+		wasOpen = false;
+		ourId = 0;
+		(void)TakeQueue();
+	}
+
+	std::string Command(std::string_view a_args)
+	{
+		const auto words = DevLine::Words(a_args);
+		if (words.empty() || words[0] == "status") {
+			return Describe();
+		}
+		if (words[0] == "pick") {
+			const auto skip = words.size() >= 2 ? DevLine::Number(words[1]) : std::optional<std::uint64_t>{ 0 };
+			if (!skip) {
+				return "error: usage: talk pick [n]";
+			}
+			return Pick(*skip);
+		}
+		if (words[0] == "subs") {
+			return Subs();
+		}
+		if (words[0] == "topics") {
+			return ShownTopics();
+		}
+		return "error: usage: talk [status] | talk pick [n] | talk subs | talk topics";
+	}
+
+	std::string Lines(std::string_view a_args)
+	{
+		const auto words = DevLine::Words(a_args);
+		if (words.empty() || words[0] == "status") {
+			return DescribeLines();
+		}
+		return "error: usage: lines [status]";
+	}
+}

@@ -1,5 +1,5 @@
 #!/bin/bash
-# smoke.sh [--only step,...] [--skip step,...] [--build <folder>] [--cell <cell>] [--join url|dev] [--keep]
+# smoke.sh [--only step,...] [--skip step,...] [--build <folder>] [--cell <cell>] [--join url|dev|url-first] [--keep]
 # smoke.sh --list | --restore <run folder> | --selftest
 #
 # The functional test of two games of Skyrim with a verdict: named steps (steps.sh), each a set of asserting checks read
@@ -9,29 +9,39 @@
 # new feature adds its own step.
 #
 # What a run does, in order:
-#   1. backs up both machines' Skyrim.ini and SkyrimPrefs.ini, and lists both Saves folders and both SkyrimCoop.dll
+#   1. backs up both machines' Skyrim.ini and SkyrimPrefs.ini, copies both Saves folders whole (each file's SHA-256
+#      checked against the copy's) and notes both SkyrimCoop.dll; a copy that is not whole stops the run
 #   2. --build <folder>: installs that build on both machines (install.sh; both games closed first)
-#   3. starts the games that are not running (start.sh --cell <cell>: coc from the main menu, never Continue or Load),
+#   3. closes a game left running, turns the game's autosaves off in both machines' ini files and reads them back (else
+#      the run stops), then starts both games (start.sh --cell <cell>: coc from the main menu, never Continue or Load),
 #      and stops at once if the host's game has loaded a save since it started (on every run, whatever steps are picked)
 #   4. marks both plugin logs and the crash logs, then runs the steps, each behind a state guard: a player out of the
 #      world is put back with coc, a walk left going is stopped, games not in one session are joined again (each a HEAL);
 #      a game under 20 ticks a second (its display asleep?) or a state that stays wrong is a RIGFAULT and the step is not
 #      run. A step that meets a rig fault (a walk that never got going, a press that never reached the game) runs once
 #      more, its lines from the fault on set aside (VOID). Two rig-broken failures stop the run (the breaker).
+#      All along, a watch reads the host's `downed` every 2 s (steps.sh down_watch): its player down (a step let it be
+#      hurt to 0) closes the host's game before the bleed-out can end in a death and a loaded save, and stops the run
+#      (rig broken); each step's guard checks both games the same way. The downed step alone pauses it for its own down
+#      of the host's player (steps.sh down_pause: never past 12 s before the bleed-out ends); each step's end ends a pause.
 #   5. restores, always, even after a stop or Ctrl-C: pads off, sessions left, the VM's test save moved aside (never
 #      deleted), leftover join tasks removed; then (unless --keep) both games closed, both ini files put back byte for
 #      byte, --build's install undone and both DLLs checked to be the ones from before, start.ps1's game tasks removed
-#      from the VM, and both Saves listings compared.
+#      from the VM, and both Saves folders compared with how they were. A changed save is only reported: nothing in a
+#      Saves folder is put back, overwritten or deleted by this script (its own test save is moved aside, above).
 #   6. the summary and the verdict.
 #
 # --only/--skip pick steps by name (--list shows them). --cell (default Riverwood) is where coc puts the players.
-# --join url (default) gives the VM's Steam the lobby's steam://joinlobby address, the path an accepted invite takes;
-# --join dev tells the VM's game the lobby id. --keep leaves both games running and in the world after the run; the rest
-# of the restore (the ini files, --build's install undone and both DLLs checked, the game tasks, the Saves listings) is
-# then done by --restore <run folder>, once both games are closed. CHECK_DLL=<md5> fails the run unless both machines
-# run that build.
+# --join dev (the default, about 17 s a join) tells the VM's game the lobby id; --join url gives the VM's Steam the
+# lobby's steam://joinlobby address, the path an accepted invite takes (about 2 min a join, rejoins too: the menu group
+# and the soak pass it; a run whose --only names menu and that names no join takes url). --join url-first: url for the run's
+# first join (menu's, or join's when menu is not run), dev for every rejoin after it: one invite's path a run, short rejoins. --keep leaves both games
+# running and in the world after the run; the rest of the restore (the ini files, --build's install undone and both DLLs
+# checked, the game tasks, the Saves listings) is then done by --restore <run folder>, once both games are closed.
+# CHECK_DLL=<md5> fails the run unless both machines run that build.
 #
 # Hold the rig: bash $STAGE/rigq.sh take <name>, then SKYRIMCOOP_RIG_OWNER=<name>. Fallout 4 must not be running.
+join_asked=${JOIN:-}   # a JOIN from the environment, before steps.sh gives its default
 . "$(dirname "${BASH_SOURCE[0]}")/assert.sh"
 . "$RIG/crashlib.sh"
 . "$RIG/steps.sh"
@@ -44,7 +54,7 @@ while [ $# -gt 0 ]; do
 	--skip) skip=${2//,/ }; shift ;;
 	--build) build=$2; shift ;;
 	--cell) SMOKE_CELL=$2; shift ;;
-	--join) JOIN=$2; shift ;;
+	--join) JOIN=$2; join_asked=$2; shift ;;
 	--keep) keep=1 ;;
 	--list) mode=list ;;
 	--restore) mode=restore; restore_from=$2; shift ;;
@@ -54,7 +64,9 @@ while [ $# -gt 0 ]; do
 	shift
 done
 for s in $only $skip; do case " $STEPS " in *" $s "*) ;; *) echo "no step '$s' (steps: $STEPS)"; exit 2 ;; esac; done
-[ "$JOIN" = url ] || [ "$JOIN" = dev ] || { echo "--join url or --join dev"; exit 2; }
+# the menu group keeps the invite's path: --only naming menu, with no join asked for, joins by steam://joinlobby
+case " $only " in *" menu "*) [ -n "$join_asked" ] || { JOIN=url; echo "--only names menu: --join url (an invite's path)"; } ;; esac
+case $JOIN in url|dev|url-first) ;; *) echo "--join url, dev or url-first"; exit 2 ;; esac
 [[ $SMOKE_CELL =~ ^[A-Za-z0-9_]+$ ]] || { echo "--cell takes a cell's editor id (letters, digits and _ only)"; exit 2; }
 [ -z "$build" ] || { [ -f "$build/SkyrimCoop.dll" ] && [ -f "$build/SkyrimCoop.pdb" ]; } || { echo "--build: no SkyrimCoop.dll and SkyrimCoop.pdb in '$build'"; exit 2; }
 # a step runs unless --skip names it; with --only, only those named; a step of OPTIN_STEPS (steps.sh) only when --only names it
@@ -73,14 +85,89 @@ _md5s_vm() { vmssh "\$d = \"\$env:USERPROFILE\\Documents\\My Games\\Skyrim Speci
 # can hold a character's name).
 _saves_host() { (cd "$HOST_MYGAMES/Saves" 2>/dev/null && find . -maxdepth 1 -type f -printf '%f\t%s\t%T@\n' | sort); }
 _saves_vm() { vmssh '$d = "$env:USERPROFILE\Documents\My Games\Skyrim Special Edition\Saves"; Get-ChildItem $d -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { "{0}`t{1}`t{2}" -f $_.Name, $_.Length, $_.LastWriteTimeUtc.Ticks }' | sort; }
+# SHA-256 of every file of a Saves folder, its subfolders' too, sorted, with no names (a name's letters can come through
+# ssh in another code page); then one line "files <count>". "files none" when there is no such folder; nothing at all when
+# ssh gave no answer, so a lost link never reads as an empty folder.
+_sha_dir() { [ -d "$1" ] || { echo "files none"; return; }; (cd "$1" && find . -type f -exec sha256sum -b {} + | sed 's/^\\//' | cut -c1-64 | sort | awk '{print} END {print "files " NR}'); }
+_saves_sha_host() { _sha_dir "$HOST_MYGAMES/Saves"; }
+_saves_sha_vm() { vmssh '$d = "$env:USERPROFILE\Documents\My Games\Skyrim Special Edition\Saves"; if (-not (Test-Path -LiteralPath $d)) { "files none"; exit }; $h = @(Get-ChildItem -LiteralPath $d -File -Recurse -Force -ErrorAction Stop | ForEach-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName -ErrorAction Stop).Hash.ToLower() } | Sort-Object); $h; "files " + $h.Count' | LC_ALL=C sort; }
+_saves_fetch_host() { cp -rp "$HOST_MYGAMES/Saves" "$1/"; }
+_saves_fetch_vm() { vmscp -r "$VM_SSH:$VM_MYGAMES/Saves" "$1/"; }
+# saves_copy host|vm <backup folder>: that machine's Saves folder copied whole into <backup folder>/<machine>/Saves, and
+# the copy's hashes the same as the folder's, read after the copy (a save written meanwhile fails it). 1 when it is not.
+saves_copy() {
+	local w=$1 to=$2/$1 want got
+	lock_keepalive
+	want=$(_saves_sha_$w | LC_ALL=C sort); [[ $want == *"files "* ]] || return 1
+	[ "$want" = "files none" ] && { echo "$want" > "$2/$w-saves.sha256"; return 0; }
+	_saves_fetch_$w "$to" 2>/dev/null || return 1
+	lock_keepalive
+	got=$(_sha_dir "$to/Saves" | LC_ALL=C sort); want=$(_saves_sha_$w | LC_ALL=C sort)
+	[ "$got" = "$want" ] || return 1
+	echo "$got" > "$2/$w-saves.sha256"
+}
+saves_count() { sed -n 's/^files //p' "$1"; }
+
+# The game's autosaves, off for a run (the steps wait, travel and open menus, and an autosave takes the place of the
+# oldest one). Read in SE 1.7.104's code: every autosave (wait, rest, travel, the timed one, a script's) checks
+# bDisableAutoSave:SaveGame of Skyrim.ini (+623160, +625B90), off by default; the four bSaveOn of SkyrimPrefs.ini's [MAIN] (+741370 rest,
+# +7414C0 wait, +988600 the timed one, when the menu opens) are set to 0 as well, so either file alone is enough.
+# fAutosaveEveryXMins is left as it is: 0 does not turn the timed autosave off, it makes it due at every menu opened
+# (+6233C0: minutes since the last save > the setting). What is left is a script's forced save (bAllowScriptedForceSave).
+AUTOSAVE_OFF="Skyrim.ini:SaveGame:bDisableAutoSave=1 SkyrimPrefs.ini:MAIN:bSaveOnPause=0 SkyrimPrefs.ini:MAIN:bSaveOnWait=0 SkyrimPrefs.ini:MAIN:bSaveOnRest=0 SkyrimPrefs.ini:MAIN:bSaveOnTravel=0"
+# ini_get <file> <section> <key>: the values the key has in that section (names in any case), one space between
+ini_get() { LC_ALL=C awk -v s="[$2]" -v k="$3" '{ sub(/\r$/, "") } /^[ \t]*\[/ { t = $0; gsub(/^[ \t]+|[ \t]+$/, "", t); in_s = tolower(t) == tolower(s); next }
+	in_s && (i = index($0, "=")) { n = substr($0, 1, i - 1); v = substr($0, i + 1); gsub(/[ \t]/, "", n); gsub(/^[ \t]+|[ \t]+$/, "", v); if (tolower(n) == tolower(k)) out = out (out == "" ? "" : " ") v } END { print out }' "$1"; }
+# ini_set <file> <section> <key> <value>: the key set in that section: each line of it replaced, or one added right under
+# the section's head, or the section added at the end. Every other line stays as it is.
+ini_set() {
+	LC_ALL=C awk -v s="[$2]" -v k="$3" -v val="$4" 'BEGIN { BINMODE = 3 } { l = $0; cr = sub(/\r$/, "", l) ? "\r" : ""; if (NR == 1) eol = cr; line[NR] = $0; t = l; gsub(/^[ \t]+|[ \t]+$/, "", t)
+		if (t ~ /^\[/) { in_s = tolower(t) == tolower(s); if (in_s && !head) head = NR }
+		else if (in_s && (i = index(l, "="))) { n = substr(l, 1, i - 1); gsub(/[ \t]/, "", n); if (tolower(n) == tolower(k)) { line[NR] = k "=" val cr; done = 1 } } }
+		END { for (j = 1; j <= NR; j++) { printf "%s\n", line[j]; if (!done && j == head) printf "%s=%s%s\n", k, val, eol }
+			if (!done && !head) printf "%s%s\n%s=%s%s\n", s, eol, k, val, eol }' "$1" > "$1.new" && cat "$1.new" > "$1" && rm -f "$1.new"
+}
+_ini_fetch() { if [ "$1" = host ]; then cp "$HOST_MYGAMES/$2" "$3"; else vmscp "$VM_SSH:$VM_MYGAMES/$2" "$3"; fi; }
+_ini_put() { if [ "$1" = host ]; then cp "$3" "$HOST_MYGAMES/$2"; else vmscp "$3" "$VM_SSH:$VM_MYGAMES/$2"; fi; }
+# autosave_left <host|vm>: the settings of AUTOSAVE_OFF that do not read as they must in that machine's files, read afresh
+autosave_left() {
+	local d f e k v; d=$(mktemp -d)
+	for f in $INIS; do _ini_fetch "$1" "$f" "$d/$f" 2>/dev/null || echo -n "$f (not read) "; done
+	for e in $AUTOSAVE_OFF; do IFS=: read -r f e k <<<"$e"; v=${k#*=}; k=${k%%=*}
+		[ -f "$d/$f" ] && [ "$(ini_get "$d/$f" "$e" "$k")" != "$v" ] && echo -n "$k "; done
+	rm -rf "$d"
+}
+# autosaves_off: both machines' ini files set so and read back, with both games closed (a game reads them as it starts);
+# the run stops when a game will not close or a setting does not read back. restore_ini puts the files back.
+autosaves_off() {
+	local w d f e s k left
+	if ! games_down; then bash "$RIG/start.sh" stop > "$A_OUT/stop-before-ini.log" 2>&1; healed "set-up: both games closed" "one was left running: its autosaves can only be turned off before it starts"; fi
+	wait_until 30 games_down || { _rig_stop "autosaves not off" "a game still runs 30 s after start.sh stop (or the VM gives no answer): the ini files are read as a game starts"; return 1; }
+	d=$(mktemp -d)
+	for w in host vm; do
+		for f in $INIS; do
+			_ini_fetch $w "$f" "$d/$f" 2>/dev/null || continue
+			for e in $AUTOSAVE_OFF; do [ "${e%%:*}" = "$f" ] || continue; IFS=: read -r _ s k <<<"$e"; ini_set "$d/$f" "$s" "${k%%=*}" "${k#*=}"; done
+			_ini_put $w "$f" "$d/$f" 2>/dev/null
+		done
+		left=$(autosave_left $w)
+		[ -z "$left" ] || { rm -rf "$d"; _rig_stop "autosaves not off" "$w: not read back as set: $left(a run would write autosaves over the old ones)"; return 1; }
+	done
+	rm -rf "$d"
+	pass "set-up: the game's autosaves are off on both machines" "read back from both ini files"
+}
 smoke_backup() {
-	local b=$A_OUT/backup f
+	local b=$A_OUT/backup f w
 	mkdir -p "$b/host" "$b/vm"
 	for f in $INIS; do cp -p "$HOST_MYGAMES/$f" "$b/host/" 2>/dev/null; vmscp "$VM_SSH:$VM_MYGAMES/$f" "$b/vm/" 2>/dev/null; done
 	_md5s_host > "$b/host.md5"; _md5s_vm > "$b/vm.md5"
 	_saves_host > "$b/host-saves.tsv"; _saves_vm > "$b/vm-saves.tsv"
 	dll_md5 host > "$b/host-dll.md5"; dll_md5 vm > "$b/vm-dll.md5"
-	if [ "$(wc -l < "$b/host.md5")" = 2 ] && [ "$(wc -l < "$b/vm.md5")" = 2 ] && [ -s "$b/host/Skyrim.ini" ] && [ -s "$b/vm/Skyrim.ini" ]; then
+	for w in host vm; do
+		saves_copy $w "$b" || { _rig_stop "no backup of the saves" "the $w's Saves folder could not be copied whole into $b/$w (not read, no room, or a save written meanwhile): nothing is changed without a backup"; return 1; }
+	done
+	pass "backup: both machines' Saves folders, whole" "host $(saves_count "$b/host-saves.sha256") files, VM $(saves_count "$b/vm-saves.sha256"), each copy's SHA-256 the same"
+	if [ "$(wc -l < "$b/host.md5")" = 2 ] && [ "$(wc -l < "$b/vm.md5")" = 2 ] && [ -s "$b/host/Skyrim.ini" ] && [ -s "$b/vm/Skyrim.ini" ] && [ -s "$b/host/SkyrimPrefs.ini" ] && [ -s "$b/vm/SkyrimPrefs.ini" ]; then
 		BACKUP_OK=1
 		pass "backup: both machines' Skyrim.ini and SkyrimPrefs.ini" "$b ($(wc -l < "$b/host-saves.tsv") host saves and $(wc -l < "$b/vm-saves.tsv") VM saves listed)"
 	else
@@ -104,6 +191,7 @@ games_down() { ! running_host "$GAME_EXE" && ! running_vm "$GAME_EXE"; }
 SMOKE_ENDED=""
 smoke_restore() {
 	[ -n "$SMOKE_ENDED" ] && return; SMOKE_ENDED=1
+	[ -n "${DOWN_FLAG:-}" ] && : > "$DOWN_FLAG.off"   # the watch of the host's downed ends (the restore leaves the session)
 	local b=$A_OUT/backup w r stamp
 	section "restore"
 	if [ -z "${BACKUP_OK:-}" ]; then warn "restore: nothing to put back" "the run stopped before its backup was whole: it changed nothing on either machine, and leaves them as they are"; return; fi
@@ -133,13 +221,16 @@ vm_tasks_gone() {
 	r=$(vmssh "\$t = @(Get-ScheduledTask -TaskName '$1' -ErrorAction SilentlyContinue); \$t | Unregister-ScheduledTask -Confirm:\$false -ErrorAction SilentlyContinue; 'removed ' + \$t.Count")
 	[[ $r == removed* ]] && pass "restore: $2" "${r#removed } removed" || warn "restore: $2" "no answer over ssh"
 }
-# compare_saves <backup folder>: the host's saves never change in a run; the VM's only by its test save, moved aside
+# saves_changed <listing before> <listing now>: what changed, in counts (a save's name is never printed)
+saves_changed() { awk -F'\t' 'NR == FNR { a[$1] = $0; next } { if (!($1 in a)) n++; else if (a[$1] != $0) c++; delete a[$1] } END { for (k in a) g++; printf "%d new, %d changed, %d gone", n, c, g }' "$1" "$2"; }
+# compare_saves <backup folder>: the host's saves never change in a run; the VM's only by its test save, moved aside. A
+# change is reported and left as it is: what to do with a save is the maintainer's to say, and the copies are there.
 compare_saves() {
 	local b=$1
 	if diff -q <(_saves_host) "$b/host-saves.tsv" >/dev/null; then pass "restore: the host's Saves folder is as before" "$(wc -l < "$b/host-saves.tsv") files, unchanged"
-	else fail "restore: the host's Saves folder is as before" "it changed in the run (the host's game must never save): compare $b/host-saves.tsv"; fi
+	else fail "restore: the host's Saves folder is as before" "it changed in the run (the host's game must never save): $(saves_changed "$b/host-saves.tsv" <(_saves_host)). Nothing was put back; the copies from before are in $b/host/Saves"; fi
 	if diff -q <(_saves_vm) "$b/vm-saves.tsv" >/dev/null; then pass "restore: the VM's Saves folder is as before" "$(wc -l < "$b/vm-saves.tsv") files, unchanged"
-	else warn "restore: the VM's Saves folder is as before" "it differs from $b/vm-saves.tsv (an autosave?): look before the next run"; fi
+	else warn "restore: the VM's Saves folder is as before" "it changed in the run, with autosaves off: $(saves_changed "$b/vm-saves.tsv" <(_saves_vm)). Nothing was put back; the copies from before are in $b/vm/Saves: look before the next run"; fi
 }
 # restore_closed <backup folder>: the restore once both games are closed, at the end of a run or later by --restore after
 # --keep: both ini files byte for byte, the build's install undone (when the run tried one: the run folder's
@@ -182,8 +273,13 @@ fi
 if [ $mode = run ]; then
 	rig_guard || exit 2
 	a_init smoke
+	JOIN_MARK=$A_OUT/joined-once; rm -f "$JOIN_MARK"   # --join url-first: made at the run's first session (steps.sh join_way)
 	a_log_to "$A_OUT/run.log"   # a tee that Ctrl-C does not kill, so the restore still runs and is logged
-	trap a_interrupted INT TERM
+	# a TERM from the watch of the host's downed (steps.sh down_watch) stops the run as rig broken; any other signal is an
+	# interrupted run
+	DOWN_FLAG=$A_OUT/host-downed
+	smoke_signal() { trap '' INT TERM PIPE; down_stopped "$DOWN_FLAG" || a_interrupted; exit 1; }
+	trap smoke_signal INT TERM
 	lock_keepalive
 	section "set-up"
 	no_fallout || _rig_stop "Fallout 4 runs" "Fallout 4 runs on the rig: one game at a time"
@@ -199,6 +295,7 @@ if [ $mode = run ]; then
 		else _rig_stop "install failed" "install.sh --build $build failed: $A_OUT/install.log"; fi
 		CHECK_DLL=${CHECK_DLL:-$(md5sum < "$build/SkyrimCoop.dll" | cut -d' ' -f1)}
 	fi
+	autosaves_off
 	sides=""
 	running_host "$GAME_EXE" || sides="host"
 	running_vm "$GAME_EXE" || sides="$sides vm"
@@ -207,10 +304,13 @@ if [ $mode = run ]; then
 		if bash "$RIG/start.sh" --cell "$SMOKE_CELL" $flag > "$A_OUT/start.log" 2>&1; then healed "set-up: both games running" "started:$sides (start.sh --cell $SMOKE_CELL)"
 		else rig_unhealed game "set-up: both games running" "start.sh failed for$sides: $(tail -3 "$A_OUT/start.log" | tr '\n' ' ' | cut -c1-200)"; _rig_stop "the games did not start" "see $A_OUT/start.log"; fi
 	fi
+	# starting a game may put an ini back from a backup of its own (start.ps1): the files it started with are read once more
+	for w in host vm; do left=$(autosave_left $w); [ -z "$left" ] || _rig_stop "autosaves not off" "$w: its game started with them on: $left"; done
 	# every run, whatever steps are picked: a host game that loaded a save (the maintainer's own?) is not run on
 	no_host_load "set-up: "
 	vm_token_fetch && tunnel || rig_broken ssh "set-up: the VM's dev channel is reachable" "no token read, or no tunnel made"
 	log_mark host; log_mark vm; crash_mark
+	down_watch $$ "$DOWN_FLAG" &
 
 	# run <step>: one step behind the state guard; a rig fault in a step that can run again runs it once more
 	RERUN_STEPS="see move_vm move_host gait"
@@ -221,14 +321,14 @@ if [ $mode = run ]; then
 		lock_keepalive
 		case " world join preflight final " in *" $s "*) ;; *) guard_world "$s" || return 0 ;; esac
 		case " $SESSION_STEPS " in *" $s "*) guard_session "$s" || return 0 ;; esac
-		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"
+		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume   # a pause of the watch (steps/downed.sh) ends with its step
 		case " $RERUN_STEPS " in *" $s "*) ;; *) return 0 ;; esac
 		if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
 			a_attempt_void
 			healed "$s: run again after a rig fault" "$sig"
 			# the second attempt starts from a checked state too (a walk that stuck is stopped, both in the world)
 			guard_world "$s" || return 0
-			A_AGAIN=1; a_attempt_mark; "step_$s"; A_AGAIN=""
+			A_AGAIN=1; a_attempt_mark; "step_$s"; down_resume; A_AGAIN=""
 			if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
 				a_attempt_void "$first"
 				rig_unhealed walk "$s: a rig fault in both attempts" "$sig"
@@ -246,8 +346,10 @@ if [ $mode = run ]; then
 			in_world $w && continue
 			wait_until 20 in_world $w && continue
 			if [[ $(dc $w where) == "not in world"* ]]; then place $w "state before $1: $w in the world" || return 1
+			elif close_boxes $w "state before $1: $w in the world"; then continue
 			else rig_unhealed state "state before $1: $w in the world" "a box stays open: $(dc $w where | grep -o 'menus=.*')"; return 1; fi
 		done
+		guard_down "$1" || return 1
 		guard_rate "$1"
 	}
 	# guard_session <step>: both games in one session; joined again once if not (a HEAL), else the run stops: nothing
@@ -276,7 +378,11 @@ if [ $mode = selftest ]; then
 	t "--list names every step" "$(bash "$me" --list | awk '{print $1}' | tr '\n' ' ')" "$STEPS "
 	bash "$me" --only nosuchstep >/dev/null 2>&1; t "--only with an unknown step is refused" "$?" 2
 	bash "$me" --skip see,nosuch >/dev/null 2>&1; t "--skip with an unknown step is refused" "$?" 2
-	bash "$me" --join carrier >/dev/null 2>&1; t "--join other than url or dev is refused" "$?" 2
+	bash "$me" --join carrier >/dev/null 2>&1; t "--join other than url, dev or url-first is refused" "$?" 2
+	( JOIN=url-first; JOIN_MARK=$(mktemp -u); w1=$(join_way); welcomed() { :; }; dc() { echo "players=1"; }; field() { echo 1; }
+	  joined_both; w2=$(join_way); rm -f "$JOIN_MARK"; echo "$w1 $w2" ) > "${TMPDIR:-/tmp}/uf.$$"
+	t "--join url-first: url for the first join, dev once a session is made" "$(cat "${TMPDIR:-/tmp}/uf.$$")" "url dev"; rm -f "${TMPDIR:-/tmp}/uf.$$"
+	t "--join url and dev keep their way" "$(JOIN=url join_way) $(JOIN=dev join_way)" "url dev"
 	bash "$me" --cell 'Riverwood;x' >/dev/null 2>&1; t "--cell with other characters is refused" "$?" 2
 	bash "$me" --build /nonexistent >/dev/null 2>&1; t "--build without a DLL is refused" "$?" 2
 	rd=$(mktemp -d); bash "$me" --restore "$rd" >/dev/null 2>&1; t "--restore of a folder with no backup is refused" "$?" 2
@@ -297,9 +403,44 @@ if [ $mode = selftest ]; then
 	echo smoke-x > "$rd/build-record"; ( RIG=$rd/fake; rc 3 aaa ); r=$(cat "$rd/fake/args" 2>/dev/null)
 	t "restore_closed: the run's install record is undone, missing machines allowed" "$r" "undo --record smoke-x --missing-ok"
 	rm -rf "$rd"
+	# the saves' copies and the autosave settings, both machines faked as folders
+	sd=$(mktemp -d)
+	fake() { HOST_MYGAMES=$sd/h; V=$sd/v; A_OUT=$sd/run$1; rm -rf "$A_OUT" "$sd/h" "$sd/v"; mkdir -p "$A_OUT/backup/host" "$A_OUT/backup/vm" "$sd/h/Saves/sub" "$sd/v/Saves"; a_init savestest >/dev/null; A_OUT=$sd/run$1
+		printf '[General]\r\nsLanguage=ENGLISH\r\n' | tee "$sd/h/Skyrim.ini" > "$sd/v/Skyrim.ini"
+		printf '[Display]\r\niSize W=1280\r\n[MAIN]\r\nfGamma=1.0\r\nbSaveOnPause=0\r\nbSaveOnTravel=1\r\nbSaveOnWait=1\r\nbSaveOnRest=1\r\n[SaveGame]\r\nfAutosaveEveryXMins=15.0000\r\n' | tee "$sd/h/SkyrimPrefs.ini" > "$sd/v/SkyrimPrefs.ini"
+		echo one > "$sd/h/Saves/Save 1.ess"; echo two > "$sd/h/Saves/sub/b.ess"; echo vm > "$sd/v/Saves/Autosave1.ess"
+		_rig_stop() { echo "STOP $1" >> "$sd/stops"; }; : > "$sd/stops"; pass() { echo "PASS $1 ($2)"; }; fail() { echo "FAIL $1 ($2)"; }; warn() { echo "WARN $1 ($2)"; }; healed() { echo "HEAL $1"; }; lock_keepalive() { :; }; sleep() { :; }
+		dll_md5() { echo x; }; games_down() { return 0; }
+		_md5s_vm() { (cd "$V" && md5sum $INIS) | awk '{print $2, $1}' | tr -d '*'; }; _md5s_host() { (cd "$HOST_MYGAMES" && md5sum $INIS) | awk '{print $2, $1}' | tr -d '*'; }
+		_saves_vm() { (cd "$V/Saves" && find . -maxdepth 1 -type f -printf '%f\t%s\t%T@\n' | sort); }; _saves_sha_vm() { _sha_dir "$V/Saves"; }
+		vmscp() { local r=; [ "$1" = -r ] && { r=-r; shift; }; local a=${1/#"$VM_SSH:$VM_MYGAMES"/$V} c=${2/#"$VM_SSH:$VM_MYGAMES"/$V}; cp -p $r "$a" "$c"; }; }
+	o=$( (fake 1; smoke_backup; echo "ok=${BACKUP_OK:-}"; cat "$sd/stops") 2>&1 )
+	t "backup: both Saves folders copied whole, and the ini files" "$(grep -c '^PASS backup' <<<"$o") $(grep -o 'ok=.*' <<<"$o") $(grep -c STOP <<<"$o")" "2 ok=1 0"
+	t "... the copies are there, a subfolder's too" "$(cat "$sd/run1/backup/host/Saves/Save 1.ess" "$sd/run1/backup/host/Saves/sub/b.ess" "$sd/run1/backup/vm/Saves/Autosave1.ess" 2>/dev/null | tr '\n' ' ')" "one two vm "
+	case "$o" in *"host 2 files, VM 1,"*) echo "ok   ... counted, not named";; *) echo "FAIL ... counted: [$o]"; bad=1;; esac
+	o=$( (fake 2; _saves_fetch_vm() { mkdir -p "$1/Saves"; echo cut > "$1/Saves/Autosave1.ess"; }; smoke_backup; echo "ok=${BACKUP_OK:-}"; cat "$sd/stops") 2>&1 )
+	t "backup: a copy that differs stops the run, nothing changed" "$(grep -E '^(ok=|STOP)' <<<"$o" | tr '\n' ' ')" "ok= STOP no backup of the saves "
+	o=$( (fake 3; _saves_sha_vm() { :; }; smoke_backup; echo "ok=${BACKUP_OK:-}"; cat "$sd/stops") 2>&1 )
+	t "backup: no answer from the VM is not an empty folder: the run stops" "$(grep -E '^(ok=|STOP)' <<<"$o" | tr '\n' ' ')" "ok= STOP no backup of the saves "
+	o=$( (fake 4; rm -r "$V/Saves"; smoke_backup; echo "ok=${BACKUP_OK:-}"; cat "$sd/stops") 2>&1 )
+	t "backup: a machine with no Saves folder has nothing to copy" "$(grep -E '^(ok=|STOP)' <<<"$o" | tr '\n' ' ')" "ok=1 "
+	o=$( (fake 5; smoke_backup; autosaves_off; cat "$sd/stops"; for w in h v; do ini_get "$sd/$w/Skyrim.ini" SaveGame bDisableAutoSave; for k in Pause Wait Rest Travel; do ini_get "$sd/$w/SkyrimPrefs.ini" main bsaveon$k; done; ini_get "$sd/$w/SkyrimPrefs.ini" SaveGame fAutosaveEveryXMins; done | tr '\n' ' '; echo; grep -c $'\r$' "$sd/v/SkyrimPrefs.ini"; grep -vc $'\r$' "$sd/v/Skyrim.ini"; restore_ini "$A_OUT/backup"; cmp "$sd/v/SkyrimPrefs.ini" "$A_OUT/backup/vm/SkyrimPrefs.ini" && echo back) 2>&1 )
+	t "autosaves: off in both machines' files, the timer left alone" "$(grep '^1 0' <<<"$o")" "1 0 0 0 0 15.0000 1 0 0 0 0 15.0000 "
+	t "... the files' line ends kept" "$(grep -xE '[0-9]+' <<<"$o" | tr '\n' ' ')" "10 0 "
+	t "... and the restore puts them back byte for byte" "$(grep -c '^PASS restore' <<<"$o") $(grep -x back <<<"$o")" "2 back"
+	o=$( (fake 6; _ini_put() { [ "$1" = vm ] || cp "$3" "$HOST_MYGAMES/$2"; }; autosaves_off; cat "$sd/stops") 2>&1 )
+	t "autosaves: a file that does not read back stops the run" "$(grep -cE '^PASS' <<<"$o") $(grep STOP <<<"$o")" "0 STOP autosaves not off"
+	o=$( (fake 7; games_down() { return 1; }; RIG=$sd/none; wait_until() { return 1; }; autosaves_off; cat "$sd/stops"; cmp -s "$sd/h/SkyrimPrefs.ini" "$sd/v/SkyrimPrefs.ini" && grep -c 'bSaveOnWait=1' "$sd/h/SkyrimPrefs.ini") 2>&1 )
+	t "autosaves: a game that will not close stops the run, its files untouched" "$(grep STOP <<<"$o") $(tail -1 <<<"$o")" "STOP autosaves not off 1"
+	o=$( (fake 8; smoke_backup >/dev/null; echo new > "$V/Saves/Autosave2.ess"; echo longer > "$V/Saves/Autosave1.ess"; rm "$HOST_MYGAMES/Saves/Save 1.ess"; compare_saves "$A_OUT/backup"; ls "$V/Saves" | wc -l; ls "$HOST_MYGAMES/Saves") 2>&1 )
+	case "$o" in *"FAIL restore: the host's"*"0 new, 0 changed, 1 gone"*"WARN restore: the VM's"*"1 new, 1 changed, 0 gone"*) echo "ok   compare_saves: changed saves are reported in counts";; *) echo "FAIL compare_saves: [$o]"; bad=1;; esac
+	t "... no save named, none put back" "$(grep -c 'ess' <<<"$o") $(tail -2 <<<"$o" | tr -d ' ' | tr '\n' ' ')" "0 2 sub "
+	rm -rf "$sd"
+	t "the run turns autosaves off after the backup and before a game starts" "$(sed -n '/^if \[ $mode = run/,/^fi/p' "$me" | grep -oE '^	(smoke_backup|autosaves_off|running_host)' | tr -d '\t' | tr '\n' ' ')" "smoke_backup autosaves_off running_host "
 	grep -q 'a_log_to "$A_OUT/run.log"' "$me" && ! grep -qE '^[^#]*exec > >\(tee ' "$me" && echo "ok   the run's log goes through a_log_to (a tee Ctrl-C does not kill)" || { echo "FAIL the run's log does not go through a_log_to"; bad=1; }
 	o=$(env -u SKYRIMCOOP_SKIP_LOCK_CHECK SKYRIMCOOP_RIG_OWNER=someone bash "$me" --only see 2>&1); r=$?   # never a real run
 	t "a run without the rig's lock is refused" "$r" 2; case "$o" in *"nobody holds the rig"*) echo "ok   ... saying why";; *) echo "FAIL ... saying why: [$o]"; bad=1;; esac
+	t "run() ends any pause of the watch after each step it runs" "$(sed -n '/^	run() {/,/^	}/p' "$me" | grep -c '"step_$s"; down_resume')" 2
 	for s in $STEPS; do grep -q "\`$s\`" "$RIG/README.md" || { echo "FAIL README.md does not describe step $s"; bad=1; }; done
 	echo "ok   README.md names every step"
 	only=""; skip="see"; selected see && { echo "FAIL selected: a skipped step"; bad=1; } || echo "ok   selected: a skipped step is not run"

@@ -1,6 +1,8 @@
 #include "game/LocalPlayer.h"
 
 #include "FormIds.h"
+#include "game/Gear.h"
+#include "game/Water.h"
 
 #include <algorithm>
 #include <numbers>
@@ -103,6 +105,9 @@ namespace LocalPlayer
 		}
 		if (actorState && actorState->IsSwimming()) {
 			flags |= Protocol::kSwimming;
+			if (Water::Under(player, true)) {
+				flags |= Protocol::kUnderwater;  // its pitch is where it swims (Gait::DivePitch)
+			}
 		}
 		if (player->IsInMidair()) {
 			flags |= Protocol::kJumping;
@@ -151,7 +156,21 @@ namespace LocalPlayer
 			}
 		}
 		std::ranges::sort(looks.worn);  // the same gear says the same looks, whatever order the inventory holds it in
+		const auto hands = Gear::HandsOf(player);
+		looks.right = hands.right;
+		looks.left = hands.left;
+		looks.ammo = hands.ammo;
+		looks.voice = hands.voice;
+		looks.unnamed = hands.unnamed;
 		return looks;
+	}
+
+	std::optional<Gear::Hands> Hands()
+	{
+		if (!InWorld()) {
+			return std::nullopt;
+		}
+		return Gear::HandsOf(RE::PlayerCharacter::GetSingleton());
 	}
 
 	void NoteDefaultName()
@@ -209,8 +228,12 @@ namespace LocalPlayer
 		const bool hasSneak = player->GetGraphVariableBool("IsSneaking", sneaking);
 		float      graphSpeed = -1.0f;
 		const bool hasSpeed = player->GetGraphVariableFloat("Speed", graphSpeed);
-		return std::format("cell={:08X} world={:08X} pos=({:.0f},{:.0f},{:.0f}) heading={:.3f} speed={:.0f} graphSpeed={} dir={} pitch={} flags={:#04x} graphSprint={} graphSneak={} menus={}",
+		// Why a sprint does not start: the sprint button's toggle (+7B3B40 flips it; +761490 clears it with the stick not
+		// forward or with no stamina), and the stamina.
+		const bool  asked = player->GetPlayerFlags().isSprinting;
+		const float stamina = player->AsActorValueOwner()->GetActorValue(RE::ActorValue::kStamina);
+		return std::format("cell={:08X} world={:08X} pos=({:.0f},{:.0f},{:.0f}) heading={:.3f} speed={:.0f} graphSpeed={} dir={} pitch={} flags={:#04x} graphSprint={} graphSneak={} sprintAsked={} stamina={:.0f} menus={}",
 			state->cell, state->worldspace, state->x, state->y, state->z, state->heading, state->speed, hasSpeed ? std::format("{:.0f}", graphSpeed) : "none",
-			state->direction, state->pitch, state->flags, hasSprint ? (sprinting ? "1" : "0") : "none", hasSneak ? (sneaking ? "1" : "0") : "none", OpenMenus());
+			state->direction, state->pitch, state->flags, hasSprint ? (sprinting ? "1" : "0") : "none", hasSneak ? (sneaking ? "1" : "0") : "none", asked ? 1 : 0, stamina, OpenMenus());
 	}
 }

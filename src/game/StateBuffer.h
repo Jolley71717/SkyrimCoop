@@ -40,6 +40,8 @@ namespace StateBuffer
 	constexpr float            EXTRAPOLATE_FROM = 10.0f;
 	// No state for this long: nothing to draw (the friend is on a loading screen, or gone).
 	constexpr auto             STALE_AFTER = 5s;
+	// The stretch of path its velocity is read over: one state's step, so a frame's jitter doesn't show.
+	constexpr auto             PATH_SPAN = 50ms;
 	constexpr std::size_t      MAX_SNAPSHOTS = 32;
 
 	// The short way round from one heading to another, radians, in (-pi, pi].
@@ -179,10 +181,24 @@ namespace StateBuffer
 			return out;
 		}
 
+		// How fast its path goes at a_now, units a second: where it is drawn then less where it was PATH_SPAN before. None standing,
+		// across a door, or faster than anyone runs (a jump).
+		[[nodiscard]] std::array<float, 3> PathVelocity(Clock::time_point a_now) const
+		{
+			const auto from = Sample(a_now - PATH_SPAN);
+			const auto to = Sample(a_now);
+			if (!from || !to || to->held || from->state.cell != to->state.cell || from->state.worldspace != to->state.worldspace) {
+				return {};
+			}
+			const float                span = std::chrono::duration<float>(PATH_SPAN).count();
+			const std::array<float, 3> v{ (to->state.x - from->state.x) / span, (to->state.y - from->state.y) / span, (to->state.z - from->state.z) / span };
+			return v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > EXTRAPOLATE_SPEED * EXTRAPOLATE_SPEED ? std::array<float, 3>{} : v;
+		}
+
 		// Drops states too old to be drawn again (all but the two either side of the drawn time).
 		void Frame(Clock::time_point a_now)
 		{
-			const auto drawn = a_now - Delay();
+			const auto drawn = a_now - Delay() - PATH_SPAN;  // PathVelocity looks that far back
 			while (snapshots.size() > 2 && snapshots[1].stamp < drawn) {
 				snapshots.pop_front();
 			}

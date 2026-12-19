@@ -1,0 +1,489 @@
+#pragma once
+
+#include "Protocol.h"
+
+#include <chrono>
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+#include <string_view>
+#include <vector>
+
+// Riding, the rules (docs/DESIGN.md, "Riding"; the game's side is src/game/Riding.cpp, the server's common/RideBook.h).
+// A game says who of its own rides what: its player, and each NPC it runs. Every other game seats the actor that shows
+// that rider (a friend's stand-in, a copy of the NPC) on the actor that shows the mount (its copy of the horse) through
+// the engine's own way onto a mount, so the engine carries the rider in the saddle and plays the getting on and off:
+// - Seat: a rider that should be on a mount and is not is put on in rounds: the mount activated by the rider (what the
+//   game does when a player presses the button on a horse), the console's activate a moment later if that did not take
+//   (both with the mount's activation unblocked); each round waits for the rider's and the mount's 3D, and 3 rounds 5 s
+//   apart are tried before it is given up (said in `ride`). One on another mount, or on one it should not be on, is got
+//   off.
+// - Saddle: a seated rider far from its saddle is first finished onto it by the engine's quick put-on (which takes no
+//   mount: it finishes the mount the rider's interaction names, so it is no way onto a mount for a rider that has none),
+//   then put back on it by the update hook if that did not take.
+// - Handover: an NPC's ride said by a game that no longer runs it is kept as it is for a moment, while its new runner
+//   says it again (the same ride, or its end), so a copy is not pulled off its horse at every handover.
+// - Ours: what our player and the NPCs we run ride, said again only when it changes.
+// No game here: tests/RideTests.cpp.
+namespace RideRules
+{
+	using Clock = std::chrono::steady_clock;
+	using namespace std::chrono_literals;
+
+	// A round starts once rider and mount have had their 3D this long (a seat on a skeleton still loading does not hold).
+	inline constexpr auto READY_AFTER = 1s;
+	// In a round: the console's activate this long after the first try, and the round over this long after it began.
+	inline constexpr auto CONSOLE_AFTER = 2s;
+	inline constexpr auto ROUND_LENGTH = 6s;
+	inline constexpr auto ROUND_GAP = 5s;
+	inline constexpr int  MAX_ROUNDS = 3;
+	// A rider is got off no more often than this (the engine's getting off takes a moment to show).
+	inline constexpr auto DISMOUNT_EVERY = 1s;
+	// A seated rider this far from its mount (units, the two positions apart) for SADDLE_HOLD_AFTER is finished onto its
+	// saddle (the quick put-on), and if still far SADDLE_HOLD_AFTER later, put back on it by the update hook, each second
+	// it stays far: the engine carries a rider it seated, but not always one whose AI never runs. The rig's ride step
+	// fails a ride in which either was needed.
+	inline constexpr float SADDLE_FAR = 150.0f;
+	inline constexpr auto  SADDLE_HOLD_AFTER = 1s;
+	// An NPC's ride said by a game that no longer runs it is kept this long for its new runner to say it again.
+	inline constexpr auto HANDOVER_WAIT = 3s;
+
+	// What the engine says of one rider this game shows (a stand-in, a copy) and the mount it should be on.
+	struct SeatFacts
+	{
+		bool wanted = false;     // its player or runner says it rides, on a mount this game shows
+		bool ready = false;      // rider and mount are here with their 3D, for READY_AFTER
+		bool onWanted = false;   // the engine has it on that mount
+		bool onOther = false;    // the engine has it on another mount, or on one while it should be on foot
+		bool busy = false;       // the engine is getting it on or off now: wait
+	};
+
+	enum class Act : std::uint8_t
+	{
+		kNone,
+		kActivate,  // the mount activated by the rider (TESObjectREFR::ActivateRef)
+		kConsole,   // the console's `<mount>.activate <rider>`
+		kQuick,     // the engine's quick put-on (Actor::PutActorOnMountQuick): a seated rider finished onto its saddle
+		kDismount,  // off whatever it is on (Actor::StopInteractingQuick)
+		kHold,      // a seated rider put back on its saddle (placed where its mount is)
+	};
+
+	[[nodiscard]] constexpr std::string_view ActName(Act a_act)
+	{
+		switch (a_act) {
+		case Act::kNone:
+			return "none";
+		case Act::kActivate:
+			return "activate";
+		case Act::kConsole:
+			return "console";
+		case Act::kQuick:
+			return "quick";
+		case Act::kDismount:
+			return "dismount";
+		case Act::kHold:
+			return "hold";
+		}
+		return "?";
+	}
+
+	// One rider's seat: what to do each tick to have it where its player or runner says it is.
+	//
+	// Boarding: wanted on a mount here, not on it yet, and a round of tries under way or the engine getting it on or off.
+	// A boarding rider is left to the engine as a seated one is (not placed where its friend is): its friend in the saddle
+	// is about 128 u above the ground, and a stand-in put there falls, is in a jump when the next try comes, and is put up
+	// there again each time the movement drive finds it below its path (the f6 run: 15 s of that after a save re-made it).
+	class Seat
+	{
+	public:
+		Act Step(const SeatFacts& a_facts, Clock::time_point a_now)
+		{
+			const auto act = Next(a_facts, a_now);
+			boarding = a_facts.wanted && !seated && !givenUp && (a_facts.busy || roundStart.has_value());
+			return act;
+		}
+
+		[[nodiscard]] bool Seated() const { return seated; }
+		[[nodiscard]] bool Boarding() const { return boarding; }
+		[[nodiscard]] bool GivenUp() const { return givenUp; }
+		[[nodiscard]] int  Rounds() const { return rounds; }
+		[[nodiscard]] Act  LastTried() const { return tried; }
+		[[nodiscard]] Act  SeatedBy() const { return seatedBy; }  // the last try before it was seen seated (none: it was on already)
+		[[nodiscard]] std::uint32_t Dismounts() const { return dismounts; }
+
+	private:
+		Act Next(const SeatFacts& a_facts, Clock::time_point a_now)
+		{
+			seated = a_facts.wanted && a_facts.onWanted;
+			if (a_facts.onOther || (!a_facts.wanted && a_facts.onWanted)) {
+				Reset();
+				if (a_facts.busy || (lastDismount && a_now - *lastDismount < DISMOUNT_EVERY)) {
+					return Act::kNone;
+				}
+				lastDismount = a_now;
+				++dismounts;
+				return Act::kDismount;
+			}
+			if (!a_facts.wanted) {
+				Reset();
+				givenUp = false;
+				rounds = 0;
+				return Act::kNone;
+			}
+			if (seated) {
+				if (!seatedSince) {
+					seatedSince = a_now;
+					seatedBy = tried;
+				}
+				Reset();
+				rounds = 0;
+				givenUp = false;
+				return Act::kNone;
+			}
+			seatedSince.reset();
+			if (!a_facts.ready || a_facts.busy || givenUp) {
+				return Act::kNone;
+			}
+			if (!roundStart) {
+				if (nextRound && a_now < *nextRound) {
+					return Act::kNone;
+				}
+				roundStart = a_now;
+				step = 1;
+				return Tried(Act::kActivate);
+			}
+			const auto in = a_now - *roundStart;
+			if (step == 1 && in >= CONSOLE_AFTER) {
+				step = 2;
+				return Tried(Act::kConsole);
+			}
+			if (in >= ROUND_LENGTH) {
+				roundStart.reset();
+				step = 0;
+				++rounds;
+				if (rounds >= MAX_ROUNDS) {
+					givenUp = true;
+				} else {
+					nextRound = a_now + ROUND_GAP;
+				}
+			}
+			return Act::kNone;
+		}
+
+		Act Tried(Act a_act)
+		{
+			tried = a_act;
+			return a_act;
+		}
+		void Reset()
+		{
+			roundStart.reset();
+			nextRound.reset();
+			step = 0;
+		}
+
+		bool                             seated = false;
+		bool                             boarding = false;
+		bool                             givenUp = false;
+		int                              rounds = 0;
+		int                              step = 0;
+		std::optional<Clock::time_point> roundStart;
+		std::optional<Clock::time_point> nextRound;
+		std::optional<Clock::time_point> lastDismount;
+		std::optional<Clock::time_point> seatedSince;
+		Act                              tried = Act::kNone;
+		Act                              seatedBy = Act::kNone;
+		std::uint32_t                    dismounts = 0;
+	};
+
+	// A seated rider far from its saddle: SADDLE_FAR from its mount for SADDLE_HOLD_AFTER, it is finished onto it by the
+	// engine (kQuick), once in each far stretch; still far SADDLE_HOLD_AFTER later, put back on it (kHold), and again
+	// each SADDLE_HOLD_AFTER it stays far. Near again: a new stretch.
+	class SaddleWatch
+	{
+	public:
+		Act Step(float a_gap, Clock::time_point a_now)
+		{
+			if (!(a_gap > SADDLE_FAR)) {
+				farSince.reset();
+				finished = false;
+				return Act::kNone;
+			}
+			farSince = farSince.value_or(a_now);
+			if (a_now - *farSince < SADDLE_HOLD_AFTER) {
+				return Act::kNone;
+			}
+			farSince = a_now;  // the next try a second on
+			if (!finished) {
+				finished = true;
+				++quicks;
+				return Act::kQuick;
+			}
+			++holds;
+			return Act::kHold;
+		}
+		[[nodiscard]] std::uint64_t Quicks() const { return quicks; }
+		[[nodiscard]] std::uint64_t Holds() const { return holds; }
+
+	private:
+		std::optional<Clock::time_point> farSince;
+		bool                             finished = false;
+		std::uint64_t                    quicks = 0;
+		std::uint64_t                    holds = 0;
+	};
+
+	// An NPC's ride kept while its runner changes (HANDOVER_WAIT): a_stale, the ride was said by a game that does not run
+	// the NPC now (as this game was told). True while it is kept as it is (nothing tried on the rider); false once it is
+	// not stale, or stale for HANDOVER_WAIT (no longer believed: its rider is got off).
+	class Handover
+	{
+	public:
+		bool Holds(bool a_stale, Clock::time_point a_now)
+		{
+			if (!a_stale) {
+				staleSince.reset();
+				return false;
+			}
+			staleSince = staleSince.value_or(a_now);
+			return a_now - *staleSince < HANDOVER_WAIT;
+		}
+
+	private:
+		std::optional<Clock::time_point> staleSince;
+	};
+
+	// Who of ours rides, as this game said it last: each change is said once (an end too, of a ride it said began).
+	// Rider: Protocol::Ride's player (ours) or an NPC key.
+	class Said
+	{
+	public:
+		struct Rider
+		{
+			std::uint32_t    player = 0;
+			Protocol::NpcKey npc;
+			auto operator<=>(const Rider&) const = default;
+		};
+
+		// a_now: every rider of ours and what it rides now (mount id 0: on foot, or on a mount that is shared with no
+		// game). Returns the rides to send: each that began or changed mount, and the end of each said before and not on
+		// now (gone from the list, or on foot).
+		std::vector<Protocol::Ride> Changes(const std::map<Rider, Protocol::NpcKey>& a_now)
+		{
+			std::vector<Protocol::Ride> out;
+			for (const auto& [rider, mount] : a_now) {
+				const auto said = mounts.find(rider);
+				if (mount.id == 0) {
+					continue;
+				}
+				if (said != mounts.end() && said->second == mount) {
+					continue;
+				}
+				mounts[rider] = mount;
+				out.push_back(Protocol::Ride{ .player = rider.player, .rider = rider.npc, .mount = mount, .on = true });
+			}
+			// Handed to us on a horse another game said it rode, and on foot here: its end, said once.
+			for (const auto& rider : handed) {
+				if (!mounts.contains(rider)) {
+					out.push_back(Protocol::Ride{ .player = rider.player, .rider = rider.npc, .mount = {}, .on = false });
+				}
+			}
+			handed.clear();
+			for (auto it = mounts.begin(); it != mounts.end();) {
+				const auto now = a_now.find(it->first);
+				if (now == a_now.end() || now->second.id == 0) {
+					out.push_back(Protocol::Ride{ .player = it->first.player, .rider = it->first.npc, .mount = {}, .on = false });
+					it = mounts.erase(it);
+				} else {
+					++it;
+				}
+			}
+			return out;
+		}
+
+		// An NPC handed to this game that another game said rides: the next Changes says what it rides here, even on
+		// foot (its end), so the session hears it from its new runner. On a mount here it is said as any new ride is.
+		void HandedOver(const Rider& a_rider) { handed.insert(a_rider); }
+
+		// A new session, or a world gone: nothing said yet (an NPC handed to another game is said by that game).
+		void Forget(const Rider& a_rider) { mounts.erase(a_rider); }
+		void Clear()
+		{
+			mounts.clear();
+			handed.clear();
+		}
+		[[nodiscard]] std::size_t Count() const { return mounts.size(); }
+		[[nodiscard]] const std::map<Rider, Protocol::NpcKey>& Mounts() const { return mounts; }
+
+	private:
+		std::map<Rider, Protocol::NpcKey> mounts;
+		std::set<Rider>                   handed;
+	};
+
+	// ---- An actor leaving the world while in a ride ----
+	//
+	// The engine does not get a rider off a mount that is disabled or deleted: our player stays in the saddle of a horse
+	// with no AI process left, the camera's target still that horse (PlayerCamera::SetMountCamera, +8F9AA0, sets the
+	// target to the mount), and the next time the third-person camera's free rotation ends
+	// (ThirdPersonState::SetFreeRotationMode, +8FDB50, AE 50904, from PlayerCamera::Update +8F8680) it turns that horse
+	// (Actor::SetHeading, +693050, AE 37611), which, for a mount whose rider is the player, writes the heading into the
+	// mount's process (+723430, AE 39879) and reads a null one: the crash the rig saw 100 s after its console deleted the
+	// horse the host rode. So nothing of ours leaves the world while our player rides it.
+	//
+	// Leave: an actor this game sends out of the world (a stand-in, a copy of a spawn: RemotePlayers' graveyard) is
+	// disabled only once it is in no ride. Our player on it: got off the game's own way (Actor::Dismount, +6AC260, AE
+	// 37906, the Papyrus Actor.Dismount's body: the dismount package and animation on both, the camera back through the
+	// engine's own end of the ride), asked again every LEAVE_ASK_EVERY while the engine refuses (no room to get off, a
+	// jump), and waited for however long it takes: never quick (StopInteractingQuick ends the interaction; that it also ends the
+	// camera's horse mode is not shown). A stand-in or a copy on it, or it on a mount: the engine's quick end (StopInteractingQuick,
+	// +6D2A40, AE 38697), asked again each LEAVE_ASK_EVERY, and after LEAVE_WAIT_OTHERS it goes anyway (no camera of ours
+	// reads either of them; as before this rule). While the engine gets anyone on or off, it waits.
+	inline constexpr auto LEAVE_ASK_EVERY = 3s;
+	inline constexpr auto LEAVE_WAIT_OTHERS = 5s;
+	// Our player still on it this long: the log says so once (it stays in the world until our player is off).
+	inline constexpr auto LEAVE_STUCK = 15s;
+
+	struct LeaveFacts
+	{
+		bool ourPlayer = false;  // our player rides it
+		bool other = false;      // it rides a mount, or another actor (a stand-in, a copy, an NPC) rides it
+		bool busy = false;       // the engine is getting it, or its rider, on or off now
+	};
+
+	enum class LeaveAct : std::uint8_t
+	{
+		kGo,        // in no ride (or its other rider's wait is over): on its way out
+		kWait,      // not yet
+		kDismount,  // our player off it, the game's way (Actor::Dismount)
+		kQuick,     // off its mount, or its rider off it, at once (Actor::StopInteractingQuick)
+	};
+
+	[[nodiscard]] constexpr std::string_view LeaveActName(LeaveAct a_act)
+	{
+		switch (a_act) {
+		case LeaveAct::kGo:
+			return "go";
+		case LeaveAct::kWait:
+			return "wait";
+		case LeaveAct::kDismount:
+			return "dismount";
+		case LeaveAct::kQuick:
+			return "quick";
+		}
+		return "?";
+	}
+
+	class Leave
+	{
+	public:
+		LeaveAct Step(const LeaveFacts& a_facts, Clock::time_point a_now)
+		{
+			ourPlayer = a_facts.ourPlayer;
+			if (!a_facts.ourPlayer && !a_facts.other) {
+				return LeaveAct::kGo;
+			}
+			since = since.value_or(a_now);
+			if (!a_facts.ourPlayer && a_now - *since >= LEAVE_WAIT_OTHERS) {
+				return LeaveAct::kGo;
+			}
+			if (a_facts.busy) {
+				return LeaveAct::kWait;
+			}
+			if (asked && a_now - *asked < LEAVE_ASK_EVERY) {
+				return LeaveAct::kWait;
+			}
+			asked = a_now;
+			++asks;
+			return a_facts.ourPlayer ? LeaveAct::kDismount : LeaveAct::kQuick;
+		}
+
+		// Our player on it for LEAVE_STUCK since it was sent out: true once (the log says so).
+		[[nodiscard]] bool TellStuck(const LeaveFacts& a_facts, Clock::time_point a_now)
+		{
+			if (told || !a_facts.ourPlayer || !since || a_now - *since < LEAVE_STUCK) {
+				return false;
+			}
+			told = true;
+			return true;
+		}
+
+		[[nodiscard]] bool          Waited() const { return since.has_value(); }  // it was in a ride when sent out, or since
+		[[nodiscard]] std::uint32_t Asks() const { return asks; }
+		// Our player was on it at the last step (its AI is left running meanwhile).
+		[[nodiscard]] bool OurPlayer() const { return ourPlayer; }
+
+	private:
+		bool                             ourPlayer = false;
+		std::optional<Clock::time_point> since;
+		std::optional<Clock::time_point> asked;
+		std::uint32_t                    asks = 0;
+		bool                             told = false;
+	};
+
+	// LostMount: our player's mount taken out of the world by anything else (a script, a quest, the console, a friend's
+	// use): seen disabled or deleted while our player is still on it. The game's own way off (Actor::Dismount) is tried
+	// while the mount still has its AI process (Dismount reads it only behind its own null checks, but the engine's way off
+	// plays on both), every LEAVE_ASK_EVERY, LOST_TRIES times. A mount with no process left, or still refused after those
+	// tries: nothing the game offers gets our player off safely (StopInteractingQuick's end of the ride reads the mount's
+	// movement controller, +73CD00, and is not shown to end the camera's horse mode): the log says so once, nothing done.
+	inline constexpr int LOST_TRIES = 5;
+
+	struct LostFacts
+	{
+		bool aboard = false;      // our player is on a mount
+		bool gone = false;        // that mount is disabled or deleted
+		bool hasProcess = false;  // and still has its AI process
+		bool busy = false;        // the engine is getting our player on or off now
+	};
+
+	enum class LostAct : std::uint8_t
+	{
+		kNone,
+		kDismount,  // Actor::Dismount on our player
+		kCannot,    // no safe way off: said once
+	};
+
+	class LostMount
+	{
+	public:
+		LostAct Step(const LostFacts& a_facts, Clock::time_point a_now)
+		{
+			if (!a_facts.aboard || !a_facts.gone) {
+				*this = {};
+				return LostAct::kNone;
+			}
+			if (a_facts.busy) {
+				return LostAct::kNone;
+			}
+			if (!a_facts.hasProcess || tries >= LOST_TRIES) {
+				if (told) {
+					return LostAct::kNone;
+				}
+				told = true;
+				return LostAct::kCannot;
+			}
+			if (asked && a_now - *asked < LEAVE_ASK_EVERY) {
+				return LostAct::kNone;
+			}
+			asked = a_now;
+			++tries;
+			return LostAct::kDismount;
+		}
+		[[nodiscard]] int Tries() const { return tries; }
+
+	private:
+		std::optional<Clock::time_point> asked;
+		int                              tries = 0;
+		bool                             told = false;
+	};
+
+	// A ride a friend's game says, as this game takes it: a player's only from that player, an NPC's only from the game
+	// that runs it now (a_runner: who this game was told runs it; 0 nobody).
+	[[nodiscard]] inline bool Believed(const Protocol::Ride& a_ride, std::uint32_t a_sender, std::uint32_t a_runner)
+	{
+		if (a_ride.player != 0) {
+			return a_sender == 0 || a_ride.player == a_sender;
+		}
+		return a_sender == 0 || a_runner == a_sender;
+	}
+}

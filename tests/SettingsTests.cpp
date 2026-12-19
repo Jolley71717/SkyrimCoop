@@ -40,7 +40,10 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"sLanguage = pt-br\n"
 		"sLogLevel = debug\n"
 		"bRunInBackground = false\n"
+		"bShareMap = false\n"
+		"iFollowKey = 34\n"
 		"bDevChannel = true\n"
+		"iKeyMenu = 0\n"
 		"iDevChannelPort = 7795\n";
 	std::vector<std::string> notes;
 	const auto               values = Settings::Parse(text, &notes);
@@ -58,7 +61,14 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(!values.runInBackground);
 	CHECK(values.devChannel);
 	CHECK(values.devChannelPort == 7795);
+	CHECK(values.menuKey == 0);
 	CHECK(Settings::Parse("").runInBackground);  // on unless the player turns it off
+	CHECK(!values.shareMap);
+	CHECK(values.followKey == 34u);
+	CHECK(Settings::Parse("").followKey == 0x41u);  // F7
+	CHECK(Settings::Parse("iFollowKey = 0").followKey == 0u);
+	CHECK(Settings::Parse("iFollowKey = 300").followKey == 0x41u);
+	CHECK(Settings::Parse("").shareMap);  // on unless the player turns it off
 }
 
 TEST("settings: a value that can't be used keeps the default and is said, without the password")

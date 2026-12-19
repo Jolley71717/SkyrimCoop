@@ -21,7 +21,7 @@ Nothing here has been run in a game. The "Skyrim equivalent" entries name classe
 | `src/game/` (everything that touches the game) | 137,400 | four stubs, about 170 lines; all of it is to be redone |
 | `server/`, `bot/` | 930 | about 330, cut down to the small protocol |
 | `tests/` | 120,300 | about 2,900: the tests of everything carried |
-| `ui/` (the in-game menu, Flash) | | nothing yet |
+| `ui/` (the in-game menu, Flash) | | none needed: the plugin draws the menu itself (MENU.md) |
 | `tools/`, `.github/`, `dist/`, docs | | packaging, promotion, hooks and all workflows carried; the first test's rig scripts written new (`tools/rig/`, below) |
 
 ## `common/`: no game, no Windows
@@ -106,7 +106,7 @@ The four parts the plugin's start-up already calls are stubs with an interface:
 
 The first stand-in is written ([DESIGN.md](DESIGN.md), "Players"): the idea of F4Multiplayer's `Puppets` (the Character class's actor update hooked, a stand-in placed and run with the no-AI update, its graph driven), written new for Skyrim. Its base is a character-creation preset of the friend's race and sex, not a copy of their base; `src/game/Gait.h` (new, unit-tested) says which of the graph's events start and stop its movement. The save guard ([DESIGN.md](DESIGN.md), "Nothing of the session in a save") is new: F4Multiplayer's `SaveGuard` drops records from the engine's change map, which CommonLibSSE-NG does not lay out.
 
-The rig's virtual gamepad, `src/game/VirtualPad.cpp`, is carried from F4Multiplayer commit a7bddd24b without its muting of the desktop's keyboard and mouse; `src/game/PadPlan.h` is carried as is but for one variable renamed (`near`, a Windows macro, is `slowAt`). `src/game/Console` runs console commands for the rig's `console` command.
+The rig's virtual gamepad, `src/game/VirtualPad.cpp`, is carried from F4Multiplayer commit a7bddd24b without its muting of the desktop's keyboard and mouse; `src/game/PadPlan.h` is carried as is but for one variable renamed (`near`, a Windows macro, is `slowAt`). The scripted keyboard and mouse, `src/game/VirtualKeys.cpp` and `KeysPlan.h` (the `keys` command), are new: the polls of the game's keyboard and mouse devices are hooked and our events added to the game's own input queue. F4Multiplayer's `key`, `mouse` and `click` go through Windows' input instead and need the window in front, so they are not carried. `src/game/Console` runs console commands for the rig's `console` command.
 
 ### The rest, by system
 
@@ -121,11 +121,11 @@ The rig's virtual gamepad, `src/game/VirtualPad.cpp`, is carried from F4Multipla
 | Time and weather (`WorldClock`, `GameClock`, `ClockMath`) | 300 | with changes, phase 4 | `Calendar`, `Sky`. |
 | Quests (`QuestSync`, `StageRules`, `StageLog`, `QuestFilter`, `QuestStageLayout`, `QuestStart*`, `QuestActors`, `QuestRewards`, `RewardLines`) | 17,500 | redo, phase 5 | `TESQuest` stages and objectives, `TESQuestStageEvent`, aliases (`BGSRefAlias`). `StageRules.h` alone is 10,200 lines of knowledge about Fallout 4's quests, one quest at a time; Skyrim needs its own, built from an audit of its quests. |
 | Radiant quests and placed scenes (`RadiantSync`, `RadiantRules`, `PlacedScenes`, `SceneHold`) | 6,000 | redo, phase 5 | The story manager (`BGSStoryManager`) and scenes (`BGSScene`). Skyrim leans on radiant quests more than Fallout 4 does. |
-| Dialogue and voice lines (`Conversations`, `Dialogue`, `StrandedDialogue`, `Line*`, `SubtitleTime`) | 1,900 | redo, phase 5 | Skyrim's dialogue menu and topic system (`MenuTopicManager`), which stops time for the speaker only in some cases. |
+| Dialogue and voice lines (`Conversations`, `Dialogue`, `StrandedDialogue`, `Line*`, `SubtitleTime`) | 1,900 | redo, phase 5; begun: a line shared and heard, one talker per NPC (DESIGN.md, "Conversations"), with `LineSounds` and `SubtitleTime` carried | Skyrim's dialogue menu and topic system (`MenuTopicManager`, `TESTopicInfoEvent`), the speaker's subtitle (`HighProcessData::voiceSubtitle`) and the game's subtitle list (`SubtitleManager`). Scenes and NPC-to-NPC talk are not yet. |
 | Companions (`Companions`, `CompanionRules`) | 850 | redo, later | Followers: a faction and a quest alias rather than Fallout 4's companion system. |
 | Settlements and the workshop (`WorkshopSync`, `SharedWorkshop`, `Workshop*`, `ResourceMirror`, `Settler*`, `SettlementAttacks`, `SupplyLines`, `RemoteEdits`) | 19,000 | not needed | Skyrim has no workshop mode. Hearthfire's houses are built through scripted menus; if they are ever shared, it is a quest-and-object problem, not this code. |
 | Party, the menu, the HUD, the map (`Party`, `Ui*`, `Menu*`, `Compass`, `FriendMap*`, `MapShare`, `Hud`, `Hotkeys`, `KillFeed`, `PingRules`) | 9,000 | redo, later | Skyrim's menus are Scaleform with ActionScript 2 (Fallout 4's are ActionScript 3), reached through `UI` and `IMenu`. Party rules and ping rules are game-free and carry. |
-| Scripted input for the rig (`VirtualPad`, `PadPlan`, `InjectInput`, `InputGate`, `KeyWatch`, `MouseCapture`, `WindowFocus`) | 1,800 | with changes, phase 1 | Mostly Windows input, little game. The rig needs it before phase 2's proofs. `PadPlan.h` (the virtual gamepad's state, its command and the walkto steering; game-free) is carried from commit a7bddd24b with its tests, only its button comments changed for Skyrim's layout. |
+| Scripted input for the rig (`VirtualPad`, `PadPlan`, `InjectInput`, `InputGate`, `KeyWatch`, `MouseCapture`, `WindowFocus`) | 1,800 | with changes, phase 1 | Mostly Windows input, little game. The rig needs it before phase 2's proofs. `PadPlan.h` (the virtual gamepad's state, its command and the walkto steering; game-free) is carried from commit a7bddd24b with its tests, only its button comments changed for Skyrim's layout. `KeysPlan.h` and `VirtualKeys` do the keys and the mouse (what `InjectInput` and the Windows input commands did). `PathPlan.h` and `PathTo` (the `pathto` command: our player walked on the navmesh by the engine, AI-driven on a Travel package made at run time) are cut down from Fallout 4's friend bot (`FriendBot`, `FriendBotPlan.h`): one walk to one target, with its key watch for the person at the PC. Not carried: `InputGate` (muting the real keyboard and mouse), `KeyWatch`, `MouseCapture`, `WindowFocus`. |
 | Voice chat (`Voice`, `VoiceGate`, `VoicePath`, `VoiceRamp`) | 570 | with changes, later | Steam voice; game-free apart from where the sound plays. |
 | Saves (`SaveGuard`, `SaveStrays`, `SavedCopies`, `SavedScraps`, `SaveLoadHold`, `AutoSave`, `AutoSaveRules`) | 3,300 | redo, phase 4 | Keeping stand-ins and other session-only things out of the save, and holding the session across a load. SKSE's serialization interface is the co-save; `BGSSaveLoadManager` is the game's. The rules carry; the engine side is new. |
 | Engine guards and watches (`HavokGuard`, `HavokNan`, `TextureWait`, `FastLoad*`, `Fade*`, `Gpu*`, `Frame*` watch and stats, `Perf`, `MemoryLounger`, `LoungerRescue`) | 6,000 | redo, as needed | Each one is the fix for a Fallout 4 crash or stall found in testing. Skyrim will have its own; none is ported ahead of the problem it answers. |
@@ -152,7 +152,7 @@ Not carried yet:
 
 ## The menu (`ui/`)
 
-F4Multiplayer's menu is Flash, built from ActionScript 3 source by an open-source compiler in its workflows; no compiled file is committed. Skyrim's menus use ActionScript 2, which needs a different open-source compiler. Nothing is carried; the rule (source only, built by the workflows, vetted like code) is. `.github/scripts/vet.py` still knows the ActionScript 3 toolchain and does nothing with it here.
+F4Multiplayer's menu is Flash, built from ActionScript 3 source by an open-source compiler in its workflows; no compiled file is committed. Skyrim's menus use ActionScript 2, which needs a different open-source compiler. Nothing is carried but the layout and the rule (source only, no compiled file committed): the plugin draws the menu itself on an empty movie the build writes ([MENU.md](MENU.md)). `.github/scripts/vet.py` still knows the ActionScript 3 toolchain and does nothing with it here.
 
 ## Tools
 

@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -429,7 +430,24 @@ namespace PadPlan
 		float turnFull = 60.0f;    // degrees off the target's bearing at which the right stick is pushed all the way
 		float turnMax = 0.6f;      // the right stick's furthest push
 		float turnDeadband = 3.0f; // degrees: closer to the bearing than this, no turn
+		float turnLeast = 0.32f;   // the right stick's smallest push: past the game's own dead zone (TurnPush)
 	};
+
+	// The right stick's push for a turn a_offDegrees off (+ right, or up). The game reads no turn from a thumb inside its
+	// dead zone: the pad's poll (Skyrim SE 1.7.104 +E7ADA0) scales each thumb through +CFBBF0 with fRThumbDeadzone:Controls
+	// (0.25) and fRThumbDeadzoneMax (0.97). A push in proportion to the miss, as before, was dead under 25 degrees: a
+	// walkto left its player up to 30 degrees off its path the whole way (dir 234 to 245 on the rig), the left stick doing
+	// the rest sideways, and a lookat left the camera as far off. So any turn past the dead band starts at turnLeast and
+	// grows to turnMax at turnFull: within a few degrees of the bearing it still turns, slowly.
+	inline float TurnPush(float a_offDegrees, const SteerSettings& a_settings)
+	{
+		const float size = std::abs(a_offDegrees);
+		if (!(size > a_settings.turnDeadband)) {
+			return 0.0f;
+		}
+		const float push = a_settings.turnLeast + (a_settings.turnMax - a_settings.turnLeast) * std::clamp(size / a_settings.turnFull, 0.0f, 1.0f);
+		return a_offDegrees < 0.0f ? -push : push;
+	}
 
 	// One frame's sticks toward a target: the left stick pushes toward it as the player faces now (so a heading that is
 	// off still moves straight at it), and the right stick turns the player to face it, as a hand on a pad would.
@@ -447,10 +465,77 @@ namespace PadPlan
 		const float r = off / TO_DEGREES;
 		out.leftX = std::sin(r) * push;
 		out.leftY = std::cos(r) * push;
-		if (std::abs(off) > a_settings.turnDeadband) {
-			out.rightX = std::clamp(off / a_settings.turnFull, -1.0f, 1.0f) * a_settings.turnMax;
-		}
+		out.rightX = TurnPush(off, a_settings);
 		return out;
+	}
+
+	// The right stick alone toward a target, for one who stands and watches it: a_yawDegrees is the way the camera looks.
+	inline float Look(float a_dx, float a_dy, float a_yawDegrees, const SteerSettings& a_settings)
+	{
+		if (a_dx == 0.0f && a_dy == 0.0f) {
+			return 0.0f;
+		}
+		return TurnPush(AngleDiff(Bearing(a_dx, a_dy), a_yawDegrees), a_settings);
+	}
+
+	// ---- lookat ... aim: the camera's pitch as well, so the crosshair (where the player's spells and blows go) is on it ----
+
+	// How high over a target's feet `lookat <ref> aim` looks: a person's chest (a grown person stands about 128 u).
+	inline constexpr float AIM_HEIGHT = 80.0f;
+
+	// The pitch, degrees up (+) or down (-), of a look along a_flat on the ground's plane and a_dz up.
+	inline float PitchTo(float a_flat, float a_dz) { return std::atan2(a_dz, a_flat) * TO_DEGREES; }
+
+	// The pitch of a forward vector whose upward part is a_forwardZ (of length 1).
+	inline float PitchOf(float a_forwardZ) { return std::asin(std::clamp(a_forwardZ, -1.0f, 1.0f)) * TO_DEGREES; }
+
+	// The right stick's up-down push toward a pitch a_offDegrees above the camera's (+ up: the game's pad looks up as the
+	// stick is pushed up, unless its look is inverted), as Look turns.
+	inline float LookPitch(float a_offDegrees, const SteerSettings& a_settings)
+	{
+		return TurnPush(a_offDegrees, a_settings);
+	}
+
+	// What `lookat <ref>` pitches the camera onto: nothing (it turns only), the target's chest (`aim`: where a blow or an
+	// aimed spell goes), or the ground just short of its feet (`ground`). A target-location spell (Fire Rune) cast by our
+	// player is launched only when the crosshair's pick is static, terrain or ground (+5CE750: collision layers 1, 13 and
+	// 17); on an actor it is never launched. Unscoped so a test of it reads as a yes or no.
+	enum Aim : std::uint8_t
+	{
+		kAimNone = 0,
+		kAimChest,
+		kAimGround
+	};
+
+	// How far short of a target's feet `lookat <ref> ground` looks: on the ground before it, not on its legs.
+	inline constexpr float GROUND_SHORT = 60.0f;
+
+	// Where to look, as (along the ground, up) from the camera, for a target a_flat away along the ground whose feet are
+	// a_dz above the camera.
+	inline std::pair<float, float> AimPoint(Aim a_aim, float a_flat, float a_dz)
+	{
+		if (a_aim == kAimGround) {
+			return { (std::max)(a_flat - GROUND_SHORT, a_flat * 0.5f), a_dz };
+		}
+		return { a_flat, a_dz + AIM_HEIGHT };
+	}
+
+	// `lookat <target> aim|ground`: the target's words, and what the last word asked the pitch to be on.
+	inline std::pair<std::string_view, Aim> SplitAim(std::string_view a_args)
+	{
+		while (!a_args.empty() && (a_args.back() == ' ' || a_args.back() == '\t')) {
+			a_args.remove_suffix(1);
+		}
+		for (const auto& [word, aim] : { std::pair{ std::string_view{ "aim" }, kAimChest }, std::pair{ std::string_view{ "ground" }, kAimGround } }) {
+			if (a_args.size() > word.size() && a_args.ends_with(word) && (a_args[a_args.size() - word.size() - 1] == ' ' || a_args[a_args.size() - word.size() - 1] == '\t')) {
+				a_args.remove_suffix(word.size());
+				while (!a_args.empty() && (a_args.back() == ' ' || a_args.back() == '\t')) {
+					a_args.remove_suffix(1);
+				}
+				return { a_args, aim };
+			}
+		}
+		return { a_args, kAimNone };
 	}
 
 	// A walk's progress: arrived, given up as stuck (no ground gained for a while: a wall, or a game that drops the

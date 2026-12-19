@@ -1,0 +1,982 @@
+#pragma once
+
+#include "FormIds.h"
+#include "Protocol.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <chrono>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// What each game decides about the NPCs near its player (docs/DESIGN.md, "NPCs"): which to ask to run and which to let
+// go of, how often to send the states of the ones it runs, when a copy of another game's NPC follows its runner and
+// when it is left to its own AI, which of the runner's graph events its copies play and when, and what gear a copy puts
+// on. The server's side is common/NpcBook.h; the game's is src/game/NpcSync.cpp. No game here: tests/NpcTests.cpp.
+namespace NpcRules
+{
+	using Clock = std::chrono::steady_clock;
+	using namespace std::chrono_literals;
+
+	// ---- who runs it ----
+
+	// A game asks again for an NPC it was refused, or got no answer for, no sooner than this.
+	inline constexpr auto CLAIM_EVERY = 1s;
+	// An NPC nobody runs is asked for by the game whose player is nearest it (within CLAIM_MARGIN of the nearest friend),
+	// so it starts in the game where it is most likely to be fought; after CLAIM_ANYWAY_AFTER by any game that has it
+	// (the nearest friend's game may not have it loaded).
+	inline constexpr float CLAIM_MARGIN = 500.0f;
+	inline constexpr auto  CLAIM_ANYWAY_AFTER = 2s;
+	// A game whose player fights an NPC claims it this often (the server keeps it with the first fighter; its own
+	// fights keep it there).
+	inline constexpr auto FIGHT_EVERY = 2s;
+	// A fight with our player counts this long after its last blow, or after the NPC last targeted our player.
+	inline constexpr auto FIGHT_HOLD = 10s;
+	// The runner lets go of an NPC its player is this far from when a friend is HANDOFF_MARGIN nearer, so the NPC runs
+	// where it is seen from close by: the friend's game asks for it (an NPC fought here or following our player stays).
+	inline constexpr float HANDOFF_FAR = 6000.0f;
+	inline constexpr float HANDOFF_MARGIN = 1000.0f;
+	// An NPC that follows our player but is run by another game is asked for this often (it may follow theirs too). One
+	// we run that follows our player is said to (kFollower) as it starts following and this often after, however we got
+	// it, so the server's book (common/NpcBook.h, FOLLOWS_LAPSE) keeps it from a friend's stray blow or talk; once it
+	// stops following, we say kHave once, and a friend who hired it can have it.
+	inline constexpr auto FOLLOWER_EVERY = 15s;
+
+	enum class Owner
+	{
+		kNobody,
+		kUs,
+		kOther,
+	};
+
+	enum class Ask
+	{
+		kNone,
+		kHave,
+		kFight,
+		kRelease,
+		kFollower,
+	};
+
+	struct Facts
+	{
+		Owner                            owner = Owner::kNobody;
+		std::optional<Clock::time_point> unownedSince;  // when this game first saw it with nobody running it
+		std::optional<float>             ours;          // our player's distance from it; none in another space
+		std::optional<float>             nearestFriend;  // the nearest friend's distance from it, in its space; none: no friend there
+		bool                             fighting = false;    // our player fought or talked to it within FIGHT_HOLD
+		bool                             followsUs = false;   // it follows our player (a follower, a summon, a mount)
+		bool                             spawn = false;       // made as this game ran (a summon): no other game has it to run
+		// A mount ridden here (docs/DESIGN.md, "Riding"): by our player or an NPC we run (ridden: it goes with its rider
+		// at once, not at the follower's pace), or by an NPC another game runs (riddenThere: that game runs it).
+		bool                             ridden = false;
+		bool                             riddenThere = false;
+		// A body we ran that died flying and still falls (Crash): kept until it lies still, so its crash states go on from
+		// one game (handed over now, its new runner would never send them).
+		bool                             crashing = false;
+		std::optional<Clock::time_point> lastClaim;     // our last claim of it, of any kind
+		// Our last kFollower claim of it, kept until we say kHave or kRelease of it: none, the book has not heard from us
+		// that it follows our player (or has heard that it stopped).
+		std::optional<Clock::time_point> saidFollows;
+	};
+
+	// A friend's game is the better place for it: our player is in another space than it (it walked through a door our
+	// player didn't) or far from it, and a friend is in its space, HANDOFF_MARGIN nearer.
+	[[nodiscard]] inline bool BetterThere(const Facts& a_facts)
+	{
+		if (!a_facts.nearestFriend) {
+			return false;
+		}
+		return !a_facts.ours || (*a_facts.ours > HANDOFF_FAR && *a_facts.nearestFriend + HANDOFF_MARGIN < *a_facts.ours);
+	}
+
+	[[nodiscard]] inline Ask Decide(const Facts& a_facts, Clock::time_point a_now)
+	{
+		const auto since = [&](Clock::duration a_every) { return !a_facts.lastClaim || a_now - *a_facts.lastClaim >= a_every; };
+		if (a_facts.spawn) {
+			// Ours alone (common/NpcBook.h refuses it to anyone else): kept while it is loaded here, and asked for at once
+			// when nobody runs it. Letting it go would only have it asked for again.
+			return a_facts.owner == Owner::kNobody && since(CLAIM_EVERY) ? Ask::kHave : Ask::kNone;
+		}
+		switch (a_facts.owner) {
+		case Owner::kUs:
+			if (a_facts.crashing) {
+				return Ask::kNone;
+			}
+			if (a_facts.riddenThere && !a_facts.ridden) {
+				// A mount an NPC of another game's rides goes with its rider: that game asks for it (as its follower).
+				return since(CLAIM_EVERY) ? Ask::kRelease : Ask::kNone;
+			}
+			if (a_facts.followsUs) {
+				// The book hears it follows our player, whether we got it as a follower or hired it after.
+				if (!a_facts.saidFollows || a_now - *a_facts.saidFollows >= FOLLOWER_EVERY) {
+					return Ask::kFollower;
+				}
+			} else if (a_facts.saidFollows) {
+				// It stopped following our player (dismissed): the book hears so.
+				return Ask::kHave;
+			}
+			if (a_facts.fighting) {
+				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;
+			}
+			if (a_facts.followsUs) {
+				return Ask::kNone;
+			}
+			// With no friend near, nobody needs it run elsewhere more than here.
+			return BetterThere(a_facts) ? Ask::kRelease : Ask::kNone;
+		case Owner::kOther:
+			if (a_facts.fighting) {
+				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;
+			}
+			if (a_facts.followsUs) {
+				// A mount our rider sits on is asked for at the claim rate: rider and mount move in one game.
+				return since(a_facts.ridden ? CLAIM_EVERY : FOLLOWER_EVERY) ? Ask::kFollower : Ask::kNone;
+			}
+			return Ask::kNone;
+		case Owner::kNobody:
+			break;
+		}
+		if (!since(CLAIM_EVERY)) {
+			return Ask::kNone;
+		}
+		if (a_facts.followsUs) {
+			return Ask::kFollower;
+		}
+		if (a_facts.fighting) {
+			return Ask::kFight;
+		}
+		const bool nearest = !a_facts.nearestFriend || (a_facts.ours && *a_facts.ours <= *a_facts.nearestFriend + CLAIM_MARGIN);
+		// After the wait, any game that has it asks (the nearest friend's game may not list it: disabled in that save, or
+		// not among its loaded actors), but never one that would let go of it again at once (BetterThere): that would
+		// trade it back and forth every few seconds. Nobody runs it then, and each game's own AI shows it.
+		const bool waited = a_facts.unownedSince && a_now - *a_facts.unownedSince >= CLAIM_ANYWAY_AFTER && !BetterThere(a_facts);
+		return nearest || waited ? Ask::kHave : Ask::kNone;
+	}
+
+	[[nodiscard]] constexpr Protocol::ClaimWhy WhyOf(Ask a_ask)
+	{
+		switch (a_ask) {
+		case Ask::kFight:
+			return Protocol::ClaimWhy::kFight;
+		case Ask::kRelease:
+			return Protocol::ClaimWhy::kRelease;
+		case Ask::kFollower:
+			return Protocol::ClaimWhy::kFollower;
+		default:
+			return Protocol::ClaimWhy::kHave;
+		}
+	}
+
+	// ---- its states ----
+
+	// The runner sends an NPC's state this often: 20 a second in a fight or near a player (a copy is drawn
+	// StateBuffer's delay behind, which holds two of them), else 10.
+	inline constexpr auto  FAST_EVERY = 50ms;
+	inline constexpr auto  SLOW_EVERY = 100ms;
+	inline constexpr float FAST_WITHIN = 3000.0f;
+
+	[[nodiscard]] inline Clock::duration SendEvery(bool a_inCombat, std::optional<float> a_nearestPlayer)
+	{
+		return a_inCombat || (a_nearestPlayer && *a_nearestPlayer < FAST_WITHIN) ? Clock::duration{ FAST_EVERY } : Clock::duration{ SLOW_EVERY };
+	}
+
+	// The numbers of each NPC's states, for the whole session. A copy takes only a state newer than the newest it holds
+	// (StateBuffer::Push), so a runner that let go of an NPC and has it again (a scan that missed it for a moment: a
+	// script disabled it, its 3D was not loaded for a frame; a load; a door there and back) goes on from its last number
+	// instead of starting at 1 again, which a copy would refuse until it passed the old count.
+	class Sequences
+	{
+	public:
+		std::uint32_t Next(const Protocol::NpcKey& a_key) { return ++numbers[a_key]; }
+		void          Clear() { numbers.clear(); }
+
+	private:
+		std::map<Protocol::NpcKey, std::uint32_t> numbers;
+	};
+
+	// ---- its copies ----
+
+	// Whose states a copy holds. They are dropped, to start over from the next one, when states come from another runner
+	// than the one held, or from the same runner after the NPC changed hands (through nobody too): whatever the runner
+	// numbered them, the copy never refuses its runner's new states for being older than ones it was sent before.
+	struct Feed
+	{
+		std::uint32_t runner = 0;
+		bool          handsChanged = false;
+
+		// The server said someone else runs it now, or nobody.
+		void HandsChanged() { handsChanged = true; }
+
+		// States (or gear) of it from a_runner came: true when the copy's states and events must be dropped first.
+		bool From(std::uint32_t a_runner)
+		{
+			const bool over = handsChanged || runner != a_runner;
+			runner = a_runner;
+			handsChanged = false;
+			return over;
+		}
+	};
+
+	// A copy follows its runner's states (its AI off, placed where the runner's NPC is, its graph told what that NPC's
+	// does) while there is a recent state in the space our player is in, within reach of our loaded world. Else it is
+	// left to its own AI and walks its own way until the states come back (it is put where they say then): a runner
+	// whose game is on a loading screen, an NPC that went through a door ours did not, one moved far by a script.
+	inline constexpr float MIRROR_WITHIN = 8000.0f;
+	// A flyer in the air (its state says it flies, or it crashes: Crash) is followed further. A dragon circles wide over
+	// a fight, high up: left to its own AI past MIRROR_WITHIN it would fly its own way in each game, and come back to the
+	// fight from another side than its runner's (or land elsewhere). Up to FLYER_MIRROR_WITHIN, and only over cells this
+	// game has loaded: the loaded grid's edge can be as near as two cells (8192 u) along an axis at the default grid, and a
+	// copy placed beyond it would lose its 3D and its cell.
+	inline constexpr float FLYER_MIRROR_WITHIN = 12000.0f;
+
+	enum class Mode
+	{
+		kMirror,
+		kSilent,     // no recent state
+		kElsewhere,  // its runner has it in another space than our player's
+		kFar,        // its runner has it further from our player than MIRROR_WITHIN (in the air: FLYER_MIRROR_WITHIN, or not over a loaded cell)
+		kTalking,    // our player talks with it here (a_talksWithUs)
+	};
+
+	// a_overLoaded: where its runner has it is over a cell this game has loaded (asked only of a flyer past MIRROR_WITHIN).
+	// a_talksWithUs: it is the speaker of our player's conversation (MenuTopicManager::speaker, the Dialogue Menu open),
+	// or the actor our player just activated (Conversations::TalkTarget: the greeting begins on the activation).
+	// Such a copy is left to its own AI for the talk, whoever runs it: a mirrored copy gets UpdateNoAI in place of
+	// Actor::Update (slot 0xAD, +67A7E0), which tends its sounds. The speaker's lines do not come from that update: the
+	// MenuTopicManager calls Actor::UpdateInDialogue (+68CC00, slot 0x4C) itself, on an advance (+5EFE90) and each frame
+	// while the menu is open (+5F0730), and the per-actor process update (+679D50, from the process lists) sets its
+	// sound and voice done (UpdateSoundCallBack +68E150, Actor+0xE8 0x180), mirrored or not. So this alone did not give
+	// the rig's talk with a copy its greeting (said=0 again with it). The talk claims the NPC meanwhile (a talk is a
+	// fight: Decide), which the server may
+	// hold with its runner for a while (common/NpcBook.h, TAKEOVER_COOLDOWN); the talk goes on regardless.
+	[[nodiscard]] inline Mode CopyMode(bool a_recentState, bool a_sameSpace, std::optional<float> a_fromOurPlayer, bool a_inTheAir = false, bool a_overLoaded = true,
+		bool a_talksWithUs = false)
+	{
+		if (a_talksWithUs) {
+			return Mode::kTalking;
+		}
+		if (!a_recentState) {
+			return Mode::kSilent;
+		}
+		if (!a_sameSpace) {
+			return Mode::kElsewhere;
+		}
+		if (!a_fromOurPlayer) {
+			return Mode::kFar;
+		}
+		if (*a_fromOurPlayer > MIRROR_WITHIN && !(a_inTheAir && a_overLoaded && *a_fromOurPlayer <= FLYER_MIRROR_WITHIN)) {
+			return Mode::kFar;
+		}
+		return Mode::kMirror;
+	}
+
+	// A copy left to its own AI for being far (kFar: past MIRROR_WITHIN of our player) is still loaded here when it stands
+	// in the loaded grid (five by five cells: 8192 u along an axis, more on a slant), and walks its own way there while its
+	// runner's NPC walks its own: the rig saw grazing elk and wolves 8000-11000 u off its player shown nowhere near their
+	// runners'. Such a copy, alive, is placed where its runner has it once it is FAR_SNAP off, at most every FAR_SNAP_EVERY,
+	// its AI left running (the update hook places only mirrored copies, and an actor this far is not updated each frame).
+	// So whoever looks out that far, or walks up to it, sees it about where it is in its runner's game.
+	inline constexpr float FAR_SNAP = 512.0f;
+	inline constexpr auto  FAR_SNAP_EVERY = 2s;
+	[[nodiscard]] constexpr bool FarSnaps(Mode a_mode, bool a_alive, float a_offRunner)
+	{
+		return a_mode == Mode::kFar && a_alive && a_offRunner > FAR_SNAP;
+	}
+
+	// A copy the furniture holds (Furniture::Held: not placed by its runner's states) only waiting by the furniture its
+	// runner is in, not in it (its sit state normal: ActorState's word at +8, bits 14-17, as SetSitSleepState +6C2CC0
+	// writes it), stays held only within WAIT_BY_MOST of where its runner is. Farther, it is placed where its runner is
+	// (in its runner's furniture's spot, standing, until a way in takes), and held there from then on. Held where it
+	// stood, it was left up to Furniture's HOLD_RADIUS (256 u) off its runner for as long as no way in took: every round
+	// tried (3 x 8 s, 5 s apart), or for good when they were given up, or when the furniture is not here (the rig saw
+	// copies 59-252 u off their seated runners and off where they were drawn).
+	inline constexpr float WAIT_BY_MOST = 32.0f;
+	[[nodiscard]] constexpr bool FurnitureHolds(bool a_held, bool a_inFurniture, float a_fromRunner)
+	{
+		return a_held && (a_inFurniture || a_fromRunner <= WAIT_BY_MOST);
+	}
+
+	// ---- a flyer's crash ----
+
+	// A flyer that dies in the air (a dragon shot down) falls and slides along the ground before it lies still, in its
+	// runner's game. A copy killed at once, where it was drawn, would drop straight down in each other game and lie there,
+	// far from its runner's body (a dragon's body is where its soul is absorbed and its bones are looted). So its runner
+	// goes on sending where its body is while it moves (NpcGraph::crash), every copy is kept alive and follows it, and
+	// it is killed where its runner's body came to rest (HoldsDeath).
+	//
+	// The body lies still once it moved less than CRASH_STILL in CRASH_STILL_FOR; its crash is over after CRASH_MOST
+	// whatever it does (a body caught on a slope that twitches).
+	inline constexpr auto  CRASH_MOST = 20s;
+	inline constexpr float CRASH_STILL = 5.0f;
+	inline constexpr auto  CRASH_STILL_FOR = 1s;
+	// A copy holds its runner's death while its last crash state is this fresh (its runner sends them 20 a second).
+	inline constexpr auto  CRASH_FRESH = 500ms;
+
+	// The runner's side: one NPC's crash, from the death it sees.
+	class Crash
+	{
+	public:
+		// Its NPC is dead (each frame it is seen dead): a_wasFlying, the last state sent of it before said it flew. Only
+		// the first call after a Reset counts, so one that died on the ground and is lifted by a spell never crashes.
+		void Died(bool a_wasFlying, Clock::time_point a_now)
+		{
+			if (started) {
+				return;
+			}
+			started = true;
+			active = a_wasFlying;
+			since = a_now;
+			stillSince = a_now;
+			at.reset();
+		}
+
+		// Where its body is now: true while it still crashes (a state goes out), false once it lies still or it crashed for
+		// CRASH_MOST, and from then on.
+		bool Follow(float a_x, float a_y, float a_z, Clock::time_point a_now)
+		{
+			if (!active) {
+				return false;
+			}
+			if (a_now - since >= CRASH_MOST) {
+				active = false;
+				return false;
+			}
+			const auto moved = [&] {
+				const float dx = a_x - (*at)[0], dy = a_y - (*at)[1], dz = a_z - (*at)[2];
+				return !(dx * dx + dy * dy + dz * dz <= CRASH_STILL * CRASH_STILL);
+			};
+			if (!at || moved()) {
+				at = std::array<float, 3>{ a_x, a_y, a_z };
+				stillSince = a_now;
+			} else if (a_now - stillSince >= CRASH_STILL_FOR) {
+				active = false;
+				return false;
+			}
+			return true;
+		}
+
+		// It lives (or was never seen dead).
+		void Reset() { *this = {}; }
+
+		[[nodiscard]] bool Started() const { return started; }
+		[[nodiscard]] bool Active() const { return active; }
+
+	private:
+		bool                                started = false;
+		bool                                active = false;
+		Clock::time_point                   since{};
+		Clock::time_point                   stillSince{};
+		std::optional<std::array<float, 3>> at;
+	};
+
+	// A copy's side: its runner's death is held (it is kept alive and followed) while its runner's crash states come, and
+	// while its last state that said it flies is that fresh: the death (sent reliably) may come before the first crash
+	// state (sent as states are), and a flyer that died in the air is followed from its first one.
+	[[nodiscard]] inline bool HoldsDeath(std::optional<Clock::time_point> a_lastCrashState, std::optional<Clock::time_point> a_lastFlyingState, Clock::time_point a_now)
+	{
+		const auto fresh = [&](const std::optional<Clock::time_point>& a_at) { return a_at && a_now - *a_at < CRASH_FRESH; };
+		return fresh(a_lastCrashState) || fresh(a_lastFlyingState);
+	}
+
+	// Whether this game kills now an NPC alive here that the session has dead (CopyHealth::KillsOnLoad): not while it is in
+	// a kill move (the move kills it), nor while it is a copy whose runner's body crashes (HoldsDeath: it follows that body
+	// and is killed where it came to rest). Either is killed afterwards if it still lives; meanwhile it stays the
+	// session's dead and is never asked for, so nobody takes a falling body over mid-crash.
+	[[nodiscard]] constexpr bool KillsSessionDeadNow(bool a_inKillMove, bool a_crashing)
+	{
+		return !a_inKillMove && !a_crashing;
+	}
+
+	[[nodiscard]] constexpr std::string_view ModeName(Mode a_mode)
+	{
+		switch (a_mode) {
+		case Mode::kMirror:
+			return "mirror";
+		case Mode::kSilent:
+			return "silent";
+		case Mode::kElsewhere:
+			return "elsewhere";
+		case Mode::kFar:
+			return "far";
+		case Mode::kTalking:
+			return "talking";
+		}
+		return "?";
+	}
+
+	// The runner's graph events its copies play: all but the walk's own (Gait.h works those out on each copy from the
+	// states, as it does for a stand-in, so they would come twice) and names no graph takes. A graph's event names are
+	// compared without case, as the game's string cache keeps them. An idle's end (IdleStop) is played: an actor's AI ends
+	// its idle before it walks (+6F0E30, the actions IdleStop and IdleStopInstant), a copy's does not, and an idle that
+	// drives it and is never ended turns the walk away.
+	inline constexpr std::array<std::string_view, 18> LOCAL_EVENTS{
+		"moveStart",
+		"moveStop",
+		"SneakStart",
+		"SneakStop",
+		"SprintStart",
+		"SprintStop",
+		"JumpStandingStart",
+		"JumpDirectionalStart",
+		"JumpFall",
+		"JumpFallDirectional",
+		"JumpLand",
+		"JumpLandDirectional",
+		"JumpLandEnd",
+		"SwimStart",
+		"SwimStop",
+		"turnStart",
+		"turnStop",
+		"StartIdleAnimationDriven",  // each game's engine sends its own (+725EF0), and it is kept from these (Gait::KeptFrom)
+	};
+
+	[[nodiscard]] inline bool SameName(std::string_view a_a, std::string_view a_b)
+	{
+		return std::ranges::equal(a_a, a_b, [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+	}
+
+	// A graph event of getting on or off a mount, or of riding one (a rider's "HorseEnter", "HorseExit", its mounted
+	// locomotion, a dragon rider's): each game's engine plays those itself as it seats a rider (docs/DESIGN.md, "Riding"),
+	// so a friend's or a runner's are never played again on a stand-in or a copy, which may not be on its mount yet. Names
+	// that start with "horse", or hold "mount" or "dragonrid", in any case.
+	[[nodiscard]] inline bool MountEvent(std::string_view a_event)
+	{
+		const auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
+		std::string name(a_event.size(), '\0');
+		std::ranges::transform(a_event, name.begin(), lower);
+		return name.starts_with("horse") || name.find("mount") != std::string::npos || name.find("dragonrid") != std::string::npos;
+	}
+
+	[[nodiscard]] inline bool Replayed(std::string_view a_event)
+	{
+		if (a_event.empty() || a_event.size() > Protocol::MAX_EVENT_NAME) {
+			return false;
+		}
+		if (std::ranges::any_of(a_event, [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7F; })) {
+			return false;
+		}
+		if (MountEvent(a_event)) {
+			return false;
+		}
+		return std::ranges::none_of(LOCAL_EVENTS, [&](std::string_view a_local) { return SameName(a_local, a_event); });
+	}
+
+	// A graph event to play again on a stand-in or a copy, and a stagger's size and way when it is one (set on the graph
+	// before it, so it staggers as far and the same way: game/ReactionRules.h).
+	struct Event
+	{
+		std::string                      name;
+		std::optional<Protocol::Stagger> stagger;
+		bool operator==(const Event&) const = default;
+	};
+
+	// A copy's events, each played when the copy is drawn at the moment its runner's graph took it: the copy is drawn a
+	// delay behind its states (StateBuffer), so an attack starts where the runner's NPC started it, not ahead of its
+	// walk. An event that says no time, or comes later than that point, plays at once; one that waited more than STALE
+	// before the copy was drawn at it (a copy not drawn: its AI was its own meanwhile) is dropped.
+	class ActionQueue
+	{
+	public:
+		static constexpr std::size_t MAX = 32;
+		static constexpr auto        STALE = 2s;
+
+		void Push(std::string a_event, std::optional<Clock::time_point> a_at, Clock::time_point a_now) { Push(Event{ std::move(a_event), std::nullopt }, a_at, a_now); }
+
+		void Push(Event a_event, std::optional<Clock::time_point> a_at, Clock::time_point a_now)
+		{
+			const auto at = (std::min)(a_at.value_or(a_now), a_now + STALE);  // a clock read wrong never holds the queue up
+			auto       pos = std::upper_bound(queue.begin(), queue.end(), at, [](Clock::time_point a_t, const Entry& a_e) { return a_t < a_e.at; });
+			queue.insert(pos, Entry{ at, std::move(a_event) });
+			while (queue.size() > MAX) {
+				queue.pop_front();
+				++dropped;
+			}
+		}
+
+		// The events due when the copy is drawn at a_drawn (now less the delay), in their order: their names.
+		[[nodiscard]] std::vector<std::string> Due(Clock::time_point a_drawn)
+		{
+			std::vector<std::string> out;
+			for (auto& event : DueEvents(a_drawn)) {
+				out.push_back(std::move(event.name));
+			}
+			return out;
+		}
+
+		// The same, each with its stagger.
+		[[nodiscard]] std::vector<Event> DueEvents(Clock::time_point a_drawn)
+		{
+			std::vector<Event> out;
+			while (!queue.empty() && queue.front().at <= a_drawn) {
+				if (a_drawn - queue.front().at > STALE) {
+					++dropped;
+				} else {
+					out.push_back(std::move(queue.front().event));
+				}
+				queue.pop_front();
+			}
+			return out;
+		}
+
+		// Events no copy will play: the copy left the world, or its AI is its own.
+		void Clear() { queue.clear(); }
+		[[nodiscard]] std::size_t   Size() const { return queue.size(); }
+		[[nodiscard]] std::uint64_t Dropped() const { return dropped; }
+
+	private:
+		struct Entry
+		{
+			Clock::time_point at;
+			Event             event;
+		};
+		std::deque<Entry> queue;
+		std::uint64_t     dropped = 0;
+	};
+
+	// ---- its runner's events its graph turned away ----
+
+	// The last few names of a copy's runner's events its graph turned away, oldest first, for the dev reply
+	// (refusedLast=): one word, the names joined by commas, a space or a comma in a name made an underscore; "none" before
+	// any.
+	class RecentNames
+	{
+	public:
+		static constexpr std::size_t MAX = 4;
+
+		void Add(std::string_view a_name)
+		{
+			std::string name{ a_name.substr(0, Protocol::MAX_EVENT_NAME) };
+			std::ranges::replace_if(name, [](char a_c) { return a_c == ' ' || a_c == ','; }, '_');
+			names.push_back(std::move(name));
+			while (names.size() > MAX) {
+				names.pop_front();
+			}
+		}
+
+		[[nodiscard]] std::string Line() const
+		{
+			if (names.empty()) {
+				return "none";
+			}
+			std::string out;
+			for (const auto& name : names) {
+				out += out.empty() ? "" : ",";
+				out += name.empty() ? "_" : name;
+			}
+			return out;
+		}
+
+	private:
+		std::deque<std::string> names;
+	};
+
+	// Each turned-away event is logged with the copy's graph state, the first REFUSALS_LOGGED of each copy and no more
+	// than REFUSALS_LOGGED_ALL in a session: how many of a_new more to log, a_copy and a_all logged so far.
+	inline constexpr std::uint64_t REFUSALS_LOGGED = 12;
+	inline constexpr std::uint64_t REFUSALS_LOGGED_ALL = 200;
+
+	[[nodiscard]] constexpr std::size_t RefusalsToLog(std::uint64_t a_copy, std::uint64_t a_all, std::size_t a_new)
+	{
+		const auto copyLeft = a_copy < REFUSALS_LOGGED ? REFUSALS_LOGGED - a_copy : 0;
+		const auto allLeft = a_all < REFUSALS_LOGGED_ALL ? REFUSALS_LOGGED_ALL - a_all : 0;
+		return static_cast<std::size_t>((std::min)({ copyLeft, allLeft, static_cast<std::uint64_t>(a_new) }));
+	}
+
+	// A spawn's copy that lies dead here (a summoned or commanded dragon, shot down) is kept, though its runner sends no
+	// more states for it, while our player is in its space within MIRROR_WITHIN of it, for at most SPAWN_BODY_KEEP. Its own
+	// death scripts run here as a load-order NPC's body's do (a dragon's soul absorbed once our player comes near, its skin
+	// turned to bones; docs/DESIGN.md, "Dragon souls and word walls"), and taking it away would cut them off.
+	inline constexpr auto SPAWN_BODY_KEEP = std::chrono::seconds{ 300 };
+
+	[[nodiscard]] inline bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, Clock::duration a_deadFor)
+	{
+		return a_dead && a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN && a_deadFor < SPAWN_BODY_KEEP;
+	}
+
+	// ---- its gear ----
+
+	// Whether a copy is dressed in its runner's gear now. A body is not: each game's own death scripts change what a body
+	// wears in that game, at their own time (a dragon's, as its soul is absorbed by the player there: its skin taken off,
+	// its bones put on; docs/DESIGN.md, "Dragon souls and word walls"), and its runner's gear, sent as its runner's own
+	// scripts change it, would put a dragon's skin back on in a game whose player already took its soul (or take it off
+	// in one whose player has not come near yet). A copy that stands again (raised in its runner's game, or a corpse
+	// raised here) is dressed again, whatever it wore as a body.
+	class Dressing
+	{
+	public:
+		// a_up: the copy stands (alive, or raised). True: its runner's gear may be put on and checked now. A copy back up
+		// from a body has its a_geared cleared, so it is dressed again.
+		bool Allowed(bool a_up, bool& a_geared)
+		{
+			if (!a_up) {
+				down = true;
+				return false;
+			}
+			if (down) {
+				down = false;
+				a_geared = false;
+			}
+			return true;
+		}
+
+		[[nodiscard]] bool Down() const { return down; }
+
+	private:
+		bool down = false;
+	};
+
+	// What a copy takes off and puts on to wear and hold what its runner's NPC does. A copy of a load-order NPC is a real
+	// NPC of this game, which goes into its saves: it equips only what it carries already, and nothing is ever added to it
+	// (a corpse holds only its own game's roll). A spawn's copy is this game's own and never saved
+	// (src/game/RemotePlayers.cpp's save guard takes it out): it is given what it lacks. Taking off is the same for both
+	// (nothing leaves its inventory): what it wears or holds that its runner's NPC does not, so a torch put away, a helmet
+	// taken off, a shield put on the back or a bow swapped for a sword is seen in every game. What the runner's game could
+	// not name to this one (a form made as it ran, a mod's this game lacks) is never taken off: the copy keeps its own
+	// there (Protocol::NpcGear's unnamed and unnamedSlots). Nor is what sits in a body slot or a hand where the runner's
+	// NPC has an item this copy lacks and may not be given (a leveled outfit rolled differently in each game): it keeps
+	// its own there rather than stand bare. Runtime forms (FF) name nothing here and are never looked at.
+	enum class Hand : std::uint8_t
+	{
+		kNone,  // worn armor, the ammunition, or whatever hand the game picks (a torch, a shield)
+		kRight,
+		kLeft,
+	};
+
+	struct GearItem
+	{
+		std::uint32_t id = 0;
+		Hand          hand = Hand::kNone;
+		bool operator==(const GearItem&) const = default;
+	};
+
+	// What a copy wears and holds now: each worn armor as its own form, the form its runner's game names it by (its
+	// plugin form, or the one a runtime armor was made from; 0: none) and its body slots; each hand's object and its
+	// ammunition (0: none).
+	struct Wearing
+	{
+		struct Armor
+		{
+			std::uint32_t id = 0;
+			std::uint32_t shared = 0;
+			std::uint32_t slots = 0;
+		};
+		std::vector<Armor> armor;
+		std::uint32_t      right = 0;
+		std::uint32_t      left = 0;
+		std::uint32_t      ammo = 0;
+	};
+
+	struct Count
+	{
+		std::uint32_t id = 0;
+		std::int32_t  count = 0;
+		bool operator==(const Count&) const = default;
+	};
+
+	// The hands as one report each, for both what a runner's NPC holds (NpcSync's GearOf) and what its copy holds now
+	// (Dress). The game may report a two-handed object (a greatsword, a battleaxe, a warhammer, a bow, a crossbow, a ritual
+	// spell, a mod's weapon of any of these) in both hands; taken as it is, a copy would want a second one for its left
+	// hand (a load-order copy counting one missing each time an archer draws, a spawn's copy given a second greatsword).
+	// So a two-handed object is the right hand's alone and the left is empty, whichever way the game reports it. One-handed
+	// weapons or spells in both hands (dual wielding, dual casting) stay in both.
+	struct Hands
+	{
+		std::uint32_t right = 0;
+		std::uint32_t left = 0;
+		bool operator==(const Hands&) const = default;
+	};
+
+	[[nodiscard]] constexpr Hands OneReportEach(std::uint32_t a_right, std::uint32_t a_left, bool a_rightTwoHanded, bool a_leftTwoHanded)
+	{
+		if (a_left != 0 && a_leftTwoHanded && (a_right == 0 || a_right == a_left)) {
+			return { a_left, 0 };  // reported in the left alone: it is still the right hand's
+		}
+		if (a_right != 0 && a_rightTwoHanded && a_left == a_right) {
+			return { a_right, 0 };
+		}
+		return { a_right, a_left };
+	}
+
+	struct GearPlan
+	{
+		std::vector<GearItem> unequip;  // first, so a hand or a slot is free for what comes
+		std::vector<Count>    add;      // then given (a spawn's copy only): each form and how many
+		std::vector<GearItem> equip;    // then put on: worn armor, then the right hand, the left, the ammunition
+		std::size_t           missing = 0;  // the runner's items this copy lacks and may not be given
+	};
+
+	[[nodiscard]] inline GearPlan PlanGear(const Protocol::NpcGear& a_gear, const Wearing& a_now, const std::vector<Count>& a_carried, bool a_mayAdd)
+	{
+		GearPlan   plan;
+		const auto named = [](std::uint32_t a_id) { return a_id != 0 && !FormIds::IsRuntime(a_id); };
+		const auto inGear = [&](std::uint32_t a_id) { return std::ranges::any_of(a_gear.worn, [&](const Protocol::WornItem& a_w) { return a_w.id == a_id; }); };
+		const auto wearsAsArmor = [&](std::uint32_t a_id) { return std::ranges::any_of(a_now.armor, [&](const Wearing::Armor& a_a) { return a_a.id == a_id || a_a.shared == a_id; }); };
+		const auto takeOff = [&](std::uint32_t a_id, Hand a_hand) {
+			if (std::ranges::none_of(plan.unequip, [&](const GearItem& a_i) { return a_i.id == a_id && a_i.hand == a_hand; })) {
+				plan.unequip.push_back({ a_id, a_hand });
+			}
+		};
+		const auto has = [&](std::uint32_t a_id) {
+			std::int32_t n = 0;
+			for (const auto& c : a_carried) {
+				n += c.id == a_id ? c.count : 0;
+			}
+			for (const auto& c : plan.add) {
+				n += c.id == a_id ? c.count : 0;
+			}
+			return n;
+		};
+		// What the runner's NPC wears or holds that this copy can't put on (it lacks it and may not be given it): the copy
+		// keeps its own there, as it does where the runner's game could not name an item. An outfit rolled from a leveled
+		// list differs in each game (a bandit in hide armor in one, in fur in the other); taken off with nothing to put
+		// on, the copy would stand bare in that slot, or fight barehanded.
+		const auto lacks = [&](std::uint32_t a_id, std::int32_t a_need) { return named(a_id) && !a_mayAdd && has(a_id) < a_need; };
+		std::uint32_t lackedSlots = 0;
+		for (const auto& item : a_gear.worn) {
+			if (std::ranges::none_of(a_now.armor, [&](const Wearing::Armor& a_a) { return a_a.shared == item.id; }) && lacks(item.id, 1)) {
+				lackedSlots |= item.slots;
+			}
+		}
+		// ---- off ----
+		for (const auto& armor : a_now.armor) {
+			// Only what the runner's game named, and not over a slot it could not name to us or one the copy can't fill.
+			if (named(armor.shared) && !inGear(armor.shared) && (armor.slots & (a_gear.unnamedSlots | lackedSlots)) == 0) {
+				takeOff(armor.id, Hand::kNone);
+			}
+		}
+		const auto hand = [&](std::uint32_t a_now, std::uint32_t a_wanted, std::int32_t a_need, std::uint8_t a_unnamedBit, Hand a_hand) {
+			// A shield is worn armor too: the armor's own rule takes it off. A hand the copy can't fill keeps its own.
+			if (a_now != 0 && a_now != a_wanted && (a_gear.unnamed & a_unnamedBit) == 0 && !wearsAsArmor(a_now) && !lacks(a_wanted, a_need)) {
+				takeOff(a_now, a_hand);
+			}
+		};
+		hand(a_now.right, a_gear.right, 1, Protocol::kRightUnnamed, Hand::kRight);
+		hand(a_now.left, a_gear.left, a_gear.left == a_gear.right ? 2 : 1, Protocol::kLeftUnnamed, Hand::kLeft);
+		hand(a_now.ammo, a_gear.ammo, 1, Protocol::kAmmoUnnamed, Hand::kNone);
+		// ---- on ----
+		const auto putOn = [&](std::uint32_t a_id, Hand a_hand, std::int32_t a_need) {
+			const auto have = has(a_id);
+			if (have >= a_need) {
+				plan.equip.push_back({ a_id, a_hand });
+			} else if (a_mayAdd) {
+				plan.add.push_back({ a_id, a_need - have });
+				plan.equip.push_back({ a_id, a_hand });
+			} else {
+				++plan.missing;
+			}
+		};
+		std::vector<std::uint32_t> seen;
+		for (const auto& item : a_gear.worn) {
+			if (!named(item.id) || std::ranges::find(seen, item.id) != seen.end()) {
+				continue;
+			}
+			seen.push_back(item.id);
+			if (std::ranges::none_of(a_now.armor, [&](const Wearing::Armor& a_a) { return a_a.shared == item.id; })) {
+				putOn(item.id, Hand::kNone, 1);
+			}
+		}
+		// The hands: a shield the worn list has put on already. One weapon in both hands needs two of it.
+		if (named(a_gear.right) && a_gear.right != a_now.right && !inGear(a_gear.right)) {
+			putOn(a_gear.right, Hand::kRight, 1);
+		}
+		if (named(a_gear.left) && a_gear.left != a_now.left && !inGear(a_gear.left)) {
+			putOn(a_gear.left, Hand::kLeft, a_gear.left == a_gear.right ? 2 : 1);
+		}
+		if (named(a_gear.ammo) && a_gear.ammo != a_now.ammo) {
+			putOn(a_gear.ammo, Hand::kNone, 1);
+		}
+		return plan;
+	}
+
+	// How a plan's hands are done when a spell is in one. The engine takes a spell out of a hand only by deselecting it
+	// (Actor::DeselectSpell), which takes no hand: the spell leaves both. So, for every actor dressed (a copy of any NPC,
+	// a stand-in), a spell in a hand the plan fills again is not taken off at all (equipping into that hand's slot
+	// replaces it: a dual-casting mage drawing a sword in its right keeps its spell in its left, one raising a ward in its
+	// left keeps its spell in its right); a spell taken off for an empty hand is deselected once; and a spell the plan
+	// keeps in the other hand (it held the same one there) is put back in that hand after.
+	struct HandSteps
+	{
+		std::vector<GearItem> unequip;   // the plan's take-offs that are no spell in a hand (UnequipObject), in its order
+		std::vector<GearItem> deselect;  // each spell taken out of every hand (DeselectSpell), once
+		std::vector<GearItem> reselect;  // after the deselects: a spell put back in the hand the plan keeps it in
+	};
+
+	// a_isSpell(id): whether that id is a spell (held in a hand, in no inventory).
+	template <class IsSpell>
+	[[nodiscard]] HandSteps StepsOf(const GearPlan& a_plan, const Wearing& a_now, const Protocol::NpcGear& a_gear, IsSpell&& a_isSpell)
+	{
+		HandSteps  steps;
+		const auto heldIn = [&](Hand a_hand) { return a_hand == Hand::kLeft ? a_now.left : a_now.right; };
+		const auto wantedIn = [&](Hand a_hand) { return a_hand == Hand::kLeft ? a_gear.left : a_gear.right; };
+		// Something goes into that hand: equipped into it, or a shield (put on with the worn armor) that its hand wants.
+		const auto filled = [&](Hand a_hand) {
+			return std::ranges::any_of(a_plan.equip, [&](const GearItem& a_e) {
+				return a_e.hand == a_hand || (a_e.hand == Hand::kNone && a_e.id != 0 && a_e.id == wantedIn(a_hand));
+			});
+		};
+		const auto takenFrom = [&](std::uint32_t a_id, Hand a_hand) {
+			return std::ranges::any_of(a_plan.unequip, [&](const GearItem& a_u) { return a_u.id == a_id && a_u.hand == a_hand; });
+		};
+		for (const auto& item : a_plan.unequip) {
+			if (item.hand == Hand::kNone || !a_isSpell(item.id)) {
+				steps.unequip.push_back(item);
+			} else if (!filled(item.hand) && std::ranges::none_of(steps.deselect, [&](const GearItem& a_d) { return a_d.id == item.id; })) {
+				steps.deselect.push_back(item);
+			}
+		}
+		for (const auto& gone : steps.deselect) {
+			for (const auto hand : { Hand::kRight, Hand::kLeft }) {
+				if (heldIn(hand) == gone.id && !takenFrom(gone.id, hand) && !filled(hand)) {
+					steps.reselect.push_back({ gone.id, hand });
+				}
+			}
+		}
+		return steps;
+	}
+
+	// What a copy wears and holds, read back from it a while after it was dressed, against its runner's gear: the equip
+	// and unequip calls say nothing of what the game did (an equip it refused, a bow left on the back by an unequip of
+	// the wrong slot). Judged as PlanGear plans: what the runner's game could not name to this one (an unnamed hand,
+	// unnamed slots, a runtime form) is not looked at.
+	struct GearShown
+	{
+		std::size_t named = 0;    // the runner's NPC's worn items this game can name
+		std::size_t matched = 0;  // of those, worn by the copy
+		std::size_t extra = 0;    // worn by the copy, named by the runner's game, and not worn by the runner's NPC: left on
+		bool        right = true;  // the right hand holds what the runner's NPC's does
+		bool        left = true;
+		bool        ammo = true;
+
+		// What is not on that should be.
+		[[nodiscard]] std::size_t Short() const { return (named - matched) + (right ? 0 : 1) + (left ? 0 : 1) + (ammo ? 0 : 1); }
+		// All of it on, apart from what the copy lacks (a_missing: PlanGear's count when it was dressed), and nothing left
+		// on that its runner's NPC took off.
+		[[nodiscard]] bool Complete(std::size_t a_missing) const { return extra == 0 && Short() <= a_missing; }
+	};
+
+	[[nodiscard]] inline GearShown CheckGear(const Protocol::NpcGear& a_gear, const Wearing& a_now)
+	{
+		GearShown  out;
+		const auto named = [](std::uint32_t a_id) { return a_id != 0 && !FormIds::IsRuntime(a_id); };
+		const auto inGear = [&](std::uint32_t a_id) { return std::ranges::any_of(a_gear.worn, [&](const Protocol::WornItem& a_w) { return a_w.id == a_id; }); };
+		const auto wears = [&](std::uint32_t a_id) { return std::ranges::any_of(a_now.armor, [&](const Wearing::Armor& a_a) { return a_a.shared == a_id; }); };
+		std::vector<std::uint32_t> seen;
+		std::uint32_t              notOnSlots = 0;  // the slots of the runner's items the copy doesn't wear (lacked, or refused)
+		for (const auto& item : a_gear.worn) {
+			if (!named(item.id) || std::ranges::find(seen, item.id) != seen.end()) {
+				continue;
+			}
+			seen.push_back(item.id);
+			++out.named;
+			if (wears(item.id)) {
+				++out.matched;
+			} else {
+				notOnSlots |= item.slots;
+			}
+		}
+		// The copy's own armor where the runner's item is not on is kept there (PlanGear keeps it where the copy lacks the
+		// item): not left on. That item is short already, so a slot the copy could have filled still fails the check.
+		for (const auto& armor : a_now.armor) {
+			if (named(armor.shared) && !inGear(armor.shared) && (armor.slots & (a_gear.unnamedSlots | notOnSlots)) == 0) {
+				++out.extra;
+			}
+		}
+		const auto same = [&](std::uint32_t a_held, std::uint32_t a_wanted, std::uint8_t a_unnamedBit) {
+			if ((a_gear.unnamed & a_unnamedBit) != 0 || (a_wanted != 0 && !named(a_wanted))) {
+				return true;
+			}
+			// A shield is worn armor too: the worn items count it, on or lacking; the hand need only hold nothing else,
+			// unless the shield is not on (then the hand keeps its own, and the shield is short once already).
+			return a_held == a_wanted || (inGear(a_wanted) && (a_held == 0 || !wears(a_wanted)));
+		};
+		out.right = same(a_now.right, a_gear.right, Protocol::kRightUnnamed);
+		out.left = same(a_now.left, a_gear.left, Protocol::kLeftUnnamed);
+		out.ammo = same(a_now.ammo, a_gear.ammo, Protocol::kAmmoUnnamed);
+		return out;
+	}
+
+	// Whether a copy whose hands, read back, hold other than its runner's NPC's is dressed again. Its own game can equip
+	// over what the dressing put there (a copy dressed with its runner's spells was read back holding its own warhammer,
+	// so its runner's casts were never shown), and the check only said so. Its hands are dressed again, at most
+	// HAND_REDRESSES times for one gear (a hand the copy lacks and cannot be given would never match): a gear the runner
+	// sends again starts the count again.
+	inline constexpr std::uint8_t HAND_REDRESSES = 3;
+
+	[[nodiscard]] constexpr bool RedressesHands(const GearShown& a_shown, std::uint8_t a_done)
+	{
+		return (!a_shown.right || !a_shown.left) && a_done < HAND_REDRESSES;
+	}
+
+	// ---- which actors made as a game ran are shared ----
+
+	// Who commands an actor this game made as it ran (a runtime reference, FF).
+	enum class Commander
+	{
+		kNobody,
+		kOurPlayer,
+		kOurNpc,  // an NPC this game runs (a load-order one, or a spawn of ours)
+		kOther,   // a friend's stand-in, an NPC another game runs, one nobody runs, or one not shared
+	};
+
+	// Such an actor is shared as this game's spawn when our player or an NPC this game runs commands it: every summon,
+	// raised corpse and thrall, whoever cast it (a conjurer the host's game runs, a follower, our player). Any other (a
+	// quest's or an encounter's, which every game makes its own of; one a copy conjured while its own AI ran) is not.
+	[[nodiscard]] constexpr bool SharedAsSpawn(Commander a_commander)
+	{
+		return a_commander == Commander::kOurPlayer || a_commander == Commander::kOurNpc;
+	}
+
+	// The same, and a mount of ours (docs/DESIGN.md, "Riding"): one our player or an NPC this game runs rides, or our
+	// player's last ridden horse (a horse bought or placed as the game ran is a runtime reference), so the others have a
+	// copy of it to seat that rider on.
+	[[nodiscard]] constexpr bool SharedRuntime(Commander a_commander, bool a_ourMount)
+	{
+		return SharedAsSpawn(a_commander) || a_ourMount;
+	}
+
+	// ---- what kind of NPC ----
+
+	// Every kind is run and copied the same way; the kind is said in the developer channel so the rig can tell which
+	// kinds it saw.
+	enum class Kind : std::uint8_t
+	{
+		kHuman,     // a person of a playable race (and the elder, child and other people races)
+		kCreature,  // an animal, a monster, the undead, an automaton
+		kDragon,    // a creature of a race that flies
+		kHorse,     // a creature that can be ridden
+		kFollower,  // anyone following a player
+		kSummon,    // anyone a player or an NPC commands (a conjured atronach, a raised corpse, a thrall)
+		kCount,
+	};
+
+	[[nodiscard]] constexpr std::string_view KindName(Kind a_kind)
+	{
+		constexpr std::array<std::string_view, static_cast<std::size_t>(Kind::kCount)> names{ "human", "creature", "dragon", "horse", "follower", "summon" };
+		const auto                                                                     i = static_cast<std::size_t>(a_kind);
+		return i < names.size() ? names[i] : "?";
+	}
+
+	// The kind from what the game says of it: the most telling first (a summoned dragon priest is a summon).
+	[[nodiscard]] constexpr Kind KindOf(bool a_commanded, bool a_follower, bool a_flies, bool a_mount, bool a_person)
+	{
+		if (a_commanded) {
+			return Kind::kSummon;
+		}
+		if (a_follower) {
+			return Kind::kFollower;
+		}
+		if (a_flies) {
+			return Kind::kDragon;
+		}
+		if (a_mount) {
+			return Kind::kHorse;
+		}
+		return a_person ? Kind::kHuman : Kind::kCreature;
+	}
+}

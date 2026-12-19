@@ -123,6 +123,7 @@ jobs:
           path: |
             build/windows/x64/releasedbg/SkyrimCoop.dll
             build/windows/x64/releasedbg/SkyrimCoop.pdb
+            build/windows/x64/releasedbg/Menu.swf
             build/windows/x64/releasedbg/SkyrimCoopServer.exe
             build/windows/x64/releasedbg/SkyrimCoopBot.exe
             build/windows/x64/releasedbg/SkyrimCoopTests.exe

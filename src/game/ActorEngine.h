@@ -1,0 +1,38 @@
+#pragma once
+
+#include "game/EngineDrive.h"
+
+// The one place this game's engine is asked to move an actor another game runs (src/game/EngineDrive.h has the rules).
+// Whoever owns the actor says each frame where its path is; it knows nothing of friends or NPCs, so both can use it.
+namespace ActorEngine
+{
+	// Where an actor was last moved by this engine: kept by its owner, one for each actor.
+	struct Body
+	{
+		const void*   controller = nullptr;
+		std::uint32_t space = 0;
+		bool          moved = false;  // the engine's step moved it last frame
+		std::optional<EngineDrive::Clock::time_point> asideSince;  // EngineDrive::IsAside from then on
+		EngineDrive::Snap snap = EngineDrive::Snap::kNone;  // the last time it was put on its path, and when
+		EngineDrive::Clock::time_point                snapAt{};
+	};
+
+	// Hooks Character's ModifyMovementData. False: not hooked, and On() stays false.
+	bool Install();
+
+	[[nodiscard]] bool On();
+	// Developer channel (`standins move on|off`). False when it can't be turned on (not hooked).
+	bool SetOn(bool a_on);
+
+	// Actor update, main thread: moves the actor along its path by the engine's step. a_space: the cell or worldspace the path
+	// is in. False: the caller places it itself this frame, as before (the mode is off, it has no 3D or controller yet).
+	bool Move(RE::Actor* a_actor, const EngineDrive::Target& a_target, std::uint32_t a_space, Body& a_body);
+
+	// The caller places this actor itself from now on, or it is leaving the world.
+	void Release(RE::Actor* a_actor, Body& a_body);
+	void Forget(RE::Actor* a_actor);
+	void Clear();
+
+	// Developer channel: "moveEngine=on engSteps=.. engSnaps=.. engLastSnap=.. engWorst=.." (words of `standins`).
+	[[nodiscard]] std::string Describe();
+}

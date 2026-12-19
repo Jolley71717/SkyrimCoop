@@ -9,6 +9,7 @@
 namespace Console
 {
 	// Empty when the command ran; otherwise why it could not: no script to run it in, or a "<ref id>." target that names
-	// no reference.
-	std::string Run(std::string_view a_command);
+	// no reference. With a_tellRefused (the developer channel), also a command the game's compiler refused (a missing or
+	// unknown parameter: never run), which is otherwise taken as run, as before.
+	std::string Run(std::string_view a_command, bool a_tellRefused = false);
 }

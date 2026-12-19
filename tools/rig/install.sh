@@ -20,6 +20,8 @@
 #   versionlib-1-7-104-0.bin                      <game>\Data\SKSE\Plugins\ (Address Library v13; only this game's file)
 #   CrashLogger.dll, CrashLogger.pdb, msdia140.dll <game>\Data\SKSE\Plugins\ (Crash Logger 1.27.0)
 #   SkyrimCoop.dll, SkyrimCoop.pdb, SkyrimCoop.ini <game>\Data\SKSE\Plugins\
+#   the texts (dist/lang)                        <game>\Data\SKSE\Plugins\SkyrimCoop\lang\
+#   Menu.swf (the mod's menu; a build without one has no menu) <game>\Data\Interface\SkyrimCoop\
 . "$(dirname "${BASH_SOURCE[0]}")/env.sh"
 set -u
 
@@ -55,6 +57,23 @@ no_fallout || exit 1
 if [ $host = 1 ] && running_host "$GAME_EXE"; then say "refusing: Skyrim runs on the host"; exit 1; fi
 if [ $vmside = 1 ] && running_vm "$GAME_EXE"; then say "refusing: Skyrim runs on the VM"; exit 1; fi
 winpath() { cygpath -w "$1"; }
+# prune: takes out what no later step reads, on each machine this run touches. The payload and unpack folders are
+# copies made for one install (the host keeps each payload's hash list); a backup or removed folder older than the
+# newest $PRUNE_KEEP goes too, but never a backup a live record (one not yet undone) still names. Without this every
+# install left ~240 MB on the VM, and 80 of them filled its disk (2026-12-18).
+PRUNE_KEEP=${PRUNE_KEEP:-3}
+prune() {
+	if [ $host = 1 ]; then
+		rm -rf "$WORK"/unpack-*/ "$WORK"/payload-*/
+		local live d; live=$(cat "$WORK"/host-record*.tsv 2>/dev/null | grep -oE 'backup-[0-9]{8}-[0-9]{6}' | sort -u)
+		for k in backup removed; do
+			ls -d "$WORK"/$k-[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9][0-9][0-9]/ 2>/dev/null | sort | head -n -"$PRUNE_KEEP" | while read -r d; do
+				grep -qx "$(basename "$d")" <<<"$live" || rm -rf "$d"; done; done
+	fi
+	if [ $vmside = 1 ]; then
+		vmssh "\$d='$VM_DIR'; if (Test-Path \$d) { Get-ChildItem \$d -Directory -Filter 'payload-*' | Remove-Item -Recurse -Force; \$live=@(Get-ChildItem \$d -File -Filter 'vm-record*.tsv' | Where-Object { \$_.Name -match '\.tsv\$' } | Get-Content | ForEach-Object { if (\$_ -match 'backup-\d{8}-\d{6}') { \$matches[0] } }); foreach (\$k in 'backup','removed') { \$all=@(Get-ChildItem \$d -Directory -Filter (\$k + '-*') | Where-Object { \$_.Name -match '^[a-z]+-\d{8}-\d{6}\$' } | Sort-Object Name); if (\$all.Count -gt $PRUNE_KEEP) { \$all[0..(\$all.Count - $PRUNE_KEEP - 1)] | Where-Object { \$live -notcontains \$_.Name } | Remove-Item -Recurse -Force } } }; 'vm: pruned, ' + [math]::Floor((Get-PSDrive C).Free/1GB) + ' GB free'"
+	fi
+}
 
 if [ $mode = undo ]; then
 	rc=0
@@ -68,6 +87,7 @@ if [ $mode = undo ]; then
 		none="'vm: no record $VM_RECORD'; 'vm undo FAILED'"; [ -n "$missing_ok" ] && none="'vm: no record, nothing to undo'; 'vm undo ok'"
 		vmssh "if (-not (Test-Path $VM_RECORD)) { $none } else { powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/install.ps1 -Game '$VM_GAME' -Undo -Record $VM_RECORD; if (\$LASTEXITCODE -eq 0) { Move-Item $VM_RECORD ('$VM_RECORD.undone-' + (Get-Date -Format yyyyMMdd-HHmmss)); 'vm undo ok' } else { 'vm undo FAILED' } }" | tee /dev/stderr | grep -q 'vm undo ok' || rc=1
 	fi
+	[ $rc = 0 ] && prune
 	exit $rc
 fi
 
@@ -102,8 +122,14 @@ cp -rp "$unpack/skse/$SKSE_DIR/Data/Scripts/." "$payload/Data/Scripts/"
 cp -p "$unpack/addr/SKSE/Plugins/$ADDR_FILE" "$payload/Data/SKSE/Plugins/"
 cp -p "$unpack/crash/SKSE/Plugins/CrashLogger.dll" "$unpack/crash/SKSE/Plugins/CrashLogger.pdb" "$unpack/crash/SKSE/Plugins/msdia140.dll" "$payload/Data/SKSE/Plugins/"
 cp -p "$build/SkyrimCoop.dll" "$build/SkyrimCoop.pdb" "$payload/Data/SKSE/Plugins/"
+# the movie file the mod's menu is drawn on
+if [ -f "$build/Menu.swf" ]; then
+	mkdir -p "$payload/Data/Interface/SkyrimCoop" && cp -p "$build/Menu.swf" "$payload/Data/Interface/SkyrimCoop/" || exit 1
+fi
+# the mod's texts in every language, as the release has them
+mkdir -p "$payload/Data/SKSE/Plugins/SkyrimCoop/lang" && cp -p "$REPO"/dist/lang/*.txt "$payload/Data/SKSE/Plugins/SkyrimCoop/lang/" || exit 1
 # the rig's ini: the shipped one with the developer channel on
-sed 's/^bDevChannel = false/bDevChannel = true/' "$REPO/dist/SkyrimCoop.ini" > "$payload/Data/SKSE/Plugins/SkyrimCoop.ini"
+sed -e 's/^bDevChannel = false/bDevChannel = true/' -e 's/^bShareTriggers = false/bShareTriggers = true/' "$REPO/dist/SkyrimCoop.ini" > "$payload/Data/SKSE/Plugins/SkyrimCoop.ini"
 grep -q '^bDevChannel = true' "$payload/Data/SKSE/Plugins/SkyrimCoop.ini" || { say "could not turn the developer channel on in the rig's ini"; exit 1; }
 nscripts=$(find "$payload/Data/Scripts" -type f | wc -l)
 [ "$nscripts" -gt 50 ] || { say "only $nscripts SKSE script files: the archive's layout changed?"; exit 1; }
@@ -119,10 +145,12 @@ fi
 if [ $vmside = 1 ] && [ $rc = 0 ]; then
 	say "vm: copying the payload and installing"
 	vmssh "New-Item -ItemType Directory -Force '$VM_DIR' | Out-Null; 'ok'" | grep -q ok || { say "vm: ssh gives no answer"; exit 1; }
+	free=$(vmssh "[math]::Floor((Get-PSDrive C).Free/1GB)"); [ "${free:-0}" -ge 2 ] 2>/dev/null || { say "vm: only ${free:-?} GB free on C: (2 wanted): not copying"; prune; exit 1; }
 	vmscp -r "$payload" "$VM_SSH:$VM_DIR/" && vmscp "$WORK/payload-$stamp.sha256" "$RIG/install.ps1" "$VM_SSH:$VM_DIR/" || { say "vm: copying FAILED"; exit 1; }
 	vmssh "powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/install.ps1 -Game '$VM_GAME' -Payload $VM_DIR/payload-$stamp -Expect $VM_DIR/payload-$stamp.sha256 -Record $VM_RECORD; 'exit ' + \$LASTEXITCODE" \
 		| tee "$WORK/vm-install-$stamp.log" | grep -q '^exit 0' || { say "vm install FAILED: $WORK/vm-install-$stamp.log"; rc=1; }
 	cat "$WORK/vm-install-$stamp.log"
 fi
+prune
 [ $rc = 0 ] && say "installed. Undo: bash tools/rig/install.sh undo${record:+ --record $record}" || say "install did not finish; what was written is in the records, and undo takes it out"
 exit $rc

@@ -1,0 +1,11 @@
+First alpha: play Skyrim together, two players over Steam on Skyrim Special Edition 1.7.104. 0.2.0 can't play with 0.1.0: both players must update.
+In-game menu (F1): host, invite, join and every setting, in 14 languages.
+Movement through the game's own engine: walking, running, sprinting, strafing, sneaking, jumping.
+Combat is shared: melee, bows, spells and shouts, with damage and knockdowns in both games. No friendly fire.
+NPCs and creatures are shared: they move, fight and die the same for everyone.
+Quests are shared: stages, objectives, completion, radiant jobs and rewards from conversations.
+Conversations: your friend sees and hears your talk with an NPC, with subtitles.
+Doors, locks, loot, drops, moved objects, gates and levers, time and weather are shared. Horse riding is shared.
+Downed, not dead: a friend can help you up before you bleed out.
+Map: shared markers, friends on the compass and maps, and follow a friend's fast travel or carriage ride.
+Only two players together have been tested so far. Known issues and bug reports: see the GitHub release notes.
