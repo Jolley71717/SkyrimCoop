@@ -757,7 +757,11 @@ namespace DevCommands
 			}
 			face.weight = a_npc->weight;
 			if (a_player) {
-				const auto masks = a_player->GetTintList();
+				// Not GetTintList(): its fixed offsets (0xB28/0xB30) are wrong on 1.7.x, where the player data shifts
+				// (kAE1799ShiftBytes); the runtime data accessor accounts for the shift. Same choice as +73F650 makes:
+				// the overlay masks when set, else the player's own.
+				auto&      runtime = a_player->GetPlayerRuntimeData();
+				const auto masks   = runtime.overlayTintMasks ? runtime.overlayTintMasks : &runtime.tintMasks;
 				for (std::uint32_t i = 0; masks && i < masks->size(); ++i) {
 					const auto mask = (*masks)[i];
 					if (!mask || !mask->texture || !std::isfinite(mask->alpha) || std::lround(mask->alpha * 100.0f) <= 0) {
