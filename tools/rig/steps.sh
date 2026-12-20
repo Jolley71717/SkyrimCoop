@@ -50,7 +50,7 @@ declare -A STEP_INFO=(
 	[preflight]="both games run the same build, 1.7.104, the Address Library, Steam, the tick; the host loaded no save"
 	[world]="both players in the world with no box open, near each other (coc $SMOKE_CELL from the main menu if not); each given a face of its own for the run (faces distinct, in memory, put back at the end)"
 	[join]="the host hosts, the VM joins over Steam (by lobby id; --join url: an invite's path), both say so; the join's time"
-	[see]="each game has a stand-in of the other, placed, dressed and named, where its friend stands and facing its way; no strays"
+	[see]="each game has a stand-in of the other, placed, dressed and named, offering no talk and blocked from activation, where its friend stands and facing its way; no strays"
 	[mirror]="first the faces (dev describe face=, a hash of the head parts, sliders, tint colours, hair colour, race, sex and weight, read from the loaded actor): the two rig characters must not share a face (a FAIL: give them different faces), no stand-in may show its preset's face or the face of its own game's player (swapped or default), and each player's face is its stand-in's in the other game, both ways (again at every later mirror point, where a player's own face changed since is a regression); then each person read in both games as the game has it loaded (dev describe: the engine's state, not the mod's books) and compared field by field, both ways: each player against its stand-in in the other game, and NPCs each game runs against their copies: race, sex, head parts and tints, the face's and the skin's textures on the loaded 3D (a dark face), worn armor and the built biped, each hand, cell, place, dead, health (an NPC's), combat and its target; each game's compass marks its friend; no strays. The same check runs after a gear change (actions), a fight and a kill (npccombat, where the non-runner also opens the killed copy's body), a cell change (away) and a death (downed) (steps/mirror.sh)"
 	[move_vm]="the VM's player runs, sprints and walks (virtual pad); the host's stand-in follows, legs moving, sprinting when it does, facing its way at rest"
 	[move_host]="the host's player runs, sprints and walks; the VM's stand-in of it follows the same way"
@@ -644,6 +644,9 @@ step_see() {
 		s=$(dc $w standins)
 		expect_eq "$w: the stand-in is dressed as its friend" "$(field dressed "$s")" 1
 		expect_eq "$w: the stand-in shows its friend's name" "$(field named "$s")" friend
+		# Nothing to talk to: the game offers it no talk (no "Talk" prompt, talk=0) and its activation is blocked (blocked=1)
+		expect_eq "$w: the game offers no talk with the stand-in (no Talk prompt)" "$(field talk "$s")" 0
+		expect_eq "$w: the stand-in's activation is blocked" "$(field blocked "$s")" 1
 	done
 	sleep 2
 	for w in host vm; do
@@ -979,7 +982,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sleep() { :; }; lock_keepalive() { :; }
 	# replies in the formats the plugin writes (LocalPlayer::Describe, RemotePlayers::Describe, Session::Describe, Strays)
 	WHERE='cell=00000000 world=0000003C pos=(17225,-47204,-128) heading=1.000 speed=0 graphSpeed=0 dir=0 pitch=0 flags=0x00 graphSprint=0 graphSneak=0 menus=HUD_Menu modal=0'
-	STANDINS='players=1 standins=1 leaving=0 (disabled=0 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=FF0008AE placed=1 dressed=1 at=(17230,-47200,-128) heading=1.000 target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=0 graphDir=0.000 graphSampled=0 shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=friend aimed=0'
+	STANDINS='players=1 standins=1 leaving=0 (disabled=0 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=FF0008AE placed=1 dressed=1 at=(17230,-47200,-128) heading=1.000 target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=0 graphDir=0.000 graphSampled=0 shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=friend aimed=0 talk=0 blocked=1'
 	# a stand-in taken away (a save, out of range): its id 0, no place, its count of placements unchanged
 	TAKEN='players=1 standins=0 leaving=1 (disabled=1 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=00000000 placed=1 dressed=0 at=none target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=none aimed=0'
 	NEVER='players=1 standins=0 leaving=0 (disabled=0 deleted=0) driven speed=0 direction=0 channels=2 from=hook | player 2 standin=00000000 placed=0 dressed=0 at=none target=none graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=0 refused=0 taken=0 states=0 newest=none dist=? named=none aimed=0'
@@ -1139,6 +1142,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sd=$d/see2; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init see >/dev/null; fake "${STANDINS/at=(17230,-47200,-128)/at=(17600,-47200,-128)}" 'strays=1 standins=1 presetActors=2 FF000900'; step_see; a_summary ) 2>&1 ); r=$?
 	t "step_see: a stand-in 375 u off fails" "$(grep -c '^FAIL .*the stand-in stands where.*375 u, more than 60' <<<"$o")" 2
 	t "step_see: a stray fails" "$(grep -c '^FAIL .*no stray stand-ins' <<<"$o")" 2
+	sd=$d/see4; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init see >/dev/null; fake "${STANDINS/talk=0 blocked=1/talk=1 blocked=0}" 'strays=0 standins=1 presetActors=1'; step_see; a_summary ) 2>&1 )
+	t "step_see: a stand-in the game offers talk with fails" "$(grep -c '^FAIL .*offers no talk with the stand-in' <<<"$o")" 2
+	t "step_see: ... and one whose activation is open" "$(grep -c '^FAIL .*activation is blocked' <<<"$o")" 2
 	OUT='FF000AB3(handle=0,cell=00000000,attached=0,3d=0,refs=1)' OURS='FF000993(ours,handle=1,cell=00009C4D,attached=1,3d=1,refs=9)'
 	t "strays: an object out of the world is not in it" "$(strays_in_world "strays=1 standins=1 presetActors=2 $OUT $OURS")" 0
 	t "strays: one with a cell is" "$(strays_in_world "strays=1 standins=1 presetActors=2 ${OUT/cell=00000000/cell=00009C4D} $OURS")" 1

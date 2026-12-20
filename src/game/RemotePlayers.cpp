@@ -2303,12 +2303,20 @@ namespace RemotePlayers
 		}
 
 		// Talking, pickpocketing, trading, follower commands and looting its body (a dead actor's container menu is an
-		// activation too): all blocked, the prompt hidden where the game knows that flag.
+		// activation too): all blocked. And no "Talk" prompt over it. The blocks stop the activation (ActivateRef +2F11B0,
+		// AE 19796, turns one away on kBlockActivate), but the crosshair's prompt (+757A70, AE 40621) reads none of these
+		// flags: it shows what the base's GetActivateText gives, and TESNPC's (+3C1000, AE 24716) gives "Talk" whenever the
+		// actor can talk to the player (+686770, AE 37469: its ExtraCanTalkToPlayer, else its race's allow-PC-dialogue
+		// flag, which every playable race has). So that is turned off on the stand-in itself, as Papyrus' AllowPCDialogue
+		// does (the engine's setter +1701C0, AE 11981; SE 11841; CommonLib's Actor::AllowPCDialogue writes the same extra): with
+		// it off and our player not sneaking, the game gives no prompt at all. Sneaking still shows "Pickpocket" (the
+		// race's flag, unless a teammate), which does nothing: the activation is blocked.
 		void BlockActivation(RE::Actor* a_actor)
 		{
 			a_actor->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
 				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
 				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), true);
+			a_actor->AllowPCDialogue(false);
 		}
 
 		// Whether a stand-in fell here (StandInRules::FallOf): its life state, and the engine's own word on its death.
@@ -3604,7 +3612,14 @@ namespace RemotePlayers
 			// and whether this game's crosshair is on it (the rig's activation check).
 			std::string_view named = "none";
 			bool             aimed = false;
+			// And whether the game would offer it talk (talk=1: its "Talk" prompt; CanTalkToPlayer, as +686770 reads it)
+			// and whether its activation is blocked (blocked=1), the rig's check that a friend is no NPC to talk to.
+			int talk = -1;
+			int blocked = -1;
 			if (actor) {
+				talk = actor->CanTalkToPlayer() ? 1 : 0;
+				const auto flags = actor->extraList.GetByType<RE::ExtraFlags>();
+				blocked = flags && flags->flags.all(RE::ExtraFlags::Flag::kBlockActivate, RE::ExtraFlags::Flag::kBlockPlayerActivate) ? 1 : 0;
 				const auto shown = actor->GetDisplayFullName();
 				const auto baseName = remote.base ? remote.base->GetName() : nullptr;
 				const std::string_view text = shown ? shown : "";
@@ -3629,7 +3644,8 @@ namespace RemotePlayers
 				}
 			}
 			const auto on = equipped.find(id);
-			out += std::format(" why={} cell={} named={} aimed={} race={:08X} worn={}/{} wornIds={} equippedIds={}", SpaceRules::WhyName(remote.why), cellNote, named, aimed ? 1 : 0, remote.looks ? remote.looks->race : 0u, remote.wornShown,
+			out += std::format(" why={} cell={} named={} aimed={} talk={} blocked={} race={:08X} worn={}/{} wornIds={} equippedIds={}", SpaceRules::WhyName(remote.why), cellNote, named, aimed ? 1 : 0,
+				talk < 0 ? "none" : std::to_string(talk), blocked < 0 ? "none" : std::to_string(blocked), remote.looks ? remote.looks->race : 0u, remote.wornShown,
 				remote.looks ? remote.looks->worn.size() : 0u, wornIds.empty() ? "none" : wornIds, on == equipped.end() || on->second.empty() ? "none" : on->second);
 			out += look;
 		}
