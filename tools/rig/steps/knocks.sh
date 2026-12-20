@@ -198,6 +198,16 @@ kn_leg() {
 			return 1
 		fi
 	fi
+	# A player's down is played on the watcher's stand-in of them, and on nothing else: with none in its world (the 9e06aec
+	# knocks-miss run: the vm still in the load of a death the downed step asked, the host's down refused noActor) there is
+	# nothing to play it on. Both in the world with the stand-in placed first (set-up).
+	if [ -z "$wl" ]; then
+		_kn_ready() { in_world "$m" && in_world "$w" && placed "$w"; }
+		if ! wait_until 60 _kn_ready; then
+			rig_fault state "$label: the $w shows the $m's player (set-up)" "in the world: the $m $(in_world "$m" && echo yes || echo no), the $w $(in_world "$w" && echo yes || echo no); the $w's standins: $(dc "$w" standins | cut -c1-160)"
+			return 1
+		fi
+	fi
 	if [ "$kind" = paralysis ]; then
 		r=$(dc "$m" "knocks paralyze $ml on")
 		[[ $r == on* ]] || { rig_fault input "$label: the $m paralyses $ml (dev set-up)" "$r"; return 1; }
