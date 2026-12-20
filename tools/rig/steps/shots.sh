@@ -395,10 +395,13 @@ shots_end() {
 	say "shots: $w: $(sh_part "$s" natives); $(sh_part "$s" aim); $(sh_part "$s" hits); $(field noShooter "$(sh_part "$s" theirs)") without a shooter, $(field far "$(sh_part "$s" theirs)") too far, $(field late "$(sh_part "$s" theirs)") late"
 }
 
+# sh_can_save <who>: that game's engine saves now (`cansave` can=1)
+sh_can_save() { [[ $(dc "$1" cansave) == can=1* ]]; }
+
 # shots_save: the host casts the rune spell (the VM launches it, and it lies), and the VM saves while it does; then the
 # VM loads that save alone and no projectile of that rune came back without its shooter or with a stand-in's
 shots_save() {
-	local spell live e0 e1 saves r found record
+	local spell live e0 e1 saves saved r found record
 	section "shots: the VM saves while a launch of its own for the host lies (the host never saves)"
 	found=$(dc host 'shots find lobber'); record=$(sh_found "$found" projectile)
 	if ! spell=$(sh_spell_of host lobber); then
@@ -418,6 +421,14 @@ shots_save() {
 		return 0
 	fi
 	live=$(sh_get vm flying live)
+	# The engine's own check first (`cansave`, SaveCheckRules): a save it refuses only shows "You cannot save right now.",
+	# the console still ran, and nothing of the save happens (no save message, no launch ended, no file: the load after
+	# it would load an older save, from before the shield)
+	if ! wait_until "$SHOTS_WAIT" sh_can_save vm; then
+		fail "shots save: the VM's engine lets it save (cansave)" "$(dc vm cansave): the save would be refused, so it is not tried, nor the load"
+		act_draw host vm "host lowers its hands" 0
+		return 0
+	fi
 	saves=$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)
 	r=$(dc vm "console save $SAVE_NAME"); [ "$r" = ran ] || { fail "shots save: the VM saves" "the console refused: $r"; return 1; }
 	sleep 8
@@ -427,7 +438,12 @@ shots_save() {
 		return 1
 	fi
 	pass "shots save: the VM's game lives through its save with launches of its own live" "$live live before it"
-	expect_ge "shots save: the VM's log says it saved" "$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)" $((saves + 1))
+	saved=$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)
+	if [ "$saved" -ge $((saves + 1)) ]; then
+		pass "shots save: the VM's log says it saved" "$saved"
+	else
+		fail "shots save: the VM's log says it saved" "$saved < $((saves + 1)): the engine refused it after all? ($(dc vm cansave))"
+	fi
 	e1=$(sh_get vm flying endedSave)
 	if is_num "$e0" && is_num "$e1" && [ "$e1" -ge $((e0 + live)) ]; then
 		pass "shots save: every launch it had live was ended for the save (endedSave=)" "$e0 -> $e1, $live live"
@@ -440,6 +456,10 @@ shots_save() {
 	act_draw host vm "host lowers its hands" 0
 
 	section "shots: the VM loads that save alone (out of the session)"
+	if [ "$saved" -lt $((saves + 1)) ]; then
+		rig_fault state "shots load: a save of this leg to load (set-up)" "the VM's save did not happen: its load would bring back an older save (the shield gone with it)"
+		return 0
+	fi
 	if [ -z "$record" ]; then
 		rig_fault state "shots load: the rune's record to look for (set-up)" "host's shots find lobber: $found"
 		return 0
@@ -510,7 +530,7 @@ sh_npc_cast() {
 				# off (docs/DESIGN.md "Combat", "Friendly fire and Downed": spared again in the friend's game, the copy a
 				# friend's companion there). Its hit lands and harms no one.
 				if is_num "$hp0" && is_num "$hp" && _cmp "$hp" '<' "$hp0"; then
-					fail "$label: the copy's shot hits the $w's player once, and spares it (a friend's summon)" "hp $hp0 -> $hp: a friend's companion harmed the $w's player ($(dc "$w" peace | cut -c1-160))"
+					fail "$label: the copy's shot hits the $w's player once, and spares it (a friend's summon)" "hp $hp0 -> $hp: a friend's companion harmed the $w's player ($(dc "$w" peace | cut -c1-160); $w allies: $(dc "$w" allies | cut -c1-160); $m allies: $(dc "$m" allies | cut -c1-160); $w damage ours: $(dc "$w" 'damage ours' | cut -c1-300))"
 				else
 					pass "$label: the copy's shot hits the $w's player once, and spares it (a friend's summon)" "onPlayer $p0 -> $p, hp $hp0 -> $hp; $(dc "$w" peace | grep -o 'alliesSpared=[^ ]*\|allyBlowsSpared=[^ ]*' | tr '\n' ' ')"
 				fi
@@ -880,7 +900,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "shielded: every leg of the step" "$(declare -f step_shots | grep -cE '^\s+sh_shielded shots_(way|npc|save)')" 5
 
 	# The save and the load alone, faked: FV_MODE ok, kept (the rune came back from the save without its shooter),
-	# norecord (no lobbed spell's record: the load not tried, the rig's)
+	# norecord (no lobbed spell's record: the load not tried, the rig's); refused (the engine would refuse the save: the save and
+	# the load not tried); unsaved (the console ran, the engine saved nothing: no load of an older save after it)
 	fake_save() {
 		FV=$d/fv.$RANDOM; mkdir -p "$FV"; FV_MODE=$1; echo 0 > "$FV/saved"; echo 0 > "$FV/live"; echo 0 > "$FV/ended"
 		act_equip() { return 0; }; act_draw() { return 0; }
@@ -890,20 +911,24 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host shots find lobber") [ "$FV_MODE" = norecord ] && echo 'spell=00000A04 kind=lobber' || echo 'spell=00000A04 projectile=00000B04 kind=lobber casting=ff shout=0 name="Rune"' ;;
 			"host pad trigger r 1 1500") echo 1 > "$FV/live"; echo ok ;;
 			"vm shots") echo "shots active=1 | flying live=$(cat "$FV/live") endedSave=$(cat "$FV/ended") endMissed=0" ;;
-			"vm console save $SAVE_NAME") echo 1 > "$FV/saved"; echo 0 > "$FV/live"; echo 1 > "$FV/ended"; echo ran ;;
+			"vm console save $SAVE_NAME") [ "$FV_MODE" = unsaved ] || { echo 1 > "$FV/saved"; echo 0 > "$FV/live"; echo 1 > "$FV/ended"; }; echo ran ;;
+			"vm cansave") [ "$FV_MODE" = refused ] && echo "can=0 why=mounting" || echo "can=1 why=none" ;;
 			"vm ping") echo pong ;;
 			"vm strays") echo "strays=0 standins=1 presetActors=1" ;;
 			"vm session leave") echo "left role=none" ;;
 			"vm shots strays 00000B04") [ "$FV_MODE" = kept ] && echo "strays=1 killed=1 projectiles=3 FF000A10:record=00000B04:shooter=none:killed" || echo "strays=0 killed=0 projectiles=2" ;;
 			"vm shots strays") echo "strays=0 killed=0 projectiles=2" ;;
 			*) echo ran ;; esac; }
-		( A_OUT=$d/fv$RANDOM; mkdir -p "$A_OUT"; a_init fv >/dev/null; shots_save >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fv$RANDOM; mkdir -p "$A_OUT"; a_init fv >/dev/null; SHOTS_WAIT=1 shots_save >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: lives (1), its log (1), ended for the save (1), none live (1), none missed (1), no stray stand-in (1); the load:
 	# no rune came back (1), no stray stand-in (1), joins again (1)
 	t "save: the launches ended, none came back with the load" "$(fake_save ok)" "PASS:9 "
 	t "save: a rune that came back with the load fails" "$(fake_save kept)" "FAIL:1 PASS:8 "
 	t "save: no record to look for after the load is the rig's" "$(fake_save norecord)" "PASS:6 RIG:1 "
+	t "save: a save the engine would refuse is not tried, nor the load" "$(fake_save refused)" "FAIL:1 "
+	# unsaved: lives (1), none missed (1), no stray (1); no log of it, nothing ended, one live (3); the load not tried (1)
+	t "save: a save that never happened fails, and its load is not tried" "$(fake_save unsaved)" "FAIL:3 PASS:3 RIG:1 "
 
 	# the step is wired into the harness: in STEPS before final, a session step, run by default
 	t "shots is a step" "$(case " $STEPS " in *" shots "*) echo yes ;; esac)" yes
