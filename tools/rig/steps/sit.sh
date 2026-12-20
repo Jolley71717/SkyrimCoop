@@ -206,6 +206,13 @@ sit_way() {
 		st_aimed "$m" "$fk" "$furn" && break
 		dc "$m" 'pad stick r 0.5 0 150' >/dev/null; sleep 0.4
 	done
+	# too near to see it (the friend's stand-in just up from it, or the seat below the view): a step back, then aim again
+	if ! st_aimed "$m" "$fk" "$furn"; then
+		dc "$m" 'pad stick l 0 -1 700' >/dev/null; still "$m"
+		dc "$m" "lookat $furn aim" >/dev/null
+		wait_until "$SIT_AIM_WAIT" st_aimed "$m" "$fk" "$furn"
+		dc "$m" "lookat stop" >/dev/null
+	fi
 	if ! st_aimed "$m" "$fk" "$furn"; then
 		rig_fault input "$label: the $m's crosshair on the furniture (set-up)" "$(dc "$m" 'sit find '"$fk"' 600'); walked with ${secs}s for ${dist} u"
 		return
@@ -395,14 +402,24 @@ step_sit() {
 	# the seat legs in SIT_SEAT_CELL (console placement, said): out in Riverwood the pad's straight walk to a seat stuck
 	# on fences and houses (523 u short of one 950 u off; never reached one in a full round, full-19 at ca6cebd)
 	section "sit: both players to $SIT_SEAT_CELL for the seat legs (console placement, set-up)"
+	# the station legs there too when it has one (its cooking pot), the watcher's cell change then out to SMOKE_CELL: out
+	# in Riverwood both walks of 3300 u to Hilde's tanning rack ended with it out of sight
+	local inside=""
 	if doors_coc "$SIT_SEAT_CELL"; then
 		sit_way vm host sit
 		sit_way host vm sit
+		if [ -n "$(st_find "$(dc vm "sit find station $SIT_RANGE")" id)" ]; then
+			inside=1
+			SIT_CELL=$SMOKE_CELL sit_way vm host work
+			SIT_CELL=$SMOKE_CELL sit_way host vm work
+		fi
 	fi
-	section "sit: both back in $SMOKE_CELL for the station legs (console placement, set-up)"
+	section "sit: both back in $SMOKE_CELL (console placement, set-up)"
 	doors_coc "$SMOKE_CELL" || return 0
-	sit_way vm host work
-	sit_way host vm work
+	if [ -z "$inside" ]; then
+		sit_way vm host work
+		sit_way host vm work
+	fi
 	for k in sit sleep lean work; do
 		sit_npc_way vm host "$k"
 		sit_npc_way host vm "$k"
