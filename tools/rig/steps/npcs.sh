@@ -385,7 +385,7 @@ npcs_handover() {
 # npcs_fight <runner> <watcher>: an NPC the runner runs is set on the runner's player (console set-up); the watcher's
 # copy of it plays its runner's events
 npcs_fight() {
-	local runner=$1 watcher=$2 label="npcs: an NPC the $1 runs fights, the $2's copy plays its actions" rid pick key local p0 sent0 sent1 played refused one conf0 aggr0 setav=0
+	local runner=$1 watcher=$2 label="npcs: an NPC the $1 runs fights, the $2's copy plays its actions" rid pick key local p0 r0 sent0 sent1 played refused one conf0 aggr0 setav=0
 	section "$label"
 	rid=$(field player "$(dc "$runner" 'session status')")
 	is_num "$rid" || { rig_broken game "$label" "no player id for the $runner"; return; }
@@ -396,6 +396,7 @@ npcs_fight() {
 	fi
 	read -r key local <<<"$pick"
 	p0=$(npc_col "$(_npcs_rows "$watcher")" "$key" 8); is_num "$p0" || p0=0
+	r0=$(npc_col "$(_npcs_rows "$watcher")" "$key" 9); is_num "$r0" || r0=0  # refused is all-time: this fight's from here
 	sent0=$(field actionsSent "$(dc "$runner" npcs)")
 	# set-up: a civilian of low confidence flees instead of fighting (a flee sends only the walk's events, which are never
 	# sent): it is made to stand and fight, and its own values are put back after
@@ -415,13 +416,13 @@ npcs_fight() {
 	fi
 	NPCS_FOUGHT=0
 	if wait_until "$NPC_FIGHT_WAIT" _npcs_fight_played "$watcher" "$key" "$p0" "$runner"; then
-		played=$(npc_col "$(_npcs_rows "$watcher")" "$key" 8); refused=$(npc_col "$(_npcs_rows "$watcher")" "$key" 9)
-		pass "$label: the copy played its runner's events" "$key: played $p0 -> $played (refused $refused)"
+		played=$(npc_col "$(_npcs_rows "$watcher")" "$key" 8); refused=$(npc_col "$(_npcs_rows "$watcher")" "$key" 9); is_num "$refused" || refused=$r0
+		pass "$label: the copy played its runner's events" "$key: played $p0 -> $played (refused $r0 -> $refused)"
 		# which ones it turned away (the plugin's log says each with the copy's graph state: "turned away its runner's"),
 		# and how often it was told to draw or put away as its runner has it
 		one=$(dc "$watcher" "npcs $key")
-		expect_le "$label: the copy turns away fewer of its runner's events than it plays" "$((refused))" "$((played - p0))" \
-			"refused, of $((played - p0)) played (last turned away: $(field refusedLast "$one"); drawAsks $(field drawAsks "$one"), drawFixes $(field drawFixes "$one"), weapon $(field weapon "$one"))"
+		expect_le "$label: the copy turns away fewer of its runner's events than it plays" "$((refused - r0))" "$((played - p0))" \
+			"refused in this fight ($r0 -> $refused), of $((played - p0)) played (last turned away: $(field refusedLast "$one"); drawAsks $(field drawAsks "$one"), drawFixes $(field drawFixes "$one"), weapon $(field weapon "$one"))"
 	else
 		sent1=$(field actionsSent "$(dc "$runner" npcs)")
 		if [ "$NPCS_FOUGHT" != 1 ]; then
