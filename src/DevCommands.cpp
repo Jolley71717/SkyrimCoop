@@ -21,6 +21,7 @@
 #include "game/Conversations.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
+#include "game/Bring.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
@@ -284,6 +285,13 @@ namespace DevCommands
 		std::string TravelCommand(std::string_view a_args)
 		{
 			return TravelTogether::Command(a_args);
+		}
+
+		// bring [status]: `bring` asks every other player to come to ours, as the bring key does; `bring status` says asks
+		// sent, friends' answers (came, refused by reason), asks heard and what we answered (Bring::Command).
+		std::string BringCommand(std::string_view a_args)
+		{
+			return Bring::Command(a_args);
 		}
 
 		// sit [find <kind> [radius] | off <id>]: who sits in what, ours and each actor another game says is in furniture
@@ -1189,6 +1197,7 @@ namespace DevCommands
 			{ "markers", MarkersCommand },
 			{ "mapshare", MapShareCommand },
 			{ "travel", TravelCommand },
+			{ "bring", BringCommand },
 			{ "peace", PeaceCommand },
 			{ "objects", ObjectsCommand },
 			{ "bodies", BodiesCommand },

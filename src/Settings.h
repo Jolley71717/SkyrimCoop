@@ -53,6 +53,9 @@ namespace Settings
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
+		// The key that asks every other player in the session to come to ours (src/game/BringRules.h): a keyboard scan
+		// code, F8 unless set; 0: none (the menu's row still asks).
+		std::uint32_t bringKey = 0x42;
 		// The developer channel (DevChannel.h): test tools on this PC drive the game through it. Off for players.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = DEV_CHANNEL_PORT;
@@ -165,6 +168,14 @@ namespace Settings
 				values.followKey = number;
 			} else {
 				note("iFollowKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.followKey));
+			}
+		}
+		if (const auto key = IniFile::GetValue(a_text, "iBringKey")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*key, number) && number <= 255) {
+				values.bringKey = number;
+			} else {
+				note("iBringKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.bringKey));
 			}
 		}
 		if (const auto dev = IniFile::GetValue(a_text, "bDevChannel")) {

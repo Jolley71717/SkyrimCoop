@@ -2,6 +2,7 @@
 
 #include "Config.h"
 #include "Text.h"
+#include "game/Bring.h"
 #include "game/LocalPlayer.h"
 #include "game/MenuModel.h"
 #include "net/Session.h"
@@ -459,6 +460,11 @@ namespace Menu
 				} else if (a_command.key == "sLanguage") {
 					Text::Load();
 				}
+				break;
+			case Kind::kBring:
+				Bring::Ask();  // the next frame of the session sends it (and says how many, or why not)
+				closing = true;
+				closeBy = a_now + CLOSE_WITHIN;
 				break;
 			case Kind::kClose:
 				// The game's own handlers take a key as it comes up: with the menu gone by then, the Esc that closed it

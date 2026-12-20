@@ -181,7 +181,10 @@ namespace Protocol
 	//    last runner dealt after a takeover on to the new runner (NpcFates::RouteAnswer); a claim of a dropped item and
 	//    its DropGone carry the claimer's number of loads (ClaimDrop::nonce), so a grant answers only the claim made in
 	//    this world (DropRules::Claims).
-	inline constexpr std::uint16_t VERSION = 44;
+	// 45: bring my friends (kBring, message type 104; docs/DESIGN.md "Bring my friends"): a player asks every other player
+	//    to come to them, with where they stand; each friend's own game moves its player there (as the console's moveto)
+	//    or refuses and says why, and the answer goes back to the asker alone.
+	inline constexpr std::uint16_t VERSION = 45;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -315,6 +318,7 @@ namespace Protocol
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
+		kBring = 104,        // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -4754,6 +4758,75 @@ namespace Protocol
 	}
 
 	inline constexpr std::size_t TRIP_SIZE = 1 + 4 * 4 + 3 * 4;
+
+	// ---- bring my friends (protocol 45) ----------------------------------------------------------------------------
+
+	// A player asks every other player to come to them (kAsk, with where the asker stands: an interior cell, or a
+	// worldspace, and the spot), or a friend answers an ask (kAnswer, to the asker alone: came, or why not, as
+	// BringRules::Answer). Sent with from 0; the server names the sender. Not kept.
+	struct Bring
+	{
+		enum Kind : std::uint8_t
+		{
+			kAsk = 0,
+			kAnswer = 1,
+		};
+		std::uint8_t  kind = kAsk;
+		std::uint32_t from = 0;    // the sender (the server's word)
+		std::uint32_t to = 0;      // an answer's asker; 0 in an ask (every other player)
+		std::uint8_t  answer = 0;  // an answer's BringRules::Answer
+		std::uint32_t cell = 0;    // an ask's interior cell, or 0 outside
+		std::uint32_t world = 0;   // an ask's worldspace, or 0 inside
+		float         x = 0, y = 0, z = 0;
+		float         heading = 0;
+		bool operator==(const Bring&) const = default;
+	};
+
+	inline constexpr std::uint8_t BRING_ANSWERS = 16;  // answers a reader takes (BringRules::Answer's are fewer)
+
+	[[nodiscard]] inline bool BringHolds(const Bring& a_msg)
+	{
+		if (a_msg.kind == Bring::kAsk) {
+			return InWorld(a_msg.x) && InWorld(a_msg.y) && InWorld(a_msg.z) && std::isfinite(a_msg.heading);
+		}
+		return a_msg.kind == Bring::kAnswer && a_msg.to != 0 && a_msg.answer < BRING_ANSWERS;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Bring& a_msg)
+	{
+		Writer w{ MessageType::kBring };
+		w.U8(a_msg.kind);
+		w.U32(a_msg.from);
+		w.U32(a_msg.to);
+		w.U8(a_msg.answer);
+		w.U32(a_msg.cell);
+		w.U32(a_msg.world);
+		for (const auto v : { a_msg.x, a_msg.y, a_msg.z, a_msg.heading }) {
+			w.F32(v);
+		}
+		return w.Data();
+	}
+
+	// None for one that does not hold (BringHolds).
+	inline std::optional<Bring> DecodeBring(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Bring msg;
+		msg.kind = r.U8();
+		msg.from = r.U32();
+		msg.to = r.U32();
+		msg.answer = r.U8();
+		msg.cell = r.U32();
+		msg.world = r.U32();
+		for (auto* v : { &msg.x, &msg.y, &msg.z, &msg.heading }) {
+			*v = r.F32();
+		}
+		if (!r.Ok() || !r.AtEnd() || !BringHolds(msg)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
 	static_assert(MAX_MARKERS <= 0xFFFF && MAX_MAP_MARKERS_SIZE <= 2048, "a message of map markers stays small");
 
 	inline constexpr std::size_t PAIR_BYTES = 2 * (4 + 8) + 4 + 4 + 1 + MAX_EVENT_NAME + 1 + 4 * 4;

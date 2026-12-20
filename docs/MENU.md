@@ -6,7 +6,7 @@ F1 (`iKeyMenu`) opens the mod's menu, in the game or on the main menu. It follow
 
 | Page | What it does |
 | --- | --- |
-| First page | Host a game, join a friend, join by address, settings. In a session: invite friends, stop hosting or leave, who is there, and a friend's ping to the host. |
+| First page | Host a game, join a friend, join by address, settings. In a session: bring friends to me (asks every other player to come, as the bring key does; not tried in a game yet), invite friends, stop hosting or leave, who is there, and a friend's ping to the host. |
 | Join a friend | The Steam friends who are hosting now. |
 | Stop hosting | Asks first, only when friends are in the game. |
 | Settings | Every setting of `SkyrimCoop.ini` a player has a use for. |
