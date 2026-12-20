@@ -129,6 +129,8 @@ set.log.what = Choose Detailed only for a bug report that asks for it.
 # --- What went wrong: shown on the screen and in the menu ---
 notice.lost = The connection to the session was lost.
 notice.not_in = The host could not be reached.
+notice.no_welcome = The host took the connection but never answered. Ask the host to run Skyrim only once, then join again.
+notice.second_game = Skyrim runs twice on this PC: only the first one can use Steam. Close the other.
 notice.port = Hosting failed: is UDP port {port} in use by another program?
 notice.not_saved = The setting could not be saved. Is SkyrimCoop.ini write-protected?
 notice.no_answer = Steam did not let you into your friend's game. Ask for an invite, or try again.

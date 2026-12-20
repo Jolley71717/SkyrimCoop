@@ -119,6 +119,8 @@ set.log.what = Wähle Ausführlich nur, wenn ein Fehlerbericht danach fragt.
 # --- What went wrong: shown on the screen and in the menu ---
 notice.lost = Die Verbindung zur Sitzung ist abgebrochen.
 notice.not_in = Der Host ist nicht erreichbar.
+notice.no_welcome = Der Host hat die Verbindung angenommen, aber nie geantwortet. Bitte den Host, Skyrim nur einmal laufen zu lassen, und tritt dann erneut bei.
+notice.second_game = Skyrim läuft zweimal auf diesem PC: Nur das erste kann Steam nutzen. Schließe das andere.
 notice.port = Hosten fehlgeschlagen: Wird der UDP-Port {port} von einem anderen Programm genutzt?
 notice.not_saved = Die Einstellung konnte nicht gespeichert werden. Ist SkyrimCoop.ini schreibgeschützt?
 notice.no_answer = Steam hat dich nicht in das Spiel deines Freundes gelassen. Bitte um eine Einladung oder versuche es noch einmal.

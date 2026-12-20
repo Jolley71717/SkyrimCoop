@@ -108,6 +108,7 @@ namespace Session
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
 		std::string                       problem;
 		bool                              turnedAway = false;  // the host said why, so the end of the connection says nothing more
+		bool                              helloSaid = false;   // the connection opened and our hello went: no welcome after it is the host not answering
 		// This game's edge to the session's form IDs (common/FormTranslate.h): our load order as the hello sent it, and
 		// the session's plugin table once the server sends it (before the welcome, and again whenever it grows). Until
 		// then the mapper is the identity, and nothing that carries a form is sent or read before the welcome.
@@ -125,6 +126,7 @@ namespace Session
 		{
 			welcomed = false;
 			turnedAway = false;
+			helloSaid = false;
 			names.clear();
 			playerId = 0;
 			hostId = 0;
@@ -753,7 +755,7 @@ namespace Session
 		const bool  steam = config.steam && config.transport != "enet";
 		if (steam && !Steam::Available()) {
 			a_why = "Steam is not available: " + Steam::Unavailable();
-			Tell(Text::Get("menu.no_steam"));
+			Tell(Text::Get(Steam::SecondGame() ? "notice.second_game" : "menu.no_steam"));
 			return false;
 		}
 		Server::Options options{
@@ -876,6 +878,7 @@ namespace Session
 			switch (event.type) {
 			case ClientConnection::Event::Type::kConnected:
 				SayHello();
+				helloSaid = true;
 				break;
 			case ClientConnection::Event::Type::kPacket:
 				Handle(event.data);
@@ -884,7 +887,12 @@ namespace Session
 				logs::info("Session: the connection to the {} ended", role == Role::kHost ? "session server" : "host");
 				{
 					const bool told = turnedAway;
-					const auto why = Text::Get(welcomed ? "notice.lost" : "notice.not_in");
+					// Connected and said hello, and no word back (no welcome, no refusal): the host took the connection and never
+					// answered, which is not "could not be reached".
+					const auto why = Text::Get(welcomed ? "notice.lost" : helloSaid ? "notice.no_welcome" : "notice.not_in");
+					if (!welcomed && helloSaid && !told) {
+						logs::warn("Session: the host took our connection and our hello, and never answered (no welcome, no refusal)");
+					}
 					Leave(told ? "turned away" : welcomed ? "the connection ended" : "could not get in");
 					if (!told) {
 						Tell(why);

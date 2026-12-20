@@ -119,6 +119,8 @@ set.log.what = Scegli Dettagliato solo se una segnalazione di errore lo chiede.
 # --- What went wrong: shown on the screen and in the menu ---
 notice.lost = La connessione alla sessione è caduta.
 notice.not_in = L'host non è raggiungibile.
+notice.no_welcome = L'host ha accettato la connessione ma non ha mai risposto. Chiedi all'host di avviare Skyrim una sola volta, poi riprova a unirti.
+notice.second_game = Skyrim è in esecuzione due volte su questo PC: solo il primo può usare Steam. Chiudi l'altro.
 notice.port = Impossibile ospitare: la porta UDP {port} è usata da un altro programma?
 notice.not_saved = Impossibile salvare l'impostazione. SkyrimCoop.ini è protetto da scrittura?
 notice.no_answer = Steam non ti ha fatto entrare nella partita del tuo amico. Chiedi un invito o riprova.

@@ -119,6 +119,8 @@ set.log.what = 只有在錯誤回報要求時才選擇「詳細」。
 # --- What went wrong: shown on the screen and in the menu ---
 notice.lost = 與連線的連接已中斷。
 notice.not_in = 無法連線到主機。
+notice.no_welcome = 主機接受了連線，但一直沒有回應。請主機只執行一個 Skyrim，然後重新加入。
+notice.second_game = 這台電腦上執行了兩個 Skyrim：只有第一個可以使用 Steam。請關閉另一個。
 notice.port = 開房失敗：UDP 連接埠 {port} 是否被其他程式佔用？
 notice.not_saved = 無法儲存設定。SkyrimCoop.ini 是否為唯讀？
 notice.no_answer = Steam 沒能讓你進入好友的遊戲。請好友邀請你，或再試一次。
