@@ -509,3 +509,31 @@ TEST("menu: the movie is a whole file with nothing but a stage in it")
 	const std::vector<unsigned> want{ 69, 9, 1, 0 };  // FileAttributes, SetBackgroundColor, ShowFrame, End
 	CHECK(tags == want);
 }
+
+TEST("menu: About shows the version and writes a bug report, and says how the last one went")
+{
+	Model model;
+	auto  world = Playing();
+	world.version = "0.4.0";
+	CHECK(RowOf(model.Show(world), "about"));
+	CHECK(!Select(model, world, "about"));
+	CHECK(model.At() == Page::kAbout);
+	auto view = model.Show(world);
+	CHECK(view.title == Text::Get("menu.about"));
+	CHECK(view.body == Text::Format("menu.about.body", { { "version", "0.4.0" } }));
+	CHECK(view.body.find("0.4.0") != std::string::npos);
+	CHECK(RowOf(view, "report")->enabled);
+	const auto report = Select(model, world, "report");
+	REQUIRE(report);
+	CHECK(report->kind == Command::Kind::kReport);
+	CHECK(model.At() == Page::kAbout);  // stays, so the result shows when it is written
+
+	world.report = "SkyrimCoop-report-2026-11-29_10-15-00.txt";
+	CHECK(model.Show(world).body.find(world.report) != std::string::npos);
+	world.report.clear();
+	world.reportFailed = true;
+	CHECK(model.Show(world).body.ends_with(Text::Get("menu.report_failed")));
+
+	CHECK(!Select(model, world, "back"));
+	CHECK(model.At() == Page::kMain);
+}

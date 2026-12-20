@@ -91,7 +91,7 @@ declare -A STEP_INFO=(
 	[away]="each player goes far away and comes back: its friend stands there once, the old stand-in sent out (steps/away.sh)"
 	[travel]="one player fast travels (the game's own Game.FastTravel) to a marker both maps have and the other, near, is offered the trip and takes it with the follow key (pressed on its keyboard): both arrive there with their stand-ins, both ways; one player rides Whiterun's carriage (talks with the driver, picks the topic and a destination with the pad) and the other follows it the same way (steps/travel.sh)"
 	[maps]="a place one player discovers (the VM by walking to it, the host by the game's AddToMap) is discovered and fast-travelable on the other's map, both ways; each friend is drawn on the other's compass at their bearing, named over their head with the crosshair on them, on the world map (m) and the local map (l), and at the way in once inside (steps/maps.sh)"
-	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
+	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), a bug report each (dev report: the plugin log in it, no Windows user or computer name, Steam id or address), the host never saved or loaded, no crash"
 )
 STEPS="preflight world menu join see move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps jobsreset final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
@@ -868,6 +868,33 @@ final_vm_deaths() {
 	else expect_eq "vm: its player died only where the downed step let it bleed out ($want, each after a save of its own)" "$1" "$want"; fi
 }
 
+# The bug report (src/BugReport.h): the dev `report` writes one now, as the menu's About page does. The file must hold the
+# plugin log and none of the game's Windows user or computer names, the rig's private patterns, Steam ids or addresses
+# (counts only, as the log's scan).
+report_name() { local r=${1#report=}; [[ $1 == report=* ]] || return 0; r=${r##*[\\/]}; [[ $r == SkyrimCoop-report-*.txt ]] && echo "$r"; return 0; }
+report_judge() {  # report_judge <file> <label> [name...]: names the scrub takes out (a %...% one is a shell that did not expand it)
+	local f=$1 label=$2 n=0 x
+	shift 2
+	if [ ! -s "$f" ]; then fail "$label bug report: read back" "the file is empty or was not fetched"; return; fi
+	if head -1 "$f" | grep -q '^SkyrimCoop .* bug report, ' && grep -q '^It holds:' "$f" && grep -q '^===== SkyrimCoop\.log: ' "$f"; then
+		pass "$label bug report: holds the plugin log" "$(wc -c < "$f") bytes"
+	else fail "$label bug report: holds the plugin log" "its header or the log's part is missing"; fi
+	_privacy_judge "$f" "$label bug report"
+	for x in "$@"; do
+		case ${x,,} in '' | %* | user | users | admin | administrator | owner | pc | steamuser | default | public | guest | player | windows) continue ;; esac
+		n=$((n + $(grep -caiF -- "$x" "$f")))
+	done
+	expect_zero "$label bug report: the game's Windows user and computer names" "$n"
+}
+report_check() {  # report_check <who>
+	local r name f=$A_OUT/report-$1.txt
+	r=$(dc "$1" report); name=$(report_name "$r")
+	if [ -z "$name" ]; then fail "$1 bug report: the dev report writes one" "$(cut -c1-120 <<<"$r")"; return; fi
+	rm -f "$f"
+	if [ "$1" = host ]; then cp "$HOST_SKSE/$name" "$f" 2>/dev/null; report_judge "$f" "$1" "${USERNAME:-}" "${COMPUTERNAME:-}"
+	else vmscp "$VM_SSH:$VM_SKSE/$name" "$f" 2>/dev/null; report_judge "$f" "$1" "$(vmssh 'echo %USERNAME%')" "$(vmssh 'echo %COMPUTERNAME%')"; fi
+}
+
 step_final() {
 	section "final: both games, the logs, no crash"
 	local w
@@ -876,6 +903,7 @@ step_final() {
 		expect_no_strays "$w: no stray stand-ins" $w
 		log_check $w "$w"
 		log_privacy $w "$w"
+		report_check $w
 	done
 	expect_zero "host: never saved in the run" "$(grep -caE 'Save: saving' "$A_OUT/logdelta-host.txt")"
 	expect_zero "host: never loaded in the run" "$(grep -caE 'Load: about to load' "$A_OUT/logdelta-host.txt")"
@@ -1221,6 +1249,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "path_to: a point x y: z where the player stands" "$(pt_run arrived arrived "100 -200" | cut -d'|' -f4)" "where;pathto 100 -200 -128 0.6 80 20;"
 	t "walk_up: six arguments under set -u (f17: radius=$7 unbound ended the run)" "$(bash -uc '. tools/rig/steps.sh >/dev/null 2>&1; d() { echo 10; }; walk_up vm 00000001 50 d 5 3 >/dev/null 2>&1; echo rc=$?' 2>&1 | tail -1)" "rc=0"
 	t "env.sh: the dev channel's exec is braced, so its 2>/dev/null does not stay on for the run" "$(grep -cE '^[[:space:]]*if exec 3<>.* 2>/dev/null' tools/rig/env.sh)" 0
+
+	# the bug report's check: the dev reply's file name, and the file read back (counts only, never what it found)
+	t "report_name: the file of the dev reply" "$(report_name 'report=%USERPROFILE%\Documents\My Games\Skyrim Special Edition\SKSE\SkyrimCoop-report-2026-11-29_10-15-00.txt')" "SkyrimCoop-report-2026-11-29_10-15-00.txt"
+	t "report_name: an error is none" "$(report_name 'error: no log folder')" ""
+	RP=$d/report.txt
+	printf 'SkyrimCoop 0.4.0 bug report, 2026-11-29 10:15:00 (asked for by the dev channel)\nIt holds:\n\n===== SkyrimCoop.log: this launch%ss plugin log =====\nat %%USERPROFILE%%\\Documents, player 2 ~3fa2c1\n' "'" > "$RP"
+	n() { grep -c "^$1" <<<"$o"; }
+	o=$(PRIVATE_PATTERNS=$d/none; report_judge "$RP" host Testuser TESTPC); t "report_judge: a clean report passes (no patterns file: a WARN)" "$(n PASS) $(n FAIL) $(n WARN)" "4 0 1"
+	o=$(PRIVATE_PATTERNS=$d/none; report_judge "$RP" vm '%USERNAME%' user); t "report_judge: an unexpanded or common name is not looked for" "$(n FAIL)" 0
+	echo 'C:\Users\testuser\x from TESTPC 76561190000000001' >> "$RP"
+	o=$(PRIVATE_PATTERNS=$d/none; report_judge "$RP" host Testuser TESTPC); t "report_judge: a user name, a computer name and a Steam id fail" "$(n FAIL)" 2
+	case "$o" in *estuser*|*TESTPC*|*76561190000000001*) echo "FAIL report_judge: printed what it found"; bad=1 ;; *) echo "ok   report_judge: counts only" ;; esac
+	o=$(report_judge "$d/missing.txt" host); t "report_judge: no file fails" "$(n FAIL)" 1
 
 	# the step list: every step has its function and its line
 	for s in $STEPS; do

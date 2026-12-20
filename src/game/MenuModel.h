@@ -46,6 +46,9 @@ namespace MenuModel
 		bool                     asking = false;   // Steam is asked to put us in a friend's session
 		std::string              notice;           // the last thing that went wrong, "" for nothing
 		Settings::Values         settings;         // as the file has them (Config::Saved)
+		std::string              version;          // the plugin's, for the About page
+		std::string              report;           // the last bug report's file name; "" for none
+		bool                     reportFailed = false;  // the last bug report could not be written
 	};
 
 	// What the game is asked to do.
@@ -60,6 +63,7 @@ namespace MenuModel
 			kJoinAddress,  // value: written to the settings first, then joined
 			kLeave,
 			kWrite,  // key = value in the settings
+			kReport,  // write a bug report (BugReport.h)
 			kClose,
 		};
 		Kind          kind = Kind::kClose;
@@ -93,6 +97,7 @@ namespace MenuModel
 		kStop,  // "stop hosting?", when friends are in the game
 		kSettings,
 		kOptions,  // one setting's, as a list
+		kAbout,    // the version, and the bug report
 	};
 
 	// One row as the screen has it.
@@ -421,6 +426,13 @@ namespace MenuModel
 				Go(Page::kSettings);
 				return std::nullopt;
 			}
+			if (a_id == "about") {
+				Go(Page::kAbout);
+				return std::nullopt;
+			}
+			if (a_id == "report") {
+				return Command{ Command::Kind::kReport };
+			}
 			if (a_id == "close") {
 				return Command{ Command::Kind::kClose };
 			}
@@ -519,6 +531,7 @@ namespace MenuModel
 					}
 				}
 				add("settings", "menu.settings", "menu.settings.what");
+				add("about", "menu.about", "menu.about.what");
 				add("close", "menu.close");
 				break;
 			case Page::kFriends:
@@ -530,6 +543,10 @@ namespace MenuModel
 				break;
 			case Page::kStop:
 				add("yes", "menu.stop");
+				add("back", "menu.back");
+				break;
+			case Page::kAbout:
+				add("report", "menu.bug_report", "menu.bug_report.what");
 				add("back", "menu.back");
 				break;
 			case Page::kSettings:
@@ -578,6 +595,8 @@ namespace MenuModel
 				return Text::Get("menu.settings");
 			case Page::kOptions:
 				return Text::Get(MenuRows::Find(pages.back().key)->name);
+			case Page::kAbout:
+				return Text::Get("menu.about");
 			case Page::kMain:
 				break;
 			}
@@ -591,6 +610,16 @@ namespace MenuModel
 				return !a_world.friends.empty() ? std::string{} : Text::Get(a_world.looked ? "menu.no_friends" : "menu.looking");
 			case Page::kStop:
 				return Text::Get("menu.stop.what");
+			case Page::kAbout:
+				{
+					auto about = Text::Format("menu.about.body", { { "version", a_world.version } });
+					if (!a_world.report.empty()) {
+						about += "\n" + Text::Format("menu.report_written", { { "file", a_world.report } });
+					} else if (a_world.reportFailed) {
+						about += "\n" + Text::Get("menu.report_failed");
+					}
+					return about;
+				}
 			case Page::kMain:
 				break;
 			default:

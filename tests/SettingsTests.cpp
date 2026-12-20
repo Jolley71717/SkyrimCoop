@@ -2,6 +2,7 @@
 
 #include "RuntimeSupport.h"
 #include "Settings.h"
+#include "SourceTree.h"
 
 #include <string>
 #include <vector>
@@ -146,4 +147,35 @@ TEST("settings: the developer channel is off by default, on its own port, and re
 	CHECK(values.devChannelPort == 7791);
 	REQUIRE(notes.size() == 1);
 	CHECK(notes[0] == "iDevChannelPort = 80 is not a port (1024 to 65535); it is 7791");
+}
+
+TEST("settings: the hang watch and the crash report are on by default, with no dump, and an hour is the longest limit")
+{
+	const auto defaults = Settings::Parse("");
+	CHECK(defaults.hangSeconds == 15u);
+	CHECK(!defaults.hangDump);
+	CHECK(defaults.crashReport);
+
+	std::vector<std::string> notes;
+	const auto               values = Settings::Parse("iHangSeconds = 0\nbHangDump = true\nbCrashReport = false\n", &notes);
+	CHECK(values.hangSeconds == 0u);
+	CHECK(values.hangDump);
+	CHECK(!values.crashReport);
+	CHECK(notes.empty());
+	CHECK(Settings::Parse("iHangSeconds = 3600").hangSeconds == 3600u);
+	CHECK(Settings::Parse("iHangSeconds = 3601", &notes).hangSeconds == 15u);
+	REQUIRE(notes.size() == 1);
+	CHECK(notes[0] == "iHangSeconds = 3601 is not 0 to 3600; it is 15");
+
+	// The release's SkyrimCoop.ini says them as their defaults.
+	const auto root = SourceTree::Root();
+	REQUIRE(root);
+	const auto shipped = Settings::Parse(SourceTree::Read(*root / "dist" / "SkyrimCoop.ini"));
+	CHECK(shipped.hangSeconds == defaults.hangSeconds);
+	CHECK(shipped.hangDump == defaults.hangDump);
+	CHECK(shipped.crashReport == defaults.crashReport);
+	const auto ini = SourceTree::Read(*root / "dist" / "SkyrimCoop.ini");
+	for (const auto* key : { "iHangSeconds", "bHangDump", "bCrashReport" }) {
+		CHECK(ini.find(key) != std::string::npos);
+	}
 }

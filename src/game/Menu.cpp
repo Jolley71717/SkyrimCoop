@@ -1,5 +1,6 @@
 #include "game/Menu.h"
 
+#include "BugReport.h"
 #include "Config.h"
 #include "Text.h"
 #include "game/LocalPlayer.h"
@@ -323,6 +324,11 @@ namespace Menu
 			world.asking = steamBy != Clock::time_point{};
 			world.notice = Session::Problem();
 			world.settings = Config::Saved();
+			world.version = BugReport::Version();
+			if (const auto report = BugReport::Last()) {
+				world.report = report->written ? report->file : std::string{};  // the folder is in the HUD notice and the log
+				world.reportFailed = !report->written;
+			}
 			return world;
 		}
 
@@ -459,6 +465,9 @@ namespace Menu
 				} else if (a_command.key == "sLanguage") {
 					Text::Load();
 				}
+				break;
+			case Kind::kReport:
+				BugReport::WriteSoon(BugReport::Why::kAsked);  // off the main thread: the HUD says when it is written
 				break;
 			case Kind::kClose:
 				// The game's own handlers take a key as it comes up: with the menu gone by then, the Esc that closed it

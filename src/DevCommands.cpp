@@ -1,6 +1,8 @@
 #include "DevCommands.h"
 
+#include "BugReport.h"
 #include "Config.h"
+#include "CrashWatch.h"
 #include "game/Menu.h"
 #include "DevLine.h"
 #include "FirstTest.h"
@@ -528,6 +530,44 @@ namespace DevCommands
 			return Conversations::Lines(a_args);
 		}
 
+		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
+		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
+		std::string BugReportCommand(std::string_view)
+		{
+			const auto result = BugReport::Write(BugReport::Why::kDev);
+			return result.written ? "report=" + result.shown : "error: " + result.error;
+		}
+
+		// crashtest <read|write|cpp|stack|abort|terminate> [thread]: crashes the game on purpose, for the crash report's rig
+		// test (CrashReport.h). On the main thread (this handler runs there; the channel then times out waiting for it), or
+		// with `thread` on a plain thread made for it. cpp always takes a thread of its own: the channel's guards would catch
+		// a throw here. Dev channel only, as every command here.
+		std::string CrashTest(std::string_view a_args)
+		{
+			constexpr std::pair<std::string_view, CrashWatch::Kind> KINDS[] = {
+				{ "read", CrashWatch::Kind::kRead },
+				{ "write", CrashWatch::Kind::kWrite },
+				{ "cpp", CrashWatch::Kind::kCpp },
+				{ "stack", CrashWatch::Kind::kStack },
+				{ "abort", CrashWatch::Kind::kAbort },
+				{ "terminate", CrashWatch::Kind::kTerminate },
+			};
+			const auto space = a_args.find(' ');
+			const auto name = a_args.substr(0, space);
+			const bool ownThread = space != std::string_view::npos && a_args.substr(space + 1) == "thread";
+			for (const auto& [text, kind] : KINDS) {
+				if (text != name) {
+					continue;
+				}
+				if (kind == CrashWatch::Kind::kCpp || ownThread) {
+					CrashWatch::CrashOnNewThread(kind);
+					return "ok: crashing on a thread of its own";
+				}
+				CrashWatch::CrashNow(kind);
+			}
+			return "error: crashtest <read|write|cpp|stack|abort|terminate> [thread]";
+		}
+
 		struct Entry
 		{
 			std::string_view name;
@@ -591,6 +631,8 @@ namespace DevCommands
 			{ "traps", TrapsCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },
+			{ "report", BugReportCommand },
+			{ "crashtest", CrashTest },
 		};
 	}
 
