@@ -305,6 +305,12 @@ kn_leg() {
 	return 0
 }
 
+# kn_dist_to <who> <local>: how far that game's player is from that NPC there (u, 2D), "?" when either place is unread
+kn_dist_to() {
+	local p q; p=$(xyz ' pos=' "$(dc "$1" where)"); q=$(xyz ' at=' "$(dc "$1" "npcs $2")")
+	[ -n "$p" ] && [ -n "$q" ] || { echo "?"; return; }
+	awk -v a="$p" -v b="$q" 'BEGIN { split(a, x, " "); split(b, y, " "); printf "%d", sqrt((x[1] - y[1]) ^ 2 + (x[2] - y[2]) ^ 2) }'
+}
 # kn_putback <who> <local>: that NPC's paralysis off (only what the dev channel raised) and out of combat
 kn_putback() {
 	dc "$1" "knocks paralyze $2 off" >/dev/null
@@ -477,8 +483,12 @@ knocks_para_ask_way() {
 	# A copy never takes the spell's paralysis itself (like a blow on a copy, it is held back and sent to the runner):
 	# the cast took when the mover's effects sent or held back one more, or the watcher applied one.
 	_kn_cast_took() { [ "$(field sent "$(dc "$m" effects)")" != "$es0" ] || [ "$(field heldBack "$(dc "$m" effects)")" != "$eh0" ] || kn_rose "$w" paraApplied "$wa0"; }
+	# One more cast after a short wait before a fault: a cast now and then lands nowhere (150414: both ways, where 142118 passed)
 	if ! wait_until "$KNOCKS_WAIT" _kn_cast_took; then
-		rig_fault input "$label: the $m's paralysis spell reaches its copy $cl (set-up)" "effects sent $es0 -> $(field sent "$(dc "$m" effects)") heldBack $eh0 -> $(field heldBack "$(dc "$m" effects)"), the $w's paraApplied $wa0 -> $(kn_get "$w" paraApplied); the spell: $(dc "$m" "forms id $KNOCKS_PARA_SPELL" | cut -c1-160)"
+		sleep 2; dc "$m" "console player.cast $KNOCKS_PARA_SPELL $cl instant" >/dev/null
+	fi
+	if ! wait_until "$KNOCKS_WAIT" _kn_cast_took; then
+		rig_fault input "$label: the $m's paralysis spell reaches its copy $cl (set-up)" "effects sent $es0 -> $(field sent "$(dc "$m" effects)") heldBack $eh0 -> $(field heldBack "$(dc "$m" effects)"), the $w's paraApplied $wa0 -> $(kn_get "$w" paraApplied); two casts, the player $(kn_dist_to "$m" "$cl") u from it; the spell: $(dc "$m" "forms id $KNOCKS_PARA_SPELL" | cut -c1-160)"
 		dc "$m" 'console player.stopcombat' >/dev/null; dc "$m" "console $cl.stopcombat" >/dev/null; dc "$w" "console $rl.stopcombat" >/dev/null
 		return 0
 	fi
@@ -629,7 +639,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			local m=$1 w; w=$(fk_other "$1")
 			[ "$FK_MODE" = nospell ] && return 0
 			fk_set "$m.paralysis" 1.0; fk_inc "$m.copies"; fk_set "$m.heldNow" 1
+			fk_inc "$m.effHeld"   # the cast on a copy is held back here (Effects), whether or not it is asked
 			[ "$FK_MODE" = noask ] && { fk_set "$m.heldNow" 0; return 0; }
+			fk_inc "$m.effSent"
 			fk_inc "$m.asked"; fk_inc "$m.askedParalysis"; fk_set "$m.lasked" "actor=npc:$2 phase=ask kind=paralysis at=(150,200,0) speed=0"
 			[ "$FK_MODE" = noapply ] && { fk_set "$m.heldNow" 0; return 0; }
 			fk_inc "$w.paraApplied"; fk_inc "$w.saidDown"; fk_set "$w.lsaid" "actor=npc:$2 phase=down kind=paralysis at=(150,200,0) speed=0"; fk_set "$w.askKept" 1
@@ -707,6 +719,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				"vm session status") echo "role=client connection=up welcomed=1 player=2" ;;
 				"host session status") echo "role=host connection=up welcomed=1 player=1" ;;
 				"vm where"|"host where") echo "cell=0000A1B2 world=0000003C pos=(100,200,0) modal=0" ;;
+				"vm effects"|"host effects") echo "active=0 ours: heldBack=$(fk_get "$g.effHeld") both=0 sent=$(fk_get "$g.effSent") | theirs: heard=0 applied=0" ;;
 				"vm npcs list")
 					case "$FK_MODE" in
 						nopick) echo "npcs=0" ;;

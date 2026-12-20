@@ -449,7 +449,7 @@ downed_bleed_way() {
 		say "$label: put back: the host walked up to help the VM's player ($(dn_get vm phase)), its health restored"
 		return 0
 	fi
-	if dn_wait_log vm "about to load .*our player is dead" "$DOWNED_WAIT"; then
+	if dn_wait_log vm "about to load .*our player is dead" "$DOWNED_LOAD_WAIT"; then
 		pass "$label: B4 the death loads its save" "its log: about to load, our player is dead"
 		dn_own_save "$label"
 	else fail "$label: B4 the death loads its save" "no \"about to load ... (our player is dead)\" in its log"; fi
