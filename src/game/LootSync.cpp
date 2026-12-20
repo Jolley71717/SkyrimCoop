@@ -1055,8 +1055,10 @@ namespace LootSync
 					continue;
 				}
 				LootRules::Item item{ .kind = KindOf(object), .runtime = FormIds::IsRuntime(object->GetFormID()) };
-				items.push_back(std::format("{:08X}:{}:{}:{}", object->GetFormID(), PlainCount(ref, object), KindName(item.kind),
-					LootRules::ScopeName(LootRules::ItemScope(item))));
+				// plain:kind:scope, and the whole count after them when stacks of instances or quest objects make it more
+				const auto plain = PlainCount(ref, object);
+				items.push_back(std::format("{:08X}:{}:{}:{}{}", object->GetFormID(), plain, KindName(item.kind), LootRules::ScopeName(LootRules::ItemScope(item)),
+					plain != value.first ? std::format(":all{}", value.first) : std::string{}));
 			}
 			std::ranges::sort(items);
 			std::string out = std::format("ref={:08X} items={}", ref->GetFormID(), items.size());

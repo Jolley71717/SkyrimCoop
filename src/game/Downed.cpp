@@ -406,6 +406,14 @@ namespace Downed
 		if (const auto values = player ? player->AsActorValueOwner() : nullptr) {
 			out += std::format(" health={:.1f} max={:.1f}", values->GetActorValue(RE::ActorValue::kHealth), player->GetActorValueMax(RE::ActorValue::kHealth));
 		}
+		// What lets our player move after a down (the rig's pad moved a helped player 0 u): the game's movement controls
+		// (ControlMap), its AI drive (a package of ours or a scene's), and the engine's own bleedout flag.
+		if (player) {
+			const auto map = RE::ControlMap::GetSingleton();
+			out += std::format(" movement={} fighting={} aiDriven={} bleeding={}", map ? (map->IsMovementControlsEnabled() ? 1 : 0) : -1,
+				map ? (map->IsFightingControlsEnabled() ? 1 : 0) : -1, player->GetPlayerFlags().aiControlledToPos || player->GetPlayerFlags().aiControlledPackage ? 1 : 0,
+				state && state->IsBleedingOut() ? 1 : 0);
+		}
 		for (const auto& [id, f] : friends) {
 			out += std::format(" | friend player={} said={} secondsLeft={} kneeling={} approaches={} helpsSent={} kneelTurnedAway={}"
 							   " endedFar={} endedNoStandIn={} endedUnable={} endedNotWaiting={}",

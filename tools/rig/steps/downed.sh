@@ -279,16 +279,16 @@ dn_moves() {
 			to=$(walk_side $(cut -d' ' -f1,2 <<<"$p0") $(standin_at "$who" | cut -d' ' -f1,2) "$DOWNED_MOVE" 1) || to=""
 		fi
 		[ -n "$to" ] || continue
-		r=$(dc "$who" "walkto $to 0.6 40 10")
+		r=$(dc "$who" "walkto $to 0.6 40 10"); WALK_END=""
 		[[ $r == walking* ]] && walk_wait "$who" 10
 		p1=$(pos_of "$who"); d=$(dist2 "$p0" "$p1")
-		moved="$moved $side ${d:-?} u"
+		moved="$moved $side ${d:-?} u ($(cut -c1-60 <<<"$r"); end: $(cut -c1-80 <<<"${WALK_END:-none}"))"
 		if is_num "$d" && [ "$d" -ge $((DOWNED_MOVE / 2)) ]; then
 			pass "$label: H7 its pad moves the $who's player again" "a walk $side moved it $d u"
 			return 0
 		fi
 	done
-	fail "$label: H7 its pad moves the $who's player again" "two walks moved it:$moved (at least $((DOWNED_MOVE / 2)) wanted; where: $(dc "$who" where | cut -c1-160))"
+	fail "$label: H7 its pad moves the $who's player again" "two walks moved it:$moved (at least $((DOWNED_MOVE / 2)) wanted; where: $(dc "$who" where | cut -c1-160); its pad: $(dc "$who" pad | cut -c1-200); downed: $(dn_top "$(dc "$who" downed)" | cut -c1-260)"
 }
 
 # downed_help_way <mover> <watcher>: the mover's player down, the watcher's walks up and helps it up. 0 when the down
