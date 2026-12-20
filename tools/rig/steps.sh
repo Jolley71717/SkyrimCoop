@@ -515,7 +515,10 @@ step_preflight() {
 			continue
 		fi
 		pass "$w: the dev channel answers" "protocol $(field protocol "$s")"
-		expect_eq "$w: game version" "$(field game "$s")" 1.7.104.0
+		# the version of the SkyrimSE.exe in that machine's game folder (1.7.104.0, or 1.5.97.0 for a 1.5.97 copy)
+		if [ $w = host ]; then want=$(powershell -NoProfile -Command "(Get-Item -LiteralPath '$(cygpath -w "$HOST_GAME")\\SkyrimSE.exe').VersionInfo.FileVersion" | tr -d '\r')
+		else want=$(vmssh "(Get-Item -LiteralPath '${VM_GAME//\//\\}\\SkyrimSE.exe').VersionInfo.FileVersion"); fi
+		expect_eq "$w: game version" "$(field game "$s")" "${want:-1.7.104.0}"
 		expect_eq "$w: the Address Library resolved" "$(field addrlib "$s")" ok
 		expect_ge "$w: the tick runs" "$(field ticks "$s")" 1
 		expect_eq "$w: Steam usable" "$(field steam "$s")" ready
