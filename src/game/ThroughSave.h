@@ -4,6 +4,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 // What of ours stays in the world through a save, kept out of it all the same (RemotePlayers::BeforeSave). Every
@@ -25,7 +27,9 @@
 //    handle would find it).
 // SKSE's kSaveGame comes on the main thread in the save's own call, before the write; no game frame runs before the
 // write is done. The bit comes off at the next frame (RemotePlayers::TendGraveyard), before the next save's work and
-// before a load (RemotePlayers::ForgetStandIns): never later than the next frame.
+// before a load (RemotePlayers::ForgetStandIns): never later than the next frame. A stand-in the engine deletes in that
+// window (a cell unloaded in the same frame as the save, after its write) stays in the forms' map under its id, freed
+// (see KeptOutWhileDetached): the Book finds a reference again only through its handle, never by that id.
 namespace ThroughSave
 {
 	// TESForm::formFlags bit 14 (see above).
@@ -52,14 +56,24 @@ namespace ThroughSave
 
 	// A stand-in (current, or on its way out) in a cell that is not attached: our player left it, and the game may unload it
 	// at any time. The unload (+2DC620) asks only whether a reference is persistent (formFlags bit 10, +2E4AC0), and ours
-	// are placed non-persistent, so it frees the actor (+64DAB0), and the actor's change record stays in the changes: the
-	// cell's next load makes it again from that record, and a save made meanwhile writes it, on the run-time copy of its
-	// preset no load has (the TLA+ spec SavePath, finding F2: the frame's BeforeSave can't flag an actor no longer in the
-	// world). So while its cell is detached it carries the temporary bit and has no record (the engine's AddChange +616CE0
-	// adds none for a form with the bit, RemoveChanges +617030 drops the one it has): an unload takes it with nothing left
-	// of it, and the bit comes off once its cell is attached again. The frame looks: a coc ran a frame with the cell it
-	// left detached before unloading it (the rig crash Retire.h tells of); an unload with no frame after the detach would
-	// still keep it with the cell, as before (rig-checked next round).
+	// are placed non-persistent, so it frees the actor (+64DAB0), and a change record the actor has stays in the changes:
+	// the cell's next load makes it again from that record, and a save made meanwhile writes it, on the run-time copy of
+	// its preset no load has (the TLA+ spec SavePath, finding F2: the frame's BeforeSave can't reach an actor no longer in
+	// the world). So each frame, while its cell is detached, its change record is dropped (RemoveChanges +617030): an
+	// unload takes it with nothing left of it, unless the engine gave it a record again within the same frame (an
+	// AddChange after the frame's look). The frame looks: a coc ran a frame with the cell it left detached before
+	// unloading it (the rig crash Retire.h tells of); an unload with no frame after the detach would still keep it with
+	// the cell, as before (rig-checked).
+	//
+	// It never gets the temporary bit for that (the first version of F2 did, and crashed). +64DAB0 takes a deleted
+	// reference out of the forms' map with +1E5D60(ref, 0), which leaves a form with bit 14 in the map (to the engine a
+	// temporary form is in no map: SetTemporary +1E6260 takes it out, then sets the bit); then it sets its id to 0 with
+	// TESForm::SetFormID (vtable slot 0x38, +1E6BD0), which skips the map for a form with the bit as well. The destructor's
+	// own removal (+1E7910 -> +1E5D60(form, 1)) looks the form up under id 0 then, so the entry under its old id is never
+	// taken out: LookupByID(old id) gives the freed actor from then on. Reading its parent cell through that crashed
+	// (TESObjectCELL::IsAttached, the rig run after the first F2 change). And nothing of ours that a cell's unload may
+	// delete is reached through its id: a reference is reached through its handle, which +64DAB0 and +2DC620 free before
+	// the actor's last reference goes, and a handle that resolves holds the actor (NiPointer) while it is read.
 	struct InCell
 	{
 		bool there = false;     // its reference resolves to the actor, not deleted
@@ -79,7 +93,8 @@ namespace ThroughSave
 	}
 
 	// The forms given the temporary bit for one save, to take it off again once it is written. A form is compared by its
-	// address and its id, never read through.
+	// address and its id, never read through. A reference is listed with its handle as well, and found again only through
+	// it (a reference deleted while it has the bit stays in the forms' map under its id, freed: see KeptOutWhileDetached).
 	class Book
 	{
 	public:
@@ -87,17 +102,18 @@ namespace ThroughSave
 		{
 			std::uint32_t id = 0;
 			const void*   form = nullptr;
+			std::uint32_t handle = 0;  // a reference's handle (its native value); 0: not a reference, found by its id
 		};
 
 		// The flags to write for a form about to be kept through the save, or nothing when it is not to be touched: listed
 		// already (Has), the bit set already (not ours to take off later), no id, or the book full. a_flags are its
-		// formFlags now.
-		[[nodiscard]] std::optional<std::uint32_t> Keep(std::uint32_t a_id, const void* a_form, std::uint32_t a_flags)
+		// formFlags now, a_handle its handle when it is a reference.
+		[[nodiscard]] std::optional<std::uint32_t> Keep(std::uint32_t a_id, const void* a_form, std::uint32_t a_flags, std::uint32_t a_handle = 0)
 		{
 			if (a_id == 0 || !a_form || (a_flags & TEMPORARY) != 0 || Has(a_form) || entries.size() >= MAX_KEPT) {
 				return std::nullopt;
 			}
-			entries.push_back({ a_id, a_form });
+			entries.push_back({ a_id, a_form, a_handle });
 			return a_flags | TEMPORARY;
 		}
 
@@ -109,41 +125,21 @@ namespace ThroughSave
 		[[nodiscard]] bool        Empty() const { return entries.empty(); }
 		[[nodiscard]] std::size_t Size() const { return entries.size(); }
 
-		// Some of the forms listed, the rest kept: each one a_let(form) says goes is given back (for its bit to come off),
-		// each one no longer the same form under its id is dropped (gone: the engine freed it), and both leave the book.
-		// a_now(id) is the form under the id now (or null).
-		struct Released
-		{
-			std::vector<Entry> back;
-			std::vector<Entry> gone;
-		};
-		template <class F, class L>
-		[[nodiscard]] Released TakeBackIf(F&& a_now, L&& a_let)
-		{
-			Released out;
-			std::erase_if(entries, [&](const Entry& a_entry) {
-				if (a_now(a_entry.id) != a_entry.form) {
-					out.gone.push_back(a_entry);
-					return true;
-				}
-				if (a_let(a_entry.form)) {
-					out.back.push_back(a_entry);
-					return true;
-				}
-				return false;
-			});
-			return out;
-		}
-
-		// After the save: every form listed, the book emptied. a_now(id) is the form under the id now (or null): only one
-		// still the same as it was listed is given back, for its bit to come off; one gone, or another under its id, is
-		// not touched.
+		// After the save: every form listed, the book emptied. a_now(entry), or a_now(id), is the form the entry names now
+		// (or null): the game finds a reference through its handle, any other form by its id. Only one still the same as
+		// it was listed is given back, for its bit to come off; one gone, or another in its place, is not touched.
 		template <class F>
 		[[nodiscard]] std::vector<Entry> TakeBack(F&& a_now)
 		{
 			std::vector<Entry> out;
 			for (const auto& entry : entries) {
-				if (a_now(entry.id) == entry.form) {
+				const void* now = nullptr;
+				if constexpr (std::is_invocable_v<F&, const Entry&>) {
+					now = a_now(entry);
+				} else {
+					now = a_now(entry.id);
+				}
+				if (now == entry.form) {
 					out.push_back(entry);
 				}
 			}
@@ -153,5 +149,56 @@ namespace ThroughSave
 
 	private:
 		std::vector<Entry> entries;
+	};
+
+	// Our stand-ins seen in a detached cell (KeptOutWhileDetached), by id only: no pointer is kept, nothing is read through
+	// one. Each frame the game gives the ids it found in a detached cell (their records just dropped) and the ids of all it
+	// could still reach through their handles; the watch says which are new to a detached cell, how many are attached
+	// again, and how many went (the unload took them, or our graveyard did): the counters and the log.
+	class DetachedWatch
+	{
+	public:
+		struct Frame
+		{
+			std::vector<std::uint32_t> fresh;     // in a detached cell now, not at the last look
+			std::size_t                back = 0;  // in one at the last look, attached again now
+			std::size_t                gone = 0;  // in one at the last look, no longer reached
+		};
+
+		[[nodiscard]] Frame Look(const std::vector<std::uint32_t>& a_detached, const std::vector<std::uint32_t>& a_there)
+		{
+			const auto in = [](const std::vector<std::uint32_t>& a_ids, std::uint32_t a_id) { return std::ranges::find(a_ids, a_id) != a_ids.end(); };
+			Frame      out;
+			for (const auto id : ids) {
+				if (in(a_detached, id)) {
+					continue;
+				}
+				if (in(a_there, id)) {
+					++out.back;
+				} else {
+					++out.gone;
+				}
+			}
+			std::vector<std::uint32_t> now;
+			for (const auto id : a_detached) {
+				if (id == 0 || in(now, id)) {
+					continue;
+				}
+				now.push_back(id);
+				if (!in(ids, id)) {
+					out.fresh.push_back(id);
+				}
+			}
+			ids = std::move(now);
+			return out;
+		}
+
+		[[nodiscard]] bool        Has(std::uint32_t a_id) const { return std::ranges::find(ids, a_id) != ids.end(); }
+		[[nodiscard]] bool        Empty() const { return ids.empty(); }
+		[[nodiscard]] std::size_t Size() const { return ids.size(); }
+		void                      Clear() { ids.clear(); }
+
+	private:
+		std::vector<std::uint32_t> ids;
 	};
 }

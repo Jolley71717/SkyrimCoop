@@ -443,10 +443,10 @@ namespace RemotePlayers
 		std::uint64_t     notKeptForSave = 0;
 		std::uint64_t     flagsTakenOff = 0;
 		std::uint64_t     keptInRide = 0;  // graves still in a ride at a save, kept out of it all the same (Tend)
-		// Stand-ins in a cell that is not attached, kept out of its changes (the temporary bit) until it is attached again
-		// (ThroughSave::KeptOutWhileDetached), and their counts: kept so, given the bit back off, gone with their cell.
-		ThroughSave::Book detached;
-		std::uint64_t     detachedKept = 0;
+		// Stand-ins in a cell that is not attached, their change record dropped each frame while it is (no temporary bit:
+		// ThroughSave::KeptOutWhileDetached), by id only, and their counts: new to a detached cell, attached again, gone.
+		ThroughSave::DetachedWatch detached;
+		std::uint64_t              detachedKept = 0;
 		std::uint64_t     detachedBack = 0;
 		std::uint64_t     detachedGone = 0;
 
@@ -465,16 +465,18 @@ namespace RemotePlayers
 
 		// A form of ours (a stand-in, the copy of its preset it stands on) kept out of the save under way while it stays in
 		// the world: the temporary bit first (from here on the engine adds no record for it, +616CE0), then the record it
-		// has goes. False when it is not kept so (the book full, or the bit is the engine's own).
+		// has goes. False when it is not kept so (the book full, or the bit is the engine's own). A reference is listed with
+		// its handle, and found again only through it (TakeFlagsOff).
 		bool KeepOutOfSave(RE::TESForm* a_form)
 		{
 			if (!a_form) {
 				return false;
 			}
-			if (throughSave.Has(a_form) || detached.Has(a_form)) {
-				return true;  // (one in a detached cell carries the bit already: KeepDetachedOut)
+			if (throughSave.Has(a_form)) {
+				return true;
 			}
-			const auto flags = throughSave.Keep(a_form->GetFormID(), a_form, a_form->formFlags);
+			const auto ref = a_form->AsReference();
+			const auto flags = throughSave.Keep(a_form->GetFormID(), a_form, a_form->formFlags, ref ? ref->GetHandle().native_handle() : 0);
 			if (!flags) {
 				return false;
 			}
@@ -483,17 +485,36 @@ namespace RemotePlayers
 			return true;
 		}
 
-		// The temporary bit off every form kept through the last save that is still the same form under its id. Once the
-		// save is written: at the next frame, the next save's start, a load.
+		// The temporary bit off every form kept through the last save that is still the same form. Once the save is written:
+		// at the next frame, the next save's start, a load. A reference is found through its handle, never its id: one the
+		// engine deleted meanwhile, with the bit, stays in the forms' map under its id, freed (ThroughSave.h,
+		// KeptOutWhileDetached: +64DAB0, +1E5D60, +1E6BD0). The handle is freed before the reference is (+64DAB0), and
+		// the NiPointer it gives holds the reference until its flags are written.
 		void TakeFlagsOff()
 		{
 			if (throughSave.Empty()) {
 				return;
 			}
-			const auto kept = throughSave.Size();
-			const auto back = throughSave.TakeBack([](std::uint32_t a_id) -> const void* { return RE::TESForm::LookupByID(a_id); });
+			const auto                                    kept = throughSave.Size();
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> held;
+			held.reserve(kept);
+			const auto back = throughSave.TakeBack([&](const ThroughSave::Book::Entry& a_entry) -> const void* {
+				if (a_entry.handle == 0) {
+					return RE::TESForm::LookupByID(a_entry.id);  // a base form of ours (a preset's copy): no unload frees it
+				}
+				auto ref = RE::TESObjectREFR::LookupByHandle(a_entry.handle);
+				if (!ref || ref.get() != a_entry.form || ref->GetFormID() != a_entry.id) {
+					if (!ref && RE::TESForm::LookupByID(a_entry.id) == a_entry.form) {
+						// Deleted with the bit: its id still names its address in the forms' map (compared, never read).
+						logs::warn("Save: {:08X}, kept through the save, was deleted before the bit came off: its id is left in the forms' map", a_entry.id);
+					}
+					return nullptr;
+				}
+				held.push_back(ref);
+				return ref.get();
+			});
 			for (const auto& entry : back) {
-				// The same form as it was kept (TakeBack compared it): only its flags are written.
+				// The same form as it was kept (TakeBack compared it; a reference held above): only its flags are written.
 				auto* const form = static_cast<RE::TESForm*>(const_cast<void*>(entry.form));
 				form->formFlags = ThroughSave::Without(form->formFlags);
 			}
@@ -503,46 +524,44 @@ namespace RemotePlayers
 			}
 		}
 
+		// Of an actor reached through its handle this frame (held by the NiPointer the handle gave): a deleted reference's
+		// parent cell is not read.
 		ThroughSave::InCell InCellOf(RE::Actor* a_actor)
 		{
-			const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
-			return { .there = a_actor && !a_actor->IsDeleted(), .cell = cell != nullptr, .attached = cell && cell->IsAttached() };
+			const bool there = a_actor && !a_actor->IsDeleted();
+			const auto cell = there ? a_actor->GetParentCell() : nullptr;
+			return { .there = there, .cell = cell != nullptr, .attached = cell && cell->IsAttached() };
 		}
 
-		// Each frame (after TakeFlagsOff): our stand-ins in a cell that is not attached kept out of its changes, and the bit
-		// taken off those whose cell is attached again (ThroughSave::KeptOutWhileDetached, finding F2 of the TLA+ specs).
-		// a_all: every one given back (a load: nothing of ours keeps the bit into it).
+		// Each frame (after TakeFlagsOff): the change record of each of our stand-ins in a cell that is not attached is
+		// dropped, so the cell's unload keeps nothing of it (ThroughSave::KeptOutWhileDetached, finding F2 of the TLA+
+		// specs). No temporary bit, no pointer kept from one frame to the next: each actor is reached through its handle
+		// (ThroughSave.h tells of the crash the bit and an id lookup made). a_all: a load; the watch is let go of.
 		void KeepDetachedOut(bool a_all)
 		{
-			if (!detached.Empty()) {
-				const auto released = detached.TakeBackIf([](std::uint32_t a_id) -> const void* { return RE::TESForm::LookupByID(a_id); },
-					[&](const void* a_form) {
-						return a_all || !ThroughSave::KeptOutWhileDetached(InCellOf(static_cast<RE::Actor*>(const_cast<void*>(a_form))));
-					});
-				for (const auto& entry : released.back) {
-					auto* const form = static_cast<RE::TESForm*>(const_cast<void*>(entry.form));
-					form->formFlags = ThroughSave::Without(form->formFlags);
-				}
-				detachedBack += released.back.size();
-				detachedGone += released.gone.size();
-				if (!released.gone.empty()) {
-					logs::info("Players: {} stand-in(s) kept out of a detached cell's changes went with the cell ({} so far)", released.gone.size(), detachedGone);
-				}
-			}
 			if (a_all) {
+				detached.Clear();
 				return;
 			}
+			std::vector<std::uint32_t> inDetached;
+			std::vector<std::uint32_t> there;
 			const auto look = [&](RE::Actor* a_actor) {
-				if (!a_actor || detached.Has(a_actor) || throughSave.Has(a_actor) || !ThroughSave::KeptOutWhileDetached(InCellOf(a_actor))) {
+				const auto where = InCellOf(a_actor);
+				if (!where.there) {
 					return;
 				}
-				if (const auto flags = detached.Keep(a_actor->GetFormID(), a_actor, a_actor->formFlags)) {
-					a_actor->formFlags = *flags;
-					RemoveChanges(a_actor->GetFormID());
-					++detachedKept;
-					logs::info("Players: stand-in {:08X} is in a detached cell {:08X}: kept out of its changes until it is attached again ({} so far)", a_actor->GetFormID(),
-						a_actor->GetParentCell()->GetFormID(), detachedKept);
+				const auto formId = a_actor->GetFormID();
+				there.push_back(formId);
+				if (!ThroughSave::KeptOutWhileDetached(where) || throughSave.Has(a_actor)) {
+					return;
 				}
+				RemoveChanges(formId);
+				if (!detached.Has(formId) && std::ranges::find(inDetached, formId) == inDetached.end()) {
+					++detachedKept;
+					logs::info("Players: stand-in {:08X} is in a detached cell {:08X}: its change record is dropped each frame until it is attached again ({} so far)",
+						formId, a_actor->GetParentCell()->GetFormID(), detachedKept);
+				}
+				inDetached.push_back(formId);
 			};
 			for (auto& [id, remote] : players) {
 				if (remote.standInId == 0) {
@@ -556,6 +575,12 @@ namespace RemotePlayers
 				if (const auto actor = grave.actor.get(); actor && actor->GetFormID() == grave.id && !grave.deleted) {
 					look(actor.get());
 				}
+			}
+			const auto frame = detached.Look(inDetached, there);
+			detachedBack += frame.back;
+			detachedGone += frame.gone;
+			if (frame.gone != 0) {
+				logs::info("Players: {} stand-in(s) last seen in a detached cell are no longer there ({} so far)", frame.gone, detachedGone);
 			}
 		}
 		bool                    hooked = false;         // the Character update is ours: without it, no stand-in is placed
