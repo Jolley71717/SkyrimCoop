@@ -206,8 +206,11 @@ sit_way() {
 		st_aimed "$m" "$fk" "$furn" && break
 		dc "$m" 'pad stick r 0.5 0 150' >/dev/null; sleep 0.4
 	done
-	# too near to see it (the friend's stand-in just up from it, or the seat below the view): a step back, then aim again
+	# the walk short of it or it out of sight (a station down a floor, a seat the view looks over): the player put on it
+	# with the console (console placement, said), a step back with the pad, then the camera on it again
 	if ! st_aimed "$m" "$fk" "$furn"; then
+		say "sit: the $m is put at $furn with player.moveto (console placement), steps back and aims again"
+		dc "$m" "console player.moveto $furn" >/dev/null; sleep 2; still "$m"
 		dc "$m" 'pad stick l 0 -1 700' >/dev/null; still "$m"
 		dc "$m" "lookat $furn aim" >/dev/null
 		wait_until "$SIT_AIM_WAIT" st_aimed "$m" "$fk" "$furn"

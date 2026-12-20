@@ -117,11 +117,15 @@ npc_rows() {
 # npc_col <rows> <key> <column>: that column of that NPC's row (empty when not listed)
 npc_col() { awk -v k="$2" -v c="$3" '$1 == k { print $c; exit }' <<<"$1"; }
 
-# npcs_agree <host rows> <vm rows>: "both=N agreed=N bad=<key>:<host owner>/<vm owner>,..." over the NPCs both list
+# npcs_agree <host rows> <vm rows>: "both=N agreed=N bad=<key>:<host owner>/<vm owner>,... [bodies=N]" over the NPCs both list.
+# A body dead in both games with nobody running it in either (owner 0/0: nobody runs a body, by design) agrees (bodies=).
 npcs_agree() {
-	awk 'NF == 0 { next } FILENAME == ARGV[1] { owner[$1] = $2; next }
-		($1 in owner) { both++; if (owner[$1] == $2 && $2 != "0" && $2 != "-") agreed++; else bad = bad (bad ? "," : "") $1 ":" owner[$1] "/" $2 }
-		END { printf "both=%d agreed=%d bad=%s\n", both, agreed, bad ? bad : "none" }' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
+	awk 'NF == 0 { next } FILENAME == ARGV[1] { owner[$1] = $2; dead[$1] = $15; next }
+		($1 in owner) { both++
+			if (owner[$1] == $2 && $2 != "0" && $2 != "-") agreed++
+			else if (owner[$1] == "0" && $2 == "0" && dead[$1] == "1" && $15 == "1") { agreed++; bodies++ }
+			else bad = bad (bad ? "," : "") $1 ":" owner[$1] "/" $2 }
+		END { printf "both=%d agreed=%d bad=%s%s\n", both, agreed, bad ? bad : "none", bodies ? " bodies=" bodies : "" }' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
 }
 
 # npcs_copies <runner rows> <watcher rows> <runner's player id>: "copies=N within=N share=P mean=D max=D off=<key>:<d>,...
@@ -605,6 +609,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "agree: both books the same" "$(npcs_agree "$H" "$V")" "both=3 agreed=3 bad=none"
 	t "agree: a different owner" "$(field bad "$(npcs_agree "$H" "$(sed 's/^0001A680 2/0001A680 1/' <<<"$V")")")" "0001A680:2/1"
 	t "agree: nobody's is not agreed" "$(field bad "$(npcs_agree "$(sed 's/^0001A67C 1/0001A67C 0/' <<<"$H")" "$(sed 's/^0001A67C 1/0001A67C 0/' <<<"$V")")")" "0001A67C:0/0"
+	DH=$(sed -E "s/^0001A67C 1 (\S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+) 0/0001A67C 0 \1 1/" <<<"$H"); DV=$(sed -E "s/^0001A67C 1 (\S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+) 0/0001A67C 0 \1 1/" <<<"$V")
+	t "agree: a body dead in both, run by nobody, agrees" "$(npcs_agree "$DH" "$DV")" "both=3 agreed=3 bad=none bodies=1"
+	t "agree: nobody.s, dead in one only, is not agreed" "$(field bad "$(npcs_agree "$DH" "$(sed -E "s/^0001A67C 1/0001A67C 0/" <<<"$V")")")" "0001A67C:0/0"
 	t "agree: one only the host lists is not counted" "$(field both "$(npcs_agree "$H" "$(head -1 <<<"$V")")")" 1
 	t "agree: no NPCs" "$(npcs_agree "" "")" "both=0 agreed=0 bad=none"
 	t "agree: the VM lists none" "$(npcs_agree "$H" "")" "both=0 agreed=0 bad=none"
