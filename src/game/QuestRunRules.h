@@ -66,6 +66,14 @@ namespace QuestRunRules
 	// game hears every run that is on at once, and each start runs the quest's alias fills, its start-up stage and
 	// scripts (the pace the maker keeps for stages, QuestRules::MAKE_EVERY).
 	inline constexpr auto START_PACE = std::chrono::milliseconds{ 250 };
+	// How long a friend's game holds the start of a run whose quest's start-up stage moves the player (a kMoves row of
+	// QuestRules::STAGE_RULES marked startUp) while the host is not near ours. A start here runs that stage on our
+	// player: the start (EnsureQuestStarted, SE 1.7.104 +3D0CB0) hands the quest to the quest manager (+53AA50), whose
+	// update (+53AD40) runs every stage flagged start-up (+3D0B20), as a stage made while the quest is not started here
+	// would (QuestRules::StageRowHere). So the start waits for the host to come near, as such a stage does, and the run
+	// is given up after this (QuestRules::FAR_WAIT, the same): its stages are then judged one by one as they come, and
+	// the start is still made if the host comes near while the run is on.
+	inline constexpr auto START_FAR_WAIT = std::chrono::seconds{ 60 };
 
 	// ---- the host's game: its runs ---------------------------------------------------------------------------------
 
@@ -303,6 +311,10 @@ namespace QuestRunRules
 		bool running = false;   // it runs here (enabled, and not still starting)
 		bool starting = false;  // it is starting here
 		bool ended = false;     // it is completed or failed here
+		// Its start-up stage moves the player, takes their screen or their controls (a kMoves row of the stage rules that
+		// is the quest's start-up stage): a start here runs it on our player, so it is made only with the host near.
+		bool startUpMoves = false;
+		bool hostNear = false;  // the host (the run's sender) is near ours now; as the run's word comes, near lately
 	};
 
 	// Where a run stands in this game.
@@ -354,6 +366,9 @@ namespace QuestRunRules
 		kEnd,      // ... and it stopped here already (its own scripts, at its last stage): forget the session's word on it
 		kStopOld,  // a new run of a radiant job whose earlier run is still stopping here: stop the earlier one now (the new
 		           // run is started once it has stopped; its word is the new run's and stays)
+		kHeldFar,    // its start is held from now: its start-up stage moves the player and the host is not near (said once)
+		kFarGiveUp,  // ... held START_FAR_WAIT with the host still far: given up as kGiveUp (its stages judged one by one as
+		             // they come); started still if the host comes near while the run is on
 	};
 
 	// One reference (or location) to force into an alias here.
@@ -386,6 +401,8 @@ namespace QuestRunRules
 		std::size_t locApart = 0;         // distinct location aliases holding another location than the host's while it runs (said once each)
 		std::size_t retries = 0;          // starts tried again after the run was given up
 		bool        restarted = false;    // stopped and started again for the host's location (a radiant job)
+		bool        heldFar = false;      // its start was held: its start-up stage moves the player and the host was far
+		bool        farGaveUp = false;    // ... and the run was given up after START_FAR_WAIT with the host still far
 	};
 
 	class Follower
@@ -430,6 +447,7 @@ namespace QuestRunRules
 				q.live = true;
 				q.since = a_now;
 				q.seq = ++heardSeq;
+				q.nearAtWord = a_here.hostNear;
 				// the quest runs here as an earlier run of the session's: this run is adopted by the next Due
 				q.wasOurs = wasOurs && !stopFirst;
 				if (stopFirst) {
@@ -521,6 +539,16 @@ namespace QuestRunRules
 					}
 					return Act::kNothing;
 				}
+				if (const auto held = HoldFar(q, a_here, a_now)) {
+					if (*held == Act::kNothing && a_now - *q.farSince >= START_FAR_WAIT) {
+						q.retryAt = a_now;  // started at once should the host come near while the run is on
+						q.counts.farGaveUp = true;
+						++farGaveUp;
+						GiveUp(q, a_now);
+						return Act::kFarGiveUp;
+					}
+					return *held;
+				}
 				if (a_now < nextStart) {
 					return Act::kNothing;  // another start was made within START_PACE: its turn comes
 				}
@@ -559,6 +587,9 @@ namespace QuestRunRules
 				}
 				if (a_here.starting || !q.filled || a_now < q.retryAt || a_now < nextStart) {
 					return Act::kNothing;
+				}
+				if (const auto held = HoldFar(q, a_here, a_now)) {
+					return *held;  // no second give-up: started once the host is near
 				}
 				nextStart = a_now + START_PACE;
 				q.phase = Phase::kStarting;
@@ -785,6 +816,8 @@ namespace QuestRunRules
 		[[nodiscard]] std::uint64_t GaveUp() const { return gaveUp; }
 		[[nodiscard]] std::uint64_t Retried() const { return retried; }
 		[[nodiscard]] std::uint64_t Restarts() const { return restarts; }
+		[[nodiscard]] std::uint64_t HeldFar() const { return heldFar; }      // runs whose start was held for a far host
+		[[nodiscard]] std::uint64_t FarGaveUp() const { return farGaveUp; }  // ... given up after START_FAR_WAIT
 		[[nodiscard]] std::uint64_t NotLoadedCount() const { return notLoaded; }  // distinct, over every run
 		[[nodiscard]] std::uint64_t LocApartCount() const { return locApart; }    // distinct, over every run
 
@@ -879,6 +912,8 @@ namespace QuestRunRules
 			bool               wasOurs = false;  // an earlier run of the quest ran here as the session's
 			bool               late = false;     // runs here after it was given up: its dropped stages to be made again
 			bool               selfEnded = false;  // ran here for the run and stopped here on its own before the run's stop
+			bool               nearAtWord = false;  // the host was near ours as the run's word came (Here::hostNear)
+			std::optional<Clock::time_point> farSince;  // its start first held for a far host (HoldFar)
 			Phase              phase = Phase::kWaiting;
 			Clock::time_point  since{};
 			Clock::time_point  nextForce{};
@@ -889,6 +924,23 @@ namespace QuestRunRules
 			std::vector<Force> locApartSaid;
 			std::vector<Force> forcedSaid;
 		};
+
+		// Whether a start for the run is held now: the quest's start-up stage moves the player (Here::startUpMoves), and the
+		// host was not near as the run's word came and is not near now. kHeldFar the first time in the run (said once),
+		// kNothing after; nothing when the start may be made.
+		std::optional<Act> HoldFar(Quest& a_q, const Here& a_here, Clock::time_point a_now)
+		{
+			if (!a_here.startUpMoves || a_here.hostNear || a_q.nearAtWord) {
+				return std::nullopt;
+			}
+			if (a_q.farSince) {
+				return Act::kNothing;
+			}
+			a_q.farSince = a_now;
+			a_q.counts.heldFar = true;
+			++heldFar;
+			return Act::kHeldFar;
+		}
 
 		// Its stages are no longer held (a radiant job's dropped, a shared quest's made as they come): should the run come
 		// to run here after all, what the session said of it is made again then (late).
@@ -928,6 +980,8 @@ namespace QuestRunRules
 		std::uint64_t                            gaveUp = 0;
 		std::uint64_t                            retried = 0;
 		std::uint64_t                            restarts = 0;
+		std::uint64_t                            heldFar = 0;
+		std::uint64_t                            farGaveUp = 0;
 		std::uint64_t                            notLoaded = 0;
 		std::uint64_t                            locApart = 0;
 	};
