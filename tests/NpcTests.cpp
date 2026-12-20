@@ -1488,3 +1488,21 @@ TEST("npc rules: a spawn's copy not mirrored is taken away at once, but one just
 	CHECK(!SpawnLeaves(Mode::kElsewhere, SPAWN_LEAVE_AFTER - 1ms));
 	CHECK(SpawnLeaves(Mode::kElsewhere, SPAWN_LEAVE_AFTER));       // through a door for real
 }
+
+TEST("npc rules: a let-go copy's graph is reset only once our player has been in the world LOAD_SETTLE")
+{
+	using namespace NpcRules;
+	CHECK(GraphResetWaits(false, 10s));                 // a loading screen
+	CHECK(GraphResetWaits(true, 0ms));                  // the VM's freeze: 11 NPCs handed over inside the load
+	CHECK(GraphResetWaits(true, LOAD_SETTLE - 1ms));
+	CHECK(!GraphResetWaits(true, LOAD_SETTLE));
+}
+
+TEST("npc rules: a spawn's body placed again after a save stays until it dies, or BODY_BACK_WAIT")
+{
+	using namespace NpcRules;
+	CHECK(!SpawnLeaves(Mode::kSilent, 48ms, true));                // the rig's copy, taken away 48 ms after it came back
+	CHECK(!SpawnLeaves(Mode::kFar, BODY_BACK_WAIT - 1ms, true));
+	CHECK(SpawnLeaves(Mode::kSilent, BODY_BACK_WAIT, true));        // the kill never came
+	CHECK(SpawnLeaves(Mode::kSilent, 48ms, false));
+}

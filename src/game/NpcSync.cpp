@@ -13,6 +13,7 @@
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Gait.h"
+#include "game/GameThread.h"
 #include "game/Gear.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
@@ -130,6 +131,7 @@ namespace NpcSync
 			// a body taken out for a save (BeforeSave): placed again where it lay once the save is written. Its runner sends no
 			// states of a body, so it is never mirrored back; the rig saw a spawn's searched body gone for good after a save.
 			std::optional<Protocol::PlayerState> bodyAt;
+			bool                  bodyBack = false;  // placed again as that body and not dead here yet (NpcRules::BODY_BACK_WAIT)
 			std::optional<Protocol::NpcGear> gear;
 			bool                  geared = false;
 			std::size_t           gearLacks = 0;  // what its last dressing counted missing (PlanGear)
@@ -876,9 +878,21 @@ namespace NpcSync
 			}
 		}
 
+		// Since when our player is in the world without a break (NpcRules::GraphResetWaits): none, not in it now.
+		std::optional<Clock::time_point> inWorldSince;
+
 		// Main thread, outside copyLock (it calls the game: a graph's notify, which the graph event hook hears).
 		void ResetLetGo()
 		{
+			const auto now = Clock::now();
+			if (!LocalPlayer::InWorld()) {
+				inWorldSince.reset();
+			} else if (!inWorldSince) {
+				inWorldSince = now;
+			}
+			if (NpcRules::GraphResetWaits(inWorldSince.has_value(), inWorldSince ? now - *inWorldSince : Clock::duration::zero())) {
+				return;  // kept pending (LetCopyGo bounds it)
+			}
 			auto pending = std::move(letGoPending);
 			letGoPending.clear();
 			for (const auto& handle : pending) {
@@ -911,6 +925,7 @@ namespace NpcSync
 					state->IsBleedingOut()) {
 					continue;
 				}
+				GameThread::Stage("NpcSync::ResetLetGo", actor->GetFormID());
 				if (actor->NotifyAnimationGraph(Name("IdleForceDefaultState"))) {
 					++counts.graphsReset;
 				}
@@ -1937,6 +1952,7 @@ namespace NpcSync
 								++counts.bodiesOpened;
 								logs::info("NPCs: the copy {:08X} of player {}'s spawn {:08X} lies dead here: it may be searched (its loot the session's)", copy.actorId, key.spawner, key.id);
 							}
+							copy.bodyBack = false;  // dead here: the body keep holds it from now
 							copy.bodySince = copy.bodySince.value_or(a_now);
 							std::optional<float> fromUs;
 							if (const auto at = Read(body); at && a_here && SameSpace(*at, *a_here)) {
@@ -2069,7 +2085,7 @@ namespace NpcSync
 						} else if (!actor && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter) {
 							// its body back after the save: placed alive, killed at once by its runner's word (TendCopyHealth's kKill)
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = *copy.bodyAt });
-						} else if (!want && actor && !keepBody && !body && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt)) {
+						} else if (!want && actor && !keepBody && !body && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt, copy.bodyBack)) {
 							TakeAwaySpawn(key, copy,
 								sample && a_here ? std::format("{}: its runner's at cell {:08X} world {:08X}, ours cell {:08X} world {:08X}", NpcRules::ModeName(mode), sample->state.cell,
 													   sample->state.worldspace, a_here->cell, a_here->worldspace) :
@@ -2165,6 +2181,7 @@ namespace NpcSync
 			// and a placed actor's first update may come at once.
 			for (const auto& job : work) {
 				if (job.place) {
+					GameThread::Stage("NpcSync::PlaceActor", job.base);
 					const auto actor = PlaceActor(job.base, job.at);
 					std::scoped_lock l{ copyLock };
 					const auto       it = copies.find(job.key);
@@ -2187,6 +2204,7 @@ namespace NpcSync
 					copy.placedBase = actor->GetObjectReference() ? actor->GetObjectReference()->GetFormID() : 0;
 					copy.geared = false;
 					copy.mirror = !copy.bodyAt;
+					copy.bodyBack = copy.bodyAt.has_value();
 					if (copy.bodyAt) {
 						logs::info("NPCs: the body of player {}'s spawn {:08X} placed again after the save", job.key.spawner, job.key.id);
 					}

@@ -297,8 +297,27 @@ namespace NpcRules
 	// against the old one's), then the VM's own horse made at the same spot was no twin of it (the horse twice in both
 	// games). A spawn whose runner sends no states (kSilent: dead, gone) or far is never kept for it.
 	inline constexpr auto SPAWN_LEAVE_AFTER = 2s;
-	[[nodiscard]] constexpr bool SpawnLeaves(Mode a_mode, Clock::duration a_placedFor)
+	// A copy let go of has its graph reset (NpcSync ResetLetGo: NotifyAnimationGraph "IdleForceDefaultState") only once our
+	// player is in the world and has been for LOAD_SETTLE: the tick runs from SKSE's task queue, not always on the game's main
+	// thread (GameThread.h), and a VM's tick froze for good just after a coc handed it 11 NPCs, inside the load (a trigger
+	// entered "during a load" in that tick). An actor's graph read then may be one its loader is still building. Kept
+	// pending meanwhile, reset after.
+	inline constexpr auto LOAD_SETTLE = 3s;
+	[[nodiscard]] constexpr bool GraphResetWaits(bool a_inWorld, Clock::duration a_sinceInWorld)
 	{
+		return !a_inWorld || a_sinceInWorld < LOAD_SETTLE;
+	}
+
+	// A spawn's body placed again after a save (NpcSync BeforeSave) is placed alive and killed by its runner's word
+	// (TendCopyHealth's kKill) once its 3D is loaded, a few frames later. Its runner sends no states of a body, so its mode
+	// is silent from its first tick: the rig saw such a copy taken away (silent) 48 ms after it came back. It stays until
+	// it dies here (then the body keep holds it, KeepsSpawnBody), or BODY_BACK_WAIT if the kill never comes.
+	inline constexpr auto BODY_BACK_WAIT = 5s;
+	[[nodiscard]] constexpr bool SpawnLeaves(Mode a_mode, Clock::duration a_placedFor, bool a_bodyBack = false)
+	{
+		if (a_bodyBack) {
+			return a_placedFor >= BODY_BACK_WAIT;
+		}
 		return a_mode != Mode::kElsewhere || a_placedFor >= SPAWN_LEAVE_AFTER;
 	}
 
