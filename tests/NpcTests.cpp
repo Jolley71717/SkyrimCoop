@@ -841,6 +841,9 @@ TEST("npc rules: a copy plays its runner's events but not the walk's own, whatev
 	}
 	CHECK(!Replayed("MOVESTART"));
 	CHECK(!Replayed("sprintstop"));
+	// The movement controller's own (+6A92A0), sent by every actor's engine as it walks: never its runner's fight.
+	CHECK(!Replayed("CyclicFreeze"));
+	CHECK(!Replayed("cycliccrossblend"));
 	CHECK(!Replayed(""));
 	CHECK(!Replayed(std::string(Protocol::MAX_EVENT_NAME + 1, 'a')));
 	CHECK(!Replayed("attack\nStart"));

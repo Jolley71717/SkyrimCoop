@@ -568,6 +568,28 @@ namespace FaceRules
 		return out;
 	}
 
+	// ---- a tint mask put on our player's own list (the rig's `faces distinct`) ----
+	//
+	// A player's tint list is kept by place: the save writer (+73E7B0) writes, for each place i, the TINI index of its race's
+	// tint asset i with that mask's colour and alpha, and the loader (+73EAD0) makes each mask again from the asset that TINI
+	// names, at that asset's place. A mask of asset k laid at another place i comes back from a save as asset i's: another
+	// texture, another face. So one is put at its asset's own place: the mask there given it, else the list made long enough
+	// with masks that draw nothing (alpha 0, each of its own place's asset) and ours after them.
+	// (An empty place within the list is left alone: no tint.)
+	struct TintPlace
+	{
+		bool          put = false;      // a tint is put
+		bool          replace = false;  // the list has a mask at the place: it is given ours
+		std::uint32_t fillers = 0;      // else this many added before ours, which goes last
+	};
+	[[nodiscard]] constexpr TintPlace PlaceTint(std::uint32_t a_masks, std::uint32_t a_at, bool a_maskThere)
+	{
+		if (a_at < a_masks) {
+			return { .put = a_maskThere, .replace = a_maskThere, .fillers = 0 };
+		}
+		return { .put = true, .replace = false, .fillers = a_at - a_masks };
+	}
+
 	// As the developer channel says it: "parts=7/7 morphs=19 presets=4 tints=12/12 hair=1 height=1 body=1 details=1 skin=1".
 	[[nodiscard]] inline std::string Line(const Agreement& a_agreement)
 	{

@@ -814,3 +814,23 @@ TEST("faces: the tint texture is the skin tone's colour, drawn toward grey by it
 	face.tints[0].color = Protocol::PackColor(228, 178, 148, 0);  // the alpha is the texture's own: always opaque
 	CHECK(FaceRules::FaceTintColor(face) >> 24 == 0xFFu);
 }
+
+TEST("faces: a tint put on our player's list goes at its race asset's own place, as a save keeps the list by place")
+{
+	using FaceRules::PlaceTint;
+	// the player has one mask (place 0); the race's asset 2 goes at place 2: one filler at place 1, then ours
+	auto place = PlaceTint(1, 2, false);
+	CHECK(place.put && !place.replace && place.fillers == 1);
+	// right after the list's end: no filler
+	place = PlaceTint(2, 2, false);
+	CHECK(place.put && !place.replace && place.fillers == 0);
+	// a mask at the place already: it is given ours
+	place = PlaceTint(5, 2, true);
+	CHECK(place.put && place.replace && place.fillers == 0);
+	// an empty place within the list: left alone
+	place = PlaceTint(5, 2, false);
+	CHECK(!place.put);
+	// an empty list: every place before it filled
+	place = PlaceTint(0, 3, false);
+	CHECK(place.put && !place.replace && place.fillers == 3);
+}
