@@ -44,7 +44,8 @@
 #   4. After both: neither stand-in took any health here that was not given back (damaged=0 or dealt=undone), the
 #      shouts its stand-in's base keeps are as they were when placed (baseShouts=now/placed: a shout is readied, never
 #      taught to a load-order preset a save would keep), the events its graph turned away (refused=, a WARN when any),
-#      and both games' magic target hooks in (magicHooks: FAIL when not).
+#      both games' magic target hooks in (magicHooks: FAIL when not), and its heels (heels=, act_heels: a heel worn
+#      with RaceMenu loaded and not lifted is a FAIL; none worn is only said).
 #   Put back: the weapon put away. What the console gave stays in the mover's inventory (the host never saves; the
 #   VM's test save is its own).
 
@@ -407,6 +408,21 @@ actions_way() {
 	act_own_drawn "$m" && act_press "$m" "button x 100"
 }
 
+# act_heels <w>: the heels the watcher's stand-in shows, dressed long since (its `heels=`, HeelRules.h): a heel worn
+# (a model's HH_OFFSET) with RaceMenu loaded and its "NPC" node not lifted is a FAIL; lifted a PASS. None worn, or no
+# RaceMenu in that game, is only said: nothing was tried (the rig's games wear no heels).
+act_heels() {
+	local w=$1 h
+	h=$(act_field "$w" heels)
+	case "${h%%:*}" in
+		lifted) pass "$w: its stand-in in heels stands lifted as its friend does" "heels=$h" ;;
+		flat) fail "$w: its stand-in in heels stands lifted as its friend does" "heels=$h (state:offset worn/its NPC node's height)" ;;
+		noRaceMenu) say "actions: $w: its stand-in wears a heel, but RaceMenu is not loaded there (heels=$h)" ;;
+		none) say "actions: $w: its stand-in wears no heel (heels=$h): not tried" ;;
+		*) say "actions: $w: its stand-in's heels not read (heels=${h:-?}: an older build)" ;;
+	esac
+}
+
 step_actions() {
 	local w s
 	for w in host vm; do still $w; done
@@ -428,6 +444,7 @@ step_actions() {
 			fail "$w: its stand-in's base keeps the shouts it had (nothing taught to a preset a save would keep)" "baseShouts=${bs:-?} (now/placed)"
 		fi
 		warn_gt "$w: events its stand-in's graph turned away" "$(act_field $w refused)" 0
+		act_heels $w
 		say "actions: $w: heard $(field heard "$(act_own "$s")") ($(field byKind "$(act_own "$s")")), seen $(field seen "$(act_own "$s")"), sent $(field sent "$(act_own "$s")"), dropped $(field dropped "$(act_own "$s")"); its stand-in played $(act_field $w played) ($(act_field $w byKind)), refused $(act_field $w refusedKinds); spells' effects refused $(act_field $w magicRefused), kept on itself $(act_field $w magicKept); blows $(act_field $w blows), casts $(act_field $w casts), health given back $(act_field $w undone)"
 	done
 }
@@ -441,7 +458,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sleep() { :; }; lock_keepalive() { :; }
 
 	# a reply in the format the plugin writes (PlayerActions::Describe | RemotePlayers::Actions)
-	A='actions hooked=1 recording=1 heard=7 byKind=attack:3,power:1,draw:3 sent=7 dropped=0 waiting=0 notOurs=0 last=attackStop seen=attack:3,power:1,draw:3 staminaSpent=40.0 magickaSpent=0.0 right=00012EB7 left=00012EB6 ammo=00000000 voice=00013E07 unnamed=0 bound=0 hp=120.0/120.0 | magicHooks character=1 player=1 | player 2 standin=FF0008AE in=9 unplaced=0 waiting=0 lost=0 played=8 byKind=attack:2,block:1,draw:5 refused=1 refusedKinds=power:1 lastRefused=attackPowerStartForward drawn=1 wanted=1 drawFixes=0 aim=-0.20 angleX=-0.20 right=00012EB7:1 left=00012EB6:0 ammo=00000000:1 voice=00013E07/00013E07 gearOk=0 missing=0 refusedForms=0 redressed=1 baseShouts=3/3 ammoGiven=60 magicRefused=3 magicKept=1 blows=2 casts=1 damaged=0 dealt=0.0 undone=0.0'
+	A='actions hooked=1 recording=1 heard=7 byKind=attack:3,power:1,draw:3 sent=7 dropped=0 waiting=0 notOurs=0 last=attackStop seen=attack:3,power:1,draw:3 staminaSpent=40.0 magickaSpent=0.0 right=00012EB7 left=00012EB6 ammo=00000000 voice=00013E07 unnamed=0 bound=0 hp=120.0/120.0 | magicHooks character=1 player=1 | player 2 standin=FF0008AE in=9 unplaced=0 waiting=0 lost=0 played=8 byKind=attack:2,block:1,draw:5 refused=1 refusedKinds=power:1 lastRefused=attackPowerStartForward drawn=1 wanted=1 drawFixes=0 aim=-0.20 angleX=-0.20 right=00012EB7:1 left=00012EB6:0 ammo=00000000:1 voice=00013E07/00013E07 gearOk=0 missing=0 refusedForms=0 redressed=1 heels=none:0.00/0.00 baseShouts=3/3 ammoGiven=60 magicRefused=3 magicKept=1 blows=2 casts=1 damaged=0 dealt=0.0 undone=0.0'
 	t "own: our part only" "$(field byKind "$(act_own "$A")")" "attack:3,power:1,draw:3"
 	t "own: what our player holds, not the stand-in" "$(field left "$(act_own "$A")")" "00012EB6"
 	t "own: health" "$(field hp "$(act_own "$A")")" "120.0/120.0"
@@ -560,6 +577,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a Bound Bow the game will not cast is the rig's, and the casts after it are still made" "$(fake_actions nofill)" "PASS:40 RIG:1 "
 	# X is a toggle: hands already as wanted are not pressed the other way
 	t "draw: hands already out are not pressed again" "$(X=$d/x.$RANDOM; dc() { case "$2" in where) echo 'pos=(1,2,3) flags=0x04 modal=0' ;; 'pad button x 100') echo pressed >> "$X" ;; actions) echo "$A" ;; esac; }; ( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; act_draw vm host 'vm draws' 1 >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); cat "$X" 2>/dev/null)" "PASS "
+
+	# heels: lifted passes, flat fails, none and no RaceMenu are only said
+	heels_with() { ( H=$1; dc() { echo "${A/heels=none:0.00\/0.00/heels=$H}"; }; A_OUT=$d/he$RANDOM; mkdir -p "$A_OUT"; a_init he >/dev/null; act_heels host >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); }
+	t "heels: the field read" "$(dc() { echo "$A"; }; act_field host heels)" "none:0.00/0.00"
+	t "heels: lifted passes" "$(heels_with lifted:4.25/4.25)" "PASS "
+	t "heels: flat fails" "$(heels_with flat:4.25/0.00)" "FAIL "
+	t "heels: none worn is only said" "$(heels_with none:0.00/0.00)" ""
+	t "heels: no RaceMenu is only said" "$(heels_with noRaceMenu:4.25/0.00)" ""
+	t "heels: an older build's line is only said" "$( ( dc() { echo "${A/ heels=none:0.00\/0.00/}"; }; A_OUT=$d/ho$RANDOM; mkdir -p "$A_OUT"; a_init ho >/dev/null; act_heels host >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ) )" ""
 
 	# the step is wired into the harness: in STEPS before final, a session step, run by default
 	t "actions is a step" "$(case " $STEPS " in *" actions "*) echo yes ;; esac)" yes
