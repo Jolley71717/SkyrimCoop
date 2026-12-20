@@ -31,8 +31,8 @@ lock_keepalive
 
 if [ $what = stop ]; then
 	# Stop-Process, as the Fallout rig's restarts do: a scripted quit through the menus would need input this PR doesn't have
-	[ $host = 1 ] && { taskkill //IM "$GAME_EXE.exe" //F >/dev/null 2>&1; sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -RestoreIni; say "host: stopped"; }
-	[ $vmside = 1 ] && { vmssh "Stop-Process -Name $GAME_EXE -Force -ErrorAction SilentlyContinue; Start-Sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/start.ps1 -RestoreIni"; say "vm: stopped"; }
+	[ $host = 1 ] && { taskkill //IM "$GAME_EXE.exe" //F >/dev/null 2>&1; taskkill //IM skse64_loader.exe //F >/dev/null 2>&1; sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -RestoreIni; say "host: stopped"; }
+	[ $vmside = 1 ] && { vmssh "Stop-Process -Name $GAME_EXE,skse64_loader -Force -ErrorAction SilentlyContinue; Start-Sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/start.ps1 -RestoreIni"; say "vm: stopped"; }
 	exit 0
 fi
 

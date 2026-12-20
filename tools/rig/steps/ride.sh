@@ -394,7 +394,7 @@ ride_npc_way() {
 	local m=$1 w=$2 label="ride npc ($1's person rides, $2 watches)" mid wid pick key local found horse r part was
 	mid=$(field player "$(dc "$m" 'session status')"); wid=$(field player "$(dc "$w" 'session status')")
 	# 8. a person of the mover's, and a horse of the load order brought to the watcher (its game runs it first)
-	pick=$(rd_npc_pick "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")")
+	pick=$(person_pick "$m" "$w" "$label" rd_npc_pick)
 	if [ -z "$pick" ]; then
 		rig_fault state "$label: a person the $m runs that the $w shows (set-up)" "$(dc "$m" npcs | cut -c1-200)"
 		return

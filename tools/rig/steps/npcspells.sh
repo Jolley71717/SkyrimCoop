@@ -133,6 +133,19 @@ ns_take() {
 	NS_PICK=""; return 1
 }
 
+# person_pick <mover> <watcher> <label> <picker> [picker's last argument]: the picker's pick of a person the mover runs that
+# the watcher shows; when there is none, the mover's player talks to one the watcher runs (ns_take, said), and the
+# picker is asked again. Nothing when there is still none.
+person_pick() {
+	local m=$1 w=$2 label=$3 fn=$4 mid p
+	mid=$(field player "$(dc "$m" 'session status')")
+	p=$("$fn" "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" ${5:+"$5"})
+	if [ -z "$p" ] && ns_take "$m" "$w" "$label" "$mid"; then
+		p=$("$fn" "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" ${5:+"$5"})
+	fi
+	echo "$p"
+}
+
 # ns_setup <runner> <watcher> <label>: the person picked, the spells found, the copy taught, the runner's NPC armed;
 # false (a rig fault said) when the way cannot go on
 ns_setup() {

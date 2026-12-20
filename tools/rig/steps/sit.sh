@@ -348,7 +348,7 @@ sit_npc_way() {
 	local m=$1 w=$2 kind=$3 label="sit npc $3 ($1's person, $2 watches)" mid pick key local found furn r part
 	mid=$(field player "$(dc "$m" 'session status')")
 	# 6. a person of the mover's, furniture of that kind, and the console's activate
-	pick=$(rd_npc_pick "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")")
+	pick=$(person_pick "$m" "$w" "$label" rd_npc_pick)
 	if [ -z "$pick" ]; then
 		rig_fault state "$label: a person the $m runs that the $w shows (set-up)" "$(dc "$m" npcs | cut -c1-200)"
 		return
@@ -359,6 +359,9 @@ sit_npc_way() {
 		if [ "$kind" = sit ]; then rig_fault state "$label: a free seat near the $m (set-up)" "$found"; else warn "$label: free $kind furniture near the $m (that kind is not tried)" "$found"; fi
 		return
 	fi
+	# the furniture is the nearest to the player, not to the person: the person put by it first (console placement, said)
+	say "$label: set-up (console placement): the $m's person $key (here $local) moved to $furn, then $furn.activate it"
+	dc "$m" "console $local.moveto $furn" >/dev/null; sleep 1
 	r=$(dc "$m" "console $furn.activate $local")
 	if [ "$r" != ran ] || ! wait_until "$SIT_NPC_WAIT" st_npc_said "$m" "$key" "$furn"; then
 		if [ "$kind" = sit ]; then
