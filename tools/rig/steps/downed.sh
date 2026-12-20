@@ -93,6 +93,7 @@ DOWNED_BLEED_WAIT=${DOWNED_BLEED_WAIT:-45}    # s: after that, for its end (BLEE
 DOWNED_LOAD_WAIT=${DOWNED_LOAD_WAIT:-120}     # s: for the VM's load after the death to put it in the world again
 DOWNED_LOG_EVERY=${DOWNED_LOG_EVERY:-3}       # s: how often a log is fetched while a line is waited for
 DOWNED_HEALTH_UP=${DOWNED_HEALTH_UP:-0.25}    # share: the helped player's health at least this of its most
+DOWNED_COC=${DOWNED_COC:-1}                    # 1: both put in SMOKE_CELL with coc before the legs (open ground)
 DOWNED_MOVE=${DOWNED_MOVE:-200}               # u: the walk that shows its pad moves it again
 DOWNED_HEAL=${DOWNED_HEAL:-100000}            # points: restoreav after a leg (it heals no more than the damage there is)
 
@@ -469,6 +470,9 @@ downed_bleed_way() {
 
 step_downed() {
 	local g held=0
+	# Both start on open ground: the knocks before can leave them on a river bank, where the watcher's walk up could not climb
+	# to the downed player (1caef53, 14:28: 12 s of walking moved the host 7 u). Console placement, said in the report.
+	if [ "$DOWNED_COC" = 1 ]; then doors_coc "$SMOKE_CELL" || return 0; fi
 	for g in host vm; do still $g; done
 	downed_help_way vm host && held=1
 	[ -n "$A_RIG_STOPPED" ] && return 0
@@ -535,6 +539,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			echo "${g}_phase=up ${g}_said=up ${g}_health=120 ${g}_fsaid=up" >> "$FD/s"; : > "$FD/$g.log"
 		done
 		echo "host_x=0 vm_x=1000 bleeding=0 stuck=0" >> "$FD/s"
+		DOWNED_COC=0   # the fake games have no cells to coc into
 		fd_load() { . "$FD/s"; }
 		fd_set() { echo "$1=$2" >> "$FD/s"; }
 		fd_inc() { fd_load; fd_set "$1" $(( ${!1} + 1 )); }
