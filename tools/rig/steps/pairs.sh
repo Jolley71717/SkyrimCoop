@@ -188,9 +188,21 @@ pr_leg() {
 	we0=$(pr_get "$w" ended); wg0=$(pr_get "$w" gaveUp); wn0=$(pr_get "$w" noTake); wo0=$(pr_get "$w" playedOnOurs)
 	mc0=$(pr_get "$m" copyHolds); ma0=$(pr_get "$m" attackerEvents)
 	if [ "$player" = 1 ]; then mk0=$(pr_killmoves "$m"); else mk0=$(pr_npc_pairacts "$m"); fi
+	# The engine refuses a kill move on a victim (or by an attacker) in furniture: a03bc6f's and c221218's victims sat in
+	# Riverwood's seats and every leg was refused. Its runner's console puts a seated one by its player (set-up, console
+	# placement of the NPC, said), and the busy states go in the rig fault when the play is still refused.
+	local b v busy=""
+	for v in "$runner:$rl" ${al:+"$m:$al"}; do
+		b=$(field busy "$(dc "${v%%:*}" "knocks state ${v#*:}")")
+		if [ -n "$b" ] && [ "$b" != none ]; then
+			dc "${v%%:*}" "console ${v#*:}.moveto player" >/dev/null
+			say "$label: set-up (console): the ${v%%:*} moves ${v#*:} out of its furniture ($b) to its player"
+			busy="$busy ${v#*:}=$b"; sleep 3
+		fi
+	done
 	r=$(dc "$m" "pairs play $idle $vl${al:+ $al}")
 	if [[ $r != played* ]]; then
-		rig_fault input "$label: the $m plays the kill move $idle on $vl (dev set-up)" "$r"
+		rig_fault input "$label: the $m plays the kill move $idle on $vl (dev set-up)" "$r; busy before:${busy:- none}; now: victim=$(field busy "$(dc "$runner" "knocks state $rl")")${al:+ attacker=$(field busy "$(dc "$m" "knocks state $al")")}"
 		return 1
 	fi
 	say "$label: set-up (dev): the $m's ${al:-player} plays $idle on $vl ($vkey): $r"

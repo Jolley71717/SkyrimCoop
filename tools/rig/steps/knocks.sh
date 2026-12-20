@@ -185,6 +185,15 @@ kn_leg() {
 	if [ -n "$wl" ]; then
 		bm=$(kn_busy "$m" "$ml"); bw=$(kn_busy "$w" "$wl")
 		if [ -n "$bm$bw" ]; then
+			# Sat down since it was picked (a03bc6f: 3 legs lost so): its runner's console puts it by its player, out of
+			# the furniture (set-up, console placement of the NPC, said), and the guard reads both again.
+			dc "$m" "console $ml.moveto player" >/dev/null
+			say "$label: set-up (console): the $m moves $ml out of its furniture (${bm:-none} | ${bw:-none}) to its player"
+			_kn_free() { [ -z "$(kn_busy "$m" "$ml")$(kn_busy "$w" "$wl")" ]; }
+			wait_until 8 _kn_free && { bm=; bw=; }
+		fi
+		if [ -n "$bm$bw" ]; then
+			bm=$(kn_busy "$m" "$ml"); bw=$(kn_busy "$w" "$wl")
 			rig_fault state "$label: the actor knocked is busy in neither game (set-up)" "the $m's $ml: ${bm:-none}, the $w's $wl: ${bw:-none}: a down on it is refused as busy"
 			return 1
 		fi
