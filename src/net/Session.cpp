@@ -17,6 +17,7 @@
 #include "game/Riding.h"
 #include "game/Pairs.h"
 #include "game/Knocks.h"
+#include "game/EffectLooks.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/Water.h"
@@ -245,6 +246,7 @@ namespace Session
 					Shots::Started(playerId);
 					Pairs::Started(playerId);
 					Knocks::Started(playerId);
+					EffectLooks::Started(playerId);
 					logs::info("Session: in the session as player {} (the host is player {}){}", playerId, hostId,
 						role == Role::kFriend ? std::format(", {} ms after asking", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - joinedAt).count()) : "");
 				}
@@ -267,6 +269,7 @@ namespace Session
 					Furniture::Left(msg->playerId);
 					Pairs::Left(msg->playerId);
 					Knocks::Left(msg->playerId);
+					EffectLooks::Left(msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kRemoteState:
@@ -353,6 +356,11 @@ namespace Session
 			case Protocol::MessageType::kKnocks:
 				if (const auto msg = Protocol::DecodeKnocks(a_data); msg && msg->sender != playerId) {
 					Knocks::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kEffectLooks:
+				if (const auto msg = Protocol::DecodeEffectLooks(a_data); msg && msg->sender != playerId) {
+					EffectLooks::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kHeartbeatAck:
@@ -522,6 +530,7 @@ namespace Session
 				Steam::Leave();
 			}
 		}
+		EffectLooks::Clear();  // the looks put on the stand-ins and copies taken off while they are still there
 		Knocks::Clear();  // actors held by a knock let go (their Paralysis values taken back)
 		Pairs::Clear();   // actors held by a pair let go first
 		Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
@@ -573,6 +582,7 @@ namespace Session
 			Shots::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Pairs::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			EffectLooks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 		}
 		RemotePlayers::Frame();
 		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop

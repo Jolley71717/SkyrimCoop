@@ -14,8 +14,9 @@
 // runner it is, that runner named), and gives a joiner every ride the session has. A player who leaves takes every ride their game said with them: the others hear each one end.
 // Past a sender's budget a change is still kept and owed (Owe): the server's loop passes the newest of it on once the
 // budget has room, so an end of a ride is never lost. The same book keeps who is in what furniture (kSits,
-// common/SitBook.h): a sit is said, passed on, owed and ended as a ride is. No game and no network here:
-// tests/RideTests.cpp, tests/SitTests.cpp.
+// common/SitBook.h): a sit is said, passed on, owed and ended as a ride is; and the lasting effects that show on each
+// actor (kEffectLooks, common/EffectLookBook.h), a set said, passed on, owed and ended the same way. No game and no
+// network here: tests/RideTests.cpp, tests/SitTests.cpp, tests/EffectLookTests.cpp.
 namespace RideBook
 {
 	// Who rides (or sits): a player (npc none), or an NPC (player 0).
@@ -48,6 +49,7 @@ namespace RideBook
 
 	[[nodiscard]] inline bool Holds(const Protocol::Ride& a_ride) { return Protocol::RideHolds(a_ride); }
 	[[nodiscard]] inline bool Holds(const Protocol::Sit& a_sit) { return Protocol::SitHolds(a_sit); }
+	[[nodiscard]] inline bool Holds(const Protocol::EffectLook& a_look) { return Protocol::EffectLookHolds(a_look); }
 
 	template <class Item>
 	class BookOf

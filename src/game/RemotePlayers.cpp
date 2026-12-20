@@ -13,6 +13,7 @@
 #include "game/Furniture.h"
 #include "game/Pairs.h"
 #include "game/Knocks.h"
+#include "game/EffectLooks.h"
 #include "game/PeaceRules.h"
 #include "game/Retire.h"
 #include "game/Riding.h"
@@ -877,6 +878,8 @@ namespace RemotePlayers
 			Pairs::Release(a_actor);
 			// And out of a knock held here (Knocks.h): its Paralysis value taken back.
 			Knocks::Release(a_actor);
+			// And of the lasting effects' looks put on it here (EffectLooks.h).
+			EffectLooks::Release(a_actor);
 			// The co-save names the preset even for one standing on a copy of it: it has the preset back before any save
 			// (PutPresetBack), and a load looks for an actor of that base.
 			const auto base = a_actor->GetObjectReference();

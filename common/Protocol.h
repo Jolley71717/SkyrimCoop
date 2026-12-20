@@ -64,7 +64,12 @@ namespace Protocol
 	//    game knocks the actor that shows it the same way and keeps it down until then; a knock one game gives a copy (a
 	//    push or a paralysis) is asked of the copy's runner, and a paralysis asked is let up when the asker's copy is up
 	//    (ask-up). (As with 21: renumbered when it lands; 25-31 are other changes'.)
-	inline constexpr std::uint16_t VERSION = 32;
+	// 35: lasting effects seen (kEffectLooks, message type 91): what a lasting magic effect shows on an actor (a flesh
+	//    spell's skin, a cloak, a ward, Invisibility, Become Ethereal, a burn, a poison, whatever put it on: a cast, a
+	//    potion, a power, a scroll, an enchantment) is said by the game that runs the actor as its set changes, and every
+	//    other game shows the same on the actor that shows it there, looks only. (As with 21: renumbered when it lands;
+	//    33 and 34 are other changes'.)
+	inline constexpr std::uint16_t VERSION = 35;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -137,6 +142,8 @@ namespace Protocol
 		kPairs = 76,  // both ways, reliable: paired animations (kill moves) our player and the NPCs a game runs began
 		// 77-84: the other changes' messages (each in its own change).
 		kKnocks = 85,  // both ways, reliable: knockdowns of our player and the NPCs a game runs; a knock asked of an NPC's runner
+		// 86-90: the other changes' messages (each in its own change).
+		kEffectLooks = 91,  // both ways, reliable: the lasting effects that show on our player and the NPCs a game runs; the server names the sender
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -958,6 +965,75 @@ namespace Protocol
 		}
 		const float speed = std::sqrt(a_knock.vx * a_knock.vx + a_knock.vy * a_knock.vy + a_knock.vz * a_knock.vz);
 		return a_knock.phase == KnockPhase::kUp || a_knock.phase == KnockPhase::kAskUp ? speed == 0.0f : speed <= MAX_KNOCK_SPEED;
+	}
+
+	// ---- lasting effects seen (docs/DESIGN.md, "Lasting effects seen") ----
+	// What a lasting magic effect shows on an actor: a flesh spell's skin, a cloak's flames, a ward's shell, Invisibility's
+	// shimmer, Become Ethereal's glow, a burn's or a poison's shader, a power's or an enchantment's, whatever put it there
+	// (a cast, a potion, a scroll, a power, a shout, an enchantment, an ability, another actor's spell, a trap). The game
+	// that runs an actor (its player's; an NPC's runner) says the set of them on it whenever the set changes; every other
+	// game shows the same on the actor that shows it there, looks only: the effect itself is its runner's game's (common/
+	// EffectLookBook.h keeps them for whoever joins after; src/game/EffectLookRules.h has the rules).
+
+	// At most this many effects in one actor's set (a game says the ones that show most: Invisibility, then the longest).
+	inline constexpr std::size_t MAX_LOOK_EFFECTS = 16;
+	// At most this many actors in one message (a joiner's full list is sent in as many as it takes).
+	inline constexpr std::size_t MAX_EFFECT_LOOKS = 10;
+	// An effect's time left when it has no end of its own: an ability's, a worn enchantment's, a concentration spell held.
+	inline constexpr std::uint16_t LOOK_LASTING = 0xFFFF;
+
+	// One effect in an actor's set. effect: its magic effect record; source: what put it on (a spell, a potion, a scroll,
+	// an enchantment, an ingredient; 0: one made as the game ran, or one the reader lacks); left: tenths of a second left
+	// in the sender's game (LOOK_LASTING: none of its own).
+	struct LookEffect
+	{
+		std::uint32_t effect = 0;
+		std::uint32_t source = 0;
+		std::uint16_t left = LOOK_LASTING;
+		bool operator==(const LookEffect&) const = default;
+	};
+
+	// One actor's set. player != 0: that player (from a game: its own id, which the server checks); else rider is the NPC
+	// (the name the server's book, common/RideBook.h, gives the actor). on false: nothing shows on it now (no effects).
+	// on with no effects: the reader lacks every one of them (each is a record of a plugin it does not have).
+	struct EffectLook
+	{
+		std::uint32_t           player = 0;
+		NpcKey                  rider;
+		bool                    on = false;
+		std::vector<LookEffect> effects;
+		bool operator==(const EffectLook&) const = default;
+	};
+
+	// sender: 0 from a game; the server names the game that sent them (0 on a joiner's list). full: the first of a joiner's
+	// list: a game forgets every set it knew before it.
+	struct EffectLooks
+	{
+		std::uint32_t           sender = 0;
+		bool                    full = false;
+		std::vector<EffectLook> looks;
+		bool operator==(const EffectLooks&) const = default;
+	};
+
+	// Whether an actor's set can be: one actor (a player and no NPC, or an NPC of id != 0), at most MAX_LOOK_EFFECTS
+	// effects, each a record (not 0) and none twice, and none when nothing shows (on false).
+	[[nodiscard]] inline bool EffectLookHolds(const EffectLook& a_look)
+	{
+		const bool who = a_look.player != 0 ? a_look.rider == NpcKey{} : a_look.rider.id != 0;
+		if (!who || a_look.effects.size() > MAX_LOOK_EFFECTS || (!a_look.on && !a_look.effects.empty())) {
+			return false;
+		}
+		for (std::size_t i = 0; i < a_look.effects.size(); ++i) {
+			if (a_look.effects[i].effect == 0) {
+				return false;
+			}
+			for (std::size_t j = 0; j < i; ++j) {
+				if (a_look.effects[j].effect == a_look.effects[i].effect) {
+					return false;
+				}
+			}
+		}
+		return true;
 	}
 
 	// Whether a sit can be: one actor (a player and no NPC, or an NPC of id != 0), a known kind, a place a game can hold,
@@ -2360,6 +2436,79 @@ namespace Protocol
 	inline constexpr std::size_t KNOCK_BYTES = (4 + 8) + 4 + 1 + 1 + 6 * 4;
 	inline constexpr std::size_t MAX_KNOCKS_SIZE = 1 + 4 + 1 + MAX_KNOCKS * KNOCK_BYTES;
 	static_assert(MAX_KNOCKS <= 0xFF && MAX_KNOCKS_SIZE <= 2048, "a message of knocks stays small");
+
+	inline std::vector<std::uint8_t> Encode(const EffectLooks& a_msg)
+	{
+		Writer     w{ MessageType::kEffectLooks };
+		const auto count = (std::min)(a_msg.looks.size(), MAX_EFFECT_LOOKS);
+		w.U32(a_msg.sender);
+		w.U8(a_msg.full ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& look = a_msg.looks[i];
+			w.U32(look.player);
+			WriteKey(w, look.player != 0 ? NpcKey{} : look.rider);  // a player's set names no NPC
+			// Nothing shows: whatever effects the caller left in it are not written.
+			const auto effects = look.on ? (std::min)(look.effects.size(), MAX_LOOK_EFFECTS) : 0;
+			w.U8(look.on ? 1 : 0);
+			w.U8(static_cast<std::uint8_t>(effects));
+			for (std::size_t e = 0; e < effects; ++e) {
+				w.U32(look.effects[e].effect);
+				w.U32(look.effects[e].source);
+				w.U16(look.effects[e].left);
+			}
+		}
+		return w.Data();
+	}
+
+	// None for more than MAX_EFFECT_LOOKS actors or MAX_LOOK_EFFECTS effects of one, a set that does not hold
+	// (EffectLookHolds), or an on or a full that is not 0 or 1.
+	inline std::optional<EffectLooks> DecodeEffectLooks(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		EffectLooks msg;
+		msg.sender = r.U32();
+		const auto full = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || full > 1 || count > MAX_EFFECT_LOOKS) {
+			return std::nullopt;
+		}
+		msg.full = full == 1;
+		msg.looks.reserve(count);
+		for (std::uint8_t i = 0; i < count && r.Ok(); ++i) {
+			EffectLook look;
+			look.player = r.U32();
+			look.rider = ReadKey(r);
+			const auto on = r.U8();
+			const auto effects = r.U8();
+			if (!r.Ok() || on > 1 || effects > MAX_LOOK_EFFECTS) {
+				return std::nullopt;
+			}
+			look.on = on == 1;
+			look.effects.reserve(effects);
+			for (std::uint8_t e = 0; e < effects && r.Ok(); ++e) {
+				LookEffect effect;
+				effect.effect = r.U32();
+				effect.source = r.U32();
+				effect.left = r.U16();
+				look.effects.push_back(effect);
+			}
+			if (r.Ok() && !EffectLookHolds(look)) {
+				return std::nullopt;
+			}
+			msg.looks.push_back(std::move(look));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline constexpr std::size_t LOOK_EFFECT_BYTES = 4 + 4 + 2;
+	inline constexpr std::size_t EFFECT_LOOK_BYTES = 4 + 8 + 1 + 1;
+	inline constexpr std::size_t MAX_EFFECT_LOOKS_SIZE = 1 + 4 + 1 + 1 + MAX_EFFECT_LOOKS * (EFFECT_LOOK_BYTES + MAX_LOOK_EFFECTS * LOOK_EFFECT_BYTES);
+	static_assert(MAX_EFFECT_LOOKS <= 0xFF && MAX_LOOK_EFFECTS <= 0xFF && MAX_EFFECT_LOOKS_SIZE <= 2048, "a message of effect looks stays small");
 
 	inline void WritePlayerActions(Writer& a_writer, const std::vector<PlayerAction>& a_actions)
 	{

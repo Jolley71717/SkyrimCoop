@@ -8,6 +8,7 @@
 #include "Redact.h"
 #include "RideBook.h"
 #include "SitBook.h"
+#include "EffectLookBook.h"
 #include "Text.h"
 #include "TokenBucket.h"
 
@@ -80,6 +81,10 @@ namespace
 		// dropped: the others hold their actor down until it comes.
 		TokenBucket knockBudget{ 64.0, 32.0 };
 		bool        toldKnocksDropped = false;
+		// Changes of the lasting effects that show on an actor passed on (common/EffectLookBook.h): a burst of 64, then 16
+		// a second (a player drinks a potion or casts a ward now and then; a fight's NPCs a few at a time). Past it a change
+		// is kept and owed, never dropped: what shows is a state, and its end must come.
+		TokenBucket effectLookBudget{ 64.0, 16.0 };
 		bool        toldUnknown = false;
 	};
 
@@ -190,6 +195,8 @@ void Server::Run()
 	RideBook::Book rides;
 	// Who is in what furniture (common/SitBook.h), for whoever joins after.
 	SitBook::Book sits;
+	// The lasting effects that show on each actor (common/EffectLookBook.h), for whoever joins after.
+	EffectLookBook::Book effectLooks;
 
 	std::random_device random;
 	const auto         sessionId = (std::uint64_t{ random() } << 32) | random();
@@ -248,6 +255,19 @@ void Server::Run()
 			}
 		}
 	};
+	// The same for the lasting effects that show on actors (MAX_EFFECT_LOOKS each).
+	const auto sendEffectLooks = [&](const PeerKey* a_to, const PeerKey* a_except, std::vector<Protocol::EffectLook> a_looks, bool a_full, std::uint32_t a_sender = 0) {
+		for (std::size_t first = 0; first < a_looks.size(); first += Protocol::MAX_EFFECT_LOOKS) {
+			Protocol::EffectLooks msg{ .sender = a_sender, .full = a_full && first == 0 };
+			const auto            end = (std::min)(a_looks.size(), first + Protocol::MAX_EFFECT_LOOKS);
+			msg.looks.assign(a_looks.begin() + static_cast<std::ptrdiff_t>(first), a_looks.begin() + static_cast<std::ptrdiff_t>(end));
+			if (a_to) {
+				send(*a_to, Protocol::Encode(msg), true);
+			} else {
+				broadcast(Protocol::Encode(msg), true, a_except);
+			}
+		}
+	};
 	// A joined player is gone: the others hear it.
 	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why) {
 		log(std::format("server: player {} left ({})", a_peer.playerId, a_why));
@@ -274,6 +294,11 @@ void Server::Run()
 		// And whatever furniture they and their NPCs were in: the others stand them up.
 		if (auto ended = sits.Leave(a_peer.playerId); !ended.empty()) {
 			sendSits(nullptr, &a_key, std::move(ended), false);
+		}
+		// And the lasting effects their game said on them and its NPCs: nothing shows of them any more (an NPC's new
+		// runner says its own).
+		if (auto ended = effectLooks.Leave(a_peer.playerId); !ended.empty()) {
+			sendEffectLooks(nullptr, &a_key, std::move(ended), false);
 		}
 	};
 
@@ -332,6 +357,7 @@ void Server::Run()
 			fates.Clear();         // and the deaths and wounds of the last one are not this one's
 			rides.Clear();         // nor its rides
 			sits.Clear();          // nor who sat where
+			effectLooks.Clear();   // nor what showed on whom
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -403,6 +429,10 @@ void Server::Run()
 		// Who is in what furniture (after the owners, as the rides).
 		if (auto all = sits.All(); !all.empty()) {
 			sendSits(&a_key, nullptr, std::move(all), true);
+		}
+		// What lasting effects show on whom (after the owners, as the rides).
+		if (auto all = effectLooks.All(); !all.empty()) {
+			sendEffectLooks(&a_key, nullptr, std::move(all), true);
 		}
 		broadcast(Protocol::Encode(Protocol::PlayerJoined{ a_peer.playerId, a_peer.name }), true, &a_key);
 		players = countPlayers();
@@ -676,6 +706,24 @@ void Server::Run()
 				}
 			}
 			break;
+		case MT::kEffectLooks:
+			// The lasting effects that show on a player (its own game's word) and on the NPCs its game runs
+			// (EffectLookBook.h), as the rides above: each change once, the sender named, past its budget owed.
+			if (const auto msg = Protocol::DecodeEffectLooks(a_data)) {
+				const auto                        now = Clock::now();
+				std::vector<Protocol::EffectLook> pass;
+				for (auto& look : effectLooks.Take(a_peer.playerId, msg->looks, [&](const Protocol::NpcKey& a_npc) { return npcs.Runs(a_peer.playerId, a_npc); })) {
+					if (!effectLooks.Owes(a_peer.playerId) && a_peer.effectLookBudget.Take(now)) {
+						pass.push_back(std::move(look));
+					} else {
+						effectLooks.Owe(a_peer.playerId, look);
+					}
+				}
+				if (!pass.empty()) {
+					sendEffectLooks(nullptr, &a_key, std::move(pass), false, a_peer.playerId);
+				}
+			}
+			break;
 		case MT::kShots:
 			// To the others, the sender named: a player's own shots and those of the NPCs its game runs, each within the
 			// sender's budget (past it dropped, said once).
@@ -840,6 +888,16 @@ void Server::Run()
 				}
 				if (!pass.empty()) {
 					sendSits(nullptr, &key, std::move(pass), false, peer.playerId);
+				}
+			}
+			if (peer.joined && effectLooks.Owes(peer.playerId)) {
+				std::vector<Protocol::EffectLook> pass;
+				Protocol::EffectLook              look;
+				while (pass.size() < Protocol::MAX_EFFECT_LOOKS && effectLooks.Owes(peer.playerId) && peer.effectLookBudget.Take(now) && effectLooks.NextOwed(peer.playerId, look)) {
+					pass.push_back(look);
+				}
+				if (!pass.empty()) {
+					sendEffectLooks(nullptr, &key, std::move(pass), false, peer.playerId);
 				}
 			}
 			if (!peer.joined && peer.connectedAt != Clock::time_point::max() && now - peer.connectedAt > options.helloTimeout) {

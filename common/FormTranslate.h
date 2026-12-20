@@ -86,6 +86,7 @@ namespace FormTranslate
 		case MT::kSits:
 		case MT::kPairs:
 		case MT::kKnocks:
+		case MT::kEffectLooks:
 			return true;
 		case MT::kHello:  // a load order is plugin names, not form IDs
 		case MT::kWelcome:
@@ -435,6 +436,20 @@ namespace FormTranslate
 		case MT::kKnocks:
 			detail::Apply<Protocol::Knocks>(a_packet, ctx, Protocol::DecodeKnocks, [&](Protocol::Knocks& a_msg) {
 				ctx.Entries(a_msg.knocks, [&](Protocol::Knock& a_knock) { return a_knock.actor.player != 0 || ctx.Npc(a_knock.actor.npc); });
+			});
+			break;
+		// Lasting effects seen: an NPC's set the other side lacks the NPC of is left out (no copy to show it on); an effect
+		// whose record it lacks is left out of the set (a mod's spell: nothing of it can be shown there), a source it lacks
+		// becomes none. A set left with no effects still says something shows (the reader lacks it all).
+		case MT::kEffectLooks:
+			detail::Apply<Protocol::EffectLooks>(a_packet, ctx, Protocol::DecodeEffectLooks, [&](Protocol::EffectLooks& a_msg) {
+				ctx.Entries(a_msg.looks, [&](Protocol::EffectLook& a_look) { return a_look.player != 0 || ctx.Npc(a_look.rider); });
+				for (auto& look : a_msg.looks) {
+					ctx.Entries(look.effects, [&](Protocol::LookEffect& a_effect) { return ctx.Key(a_effect.effect); });
+					for (auto& effect : look.effects) {
+						ctx.Detail(effect.source);
+					}
+				}
 			});
 			break;
 		default:

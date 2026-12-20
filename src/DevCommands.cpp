@@ -16,6 +16,7 @@
 #include "game/Riding.h"
 #include "game/Pairs.h"
 #include "game/Knocks.h"
+#include "game/EffectLooks.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualPad.h"
@@ -227,6 +228,13 @@ namespace DevCommands
 			return Knocks::Command(a_args);
 		}
 
+		// effects [last | list | state <id> | find <kind>]: the lasting effects said of ours and shown on the stand-ins and copies,
+		// the stand-ins' and copies' own ended (EffectLooks::Command).
+		std::string EffectsCommand(std::string_view a_args)
+		{
+			return EffectLooks::Command(a_args);
+		}
+
 		// peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]]: the world leaving the stand-ins alone, what was turned away and told to stop, each stand-in's
 		// ghost flag and what landed on it, our player's bounty (StandInPeace::Command).
 		std::string PeaceCommand(std::string_view a_args)
@@ -286,6 +294,7 @@ namespace DevCommands
 			{ "shots", ShotsCommand },
 			{ "pairs", PairsCommand },
 			{ "knocks", KnocksCommand },
+			{ "effects", EffectsCommand },
 			{ "strays", Strays },
 			{ "npcs", Npcs },
 			{ "graph", Graph },
@@ -307,7 +316,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | standins | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | console <command>";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | standins | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | effects [last | list | state <id> | find <flesh|invisibility|cloak|plain>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | console <command>";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)
