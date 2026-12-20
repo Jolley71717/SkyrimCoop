@@ -91,13 +91,14 @@ declare -A STEP_INFO=(
 	[pickups]="a loose item one player takes (walked up to, activated) goes out of the other's world (disabled), both ways; a book stays each player's own, both ways; (the VM saves, loads and rejoins) a save from before the other's take, loaded, has it out again; one from before our own take has it back, ours to take again (never sent our own); a player who joins again hears what was taken while away; a flora and a tree one player harvests read harvested in the other's and show what the harvester's 3D shows, both ways, and in a save loaded out of the session (steps/pickups.sh)"
 	[traps]="a one-shot trap (a tripwire, a breakaway floor) one player walks through (real movement, god mode on) is spent in the other's world, both ways; (the VM saves, loads and rejoins) a save from before the other set one off, loaded, has it spent again; one from before our own has it armed again, never sent its own; a player who joins again hears what went off while it was away; a bear trap one player snaps shut and sets open (an activation) is so in the other's, both ways, never sent as a mechanism's use; a magic trap's soul gem one player takes is disarmed in the other's (its trap stops), both ways; the other's game hears and makes each word and never tells a friend's stand-in's set-off as its own (steps/traps.sh)"
 	[away]="each player goes far away and comes back: its friend stands there once, the old stand-in sent out (steps/away.sh)"
+	[bring]="the host brings the VM with Bring my friends (dev bring, as the key): from far outside, into an interior and out of one, the VM arriving within 2048 u; a second ask inside the cooldown waits; with the VM's menu open it is refused as busy, the reason reaches the host and the VM stays put (steps/bring.sh)"
 	[travel]="one player fast travels (the game's own Game.FastTravel) to a marker both maps have and the other, near, is offered the trip and takes it with the follow key (pressed on its keyboard): both arrive there with their stand-ins, both ways; one player rides Whiterun's carriage (talks with the driver, picks the topic and a destination with the pad) and the other follows it the same way (steps/travel.sh)"
 	[maps]="a place one player discovers (the VM by walking to it, the host by the game's AddToMap) is discovered and fast-travelable on the other's map, both ways; each friend is drawn on the other's compass at their bearing, named over their head with the crosshair on them, on the world map (m) and the local map (l), and at the way in once inside (steps/maps.sh)"
 	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
 )
-STEPS="preflight world menu join see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps newgame jobsreset final"
+STEPS="preflight world menu join see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel bring maps newgame jobsreset final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
-SESSION_STEPS="see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps jobsreset"
+SESSION_STEPS="see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel bring maps jobsreset"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
 OPTIN_STEPS="forms newgame"
@@ -974,6 +975,7 @@ declare -F step_claws >/dev/null || . "$RIG/steps/claws.sh"
 declare -F step_pickups >/dev/null || . "$RIG/steps/pickups.sh"
 declare -F step_traps >/dev/null || . "$RIG/steps/traps.sh"
 declare -F step_travel >/dev/null || . "$RIG/steps/travel.sh"
+declare -F step_bring >/dev/null || . "$RIG/steps/bring.sh"
 declare -F step_maps >/dev/null || . "$RIG/steps/maps.sh"
 declare -F step_newgame >/dev/null || . "$RIG/steps/newgame.sh"
 
