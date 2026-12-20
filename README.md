@@ -35,6 +35,14 @@ Found a bug or have an idea? Use the [bug form](https://github.com/Jolley71717/S
 - [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md): setting up a game to develop against.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and sending a change.
 
+## Supporters
+
+This project is free and always will be. If you'd like to help keep it going, you can sponsor it on [GitHub Sponsors](https://github.com/sponsors/Jolley71717) or donate through [PayPal](https://www.paypal.com/donate/?hosted_button_id=BY3XE6ENUHJLG). Thank you.
+
+Sponsors at $3 a month or more can have their name listed here.
+
+No one yet. Yours could be the first name here.
+
 ## License
 
 GPL-3.0-or-later, with the modding and linking exceptions in [EXCEPTIONS](EXCEPTIONS). See [LICENSE](LICENSE).
