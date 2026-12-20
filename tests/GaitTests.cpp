@@ -192,6 +192,16 @@ TEST("gait: a sneak or sprint the graph does not show is told again, three times
 	CHECK(!watch.Check(false, true, t0 + 10000ms));
 }
 
+TEST("gait: a stand-in stuck in a jump on the ground is landed by the engine's landing action once its controller stands")
+{
+	// The rig's (a ride after a coc): the graph stayed in its jump, JumpLandEnd turned away each time, and a mount begun
+	// on it never finished.
+	CHECK(Gait::LandOf(Gait::CONTROLLER_ON_GROUND) == Gait::LandAsk::kAction);
+	CHECK(Gait::LandOf(1) == Gait::LandAsk::kEnd);  // jumping
+	CHECK(Gait::LandOf(2) == Gait::LandAsk::kEnd);  // in the air: still falling, not landed
+	CHECK(Gait::LandOf(5) == Gait::LandAsk::kEnd);  // swimming
+}
+
 // ---- what else has hold of a stand-in ----
 
 TEST("gait: the engine's step carries a stand-in on its feet only: not seated, not in water, not in the air")

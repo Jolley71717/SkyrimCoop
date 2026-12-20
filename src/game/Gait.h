@@ -179,6 +179,26 @@ namespace Gait
 		bool                             moving = false;
 	};
 
+	// How a stand-in still in a jump on the ground is landed (its graph's bInJumpState on while its friend is on the
+	// ground). The engine lands an actor with its default action ActionLand (BGSDefaultObjectManager 58), whose Skyrim.esm
+	// idles are JumpLand and JumpLandDirectional: those take a graph in its jump's fall loop to its landing, and the
+	// landing's own end leaves the jump state. JumpLandEnd alone is only that end: a graph still in the fall loop (one
+	// placed above the ground, or that fell, with no landing ever asked: a stand-in's own update never runs) turns it
+	// away for good, and a dismount (+6AC260) and the mount's finish wait for a graph out of the jump. So when the
+	// stand-in's own character controller stands on the ground (hkpCharacterState kOnGround, 0: the physics' own landing
+	// has happened), the landing action is asked first; JumpLandEnd is asked when the action is refused (the graph may
+	// already be in its landing) and while the controller is not on the ground (as before).
+	inline constexpr std::uint32_t CONTROLLER_ON_GROUND = 0;
+	enum class LandAsk : std::uint8_t
+	{
+		kAction,  // ActionLand, then JumpLandEnd if it is refused
+		kEnd,     // JumpLandEnd only
+	};
+	[[nodiscard]] constexpr LandAsk LandOf(std::uint32_t a_controllerState)
+	{
+		return a_controllerState == CONTROLLER_ON_GROUND ? LandAsk::kAction : LandAsk::kEnd;
+	}
+
 	// Whether the graph has really done what it was told: one state of it (a sneak, a sprint) against what it was last told.
 	// True when they have differed for DRIFT: it is to be told again. At most DRIFT_TRIES times until they agree or it is
 	// told something else, so a graph that never takes it is not told for ever.
