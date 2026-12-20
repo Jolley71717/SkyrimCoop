@@ -122,8 +122,9 @@ dm_counted() {
 }
 # dm_less <a> <b>: a less b
 dm_less() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f\n", a - b }'; }
-# dm_others <damage on reply>: what dealers other than our player took from it (never what was held back)
-dm_others() { dm_less "$(dm_points "$1" "[A-Za-z]+[.][a-z]+")" "$(dm_points "$1" "us[.][a-z]+")"; }
+# dm_others <damage on reply>: what dealers other than our player took from it and kept: never what was held back, never
+# a blow given back in the same call (":back", a stand-in's: a cloak step once counted 28.9 "by others" the NPC never lost)
+dm_others() { dm_less "$(dm_points "$1" "[A-Za-z]+[.][a-z]+" kept)" "$(dm_points "$1" "us[.][a-z]+" kept)"; }
 # dm_rose <before> <after>: by more than a tenth of a point
 dm_rose() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(b > a + 0.1) }'; }
 # dm_once <share the runner's NPC lost> <points taken from the copy> <the copy's most> <points others took there> <the
@@ -389,7 +390,7 @@ dm_kind() {
 	h1=$(_combat_hp "$runner" "$rid"); others=$(dm_less "$(dm_others "$(_dm_on "$runner" "$rid")")" "$o0")
 	rmax=$(combat_one "$(_combat_one "$runner" "$rid")" max); wmax=$(combat_one "$(_combat_one "$hitter" "$wid")" max)
 	lost=$(awk -v a="$h0" -v b="$h1" 'BEGIN { printf "%.4f\n", a - b }')
-	said="its NPC $h0 -> $h1 of $rmax; $taken points taken from the copy (of $wmax), $others by others there; $(_dm_on "$runner" "$rid" | grep -o 'held=[^ ]*')"
+	said="its NPC $h0 -> $h1 of $rmax; $taken points taken from the copy (of $wmax), $others by others there; there: $(_dm_on "$runner" "$rid" | cut -c1-240)"
 	case $(dm_once "$lost" "$taken" "${wmax:-0}" "$others" "${rmax:-0}" "$DAMAGE_TOL" "$h0") in
 		once) pass "$label: the $runner's NPC loses it once" "$said" ;;
 		emptied) pass "$label: the $runner's NPC loses it once" "all it had (more was taken from the copy than it held): $said" ;;
@@ -805,6 +806,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "points: on us, from all" "$(dm_points "$ALL" "[A-Za-z]+>us[.][a-z]+")" 43.0
 	t "points: on us, from a copy" "$(dm_points "$ALL" "copy>us[.](effect|lasting)")" 25.0
 	t "others: never ours, never what was held" "$(dm_others "$ON")" 7.0
+	t "others: never a blow given back" "$(dm_others "$ON standIn.blow=2/28.9:back")" 7.0
+	t "others: an effect judged back that took hold is a loss" "$(dm_others "$ON standIn.lasting=1/3.0:back")" 10.0
 	t "made: sent, not our other effects'" "$(dm_made "$FX" sent)" 2
 	t "made: applied" "$(dm_made "$FX" applied)" 1
 	t "looks: heard" "$(dm_looks "$FX" heard)" 4

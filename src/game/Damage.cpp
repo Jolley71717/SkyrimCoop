@@ -62,7 +62,11 @@ namespace Damage
 		constexpr std::size_t Size = static_cast<std::size_t>(E::kCount);
 		std::array<std::array<std::array<Cell, Size<By>>, Size<On>>, Size<Dealer>> cells{};  // under lock
 		constexpr std::size_t                                                      MAX_ACTORS = 256;
-		std::map<RE::FormID, std::array<std::array<Cell, Size<By>>, Size<Dealer>>> perActor;  // under lock
+		// Per actor also by how each loss was judged (DamageRules::Judge, as it landed): a blow judged back (a stand-in's, a
+		// friend's companion's on ours) is given back in the same call (RemotePlayers BeforeHealthDamage), so `damage on`
+		// says it apart from what stands, or the rig counts it as a loss the actor never shows.
+		constexpr std::size_t COUNTED = 3;  // DamageRules::Counted
+		std::map<RE::FormID, std::array<std::array<std::array<Cell, Size<By>>, Size<Dealer>>, COUNTED>> perActor;  // under lock
 		std::atomic<std::uint64_t>                                                 recovering{ 0 };  // losses an effect gives back as it ends
 		Cell                                                                       held;             // a friend's effects' health not taken here (under lock)
 		std::map<RE::FormID, Cell>                                                 heldOn;           // ... by the NPC, bounded as perActor
@@ -246,7 +250,7 @@ namespace Damage
 			++cell.times;
 			cell.points += points;
 			if (perActor.size() < MAX_ACTORS || perActor.contains(id)) {
-				auto& one = perActor[id][static_cast<std::size_t>(from)][static_cast<std::size_t>(by)];
+				auto& one = perActor[id][static_cast<std::size_t>(counted)][static_cast<std::size_t>(from)][static_cast<std::size_t>(by)];
 				++one.times;
 				one.points += points;
 			}
@@ -433,10 +437,13 @@ namespace Damage
 			}
 			std::string out = std::format("{:08X}:", id);
 			if (const auto it = perActor.find(id); it != perActor.end()) {
-				for (std::size_t d = 0; d < Size<Dealer>; ++d) {
-					for (std::size_t b = 0; b < Size<By>; ++b) {
-						if (const auto& cell = it->second[d][b]; cell.times != 0) {
-							out += std::format(" {}.{}={}/{:.1f}", DamageRules::Name(static_cast<Dealer>(d)), DamageRules::Name(static_cast<By>(b)), cell.times, cell.points);
+				for (std::size_t c = 0; c < COUNTED; ++c) {
+					for (std::size_t d = 0; d < Size<Dealer>; ++d) {
+						for (std::size_t b = 0; b < Size<By>; ++b) {
+							if (const auto& cell = it->second[c][d][b]; cell.times != 0) {
+								out += std::format(" {}.{}={}/{:.1f}:{}", DamageRules::Name(static_cast<Dealer>(d)), DamageRules::Name(static_cast<By>(b)), cell.times, cell.points,
+									DamageRules::Name(static_cast<DamageRules::Counted>(c)));
+							}
 						}
 					}
 				}
