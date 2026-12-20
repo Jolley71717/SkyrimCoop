@@ -355,7 +355,7 @@ namespace Face
 		}
 		auto face = ReadCommon(base, race);
 		// The player's tints are its own masks (what character creation and a face editor set), not its base's layers;
-		// each named by the race's mask of the same texture. Its skin tone mask is the colour of its skin.
+		// each named by the race's mask of the same texture. Its skin tone mask makes the colour of its skin.
 		const auto& masks = player->GetPlayerRuntimeData().tintMasks;
 		if (masks.empty()) {
 			ReadLayers(base, race, face);
@@ -363,7 +363,14 @@ namespace Face
 		}
 		const auto  raceTints = RaceTints(race, face.female);
 		std::size_t left = 0;
+		bool        skinToneRead = false;
 		for (const auto mask : masks) {
+			// The body's colour as the engine makes it: from the list's first skin tone mask, whatever its texture, its
+			// alpha with it (FaceRules::BodyTintOfSkinTone; SetSkinFromTint SE +360480, ID 24206; AE +3BFE40, ID 24710).
+			if (mask && !skinToneRead && static_cast<std::uint32_t>(mask->type.underlying()) == static_cast<std::uint32_t>(std::to_underlying(RE::TintMask::Type::kSkinTone))) {
+				skinToneRead = true;
+				face.bodyTint = FaceRules::BodyTintOfSkinTone(Protocol::PackColor(mask->color.red, mask->color.green, mask->color.blue, 255), mask->alpha);
+			}
 			if (!mask || !mask->texture || face.tints.size() >= Protocol::MAX_FACE_TINTS) {
 				continue;
 			}
@@ -380,9 +387,6 @@ namespace Face
 				.color = Pack(mask->color),
 				.value = static_cast<std::uint8_t>(std::lround(alpha * 100.0f)),
 				.type = static_cast<std::uint8_t>(type < Protocol::TINT_TYPES ? type : 0u) });
-			if (type == static_cast<std::uint32_t>(std::to_underlying(RE::TintMask::Type::kSkinTone))) {
-				face.bodyTint = Protocol::PackColor(mask->color.red, mask->color.green, mask->color.blue, 255);
-			}
 		}
 		if (left != ourTintsLeft) {
 			ourTintsLeft = left;
