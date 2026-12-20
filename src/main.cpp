@@ -23,6 +23,7 @@
 #include "game/LootSync.h"
 #include "game/Menu.h"
 #include "game/MapShare.h"
+#include "game/Bring.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/PathTo.h"
@@ -312,6 +313,7 @@ namespace
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
 		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
+		Bring::Install();  // the key that asks every friend to come to us (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();

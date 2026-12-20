@@ -83,6 +83,7 @@ namespace MenuModel
 			kTogether,       // host from the main menu and open the waiting room of a new game together
 			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
 			kStartTogether,  // the host starts the new game in every game of the room
+			kBring,  // ask every other player to come to ours (src/game/Bring.h), then close
 		};
 		Kind          kind = Kind::kClose;
 		std::string   key;
@@ -437,6 +438,9 @@ namespace MenuModel
 			if (a_id == "invite") {
 				return Command{ Command::Kind::kInvite };
 			}
+			if (a_id == "bring") {
+				return Command{ Command::Kind::kBring };
+			}
 			if (a_id == "friends") {
 				Go(Page::kFriends);
 				return Command{ Command::Kind::kLookForFriends };
@@ -558,6 +562,7 @@ namespace MenuModel
 					if (a_world.room.open && !a_world.inWorld) {
 						add("room", "menu.room", "menu.room.what");
 					}
+					add("bring", "menu.bring", "menu.bring.what", a_world.welcomed && a_world.inWorld && !a_world.others.empty());
 					if (a_world.role == Role::kHost) {
 						add("invite", "menu.invite", a_world.steam ? "menu.invite.what" : "menu.no_steam", a_world.lobby);
 						add("leave", "menu.stop", "menu.stop.what");

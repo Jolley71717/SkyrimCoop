@@ -77,6 +77,11 @@ namespace
 		// presses ready, the host start, a game reaches a point a few times in an opening. A burst of 8, then 2 a second;
 		// past it a word is dropped (a game says its state again when it changes).
 		TokenBucket roomBudget{ 8.0, 2.0 };
+		// Bring my friends (kBring): asks to all, a burst of 3 then one every 5 s (a game waits 10 s between its own);
+		// answers to one asker, a burst of 8 then 2 a second. Past either dropped.
+		TokenBucket bringAskBudget{ 3.0, 0.2 };
+		TokenBucket bringAnswerBudget{ 8.0, 2.0 };
+		std::uint64_t bringsDropped = 0;
 		// Heartbeats answered: a burst of twenty, then ten a second (the game sends a few a second at most).
 		TokenBucket heartbeats{ 20.0, 10.0 };
 		// Doors and mechanisms (docs/DESIGN.md, "Doors, locks and mechanisms"): reports of a reference's state, a burst of
@@ -1519,6 +1524,31 @@ void Server::Run()
 					broadcast(Protocol::Encode(*state), true, nullptr);
 				} else if (const auto late = room.State(arrived->point); late && arrived->run == room.Run()) {
 					send(a_key, Protocol::Encode(*late), true);  // said again, or after the point was let go: its state, to them
+				}
+			}
+			break;
+		case MT::kBring:
+			// Bring my friends: an ask to the others, an answer to its asker alone (never to the sender itself), the sender
+			// named, within its budget, as a trip is passed on.
+			if (auto msg = Protocol::DecodeBring(a_data)) {
+				const bool ask = msg->kind == Protocol::Bring::kAsk;
+				const auto to = ask || msg->to == a_peer.playerId ? std::nullopt : peerOf(msg->to);
+				if (!ask && !to) {
+					break;
+				}
+				if (!(ask ? a_peer.bringAskBudget : a_peer.bringAnswerBudget).Take(Clock::now())) {
+					if (a_peer.bringsDropped++ == 0) {
+						log(std::format("server: player {} sent brings past their budget; those are dropped", a_peer.playerId));
+					}
+					break;
+				}
+				msg->from = a_peer.playerId;
+				if (ask) {
+					msg->to = 0;
+					log(std::format("server: player {} asks the others to come to them", a_peer.playerId));
+					broadcast(Protocol::Encode(*msg), true, &a_key);
+				} else {
+					send(*to, Protocol::Encode(*msg), true);
 				}
 			}
 			break;

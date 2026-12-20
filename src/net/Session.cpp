@@ -39,6 +39,7 @@
 #include "game/PlayerHits.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
+#include "game/Bring.h"
 #include "game/TravelTogether.h"
 #include "game/Water.h"
 #include "game/WorldClock.h"
@@ -459,6 +460,11 @@ namespace Session
 					TravelTogether::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kBring:
+				if (const auto msg = Protocol::DecodeBring(a_data); msg && msg->from != playerId) {
+					Bring::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kRemoteActions:
 				if (const auto msg = Protocol::DecodeRemoteActions(a_data); msg && msg->playerId != playerId) {
 					RemotePlayers::Acted(msg->playerId, msg->actions);
@@ -842,6 +848,7 @@ namespace Session
 		FriendMarkers::Clear();
 		MapShare::Clear();
 		TravelTogether::Clear();
+		Bring::Clear();
 		Pickups::Clear();   // what was taken out of this world stays out: this world's now
 		Traps::Clear();     // what was made here stays made: this world's now
 		Reset();
@@ -912,6 +919,7 @@ namespace Session
 			Party::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			MapShare::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			Bring::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			LooseObjects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Bodies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Pickups::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
