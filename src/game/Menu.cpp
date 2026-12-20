@@ -472,6 +472,11 @@ namespace Menu
 					Text::Load();
 				}
 				break;
+			case Kind::kGoOn:
+				NewGame::GoOn();  // the next frame of the session sends it
+				closing = true;
+				closeBy = a_now + CLOSE_WITHIN;
+				break;
 			case Kind::kBring:
 				Bring::Ask();  // the next frame of the session sends it (and says how many, or why not)
 				closing = true;

@@ -31,6 +31,8 @@ namespace NewGame
 	void Together();
 	void Ready(bool a_ready);
 	void StartTogether();
+	// The host's "Go on without them": the points our game is held at let go now, without those not there.
+	void GoOn();
 	// The room as the menu shows it.
 	[[nodiscard]] MenuModel::Room Room();
 

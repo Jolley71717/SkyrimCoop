@@ -16,12 +16,16 @@
 // says whether they are ready; the host starts it once every other player is ready, and every game starts its own new
 // game at that word. The players in the room then are the run. Each game says when it reaches a gathering point of the
 // opening (a point is a number from the game's data: src/game/GatherRules.h); the point is let go once every player of
-// the run still in the session is there, or once the point's wait (its first arrival's word) is over. A player who
-// leaves is no longer waited for. No game content here: the server knows points only by number. No game and no network:
-// tests/RoomTests.cpp.
+// the run still in the session is there (one word for every game: each lets go on it, a game that gets there later
+// at once), or once the host lets it go, or once it waited GIVE_UP from its first arrival: then those not there drop
+// out of the run's holds, and each goes on alone when it gets there. A player who leaves is no longer waited for.
+// No game content here: the server knows points only by number. No game and no network: tests/RoomTests.cpp.
 namespace RoomBook
 {
 	using Clock = std::chrono::steady_clock;
+
+	// How long a held point waits for those not there before it lets go without them.
+	inline constexpr std::chrono::seconds GIVE_UP{ 300 };
 
 	class Book
 	{
@@ -38,6 +42,7 @@ namespace RoomBook
 		{
 			members.erase(a_player);
 			runners.erase(a_player);
+			dropped.erase(a_player);
 			std::vector<Protocol::GatherState> out;
 			for (auto& [id, point] : points) {
 				point.arrived.erase(a_player);
@@ -92,6 +97,7 @@ namespace RoomBook
 			started = true;
 			run = ++lastRun;
 			runners.clear();
+			dropped.clear();
 			for (const auto& [id, member] : members) {
 				runners.insert(id);
 			}
@@ -113,10 +119,9 @@ namespace RoomBook
 			}
 			if (point.arrived.empty()) {
 				point.firstAt = a_now;
-				point.wait = std::chrono::seconds(a_arrived.waitSeconds);
 			}
-			if (!point.arrived.insert(a_player).second) {
-				return std::nullopt;  // said again: nothing changed
+			if (!point.arrived.insert(a_player).second || dropped.contains(a_player)) {
+				return std::nullopt;  // said again: nothing changed; or one let go without: they go on alone (Alone)
 			}
 			point.released = Complete(point);
 			return StateOf(a_arrived.point, point);
@@ -133,14 +138,40 @@ namespace RoomBook
 			return StateOf(a_point, it->second);
 		}
 
-		// Every point whose wait is over, let go now.
+		// Whether the run's points let go without a_player (they go on alone wherever they get to).
+		[[nodiscard]] bool Dropped(std::uint32_t a_player) const { return started && dropped.contains(a_player); }
+
+		// A point's state for a player let go without, to them alone: let go for them, whoever else is still waited for.
+		[[nodiscard]] std::optional<Protocol::GatherState> Alone(std::uint8_t a_point) const
+		{
+			auto state = State(a_point);
+			if (state) {
+				state->released = true;
+			}
+			return state;
+		}
+
+		// The host lets a held point go now (a_host: the word is the host's): those of the run not there drop out of its
+		// holds. None when it is not the host's, not this run's, or the point is not held (nobody there, or let go).
+		std::optional<Protocol::GatherState> LetGo(bool a_host, const Protocol::GatherLetGo& a_word)
+		{
+			if (!a_host || !started || a_word.run != run) {
+				return std::nullopt;
+			}
+			const auto it = points.find(a_word.point);
+			if (it == points.end() || it->second.released || it->second.arrived.empty()) {
+				return std::nullopt;
+			}
+			return Release(it->first, it->second);
+		}
+
+		// Every held point that waited GIVE_UP from its first arrival, let go now without those not there.
 		std::vector<Protocol::GatherState> Tick(Clock::time_point a_now)
 		{
 			std::vector<Protocol::GatherState> out;
 			for (auto& [id, point] : points) {
-				if (!point.released && point.wait.count() > 0 && a_now - point.firstAt >= point.wait) {
-					point.released = true;
-					out.push_back(StateOf(id, point));
+				if (!point.released && !point.arrived.empty() && a_now - point.firstAt >= GIVE_UP) {
+					out.push_back(Release(id, point));
 				}
 			}
 			return out;
@@ -173,22 +204,35 @@ namespace RoomBook
 			std::set<std::uint32_t> arrived;
 			bool                    released = false;
 			Clock::time_point       firstAt{};
-			std::chrono::seconds    wait{ 0 };
 		};
 
-		// Every player of the run still in the session is there.
+		// Every player of the run still in the session and not let go without is there.
 		[[nodiscard]] bool Complete(const Point& a_point) const
 		{
-			return !a_point.arrived.empty() && std::ranges::all_of(runners, [&](std::uint32_t a_id) { return a_point.arrived.contains(a_id); });
+			return !a_point.arrived.empty() &&
+			       std::ranges::all_of(runners, [&](std::uint32_t a_id) { return dropped.contains(a_id) || a_point.arrived.contains(a_id); });
+		}
+
+		// Let go now: those of the run not there are let go without, at this point and every later one.
+		Protocol::GatherState Release(std::uint8_t a_id, Point& a_point)
+		{
+			for (const auto id : runners) {
+				if (!a_point.arrived.contains(id)) {
+					dropped.insert(id);
+				}
+			}
+			a_point.released = true;
+			return StateOf(a_id, a_point);
 		}
 
 		[[nodiscard]] Protocol::GatherState StateOf(std::uint8_t a_id, const Point& a_point) const
 		{
-			return { run, a_id, a_point.released, { a_point.arrived.begin(), a_point.arrived.end() } };
+			return { run, a_id, a_point.released, { a_point.arrived.begin(), a_point.arrived.end() }, { dropped.begin(), dropped.end() } };
 		}
 
 		std::map<std::uint32_t, Member> members;
 		std::set<std::uint32_t>         runners;
+		std::set<std::uint32_t>         dropped;
 		std::map<std::uint8_t, Point>   points;
 		bool                            open = false;
 		bool                            started = false;

@@ -2986,7 +2986,7 @@ namespace RemotePlayers
 				.distance = here && sample ? Distance(*here, sample->state) : 0.0f,
 				.placed = actor != nullptr,
 				.travellingFor = remote.travelSince ? std::optional<Clock::duration>{ now - *remote.travelSince } : std::nullopt };
-			remote.why = SpaceRules::Judge(seen);
+			remote.why = SpaceRules::KeptSeated(SpaceRules::Judge(seen), actor && NewGame::Seated(actor.get()));
 			if (remote.why != SpaceRules::Why::kShown) {
 				if (actor) {
 					travelTaken += remote.why == SpaceRules::Why::kTravelling ? 1 : 0;
@@ -3010,7 +3010,7 @@ namespace RemotePlayers
 				TakeAway(id, remote, "no 3D");
 				continue;
 			}
-			if (now >= remote.nextCellCheck) {
+			if (now >= remote.nextCellCheck && !NewGame::Seated(actor.get())) {  // a seated one rides our cart
 				remote.nextCellCheck = now + SpaceRules::CELL_CHECK_EVERY;
 				KeepInCell(id, actor.get());
 			}

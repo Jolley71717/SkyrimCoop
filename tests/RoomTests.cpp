@@ -220,7 +220,7 @@ TEST("new game together: a player who leaves is not waited for; one not in the r
 	CHECK(!book.Started() && !book.Open() && book.Room().members.empty());
 }
 
-TEST("new game together: a point with a wait is let go once its wait from the first arrival is over; one with none waits for everyone")
+TEST("new game together: a held point lets go without those not there after GIVE_UP from its first arrival, the same word for every game")
 {
 	auto book = OpenRoom(3);
 	AllReady(book, 3);
@@ -229,12 +229,78 @@ TEST("new game together: a point with a wait is let go once its wait from the fi
 	const auto now = Clock::now();
 	REQUIRE(book.Arrive(2, { *run, 1, 180 }, now));
 	REQUIRE(book.Arrive(1, { *run, 2, 0 }, now));
-	CHECK(book.Tick(now + 179s).empty());
-	const auto over = book.Tick(now + 180s);
-	REQUIRE(over.size() == 1u);
+	// A point's own wait no longer lets it go: only everyone there, the host, or GIVE_UP.
+	CHECK(book.Tick(now + 180s).empty());
+	CHECK(book.Tick(now + RoomBook::GIVE_UP - 1s).empty());
+	const auto over = book.Tick(now + RoomBook::GIVE_UP);
+	REQUIRE(over.size() == 2u);
 	CHECK(over[0].point == 1 && over[0].released && over[0].arrived == std::vector<std::uint32_t>{ 2 });
-	CHECK(book.Tick(now + 1h).empty());  // point 2 has no wait: never let go by time
+	CHECK(over[0].dropped == (std::vector<std::uint32_t>{ 1, 3 }));
+	CHECK(over[1].point == 2 && over[1].released);
+	CHECK(book.Tick(now + 1h).empty());  // let go once
+	CHECK(book.Dropped(1) && book.Dropped(2) && book.Dropped(3));  // each point let go without those not at it
+}
+
+TEST("new game together: the host's go on without them drops the missing ones from this point and every later one; they go on alone")
+{
+	auto book = OpenRoom(3);
+	AllReady(book, 3);
+	const auto run = book.Start(true);
+	REQUIRE(run);
+	const auto now = Clock::now();
+	REQUIRE(book.Arrive(1, { *run, 2, 0 }, now));
+	REQUIRE(book.Arrive(2, { *run, 2, 0 }, now));
 	CHECK(!book.State(2)->released);
+	CHECK(!book.LetGo(false, { *run, 2 }));     // a friend's word: nothing
+	CHECK(!book.LetGo(true, { *run + 1, 2 }));  // another run's
+	CHECK(!book.LetGo(true, { *run, 3 }));      // a point nobody reached
+	const auto let = book.LetGo(true, { *run, 2 });
+	REQUIRE(let);
+	CHECK(let->released && let->dropped == std::vector<std::uint32_t>{ 3 });
+	CHECK(book.Dropped(3) && !book.Dropped(1));
+	CHECK(!book.LetGo(true, { *run, 2 }));  // let go already
+	// Player 3 gets there later: let go at once (to them alone, Alone), holding nobody.
+	CHECK(!book.Arrive(3, { *run, 2, 0 }, now));
+	REQUIRE(book.Alone(2));
+	CHECK(book.Alone(2)->released);
+	// A later point does not wait for player 3: the others there let it go.
+	REQUIRE(book.Arrive(1, { *run, 4, 0 }, now));
+	const auto later = book.Arrive(2, { *run, 4, 0 }, now);
+	REQUIRE(later);
+	CHECK(later->released);
+	// And player 3 reaching a later point before the others holds nobody: it is not let go for them by it.
+	CHECK(!book.Arrive(3, { *run, 5, 0 }, now));
+	CHECK(!book.State(5)->released);
+	CHECK(book.Alone(5)->released);
+}
+
+TEST("new game together: a hold says whom it waits for after NOTICE_AFTER; the host alone is offered go on without them, while held and someone is missing")
+{
+	using GatherRules::Missing;
+	CHECK(Missing({ 1, 2, 3 }, { 1, 2 }, {}) == std::vector<std::uint32_t>{ 3 });
+	CHECK(Missing({ 1, 2, 3 }, { 1 }, { 3 }) == std::vector<std::uint32_t>{ 2 });
+	CHECK(Missing({ 1, 2, 3 }, { 1, 2 }, { 3 }).empty());
+	CHECK(!GatherRules::SaysWaiting(GatherRules::NOTICE_AFTER - 1s, true));
+	CHECK(GatherRules::SaysWaiting(GatherRules::NOTICE_AFTER, true));
+	CHECK(!GatherRules::SaysWaiting(1h, false));
+	CHECK(GatherRules::NOTICE_AFTER < RoomBook::GIVE_UP);
+	CHECK(GatherRules::OffersGoOn(true, true, true));
+	CHECK(!GatherRules::OffersGoOn(false, true, true));
+	CHECK(!GatherRules::OffersGoOn(true, false, true));
+	CHECK(!GatherRules::OffersGoOn(true, true, false));
+	// The run keeps who was let go without, from the server's word; another run's word is not ours.
+	GatherRules::Run run;
+	run.Start(6);
+	run.Heard({ 6, Character().id, true, { 1, 2 }, { 3 } });
+	CHECK(run.Dropped() == std::vector<std::uint32_t>{ 3 });
+	CHECK(run.MissingAt(Character().id, { 1, 2, 3 }).empty());
+	run.Heard({ 7, Character().id, true, { 1 }, { 2, 3 } });
+	CHECK(run.Dropped() == std::vector<std::uint32_t>{ 3 });
+	// The word on the wire keeps both lists.
+	const Protocol::GatherState state{ 6, 2, true, { 1, 2 }, { 3 } };
+	CHECK(Protocol::DecodeGatherState(Protocol::Encode(state)) == state);
+	CHECK(Protocol::DecodeGatherLetGo(Protocol::Encode(Protocol::GatherLetGo{ 6, 2 })) == (Protocol::GatherLetGo{ 6, 2 }));
+	CHECK(!Protocol::DecodeGatherLetGo(Protocol::Encode(Protocol::GatherLetGo{ 0, 2 })));
 }
 
 // ---- the server ------------------------------------------------------------------------------------------------------
@@ -484,6 +550,66 @@ TEST("seats: across from our player first, clear of every sitter, in the bed and
 	const auto second = SeatRules::Seat({ full, cart }, { 2 });
 	REQUIRE(second.places.size() == 1u);
 	CHECK(second.places[0].vehicle == 1u);
+}
+
+TEST("seats: no list yet means no seat: nobody is seated while a rider's place is unknown or none is seen, never at a guess")
+{
+	// The live game: at arrival every rider read at the vehicle's origin (not placed yet), and the old pick seated both
+	// stand-ins at (+-20, -238), on our player's own place.
+	SeatRules::Vehicle cart{ 1, { { -89, -275, 0 }, { 89, 276, 187 } }, {} };
+	CHECK(!SeatRules::Ready(cart));  // no rider seen at all
+	auto plan = SeatRules::Seat({ cart }, { 2, 3 });
+	CHECK(plan.waiting);
+	CHECK(plan.places.empty());
+	CHECK(plan.convoys == 0u);
+	cart.riders = { { -45, -200, 5 }, { 45, -200, 5 }, { 0, -40, 20 } };
+	cart.unknown = 2;  // two more in it whose places are not drawn yet
+	CHECK(!SeatRules::Ready(cart));
+	plan = SeatRules::Seat({ cart }, { 2, 3 });
+	CHECK(plan.waiting && plan.places.empty());
+	// One cart ready and the other not: still nobody (the plan is the same in every game only from both lists).
+	auto ready = cart;
+	ready.unknown = 0;
+	CHECK(SeatRules::Ready(ready));
+	CHECK(SeatRules::Seat({ ready, cart }, { 2 }).waiting);
+	plan = SeatRules::Seat({ ready }, { 2, 3 });
+	CHECK(!plan.waiting);
+	REQUIRE(plan.places.size() == 2u);
+	for (const auto& place : plan.places) {
+		CHECK(place.vehicle == 0u);
+		CHECK(!(std::fabs(place.spot.y + 238.0f) < 1.0f && std::fabs(std::fabs(place.spot.x) - 20.0f) < 1.0f));  // never the old fallback
+		CHECK(!SeatRules::Crowded(ready, place.spot));
+	}
+	// A stand-in seated before the list existed, on a rider's place, is crowded: placed anew.
+	CHECK(SeatRules::Crowded(ready, { -40, -210, 5 }));
+	CHECK(SeatRules::Crowded(ready, { -45 + SeatRules::RIDER_CLEAR - 1.0f, -200, 5 }));
+	CHECK(!SeatRules::Crowded(ready, { -45 + SeatRules::RIDER_CLEAR + 1.0f, -200 - SeatRules::RIDER_CLEAR, 5 }));
+}
+
+TEST("seats: a stand-in stays in our cart until its friend's own ride is over, then is set down clear of every cart")
+{
+	// Our riders ride: kept. Off, while the friend's cart (out of step) is still on its way: kept. Both over: let off.
+	CHECK(SeatRules::KeepsSeat(false, false));
+	CHECK(SeatRules::KeepsSeat(false, true));
+	CHECK(SeatRules::KeepsSeat(true, false));
+	CHECK(!SeatRules::KeepsSeat(true, true));
+	// The friend's ride is over once the server has them at the next point (the race menu's).
+	GatherRules::Run run;
+	run.Start(4);
+	CHECK(GatherRules::Run::NextPoint(Cart().id) == Character().id);
+	CHECK(GatherRules::Run::NextPoint(Character().id) == 0);
+	CHECK(!run.PlayerArrived(Character().id, 3));
+	run.Heard({ 4, Character().id, false, { 2, 3 } });
+	CHECK(run.PlayerArrived(Character().id, 3));
+	CHECK(!run.PlayerArrived(Character().id, 5));
+	run.Heard({ 9, Character().id, false, { 5 } });  // another run's word: not ours
+	CHECK(!run.PlayerArrived(Character().id, 5));
+	// Set down: never inside a cart's bounds (with a gap), anywhere out of them.
+	const SeatRules::Bounds cart{ { -89, -275, 0 }, { 89, 276, 187 } };
+	CHECK(!SeatRules::ClearOf(cart, { 0, -238, 0 }));                 // in the back of the cart (the stuck wheel)
+	CHECK(!SeatRules::ClearOf(cart, { 89 + 10, 0, 0 }));             // against its side
+	CHECK(SeatRules::ClearOf(cart, { 89 + SeatRules::SEAT_GAP + 1, 0, 0 }));
+	CHECK(SeatRules::ClearOf(cart, { 0, -275 - SeatRules::SEAT_GAP - 1, 0 }));
 }
 
 TEST("seats: every game plans the same seats for the same riders, whatever order it lists them in; its own player is left out of it")

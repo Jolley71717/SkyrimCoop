@@ -1499,6 +1499,7 @@ void Server::Run()
 		case MT::kRoomWord:
 		case MT::kRoomStart:
 		case MT::kGatherArrived:
+		case MT::kGatherLetGo:
 			// A new game together (common/RoomBook.h): the host opens the room and starts it, everyone says ready, each game
 			// says the gathering points it reaches. Within one budget; past it the word is dropped.
 			if (!a_peer.roomBudget.Take(Clock::now())) {
@@ -1516,12 +1517,22 @@ void Server::Run()
 						broadcast(Protocol::Encode(Protocol::RoomStart{ *run }), true, nullptr);
 					}
 				}
+			} else if (*type == MT::kGatherLetGo) {
+				if (const auto word = Protocol::DecodeGatherLetGo(a_data)) {
+					if (const auto state = room.LetGo(a_peer.playerId == hostId, *word)) {
+						log(std::format("server: the host let gathering point {} of run {} go without those not there ({} let go without)", state->point, state->run,
+							state->dropped.size()));
+						broadcast(Protocol::Encode(*state), true, nullptr);
+					}
+				}
 			} else if (const auto arrived = Protocol::DecodeGatherArrived(a_data)) {
 				if (const auto state = room.Arrive(a_peer.playerId, *arrived, Clock::now())) {
 					if (state->released) {
 						log(std::format("server: gathering point {} of run {} is let go: everyone is there", state->point, state->run));
 					}
 					broadcast(Protocol::Encode(*state), true, nullptr);
+				} else if (const auto alone = room.Alone(arrived->point); alone && arrived->run == room.Run() && room.Dropped(a_peer.playerId)) {
+					send(a_key, Protocol::Encode(*alone), true);  // let go without before: they go on alone, holding nobody
 				} else if (const auto late = room.State(arrived->point); late && arrived->run == room.Run()) {
 					send(a_key, Protocol::Encode(*late), true);  // said again, or after the point was let go: its state, to them
 				}
@@ -2333,9 +2344,10 @@ void Server::Run()
 			}
 		}
 
-		// Gathering points whose wait is over are let go.
+		// Held gathering points that waited RoomBook::GIVE_UP are let go without those not there.
 		for (const auto& state : room.Tick(Clock::now())) {
-			log(std::format("server: gathering point {} of run {} is let go: its wait is over", state.point, state.run));
+			log(std::format("server: gathering point {} of run {} is let go: it waited {} s ({} let go without)", state.point, state.run, RoomBook::GIVE_UP.count(),
+				state.dropped.size()));
 			broadcast(Protocol::Encode(state), true, nullptr);
 		}
 

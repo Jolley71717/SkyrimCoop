@@ -4,6 +4,7 @@
 #include "Text.h"
 #include "game/GatherRules.h"
 #include "game/LocalPlayer.h"
+#include "game/OpeningRules.h"
 #include "game/RemotePlayers.h"
 #include "game/SeatRules.h"
 #include "net/Session.h"
@@ -79,10 +80,16 @@ namespace NewGame
 			std::uint32_t       player = 0;
 			RE::ActorHandle     actor;
 			RE::ObjectRefHandle vehicle;
+			std::size_t         index = 0;  // the vehicle's place in the point's list
+			SeatRules::Spot     spot;       // where it was seated, in the vehicle's frame
 		};
 
 		std::mutex                    menuLock;  // the menu watch's latch (the UI's thread)
 		std::array<bool, POINTS>      menuOpened{};
+		std::array<bool, POINTS>      menuEverOpened{};  // the point's menu opened once in this run (the hood comes off)
+		bool                          hoodOn = false;     // our player wears the opening's hood we put on
+		bool                          hoodPutOn = false;  // put on in this run already (never twice)
+		bool                          hoodSaid = false;   // the hood found (or not) is logged
 		std::uint32_t                 ourId = 0;
 		Protocol::Room                room;
 		bool                          wantOpen = false;
@@ -91,9 +98,13 @@ namespace NewGame
 		bool                          wantStart = false;
 		GatherRules::Run              run;
 		std::vector<Seat>             seats;
+		bool                          seatWaitSaid = false;  // the log said the seats wait for the riders' places
 		std::size_t                   convoyRiders = 0;  // riders past every vehicle's seats, last look (not placed yet)
 		Clock::time_point             nextSeatLook{};
 		std::array<std::size_t, POINTS> toldCount{};
+		std::array<std::optional<Clock::time_point>, POINTS> heldSince{};  // when our game was first seen held at each point
+		std::array<bool, POINTS>      waitSaid{};                         // whom it waits for, said on the screen
+		bool                          wantGoOn = false;                   // the host picked "Go on without them"
 		bool                          installed = false;
 
 		RE::TESForm* FormOf(std::string_view a_plugin, std::uint32_t a_id)
@@ -195,30 +206,77 @@ namespace NewGame
 
 		SeatRules::Spot SpotOf(const RE::NiPoint3& a_at) { return { a_at.x, a_at.y, a_at.z }; }
 
+		// The vehicle's frame: its 3D's world transform (the frame its base's bounds are in), and back. None: its 3D is not
+		// loaded (no seat given).
+		std::optional<RE::NiTransform> FrameOf(RE::TESObjectREFR* a_ref)
+		{
+			const auto node = a_ref ? a_ref->Get3D() : nullptr;
+			return node ? std::optional{ node->world } : std::nullopt;
+		}
+
 		// A reference as a vehicle: its base's bounds, and its own riders (actors standing within them; never a stand-in).
+		// Each rider's place is where its body is drawn, in the vehicle's frame: a rider's 3D hangs under the vehicle's
+		// (Actor::SetVehicle 1.7.104 +6ABC00 -> +304CF0, which attaches it through +305550), so its 3D's root sits at the
+		// vehicle's own origin (own_at (0,0,0) in the live game) and the seat is in its skeleton (the sitting idle moves the
+		// bones). So its pelvis, else its centre of mass or its skeleton's root, world place times the inverse of the
+		// vehicle's world transform. One with no 3D, or none of those away from the origin, is not known yet: no seat is
+		// given until it is (SeatRules::Ready). The player's third-person 3D (Get3D1 with first person off: PlayerCharacter
+		// 1.7.104 +747B70 gives the first-person one only when asked).
 		SeatRules::Vehicle AsVehicle(RE::TESObjectREFR* a_ref)
 		{
 			SeatRules::Vehicle out;
 			out.id = a_ref->GetFormID();
 			out.bounds = { SpotOf(a_ref->GetBoundMin()), SpotOf(a_ref->GetBoundMax()) };
-			const auto origin = SpotOf(a_ref->GetPosition());
-			const auto heading = a_ref->data.angle.z;
+			const auto frame = FrameOf(a_ref);
+			if (!frame) {
+				out.unknown = 1;
+				return out;
+			}
+			const auto toLocal = frame->Invert();
+			const auto localOf = [&](const RE::NiPoint3& a_world) { return SpotOf(toLocal * a_world); };
+			const auto inside = [&](const SeatRules::Spot& a_local) {
+				const auto& box = out.bounds;
+				return a_local.x >= box.min.x - RIDER_SLACK && a_local.x <= box.max.x + RIDER_SLACK && a_local.y >= box.min.y - RIDER_SLACK &&
+				       a_local.y <= box.max.y + RIDER_SLACK && a_local.z >= box.min.z - 100.0f && a_local.z <= box.max.z + 100.0f;
+			};
+			const auto atOrigin = [](const SeatRules::Spot& a_local) { return std::fabs(a_local.x) < 1.0f && std::fabs(a_local.y) < 1.0f; };
 			const auto look = [&](RE::Actor* a_actor) {
 				if (!a_actor || RemotePlayers::IsStandInId(a_actor->GetFormID())) {
 					return;
 				}
-				// Where it is drawn: a rider's 3D hangs under the vehicle's (SetVehicle, +6ABC00 -> +304CF0), and the
-				// place its reference keeps can lag the seat it sits in (the player's: its third-person root, Get3D1
-				// slot 0x6F with first person off: PlayerCharacter 1.7.104 +747B70 returns the first-person 3D only when asked).
+				const auto byRef = localOf(a_actor->GetPosition());
 				const auto root = a_actor->Get3D(false);
-				const auto at = root ? SpotOf(root->world.translate) : SpotOf(a_actor->GetPosition());
-				const auto local = SeatRules::ToLocal(at, origin, heading);
-				const auto& box = out.bounds;
-				if (local.x >= box.min.x - RIDER_SLACK && local.x <= box.max.x + RIDER_SLACK && local.y >= box.min.y - RIDER_SLACK && local.y <= box.max.y + RIDER_SLACK &&
-					local.z >= box.min.z - 100.0f && local.z <= box.max.z + 100.0f) {
-					out.riders.push_back(local);
+				std::optional<SeatRules::Spot> local;
+				if (root) {
+					for (const auto name : { "NPC Pelvis [Pelv]", "NPC COM [COM ]", "NPC Root [Root]" }) {
+						if (const auto bone = root->GetObjectByName(name)) {
+							const auto spot = localOf(bone->world.translate);
+							if (!atOrigin(spot)) {
+								local = spot;
+								break;
+							}
+						}
+					}
+					if (!local) {
+						const auto spot = localOf(root->world.translate);
+						if (!atOrigin(spot)) {
+							local = spot;
+						}
+					}
+				}
+				if (!local) {
+					if (inside(byRef)) {
+						++out.unknown;  // in the vehicle, but where it sits is not drawn yet
+					}
+					return;
+				}
+				// Its height is its reference's (where its feet are as the engine keeps it, as the seats were sat at before): the
+				// pelvis is a sitter's seat height above that, which the seat idle gives a stand-in again.
+				local->z = byRef.z;
+				if (inside(*local)) {
+					out.riders.push_back(*local);
 					if (a_actor->IsPlayerRef()) {
-						out.ours = local;
+						out.ours = *local;
 					}
 				}
 			};
@@ -233,6 +291,67 @@ namespace NewGame
 			return out;
 		}
 
+		// A stand-in let off its seat is set on the ground: the navmesh vertex of its cell (the cell's own navmesh data,
+		// TESObjectCELL runtime navMeshes, read: no engine call) nearest where it sits that is clear of every vehicle of the
+		// point (SeatRules::ClearOf), never inside a parked cart. None found: left where it is.
+		void SetDown(RE::Actor* a_actor, const std::vector<RE::TESObjectREFR*>& a_vehicles)
+		{
+			const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
+			const auto meshes = cell ? cell->GetRuntimeData().navMeshes : nullptr;
+			if (!meshes) {
+				return;
+			}
+			std::vector<std::pair<RE::NiTransform, SeatRules::Bounds>> frames;
+			for (const auto vehicle : a_vehicles) {
+				if (const auto frame = FrameOf(vehicle)) {
+					frames.emplace_back(frame->Invert(), SeatRules::Bounds{ SpotOf(vehicle->GetBoundMin()), SpotOf(vehicle->GetBoundMax()) });
+				}
+			}
+			const auto                  from = a_actor->GetPosition();
+			float                       best = (std::numeric_limits<float>::max)();
+			std::optional<RE::NiPoint3> at;
+			for (const auto& mesh : meshes->navMeshes) {
+				if (!mesh) {
+					continue;
+				}
+				for (const auto& vertex : mesh->vertices) {
+					const float d = from.GetDistance(vertex.location);
+					if (d >= best) {
+						continue;
+					}
+					const bool clear = std::ranges::all_of(frames, [&](const auto& a_frame) { return SeatRules::ClearOf(a_frame.second, SpotOf(a_frame.first * vertex.location)); });
+					if (clear) {
+						best = d;
+						at = vertex.location;
+					}
+				}
+			}
+			if (at) {
+				a_actor->SetPosition(*at, true);
+			}
+		}
+
+		// Our riders got off: each stand-in is let off once its friend's own ride is over too (SeatRules::KeepsSeat: their
+		// game reached the next point), and set on the ground clear of the carts; until then it stays in our cart.
+		void LetOffDone(const GatherRules::Point& a_point)
+		{
+			const auto next = GatherRules::Run::NextPoint(a_point.id);
+			const auto refs = VehiclesOf(a_point);
+			for (auto it = seats.begin(); it != seats.end();) {
+				const bool passed = next == 0 || run.PlayerArrived(next, it->player);
+				if (SeatRules::KeepsSeat(true, passed) && run.On()) {
+					++it;
+					continue;
+				}
+				const auto actor = it->actor.get();
+				Unseat(*it, "the riders got off, and its friend's ride is over too");
+				if (actor) {
+					SetDown(actor.get(), refs);
+				}
+				it = seats.erase(it);
+			}
+		}
+
 		// Seats the run's friends in the point's vehicles (every game plans every player in id order; ours sits in its own
 		// seat), and lets them off once the point's riders get off.
 		void TendSeats(const GatherRules::Point& a_point)
@@ -241,7 +360,7 @@ namespace NewGame
 			const bool riding = run.Arrived(a_point.id) && !(a_point.leaveStage != 0 && StageDone(quest, a_point.leaveStage));
 			if (!riding) {
 				if (!seats.empty()) {
-					UnseatAll("the riders got off");
+					LetOffDone(a_point);
 				}
 				return;
 			}
@@ -267,6 +386,27 @@ namespace NewGame
 				}
 			}
 			const auto plan = SeatRules::Seat(vehicles, riders);
+			if (plan.waiting) {
+				// Not every rider's place is known yet (its 3D not loaded, or not placed in the vehicle yet): nobody is
+				// seated at a guess (on our player's own place, before). Looked at again in SEAT_EVERY.
+				if (!seatWaitSaid) {
+					seatWaitSaid = true;
+					std::size_t unknown = 0, known = 0;
+					for (const auto& vehicle : vehicles) {
+						unknown += vehicle.unknown;
+						known += vehicle.riders.size();
+					}
+					logs::info("NewGame: the seats of point {} wait for its riders' places ({} known, {} not yet)", a_point.id, known, unknown);
+				}
+				return;
+			}
+			seatWaitSaid = false;
+			// A stand-in seated too near one of the vehicles' own riders (our player included): every seat is given anew
+			// from the list as it is now.
+			const bool crowded = std::ranges::any_of(seats, [&](const Seat& a_seat) { return a_seat.index < vehicles.size() && SeatRules::Crowded(vehicles[a_seat.index], a_seat.spot); });
+			if (crowded) {
+				UnseatAll("a stand-in sat on a rider's place: seated anew");
+			}
 			convoyRiders = 0;
 			for (const auto& place : plan.places) {
 				if (!place.vehicle) {
@@ -286,7 +426,11 @@ namespace NewGame
 					seats.erase(it);
 				}
 				const auto vehicle = refs[*place.vehicle];
-				const auto at = SeatRules::ToWorld(place.spot, SpotOf(vehicle->GetPosition()), vehicle->data.angle.z);
+				const auto frame = FrameOf(vehicle);
+				if (!frame) {
+					continue;
+				}
+				const auto at = SpotOf(*frame * RE::NiPoint3{ place.spot.x, place.spot.y, place.spot.z });  // the seat, from the vehicle's frame to the world
 				// Placed at its seat, then hung under the vehicle there (SetVehicle keeps that place relative to it).
 				MarkSeated(standIn->GetFormID(), true);
 				standIn->SetPosition({ at.x, at.y, at.z }, true);
@@ -297,7 +441,7 @@ namespace NewGame
 						process->PlayIdle(standIn.get(), static_cast<RE::TESIdleForm*>(idle), nullptr);
 					}
 				}
-				seats.push_back({ place.rider, standIn->GetHandle(), vehicle->GetHandle() });
+				seats.push_back({ place.rider, standIn->GetHandle(), vehicle->GetHandle(), *place.vehicle, place.spot });
 				logs::info("NewGame: player {}'s stand-in seated in vehicle {} of point {} ({:.0f}, {:.0f}, {:.0f} in its frame)", place.rider, *place.vehicle,
 					a_point.id, place.spot.x, place.spot.y, place.spot.z);
 			}
@@ -322,6 +466,7 @@ namespace NewGame
 					for (std::size_t i = 0; i < POINTS; ++i) {
 						if (!GatherRules::OPENING[i].menu.empty() && GatherRules::OPENING[i].menu == name) {
 							menuOpened[i] = true;
+							menuEverOpened[i] = true;
 						}
 					}
 				}
@@ -406,6 +551,57 @@ namespace NewGame
 		wantStart = true;
 	}
 
+	void GoOn()
+	{
+		wantGoOn = true;
+	}
+
+	namespace
+	{
+		// The run's players as the room has them, by id; whether our game is the host's; names for the screen.
+		std::vector<std::uint32_t> MemberIds()
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& member : room.members) {
+				out.push_back(member.playerId);
+			}
+			return out;
+		}
+
+		bool WeHost()
+		{
+			return std::ranges::any_of(room.members, [](const Protocol::RoomMember& a_member) { return a_member.host && a_member.playerId == ourId; });
+		}
+
+		std::string IdsOf(const std::vector<std::uint32_t>& a_ids)  // for the log and the dev line: player ids, no names
+		{
+			std::string out;
+			for (const auto id : a_ids) {
+				out += std::format("{}p{}", out.empty() ? "" : ",", id);
+			}
+			return out;
+		}
+
+		std::string NamesOf(const std::vector<std::uint32_t>& a_ids)
+		{
+			std::string out;
+			for (const auto id : a_ids) {
+				const auto it = std::ranges::find(room.members, id, &Protocol::RoomMember::playerId);
+				out += std::format("{}{}", out.empty() ? "" : ", ", it != room.members.end() ? it->name : std::to_string(id));
+			}
+			return out;
+		}
+
+		// The points our game is held at now (arrived, not let go) that still miss someone.
+		bool HeldMissing()
+		{
+			const auto members = MemberIds();
+			return std::ranges::any_of(GatherRules::OPENING, [&](const GatherRules::Point& a_point) {
+				return run.Arrived(a_point.id) && !run.Released(a_point.id) && !run.MissingAt(a_point.id, members).empty();
+			});
+		}
+	}
+
 	MenuModel::Room Room()
 	{
 		MenuModel::Room out{ .open = room.open, .started = room.started };
@@ -415,6 +611,7 @@ namespace NewGame
 			everyone = everyone && (member.host || member.ready);
 		}
 		out.canStart = room.open && !room.started && everyone;
+		out.canGoOn = run.On() && GatherRules::OffersGoOn(WeHost(), true, HeldMissing());
 		return out;
 	}
 
@@ -446,7 +643,12 @@ namespace NewGame
 		}
 		run.Start(a_start.run);
 		menuOpened = {};
+		menuEverOpened = {};
+		hoodPutOn = false;
 		toldCount = {};
+		heldSince = {};
+		waitSaid = {};
+		wantGoOn = false;
 		UnseatAll("a new run");
 		SetHolds();
 		wantStart = false;
@@ -456,11 +658,122 @@ namespace NewGame
 	void HeardGather(const Protocol::GatherState& a_state)
 	{
 		const bool was = run.Released(a_state.point);
+		const auto droppedBefore = run.Dropped();
 		run.Heard(a_state);
 		if (!was && run.Released(a_state.point)) {
 			logs::info("NewGame: gathering point {} is let go ({} there): our game goes on", a_state.point, a_state.arrived.size());
 		}
+		if (a_state.run == run.Number() && run.Dropped() != droppedBefore) {
+			const bool us = std::ranges::find(run.Dropped(), ourId) != run.Dropped().end();
+			logs::info("NewGame: the run goes on without {} (point {} let go without them){}", IdsOf(run.Dropped()), a_state.point,
+				us ? ": that is us, our game goes on alone" : "");
+			const auto text = us ? Text::Get("gather.alone") : Text::Format("gather.without", { { "names", NamesOf(run.Dropped()) } });
+			RE::SendHUDMessage::ShowHUDMessage(text.c_str());
+		}
 		SetHolds();
+	}
+
+	namespace
+	{
+		// ---- the opening's hood (OpeningRules::WearsHood) ----
+		// Skyrim.esm's ExecutionHood (0005A9DF): the only armor of the base game whose model is a sack over the head
+		// (Clothes\ExecutionHood\ExecutionHoodGO.nif), on the head, hair and ears slots (BOD2 0x3003), playable (so a
+		// stand-in wears it as its friend does). Found from the data at the first use, its name logged.
+		constexpr RE::FormID HOOD = 0x0005A9DF;
+
+
+		RE::TESObjectARMO* Hood()
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto hood = data ? data->LookupForm<RE::TESObjectARMO>(HOOD, "Skyrim.esm") : nullptr;
+			const bool head = hood && (hood->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kHead) || hood->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kHair));
+			if (!hoodSaid) {
+				hoodSaid = true;
+				if (hood && head) {
+					logs::info("NewGame: the opening's hood is {:08X} '{}' (Skyrim.esm's sack hood: ExecutionHood, head and hair)", hood->GetFormID(), hood->GetName());
+				} else {
+					logs::warn("NewGame: no opening hood: Skyrim.esm's ExecutionHood (0005A9DF) is {} here", hood ? "not head armor" : "missing");
+				}
+			}
+			return head ? hood : nullptr;
+		}
+
+		std::int32_t HoodsCarried()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto hood = Hood();
+			if (!player || !hood) {
+				return 0;
+			}
+			const auto counts = player->GetInventoryCounts([&](RE::TESBoundObject& a_object) { return &a_object == hood; });
+			const auto it = counts.find(hood);
+			return it != counts.end() ? it->second : 0;
+		}
+
+		// Put on: added to our player's inventory and worn, held on (the equip's force: it cannot be taken off by hand).
+		// ActorEquipManager::EquipObject (1.7.104 +6DC310, SE +637A80 ID 37938): the manager, actor, object, extra list,
+		// count, slot, queue, force, sounds, apply now; it equips from what the actor carries, so the hood is added first
+		// (TESObjectREFR::AddObjectToContainer, Character vtable slot 0x5A: 1.7.104 +68BA50, SE +5E6F20).
+		void PutHoodOn()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto manager = RE::ActorEquipManager::GetSingleton();
+			const auto hood = Hood();
+			hoodPutOn = true;
+			if (!player || !manager || !hood) {
+				return;
+			}
+			if (HoodsCarried() <= 0) {
+				player->AddObjectToContainer(hood, nullptr, 1, nullptr);
+			}
+			manager->EquipObject(player, hood, nullptr, 1, nullptr, false, true, false, true);
+			hoodOn = true;
+			logs::info("NewGame: our player wears the opening's hood ({:08X}; {} carried)", hood->GetFormID(), HoodsCarried());
+		}
+
+		// Taken off and out of the inventory, every one carried: nothing left behind, the rest of the gear untouched.
+		// ActorEquipManager::UnequipObject (1.7.104 +6DCB00, SE +638190 ID 37945; force: a forced equip comes off), then
+		// TESObjectREFR::RemoveItem (Character vtable slot 0x56: 1.7.104 +6A5370, SE +5FF750; kRemove: gone, not dropped).
+		void TakeHoodOff(std::string_view a_why)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto manager = RE::ActorEquipManager::GetSingleton();
+			const auto hood = Hood();
+			hoodOn = false;
+			if (!player || !manager || !hood) {
+				return;
+			}
+			manager->UnequipObject(player, hood, nullptr, 1, nullptr, false, true, false, true, nullptr);
+			if (const auto carried = HoodsCarried(); carried > 0) {
+				player->RemoveItem(hood, carried, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+			}
+			logs::info("NewGame: the opening's hood is off and gone ({}; {} left carried)", a_why, HoodsCarried());
+		}
+
+		void TendHood()
+		{
+			std::size_t menuPoint = 0;
+			for (std::size_t i = 0; i < POINTS; ++i) {
+				menuPoint = GatherRules::OPENING[i].menu.empty() ? menuPoint : i;
+			}
+			bool opened = false;
+			{
+				std::scoped_lock l{ menuLock };
+				opened = menuEverOpened[menuPoint];
+			}
+			const bool dropped = std::ranges::find(run.Dropped(), ourId) != run.Dropped().end();
+			const bool wants = OpeningRules::WearsHood(run.On(), OpeningRuns(), opened, dropped);
+			switch (OpeningRules::StepHood(wants, hoodOn, hoodPutOn)) {
+			case OpeningRules::HoodStep::kPutOn:
+				PutHoodOn();
+				break;
+			case OpeningRules::HoodStep::kTakeOff:
+				TakeHoodOff(opened ? "our race menu opened" : dropped ? "the run went on without us" : "the opening is over");
+				break;
+			default:
+				break;
+			}
+		}
 	}
 
 	void Frame(const SendFn& a_send)
@@ -479,6 +792,7 @@ namespace NewGame
 		if (!run.On() || !LocalPlayer::InWorld()) {
 			return;
 		}
+		TendHood();
 		// Our arrivals, as our game shows them.
 		std::array<bool, POINTS> latched{};
 		{
@@ -513,11 +827,29 @@ namespace NewGame
 					const auto text = Text::Format("gather.wait", { { "there", there }, { "all", room.members.size() } });
 					RE::SendHUDMessage::ShowHUDMessage(text.c_str());
 				}
+				// Waited long for someone: said whom (once); the host may go on without them (the server does at GIVE_UP).
+				const auto now = Clock::now();
+				if (!heldSince[i]) {
+					heldSince[i] = now;
+				}
+				const auto missing = run.MissingAt(point.id, MemberIds());
+				const auto held = std::chrono::duration_cast<std::chrono::seconds>(now - *heldSince[i]);
+				if (!waitSaid[i] && GatherRules::SaysWaiting(held, !missing.empty())) {
+					waitSaid[i] = true;
+					logs::info("NewGame: gathering point {} has held {} s, waiting for {}", point.id, held.count(), IdsOf(missing));
+					const auto text = Text::Format("gather.waiting_for", { { "names", NamesOf(missing) } });
+					RE::SendHUDMessage::ShowHUDMessage(text.c_str());
+				}
+				if (wantGoOn && GatherRules::OffersGoOn(WeHost(), true, !missing.empty())) {
+					logs::info("NewGame: the host goes on from gathering point {} without {} (held {} s)", point.id, IdsOf(missing), held.count());
+					a_send(Protocol::Encode(Protocol::GatherLetGo{ run.Number(), point.id }), true);
+				}
 			}
 			if (point.vehicles[0].size() != 0) {
 				TendSeats(point);
 			}
 		}
+		wantGoOn = false;
 	}
 
 	void Clear()
@@ -525,7 +857,14 @@ namespace NewGame
 		if (run.On()) {
 			logs::info("NewGame: out of the session: run {} is over here, nothing held", run.Number());
 		}
+		if (hoodOn && LocalPlayer::InWorld()) {
+			TakeHoodOff("out of the session");
+		}
+		hoodOn = hoodPutOn = false;
 		UnseatAll("out of the session");
+		heldSince = {};
+		waitSaid = {};
+		wantGoOn = false;
 		run.Clear();
 		SetHolds();
 		room = {};
@@ -536,6 +875,7 @@ namespace NewGame
 
 	void ForgetWorld()
 	{
+		hoodOn = false;  // gone with the old world
 		seats.clear();
 		for (auto& slot : seatedIds) {
 			slot.store(0, std::memory_order_relaxed);
@@ -686,14 +1026,17 @@ namespace NewGame
 		for (const auto& member : room.members) {
 			ready += member.ready ? 1 : 0;
 		}
-		std::string points;
+		std::string points, waited;
 		for (std::size_t i = 0; i < POINTS; ++i) {
 			const auto& point = GatherRules::OPENING[i];
 			points += std::format(" {}={}{}/{}/held{}", point.name, run.Arrived(point.id) ? "here" : "away", run.Released(point.id) ? ",let-go" : "", run.ArrivedCount(point.id),
 				holdsSeen[i].load(std::memory_order_relaxed));
+			waited += std::format("{}{}:{}", waited.empty() ? "" : ",", point.name,
+				run.Arrived(point.id) && !run.Released(point.id) && heldSince[i] ? std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - *heldSince[i]).count() : 0);
 		}
 		const auto ui = RE::UI::GetSingleton();
-		return std::format("room={} started={} members={} ready={} run={}{} seated={} convoy={} racemenu={} hook={}", room.open ? "open" : "closed", room.started ? 1 : 0,
-			room.members.size(), ready, run.Number(), points, seats.size(), convoyRiders, ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME) ? 1 : 0, originalPhaseEnd ? 1 : 0);
+		return std::format("room={} started={} members={} ready={} run={}{} seated={} convoy={} racemenu={} hook={} waited={} dropped={} hood={}/{}", room.open ? "open" : "closed", room.started ? 1 : 0,
+			room.members.size(), ready, run.Number(), points, seats.size(), convoyRiders, ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME) ? 1 : 0, originalPhaseEnd ? 1 : 0,
+			waited, run.Dropped().empty() ? std::string{ "none" } : IdsOf(run.Dropped()), hoodOn ? "on" : "off", LocalPlayer::InWorld() ? HoodsCarried() : 0);
 	}
 }

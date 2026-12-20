@@ -24,6 +24,8 @@ menu.invite = Запросити друзів
 menu.invite.what = Відкриває список друзів Steam для запрошення.
 menu.bring = Покликати друзів до мене
 menu.bring.what = Просить усіх інших гравців прийти до вас. Гра кожного переносить його, якщо він не зайнятий.
+menu.go_on = Продовжити без них
+menu.go_on.what = Відпускає точку збору зараз. Друзі, яких ще немає, продовжать самі, коли доберуться.
 menu.stop = Закрити гру для друзів
 menu.stop.what = Сеанс закінчиться для всіх, хто в ньому.
 menu.leave = Вийти із сеансу
@@ -68,6 +70,9 @@ value.ready = Готовий
 value.waiting = Не готовий
 value.host = Хост
 gather.wait = Чекаємо, поки друзі наздоженуть ({there} з {all} уже тут).
+gather.waiting_for = Чекаємо на {names}...
+gather.without = Продовжуємо без {names}: вони продовжать самі, коли доберуться.
+gather.alone = Інші пішли без вас: ваша гра продовжується сама.
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = Увімк.

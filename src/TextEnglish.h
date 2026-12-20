@@ -91,6 +91,11 @@ namespace Text
 		{ "value.waiting", "Not ready" },
 		{ "value.host", "Host" },
 		{ "gather.wait", "Waiting for your friends to catch up ({there} of {all} are here)." },
+		{ "gather.waiting_for", "Waiting for {names}..." },
+		{ "gather.without", "Going on without {names}: they go on alone when they get here." },
+		{ "gather.alone", "The others went on without you: your game goes on alone." },
+		{ "menu.go_on", "Go on without them" },
+		{ "menu.go_on.what", "Lets the gathering point go now. Friends not here yet go on alone when they get there." },
 
 		// --- The menu's settings: what they can be set to, then each one's name and what it does ---
 		{ "value.on", "On" },

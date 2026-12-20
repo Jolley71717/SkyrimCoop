@@ -1544,3 +1544,19 @@ TEST("gear check: a copy whose hands hold other than its runner's is dressed aga
 	NpcRules::GearShown armor{ .named = 3, .matched = 1, .ammo = false };
 	CHECK(!NpcRules::RedressesHands(armor, 0));
 }
+
+TEST("opening rules: the hood is on from the opening's start until our race menu first opens; off at any other end; put on once")
+{
+	using OpeningRules::HoodStep;
+	CHECK(OpeningRules::WearsHood(true, true, false, false));   // in the cart
+	CHECK(!OpeningRules::WearsHood(true, true, true, false));   // the race menu opened: the face is seen
+	CHECK(!OpeningRules::WearsHood(false, true, false, false)); // out of the session, or no run (a game alone)
+	CHECK(!OpeningRules::WearsHood(true, false, false, false)); // the opening not running (yet, or over)
+	CHECK(!OpeningRules::WearsHood(true, true, false, true));   // the others went on without us
+	CHECK(OpeningRules::StepHood(true, false, false) == HoodStep::kPutOn);
+	CHECK(OpeningRules::StepHood(true, true, true) == HoodStep::kNone);
+	CHECK(OpeningRules::StepHood(true, false, true) == HoodStep::kNone);  // taken off once (it came off): never again this run
+	CHECK(OpeningRules::StepHood(false, true, true) == HoodStep::kTakeOff);
+	CHECK(OpeningRules::StepHood(false, false, true) == HoodStep::kNone);
+	CHECK(OpeningRules::StepHood(false, false, false) == HoodStep::kNone);
+}
