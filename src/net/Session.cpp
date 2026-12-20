@@ -28,6 +28,7 @@
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/Downed.h"
+#include "game/GameThread.h"
 #include "game/Pairs.h"
 #include "game/Allies.h"
 #include "game/Damage.h"
@@ -835,6 +836,7 @@ namespace Session
 	void Frame()
 	{
 		LookForJoin();
+		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		if (Config::Get().host && !autoHosted && role == Role::kNone && LocalPlayer::InWorld()) {
 			autoHosted = true;
@@ -844,9 +846,11 @@ namespace Session
 			}
 		}
 		if (!client) {
+			GameThread::Stage("Downed::Frame");
 			Downed::Frame(0, {});  // no friends: our flag off, or a down that began in a session goes on its clock
 			return;
 		}
+		GameThread::Stage("Session::Poll");
 		for (auto& event : client->Poll()) {
 			switch (event.type) {
 			case ClientConnection::Event::Type::kConnected:
@@ -869,40 +873,72 @@ namespace Session
 			}
 		}
 		if (welcomed) {
+			GameThread::Stage("PlayerActions::Sample");
 			PlayerActions::Sample();  // what the game shows our player doing, for the rig (dev `actions` seen=)
+			GameThread::Stage("Water::Sample");
 			Water::Sample();          // our player in and out of the water, for the rig (dev `swim`)
+			GameThread::Stage("Session::SendOurs");
 			SendOurs(Clock::now());
+			GameThread::Stage("WorldObjects::Frame");
 			WorldObjects::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("QuestSync::Frame");
 			QuestSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("QuestRewards::Frame");
 			QuestRewards::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });  // after the quests: a reward goes after its stage
+			GameThread::Stage("WorldClock::Frame");
 			WorldClock::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("Conversations::Frame");
 			Conversations::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("LootSync::Frame");
 			LootSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("DropSync::Frame");
 			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Riding::Frame");
 			Riding::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Furniture::Frame");
 			Furniture::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Shots::Frame");
 			Shots::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Pairs::Frame");
 			Pairs::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Effects::Frame");
 			Effects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Allies::Frame");
 			Allies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("PlayerHits::Frame");
 			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Reactions::Frame");
 			Reactions::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Downed::Frame");
 			Downed::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Knocks::Frame");
 			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Party::Frame");
 			Party::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("MapShare::Frame");
 			MapShare::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("TravelTogether::Frame");
 			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("LooseObjects::Frame");
 			LooseObjects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Bodies::Frame");
 			Bodies::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Pickups::Frame");
 			Pickups::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("Traps::Frame");
 			Traps::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 		} else {
+			GameThread::Stage("Downed::Frame");
 			Downed::Frame(0, {});
 		}
+		GameThread::Stage("RemotePlayers::Frame");
 		RemotePlayers::Frame();
+		GameThread::Stage("StandInPeace::Frame");
 		StandInPeace::Frame();  // after the stand-ins are placed: actors fighting one told to stop
 		if (welcomed) {
+			GameThread::Stage("FriendMarkers::Frame");
 			FriendMarkers::Frame();  // after the stand-ins are placed: the compass, the maps and the names drawn from them
 		}
 	}

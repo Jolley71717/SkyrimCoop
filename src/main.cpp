@@ -214,21 +214,35 @@ namespace
 	// (SessionRequested) before the probe reads its channel.
 	void OnFrame()
 	{
+		GameThread::Stage("WatchNewWorld");
 		WatchNewWorld();
 		if (Config::Get().steam) {
+			GameThread::Stage("Steam::Frame");
 			Steam::Frame();
+			GameThread::Stage("SteamProbe::Frame");
 			SteamProbe::Frame();
+			GameThread::Stage("DevCommands::Frame");
 			DevCommands::Frame();
 		}
+		GameThread::Stage("NoFirstRunPrompts");
 		NoFirstRunPrompts();
+		GameThread::Stage("HelpBoxes::Frame");
 		HelpBoxes::Frame();  // the rig only: no tutorial box
+		GameThread::Stage("Menu::Frame");
 		Menu::Frame();  // before the session: what the player chose is done in this tick
+		GameThread::Stage("RemotePlayers::SendOutReturned");
 		RemotePlayers::SendOutReturned();  // before the session's frame: its scan never sees one
+		GameThread::Stage("Session::Frame");
 		Session::Frame();
+		GameThread::Stage("RemotePlayers::TendGraveyard");
 		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
+		GameThread::Stage("RunInBackground");
 		RunInBackground();
+		GameThread::Stage("VirtualPad::Frame");
 		VirtualPad::Frame();
+		GameThread::Stage("PathTo::Frame");
 		PathTo::Frame();  // the developer channel's pathto: after walkto's pad
+		GameThread::Stage("DevChannel::Frame");
 		DevChannel::Frame();
 	}
 

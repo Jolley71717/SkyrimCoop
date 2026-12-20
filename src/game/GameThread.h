@@ -22,4 +22,8 @@ namespace GameThread
 	// The id of the thread the plugin was loaded on (the game's main thread). For checks, not for work.
 	void               NoteLoadThread();
 	[[nodiscard]] bool IsLoadThread();
+
+	// Where the tick is now, for the stall warning: a tick that does not end names the part of it (and the form, when one
+	// is given) it was in. a_stage must be a string literal (it is kept as a pointer). 0 is no form.
+	void Stage(const char* a_stage, std::uint32_t a_form = 0);
 }

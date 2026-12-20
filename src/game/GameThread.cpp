@@ -15,6 +15,17 @@ namespace GameThread
 		std::atomic<bool>          queued{ false };
 		std::atomic<std::uint64_t> ticks{ 0 };
 		Clock::time_point          installedAt;
+		// the tick now running (none: 0): when it began, on which thread, and where it is (Stage)
+		std::atomic<std::int64_t>  runningSince{ 0 };
+		std::atomic<std::uint32_t> runningThread{ 0 };
+		std::atomic<const char*>   stage{ "" };
+		std::atomic<std::uint32_t> stageForm{ 0 };
+		std::atomic<std::int64_t>  stageSince{ 0 };
+
+		std::int64_t NowTicks()
+		{
+			return Clock::now().time_since_epoch().count();
+		}
 
 		void RunTick()
 		{
@@ -24,9 +35,13 @@ namespace GameThread
 						   "on the game's main thread: {}",
 					std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - installedAt).count(), IsLoadThread() ? "yes" : "NO");
 			}
+			runningThread = ::GetCurrentThreadId();
+			Stage("begun");
+			runningSince = NowTicks();
 			if (const auto fn = tick.load()) {
 				fn();
 			}
+			runningSince = 0;
 			queued = false;
 		}
 
@@ -46,17 +61,28 @@ namespace GameThread
 						try {
 							RunTick();
 						} catch (const std::exception& e) {
+							runningSince = 0;
 							queued = false;
 							logs::error("Game thread: the tick failed: {}", e.what());
 						} catch (...) {
+							runningSince = 0;
 							queued = false;
 							logs::error("Game thread: the tick failed");
 						}
 					});
 				} else if (!stallTold && Clock::now() - queuedAt >= STALL) {
 					stallTold = true;
-					logs::warn("Game thread: a tick queued {} s ago has not run yet (SKSE's task queue is not being run: a loading screen?)",
-						std::chrono::duration_cast<std::chrono::seconds>(STALL).count());
+					// Running and not ended (stuck in the part it names), or never begun (SKSE's queue not run).
+					if (const auto since = runningSince.load(); since != 0) {
+						const auto form = stageForm.load();
+						logs::warn("Game thread: the tick begun {} s ago on thread {} has not ended: it is in {}{} since {} ms",
+							std::chrono::duration_cast<std::chrono::seconds>(Clock::duration{ NowTicks() - since }).count(), runningThread.load(), stage.load(),
+							form != 0 ? std::format(" ({:08X})", form) : std::string{},
+							std::chrono::duration_cast<std::chrono::milliseconds>(Clock::duration{ NowTicks() - stageSince.load() }).count());
+					} else {
+						logs::warn("Game thread: a tick queued {} s ago has not begun (SKSE's task queue is not being run: a loading screen?); the last one ended in {}",
+							std::chrono::duration_cast<std::chrono::seconds>(STALL).count(), stage.load());
+					}
 				}
 			}
 		}
@@ -91,5 +117,12 @@ namespace GameThread
 	bool IsLoadThread()
 	{
 		return std::this_thread::get_id() == loadThread;
+	}
+
+	void Stage(const char* a_stage, std::uint32_t a_form)
+	{
+		stage = a_stage;
+		stageForm = a_form;
+		stageSince = NowTicks();
 	}
 }
