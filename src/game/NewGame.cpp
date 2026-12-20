@@ -207,11 +207,19 @@ namespace NewGame
 				if (!a_actor || RemotePlayers::IsStandInId(a_actor->GetFormID())) {
 					return;
 				}
-				const auto local = SeatRules::ToLocal(SpotOf(a_actor->GetPosition()), origin, heading);
+				// Where it is drawn: a rider's 3D hangs under the vehicle's (SetVehicle, +6ABC00 -> +304CF0), and the
+				// place its reference keeps can lag the seat it sits in (the player's: its third-person root, Get3D1
+				// slot 0x6F with first person off: PlayerCharacter 1.7.104 +747B70 returns the first-person 3D only when asked).
+				const auto root = a_actor->Get3D(false);
+				const auto at = root ? SpotOf(root->world.translate) : SpotOf(a_actor->GetPosition());
+				const auto local = SeatRules::ToLocal(at, origin, heading);
 				const auto& box = out.bounds;
 				if (local.x >= box.min.x - RIDER_SLACK && local.x <= box.max.x + RIDER_SLACK && local.y >= box.min.y - RIDER_SLACK && local.y <= box.max.y + RIDER_SLACK &&
 					local.z >= box.min.z - 100.0f && local.z <= box.max.z + 100.0f) {
 					out.riders.push_back(local);
+					if (a_actor->IsPlayerRef()) {
+						out.ours = local;
+					}
 				}
 			};
 			look(RE::PlayerCharacter::GetSingleton());
@@ -551,6 +559,23 @@ namespace NewGame
 
 	namespace
 	{
+		// The places in a vehicle's frame of its own riders (ours marked) and of the seats given, for the log and the rig.
+		std::string Places(const SeatRules::Vehicle& a_vehicle, const SeatRules::Plan& a_plan)
+		{
+			const auto at = [](const SeatRules::Spot& a_spot) { return std::format("({:.0f},{:.0f},{:.0f})", a_spot.x, a_spot.y, a_spot.z); };
+			std::string out = " own_at=";
+			for (const auto& rider : a_vehicle.riders) {
+				out += at(rider) + (a_vehicle.ours && *a_vehicle.ours == rider ? "*" : "");
+			}
+			out += " given=";
+			for (const auto& place : a_plan.places) {
+				if (place.vehicle) {
+					out += at(place.spot);
+				}
+			}
+			return out;
+		}
+
 		std::string SeatsOf(RE::TESObjectREFR* a_vehicle, std::size_t a_riders)
 		{
 			if (!a_vehicle) {
@@ -568,7 +593,8 @@ namespace NewGame
 			}
 			const auto& box = vehicle.bounds;
 			return std::format("vehicle={:08X} size={:.0f}x{:.0f}x{:.0f} own={} seats={} riders={} seated={} convoys={}", vehicle.id, box.max.x - box.min.x, box.max.y - box.min.y,
-				box.max.z - box.min.z, vehicle.riders.size(), SeatRules::Seats(vehicle).size(), a_riders, seated, plan.convoys);
+				box.max.z - box.min.z, vehicle.riders.size(), SeatRules::Seats(vehicle).size(), a_riders, seated, plan.convoys) +
+				   Places(vehicle, plan);
 		}
 
 		RE::TESObjectREFR* RefOf(std::string_view a_hex)

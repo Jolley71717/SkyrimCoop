@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "game/OpeningRules.h"
 
 #include <algorithm>
 #include <array>
@@ -84,6 +85,10 @@ namespace NpcRules
 		// Our last kFollower claim of it, kept until we say kHave or kRelease of it: none, the book has not heard from us
 		// that it follows our player (or has heard that it stopped).
 		std::optional<Clock::time_point> saidFollows;
+		// Our new game together's opening runs (OpeningRules.h): the host's game runs its NPCs, a friend's leaves them to
+		// it; hostThere: the host's player is in its space (a friend's game lets go of one it runs for the host's).
+		OpeningRules::Role               opening = OpeningRules::Role::kNone;
+		bool                             hostThere = false;
 	};
 
 	// A friend's game is the better place for it: our player is in another space than it (it walked through a door our
@@ -128,6 +133,11 @@ namespace NpcRules
 			if (a_facts.followsUs) {
 				return Ask::kNone;
 			}
+			// In our opening a friend's game that got one first (its world loaded before the host's) lets go of it once the
+			// host's player is in its space: the host's game asks for it at once.
+			if (a_facts.opening == OpeningRules::Role::kFriend) {
+				return a_facts.hostThere && since(CLAIM_EVERY) ? Ask::kRelease : Ask::kNone;
+			}
 			// With no friend near, nobody needs it run elsewhere more than here.
 			return BetterThere(a_facts) ? Ask::kRelease : Ask::kNone;
 		case Owner::kOther:
@@ -150,6 +160,13 @@ namespace NpcRules
 		}
 		if (a_facts.fighting) {
 			return Ask::kFight;
+		}
+		// In our opening the host's game runs its NPCs: it asks at once, a friend's never.
+		if (a_facts.opening == OpeningRules::Role::kHost) {
+			return Ask::kHave;
+		}
+		if (a_facts.opening == OpeningRules::Role::kFriend) {
+			return Ask::kNone;
 		}
 		const bool nearest = !a_facts.nearestFriend || (a_facts.ours && *a_facts.ours <= *a_facts.nearestFriend + CLAIM_MARGIN);
 		// After the wait, any game that has it asks (the nearest friend's game may not list it: disabled in that save, or

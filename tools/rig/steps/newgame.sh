@@ -25,7 +25,9 @@
 #      the VM closes its: the point is let go in both.
 #   7. After the release only: the mirror check of both players and their stand-ins (faces included). It never holds a
 #      game: the point is let go before it runs.
-#   8. Both put back in SMOKE_CELL (coc, console placement), still in one session; the host loaded no save.
+#   8. No NPC death said or sent to a runner in either game during the step: the opening's scripted deaths stay in each
+#      game (src/game/OpeningRules.h).
+#   9. Both put back in SMOKE_CELL (coc, console placement), still in one session; the host loaded no save.
 
 NEWGAME_LOAD=${NEWGAME_LOAD:-180}    # s: from the host's start to both games in the world (a new game loads)
 NEWGAME_LETGO=${NEWGAME_LETGO:-90}   # s: from both in the world to the cart let go in both
@@ -146,6 +148,10 @@ step_newgame() {
 		menu_shut "$w"
 		n=$(log_since_mark "$w" "Save: the opening's own save" | wc -l)
 		echo "     $w: the opening's own saves in the step: $n"
+		# The opening's own deaths (its executions, the dragon's attack: a script's kills) stay in each game: none said to
+		# the session, none sent to a runner (src/game/OpeningRules.h). Nobody fights in the step, so any is one of those.
+		expect_zero "$w: no death relayed in the opening (its scripts' kills stay in each game)" \
+			"$(log_since_mark "$w" 'NPCs: [0-9A-F]+.* died here \(killer: player|sent to its runner as a death' | wc -l)"
 	done
 	for w in host vm; do place "$w" "newgame: $w back in $SMOKE_CELL (coc: console placement)" || true; done
 	no_host_load "newgame: "
@@ -217,7 +223,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	run() { MODE=$1; rm -f "$d"/*.gate "$d"/*.world "$d"/*.open "$d"/*.focus "$d"/*.page "$d"/*.closed "$d/hosting" "$d/joined" "$d/ready" "$d/started"; : >"$d/host.world"; : >"$d/vm.world"; step_newgame; }
 	n() { grep -c "^$1" <<<"$o"; }
 	o=$(run ok); t "newgame: the whole way: no fail" "$(n FAIL) $(n RIG)" "0 0"
-	t "newgame: the whole way: the checks pass" "$(n PASS)" 27
+	t "newgame: the whole way: the checks pass" "$(n PASS)" 29
 	o=$(run nohold); t "newgame: the first to close let go at once fails" "$(n FAIL)" 1
 	grep -q "^FAIL.*held at the gate" <<<"$o" && t "newgame: ... the hold check" yes yes || t "newgame: ... the hold check" no yes
 	o=$(run noseat); t "newgame: no stand-in seated fails in each game" "$(n FAIL)" 2

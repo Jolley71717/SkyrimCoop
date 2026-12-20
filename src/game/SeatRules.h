@@ -37,12 +37,18 @@ namespace SeatRules
 	inline constexpr float EDGE = 20.0f;
 	// A seat this near (side to side and front to back) one of the vehicle's own riders is theirs.
 	inline constexpr float CLEAR = 30.0f;
+	// And none within this of one (across the bed's floor): a sitter's capsule and knees reach about this far out of its
+	// place, so a stand-in nearer shoves it (and the vehicle) and the two face each other and chatter.
+	inline constexpr float RIDER_CLEAR = 60.0f;
 
 	struct Vehicle
 	{
 		std::uint32_t     id = 0;  // the game's reference (for the game side; never compared here)
 		Bounds            bounds;
 		std::vector<Spot> riders;  // where its own riders are, in its frame (the driver, the scene's passengers, our player)
+		// Our player's place, when it rides this vehicle (also among riders): every game's player sits in the same
+		// vanilla seat, so the seats are given across from it first, the same in every game.
+		std::optional<Spot> ours;
 	};
 
 	// The height a vehicle's riders sit at: its own riders' (their middle), else half way up its bounds.
@@ -78,7 +84,10 @@ namespace SeatRules
 
 	// A vehicle's free seats, in the order they are given: from the back row forward, each row from the middle out (the
 	// middle first, then right and left alternately), so the first riders sit in the bed and the later ones nearer its
-	// sides. None within CLEAR of its own riders.
+	// sides. None within CLEAR of its own riders, nor within RIDER_CLEAR of one across the floor. With two riders or more
+	// the seats keep to where they sit (from a gap behind the hindmost to the foremost: the bed, not the yoke and horse
+	// the bounds also hold). With our player aboard (ours), the seats across from it come first: the far side of the
+	// bed from our player, the rows nearest it first, the bench side (out from the middle) first.
 	[[nodiscard]] inline std::vector<Spot> Seats(const Vehicle& a_vehicle)
 	{
 		const auto& box = a_vehicle.bounds;
@@ -89,15 +98,42 @@ namespace SeatRules
 			const auto da = std::fabs(a_a - middle), db = std::fabs(a_b - middle);
 			return da != db ? da < db : a_a > a_b;
 		});
+		float front = box.max.y, back = box.min.y;
+		if (a_vehicle.riders.size() >= 2) {
+			const auto [lo, hi] = std::ranges::minmax(a_vehicle.riders, {}, &Spot::y);
+			back = lo.y - SEAT_GAP;
+			front = hi.y;
+		}
 		const float       z = SeatHeight(a_vehicle);
 		std::vector<Spot> out;
 		for (const float y : rows) {
+			if (y < back || y > front) {
+				continue;
+			}
 			for (const float x : lanes) {
-				const bool taken = std::ranges::any_of(a_vehicle.riders, [&](const Spot& a_rider) { return std::fabs(a_rider.x - x) < CLEAR && std::fabs(a_rider.y - y) < CLEAR; });
+				const bool taken = std::ranges::any_of(a_vehicle.riders, [&](const Spot& a_rider) {
+					return (std::fabs(a_rider.x - x) < CLEAR && std::fabs(a_rider.y - y) < CLEAR) || std::hypot(a_rider.x - x, a_rider.y - y) < RIDER_CLEAR;
+				});
 				if (!taken) {
 					out.push_back({ x, y, z });
 				}
 			}
+		}
+		if (a_vehicle.ours) {
+			const auto& ours = *a_vehicle.ours;
+			const float side = ours.x - middle;
+			std::ranges::stable_sort(out, [&](const Spot& a_a, const Spot& a_b) {
+				const auto sameA = side != 0.0f && (a_a.x - middle) * side > 0.0f;
+				const auto sameB = side != 0.0f && (a_b.x - middle) * side > 0.0f;
+				if (sameA != sameB) {
+					return !sameA;
+				}
+				const auto ya = std::fabs(a_a.y - ours.y), yb = std::fabs(a_b.y - ours.y);
+				if (ya != yb) {
+					return ya < yb;
+				}
+				return std::fabs(a_a.x - middle) > std::fabs(a_b.x - middle);
+			});
 		}
 		return out;
 	}

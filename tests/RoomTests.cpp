@@ -415,6 +415,7 @@ TEST("seats: a cart's free seats keep clear of its own riders and are each SEAT_
 		CHECK(std::fabs(seat.z - 52.0f) < 0.01f);  // as high as its riders sit (their middle)
 		for (const auto& rider : cart2.riders) {
 			CHECK(std::fabs(rider.x - seat.x) >= SeatRules::CLEAR || std::fabs(rider.y - seat.y) >= SeatRules::CLEAR);
+			CHECK(std::hypot(rider.x - seat.x, rider.y - seat.y) >= SeatRules::RIDER_CLEAR);
 		}
 		for (const auto& otherSeat : seats) {
 			if (&otherSeat != &seat) {
@@ -423,7 +424,7 @@ TEST("seats: a cart's free seats keep clear of its own riders and are each SEAT_
 		}
 	}
 	const auto capacity = SeatRules::Capacity({ cart2, cart1 });
-	CHECK(capacity >= 10u);
+	CHECK(capacity >= 2u);  // a seat in each cart at least; the rest ride in extra carts behind
 	for (const std::uint32_t count : { 2u, 4u, 10u, 15u }) {  // 15: the friends of a session of Protocol::MAX_PLAYERS
 		std::vector<std::uint32_t> riders;
 		for (std::uint32_t id = 1; id <= count; ++id) {
@@ -448,6 +449,41 @@ TEST("seats: a cart's free seats keep clear of its own riders and are each SEAT_
 		// The first cart fills before the second.
 		CHECK(plan.places.front().vehicle == 0u);
 	}
+}
+
+TEST("seats: across from our player first, clear of every sitter, in the bed and not the yoke; the second cart once the first is full")
+{
+	// The live game's first cart: 178 x 551 (the bed, the yoke and the horse), our player on the back of the left bench,
+	// a prisoner beside it, two across, the driver in front. The old pick put every stand-in at (+-20, -238): on our player.
+	SeatRules::Vehicle cart{ 1, { { -89, -275, 0 }, { 89, 276, 187 } }, {} };
+	const SeatRules::Spot ours{ -45, -200, 50 };
+	cart.riders = { ours, { -45, -140, 50 }, { 45, -200, 50 }, { 45, -140, 50 }, { 0, -40, 70 } };
+	cart.ours = ours;
+	const auto seats = SeatRules::Seats(cart);
+	REQUIRE(!seats.empty());
+	for (const auto& seat : seats) {
+		for (const auto& rider : cart.riders) {
+			CHECK(std::hypot(rider.x - seat.x, rider.y - seat.y) >= SeatRules::RIDER_CLEAR);
+		}
+		CHECK(seat.y >= -200 - SeatRules::SEAT_GAP && seat.y <= -40);  // where the riders sit: not over the horse
+	}
+	// The first is across the bed from our player (its right side), in the row nearest it.
+	CHECK(seats.front().x > 0.0f);
+	CHECK(std::fabs(seats.front().y - ours.y) <= std::fabs(seats.back().y - ours.y));
+	// The same in every game: each game's own player sits in this same seat, so each plans the same seats.
+	auto again = cart;
+	CHECK(SeatRules::Seats(again) == seats);
+	// Two stand-ins never share a place, nor sit within SEAT_GAP of each other.
+	const auto plan = SeatRules::Seat({ cart }, { 2, 3 });
+	REQUIRE(plan.places.size() == 2u);
+	CHECK(plan.places[0].vehicle && plan.places[1].vehicle);
+	CHECK(std::hypot(plan.places[0].spot.x - plan.places[1].spot.x, plan.places[0].spot.y - plan.places[1].spot.y) >= SeatRules::SEAT_GAP - 0.01f);
+	// A cart with no free place: the next cart's seats are used.
+	SeatRules::Vehicle full{ 1, { { -50, -60, 0 }, { 50, 60, 100 } }, { { -30, -30, 50 }, { 30, -30, 50 }, { -30, 30, 50 }, { 30, 30, 50 } } };
+	REQUIRE(SeatRules::Seats(full).empty());
+	const auto second = SeatRules::Seat({ full, cart }, { 2 });
+	REQUIRE(second.places.size() == 1u);
+	CHECK(second.places[0].vehicle == 1u);
 }
 
 TEST("seats: every game plans the same seats for the same riders, whatever order it lists them in; its own player is left out of it")

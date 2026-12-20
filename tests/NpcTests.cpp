@@ -538,6 +538,73 @@ TEST("npc rules: the runner lets go of an NPC its player left behind for a frien
 	CHECK(WhyOf(Ask::kFollower) == Why::kFollower);
 }
 
+TEST("npc rules: in our opening the host's game runs the NPCs: a friend whose world loaded first asks for none and lets go once the host is there")
+{
+	using namespace NpcRules;
+	using OpeningRules::Role;
+	const auto t = Steady::now();
+	CHECK(OpeningRules::RoleOf(false, true) == Role::kNone);
+	CHECK(OpeningRules::RoleOf(false, false) == Role::kNone);
+	CHECK(OpeningRules::RoleOf(true, true) == Role::kHost);
+	CHECK(OpeningRules::RoleOf(true, false) == Role::kFriend);
+	// Nobody runs it: the friend, nearest and alone (the host's world not here yet), waits; the host asks at once even
+	// when a friend is nearer; with no opening, the nearest asks as ever.
+	Facts first{ .owner = Owner::kNobody, .unownedSince = t, .ours = 100.0f, .opening = Role::kFriend };
+	CHECK(Decide(first, t) == Ask::kNone);
+	CHECK(Decide(first, t + CLAIM_ANYWAY_AFTER * 10) == Ask::kNone);
+	Facts host{ .owner = Owner::kNobody, .unownedSince = t, .ours = 3000.0f, .nearestFriend = 100.0f, .opening = Role::kHost };
+	CHECK(Decide(host, t) == Ask::kHave);
+	host.lastClaim = t;
+	CHECK(Decide(host, t + CLAIM_EVERY / 2) == Ask::kNone);
+	CHECK(Decide(host, t + CLAIM_EVERY) == Ask::kHave);
+	auto ordinary = first;
+	ordinary.opening = Role::kNone;
+	CHECK(Decide(ordinary, t) == Ask::kHave);
+	// A friend still fights or keeps a follower in the opening (the keep's fights), whoever runs it.
+	auto fight = first;
+	fight.fighting = true;
+	CHECK(Decide(fight, t) == Ask::kFight);
+	auto follower = first;
+	follower.followsUs = true;
+	CHECK(Decide(follower, t) == Ask::kFollower);
+	// A friend that got it before the host's world came: kept until the host's player is in its space, then let go of.
+	Facts got{ .owner = Owner::kUs, .ours = 100.0f, .opening = Role::kFriend };
+	CHECK(Decide(got, t) == Ask::kNone);
+	got.hostThere = true;
+	got.nearestFriend = 50.0f;
+	CHECK(Decide(got, t) == Ask::kRelease);
+	got.lastClaim = t;
+	CHECK(Decide(got, t + CLAIM_EVERY / 2) == Ask::kNone);
+	auto fought = got;
+	fought.fighting = true;
+	fought.lastClaim.reset();
+	CHECK(Decide(fought, t) == Ask::kFight);  // its own fight keeps it
+	// The host runs it: nothing to ask; with no opening a runner near its NPC keeps it.
+	Facts hostRuns{ .owner = Owner::kUs, .ours = 100.0f, .nearestFriend = 50.0f, .opening = Role::kHost, .hostThere = true };
+	CHECK(Decide(hostRuns, t) == Ask::kNone);
+	auto after = got;
+	after.opening = Role::kNone;
+	after.lastClaim.reset();
+	CHECK(Decide(after, t) == Ask::kNone);
+}
+
+TEST("opening rules: a kill no blow explains while our opening runs stays in each game; a blow, or any kill after it, goes as ever")
+{
+	// The opening's own kill: a script's (no blow), while it runs, of an NPC (never our player).
+	CHECK(OpeningRules::OpeningsKill(true, true, false));
+	CHECK(!OpeningRules::OpeningsKill(true, false, false));  // a blow (the keep's fights) is the session's
+	CHECK(!OpeningRules::OpeningsKill(false, true, false));  // after the opening a script's kill is sent as ever
+	CHECK(!OpeningRules::OpeningsKill(true, true, true));
+	// A copy dead here is not raised while the opening runs; after, as ever.
+	CHECK(!OpeningRules::MayRaiseCopy(true));
+	CHECK(OpeningRules::MayRaiseCopy(false));
+	// One we run: its opening's death kept while the opening runs, said once it is over; any other said at once.
+	CHECK(!OpeningRules::SaysDeathNow(true, true));
+	CHECK(OpeningRules::SaysDeathNow(false, true));
+	CHECK(OpeningRules::SaysDeathNow(true, false));
+	CHECK(OpeningRules::SaysDeathNow(false, false));
+}
+
 TEST("npc rules: the runner says its NPC follows its player as it starts and every fifteen seconds, and says when it stopped")
 {
 	using namespace NpcRules;
