@@ -566,7 +566,7 @@ shots_npc() {
 	say "shots npc: the $w's player gets no health back by itself while the NPCs shoot (set-up, undone after)"
 	# A person.
 	label="shots npc ($m's person casts, $w watches)"
-	pick=$(sh_pick "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" human)
+	pick=$(person_pick "$m" "$w" "$label" sh_pick human)
 	if [ -z "$pick" ]; then
 		rig_fault state "$label: a person the $m runs that the $w shows (set-up)" "$(dc "$m" npcs | cut -c1-200)"
 	else
