@@ -423,6 +423,12 @@ loot_spawn_tla() {
 	if [ "$LOOT_SPAWN_KEEP" = 0 ]; then
 		warn "loot: not tested in this run: a take from a spawn's copy with its menu open past its keep (TLA+ KillLoot F3)" "LOOT_SPAWN_KEEP=0"
 	else
+		# the save takes the copy out and places a new one after it (a new local id): open the one there now
+		c0=$cid; wait_until 5 _loot_copy_of vm "$key" && cid=$(mr_row "$(dc vm 'npcs list')" "$key" local)
+		if [ -z "$cid" ] || ! _loot_copy_of vm "$key"; then
+			fail "vm: its copy of the spawn is placed again after the save" "no copy of $key in \`npcs list\` (was $c0)"; return
+		fi
+		[ "$cid" != "$c0" ] && say "loot: the VM's copy is $cid after the save (was $c0)"
 		loot_run "vm: opens the body $cid again (use)" vm "use $cid" used || return
 		if wait_until 5 _loot_menu vm "$cid"; then
 			left=$(( killed + LOOT_SPAWN_KEEP - $(date +%s) ))
