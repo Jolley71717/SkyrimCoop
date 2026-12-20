@@ -110,6 +110,21 @@ namespace Riding
 			return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
 		}
 
+		// What an actor activating a seat or a mount is like as it does, for the log: how far it is, its graph's jump state
+		// (bInJumpState), its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and its sit
+		// state. A diagnosis of stand-ins never seated by the activate, nothing decided by it.
+		std::string ActivateReadings(RE::Actor* a_actor, const RE::TESObjectREFR* a_target)
+		{
+			bool jumps = false;
+			const bool hasJump = a_actor->GetGraphVariableBool("bInJumpState", jumps);
+			const auto controller = a_actor->GetCharController();
+			const auto state = a_actor->AsActorState();
+			return std::format("dist={:.0f} jump={} charState={} sitState={} gettingOnOff={}", a_target ? Distance(a_actor->GetPosition(), a_target->GetPosition()) : -1.0f,
+				hasJump ? (jumps ? "1" : "0") : "-", controller ? static_cast<int>(std::to_underlying(controller->context.currentState)) : -1,
+				state ? static_cast<int>(std::to_underlying(state->GetSitSleepState())) : -1,
+				a_actor->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount) ? 1 : 0);
+		}
+
 		// The game's own way off a mount (Actor::Dismount, +6AC260, AE 37906; the body of Papyrus' Actor.Dismount): for a
 		// rider on a mount (+285A30) and not getting on or off, out of a jump, with room to get off (for the player:
 		// +725C00 and +1063E80), it gives the rider the dismount package (procedure
@@ -305,12 +320,13 @@ namespace Riding
 			switch (act) {
 			case RideRules::Act::kActivate:
 				++counts.activates;
-				logs::info("Riding: {} is seated on {} ({:08X}): the mount activated by its rider", RiderText(a_rider), KeyText(a_wanted.mount), mount->GetFormID());
+				logs::info("Riding: {} is seated on {} ({:08X}): the mount activated by its rider ({})", RiderText(a_rider), KeyText(a_wanted.mount), mount->GetFormID(),
+					ActivateReadings(rider.get(), mount.get()));
 				Unblocked(mount.get(), a_wanted.mount, [&] { mount->ActivateRef(rider.get(), 0, nullptr, 1, false); });
 				break;
 			case RideRules::Act::kConsole:
 				++counts.consoles;
-				logs::info("Riding: {} not on {} yet: the console's activate", RiderText(a_rider), KeyText(a_wanted.mount));
+				logs::info("Riding: {} not on {} yet: the console's activate ({})", RiderText(a_rider), KeyText(a_wanted.mount), ActivateReadings(rider.get(), mount.get()));
 				Unblocked(mount.get(), a_wanted.mount, [&] { Console::Run(std::format("{:08X}.activate {:08X}", mount->GetFormID(), rider->GetFormID())); });
 				break;
 			case RideRules::Act::kDismount:
