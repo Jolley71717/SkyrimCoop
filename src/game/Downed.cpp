@@ -4,6 +4,7 @@
 #include "game/Damage.h"
 #include "game/DownRules.h"
 #include "game/LocalPlayer.h"
+#include "game/NewGame.h"
 #include "game/RemotePlayers.h"
 
 namespace Downed
@@ -119,6 +120,7 @@ namespace Downed
 			facts.paused = ui && ui->GameIsPaused();
 			const auto camera = RE::PlayerCamera::GetSingleton();
 			facts.bleedCamera = camera && camera->IsInBleedoutMode();
+			facts.opening = NewGame::OpeningRuns();
 			return facts;
 		}
 

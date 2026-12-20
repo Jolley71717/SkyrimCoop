@@ -2,7 +2,7 @@
 # steps/newgame.sh: the rig step `newgame` (docs/DESIGN.md, "Start new with friends"), sourced by steps.sh. Both games go
 # to the main menu; the host opens the waiting room of a new game together through the F1 menu, the VM joins and says
 # ready through its menu, the host starts it, and each game starts its own new game. Its opening is held in step at the
-# gathering points (src/game/GatherRules.h): the cart, where the friend's stand-in rides in a free seat of the carts, and
+# gathering points (src/game/GatherRules.h): the cart, where no friend's stand-in is drawn in either game while it rides, and
 # the character, where the first to close its race menu waits for the other. Not run in a game yet: rig-checked next round.
 #
 #   step_newgame                                 the step (only when named: OPTIN_STEPS)
@@ -17,8 +17,9 @@
 #      is off while the VM is not ready; the VM says ready (its menu), the host's start comes on and the host starts.
 #   4. Both games start a new game for the same run (dev `newgame`: run=) and are in the world (the cart).
 #   5. The cart: each game says it got there (stage 12 done) and the point is let go in both, within NEWGAME_LETGO; each
-#      game's stand-in of the other sits in a free seat of the carts (seated=1, convoy=0), and is let off by the time the
-#      race menu opens (stage 54: seated=0).
+#      game's stand-in of the other is hidden for the ride (standins=hidden/1: not drawn, no collision, never seated:
+#      seated=0); still hidden at the race menu (the friend's ride is over once their race menu closed), and drawn
+#      again in both once both closed theirs (standins=shown/0).
 #   6. The character: both race menus open (the ride and the scene before it: up to NEWGAME_RIDE). The host closes its
 #      race menu first (`newgame racemenu close`: the menu's own hide message; the name box is skipped): it is there and
 #      held (not let go, the scene's phase end answered "not over": held= up) for NEWGAME_HOLD s while the VM's is open;
@@ -47,7 +48,8 @@ _ng_run() { local r; r=$(ng_field "$1" run); is_num "$r" && [ "$r" -gt 0 ] && in
 _ng_both() { local f=$1; shift; "$f" host "$@" && "$f" vm "$@"; }  # _ng_both <check> [args]: the check of each game
 _ng_cart_here() { ng_here "$1" cart; }
 _ng_cart_letgo() { ng_letgo "$1" cart; }
-_ng_seated() { local s; s=$(ng_field "$1" seated); is_num "$s" && [ "$s" -ge 1 ]; }
+_ng_hidden() { [[ $(ng_field "$1" standins) == hidden/[1-9]* ]]; }
+_ng_shown() { [ "$(ng_field "$1" standins)" = shown/0 ]; }
 _ng_racemenu() { [ "$(ng_field "$1" racemenu)" = 1 ]; }
 _ng_char_letgo() { ng_letgo "$1" character; }
 _ng_menu_on() { menu_on "$2" "$(dc "$1" menu)"; }
@@ -94,7 +96,7 @@ ng_room() {
 	pass "host: starts the new game together (its menu)" ""
 }
 
-# ng_cart: both start a new game for one run, reach the cart and are let go; each friend's stand-in rides in a free seat
+# ng_cart: both start a new game for one run, reach the cart and are let go; no friend's stand-in is drawn in the ride
 ng_cart() {
 	local w h r
 	if wait_until "$NEWGAME_LOAD" _ng_both _ng_run; then
@@ -110,10 +112,9 @@ ng_cart() {
 		h=$(ng_held "$w" cart)
 		echo "     $w: the cart's scene phase held for $h of its ends (0: this game got there last)"
 		expect_eq "$w: our player wears the opening's hood in the ride (hood=on, one carried)" "$(ng_field "$w" hood)" on/1
-		if wait_until 30 _ng_seated "$w"; then pass "$w: its stand-in of the friend sits in a free seat of the carts" "$(dc "$w" newgame | grep -oE 'seated=[0-9]+ convoy=[0-9]+')"
-		else fail "$w: its stand-in of the friend sits in a free seat of the carts" "$(dc "$w" newgame | cut -c1-200); seats: $(dc "$w" 'newgame seats point' | cut -c1-200)"; fi
-		expect_eq "$w: no rider past the carts' seats (convoy)" "$(ng_field "$w" convoy)" 0
-		echo "     $w: the carts' seats: $(dc "$w" 'newgame seats point' | cut -c1-200)"
+		if wait_until 30 _ng_hidden "$w"; then pass "$w: its stand-in of the friend is hidden for the ride (not drawn, not seated)" "$(dc "$w" newgame | grep -oE 'seated=[0-9]+ standins=[a-z]+/[0-9]+')"
+		else fail "$w: its stand-in of the friend is hidden for the ride (not drawn, not seated)" "$(dc "$w" newgame | cut -c1-200)"; fi
+		expect_eq "$w: no stand-in seated in the carts" "$(ng_field "$w" seated)" 0
 	done
 }
 
@@ -123,7 +124,7 @@ ng_character() {
 	if wait_until "$NEWGAME_RIDE" _ng_both _ng_racemenu; then pass "both: the race menu opens (at the gate)" ""
 	else fail "both: the race menu opens (at the gate)" "host: $(dc host newgame | cut -c1-160); vm: $(dc vm newgame | cut -c1-160)"; return 1; fi
 	for w in host vm; do
-		expect_eq "$w: the friend's stand-in let off its seat (stage 54)" "$(ng_field "$w" seated)" 0
+		expect_eq "$w: the friend's stand-in still hidden at the race menu (their ride is not over)" "$(ng_field "$w" standins)" hidden/1
 		expect_eq "$w: the hood is off at the race menu and none is left in the inventory" "$(ng_field "$w" hood)" off/0
 	done
 	[ "$(dc host 'newgame racemenu close')" = closing ] || { rig_broken input "host: closes its race menu (newgame racemenu close)" "$(dc host newgame | cut -c1-120)"; return 1; }
@@ -138,6 +139,10 @@ ng_character() {
 	[ "$(dc vm 'newgame racemenu close')" = closing ] || { rig_broken input "vm: closes its race menu (newgame racemenu close)" "$(dc vm newgame | cut -c1-120)"; return 1; }
 	if wait_until 30 _ng_both _ng_char_letgo; then pass "both: let go at the gate once both made their characters" "host: $(ng_field host character) vm: $(ng_field vm character)"
 	else fail "both: let go at the gate once both made their characters" "host: $(ng_field host character) vm: $(ng_field vm character)"; return 1; fi
+	for w in host vm; do
+		if wait_until 30 _ng_shown "$w"; then pass "$w: the friend's stand-in drawn again once both rides are over" "$(ng_field "$w" standins)"
+		else fail "$w: the friend's stand-in drawn again once both rides are over" "$(dc "$w" newgame | cut -c1-200)"; fi
+	done
 	# The rig's check of faces and the rest, after the release: never a hold on the games.
 	mirror_inline mirror_players "newgame: after the gate"
 }
@@ -173,7 +178,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	log_mark() { :; }; log_since_mark() { :; }; no_host_load() { pass "${1}the host's game loaded no save" ""; }
 	vm_join() { : >"$d/joined"; }; lobby_open() { [ -e "$d/hosting" ]; }; joined_both() { [ -e "$d/joined" ]; }
 	place() { : >"$d/$1.world"; pass "$2" ""; }; mirror_inline() { :; }
-	# The fake: each game's world, menu and run in files. MODE: ok, nohold (the host is let go at once), noseat.
+	_ng_racemenu() { : >"$d/$1.gate"; [ "$(ng_field "$1" racemenu)" = 1 ]; }  # the fake's ride is over once its race menu is looked for
+	# The fake: each game's world, menu and run in files. MODE: ok, nohold (the host is let go at once), nohide (stand-ins
+	# drawn in the ride).
 	menu_reply() {
 		local w=$1 page rows=""; page=$(cat "$d/$w.page" 2>/dev/null || echo main)
 		case $page in
@@ -184,17 +191,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		echo "open=$([ -e "$d/$w.open" ] && echo 1 || echo 0) page=$page focus=$focus top=0 typing=0 rows=$rows"
 	}
 	newgame_reply() {
-		local w=$1 run=0 cart="away/0/held0" ch="away/0/held0" seated=0 rm=0 room=closed members=0 ready=0 hood=off/0
+		local w=$1 run=0 cart="away/0/held0" ch="away/0/held0" seated=0 standins=shown/0 rm=0 room=closed members=0 ready=0 hood=off/0
 		[ -e "$d/hosting" ] && room=open && members=1; [ -e "$d/joined" ] && members=2; [ -e "$d/ready" ] && ready=1
 		if [ -e "$d/started" ]; then
 			run=1; cart="here,let-go/2/held3"
 			if [ -e "$d/$w.closed" ]; then
 				if [ -e "$d/host.closed" ] && [ -e "$d/vm.closed" ] || [ "$MODE" = nohold ]; then ch="here,let-go/2/held9"; else ch="here/1/held$(($(cat "$d/held") + 1))"; echo $(($(cat "$d/held") + 1)) >"$d/held"; fi
 			else rm=1; fi
-			[ "$MODE" = noseat ] || { [ -e "$d/$w.closed" ] || [ -e "$d/$w.gate" ] || seated=1; }
+			[ "$MODE" = nohide ] || { [ -e "$d/host.closed" ] && [ -e "$d/vm.closed" ]; } || standins=hidden/1
 			[ -e "$d/$w.closed" ] || [ -e "$d/$w.gate" ] || hood=on/1
 		fi
-		echo "room=$room started=$([ -e "$d/started" ] && echo 1 || echo 0) members=$members ready=$ready run=$run cart=$cart character=$ch seated=$seated convoy=0 racemenu=$rm hook=1 hood=$hood"
+		echo "room=$room started=$([ -e "$d/started" ] && echo 1 || echo 0) members=$members ready=$ready run=$run cart=$cart character=$ch seated=$seated standins=$standins racemenu=$rm hook=1 hood=$hood"
 	}
 	dc() {
 		local w=$1
@@ -221,7 +228,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				menu_reply "$w" ;;
 			newgame) newgame_reply "$w" ;;
 			"newgame racemenu close") : >"$d/$w.closed"; echo closing ;;
-			"newgame seats point") : >"$d/$w.gate"; echo "vehicle=0001 size=140x260x110 own=5 seats=12 riders=2 seated=2 convoys=0" ;;
 			"session status") echo "role=host welcomed=1 connection=up players=1" ;;
 			*) echo "" ;;
 		esac
@@ -229,16 +235,18 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	run() { MODE=$1; rm -f "$d"/*.gate "$d"/*.world "$d"/*.open "$d"/*.focus "$d"/*.page "$d"/*.closed "$d/hosting" "$d/joined" "$d/ready" "$d/started"; : >"$d/host.world"; : >"$d/vm.world"; step_newgame; }
 	n() { grep -c "^$1" <<<"$o"; }
 	o=$(run ok); t "newgame: the whole way: no fail" "$(n FAIL) $(n RIG)" "0 0"
-	t "newgame: the whole way: the checks pass" "$(n PASS)" 33
+	t "newgame: the whole way: the checks pass" "$(n PASS)" 35
 	o=$(run nohold); t "newgame: the first to close let go at once fails" "$(n FAIL)" 1
 	grep -q "^FAIL.*held at the gate" <<<"$o" && t "newgame: ... the hold check" yes yes || t "newgame: ... the hold check" no yes
-	o=$(run noseat); t "newgame: no stand-in seated fails in each game" "$(n FAIL)" 2
+	o=$(run nohide); t "newgame: a stand-in drawn in the ride fails in each game, in the cart and at the race menu" "$(n FAIL)" 4
 	# the readers
-	R="room=open started=1 members=2 ready=1 run=3 cart=here,let-go/2/held7 character=here/1/held2 seated=1 convoy=0 racemenu=0 hook=1"
+	R="room=open started=1 members=2 ready=1 run=3 cart=here,let-go/2/held7 character=here/1/held2 seated=0 standins=hidden/1 racemenu=0 hook=1"
 	dc() { echo "$R"; }
 	t "reader: a point there" "$(ng_here host cart && echo y)" y
 	t "reader: let go" "$(ng_letgo host cart && echo y)" y
 	t "reader: not let go" "$(ng_letgo host character || echo n)" n
 	t "reader: held" "$(ng_held host cart)" 7
+	t "reader: hidden for the ride" "$(_ng_hidden host && echo y)" y
+	t "reader: not shown" "$(_ng_shown host || echo n)" n
 	rm -rf "$d"; exit $bad
 fi

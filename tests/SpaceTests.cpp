@@ -125,3 +125,13 @@ TEST("doors: a stand-in seated in our opening's cart stays in our cart whatever 
 	CHECK(SpaceRules::KeptSeated(Why::kFar, false) == Why::kFar);
 	CHECK(SpaceRules::KeptSeated(Why::kShown, false) == Why::kShown);
 }
+
+TEST("doors: a stand-in hidden for a run's ride is not drawn however near; otherwise as judged")
+{
+	using SpaceRules::Why;
+	CHECK(SpaceRules::Riding(Why::kShown, true) == Why::kRiding);
+	CHECK(SpaceRules::Riding(Why::kFar, true) == Why::kRiding);
+	CHECK(SpaceRules::Riding(Why::kShown, false) == Why::kShown);
+	CHECK(SpaceRules::Riding(Why::kElsewhere, false) == Why::kElsewhere);
+	CHECK(SpaceRules::WhyName(Why::kRiding) == "hidden for the ride");
+}

@@ -89,24 +89,6 @@ namespace NpcSync
 			return openingKills.contains(a_id);
 		}
 
-		// Each frame: whether our opening runs; once it is over, the deaths it kept go as any other.
-		void LookOpening()
-		{
-			const bool now = NewGame::OpeningRuns();
-			if (openingNow.exchange(now, std::memory_order_relaxed) != now) {
-				std::size_t kept = 0;
-				{
-					std::scoped_lock l{ openingLock };
-					kept = openingKills.size();
-					if (!now) {
-						openingKills.clear();
-					}
-				}
-				logs::info("NPCs: our new game together's opening {} (the host's game runs its NPCs; a death its own scripts deal stays in each game{})",
-					now ? "runs" : "is over", now ? "" : std::format("; {} kept death(s) of ours go now", kept));
-			}
-		}
-
 		// A friend's hit on an NPC we run counts as theirs at its death for this long (its killer, for the others).
 		constexpr auto KILLER_HOLD = 5s;
 
@@ -211,6 +193,9 @@ namespace NpcSync
 		};
 		std::mutex                                copyLock;
 		std::map<Key, Copy>                       copies;
+		// The gear another game said of our world's NPCs while our opening ran (no copies then): given to its copy once
+		// there is one (after the opening), as the join's replay of the session's gear would have been. Under copyLock.
+		std::map<Key, Protocol::NpcGear>           openingGear;
 		std::unordered_map<RE::Actor*, Key>       copyByActor;
 		std::uint64_t                             refusalsLoggedAll = 0;  // under copyLock: copies' turned-away events logged this session
 
@@ -257,6 +242,7 @@ namespace NpcSync
 		{
 			std::uint64_t claims = 0, granted = 0, refused = 0, released = 0, hands = 0, letGo = 0, graphsReset = 0;
 			std::uint64_t statesSent = 0, statesIn = 0, actionsSent = 0, actionsIn = 0, echoesSkipped = 0, gearSent = 0, gearIn = 0, gearMissing = 0, gearSkipped = 0, gearTakenOff = 0;
+			std::uint64_t openingStatesSkipped = 0, openingCopiesLetGo = 0;  // our opening's NPCs are our own (OpeningRules::CopiesHere)
 			std::uint64_t spawnsPlaced = 0, spawnsTaken = 0, bodiesOpened = 0, bodiesClosed = 0, unshared = 0, lookDiffers = 0;
 			std::uint64_t fallbackSilent = 0, fallbackElsewhere = 0, fallbackFar = 0, fallbackTalking = 0;
 			// Flyers shot down (NpcRules::Crash): bodies we ran followed to where they lay still; crash states of others' came.
@@ -1621,6 +1607,48 @@ namespace NpcSync
 			return it != copies.end() && NpcRules::HoldsDeath(it->second.crashAt, it->second.flyingAt, a_now);
 		}
 
+		// Each frame: whether our opening runs; once it is over, the deaths it kept go as any other.
+		void LookOpening()
+		{
+			const bool now = NewGame::OpeningRuns();
+			if (openingNow.exchange(now, std::memory_order_relaxed) != now) {
+				std::size_t kept = 0;
+				{
+					std::scoped_lock l{ openingLock };
+					kept = openingKills.size();
+					if (!now) {
+						openingKills.clear();
+					}
+				}
+				// Its start: the copies this game showed of our world's NPCs go (OpeningRules::CopiesHere), each run by our own
+				// game's AI from where it stands.
+				std::size_t letGo = 0;
+				if (now) {
+					std::scoped_lock l{ copyLock };
+					for (auto it = copies.begin(); it != copies.end();) {
+						if (OpeningRules::CopiesHere(true, it->first.IsSpawn())) {
+							++it;
+							continue;
+						}
+						if (const auto actor = it->second.handle.get()) {
+							copyByActor.erase(actor.get());
+							LetCopyGo(actor.get());
+						}
+						++letGo;
+						it = copies.erase(it);
+					}
+					RemotePlayers::SetCopies(copyByActor.size());
+					counts.openingCopiesLetGo += letGo;
+				}
+				if (letGo != 0) {
+					ResetLetGo();
+				}
+				logs::info("NPCs: our new game together's opening {} (every game runs its own opening's NPCs{}; a death its own scripts deal stays in each game{})",
+					now ? "runs" : "is over", letGo != 0 ? std::format("; {} copies here let go of", letGo) : "",
+					now ? "" : std::format("; {} kept death(s) of ours go now", kept));
+			}
+		}
+
 		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends)
 		{
 			{
@@ -1628,18 +1656,9 @@ namespace NpcSync
 				raises.Forget(a_now);
 			}
 			const auto           player = RE::PlayerCharacter::GetSingleton();
-			// Our new game together's opening: the host's game runs its NPCs (OpeningRules::Role); the host's player's place
-			// as it came, for a friend's game to let go of one it runs once the host is in its space.
+			// Our new game together's opening: every game runs its own opening's NPCs (OpeningRules::Role).
 			const bool           opening = openingNow.load(std::memory_order_relaxed);
-			const auto           role = OpeningRules::RoleOf(opening && hostId != 0, ourId == hostId);
-			std::optional<Protocol::PlayerState> hostAt;
-			if (role == OpeningRules::Role::kFriend) {
-				for (const auto& one : RemotePlayers::Friends()) {
-					if (one.id == hostId) {
-						hostAt = one.state;
-					}
-				}
-			}
+			const auto           role = OpeningRules::RoleOf(opening);
 			Protocol::NpcClaims  msg;
 			const auto           flush = [&] {
 				if (!msg.claims.empty()) {
@@ -1661,6 +1680,29 @@ namespace NpcSync
 				}
 				const auto owner = owners.find(key);
 				const bool ours = owner != owners.end() && owner->second == ourId;
+				// Our opening runs: our world's NPCs are this game's own (OpeningRules::Role). Nothing of the session's is
+				// done to one (no kill on load of a death said elsewhere, no raise said), and nothing asked but letting go
+				// of one we run.
+				if (role == OpeningRules::Role::kOwn && !key.IsSpawn()) {
+					if (actor->IsDead() && OpeningKilled(npc.id)) {
+						continue;  // its death, kept here until the opening is over, is said by us then: kept
+					}
+					NpcRules::Facts own;
+					own.owner = owner == owners.end() ? NpcRules::Owner::kNobody : ours ? NpcRules::Owner::kUs : NpcRules::Owner::kOther;
+					own.lastClaim = npc.lastClaim;
+					own.crashing = npc.crash.Active();
+					own.opening = role;
+					npc.unownedSince.reset();  // the wait to ask for it anyway starts once the opening is over
+					if (const auto ask = NpcRules::Decide(own, a_now); ask != NpcRules::Ask::kNone) {
+						npc.lastClaim = a_now;
+						npc.saidFollows.reset();
+						msg.claims.push_back({ key, NpcRules::WhyOf(ask) });
+						if (msg.claims.size() >= Protocol::MAX_NPC_CLAIMS) {
+							flush();
+						}
+					}
+					continue;
+				}
 				const bool reanimated = Reanimated(actor.get());
 				bool       raisedHere = false;
 				{
@@ -1783,7 +1825,6 @@ namespace NpcSync
 				facts.saidFollows = npc.saidFollows;
 				facts.opening = role;
 				const auto at = Read(actor.get());
-				facts.hostThere = at && hostAt && SameSpace(*at, *hostAt);
 				if (at && a_here && SameSpace(*at, *a_here)) {
 					facts.ours = Distance(*at, *a_here);
 				}
@@ -2995,6 +3036,7 @@ namespace NpcSync
 				TakeAwaySpawn(key, copy, "the session ended");
 			}
 			copies.clear();
+			openingGear.clear();
 			refusalsLoggedAll = 0;
 			copyByActor.clear();
 			RemotePlayers::SetCopies(0);
@@ -3138,12 +3180,27 @@ namespace NpcSync
 			return;
 		}
 		const auto       now = Clock::now();
+		const bool       opening = openingNow.load(std::memory_order_relaxed);
 		std::scoped_lock l{ copyLock };
 		for (const auto& npc : a_msg.npcs) {
+			// Our opening runs: our world's NPCs are our own, no copies of another game's (OpeningRules::CopiesHere).
+			if (!OpeningRules::CopiesHere(opening, npc.key.IsSpawn())) {
+				++counts.openingStatesSkipped;
+				continue;
+			}
 			if (Runs(npc.key) || (copies.size() >= Protocol::MAX_NPCS && !copies.contains(npc.key))) {
 				continue;  // ours now (an old runner's last states), or too many
 			}
 			auto& copy = CopyOf(npc.key, a_msg.runner);
+			// Gear said while our opening ran (no copy then): this copy's now, unless newer came since.
+			if (const auto said = openingGear.find(npc.key); said != openingGear.end()) {
+				if (!copy.gear && said->second.runner == a_msg.runner) {
+					copy.gear = said->second;
+					copy.geared = false;
+					copy.handRedresses = 0;
+				}
+				openingGear.erase(said);
+			}
 			copy.base = npc.base;
 			copy.buffer.Push(npc.state, now);
 			copy.graph = npc.graph;
@@ -3189,6 +3246,14 @@ namespace NpcSync
 		std::scoped_lock l{ copyLock };
 		if (Runs(a_msg.key) || (copies.size() >= Protocol::MAX_NPCS && !copies.contains(a_msg.key))) {
 			return;  // ours now, or too many (as States: a join's replay of the session's gear makes no more copies than states would)
+		}
+		// Our opening runs: no copy of our world's NPCs (OpeningRules::CopiesHere); their gear is kept for the copy made
+		// once it is over.
+		if (!OpeningRules::CopiesHere(openingNow.load(std::memory_order_relaxed), a_msg.key.IsSpawn())) {
+			if (openingGear.size() < Protocol::MAX_NPCS || openingGear.contains(a_msg.key)) {
+				openingGear[a_msg.key] = a_msg;
+			}
+			return;
 		}
 		auto& copy = CopyOf(a_msg.key, a_msg.runner);
 		copy.gear = a_msg;
@@ -3793,7 +3858,7 @@ namespace NpcSync
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
 				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
-				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={} opening={} openingCopyDeaths={} openingDeathsKept={}",
+				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={} opening={} openingCopyDeaths={} openingDeathsKept={} openingStatesSkipped={} openingCopiesLetGo={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
@@ -3803,7 +3868,7 @@ namespace NpcSync
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
 				healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(),
 				scriptKillsRefused.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside,
-				openingNow.load() ? 1 : 0, openingCopyDeaths.load(), openingDeathsKept.load());
+				openingNow.load() ? 1 : 0, openingCopyDeaths.load(), openingDeathsKept.load(), counts.openingStatesSkipped, counts.openingCopiesLetGo);
 		}
 		// One line per NPC: `npcs list`, or `npcs <form id>` for one. Its local form id, who runs it, its kind, where its
 		// actor is here (at=) and, for a copy, where its runner's state puts it (target=) and how far apart they are.

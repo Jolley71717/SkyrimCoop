@@ -47,11 +47,15 @@ namespace NewGame
 	// A new world (main.cpp NewWorld): the riders of the old one are gone with it; the run goes on.
 	void ForgetWorld();
 
-	// A friend's stand-in seated here by the run (in a cart): the engine's vehicle carries it, not its friend's states.
+	// A friend's stand-in seated here by the run (none now: HidesStandIn): the engine's vehicle carries it, not its friend's states.
 	// Any thread.
 	[[nodiscard]] bool Seated(const RE::Actor* a_actor);
 	// A run is on and its opening quest runs: a save now is most likely the opening's own (its RequestSave and RequestAutoSave).
 	[[nodiscard]] bool OpeningRuns();
+	// A friend's stand-in is not drawn here while a run's ride goes on (OpeningRules::HidesStandIn): not placed, and one
+	// placed is taken away. Once our ride and theirs are over it is drawn again, set on free ground clear of the ride's
+	// vehicles once placed. Main thread.
+	[[nodiscard]] bool HidesStandIn(std::uint32_t a_player);
 
 	// Developer channel `newgame [seats <ref hex> [riders] | seats around <ref hex> [radius] [riders] | racemenu close]`:
 	// the room, the run, each point (arrived, let go, how many there), what is held, who is seated; the seats a reference

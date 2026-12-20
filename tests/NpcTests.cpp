@@ -538,54 +538,55 @@ TEST("npc rules: the runner lets go of an NPC its player left behind for a frien
 	CHECK(WhyOf(Ask::kFollower) == Why::kFollower);
 }
 
-TEST("npc rules: in our opening the host's game runs the NPCs: a friend whose world loaded first asks for none and lets go once the host is there")
+TEST("npc rules: in our opening every game runs its own NPCs: none is asked for, not a fight nor a follower; one we run is let go of")
 {
 	using namespace NpcRules;
 	using OpeningRules::Role;
 	const auto t = Steady::now();
-	CHECK(OpeningRules::RoleOf(false, true) == Role::kNone);
-	CHECK(OpeningRules::RoleOf(false, false) == Role::kNone);
-	CHECK(OpeningRules::RoleOf(true, true) == Role::kHost);
-	CHECK(OpeningRules::RoleOf(true, false) == Role::kFriend);
-	// Nobody runs it: the friend, nearest and alone (the host's world not here yet), waits; the host asks at once even
-	// when a friend is nearer; with no opening, the nearest asks as ever.
-	Facts first{ .owner = Owner::kNobody, .unownedSince = t, .ours = 100.0f, .opening = Role::kFriend };
+	CHECK(OpeningRules::RoleOf(false) == Role::kNone);
+	CHECK(OpeningRules::RoleOf(true) == Role::kOwn);
+	// Nobody runs it: asked for by nobody in the opening, nearest or not, however long; with no opening, the nearest asks.
+	Facts first{ .owner = Owner::kNobody, .unownedSince = t, .ours = 100.0f, .opening = Role::kOwn };
 	CHECK(Decide(first, t) == Ask::kNone);
 	CHECK(Decide(first, t + CLAIM_ANYWAY_AFTER * 10) == Ask::kNone);
-	Facts host{ .owner = Owner::kNobody, .unownedSince = t, .ours = 3000.0f, .nearestFriend = 100.0f, .opening = Role::kHost };
-	CHECK(Decide(host, t) == Ask::kHave);
-	host.lastClaim = t;
-	CHECK(Decide(host, t + CLAIM_EVERY / 2) == Ask::kNone);
-	CHECK(Decide(host, t + CLAIM_EVERY) == Ask::kHave);
 	auto ordinary = first;
 	ordinary.opening = Role::kNone;
 	CHECK(Decide(ordinary, t) == Ask::kHave);
-	// A friend still fights or keeps a follower in the opening (the keep's fights), whoever runs it.
+	// Not a fight (the keep's fights are each game's own), nor a follower, whoever runs it.
 	auto fight = first;
 	fight.fighting = true;
-	CHECK(Decide(fight, t) == Ask::kFight);
+	CHECK(Decide(fight, t) == Ask::kNone);
 	auto follower = first;
 	follower.followsUs = true;
-	CHECK(Decide(follower, t) == Ask::kFollower);
-	// A friend that got it before the host's world came: kept until the host's player is in its space, then let go of.
-	Facts got{ .owner = Owner::kUs, .ours = 100.0f, .opening = Role::kFriend };
-	CHECK(Decide(got, t) == Ask::kNone);
-	got.hostThere = true;
-	got.nearestFriend = 50.0f;
+	CHECK(Decide(follower, t) == Ask::kNone);
+	auto theirs = fight;
+	theirs.owner = Owner::kOther;
+	CHECK(Decide(theirs, t) == Ask::kNone);
+	// One we run (ours before the opening began here): let go of, at the claim rate; a falling body kept.
+	Facts got{ .owner = Owner::kUs, .ours = 100.0f, .fighting = true, .opening = Role::kOwn };
 	CHECK(Decide(got, t) == Ask::kRelease);
 	got.lastClaim = t;
 	CHECK(Decide(got, t + CLAIM_EVERY / 2) == Ask::kNone);
-	auto fought = got;
-	fought.fighting = true;
-	fought.lastClaim.reset();
-	CHECK(Decide(fought, t) == Ask::kFight);  // its own fight keeps it
-	// The host runs it: nothing to ask; with no opening a runner near its NPC keeps it.
-	Facts hostRuns{ .owner = Owner::kUs, .ours = 100.0f, .nearestFriend = 50.0f, .opening = Role::kHost, .hostThere = true };
-	CHECK(Decide(hostRuns, t) == Ask::kNone);
+	CHECK(Decide(got, t + CLAIM_EVERY) == Ask::kRelease);
+	auto crash = got;
+	crash.crashing = true;
+	CHECK(Decide(crash, t + CLAIM_EVERY) == Ask::kNone);
+	// A spawn (made as a game ran) is its maker's as ever.
+	Facts spawn{ .owner = Owner::kNobody, .spawn = true, .opening = Role::kOwn };
+	CHECK(Decide(spawn, t) == Ask::kHave);
+	// After the opening the ordinary rules: a runner near its NPC with no friend nearer keeps it.
 	auto after = got;
 	after.opening = Role::kNone;
+	after.fighting = false;
 	after.lastClaim.reset();
 	CHECK(Decide(after, t) == Ask::kNone);
+	// No copy of our world's NPCs in the opening; a spawn's copy as ever; any after it.
+	CHECK(!OpeningRules::CopiesHere(true, false));
+	CHECK(OpeningRules::CopiesHere(true, true));
+	CHECK(OpeningRules::CopiesHere(false, false));
+	// No down in the opening.
+	CHECK(!OpeningRules::DownsOn(true));
+	CHECK(OpeningRules::DownsOn(false));
 }
 
 TEST("opening rules: a kill no blow explains while our opening runs stays in each game; a blow, or any kill after it, goes as ever")
@@ -1559,4 +1560,14 @@ TEST("opening rules: the hood is on from the opening's start until our race menu
 	CHECK(OpeningRules::StepHood(false, true, true) == HoodStep::kTakeOff);
 	CHECK(OpeningRules::StepHood(false, false, true) == HoodStep::kNone);
 	CHECK(OpeningRules::StepHood(false, false, false) == HoodStep::kNone);
+}
+
+TEST("opening rules: a friend's stand-in is not drawn while our game rides; it appears once our ride and theirs are both over")
+{
+	using OpeningRules::HidesStandIn;
+	CHECK(HidesStandIn(true, false, false));   // in the cart, both riding
+	CHECK(HidesStandIn(true, false, true));    // they are off, we still ride
+	CHECK(HidesStandIn(true, true, false));    // our cart stopped, theirs still rides
+	CHECK(!HidesStandIn(true, true, true));    // both over: it appears
+	CHECK(!HidesStandIn(false, false, false)); // no run: shown as ever
 }

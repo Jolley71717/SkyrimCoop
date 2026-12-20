@@ -2986,7 +2986,8 @@ namespace RemotePlayers
 				.distance = here && sample ? Distance(*here, sample->state) : 0.0f,
 				.placed = actor != nullptr,
 				.travellingFor = remote.travelSince ? std::optional<Clock::duration>{ now - *remote.travelSince } : std::nullopt };
-			remote.why = SpaceRules::KeptSeated(SpaceRules::Judge(seen), actor && NewGame::Seated(actor.get()));
+			// A run's ride: not drawn till ours and theirs are over (NewGame::HidesStandIn: no collision, no path corrections).
+			remote.why = SpaceRules::Riding(SpaceRules::KeptSeated(SpaceRules::Judge(seen), actor && NewGame::Seated(actor.get())), NewGame::HidesStandIn(id));
 			if (remote.why != SpaceRules::Why::kShown) {
 				if (actor) {
 					travelTaken += remote.why == SpaceRules::Why::kTravelling ? 1 : 0;

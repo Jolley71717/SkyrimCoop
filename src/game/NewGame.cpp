@@ -28,8 +28,6 @@ namespace NewGame
 
 		constexpr std::size_t POINTS = GatherRules::OPENING.size();
 		constexpr std::size_t MAX_SEATED = 64;
-		// How often the seats are looked at while a point seats riders.
-		constexpr auto SEAT_EVERY = 500ms;
 		// A vehicle's own riders are the actors whose place in its frame is within its bounds and this much more.
 		constexpr float RIDER_SLACK = 10.0f;
 
@@ -98,9 +96,6 @@ namespace NewGame
 		bool                          wantStart = false;
 		GatherRules::Run              run;
 		std::vector<Seat>             seats;
-		bool                          seatWaitSaid = false;  // the log said the seats wait for the riders' places
-		std::size_t                   convoyRiders = 0;  // riders past every vehicle's seats, last look (not placed yet)
-		Clock::time_point             nextSeatLook{};
 		std::array<std::size_t, POINTS> toldCount{};
 		std::array<std::optional<Clock::time_point>, POINTS> heldSince{};  // when our game was first seen held at each point
 		std::array<bool, POINTS>      waitSaid{};                         // whom it waits for, said on the screen
@@ -331,120 +326,102 @@ namespace NewGame
 			}
 		}
 
-		// Our riders got off: each stand-in is let off once its friend's own ride is over too (SeatRules::KeepsSeat: their
-		// game reached the next point), and set on the ground clear of the carts; until then it stays in our cart.
-		void LetOffDone(const GatherRules::Point& a_point)
+		// Friends' stand-ins in a run's ride (OpeningRules::HidesStandIn): none drawn here while our game rides; each appears
+		// once our ride and its friend's are over, set on free ground clear of the ride's vehicles (SetDown). They are never
+		// seated in our cart any more (2026-12-19: one seated there was put on its path into our riders and our player, who
+		// took a burst of collision hits and was downed as the cart started, and a rider died). Main thread.
+		struct Ride
 		{
-			const auto next = GatherRules::Run::NextPoint(a_point.id);
-			const auto refs = VehiclesOf(a_point);
-			for (auto it = seats.begin(); it != seats.end();) {
-				const bool passed = next == 0 || run.PlayerArrived(next, it->player);
-				if (SeatRules::KeepsSeat(true, passed) && run.On()) {
-					++it;
-					continue;
+			bool                        ourOver = false;  // latched: once over, over for the run
+			std::vector<std::uint32_t>  shown;            // friends whose stand-in may be drawn again (latched)
+			std::vector<std::uint32_t>  setDownDue;       // of them, not yet set down clear of the vehicles
+			Clock::time_point           setDownUntil{};   // the set-downs due are given up after this
+			std::size_t                 hidden = 0;       // stand-ins hidden at the last look (the dev line)
+		};
+		Ride ride;
+
+		// The point whose vehicles our players ride (the cart); none: no ride in this opening.
+		const GatherRules::Point* RidePoint()
+		{
+			for (const auto& point : GatherRules::OPENING) {
+				if (point.vehicles[0].size() != 0) {
+					return &point;
 				}
-				const auto actor = it->actor.get();
-				Unseat(*it, "the riders got off, and its friend's ride is over too");
-				if (actor) {
-					SetDown(actor.get(), refs);
-				}
-				it = seats.erase(it);
 			}
+			return nullptr;
 		}
 
-		// Seats the run's friends in the point's vehicles (every game plans every player in id order; ours sits in its own
-		// seat), and lets them off once the point's riders get off.
-		void TendSeats(const GatherRules::Point& a_point)
+		// Whether a run's ride goes on here (a run is on, its opening quest runs, and it has a ride).
+		bool RideRuns()
 		{
-			const auto quest = QuestOf(a_point);
-			const bool riding = run.Arrived(a_point.id) && !(a_point.leaveStage != 0 && StageDone(quest, a_point.leaveStage));
-			if (!riding) {
-				if (!seats.empty()) {
-					LetOffDone(a_point);
+			const auto quest = QuestOf(GatherRules::OPENING[0]);
+			return run.On() && RidePoint() && quest && quest->IsRunning();
+		}
+
+		// Our ride is over: the riders were let off (the point's leave stage done), or our game reached the next point.
+		bool OurRideOver()
+		{
+			if (ride.ourOver) {
+				return true;
+			}
+			const auto point = RidePoint();
+			if (!point) {
+				return ride.ourOver = true;
+			}
+			const auto next = GatherRules::Run::NextPoint(point->id);
+			const bool left = point->leaveStage != 0 && StageDone(QuestOf(*point), point->leaveStage);
+			return ride.ourOver = left || (next != 0 && run.Arrived(next));
+		}
+
+		// A friend's ride is over: their game reached the next point, or the run went on without them, or they are not one
+		// of the run's players.
+		bool FriendRideOver(std::uint32_t a_player)
+		{
+			const auto point = RidePoint();
+			if (!point) {
+				return true;
+			}
+			const auto next = GatherRules::Run::NextPoint(point->id);
+			const bool member = std::ranges::any_of(room.members, [&](const auto& a_member) { return a_member.playerId == a_player; });
+			return next == 0 || run.PlayerArrived(next, a_player) || std::ranges::contains(run.Dropped(), a_player) || !member;
+		}
+
+		// Each frame while a ride runs: any seat left from before let off, and the stand-ins due set down once placed.
+		void TendRide()
+		{
+			if (!seats.empty()) {
+				UnseatAll("stand-ins are not seated in the ride");
+			}
+			std::size_t hidden = 0;
+			if (RideRuns()) {
+				for (const auto& member : room.members) {
+					hidden += member.playerId != ourId && !std::ranges::contains(ride.shown, member.playerId) ? 1 : 0;
 				}
+			}
+			ride.hidden = hidden;
+			if (ride.setDownDue.empty()) {
 				return;
 			}
 			const auto now = Clock::now();
-			if (now < nextSeatLook) {
+			if (now >= ride.setDownUntil) {
+				logs::info("NewGame: {} stand-in(s) due to be set down clear of the ride's vehicles were never placed here: left to their states", ride.setDownDue.size());
+				ride.setDownDue.clear();
 				return;
 			}
-			nextSeatLook = now + SEAT_EVERY;
-			const auto refs = VehiclesOf(a_point);
-			if (refs.empty()) {
-				return;
-			}
-			std::vector<SeatRules::Vehicle> vehicles;
-			for (const auto ref : refs) {
-				vehicles.push_back(AsVehicle(ref));
-			}
-			// The seats every game gives: the vehicles' own riders seen here are ours, so the plan is made with their seats
-			// taken as this game sees them (the same scene in every game: the same riders).
-			std::vector<std::uint32_t> riders;
-			for (const auto& member : room.members) {
-				if (member.playerId != ourId) {
-					riders.push_back(member.playerId);
-				}
-			}
-			const auto plan = SeatRules::Seat(vehicles, riders);
-			if (plan.waiting) {
-				// Not every rider's place is known yet (its 3D not loaded, or not placed in the vehicle yet): nobody is
-				// seated at a guess (on our player's own place, before). Looked at again in SEAT_EVERY.
-				if (!seatWaitSaid) {
-					seatWaitSaid = true;
-					std::size_t unknown = 0, known = 0;
-					for (const auto& vehicle : vehicles) {
-						unknown += vehicle.unknown;
-						known += vehicle.riders.size();
-					}
-					logs::info("NewGame: the seats of point {} wait for its riders' places ({} known, {} not yet)", a_point.id, known, unknown);
-				}
-				return;
-			}
-			seatWaitSaid = false;
-			// A stand-in seated too near one of the vehicles' own riders (our player included): every seat is given anew
-			// from the list as it is now.
-			const bool crowded = std::ranges::any_of(seats, [&](const Seat& a_seat) { return a_seat.index < vehicles.size() && SeatRules::Crowded(vehicles[a_seat.index], a_seat.spot); });
-			if (crowded) {
-				UnseatAll("a stand-in sat on a rider's place: seated anew");
-			}
-			convoyRiders = 0;
-			for (const auto& place : plan.places) {
-				if (!place.vehicle) {
-					++convoyRiders;
-					continue;
-				}
-				const auto standIn = RemotePlayers::StandInOf(place.rider);
+			const auto point = RidePoint();
+			const auto refs = point ? VehiclesOf(*point) : std::vector<RE::TESObjectREFR*>{};
+			std::erase_if(ride.setDownDue, [&](std::uint32_t a_player) {
+				const auto standIn = RemotePlayers::StandInOf(a_player);
 				if (!standIn || !standIn->Is3DLoaded()) {
-					continue;
+					return false;
 				}
-				const auto it = std::ranges::find(seats, place.rider, &Seat::player);
-				if (it != seats.end() && it->actor.get().get() == standIn.get()) {
-					continue;  // seated already
-				}
-				if (it != seats.end()) {
-					Unseat(*it, "its stand-in was placed anew");
-					seats.erase(it);
-				}
-				const auto vehicle = refs[*place.vehicle];
-				const auto frame = FrameOf(vehicle);
-				if (!frame) {
-					continue;
-				}
-				const auto at = SpotOf(*frame * RE::NiPoint3{ place.spot.x, place.spot.y, place.spot.z });  // the seat, from the vehicle's frame to the world
-				// Placed at its seat, then hung under the vehicle there (SetVehicle keeps that place relative to it).
-				MarkSeated(standIn->GetFormID(), true);
-				standIn->SetPosition({ at.x, at.y, at.z }, true);
-				standIn->SetHeading(vehicle->data.angle.z);
-				SetVehicle(standIn.get(), vehicle);
-				if (const auto idle = a_point.seatIdle != 0 ? FormOf(a_point.plugin, a_point.seatIdle) : nullptr) {
-					if (const auto process = standIn->GetActorRuntimeData().currentProcess; process && idle->Is(RE::FormType::Idle)) {
-						process->PlayIdle(standIn.get(), static_cast<RE::TESIdleForm*>(idle), nullptr);
-					}
-				}
-				seats.push_back({ place.rider, standIn->GetHandle(), vehicle->GetHandle(), *place.vehicle, place.spot });
-				logs::info("NewGame: player {}'s stand-in seated in vehicle {} of point {} ({:.0f}, {:.0f}, {:.0f} in its frame)", place.rider, *place.vehicle,
-					a_point.id, place.spot.x, place.spot.y, place.spot.z);
-			}
+				const auto from = standIn->GetPosition();
+				SetDown(standIn.get(), refs);
+				const auto to = standIn->GetPosition();
+				logs::info("NewGame: player {}'s stand-in appears after the ride, set on the ground clear of {} vehicle(s) ({:.0f} u from where it was placed)", a_player,
+					refs.size(), from.GetDistance(to));
+				return true;
+			});
 		}
 
 		// The hook's table: each point's scene held while the run is on and the point not let go.
@@ -642,6 +619,7 @@ namespace NewGame
 			return;
 		}
 		run.Start(a_start.run);
+		ride = {};
 		menuOpened = {};
 		menuEverOpened = {};
 		hoodPutOn = false;
@@ -845,10 +823,8 @@ namespace NewGame
 					a_send(Protocol::Encode(Protocol::GatherLetGo{ run.Number(), point.id }), true);
 				}
 			}
-			if (point.vehicles[0].size() != 0) {
-				TendSeats(point);
-			}
 		}
+		TendRide();
 		wantGoOn = false;
 	}
 
@@ -866,6 +842,7 @@ namespace NewGame
 		waitSaid = {};
 		wantGoOn = false;
 		run.Clear();
+		ride = {};
 		SetHolds();
 		room = {};
 		said.reset();
@@ -895,6 +872,25 @@ namespace NewGame
 	{
 		const auto quest = QuestOf(GatherRules::OPENING[0]);
 		return run.On() && quest && quest->IsRunning();
+	}
+
+	bool HidesStandIn(std::uint32_t a_player)
+	{
+		if (!RideRuns()) {
+			return false;
+		}
+		if (std::ranges::contains(ride.shown, a_player)) {
+			return false;
+		}
+		if (OpeningRules::HidesStandIn(true, OurRideOver(), FriendRideOver(a_player))) {
+			return true;
+		}
+		// Both rides over: drawn from now on, and set down clear of the vehicles once placed.
+		ride.shown.push_back(a_player);
+		ride.setDownDue.push_back(a_player);
+		ride.setDownUntil = Clock::now() + 10s;
+		logs::info("NewGame: player {}'s stand-in may be drawn again: our ride and theirs are over", a_player);
+		return false;
 	}
 
 	namespace
@@ -1035,8 +1031,8 @@ namespace NewGame
 				run.Arrived(point.id) && !run.Released(point.id) && heldSince[i] ? std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - *heldSince[i]).count() : 0);
 		}
 		const auto ui = RE::UI::GetSingleton();
-		return std::format("room={} started={} members={} ready={} run={}{} seated={} convoy={} racemenu={} hook={} waited={} dropped={} hood={}/{}", room.open ? "open" : "closed", room.started ? 1 : 0,
-			room.members.size(), ready, run.Number(), points, seats.size(), convoyRiders, ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME) ? 1 : 0, originalPhaseEnd ? 1 : 0,
+		return std::format("room={} started={} members={} ready={} run={}{} seated={} standins={}/{} racemenu={} hook={} waited={} dropped={} hood={}/{}", room.open ? "open" : "closed", room.started ? 1 : 0,
+			room.members.size(), ready, run.Number(), points, seats.size(), RideRuns() && ride.hidden != 0 ? "hidden" : "shown", RideRuns() ? ride.hidden : 0, ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME) ? 1 : 0, originalPhaseEnd ? 1 : 0,
 			waited, run.Dropped().empty() ? std::string{ "none" } : IdsOf(run.Dropped()), hoodOn ? "on" : "off", LocalPlayer::InWorld() ? HoodsCarried() : 0);
 	}
 }
