@@ -649,6 +649,8 @@ step_see() {
 		# Nothing to talk to: the game offers it no talk (no "Talk" prompt, talk=0) and its activation is blocked (blocked=1)
 		expect_eq "$w: the game offers no talk with the stand-in (no Talk prompt)" "$(field talk "$s")" 0
 		expect_eq "$w: the stand-in's activation is blocked" "$(field blocked "$s")" 1
+		# Nothing said of itself: the engine makes it no line (no Hello, chatter or bark: silent=1)
+		expect_eq "$w: the stand-in never speaks of itself (no Hello or chatter)" "$(field silent "$s")" 1
 	done
 	sleep 2
 	for w in host vm; do
@@ -986,7 +988,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sleep() { :; }; lock_keepalive() { :; }
 	# replies in the formats the plugin writes (LocalPlayer::Describe, RemotePlayers::Describe, Session::Describe, Strays)
 	WHERE='cell=00000000 world=0000003C pos=(17225,-47204,-128) heading=1.000 speed=0 graphSpeed=0 dir=0 pitch=0 flags=0x00 graphSprint=0 graphSneak=0 menus=HUD_Menu modal=0'
-	STANDINS='players=1 standins=1 leaving=0 (disabled=0 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=FF0008AE placed=1 dressed=1 at=(17230,-47200,-128) heading=1.000 target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=0 graphDir=0.000 graphSampled=0 shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=friend aimed=0 talk=0 blocked=1'
+	STANDINS='players=1 standins=1 leaving=0 (disabled=0 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=FF0008AE placed=1 dressed=1 at=(17230,-47200,-128) heading=1.000 target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=0 graphDir=0.000 graphSampled=0 shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=friend aimed=0 talk=0 blocked=1 silent=1 hushed=0'
 	# a stand-in taken away (a save, out of range): its id 0, no place, its count of placements unchanged
 	TAKEN='players=1 standins=0 leaving=1 (disabled=1 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=00000000 placed=1 dressed=0 at=none target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=none aimed=0'
 	NEVER='players=1 standins=0 leaving=0 (disabled=0 deleted=0) driven speed=0 direction=0 channels=2 from=hook | player 2 standin=00000000 placed=0 dressed=0 at=none target=none graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=0 refused=0 taken=0 states=0 newest=none dist=? named=none aimed=0'
@@ -1149,6 +1151,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sd=$d/see4; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init see >/dev/null; fake "${STANDINS/talk=0 blocked=1/talk=1 blocked=0}" 'strays=0 standins=1 presetActors=1'; step_see; a_summary ) 2>&1 )
 	t "step_see: a stand-in the game offers talk with fails" "$(grep -c '^FAIL .*offers no talk with the stand-in' <<<"$o")" 2
 	t "step_see: ... and one whose activation is open" "$(grep -c '^FAIL .*activation is blocked' <<<"$o")" 2
+	sd=$d/see5; mkdir -p "$sd"; o=$( ( A_OUT=$sd; a_init see >/dev/null; fake "${STANDINS/silent=1/silent=0}" 'strays=0 standins=1 presetActors=1'; step_see; a_summary ) 2>&1 )
+	t "step_see: a stand-in that may speak of itself fails" "$(grep -c '^FAIL .*never speaks of itself' <<<"$o")" 2
 	OUT='FF000AB3(handle=0,cell=00000000,attached=0,3d=0,refs=1)' OURS='FF000993(ours,handle=1,cell=00009C4D,attached=1,3d=1,refs=9)'
 	t "strays: an object out of the world is not in it" "$(strays_in_world "strays=1 standins=1 presetActors=2 $OUT $OURS")" 0
 	t "strays: one with a cell is" "$(strays_in_world "strays=1 standins=1 presetActors=2 ${OUT/cell=00000000/cell=00009C4D} $OURS")" 1

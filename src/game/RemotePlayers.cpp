@@ -1219,6 +1219,49 @@ namespace RemotePlayers
 				originalAction, "doing of an action");
 		}
 
+		// A stand-in never speaks of itself: no Hello, idle chatter, combat bark or comment on the player. Every line an
+		// actor says is made into a DialogueItem by TESTopic::GetDialogueItem (+3EF230, AE 25541; SE +38F9A0, 25014: the one
+		// caller of DialogueItem's constructor, +5EC490 AE 35220 / SE +56C9D0 34413), its second argument the speaker. Its
+		// callers: the greeting (SE +5D9BF0 36376 -> +644820 38202), reached from AIProcess's greet update (SE +65E6A0 38601:
+		// Hello within fAIMinGreetingDistance once its greeting timer ran out, the Idle subtype on its chatter timer); every
+		// line by subtype (SE +64ED60 38350 -> +664650 38611: combat, detection, favors, comments); NPC-to-NPC talk and
+		// scenes. Each takes no item (0) as nothing found to say and says nothing. The engine has no setting that does the
+		// same for every one: the actor's kCanSpeak is rewritten each update (SE +609A90 36952), the package's interrupt
+		// flags (SE +5D17C0 36262) are its package's, and a base with no voice type fails only the lines whose conditions
+		// name one. A friend's own lines are played at its stand-in as sounds (Conversations: Play), never through the
+		// dialogue system, so they are untouched. Both lines start the same: mov r11, rsp; push rdi; push r14; push r15.
+		constexpr std::array<std::uint8_t, 8> DIALOGUE_ITEM_START{ 0x4C, 0x8B, 0xDC, 0x57, 0x41, 0x56, 0x41, 0x57 };
+		using DialogueItemFn = void* (*)(void*, RE::TESObjectREFR*, void*, void*, void*, void*);
+		DialogueItemFn             originalDialogueItem = nullptr;
+		std::atomic<bool>          silenced{ false };  // the hook is in (dev `standins`: silent=)
+		std::atomic<std::uint64_t> linesHushed{ 0 };   // lines the engine would have had a stand-in say (hushed=)
+
+		void* DialogueItemHook(void* a_topic, RE::TESObjectREFR* a_speaker, void* a_target, void* a_info, void* a_5, void* a_6)
+		{
+			if (a_speaker && watched.load(std::memory_order_relaxed) != 0 && watchedIds.Contains(a_speaker->GetFormID())) {
+				if (const auto actor = a_speaker->As<RE::Actor>()) {
+					bool ours = false;
+					{
+						std::scoped_lock l{ lock };
+						ours = IsOursUnderLock(actor);
+					}
+					if (ours) {
+						linesHushed.fetch_add(1, std::memory_order_relaxed);
+						return nullptr;
+					}
+				}
+			}
+			return originalDialogueItem(a_topic, a_speaker, a_target, a_info, a_5, a_6);
+		}
+
+		void HookDialogueItem()
+		{
+			if (EntryHook::Hook<DialogueItemFn>(REL::RelocationID(25014, 25541).address(), DIALOGUE_ITEM_START, &DialogueItemHook,  // +3EF230; SE +38F9A0
+					originalDialogueItem, "Players", "making of a dialogue line", "stand-ins may greet and chatter as NPCs do")) {
+				silenced = true;
+			}
+		}
+
 		// What else has hold of a stand-in than its walk (Gait::Doing). a_seated: in the saddle or held by furniture; its own sit
 		// state too, which covers getting on and off a mount. a_actedAt: when its friend's last action was played on it.
 		Gait::Doing DoingOf(RE::Actor* a_actor, const Protocol::PlayerState& a_state, bool a_seated, std::optional<Clock::time_point> a_actedAt)
@@ -2746,6 +2789,7 @@ namespace RemotePlayers
 		hooked = true;
 		HookIdlePick();
 		HookActions();
+		HookDialogueItem();
 		ActorEngine::Install();  // without it, stand-ins are placed each frame as before
 		// Without these, stand-ins are placed and moved as before; their legs stand still.
 		REL::Relocation<std::uintptr_t> speedChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorSpeedChannel_[0] };
@@ -3645,8 +3689,9 @@ namespace RemotePlayers
 				}
 			}
 			const auto on = equipped.find(id);
-			out += std::format(" why={} cell={} named={} aimed={} talk={} blocked={} race={:08X} worn={}/{} wornIds={} equippedIds={}", SpaceRules::WhyName(remote.why), cellNote, named, aimed ? 1 : 0,
-				talk < 0 ? "none" : std::to_string(talk), blocked < 0 ? "none" : std::to_string(blocked), remote.looks ? remote.looks->race : 0u, remote.wornShown,
+			// silent=1: the engine makes it no line of its own (DialogueItemHook); hushed: lines refused, all stand-ins.
+			out += std::format(" why={} cell={} named={} aimed={} talk={} blocked={} silent={} hushed={} race={:08X} worn={}/{} wornIds={} equippedIds={}", SpaceRules::WhyName(remote.why), cellNote, named, aimed ? 1 : 0,
+				talk < 0 ? "none" : std::to_string(talk), blocked < 0 ? "none" : std::to_string(blocked), talk < 0 ? "none" : (silenced.load() ? "1" : "0"), linesHushed.load(), remote.looks ? remote.looks->race : 0u, remote.wornShown,
 				remote.looks ? remote.looks->worn.size() : 0u, wornIds.empty() ? "none" : wornIds, on == equipped.end() || on->second.empty() ? "none" : on->second);
 			out += look;
 		}
