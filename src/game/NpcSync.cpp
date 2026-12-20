@@ -127,6 +127,7 @@ namespace NpcSync
 			Clock::time_point     placedAt{};
 			RE::FormID            placedBase = 0;  // the base of the actor we placed, as the game made it
 			Clock::time_point     placeAfter{};
+			std::optional<Clock::time_point> unwantedSince;  // a spawn's copy: since when it has not been mirrored (NpcRules::SpawnLeaves)
 			std::optional<Protocol::NpcGear> gear;
 			bool                  geared = false;
 			std::size_t           gearLacks = 0;  // what its last dressing counted missing (PlanGear)
@@ -2058,10 +2059,18 @@ namespace NpcSync
 						// maker lets it go, then it is ours (MadeRules::OnLetGo).
 						const bool want = mode == NpcRules::Mode::kMirror && copy.base != 0;
 						const bool body = actor && actor->IsDead() && theirMade.contains(key);
+						if (want) {
+							copy.unwantedSince.reset();
+						} else if (!copy.unwantedSince) {
+							copy.unwantedSince = a_now;
+						}
 						if (want && !actor && a_now >= copy.placeAfter) {
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
-						} else if (!want && actor && !keepBody && !body) {
-							TakeAwaySpawn(key, copy, NpcRules::ModeName(mode));
+						} else if (!want && actor && !keepBody && !body && NpcRules::SpawnLeaves(copy.unwantedSince, a_now)) {
+							TakeAwaySpawn(key, copy,
+								sample && a_here ? std::format("{}: its runner's at cell {:08X} world {:08X}, ours cell {:08X} world {:08X}", NpcRules::ModeName(mode), sample->state.cell,
+													   sample->state.worldspace, a_here->cell, a_here->worldspace) :
+												   std::string{ NpcRules::ModeName(mode) });
 							actor = nullptr;
 						}
 					}
@@ -3380,6 +3389,7 @@ namespace NpcSync
 		if (a_msg.full) {
 			theirMade.clear();
 		}
+		std::vector<Key> reused;  // a key whose made NPC was gone and is made again: the game gave a new NPC its free id
 		for (const auto& made : a_msg.mades) {
 			if (!made.key.IsSpawn() || made.key.spawner == ourId) {
 				continue;
@@ -3395,11 +3405,23 @@ namespace NpcSync
 			if (theirMade.size() >= Protocol::MAX_NPCS && !theirMade.contains(made.key)) {
 				continue;
 			}
+			if (const auto it = theirMade.find(made.key); it != theirMade.end() && it->second.source.Gone()) {
+				reused.push_back(made.key);
+			}
 			theirMade[made.key] = TheirMade{ .source = made.source };
 			++madeCounts.theirsHeard;
 		}
 		// What made a friend's NPC nobody runs and no copy shows is forgotten after a while.
 		std::scoped_lock l{ copyLock };
+		// A runtime id the maker's game gave again to a new NPC (the rig saw FF001090 deleted and the next placeatme get
+		// it 2 s later): its copy's states are the new NPC's from here, never blended with the old one's last ones.
+		for (const auto& key : reused) {
+			if (const auto it = copies.find(key); it != copies.end()) {
+				it->second.buffer.Clear();
+				it->second.unwantedSince.reset();
+				logs::info("NPCs: player {}'s made NPC {:08X} is a new one (its id given again): its copy's old states forgotten", key.spawner, key.id);
+			}
+		}
 		for (auto it = theirMade.begin(); it != theirMade.end();) {
 			if (owners.contains(it->first) || copies.contains(it->first)) {
 				it->second.unusedSince.reset();

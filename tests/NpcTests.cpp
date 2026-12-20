@@ -1477,3 +1477,14 @@ TEST("gear check: a copy whose hands hold other than its runner's is dressed aga
 	NpcRules::GearShown armor{ .named = 3, .matched = 1, .ammo = false };
 	CHECK(!NpcRules::RedressesHands(armor, 0));
 }
+
+TEST("npc rules: a spawn's copy is taken away only once it has not been mirrored for SPAWN_LEAVE_AFTER")
+{
+	using namespace NpcRules;
+	const auto t0 = Clock::time_point{} + 100s;
+	CHECK(!SpawnLeaves(std::nullopt, t0));                      // mirrored now
+	CHECK(!SpawnLeaves(t0, t0));                                // the first tick it is not (elsewhere 0.26 s after its place)
+	CHECK(!SpawnLeaves(t0, t0 + 260ms));
+	CHECK(!SpawnLeaves(t0, t0 + SPAWN_LEAVE_AFTER - 1ms));
+	CHECK(SpawnLeaves(t0, t0 + SPAWN_LEAVE_AFTER));             // gone from its runner's reach for real
+}

@@ -85,12 +85,31 @@ namespace PairRules
 	// What part of a pair an event of an actor's graph is, by its name in any case: the paired idles' events begin "pa_"
 	// (Skyrim's behavior names every paired idle so, and mods' follow it), a kill move's name holds "killmove", and the
 	// engine's own pairing events begin "paired" or "pair".
+	// Whether a graph event (lower case) is getting on or off a mount, or riding one: "pa_HorseEnter" is a paired idle's
+	// event (the rider and the horse), but each game's engine seats a rider itself (Riding; NpcRules::MountEvent), so it
+	// is never a pair to say. The rig saw the ride step's mount said as a pair (attacker the horse, victim the rider) and
+	// refused noIdle on the other side. Names that, less a "pa_", start with "horse", or hold "mount" or "dragonrid", and
+	// are no kill move (a kill move's name holds "killmove", whoever it is done from).
+	[[nodiscard]] inline bool MountName(std::string_view a_lower)
+	{
+		if (a_lower.find("killmove") != std::string_view::npos) {
+			return false;
+		}
+		if (a_lower.starts_with("pa_")) {
+			a_lower.remove_prefix(3);
+		}
+		return a_lower.starts_with("horse") || a_lower.find("mount") != std::string_view::npos || a_lower.find("dragonrid") != std::string_view::npos;
+	}
+
 	[[nodiscard]] inline Role RoleOf(std::string_view a_event)
 	{
 		if (a_event.empty() || a_event.size() > Protocol::MAX_EVENT_NAME) {
 			return Role::kNone;
 		}
 		const auto name = Lower(a_event);
+		if (MountName(name)) {
+			return Role::kNone;
+		}
 		if (name == "pairend" || name == "pairedstop" || name == "killmoveend" || name == "pairedend") {
 			return Role::kEnd;
 		}

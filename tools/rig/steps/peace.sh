@@ -292,7 +292,7 @@ peace_creature() {
 # peace_foe <runner>: a wolf the runner's game runs, placed at its stand-in of the other's player; the other's player
 # strikes its copy of it (Firebolt from the console) and the runner's wolf turns on that player's stand-in
 peace_foe() {
-	local g=$1 o label sid wid cid r c0 c1 d0 d1 i on=0 part
+	local g=$1 o label sid wid cid r c0 c1 d0 d1 i on=0 cast=0 part
 	o=$(other "$g"); label="peace foe ($1's wolf, struck by the $o's player)"
 	section "peace: an enemy the $g's game runs turns on the $o's player, who strikes it"
 	sid=$(pc_sid "$g")
@@ -314,18 +314,24 @@ peace_foe() {
 	fi
 	cid=$(pc_found "$(dc "$o" "peace find $PEACE_CREATURE $PEACE_FIND")" id)
 	d0=$(field dupes "$(dc "$o" playerhits)")
+	# The console's Cast takes the source as its third word (instant: the caster a script's Spell.Cast uses); without it
+	# the compiler turns the command away ("Missing parameter", clock.sh step 7) and nothing is cast. The rig cast
+	# none and failed the leg "after 1 hit(s)": with no cast sent the wolf had no reason to turn, a rig fault alone.
 	for ((i = 1; i <= PEACE_FOE_CASTS; i++)); do
-		r=$(dc "$o" "console player.cast $PEACE_FIREBOLT $cid")
+		r=$(dc "$o" "console player.cast $PEACE_FIREBOLT $cid instant")
 		[ "$r" = ran ] || { rig_fault input "$label: the $o's player casts Firebolt at its copy $cid (console: an injected attack)" "the console refused: $r"; break; }
+		cast=$i
 		sleep 1
 		if pc_on_standin "$g"; then on=1; break; fi
 	done
-	[ "$on" = 1 ] || { wait_until "$PEACE_WAIT" pc_on_standin "$g" && on=1; }
+	[ "$on" = 1 ] || [ "$cast" = 0 ] || { wait_until "$PEACE_WAIT" pc_on_standin "$g" && on=1; }
 	c1=$(pc_head "$(dc "$g" peace)")
 	if [ "$on" = 1 ]; then
-		pass "$label: the $g's wolf turns on the $o's stand-in after $i hit(s)" "turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1"), foeAsksLet $(field foeAsksLet "$c0") -> $(field foeAsksLet "$c1")"
+		pass "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1"), foeAsksLet $(field foeAsksLet "$c0") -> $(field foeAsksLet "$c1")"
+	elif [ "$cast" = 0 ]; then
+		say "$label: no Firebolt cast, so nothing to turn the wolf: not judged (the rig fault above)"
 	else
-		fail "$label: the $g's wolf turns on the $o's stand-in after $i hit(s)" "$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND"); turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1") foes=$(field foes "$c1") attackRefused=$(field attackRefused "$c1")"
+		fail "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND"); turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1") foes=$(field foes "$c1") attackRefused=$(field attackRefused "$c1")"
 	fi
 	if pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then pass "$label: the $g's sweep never told it to stop" "calmed=$(field calmed "$c1")"
 	else fail "$label: the $g's sweep never told it to stop" "calmed $(field calmed "$c0") -> $(field calmed "$c1")"; fi
@@ -457,7 +463,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm console FF000900.startcombat FF0008AE") echo 1 > "$FP/forced"; [ "$FP_MODE" = refused ] && fp_inc refused; echo ran ;;
 			"host peace find 00023ABE 3000") [ "$FP_MODE" = nocopy ] && { echo "actor none (no 00023ABE within 3000)"; return; }
 				echo "actor id=FF000950 base=00023ABE dist=200 dead=0 combat=0 target=00000000 targetStandIn=0" ;;
-			"host console player.cast 00012FD0 FF000950") fp_inc struck; [ "$FP_MODE" = calmfoe ] && echo 1 > "$FP/calmed"; [ "$FP_MODE" = dupes ] && echo 1 > "$FP/dupes"; echo ran ;;
+			"host console player.cast 00012FD0 FF000950 instant") fp_inc struck; [ "$FP_MODE" = calmfoe ] && echo 1 > "$FP/calmed"; [ "$FP_MODE" = dupes ] && echo 1 > "$FP/dupes"; echo ran ;;
 			"host playerhits") echo "playerHits active=1 run=00000000 sent=$(cat "$FP/struck") spared=0 unsent=0 heard=0 applied=0 refused=0 dupes=$(cat "$FP/dupes")" ;;
 			"host console"*) echo ran ;;
 			"vm console player.modav health 5000") echo give >> "$FP/health"; echo ran ;;

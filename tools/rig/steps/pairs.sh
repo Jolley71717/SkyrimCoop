@@ -215,10 +215,13 @@ pr_leg() {
 			fail "$label: the $m holds its copy of the victim in the pair" "copyHolds $mc0 -> $(pr_get "$m" copyHolds) holdFull=$(pr_get "$m" holdFull): its runner's states place it during the move"
 		fi
 	fi
-	# 2. played
+	# 2. played: judged only when the mover said one (nothing said is check 1's FAIL; the watcher's 'pairs last' then names an
+	# older pair, the ride step's mount on the rig, and is no finding of this leg)
 	if wait_until "$PAIRS_WAIT" pr_played "$w" "$wp0" "$aside" "npc:$vkey"; then
 		played=1
 		pass "$label: the $w plays it on the actors that show both" "played $wp0 -> $(pr_get "$w" played): $(pr_played_part "$(dc "$w" 'pairs last')" | cut -c1-180)"
+	elif ! pr_rose "$m" said "$ms0"; then
+		say "$label: the $m said no pair, so the $w had none to play: not judged (said $ms0 -> $(pr_get "$m" said); check 1 above)"
 	else
 		fail "$label: the $w plays it on the actors that show both" "played $wp0 -> $(pr_get "$w" played) heard=$(pr_get "$w" heard) refused=$(pr_get "$w" refused) failed=$(pr_get "$w" failed) late=$(pr_get "$w" late); last: $(dc "$w" 'pairs last' | cut -c1-160)"
 	fi

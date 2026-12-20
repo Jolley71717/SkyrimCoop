@@ -289,6 +289,16 @@ namespace NpcRules
 		return a_mode == Mode::kFar && a_alive && a_offRunner > FAR_SNAP;
 	}
 
+	// A spawn's copy is there only while it is mirrored, and taken away once it has not been for SPAWN_LEAVE_AFTER, never
+	// at the first tick it is not: the rig saw a made horse's copy placed and taken away as elsewhere 0.26 s later, then
+	// the VM's own horse made at the same spot was no twin of it (the horse twice in both games). A runner's NPC that
+	// really went elsewhere (a door) or far is let go of a moment later; one back in reach meanwhile keeps its copy.
+	inline constexpr auto SPAWN_LEAVE_AFTER = 2s;
+	[[nodiscard]] inline bool SpawnLeaves(std::optional<Clock::time_point> a_unwantedSince, Clock::time_point a_now)
+	{
+		return a_unwantedSince && a_now - *a_unwantedSince >= SPAWN_LEAVE_AFTER;
+	}
+
 	// A copy the furniture holds (Furniture::Held: not placed by its runner's states) only waiting by the furniture its
 	// runner is in, not in it (its sit state normal: ActorState's word at +8, bits 14-17, as SetSitSleepState +6C2CC0
 	// writes it), stays held only within WAIT_BY_MOST of where its runner is. Farther, it is placed where its runner is
@@ -449,12 +459,16 @@ namespace NpcRules
 	// A graph event of getting on or off a mount, or of riding one (a rider's "HorseEnter", "HorseExit", its mounted
 	// locomotion, a dragon rider's): each game's engine plays those itself as it seats a rider (docs/DESIGN.md, "Riding"),
 	// so a friend's or a runner's are never played again on a stand-in or a copy, which may not be on its mount yet. Names
-	// that start with "horse", or hold "mount" or "dragonrid", in any case.
+	// that, less a paired idle's "pa_" (the rider's "pa_HorseEnter"), start with "horse", or hold "mount" or "dragonrid",
+	// in any case.
 	[[nodiscard]] inline bool MountEvent(std::string_view a_event)
 	{
 		const auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
 		std::string name(a_event.size(), '\0');
 		std::ranges::transform(a_event, name.begin(), lower);
+		if (name.starts_with("pa_")) {
+			name.erase(0, 3);
+		}
 		return name.starts_with("horse") || name.find("mount") != std::string::npos || name.find("dragonrid") != std::string::npos;
 	}
 

@@ -513,7 +513,7 @@ TEST("ride believed: a player's ride only from that player, an NPC's only from i
 
 TEST("ride events: getting on and off and riding are each game's own, never played again on a stand-in or a copy")
 {
-	for (const auto name : { "HorseEnter", "horseExit", "HORSELOCOMOTION", "MountedCombatStart", "dismount", "DragonRidingStart", "DragonMount" }) {
+	for (const auto name : { "HorseEnter", "horseExit", "HORSELOCOMOTION", "MountedCombatStart", "dismount", "DragonRidingStart", "DragonMount", "pa_HorseEnter", "PA_HORSEEXIT" }) {
 		CHECK(NpcRules::MountEvent(name));
 		CHECK(!NpcRules::Replayed(name));
 	}

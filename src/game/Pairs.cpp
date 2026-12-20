@@ -244,6 +244,15 @@ namespace Pairs
 			return true;
 		}
 
+		// A pair of ours not said, and why: the first few logged (the counts in `pairs` say how many).
+		std::uint64_t notSaidTold = 0;
+		void NotSaid(RE::Actor* a_actor, std::string_view a_event, How a_how, std::string_view a_why)
+		{
+			if (++notSaidTold <= 20) {
+				logs::info("Pairs: {:08X}'s {} not said ({}): {}", a_actor->GetFormID(), a_event.empty() ? "-" : a_event, a_how == How::kFlag ? "by its flag" : "by its event", a_why);
+			}
+		}
+
 		// a_actor (ours) began a pair, by a_event: said, with its partner as the session names it.
 		void Say(RE::Actor* a_actor, const Side& a_side, std::string_view a_event, How a_how, Clock::time_point a_now)
 		{
@@ -251,6 +260,7 @@ namespace Pairs
 			const auto partner = PartnerOf(a_actor);
 			if (!partner) {
 				++counts.noPartner;
+				NotSaid(a_actor, a_event, a_how, "no partner: its process has no target");
 				return;
 			}
 			const bool kill = a_actor->IsInKillMove() || partner->IsInKillMove() || PairRules::Lower(a_event).find("killmove") != std::string::npos;
@@ -259,6 +269,7 @@ namespace Pairs
 			if (kill && Allies::Between(a_actor, partner.get())) {
 				// Ours on a friend's companion: friendly fire is off. It dies neither here (NpcSync's kill hook) nor there.
 				++counts.alliesSpared;
+				NotSaid(a_actor, a_event, a_how, "a friend's companion");
 				return;
 			}
 			Side victim;
@@ -267,11 +278,13 @@ namespace Pairs
 			} else if (RemotePlayers::PlayerOf(partner.get()) != 0) {
 				// A friend's stand-in: no actor here fights one (StandInPeace), so none begins a pair on one.
 				++counts.victimStandIn;
+				NotSaid(a_actor, a_event, a_how, "its partner is a friend's stand-in");
 				return;
 			} else if (const auto key = NpcSync::KeyOf(partner.get())) {
 				victim.npc = *key;
 			} else {
 				++counts.unshared;  // an actor the session does not share (a quest's, made as it ran)
+				NotSaid(a_actor, a_event, a_how, std::format("its partner {:08X} is not shared", partner->GetFormID()));
 				return;
 			}
 			Protocol::Pair pair{ .attacker = a_side, .victim = victim, .sentMs = Protocol::SentMs(a_now), .event = std::string{ a_event } };
@@ -291,6 +304,7 @@ namespace Pairs
 			pair.z = at.z;
 			pair.heading = a_actor->GetAngleZ();
 			if (!Protocol::PairHolds(pair)) {
+				NotSaid(a_actor, a_event, a_how, "the pair does not hold (Protocol::PairHolds)");
 				return;
 			}
 			if (outbox.Say(pair, a_now)) {
@@ -382,12 +396,15 @@ namespace Pairs
 					break;
 				case PairRules::ByFlag::kAmbiguous:
 					++counts.ambiguous;
+					NotSaid(actor.get(), own.event, How::kFlag, "ambiguous: its partner's last idle is a pair's too");
 					break;
 				case PairRules::ByFlag::kNotPaired:
 					++counts.notPaired;
+					NotSaid(actor.get(), own.event, How::kFlag, std::format("its last idle {:08X} is no pair's attacker idle", own.idle));
 					break;
 				case PairRules::ByFlag::kStale:
 					++counts.stale;
+					NotSaid(actor.get(), own.event, How::kFlag, std::format("its last idle {:08X} is not fresh (the same since its flag was last down)", own.idle));
 					break;
 				case PairRules::ByFlag::kHeld:
 					++counts.heldNotSaid;

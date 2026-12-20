@@ -310,7 +310,7 @@ sg_landed() {
 # stagger_block_way <mover> <watcher>: B, a person the mover runs set on the mover's player, swinging at it on demand
 # (the console's SendAnimEvent) while it holds its shield up; the blocked hit's reaction plays in the watcher's game
 stagger_block_way() {
-	local m=$1 w=$2 label="stagger (the $1 blocks)" rl cl n0 p0 h0 i r swung=0
+	local m=$1 w=$2 label="stagger (the $1 blocks)" rl cl n0 p0 h0 i r swung=0 unready=0
 	section "stagger: the $m's player blocks a person its game runs: the $w plays the blocked hit"
 	sg_pick "$m" "$w" "$label" || return 0
 	rl=$COMBAT_R; cl=$COMBAT_W
@@ -328,7 +328,16 @@ stagger_block_way() {
 	fi
 	n0=$(sg_get "$m" notCopies); p0=$(sg_get "$w" playedHere); h0=$(act_own_field "$m" heard); SG_GOT=""
 	for ((i = 1; i <= STAGGER_BLOCK_TRIES; i++)); do
-		sg_swing_ready "$m" "$rl" || { dm_near "$m" "$rl"; wait_until "$STAGGER_SWING_WAIT" sg_swing_ready "$m" "$rl"; }
+		# A swing is sent only with the person ready (armed, fighting our player, within reach): one sent from thousands
+		# of units off (a walk-up that stuck, the set-up's) can land on no block, and is no finding.
+		if ! sg_swing_ready "$m" "$rl"; then
+			dm_near "$m" "$rl"
+			if ! wait_until "$STAGGER_SWING_WAIT" sg_swing_ready "$m" "$rl"; then
+				say "$label: set-up: $rl not ready to swing (swing $i of $STAGGER_BLOCK_TRIES; $SG_READY): not sent"
+				unready=$((unready + 1))
+				continue
+			fi
+		fi
 		act_press "$m" "trigger l 1 $STAGGER_BLOCK_MS"
 		sleep 1
 		r=$(dc "$m" "console $rl.SendAnimEvent $STAGGER_SWING_EVENT")
@@ -347,7 +356,9 @@ stagger_block_way() {
 		else
 			fail "$label: B1 the $w plays the blocked hit's reaction" "$SG_GOT; the $w's playedHere $p0 -> $(sg_get "$w" playedHere) in $STAGGER_WAIT s"
 		fi
-	elif [ "$swung" -gt 0 ]; then
+	elif [ "$swung" -eq 0 ]; then
+		[ "$unready" -gt 0 ] && rig_setup state "$label: $rl ready to swing at the $m's player for each swing (set-up)" "none of $STAGGER_BLOCK_TRIES sent: $SG_READY (within $STAGGER_SWING_REACH u wanted)"
+	else
 		fail "$label: a forced swing lands on the $m's block" "$swung swing(s) sent with it ready ($SG_READY): no block hit nor recoil (notCopies $n0 -> $(sg_get "$m" notCopies), heard $h0 -> $(act_own_field "$m" heard), last=$(act_own_field "$m" last)); its health $(act_own_field "$m" hp)"
 	fi
 	dc "$m" "console $rl.removeitem $STAGGER_SWORD 1" >/dev/null

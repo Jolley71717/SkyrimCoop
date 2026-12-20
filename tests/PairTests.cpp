@@ -328,6 +328,11 @@ TEST("pair rules: an event's part in a pair, in any case: the idle's own, the vi
 		{ "KillMoveEnd", Role::kEnd },
 		{ "weaponSwing", Role::kNone },
 		{ "IdleChairSitting", Role::kNone },
+		{ "pa_HorseEnter", Role::kNone },  // getting on a horse: the rider's and the horse's, Riding's, never a pair said
+		{ "pa_HorseExit", Role::kNone },
+		{ "PA_HORSEENTERINSTANT", Role::kNone },
+		{ "pa_DragonMountEnter", Role::kNone },
+		{ "pa_HorseKillMoveDecap", Role::kAttacker },  // a kill move done from a horse is still one
 		{ "pa", Role::kNone },
 		{ "", Role::kNone },
 	};
