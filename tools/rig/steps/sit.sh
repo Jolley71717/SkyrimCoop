@@ -61,6 +61,8 @@ SIT_STATION_RANGE=${SIT_STATION_RANGE:-6000}  # u: a crafting station, within th
                                       # forge's grindstone and workbench further; the last run found none within 3000
 SIT_TURNS=${SIT_TURNS:-16}            # short turns of the view to put the crosshair on it (16 x 22 degrees: all round)
 SIT_CELL=${SIT_CELL:-RiverwoodSleepingGiantInn}  # the interior the watcher goes to and back from (Skyrim.esm's)
+SIT_SEAT_CELL=${SIT_SEAT_CELL:-RiverwoodSleepingGiantInn}  # where the players' seat legs are made: chairs and benches a
+                                      # short walk apart, nothing in the way (the station legs stay outside)
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
@@ -390,8 +392,15 @@ sit_npc_way() {
 step_sit() {
 	local w k
 	for w in host vm; do still $w; done
-	sit_way vm host sit
-	sit_way host vm sit
+	# the seat legs in SIT_SEAT_CELL (console placement, said): out in Riverwood the pad's straight walk to a seat stuck
+	# on fences and houses (523 u short of one 950 u off; never reached one in a full round, full-19 at ca6cebd)
+	section "sit: both players to $SIT_SEAT_CELL for the seat legs (console placement, set-up)"
+	if doors_coc "$SIT_SEAT_CELL"; then
+		sit_way vm host sit
+		sit_way host vm sit
+	fi
+	section "sit: both back in $SMOKE_CELL for the station legs (console placement, set-up)"
+	doors_coc "$SMOKE_CELL" || return 0
 	sit_way vm host work
 	sit_way host vm work
 	for k in sit sleep lean work; do
