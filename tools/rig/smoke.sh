@@ -273,6 +273,7 @@ fi
 # --- the run ---------------------------------------------------------------------------------------------------
 if [ $mode = run ]; then
 	rig_guard || exit 2
+	one_smoke || exit 2
 	a_init smoke
 	JOIN_MARK=$A_OUT/joined-once; rm -f "$JOIN_MARK"   # --join url-first: made at the run's first session (steps.sh join_way)
 	a_log_to "$A_OUT/run.log"   # a tee that Ctrl-C does not kill, so the restore still runs and is logged

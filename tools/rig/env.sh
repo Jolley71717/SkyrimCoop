@@ -106,6 +106,16 @@ rig_guard() {
 	if [ "$owner" != "${SKYRIMCOOP_RIG_OWNER:-}" ]; then say "refusing: the rig is held by someone else (or SKYRIMCOOP_RIG_OWNER is not the name you took it with)"; return 1; fi
 	return 0
 }
+# one_smoke: 0 when no other smoke run is alive, and this run is written down as the one (/smoke.pid). A run left behind
+# (its shell gone, still driving a game: 2026-12-20, one sent startcombat every 3 s for 4 h and downed players in later runs)
+# makes the next one refuse at once. The pid is checked against a live smoke.sh, so a stale file never blocks.
+one_smoke() {
+	local f="$STAGE/smoke.pid" p
+	p=$(cat "$f" 2>/dev/null)
+	if [ -n "$p" ] && [ "$p" != $$ ] && kill -0 "$p" 2>/dev/null && tr "\\0" " " < "/proc/$p/cmdline" 2>/dev/null | grep -q "smoke\.sh"; then
+		say "refusing (rig fault): another smoke run is alive (pid $p: $(tr "\\0" " " < "/proc/$p/cmdline" | cut -c1-120)); stop it first (kill -TERM $p)"; return 1; fi
+	echo $$ > "$f"
+}
 # lock_keepalive: rigq.sh frees a lock as stale after 15 minutes when Fallout 4 is down on both machines and its log is idle,
 # which is how every Skyrim run looks to it; touching the lock's folder keeps a Skyrim run's turn. Call it now and then.
 lock_keepalive() { [ -d "$STAGE/rig.lock" ] && touch "$STAGE/rig.lock"; return 0; }
