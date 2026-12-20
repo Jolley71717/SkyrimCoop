@@ -206,12 +206,17 @@ namespace Pairs
 		}
 
 		// The other actor of a pair a_actor is in: its process's target, else the victim the engine marked as its kill move's.
+		// The process's target (AIProcess +0x114) is a handle to any reference, not only an actor: an NPC at a furniture
+		// has the furniture. CommonLib's Actor::LookupByHandle casts what it finds unchecked, and reading such a "partner"'s
+		// process crashed the tick (the rig at 12:58, pairs: 000D2C52, no actor, read as one).
 		RE::NiPointer<RE::Actor> PartnerOf(RE::Actor* a_actor)
 		{
 			const auto process = a_actor ? a_actor->GetActorRuntimeData().currentProcess : nullptr;
 			if (process && process->target != 0) {
-				if (auto partner = RE::Actor::LookupByHandle(process->target); partner && partner.get() != a_actor) {
-					return partner;
+				if (const auto ref = RE::TESObjectREFR::LookupByHandle(process->target)) {
+					if (const auto partner = ref->As<RE::Actor>(); partner && partner != a_actor) {
+						return RE::NiPointer<RE::Actor>{ partner };
+					}
 				}
 			}
 			return a_actor ? MarkedVictimOf(a_actor) : RE::NiPointer<RE::Actor>{};
