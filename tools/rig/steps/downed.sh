@@ -328,7 +328,7 @@ downed_help_way() {
 		pass "$label: H1 the $w helps the $m's player up" "helpsSent $ws0 -> $(dn_get "$w" helpsSent), the friend's $wfs0 -> $(dn_fget "$w" "$mid" helpsSent)"
 		dn_logged "$w" "Downed: our player helps player $mid up" || fail "$label: H1 the $w's log says it helped" "no \"our player helps player $mid up\" since the mark"
 	else
-		fail "$label: H1 the $w helps the $m's player up" "helpsSent $ws0 -> $(dn_get "$w" helpsSent) after $DOWNED_HELP_WAIT s, $(dn_apart "$w") u from it: $(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-160)"
+		fail "$label: H1 the $w helps the $m's player up" "helpsSent $ws0 -> $(dn_get "$w" helpsSent) after $DOWNED_HELP_WAIT s, $(dn_apart "$w") u from it: $(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-300); its last stop: $(log_since_mark "$w" "Downed: our player's help of player $mid stopped" | tail -1 | sed "s/.*stopped before it was sent //" | cut -c1-200)"
 	fi
 	if wait_until "$DOWNED_WAIT" dn_rose "$m" helpsIn "$hi0" && dn_rose "$m" helped "$hp0"; then
 		pass "$label: H2 the $m heard the help" "helpsIn $hi0 -> $(dn_get "$m" helpsIn), helped $hp0 -> $(dn_get "$m" helped)"

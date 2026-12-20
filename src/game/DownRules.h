@@ -385,11 +385,13 @@ namespace DownRules
 		// True: send a help now.
 		bool Frame(bool a_waits, bool a_able, std::optional<float> a_distance, Clock::time_point a_now)
 		{
-			if (!a_waits) {
-				nearSince.reset();
-				return false;
-			}
-			if (!a_able || !a_distance || *a_distance > HELP_RANGE) {
+			const Off off = !a_waits ? Off::kNotWaiting : !a_able ? Off::kUnable : !a_distance ? Off::kNoStandIn : *a_distance > HELP_RANGE ? Off::kFar : Off::kNone;
+			if (off != Off::kNone) {
+				if (nearSince) {
+					// an approach that ended before its help: why (the rig read approaches=10 helpsSent=0, the cause unsaid)
+					ended = off;
+					++endedBy[static_cast<std::size_t>(off)];
+				}
 				nearSince.reset();
 				return false;
 			}
@@ -405,6 +407,25 @@ namespace DownRules
 			return true;
 		}
 
+		// Why an approach ends before its help (Frame): kNone, none ended.
+		enum class Off : std::uint8_t
+		{
+			kNone,
+			kNotWaiting,  // the friend no longer waits (helped, up, dead)
+			kUnable,      // our player down, dead, in a menu or out of the world
+			kNoStandIn,   // no stand-in of them here (taken away)
+			kFar,         // past HELP_RANGE
+		};
+		static constexpr std::size_t OFF_COUNT = 5;
+		[[nodiscard]] static constexpr std::string_view OffName(Off a_off)
+		{
+			constexpr std::string_view names[OFF_COUNT] = { "none", "notWaiting", "unable", "noStandIn", "far" };
+			return names[static_cast<std::size_t>(a_off)];
+		}
+		// The last approach's end (kNone: none ended since it was read), taken once.
+		[[nodiscard]] Off TakeEnded() { return std::exchange(ended, Off::kNone); }
+		[[nodiscard]] std::uint64_t EndedBy(Off a_off) const { return endedBy[static_cast<std::size_t>(a_off)]; }
+
 		// Whether our player is within reach and the help is under way (for the notice).
 		[[nodiscard]] bool Helping() const { return nearSince.has_value(); }
 
@@ -414,6 +435,8 @@ namespace DownRules
 	private:
 		std::optional<Clock::time_point> nearSince;
 		std::optional<Clock::time_point> sentAt;
+		Off                              ended = Off::kNone;
+		std::uint64_t                    endedBy[OFF_COUNT]{};
 	};
 
 	// ---- a downed friend's stand-in ----

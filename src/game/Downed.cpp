@@ -207,6 +207,28 @@ namespace Downed
 		void Friends(RE::PlayerCharacter* a_player, const DownRules::Facts& a_ours, const SendFn& a_send, Clock::time_point a_now)
 		{
 			const bool able = !a_ours.down && !a_ours.dead && !a_ours.paused && LocalPlayer::InWorld();
+			// Where our player is, as a state says it (LocalPlayer::Read, which is not called here: it keeps the speed it sends).
+			std::uint32_t ourCell = 0;
+			std::uint32_t ourWorld = 0;
+			if (const auto cell = a_player->GetParentCell()) {
+				if (cell->IsInteriorCell()) {
+					ourCell = cell->GetFormID();
+				} else if (const auto world = a_player->GetWorldspace()) {
+					ourWorld = world->GetFormID();
+				} else {
+					ourCell = cell->GetFormID();
+				}
+			}
+			const auto ourAt = a_player->GetPosition();
+			const auto friendsNow = RemotePlayers::Friends();
+			const auto StateOf = [&](std::uint32_t a_id) -> std::optional<Protocol::PlayerState> {
+				for (const auto& one : friendsNow) {
+					if (one.id == a_id) {
+						return one.state;
+					}
+				}
+				return std::nullopt;
+			};
 			for (auto& [id, f] : friends) {
 				const auto standIn = RemotePlayers::StandInOf(id);
 				const bool onGround = f.said != DownRules::Said::kUp;
@@ -227,9 +249,21 @@ namespace Downed
 				case DownRules::Kneel::kNothing:
 					break;
 				}
+				// From where they lie: their stand-in here, or their own newest state where we are (the stand-in may be taken
+				// away and placed again meanwhile, or stand off from where they are), the nearer of the two.
 				std::optional<float> distance;
+				std::optional<float> toStandIn;
+				std::optional<float> toState;
 				if (standIn) {
-					distance = a_player->GetPosition().GetDistance(standIn->GetPosition());
+					toStandIn = a_player->GetPosition().GetDistance(standIn->GetPosition());
+				}
+				if (const auto at = StateOf(id); at && (ourCell != 0 || ourWorld != 0) && at->cell == ourCell && at->worldspace == ourWorld) {
+					toState = std::hypot(at->x - ourAt.x, at->y - ourAt.y, at->z - ourAt.z);
+				}
+				if (toStandIn && toState) {
+					distance = std::min(*toStandIn, *toState);
+				} else {
+					distance = toStandIn ? toStandIn : toState;
 				}
 				const bool waits = f.said == DownRules::Said::kWaiting;
 				if (f.helper.Frame(waits, able, distance, a_now) && a_send) {
@@ -237,6 +271,12 @@ namespace Downed
 					++helpsSent;
 					logs::info("Downed: our player helps player {} up ({:.0f} u from them)", id, distance.value_or(-1.0f));
 					Show(Text::Format("down.helped_them", { { "player", NameOf(id) } }));
+				}
+				if (const auto off = f.helper.TakeEnded(); off != DownRules::Helper::Off::kNone) {
+					logs::info("Downed: our player's help of player {} stopped before it was sent ({}): {:.0f} u from its stand-in {:08X}, {:.0f} u from their state, "
+							   "down={} dead={} paused={} inWorld={}",
+						id, DownRules::Helper::OffName(off), toStandIn.value_or(-1.0f), standIn ? standIn->GetFormID() : 0, toState.value_or(-1.0f), a_ours.down ? 1 : 0,
+						a_ours.dead ? 1 : 0, a_ours.paused ? 1 : 0, LocalPlayer::InWorld() ? 1 : 0);
 				}
 				if (waits && f.helper.Helping() && !f.toldHelping) {
 					f.toldHelping = true;
@@ -367,8 +407,11 @@ namespace Downed
 			out += std::format(" health={:.1f} max={:.1f}", values->GetActorValue(RE::ActorValue::kHealth), player->GetActorValueMax(RE::ActorValue::kHealth));
 		}
 		for (const auto& [id, f] : friends) {
-			out += std::format(" | friend player={} said={} secondsLeft={} kneeling={} approaches={} helpsSent={} kneelTurnedAway={}", id, DownRules::SaidName(f.said),
-				f.secondsLeft, f.kneel.Kneeling() ? 1 : 0, f.helper.approaches, f.helper.sent, f.kneel.turnedAway);
+			out += std::format(" | friend player={} said={} secondsLeft={} kneeling={} approaches={} helpsSent={} kneelTurnedAway={}"
+							   " endedFar={} endedNoStandIn={} endedUnable={} endedNotWaiting={}",
+				id, DownRules::SaidName(f.said), f.secondsLeft, f.kneel.Kneeling() ? 1 : 0, f.helper.approaches, f.helper.sent, f.kneel.turnedAway,
+				f.helper.EndedBy(DownRules::Helper::Off::kFar), f.helper.EndedBy(DownRules::Helper::Off::kNoStandIn), f.helper.EndedBy(DownRules::Helper::Off::kUnable),
+				f.helper.EndedBy(DownRules::Helper::Off::kNotWaiting));
 		}
 		return out;
 	}

@@ -606,6 +606,33 @@ TEST("downed helper: near a friend who waits for 2 s is a help, not again for 3 
 	CHECK(never.sent == 0u);
 }
 
+TEST("downed helper: an approach that ends before its help says why, once")
+{
+	using Off = DownRules::Helper::Off;
+	DownRules::Helper helper;
+	const auto        t = Steady::now();
+	CHECK(helper.TakeEnded() == Off::kNone);
+	CHECK(!helper.Frame(true, true, 200.0f, t));
+	CHECK(!helper.Frame(true, true, std::nullopt, t + 1s));  // the stand-in taken away
+	CHECK(helper.TakeEnded() == Off::kNoStandIn);
+	CHECK(helper.TakeEnded() == Off::kNone);
+	CHECK(!helper.Frame(true, true, std::nullopt, t + 1500ms));  // no approach to end
+	CHECK(helper.TakeEnded() == Off::kNone);
+	CHECK(!helper.Frame(true, true, 200.0f, t + 2s));
+	CHECK(!helper.Frame(true, false, 200.0f, t + 3s));
+	CHECK(helper.TakeEnded() == Off::kUnable);
+	CHECK(!helper.Frame(true, true, 200.0f, t + 4s));
+	CHECK(!helper.Frame(true, true, 400.0f, t + 5s));
+	CHECK(!helper.Frame(true, true, 200.0f, t + 6s));
+	CHECK(!helper.Frame(false, true, 200.0f, t + 7s));
+	CHECK(helper.approaches == 4u);
+	CHECK(helper.EndedBy(Off::kFar) == 1u);
+	CHECK(helper.EndedBy(Off::kNoStandIn) == 1u);
+	CHECK(helper.EndedBy(Off::kUnable) == 1u);
+	CHECK(helper.EndedBy(Off::kNotWaiting) == 1u);
+	CHECK(DownRules::Helper::OffName(Off::kFar) == "far");
+}
+
 // ---- a downed friend's stand-in ----
 
 TEST("downed stand-in: kneels while its friend is down and gets up with them; a new stand-in is asked again; a refusal retried 5 times")
