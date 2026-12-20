@@ -288,7 +288,7 @@ dn_moves() {
 			return 0
 		fi
 	done
-	fail "$label: H7 its pad moves the $who's player again" "two walks moved it:$moved (at least $((DOWNED_MOVE / 2)) wanted; where: $(dc "$who" where | cut -c1-160); its pad: $(dc "$who" pad | cut -c1-200); downed: $(dn_top "$(dc "$who" downed)" | cut -c1-260)"
+	fail "$label: H7 its pad moves the $who's player again" "two walks moved it:$moved (at least $((DOWNED_MOVE / 2)) wanted; where: $(dc "$who" where | cut -c1-160); its pad: $(dc "$who" pad | cut -c1-200); downed: $(dn_top "$(dc "$who" downed)" | cut -c1-900)"
 }
 
 # downed_help_way <mover> <watcher>: the mover's player down, the watcher's walks up and helps it up. 0 when the down
