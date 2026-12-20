@@ -259,7 +259,7 @@ kn_leg() {
 	if wait_until "$KNOCKS_UP_WAIT" kn_up "$m" "$mu0" "$w" "$wu0" "$played"; then
 		pass "$label: the $m says it up and the $w hears it" "saidUp $mu0 -> $(kn_get "$m" saidUp), the $w's upHeard $wu0 -> $(kn_get "$w" upHeard)"
 	else
-		fail "$label: the $m says it up and the $w hears it" "saidUp $mu0 -> $(kn_get "$m" saidUp), the $w's upHeard $wu0 -> $(kn_get "$w" upHeard) upUnknown=$(kn_get "$w" upUnknown) after $KNOCKS_UP_WAIT s"
+		fail "$label: the $m says it up and the $w hears it" "saidUp $mu0 -> $(kn_get "$m" saidUp), the $w's upHeard $wu0 -> $(kn_get "$w" upHeard) upUnknown=$(kn_get "$w" upUnknown) after $KNOCKS_UP_WAIT s; the $m's: $(dc "$m" "knocks state $ml" | cut -c1-260)"
 	fi
 	# 7. let go
 	if [ "$played" = 1 ]; then

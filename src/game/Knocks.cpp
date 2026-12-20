@@ -818,9 +818,13 @@ namespace Knocks
 			                  actor->IsOnMount()    ? "mount" :
 			                  sitting               ? "sitting" :
 			                                          "none";
-			return std::format("state id={:08X} knock={} phase={} resting={} paralysis={:.1f} dead={} held={} kept={} askKept={} quiet={} askUpOwed={} busy={} at=({:.0f},{:.0f},{:.0f})",
+			// ragdoll: in the engine's ragdoll now; saidDown: a down of ours said and its up not yet (Watch: its knock state
+			// has not left down; the engine's GetUpStart handler, +7CEAD0, sets it to 6, getting up, its GetUpEnd's,
+			// +7CEC80, to 0). Why an up of ours is never said.
+			return std::format("state id={:08X} knock={} phase={} resting={} paralysis={:.1f} dead={} held={} kept={} askKept={} quiet={} askUpOwed={} busy={} ragdoll={} saidDown={} at=({:.0f},{:.0f},{:.0f})",
 				actor->GetFormID(), state, KnockRules::NameOf(KnockRules::PhaseOf(state)), KnockRules::Resting(state) ? 1 : 0, ParalysisOf(actor), actor->IsDead() ? 1 : 0,
-				hold ? 1 : 0, hold && hold->kept ? 1 : 0, keptForAsk ? 1 : 0, quiet.Has(actor->GetFormID()) ? 1 : 0, hold && hold->askUpOwed ? 1 : 0, busy, at.x, at.y, at.z);
+				hold ? 1 : 0, hold && hold->kept ? 1 : 0, keptForAsk ? 1 : 0, quiet.Has(actor->GetFormID()) ? 1 : 0, hold && hold->askUpOwed ? 1 : 0, busy,
+				actor->IsInRagdollState() ? 1 : 0, Knocks::ours.Down(actor->GetFormID()) ? 1 : 0, at.x, at.y, at.z);
 		}
 
 		// `knocks push <local> <magnitude> [<from local>]`: the rig's set-up (an injected push).

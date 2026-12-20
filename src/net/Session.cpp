@@ -972,6 +972,34 @@ namespace Session
 		return role != Role::kNone;
 	}
 
+	// What a form id is in this game, for the rig to check the ids it uses: its type, its name, and for a spell (or any
+	// magic item) each effect's base, archetype (EffectArchetypes: 21 paralysis) and actor value (number), "paralysis=1"
+	// when one is the engine's paralysis.
+	std::string FormHere(std::uint32_t a_id)
+	{
+		const auto form = RE::TESForm::LookupByID(a_id);
+		if (!form) {
+			return " here=none";
+		}
+		const char* name = form->GetName();
+		std::string out = std::format(" here={} name=\"{}\"", RE::FormTypeToString(form->GetFormType()), name ? name : "");
+		if (const auto magic = form->As<RE::MagicItem>()) {
+			bool        paralysis = false;
+			std::string effects;
+			for (const auto effect : magic->effects) {
+				const auto base = effect ? effect->baseEffect : nullptr;
+				if (!base) {
+					continue;
+				}
+				const auto archetype = base->GetArchetype();
+				paralysis = paralysis || archetype == RE::EffectSetting::Archetype::kParalysis;
+				effects += std::format("{}{:08X}:{}:{}", effects.empty() ? "" : ",", base->GetFormID(), std::to_underlying(archetype), std::to_underlying(base->data.primaryAV));
+			}
+			out += std::format(" effects={} paralysis={}", effects.empty() ? "none" : effects, paralysis ? 1 : 0);
+		}
+		return out;
+	}
+
 	std::string Forms(std::string_view a_args)
 	{
 		const auto query = FormsCommand::Parse(a_args);
@@ -985,7 +1013,7 @@ namespace Session
 				tableSize, ourOrder.empty() ? 0 : FormIds::Table::Of(ourOrder).Size(), forms.OursOnly(), forms.SessionsOnly(), formsTranslated, formsSkipped,
 				formsPlaceless, skippedPlugins.Count());
 		case FormsCommand::Kind::kId:
-			return FormsCommand::DescribeId(forms, ours(), query.number);
+			return FormsCommand::DescribeId(forms, ours(), query.number) + FormHere(query.number);
 		case FormsCommand::Kind::kFind:
 			return FormsCommand::DescribeFind(ours(), query.plugin, query.number);
 		case FormsCommand::Kind::kPlace:
