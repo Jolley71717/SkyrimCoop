@@ -259,7 +259,16 @@ dm_kept() {
 		# here has no actor (at=none local=00000000), and the other side says fought=0. The last run's did so at once.
 		one=$(_combat_one "$1" "$2")
 		if [ "$(combat_one "$one" at)" = none ]; then why="the $1 no longer has it loaded: let go as it left its loaded world, the $(other "$1")'s game took it"
-		else why="it changed hands (the other player's fight took it over)"; fi
+		else
+			# Taken by the other player's fight: the runner's player fights it again (set-up, said) and its fight claim takes
+			# it back (NpcBook), so one lost deed does not lose every deed after it. The c221218 run lost 12 that way.
+			dc "$1" "console $2.startcombat player" >/dev/null
+			if wait_until "${DAMAGE_RECLAIM:-15}" _dm_runs "$1" "$2"; then
+				say "$3: set-up (console): the $1's player fights its NPC $2 again and the $1 runs it again (the other's fight had taken it)"
+				return 0
+			fi
+			why="it changed hands (the other player's fight took it over), and the $1's fight did not take it back in ${DAMAGE_RECLAIM:-15} s"
+		fi
 		rig_fault state "$3: the $1 still runs its NPC" "$why: $(cut -c1-160 <<<"$one"); the other side: $(_combat_one "$(other "$1")" "${DM_KEY:-$2}" | grep -o 'owner=[^ ]*\|role=[^ ]*\|combat=[^ ]*\|targetsUs=[^ ]*\|fought=[^ ]*' | tr '\n' ' ')"
 		return 1
 	fi
