@@ -57,6 +57,7 @@ namespace QuestSync
 
 		std::uint32_t                  ourId = 0;
 		bool                           host = false;
+		std::uint32_t                  runsFrom = 0;  // the player whose runs this friend's game hears (the host's)
 		QuestRules::View               view;
 		QuestRules::Maker              maker;
 		QuestRules::MoveGuard          guard;
@@ -115,6 +116,8 @@ namespace QuestSync
 			std::uint64_t farHeld = 0;     // ... said by a friend not near at its step: held (each once)
 			std::uint64_t farLeft = 0;     // ... held, and given up when that friend left (counted in farPast too)
 			std::uint64_t farWaited = 0;   // ... held, and given up after FAR_WAIT (counted in farPast too)
+			std::uint64_t startsHeldFar = 0;    // runs whose start here waited: start-up stage moves the player, host far
+			std::uint64_t startsFarGaveUp = 0;  // ... given up after START_FAR_WAIT with the host still far
 			std::uint64_t passed = 0;      // ... a stage below the current one of a quest started here: not set again
 			std::uint64_t notStarted = 0;  // ... an objective or end of a quest not started here
 			std::uint64_t stopped = 0;     // ... of a quest this game stopped part way without ending: not started again
@@ -374,7 +377,9 @@ namespace QuestSync
 		// The quest runs: enabled, its start done (not under way, no promotion task).
 		bool Running(RE::TESQuest* a_quest) { return a_quest->IsEnabled() && !a_quest->IsStarting() && !StartUnderWay(a_quest); }
 
-		QuestRunRules::Here HereRun(RE::TESQuest* a_quest)
+		// a_hostNear: the host is near ours (as the run's word comes: near lately), for a start whose start-up stage moves
+		// the player (QuestRunRules::START_FAR_WAIT).
+		QuestRunRules::Here HereRun(RE::TESQuest* a_quest, bool a_hostNear)
 		{
 			QuestRunRules::Here here;
 			if (!a_quest) {
@@ -382,6 +387,11 @@ namespace QuestSync
 			}
 			const auto cls = ClassOf(a_quest);
 			here.exists = true;
+			// the quest's start-up stage is a row that moves the player (the scan's rows: StageRule::startUp), whichever
+			// stage it is; a start here runs it on our player, so it waits for the host as that stage would
+			const auto startUp = QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, EditorId(a_quest));
+			here.startUpMoves = startUp && startUp->verdict == QuestRules::StageVerdict::kMoves;
+			here.hostNear = a_hostNear;
 			here.shared = cls == Class::kShared;
 			here.radiant = cls == Class::kRadiant;
 			here.starting = a_quest->IsEnabled() && (a_quest->IsStarting() || StartUnderWay(a_quest));
@@ -1066,6 +1076,13 @@ namespace QuestSync
 			return row ? QuestRules::EffectName(row->effect) : "moves the player"sv;
 		}
 
+		// The effect of a quest's start-up stage on the player, for the log.
+		std::string_view StartUpEffectOf(const RE::TESQuest* a_quest)
+		{
+			const auto row = QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, EditorId(a_quest));
+			return row ? QuestRules::EffectName(row->effect) : "moves the player"sv;
+		}
+
 		// What this game reads of one thing the session says (QuestRules::Judge).
 		QuestRules::Here Look(const Entry& a_entry, std::uint32_t a_reporter)
 		{
@@ -1537,6 +1554,7 @@ namespace QuestSync
 	{
 		ourId = a_playerId;
 		host = a_host;
+		runsFrom = 0;
 		view.ClearAll();
 		Forget();
 		if (a_host) {
@@ -1688,9 +1706,22 @@ namespace QuestSync
 		} else {
 			for (const auto id : follower.Quests()) {
 				const auto quest = QuestOf(id);
-				switch (follower.Due(id, HereRun(quest), now, maker.Has(id))) {
+				switch (follower.Due(id, HereRun(quest, Near(runsFrom)), now, maker.Has(id))) {
 				case QuestRunRules::Act::kStart:
 					StartForRun(quest, now);
+					break;
+				case QuestRunRules::Act::kHeldFar:
+					++counts.startsHeldFar;
+					logs::info("Quests: {}: the host's run {} is not started here yet: its start-up stage {} and player {} was not near ours as the run "
+							   "came; started if they come near, given up after {} s (its stages wait with it)",
+						QuestName(id), follower.RunOf(id), quest ? StartUpEffectOf(quest) : "moves the player"sv, runsFrom,
+						QuestRunRules::START_FAR_WAIT.count());
+					break;
+				case QuestRunRules::Act::kFarGiveUp:
+					++counts.startsFarGaveUp;
+					logs::info("Quests: {}: the host's run {} given up here: player {} was not near ours for {} s, so its start-up stage ({}) is not run here; "
+							   "its stages are judged as they come, and it is started still if they come near while it is on",
+						QuestName(id), follower.RunOf(id), runsFrom, QuestRunRules::START_FAR_WAIT.count(), quest ? StartUpEffectOf(quest) : "moves the player"sv);
 					break;
 				case QuestRunRules::Act::kStarted:
 					RestoreRecords(id);
@@ -1987,7 +2018,11 @@ namespace QuestSync
 		}
 		const auto now = Clock::now();
 		const auto quest = QuestOf(a_run.questId);
-		const auto here = HereRun(quest);
+		if (a_run.playerId != 0) {
+			runsFrom = a_run.playerId;  // the host's (the server says whose run it passes on)
+		}
+		// near as the word came: the host's step that started the quest may have moved its stand-in already
+		const auto here = HereRun(quest, NearLately(runsFrom, now));
 		const bool forget = follower.Hear(a_run, here, now);
 		if (forget) {
 			ForgetQuest(a_run.questId);
@@ -2093,6 +2128,7 @@ namespace QuestSync
 	{
 		ourId = 0;
 		host = false;
+		runsFrom = 0;
 		view.ClearAll();
 		friends.clear();
 		Forget();
@@ -2205,16 +2241,18 @@ namespace QuestSync
 			const auto c = follower.CountsOf(id);
 			return std::format("quest={} id={:08X} class={} role=friend run={} phase={} heard={} here={} running={} same={} refSame={} locSame={} force={} locsApart={} "
 							   "matched={} runtime={} unknown={} unread={} extra={} locations={} wasOurs={} startedHere={} atStart={} locAtStart={} noneAtStart={} "
-							   "ownAtStart={} notLoadedAtStart={} missed={} later={} notLoaded={} locApart={} retries={} restarted={} startUnderWay={}",
+							   "ownAtStart={} notLoadedAtStart={} missed={} later={} notLoaded={} locApart={} retries={} restarted={} startUnderWay={} startHeldFar={} startFarGaveUp={}",
 				QuestName(id), id, cls, follower.RunOf(id), phase ? QuestRunRules::PhaseName(*phase) : "none", said ? QuestRunRules::Describe(*said) : "-"s, here,
 				Running(quest) ? 1 : 0, said && compare.Same() ? 1 : 0, said && compare.RefsSame() ? 1 : 0, said && compare.LocsSame() ? 1 : 0, compare.force.size(),
 				compare.locs.size(), compare.same,
 				compare.runtime, compare.unknown, compare.unread, compare.extra, locations, follower.WasOurs(id) ? 1 : 0, c.startedHere ? 1 : 0, c.start.refs, c.start.locs,
-				c.start.nones, c.start.own, c.start.notLoaded, c.missed, c.later, c.notLoaded, c.locApart, c.retries, c.restarted ? 1 : 0, StartUnderWay(quest) ? 1 : 0);
+				c.start.nones, c.start.own, c.start.notLoaded, c.missed, c.later, c.notLoaded, c.locApart, c.retries, c.restarted ? 1 : 0, StartUnderWay(quest) ? 1 : 0,
+				c.heldFar ? 1 : 0, c.farGaveUp ? 1 : 0);
 		}
 
 		// `quests runpick <radiant|shared> [n] [plain|loc|event]`: the n-th quest of the class (from 0) with an editor ID
-		// that does not run here and has not ended, for the rig's legs:
+		// that does not run here and has not ended, and whose start-up stage has no row that moves the player, for the
+		// rig's legs:
 		// - plain: a reference alias the game fills by its conditions, and no alias (reference or location) that needs the
 		//   Story Manager's event (a quest a console start can begin);
 		// - loc: a location alias the game fills by its conditions (find a matching location: two games may pick apart),
@@ -2242,6 +2280,11 @@ namespace QuestSync
 				const auto quest = known.quest;
 				if (known.cls != want || quest->IsEnabled() || quest->IsCompleted() || Failed(quest) || FormIds::IsRuntime(quest->GetFormID()) ||
 					EditorId(quest).empty()) {
+					continue;
+				}
+				// a start-up stage that moves the player, takes the screen or the controls: its start would do that to the
+				// host's player, and a far friend's start of the run waits for the host (QuestRunRules::START_FAR_WAIT)
+				if (const auto startUp = QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, EditorId(quest)); startUp && startUp->verdict == QuestRules::StageVerdict::kMoves) {
 					continue;
 				}
 				std::size_t refs = 0, byConditions = 0, refEvent = 0, locs = 0, locByConditions = 0, locEvent = 0;
@@ -2289,7 +2332,7 @@ namespace QuestSync
 							   "eventsDropped={} offmain={} norun={} runs={} runsSent={} runsHeard={} runsStarted={} runsAdopted={} runsGaveUp={} forced={} "
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
-							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} startsOffMain={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={}",
+							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} startsOffMain={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
@@ -2307,7 +2350,8 @@ namespace QuestSync
 				locSlot ? std::format("+0x{:X}", LOC_SLOT_BASE + *locSlot * sizeof(std::uintptr_t)) : "none"s, QuestRunRules::LocStateName(locCheck.Now()),
 				locCheck.Held(), locCheck.Samples(), Counted(counts.locUnread), Counted(counts.stopsHeld), Counted(counts.endsSaid), Counted(counts.endedHere),
 				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, Counted(counts.startsOffMain), lastStartThread, lastRun,
-				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)));
+				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)),
+				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp));
 		}
 		if (words[0] == "run" || words[0] == "start") {
 			return RunCommand(words);

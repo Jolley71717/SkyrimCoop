@@ -464,6 +464,93 @@ TEST("quest follower: a run not running here is started with its fills, held unt
 	CHECK(f.Started() == 1);
 }
 
+TEST("quest follower: a run whose start-up stage moves the player waits for the host to be near; started once they are")
+{
+	using QuestRunRules::Act;
+	using QuestRunRules::Phase;
+	QuestRunRules::Follower f;
+	auto                    far = RunsHere();
+	far.startUpMoves = true;
+	f.Hear(Start(0x10, 1), far, T0);
+	f.Hear(Filled(0x10, 1, { Ref(0, 0x50) }), far, T0);
+	CHECK(f.Due(0x10, far, T0) == Act::kHeldFar);  // said once
+	CHECK(f.Due(0x10, far, T0 + 1s) == Act::kNothing);
+	CHECK(f.PhaseOf(0x10) == Phase::kWaiting);
+	CHECK(f.Hold(0x10));  // its stages (the start-up stage's word among them) wait with it
+	CHECK(f.CountsOf(0x10).heldFar);
+	CHECK(f.HeldFar() == 1);
+	// the host comes near before START_FAR_WAIT: started
+	auto near = far;
+	near.hostNear = true;
+	CHECK(f.Due(0x10, near, T0 + 30s) == Act::kStart);
+	CHECK(f.PhaseOf(0x10) == Phase::kStarting);
+	CHECK(!f.CountsOf(0x10).farGaveUp);
+
+	// near as the run's word came (near lately: the host's step may have moved its stand-in since): started as ever
+	f.Hear(Start(0x20, 1), near, T0);
+	f.Hear(Filled(0x20, 1, { Ref(0, 0x50) }), far, T0);
+	CHECK(f.Due(0x20, far, T0 + 31s) == Act::kStart);
+
+	// a start-up stage that moves nobody: started with the host anywhere
+	auto plain = RunsHere();
+	f.Hear(Filled(0x30, 1, { Ref(0, 0x50) }), plain, T0);
+	CHECK(f.Due(0x30, plain, T0 + 32s) == Act::kStart);
+	CHECK(f.HeldFar() == 1);
+}
+
+TEST("quest follower: a start held for a far host is given up after START_FAR_WAIT, and made still if the host comes near while the run is on")
+{
+	using QuestRunRules::Act;
+	using QuestRunRules::Phase;
+	QuestRunRules::Follower f;
+	auto                    far = RunsHere();
+	far.startUpMoves = true;
+	f.Hear(Filled(0x10, 1, { Ref(0, 0x50) }), far, T0);
+	CHECK(f.Due(0x10, far, T0) == Act::kHeldFar);
+	CHECK(f.Due(0x10, far, T0 + QuestRunRules::START_FAR_WAIT - 1s) == Act::kNothing);
+	CHECK(f.Due(0x10, far, T0 + QuestRunRules::START_FAR_WAIT) == Act::kFarGiveUp);
+	CHECK(f.PhaseOf(0x10) == Phase::kGaveUp);
+	CHECK(!f.Hold(0x10));  // its stages are judged one by one now (the start-up row holds them while not started here)
+	CHECK(f.CountsOf(0x10).farGaveUp);
+	CHECK(f.FarGaveUp() == 1);
+	CHECK(f.GaveUp() == 1);
+	// still far: no start, and no second give-up
+	CHECK(f.Due(0x10, far, T0 + 2 * QuestRunRules::START_FAR_WAIT) == Act::kNothing);
+	CHECK(f.Due(0x10, far, T0 + 3 * QuestRunRules::START_FAR_WAIT) == Act::kNothing);
+	CHECK(f.FarGaveUp() == 1);
+	// the host comes near while the run is on: started for it, with the host's references
+	auto near = far;
+	near.hostNear = true;
+	const auto later = T0 + 4 * QuestRunRules::START_FAR_WAIT;
+	CHECK(f.Due(0x10, near, later) == Act::kStart);
+	CHECK(f.PhaseOf(0x10) == Phase::kStarting);
+	near.running = true;
+	CHECK(f.Due(0x10, near, later + 1s) == Act::kStarted);
+	CHECK(f.TakeLate(0x10));  // what was dropped meanwhile is made again (Rewant)
+
+	// fills that came late (the run given up for them first) are held the same way
+	QuestRunRules::Follower g;
+	g.Hear(Start(0x20, 1), far, T0);
+	CHECK(g.Due(0x20, far, T0 + QuestRunRules::START_WAIT) == Act::kGiveUp);
+	g.Hear(Filled(0x20, 1, { Ref(0, 0x50) }), far, T0 + 20s);
+	CHECK(g.Due(0x20, far, T0 + 20s) == Act::kHeldFar);
+	CHECK(g.Due(0x20, far, T0 + 21s) == Act::kNothing);
+	auto nearNow = far;
+	nearNow.hostNear = true;
+	CHECK(g.Due(0x20, nearNow, T0 + 22s) == Act::kStart);
+}
+
+TEST("quest follower: the scan's rows hold a far-held start-up stage's quest (the time-freeze scene of the College's questline)")
+{
+	// a row on a quest's start-up stage that moves the player, takes the screen or the controls is what HereRun reads as
+	// Here::startUpMoves: the rows are the scan's, any quest's, not a list kept here
+	const auto row = QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, "MG04MonkSceneQuest");
+	REQUIRE(row);
+	CHECK(row->verdict == QuestRules::StageVerdict::kMoves);
+	CHECK(row->stage == 0);
+	CHECK(row->startUp);
+}
+
 TEST("quest follower: a run that runs here already is adopted; one already ended here is not started; a quest lacking or not shared is not here")
 {
 	using QuestRunRules::Act;
