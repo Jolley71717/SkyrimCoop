@@ -1,6 +1,8 @@
 #include "net/Session.h"
 
+#include "BugReport.h"
 #include "Config.h"
+#include "CrashWatch.h"
 #include "FormIds.h"
 #include "FormTranslate.h"
 #include "Protocol.h"
@@ -219,6 +221,7 @@ namespace Session
 				.password = Config::Get().password,
 				.identity = Identity::Get(),
 			};
+			BugReport::Note(hello.name, BugReport::Name::kOwn);  // the name the others see us by: taken out of a bug report as <you>
 			// The list only says which plugin differs (the host compares the hash); one that would go on the wire cut
 			// (too many names, or more than MAX_PLUGIN_LIST_BYTES) is left off whole, so the host never names a
 			// difference that is only where the list was cut.
@@ -312,6 +315,7 @@ namespace Session
 			case Protocol::MessageType::kPlayerJoined:
 				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && msg->playerId != playerId) {
 					names[msg->playerId] = msg->name;
+					BugReport::Note(msg->name, BugReport::Name::kPlayer);  // the HUD names them: a bug report never does
 					RemotePlayers::Joined(msg->playerId, msg->name);
 					QuestSync::PlayerJoined(msg->playerId);
 				}
@@ -835,6 +839,8 @@ namespace Session
 
 	void Frame()
 	{
+		CrashWatch::SetSession(role == Role::kHost ? CrashReport::Session::kHosting : role == Role::kFriend ? CrashReport::Session::kJoined : CrashReport::Session::kNone,
+			welcomed ? static_cast<std::uint32_t>(names.size() + 1) : 0);
 		LookForJoin();
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one

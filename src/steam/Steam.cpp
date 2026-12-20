@@ -1,5 +1,7 @@
 #include "steam/Steam.h"
 
+#include "BugReport.h"
+
 #include "Redact.h"
 #include "Text.h"
 
@@ -433,6 +435,7 @@ namespace Steam
 			api->RegisterCallback(&serversBackCallback, SteamApi::kSteamServersConnected);
 			api->InitRelayNetworkAccess(api->utils);
 			setUp = true;
+			BugReport::Note(PersonaName(), BugReport::Name::kOwn);  // taken out of a bug report as <you>
 			const auto overlay = Overlay();
 			logs::info("Steam: ready ({}); {} path, app {}, logged on {}, relay {}, overlay {}{}", Redact::Alias(LocalId()), SteamApi::PathSummary(),
 				api->steamUtils ? api->GetAppID(api->steamUtils) : 0, LoggedOn(), api->GetRelayNetworkStatus(api->utils, nullptr),
@@ -622,6 +625,7 @@ namespace Steam
 			scan.inGame += a_friend.gameId == SKYRIM_SE_APP_ID;
 			if (a_friend.lobby != 0 && scan.hosting.size() < MAX_LISTED) {
 				scan.hosting.push_back({ a_friend.id, a_friend.lobby, a_friend.name });
+				BugReport::Note(a_friend.name, BugReport::Name::kFriend);  // the menu shows it: a bug report never does
 			}
 			// Online friends only, and only with sLogLevel = debug: the join page is the one place this runs.
 			// By alias, never by name, and not what else they play: inSkyrim is what the join page's advice is about.

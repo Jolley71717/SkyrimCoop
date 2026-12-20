@@ -17,6 +17,8 @@ namespace Settings
 	inline constexpr std::uint16_t DEV_CHANNEL_PORT = 7791;
 	// F1, as DirectInput numbers the keyboard's keys (and as the game and the input events do).
 	inline constexpr std::uint32_t MENU_KEY = 0x3B;
+	// iHangSeconds' largest: an hour.
+	inline constexpr std::uint32_t HANG_SECONDS_MAX = 3600;
 
 	struct Values
 	{
@@ -53,6 +55,14 @@ namespace Settings
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
+		// The hang watch (HangWatch.h): a main thread stalled this many seconds (four times that while saving, loading or
+		// on a loading screen) is logged with a short report and a bug report; 0: off. At most HANG_SECONDS_MAX.
+		std::uint32_t hangSeconds = 15;
+		// With a hang's report, a minidump of the game too (large, and full of this PC's paths: never for a public issue).
+		bool hangDump = false;
+		// The crash report (CrashWatch.h): a crash to desktop writes a short report next to the log, and a bug report at
+		// the next start. Off: the plugin puts in no exception filter.
+		bool crashReport = true;
 		// The developer channel (DevChannel.h): test tools on this PC drive the game through it. Off for players.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = DEV_CHANNEL_PORT;
@@ -166,6 +176,20 @@ namespace Settings
 			} else {
 				note("iFollowKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.followKey));
 			}
+		}
+		if (const auto hang = IniFile::GetValue(a_text, "iHangSeconds")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*hang, number) && number <= HANG_SECONDS_MAX) {
+				values.hangSeconds = number;
+			} else {
+				note("iHangSeconds = " + *hang + " is not 0 to " + std::to_string(HANG_SECONDS_MAX) + "; it is " + std::to_string(values.hangSeconds));
+			}
+		}
+		if (const auto dump = IniFile::GetValue(a_text, "bHangDump")) {
+			values.hangDump = detail::ParseBool(*dump, values.hangDump);
+		}
+		if (const auto crash = IniFile::GetValue(a_text, "bCrashReport")) {
+			values.crashReport = detail::ParseBool(*crash, values.crashReport);
 		}
 		if (const auto dev = IniFile::GetValue(a_text, "bDevChannel")) {
 			values.devChannel = detail::ParseBool(*dev, values.devChannel);

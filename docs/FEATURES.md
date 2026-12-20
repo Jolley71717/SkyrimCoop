@@ -372,9 +372,9 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the text files are carried and checked for missing keys; Skyrim's fonts are to be checked for Cyrillic and the East Asian scripts.
 
-**Logs and bug reports.** The mod's log names players as "player N" and masks addresses, so it can be attached to a public bug report.
+**Logs and bug reports.** The mod's log names players as "player N" and masks addresses, so it can be attached to a public bug report. The menu's About page writes a bug report: one text file to attach to a GitHub issue, with the mod's logs, its crash and hang reports, a crash logger's newest crash log, SKSE's log, the load order and the game's and SKSE's versions, with Windows user and PC names, user folders, Steam names and ids and IP addresses taken out. The mod writes one on its own at the next start after a crash, and right after a hang it saw. For a game that will not start, `SkyrimCoop-report.ps1` (in the download) writes the same file from what is on disk.
 
-*How:* carried and tested over every log line.
+*How:* carried and tested over every log line. The bug report, its scrub and the crash and hang watches are the sister mod's (`ReportScrub`, `ReportBundle`, `CrashWatch`, `HangWatch`), with Skyrim's folders, Crash Logger SSE and Trainwreck, `skse64.log` and `plugins.txt`; the dev channel's `report` writes one for the rig. Unit-tested; not yet seen in a game.
 
 ## 7. The feature chart
 
@@ -489,6 +489,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | Voice chat | shipped | later | M | |
 | Languages | shipped | v0.1 | S | Texts carried; fonts to check. |
 | Logs fit for public bug reports | shipped | v0.1 | S | Carried. |
+| Bug report file (menu, after a crash or hang, and a script) | shipped | after v0.3 | M | Carried; written, not yet seen in a game. |
 | Skyrim VR, the 2011 game, GOG and Microsoft Store | no | not planned | XL | DESIGN.md, decisions made. |
 
 ### The phases

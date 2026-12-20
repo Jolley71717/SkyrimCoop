@@ -108,6 +108,15 @@ jobs:
           & build/windows/x64/releasedbg/SkyrimCoopTests.exe | Tee-Object -FilePath tests.log
           exit $LASTEXITCODE
 
+      # dist/SkyrimCoop-report.ps1 (the bug report for a game that won't start) on the cases the plugin's scrub passes,
+      # in Windows PowerShell as players run it.
+      - name: Bug report script scrub
+        shell: pwsh
+        run: |
+          $out = powershell -NoProfile -ExecutionPolicy Bypass -File dist/SkyrimCoop-report.ps1 -SelfTest tests/ReportScrubCases.txt
+          $out
+          if (-not ($out -match ', 0 failed$')) { exit 1 }
+
       - name: Name the artifact
         if: always()
         shell: pwsh
