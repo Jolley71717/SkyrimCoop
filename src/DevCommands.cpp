@@ -6,6 +6,7 @@
 #include "FirstTest.h"
 #include "Protocol.h"
 #include "Redact.h"
+#include "RuntimeFeatures.h"
 #include "game/ActorEngine.h"
 #include "game/Console.h"
 #include "game/DropSync.h"
@@ -61,12 +62,15 @@ namespace DevCommands
 		FirstTest   firstTest;
 
 		// status: one line of key=value, never a name or a Steam id (the rig's logs keep it). callbacks= tells a game that
-		// never runs Steam's callbacks (stays 0) from Steam not answering (it counts up, the lobby still doesn't come).
+		// never runs Steam's callbacks (stays 0) from Steam not answering (it counts up, the lobby still doesn't come). runtime= is
+		// the game line the plugin runs on (SE 1.5.97, AE 1.6 and later) and seoff= how many features it turned off for SE
+		// (src/RuntimeFeatures.h; 0 on AE).
 		std::string Status(std::string_view)
 		{
 			const auto steam = Steam::Available();
-			return std::format("skyrimcoop protocol={} game={} addrlib={} ticks={} steam={} loggedon={} app={} relay={} hosting={} lobby={} members={} callbacks={}",
-				Protocol::VERSION, game, addressLibrary, GameThread::Ticks(), steam ? "ready" : "unavailable", Steam::LoggedOn(), Steam::AppId(),
+			const bool se = REL::Module::IsSE();
+			return std::format("skyrimcoop protocol={} game={} addrlib={} runtime={} seoff={} ticks={} steam={} loggedon={} app={} relay={} hosting={} lobby={} members={} callbacks={}",
+				Protocol::VERSION, game, addressLibrary, se ? "SE" : "AE", se ? RuntimeFeatures::OFF_ON_SE.size() : 0, GameThread::Ticks(), steam ? "ready" : "unavailable", Steam::LoggedOn(), Steam::AppId(),
 				Steam::RelayStatus(), Steam::Hosting() ? 1 : 0, Steam::Lobby(), Steam::LobbyMembers(), Steam::CallbacksSeen());
 		}
 

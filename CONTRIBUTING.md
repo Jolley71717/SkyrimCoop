@@ -29,7 +29,7 @@ You need Windows, Visual Studio 2022 (the "Desktop development with C++" workloa
 git clone https://github.com/Jolley71717/SkyrimCoop
 cd SkyrimCoop
 git submodule update --init
-xmake config -m releasedbg --skyrim_vr=n --skse_patch_safety=n
+xmake config -m releasedbg --skyrim_se=y --skyrim_ae=y --skyrim_vr=n --skse_patch_safety=n
 xmake build -y
 ```
 

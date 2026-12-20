@@ -1178,9 +1178,9 @@ namespace NpcSync
 		{
 			using ReleaseFn = void (*)(RE::Actor*, RE::ActiveEffect*);
 			using UnpinFn = bool (*)(void*, RE::TESObjectREFR*, RE::TESObjectREFR*, bool);
-			static REL::Relocation<ReleaseFn>     release{ REL::RelocationID(0, 38800) };  // +6D8AC0
-			static REL::Relocation<UnpinFn>       unpin{ REL::RelocationID(0, 15331) };    // +204BA0
-			static REL::Relocation<std::uintptr_t> pins{ REL::RelocationID(0, 400326) };  // +219E5B8, its first argument (unused by it)
+			static REL::Relocation<ReleaseFn>     release{ REL::RelocationID(37846, 38800) };  // +6D8AC0; SE +633E90
+			static REL::Relocation<UnpinFn>       unpin{ REL::RelocationID(15158, 15331) };    // +204BA0; SE +1B2910
+			static REL::Relocation<std::uintptr_t> pins{ REL::RelocationID(514177, 400326) };  // +219E5B8; SE +1EBEB18, its first argument (unused by it)
 			release(a_summon, a_effect);
 			if (a_caster) {
 				static_cast<void>(unpin(*reinterpret_cast<void* const*>(pins.address()), a_summon, a_caster, false));

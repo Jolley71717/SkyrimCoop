@@ -20,7 +20,7 @@ It is the design of [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer
 
 | Decision | Why |
 | --- | --- |
-| The game is Skyrim Special Edition on Steam, the current version (the Anniversary Edition update line). Not the 2011 game, not Skyrim VR, not the GOG or Microsoft Store versions, for now. | One game version to reverse-engineer and test. Steam is how players join, so a version without Steam has no way in. |
+| The game is Skyrim Special Edition on Steam: the current version (the Anniversary Edition update line, tested on 1.7.104) and 1.5.97, the Special Edition's last build, in one DLL ("Both game lines" below). Not the 2011 game, not Skyrim VR, not the GOG or Microsoft Store versions, for now. | Many players keep 1.5.97 for their mods, and a player asked for it. Steam is how players join, so a version without Steam has no way in. |
 | The plugin is an SKSE64 plugin built on CommonLibSSE-NG, finding the game's functions through the Address Library. | The same stack as the sister project's (F4SE, CommonLibF4, Address Library), so the same habits apply. Address Library ids survive most game updates. |
 | The host owns the world; friends follow. | One source of truth. Two games that both decide drift apart, and no save can hold two worlds. |
 | Steam lobbies, invites and the relay first; join by address second. | The reason for the project: joining should be an invite, not network administration. |
@@ -53,6 +53,29 @@ It is the design of [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer
 - **The session in the game** (`src/net/Session`): hosting runs the server in the game, reached by friends through Steam and by the host's own connection over UDP on this machine only; a friend joins from Steam itself (an invite, "Join Game", a `steam://joinlobby` address, or the lobby on the command line Steam starts the game with, `src/net/LaunchArgs.h`). Once in, each game sends its player's state 20 times a second and its looks when they change.
 - **The game side** (`src/game/`): the load order (`LoadOrder`), the local player (`LocalPlayer`), the other players' stand-ins (`RemotePlayers`, with `StateBuffer` and `Gait`), the frame (`GameThread`, still the stand-in tick) and, for the rig, a virtual gamepad (`VirtualPad`) and console commands (`Console`). [PORTING.md](PORTING.md) has a section for each.
 - **Privacy** (`common/Redact.h`): players are `player N` in every log line; addresses are masked; a last scrub runs over every line.
+
+## Both game lines
+
+One SkyrimCoop.dll runs on both lines of the game: 1.5.97, the Special Edition's last build ("SE"), and 1.6.317 and later, the Anniversary Edition update line ("AE"; 1.7.104 is the tested build). CommonLibSSE-NG is built for both (`skyrim_se` and `skyrim_ae` on, VR off), and the plugin declares itself version-independent through the Address Library, so SKSE 2.0.20 loads it on 1.5.97 (its Query) and SKSE 2.2 and later on AE (its version data). A 1.5.97 game reads `version-1-5-97-0.bin`, the AE ones `versionlib-<version>.bin`, both from the Address Library mod. At startup the log says which line it runs on (`Runtime: SE` or `Runtime: AE`) and every feature turned off on that line; the dev channel's `status` says the same (`runtime=`, `seoff=`), and the rig's preflight checks it.
+
+Every engine reference names both lines: `REL::RelocationID(seId, aeId)`, its comment giving the AE address and the SE one marked SE, each read in its own game's decompile (callers, strings, structure, references), never guessed from neighbouring ids. A patch at an offset inside a function, a byte check before a patch, and a hook's expected first instructions carry their SE values, read in the 1.5.97 executable. Struct members whose offsets differ go through CommonLibSSE-NG's runtime-data accessors. What could not be matched with confidence is not guessed: it goes on `src/RuntimeFeatures.h`'s off-on-SE list, its reference keeps a 0 SE id with `SE: off, <key>` on the line, and the plugin logs it at startup; `tests/RuntimeIdTests.cpp` fails on any other 0 SE id. Today the list is empty: every reference was matched.
+
+What differs on SE, as read (not tested in a game yet):
+
+| Where | AE (1.7.104) | SE (1.5.97) |
+| --- | --- | --- |
+| Death reload: the timed call of the queued load in the player's update | +0x37C into +7600F0 | +0x369 into +6B7C50, the same event (0xD0000100) |
+| Death reload: the box's jump to the load of the last file | +0x13 into +7544B0 | +0x13 into +6ACF10 |
+| A copy's melee blow: the swing's call of the hit | +0x45A into +6CBEE0 | +0x38B into +627930 |
+| A copy's melee blow: a sweep's extra targets | inlined in the swing, +0x40A | a function of their own (+62B870, called by the swing), its call at +0xDD |
+| Stand-in peace: Actor::CanAttackActor's first instructions | `mov [rsp+8], rbx; push rdi` | `mov [rsp+18h], rbx; push rdi` |
+| A stand-in's actions: the doing of an action (TESActionData::Process ends in it) | +6DFBC0, `push rdi; sub rsp, 30h` | +63AF10 (Process is a jump to it), `mov [rsp+10h], rbx; push rsi` |
+| Compass markers: the Compass's Update | adds the player's marker itself | calls a function that does (+8823F0); the same store, add and types |
+| A friend's dual cast | the eligibility check inlined | the check in a function of its own (+632080); the same request |
+
+The same on both, checked in each: every vtable slot the plugin hooks (each class's table has the same length and order), the graph channels' layout (value +0x18, scale +0x24, actor +0x28 or +0x20), the movement fields the channels read (+0xB0, +0xB8, +0x2A8 in the process's middle-high data), the save manager's last-file fields (+0x240, +0x250; the SE setter is byte for byte the AE one), the package-location functions, and the default-texture path the face tint uses.
+
+The maintainer's decompiles stay on the maintainer's PCs, never in the repository or online: `tools/skyrim-text` for 1.7.104 and `tools/skyrim-text-1597` for 1.5.97, the same layout.
 
 ## Sessions
 
@@ -589,7 +612,7 @@ Choices made to keep moving. Each is the obvious option, cheap to change now, an
 | --- | --- |
 | The name is SkyrimCoop, for the repository, the DLL and the folders. Other GitHub repositories carry the same or a similar name (unrelated projects); no Nexus mod with exactly this name was found. | ShieldSiblings, SkyrimSteamCoop or SkyrimParty; none had a GitHub repository when checked. |
 | CommonLibSSE-NG (`alandtse/CommonLibSSE-NG`), pinned to a commit of its `ng` branch, built from source with Skyrim VR support off. | Another maintained fork of CommonLibSSE (for example `libxse/commonlibsse`), if it follows new game versions sooner. |
-| The plugin is tested on game 1.7.104 (a fresh Steam install on 2026-11-21), loads with a warning into 1.6.317 and later, and refuses anything older, 1.5.97 included. | Keep 1.5.97 loadable (its own SKSE build and Address Library file, and a second test line). |
+| The plugin is tested on game 1.7.104 (a fresh Steam install on 2026-11-21), loads with a warning into 1.6.317 and later, loads into 1.5.97 on that build's own addresses (not tested in a game yet), and refuses other 1.5 builds and Skyrim VR. | Refuse 1.5.97 again, or test it as a second rig line (a 1.5.97 install with SKSE 2.0.20 and the Address Library's version-1-5-97-0.bin). |
 | CommonLibSSE-NG's "patch safety" option is off (it would pull in one more dependency to guard writes to game memory), since the plugin patches nothing yet. | Turn it on with the first hook, after reading that dependency's license. |
 | The protocol and the server are a small first version (join, leave, player state, heartbeat), not the sister project's whole protocol. | Carry more of it at once. Most of the rest describes Fallout 4's systems. |
 | The first player in the session sets the load order. | Only ever the host. |

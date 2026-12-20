@@ -107,9 +107,21 @@ namespace PlayerHits
 		// target, projectile (none for a blow), left hand) twice: for the extra targets a sweep perk adds (+6CC2EA) and for
 		// the one the swing found (+6CC33A). Both calls are ours, the game's called after for every blow but a copy's on our
 		// player that does not fight them. Shots and spells are not these calls: a copy launches its runner's at its aim.
+		// SE (1.5.97): the swing is +627930 (37650) and the hit +628C20 (37673), the same arguments. The swing's own call of
+		// the hit is at +0x38B (+627CBB); the sweep's extra targets are a function of their own there (+62B870, 37689,
+		// which the swing calls at +0x374 just before), its call of the hit at +0xDD (+62B94D). AE has that function
+		// inlined in the swing. The hit has one more caller on each line, not a blow's (SE +754740, AE +802FD0).
 		using HitMeFn = void (*)(RE::Actor*, RE::Actor*, RE::Projectile*, bool);
-		constexpr std::uintptr_t SWEEP_CALL = 0x40A;  // +6CC2EA - +6CBEE0
-		constexpr std::uintptr_t SWING_CALL = 0x45A;  // +6CC33A - +6CBEE0
+		std::uintptr_t SweepSite()
+		{
+			// AE: in the swing (+6CC2EA - +6CBEE0); SE: in the sweep's own function (+62B94D - +62B870).
+			return REL::RelocationID(37689, 38603).address() + (REL::Module::IsSE() ? 0xDD : 0x40A);  // +6CBEE0; SE +62B870
+		}
+		std::uintptr_t SwingSite()
+		{
+			// +6CC33A - +6CBEE0; SE +627CBB - +627930.
+			return REL::RelocationID(37650, 38603).address() + (REL::Module::IsSE() ? 0x38B : 0x45A);  // +6CBEE0; SE +627930
+		}
 		HitMeFn                  originalHitMe = nullptr;
 		std::atomic<std::uint64_t> copyBlowsRefused{ 0 };  // a copy's blow on our player who it does not fight here
 		std::atomic<std::uint64_t> copyBlowsLet{ 0 };      // ... on our player who it does
@@ -159,11 +171,10 @@ namespace PlayerHits
 
 	bool Install()
 	{
-		const auto swing = REL::RelocationID(0, 38603).address();
-		const auto hitMe = REL::RelocationID(0, 38627).address();
+		const auto hitMe = REL::RelocationID(37673, 38627).address();  // +6CD2F0; SE +628C20
 		originalHitMe = reinterpret_cast<HitMeFn>(hitMe);
-		bool all = HookCall(swing + SWEEP_CALL, hitMe, "a sweep's extra target");
-		all = HookCall(swing + SWING_CALL, hitMe, "the swing's target") && all;
+		bool all = HookCall(SweepSite(), hitMe, "a sweep's extra target");
+		all = HookCall(SwingSite(), hitMe, "the swing's target") && all;
 		if (all) {
 			logs::info("PlayerHits: hooked the melee swing's hits (a copy's blow lands only on a player it fights)");
 		}

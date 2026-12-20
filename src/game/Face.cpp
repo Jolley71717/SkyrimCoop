@@ -631,7 +631,8 @@ namespace Face
 		// A texture of one colour, made the way the engine makes its own default textures (+101D750: DefaultGreyMap,
 		// BSShader_DefFacegenDetail): a NiSourceTexture by name (+EF3B40, id 70717), its renderer texture from pixels
 		// (+100DE60, id 77303: the renderer at +3331F40, id 411393; width, height, pixels, usage 0, format, no flag) put in its
-		// rendererTexture (+0x48). Null when the game made none.
+		// rendererTexture (+0x48). Null when the game made none. SE (1.5.97) the same: its default textures (+D7C4E0) make
+		// theirs by +C68D20 and +D6DF00 on the renderer at +3028490, with the same arguments.
 		RE::NiSourceTexture* TintTextureOf(std::uint32_t a_color)
 		{
 			if (const auto it = tintTextures.find(a_color); it != tintTextures.end()) {
@@ -641,10 +642,10 @@ namespace Face
 				return nullptr;
 			}
 			using create_t = RE::NiSourceTexture*(const RE::BSFixedString*);
-			static REL::Relocation<create_t> create{ REL::RelocationID(0, 70717) };  // +EF3B40
+			static REL::Relocation<create_t> create{ REL::RelocationID(69335, 70717) };  // +EF3B40; SE +C68D20
 			using make_t = RE::BSGraphics::Texture*(void*, int, int, const void*, int, int, bool);
-			static REL::Relocation<make_t>        make{ REL::RelocationID(0, 77303) };      // +100DE60
-			static REL::Relocation<std::uintptr_t> renderer{ REL::RelocationID(0, 411393) };  // +3331F40
+			static REL::Relocation<make_t>        make{ REL::RelocationID(75511, 77303) };      // +100DE60; SE +D6DF00
+			static REL::Relocation<std::uintptr_t> renderer{ REL::RelocationID(524907, 411393) };  // +3331F40; SE +3028490
 			auto made = std::make_unique<TintTexture>();
 			made->pixels.fill(a_color);
 			const RE::BSFixedString name{ std::format("SkyrimCoop_FaceTint_{:08X}", a_color) };

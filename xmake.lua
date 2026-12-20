@@ -7,6 +7,10 @@ if is_host("windows") then
     -- the `xmake f` line in CONTRIBUTING.md and the workflows, since a configuration made before this file was read
     -- keeps the library's own defaults.
     set_config("skyrim_vr", false)
+    -- One DLL for both lines of the game: 1.5.97 (SE) and 1.6.317 and later (AE). Both are the library's defaults; they
+    -- are set here so no configuration can drop one (docs/DESIGN.md, "Both game lines").
+    set_config("skyrim_se", true)
+    set_config("skyrim_ae", true)
     set_config("skse_patch_safety", false)
     includes("lib/commonlibsse-ng")
 end

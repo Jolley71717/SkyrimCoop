@@ -13,7 +13,8 @@ namespace SaveGuard
 	namespace
 	{
 		// The manager's last file name (+0x240, a pointer to its text) and the value the setter keeps beside it (+0x250):
-		// +624D70 (SetLastFileName) writes both, +624D50 tests the name's length (+0x248).
+		// +624D70 (SetLastFileName) writes both, +624D50 tests the name's length (+0x248). The same in SE: its setter
+		// (SE +588F20) is byte for byte the AE one.
 		constexpr std::size_t LAST_NAME = 0x240;
 		constexpr std::size_t LAST_SLOT = 0x250;
 
@@ -24,10 +25,12 @@ namespace SaveGuard
 		QueueFn    originalQueue = nullptr;
 		LoadLastFn originalLoadLast = nullptr;
 
-		// The timed reload's call of the queued load in the player's update (+7600F0, id 40748): a call (E8).
-		constexpr std::uintptr_t TIMED_CALL = 0x37C;  // +76046C
-		// The box's Reload button (+7544B0, id 40559): a jump (E9) to the load of the last file, its tail.
-		constexpr std::uintptr_t BOX_JUMP = 0x13;  // +7544C3
+		// The timed reload's call of the queued load in the player's update (+7600F0, id 40748; SE +6B7C50, id 39661): a call
+		// (E8), at +0x37C (+76046C); SE +0x369 (+6B7FB9), the same event and call order before it.
+		std::uintptr_t TimedCall() { return REL::Module::IsSE() ? 0x369 : 0x37C; }
+		// The box's Reload button (+7544B0, id 40559; SE +6ACF10, id 39482): a jump (E9) to the load of the last file, its
+		// tail, at +0x13 on both (+7544C3; SE +6ACF23).
+		constexpr std::uintptr_t BOX_JUMP = 0x13;
 		// The queued load's event the timed reload asks (+7600F0 passes it; +625850's caller of the load handles it).
 		constexpr std::uint32_t LOAD_LAST_EVENT = 0xD0000100;
 
@@ -57,7 +60,7 @@ namespace SaveGuard
 		bool Judge(RE::BGSSaveLoadManager* a_manager, std::string_view a_way)
 		{
 			judged.fetch_add(1, std::memory_order_relaxed);
-			static REL::Relocation<SetLastFn> setLast{ REL::RelocationID(0, 35765) };  // +624D70
+			static REL::Relocation<SetLastFn> setLast{ REL::RelocationID(34855, 35765) };  // +624D70; SE +588F20
 			const std::string last = LastName(a_manager);
 			const auto        slot = *reinterpret_cast<std::int32_t*>(reinterpret_cast<std::uintptr_t>(a_manager) + LAST_SLOT);
 			// The list as the disk has it, when it does not name the last file: its fill also sets the last file to the
@@ -131,11 +134,11 @@ namespace SaveGuard
 
 	bool Install()
 	{
-		const auto deathUpdate = REL::RelocationID(0, 40748).address();  // +7600F0
-		const auto box = REL::RelocationID(0, 40559).address();          // +7544B0
-		const auto queue = REL::RelocationID(0, 35769).address();        // +625850
-		const auto loadLast = REL::RelocationID(0, 35766).address();     // +624DE0
-		const bool timed = IsTo(deathUpdate + TIMED_CALL, 0xE8, queue);
+		const auto deathUpdate = REL::RelocationID(39661, 40748).address();  // +7600F0; SE +6B7C50
+		const auto box = REL::RelocationID(39482, 40559).address();      // +7544B0; SE +6ACF10
+		const auto queue = REL::RelocationID(34859, 35769).address();    // +625850; SE +5897A0
+		const auto loadLast = REL::RelocationID(34856, 35766).address(); // +624DE0; SE +588F90
+		const bool timed = IsTo(deathUpdate + TimedCall(), 0xE8, queue);
 		const bool reload = IsTo(box + BOX_JUMP, 0xE9, loadLast);
 		if (!timed || !reload) {
 			logs::warn("Death: the game's reload after a death is not as read (timed call {}, box jump {}): not hooked, a death may load another character's save",
@@ -145,7 +148,7 @@ namespace SaveGuard
 		originalQueue = reinterpret_cast<QueueFn>(queue);
 		originalLoadLast = reinterpret_cast<LoadLastFn>(loadLast);
 		auto& trampoline = SKSE::GetTrampoline();
-		trampoline.write_call<5>(deathUpdate + TIMED_CALL, &TimedLoad);
+		trampoline.write_call<5>(deathUpdate + TimedCall(), &TimedLoad);
 		trampoline.write_branch<5>(box + BOX_JUMP, &BoxLoad);
 		logs::info("Death: hooked the game's reload after a death (it loads only a save of the character playing)");
 		return true;

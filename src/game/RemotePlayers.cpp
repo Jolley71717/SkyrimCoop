@@ -459,7 +459,7 @@ namespace RemotePlayers
 				return;
 			}
 			using func_t = void(RE::BGSSaveLoadGame*, RE::FormID);
-			static REL::Relocation<func_t> func{ REL::RelocationID(0, 35584) };  // +617030
+			static REL::Relocation<func_t> func{ REL::RelocationID(34661, 35584) };  // +617030; SE +57BAD0
 			func(changes, a_id);
 		}
 
@@ -867,7 +867,7 @@ namespace RemotePlayers
 		bool AskCast(RE::MagicCaster* a_caster, RE::MagicItem* a_spell)
 		{
 			using Fn = bool (*)(RE::MagicCaster*, RE::MagicItem*, RE::TESObjectREFR*, std::uint8_t);
-			static REL::Relocation<Fn> ask{ REL::RelocationID(0, 34401) };  // +5CA260
+			static REL::Relocation<Fn> ask{ REL::RelocationID(33623, 34401) };  // +5CA260; SE +54C300
 			return ask(a_caster, a_spell, nullptr, 0);
 		}
 
@@ -876,7 +876,7 @@ namespace RemotePlayers
 		bool AskDualCast(RE::Actor* a_actor)
 		{
 			using Fn = bool (*)(RE::Actor*, RE::TESObjectREFR*);
-			static REL::Relocation<Fn> ask{ REL::RelocationID(0, 38762) };  // +6D6930
+			static REL::Relocation<Fn> ask{ REL::RelocationID(37813, 38762) };  // +6D6930; SE +631F20
 			return ask(a_actor, nullptr);
 		}
 
@@ -885,7 +885,7 @@ namespace RemotePlayers
 		void StartCast(RE::MagicCaster* a_caster)
 		{
 			using Fn = void (*)(RE::MagicCaster*);
-			static REL::Relocation<Fn> start{ REL::RelocationID(0, 34445) };  // +5CDC00
+			static REL::Relocation<Fn> start{ REL::RelocationID(33665, 34445) };  // +5CDC00; SE +54FA30
 			start(a_caster);
 		}
 
@@ -1132,7 +1132,8 @@ namespace RemotePlayers
 
 		bool HookIdlePick()
 		{
-			return HookEntry<SpecialIdleFn>(REL::RelocationID(38290, 39256).address(), SPECIAL_IDLE_START, &SpecialIdleHook, originalSpecialIdle, "pick of a standing pose");
+			return HookEntry<SpecialIdleFn>(REL::RelocationID(38290, 39256).address(), SPECIAL_IDLE_START, &SpecialIdleHook, originalSpecialIdle,  // +6F0A20; SE +64B140
+				"pick of a standing pose");
 		}
 
 		// What else an NPC does of itself: one that talks or listens is given a gesture, one whose package begins or ends a path
@@ -1145,7 +1146,9 @@ namespace RemotePlayers
 		// The pose's action also carries the idles asked for by name: +6F0A20 puts the idle in the data (+48, animObjIdle)
 		// before it is done, and the queued one keeps it (+71BDF0). Our kill moves are played so (Pairs: PlayIdle). Those go
 		// through here as they do in SpecialIdleHook, and so does the pose of one that sits or rides.
+		// SE (1.5.97): the same function is +63AF10 (37996; TESActionData::Process, +6E6120, is a jump to it), its own start.
 		constexpr std::array<std::uint8_t, 6> ACTION_START{ 0x40, 0x57, 0x48, 0x83, 0xEC, 0x30 };  // push rdi; sub rsp, 30h (Skyrim SE 1.7.104)
+		constexpr std::array<std::uint8_t, 6> ACTION_START_SE{ 0x48, 0x89, 0x5C, 0x24, 0x10, 0x56 };  // mov [rsp+10h], rbx; push rsi
 		using ActionFn = bool (*)(void*, RE::TESActionData*);
 		ActionFn originalAction = nullptr;
 
@@ -1191,7 +1194,8 @@ namespace RemotePlayers
 
 		bool HookActions()
 		{
-			return HookEntry<ActionFn>(REL::RelocationID(0, 38949).address(), ACTION_START, &ActionHook, originalAction, "doing of an action");
+			return HookEntry<ActionFn>(REL::RelocationID(37996, 38949).address(), REL::Module::IsSE() ? ACTION_START_SE : ACTION_START, &ActionHook,  // +6DFBC0; SE +63AF10
+				originalAction, "doing of an action");
 		}
 
 		// What else has hold of a stand-in than its walk (Gait::Doing). a_seated: in the saddle or held by furniture; its own sit
