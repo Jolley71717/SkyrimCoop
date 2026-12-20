@@ -223,10 +223,29 @@ vm_tasks_gone() {
 }
 # saves_changed <listing before> <listing now>: what changed, in counts (a save's name is never printed)
 saves_changed() { awk -F'\t' 'NR == FNR { a[$1] = $0; next } { if (!($1 in a)) n++; else if (a[$1] != $0) c++; delete a[$1] } END { for (k in a) g++; printf "%d new, %d changed, %d gone", n, c, g }' "$1" "$2"; }
+# move_new_saves <backup folder>: with SMOKE_NEW_SAVES=move (play rounds, where a new game together makes each player's
+# own first save), a save that is new in the run is moved, never deleted, into $STAGE/<run folder>-moved-saves (the VM's
+# into $VM_DIR\<run folder>-moved-saves) and counted, before the folders are compared. A changed or gone save is still
+# reported and left as it is. Without it, nothing is moved.
+_new_saves() { awk -F'\t' 'NR == FNR { a[$1]; next } !($1 in a) { print $1 }' "$1" "$2"; }
+_saves_move_vm() { local list; list=$(paste -sd'|' "$1"); vmssh "\$d = \"\$env:USERPROFILE\\Documents\\My Games\\Skyrim Special Edition\\Saves\"; \$t = '$2'; New-Item -ItemType Directory -Force \$t | Out-Null; \$n = 0; '$list'.Split('|') | ForEach-Object { Move-Item -LiteralPath (Join-Path \$d \$_) -Destination \$t -ErrorAction SilentlyContinue; if (\$?) { \$n++ } }; 'moved ' + \$n"; }
+move_new_saves() {
+	[ "${SMOKE_NEW_SAVES:-}" = move ] || return 0
+	local b=$1 run h n=0 f r; run=$(basename "$(dirname "$b")"); h=$(mktemp)
+	_new_saves "$b/host-saves.tsv" <(_saves_host) > "$h"
+	if [ -s "$h" ]; then mkdir -p "$STAGE/$run-moved-saves"
+		while IFS= read -r f; do mv -n -- "$HOST_MYGAMES/Saves/$f" "$STAGE/$run-moved-saves/" && [ ! -e "$HOST_MYGAMES/Saves/$f" ] && n=$((n + 1)); done < "$h"
+		pass "restore: the host's new saves are moved aside" "$n of $(wc -l < "$h") file(s) into $STAGE/$run-moved-saves"; fi
+	_new_saves "$b/vm-saves.tsv" <(_saves_vm) > "$h"
+	if [ -s "$h" ]; then r=$(_saves_move_vm "$h" "$VM_DIR\\$run-moved-saves")
+		[[ $r == moved* ]] && pass "restore: the VM's new saves are moved aside" "${r#moved } of $(wc -l < "$h") file(s) into $VM_DIR\\$run-moved-saves" || warn "restore: the VM's new saves are moved aside" "no answer over ssh"; fi
+	rm -f "$h"
+}
 # compare_saves <backup folder>: the host's saves never change in a run; the VM's only by its test save, moved aside. A
 # change is reported and left as it is: what to do with a save is the maintainer's to say, and the copies are there.
 compare_saves() {
 	local b=$1
+	move_new_saves "$b"
 	if diff -q <(_saves_host) "$b/host-saves.tsv" >/dev/null; then pass "restore: the host's Saves folder is as before" "$(wc -l < "$b/host-saves.tsv") files, unchanged"
 	else fail "restore: the host's Saves folder is as before" "it changed in the run (the host's game must never save): $(saves_changed "$b/host-saves.tsv" <(_saves_host)). Nothing was put back; the copies from before are in $b/host/Saves"; fi
 	if diff -q <(_saves_vm) "$b/vm-saves.tsv" >/dev/null; then pass "restore: the VM's Saves folder is as before" "$(wc -l < "$b/vm-saves.tsv") files, unchanged"
@@ -435,6 +454,12 @@ if [ $mode = selftest ]; then
 	o=$( (fake 8; smoke_backup >/dev/null; echo new > "$V/Saves/Autosave2.ess"; echo longer > "$V/Saves/Autosave1.ess"; rm "$HOST_MYGAMES/Saves/Save 1.ess"; compare_saves "$A_OUT/backup"; ls "$V/Saves" | wc -l; ls "$HOST_MYGAMES/Saves") 2>&1 )
 	case "$o" in *"FAIL restore: the host's"*"0 new, 0 changed, 1 gone"*"WARN restore: the VM's"*"1 new, 1 changed, 0 gone"*) echo "ok   compare_saves: changed saves are reported in counts";; *) echo "FAIL compare_saves: [$o]"; bad=1;; esac
 	t "... no save named, none put back" "$(grep -c 'ess' <<<"$o") $(tail -2 <<<"$o" | tr -d ' ' | tr '\n' ' ')" "0 2 sub "
+	o=$( (fake 9; smoke_backup >/dev/null; STAGE=$sd/stage; VM_DIR=$sd/vmdir; SMOKE_NEW_SAVES=move
+		_saves_move_vm() { local t=${2//\\//}; mkdir -p "$t"; n=0; while IFS= read -r f; do mv "$V/Saves/$f" "$t/" && n=$((n + 1)); done < "$1"; echo "moved $n"; }
+		echo new > "$HOST_MYGAMES/Saves/Save2.ess"; echo new > "$HOST_MYGAMES/Saves/Save2.skse"; echo new > "$V/Saves/Save3.ess"; echo longer > "$V/Saves/Autosave1.ess"
+		compare_saves "$A_OUT/backup"; { ls "$sd/stage/run9-moved-saves"; ls "$sd/vmdir/run9-moved-saves"; } | tr '\n' ' '; echo; ls "$HOST_MYGAMES/Saves" | tr '\n' ' ') 2>&1 )
+	case "$o" in *"PASS restore: the host's new saves are moved aside (2 of 2"*"PASS restore: the VM's new saves are moved aside (1 of 1"*"PASS restore: the host's Saves folder is as before"*"WARN restore: the VM's"*"0 new, 1 changed, 0 gone"*) echo "ok   compare_saves with SMOKE_NEW_SAVES=move: new saves moved aside and counted, a changed one still reported";; *) echo "FAIL compare_saves move: [$o]"; bad=1;; esac
+	t "... moved, not deleted, the old saves left" "$(tail -2 <<<"$o" | tr '\n' '|')" "Save2.ess Save2.skse Save3.ess |Save 1.ess sub |"
 	rm -rf "$sd"
 	t "the run turns autosaves off after the backup and before a game starts" "$(sed -n '/^if \[ $mode = run/,/^fi/p' "$me" | grep -oE '^	(smoke_backup|autosaves_off|running_host)' | tr -d '\t' | tr '\n' ' ')" "smoke_backup autosaves_off running_host "
 	grep -q 'a_log_to "$A_OUT/run.log"' "$me" && ! grep -qE '^[^#]*exec > >\(tee ' "$me" && echo "ok   the run's log goes through a_log_to (a tee Ctrl-C does not kill)" || { echo "FAIL the run's log does not go through a_log_to"; bad=1; }
