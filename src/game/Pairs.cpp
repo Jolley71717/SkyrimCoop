@@ -177,15 +177,44 @@ namespace Pairs
 			return a_idle && a_idle->animEventName.c_str() ? std::string_view{ a_idle->animEventName.c_str() } : std::string_view{};
 		}
 
-		// The other actor of a pair a_actor is in: its process's target.
+		// The victim the engine marked in a kill move by a_actor: on a "pa_Kill" event the graph's handler (+6E2250 at 1.7.104,
+		// ID 38048 +63D0F0 at 1.5.97) calls SetInKillMove (+6CC740, ID 37659 +6280D0) on the attacker with no one and on the
+		// event's target with the attacker, which sets its kill move flag and its myKiller to the attacker. A kill move the
+		// player does, or one not begun from combat (the rig's dev play), has no process target; this one is the engine's own.
+		RE::NiPointer<RE::Actor> MarkedVictimOf(RE::Actor* a_actor)
+		{
+			const auto marked = [&](RE::Actor* a_other) {
+				if (!a_other || a_other == a_actor || !a_other->IsInKillMove()) {
+					return false;
+				}
+				const auto killer = a_other->GetActorRuntimeData().myKiller.get();
+				return killer && killer.get() == a_actor;
+			};
+			if (const auto player = RE::PlayerCharacter::GetSingleton(); marked(player)) {
+				return RE::NiPointer<RE::Actor>{ player };
+			}
+			if (const auto lists = RE::ProcessLists::GetSingleton()) {
+				for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
+					for (const auto& handle : *handles) {
+						if (auto other = handle.get(); other && marked(other.get())) {
+							return other;
+						}
+					}
+				}
+			}
+			return {};
+		}
+
+		// The other actor of a pair a_actor is in: its process's target, else the victim the engine marked as its kill move's.
 		RE::NiPointer<RE::Actor> PartnerOf(RE::Actor* a_actor)
 		{
 			const auto process = a_actor ? a_actor->GetActorRuntimeData().currentProcess : nullptr;
-			if (!process || process->target == 0) {
-				return {};
+			if (process && process->target != 0) {
+				if (auto partner = RE::Actor::LookupByHandle(process->target); partner && partner.get() != a_actor) {
+					return partner;
+				}
 			}
-			auto partner = RE::Actor::LookupByHandle(process->target);
-			return partner && partner.get() != a_actor ? partner : RE::NiPointer<RE::Actor>{};
+			return a_actor ? MarkedVictimOf(a_actor) : RE::NiPointer<RE::Actor>{};
 		}
 
 		// The side a_actor is as this game says its own: our player, or an NPC this game runs.
@@ -253,11 +282,18 @@ namespace Pairs
 			}
 		}
 
+		// Events heard with no partner yet, asked again each tick for PairRules::PARTNER_WAIT.
+		std::vector<NotedEvent> waiting;
+
 		// a_actor (ours) began a pair, by a_event: said, with its partner as the session names it.
-		void Say(RE::Actor* a_actor, const Side& a_side, std::string_view a_event, How a_how, Clock::time_point a_now)
+		void Say(RE::Actor* a_actor, const Side& a_side, std::string_view a_event, How a_how, Clock::time_point a_now, Clock::time_point a_heard = {})
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto partner = PartnerOf(a_actor);
+			if (!partner && a_how == How::kEvent && PairRules::PartnerWaits(a_heard == Clock::time_point{} ? a_now : a_heard, a_now)) {
+				waiting.push_back({ a_actor->GetFormID(), std::string{ a_event }, a_heard == Clock::time_point{} ? a_now : a_heard });
+				return;
+			}
 			if (!partner) {
 				++counts.noPartner;
 				NotSaid(a_actor, a_event, a_how, "no partner: its process has no target");
@@ -319,9 +355,11 @@ namespace Pairs
 		{
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			std::vector<NotedEvent> fresh;
+			fresh.swap(waiting);
 			{
 				std::scoped_lock l{ lock };
-				fresh.swap(noted);
+				fresh.insert(fresh.end(), std::make_move_iterator(noted.begin()), std::make_move_iterator(noted.end()));
+				noted.clear();
 				std::erase_if(lastPairEvent, [&](const auto& a_entry) { return a_now - a_entry.second > PairRules::EVENT_HOLD; });
 				anyPairEvent.store(!lastPairEvent.empty(), std::memory_order_release);
 			}
@@ -337,7 +375,7 @@ namespace Pairs
 					continue;
 				}
 				if (const auto side = OursOf(actor, player)) {
-					Say(actor, *side, one.event, How::kEvent, a_now);
+					Say(actor, *side, one.event, How::kEvent, a_now, one.at);
 				}
 			}
 			// Ours: each one's idle at rest noted (JudgeByFlag's freshness), and each in a kill move its copy partner held
@@ -803,6 +841,7 @@ namespace Pairs
 		flagTried.clear();
 		partnerHeld.clear();
 		idleMemory.Clear();
+		waiting.clear();
 		{
 			std::scoped_lock l{ lock };
 			noted.clear();
@@ -821,6 +860,7 @@ namespace Pairs
 		flagTried.clear();
 		partnerHeld.clear();
 		idleMemory.Clear();
+		waiting.clear();
 		std::scoped_lock l{ lock };
 		noted.clear();
 		lastPairEvent.clear();

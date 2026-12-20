@@ -289,14 +289,17 @@ namespace NpcRules
 		return a_mode == Mode::kFar && a_alive && a_offRunner > FAR_SNAP;
 	}
 
-	// A spawn's copy is there only while it is mirrored, and taken away once it has not been for SPAWN_LEAVE_AFTER, never
-	// at the first tick it is not: the rig saw a made horse's copy placed and taken away as elsewhere 0.26 s later, then
-	// the VM's own horse made at the same spot was no twin of it (the horse twice in both games). A runner's NPC that
-	// really went elsewhere (a door) or far is let go of a moment later; one back in reach meanwhile keeps its copy.
+	// A spawn's copy is there only while it is mirrored: left to its own AI, another game's summon is nobody's here and
+	// fights our player (a 2 s grace for every copy not mirrored, on the rig, left summons' copies up to shoot the friend
+	// and to die here as bodies kept, never taken away). It is taken away at the first
+	// tick it is not, but for one placed less than SPAWN_LEAVE_AFTER ago and now elsewhere: the rig saw a made horse's copy
+	// placed and taken away as elsewhere 0.26 s later (its runner's id given again to a new horse, its first states read
+	// against the old one's), then the VM's own horse made at the same spot was no twin of it (the horse twice in both
+	// games). A spawn whose runner sends no states (kSilent: dead, gone) or far is never kept for it.
 	inline constexpr auto SPAWN_LEAVE_AFTER = 2s;
-	[[nodiscard]] inline bool SpawnLeaves(std::optional<Clock::time_point> a_unwantedSince, Clock::time_point a_now)
+	[[nodiscard]] constexpr bool SpawnLeaves(Mode a_mode, Clock::duration a_placedFor)
 	{
-		return a_unwantedSince && a_now - *a_unwantedSince >= SPAWN_LEAVE_AFTER;
+		return a_mode != Mode::kElsewhere || a_placedFor >= SPAWN_LEAVE_AFTER;
 	}
 
 	// A copy the furniture holds (Furniture::Held: not placed by its runner's states) only waiting by the furniture its

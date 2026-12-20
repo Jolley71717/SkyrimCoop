@@ -1478,13 +1478,13 @@ TEST("gear check: a copy whose hands hold other than its runner's is dressed aga
 	CHECK(!NpcRules::RedressesHands(armor, 0));
 }
 
-TEST("npc rules: a spawn's copy is taken away only once it has not been mirrored for SPAWN_LEAVE_AFTER")
+TEST("npc rules: a spawn's copy not mirrored is taken away at once, but one just placed and now elsewhere (SPAWN_LEAVE_AFTER)")
 {
 	using namespace NpcRules;
-	const auto t0 = Clock::time_point{} + 100s;
-	CHECK(!SpawnLeaves(std::nullopt, t0));                      // mirrored now
-	CHECK(!SpawnLeaves(t0, t0));                                // the first tick it is not (elsewhere 0.26 s after its place)
-	CHECK(!SpawnLeaves(t0, t0 + 260ms));
-	CHECK(!SpawnLeaves(t0, t0 + SPAWN_LEAVE_AFTER - 1ms));
-	CHECK(SpawnLeaves(t0, t0 + SPAWN_LEAVE_AFTER));             // gone from its runner's reach for real
+	CHECK(SpawnLeaves(Mode::kSilent, 0ms));                        // its runner sends no states: a summon dead or gone
+	CHECK(SpawnLeaves(Mode::kFar, 0ms));
+	CHECK(SpawnLeaves(Mode::kSilent, 10s));
+	CHECK(!SpawnLeaves(Mode::kElsewhere, 260ms));                  // the made horse's copy, 0.26 s after its place
+	CHECK(!SpawnLeaves(Mode::kElsewhere, SPAWN_LEAVE_AFTER - 1ms));
+	CHECK(SpawnLeaves(Mode::kElsewhere, SPAWN_LEAVE_AFTER));       // through a door for real
 }

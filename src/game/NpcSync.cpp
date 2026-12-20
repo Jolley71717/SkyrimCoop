@@ -127,7 +127,9 @@ namespace NpcSync
 			Clock::time_point     placedAt{};
 			RE::FormID            placedBase = 0;  // the base of the actor we placed, as the game made it
 			Clock::time_point     placeAfter{};
-			std::optional<Clock::time_point> unwantedSince;  // a spawn's copy: since when it has not been mirrored (NpcRules::SpawnLeaves)
+			// a body taken out for a save (BeforeSave): placed again where it lay once the save is written. Its runner sends no
+			// states of a body, so it is never mirrored back; the rig saw a spawn's searched body gone for good after a save.
+			std::optional<Protocol::PlayerState> bodyAt;
 			std::optional<Protocol::NpcGear> gear;
 			bool                  geared = false;
 			std::size_t           gearLacks = 0;  // what its last dressing counted missing (PlanGear)
@@ -1923,7 +1925,7 @@ namespace NpcSync
 						const auto held = copy.handle.get();
 						const auto body = held && held->GetFormID() == copy.actorId && !held->IsDeleted() && held->IsDead() ? held.get() : nullptr;
 						if (body) {
-							if (!copy.bodySince && copy.spawned) {
+							if (!copy.opened && copy.spawned) {
 								// Placed blocked to activation (PlaceActor: a living copy is nothing to say to here). A body
 								// is searched by activating it (TESObjectREFR::ActivateRef +2F11B0, ID 19796, refuses a
 								// reference whose ExtraFlags hold kBlockActivate), and its loot is the session's
@@ -2060,13 +2062,14 @@ namespace NpcSync
 						const bool want = mode == NpcRules::Mode::kMirror && copy.base != 0;
 						const bool body = actor && actor->IsDead() && theirMade.contains(key);
 						if (want) {
-							copy.unwantedSince.reset();
-						} else if (!copy.unwantedSince) {
-							copy.unwantedSince = a_now;
+							copy.bodyAt.reset();
 						}
 						if (want && !actor && a_now >= copy.placeAfter) {
 							work.push_back({ .key = key, .place = true, .base = copy.base, .at = sample->state });
-						} else if (!want && actor && !keepBody && !body && NpcRules::SpawnLeaves(copy.unwantedSince, a_now)) {
+						} else if (!actor && copy.bodyAt && copy.base != 0 && a_now >= copy.placeAfter) {
+							// its body back after the save: placed alive, killed at once by its runner's word (TendCopyHealth's kKill)
+							work.push_back({ .key = key, .place = true, .base = copy.base, .at = *copy.bodyAt });
+						} else if (!want && actor && !keepBody && !body && NpcRules::SpawnLeaves(mode, a_now - copy.placedAt)) {
 							TakeAwaySpawn(key, copy,
 								sample && a_here ? std::format("{}: its runner's at cell {:08X} world {:08X}, ours cell {:08X} world {:08X}", NpcRules::ModeName(mode), sample->state.cell,
 													   sample->state.worldspace, a_here->cell, a_here->worldspace) :
@@ -2183,7 +2186,11 @@ namespace NpcSync
 					copy.placedAt = a_now;
 					copy.placedBase = actor->GetObjectReference() ? actor->GetObjectReference()->GetFormID() : 0;
 					copy.geared = false;
-					copy.mirror = true;
+					copy.mirror = !copy.bodyAt;
+					if (copy.bodyAt) {
+						logs::info("NPCs: the body of player {}'s spawn {:08X} placed again after the save", job.key.spawner, job.key.id);
+					}
+					copy.bodyAt.reset();
 					copyByActor[actor] = job.key;
 					RemotePlayers::SetCopies(copyByActor.size());
 					++counts.spawnsPlaced;
@@ -3418,7 +3425,6 @@ namespace NpcSync
 		for (const auto& key : reused) {
 			if (const auto it = copies.find(key); it != copies.end()) {
 				it->second.buffer.Clear();
-				it->second.unwantedSince.reset();
 				logs::info("NPCs: player {}'s made NPC {:08X} is a new one (its id given again): its copy's old states forgotten", key.spawner, key.id);
 			}
 		}
@@ -3522,7 +3528,10 @@ namespace NpcSync
 			std::size_t      twins = 0;
 			for (auto& [key, copy] : copies) {
 				if (copy.spawned && copy.actorId != 0) {
-					TakeAwaySpawn(key, copy, "a save is written");
+					if (const auto body = copy.handle.get(); body && body->GetFormID() == copy.actorId && !body->IsDeleted() && body->IsDead()) {
+						copy.bodyAt = Read(body.get());
+					}
+					TakeAwaySpawn(key, copy, copy.bodyAt ? "a save is written; its body placed again after it" : "a save is written");
 					++taken;
 				} else if (copy.twin && copy.actorId != 0) {
 					// Our own made NPC showing a friend's stays in the save as its quest's, as its own: let go of (the flags the

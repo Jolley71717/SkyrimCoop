@@ -332,7 +332,9 @@ loot_body() {
 	fi
 	loot_trade host take "$id" "$g" 4
 }
-_loot_dead() { loot_lines "$(dc "$1" "loot near $LOOT_BODY_NEAR")" | grep -q "^ref=$2 kind=body "; }
+# a body whose death is done: one still dying (dying=1, life state kDying) is refused by the game's own activate
+# (TESNPC::Activate +3C05C0): the rig saw its use 0.3 s after its copy was killed refused so
+_loot_dead() { loot_lines "$(dc "$1" "loot near $LOOT_BODY_NEAR")" | grep "^ref=$2 kind=body " | grep -qv " dying=1"; }
 
 # loot_new_npc <loot near before> <loot near after>: a runtime living NPC in after that before lacked (empty: none)
 loot_new_npc() {
@@ -388,7 +390,7 @@ loot_spawn() {
 				loot_spawn_tla "$hid" "$cid" "$key" "$killed"
 			fi
 		else
-			fail "vm: its copy $cid of the host's spawn is a body too" "alive after $LOOT_SPAWN_WAIT s: the host's kill was not shown"
+			fail "vm: its copy $cid of the host's spawn is a body too" "not a body whose death is done after $LOOT_SPAWN_WAIT s: $(loot_lines "$(dc vm "loot near $LOOT_BODY_NEAR")" | grep "^ref=$cid " | cut -c1-200)"
 		fi
 	else
 		rig_fault input "host: kills its spawn $hid (console kill, set-up)" "not a body in its \`loot near\`"

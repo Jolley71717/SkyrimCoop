@@ -642,3 +642,12 @@ TEST("pair rules: hold: a kill held while in it (at least MIN_HOLD, at most MAX_
 	CHECK(PairRules::HoldStep(since, since + 5s, false, false, false) == Hold::kHold);
 	CHECK(PairRules::HoldStep(since, since + PairRules::FEED_HOLD, false, false, false) == Hold::kEnded);
 }
+
+TEST("pair rules: an attacker's event with no partner yet is asked again for PARTNER_WAIT (the engine marks the victim after the hook)")
+{
+	using namespace PairRules;
+	const auto t0 = Clock::time_point{} + 50s;
+	CHECK(PartnerWaits(t0, t0));
+	CHECK(PartnerWaits(t0, t0 + PARTNER_WAIT - 1ms));
+	CHECK(!PartnerWaits(t0, t0 + PARTNER_WAIT));
+}

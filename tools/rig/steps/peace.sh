@@ -98,10 +98,18 @@ pc_whole() {
 	[ "$(field dead "$1")" = 0 ] && [ "$(field bleedout "$1")" != 1 ] && is_num "$hp" && is_num "$max" && _cmp "$hp" ">=" "$(awk -v m="$max" 'BEGIN { print m - 1 }')"
 }
 pc_whole_line() { echo "hp=$(field hp "$1")/$(field hpMax "$1") dead=$(field dead "$1") bleedout=$(field bleedout "$1") woundsOn=$(field woundsOn "$1") healthBack=$(field healthBack "$1")"; }
-# pc_on_standin <who>: that game's wolf has a stand-in as its combat target now
-pc_on_standin() { [ "$(pc_found "$(dc "$1" "peace find $PEACE_CREATURE $PEACE_FIND")" targetStandIn)" = 1 ]; }
-pc_off_standin() { ! pc_on_standin "$1"; }
-pc_wolf_found() { [ -n "$(pc_found "$(dc "$1" "peace find $PEACE_CREATURE $PEACE_FIND")" id)" ]; }
+# pc_find <who> [<id>]: that game's `peace find` of the wolf base: that one wolf when an id is given, else the nearest
+pc_find() { dc "$1" "peace find $PEACE_CREATURE $PEACE_FIND${2:+ $2}"; }
+# pc_wolves <who>: the ids of every wolf of that game, comma-separated (nothing when none)
+pc_wolves() { local ids; ids=$(field ids "$(dc "$1" "peace find $PEACE_CREATURE $PEACE_FIND all")"); [ "$ids" = - ] || echo "$ids"; }
+# pc_new_wolf <who> <ids before>: a wolf of that game not among those before (the one a leg's placeatme made, or its copy):
+# the rig once judged and undid an older wolf an earlier leg left, nearer than the new one
+pc_new_wolf() { local id; for id in $(pc_wolves "$1" | tr ',' ' '); do [[ ",$2," == *",$id,"* ]] || { echo "$id"; return; }; done; }
+pc_new_found() { [ -n "$(pc_new_wolf "$1" "$2")" ]; }
+# pc_on_standin <who> [<id>]: that game's wolf has a stand-in as its combat target now
+pc_on_standin() { [ "$(pc_found "$(pc_find "$1" "${2:-}")" targetStandIn)" = 1 ]; }
+pc_off_standin() { ! pc_on_standin "$@"; }
+pc_wolf_found() { [ -n "$(pc_found "$(pc_find "$1" "${2:-}")" id)" ]; }
 pc_walk_over() { [[ $(dc "$1" walkto) == "not walking"* ]]; }
 # pc_line_clear <who> <stand-in>: no living actor of that game on the line from its player through the stand-in
 pc_line_clear() { [ "$(field clear "$(dc "$1" "peace line $2")")" = 1 ]; }
@@ -223,19 +231,21 @@ peace_creature_undo() {
 
 # peace_creature <who>: a wolf placed at that game's stand-in, read, then made to fight it
 peace_creature() {
-	local g=$1 o label="peace creature ($1's game: a wolf at its stand-in)" sid r wid c0 c1 c2 c3 picked=0 onus=0 i f part
+	local g=$1 o label="peace creature ($1's game: a wolf at its stand-in)" sid r wid c0 c1 c2 c3 picked=0 onus=0 i f part before
 	o=$(other "$g")
 	section "peace: a wolf at the $g's stand-in of the $o's player"
 	sid=$(pc_sid "$g")
 	if [ -z "$sid" ]; then rig_fault state "$label: a stand-in to place the wolf at (set-up)" "$(dc "$g" standins | cut -c1-200)"; return; fi
 	if [ "$(dc "$g" "console player.modav health $PEACE_HEALTH")" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
 	c0=$(pc_head "$(dc "$g" peace)")
+	before=$(pc_wolves "$g")
 	r=$(dc "$g" "console $sid.placeatme $PEACE_CREATURE 1")
-	if [ "$r" != ran ] || ! wait_until 5 pc_wolf_found "$g"; then
-		rig_fault state "$label: a wolf placed at the stand-in (set-up)" "console: $r; $(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND")"
+	if [ "$r" != ran ] || ! wait_until 5 pc_new_found "$g" "$before"; then
+		rig_fault state "$label: a wolf placed at the stand-in (set-up)" "console: $r; wolves before: ${before:-none}, now: $(pc_wolves "$g")"
 		peace_creature_undo "$g" ""; return
 	fi
-	wid=$(pc_found "$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND")" id)
+	# the wolf this leg placed: one not there before (a nearer one an earlier leg left is not it)
+	wid=$(pc_new_wolf "$g" "$before")
 	# it must outlive the watch: Riverwood's guards and hunters killed the last run's within 6 s; given
 	# PEACE_WOLF_HEALTH, and read by its own id (a corpse of the same base, or another wolf, is not it)
 	dc "$g" "console $wid.modav health $PEACE_WOLF_HEALTH" >/dev/null
@@ -243,7 +253,7 @@ peace_creature() {
 
 	# the watch: it never picks the stand-in (a dead wolf proves nothing)
 	for ((i = 0; i < PEACE_WATCH; i++)); do
-		f=$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND")
+		f=$(pc_find "$g" "$wid")
 		if [ "$(pc_found "$f" dead)" = 1 ] || [ "$(pc_found "$f" id)" != "$wid" ]; then
 			rig_fault state "$label: the wolf lives through the watch" "dead or gone after $i of $PEACE_WATCH s (the scene's hunters or guards?): the watch proves nothing; $f"
 			peace_creature_undo "$g" "$wid"; return
@@ -267,11 +277,11 @@ peace_creature() {
 		rig_fault input "$label: the console makes the wolf fight the stand-in" "the console refused startcombat: $r"
 	else
 		sleep 1
-		if wait_until "$PEACE_WAIT" pc_on_standin "$g"; then
+		if wait_until "$PEACE_WAIT" pc_on_standin "$g" "$wid"; then
 			c3=$(pc_head "$(dc "$g" peace)")
 			pass "$label: a wolf made to fight the stand-in fights it within $PEACE_WAIT s (an enemy's fight with the friend)" "foeAsksLet $(field foeAsksLet "$c2") -> $(field foeAsksLet "$c3"), calmed $(field calmed "$c2") -> $(field calmed "$c3")"
 		else
-			f=$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND"); c3=$(pc_head "$(dc "$g" peace)")
+			f=$(pc_find "$g" "$wid"); c3=$(pc_head "$(dc "$g" peace)")
 			if [ "$(pc_found "$f" dead)" = 1 ]; then
 				rig_fault state "$label: a wolf made to fight the stand-in fights it within $PEACE_WAIT s" "the wolf died first: $f"
 			elif [ "$(pc_found "$f" target)" = 00000014 ]; then
@@ -292,7 +302,7 @@ peace_creature() {
 # peace_foe <runner>: a wolf the runner's game runs, placed at its stand-in of the other's player; the other's player
 # strikes its copy of it (Firebolt from the console) and the runner's wolf turns on that player's stand-in
 peace_foe() {
-	local g=$1 o label sid wid cid r c0 c1 d0 d1 i on=0 cast=0 part
+	local g=$1 o label sid wid cid r c0 c1 d0 d1 i on=0 cast=0 part gb ob
 	o=$(other "$g"); label="peace foe ($1's wolf, struck by the $o's player)"
 	section "peace: an enemy the $g's game runs turns on the $o's player, who strikes it"
 	sid=$(pc_sid "$g")
@@ -300,19 +310,21 @@ peace_foe() {
 	if [ "$(dc "$g" "console player.modav health $PEACE_HEALTH")" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
 	dc "$o" "console player.modav health $PEACE_HEALTH" >/dev/null
 	c0=$(pc_head "$(dc "$g" peace)")
+	# the wolf this leg places, and its copy: those new since (the rig judged and undid an older wolf leg 3 left once)
+	gb=$(pc_wolves "$g"); ob=$(pc_wolves "$o")
 	r=$(dc "$g" "console $sid.placeatme $PEACE_CREATURE 1")
-	if [ "$r" != ran ] || ! wait_until 5 pc_wolf_found "$g"; then
-		rig_fault state "$label: a wolf placed at the stand-in (set-up)" "console: $r; $(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND")"
+	if [ "$r" != ran ] || ! wait_until 5 pc_new_found "$g" "$gb"; then
+		rig_fault state "$label: a wolf placed at the stand-in (set-up)" "console: $r; wolves before: ${gb:-none}, now: $(pc_wolves "$g")"
 		peace_creature_undo "$g" ""; pc_health_back "$o"; return
 	fi
-	wid=$(pc_found "$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND")" id)
+	wid=$(pc_new_wolf "$g" "$gb")
 	dc "$g" "console $wid.modav health $PEACE_WOLF_HEALTH" >/dev/null
 	say "peace: the $g's console placed the wolf $wid at its stand-in $sid of the $o's player (set-up; the $g's player stays back)"
-	if ! wait_until 10 pc_wolf_found "$o"; then
-		rig_fault state "$label: the $o shows a copy of the wolf" "$(dc "$o" "peace find $PEACE_CREATURE $PEACE_FIND")"
+	if ! wait_until 10 pc_new_found "$o" "$ob"; then
+		rig_fault state "$label: the $o shows a copy of the wolf" "wolves before: ${ob:-none}, now: $(pc_wolves "$o")"
 		peace_creature_undo "$g" "$wid"; pc_health_back "$o"; return
 	fi
-	cid=$(pc_found "$(dc "$o" "peace find $PEACE_CREATURE $PEACE_FIND")" id)
+	cid=$(pc_new_wolf "$o" "$ob")
 	d0=$(field dupes "$(dc "$o" playerhits)")
 	# The console's Cast takes the source as its third word (instant: the caster a script's Spell.Cast uses); without it
 	# the compiler turns the command away ("Missing parameter", clock.sh step 7) and nothing is cast. The rig cast
@@ -322,16 +334,16 @@ peace_foe() {
 		[ "$r" = ran ] || { rig_fault input "$label: the $o's player casts Firebolt at its copy $cid (console: an injected attack)" "the console refused: $r"; break; }
 		cast=$i
 		sleep 1
-		if pc_on_standin "$g"; then on=1; break; fi
+		if pc_on_standin "$g" "$wid"; then on=1; break; fi
 	done
-	[ "$on" = 1 ] || [ "$cast" = 0 ] || { wait_until "$PEACE_WAIT" pc_on_standin "$g" && on=1; }
+	[ "$on" = 1 ] || [ "$cast" = 0 ] || { wait_until "$PEACE_WAIT" pc_on_standin "$g" "$wid" && on=1; }
 	c1=$(pc_head "$(dc "$g" peace)")
 	if [ "$on" = 1 ]; then
 		pass "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1"), foeAsksLet $(field foeAsksLet "$c0") -> $(field foeAsksLet "$c1")"
 	elif [ "$cast" = 0 ]; then
 		say "$label: no Firebolt cast, so nothing to turn the wolf: not judged (the rig fault above)"
 	else
-		fail "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND"); turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1") foes=$(field foes "$c1") attackRefused=$(field attackRefused "$c1")"
+		fail "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "$(pc_find "$g" "$wid"); turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1") foes=$(field foes "$c1") attackRefused=$(field attackRefused "$c1")"
 	fi
 	if pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then pass "$label: the $g's sweep never told it to stop" "calmed=$(field calmed "$c1")"
 	else fail "$label: the $g's sweep never told it to stop" "calmed $(field calmed "$c0") -> $(field calmed "$c1")"; fi
@@ -427,7 +439,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host peace targeting") [ "$FP_MODE" = copyfights ] && echo "targeting=1 standInsFighting=0 | FF000901 base=00023ABE standIn=FF0008B2 dead=0" || echo "targeting=0 standInsFighting=0" ;;
 			"vm peace line FF0008AE") if [ "$FP_MODE" = blocked ]; then echo "line clear=0 n=1 standIn=FF0008AE beyond=3000 width=200 | 0001A68A along=400"
 				else echo "line clear=1 n=0 standIn=FF0008AE beyond=3000 width=200"; fi ;;
-			"vm peace find 00023ABE 3000")
+			# an older wolf, FF0008FF, is always there too (left by another leg): never the one judged
+			"vm peace find 00023ABE 3000 all") if [ "$(cat "$FP/placed")" = 0 ]; then echo "actors base=00023ABE ids=FF0008FF"; else echo "actors base=00023ABE ids=FF0008FF,FF000900"; fi ;;
+			"vm peace find 00023ABE 3000"|"vm peace find 00023ABE 3000 FF000900")
 				if [ "$(cat "$FP/placed")" = 0 ]; then echo "actor none (no 00023ABE within 3000)"; return; fi
 				fp_inc finds; n=$(cat "$FP/finds"); ts=0
 				[ "$(cat "$FP/forced")" = 1 ] && ts=1
@@ -461,7 +475,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm console player.paycrimegold"*) echo 0 > "$FP/bounty"; echo ran ;;
 			"vm console FF0008AE.placeatme 00023ABE 1") [ "$FP_MODE" = noplace ] || echo 1 > "$FP/placed"; echo ran ;;
 			"vm console FF000900.startcombat FF0008AE") echo 1 > "$FP/forced"; [ "$FP_MODE" = refused ] && fp_inc refused; echo ran ;;
-			"host peace find 00023ABE 3000") [ "$FP_MODE" = nocopy ] && { echo "actor none (no 00023ABE within 3000)"; return; }
+			"host peace find 00023ABE 3000 all") if [ "$FP_MODE" = nocopy ] || [ "$(cat "$FP/placed")" = 0 ]; then echo "actors base=00023ABE ids=-"; else echo "actors base=00023ABE ids=FF000950"; fi ;;
+			"host peace find 00023ABE 3000"|"host peace find 00023ABE 3000 FF000950") [ "$FP_MODE" = nocopy ] && { echo "actor none (no 00023ABE within 3000)"; return; }
 				echo "actor id=FF000950 base=00023ABE dist=200 dead=0 combat=0 target=00000000 targetStandIn=0" ;;
 			"host console player.cast 00012FD0 FF000950 instant") fp_inc struck; [ "$FP_MODE" = calmfoe ] && echo 1 > "$FP/calmed"; [ "$FP_MODE" = dupes ] && echo 1 > "$FP/dupes"; echo ran ;;
 			"host playerhits") echo "playerHits active=1 run=00000000 sent=$(cat "$FP/struck") spared=0 unsent=0 heard=0 applied=0 refused=0 dupes=$(cat "$FP/dupes")" ;;

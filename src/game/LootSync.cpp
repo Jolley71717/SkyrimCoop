@@ -986,17 +986,21 @@ namespace LootSync
 			                                                                      "other";
 			bool creature = false;
 			bool essential = false;
+			bool dying = false;
 			if (const auto actor = a_ref->As<RE::Actor>()) {
 				const auto race = actor->GetRace();
 				creature = race && !race->data.flags.any(RE::RACE_DATA::Flag::kPlayable);
 				essential = actor->IsEssential() || actor->IsProtected();
+				// dying=1: dead to IsDead, its death not done (life state kDying). The game's own activate of an NPC refuses
+				// it then (TESNPC::Activate +3C05C0 at 1.7.104 asks +690B60, false for life state 1): no menu opens on it.
+				dying = actor->AsActorState()->GetLifeState() == RE::ACTOR_LIFE_STATE::kDying;
 			}
 			const auto at = a_ref->GetPosition();
 			// owned=1: our player taking from it through the menu is a theft (its owner's or its cell's: an inn's barrels).
 			return std::format(
-				"ref={:08X} kind={} loaded={} items={} shared={} vendor={} storage={} runtime={} owned={} creature={} essential={} dist={:.0f} at=({:.0f},{:.0f},{:.0f})",
+				"ref={:08X} kind={} loaded={} items={} shared={} vendor={} storage={} runtime={} owned={} creature={} essential={} dist={:.0f} at=({:.0f},{:.0f},{:.0f}) dying={}",
 				a_ref->GetFormID(), kind, Loaded(a_ref) ? 1 : 0, items, shared, holder.vendor ? 1 : 0, holder.storage ? 1 : 0, holder.runtime ? 1 : 0,
-				OwnedByOther(a_ref) ? 1 : 0, creature ? 1 : 0, essential ? 1 : 0, a_dist, at.x, at.y, at.z);
+				OwnedByOther(a_ref) ? 1 : 0, creature ? 1 : 0, essential ? 1 : 0, a_dist, at.x, at.y, at.z, dying ? 1 : 0);
 		}
 
 		float Distance(const RE::TESObjectREFR* a_a, const RE::TESObjectREFR* a_b)

@@ -472,8 +472,12 @@ namespace StandInPeace
 		if (!words.empty() && words[0] == "find") {
 			const auto base = words.size() > 1 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
 			const auto radius = words.size() > 2 ? DevLine::Number(words[2]) : std::optional<std::uint64_t>{ 2000 };
-			if (!base || !radius || words.size() > 3) {
-				return "usage: peace find <base hex> [radius]";
+			// a fourth word: "all" lists the ids of every one (the rig tells the one its placeatme made by those new since),
+			// or an id reads that one alone (a wolf an earlier leg left is not it: the rig judged the wrong wolf so)
+			const bool all = words.size() > 3 && words[3] == "all";
+			const auto only = words.size() > 3 && !all ? FormsCommand::ParseHex(words[3]) : std::nullopt;
+			if (!base || !radius || words.size() > 4 || (words.size() > 3 && !all && !only)) {
+				return "usage: peace find <base hex> [radius] [all | <id hex>]";
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto lists = RE::ProcessLists::GetSingleton();
@@ -486,6 +490,7 @@ namespace StandInPeace
 			RE::NiPointer<RE::Actor> best;
 			float                    bestDistance = static_cast<float>(*radius);
 			bool                     bestDead = true;
+			std::string              ids;
 			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
 				for (const auto& handle : *handles) {
 					const auto actor = handle.get();
@@ -493,8 +498,11 @@ namespace StandInPeace
 						continue;
 					}
 					const auto actorBase = actor->GetActorBase();
-					if (!actorBase || actorBase->GetFormID() != *base) {
+					if (!actorBase || actorBase->GetFormID() != *base || (only && actor->GetFormID() != *only)) {
 						continue;
+					}
+					if (all && actor->GetPosition().GetDistance(from) <= static_cast<float>(*radius)) {
+						ids += std::format("{}{:08X}", ids.empty() ? "" : ",", actor->GetFormID());
 					}
 					const auto distance = actor->GetPosition().GetDistance(from);
 					const bool dead = actor->IsDead();
@@ -508,6 +516,9 @@ namespace StandInPeace
 					}
 				}
 			}
+			if (all) {
+				return std::format("actors base={:08X} ids={}", *base, ids.empty() ? "-" : ids);
+			}
 			if (!best) {
 				return std::format("actor none (no {:08X} within {})", *base, *radius);
 			}
@@ -516,7 +527,7 @@ namespace StandInPeace
 				best->IsDead() ? 1 : 0, best->IsInCombat() ? 1 : 0, target ? target->GetFormID() : 0u, target && IsStandIn(target.get()) ? 1 : 0);
 		}
 		if (!a_args.empty()) {
-			return "usage: peace [targeting | find <base hex> [radius] | line <stand-in hex> [beyond] [width]]";
+			return "usage: peace [targeting | find <base hex> [radius] [all | <id hex>] | line <stand-in hex> [beyond] [width]]";
 		}
 		std::string hooks;
 		std::string asks;
