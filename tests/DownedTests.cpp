@@ -669,3 +669,22 @@ TEST("downed stand-in: kneels while its friend is down and gets up with them; a 
 	CHECK(!kneel.Kneeling());
 	CHECK(kneel.Frame(false, 0x303, t + 31s) == Kneel::kNothing);
 }
+
+TEST("downed controls: a stale stored set of controls gets the ones on now (StoredOnDown, LostOnUp)")
+{
+	using namespace DownRules;
+	constexpr std::uint32_t all = 0xFFFFFFFFu & ~NONE_STORED;
+	// The engine's fresh store: nothing to add.
+	CHECK(!StoredOnDown(all & ~BLEEDOUT_OFF, NONE_STORED));
+	CHECK(!StoredOnDown(all & ~BLEEDOUT_OFF, all));
+	// Left from before with movement (1) and looking (2) off: those back, BLEEDOUT_OFF stays as stored.
+	const auto fixed = StoredOnDown(all & ~BLEEDOUT_OFF, all & ~0x3u & ~BLEEDOUT_OFF);
+	REQUIRE(fixed);
+	CHECK((*fixed & 0x3u) == 0x3u);
+	CHECK((*fixed & BLEEDOUT_OFF) == 0u);
+	// Up with movement and looking off that were on at the down: given back; BLEEDOUT_OFF never counted.
+	CHECK(LostOnUp(all & ~BLEEDOUT_OFF, all & ~0x3u) == 0x3u);
+	CHECK(LostOnUp(all & ~BLEEDOUT_OFF, all) == 0u);
+	CHECK(LostOnUp(0x3u, BLEEDOUT_OFF) == 0x3u);
+	CHECK(LostOnUp(BLEEDOUT_OFF, 0u) == 0u);
+}

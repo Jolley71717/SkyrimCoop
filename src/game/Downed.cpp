@@ -24,6 +24,8 @@ namespace Downed
 
 		std::uint32_t                            ourId = 0;
 		DownRules::Self                          self;
+		std::optional<std::uint32_t>             enabledAtDown;  // ControlMap's controls on as our player went down (LostOnUp)
+		std::uint64_t                            storedFixed = 0, controlsBack = 0;
 		bool                                     oursOn = false;  // our flag is on the player (we set it)
 		// Which of the flags are ours: only those we turned on are ever turned off by us, so another mod's or a quest's
 		// essential flag set before ours stays (one set on the same flag while ours is on cannot be told apart).
@@ -154,6 +156,18 @@ namespace Downed
 				// What took its health, blow by blow (Damage): the evidence of a down nobody expected.
 				logs::info("Downed: our player's last losses (30 s): {}", Damage::OurLosses(std::chrono::seconds{ 30 }));
 				Show(Text::Format("down.you", { { "n", static_cast<int>(DownRules::BLEED_OUT.count()) } }));
+				// A stored set of controls left from before is what the engine's up puts back (DownRules::StoredOnDown).
+				if (const auto map = RE::ControlMap::GetSingleton()) {
+					std::uint32_t enabled = 0;
+					std::uint32_t stored = 0;
+					map->GetControlsState(enabled, stored);
+					enabledAtDown = enabled;
+					if (const auto fixed = DownRules::StoredOnDown(enabled, stored)) {
+						++storedFixed;
+						logs::warn("Downed: the controls the engine puts back at the up were stored before this down ({:08X}, on now {:08X}): {:08X} added", stored, enabled, *fixed);
+						map->SetControlsState(enabled, *fixed);
+					}
+				}
 			}
 			if (a_step.remind != 0) {
 				Show(Text::Format("down.left", { { "n", a_step.remind } }));
@@ -173,6 +187,7 @@ namespace Downed
 				// Our flag first (it is off by now), then the engine's kill: its death loads the save, as a death alone does.
 				SetOurs(a_player, false);
 				SetNoRecovery(a_player, false);
+				enabledAtDown.reset();
 				logs::info("Downed: no help came: our player dies ({} kill(s) asked)", self.counts.kills);
 				if (self.counts.kills % 2 == 1) {
 					a_player->KillImpl(nullptr, 0.0f, true, false);
@@ -182,6 +197,17 @@ namespace Downed
 			}
 			if (a_step.gotUp) {
 				logs::info("Downed: our player is up again (phase {})", DownRules::PhaseName(self.Now()));
+				if (const auto map = RE::ControlMap::GetSingleton(); map && enabledAtDown) {
+					std::uint32_t enabled = 0;
+					std::uint32_t stored = 0;
+					map->GetControlsState(enabled, stored);
+					if (const auto lost = DownRules::LostOnUp(*enabledAtDown, enabled); lost != 0) {
+						++controlsBack;
+						logs::warn("Downed: our player is up with controls off that were on as they went down ({:08X} of {:08X}): given back", lost, *enabledAtDown);
+						map->SetControlsState(enabled | lost, stored);
+					}
+				}
+				enabledAtDown.reset();
 			}
 			if (a_step.fixCamera) {
 				logs::warn("Downed: the camera stayed in its bleedout view with nobody down: ended as the engine ends it ({} so far)", self.counts.cameraFixes);
@@ -413,6 +439,13 @@ namespace Downed
 			out += std::format(" movement={} fighting={} aiDriven={} bleeding={}", map ? (map->IsMovementControlsEnabled() ? 1 : 0) : -1,
 				map ? (map->IsFightingControlsEnabled() ? 1 : 0) : -1, player->GetPlayerFlags().aiControlledToPos || player->GetPlayerFlags().aiControlledPackage ? 1 : 0,
 				state && state->IsBleedingOut() ? 1 : 0);
+			std::uint32_t enabled = 0;
+			std::uint32_t stored = 0;
+			if (map) {
+				map->GetControlsState(enabled, stored);
+			}
+			out += std::format(" looking={} controls={:08X} stored={:08X} storedFixed={} controlsBack={}", map ? (map->IsLookingControlsEnabled() ? 1 : 0) : -1, enabled, stored, storedFixed,
+				controlsBack);
 		}
 		for (const auto& [id, f] : friends) {
 			out += std::format(" | friend player={} said={} secondsLeft={} kneeling={} approaches={} helpsSent={} kneelTurnedAway={}"

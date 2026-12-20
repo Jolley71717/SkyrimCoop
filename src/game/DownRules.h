@@ -512,4 +512,30 @@ namespace DownRules
 		std::size_t                      tries = 0;
 		std::optional<Clock::time_point> askedAt;
 	};
+	// ---- the controls around our player's bleed-out ----
+
+	// The engine's own, in SetLifeState (+693200; ControlMap's get and set of the two are
+	// CommonLib's, +CEFB80 and +CEFBA0): our player going down keeps the controls on as the stored set (+CEFB30, only when none is stored,
+	// NONE_STORED) and turns off activate, POV switch and jumping (BLEEDOUT_OFF, +CEFAA0); getting up it puts the stored set
+	// back whole (+CEFB50). A stored set left from before (a down a load or a death ended, never put back) is what that
+	// up puts back: the rig's H7, helped up with movement and looking off. What to store when our player goes down
+	// instead: the stale set with the controls on now added (none: it is the engine's fresh one, or holds them all).
+	inline constexpr std::uint32_t NONE_STORED = 0x80000000u;
+	inline constexpr std::uint32_t BLEEDOUT_OFF = 0x424u;
+
+	[[nodiscard]] constexpr std::optional<std::uint32_t> StoredOnDown(std::uint32_t a_enabled, std::uint32_t a_stored)
+	{
+		if (a_stored == NONE_STORED) {
+			return std::nullopt;
+		}
+		const auto lacking = a_enabled & ~a_stored & ~BLEEDOUT_OFF;
+		return lacking != 0 ? std::optional<std::uint32_t>{ a_stored | lacking } : std::nullopt;
+	}
+
+	// The controls on as our player went down (after the engine's BLEEDOUT_OFF) that are off once they are up: given
+	// back (0: none). Whatever took them, it was the up's put back.
+	[[nodiscard]] constexpr std::uint32_t LostOnUp(std::uint32_t a_enabledAtDown, std::uint32_t a_enabledNow)
+	{
+		return a_enabledAtDown & ~a_enabledNow & ~BLEEDOUT_OFF;
+	}
 }
