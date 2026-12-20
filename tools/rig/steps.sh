@@ -356,6 +356,7 @@ shield_off() {
 	if is_num "$m" && [ "$m" -le "${2:-$PLAYER_SHIELD}" ]; then
 		say "shield: the $1's player's most health is $m, without our ${2:-$PLAYER_SHIELD} (a load since it was given): not taken back"; return 0
 	fi
+	is_num "$m" || warn "shield: the $1's player's most health, read before its shield is taken back" "its \`actions\` gave no hp=<now>/<max>: taken back unchecked (a load since it was given would leave it downed)"
 	dc "$1" "console player.modav health -${2:-$PLAYER_SHIELD}" >/dev/null
 }
 # foes_off <who>: no NPC that game runs is left fighting its player. Each one in combat (`npcs list`: role=run combat=1)
@@ -1127,11 +1128,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	DN=$d/dn; mkdir -p "$DN"
 	t "shield: given" "$(dc() { echo "$2"; }; shield_on vm)" "console player.modav health 5000"
 	t "shield: none given, none taken back" "$(dc() { echo "$2"; }; say() { :; }; shield_off host; echo done)" "done"
-	t "shield: one given, one taken back" "$(dc() { echo "$2"; }; say() { :; }; shield_on vm >/dev/null; shield_off vm; shield_off vm; echo "${SHIELD_GIVEN[vm]}")" "0"
-	t "shield: taken back, wounds healed first" "$(dc() { echo "$2"; }; SHIELD_GIVEN[host]=1; shield_off host 300 | tr '\n' ';')" "" # replies thrown away
-	t "shield: the order" "$(dc() { echo "$2" >> "$DN/order"; }; SHIELD_GIVEN[host]=1; shield_off host 300; tr '\n' ';' < "$DN/order")" "console player.restoreav health 600;actions;console player.modav health -300;"
+	t "shield: one given, one taken back" "$(dc() { [ "$2" = actions ] && echo "hp=5100.0/5100.0" || echo "$2"; }; say() { :; }; shield_on vm >/dev/null; shield_off vm; shield_off vm; echo "${SHIELD_GIVEN[vm]}")" "0"
+	t "shield: taken back, wounds healed first" "$(dc() { [ "$2" = actions ] && echo "hp=5100.0/5100.0" || echo "$2"; }; SHIELD_GIVEN[host]=1; shield_off host 300 | tr '\n' ';')" "" # replies thrown away
+	t "shield: the order" "$(dc() { echo "$2" >> "$DN/order"; [ "$2" = actions ] && echo "hp=600.0/600.0"; }; SHIELD_GIVEN[host]=1; shield_off host 300; tr '\n' ';' < "$DN/order")" "console player.restoreav health 600;actions;console player.modav health -300;"
 	t "shield: not taken back from a player without it (a load since)" "$(dc() { case $2 in actions) echo "actions hooked=1 hp=100.0/100.0 | player 2";; *) echo "$2" >> "$DN/order2";; esac; }; say() { :; }; SHIELD_GIVEN[vm]=1; shield_off vm; tr '\n' ';' < "$DN/order2")" "console player.restoreav health 10000;"
 	t "shield: taken back from a player with it" "$(dc() { case $2 in actions) echo "actions hooked=1 hp=5100.0/5100.0 | player 2";; *) echo "$2" >> "$DN/order3";; esac; }; SHIELD_GIVEN[vm]=1; shield_off vm; tr '\n' ';' < "$DN/order3")" "console player.restoreav health 10000;console player.modav health -5000;"
+	t "shield: a WARN when its actions give no hp, taken back unchecked" "$(dc() { echo "$2"; }; SHIELD_GIVEN[vm]=1; shield_off vm | grep -c "^WARN shield: the vm.s player.s most health")" "1"
 	DOWNED_UP='phase=up said=up secondsLeft=0 oursOn=1 essential=1 noRecovery=0 lifeState=0 downs=0'
 	t "down_now: up is not" "$(down_now "$DOWNED_UP" || echo no)" no
 	t "down_now: down" "$(down_now "${DOWNED_UP/phase=up/phase=down}" && echo yes)" yes
