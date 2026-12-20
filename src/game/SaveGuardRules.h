@@ -34,6 +34,10 @@ namespace SaveGuardRules
 		std::size_t index = 0;  // kNewest: its place in the list
 		bool        lastListed = false;  // the last file is in the list
 		std::uint32_t lastCharacter = 0; // whose it is (when listed)
+		// No character id here (0), and the last file has none either: as far as can be told, this character's. The game gives a
+		// character its id when the race menu names it; one played from the main menu's starting coc (the rig's) never had
+		// one, and its saves carry 0 too.
+		bool bothUnnamed = false;
 	};
 
 	// Save names are file names: Windows does not tell case apart.
@@ -70,6 +74,7 @@ namespace SaveGuardRules
 			}
 		}
 		if (a_character == 0) {
+			choice.bothUnnamed = choice.lastListed && choice.lastCharacter == 0;
 			return choice;
 		}
 		if (choice.lastListed && choice.lastCharacter == a_character) {

@@ -83,7 +83,10 @@ namespace SaveGuard
 			case SaveGuardRules::Pick::kKeep:
 				kept.fetch_add(1, std::memory_order_relaxed);
 				logs::info("Death: {}: the last save \"{}\" is {} ({:08X}): loaded as the game does", a_way, last,
-					character == 0 ? "of a character not known" : choice.lastListed ? "this character's" : "not listed", character);
+					choice.bothUnnamed ? "this character's as far as can be told (neither it nor the save has a character id: never named in the race menu)"
+					: character == 0       ? "of a character not known"
+					: choice.lastListed    ? "this character's"
+										   : "not listed", character);
 				return true;
 			case SaveGuardRules::Pick::kNewest:
 				{

@@ -63,3 +63,16 @@ TEST("save guard: with no character known the game's load is kept")
 {
 	CHECK(SaveGuardRules::ForDeath(SAVES, "rigsave", 0).pick == Pick::kKeep);
 }
+
+TEST("save guard: no character id and a last save with none either is this character's as far as can be told")
+{
+	const SaveGuardRules::Save unnamed[] = { { "Save1_1A2B3C4D_0_4F7572", 0x1A2B3C4D }, { "SkyrimCoopRig", 0 } };
+	auto c = SaveGuardRules::ForDeath(unnamed, "SkyrimCoopRig", 0);  // the rig: a coc from the main menu, then a console save
+	CHECK(c.pick == Pick::kKeep);
+	CHECK(c.bothUnnamed);
+	c = SaveGuardRules::ForDeath(unnamed, "Save1_1A2B3C4D_0_4F7572", 0);
+	CHECK(c.pick == Pick::kKeep);
+	CHECK(!c.bothUnnamed);
+	CHECK(!SaveGuardRules::ForDeath(unnamed, "gone", 0).bothUnnamed);
+	CHECK(!SaveGuardRules::ForDeath(unnamed, "SkyrimCoopRig", 0x1A2B3C4D).bothUnnamed);
+}
