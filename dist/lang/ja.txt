@@ -24,6 +24,8 @@ menu.invite = フレンドを招待する
 menu.invite.what = 招待するSteamフレンドの一覧を開きます。
 menu.bring = フレンドを呼び寄せる
 menu.bring.what = 他のすべてのプレイヤーに、あなたのところへ来るよう頼みます。忙しくなければ、各自のゲームが移動させます。
+menu.go_on = 待たずに進む
+menu.go_on.what = 集合地点を今すぐ解放します。まだ着いていないフレンドは、着いたら一人で進みます。
 menu.stop = ホストをやめる
 menu.stop.what = 参加している全員のセッションが終わります。
 menu.leave = セッションを抜ける
@@ -68,6 +70,9 @@ value.ready = 準備完了
 value.waiting = 未準備
 value.host = ホスト
 gather.wait = フレンドが追いつくのを待っています（{all}人中{there}人が到着）。
+gather.waiting_for = {names} を待っています...
+gather.without = {names} を待たずに進みます。到着したら一人で進みます。
+gather.alone = 他のプレイヤーは先に進みました。あなたのゲームは一人で進みます。
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = オン

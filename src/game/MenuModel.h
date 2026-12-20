@@ -46,6 +46,7 @@ namespace MenuModel
 		bool                    open = false;     // the host opened it: the page is there
 		bool                    started = false;  // the new game is starting
 		bool                    canStart = false;  // every other player is ready (the host's start row)
+		bool                    canGoOn = false;   // the host, held at a gathering point someone is still missing from
 		std::vector<RoomMember> members;
 	};
 
@@ -84,6 +85,7 @@ namespace MenuModel
 			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
 			kStartTogether,  // the host starts the new game in every game of the room
 			kBring,  // ask every other player to come to ours (src/game/Bring.h), then close
+			kGoOn,   // the host lets the held gathering point go without those not there (src/game/NewGame.h), then close
 		};
 		Kind          kind = Kind::kClose;
 		std::string   key;
@@ -438,6 +440,9 @@ namespace MenuModel
 			if (a_id == "invite") {
 				return Command{ Command::Kind::kInvite };
 			}
+			if (a_id == "goon") {
+				return Command{ Command::Kind::kGoOn };
+			}
 			if (a_id == "bring") {
 				return Command{ Command::Kind::kBring };
 			}
@@ -561,6 +566,9 @@ namespace MenuModel
 				} else {
 					if (a_world.room.open && !a_world.inWorld) {
 						add("room", "menu.room", "menu.room.what");
+					}
+					if (a_world.role == Role::kHost && a_world.room.canGoOn) {
+						add("goon", "menu.go_on", "menu.go_on.what");
 					}
 					add("bring", "menu.bring", "menu.bring.what", a_world.welcomed && a_world.inWorld && !a_world.others.empty());
 					if (a_world.role == Role::kHost) {

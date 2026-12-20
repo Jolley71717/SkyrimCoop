@@ -97,6 +97,9 @@ namespace NewGame
 		std::size_t                   convoyRiders = 0;  // riders past every vehicle's seats, last look (not placed yet)
 		Clock::time_point             nextSeatLook{};
 		std::array<std::size_t, POINTS> toldCount{};
+		std::array<std::optional<Clock::time_point>, POINTS> heldSince{};  // when our game was first seen held at each point
+		std::array<bool, POINTS>      waitSaid{};                         // whom it waits for, said on the screen
+		bool                          wantGoOn = false;                   // the host picked "Go on without them"
 		bool                          installed = false;
 
 		RE::TESForm* FormOf(std::string_view a_plugin, std::uint32_t a_id)
@@ -542,6 +545,57 @@ namespace NewGame
 		wantStart = true;
 	}
 
+	void GoOn()
+	{
+		wantGoOn = true;
+	}
+
+	namespace
+	{
+		// The run's players as the room has them, by id; whether our game is the host's; names for the screen.
+		std::vector<std::uint32_t> MemberIds()
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& member : room.members) {
+				out.push_back(member.playerId);
+			}
+			return out;
+		}
+
+		bool WeHost()
+		{
+			return std::ranges::any_of(room.members, [](const Protocol::RoomMember& a_member) { return a_member.host && a_member.playerId == ourId; });
+		}
+
+		std::string IdsOf(const std::vector<std::uint32_t>& a_ids)  // for the log and the dev line: player ids, no names
+		{
+			std::string out;
+			for (const auto id : a_ids) {
+				out += std::format("{}p{}", out.empty() ? "" : ",", id);
+			}
+			return out;
+		}
+
+		std::string NamesOf(const std::vector<std::uint32_t>& a_ids)
+		{
+			std::string out;
+			for (const auto id : a_ids) {
+				const auto it = std::ranges::find(room.members, id, &Protocol::RoomMember::playerId);
+				out += std::format("{}{}", out.empty() ? "" : ", ", it != room.members.end() ? it->name : std::to_string(id));
+			}
+			return out;
+		}
+
+		// The points our game is held at now (arrived, not let go) that still miss someone.
+		bool HeldMissing()
+		{
+			const auto members = MemberIds();
+			return std::ranges::any_of(GatherRules::OPENING, [&](const GatherRules::Point& a_point) {
+				return run.Arrived(a_point.id) && !run.Released(a_point.id) && !run.MissingAt(a_point.id, members).empty();
+			});
+		}
+	}
+
 	MenuModel::Room Room()
 	{
 		MenuModel::Room out{ .open = room.open, .started = room.started };
@@ -551,6 +605,7 @@ namespace NewGame
 			everyone = everyone && (member.host || member.ready);
 		}
 		out.canStart = room.open && !room.started && everyone;
+		out.canGoOn = run.On() && GatherRules::OffersGoOn(WeHost(), true, HeldMissing());
 		return out;
 	}
 
@@ -583,6 +638,9 @@ namespace NewGame
 		run.Start(a_start.run);
 		menuOpened = {};
 		toldCount = {};
+		heldSince = {};
+		waitSaid = {};
+		wantGoOn = false;
 		UnseatAll("a new run");
 		SetHolds();
 		wantStart = false;
@@ -592,9 +650,17 @@ namespace NewGame
 	void HeardGather(const Protocol::GatherState& a_state)
 	{
 		const bool was = run.Released(a_state.point);
+		const auto droppedBefore = run.Dropped();
 		run.Heard(a_state);
 		if (!was && run.Released(a_state.point)) {
 			logs::info("NewGame: gathering point {} is let go ({} there): our game goes on", a_state.point, a_state.arrived.size());
+		}
+		if (a_state.run == run.Number() && run.Dropped() != droppedBefore) {
+			const bool us = std::ranges::find(run.Dropped(), ourId) != run.Dropped().end();
+			logs::info("NewGame: the run goes on without {} (point {} let go without them){}", IdsOf(run.Dropped()), a_state.point,
+				us ? ": that is us, our game goes on alone" : "");
+			const auto text = us ? Text::Get("gather.alone") : Text::Format("gather.without", { { "names", NamesOf(run.Dropped()) } });
+			RE::SendHUDMessage::ShowHUDMessage(text.c_str());
 		}
 		SetHolds();
 	}
@@ -649,11 +715,29 @@ namespace NewGame
 					const auto text = Text::Format("gather.wait", { { "there", there }, { "all", room.members.size() } });
 					RE::SendHUDMessage::ShowHUDMessage(text.c_str());
 				}
+				// Waited long for someone: said whom (once); the host may go on without them (the server does at GIVE_UP).
+				const auto now = Clock::now();
+				if (!heldSince[i]) {
+					heldSince[i] = now;
+				}
+				const auto missing = run.MissingAt(point.id, MemberIds());
+				const auto held = std::chrono::duration_cast<std::chrono::seconds>(now - *heldSince[i]);
+				if (!waitSaid[i] && GatherRules::SaysWaiting(held, !missing.empty())) {
+					waitSaid[i] = true;
+					logs::info("NewGame: gathering point {} has held {} s, waiting for {}", point.id, held.count(), IdsOf(missing));
+					const auto text = Text::Format("gather.waiting_for", { { "names", NamesOf(missing) } });
+					RE::SendHUDMessage::ShowHUDMessage(text.c_str());
+				}
+				if (wantGoOn && GatherRules::OffersGoOn(WeHost(), true, !missing.empty())) {
+					logs::info("NewGame: the host goes on from gathering point {} without {} (held {} s)", point.id, IdsOf(missing), held.count());
+					a_send(Protocol::Encode(Protocol::GatherLetGo{ run.Number(), point.id }), true);
+				}
 			}
 			if (point.vehicles[0].size() != 0) {
 				TendSeats(point);
 			}
 		}
+		wantGoOn = false;
 	}
 
 	void Clear()
@@ -662,6 +746,9 @@ namespace NewGame
 			logs::info("NewGame: out of the session: run {} is over here, nothing held", run.Number());
 		}
 		UnseatAll("out of the session");
+		heldSince = {};
+		waitSaid = {};
+		wantGoOn = false;
 		run.Clear();
 		SetHolds();
 		room = {};
@@ -822,14 +909,17 @@ namespace NewGame
 		for (const auto& member : room.members) {
 			ready += member.ready ? 1 : 0;
 		}
-		std::string points;
+		std::string points, waited;
 		for (std::size_t i = 0; i < POINTS; ++i) {
 			const auto& point = GatherRules::OPENING[i];
 			points += std::format(" {}={}{}/{}/held{}", point.name, run.Arrived(point.id) ? "here" : "away", run.Released(point.id) ? ",let-go" : "", run.ArrivedCount(point.id),
 				holdsSeen[i].load(std::memory_order_relaxed));
+			waited += std::format("{}{}:{}", waited.empty() ? "" : ",", point.name,
+				run.Arrived(point.id) && !run.Released(point.id) && heldSince[i] ? std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - *heldSince[i]).count() : 0);
 		}
 		const auto ui = RE::UI::GetSingleton();
-		return std::format("room={} started={} members={} ready={} run={}{} seated={} convoy={} racemenu={} hook={}", room.open ? "open" : "closed", room.started ? 1 : 0,
-			room.members.size(), ready, run.Number(), points, seats.size(), convoyRiders, ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME) ? 1 : 0, originalPhaseEnd ? 1 : 0);
+		return std::format("room={} started={} members={} ready={} run={}{} seated={} convoy={} racemenu={} hook={} waited={} dropped={}", room.open ? "open" : "closed", room.started ? 1 : 0,
+			room.members.size(), ready, run.Number(), points, seats.size(), convoyRiders, ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME) ? 1 : 0, originalPhaseEnd ? 1 : 0,
+			waited, run.Dropped().empty() ? std::string{ "none" } : IdsOf(run.Dropped()));
 	}
 }

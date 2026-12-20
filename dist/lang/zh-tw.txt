@@ -24,6 +24,8 @@ menu.invite = 邀請好友
 menu.invite.what = 開啟 Steam 好友名單以便邀請。
 menu.bring = 把好友叫到身邊
 menu.bring.what = 請其他所有玩家來到你身邊。如果他們不忙，各自的遊戲會把他們帶過來。
+menu.go_on = 不等他們，繼續
+menu.go_on.what = 立即放行集合點。尚未到達的好友到達後將獨自繼續。
 menu.stop = 停止開房
 menu.stop.what = 房間裡所有人的連線都會結束。
 menu.leave = 離開連線
@@ -68,6 +70,9 @@ value.ready = 已準備
 value.waiting = 未準備
 value.host = 主機
 gather.wait = 正在等待好友跟上（{all} 人中已有 {there} 人到達）。
+gather.waiting_for = 正在等待 {names}...
+gather.without = 不再等待 {names}：他們到達後將獨自繼續。
+gather.alone = 其他人已先行：你的遊戲將獨自繼續。
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = 開

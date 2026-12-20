@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -130,6 +131,36 @@ namespace GatherRules
 		bool arrived = false;
 	};
 
+	// A hold that waited this long for those not there says on the screen whom it waits for (once). The server lets it go
+	// without them after RoomBook::GIVE_UP (300 s), or at once when the host picks "Go on without them".
+	inline constexpr std::chrono::seconds NOTICE_AFTER{ 120 };
+
+	// The players of a_members a held point still waits for: not there, and not let go without.
+	[[nodiscard]] inline std::vector<std::uint32_t> Missing(const std::vector<std::uint32_t>& a_members, const std::vector<std::uint32_t>& a_arrived,
+		const std::vector<std::uint32_t>& a_dropped)
+	{
+		std::vector<std::uint32_t> out;
+		for (const auto id : a_members) {
+			if (std::ranges::find(a_arrived, id) == a_arrived.end() && std::ranges::find(a_dropped, id) == a_dropped.end()) {
+				out.push_back(id);
+			}
+		}
+		return out;
+	}
+
+	// Whether a hold held a_held says whom it waits for.
+	[[nodiscard]] constexpr bool SaysWaiting(std::chrono::seconds a_held, bool a_anyMissing)
+	{
+		return a_anyMissing && a_held >= NOTICE_AFTER;
+	}
+
+	// Whether the F1 menu offers "Go on without them": the host's alone, while our game is held at a point someone is
+	// still missing from.
+	[[nodiscard]] constexpr bool OffersGoOn(bool a_host, bool a_held, bool a_anyMissing)
+	{
+		return a_host && a_held && a_anyMissing;
+	}
+
 	// One game's run: which points are held, said and let go. A point holds its scene from the start of the run until the
 	// server lets it go; nothing holds when no run is on (a game alone, or out of the session: Clear).
 	class Run
@@ -192,6 +223,7 @@ namespace GatherRules
 					released[i] = released[i] || a_state.released;
 					arrivedCount[i] = a_state.arrived.size();
 					arrivedIds[i] = a_state.arrived;
+					dropped = a_state.dropped;
 				}
 			}
 		}
@@ -205,6 +237,12 @@ namespace GatherRules
 			const auto ids = At(a_point, arrivedIds);
 			return std::ranges::find(ids, a_player) != ids.end();
 		}
+		// Whom a_point still waits for among a_members (Missing); the players let go without.
+		[[nodiscard]] std::vector<std::uint32_t> MissingAt(std::uint8_t a_point, const std::vector<std::uint32_t>& a_members) const
+		{
+			return Missing(a_members, At(a_point, arrivedIds), dropped);
+		}
+		[[nodiscard]] const std::vector<std::uint32_t>& Dropped() const { return dropped; }
 		// The point after a_point in the opening (0: none).
 		[[nodiscard]] static std::uint8_t NextPoint(std::uint8_t a_point)
 		{
@@ -234,5 +272,6 @@ namespace GatherRules
 		std::array<bool, OPENING.size()>            released{};
 		std::array<std::size_t, OPENING.size()>     arrivedCount{};
 		std::array<std::vector<std::uint32_t>, OPENING.size()> arrivedIds{};
+		std::vector<std::uint32_t>                  dropped;  // the run's players its points let go without
 	};
 }

@@ -220,7 +220,7 @@ TEST("new game together: a player who leaves is not waited for; one not in the r
 	CHECK(!book.Started() && !book.Open() && book.Room().members.empty());
 }
 
-TEST("new game together: a point with a wait is let go once its wait from the first arrival is over; one with none waits for everyone")
+TEST("new game together: a held point lets go without those not there after GIVE_UP from its first arrival, the same word for every game")
 {
 	auto book = OpenRoom(3);
 	AllReady(book, 3);
@@ -229,12 +229,78 @@ TEST("new game together: a point with a wait is let go once its wait from the fi
 	const auto now = Clock::now();
 	REQUIRE(book.Arrive(2, { *run, 1, 180 }, now));
 	REQUIRE(book.Arrive(1, { *run, 2, 0 }, now));
-	CHECK(book.Tick(now + 179s).empty());
-	const auto over = book.Tick(now + 180s);
-	REQUIRE(over.size() == 1u);
+	// A point's own wait no longer lets it go: only everyone there, the host, or GIVE_UP.
+	CHECK(book.Tick(now + 180s).empty());
+	CHECK(book.Tick(now + RoomBook::GIVE_UP - 1s).empty());
+	const auto over = book.Tick(now + RoomBook::GIVE_UP);
+	REQUIRE(over.size() == 2u);
 	CHECK(over[0].point == 1 && over[0].released && over[0].arrived == std::vector<std::uint32_t>{ 2 });
-	CHECK(book.Tick(now + 1h).empty());  // point 2 has no wait: never let go by time
+	CHECK(over[0].dropped == (std::vector<std::uint32_t>{ 1, 3 }));
+	CHECK(over[1].point == 2 && over[1].released);
+	CHECK(book.Tick(now + 1h).empty());  // let go once
+	CHECK(book.Dropped(1) && book.Dropped(2) && book.Dropped(3));  // each point let go without those not at it
+}
+
+TEST("new game together: the host's go on without them drops the missing ones from this point and every later one; they go on alone")
+{
+	auto book = OpenRoom(3);
+	AllReady(book, 3);
+	const auto run = book.Start(true);
+	REQUIRE(run);
+	const auto now = Clock::now();
+	REQUIRE(book.Arrive(1, { *run, 2, 0 }, now));
+	REQUIRE(book.Arrive(2, { *run, 2, 0 }, now));
 	CHECK(!book.State(2)->released);
+	CHECK(!book.LetGo(false, { *run, 2 }));     // a friend's word: nothing
+	CHECK(!book.LetGo(true, { *run + 1, 2 }));  // another run's
+	CHECK(!book.LetGo(true, { *run, 3 }));      // a point nobody reached
+	const auto let = book.LetGo(true, { *run, 2 });
+	REQUIRE(let);
+	CHECK(let->released && let->dropped == std::vector<std::uint32_t>{ 3 });
+	CHECK(book.Dropped(3) && !book.Dropped(1));
+	CHECK(!book.LetGo(true, { *run, 2 }));  // let go already
+	// Player 3 gets there later: let go at once (to them alone, Alone), holding nobody.
+	CHECK(!book.Arrive(3, { *run, 2, 0 }, now));
+	REQUIRE(book.Alone(2));
+	CHECK(book.Alone(2)->released);
+	// A later point does not wait for player 3: the others there let it go.
+	REQUIRE(book.Arrive(1, { *run, 4, 0 }, now));
+	const auto later = book.Arrive(2, { *run, 4, 0 }, now);
+	REQUIRE(later);
+	CHECK(later->released);
+	// And player 3 reaching a later point before the others holds nobody: it is not let go for them by it.
+	CHECK(!book.Arrive(3, { *run, 5, 0 }, now));
+	CHECK(!book.State(5)->released);
+	CHECK(book.Alone(5)->released);
+}
+
+TEST("new game together: a hold says whom it waits for after NOTICE_AFTER; the host alone is offered go on without them, while held and someone is missing")
+{
+	using GatherRules::Missing;
+	CHECK(Missing({ 1, 2, 3 }, { 1, 2 }, {}) == std::vector<std::uint32_t>{ 3 });
+	CHECK(Missing({ 1, 2, 3 }, { 1 }, { 3 }) == std::vector<std::uint32_t>{ 2 });
+	CHECK(Missing({ 1, 2, 3 }, { 1, 2 }, { 3 }).empty());
+	CHECK(!GatherRules::SaysWaiting(GatherRules::NOTICE_AFTER - 1s, true));
+	CHECK(GatherRules::SaysWaiting(GatherRules::NOTICE_AFTER, true));
+	CHECK(!GatherRules::SaysWaiting(1h, false));
+	CHECK(GatherRules::NOTICE_AFTER < RoomBook::GIVE_UP);
+	CHECK(GatherRules::OffersGoOn(true, true, true));
+	CHECK(!GatherRules::OffersGoOn(false, true, true));
+	CHECK(!GatherRules::OffersGoOn(true, false, true));
+	CHECK(!GatherRules::OffersGoOn(true, true, false));
+	// The run keeps who was let go without, from the server's word; another run's word is not ours.
+	GatherRules::Run run;
+	run.Start(6);
+	run.Heard({ 6, Character().id, true, { 1, 2 }, { 3 } });
+	CHECK(run.Dropped() == std::vector<std::uint32_t>{ 3 });
+	CHECK(run.MissingAt(Character().id, { 1, 2, 3 }).empty());
+	run.Heard({ 7, Character().id, true, { 1 }, { 2, 3 } });
+	CHECK(run.Dropped() == std::vector<std::uint32_t>{ 3 });
+	// The word on the wire keeps both lists.
+	const Protocol::GatherState state{ 6, 2, true, { 1, 2 }, { 3 } };
+	CHECK(Protocol::DecodeGatherState(Protocol::Encode(state)) == state);
+	CHECK(Protocol::DecodeGatherLetGo(Protocol::Encode(Protocol::GatherLetGo{ 6, 2 })) == (Protocol::GatherLetGo{ 6, 2 }));
+	CHECK(!Protocol::DecodeGatherLetGo(Protocol::Encode(Protocol::GatherLetGo{ 0, 2 })));
 }
 
 // ---- the server ------------------------------------------------------------------------------------------------------
