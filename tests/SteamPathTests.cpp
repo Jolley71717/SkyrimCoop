@@ -157,10 +157,14 @@ TEST("steam path: a vtable call reaches the slot, passes floats and many argumen
 	Fake  fake;
 	void* self = static_cast<FakeInterface*>(&fake);
 	CHECK((SteamPath::Virtual<0, int>(self)) == 7);
-	// A class returned by value from a member function (CSteamID), through the hidden pointer.
+	// A class returned by value from a member function (CSteamID), through the hidden pointer. That is MSVC's x64
+	// convention, the one the game's Steam library uses; the Linux build of the tests (System V) returns such a class
+	// in a register, so these two run only where the plugin runs.
+#ifdef _WIN32
 	CHECK(SteamPath::VirtualId<1>(self) == 0x0110000100000042ull);
 	// A class passed by value goes as its 8 bytes.
 	CHECK((SteamPath::VirtualId<2, std::uint64_t, int>(self, 40, 2)) == 42);
+#endif
 	CHECK((SteamPath::Virtual<3, bool, float>(self, 1e10f)));
 	CHECK(fake.maxAge == 1e10f);
 	const char* key = "key";
