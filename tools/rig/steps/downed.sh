@@ -473,6 +473,10 @@ step_downed() {
 	# Both start on open ground: the knocks before can leave them on a river bank, where the watcher's walk up could not climb
 	# to the downed player (1caef53, 14:28: 12 s of walking moved the host 7 u). Console placement, said in the report.
 	if [ "$DOWNED_COC" = 1 ]; then doors_coc "$SMOKE_CELL" || return 0; fi
+	# Nobody still fighting either player, both at full health: the knocks set NPCs fighting, and one kept hitting the VM's
+	# player until it went down as this step began (1caef53, 15:10:50: the set-up then read it down before its own down).
+	for g in host vm; do foes_off $g; dc $g "console player.restoreav health $DOWNED_HEAL" >/dev/null; done
+	sleep 3
 	for g in host vm; do still $g; done
 	downed_help_way vm host && held=1
 	[ -n "$A_RIG_STOPPED" ] && return 0
