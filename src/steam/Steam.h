@@ -85,6 +85,9 @@ namespace Steam
 	[[nodiscard]] std::string_view LoggedOn();
 	[[nodiscard]] std::uint32_t    AppId();        // the app id Steam runs the game as; 0 when not known
 	[[nodiscard]] int              RelayStatus();  // ESteamNetworkingAvailability: 100 = the relay network is usable
+	// How the mod reaches Steam's interfaces: "flat" (the game's steam_api64.dll exports them, 1.7.104), "vtable" (asked of the
+	// Steam client by version string, 1.5.97's old library), "mixed", or "none" before Steam is set up. src/steam/SteamPath.h.
+	[[nodiscard]] std::string_view ApiPath();
 	// Steam callbacks that reached us so far. The plugin never runs Steam's callbacks itself (the game does), so 0 while
 	// a lobby is asked for means the game isn't running them, not that Steam didn't answer. Any thread.
 	[[nodiscard]] int CallbacksSeen();
