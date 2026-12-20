@@ -121,6 +121,8 @@ namespace Downed
 			facts.paused = ui && ui->GameIsPaused();
 			const auto camera = RE::PlayerCamera::GetSingleton();
 			facts.bleedCamera = camera && camera->IsInBleedoutMode();
+			// In a knock (its state off normal, or its ragdoll still on): the bleedout view is the knock's (DownRules::Facts).
+			facts.knocked = (state && state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) || a_player->IsInRagdollState();
 			return facts;
 		}
 
@@ -444,6 +446,7 @@ namespace Downed
 			if (map) {
 				map->GetControlsState(enabled, stored);
 			}
+			out += std::format(" knock={} ragdoll={}", state ? std::to_underlying(state->GetKnockState()) : 0u, player->IsInRagdollState() ? 1 : 0);
 			out += std::format(" looking={} controls={:08X} stored={:08X} storedFixed={} controlsBack={}", map ? (map->IsLookingControlsEnabled() ? 1 : 0) : -1, enabled, stored, storedFixed,
 				controlsBack);
 		}

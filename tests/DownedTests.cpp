@@ -688,3 +688,22 @@ TEST("downed controls: a stale stored set of controls gets the ones on now (Stor
 	CHECK(LostOnUp(0x3u, BLEEDOUT_OFF) == 0x3u);
 	CHECK(LostOnUp(BLEEDOUT_OFF, 0u) == 0u);
 }
+
+TEST("downed rules: a knocked player's bleedout camera is the knock's: never ended under it, its stray time counted from the up")
+{
+	DownRules::Self self;
+	auto            t = Steady::now();
+	auto            knocked = Standing();
+	knocked.bleedCamera = true;
+	knocked.knocked = true;
+	for (int s = 0; s <= 30; ++s) {
+		const auto step = self.Frame(knocked, t + std::chrono::seconds{ s });
+		CHECK(!step.fixCamera);
+		CHECK(!step.cameraStuck);
+	}
+	// Up from the knock with the view left: a stray from then on.
+	auto up = Standing();
+	up.bleedCamera = true;
+	CHECK(!self.Frame(up, t + 31s).fixCamera);
+	CHECK(self.Frame(up, t + 32s).fixCamera);
+}

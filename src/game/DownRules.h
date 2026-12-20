@@ -104,6 +104,7 @@ namespace DownRules
 		bool dead = false;           // dying or dead
 		bool paused = false;         // a menu stops the game
 		bool bleedCamera = false;    // the camera is in its bleedout state
+		bool knocked = false;        // in a knock (thrown, lying, getting up): the engine's knock has the bleedout view too
 	};
 
 	// What to do, in this order: the flag, then the rest.
@@ -259,11 +260,14 @@ namespace DownRules
 				}
 				break;
 			}
-			// A bleedout camera with nobody down in it (a get-up by any path that left it, a knock-down's): ended. The
+			// A bleedout camera with nobody down or knocked in it (a get-up by any path that left it): ended. The
 			// engine ends it only when the life state leaves bleedout (SetLifeState +693200 calls the camera's end, +8F9EB0),
 			// and that end does nothing while the camera is still in its transition into the bleedout view, which then lands
 			// with nobody down. A few ends at most; one that does not take is said once and left (no warning every 2 s).
-			if (a_facts.bleedCamera && !a_facts.down && !a_facts.dead) {
+			// A knock's is the knock's own: the engine puts a knocked player's camera in it (+7360D0, from the push's
+			// +7237C0) and ends it when the knock does (+723FF0 calls +8F9EB0); ended under a lying player, the knock never
+			// got up (the rig's knocks and H7: lying at knock state 5, its ragdoll never let go).
+			if (a_facts.bleedCamera && !a_facts.down && !a_facts.knocked && !a_facts.dead) {
 				if (!strayCameraSince) {
 					strayCameraSince = a_now;
 					cameraTries = 0;
