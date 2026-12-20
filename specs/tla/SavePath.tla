@@ -50,7 +50,7 @@ VARIABLES
     lost,      \* ids put by with an unloaded cell (Retire::Lost), sent out when they come back
     book,      \* ids given the temporary flag for the last save (ThroughSave::Book), until the next frame
     det,       \* ids whose actor is in a cell that is not attached (our player left it): the cell may unload
-    dbook,     \* fix "unloadflag": ids given the temporary flag while their cell is detached (RemotePlayers' detached book)
+    dbook,     \* fix "unloadflag": ids whose record is dropped while their cell is detached (RemotePlayers' detached watch)
     saved,     \* the actors the last save holds (records of SavedRec)
     cosave,    \* the ids its co-save names (takenForSave)
     haveSave,  \* a save was made
@@ -99,7 +99,7 @@ Init ==
 (* TakeFlagsOff: the flag off each kept form still there (TakeBack compares the form under the id). *)
 FlagsOff ==
     /\ book # {}
-    /\ obj' = [i \in Ids |-> [obj[i] EXCEPT !.flag = (i \in dbook)]]   \* the detached book's keep theirs
+    /\ obj' = [i \in Ids |-> [obj[i] EXCEPT !.flag = (i \in dbook)]]   \* the detached watch's keep no record
     /\ book' = {}
     /\ UNCHANGED <<standIn, lost, det, dbook, saved, cosave, haveSave, saves, loads, unloads>>
 
@@ -168,12 +168,15 @@ FreeDeleted(i) ==
     /\ obj[i].st = "live" /\ obj[i].del
     /\ obj' = [obj EXCEPT ![i] = Free]
     /\ det' = det \ {i}
-    /\ dbook' = dbook \ {i}   \* the detached book drops a form no longer under its id (TakeBackIf: gone)
+    /\ dbook' = dbook \ {i}   \* the detached watch drops one no longer reached (DetachedWatch::Look: gone)
     /\ UNCHANGED <<standIn, lost, book, saved, cosave, haveSave, saves, loads, unloads>>
 
 (* Fix "unloadflag" (RemotePlayers' KeepDetachedOut, each frame after TakeFlagsOff): an actor of ours whose cell is
-   detached gets the temporary flag (ThroughSave::KeptOutWhileDetached; AddChange +616CE0 adds no record for it,
-   RemoveChanges +617030 drops the one it has), so an unload takes it with nothing left of it (+64DAB0). *)
+   detached has its change record dropped (ThroughSave::KeptOutWhileDetached; RemoveChanges +617030), so an unload
+   takes it with nothing left of it (+64DAB0). In the code it no longer gets the temporary bit (a reference deleted
+   with the bit stays in the forms' map under its id, freed: +64DAB0, +1E5D60, +1E6BD0; ThroughSave.h); here flag
+   stands for "no record", the record dropped again each frame. The model has no AddChange between that frame's drop
+   and the unload: in the code one would be kept with the cell, as without the fix. *)
 KeepDetached(i) ==
     /\ "unloadflag" \in Fixes
     /\ book = {} /\ ~Stale
@@ -183,8 +186,8 @@ KeepDetached(i) ==
     /\ dbook' = dbook \cup {i}
     /\ UNCHANGED <<standIn, lost, book, det, saved, cosave, haveSave, saves, loads, unloads>>
 
-(* And its flag off once its cell is attached again (our player came back before it unloaded); a form no longer
-   there leaves the book (TakeBackIf: gone). *)
+(* And off the watch once its cell is attached again (our player came back before it unloaded): the engine may
+   record it again from then on (flag off); a form no longer there leaves the watch (DetachedWatch::Look: gone). *)
 GiveBackDetached(i) ==
     /\ i \in dbook /\ i \notin det
     /\ obj' = IF obj[i].st = "live" THEN [obj EXCEPT ![i].flag = FALSE] ELSE obj
@@ -256,7 +259,7 @@ Stays(o, i) == o[i].st = "live" /\ ~o[i].grave /\ ~o[i].del /\ ~o[i].dis /\ ~o[i
 
 Save ==
     /\ saves < MaxSaves
-    /\ LET o0 == [i \in Ids |-> [obj[i] EXCEPT !.flag = (i \in dbook)]]   \* TakeFlagsOff (the detached book keeps its flags)
+    /\ LET o0 == [i \in Ids |-> [obj[i] EXCEPT !.flag = (i \in dbook)]]   \* TakeFlagsOff (the detached watch's still have no record)
            cur == {standIn[p] : p \in {q \in Players : Holds(q)}}
            gone == {standIn[p] : p \in {q \in Players : standIn[q] # NoId /\ ~Holds(q)}}
            stay == {i \in cur : Stays(o0, i)}                                          \* kept: flagged below

@@ -16,7 +16,7 @@
 #      (where it lands: the marker's linked travel marker, `mapshare ref` lands=; not the marker itself, up to 8770 u off)
 #      (not landing is the rig's input: a RIG verdict) and say its trip (sent= up).
 #  2b. The traveller's stand-in of its friend, left where the friend still stands, is in a cell that is no longer
-#      attached: it is kept out of that cell's changes (the temporary flag, RemotePlayers KeepDetachedOut: detachedKept=
+#      attached: it is kept out of that cell's changes (its record dropped each frame, RemotePlayers KeepDetachedOut: detachedKept=
 #      up within TRAVEL_DETACH_WAIT; TLA+ SavePath F2: else the cell's unload keeps it and a save writes it). A stand-in
 #      taken away by the trip instead is a WARN (not exercised).
 #   3. The friend, near when it went, is offered the trip: its offers= up with offer=<that marker>, within

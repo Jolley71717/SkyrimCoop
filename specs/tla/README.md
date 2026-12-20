@@ -85,7 +85,7 @@ movement; the host saves or loads only in a step about saving, with its saves ba
 | # | Spec, model | What the code allowed | Fix (in the code; its `Fix` model passes) |
 | --- | --- | --- | --- |
 | F1 | SavePath, `SavePath_Ride` | A stand-in in a ride at a save is written to the save on its run-time base. | Flag it before the ride check in `Tend`. |
-| F2 | SavePath, `SavePath_Unload` | A stand-in left in a cell that unloads is put by with the cell's changes, and a later save holds it on its run-time base. | Each frame, flag stand-ins and graves whose cell is detached, so its unload keeps nothing of them. |
+| F2 | SavePath, `SavePath_Unload` | A stand-in left in a cell that unloads is put by with the cell's changes, and a later save holds it on its run-time base. | Each frame, drop the change record of stand-ins and graves whose cell is detached, so its unload keeps nothing of them. |
 | F3 | KillLoot, `KillLoot_KeepOut` | Takes from a spawn's copy body after its 300 s keep runs out, with the menu still open, reach nobody: a dupe. | Keep the copy while our container menu shows it. |
 | F4 | KillLoot, `KillLoot_SaveRace` | A take queued in the frame a save is made is read after the copy is taken away: a dupe. | Read LootSync's queue in BeforeSave before NpcSync's. |
 | F5 | KillLoot, `KillLoot_Raise` | A spawn raised again stands in the other game as a copy without its activation block. | Set the block again when the copy revives. |
@@ -126,10 +126,19 @@ until it unloads (walk on into another exterior). Back up saves, host saves, the
 the stand-in or a faceless actor in the house, and the log. Restore saves.
 
 Fix (SavePath_FixUnload passes; `RemotePlayers.cpp` KeepDetachedOut, `ThroughSave::KeptOutWhileDetached`): each frame,
-after TakeFlagsOff, every stand-in and grave whose cell is not attached gets the temporary flag and its change record
-removed (AddChange +616CE0, RemoveChanges +617030), in a book of its own; the unload (+2DC620, +2E4AC0) then frees it
-and +64DAB0 puts nothing by. The flag comes off when the cell is attached again; a load lets go of the whole book
-(ForgetStandIns). The model assumes a frame runs between a cell's detach and its unload (rig-checked next round).
+after TakeFlagsOff, every stand-in and grave whose cell is not attached has its change record removed (RemoveChanges
++617030); the unload (+2DC620, +2E4AC0) then frees it and +64DAB0 puts nothing by. Each actor is reached through its
+handle; the frame keeps only ids (`ThroughSave::DetachedWatch`) for its counts, and a load lets go of them
+(ForgetStandIns). The model assumes a frame runs between a cell's detach and its unload, and no record is added again
+between that frame's removal and the unload (both still to be checked on the rig).
+
+The first version of this fix gave such an actor the temporary flag until its cell was attached again, and crashed on the
+rig (TESObjectCELL::IsAttached on a freed actor's cell, after a coc). In the game's code, a reference deleted while it has
+the flag stays in the forms' map: +64DAB0 takes it out with +1E5D60(ref, 0), which skips a form with the flag, then sets
+its id to 0 with SetFormID (+1E6BD0), which skips the map for it too, so the destructor's removal (+1E7910 ->
++1E5D60(form, 1)) looks it up under id 0. LookupByID of its old id then returns freed memory. So the flag is no longer
+used for it; in the model, `flag` on a detached actor stands for "no record". The through-save flag (one frame) keeps it,
+and finds references again only through their handles.
 
 Rig check: `travel` leg 2b (the traveller's detachedKept= rises once it leaves the cell where its friend's stand-in stands).
 

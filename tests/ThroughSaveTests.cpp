@@ -103,25 +103,73 @@ TEST("through save: a stand-in in a cell that is not attached is kept out of its
 	CHECK(!ThroughSave::KeptOutWhileDetached({ .there = false, .cell = true, .attached = false }));
 }
 
-TEST("through save: the detached book gives back only those let go of and drops the gone, keeping the rest (TLA+ SavePath F2)")
+TEST("through save: a reference is found again through its handle, never its id (the freed actor left under its id, the rig crash after F2)")
 {
 	ThroughSave::Book book;
-	int               stays = 0;
-	int               back = 0;
-	int               gone = 0;
-	REQUIRE(book.Keep(0xFF000801, &stays, 0).has_value());
-	REQUIRE(book.Keep(0xFF000802, &back, 0).has_value());
-	REQUIRE(book.Keep(0xFF000803, &gone, 0).has_value());
-	const auto now = [&](std::uint32_t a_id) -> const void* {
-		return a_id == 0xFF000801 ? static_cast<const void*>(&stays) : a_id == 0xFF000802 ? static_cast<const void*>(&back) : nullptr;  // the third went with its cell
-	};
-	const auto released = book.TakeBackIf(now, [&](const void* a_form) { return a_form == &back; });
-	REQUIRE(released.back.size() == 1);
-	CHECK(released.back[0].form == &back);
-	REQUIRE(released.gone.size() == 1);
-	CHECK(released.gone[0].id == 0xFF000803u);
-	CHECK(book.Size() == 1);
-	CHECK(book.Has(&stays));
-	CHECK(!book.Has(&back));
-	CHECK(!book.Has(&gone));
+	int               ref = 0;
+	int               base = 0;
+	int               freed = 0;
+	REQUIRE(book.Keep(0xFF000801, &ref, 0, 0x00100001).has_value());
+	REQUIRE(book.Keep(0xFF000802, &base, 0).has_value());  // a base form: no handle
+	REQUIRE(book.Keep(0xFF000803, &freed, 0, 0x00100003).has_value());
+	int        byId = 0;
+	const auto back = book.TakeBack([&](const ThroughSave::Book::Entry& a_entry) -> const void* {
+		if (a_entry.handle == 0) {
+			++byId;
+			return a_entry.id == 0xFF000802 ? static_cast<const void*>(&base) : nullptr;
+		}
+		// The third's handle was freed with it; its id still names its address in the forms' map, never asked.
+		return a_entry.handle == 0x00100001 ? static_cast<const void*>(&ref) : nullptr;
+	});
+	CHECK(byId == 1);
+	REQUIRE(back.size() == 2);
+	CHECK(back[0].form == &ref);
+	CHECK(back[0].handle == 0x00100001u);
+	CHECK(back[1].form == &base);
+	CHECK(back[1].handle == 0u);
+	CHECK(book.Empty());
+}
+
+TEST("through save: the detached watch tells who is new to a detached cell, who is attached again and who went (TLA+ SavePath F2)")
+{
+	ThroughSave::DetachedWatch watch;
+	CHECK(watch.Empty());
+	// Frame 1: two stand-ins in a detached cell, a third attached.
+	auto f = watch.Look({ 0xFF000801, 0xFF000802 }, { 0xFF000801, 0xFF000802, 0xFF000803 });
+	REQUIRE(f.fresh.size() == 2);
+	CHECK(f.fresh[0] == 0xFF000801u);
+	CHECK(f.fresh[1] == 0xFF000802u);
+	CHECK(f.back == 0);
+	CHECK(f.gone == 0);
+	CHECK(watch.Size() == 2);
+	// Frame 2: the same: nothing new (their records are dropped again all the same, by the game).
+	f = watch.Look({ 0xFF000801, 0xFF000802 }, { 0xFF000801, 0xFF000802, 0xFF000803 });
+	CHECK(f.fresh.empty());
+	CHECK(f.back == 0);
+	CHECK(f.gone == 0);
+	// Frame 3: the first is attached again, the second went with its cell, the third is in a detached cell now.
+	f = watch.Look({ 0xFF000803 }, { 0xFF000801, 0xFF000803 });
+	REQUIRE(f.fresh.size() == 1);
+	CHECK(f.fresh[0] == 0xFF000803u);
+	CHECK(f.back == 1);
+	CHECK(f.gone == 1);
+	CHECK(watch.Has(0xFF000803));
+	CHECK(!watch.Has(0xFF000801));
+	CHECK(!watch.Has(0xFF000802));
+	CHECK(watch.Size() == 1);
+}
+
+TEST("through save: the detached watch keeps ids only, once each, and a load lets go of it")
+{
+	ThroughSave::DetachedWatch watch;
+	const auto                 f = watch.Look({ 0xFF000801, 0xFF000801, 0 }, { 0xFF000801 });
+	REQUIRE(f.fresh.size() == 1);
+	CHECK(watch.Size() == 1);
+	CHECK(!watch.Has(0));
+	watch.Clear();
+	CHECK(watch.Empty());
+	// After a load, one still in a detached cell is new again; none is counted gone for the load.
+	const auto again = watch.Look({ 0xFF000801 }, { 0xFF000801 });
+	CHECK(again.fresh.size() == 1);
+	CHECK(again.gone == 0);
 }
