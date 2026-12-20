@@ -62,6 +62,7 @@ ACTIONS_SHIELD=${ACTIONS_SHIELD:-00012EB6}  # Iron Shield
 ACTIONS_BOW=${ACTIONS_BOW:-00013985}        # Hunting Bow
 ACTIONS_ARROW=${ACTIONS_ARROW:-0001397D}    # Iron Arrow
 ACTIONS_FLAMES=${ACTIONS_FLAMES:-00012FCD}  # Flames (a concentration spell)
+ACTIONS_FLAMES_REACH=${ACTIONS_FLAMES_REACH:-600}  # about how far Flames' stream reaches, u: said on a miss only
 ACTIONS_HEAL=${ACTIONS_HEAL:-00012FCC}      # Healing (on the caster itself)
 ACTIONS_BOUND=${ACTIONS_BOUND:-000211ED}    # Bound Bow (the spell: a conjured bow and its arrows, both non-playable)
 ACTIONS_SHOUT=${ACTIONS_SHOUT:-00013E07}    # Unrelenting Force
@@ -339,7 +340,12 @@ act_harm() {
 	if ! act_more "$g0" "$g1"; then rig_fault input "$m casts Flames at the $w's player: the press" "the $m spent no magicka ($g0 -> $g1)"; return 1; fi
 	read -r hp mr c b d u <<<"$(act_harm_read "$w")"
 	act_up_by "$m's Flames at the $w's player: the $w's stand-in casts them (casts=)" "$c0" "$c"
-	act_up_by "$m's Flames at the $w's player: their effects on the $w's player are refused (magicRefused=)" "$mr0" "$mr"
+	if is_num "$mr0" && is_num "$mr" && [ "$mr" -gt "$mr0" ]; then
+		pass "$m's Flames at the $w's player: their effects on the $w's player are refused (magicRefused=)" "$mr0 -> $mr"
+	else
+		# a miss (too far, the aim off) shows apart from a refusal: the shot's distance and the aim, both games
+		fail "$m's Flames at the $w's player: their effects on the $w's player are refused (magicRefused=)" "${mr0:-?} -> ${mr:-?}; $(dist2 "$(pos_of "$m")" "$(pos_of "$w")") u apart (Flames reach about $ACTIONS_FLAMES_REACH u); the $w's shots (aim near= is how near its launch came): $(act_shots "$w")"
+	fi
 	act_unharmed "$m's Flames at the $w's player: the $w's player keeps its health" "$hp0" "$hp" "$d0" "$d" "$u0" "$u"
 	act_draw "$m" "$w" "$m lowers its hands" 0
 	act_equip "$m" "$w" right "$ACTIONS_BOW" "$m holds a bow for the $w's player" || return 1
