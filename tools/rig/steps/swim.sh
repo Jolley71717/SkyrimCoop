@@ -139,6 +139,11 @@ sw_pick() { awk -v me="$2" -v kinds="^($3)\$" '$2 == me && $3 == "run" && $4 ~ k
 swim_copies() {
 	local m=$1 w=$2 label="$3: NPC copies" cid rows kind pick key local x y z keys="" k c r0 r1 rate fish told
 	local -A where=() kindof=()
+	# the NPCs are put at the mover's player: only worth it while that player swims (full-19: a check read with it out)
+	if ! sw_swims "$m"; then
+		rig_fault state "$label: the $m's player is in the water to put NPCs by (set-up)" "$(sw_ours "$(dc "$m" swim)" | cut -c1-200)"
+		return
+	fi
 	cid=$(field player "$(dc "$m" 'session status')")
 	rows=$(npc_rows "$(dc "$m" 'npcs list')")
 	for kind in "human|follower" "creature|horse"; do
@@ -166,6 +171,10 @@ swim_copies() {
 	c=$(dc "$w" swim)
 	for key in $keys; do
 		k=$(sw_copy "$c" "$key")
+		if [ -z "$k" ]; then
+			rig_fault state "$label: the $w's copy of the $m's ${kindof[$key]} $key is listed in its swim reply as the checks read it (set-up)" "$(sw_copies "$c" | cut -c1-200)"
+			keys=${keys/ $key/}; continue
+		fi
 		if [ "$(field shown "$k")" = w ]; then
 			pass "$label: the $w's copy of the $m's ${kindof[$key]} $key is shown swimming (shown=w)" "${k:0:240}"
 		else
@@ -274,6 +283,11 @@ swim_way() {
 		fail "$label: the $w's stand-in is shown swimming as the $m's player swims (friendSwims=1 swimming=1 shown=w: the plugin's part)" "$(sw_friend "$(dc "$w" swim)" | cut -c1-240)"
 	fi
 	sleep 3; still "$m"; sleep 1
+	# the stroke may carry it out on the far bank: the at-rest checks are read only while it swims
+	if ! sw_swims "$m"; then
+		rig_fault state "$label: the $m's player still swims after its stroke (set-up)" "$(sw_ours "$(dc "$m" swim)" | cut -c1-200)"
+		sw_back "$m" "$p0" "$w" "$q0"; return
+	fi
 	p=$(sw_friend "$(dc "$w" swim)")
 	if sw_engine_swims "$p"; then
 		pass "$label: the $w's engine has the stand-in swimming (charState=5 or engineSwimming=1)" "charState=$(field charState "$p") engineSwimming=$(field engineSwimming "$p") inWater=$(field inWater "$p")"
@@ -301,6 +315,10 @@ swim_way() {
 		return
 	fi
 	sleep 1
+	if ! sw_under "$m"; then
+		rig_fault state "$label: the $m's player is still under water as the checks read (set-up)" "$(sw_ours "$(dc "$m" swim)" | cut -c1-200)"
+		still "$m"; sw_back "$m" "$p0" "$w" "$q0"; return
+	fi
 	if wait_until 3 sw_friend_under "$w" 1; then
 		pass "$label: the $w's stand-in's friend is under water (friendUnder=1)" "$(sw_friend "$(dc "$w" swim)" | cut -c1-160)"
 	else
