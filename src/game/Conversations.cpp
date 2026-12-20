@@ -238,6 +238,8 @@ namespace Conversations
 		Clock::time_point          pickedAt{};
 		bool                       pickAgain = false;
 		std::uint32_t              lastSaid = 0;    // the NPC's last line sent: its text's hash, for the rig
+		constexpr std::uint64_t    TALK_TOLD = 200;  // talk lines said and heard logged at info (Heard)
+		std::uint64_t              talkTold = 0;
 		std::uint32_t              lastPicked = 0;  // our player's last topic sent: its text's hash, for the rig
 
 		// ---- friends' lines ----------------------------------------------------------------------------------------------
@@ -593,6 +595,9 @@ namespace Conversations
 			a_send(Protocol::Encode(line));
 			++counts.said;
 			lastSaid = Hash(a_text);
+			if (++talkTold <= TALK_TOLD) {
+				logs::info("Talk: {:08X}'s line {:08X} said (seq {}, info {:08X})", line.speaker, lastSaid, line.seq, line.info);
+			}
 			// Its info, for its end: the response's, or else the one its speaker began last (the line on its subtitle now).
 			auto info = line.info;
 			if (info == 0) {
@@ -1380,6 +1385,8 @@ namespace Conversations
 		FrameNear(a_send, now);  // after the talk: its NPC is known (OurTalkWith)
 	}
 
+	// Each line of a talk said and heard (its speaker, its text's hash, and where a heard one went), the first TALK_TOLD at
+	// info: the rig once read a talk's line heard and never shown (heard=1 lastHeard=0) with no Talk line to say why.
 	void Heard(const Line& a_line)
 	{
 		if (a_line.playerId == 0 || a_line.playerId == ourId) {
@@ -1405,6 +1412,11 @@ namespace Conversations
 			return;
 		}
 		const bool own = a_line.speakerKind == Line::kTalker;  // the talker's own line (a topic they picked)
+		const auto told = [&](std::string_view a_where) {
+			if (++talkTold <= TALK_TOLD) {
+				logs::info("Talk: player {}'s line {:08X} of {:08X} (seq {}{}) heard: {}", a_line.playerId, Hash(a_line.text), a_line.speaker, a_line.seq, own ? ", their own" : "", a_where);
+			}
+		};
 		++(own ? counts.heardTalker : counts.heard);
 		const auto shown = RemotePlayers::StandInOf(a_line.playerId);
 		const bool here = shown && !shown->IsDisabled() && !shown->IsDeleted() && shown->Is3DLoaded();
@@ -1424,19 +1436,24 @@ namespace Conversations
 		// in the sister project; the friend's would say the same over it.
 		if (a_line.speakerKind == Line::kRef && speaker && SaysItself(speaker->As<RE::Actor>())) {
 			++lineCounts.selfSaid;
+			told("not shown: our copy of its speaker says a line of its own now");
 			return;
 		}
 		const auto show = TalkRules::HowToShow(where, GeneralSubtitles() && !subtitlesOff, DialogueOpen());
 		if (show == TalkRules::Show::kFar) {
 			++counts.farAway;
+			told(std::format("not shown: too far (speaker {}, talker {})", where.speaker ? std::format("{:.0f}", *where.speaker) : std::string{ "none" },
+				where.talker ? std::format("{:.0f}", *where.talker) : std::string{ "none" }));
 			return;
 		}
 		switch (hearing.Judge(key, a_line.text, now)) {
 		case TalkRules::Hearing::Verdict::kRepeat:
 			++counts.repeats;
+			told("not shown: a repeat");
 			return;
 		case TalkRules::Hearing::Verdict::kTooMany:
 			++counts.tooMany;
+			told("not shown: too many at once");
 			return;
 		case TalkRules::Hearing::Verdict::kShow:
 			break;
@@ -1444,6 +1461,7 @@ namespace Conversations
 		(own ? lastHeardTalker : lastHeard) = Hash(a_line.text);
 		lastFrom = a_line.playerId;
 		lastOf[a_line.playerId] = { a_line.seq, key };
+		told(speaker ? "shown" : "shown (its speaker not here)");
 
 		std::string name = a_line.speakerKind == Line::kTalker ? NameOfRef(talker) : a_line.name;
 		if (name.empty()) {
