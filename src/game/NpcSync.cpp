@@ -16,8 +16,10 @@
 #include "game/Gear.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
+#include "game/NewGame.h"
 #include "game/MadeRules.h"
 #include "game/NpcRules.h"
+#include "game/OpeningRules.h"
 #include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
@@ -70,6 +72,41 @@ namespace NpcSync
 		std::uint32_t ourId = 0;
 		std::uint32_t hostId = 0;
 
+		// Our new game together's opening runs (NewGame::OpeningRuns, read each frame on the main thread; the kill hook
+		// reads it on any thread), and the NPCs not copies here that its scripts killed while it ran (OpeningRules: their
+		// deaths are said once it is over here; under openingLock).
+		std::atomic<bool>              openingNow{ false };
+		std::mutex                     openingLock;
+		std::unordered_set<RE::FormID> openingKills;
+		std::atomic<std::uint64_t>     openingCopyDeaths{ 0 };  // copies the opening's scripts killed here, owing nothing
+		std::atomic<std::uint64_t>     openingDeathsKept{ 0 };  // deaths of NPCs we run kept until the opening was over
+
+		// An NPC this game has that our opening's script killed while the opening runs here: its death is kept until it
+		// is over (OpeningRules::SaysDeathNow).
+		bool OpeningKilled(RE::FormID a_id)
+		{
+			std::scoped_lock l{ openingLock };
+			return openingKills.contains(a_id);
+		}
+
+		// Each frame: whether our opening runs; once it is over, the deaths it kept go as any other.
+		void LookOpening()
+		{
+			const bool now = NewGame::OpeningRuns();
+			if (openingNow.exchange(now, std::memory_order_relaxed) != now) {
+				std::size_t kept = 0;
+				{
+					std::scoped_lock l{ openingLock };
+					kept = openingKills.size();
+					if (!now) {
+						openingKills.clear();
+					}
+				}
+				logs::info("NPCs: our new game together's opening {} (the host's game runs its NPCs; a death its own scripts deal stays in each game{})",
+					now ? "runs" : "is over", now ? "" : std::format("; {} kept death(s) of ours go now", kept));
+			}
+		}
+
 		// A friend's hit on an NPC we run counts as theirs at its death for this long (its killer, for the others).
 		constexpr auto KILLER_HOLD = 5s;
 
@@ -89,6 +126,7 @@ namespace NpcSync
 			// Its health and death, while we run it (CopyHealth::Reporter; deathSent: its death went out).
 			CopyHealth::Reporter             reporter;
 			bool                             deathSent = false;
+			bool                             deathKept = false;  // its death, our opening's own, is kept until the opening is over (OpeningRules)
 			std::uint32_t                    lastHitter = 0;  // the friend whose hit we applied last, and when
 			Clock::time_point                lastHitAt{};
 			std::optional<Clock::time_point> killMoveAt;  // last seen in a kill move
@@ -1590,6 +1628,18 @@ namespace NpcSync
 				raises.Forget(a_now);
 			}
 			const auto           player = RE::PlayerCharacter::GetSingleton();
+			// Our new game together's opening: the host's game runs its NPCs (OpeningRules::Role); the host's player's place
+			// as it came, for a friend's game to let go of one it runs once the host is in its space.
+			const bool           opening = openingNow.load(std::memory_order_relaxed);
+			const auto           role = OpeningRules::RoleOf(opening && hostId != 0, ourId == hostId);
+			std::optional<Protocol::PlayerState> hostAt;
+			if (role == OpeningRules::Role::kFriend) {
+				for (const auto& one : RemotePlayers::Friends()) {
+					if (one.id == hostId) {
+						hostAt = one.state;
+					}
+				}
+			}
 			Protocol::NpcClaims  msg;
 			const auto           flush = [&] {
 				if (!msg.claims.empty()) {
@@ -1709,6 +1759,11 @@ namespace NpcSync
 				// (SendFates). Refused, another game runs it: a copy here, whose killing blow goes there if our player
 				// killed it (CopyHealth::Seen::killedByUs), and which is raised if not. One that died here as a copy is
 				// its runner's to say, never ours.
+				// A body our opening's script made while it runs here: its death is this game's own until the opening is over
+				// (OpeningRules): neither asked for to say it, nor let go of if we run it.
+				if (actor->IsDead() && opening && OpeningKilled(npc.id)) {
+					continue;
+				}
 				bool sayDeath = false;
 				if (actor->IsDead() && !ours) {
 					if (owner != owners.end() || !npc.aliveUnrun || sessionDead.contains(key)) {
@@ -1726,7 +1781,9 @@ namespace NpcSync
 				facts.unownedSince = npc.unownedSince;
 				facts.lastClaim = npc.lastClaim;
 				facts.saidFollows = npc.saidFollows;
+				facts.opening = role;
 				const auto at = Read(actor.get());
+				facts.hostThere = at && hostAt && SameSpace(*at, *hostAt);
 				if (at && a_here && SameSpace(*at, *a_here)) {
 					facts.ours = Distance(*at, *a_here);
 				}
@@ -2388,18 +2445,41 @@ namespace NpcSync
 		std::mutex                  heldLock;
 		CopyHealth::HeldKills       held;  // under heldLock: what is owed of the kills held here
 
+		// A blow brings an actor's health to nothing before Actor::KillImpl (Character's vtable slot 0x10E: 1.7.104
+		// +6A9E50, SE +603B30 ID 36872, the function KillHook stands in for); a script's Kill, the console's kill, a
+		// scene's execution call it with the health as it was. One in a kill move is the move's.
+		bool NoBlow(RE::Actor* a_actor)
+		{
+			const auto values = a_actor->AsActorValueOwner();
+			if (!values) {
+				return false;
+			}
+			const float points = values->GetActorValue(RE::ActorValue::kHealth);
+			return std::isfinite(points) && points > 0.0f && !a_actor->IsInKillMove();
+		}
+
 		void KillHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_sendEvent, bool a_ragdollInstant)
 		{
+			const bool opening = openingNow.load(std::memory_order_relaxed);
 			if (a_this && !killingOnWord && othersCopyIds.Contains(a_this->GetFormID()) && !a_this->IsDead()) {
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				const bool friends = Allies::IsFriends(a_this->GetFormID());
+				// A blow brings its health to nothing before the kill; a script's (or the console's) kill leaves it as it
+				// was. One in a kill move (a friend's stand-in's) is the move's, whose killing blow its runner gets.
+				const bool noBlow = NoBlow(a_this);
+				const bool openings = OpeningRules::OpeningsKill(opening, noBlow, a_this->IsPlayerRef());
+				if (openings) {
+					// Our opening's own (an execution, the dragon's attack): it comes in every game by its own script, each in
+					// its time. It dies here, owing its runner nothing.
+					if (openingCopyDeaths.fetch_add(1) < 40) {
+						logs::info("NPCs: copy {:08X} died here of our opening's own script: its death stays here, not sent to its runner", a_this->GetFormID());
+					}
+					originalKill(a_this, a_attacker, a_damage, a_sendEvent, a_ragdollInstant);
+					return;
+				}
 				if (!CopyHealth::DiesHere(false, InKillMoveWith(player, a_this), friends)) {
-					// A blow brings its health to nothing before the kill; a script's (or the console's) kill leaves it as it
-					// was. One in a kill move (a friend's stand-in's) is the move's, whose killing blow its runner gets.
-					bool noBlow = false;
 					if (const auto values = a_this->AsActorValueOwner()) {
 						const float health = values->GetActorValue(RE::ActorValue::kHealth);
-						noBlow = std::isfinite(health) && health > 0.0f && !a_this->IsInKillMove();
 						if (std::isfinite(health) && health < 1.0f) {
 							values->RestoreActorValue(RE::ActorValue::kHealth, 1.0f - health);
 						}
@@ -2438,9 +2518,18 @@ namespace NpcSync
 					return;
 				}
 				++deathsLetMoves;
+			} else if (opening && a_this && !killingOnWord && !a_this->IsDead() && !othersCopyIds.Contains(a_this->GetFormID()) &&
+					   OpeningRules::OpeningsKill(opening, NoBlow(a_this), a_this->IsPlayerRef())) {
+				// One we run (or nobody does): our opening's own kill. It dies here as ever; its death is said once the
+				// opening is over here (SendFates, SendClaims), the others' own scripts killing it in theirs meanwhile.
+				std::scoped_lock l{ openingLock };
+				if (openingKills.size() < 4096) {
+					openingKills.insert(a_this->GetFormID());
+				}
 			}
 			originalKill(a_this, a_attacker, a_damage, a_sendEvent, a_ragdollInstant);
 		}
+
 
 		// What is owed of the kills held of a living copy, at a look with (a_canSend) or without its runner's word;
 		// a_essential: it is essential here now (a kill of it soon after, not essential, is a KillEssential).
@@ -2580,6 +2669,14 @@ namespace NpcSync
 					npc.killMoveAt = a_now;
 				}
 				if (actor->IsDead()) {
+					if (!npc.deathSent && !OpeningRules::SaysDeathNow(openingNow.load(std::memory_order_relaxed), OpeningKilled(npc.id))) {
+						if (!npc.deathKept) {
+							npc.deathKept = true;
+							++openingDeathsKept;
+							logs::info("NPCs: {:08X} died here of our opening's own script: its death is said once the opening is over here", key.id);
+						}
+						continue;
+					}
 					if (!npc.deathSent) {
 						npc.deathSent = true;
 						const bool killMove = npc.killMoveAt && a_now - *npc.killMoveAt <= 3s;
@@ -2703,7 +2800,7 @@ namespace NpcSync
 				// Raised when its runner's NPC lives: in every game but the host's, whose save is the truth of who is dead
 				// (a body there that was never alive this session is killed in its runner's game instead).
 				const bool hostsSave = ourId == hostId;
-				const auto step = copy.Look(one.key, seen, ourHit, nextSeq, copy.SeenAlive() || !hostsSave, hostsSave, a_now, healthCounts);
+				const auto step = copy.Look(one.key, seen, ourHit, nextSeq, (copy.SeenAlive() || !hostsSave) && OpeningRules::MayRaiseCopy(openingNow.load(std::memory_order_relaxed)), hostsSave, a_now, healthCounts);
 				switch (step.what) {
 				case CopyHealth::Do::kSend:
 					hits.hits.push_back(step.hit);
@@ -2848,6 +2945,7 @@ namespace NpcSync
 		const auto friends = RemotePlayers::FriendStates();
 		// The answers to friends' hits and the deaths of the NPCs we run go first, before this frame's releases and claims:
 		// a death the server reads after we let go of its NPC is taken only for a moment (NpcFates::DEATH_GRACE).
+		LookOpening();
 		SendFates(a_send, now);
 		if (now >= nextScan) {
 			nextScan = now + SCAN_EVERY;
@@ -2942,6 +3040,11 @@ namespace NpcSync
 		active = false;
 		ourId = 0;
 		hostId = 0;
+		openingNow = false;
+		{
+			std::scoped_lock l{ openingLock };
+			openingKills.clear();
+		}
 		health.clear();
 		healthCounts = {};
 		hitSeq = 0;
@@ -3690,7 +3793,7 @@ namespace NpcSync
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
 				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
-				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
+				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={} opening={} openingCopyDeaths={} openingDeathsKept={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
@@ -3699,7 +3802,8 @@ namespace NpcSync
 				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
 				healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(),
-				scriptKillsRefused.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside);
+				scriptKillsRefused.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside,
+				openingNow.load() ? 1 : 0, openingCopyDeaths.load(), openingDeathsKept.load());
 		}
 		// One line per NPC: `npcs list`, or `npcs <form id>` for one. Its local form id, who runs it, its kind, where its
 		// actor is here (at=) and, for a copy, where its runner's state puts it (target=) and how far apart they are.
