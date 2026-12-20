@@ -486,6 +486,66 @@ TEST("seats: across from our player first, clear of every sitter, in the bed and
 	CHECK(second.places[0].vehicle == 1u);
 }
 
+TEST("seats: no list yet means no seat: nobody is seated while a rider's place is unknown or none is seen, never at a guess")
+{
+	// The live game: at arrival every rider read at the vehicle's origin (not placed yet), and the old pick seated both
+	// stand-ins at (+-20, -238), on our player's own place.
+	SeatRules::Vehicle cart{ 1, { { -89, -275, 0 }, { 89, 276, 187 } }, {} };
+	CHECK(!SeatRules::Ready(cart));  // no rider seen at all
+	auto plan = SeatRules::Seat({ cart }, { 2, 3 });
+	CHECK(plan.waiting);
+	CHECK(plan.places.empty());
+	CHECK(plan.convoys == 0u);
+	cart.riders = { { -45, -200, 5 }, { 45, -200, 5 }, { 0, -40, 20 } };
+	cart.unknown = 2;  // two more in it whose places are not drawn yet
+	CHECK(!SeatRules::Ready(cart));
+	plan = SeatRules::Seat({ cart }, { 2, 3 });
+	CHECK(plan.waiting && plan.places.empty());
+	// One cart ready and the other not: still nobody (the plan is the same in every game only from both lists).
+	auto ready = cart;
+	ready.unknown = 0;
+	CHECK(SeatRules::Ready(ready));
+	CHECK(SeatRules::Seat({ ready, cart }, { 2 }).waiting);
+	plan = SeatRules::Seat({ ready }, { 2, 3 });
+	CHECK(!plan.waiting);
+	REQUIRE(plan.places.size() == 2u);
+	for (const auto& place : plan.places) {
+		CHECK(place.vehicle == 0u);
+		CHECK(!(std::fabs(place.spot.y + 238.0f) < 1.0f && std::fabs(std::fabs(place.spot.x) - 20.0f) < 1.0f));  // never the old fallback
+		CHECK(!SeatRules::Crowded(ready, place.spot));
+	}
+	// A stand-in seated before the list existed, on a rider's place, is crowded: placed anew.
+	CHECK(SeatRules::Crowded(ready, { -40, -210, 5 }));
+	CHECK(SeatRules::Crowded(ready, { -45 + SeatRules::RIDER_CLEAR - 1.0f, -200, 5 }));
+	CHECK(!SeatRules::Crowded(ready, { -45 + SeatRules::RIDER_CLEAR + 1.0f, -200 - SeatRules::RIDER_CLEAR, 5 }));
+}
+
+TEST("seats: a stand-in stays in our cart until its friend's own ride is over, then is set down clear of every cart")
+{
+	// Our riders ride: kept. Off, while the friend's cart (out of step) is still on its way: kept. Both over: let off.
+	CHECK(SeatRules::KeepsSeat(false, false));
+	CHECK(SeatRules::KeepsSeat(false, true));
+	CHECK(SeatRules::KeepsSeat(true, false));
+	CHECK(!SeatRules::KeepsSeat(true, true));
+	// The friend's ride is over once the server has them at the next point (the race menu's).
+	GatherRules::Run run;
+	run.Start(4);
+	CHECK(GatherRules::Run::NextPoint(Cart().id) == Character().id);
+	CHECK(GatherRules::Run::NextPoint(Character().id) == 0);
+	CHECK(!run.PlayerArrived(Character().id, 3));
+	run.Heard({ 4, Character().id, false, { 2, 3 } });
+	CHECK(run.PlayerArrived(Character().id, 3));
+	CHECK(!run.PlayerArrived(Character().id, 5));
+	run.Heard({ 9, Character().id, false, { 5 } });  // another run's word: not ours
+	CHECK(!run.PlayerArrived(Character().id, 5));
+	// Set down: never inside a cart's bounds (with a gap), anywhere out of them.
+	const SeatRules::Bounds cart{ { -89, -275, 0 }, { 89, 276, 187 } };
+	CHECK(!SeatRules::ClearOf(cart, { 0, -238, 0 }));                 // in the back of the cart (the stuck wheel)
+	CHECK(!SeatRules::ClearOf(cart, { 89 + 10, 0, 0 }));             // against its side
+	CHECK(SeatRules::ClearOf(cart, { 89 + SeatRules::SEAT_GAP + 1, 0, 0 }));
+	CHECK(SeatRules::ClearOf(cart, { 0, -275 - SeatRules::SEAT_GAP - 1, 0 }));
+}
+
 TEST("seats: every game plans the same seats for the same riders, whatever order it lists them in; its own player is left out of it")
 {
 	const auto cart = CartShape(2, { { 0, 110, 60 } });

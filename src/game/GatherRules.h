@@ -2,6 +2,7 @@
 
 #include "Protocol.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -190,6 +191,7 @@ namespace GatherRules
 				if (OPENING[i].id == a_state.point) {
 					released[i] = released[i] || a_state.released;
 					arrivedCount[i] = a_state.arrived.size();
+					arrivedIds[i] = a_state.arrived;
 				}
 			}
 		}
@@ -197,6 +199,22 @@ namespace GatherRules
 		[[nodiscard]] bool Arrived(std::uint8_t a_point) const { return At(a_point, watches).Arrived(); }
 		[[nodiscard]] bool Released(std::uint8_t a_point) const { return At(a_point, released); }
 		[[nodiscard]] std::size_t ArrivedCount(std::uint8_t a_point) const { return At(a_point, arrivedCount); }
+		// Whether the server has a_player at a_point (their game got there), as its last word said.
+		[[nodiscard]] bool PlayerArrived(std::uint8_t a_point, std::uint32_t a_player) const
+		{
+			const auto ids = At(a_point, arrivedIds);
+			return std::ranges::find(ids, a_player) != ids.end();
+		}
+		// The point after a_point in the opening (0: none).
+		[[nodiscard]] static std::uint8_t NextPoint(std::uint8_t a_point)
+		{
+			for (std::size_t i = 0; i + 1 < OPENING.size(); ++i) {
+				if (OPENING[i].id == a_point) {
+					return OPENING[i + 1].id;
+				}
+			}
+			return 0;
+		}
 
 	private:
 		template <class T>
@@ -215,5 +233,6 @@ namespace GatherRules
 		std::array<bool, OPENING.size()>            said{};
 		std::array<bool, OPENING.size()>            released{};
 		std::array<std::size_t, OPENING.size()>     arrivedCount{};
+		std::array<std::vector<std::uint32_t>, OPENING.size()> arrivedIds{};
 	};
 }

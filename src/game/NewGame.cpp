@@ -79,6 +79,8 @@ namespace NewGame
 			std::uint32_t       player = 0;
 			RE::ActorHandle     actor;
 			RE::ObjectRefHandle vehicle;
+			std::size_t         index = 0;  // the vehicle's place in the point's list
+			SeatRules::Spot     spot;       // where it was seated, in the vehicle's frame
 		};
 
 		std::mutex                    menuLock;  // the menu watch's latch (the UI's thread)
@@ -91,6 +93,7 @@ namespace NewGame
 		bool                          wantStart = false;
 		GatherRules::Run              run;
 		std::vector<Seat>             seats;
+		bool                          seatWaitSaid = false;  // the log said the seats wait for the riders' places
 		std::size_t                   convoyRiders = 0;  // riders past every vehicle's seats, last look (not placed yet)
 		Clock::time_point             nextSeatLook{};
 		std::array<std::size_t, POINTS> toldCount{};
@@ -195,30 +198,77 @@ namespace NewGame
 
 		SeatRules::Spot SpotOf(const RE::NiPoint3& a_at) { return { a_at.x, a_at.y, a_at.z }; }
 
+		// The vehicle's frame: its 3D's world transform (the frame its base's bounds are in), and back. None: its 3D is not
+		// loaded (no seat given).
+		std::optional<RE::NiTransform> FrameOf(RE::TESObjectREFR* a_ref)
+		{
+			const auto node = a_ref ? a_ref->Get3D() : nullptr;
+			return node ? std::optional{ node->world } : std::nullopt;
+		}
+
 		// A reference as a vehicle: its base's bounds, and its own riders (actors standing within them; never a stand-in).
+		// Each rider's place is where its body is drawn, in the vehicle's frame: a rider's 3D hangs under the vehicle's
+		// (Actor::SetVehicle 1.7.104 +6ABC00 -> +304CF0, which attaches it through +305550), so its 3D's root sits at the
+		// vehicle's own origin (own_at (0,0,0) in the live game) and the seat is in its skeleton (the sitting idle moves the
+		// bones). So its pelvis, else its centre of mass or its skeleton's root, world place times the inverse of the
+		// vehicle's world transform. One with no 3D, or none of those away from the origin, is not known yet: no seat is
+		// given until it is (SeatRules::Ready). The player's third-person 3D (Get3D1 with first person off: PlayerCharacter
+		// 1.7.104 +747B70 gives the first-person one only when asked).
 		SeatRules::Vehicle AsVehicle(RE::TESObjectREFR* a_ref)
 		{
 			SeatRules::Vehicle out;
 			out.id = a_ref->GetFormID();
 			out.bounds = { SpotOf(a_ref->GetBoundMin()), SpotOf(a_ref->GetBoundMax()) };
-			const auto origin = SpotOf(a_ref->GetPosition());
-			const auto heading = a_ref->data.angle.z;
+			const auto frame = FrameOf(a_ref);
+			if (!frame) {
+				out.unknown = 1;
+				return out;
+			}
+			const auto toLocal = frame->Invert();
+			const auto localOf = [&](const RE::NiPoint3& a_world) { return SpotOf(toLocal * a_world); };
+			const auto inside = [&](const SeatRules::Spot& a_local) {
+				const auto& box = out.bounds;
+				return a_local.x >= box.min.x - RIDER_SLACK && a_local.x <= box.max.x + RIDER_SLACK && a_local.y >= box.min.y - RIDER_SLACK &&
+				       a_local.y <= box.max.y + RIDER_SLACK && a_local.z >= box.min.z - 100.0f && a_local.z <= box.max.z + 100.0f;
+			};
+			const auto atOrigin = [](const SeatRules::Spot& a_local) { return std::fabs(a_local.x) < 1.0f && std::fabs(a_local.y) < 1.0f; };
 			const auto look = [&](RE::Actor* a_actor) {
 				if (!a_actor || RemotePlayers::IsStandInId(a_actor->GetFormID())) {
 					return;
 				}
-				// Where it is drawn: a rider's 3D hangs under the vehicle's (SetVehicle, +6ABC00 -> +304CF0), and the
-				// place its reference keeps can lag the seat it sits in (the player's: its third-person root, Get3D1
-				// slot 0x6F with first person off: PlayerCharacter 1.7.104 +747B70 returns the first-person 3D only when asked).
+				const auto byRef = localOf(a_actor->GetPosition());
 				const auto root = a_actor->Get3D(false);
-				const auto at = root ? SpotOf(root->world.translate) : SpotOf(a_actor->GetPosition());
-				const auto local = SeatRules::ToLocal(at, origin, heading);
-				const auto& box = out.bounds;
-				if (local.x >= box.min.x - RIDER_SLACK && local.x <= box.max.x + RIDER_SLACK && local.y >= box.min.y - RIDER_SLACK && local.y <= box.max.y + RIDER_SLACK &&
-					local.z >= box.min.z - 100.0f && local.z <= box.max.z + 100.0f) {
-					out.riders.push_back(local);
+				std::optional<SeatRules::Spot> local;
+				if (root) {
+					for (const auto name : { "NPC Pelvis [Pelv]", "NPC COM [COM ]", "NPC Root [Root]" }) {
+						if (const auto bone = root->GetObjectByName(name)) {
+							const auto spot = localOf(bone->world.translate);
+							if (!atOrigin(spot)) {
+								local = spot;
+								break;
+							}
+						}
+					}
+					if (!local) {
+						const auto spot = localOf(root->world.translate);
+						if (!atOrigin(spot)) {
+							local = spot;
+						}
+					}
+				}
+				if (!local) {
+					if (inside(byRef)) {
+						++out.unknown;  // in the vehicle, but where it sits is not drawn yet
+					}
+					return;
+				}
+				// Its height is its reference's (where its feet are as the engine keeps it, as the seats were sat at before): the
+				// pelvis is a sitter's seat height above that, which the seat idle gives a stand-in again.
+				local->z = byRef.z;
+				if (inside(*local)) {
+					out.riders.push_back(*local);
 					if (a_actor->IsPlayerRef()) {
-						out.ours = local;
+						out.ours = *local;
 					}
 				}
 			};
@@ -233,6 +283,67 @@ namespace NewGame
 			return out;
 		}
 
+		// A stand-in let off its seat is set on the ground: the navmesh vertex of its cell (the cell's own navmesh data,
+		// TESObjectCELL runtime navMeshes, read: no engine call) nearest where it sits that is clear of every vehicle of the
+		// point (SeatRules::ClearOf), never inside a parked cart. None found: left where it is.
+		void SetDown(RE::Actor* a_actor, const std::vector<RE::TESObjectREFR*>& a_vehicles)
+		{
+			const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
+			const auto meshes = cell ? cell->GetRuntimeData().navMeshes : nullptr;
+			if (!meshes) {
+				return;
+			}
+			std::vector<std::pair<RE::NiTransform, SeatRules::Bounds>> frames;
+			for (const auto vehicle : a_vehicles) {
+				if (const auto frame = FrameOf(vehicle)) {
+					frames.emplace_back(frame->Invert(), SeatRules::Bounds{ SpotOf(vehicle->GetBoundMin()), SpotOf(vehicle->GetBoundMax()) });
+				}
+			}
+			const auto                  from = a_actor->GetPosition();
+			float                       best = (std::numeric_limits<float>::max)();
+			std::optional<RE::NiPoint3> at;
+			for (const auto& mesh : meshes->navMeshes) {
+				if (!mesh) {
+					continue;
+				}
+				for (const auto& vertex : mesh->vertices) {
+					const float d = from.GetDistance(vertex.location);
+					if (d >= best) {
+						continue;
+					}
+					const bool clear = std::ranges::all_of(frames, [&](const auto& a_frame) { return SeatRules::ClearOf(a_frame.second, SpotOf(a_frame.first * vertex.location)); });
+					if (clear) {
+						best = d;
+						at = vertex.location;
+					}
+				}
+			}
+			if (at) {
+				a_actor->SetPosition(*at, true);
+			}
+		}
+
+		// Our riders got off: each stand-in is let off once its friend's own ride is over too (SeatRules::KeepsSeat: their
+		// game reached the next point), and set on the ground clear of the carts; until then it stays in our cart.
+		void LetOffDone(const GatherRules::Point& a_point)
+		{
+			const auto next = GatherRules::Run::NextPoint(a_point.id);
+			const auto refs = VehiclesOf(a_point);
+			for (auto it = seats.begin(); it != seats.end();) {
+				const bool passed = next == 0 || run.PlayerArrived(next, it->player);
+				if (SeatRules::KeepsSeat(true, passed) && run.On()) {
+					++it;
+					continue;
+				}
+				const auto actor = it->actor.get();
+				Unseat(*it, "the riders got off, and its friend's ride is over too");
+				if (actor) {
+					SetDown(actor.get(), refs);
+				}
+				it = seats.erase(it);
+			}
+		}
+
 		// Seats the run's friends in the point's vehicles (every game plans every player in id order; ours sits in its own
 		// seat), and lets them off once the point's riders get off.
 		void TendSeats(const GatherRules::Point& a_point)
@@ -241,7 +352,7 @@ namespace NewGame
 			const bool riding = run.Arrived(a_point.id) && !(a_point.leaveStage != 0 && StageDone(quest, a_point.leaveStage));
 			if (!riding) {
 				if (!seats.empty()) {
-					UnseatAll("the riders got off");
+					LetOffDone(a_point);
 				}
 				return;
 			}
@@ -267,6 +378,27 @@ namespace NewGame
 				}
 			}
 			const auto plan = SeatRules::Seat(vehicles, riders);
+			if (plan.waiting) {
+				// Not every rider's place is known yet (its 3D not loaded, or not placed in the vehicle yet): nobody is
+				// seated at a guess (on our player's own place, before). Looked at again in SEAT_EVERY.
+				if (!seatWaitSaid) {
+					seatWaitSaid = true;
+					std::size_t unknown = 0, known = 0;
+					for (const auto& vehicle : vehicles) {
+						unknown += vehicle.unknown;
+						known += vehicle.riders.size();
+					}
+					logs::info("NewGame: the seats of point {} wait for its riders' places ({} known, {} not yet)", a_point.id, known, unknown);
+				}
+				return;
+			}
+			seatWaitSaid = false;
+			// A stand-in seated too near one of the vehicles' own riders (our player included): every seat is given anew
+			// from the list as it is now.
+			const bool crowded = std::ranges::any_of(seats, [&](const Seat& a_seat) { return a_seat.index < vehicles.size() && SeatRules::Crowded(vehicles[a_seat.index], a_seat.spot); });
+			if (crowded) {
+				UnseatAll("a stand-in sat on a rider's place: seated anew");
+			}
 			convoyRiders = 0;
 			for (const auto& place : plan.places) {
 				if (!place.vehicle) {
@@ -286,7 +418,11 @@ namespace NewGame
 					seats.erase(it);
 				}
 				const auto vehicle = refs[*place.vehicle];
-				const auto at = SeatRules::ToWorld(place.spot, SpotOf(vehicle->GetPosition()), vehicle->data.angle.z);
+				const auto frame = FrameOf(vehicle);
+				if (!frame) {
+					continue;
+				}
+				const auto at = SpotOf(*frame * RE::NiPoint3{ place.spot.x, place.spot.y, place.spot.z });  // the seat, from the vehicle's frame to the world
 				// Placed at its seat, then hung under the vehicle there (SetVehicle keeps that place relative to it).
 				MarkSeated(standIn->GetFormID(), true);
 				standIn->SetPosition({ at.x, at.y, at.z }, true);
@@ -297,7 +433,7 @@ namespace NewGame
 						process->PlayIdle(standIn.get(), static_cast<RE::TESIdleForm*>(idle), nullptr);
 					}
 				}
-				seats.push_back({ place.rider, standIn->GetHandle(), vehicle->GetHandle() });
+				seats.push_back({ place.rider, standIn->GetHandle(), vehicle->GetHandle(), *place.vehicle, place.spot });
 				logs::info("NewGame: player {}'s stand-in seated in vehicle {} of point {} ({:.0f}, {:.0f}, {:.0f} in its frame)", place.rider, *place.vehicle,
 					a_point.id, place.spot.x, place.spot.y, place.spot.z);
 			}

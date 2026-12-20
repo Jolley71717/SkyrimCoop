@@ -96,6 +96,18 @@ namespace SpaceRules
 		return Why::kShown;
 	}
 
+	// A stand-in seated in one of our opening's vehicles (NewGame::Seated) rides in OUR cart, at its seat in the vehicle's
+	// frame, until the cart's scene ends: its friend's place is in their game's ride, which runs ahead or behind ours, so
+	// their distance (or a door in their game) never takes it away, nor moves it. Only this game leaving the world, their
+	// state stopping, or their looks gone do.
+	[[nodiscard]] constexpr Why KeptSeated(Why a_why, bool a_seated)
+	{
+		if (a_seated && (a_why == Why::kFar || a_why == Why::kElsewhere || a_why == Why::kTravelling)) {
+			return Why::kShown;
+		}
+		return a_why;
+	}
+
 	// Whether a stand-in outside is moved into the cell under it: it is placed in our player's cell and moved by its
 	// position alone, which the engine does not take as a change of cell (an actor's AI does that, and a stand-in's never
 	// runs), so its cell would be let go under it as we walk on. Only into a cell the game has loaded (attached): one

@@ -49,6 +49,9 @@ namespace SeatRules
 		// Our player's place, when it rides this vehicle (also among riders): every game's player sits in the same
 		// vanilla seat, so the seats are given across from it first, the same in every game.
 		std::optional<Spot> ours;
+		// Riders seen within it whose place is not known yet (their 3D not loaded, or not placed in the vehicle yet): no
+		// seat is given in it until every one is known (Ready).
+		std::size_t unknown = 0;
 	};
 
 	// The height a vehicle's riders sit at: its own riders' (their middle), else half way up its bounds.
@@ -138,6 +141,36 @@ namespace SeatRules
 		return out;
 	}
 
+	// A stand-in stays seated in OUR vehicle until its friend's own ride is over too: our riders still ride, or its
+	// friend's game has not reached the opening's next point yet (their cart, out of step with ours, still on its way;
+	// let off now, it would walk to their place, inside our parked cart). a_friendPassed: none is next, or they got there.
+	[[nodiscard]] constexpr bool KeepsSeat(bool a_ourRidersOff, bool a_friendPassed)
+	{
+		return !a_ourRidersOff || !a_friendPassed;
+	}
+
+	// A ground place a stand-in let off its seat may be set at: out of the vehicle's bounds by a_margin on every side
+	// (a_local in the vehicle's frame), never inside a cart.
+	[[nodiscard]] inline bool ClearOf(const Bounds& a_bounds, const Spot& a_local, float a_margin = SEAT_GAP)
+	{
+		return a_local.x < a_bounds.min.x - a_margin || a_local.x > a_bounds.max.x + a_margin || a_local.y < a_bounds.min.y - a_margin ||
+		       a_local.y > a_bounds.max.y + a_margin || a_local.z < a_bounds.min.z - a_margin || a_local.z > a_bounds.max.z + a_margin;
+	}
+
+	// Whether a vehicle's seats can be given: every rider seen in it has a known place, and it has one at least (a
+	// vehicle the opening seats people in always has its driver).
+	[[nodiscard]] inline bool Ready(const Vehicle& a_vehicle)
+	{
+		return a_vehicle.unknown == 0 && !a_vehicle.riders.empty();
+	}
+
+	// A seat a stand-in was put in that is now too near one of the vehicle's own riders (put there before their places
+	// were known): it is placed anew.
+	[[nodiscard]] inline bool Crowded(const Vehicle& a_vehicle, const Spot& a_seat)
+	{
+		return std::ranges::any_of(a_vehicle.riders, [&](const Spot& a_rider) { return std::hypot(a_rider.x - a_seat.x, a_rider.y - a_seat.y) < RIDER_CLEAR; });
+	}
+
 	// Where one rider goes: a vehicle (its index in the list), or the a_convoy-th extra vehicle behind (vehicle none).
 	struct Place
 	{
@@ -152,6 +185,7 @@ namespace SeatRules
 	{
 		std::vector<Place> places;  // in rider order
 		std::size_t        convoys = 0;  // extra vehicles needed
+		bool               waiting = false;  // a vehicle is not Ready: nobody seated yet, never at a guess
 
 		[[nodiscard]] const Place* Of(std::uint32_t a_rider) const
 		{
@@ -171,6 +205,10 @@ namespace SeatRules
 		a_riders.erase(first, last);
 		Plan plan;
 		if (a_vehicles.empty()) {
+			return plan;
+		}
+		if (!std::ranges::all_of(a_vehicles, Ready)) {
+			plan.waiting = true;  // no seat from a list not built yet: asked again at the next look
 			return plan;
 		}
 		std::vector<std::pair<std::size_t, Spot>> free;
