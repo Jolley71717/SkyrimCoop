@@ -112,6 +112,21 @@ namespace Furniture
 			return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
 		}
 
+		// What an actor activating a seat or a mount is like as it does, for the log: how far it is, its graph's jump state
+		// (bInJumpState), its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and its sit
+		// state. A diagnosis of stand-ins never seated by the activate, nothing decided by it.
+		std::string ActivateReadings(RE::Actor* a_actor, const RE::TESObjectREFR* a_target)
+		{
+			bool jumps = false;
+			const bool hasJump = a_actor->GetGraphVariableBool("bInJumpState", jumps);
+			const auto controller = a_actor->GetCharController();
+			const auto state = a_actor->AsActorState();
+			return std::format("dist={:.0f} jump={} charState={} sitState={} gettingOnOff={}", a_target ? Distance(a_actor->GetPosition(), a_target->GetPosition()) : -1.0f,
+				hasJump ? (jumps ? "1" : "0") : "-", controller ? static_cast<int>(std::to_underlying(controller->context.currentState)) : -1,
+				state ? static_cast<int>(std::to_underlying(state->GetSitSleepState())) : -1,
+				a_actor->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount) ? 1 : 0);
+		}
+
 		void SetIn(std::unordered_set<RE::FormID>& a_set, RE::FormID a_id, bool a_in)
 		{
 			if (a_in) {
@@ -421,12 +436,13 @@ namespace Furniture
 			switch (act) {
 			case SitRules::Act::kActivate:
 				++counts.activates;
-				logs::info("Furniture: {} is put in {:08X} ({}): the furniture activated by it", RiderText(a_rider), furniture->GetFormID(), SitRules::KindName(a_wanted.sit.kind));
+				logs::info("Furniture: {} is put in {:08X} ({}): the furniture activated by it ({})", RiderText(a_rider), furniture->GetFormID(), SitRules::KindName(a_wanted.sit.kind),
+					ActivateReadings(actor.get(), furniture.get()));
 				furniture->ActivateRef(actor.get(), 0, nullptr, 1, false);
 				break;
 			case SitRules::Act::kConsole:
 				++counts.consoles;
-				logs::info("Furniture: {} not in {:08X} yet: the console's activate", RiderText(a_rider), furniture->GetFormID());
+				logs::info("Furniture: {} not in {:08X} yet: the console's activate ({})", RiderText(a_rider), furniture->GetFormID(), ActivateReadings(actor.get(), furniture.get()));
 				Console::Run(std::format("{:08X}.activate {:08X}", furniture->GetFormID(), actor->GetFormID()));
 				break;
 			case SitRules::Act::kStand:

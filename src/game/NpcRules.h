@@ -414,8 +414,11 @@ namespace NpcRules
 	// states, as it does for a stand-in, so they would come twice) and names no graph takes. A graph's event names are
 	// compared without case, as the game's string cache keeps them. An idle's end (IdleStop) is played: an actor's AI ends
 	// its idle before it walks (+6F0E30, the actions IdleStop and IdleStopInstant), a copy's does not, and an idle that
-	// drives it and is never ended turns the walk away.
-	inline constexpr std::array<std::string_view, 18> LOCAL_EVENTS{
+	// drives it and is never ended turns the walk away. CyclicFreeze and CyclicCrossBlend are the movement controller's own
+	// (its MovementMessageFreezeDirection handler, +6A92A0: state 0 or 3 sends CyclicFreeze, state 1 CyclicCrossBlend),
+	// sent by every actor's engine as it walks and turns, never by its AI: a copy at weapon state 0 turned them away by the
+	// dozen, and each was counted as a refusal of its runner's fight.
+	inline constexpr std::array<std::string_view, 20> LOCAL_EVENTS{
 		"moveStart",
 		"moveStop",
 		"SneakStart",
@@ -434,6 +437,8 @@ namespace NpcRules
 		"turnStart",
 		"turnStop",
 		"StartIdleAnimationDriven",  // each game's engine sends its own (+725EF0), and it is kept from these (Gait::KeptFrom)
+		"CyclicFreeze",              // the movement controller's (+6A92A0), on every actor
+		"CyclicCrossBlend",          // the same
 	};
 
 	[[nodiscard]] inline bool SameName(std::string_view a_a, std::string_view a_b)

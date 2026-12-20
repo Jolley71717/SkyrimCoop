@@ -829,6 +829,13 @@ namespace DevCommands
 			float                     weight = 0.0f;
 			RE::TESTexture*           maskTexture = nullptr;
 			std::uint32_t             maskRgb = 0;
+			std::uint32_t             maskAt = 0;      // its place on the tint list: its race asset's own (FaceRules::PlaceTint)
+			std::uint32_t             masksWere = 0;   // the list's length before (none replaced: those from it on are ours)
+			bool                      maskReplaced = false;
+			RE::TESTexture*           oldTexture = nullptr;  // the mask it replaced, as it was
+			decltype(RE::TintMask::type) oldType{};
+			RE::Color                 oldColor{};
+			float                     oldAlpha = 0.0f;
 			int                       set = 0;
 		};
 		std::optional<DistinctWas> distinct;
@@ -857,12 +864,19 @@ namespace DevCommands
 					return "error: nothing made distinct";
 				}
 				const auto was = *distinct;
-				if (was.maskTexture) {
-					// ours, or the one a load of a save made since read back in its place (the VM's save steps): each mask
-					// of that texture and colour, taken off the list and freed (the game's heap, as the engine's own are)
-					for (std::uint32_t i = masks.size(); i-- > 0;) {
-						const auto mask = masks[i];
-						if (mask && mask->texture == was.maskTexture && Rgb(mask->color) == was.maskRgb) {
+				// ours at its place, or the one a load of a save made since read back there (the VM's save steps; the loader
+				// puts each where its race asset is, as it was written): the mask it replaced given its own again, or the masks
+				// added for it taken off the list and freed (the game's heap, as the engine's own are, 0x18 bytes: +73EAD0)
+				if (const auto at = was.maskAt; was.maskTexture && at < masks.size() && masks[at] && masks[at]->texture == was.maskTexture &&
+												Rgb(masks[at]->color) == was.maskRgb) {
+					if (was.maskReplaced) {
+						masks[at]->texture = was.oldTexture;
+						masks[at]->type = was.oldType;
+						masks[at]->color = was.oldColor;
+						masks[at]->alpha = was.oldAlpha;
+					} else {
+						for (std::uint32_t i = at + 1; i-- > was.masksWere;) {
+							const auto mask = masks[i];
 							masks.erase(masks.begin() + i);
 							RE::free(mask);
 						}
@@ -930,24 +944,65 @@ namespace DevCommands
 			if (colors.size() >= static_cast<std::size_t>(set)) {
 				base->SetHairColor(colors[set - 1]);
 			}
-			// a tint: the set-th of the race's masks that is not the skin tone, drawn plainly
-			std::vector<RE::TESRace::FaceRelatedData::TintAsset*> assets;
+			// a tint: the set-th of the race's masks that is not the skin tone, drawn plainly, at its race asset's own place
+			// on the list (FaceRules::PlaceTint: the save writer +73E7B0 and the loader +73EAD0 keep the list by place)
+			std::vector<std::uint32_t> assets;  // places in the race's list
 			for (std::uint32_t i = 0; data && data->tintMasks && i < data->tintMasks->size(); ++i) {
 				const auto asset = (*data->tintMasks)[i];
 				if (asset && asset->texture.skinTone != RE::TESRace::FaceRelatedData::TintAsset::TintLayer::SkinTone::kSkinTone) {
-					assets.push_back(asset);
+					assets.push_back(i);
 				}
 			}
+			const auto typeOf = [](const RE::TESRace::FaceRelatedData::TintAsset* a_asset) {
+				return static_cast<RE::TintMask::Type>(std::to_underlying(a_asset->texture.skinTone.get()));
+			};
 			if (assets.size() >= static_cast<std::size_t>(set)) {
-				if (const auto mask = RE::calloc<RE::TintMask>(1)) {
-					const auto asset = assets[set - 1];
+				const auto at = assets[set - 1];
+				const auto asset = (*data->tintMasks)[at];
+				const auto size = static_cast<std::uint32_t>(masks.size());
+				const auto place = FaceRules::PlaceTint(size, at, at < size && masks[at] != nullptr);
+				const auto color = set == 1 ? RE::Color{ 150, 30, 30, 255 } : RE::Color{ 30, 60, 150, 255 };
+				if (place.put && place.replace) {
+					const auto mask = masks[at];
+					was.maskReplaced = true;
+					was.oldTexture = mask->texture;
+					was.oldType = mask->type;
+					was.oldColor = mask->color;
+					was.oldAlpha = mask->alpha;
 					mask->texture = &asset->texture.file;
-					mask->color = set == 1 ? RE::Color{ 150, 30, 30, 255 } : RE::Color{ 30, 60, 150, 255 };
+					mask->type = typeOf(asset);
+					mask->color = color;
 					mask->alpha = 0.8f;
-					mask->type = static_cast<RE::TintMask::Type>(std::to_underlying(asset->texture.skinTone.get()));
-					masks.push_back(mask);
-					was.maskTexture = mask->texture;
-					was.maskRgb = Rgb(mask->color);
+				} else if (place.put) {
+					// each place before it: a mask of that place's asset that draws nothing (alpha 0), then ours
+					bool made = true;
+					for (std::uint32_t i = size; made && i <= at; ++i) {
+						const auto mask = RE::calloc<RE::TintMask>(1);
+						const auto own = (*data->tintMasks)[i];
+						if (!mask || !own) {
+							RE::free(mask);
+							made = false;
+							break;
+						}
+						mask->texture = &own->texture.file;
+						mask->type = typeOf(own);
+						mask->color = i == at ? color : RE::Color{ 0, 0, 0, 255 };
+						mask->alpha = i == at ? 0.8f : 0.0f;
+						masks.push_back(mask);
+					}
+					if (!made) {
+						for (std::uint32_t i = masks.size(); i-- > size;) {
+							const auto mask = masks[i];
+							masks.erase(masks.begin() + i);
+							RE::free(mask);
+						}
+					}
+				}
+				if (at < masks.size() && masks[at] && masks[at]->texture == &asset->texture.file) {
+					was.maskTexture = masks[at]->texture;
+					was.maskRgb = Rgb(masks[at]->color);
+					was.maskAt = at;
+					was.masksWere = size;
 				}
 			}
 			// two sliders on a FaceData of its own
