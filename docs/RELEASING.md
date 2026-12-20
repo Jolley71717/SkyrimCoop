@@ -1,6 +1,6 @@
 # Releasing
 
-**There are no releases yet, and there will be none until two Skyrim games run on a test rig.** This page describes how a release will be made, with the tools that are already in the repository. The tools are carried from the sister project, [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer), where every release is made this way; here they have been written and read, never run.
+This page describes how a release is made, with the tools in the repository. They come from the sister project, [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer), where every release is made this way.
 
 The rule the whole page serves: **what was tested is what ships.** A version is first a release candidate; exactly that candidate's files are played for a long session by two scripted games; if it holds, the release is made from those same files without building anything again.
 
@@ -70,6 +70,18 @@ verdict=PASS
 Any failure is fixed on `main`, and a new candidate (`rcN+1`) starts again from step 1. A candidate is never patched.
 
 A bug that crashes the game, harms a save or leaves a player stuck is never shipped as a known issue (S0 in [PLAN.md](PLAN.md)).
+
+## Which number to raise, and which releases soak
+
+- A change to the wire protocol (`Protocol::VERSION` in `common/Protocol.h`) or to the session file's layout is always
+  a **minor** (or major) version. Players join each other only when their major.minor is the same, so a patch release
+  (`X.Y.Z` with Z above 0) must never change either: if `main` holds such a change, the next release is X.Y.0, and a
+  fix that can't wait goes out from a short-lived branch off the last tag. The release bumps `set_version` in
+  `xmake.lua`.
+- A **patch release** (fixes only, the same protocol and session layout as the release before it) is promoted on its
+  gate alone. A **minor or major release** (new features, a new protocol or session layout) gets the soak as well. The
+  sister project's record is why: its soak caught real bugs only in releases with new features or a new protocol.
+  The maintainer may still decide either way for a given release.
 
 ## Promotion
 
