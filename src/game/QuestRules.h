@@ -110,6 +110,16 @@ namespace QuestRules
 		return it == OWN_QUESTS.end() ? nullptr : &*it;
 	}
 
+	// The opening of a new game together (NewGame::OpeningRuns: a run is on and MQ101 runs in our game). Every game
+	// plays its own opening, so the host's new game is the world the run expected, not news:
+	// - the host's reset (kQuestReset) heard by a friend's game while its opening runs is the host starting the new game
+	//   together: its word of the world before is dropped as ever, but it is not "a new world" to catch up with;
+	// - the session's word as a whole (reporter 0: the host's snapshot after its reset, the answer to an ask after a
+	//   load) is a catch-up, not play: not made while our opening runs (it would set the host's stages and start its
+	//   quests mid-opening), and asked for again once the opening is over.
+	[[nodiscard]] constexpr bool ResetIsOpening(bool a_host, bool a_opening) { return !a_host && a_opening; }
+	[[nodiscard]] constexpr bool CatchUpWaits(bool a_host, std::uint32_t a_reporter, bool a_opening) { return !a_host && a_reporter == 0 && a_opening; }
+
 	[[nodiscard]] inline Class Classify(const Facts& a_facts)
 	{
 		if (a_facts.type == 0 || a_facts.type > 11) {
