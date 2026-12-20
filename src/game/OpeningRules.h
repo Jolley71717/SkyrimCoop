@@ -54,4 +54,33 @@ namespace OpeningRules
 		}
 		return a_host ? Role::kHost : Role::kFriend;
 	}
+
+	// The opening's hood (a sack over the head of everyone in the cart, Skyrim.esm's ExecutionHood): our player wears it
+	// from the opening's start until our race menu first opens (the character is made with the face seen), and never
+	// once our run is over another way (out of the session, our game let go without, the opening over). A stand-in needs
+	// no rule of its own: it wears what its friend wears (the hood is playable armor), so its hood comes off at its
+	// friend's own race menu.
+	[[nodiscard]] constexpr bool WearsHood(bool a_runOn, bool a_openingRuns, bool a_raceMenuOpened, bool a_weDropped)
+	{
+		return a_runOn && a_openingRuns && !a_raceMenuOpened && !a_weDropped;
+	}
+
+	enum class HoodStep : std::uint8_t
+	{
+		kNone,
+		kPutOn,    // added and worn (once a run)
+		kTakeOff,  // taken off and out of the inventory: nothing left behind
+	};
+
+	// What to do with the hood now: a_on, it is on now; a_putOnBefore, it was put on in this run already (never twice).
+	[[nodiscard]] constexpr HoodStep StepHood(bool a_wants, bool a_on, bool a_putOnBefore)
+	{
+		if (a_wants && !a_on && !a_putOnBefore) {
+			return HoodStep::kPutOn;
+		}
+		if (!a_wants && a_on) {
+			return HoodStep::kTakeOff;
+		}
+		return HoodStep::kNone;
+	}
 }

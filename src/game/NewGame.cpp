@@ -4,6 +4,7 @@
 #include "Text.h"
 #include "game/GatherRules.h"
 #include "game/LocalPlayer.h"
+#include "game/OpeningRules.h"
 #include "game/RemotePlayers.h"
 #include "game/SeatRules.h"
 #include "net/Session.h"
@@ -85,6 +86,10 @@ namespace NewGame
 
 		std::mutex                    menuLock;  // the menu watch's latch (the UI's thread)
 		std::array<bool, POINTS>      menuOpened{};
+		std::array<bool, POINTS>      menuEverOpened{};  // the point's menu opened once in this run (the hood comes off)
+		bool                          hoodOn = false;     // our player wears the opening's hood we put on
+		bool                          hoodPutOn = false;  // put on in this run already (never twice)
+		bool                          hoodSaid = false;   // the hood found (or not) is logged
 		std::uint32_t                 ourId = 0;
 		Protocol::Room                room;
 		bool                          wantOpen = false;
@@ -461,6 +466,7 @@ namespace NewGame
 					for (std::size_t i = 0; i < POINTS; ++i) {
 						if (!GatherRules::OPENING[i].menu.empty() && GatherRules::OPENING[i].menu == name) {
 							menuOpened[i] = true;
+							menuEverOpened[i] = true;
 						}
 					}
 				}
@@ -637,6 +643,8 @@ namespace NewGame
 		}
 		run.Start(a_start.run);
 		menuOpened = {};
+		menuEverOpened = {};
+		hoodPutOn = false;
 		toldCount = {};
 		heldSince = {};
 		waitSaid = {};
@@ -665,6 +673,109 @@ namespace NewGame
 		SetHolds();
 	}
 
+	namespace
+	{
+		// ---- the opening's hood (OpeningRules::WearsHood) ----
+		// Skyrim.esm's ExecutionHood (0005A9DF): the only armor of the base game whose model is a sack over the head
+		// (Clothes\ExecutionHood\ExecutionHoodGO.nif), on the head, hair and ears slots (BOD2 0x3003), playable (so a
+		// stand-in wears it as its friend does). Found from the data at the first use, its name logged.
+		constexpr RE::FormID HOOD = 0x0005A9DF;
+
+
+		RE::TESObjectARMO* Hood()
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto hood = data ? data->LookupForm<RE::TESObjectARMO>(HOOD, "Skyrim.esm") : nullptr;
+			const bool head = hood && (hood->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kHead) || hood->HasPartOf(RE::BGSBipedObjectForm::BipedObjectSlot::kHair));
+			if (!hoodSaid) {
+				hoodSaid = true;
+				if (hood && head) {
+					logs::info("NewGame: the opening's hood is {:08X} '{}' (Skyrim.esm's sack hood: ExecutionHood, head and hair)", hood->GetFormID(), hood->GetName());
+				} else {
+					logs::warn("NewGame: no opening hood: Skyrim.esm's ExecutionHood (0005A9DF) is {} here", hood ? "not head armor" : "missing");
+				}
+			}
+			return head ? hood : nullptr;
+		}
+
+		std::int32_t HoodsCarried()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto hood = Hood();
+			if (!player || !hood) {
+				return 0;
+			}
+			const auto counts = player->GetInventoryCounts([&](RE::TESBoundObject& a_object) { return &a_object == hood; });
+			const auto it = counts.find(hood);
+			return it != counts.end() ? it->second : 0;
+		}
+
+		// Put on: added to our player's inventory and worn, held on (the equip's force: it cannot be taken off by hand).
+		// ActorEquipManager::EquipObject (1.7.104 +6DC310, SE +637A80 ID 37938): the manager, actor, object, extra list,
+		// count, slot, queue, force, sounds, apply now; it equips from what the actor carries, so the hood is added first
+		// (TESObjectREFR::AddObjectToContainer, Character vtable slot 0x5A: 1.7.104 +68BA50, SE +5E6F20).
+		void PutHoodOn()
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto manager = RE::ActorEquipManager::GetSingleton();
+			const auto hood = Hood();
+			hoodPutOn = true;
+			if (!player || !manager || !hood) {
+				return;
+			}
+			if (HoodsCarried() <= 0) {
+				player->AddObjectToContainer(hood, nullptr, 1, nullptr);
+			}
+			manager->EquipObject(player, hood, nullptr, 1, nullptr, false, true, false, true);
+			hoodOn = true;
+			logs::info("NewGame: our player wears the opening's hood ({:08X}; {} carried)", hood->GetFormID(), HoodsCarried());
+		}
+
+		// Taken off and out of the inventory, every one carried: nothing left behind, the rest of the gear untouched.
+		// ActorEquipManager::UnequipObject (1.7.104 +6DCB00, SE +638190 ID 37945; force: a forced equip comes off), then
+		// TESObjectREFR::RemoveItem (Character vtable slot 0x56: 1.7.104 +6A5370, SE +5FF750; kRemove: gone, not dropped).
+		void TakeHoodOff(std::string_view a_why)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto manager = RE::ActorEquipManager::GetSingleton();
+			const auto hood = Hood();
+			hoodOn = false;
+			if (!player || !manager || !hood) {
+				return;
+			}
+			manager->UnequipObject(player, hood, nullptr, 1, nullptr, false, true, false, true, nullptr);
+			if (const auto carried = HoodsCarried(); carried > 0) {
+				player->RemoveItem(hood, carried, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+			}
+			logs::info("NewGame: the opening's hood is off and gone ({}; {} left carried)", a_why, HoodsCarried());
+		}
+
+		void TendHood()
+		{
+			std::size_t menuPoint = 0;
+			for (std::size_t i = 0; i < POINTS; ++i) {
+				menuPoint = GatherRules::OPENING[i].menu.empty() ? menuPoint : i;
+			}
+			bool opened = false;
+			{
+				std::scoped_lock l{ menuLock };
+				opened = menuEverOpened[menuPoint];
+			}
+			const bool dropped = std::ranges::find(run.Dropped(), ourId) != run.Dropped().end();
+			const bool wants = OpeningRules::WearsHood(run.On(), OpeningRuns(), opened, dropped);
+			switch (OpeningRules::StepHood(wants, hoodOn, hoodPutOn)) {
+			case OpeningRules::HoodStep::kPutOn:
+				PutHoodOn();
+				break;
+			case OpeningRules::HoodStep::kTakeOff:
+				TakeHoodOff(opened ? "our race menu opened" : dropped ? "the run went on without us" : "the opening is over");
+				break;
+			default:
+				break;
+			}
+		}
+	}
+
 	void Frame(const SendFn& a_send)
 	{
 		// The room: the host's open, anyone's ready, said when it changes.
@@ -681,6 +792,7 @@ namespace NewGame
 		if (!run.On() || !LocalPlayer::InWorld()) {
 			return;
 		}
+		TendHood();
 		// Our arrivals, as our game shows them.
 		std::array<bool, POINTS> latched{};
 		{
@@ -745,6 +857,10 @@ namespace NewGame
 		if (run.On()) {
 			logs::info("NewGame: out of the session: run {} is over here, nothing held", run.Number());
 		}
+		if (hoodOn && LocalPlayer::InWorld()) {
+			TakeHoodOff("out of the session");
+		}
+		hoodOn = hoodPutOn = false;
 		UnseatAll("out of the session");
 		heldSince = {};
 		waitSaid = {};
@@ -759,6 +875,7 @@ namespace NewGame
 
 	void ForgetWorld()
 	{
+		hoodOn = false;  // gone with the old world
 		seats.clear();
 		for (auto& slot : seatedIds) {
 			slot.store(0, std::memory_order_relaxed);
@@ -918,8 +1035,8 @@ namespace NewGame
 				run.Arrived(point.id) && !run.Released(point.id) && heldSince[i] ? std::chrono::duration_cast<std::chrono::seconds>(Clock::now() - *heldSince[i]).count() : 0);
 		}
 		const auto ui = RE::UI::GetSingleton();
-		return std::format("room={} started={} members={} ready={} run={}{} seated={} convoy={} racemenu={} hook={} waited={} dropped={}", room.open ? "open" : "closed", room.started ? 1 : 0,
+		return std::format("room={} started={} members={} ready={} run={}{} seated={} convoy={} racemenu={} hook={} waited={} dropped={} hood={}/{}", room.open ? "open" : "closed", room.started ? 1 : 0,
 			room.members.size(), ready, run.Number(), points, seats.size(), convoyRiders, ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME) ? 1 : 0, originalPhaseEnd ? 1 : 0,
-			waited, run.Dropped().empty() ? std::string{ "none" } : IdsOf(run.Dropped()));
+			waited, run.Dropped().empty() ? std::string{ "none" } : IdsOf(run.Dropped()), hoodOn ? "on" : "off", LocalPlayer::InWorld() ? HoodsCarried() : 0);
 	}
 }

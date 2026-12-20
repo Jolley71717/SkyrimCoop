@@ -25,6 +25,7 @@
 #      the VM closes its: the point is let go in both.
 #   7. After the release only: the mirror check of both players and their stand-ins (faces included). It never holds a
 #      game: the point is let go before it runs.
+#      Each game's player wears the opening's hood in the ride (hood=on/1) and has none at the race menu (off/0).
 #   8. No NPC death said or sent to a runner in either game during the step: the opening's scripted deaths stay in each
 #      game (src/game/OpeningRules.h).
 #   9. Both put back in SMOKE_CELL (coc, console placement), still in one session; the host loaded no save.
@@ -108,6 +109,7 @@ ng_cart() {
 	for w in host vm; do
 		h=$(ng_held "$w" cart)
 		echo "     $w: the cart's scene phase held for $h of its ends (0: this game got there last)"
+		expect_eq "$w: our player wears the opening's hood in the ride (hood=on, one carried)" "$(ng_field "$w" hood)" on/1
 		if wait_until 30 _ng_seated "$w"; then pass "$w: its stand-in of the friend sits in a free seat of the carts" "$(dc "$w" newgame | grep -oE 'seated=[0-9]+ convoy=[0-9]+')"
 		else fail "$w: its stand-in of the friend sits in a free seat of the carts" "$(dc "$w" newgame | cut -c1-200); seats: $(dc "$w" 'newgame seats point' | cut -c1-200)"; fi
 		expect_eq "$w: no rider past the carts' seats (convoy)" "$(ng_field "$w" convoy)" 0
@@ -120,7 +122,10 @@ ng_character() {
 	local w h0 h1
 	if wait_until "$NEWGAME_RIDE" _ng_both _ng_racemenu; then pass "both: the race menu opens (at the gate)" ""
 	else fail "both: the race menu opens (at the gate)" "host: $(dc host newgame | cut -c1-160); vm: $(dc vm newgame | cut -c1-160)"; return 1; fi
-	for w in host vm; do expect_eq "$w: the friend's stand-in let off its seat (stage 54)" "$(ng_field "$w" seated)" 0; done
+	for w in host vm; do
+		expect_eq "$w: the friend's stand-in let off its seat (stage 54)" "$(ng_field "$w" seated)" 0
+		expect_eq "$w: the hood is off at the race menu and none is left in the inventory" "$(ng_field "$w" hood)" off/0
+	done
 	[ "$(dc host 'newgame racemenu close')" = closing ] || { rig_broken input "host: closes its race menu (newgame racemenu close)" "$(dc host newgame | cut -c1-120)"; return 1; }
 	if wait_until 30 ng_here host character; then pass "host: done at the gate (its race menu closed)" "$(ng_field host character)"
 	else fail "host: done at the gate (its race menu closed)" "$(dc host newgame | cut -c1-200)"; return 1; fi
@@ -179,7 +184,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		echo "open=$([ -e "$d/$w.open" ] && echo 1 || echo 0) page=$page focus=$focus top=0 typing=0 rows=$rows"
 	}
 	newgame_reply() {
-		local w=$1 run=0 cart="away/0/held0" ch="away/0/held0" seated=0 rm=0 room=closed members=0 ready=0
+		local w=$1 run=0 cart="away/0/held0" ch="away/0/held0" seated=0 rm=0 room=closed members=0 ready=0 hood=off/0
 		[ -e "$d/hosting" ] && room=open && members=1; [ -e "$d/joined" ] && members=2; [ -e "$d/ready" ] && ready=1
 		if [ -e "$d/started" ]; then
 			run=1; cart="here,let-go/2/held3"
@@ -187,8 +192,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				if [ -e "$d/host.closed" ] && [ -e "$d/vm.closed" ] || [ "$MODE" = nohold ]; then ch="here,let-go/2/held9"; else ch="here/1/held$(($(cat "$d/held") + 1))"; echo $(($(cat "$d/held") + 1)) >"$d/held"; fi
 			else rm=1; fi
 			[ "$MODE" = noseat ] || { [ -e "$d/$w.closed" ] || [ -e "$d/$w.gate" ] || seated=1; }
+			[ -e "$d/$w.closed" ] || [ -e "$d/$w.gate" ] || hood=on/1
 		fi
-		echo "room=$room started=$([ -e "$d/started" ] && echo 1 || echo 0) members=$members ready=$ready run=$run cart=$cart character=$ch seated=$seated convoy=0 racemenu=$rm hook=1"
+		echo "room=$room started=$([ -e "$d/started" ] && echo 1 || echo 0) members=$members ready=$ready run=$run cart=$cart character=$ch seated=$seated convoy=0 racemenu=$rm hook=1 hood=$hood"
 	}
 	dc() {
 		local w=$1
@@ -223,7 +229,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	run() { MODE=$1; rm -f "$d"/*.gate "$d"/*.world "$d"/*.open "$d"/*.focus "$d"/*.page "$d"/*.closed "$d/hosting" "$d/joined" "$d/ready" "$d/started"; : >"$d/host.world"; : >"$d/vm.world"; step_newgame; }
 	n() { grep -c "^$1" <<<"$o"; }
 	o=$(run ok); t "newgame: the whole way: no fail" "$(n FAIL) $(n RIG)" "0 0"
-	t "newgame: the whole way: the checks pass" "$(n PASS)" 29
+	t "newgame: the whole way: the checks pass" "$(n PASS)" 33
 	o=$(run nohold); t "newgame: the first to close let go at once fails" "$(n FAIL)" 1
 	grep -q "^FAIL.*held at the gate" <<<"$o" && t "newgame: ... the hold check" yes yes || t "newgame: ... the hold check" no yes
 	o=$(run noseat); t "newgame: no stand-in seated fails in each game" "$(n FAIL)" 2
