@@ -968,3 +968,42 @@ TEST("loot: a spawn's body is the session's, named by its spawner: over the wire
 	runtimeItem.itemId = 0xFF000801;
 	CHECK(book.Report(runtimeItem, 1, out2) == LootLog::Take::kRefused);  // a runtime item still is
 }
+
+TEST("loot: a friend's spawn's copy placed again is given every move at it again, once")
+{
+	using Protocol::LootEntry;
+	LootRules::SpawnBook book;
+	const LootRules::SpawnBook::Key key{ 0xFF000D80u, 1u };
+	const auto at = [&](std::uint32_t a_number, std::uint8_t a_kind, std::uint32_t a_count) {
+		return LootEntry{ .number = a_number, .playerId = 1, .holderId = key.first, .itemId = 0x0F, .count = a_count, .spawner = key.second, .kind = a_kind };
+	};
+	// none shown: noted, made on the copy placed next
+	CHECK(book.Add(at(1, LootEntry::kPut, 6), 0));
+	CHECK(book.Sync(key, 0).empty());
+	CHECK(book.Sync(key, 0xFF000D7Au).size() == 1u);
+	CHECK(book.Sync(key, 0xFF000D7Au).empty());
+	// heard again (a catch-up): not noted twice
+	CHECK(!book.Add(at(1, LootEntry::kPut, 6), 0));
+	// our own take, made on the copy shown: not given again to it
+	auto own = at(0, LootEntry::kTake, 1);
+	CHECK(book.Add(own, 0xFF000D7Au));
+	CHECK(book.Sync(key, 0xFF000D7Au).empty());
+	// a friend's put, then the save places the copy again: all of it, in order
+	CHECK(book.Add(at(2, LootEntry::kPut, 3), 0));
+	CHECK(book.Sync(key, 0xFF000D7Au).size() == 1u);
+	const auto again = book.Sync(key, 0xFF000D90u);
+	CHECK(again.size() == 3u);
+	CHECK(again[0].number == 1u && again[1].kind == LootEntry::kTake && again[2].number == 2u);
+	CHECK(book.placedAgain == 1u);
+	CHECK(book.Sync(key, 0xFF000D90u).empty());
+}
+
+TEST("loot: our own first move at a friend's spawn's copy is not given to it again")
+{
+	using Protocol::LootEntry;
+	LootRules::SpawnBook book;
+	const LootRules::SpawnBook::Key key{ 0xFF000D80u, 1u };
+	CHECK(book.Add(LootEntry{ .holderId = key.first, .itemId = 0x0F, .count = 1, .spawner = key.second, .kind = LootEntry::kTake }, 0xFF000D7Au));
+	CHECK(book.Sync(key, 0xFF000D7Au).empty());
+	CHECK(book.Sync(key, 0xFF000D91u).size() == 1u);
+}

@@ -55,6 +55,7 @@ namespace LootSync
 		LootRules::TakenBook           taken;
 		LootRules::EmptyWatch          empty;
 		LootRules::Again               again;
+		LootRules::SpawnBook           spawnBook;  // friends' spawns' bodies: their moves, for a copy placed again
 		std::unordered_set<RE::FormID> vendorChests;  // every faction's merchant container
 		bool                           installed = false;
 		Clock::time_point              lastBarter{};
@@ -448,6 +449,23 @@ namespace LootSync
 			}
 		}
 
+		// The moves of a friend's spawn's body not yet made on a_copy, our copy of it shown now: all of them when NpcSync placed
+		// it again (around a save or a load: a new reference, holding only its base's roll), so it holds what its runner's
+		// body holds (SpawnBook).
+		void SyncSpawn(const LootRules::SpawnBook::Key& a_key, RE::FormID a_copy, Clock::time_point a_now)
+		{
+			const auto again0 = spawnBook.placedAgain;
+			const auto moves = spawnBook.Sync(a_key, a_copy);
+			for (auto move : moves) {
+				move.holderId = a_copy;
+				move.spawner = 0;
+				MakeOrWait(move, a_now);
+			}
+			if (spawnBook.placedAgain != again0) {
+				logs::info("Loot: our copy {:08X} of player {}'s spawn {:08X} is placed anew: its {} move(s) made on it again", a_copy, a_key.second, a_key.first, moves.size());
+			}
+		}
+
 		std::vector<LootEntry> outbox;  // our moves this frame, sent at its end
 
 		// Our move at a spawn's body goes out naming the spawn (its spawner's own id and the spawner), which every game
@@ -458,8 +476,14 @@ namespace LootSync
 			if (move.spawner == 0 && FormIds::IsRuntime(move.holderId)) {
 				const auto actor = RE::TESForm::LookupByID<RE::Actor>(move.holderId);
 				if (const auto key = actor ? SpawnOf(actor) : std::nullopt) {
+					const auto copy = move.holderId;
 					move.holderId = key->id;
 					move.spawner = key->spawner;
+					if (key->spawner != ourId) {
+						// Our own, on the copy shown now: what a copy placed again is given too (its echo is not noted).
+						SyncSpawn({ key->id, key->spawner }, copy, Clock::now());
+						spawnBook.Add(move, copy);
+					}
 				}
 			}
 			outbox.push_back(move);
@@ -619,6 +643,7 @@ namespace LootSync
 			outbox.clear();
 			again.Clear();
 			empty.Clear();
+			spawnBook.Clear();
 		}
 	}
 
@@ -692,6 +717,10 @@ namespace LootSync
 				++counts.again;
 				Queue(move);
 			}
+			for (const auto& key : spawnBook.Keys()) {
+				const auto copy = NpcSync::ActorOf(Protocol::NpcKey{ .id = key.first, .spawner = key.second });
+				SyncSpawn(key, copy ? copy->GetFormID() : 0, now);
+			}
 			Flush(packets, now);
 			ledger.Expire(now);
 
@@ -718,7 +747,11 @@ namespace LootSync
 		std::uint32_t   player = 0;
 		for (const auto& heard : a_batch.entries) {
 			const auto move = Localized(heard);
+			const bool friendsSpawn = heard.spawner != 0 && heard.spawner != ourId;
 			if (move.holderId == 0) {
+				if (friendsSpawn) {
+					spawnBook.Add(heard, 0);  // no copy of the spawn shown now: made on the one placed next
+				}
 				continue;  // a holder this game lacks
 			}
 			++counts.heard;
@@ -726,7 +759,11 @@ namespace LootSync
 			case LootRules::Ledger::Heard::kMake:
 				{
 					const auto before = counts.made;
-					MakeOrWait(move, now);
+					if (friendsSpawn && spawnBook.Add(heard, 0)) {
+						SyncSpawn({ heard.holderId, heard.spawner }, move.holderId, now);
+					} else {
+						MakeOrWait(move, now);
+					}
 					if (counts.made != before) {
 						++made;
 						player = move.playerId;
@@ -1153,14 +1190,14 @@ namespace LootSync
 			const auto mark = ledger.Saved();
 			return std::format("installed={} log={:08X} next={} asking={} out={} waiting={} again={} events={} sent={} resent={} emptiedSent={} heard={} made={} "
 							   "takes={} puts={} emptied={} removed={} short={} own={} had={} held={} voided={} waited={} skipped={} asks={} caughtUp={} "
-							   "busy={} full={} refused={} stray={} replaced={} lost={} openHeld={} menu={:08X} dropped={} expired={} eventsDropped={} kept={} offmain={} readAtSave={}",
+							   "busy={} full={} refused={} stray={} replaced={} lost={} openHeld={} menu={:08X} dropped={} expired={} eventsDropped={} kept={} offmain={} readAtSave={} spawnBooks={} placedAgain={} bookFull={}",
 				installed ? 1 : 0, static_cast<std::uint32_t>(mark.logId), mark.next, ledger.Asking() ? 1 : 0, ledger.Out(), waiting.Size(), again.Size(),
 				Counted(counts.events), Counted(counts.sent), Counted(counts.again), Counted(counts.emptiedSent), Counted(counts.heard), Counted(counts.made),
 				Counted(counts.takes), Counted(counts.puts), Counted(counts.emptied), Counted(counts.removed), Counted(counts.shortTakes), Counted(counts.own),
 				Counted(counts.had), Counted(counts.held), Counted(counts.voided), Counted(counts.waited), Counted(counts.skipped), Counted(counts.asks),
 				Counted(counts.caughtUp), Counted(counts.busy), Counted(counts.full), Counted(counts.refused), Counted(counts.stray), Counted(counts.replaced),
 				Counted(ledger.Lost()), Counted(counts.openHeld), menuHolder.load(), Counted(waiting.Dropped()), Counted(waiting.Expired()), Counted(dropped),
-				kept.empty() ? "-" : kept, Counted(counts.offMain), Counted(counts.readAtSave));
+				kept.empty() ? "-" : kept, Counted(counts.offMain), Counted(counts.readAtSave), spawnBook.Size(), Counted(spawnBook.placedAgain), Counted(spawnBook.overflow));
 		}
 		if (words[0] == "near") {
 			return Near(words);
