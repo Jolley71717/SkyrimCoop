@@ -50,6 +50,22 @@ menu.keys = Стрілки: вибір    Enter: прийняти    Esc: наз
 menu.keys_pad = Хрестовина: вибір    A: прийняти    B: назад
 menu.keys_typing = Друкуйте    Enter: готово    Esc: скасувати
 menu.keys_press = Натисніть нову клавішу    Esc: скасувати
+menu.together = Почати заново з друзями
+menu.together.what = Створіть нову гру з самого початку. Друзі приєднуються тут, і кожна гра починає вступ разом.
+menu.room = Кімната очікування
+menu.room.what = Хто бере участь у спільній новій грі і хто готовий.
+menu.room.body = Усі, хто приєднається тут, почнуть нову гру разом із вами. Хост запустить її, коли всі будуть готові.
+menu.room.started = Нова гра починається...
+menu.room.member = Гравець у кімнаті очікування.
+menu.ready = Я готовий
+menu.ready.what = Повідомте, що ви готові. Виберіть ще раз, щоб скасувати.
+menu.start = Почати нову гру
+menu.start.what = Кожна гра в кімнаті починає вступ одночасно.
+menu.start.wait = Усі мають бути готові, перш ніж нова гра почнеться.
+value.ready = Готовий
+value.waiting = Не готовий
+value.host = Хост
+gather.wait = Чекаємо, поки друзі наздоженуть ({there} з {all} уже тут).
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = Увімк.

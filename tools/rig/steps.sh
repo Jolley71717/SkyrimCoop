@@ -80,6 +80,7 @@ declare -A STEP_INFO=(
 	[quests]="a shared quest neither game has started: a stage, an objective and an end one game does is made in the other by the session's word (its made= count and its log say so), both ways; after the VM loads a save, joins again and the host hosts anew (its snapshot) the VM makes the session's stages; MQ101 is each player's own; no stage made moved a player (steps/quests.sh)"
 	[clock]="the host's clock is the session's: its wait through midnight (as long as asked) is the VM's too (the date rolled over, the day count moved with the hours); the VM's own wait runs untouched, its menu shuts by itself, and it is undone once after it, the host's clock never moving; the host's timescale is the VM's, the VM's own goes into its save (read back after a load) and comes back when it leaves; a rejoin and a load line it up again; outside, the host's weather is the VM's (held against its climate), inside a walled city's walls or outside them, the VM's weather spell is the host's sky until it is dispelled, and no weather override is left (steps/clock.sh)"
 	[jobs]="a radiant job and a shared quest the host's game starts run in the VM's as the host's run, their aliases holding the host's references (given by the start there for the run, not forced after, its log says so); jobs with a location, by conditions or by the Story Manager's event, run there at the host's location; their stages go both ways; the host's stop of the job stops it in the VM, begun again it is a new run there too, and a VM that joins again takes it; a job its last stage ends in the host has that stage made in the VM before it stops there; a job a VM's load brings back for a run now over is stopped there; a radiant job the VM starts stays its own (steps/jobs.sh)"
+	[newgame]="(only when named: the opening saves by itself) both games at the main menu; the host opens a new game together through the F1 menu, the VM joins and says ready through its menu, the host starts; each game starts its own new game for one run; the cart is let go once both are in it, each friend's stand-in riding in a free seat of the carts; at the gate the first to close its race menu is held until the other closes its; the mirror check after; both coc'd back (steps/newgame.sh)"
 	[jobsreset]="the host's world new mid-job (its game to the main menu (the dev command mainmenu), then coc; no save loaded): the VM stops the radiant job it ran for the host's run, which that world does not have; last before final (steps/jobs.sh)"
 	[loot]="gold and a dagger one player puts into or takes from a container are so in the other's copy, both ways; a book stays its player's own; after the VM loads a save and joins again its copy is the session's; a Take All empties the other's copy of what was taken; a living creature's inventory is its own, a put into a body waits in the other game until it dies there too; the body of an NPC the host's game made as it ran (a spawn) can be searched in the VM's copy, and what is put in or taken out is so in both (steps/loot.sh)"
 	[drops]="gold and a dagger one player drops lie in the other's world as a copy blocked from activation, the dropper's own item swapped out of its world; the player who takes it (once with the pad, its crosshair on the copy) has it and it lies in neither, both ways; two taking at once give it to one; the dropper leaving takes what still lies there back to their world, and it does not lie there again once they are back; a save from before a drop, loaded, takes it back from the session; one from before a take gives it back (steps/drops.sh)"
@@ -94,12 +95,12 @@ declare -A STEP_INFO=(
 	[maps]="a place one player discovers (the VM by walking to it, the host by the game's AddToMap) is discovered and fast-travelable on the other's map, both ways; each friend is drawn on the other's compass at their bearing, named over their head with the crosshair on them, on the world map (m) and the local map (l), and at the way in once inside (steps/maps.sh)"
 	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
 )
-STEPS="preflight world menu join see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps jobsreset final"
+STEPS="preflight world menu join see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps newgame jobsreset final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
 SESSION_STEPS="see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps jobsreset"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
-OPTIN_STEPS="forms"
+OPTIN_STEPS="forms newgame"
 
 # --- small readers ---------------------------------------------------------------------------------------------
 # wait_until <seconds> <command...>: until the command succeeds, every second
@@ -974,6 +975,7 @@ declare -F step_pickups >/dev/null || . "$RIG/steps/pickups.sh"
 declare -F step_traps >/dev/null || . "$RIG/steps/traps.sh"
 declare -F step_travel >/dev/null || . "$RIG/steps/travel.sh"
 declare -F step_maps >/dev/null || . "$RIG/steps/maps.sh"
+declare -F step_newgame >/dev/null || . "$RIG/steps/newgame.sh"
 
 # --- self-test: the steps' reading of the games, both games faked ------------------------------------------------
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then

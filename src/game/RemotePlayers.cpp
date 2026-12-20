@@ -11,6 +11,7 @@
 #include "game/Face.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
+#include "game/NewGame.h"
 #include "game/Gait.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
@@ -1121,7 +1122,7 @@ namespace RemotePlayers
 		{
 			if (a_actor && Watching() && IsMoved(a_actor)) {
 				if (a_action == RE::DEFAULT_OBJECT::kActionIdle && !a_idle) {
-					if (!Furniture::Held(a_actor) && !SitsOrRides(a_actor)) {
+					if (!Furniture::Held(a_actor) && !NewGame::Seated(a_actor) && !SitsOrRides(a_actor)) {
 						posesKept.fetch_add(1, std::memory_order_relaxed);
 						return false;  // what it says itself when there is no pose to give
 					}
@@ -1204,7 +1205,7 @@ namespace RemotePlayers
 					ours = IsOursUnderLock(actor);
 				}
 				const auto act = ours ? ActOf(a_data->action) : std::nullopt;
-				if (act && Gait::ActKept(*act, a_data->animObjIdle != nullptr, Furniture::Held(actor) || SitsOrRides(actor))) {
+				if (act && Gait::ActKept(*act, a_data->animObjIdle != nullptr, Furniture::Held(actor) || NewGame::Seated(actor) || SitsOrRides(actor))) {
 					posesKept.fetch_add(1, std::memory_order_relaxed);
 					return false;  // what the engine is told when no idle of the action fits
 				}
@@ -1802,7 +1803,7 @@ namespace RemotePlayers
 			// (Riding::Boarding): placed at its friend's saddle height it falls, and the drive puts it back up there (RideRules::Seat).
 			// The same in furniture (Furniture.h): in it, getting in or out, or waiting by the furniture its friend is in,
 			// the engine and the furniture's marker place it, not its friend's states.
-			const bool                          seated = Riding::Seated(a_this) || Riding::Boarding(a_this) || Furniture::Held(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this);
+			const bool                          seated = Riding::Seated(a_this) || Riding::Boarding(a_this) || Furniture::Held(a_this) || NewGame::Seated(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this);
 			{
 				std::scoped_lock l{ lock };
 				if (const auto gone = retiring.find(a_this); gone != retiring.end() && gone->second == a_this->GetFormID()) {
@@ -2986,7 +2987,7 @@ namespace RemotePlayers
 				{
 					std::scoped_lock l{ lock };
 					step = Gait::Next(remote.shown, sample->state, sample->held, remote.air, SwimsAsMode(actor.get()));
-					if (Riding::Seated(actor.get()) || Riding::Boarding(actor.get()) || Furniture::Held(actor.get()) || Pairs::Held(actor.get()) || Knocks::Held(actor.get())) {
+					if (Riding::Seated(actor.get()) || Riding::Boarding(actor.get()) || Furniture::Held(actor.get()) || NewGame::Seated(actor.get()) || Pairs::Held(actor.get()) || Knocks::Held(actor.get())) {
 						step.events.clear();  // in the saddle (Riding.h) or furniture (Furniture.h): its walk is told again once it is out
 					} else {
 						remote.shown = step.shown;

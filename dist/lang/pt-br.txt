@@ -50,6 +50,22 @@ menu.keys = Setas: mover    Enter: escolher    Esc: voltar
 menu.keys_pad = Direcional: mover    A: escolher    B: voltar
 menu.keys_typing = Digite    Enter: pronto    Esc: cancelar
 menu.keys_press = Pressione a nova tecla    Esc: cancelar
+menu.together = Começar do zero com amigos
+menu.together.what = Hospede um jogo novo desde o começo. Os amigos entram aqui, e todos os jogos começam a introdução juntos.
+menu.room = Sala de espera
+menu.room.what = Quem está no jogo novo em conjunto e quem está pronto.
+menu.room.body = Todos que entrarem aqui começam o jogo novo com você. O anfitrião o inicia quando todos estiverem prontos.
+menu.room.started = O jogo novo está começando...
+menu.room.member = Um jogador na sala de espera.
+menu.ready = Estou pronto
+menu.ready.what = Diga que você está pronto. Selecione de novo para desfazer.
+menu.start = Começar o jogo novo
+menu.start.what = Todos os jogos da sala começam a introdução ao mesmo tempo.
+menu.start.wait = Todos precisam estar prontos antes de começar o jogo novo.
+value.ready = Pronto
+value.waiting = Não está pronto
+value.host = Anfitrião
+gather.wait = Esperando seus amigos chegarem ({there} de {all} estão aqui).
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = Sim

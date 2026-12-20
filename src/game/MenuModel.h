@@ -31,6 +31,24 @@ namespace MenuModel
 		std::uint64_t lobby = 0;
 	};
 
+	// A player in the waiting room of a new game together (docs/DESIGN.md, "Start new with friends").
+	struct RoomMember
+	{
+		std::string name;
+		bool        ready = false;
+		bool        host = false;
+		bool        us = false;
+	};
+
+	// The waiting room as the session has it (src/game/NewGame.h).
+	struct Room
+	{
+		bool                    open = false;     // the host opened it: the page is there
+		bool                    started = false;  // the new game is starting
+		bool                    canStart = false;  // every other player is ready (the host's start row)
+		std::vector<RoomMember> members;
+	};
+
 	// What the menu shows of the game and the session.
 	struct World
 	{
@@ -46,6 +64,7 @@ namespace MenuModel
 		bool                     asking = false;   // Steam is asked to put us in a friend's session
 		std::string              notice;           // the last thing that went wrong, "" for nothing
 		Settings::Values         settings;         // as the file has them (Config::Saved)
+		Room                     room;             // the waiting room of a new game together
 	};
 
 	// What the game is asked to do.
@@ -61,6 +80,9 @@ namespace MenuModel
 			kLeave,
 			kWrite,  // key = value in the settings
 			kClose,
+			kTogether,       // host from the main menu and open the waiting room of a new game together
+			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
+			kStartTogether,  // the host starts the new game in every game of the room
 		};
 		Kind          kind = Kind::kClose;
 		std::string   key;
@@ -93,6 +115,7 @@ namespace MenuModel
 		kStop,  // "stop hosting?", when friends are in the game
 		kSettings,
 		kOptions,  // one setting's, as a list
+		kRoom,     // the waiting room of a new game together
 	};
 
 	// One row as the screen has it.
@@ -393,6 +416,24 @@ namespace MenuModel
 			if (a_id == "host") {
 				return Command{ Command::Kind::kHost };
 			}
+			if (a_id == "together") {
+				Go(Page::kRoom);
+				return Command{ Command::Kind::kTogether };
+			}
+			if (a_id == "room") {
+				Go(Page::kRoom);
+				return std::nullopt;
+			}
+			if (a_id.starts_with("member:")) {
+				return std::nullopt;  // a name to read, nothing to do
+			}
+			if (a_id == "ready") {
+				const bool ready = std::ranges::any_of(a_world.room.members, [](const RoomMember& a_member) { return a_member.us && a_member.ready; });
+				return Command{ .kind = Command::Kind::kReady, .value = ready ? "false" : "true" };
+			}
+			if (a_id == "start") {
+				return Command{ Command::Kind::kStartTogether };
+			}
 			if (a_id == "invite") {
 				return Command{ Command::Kind::kInvite };
 			}
@@ -504,6 +545,9 @@ namespace MenuModel
 			case Page::kMain:
 				if (a_world.role == Role::kNone) {
 					add("host", "menu.host", "menu.host.what", a_world.inWorld);
+					if (!a_world.inWorld) {
+						add("together", "menu.together", "menu.together.what");
+					}
 					add("friends", "menu.join", a_world.steam ? "menu.join.what" : "menu.no_steam", a_world.steam);
 					auto& address = add("address", "menu.address", editor && editor->wrong ? "menu.wrong" : "menu.address.what");
 					address.personal = true;
@@ -511,6 +555,9 @@ namespace MenuModel
 						address.value = editor->text + "_";
 					}
 				} else {
+					if (a_world.room.open && !a_world.inWorld) {
+						add("room", "menu.room", "menu.room.what");
+					}
 					if (a_world.role == Role::kHost) {
 						add("invite", "menu.invite", a_world.steam ? "menu.invite.what" : "menu.no_steam", a_world.lobby);
 						add("leave", "menu.stop", "menu.stop.what");
@@ -547,6 +594,25 @@ namespace MenuModel
 				}
 				add("back", "menu.back");
 				break;
+			case Page::kRoom:
+				if (a_world.room.open) {
+					for (std::size_t i = 0; i < a_world.room.members.size(); ++i) {
+						const auto& member = a_world.room.members[i];
+						const auto  state = Text::Get(member.host ? "value.host" : member.ready ? "value.ready" : "value.waiting");
+						rows.push_back({ "member:" + std::to_string(i), member.name, state, Text::Get("menu.room.member"), true, true });
+					}
+					if (!a_world.room.started) {
+						if (a_world.role == Role::kHost) {
+							add("start", "menu.start", a_world.room.canStart ? "menu.start.what" : "menu.start.wait", a_world.room.canStart);
+						} else {
+							auto& ready = add("ready", "menu.ready", "menu.ready.what");
+							const bool us = std::ranges::any_of(a_world.room.members, [](const RoomMember& a_member) { return a_member.us && a_member.ready; });
+							ready.value = Text::Get(us ? "value.ready" : "value.waiting");
+						}
+					}
+				}
+				add("back", "menu.back");
+				break;
 			case Page::kOptions:
 				{
 					const auto& row = *MenuRows::Find(at.key);
@@ -574,6 +640,8 @@ namespace MenuModel
 				return Text::Get("menu.join");
 			case Page::kStop:
 				return Text::Get("menu.stop");
+			case Page::kRoom:
+				return Text::Get("menu.room");
 			case Page::kSettings:
 				return Text::Get("menu.settings");
 			case Page::kOptions:
@@ -591,6 +659,11 @@ namespace MenuModel
 				return !a_world.friends.empty() ? std::string{} : Text::Get(a_world.looked ? "menu.no_friends" : "menu.looking");
 			case Page::kStop:
 				return Text::Get("menu.stop.what");
+			case Page::kRoom:
+				if (a_world.role == Role::kNone || !a_world.welcomed) {
+					return Text::Get(a_world.role == Role::kHost ? "menu.starting" : "menu.joining");
+				}
+				return Text::Get(a_world.room.started ? "menu.room.started" : "menu.room.body");
 			case Page::kMain:
 				break;
 			default:

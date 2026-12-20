@@ -50,6 +50,22 @@ menu.keys = 矢印：移動    Enter：決定    Esc：戻る
 menu.keys_pad = 十字キー：移動    A：決定    B：戻る
 menu.keys_typing = 文字を入力    Enter：完了    Esc：キャンセル
 menu.keys_press = 新しいキーを押してください    Esc：キャンセル
+menu.together = フレンドと最初から始める
+menu.together.what = 最初から新しいゲームをホストします。フレンドがここに参加し、全員のゲームがオープニングを一緒に始めます。
+menu.room = 待合室
+menu.room.what = 一緒に始める新しいゲームの参加者と、準備ができた人。
+menu.room.body = ここに参加した全員があなたと一緒に新しいゲームを始めます。全員の準備ができたらホストが開始します。
+menu.room.started = 新しいゲームを開始しています...
+menu.room.member = 待合室のプレイヤー。
+menu.ready = 準備完了
+menu.ready.what = 開始の準備ができたことを伝えます。もう一度選ぶと取り消します。
+menu.start = 新しいゲームを開始
+menu.start.what = 待合室の全員のゲームが同時にオープニングを始めます。
+menu.start.wait = 新しいゲームを開始する前に、全員の準備が必要です。
+value.ready = 準備完了
+value.waiting = 未準備
+value.host = ホスト
+gather.wait = フレンドが追いつくのを待っています（{all}人中{there}人が到着）。
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = オン

@@ -50,6 +50,22 @@ menu.keys = Frecce: muovi    Invio: scegli    Esc: indietro
 menu.keys_pad = Croce: muovi    A: scegli    B: indietro
 menu.keys_typing = Scrivi    Invio: fatto    Esc: annulla
 menu.keys_press = Premi il nuovo tasto    Esc: annulla
+menu.together = Inizia da capo con gli amici
+menu.together.what = Ospita una nuova partita dall'inizio. Gli amici ti raggiungono qui e ogni gioco inizia l'introduzione insieme.
+menu.room = Sala d'attesa
+menu.room.what = Chi partecipa alla nuova partita insieme e chi è pronto.
+menu.room.body = Chi ti raggiunge qui inizia la nuova partita con te. L'host la avvia quando tutti sono pronti.
+menu.room.started = La nuova partita sta iniziando...
+menu.room.member = Un giocatore nella sala d'attesa.
+menu.ready = Sono pronto
+menu.ready.what = Indica che sei pronto. Selezionalo di nuovo per annullarlo.
+menu.start = Avvia la nuova partita
+menu.start.what = Ogni gioco nella sala inizia l'introduzione nello stesso momento.
+menu.start.wait = Tutti devono essere pronti prima di avviare la nuova partita.
+value.ready = Pronto
+value.waiting = Non pronto
+value.host = Ospitante
+gather.wait = In attesa che i tuoi amici ti raggiungano ({there} su {all} sono qui).
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = Sì

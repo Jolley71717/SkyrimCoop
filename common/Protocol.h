@@ -181,7 +181,11 @@ namespace Protocol
 	//    last runner dealt after a takeover on to the new runner (NpcFates::RouteAnswer); a claim of a dropped item and
 	//    its DropGone carry the claimer's number of loads (ClaimDrop::nonce), so a grant answers only the claim made in
 	//    this world (DropRules::Claims).
-	inline constexpr std::uint16_t VERSION = 44;
+	// 45: a new game together (docs/DESIGN.md "Start new with friends"; message types 104-108): a waiting room the host opens
+	//    from the main menu (kRoomWord, kRoom), its start in every game at once (kRoomStart), and the gathering points of the
+	//    opening, where each game holds its own scene until every player of the run reached the point (kGatherArrived,
+	//    kGatherState; common/RoomBook.h).
+	inline constexpr std::uint16_t VERSION = 45;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -202,8 +206,26 @@ namespace Protocol
 	// and a game checks PluginsFit before it joins, to say why rather than send a cut list.
 	inline constexpr std::size_t MAX_PLUGIN_LIST_BYTES = 480 * 1024;
 	inline constexpr std::size_t MAX_PASSWORD_LENGTH = 64;
-	// The most players a server takes, whatever it is asked for.
-	inline constexpr std::size_t MAX_PLAYERS = 8;
+	// The most players a server takes, whatever it is asked for, and why it is that many: bandwidth. Every player's
+	// states (STATES_PER_SECOND; a kRemoteState is 44 bytes, about 80 on the wire with the IP, UDP and transport
+	// headers) go to every other player, and in a hosted session the host's own game is the server, so its upload
+	// carries (N-1) x (N-1) of them: 16 players are 225 x 20 x 80 = 360 KB/s (about 2.9 Mbit/s) of states alone, what a
+	// home upload carries beside the rest; 17 pass the budget below, 24 would need 6.8 Mbit/s. No limit of the game's is
+	// nearer: each friend is one placed actor (src/game/RemotePlayers.cpp), and the compass takes 48 markers (the store's
+	// add, +93C540, refuses past 0x30); a Steam lobby takes 250 members, ENet 4095 peers. More players need far players'
+	// states sent less often (interest management), a redesign rather than a bigger number here. Everything else sized by
+	// players is sized at run time (the server's tables are maps, the menu's lists scroll, the co-save names actors, not
+	// players), so this constant, with its budget, is the limit (tests/ServerTests.cpp: ten and sixteen players).
+	inline constexpr std::size_t STATES_PER_SECOND = 20;           // each game's own player's (src/net/Session.cpp)
+	inline constexpr std::size_t STATE_WIRE_BYTES = 80;            // a kRemoteState with its headers
+	inline constexpr std::size_t HOST_STATE_BUDGET = 384 * 1024;  // bytes a second, about 3 Mbit/s
+	[[nodiscard]] constexpr std::size_t HostStateBytesPerSecond(std::size_t a_players)
+	{
+		return a_players < 2 ? 0 : (a_players - 1) * (a_players - 1) * STATES_PER_SECOND * STATE_WIRE_BYTES;
+	}
+	inline constexpr std::size_t MAX_PLAYERS = 16;
+	static_assert(HostStateBytesPerSecond(MAX_PLAYERS) <= HOST_STATE_BUDGET && HostStateBytesPerSecond(MAX_PLAYERS + 1) > HOST_STATE_BUDGET,
+		"MAX_PLAYERS is the most players the host's upload budget carries");
 	// Worn items in a player's looks: armor and clothing, of which Skyrim has 32 body slots (BGSBipedObjectForm), with
 	// room to spare.
 	inline constexpr std::size_t MAX_WORN = 40;
@@ -315,6 +337,11 @@ namespace Protocol
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
+		kRoomWord = 104,      // client -> server, reliable: our word on the waiting room of a new game together (the host opens it; anyone is ready)
+		kRoom = 105,          // server -> everyone, reliable: the waiting room: open, started, who is in it and who is ready
+		kRoomStart = 106,     // host -> server, reliable: start the new game; server -> everyone: start it now (the run named)
+		kGatherArrived = 107, // client -> server, reliable: our game reached a gathering point of the run
+		kGatherState = 108,   // server -> everyone, reliable: who reached a gathering point, and whether it is let go
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -6306,5 +6333,211 @@ namespace Protocol
 			hash *= 16777619u;
 		}
 		return hash;
+	}
+
+	// ---- a new game together (docs/DESIGN.md, "Start new with friends"; common/RoomBook.h) ----------------------------
+
+	// The most players a waiting room lists (the server takes at most MAX_PLAYERS; room to spare should interest management raise it).
+	inline constexpr std::size_t MAX_ROOM_MEMBERS = 64;
+	// The most players a gathering point's state names as arrived.
+	inline constexpr std::size_t MAX_GATHER_ARRIVED = 64;
+
+	// A game's word on the waiting room (kRoomWord): the host's game opens it (or closes it); every game says whether its
+	// player is ready. The server takes open only from the host.
+	struct RoomWord
+	{
+		bool open = false;
+		bool ready = false;
+		bool operator==(const RoomWord&) const = default;
+	};
+
+	struct RoomMember
+	{
+		std::uint32_t playerId = 0;
+		bool          ready = false;
+		bool          host = false;
+		std::string   name;
+		bool operator==(const RoomMember&) const = default;
+	};
+
+	// The waiting room as the server keeps it (kRoom): to everyone at each change, and to a joiner.
+	struct Room
+	{
+		bool                    open = false;
+		bool                    started = false;
+		std::uint32_t           run = 0;  // the started run's number (0: none)
+		std::vector<RoomMember> members;
+		bool operator==(const Room&) const = default;
+	};
+
+	// Start the new game (kRoomStart): from the host's game with run 0; from the server with the run's number.
+	struct RoomStart
+	{
+		std::uint32_t run = 0;
+		bool operator==(const RoomStart&) const = default;
+	};
+
+	// Our game reached a gathering point of the run (kGatherArrived). waitSeconds: how long the point waits for the others
+	// after the first arrives (0: until every player of the run is there), as the game's data has it: the server knows no
+	// game content.
+	struct GatherArrived
+	{
+		std::uint32_t run = 0;
+		std::uint8_t  point = 0;
+		std::uint16_t waitSeconds = 0;
+		bool operator==(const GatherArrived&) const = default;
+	};
+
+	// A gathering point as the server keeps it (kGatherState): who is there, and whether the point is let go.
+	struct GatherState
+	{
+		std::uint32_t              run = 0;
+		std::uint8_t               point = 0;
+		bool                       released = false;
+		std::vector<std::uint32_t> arrived;
+		bool operator==(const GatherState&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const RoomWord& a_msg)
+	{
+		Writer w{ MessageType::kRoomWord };
+		w.U8(static_cast<std::uint8_t>((a_msg.open ? 1 : 0) | (a_msg.ready ? 2 : 0)));
+		return w.Data();
+	}
+
+	inline std::optional<RoomWord> DecodeRoomWord(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto bits = r.U8();
+		if (!r.AtEnd() || (bits & ~3) != 0) {
+			return std::nullopt;
+		}
+		return RoomWord{ (bits & 1) != 0, (bits & 2) != 0 };
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Room& a_msg)
+	{
+		Writer w{ MessageType::kRoom };
+		w.U8(static_cast<std::uint8_t>((a_msg.open ? 1 : 0) | (a_msg.started ? 2 : 0)));
+		w.U32(a_msg.run);
+		const auto count = (std::min)(a_msg.members.size(), MAX_ROOM_MEMBERS);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& member = a_msg.members[i];
+			w.U32(member.playerId);
+			w.U8(static_cast<std::uint8_t>((member.ready ? 1 : 0) | (member.host ? 2 : 0)));
+			w.Str(member.name, MAX_NAME_LENGTH);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<Room> DecodeRoom(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		Room       msg;
+		const auto bits = r.U8();
+		msg.open = (bits & 1) != 0;
+		msg.started = (bits & 2) != 0;
+		msg.run = r.U32();
+		const auto count = r.U8();
+		if (!r.Ok() || (bits & ~3) != 0 || count > MAX_ROOM_MEMBERS) {
+			return std::nullopt;
+		}
+		for (std::size_t i = 0; i < count && r.Ok(); ++i) {
+			RoomMember member;
+			member.playerId = r.U32();
+			const auto flags = r.U8();
+			member.ready = (flags & 1) != 0;
+			member.host = (flags & 2) != 0;
+			member.name = r.Str(MAX_NAME_LENGTH);
+			if ((flags & ~3) != 0 || member.playerId == 0) {
+				return std::nullopt;
+			}
+			msg.members.push_back(std::move(member));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const RoomStart& a_msg)
+	{
+		Writer w{ MessageType::kRoomStart };
+		w.U32(a_msg.run);
+		return w.Data();
+	}
+
+	inline std::optional<RoomStart> DecodeRoomStart(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		RoomStart msg{ r.U32() };
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const GatherArrived& a_msg)
+	{
+		Writer w{ MessageType::kGatherArrived };
+		w.U32(a_msg.run);
+		w.U8(a_msg.point);
+		w.U16(a_msg.waitSeconds);
+		return w.Data();
+	}
+
+	// None for a run of 0 or a point of 0 (point numbers start at 1).
+	inline std::optional<GatherArrived> DecodeGatherArrived(std::span<const std::uint8_t> a_data)
+	{
+		Reader        r{ a_data };
+		r.U8();
+		GatherArrived msg;
+		msg.run = r.U32();
+		msg.point = r.U8();
+		msg.waitSeconds = r.U16();
+		if (!r.AtEnd() || msg.run == 0 || msg.point == 0) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const GatherState& a_msg)
+	{
+		Writer w{ MessageType::kGatherState };
+		w.U32(a_msg.run);
+		w.U8(a_msg.point);
+		w.U8(a_msg.released ? 1 : 0);
+		const auto count = (std::min)(a_msg.arrived.size(), MAX_GATHER_ARRIVED);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.arrived[i]);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<GatherState> DecodeGatherState(std::span<const std::uint8_t> a_data)
+	{
+		Reader      r{ a_data };
+		r.U8();
+		GatherState msg;
+		msg.run = r.U32();
+		msg.point = r.U8();
+		const auto released = r.U8();
+		const auto count = r.U8();
+		if (!r.Ok() || released > 1 || count > MAX_GATHER_ARRIVED || msg.run == 0 || msg.point == 0) {
+			return std::nullopt;
+		}
+		msg.released = released == 1;
+		for (std::size_t i = 0; i < count; ++i) {
+			msg.arrived.push_back(r.U32());
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
 	}
 }

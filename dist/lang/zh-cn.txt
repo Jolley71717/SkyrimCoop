@@ -50,6 +50,22 @@ menu.keys = 方向键：移动    回车：选择    Esc：返回
 menu.keys_pad = 十字键：移动    A：选择    B：返回
 menu.keys_typing = 输入文字    回车：完成    Esc：取消
 menu.keys_press = 请按下新的按键    Esc：取消
+menu.together = 与好友一起开始新游戏
+menu.together.what = 从头主持一个新游戏。好友在这里加入，所有人的游戏一起开始开场剧情。
+menu.room = 等候室
+menu.room.what = 谁在一起开始的新游戏中，谁已准备好。
+menu.room.body = 在这里加入的所有人都会和你一起开始新游戏。所有人准备好后，由主机开始。
+menu.room.started = 新游戏正在开始……
+menu.room.member = 等候室中的玩家。
+menu.ready = 我准备好了
+menu.ready.what = 表示你已准备好开始。再次选择可取消。
+menu.start = 开始新游戏
+menu.start.what = 等候室中所有人的游戏同时开始开场剧情。
+menu.start.wait = 所有人都准备好后才能开始新游戏。
+value.ready = 已准备
+value.waiting = 未准备
+value.host = 主机
+gather.wait = 正在等待好友跟上（{all} 人中已有 {there} 人到达）。
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = 开

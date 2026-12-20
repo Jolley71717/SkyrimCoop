@@ -50,6 +50,22 @@ menu.keys = Arrows: move    Enter: select    Esc: back
 menu.keys_pad = D-pad: move    A: select    B: back
 menu.keys_typing = Type    Enter: done    Esc: cancel
 menu.keys_press = Press the new key    Esc: cancel
+menu.together = Start new with friends
+menu.together.what = Host a new game from the very start. Friends join you here, and every game begins the opening together.
+menu.room = Waiting room
+menu.room.what = Who is in the new game together, and who is ready.
+menu.room.body = Everyone who joins you here starts the new game with you. The host starts it once everyone is ready.
+menu.room.started = The new game is starting...
+menu.room.member = A player in the waiting room.
+menu.ready = I'm ready
+menu.ready.what = Say you are ready to start. Select it again to take it back.
+menu.start = Start the new game
+menu.start.what = Every game in the room starts the opening at once.
+menu.start.wait = Everyone must be ready before the new game can start.
+value.ready = Ready
+value.waiting = Not ready
+value.host = Host
+gather.wait = Waiting for your friends to catch up ({there} of {all} are here).
 
 # --- The menu's settings: what they can be set to, then each one's name and what it does ---
 value.on = On

@@ -14,6 +14,7 @@
 #include "game/LooseObjects.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
+#include "game/NewGame.h"
 #include "game/FriendMarkers.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
@@ -58,7 +59,7 @@ namespace Session
 	{
 		using Clock = std::chrono::steady_clock;
 
-		constexpr auto STATE_EVERY = 50ms;  // 20 states a second (StateBuffer's delay holds two of them)
+		constexpr auto STATE_EVERY = std::chrono::milliseconds{ 1000 / Protocol::STATES_PER_SECOND };  // 50 ms (StateBuffer's delay holds two of them)
 		constexpr auto LOOKS_EVERY = 1s;    // looks are read this often and sent when they changed
 		// What the hands hold is read this often alone, and the looks go at once when it changed: a sword taken out, a
 		// spell readied or a bow put away is on the others' stand-in before the swing, cast or shot that follows it.
@@ -276,6 +277,7 @@ namespace Session
 					NpcSync::Started(playerId, hostId);
 					Riding::Started(playerId);
 					Furniture::Started(playerId);
+					NewGame::Welcomed(playerId);  // the waiting room the server sends next
 					LooseObjects::Started(playerId);
 					Bodies::Started(playerId);
 					Shots::Started(playerId);
@@ -562,6 +564,21 @@ namespace Session
 					Effects::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kRoom:
+				if (const auto msg = Protocol::DecodeRoom(a_data)) {
+					NewGame::HeardRoom(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRoomStart:
+				if (const auto msg = Protocol::DecodeRoomStart(a_data)) {
+					NewGame::HeardStart(*msg);
+				}
+				break;
+			case Protocol::MessageType::kGatherState:
+				if (const auto msg = Protocol::DecodeGatherState(a_data)) {
+					NewGame::HeardGather(*msg);
+				}
+				break;
 			case Protocol::MessageType::kPlayerHits:
 				if (const auto msg = Protocol::DecodePlayerHits(a_data); msg && msg->sender != playerId) {
 					PlayerHits::Heard(*msg);
@@ -808,6 +825,7 @@ namespace Session
 		Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
 		Riding::Clear();  // riders off their mounts before the stand-ins and copies go
 		Furniture::Clear();  // and sitters out of their furniture
+		NewGame::Clear();     // a new game together's holds let go, its riders off their seats
 		LooseObjects::Clear();  // what friends held falls
 		Bodies::Clear();
 		NpcSync::Clear();
@@ -882,6 +900,7 @@ namespace Session
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Riding::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Furniture::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			NewGame::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Shots::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Pairs::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			Effects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
