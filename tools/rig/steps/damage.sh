@@ -259,16 +259,7 @@ dm_kept() {
 		# here has no actor (at=none local=00000000), and the other side says fought=0. The last run's did so at once.
 		one=$(_combat_one "$1" "$2")
 		if [ "$(combat_one "$one" at)" = none ]; then why="the $1 no longer has it loaded: let go as it left its loaded world, the $(other "$1")'s game took it"
-		else
-			# Taken by the other player's fight: the runner's player fights it again (set-up, said) and its fight claim takes
-			# it back (NpcBook), so one lost deed does not lose every deed after it. The c221218 run lost 12 that way.
-			dc "$1" "console $2.startcombat player" >/dev/null
-			if wait_until "${DAMAGE_RECLAIM:-15}" _dm_runs "$1" "$2"; then
-				say "$3: set-up (console): the $1's player fights its NPC $2 again and the $1 runs it again (the other's fight had taken it)"
-				return 0
-			fi
-			why="it changed hands (the other player's fight took it over), and the $1's fight did not take it back in ${DAMAGE_RECLAIM:-15} s"
-		fi
+		else why="it changed hands (the other player's fight took it over)"; fi
 		rig_fault state "$3: the $1 still runs its NPC" "$why: $(cut -c1-160 <<<"$one"); the other side: $(_combat_one "$(other "$1")" "${DM_KEY:-$2}" | grep -o 'owner=[^ ]*\|role=[^ ]*\|combat=[^ ]*\|targetsUs=[^ ]*\|fought=[^ ]*' | tr '\n' ' ')"
 		return 1
 	fi
@@ -691,7 +682,7 @@ dm_choose() {
 # together (dm_gather), both players shielded; up to DAMAGE_TRIES NPCs, the next when the walks fell short of one (each
 # put back first). 0 with COMBAT_R and COMBAT_W set; else 1, its WARN or rig fault recorded and everything put back.
 dm_ready() {
-	local runner=$1 hitter=$2 rid=$3 label=$4 tried="" n rc x
+	local runner=$1 hitter=$2 rid=$3 label=$4 tried="${5:-}" n rc x
 	for ((n = 1; ; n++)); do
 		if ! dm_choose "$runner" "$hitter" "$rid" "$label" "$tried"; then
 			if [ -z "$tried" ]; then
@@ -732,8 +723,20 @@ damage_way() {
 	say "$label: set-up (console): the NPC and its copy given $DAMAGE_HEALTH health, both players $PLAYER_SHIELD, none of it coming back by itself; the $hitter's player given $DAMAGE_HEALTH magicka, the spells and the swords"
 
 	# each deed with the runner's fight kept going (dm_fight_on): the NPC stays the runner's while the hitter hurts it
-	for kind in $DAMAGE_KINDS; do dm_holding "$runner" "$r" dm_kind "$runner" "$r" "$hitter" "$w" "$kind" "$label"; done
-	dm_holding "$runner" "$r" dm_made_leg "$runner" "$r" "$hitter" "$w" "$label"
+	# An NPC the hitter's fight took over (NpcBook: the other's claim wins once the runner's lapses) is put back and a fresh
+	# one taken for the next deed: c221218 and a03bc6f lost every deed after the first hand-over (12 and 7) as the rig's.
+	local used="$COMBAT_KEY"
+	dm_fresh() {
+		_dm_runs "$runner" "$r" && return 0
+		say "$label: $r changed hands (the $hitter's fight took it over): put back, a fresh NPC for the next deed"
+		dm_steady "$runner" "$r" off; dm_steady "$hitter" "$w" off
+		npccombat_putback "$runner" "$hitter" "$r"
+		dm_ready "$runner" "$hitter" "$rid" "$label" "$used" || return 1
+		r=$COMBAT_R; w=$COMBAT_W; used="$used $COMBAT_KEY"
+		dm_steady "$runner" "$r" on; dm_steady "$hitter" "$w" on
+	}
+	for kind in $DAMAGE_KINDS; do dm_fresh || break; dm_holding "$runner" "$r" dm_kind "$runner" "$r" "$hitter" "$w" "$kind" "$label"; done
+	dm_fresh && dm_holding "$runner" "$r" dm_made_leg "$runner" "$r" "$hitter" "$w" "$label"
 	dc "$hitter" "lookat stop" >/dev/null
 
 	# the enemy's fire, at each player
