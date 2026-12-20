@@ -456,7 +456,7 @@ knocks_ask_way() {
 # and up as its own; the mover's copy joins that down
 knocks_para_ask_way() {
 	local m=$1 w=$2 label="knocks ($1's player paralyses its copy of the $2's NPC)" wid foes r
-	local ma0 mj0 mg0 mu0 wa0 ws0 wu0 wl0 applied=0
+	local ma0 mj0 mg0 mu0 wa0 ws0 wu0 wl0 es0 eh0 applied=0
 	section "knocks: the $m's player paralyses its copy of a person the $w runs: asked of the $w"
 	wid=$(field player "$(dc "$w" 'session status')")
 	foes=$(combat_foes "$(npc_rows "$(dc "$w" 'npcs list')")" "$(npc_rows "$(dc "$m" 'npcs list')")" "$wid" "$(pos_of "$m")" human)
@@ -468,17 +468,21 @@ knocks_para_ask_way() {
 	say "$label: set-up: $key (the $w's $rl, the $m's copy $cl)"
 	ma0=$(kn_get "$m" askedParalysis); mj0=$(kn_get "$m" joined); mg0=$(kn_get "$m" gaveUp); mu0=$(kn_get "$m" askUpSent)
 	wa0=$(kn_get "$w" paraApplied); ws0=$(kn_get "$w" saidDown); wu0=$(kn_get "$w" saidUp); wl0=$(kn_get "$w" askLetUp)
+	es0=$(field sent "$(dc "$m" effects)"); eh0=$(field heldBack "$(dc "$m" effects)")
 	r=$(dc "$m" "console player.cast $KNOCKS_PARA_SPELL $cl instant")
 	if [ "$r" != ran ]; then
 		rig_fault input "$label: the $m's player casts a paralysis at its copy $cl (the rig's injected attack)" "the console refused: $r"
 		return 0
 	fi
-	if ! wait_until "$KNOCKS_WAIT" kn_paralysed "$m" "$cl"; then
-		rig_fault input "$label: the $m's paralysis spell takes on its copy $cl (set-up)" "$(dc "$m" "knocks state $cl" | cut -c1-160): no Paralysis value: is KNOCKS_PARA_SPELL=$KNOCKS_PARA_SPELL a paralysis spell, and did it reach the copy?"
+	# A copy never takes the spell's paralysis itself (like a blow on a copy, it is held back and sent to the runner):
+	# the cast took when the mover's effects sent or held back one more, or the watcher applied one.
+	_kn_cast_took() { [ "$(field sent "$(dc "$m" effects)")" != "$es0" ] || [ "$(field heldBack "$(dc "$m" effects)")" != "$eh0" ] || kn_rose "$w" paraApplied "$wa0"; }
+	if ! wait_until "$KNOCKS_WAIT" _kn_cast_took; then
+		rig_fault input "$label: the $m's paralysis spell reaches its copy $cl (set-up)" "effects sent $es0 -> $(field sent "$(dc "$m" effects)") heldBack $eh0 -> $(field heldBack "$(dc "$m" effects)"), the $w's paraApplied $wa0 -> $(kn_get "$w" paraApplied); the spell: $(dc "$m" "forms id $KNOCKS_PARA_SPELL" | cut -c1-160)"
 		dc "$m" 'console player.stopcombat' >/dev/null; dc "$m" "console $cl.stopcombat" >/dev/null; dc "$w" "console $rl.stopcombat" >/dev/null
 		return 0
 	fi
-	say "$label: set-up (console): the $m's player cast $KNOCKS_PARA_SPELL at its copy $cl: $(dc "$m" "knocks state $cl" | cut -c1-120)"
+	say "$label: set-up (console): the $m's player cast $KNOCKS_PARA_SPELL at its copy $cl: its effects $(dc "$m" effects | cut -c1-120)"
 	# PA1. asked
 	if wait_until "$KNOCKS_WAIT" kn_asked_para "$m" "$ma0" "npc:$key"; then
 		pass "$label: the $m asks the $w a paralysis" "askedParalysis $ma0 -> $(kn_get "$m" askedParalysis): $(kn_part "$(dc "$m" 'knocks last')" asked | cut -c1-160)"
