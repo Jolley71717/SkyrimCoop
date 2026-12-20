@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -683,5 +684,29 @@ namespace TalkRules
 			return NearHear::kSaysItself;
 		}
 		return *a_heard.distance <= HEAR_RANGE && a_generalSubtitles && !a_inConversation ? NearHear::kVoiceSubtitle : NearHear::kVoice;
+	}
+
+	// A friend's line of their talk with an NPC (kRef) is not shown when our copy of that NPC says the same line itself
+	// now (its own AI ran a moment: the engine's voice is heard, the friend's would say the same over it). A line of its
+	// own that is another one is no reason: the rig saw a talk's greeting heard and never shown as the talker's game took
+	// the NPC over, our copy still saying a line of its own from when this game ran it. Compared in any case, less the
+	// blanks at either end.
+	[[nodiscard]] inline bool SelfSaysSame(std::string_view a_ownSubtitle, std::string_view a_friendLine)
+	{
+		const auto trim = [](std::string_view a_text) {
+			const auto blank = [](char a_c) { return a_c == ' ' || a_c == '\t' || a_c == '\r' || a_c == '\n'; };
+			while (!a_text.empty() && blank(a_text.front())) {
+				a_text.remove_prefix(1);
+			}
+			while (!a_text.empty() && blank(a_text.back())) {
+				a_text.remove_suffix(1);
+			}
+			return a_text;
+		};
+		const auto own = trim(a_ownSubtitle);
+		const auto theirs = trim(a_friendLine);
+		return !own.empty() && std::ranges::equal(own, theirs, [](char a, char b) {
+			return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+		});
 	}
 }

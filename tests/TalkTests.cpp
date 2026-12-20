@@ -989,3 +989,13 @@ TEST("near rules: a friend's near line plays at our copy only, never over its ow
 	heard.ourTalk = true;
 	CHECK(HearNear(heard, true, false) == NearHear::kOurTalk);  // our player talks with it: our talk says its lines
 }
+
+TEST("talk rules: a friend's line is not shown only when our copy of its speaker says that same line itself")
+{
+	CHECK(TalkRules::SelfSaysSame("Hello there.", "Hello there."));
+	CHECK(TalkRules::SelfSaysSame("  hello THERE. ", "Hello there."));
+	// another line of its own (our copy's hello as the talker's game took the NPC over): the friend's greeting shown
+	CHECK(!TalkRules::SelfSaysSame("Need something?", "What do you want?"));
+	CHECK(!TalkRules::SelfSaysSame("", "What do you want?"));
+	CHECK(!TalkRules::SelfSaysSame("   ", "   "));
+}

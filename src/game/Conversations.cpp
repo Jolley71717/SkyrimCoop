@@ -146,6 +146,7 @@ namespace Conversations
 			std::uint64_t unplayed = 0;   // a recording here the audio manager would not play
 			std::uint64_t silent = 0;     // this game's sound is off
 			std::uint64_t farAway = 0;
+			std::uint64_t selfOther = 0;  // a friend's line shown over another line our copy of its speaker says itself
 			std::uint64_t noSpeaker = 0;  // an NPC named that this game has, not loaded here
 			std::uint64_t repeats = 0;
 			std::uint64_t tooMany = 0;
@@ -1332,13 +1333,13 @@ namespace Conversations
 				"installed={} us={} menu={} partner={:08X} current={:08X} lingering={:08X} granted={} busy={} holder={} started={} said={} playerLines={} ends={} "
 				"talks={} lastSaid={:08X} heard={} subtitled={} noticed={} dropped={} voiced={} missing={} unplayed={} silent={} far={} noSpeaker={} repeats={} "
 				"tooMany={} busyRefused={} busyClosed={} sounds={} cutLong={} cutCrowded={} cutEnded={} subUp={} subsOff={} lastHeard={:08X} lastFrom={} audio={} "
-				"offmain={} events={} eventsDropped={} lastPicked={:08X} heardTalker={} lastHeardTalker={:08X} primed={} endsOther={} topicUnlisted={} topicBusy={} noSpeakerMenu={} noSpeakerShut={}",
+				"offmain={} events={} eventsDropped={} lastPicked={:08X} heardTalker={} lastHeardTalker={:08X} primed={} endsOther={} topicUnlisted={} topicBusy={} noSpeakerMenu={} noSpeakerShut={} selfSaid={} selfOther={}",
 				installed ? 1 : 0, ourId, DialogueOpen() ? 1 : 0, partner ? partner->GetFormID() : 0, claimer.Current(), claimer.Lingering(), claimer.Granted() ? 1 : 0,
 				claimer.Busy() ? 1 : 0, claimer.Holder(), startedByPlayer ? 1 : 0, counts.said, counts.playerLines, counts.ends, counts.talks, lastSaid, counts.heard,
 				counts.subtitled, counts.noticed, counts.dropped, counts.voiced, counts.missing, counts.unplayed, counts.silent, counts.farAway, counts.noSpeaker,
 				counts.repeats, counts.tooMany, counts.busyRefused, counts.busyClosed, sounds.Kept(), counts.cutLong, counts.cutCrowded, counts.cutEnded, up.size(),
 				subtitlesOff ? 1 : 0, lastHeard, lastFrom, AudioOn() ? 1 : 0, counts.offMain, eventsSeen.load(), dropped, lastPicked, counts.heardTalker, lastHeardTalker,
-				counts.primed, counts.endsOther, counts.topicUnlisted, counts.topicBusy, counts.menuNoSpeaker, counts.noSpeakerShut);
+				counts.primed, counts.endsOther, counts.topicUnlisted, counts.topicBusy, counts.menuNoSpeaker, counts.noSpeakerShut, lineCounts.selfSaid, counts.selfOther);
 		}
 	}
 
@@ -1432,12 +1433,17 @@ namespace Conversations
 			}
 			speaker = nullptr;
 		}
-		// Our copy of the NPC says a line of its own now (its own AI ran a moment): the engine's voice is the one heard, as
-		// in the sister project; the friend's would say the same over it.
+		// Our copy of the NPC says this same line itself now (its own AI ran a moment): the engine's voice is the one heard,
+		// as in the sister project (TalkRules::SelfSaysSame). Another line of its own is talked over.
 		if (a_line.speakerKind == Line::kRef && speaker && SaysItself(speaker->As<RE::Actor>())) {
-			++lineCounts.selfSaid;
-			told("not shown: our copy of its speaker says a line of its own now");
-			return;
+			const auto ownLine = SubtitleOf(speaker->As<RE::Actor>());
+			if (TalkRules::SelfSaysSame(ownLine, a_line.text)) {
+				++lineCounts.selfSaid;
+				told("not shown: our copy of its speaker says this same line itself now");
+				return;
+			}
+			++counts.selfOther;
+			told(std::format("our copy of its speaker says another line of its own ({:08X}): shown over it", Hash(ownLine)));
 		}
 		const auto show = TalkRules::HowToShow(where, GeneralSubtitles() && !subtitlesOff, DialogueOpen());
 		if (show == TalkRules::Show::kFar) {
