@@ -1,5 +1,6 @@
 #include "game/NewGame.h"
 
+#include "RuntimeFeatures.h"
 #include "Text.h"
 #include "game/GatherRules.h"
 #include "game/LocalPlayer.h"
@@ -115,7 +116,7 @@ namespace NewGame
 
 		bool StageDone(RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
-			static REL::Relocation<StageDoneFn> done{ REL::RelocationID(0, 25011) };  // +3D0EC0
+			static REL::Relocation<StageDoneFn> done{ REL::RelocationID(0, 25011) };  // +3D0EC0; SE: off, newgame
 			return a_quest && a_stage != 0 && done(a_quest, a_stage);
 		}
 
@@ -142,8 +143,8 @@ namespace NewGame
 
 		void SetVehicle(RE::Actor* a_actor, RE::TESObjectREFR* a_vehicle)
 		{
-			static REL::Relocation<SetVehicleFn> set{ REL::RelocationID(0, 37903) };     // +6ABC00
-			static REL::Relocation<std::uint32_t*> none{ REL::RelocationID(0, 400312) };  // +219E55C
+			static REL::Relocation<SetVehicleFn> set{ REL::RelocationID(0, 37903) };     // +6ABC00; SE: off, newgame
+			static REL::Relocation<std::uint32_t*> none{ REL::RelocationID(0, 400312) };  // +219E55C; SE: off, newgame
 			const std::uint32_t handle = a_vehicle ? a_vehicle->GetHandle().native_handle() : *none;
 			set(a_actor, &handle);
 		}
@@ -332,7 +333,7 @@ namespace NewGame
 				if (!AtMainMenu()) {
 					return;
 				}
-				static REL::Relocation<StartNewGameFn> start{ REL::RelocationID(0, 52118) };  // +959160
+				static REL::Relocation<StartNewGameFn> start{ REL::RelocationID(0, 52118) };  // +959160; SE: off, newgame
 				start(nullptr);
 			});
 		}
@@ -346,8 +347,14 @@ namespace NewGame
 		if (const auto ui = RE::UI::GetSingleton()) {
 			ui->AddEventSink<RE::MenuOpenCloseEvent>(&menuWatch);
 		}
-		const auto update = REL::RelocationID(0, 24126).address();  // BGSScene::Update, +3A7970
-		const auto check = REL::RelocationID(0, 24305).address();   // the phase's end check, +3ADE60
+		// Start new with friends was read in the AE decompile only; on 1.5.97 it stays off
+		// (RuntimeFeatures, "newgame") until its addresses are matched there.
+		if (RuntimeFeatures::Off("newgame", REL::Module::IsSE())) {
+			logs::info("NewGame: Start new with friends is off on the Special Edition (1.5.97) for now");
+			return true;
+		}
+		const auto update = REL::RelocationID(0, 24126).address();  // BGSScene::Update, +3A7970; SE: off, newgame
+		const auto check = REL::RelocationID(0, 24305).address();   // the phase's end check, +3ADE60; SE: off, newgame
 		const auto site = update + PHASE_END_CALL;
 		const auto code = reinterpret_cast<const std::uint8_t*>(site);
 		std::int32_t rel = 0;
@@ -365,6 +372,10 @@ namespace NewGame
 
 	void Together()
 	{
+		if (RuntimeFeatures::Off("newgame", REL::Module::IsSE())) {
+			logs::info("NewGame: Start new with friends is off on the Special Edition (1.5.97) for now");
+			return;
+		}
 		const auto status = Session::Now();
 		if (!status.host) {
 			if (std::string why; !Session::Host(why)) {
