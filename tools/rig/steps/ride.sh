@@ -269,9 +269,13 @@ ride_way() {
 		rig_fault state "$label: a horse placed by the $m (set-up)" "the console refused player.placeatme $base 1: $r"
 		return
 	fi
-	sleep 2
-	found=$(dc "$m" 'ride find 600')
-	horse=$(rd_find "$found" id); hbase=$(rd_find "$found" base)
+	# the placed horse can take a few seconds to load in a game just started (gate030o: mount none at 2 s)
+	for ((i = 0; i < 5; i++)); do
+		sleep 2
+		found=$(dc "$m" 'ride find 600')
+		horse=$(rd_find "$found" id); hbase=$(rd_find "$found" base)
+		[ -n "$horse" ] && [ "$hbase" = "$base" ] && break
+	done
 	if [ -z "$horse" ] || [ "$hbase" != "$base" ] || ! rd_runtime "$horse"; then
 		# not the one placed (another horse nearby, one of the load order): neither ridden nor deleted
 		rig_fault state "$label: the horse placed by the $m is the one found (set-up)" "placed base $base; ride find gave: $found"

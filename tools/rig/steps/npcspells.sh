@@ -140,7 +140,7 @@ person_pick() {
 	local m=$1 w=$2 label=$3 fn=$4 mid p
 	mid=$(field player "$(dc "$m" 'session status')")
 	p=$("$fn" "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" ${5:+"$5"})
-	if [ -z "$p" ] && ns_take "$m" "$w" "$label" "$mid"; then
+	if [ -z "$p" ] && ns_take "$m" "$w" "$label" "$mid" >&2; then  # its say lines to the log, not into the pick (gate030n/o: a person "19:18:54")
 		p=$("$fn" "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" ${5:+"$5"})
 	fi
 	echo "$p"
