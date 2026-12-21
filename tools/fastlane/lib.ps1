@@ -143,23 +143,26 @@ function Open-Dev {
 	} catch { $answer = $null }
 	if ($answer -ne 'ok') { $client.Close(); return 'the dev channel refused the token (an old token file from another run?)' }
 	$script:dev = [pscustomobject]@{ Client = $client; Writer = $writer; Reader = $reader }
+	$script:devUsed = [Diagnostics.Stopwatch]::StartNew()
 	return ''
 }
+# The channel hangs up on a client that says nothing for 15 s (src/DevChannel.cpp), as in a long wait on the server or a bot:
+# a connection idle for 10 s is opened again before the command. Never after it: the game may have run a command it did not
+# answer, and a second one of it (a press, a cast) is a scene the lane did not ask for. The next command gets a new one.
 function Dev([string]$command) {
 	if (-not $script:dev) { return 'error: no game' }
-	for ($try = 0; $try -lt 2; $try++) {
-		try {
-			$script:dev.Writer.WriteLine($command)
-			$reply = $script:dev.Reader.ReadLine()
-			if ($null -ne $reply) { return $reply }
-			$why = 'error: the dev channel closed'
-		} catch { $why = "error: the dev channel did not answer ($($_.Exception.Message))" }
-		if ($try -eq 0) {
-			$script:dev.Client.Close()
-			$reopen = Open-Dev
-			if ($reopen) { return "$why; opening it again: $reopen" }
-		}
+	if (-not $script:devUsed -or $script:devUsed.Elapsed.TotalSeconds -ge 10) {
+		$script:dev.Client.Close(); $script:devUsed = $null
+		$reopen = Open-Dev
+		if ($reopen) { return "error: the dev channel, opening it again: $reopen" }
 	}
+	try {
+		$script:dev.Writer.WriteLine($command)
+		$reply = $script:dev.Reader.ReadLine()
+		if ($null -ne $reply) { $script:devUsed.Restart(); return $reply }
+		$why = 'error: the dev channel closed'
+	} catch { $why = "error: the dev channel did not answer ($($_.Exception.Message))" }
+	$script:devUsed = $null
 	return $why
 }
 function Field([string]$text, [string]$name) {

@@ -151,6 +151,7 @@ int main(int a_argc, char** a_argv)
 		++run;
 		const int before = Test::Failures();
 		const int knownBefore = Test::KnownFailures();
+		const auto checksBefore = Test::Checks().load();
 		Test::RunningKnownBug() = test.knownBug != nullptr;
 		g_running = test.name;
 		try {
@@ -160,6 +161,9 @@ int main(int a_argc, char** a_argv)
 			Test::Fail(test.name, 0, std::string("exception: ") + e.what());
 		} catch (...) {
 			Test::Fail(test.name, 0, "an exception of a type that is not std::exception");
+		}
+		if (Test::Failures() == before && Test::Checks() == checksBefore) {
+			Test::Fail(test.name, 0, "it checked nothing: no CHECK was reached");
 		}
 		g_running = nullptr;
 		Test::RunningKnownBug() = false;
@@ -187,6 +191,9 @@ int main(int a_argc, char** a_argv)
 		std::printf(", %d known bugs still failing", known);
 	}
 	std::printf("\n");
+	if (run == 0) {
+		std::printf("no test ran%s%s: nothing was checked\n", filter ? ", none has this in its name: " : "", filter ? filter : "");
+	}
 	std::fflush(stdout);
-	return failed;
+	return run == 0 ? 1 : failed;
 }

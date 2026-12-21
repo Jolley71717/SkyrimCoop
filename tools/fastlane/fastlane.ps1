@@ -22,8 +22,9 @@
 #   4. stops the bots and the server, and takes the game out of the session (`session leave`).
 # The game is never started by this script: start it, load a save, then run the lane.
 #
-# Exit code: 0 when nothing failed (SKIPs allowed: the last line says how many game checks were skipped), 1 on a FAIL,
-# 2 when the lane could not run (no build, a scenario that does not read, a server that did not start).
+# Exit code: 0 when every check passed (with -NoGame, the game's own SKIPs allowed: the last line then says PARTIAL), 1 on a
+# FAIL, 2 when the lane could not run or checked nothing (no build, a scenario that does not read or holds a check that
+# could pass on nothing (proof.ps1), a server that did not start), 3 when nothing failed but checks were SKIPped (no game).
 #
 # The scenario format is F4Multiplayer's rig plan's: one directive a line, '...' is one word ('' inside is one '),
 # "-- <label>" ends a line with its name, $NAME is a value set before. docs/FASTLANE.md lists them.
@@ -179,6 +180,15 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 }
 if ($steps -eq 0) { Write-Host "$path`: no steps"; $bad++ }
 if ($bad) { Write-Host "fastlane: the scenario does not read ($bad above)"; exit 2 }
+# A check that could pass on nothing is refused before anything starts.
+. (Join-Path $laneDir 'proof.ps1')
+$ours = (Split-Path (Resolve-Path $path) -Parent) -eq $laneDir
+$unproven = Get-ProofFaults $lines $(if ($ours) { $root } else { '' }) @('PORT', 'HASH', 'X', 'Y', 'Z', 'CELL', 'WS', 'LANES')
+if ($unproven.Count) {
+	foreach ($u in $unproven) { Write-Host "  $u" }
+	Write-Host "fastlane: refused, $($unproven.Count) check(s) could pass on nothing (docs/FASTLANE.md, `"Checks that cannot pass on nothing`")"
+	exit 2
+}
 if ($Check) {
 	Write-Host "lane $(Split-Path $path -Leaf): $title"
 	foreach ($l in $lines) { if ($l.Words[0] -eq 'step') { Write-Host "  step $($l.Words[1])" } }
@@ -213,6 +223,7 @@ function Resolve-Ref([string]$ref) {
 }
 # A field's value against the one wanted: as numbers when both are, else as text (case ignored); ~ is a regex.
 function Test-Value([string]$have, [string]$op, [string]$want) {
+	if ($have -eq '') { return $false }  # no such field, or no reply: nothing was read, so nothing holds, a != least of all
 	if ($op -eq '~') { return $have -match $want }
 	$h = 0.0; $w = 0.0
 	$numbers = [double]::TryParse($have, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$h) -and
@@ -236,6 +247,7 @@ function Say([string]$verdict, [string]$what, [string]$why) {
 	Write-Host ("  {0,-4}  {1}{2}" -f $verdict, $what, $(if ($why) { ": $why" } else { '' })) -ForegroundColor $color
 	if ($verdict -eq 'FAIL') { [void]$fails.Add("$step`: $what`: $why") }
 }
+function Short-Line([string]$s) { $s = $s.Trim(); if ($s.Length -gt 110) { return $s.Substring(0, 107) + '...' }; return $s }
 function Name-Of($line, [string]$fallback) { if ($line.Label) { return $line.Label }; if ($fallback.Length -gt 90) { return $fallback.Substring(0, 87) + '...' }; return $fallback }
 
 # ---- start ------------------------------------------------------------------------------------------------------------------------------
@@ -321,11 +333,14 @@ try {
 	$cursor = @{}       # each source's line after the last waitfor's find
 	$lastReply = $null  # $null after a dc that was skipped
 	$stopped = ''
+	$shown = @{}      # what this step's passed checks have shown to be there, and the fields the lane has seen be something
+	$fieldSeen = @{}
+	$wanted = @{}     # the fields a line above this one wanted to be something
 	$firstStep = $true  # its window opens at the run's start, so what the game wrote while it joined is seen
 	foreach ($line in $lines) {
 		$t = [string[]]$line.Words.Clone()
 		if ($t[0] -eq 'step') {
-			$step = $t[1]; $stopped = ''
+			$step = $t[1]; $stopped = ''; $shown = @{}
 			Write-Host "step $step"
 			foreach ($src in @('server', 'game') + @($bots.Keys | ForEach-Object { "bot:$_" })) {
 				$ls = Lines-Of $src
@@ -342,7 +357,8 @@ try {
 			$t[$i] = [regex]::Replace($t[$i], '\$\{?([A-Z][A-Z0-9_]*)\}?', { param($m) $n = $m.Groups[1].Value; if ($vars.ContainsKey($n)) { $vars[$n] } else { $script:missing = $n; $m.Value } })
 		}
 		$text = $t -join ' '
-		if ($missing) { Say 'SKIP' (Name-Of $line $text) "`$$missing has no value"; continue }
+		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; continue }
+		$proof = Get-LineProof ([string[]]$line.Words); $passes = $counts.PASS; $failures = $counts.FAIL
 		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth')
 		if ($t[0] -eq 'expect' -and $t[1] -eq 'rules') { $needsGame = $true }
 		if ($needsGame -and -not $gameUp) {
@@ -351,11 +367,20 @@ try {
 			Say 'SKIP' (Name-Of $line $text) 'no game'
 			continue
 		}
+		# "It is over" or "it never was" stands on what was seen: a field wanted to be something above that never was, or a
+		# source nothing in this step has shown at work, leaves nothing to judge.
+		$unseen = @($proof.Nothing | Where-Object { $wanted.ContainsKey($_) -and -not $fieldSeen.ContainsKey($_) })
+		if ($proof.Absent -and -not $shown.ContainsKey($proof.Absent)) { $unseen += $proof.Absent }
+		foreach ($k in $proof.Fields) { $wanted[$k] = $true }
+		if ($unseen.Count) { Say 'FAIL' (Name-Of $line $text) "nothing to judge: $(($unseen -replace '\|', ' ') -join ', ') was never seen to be there before it"; continue }
 		switch ($t[0]) {
 			'need' { }
 			'dc' {
 				$lastReply = Dev ($t[1..($t.Count - 1)] -join ' ')
 				Write-Host "        game> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
+				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
+				$next = $lines[$lines.IndexOf($line) + 1]
+				if ($lastReply -match '^error\b' -and -not ($next -and $next.Words[0] -eq 'expect' -and $next.Words[1] -eq 'reply')) { Say 'FAIL' (Name-Of $line $text) $lastReply; $stopped = 'the game refused a command' }
 			}
 			'set' {
 				$got = Dev $t[2]; $lastReply = $got
@@ -370,7 +395,7 @@ try {
 			}
 			'bot' {
 				$name = $t[1]
-				$given = $t[2..($t.Count - 1)]
+				$given = @($t | Select-Object -Skip 2)  # not $t[2..1]: with no flags that range counts down and gives the name again
 				$defaults = [ordered]@{ '--server' = "127.0.0.1:$Port"; '--name' = $name; '--content-hash' = $vars['HASH']; '--seconds' = '300';
 					'--cell' = $vars['CELL']; '--worldspace' = $vars['WS']; '--x' = $vars['X']; '--y' = $vars['Y']; '--z' = $vars['Z'] }
 				$argv = @()
@@ -378,13 +403,15 @@ try {
 				$argv += $given
 				if ($bots[$name] -and -not $bots[$name].Run.Process.HasExited) { $bots[$name].Run.Close() }
 				$log = Join-Path $logDir "bot-$name.log"
+				# a second bot of the same name writes on in the first's log: its window is its own lines
+				$before = if (Test-Path $log) { [Math]::Max(0, ((Read-Text $log) -split "`r?`n").Count - 1) } else { 0 }
 				$bots[$name] = [pscustomobject]@{ Run = [FastLaneChild]::Start($botExe, (($argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '), $log); Log = $log }
-				$windowFrom["bot:$name"] = 0; $cursor["bot:$name"] = 0
+				$windowFrom["bot:$name"] = $before; $cursor["bot:$name"] = $before
 				Write-Host "        bot $name`: SkyrimCoopBot $($argv -join ' ')"
 			}
 			'stop' {
 				$b = $bots[$t[1].Substring(4)]
-				if ($b) { $b.Run.Close(); Write-Host "        $($t[1]) stopped (exit $($b.Run.Process.ExitCode))" }
+				if ($b) { $b.Run.Close(); Write-Host "        $($t[1]) stopped (exit $($b.Run.Process.ExitCode))" } else { Say 'FAIL' (Name-Of $line $text) 'no such bot' }
 			}
 			'wait' { Start-Sleep -Milliseconds ([int]([double]$t[1] * 1000)) }
 			'waitfor' {
@@ -394,7 +421,7 @@ try {
 					for ($i = [Math]::Max($cursor[$src], $windowFrom[$src]); $ls -and $i -lt $ls.Count; $i++) { if ($ls[$i] -match $t[2]) { $hit = $i; break } }
 					if ($null -eq $hit) { Start-Sleep -Milliseconds 500 }
 				} while ($null -eq $hit -and (Get-Date) -lt $deadline)
-				if ($null -ne $hit) { $cursor[$src] = $hit + 1; Say 'PASS' (Name-Of $line "waitfor $src /$($t[2])/") '' }
+				if ($null -ne $hit) { $cursor[$src] = $hit + 1; Say 'PASS' (Name-Of $line "waitfor $src /$($t[2])/") (Short-Line $ls[$hit]) }
 				else { Say 'FAIL' (Name-Of $line "waitfor $src /$($t[2])/") "no such line in $($t[3]) s"; $stopped = 'what it waited for never came' }
 			}
 			'aim' {
@@ -426,7 +453,7 @@ try {
 			}
 			'expect' {
 				if ($t[1] -eq 'reply') {
-					if ($lastReply -match $t[2]) { Say 'PASS' (Name-Of $line "reply /$($t[2])/") '' } else { Say 'FAIL' (Name-Of $line "reply /$($t[2])/") "got '$lastReply'" }
+					if ($lastReply -and $lastReply -match $t[2]) { Say 'PASS' (Name-Of $line "reply /$($t[2])/") (Short-Line $Matches[0]) } else { Say 'FAIL' (Name-Of $line "reply /$($t[2])/") "got '$lastReply'" }
 				} elseif ($t[1] -eq 'engine') {
 					# The engine's own state of the reference (dev describe: its place, its 3D, its inventory list), read again
 					# each half second for up to [seconds] until it holds, so a step need not guess how long the game takes.
@@ -493,28 +520,32 @@ try {
 					# not one per frame): tools/rig/jitter.awk on an engine trace is the exact measure.
 					$ref = $t[2]; $max = [double]$t[3]
 					$until = (Get-Date).AddSeconds($(if ($t.Count -gt 4) { [int]$t[4] } else { 3 }))
+					$secs = if ($t.Count -gt 4) { [int]$t[4] } else { 3 }; $gone = ''
 					$pts = New-Object System.Collections.ArrayList
 					do {
 						$got = Dev "describe $ref"
-						if ($got -like 'error*') { break }
+						if ($got -like 'error*') { $gone = $got; break }
 						$x = Field $got '3dx'; $y = Field $got '3dy'
 						if (-not $x) { $x = Field $got 'x'; $y = Field $got 'y' }
+						if (-not $x -or -not $y) { $gone = $got; break }  # it is not there any more: the readings before are not the whole span
 						[void]$pts.Add(@([double]$x, [double]$y))
 						Start-Sleep -Milliseconds 30
 					} while ((Get-Date) -lt $until)
 					$what = Name-Of $line "smooth $ref <= $max"
-					if ($pts.Count -lt 3) { Say 'FAIL' $what "too few readings ($($pts.Count)): $got" }
+					if ($gone) { Say 'FAIL' $what "it was gone after $($pts.Count) readings: $(Short-Line $gone)" }
+					elseif ($pts.Count -lt [Math]::Max(3, 5 * $secs)) { Say 'FAIL' $what "too few readings ($($pts.Count) in $secs s): a step back between two of them would not be seen" }
 					else {
 						$dx = $pts[$pts.Count - 1][0] - $pts[0][0]; $dy = $pts[$pts.Count - 1][1] - $pts[0][1]
 						$len = [Math]::Sqrt($dx * $dx + $dy * $dy)
-						if ($len -lt 1) { Say 'FAIL' $what "it did not move ($([Math]::Round($len, 1)) units in $($pts.Count) readings): nothing to judge" }
+						if ($len -lt 10 * $secs) { Say 'FAIL' $what "it hardly moved in $secs s, or it came back to where it began ($([Math]::Round($len, 1)) units in $($pts.Count) readings): nothing to judge" }
 						else {
-							$worst = 0.0
+							$worst = 0.0; $most = 0.0
 							for ($i = 1; $i -lt $pts.Count; $i++) {
 								$along = (($pts[$i][0] - $pts[$i - 1][0]) * $dx + ($pts[$i][1] - $pts[$i - 1][1]) * $dy) / $len
 								if (-$along -gt $worst) { $worst = -$along }
+								if ($along -gt $most) { $most = $along }
 							}
-							$msg = "worst step back $([Math]::Round($worst, 1)) u over $($pts.Count) readings, $([Math]::Round($len)) u travelled"
+							$msg = "worst step back $([Math]::Round($worst, 1)) u over $($pts.Count) readings, $([Math]::Round($len)) u travelled, longest step on $([Math]::Round($most, 1)) u (shown, not judged)"
 							if ($worst -le $max) { Say 'PASS' $what $msg } else { Say 'FAIL' $what $msg }
 						}
 					}
@@ -533,10 +564,15 @@ try {
 					$ls = @($all | Select-Object -Skip ([int]$windowFrom[$src]))
 					$n = @($ls | Where-Object { $_ -match $t[3] }).Count
 					$what = Name-Of $line "$src $($t[2]) /$($t[3])/"
+					# A program that ended writes no more lines: nothing it did not write counts for it.
+					if ($proof.Absent) {
+						$dead = if ($src -eq 'game') { $f = Dev 'log flush'; if ($f -ne 'flushed') { "the game does not answer ($f)" } } elseif ($src -eq 'server' -and $server.Process.HasExited) { "the server ended (exit $($server.Process.ExitCode))" }
+						if ($dead) { Say 'FAIL' $what "$dead`: nothing to judge"; continue }
+					}
 					# A log with nothing in it in the whole run was not read: no check on it can pass, a none least of all.
 					if (@($all | Where-Object { $_ -match '\S' }).Count -eq 0) { Say 'FAIL' $what "$src has no line at all in this run: nothing was looked at"; continue }
 					switch ($t[2]) {
-						'has' { if ($n -gt 0) { Say 'PASS' $what '' } else { Say 'FAIL' $what "no line matches ($($ls.Count) lines in the step's window)" } }
+						'has' { if ($n -gt 0) { Say 'PASS' $what (Short-Line @($ls | Where-Object { $_ -match $t[3] })[0]) } else { Say 'FAIL' $what "no line matches ($($ls.Count) lines in the step's window)" } }
 						'none' { if ($n -eq 0) { Say 'PASS' $what "none in $(@($ls | Where-Object { $_ -match '\S' }).Count) lines" } else { Say 'FAIL' $what "$n lines match, the first: $(@($ls | Where-Object { $_ -match $t[3] })[0])" } }
 						'count' {
 							$want = [int]$t[5]
@@ -547,15 +583,23 @@ try {
 				}
 			}
 		}
+		if ($counts.PASS -gt $passes -or ($t[0] -in 'set', 'log', 'press' -and $counts.FAIL -eq $failures)) {
+			foreach ($s in $proof.Shows) { $shown[$s] = $true }
+			foreach ($k in $proof.Fields) { $fieldSeen[$k] = $true }
+		}
 		if ($stopped) { Write-Host "        (the rest of step $step is not run: $stopped)" }
 	}
+	# Both programs must have lived to the end: one that crashed on the last line fails the lane.
+	$step = 'end'
+	if ($gameUp) { $f = Dev 'session status'; if (-not (Field $f 'role')) { Say 'FAIL' 'the game still answers' $f } }
+	if ($server.Process.HasExited) { Say 'FAIL' 'the server still runs' "it ended (exit $($server.Process.ExitCode))" }
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	if ($joined) { [void](Dev 'session leave') }
 	if ($script:dev) { $script:dev.Client.Close() }
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {
-		$verdict = if ($counts.FAIL) { 'FAIL' } else { 'PASS' }
+		$verdict = if ($counts.FAIL) { 'FAIL' } elseif (-not $counts.PASS) { 'NOTHING CHECKED' } elseif ($counts.SKIP) { 'PARTIAL' } else { 'PASS' }
 		$skipped = if ($counts.SKIP) { ", $($counts.SKIP) SKIP$(if (-not $gameUp) { ' (no game: run it again with the game up for those)' })" } else { '' }
 		Write-Host ''
 		foreach ($f in $fails) { Write-Host "  failed: $f" -ForegroundColor Red }
@@ -564,4 +608,6 @@ try {
 	}
 }
 if ($counts.FAIL) { exit 1 }
+if (-not $counts.PASS) { exit 2 }
+if ($counts.SKIP -and -not $NoGame) { exit 3 }
 exit 0

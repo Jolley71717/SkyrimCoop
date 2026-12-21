@@ -156,7 +156,12 @@ public class FakeSoakGame
 		case "log": return w[1] == "path" ? logPath : "flushed";
 		case "session":
 			if (w.Length == 1 || w[1] == "status") return "role=" + (bot == null ? "none" : "friend") + " connection=" + (bot == null ? "down" : "up") + " welcomed=" + (us == "0" ? 0 : 1) + " player=" + us;
-			if (w[1] == "leave") { Leave(); return "left role=none"; }
+			if (w[1] == "leave") {
+				Leave();
+				if (plant == "endcrash" && joins > 0) Environment.Exit(3);
+				if (plant == "endred" && joins > 0) Log("E", "Players: a planted error at the end");
+				return "left role=none";
+			}
 			var info = new ProcessStartInfo(botExe, "--server " + w[2] + " --name fakegame --content-hash 1234ABCD --live 1 --seconds 100000 --cell 0 --worldspace 3C --x 1000 --y 2000 --z -50");
 			info.UseShellExecute = false; info.CreateNoWindow = true; info.RedirectStandardInput = true; info.RedirectStandardOutput = true;
 			bot = Process.Start(info);
@@ -185,6 +190,7 @@ public class FakeSoakGame
 				Log("I", "Save: saving \"" + w[2] + "\"");
 			}
 			if (w[1] == "load") { Log("I", "Load: about to load \"" + w[2] + "\""); Thread.Sleep(1500); Log("I", "Load: done"); if (plant != "unfreed") freed = joins; }
+			if (w[1] == "set" && plant == "refuses") return "error: planted";
 			if (w[1] == "set") hour = w[4] + ".010";
 			return "ran";
 		}
@@ -288,6 +294,10 @@ if (-not $Quick) {
 		Test-Run 'a log in another shape: FAIL, not "no red lines"' 'mute' 1 'rejoin' 1 @('gained no line it could read') 1
 		Test-Run 'a tick count that stands still: FAIL, not "no long frame"' 'frozen' 1 'rejoin' 1 @('counted no frame') 1
 		Test-Run 'copies never counted, even with friends in: FAIL, not "none left behind"' 'blind' 0.3 'rejoin' 1 @('never counted above 0.*stand-ins') 1
+		Test-Run 'a game that goes down after the last cycle: FAIL' 'endcrash' 0.2 'rejoin' 1 @('the game was down at the end') 1
+		Test-Run 'a server that goes down after the last cycle: FAIL' 'none' 0.2 'rejoin' 1 @('the server was down at the end') 1 'serverend'
+		Test-Run 'a red line after the last cycle: FAIL' 'endred' 0.2 'rejoin' 1 @('a red line in the game.s log as the run ended') 1
+		Test-Run 'a command the game refuses: FAIL' 'refuses' 0.2 'weather' 1 @('the game refused a command') 1
 		Test-Run 'deleted copies no load frees: FAIL' 'unfreed' 1 'rejoin,save' 1 @('deleted stand-ins and the game freed none') 2
 		Test-Run 'saves that grow: FAIL' 'saves' 1.5 'save' 1 @('FAIL  save size') 3
 	} finally { Remove-Item -Recurse -Force $base -ErrorAction SilentlyContinue }

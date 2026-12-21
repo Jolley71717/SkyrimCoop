@@ -25,7 +25,7 @@
 # -Plant does something wrong on purpose, so the checks can be seen to fail in a real game too. deaf: what the friends are
 # told (and the few things only our game does) is not done, so every action must be missed; stay: one friend stays past the
 # first cycle, riding, with a spawn, a drop and a talk, so the quiet point must name them; server, bot: that process is
-# ended; servermem: the server's memory is read as growing. It can never pass as a release soak.
+# ended; serverend: the server is, after the last cycle; servermem: the server's memory is read as growing. It can never pass as a release soak.
 #
 # Exit code: 0 PASS, 1 FAIL, 2 could not run.
 [CmdletBinding()]
@@ -42,7 +42,7 @@ param(
 	[string]$Saves = '',       # the game's Saves folder
 	[int]$PerCycle = 6,
 	[int]$MostFriends = 7,
-	[ValidateSet('', 'deaf', 'stay', 'server', 'bot', 'servermem')]
+	[ValidateSet('', 'deaf', 'stay', 'server', 'serverend', 'bot', 'servermem')]
 	[string]$Plant = '',       # a fault put in on purpose, to see the soak's checks fail: never a real run (below)
 	[switch]$PlanOnly          # prints the seed's plan and ends
 )
@@ -112,7 +112,7 @@ function Ask([string]$command, [bool]$tell = $true) {
 	$took = $clock.Elapsed.TotalMilliseconds - $t0
 	# The game answers at its next tick, so an answer that took long is a long frame, whatever was asked: most of the run's
 	# questions are not `status`, and a stall under one of them would go unseen by Read-Frame.
-	if (-not $loading -and $reply -notlike 'error: timed out waiting*' -and $reply -notlike '*the dev channel closed*' -and $reply -notlike '*the dev channel did not answer*') {
+	if (-not $loading -and $reply -notlike 'error: timed out waiting*' -and $reply -notlike '*the dev channel closed*' -and $reply -notlike '*the dev channel did not answer*' -and $reply -notlike 'error: the dev channel, opening*') {
 		if ($took -gt $frames.Worst) { $frames.Worst = $took }
 		if ($took -gt $worst.Ms) { $worst.Ms = $took; $worst.At = "$current ($command)" }
 		if ($took -gt $SOAK_LIMITS.FrameMs) { Stop-Soak "a frame of $([int]$took) ms (at most $($SOAK_LIMITS.FrameMs)) during $current ($command)" }
@@ -127,11 +127,12 @@ function Ask([string]$command, [bool]$tell = $true) {
 		}
 		$reply = Dev $command
 	}
-	if ($reply -like '*the dev channel closed*' -or $reply -like '*the dev channel did not answer*') {
+	if ($reply -like '*the dev channel closed*' -or $reply -like '*the dev channel did not answer*' -or $reply -like 'error: the dev channel, opening*') {
 		Start-Sleep -Milliseconds 1500
 		Test-Game
 		Stop-Soak "the game no longer answers during $current`: $reply"
 	}
+	if ($tell -and $reply -like 'error*') { Fault "the game refused a command during $current`: $command`: $reply" }
 	if ($tell) { Note "  > $command"; Note "    $(if ($reply.Length -gt 600) { $reply.Substring(0, 600) + '...' } else { $reply })" }
 	return $reply
 }
@@ -342,9 +343,10 @@ $DO.ride = { param($f, $rng)
 	Set-AtHorse $f $horse
 	Tell $f "mount $horse"
 	if (-not (Seen 'the friend is in the saddle' (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '1' }))) { Tell $f 'dismount'; return 'missed' }
+	$on = Seen 'the horse has its rider on it' (Pump 10 { (Field (Look "describe $horse") 'rider') -like 'standin:*' })
 	Confirm-Counted 'riders wanted', 'server rides'
 	[void](Pump 3)
-	$ok = Invoke-Rejoin $f 'in the saddle'
+	$ok = (Invoke-Rejoin $f 'in the saddle') -and $on
 	$ok = (Seen 'the horse has no rider left on it' (Pump 10 { (Field (Look "describe $horse") 'rider') -eq 'none' })) -and $ok
 	Set-AtHorse $f $horse
 	Tell $f "mount $horse"
@@ -379,7 +381,7 @@ $DO.fight = { param($f, $rng)
 	Tell $f 'swing'; [void](Pump 2); Tell $f 'swing'
 	$ok = (Invoke-Rejoin $f 'in a fight') -and $ok
 	foreach ($w in $ids) { [void](Ask "console $w.kill") }
-	$ok = (Seen 'both are dead' (Pump 10 { @(Get-Npcs | Where-Object { $ids -contains $_.Local -and $_.Dead -eq '0' }).Count -eq 0 })) -and $ok
+	$ok = (Seen 'both are dead' (Pump 10 { @(Get-Npcs | Where-Object { $ids -contains $_.Local -and $_.Dead -eq '1' }).Count -eq 2 })) -and $ok
 	[void](Pump 2)
 	foreach ($w in $ids) { [void](Ask "console $w.disable"); [void](Ask "console $w.markfordelete") }
 	$ok = (Seen 'their bodies are gone' (Pump 15 { @(Get-Npcs | Where-Object { $ids -contains $_.Local }).Count -eq 0 })) -and $ok
@@ -404,7 +406,7 @@ $DO.cells = { param($f, $rng)
 	$stay = @($friends | Where-Object { $along -notcontains $_ })
 	foreach ($a in $along) { Set-Beside $a $false }
 	$ok = Seen "the $($along.Count) who came along are in the inn" (Pump 25 { foreach ($a in $along) { if (-not (Test-Here $a)) { return $false } }; $true })
-	$ok = (Seen "none of the $($stay.Count) who stayed is in it" (Pump 10 { foreach ($a in $stay) { if (-not (Test-Gone (Get-Id $a))) { return $false } }; $true })) -and $ok
+	if ($stay.Count) { $ok = (Seen "none of the $($stay.Count) who stayed is in it" (Pump 10 { foreach ($a in $stay) { if (-not (Test-Gone (Get-Id $a))) { return $false } }; $true })) -and $ok }
 	Go-Home
 	foreach ($a in $along) { Set-Beside $a }
 	$ok = (Seen 'all are here outside again' (Pump 30 { Test-AllHere })) -and $ok
@@ -549,7 +551,7 @@ $DO.talk = { param($f, $rng)
 	$talks = Number (Ask 'talk') 'talks'
 	[void](Ask "console player.moveto $npc"); [void](Pump 1.5)
 	[void](Ask "use $npc")
-	$ok = (Seen 'our player talks with it after' (Pump 12 { (Number (Look 'talk') 'talks') -gt $talks })) -and $ok
+	$ok = (Seen 'our player talks with it after' (Pump 12 { $n = Look 'talk'; (Number $n 'talks') -gt $talks -and (Field $n 'menu') -eq '1' })) -and $ok
 	[void](Pump 3)
 	$ok = (Seen 'and leaves the talk' (Pump 25 { if ((Field (Look 'talk') 'menu') -eq '0') { $true } else { [void](Look 'pad button b'); $false } })) -and $ok
 	Go-Home
@@ -646,12 +648,12 @@ function Read-Left {
 		$have['server players'] = "$([int](Number $b 'players') - 1)"
 		foreach ($k in 'rides', 'talks', 'offers', 'drops') { $have["server $k"] = Field $b $k }
 	}
-	foreach ($k in $have.Keys) { if ("$($have[$k])" -match '^[1-9]') { $counted[$k] = 1 + [int]$counted[$k] } }
+	foreach ($k in $have.Keys) { $watched[$k] = $true; if ("$($have[$k])" -match '^[1-9]') { $counted[$k] = 1 + [int]$counted[$k] } }
 	return $have
 }
 # A counter seen at 0 at the quiet point proves something only if it was seen above 0 while there was something to count.
 # Each is looked at when it should be (the server says its books every 2 s); the verdict fails one that never was.
-$counted = @{}; $shouldCount = @{}
+$counted = @{}; $shouldCount = @{}; $watched = @{}
 function Confirm-Counted([string[]]$keys) {
 	foreach ($k in $keys) { if ($serverUp -or $k -notlike 'server *') { $shouldCount[$k] = $true } }
 	$most = Pump 6 { $h = Read-Left; @($keys | Where-Object { $shouldCount[$_] -and "$($h[$_])" -notmatch '^[1-9]' }).Count -eq 0 }
@@ -808,7 +810,12 @@ try {
 } finally {
 	if ($ran) {
 		$ErrorActionPreference = 'Continue'
-		if (-not $game.HasExited) { [void](Dev 'session leave'); [void](Dev 'log flush') }
+		# A game or a server that is down at the end is a FAIL, also when it went after the last sample.
+		if (-not $game.HasExited) { [void](Dev 'session leave'); [void](Dev 'log flush'); if ($Plant -eq 'serverend') { $serverChild.Close() }; Start-Sleep -Milliseconds 1500 }
+		if ($game.HasExited -and "$faults" -notmatch 'the game (ended|no longer)') { Fault "the game was down at the end (exit code $($game.ExitCode))" }
+		if ($serverUp -and $serverChild.Process.HasExited -and "$faults" -notmatch 'the server ended') { Fault "the server was down at the end (exit code $($serverChild.Process.ExitCode))" }
+		$tail = Get-RedLines (Read-Text $gameLog $gameLogAt)
+		if ($tail.Count -and -not $faults.Count) { Fault "a red line in the game's log as the run ended: $($tail[0])" }
 		foreach ($f in $friends) { $f.Child.Close() }
 		if ($serverChild) { $serverChild.Close() }
 		if ($gameLog) { Set-Content (Join-Path $logDir 'game.log') ($gameText.ToString() + (Read-Text $gameLog $gameLogAt)) -Encoding utf8 }
@@ -836,6 +843,8 @@ if ($looked.LogLines -eq 0 -or $looked.Frames -eq 0 -or $quiet.Count -eq 0) { Fa
 $blind = @($shouldCount.Keys | Where-Object { -not $counted[$_] } | Sort-Object)
 if ($blind.Count) { Fault "never counted above 0 while there was something to count, so their 0 at the quiet points proves nothing: $($blind -join ', ')" }
 Note "back at 0 after having been above it: $(@($counted.Keys | Sort-Object) -join ', ')"
+$unseen = @($watched.Keys | Where-Object { -not $counted[$_] } | Sort-Object)
+if ($unseen.Count) { Note "never seen above 0, so their 0 says nothing about this run: $($unseen -join ', ')" }
 Note "seed $Seed; $($quiet.Count) quiet points; $botsMade friends came; worst frame outside loads $([int]$worst.Ms) ms ($($worst.At))"
 Note "deleted stand-ins the game had not freed yet: $($unfreed.Most) at most; $($unfreed.Freed) freed, $($saved.Count) saves loaded"
 if ($saved.Count -and $unfreed.Most -gt 0 -and $unfreed.Freed -eq 0) { Fault "$($unfreed.Most) deleted stand-ins and the game freed none, even with $($saved.Count) loads: something holds them" }
