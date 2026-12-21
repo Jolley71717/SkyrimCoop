@@ -16,6 +16,7 @@
 #include "game/GameThread.h"
 #include "game/Gear.h"
 #include "game/LocalPlayer.h"
+#include "game/MoveActions.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
 #include "game/Knocks.h"
@@ -186,7 +187,7 @@ namespace RemotePlayers
 			bool              heldByAnimation = false;  // its graph's bAnimationDriven as last read (under lock)
 			std::string       lastEvent;                // the last event its graph was sent, "-" before it if turned away (under lock)
 			std::optional<Clock::time_point> lastEventAt;
-			Gait::DriftWatch  sneakDrift, sprintDrift, airDrift;  // under lock
+			Gait::DriftWatch  sneakDrift, sprintDrift;  // under lock
 			Gait::Air         air;  // under lock: how it goes up and down while off the ground
 			std::optional<Clock::time_point> actedAt;  // when its last action was played (under lock; Gait::Doing::acting)
 
@@ -834,29 +835,15 @@ namespace RemotePlayers
 			return out;
 		}
 
+		std::atomic<std::uint64_t> jumpsMade{ 0 };     // stand-ins' jumps the engine made (MoveActions::Jump; dev `standins`: jumps=)
+		std::atomic<std::uint64_t> jumpsRefused{ 0 };  // and those it did not make, each time asked (jumpsRefused=)
+
 		// A sprint's start and end as the game makes its own player's (+761490, through +7AE440): the default actions 0x41
 		// and 0x42, tried. The action picks the event the actor's graph takes as it is now, and sets the sprint's own variables.
 		bool SprintAction(RE::Actor* a_actor, bool a_start)
 		{
 			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
 			const auto action = objects ? objects->GetObject<RE::BGSAction>(a_start ? RE::DEFAULT_OBJECT::kActionSprintStart : RE::DEFAULT_OBJECT::kActionSprintStop) : nullptr;
-			const std::unique_ptr<RE::TESActionData> data{ action ? RE::TESActionData::Create() : nullptr };
-			if (!data) {
-				return false;
-			}
-			data->source.reset(a_actor);
-			data->action = action;
-			data->priority = RE::ActionInput::Priority::kTry;
-			return data->Process();
-		}
-
-		// A stand-in's landing as the engine lands an actor (Gait::LandOf): the default action ActionLand (58), tried, done by the
-		// engine's action processing as every action (+6DFBC0, ID 38949: TESActionData::Process). Its Skyrim.esm idles pick the
-		// landing the graph takes as it is now (JumpLand, JumpLandDirectional).
-		bool LandAction(RE::Actor* a_actor)
-		{
-			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
-			const auto action = objects ? objects->GetObject<RE::BGSAction>(RE::DEFAULT_OBJECT::kActionLand) : nullptr;
 			const std::unique_ptr<RE::TESActionData> data{ action ? RE::TESActionData::Create() : nullptr };
 			if (!data) {
 				return false;
@@ -986,6 +973,20 @@ namespace RemotePlayers
 			std::uint64_t refusals = 0;
 			const Own own;
 			for (const auto event : a_step.events) {
+				// placed each frame (dev: standins move off, or no hook) its controller makes no fall or landing: the graph is told
+				const auto teller = ActorEngine::On() ? Gait::TellerOf(event) : Gait::Teller::kGraph;
+				if (teller == Gait::Teller::kEngine) {
+					results.emplace_back(event, true);
+					continue;
+				}
+				if (teller == Gait::Teller::kJump) {
+					// Refused while the body is still up from the last one, or by the action's own conditions (a stagger, a swing):
+					// asked again as long as its friend goes up (Gait::Settle), and not after.
+					const bool jumped = MoveActions::Jump(a_actor);
+					jumped ? ++jumpsMade : ++jumpsRefused;
+					results.emplace_back(event, jumped);
+					continue;
+				}
 				const bool sprint = event == Gait::SPRINT_START || event == Gait::SPRINT_STOP;
 				const bool ok = (sprint && SprintAction(a_actor, event == Gait::SPRINT_START)) || a_actor->NotifyAnimationGraph(Name(event));
 				results.emplace_back(event, ok);
@@ -1059,9 +1060,6 @@ namespace RemotePlayers
 		std::atomic<std::uint64_t> drivenKeptCopies{ 0 };  // and from copies of NPCs (drivenKeptCopies=)
 		std::atomic<std::uint64_t> freed{ 0 };      // graphs freed by FreeStuck (freed=)
 		std::atomic<std::uint64_t> retold{ 0 };     // sneaks and sprints told again by Compare (retold=)
-		std::atomic<std::uint64_t> landed{ 0 };     // stand-ins stuck in a jump on the ground landed by ActionLand (landed=)
-		std::atomic<std::uint64_t> landRefused{ 0 };  // ... the action refused (JumpLandEnd asked instead) (landRefused=)
-		std::atomic<bool>          landSaid{ false };  // the first landing logged
 
 		// A stand-in of ours, in the world or on its way out, by its form id too: the game may have put another actor where a
 		// freed one was. Under lock.
@@ -1204,7 +1202,7 @@ namespace RemotePlayers
 			return {
 				.seated = a_seated || (state && state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal),
 				.swimming = (a_state.flags & Protocol::kSwimming) != 0,
-				.inAir = (a_state.flags & Protocol::kJumping) != 0,
+				.inAir = (a_state.flags & Protocol::kJumping) != 0 || a_actor->IsInMidair(),
 				.acting = (a_actedAt && Clock::now() - *a_actedAt < Gait::ACTED) ||
 				          (state && (state->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone || state->IsStaggered() || state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal)),
 			};
@@ -1271,65 +1269,24 @@ namespace RemotePlayers
 		}
 
 		// Compares what a stand-in's graph does with what it was told, after it was told: its IsSneaking and IsSprinting. One
-		// that took the event and left the state since (or never came to it) is told again at the next update. One still in a
-		// jump (bInJumpState) whose friend is on the ground is landed (Gait::LandOf): the engine's landing action once its own
-		// character controller stands on the ground, the jump's end otherwise or when the action is refused.
-		// a_may: Gait::MayCorrect; while not, the counts start over. a_boarding: getting on a mount (Riding::Boarding), when the
-		// landing alone is still asked: a mount begun on a graph stuck in a jump never finishes.
-		void Compare(RE::Actor* a_actor, std::uint32_t a_player, bool a_may, bool a_boarding)
+		// that took the event and left the state since (or never came to it) is told again at the next update.
+		// a_may: Gait::MayCorrect; while not, the counts start over.
+		void Compare(RE::Actor* a_actor, std::uint32_t a_player, bool a_may)
 		{
 			bool sneaks = false, sprints = false;
 			const bool hasSneak = a_actor->GetGraphVariableBool(Name("IsSneaking"), sneaks);
 			const bool hasSprint = a_actor->GetGraphVariableBool(Name("IsSprinting"), sprints);
-			bool jumps = false;
-			(void)a_actor->GetGraphVariableBool(Name("bInJumpState"), jumps);
-			bool land = false;
-			{
-				std::scoped_lock l{ lock };
-				const auto       player = players.find(a_player);
-				if (player == players.end() || player->second.standInId != a_actor->GetFormID()) {
-					return;
-				}
-				auto& remote = player->second;
-				if (!a_may) {
-					remote.sneakDrift = {};
-					remote.sprintDrift = {};
-				}
-				if ((!a_may && !a_boarding) || remote.shown.inAir) {
-					remote.airDrift = {};
-					return;
-				}
-				land = remote.airDrift.Check(false, jumps, Clock::now());
-			}
-			if (land) {
-				const auto controller = a_actor->GetCharController();
-				const auto state = controller ? static_cast<std::uint32_t>(std::to_underlying(controller->context.currentState)) : 0xFFu;
-				const bool byAction = Gait::LandOf(state) == Gait::LandAsk::kAction;
-				if (byAction && LandAction(a_actor)) {
-					++landed;
-					if (!landSaid.exchange(true)) {
-						logs::info("Players: player {}'s stand-in {:08X} was still in a jump on the ground (its controller on the ground{}): landed by the engine's "
-								   "landing action, ActionLand (said once; landed= counts them)",
-							a_player, a_actor->GetFormID(), a_boarding ? ", getting on a mount" : "");
-					}
-				} else {
-					landRefused += byAction ? 1 : 0;
-					const bool taken = a_actor->NotifyAnimationGraph(Name("JumpLandEnd"));
-					if (const auto count = ++retold; count <= 20) {
-						logs::info("Players: player {}'s stand-in {:08X} is still in a jump on the ground (controller state {}{}): told JumpLandEnd ({}; {} so far)",
-							a_player, a_actor->GetFormID(), state, byAction ? ", the landing action refused" : "", taken ? "taken" : "turned away", count);
-					}
-				}
-			}
-			if (!a_may) {
-				return;
-			}
 			std::scoped_lock l{ lock };
 			const auto       player = players.find(a_player);
 			if (player == players.end() || player->second.standInId != a_actor->GetFormID()) {
 				return;
 			}
-			auto&      remote = player->second;
+			auto& remote = player->second;
+			if (!a_may) {
+				remote.sneakDrift = {};
+				remote.sprintDrift = {};
+				return;
+			}
 			const auto now = Clock::now();
 			const auto check = [&](bool a_has, Gait::DriftWatch& a_watch, bool& a_told, bool a_reads, std::string_view a_what) {
 				if (!a_has || !a_watch.Check(a_told, a_reads, now)) {
@@ -1795,7 +1752,10 @@ namespace RemotePlayers
 							const auto way = remote.buffer.PathVelocity(Clock::now());
 							velocity = { way[0], way[1], way[2] };
 							body = remote.body;
-							remote.air.See((sample->state.flags & Protocol::kJumping) != 0, velocity.z);
+							// How fast it goes up from here on, not up to here: its jump starts as its friend's does on the path it is
+							// drawn along, not once they are off the ground (the states ahead are here already: Delay).
+							remote.air.See((sample->state.flags & Protocol::kJumping) != 0,
+								(std::max)(velocity.z, remote.buffer.PathVelocity(Clock::now() + StateBuffer::PATH_SPAN)[2]));
 							step = Gait::Next(remote.shown, sample->state, sample->held, remote.air);
 							if (seated) {
 								step.events.clear();
@@ -1840,14 +1800,14 @@ namespace RemotePlayers
 			if (sample) {
 				const auto& to = sample->state;
 				doing = DoingOf(a_this, to, seated, actedAt);
-				// On the ground the engine's own movement step may carry it there (ActorEngine.h). In the air or in water it is
-				// placed, as it is whenever the engine can't: its character controller would keep it on the ground. Seated, the
-				// engine's furniture or saddle has it: neither.
+				// On its feet and in the air the engine's own movement step carries it there (ActorEngine.h). In water it is
+				// placed, as it is whenever the engine can't. Seated, the engine's furniture or saddle has it: neither.
 				const bool walks = Gait::EngineWalks(doing);
 				if (!walks) {
 					ActorEngine::Release(a_this, body);
 				}
-				if (!seated && (!walks || !ActorEngine::Move(a_this, { { to.x, to.y, to.z }, velocity, to.heading }, to.cell ? to.cell : to.worldspace, body))) {
+				const auto height = (to.flags & Protocol::kJumping) == 0 ? EngineDrive::Height::kGround : sample->held ? EngineDrive::Height::kHeld : EngineDrive::Height::kAir;
+				if (!seated && (!walks || !ActorEngine::Move(a_this, { { to.x, to.y, to.z }, velocity, to.heading, height }, to.cell ? to.cell : to.worldspace, body))) {
 					a_this->SetPosition({ to.x, to.y, to.z }, true);
 					ActorEngine::NotePlaced(a_this);
 					a_this->SetHeading(to.heading);
@@ -1916,7 +1876,7 @@ namespace RemotePlayers
 				PlayActions(a_this, playerId, actions);
 			}
 			if (sample) {
-				Compare(a_this, playerId, Gait::MayCorrect(doing), Riding::Boarding(a_this));
+				Compare(a_this, playerId, Gait::MayCorrect(doing));
 			}
 			// A draw or a sheathe its graph turned away is asked again, as the game's own update would, with its friend's
 			// wish (FinishDraw).
@@ -3571,8 +3531,8 @@ namespace RemotePlayers
 			deleted += grave.deleted ? 1 : 0;
 			held += !grave.deleted && grave.heldNow ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={} held={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} landed={} landRefused={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} keptThroughSave={} keptLastSave={} notKeptForSave={} savingFlags={} flagsTakenOff={} keptInRide={} detachedKept={} detachedNow={} detachedBack={} detachedGone={} {}",
-			players.size(), standIns.load(), graveyard.size(), disabled, deleted, held, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), pitchesDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), landed.load(), landRefused.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={} held={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} jumps={} jumpsRefused={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} keptThroughSave={} keptLastSave={} notKeptForSave={} savingFlags={} flagsTakenOff={} keptInRide={} detachedKept={} detachedNow={} detachedBack={} detachedGone={} {}",
+			players.size(), standIns.load(), graveyard.size(), disabled, deleted, held, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), pitchesDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), jumpsMade.load(), jumpsRefused.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
 			recelled, recelledMounts, no3dTaken, keptThroughSaves, keptLastSave, notKeptForSave, throughSave.Size(), flagsTakenOff, keptInRide, detachedKept, detached.Size(), detachedBack, detachedGone, ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
