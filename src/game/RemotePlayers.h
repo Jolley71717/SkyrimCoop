@@ -63,6 +63,9 @@ namespace RemotePlayers
 	// first and deleted only once the game has taken it out (src/game/Retire.h); never both in one frame.
 	void TendGraveyard();
 
+	// Whether a stand-in or copy on its way out is disabled with its disable not run yet (Retire::DisableQueued).
+	[[nodiscard]] bool DisableQueued();
+
 	// A save is about to be loaded, or a new game started: the stand-ins go with the world (their players stay, and
 	// come back once the new world is there).
 	void ForgetStandIns();

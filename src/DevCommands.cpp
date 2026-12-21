@@ -422,6 +422,10 @@ namespace DevCommands
 			if (a_args.empty()) {
 				return "error: usage: console <command>";
 			}
+			// Not while a disable is queued (Retire::DisableQueued): a coc or a far move would unload its cell before it ran.
+			if (RemotePlayers::DisableQueued()) {
+				return std::string{ DevCommands::LATER };
+			}
 			logs::info("Console: running a command from the developer channel: {}", Redact::OneLine(a_args));
 			const std::string error = Console::Run(a_args, true);
 			return error.empty() ? "ran" : "error: " + error;

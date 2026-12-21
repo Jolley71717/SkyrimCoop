@@ -9,6 +9,10 @@ namespace DevCommands
 {
 	using Handler = std::string (*)(std::string_view a_args);
 
+	// A handler's answer for "not this tick": the channel runs it again next tick (at most LATER_TICKS), then says it was held.
+	inline constexpr std::string_view LATER = "\x01later";
+	inline constexpr int              LATER_TICKS = 600;
+
 	// The handler for a command name, or nullptr.
 	[[nodiscard]] Handler Find(std::string_view a_name);
 

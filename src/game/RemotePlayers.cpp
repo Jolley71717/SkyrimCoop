@@ -3034,6 +3034,15 @@ namespace RemotePlayers
 		Tend(false);
 	}
 
+	bool DisableQueued()
+	{
+		return std::ranges::any_of(graveyard, [](const Grave& a_grave) {
+			const auto actor = a_grave.actor.get();
+			return !a_grave.deleted && actor && actor->GetFormID() == a_grave.id &&
+			       Retire::DisableQueued({ .has3D = actor->Is3DLoaded(), .sinceDisabled = a_grave.disabledAt ? std::optional{ Clock::now() - *a_grave.disabledAt } : std::nullopt });
+		});
+	}
+
 	void ForgetStandIns()
 	{
 		TakeFlagsOff();  // before anything is handed to the load: no form of ours keeps the temporary flag into it

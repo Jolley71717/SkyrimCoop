@@ -79,6 +79,15 @@ namespace Retire
 		return settled ? Step::kDelete : Step::kWait;
 	}
 
+	// Disabled and its 3D still in: the disable's task (+6693D0) has not run yet. A load begun now (a coc, a player moved
+	// far: the console runs it at once) unloads its cell first, takes the actor (id 0, deleted), and the task then runs on
+	// it: the crash at +7964D0 under +6B6F30 (the gate run of 2026-12-20, a horse copy disabled in the tick a coc came).
+	// The developer channel holds its console commands while one is (DevChannel's LATER).
+	[[nodiscard]] constexpr bool DisableQueued(const Facts& a_facts)
+	{
+		return a_facts.sinceDisabled.has_value() && a_facts.has3D;
+	}
+
 	// Disabled long since and its 3D still there: the game has not run the disable. It is left disabled (never deleted
 	// with its 3D in); the log says so once.
 	[[nodiscard]] constexpr bool Stuck(const Facts& a_facts)

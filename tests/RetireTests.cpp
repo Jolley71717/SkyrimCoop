@@ -143,3 +143,12 @@ TEST("retire: nothing is disabled or deleted while its cell is detached or a loa
 	settledDetached.cellAttached = true;
 	CHECK(Retire::Next(settledDetached) == Retire::Step::kDelete);
 }
+
+TEST("retire: a disable is queued while the disabled actor keeps its 3D; not before it is disabled, nor once its 3D is gone")
+{
+	using namespace std::chrono_literals;
+	CHECK(!Retire::DisableQueued({ .has3D = true }));
+	CHECK(Retire::DisableQueued({ .has3D = true, .sinceDisabled = 0s }));
+	CHECK(Retire::DisableQueued({ .has3D = true, .sinceDisabled = 5s }));
+	CHECK(!Retire::DisableQueued({ .has3D = false, .sinceDisabled = 0s }));
+}
