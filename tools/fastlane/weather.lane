@@ -1,0 +1,62 @@
+# A weather spell is the session's sky, whoever casts it (docs/DESIGN.md, "Weather magic"). About four minutes: the game
+# changes a sky over some seconds of real time.
+#   tools\fastlane\fastlane.ps1 weather
+# Stand outdoors under Tamriel's sky (`cow Tamriel -4 -6`), no weather spell on. All of it is read from the engine's own
+# sky (describe 14: skyWeather the weather on, skyOverride the one held over the climate).
+# friend-casts: our game keeps the clock; the bot asks for a storm as a friend's game does, then lets it go.
+# follow, any-spell, clear-skies, storm-call: the bot keeps the clock (it is in the session first) and does with an ask what
+# the owner's game does; our player's Clear Skies and Storm Call are cast by the console (the spells the shouts cast on us).
+title a friend's weather spell changes our sky, and ours changes the session's; any other spell changes no sky
+
+step friend-casts
+need game
+set WORLD 'clock' ' world=([0-9A-F]{8})' -- the sky we stand under
+set STORM 'clock pick rain' 'weather=([0-9A-F]{8})' -- a rain that is not our weather
+bot caster --radius 200 --ask-weather 12:$WORLD:$STORM:held --end-weather-at 60 --seconds 75 -- a friend who calls a storm
+wait until bot:caster 'do askweather' 30 -- it casts
+expect engine 14 skyOverride == $STORM 5 -- our game holds the friend's weather (engine state)
+expect engine 14 skyWeather == $STORM 30 -- and it is our sky
+wait until bot:caster 'do endweather' 60 -- its spell ends
+expect engine 14 skyOverride == 00000000 5 -- our game lets it go
+expect exit bot:caster 0
+
+step follow
+need game
+set OURS 'clock pick cloudy' 'weather=([0-9A-F]{8})' -- the weather of the session to come
+dev session leave
+wait 3
+bot owner --radius 200 --clock $WORLD:$OURS:12 --seconds 280 -- a friend who keeps the session's clock
+wait until bot:owner 'welcomed as player ([0-9]+)' 15
+dev session join 127.0.0.1:$PORT
+wait until bot:owner 'player [0-9]+ is here' 30 -- our game joins it
+expect engine 14 skyWeather == $OURS 60 -- our sky is the session's (engine state)
+expect engine 14 skyOverride == $OURS 10 -- held against our climate
+
+step any-spell
+need game
+dev console player.cast 00012FD3 player instant
+wait 7
+expect bot:owner none 'weather asked' -- a heal on ourselves asks for no weather
+expect engine 14 skyWeather == $OURS -- and our sky stays the session's (engine state)
+expect engine 14 skyOverride == $OURS -- held all along
+
+step clear-skies
+need game
+dev console player.cast 00078BA4 player instant
+wait until bot:owner 'weather asked by player [0-9]+ [0-9A-F]{8} held' 15 -- Clear Skies: its weather asked of the clock's owner, held
+log CLEAR bot:owner 'weather asked by player [0-9]+ ([0-9A-F]{8}) held'
+expect engine 14 skyOverride == $CLEAR 5 -- the weather its script holds here (engine state)
+expect engine 14 skyWeather == $CLEAR 45 -- and our sky
+dev console player.dispelallspells
+wait until bot:owner 'weather let go by player' 15 -- it ends: the owner is told
+expect engine 14 skyWeather == $OURS 60 -- the session's sky again
+expect engine 14 skyOverride == $OURS 10
+expect bot:owner count 'weather asked' == 1 -- asked once
+
+step storm-call
+need game
+dev console player.cast 0001860A player instant
+wait until bot:owner 'weather asked by player [0-9]+ [0-9A-F]{8} (held|once)' 15 -- Storm Call: its storm asked of the clock's owner
+log RAIN bot:owner 'weather asked by player [0-9]+ ([0-9A-F]{8}) (?:held|once)'
+expect engine 14 skyWeather == $RAIN 60 -- our sky is the storm (engine state)
+dev console player.dispelallspells

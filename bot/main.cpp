@@ -18,6 +18,9 @@
 //                 [--mount HEX] [--dismount-at SECONDS]
 //                 [--hit-npc HEX:POINTS[:power|sneak|bash|spell...]]   (hits that NPC: POINTS off its health in its runner's game)
 //                 [--hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]]  (an NPC the bot runs puts that effect on the player)
+//                 [--heal-player SECONDS:ID:ITEMHEX:MAGNITUDE[:INDEX]]  (its own spell helps that player; ID 0: the first other)
+//                 [--clock WORLDHEX:WEATHERHEX[:HOUR]]  (the session's clock and sky are its own, a friend's weather magic taken)
+//                 [--ask-weather SECONDS:WORLDHEX:WEATHERHEX[:held|once]] [--end-weather-at SECONDS]  (its own weather magic)
 //                 [--claim HEX[:have|fight|follower]] [--release HEX:SECONDS]  (runs that NPC; hands it over at SECONDS)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
 //
@@ -109,6 +112,9 @@ namespace
 		case V::kDismount:
 		case V::kHit:
 		case V::kHitPlayer:
+		case V::kHealPlayer:
+		case V::kAskWeather:
+		case V::kEndWeather:
 		case V::kClaim:
 		case V::kRelease:
 		case V::kTalk:
@@ -279,9 +285,18 @@ int main(int argc, char* argv[])
 	std::size_t                      nextAction = 0;
 	bool                             sneaking = false, sprinting = false, drawn = false, swimming = false, under = false;
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
+	std::uint32_t                    heardWeather = 0;  // the session's weather last heard
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
 	std::set<std::uint32_t>          talking;
+	std::set<std::uint32_t>          others;   // the other players here
+	// clock: what it says as the session's clock owner; its own weather, and a friend's held weather magic over it
+	std::optional<Protocol::ClockState> clock;
+	std::uint32_t                       ownWeather = 0;
+	std::uint32_t                       weatherAskedBy = 0;
+	float                               clockFrom = 0;  // the hour it began at
+	Clock::time_point                   clockAt{};
+	auto                                nextClock = started;
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
@@ -388,6 +403,31 @@ int main(int argc, char* argv[])
 				watched.insert(a_action.ref);
 			}
 			break;
+		case V::kHealPlayer:
+			{
+				const auto who = a_action.player != 0 ? a_action.player : others.empty() ? 0u : *others.begin();
+				if (who == 0) {
+					std::cout << "healplayer: no other player here" << std::endl;
+					break;
+				}
+				Protocol::PlayerHits hits{ .victim = who, .run = run };
+				hits.hits.push_back({ .seq = ++playerHitSeq, .item = a_action.item, .index = a_action.index, .magnitude = a_action.value });
+				Net::Send(peer, Protocol::Encode(hits), true);
+			}
+			break;
+		case V::kClock:
+			ownWeather = a_action.item;
+			weatherAskedBy = 0;
+			clock = Protocol::ClockState{ .gameHour = a_action.value, .daysPassed = 1.0f + a_action.value / 24.0f, .timeScale = 20.0f, .worldspace = a_action.ref, .weather = ownWeather };
+			clockFrom = a_action.value;
+			clockAt = nextClock = a_now;
+			break;
+		case V::kAskWeather:
+			Net::Send(peer, Protocol::Encode(Protocol::WeatherAsk{ .worldspace = a_action.ref, .weather = a_action.item, .held = a_action.on }), true);
+			break;
+		case V::kEndWeather:
+			Net::Send(peer, Protocol::Encode(Protocol::WeatherAsk{ .release = true }), true);
+			break;
 		case V::kClaim:
 		case V::kRelease:
 			{
@@ -473,11 +513,13 @@ int main(int argc, char* argv[])
 						break;
 					case Protocol::MessageType::kPlayerJoined:
 						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
+							others.insert(msg->playerId);
 							std::cout << "player " << msg->playerId << " is here" << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kPlayerLeft:
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
+							others.erase(msg->playerId);
 							std::cout << "player " << msg->playerId << " left" << std::endl;
 						}
 						break;
@@ -550,7 +592,37 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kPlayerHits:
 						if (const auto msg = Protocol::DecodePlayerHits(data)) {
 							for (const auto& hit : msg->hits) {
-								std::cout << std::format("hit by player {} npc {:08X} item {:08X} magnitude {:.1f}", msg->sender, hit.attacker.id, hit.item, hit.magnitude) << std::endl;
+								if (Protocol::FromSender(hit)) {
+									std::cout << std::format("helped by player {} item {:08X} index {} magnitude {:.1f} power {:.2f}", msg->sender, hit.item, hit.index, hit.magnitude, hit.power) << std::endl;
+								} else {
+									std::cout << std::format("hit by player {} npc {:08X} item {:08X} magnitude {:.1f}", msg->sender, hit.attacker.id, hit.item, hit.magnitude) << std::endl;
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteClock:
+						if (const auto msg = Protocol::DecodeClockState(data); msg && msg->weather != heardWeather) {
+							heardWeather = msg->weather;
+							std::cout << std::format("sky of player {} world {:08X} weather {:08X}", msg->playerId, msg->worldspace, msg->weather) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kRemoteWeatherAsk:
+						if (const auto msg = Protocol::DecodeWeatherAsk(data)) {
+							if (msg->release) {
+								std::cout << std::format("weather let go by player {}", msg->playerId) << std::endl;
+							} else {
+								std::cout << std::format("weather asked by player {} {:08X} {} world {:08X}", msg->playerId, msg->weather, msg->held ? "held" : "once", msg->worldspace) << std::endl;
+							}
+							// The sky the owner's game would have: a held one until its asker lets it go, one not held for good.
+							if (clock && msg->release && msg->playerId == weatherAskedBy) {
+								weatherAskedBy = 0;
+								clock->weather = ownWeather;
+								nextClock = now;
+							} else if (clock && !msg->release && msg->worldspace == clock->worldspace) {
+								weatherAskedBy = msg->held ? msg->playerId : 0;
+								ownWeather = msg->held ? ownWeather : msg->weather;
+								clock->weather = msg->weather;
+								nextClock = now;
 							}
 						}
 						break;
@@ -651,6 +723,15 @@ int main(int argc, char* argv[])
 			for (const auto ref : talking) {
 				Net::Send(peer, Protocol::Encode(Protocol::Talk{ ref, true }), true);
 			}
+		}
+		// The session's clock, as its owner's game says it: every 5 s, and at once when its weather changes.
+		if (clock && now >= nextClock) {
+			nextClock = now + std::chrono::seconds(5);
+			const auto hours = std::chrono::duration<float>(now - clockAt).count() * clock->timeScale / 3600.0f;
+			const auto total = clockFrom + hours;
+			clock->gameHour = std::fmod(total, 24.0f);
+			clock->daysPassed = 1.0f + total / 24.0f;
+			Net::Send(peer, Protocol::Encode(*clock), true);
 		}
 		if (now >= nextBeat) {
 			nextBeat = now + std::chrono::seconds(1);

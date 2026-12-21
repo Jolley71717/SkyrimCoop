@@ -69,6 +69,7 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
 | `health` `healthMax` `dead` `combat` `target` | as named |
+| `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
 ## The lanes
 
@@ -79,6 +80,13 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
+| `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
+
+The bot's flags for these: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
+first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, when it is the clock's owner: in the
+session before the game; and it takes a friend's weather magic as the owner's game does), `--ask-weather
+SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).

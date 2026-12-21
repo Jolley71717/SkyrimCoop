@@ -160,6 +160,7 @@ namespace WorldClock
 			}
 			here.weather = sky->currentWeather ? sky->currentWeather->GetFormID() : 0;
 			here.overrideWeather = sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0;
+			here.defaultWeather = sky->defaultWeather ? sky->defaultWeather->GetFormID() : 0;
 			here.pinned = here.overrideWeather != 0 && here.overrideWeather == pinned;
 			here.overridden = here.overrideWeather != 0 && !here.pinned;
 			if (!cell->IsInteriorCell() && world && sky->mode.get() == RE::Sky::Mode::kFull) {
@@ -225,7 +226,7 @@ namespace WorldClock
 		}
 
 		// An override of ours (the pin, or a friend's ask kept) taken off without the release (which hands the sky to the
-		// climate): for a save, or a moment of our magic's. Put back on a later tick.
+		// climate): for a save. Put back on a later tick.
 		bool QuietUnpin(std::uint32_t a_weather)
 		{
 			const auto sky = RE::Sky::GetSingleton();
@@ -284,14 +285,6 @@ namespace WorldClock
 				return;
 			}
 			KeepWeatherYoung(sky, a_owner);
-			if (magic.Holds()) {
-				// Our player's magic may be changing our sky: nothing followed or pinned until it has (ClockRules::MagicWatch).
-				if (QuietUnpin(pinned)) {
-					logs::info("Clock: weather {:08X} not held while our player's magic takes hold", pinned);
-				}
-				pinned = 0;
-				return;
-			}
 			const auto here = HereSky();
 			if (!here.pinned) {
 				pinned = 0;  // a script of ours replaced the pin, or let it go: not ours any more
@@ -345,7 +338,7 @@ namespace WorldClock
 			if (cast) {
 				magic.Cast(a_now, heard->worldspace);
 			}
-			const auto step = magic.Look(a_now, HereSky(), heard->weather);
+			const auto step = magic.Look(a_now, HereSky());
 			if (step.kind == ClockRules::MagicStep::Kind::kNone) {
 				return;
 			}
@@ -358,8 +351,6 @@ namespace WorldClock
 			if (ask.release) {
 				logs::info("Clock: our player's weather magic {:08X} ended: player {} is told to let it go", step.weather, heard->playerId);
 			} else {
-				// the sky's own weathers with it: a weather not held that is the one before the owner's (last) or the climate's
-				// (default) may be the sky going back once our pin was let go, not the magic's
 				const auto sky = RE::Sky::GetSingleton();
 				const auto idOf = [](const RE::TESWeather* a_w) { return a_w ? a_w->GetFormID() : 0u; };
 				logs::info("Clock: our player's magic made the weather {:08X} ({}): asked of player {}, whose sky is the session's (the sky's last {:08X}, "
@@ -539,7 +530,7 @@ namespace WorldClock
 			const auto opening = ReadOpening();
 			return std::format(
 				"ready={} opening={} hour={:.3f} days={:.4f} raw={:.4f} midnights={} day={} month={} scale={:.2f} own={} outside={} world={:08X} weather={:08X} "
-				"override={} owner={} heard={} heardAge={:.1f} ownerHour={} ownerWeather={:08X} offset={} moving={:.3f} reports={} lineUps={} hourSets={} "
+				"override={} overrideWeather={:08X} default={:08X} owner={} heard={} heardAge={:.1f} ownerHour={} ownerWeather={:08X} offset={} moving={:.3f} reports={} lineUps={} hourSets={} "
 				"backSets={} midnightSteps={} forced={} eased={} held={} scaleSets={} scaleBacks={} place={:08X} waiting={} waits={} mq101={} canMove={} "
 				"pinned={} pins={} pinReleases={} saveUnpins={} magic={} magicWindows={} magicSkipped={} asks={} askReleases={} magicAsked={:08X} asked={:08X} askedBy={} askSets={} askIgnored={} "
 				"askLetGo={} joinedDays={} fading={:08X}",
@@ -551,7 +542,7 @@ namespace WorldClock
 				follower.backSets, follower.midnightSteps, weather.forced, weather.eased, weather.held, scale.sets, scaleBacks, HerePlace(), waitGate.Open() ? 1 : 0,
 				waitGate.waits,
 				opening.found ? std::format("{}/{}/{}", opening.running ? "running" : "stopped", opening.completed ? "completed" : "open", opening.stage) : std::string{ "-" },
-				opening.canMove ? 1 : 0, here.pinned ? 1 : 0, weather.pins, weather.releases, saveUnpins, magic.Holds() ? 1 : 0, magic.windows, castsSkipped.load(std::memory_order_relaxed), magic.asks, magic.releases, magic.Asked().value_or(0),
+				opening.canMove ? 1 : 0, here.pinned ? 1 : 0, weather.pins, weather.releases, saveUnpins, magic.Watching() ? 1 : 0, magic.windows, castsSkipped.load(std::memory_order_relaxed), magic.asks, magic.releases, magic.Asked().value_or(0),
 				keeper.Weather(), keeper.By(), keeper.sets, keeper.ignored, keeper.releases,
 				saveDays.joined ? std::format("{:.3f}", *saveDays.joined) : std::string{ "-" }, Fading());
 		}

@@ -653,7 +653,7 @@ TEST("clock rules: a walled city and the land round it are one sky: a world on i
 	const auto t0 = Clock::time_point{} + 1000s;
 	const auto at = [&](std::uint32_t a_world, std::uint32_t a_weather) {
 		// Following, the weather here is our pin (WeatherFollower: set as an override).
-		return Sky{ .outside = true, .worldspace = SkyWorld(a_world, parentSky), .weather = a_weather, .pinned = true, .overrideWeather = a_weather };
+		return Sky{ .outside = true, .worldspace = SkyWorld(a_world, parentSky), .weather = a_weather, .pinned = true, .overrideWeather = a_weather, .defaultWeather = a_default };
 	};
 	const auto says = [&](std::uint32_t a_world, std::uint32_t a_weather) { return Outside(a_weather, SkyWorld(a_world, parentSky)); };
 
@@ -786,9 +786,9 @@ namespace
 	}
 
 	// Following player 1 under Tamriel's sky: its weather here, pinned (WeatherFollower).
-	Sky Pinned(std::uint32_t a_weather)
+	Sky Pinned(std::uint32_t a_weather, std::uint32_t a_default = 0)
 	{
-		return Sky{ .outside = true, .worldspace = 0x3C, .weather = a_weather, .pinned = true, .overrideWeather = a_weather };
+		return Sky{ .outside = true, .worldspace = 0x3C, .weather = a_weather, .pinned = true, .overrideWeather = a_weather, .defaultWeather = a_default };
 	}
 
 	// Under Tamriel's sky with a script's override (a spell's), or none.
@@ -797,9 +797,9 @@ namespace
 		return Sky{ .outside = true, .worldspace = 0x3C, .weather = a_weather, .overridden = a_override != 0, .overrideWeather = a_override };
 	}
 
-	Sky Plain(std::uint32_t a_weather)
+	Sky Plain(std::uint32_t a_weather, std::uint32_t a_default = 0)
 	{
-		return Sky{ .outside = true, .worldspace = 0x3C, .weather = a_weather };
+		return Sky{ .outside = true, .worldspace = 0x3C, .weather = a_weather, .defaultWeather = a_default };
 	}
 }
 
@@ -995,18 +995,23 @@ TEST("weather magic: a held weather of our magic is asked of the owner, and let 
 
 	// Nothing seen yet (the first tick): a cast opens nothing.
 	magic.Cast(t0, 0x3C);
-	CHECK(!magic.Holds());
+	CHECK(!magic.Watching());
 	CHECK(magic.windows == 0u);
 
-	// Following player 1's sky, AAAA pinned. Our Clear Skies takes hold: a window opens (our pin is taken off).
+	// Following player 1's sky, AAAA pinned. Our Clear Skies takes hold: a window opens, our pin stays.
 	magic.Seen(Pinned(0xAAAA));
 	magic.Cast(t0, 0x3C);
-	CHECK(magic.Holds());
+	CHECK(magic.Watching());
 	CHECK(magic.windows == 1u);
-	CHECK(magic.Look(t0, Plain(0xAAAA), 0xAAAA).kind == MagicStep::Kind::kNone);
+	CHECK(magic.Look(t0, Pinned(0xAAAA)).kind == MagicStep::Kind::kNone);
+	magic.Seen(Pinned(0xAAAA));
+
+	// The owner's sky turned meanwhile: our own new pin is no magic.
+	magic.Seen(Pinned(0xBBBB));
+	CHECK(magic.Look(t0 + 50ms, Pinned(0xBBBB)).kind == MagicStep::Kind::kNone);
 
 	// Its script holds a clear weather as an override: asked, held.
-	const auto asked = magic.Look(t0 + 100ms, Held(0xAAAA, 0xCCCC), 0xAAAA);
+	const auto asked = magic.Look(t0 + 100ms, Held(0xBBBB, 0xCCCC));
 	CHECK(asked.kind == MagicStep::Kind::kAsk);
 	CHECK(asked.worldspace == 0x3Cu);
 	CHECK(asked.weather == 0xCCCCu);
@@ -1014,22 +1019,45 @@ TEST("weather magic: a held weather of our magic is asked of the owner, and let 
 	CHECK(magic.Asked() == std::optional<std::uint32_t>{ 0xCCCC });
 	CHECK(magic.asks == 1u);
 
-	// While it lasts: nothing more, and the sky is the magic's (the owner's report carries it soon).
-	CHECK(magic.Look(t0 + 10s, Held(0xCCCC, 0xCCCC), 0xCCCC).kind == MagicStep::Kind::kNone);
-	CHECK(magic.Holds());
-
-	// Another cast meanwhile (a potion) changes nothing of it.
+	// While it lasts: nothing more.
 	magic.Seen(Held(0xCCCC, 0xCCCC));
+	CHECK(magic.Look(t0 + 10s, Held(0xCCCC, 0xCCCC)).kind == MagicStep::Kind::kNone);
+	CHECK(magic.Watching());
+
+	// Another cast meanwhile (a heal) changes nothing of it.
 	magic.Cast(t0 + 20s, 0x3C);
-	CHECK(magic.Look(t0 + 20s, Held(0xCCCC, 0xCCCC), 0xCCCC).kind == MagicStep::Kind::kNone);
+	CHECK(magic.Look(t0 + 20s, Held(0xCCCC, 0xCCCC)).kind == MagicStep::Kind::kNone);
 
 	// The effect ends (its script lets the override go): the owner is told to let go.
-	const auto ended = magic.Look(t0 + 60s, Plain(0xCCCC), 0xCCCC);
+	const auto ended = magic.Look(t0 + 60s, Plain(0xCCCC));
 	CHECK(ended.kind == MagicStep::Kind::kRelease);
 	CHECK(ended.weather == 0xCCCCu);
-	CHECK(!magic.Holds());
 	CHECK(!magic.Asked());
 	CHECK(magic.releases == 1u);
+}
+
+TEST("weather magic: the sky going to its climate's default once no override holds it is no one's magic")
+{
+	using Clock = std::chrono::steady_clock;
+	const auto t0 = Clock::time_point{} + 1000s;
+	MagicWatch magic;
+	// The first rig runs: with our pin off, the sky was its climate's default (1111) on the next frame, asked of the owner
+	// as our magic's weather, before the spell's script had run. Any spell of ours on ourselves set everybody's sky so.
+	magic.Seen(Pinned(0xAAAA, 0x1111));
+	magic.Cast(t0, 0x3C);
+	CHECK(magic.Look(t0 + 20ms, Plain(0x1111, 0x1111)).kind == MagicStep::Kind::kNone);
+	magic.Seen(Plain(0x1111, 0x1111));
+	// ... nor is the climate's next weather while nothing holds the sky
+	CHECK(magic.Look(t0 + 40ms, Plain(0x2222, 0x2222)).kind == MagicStep::Kind::kNone);
+	magic.Seen(Plain(0x2222, 0x2222));
+	CHECK(magic.Look(t0 + 60ms, Pinned(0xAAAA, 0x2222)).kind == MagicStep::Kind::kNone);
+	magic.Seen(Pinned(0xAAAA, 0x2222));
+	CHECK(magic.asks == 0u);
+	// The script's own override, seconds later: that is the magic's.
+	const auto asked = magic.Look(t0 + 3s, Held(0xAAAA, 0xCCCC));
+	CHECK(asked.kind == MagicStep::Kind::kAsk);
+	CHECK(asked.weather == 0xCCCCu);
+	CHECK(asked.held);
 }
 
 TEST("weather magic: a weather our magic sets and does not hold is asked once; the window closes on its own")
@@ -1037,68 +1065,70 @@ TEST("weather magic: a weather our magic sets and does not hold is asked once; t
 	using Clock = std::chrono::steady_clock;
 	const auto t0 = Clock::time_point{} + 1000s;
 
-	// A Storm Call not held: the weather turns, no override. Asked, not held; left to the magic until the owner's
-	// report carries it.
+	// A storm not held (SetActive with no override): the sky's default is the script's, under our pin. Asked once, not held.
 	{
 		MagicWatch magic;
-		magic.Seen(Pinned(0xAAAA));
+		magic.Seen(Pinned(0xAAAA, 0x1111));
 		magic.Cast(t0, 0x3C);
-		const auto asked = magic.Look(t0 + 1s, Plain(0xDDDD), 0xAAAA);
+		const auto asked = magic.Look(t0 + 1s, Pinned(0xAAAA, 0xDDDD));
 		CHECK(asked.kind == MagicStep::Kind::kAsk);
 		CHECK(asked.weather == 0xDDDDu);
 		CHECK(!asked.held);
 		CHECK(!magic.Asked());  // nothing to let go later
-		CHECK(magic.Look(t0 + 3s, Plain(0xDDDD), 0xAAAA).kind == MagicStep::Kind::kNone);
-		CHECK(magic.Holds());
-		CHECK(magic.Look(t0 + 4s, Plain(0xDDDD), 0xDDDD).kind == MagicStep::Kind::kNone);
-		CHECK(!magic.Holds());  // the owner's sky has it: followed again
+		magic.Seen(Pinned(0xAAAA, 0xDDDD));
+		CHECK(magic.Look(t0 + 2s, Pinned(0xAAAA, 0xDDDD)).kind == MagicStep::Kind::kNone);
+		magic.Seen(Pinned(0xDDDD, 0xDDDD));  // the owner's sky has it: followed and pinned as any of its weathers
+		CHECK(magic.Look(t0 + MAGIC_WINDOW, Pinned(0xDDDD, 0xDDDD)).kind == MagicStep::Kind::kNone);
+		CHECK(!magic.Watching());
+		CHECK(magic.asks == 1u);
 	}
-	// ... and the owner never says it (its game went inside): given up after MAGIC_ANSWER.
+	// The sun arrow: it lets every override go, then sets its own, held. One that sets first and holds after is asked twice.
 	{
 		MagicWatch magic;
-		magic.Seen(Pinned(0xAAAA));
+		magic.Seen(Pinned(0xAAAA, 0x1111));
 		magic.Cast(t0, 0x3C);
-		CHECK(magic.Look(t0 + 1s, Plain(0xDDDD), 0xAAAA).kind == MagicStep::Kind::kAsk);
-		CHECK(magic.Look(t0 + MAGIC_ANSWER, Plain(0xDDDD), 0).kind == MagicStep::Kind::kNone);
-		CHECK(magic.Holds());
-		CHECK(magic.Look(t0 + 1s + MAGIC_ANSWER, Plain(0xDDDD), 0).kind == MagicStep::Kind::kNone);
-		CHECK(!magic.Holds());
-	}
-	// The sun arrow: it lets every override go, then sets its own, held: asked once, then asked again held.
-	{
-		MagicWatch magic;
-		magic.Seen(Pinned(0xAAAA));
-		magic.Cast(t0, 0x3C);
-		CHECK(magic.Look(t0 + 1s, Plain(0xBBBB), 0xAAAA).kind == MagicStep::Kind::kAsk);
-		const auto held = magic.Look(t0 + 2s, Held(0xBBBB, 0x5555), 0xAAAA);
+		CHECK(magic.Look(t0 + 1s, Plain(0x1111, 0x1111)).kind == MagicStep::Kind::kNone);
+		magic.Seen(Pinned(0xAAAA, 0x1111));
+		REQUIRE(magic.Look(t0 + 1500ms, Pinned(0xAAAA, 0x5555)).kind == MagicStep::Kind::kAsk);
+		magic.Seen(Pinned(0xAAAA, 0x5555));
+		const auto held = magic.Look(t0 + 2s, Held(0xAAAA, 0x5555));
 		CHECK(held.kind == MagicStep::Kind::kAsk);
 		CHECK(held.weather == 0x5555u);
 		CHECK(held.held);
 		CHECK(magic.asks == 2u);
 	}
-	// A spell that does nothing to the sky (a heal): the window closes, nothing asked.
+	// A spell that does nothing to the sky (a heal): the window closes, nothing asked, and a script's later is its own.
 	{
 		MagicWatch magic;
 		magic.Seen(Pinned(0xAAAA));
 		magic.Cast(t0, 0x3C);
-		CHECK(magic.Look(t0 + 1s, Plain(0xAAAA), 0xAAAA).kind == MagicStep::Kind::kNone);
-		CHECK(magic.Holds());
-		CHECK(magic.Look(t0 + MAGIC_WINDOW, Plain(0xAAAA), 0xAAAA).kind == MagicStep::Kind::kNone);
-		CHECK(!magic.Holds());
+		CHECK(magic.Look(t0 + 1s, Pinned(0xAAAA)).kind == MagicStep::Kind::kNone);
+		CHECK(magic.Watching());
+		CHECK(magic.Look(t0 + MAGIC_WINDOW, Pinned(0xAAAA)).kind == MagicStep::Kind::kNone);
+		CHECK(!magic.Watching());
+		CHECK(magic.Look(t0 + MAGIC_WINDOW + 1s, Held(0xAAAA, 0xCCCC)).kind == MagicStep::Kind::kNone);
 		CHECK(magic.asks == 0u);
+	}
+	// A quest's script held the sky before the cast: its override is not our magic's.
+	{
+		MagicWatch magic;
+		magic.Seen(Held(0xEEEE, 0xEEEE));
+		magic.Cast(t0, 0x3C);
+		CHECK(magic.Look(t0 + 1s, Held(0xEEEE, 0xEEEE)).kind == MagicStep::Kind::kNone);
+		CHECK(magic.Look(t0 + 2s, Held(0xEEEE, 0xCCCC)).kind == MagicStep::Kind::kAsk);
 	}
 	// Inside, or under a sky not the owner's (our own climate's): our magic's weather is our own, nothing opens.
 	{
 		MagicWatch magic;
 		magic.Seen(Sky{});
 		magic.Cast(t0, 0x3C);
-		CHECK(!magic.Holds());
+		CHECK(!magic.Watching());
 		magic.Seen(Sky{ .outside = true, .worldspace = 0x7777, .weather = 0xAAAA });
 		magic.Cast(t0, 0x3C);
-		CHECK(!magic.Holds());
+		CHECK(!magic.Watching());
 		magic.Seen(Pinned(0xAAAA));
 		magic.Cast(t0, 0);  // no owner's sky heard
-		CHECK(!magic.Holds());
+		CHECK(!magic.Watching());
 		CHECK(magic.windows == 0u);
 	}
 }
@@ -1110,23 +1140,23 @@ TEST("weather magic: a held one is let go on leaving its sky, after MAGIC_HOLD_M
 	const auto ask = [&](MagicWatch& a_magic, std::uint32_t a_override) {
 		a_magic.Seen(Pinned(0xAAAA));
 		a_magic.Cast(t0, 0x3C);
-		return a_magic.Look(t0, Held(0xAAAA, a_override), 0xAAAA);
+		return a_magic.Look(t0, Held(0xAAAA, a_override));
 	};
 	{
 		MagicWatch magic;
 		REQUIRE(ask(magic, 0xCCCC).held);
-		CHECK(magic.Look(t0 + 5s, Sky{}, 0xCCCC).kind == MagicStep::Kind::kRelease);  // went inside
+		CHECK(magic.Look(t0 + 5s, Sky{}).kind == MagicStep::Kind::kRelease);  // went inside
 	}
 	{
 		MagicWatch magic;
 		REQUIRE(ask(magic, 0xCCCC).held);
-		CHECK(magic.Look(t0 + MAGIC_HOLD_MAX - 1s, Held(0xCCCC, 0xCCCC), 0xCCCC).kind == MagicStep::Kind::kNone);
-		CHECK(magic.Look(t0 + MAGIC_HOLD_MAX, Held(0xCCCC, 0xCCCC), 0xCCCC).kind == MagicStep::Kind::kRelease);
+		CHECK(magic.Look(t0 + MAGIC_HOLD_MAX - 1s, Held(0xCCCC, 0xCCCC)).kind == MagicStep::Kind::kNone);
+		CHECK(magic.Look(t0 + MAGIC_HOLD_MAX, Held(0xCCCC, 0xCCCC)).kind == MagicStep::Kind::kRelease);
 	}
 	{
 		MagicWatch magic;
 		REQUIRE(ask(magic, 0xCCCC).held);
-		const auto storm = magic.Look(t0 + 30s, Held(0xCCCC, 0xDDDD), 0xCCCC);  // Storm Call over Clear Skies
+		const auto storm = magic.Look(t0 + 30s, Held(0xCCCC, 0xDDDD));  // Storm Call over Clear Skies
 		CHECK(storm.kind == MagicStep::Kind::kAsk);
 		CHECK(storm.weather == 0xDDDDu);
 		CHECK(magic.Asked() == std::optional<std::uint32_t>{ 0xDDDD });
@@ -1135,7 +1165,7 @@ TEST("weather magic: a held one is let go on leaving its sky, after MAGIC_HOLD_M
 		MagicWatch magic;
 		REQUIRE(ask(magic, 0xCCCC).held);
 		magic.Reset();  // a load, the owner gone
-		CHECK(!magic.Holds());
+		CHECK(!magic.Watching());
 		CHECK(!magic.Asked());
 	}
 }

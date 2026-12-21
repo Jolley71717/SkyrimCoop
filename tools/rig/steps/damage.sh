@@ -55,7 +55,7 @@
 #      after (npccombat's npccombat_putback).
 #   5. Healing Hands: the hitter's player walks up to the runner's (its stand-in there), whose console took DAMAGE_WOUND
 #      health off it (set-up), and holds Healing Hands on it: the runner's player gains health and its game counted the
-#      help (`peace` friendsHelped= up).
+#      help (`playerhits` healsTaken= up).
 # First, in each game, losses are counted (`damage` counting=1); after both ways no hit was lost (hitsLost=0).
 # Said for the record: every kind of loss each game saw (`damage`).
 # Not on the rig yet: a staff, a scroll, an enemy's hazard, a dragon's breath, a blast near a friend's follower, a third
@@ -183,7 +183,8 @@ _dm_snap() {
 	DM_D=$b
 }
 _dm_more() { is_num "$1" && is_num "$2" && [ "$2" -gt "$1" ]; }
-_dm_helped() { field friendsHelped "$(dc "$1" peace)"; }
+# a friend's target-actor spell (Healing Hands, Heal Other) put on this player: its game sent it (playerhits healsTaken)
+_dm_helped() { field healsTaken "$(dc "$1" playerhits)"; }
 _dm_helped_up() { _dm_more "$2" "$(_dm_helped "$1")"; }
 _dm_made_up() { _dm_more "$3" "$(dm_made "$(dc "$1" effects)" "$2")"; }
 _dm_looks_up() { _dm_more "$3" "$(dm_looks "$(dc "$1" effects)" "$2")"; }
@@ -601,15 +602,15 @@ dm_heal() {
 	r=$(dc "$b" "console player.damageav health $DAMAGE_WOUND"); [ "$r" = ran ] || { rig_fault input "$label: set-up" "$r"; return; }
 	h0=$(_dm_player_hp "$b"); f0=$(_dm_helped "$b"); m0=$(act_own_field "$a" magickaSpent)
 	act_press "$a" "trigger r 1 3000" wait:4
-	# The friend's game launches it from its stand-in a moment later (Shots): its help is waited for, not read once.
+	# The healer's game sends it to the friend's (PlayerHits): its help is waited for, not read once.
 	wait_until "$DAMAGE_WAIT" _dm_helped_up "$b" "$f0"
 	h1=$(_dm_player_hp "$b"); f1=$(_dm_helped "$b"); m1=$(act_own_field "$a" magickaSpent)
-	if _dm_more "$f0" "$f1" && dm_rose "$h0" "$h1"; then pass "$label" "hp $h0 -> $h1, friendsHelped $f0 -> $f1"
+	if _dm_more "$f0" "$f1" && dm_rose "$h0" "$h1"; then pass "$label" "hp $h0 -> $h1, healsTaken $f0 -> $f1"
 	elif ! act_more "$m0" "$m1"; then rig_fault input "$label: the press" "the $a spent no magicka ($m0 -> $m1)"
 	else
-		# Said with what the friend's game did with its stand-in's magic (refused as harm, kept) and what it launched,
-		# so a miss of the relaunch is told from a refusal.
-		fail "$label" "hp $h0 -> $h1 (wounded by $DAMAGE_WOUND), friendsHelped $f0 -> $f1; the $b's peace: $(dc "$b" peace | grep -o 'magic[A-Za-z]*=[^ ]*' | tr '\n' ' '); its shots: $(dc "$b" shots | cut -c1-160)"
+		# Said with what the healer's game noted and sent and what the friend's heard, so a spell that never took the
+		# stand-in as its target is told from one lost on the way or refused.
+		fail "$label" "hp $h0 -> $h1 (wounded by $DAMAGE_WOUND), healsTaken $f0 -> $f1; the $a's: $(dc "$a" playerhits | grep -o 'heals[A-Za-z]*=[^ ]*' | tr '\n' ' '); the $b's: $(dc "$b" playerhits | cut -c1-300)"
 	fi
 	dc "$b" "console player.restoreav health $DAMAGE_WOUND" >/dev/null
 }
@@ -1134,7 +1135,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		pos_of() { echo "0 0 0"; }; standin_at() { [ "$DE_MODE" = far ] && echo "1156 0 0" || echo "90 0 0"; }
 		act_press() { [ "$DE_MODE" = nopress ] && return; echo 40 > "$DE.m"; [ "$DE_MODE" = refused ] || echo 1 > "$DE"; }
 		dc() { local n; n=$(cat "$DE"); case "$2" in
-			peace) echo "peace friendsHelped=$n" ;;
+			playerhits) echo "playerHits active=1 healsSent=$n healsTaken=$n" ;;
 			standins) echo "standins=1 standin=FF000801" ;;
 			actions) echo "actions hp=$((340 + n * 30)).0/400.0 magickaSpent=$(cat "$DE.m") | player 1 standin=FF000801" ;;
 			*) echo ran ;; esac; }
