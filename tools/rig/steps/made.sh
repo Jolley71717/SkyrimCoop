@@ -228,6 +228,7 @@ made_save() {
 	local label="made: the VM saves holding run-time NPCs of the host's" saves r key own
 	section "$label"
 	saves=$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)
+	save_ready vm "$label: the VM's engine lets it save (cansave)" || return 0
 	r=$(dc vm "console save $SAVE_NAME"); [ "$r" = ran ] || { fail "$label: the VM saves" "the console refused: $r"; return 0; }
 	sleep 8
 	if [ "$(dc vm ping)" != pong ]; then

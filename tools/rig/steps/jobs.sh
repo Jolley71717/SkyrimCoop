@@ -473,6 +473,7 @@ jobs_load_leg() {
 	jobs_begin radiant host || return 1
 	job=$JOB
 	jobs_start_leg "$job" 0 || { dc host "console stopquest $job" >/dev/null; return 1; }
+	save_ready vm "vm: its engine lets it save with $job running (cansave)" || { dc host "console stopquest $job" >/dev/null; return 1; }
 	quests_run "vm: saves with $job running for the host's run" vm "console save $SAVE_NAME" ran || { dc host "console stopquest $job" >/dev/null; return 1; }
 	sleep 8
 	[ "$(dc vm ping)" = pong ] || { fail "vm: the game lives through its save" "its dev channel went silent after the save"; return 1; }

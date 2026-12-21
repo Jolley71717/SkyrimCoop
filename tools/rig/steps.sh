@@ -148,6 +148,19 @@ shut_menus() {
 	done
 	! menu_up "$(dc "$1" where)"
 }
+# save_ready <who> <check name>: that game's engine would save now: its work menus shut first (shut_menus), then its own
+# check (`cansave`, SaveCheckRules). A save the engine refuses runs from the console all the same, shows only "You cannot
+# save right now." and writes nothing (gate070432's VM: made's and jobs' saves under a Dialogue Menu B did not shut, read
+# as the mod's), so a refusal is the rig's: RIG, and no save tried. A reply that is no verdict (a fake without `cansave`)
+# lets it go on. 1 when refused.
+save_ready() {
+	local can
+	shut_menus "$1" >/dev/null 2>&1 || true
+	can=$(dc "$1" cansave)
+	[[ $can == can=0* ]] || return 0
+	rig_fault state "$2" "$can: the engine would refuse the save, so it is not tried"
+	return 1
+}
 # sneaks <where reply>: the engine says its player sneaks (flags= bit 0: LocalPlayer's Actor::IsSneaking, the state the
 # game's own code reads, as TESNPC::Activate +3C05C0 does through +3CCAA0, where a sneak's activation of a person opens
 # their pockets and never a talk)
