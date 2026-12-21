@@ -85,9 +85,9 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
-| `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; a blocked hit and a recoil taken as the engine's actions; the same on an NPC |
+| `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
-| `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one killed is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
+| `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
 
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
 stood), `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe) and `--do
