@@ -154,7 +154,7 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 
 ## Findings
 
-Each is a hypothesis until reproduced in two games. F11's fix is not in the code yet. Rig recipes follow the rig's rules: no teleport or injected
+Each is a hypothesis until reproduced in two games. F11's fix is in the code, not run in a game yet. Rig recipes follow the rig's rules: no teleport or injected
 movement; the host saves or loads only in a step about saving, with its saves backed up and restored byte for byte.
 
 | # | Spec, model | What the code allowed | Fix (in the code; its `Fix` model passes) |
@@ -169,7 +169,7 @@ movement; the host saves or loads only in a step about saving, with its saves ba
 | F8 | SeatLoop, `SeatLoop_Eject` | A copy that its own AI gets up while its runner sits is put back without end (seated resets its rounds). | Rounds start over only when the runner's sit changes. |
 | F9 | SeatLoop, `SeatLoop_AIPick` | A copy whose own AI keeps sitting it in other furniture while its runner stands is taken out without end. | Keep the out tries and the let-go while the runner stands. |
 | F10 | DropSave, `DropSave_Load` | A grant of a claim sent just before a load is picked up after the load, while the load's record lays the item out again: a dupe. | A claim carries the world's number (one more at each load), echoed by the grant; pick up only on a grant answering a claim made since the last load. |
-| F11 | QuestReset, `QuestReset_TwoLoads` | Two host loads heard in one loading screen of a friend's are answered once: the server drops that friend's quest reports from then on. | Not in the code yet: answer each reset heard. |
+| F11 | QuestReset, `QuestReset_TwoLoads` | Two host loads heard in one loading screen of a friend's are answered once: the server drops that friend's quest reports from then on. | Answer each reset heard (in the code, `QuestSync` resetsHeard). |
 
 ### F1: a stand-in in a ride is saved on its run-time base
 
@@ -359,7 +359,7 @@ Rig recipe: two games, the host's saves backed up. The friend starts a load; whi
 loads two saves, one after the other. Once both are in the world the friend finishes a quest stage: the host does not get
 it. Restore the saves byte for byte.
 
-Fix (QuestReset_FixTwoLoads passes; not in the code yet): `resetSeen` counts the resets heard, and the next frame sends
+Fix (QuestReset_FixTwoLoads passes; in the code): `resetsHeard` counts the resets heard, and the next frame sends
 one kQuestResetSeen for each.
 
 ## Other results
