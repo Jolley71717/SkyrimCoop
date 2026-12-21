@@ -157,6 +157,28 @@ TEST("peace foes: an enemy of the players we run may pick a stand-in as its targ
 	CHECK(!PeaceRules::FoeMayAsk(Ask::kFlee));
 }
 
+TEST("peace turns: a friend's hit makes the foe's target their stand-in, held by one fixed selector, let go once it steers no more")
+{
+	using PeaceRules::Turn;
+	// The engine's ordered attack's priority, above the standard selector's (1, +55FEE0's).
+	static_assert(PeaceRules::TURN_PRIORITY == 3);
+	// None held: one made; MAX_TURNS held: the hit only starts the fight.
+	CHECK(PeaceRules::TurnOf(false, false, false, 0) == Turn::kNew);
+	CHECK(PeaceRules::TurnOf(false, false, false, PeaceRules::MAX_TURNS - 1) == Turn::kNew);
+	CHECK(PeaceRules::TurnOf(false, false, false, PeaceRules::MAX_TURNS) == Turn::kFull);
+	// Held, live, on the same stand-in: nothing more (the 8 hits of one friend make one turn).
+	CHECK(PeaceRules::TurnOf(true, true, true, 1) == Turn::kAlready);
+	// Another friend struck it: on them now. One the engine let go (a new fight, the target off the list): made again.
+	CHECK(PeaceRules::TurnOf(true, true, false, 1) == Turn::kReplace);
+	CHECK(PeaceRules::TurnOf(true, false, true, 1) == Turn::kReplace);
+	CHECK(PeaceRules::TurnOf(true, false, true, PeaceRules::MAX_TURNS) == Turn::kReplace);  // a replace frees its own slot
+	// Kept while the foe is here, a foe and steered; any of those gone: released.
+	CHECK(PeaceRules::KeepTurn(true, true, true));
+	CHECK(!PeaceRules::KeepTurn(false, true, true));  // unloaded or gone
+	CHECK(!PeaceRules::KeepTurn(true, false, true));  // dead, or no foe now (calmed, a follower)
+	CHECK(!PeaceRules::KeepTurn(true, true, false));  // its fight ended or the stand-in is off its group's list
+}
+
 TEST("peace foes: the set takes one more between sweeps, never 0, never twice, none past its room")
 {
 	PeaceRules::IdSet<2> set;

@@ -115,6 +115,47 @@ namespace PeaceRules
 		return a_alive && !a_guard && !a_teammate && a_hostileToPlayers;
 	}
 
+	// ---- a foe turned on a friend's stand-in ----
+
+	// A foe a friend struck turns on the friend's stand-in as the engine turns an actor on a target it is ordered to attack
+	// (the player's command to a follower, +763170 ID 40814, and the combat behavior's, +8AC6E0 ID 48846): after
+	// Actor::StartCombat puts the stand-in on its group's target list, a fixed target selector (CombatTargetSelectorFixed,
+	// built by +862A40 ID 47197; SE ID 45924) at priority TURN_PRIORITY joins its combat controller's selectors. Its
+	// CombatController::UpdateTarget (+5617A0, 33236) asks them in order and takes the first pick, so it beats the
+	// standard selector, whose pick (+862040 -> +8622E0) scores the group's targets by detection, distance and the target
+	// it has, and kept the player it was fighting (the rig: 8 hits, the target never changed). Each update the fixed
+	// selector checks its target is still on the group's list (+862AD0, 47198) and is skipped once it is not (flag 2):
+	// the standard pick takes over again.
+	inline constexpr std::int32_t TURN_PRIORITY = 3;  // the engine's own for an ordered attack (both callers pass 3)
+	// The foes held turned at once, at most (one selector each): far above a fight's.
+	inline constexpr std::size_t MAX_TURNS = 64;
+
+	enum class Turn : std::uint8_t
+	{
+		kNew,      // no turn held on it: turned on the stand-in
+		kAlready,  // a live turn on the same stand-in: nothing more
+		kReplace,  // a turn held on another stand-in, or one the engine let go: the old one released, a new one made
+		kFull,     // MAX_TURNS held: no new one (the hit still starts the fight with the stand-in)
+	};
+
+	// What a friend's hit does with the foe's turn: a_held: a turn is held on that foe; a_live: it still steers it (its
+	// controller is the foe's and it is not skipped); a_sameStandIn: it is on the striker's stand-in.
+	[[nodiscard]] constexpr Turn TurnOf(bool a_held, bool a_live, bool a_sameStandIn, std::size_t a_heldCount)
+	{
+		if (a_held) {
+			return a_live && a_sameStandIn ? Turn::kAlready : Turn::kReplace;
+		}
+		return a_heldCount >= MAX_TURNS ? Turn::kFull : Turn::kNew;
+	}
+
+	// Whether a held turn is kept at the sweep: its foe still here, alive and a foe, and the selector still steering it
+	// (its controller the foe's: the engine's controller teardown, +560370 ID 33215, unhooks its selectors, and a new fight
+	// is a new controller; and not skipped). Otherwise released (its release takes it off a controller it is still on).
+	[[nodiscard]] constexpr bool KeepTurn(bool a_foeHere, bool a_foe, bool a_live)
+	{
+		return a_foeHere && a_foe && a_live;
+	}
+
 	// ---- what the engine asks an actor's AI about another ----
 
 	enum class Ask : std::uint8_t

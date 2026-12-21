@@ -43,7 +43,9 @@ namespace StandInPeace
 	// fight (PeaceRules::SWEEP_EVERY).
 	void Frame();
 	// An NPC this game runs struck by a friend (NpcSync's hits, main thread): an enemy of the players (PeaceRules::Foe)
-	// turns on the friend's stand-in (Actor::StartCombat), as it would on our player. True when it was told to.
+	// turns on the friend's stand-in (Actor::StartCombat, and the engine's fixed target selector, as for an ordered attack:
+	// PeaceRules::TurnOf), as it would on our player; the sweep lets the selector go once it steers it no more (KeepTurn).
+	// True when it was told to.
 	bool TurnOn(RE::Actor* a_npc, RE::Actor* a_standIn);
 	// The session ended: the book of actors told to stop is emptied.
 	void Clear();
