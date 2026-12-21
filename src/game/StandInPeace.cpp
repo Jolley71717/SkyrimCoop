@@ -68,6 +68,12 @@ namespace StandInPeace
 		std::atomic<bool>                       foeTold{ false };
 		std::size_t                             foesNow = 0;   // at the last sweep
 		std::uint64_t                           turnedOn = 0;  // foes told to fight a friend's stand-in that struck them
+		// A friend's applied hit asked TurnOn (turnAsked=), and why nothing was done: the striker no stand-in here, the NPC
+		// no foe (PeaceRules::Foe), or on the stand-in already (turnNoStandIn=, turnNoFoe=, turnAlready=).
+		std::uint64_t                           turnAsked = 0;
+		std::uint64_t                           turnNoStandIn = 0;
+		std::uint64_t                           turnNoFoe = 0;
+		std::uint64_t                           turnAlready = 0;
 		RE::FormID                              lastTurnedOn = 0;
 
 		// The ghost flag (AfterUpdate): set again after an update had it off, and stand-ins with no process to hold it.
@@ -402,12 +408,19 @@ namespace StandInPeace
 
 	bool TurnOn(RE::Actor* a_npc, RE::Actor* a_standIn)
 	{
-		if (!a_npc || !a_standIn || !IsStandIn(a_standIn) || !IsFoe(a_npc)) {
+		++turnAsked;
+		if (!a_npc || !a_standIn || !IsStandIn(a_standIn)) {
+			++turnNoStandIn;
+			return false;
+		}
+		if (!IsFoe(a_npc)) {
+			++turnNoFoe;
 			return false;
 		}
 		foes.Add(a_npc->GetFormID());
 		const auto target = a_npc->GetActorRuntimeData().currentCombatTarget.get();
 		if (target && target.get() == a_standIn) {
+			++turnAlready;
 			return false;  // fighting the friend already
 		}
 		// Actor::StartCombat (+6C93B0, ID 38561): with a fight going it adds the target to its combat group (+560FC0, then
@@ -538,10 +551,10 @@ namespace StandInPeace
 		}
 		const auto last = lastAsk.load(std::memory_order_relaxed);
 		return std::format("peace hooks={}{} sweeps={} calmed={} givenUp={} targeting={} standInsFighting={} standInsStopped={} lastStandInStopped={:08X} book={} bookGivenUp={} "
-						   "foes={} foeAsksLet={} turnedOn={} lastTurnedOn={:08X} "
+						   "foes={} foeAsksLet={} turnedOn={} lastTurnedOn={:08X} turnAsked={} turnNoStandIn={} turnNoFoe={} turnAlready={} "
 						   "lastAsker={:08X} lastAsk={} lastStandIn={:08X} lastCalmed={:08X} lastCalmedFrom={:08X} ghostSet={} noProcess={} bounty={}{}",
 			hooks, asks, sweeps, calmed, givenUp, targeting, standInsFighting, standInsStopped, lastStandInStopped, book.Size(), book.GivenUp(), foesNow,
-			foeAsksLet.load(std::memory_order_relaxed), turnedOn, lastTurnedOn,
+			foeAsksLet.load(std::memory_order_relaxed), turnedOn, lastTurnedOn, turnAsked, turnNoStandIn, turnNoFoe, turnAlready,
 			lastAsker.load(std::memory_order_relaxed),
 			last < ASKS ? PeaceRules::Name(static_cast<Ask>(last)) : std::string_view{ "none" }, lastStandIn.load(std::memory_order_relaxed), lastCalmed, lastCalmedFrom,
 			ghostSet.load(std::memory_order_relaxed), noProcess.load(std::memory_order_relaxed), Bounty(), RemotePlayers::Peace());
