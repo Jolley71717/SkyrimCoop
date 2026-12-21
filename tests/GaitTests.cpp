@@ -192,24 +192,25 @@ TEST("gait: a sneak or sprint the graph does not show is told again, three times
 	CHECK(!watch.Check(false, true, t0 + 10000ms));
 }
 
-TEST("gait: a stand-in stuck in a jump on the ground is landed by the engine's landing action once its controller stands")
+TEST("gait: a stand-in's jump is the engine's, and its fall and landing are the engine's to show")
 {
-	// The rig's (a ride after a coc): the graph stayed in its jump, JumpLandEnd turned away each time, and a mount begun
-	// on it never finished.
-	CHECK(Gait::LandOf(Gait::CONTROLLER_ON_GROUND) == Gait::LandAsk::kAction);
-	CHECK(Gait::LandOf(1) == Gait::LandAsk::kEnd);  // jumping
-	CHECK(Gait::LandOf(2) == Gait::LandAsk::kEnd);  // in the air: still falling, not landed
-	CHECK(Gait::LandOf(5) == Gait::LandAsk::kEnd);  // swimming
+	CHECK(Gait::TellerOf("JumpDirectionalStart") == Gait::Teller::kJump);
+	CHECK(Gait::TellerOf("JumpStandingStart") == Gait::Teller::kJump);
+	for (const auto event : { "JumpFall", "JumpFallDirectional", "JumpLand", "JumpLandDirectional", "JumpLandEnd" }) {
+		CHECK(Gait::TellerOf(event) == Gait::Teller::kEngine);
+	}
+	CHECK(Gait::TellerOf("SneakStart") == Gait::Teller::kGraph);
+	CHECK(Gait::TellerOf("SprintStop") == Gait::Teller::kGraph);
 }
 
 // ---- what else has hold of a stand-in ----
 
-TEST("gait: the engine's step carries a stand-in on its feet only: not seated, not in water, not in the air")
+TEST("gait: the engine's step carries a stand-in on its feet and in the air: not seated, not in water")
 {
 	CHECK(Gait::EngineWalks({}));
 	CHECK(!Gait::EngineWalks({ .seated = true }));
 	CHECK(!Gait::EngineWalks({ .swimming = true }));
-	CHECK(!Gait::EngineWalks({ .inAir = true }));
+	CHECK(Gait::EngineWalks({ .inAir = true }));
 	CHECK(Gait::EngineWalks({ .acting = true }));  // a swing on the move is carried along its path too
 }
 
