@@ -333,6 +333,19 @@ tr_oneshot_alone() {
 	TR_REF=$ref
 }
 
+# tr_open_both <who> <ref>: the bear trap reads armed in both worlds on TRAPS_OPEN_READS reads in a row, a second apart,
+# within TRAPS_OPEN_WAIT s
+TRAPS_OPEN_READS=${TRAPS_OPEN_READS:-2}
+TRAPS_OPEN_WAIT=${TRAPS_OPEN_WAIT:-8}
+tr_open_both() {
+	local t=0 ok=0 o; o=$(other "$1")
+	while [ "$t" -lt "$TRAPS_OPEN_WAIT" ]; do
+		if tr_armed "$1" "$2" && tr_armed "$o" "$2"; then ok=$((ok + 1)); [ "$ok" -ge "$TRAPS_OPEN_READS" ] && return 0; else ok=0; fi
+		sleep 1; t=$((t + 1))
+	done
+	return 1
+}
+
 # tr_bear <who>: that game's player snaps an open bear trap shut (an activation) and sets it open again; the other's
 # reads each within TRAPS_WAIT; neither use goes as a mechanism's
 tr_bear() {
@@ -342,6 +355,12 @@ tr_bear() {
 	local os0
 	s0=$(tr_count "$who" sent); os0=$(tr_count "$o" sent); u0=$(tr_uses "$(dc "$who" refs)" 1); m0=$(tr_uses "$(dc "$o" refs)" 2)
 	tr_approach "$who" "$ref" "$TRAPS_NEAR" || return 1
+	# read it first: a bear trap already gone off (the walk up set it off, in either world) is never dev-activated, or the
+	# "snap" opens it again (9e4870e gate: the host's went off at 03:28:31 as the vm walked up; the vm's activate re-opened it)
+	if ! tr_open_both "$who" "$ref"; then
+		rig_setup state "$who: the bear trap $ref open in both worlds before the snap" "$who: $(tr_ref "$who" "$ref" | cut -c1-140) | $o: $(tr_ref "$o" "$ref" | cut -c1-140)"
+		return 1
+	fi
 	r=$(dc "$who" "traps use $ref")
 	[ "$r" = activated ] || { rig_fault walk "$who: snaps the bear trap $ref shut within reach" "'traps use' replied '$r'"; return 1; }
 	if wait_until 10 tr_spent "$who" "$ref"; then pass "$who: snapped the bear trap $ref shut" "$(tr_ref "$who" "$ref" | cut -c1-160)"
@@ -588,6 +607,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 1; o=$(run 6 tr_bear host)
 	t "bear: snapped, told, shut in the other's, set open, open in the other's, no mechanism use, not told there: passes" "$(verdicts "$o")" "PASS=7 "
 	t "bear: ... the states" "$(get host 0001B001),$(get vm 0001B001)" armed,armed
+	fake 1; o=$(run 6b eval 'eval "_ta() $(declare -f tr_approach | tail -n +2)"; tr_approach() { _ta "$@"; put vm 0001B001 fired; }; tr_bear host')
+	t "bear: gone off in the other's world on the walk up: no snap (it would open it again), a RIG, never FAIL" "$(verdicts "$o" | grep -c FAIL),$(grep -cE '^RIG(FAULT)? +host: the bear trap 0001B001 open in both' <<<"$o"),$(get host 0001B001)" 0,1,armed
+	fake 1; o=$(run 6c eval 'eval "_ta() $(declare -f tr_approach | tail -n +2)"; tr_approach() { _ta "$@"; put host 0001B001 fired; }; tr_bear host')
+	t "bear: gone off in its own world on the walk up: not activated (stays shut), a RIG" "$(grep -cE '^RIG(FAULT)? +host: the bear trap 0001B001 open in both' <<<"$o"),$(get host 0001B001)" 1,fired
 	fake 1; o=$(run 7 tr_bear vm)
 	t "bear: the VM's way passes too" "$(verdicts "$o")" "PASS=7 "
 	fake 0; o=$(run 8 tr_bear host)
