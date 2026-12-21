@@ -63,7 +63,7 @@ pick_once() {
 		[ "$r" = ran ] || { rig_fault input "$w: 30 gold in $who's pockets (console, set-up)" "$r"; return 1; }
 	done
 	sleep 1
-	gait_sneaking "$thief" 1 || { rig_fault input "$thief: sneaks" "the left stick press did not take"; return 1; }
+	gait_sneaking "$thief" 1 || { rig_fault input "$thief: sneaks" "the left stick press did not take ($(gait_why "$thief"))"; return 1; }
 	before=$(dc "$thief" "loot inv $who"); wbefore=$(dc "$watcher" "loot inv $who")
 	r=$(dc "$thief" "use $who")
 	if ! wait_until 5 _loot_menu "$thief" "$who"; then
