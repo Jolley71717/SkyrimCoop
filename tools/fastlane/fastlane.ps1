@@ -685,12 +685,14 @@ try {
 					$src = $t[1]
 					# Lines-Of gives its lines as one object: taken into a variable first, or -Skip would skip them all
 					$all = Lines-Of $src
-					$ls = @($all | Select-Object -Skip $windowFrom[$src])
+					$ls = @($all | Select-Object -Skip ([int]$windowFrom[$src]))
 					$n = @($ls | Where-Object { $_ -match $t[3] }).Count
 					$what = Name-Of $line "$src $($t[2]) /$($t[3])/"
+					# A log with nothing in it in the whole run was not read: no check on it can pass, a none least of all.
+					if (@($all | Where-Object { $_ -match '\S' }).Count -eq 0) { Say 'FAIL' $what "$src has no line at all in this run: nothing was looked at"; continue }
 					switch ($t[2]) {
 						'has' { if ($n -gt 0) { Say 'PASS' $what '' } else { Say 'FAIL' $what "no line matches ($($ls.Count) lines in the step's window)" } }
-						'none' { if ($n -eq 0) { Say 'PASS' $what '' } else { Say 'FAIL' $what "$n lines match, the first: $(@($ls | Where-Object { $_ -match $t[3] })[0])" } }
+						'none' { if ($n -eq 0) { Say 'PASS' $what "none in $(@($ls | Where-Object { $_ -match '\S' }).Count) lines" } else { Say 'FAIL' $what "$n lines match, the first: $(@($ls | Where-Object { $_ -match $t[3] })[0])" } }
 						'count' {
 							$want = [int]$t[5]
 							$ok = switch ($t[4]) { '==' { $n -eq $want } '!=' { $n -ne $want } '<' { $n -lt $want } '<=' { $n -le $want } '>' { $n -gt $want } '>=' { $n -ge $want } }
