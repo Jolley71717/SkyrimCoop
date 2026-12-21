@@ -2755,6 +2755,11 @@ namespace NpcSync
 				const auto step = copy.Look(one.key, seen, ourHit, nextSeq, copy.SeenAlive() || !hostsSave, hostsSave, a_now, healthCounts);
 				switch (step.what) {
 				case CopyHealth::Do::kSend:
+					// Said for the first few and then every 100th (the rig reads them: a hit of ours on a copy has a line).
+					if (healthCounts.sent <= 40 || healthCounts.sent % 100 == 0) {
+						logs::info("NPCs: our hit {} on copy {:08X} of {:08X} sent to its runner (player {}): {:.1f}% of its health, flags {:02X} ({} sent in all)", step.hit.seq,
+							one.id, one.key.id, one.runner, step.hit.share * 100.0f, step.hit.flags, healthCounts.sent);
+					}
 					hits.hits.push_back(step.hit);
 					if (hits.hits.size() >= Protocol::MAX_NPC_HITS) {
 						flush();
@@ -3251,7 +3256,10 @@ namespace NpcSync
 			answer.flags = hit.flags;
 			answersOwed.answers.push_back(answer);
 			hitApplied.insert(hit.key);
-			++counts.hitsApplied;
+			if (++counts.hitsApplied <= 40 || counts.hitsApplied % 100 == 0) {
+				logs::info("NPCs: player {}'s hit {} on {:08X} applied: {:.1f} of {:.1f} health taken, flags {:02X}, {} left ({} applied in all)", a_msg.hitter, hit.seq,
+					hit.key.id, damage, max, hit.flags, HealthOf(actor.get()), counts.hitsApplied);
+			}
 		}
 	}
 

@@ -487,7 +487,16 @@ namespace Riding
 				return "horse none";
 			}
 			const auto base = best->GetActorBase();
-			return std::format("horse id={:08X} base={:08X} loaded={} dist={:.0f} seen={}", best->GetFormID(), base ? base->GetFormID() : 0, bestLoaded ? 1 : 0, bestDistance, seen);
+			// What the engine's mount check reads of it (+6D3720, AE id 38706, from MountActor's +6ABE40): refused when it is
+			// no mount (boolFlags kIsAMount), dead, flying (its fly state), in an interaction already (ExtraInteraction, read
+			// by +6BE200), or getting on or off; and whether another game runs it here (a copy the hook moves).
+			const auto state = best->AsActorState();
+			const auto process = best->GetActorRuntimeData().currentProcess;
+			return std::format("horse id={:08X} base={:08X} loaded={} dist={:.0f} seen={} isMount={} interaction={} fly={} gettingOn={} high={} copy={}", best->GetFormID(),
+				base ? base->GetFormID() : 0, bestLoaded ? 1 : 0, bestDistance, seen, best->IsAMount() ? 1 : 0, best->extraList.HasType(RE::ExtraDataType::kInteraction) ? 1 : 0,
+				state ? static_cast<int>(std::to_underlying(state->GetFlyState())) : -1,
+				best->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount) ? 1 : 0, process && process->InHighProcess() ? 1 : 0,
+				NpcSync::OthersCopy(best) ? 1 : 0);
 		}
 
 		// `ride off <id>`: an NPC this game runs gets off its mount (set-up for the rig's NPC rider leg: the console has no
