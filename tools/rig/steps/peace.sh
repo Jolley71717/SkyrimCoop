@@ -356,6 +356,12 @@ peace_foe() {
 	# runner's turnAsked= up. A wolf on the stand-in with no such hit (its own pick) is a WARN: the path not exercised.
 	local hs0 ta0 aimed landed=0 self=0 k
 	hs0=$(field hitsSent "$(dc "$o" npcs)"); ta0=$(field turnAsked "$c0")
+	# A wolf already on the stand-in before any cast (its own pick, gate030y peace2) is pointed at the runner's player first
+	# (console startcombat, set-up), so the casts can show our turn
+	if pc_on_standin "$g" "$wid"; then
+		dc "$g" "console $wid.startcombat player" >/dev/null; sleep 2
+		say "peace foe: the $g's wolf $wid picked the $o's stand-in before any cast: pointed at the $g's player from the console (set-up); on the stand-in now: $(pc_on_standin "$g" "$wid" && echo yes || echo no)"
+	fi
 	for ((i = 1; i <= PEACE_FOE_CASTS; i++)); do
 		if pc_on_standin "$g" "$wid"; then on=1; [ "$cast" = 0 ] && self=1; break; fi
 		aimed=0
