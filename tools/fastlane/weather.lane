@@ -35,7 +35,8 @@ expect engine 14 skyOverride == $OURS 10 -- held against our climate
 step our-spells
 need game
 set OPENED 'clock' 'magicWindows=([0-9]+)'
-dev console player.cast 00012FD3 player instant
+dev console player.cast 0002F3B8 player instant -- Fast Healing
+expect reply '^ran'
 wait 7
 dev clock
 expect reply 'magicWindows=(?!$OPENED\b)[1-9]' -- the heal took hold: the watch looked at the sky
@@ -57,7 +58,12 @@ expect bot:owner count 'weather asked' == 1 -- asked once
 step storm-call
 need game
 dev console player.cast 0001860A player instant
-wait until bot:owner 'weather asked by player [0-9]+ [0-9A-F]{8} (held|once)' 15 -- Storm Call: its storm asked of the clock's owner
-log RAIN bot:owner 'weather asked by player [0-9]+ ([0-9A-F]{8}) (?:held|once)'
+# its script (magicSetWeatherScript) sets the weather for after the storm first, not held, then the storm, held
+wait until bot:owner 'weather asked by player [0-9]+ [0-9A-F]{8} once' 15 -- Storm Call: the weather to come after it
+log AFTER bot:owner 'weather asked by player [0-9]+ ([0-9A-F]{8}) once'
+wait until bot:owner 'weather asked by player [0-9]+ [0-9A-F]{8} held' 15 -- and its storm, held
+log RAIN bot:owner 'weather asked by player [0-9]+ ([0-9A-F]{8}) held'
 expect engine 14 skyWeather == $RAIN 60 -- our sky is the storm (engine state)
 dev console player.dispelallspells
+wait until bot:owner 'weather let go by player' 15 -- it ends: the owner is told
+expect engine 14 skyWeather == $AFTER 60 -- and the session's sky is the one it left (engine state)
