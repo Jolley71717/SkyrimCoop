@@ -94,13 +94,18 @@ namespace RideRules
 	// A boarding rider is left to the engine as a seated one is (not placed where its friend is): its friend in the saddle
 	// is about 128 u above the ground, and a stand-in put there falls, is in a jump when the next try comes, and is put up
 	// there again each time the movement drive finds it below its path (the f6 run: 15 s of that after a save re-made it).
+	// A rider or mount that loses its readiness in a round (its 3D gone, or not had for READY_AFTER again) is tried no
+	// more in it, is not boarding (nothing the engine can get on), and its round still ends ROUND_LENGTH after it began:
+	// a round once waited for readiness before its console's try and its end, so a rider that lost it after the round's
+	// activate stayed boarding with one round and nothing tried for good (the 9e4870e gate's and gate030o's ride: rounds=1
+	// tried=activate busy=0, no console, no give-up).
 	class Seat
 	{
 	public:
 		Act Step(const SeatFacts& a_facts, Clock::time_point a_now)
 		{
 			const auto act = Next(a_facts, a_now);
-			boarding = a_facts.wanted && !seated && !givenUp && (a_facts.busy || roundStart.has_value());
+			boarding = a_facts.wanted && !seated && !givenUp && (a_facts.busy || (roundStart.has_value() && a_facts.ready));
 			return act;
 		}
 
@@ -111,6 +116,7 @@ namespace RideRules
 		[[nodiscard]] Act  LastTried() const { return tried; }
 		[[nodiscard]] Act  SeatedBy() const { return seatedBy; }  // the last try before it was seen seated (none: it was on already)
 		[[nodiscard]] std::uint32_t Dismounts() const { return dismounts; }
+		[[nodiscard]] std::uint32_t UnreadyRounds() const { return unreadyRounds; }  // rounds in which rider or mount lost readiness
 
 	private:
 		Act Next(const SeatFacts& a_facts, Clock::time_point a_now)
@@ -142,19 +148,22 @@ namespace RideRules
 				return Act::kNone;
 			}
 			seatedSince.reset();
-			if (!a_facts.ready || a_facts.busy || givenUp) {
+			if (a_facts.busy || givenUp) {
 				return Act::kNone;
 			}
 			if (!roundStart) {
-				if (nextRound && a_now < *nextRound) {
+				if (!a_facts.ready || (nextRound && a_now < *nextRound)) {
 					return Act::kNone;
 				}
 				roundStart = a_now;
 				step = 1;
+				unreadyInRound = false;
 				return Tried(Act::kActivate);
 			}
 			const auto in = a_now - *roundStart;
-			if (step == 1 && in >= CONSOLE_AFTER) {
+			if (!a_facts.ready) {
+				unreadyInRound = true;
+			} else if (step == 1 && in >= CONSOLE_AFTER && in < ROUND_LENGTH) {
 				step = 2;
 				return Tried(Act::kConsole);
 			}
@@ -162,6 +171,8 @@ namespace RideRules
 				roundStart.reset();
 				step = 0;
 				++rounds;
+				unreadyRounds += unreadyInRound ? 1 : 0;
+				unreadyInRound = false;
 				if (rounds >= MAX_ROUNDS) {
 					givenUp = true;
 				} else {
@@ -195,6 +206,8 @@ namespace RideRules
 		Act                              tried = Act::kNone;
 		Act                              seatedBy = Act::kNone;
 		std::uint32_t                    dismounts = 0;
+		bool                             unreadyInRound = false;
+		std::uint32_t                    unreadyRounds = 0;
 	};
 
 	// A seated rider far from its saddle: SADDLE_FAR from its mount for SADDLE_HOLD_AFTER, it is finished onto it by the

@@ -39,6 +39,7 @@ namespace Riding
 			bool                             engineOn = false;
 			bool                             onOther = false;
 			bool                             busy = false;
+			bool                             ready = false;  // rider and mount ready for a try, last looked (`ride`: ready=)
 			float                            gap = -1.0f;  // the rider's distance from its mount while seated
 			float                            mountX = 0.0f;  // where the mount is here, last looked (the rig sees it go)
 			float                            mountY = 0.0f;
@@ -292,6 +293,7 @@ namespace Riding
 			a_wanted.mountActor = mount ? mount->GetFormID() : 0;
 			if (!rider) {
 				a_wanted.readySince.reset();
+				a_wanted.ready = false;
 				a_wanted.engineOn = false;
 				a_wanted.gap = -1.0f;
 				return;
@@ -306,6 +308,14 @@ namespace Riding
 			RideRules::SeatFacts facts;
 			facts.wanted = mount != nullptr;
 			facts.ready = ready && a_now - *a_wanted.readySince >= RideRules::READY_AFTER;
+			// Readiness lost by a rider boarding (in a round, its activate tried): said once, with which part was lost. Its
+			// round ends all the same (RideRules::Seat).
+			if (a_wanted.seat.Boarding() && !ready && a_wanted.ready) {
+				logs::info("Riding: {} lost its readiness while boarding {} ({:08X}): rider 3D={} dead={}, mount 3D={} dead={}", RiderText(a_rider),
+					KeyText(a_wanted.mount), mount ? mount->GetFormID() : 0, rider->Is3DLoaded() ? 1 : 0, rider->IsDead() ? 1 : 0,
+					mount && mount->Is3DLoaded() ? 1 : 0, mount && mount->IsDead() ? 1 : 0);
+			}
+			a_wanted.ready = facts.ready;
 			facts.onWanted = on && mount && on.get() == mount.get();
 			facts.onOther = on && !facts.onWanted && facts.wanted;
 			if (on && !facts.wanted) {
@@ -766,9 +776,10 @@ namespace Riding
 			}
 		}
 		for (const auto& [rider, want] : wanted) {
-			out += std::format(" | rider {} on={} mount={} mountHere={:08X} riderHere={:08X} engineOn={} onOther={} busy={} seated={} boarding={} rounds={} tried={} seatedBy={} givenUp={} gap={:.0f} quicks={} holds={} dismounts={} sender={} handover={} heard={} mx={:.0f} my={:.0f}",
+			out += std::format(" | rider {} on={} mount={} mountHere={:08X} riderHere={:08X} engineOn={} onOther={} busy={} seated={} boarding={} rounds={} tried={} seatedBy={} givenUp={} ready={} unreadyRounds={} gap={:.0f} quicks={} holds={} dismounts={} sender={} handover={} heard={} mx={:.0f} my={:.0f}",
 				RiderText(rider), want.on ? 1 : 0, KeyText(want.mount), want.mountActor, want.riderActor, want.engineOn ? 1 : 0, want.onOther ? 1 : 0, want.busy ? 1 : 0,
 				want.seat.Seated() ? 1 : 0, want.seat.Boarding() ? 1 : 0, want.seat.Rounds(), RideRules::ActName(want.seat.LastTried()), RideRules::ActName(want.seat.SeatedBy()), want.seat.GivenUp() ? 1 : 0,
+				want.ready ? 1 : 0, want.seat.UnreadyRounds(),
 				want.gap, want.saddle.Quicks(), want.saddle.Holds(), want.seat.Dismounts(), want.sender, want.held ? 1 : 0, want.heard, want.mountX, want.mountY);
 		}
 		out += std::format(" | rides sent={} heard={} notBelieved={} lacked={} activates={} consoles={} quicks={} dismounts={} holds={} releases={} handedToUs={} leaveDismounts={} leaveStuck={} lostDismounts={} lostCannot={}", counts.sent, counts.heard,

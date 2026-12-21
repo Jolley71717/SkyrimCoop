@@ -384,6 +384,52 @@ TEST("ride seat: seated once the engine has it on its mount, by whichever try it
 	CHECK(already.SeatedBy() == Act::kNone);
 }
 
+TEST("ride seat: readiness lost in a round after its activate: not boarding, nothing tried, the round still ends; the next round and the give-up come")
+{
+	RideRules::Seat      seat;
+	auto                 t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true };
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+	CHECK(seat.Boarding());
+	facts.ready = false;  // the rider's or the mount's 3D gone (or not had READY_AFTER again) after the activate
+	CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+	CHECK(!seat.Boarding());  // nothing the engine can get on: its friend's place
+	CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kNone);  // no console while not ready
+	CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+	CHECK(seat.Rounds() == 1);  // the round ended all the same (it once stalled here for good)
+	CHECK(seat.UnreadyRounds() == 1u);
+	CHECK(seat.Step(facts, t + 1h) == Act::kNone);  // no new round while not ready
+	CHECK(!seat.Boarding());
+	facts.ready = true;
+	t += 1h;
+	CHECK(seat.Step(facts, t) == Act::kActivate);  // round 2
+	CHECK(seat.Boarding());
+	// Ready again within the round: the console's try still comes.
+	facts.ready = false;
+	CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+	facts.ready = true;
+	CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER + 1s) == Act::kConsole);
+	CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+	CHECK(seat.Rounds() == 2);
+	CHECK(seat.UnreadyRounds() == 2u);
+	t += RideRules::ROUND_LENGTH + RideRules::ROUND_GAP;
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+	CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kConsole);
+	CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+	CHECK(seat.GivenUp());
+	CHECK(seat.UnreadyRounds() == 2u);
+	// Not ready all through a round past its console time: the round ends with no console (none late after its end).
+	RideRules::Seat late;
+	facts.ready = true;
+	CHECK(late.Step(facts, t) == Act::kActivate);
+	facts.ready = false;
+	CHECK(late.Step(facts, t + 1s) == Act::kNone);
+	facts.ready = true;
+	CHECK(late.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+	CHECK(late.Rounds() == 1);
+	CHECK(late.LastTried() == Act::kActivate);
+}
+
 TEST("ride seat: boarding (left to the engine, not placed at its friend's saddle) while a round is tried or the engine gets it on; not between rounds, seated or given up")
 {
 	RideRules::Seat      seat;
