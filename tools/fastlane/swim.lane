@@ -34,8 +34,8 @@ expect engine $COPY swimming == 1 10 -- its swimming bit on (ActorState)
 expect engine $COPY charState == 5 10 -- its controller swimming (engine state)
 expect engine $COPY driver == placed 5 -- placed by us each frame, as a swimmer is
 expect engine $COPY submerged >= 0.5 5 -- mostly under the surface, not standing on the river bed or floating above it
-wait 5
-expect engine $COPY charState == 5 -- still swimming 5 s on, back and forth
+expect rules $COPY body 8 -- its body only does what the Body spec allows (specs/tla/BodyTable.tla): the swim bit and the controller agree
+expect engine $COPY charState == 5 -- still swimming 8 s on, back and forth
 expect engine $COPY swimming == 1
 
 step out

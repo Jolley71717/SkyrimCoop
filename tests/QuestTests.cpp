@@ -1168,6 +1168,32 @@ TEST("quest snapshot: quest by quest, stages ascending and once each, then the o
 	CHECK(out == want);
 }
 
+TEST("quest end: the engine marks a failed quest completed too, and it is said as failed, never as completed")
+{
+	using QuestRules::QuestRead;
+	CHECK(QuestRules::ObjectivesAndEnd(QuestRead{ .questId = 0x10, .completed = true, .failed = true }) == std::vector<QuestEntry>{ Failed(0x10) });
+	CHECK(QuestRules::ObjectivesAndEnd(QuestRead{ .questId = 0x10, .failed = true }) == std::vector<QuestEntry>{ Failed(0x10) });
+	CHECK(QuestRules::ObjectivesAndEnd(QuestRead{ .questId = 0x10, .completed = true }) == std::vector<QuestEntry>{ Completed(0x10) });
+	CHECK(QuestRules::ObjectivesAndEnd(QuestRead{ .questId = 0x10 }).empty());
+
+	// One failed here from the session's word is not said back: the end the poll reads is the one the word holds.
+	QuestRules::View view;
+	view.Heard(Failed(0x10), false);
+	for (const auto& entry : QuestRules::ObjectivesAndEnd(QuestRead{ .questId = 0x10, .completed = true, .failed = true })) {
+		CHECK(!view.Offer(entry));
+	}
+}
+
+TEST("quest failed: a friend's failing now shows the game's notice; the session's past does not; one ended here is kept")
+{
+	using QuestRules::FailWay;
+	CHECK(QuestRules::HowToFail(false, false, 2) == FailWay::kTold);
+	CHECK(QuestRules::HowToFail(false, false, 0) == FailWay::kQuiet);
+	CHECK(QuestRules::HowToFail(true, false, 2) == FailWay::kKept);
+	CHECK(QuestRules::HowToFail(true, true, 0) == FailWay::kKept);
+	CHECK(QuestRules::HowToFail(false, true, 2) == FailWay::kKept);
+}
+
 // ---- the server ---------------------------------------------------------------------------------------------------
 
 TEST("server: a quest's news goes to every game, its reporter's too; what it had goes back to the reporter alone, answered")

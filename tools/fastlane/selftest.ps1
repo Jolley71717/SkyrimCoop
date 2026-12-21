@@ -4,7 +4,8 @@
 # stand-in, a horse by name:), `lookat`, `pickinfo`, `console`, `swim find`, `ride order` and `standins`. Its stand-in's
 # fields are set from the lane itself with `dev 'fake set <field> <value>'`, its 3D's walk with `dev 'fake smooth
 # good|back|still'` (each describe moves it 10 units on, or now and then 30 back) and whether lookat brings the
-# crosshair on with `dev 'fake aim on|off'`.
+# crosshair on with `dev 'fake aim on|off'`. `dev 'fake body <ms>:<field>=<value>,...;<ms>:...'` plays fields over time from
+# its first describe on (gone=1: no such reference), a describe answered each `fake pace <ms>`.
 # The server and the bot are the real ones (build them first: xmake build -j 4 SkyrimCoopServer SkyrimCoopBot).
 #
 #   tools\fastlane\selftest.ps1 [-Mode releasedbg]
@@ -35,6 +36,9 @@ public class FakeSkyrimGame
 	int looks;
 	string smooth = "good";
 	int reads;
+	string[] body = null;
+	int pace = 0;
+	System.Diagnostics.Stopwatch played;
 	double x3d = 1000, y3d = 2000;
 	public Dictionary<string, string> standIn = new Dictionary<string, string>();
 	public List<string> heard = new List<string>();
@@ -90,6 +94,16 @@ public class FakeSkyrimGame
 		reads++;
 		if (smooth == "good") { y3d += 10; }
 		else if (smooth == "back") { y3d += (reads % 4 == 0) ? -30 : 10; }
+		if (pace > 0) { Thread.Sleep(pace); }
+		if (body != null) {
+			if (played == null) { played = System.Diagnostics.Stopwatch.StartNew(); }
+			foreach (var at in body) {
+				var cut = at.IndexOf(':');
+				if (played.ElapsedMilliseconds < int.Parse(at.Substring(0, cut))) { break; }
+				foreach (var set in at.Substring(cut + 1).Split(',')) { var kv = set.Split('='); standIn[kv[0]] = kv[1]; }
+			}
+			if (standIn.ContainsKey("gone") && standIn["gone"] == "1") { return "what=standin found=0"; }
+		}
 		var sb = new StringBuilder("what=standin found=1 id=FF000801 x=" + F(x3d) + " y=" + F(y3d) + " z=0.0 3dx=" + F(x3d) + " 3dy=" + F(y3d) + " 3dz=0.0");
 		foreach (var kv in standIn) { sb.Append(" " + kv.Key + "=" + kv.Value); }
 		return sb.ToString();
@@ -120,6 +134,8 @@ public class FakeSkyrimGame
 			return "error: usage: log [path | flush]";
 		case "fake":
 			if (w.Length == 4 && w[1] == "set") { standIn[w[2]] = w[3]; return "set"; }
+			if (w.Length == 3 && w[1] == "body") { body = w[2] == "off" ? null : w[2].Split(';'); played = null; standIn.Remove("gone"); return "body"; }
+			if (w.Length == 3 && w[1] == "pace") { pace = int.Parse(w[2]); return "pace " + pace; }
 			if (w.Length == 3 && w[1] == "smooth") { smooth = w[2]; return "smooth " + smooth; }
 			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
@@ -320,6 +336,74 @@ set NOPE 'describe name:nobody' 'id=([0-9A-F]{8})' -- no one by that name
 expect engine `$NOPE 3d == 1 -- uses it
 "@
 	Test-Case 'a set that finds nothing: FAIL, exit 1, the rest of the step not run' @($missing) 1 @('FAIL.*no one by that name', 'a value could not be read') @('PASS.*uses it')
+
+	# expect rules: samples of the faked stand-in judged by the Body spec's table.
+	$whole = 'charState=0,wantState=11,inJumpState=0,swimming=0,sit=0,mounted=0,driver=engine,stepBy=ours,placedAge=none,reserved=none,gettingOnOff=0'
+	$rulesPass = Write-Lane 'rules-pass' @"
+title a body the table allows: a jump of the engine's own, and one snap
+step one
+need game
+dev 'fake pace 15'
+dev 'fake body 0:$whole;300:charState=1,inJumpState=1;330:charState=2;900:charState=0;1500:inJumpState=0'
+expect rules FF000801 body 2 -- the engine's jump
+dev 'fake body 0:$whole'
+expect rules FF000801 body 1 skip 'placed on land' skip 'step of the sit state' -- with two rules skipped
+step two
+dev 'fake body 0:driver=engine'
+"@
+	Test-Case 'expect rules, a body the table allows: PASS, the samples counted, each skipped rule said' @($rulesPass) 0 @('PASS +the engine''s jump: [0-9]+ samples in 2 s\s', 'skipped by the lane, not judged: placed on land', 'skipped by the lane, not judged: step of the sit state', 'PASS +with two rules skipped: .*SKIPPED: placed on land, step of the sit state') @('  FAIL  ', 'not judged \(the samples')
+
+	$rulesBad = Write-Lane 'rules-bad' @"
+title a planted fault: placed by us while its controller stands, then falls beside the placing
+step one
+need game
+dev 'fake pace 15'
+dev 'fake body 0:$whole;500:driver=placed,stepBy=ai,placedAge=1,inJumpState=1;800:charState=2;1200:charState=0,driver=engine'
+expect rules FF000801 body 2 -- the planted fault
+dev 'fake body 0:$whole;500:sit=3'
+expect rules FF000801 body 1 -- seated at once
+dev 'fake body 0:$whole;500:driver=placed,stepBy=ai,placedAge=1;900:driver=engine'
+expect rules FF000801 body 1 skip 'placed on land' -- the same with its rule skipped
+"@
+	Test-Case 'expect rules, a planted fault: FAIL, exit 1, with the rule, the time and the values before and after' @($rulesBad, '-KeepLogs') 1 @(
+		'FAIL +the planted fault: placed on land: held for [0-9]+ ms.*began at 00\.[5-6][0-9]+.*before: 00\.[4-5][0-9]+ .*driver=engine.*first refused: 00\.[5-6][0-9]+ .*driver=placed.*samples in .*samples-01-one-body\.txt',
+		'FAIL +seated at once: step of the sit state: none to sat', 'PASS +the same with its rule skipped: .*SKIPPED: placed on land')
+
+	$rulesNone = Write-Lane 'rules-none' @"
+title nothing to judge is never a pass
+step one
+need game
+dev 'fake pace 15'
+expect rules 00ABCDEF body 1 -- no such reference
+dev 'fake body 0:$whole;400:gone=1'
+expect rules FF000801 body 2 -- gone midway
+dev 'fake body 0:$whole;400:gone=1;1200:gone=0'
+expect rules FF000801 body 2 -- gone for a while
+dev 'fake body 0:$whole'
+dev 'fake pace 250'
+expect rules FF000801 body 3 -- a slow channel
+"@
+	Test-Case 'expect rules, no samples, a hole in them, too few a second: each a FAIL that says so' @($rulesNone) 1 @(
+		'FAIL +no such reference: no samples in [0-9]+ readings', 'FAIL +gone midway: too sparse to judge: no sample for the last', 'FAIL +gone for a while: too sparse to judge: [0-9]+ ms with no sample from',
+		'FAIL +a slow channel: too sparse to judge: half the samples are') @('  PASS  ')
+
+	$rulesLack = Write-Lane 'rules-lack' @"
+title a field describe lacks is said
+step one
+need game
+dev 'fake pace 15'
+dev 'fake body 0:$whole,sit=none,swimming=none'
+expect rules FF000801 body 1 -- a body with fields missing
+"@
+	Test-Case 'expect rules, fields missing: PASS that names the rules not judged' @($rulesLack) 0 @('not judged \(the samples lack a field\): ', 'PASS +a body with fields missing: [0-9]+ samples.*not judged: swim bit alone, swim state alone, .*step of the sit state')
+
+	Test-Case 'expect rules with no game: SKIP' @($rulesPass) 0 @('SKIP') @('  FAIL  ', '  PASS  ') $nothing
+
+	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
+			@('a skip with no rule', 'expect rules 14 body skip', 'expect rules wants'), @('no table', 'expect rules 14', 'expect rules wants'))) {
+		$bad = Write-Lane 'rules-unread' "title one that does not read`nstep one`n$($case[1])"
+		Test-Case "expect rules, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @($case[2], 'does not read')
+	}
 } finally {
 	$game.Stop()
 	Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue

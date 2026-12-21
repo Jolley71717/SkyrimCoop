@@ -42,6 +42,7 @@ player's place is Riverwood's bridge in Tamriel.
 |---|---|
 | `expect engine <ref> <field> ...` | `describe <ref>`: one `key=value` word a field |
 | `expect smooth <ref> ...` | `describe <ref>` as fast as it answers, its `3dx` `3dy` |
+| `expect rules <ref> <table> ...` | `describe <ref>` as fast as it answers, all its fields ([below](#expect-rules-a-bodys-states-against-a-table)) |
 | `aim <ref> [tries]` | `lookat <ref> aim` (the virtual pad turns the view), then `pickinfo <ref>` until its `target=` is the ref; `lookat stop` after |
 | `press <ref> <command...>` | `pickinfo <ref>`: the command only when the crosshair is on the ref |
 | the game's log | `log path` once, `log flush` before each read |
@@ -89,23 +90,35 @@ each hook ran on, as name:main/other/beside our tick (docs/DESIGN.md, "Which thr
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
 
-## Proposed: `expect trace`
-
-Not in the runner: the lane format is shared with F4Multiplayer, so both projects have to agree on it first.
+## `expect rules`: a body's states against a table
 
 ```
-expect trace <ref> body [seconds] [skip <rule>[, <rule>]]
-expect trace $COPY body 10
-expect trace name:lydia body 10 skip placed on land
+expect rules <ref> <table> [seconds] [skip <rule>]...
+expect rules $COPY body 10
+expect rules name:lydia body 10 skip 'placed on land'
 ```
 
-The runner samples `describe <ref>` as fast as it answers for that long (10 s unless said), as `expect smooth` does, and
-writes a line a sample: the time, then the fields. It hands the file to the project's checker for `body` (here
-`tools/tla/tracecheck.ps1`), and reads the exit code and the last line: 0 is PASS, 1 is FAIL with that line (the first
-sample not allowed, and why), 2 is FAIL as unreadable. The recording is kept beside the lane's log on a FAIL. The rules
-that could not be judged are printed, never counted as passed. `body` names the table, so another can be added. A project
-with no checker for the name answers SKIP. It only sees what happens while it samples, so the bot must already be doing
-the thing: put it after the `waitfor` that sees the friend move.
+The runner reads `describe <ref>` for that long (10 s unless said), one at a time as fast as the dev channel answers. Each
+is run by the game's next tick, so that is once a frame at most. Nothing else of the lane runs meanwhile; the bot goes on.
+The samples are kept in the run's folder (`samples-NN-<step>-<table>.txt`, a time and `describe`'s answer a line), which
+stays on a FAIL or with `-KeepLogs`.
+
+- **Table**: a word the runner looks up (`$RULE_TABLES` in `fastlane.ps1`). `body` is `specs/tla/BodyTable.tla`, judged by
+  `tools/tla/tracecheck.ps1`. Another table needs an entry there and a check with the same answers, no new format.
+- **Skip**: one rule by its name, quoted when it has blanks; may repeat. `tools\tla\tracecheck.ps1 -Rules` lists them. A
+  copy of an NPC is placed by us every frame, so it needs `skip 'placed on land'`.
+- `-Check` refuses a lane that names a table or a rule there is not.
+
+| Result | When | What it says |
+|---|---|---|
+| PASS | every sample is allowed | the number of samples, each rule skipped, each rule not judged as `describe` lacked its field |
+| FAIL | the table refuses a sample | the rule, the time of the first one refused, the values in the sample before it and in it |
+| FAIL | no samples | how many readings, and the last answer |
+| FAIL | samples too sparse to judge | the hole (more than 500 ms, at the end too), or how far apart half of them are (more than 100 ms) |
+| SKIP | no game | |
+
+It judges what happens while it samples: put it after the check that sees the friend do the thing. A pass says the body
+did nothing the table forbids, not that it did the thing.
 
 ## Gaps
 

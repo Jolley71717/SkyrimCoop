@@ -35,6 +35,8 @@ and ask.
 - Every edit, build and merge happens in its own git worktree, not in the main checkout. A fresh worktree needs
   `git submodule update --init` before it builds (not `--recursive`: the library's own submodule is only for Skyrim
   VR, which this project does not build for).
+- Every text file is LF, on Windows too (CONTRIBUTING.md, "Line endings"). From Windows PowerShell, write files with
+  `` `n `` and `-NoNewline`: its `Set-Content` and `Out-File` end lines with CRLF.
 - Whoever makes a git worktree removes it once its branch is merged (`git worktree remove <path>`, then
   `git branch -d <branch>`). Each holds a build of a few GB. Never remove one with uncommitted changes, untracked
   source files or unmerged commits: report it instead.

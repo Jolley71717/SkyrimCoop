@@ -28,6 +28,12 @@ if git diff --cached --name-only | grep -q -i -E -f "$patterns"; then
 	echo "pre-commit: a staged file name contains a private string" >&2
 	fail=1
 fi
+# Every text file is LF, and .gitattributes keeps its rule (tools/lint-line-endings.sh; it prints what it found).
+if [ -f tools/lint-line-endings.sh ] && ! line_ends=$(bash tools/lint-line-endings.sh 2>&1); then
+	echo "$line_ends" >&2
+	echo "pre-commit: tools/lint-line-endings.sh refused the staged changes (above)" >&2
+	fail=1
+fi
 # New direct writes to the game's state in src/game need their reason and +RVA (tools/lint-engine-direct.sh).
 if [ -f tools/lint-engine-direct.sh ] && ! bash tools/lint-engine-direct.sh --staged; then
 	echo "pre-commit: tools/lint-engine-direct.sh refused the staged changes (above)" >&2

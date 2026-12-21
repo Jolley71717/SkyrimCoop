@@ -63,7 +63,7 @@ build/windows/x64/releasedbg/SkyrimCoopTests.exe Protocol   # only tests whose n
 
 | Workflow | When | What |
 | --- | --- | --- |
-| `tests.yml` | every pull request into `main`; the repository owner's pushes to `main`, and to a branch with no open pull request | Linux: builds the game-free targets with line coverage (`tools/coverage.sh`), runs the unit tests, the rig harness self-test, the engine-direct lint (`tools/lint-engine-direct.sh`) and the thread lint (`tools/lint-threads.sh`), and puts the coverage in the run's summary and in one comment on the pull request, kept up to date, with the change against `main` |
+| `tests.yml` | every pull request into `main`; the repository owner's pushes to `main`, and to a branch with no open pull request | Linux: builds the game-free targets with line coverage (`tools/coverage.sh`), runs the unit tests, the rig harness self-test, the line-ending lint (`tools/lint-line-endings.sh`), the engine-direct lint (`tools/lint-engine-direct.sh`) and the thread lint (`tools/lint-threads.sh`), and puts the coverage in the run's summary and in one comment on the pull request, kept up to date, with the change against `main` |
 | `build.yml` | the repository owner's pushes to a branch, and by hand | Windows: builds everything, the plugin included, and runs the unit tests |
 | `vet.yml` | by hand, for an outside pull request | reads and builds the pull request's code on a throwaway machine and reports what it found |
 | `review-label.yml`, `vet-label.yml` | pull request events | keep the `reviewed` and `vetted` labels honest: a new commit removes them |
@@ -151,6 +151,10 @@ Pin CommonLibSSE-NG to a commit that is not one of its release tags. On GitHub's
 The Steamworks SDK is not a dependency: it is not open source, and its terms do not fit a GPL repository. The plugin declares the few functions it calls by hand (`src/steam/SteamApi.h`) and finds them at run time in the Steam library the game itself loaded. Never add the SDK's headers or `steam_api64.dll` to the repository.
 
 Code from other multiplayer mods is not copied in, whatever their license says, without the maintainer deciding it first: [docs/PRIOR-ART.md](docs/PRIOR-ART.md). Code from [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer), the sister project under the same license, is carried over freely; [docs/PORTING.md](docs/PORTING.md) keeps track.
+
+## Line endings
+
+Every text file is LF, in the repository and in your working folder, on Windows too (`.gitattributes`, `.editorconfig`). `tools/lint-line-endings.sh` checks it in the pre-commit hook and in the Linux tests. Windows PowerShell's `Set-Content` and `Out-File` end lines with CRLF: join the lines with `` `n `` and write them with `-NoNewline`. A checkout made before this rule is brought to it, uncommitted work and all, with `bash tools/fix-line-endings.sh`. The release zip's text files get CRLF from `tools/package.ps1`.
 
 ## No personal data
 

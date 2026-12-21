@@ -31,6 +31,7 @@ expect engine $HORSE rider ~ '^standin:' 5 -- that horse, its rider the stand-in
 step ride
 need game
 wait 5
+expect rules $COPY body 5 -- its body only does what the Body spec allows (specs/tla/BodyTable.tla)
 expect engine $COPY mounted == 1 -- still on it while the friend rides
 expect engine $COPY driver != engine -- the engine does not walk a rider (it is carried, or placed)
 expect engine $HORSE rider ~ '^standin:'

@@ -805,6 +805,17 @@ TEST("talk rules: a line near us shows over its speaker as the game's own settin
 	CHECK(HowToShow(Where{ std::numeric_limits<float>::quiet_NaN(), 1.0f }, true, false) == Show::kFar);
 }
 
+TEST("talk rules: a friend's line is taken down by the engine's call only when it is up, its speaker here and saying nothing of its own; at the session's end always")
+{
+	using TalkRules::TakesDown;
+	CHECK(TakesDown(true, true, false, false));
+	CHECK(!TakesDown(true, true, true, false));  // the engine takes both as the speaker's own line ends
+	CHECK(TakesDown(true, true, true, true));
+	CHECK(!TakesDown(true, false, false, false));  // taken already: the speaker's lines up since are not ours
+	CHECK(!TakesDown(true, false, true, true));
+	CHECK(!TakesDown(false, true, false, true));  // no speaker to name: the engine drops its lines itself
+}
+
 TEST("talk rules: a line's end cuts its sound only when much of it is left, or its length is not known")
 {
 	const auto t0 = std::chrono::steady_clock::now();
