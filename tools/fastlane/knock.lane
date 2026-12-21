@@ -46,6 +46,8 @@ set NPC 'describe name:lydia' 'id=([0-9A-F]{8})' -- the NPC
 expect engine $NPC 3d == 1 10 -- drawn
 dev 'knocks paralyze $NPC on' -- paralysed as a friend's game asks it
 expect reply 'paralysis=1.0 knock=[1-9]' -- down in the same call, with no wait for the value alone
+expect engine $NPC paralysis > 0 1 -- its value is up
+expect engine $NPC knock != 0 1 -- and it is knocked down
 expect engine $NPC paralyzed == 1 1 -- the engine's own bit
 expect engine $NPC headUp < 50 4 -- lying
 dev 'knocks paralyze $NPC off' -- its end
