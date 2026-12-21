@@ -1,0 +1,122 @@
+# How the soak judges what it read (tools/fastlane/soak.ps1 dot-sources it): plain functions on numbers, no game, no clock.
+# tools/fastlane/soak-selftest.ps1 tests each. The bounds are here, with where each comes from.
+
+$SOAK_LIMITS = @{
+	# One frame, outside the loads the soak itself asks for. A frame this long is a hitch every player notices.
+	FrameMs = 1000
+	# A load the soak asked for (coc, fast travel, a save) that has not ended by now is a hang.
+	LoadSeconds = 90
+	# No answer from the game's main thread for this long, outside a load, is a hang (the channel itself gives up at 12 s).
+	HangSeconds = 15
+	# Everything that must be back at nothing once the friends are gone has this long to get there.
+	SettleSeconds = 30
+	# Growth from one quiet point to the next, by the middle slope (Get-Slope), after the warm-up.
+	PrivateMBPerMinute = 40
+	HandlesPerMinute = 30
+	ServerMBPerMinute = 2
+	SaveKBPerSave = 200
+	# The average frame at the last third of the quiet points against the first third.
+	FrameCreep = 1.3
+	# The same warning (its numbers left out) this many times in one minute of the run is a loop that spams.
+	WarningsPerMinute = 30
+	# Quiet points a slope is judged on, after the warm-up ones left out: with fewer it is only shown.
+	TrendPoints = 5
+	WarmUp = 2
+}
+
+# The friends of each cycle and the order of the actions, all from the seed: a deck of every action, shuffled and dealt,
+# shuffled again when it runs out, so each comes up as often as any other and none waits longer than two decks.
+function New-SoakPlan([int]$seed, [string[]]$actions, [int]$cycles, [int]$perCycle, [int]$mostFriends) {
+	$rng = New-Object Random($seed)
+	$deck = New-Object System.Collections.Generic.Queue[string]
+	$plan = @()
+	for ($c = 0; $c -lt $cycles; $c++) {
+		$dealt = @()
+		while ($dealt.Count -lt $perCycle) {
+			if ($deck.Count -eq 0) {
+				$left = New-Object System.Collections.Generic.List[string] (, $actions)
+				while ($left.Count) { $i = $rng.Next($left.Count); $deck.Enqueue($left[$i]); $left.RemoveAt($i) }
+			}
+			$dealt += $deck.Dequeue()
+		}
+		# the first cycle is a full house (every place on the server taken), the others from two friends up
+		$friends = if ($c -eq 0) { $mostFriends } else { $rng.Next(2, $mostFriends + 1) }
+		$plan += [pscustomobject]@{ Cycle = $c + 1; Friends = $friends; Actions = $dealt }
+	}
+	return , $plan
+}
+
+# The middle of the slopes between every two points (Theil-Sen), in y per x: one odd point (a cell the game cached, a
+# collection that came late) does not move it, as it would a least-squares line.
+function Get-Slope([double[]]$x, [double[]]$y) {
+	$s = New-Object System.Collections.Generic.List[double]
+	for ($i = 0; $i -lt $x.Count; $i++) {
+		for ($j = $i + 1; $j -lt $x.Count; $j++) { if ($x[$j] -ne $x[$i]) { $s.Add(($y[$j] - $y[$i]) / ($x[$j] - $x[$i])) } }
+	}
+	if ($s.Count -eq 0) { return 0.0 }
+	$s.Sort()
+	$m = [int][Math]::Floor($s.Count / 2)
+	if ($s.Count % 2) { return $s[$m] }
+	return ($s[$m - 1] + $s[$m]) / 2
+}
+
+# One series against its bound: what to print and whether it fails. Too few points: shown, not judged.
+function Test-Trend([string]$name, [double[]]$x, [double[]]$y, [double]$bound, [string]$unit, [int]$warmUp = $SOAK_LIMITS.WarmUp, [int]$least = $SOAK_LIMITS.TrendPoints) {
+	$n = $y.Count - $warmUp
+	if ($n -lt $least) { return [pscustomobject]@{ Name = $name; Judged = $false; Ok = $true; Slope = 0.0; Text = "$name`: $($y.Count) quiet points, $($least + $warmUp) are needed to judge a trend" } }
+	$xs = $x[$warmUp..($x.Count - 1)]; $ys = $y[$warmUp..($y.Count - 1)]
+	$slope = Get-Slope $xs $ys
+	$ok = $slope -le $bound
+	$text = [string]::Format([Globalization.CultureInfo]::InvariantCulture, '{0}: {1:0.##} to {2:0.##} over {3} quiet points, {4:+0.##;-0.##;0} {5} (at most {6:0.##})', $name, $ys[0], $ys[-1], $n, $slope, $unit, $bound)
+	return [pscustomobject]@{ Name = $name; Judged = $true; Ok = $ok; Slope = $slope; Text = $text }
+}
+
+# The frame's average at the end against the start: the thirds' middles.
+function Test-FrameCreep([double[]]$frames, [double]$most = $SOAK_LIMITS.FrameCreep) {
+	if ($frames.Count -lt 6) { return [pscustomobject]@{ Judged = $false; Ok = $true; Text = "frame time: $($frames.Count) quiet points, 6 are needed to judge a creep" } }
+	$k = [int][Math]::Floor($frames.Count / 3)
+	$a = @($frames[0..($k - 1)] | Sort-Object)[[int][Math]::Floor($k / 2)]
+	$b = @($frames[($frames.Count - $k)..($frames.Count - 1)] | Sort-Object)[[int][Math]::Floor($k / 2)]
+	$text = [string]::Format([Globalization.CultureInfo]::InvariantCulture, 'frame time: {0:0.0} ms at the start, {1:0.0} ms at the end (at most {2:0.##} times)', $a, $b, $most)
+	return [pscustomobject]@{ Judged = $true; Ok = ($b -le $a * $most -or $b - $a -lt 2); Text = $text }
+}
+
+# What must be back at a value once the friends are gone: the ones that are not, as "name=have (wanted want)". A counter
+# the reply no longer has counts as not back: a renamed field must not turn a check off.
+function Get-NotBack($have, $want) {
+	$out = @()
+	foreach ($k in ($want.Keys | Sort-Object)) {
+		$v = "$($have[$k])"
+		if ($v -eq '') { $out += "$k is not in the reply" } elseif ($v -ne "$($want[$k])") { $out += "$k=$v (wanted $($want[$k]))" }
+	}
+	return , $out
+}
+
+# Coverage. $tally: action -> @{ Tried; Landed; Missed; Skipped }. An action that was asked for and never seen to happen
+# fails the soak; so does one missed any time; a full run (30 minutes) fails too for one that never came up.
+function Test-Coverage($tally, [string[]]$actions, [bool]$full) {
+	$fails = @(); $words = @()
+	foreach ($a in $actions) {
+		$t = $tally[$a]
+		if (-not $t -or $t.Tried -eq 0) { $words += "$a 0"; if ($full) { $fails += "$a never came up" }; continue }
+		$words += "$a $($t.Landed)/$($t.Tried)"
+		if ($t.Landed -eq 0) { $fails += "$a was tried $($t.Tried) times and never took effect" }
+		elseif ($t.Missed -gt 0) { $fails += "$a did not take effect $($t.Missed) of $($t.Tried) times" }
+	}
+	return [pscustomobject]@{ Ok = ($fails.Count -eq 0); Line = 'coverage: ' + ($words -join ', '); Fails = $fails }
+}
+
+# Lines of the game's log that end a run at once: an error the mod logs ([E] and [C]), and the warnings of its own
+# watches (GameThread.cpp, MainThread.cpp) that say the game stopped or a call ran where it must not.
+$SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has not ended|no tick for|the tick failed)|Main thread: .*(ran off the game''s main thread|pieces of work wait)'
+function Get-RedLines([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_RED }) }
+
+# A line in the shape the red lines and the warnings are looked for in. A log with none was not read, or is written another
+# way now: then finding nothing red in it means nothing.
+function Test-LogLine([string]$line) { return $line -match '^\[[^\]]*\] \[[^\]]*\] \[[A-Z]\] ' }
+
+# A warning with its numbers and ids left out, to count one kind.
+function Get-WarningKind([string]$line) {
+	if ($line -notmatch '^\[[^\]]*\] \[[^\]]*\] \[W\] (.*)$') { return '' }
+	return ($Matches[1] -replace '\b[0-9A-Fa-f]{8}\b', '#' -replace '-?[0-9]+(\.[0-9]+)?', '#')
+}

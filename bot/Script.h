@@ -8,7 +8,9 @@
 //   <seconds> <verb> [args...]
 //
 // seconds is from the bot's first welcome (decimals allowed); "+S" is S after the line before. Lines run in time order,
-// each once, and the bot prints "do <line>" as it runs one. Verbs (form ids in hex, in the session's numbering: the
+// each once, and the bot prints "do <line>" as it runs one. With --live 1 it also takes lines from its standard input,
+// "<verb> [args...]" with no time, each run as it comes (tools/fastlane/soak.ps1 drives its friends so).
+// Verbs (form ids in hex, in the session's numbering: the
 // host's load order, which is the bot's own as it brings no plugins):
 //
 //   at X Y Z [HEADING]     stand there now (a fake player is put, never walked), facing HEADING degrees
@@ -35,6 +37,19 @@
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   use HEX                uses that mechanism (kActivate)
+//   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
+//   spawn BASE             its game makes an NPC of that base (a summon), which stands beside the bot until despawn or the
+//                          bot leaves; the other games show a copy
+//   despawn                its spawns are gone from its world (ClaimWhy::kGone)
+//   drop BASE COUNT        drops that item where it stands, for the others to take
+//   takedrops on|off       takes each item another player drops
+//   help on|off            helps up each player that says it is down
+//   down                   is brought down and waits for help
+//   up                     is up again
+//   door HEX open|close    opened or closed that door (kRefState)
+//   weather HEX|off        its magic asks for that weather (kWeatherAsk); off lets it go
+//   shoot PROJECTILE WEAPON AMMO [N]   looses N arrows (1) the way it faces (kShots)
+//   swing                  swings its weapon (the graph event attackStart)
 //   leave                  leaves the session (a goodbye, as a player quitting does)
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
@@ -90,6 +105,18 @@ namespace BotScript
 		kTalk,
 		kUntalk,
 		kUse,
+		kPlace,
+		kSpawn,
+		kDespawn,
+		kDrop,
+		kTakeDrops,
+		kHelp,
+		kDown,
+		kUp,
+		kDoor,
+		kWeather,
+		kShoot,
+		kSwing,
 		kLeave,
 		kRejoin,
 		kQuit,
@@ -102,11 +129,14 @@ namespace BotScript
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
 		                                // hit: points; hitplayer: magnitude
-		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes)
+		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes), takedrops, help, door
 		bool               under = false;  // swim under
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use; hitplayer: the attacker
+		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, door; hitplayer: the attacker;
+		                                // place: the cell; spawn, drop: the base; weather (0: off); shoot: the projectile
 		std::uint32_t      player = 0;  // hitplayer: the victim
-		std::uint32_t      item = 0;    // hitplayer: the magic item
+		std::uint32_t      item = 0;    // hitplayer: the magic item; place: the worldspace; shoot: the weapon
+		std::uint32_t      ammo = 0;    // shoot
+		std::uint32_t      count = 1;   // drop, shoot
 		std::uint8_t       index = 0;   // hitplayer: its effect
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
@@ -299,6 +329,51 @@ namespace BotScript
 				return bad("hitplayer ID HEX ITEM MAGNITUDE [INDEX]");
 			}
 			a.index = static_cast<std::uint8_t>(index);
+		} else if (verb == "despawn" || verb == "down" || verb == "up" || verb == "swing") {
+			a.verb = verb == "despawn" ? Verb::kDespawn : verb == "down" ? Verb::kDown : verb == "up" ? Verb::kUp : Verb::kSwing;
+			if (n != 0) {
+				return bad(std::string(verb));
+			}
+		} else if (verb == "takedrops" || verb == "help") {
+			a.verb = verb == "help" ? Verb::kHelp : Verb::kTakeDrops;
+			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
+			if (!on) {
+				return bad(std::format("{} on|off", verb));
+			}
+			a.on = *on;
+		} else if (verb == "place") {
+			a.verb = Verb::kPlace;
+			const auto form = [](std::string_view a_text, std::uint32_t& a_out) { return Replay::detail::Number(a_text, a_out, 16); };
+			if (n != 5 || !form(a_words[1], a.ref) || !form(a_words[2], a.item) || (a.ref == 0) == (a.item == 0) || !Points(a_words, 3, a.points)) {
+				return bad("place CELL WORLD X Y Z (one of the two 0)");
+			}
+		} else if (verb == "spawn") {
+			a.verb = Verb::kSpawn;
+			if (n != 1 || !Hex(a_words[1], a.ref)) {
+				return bad("spawn BASE");
+			}
+		} else if (verb == "drop") {
+			a.verb = Verb::kDrop;
+			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count == 0 || a.count > 1000) {
+				return bad("drop BASE COUNT (1 to 1000)");
+			}
+		} else if (verb == "door") {
+			a.verb = Verb::kDoor;
+			if (n != 2 || !Hex(a_words[1], a.ref) || (a_words[2] != "open" && a_words[2] != "close")) {
+				return bad("door HEX open|close");
+			}
+			a.on = a_words[2] == "open";
+		} else if (verb == "weather") {
+			a.verb = Verb::kWeather;
+			if (n != 1 || (a_words[1] != "off" && !Hex(a_words[1], a.ref))) {
+				return bad("weather HEX|off");
+			}
+		} else if (verb == "shoot") {
+			a.verb = Verb::kShoot;
+			if ((n != 3 && n != 4) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Hex(a_words[3], a.ammo) ||
+				(n == 4 && (!Replay::detail::Number(a_words[4], a.count) || a.count == 0 || a.count > 16))) {
+				return bad("shoot PROJECTILE WEAPON AMMO [N] (1 to 16)");
+			}
 		} else {
 			a_why = std::format("no verb {}", verb);
 			return std::nullopt;

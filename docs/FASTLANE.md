@@ -83,6 +83,56 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
 
+## The soak
+
+`tools/fastlane/soak.ps1` is the release soak ([RELEASING.md](RELEASING.md)) and uses the same parts: the local server, the
+bots and the dev channel. It needs no lane file.
+
+```
+tools\fastlane\soak.ps1                       # 30 minutes, a seed of its own (printed)
+tools\fastlane\soak.ps1 -Minutes 5 -Seed 42   # shorter; the same seed gives the same order
+tools\fastlane\soak.ps1 -Only save,ride       # some actions only
+tools\fastlane\soak.ps1 -PlanOnly -Seed 42    # what that seed would do
+tools\fastlane\soak-selftest.ps1              # without the game: planted faults it must catch
+```
+
+Before it: start the game with `bDevChannel = true` and give the console `coc RiverwoodBridge` at the main menu (or load a
+save of a character that may change: it gets gold and health, fights, and is saved). The run's own saves (`SCSoak_...`) are
+removed at the end, autosaves that were there are put back, and no other save is touched. Nothing else may use the PC
+meanwhile: frame times are judged.
+
+Each cycle: two to seven friends join (seven in the first, a full server), six actions are dealt from a shuffled deck of all
+of them, everyone leaves (now and then one with no goodbye), and at the quiet point nothing of theirs may be left.
+
+| Action | Seen by |
+|---|---|
+| `rejoin` `burst` `crash` `session` | the leaver's copy gone and a new one with 3D; all at once, several times over; a friend whose process dies; the game itself out and in |
+| `ride` `swim` `fight` | `mounted`, `swimming`, wolves in combat, with a leave and a rejoin in the middle; the horse without a rider, the wolves dead and gone |
+| `spawn` | a friend's spawns copied here, and gone when it takes them away or leaves |
+| `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side |
+| `save` | a save (sometimes with a friend in the saddle) and its load: still in the session, all back, no copy out of the save |
+| `down` | our player down and helped up by a friend, a friend down and up |
+| `drops` `loot` | gold dropped and taken both ways, gold into a chest and out |
+| `weather` `shots` | a friend's weather here and let go, the hour set; a friend's arrows launched here and none left in the air |
+
+A check that nothing bad happened says what it looked at, and fails on nothing: every cycle must have given lines of the
+game's log to look for errors in and frames to time, and each counter that is to be back at 0 must have been seen above 0
+while there was something to count (a rider while a friend rode, a copy while a spawn stood there). The counters no action
+holds up long enough to see (stand-ins on their way out, what waits in a queue) are not in that rule: the summary's `back
+at 0 after having been above it` names the ones the run did see.
+
+It writes to a folder in TEMP (its first line says which): `actions.log` (every command and what was seen), `samples.csv`
+(memory, handles, frame time every 5 s), the server's, the bots' and the game's logs. When it fails it prints the last
+actions and the command that runs the same order again.
+
+With two real games (the rig), `-Residents 1` starts the server open to other PCs and waits for that many real games to
+join it and stay near; the same can run on the second PC with `-Server HOST:PORT`. That adds what bots cannot: a real
+friend's NPCs, quests and saves, and a second game's memory and crashes. It has not been run that way yet.
+
+The bot's part: `--live 1` takes script lines from its standard input as they come. The verbs added for the soak (`place`,
+`spawn`, `despawn`, `drop`, `takedrops`, `help`, `down`, `up`, `door`, `weather`, `shoot`, `swing`) work in a script file
+too; `bot/Script.h` lists them. The server's `--books S` logs the sizes of its books every S seconds.
+
 ## Gaps
 
 - The bot sends no NPC states, so it cannot move a horse: `ride` checks that the stand-in stays on its horse while the

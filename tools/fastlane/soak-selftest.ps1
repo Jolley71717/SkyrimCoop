@@ -1,0 +1,279 @@
+# The soak (tools/fastlane/soak.ps1) tested without the game: its rules on made-up numbers, then whole runs against a faked
+# game that has a fault planted, which the soak must name, and one with none, which must pass.
+#
+# The faked game is a process of its own (this script with -Fake), so its memory and handles are really its own. It speaks
+# the dev channel, a command a tick at 60 ticks a second, and sits in the session through a real SkyrimCoopBot, so the
+# server and the friends are the real ones (build them first: SkyrimCoopServer, SkyrimCoopBot). It has a copy for each
+# player its bot says is here, writes a log and saves; what a real game would hear from a friend about the weather it
+# reads in the soak's own action log.
+#
+#   tools\fastlane\soak-selftest.ps1 [-Mode releasedbg] [-Quick]      -Quick: the rules only, no processes
+#
+# Exit code: 0 when every case came out as it should, 1 when one did not.
+[CmdletBinding()]
+param([string]$Mode = 'releasedbg', [switch]$Quick, [string]$Fake = '', [string]$Work = '')
+
+$ErrorActionPreference = 'Stop'
+$root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$bin = if ($env:SKYRIMCOOP_FASTLANE_BIN) { $env:SKYRIMCOOP_FASTLANE_BIN } else { Join-Path $root "build\windows\x64\$Mode" }
+
+# ---- the faked game --------------------------------------------------------------------------------------------------------------------
+if ($Fake) {
+	. (Join-Path $PSScriptRoot 'lib.ps1')
+	Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+
+public class FakeSoakGame
+{
+	readonly string plant, work, token, logPath, saves, botExe;
+	readonly Stopwatch clock = Stopwatch.StartNew();
+	readonly List<byte[]> leaked = new List<byte[]>();
+	readonly List<IDisposable> leakedHandles = new List<IDisposable>();
+	readonly HashSet<string> here = new HashSet<string>();
+	readonly HashSet<string> stuck = new HashSet<string>();
+	Process bot;
+	string us = "0", hour = "8.000";
+	int saveCount, joins;
+	double nextLeak;
+	bool planted;
+
+	public FakeSoakGame(string plant, string work, string botExe)
+	{
+		this.plant = plant; this.work = work; this.botExe = botExe;
+		token = File.ReadAllText(Path.Combine(work, "dev.token")).Trim();
+		logPath = Path.Combine(work, "SkyrimCoop.log");
+		saves = Path.Combine(work, "saves");
+		File.WriteAllText(logPath, "");
+	}
+
+	void Log(string level, string line) { File.AppendAllText(logPath, (plant == "mute" ? level + ": " : "[13:00:00.000] [1    ] [" + level + "] ") + line + "\n"); }
+	long Ticks { get { return (long)(clock.Elapsed.TotalMilliseconds / 16.667); } }
+
+	public void Run()
+	{
+		var listener = new TcpListener(IPAddress.Loopback, 0);
+		listener.Start();
+		File.WriteAllText(Path.Combine(work, "port"), ((IPEndPoint)listener.LocalEndpoint).Port.ToString());
+		while (true) {
+			using (var client = listener.AcceptTcpClient()) {
+				try {
+					var stream = client.GetStream();
+					var reader = new StreamReader(stream, Encoding.ASCII);
+					var writer = new StreamWriter(stream, Encoding.ASCII);
+					writer.NewLine = "\n"; writer.AutoFlush = true;
+					if (reader.ReadLine() != "auth " + token) { writer.WriteLine("error: bad token"); continue; }
+					writer.WriteLine("ok");
+					string line;
+					while ((line = reader.ReadLine()) != null) {
+						var tick = Ticks;
+						while (Ticks == tick) { Thread.Sleep(1); }  // the next tick answers
+						Plant();
+						writer.WriteLine(Answer(line.Trim()));
+					}
+				} catch (IOException) { }
+			}
+		}
+	}
+
+	long tickLost;
+	// The planted faults that come by themselves, once the first friends have been in.
+	void Plant()
+	{
+		if (joins < 4) return;
+		if (plant == "leak" && clock.Elapsed.TotalSeconds > nextLeak) {
+			nextLeak = clock.Elapsed.TotalSeconds + 1;
+			var b = new byte[5 << 20];
+			for (int i = 0; i < b.Length; i += 4096) b[i] = 1;
+			leaked.Add(b);
+		}
+		if (plant == "handles" && clock.Elapsed.TotalSeconds > nextLeak) {
+			nextLeak = clock.Elapsed.TotalSeconds + 1;
+			for (int i = 0; i < 10; i++) leakedHandles.Add(new ManualResetEvent(false));
+		}
+		if (planted) return;
+		if (plant == "stall") { planted = true; var t = Ticks; Thread.Sleep(1800); tickLost += Ticks - t; }
+		if (plant == "hang") { planted = true; Thread.Sleep(3600000); }
+		if (plant == "crash") { Environment.Exit(3); }
+		if (plant == "red") { planted = true; Log("E", "Players: a planted error"); }
+	}
+
+	void Heard(string line)
+	{
+		if (line == null) return;
+		lock (here) {
+			var m = Regex.Match(line, "^welcomed as player (\\d+)");
+			if (m.Success) { us = m.Groups[1].Value; here.Clear(); Log("I", "Session: in the session as player " + us); }
+			m = Regex.Match(line, "^player (\\d+) is here");
+			if (m.Success) { here.Add(m.Groups[1].Value); joins++; Log("I", "Players: player " + m.Groups[1].Value + " joined"); }
+			m = Regex.Match(line, "^player (\\d+) left");
+			if (m.Success && here.Remove(m.Groups[1].Value) && plant == "leftover" && joins > 6 && stuck.Count == 0) { stuck.Add(m.Groups[1].Value); }
+		}
+	}
+
+	void Leave()
+	{
+		if (bot != null) { try { bot.StandardInput.WriteLine("quit"); if (!bot.WaitForExit(3000)) bot.Kill(); } catch { } bot = null; }
+		lock (here) { here.Clear(); us = "0"; }
+	}
+
+	string Weather()
+	{
+		if (plant == "deaf") return "0010A230";
+		var weather = "0010A230";
+		try {
+			using (var f = new FileStream(Path.Combine(work, "out", "actions.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+				foreach (Match m in Regex.Matches(new StreamReader(f).ReadToEnd(), "< weather (\\w+)")) weather = m.Groups[1].Value == "off" ? "0010A230" : m.Groups[1].Value;
+		} catch (IOException) { }
+		return weather;
+	}
+
+	string Answer(string c)
+	{
+		var w = c.Split(' ');
+		int count; bool isHere; string leaving;
+		lock (here) { count = here.Count + stuck.Count; isHere = w.Length == 3 && here.Contains(w[2]); }
+		if (plant == "blind") count = 0;
+		leaving = plant == "renamed" ? "going=0" : "leaving=0";
+		switch (w[0]) {
+		case "status": return "skyrimcoop protocol=46 ticks=" + (plant == "frozen" ? 5 : Ticks - tickLost) + " frameHook=on offThread=0 postedMost=1";
+		case "where": return "cell=00009732 world=0000003C pos=(1000,2000,-50) heading=0 menus=HUD_Menu";
+		case "log": return w[1] == "path" ? logPath : "flushed";
+		case "session":
+			if (w.Length == 1 || w[1] == "status") return "role=" + (bot == null ? "none" : "friend") + " connection=" + (bot == null ? "down" : "up") + " welcomed=" + (us == "0" ? 0 : 1) + " player=" + us;
+			if (w[1] == "leave") { Leave(); return "left role=none"; }
+			var info = new ProcessStartInfo(botExe, "--server " + w[2] + " --name fakegame --content-hash 1234ABCD --live 1 --seconds 100000 --cell 0 --worldspace 3C --x 1000 --y 2000 --z -50");
+			info.UseShellExecute = false; info.CreateNoWindow = true; info.RedirectStandardInput = true; info.RedirectStandardOutput = true;
+			bot = Process.Start(info);
+			bot.OutputDataReceived += (s, e) => Heard(e.Data);
+			bot.BeginOutputReadLine();
+			Log("I", "Session: said hello (3 plugins, load order 1234ABCD)");
+			return "joining role=friend connection=connecting";
+		case "standins": return "players=" + count + " standins=" + count + " " + leaving + " (disabled=0 deleted=0 held=0) lost=0 detachedNow=0 detachedBack=0";
+		case "strays": return "strays=0 standins=" + count + " held=0 presetActors=" + count;
+		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
+		case "loot": return "installed=1 out=0 waiting=0 again=0 sent=0";
+		case "drops": return "installed=1 lying=0 copies=0 pending=0 reported=0 unconfirmed=0";
+		case "shots": return "shots active=1 | ours seen=0 | theirs in=0 launched=0 queued=0 | flying live=0";
+		case "npcs": return "npcs=0";
+		case "ride": return "ours on=0 mount=none | rides sent=0";
+		case "ground": return "path=1000,2200,-50;1200,2400,-50 points=2";
+		case "describe": return isHere ? "what=standin found=1 id=FF000801 3d=1" : "what=standin found=0";
+		case "clock":
+			if (w.Length == 3) return "weather=0010A7A8 kind=" + w[2] + " of=4";
+			var weather = Weather();
+			return "ready=1 hour=" + hour + " weather=" + weather + " asked=" + (weather == "0010A230" ? "00000000" : weather);
+		case "console":
+			if (w[1] == "save") {
+				saveCount++;
+				File.WriteAllBytes(Path.Combine(saves, w[2] + ".ess"), new byte[500000 + (plant == "saves" ? saveCount * 2000000 : saveCount * 100)]);
+				Log("I", "Save: saving \"" + w[2] + "\"");
+			}
+			if (w[1] == "load") { Log("I", "Load: about to load \"" + w[2] + "\""); Thread.Sleep(1500); Log("I", "Load: done"); }
+			if (w[1] == "set") hour = w[4] + ".010";
+			return "ran";
+		}
+		return "error: unknown command " + w[0];
+	}
+}
+'@
+	(New-Object FakeSoakGame($Fake, $Work, (Join-Path $bin 'SkyrimCoopBot.exe'))).Run()
+	exit 0
+}
+
+# ---- the rules -------------------------------------------------------------------------------------------------------------------------
+. (Join-Path $PSScriptRoot 'soak-rules.ps1')
+$failed = 0; $cases = 0
+function Check([string]$name, [bool]$ok, [string]$why = '') {
+	$script:cases++
+	if ($ok) { Write-Host "ok    $name" } else { $script:failed++; Write-Host "FAIL  $name$(if ($why) { ": $why" })" -ForegroundColor Red }
+}
+
+$all = 'a', 'b', 'c', 'd', 'e', 'f', 'g'
+$p1 = New-SoakPlan 7 $all 20 3 7; $p2 = New-SoakPlan 7 $all 20 3 7; $p3 = New-SoakPlan 8 $all 20 3 7
+$flat = { param($p) ($p | ForEach-Object { "$($_.Friends):$($_.Actions -join ',')" }) -join ' ' }
+Check 'the same seed gives the same plan' ((& $flat $p1) -eq (& $flat $p2))
+Check 'another seed another' ((& $flat $p1) -ne (& $flat $p3))
+Check 'the first cycle is a full house' ($p1[0].Friends -eq 7)
+$dealt = @($p1 | ForEach-Object { $_.Actions })
+Check 'every action comes in every deck' (@($dealt[0..6] | Sort-Object -Unique).Count -eq 7 -and @($dealt[7..13] | Sort-Object -Unique).Count -eq 7)
+
+$t = [double[]](0..11)
+Check 'a flat series with noise passes' (Test-Trend 'm' $t @($t | ForEach-Object { 3000 + (($_ * 37) % 11) * 8 }) 20 'MB').Ok
+Check 'a series that settles in the warm-up passes' (Test-Trend 'm' $t @(1000, 2500, 3000, 3010, 3005, 3015, 3010, 3012, 3008, 3014, 3011, 3013) 20 'MB').Ok
+Check 'a steady leak over the bound fails' (-not (Test-Trend 'm' $t @($t | ForEach-Object { 3000 + $_ * 30 + (($_ * 37) % 11) * 4 }) 20 'MB').Ok)
+Check 'one odd point does not make a leak' (Test-Trend 'm' $t @($t | ForEach-Object { if ($_ -eq 10) { 4500 } else { 3000 } }) 20 'MB').Ok
+Check 'too few points: said, not judged' (-not (Test-Trend 'm' ([double[]](0..4)) ([double[]](1, 2, 3, 4, 500)) 20 'MB').Judged)
+Check 'frames twice as long at the end fail' (-not (Test-FrameCreep @(16.7, 16.6, 16.8, 20, 24, 27, 33, 34, 33)).Ok)
+Check 'frames that stay pass' (Test-FrameCreep @(16.7, 16.6, 16.8, 17, 16.5, 16.7, 16.9, 16.6, 16.7)).Ok
+$back = Get-NotBack @{ a = '0'; b = '2'; c = '' } @{ a = '0'; b = '0'; c = '0' }
+Check 'a counter not back and one no longer said are both named' ($back.Count -eq 2 -and ($back -join ';') -match 'b=2.*c is not in the reply') ($back -join ';')
+$tally = @{ a = @{ Tried = 3; Landed = 3; Missed = 0; Skipped = 0 }; b = @{ Tried = 2; Landed = 0; Missed = 0; Skipped = 2 }; c = @{ Tried = 0; Landed = 0; Missed = 0; Skipped = 0 } }
+$cover = Test-Coverage $tally @('a', 'b', 'c') $false
+Check 'an action only ever skipped fails the coverage' (-not $cover.Ok -and "$($cover.Fails)" -match 'b was tried 2 times and never took effect') "$($cover.Fails)"
+Check 'one that never came up fails a full run only' ("$($cover.Fails)" -notmatch 'c never' -and "$((Test-Coverage $tally @('a', 'b', 'c') $true).Fails)" -match 'c never came up')
+$log = "[13:14:54.957] [3772 ] [I] Players: player 2 joined`n[13:14:54.957] [3772 ] [W] Text: a key 12`n[13:14:54.957] [3772 ] [W] Game thread: the tick begun 3000 ms ago has not ended`n[13:14:54.957] [3772 ] [E] Save: no"
+Check 'red lines: an error and a stopped tick, not a plain warning' ((Get-RedLines $log).Count -eq 2)
+Check 'a line in the log''s shape counts as read, another does not' ((Test-LogLine '[13:14:54.957] [3772 ] [I] Players: x') -and -not (Test-LogLine 'I: Players: x') -and -not (Test-LogLine ''))
+Check 'a warning''s kind leaves its numbers out' ((Get-WarningKind '[13:14:54.957] [3772 ] [W] NPCs: FF000801 lost 3.5 u') -eq (Get-WarningKind '[13:14:55.000] [1 ] [W] NPCs: FF0008A2 lost 12 u'))
+
+# ---- whole runs ------------------------------------------------------------------------------------------------------------------------
+$base = Join-Path ([IO.Path]::GetTempPath()) ('skyrimcoop-soak-selftest-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only, [int]$code, [string[]]$has, [int]$perCycle = 2) {
+	$work = Join-Path $base "$plant$(Get-Random -Maximum 9999)"
+	[void](New-Item -ItemType Directory -Force (Join-Path $work 'saves'))
+	Set-Content (Join-Path $work 'dev.token') ([Guid]::NewGuid().ToString('N')) -Encoding ascii
+	# saves that are there already: a named one, and an autosave
+	Set-Content (Join-Path $work 'saves\Mine.ess') 'mine' -Encoding ascii
+	Set-Content (Join-Path $work 'saves\Autosave1.ess') 'auto' -Encoding ascii
+	$fakeGame = Start-Process powershell -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Fake $plant -Work `"$work`" -Mode $Mode" -PassThru -WindowStyle Hidden
+	try {
+		for ($i = 0; $i -lt 200 -and -not (Test-Path (Join-Path $work 'port')); $i++) { Start-Sleep -Milliseconds 100 }
+		$env:SKYRIMCOOP_DEV_PORT = (Get-Content (Join-Path $work 'port') -Raw).Trim()
+		$env:SKYRIMCOOP_DEV_TOKEN = Join-Path $work 'dev.token'
+		$env:SKYRIMCOOP_SAVES = Join-Path $work 'saves'
+		$out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'soak.ps1') -Minutes $minutes -Seed 11 -Only $only -PerCycle $perCycle -MostFriends 3 -Mode $Mode -Out (Join-Path $work 'out') 2>&1 | Out-String -Width 400
+		$got = $LASTEXITCODE
+		$bad = @()
+		if ($got -ne $code) { $bad += "exit $got, wanted $code" }
+		foreach ($h in $has + 'seed 11') { if ($out -notmatch $h) { $bad += "no line matching /$h/" } }
+		$left = @(Get-ChildItem (Join-Path $work 'saves') | ForEach-Object { $_.Name }) -join ' '
+		if ($left -ne 'Autosave1.ess Mine.ess') { $bad += "the saves are now: $left" }
+		Check $name ($bad.Count -eq 0) ($bad -join '; ')
+		if ($bad) { Write-Host (($out -split "`r?`n" | ForEach-Object { "      | $_" }) -join "`n") }
+	} finally {
+		if (-not $fakeGame.HasExited) { & taskkill /F /T /PID $fakeGame.Id 2>&1 | Out-Null }
+		foreach ($v in 'SKYRIMCOOP_DEV_PORT', 'SKYRIMCOOP_DEV_TOKEN', 'SKYRIMCOOP_SAVES') { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+	}
+}
+if (-not $Quick) {
+	try {
+		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'back at 0 after having been above it: .*server players, stand-ins', 'private memory \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
+		Test-Run 'a planted leak of memory: FAIL' 'leak' 3.5 'rejoin,weather' 1 @('FAIL  private memory')
+		Test-Run 'a planted leak of handles: FAIL' 'handles' 3.5 'rejoin,weather' 1 @('FAIL  handles')
+		Test-Run 'a planted stall: the run ends, naming the frame' 'stall' 2 'rejoin,weather' 1 @('a frame of 1[0-9]{3} ms', 'the last actions')
+		Test-Run 'a planted hang: the run ends' 'hang' 2 'rejoin,weather' 1 @('no longer answers|the game hangs')
+		Test-Run 'a game that ends by itself: the run ends' 'crash' 2 'rejoin,weather' 1 @('the game ended by itself|no longer answers')
+		Test-Run 'a planted red line: the run ends' 'red' 2 'rejoin,weather' 1 @('a red line in the game.s log', 'a planted error')
+		Test-Run 'a copy left behind: the run ends at the quiet point' 'leftover' 3 'rejoin,crash' 1 @('after the last friend left: .*stand-ins=1')
+		Test-Run 'an action that never lands: FAIL' 'deaf' 1 'rejoin,weather' 1 @('weather did not take effect', 'weather was tried \d+ times and never took effect')
+		Test-Run 'a counter the game no longer says: FAIL' 'renamed' 1 'rejoin' 1 @('stand-ins leaving is not in the reply') 1
+		# The checks that look for something bad must have looked at something.
+		Test-Run 'a log in another shape: FAIL, not "no red lines"' 'mute' 1 'rejoin' 1 @('gained no line it could read') 1
+		Test-Run 'a tick count that stands still: FAIL, not "no long frame"' 'frozen' 1 'rejoin' 1 @('counted no frame') 1
+		Test-Run 'copies never counted, even with friends in: FAIL, not "none left behind"' 'blind' 0.3 'rejoin' 1 @('never counted above 0.*stand-ins') 1
+		Test-Run 'saves that grow: FAIL' 'saves' 1.5 'save' 1 @('FAIL  save size') 3
+	} finally { Remove-Item -Recurse -Force $base -ErrorAction SilentlyContinue }
+}
+
+Write-Host ''
+if ($failed) { Write-Host "soak-selftest: $failed of $cases cases failed" -ForegroundColor Red; exit 1 }
+Write-Host "soak-selftest: all $cases cases came out as they should" -ForegroundColor Green
+exit 0

@@ -111,6 +111,56 @@ TEST("bot script: lines read in time order, + after the line before, each with i
 	CHECK(p.actions[10].verb == V::kRejoin);
 }
 
+TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doors, weather, shots)")
+{
+	const auto p = BotScript::Parse(
+		"0 place 0 3C 1 2 3\n"
+		"1 place 133C6 0 4 5 6\n"
+		"2 spawn 23ABE\n"
+		"3 despawn\n"
+		"4 drop F 25\n"
+		"5 takedrops on\n"
+		"6 help off\n"
+		"7 down\n"
+		"8 up\n"
+		"9 door 1A6F4 open\n"
+		"10 weather 10A7A8\n"
+		"11 weather off\n"
+		"12 shoot 3BE11 13985 1397D 3\n"
+		"13 swing\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 14);
+	using V = BotScript::Verb;
+	CHECK(p.actions[0].verb == V::kPlace);
+	CHECK(p.actions[0].ref == 0);
+	CHECK(p.actions[0].item == 0x3C);
+	CHECK((p.actions[0].points == std::vector<BotScript::Point>{ { 1, 2, 3 } }));
+	CHECK(p.actions[1].ref == 0x133C6);
+	CHECK(p.actions[1].item == 0);
+	CHECK(p.actions[2].verb == V::kSpawn);
+	CHECK(p.actions[2].ref == 0x23ABE);
+	CHECK(p.actions[3].verb == V::kDespawn);
+	CHECK(p.actions[4].verb == V::kDrop);
+	CHECK(p.actions[4].ref == 0xF);
+	CHECK(p.actions[4].count == 25);
+	CHECK(p.actions[5].on);
+	CHECK(p.actions[6].verb == V::kHelp);
+	CHECK(!p.actions[6].on);
+	CHECK(p.actions[7].verb == V::kDown);
+	CHECK(p.actions[8].verb == V::kUp);
+	CHECK(p.actions[9].on);
+	CHECK(p.actions[10].ref == 0x10A7A8);
+	CHECK(p.actions[11].ref == 0);
+	CHECK(p.actions[12].verb == V::kShoot);
+	CHECK(p.actions[12].ammo == 0x1397D);
+	CHECK(p.actions[12].count == 3);
+	CHECK(p.actions[13].verb == V::kSwing);
+	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
+	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000)");
+	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close");
+	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N] (1 to 16)");
+}
+
 TEST("bot script: a wrong line refuses the whole script, saying where and what it wants")
 {
 	CHECK(BotScript::Parse("0 goto 1 2\n").error == "line 1: wants goto X Y Z");
