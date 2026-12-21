@@ -345,7 +345,7 @@ ride_way() {
 			rig_fault input "$label: the $m's horse goes forward under its rider (for the carry check)" "its copy in the $w's game went ${moved:-?} u in $RIDE_GO ms (want $RIDE_MOVED u): $(cut -c1-200 <<<"$part")"
 		else
 			say "ride: the $w's copy of the horse went $moved u while the $m rode"
-			if [ "$seatedN" = "$n" ]; then
+			if [ "$n" -gt 0 ] && [ -n "$part" ] && [ "$seatedN" = "$n" ]; then
 				pass "$label: riding, the $w's stand-in stays seated on its mount (each of $n samples)" "$(cut -c1-200 <<<"$part")"
 			else
 				fail "$label: riding, the $w's stand-in stays seated on its mount (each of $n samples)" "seated in $seatedN of $n: $(cut -c1-200 <<<"$part")"
@@ -468,7 +468,7 @@ ride_npc_way() {
 		fail "$label: the $w's copy of the person is seated on a mount (seated=1 engineOn=1 onOther=0)" "$(rd_rider_npc "$(dc "$w" ride)" "$key" | cut -c1-220); $(rd_counts "$(dc "$w" ride)")"
 	fi
 	part=$(rd_rider_npc "$(dc "$w" ride)" "$key")
-	if [ "$(field mount "$part")" = "$horse" ]; then
+	if [ -n "$horse" ] && [ "$(field mount "$part")" = "$horse" ]; then
 		pass "$label: the $w seats it on its copy of the load-order horse (mount=$horse)" "mountHere=$(field mountHere "$part")"
 	else
 		fail "$label: the $w seats it on its copy of the load-order horse (mount=$horse)" "mount=$(field mount "$part") mountHere=$(field mountHere "$part")"

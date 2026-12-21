@@ -60,6 +60,16 @@ namespace Test
 		return failures;
 	}
 
+	// Checks made so far, passed or not. A test that made none judged nothing (its loop had nothing in it, it returned
+	// before its first CHECK): main.cpp fails it. Checked() says so for one that judges by hand (a Fail in an if) or at
+	// compile time.
+	inline std::atomic<std::uint64_t>& Checks()
+	{
+		static std::atomic<std::uint64_t> checks{ 0 };
+		return checks;
+	}
+	inline void Checked() { Checks().fetch_add(1, std::memory_order_relaxed); }
+
 	inline void Fail(const char* a_file, int a_line, const std::string& a_what)
 	{
 		++Failures();
@@ -125,6 +135,7 @@ namespace Test
 // Records a failure and carries on.
 #define CHECK(expr)                                         \
 	do {                                                    \
+		Test::Checked();                                    \
 		if (!(expr)) {                                      \
 			Test::Fail(__FILE__, __LINE__, #expr);          \
 		}                                                   \
@@ -133,6 +144,7 @@ namespace Test
 // The symptom of a known bug (TEST_KNOWN_BUG): expected to fail until the bug is fixed.
 #define KNOWN_CHECK(expr)                                   \
 	do {                                                    \
+		Test::Checked();                                    \
 		if (!(expr)) {                                      \
 			Test::FailKnown(__FILE__, __LINE__, #expr);     \
 		}                                                   \
@@ -141,6 +153,7 @@ namespace Test
 // Records a failure and stops this test.
 #define REQUIRE(expr)                                       \
 	do {                                                    \
+		Test::Checked();                                    \
 		if (!(expr)) {                                      \
 			Test::Fail(__FILE__, __LINE__, #expr);          \
 			throw Test::Abort{};                            \

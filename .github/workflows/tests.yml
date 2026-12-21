@@ -125,6 +125,14 @@ jobs:
         if: success() || failure()
         run: bash tools/rig/selftest.sh
 
+      # .gitattributes: every text file is LF, in the repository and in every working folder. Fails when one is stored
+      # with a carriage return or the rule is lost; and the lint's own tests. Seconds; bash and git.
+      - name: Line endings
+        if: success() || failure()
+        run: |
+          bash tools/lint-line-endings.sh --selftest
+          bash tools/lint-line-endings.sh
+
       # AGENTS.md, "Engine work": a direct write to the game's state in src/game (a state bit, a flag, a graph event,
       # a placement, a raw offset) needs its reason and +RVA on the line, or is listed in tools/engine-direct-baseline.txt.
       # The whole tree against the baseline, so it needs no history; and the lint's own tests. Seconds; bash, grep, sed.
@@ -133,6 +141,16 @@ jobs:
         run: |
           bash tools/lint-engine-direct.sh --selftest
           bash tools/lint-engine-direct.sh --all
+
+      # AGENTS.md, "Checks that can fail": a check of the rig or of a lane that would pass when nothing happened or nothing
+      # was read. The lint and its own tests, then every lane read by the runner, which refuses such a check (and a lane
+      # with each kind of it, which it must refuse).
+      - name: Checks that pass on nothing
+        if: success() || failure()
+        run: |
+          bash tools/lint-checks.sh --selftest
+          bash tools/lint-checks.sh
+          pwsh -NoProfile -File tools/fastlane/selftest.ps1 -ReadOnly
 
       - name: Summary
         if: always()

@@ -585,7 +585,7 @@ step_npcs() {
 	section "npcs: events, both games"
 	for w in host vm; do
 		s=$(dc $w npcs)
-		expect_zero "$w: no graph event of an NPC it runs lost" "$(field eventsLost "$s")"
+		expect_none_of "$w: no graph event of an NPC it runs lost" "$(field eventsLost "$s")" "$(field actionsSent "$s")" "events of its NPCs sent"
 		e=$(npcs_events "$(_npcs_rows $w)")
 		is_num "$(field played "$s")" && p=$((p + $(field played "$s")))
 		if is_num "$(field played "$s")" && is_num "$(field refusedEvents "$s")" && [ $(($(field played "$s") + $(field refusedEvents "$s"))) -gt 0 ]; then
