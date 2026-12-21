@@ -24,10 +24,10 @@ step start
 need game
 dev 'newgame start'
 wait until game 'our game starts its new game' 10 -- the start reaches our game
+wait until game 'Load: a new game started' 120 -- the game makes its new world
 wait until game 'our player is in their own opening: apart' 10 -- which goes apart from the session's world
 wait until bot:friend 'new game 1 starts' 10 -- the friend hears it too
 wait until bot:friend 'player 1 is in their own opening' 20 -- and that we are in our opening
-wait until game 'Load: a new game started' 120 -- the game makes its new world
 
 step ride
 need game

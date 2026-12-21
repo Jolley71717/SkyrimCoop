@@ -22,8 +22,8 @@ need game
 dev 'newgame ready'
 wait until bot:host 'room open: 2 in it, 1 ready' 10 -- our player is ready
 wait until game 'our game starts its new game' 10 -- the host's start reaches our game
-wait until game 'our player is in their own opening: apart' 10 -- which goes apart
 wait until game 'Load: a new game started' 120 -- a new world
+wait until game 'our player is in their own opening: apart' 10 -- which goes apart
 wait until game 'NewGame: the opening is at stage [0-9]+' 180 -- the opening runs
 expect engine 14 3d == 1 60 -- our player is in the world
 # One who is in the world and stands right by the cart: were our game not apart, its stand-in would be placed here.
