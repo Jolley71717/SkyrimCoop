@@ -843,7 +843,7 @@ step_damage() {
 	damage_way vm host
 	section "damage: hits and losses, both games"
 	for w in host vm; do
-		expect_zero "$w: no hit on a copy lost (never answered)" "$(field hitsLost "$(dc $w npcs)")"
+		s=$(dc $w npcs); expect_none_of "$w: no hit on a copy lost (never answered)" "$(field hitsLost "$s")" "$(field hitsSent "$s")" "hits on copies sent"
 		say "damage: $w: $(dc $w damage | cut -c1-900)"
 	done
 }

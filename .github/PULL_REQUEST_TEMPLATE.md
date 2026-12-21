@@ -9,7 +9,7 @@
 <!-- Tick what applies and say what you saw. "Not tested" is an acceptable answer, just say it. -->
 
 - [ ] Unit tests pass (`xmake build -y SkyrimCoopTests`, then run `build\windows\x64\releasedbg\SkyrimCoopTests.exe`)
-- [ ] New or changed tests cover the change
+- [ ] New or changed tests cover the change, and each was seen failing (on the old code or a planted fault):
 - [ ] Two-game test (host and joiner, say which transport and what you did):
 - [ ] Not tested in a game
 

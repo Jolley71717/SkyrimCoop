@@ -395,6 +395,7 @@ tr_bear() {
 	# A trap's use is its word's, never a mechanism's: the user sent no use, the other made none.
 	if is_num "$u0" && is_num "$m0"; then
 		r=$(dc "$who" refs)
+		# proof: u0 and m0 are numbers here
 		if [ "$(tr_uses "$r" 1)" = "$u0" ] && [ "$(tr_uses "$(dc "$o" refs)" 2)" = "$m0" ]; then pass "both: the bear trap's uses went as its word, never as a mechanism's use" "$who uses=$(field uses "$r")"
 		else fail "both: the bear trap's uses went as its word, never as a mechanism's use" "$who uses=$(field uses "$r") (sent was $u0); $o uses=$(field uses "$(dc "$o" refs)") (made was $m0)"; fi
 	fi

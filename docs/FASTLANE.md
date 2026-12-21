@@ -33,8 +33,34 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
    one the game said hello with (its log's `Session: said hello (N plugins, load order XXXXXXXX)`): the server takes
    the first player's load order. At the end it sends `session leave`.
 
-With no game up (or `-NoGame`) every line that needs the game is SKIP, and the summary says so. With no game the
+With no game up (or `-NoGame`) every line that needs the game is SKIP, and the summary says PARTIAL. With no game the
 player's place is Riverwood's bridge in Tamriel.
+
+Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
+nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass.
+
+## Checks that cannot pass on nothing
+
+"No error in the log" and "it is over" are true too when the bot never came, the log was not read or the thing never
+happened. So such a check stands on a check before it that saw the thing. The runner reads the lane for this before it
+starts anything (`tools/fastlane/proof.ps1`, also with `-Check`) and refuses it, exit 2, when:
+
+- a `none`, or a `count` that 0 lines satisfy, has no `wait until`, `has` or (for the game's log) engine check of the
+  same source before it in its step;
+- a field is wanted 0, `none` or `false` (or a reply's `field=0`) and no line of the lane wants that field to be
+  something. Wait for `sit == 3` first, then for `sit == 0`. For what must never be so, begin the label with `never` or
+  `not`, after another check of the same ref in the step;
+- a `!=` has no check of the same ref before it in its step: it holds for any other value;
+- a regex matches an empty line, a `$NAME` is set by no line, or the lane checks nothing;
+- a `none` of a lane of this repository looks for words no source file says: the line it watches for was renamed.
+
+As it runs, a check whose proof failed is a FAIL ("nothing to judge"), not a PASS. So are: a field that is not there, for
+any operator; a `none` on the log of a game or a server that is gone; a dev command answered `error` (unless the next
+line is `expect reply`), which also stops the step; `expect smooth` on a stand-in that goes away, hardly moves or is read
+fewer than 5 times a second; a game or a server that is down at the end. A PASS prints the line or value it judged.
+
+What it cannot see is whether the words are the right ones: show a new check failing, on the old plugin or with the
+bot's flag left out, before it counts.
 
 ## What Skyrim's runner sends
 
@@ -42,6 +68,7 @@ player's place is Riverwood's bridge in Tamriel.
 |---|---|
 | `expect engine <ref> <field> ...` | `describe <ref>`: one `key=value` word a field |
 | `expect smooth <ref> ...` | `describe <ref>` as fast as it answers, its `3dx` `3dy` |
+| `expect rules <ref> <table> ...` | `describe <ref>` as fast as it answers, all its fields ([below](#expect-rules-a-bodys-states-against-a-table)) |
 | `aim <ref> [tries]` | `lookat <ref> aim` (the virtual pad turns the view), then `pickinfo <ref>` until its `target=` is the ref; `lookat stop` after |
 | `press <ref> <command...>` | `pickinfo <ref>`: the command only when the crosshair is on the ref |
 | the game's log | `log path` once, `log flush` before each read |
@@ -91,28 +118,41 @@ SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
 
-## Proposed: `expect trace`
-
-Not in the runner: the lane format is shared with F4Multiplayer, so both projects have to agree on it first.
+## `expect rules`: a body's states against a table
 
 ```
-expect trace <ref> body [seconds] [skip <rule>[, <rule>]]
-expect trace $COPY body 10
-expect trace name:lydia body 10 skip placed on land
+expect rules <ref> <table> [seconds] [skip <rule>]...
+expect rules $COPY body 10
+expect rules name:lydia body 10 skip 'placed on land'
 ```
 
-The runner samples `describe <ref>` as fast as it answers for that long (10 s unless said), as `expect smooth` does, and
-writes a line a sample: the time, then the fields. It hands the file to the project's checker for `body` (here
-`tools/tla/tracecheck.ps1`), and reads the exit code and the last line: 0 is PASS, 1 is FAIL with that line (the first
-sample not allowed, and why), 2 is FAIL as unreadable. The recording is kept beside the lane's log on a FAIL. The rules
-that could not be judged are printed, never counted as passed. `body` names the table, so another can be added. A project
-with no checker for the name answers SKIP. It only sees what happens while it samples, so the bot must already be doing
-the thing: put it after the `waitfor` that sees the friend move.
+The runner reads `describe <ref>` for that long (10 s unless said), one at a time as fast as the dev channel answers. Each
+is run by the game's next tick, so that is once a frame at most. Nothing else of the lane runs meanwhile; the bot goes on.
+The samples are kept in the run's folder (`samples-NN-<step>-<table>.txt`, a time and `describe`'s answer a line), which
+stays on a FAIL or with `-KeepLogs`.
+
+- **Table**: a word the runner looks up (`$RULE_TABLES` in `fastlane.ps1`). `body` is `specs/tla/BodyTable.tla`, judged by
+  `tools/tla/tracecheck.ps1`. Another table needs an entry there and a check with the same answers, no new format.
+- **Skip**: one rule by its name, quoted when it has blanks; may repeat. `tools\tla\tracecheck.ps1 -Rules` lists them. A
+  copy of an NPC is placed by us every frame, so it needs `skip 'placed on land'`.
+- `-Check` refuses a lane that names a table or a rule there is not.
+
+| Result | When | What it says |
+|---|---|---|
+| PASS | every sample is allowed | the number of samples, each rule skipped, each rule not judged as `describe` lacked its field |
+| FAIL | the table refuses a sample | the rule, the time of the first one refused, the values in the sample before it and in it |
+| FAIL | no samples | how many readings, and the last answer |
+| FAIL | samples too sparse to judge | the hole (more than 500 ms, at the end too), or how far apart half of them are (more than 100 ms) |
+| SKIP | no game | |
+
+It judges what happens while it samples: put it after the check that sees the friend do the thing. A pass says the body
+did nothing the table forbids, not that it did the thing.
 
 ## Gaps
 
 - The bot sends no NPC states, so it cannot move a horse: `ride` checks that the stand-in stays on its horse while the
   friend rides, not that the horse goes with it.
 - A swimmer's stand-in is placed by us each frame by design (`Water::SwimPlaced`), so `swim` expects `driver=placed`.
-- The dev channel closes a connection quiet for 15 s; the runner opens it again once, so a command that timed out
-  may have run twice.
+- The dev channel closes a connection quiet for 15 s, so the runner opens one idle for 10 s again before a command. A
+  command that got no answer is not sent again: it may have run. Its line reads the error, and the next one gets a new
+  connection.

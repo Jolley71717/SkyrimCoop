@@ -382,7 +382,7 @@ step_claws() {
 			claws_use host "$id2" - "$DOORS_MECH_NAME" refuse
 			if [ "$id2" = "$id" ]; then
 				r=$(dc host "script $id"); s=$(dc vm "script $id")
-				if [ "$r" = "$s" ]; then pass "both: the $DOORS_MECH_NAME's script reads the same after one refused use each way" "$(cut -c1-120 <<<"$r")"
+				if [[ $r == *state=* ]] && [ "$r" = "$s" ]; then pass "both: the $DOORS_MECH_NAME's script reads the same after one refused use each way" "$(cut -c1-120 <<<"$r")"
 				else warn "both: the $DOORS_MECH_NAME's script reads the same after one refused use each way" "host [$(cut -c1-120 <<<"$r")] vm [$(cut -c1-120 <<<"$s")]"; fi
 			fi
 		else

@@ -261,7 +261,7 @@ dn_down_checks() {
 	fi
 	local k1 ta1 fta1
 	k1=$(dn_get "$w" kneels); ta1=$(dn_get "$w" kneelsTurnedAway); fta1=$(dn_fget "$w" "$mid" kneelTurnedAway)
-	if dn_more "$k0" "$k1" && [ "$ta1" = "$ta0" ] && [ "$fta1" = "$fta0" ]; then pass "$label: W2 the $w's stand-in took the kneel" "kneels $k0 -> $k1, turned away $ta0 -> $ta1"
+	if dn_more "$k0" "$k1" && is_num "$ta0" && is_num "$fta0" && [ "$ta1" = "$ta0" ] && [ "$fta1" = "$fta0" ]; then pass "$label: W2 the $w's stand-in took the kneel" "kneels $k0 -> $k1, turned away $ta0 -> $ta1"
 	else fail "$label: W2 the $w's stand-in took the kneel" "kneels $k0 -> $k1, kneelsTurnedAway $ta0 -> $ta1, the friend's kneelTurnedAway $fta0 -> $fta1"; fi
 	g=$(dc "$w" "graph $mid active")
 	if grep -qi bleed <<<"$g"; then pass "$label: W3 the $w's stand-in's graph is in its bleed-out" "$(grep -oi '[A-Za-z_]*bleed[A-Za-z_]*' <<<"$g" | head -3 | tr '\n' ' ')"
@@ -342,7 +342,7 @@ downed_help_way() {
 	if [ "$m" = host ]; then up_wait=$(( DOWNED_HOST_MOST - (SECONDS - t0) )); [ "$up_wait" -lt 1 ] && up_wait=1; fi
 	if wait_until "$up_wait" dn_is_up "$m" && dn_rose "$m" gotUp "$gu0"; then
 		r=$(dc "$m" downed); t=$(dn_top "$r")
-		if [ "$(field neverUp "$t")" = "$nu0" ]; then pass "$label: H3 the $m's player is up again" "phase=up said=up lifeState=0 gotUp $gu0 -> $(field gotUp "$t")"
+		if is_num "$nu0" && [ "$(field neverUp "$t")" = "$nu0" ]; then pass "$label: H3 the $m's player is up again" "phase=up said=up lifeState=0 gotUp $gu0 -> $(field gotUp "$t")"
 		else fail "$label: H3 the $m's player is up again" "up, but neverUp $nu0 -> $(field neverUp "$t")"; fi
 		dn_more "$su0" "$(field standUps "$t")" && warn "$label: H3 the engine stood it up itself" "stood up by hand (standUps $su0 -> $(field standUps "$t")): the engine's own get-up did not come"
 	else
@@ -368,7 +368,7 @@ downed_help_way() {
 	say "$label: put back (console): the $m's player's health restored"
 	local f0 f1; f0=$(dn_flags "$r0"); f1=$(dn_flags "$(dc "$m" downed)")
 	if [ "$held" = 0 ]; then :
-	elif [ "$f0" = "$f1" ]; then pass "$label: H8 its flags and life state as before" "oursOn essential noRecovery lifeState: $f1"
+	elif [ -n "${f1// /}" ] && [ "$f0" = "$f1" ]; then pass "$label: H8 its flags and life state as before" "oursOn essential noRecovery lifeState: $f1"
 	else fail "$label: H8 its flags and life state as before" "oursOn essential noRecovery lifeState: $f0 before, $f1 after"; fi
 	still "$m"; still "$w"
 	if [ "$held" = 0 ]; then
@@ -419,7 +419,7 @@ downed_bleed_way() {
 	still vm; still host
 	dn_save "$label" || return 1
 	k0=$(dn_get host kneels); ta0=$(dn_get host kneelsTurnedAway); fta0=$(dn_fget host "$vid" kneelTurnedAway)
-	n0=$(log_since_mark host 'Load: about to load' | wc -l)
+	n0=$(log_count host 'Load: about to load')
 	dn_bring_down vm "$label" "$r0" || return 1
 	dn_down_checks vm host "$label" "$vid" "$k0" "$ta0" "$fta0"
 	r=$(dc vm downed); l0=$(field secondsLeft "$(dn_top "$r")")
@@ -431,7 +431,7 @@ downed_bleed_way() {
 	else
 		fail "$label: B1 its time runs down" "secondsLeft $l0 -> $l1 in $DOWNED_BLEED_HALF s: $(cut -c1-160 <<<"$t")"
 	fi
-	if [ "$(dn_fget host "$vid" approaches)" = "$ap0" ] && [ "$(dn_fget host "$vid" helpsSent)" = "$hs0" ]; then
+	if is_num "$ap0" && is_num "$hs0" && [ "$(dn_fget host "$vid" approaches)" = "$ap0" ] && [ "$(dn_fget host "$vid" helpsSent)" = "$hs0" ]; then
 		pass "$label: B2 nobody helps from afar" "the host's approaches=$ap0 helpsSent=$hs0, $(dn_apart host) u from it"
 	else
 		fail "$label: B2 nobody helps from afar" "the host's approaches $ap0 -> $(dn_fget host "$vid" approaches), helpsSent $hs0 -> $(dn_fget host "$vid" helpsSent), $(dn_apart host) u from it"
@@ -462,7 +462,7 @@ downed_bleed_way() {
 	fi
 	if wait_until "$DOWNED_WAIT" dn_seen host "$vid" up 0; then pass "$label: B6 the host sees it up" "$(dn_friend "$(dc host downed)" "$vid" | cut -c1-120)"
 	else fail "$label: B6 the host sees it up" "$(dn_friend "$(dc host downed)" "$vid" | cut -c1-160)"; fi
-	expect_eq "$label: B6 the host never loaded" "$(log_since_mark host 'Load: about to load' | wc -l)" "$n0"
+	expect_eq "$label: B6 the host never loaded" "$(log_count host 'Load: about to load')" "$n0"
 	dc vm "console player.restoreav health $DOWNED_HEAL" >/dev/null
 	still vm; still host
 	mirror_inline mirror_players "$label: after the VM's death and its load"
@@ -540,7 +540,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		: > "$FD/s"
 		for g in host vm; do
 			for f in downs helped helpsIn helpsSent gotUp standUps bledOut neverUp kills cf kneels turned fapproaches fhelpsSent fturned downsHeard life left norec fkneel closed gone; do echo "${g}_$f=0" >> "$FD/s"; done
-			echo "${g}_phase=up ${g}_said=up ${g}_health=120 ${g}_fsaid=up" >> "$FD/s"; : > "$FD/$g.log"
+			echo "${g}_phase=up ${g}_said=up ${g}_health=120 ${g}_fsaid=up" >> "$FD/s"; echo "SkyrimCoop loaded" > "$FD/$g.log"
 		done
 		echo "host_x=0 vm_x=1000 bleeding=0 stuck=0" >> "$FD/s"
 		DOWNED_COC=0   # the fake games have no cells to coc into
