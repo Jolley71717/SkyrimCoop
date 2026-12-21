@@ -12,8 +12,8 @@ table="| Model | Expected | Got | Distinct states | Depth / trace | Time |
 | --- | --- | --- | --- | --- | --- |"
 bad=0
 ran=0
-# read the manifest from a descriptor of its own: TLC must not eat it as its standard input; without carriage returns
-# (the repository checks text files out with CRLF line ends, Linux too)
+# read the manifest from a descriptor of its own: TLC must not eat it as its standard input; without carriage returns,
+# should a checkout have them
 while read -r cfg spec minutes expect inv rest <&3; do
 	case "$cfg" in '' | '#'*) continue ;; esac
 	name="$(basename "$cfg" .cfg)"
