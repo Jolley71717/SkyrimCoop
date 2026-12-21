@@ -506,6 +506,15 @@ namespace TalkRules
 		return Show::kSubtitle;
 	}
 
+	// Whether a friend's line is taken down by the engine's own RemoveSubtitle, which takes every line of its speaker and
+	// what is on screen of them. Not when the engine took it already, nor when the speaker is gone (the engine takes such
+	// lines itself), nor over a line the speaker says of its own here: the engine takes both as that one ends, and taking
+	// them now would cut it short. At the session's end or before a load (a_always) it goes whatever the speaker says.
+	[[nodiscard]] constexpr bool TakesDown(bool a_speakerHere, bool a_listed, bool a_ownLine, bool a_always)
+	{
+		return a_speakerHere && a_listed && (!a_ownLine || a_always);
+	}
+
 	// A line's end heard from its talker (Protocol::Line::kEnd): its sound here is ended only when it has more than
 	// END_KEEP still to play (the talker skipped it, or left the conversation), or its length is not known; one about
 	// to end on its own plays out, since the end comes as late as the line did.

@@ -1039,44 +1039,78 @@ namespace Conversations
 
 		// ---- friends' lines: the subtitle area ---------------------------------------------------------------------------
 
-		bool Listed(const Up& a_up)
+		// The engine's own two calls. It keeps a list of who says what, and each update shows the nearest speaker's line
+		// within fMaxSubtitleDistance (it works out each line's distance itself, +9847C0) as General Subtitles allows
+		// (+984530); a speaker already on screen keeps the text it has until RemoveSubtitle.
+		// - AddSubtitle(manager, speaker, text, force): nothing for no speaker, the player, a blank text, or with General
+		//   and Dialogue Subtitles both off. force shows it at any distance: the engine's for lines marked so, never ours.
+		// - RemoveSubtitle(manager, speaker): every line of the speaker out of the list, and off the screen when the
+		//   speaker's is the one shown. The engine calls it as an actor's line ends (+68E150).
+		// Both take the manager's lock themselves. The list is only read here, under that lock.
+		void AddSubtitle(RE::SubtitleManager* a_manager, RE::TESObjectREFR* a_speaker, const char* a_text)
 		{
-			const auto manager = RE::SubtitleManager::GetSingleton();
-			if (!manager) {
-				return false;
-			}
-			RE::BSSpinLockGuard guard{ manager->lock };
-			return std::ranges::any_of(manager->subtitles, [&](const RE::SubtitleInfo& a_entry) {
-				const auto text = a_entry.subtitle.c_str();
-				return a_entry.speaker == a_up.speaker && text && a_up.text == text;
-			});
+			using func_t = void (*)(RE::SubtitleManager*, RE::TESObjectREFR*, const char*, bool);
+			static REL::Relocation<func_t> func{ REL::RelocationID(51753, 52626) };  // +983E80; SE +8CCBB0
+			func(a_manager, a_speaker, a_text, false);
 		}
 
-		// Takes our line out of the engine's list (its speaker's own lines are the engine's to take).
-		void TakeDown(const Up& a_up)
+		void RemoveSubtitle(RE::SubtitleManager* a_manager, RE::TESObjectREFR* a_speaker)
+		{
+			using func_t = void (*)(RE::SubtitleManager*, RE::TESObjectREFR*);
+			static REL::Relocation<func_t> func{ REL::RelocationID(51754, 52627) };  // +984080; SE +8CCDF0
+			func(a_manager, a_speaker);
+		}
+
+		struct InArea
+		{
+			bool ours = false;    // our line is in the engine's list
+			bool others = false;  // so is another of its speaker's
+		};
+		InArea FindListed(const Up& a_up)
+		{
+			InArea     found;
+			const auto manager = RE::SubtitleManager::GetSingleton();
+			if (!manager) {
+				return found;
+			}
+			RE::BSSpinLockGuard guard{ manager->lock };
+			for (const auto& entry : manager->subtitles) {
+				if (entry.speaker != a_up.speaker) {
+					continue;
+				}
+				const auto text = entry.subtitle.c_str();
+				if (!found.ours && text && a_up.text == text) {
+					found.ours = true;
+				} else {
+					found.others = true;
+				}
+			}
+			return found;
+		}
+		bool Listed(const Up& a_up) { return FindListed(a_up).ours; }
+
+		// Takes our line down by the engine's own call (TalkRules::TakesDown).
+		void TakeDown(const Up& a_up, bool a_always = false)
 		{
 			const auto manager = RE::SubtitleManager::GetSingleton();
 			if (!manager) {
 				return;
 			}
-			NoteThread();
-			RE::BSSpinLockGuard guard{ manager->lock };
-			auto&               list = manager->subtitles;
-			for (auto it = list.begin(); it != list.end(); ++it) {
-				const auto text = it->subtitle.c_str();
-				if (it->speaker == a_up.speaker && text && a_up.text == text) {
-					list.erase(it);
-					return;
-				}
+			const auto speaker = a_up.speaker.get();
+			const auto listed = FindListed(a_up);
+			const bool own = listed.others || (speaker && SaysItself(speaker->As<RE::Actor>()));
+			if (TalkRules::TakesDown(speaker != nullptr, listed.ours, own, a_always)) {
+				NoteThread();
+				RemoveSubtitle(manager, speaker.get());
 			}
 		}
 
 		template <class Pred>
-		void TakeDownWhere(Pred&& a_pred)
+		void TakeDownWhere(Pred&& a_pred, bool a_always = false)
 		{
 			for (auto it = up.begin(); it != up.end();) {
 				if (a_pred(*it)) {
-					TakeDown(*it);
+					TakeDown(*it, a_always);
 					it = up.erase(it);
 				} else {
 					++it;
@@ -1085,9 +1119,8 @@ namespace Conversations
 		}
 
 		// A friend's line in the game's subtitle area over a_speaker, as the engine lists a nearby NPC's line, for a_for.
-		// A speaker says one line at a time: its line before goes. False when there is no list to add to.
-		bool ShowSubtitle(RE::TESObjectREFR* a_speaker, const Line& a_line, std::uint64_t a_key, std::string a_notice, std::chrono::milliseconds a_for, float a_distance,
-			Clock::time_point a_now)
+		// A speaker says one line at a time: its line before goes. False when the engine did not take it (its settings).
+		bool ShowSubtitle(RE::TESObjectREFR* a_speaker, const Line& a_line, std::uint64_t a_key, std::string a_notice, std::chrono::milliseconds a_for, Clock::time_point a_now)
 		{
 			const auto manager = RE::SubtitleManager::GetSingleton();
 			if (!manager || !a_speaker) {
@@ -1099,16 +1132,12 @@ namespace Conversations
 			}
 			TakeDownWhere([&](const Up& a_up) { return a_up.key == a_key || a_up.speaker == handle; });
 			NoteThread();
-			{
-				RE::BSSpinLockGuard guard{ manager->lock };
-				RE::SubtitleInfo    entry{};
-				entry.speaker = handle;
-				entry.subtitle = a_line.text.c_str();
-				entry.targetDistance = a_distance;
-				entry.forceDisplay = false;
-				manager->subtitles.push_back(std::move(entry));
+			AddSubtitle(manager, a_speaker, a_line.text.c_str());
+			Up line{ handle, a_line.text, std::move(a_notice), a_key, a_now + CHECK_LISTED, a_now + a_for, false };
+			if (!Listed(line)) {
+				return false;
 			}
-			up.push_back({ handle, a_line.text, std::move(a_notice), a_key, a_now + CHECK_LISTED, a_now + a_for, false });
+			up.push_back(std::move(line));
 			return true;
 		}
 
@@ -1119,7 +1148,7 @@ namespace Conversations
 				if (!it->checked && a_now >= it->checkAt) {
 					it->checked = true;
 					if (!Listed(*it)) {
-						// The engine took it out (or never shows a line it did not add): the notice instead.
+						// The engine took it out (its speaker's own line ended, or it was unloaded): the notice instead.
 						// A line said near has no notice (chatter is no news), and is counted in `lines`, not `talk`.
 						const bool nearLine = it->notice.empty();
 						++(nearLine ? lineCounts.dropped : counts.dropped);
@@ -1148,7 +1177,7 @@ namespace Conversations
 		void EndEverything()
 		{
 			sounds.EndAll([](Sounds::Entry& a_entry) { a_entry.handle.FadeOutAndRelease(VOICE_CUT_MS); });
-			TakeDownWhere([](const Up&) { return true; });
+			TakeDownWhere([](const Up&) { return true; }, true);
 			lastOf.clear();
 		}
 
@@ -1212,7 +1241,7 @@ namespace Conversations
 				counts.silent = talkCounts.silent;
 			}
 			if (how == TalkRules::NearHear::kVoiceSubtitle &&
-				ShowSubtitle(actor, a_line, key, std::string{}, SubtitleTime::ShowFor(seconds, a_line.text), heard.distance.value_or(0.0f), now)) {
+				ShowSubtitle(actor, a_line, key, std::string{}, SubtitleTime::ShowFor(seconds, a_line.text), now)) {
 				++lineCounts.subtitled;
 				return;
 			}
@@ -1484,7 +1513,7 @@ namespace Conversations
 		if (speaker && a_line.speakerKind == Line::kRef && !a_line.voice.empty()) {
 			seconds = Speak(speaker, a_line, key);
 		}
-		if (show == TalkRules::Show::kSubtitle && ShowSubtitle(speaker, a_line, key, notice, SubtitleTime::ShowFor(seconds, a_line.text), where.speaker.value_or(0.0f), now)) {
+		if (show == TalkRules::Show::kSubtitle && ShowSubtitle(speaker, a_line, key, notice, SubtitleTime::ShowFor(seconds, a_line.text), now)) {
 			return;  // counted as subtitled once still listed (FrameHear)
 		}
 		Notice(notice);
