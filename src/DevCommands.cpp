@@ -1237,7 +1237,8 @@ namespace DevCommands
 		//   swimTaken       a stand-in's swim starts and stops asked of the engine (Water::SwimPlaced), swimRefused those the
 		//                   engine did not perform: SetSwimming's answer is its action's (TESActionData::Process, +6DFBC0, ID
 		//                   38949), false with no graph to tell. The bit is changed all the same, and an action is only asked
-		//                   on a change, so one refused is never made up for: none for an actor that is no stand-in
+		//                   on a change, so SwimPlaced asks one refused again itself (WaterRules::SwimTold). none for an actor
+		//                   that is no stand-in
 		//   bodyRise        how far its body rises from pelvis to head as drawn, in degrees (Water::BodyRise): about 85 upright,
 		//                   far less swimming on; none with no 3D or no such bones
 		void AddMotion(std::vector<std::pair<std::string, std::string>>& a_fields, RE::Actor* a_actor)
