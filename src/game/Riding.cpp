@@ -1,6 +1,7 @@
 #include "game/Riding.h"
 
 #include "DevLine.h"
+#include "game/ActorEngine.h"
 #include "game/Console.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
@@ -416,6 +417,7 @@ namespace Riding
 				case RideRules::Act::kHold:
 					++counts.holds;
 					rider->SetPosition(mountAt, true);
+					ActorEngine::NotePlaced(rider.get());
 					break;
 				default:
 					break;

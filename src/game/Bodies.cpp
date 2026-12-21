@@ -1,6 +1,7 @@
 #include "game/Bodies.h"
 
 #include "DevLine.h"
+#include "game/ActorEngine.h"
 #include "game/BodyRules.h"
 #include "game/NpcSync.h"
 #include "net/FormsCommand.h"
@@ -367,6 +368,7 @@ namespace Bodies
 			const auto from = At(actor.get());
 			if (ObjectRules::Distance(from, there) > BodyRules::REF_SLACK) {
 				actor->SetPosition(RE::NiPoint3{ there.x, there.y, there.z }, true);
+				ActorEngine::NotePlaced(actor.get());
 				++counts.moved;
 			}
 			// Its bones found again: the move may have rebuilt its 3D (another cell), and the bodies found before it with
@@ -375,6 +377,7 @@ namespace Bodies
 			if (!BodyRules::LaysWhole(JustBones(fresh), a_rest.bones)) {
 				if (ObjectRules::Distance(At(actor.get()), from) > BodyRules::REF_SLACK) {
 					actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
+					ActorEngine::NotePlaced(actor.get());
 				}
 				++counts.partial;
 				logs::info("Bodies: {:08X}'s ragdoll changed as its reference moved: left as it lies", a_rest.key.id);
@@ -403,6 +406,7 @@ namespace Bodies
 			if (BonesOf(actor.get()).size() != fresh.size()) {
 				write(here);
 				actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
+				ActorEngine::NotePlaced(actor.get());
 				++counts.restored;
 				logs::warn("Bodies: {:08X} laid where its runner's lies read back wrong: every bone put back where it lay", a_rest.key.id);
 				return true;

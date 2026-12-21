@@ -236,6 +236,38 @@ namespace DevLine
 		return out;
 	}
 
+	// ---- who moved an actor last (describe's driver; ActorEngine::DrivenOf) ------------------------------------------
+	//
+	// From the game's ticks since the engine's movement step last moved it (a_stepAge) and since a placement of ours last
+	// put it somewhere (a_placedAge), each none when never seen. The tick runs at a frame's end, after the frame's actor
+	// updates, so what happened in the frame the tick closes is 1 tick ago (the tick counts itself at its start).
+	// "placed" when we put it there in that frame, even if the step moved it too (the placement is where it stands);
+	// "engine" when only the step did; "none" when neither did (it stood, or it is not updated).
+	struct Driver
+	{
+		std::string_view driver = "none";
+		bool             placedThisFrame = false;
+		bool             steppedThisFrame = false;
+		bool operator==(const Driver&) const = default;
+	};
+
+	inline constexpr std::uint64_t THIS_FRAME = 1;
+
+	[[nodiscard]] inline Driver DriverOf(std::optional<std::uint64_t> a_stepAge, std::optional<std::uint64_t> a_placedAge)
+	{
+		Driver out;
+		out.placedThisFrame = a_placedAge && *a_placedAge <= THIS_FRAME;
+		out.steppedThisFrame = a_stepAge && *a_stepAge <= THIS_FRAME;
+		out.driver = out.placedThisFrame ? "placed" : out.steppedThisFrame ? "engine" : "none";
+		return out;
+	}
+
+	// An age in ticks as describe writes it ("none": never).
+	[[nodiscard]] inline std::string Age(std::optional<std::uint64_t> a_age)
+	{
+		return a_age ? std::to_string(*a_age) : std::string{ "none" };
+	}
+
 	// ---- a face's fingerprint (describe; the rig's mirror check proves a stand-in shows its own friend's face) ----------
 	//
 	// What the engine itself lists as a character's face when it writes one out (SE 1.7.104 +3C6BD0: sex, race, the 19

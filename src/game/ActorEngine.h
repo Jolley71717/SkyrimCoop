@@ -33,6 +33,21 @@ namespace ActorEngine
 	void Forget(RE::Actor* a_actor);
 	void Clear();
 
+	// Who moved an actor last, for the developer channel's describe: the engine's movement step (ModifyMovementData is
+	// called by the step for every Character that steps, whether it carries a path of ours or the engine's own AI) or a
+	// placement of ours (SetPosition), each by the game tick it was in (GameThread::Ticks). Not the player (its own
+	// vtable is not hooked). A table by form id, so an actor that shares a slot with another is only the last one's.
+	struct Driven
+	{
+		std::uint64_t stepTick = 0;    // 0: never seen
+		bool          stepOurs = false;  // that step carried our path (Move)
+		std::uint64_t placedTick = 0;  // 0: never seen
+	};
+
+	// We put this actor somewhere ourselves (SetPosition): any thread.
+	void NotePlaced(const RE::Actor* a_actor);
+	[[nodiscard]] Driven DrivenOf(const RE::Actor* a_actor);
+
 	// Developer channel: "moveEngine=on engSteps=.. engSnaps=.. engLastSnap=.. engWorst=.." (words of `standins`).
 	[[nodiscard]] std::string Describe();
 }

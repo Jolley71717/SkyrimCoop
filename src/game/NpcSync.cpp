@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "game/ActorEngine.h"
 #include "game/CellKeep.h"
 #include "game/Conversations.h"
 #include "game/CopyHealth.h"
@@ -981,6 +982,7 @@ namespace NpcSync
 			}
 			RemotePlayers::NotPutBy(actor->GetFormID());
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
+			ActorEngine::NotePlaced(actor);
 			actor->SetHeading(a_at.heading);
 			// Another game's summon: nothing to say to it here.
 			BlockActivation(actor);
@@ -2234,6 +2236,7 @@ namespace NpcSync
 					}
 					if (actor && actor->Is3DLoaded() && !actor->IsDead()) {
 						actor->SetPosition({ job.at.x, job.at.y, job.at.z }, true);
+						ActorEngine::NotePlaced(actor.get());
 						actor->SetHeading(job.at.heading);
 						++counts.farSnaps;
 						CellKeep::Keep(actor.get());
@@ -3430,6 +3433,7 @@ namespace NpcSync
 		// Its AI does not run: where its runner has it, turned its way (a flyer pitched too, and a swimmer under water),
 		// its legs its runner's.
 		a_actor->SetPosition({ sample->state.x, sample->state.y, sample->state.z }, true);
+		ActorEngine::NotePlaced(a_actor);
 		// Its pitch is set every frame (Gait::CopyPitch: a flyer's, a diver's, else level), so a dragon that lands or a
 		// swimmer taken out of the water from under it is level at once.
 		const float pitch = Gait::CopyPitch(sample->state);

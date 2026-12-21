@@ -1,5 +1,6 @@
 #include "game/ActorEngine.h"
 
+#include "game/GameThread.h"
 #include "game/VtableHook.h"
 
 namespace ActorEngine
@@ -23,12 +24,37 @@ namespace ActorEngine
 		std::atomic<Snap>                    lastSnap{ Snap::kNone };
 		std::atomic<float>                   worst{ 0.0f };  // the most a moved body was off its path across the ground
 
+		// Who moved each actor last (Driven), by form id: one slot each, written by the job threads' steps and our
+		// placements, read by describe. A slot taken by another actor starts over; a torn read only misdates one answer.
+		struct DrivenSlot
+		{
+			std::atomic<std::uint32_t> id{ 0 };
+			std::atomic<std::uint64_t> stepTick{ 0 };
+			std::atomic<bool>          stepOurs{ false };
+			std::atomic<std::uint64_t> placedTick{ 0 };
+		};
+		std::array<DrivenSlot, 4096> driven;
+
+		DrivenSlot& SlotOf(std::uint32_t a_id, bool a_take)
+		{
+			auto& slot = driven[(a_id * 2654435761u) >> 20];
+			if (a_take && slot.id.load(std::memory_order_relaxed) != a_id) {
+				slot.stepTick.store(0, std::memory_order_relaxed);
+				slot.placedTick.store(0, std::memory_order_relaxed);
+				slot.id.store(a_id, std::memory_order_relaxed);
+			}
+			return slot;
+		}
+
 		Vec ToVec(const RE::NiPoint3& a_point) { return { a_point.x, a_point.y, a_point.z }; }
 
 		// On the game's job threads: the table's lock only, held for a copy.
 		void ModifyHook(RE::Actor* a_this, float a_delta, RE::NiPoint3* a_translation, RE::NiPoint3* a_rotation)
 		{
 			originalModify(a_this, a_delta, a_translation, a_rotation);
+			auto& slot = SlotOf(a_this->GetFormID(), true);
+			slot.stepTick.store(GameThread::Ticks(), std::memory_order_relaxed);
+			slot.stepOurs.store(false, std::memory_order_relaxed);
 			if (!on.load(std::memory_order_relaxed) || !a_translation || !a_rotation) {
 				return;
 			}
@@ -38,6 +64,7 @@ namespace ActorEngine
 			}
 			*a_translation = { asked->local.x, asked->local.y, asked->local.z };
 			*a_rotation = { 0.0f, 0.0f, asked->turn };
+			slot.stepOurs.store(true, std::memory_order_relaxed);
 			steps.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
@@ -91,6 +118,7 @@ namespace ActorEngine
 		if (snap != Snap::kNone) {
 			a_body.asideSince.reset();
 			a_actor->SetPosition({ a_target.position.x, a_target.position.y, a_target.position.z }, true);
+			NotePlaced(a_actor);
 			a_actor->SetHeading(a_target.heading);
 			lastSnap = snap;
 			a_body.snap = snap;
@@ -114,6 +142,26 @@ namespace ActorEngine
 			table.Erase(a_actor);
 			a_body = {};
 		}
+	}
+
+	void NotePlaced(const RE::Actor* a_actor)
+	{
+		if (a_actor) {
+			SlotOf(a_actor->GetFormID(), true).placedTick.store(GameThread::Ticks(), std::memory_order_relaxed);
+		}
+	}
+
+	Driven DrivenOf(const RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return {};
+		}
+		const auto  id = a_actor->GetFormID();
+		const auto& slot = SlotOf(id, false);
+		if (slot.id.load(std::memory_order_relaxed) != id) {
+			return {};
+		}
+		return { slot.stepTick.load(std::memory_order_relaxed), slot.stepOurs.load(std::memory_order_relaxed), slot.placedTick.load(std::memory_order_relaxed) };
 	}
 
 	void Forget(RE::Actor* a_actor) { table.Erase(a_actor); }

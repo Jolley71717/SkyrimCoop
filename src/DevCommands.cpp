@@ -53,6 +53,9 @@
 #include "steam/Steam.h"
 #include "steam/SteamProbe.h"
 
+#include <limits>
+#include <numbers>
+
 namespace DevCommands
 {
 	namespace
@@ -1044,6 +1047,102 @@ namespace DevCommands
 			return done("distinct");
 		}
 
+		// How an actor moves, as its engine has it (describe's words after where it is; the fast lane's `expect engine` reads
+		// them, so a check judges the engine's state of a copy, not the plugin's books of it). Every value read where the
+		// engine keeps it, through CommonLibSSE-NG's layout, which is the same in both game lines for what is read here:
+		//
+		//   heading         its angle z, in degrees
+		//   charState       the character controller's state (bhkCharacterController's hkpCharacterContext at +0x1E0, its
+		//                   current state +0x20, so +0x200, which +B97880 returns; SE the same layout): 0 on the ground,
+		//                   1 jumping, 2 in the air, 3 climbing, 4 flying, 5 swimming; none without a controller
+		//   wantState       the controller's +0x21C, the state the actor's update asks of it next: Actor::Update (+67A7E0;
+		//                   SE +5D6FB0) sets 5 as a swim starts or goes on, 0 or 2 as it ends, 2 for one off a ledge
+		//   ccSupport       its flags +0x218 bit 0x100 (standing on something: Actor::Update ends a swim on it)
+		//   ccJumping       bit 0x2000 of the same flags
+		//   shouldersUnder  bit 0x800000 of the same flags, which Actor::Update sets and clears each frame from the water
+		//   fallTime        the controller's +0x244 (Actor::Update reads it to tell a fall into water)
+		//   airborne        charState 1 or 2 (Actor::IsInMidair, +6747F0, ID 37243; SE +5D1620, ID 36259, judges a rider by
+		//                   its mount's state 2 the same way)
+		//   inJumpState     the graph's bInJumpState (none when its graph has no such variable), which Actor::Dismount
+		//                   (+6AC260; SE +605F70) reads and refuses on
+		//   swimming        the swim bit of its own ActorState (bit 0x400 of ActorState +0x8): SetSwimming (+6AE890, ID 37946;
+		//                   SE +6083F0, ID 36921) reads it and sets it, and performs the swim action only when it changed.
+		//                   Actor::Update calls SetSwimming from the water each frame for an actor it updates. A friend's
+		//                   stand-in also has it written by us each frame (RemotePlayers' ShowMoves) while that code stands
+		//   inWater         the water holds it (Water::HeldByWater: TESObjectREFR::IsInWater, +2F5930, ID 19842; SE +29B260,
+		//                   ID 19414)
+		//   submerged       the share of its height under water (Actor::GetSubmergedLevel, +685C30, ID 37448; SE +5E1510,
+		//                   ID 36452: the water's height less its z, over its height, at most 1)
+		//   waterZ, depth   the water's height where it stands (Water::HeightAt) and how far below it its z is; none where
+		//                   there is no water
+		//   sit             ActorState's sitSleepState (bits 14-17 of ActorState +0x8, as +45F920 reads them; SE the same
+		//                   bits): 0 normal, 1 wanting to sit, 2 waiting to sit, 3 sitting (and riding), 4 wanting to stand,
+		//                   5-8 the same for a bed
+		//   mount           what it rides (Actor::GetMount, +6D32C0, ID 38702; SE +62EBC0, ID 37757: the other side of its
+		//                   ExtraInteraction), "none"; mounted: 1 when it rides one
+		//   rider           who rides it (Actor::GetMountedBy, +6D33D0, ID 38703; SE +62ECD0, ID 37758), as Person names one
+		//   driver          who moved it last frame: "engine" (the movement step, ModifyMovementData: ActorEngine::DrivenOf),
+		//                   "placed" (a placement of ours: SetPosition by NpcSync, RemotePlayers, Riding, Bodies or
+		//                   ActorEngine's snap), "none" (neither; also the player, whose step is not hooked: DevLine::DriverOf)
+		//   placedThisFrame 1 when we placed it last frame; stepBy: "ours" when the step carried our path (ActorEngine::Move),
+		//                   "ai" when the engine's own; stepAge, placedAge: ticks since each, none when never
+		void AddMotion(std::vector<std::pair<std::string, std::string>>& a_fields, RE::Actor* a_actor)
+		{
+			const auto add = [&](std::string a_key, std::string a_value) { a_fields.emplace_back(std::move(a_key), std::move(a_value)); };
+			const auto flag = [](bool a_on) { return std::string{ a_on ? "1" : "0" }; };
+			constexpr float DEGREES = 180.0f / std::numbers::pi_v<float>;
+			add("heading", std::format("{:.0f}", a_actor->GetAngleZ() * DEGREES));
+			int charState = -1;
+			if (const auto controller = a_actor->GetCharController()) {
+				charState = static_cast<int>(std::to_underlying(controller->context.currentState));
+				add("charState", std::to_string(charState));
+				add("wantState", std::to_string(static_cast<int>(std::to_underlying(controller->wantState))));
+				add("ccSupport", flag(controller->flags.all(RE::CHARACTER_FLAGS::kSupport)));
+				add("ccJumping", flag(controller->flags.all(RE::CHARACTER_FLAGS::kJumping)));
+				add("shouldersUnder", flag(controller->flags.all(RE::CHARACTER_FLAGS::kShouldersUnderWater)));
+				add("fallTime", std::format("{:.2f}", std::isfinite(controller->fallTime) ? controller->fallTime : -1.0f));
+			} else {
+				for (const auto* key : { "charState", "wantState", "ccSupport", "ccJumping", "shouldersUnder", "fallTime" }) {
+					add(key, "none");
+				}
+			}
+			add("airborne", flag(charState == 1 || charState == 2));
+			bool inJump = false;
+			add("inJumpState", a_actor->GetGraphVariableBool("bInJumpState", inJump) ? flag(inJump) : "none");
+			const auto state = a_actor->AsActorState();
+			add("swimming", state ? flag(state->IsSwimming()) : "none");
+			const bool loaded = a_actor->Is3DLoaded();
+			add("inWater", flag(loaded && Water::HeldByWater(a_actor)));
+			const auto at = a_actor->GetPosition();
+			const auto cell = a_actor->GetParentCell();
+			const float submerged = cell ? a_actor->GetSubmergedLevel(at.z, cell) : std::numeric_limits<float>::quiet_NaN();
+			add("submerged", std::isfinite(submerged) ? std::format("{:.2f}", submerged) : "none");
+			const auto water = cell ? Water::HeightAt(at, cell) : std::nullopt;
+			add("waterZ", water ? std::format("{:.0f}", *water) : "none");
+			add("depth", water ? std::format("{:.0f}", *water - at.z) : "none");
+			add("sit", state ? std::to_string(std::to_underlying(state->GetSitSleepState())) : "none");
+			RE::NiPointer<RE::Actor> mount;
+			const bool               rides = a_actor->GetMount(mount) && mount;
+			add("mounted", flag(rides));
+			add("mount", rides ? Token(mount.get()) : "none");
+			RE::NiPointer<RE::Actor> rider;
+			add("rider", a_actor->GetMountedBy(rider) && rider ? Person(rider.get()) : "none");
+			// who moved it: ages in game ticks (GameThread::Ticks); the player's step is not hooked, so its step is never seen
+			const auto driven = ActorEngine::DrivenOf(a_actor);
+			const auto ticks = GameThread::Ticks();
+			const auto age = [&](std::uint64_t a_tick) -> std::optional<std::uint64_t> {
+				return a_tick == 0 || a_tick > ticks ? std::nullopt : std::optional{ ticks - a_tick };
+			};
+			const auto stepAge = age(driven.stepTick);
+			const auto placedAge = age(driven.placedTick);
+			const auto driver = DevLine::DriverOf(stepAge, placedAge);
+			add("driver", std::string{ driver.driver });
+			add("placedThisFrame", flag(driver.placedThisFrame));
+			add("stepBy", driver.steppedThisFrame ? (driven.stepOurs ? "ours" : "ai") : "-");
+			add("stepAge", DevLine::Age(stepAge));
+			add("placedAge", DevLine::Age(placedAge));
+		}
+
 		// describe <player | standin [N] | hex form id>: one actor as this game has it loaded, one key=value word each
 		// (DevLine::Fields; the rig splits them a line each to diff two games' answers). Forms are named the same in every
 		// game (DevLine::FormToken), persons as Person says.
@@ -1144,6 +1243,7 @@ namespace DevCommands
 			add("pos", std::format("({:.0f},{:.0f},{:.0f})", p.x, p.y, p.z));
 			add("cell", Token(actor->GetParentCell()));
 			add("world", Token(actor->GetWorldspace()));
+			AddMotion(f, actor);
 			const auto values = actor->AsActorValueOwner();
 			const float health = values ? values->GetActorValue(RE::ActorValue::kHealth) : 0.0f;
 			const float most = actor->GetActorValueMax(RE::ActorValue::kHealth);

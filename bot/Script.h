@@ -1,0 +1,470 @@
+#pragma once
+
+// SkyrimCoopBot's scenario: a timed list of what the fake friend does, from --script <file> and from the bot's flags
+// (each flag is a line of it, at its time). The fast lane's scenarios start the bot with one or the other.
+//
+// A script is one action a line, '#' starts a comment:
+//
+//   <seconds> <verb> [args...]
+//
+// seconds is from the bot's first welcome (decimals allowed); "+S" is S after the line before. Lines run in time order,
+// each once, and the bot prints "do <line>" as it runs one. Verbs (form ids in hex, in the session's numbering: the
+// host's load order, which is the bot's own as it brings no plugins):
+//
+//   at X Y Z [HEADING]     stand there now (a fake player is put, never walked), facing HEADING degrees
+//   goto X Y Z             walk straight there at the speed, then stand
+//   path X Y Z X Y Z ...   walk through the points in turn, then stand
+//   loop X Y Z X Y Z ...   walk through the points round and round
+//   circle RADIUS          walk a circle from where it stands (what the bot does at its start, about --x --y --z)
+//   stand                  stop where it is
+//   speed N                units a second (the game walks below 200 and runs above; RUN_SPEED is a run)
+//   sneak on|off           sneaking          (PlayerState kSneaking)
+//   sprint on|off          sprinting         (kSprinting)
+//   draw on|off            weapon drawn      (kWeaponDrawn)
+//   jump [HEIGHT]          one jump: in the air (kJumping) along a fall's arc HEIGHT high (JUMP_HEIGHT)
+//   jumpevery SECONDS      a jump every SECONDS (0: no more)
+//   swim on|off|under      swimming (kSwimming); under: its head under water too (kUnderwater)
+//   depth D                while swimming, its z is D below the bot's path (the water's surface, when the path is on it)
+//   mount HEX              rides that horse (Rides, the bot's own player; kMounted)
+//   dismount               gets off
+//   hit HEX POINTS [power|sneak|bash|spell ...]   hits that NPC (NpcHits): POINTS off its health in its runner's game
+//   hitplayer ID HEX ITEM MAGNITUDE [INDEX]       an NPC the bot runs (HEX: claim it first) puts effect INDEX of magic
+//                                                 item ITEM on that player, at MAGNITUDE (PlayerHits)
+//   claim HEX [have|fight|follower]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
+//   release HEX            lets go of it, for another game to run (a hand-over)
+//   talk HEX               talks with that NPC (Talk on, again every 2 s)
+//   untalk HEX             no longer (Talk off)
+//   use HEX                uses that mechanism (kActivate)
+//   leave                  leaves the session (a goodbye, as a player quitting does)
+//   rejoin                 joins again, with the same identity
+//   quit                   ends the bot now (its exit code as at --seconds)
+//
+// No game or network dependency: tests/BotTests.cpp.
+
+#include "Protocol.h"
+#include "Replay.h"
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace BotScript
+{
+	inline constexpr float RUN_SPEED = 370.0f;   // well past Gait's walk/run line (200)
+	inline constexpr float JUMP_HEIGHT = 70.0f;  // about a standing jump's height in Skyrim's units
+
+	struct Point
+	{
+		float x = 0, y = 0, z = 0;
+		bool operator==(const Point&) const = default;
+	};
+
+	enum class Verb : std::uint8_t
+	{
+		kAt,
+		kGoto,
+		kPath,
+		kLoop,
+		kCircle,
+		kStand,
+		kSpeed,
+		kSneak,
+		kSprint,
+		kDraw,
+		kJump,
+		kJumpEvery,
+		kSwim,
+		kDepth,
+		kMount,
+		kDismount,
+		kHit,
+		kHitPlayer,
+		kClaim,
+		kRelease,
+		kTalk,
+		kUntalk,
+		kUse,
+		kLeave,
+		kRejoin,
+		kQuit,
+	};
+
+	struct Action
+	{
+		std::uint32_t      ms = 0;
+		Verb               verb = Verb::kStand;
+		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
+		float              value = 0;   // at: heading degrees; circle: radius; speed; jump: height; jumpevery: seconds; depth;
+		                                // hit: points; hitplayer: magnitude
+		bool               on = false;  // sneak, sprint, draw, swim
+		bool               under = false;  // swim under
+		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use; hitplayer: the attacker
+		std::uint32_t      player = 0;  // hitplayer: the victim
+		std::uint32_t      item = 0;    // hitplayer: the magic item
+		std::uint8_t       index = 0;   // hitplayer: its effect
+		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy
+		std::string        text;        // the line as written (the verb and its words), for the bot's log
+
+		bool operator==(const Action&) const = default;
+	};
+
+	struct Parsed
+	{
+		std::vector<Action> actions;
+		std::string         error;  // empty when it read; else "line N: why"
+	};
+
+	namespace detail
+	{
+		using Words = std::vector<std::string_view>;
+
+		inline std::string Join(const Words& a_words, std::size_t a_from = 0)
+		{
+			std::string out;
+			for (auto i = a_from; i < a_words.size(); ++i) {
+				out += (out.empty() ? "" : " ") + std::string(a_words[i]);
+			}
+			return out;
+		}
+
+		inline bool Hex(std::string_view a_text, std::uint32_t& a_out)
+		{
+			return Replay::detail::Number(a_text, a_out, 16) && a_out != 0;
+		}
+
+		inline bool Float(std::string_view a_text, float& a_out) { return Replay::detail::Number(a_text, a_out); }
+
+		inline std::optional<bool> OnOff(std::string_view a_text)
+		{
+			if (a_text == "on" || a_text == "1") {
+				return true;
+			}
+			if (a_text == "off" || a_text == "0") {
+				return false;
+			}
+			return std::nullopt;
+		}
+
+		// Points from words three at a time.
+		inline bool Points(const Words& a_words, std::size_t a_from, std::vector<Point>& a_out)
+		{
+			if (a_words.size() <= a_from || (a_words.size() - a_from) % 3 != 0) {
+				return false;
+			}
+			for (auto i = a_from; i < a_words.size(); i += 3) {
+				Point p;
+				if (!Float(a_words[i], p.x) || !Float(a_words[i + 1], p.y) || !Float(a_words[i + 2], p.z) || !Protocol::InWorld(p.x) || !Protocol::InWorld(p.y) ||
+					!Protocol::InWorld(p.z)) {
+					return false;
+				}
+				a_out.push_back(p);
+			}
+			return true;
+		}
+	}
+
+	// One action from its words (the verb first, no time): the action, or why not.
+	inline std::optional<Action> ParseAction(const detail::Words& a_words, std::string& a_why)
+	{
+		using namespace detail;
+		if (a_words.empty()) {
+			a_why = "no verb";
+			return std::nullopt;
+		}
+		Action     a;
+		const auto verb = a_words[0];
+		const auto n = a_words.size() - 1;  // the verb's words
+		a.text = Join(a_words);
+		const auto bad = [&](std::string_view a_usage) -> std::optional<Action> {
+			a_why = std::format("wants {}", a_usage);
+			return std::nullopt;
+		};
+		if (verb == "at") {
+			a.verb = Verb::kAt;
+			if ((n != 3 && n != 4) || !Points({ a_words.begin(), a_words.begin() + 4 }, 1, a.points) || (n == 4 && !Float(a_words[4], a.value))) {
+				return bad("at X Y Z [HEADING]");
+			}
+		} else if (verb == "goto") {
+			a.verb = Verb::kGoto;
+			if (n != 3 || !Points(a_words, 1, a.points)) {
+				return bad("goto X Y Z");
+			}
+		} else if (verb == "path" || verb == "loop") {
+			a.verb = verb == "path" ? Verb::kPath : Verb::kLoop;
+			if (!Points(a_words, 1, a.points)) {
+				return bad(std::format("{} X Y Z [X Y Z ...]", verb));
+			}
+		} else if (verb == "circle") {
+			a.verb = Verb::kCircle;
+			if (n != 1 || !Float(a_words[1], a.value) || a.value <= 0.0f) {
+				return bad("circle RADIUS (above 0)");
+			}
+		} else if (verb == "stand" || verb == "dismount" || verb == "leave" || verb == "rejoin" || verb == "quit") {
+			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
+			if (n != 0) {
+				return bad(std::string(verb));
+			}
+		} else if (verb == "speed") {
+			a.verb = Verb::kSpeed;
+			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 5000.0f) {
+				return bad("speed N (0 to 5000)");
+			}
+		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
+			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : Verb::kDraw;
+			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
+			if (!on) {
+				return bad(std::format("{} on|off", verb));
+			}
+			a.on = *on;
+		} else if (verb == "jump") {
+			a.verb = Verb::kJump;
+			a.value = JUMP_HEIGHT;
+			if (n > 1 || (n == 1 && (!Float(a_words[1], a.value) || a.value <= 0.0f || a.value > 2000.0f))) {
+				return bad("jump [HEIGHT] (above 0, at most 2000)");
+			}
+		} else if (verb == "jumpevery") {
+			a.verb = Verb::kJumpEvery;
+			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f) {
+				return bad("jumpevery SECONDS (0: none)");
+			}
+		} else if (verb == "swim") {
+			a.verb = Verb::kSwim;
+			if (n == 1 && a_words[1] == "under") {
+				a.on = a.under = true;
+			} else if (const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt) {
+				a.on = *on;
+			} else {
+				return bad("swim on|off|under");
+			}
+		} else if (verb == "depth") {
+			a.verb = Verb::kDepth;
+			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 10000.0f) {
+				return bad("depth D (0 to 10000)");
+			}
+		} else if (verb == "mount" || verb == "release" || verb == "talk" || verb == "untalk" || verb == "use") {
+			a.verb = verb == "mount" ? Verb::kMount : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : verb == "untalk" ? Verb::kUntalk : Verb::kUse;
+			if (n != 1 || !Hex(a_words[1], a.ref)) {
+				return bad(std::format("{} HEX", verb));
+			}
+		} else if (verb == "claim") {
+			a.verb = Verb::kClaim;
+			a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kFight);
+			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref)) {
+				return bad("claim HEX [have|fight|follower]");
+			}
+			if (n == 2) {
+				const auto why = a_words[2];
+				if (why == "have") {
+					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kHave);
+				} else if (why == "follower") {
+					a.flags = static_cast<std::uint8_t>(Protocol::ClaimWhy::kFollower);
+				} else if (why != "fight") {
+					return bad("claim HEX [have|fight|follower]");
+				}
+			}
+		} else if (verb == "hit") {
+			a.verb = Verb::kHit;
+			if (n < 2 || !Hex(a_words[1], a.ref) || !Float(a_words[2], a.value) || a.value < 0.0f) {
+				return bad("hit HEX POINTS [power|sneak|bash|spell ...]");
+			}
+			for (std::size_t i = 3; i < a_words.size(); ++i) {
+				const auto w = a_words[i];
+				a.flags |= w == "power" ? Protocol::kHitPower : w == "sneak" ? Protocol::kHitSneak : w == "bash" ? Protocol::kHitBash : w == "spell" ? Protocol::kHitSpell : 0;
+				if (w != "power" && w != "sneak" && w != "bash" && w != "spell") {
+					return bad("hit HEX POINTS [power|sneak|bash|spell ...]");
+				}
+			}
+		} else if (verb == "hitplayer") {
+			a.verb = Verb::kHitPlayer;
+			std::uint32_t index = 0;
+			if ((n != 4 && n != 5) || !Replay::detail::Number(a_words[1], a.player) || a.player == 0 || !Hex(a_words[2], a.ref) || !Hex(a_words[3], a.item) ||
+				!Float(a_words[4], a.value) || !Protocol::IsEffectAmount(a.value) || (n == 5 && (!Replay::detail::Number(a_words[5], index) || index > 0xFF))) {
+				return bad("hitplayer ID HEX ITEM MAGNITUDE [INDEX]");
+			}
+			a.index = static_cast<std::uint8_t>(index);
+		} else {
+			a_why = std::format("no verb {}", verb);
+			return std::nullopt;
+		}
+		return a;
+	}
+
+	// The actions in time order, those of one time in the order given.
+	inline void Sort(std::vector<Action>& a_actions)
+	{
+		std::stable_sort(a_actions.begin(), a_actions.end(), [](const Action& a_l, const Action& a_r) { return a_l.ms < a_r.ms; });
+	}
+
+	// A script's text, read (sorted). Empty actions with an error when a line is wrong.
+	inline Parsed Parse(std::string_view a_text)
+	{
+		Parsed        out;
+		std::size_t   lineNo = 0;
+		std::uint32_t last = 0;
+		while (!a_text.empty()) {
+			const auto eol = a_text.find('\n');
+			auto       line = a_text.substr(0, eol);
+			a_text = eol == std::string_view::npos ? std::string_view{} : a_text.substr(eol + 1);
+			++lineNo;
+			if (const auto hash = line.find('#'); hash != std::string_view::npos) {
+				line = line.substr(0, hash);
+			}
+			auto w = Replay::detail::Words(line);
+			if (w.empty()) {
+				continue;
+			}
+			const auto fail = [&](std::string_view a_why) {
+				out.actions.clear();
+				out.error = std::format("line {}: {}", lineNo, a_why);
+				return out;
+			};
+			auto       time = w[0];
+			const bool after = time.starts_with('+');
+			if (after) {
+				time.remove_prefix(1);
+			}
+			float seconds = 0;
+			if (!Replay::detail::Number(time, seconds) || seconds < 0.0f || seconds > 86400.0f) {
+				return fail("wants <seconds> <verb> [args...]");
+			}
+			const auto ms = static_cast<std::uint32_t>(std::lround(seconds * 1000.0f)) + (after ? last : 0);
+			w.erase(w.begin());
+			std::string why;
+			auto        action = ParseAction(w, why);
+			if (!action) {
+				return fail(why);
+			}
+			action->ms = ms;
+			last = ms;
+			out.actions.push_back(std::move(*action));
+		}
+		if (out.actions.empty() && out.error.empty()) {
+			out.error = "no actions";
+		}
+		Sort(out.actions);
+		return out;
+	}
+
+	enum class FlagResult
+	{
+		kNotOurs,  // not a script flag (the bot's own: --server, --name...)
+		kBad,      // ours, but its value is wrong
+		kAdded,
+	};
+
+	// A bot flag that is an action, added to a_out (unsorted). Values split on ':' (fields) and ';' (points, each "X,Y,Z").
+	//
+	//   --at X,Y,Z  --goto X,Y,Z  --path X,Y,Z;X,Y,Z...  --loop X,Y,Z;X,Y,Z...  --run 1  --sneak 1  --sprint 1  --draw 1
+	//   --jump-every SECONDS  --jump-at SECONDS  --swim on|under  --depth D  --mount HEX  --dismount-at SECONDS
+	//   --hit-npc HEX:POINTS[:power|sneak|bash|spell...]  --hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]
+	//   --claim HEX[:have|fight|follower]  --release HEX:SECONDS  --talk HEX  --use HEX  --leave-at SECONDS
+	//   --rejoin-at SECONDS
+	inline FlagResult FromFlag(std::string_view a_key, std::string_view a_value, std::vector<Action>& a_out)
+	{
+		const auto split = [](std::string_view a_text, char a_on) {
+			std::vector<std::string_view> out;
+			while (true) {
+				const auto at = a_text.find(a_on);
+				out.push_back(a_text.substr(0, at));
+				if (at == std::string_view::npos) {
+					return out;
+				}
+				a_text = a_text.substr(at + 1);
+			}
+		};
+		const auto seconds = [](std::string_view a_text) -> std::optional<std::uint32_t> {
+			float s = 0;
+			if (!Replay::detail::Number(a_text, s) || s < 0.0f || s > 86400.0f) {
+				return std::nullopt;
+			}
+			return static_cast<std::uint32_t>(std::lround(s * 1000.0f));
+		};
+		// The verb's words, at a time.
+		const auto add = [&](detail::Words a_words, std::uint32_t a_ms = 0) {
+			std::string why;
+			auto        action = ParseAction(a_words, why);
+			if (!action) {
+				return FlagResult::kBad;
+			}
+			action->ms = a_ms;
+			a_out.push_back(std::move(*action));
+			return FlagResult::kAdded;
+		};
+		const auto points = [&](std::string_view a_verb) {
+			detail::Words words{ a_verb };
+			for (const auto point : split(a_value, ';')) {
+				for (const auto coordinate : split(point, ',')) {
+					words.push_back(coordinate);
+				}
+			}
+			return add(words);
+		};
+		const auto fields = [&](std::string_view a_verb) {
+			detail::Words words{ a_verb };
+			for (const auto field : split(a_value, ':')) {
+				words.push_back(field);
+			}
+			return add(words);
+		};
+		const auto at = [&](std::string_view a_verb) {
+			const auto ms = seconds(a_value);
+			return ms ? add({ a_verb }, *ms) : FlagResult::kBad;
+		};
+		const auto onOff = [&](std::string_view a_verb) { return add({ a_verb, a_value }); };
+
+		if (a_key == "--at") {
+			return points("at");
+		} else if (a_key == "--goto") {
+			return points("goto");
+		} else if (a_key == "--path") {
+			return points("path");
+		} else if (a_key == "--loop") {
+			return points("loop");
+		} else if (a_key == "--run") {
+			const auto on = detail::OnOff(a_value);
+			return !on ? FlagResult::kBad : *on ? add({ "speed", "370" }) : FlagResult::kAdded;
+		} else if (a_key == "--sneak") {
+			return onOff("sneak");
+		} else if (a_key == "--sprint") {
+			return onOff("sprint");
+		} else if (a_key == "--draw") {
+			return onOff("draw");
+		} else if (a_key == "--jump-every") {
+			return add({ "jumpevery", a_value });
+		} else if (a_key == "--jump-at") {
+			return at("jump");
+		} else if (a_key == "--swim") {
+			return onOff("swim");
+		} else if (a_key == "--depth") {
+			return add({ "depth", a_value });
+		} else if (a_key == "--mount") {
+			return add({ "mount", a_value });
+		} else if (a_key == "--dismount-at") {
+			return at("dismount");
+		} else if (a_key == "--hit-npc") {
+			return fields("hit");
+		} else if (a_key == "--hit-player") {
+			return fields("hitplayer");
+		} else if (a_key == "--claim") {
+			return fields("claim");
+		} else if (a_key == "--release") {
+			const auto f = split(a_value, ':');
+			const auto ms = f.size() == 2 ? seconds(f[1]) : std::nullopt;
+			return ms ? add({ "release", f[0] }, *ms) : FlagResult::kBad;
+		} else if (a_key == "--talk") {
+			return add({ "talk", a_value });
+		} else if (a_key == "--use") {
+			return add({ "use", a_value });
+		} else if (a_key == "--leave-at") {
+			return at("leave");
+		} else if (a_key == "--rejoin-at") {
+			return at("rejoin");
+		}
+		return FlagResult::kNotOurs;
+	}
+}
