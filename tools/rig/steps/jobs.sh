@@ -251,8 +251,17 @@ jobs_stage_legs() {
 	local quest=$1
 	# shellcheck disable=SC2206
 	QSTAGES=($(jobs_stages_after "$(dc host "quest $quest")"))
-	quests_next "$quest" "the host's" && quests_leg host "$quest" "$QNEXT" || return 1
-	quests_next "$quest" "the VM's" && quests_leg vm "$quest" "$QNEXT"
+	jobs_next "$quest" "the host's" && quests_leg host "$quest" "$QNEXT" || return 1
+	jobs_next "$quest" "the VM's" && quests_leg vm "$quest" "$QNEXT"
+}
+# jobs_next <quest> <whose>: quests_take; a WARN when none is left. A job's stages are the engine's pick, not the rig's: a
+# job that sets its own (MQGreybeardCall ends itself once its call is heard) or has one stage after its start
+# (MG02MonkSceneQuest: 0 and 200) leaves none for a way, which is the quest, not a rig that failed (gate030n: both were
+# RIG, in every gate)
+jobs_next() {
+	quests_take "$1" && return 0
+	warn "both: $1 has a stage left to set ($2)" "none left: the quest's own scripts set the rest of its stages, or it has no more ($(dc host "quest $1" | grep -o 'stages=[^ ]*\|done=[^ ]*' | tr '\n' ' ')): that way is not tried with this job"
+	return 1
 }
 
 # jobs_stop_leg <job>: the host stops the radiant job; it stops in the VM, and the VM's session word on it goes
@@ -853,6 +862,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 1 "" 0 1 1; o=$(run 4b step_jobs)
 	t "step: a VM start that keeps its own location fails the location legs (its locations differ), not the reference checks" "$(count "$o" '^FAIL vm: (LQ01|EQ01).s location aliases hold the host.s locations'),$(count "$o" '^FAIL vm: its start gave every location'),$(count "$o" '^FAIL vm: runs .* as the host.s run')" 2,2,0
 	fake 1 "" 0 1 0 0 1; o=$(run 4d step_jobs)
+	# gate030n: a job with no stage left after its start (MG02MonkSceneQuest: 0 and 200) is the quest's, a WARN, not a RIG
+	t "next: no stage left is a WARN and no leg" "$( (QSTAGES=(); warn() { echo "WARN $1: $2"; }; rig_fault() { echo RIG; }; dc() { echo "quest=MG02MonkSceneQuest stages=0,200 done=0,200"; }; jobs_next MG02MonkSceneQuest "the VM's" || echo none) | grep -c '^WARN both: MG02MonkSceneQuest has a stage left to set (the VM.s): none left: .*stages=0,200 done=0,200'),$( (QSTAGES=(); warn() { :; }; dc() { :; }; jobs_next X y || echo none) )" 1,none
 	t "step: a host that shares locations with a VM that cannot: a WARN, the plain legs (jobs with a location alias) pass, no location legs" "$(count "$o" '^WARN vm: reads and writes quests. locations'),$(count "$o" '^WARN '),$(count "$o" '^(FAIL|RIG|RIGFAULT) '),$(count "$o" '^PASS vm: runs .* as the host.s run, its aliases holding'),$(count "$o" '^(PASS|FAIL) host: says .*.s locations')" 1,1,0,5,0
 	fake 1 "" 0 0; o=$(run 4c step_jobs)
 	t "step: a game that cannot share locations is a WARN, and the location legs are not run" "$(count "$o" '^WARN .*reads and writes quests. locations'),$(count "$o" '^(PASS|FAIL) host: says .*.s locations'),$(count "$o" '^(FAIL|RIG)')" 2,0,0
