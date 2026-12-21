@@ -563,13 +563,22 @@ dm_burn_kill() {
 		dm_near "$hitter" "$wid"; dm_clear_line "$hitter" "$wid"; act_press "$hitter" "trigger r 1 $DAMAGE_HOLD"
 		wait_until 4 _combat_dead "$runner" "$rid" 1 && break
 	done
-	if ! _combat_dead "$runner" "$rid" 1 && ! dm_rose "$u0" "$(_dm_us "$hitter" "$wid")" && ! { is_num "$a0" && [ "$(_dm_applied "$runner")" -gt "$a0" ] 2>/dev/null; }; then
+	# Reached: our player's points on the copy rose, or the runner applied a hit of theirs. Dead without either, it died of
+	# something else there (pkd092933: dead 5 s after its set health, killer 0, the VM's row the same as before the burn:
+	# its last 6 points were taken by no deed of the hitter's), so no killer can be judged: the scene's, with the runner's
+	# row of what took it.
+	local reached=0; dm_rose "$u0" "$(_dm_us "$hitter" "$wid")" && reached=1
+	{ is_num "$a0" && [ "$(_dm_applied "$runner")" -gt "$a0" ] 2>/dev/null; } && reached=1
+	if [ "$reached" = 0 ] && _combat_dead "$runner" "$rid" 1; then
+		rig_fault state "$label: the burn kills it" "it died with nothing of our player's taken from $wid and no hit of theirs applied: something else there took its last $DAMAGE_LEFT points; there: $(_dm_on "$runner" "$rid" | cut -c1-200); here: $(_dm_on "$hitter" "$wid" | cut -c1-160)"; return
+	fi
+	if [ "$reached" = 0 ]; then
 		rig_fault input "$label: the burn reaches the copy" "nothing of our player's took health of $wid: $(_dm_on "$hitter" "$wid" | cut -c1-160); aim: $(_dm_scene "$hitter" "$wid")"; return
 	fi
 	if ! _combat_dead "$runner" "$rid" 1; then
 		fail "$label: the $runner's NPC dies of it" "$(_combat_one "$runner" "$rid" | cut -c1-200); $(_dm_on "$hitter" "$wid" | cut -c1-160); aim: $(_dm_scene "$hitter" "$wid")"; return
 	fi
-	pass "$label: the $runner's NPC dies of it" "$(_dm_on "$hitter" "$wid" | cut -c1-160)"
+	pass "$label: the $runner's NPC dies of it" "$(_dm_on "$hitter" "$wid" | cut -c1-160); there: $(_dm_on "$runner" "$rid" | cut -c1-160)"
 	if wait_until "$NPC_WAIT" _combat_dead "$hitter" "$wid" 1; then pass "$label: its copy is dead too" ""
 	else fail "$label: its copy is dead too" "$(_combat_one "$hitter" "$wid" | cut -c1-200)"; fi
 	expect_eq "$label: the $runner's game names the $hitter's player its killer" "$(combat_one "$(_combat_one "$runner" "$rid")" killer)" "$hid"
@@ -968,11 +977,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "sent: its loss not counted fails" "$(fake_sent uncounted)" "PASS PASS PASS FAIL "
 
 	# A killing burn, faked. DB_MODE: ok, alive (it never dies), nobody (the runner names no killer), copylives, handed
-	# (the hitter's game took the NPC over: the runner's console would change a copy).
+	# (the hitter's game took the NPC over: the runner's console would change a copy), missed (the stream never reached
+	# the copy), elsewhere (it dies with nothing of ours taken).
 	fake_burn() {
 		DB=$d/db.$RANDOM; DB_MODE=$1; echo 0 > "$DB"; echo 6 > "$DB.u"
 		dm_hold() { return 0; }; dm_near() { :; }
-		act_press() { [ "$DB_MODE" = missed ] || echo $(($(cat "$DB.u") + 5)) > "$DB.u"; [ "$DB_MODE" = alive ] || [ "$DB_MODE" = missed ] || echo 1 > "$DB"; }
+		act_press() { [ "$DB_MODE" = missed ] || [ "$DB_MODE" = elsewhere ] || echo $(($(cat "$DB.u") + 5)) > "$DB.u"; [ "$DB_MODE" = alive ] || [ "$DB_MODE" = missed ] || echo 1 > "$DB"; }
 		dc() { local x k=2 role=copy; x=$(cat "$DB"); [ "$1" = host ] && [ "$DB_MODE" != handed ] && role=run; [ "$1" = vm ] && [ "$DB_MODE" = copylives ] && x=0; [ "$1" = host ] && [ "$DB_MODE" = nobody ] && k=0
 			case "$2" in
 				'npcs '*) echo "npcs=1 | 0001A690 role=$role hp=0.100 dead=$x sessionDead=$x killer=$k health=50 max=50" ;;
@@ -983,6 +993,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "killing burn: dead in both, the hitter its killer" "$(fake_burn ok)" "PASS PASS PASS PASS "
 	t "killing burn: it never dies fails" "$(fake_burn alive)" "FAIL "
 	t "killing burn: a stream that never reached the copy is the rig's" "$(fake_burn missed)" "RIG "
+	t "killing burn: dead of something else, nothing of ours taken, is the rig's" "$(fake_burn elsewhere)" "RIG "
 	t "killing burn: no killer named fails" "$(fake_burn nobody)" "PASS PASS FAIL PASS "
 	t "killing burn: a copy that lives on fails" "$(fake_burn copylives)" "PASS FAIL PASS PASS "
 	t "killing burn: an NPC that changed hands is the rig's" "$(fake_burn handed)" "RIG "

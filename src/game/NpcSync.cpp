@@ -2640,8 +2640,15 @@ namespace NpcSync
 						if (deathsSaid.size() < 256) {
 							deathsSaid.push_back(key);
 						}
-						logs::info("NPCs: {:08X}{} died here (killer: player {}{})", key.id, key.IsSpawn() ? std::format(" (player {}'s spawn)", key.spawner) : "", death.killer,
-							killMove ? ", a kill move" : "");
+						// With what the engine named its killer and the friend's hit it last took, so a death no player is named for
+						// tells what took it (an NPC's, a hazard's, or a friend's hit older than KILLER_HOLD).
+						const auto killerRef = actor->GetKiller();
+						const auto hitAgo = npc.lastHitter != 0 ? std::format("player {}'s {} ms ago", npc.lastHitter,
+						                                                      std::chrono::duration_cast<std::chrono::milliseconds>(a_now - npc.lastHitAt).count()) :
+						                                          std::string("none");
+						logs::info("NPCs: {:08X}{} died here (killer: player {}{}; the engine's killer {:08X}, the last friend's hit {})", key.id,
+							key.IsSpawn() ? std::format(" (player {}'s spawn)", key.spawner) : "", death.killer, killMove ? ", a kill move" : "",
+							killerRef ? killerRef->GetFormID() : 0, hitAgo);
 					}
 					continue;
 				}
