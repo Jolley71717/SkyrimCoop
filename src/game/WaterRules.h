@@ -49,6 +49,71 @@ namespace WaterRules
 		return std::atan2(dz, level) * 180.0f / 3.14159265358979f;
 	}
 
+	// ---- the engine's swim, for an actor whose own update does not run (a stand-in, an NPC copy) ----
+
+	// Actor::Update (vtable slot 0xAD; SE +5D6FB0, ID 36357; AE +67A7E0, ID 37348) is where the engine finds the water
+	// and swims an actor, and a stand-in or a copy never runs it (UpdateNoAI). Its water step, read in both (AE
+	// +67AE40..+67B720; the branch for an actor that does not walk on water):
+	//   submerged = GetSubmergedLevel (SE +5E1510, ID 36452; AE +685C30, ID 37448: (water height - z) / height, at most 1)
+	//   at least SWIM_IN: not swimming, SetSwimming(true) (SE +6083F0, ID 36921; AE +6AE890, ID 37946) and the character
+	//     controller's wanted state (+0x21C) 5, its fall start (+0x240) 0; swimming and on the ground (state 0): 5 again.
+	//   less: neither swimming nor in the swim state, nothing; on support (controller flag 0x100) or in the air (state 2),
+	//     SetSwimming(false), and when that held and it is not in the air, the wanted state 0; else below SWIM_DRY, 2.
+	// SetSwimming sets or clears the actor state's swimming bit (actorState1 bit 0x400) and, only when it changed,
+	// performs the swim start or stop action (a TESActionData processed as Actor::PerformAction does: its idles pick
+	// the graph's own SwimStart). So the bit must be the engine's alone: written by hand, the call finds no change and
+	// no action runs (F4Multiplayer's same bug, its DESIGN "Swimming").
+	// SE's thresholds read from SkyrimSE.exe 1.5.97 (+15FF0E0 0.70, +152FB58 0.01), the same constants AE reads.
+	inline constexpr float SWIM_IN = 0.70f;
+	inline constexpr float SWIM_DRY = 0.01f;
+	inline constexpr std::int32_t STATE_ON_GROUND = 0;
+	inline constexpr std::int32_t STATE_IN_AIR = 2;
+	inline constexpr std::int32_t STATE_SWIM = 5;
+	inline constexpr std::uint32_t FLAG_SUPPORT = 0x100;  // bhkCharacterController flags (+0x218): on something to stand on
+
+	enum class SwimAsk : std::uint8_t
+	{
+		kNothing,
+		kStart,  // SetSwimming(true)
+		kStop,   // SetSwimming(false)
+	};
+
+	struct SwimStep
+	{
+		SwimAsk      ask = SwimAsk::kNothing;
+		std::int32_t want = -1;           // the controller's wanted state to set (-1: left as it is); for kStop, only when the call held
+		bool         fallReset = false;   // the controller's fall start set to 0
+	};
+
+	// One update's swim for an actor placed where its owner has it, as Actor::Update's water step would decide it:
+	// a_submerged its GetSubmergedLevel here (not a number: none, nothing done); a_swimming its actor state's swimming
+	// bit (the engine's, as SetSwimming last left it); a_current its controller's state; a_support its controller's
+	// support flag. One more way out than the engine's: its owner's state says it no longer swims (a_ownerSwims false;
+	// a placed actor's controller may never find support or the air on its own), still only below SWIM_IN, so the
+	// water decides and the two can't take turns.
+	[[nodiscard]] inline SwimStep SwimFor(float a_submerged, bool a_swimming, std::int32_t a_current, bool a_support, bool a_ownerSwims)
+	{
+		if (!std::isfinite(a_submerged)) {
+			return {};
+		}
+		if (a_submerged >= SWIM_IN) {
+			if (!a_swimming) {
+				return { SwimAsk::kStart, STATE_SWIM, true };
+			}
+			return a_current == STATE_ON_GROUND ? SwimStep{ SwimAsk::kNothing, STATE_SWIM, true } : SwimStep{};
+		}
+		if (!a_swimming && a_current != STATE_SWIM) {
+			return {};
+		}
+		if (a_support || a_current == STATE_IN_AIR || !a_ownerSwims) {
+			return { SwimAsk::kStop, a_current != STATE_IN_AIR ? STATE_ON_GROUND : -1, false };
+		}
+		if (a_submerged < SWIM_DRY) {
+			return { SwimAsk::kNothing, STATE_IN_AIR, false };
+		}
+		return {};
+	}
+
 	// ---- water to swim in (the rig's `swim find`) ----
 
 	// Water this many units deeper than the land under it is deep enough to swim in (an actor is about 128 tall and

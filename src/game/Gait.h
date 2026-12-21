@@ -17,8 +17,9 @@
 // (RemotePlayers) and a copy of an NPC another game runs (NpcSync) alike. Its speed and direction are given each frame to
 // the engine's own channels for them (GaitDrive.h), which start, stop and turn the walk themselves (the poll of the speed,
 // +7C6A10, queues the engine's own MoveStart and MoveStop actions: no moveStart or moveStop is sent here). Its graph is told
-// the events when the one it shows starts or stops sneaking, sprinting, jumping or swimming; its actor state's movement bits
-// are set to match, and in water it is pitched as its friend dives. The names are those of Skyrim's character behavior graph
+// the events when the one it shows starts or stops sneaking, sprinting or jumping; its actor state's movement bits are set
+// to match, and in water it is pitched as its friend dives. Its swim is the engine's own (Water::SwimPlaced: the swim
+// start and stop actions and the swimming bit, as Actor::Update does them), not an event or a bit written here. The names are those of Skyrim's character behavior graph
 // as the game's own movement sends them; whether each is taken is counted (RemotePlayers' `standins`, `swim`, NpcSync's
 // `npcs`) for the rig. No game here, so it is unit-tested.
 namespace Gait
@@ -40,13 +41,6 @@ namespace Gait
 	inline constexpr std::string_view JUMP_LAND = "JumpLand";
 	inline constexpr std::string_view JUMP_LAND_MOVING = "JumpLandDirectional";
 	inline constexpr std::string_view JUMP_LAND_END = "JumpLandEnd";
-	inline constexpr std::string_view SWIM_START = "SwimStart";
-	inline constexpr std::string_view SWIM_STOP = "SwimStop";
-
-	// A graph that turns a swim event away this many times in a row for one change is not asked again until the next
-	// change (its race's graph may have no swim state: the walk goes on as it was). Every other event is asked again
-	// each frame until it is taken, as before: a graph that is busy for a moment (an equip) takes it a frame later.
-	constexpr std::uint8_t SWIM_TRIES = 3;
 
 	// What the graph was last told it does.
 	struct Shown
@@ -55,9 +49,7 @@ namespace Gait
 		bool         sneaking = false;
 		bool         sprinting = false;
 		bool         inAir = false;
-		bool         swimming = false;
-		std::uint8_t swimRefused = 0;  // swim events turned away in a row for the change under way (SWIM_TRIES)
-		bool         swimGivenUp = false;  // ... and that change given up on: the graph was left as it was
+		bool         swimming = false;  // as its owner's state says (the swim itself is the engine's: Water::SwimPlaced)
 
 		bool operator==(const Shown&) const = default;
 	};
@@ -101,10 +93,9 @@ namespace Gait
 
 	// The events that take a graph showing a_was to what a_state says, and the variables to set. a_held: the friend's
 	// states stopped coming and the stand-in stands (StateBuffer's held), so its legs stop too (in water it stays in the
-	// water). a_swimEvents: the actor's race walks, so swimming is a state its graph goes into and out of; a race that
-	// does not (a fish) is always in water, and its graph is told nothing of it. a_air: how it goes up
-	// and down while off the ground.
-	[[nodiscard]] inline Step Next(const Shown& a_was, const Protocol::PlayerState& a_state, bool a_held, const Air& a_air = {}, bool a_swimEvents = true)
+	// water). a_air: how it goes up and down while off the ground. No swim event: the engine's swim start and stop actions
+	// take its graph into the water and out (Water::SwimPlaced).
+	[[nodiscard]] inline Step Next(const Shown& a_was, const Protocol::PlayerState& a_state, bool a_held, const Air& a_air = {})
 	{
 		Step       step;
 		const bool swimming = (a_state.flags & Protocol::kSwimming) != 0;
@@ -120,10 +111,8 @@ namespace Gait
 		// What the rest is compared with: the graph as it was, but for a swim change, which takes it into another mode: a
 		// sprint is started again in it. The walk is not: the engine's MoveStart left iSyncIdleLocomotion at 1 (+6E2250).
 		Shown from = a_was;
-		if (a_swimEvents && swimming != a_was.swimming) {
-			step.events.push_back(swimming ? SWIM_START : SWIM_STOP);
+		if (swimming != a_was.swimming) {
 			from.sprinting = false;
-			now.swimRefused = a_was.swimRefused;  // the change under way (its tries so far)
 		}
 		// Sneaking first (after the water): it changes which walk the engine starts.
 		if (now.sneaking != from.sneaking) {
@@ -302,23 +291,10 @@ namespace Gait
 	// a_retry (a stand-in's): a start it did not take is not shown, so that event alone is sent again on the next step. A
 	// stop it did not take had nothing to stop (a walk that stops ends the sprint too): it is done, or it would be sent again
 	// every frame. Without it (a copy of an NPC, whose creature graph may have no sneak or
-	// sprint at all) a refused walk event is counted and not asked again. A swim event turned away SWIM_TRIES times in a
-	// row for one change is given up on either way (the graph is taken to show the water's state, and nothing more is
-	// asked until the next change).
+	// sprint at all) a refused walk event is counted and not asked again.
 	[[nodiscard]] inline Shown Settle(Shown a_shown, std::span<const std::pair<std::string_view, bool>> a_results, bool a_retry = true)
 	{
 		for (const auto& [event, taken] : a_results) {
-			if (event == SWIM_START || event == SWIM_STOP) {
-				if (taken) {
-					a_shown.swimRefused = 0;
-					a_shown.swimGivenUp = false;
-				} else if (++a_shown.swimRefused >= SWIM_TRIES) {
-					a_shown.swimGivenUp = true;  // left as it is, swimming as the friend does: not asked again
-				} else {
-					a_shown.swimming = event != SWIM_START;
-				}
-				continue;
-			}
 			if (taken || !a_retry) {
 				continue;
 			}
@@ -330,15 +306,12 @@ namespace Gait
 				a_shown.inAir = false;
 			}
 		}
-		// A change done (or given up) leaves no tries behind for the next one.
-		if (a_shown.swimGivenUp || a_shown.swimRefused == 0) {
-			a_shown.swimRefused = 0;
-		}
 		return a_shown;
 	}
 
 	// The actor state's movement bits (ActorState::actorState1) of an actor shown doing what a_state says, as a_step
-	// shows it: what the engine's own code reads of it (its sounds, its footsteps, what NPCs make of it).
+	// shows it: what the engine's own code reads of it (its sounds, its footsteps, what NPCs make of it). Not its swimming
+	// bit: that is SetSwimming's alone (Water::SwimPlaced), which performs the swim's actions only as it changes it.
 	struct MoveBits
 	{
 		bool sneaking = false;
@@ -346,7 +319,6 @@ namespace Gait
 		bool running = false;
 		bool walking = false;
 		bool forward = false;
-		bool swimming = false;
 
 		bool operator==(const MoveBits&) const = default;
 	};
@@ -360,7 +332,6 @@ namespace Gait
 			.running = shown.moving && !shown.sprinting && a_state.speed > RUN_ABOVE,
 			.walking = shown.moving && a_state.speed <= RUN_ABOVE,
 			.forward = shown.moving,
-			.swimming = (a_state.flags & Protocol::kSwimming) != 0,  // what it does, whatever its graph took
 		};
 	}
 
@@ -413,11 +384,11 @@ namespace Gait
 	// The Pitch channel's scale, the game's own (+182480C): radians to the graph's degrees.
 	inline constexpr float GRAPH_DEGREES = 57.29578f;
 
-	// The water's own pull (a swimmer floats up to the surface) must not take an actor from the depth it is shown at:
-	// one whose height moved more than this in the engine's update is put back where it is shown (and counted).
+	// A swimmer's controller in the engine's swim state (Water::SwimPlaced) keeps the depth it is placed at; one whose
+	// height moved more than this in the engine's update was moved off it (counted for the rig: refloats=; not put back).
 	inline constexpr float REFLOAT_DRIFT = 8.0f;
 
-	// An actor shown swimming is placed again after the engine's update (it is placed before it, as always) when the
+	// An actor shown swimming was moved off its depth by the engine's update (it is placed before it, as always): the
 	// update took it this far off the height it was placed at.
 	[[nodiscard]] inline bool Refloat(const Protocol::PlayerState& a_state, float a_zPlaced, float a_zAfter)
 	{

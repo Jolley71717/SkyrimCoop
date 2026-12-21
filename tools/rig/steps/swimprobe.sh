@@ -16,8 +16,9 @@
 # Each second, said: the swimmer's player (swimming=, submerged=, where), the watcher's stand-in of it (shown=,
 # swimming=, the engine's charState= and waterRef=, submerged=, its gap to the swimmer's player), the companion as its
 # runner has it (`npcs list`: swimming=, submerged=, at=) and the watcher's copy of it (swimming=, its gap to the runner's).
-# The engine's controller state of a placed actor is said, never judged (steps/swim.sh's header: Actor::Update,
-# +67A7E0, ID 37348, never runs for one).
+# A stand-in's or a copy's swimming= is its actor state's bit, which only the engine's SetSwimming sets (SE +6083F0
+# ID 36921, AE +6AE890 ID 37946; Water::SwimPlaced makes it for a placed actor by the water where it is): what is judged
+# is the engine's swim. Its controller's charState= (5 in the swim) is said each second and judged by steps/swim.sh.
 #
 #   step_swimprobe     the step
 #   bash tools/rig/steps/swimprobe.sh selftest     the reading and the judging, both games faked (CI runs it)
@@ -42,7 +43,7 @@ sp_max() { if ! is_num "$1"; then echo "$2"; elif ! is_num "$2"; then echo "$1";
 sp_runs() { npc_rows "$1" | awk '$3 == "run" { print $1 }'; }
 # sp_new_key <keys before> <npcs list reply>: a key that game runs now and did not before (a placed one has a spawner)
 sp_new_key() { awk 'NR == FNR { seen[$1] = 1; next } !seen[$1] && $1 ~ /:/ { print $1; exit }' <(echo "$1") <(sp_runs "$2"); }
-# sp_standin_swims <friend part>: 1 when that stand-in is shown swimming (its state, its actor state, its graph), else 0
+# sp_standin_swims <friend part>: 1 when that stand-in swims (its actor state's bit, SetSwimming's) and is shown so, else 0
 sp_standin_swims() { [ "$(field swimming "$1")" = 1 ] && [ "$(field shown "$1")" = w ] && echo 1 || echo 0; }
 # sp_copy_swims <npcs list reply> <key> <swim reply>: 1 when that copy's actor state swims (its row's swimming=; an
 # older plugin without it: its swim reply's shown=w), 0 when not, nothing when that NPC is not listed

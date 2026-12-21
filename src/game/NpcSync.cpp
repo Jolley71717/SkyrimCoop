@@ -153,10 +153,9 @@ namespace NpcSync
 			std::uint64_t         played = 0;   // runner's events its graph took
 			std::uint64_t         refused = 0;  // runner's events its graph turned away
 			std::uint64_t         walkRefused = 0;  // the walk's own events (Gait.h) its graph turned away
-			std::uint64_t         swimTaken = 0;    // of those, the swim events taken and turned away, the changes given up
-			std::uint64_t         swimRefused = 0;
-			std::uint64_t         swimGivenUp = 0;
-			std::uint64_t         refloats = 0;  // the water moved it off the height it is shown at (RemotePlayers::HoldDepth)
+			std::uint64_t         swimTaken = 0;    // the engine's swim starts and stops SetSwimming made (Water::SwimPlaced)
+			std::uint64_t         swimRefused = 0;  // ... of those, the actions not performed
+			std::uint64_t         refloats = 0;  // the engine's update moved it off the height it is shown at (RemotePlayers::OffDepth)
 			float                 drift = 0.0f;  // the engine's last update's move off its height while swimming
 			std::string           lastRefused;
 			NpcRules::RecentNames refusedRecent;       // the last few of them (the dev reply's refusedLast=)
@@ -713,8 +712,8 @@ namespace NpcSync
 		}
 
 		// Tells a copy's graph its walk's events (a_step's) and its runner's (a_events), and counts what it took and turned
-		// away. A walk event turned away is not asked again (a creature's graph may have no sneak or sprint at all), but a
-		// swim event is, SWIM_TRIES times for one change (Gait::Settle). Of its runner's events turned away, the first
+		// away. A walk event turned away is not asked again (a creature's graph may have no sneak or sprint at all). Its swim
+		// is the engine's (Water::SwimPlaced), not an event. Of its runner's events turned away, the first
 		// a_logLeft are logged with its graph's state (NpcRules::RefusalsToLog).
 		void TellCopy(RE::Actor* a_actor, const Key& a_key, const Gait::Step& a_step, const std::vector<NpcRules::Event>& a_events, bool a_runnerDrawn, std::size_t a_logLeft)
 		{
@@ -723,8 +722,6 @@ namespace NpcSync
 			std::uint64_t played = 0;
 			std::uint64_t refused = 0;
 			std::uint64_t walkRefused = 0;
-			std::uint64_t swimTaken = 0;
-			std::uint64_t swimRefused = 0;
 			std::uint64_t castsPlayed = 0;
 			std::uint64_t castsRefused = 0;
 			std::string   lastRefused;
@@ -736,9 +733,6 @@ namespace NpcSync
 				results.emplace_back(event, ok);
 				if (!ok) {
 					++walkRefused;
-				}
-				if (event == Gait::SWIM_START || event == Gait::SWIM_STOP) {
-					++(ok ? swimTaken : swimRefused);
 				}
 			}
 			for (const auto& event : a_events) {
@@ -782,15 +776,10 @@ namespace NpcSync
 				copy.played += played;
 				copy.refused += refused;
 				copy.walkRefused += walkRefused;
-				copy.swimTaken += swimTaken;
-				copy.swimRefused += swimRefused;
 				copy.castsPlayed += castsPlayed;
 				copy.castsRefused += castsRefused;
 				if (!lastCast.empty()) {
 					copy.lastCast = lastCast;
-				}
-				if (settled.swimGivenUp) {
-					++copy.swimGivenUp;
 				}
 				if (copy.actorId == a_actor->GetFormID()) {
 					copy.shown = settled;
@@ -3411,7 +3400,7 @@ namespace NpcSync
 				copy.waitPlaced += seated ? 0 : 1;
 			}
 			copy.air.See((sample->state.flags & Protocol::kJumping) != 0, copy.buffer.PathVelocity(now)[2]);
-			step = Gait::Next(copy.shown, sample->state, sample->held, copy.air, RemotePlayers::SwimsAsMode(a_actor));
+			step = Gait::Next(copy.shown, sample->state, sample->held, copy.air);
 			if (seated) {
 				step.events.clear();  // a rider's graph rides: its walk is told again once it is off
 			} else {
@@ -3454,10 +3443,28 @@ namespace NpcSync
 		legs.speed = step.speed;
 		legs.direction = step.direction;
 		RemotePlayers::DriveLegs(a_actor, legs);
+		// Its swim as the engine's own update would make it (that update does not run for it): by the water here.
+		if (RemotePlayers::SwimsAsMode(a_actor)) {
+			const auto swam = Water::SwimPlaced(a_actor, (sample->state.flags & Protocol::kSwimming) != 0);
+			if (swam.started || swam.stopped) {
+				std::uint64_t count = 0;
+				{
+					std::scoped_lock l{ copyLock };
+					if (const auto it = copies.find(key); it != copies.end() && it->second.actorId == a_actor->GetFormID()) {
+						count = ++it->second.swimTaken;
+						it->second.swimRefused += swam.refused ? 1 : 0;
+					}
+				}
+				if (count > 0 && count <= 2) {
+					logs::info("NpcSync: copy {:08X} {} swimming (the engine's swim {} {})", a_actor->GetFormID(), swam.started ? "starts" : "stops",
+						swam.started ? "start" : "stop", swam.refused ? "refused" : "performed");
+				}
+			}
+		}
 		a_actor->UpdateNoAI(a_delta);
-		// In water, at its runner's depth: the water's pull to the surface does not lift it.
+		// In water: whether the engine kept it at its runner's depth (counted, not put back).
 		float      drift = 0.0f;
-		const bool held = RemotePlayers::HoldDepth(a_actor, sample->state, &drift);
+		const bool held = RemotePlayers::OffDepth(a_actor, sample->state, &drift);
 		if ((sample->state.flags & Protocol::kSwimming) != 0) {
 			std::scoped_lock l{ copyLock };
 			if (const auto it = copies.find(key); it != copies.end() && it->second.actorId == a_actor->GetFormID()) {
@@ -4352,14 +4359,13 @@ namespace NpcSync
 		std::size_t           swimming = 0;  // copies whose runner's newest state drawn has them swimming
 		std::size_t           under = 0;
 		std::size_t           shown = 0;  // ... shown swimming (their graph told so)
-		std::uint64_t         taken = 0, refused = 0, givenUp = 0, refloats = 0;
+		std::uint64_t         taken = 0, refused = 0, refloats = 0;
 		std::string           list;
 		std::size_t           listed = 0;
 		std::scoped_lock      l{ copyLock };
 		for (const auto& [key, copy] : copies) {
 			taken += copy.swimTaken;
 			refused += copy.swimRefused;
-			givenUp += copy.swimGivenUp;
 			refloats += copy.refloats;
 			if (!copy.hasDrawn) {
 				continue;
@@ -4368,8 +4374,8 @@ namespace NpcSync
 			const bool here = actor && actor->GetFormID() == copy.actorId;
 			const bool runnerSwims = (copy.lastDrawn.flags & Protocol::kSwimming) != 0;
 			const bool walks = !here || RemotePlayers::SwimsAsMode(actor.get());
-			// Listed: each copy whose runner has it swimming, and each copy of a race that does not walk (a fish, whose
-			// graph is never told to swim: the rig checks it was told nothing).
+			// Listed: each copy whose runner has it swimming, and each copy of a race that does not walk (a fish, never
+			// given the engine's swim start: the rig checks swimTaken=0).
 			if (!runnerSwims && walks) {
 				continue;
 			}
@@ -4379,8 +4385,8 @@ namespace NpcSync
 				shown += copy.shown.swimming ? 1 : 0;
 			}
 			if (listed < MAX_SWIM_LISTED) {
-				// What the engine says of it (its own flags and its character controller's state; 5 is swimming), not
-				// only what the plugin set and told its graph.
+				// What the engine says of it: its actor state's swimming bit (SetSwimming's alone) and its character
+				// controller's state (5 is swimming).
 				int   engineSwimming = -1;
 				int   charState = -1;
 				int   waterRef = -1;
@@ -4394,21 +4400,22 @@ namespace NpcSync
 					}
 					const auto p = actor->GetPosition();
 					gap = std::hypot(p.x - copy.lastDrawn.x, p.y - copy.lastDrawn.y, p.z - copy.lastDrawn.z);
-					engineSwimming = actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kSwimming) ? 1 : 0;
+					const auto state = actor->AsActorState();
+					engineSwimming = state && state->IsSwimming() ? 1 : 0;
 					if (const auto controller = actor->GetCharController()) {
 						charState = static_cast<int>(std::to_underlying(controller->context.currentState));
 					}
 				}
 				list += std::format(" | copy {:08X}{} base={:08X} walks={} runnerSwims={} shown={} under={} engineSwimming={} charState={} swimTaken={} swimRefused={}"
-									" swimGivenUp={} refloats={} drift={:.0f} z={} runnerZ={:.0f} depthErr={} waterRef={} submerged={:.2f} gap={:.0f}",
+									" refloats={} drift={:.0f} z={} runnerZ={:.0f} depthErr={} waterRef={} submerged={:.2f} gap={:.0f}",
 					key.id, key.IsSpawn() ? std::format(" spawner={}", key.spawner) : "", copy.base, walks ? 1 : 0, runnerSwims ? 1 : 0,
 					copy.shown.swimming ? "w" : "-", (copy.lastDrawn.flags & Protocol::kUnderwater) != 0 ? 1 : 0, engineSwimming, charState, copy.swimTaken,
-					copy.swimRefused, copy.swimGivenUp, copy.refloats, copy.drift, here ? std::format("{:.0f}", actor->GetPositionZ()) : "none", copy.lastDrawn.z,
+					copy.swimRefused, copy.refloats, copy.drift, here ? std::format("{:.0f}", actor->GetPositionZ()) : "none", copy.lastDrawn.z,
 					here ? std::format("{:.0f}", actor->GetPositionZ() - copy.lastDrawn.z) : "none", waterRef, submerged, gap);
 				++listed;
 			}
 		}
-		return std::format(" | copies swimming={} under={} shownSwimming={} swimTaken={} swimRefused={} swimGivenUp={} refloats={}{}", swimming, under, shown, taken,
-			refused, givenUp, refloats, list);
+		return std::format(" | copies swimming={} under={} shownSwimming={} swimTaken={} swimRefused={} refloats={}{}", swimming, under, shown, taken,
+			refused, refloats, list);
 	}
 }

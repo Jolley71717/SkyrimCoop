@@ -172,13 +172,12 @@ namespace RemotePlayers
 			std::uint64_t takenEvents = 0;
 			std::uint64_t refusedEvents = 0;
 			std::string   lastRefused;
-			// In water (under lock): the swim events its graph took and turned away, the changes it gave up on
-			// (Gait::SWIM_TRIES), and how often the water moved it off the height it is shown at (HoldDepth).
+			// In water (under lock): the engine's swim starts and stops SetSwimming made (Water::SwimPlaced), of those the
+			// actions not performed, and how often the engine's update moved it off the height it is shown at (OffDepth).
 			std::uint64_t swimTaken = 0;
 			std::uint64_t swimRefused = 0;
-			std::uint64_t swimGivenUp = 0;
 			std::uint64_t refloats = 0;
-			float         drift = 0.0f;  // the engine's last update's move off its height while swimming (HoldDepth's a_drift)
+			float         drift = 0.0f;  // the engine's last update's move off its height while swimming (OffDepth's a_drift)
 			Protocol::PlayerState lastDrawn;
 			bool          hasDrawn = false;
 			Stride            stride;  // main thread
@@ -639,12 +638,6 @@ namespace RemotePlayers
 			return it->second;
 		}
 
-		// The water's events, counted apart (dev `swim`).
-		bool IsSwimEvent(std::string_view a_event)
-		{
-			return a_event == Gait::SWIM_START || a_event == Gait::SWIM_STOP;
-		}
-
 		// Where the graph's events are sent from: the stand-in's own update (the hook, by default) or the tick (dev
 		// `graph from tick`, a probe for why the graph turns moveStart away).
 		std::atomic<bool> eventsFromTick{ false };
@@ -980,7 +973,7 @@ namespace RemotePlayers
 		}
 
 		// Sends a step's events to a stand-in's graph and keeps the count of those taken and turned away. A start turned away
-		// is sent again next time, alone (Gait::Settle; a swim event only SWIM_TRIES times for one change).
+		// is sent again next time, alone (Gait::Settle).
 		void TellGraph(RE::Actor* a_actor, std::uint32_t a_player, const Gait::Step& a_step)
 		{
 			if (a_step.events.empty()) {
@@ -991,8 +984,6 @@ namespace RemotePlayers
 			std::string   refused;
 			std::uint64_t taken = 0;
 			std::uint64_t refusals = 0;
-			std::uint64_t swimTaken = 0;
-			std::uint64_t swimRefused = 0;
 			const Own own;
 			for (const auto event : a_step.events) {
 				const bool sprint = event == Gait::SPRINT_START || event == Gait::SPRINT_STOP;
@@ -1003,9 +994,6 @@ namespace RemotePlayers
 				} else {
 					refused = event;
 					++refusals;
-				}
-				if (IsSwimEvent(event)) {
-					++(ok ? swimTaken : swimRefused);
 				}
 			}
 			const auto settled = Gait::Settle(a_step.shown, results);
@@ -1028,16 +1016,6 @@ namespace RemotePlayers
 					a_step.events.size(), refused.empty() ? "" : "; turned away " + refused);
 			}
 			remote.takenEvents += taken;
-			remote.swimTaken += swimTaken;
-			remote.swimRefused += swimRefused;
-			if (swimTaken > 0 && remote.swimTaken == swimTaken) {
-				logs::info("Players: player {}'s stand-in {:08X}: its graph took its first swim event", a_player, remote.standInId);
-			}
-			if (settled.swimGivenUp) {
-				++remote.swimGivenUp;
-				logs::info("Players: player {}'s stand-in {:08X}: its graph turned {} away {} times in a row; left as it is until its friend next goes in or out of the water ({} so far)",
-					a_player, remote.standInId, settled.swimming ? Gait::SWIM_START : Gait::SWIM_STOP, Gait::SWIM_TRIES, remote.swimGivenUp);
-			}
 			remote.shown = settled;
 			remote.lastEvent = std::format("{}{}", results.back().second ? "" : "-", results.back().first);
 			remote.lastEventAt = Clock::now();
@@ -1818,7 +1796,7 @@ namespace RemotePlayers
 							velocity = { way[0], way[1], way[2] };
 							body = remote.body;
 							remote.air.See((sample->state.flags & Protocol::kJumping) != 0, velocity.z);
-							step = Gait::Next(remote.shown, sample->state, sample->held, remote.air, SwimsAsMode(a_this));
+							step = Gait::Next(remote.shown, sample->state, sample->held, remote.air);
 							if (seated) {
 								step.events.clear();
 							} else if (eventsHere) {
@@ -1898,14 +1876,30 @@ namespace RemotePlayers
 			if (Furniture::Assisted(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this)) {
 				originalUpdate(a_this, a_delta);
 			} else {
+				// Its swim as the engine's own update would make it (that update does not run for it): by the water here.
+				if (sample && !seated && SwimsAsMode(a_this)) {
+					const auto swam = Water::SwimPlaced(a_this, (sample->state.flags & Protocol::kSwimming) != 0);
+					if (swam.started || swam.stopped) {
+						std::scoped_lock l{ lock };
+						if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
+							auto& remote = player->second;
+							++remote.swimTaken;
+							remote.swimRefused += swam.refused ? 1 : 0;
+							if (remote.swimTaken <= 4 || remote.swimTaken % 50 == 0) {
+								logs::info("Players: player {}'s stand-in {:08X} {} swimming (the engine's swim {} {}; {} so far)", playerId, remote.standInId,
+									swam.started ? "starts" : "stops", swam.started ? "start" : "stop", swam.refused ? "refused" : "performed", remote.swimTaken);
+							}
+						}
+					}
+				}
 				a_this->UpdateNoAI(a_delta);
 			}
 			// Weapons and spells pass through it, after whatever its update did (StandInPeace.h).
 			StandInPeace::AfterUpdate(a_this);
-			// In water, at its friend's depth: the water's pull to the surface does not lift it (Gait::Refloat).
+			// In water: whether the engine kept it at its friend's depth (Gait::Refloat; counted, not put back).
 			if (sample) {
 				float      drift = 0.0f;
-				const bool held = HoldDepth(a_this, sample->state, &drift);
+				const bool held = OffDepth(a_this, sample->state, &drift);
 				if ((sample->state.flags & Protocol::kSwimming) != 0) {
 					std::scoped_lock l{ lock };
 					if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
@@ -3002,7 +2996,7 @@ namespace RemotePlayers
 				std::vector<NpcRules::Event> actions;
 				{
 					std::scoped_lock l{ lock };
-					step = Gait::Next(remote.shown, sample->state, sample->held, remote.air, SwimsAsMode(actor.get()));
+					step = Gait::Next(remote.shown, sample->state, sample->held, remote.air);
 					if (Riding::Seated(actor.get()) || Riding::Boarding(actor.get()) || Furniture::Held(actor.get()) || Pairs::Held(actor.get()) || Knocks::Held(actor.get())) {
 						step.events.clear();  // in the saddle (Riding.h) or furniture (Furniture.h): its walk is told again once it is out
 					} else {
@@ -3434,7 +3428,6 @@ namespace RemotePlayers
 		flags.running = a_bits.running ? 1 : 0;
 		flags.walking = a_bits.walking ? 1 : 0;
 		flags.movingForward = a_bits.forward ? 1 : 0;
-		flags.swimming = a_bits.swimming ? 1 : 0;
 	}
 
 	bool SwimsAsMode(const RE::Actor* a_actor)
@@ -3443,7 +3436,7 @@ namespace RemotePlayers
 		return !race || race->data.flags.any(RE::RACE_DATA::Flag::kWalks);
 	}
 
-	bool HoldDepth(RE::Actor* a_actor, const Protocol::PlayerState& a_state, float* a_drift)
+	bool OffDepth(RE::Actor* a_actor, const Protocol::PlayerState& a_state, float* a_drift)
 	{
 		if ((a_state.flags & Protocol::kSwimming) == 0 || !a_actor) {
 			return false;
@@ -3452,11 +3445,7 @@ namespace RemotePlayers
 		if (a_drift) {
 			*a_drift = after - a_state.z;
 		}
-		if (!Gait::Refloat(a_state, a_state.z, after)) {
-			return false;
-		}
-		a_actor->SetPosition({ a_state.x, a_state.y, a_state.z }, true);
-		return true;
+		return Gait::Refloat(a_state, a_state.z, after);
 	}
 
 	// Actor::Update ends so (Skyrim SE 1.7.104): while the weapon state is kWantToDraw or kWantToSheathe it calls
@@ -3817,7 +3806,7 @@ namespace RemotePlayers
 			const auto state = actor->AsActorState();
 			read.swimming = state && state->IsSwimming() ? 1 : 0;
 			const auto& data = actor->GetActorRuntimeData();
-			read.engineSwimming = data.boolBits.all(RE::Actor::BOOL_BITS::kSwimming) ? 1 : 0;
+			read.engineSwimming = read.swimming;  // the actor state's bit, SetSwimming's alone (Water::SwimPlaced)
 			read.inWater = data.boolBits.all(RE::Actor::BOOL_BITS::kInWater) ? 1 : 0;
 			if (const auto controller = actor->GetCharController()) {
 				read.charState = static_cast<int>(std::to_underlying(controller->context.currentState));
@@ -3842,7 +3831,7 @@ namespace RemotePlayers
 			const auto& friendState = remote.lastDrawn;
 			const bool  known = remote.hasDrawn && read.swimming >= 0;
 			out += std::format(" | player {} standin={:08X} friendSwims={} friendUnder={} shown={} swimming={} engineSwimming={} inWater={} charState={} z={} friendZ={} depthErr={}"
-							   " water={} pitch={} friendPitch={} body={} swimTaken={} swimRefused={} swimGivenUp={} refloats={} drift={:.0f}"
+							   " water={} pitch={} friendPitch={} body={} swimTaken={} swimRefused={} refloats={} drift={:.0f}"
 							   " waterRef={} submerged={:.2f} at={} gap={}",
 				id, remote.standInId, remote.hasDrawn ? ((friendState.flags & Protocol::kSwimming) != 0 ? 1 : 0) : -1,
 				remote.hasDrawn ? ((friendState.flags & Protocol::kUnderwater) != 0 ? 1 : 0) : -1, remote.shown.swimming ? "w" : "-", read.swimming,
@@ -3850,7 +3839,7 @@ namespace RemotePlayers
 				remote.hasDrawn ? std::format("{:.0f}", friendState.z) : "none", known ? std::format("{:.0f}", read.z - friendState.z) : "none",
 				read.water ? std::format("{:.0f}", *read.water) : "none", known ? std::format("{:.0f}", read.pitch) : "none",
 				remote.hasDrawn ? std::to_string(friendState.pitch) : "none", read.body ? std::format("{:.0f}", *read.body) : "none", remote.swimTaken, remote.swimRefused,
-				remote.swimGivenUp, remote.refloats, remote.drift, read.waterRef, read.submerged,
+				remote.refloats, remote.drift, read.waterRef, read.submerged,
 				known ? std::format("({:.0f},{:.0f},{:.0f})", read.at.x, read.at.y, read.at.z) : "none",
 				// The stand-in from its friend's state as drawn now (the state buffer's delay behind its friend's own place).
 				known ? std::format("{:.0f}", std::hypot(read.at.x - friendState.x, read.at.y - friendState.y, read.at.z - friendState.z)) : "none");

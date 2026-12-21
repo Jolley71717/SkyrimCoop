@@ -151,6 +151,44 @@ namespace Water
 		return a_ref && a_ref->Is3DLoaded() && isInWater(a_ref);
 	}
 
+	SwimDone SwimPlaced(RE::Actor* a_actor, bool a_ownerSwims)
+	{
+		SwimDone   done;
+		const auto state = a_actor ? a_actor->AsActorState() : nullptr;
+		const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
+		if (!state || !cell) {
+			return done;
+		}
+		const auto controller = a_actor->GetCharController();
+		const bool swimming = state->IsSwimming();
+		// Actor::Update's own reading (SE +5E1510, ID 36452; AE +685C30, ID 37448)
+		const float submerged = a_actor->GetSubmergedLevel(a_actor->GetPositionZ(), cell);
+		const auto  current = controller ? static_cast<std::int32_t>(std::to_underlying(controller->context.currentState)) : WaterRules::STATE_ON_GROUND;
+		const bool  support = controller && (controller->flags.underlying() & WaterRules::FLAG_SUPPORT) != 0;
+		const auto  step = WaterRules::SwimFor(submerged, swimming, current, support, a_ownerSwims);
+		bool        held = true;
+		if (step.ask != WaterRules::SwimAsk::kNothing) {
+			using func_t = bool (*)(RE::Actor*, bool);
+			static REL::Relocation<func_t> setSwimming{ RELOCATION_ID(36921, 37946) };  // +6AE890; SE +6083F0
+			const bool start = step.ask == WaterRules::SwimAsk::kStart;
+			held = setSwimming(a_actor, start);
+			done.started = start && !swimming;
+			done.stopped = !start && swimming;
+			done.refused = (done.started || done.stopped) && !held;
+		}
+		if (controller) {
+			static_assert(offsetof(RE::bhkCharacterController, wantState) == 0x21C);
+			static_assert(offsetof(RE::bhkCharacterController, fallStartHeight) == 0x240);
+			if (step.want >= 0 && (step.ask != WaterRules::SwimAsk::kStop || held)) {
+				controller->wantState = static_cast<RE::hkpCharacterStateType>(step.want);
+			}
+			if (step.fallReset) {
+				controller->fallStartHeight = 0.0f;
+			}
+		}
+		return done;
+	}
+
 	bool Under(RE::Actor* a_actor, bool a_swimming)
 	{
 		if (!a_actor || !a_swimming) {

@@ -464,7 +464,7 @@ namespace NpcRules
 		"JumpLand",
 		"JumpLandDirectional",
 		"JumpLandEnd",
-		"SwimStart",
+		"SwimStart",  // the copy's own engine sends them, by its swim action (Water::SwimPlaced)
 		"SwimStop",
 		"turnStart",
 		"turnStop",

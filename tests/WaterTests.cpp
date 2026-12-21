@@ -179,3 +179,49 @@ TEST("water: a state's swimming and under-water flags reach the other game as th
 	CHECK(back->flags == (Protocol::kSwimming | Protocol::kUnderwater | Protocol::kWeaponDrawn));
 	CHECK(back->pitch == -50);
 }
+
+TEST("water: a placed actor swims as Actor::Update's water step would: in at 0.70 submerged, the bit set by SetSwimming and the controller told 5")
+{
+	using WaterRules::SwimAsk;
+	const auto start = WaterRules::SwimFor(0.70f, false, WaterRules::STATE_ON_GROUND, true, true);
+	CHECK(start.ask == SwimAsk::kStart);
+	CHECK(start.want == WaterRules::STATE_SWIM);
+	CHECK(start.fallReset);
+	// the water decides, not the owner's word: deep enough is a swim whatever its state says
+	CHECK(WaterRules::SwimFor(0.95f, false, WaterRules::STATE_IN_AIR, false, false).ask == SwimAsk::kStart);
+	// shallower, not swimming: nothing (wading)
+	CHECK(WaterRules::SwimFor(0.69f, false, WaterRules::STATE_ON_GROUND, true, true).ask == SwimAsk::kNothing);
+	CHECK(WaterRules::SwimFor(0.69f, false, WaterRules::STATE_ON_GROUND, true, true).want == -1);
+	// swimming and found on the ground: the swim state again, no second start
+	const auto again = WaterRules::SwimFor(0.8f, true, WaterRules::STATE_ON_GROUND, false, true);
+	CHECK(again.ask == SwimAsk::kNothing);
+	CHECK(again.want == WaterRules::STATE_SWIM);
+	CHECK(WaterRules::SwimFor(0.8f, true, WaterRules::STATE_SWIM, false, true).want == -1);
+	// no water here: nothing
+	CHECK(WaterRules::SwimFor(std::numeric_limits<float>::quiet_NaN(), true, WaterRules::STATE_SWIM, false, false).ask == SwimAsk::kNothing);
+}
+
+TEST("water: a placed swimmer stops below 0.70 on support, in the air, or as its owner stops; on the ground after unless in the air")
+{
+	using WaterRules::SwimAsk;
+	// below the line, still swimming in the swim state, no support, its owner still swims: it swims on (the engine's hold)
+	CHECK(WaterRules::SwimFor(0.5f, true, WaterRules::STATE_SWIM, false, true).ask == SwimAsk::kNothing);
+	CHECK(WaterRules::SwimFor(0.5f, true, WaterRules::STATE_SWIM, false, true).want == -1);
+	const auto support = WaterRules::SwimFor(0.5f, true, WaterRules::STATE_SWIM, true, true);
+	CHECK(support.ask == SwimAsk::kStop);
+	CHECK(support.want == WaterRules::STATE_ON_GROUND);
+	const auto air = WaterRules::SwimFor(0.3f, true, WaterRules::STATE_IN_AIR, false, true);
+	CHECK(air.ask == SwimAsk::kStop);
+	CHECK(air.want == -1);  // left in the air: it lands on its own
+	const auto owner = WaterRules::SwimFor(0.5f, true, WaterRules::STATE_SWIM, false, false);
+	CHECK(owner.ask == SwimAsk::kStop);
+	CHECK(owner.want == WaterRules::STATE_ON_GROUND);
+	// but never above the line: the water and the owner can't take turns
+	CHECK(WaterRules::SwimFor(0.75f, true, WaterRules::STATE_SWIM, false, false).ask == SwimAsk::kNothing);
+	// out of the water with no stop yet: the air state, as the engine gives one leaving it
+	CHECK(WaterRules::SwimFor(0.0f, true, WaterRules::STATE_SWIM, false, true).want == WaterRules::STATE_IN_AIR);
+	// the bit already clear but the controller left in the swim state: the stop's call (no action) and the ground
+	CHECK(WaterRules::SwimFor(0.2f, false, WaterRules::STATE_SWIM, true, false).want == WaterRules::STATE_ON_GROUND);
+	// neither swimming nor in the swim state: nothing at all
+	CHECK(WaterRules::SwimFor(0.2f, false, WaterRules::STATE_ON_GROUND, true, false).ask == SwimAsk::kNothing);
+}
