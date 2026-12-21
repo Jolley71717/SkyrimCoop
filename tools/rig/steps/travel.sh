@@ -82,6 +82,30 @@ tv_pick() {
 	done < <(tv_lines "$1")
 	return 1
 }
+# tv_why <mover's near reply> <friend's near reply> <min u>: why each marker is passed over, one "ref: reason" per line
+tv_why() {
+	local line id d other od
+	while IFS= read -r line; do
+		id=$(field ref "$line"); d=$(field dist "$line")
+		if ! is_num "$d" || [ "${d%.*}" -lt "$3" ]; then echo "$id: ${d:-?} u from the mover"; continue; fi
+		[ "$(field travel "$line")" = 1 ] || { echo "$id: the mover cannot travel to it (travel=0 visible=$(field visible "$line"))"; continue; }
+		other=$(tv_lines "$2" | grep -m1 "^ref=$id ") || { echo "$id: the friend does not list it"; continue; }
+		od=$(field dist "$other")
+		[ "$(field travel "$other")" = 1 ] || { echo "$id: the friend cannot travel to it"; continue; }
+		is_num "$od" && [ "${od%.*}" -ge "$3" ] || { echo "$id: ${od:-?} u from the friend"; continue; }
+		echo "$id: fit"
+	done < <(tv_lines "$1")
+}
+# tv_unfound <mover's near reply> <min u>: the nearest named marker far enough that the mover's map lacks for travel
+tv_unfound() {
+	local line d
+	while IFS= read -r line; do
+		[ "$(field named "$line")" = 1 ] && [ "$(field travel "$line")" != 1 ] || continue
+		d=$(field dist "$line"); is_num "$d" && [ "${d%.*}" -ge "$2" ] || continue
+		field ref "$line"; return 0
+	done < <(tv_lines "$1")
+	return 1
+}
 # tv_key <travel reply>: its follow key as `keys press` names it (lower case); nothing when off
 tv_key() { local k; k=$(field key "$1"); [ -n "$k" ] && [ "$k" != off ] && tr '[:upper:]' '[:lower:]' <<<"$k"; }
 # tv_offer <travel reply>: the marker offered ("none" when no offer stands)
@@ -190,8 +214,19 @@ tv_way() {
 	tn=$(dc "$t" "mapshare near $TRAVEL_FAR"); fn=$(dc "$f" "mapshare near $TRAVEL_FAR")
 	[[ $tn == near=* ]] || { rig_broken game "$t: lists the map markers near it" "$(cut -c1-160 <<<"$tn")"; return 1; }
 	[[ $fn == near=* ]] || { rig_broken game "$f: lists the map markers near it" "$(cut -c1-160 <<<"$fn")"; return 1; }
-	id=$(tv_pick "$tn" "$fn" "$TRAVEL_MIN") ||
-		{ rig_setup state "both: a marker both can fast travel to, $TRAVEL_MIN u or more away" "$t: $(cut -c1-300 <<<"$tn")"; return 1; }
+	if ! id=$(tv_pick "$tn" "$fn" "$TRAVEL_MIN"); then
+		# a run that starts here (--only travel) has fewer places found than one after the other steps: the nearest far
+		# place put on both maps as a quest does (`mapshare add`, AddToMap(true); said), then the lists read again
+		say "travel: set-up: no marker both can fast travel to from the $t: $(tv_why "$tn" "$fn" "$TRAVEL_MIN" | grep -v ': [0-9?]* u from the mover' | head -12 | tr '\n' ';')"
+		local add
+		if add=$(tv_unfound "$tn" "$TRAVEL_MIN"); then
+			say "travel: set-up (dev mapshare add): $add put on both maps, ready for fast travel: $t '$(dc "$t" "mapshare add $add")', $f '$(dc "$f" "mapshare add $add")'"
+			sleep 2
+			tn=$(dc "$t" "mapshare near $TRAVEL_FAR"); fn=$(dc "$f" "mapshare near $TRAVEL_FAR")
+		fi
+		id=$(tv_pick "$tn" "$fn" "$TRAVEL_MIN") ||
+			{ rig_setup state "both: a marker both can fast travel to, $TRAVEL_MIN u or more away" "$t: $(tv_why "$tn" "$fn" "$TRAVEL_MIN" | grep -v ': [0-9?]* u from the mover' | head -12 | tr '\n' ';')"; return 1; }
+	fi
 	sent0=$(tv_n "$t" sent); offers0=$(tv_n "$f" offers); follows0=$(tv_n "$f" follows)
 	is_num "$sent0" && is_num "$offers0" && is_num "$follows0" || { rig_broken game "both: read their trips" "$t $(dc "$t" travel | cut -c1-120); $f $(dc "$f" travel | cut -c1-120)"; return 1; }
 	dk0=$(field detachedKept "$(dc "$t" standins)")
@@ -337,6 +372,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "pick: one the friend does not list is passed over" "$(tv_pick "$TN" "near=1 | $M4" 8000)" 000D9531
 	t "pick: one too near the friend is passed over" "$(tv_pick "$TN" "near=2 | ${M3/dist=16967/dist=900} | $M4" 8000)" 000D9531
 	t "pick: none" "$(tv_pick "near=1 | $M1" "near=1 | $M1" 8000 || echo none)" none
+	t "why: too near the mover" "$(tv_why "near=1 | $M1" "near=1 | $M1" 8000)" "000162A4: 5275 u from the mover"
+	t "why: not travelable" "$(tv_why "near=1 | $M2" "near=1 | $M2" 8000)" "000B6CDF: the mover cannot travel to it (travel=0 visible=1)"
+	t "why: the friend lacks it" "$(tv_why "near=1 | $M3" "near=1 | $M4" 8000)" "00016232: the friend does not list it"
+	t "why: fit" "$(tv_why "near=1 | $M4" "near=1 | $M4" 8000)" "000D9531: fit"
+	t "unfound: the nearest far one not travelable" "$(tv_unfound "$TN" 8000)" 000B6CDF
+	t "unfound: none" "$(tv_unfound "near=1 | $M4" 8000 || echo none)" none
 	TR='key=F7 installed=1 sent=2 last=00016232 (marker) from 00000000/0000003C heard=1 offers=3 offer=000162A4 from player 2 follows=1 goes=1 controlsOff=0 placeOff=0 here=on refused: none'
 	t "key: lower case" "$(tv_key "$TR")" f7
 	t "key: off is none" "$(tv_key "${TR/key=F7/key=off}")" ""
