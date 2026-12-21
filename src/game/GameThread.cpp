@@ -22,6 +22,21 @@ namespace GameThread
 		std::atomic<std::uint32_t> stageForm{ 0 };
 		std::atomic<std::int64_t>  stageSince{ 0 };
 
+		// The renderer's D3D11 device as a stall is told: whether it was removed (GetDeviceRemovedReason: S_OK while it
+		// lives; DXGI_ERROR_DEVICE_HUNG 887A0006, _REMOVED 887A0005, _RESET 887A0007, DRIVER_INTERNAL_ERROR 887A0020). A
+		// removed device stalls the main thread for good in the engine's wait for a GPU query (+100C560, the dynamic
+		// vertex buffers' ring: ID3D11DeviceContext::GetData failing is retried each 1 ms, never given up), as the VM's
+		// stalls in travel had it under Scaleform. The device is free-threaded: asked from this thread.
+		std::string DeviceText()
+		{
+			const auto device = RE::BSGraphics::Renderer::GetDevice();
+			if (!device) {
+				return "the renderer's device: none";
+			}
+			const auto reason = static_cast<std::uint32_t>(device->GetDeviceRemovedReason());
+			return reason == 0 ? std::string{ "the renderer's device: not removed" } : std::format("the renderer's device: removed, reason {:08X}", reason);
+		}
+
 		std::int64_t NowTicks()
 		{
 			return Clock::now().time_since_epoch().count();
@@ -75,13 +90,13 @@ namespace GameThread
 					// Running and not ended (stuck in the part it names), or never begun (SKSE's queue not run).
 					if (const auto since = runningSince.load(); since != 0) {
 						const auto form = stageForm.load();
-						logs::warn("Game thread: the tick begun {} s ago on thread {} has not ended: it is in {}{} since {} ms",
+						logs::warn("Game thread: the tick begun {} s ago on thread {} has not ended: it is in {}{} since {} ms; {}",
 							std::chrono::duration_cast<std::chrono::seconds>(Clock::duration{ NowTicks() - since }).count(), runningThread.load(), stage.load(),
 							form != 0 ? std::format(" ({:08X})", form) : std::string{},
-							std::chrono::duration_cast<std::chrono::milliseconds>(Clock::duration{ NowTicks() - stageSince.load() }).count());
+							std::chrono::duration_cast<std::chrono::milliseconds>(Clock::duration{ NowTicks() - stageSince.load() }).count(), DeviceText());
 					} else {
-						logs::warn("Game thread: a tick queued {} s ago has not begun (SKSE's task queue is not being run: a loading screen?); the last one ended in {}",
-							std::chrono::duration_cast<std::chrono::seconds>(STALL).count(), stage.load());
+						logs::warn("Game thread: a tick queued {} s ago has not begun (SKSE's task queue is not being run: a loading screen?); the last one ended in {}; {}",
+							std::chrono::duration_cast<std::chrono::seconds>(STALL).count(), stage.load(), DeviceText());
 					}
 				}
 			}
