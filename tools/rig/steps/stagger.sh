@@ -153,7 +153,9 @@ sg_bring() {
 	local runner=$1 rl=$2 m=$3 id=$4 label=$5 reach=${6:-$DAMAGE_REACH}
 	dc "$runner" "console $rl.startcombat player" >/dev/null
 	wait_until "$DAMAGE_COME" _dm_within "$runner" "$rl" "$DAMAGE_FIGHT_NEAR" || dm_near "$runner" "$rl" "$((DAMAGE_FIGHT_NEAR / 2))"
-	dm_near "$m" "$id" "$reach"
+	# a walk that sticks side-steps round it and walks up again (dm_walk): the 9e4870e gate's VM player stuck at one spot,
+	# (19701,-45737), for two legs in a row (closest 616 and 6460 u), and the host's at (23595,-42684)
+	dm_walk "$m" "$id" "$reach" _dm_at "$m" "$id"
 	if ! _dm_within "$m" "$id" $((reach + STAGGER_NEAR_SLACK)); then
 		rig_setup walk "$label: the $m's player within $reach u of $id (set-up)" "$(_combat_reach "$m" "$id") u off; walk: $(cut -c1-140 <<<"${DM_WALK:-none}")"
 		return 1
