@@ -2434,6 +2434,7 @@ namespace NpcSync
 		std::atomic<std::uint64_t>  deathsHeldEssential{ 0 };  // kills no blow explains of copies essential here: refused, owing nothing
 		std::atomic<std::uint64_t>  scriptKillsRefused{ 0 };   // a friend's such kill of an NPC we run, essential here, refused
 		std::atomic<std::uint64_t>  killsLeftAlive{ 0 };       // a friend's killing blow on an NPC we run that left it alive here
+		std::atomic<std::uint64_t>  killsOutlived{ 0 };        // a friend's blow that killed their copy, less than the NPC's health here
 		std::mutex                  heldLock;
 		CopyHealth::HeldKills       held;  // under heldLock: what is owed of the kills held here
 
@@ -2752,9 +2753,12 @@ namespace NpcSync
 				// Raised when its runner's NPC lives: in every game but the host's, whose save is the truth of who is dead
 				// (a body there that was never alive this session is killed in its runner's game instead).
 				const bool hostsSave = ourId == hostId;
-				const auto step = copy.Look(one.key, seen, ourHit, nextSeq, copy.SeenAlive() || !hostsSave, hostsSave, a_now, healthCounts);
+				auto       step = copy.Look(one.key, seen, ourHit, nextSeq, copy.SeenAlive() || !hostsSave, hostsSave, a_now, healthCounts);
 				switch (step.what) {
 				case CopyHealth::Do::kSend:
+					// What it took here, in points: its runner takes that off its own health (CopyHealth::PointsOf). A killing blow
+					// held at a point of health took all the copy had and more: the blow as the engine dealt it, if counted.
+					step.hit.points = CopyHealth::HitPoints(step.hit.share, step.hit.flags, seen.ourDamage, max);
 					// Said for the first few and then every 100th (the rig reads them: a hit of ours on a copy has a line).
 					if (healthCounts.sent <= 40 || healthCounts.sent % 100 == 0) {
 						logs::info("NPCs: our hit {} on copy {:08X} of {:08X} sent to its runner (player {}): {:.1f}% of its health, flags {:02X} ({} sent in all)", step.hit.seq,
@@ -3200,13 +3204,13 @@ namespace NpcSync
 				answersOwed.answers.push_back(answer);
 				continue;
 			}
-			// The same share of its most as it took off the friend's copy. The friend's stand-in is its attacker (its
-			// killer when it dies of it: a killing blow kills it whatever it has left, the friend's copy being dead).
+			// The health it took off the friend's copy, taken off this NPC's own (CopyHealth::PointsOf). The friend's stand-in
+			// is its attacker (its killer when it dies of it: CopyHealth::DiesOf, of its own health here gone).
 			auto&                    run = npc->second;
 			RE::NiPointer<RE::Actor> hold;
 			const auto               by = ActorOfPlayer(a_msg.hitter, hold);
 			const auto               max = actor->GetActorValueMax(RE::ActorValue::kHealth);
-			const auto               damage = CopyHealth::DamageOf(hit.share, max);
+			const auto               damage = CopyHealth::PointsOf(hit.share, hit.points, max);
 			// A kill no blow explains in the hitter's game (a script's, the console's), by the hitter's player only if the
 			// script named them: it dies of it unless it is essential here; an essential one dies only of a KillEssential
 			// (the kill that ignores the flag), and refuses any other, as Skyrim alone would only knock it down. Refused, it
@@ -3222,7 +3226,11 @@ namespace NpcSync
 				answersOwed.answers.push_back(answer);
 				continue;
 			}
-			const bool killing = script || (hit.flags & Protocol::kHitKilling) != 0 || HealthOf(actor.get()) - damage <= 0.0f;
+			const bool killing = CopyHealth::DiesOf(hit.flags, HealthOf(actor.get()), damage);
+			if (!killing && (hit.flags & Protocol::kHitKilling) != 0 && killsOutlived.fetch_add(1) < 20) {
+				logs::info("NPCs: player {}'s killing blow {} on {:08X} ({:.1f} points) left it alive here: its own health {:.1f} of {:.1f} outlasts their copy's",
+					a_msg.hitter, hit.seq, hit.key.id, damage, HealthOf(actor.get()), max);
+			}
 			run.lastHitter = a_msg.hitter;
 			run.lastHitAt = now;
 			if ((hit.flags & Protocol::kHitKillMove) != 0) {
@@ -3252,7 +3260,7 @@ namespace NpcSync
 			answer.share = actor->IsDead() ? 0.0f : CopyHealth::ShareOf(HealthOf(actor.get()), max);
 			// What was dealt for it, for the server to pass on should this game have lost the NPC meanwhile (NpcFates::
 			// RouteAnswer, protocol 44).
-			answer.blow = hit.share;
+			answer.blow = max > 0.0f && std::isfinite(max) ? std::clamp(damage / max, 0.0f, 1.0f) : hit.share;
 			answer.flags = hit.flags;
 			answersOwed.answers.push_back(answer);
 			hitApplied.insert(hit.key);

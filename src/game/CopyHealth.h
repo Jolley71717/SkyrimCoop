@@ -488,6 +488,52 @@ namespace CopyHealth
 		return std::clamp(a_share, 0.0f, 1.0f) * a_max;
 	}
 
+	// A friend's hit on an NPC this game runs, in points: the health it took off the friend's copy (a_points, protocol 46),
+	// the blow their player dealt, taken off this NPC's own health, which may differ from their copy's (a leveled NPC made
+	// at each player's level, a potion, a perk, the console's modav); a hit that says none (a blow the server passes on
+	// after a takeover, NpcFates::RouteAnswer: a share of the last runner's NPC) is its share of this NPC's most.
+	[[nodiscard]] inline float PointsOf(float a_share, float a_points, float a_max)
+	{
+		if (std::isfinite(a_points) && a_points > 0.0f) {
+			return a_points;
+		}
+		return DamageOf(a_share, a_max);
+	}
+
+	// The points our hit on a copy says it took (NpcHit::points), the copy's most being a_max: its share of that, or, for a
+	// killing blow (kHitKilling, no script kill), what our player dealt it as the engine counted it this look (a_ours, in
+	// shares of a_max: Damage::TakeOurs), when more: the copy had less to lose than the blow took.
+	[[nodiscard]] inline float HitPoints(float a_share, std::uint8_t a_flags, const std::optional<OurDamage>& a_ours, float a_max)
+	{
+		if (!std::isfinite(a_max) || a_max <= 0.0f || !std::isfinite(a_share)) {
+			return 0.0f;
+		}
+		float points = (std::max)(a_share, 0.0f) * a_max;
+		if ((a_flags & Protocol::kHitKilling) != 0 && (a_flags & Protocol::kHitScript) == 0 && a_ours) {
+			const float dealt = (a_ours->blow + a_ours->effect) * a_max;
+			if (std::isfinite(dealt) && dealt > points) {
+				points = dealt;
+			}
+		}
+		return points;
+	}
+
+	// Whether the NPC this game runs dies of a friend's hit: a kill no blow explains (kHitScript, judged by OnScriptKill), a
+	// kill move that killed the copy (the paired move kills its victim in the hitter's game, and its animation is played
+	// in every game), or its own health brought to nothing by a_damage. The copy brought to nothing in the hitter's game
+	// (kHitKilling alone) is not enough: the copy may have had far less health than the NPC here, and the runner's game is
+	// the truth of its health. The copy, held at a point of health meanwhile (KillHook), is set to what the answer says.
+	[[nodiscard]] constexpr bool DiesOf(std::uint8_t a_flags, float a_health, float a_damage)
+	{
+		if ((a_flags & Protocol::kHitScript) != 0) {
+			return true;
+		}
+		if ((a_flags & Protocol::kHitKilling) != 0 && (a_flags & Protocol::kHitKillMove) != 0) {
+			return true;
+		}
+		return a_health - a_damage <= 0.0f;
+	}
+
 	// The health to set to show a_share of a_max, as a change from a_now (positive: restored, negative: damaged).
 	[[nodiscard]] inline float ChangeTo(float a_share, float a_max, float a_now)
 	{

@@ -184,7 +184,10 @@ namespace Protocol
 	// 45: a spawn's end (ClaimWhy::kGone, NpcOwners::gone): its runner says its engine deleted its spawn (a summon's end:
 	//    SummonCreatureEffect::Finish +5E3540, AE ID 34991, or the fade it starts, +6FE170 then +6FE1F0, AE IDs 39456 and 39457, both SetDelete), so the
 	//    others take their copy away at once, a body too, instead of keeping it as a dead spawn's body (NpcRules::KeepsSpawnBody).
-	inline constexpr std::uint16_t VERSION = 45;
+	// 46: a hit on a copy carries the health it took there in points (NpcHit::points): its runner takes that off its own
+	//    health and the NPC dies only when that health is gone (CopyHealth::PointsOf, DiesOf), never because the hitter's copy,
+	//    which may have less (a leveled NPC at the hitter's level, a potion, the console's modav), was brought to nothing.
+	inline constexpr std::uint16_t VERSION = 46;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -1354,6 +1357,7 @@ namespace Protocol
 		std::uint32_t seq = 0;
 		float         share = 0;  // of the copy's most health
 		std::uint8_t  flags = 0;  // NpcHitFlags
+		float         points = 0;  // the copy's health it took (0: not said; a blow the server passes on: its share)
 		bool operator==(const NpcHit&) const = default;
 	};
 
@@ -4062,11 +4066,13 @@ namespace Protocol
 			w.U32(a_msg.hits[i].seq);
 			w.F32(a_msg.hits[i].share);
 			w.U8(a_msg.hits[i].flags);
+			w.F32(a_msg.hits[i].points);
 		}
 		return w.Data();
 	}
 
-	// None for more than MAX_NPC_HITS, a hit of no NPC or numbered 0, a share that is no share, or an unknown flag. An
+	// None for more than MAX_NPC_HITS, a hit of no NPC or numbered 0, a share that is no share, points below 0 or not a
+	// number, or an unknown flag. An
 	// empty list reads (the translation may leave every hit out).
 	inline std::optional<NpcHits> DecodeNpcHits(std::span<const std::uint8_t> a_data)
 	{
@@ -4085,7 +4091,8 @@ namespace Protocol
 			hit.seq = r.U32();
 			hit.share = r.F32();
 			hit.flags = r.U8();
-			if (r.Ok() && (hit.key.id == 0 || hit.seq == 0 || !IsShare(hit.share) || (hit.flags & ~kHitAllFlags) != 0 ||
+			hit.points = r.F32();
+			if (r.Ok() && (hit.key.id == 0 || hit.seq == 0 || !IsShare(hit.share) || !std::isfinite(hit.points) || hit.points < 0.0f || (hit.flags & ~kHitAllFlags) != 0 ||
 			                (hit.flags & (kHitScript | kHitEssential)) == kHitEssential)) {
 				return std::nullopt;
 			}
@@ -6065,7 +6072,7 @@ namespace Protocol
 	static_assert(MAX_NPC_OWNERS_SIZE <= MAX_MESSAGE_SIZE && MAX_NPC_ACTIONS_SIZE <= MAX_MESSAGE_SIZE);
 	static_assert(MAX_NPC_STATES_SIZE <= 1200, "a batch of NPC states stays about one datagram");
 	static_assert(MAX_NPCS <= 0xFFFF && MAX_NPC_CLAIMS <= 0xFFFF && MAX_NPC_STATES <= 0xFF && MAX_NPC_ACTIONS <= 0xFF);
-	inline constexpr std::size_t MAX_NPC_HITS_SIZE = 1 + 4 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1);
+	inline constexpr std::size_t MAX_NPC_HITS_SIZE = 1 + 4 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1 + 4);
 	inline constexpr std::size_t MAX_NPC_HIT_ANSWERS_SIZE = 1 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1 + 4 + 4 + 1);
 	inline constexpr std::size_t MAX_NPC_REACTIONS_SIZE = 1 + 4 + 1 + MAX_NPC_REACTIONS * (KEY_BYTES + 1 + MAX_EVENT_NAME + 3);
 	static_assert(MAX_NPC_REACTIONS_SIZE <= 1200, "a batch of reactions stays about one datagram");

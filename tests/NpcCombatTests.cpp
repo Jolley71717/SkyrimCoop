@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -90,7 +91,7 @@ namespace
 TEST("npc combat protocol: hits, answers, healths and deaths read back as they were written")
 {
 	const Protocol::NpcHits hits{ .hitter = 2,
-		.hits = { { GUARD, 1, 0.25f, Protocol::kHitPower | Protocol::kHitSneak }, { ATRONACH_OF_1, 2, 1.0f, Protocol::kHitKilling | Protocol::kHitKillMove }, { WOLF, 3, 0.5f, Protocol::kHitScript } } };
+		.hits = { { GUARD, 1, 0.25f, Protocol::kHitPower | Protocol::kHitSneak, 38.5f }, { ATRONACH_OF_1, 2, 1.0f, Protocol::kHitKilling | Protocol::kHitKillMove }, { WOLF, 3, 0.5f, Protocol::kHitScript } } };
 	CHECK(Protocol::DecodeNpcHits(Protocol::Encode(hits)) == hits);
 	CHECK(Protocol::PeekType(Protocol::Encode(hits)) == MT::kNpcHits);
 
@@ -108,6 +109,11 @@ TEST("npc combat protocol: hits, answers, healths and deaths read back as they w
 
 	// Empty lists read (a translation may leave every entry out).
 	CHECK(Protocol::DecodeNpcHits(Protocol::Encode(Protocol::NpcHits{})));
+	// A hit's points below 0 or not a number: the message is refused.
+	for (const float bad : { -1.0f, std::nanf(""), std::numeric_limits<float>::infinity() }) {
+		Protocol::NpcHits badHits{ .hitter = 2, .hits = { { GUARD, 1, 0.25f, 0, bad } } };
+		CHECK(!Protocol::DecodeNpcHits(Protocol::Encode(badHits)));
+	}
 	CHECK(Protocol::DecodeNpcDeaths(Protocol::Encode(Protocol::NpcDeaths{})));
 }
 
@@ -1145,6 +1151,36 @@ TEST("copy health: the runner says an NPC's health first, after a friend's hit a
 	CHECK(rep.Due(1.0f, true, t + 1ms));
 	rep.Reset();
 	CHECK(rep.Due(1.0f, false, t));
+}
+
+TEST("copy health: a friend's hit takes its points off the runner's own health, which may be more than their copy's; it dies only when that is gone")
+{
+	using CopyHealth::DiesOf;
+	using CopyHealth::HitPoints;
+	using CopyHealth::PointsOf;
+	// The rig's case: the host's wolf at 3022 (a console modav), the VM's copy at its base 22; the VM's 38-point Firebolt
+	// brought the copy to nothing (a killing blow there, held at a point), and the host took 3022 and killed it.
+	const auto said = HitPoints(1.0f, Protocol::kHitKilling | Protocol::kHitSpell, CopyHealth::OurDamage{ .effect = 38.0f / 22.0f }, 22.0f);
+	CHECK(std::fabs(said - 38.0f) < 0.01f);
+	const auto took = PointsOf(1.0f, said, 3022.0f);
+	CHECK(std::fabs(took - 38.0f) < 0.01f);
+	CHECK(!DiesOf(Protocol::kHitKilling | Protocol::kHitSpell, 3022.0f, took));
+	// A plain blow: its share of the copy's most, in points; the runner's NPC at less dies of it.
+	CHECK(HitPoints(0.25f, Protocol::kHitPower, std::nullopt, 200.0f) == 50.0f);
+	CHECK(HitPoints(0.25f, 0, CopyHealth::OurDamage{ .blow = 0.9f }, 200.0f) == 50.0f);  // more counted only for a killing blow
+	CHECK(DiesOf(0, 40.0f, 50.0f));
+	CHECK(DiesOf(0, 50.0f, 50.0f));
+	CHECK(!DiesOf(0, 50.5f, 50.0f));
+	// A kill move that killed the copy, and a kill no blow explains, kill it whatever it has; a kill move's other drops do not.
+	CHECK(DiesOf(Protocol::kHitKilling | Protocol::kHitKillMove, 3022.0f, 10.0f));
+	CHECK(!DiesOf(Protocol::kHitKillMove, 3022.0f, 10.0f));
+	CHECK(DiesOf(Protocol::kHitScript, 3022.0f, 0.0f));
+	CHECK(HitPoints(1.0f, Protocol::kHitScript | Protocol::kHitKilling, CopyHealth::OurDamage{ .blow = 5.0f }, 22.0f) == 22.0f);
+	// A hit that says no points (one the server passes on after a takeover): its share of the runner's most.
+	CHECK(PointsOf(0.25f, 0.0f, 400.0f) == 100.0f);
+	CHECK(PointsOf(0.25f, std::nanf(""), 400.0f) == 100.0f);
+	CHECK(HitPoints(std::nanf(""), 0, std::nullopt, 100.0f) == 0.0f);
+	CHECK(HitPoints(0.5f, 0, std::nullopt, 0.0f) == 0.0f);
 }
 
 TEST("copy health: a hit takes the same share of the most in every game; changes and shares never pass their bounds")
