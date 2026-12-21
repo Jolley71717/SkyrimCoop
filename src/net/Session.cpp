@@ -14,6 +14,7 @@
 #include "game/LooseObjects.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
+#include "game/NewGame.h"
 #include "game/FriendMarkers.h"
 #include "game/LoadOrder.h"
 #include "game/LocalPlayer.h"
@@ -39,6 +40,7 @@
 #include "game/PlayerHits.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
+#include "game/Bring.h"
 #include "game/TravelTogether.h"
 #include "game/Water.h"
 #include "game/WorldClock.h"
@@ -59,7 +61,7 @@ namespace Session
 	{
 		using Clock = std::chrono::steady_clock;
 
-		constexpr auto STATE_EVERY = 50ms;  // 20 states a second (StateBuffer's delay holds two of them)
+		constexpr auto STATE_EVERY = std::chrono::milliseconds{ 1000 / Protocol::STATES_PER_SECOND };  // 50 ms (StateBuffer's delay holds two of them)
 		constexpr auto LOOKS_EVERY = 1s;    // looks are read this often and sent when they changed
 		// What the hands hold is read this often alone, and the looks go at once when it changed: a sword taken out, a
 		// spell readied or a bow put away is on the others' stand-in before the swing, cast or shot that follows it.
@@ -107,6 +109,7 @@ namespace Session
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
 		std::string                       problem;
 		bool                              turnedAway = false;  // the host said why, so the end of the connection says nothing more
+		bool                              helloSaid = false;   // the connection opened and our hello went: no welcome after it is the host not answering
 		// This game's edge to the session's form IDs (common/FormTranslate.h): our load order as the hello sent it, and
 		// the session's plugin table once the server sends it (before the welcome, and again whenever it grows). Until
 		// then the mapper is the identity, and nothing that carries a form is sent or read before the welcome.
@@ -124,6 +127,7 @@ namespace Session
 		{
 			welcomed = false;
 			turnedAway = false;
+			helloSaid = false;
 			names.clear();
 			playerId = 0;
 			hostId = 0;
@@ -277,6 +281,7 @@ namespace Session
 					NpcSync::Started(playerId, hostId);
 					Riding::Started(playerId);
 					Furniture::Started(playerId);
+					NewGame::Welcomed(playerId);  // the waiting room the server sends next
 					LooseObjects::Started(playerId);
 					Bodies::Started(playerId);
 					Shots::Started(playerId);
@@ -458,6 +463,11 @@ namespace Session
 					TravelTogether::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kBring:
+				if (const auto msg = Protocol::DecodeBring(a_data); msg && msg->from != playerId) {
+					Bring::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kRemoteActions:
 				if (const auto msg = Protocol::DecodeRemoteActions(a_data); msg && msg->playerId != playerId) {
 					RemotePlayers::Acted(msg->playerId, msg->actions);
@@ -561,6 +571,21 @@ namespace Session
 			case Protocol::MessageType::kLooks:
 				if (const auto msg = Protocol::DecodeLooks(a_data); msg && msg->sender != playerId) {
 					Effects::Heard(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRoom:
+				if (const auto msg = Protocol::DecodeRoom(a_data)) {
+					NewGame::HeardRoom(*msg);
+				}
+				break;
+			case Protocol::MessageType::kRoomStart:
+				if (const auto msg = Protocol::DecodeRoomStart(a_data)) {
+					NewGame::HeardStart(*msg);
+				}
+				break;
+			case Protocol::MessageType::kGatherState:
+				if (const auto msg = Protocol::DecodeGatherState(a_data)) {
+					NewGame::HeardGather(*msg);
 				}
 				break;
 			case Protocol::MessageType::kPlayerHits:
@@ -731,7 +756,7 @@ namespace Session
 		const bool  steam = config.steam && config.transport != "enet";
 		if (steam && !Steam::Available()) {
 			a_why = "Steam is not available: " + Steam::Unavailable();
-			Tell(Text::Get("menu.no_steam"));
+			Tell(Text::Get(Steam::SecondGame() ? "notice.second_game" : "menu.no_steam"));
 			return false;
 		}
 		Server::Options options{
@@ -809,6 +834,7 @@ namespace Session
 		Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
 		Riding::Clear();  // riders off their mounts before the stand-ins and copies go
 		Furniture::Clear();  // and sitters out of their furniture
+		NewGame::Clear();     // a new game together's holds let go, its riders off their seats
 		LooseObjects::Clear();  // what friends held falls
 		Bodies::Clear();
 		NpcSync::Clear();
@@ -825,6 +851,7 @@ namespace Session
 		FriendMarkers::Clear();
 		MapShare::Clear();
 		TravelTogether::Clear();
+		Bring::Clear();
 		Pickups::Clear();   // what was taken out of this world stays out: this world's now
 		Traps::Clear();     // what was made here stays made: this world's now
 		Reset();
@@ -855,6 +882,7 @@ namespace Session
 			switch (event.type) {
 			case ClientConnection::Event::Type::kConnected:
 				SayHello();
+				helloSaid = true;
 				break;
 			case ClientConnection::Event::Type::kPacket:
 				Handle(event.data);
@@ -863,7 +891,12 @@ namespace Session
 				logs::info("Session: the connection to the {} ended", role == Role::kHost ? "session server" : "host");
 				{
 					const bool told = turnedAway;
-					const auto why = Text::Get(welcomed ? "notice.lost" : "notice.not_in");
+					// Connected and said hello, and no word back (no welcome, no refusal): the host took the connection and never
+					// answered, which is not "could not be reached".
+					const auto why = Text::Get(welcomed ? "notice.lost" : helloSaid ? "notice.no_welcome" : "notice.not_in");
+					if (!welcomed && helloSaid && !told) {
+						logs::warn("Session: the host took our connection and our hello, and never answered (no welcome, no refusal)");
+					}
 					Leave(told ? "turned away" : welcomed ? "the connection ended" : "could not get in");
 					if (!told) {
 						Tell(why);
@@ -899,6 +932,8 @@ namespace Session
 			Riding::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Furniture::Frame");
 			Furniture::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("NewGame::Frame");
+			NewGame::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Shots::Frame");
 			Shots::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Pairs::Frame");
@@ -921,6 +956,8 @@ namespace Session
 			MapShare::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("TravelTogether::Frame");
 			TravelTogether::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("Bring::Frame");
+			Bring::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("LooseObjects::Frame");
 			LooseObjects::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Bodies::Frame");

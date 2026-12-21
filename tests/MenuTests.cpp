@@ -110,6 +110,19 @@ TEST("menu: every text a row or a page asks for is there")
 	CHECK(found > 60u);
 }
 
+TEST("menu: the most players runs from 2 to the protocol's sixteen, ten and sixteen among them")
+{
+	const auto row = MenuRows::Find("iMaxPlayers");
+	REQUIRE(row != nullptr);
+	const auto options = MenuRows::Options(*row);
+	REQUIRE(options.size() == Protocol::MAX_PLAYERS - 1);
+	static_assert(Protocol::MAX_PLAYERS >= 16);
+	CHECK(options.front().value == "2");
+	CHECK(options.back().value == std::to_string(Protocol::MAX_PLAYERS));
+	CHECK(std::ranges::any_of(options, [](const auto& a_option) { return a_option.value == "10"; }));
+	CHECK(std::ranges::any_of(options, [](const auto& a_option) { return a_option.value == "16"; }));
+}
+
 TEST("menu: each choice goes round all its options both ways, and each is a value the ini takes")
 {
 	for (const auto& row : MenuRows::ROWS) {

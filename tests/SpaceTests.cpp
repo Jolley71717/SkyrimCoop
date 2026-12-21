@@ -110,3 +110,28 @@ TEST("doors: the cell check moves an actor itself, a rider's mount instead of th
 	CHECK(SpaceRules::Whom(false, false, false, true) == Mover::kNone);    // a kill move holds it
 	CHECK(SpaceRules::Whom(true, true, false, true) == Mover::kNone);      // a mounted kill move: the pair holds both
 }
+
+TEST("doors: a stand-in seated in our opening's cart stays in our cart whatever its friend's distance, until it is let off")
+{
+	using SpaceRules::Why;
+	// The other game's cart runs about 14k units behind ours: far (or a door there) never takes a seated stand-in away.
+	CHECK(SpaceRules::KeptSeated(Why::kFar, true) == Why::kShown);
+	CHECK(SpaceRules::KeptSeated(Why::kElsewhere, true) == Why::kShown);
+	CHECK(SpaceRules::KeptSeated(Why::kTravelling, true) == Why::kShown);
+	// This game leaving the world, their state stopping or no looks still do; and once let off, distance counts again.
+	CHECK(SpaceRules::KeptSeated(Why::kNotInWorld, true) == Why::kNotInWorld);
+	CHECK(SpaceRules::KeptSeated(Why::kNoState, true) == Why::kNoState);
+	CHECK(SpaceRules::KeptSeated(Why::kNoLooks, true) == Why::kNoLooks);
+	CHECK(SpaceRules::KeptSeated(Why::kFar, false) == Why::kFar);
+	CHECK(SpaceRules::KeptSeated(Why::kShown, false) == Why::kShown);
+}
+
+TEST("doors: a stand-in hidden for a run's ride is not drawn however near; otherwise as judged")
+{
+	using SpaceRules::Why;
+	CHECK(SpaceRules::Riding(Why::kShown, true) == Why::kRiding);
+	CHECK(SpaceRules::Riding(Why::kFar, true) == Why::kRiding);
+	CHECK(SpaceRules::Riding(Why::kShown, false) == Why::kShown);
+	CHECK(SpaceRules::Riding(Why::kElsewhere, false) == Why::kElsewhere);
+	CHECK(SpaceRules::WhyName(Why::kRiding) == "hidden for the ride");
+}

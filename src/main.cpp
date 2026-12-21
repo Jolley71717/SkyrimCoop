@@ -14,6 +14,7 @@
 #include "game/Bodies.h"
 #include "game/Damage.h"
 #include "game/Furniture.h"
+#include "game/NewGame.h"
 #include "game/HelpBoxes.h"
 #include "game/FriendMarkers.h"
 #include "game/LooseObjects.h"
@@ -23,6 +24,7 @@
 #include "game/LootSync.h"
 #include "game/Menu.h"
 #include "game/MapShare.h"
+#include "game/Bring.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/PathTo.h"
@@ -165,6 +167,7 @@ namespace
 		PathTo::ForgetWorld("a new game");  // the player let go before the old world goes
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
+		NewGame::ForgetWorld();  // the old world's riders are gone with it
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
 		Knocks::ForgetWorld();
@@ -319,12 +322,14 @@ namespace
 		}
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
+		NewGame::Install();  // the gathering points of a new game together: the scene update's phase end (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
 		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
+		Bring::Install();  // the key that asks every friend to come to us (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
@@ -369,6 +374,7 @@ namespace
 			PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
 			Riding::ForgetWorld();
 			Furniture::ForgetWorld();
+			NewGame::ForgetWorld();  // the old world's riders are gone with it
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
 			Knocks::ForgetWorld();
@@ -406,7 +412,8 @@ namespace
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
 			// Sent before the game writes the save: no stand-in is in it (kept out by the engine's temporary flag, or taken out of the world).
-			logs::info("Save: saving \"{}\"", MessageText(a_msg));
+			// A new game together's opening saves by itself (its own RequestSave and RequestAutoSave): said apart from a player's.
+			logs::info("Save: {} \"{}\"", NewGame::OpeningRuns() ? "the opening's own save" : "saving", MessageText(a_msg));
 			PathTo::BeforeSave();  // the player let go: no save holds it AI-driven (driven again after)
 			Knocks::BeforeSave();   // Paralysis values raised to keep actors down taken back: none is in the save
 			Pairs::BeforeSave();    // actors held by a pair let go: placed by their states again
@@ -465,6 +472,7 @@ namespace
 	{
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
+		NewGame::ForgetWorld();  // the old world's riders are gone with it
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
 		Knocks::ForgetWorld();
@@ -532,7 +540,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, PlayerHits' two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14 today; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, PlayerHits' two calls 14 each, NewGame's call 14, SaveGuard's call and jump 14 each, GameThread's frame call 14 today; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(256);

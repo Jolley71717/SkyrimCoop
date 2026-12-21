@@ -2,8 +2,10 @@
 
 #include "Config.h"
 #include "Text.h"
+#include "game/Bring.h"
 #include "game/LocalPlayer.h"
 #include "game/MenuModel.h"
+#include "game/NewGame.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
 
@@ -323,6 +325,7 @@ namespace Menu
 			world.asking = steamBy != Clock::time_point{};
 			world.notice = Session::Problem();
 			world.settings = Config::Saved();
+			world.room = NewGame::Room();
 			return world;
 		}
 
@@ -431,6 +434,15 @@ namespace Menu
 					logs::warn("Menu: hosting failed: {}", why);
 				}
 				break;
+			case Kind::kTogether:
+				NewGame::Together();
+				break;
+			case Kind::kReady:
+				NewGame::Ready(a_command.value == "true");
+				break;
+			case Kind::kStartTogether:
+				NewGame::StartTogether();
+				break;
 			case Kind::kInvite:
 				if (!Steam::OpenInviteDialog()) {
 					logs::warn("Menu: Steam's invite window did not open");
@@ -459,6 +471,16 @@ namespace Menu
 				} else if (a_command.key == "sLanguage") {
 					Text::Load();
 				}
+				break;
+			case Kind::kGoOn:
+				NewGame::GoOn();  // the next frame of the session sends it
+				closing = true;
+				closeBy = a_now + CLOSE_WITHIN;
+				break;
+			case Kind::kBring:
+				Bring::Ask();  // the next frame of the session sends it (and says how many, or why not)
+				closing = true;
+				closeBy = a_now + CLOSE_WITHIN;
 				break;
 			case Kind::kClose:
 				// The game's own handlers take a key as it comes up: with the menu gone by then, the Esc that closed it
@@ -636,7 +658,7 @@ namespace Menu
 			for (const auto& row : shown.rows) {
 				rows += std::format("{}{}{}{}", rows.empty() ? "" : ",", row.id, row.enabled ? "" : "(off)", row.personal || row.value.empty() ? std::string{} : ":" + row.value);
 			}
-			constexpr std::array PAGES{ "main"sv, "friends"sv, "stop"sv, "settings"sv, "options"sv };
+			constexpr std::array PAGES{ "main"sv, "friends"sv, "stop"sv, "settings"sv, "options"sv, "room"sv };
 			const auto [x, y] = CursorOnStage();
 			const auto controls = RE::PlayerControls::GetSingleton();
 			return std::format("open={} page={} focus={} top={} typing={} waiting={} movie={} titleWidth={} cursor={:.0f},{:.0f} held={} problem={} rows={}", open ? 1 : 0,

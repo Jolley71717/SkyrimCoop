@@ -38,6 +38,7 @@ namespace SpaceRules
 		kTravelling,  // their status says a door, a fast travel or a load is taking them away
 		kElsewhere,   // another interior or worldspace
 		kFar,         // past the range
+		kRiding,      // a run's ride goes on here, or theirs does (OpeningRules::HidesStandIn)
 	};
 
 	[[nodiscard]] constexpr std::string_view WhyName(Why a_why)
@@ -57,6 +58,8 @@ namespace SpaceRules
 			return "elsewhere";
 		case Why::kFar:
 			return "far";
+		case Why::kRiding:
+			return "hidden for the ride";
 		}
 		return "?";
 	}
@@ -94,6 +97,24 @@ namespace SpaceRules
 			return Why::kFar;
 		}
 		return Why::kShown;
+	}
+
+	// A stand-in seated in one of our opening's vehicles (NewGame::Seated) rides in OUR cart, at its seat in the vehicle's
+	// frame, until the cart's scene ends: its friend's place is in their game's ride, which runs ahead or behind ours, so
+	// their distance (or a door in their game) never takes it away, nor moves it. Only this game leaving the world, their
+	// state stopping, or their looks gone do.
+	[[nodiscard]] constexpr Why KeptSeated(Why a_why, bool a_seated)
+	{
+		if (a_seated && (a_why == Why::kFar || a_why == Why::kElsewhere || a_why == Why::kTravelling)) {
+			return Why::kShown;
+		}
+		return a_why;
+	}
+
+	// A stand-in hidden for a run's ride (OpeningRules::HidesStandIn): not drawn whatever else holds.
+	[[nodiscard]] constexpr Why Riding(Why a_why, bool a_hidden)
+	{
+		return a_hidden ? Why::kRiding : a_why;
 	}
 
 	// Whether a stand-in outside is moved into the cell under it: it is placed in our player's cell and moved by its

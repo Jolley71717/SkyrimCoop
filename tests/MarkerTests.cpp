@@ -290,7 +290,7 @@ TEST("server: a burst of statuses is held back past a few, and the newest still 
 
 // ---- how each friend looks ----
 
-TEST("markers: the first four players each have their own shape and colour, the fifth the first's again")
+TEST("markers: the first four players each have their own shape and colour, the fifth the first's shape in another colour")
 {
 	for (std::uint32_t a = 1; a <= 4; ++a) {
 		for (std::uint32_t b = a + 1; b <= 4; ++b) {
@@ -299,8 +299,26 @@ TEST("markers: the first four players each have their own shape and colour, the 
 		}
 	}
 	CHECK(MarkerRules::LookOf(5).shape == MarkerRules::LookOf(1).shape);
-	CHECK(MarkerRules::LookOf(5).colour == MarkerRules::LookOf(1).colour);
+	CHECK(MarkerRules::LookOf(5).colour != MarkerRules::LookOf(1).colour);
 	CHECK(MarkerRules::LookOf(0).shape == MarkerRules::LookOf(1).shape);  // no id: the first's
+}
+
+TEST("markers: ten and sixteen players in a row each look their own, and the same colour is never the same shape")
+{
+	for (const std::uint32_t players : { 10u, 16u }) {
+		for (std::uint32_t first : { 1u, 7u }) {  // ids need not start at 1: a session hands them out in turn
+			for (std::uint32_t a = first; a < first + players; ++a) {
+				for (std::uint32_t b = a + 1; b < first + players; ++b) {
+					const auto la = MarkerRules::LookOf(a);
+					const auto lb = MarkerRules::LookOf(b);
+					CHECK(la.shape != lb.shape || la.colour != lb.colour);
+				}
+			}
+		}
+	}
+	CHECK(MarkerRules::LookOf(17).shape == MarkerRules::LookOf(1).shape);  // the seventeenth: the first's again
+	CHECK(MarkerRules::LookOf(17).colour == MarkerRules::LookOf(1).colour);
+	static_assert(Protocol::MAX_PLAYERS <= 16, "LookOf has sixteen looks");
 }
 
 TEST("markers: each shape is a closed outline of its own number of corners, about its size across")

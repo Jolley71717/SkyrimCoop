@@ -538,6 +538,74 @@ TEST("npc rules: the runner lets go of an NPC its player left behind for a frien
 	CHECK(WhyOf(Ask::kFollower) == Why::kFollower);
 }
 
+TEST("npc rules: in our opening every game runs its own NPCs: none is asked for, not a fight nor a follower; one we run is let go of")
+{
+	using namespace NpcRules;
+	using OpeningRules::Role;
+	const auto t = Steady::now();
+	CHECK(OpeningRules::RoleOf(false) == Role::kNone);
+	CHECK(OpeningRules::RoleOf(true) == Role::kOwn);
+	// Nobody runs it: asked for by nobody in the opening, nearest or not, however long; with no opening, the nearest asks.
+	Facts first{ .owner = Owner::kNobody, .unownedSince = t, .ours = 100.0f, .opening = Role::kOwn };
+	CHECK(Decide(first, t) == Ask::kNone);
+	CHECK(Decide(first, t + CLAIM_ANYWAY_AFTER * 10) == Ask::kNone);
+	auto ordinary = first;
+	ordinary.opening = Role::kNone;
+	CHECK(Decide(ordinary, t) == Ask::kHave);
+	// Not a fight (the keep's fights are each game's own), nor a follower, whoever runs it.
+	auto fight = first;
+	fight.fighting = true;
+	CHECK(Decide(fight, t) == Ask::kNone);
+	auto follower = first;
+	follower.followsUs = true;
+	CHECK(Decide(follower, t) == Ask::kNone);
+	auto theirs = fight;
+	theirs.owner = Owner::kOther;
+	CHECK(Decide(theirs, t) == Ask::kNone);
+	// One we run (ours before the opening began here): let go of, at the claim rate; a falling body kept.
+	Facts got{ .owner = Owner::kUs, .ours = 100.0f, .fighting = true, .opening = Role::kOwn };
+	CHECK(Decide(got, t) == Ask::kRelease);
+	got.lastClaim = t;
+	CHECK(Decide(got, t + CLAIM_EVERY / 2) == Ask::kNone);
+	CHECK(Decide(got, t + CLAIM_EVERY) == Ask::kRelease);
+	auto crash = got;
+	crash.crashing = true;
+	CHECK(Decide(crash, t + CLAIM_EVERY) == Ask::kNone);
+	// A spawn (made as a game ran) is its maker's as ever.
+	Facts spawn{ .owner = Owner::kNobody, .spawn = true, .opening = Role::kOwn };
+	CHECK(Decide(spawn, t) == Ask::kHave);
+	// After the opening the ordinary rules: a runner near its NPC with no friend nearer keeps it.
+	auto after = got;
+	after.opening = Role::kNone;
+	after.fighting = false;
+	after.lastClaim.reset();
+	CHECK(Decide(after, t) == Ask::kNone);
+	// No copy of our world's NPCs in the opening; a spawn's copy as ever; any after it.
+	CHECK(!OpeningRules::CopiesHere(true, false));
+	CHECK(OpeningRules::CopiesHere(true, true));
+	CHECK(OpeningRules::CopiesHere(false, false));
+	// No down in the opening.
+	CHECK(!OpeningRules::DownsOn(true));
+	CHECK(OpeningRules::DownsOn(false));
+}
+
+TEST("opening rules: a kill no blow explains while our opening runs stays in each game; a blow, or any kill after it, goes as ever")
+{
+	// The opening's own kill: a script's (no blow), while it runs, of an NPC (never our player).
+	CHECK(OpeningRules::OpeningsKill(true, true, false));
+	CHECK(!OpeningRules::OpeningsKill(true, false, false));  // a blow (the keep's fights) is the session's
+	CHECK(!OpeningRules::OpeningsKill(false, true, false));  // after the opening a script's kill is sent as ever
+	CHECK(!OpeningRules::OpeningsKill(true, true, true));
+	// A copy dead here is not raised while the opening runs; after, as ever.
+	CHECK(!OpeningRules::MayRaiseCopy(true));
+	CHECK(OpeningRules::MayRaiseCopy(false));
+	// One we run: its opening's death kept while the opening runs, said once it is over; any other said at once.
+	CHECK(!OpeningRules::SaysDeathNow(true, true));
+	CHECK(OpeningRules::SaysDeathNow(false, true));
+	CHECK(OpeningRules::SaysDeathNow(true, false));
+	CHECK(OpeningRules::SaysDeathNow(false, false));
+}
+
 TEST("npc rules: the runner says its NPC follows its player as it starts and every fifteen seconds, and says when it stopped")
 {
 	using namespace NpcRules;
@@ -1615,4 +1683,30 @@ TEST("npc rules: a spawn's body placed again after a save stays until it dies, o
 	CHECK(!SpawnLeaves(Mode::kFar, BODY_BACK_WAIT - 1ms, true));
 	CHECK(SpawnLeaves(Mode::kSilent, BODY_BACK_WAIT, true));        // the kill never came
 	CHECK(SpawnLeaves(Mode::kSilent, 48ms, false));
+}
+
+TEST("opening rules: the hood is on from the opening's start until our race menu first opens; off at any other end; put on once")
+{
+	using OpeningRules::HoodStep;
+	CHECK(OpeningRules::WearsHood(true, true, false, false));   // in the cart
+	CHECK(!OpeningRules::WearsHood(true, true, true, false));   // the race menu opened: the face is seen
+	CHECK(!OpeningRules::WearsHood(false, true, false, false)); // out of the session, or no run (a game alone)
+	CHECK(!OpeningRules::WearsHood(true, false, false, false)); // the opening not running (yet, or over)
+	CHECK(!OpeningRules::WearsHood(true, true, false, true));   // the others went on without us
+	CHECK(OpeningRules::StepHood(true, false, false) == HoodStep::kPutOn);
+	CHECK(OpeningRules::StepHood(true, true, true) == HoodStep::kNone);
+	CHECK(OpeningRules::StepHood(true, false, true) == HoodStep::kNone);  // taken off once (it came off): never again this run
+	CHECK(OpeningRules::StepHood(false, true, true) == HoodStep::kTakeOff);
+	CHECK(OpeningRules::StepHood(false, false, true) == HoodStep::kNone);
+	CHECK(OpeningRules::StepHood(false, false, false) == HoodStep::kNone);
+}
+
+TEST("opening rules: a friend's stand-in is not drawn while our game rides; it appears once our ride and theirs are both over")
+{
+	using OpeningRules::HidesStandIn;
+	CHECK(HidesStandIn(true, false, false));   // in the cart, both riding
+	CHECK(HidesStandIn(true, false, true));    // they are off, we still ride
+	CHECK(HidesStandIn(true, true, false));    // our cart stopped, theirs still rides
+	CHECK(!HidesStandIn(true, true, true));    // both over: it appears
+	CHECK(!HidesStandIn(false, false, false)); // no run: shown as ever
 }

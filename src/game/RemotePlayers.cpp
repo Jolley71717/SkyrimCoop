@@ -11,6 +11,7 @@
 #include "game/Face.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
+#include "game/NewGame.h"
 #include "game/Gait.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
@@ -1099,7 +1100,7 @@ namespace RemotePlayers
 		{
 			if (a_actor && Watching() && IsMoved(a_actor)) {
 				if (a_action == RE::DEFAULT_OBJECT::kActionIdle && !a_idle) {
-					if (!Furniture::Held(a_actor) && !SitsOrRides(a_actor)) {
+					if (!Furniture::Held(a_actor) && !NewGame::Seated(a_actor) && !SitsOrRides(a_actor)) {
 						posesKept.fetch_add(1, std::memory_order_relaxed);
 						return false;  // what it says itself when there is no pose to give
 					}
@@ -1182,7 +1183,7 @@ namespace RemotePlayers
 					ours = IsOursUnderLock(actor);
 				}
 				const auto act = ours ? ActOf(a_data->action) : std::nullopt;
-				if (act && Gait::ActKept(*act, a_data->animObjIdle != nullptr, Furniture::Held(actor) || SitsOrRides(actor))) {
+				if (act && Gait::ActKept(*act, a_data->animObjIdle != nullptr, Furniture::Held(actor) || NewGame::Seated(actor) || SitsOrRides(actor))) {
 					posesKept.fetch_add(1, std::memory_order_relaxed);
 					return false;  // what the engine is told when no idle of the action fits
 				}
@@ -1194,6 +1195,49 @@ namespace RemotePlayers
 		{
 			return HookEntry<ActionFn>(REL::RelocationID(37996, 38949).address(), REL::Module::IsSE() ? ACTION_START_SE : ACTION_START, &ActionHook,  // +6DFBC0; SE +63AF10
 				originalAction, "doing of an action");
+		}
+
+		// A stand-in never speaks of itself: no Hello, idle chatter, combat bark or comment on the player. Every line an
+		// actor says is made into a DialogueItem by TESTopic::GetDialogueItem (+3EF230, AE 25541; SE +38F9A0, 25014: the one
+		// caller of DialogueItem's constructor, +5EC490 AE 35220 / SE +56C9D0 34413), its second argument the speaker. Its
+		// callers: the greeting (SE +5D9BF0 36376 -> +644820 38202), reached from AIProcess's greet update (SE +65E6A0 38601:
+		// Hello within fAIMinGreetingDistance once its greeting timer ran out, the Idle subtype on its chatter timer); every
+		// line by subtype (SE +64ED60 38350 -> +664650 38611: combat, detection, favors, comments); NPC-to-NPC talk and
+		// scenes. Each takes no item (0) as nothing found to say and says nothing. The engine has no setting that does the
+		// same for every one: the actor's kCanSpeak is rewritten each update (SE +609A90 36952), the package's interrupt
+		// flags (SE +5D17C0 36262) are its package's, and a base with no voice type fails only the lines whose conditions
+		// name one. A friend's own lines are played at its stand-in as sounds (Conversations: Play), never through the
+		// dialogue system, so they are untouched. Both lines start the same: mov r11, rsp; push rdi; push r14; push r15.
+		constexpr std::array<std::uint8_t, 8> DIALOGUE_ITEM_START{ 0x4C, 0x8B, 0xDC, 0x57, 0x41, 0x56, 0x41, 0x57 };
+		using DialogueItemFn = void* (*)(void*, RE::TESObjectREFR*, void*, void*, void*, void*);
+		DialogueItemFn             originalDialogueItem = nullptr;
+		std::atomic<bool>          silenced{ false };  // the hook is in (dev `standins`: silent=)
+		std::atomic<std::uint64_t> linesHushed{ 0 };   // lines the engine would have had a stand-in say (hushed=)
+
+		void* DialogueItemHook(void* a_topic, RE::TESObjectREFR* a_speaker, void* a_target, void* a_info, void* a_5, void* a_6)
+		{
+			if (a_speaker && watched.load(std::memory_order_relaxed) != 0 && watchedIds.Contains(a_speaker->GetFormID())) {
+				if (const auto actor = a_speaker->As<RE::Actor>()) {
+					bool ours = false;
+					{
+						std::scoped_lock l{ lock };
+						ours = IsOursUnderLock(actor);
+					}
+					if (ours) {
+						linesHushed.fetch_add(1, std::memory_order_relaxed);
+						return nullptr;
+					}
+				}
+			}
+			return originalDialogueItem(a_topic, a_speaker, a_target, a_info, a_5, a_6);
+		}
+
+		void HookDialogueItem()
+		{
+			if (EntryHook::Hook<DialogueItemFn>(REL::RelocationID(25014, 25541).address(), DIALOGUE_ITEM_START, &DialogueItemHook,  // +3EF230; SE +38F9A0
+					originalDialogueItem, "Players", "making of a dialogue line", "stand-ins may greet and chatter as NPCs do")) {
+				silenced = true;
+			}
 		}
 
 		// What else has hold of a stand-in than its walk (Gait::Doing). a_seated: in the saddle or held by furniture; its own sit
@@ -1780,7 +1824,7 @@ namespace RemotePlayers
 			// (Riding::Boarding): placed at its friend's saddle height it falls, and the drive puts it back up there (RideRules::Seat).
 			// The same in furniture (Furniture.h): in it, getting in or out, or waiting by the furniture its friend is in,
 			// the engine and the furniture's marker place it, not its friend's states.
-			const bool                          seated = Riding::Seated(a_this) || Riding::Boarding(a_this) || Furniture::Held(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this);
+			const bool                          seated = Riding::Seated(a_this) || Riding::Boarding(a_this) || Furniture::Held(a_this) || NewGame::Seated(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this);
 			{
 				std::scoped_lock l{ lock };
 				if (const auto gone = retiring.find(a_this); gone != retiring.end() && gone->second == a_this->GetFormID()) {
@@ -2758,6 +2802,7 @@ namespace RemotePlayers
 		hooked = true;
 		HookIdlePick();
 		HookActions();
+		HookDialogueItem();
 		ActorEngine::Install();  // without it, stand-ins are placed each frame as before
 		// Without these, stand-ins are placed and moved as before; their legs stand still.
 		REL::Relocation<std::uintptr_t> speedChannel{ RE::VTABLE_BSTAnimationGraphDataChannel_Actor_float_ActorSpeedChannel_[0] };
@@ -2954,7 +2999,8 @@ namespace RemotePlayers
 				.distance = here && sample ? Distance(*here, sample->state) : 0.0f,
 				.placed = actor != nullptr,
 				.travellingFor = remote.travelSince ? std::optional<Clock::duration>{ now - *remote.travelSince } : std::nullopt };
-			remote.why = SpaceRules::Judge(seen);
+			// A run's ride: not drawn till ours and theirs are over (NewGame::HidesStandIn: no collision, no path corrections).
+			remote.why = SpaceRules::Riding(SpaceRules::KeptSeated(SpaceRules::Judge(seen), actor && NewGame::Seated(actor.get())), NewGame::HidesStandIn(id));
 			if (remote.why != SpaceRules::Why::kShown) {
 				if (actor) {
 					travelTaken += remote.why == SpaceRules::Why::kTravelling ? 1 : 0;
@@ -2978,7 +3024,7 @@ namespace RemotePlayers
 				TakeAway(id, remote, "no 3D");
 				continue;
 			}
-			if (now >= remote.nextCellCheck) {
+			if (now >= remote.nextCellCheck && !NewGame::Seated(actor.get())) {  // a seated one rides our cart
 				remote.nextCellCheck = now + SpaceRules::CELL_CHECK_EVERY;
 				KeepInCell(id, actor.get());
 			}
@@ -3661,8 +3707,9 @@ namespace RemotePlayers
 				}
 			}
 			const auto on = equipped.find(id);
-			out += std::format(" why={} cell={} named={} aimed={} talk={} blocked={} race={:08X} worn={}/{} wornIds={} equippedIds={}", SpaceRules::WhyName(remote.why), cellNote, named, aimed ? 1 : 0,
-				talk < 0 ? "none" : std::to_string(talk), blocked < 0 ? "none" : std::to_string(blocked), remote.looks ? remote.looks->race : 0u, remote.wornShown,
+			// silent=1: the engine makes it no line of its own (DialogueItemHook); hushed: lines refused, all stand-ins.
+			out += std::format(" why={} cell={} named={} aimed={} talk={} blocked={} silent={} hushed={} race={:08X} worn={}/{} wornIds={} equippedIds={}", SpaceRules::WhyName(remote.why), cellNote, named, aimed ? 1 : 0,
+				talk < 0 ? "none" : std::to_string(talk), blocked < 0 ? "none" : std::to_string(blocked), talk < 0 ? "none" : (silenced.load() ? "1" : "0"), linesHushed.load(), remote.looks ? remote.looks->race : 0u, remote.wornShown,
 				remote.looks ? remote.looks->worn.size() : 0u, wornIds.empty() ? "none" : wornIds, on == equipped.end() || on->second.empty() ? "none" : on->second);
 			out += look;
 		}

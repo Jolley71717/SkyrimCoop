@@ -7,6 +7,8 @@
 #include <string_view>
 #include <utility>
 
+#include "game/OpeningRules.h"
+
 // A player's death in a session, and what follows it (docs/DESIGN.md, "Downed and helped up"), the parts that need no
 // game. Chosen as the sister project (F4Multiplayer) does it, with the bugs it fixed over time designed out:
 // - With a friend in the session, our player is made essential (by our own flag, never written into a save): a blow
@@ -104,6 +106,7 @@ namespace DownRules
 		bool dead = false;           // dying or dead
 		bool paused = false;         // a menu stops the game
 		bool bleedCamera = false;    // the camera is in its bleedout state
+		bool opening = false;        // our new game together's opening runs (NewGame::OpeningRuns): no down (OpeningRules::DownsOn)
 		bool knocked = false;        // in a knock (thrown, lying, getting up): the engine's knock has the bleedout view too
 	};
 
@@ -177,8 +180,9 @@ namespace DownRules
 					break;
 				}
 				flagless = Clock::duration::zero();
-				// Ours on while a friend is here and nothing else makes our player essential; never on a dead player.
-				if (const bool want = a_facts.friends && !a_facts.elsewise && !a_facts.dead; want != a_facts.ours) {
+				// Ours on while a friend is here and nothing else makes our player essential; never on a dead player, nor while
+				// our opening runs (OpeningRules::DownsOn: a hit in the cart is no fight, nobody can come to help).
+				if (const bool want = a_facts.friends && OpeningRules::DownsOn(a_facts.opening) && !a_facts.elsewise && !a_facts.dead; want != a_facts.ours) {
 					step.essential = want;
 				}
 				break;
