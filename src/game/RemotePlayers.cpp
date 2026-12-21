@@ -1881,14 +1881,19 @@ namespace RemotePlayers
 				if (sample && !seated && SwimsAsMode(a_this)) {
 					const auto swam = Water::SwimPlaced(a_this, (sample->state.flags & Protocol::kSwimming) != 0);
 					if (swam.started || swam.stopped) {
+						RE::BSTSmartPointer<RE::BSAnimationGraphManager> graph;
+						const bool hasBody = a_this->Get3D() != nullptr;
+						const bool hasGraph = a_this->GetAnimationGraphManager(graph) && graph;
 						std::scoped_lock l{ lock };
 						if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
 							auto& remote = player->second;
 							++remote.swimTaken;
 							remote.swimRefused += swam.refused ? 1 : 0;
 							if (remote.swimTaken <= 4 || remote.swimTaken % 50 == 0) {
-								logs::info("Players: player {}'s stand-in {:08X} {} swimming (the engine's swim {} {}; {} so far)", playerId, remote.standInId,
-									swam.started ? "starts" : "stops", swam.started ? "start" : "stop", swam.refused ? "refused" : "performed", remote.swimTaken);
+								// Without its 3D there is no animation graph to tell: the engine's own update waits for the 3D (+67A7E0).
+								logs::info("Players: player {}'s stand-in {:08X} {} swimming (the engine's swim {} {}; {} so far; 3D={} graph={})", playerId, remote.standInId,
+									swam.started ? "starts" : "stops", swam.started ? "start" : "stop", swam.refused ? "refused" : "performed", remote.swimTaken,
+									hasBody ? 1 : 0, hasGraph ? 1 : 0);
 							}
 						}
 					}
@@ -3779,6 +3784,17 @@ namespace RemotePlayers
 			ours += remote.standInId != 0 ? 1 : 0;
 		}
 		return std::format("strays={} standins={} held={} presetActors={}{}", live - (std::min)(live, ours + held), ours, held, live, list);
+	}
+
+	std::optional<SwimAnswers> SwimAnswersOf(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ lock };
+		for (const auto& [id, remote] : players) {
+			if (a_actor && remote.standInId != 0 && remote.standInId == a_actor->GetFormID()) {
+				return SwimAnswers{ remote.swimTaken, remote.swimRefused };
+			}
+		}
+		return std::nullopt;
 	}
 
 	std::string Swim()

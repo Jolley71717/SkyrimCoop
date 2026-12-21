@@ -49,7 +49,9 @@ player's place is Riverwood's bridge in Tamriel.
 
 `ground DX,DY DX,DY` answers with a walk over the land's own height between those offsets from the player, for a bot's
 `--path`: the bot knows no ground, and a friend walking level through a hill has its stand-in dropped or put back all the
-way. It knows no rocks or trees either: pick open ground.
+way. It knows no rocks or trees either. `need clear DX,DY DX,DY` asks the game that (`ground clear`: the engine's own rays
+along the way, for a body's width, on the layer characters collide on). When something solid is met the check FAILs with "the
+ground is not clear" and what it is, and the rest of the step does not run, so a rock can't look like a movement fault.
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
@@ -66,6 +68,9 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `charState` `wantState` | its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and the one Actor::Update asks for |
 | `airborne` `inJumpState` `fallTime` | in the air or jumping; its graph in a jump; how long it has fallen |
 | `swimming` `inWater` `submerged` `waterZ` `depth` | its swimming bit; in water; how much of it is under; the surface; how deep |
+| `swimTaken` `swimRefused` | a friend's stand-in only: swim starts and stops asked of the engine, and those it did not perform (its animations were not told) |
+| `bodyRise` | how upright its body is drawn, pelvis to head: about 85 to 90 degrees standing, far less when it swims forward |
+| `pathOff` `pathUp` | how far it is from where its path has it, across the ground and up; put back on it at 128 across. `none` when the engine is not moving it for us |
 | `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
@@ -76,9 +81,10 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | Lane | Where to stand | What it checks |
 |---|---|---|
 | `smoke` | anywhere | the bot, the server and the game see each other join and leave; the stand-in drawn |
-| `walk` | outdoors, 2000 units clear north and east (`cow Tamriel -4 -6` is open plain) | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
+| `walk` | anywhere outdoors: it goes to cell Tamriel 10,0, clear of solid things for 3500 units north and 1800 east | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
+| `slope` | anywhere outdoors: it goes to a 24 degree slope (cell Tamriel 10,-1) | a friend walking up it, facing ahead and strafing: the copy keeps up (`pathOff`) |
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
-| `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
+| `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
 
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
@@ -110,6 +116,16 @@ stays on a FAIL or with `-KeepLogs`.
 | FAIL | no samples | how many readings, and the last answer |
 | FAIL | samples too sparse to judge | the hole (more than 500 ms, at the end too), or how far apart half of them are (more than 100 ms) |
 | SKIP | no game | |
+
+`expect samples all|some|last <field> <op> <value>` then looks at one field through those same samples, in the same step: every
+one of them (a FAIL gives the first that is not), at least one, or the last. Samples that have `none` there are left out, and
+fewer than ten with a value is a FAIL. Use it to show that the thing happened, and how far a value went:
+
+```
+expect rules $COPY body 9
+expect samples some swimming == 1
+expect samples all pathOff <= 64
+```
 
 It judges what happens while it samples: put it after the check that sees the friend do the thing. A pass says the body
 did nothing the table forbids, not that it did the thing.

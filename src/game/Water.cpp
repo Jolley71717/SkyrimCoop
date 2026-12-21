@@ -107,8 +107,10 @@ namespace Water
 			if (!spot) {
 				return std::format("none radius={:.0f} looked={} from=({:.0f},{:.0f})", radius, looked, at.x, at.y);
 			}
-			return std::format("spot=({:.0f},{:.0f}) depth={:.0f} dist={:.0f} radius={:.0f} looked={} from=({:.0f},{:.0f})", spot->x, spot->y, spot->depth,
-				spot->distance, radius, looked, at.x, at.y);
+			RE::NiPoint3 there{ spot->x, spot->y, at.z };
+			const auto   surface = HeightAt(there, tes->GetCell(there));
+			return std::format("spot=({:.0f},{:.0f}) depth={:.0f} dist={:.0f} radius={:.0f} looked={} from=({:.0f},{:.0f}) water={}", spot->x, spot->y, spot->depth,
+				spot->distance, radius, looked, at.x, at.y, surface ? std::format("{:.0f}", *surface) : "none");
 		}
 	}
 

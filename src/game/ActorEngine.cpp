@@ -32,6 +32,9 @@ namespace ActorEngine
 			std::atomic<std::uint64_t> stepTick{ 0 };
 			std::atomic<bool>          stepOurs{ false };
 			std::atomic<std::uint64_t> placedTick{ 0 };
+			std::atomic<std::uint64_t> pathTick{ 0 };
+			std::atomic<float>         pathOff{ 0.0f };
+			std::atomic<float>         pathUp{ 0.0f };
 		};
 		std::array<DrivenSlot, 4096> driven;
 
@@ -41,6 +44,7 @@ namespace ActorEngine
 			if (a_take && slot.id.load(std::memory_order_relaxed) != a_id) {
 				slot.stepTick.store(0, std::memory_order_relaxed);
 				slot.placedTick.store(0, std::memory_order_relaxed);
+				slot.pathTick.store(0, std::memory_order_relaxed);
 				slot.id.store(a_id, std::memory_order_relaxed);
 			}
 			return slot;
@@ -115,6 +119,12 @@ namespace ActorEngine
 		} else if (snap == Snap::kNone && now - *a_body.asideSince > EngineDrive::ASIDE) {
 			snap = Snap::kAside;
 		}
+		{
+			auto& slot = SlotOf(id, true);
+			slot.pathOff.store((a_target.position - found).LengthXY(), std::memory_order_relaxed);
+			slot.pathUp.store(a_target.position.z - found.z, std::memory_order_relaxed);
+			slot.pathTick.store(GameThread::Ticks(), std::memory_order_relaxed);
+		}
 		if (snap != Snap::kNone) {
 			a_body.asideSince.reset();
 			a_actor->SetPosition({ a_target.position.x, a_target.position.y, a_target.position.z }, true);
@@ -161,7 +171,8 @@ namespace ActorEngine
 		if (slot.id.load(std::memory_order_relaxed) != id) {
 			return {};
 		}
-		return { slot.stepTick.load(std::memory_order_relaxed), slot.stepOurs.load(std::memory_order_relaxed), slot.placedTick.load(std::memory_order_relaxed) };
+		return { slot.stepTick.load(std::memory_order_relaxed), slot.stepOurs.load(std::memory_order_relaxed), slot.placedTick.load(std::memory_order_relaxed),
+			slot.pathTick.load(std::memory_order_relaxed), slot.pathOff.load(std::memory_order_relaxed), slot.pathUp.load(std::memory_order_relaxed) };
 	}
 
 	void Forget(RE::Actor* a_actor) { table.Erase(a_actor); }

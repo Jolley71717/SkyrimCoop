@@ -5,7 +5,8 @@
 # fields are set from the lane itself with `dev 'fake set <field> <value>'`, its 3D's walk with `dev 'fake smooth
 # good|back|still'` (each describe moves it 10 units on, or now and then 30 back) and whether lookat brings the
 # crosshair on with `dev 'fake aim on|off'`. `dev 'fake body <ms>:<field>=<value>,...;<ms>:...'` plays fields over time from
-# its first describe on (gone=1: no such reference), a describe answered each `fake pace <ms>`.
+# its first describe on (gone=1: no such reference), a describe answered each `fake pace <ms>`. `fake ground <answer>` is what
+# `ground clear` says from then on.
 # The server and the bot are the real ones (build them first: xmake build -j 4 SkyrimCoopServer SkyrimCoopBot).
 #
 #   tools\fastlane\selftest.ps1 [-Mode releasedbg]
@@ -38,6 +39,7 @@ public class FakeSkyrimGame
 	int reads;
 	string[] body = null;
 	int pace = 0;
+	string ground = "clear=1 points=3 rays=21";
 	System.Diagnostics.Stopwatch played;
 	double x3d = 1000, y3d = 2000;
 	public Dictionary<string, string> standIn = new Dictionary<string, string>();
@@ -136,6 +138,7 @@ public class FakeSkyrimGame
 			if (w.Length == 4 && w[1] == "set") { standIn[w[2]] = w[3]; return "set"; }
 			if (w.Length == 3 && w[1] == "body") { body = w[2] == "off" ? null : w[2].Split(';'); played = null; standIn.Remove("gone"); return "body"; }
 			if (w.Length == 3 && w[1] == "pace") { pace = int.Parse(w[2]); return "pace " + pace; }
+			if (w.Length >= 3 && w[1] == "ground") { ground = c.Substring(c.IndexOf("ground ") + 7); return "ground"; }
 			if (w.Length == 3 && w[1] == "smooth") { smooth = w[2]; return "smooth " + smooth; }
 			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
@@ -160,6 +163,8 @@ public class FakeSkyrimGame
 			return "stand-ins moved by the engine";
 		case "swim":
 			return "spot=(1100,2300) depth=320 dist=320 radius=4096 looked=200 from=(1000,2000)";
+		case "ground":
+			return w.Length > 1 && w[1] == "clear" ? ground : "path=1300,2000,-50 points=1 steepest=0";
 		case "ride":
 			return "horse id=0001ABCD base=00012345 loaded=1 dist=900";
 		}
@@ -397,9 +402,58 @@ expect rules FF000801 body 1 -- a body with fields missing
 "@
 	Test-Case 'expect rules, fields missing: PASS that names the rules not judged' @($rulesLack) 0 @('not judged \(the samples lack a field\): ', 'PASS +a body with fields missing: [0-9]+ samples.*not judged: swim bit alone, swim state alone, .*step of the sit state')
 
+	# need clear: a walk with something solid on it is a FAIL that says so, and nothing of the step after it runs.
+	$ground = Write-Lane 'ground' @"
+title a way that is not clear is said, and not taken for a movement fault
+step clear
+need game
+need clear 300,0 300,1500 -- a clear way
+expect engine 14 3d == 1 -- runs after it
+step rock
+need game
+dev 'fake ground clear=0 along=128 at=1300,2128,20 over=70 ref=0001ABCD base=00012345'
+need clear 300,0 300,1500 -- a way with a rock
+expect engine 14 3d == 1 -- does not run after the rock
+step unread
+need game
+dev 'fake ground error: no physics world here'
+need clear 300,0 300,1500 -- no answer
+expect engine 14 3d == 1 -- does not run after no answer
+"@
+	Test-Case 'need clear: PASS on clear ground, a FAIL naming what is met, a FAIL on no answer' @($ground) 1 @('PASS +a clear way: clear=1', 'PASS +runs after it',
+		'FAIL +a way with a rock: the ground is not clear: clear=0 along=128 .*base=00012345', 'FAIL +no answer: the ground could not be looked at: error: no physics') @('does not run after')
+	Test-Case 'need clear with no game: SKIP' @($ground) 0 @('SKIP') @('  FAIL  ', '  PASS  ') $nothing
+
+	# expect samples: one field through the last expect rules' samples.
+	$samples = Write-Lane 'samples' @"
+title one field through the samples
+step early
+need game
+expect samples all charState == 0 -- before any rules
+step one
+need game
+dev 'fake pace 15'
+dev 'fake body 0:$whole,pathOff=3.0,few=none;400:pathOff=90.5;700:pathOff=2.0'
+expect rules FF000801 body 1
+expect samples all charState == 0 -- all stand
+expect samples some pathOff >= 90 -- some far off
+expect samples last pathOff <= 5 -- back at the last
+expect samples all pathOff <= 40 -- never far off
+expect samples some pathOff >= 200 -- never that far
+expect samples last pathOff >= 5 -- far at the last
+expect samples all few == 1 -- a field that is none
+step two
+need game
+expect samples all charState == 0 -- the step before's samples
+"@
+	Test-Case 'expect samples: all, some and last hold or FAIL with the first sample that is not; nothing to look at is a FAIL' @($samples) 1 @('FAIL +before any rules: no expect rules in this step',
+		'PASS +all stand: [0-9]+ of [0-9]+ samples', 'PASS +some far off: .*first 00\.[0-9]+ pathOff=90\.5', 'PASS +back at the last: .*pathOff=2\.0', 'FAIL +never far off: [0-9]+ are not, the first 00\.[4-5][0-9]+ pathOff=90\.5',
+		'FAIL +never that far: none of', 'FAIL +far at the last: the last is .*pathOff=2\.0', 'FAIL +a field that is none: only 0 of', 'FAIL +the step before''s samples: no expect rules in this step')
+
 	Test-Case 'expect rules with no game: SKIP' @($rulesPass) 0 @('SKIP') @('  FAIL  ', '  PASS  ') $nothing
 
 	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
+			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, or clear'),
 			@('a skip with no rule', 'expect rules 14 body skip', 'expect rules wants'), @('no table', 'expect rules 14', 'expect rules wants'))) {
 		$bad = Write-Lane 'rules-unread' "title one that does not read`nstep one`n$($case[1])"
 		Test-Case "expect rules, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @($case[2], 'does not read')

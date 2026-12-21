@@ -42,6 +42,10 @@ namespace ActorEngine
 		std::uint64_t stepTick = 0;    // 0: never seen
 		bool          stepOurs = false;  // that step carried our path (Move)
 		std::uint64_t placedTick = 0;  // 0: never seen
+		// How far it was from its path when Move last looked (across the ground; and up: its path over it), and the tick.
+		std::uint64_t pathTick = 0;
+		float         pathOff = 0.0f;
+		float         pathUp = 0.0f;
 	};
 
 	// We put this actor somewhere ourselves (SetPosition): any thread.
