@@ -13,7 +13,7 @@ dev console coc WarehouseTraps -- set-up: the game's trap test cell
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 wait 5
-dev console player.setav invulnerable 1 -- set-up: no trap hurts our player
+dev console tgm -- set-up: god mode on, no trap hurts our player
 set CELL 'where' 'cell=([0-9A-Fa-f]+)' -- the cell the friend is in too
 set WS 'where' 'world=([0-9A-Fa-f]+)'
 set X 'where' 'pos=\(([-0-9.]+),'
@@ -54,17 +54,21 @@ wait until game 'Traps: player [0-9]+ says $BEAR \(bear\) armed' 20
 wait 3
 dev traps ref $BEAR
 expect reply 'look=armed state=Open' -- open again here (script state)
+expect game count 'Traps: $BEAR \(bear\) made' == 2 -- both words made here (the proof for the next check)
 expect game none 'Traps: $BEAR .* told to the session' -- never told back as ours
 expect exit bot:bear 0
 
 step standin-walks
 need game
+set DROPPED 'refs' ' triggers=(?:[0-9]+/){8}([0-9]+)/' -- a stand-in's own touches of shared triggers kept from their scripts, so far
 bot walker --path $BX,$BY,$BZ;$X,$Y,$Z;$BX,$BY,$BZ --seconds 20 -- the friend's stand-in walks from the open bear trap to our player and back
 wait until bot:walker 'welcomed as player ([0-9]+)' 15
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
 wait 12
 dev traps ref $BEAR
 expect reply 'look=armed state=Open' -- its walk snapped nothing here: only the friend's word does
+dev refs
+expect reply '^(?!.* triggers=([0-9]+/){8}$DROPPED/)' -- it did walk into a trap: more of its touches were kept from the scripts
 expect game none 'Traps: $BEAR .* told to the session' -- and nothing of it was told as ours
 expect exit bot:walker 0
 
@@ -74,12 +78,30 @@ wait until bot:hears 'welcomed as player ([0-9]+)' 15
 need game
 dev console player.moveto $BEAR -- set-up: our player steps into the bear trap
 wait until bot:hears 'trap $BEAR base $BEARBASE kind 5 phase 1' 15 -- the friend hears it snapped
+expect game has 'Traps: $BEAR .* told to the session' -- the line the none checks above look for is this one
 dev traps ref $BEAR
 expect reply 'look=fired state=Closed' -- shut here (script state)
 dev traps use $BEAR
 wait until bot:hears 'trap $BEAR base $BEARBASE kind 5 phase 3' 15 -- our player sets it open: the friend hears that too
 expect exit bot:hears 0
 
+step late
+need game
+dev console player.moveto $WIRE -- set-up: away from the bear trap
+bot early --trap $BEAR:$BEARBASE:bear:fired:8 --seconds 45 -- a friend who snaps it while our player is out of the session
+wait until bot:early 'welcomed as player ([0-9]+)' 15
+dev session leave
+wait until bot:early 'do trap' 15 -- the word is said while we are away
+wait 2
+dev traps ref $BEAR
+expect reply 'look=armed state=Open' -- still open here
+dev session join 127.0.0.1:$PORT
+wait until game 'Traps: $BEAR \(bear\) made' 20
+wait 3
+dev traps ref $BEAR
+expect reply 'look=fired state=Closed' -- a player who joins late finds it shut (script state)
+expect exit bot:early 0
+
 step out
 need game
-dev console player.setav invulnerable 0
+dev console tgm -- god mode off again

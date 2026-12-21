@@ -12,7 +12,7 @@ dev console coc BleakFallsBarrow02 -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 wait 3
-dev console player.moveto 4E2B9 -- set-up: to the keyhole
+dev console player.moveto 0004E2B9 -- set-up: to the keyhole (padded: 4E2B9 alone reads as a number)
 wait 6
 set CELL 'where' 'cell=([0-9A-Fa-f]+)'
 set WS 'where' 'world=([0-9A-Fa-f]+)'
@@ -41,6 +41,7 @@ dev use $RING -- our player turns it on, as the activate key does
 wait until bot:turner 'trap $RING base $RINGBASE kind 7 phase 1' 8 -- the friend hears its new position
 dev script $RING
 expect reply 'state=position01'
+expect game has 'Traps: $RING .* told to the session' -- the line the none checks look for is this one
 expect exit bot:turner 0
 
 step door
@@ -53,5 +54,6 @@ wait until game 'Traps: player [0-9]+ says $DOOR \(clawdoor\) opened' 15
 wait 8
 dev script $DOOR
 expect reply 'state=done .*::puzzleSolved_var=1' -- opened by its own script, with no claw here
+expect game count 'Traps: $DOOR \(clawdoor\) made' == 1 -- once (the proof for the next check)
 expect game none 'Traps: $DOOR .* told to the session' -- never told back as ours
 expect exit bot:opener 0

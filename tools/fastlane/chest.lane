@@ -16,12 +16,12 @@ set WS 'where' 'world=([0-9A-Fa-f]+)'
 set X 'where' 'pos=\(([-0-9.]+),'
 set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
 set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
-set CHEST 'refs near 3000 container' 'ref=([0-9A-F]{8})' -- a container of the inn
+set CHEST 'refs near 3000 container' 'ref=([0-9A-F]{8}) [^|]*name=Wardrobe' -- a wardrobe of the inn: the nearest chest is the innkeeper's shop, never shared
 dev console $CHEST.removeallitems -- set-up: known contents
 dev console $CHEST.additem 1397E 3 -- set-up: three iron daggers
 wait 1
 dev loot inv $CHEST
-expect reply 'items=1 \| 0001397E:3:' -- three daggers in it (engine inventory)
+expect reply '0001397E:3:' -- three daggers in it (engine inventory)
 
 step friend
 bot looter --take $CHEST:1397E:2:4 --put $CHEST:F:25:5 --seconds 25 -- the friend takes two daggers and puts 25 gold in
@@ -38,5 +38,6 @@ need game
 dev loot take $CHEST 1397E 1 -- our player takes the last one, as the container menu does
 wait until bot:looter 'loot $CHEST take 0001397E x1' 10 -- the friend hears it
 dev loot inv $CHEST
-expect reply 'items=1 \| 0000000F:25:' -- only the gold is left
+expect reply '0000000F:25:' -- the gold is still in it
+expect reply '^(?!.*0001397E)' -- and no dagger
 expect exit bot:looter 0

@@ -1,0 +1,67 @@
+# A claw door our own player solves and opens with the claw (docs/DESIGN.md, "Claw doors"): the friend hears each ring's
+# position and the opened door, and one who joins after it hears where they stand. With no claw the keyhole opens nothing
+# and nothing is told. Every check reads the puzzle's own scripts in the game, or what the friend heard. About two minutes.
+#   tools\fastlane\fastlane.ps1 clawown
+# Stand anywhere, with no golden claw in the bag and the door of Bleak Falls Barrow never opened in this game (a new one:
+# back to the main menu, then coc). Load a save after it: the door stays open.
+title a claw door our player opens with the claw is told to the friends, one who joins later too
+
+step setup
+need game
+dev console coc BleakFallsBarrow02 -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+dev console player.moveto 0004E2B9 -- set-up: to the keyhole
+wait 6
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+
+step rings
+bot hears --seconds 110 -- a friend who only listens
+wait until bot:hears 'welcomed as player ([0-9]+)' 15
+need game
+wait 3
+dev use 0004E2BA
+wait until bot:hears 'trap 0004E2BA base [0-9A-F]+ kind 7 phase 1' 10 -- each turn is told by where the ring came to
+dev use 0004E2BA
+wait until bot:hears 'trap 0004E2BA base [0-9A-F]+ kind 7 phase 2' 10
+dev use 0004E2BB
+wait until bot:hears 'trap 0004E2BB base [0-9A-F]+ kind 7 phase 2' 10
+dev use 0004E2BB
+wait until bot:hears 'trap 0004E2BB base [0-9A-F]+ kind 7 phase 3' 10
+dev use 0004E2BC
+wait until bot:hears 'trap 0004E2BC base [0-9A-F]+ kind 7 phase 3' 10
+dev use 0004E2BC
+wait until bot:hears 'trap 0004E2BC base [0-9A-F]+ kind 7 phase 1' 10
+wait 2
+dev script 0004E2B9
+expect reply 'state=mainState .*::numRingsSolved_var=3 ::puzzleSolved_var=0' -- the puzzle reads solved, the door shut
+
+step noclaw
+need game
+dev use 0004E2B9
+wait 6
+dev script 0004E2B9
+expect reply 'state=mainState .*::puzzleSolved_var=0' -- with no claw in the bag it stays shut
+
+step claw
+need game
+expect bot:hears none 'kind 8 phase 1' -- the friend has heard of no opened door until now
+dev console player.additem 00039647 1 -- set-up: the golden claw
+dev use 0004E2B9
+wait until bot:hears 'trap 0004E2B9 base [0-9A-F]+ kind 8 phase 1' 15 -- the friend hears the door opened
+dev script 0004E2B9
+expect reply 'state=done .*::puzzleSolved_var=1' -- it is open here, by its own script
+bot joiner --seconds 6 -- a friend who joins after it
+wait until bot:joiner 'trap 0004E2BB base [0-9A-F]+ kind 7 phase 3 player [0-9]+ \(kept\)' 10 -- hears where the rings stand
+wait until bot:joiner 'trap 0004E2B9 base [0-9A-F]+ kind 8 phase 1 player [0-9]+ \(kept\)' 5 -- and that the door is open
+expect exit bot:joiner 0
+expect exit bot:hears 0
+
+step out
+need game
+dev console player.removeitem 00039647 1
