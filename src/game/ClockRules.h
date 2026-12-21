@@ -243,11 +243,44 @@ namespace ClockRules
 	// Whether the Helgen opening holds this game's clock (its own time and weather, nothing said): its quest (MQ101)
 	// runs, is not done, and has begun in this game: a stage of it set, or the player's movement taken from them (the
 	// cart ride). A game put in the world another way (the console's coc from the main menu, an alternate start) that
-	// leaves the quest running untouched at its first stage, with the player free to move, is no opening.
-	[[nodiscard]] constexpr bool OpeningHolds(bool a_running, bool a_completed, std::uint16_t a_stage, bool a_canMove)
+	// leaves the quest running untouched at its first stage, with the player free to move, is no opening; and in such a
+	// game a later loss of movement with the quest still at its first stage (a carriage's seat, a scene) is no opening
+	// either (a_seenFree: since this game's load or new game, the player was seen free with the quest at its first stage).
+	[[nodiscard]] constexpr bool OpeningHolds(bool a_running, bool a_completed, std::uint16_t a_stage, bool a_canMove, bool a_seenFree = false)
 	{
-		return a_running && !a_completed && (a_stage > 0 || !a_canMove);
+		return a_running && !a_completed && (a_stage > 0 || (!a_canMove && !a_seenFree));
 	}
+
+	// Whether a read of the opening shows the player free in a game the opening never began in (OpeningHolds' a_seenFree).
+	[[nodiscard]] constexpr bool OpeningSeenFree(bool a_running, bool a_completed, std::uint16_t a_stage, bool a_canMove)
+	{
+		return a_canMove && (!a_running || a_completed || a_stage == 0);
+	}
+
+	// After a load (the loading menu shut) or our player's fast travel (a carriage's too: the trip, its hours passed and its
+	// load run in one call, +744600, ID 40445, under +743090, ID 40438, with PlayerCharacter's byte +0xBEC bit 0 set for it), the session's
+	// clock is left alone this long: the world the load brought is settling (the NPCs handed over, the actors' catch-up
+	// for the trip's hours, the scripts that ran the trip), and the owner's clock is followed once it has.
+	inline constexpr auto SETTLE_AFTER = std::chrono::seconds{ 5 };
+
+	class SettleGate
+	{
+	public:
+		// a_busy: a load or a fast travel of ours under way now. True while the clock is to be left alone.
+		bool Holds(bool a_busy, std::chrono::steady_clock::time_point a_now)
+		{
+			if (a_busy) {
+				until = a_now + SETTLE_AFTER;
+				return true;
+			}
+			return until && a_now < *until;
+		}
+
+		void Reset() { until.reset(); }
+
+	private:
+		std::optional<std::chrono::steady_clock::time_point> until;
+	};
 
 	// Parents walked at most, for a worldspace whose parents loop (a broken mod).
 	inline constexpr int MAX_SKY_PARENTS = 8;

@@ -25,6 +25,12 @@ namespace WorldClock
 		std::uint64_t                       scaleBacks = 0;  // our own timescale put back (a save, the session's end)
 		ClockRules::WaitGate                waitGate;        // our own Sleep/Wait: nothing followed while it runs
 		bool                                openingSaid = false;  // the log last said the opening holds our clock
+		// Since this game's load or new game, our player was seen free with the opening's quest at its first stage: a later loss
+		// of movement (a carriage) is no opening (ClockRules::OpeningHolds)
+		bool                                openingSeenFree = false;
+		ClockRules::SettleGate              settle;               // a load or a fast travel of ours: the clock left alone a moment
+		bool                                settleSaid = false;   // the log last said the clock waits for the world to settle
+		std::uint64_t                       settles = 0;          // loads and fast travels the clock waited out
 		std::uint64_t                       waitSaid = 0;          // the wait of ours the log last said holds the clock
 		// The owner's weather pinned here as an override (ClockRules::WeatherMove): its form ID, 0 none.
 		std::uint32_t                       pinned = 0;
@@ -94,7 +100,10 @@ namespace WorldClock
 			opening.completed = quest->IsCompleted();
 			opening.stage = quest->GetCurrentStageID();
 			opening.canMove = !controls || controls->IsMovementControlsEnabled();
-			opening.holds = ClockRules::OpeningHolds(opening.running, opening.completed, opening.stage, opening.canMove);
+			if (LocalPlayer::InWorld() && ClockRules::OpeningSeenFree(opening.running, opening.completed, opening.stage, opening.canMove)) {
+				openingSeenFree = true;
+			}
+			opening.holds = ClockRules::OpeningHolds(opening.running, opening.completed, opening.stage, opening.canMove, openingSeenFree);
 			return opening;
 		}
 
@@ -564,7 +573,13 @@ namespace WorldClock
 	void Frame(const SendFn& a_send)
 	{
 		const auto calendar = Calendar();
-		if (!calendar || !LocalPlayer::InWorld()) {
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const bool inWorld = LocalPlayer::InWorld();
+		// our player's fast travel (a carriage's too) or a load under way: PlayerCharacter's flags +0xBEC bit 0 (isLoading),
+		// set and cleared around the trip by +743090 (ID 40438), and fastTraveling
+		const bool travelling = player && (player->GetPlayerFlags().isLoading || player->GetPlayerFlags().fastTraveling);
+		const bool settling = settle.Holds(!inWorld || travelling, Clock::now());
+		if (!calendar || !inWorld) {
 			return;
 		}
 		const auto opening = ReadOpening();
@@ -600,6 +615,15 @@ namespace WorldClock
 				heard ? std::format("player {}'s clock followed again from here", heard->playerId) : std::string{ "no clock to follow" });
 			[[fallthrough]];
 		case ClockRules::WaitStep::kRun:
+			if (settling) {
+				if (!std::exchange(settleSaid, true)) {
+					++settles;
+					logs::info("Clock: a load or a fast travel of ours just ended at {:.2f}: the session's clock is followed once the world has settled ({} s)",
+						calendar->gameHour->value, ClockRules::SETTLE_AFTER.count());
+				}
+				break;
+			}
+			settleSaid = false;
 			FollowOwner(calendar, now);
 			break;
 		}
@@ -707,6 +731,8 @@ namespace WorldClock
 
 	void AfterLoad()
 	{
+		openingSeenFree = false;  // a new game or another save: whether its opening began is read afresh
+		settle.Reset();
 		follower.Rebaseline();
 		waitGate.Reset();
 		scale.Forget();

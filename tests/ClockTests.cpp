@@ -742,6 +742,30 @@ TEST("clock rules: the Helgen opening holds the clock only once it has begun: a 
 	CHECK(!OpeningHolds(false, true, 1000, true));
 }
 
+TEST("clock rules: a carriage's seat in a game whose opening never began is no opening; the clock waits out a load or a fast travel")
+{
+	using namespace std::chrono_literals;
+	// seen free at the first stage (a coc'd game), then held still in a carriage at that stage: no opening
+	CHECK(OpeningSeenFree(true, false, 0, true));
+	CHECK(!OpeningSeenFree(true, false, 0, false));  // the Helgen cart: never seen free
+	CHECK(!OpeningSeenFree(true, false, 10, true));  // in Helgen: a stage set
+	CHECK(OpeningSeenFree(true, true, 1000, true));
+	CHECK(!OpeningHolds(true, false, 0, false, true));
+	CHECK(OpeningHolds(true, false, 0, false, false));
+	CHECK(OpeningHolds(true, false, 10, true, true));  // a stage set holds whatever was seen
+
+	SettleGate gate;
+	const auto t0 = std::chrono::steady_clock::time_point{} + 1h;
+	CHECK(!gate.Holds(false, t0));  // nothing yet
+	CHECK(gate.Holds(true, t0));    // the load or the trip
+	CHECK(gate.Holds(true, t0 + 3s));
+	CHECK(gate.Holds(false, t0 + 3s + SETTLE_AFTER - 1s));
+	CHECK(!gate.Holds(false, t0 + 3s + SETTLE_AFTER));
+	gate.Holds(true, t0 + 1min);
+	gate.Reset();
+	CHECK(!gate.Holds(false, t0 + 1min));
+}
+
 // ---- a friend's weather magic (Clear Skies, Storm Call, the sun arrow, a mod's weather spell) ------------------------
 
 namespace
