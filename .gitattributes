@@ -1,3 +1,7 @@
-* text=auto eol=crlf
-tools/git-hooks/* text eol=lf
-*.sh text eol=lf
+# One line ending everywhere: LF in the repository and in every working folder, on Windows too, because every tool that
+# writes files here writes LF. tools/lint-line-endings.sh (the pre-commit hook and the Linux tests) keeps it so;
+# tools/package.ps1 gives the players' text files CRLF in the zip.
+* text=auto eol=lf
+# cmd.exe itself needs CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf

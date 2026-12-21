@@ -89,6 +89,33 @@ function Split-Label([string]$s) {
 
 $SOURCE_RE = '^(game|server|bot:[A-Za-z0-9_-]+)$'
 $AIM_RE = '^([0-9A-Fa-f]{1,8}|name:.+|\$\{?[A-Z][A-Z0-9_]*\}?)$'
+# The tables `expect rules <ref> <table>` knows: the check that judges samples by it (tools/tla/tracecheck.ps1's words:
+# -Rules lists its rules; exit 0 allowed, 1 refused, 2 unread, 3 too sparse) and the table it reads.
+$RULE_TABLES = @{
+	body = @{ Check = Join-Path $root 'tools\tla\tracecheck.ps1'; Table = Join-Path $root 'specs\tla\BodyTable.tla' }
+}
+# expect rules <ref> <table> [seconds] [skip <rule>]...: @{ Why; Seconds; Skip }, Why '' when it is well formed, its table
+# is known and every rule skipped is one of that table's.
+function Read-RulesLine([string[]]$t) {
+	$out = @{ Why = ''; Seconds = 10; Skip = @() }
+	$usage = 'expect rules wants <ref> <table> [seconds] [skip <rule>]...'
+	if ($t.Count -lt 4 -or $t[2] -notmatch $AIM_RE) { $out.Why = $usage; return $out }
+	if (-not $RULE_TABLES.ContainsKey($t[3])) { $out.Why = "expect rules: no table '$($t[3])' (there is: $(($RULE_TABLES.Keys | Sort-Object) -join ', '))"; return $out }
+	$i = 4
+	if ($i -lt $t.Count -and $t[$i] -ne 'skip') {
+		if ($t[$i] -notmatch '^[1-9][0-9]*$') { $out.Why = $usage; return $out }
+		$out.Seconds = [int]$t[$i]; $i++
+	}
+	for (; $i -lt $t.Count; $i += 2) {
+		if ($t[$i] -ne 'skip' -or $i + 1 -ge $t.Count) { $out.Why = $usage; return $out }
+		$out.Skip += $t[$i + 1]
+	}
+	$table = $RULE_TABLES[$t[3]]
+	$known = @(& $table.Check -Rules -Table $table.Table)
+	if ($LASTEXITCODE -ne 0) { $out.Why = "expect rules: table '$($t[3])' does not read: $($known[-1])"; return $out }
+	foreach ($s in $out.Skip) { if ($known -notcontains $s) { $out.Why = "expect rules: table '$($t[3])' has no rule '$s' (there is: $($known -join '; '))"; return $out } }
+	return $out
+}
 # Why a line (its words) is not a well-formed directive, or ''.
 function Test-Line([string[]]$t) {
 	$n = $t.Count
@@ -111,6 +138,7 @@ function Test-Line([string[]]$t) {
 		'press' { if ($n -lt 3 -or $t[1] -notmatch $AIM_RE) { return 'press wants <refHex|$NAME|name:text> <dev command...>' } }
 		'expect' {
 			if ($n -eq 3 -and $t[1] -eq 'reply') { return '' }
+			if ($t[1] -eq 'rules') { return (Read-RulesLine $t).Why }
 			if ($n -eq 4 -and $t[1] -eq 'log' -and $t[2] -match $SOURCE_RE) { return '' }
 			if (($n -eq 6 -or $n -eq 7) -and $t[1] -eq 'engine' -and $t[2] -match $AIM_RE -and $t[3] -match '^[A-Za-z0-9_]+$' -and $t[4] -match '^(==|!=|<|<=|>|>=|~)$' -and ($n -eq 6 -or $t[6] -match '^[0-9]+$')) { return '' }
 			if (($n -eq 4 -or $n -eq 5) -and $t[1] -eq 'smooth' -and $t[2] -match $AIM_RE -and $t[3] -match '^[0-9]+(\.[0-9]+)?$' -and ($n -eq 4 -or $t[4] -match '^[0-9]+$')) { return '' }
@@ -219,6 +247,7 @@ $gameLogFrom = 0
 $joined = $false
 $vars = @{ PORT = "$Port" }
 $failedToRun = $false
+$samplings = 0  # expect rules' files
 try {
 	$serverLog = Join-Path $logDir 'server.log'
 	$arguments = (@('--port', "$Port", '--max-players', '8', '--loopback-only') + $serverArgs) -join ' '
@@ -315,6 +344,7 @@ try {
 		$text = $t -join ' '
 		if ($missing) { Say 'SKIP' (Name-Of $line $text) "`$$missing has no value"; continue }
 		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth')
+		if ($t[0] -eq 'expect' -and $t[1] -eq 'rules') { $needsGame = $true }
 		if ($needsGame -and -not $gameUp) {
 			if ($t[0] -eq 'need') { Say 'SKIP' "step $step" 'no game: the rest of the step needs one'; $stopped = 'no game'; continue }
 			if ($t[0] -eq 'dc') { $lastReply = $null }
@@ -412,6 +442,50 @@ try {
 					if ($ok) { Say 'PASS' $what "$field=$have" }
 					elseif ($got -like 'error*') { Say 'FAIL' $what $got }
 					else { Say 'FAIL' $what "$field=$(if ($have) { $have } else { '(none)' }) in: $(if ($got.Length -gt 200) { $got.Substring(0, 200) } else { $got })" }
+				} elseif ($t[1] -eq 'rules') {
+					# The reference's own state read as fast as the dev channel answers (one describe at a time, each run by the
+					# game's next tick: once a frame at most) for [seconds], kept in the run's folder, and judged by the table's
+					# own check. Only an answer that found the reference is a sample.
+					$ref = $t[2]; $rule = Read-RulesLine $t
+					$table = $RULE_TABLES[$t[3]]
+					$what = Name-Of $line "rules $ref $($t[3])"
+					$script:samplings++
+					$file = Join-Path $logDir ("samples-{0:00}-{1}-{2}.txt" -f $script:samplings, $step, $t[3])
+					$taken = New-Object System.Collections.Generic.List[string]
+					$taken.Add("# lane $(Split-Path $path -Leaf), step $step`: describe, the seconds since the first was asked")
+					$clock = [Diagnostics.Stopwatch]::StartNew()
+					$asked = 0; $lost = ''; $lastAt = 0.0
+					do {
+						$got = Dev "describe $ref"; $asked++
+						$at = $clock.Elapsed.TotalSeconds
+						if ($got -like 'error*' -or $got -match '(^|\s)found=0(\s|$)' -or $got -notmatch '(^|\s)driver=') { $lost = $got; Start-Sleep -Milliseconds 50 }
+						else { $taken.Add("$($at.ToString('00.000', [Globalization.CultureInfo]::InvariantCulture)) $got"); $lastAt = $at }
+					} while ($clock.Elapsed.TotalSeconds -lt $rule.Seconds)
+					$lastReply = $got
+					$over = $clock.Elapsed.TotalSeconds - $lastAt
+					[IO.File]::WriteAllLines($file, $taken)
+					$n = $taken.Count - 1
+					$judged = @()
+					if ($n) {
+						$judged = @(& $table.Check $file -Table $table.Table -Skip $rule.Skip)
+						$code = $LASTEXITCODE
+					}
+					# what a verdict leaves out is always said, on a PASS too
+					foreach ($s in $rule.Skip) { Write-Host "        skipped by the lane, not judged: $s" -ForegroundColor Yellow }
+					foreach ($j in $judged) { if ($j -like 'not judged*' -or $j -like 'not allowed*' -or $j -like '  *') { Write-Host "        $j" } }
+					$kept = "samples in $file"
+					$last = if ($judged.Count) { $judged[-1] } else { '' }
+					if ($n -eq 0) { Say 'FAIL' $what "no samples in $asked readings: $(if ($lost.Length -gt 160) { $lost.Substring(0, 160) } else { $lost })" }
+					elseif ($code -eq 1) {
+						$why = @($judged -like 'not allowed: *')[0] -replace '^not allowed: ', ''
+						$before = @($judged -like '  before: *')[0] -replace '^\s*before:\s*', ''
+						$after = @($judged -like '  refused: *')[0] -replace '^\s*refused:\s*', ''
+						Say 'FAIL' $what "$why; before: $before; first refused: $after ($n samples; $kept)"
+					}
+					elseif ($code -eq 3) { Say 'FAIL' $what "too sparse to judge: $($last -replace '^TRACE: SPARSE ', '') ($n samples of $asked readings; $kept)" }
+					elseif ($code -ne 0) { Say 'FAIL' $what "not judged: $last ($kept)" }
+					elseif ($over -gt 0.5) { Say 'FAIL' $what "too sparse to judge: no sample for the last $([int]($over * 1000)) ms: $(if ($lost.Length -gt 160) { $lost.Substring(0, 160) } else { $lost }) ($kept)" }
+					else { Say 'PASS' $what "$n samples in $($rule.Seconds) s$(if ($rule.Skip.Count) { "; SKIPPED: $($rule.Skip -join ', ')" })$(if ($last -match 'notJudged=(.+)$' -and $Matches[1] -ne 'none') { "; not judged: $($Matches[1])" })" }
 				} elseif ($t[1] -eq 'smooth') {
 					# How smoothly the reference's 3D moves, from where the engine draws it (describe's 3dx 3dy) read as fast as
 					# the dev channel answers over [seconds] (default 3). Its jitter is the farthest one reading went back

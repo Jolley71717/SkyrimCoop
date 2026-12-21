@@ -6,6 +6,8 @@ $inv = [Globalization.CultureInfo]::InvariantCulture
 $check = Join-Path $PSScriptRoot 'tracecheck.ps1'
 $specs = Join-Path $PSScriptRoot '../../specs/tla'
 $recorded = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/jump_placed.txt')).ProviderPath)
+$swim = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/swim.txt')).ProviderPath)
+$frames = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/jump_placed_frames.txt')).ProviderPath)
 $table = [IO.File]::ReadAllText((Resolve-Path (Join-Path $specs 'BodyTable.tla')).ProviderPath)
 $shell = (Get-Process -Id $PID).Path
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('tracecheck-' + [Guid]::NewGuid().ToString('N'))
@@ -38,6 +40,11 @@ try {
 	Test-Trace 'the recording before it: a walk, a real fall and its landing are allowed' $before 0 '^TRACE: ALLOWED samples=31 '
 	Test-Trace 'the recording with the placing let be: the second jump never ends' $recorded 1 'first=08\.534 .*what=jump never ended$' @('-Skip', 'placed on land')
 
+	Test-Trace 'the jump fault sampled each frame: rejected where the lift begins' $frames 1 '^TRACE: REJECT first=02\.575 known=02\.641 line=\d+ what=placed on land$'
+	Test-Trace 'a recorded swim: allowed, every rule judged' $swim 0 '^TRACE: ALLOWED samples=\d+ .*notJudged=none$'
+	Test-Trace 'the same with its swimming bit off (edited)' ($swim -replace 'swimming=1', 'swimming=0') 1 'what=swim state alone$'
+	Test-Trace 'the same with its controller on the ground (edited)' ($swim -replace 'charState=5', 'charState=0' -replace 'driver=placed', 'driver=engine') 1 'what=swim bit alone$'
+
 	Test-Trace 'the engine''s own jump' (New-Samples 1 @("$stand*5", "charState=1 inJumpState=1 $foot driver=engine*1",
 			"charState=2 inJumpState=1 $foot driver=engine*10", "charState=0 inJumpState=1 $foot driver=engine*8", "$stand*5")) 0 'ALLOWED samples=29 .*notJudged=none$'
 	Test-Trace 'one frame put on its path' (New-Samples 1 @("$stand*5", "charState=0 inJumpState=0 $foot driver=placed*1", "$stand*5")) 0 'ALLOWED'
@@ -51,7 +58,24 @@ try {
 	Test-Trace 'a rider whose graph is in a jump' (New-Samples 1 @("charState=0 inJumpState=1 swimming=0 sit=3 mounted=1 driver=none*30")) 1 'what=jump (never ended|in the saddle)$'
 	Test-Trace 'a rider the movement step walks' (New-Samples 1 @("$dry sit=3 mounted=1 driver=engine*10")) 1 'what=walked in the saddle$'
 	Test-Trace 'a minute begun in the middle' (New-Samples 59.8 @("$stand*10")) 0 'ALLOWED samples=10 seconds=0\.7 '
-	Test-Trace 'fields the samples lack are said' (New-Samples 1 @('charState=0 driver=engine*5')) 0 'notJudged=.*jump never ended.*steps of the sit state$'
+	Test-Trace 'fields the samples lack are said' (New-Samples 1 @('charState=0 driver=engine*5')) 0 'notJudged=.*jump never ended.*step of the sit state$'
+
+	# a snap is one frame of a body the engine walks for us (stepBy=ours); placing is not
+	$snap = "charState=0 inJumpState=0 $foot driver=placed stepBy=ours placedAge=1"
+	$walks = "charState=0 inJumpState=0 $foot driver=engine stepBy=ours placedAge=9"
+	Test-Trace 'two snaps in samples next to each other' (New-Samples 1 @("$walks*5", "$snap*2", "$walks*5")) 0 'ALLOWED'
+	Test-Trace 'three: placed all the while' (New-Samples 1 @("$walks*5", "$snap*3", "$walks*5")) 1 'first=01\.400 .*what=placed on land$'
+	Test-Trace 'two placings the engine does not walk between' (New-Samples 1 @("$walks*5", "charState=0 inJumpState=0 $foot driver=placed stepBy=ai placedAge=1*2", "$walks*5")) 1 'first=01\.400 .*what=placed on land$'
+	Test-Trace 'snaps, then placed for good' (New-Samples 1 @("$walks*5", "$snap*1", "charState=0 inJumpState=0 $foot driver=placed stepBy=- placedAge=1*2", "$walks*5")) 1 'first=01\.400 .*what=placed on land$'
+	$one = 0..5 | ForEach-Object { "$((1 + 0.03 * $_).ToString('00.000', $inv)) charState=0 inJumpState=0 $foot driver=placed stepBy=ours placedAge=$_" }
+	Test-Trace 'one snap read six times as it ages' $one 0 'ALLOWED'
+
+	Test-Trace 'a hole in the samples' (@(New-Samples 1 @("$stand*10")) + @(New-Samples 3 @("$stand*10"))) 3 'SPARSE 1280 ms with no sample from 01\.720'
+	Test-Trace 'samples too far apart' (0..9 | ForEach-Object { "$((1 + 0.2 * $_).ToString('00.000', $inv)) $stand" }) 3 'SPARSE half the samples are 200 ms'
+	Test-Trace 'a fault in sparse samples is still a fault' (@(New-Samples 1 @("$stand*3", 'charState=0 driver=placed*5')) + @(New-Samples 5 @("$stand*3"))) 1 'what=placed on land$'
+	Test-Trace 'every rule skipped is said' (New-Samples 1 @("$stand*5")) 0 'skipped=placed on land, step of the sit state notJudged=none$' @('-Skip', 'placed on land,step of the sit state')
+	Test-Trace 'a step rule skipped' (New-Samples 1 @("$dry sit=3 mounted=0 driver=none*3", "$dry sit=4 mounted=0 driver=none*2", "$dry sit=3 mounted=0 driver=none*3")) 0 'ALLOWED' @('-Skip', 'step of the sit state')
+	Test-Trace 'a rule there is not' (New-Samples 1 @("$stand*5")) 2 "UNREAD no rule is called 'nothing'" @('-Skip', 'nothing')
 
 	Test-Trace 'a state the table has no word for' (New-Samples 1 @('charState=7*5')) 2 'UNREAD samples: line 1 has charState=7'
 	Test-Trace 'too few samples' (New-Samples 1 @("$stand*2")) 2 'UNREAD samples: only 2'

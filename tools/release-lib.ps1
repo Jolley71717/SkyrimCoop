@@ -43,6 +43,16 @@ function Expand-Zip([string]$Zip, [string]$Destination) {
 	[IO.Compression.ZipFile]::ExtractToDirectory($Zip, $Destination)
 }
 
+# Gives every text file under $Stage CRLF line ends, for players' editors: the repository's are LF. Byte for byte
+# otherwise (the encoding and any byte order mark stay), and a line that ends in CRLF already is left alone.
+function ConvertTo-PlayerText([string]$Stage) {
+	$latin1 = [Text.Encoding]::GetEncoding(28591)  # one char per byte
+	foreach ($file in Get-ChildItem -LiteralPath $Stage -Recurse -File | Where-Object { $_.Extension -in '', '.ini', '.txt', '.md', '.ps1', '.cmd', '.bat' }) {
+		$text = $latin1.GetString([IO.File]::ReadAllBytes($file.FullName))
+		[IO.File]::WriteAllBytes($file.FullName, $latin1.GetBytes(($text -replace "(?<!`r)`n", "`r`n")))
+	}
+}
+
 # What no shipped file may contain: a Windows profile path, or this PC's user name, profile folder or
 # computer name. (Not the git author: xmake.lua puts it in the DLL's version block on purpose.) A
 # short user name or one that is a common word ("dev", "game") can turn up in a binary by chance; the
