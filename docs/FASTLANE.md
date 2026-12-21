@@ -97,6 +97,7 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `3dx` `3dy` `3dz` | where its 3D is drawn |
 | `heading` | angle z in degrees, rounded |
 | `charState` `wantState` | its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and the one Actor::Update asks for |
+| `package` | the type of the package its AI is on (27: the engine's DoNothing, which a stand-in is given) |
 | `airborne` `inJumpState` `fallTime` | in the air or jumping; its graph in a jump; how long it has fallen |
 | `swimming` `inWater` `submerged` `waterZ` `depth` | its swimming bit; in water; how much of it is under; the surface; how deep |
 | `swimTaken` `swimRefused` | a friend's stand-in only: swim starts and stops asked of the engine, and those it did not perform (its animations were not told) |
@@ -121,7 +122,7 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
 | `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
-| `sit` | near a free chair or bench (`coc RiverwoodSleepingGiantInn`) | the stand-in sits (3), gets up by the engine's animation (4, then 0) with no quick stop, and the chair is free after it gets up and after it leaves while seated (`sit marks`) |
+| `sit` | near a free chair or bench (`coc RiverwoodSleepingGiantInn`) | the stand-in sits (3), gets up by the engine's animation (4, then 0) with no quick stop, stays seated as long as its friend does, and the chair is free after it gets up and after it leaves while seated (`sit marks`) |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 

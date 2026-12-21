@@ -1270,6 +1270,7 @@ namespace DevCommands
 		//   fallTime        the controller's +0x244 (Actor::Update reads it to tell a fall into water)
 		//   airborne        charState 1 or 2 (Actor::IsInMidair, +6747F0, ID 37243; SE +5D1620, ID 36259, judges a rider by
 		//                   its mount's state 2 the same way)
+		//   package         the type of the package its AI is on (27: the engine's DoNothing, a stand-in's), none without one
 		//   inJumpState     the graph's bInJumpState (none when its graph has no such variable), which Actor::Dismount
 		//                   (+6AC260; SE +605F70) reads and refuses on
 		//   swimming        the swim bit of its own ActorState (bit 0x400 of ActorState +0x8): SetSwimming (+6AE890, ID 37946;
@@ -1329,6 +1330,9 @@ namespace DevCommands
 			add("airborne", flag(charState == 1 || charState == 2));
 			bool inJump = false;
 			add("inJumpState", a_actor->GetGraphVariableBool("bInJumpState", inJump) ? flag(inJump) : "none");
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
+			const auto package = process ? process->currentPackage.package : nullptr;
+			add("package", package ? std::format("{}", static_cast<int>(std::to_underlying(package->packData.packType.get()))) : "none");
 			const auto state = a_actor->AsActorState();
 			add("swimming", state ? flag(state->IsSwimming()) : "none");
 			const bool loaded = a_actor->Is3DLoaded();
