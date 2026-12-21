@@ -314,7 +314,7 @@ sit_way() {
 
 # sit_npc_way <mover> <watcher> <sit|sleep|lean|work>: a person the mover runs in furniture of that kind
 # st_churn <sitter part>: its ways in and out tried so far (quicks+stalls+stands): unchanged while it is left alone
-st_churn() { echo "$(field quicks "$1")+$(field stalls "$1")+$(field stands "$1")"; }
+st_churn() { local c; c="$(field quicks "$1")+$(field stalls "$1")+$(field stands "$1")"; [[ $c =~ ^[0-9]+\+[0-9]+\+[0-9]+$ ]] && echo "$c"; return 0; }  # empty when one was not read
 # st_rounds_ok <sitter part>: its rounds within SIT_MAX_ROUNDS, and at least one once seated (a seat is a round)
 st_rounds_ok() {
 	local r; r=$(field rounds "$1")
@@ -336,7 +336,7 @@ sit_hold() {
 			st_seated_in "$part" || lost=$((lost + 1))
 		done
 		c1=$(st_churn "$part")
-		if [ "$lost" = 0 ] && [ "$c0" = "$c1" ]; then
+		if [ "$lost" = 0 ] && [ -n "$c0" ] && [ "$c0" = "$c1" ]; then
 			pass "$label: the $w's copy stays in it for ${SIT_HOLD} s, never taken out and put back" "quicks+stalls+stands $c1"
 		else
 			fail "$label: the $w's copy stays in it for ${SIT_HOLD} s, never taken out and put back" "out at $lost of $looks looks; quicks+stalls+stands $c0 -> $c1; $(echo "$part" | cut -c1-200)"
@@ -353,7 +353,7 @@ sit_hold() {
 	c0=$(st_churn "$(st_sitter_npc "$(dc "$w" sit)" "$key")")
 	sleep "$SIT_HOLD_TAIL"
 	part=$(st_sitter_npc "$(dc "$w" sit)" "$key"); c1=$(st_churn "$part")
-	if [ "$c0" = "$c1" ]; then
+	if [ -n "$c0" ] && [ "$c0" = "$c1" ]; then
 		pass "$label: the $w's copy, never put in, has its tries end (no loop in ${SIT_HOLD_TAIL} s)" "quicks+stalls+stands $c1 givenUp=$(field givenUp "$part")"
 	else
 		fail "$label: the $w's copy, never put in, has its tries end (no loop in ${SIT_HOLD_TAIL} s)" "quicks+stalls+stands $c0 -> $c1; $(echo "$part" | cut -c1-200)"
@@ -362,12 +362,16 @@ sit_hold() {
 
 # sit_up_hold <watcher> <NPC key> <label>: 8b. the watcher's copy, up with its person, is not taken out of furniture
 # again and again while its person stands (TLA+ SeatLoop F9)
+_st_up_churn() {  # <sit reply> <NPC key>: its counts; "no row" when the reply has none for it (nothing seats it); empty: not read
+	local part; part=$(st_sitter_npc "$1" "$2")
+	if [ -n "$part" ]; then st_churn "$part"; elif [[ $1 == "ours in="* ]]; then echo "no row"; fi
+}
 sit_up_hold() {
 	local w=$1 key=$2 label=$3 part c0 c1
-	c0=$(st_churn "$(st_sitter_npc "$(dc "$w" sit)" "$key")")
+	c0=$(_st_up_churn "$(dc "$w" sit)" "$key")
 	sleep "$SIT_UP_HOLD"
-	part=$(st_sitter_npc "$(dc "$w" sit)" "$key"); c1=$(st_churn "$part")
-	if [ "$c0" = "$c1" ]; then
+	part=$(dc "$w" sit); c1=$(_st_up_churn "$part" "$key"); part=$(st_sitter_npc "$part" "$key")
+	if [ -n "$c0" ] && [ "$c0" = "$c1" ]; then
 		pass "$label: the $w's copy, up, is not taken out of anything again and again while its person stands (TLA+ SeatLoop F9)" "quicks+stalls+stands $c1"
 	else
 		fail "$label: the $w's copy, up, is not taken out of anything again and again while its person stands (TLA+ SeatLoop F9)" "quicks+stalls+stands $c0 -> $c1 in ${SIT_UP_HOLD} s; $(echo "$part" | cut -c1-200)"
@@ -411,7 +415,7 @@ sit_npc_way() {
 		fail "$label: the $w's copy of the person is in its copy of the furniture (seated=1 inWanted=1)" "$(st_sitter_npc "$(dc "$w" sit)" "$key" | cut -c1-220); $(st_counts "$(dc "$w" sit)")"
 	fi
 	part=$(st_sitter_npc "$(dc "$w" sit)" "$key")
-	if [ "$(field found "$part")" = "$furn" ]; then
+	if [ -n "$furn" ] && [ "$(field found "$part")" = "$furn" ]; then
 		pass "$label: the $w puts it in the same furniture ($furn)" "kind=$(field kind "$part") seatedBy=$(field seatedBy "$part")"
 	else
 		fail "$label: the $w puts it in the same furniture ($furn)" "found=$(field found "$part") lacked=$(field lacked "$part")"
@@ -599,6 +603,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "npc: all of it works, and the copy stays in its seat" "$(fake_npc_sit ok)" "PASS:6 "
 	t "npc: a copy taken out and put back again and again fails the hold" "$(fake_npc_sit churn)" "FAIL:1 PASS:4 "
 	t "npc: a copy put in its seat more than SIT_MAX_ROUNDS times fails (F8)" "$(fake_npc_sit rounds)" "FAIL:1 PASS:5 "
+	t "up: counts, a reply with no row for it, no reply" "$(_st_up_churn "ours in=0 state=0 | sitter npc=0001A001 on=0 quicks=2 stalls=0 stands=1 rounds=0" 0001A001),$(_st_up_churn "ours in=0 state=0" 0001A001),$(_st_up_churn "" 0001A001),$(_st_up_churn "error: timed out" 0001A001)" "2+0+1,no row,,"
 	t "npc: a copy taken out of furniture again and again while its person stands fails (F9)" "$(fake_npc_sit outloop)" "FAIL:1 PASS:5 "
 	t "rounds: within, and one once seated" "$(st_rounds_ok 'sitter npc=1 seated=1 inWanted=1 rounds=3' && echo yes)" yes
 	t "rounds: none once seated fails (a seat is a round)" "$(st_rounds_ok 'sitter npc=1 seated=1 inWanted=1 rounds=0' || echo no)" no

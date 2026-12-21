@@ -234,6 +234,7 @@ jobs_start_checks() {
 	if ! is_num "$refs" || [ "$refs" -eq 0 ]; then
 		warn "host: $q's aliases hold references of the load order to give" "refs=${refs:-?} fills=$(field fills "$h"): nothing for the VM's start to take"
 	else
+		# proof: refs is a number above 0 here
 		if [ "$at" = "$refs" ]; then pass "vm: its start gave every reference the host's aliases hold (atStart=)" "atStart=$at refs=$refs"
 		elif is_num "$at" && is_num "$nl" && [ $((at + nl)) -ge "$refs" ]; then
 			warn "vm: its start gave every reference the host's aliases hold (atStart=)" "atStart=$at of refs=$refs: $nl not loaded in the VM at its start (forced once loaded)"
@@ -537,6 +538,7 @@ _jobs_newer() { [ "$(quests_said "$1" "$2")" -gt "${3:-0}" ]; }
 
 jobs_counts() {
 	local s f; s=$(dc "$1" quests)
+	if [ "$(field runsHeard "$s")" = 0 ]; then say "$1: heard no run of the other's, so its starts are not judged (runsHeard=0)"; return; fi
 	if [ "$(field startFailed "$s")" = 0 ]; then pass "$1: every start for a run took" "startFailed=0"
 	else warn "$1: every start for a run took" "startFailed=$(field startFailed "$s") runsRetried=$(field runsRetried "$s") lastRun=$(field lastRun "$s")"; fi
 	if [ "$(field cannotStart "$s")" = 0 ]; then pass "$1: every run could be started (no alias left only the event fills)" "cannotStart=0"

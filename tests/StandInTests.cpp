@@ -338,6 +338,7 @@ TEST("stand-in rules: a hand's cast steps are known by Skyrim.esm's idle events,
 		{ "", std::nullopt },
 	};
 	for (const auto& [event, play] : cases) {
+		Test::Checked();
 		if (StandInRules::CastPlayOf(event) != play) {
 			Test::Fail(__FILE__, __LINE__, std::format("{} not read as its cast step", event));
 		}
@@ -530,6 +531,7 @@ TEST("stand-in rules: a stand-in's quiver is filled when it runs low, never past
 TEST("stand-in rules: no effect of a stand-in's takes hold on anyone else, of any kind")
 {
 	for (std::int32_t archetype = -1; archetype <= 46; ++archetype) {
+		Test::Checked();
 		if (StandInRules::MagicKept(false, archetype)) {
 			Test::Fail(__FILE__, __LINE__, std::format("an effect of kind {} on another actor is kept", archetype));
 		}

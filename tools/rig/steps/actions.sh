@@ -452,7 +452,7 @@ step_actions() {
 	for w in host vm; do
 		s=$(dc $w actions)
 		expect_eq "$w: the magic target hooks are in (a stand-in's spells take hold nowhere)" "$(field character "$s") $(field player "${s#*magicHooks }")" "1 1"
-		if [ "$(act_field $w damaged)" = 0 ] || [ "$(act_field $w dealt)" = "$(act_field $w undone)" ]; then
+		if [ "$(act_field $w damaged)" = 0 ] || { is_num "$(act_field $w dealt)" && [ "$(act_field $w dealt)" = "$(act_field $w undone)" ]; }; then
 			pass "$w: health its stand-in's blows took here was all given back (its friend's game deals them)" "damaged=$(act_field $w damaged) dealt=$(act_field $w dealt) undone=$(act_field $w undone)"
 		else
 			fail "$w: health its stand-in's blows took here was all given back (its friend's game deals them)" "damaged=$(act_field $w damaged) dealt=$(act_field $w dealt) undone=$(act_field $w undone)"
