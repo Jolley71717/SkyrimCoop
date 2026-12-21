@@ -56,6 +56,7 @@
 #include "steam/SteamProbe.h"
 
 #include <limits>
+#include <map>
 #include <numbers>
 
 namespace DevCommands
@@ -327,6 +328,64 @@ namespace DevCommands
 			return std::format("clear=1 points={} rays={}", a_points.size(), rays.size());
 		}
 
+		// ground around X,Y,Z: what stands about a spot, for naming what held a stand-in there (GroundRules::RaysAround):
+		// around=<things> rays=<n>, then for each thing the nearest place a ray met it (way: degrees, 0 north, 90 east;
+		// ref=none is the land or what belongs to no reference).
+		std::string GroundAround(RE::TESObjectCELL* a_cell, std::string_view a_at)
+		{
+			const auto world = a_cell ? a_cell->GetbhkWorld() : nullptr;
+			if (!world) {
+				return "error: no physics world here";
+			}
+			float at[3]{};
+			for (std::size_t i = 0; i < 3; ++i) {
+				const auto [end, error] = std::from_chars(a_at.data(), a_at.data() + a_at.size(), at[i]);
+				a_at.remove_prefix(static_cast<std::size_t>(end - a_at.data()));
+				if (error != std::errc{} || !std::isfinite(at[i]) || (i < 2 ? !a_at.starts_with(',') : !a_at.empty())) {
+					return "error: usage: ground around X,Y,Z (a place in the world)";
+				}
+				if (i < 2) {
+					a_at.remove_prefix(1);
+				}
+			}
+			struct Met
+			{
+				float       away = 0.0f, up = 0.0f;
+				std::size_t way = 0;
+				bool        actor = false;
+				RE::FormID  base = 0;
+			};
+			const float               scale = RE::bhkWorld::GetWorldScale();
+			std::map<RE::FormID, Met> met;
+			const auto                rays = GroundRules::RaysAround({ at[0], at[1], at[2] });
+			for (const auto& ray : rays) {
+				RE::bhkPickData pick;
+				pick.rayInput.from = RE::hkVector4{ ray.from.x * scale, ray.from.y * scale, ray.from.z * scale, 0.0f };
+				pick.rayInput.to = RE::hkVector4{ ray.to.x * scale, ray.to.y * scale, ray.to.z * scale, 0.0f };
+				pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kCharController);
+				world->PickObject(pick);
+				if (pick.pickFailed) {
+					return "error: the engine turned a pick away (too many this frame)";
+				}
+				if (!pick.rayOutput.HasHit()) {
+					continue;
+				}
+				const auto  ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
+				const auto  base = ref ? ref->GetBaseObject() : nullptr;
+				const Met   one{ pick.rayOutput.hitFraction * GroundRules::AROUND, ray.from.z - at[2], ray.leg, ref && ref->As<RE::Actor>(), base ? base->GetFormID() : 0 };
+				const auto [it, fresh] = met.try_emplace(ref ? ref->GetFormID() : 0, one);
+				if (!fresh && one.away < it->second.away) {
+					it->second = one;
+				}
+			}
+			std::string out = std::format("around={} rays={}", met.size(), rays.size());
+			for (const auto& [ref, one] : met) {
+				out += std::format(" | ref={} base={:08X} actor={} away={:.0f} up={:.0f} way={:.0f}", ref ? std::format("{:08X}", ref) : "none", one.base, one.actor ? 1 : 0, one.away, one.up,
+					static_cast<float>(one.way) * 360.0f / static_cast<float>(GroundRules::AROUND_WAYS));
+			}
+			return out;
+		}
+
 		std::string GroundCommand(std::string_view a_args)
 		{
 			constexpr float       GROUND_STEP = 64.0f;
@@ -339,8 +398,11 @@ namespace DevCommands
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto tes = RE::TES::GetSingleton();
 			const auto cell = player ? player->GetParentCell() : nullptr;
+			if (words.size() == 2 && words[0] == "around") {
+				return GroundAround(cell, words[1]);
+			}
 			if (words.empty()) {
-				return "error: usage: ground [clear] DX,DY [DX,DY...] (offsets from our player)";
+				return "error: usage: ground [clear] DX,DY [DX,DY...] (offsets from our player) | ground around X,Y,Z";
 			}
 			if (!tes || !cell || cell->IsInteriorCell()) {
 				return "error: our player is not outside in the world";

@@ -82,6 +82,7 @@ way. It knows no rocks or trees either. `need clear DX,DY DX,DY` asks the game t
 along the way, for a body's width, on the layer characters collide on). When something solid is met the check FAILs with "the
 ground is not clear" and what it is, and the rest of the step does not run, so a rock can't look like a movement fault.
 Someone standing there is given 30 s to move on. It looks once, before the walk: an animal can still run in later.
+When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it stopped at names what stands about it.
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes

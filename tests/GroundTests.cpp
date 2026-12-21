@@ -60,3 +60,17 @@ TEST("ground clear: the rays follow the land and come in the walk's order, sidew
 	CHECK(GroundRules::RaysOf({}).empty());
 	CHECK(GroundRules::RaysOf({ { 1, 2, 3 } }).size() == 3);  // one point: down on it and its sides
 }
+
+TEST("ground around: a thing on any side of the body is met, and its way is the compass's")
+{
+	const Point at{ 1000, 2000, 50 };
+	const auto  rays = GroundRules::RaysAround(at);
+	CHECK(rays.size() == GroundRules::AROUND_WAYS * 3);
+	CHECK(AnyMeets(rays, { 1060, 1980, 50 }, { 1100, 2020, 200 }));   // east
+	CHECK(AnyMeets(rays, { 980, 1900, 50 }, { 1020, 1940, 80 }));     // south, and low
+	CHECK(!AnyMeets(rays, { 1200, 1980, 50 }, { 1300, 2020, 200 }));  // out of reach
+	const auto& east = rays[GroundRules::AROUND_WAYS / 4 * 3];
+	CHECK(east.leg == GroundRules::AROUND_WAYS / 4);
+	CHECK(std::abs(east.to.x - at.x - GroundRules::AROUND) < 0.01f);
+	CHECK(std::abs(east.to.y - at.y) < 0.01f);
+}

@@ -57,4 +57,21 @@ namespace GroundRules
 		}
 		return rays;
 	}
+
+	// Outwards from a body standing at a_at, for what holds it there (dev `ground around`): each way of AROUND_WAYS, at a
+	// step's height, LOW and HIGH, as far as AROUND. leg is the way: leg * 360 / AROUND_WAYS degrees, 0 north, 90 east.
+	inline constexpr std::size_t AROUND_WAYS = 16;
+	inline constexpr float       AROUND = 120.0f;
+	inline constexpr float       STEP = 20.0f;
+	[[nodiscard]] inline std::vector<Ray> RaysAround(const Point& a_at)
+	{
+		std::vector<Ray> rays;
+		for (std::size_t way = 0; way < AROUND_WAYS; ++way) {
+			const float angle = static_cast<float>(way) * 6.2831853f / static_cast<float>(AROUND_WAYS);
+			for (const float up : { STEP, LOW, HIGH }) {
+				rays.push_back({ { a_at.x, a_at.y, a_at.z + up }, { a_at.x + std::sin(angle) * AROUND, a_at.y + std::cos(angle) * AROUND, a_at.z + up }, way });
+			}
+		}
+		return rays;
+	}
 }
