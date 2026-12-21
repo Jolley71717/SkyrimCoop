@@ -83,6 +83,24 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
 
+## Proposed: `expect trace`
+
+Not in the runner: the lane format is shared with F4Multiplayer, so both projects have to agree on it first.
+
+```
+expect trace <ref> body [seconds] [skip <rule>[, <rule>]]
+expect trace $COPY body 10
+expect trace name:lydia body 10 skip placed on land
+```
+
+The runner samples `describe <ref>` as fast as it answers for that long (10 s unless said), as `expect smooth` does, and
+writes a line a sample: the time, then the fields. It hands the file to the project's checker for `body` (here
+`tools/tla/tracecheck.ps1`), and reads the exit code and the last line: 0 is PASS, 1 is FAIL with that line (the first
+sample not allowed, and why), 2 is FAIL as unreadable. The recording is kept beside the lane's log on a FAIL. The rules
+that could not be judged are printed, never counted as passed. `body` names the table, so another can be added. A project
+with no checker for the name answers SKIP. It only sees what happens while it samples, so the bot must already be doing
+the thing: put it after the `waitfor` that sees the friend move.
+
 ## Gaps
 
 - The bot sends no NPC states, so it cannot move a horse: `ride` checks that the stand-in stays on its horse while the

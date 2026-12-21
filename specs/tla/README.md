@@ -21,10 +21,39 @@ sh specs/tla/runall.sh                           # every model of models.txt, ea
 sh specs/tla/runall.sh SavePath_Ride KillLoot_KeepOut   # only those
 ```
 
-`models.txt` lists every model with its time limit and what it must give: `pass`, or `violates <Invariant>` for a known
-finding (TLC must still find it; one that stops violating means the code or the spec changed, and this README needs
+`models.txt` lists every model with its time limit and what it must give: `pass`, or `violates <Invariant or property>`
+(an invariant, a step property or a liveness property) for a known finding or an old behaviour (TLC must still find it; one that stops violating means the code or the spec changed, and this README needs
 updating with it). A `.cfg` per scenario; where a fix is suggested, a `Fix` model checks the spec with it (`Fixes`
 constant) and must pass.
+
+## Which check catches what
+
+| Kind of fault | Unit test | Spec (TLC) | Trace check | Lint | Fast lane | Two PCs |
+| --- | --- | --- | --- | --- | --- | --- |
+| A rule gives the wrong answer for one input | **yes** | no | no | no | sometimes | sometimes |
+| An order of events nobody thought of (late, lost, a load in between) | only the orders written down | **yes**, within the model | only if it happens in the recording | no | only if the lane plays it | by luck |
+| We and the engine both move a body; a state asked where the engine refuses it | no | **yes**, when the engine's rule is in the spec | **yes**, if a sample shows it | direct writes only | **yes**, if the lane expects it | yes, if someone looks |
+| The engine does something we never read | no | **no** | **yes**, when a field shows it | no | yes, if the lane expects it | **yes** |
+| The code no longer does what the spec says | no | **no** | **yes**, for the fields it judges | no | in part | in part |
+| An engine field or bit written past the engine's function | no | no | its effect | **yes**, for the forms it knows | its effect | its effect |
+| A game call from the wrong thread | no | no | no | no | only where an assert stands and the path runs | the same |
+| What the player sees: a pose, a face, a sound, a stutter | no | no | no | no | movement only (`expect smooth`) | **yes** |
+| Two real games disagreeing (load orders, latency, a third player) | no | orders only | one game's side | no | no: one game and a bot | **yes** |
+
+A spec knows only the engine behaviour written into it. If a row of `BodyTable.tla` is wrong or missing, TLC passes a
+design the game breaks. The trace check is what holds the table against the game, and only for what was recorded.
+
+**Game calls from the wrong thread** have no spec: which thread runs a line is a fact of the code, not an order to
+search. `MainThread::Assert` logs and counts (`offThread=`) but the call goes on, and it finds only what runs. What is
+covered and what is not:
+
+- Asserted: writes in `Conversations`, `DropSync`, `LootSync`, `Pickups`, `QuestRewards`, `QuestSync`, `Traps` and
+  `WorldObjects`.
+- Not asserted, though they change the game: `RemotePlayers`, `NpcSync`, `Riding`, `Furniture`, `CellKeep`, `Water`,
+  `ActorEngine`, `Gear`, `Pairs`, `Knocks`, `Damage`, `Effects`, `Downed`, `Bodies`, `LooseObjects`, `StandInPeace`,
+  `PathTo`, `Reactions`, and `Console::Run` itself.
+- An assert is wrong in an actor's update hook, which may run on a job thread; what is called from there needs its own rule.
+- `tools/lint-engine-direct.sh` has no rule about threads.
 
 ## The specs
 
@@ -36,11 +65,45 @@ constant) and must pass.
 | `DropSave` | One dropped item, two games, the joiner saving and loading: claims (`DropSync` TendClaims), the server's grant (`common/Drops`), `DropSync::Gone` (picked at once, or given back when the copy is gone), TendGrants (JudgeTake), BeforeSave (JudgeTakeAtSave), AfterLoad (copies, grants and claims forgotten; the session's list of what lies there kept) and the server's record reconcile (kDropRecord, `DropStore::Reconcile`). Picking up is taken as one step (the copy is out of the world once ActivateRef +2F11B0 returns, as DropSync's comment says). | `ExactlyOneAtRest`: the item is held by exactly one player or lies in the session. |
 | `NpcBlow` | Who runs an NPC (the server's `NpcBook` claims, kNpcOwners), a player's blow on a copy (kNpcHits routed by `NpcFates::RouteHit`), the runner dealing it (`NpcSync::Hits`, answers before healths), the server passing answers on only from the runner or the one that ran it lately (`RanLately`) and healths only from the runner (`Said`), takeover (`NpcSync::Owners`: health.erase, blows in flight standing; `NpcBook::Claim`'s TAKEOVER_COOLDOWN taken to outlast every message of the last hand-over; its "runner's player fought it lately" refusal is not modelled), release, unanswered hits given back. 2 to 3 games. | `BlowsCount`: at rest the NPC's health is less exactly the blows dealt. `CopiesAgree`: every game shows the runner's health at rest. |
 | `SeatLoop` | One copy's seat (`SitRules::Seat::Step`, run each tick by Furniture): rounds (activate, console at 2 s, 8 s rounds, 5 s gaps, 3 rounds), stalls (6 s), out of furniture (stand, quick, free). Time in 1 s steps. The engine gets it in (+7CCDB0, +7CCEA0), stalls, gets it up; optionally its own AI gets it up or sits it elsewhere. | `ActsBounded`: while its runner's sit does not change, the rule asks the engine for a few acts at most. |
+| `Body` | One copy's body: the engine's part (controller state and wanted state, the graph's jump, the swimming bit, sit state, the furniture's reservation) and ours (who drives, what we ask), with the friend's states late, lost or in bursts, rejoins, saves and leaving. Its steps and time limits are rows of `BodyTable.tla`. | `NoTwoDrivers`, `NotAskedInAir`, `NotAskedInJump`, `LeftSeatIsFree`, `StepsAreTheTables`, `RideEndsByGettingOff`; in the end: `LimitsEnd` (a jump, a swim bit without the swim, a getting in or up ends), `SeatIsDoneOrGivenUp`, `SettlesTogether`. |
+| `QuestReset` | The quests' host-reset barrier: the host's loads, resets owed by each game, their echoes, reports under way, late joiners, a friend's loading screen (messages are heard, `Frame` does nothing). Merging a quest's entries is not modelled, nor the host's 10 s give-up on an echo. | `BookIsOfOneWorld`, `NoWordCrosses`; at rest `ReportsTakenAtRest`, `OneWorldAtRest`. |
 
-Not modelled here: the foe rule of stand-ins (`StandInPeace`: IsFoe, CalmBook, TurnOn) and `QuestSync`. QuestSync does
-not follow the Fallout 4 mod's shape (its server book only grows; a host reset clears it and counts resets owed to the
-others, and a game's reports are dropped while one is owed), so the F4 QuestStage and JoinSync specs do not carry over;
-a spec of the reset barrier is a next step.
+**`Body_Engine` is the design, not the code as it is.** It passes for a body the engine moves in the air, whose horse is
+never moved in a way that ends the ride, and whose seat is let go of by the engine's own function. The `Body_Old` models
+each put one old behaviour back, and TLC must find its fault. Whether a build still has one is for the trace check, a
+lane and the code to say.
+
+Not modelled here: the foe rule of stand-ins (`StandInPeace`: IsFoe, CalmBook, TurnOn).
+
+## The trace check
+
+`tools/tla/tracecheck.ps1` takes a recording of one copy (a time, then `describe`'s fields, a line a sample) and says
+whether its body did only what `BodyTable.tla` allows, naming the first sample that is not. The Body spec EXTENDS that
+module and the check parses the same file, so there is one table and nothing to keep equal. It needs no build.
+
+```
+tools\tla\tracecheck.ps1 samples.txt              # exit 0 allowed, 1 not allowed, 2 can't be read
+tools\tla\tracecheck.ps1 samples.txt -All         # every step not allowed, not only the first
+tools\tla\tracecheck.ps1 samples.txt -Skip 'placed on land'
+tools\tla\tracecheck-selftest.ps1                 # its own tests, run by tla.yml
+```
+
+`samples/jump_placed.txt` is a real recording of the jump fault. The check rejects it at 04.580, the first sample where
+the copy is lifted with its controller on the ground. The engine's own fall and landing before that are allowed. The other
+sequences in the selftest are made up.
+
+Limits:
+
+- It judges only the fields in the recording, and names the rules it could not judge. That recording has no swimming, sit
+  or mounted fields.
+- Between two samples it asks only whether the table's steps can get there in time. Something shorter than the gap between
+  samples can be missed, and two one-frame snaps in two samples running look like one long placing.
+- `describe` does not show a rider's getting-on flag or a furniture's reservation, so a seat left reserved is not
+  judged. Two more fields would do it (proposed: `gettingOnOff`, `reserved`).
+- NPC copies are placed by us every frame: skip `placed on land` for them.
+- The 1.5 s a jump may stay in the graph after landing is chosen, not measured.
+
+How a lane would call it is proposed in `docs/FASTLANE.md`.
 
 ## Results
 
@@ -76,10 +139,22 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 | SeatLoop_FixEject | pass | 4,429 |
 | SeatLoop_AIPick | violates ActsBounded (F9) | about 30 steps |
 | SeatLoop_FixAIPick | pass | 116 |
+| Body_Engine | pass | 52,634 |
+| Body_OldJump | violates NoTwoDrivers (placed in the air each frame) | 7 steps |
+| Body_OldLand | violates JumpEnds (a landing the graph turns away) | 12 steps |
+| Body_OldSwim | violates SwimIsTheEngines (the bit written by hand) | 7 steps |
+| Body_OldMount | violates NotAskedInJump (a mount asked in a jump) | 9 steps |
+| Body_OldRejoin | violates NotAskedInAir (made again in the saddle, asked as it falls) | 8 steps |
+| Body_OldCell | violates RideEndsByGettingOff (the ridden horse moved by the engine's move) | 6 steps |
+| Body_OldSeat | violates LeftSeatIsFree (the sit state written by hand) | 5 steps |
+| QuestReset_Calm | pass | 7,410 |
+| QuestReset_NoBarrier | violates BookIsOfOneWorld (before the barrier) | 6 steps |
+| QuestReset_TwoLoads | violates ReportsTakenAtRest (F11) | 17 steps |
+| QuestReset_FixTwoLoads | pass | 106,667 |
 
 ## Findings
 
-Each is a hypothesis until reproduced in two games. Rig recipes follow the rig's rules: no teleport or injected
+Each is a hypothesis until reproduced in two games. F11's fix is not in the code yet. Rig recipes follow the rig's rules: no teleport or injected
 movement; the host saves or loads only in a step about saving, with its saves backed up and restored byte for byte.
 
 | # | Spec, model | What the code allowed | Fix (in the code; its `Fix` model passes) |
@@ -94,6 +169,7 @@ movement; the host saves or loads only in a step about saving, with its saves ba
 | F8 | SeatLoop, `SeatLoop_Eject` | A copy that its own AI gets up while its runner sits is put back without end (seated resets its rounds). | Rounds start over only when the runner's sit changes. |
 | F9 | SeatLoop, `SeatLoop_AIPick` | A copy whose own AI keeps sitting it in other furniture while its runner stands is taken out without end. | Keep the out tries and the let-go while the runner stands. |
 | F10 | DropSave, `DropSave_Load` | A grant of a claim sent just before a load is picked up after the load, while the load's record lays the item out again: a dupe. | A claim carries the world's number (one more at each load), echoed by the grant; pick up only on a grant answering a claim made since the last load. |
+| F11 | QuestReset, `QuestReset_TwoLoads` | Two host loads heard in one loading screen of a friend's are answered once: the server drops that friend's quest reports from then on. | Not in the code yet: answer each reset heard. |
 
 ### F1: a stand-in in a ride is saved on its run-time base
 
@@ -271,6 +347,20 @@ up only on a grant answering a claim made since the last load, and lets any othe
 back (the load's record settles it); counted as `staleGrants`. No claim is sent while the load's record is due.
 
 Rig check: `drops` (the joiner takes and loads at once; it does not hold the item and the item still lies there).
+
+### F11: a friend's quest reports dropped after two host loads
+
+Events (QuestReset_TwoLoads): the host loads twice while a friend is on a loading screen. The server counts two resets
+owed by the friend (`questResetsOwed`). The friend hears both, but its `Frame` does nothing until it is in the world, and
+`resetSeen` is a flag: it answers with one kQuestResetSeen. The server still counts one owed, so it drops every quest
+report (and quest reward) of that friend until it joins again. Nothing tells the players.
+
+Rig recipe: two games, the host's saves backed up. The friend starts a load; while its loading screen is up the host
+loads two saves, one after the other. Once both are in the world the friend finishes a quest stage: the host does not get
+it. Restore the saves byte for byte.
+
+Fix (QuestReset_FixTwoLoads passes; not in the code yet): `resetSeen` counts the resets heard, and the next frame sends
+one kQuestResetSeen for each.
 
 ## Other results
 
