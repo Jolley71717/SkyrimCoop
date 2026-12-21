@@ -12,12 +12,7 @@ src/game/Downed.cpp|graph|const bool taken = standIn->NotifyAnimationGraph(RE::B
 src/game/DropSync.cpp|placement|ref->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, a_item.angle });
 src/game/DropSync.cpp|placement|ref->SetPosition(RE::NiPoint3{ a_item.x, a_item.y, a_item.z });
 src/game/Effects.cpp|form-flags|spell->data.flags.set(RE::SpellItem::SpellFlag::kNoAbsorb);
-src/game/Furniture.cpp|actor-state|actorState->actorState1.sitSleepState = RE::SIT_SLEEP_STATE::kNormal;
-src/game/Furniture.cpp|actor-state|actorState->actorState1.sitSleepState = static_cast<RE::SIT_SLEEP_STATE>(std::to_underlying(*to));
 src/game/Furniture.cpp|graph|a_actor->NotifyAnimationGraph(defaultState);
-src/game/Furniture.cpp|quick|a_actor->StopInteractingQuick(true);
-src/game/Furniture.cpp|quick|a_actor->StopInteractingQuick(true);
-src/game/Furniture.cpp|quick|actor->StopInteractingQuick(true);
 src/game/Furniture.cpp|quick|actor->StopInteractingQuick(true);
 src/game/Furniture.cpp|quick|actor->StopInteractingQuick(true);
 src/game/LooseObjects.cpp|placement|a_ref->SetAngle(RE::NiPoint3{ angles.x, angles.y, angles.z });

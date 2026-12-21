@@ -621,7 +621,25 @@ TEST("sit seat: one stalled getting in is taken out and its round ends; one in o
 		// Getting up by itself while its friend is still in: it waits to be up, then the rounds put it back.
 		SitRules::Seat seat;
 		CHECK(seat.Step({ .wanted = true, .ready = true, .state = State::kWantToStand, .inWanted = true }, t) == Act::kNone);
+		CHECK(seat.Assist());  // the engine's update brings it up, as one of ours
 		CHECK(seat.Step({ .wanted = true, .ready = true }, t + 1s) == Act::kActivate);
+	}
+	{
+		// The same, hit in its seat and never up: out at once after STAND_WAIT, never half-way up in the seat for good.
+		SitRules::Seat            seat;
+		const SitRules::SeatFacts rising{ .wanted = true, .ready = true, .state = State::kWantToStand, .inWanted = true };
+		CHECK(seat.Step({ .wanted = true, .ready = true, .state = State::kIsSitting, .inWanted = true }, t) == Act::kNone);
+		CHECK(seat.Step(rising, t + 1s) == Act::kNone);
+		CHECK(seat.Step(rising, t + 1s + SitRules::STAND_WAIT - 1ms) == Act::kNone);
+		CHECK(seat.Assist());
+		CHECK(seat.Step(rising, t + 1s + SitRules::STAND_WAIT) == Act::kQuick);
+		CHECK(!seat.Assist());
+		CHECK(seat.Step(rising, t + 1s + SitRules::STAND_WAIT + 500ms) == Act::kNone);  // at most once a second
+		CHECK(seat.Step(rising, t + 1s + SitRules::STAND_WAIT + SitRules::QUICK_EVERY) == Act::kQuick);
+		// Seated again, a second hit: its time starts over.
+		CHECK(seat.Step({ .wanted = true, .ready = true, .state = State::kIsSitting, .inWanted = true }, t + 20s) == Act::kNone);
+		CHECK(seat.Step(rising, t + 21s) == Act::kNone);
+		CHECK(seat.Assist());
 	}
 }
 
@@ -882,19 +900,27 @@ TEST("sit find: a cell is walked for furniture at most once a second; a station 
 	CHECK(SitRules::HOLD_RADIUS > SitRules::MATCH_RADIUS);
 }
 
-TEST("sit stand: the getting up is written from in it only, want-to-wake from a bed; the engine's update runs from the stand")
+TEST("sit normal: the process's setter frees the furniture while it has a middle-high process; the actor state's own otherwise")
+{
+	CHECK(SitRules::ProcessSets(true, true));
+	CHECK(!SitRules::ProcessSets(true, false));
+	CHECK(!SitRules::ProcessSets(false, false));
+	CHECK(SitRules::STAND_WAIT > 3400ms);  // a bench's getting up, seen in the game, is not cut off
+}
+
+TEST("sit stand: the getting up is started from in it only, want-to-wake from a bed; the engine's update runs from the stand")
 {
 	CHECK(SitRules::StandState(State::kIsSitting) == State::kWantToStand);
 	CHECK(SitRules::StandState(State::kIsSleeping) == State::kWantToWake);
 	for (const auto state : { State::kNormal, State::kWantToSit, State::kWaitingForSitAnim, State::kWantToStand, State::kWantToSleep, State::kWaitingForSleepAnim,
 			 State::kWantToWake }) {
-		CHECK(!SitRules::StandState(state));  // getting in, getting up already, or up: nothing written over it
+		CHECK(!SitRules::StandState(state));  // getting in, getting up already, or up: nothing started over it
 	}
 	const auto     t = Steady::now();
 	SitRules::Seat seat;
 	CHECK(seat.Step({ .wanted = true, .ready = true, .state = State::kIsSitting, .inWanted = true }, t) == Act::kNone);
 	CHECK(seat.Step({ .wanted = false, .state = State::kIsSitting, .inWanted = true }, t + 1s) == Act::kStand);
-	CHECK(seat.Assist());  // the stand is written in its update, which runs in full from that frame
+	CHECK(seat.Assist());  // the stand is started in its update, which runs in full from that frame
 	CHECK(seat.Step({ .wanted = false, .state = State::kWantToStand, .inWanted = true }, t + 1100ms) == Act::kNone);
 	CHECK(seat.Assist());
 }

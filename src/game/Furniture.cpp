@@ -89,9 +89,9 @@ namespace Furniture
 		Counts                     counts;
 		std::atomic<std::uint64_t> eventsKept{ 0 };     // graph events of ours not sent: the engine's furniture play
 		std::atomic<std::uint64_t> assistFrames{ 0 };   // updates the engine ran in full for an actor getting in or up
-		std::atomic<std::uint64_t> standsWritten{ 0 };  // stands written in the actor's own update (kStand)
+		std::atomic<std::uint64_t> standsWritten{ 0 };  // stands started in the actor's own update (kStand)
 		std::atomic<std::uint64_t> freesWritten{ 0 };   // actors let go of in their own update (kFree)
-		std::atomic<std::uint64_t> freesForced{ 0 };    // of those, the sit state still not normal after the engine's quick stop
+		std::atomic<std::uint64_t> freesForced{ 0 };    // of those, still in it after the engine's quick stop
 
 		std::string KeyText(const Key& a_key)
 		{
@@ -449,7 +449,7 @@ namespace Furniture
 				++counts.stands;
 				logs::info("Furniture: {} gets up from {:08X}", RiderText(a_rider), a_wanted.occupies);
 				{
-					// Written in its own update (BeforeUpdate), on the thread that updates it: never from here.
+					// Started in its own update (BeforeUpdate), on the thread that updates it: never from here.
 					std::scoped_lock l{ setLock };
 					standIds.insert(id);
 					Published();
@@ -494,10 +494,51 @@ namespace Furniture
 				a_wanted.seat.Assist());
 		}
 
-		// An actor let go of (SitRules::Act::kFree), in its own update on the thread that updates it: the engine's quick
-		// stop once more (+6D2A40: from the tick it may have met the actor's update writing the same word), then, if its sit
-		// state is still not normal, that state set to normal as ActorState::SetSitSleepState does (+6C2CC0, Actor's
-		// ActorState vtable slot 0x14: bits 14-17 of the first state word, nothing else), and its graph back to its default
+		// An actor's sit state made normal as the engine's own exit handler does it (+7CD1F0; SE +721590): through its
+		// process's setter while it has a middle-high process (+7246A0: state 0 sends the furniture's exit event, frees the
+		// marker and the furniture named, and writes the state), else through ActorState's own setter alone (+6C2CC0, vtable
+		// slot 0x14; SE the same slot). The setter frees the furniture only from a sit state and with a character controller
+		// (+7246A0's +71FEC0 is behind both), so furniture still named after it is let go of by +71FEC0 itself, the step
+		// +6D2A40 takes right after the setter: it gives the marker back (+2FF270) and clears the process's furniture.
+		void SitStateNormal(RE::Actor* a_actor)
+		{
+			const auto actorState = a_actor->AsActorState();
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
+			if (!SitRules::ProcessSets(process != nullptr, process && process->middleHigh)) {
+				actorState->DoSetSitSleepState(RE::SIT_SLEEP_STATE::kNormal);
+				return;
+			}
+			using SetState = void (*)(RE::AIProcess*, RE::Actor*, RE::SIT_SLEEP_STATE, const RE::ObjectRefHandle*, std::uint32_t);
+			static REL::Relocation<SetState> setState{ REL::RelocationID(38871, 39912) };  // +7246A0; SE +67E450
+			using LeaveFurniture = void (*)(RE::AIProcess*, RE::Actor*);
+			static REL::Relocation<LeaveFurniture> leaveFurniture{ REL::RelocationID(38773, 39798) };  // +71FEC0; SE +679C10
+			const RE::ObjectRefHandle none;
+			setState(process, a_actor, RE::SIT_SLEEP_STATE::kNormal, &none, static_cast<std::uint32_t>(-1));
+			if (OccupiedBy(a_actor)) {
+				leaveFurniture(process, a_actor);
+			}
+		}
+
+		// Out of its furniture now, the furniture free for others: the engine's quick stop (+6D2A40), then, when that left
+		// it in (an interaction on it: +6D2A40 ends only that, +78CCE0), what the quick stop would have done. Never one on a
+		// mount: OccupiedBy and StateOf say none of it. True when the quick stop alone did not do it.
+		bool OutNow(RE::Actor* a_actor)
+		{
+			const auto in = [&] { return OccupiedBy(a_actor) || StateOf(a_actor) != SitState::kNormal; };
+			if (!in()) {
+				return false;
+			}
+			// engine-direct: the engine's own way out at once, as its Disable +2F2D70 and death +6A9E50 take an actor out, +6D2A40
+			a_actor->StopInteractingQuick(true);
+			if (!in()) {
+				return false;
+			}
+			SitStateNormal(a_actor);
+			return true;
+		}
+
+		// An actor let go of (SitRules::Act::kFree), in its own update on the thread that updates it: out now (OutNow: from
+		// the tick the quick stop may have met the actor's update writing the same word), and its graph back to its default
 		// state (the event the engine's furniture play leaves it waiting in otherwise), so it walks where it is placed.
 		void FreeHere(RE::Actor* a_actor)
 		{
@@ -505,11 +546,7 @@ namespace Furniture
 			if (!actorState || a_actor->IsOnMount() || GettingOnOrOffMount(a_actor)) {
 				return;
 			}
-			if (OccupiedBy(a_actor) || actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) {
-				a_actor->StopInteractingQuick(true);
-			}
-			if (actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal) {
-				actorState->actorState1.sitSleepState = RE::SIT_SLEEP_STATE::kNormal;
+			if (OutNow(a_actor)) {
 				freesForced.fetch_add(1, std::memory_order_relaxed);
 			}
 			static const RE::BSFixedString defaultState{ "IdleForceDefaultState" };
@@ -738,8 +775,8 @@ namespace Furniture
 	{
 		for (const auto& [rider, want] : wanted) {
 			const auto actor = ActorFor(rider);
-			if (actor && (OccupiedBy(actor.get()) || StateOf(actor.get()) != SitState::kNormal)) {
-				actor->StopInteractingQuick(true);
+			if (actor) {
+				OutNow(actor.get());
 			}
 		}
 		wanted.clear();
@@ -779,7 +816,7 @@ namespace Furniture
 			return;
 		}
 		if (OccupiedBy(a_actor) || StateOf(a_actor) != SitState::kNormal) {
-			a_actor->StopInteractingQuick(true);
+			OutNow(a_actor);
 			++counts.releases;
 		}
 		std::scoped_lock l{ setLock };
@@ -815,8 +852,12 @@ namespace Furniture
 			return;
 		}
 		const auto now = SitRules::StateOf(static_cast<std::uint32_t>(std::to_underlying(actorState->GetSitSleepState())));
-		if (const auto to = SitRules::StandState(now)) {
-			actorState->actorState1.sitSleepState = static_cast<RE::SIT_SLEEP_STATE>(std::to_underlying(*to));
+		if (SitRules::StandState(now)) {
+			// The engine's animated getting up, as it gets up a seated NPC that is attacked (+6CCC50): the state StandState
+			// names, through the process's setter (+7246A0, which also starts its 15 s limit), then the furniture's exit
+			// action, whose end event makes the state normal and frees the furniture (+7CD1F0).
+			// engine-direct: false is the animated way out, not the quick one, +6D2A40
+			a_actor->StopInteractingQuick(false);
 			standsWritten.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
