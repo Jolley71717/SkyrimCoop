@@ -349,8 +349,14 @@ namespace WorldClock
 			if (ask.release) {
 				logs::info("Clock: our player's weather magic {:08X} ended: player {} is told to let it go", step.weather, heard->playerId);
 			} else {
-				logs::info("Clock: our player's magic made the weather {:08X} ({}): asked of player {}, whose sky is the session's", step.weather,
-					step.held ? "held until it ends" : "not held", heard->playerId);
+				// the sky's own weathers with it: a weather not held that is the one before the owner's (last) or the climate's
+				// (default) may be the sky going back once our pin was let go, not the magic's
+				const auto sky = RE::Sky::GetSingleton();
+				const auto idOf = [](const RE::TESWeather* a_w) { return a_w ? a_w->GetFormID() : 0u; };
+				logs::info("Clock: our player's magic made the weather {:08X} ({}): asked of player {}, whose sky is the session's (the sky's last {:08X}, "
+						   "default {:08X}, override {:08X})",
+					step.weather, step.held ? "held until it ends" : "not held", heard->playerId, sky ? idOf(sky->lastWeather) : 0u,
+					sky ? idOf(sky->defaultWeather) : 0u, sky ? idOf(sky->overrideWeather) : 0u);
 			}
 		}
 
