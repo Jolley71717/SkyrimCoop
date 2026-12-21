@@ -339,6 +339,10 @@ peace_foe() {
 		peace_creature_undo "$g" "$wid"; pc_health_back "$o"; return
 	fi
 	cid=$(pc_new_wolf "$o" "$ob")
+	# The copy is given the wolf's health too (set-up): a hit the striker's game judges a killing one is applied as a kill
+	# (gate030y: its copy at base health died to a 38-point Firebolt, and the runner took 3022 of 3022), so the wolf died
+	# at the first cast and could never turn.
+	dc "$o" "console $cid.modav health $PEACE_WOLF_HEALTH" >/dev/null
 	d0=$(field dupes "$(dc "$o" playerhits)")
 	# The console's Cast takes the source as its third word (instant: the caster a script's Spell.Cast uses); without it
 	# the compiler turns the command away ("Missing parameter", clock.sh step 7) and nothing is cast. The rig cast
