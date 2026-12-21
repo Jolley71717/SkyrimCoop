@@ -143,10 +143,12 @@ function Test-Line([string[]]$t) {
 			if ($n -eq 4 -and $t[1] -eq 'log' -and $t[2] -match $SOURCE_RE) { return '' }
 			if (($n -eq 6 -or $n -eq 7) -and $t[1] -eq 'engine' -and $t[2] -match $AIM_RE -and $t[3] -match '^[A-Za-z0-9_]+$' -and $t[4] -match '^(==|!=|<|<=|>|>=|~)$' -and ($n -eq 6 -or $t[6] -match '^[0-9]+$')) { return '' }
 			if (($n -eq 4 -or $n -eq 5) -and $t[1] -eq 'smooth' -and $t[2] -match $AIM_RE -and $t[3] -match '^[0-9]+(\.[0-9]+)?$' -and ($n -eq 4 -or $t[4] -match '^[0-9]+$')) { return '' }
+			if ($n -ge 5 -and $t[1] -eq 'passes' -and $t[2] -match $AIM_RE -and $t[3] -match '^[A-Za-z0-9_]+$' -and $t[4] -match '^[^,]+(,[^,]+)+$' -and ($n -eq 5 -or $t[5] -match '^[0-9]+$') -and
+				-not ($t | Select-Object -Skip 6 | Where-Object { $_ -notmatch '^[A-Za-z0-9_]+=\S+$' })) { return '' }
 			if ($n -eq 4 -and $t[1] -eq 'exit' -and $t[2] -match '^bot:[A-Za-z0-9_-]+$' -and $t[3] -match '^[0-9]+$') { return '' }
 			if ($n -eq 4 -and $t[1] -match $SOURCE_RE -and ($t[2] -eq 'has' -or $t[2] -eq 'none')) { return '' }
 			if ($n -eq 6 -and $t[1] -match $SOURCE_RE -and $t[2] -eq 'count' -and $t[4] -match '^(==|!=|<|<=|>|>=)$' -and $t[5] -match '^[0-9]+$') { return '' }
-			return 'expect wants reply <regex>, log <source> <regex>, engine <ref> <field> <op> <value> [seconds], smooth <ref> <max jitter> [seconds], exit bot:<name> <code>, or <source> has|none <regex>, or <source> count <regex> <op> <n>'
+			return 'expect wants reply <regex>, log <source> <regex>, engine <ref> <field> <op> <value> [seconds], smooth <ref> <max jitter> [seconds], passes <ref> <field> <v1,v2,...> [seconds] [<field>=<value>...], exit bot:<name> <code>, or <source> has|none <regex>, or <source> count <regex> <op> <n>'
 		}
 		default { return "unknown directive '$($t[0])'" }
 	}
@@ -517,7 +519,7 @@ try {
 		$text = $t -join ' '
 		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; continue }
 		$proof = Get-LineProof ([string[]]$line.Words); $passes = $counts.PASS; $failures = $counts.FAIL
-		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth')
+		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
 		if ($t[0] -eq 'expect' -and $t[1] -eq 'rules') { $needsGame = $true }
 		if ($needsGame -and -not $gameUp) {
 			if ($t[0] -eq 'need') { Say 'SKIP' "step $step" 'no game: the rest of the step needs one'; $stopped = 'no game'; continue }
@@ -671,6 +673,36 @@ try {
 					elseif ($code -ne 0) { Say 'FAIL' $what "not judged: $last ($kept)" }
 					elseif ($over -gt 0.5) { Say 'FAIL' $what "too sparse to judge: no sample for the last $([int]($over * 1000)) ms: $(if ($lost.Length -gt 160) { $lost.Substring(0, 160) } else { $lost }) ($kept)" }
 					else { Say 'PASS' $what "$n samples in $($rule.Seconds) s$(if ($rule.Skip.Count) { "; SKIPPED: $($rule.Skip -join ', ')" })$(if ($last -match 'notJudged=(.+)$' -and $Matches[1] -ne 'none') { "; not judged: $($Matches[1])" })" }
+				} elseif ($t[1] -eq 'passes') {
+					# The engine's own state going through these values, each right after the one before, read as fast as the dev
+					# channel answers (about once a frame). It begins as the first value turns into the second (waited for, up to
+					# [seconds]); from there any other value, or one of the <field>=<value> that is not so in any reading up to the
+					# last value, fails it.
+					$ref = $t[2]; $field = $t[3]; $want = $t[4] -split ','
+					$until = (Get-Date).AddSeconds($(if ($t.Count -gt 5) { [int]$t[5] } else { 10 }))
+					$held = @($t | Select-Object -Skip 6)
+					$what = Name-Of $line "passes $ref $field $($t[4])"
+					$at = -1; $reads = 0; $why = ''; $seen = ''
+					while (-not $why -and $at -lt $want.Count - 1 -and (Get-Date) -lt $until) {
+						$got = Dev "describe $ref"; $lastReply = $got
+						if ($got -like 'error*') { $why = $got; break }
+						$have = Field $got $field
+						if ($at -le 0) {
+							if ($have -eq $want[0]) { $at = 0; continue }
+							if ($at -lt 0) { continue }
+						}
+						$reads++
+						if ($have -ne $want[$at]) {
+							if ($have -ne $want[$at + 1]) { $why = "$field went from $($want[$at]) to $have, not $($want[$at + 1])"; break }
+							$at++
+						}
+						foreach ($h in $held) {
+							$k, $v = $h -split '=', 2
+							if ((Field $got $k) -ne $v) { $why = "$k=$(Field $got $k), not $v, at $field=$have"; break }
+						}
+					}
+					if (-not $why -and $at -lt $want.Count - 1) { $why = "in time $field only got to $(if ($at -lt 0) { "no $($want[0])" } else { $want[$at] })" }
+					if ($why) { Say 'FAIL' $what $why } else { Say 'PASS' $what "$field $($want -join ' then '), $reads readings$(if ($held) { ", $($held -join ' ') in each" })" }
 				} elseif ($t[1] -eq 'smooth') {
 					# How smoothly the reference's 3D moves, from where the engine draws it (describe's 3dx 3dy) read as fast as
 					# the dev channel answers over [seconds] (default 3). Its jitter is the farthest one reading went back

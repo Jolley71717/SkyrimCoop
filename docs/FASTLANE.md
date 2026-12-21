@@ -69,6 +69,7 @@ bot's flag left out, before it counts.
 | `expect engine <ref> <field> ...` | `describe <ref>`: one `key=value` word a field |
 | `expect smooth <ref> ...` | `describe <ref>` as fast as it answers, its `3dx` `3dy` |
 | `expect rules <ref> <table> ...` | `describe <ref>` as fast as it answers, all its fields ([below](#expect-rules-a-bodys-states-against-a-table)) |
+| `expect passes <ref> <field> <v1,v2,...> [seconds] [<field>=<value> ...]` | `describe <ref>` as fast as it answers (about once a frame): the field goes through these values, each right after the one before, with the other fields so in every reading on the way |
 | `aim <ref> [tries]` | `lookat <ref> aim` (the virtual pad turns the view), then `pickinfo <ref>` until its `target=` is the ref; `lookat stop` after |
 | `press <ref> <command...>` | `pickinfo <ref>`: the command only when the crosshair is on the ref |
 | the game's log | `log path` once, `log flush` before each read |
@@ -103,7 +104,7 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 |---|---|---|
 | `smoke` | anywhere | the bot, the server and the game see each other join and leave; the stand-in drawn |
 | `walk` | outdoors, 2000 units clear north and east (`cow Tamriel -4 -6` is open plain) | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
-| `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
+| `jump` | outdoors, flat | a walking friend jumping every 3 s: `charState` 0, 1, 2, 0 with `driver=engine` all the way (`expect passes`), `inJumpState=0` within 2 s of the landing, `health=100` |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
 

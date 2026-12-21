@@ -48,6 +48,6 @@ namespace ActorEngine
 	void NotePlaced(const RE::Actor* a_actor);
 	[[nodiscard]] Driven DrivenOf(const RE::Actor* a_actor);
 
-	// Developer channel: "moveEngine=on engSteps=.. engSnaps=.. engLastSnap=.. engWorst=.." (words of `standins`).
+	// Developer channel: "moveEngine=on engSteps=.. engSnaps=.. engLastSnap=.. engWorst=.. engLandings=.." (words of `standins`).
 	[[nodiscard]] std::string Describe();
 }

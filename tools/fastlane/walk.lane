@@ -24,9 +24,9 @@ expect engine $COPY driver == engine 5 -- walking, the engine moves it (not plac
 expect engine $COPY charState == 0 5 -- on the ground (engine state)
 expect rules $COPY body 4 -- its body only does what the Body spec allows (specs/tla/BodyTable.tla)
 expect smooth $COPY 8 4 -- no hitch back along its way of more than 8 units over 4 s
+expect engine $COPY inJumpState == 0 -- not in a jump it did not make
 expect exit bot:walk 0 -- the bot ended well
 expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path
-expect game none '(is|was) still in a jump on the ground' -- never stuck in a jump it did not make
 wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
 
 step run
@@ -40,9 +40,9 @@ set COPY 'describe standin' 'id=([0-9A-F]{8})'
 expect engine $COPY driver == engine 5 -- running, the engine moves it
 expect rules $COPY body 3 -- its body only does what the Body spec allows
 expect smooth $COPY 12 4 -- no hitch back of more than 12 units
+expect engine $COPY inJumpState == 0 -- not in a jump it did not make
 expect exit bot:run 0
 expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path
-expect game none '(is|was) still in a jump on the ground' -- never stuck in a jump it did not make
 wait until game 'Players: player [0-9]+ left' 10
 
 step strafe
@@ -57,9 +57,9 @@ expect engine $COPY driver == engine 5 -- strafing, the engine moves it
 expect rules $COPY body 4 -- its body only does what the Body spec allows
 expect engine $COPY heading ~ '^(1?[0-9]|3[4-5][0-9]|360)$' 5 -- facing north the while, 20 degrees either way (its heading, not the way it goes)
 expect smooth $COPY 8 4 -- no hitch back along the way it goes
+expect engine $COPY inJumpState == 0 -- not in a jump it did not make
 expect exit bot:strafe 0
 expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path
-expect game none '(is|was) still in a jump on the ground' -- never stuck in a jump it did not make
 wait until game 'Players: player [0-9]+ left' 10
 
 step sprint
@@ -72,9 +72,9 @@ wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 expect engine $COPY driver == engine 5 -- sprinting, the engine moves it
 expect smooth $COPY 16 4 -- no hitch back of more than 16 units
+expect engine $COPY inJumpState == 0 -- not in a jump it did not make
 expect exit bot:sprint 0
 expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path
-expect game none '(is|was) still in a jump on the ground' -- never stuck in a jump it did not make
 wait until game 'Players: player [0-9]+ left' 10
 
 step sneak
@@ -87,7 +87,7 @@ wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 expect engine $COPY driver == engine 5 -- sneaking, the engine moves it
 expect smooth $COPY 6 4 -- no hitch back of more than 6 units
+expect engine $COPY inJumpState == 0 -- not in a jump it did not make
 expect exit bot:sneak 0
 expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path
-expect game none '(is|was) still in a jump on the ground' -- never stuck in a jump it did not make
 wait until game 'Players: player [0-9]+ left' 10
