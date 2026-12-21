@@ -556,6 +556,15 @@ sh_away() {
 		printf "%.0f %.0f\n", p[1] + dx / d * r, p[2] + dy / d * r }'
 }
 
+# sh_away_turned <from x y z> <at x y z> <distance> <degrees>: sh_away's point with its way turned that many degrees
+# (counter-clockwise, seen from above), measured from <at>: a second way out when the first is blocked
+sh_away_turned() {
+	awk -v a="$1" -v b="$2" -v r="$3" -v t="$4" 'BEGIN { split(a, p, " "); split(b, q, " "); dx = q[1] - p[1]; dy = q[2] - p[2]
+		d = sqrt(dx * dx + dy * dy); if (d < 1) { dx = 1; dy = 0; d = 1 }
+		c = cos(t * 3.14159265 / 180); s = sin(t * 3.14159265 / 180); ux = (dx * c - dy * s) / d; uy = (dx * s + dy * c) / d
+		printf "%.0f %.0f\n", p[1] + ux * r, p[2] + uy * r }'
+}
+
 # sh_clear <runner> <label>: the runner's player walks SHOTS_CLEAR u away from its stand-in of the watcher's player (the
 # NPCs' target) with its virtual pad; false (a rig fault) when it has no place or ends nearer than SHOTS_CLEAR_MIN
 sh_clear() {
@@ -565,13 +574,22 @@ sh_clear() {
 		rig_fault state "$label" "no place for the $m's player ('$me') or its stand-in ('$at')"
 		return 1
 	fi
-	read -r tx ty <<<"$(sh_away "$at" "$me" "$SHOTS_CLEAR")"
 	dc "$m" "lookat stop" >/dev/null
-	r=$(dc "$m" "walkto $tx $ty 1 60 30")
-	[[ $r == walking* ]] || { rig_fault input "$label" "the $m's walkto refused: $r"; return 1; }
-	for ((k = 0; k < 30; k++)); do [[ $(dc "$m" walkto) == "not walking"* ]] && break; sleep 1; done
-	still "$m"
-	d=$(dist2 "$(pos_of "$m")" "$(standin_at "$m")")
+	# straight away from it first; a walk that ends short (the f177b9c run's stopped at 569 u: something in the way) tries
+	# again a quarter turn to the left of that way, then to the right, from where it stopped (said)
+	local turn
+	for turn in 0 90 -90; do
+		me=$(pos_of "$m"); at=$(standin_at "$m")
+		[ -n "$me" ] && [ -n "$at" ] || break
+		read -r tx ty <<<"$(sh_away_turned "$at" "$me" "$SHOTS_CLEAR" "$turn")"
+		[ "$turn" = 0 ] || say "$label: ended ${d:-?} u from it: walks away again, turned $turn degrees, to ($tx,$ty)"
+		r=$(dc "$m" "walkto $tx $ty 1 60 30")
+		[[ $r == walking* ]] || { rig_fault input "$label" "the $m's walkto refused: $r"; return 1; }
+		for ((k = 0; k < 30; k++)); do [[ $(dc "$m" walkto) == "not walking"* ]] && break; sleep 1; done
+		still "$m"
+		d=$(dist2 "$(pos_of "$m")" "$(standin_at "$m")")
+		is_num "$d" && [ "$d" -ge "$SHOTS_CLEAR_MIN" ] && break
+	done
 	if ! is_num "$d" || [ "$d" -lt "$SHOTS_CLEAR_MIN" ]; then
 		rig_fault walk "$label" "the $m ended ${d:-?} u from its stand-in (at least $SHOTS_CLEAR_MIN wanted): no NPC casts"
 		return 1
@@ -884,6 +902,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# Standing clear: the way away from the target, and the walk's end read
 	t "away: from the target through the runner" "$(sh_away "100 100 0" "100 400 0" 1000)" "100 1100"
 	t "away: at one place, along +x" "$(sh_away "5 5 0" "5 5 0" 1000)" "1005 5"
+	t "away turned 0: as sh_away" "$(sh_away_turned "100 100 0" "100 400 0" 1000 0)" "100 1100"
+	t "away turned 90: a quarter turn left (north becomes west)" "$(sh_away_turned "100 100 0" "100 400 0" 1000 90)" "-900 100"
+	t "away turned -90: a quarter turn right (north becomes east)" "$(sh_away_turned "100 100 0" "100 400 0" 1000 -90)" "1100 100"
 	fake_clear() {
 		FC=$d/fc.$RANDOM; mkdir -p "$FC"; echo "150 0 0" > "$FC/me"; FC_MODE=$1
 		pos_of() { cat "$FC/me"; }; standin_at() { echo "0 0 0"; }; still() { :; }; sleep() { :; }

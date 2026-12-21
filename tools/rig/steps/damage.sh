@@ -244,6 +244,26 @@ dm_near() {
 	wait_until "$DAMAGE_AIM_WAIT" _dm_aimed "$1"
 	DM_AIM=$(dc "$1" lookat)
 }
+# dm_clear_line <hitter> <id>: when the crosshair is on something else between (`lookat` on=: the f177b9c run's killing
+# burn had the vm's on FF00091A, the host's stand-in, 147 u from the copy), the hitter side-steps DAMAGE_SIDESTEP to the
+# left, then the right, and walks up and aims again (said); true when the crosshair ends on it
+DAMAGE_SIDESTEP=${DAMAGE_SIDESTEP:-200}
+dm_clear_line() {
+	local who=$1 id=$2 on side at dx dy k
+	for side in left right; do
+		on=$(field on "$DM_AIM")
+		[ -z "$on" ] || [ "$on" = none ] || [ "$on" = "$id" ] && return 0
+		at=$(_dm_at "$who" "$id"); [ -n "$at" ] || return 1
+		read -r dx dy < <(NPC_DETOUR=$DAMAGE_SIDESTEP npcs_detour "$(pos_of "$who")" "$at" "$side")
+		say "damage: the $who's crosshair is on $on, not $id: a side-step $side, to ($dx,$dy), and aimed again"
+		dc "$who" "lookat stop" >/dev/null
+		if [[ $(dc "$who" "walkto $dx $dy 0.7 60 10") == walking* ]]; then
+			for ((k = 0; k <= 10; k++)); do [[ $(dc "$who" walkto) == "not walking"* ]] && break; sleep 1; done
+		fi
+		dm_near "$who" "$id"
+	done
+	on=$(field on "$DM_AIM"); [ "$on" = "$id" ]
+}
 # _dm_scene <hitter> <id>: where the hitter's aim and the NPC were, for a deed that missed
 _dm_scene() {
 	local at; at=$(combat_one "$(_combat_one "$1" "$2")" at | tr -d '()' | tr ',' ' ')
@@ -310,7 +330,9 @@ dm_holding() {
 dm_swing() {
 	local i b0; b0=$(_dm_us "$1" "$2" blow)
 	for ((i = 0; i < DAMAGE_SWINGS; i++)); do
-		dm_near "$1" "$2"; act_press "$1" "trigger r 1 150"; sleep 1.5
+		# a swing reaches ~150 u: a walk that stuck short (the f177b9c run's twice at 206 u, the other player's stand-in or
+		# the copy's spot in the way) side-steps round it and walks up again (dm_walk)
+		dm_walk "$1" "$2" "$DAMAGE_REACH" _dm_at "$1" "$2"; dm_clear_line "$1" "$2"; act_press "$1" "trigger r 1 150"; sleep 1.5
 		_dm_up "$1" "$2" blow "$b0" && return 0
 	done
 	return 1
@@ -531,7 +553,7 @@ dm_burn_kill() {
 	# copy showed no new point of ours (us.lasting 581.2 before and after), so its NPC lived at 0.100.
 	local u0; u0=$(_dm_us "$hitter" "$wid")
 	for i in 1 2 3; do
-		dm_near "$hitter" "$wid"; act_press "$hitter" "trigger r 1 $DAMAGE_HOLD"
+		dm_near "$hitter" "$wid"; dm_clear_line "$hitter" "$wid"; act_press "$hitter" "trigger r 1 $DAMAGE_HOLD"
 		wait_until 4 _combat_dead "$runner" "$rid" 1 && break
 	done
 	if ! _combat_dead "$runner" "$rid" 1 && ! dm_rose "$u0" "$(_dm_us "$hitter" "$wid")"; then
@@ -1004,6 +1026,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "near: a pathto and a walkto that stick are stuck (dm_walk side-steps)" "$(fake_near stuck)" "walkto: stuck to 0001A690 dist"
 	t "near: no walk starts is refused" "$(fake_near refused refused | cut -c1-25)" "refused: pathto replied '"
 	t "detour: the side-step of a walk north is to its left first" "$(NPC_DETOUR=600 npcs_detour "0 0 0" "0 1000 0" left)" "-600 300"
+	# dm_clear_line: on the copy already, nothing is done; on another, a side-step and a fresh aim, true once on it
+	cl_fake() { DM_AIM="looking off=0 pitchOff=0 on=$1"; CL_N=0
+		dc() { case "$2" in "walkto "*) echo walking ;; walkto) echo "not walking; last: arrived" ;; *) echo ran ;; esac; }
+		pos_of() { echo "0 0 0"; }; _dm_at() { echo "0 500 0"; }; say() { :; }
+		dm_near() { CL_N=$((CL_N + 1)); DM_AIM="looking off=0 pitchOff=0 on=$2"; }
+		dm_clear_line host 0001A690 && echo "ok $CL_N" || echo "no $CL_N"; }
+	t "clear line: on the copy, nothing done" "$(cl_fake 0001A690)" "ok 0"
+	t "clear line: on none, nothing done" "$(cl_fake none)" "ok 0"
+	t "clear line: on a stand-in, one side-step and on it" "$(cl_fake FF00091A)" "ok 1"
 
 	# The way's NPCs in order: on the runner's player's level first (DAMAGE_LEVEL), the order kept within.
 	ROWS=$'0001348A 1 run human 19625 -44254 158 - - - - - - 0001348A 0 0\n00013491 1 run human 20416 -46139 -73 - - - - - - 00013491 0 0\n0001A690 1 run human 17500 -45000 -250 - - - - - - 0001A690 0 0'
