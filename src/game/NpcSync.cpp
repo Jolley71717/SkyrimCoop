@@ -156,6 +156,7 @@ namespace NpcSync
 			std::uint64_t         played = 0;   // runner's events its graph took
 			std::uint64_t         refused = 0;  // runner's events its graph turned away
 			std::uint64_t         walkRefused = 0;  // the walk's own events (Gait.h) its graph turned away
+			WaterRules::SwimTold  swimTold;         // what its graph has taken of the swims below
 			std::uint64_t         swimTaken = 0;    // the engine's swim starts and stops SetSwimming made (Water::SwimPlaced)
 			std::uint64_t         swimRefused = 0;  // ... of those, the actions not performed
 			std::uint64_t         refloats = 0;  // the engine's update moved it off the height it is shown at (RemotePlayers::OffDepth)
@@ -3352,6 +3353,7 @@ namespace NpcSync
 		std::optional<StateBuffer::Sampled> sample;
 		Gait::Step                          step;
 		GaitDrive::Values                   legs;
+		WaterRules::SwimTold                swimTold;
 		std::vector<NpcRules::Event>        events;
 		bool                                runnerDrawn = false;  // its runner has its weapon, spells or fists out, as drawn now
 		std::size_t                         logLeft = 0;          // its runner's events turned away it may still log
@@ -3442,6 +3444,7 @@ namespace NpcSync
 			copy.lastDrawn = sample->state;
 			copy.hasDrawn = true;
 			++copy.drawn;
+			swimTold = copy.swimTold;
 		}
 		if (seated) {
 			RemotePlayers::DriveLegs(a_actor, { step.speed, step.direction });
@@ -3468,17 +3471,18 @@ namespace NpcSync
 		RemotePlayers::DriveLegs(a_actor, legs);
 		// Its swim as the engine's own update would make it (that update does not run for it): by the water here.
 		if (RemotePlayers::SwimsAsMode(a_actor)) {
-			const auto swam = Water::SwimPlaced(a_actor, (sample->state.flags & Protocol::kSwimming) != 0);
-			if (swam.started || swam.stopped) {
+			const auto swam = Water::SwimPlaced(a_actor, (sample->state.flags & Protocol::kSwimming) != 0, swimTold);
+			{
 				std::uint64_t count = 0;
 				{
 					std::scoped_lock l{ copyLock };
 					if (const auto it = copies.find(key); it != copies.end() && it->second.actorId == a_actor->GetFormID()) {
-						count = ++it->second.swimTaken;
+						it->second.swimTold = swimTold;
+						count = it->second.swimTaken += swam.started || swam.stopped ? 1 : 0;
 						it->second.swimRefused += swam.refused ? 1 : 0;
 					}
 				}
-				if (count > 0 && count <= 2) {
+				if ((swam.started || swam.stopped) && count > 0 && count <= 2) {
 					logs::info("NpcSync: copy {:08X} {} swimming (the engine's swim {} {})", a_actor->GetFormID(), swam.started ? "starts" : "stops",
 						swam.started ? "start" : "stop", swam.refused ? "refused" : "performed");
 				}

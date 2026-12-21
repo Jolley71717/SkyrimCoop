@@ -175,6 +175,7 @@ namespace RemotePlayers
 			std::string   lastRefused;
 			// In water (under lock): the engine's swim starts and stops SetSwimming made (Water::SwimPlaced), of those the
 			// actions not performed, and how often the engine's update moved it off the height it is shown at (OffDepth).
+			WaterRules::SwimTold swimTold;  // what its graph has taken of them
 			std::uint64_t swimTaken = 0;
 			std::uint64_t swimRefused = 0;
 			std::uint64_t refloats = 0;
@@ -1714,6 +1715,7 @@ namespace RemotePlayers
 			std::optional<StateBuffer::Sampled> sample;
 			EngineDrive::Vec                    velocity;  // its path's
 			ActorEngine::Body                   body;
+			WaterRules::SwimTold                swimTold;
 			Gait::Step                          step;
 			bool                                ours = false;
 			std::uint32_t                       playerId = 0;
@@ -1741,6 +1743,7 @@ namespace RemotePlayers
 							const auto way = remote.buffer.PathVelocity(Clock::now());
 							velocity = { way[0], way[1], way[2] };
 							body = remote.body;
+							swimTold = remote.swimTold;
 							// How fast it goes up from here on, not up to here: its jump starts as its friend's does on the path it is
 							// drawn along, not once they are off the ground (the states ahead are here already: Delay).
 							remote.air.See((sample->state.flags & Protocol::kJumping) != 0,
@@ -1828,16 +1831,20 @@ namespace RemotePlayers
 			} else {
 				// Its swim as the engine's own update would make it (that update does not run for it): by the water here.
 				if (sample && !seated && SwimsAsMode(a_this)) {
-					const auto swam = Water::SwimPlaced(a_this, (sample->state.flags & Protocol::kSwimming) != 0);
-					if (swam.started || swam.stopped) {
+					const auto swam = Water::SwimPlaced(a_this, (sample->state.flags & Protocol::kSwimming) != 0, swimTold);
+					{
 						std::scoped_lock l{ lock };
 						if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
 							auto& remote = player->second;
-							++remote.swimTaken;
+							remote.swimTold = swimTold;
+							remote.swimTaken += swam.started || swam.stopped ? 1 : 0;
 							remote.swimRefused += swam.refused ? 1 : 0;
-							if (remote.swimTaken <= 4 || remote.swimTaken % 50 == 0) {
+							if ((swam.started || swam.stopped) && (remote.swimTaken <= 4 || remote.swimTaken % 50 == 0)) {
 								logs::info("Players: player {}'s stand-in {:08X} {} swimming (the engine's swim {} {}; {} so far)", playerId, remote.standInId,
 									swam.started ? "starts" : "stops", swam.started ? "start" : "stop", swam.refused ? "refused" : "performed", remote.swimTaken);
+							} else if (swam.again && (!swam.refused || remote.swimRefused <= 4)) {
+								logs::info("Players: player {}'s stand-in {:08X}'s swim {} asked again: {}", playerId, remote.standInId, swimTold.Shown() == swam.refused ? "stop" : "start",
+									swam.refused ? "refused" : "performed");
 							}
 						}
 					}
@@ -3731,6 +3738,17 @@ namespace RemotePlayers
 			ours += remote.standInId != 0 ? 1 : 0;
 		}
 		return std::format("strays={} standins={} held={} presetActors={}{}", live - (std::min)(live, ours + held), ours, held, live, list);
+	}
+
+	std::optional<SwimAnswers> SwimAnswersOf(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ lock };
+		for (const auto& [id, remote] : players) {
+			if (a_actor && remote.standInId != 0 && remote.standInId == a_actor->GetFormID()) {
+				return SwimAnswers{ remote.swimTaken, remote.swimRefused };
+			}
+		}
+		return std::nullopt;
 	}
 
 	std::string Swim()
