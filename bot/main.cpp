@@ -11,7 +11,7 @@
 //                 [--script FILE]   (a timed action list: bot/Script.h says its verbs)
 //                 [--at X,Y,Z] [--goto X,Y,Z] [--path X,Y,Z;X,Y,Z...] [--loop X,Y,Z;X,Y,Z...]  (stand, walk there, walk the
 //                                    points once or round and round; at --speed, or --run 1)
-//                 [--sneak 1] [--sneak-until SECONDS] [--sprint 1] [--draw 1] [--jump-every SECONDS] [--jump-at SECONDS]
+//                 [--sneak 1] [--sneak-until SECONDS] [--sprint 1] [--draw 1] [--jump-every SECONDS] [--jump-at SECONDS] [--fall HEIGHT]
 //                 [--face DEGREES|off]  (keeps facing there whichever way it goes: sideways is a strafe, back a backpedal)
 //                 [--relative 1]    (the points above are offsets from --x --y --z)
 //                 [--swim on|under] [--depth D]      (swimming, its head under; its z D below its path)
@@ -345,6 +345,9 @@ int main(int argc, char* argv[])
 			break;
 		case V::kJump:
 			walker.Jump(a_action.value);
+			break;
+		case V::kFall:
+			walker.Fall(a_action.value);
 			break;
 		case V::kJumpEvery:
 			walker.jumpEvery = a_action.value;

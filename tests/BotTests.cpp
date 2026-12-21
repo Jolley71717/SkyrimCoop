@@ -162,6 +162,7 @@ TEST("bot flags: each action flag is a script line at its time; the bot's own fl
 	std::vector<BotScript::Action> sneaks;
 	CHECK(BotScript::FromFlag("--sneak-until", "6", sneaks) == R::kAdded);
 	CHECK(BotScript::FromFlag("--sneak-until", "off", sneaks) == R::kBad);
+	CHECK(BotScript::FromFlag("--fall", "0", sneaks) == R::kBad);
 	REQUIRE(sneaks.size() == 1);
 	CHECK(sneaks[0].verb == V::kSneak);
 	CHECK(!sneaks[0].on);
@@ -260,6 +261,16 @@ TEST("bot motion: a jump rises to its height and lands after its time; jumps com
 	w.Step(BotMotion::JumpSeconds(70));
 	CHECK(!w.InAir());
 	CHECK(w.Rise() == 0.0f);
+
+	BotMotion::Walker falls;  // from its highest down: no way up first
+	falls.Put({ 0, 0, 0 }, 0);
+	falls.Fall(2000);
+	CHECK(falls.InAir());
+	CHECK(std::abs(falls.Rise() - 2000) < 0.5f);
+	falls.Step(0.1f);
+	CHECK(falls.Rise() < 2000);
+	falls.Step(BotMotion::JumpSeconds(2000) / 2);
+	CHECK(!falls.InAir());
 
 	w.jumpEvery = 1.0f;
 	w.Step(0.6f);
