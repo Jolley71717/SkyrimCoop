@@ -128,7 +128,7 @@ ns_take() {
 	say "$label: set-up (dev use): the $m runs no person the $w shows; its player talks to the $w's $key (its copy $mlocal), which takes it over: '$r'"
 	sleep 2
 	for ((i = 0; i < 5; i++)); do in_world "$m" && break; dc "$m" 'pad button b' >/dev/null; sleep 1; done
-	if wait_until "$NS_TAKE_WAIT" _ns_runs "$m" "$w" "$mid" "$key"; then return 0; fi
+	if wait_until "$NS_TAKE_WAIT" _ns_runs "$m" "$w" "$mid" "$key"; then shut_menus "$m" >/dev/null 2>&1; return 0; fi
 	say "$label: set-up: the talk did not take $key over: $(dc "$m" "npcs $key" | cut -c1-160)"
 	NS_PICK=""; return 1
 }

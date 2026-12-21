@@ -424,6 +424,11 @@ shots_save() {
 	# The engine's own check first (`cansave`, SaveCheckRules): a save it refuses only shows "You cannot save right now.",
 	# the console still ran, and nothing of the save happens (no save message, no launch ended, no file: the load after
 	# it would load an older save, from before the shield)
+	# a talk an earlier leg's set-up left open (a person taken over by talking, who greets again) is no save refusal of ours
+	if menu_up "$(dc vm where)"; then
+		say "shots save: set-up: a menu is up in the vm ($(field menus "$(dc vm where)")): shut with b"
+		shut_menus vm || rig_fault state "shots save: the vm's menus shut before the save (set-up)" "$(field menus "$(dc vm where)") stays up"
+	fi
 	if ! wait_until "$SHOTS_WAIT" sh_can_save vm; then
 		fail "shots save: the VM's engine lets it save (cansave)" "$(dc vm cansave): the save would be refused, so it is not tried, nor the load"
 		act_draw host vm "host lowers its hands" 0
