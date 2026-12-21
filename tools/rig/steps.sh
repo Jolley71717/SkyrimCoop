@@ -731,6 +731,7 @@ sprint_press() {
 # move_leg <mover> <watcher> "x,y,speed[,sprint]" <label>
 move_leg() {
 	local mover=$1 watcher=$2 label=$4 dx dy speed how p0 tx ty r f k mp sp m s st want st0 stats a b radius=60
+	MOVE_LEG_SKIPPED=0
 	IFS=, read -r dx dy speed how <<<"$3"
 	[ "$how" = sprint ] && { label="$label (sprint)"; radius=80; }   # a sprint turns wide: a wider arrival, no circling
 	p0=$(pos_of "$mover"); [ -n "$p0" ] || { rig_broken game "$label: the walk" "$mover's player has no place ($(dc "$mover" where | cut -c1-80))"; return; }
@@ -739,7 +740,7 @@ move_leg() {
 	# a leg that starts near its end has nothing to judge: full-19 (2026-12-19) began host leg 1 132 u from its end, the
 	# player stopped 95 u short (radius 60) and the run's two rig faults stopped the round. Such a leg is passed over.
 	if is_num "$want" && [ "$want" -lt "${MIN_LEG_U:-300}" ]; then
-		echo "     $label: passed over: it starts $want u from its end (under ${MIN_LEG_U:-300} u), nothing to judge"; return
+		echo "     $label: passed over: it starts $want u from its end (under ${MIN_LEG_U:-300} u), nothing to judge"; MOVE_LEG_SKIPPED=1; return
 	fi
 	if [ "$how" = sprint ]; then dc "$mover" "lookat $tx $ty" >/dev/null; sleep 3; dc "$mover" 'lookat stop' >/dev/null; fi   # faces the way first: no turn in it
 	r=$(dc "$mover" "walkto $tx $ty $speed $radius 60")

@@ -438,6 +438,12 @@ dm_sent() {
 	local runner=$1 npc=$2 hitter=$3 sid=$4 label="$5: a target-actor spell at the $3's player (its runner's to send)" spell r s0 a0 n0 u0 d0 h0 d1 h1 lost counted back all="[A-Za-z]+>us[.][a-z]+"
 	spell=$(field spell "$(dc "$runner" 'playerhits find')")
 	if ! [[ $spell =~ ^[0-9A-F]{8}$ ]]; then warn "$label" "no target-actor spell that takes health in the load order ($spell)"; return; fi
+	# Only its runner sends it: the gate030o run's NPC had changed hands to the hitter's game a leg earlier (its made
+	# poison's paralysis: the runner's claim lapsed while the hitter's fight claim went on, NpcBook), so the runner's
+	# console cast it from a copy and nothing was sent (sent 0 -> 0). That scene is no longer this check's: a rig fault.
+	if ! _dm_runs "$runner" "$npc"; then
+		rig_fault state "$label: the $runner still runs its NPC" "it changed hands (the other player's fight took it over): $(_combat_one "$runner" "$npc" | cut -c1-160)"; return
+	fi
 	s0=$(_dm_ph "$runner" sent); a0=$(_dm_ph "$hitter" applied); n0=$(_dm_ph "$hitter" notTaken); u0=$(_dm_ph "$hitter" dupes)
 	d0=$(dc "$hitter" damage); h0=$(_dm_player_hp "$hitter")
 	# Cast's third parameter (its source: left, right, voice or instant) is not optional: without it the compiler
@@ -892,6 +898,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				'playerhits last') echo "sent: none | applied: #1" ;;
 				playerhits) echo "playerHits active=1 run=00000001 sent=$s spared=0 unsent=0 heard=$((a + n)) applied=$a refused=$n dupes=$u notTaken=$n noItem=0" ;;
 				damage) echo "counting=1 copy>us.effect=1/$p.0:stands" ;;
+				'npcs 0001A690') [ "$DS_MODE" = handed ] && echo "npcs=1 | 0001A690 local=0001A690 owner=2 role=copy" || echo "npcs=1 | 0001A690 local=0001A690 owner=1 role=run" ;;
 				actions) echo "actions hooked=1 hp=$hp.0/400.0 | player 1 standin=FF000801" ;;
 				*.cast*" instant") echo 1 > "$DS"; echo ran ;;
 				*.cast*) echo "error: the game refused it: it did not compile" ;;
@@ -903,6 +910,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "sent: never sent fails" "$(fake_sent unsent)" "FAIL "
 	t "sent: never put on fails" "$(fake_sent lost)" "PASS FAIL "
 	t "sent: resisted is a WARN" "$(fake_sent resisted)" "PASS WARN "
+	t "sent: an NPC the runner no longer runs is a rig fault, no cast" "$(fake_sent handed; cat "$DS")" "RIG 0"
 	t "sent: heard twice fails" "$(fake_sent dupe)" "PASS PASS FAIL PASS "
 	t "sent: its loss not counted fails" "$(fake_sent uncounted)" "PASS PASS PASS FAIL "
 

@@ -33,6 +33,9 @@ engine_leg() {
 	local steps0 snaps0 steps snaps
 	steps0=$(engine_count "$2" engSteps); snaps0=$(engine_count "$2" engSnaps)
 	move_leg "$1" "$2" "$3" "$4"
+	# A leg move_leg passed over (it starts near its end: no walk) moves no stand-in: nothing for the engine's counts to
+	# judge (gate030o's vm leg 4, 217 u from its end after leg 3's walk stopped short: engSteps 30 < 60, a FAIL of no walk).
+	[ "${MOVE_LEG_SKIPPED:-0}" = 1 ] && return
 	steps=$(engine_count "$2" engSteps); snaps=$(engine_count "$2" engSnaps)
 	engine_judge "$4" "$steps0" "$steps" "$snaps0" "$snaps" "$(dc "$2" standins | grep -o 'engLastSnap=[^ ]* engWorst=[^ ]*')"
 }
@@ -75,5 +78,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "engine_judge: never moved by the engine fails" "$(engine_judge leg 10 10 0 0 '' | grep -c '^FAIL')" 1
 	t "engine_judge: put in place over and over fails" "$(engine_judge leg 10 900 0 90 '' | grep -c '^FAIL')" 1
 	t "engine_judge: no count is no pass" "$(engine_judge leg '' 900 0 0 '' | grep -c '^FAIL')" 1
+	move_leg() { MOVE_LEG_SKIPPED=1; }
+	t "engine_leg: a leg passed over is not judged" "$(engine_leg vm host 0,0,1 leg | grep -c '^\(PASS\|FAIL\)')" 0
+	move_leg() { MOVE_LEG_SKIPPED=0; }
+	t "engine_leg: a leg walked is judged" "$( [ "$(engine_leg vm host 0,0,1 leg | grep -c '^\(PASS\|FAIL\)')" -ge 1 ] && echo judged)" judged
 	rm -rf "$d"; exit $bad
 fi

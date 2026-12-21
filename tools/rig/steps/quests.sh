@@ -316,6 +316,13 @@ quests_counts() {
 # host set the one after
 quests_again() {
 	local quest=$1 asks0 r before pat
+	# A save the engine refuses shows only "You cannot save right now.": the console's save runs, nothing is written,
+	# and the load after finds the old save or none (the rerun 232913's VM, under a Dialogue Menu left open: no load,
+	# no ask again, read as the mod's). The engine's own check first (`cansave`, SaveCheckRules), its menus shut before.
+	local can
+	shut_menus vm >/dev/null 2>&1 || true
+	can=$(dc vm cansave)
+	if [[ $can == can=0* ]]; then fail "vm: its engine lets it save (cansave)" "$can: the save would be refused, so it is not tried, nor the load"; return; fi
 	quests_run "vm: saves before the host's next stage" vm "console save $SAVE_NAME" ran || return
 	sleep 8
 	[ "$(dc vm ping)" = pong ] || { fail "vm: the game lives through its save" "its dev channel went silent"; return; }

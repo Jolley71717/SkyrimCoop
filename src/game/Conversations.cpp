@@ -241,6 +241,7 @@ namespace Conversations
 		std::uint32_t              lastSaid = 0;    // the NPC's last line sent: its text's hash, for the rig
 		constexpr std::uint64_t    TALK_TOLD = 200;  // talk lines said and heard logged at info (Heard)
 		std::uint64_t              talkTold = 0;
+		std::uint64_t              turnsTold = 0;  // the line watch's turns to a speaker logged (TurnWatch)
 		std::uint32_t              lastPicked = 0;  // our player's last topic sent: its text's hash, for the rig
 
 		// ---- friends' lines ----------------------------------------------------------------------------------------------
@@ -642,6 +643,14 @@ namespace Conversations
 			const auto text = SubtitleOf(actor);
 			const auto begun = begins.Of(a_who, a_now, TalkRules::Begins::BEGUN_RECENT);
 			watch.Prime(text, begun ? std::optional{ begun->at } : std::nullopt);
+			// What the watch starts from, for the log: a greeting never sent (the gate030o VM's of 00013485: no line read in
+			// its talk, none logged) is told from one primed away as the subtitle kept from before (sent only on a begun line).
+			if (++turnsTold <= TALK_TOLD) {
+				logs::info("Talk: the line watch turns to {:08X}: its subtitle now {}, a line begun {}, talking {}", a_who,
+					SubtitleTime::Blank(text) ? std::string{ "blank" } : std::format("{:08X}", Hash(text)),
+					begun ? std::format("{} ms ago (info {:08X})", std::chrono::duration_cast<std::chrono::milliseconds>(a_now - begun->at).count(), begun->info) : std::string{ "none" },
+					Talking(actor) ? 1 : 0);
+			}
 			if (!SubtitleTime::Blank(text)) {
 				++counts.primed;
 			}

@@ -192,6 +192,13 @@ _jobs_selfended() {
 	local v; v=$(jobs_q vm "$1")
 	[ "$(field phase "$v")" = ended ] && [ "$(field run "$v")" = "$(field run "$(jobs_q host "$1")")" ] && _jobs_said vm "$(jobs_ownstop_pat "$1")" 1
 }
+# _jobs_overboth <quest>: the host's run is over (live=0), and the VM ran the job as that run and stopped it at its end
+# with the host's (its log's run line and end line): a job that ends itself in seconds, over in both games before every
+# reference it names was loaded in the VM (refSame=1 needs them all held)
+_jobs_overboth() {
+	[ "$(field live "$(jobs_q host "$1")")" = 0 ] && _jobs_said vm "Quests: $1 runs here as the host.s run" 1 &&
+		_jobs_said vm "Quests: $1 stopped here on its own at its end" 1
+}
 # jobs_follows <quest> <before: the VM's log lines> <pattern>: the host says the run with its references, and the VM runs
 # the quest as the host's run with them, its log saying how (a start for the run, or taking the one it ran already)
 jobs_follows() {
@@ -205,6 +212,12 @@ jobs_follows() {
 		# at a Dawnguard location. The pick's doing, not the mod's: passed over by every later pick.
 		jobs_selfend "$quest" "it ran in the VM for the host's run and its own scripts stopped it there"
 		rig_fault state "vm: runs $quest as the host's run, its aliases holding the host's references" "it ran there and its own scripts stopped it (its log: '$quest stopped here by its own scripts'): vm: $(jobs_line vm "$quest" | cut -c1-120)"; return 1
+	elif _jobs_overboth "$quest"; then
+		# gate030o: MQGreybeardCall ran 11 s (stage 10, then 200 and its stop by its own scripts) in both games; two of the
+		# references it names were not loaded in the VM yet (forced once they are), so refSame=1 never came before its end.
+		# The pick's doing: passed over by every later pick.
+		jobs_selfend "$quest" "it ended itself in both games before every reference it names was loaded in the VM"
+		rig_fault state "vm: runs $quest as the host's run, its aliases holding the host's references" "it ran there as the host's run and ended itself in both games within $JOBS_WAIT s, before every reference was loaded there: vm: $(jobs_line vm "$quest" | cut -c1-120)"; return 1
 	else fail "vm: runs $quest as the host's run, its aliases holding the host's references" "vm: $(jobs_line vm "$quest"); host: $(jobs_line host "$quest" | cut -c1-120)"; return 1; fi
 	lines=$(quests_said vm "$pat")
 	if is_num "$lines" && [ "$lines" -gt "${before:-0}" ]; then pass "vm: $quest runs there by the host's run (not by its own start)" "its log: '$pat'"
@@ -853,6 +866,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "follows: a job the VM ran for the run and its own scripts stopped there: RIG (the pick), passed over, not FAIL" "$(count "$o" '^(RIG|RIGFAULT) .*vm: runs BQ01 as the host.s run'),$(count "$o" '^FAIL '),$(count "$o" 'BQ01: it ran in the VM for the host.s run and its own scripts stopped it')" 1,0,1
 	fake 1; dc host "quests start BQ01" >/dev/null; fput vm BQ01 phase ended; fput vm BQ01 running 0; o=$(run 7e jobs_follows BQ01 0 "$(jobs_started_pat BQ01)")
 	t "follows: phase=ended with no own-stop line in its log still fails" "$(count "$o" '^FAIL vm: runs BQ01 as the host.s run')" 1
+	# gate030o: MQGreybeardCall ended itself in both games (11 s) before the VM held every reference it names
+	fake 1; dc host "quests start BQ01" >/dev/null; fput host BQ01 live 0; fput vm BQ01 phase none; fput vm BQ01 running 0
+	flog vm "Quests: BQ01 runs here as the host's run 1"; flog vm "Quests: BQ01 stopped here on its own at its end (the host's run 1 of the radiant job is over too)"
+	t "follows: a job over in both games, run and ended in the VM as the host's run: the pick's (_jobs_overboth)" "$(_jobs_overboth BQ01 && echo over)" over
+	fake 1; dc host "quests start BQ01" >/dev/null; fput host BQ01 live 0; flog vm "Quests: BQ01 runs here as the host's run 1"
+	t "follows: a host run over with no end of it in the VM's log is not" "$(_jobs_overboth BQ01 || echo no)" no
+	fake 1; dc host "quests start BQ01" >/dev/null; flog vm "Quests: BQ01 runs here as the host's run 1"; flog vm "Quests: BQ01 stopped here on its own at its end (x)"
+	t "follows: a host run still live is not" "$(_jobs_overboth BQ01 || echo no)" no
 	fake 2; o=$(run 3 step_jobs)
 	t "step: the VM's own start of the same quest never passes for the host's run" "$(count "$o" '^PASS vm: runs .* as the host.s run'),$( [ "$(count "$o" '^FAIL vm: runs BQ01 as the host.s run')" -ge 1 ] && echo failed)" 0,failed
 	fake 3; o=$(run 3b step_jobs)
