@@ -87,9 +87,17 @@ _rig_stop() {  # _rig_stop <signal> [why]: the run ends here, its verdict FAIL
 	declare -F a_on_stop >/dev/null && a_on_stop   # smoke.sh: the crash scan and the restore still run
 	a_summary
 }
+# An input that failed while a game answers no ping is that game gone or hung (game), not an input it refused: gate030n's
+# VM crashed 6 s after a coc, and the put-back's `setpqv` after it stopped the run as "rig broken (input): replied ''",
+# which named the wrong thing. The self-tests' fake games answer no ping: not asked there.
 rig_broken() {  # rig_broken <signal: game|input|ssh> <check name> <reason>
-	record FAIL "$2" "rig broken ($1): $3"
-	[ "$(_rig_broken_count)" -ge "$RIG_BREAK_AT" ] && [ -z "$A_RIG_STOPPED" ] && _rig_stop "$1"
+	local sig=$1 why=$3 w down=""
+	if [ "$sig" = input ] && [ "${VM_SSH:-}" != selftest-no-vm ]; then
+		for w in host vm; do [ "$(dc "$w" ping)" = pong ] || down+=" $w"; done
+		[ -n "$down" ] && { sig=game; why="$why; the game of the$down answers no ping: gone or hung, not an input it refused (see the crash scan)"; }
+	fi
+	record FAIL "$2" "rig broken ($sig): $why"
+	[ "$(_rig_broken_count)" -ge "$RIG_BREAK_AT" ] && [ -z "$A_RIG_STOPPED" ] && _rig_stop "$sig"
 	return 0
 }
 # A rig fault is a check the rig could not make this time with the rest of the rig fine (a scripted walk that stuck on
@@ -373,6 +381,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	o=$(brk 'pass a ok >/dev/null'); has "one pass: PASS" "$o" "VERDICT: PASS (brk)"; code "... exit 0" "$o" 0
 	o=$(brk 'rig_broken input "c1" "the pad moved nobody" >/dev/null')
 	has "breaker: one rig-broken failure lets the run go on" "$o" REACHED; has "breaker: ... and it is a FAIL" "$o" "rig broken (input): the pad moved nobody"
+	# an input that failed while a game answers no ping is that game gone (gate030n: the VM crashed, then `setpqv` got '')
+	o=$(brk 'VM_SSH=x; dc() { [ "$1 $2" = "host ping" ] && echo pong; return 0; }; rig_broken input "c1" "replied '"''"'" >/dev/null')
+	has "breaker: an input failed while a game answers no ping is that game gone" "$o" "rig broken (game): replied ''; the game of the vm answers no ping"
+	o=$(brk 'VM_SSH=x; dc() { [ "$2" = ping ] && echo pong; return 0; }; rig_broken input "c1" "replied nonsense" >/dev/null')
+	has "breaker: ... both games answering, it stays an input" "$o" "rig broken (input): replied nonsense"
 	o=$(brk 'fail "a mod check" "x" >/dev/null; fail "another" "y" >/dev/null; rig_broken game "c1" "down" >/dev/null')
 	has "breaker: the mod's failures never trip it" "$o" REACHED
 	o=$(brk 'rig_broken game "c1" "host down" >/dev/null; rig_broken input "c2" "no move"')

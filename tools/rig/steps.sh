@@ -102,8 +102,19 @@ SESSION_STEPS="see mirror move_vm move_host gait gaits save_rejoin npcs npccomba
 OPTIN_STEPS="forms"
 
 # --- small readers ---------------------------------------------------------------------------------------------
-# wait_until <seconds> <command...>: until the command succeeds, every second
-wait_until() { local t=$1 i; shift; for ((i = 0; i < t; i++)); do "$@" && return 0; sleep 1; [ $((i % 30)) = 29 ] && lock_keepalive; done; "$@"; }
+# wait_until <seconds> <command...>: until the command succeeds, every second. Bounded by the clock too, at twice the
+# seconds and half a minute: a check against a game that died answers nothing only after its dev channel's tries time
+# out (some 16 s through the VM's tunnel), and gate030n's `wait_until 90 in_world vm` after the VM crashed took 13
+# minutes. The count of tries still bounds it where sleep does nothing (the self-tests).
+wait_until() {
+	local t=$1 i start=$SECONDS; shift
+	for ((i = 0; i < t; i++)); do
+		"$@" && return 0
+		[ $((SECONDS - start)) -ge $((2 * t + 30)) ] && return 1
+		sleep 1; [ $((i % 30)) = 29 ] && lock_keepalive
+	done
+	"$@"
+}
 # strays_in_world <strays reply>: how many of the actors it lists that are not "ours" nor "held" (a friend's stand-in on its
 # way out left for the game to take with its detached cell, Retire::MayTouch; the mod counts it in held=, not strays=) are
 # in the world: with a handle, a cell or 3D. One with none of them is an object the game has not freed yet (a cell's
@@ -986,6 +997,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# a stand-in taken away (a save, out of range): its id 0, no place, its count of placements unchanged
 	TAKEN='players=1 standins=0 leaving=1 (disabled=1 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=00000000 placed=1 dressed=0 at=none target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=none aimed=0'
 	NEVER='players=1 standins=0 leaving=0 (disabled=0 deleted=0) driven speed=0 direction=0 channels=2 from=hook | player 2 standin=00000000 placed=0 dressed=0 at=none target=none graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=0 refused=0 taken=0 states=0 newest=none dist=? named=none aimed=0'
+	# wait_until: the count of tries bounds it (sleep does nothing here), and the clock too: a check that burns 40 s (a
+	# dead game's dev channel timing out) ends a 5-try wait after the first try that passes 2 * 5 + 30 s
+	WU=$d/wu; echo 0 > "$WU"
+	_wu_try() { echo $(($(cat "$WU") + 1)) > "$WU"; return 1; }
+	wait_until 5 _wu_try; t "wait_until: tries, then one last" "$(cat "$WU")" 6
+	echo 0 > "$WU"; _wu_slow() { _wu_try; SECONDS=$((SECONDS + 40)); return 1; }
+	wait_until 5 _wu_slow; t "wait_until: a slow check ends it by the clock" "$(cat "$WU")" 1
+	t "wait_until: passes when the check does" "$(wait_until 5 true && echo yes)" yes
 	t "runtime_judge: AE on 1.7.104" "$(runtime_judge host 1.7.104.0 AE 0 | grep -c '^PASS')" 2
 	t "runtime_judge: SE on 1.7.104 fails" "$(runtime_judge host 1.7.104.0 SE 0 | grep -c '^FAIL')" 1
 	t "runtime_judge: a feature off on AE fails" "$(runtime_judge host 1.7.104.0 AE 2 | grep -c '^FAIL')" 1
