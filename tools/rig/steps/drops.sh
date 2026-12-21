@@ -244,6 +244,17 @@ drops_less() { local c; c=$(drops_n "$1" "$2"); is_num "$c" && [ "$c" -lt "$3" ]
 # the steps it looked down (drops_level looks up as many).
 DROPS_DOWN=0
 drops_level() { local i; for ((i = 0; i < $2; i++)); do dc "$1" "pad stick r 0 0.5 $DROPS_AIM_MS" >/dev/null; sleep 0.6; done; }
+# drops_look_past <who> <id> <copy>: the camera on the floor just beyond the copy (`lookat <x y> ground`) until the
+# crosshair is on it, the look let go after
+drops_look_past() {
+	local spot
+	spot=$(st_past "$(pos_of "$1")" "$(xyz ' at=' "$(dc "$1" "ref $3")")")
+	[ -n "$spot" ] || return 1
+	dc "$1" "lookat $spot ground" >/dev/null
+	wait_until "${DROPS_LOOK_WAIT:-4}" drops_aimed "$1" "$2"
+	dc "$1" "lookat stop" >/dev/null
+	drops_aimed "$1" "$2"
+}
 drops_aim() {
 	local who=$1 id=$2 copy r rc i turn way=1 turned=0
 	DROPS_DOWN=0
@@ -267,6 +278,10 @@ drops_aim() {
 		drops_aimed "$who" "$id" && break
 		way=$((-way))
 	done
+	# A weapon flat on the floor at the feet is a thin target the stick's steps pass over (gate030n: the VM's copy of drop
+	# 3 at 69 u, aimed=0 after every look). The camera is then put on the floor just past it (st_past, as the sit step
+	# aims at a low seat), so the crosshair's line crosses it; the press that takes it is still the pad's
+	drops_aimed "$who" "$id" || drops_look_past "$who" "$id" "$copy"
 	if ! drops_aimed "$who" "$id"; then
 		rig_fault input "$who: its crosshair on its copy of drop $id (walked up, looked down $DROPS_AIM_STEPS steps, then aside: $DROPS_AIM_TURNS)" "$(drops_line "$(dc "$who" 'drops list')" "$id" | cut -c1-220)"
 		drops_level "$who" "$DROPS_DOWN"; DROPS_DOWN=0
@@ -565,7 +580,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	get() { cat "$FK/$1.$2" 2>/dev/null || echo 0; }
 	put() { echo "$3" > "$FK/$1.$2"; }
 	us() { [ "$1" = host ] && echo 1 || echo 2; }
-	aimed() { [ "$(get "$1" pitch)" -ge "$AIMAT" ] && [ "$(get "$1" yaw)" = "$YAWAT" ] && echo 1 || echo 0; }
+	aimed() { { [ "$(get "$1" past)" = 1 ] || { [ "$(get "$1" pitch)" -ge "$AIMAT" ] && [ "$(get "$1" yaw)" = "$YAWAT" ]; }; } && echo 1 || echo 0; }
 	take() {  # take <who> <id>: the fake's grant
 		local line n; line=$(grep -E "^id=$2 " "$FK/list"); [ -n "$line" ] || return 1
 		[ "$SHARE" = 1 ] || [ "$(field who "$line")" = "$1" ] || return 1
@@ -622,8 +637,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				if [ "$(get "$w" qty)" = 1 ]; then put "$w" qty 0; elif [ "$(get "$w" inlist)" = 1 ]; then put "$w" inlist 0; else put "$w" menu 0; fi
 				echo "button b" ;;
 			"pad off") echo off ;;
+			"ref "*) [ "${PASTAT:-0}" = 1 ] && echo "ref=${a[1]} at=(60,0,0)" || echo "error: not here" ;;
+			"lookat "*" ground") [ "${PASTAT:-0}" = 1 ] && [ "${a[1]}" = 120 ] && put "$w" past 1; echo looking ;;
+			"lookat stop") echo stopped ;;
 			ping) echo pong ;;
-			where) echo "cell=0001A26F modal=0" ;;
+			where) echo "cell=0001A26F pos=(0,0,0) modal=0" ;;
 			"session status") echo "welcomed=1 connection=up players=1" ;;
 			"console save "*) cp "$FK/$w.0000000F" "$FK/$w.saved"; echo ran ;;
 			"console load "*) cp "$FK/$w.saved" "$FK/$w.0000000F"; [ "$DUP" = 1 ] && cat "$FK/lasttaken" >> "$FK/list"; put "$w" world $(( $(get "$w" world) + 1 ));
@@ -655,6 +673,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 1 1 99; run 8 drops_drop host 0000000F 7 >/dev/null; o=$(run 9 drops_take vm 10 0000000F 7 aim)
 	t "take with the pad: a crosshair never on the copy is RIG (the dev take stands in), never FAIL" "$(verdicts "$o")" "PASS=4 RIG=1 "
 	t "take with the pad: ... level again" "$(get vm pitch)" 0
+	# gate030n: a weapon flat at the feet the stick's looks never put the crosshair on is found by a look at the floor
+	# just past it (60 u beyond the copy at 60: 120), and taken with the pad
+	fake 1 1 99; PASTAT=1; run 22 drops_drop host 0000000F 7 >/dev/null; o=$(run 23 drops_take vm 10 0000000F 7 aim); PASTAT=0
+	t "take with the pad: a flat copy the looks miss is aimed at past it, then taken with the pad" "$(verdicts "$o"),$(get vm 0000000F)" "PASS=5 ,57"
 	fake 1; o=$(run 4 drops_take vm 99 0000000F 7)
 	t "take: a take its game refused is a broken input, not the mod" "$(grep -c '^FAIL vm: takes drop 99' <<<"$o")" 1
 
