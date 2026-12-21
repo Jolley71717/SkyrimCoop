@@ -3866,6 +3866,19 @@ namespace NpcSync
 			// hp: its health here, as a share of its most; for a copy, its runner's word and our hits on it not answered yet;
 			// sessionDead: its runner said it died.
 			if (actor) {
+				// In water, as this game's engine has it: its actor state's swimming, its character controller's state (5:
+				// swimming), its share under water, and whether the water holds it (Water::HeldByWater); for a copy, whether
+				// its runner has it swimming.
+				const auto  state = actor->AsActorState();
+				const auto  controller = actor->GetCharController();
+				const auto  cell = actor->GetParentCell();
+				const float submerged = cell ? actor->GetSubmergedLevel(actor->GetPositionZ(), cell) : -1.0f;
+				out += std::format(" swimming={} charState={} submerged={:.2f} waterRef={}", state && state->IsSwimming() ? 1 : 0,
+					controller ? static_cast<int>(std::to_underlying(controller->context.currentState)) : -1, std::isfinite(submerged) ? submerged : -1.0f,
+					Water::HeldByWater(actor) ? 1 : 0);
+				if (copy != copies.end() && copy->second.hasDrawn) {
+					out += std::format(" runnerSwims={}", (copy->second.lastDrawn.flags & Protocol::kSwimming) != 0 ? 1 : 0);
+				}
 				out += std::format(" hp={:.3f}", CopyHealth::ShareOf(HealthOf(actor), actor->GetActorValueMax(RE::ActorValue::kHealth)));
 			}
 			if (const auto h = health.find(key); h != health.end()) {
@@ -4368,20 +4381,30 @@ namespace NpcSync
 			if (listed < MAX_SWIM_LISTED) {
 				// What the engine says of it (its own flags and its character controller's state; 5 is swimming), not
 				// only what the plugin set and told its graph.
-				int engineSwimming = -1;
-				int charState = -1;
+				int   engineSwimming = -1;
+				int   charState = -1;
+				int   waterRef = -1;
+				float submerged = -1.0f;
+				float gap = -1.0f;
 				if (here) {
+					waterRef = Water::HeldByWater(actor.get()) ? 1 : 0;
+					if (const auto cell = actor->GetParentCell()) {
+						const float level = actor->GetSubmergedLevel(actor->GetPositionZ(), cell);
+						submerged = std::isfinite(level) ? level : -1.0f;
+					}
+					const auto p = actor->GetPosition();
+					gap = std::hypot(p.x - copy.lastDrawn.x, p.y - copy.lastDrawn.y, p.z - copy.lastDrawn.z);
 					engineSwimming = actor->GetActorRuntimeData().boolBits.all(RE::Actor::BOOL_BITS::kSwimming) ? 1 : 0;
 					if (const auto controller = actor->GetCharController()) {
 						charState = static_cast<int>(std::to_underlying(controller->context.currentState));
 					}
 				}
 				list += std::format(" | copy {:08X}{} base={:08X} walks={} runnerSwims={} shown={} under={} engineSwimming={} charState={} swimTaken={} swimRefused={}"
-									" swimGivenUp={} refloats={} drift={:.0f} z={} runnerZ={:.0f} depthErr={}",
+									" swimGivenUp={} refloats={} drift={:.0f} z={} runnerZ={:.0f} depthErr={} waterRef={} submerged={:.2f} gap={:.0f}",
 					key.id, key.IsSpawn() ? std::format(" spawner={}", key.spawner) : "", copy.base, walks ? 1 : 0, runnerSwims ? 1 : 0,
 					copy.shown.swimming ? "w" : "-", (copy.lastDrawn.flags & Protocol::kUnderwater) != 0 ? 1 : 0, engineSwimming, charState, copy.swimTaken,
 					copy.swimRefused, copy.swimGivenUp, copy.refloats, copy.drift, here ? std::format("{:.0f}", actor->GetPositionZ()) : "none", copy.lastDrawn.z,
-					here ? std::format("{:.0f}", actor->GetPositionZ() - copy.lastDrawn.z) : "none");
+					here ? std::format("{:.0f}", actor->GetPositionZ() - copy.lastDrawn.z) : "none", waterRef, submerged, gap);
 				++listed;
 			}
 		}

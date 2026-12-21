@@ -24,6 +24,12 @@ namespace Water
 	// the rig.
 	[[nodiscard]] std::optional<float> BodyRise(RE::Actor* a_actor);
 
+	// Whether the water itself holds a ref as in it: each frame a water form's update (+525280, ID 32092) asks every ref
+	// whose collision is in its volume (Actor::ProcessInWater, slot 0x9C, +696BC0: the character controller below the
+	// water's height) and keeps a count in the ref's loaded data (+0x2A), read by TESObjectREFR::IsInWater (SE +29B260,
+	// ID 19414; AE +2F5930, ID 19842). CommonLib's IsInWater only compares heights. A ref not loaded: false.
+	[[nodiscard]] bool HeldByWater(RE::TESObjectREFR* a_ref);
+
 	// Each tick in a session: our player's swimming and being under water, for `swim` (when each last changed).
 	void Sample();
 

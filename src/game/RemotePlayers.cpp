@@ -3803,6 +3803,9 @@ namespace RemotePlayers
 			float                pitch = 0.0f;  // its angle x, up positive, in degrees
 			std::optional<float> body;          // its body's rise as drawn (Water::BodyRise)
 			std::optional<float> water;
+			RE::NiPoint3         at;
+			float                submerged = -1.0f;  // the engine's share of it under water (GetSubmergedLevel)
+			int                  waterRef = -1;      // the water holds it as in it (Water::HeldByWater)
 		};
 		std::unordered_map<std::uint32_t, Read> reads;
 		for (const auto& [id, remote] : players) {
@@ -3824,6 +3827,12 @@ namespace RemotePlayers
 			read.pitch = -actor->GetAngleX() * 180.0f / std::numbers::pi_v<float>;
 			read.body = Water::BodyRise(actor.get());
 			read.water = Water::HeightAt(at, actor->GetParentCell());
+			read.at = at;
+			if (const auto cell = actor->GetParentCell()) {
+				const float submerged = actor->GetSubmergedLevel(at.z, cell);
+				read.submerged = std::isfinite(submerged) ? submerged : -1.0f;
+			}
+			read.waterRef = Water::HeldByWater(actor.get()) ? 1 : 0;
 			reads[id] = read;
 		}
 		std::string      out;
@@ -3833,14 +3842,18 @@ namespace RemotePlayers
 			const auto& friendState = remote.lastDrawn;
 			const bool  known = remote.hasDrawn && read.swimming >= 0;
 			out += std::format(" | player {} standin={:08X} friendSwims={} friendUnder={} shown={} swimming={} engineSwimming={} inWater={} charState={} z={} friendZ={} depthErr={}"
-							   " water={} pitch={} friendPitch={} body={} swimTaken={} swimRefused={} swimGivenUp={} refloats={} drift={:.0f}",
+							   " water={} pitch={} friendPitch={} body={} swimTaken={} swimRefused={} swimGivenUp={} refloats={} drift={:.0f}"
+							   " waterRef={} submerged={:.2f} at={} gap={}",
 				id, remote.standInId, remote.hasDrawn ? ((friendState.flags & Protocol::kSwimming) != 0 ? 1 : 0) : -1,
 				remote.hasDrawn ? ((friendState.flags & Protocol::kUnderwater) != 0 ? 1 : 0) : -1, remote.shown.swimming ? "w" : "-", read.swimming,
 				read.engineSwimming, read.inWater, read.charState, known ? std::format("{:.0f}", read.z) : "none",
 				remote.hasDrawn ? std::format("{:.0f}", friendState.z) : "none", known ? std::format("{:.0f}", read.z - friendState.z) : "none",
 				read.water ? std::format("{:.0f}", *read.water) : "none", known ? std::format("{:.0f}", read.pitch) : "none",
 				remote.hasDrawn ? std::to_string(friendState.pitch) : "none", read.body ? std::format("{:.0f}", *read.body) : "none", remote.swimTaken, remote.swimRefused,
-				remote.swimGivenUp, remote.refloats, remote.drift);
+				remote.swimGivenUp, remote.refloats, remote.drift, read.waterRef, read.submerged,
+				known ? std::format("({:.0f},{:.0f},{:.0f})", read.at.x, read.at.y, read.at.z) : "none",
+				// The stand-in from its friend's state as drawn now (the state buffer's delay behind its friend's own place).
+				known ? std::format("{:.0f}", std::hypot(read.at.x - friendState.x, read.at.y - friendState.y, read.at.z - friendState.z)) : "none");
 		}
 		return out;
 	}

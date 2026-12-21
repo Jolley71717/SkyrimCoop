@@ -60,12 +60,12 @@ namespace Water
 					charController->waterHeight);
 			}
 			const auto body = BodyRise(player);
-			return std::format("ours swimming={} engineSwimming={} inWater={} under={} engineUnder={} submerged={:.2f} charState={} z={:.0f} water={} depth={} pitch={:.0f} body={}"
+			return std::format("ours swimming={} engineSwimming={} inWater={} under={} engineUnder={} submerged={:.2f} charState={} z={:.0f} water={} depth={} pitch={:.0f} body={} waterRef={}"
 							   " entered={} left={} dived={} surfaced={} heardIn={} heardOut={} heardDive={} heardSurface={}",
 				swimming ? 1 : 0, data.boolBits.all(RE::Actor::BOOL_BITS::kSwimming) ? 1 : 0, data.boolBits.all(RE::Actor::BOOL_BITS::kInWater) ? 1 : 0,
 				Under(player, swimming) ? 1 : 0, engineUnder ? 1 : 0, std::isfinite(submerged) ? submerged : -1.0f, controller, at.z,
 				water ? std::format("{:.0f}", *water) : "none", water ? std::format("{:.0f}", *water - at.z) : "none",
-				-player->GetAngleX() * 180.0f / std::numbers::pi_v<float>, body ? std::format("{:.0f}", *body) : "none", watch.entered, watch.left, watch.dived, watch.surfaced, HeardAround(watch.enteredAt),
+				-player->GetAngleX() * 180.0f / std::numbers::pi_v<float>, body ? std::format("{:.0f}", *body) : "none", HeldByWater(player) ? 1 : 0, watch.entered, watch.left, watch.dived, watch.surfaced, HeardAround(watch.enteredAt),
 				HeardAround(watch.leftAt), HeardAround(watch.divedAt), HeardAround(watch.surfacedAt));
 		}
 
@@ -142,6 +142,13 @@ namespace Water
 			return std::nullopt;
 		}
 		return height;
+	}
+
+	bool HeldByWater(RE::TESObjectREFR* a_ref)
+	{
+		using func_t = bool (*)(RE::TESObjectREFR*);
+		static REL::Relocation<func_t> isInWater{ RELOCATION_ID(19414, 19842) };  // +2F5930; SE +29B260
+		return a_ref && a_ref->Is3DLoaded() && isInWater(a_ref);
 	}
 
 	bool Under(RE::Actor* a_actor, bool a_swimming)
