@@ -106,7 +106,7 @@ To decide later: a host option to refuse friends whose mods differ (the sister p
 
 ## The frame
 
-Everything that reads or changes the game happens on the game's main thread, once per frame; network threads only queue. The stand-ins' movement does not wait for the tick: they are placed inside their own actor update, which the game runs every frame. SKSE offers no "every frame" call, so the plugin needs a hook in the game's main update. Not written yet ([PORTING.md](PORTING.md), "The frame"). Until it is, a stand-in tick serves the first test: a small thread asks SKSE's task queue every 16 ms to run the plugin's tick once on the main thread, one request at a time. It is not tied to the game's frames and may not run in every game state; it is replaced, not built on.
+Everything that reads or changes the game happens on the game's main thread, once per frame; network threads only queue. The stand-ins' movement does not wait for the tick: they are placed inside their own actor update, which the game runs every frame. SKSE offers no "every frame" call, so the plugin hooks the game's main update ([PORTING.md](PORTING.md), "The frame"): the tick runs once a frame on the main thread, where the console's own commands run. A game whose code is not as read gets the old stand-in: a small thread asks SKSE's task queue every 16 ms to run the tick once. That is no frame, and the rig's logs showed SKSE running its queue on the game's job threads once a world is loaded, so under the stand-in the tick's game writes are made off the main thread (said in the log and counted as offmain).
 
 ## Players
 

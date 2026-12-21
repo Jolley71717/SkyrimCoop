@@ -1,20 +1,29 @@
 #pragma once
 
-// The game's main thread, about once a frame: where everything that touches the game runs (reading the player, moving
-// the other players' stand-ins, Steam's callbacks).
+// The game's main thread, once a frame: where everything that touches the game runs (reading the player, moving the
+// other players' stand-ins, Steam's callbacks, the developer channel's commands and the console commands they run).
 //
-// FOR NOW, A STAND-IN: SKSE has no "every frame" task (its task queue runs a call once), and the real answer is a hook
-// in the game's own main update, found and checked on an installed game (docs/PORTING.md, "The frame"). Until that is
-// written, a thread of ours queues a_tick on SKSE's task queue every ~16 ms, one at a time, which needs no engine
-// address. It is enough for Steam and the first test; it is not a frame (it may run more or less often than the game
-// draws, and not at all while SKSE's queue is not run).
+// The frame hook (docs/PORTING.md, "The frame"): a call near the end of the game's main update (Main::Update) made a call
+// of ours, which runs the tick and then the call it replaced. Written once at the plugin's load, on the main thread,
+// before the game's loop runs; the tick it calls is set at kDataLoaded (Install). A game whose code is not as read
+// (another version, a call another plugin made something else) gets the stand-in instead: a thread of ours queues the
+// tick on SKSE's task queue every ~16 ms, which needs no engine address, but SKSE runs that queue on the game's job
+// threads once a world is loaded (the rig's logs: the ticks ran on three threads, none the main one), so every game
+// write of the tick would be made off the main thread.
 namespace GameThread
 {
 	using Tick = void (*)();
 
+	// The frame hook written (SKSEPluginLoad, after the Address Library is found). False: the stand-in at Install; the
+	// reason is in the log.
+	bool HookFrame();
+
 	// From now on a_tick is called about once a frame on the game's main thread. False when that can't be set up; the
 	// reason is in the log.
 	bool Install(Tick a_tick);
+
+	// Whether the tick runs from the frame hook (true) or the stand-in's SKSE task queue (false).
+	[[nodiscard]] bool FromFrame();
 
 	// How many times the tick has run.
 	[[nodiscard]] std::uint64_t Ticks();

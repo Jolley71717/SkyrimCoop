@@ -518,6 +518,69 @@ namespace RideRules
 		bool                             told = false;
 	};
 
+	// Why the engine's way off a mount (Actor::Dismount, +6AC260, AE 37906) would refuse a rider now, read from the same
+	// facts it reads, in its order: the rider on a mount at all (+285A30: alive, with an interaction), not getting on or off
+	// already (the actor's flag 8), a mount found through that interaction (+6D32C0), the mount not in the air (+6747F0: its
+	// character controller's state 2), the rider's graph not in a jump (bInJumpState). kNone: none of those; for the player
+	// the engine then asks only for room beside the mount (+725C00, +1063E80), which is not read here. A refusal of the
+	// button and of the console's DismountActor (+36A6D0, the same call) both come from one of these. For `ride`'s line.
+	inline constexpr int CHARACTER_IN_AIR = 2;  // hkpCharacterStateType's in the air, as +6747F0 compares it
+
+	struct DismountFacts
+	{
+		bool onMount = false;   // the engine has the rider on a mount (+285A30)
+		bool busy = false;      // getting on or off now (flag 8)
+		bool hasMount = false;  // its mount is found (+6D32C0)
+		int  mountState = -1;   // the mount's character controller's state; -1: none
+		bool jumping = false;   // the rider's graph's bInJumpState
+	};
+
+	enum class DismountBlock : std::uint8_t
+	{
+		kNone,
+		kNotOn,
+		kBusy,
+		kNoMount,
+		kMountInAir,
+		kJump,
+	};
+
+	[[nodiscard]] constexpr DismountBlock DismountBlocked(const DismountFacts& a_facts)
+	{
+		if (!a_facts.onMount) {
+			return DismountBlock::kNotOn;
+		}
+		if (a_facts.busy) {
+			return DismountBlock::kBusy;
+		}
+		if (!a_facts.hasMount) {
+			return DismountBlock::kNoMount;
+		}
+		if (a_facts.mountState == CHARACTER_IN_AIR) {
+			return DismountBlock::kMountInAir;
+		}
+		return a_facts.jumping ? DismountBlock::kJump : DismountBlock::kNone;
+	}
+
+	[[nodiscard]] constexpr std::string_view DismountBlockName(DismountBlock a_block)
+	{
+		switch (a_block) {
+		case DismountBlock::kNone:
+			return "none";
+		case DismountBlock::kNotOn:
+			return "notOn";
+		case DismountBlock::kBusy:
+			return "busy";
+		case DismountBlock::kNoMount:
+			return "noMount";
+		case DismountBlock::kMountInAir:
+			return "mountInAir";
+		case DismountBlock::kJump:
+			return "jump";
+		}
+		return "?";
+	}
+
 	// A ride a friend's game says, as this game takes it: a player's only from that player, an NPC's only from the game
 	// that runs it now (a_runner: who this game was told runs it; 0 nobody).
 	[[nodiscard]] inline bool Believed(const Protocol::Ride& a_ride, std::uint32_t a_sender, std::uint32_t a_runner)

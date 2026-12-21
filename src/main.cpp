@@ -530,7 +530,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, PlayerHits' two calls 14 each, SaveGuard's call and jump 14 each today; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, PlayerHits' two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14 today; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(256);
@@ -583,6 +583,9 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	// Last, once nothing can fail the load: a plugin that is not loaded leaves no listener thread and no patched import.
 	DevChannel::Start();
 	VirtualPad::Install();  // developer channel only; before the game makes its gamepad
+	// On the main thread before the game's loop runs, so the main update is never patched under its feet; the tick it
+	// calls is set at kDataLoaded (GameThread::Install). Not written: the stand-in on SKSE's task queue, said in the log.
+	GameThread::HookFrame();
 
 	return true;
 }

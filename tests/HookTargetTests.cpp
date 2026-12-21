@@ -54,3 +54,26 @@ TEST("hook target: a module is named in the log by its file name, never its fold
 	CHECK(HookTarget::FileName("plain.dll") == "plain.dll");
 	CHECK(HookTarget::FileName("") == "");
 }
+
+TEST("hook target: a relative call's target is read from its bytes, forward and back")
+{
+	constexpr std::uintptr_t SITE = 0x140659496;
+	constexpr std::uint8_t   forward[5]{ 0xE8, 0x10, 0x00, 0x00, 0x00 };
+	CHECK(HookTarget::CallTarget(SITE, forward) == SITE + 5 + 0x10);
+	constexpr std::uint8_t back[5]{ 0xE8, 0xF0, 0xFF, 0xFF, 0xFF };  // -16
+	CHECK(HookTarget::CallTarget(SITE, back) == SITE + 5 - 16);
+	constexpr std::uint8_t jump[5]{ 0xE9, 0x10, 0x00, 0x00, 0x00 };
+	CHECK(HookTarget::CallTarget(SITE, jump) == 0);
+}
+
+TEST("hook target: a call site is hooked only where it calls the game's function it should, or another plugin's hook of it")
+{
+	using HookTarget::CallVerdict;
+	constexpr std::uintptr_t EXPECTED = 0x140CDD7E0;
+	CHECK(HookTarget::JudgeCall(EXPECTED, EXPECTED, true, COMMIT, EXECUTE_READ, true) == CallVerdict::kGame);
+	CHECK(HookTarget::JudgeCall(0x140CDFE10, EXPECTED, true, COMMIT, EXECUTE_READ, true) == CallVerdict::kNotTheCall);  // another of the game's calls
+	CHECK(HookTarget::JudgeCall(HOOK, EXPECTED, true, COMMIT, EXECUTE_READ, false) == CallVerdict::kChained);
+	CHECK(HookTarget::JudgeCall(HOOK, EXPECTED, true, COMMIT, READ_ONLY, false) == CallVerdict::kNotTheCall);
+	CHECK(HookTarget::JudgeCall(HOOK, EXPECTED, false, 0, 0, false) == CallVerdict::kNotTheCall);
+	CHECK(HookTarget::JudgeCall(0, EXPECTED, true, COMMIT, EXECUTE_READ, true) == CallVerdict::kNotTheCall);  // no call there
+}

@@ -773,3 +773,19 @@ TEST("ride leave: every act has a name")
 		CHECK(RideRules::LeaveActName(act) != "?");
 	}
 }
+
+TEST("ride dismount gate: why the engine's way off would refuse a rider, in the engine's own order")
+{
+	using DB = RideRules::DismountBlock;
+	const RideRules::DismountFacts free{ .onMount = true, .busy = false, .hasMount = true, .mountState = 0, .jumping = false };
+	CHECK(RideRules::DismountBlocked(free) == DB::kNone);  // only the room beside the mount is left to the engine
+	CHECK(RideRules::DismountBlocked({}) == DB::kNotOn);
+	CHECK(RideRules::DismountBlocked({ .onMount = true, .busy = true, .hasMount = true, .mountState = 2, .jumping = true }) == DB::kBusy);
+	CHECK(RideRules::DismountBlocked({ .onMount = true, .hasMount = false }) == DB::kNoMount);
+	CHECK(RideRules::DismountBlocked({ .onMount = true, .hasMount = true, .mountState = RideRules::CHARACTER_IN_AIR, .jumping = true }) == DB::kMountInAir);
+	CHECK(RideRules::DismountBlocked({ .onMount = true, .hasMount = true, .mountState = 1, .jumping = false }) == DB::kNone);  // a jump's start is not the air
+	CHECK(RideRules::DismountBlocked({ .onMount = true, .hasMount = true, .mountState = -1, .jumping = true }) == DB::kJump);
+	for (const auto block : { DB::kNone, DB::kNotOn, DB::kBusy, DB::kNoMount, DB::kMountInAir, DB::kJump }) {
+		CHECK(RideRules::DismountBlockName(block) != "?");
+	}
+}
