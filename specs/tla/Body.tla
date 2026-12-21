@@ -40,7 +40,7 @@ VARIABLES
     here,    \* the copy is in the world
     turn,    \* whose turn in the frame: "ours", "engine"
     frames,  \* frames in a row that ended in a one-frame row of Limits (capped at 2)
-    bad,     \* a mount, dismount, sit or stand was asked in a state the engine refuses, or never finishes it from
+    bad,     \* what a mount, dismount, sit or stand was asked in and should not have been: "air", "jump" (the graph's)
     changes, remakes
 
 vars == <<f, fs, m, w, b, o, here, turn, frames, bad, changes, remakes>>
@@ -58,7 +58,7 @@ TypeOK ==
     /\ fs \in {"none", "ride", "sit"} /\ w \in {"none", "ride", "sit"}
     /\ b \in BodyRec
     /\ o \in [shown : BOOLEAN, tries : 0..MaxTries, gaveUp : BOOLEAN]
-    /\ here \in BOOLEAN /\ bad \in BOOLEAN /\ turn \in {"ours", "engine"} /\ frames \in 0..2
+    /\ here \in BOOLEAN /\ bad \subseteq {"air", "jump"} /\ turn \in {"ours", "engine"} /\ frames \in 0..2
     /\ changes \in 0..MaxChanges /\ remakes \in 0..MaxRemakes
 
 New(high) == [ctl |-> "ground", want |-> "none", graph |-> "walk", high |-> high, bit |-> FALSE, swam |-> FALSE,
@@ -68,7 +68,7 @@ NewBooks == [shown |-> FALSE, tries |-> 0, gaveUp |-> FALSE]
 Init ==
     /\ f = "walk" /\ fs = "none" /\ m = "walk" /\ w = "none"
     /\ b = [New(FALSE) EXCEPT !.driver = "engine"] /\ o = NewBooks
-    /\ here = TRUE /\ turn = "ours" /\ frames = 0 /\ bad = FALSE
+    /\ here = TRUE /\ turn = "ours" /\ frames = 0 /\ bad = {}
     /\ changes = 0 /\ remakes = 0
 
 (* ---- the table's rows, read of a body ---- *)
@@ -147,12 +147,12 @@ Free ==
 (* Wanted in a seat and not in it (Riding::Boarding, Furniture::Held): not placed; it settles, then is asked.           *)
 (* What the engine makes of a mount: +6ABE40 calls +6D3720, which refuses a rider in the air (+6747F0); one whose graph *)
 (* is in a jump is taken, marked getting on, and never gets there.                                                       *)
-Finishes(x) == x.ctl # "air" /\ x.graph = "walk"
+Wrong(x) == (IF x.ctl = "air" THEN {"air"} ELSE {}) \cup (IF x.graph # "walk" THEN {"jump"} ELSE {})
 Settled(x) == x.ctl = "ground" /\ ~x.high /\ x.graph = "walk" /\ ~x.bit /\ x.want = "none"
 Board ==
     LET x == Land(Swim(b)) IN
     /\ IF Settled(b) \/ "askanyway" \in Old
-       THEN /\ bad' = (bad \/ ~Finishes(b))
+       THEN /\ bad' = bad \cup Wrong(b)
             /\ b' = IF b.ctl = "air" THEN [x EXCEPT !.driver = "none"]
                     ELSE [b EXCEPT !.seat = "in", !.on = IF w = "ride" THEN "horse" ELSE "chair", !.held = w = "sit",
                                    !.driver = "none"]
@@ -164,7 +164,7 @@ Board ==
 Seated ==
     LET right == (w = "ride" /\ b.on = "horse") \/ (w = "sit" /\ b.on = "chair") IN
     /\ IF b.seat = "sat" /\ ~right
-       THEN b' = [b EXCEPT !.seat = "up", !.driver = "none"] /\ bad' = (bad \/ b.graph # "walk")
+       THEN b' = [b EXCEPT !.seat = "up", !.driver = "none"] /\ bad' = bad \cup Wrong(b)
        ELSE b' = [b EXCEPT !.driver = "none"] /\ UNCHANGED bad
     /\ UNCHANGED o
 
@@ -269,7 +269,8 @@ Spec == Init /\ [][Next]_vars /\ Fair
 NoTwoDrivers == frames <= 1
 
 (* A mount, a dismount, a sit and a stand are asked only where the engine takes them and can finish them. *)
-AskedWhereTaken == ~bad
+NotAskedInAir == "air" \notin bad
+NotAskedInJump == "jump" \notin bad
 
 (* A seat no copy is in is free. *)
 LeftSeatIsFree == b.held => (here /\ b.seat # "none")

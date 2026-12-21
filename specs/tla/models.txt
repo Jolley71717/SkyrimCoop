@@ -43,7 +43,8 @@ Body_Engine.cfg          Body       15  pass
 Body_OldJump.cfg         Body       5   violates NoTwoDrivers
 Body_OldLand.cfg         Body       5   violates JumpEnds
 Body_OldSwim.cfg         Body       5   violates SwimIsTheEngines
-Body_OldMount.cfg        Body       5   violates AskedWhereTaken
+Body_OldMount.cfg        Body       5   violates NotAskedInJump
+Body_OldRejoin.cfg       Body       5   violates NotAskedInAir
 Body_OldCell.cfg         Body       5   violates RideEndsByGettingOff
 Body_OldSeat.cfg         Body       5   violates LeftSeatIsFree
 # QuestReset (the host's loads, and the quest words of the world before)
