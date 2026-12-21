@@ -743,6 +743,16 @@ namespace QuestSync
 			}
 		}
 
+		// Whether another quest of this game reserves the form (a reference or a location): a forced alias that does not allow
+		// reserved ones does not fill with it, and the start fails (+3D7B90, ID 25064). The engine's reservation map, only
+		// read (+3D5810, ID 25058; SE +375CF0, ID 24529).
+		bool ReservedHere(std::uint32_t a_formId)
+		{
+			using func_t = bool (*)(std::uint32_t);
+			static REL::Relocation<func_t> func{ REL::RelocationID(24529, 25058) };  // +3D5810; SE +375CF0
+			return func(a_formId);
+		}
+
 		// Starts the quest here for the host's run (QuestRunRules::PlanStart): each alias the host's game filled with a
 		// reference or a location this game has (loaded) is made a forced fill of it for the start (an optional one the
 		// host left empty, a forced fill of none), so the quest's start-up stage and scripts run with the host's references
@@ -795,11 +805,21 @@ namespace QuestSync
 			logs::info("Quests: started {} here for the host's run {} with {} of its aliases given the host's references, {} of its location aliases the host's "
 					   "locations and {} made empty as the host's ({} this game's own pick, {} of them not loaded here), on {} thread: {}",
 				QuestName(id), follower.RunOf(id), plan.note.refs, plan.note.locs, plan.note.nones, plan.note.own, plan.note.notLoaded,
-				onMain ? "the game's main" : "a thread other than the game's main", took ? "starting" : "the game would not start it (tried again later)");
+				onMain ? "the game's main" : "a thread other than the game's main", took ? "starting" : "the game would not start it");
 			if (!took) {
 				++counts.startFailed;
 				Restore(done);
-				follower.StartFailed(id, a_now, true);
+				std::string reserved;
+				for (const auto& step : plan.steps) {
+					if (step.way != QuestRunRules::Way::kOwn && step.formId != 0 && ReservedHere(step.formId)) {
+						reserved += std::format("{}{}:{}{:08X}", reserved.empty() ? "" : ",", step.aliasId, step.location ? "L" : "", step.formId);
+					}
+				}
+				const bool spent = follower.StartFailed(id, a_now, true);
+				logs::info("Quests: {}: the game would not start the host's run {} here (an alias that is not optional did not fill; given this "
+						   "game's reservations: {}): {}",
+					QuestName(id), follower.RunOf(id), reserved.empty() ? "none"s : reserved,
+					spent ? std::format("tried {} times with these fills, it waits for the host's to change", QuestRunRules::START_TRIES) : "tried again later"s);
 				return;
 			}
 			counts.forcedAtStart += plan.note.refs;
@@ -2330,7 +2350,7 @@ namespace QuestSync
 							   "resets={} resetsSeen={} reportsDropped={} rebases={} beforeReset={} resetsOut={} echoMissed={} snapshots={}/{} snapshotEnded={} "
 							   "apart={} lastApart={} apartStages={} apartHeld={} moved={} lastMoved={} lastMade={} unmade={} lastUnmade={} wantsDropped={} "
 							   "eventsDropped={} offmain={} norun={} runs={} runsSent={} runsHeard={} runsStarted={} runsAdopted={} runsGaveUp={} forced={} "
-							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} stopsMade={} restarts={} rewanted={} "
+							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} runsRefusedOut={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
 							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} startsOffMain={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
@@ -2345,7 +2365,7 @@ namespace QuestSync
 				Counted(counts.unmade), lastUnmade, Counted(maker.Dropped()), Counted(dropped), Counted(counts.offMain), Counted(counts.noRun),
 				host ? keeper.LiveQuests().size() : follower.Live(), Counted(counts.runsSent), Counted(counts.runsHeard), Counted(follower.Started()),
 				Counted(follower.Adopted()), Counted(follower.GaveUp()), Counted(counts.forced), Counted(counts.forcedAtStart), Counted(counts.locsAtStart),
-				Counted(counts.ownAtStart), Counted(counts.startFailed), Counted(counts.cannotStart), Counted(follower.Retried()), Counted(counts.stopsMade),
+				Counted(counts.ownAtStart), Counted(counts.startFailed), Counted(counts.cannotStart), Counted(follower.Retried()), Counted(follower.RefusedOut()), Counted(counts.stopsMade),
 				Counted(counts.restartsMade), Counted(counts.rewanted), Counted(follower.NotLoadedCount()), Counted(follower.LocApartCount()), rewritten.size(),
 				locSlot ? std::format("+0x{:X}", LOC_SLOT_BASE + *locSlot * sizeof(std::uintptr_t)) : "none"s, QuestRunRules::LocStateName(locCheck.Now()),
 				locCheck.Held(), locCheck.Samples(), Counted(counts.locUnread), Counted(counts.stopsHeld), Counted(counts.endsSaid), Counted(counts.endedHere),

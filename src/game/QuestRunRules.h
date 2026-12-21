@@ -50,6 +50,13 @@ namespace QuestRunRules
 	inline constexpr auto FORCE_EVERY = std::chrono::seconds{ 2 };
 	// How long after a start the game would not make (or one that never ran) it is tried again, while the run is on.
 	inline constexpr auto RETRY_EVERY = std::chrono::seconds{ 30 };
+	// How many times a start the game would not make is tried with the same fills: after that the run waits for the host's
+	// fills to change (or for the quest to run here on its own: adopted). The engine's start (EnsureQuestStarted +3D0CB0,
+	// ID 25003; SE 24481, into +3D3D10, ID 25048) fails when an alias that is not optional does not fill, and a forced
+	// reference or location does not fill while another quest of this game reserves it (+3D7B90, ID 25064, asking the
+	// reservation map +3D5810, ID 25058; SE 24529) unless the alias allows reserved ones: the same fills fail the same way
+	// while that lasts, and the host says its fills again every RESAY_EVERY unchanged.
+	inline constexpr std::size_t START_TRIES = 3;
 	// The host's game says a run's fills again this often unchanged (the server takes the same word as nothing new and
 	// passes nothing on): a word its budget dropped, or one lost with a start, is said again.
 	inline constexpr auto RESAY_EVERY = std::chrono::seconds{ 30 };
@@ -400,6 +407,7 @@ namespace QuestRunRules
 		std::size_t notLoaded = 0;        // distinct references of the run not loaded here when forced (said once each)
 		std::size_t locApart = 0;         // distinct location aliases holding another location than the host's while it runs (said once each)
 		std::size_t retries = 0;          // starts tried again after the run was given up
+		std::size_t refused = 0;          // starts the game would not make with the run's fills as they are (START_TRIES)
 		bool        restarted = false;    // stopped and started again for the host's location (a radiant job)
 		bool        heldFar = false;      // its start was held: its start-up stage moves the player and the host was far
 		bool        farGaveUp = false;    // ... and the run was given up after START_FAR_WAIT with the host still far
@@ -457,11 +465,16 @@ namespace QuestRunRules
 				candidates.erase(a_run.questId);  // a run claims it: not left over from another world
 			}
 			if ((a_run.flags & Run::kFilled) != 0) {
+				auto       fills = QuestRuns::Sorted(a_run.fills);
+				const bool changed = !q.filled || fills != q.fills;
 				q.filled = true;
-				q.fills = QuestRuns::Sorted(a_run.fills);
+				q.fills = std::move(fills);
 				q.nextForce = a_now;  // force what changed at once
-				if (q.phase == Phase::kGaveUp) {
-					q.retryAt = a_now;  // fills that came late, or changed after a start that failed: tried at once
+				if (changed) {
+					q.counts.refused = 0;
+					if (q.phase == Phase::kGaveUp) {
+						q.retryAt = a_now;  // fills that came late, or changed after a start that failed: tried at once
+					}
 				}
 			}
 			return forget;
@@ -616,18 +629,23 @@ namespace QuestRunRules
 		}
 
 		// The caller's start could not be made: the game would not start the quest (a_retry: tried again after
-		// RETRY_EVERY, or at once when new fills come), or the plan left an alias that needs the Story Manager's event
-		// without a fill (it cannot start here: tried again only when new fills come). Given up at once, not after
-		// START_WAIT: nothing will run.
-		void StartFailed(std::uint32_t a_questId, Clock::time_point a_now, bool a_retry)
+		// RETRY_EVERY, START_TRIES times in all with the same fills, and at once when new fills come), or the plan left an
+		// alias that needs the Story Manager's event without a fill (it cannot start here: tried again only when new fills
+		// come). Given up at once, not after START_WAIT: nothing will run. True when the run now waits for new fills.
+		bool StartFailed(std::uint32_t a_questId, Clock::time_point a_now, bool a_retry)
 		{
 			const auto it = quests.find(a_questId);
 			if (it == quests.end() || it->second.phase != Phase::kStarting) {
-				return;
+				return false;
 			}
-			auto& q = it->second;
-			q.retryAt = a_retry ? a_now + RETRY_EVERY : Clock::time_point::max();
+			auto&      q = it->second;
+			const bool spent = !a_retry || ++q.counts.refused >= START_TRIES;
+			q.retryAt = spent ? Clock::time_point::max() : a_now + RETRY_EVERY;
+			if (spent && a_retry) {
+				++refusedOut;
+			}
 			GiveUp(q, a_now);
+			return spent;
 		}
 
 		// A radiant job this game runs as the run (adopted: it ran here with this game's own pick) holds another location
@@ -815,6 +833,8 @@ namespace QuestRunRules
 		[[nodiscard]] std::uint64_t Adopted() const { return adopted; }
 		[[nodiscard]] std::uint64_t GaveUp() const { return gaveUp; }
 		[[nodiscard]] std::uint64_t Retried() const { return retried; }
+		// Runs whose starts the game would not make START_TRIES times with the same fills: waiting for new ones.
+		[[nodiscard]] std::uint64_t RefusedOut() const { return refusedOut; }
 		[[nodiscard]] std::uint64_t Restarts() const { return restarts; }
 		[[nodiscard]] std::uint64_t HeldFar() const { return heldFar; }      // runs whose start was held for a far host
 		[[nodiscard]] std::uint64_t FarGaveUp() const { return farGaveUp; }  // ... given up after START_FAR_WAIT
@@ -979,6 +999,7 @@ namespace QuestRunRules
 		std::uint64_t                            adopted = 0;
 		std::uint64_t                            gaveUp = 0;
 		std::uint64_t                            retried = 0;
+		std::uint64_t                            refusedOut = 0;
 		std::uint64_t                            restarts = 0;
 		std::uint64_t                            heldFar = 0;
 		std::uint64_t                            farGaveUp = 0;

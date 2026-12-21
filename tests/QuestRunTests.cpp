@@ -1031,6 +1031,38 @@ TEST("quest follower: a start the game would not make is given up at once and tr
 	CHECK(f.Ours(0x10));
 }
 
+TEST("quest follower: a start the game would not make is tried START_TRIES times with the same fills, then waits for new ones")
+{
+	using QuestRunRules::Act;
+	using QuestRunRules::Phase;
+	using QuestRunRules::RETRY_EVERY;
+	QuestRunRules::Follower f;
+	auto                    here = RunsHere(true);
+	f.Hear(Filled(0x10, 1, { Ref(0, 0x50), Loc(1, 0x60) }), here, T0);
+	auto now = T0;
+	for (std::size_t i = 1; i <= QuestRunRules::START_TRIES; ++i) {
+		CHECK(f.Due(0x10, here, now) == Act::kStart);
+		CHECK(f.StartFailed(0x10, now, true) == (i == QuestRunRules::START_TRIES));
+		now += RETRY_EVERY;
+	}
+	CHECK(f.RefusedOut() == 1);
+	CHECK(f.PhaseOf(0x10) == Phase::kGaveUp);
+	CHECK(f.Due(0x10, here, now + 10min) == Act::kNothing);
+	// the host says the same fills again (its resay, in another order): nothing new, not tried
+	f.Hear(Filled(0x10, 1, { Loc(1, 0x60), Ref(0, 0x50) }), here, now + 11min);
+	CHECK(f.Due(0x10, here, now + 11min) == Act::kNothing);
+	// fills that change: tried at once, with START_TRIES more
+	f.Hear(Filled(0x10, 1, { Ref(0, 0x51), Loc(1, 0x60) }), here, now + 12min);
+	CHECK(f.Due(0x10, here, now + 12min) == Act::kStart);
+	CHECK(!f.StartFailed(0x10, now + 12min, true));
+	CHECK(f.Due(0x10, here, now + 12min + RETRY_EVERY) == Act::kStart);
+	// a quest that runs here on its own after all is taken as the run
+	f.StartMade(0x10, {});
+	here.running = true;
+	CHECK(f.Due(0x10, here, now + 12min + RETRY_EVERY + 1s) == Act::kStarted);
+	CHECK(f.RefusedOut() == 1);
+}
+
 TEST("quest follower: a radiant job taken with another location is stopped and started again once; forcings, missing references and locations apart said once")
 {
 	using QuestRunRules::Act;
