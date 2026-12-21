@@ -129,8 +129,8 @@ claws_near() {
 		field ref "$line"
 	done < <(doors_lines "$1")
 }
-# claws_state <script reply>: the first script's state; claws_var <script reply> <name>: one of its properties
-claws_state() { sed -n 's/^[^|]*| [^ ]* state=\([^ ]*\).*/\1/p' <<<"$1"; }
+# claws_state <script reply>: the first script's state, in small letters (the game writes one state both Done and done); claws_var <script reply> <name>: one of its properties
+claws_state() { sed -n 's/^[^|]*| [^ ]* state=\([^ ]*\).*/\1/p' <<<"$1" | tr 'A-Z' 'a-z'; }
 claws_var() { sed -n "s/.* ::$2_var=\(-\{0,1\}[0-9]*\).*/\1/p" <<<"$1"; }
 
 # claws_named <refs near reply> <name>: the loaded mechanisms of that name, one id a line, nearest first
@@ -312,7 +312,7 @@ claws_puzzle() {
 	sleep 8
 	for g in vm host; do
 		r=$(claws_state "$(dc "$g" "script $CLAWS_DOOR")")
-		[ "$r" = mainState ] || { rig_setup state "$g: the claw door $CLAWS_DOOR is shut" "its keyhole's script reads ${r:-nothing}"; return; }
+		[ "$r" = mainstate ] || { rig_setup state "$g: the claw door $CLAWS_DOOR is shut" "its keyhole's script reads ${r:-nothing}"; return; }
 	done
 	mapfile -t rings < <(claws_near "$(dc vm "traps near 3000")" ring)
 	expect_eq "vm: reads the claw door's three rings" "${#rings[@]}" 3
@@ -321,10 +321,10 @@ claws_puzzle() {
 	[ -n "$item" ] && [ "$item" != - ] || { rig_setup state "vm: the claw the keyhole $CLAWS_DOOR wants" "its scripts name none"; return; }
 	for ring in "${rings[@]}"; do
 		want=position0$(claws_var "$(dc vm "script $ring")" solveState)
-		for i in 1 2 3; do
+		for i in 1 2 3 4; do
 			[ "$(claws_state "$(dc vm "script $ring")")" != "$want" ] || break
 			doors_run "vm: turns the ring $ring" vm "use $ring" used || return
-			sleep 4
+			sleep 7  # a use while it still turns is ignored
 		done
 		expect_eq "vm: turned the ring $ring to where it is right" "$(claws_state "$(dc vm "script $ring")")" "$want"
 	done
@@ -628,7 +628,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the host's puzzle follows
 	pdc() {
 		local g=$1 at=1 st=mainState
-		[ -e "$d/pdone" ] && st=done
+		[ -e "$d/pdone" ] && st=Done
 		case "$2" in
 			"console "*) echo ran ;;
 			"traps near 3000") echo "near=4 | ref=000A0001 base=1 kind=ring state=position01 | ref=000A0002 base=1 kind=ring state=position01 | ref=000A0003 base=1 kind=ring state=position01 | ref=0004E2B9 base=2 kind=clawdoor state=mainState" ;;
