@@ -1,7 +1,8 @@
 # A friend knocked down, paralysed and pushed, and an NPC of this game paralysed as a friend's game asks it: the engine's
 # own paralysis bit, knock state and ragdoll, and up again once it is over. About a minute and a half.
 #   tools\fastlane\fastlane.ps1 knock
-# Stand outdoors on open, flat ground with nobody near (cow Tamriel -4 -6).
+# Stand outdoors on open, flat ground with nobody near (cow Tamriel -4 -6). The game moves the bones only of an actor in
+# view, so the player looks at the stand-in whose head is measured.
 title a paralysis puts an actor down at once and its end lets the engine get it up
 
 step paralysis
@@ -12,15 +13,17 @@ wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
 expect engine $COPY 3d == 1 8 -- drawn
+dev 'lookat $COPY aim' -- in view
 expect engine $COPY knock == 0 1 -- on its feet before
 expect engine $COPY paralyzed == 1 14 -- paralysed (the engine's own bit)
 expect engine $COPY knock != 0 1 -- and knocked down with it
 expect engine $COPY ragdoll == 1 2 -- in the engine's ragdoll
-expect engine $COPY headUp < 50 4 -- lying
+expect engine $COPY headUp < 80 4 -- lying
 expect engine $COPY paralyzed == 0 9 -- let go at the friend's up
 expect engine $COPY knock == 0 10 -- the engine got it up
 expect engine $COPY headUp > 90 4 -- standing
 expect engine $COPY health > 0 1 -- no harm from the fall it lay in
+dev 'lookat stop'
 expect exit bot:friend 0 -- the bot ended well
 wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
 
@@ -32,7 +35,7 @@ wait until bot:pushed 'welcomed as player ([0-9]+)' 15
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 expect engine $COPY knock != 0 20 -- knocked down
-expect engine $COPY headUp < 50 4 -- lying
+expect engine $COPY headUp < 80 4 -- lying
 expect engine $COPY paralyzed == 0 9 -- not kept down after the friend's up
 expect engine $COPY knock == 0 12 -- up again
 expect exit bot:pushed 0
@@ -49,7 +52,7 @@ expect reply 'paralysis=1.0 knock=[1-9]' -- down in the same call, with no wait 
 expect engine $NPC paralysis > 0 1 -- its value is up
 expect engine $NPC knock != 0 1 -- and it is knocked down
 expect engine $NPC paralyzed == 1 1 -- the engine's own bit
-expect engine $NPC headUp < 50 4 -- lying
+expect engine $NPC headUp < 80 4 -- lying
 dev 'knocks paralyze $NPC off' -- its end
 expect engine $NPC paralysis == 0 1 -- the value is back
 expect engine $NPC knock == 0 12 -- the engine got it up

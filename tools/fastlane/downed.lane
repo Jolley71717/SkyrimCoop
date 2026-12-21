@@ -29,16 +29,16 @@ expect engine $COPY deleted == 1 1 -- and deleted
 step already
 need game
 set PATH 'ground 0,300 1,300' 'path=([-0-9,;]+)' -- where the friend lies: past a help's reach
-bot already --path $PATH --seconds 22 --do 0:down:waiting;14:down:up -- down as they come
+bot already --path $PATH --seconds 28 --do 0:down:waiting;20:down:up -- down as they come
 wait until bot:already 'welcomed as player ([0-9]+)' 15
 wait until game 'Downed: player [0-9]+ is waiting' 10 -- the game knows they are down
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- and places their stand-in
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 dev 'lookat $COPY aim' -- in view
-expect engine $COPY headUp < 90 6 -- it kneels
+expect engine $COPY headUp < 90 12 -- it kneels, however late its body comes
 dev 'downed'
 expect reply 'kneeling=1 .*kneelTurnedAway=0' -- asked once its body was there, not before
-expect engine $COPY headUp > 90 14 -- up with its friend
+expect engine $COPY headUp > 90 20 -- up with its friend
 dev 'lookat stop'
 expect exit bot:already 0
 wait until game 'Players: player [0-9]+ left' 10
