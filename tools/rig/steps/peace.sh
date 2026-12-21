@@ -301,6 +301,9 @@ peace_creature() {
 
 # peace_foe <runner>: a wolf the runner's game runs, placed at its stand-in of the other's player; the other's player
 # strikes its copy of it (Firebolt from the console) and the runner's wolf turns on that player's stand-in
+PEACE_AIM_TRIES=${PEACE_AIM_TRIES:-4}      # the striker's aim at the wolf copy before each cast, tries
+PEACE_CAST_REACH=${PEACE_CAST_REACH:-200}  # u: ... from this near
+
 # pc_foe_counts <runner> <striker> <peace head before|-> <peace head after|-> [before|after]: said, for the leg's reading: the runner's
 # turn counters (a friend's applied hit asks TurnOn: turnAsked=, and why nothing was done), the runner's NPC hits in
 # and the striker's hits sent (whether the Firebolts reached the runner at all)
@@ -342,10 +345,26 @@ peace_foe() {
 	# none and failed the leg "after 1 hit(s)": with no cast sent the wolf had no reason to turn, a rig fault alone.
 	pc_foe_counts "$g" "$o" - - "before the cast"
 	say "peace foe: the $o's damage on its copy $cid before the casts: $(dc "$o" "damage on $cid" | cut -c1-240)"
-	# The console's cast fires an aimed spell where the caster's crosshair is (+351660), whatever its target word: the
-	# striker walks to within DAMAGE_CAST_REACH of the copy and aims at it first, as damage.sh's casts (dm_near), each cast
+	# The console's cast fires an aimed spell where the caster's crosshair is (+351660), whatever its target word: before
+	# each cast the striker walks to within PEACE_CAST_REACH of the copy and aims until its crosshair is on it (lookat on=,
+	# damage.sh's dm_near, side-steps by dm_clear_line), PEACE_AIM_TRIES at most: a RIG fault when it never is (a cast
+	# that misses proves nothing). Our turn path is shown only by a hit that landed: the striker's hitsSent= and the
+	# runner's turnAsked= up. A wolf on the stand-in with no such hit (its own pick) is a WARN: the path not exercised.
+	local hs0 ta0 aimed landed=0 self=0 k
+	hs0=$(field hitsSent "$(dc "$o" npcs)"); ta0=$(field turnAsked "$c0")
 	for ((i = 1; i <= PEACE_FOE_CASTS; i++)); do
-		if declare -F dm_near >/dev/null; then DM_LOOK=aim dm_near "$o" "$cid" "${DAMAGE_CAST_REACH:-300}"; say "peace foe: the $o's aim before cast $i: $(cut -c1-160 <<<"${DM_AIM:-}")"; fi
+		if pc_on_standin "$g" "$wid"; then on=1; [ "$cast" = 0 ] && self=1; break; fi
+		aimed=0
+		if declare -F dm_near >/dev/null; then
+			for ((k = 1; k <= PEACE_AIM_TRIES; k++)); do
+				DM_LOOK=aim dm_near "$o" "$cid" "$PEACE_CAST_REACH"
+				[ "$(field on "$DM_AIM")" = "$cid" ] && { aimed=1; break; }
+				dm_clear_line "$o" "$cid" >/dev/null 2>&1 || true
+				[ "$(field on "$DM_AIM")" = "$cid" ] && { aimed=1; break; }
+			done
+			say "peace foe: the $o's aim before cast $i ($k tries): $(cut -c1-160 <<<"${DM_AIM:-}")"
+		fi
+		if [ "$aimed" != 1 ]; then rig_fault input "$label: the $o's crosshair on its copy $cid before cast $i (lookat on=, $PEACE_AIM_TRIES tries)" "$(cut -c1-200 <<<"${DM_AIM:-no aim}")"; break; fi
 		r=$(dc "$o" "console player.cast $PEACE_FIREBOLT $cid instant")
 		[ "$r" = ran ] || { rig_fault input "$label: the $o's player casts Firebolt at its copy $cid (console: an injected attack)" "the console refused: $r"; break; }
 		cast=$i
@@ -356,10 +375,17 @@ peace_foe() {
 	c1=$(pc_head "$(dc "$g" peace)")
 	say "peace foe: the $o's damage on its copy $cid after the casts: $(dc "$o" "damage on $cid" | cut -c1-240)"
 	pc_foe_counts "$g" "$o" "$c0" "$c1"
+	is_num "$hs0" && is_num "$ta0" && [ "$(field hitsSent "$(dc "$o" npcs)")" -gt "$hs0" ] 2>/dev/null && [ "$(field turnAsked "$c1")" -gt "$ta0" ] 2>/dev/null && landed=1
+	if [ "$on" = 1 ] && [ "$landed" != 1 ]; then
+		warn "$label: the $g's wolf turns on the $o's stand-in: turn path not exercised" "$([ "$self" = 1 ] && echo "it was on the stand-in before any cast (its own pick)" || echo "on it after $cast cast(s) with no hit landed"): hitsSent ${hs0:-?} -> $(field hitsSent "$(dc "$o" npcs)"), turnAsked ${ta0:-?} -> $(field turnAsked "$c1")"
+		on=judged
+	fi
 	if [ "$on" = 1 ]; then
 		pass "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1"), foeAsksLet $(field foeAsksLet "$c0") -> $(field foeAsksLet "$c1")"
 	elif [ "$cast" = 0 ]; then
 		say "$label: no Firebolt cast, so nothing to turn the wolf: not judged (the rig fault above)"
+	elif [ "$on" = judged ]; then
+		:
 	else
 		fail "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "$(pc_find "$g" "$wid"); turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1") foes=$(field foes "$c1") attackRefused=$(field attackRefused "$c1")"
 	fi
@@ -451,7 +477,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm where") if [ "$FP_MODE" = far ]; then echo "cell=0000A1B2 world=0000003C pos=(100,900,0) modal=0"; else echo "cell=0000A1B2 world=0000003C pos=(100,120,0) modal=0"; fi ;;
 			"vm peace")
 				[ "$FP_MODE" = nohooks ] && hooks=0; [ "$FP_MODE" = noghost ] && ghost=0
-				echo "peace hooks=target:1,talk:1,watch:1,flee:1,attack:$hooks targetAsked=20 targetRefused=0 attackAsked=40 attackRefused=$(cat "$FP/refused") sweeps=10 calmed=$(cat "$FP/calmed") givenUp=0 targeting=0 standInsFighting=$(cat "$FP/fighting") standInsStopped=0 lastStandInStopped=00000000 book=0 ghostSet=$ghost noProcess=0 bounty=$(cat "$FP/bounty") ourHitsElsewhere=$(cat "$FP/elsewhere") lastHitElsewhere=0001A68A foes=1 foeAsksLet=$(cat "$FP/forced") turnedOn=$(cat "$FP/struck") lastTurnedOn=FF000900 | standin player=1 id=FF0008AE ghost=$ghost processGhost=$ghost inCombat=$(cat "$FP/fighting") combatTarget=00000000 crimeFaction=00000000 hp=$(cat "$FP/hp") hpMax=100.0 dead=0 bleedout=$(cat "$FP/kneel") hitsOn=$(cat "$FP/hits") woundsOn=$(cat "$FP/wounds") healthBack=0.0 magicOn=$(cat "$FP/magic") blows=0 magicRefused=0" ;;
+				echo "peace turnAsked=$(cat "$FP/struck") hooks=target:1,talk:1,watch:1,flee:1,attack:$hooks targetAsked=20 targetRefused=0 attackAsked=40 attackRefused=$(cat "$FP/refused") sweeps=10 calmed=$(cat "$FP/calmed") givenUp=0 targeting=0 standInsFighting=$(cat "$FP/fighting") standInsStopped=0 lastStandInStopped=00000000 book=0 ghostSet=$ghost noProcess=0 bounty=$(cat "$FP/bounty") ourHitsElsewhere=$(cat "$FP/elsewhere") lastHitElsewhere=0001A68A foes=1 foeAsksLet=$(cat "$FP/forced") turnedOn=$(cat "$FP/struck") lastTurnedOn=FF000900 | standin player=1 id=FF0008AE ghost=$ghost processGhost=$ghost inCombat=$(cat "$FP/fighting") combatTarget=00000000 crimeFaction=00000000 hp=$(cat "$FP/hp") hpMax=100.0 dead=0 bleedout=$(cat "$FP/kneel") hitsOn=$(cat "$FP/hits") woundsOn=$(cat "$FP/wounds") healthBack=0.0 magicOn=$(cat "$FP/magic") blows=0 magicRefused=0" ;;
 			"vm peace targeting") [ "$FP_MODE" = targeted ] && [ "$(cat "$FP/attack")" -gt 0 ] && targeting=1
 				[ "$targeting" = 1 ] && echo "targeting=1 standInsFighting=0 | 0001A68A base=0001A68B standIn=FF0008AE dead=0" || echo "targeting=0 standInsFighting=0" ;;
 			"host peace targeting") [ "$FP_MODE" = copyfights ] && echo "targeting=1 standInsFighting=0 | FF000901 base=00023ABE standIn=FF0008B2 dead=0" || echo "targeting=0 standInsFighting=0" ;;
@@ -497,6 +523,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host peace find 00023ABE 3000"|"host peace find 00023ABE 3000 FF000950") [ "$FP_MODE" = nocopy ] && { echo "actor none (no 00023ABE within 3000)"; return; }
 				echo "actor id=FF000950 base=00023ABE dist=200 dead=0 combat=0 target=00000000 targetStandIn=0" ;;
 			"host console player.cast 00012FD0 FF000950 instant") fp_inc struck; [ "$FP_MODE" = calmfoe ] && echo 1 > "$FP/calmed"; [ "$FP_MODE" = dupes ] && echo 1 > "$FP/dupes"; echo ran ;;
+			"host lookat"|"host lookat FF000950 aim"*) [ "$FP_MODE" = noaim ] && { echo "looking off=108 pitchOff=-3 on=none"; return; }; echo "looking off=0 pitchOff=0 on=FF000950" ;;
+			"host npcs") n=$(cat "$FP/struck"); [ "$FP_MODE" = nohit ] && n=0; echo "npcs hitsSent=$n hitsApplied=0 givenBack=0 takenBack=0" ;;
 			"host playerhits") echo "playerHits active=1 run=00000000 sent=$(cat "$FP/struck") spared=0 unsent=0 heard=0 applied=0 refused=0 dupes=$(cat "$FP/dupes")" ;;
 			"host console"*) echo ran ;;
 			"vm console player.modav health 5000") echo give >> "$FP/health"; echo ran ;;
@@ -544,6 +572,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "creature: healed and taken back when no wolf came" "$(FP_SHOW_HEALTH=1 FP_LEG=peace_creature fake_peace noplace)" "RIG:1 bounty=0 health=give,heal,take"
 	# foe (the VM runs the wolf, the host's player strikes it): turns on the stand-in (1), never calmed (1), no dupes (1), whole (1)
 	t "foe: all of it" "$(FP_LEG=peace_foe fake_peace ok)" "PASS:4 bounty=0"
+	t "foe: a crosshair never on the copy is the rig's" "$(FP_LEG=peace_foe fake_peace noaim)" "PASS:3 RIG:1 bounty=0"
+	t "foe: a turn with no hit sent is a WARN (our path not exercised)" "$(FP_LEG=peace_foe fake_peace nohit)" "PASS:3 WARN:1 bounty=0"
 	t "foe: never turned on the striker fails" "$(FP_LEG=peace_foe fake_peace notturned)" "FAIL:1 PASS:3 bounty=0"
 	t "foe: stopped by the sweep fails" "$(FP_LEG=peace_foe fake_peace calmfoe)" "FAIL:1 PASS:3 bounty=0"
 	t "foe: a hit taken twice fails" "$(FP_LEG=peace_foe fake_peace dupes)" "FAIL:1 PASS:3 bounty=0"
