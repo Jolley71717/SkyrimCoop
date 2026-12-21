@@ -94,6 +94,11 @@ namespace QuestRules
 	};
 	inline constexpr std::array OWN_QUESTS{
 		OwnQuest{ "MQ101", "the Helgen opening: each player plays it alone, and joins after it" },
+		// MQ101's fragments start and move these three, and its own stages by them (MQ101DragonAttack 190 sets MQ101 180; MQ101
+		// 700 and 800 set MQ102A's and MQ102B's): each game has them from its own opening.
+		OwnQuest{ "MQ101DragonAttack", "the dragon over Helgen: a part of each player's own opening" },
+		OwnQuest{ "MQ102A", "the way to Riverwood with whom the player fled Helgen with: the choice is each player's own" },
+		OwnQuest{ "MQ102B", "the way to Riverwood with whom the player fled Helgen with: the choice is each player's own" },
 		OwnQuest{ "RelationshipMarriage", "marriage is a character's own" },
 		OwnQuest{ "BYOHRelationshipAdoption", "adoption is a character's own" },
 	};
@@ -109,16 +114,6 @@ namespace QuestRules
 		const auto it = std::ranges::find_if(OWN_QUESTS, [&](const OwnQuest& a_own) { return SameName(a_own.editorId, a_editorId); });
 		return it == OWN_QUESTS.end() ? nullptr : &*it;
 	}
-
-	// The opening of a new game together (NewGame::OpeningRuns: a run is on and MQ101 runs in our game). Every game
-	// plays its own opening, so the host's new game is the world the run expected, not news:
-	// - the host's reset (kQuestReset) heard by a friend's game while its opening runs is the host starting the new game
-	//   together: its word of the world before is dropped as ever, but it is not "a new world" to catch up with;
-	// - the session's word as a whole (reporter 0: the host's snapshot after its reset, the answer to an ask after a
-	//   load) is a catch-up, not play: not made while our opening runs (it would set the host's stages and start its
-	//   quests mid-opening), and asked for again once the opening is over.
-	[[nodiscard]] constexpr bool ResetIsOpening(bool a_host, bool a_opening) { return !a_host && a_opening; }
-	[[nodiscard]] constexpr bool CatchUpWaits(bool a_host, std::uint32_t a_reporter, bool a_opening) { return !a_host && a_reporter == 0 && a_opening; }
 
 	[[nodiscard]] inline Class Classify(const Facts& a_facts)
 	{

@@ -33,6 +33,10 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
    one the game said hello with (its log's `Session: said hello (N plugins, load order XXXXXXXX)`): the server takes
    the first player's load order. At the end it sends `session leave`.
 
+A lane with the line `menu` before its first step starts from the game's main menu instead of a world: leave the game there,
+loaded into nothing. The runner joins it to nothing; the lane does that itself, and takes `$HASH` from the game's log.
+`$PORT` is the lane's server, `$LANES` the folder of the lanes (a bot's `--script`).
+
 With no game up (or `-NoGame`) every line that needs the game is SKIP, and the summary says so. With no game the
 player's place is Riverwood's bridge in Tamriel.
 
@@ -79,9 +83,15 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `startnew` | at the main menu, no save loaded | our game hosts: the waiting room, the start, its own opening up to the made character with nobody else's world in it, then out of it and the friend met. The ride is played as it is (about 10 minutes) |
+| `startnew-friend` | at the main menu, no save loaded | the bot hosts (`server --host-identity`): our game joins, is ready, starts its own opening, is out first and meets the host after theirs |
 
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
+
+The bot's part in a new game together: `--ready 1` (ready in each room it finds open), `--opening SECONDS` (apart from the
+world that long once the new game starts), and in a script `apart on|off`, and `room` and `start` for a bot that hosts
+(`--identity` as the server's `--host-identity`).
 
 ## Gaps
 

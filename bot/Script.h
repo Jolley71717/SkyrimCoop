@@ -35,6 +35,12 @@
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   use HEX                uses that mechanism (kActivate)
+//   ready [off]            is ready in the waiting room of a new game together, each time one is open (RoomWord)
+//   opening SECONDS        when that new game starts, it plays its own opening for SECONDS: apart from the world (Apart), then
+//                          back in it where it stands (without one it goes on in the world, as a bot has no opening)
+//   apart on|off           apart from the world now, or back
+//   room                   opens the waiting room (the server takes it only from the host: --host-identity, --identity)
+//   start                  starts the new game once everyone in the room is ready (the host's)
 //   leave                  leaves the session (a goodbye, as a player quitting does)
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
@@ -90,6 +96,11 @@ namespace BotScript
 		kTalk,
 		kUntalk,
 		kUse,
+		kReady,
+		kOpening,
+		kApart,
+		kRoom,
+		kStart,
 		kLeave,
 		kRejoin,
 		kQuit,
@@ -102,7 +113,7 @@ namespace BotScript
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
 		                                // hit: points; hitplayer: magnitude
-		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes)
+		bool               on = false;  // ready, apart, sneak, sprint, draw, swim, face (off: facing the way it goes)
 		bool               under = false;  // swim under
 		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use; hitplayer: the attacker
 		std::uint32_t      player = 0;  // hitplayer: the victim
@@ -207,6 +218,30 @@ namespace BotScript
 			}
 		} else if (verb == "stand" || verb == "dismount" || verb == "leave" || verb == "rejoin" || verb == "quit") {
 			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
+			if (n != 0) {
+				return bad(std::string(verb));
+			}
+		} else if (verb == "ready") {
+			a.verb = Verb::kReady;
+			const auto on = n == 0 ? std::optional{ true } : n == 1 ? OnOff(a_words[1]) : std::nullopt;
+			if (!on) {
+				return bad("ready [on|off]");
+			}
+			a.on = *on;
+		} else if (verb == "opening") {
+			a.verb = Verb::kOpening;
+			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 86400.0f) {
+				return bad("opening SECONDS");
+			}
+		} else if (verb == "apart") {
+			a.verb = Verb::kApart;
+			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
+			if (!on) {
+				return bad("apart on|off");
+			}
+			a.on = *on;
+		} else if (verb == "room" || verb == "start") {
+			a.verb = verb == "room" ? Verb::kRoom : Verb::kStart;
 			if (n != 0) {
 				return bad(std::string(verb));
 			}
@@ -386,7 +421,7 @@ namespace BotScript
 	//   --jump-every SECONDS  --jump-at SECONDS  --swim on|under  --depth D  --mount HEX  --dismount-at SECONDS
 	//   --hit-npc HEX:POINTS[:power|sneak|bash|spell...]  --hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]
 	//   --claim HEX[:have|fight|follower]  --release HEX:SECONDS  --talk HEX  --use HEX  --leave-at SECONDS
-	//   --rejoin-at SECONDS
+	//   --rejoin-at SECONDS  --ready 1  --opening SECONDS
 	inline FlagResult FromFlag(std::string_view a_key, std::string_view a_value, std::vector<Action>& a_out)
 	{
 		const auto split = [](std::string_view a_text, char a_on) {
@@ -485,6 +520,10 @@ namespace BotScript
 			return add({ "talk", a_value });
 		} else if (a_key == "--use") {
 			return add({ "use", a_value });
+		} else if (a_key == "--ready") {
+			return onOff("ready");
+		} else if (a_key == "--opening") {
+			return add({ "opening", a_value });
 		} else if (a_key == "--leave-at") {
 			return at("leave");
 		} else if (a_key == "--rejoin-at") {

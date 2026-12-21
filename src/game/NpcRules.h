@@ -2,7 +2,6 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
-#include "game/OpeningRules.h"
 
 #include <algorithm>
 #include <array>
@@ -85,8 +84,6 @@ namespace NpcRules
 		// Our last kFollower claim of it, kept until we say kHave or kRelease of it: none, the book has not heard from us
 		// that it follows our player (or has heard that it stopped).
 		std::optional<Clock::time_point> saidFollows;
-		// Our new game together's opening runs (OpeningRules::Role): our world's NPCs are this game's own, none shared.
-		OpeningRules::Role               opening = OpeningRules::Role::kNone;
 	};
 
 	// A friend's game is the better place for it: our player is in another space than it (it walked through a door our
@@ -106,11 +103,6 @@ namespace NpcRules
 			// Ours alone (common/NpcBook.h refuses it to anyone else): kept while it is loaded here, and asked for at once
 			// when nobody runs it. Letting it go would only have it asked for again.
 			return a_facts.owner == Owner::kNobody && since(CLAIM_EVERY) ? Ask::kHave : Ask::kNone;
-		}
-		if (a_facts.opening == OpeningRules::Role::kOwn) {
-			// Our opening runs: our world's NPCs are this game's own (OpeningRules::Role). One we run is let go of (it was
-			// ours before the opening began here); nothing else is asked, not a fight, not a follower.
-			return a_facts.owner == Owner::kUs && !a_facts.crashing && since(CLAIM_EVERY) ? Ask::kRelease : Ask::kNone;
 		}
 		switch (a_facts.owner) {
 		case Owner::kUs:

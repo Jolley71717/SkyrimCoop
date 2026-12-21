@@ -1301,7 +1301,7 @@ public static class MoveScan
     // ---- the audit (src/game/QuestAudit.h, docs/QUEST-AUDIT.md) ----------------------------------------------------
 
     // QuestRules::OWN_QUESTS (src/game/QuestRules.h): tests/QuestTests.cpp checks the two agree, through the audit.
-    static readonly string[] OWN_QUESTS = { "MQ101", "RelationshipMarriage", "BYOHRelationshipAdoption" };
+    static readonly string[] OWN_QUESTS = { "MQ101", "MQ101DragonAttack", "MQ102A", "MQ102B", "RelationshipMarriage", "BYOHRelationshipAdoption" };
 
     static readonly string[] TABS = { "none", "main", "College", "Thieves Guild", "Dark Brotherhood", "Companions", "misc", "Daedric", "side", "Civil War", "Dawnguard", "Dragonborn" };
 

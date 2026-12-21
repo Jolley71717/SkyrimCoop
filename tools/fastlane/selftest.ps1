@@ -32,6 +32,7 @@ public class FakeSkyrimGame
 	Thread thread;
 	string token, logPath;
 	bool joined, aim = true;
+	public bool menu;
 	int looks;
 	string smooth = "good";
 	int reads;
@@ -114,6 +115,8 @@ public class FakeSkyrimGame
 				return "joining role=friend connection=connecting";
 			}
 			return "error: usage: session [host | join <host[:port]> | leave | status]";
+		case "newgame":
+			return "room=closed members=0 opening=0 inWorld=" + (menu ? "0 mainMenu=1" : "1 mainMenu=0");
 		case "log":
 			if (w.Length == 2 && w[1] == "path") { return logPath; }
 			if (w.Length == 2 && w[1] == "flush") { return "flushed"; }
@@ -247,6 +250,22 @@ expect exit bot:friend 0 -- the bot ended well
 	Test-Case 'the faked game: engine, smooth, aim and press pass' @($pass) 0 @('the game joined: content hash 1234ABCD', 'PASS.*the game said so', 'PASS.*swimming state', 'PASS.*a regex', 'PASS.*smooth', 'PASS.*the crosshair onto it by name', 'PASS.*the press ran', 'PASS.*by its id too', 'PASS.*the bot ended well') @('  FAIL  ', '  SKIP  ')
 	if (-not ($game.heard -contains 'session leave')) { $failed++; Write-Host 'FAIL  the runner took the game out of the session at the end: no session leave heard' -ForegroundColor Red } else { Write-Host 'ok    the runner took the faked game out of the session at the end' }
 	$cases++
+
+	# A lane from the main menu: the runner joins the game to nothing, the lane does; in a world it is not run.
+	$menu = Write-Lane 'menu' @"
+title from the main menu
+menu
+step one
+need game
+dev 'session join 127.0.0.1:`$PORT'
+log HASH game 'load order ([0-9A-F]{8})' -- what the game said hello with
+bot friend --content-hash `$HASH --seconds 3
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+"@
+	Test-Case 'a lane from the main menu, the game in a world: its lines SKIP' @($menu) 0 @('not at its main menu', 'SKIP') @('  FAIL  ')
+	$game.menu = $true
+	Test-Case 'a lane from the main menu: it joins the game itself' @($menu) 0 @('at its main menu', 'HASH = 1234ABCD', 'PASS.*the bot is welcomed') @('  FAIL  ', 'the game joined:')
+	$game.menu = $false
 
 	$engineFail = Write-Lane 'engine-fail' @"
 title an engine field that never comes is a FAIL

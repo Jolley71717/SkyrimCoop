@@ -187,7 +187,12 @@ namespace Protocol
 	// 46: a hit on a copy carries the health it took there in points (NpcHit::points): its runner takes that off its own
 	//    health and the NPC dies only when that health is gone (CopyHealth::PointsOf, DiesOf), never because the hitter's copy,
 	//    which may have less (a leveled NPC at the hitter's level, a potion, the console's modav), was brought to nothing.
-	inline constexpr std::uint16_t VERSION = 46;
+	// 47: start new with friends (docs/DESIGN.md; message types 104-106): a waiting room the host opens from the main menu
+	//    (kRoomWord, kRoom) and its start in every game at once (kRoomStart); a game apart from the session's world while
+	//    its player plays their own opening (kApart, 107; common/ApartRules.h); and bring my friends (kBring, 109): a player
+	//    asks every other player to come to them, with where they stand; each friend's own game moves its player there (as
+	//    the console's moveto) or refuses and says why, and the answer goes back to the asker alone.
+	inline constexpr std::uint16_t VERSION = 47;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -342,10 +347,10 @@ namespace Protocol
 		kRoomWord = 104,      // client -> server, reliable: our word on the waiting room of a new game together (the host opens it; anyone is ready)
 		kRoom = 105,          // server -> everyone, reliable: the waiting room: open, started, who is in it and who is ready
 		kRoomStart = 106,     // host -> server, reliable: start the new game; server -> everyone: start it now (the run named)
-		kGatherArrived = 107, // client -> server, reliable: our game reached a gathering point of the run
-		kGatherState = 108,   // server -> everyone, reliable: who reached a gathering point, and whether it is let go
+		kApart = 107,         // client -> server, reliable: our game leaves the session's world for its own opening, or is back; server ->
+		                      // everyone: that player's game did (to itself: the world follows)
+		// 108: free.
 		kBring = 109,        // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
-		kGatherLetGo = 110,  // host -> server, reliable: let a held gathering point go now; those not there drop out of the run's holds
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -6437,8 +6442,6 @@ namespace Protocol
 
 	// The most players a waiting room lists (the server takes at most MAX_PLAYERS; room to spare should interest management raise it).
 	inline constexpr std::size_t MAX_ROOM_MEMBERS = 64;
-	// The most players a gathering point's state names as arrived.
-	inline constexpr std::size_t MAX_GATHER_ARRIVED = 64;
 
 	// A game's word on the waiting room (kRoomWord): the host's game opens it (or closes it); every game says whether its
 	// player is ready. The server takes open only from the host.
@@ -6475,26 +6478,14 @@ namespace Protocol
 		bool operator==(const RoomStart&) const = default;
 	};
 
-	// Our game reached a gathering point of the run (kGatherArrived). waitSeconds: how long the point waits for the others
-	// after the first arrives (0: until every player of the run is there), as the game's data has it: the server knows no
-	// game content.
-	struct GatherArrived
+	// A game apart from the session's world (kApart; common/ApartRules.h): its player plays their own opening. From a game:
+	// playerId 0, on or off, and turn, its own count of such words. From the server: the player named, the same turn back.
+	struct Apart
 	{
-		std::uint32_t run = 0;
-		std::uint8_t  point = 0;
-		std::uint16_t waitSeconds = 0;
-		bool operator==(const GatherArrived&) const = default;
-	};
-
-	// A gathering point as the server keeps it (kGatherState): who is there, and whether the point is let go.
-	struct GatherState
-	{
-		std::uint32_t              run = 0;
-		std::uint8_t               point = 0;
-		bool                       released = false;
-		std::vector<std::uint32_t> arrived;
-		std::vector<std::uint32_t> dropped;  // the run's players let go without (no hold waits for them any more)
-		bool operator==(const GatherState&) const = default;
+		std::uint32_t playerId = 0;
+		bool          on = false;
+		std::uint32_t turn = 0;
+		bool operator==(const Apart&) const = default;
 	};
 
 	inline std::vector<std::uint8_t> Encode(const RoomWord& a_msg)
@@ -6580,103 +6571,24 @@ namespace Protocol
 		return msg;
 	}
 
-	inline std::vector<std::uint8_t> Encode(const GatherArrived& a_msg)
+	inline std::vector<std::uint8_t> Encode(const Apart& a_msg)
 	{
-		Writer w{ MessageType::kGatherArrived };
-		w.U32(a_msg.run);
-		w.U8(a_msg.point);
-		w.U16(a_msg.waitSeconds);
+		Writer w{ MessageType::kApart };
+		w.U32(a_msg.playerId);
+		w.U8(a_msg.on ? 1 : 0);
+		w.U32(a_msg.turn);
 		return w.Data();
 	}
 
-	// None for a run of 0 or a point of 0 (point numbers start at 1).
-	inline std::optional<GatherArrived> DecodeGatherArrived(std::span<const std::uint8_t> a_data)
+	inline std::optional<Apart> DecodeApart(std::span<const std::uint8_t> a_data)
 	{
-		Reader        r{ a_data };
+		Reader r{ a_data };
 		r.U8();
-		GatherArrived msg;
-		msg.run = r.U32();
-		msg.point = r.U8();
-		msg.waitSeconds = r.U16();
-		if (!r.AtEnd() || msg.run == 0 || msg.point == 0) {
-			return std::nullopt;
-		}
-		return msg;
-	}
-
-	inline std::vector<std::uint8_t> Encode(const GatherState& a_msg)
-	{
-		Writer w{ MessageType::kGatherState };
-		w.U32(a_msg.run);
-		w.U8(a_msg.point);
-		w.U8(a_msg.released ? 1 : 0);
-		const auto count = (std::min)(a_msg.arrived.size(), MAX_GATHER_ARRIVED);
-		w.U8(static_cast<std::uint8_t>(count));
-		for (std::size_t i = 0; i < count; ++i) {
-			w.U32(a_msg.arrived[i]);
-		}
-		const auto dropped = (std::min)(a_msg.dropped.size(), MAX_GATHER_ARRIVED);
-		w.U8(static_cast<std::uint8_t>(dropped));
-		for (std::size_t i = 0; i < dropped; ++i) {
-			w.U32(a_msg.dropped[i]);
-		}
-		return w.Data();
-	}
-
-	inline std::optional<GatherState> DecodeGatherState(std::span<const std::uint8_t> a_data)
-	{
-		Reader      r{ a_data };
-		r.U8();
-		GatherState msg;
-		msg.run = r.U32();
-		msg.point = r.U8();
-		const auto released = r.U8();
-		const auto count = r.U8();
-		if (!r.Ok() || released > 1 || count > MAX_GATHER_ARRIVED || msg.run == 0 || msg.point == 0) {
-			return std::nullopt;
-		}
-		msg.released = released == 1;
-		for (std::size_t i = 0; i < count; ++i) {
-			msg.arrived.push_back(r.U32());
-		}
-		const auto dropped = r.U8();
-		if (!r.Ok() || dropped > MAX_GATHER_ARRIVED) {
-			return std::nullopt;
-		}
-		for (std::size_t i = 0; i < dropped; ++i) {
-			msg.dropped.push_back(r.U32());
-		}
-		if (!r.AtEnd()) {
-			return std::nullopt;
-		}
-		return msg;
-	}
-
-	// The host's word to let a held gathering point go now, without those not there (kGatherLetGo).
-	struct GatherLetGo
-	{
-		std::uint32_t run = 0;
-		std::uint8_t  point = 0;
-		bool operator==(const GatherLetGo&) const = default;
-	};
-
-	inline std::vector<std::uint8_t> Encode(const GatherLetGo& a_msg)
-	{
-		Writer w{ MessageType::kGatherLetGo };
-		w.U32(a_msg.run);
-		w.U8(a_msg.point);
-		return w.Data();
-	}
-
-	// None for a run of 0 or a point of 0.
-	inline std::optional<GatherLetGo> DecodeGatherLetGo(std::span<const std::uint8_t> a_data)
-	{
-		Reader      r{ a_data };
-		r.U8();
-		GatherLetGo msg;
-		msg.run = r.U32();
-		msg.point = r.U8();
-		if (!r.AtEnd() || msg.run == 0 || msg.point == 0) {
+		Apart      msg{ .playerId = r.U32() };
+		const auto on = r.U8();
+		msg.on = on == 1;
+		msg.turn = r.U32();
+		if (!r.AtEnd() || on > 1) {
 			return std::nullopt;
 		}
 		return msg;

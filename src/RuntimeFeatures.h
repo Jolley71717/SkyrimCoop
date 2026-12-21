@@ -17,9 +17,8 @@ namespace RuntimeFeatures
 		std::string_view what;  // what the player goes without, for the log
 	};
 
-	inline constexpr std::array<OffOnSe, 1> OFF_ON_SE{ {
-		{ "newgame", "Start new with friends (the waiting room's start and the opening's gathering points)" },
-	} };
+	// Empty: every engine reference has its 1.5.97 match (docs/DESIGN.md lists how each was matched).
+	inline constexpr std::array<OffOnSe, 0> OFF_ON_SE{};
 
 	[[nodiscard]] constexpr const OffOnSe* Find(std::string_view a_key)
 	{

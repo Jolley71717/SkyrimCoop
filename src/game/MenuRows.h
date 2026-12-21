@@ -47,7 +47,7 @@ namespace MenuRows
 	inline constexpr std::array ROWS = std::to_array<Row>({
 		{ "sPlayerName", "set.name", "set.name.what", Kind::kList, Applies::kNextSession },
 		{ "iMaxPlayers", "set.players", "set.players.what", Kind::kChoice, Applies::kNextSession },
-		{ "sPassword", "set.password", "set.password.what", Kind::kSecret, Applies::kNextSession },
+		{ "sPassword", "set.password", "set.password.what", Kind::kSecret, Applies::kNow },
 		{ "bHost", "set.autohost", "set.autohost.what", Kind::kChoice, Applies::kNextStart },
 		{ "sTransport", "set.transport", "set.transport.what", Kind::kChoice, Applies::kNextSession },
 		{ "iPort", "set.port", "set.port.what", Kind::kNumber, Applies::kNextSession },

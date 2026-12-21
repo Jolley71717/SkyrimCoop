@@ -44,9 +44,9 @@ namespace MenuModel
 	struct Room
 	{
 		bool                    open = false;     // the host opened it: the page is there
-		bool                    started = false;  // the new game is starting
+		bool                    started = false;  // the new game was started: each player is in their own opening, or out of it
 		bool                    canStart = false;  // every other player is ready (the host's start row)
-		bool                    canGoOn = false;   // the host, held at a gathering point someone is still missing from
+		bool                    canBegin = false;  // it started without us, and our game is at its main menu
 		std::vector<RoomMember> members;
 	};
 
@@ -57,6 +57,8 @@ namespace MenuModel
 		bool                     welcomed = false;  // in the session (else still joining)
 		std::vector<std::string> others;            // the other players' names
 		int                      pingMs = -1;
+		bool                     apart = false;     // our player is in their own opening, apart from the others' world
+		std::string              opening;           // the others who are in theirs
 		bool                     inWorld = false;  // a save is loaded
 		bool                     steam = false;    // Steam can be used
 		bool                     lobby = false;    // our lobby is open: friends can be invited
@@ -85,7 +87,7 @@ namespace MenuModel
 			kReady,          // value "true" or "false": our player is ready in the waiting room, or no longer
 			kStartTogether,  // the host starts the new game in every game of the room
 			kBring,  // ask every other player to come to ours (src/game/Bring.h), then close
-			kGoOn,   // the host lets the held gathering point go without those not there (src/game/NewGame.h), then close
+			kBegin,  // our own new game, in a room that started without us (src/game/NewGame.h)
 		};
 		Kind          kind = Kind::kClose;
 		std::string   key;
@@ -440,8 +442,8 @@ namespace MenuModel
 			if (a_id == "invite") {
 				return Command{ Command::Kind::kInvite };
 			}
-			if (a_id == "goon") {
-				return Command{ Command::Kind::kGoOn };
+			if (a_id == "begin") {
+				return Command{ Command::Kind::kBegin };
 			}
 			if (a_id == "bring") {
 				return Command{ Command::Kind::kBring };
@@ -549,6 +551,18 @@ namespace MenuModel
 			const auto       add = [&](std::string_view a_id, std::string_view a_text, std::string_view a_what = {}, bool a_enabled = true) -> Row& {
 				return rows.emplace_back(Row{ std::string{ a_id }, Text::Get(a_text), {}, a_what.empty() ? std::string{} : Text::Get(a_what), a_enabled });
 			};
+			const auto setting = [&](const MenuRows::Row& row) {
+				auto&      made = add("set:" + std::string{ row.key }, row.name, row.what);
+				const bool wrong = editor && editor->key == row.key && editor->wrong;
+				made.value = Shown(row, a_world);
+				// A password's row says only whether there is one, until it is typed.
+				made.personal = row.key == "sPlayerName" || (row.kind == MenuRows::Kind::kSecret && editor && editor->key == row.key);
+				if (wrong) {
+					made.what = Text::Get("menu.wrong");
+				} else if (row.applies != MenuRows::Applies::kNow) {
+					made.what += "\n" + Text::Get(row.applies == MenuRows::Applies::kNextSession ? "menu.next_session" : "menu.next_start");
+				}
+			};
 			const auto& at = pages.back();
 			switch (at.page) {
 			case Page::kMain:
@@ -564,13 +578,15 @@ namespace MenuModel
 						address.value = editor->text + "_";
 					}
 				} else {
-					if (a_world.room.open && !a_world.inWorld) {
+					if ((a_world.room.open || a_world.room.canBegin) && !a_world.inWorld) {
 						add("room", "menu.room", "menu.room.what");
+					} else if (a_world.room.open) {
+						add("room", "menu.room", "menu.room.in_world", false);  // a new game waits for them: how to get to it
 					}
-					if (a_world.role == Role::kHost && a_world.room.canGoOn) {
-						add("goon", "menu.go_on", "menu.go_on.what");
+					if (a_world.role == Role::kHost && !a_world.room.open && !a_world.inWorld) {
+						add("together", "menu.together", "menu.together.what", a_world.welcomed);
 					}
-					add("bring", "menu.bring", "menu.bring.what", a_world.welcomed && a_world.inWorld && !a_world.others.empty());
+					add("bring", "menu.bring", "menu.bring.what", a_world.welcomed && a_world.inWorld && !a_world.apart && !a_world.others.empty());
 					if (a_world.role == Role::kHost) {
 						add("invite", "menu.invite", a_world.steam ? "menu.invite.what" : "menu.no_steam", a_world.lobby);
 						add("leave", "menu.stop", "menu.stop.what");
@@ -594,16 +610,7 @@ namespace MenuModel
 				break;
 			case Page::kSettings:
 				for (const auto& row : MenuRows::ROWS) {
-					auto&      made = add("set:" + std::string{ row.key }, row.name, row.what);
-					const bool wrong = editor && editor->key == row.key && editor->wrong;
-					made.value = Shown(row, a_world);
-					// A password's row says only whether there is one, until it is typed.
-					made.personal = row.key == "sPlayerName" || (row.kind == MenuRows::Kind::kSecret && editor && editor->key == row.key);
-					if (wrong) {
-						made.what = Text::Get("menu.wrong");
-					} else if (row.applies != MenuRows::Applies::kNow) {
-						made.what += "\n" + Text::Get(row.applies == MenuRows::Applies::kNextSession ? "menu.next_session" : "menu.next_start");
-					}
+					setting(row);
 				}
 				add("back", "menu.back");
 				break;
@@ -614,15 +621,17 @@ namespace MenuModel
 						const auto  state = Text::Get(member.host ? "value.host" : member.ready ? "value.ready" : "value.waiting");
 						rows.push_back({ "member:" + std::to_string(i), member.name, state, Text::Get("menu.room.member"), true, true });
 					}
-					if (!a_world.room.started) {
-						if (a_world.role == Role::kHost) {
-							add("start", "menu.start", a_world.room.canStart ? "menu.start.what" : "menu.start.wait", a_world.room.canStart);
-						} else {
-							auto& ready = add("ready", "menu.ready", "menu.ready.what");
-							const bool us = std::ranges::any_of(a_world.room.members, [](const RoomMember& a_member) { return a_member.us && a_member.ready; });
-							ready.value = Text::Get(us ? "value.ready" : "value.waiting");
-						}
+					if (a_world.role == Role::kHost) {
+						add("start", "menu.start", a_world.room.canStart ? "menu.start.what" : "menu.start.wait", a_world.room.canStart);
+						add("invite", "menu.invite", a_world.steam ? "menu.invite.what" : "menu.no_steam", a_world.lobby);
+						setting(*MenuRows::Find("sPassword"));  // who may come in
+					} else {
+						auto& ready = add("ready", "menu.ready", "menu.ready.what");
+						const bool us = std::ranges::any_of(a_world.room.members, [](const RoomMember& a_member) { return a_member.us && a_member.ready; });
+						ready.value = Text::Get(us ? "value.ready" : "value.waiting");
 					}
+				} else if (a_world.room.canBegin) {
+					add("begin", "menu.begin", "menu.begin.what");
 				}
 				add("back", "menu.back");
 				break;
@@ -701,6 +710,12 @@ namespace MenuModel
 				names += (names.empty() ? "" : ", ") + name;
 			}
 			body += "\n" + (names.empty() ? Text::Get("menu.nobody") : Text::Format("menu.with", { { "players", names } }));
+			if (a_world.apart) {
+				body += "\n" + Text::Get("menu.apart");
+			}
+			if (!a_world.opening.empty()) {
+				body += "\n" + Text::Format("apart.still", { { "names", a_world.opening } });
+			}
 			return body;
 		}
 

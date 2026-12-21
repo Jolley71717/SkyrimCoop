@@ -1,5 +1,8 @@
 // Standalone dedicated server: SkyrimCoopServer.exe [--port N] [--max-players N] [--password X] [--loopback-only]
+//                                                                         [--host-identity HEX]
 // --loopback-only: this machine only (tests and soaks): nothing from outside can reach it, and Windows asks nothing.
+// --host-identity: the player on this machine who says this identity in their hello is the session's host, as in a game
+// that hosts (the fast lane: a bot as the host).
 // Its output names no player: "player 2", a masked address.
 
 #include "Protocol.h"
@@ -46,9 +49,9 @@ namespace
 #endif
 
 	template <class T>
-	bool ParseNumber(std::string_view a_str, T& a_out)
+	bool ParseNumber(std::string_view a_str, T& a_out, int a_base = 10)
 	{
-		const auto [ptr, ec] = std::from_chars(a_str.data(), a_str.data() + a_str.size(), a_out);
+		const auto [ptr, ec] = std::from_chars(a_str.data(), a_str.data() + a_str.size(), a_out, a_base);
 		return ec == std::errc{} && ptr == a_str.data() + a_str.size();
 	}
 }
@@ -67,10 +70,12 @@ int main(int argc, char* argv[])
 			++i;
 		} else if (arg == "--password" && hasValue) {
 			options.password = argv[++i];
+		} else if (arg == "--host-identity" && hasValue && ParseNumber(argv[i + 1], options.hostIdentity, 16)) {
+			++i;
 		} else if (arg == "--loopback-only") {
 			options.udpLoopbackOnly = true;
 		} else {
-			std::cerr << "usage: SkyrimCoopServer [--port N] [--max-players 1-" << Protocol::MAX_PLAYERS << "] [--password X] [--loopback-only]\n";
+			std::cerr << "usage: SkyrimCoopServer [--port N] [--max-players 1-" << Protocol::MAX_PLAYERS << "] [--password X] [--loopback-only] [--host-identity HEX]\n";
 			return 2;
 		}
 	}

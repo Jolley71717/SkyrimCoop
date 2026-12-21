@@ -316,6 +316,8 @@ namespace Menu
 			world.role = session.host ? MenuModel::Role::kHost : session.joining ? MenuModel::Role::kFriend : MenuModel::Role::kNone;
 			world.welcomed = session.welcomed;
 			world.others = session.others;
+			world.apart = session.apart;
+			world.opening = session.opening;
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();
@@ -443,6 +445,9 @@ namespace Menu
 			case Kind::kStartTogether:
 				NewGame::StartTogether();
 				break;
+			case Kind::kBegin:
+				NewGame::Begin();
+				break;
 			case Kind::kInvite:
 				if (!Steam::OpenInviteDialog()) {
 					logs::warn("Menu: Steam's invite window did not open");
@@ -470,12 +475,9 @@ namespace Menu
 					Session::Tell(Text::Get("notice.not_saved"));
 				} else if (a_command.key == "sLanguage") {
 					Text::Load();
+				} else if (a_command.key == "sPassword") {
+					Session::PasswordChanged();
 				}
-				break;
-			case Kind::kGoOn:
-				NewGame::GoOn();  // the next frame of the session sends it
-				closing = true;
-				closeBy = a_now + CLOSE_WITHIN;
 				break;
 			case Kind::kBring:
 				Bring::Ask();  // the next frame of the session sends it (and says how many, or why not)

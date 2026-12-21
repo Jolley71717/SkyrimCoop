@@ -6,7 +6,6 @@
 #include "game/Console.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
-#include "game/NewGame.h"
 #include "game/QuestRules.h"
 #include "game/QuestRunRules.h"
 #include "game/RemotePlayers.h"
@@ -90,10 +89,8 @@ namespace QuestSync
 		constexpr auto       CHECK_AFTER = std::chrono::seconds{ 2 };
 		constexpr std::size_t MAX_CHECKS = 256;
 		bool                 askAgain = false;
-		// A friend's game: the session's word as a whole came while our opening ran and was not made
-		// (QuestRules::CatchUpWaits): asked for again once the opening is over.
-		bool                 catchUpOwed = false;
 		bool                 sayWorld = false;  // the host's game: kQuestReset and its snapshot are due
+		bool                 addsWorld = false;  // ... the snapshot alone: the session's quests so far are of this same new world (Welcomed)
 		// The host's game: its resets the server has not come back with yet (kQuestReset with our id); no other player's word
 		// heard before then is made (it is of the world before the reset). A friend's game: the host's reset heard, to say so
 		// (kQuestResetSeen) before any report of the new world.
@@ -124,9 +121,6 @@ namespace QuestSync
 			std::uint64_t farWaited = 0;   // ... held, and given up after FAR_WAIT (counted in farPast too)
 			std::uint64_t startsHeldFar = 0;    // runs whose start here waited: start-up stage moves the player, host far
 			std::uint64_t startsFarGaveUp = 0;  // ... given up after START_FAR_WAIT with the host still far
-			std::uint64_t openingResets = 0;    // the host's resets heard while our opening ran: its new game, expected
-			std::uint64_t catchUpHeld = 0;      // the session's word as a whole not made while our opening ran (entries)
-			std::uint64_t retriesSpent = 0;     // runs started again QuestRunRules::MAX_RETRIES times: not again
 			std::uint64_t passed = 0;      // ... a stage below the current one of a quest started here: not set again
 			std::uint64_t notStarted = 0;  // ... an objective or end of a quest not started here
 			std::uint64_t stopped = 0;     // ... of a quest this game stopped part way without ending: not started again
@@ -1569,7 +1563,7 @@ namespace QuestSync
 		return true;
 	}
 
-	void Welcomed(std::uint32_t a_playerId, bool a_host)
+	void Welcomed(std::uint32_t a_playerId, bool a_host, bool a_joins)
 	{
 		ourId = a_playerId;
 		host = a_host;
@@ -1582,8 +1576,8 @@ namespace QuestSync
 			follower.Arm(Clock::now());  // a job left from another session's run stops here unless a run claims it
 		}
 		askAgain = false;
-		catchUpOwed = false;
 		sayWorld = a_host;
+		addsWorld = a_joins;
 		resetsOut = 0;
 		resetSeen = false;
 		rebase = true;
@@ -1616,20 +1610,17 @@ namespace QuestSync
 			a_send(Protocol::Writer{ Protocol::MessageType::kQuestResetSeen }.Data());
 			++counts.resetsSeen;
 		}
-		if (catchUpOwed && !host && !NewGame::OpeningRuns()) {
-			catchUpOwed = false;
-			askAgain = true;
-			logs::info("Quests: our opening is over: the session's quests are caught up with now");
-		}
 		if (std::exchange(askAgain, false)) {
 			a_send(Protocol::Writer{ Protocol::MessageType::kAskQuests }.Data());
 			++counts.asks;
 			logs::info("Quests: asked the session for its quests again (a load)");
 		}
 		if (std::exchange(sayWorld, false)) {
-			a_send(Protocol::Encode(Protocol::QuestReset{}, false));
-			++resetsOut;
-			resetSentAt = now;
+			if (!addsWorld) {
+				a_send(Protocol::Encode(Protocol::QuestReset{}, false));
+				++resetsOut;
+				resetSentAt = now;
+			}
 			// the runs first (each shared quest and radiant job that runs, with its aliases' references), then the stages
 			std::vector<Entry> none;
 			std::size_t        runs = 0;
@@ -1729,25 +1720,11 @@ namespace QuestSync
 				}
 			}
 		} else {
-			if (follower.Opening(NewGame::OpeningRuns(), now)) {
-				logs::info("Quests: our opening {}", follower.OpeningOn() ? "runs: no run of the host's is started or taken here until it is over (the opening starts its own quests)" :
-				                                                             "is over: the host's runs are followed again (a quest the opening started is taken as the run)");
-			}
 			for (const auto id : follower.Quests()) {
 				const auto quest = QuestOf(id);
 				switch (follower.Due(id, HereRun(quest, Near(runsFrom)), now, maker.Has(id))) {
 				case QuestRunRules::Act::kStart:
 					StartForRun(quest, now);
-					break;
-				case QuestRunRules::Act::kHeldOpening:
-					logs::info("Quests: {}: the host's run {} is not started here while our opening runs (its stages wait); judged once it is over",
-						QuestName(id), follower.RunOf(id));
-					break;
-				case QuestRunRules::Act::kRetriesSpent:
-					++counts.retriesSpent;
-					logs::warn("Quests: {}: the host's run {} was started here {} more times and never ran: not started again for this run (taken as the run "
-							   "should it come to run here)",
-						QuestName(id), follower.RunOf(id), QuestRunRules::MAX_RETRIES);
 					break;
 				case QuestRunRules::Act::kHeldFar:
 					++counts.startsHeldFar;
@@ -1950,17 +1927,6 @@ namespace QuestSync
 			counts.beforeReset += a_batch.entries.size();
 			return;
 		}
-		if (!ours && QuestRules::CatchUpWaits(host, a_batch.playerId, NewGame::OpeningRuns())) {
-			// the session's word as a whole (the host's snapshot, an ask's answer) while our opening runs: not taken into
-			// the view nor made; the whole of it is asked for again once the opening is over (Frame)
-			if (!catchUpOwed) {
-				logs::info("Quests: the session's quests ({} entries) came as our opening runs: not made now; asked for again once it is over",
-					a_batch.entries.size());
-			}
-			catchUpOwed = true;
-			counts.catchUpHeld += a_batch.entries.size();
-			return;
-		}
 		// near as the word came, for a stage that moves the player (QuestRules::NEAR_LATELY)
 		const bool nearAtStep = !ours && a_batch.playerId != 0 && NearLately(a_batch.playerId, now);
 		for (const auto& entry : a_batch.entries) {
@@ -2056,17 +2022,6 @@ namespace QuestSync
 		}
 		RestoreRecords();
 		rebase = true;  // what this game holds now is its own past: the host's world comes next
-		if (QuestRules::ResetIsOpening(host, NewGame::OpeningRuns())) {
-			// the host began the new game together: the world the run expected, not one to catch up with. The word of the
-			// world before is dropped all the same (above: the server's book went with the reset); the host's snapshot
-			// that follows is not made while our opening runs (Heard), and is asked for once it is over (Frame)
-			++counts.openingResets;
-			catchUpOwed = true;
-			logs::info("Quests: the host (player {}) began the new game together as our opening runs: its world is the run's own, not a new one; its "
-					   "quests are not caught up with until our opening is over ({} report(s) of ours out and {} to send again dropped)",
-				a_hostId, outDropped, againDropped);
-			return;
-		}
 		logs::info("Quests: the host's world is new (player {} loaded a save or came in): its quests follow ({} job(s) this game ran for its runs wait for "
 				   "a run of the new world; {} report(s) of ours out and {} to send again dropped: they were of the world before)",
 			a_hostId, follower.Candidates(), outDropped, againDropped);
@@ -2125,6 +2080,7 @@ namespace QuestSync
 			rebase = true;
 			if (host) {
 				sayWorld = true;
+				addsWorld = false;
 				follower.Forsake();  // the host's world is the session's: its jobs are its own
 			} else {
 				askAgain = true;
@@ -2194,7 +2150,6 @@ namespace QuestSync
 		friends.clear();
 		Forget();
 		askAgain = false;
-		catchUpOwed = false;
 		sayWorld = false;
 		rebase = false;
 	}
@@ -2394,7 +2349,7 @@ namespace QuestSync
 							   "eventsDropped={} offmain={} norun={} runs={} runsSent={} runsHeard={} runsStarted={} runsAdopted={} runsGaveUp={} forced={} "
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} runsRefusedOut={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
-							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={} openingResets={} catchUpHeld={} catchUpOwed={} runsHeldOpening={} retriesSpent={}",
+							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
@@ -2413,8 +2368,7 @@ namespace QuestSync
 				locCheck.Held(), locCheck.Samples(), Counted(counts.locUnread), Counted(counts.stopsHeld), Counted(counts.endsSaid), Counted(counts.endedHere),
 				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, lastStartThread, lastRun,
 				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)),
-				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp), Counted(counts.openingResets), Counted(counts.catchUpHeld), catchUpOwed ? 1 : 0,
-				Counted(follower.HeldOpening()), Counted(counts.retriesSpent));
+				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp));
 		}
 		if (words[0] == "run" || words[0] == "start") {
 			return RunCommand(words);

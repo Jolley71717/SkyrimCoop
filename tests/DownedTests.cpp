@@ -211,19 +211,6 @@ TEST("downed rules: our flag is on while a friend is here and nothing else makes
 	CHECK(self.Now() == Phase::kUp);
 }
 
-TEST("downed rules: in our new game's opening our flag stays off and goes off, so a hit in the cart downs nobody")
-{
-	DownRules::Self self;
-	const auto      t = Steady::now();
-	auto            facts = DownRules::Facts{ .friends = true, .opening = true };
-	CHECK(!self.Frame(facts, t).essential);
-	facts.ours = true;  // on from before the opening
-	CHECK(self.Frame(facts, t + 10ms).essential == std::optional<bool>{ false });
-	facts = DownRules::Facts{ .friends = true };  // the opening is over
-	CHECK(self.Frame(facts, t + 20ms).essential == std::optional<bool>{ true });
-	CHECK(self.Now() == Phase::kUp);
-}
-
 TEST("downed rules: brought down by ours, we wait; a help gets us up with the engine's own get-up, said each step")
 {
 	DownRules::Self self;

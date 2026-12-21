@@ -259,3 +259,27 @@ TEST("bot motion: a jump rises to its height and lands after its time; jumps com
 	w.Step(0.6f);
 	CHECK(w.InAir());
 }
+
+TEST("bot script: the waiting room of a new game together, and its own opening")
+{
+	const auto p = BotScript::Parse("0 ready\n1 ready off\n2 opening 60\n3 apart on\n4 apart off\n5 room\n6 start\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 7);
+	using V = BotScript::Verb;
+	CHECK(p.actions[0].verb == V::kReady && p.actions[0].on);
+	CHECK(p.actions[1].verb == V::kReady && !p.actions[1].on);
+	CHECK(p.actions[2].verb == V::kOpening && p.actions[2].value == 60.0f);
+	CHECK(p.actions[3].verb == V::kApart && p.actions[3].on);
+	CHECK(p.actions[4].verb == V::kApart && !p.actions[4].on);
+	CHECK(p.actions[5].verb == V::kRoom);
+	CHECK(p.actions[6].verb == V::kStart);
+	CHECK(BotScript::Parse("0 apart\n").error == "line 1: wants apart on|off");
+	CHECK(BotScript::Parse("0 opening soon\n").error == "line 1: wants opening SECONDS");
+	CHECK(BotScript::Parse("0 room now\n").error == "line 1: wants room");
+	std::vector<BotScript::Action> flags;
+	CHECK(BotScript::FromFlag("--ready", "1", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--opening", "30", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--opening", "x", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 2);
+	CHECK(flags[0].verb == V::kReady && flags[1].value == 30.0f);
+}

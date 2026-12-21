@@ -57,11 +57,6 @@ namespace QuestRunRules
 	// reservation map +3D5810, ID 25058; SE 24529) unless the alias allows reserved ones: the same fills fail the same way
 	// while that lasts, and the host says its fills again every RESAY_EVERY unchanged.
 	inline constexpr std::size_t START_TRIES = 3;
-	// How many times a run given up is started again here, at most: a start the game makes and that never runs (the
-	// quest's own scripts stop it, its start-up cannot fill an alias here) is not made again and again for as long as
-	// the run is on (a live game: MQ101DragonAttack started ten times, every 30 s, while that game was still in its cart).
-	// The run stays: should the quest come to run here (its own play), it is taken as the run.
-	inline constexpr std::size_t MAX_RETRIES = 3;
 	// The host's game says a run's fills again this often unchanged (the server takes the same word as nothing new and
 	// passes nothing on): a word its budget dropped, or one lost with a start, is said again.
 	inline constexpr auto RESAY_EVERY = std::chrono::seconds{ 30 };
@@ -381,9 +376,6 @@ namespace QuestRunRules
 		kHeldFar,    // its start is held from now: its start-up stage moves the player and the host is not near (said once)
 		kFarGiveUp,  // ... held START_FAR_WAIT with the host still far: given up as kGiveUp (its stages judged one by one as
 		             // they come); started still if the host comes near while the run is on
-		kHeldOpening,   // not started or taken here while our opening runs (Follower::Opening), said once a run: the
-		                // opening starts its own quests in its time; judged once it is over (taken as the run if it runs)
-		kRetriesSpent,  // started again MAX_RETRIES times and never ran here: not started again for this run (said once)
 	};
 
 	// One reference (or location) to force into an alias here.
@@ -416,8 +408,6 @@ namespace QuestRunRules
 		std::size_t locApart = 0;         // distinct location aliases holding another location than the host's while it runs (said once each)
 		std::size_t retries = 0;          // starts tried again after the run was given up
 		std::size_t refused = 0;          // starts the game would not make with the run's fills as they are (START_TRIES)
-		bool        heldOpening = false;   // its start was held while our opening ran
-		bool        retriesSpent = false;  // ... tried again MAX_RETRIES times: not again
 		bool        restarted = false;    // stopped and started again for the host's location (a radiant job)
 		bool        heldFar = false;      // its start was held: its start-up stage moves the player and the host was far
 		bool        farGaveUp = false;    // ... and the run was given up after START_FAR_WAIT with the host still far
@@ -523,17 +513,6 @@ namespace QuestRunRules
 				q.phase = Phase::kNotHere;
 				return Act::kNothing;
 			}
-			if (opening && (q.phase == Phase::kWaiting || q.phase == Phase::kGaveUp)) {
-				// our opening runs: nothing is started or taken for a run (the opening starts its own quests, as
-				// MQ101DragonAttack, at its own moment); its stages wait (Hold)
-				q.since = a_now;  // START_WAIT counts from the opening's end
-				if (!q.counts.heldOpening) {
-					q.counts.heldOpening = true;
-					++heldOpening;
-					return Act::kHeldOpening;
-				}
-				return Act::kNothing;
-			}
 			switch (q.phase) {
 			case Phase::kStopping:
 				return Act::kNothing;  // made above
@@ -620,15 +599,6 @@ namespace QuestRunRules
 					return Act::kNothing;
 				}
 				if (a_here.starting || !q.filled || a_now < q.retryAt || a_now < nextStart) {
-					return Act::kNothing;
-				}
-				if (q.counts.retries >= MAX_RETRIES) {
-					q.retryAt = Clock::time_point::max();
-					if (!q.counts.retriesSpent) {
-						q.counts.retriesSpent = true;
-						++retriesSpent;
-						return Act::kRetriesSpent;
-					}
 					return Act::kNothing;
 				}
 				if (const auto held = HoldFar(q, a_here, a_now)) {
@@ -766,37 +736,12 @@ namespace QuestRunRules
 		// The session's stages, objectives and end of a_questId wait (QuestRules::Verdict::kHold): its run is heard and
 		// this game has not started the quest for it yet (waiting for its fills, for its start to run, or for its stop to
 		// start it again).
-		// While our opening runs, a run given up holds them too: nothing of a run is made in the opening.
 		[[nodiscard]] bool Hold(std::uint32_t a_questId) const
 		{
 			const auto it = quests.find(a_questId);
 			return it != quests.end() && it->second.live &&
-			       (it->second.phase == Phase::kWaiting || it->second.phase == Phase::kStarting || it->second.phase == Phase::kRestarting ||
-			        (opening && it->second.phase == Phase::kGaveUp));
+			       (it->second.phase == Phase::kWaiting || it->second.phase == Phase::kStarting || it->second.phase == Phase::kRestarting);
 		}
-
-		// Whether our own opening of a new game together runs now (NewGame::OpeningRuns), each frame before Due. While it
-		// runs no run of the host's is started or taken here: the opening's quests (MQ101 and every quest its stages and
-		// scenes start, as MQ101DragonAttack) start in this game at its own moment, and a start here of the host's run of
-		// one runs it early (the dragon over a cart still on the road), then again on every retry. Every run is held, not
-		// a list of the opening's quests: one the opening never starts is only later, judged once the opening is over
-		// (started then, or taken as the run if it runs here by then). True when it changed.
-		bool Opening(bool a_on, Clock::time_point a_now)
-		{
-			if (a_on == opening) {
-				return false;
-			}
-			opening = a_on;
-			if (!a_on) {
-				for (auto& [id, q] : quests) {
-					if (q.live && q.phase == Phase::kWaiting) {
-						q.since = a_now;  // its fills and start get their START_WAIT from now
-					}
-				}
-			}
-			return true;
-		}
-		[[nodiscard]] bool OpeningOn() const { return opening; }
 
 		// Whether a_questId runs here as the session's run: a radiant job shared only then (its stages reported and made),
 		// its last word included while the host's stop of it waits for that (kStopping).
@@ -890,8 +835,6 @@ namespace QuestRunRules
 		[[nodiscard]] std::uint64_t Retried() const { return retried; }
 		// Runs whose starts the game would not make START_TRIES times with the same fills: waiting for new ones.
 		[[nodiscard]] std::uint64_t RefusedOut() const { return refusedOut; }
-		[[nodiscard]] std::uint64_t HeldOpening() const { return heldOpening; }    // runs whose start was held in our opening
-		[[nodiscard]] std::uint64_t RetriesSpent() const { return retriesSpent; }  // runs started again MAX_RETRIES times
 		[[nodiscard]] std::uint64_t Restarts() const { return restarts; }
 		[[nodiscard]] std::uint64_t HeldFar() const { return heldFar; }      // runs whose start was held for a far host
 		[[nodiscard]] std::uint64_t FarGaveUp() const { return farGaveUp; }  // ... given up after START_FAR_WAIT
@@ -1057,9 +1000,6 @@ namespace QuestRunRules
 		std::uint64_t                            gaveUp = 0;
 		std::uint64_t                            retried = 0;
 		std::uint64_t                            refusedOut = 0;
-		std::uint64_t                            heldOpening = 0;
-		std::uint64_t                            retriesSpent = 0;
-		bool                                     opening = false;  // our opening runs (Opening)
 		std::uint64_t                            restarts = 0;
 		std::uint64_t                            heldFar = 0;
 		std::uint64_t                            farGaveUp = 0;

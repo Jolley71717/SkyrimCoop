@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -60,12 +61,15 @@ public:
 	[[nodiscard]] bool Running() const { return running; }
 	// Players in the session right now. Any thread.
 	[[nodiscard]] std::size_t Players() const { return players; }
+	// The password asked of whoever joins from now on (empty: none). Those in stay in. Any thread.
+	void SetPassword(std::string a_password);
 
 private:
 	void Run();
 
 	LogFn                                         log;
 	Options                                       options;
+	std::mutex                                    passwordLock;  // options.password, which the host may change while it runs
 	std::vector<std::unique_ptr<ServerTransport>> transports;
 	std::thread                                   thread;
 	std::atomic<bool>                             running{ false };

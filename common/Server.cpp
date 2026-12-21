@@ -12,6 +12,7 @@
 #include "PickupBook.h"
 #include "TrapBook.h"
 #include "QuestBook.h"
+#include "ApartRules.h"
 #include "BodyBook.h"
 #include "ObjectBook.h"
 #include "QuestRuns.h"
@@ -45,6 +46,8 @@ namespace
 	{
 		Clock::time_point connectedAt;
 		bool              joined = false;
+		// Its player plays their own opening (common/ApartRules.h): it neither says nor hears anything of the world.
+		bool              apart = false;
 		std::uint32_t     playerId = 0;
 		std::string       name;
 		std::uint64_t     identity = 0;
@@ -73,9 +76,8 @@ namespace
 		// then, and no player fast travels that often.
 		TokenBucket tripBudget{ 4.0, 0.5 };
 		std::uint64_t tripsDropped = 0;
-		// The waiting room and the gathering points of a new game together (kRoomWord, kRoomStart, kGatherArrived): a player
-		// presses ready, the host start, a game reaches a point a few times in an opening. A burst of 8, then 2 a second;
-		// past it a word is dropped (a game says its state again when it changes).
+		// The waiting room of a new game together (kRoomWord, kRoomStart): a player presses ready, the host start. A burst
+		// of 8, then 2 a second; past it a word is dropped (a game says its state again when it changes).
 		TokenBucket roomBudget{ 8.0, 2.0 };
 		// Bring my friends (kBring): asks to all, a burst of 3 then one every 5 s (a game waits 10 s between its own);
 		// answers to one asker, a burst of 8 then 2 a second. Past either dropped.
@@ -336,6 +338,15 @@ void Server::Stop()
 	log("server: stopped");
 }
 
+void Server::SetPassword(std::string a_password)
+{
+	std::scoped_lock l{ passwordLock };
+	if (options.password != a_password) {
+		options.password = std::move(a_password);
+		log(options.password.empty() ? "server: no password is asked from now on" : "server: a new password is asked of whoever joins from now on");
+	}
+}
+
 void Server::Run()
 {
 	std::map<PeerKey, Peer> peers;
@@ -403,16 +414,17 @@ void Server::Run()
 	// What became of the world's traps (common/TrapBook.h), in the table's numbering: a new session starts it empty.
 	TrapBook traps;
 	bool     trapsFullSaid = false;
-	// The waiting room of a new game together and its run's gathering points (common/RoomBook.h): a new session starts it
-	// empty.
+	// The waiting room of a new game together (common/RoomBook.h): a new session starts it empty.
 	RoomBook::Book room;
 
 	const auto send = [&](const PeerKey& a_to, const std::vector<std::uint8_t>& a_packet, bool a_reliable) {
 		transports[a_to.first]->Send(a_to.second, a_packet, a_reliable);
 	};
 	const auto broadcast = [&](const std::vector<std::uint8_t>& a_packet, bool a_reliable, const PeerKey* a_except) {
+		const auto type = Protocol::PeekType(a_packet);
+		const bool everyone = type && ApartRules::OfTheSession(*type);  // the world's goes to those in it
 		for (const auto& [key, peer] : peers) {
-			if (peer.joined && (!a_except || key != *a_except)) {
+			if (peer.joined && (everyone || !peer.apart) && (!a_except || key != *a_except)) {
 				send(key, a_packet, a_reliable);
 			}
 		}
@@ -529,17 +541,8 @@ void Server::Run()
 			sendObjectRests(&a_key, nullptr, answers, false);
 		}
 	};
-	// A joined player is gone: the others hear it.
-	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why) {
-		log(std::format("server: player {} left ({})", a_peer.playerId, a_why));
-		broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_peer.playerId }), true, &a_key);
-		// Out of the waiting room and its run: a gathering point that waited only for them is let go.
-		for (const auto& state : room.Left(a_peer.playerId)) {
-			broadcast(Protocol::Encode(state), true, &a_key);
-		}
-		if (room.Open()) {
-			broadcast(Protocol::Encode(room.Room()), true, &a_key);
-		}
+	// What a player holds of the session's world goes with them: as they leave the session, or their game goes apart.
+	const auto leaveWorld = [&](const PeerKey& a_key, const Peer& a_peer) {
 		// The NPC they talked with is free for the others.
 		(void)talks.Left(a_peer.playerId);
 		// Their drops still lying go with them: their game puts each back in its world as it leaves the session.
@@ -549,9 +552,6 @@ void Server::Run()
 		}
 		if (!withdrawn.empty()) {
 			log(std::format("server: {} item(s) player {} dropped went with them", withdrawn.size(), a_peer.playerId));
-		}
-		if (a_peer.playerId == hostId) {
-			hostId = 0;
 		}
 		// The NPCs their game ran are nobody's now: the games that have them loaded claim them again. Their spawns go.
 		if (const auto released = npcs.Leave(a_peer.playerId); !released.empty()) {
@@ -582,13 +582,28 @@ void Server::Run()
 		objects.Leave(a_peer.playerId);
 		bodies.Leave(a_peer.playerId);
 	};
+	// A joined player is gone: the others hear it.
+	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why) {
+		log(std::format("server: player {} left ({})", a_peer.playerId, a_why));
+		broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_peer.playerId }), true, &a_key);
+		room.Left(a_peer.playerId);
+		if (room.Known()) {
+			broadcast(Protocol::Encode(room.Room()), true, &a_key);
+		}
+		if (a_peer.playerId == hostId) {
+			hostId = 0;
+		}
+		if (!a_peer.apart) {
+			leaveWorld(a_key, a_peer);  // one apart holds nothing of it
+		}
+	};
 
 	// Whose clock is the session's: the host's game while it is in, else the player in the session longest (a dedicated
-	// server's session, or the host gone), the lower player id on a tie; 0 with nobody in. As the sister project's.
+	// server's session, or the host gone or apart), the lower player id on a tie; 0 with nobody in. As the sister project's.
 	const auto clockOwner = [&]() -> std::uint32_t {
 		const Peer* longest = nullptr;
 		for (const auto& [key, peer] : peers) {
-			if (!peer.joined) {
+			if (!peer.joined || peer.apart) {
 				continue;
 			}
 			if (hostId != 0 && peer.playerId == hostId) {
@@ -708,120 +723,35 @@ void Server::Run()
 		}
 	};
 
-	const auto onHello = [&](const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data) {
-		if (a_peer.joined) {
-			return;
-		}
-		const auto hello = Protocol::DecodeHello(a_data);
-		if (!hello) {
-			refuse(a_key, Text::GetEnglish("reject.unreadable"), "a hello that could not be read");
-			return;
-		}
-		if (hello->magic != Protocol::MAGIC) {
-			refuse(a_key, Text::GetEnglish("reject.not_this_mod"), "not this mod's hello");
-			return;
-		}
-		if (hello->version != Protocol::VERSION) {
-			refuse(a_key, Text::FormatEnglish("reject.version", { { "you", hello->version }, { "host", Protocol::VERSION } }),
-				std::format("protocol {} (ours is {})", hello->version, Protocol::VERSION));
-			return;
-		}
-		if (!options.password.empty() && hello->password != options.password) {
-			refuse(a_key, Text::GetEnglish("reject.password"), "wrong password");
-			return;
-		}
-		// Someone coming back while their old connection still stands (it has not timed out yet) takes its place.
-		std::optional<PeerKey> replaced;
-		if (hello->identity != 0) {
-			for (const auto& [key, peer] : peers) {
-				if (peer.joined && peer.identity == hello->identity) {
-					replaced = key;
-					break;
-				}
-			}
-		}
-		if (!replaced && countPlayers() >= options.maxPlayers) {
-			refuse(a_key, Text::FormatEnglish("reject.full", { { "n", options.maxPlayers } }), "the session is full");
-			return;
-		}
-		const bool othersIn = countPlayers() > (replaced ? 1u : 0u);
-		const bool otherOrder = othersIn && sessionHash && *sessionHash != hello->contentHash;
-		if (otherOrder && (sessionTable.empty() || hello->plugins.empty())) {
-			refuse(a_key, Text::GetEnglish("reject.mods"), "another load order, and no list of it to translate by");
-			return;
-		}
+	// Nothing kept of any world: a session's first player came in, or everyone starts a new game together.
+	const auto newWorld = [&] {
+		refs.Clear();
+		refsFullSaid = false;
+		quests.Clear();        // the quests
+		questsFullSaid = false;
+		questRuns.Clear();     // their runs
+		questRunsFullSaid = false;
+		sessionClock.reset();  // its clock was another world's
+		loot.Restart((std::uint64_t{ random() } << 32) | random());  // its loot, under a new log id
+		lootFullSaid = false;
+		drops.Clear();         // what lay about in it (its numbers go on)
+		fates.Clear();         // the deaths and wounds of the last one are not this one's
+		rides.Clear();         // nor its rides
+		sits.Clear();          // nor who sat where
+		objects.Clear();       // nor where its loose objects lay
+		bodies.Clear();        // nor how its dead lie
+		talks.Clear();         // nor who talked with whom
+		pickups.Clear();       // nor what was taken from its world
+		pickupsFullSaid = false;
+		traps.Clear();         // nor what became of its traps
+		trapsFullSaid = false;
+		mapBook = {};          // nor the places found in it
+	};
 
-		if (replaced) {
-			const auto old = peers.find(*replaced);
-			left(*replaced, old->second, "joined again on a new connection");
-			transports[replaced->first]->Disconnect(replaced->second);
-			peers.erase(old);
-		}
-		if (!othersIn) {
-			sessionHash = hello->contentHash;
-			sessionTable.clear();  // the first player's load order numbers the new session
-			refs.Clear();          // ... and the doors were numbered by the old one
-			refsFullSaid = false;
-			quests.Clear();        // ... and the quests
-			questsFullSaid = false;
-			questRuns.Clear();     // ... and their runs
-			questRunsFullSaid = false;
-			sessionClock.reset();  // ... and its clock was another world's
-			loot.Restart((std::uint64_t{ random() } << 32) | random());  // ... and its loot, under a new log id
-			lootFullSaid = false;
-			drops.Clear();  // ... and what lay about in it (its numbers go on)
-			fates.Clear();         // and the deaths and wounds of the last one are not this one's
-			rides.Clear();         // nor its rides
-			sits.Clear();          // nor who sat where
-			objects.Clear();       // nor where its loose objects lay
-			bodies.Clear();        // nor how its dead lie
-			talks.Clear();  // ... and who talked with whom
-			pickups.Clear();  // ... and what was taken from its world
-			pickupsFullSaid = false;
-			traps.Clear();  // ... and what became of its traps
-			trapsFullSaid = false;
-		} else if (otherOrder) {
-			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
-			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
-				LoadOrderDifference(sessionTable, hello->plugins)));
-		}
-		// Their plugins the table lacks get places after the rest of their kind (an ID it gave stays what it was). The
-		// players already in hear the grown table first, on the reliable channel, ahead of anything numbered by it; the
-		// joiner hears it before the welcome. A state on the state channel can still come before it: one that names a
-		// place of a plugin new to the table reads as nowhere there, once.
-		if (const auto added = FormIds::Extend(sessionTable, hello->plugins); added != 0) {
-			log(std::format("server: the session's plugin table has {} plugins ({} new)", FormIds::Table::Of(sessionTable).Size(), added));
-			if (othersIn) {
-				broadcast(Protocol::Encode(Protocol::PluginTable{ sessionTable }), true, &a_key);
-			}
-		}
-		if (!sessionTable.empty()) {
-			send(a_key, Protocol::Encode(Protocol::PluginTable{ sessionTable }), true);
-		}
-
-		// a_peer is still valid: std::map keeps its other entries where they are.
-		if (const auto known = hello->identity != 0 ? knownIds.find(hello->identity) : knownIds.end(); known != knownIds.end()) {
-			a_peer.playerId = known->second;
-		} else {
-			a_peer.playerId = nextPlayerId++;
-			if (hello->identity != 0 && knownIds.size() < 4096) {
-				knownIds.emplace(hello->identity, a_peer.playerId);
-			}
-		}
-		a_peer.joined = true;
-		a_peer.identity = hello->identity;
-		a_peer.name = Name::Shown(hello->name, a_peer.playerId);
-		a_peer.anyState = false;
-		a_peer.joinedAt = Clock::now();
-		a_peer.clockOwed = false;
-		if (options.hostIdentity != 0 && hello->identity == options.hostIdentity && transports[a_key.first]->IsLocal(a_key.second)) {
-			hostId = a_peer.playerId;
-		}
-
-		send(a_key, Protocol::Encode(Protocol::Welcome{ a_peer.playerId, sessionId, hostId }), true);
+	// The session's world, all of it, to one game: a joiner's after its welcome, or one that was apart and is back.
+	const auto sendWorld = [&](const PeerKey& a_key, const Peer& a_peer) {
 		for (const auto& [key, peer] : peers) {
-			if (peer.joined && key != a_key) {
-				send(a_key, Protocol::Encode(Protocol::PlayerJoined{ peer.playerId, peer.name }), true);
+			if (peer.joined && !peer.apart && key != a_key) {
 				if (peer.looks) {
 					send(a_key, Protocol::Encode(Protocol::RemoteLooks{ peer.playerId, *peer.looks }), true);
 				}
@@ -893,11 +823,118 @@ void Server::Run()
 		if (auto all = deadBodies(); !all.empty()) {
 			sendBodies(a_key, std::move(all), true);
 		}
+	};
+
+	const auto onHello = [&](const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data) {
+		if (a_peer.joined) {
+			return;
+		}
+		const auto hello = Protocol::DecodeHello(a_data);
+		if (!hello) {
+			refuse(a_key, Text::GetEnglish("reject.unreadable"), "a hello that could not be read");
+			return;
+		}
+		if (hello->magic != Protocol::MAGIC) {
+			refuse(a_key, Text::GetEnglish("reject.not_this_mod"), "not this mod's hello");
+			return;
+		}
+		if (hello->version != Protocol::VERSION) {
+			refuse(a_key, Text::FormatEnglish("reject.version", { { "you", hello->version }, { "host", Protocol::VERSION } }),
+				std::format("protocol {} (ours is {})", hello->version, Protocol::VERSION));
+			return;
+		}
+		const auto password = [&] {
+			std::scoped_lock l{ passwordLock };
+			return options.password;
+		}();
+		if (!password.empty() && hello->password != password) {
+			refuse(a_key, Text::GetEnglish("reject.password"), "wrong password");
+			return;
+		}
+		// Someone coming back while their old connection still stands (it has not timed out yet) takes its place.
+		std::optional<PeerKey> replaced;
+		if (hello->identity != 0) {
+			for (const auto& [key, peer] : peers) {
+				if (peer.joined && peer.identity == hello->identity) {
+					replaced = key;
+					break;
+				}
+			}
+		}
+		if (!replaced && countPlayers() >= options.maxPlayers) {
+			refuse(a_key, Text::FormatEnglish("reject.full", { { "n", options.maxPlayers } }), "the session is full");
+			return;
+		}
+		const bool othersIn = countPlayers() > (replaced ? 1u : 0u);
+		const bool otherOrder = othersIn && sessionHash && *sessionHash != hello->contentHash;
+		if (otherOrder && (sessionTable.empty() || hello->plugins.empty())) {
+			refuse(a_key, Text::GetEnglish("reject.mods"), "another load order, and no list of it to translate by");
+			return;
+		}
+
+		if (replaced) {
+			const auto old = peers.find(*replaced);
+			left(*replaced, old->second, "joined again on a new connection");
+			transports[replaced->first]->Disconnect(replaced->second);
+			peers.erase(old);
+		}
+		if (!othersIn) {
+			sessionHash = hello->contentHash;
+			sessionTable.clear();  // the first player's load order numbers the new session
+			newWorld();            // ... and everything kept of the old one was numbered by it
+		} else if (otherOrder) {
+			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
+			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
+				LoadOrderDifference(sessionTable, hello->plugins)));
+		}
+		// Their plugins the table lacks get places after the rest of their kind (an ID it gave stays what it was). The
+		// players already in hear the grown table first, on the reliable channel, ahead of anything numbered by it; the
+		// joiner hears it before the welcome. A state on the state channel can still come before it: one that names a
+		// place of a plugin new to the table reads as nowhere there, once.
+		if (const auto added = FormIds::Extend(sessionTable, hello->plugins); added != 0) {
+			log(std::format("server: the session's plugin table has {} plugins ({} new)", FormIds::Table::Of(sessionTable).Size(), added));
+			if (othersIn) {
+				broadcast(Protocol::Encode(Protocol::PluginTable{ sessionTable }), true, &a_key);
+			}
+		}
+		if (!sessionTable.empty()) {
+			send(a_key, Protocol::Encode(Protocol::PluginTable{ sessionTable }), true);
+		}
+
+		// a_peer is still valid: std::map keeps its other entries where they are.
+		if (const auto known = hello->identity != 0 ? knownIds.find(hello->identity) : knownIds.end(); known != knownIds.end()) {
+			a_peer.playerId = known->second;
+		} else {
+			a_peer.playerId = nextPlayerId++;
+			if (hello->identity != 0 && knownIds.size() < 4096) {
+				knownIds.emplace(hello->identity, a_peer.playerId);
+			}
+		}
+		a_peer.joined = true;
+		a_peer.identity = hello->identity;
+		a_peer.name = Name::Shown(hello->name, a_peer.playerId);
+		a_peer.anyState = false;
+		a_peer.joinedAt = Clock::now();
+		a_peer.clockOwed = false;
+		if (options.hostIdentity != 0 && hello->identity == options.hostIdentity && transports[a_key.first]->IsLocal(a_key.second)) {
+			hostId = a_peer.playerId;
+		}
+
+		send(a_key, Protocol::Encode(Protocol::Welcome{ a_peer.playerId, sessionId, hostId }), true);
+		for (const auto& [key, peer] : peers) {
+			if (peer.joined && key != a_key) {
+				send(a_key, Protocol::Encode(Protocol::PlayerJoined{ peer.playerId, peer.name }), true);
+				if (peer.apart) {
+					send(a_key, Protocol::Encode(Protocol::Apart{ .playerId = peer.playerId, .on = true }), true);
+				}
+			}
+		}
+		sendWorld(a_key, a_peer);
 		broadcast(Protocol::Encode(Protocol::PlayerJoined{ a_peer.playerId, a_peer.name }), true, &a_key);
-		// In the waiting room (a started run's room: not one of its players). Everyone hears the room while it is open; a
-		// joiner of a closed one hears nothing (a game knows none till told: closed and empty).
+		// In the waiting room. Everyone hears the room while it is open or started; else nothing is said of it (a game
+		// knows none till told: closed and empty).
 		room.Joined(a_peer.playerId, a_peer.name, a_peer.playerId == hostId);
-		if (room.Open()) {
+		if (room.Known()) {
 			broadcast(Protocol::Encode(room.Room()), true, nullptr);
 		}
 		players = countPlayers();
@@ -916,6 +953,9 @@ void Server::Run()
 		}
 		if (!a_peer.joined) {
 			return;  // nothing is heard from a connection before its hello
+		}
+		if (a_peer.apart && !ApartRules::OfTheSession(*type)) {
+			return;  // of its own opening, or said before it: none of it is the session's world
 		}
 		switch (*type) {
 		case MT::kPlayerState:
@@ -1221,7 +1261,7 @@ void Server::Run()
 				// the reset (kQuestResetSeen; the ones in flight were of the old world), and the host hears its reset back
 				// after every word the server passed on before it (its game makes none of those in its new world).
 				for (auto& [key, peer] : peers) {
-					if (peer.joined && key != a_key) {
+					if (peer.joined && !peer.apart && key != a_key) {
 						++peer.questResetsOwed;
 					}
 				}
@@ -1498,10 +1538,8 @@ void Server::Run()
 			break;
 		case MT::kRoomWord:
 		case MT::kRoomStart:
-		case MT::kGatherArrived:
-		case MT::kGatherLetGo:
-			// A new game together (common/RoomBook.h): the host opens the room and starts it, everyone says ready, each game
-			// says the gathering points it reaches. Within one budget; past it the word is dropped.
+			// A new game together (common/RoomBook.h): the host opens the room and starts it, everyone says ready. Within one
+			// budget; past it the word is dropped.
 			if (!a_peer.roomBudget.Take(Clock::now())) {
 				break;
 			}
@@ -1512,29 +1550,47 @@ void Server::Run()
 			} else if (*type == MT::kRoomStart) {
 				if (Protocol::DecodeRoomStart(a_data)) {
 					if (const auto run = room.Start(a_peer.playerId == hostId)) {
-						log(std::format("server: the host started a new game together (run {}, {} player(s))", *run, room.Runners()));
+						log(std::format("server: the host started a new game together (run {}, {} player(s))", *run, room.Size()));
+						newWorld();  // everyone's world is a new one: nothing taken, opened or killed before is of it
 						broadcast(Protocol::Encode(room.Room()), true, nullptr);
 						broadcast(Protocol::Encode(Protocol::RoomStart{ *run }), true, nullptr);
 					}
 				}
-			} else if (*type == MT::kGatherLetGo) {
-				if (const auto word = Protocol::DecodeGatherLetGo(a_data)) {
-					if (const auto state = room.LetGo(a_peer.playerId == hostId, *word)) {
-						log(std::format("server: the host let gathering point {} of run {} go without those not there ({} let go without)", state->point, state->run,
-							state->dropped.size()));
-						broadcast(Protocol::Encode(*state), true, nullptr);
+			}
+			break;
+		case MT::kApart:
+			// A game goes apart for its player's own opening, or is back (common/ApartRules.h). Going, it takes what it held of
+			// the world with it, as a player who leaves does; back, it is sent the world as a joiner is. Each word is
+			// answered to its game with its turn (the answer to "back" comes before the world), the others hear a change.
+			if (const auto word = Protocol::DecodeApart(a_data)) {
+				const bool changed = word->on != a_peer.apart;
+				const auto said = Protocol::Encode(Protocol::Apart{ a_peer.playerId, word->on, word->turn });
+				if (word->on) {
+					if (changed) {
+						log(std::format("server: player {} plays their own opening: apart from the world until it is over", a_peer.playerId));
+						a_peer.apart = true;
+						broadcast(said, true, &a_key);
+						leaveWorld(a_key, a_peer);
+						// Said afresh as it comes back, as after a welcome.
+						a_peer.looks.reset();
+						a_peer.face.reset();
+						a_peer.status.reset();
+						a_peer.downed.reset();
+						a_peer.looksOwed = a_peer.faceOwed = a_peer.statusOwed = false;
+						a_peer.asksOwed = a_peer.pickupAsksOwed = a_peer.trapAsksOwed = a_peer.questAsksOwed = a_peer.clockOwed = false;
+						a_peer.lootAskOwed.reset();
+						a_peer.dropRecordOwed.reset();
+						a_peer.questResetsOwed = 0;
 					}
-				}
-			} else if (const auto arrived = Protocol::DecodeGatherArrived(a_data)) {
-				if (const auto state = room.Arrive(a_peer.playerId, *arrived, Clock::now())) {
-					if (state->released) {
-						log(std::format("server: gathering point {} of run {} is let go: everyone is there", state->point, state->run));
+					send(a_key, said, true);
+				} else {
+					a_peer.apart = false;
+					send(a_key, said, true);
+					if (changed) {
+						log(std::format("server: player {}'s opening is over: in the world with the others", a_peer.playerId));
+						broadcast(said, true, &a_key);
+						sendWorld(a_key, a_peer);
 					}
-					broadcast(Protocol::Encode(*state), true, nullptr);
-				} else if (const auto alone = room.Alone(arrived->point); alone && arrived->run == room.Run() && room.Dropped(a_peer.playerId)) {
-					send(a_key, Protocol::Encode(*alone), true);  // let go without before: they go on alone, holding nobody
-				} else if (const auto late = room.State(arrived->point); late && arrived->run == room.Run()) {
-					send(a_key, Protocol::Encode(*late), true);  // said again, or after the point was let go: its state, to them
 				}
 			}
 			break;
@@ -2352,13 +2408,6 @@ void Server::Run()
 					break;
 				}
 			}
-		}
-
-		// Held gathering points that waited RoomBook::GIVE_UP are let go without those not there.
-		for (const auto& state : room.Tick(Clock::now())) {
-			log(std::format("server: gathering point {} of run {} is let go: it waited {} s ({} let go without)", state.point, state.run, RoomBook::GIVE_UP.count(),
-				state.dropped.size()));
-			broadcast(Protocol::Encode(state), true, nullptr);
 		}
 
 		// A connection that never says hello holds one of the few spare slots: dropped after a while. Its kDisconnect

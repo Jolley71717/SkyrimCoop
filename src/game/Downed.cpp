@@ -4,7 +4,6 @@
 #include "game/Damage.h"
 #include "game/DownRules.h"
 #include "game/LocalPlayer.h"
-#include "game/NewGame.h"
 #include "game/RemotePlayers.h"
 
 namespace Downed
@@ -122,7 +121,6 @@ namespace Downed
 			facts.paused = ui && ui->GameIsPaused();
 			const auto camera = RE::PlayerCamera::GetSingleton();
 			facts.bleedCamera = camera && camera->IsInBleedoutMode();
-			facts.opening = NewGame::OpeningRuns();
 			// In a knock (its state off normal, or its ragdoll still on): the bleedout view is the knock's (DownRules::Facts).
 			facts.knocked = (state && state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) || a_player->IsInRagdollState();
 			return facts;

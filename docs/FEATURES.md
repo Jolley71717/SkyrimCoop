@@ -356,7 +356,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's opening rule (its Vault 111), with Skyrim's Helgen quest and the start room of the alternate-start mods most players use.
 
-**Starting together.** Friends can also start a new game together from the main menu: a waiting room, the host's start in every game at once, and the Helgen opening played in each game, held in step where everyone gathers: the cart (with a seat for every friend, however many), the making of characters at the gate (those done wait for the rest), the execution.
+**Starting together.** Friends can also start a new game together from the main menu: a waiting room, and the host's start in every game at once. Each player then plays the Helgen opening in their own game, as the game plays it alone, and everyone meets once they are out of Helgen. The menu says who is still inside. One who joins late, or whose game fell over, can begin their own opening from the same room.
 
 *How:* [DESIGN.md](DESIGN.md), "Start new with friends": gathering points as data, each game's scene phase held by the engine's own end check, never another game's stage set. Written for the room, the cart and the gate; not seen in a game yet.
 

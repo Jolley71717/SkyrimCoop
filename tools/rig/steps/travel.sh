@@ -271,19 +271,6 @@ tv_left_dests() { ! tv_dests "$@"; }
 # tv_topics <topics reply>: its topics' ids
 tv_topics() { local line; while IFS= read -r line; do field topic "$line"; done < <(tv_lines "$1"); }
 
-# tv_carriage_seats <who>: the carriage as a vehicle for CARRIAGE_RIDERS riders, by the seat rules the opening's carts use
-# (src/game/SeatRules.h): the reference around its seat CARRIAGE_SEAT whose bounds hold it (`newgame seats around`), its free
-# seats past its own riders (the driver), and where the rest go (extra carriages behind). More than one free seat: a ride
-# is never one rider's.
-CARRIAGE_RIDERS=${CARRIAGE_RIDERS:-10}
-tv_carriage_seats() {
-	local r s
-	r=$(dc "$1" "newgame seats around $CARRIAGE_SEAT 600 $CARRIAGE_RIDERS")
-	s=$(field seats "$r")
-	if [[ $r == vehicle=* ]] && is_num "$s" && [ "$s" -ge 2 ]; then
-		pass "$1: the carriage seats more than one rider ($s free seats; of $CARRIAGE_RIDERS riders $(field seated "$r") in it, $(field convoys "$r") extra carriage(s) for the rest)" "$r"
-	else fail "$1: the carriage seats more than one rider, as the opening's carts do" "${r:-no reply}"; fi
-}
 # tv_carriage <rider> <friend>: the rider takes the carriage, the friend follows
 tv_carriage() {
 	local t=$1 f=$2 w tp i q k r top pick dest p0 sent0 offers0 follows0
@@ -294,7 +281,6 @@ tv_carriage() {
 	sleep 3
 	for w in "$t" "$f"; do wait_until 60 in_world "$w" || { rig_unhealed state "$w: at the carriage" "$(dc "$w" where | cut -c1-120)"; return 1; }; done
 	wait_until 30 placed "$t" && wait_until 30 placed "$f" || { fail "both: each has its stand-in of the other at the carriage" "$(dc "$t" standins | cut -c1-120)"; return 1; }
-	tv_carriage_seats "$t"
 	doors_run "$t: given $CARRIAGE_GOLD gold for the ride (console player.additem)" "$t" "console player.additem 0000000F $CARRIAGE_GOLD" ran || return 1
 	p0=$(pos_of "$t")
 	sent0=$(tv_n "$t" sent); offers0=$(tv_n "$f" offers); follows0=$(tv_n "$f" follows)
@@ -432,11 +418,6 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	dc() { case "$2" in 'travel topics') N=$(($(cat "$d/asks") + 1)); echo $N >"$d/asks"; if [ $N -lt 3 ]; then echo "topics=1 speaker=0 state=2 shown=0 progress=0"; else echo "topics=1 speaker=0 state=1 shown=1 progress=1"; fi ;;
 		'pad button'*) echo "$(cat "$d/asks") $2" >>"$PRESSES" ;; esac; }
 	tv_choose vm 1; t "choose: pressed only once the list is shown" "$(tr '\n' ',' <"$PRESSES")" "3 pad button down,3 pad button a,"
-	# tv_carriage_seats: the carriage's seats read
-	dc() { echo "$SEATS"; }
-	SEATS="vehicle=0010A0F2 size=180x420x200 own=1 seats=14 riders=10 seated=10 convoys=0"; o=$(tv_carriage_seats vm); t "carriage seats: many seats pass" "$(grep -c "^PASS" <<<"$o")" 1
-	SEATS="vehicle=0010A0F2 size=60x60x200 own=1 seats=1 riders=10 seated=1 convoys=9"; o=$(tv_carriage_seats vm); t "carriage seats: one seat fails" "$(grep -c "^FAIL" <<<"$o")" 1
-	SEATS="no such reference"; o=$(tv_carriage_seats vm); t "carriage seats: none found fails" "$(grep -c "^FAIL" <<<"$o")" 1
 	unset -f dc
 	unset -f dc
 

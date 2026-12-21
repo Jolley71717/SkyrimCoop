@@ -1,0 +1,45 @@
+# Start new with friends, our game as a friend (docs/DESIGN.md, "Start new with friends"): the bot hosts, opens the room and
+# starts it once our player is ready; our game goes into its own opening while the host is still in theirs, and is out of it
+# first. About 3 minutes: the opening is left by its quest's last stage while the ride goes on, not played.
+# Start the game and leave it at its main menu.
+#   tools\fastlane\fastlane.ps1 startnew-friend
+title a friend starts a new game with the host, is out of their opening first, and meets the host after theirs
+menu
+server --host-identity 40571
+
+step join
+need game
+dev 'session join 127.0.0.1:$PORT'
+wait until game 'Session: in the session as player' 30 -- the game joins from its main menu
+log HASH game 'load order ([0-9A-F]{8})'
+bot host --content-hash $HASH --identity 40571 --script $LANES\startnew-host.txt --radius 200 --seconds 900
+wait until bot:host 'a host is in the session' 15 -- the bot is the host
+wait until game 'the waiting room of a new game together is open' 15 -- its room reaches our game
+wait until bot:host 'room open: 2 in it, 0 ready' 10
+
+step start
+need game
+dev 'newgame ready'
+wait until bot:host 'room open: 2 in it, 1 ready' 10 -- our player is ready
+wait until game 'our game starts its new game' 10 -- the host's start reaches our game
+wait until game 'our player is in their own opening: apart' 10 -- which goes apart
+wait until game 'Load: a new game started' 120 -- a new world
+wait until game 'NewGame: the opening is at stage [0-9]+' 180 -- the opening runs
+expect engine 14 3d == 1 60 -- our player is in the world
+wait 20
+expect game none 'stand-in [0-9A-F]{8} placed' -- no stand-in in the carts
+
+step out
+need game
+dev 'console setstage MQ101 900'
+wait until game 'NewGame: our player is out of the opening' 90 -- our opening is over
+wait until game 'in the session.s world.*1 other player' 10 -- the host is in theirs still
+dev 'session status'
+expect reply 'players=0 .*apart=0 othersApart=1' -- nobody else in the world yet
+dev 'console coc RiverwoodBridge'
+wait 15
+expect game none 'stand-in [0-9A-F]{8} placed' -- the host's stand-in is not here while they are in their opening
+wait until game 'is out of their own opening' 400 -- the host is out
+wait until game 'stand-in [0-9A-F]{8} placed' 30 -- and stands where they are
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY 3d == 1 20 -- drawn (engine state)

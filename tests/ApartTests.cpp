@@ -1,0 +1,304 @@
+#include "Test.h"
+
+#include "ApartRules.h"
+#include "ServerFixture.h"
+#include "game/OpeningRules.h"
+
+#include <algorithm>
+#include <chrono>
+#include <string>
+#include <vector>
+
+// A game apart from the session's world while its player plays their own opening (docs/DESIGN.md, "Start new with
+// friends"): when it is (src/game/OpeningRules.h), our side of going and coming back and the messages that pass
+// (common/ApartRules.h), and the server's side (common/Server.cpp).
+
+namespace
+{
+	using MT = Protocol::MessageType;
+	using Protocol::RefState;
+	using ApartRules::Door;
+	using OpeningRules::Facts;
+	using namespace std::chrono_literals;
+
+	constexpr Facts MENU{ .mainMenu = true };
+	constexpr Facts LOADING{};
+
+	// In the world, MQ101 as given.
+	Facts World(bool a_running, bool a_completed, std::uint16_t a_stage, bool a_canMove = true)
+	{
+		return { .inWorld = true, .running = a_running, .completed = a_completed, .stage = a_stage, .canMove = a_canMove };
+	}
+
+	RefState Gate(std::uint32_t a_ref) { return RefState{ .refId = a_ref, .open = RefState::kYes, .locked = RefState::kUnknown, .lockLevel = RefState::LEVEL_UNKNOWN }; }
+
+	void Say(Fixture& a_f, PeerId a_peer, bool a_on, std::uint32_t a_turn)
+	{
+		a_f.fake->Deliver(a_peer, Protocol::Encode(Protocol::Apart{ 0, a_on, a_turn }));
+	}
+
+	std::optional<Protocol::Apart> Heard(Fixture& a_f, PeerId a_peer)
+	{
+		const auto packet = a_f.fake->WaitFor(a_peer, Fixture::Type(MT::kApart));
+		return packet ? Protocol::DecodeApart(*packet) : std::nullopt;
+	}
+
+	std::size_t CountOf(const std::vector<std::vector<std::uint8_t>>& a_packets, MT a_type)
+	{
+		return static_cast<std::size_t>(std::ranges::count_if(a_packets, [&](const auto& a_packet) { return Protocol::PeekType(a_packet) == a_type; }));
+	}
+}
+
+// ---- when a player is in their opening ------------------------------------------------------------------------------
+
+TEST("opening: from the main menu's new game through its load, the cart, Helgen and the keep, until its quest has stopped")
+{
+	OpeningRules::Watch watch;
+	auto                now = OpeningRules::Clock::now();
+	CHECK(!watch.Step(MENU, now));
+	watch.NewGame(now);
+	CHECK(watch.In());
+	CHECK(watch.Step(MENU, now += 1s));  // the menu still up as the new world is made
+	CHECK(watch.Step(LOADING, now += 10s));
+	CHECK(watch.Step(World(false, false, 0), now += 1s));  // up, MQ101 not begun yet, the player free for a moment
+	CHECK(watch.Step(World(true, false, 0), now += 1s));
+	CHECK(watch.Step(World(true, false, 0, false), now += 1s));  // the cart
+	CHECK(watch.Step(World(true, false, 0), now += 120s));       // a moment's movement in it ends nothing
+	CHECK(watch.Step(World(true, false, 75), now += 60s));       // the race menu
+	CHECK(!watch.PlayedOut());
+	CHECK(watch.Step(World(true, false, 700), now += 600s));
+	CHECK(watch.Step(World(true, true, 900), now += 600s));  // out of the cave: its last stages run
+	CHECK(watch.Step(World(true, true, 1000), now += 5s));
+	CHECK(!watch.Step(World(false, true, 1000), now += 1s));
+	CHECK(watch.PlayedOut());
+	CHECK(!watch.Step(World(false, true, 1000), now += 600s));
+}
+
+TEST("opening: a quest that never stops is over a while after it completed")
+{
+	OpeningRules::Watch watch;
+	auto                now = OpeningRules::Clock::now();
+	CHECK(watch.Step(World(true, false, 700), now));
+	CHECK(watch.Step(World(true, true, 900), now += 1s));
+	CHECK(watch.Step(World(true, true, 900), now += OpeningRules::END_WITHIN - 1s));
+	CHECK(!watch.Step(World(true, true, 900), now += 2s));
+}
+
+TEST("opening: a save from inside it is in it; one from after it, the coc from the main menu and an alternate start are not")
+{
+	auto now = OpeningRules::Clock::now();
+	{
+		OpeningRules::Watch watch;
+		watch.Loading();
+		CHECK(!watch.Step(LOADING, now));
+		CHECK(watch.Step(World(true, false, 250), now += 5s));
+		CHECK(!watch.PlayedOut());
+		// Died there: the game loads the last save, and through it nothing of the session's world is let in.
+		watch.Loading();
+		CHECK(watch.Step(LOADING, now += 5s));
+		CHECK(watch.Step(World(true, false, 95), now += 5s));
+		// A save from after Helgen loaded from there: out of it, and not by playing it to its end.
+		watch.Loading();
+		CHECK(!watch.Step(World(false, true, 1000), now += 5s));
+		CHECK(!watch.PlayedOut());
+	}
+	{
+		OpeningRules::Watch watch;  // the console's coc: MQ101 runs untouched, the player free
+		CHECK(!watch.Step(World(true, false, 0), now += 1s));
+		CHECK(!watch.Step(World(true, false, 0, false), now += 60s));  // seated by a carriage later
+	}
+	{
+		OpeningRules::Watch watch;  // an alternate start's new game: MQ101 never begins
+		watch.NewGame(now);
+		CHECK(watch.Step(World(false, false, 0), now += 5s));
+		CHECK(watch.Step(World(false, false, 0), now += OpeningRules::BEGIN_WITHIN - 1s));
+		CHECK(!watch.Step(World(false, false, 0), now += 2s));
+		CHECK(!watch.PlayedOut());
+	}
+}
+
+TEST("opening: back at the main menu it is over; a new game that never comes is given up")
+{
+	OpeningRules::Watch watch;
+	auto                now = OpeningRules::Clock::now();
+	CHECK(watch.Step(World(true, false, 250), now));
+	CHECK(watch.Step(LOADING, now += 1s));
+	CHECK(!watch.Step(MENU, now += 1s));
+	watch.NewGame(now);
+	CHECK(watch.Step(MENU, now += OpeningRules::START_WITHIN - 1s));
+	CHECK(!watch.Step(MENU, now += 2s));
+}
+
+// ---- our side -------------------------------------------------------------------------------------------------------
+
+TEST("apart: our game leaves the world as the opening begins, asks once as it ends, and comes in at the answer to that ask")
+{
+	Door door;
+	CHECK(door.Welcomed(false));
+	CHECK(door.Passes(MT::kRefState));
+	CHECK(door.Step(false) == Door::Do::kNothing);
+	CHECK(door.Step(true) == Door::Do::kLeave);
+	CHECK((door.Word() == Protocol::Apart{ 0, true, 1 }));
+	CHECK(!door.Passes(MT::kRefState) && door.Passes(MT::kHeartbeat));
+	CHECK(door.Step(true) == Door::Do::kNothing);
+	CHECK((!door.Answered({ 1, true, 1 })));  // the server's echo of our going
+	CHECK(door.Step(false) == Door::Do::kAsk);
+	CHECK((door.Word() == Protocol::Apart{ 0, false, 2 }));
+	CHECK(door.Step(false) == Door::Do::kNothing);
+	CHECK(door.Shut());  // until the answer
+	CHECK((door.Answered({ 1, false, 2 })));
+	CHECK(!door.Shut() && door.Passes(MT::kRefState));
+	CHECK((!door.Answered({ 1, false, 2 })));
+}
+
+TEST("apart: a save from inside the opening loaded before the answer keeps our game out of the world")
+{
+	Door door;
+	CHECK(!door.Welcomed(true));  // a friend who joins from inside their opening
+	CHECK((door.Word() == Protocol::Apart{ 0, true, 1 }));
+	CHECK(door.Step(true) == Door::Do::kNothing);
+	CHECK(door.Step(false) == Door::Do::kAsk);
+	CHECK(door.Step(true) == Door::Do::kAsk);  // said again: nothing of the world to take down here
+	CHECK((door.Word() == Protocol::Apart{ 0, true, 3 }));
+	CHECK((!door.Answered({ 1, false, 2 })));  // the answer to the ask taken back
+	CHECK(door.Shut());
+	CHECK((!door.Answered({ 1, true, 3 })));
+	CHECK(door.Step(false) == Door::Do::kAsk);
+	CHECK((door.Answered({ 1, false, 4 })));
+}
+
+TEST("apart: the session's own messages pass, and nothing else of the protocol does")
+{
+	for (int value = 0; value < 256; ++value) {
+		const auto type = static_cast<MT>(value);
+		const bool session = type == MT::kHello || type == MT::kWelcome || type == MT::kReject || type == MT::kPluginTable || type == MT::kPlayerJoined ||
+		                     type == MT::kPlayerLeft || type == MT::kHeartbeat || type == MT::kHeartbeatAck || type == MT::kRoomWord || type == MT::kRoom ||
+		                     type == MT::kRoomStart || type == MT::kApart;
+		CHECK(ApartRules::OfTheSession(type) == session);
+	}
+	const Protocol::Apart word{ 7, true, 12 };
+	const auto            packet = Protocol::Encode(word);
+	CHECK(Protocol::DecodeApart(packet) == word);
+	for (std::size_t length = 0; length < packet.size(); ++length) {
+		CHECK((!Protocol::DecodeApart(std::span{ packet.data(), length })));
+	}
+	auto bad = packet;
+	bad[5] = 2;  // neither on nor off
+	CHECK(!Protocol::DecodeApart(bad));
+}
+
+// ---- the server ----------------------------------------------------------------------------------------------------
+
+TEST("apart server: a game in its opening neither says nor hears anything of the world, and is sent all of it as it comes back")
+{
+	Fixture f;
+	const auto ada = f.Join(1, Fixture::MakeHello("Ada"));
+	const auto bo = f.Join(2, Fixture::MakeHello("Bo"));
+	REQUIRE(ada && bo);
+	f.fake->Deliver(1, Protocol::Encode(Gate(0x100)));
+	REQUIRE(f.fake->WaitFor(2, Fixture::Type(MT::kRemoteRefState)));
+
+	Say(f, 2, true, 1);
+	CHECK((Heard(f, 2) == Protocol::Apart{ bo->playerId, true, 1 }));
+	CHECK((Heard(f, 1) == Protocol::Apart{ bo->playerId, true, 1 }));
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+
+	// Bo opens a gate of the keep in the opening: nobody hears. Ada opens a door: Bo does not hear.
+	f.fake->Deliver(2, Protocol::Encode(Gate(0x200)));
+	f.fake->Deliver(1, Protocol::Encode(Gate(0x101)));
+	const auto toAda = f.fake->WaitFor(1, Fixture::Type(MT::kRemoteRefState));
+	REQUIRE(toAda);
+	CHECK(Protocol::DecodeRefState(*toAda)->refId == 0x101);
+	CHECK(!f.fake->WaitFor(2, Fixture::Type(MT::kRemoteRefState), 200ms));
+	// The connection itself goes on.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Heartbeat{ 5 }, MT::kHeartbeat));
+	CHECK(f.fake->WaitFor(2, Fixture::Type(MT::kHeartbeatAck)));
+
+	// Back: the answer first, then every door of the world and none of the opening's.
+	Say(f, 2, false, 2);
+	CHECK((Heard(f, 1) == Protocol::Apart{ bo->playerId, false, 2 }));
+	const auto answer = f.fake->TakeThrough(2, Fixture::Type(MT::kApart));
+	REQUIRE(!answer.empty());
+	CHECK(CountOf(answer, MT::kRemoteRefState) == 0);
+	CHECK((Protocol::DecodeApart(answer.back()) == Protocol::Apart{ bo->playerId, false, 2 }));
+	std::vector<std::uint32_t> doors;
+	for (int i = 0; i < 2; ++i) {
+		const auto packet = f.fake->WaitFor(2, Fixture::Type(MT::kRemoteRefState));
+		REQUIRE(packet);
+		doors.push_back(Protocol::DecodeRefState(*packet)->refId);
+	}
+	std::ranges::sort(doors);
+	CHECK((doors == std::vector<std::uint32_t>{ 0x100, 0x101 }));
+	CHECK(!f.fake->WaitFor(2, Fixture::Type(MT::kRemoteRefState), 200ms));
+	// And what it says is heard again.
+	f.fake->Deliver(2, Protocol::Encode(Gate(0x300)));
+	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kRemoteRefState)));
+}
+
+TEST("apart server: a joiner is told who is in their opening; one of those who leaves is gone as any player")
+{
+	Fixture f;
+	const auto ada = f.Join(1, Fixture::MakeHello("Ada"));
+	REQUIRE(ada);
+	Say(f, 1, true, 1);
+	REQUIRE(Heard(f, 1));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	const auto told = f.fake->TakeThrough(2, Fixture::Type(MT::kApart));
+	REQUIRE(!told.empty());
+	CHECK(CountOf(told, MT::kPlayerJoined) == 1);  // after who it is
+	CHECK((Protocol::DecodeApart(told.back()) == Protocol::Apart{ ada->playerId, true, 0 }));
+	f.fake->Drop(1);
+	const auto packet = f.fake->WaitFor(2, Fixture::Type(MT::kPlayerLeft));
+	REQUIRE(packet);
+	CHECK(Protocol::DecodePlayerLeft(*packet)->playerId == ada->playerId);
+}
+
+TEST("apart server: the host's quest reset is not owed by a game in its opening; the clock is a game's that is in the world")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
+	Say(f, 2, true, 1);
+	REQUIRE(Heard(f, 1));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::QuestReset{}, false));
+	REQUIRE(f.fake->WaitFor(1, Fixture::Type(MT::kQuestReset)));
+	Say(f, 2, false, 2);
+	REQUIRE(Heard(f, 1));
+	// The friend's first quest word in the world is heard, no reset waited for.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::QuestBatch{ .entries = { { 0x1234, Protocol::QuestEntry::kStage, 10, 0 } } }, MT::kQuests));
+	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kRemoteQuests)));
+}
+
+TEST("apart server: a new game started together begins with nothing kept of the world before it")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Friend", 0x2222)));
+	f.fake->Deliver(1, Protocol::Encode(Gate(0x100)));
+	REQUIRE(f.fake->WaitFor(2, Fixture::Type(MT::kRemoteRefState)));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomWord{ true, false }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::RoomWord{ false, true }));
+	REQUIRE(f.fake->WaitFor(1, Fixture::Type(MT::kRoom)));
+	REQUIRE(f.fake->WaitFor(1, Fixture::Type(MT::kRoom)));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomStart{ 0 }));
+	REQUIRE(f.fake->WaitFor(2, Fixture::Type(MT::kRoomStart)));
+	// The friend is out first and opens a door of the new world; the host, second out, is sent that one alone.
+	Say(f, 1, true, 1);
+	Say(f, 2, true, 1);
+	Say(f, 2, false, 2);
+	f.fake->Deliver(2, Protocol::Encode(Gate(0x400)));
+	REQUIRE(f.fake->WaitFor(2, Fixture::Type(MT::kRemoteRefState)));
+	(void)f.fake->Take(1);
+	Say(f, 1, false, 2);
+	const auto packet = f.fake->WaitFor(1, Fixture::Type(MT::kRemoteRefState));
+	REQUIRE(packet);
+	CHECK(Protocol::DecodeRefState(*packet)->refId == 0x400);
+	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kRemoteRefState), 200ms));
+}

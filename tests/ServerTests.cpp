@@ -896,3 +896,18 @@ TEST("server: the same looks sent again and again spend none of the budget")
 	REQUIRE(sent.size() == 2);
 	CHECK(sent[1].first.looks == changed);  // at once: the repeats used up nothing
 }
+
+TEST("server: a password set while the session runs is asked of the next to join, and those in stay in")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	f.server.SetPassword("sweetroll");
+	CHECK(!f.Refused(2, Fixture::MakeHello("Bo")).empty());
+	auto hello = Fixture::MakeHello("Cy");
+	hello.password = "sweetroll";
+	CHECK(f.Join(3, hello));
+	f.server.SetPassword("");
+	CHECK(f.Join(4, Fixture::MakeHello("Di")));
+	CHECK(f.server.Players() == 3);
+	CHECK(!f.Logged("sweetroll"));
+}

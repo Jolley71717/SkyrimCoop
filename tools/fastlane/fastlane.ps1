@@ -20,7 +20,9 @@
 #      is the bot's. Not found, every line that needs the game is SKIP and says so;
 #   3. runs the scenario's steps, printing PASS, FAIL or SKIP for each check;
 #   4. stops the bots and the server, and takes the game out of the session (`session leave`).
-# The game is never started by this script: start it, load a save, then run the lane.
+# The game is never started by this script: start it, load a save, then run the lane. A lane with `menu` before its first
+# step wants the game at its main menu instead, in no session, and says itself what the game joins or hosts (`dev`), and
+# the bot's --content-hash and --server (`log`): what is tested is the way from there into a new game.
 #
 # Exit code: 0 when nothing failed (SKIPs allowed: the last line says how many game checks were skipped), 1 on a FAIL,
 # 2 when the lane could not run (no build, a scenario that does not read, a server that did not start).
@@ -94,6 +96,7 @@ function Test-Line([string[]]$t) {
 	$n = $t.Count
 	switch ($t[0]) {
 		'title' { if ($n -lt 2) { return 'title wants text' } }
+		'menu' { if ($n -ne 1) { return 'menu wants nothing after it' } }
 		'server' { if ($n -lt 2) { return 'server wants the server''s extra arguments' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'need' { if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game' } }
@@ -128,7 +131,7 @@ function Test-Line([string[]]$t) {
 }
 
 $lines = New-Object System.Collections.ArrayList
-$title = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0
+$title = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0; $fromMenu = $false
 foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	$ln++
 	if ($raw -match '^\s*(#|$)') { continue }
@@ -137,9 +140,9 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	if ($null -eq $t) { Write-Host "$path`:$ln`: a quote is not closed"; $bad++; continue }
 	$why = Test-Line $t
 	if ($why) { Write-Host "$path`:$ln`: $why"; $bad++; continue }
-	if ($t[0] -eq 'title' -or $t[0] -eq 'server') {
+	if ($t[0] -in 'title', 'server', 'menu') {
 		if ($steps -gt 0) { Write-Host "$path`:$ln`: $($t[0]) belongs before the first step"; $bad++; continue }
-		if ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } else { $serverArgs += $t[1..($t.Count - 1)] }
+		if ($t[0] -eq 'menu') { $fromMenu = $true } elseif ($t[0] -eq 'title') { $title = ($t[1..($t.Count - 1)] -join ' ') } else { $serverArgs += $t[1..($t.Count - 1)] }
 		continue
 	}
 	if ($t[0] -eq 'step') { $steps++ } elseif ($steps -eq 0) { Write-Host "$path`:$ln`: '$($t[0])' before any step"; $bad++; continue }
@@ -372,7 +375,7 @@ $gameUp = $false
 $gameLog = ''
 $gameLogFrom = 0
 $joined = $false
-$vars = @{ PORT = "$Port" }
+$vars = @{ PORT = "$Port"; LANES = $laneDir }
 $failedToRun = $false
 try {
 	$serverLog = Join-Path $logDir 'server.log'
@@ -387,7 +390,10 @@ try {
 	# The game, if it is up: in the world, then joined to our server.
 	$why = 'not looked for (-NoGame)'
 	if (-not $NoGame) { $why = Open-Dev }
-	if (-not $why) {
+	if (-not $why -and $fromMenu) {
+		$at = Dev 'newgame'
+		if ((Field $at 'mainMenu') -ne '1') { $why = "the game is not at its main menu ($at)"; $script:dev.Client.Close(); $script:dev = $null }
+	} elseif (-not $why) {
 		$where = Dev 'where'
 		if ($where -like 'error*' -or $where -like 'not in world*' -or $where -notmatch 'pos=\(') { $why = "the game is not in the world yet ($where)"; $script:dev.Client.Close(); $script:dev = $null }
 	}
@@ -397,6 +403,13 @@ try {
 		$gameLog = Dev 'log path'
 		[void](Dev 'log flush')
 		$gameLogFrom = if ($gameLog -notlike 'error*' -and (Test-Path $gameLog)) { (Get-Item $gameLog).Length } else { 0 }
+		if ($fromMenu) {
+			$joined = $gameUp = $true  # out of whatever session the lane puts it in, at the end
+			$vars['CELL'] = '0'; $vars['WS'] = '0000003C'; $vars['X'] = '22583'; $vars['Y'] = '-37847'; $vars['Z'] = '-200'  # by Riverwood's bridge
+			Write-Host '  the game is at its main menu'
+		}
+	}
+	if (-not $why -and -not $fromMenu) {
 		$asked = Dev "session join 127.0.0.1:$Port"
 		$deadline = (Get-Date).AddSeconds(30)
 		do { Start-Sleep -Milliseconds 500; $net = Dev 'session status' } while ((Get-Date) -lt $deadline -and (Field $net 'welcomed') -ne '1')

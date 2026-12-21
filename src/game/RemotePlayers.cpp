@@ -11,7 +11,6 @@
 #include "game/Face.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
-#include "game/NewGame.h"
 #include "game/Gait.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
@@ -1100,7 +1099,7 @@ namespace RemotePlayers
 		{
 			if (a_actor && Watching() && IsMoved(a_actor)) {
 				if (a_action == RE::DEFAULT_OBJECT::kActionIdle && !a_idle) {
-					if (!Furniture::Held(a_actor) && !NewGame::Seated(a_actor) && !SitsOrRides(a_actor)) {
+					if (!Furniture::Held(a_actor) && !SitsOrRides(a_actor)) {
 						posesKept.fetch_add(1, std::memory_order_relaxed);
 						return false;  // what it says itself when there is no pose to give
 					}
@@ -1183,7 +1182,7 @@ namespace RemotePlayers
 					ours = IsOursUnderLock(actor);
 				}
 				const auto act = ours ? ActOf(a_data->action) : std::nullopt;
-				if (act && Gait::ActKept(*act, a_data->animObjIdle != nullptr, Furniture::Held(actor) || NewGame::Seated(actor) || SitsOrRides(actor))) {
+				if (act && Gait::ActKept(*act, a_data->animObjIdle != nullptr, Furniture::Held(actor) || SitsOrRides(actor))) {
 					posesKept.fetch_add(1, std::memory_order_relaxed);
 					return false;  // what the engine is told when no idle of the action fits
 				}
@@ -1824,7 +1823,7 @@ namespace RemotePlayers
 			// (Riding::Boarding): placed at its friend's saddle height it falls, and the drive puts it back up there (RideRules::Seat).
 			// The same in furniture (Furniture.h): in it, getting in or out, or waiting by the furniture its friend is in,
 			// the engine and the furniture's marker place it, not its friend's states.
-			const bool                          seated = Riding::Seated(a_this) || Riding::Boarding(a_this) || Furniture::Held(a_this) || NewGame::Seated(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this);
+			const bool                          seated = Riding::Seated(a_this) || Riding::Boarding(a_this) || Furniture::Held(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this);
 			{
 				std::scoped_lock l{ lock };
 				if (const auto gone = retiring.find(a_this); gone != retiring.end() && gone->second == a_this->GetFormID()) {
@@ -2999,8 +2998,7 @@ namespace RemotePlayers
 				.distance = here && sample ? Distance(*here, sample->state) : 0.0f,
 				.placed = actor != nullptr,
 				.travellingFor = remote.travelSince ? std::optional<Clock::duration>{ now - *remote.travelSince } : std::nullopt };
-			// A run's ride: not drawn till ours and theirs are over (NewGame::HidesStandIn: no collision, no path corrections).
-			remote.why = SpaceRules::Riding(SpaceRules::KeptSeated(SpaceRules::Judge(seen), actor && NewGame::Seated(actor.get())), NewGame::HidesStandIn(id));
+			remote.why = SpaceRules::Judge(seen);
 			if (remote.why != SpaceRules::Why::kShown) {
 				if (actor) {
 					travelTaken += remote.why == SpaceRules::Why::kTravelling ? 1 : 0;
@@ -3024,7 +3022,7 @@ namespace RemotePlayers
 				TakeAway(id, remote, "no 3D");
 				continue;
 			}
-			if (now >= remote.nextCellCheck && !NewGame::Seated(actor.get())) {  // a seated one rides our cart
+			if (now >= remote.nextCellCheck) {
 				remote.nextCellCheck = now + SpaceRules::CELL_CHECK_EVERY;
 				KeepInCell(id, actor.get());
 			}
