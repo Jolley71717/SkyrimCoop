@@ -36,7 +36,7 @@ namespace ActorEngine
 	// Who moved an actor last, for the developer channel's describe: the engine's movement step (ModifyMovementData is
 	// called by the step for every Character that steps, whether it carries a path of ours or the engine's own AI) or a
 	// placement of ours (SetPosition), each by the game tick it was in (GameThread::Ticks). Not the player (its own
-	// vtable is not hooked). A table by form id, so an actor that shares a slot with another is only the last one's.
+	// vtable is not hooked).
 	struct Driven
 	{
 		std::uint64_t stepTick = 0;    // 0: never seen

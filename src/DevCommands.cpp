@@ -287,7 +287,8 @@ namespace DevCommands
 		// climbs or drops over a point's length, in degrees; water=1 when a point is under water.
 		//
 		// ground clear DX,DY DX,DY...: whether that walk is clear of solid things for a body's width (GroundRules::RaysOf),
-		// for the fast lane's `need clear`: clear=1, or clear=0 with the first thing met and how far along. The rays are the
+		// for the fast lane's `need clear`: clear=1, or clear=0 with the first thing met and how far along (actor=1: someone
+		// who may move on; an animal stood on a way in a game). The rays are the
 		// engine's own (bhkWorld::PickObject, slot 0x33, +104BE80), on the character controllers' layer, so they meet what
 		// stops an actor. The engine turns a pick away once a frame's picks took too long (its pickFailed): an error then,
 		// never "clear".
@@ -320,8 +321,8 @@ namespace DevCommands
                     ray.from.z + (ray.to.z - ray.from.z) * share };
 				const auto  ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
 				const auto  base = ref ? ref->GetBaseObject() : nullptr;
-				return std::format("clear=0 along={:.0f} at={:.0f},{:.0f},{:.0f} over={:.0f} ref={} base={}", along, at.x, at.y, at.z, at.z - a_points[ray.leg].z,
-					ref ? std::format("{:08X}", ref->GetFormID()) : "none", base ? std::format("{:08X}", base->GetFormID()) : "none");
+				return std::format("clear=0 along={:.0f} at={:.0f},{:.0f},{:.0f} over={:.0f} actor={} ref={} base={}", along, at.x, at.y, at.z, at.z - a_points[ray.leg].z,
+					ref && ref->As<RE::Actor>() ? 1 : 0, ref ? std::format("{:08X}", ref->GetFormID()) : "none", base ? std::format("{:08X}", base->GetFormID()) : "none");
 			}
 			return std::format("clear=1 points={} rays={}", a_points.size(), rays.size());
 		}
@@ -1240,7 +1241,9 @@ namespace DevCommands
 		//                   on a change, so SwimPlaced asks one refused again itself (WaterRules::SwimTold). none for an actor
 		//                   that is no stand-in
 		//   bodyRise        how far its body rises from pelvis to head as drawn, in degrees (Water::BodyRise): about 85 upright,
-		//                   far less swimming on; none with no 3D or no such bones
+		//                   far less swimming on; none with no 3D or no such bones. As last drawn: the
+		//                   engine poses no bones of a body that is culled and was not drawn in the last frames (+6B6300 sets
+		//                   the update's flag, +BCC2C0 picks the bone count by it), so look at it to read it
 		void AddMotion(std::vector<std::pair<std::string, std::string>>& a_fields, RE::Actor* a_actor)
 		{
 			const auto add = [&](std::string a_key, std::string a_value) { a_fields.emplace_back(std::move(a_key), std::move(a_value)); };

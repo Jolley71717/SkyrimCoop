@@ -6,7 +6,7 @@
 # good|back|still'` (each describe moves it 10 units on, or now and then 30 back) and whether lookat brings the
 # crosshair on with `dev 'fake aim on|off'`. `dev 'fake body <ms>:<field>=<value>,...;<ms>:...'` plays fields over time from
 # its first describe on (gone=1: no such reference), a describe answered each `fake pace <ms>`. `fake ground <answer>` is what
-# `ground clear` says from then on.
+# `ground clear` says from then on, `fake walker <n>` puts someone on the way for its next n answers.
 # The server and the bot are the real ones (build them first: xmake build -j 4 SkyrimCoopServer SkyrimCoopBot).
 #
 #   tools\fastlane\selftest.ps1 [-Mode releasedbg]
@@ -40,6 +40,7 @@ public class FakeSkyrimGame
 	string[] body = null;
 	int pace = 0;
 	string ground = "clear=1 points=3 rays=21";
+	int walkers = 0;
 	System.Diagnostics.Stopwatch played;
 	double x3d = 1000, y3d = 2000;
 	public Dictionary<string, string> standIn = new Dictionary<string, string>();
@@ -138,6 +139,7 @@ public class FakeSkyrimGame
 			if (w.Length == 4 && w[1] == "set") { standIn[w[2]] = w[3]; return "set"; }
 			if (w.Length == 3 && w[1] == "body") { body = w[2] == "off" ? null : w[2].Split(';'); played = null; standIn.Remove("gone"); return "body"; }
 			if (w.Length == 3 && w[1] == "pace") { pace = int.Parse(w[2]); return "pace " + pace; }
+			if (w.Length == 3 && w[1] == "walker") { walkers = int.Parse(w[2]); return "walker"; }
 			if (w.Length >= 3 && w[1] == "ground") { ground = c.Substring(c.IndexOf("ground ") + 7); return "ground"; }
 			if (w.Length == 3 && w[1] == "smooth") { smooth = w[2]; return "smooth " + smooth; }
 			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
@@ -164,6 +166,7 @@ public class FakeSkyrimGame
 		case "swim":
 			return "spot=(1100,2300) depth=320 dist=320 radius=4096 looked=200 from=(1000,2000)";
 		case "ground":
+			if (w.Length > 1 && w[1] == "clear" && walkers > 0) { walkers--; return "clear=0 along=64 at=1300,2064,20 over=70 actor=1 ref=0001ABCD base=00012345"; }
 			return w.Length > 1 && w[1] == "clear" ? ground : "path=1300,2000,-50 points=1 steepest=0";
 		case "ride":
 			return "horse id=0001ABCD base=00012345 loaded=1 dist=900";
@@ -409,9 +412,11 @@ step clear
 need game
 need clear 300,0 300,1500 -- a clear way
 expect engine 14 3d == 1 -- runs after it
+dev 'fake walker 2'
+need clear 300,0 300,1500 -- someone who moves on
 step rock
 need game
-dev 'fake ground clear=0 along=128 at=1300,2128,20 over=70 ref=0001ABCD base=00012345'
+dev 'fake ground clear=0 along=128 at=1300,2128,20 over=70 actor=0 ref=0001ABCD base=00012345'
 need clear 300,0 300,1500 -- a way with a rock
 expect engine 14 3d == 1 -- does not run after the rock
 step unread
@@ -420,7 +425,7 @@ dev 'fake ground error: no physics world here'
 need clear 300,0 300,1500 -- no answer
 expect engine 14 3d == 1 -- does not run after no answer
 "@
-	Test-Case 'need clear: PASS on clear ground, a FAIL naming what is met, a FAIL on no answer' @($ground) 1 @('PASS +a clear way: clear=1', 'PASS +runs after it',
+	Test-Case 'need clear: PASS on clear ground, a FAIL naming what is met, a FAIL on no answer' @($ground) 1 @('PASS +a clear way: clear=1', 'PASS +runs after it', 'PASS +someone who moves on: clear=1',
 		'FAIL +a way with a rock: the ground is not clear: clear=0 along=128 .*base=00012345', 'FAIL +no answer: the ground could not be looked at: error: no physics') @('does not run after')
 	Test-Case 'need clear with no game: SKIP' @($ground) 0 @('SKIP') @('  FAIL  ', '  PASS  ') $nothing
 

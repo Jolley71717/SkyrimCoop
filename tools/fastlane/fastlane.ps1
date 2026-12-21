@@ -518,7 +518,13 @@ try {
 			'need' {
 				# A walk that meets something solid is the place's fault, not the movement's: said as that, and the step ends.
 				if ($t[1] -eq 'clear') {
-					$got = Dev "ground clear $($t[2..($t.Count - 1)] -join ' ')"; $lastReply = $got
+					# Someone standing on the way (an animal, a traveller) is given a while to move on.
+					$deadline = (Get-Date).AddSeconds(30)
+					do {
+						$got = Dev "ground clear $($t[2..($t.Count - 1)] -join ' ')"; $lastReply = $got
+						$someone = (Field $got 'clear') -eq '0' -and (Field $got 'actor') -eq '1' -and (Get-Date) -lt $deadline
+						if ($someone) { Start-Sleep -Seconds 1 }
+					} while ($someone)
 					$what = Name-Of $line 'the ground is clear'
 					if ((Field $got 'clear') -eq '1') { Say 'PASS' $what $got }
 					elseif ((Field $got 'clear') -eq '0') { Say 'FAIL' $what "the ground is not clear: $got (the scenario's place, not the mod)"; $stopped = 'the ground is not clear' }

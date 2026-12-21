@@ -19,9 +19,9 @@ dev 'console player.setpos x 41984'
 dev 'console player.setpos y 512'
 dev 'console player.setpos z -4300'
 wait 2
-set X where 'pos=\((4198[0-9]\.[0-9]+),' -- the player is where the ways below begin
-set Y where 'pos=\([-0-9.]+,(5[01][0-9]\.[0-9]+),'
-set Z where 'pos=\([-0-9.]+,[-0-9.]+,(-43[0-9][0-9]\.[0-9]+)\)'
+set X where 'pos=\((4198[0-9]),' -- the player is where the ways below begin
+set Y where 'pos=\([-0-9.]+,(5[01][0-9]),'
+set Z where 'pos=\([-0-9.]+,[-0-9.]+,(-43[0-9][0-9])\)'
 
 step walk
 need game
