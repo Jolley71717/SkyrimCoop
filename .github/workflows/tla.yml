@@ -1,5 +1,5 @@
 # Checks the TLA+ specifications (specs/tla) with TLC: every model specs/tla/models.txt lists must give what it says,
-# either "pass" (no error in any state) or "violates <Invariant>" (a known finding of specs/tla/README.md, which must still
+# either "pass" (no error in any state) or "violates <Invariant or property>" (a known finding of specs/tla/README.md, which must still
 # be found: one that stops violating means the code or the spec changed, and the README needs updating with it). It runs
 # for pull requests into main and pushes to it that change specs/tla, tools/tla or this workflow, by hand
 # (workflow_dispatch), and weekly. Untrusted (it runs the pull request's specs): contents: read, no secrets, no credentials
@@ -41,6 +41,23 @@ env:
   TLA2TOOLS_SHA256: 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88
 
 jobs:
+  # The trace check reads specs/tla/BodyTable.tla, the table the Body spec reads: a table it can't read, or one that lets
+  # the recorded jump fault through, fails here.
+  tracecheck:
+    name: Trace check selftest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Selftest
+        run: pwsh -NoProfile -File tools/tla/tracecheck-selftest.ps1
+
   plan:
     name: Models to run (specs/tla/models.txt)
     runs-on: ubuntu-24.04
