@@ -201,7 +201,7 @@ made_twin() {
 	say "$label: set-up (console): the $b placed $idb at $key ($bat there)"
 	if wait_until "$MADE_WAIT" _mr_answered "$b" "$idb" && _mr_phase "$b" "$idb" twin; then
 		local twin; twin=$(mr_col "$(_mr_ours "$b")" "$idb" 4)
-		if [ "$twin" = "$ida@$aid" ]; then
+		if [ -n "$ida" ] && [ -n "$aid" ] && [ "$twin" = "$ida@$aid" ]; then
 			pass "$label: the $b's own is the twin of the $a's" "twin=$twin"
 		else
 			fail "$label: the $b's own is the twin of the $a's" "twin=$twin, not $ida@$aid"
@@ -215,8 +215,9 @@ made_twin() {
 	else
 		fail "$label: the $b shows the $a's through its own" "row: $(dc "$b" 'npcs list' | tr '|' '\n' | grep "^ *$ida spawner=$aid" | cut -c1-200)"
 	fi
-	if [ -z "$(mr_row "$(dc "$a" 'npcs list')" "$idb:$bid" role)" ]; then
-		pass "$label: the $a shows no copy of the $b's" ""
+	r=$(dc "$a" 'npcs list')
+	if [ -n "$r" ] && [[ $r != error* ]] && [ -z "$(mr_row "$r" "$idb:$bid" role)" ]; then
+		pass "$label: the $a shows no copy of the $b's" "$(tr '|' '\n' <<<"$r" | grep -c .) line(s) in its list"
 	else
 		fail "$label: the $a shows no copy of the $b's" "the $a lists $idb:$bid"
 	fi

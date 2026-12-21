@@ -43,7 +43,7 @@ expect rules $COPY body 8 -- its body only does what the Body spec allows (specs
 expect engine $COPY charState == 5 -- still swimming 8 s on, back and forth
 expect engine $COPY swimming == 1
 expect engine $COPY swimTaken >= 1 -- we asked the engine to start it swimming
-expect samples all swimRefused == 0 -- and the engine did not refuse: refused, its animations never hear of the swim
+expect samples all swimRefused == 0 -- never refused by the engine: its animations would never hear of the swim
 expect samples all bodyRise <= 60 -- it is drawn lying in the water, not standing upright
 
 step out
@@ -74,7 +74,7 @@ expect samples last swimTaken == 2 -- one start and one stop: it did not take tu
 expect samples some bodyRise <= 60 -- it was drawn lying in the water
 expect samples last swimming == 0 -- and no longer does
 expect samples last charState == 0 -- it stands on land again
-expect samples all swimRefused == 0 -- the engine refused neither the start nor the stop
+expect samples all swimRefused == 0 -- never refused by the engine, the start or the stop
 expect engine $COPY bodyRise >= 70 5 -- drawn upright again
 expect exit bot:wader 0
 wait until game 'Players: player [0-9]+ left' 10

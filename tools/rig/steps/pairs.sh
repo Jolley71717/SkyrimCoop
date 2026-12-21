@@ -257,14 +257,14 @@ pr_leg() {
 	# 4. not replayed: the player's graph's events (its actions), or the NPC's (its actions as an NPC's)
 	if [ "$player" = 1 ]; then
 		mk1=$(pr_killmoves "$m")
-		if [ "$mk1" = "$mk0" ]; then
+		if is_num "$mk0" && [ "$mk1" = "$mk0" ]; then
 			pass "$label: the $m sends none of the kill move's events as actions" "killmove $mk0 -> $mk1, eventsKept=$(pr_get "$m" eventsKept)"
 		else
 			fail "$label: the $m sends none of the kill move's events as actions" "killmove $mk0 -> $mk1: the stand-in plays the halves again"
 		fi
 	else
 		mk1=$(pr_npc_pairacts "$m")
-		if [ "$mk1" = "$mk0" ]; then
+		if is_num "$mk0" && [ "$mk1" = "$mk0" ]; then
 			pass "$label: the $m sends none of the kill move's events as its NPC's actions" "pairActionsSent $mk0 -> $mk1, eventsKept=$(pr_get "$m" eventsKept)"
 		else
 			fail "$label: the $m sends none of the kill move's events as its NPC's actions" "pairActionsSent $mk0 -> $mk1: the copy plays the halves again"

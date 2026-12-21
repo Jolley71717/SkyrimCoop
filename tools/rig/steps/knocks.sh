@@ -145,7 +145,7 @@ kn_quiet() {
 	a0=$(kn_get "$g" asked); c0=$(kn_get "$g" copies); s0=$(kn_get "$g" standIns)
 	sleep "$KNOCKS_QUIET_WAIT"
 	a1=$(kn_get "$g" asked); c1=$(kn_get "$g" copies); s1=$(kn_get "$g" standIns)
-	if [ "$a1" = "$a0" ] && [ "$c1" = "$c0" ] && [ "$s1" = "$s0" ] && kn_let_go "$g"; then
+	if is_num "$a0" && is_num "$c0" && is_num "$s0" && [ "$a1" = "$a0" ] && [ "$c1" = "$c0" ] && [ "$s1" = "$s0" ] && kn_let_go "$g"; then
 		pass "$label: the $g does not take its actor up again as its own knock" "for $KNOCKS_QUIET_WAIT s: asked=$a1 copies=$c1 standIns=$s1 heldNow=0 quietSkipped=$(kn_get "$g" quietSkipped)"
 	else
 		fail "$label: the $g does not take its actor up again as its own knock" "asked $a0 -> $a1, copies $c0 -> $c1, standIns $s0 -> $s1, heldNow=$(kn_get "$g" heldNow) in $KNOCKS_QUIET_WAIT s: a hold let go was held again (and asked)"
@@ -537,7 +537,7 @@ knocks_para_ask_way() {
 			fail "$label: the $m's copy plays that down" "played $mp0 -> $(kn_get "$m" played): $(dc "$m" 'knocks list' | cut -c1-200)"
 		fi
 		# PS4. no ask of the mover's own for it
-		if ! kn_rose "$m" askedParalysis "$ma0"; then
+		if is_num "$ma0" && is_num "$(kn_get "$m" askedParalysis)" && ! kn_rose "$m" askedParalysis "$ma0"; then
 			pass "$label: the $m asks nothing of its own for the spell" "askedParalysis $ma0 -> $(kn_get "$m" askedParalysis)"
 		else
 			fail "$label: the $m asks nothing of its own for the spell" "askedParalysis $ma0 -> $(kn_get "$m" askedParalysis): the copy took the spell itself"
@@ -609,7 +609,7 @@ knocks_para_ask_way() {
 			fail "$label: the $m says its copy's paralysis is over, the $w lets its NPC up and says it up" "askUpSent $mu0 -> $(kn_get "$m" askUpSent), the $w's askLetUp $wl0 -> $(kn_get "$w" askLetUp) askUpHeard=$(kn_get "$w" askUpHeard) saidUp $wu0 -> $(kn_get "$w" saidUp) after $((KNOCKS_PARA_SPELL_S + KNOCKS_PARA_LAST)) s; the $m's copy: $(dc "$m" "knocks state $cl" | cut -c1-120)"
 		fi
 		# PA7. no value left
-		if ! kn_ask_kept "$w" "$rl"; then
+		if [ "$(kn_state "$w" "$rl" askKept)" = 0 ]; then
 			pass "$label: the $w's NPC has no Paralysis value of the mod's left" "$(dc "$w" "knocks state $rl" | cut -c1-160)"
 		else
 			fail "$label: the $w's NPC has no Paralysis value of the mod's left" "$(dc "$w" "knocks state $rl" | cut -c1-160): held down for good (until MAX_DOWN)"
