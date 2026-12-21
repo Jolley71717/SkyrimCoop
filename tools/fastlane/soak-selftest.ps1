@@ -60,6 +60,10 @@ public class FakeSoakGame
 
 	public void Run()
 	{
+		// The first start of a process can take over a second, which would be a stall of the fake's own: done once before.
+		var warm = new ProcessStartInfo(botExe, "--no-such-flag 1");
+		warm.UseShellExecute = false; warm.CreateNoWindow = true; warm.RedirectStandardOutput = true; warm.RedirectStandardError = true;
+		using (var p = Process.Start(warm)) { if (!p.WaitForExit(3000)) p.Kill(); }
 		var listener = new TcpListener(IPAddress.Loopback, 0);
 		listener.Start();
 		File.WriteAllText(Path.Combine(work, "port"), ((IPEndPoint)listener.LocalEndpoint).Port.ToString());
