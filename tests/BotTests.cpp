@@ -193,6 +193,14 @@ TEST("bot flags: each action flag is a script line at its time; the bot's own fl
 	CHECK(a[7].verb == V::kLeave);
 	CHECK(a[7].ms == 5000);
 
+	std::vector<BotScript::Action> sneaks;
+	CHECK(BotScript::FromFlag("--sneak-until", "6", sneaks) == R::kAdded);
+	CHECK(BotScript::FromFlag("--sneak-until", "off", sneaks) == R::kBad);
+	REQUIRE(sneaks.size() == 1);
+	CHECK(sneaks[0].verb == V::kSneak);
+	CHECK(!sneaks[0].on);
+	CHECK(sneaks[0].ms == 6000);
+
 	CHECK(BotScript::FromFlag("--goto", "1,2", a) == R::kBad);
 	CHECK(BotScript::FromFlag("--sneak", "yes", a) == R::kBad);
 	CHECK(BotScript::FromFlag("--release", "1A66B", a) == R::kBad);  // it needs its time
