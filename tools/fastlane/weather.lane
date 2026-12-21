@@ -4,7 +4,7 @@
 # Stand outdoors under Tamriel's sky (`cow Tamriel -4 -6`), no weather spell on. All of it is read from the engine's own
 # sky (describe 14: skyWeather the weather on, skyOverride the one held over the climate).
 # friend-casts: our game keeps the clock; the bot asks for a storm as a friend's game does, then lets it go.
-# follow, any-spell, clear-skies, storm-call: the bot keeps the clock (it is in the session first) and does with an ask what
+# follow, our-spells, storm-call: the bot keeps the clock (it is in the session first) and does with an ask what
 # the owner's game does; our player's Clear Skies and Storm Call are cast by the console (the spells the shouts cast on us).
 title a friend's weather spell changes our sky, and ours changes the session's; any other spell changes no sky
 
@@ -32,16 +32,17 @@ wait until bot:owner 'player [0-9]+ is here' 30 -- our game joins it
 expect engine 14 skyWeather == $OURS 60 -- our sky is the session's (engine state)
 expect engine 14 skyOverride == $OURS 10 -- held against our climate
 
-step any-spell
+step our-spells
 need game
+set OPENED 'clock' 'magicWindows=([0-9]+)'
 dev console player.cast 00012FD3 player instant
 wait 7
+dev clock
+expect reply 'magicWindows=(?!$OPENED\b)[1-9]' -- the heal took hold: the watch looked at the sky
 expect bot:owner none 'weather asked' -- a heal on ourselves asks for no weather
 expect engine 14 skyWeather == $OURS -- and our sky stays the session's (engine state)
-expect engine 14 skyOverride == $OURS -- held all along
-
-step clear-skies
-need game
+expect engine 14 skyOverride == $OURS -- still held
+# the same step: the ask looked for above is one the bot does say when there is one
 dev console player.cast 00078BA4 player instant
 wait until bot:owner 'weather asked by player [0-9]+ [0-9A-F]{8} held' 15 -- Clear Skies: its weather asked of the clock's owner, held
 log CLEAR bot:owner 'weather asked by player [0-9]+ ([0-9A-F]{8}) held'

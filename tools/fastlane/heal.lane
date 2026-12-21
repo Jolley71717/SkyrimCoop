@@ -23,15 +23,19 @@ dev console player.restoreav health 1000
 expect engine 14 health >= 190 5
 dev console player.damageav health 150 -- wounded
 expect engine 14 health <= 70 5 -- our player is hurt (engine state)
-expect game none 'helps our player' -- nothing has healed it yet
+set TAKEN 'playerhits' 'healsTaken=([0-9]+)' -- the count before
+set REFUSED 'playerhits' 'friendly=([0-9]+)'
+wait 3
+expect engine 14 health <= 80 -- and nothing else heals it so fast (its own regeneration)
 wait until bot:friend 'do healplayer 0 00012FD2' 30 -- the friend casts Heal Other on our player
 expect engine 14 health >= 120 3 -- its health rises by the spell's 75 (engine state)
 dev playerhits
-expect reply 'healsTaken=[1-9]' -- by the friend's spell, their stand-in its caster
+expect reply 'healsTaken=(?!$TAKEN\b)[1-9]' -- by the friend's spell: the count rose
 wait until bot:friend 'do healplayer 0 00012FCD' 15 -- the same way, a spell that harms (Flames)
 wait 1
 dev playerhits
-expect reply 'friendly=[1-9]' -- refused: a friend harms no one
+expect reply 'friendly=(?!$REFUSED\b)[1-9]' -- it came and was refused: the count rose
+expect engine 14 health >= 120 -- a friend harms no one (engine state)
 
 step we-heal-friend
 need game
