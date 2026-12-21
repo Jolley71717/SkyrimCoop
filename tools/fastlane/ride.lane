@@ -18,7 +18,8 @@ expect engine $HORSE 3d == 1 10 -- drawn (engine state)
 expect engine $HORSE rider == none -- no one on it
 
 step mount
-bot rider --mount $HORSE --relative 1 --path 300,0,0;300,1500,0 --dismount-at 20 --seconds 30 -- mounts the horse, rides north, gets off at 20 s
+set PATH 'ground 300,0 300,1500' 'path=([-0-9,;]+)' -- the way there over the land
+bot rider --mount $HORSE --path $PATH --dismount-at 20 --seconds 30 -- mounts the horse, rides north, gets off at 20 s
 wait until bot:rider 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 wait until bot:rider 'do mount $HORSE' 5 -- it mounts
 need game

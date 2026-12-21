@@ -311,8 +311,12 @@ int main(int argc, char* argv[])
 		case V::kAt:
 			walker.Put(a_action.points.front(), a_action.value);
 			break;
-		case V::kGoto:
 		case V::kPath:
+			if (a_action.ms == 0) {
+				walker.Put(a_action.points.front(), 0);  // from the start: it begins there, not on the way there from its circle
+			}
+			[[fallthrough]];
+		case V::kGoto:
 			walker.Walk(a_action.points, false);
 			break;
 		case V::kLoop:
@@ -450,6 +454,14 @@ int main(int argc, char* argv[])
 								scriptFrom = Clock::now();
 							}
 							std::cout << "welcomed as player " << msg->playerId << (msg->hostId ? " (a host is in the session)" : "") << std::endl;
+							// A stand-in is only placed once its player's looks are known (SpaceRules::Judge), so the bot says some as
+							// a game does: a Nord man in iron with an iron sword, all of Skyrim.esm (index 00 in any load order).
+							Protocol::PlayerLooks looks;
+							looks.race = 0x00013746;
+							looks.weight = 50.0f;
+							looks.worn = { 0x00012E46, 0x00012E49, 0x00012E4B };
+							looks.right = 0x00012EB7;
+							Net::Send(peer, Protocol::Encode(looks), true);
 						}
 						break;
 					case Protocol::MessageType::kReject:

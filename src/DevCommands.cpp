@@ -280,6 +280,76 @@ namespace DevCommands
 			return Water::Command(a_args);
 		}
 
+		// ground DX,DY [DX,DY...]: a walk over the land through those offsets from our player, one point each GROUND_STEP
+		// units (the land's own height, TES::GetLandHeight), as the fast lane's bot takes it (--path): a friend who walked
+		// at one height through a hill would have its stand-in dropped or put back all the way. steepest: the most the land
+		// climbs or drops over a point's length, in degrees; water=1 when a point is under water.
+		std::string GroundCommand(std::string_view a_args)
+		{
+			constexpr float       GROUND_STEP = 64.0f;
+			constexpr std::size_t GROUND_POINTS = 128;
+			const auto words = DevLine::Words(a_args);
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto tes = RE::TES::GetSingleton();
+			const auto cell = player ? player->GetParentCell() : nullptr;
+			if (words.empty()) {
+				return "error: usage: ground DX,DY [DX,DY...] (offsets from our player)";
+			}
+			if (!tes || !cell || cell->IsInteriorCell()) {
+				return "error: our player is not outside in the world";
+			}
+			const auto from = player->GetPosition();
+			std::vector<RE::NiPoint3> corners;
+			for (const auto word : words) {
+				const auto comma = word.find(',');
+				float      dx = 0.0f, dy = 0.0f;
+				const auto read = [](std::string_view a_text, float& a_out) {
+					const auto [end, error] = std::from_chars(a_text.data(), a_text.data() + a_text.size(), a_out);
+					return error == std::errc{} && end == a_text.data() + a_text.size() && std::isfinite(a_out);
+				};
+				if (comma == std::string_view::npos || !read(word.substr(0, comma), dx) || !read(word.substr(comma + 1), dy)) {
+					return std::format("error: '{}' is no DX,DY", word);
+				}
+				corners.push_back({ from.x + dx, from.y + dy, from.z });
+			}
+			std::string path;
+			std::size_t count = 0;
+			float       steepest = 0.0f, last = 0.0f;
+			bool        water = false;
+			const auto  add = [&](RE::NiPoint3 a_at) {
+				float land = 0.0f;
+				if (!tes->GetLandHeight(a_at, land) || !std::isfinite(land)) {
+					return false;
+				}
+				if (count != 0) {
+					steepest = std::max(steepest, std::atan2(std::abs(land - last), GROUND_STEP) * 180.0f / std::numbers::pi_v<float>);
+				}
+				a_at.z = land + 1.0f;
+				const auto surface = Water::HeightAt(a_at, tes->GetCell(a_at));
+				water = water || (surface && *surface > land);
+				path += std::format("{}{:.0f},{:.0f},{:.0f}", count == 0 ? "" : ";", a_at.x, a_at.y, land);
+				last = land;
+				++count;
+				return true;
+			};
+			for (std::size_t i = 0; i < corners.size(); ++i) {
+				const auto a = i == 0 ? corners[0] : corners[i - 1];
+				const auto b = corners[i];
+				const auto steps = i == 0 ? std::size_t{ 1 } : std::max<std::size_t>(1, static_cast<std::size_t>(std::ceil(std::hypot(b.x - a.x, b.y - a.y) / GROUND_STEP)));
+				for (std::size_t step = 1; step <= steps; ++step) {
+					const float t = static_cast<float>(step) / static_cast<float>(steps);
+					const auto  at = i == 0 ? b : RE::NiPoint3{ a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, from.z };
+					if (count >= GROUND_POINTS) {
+						return std::format("error: more than {} points: a shorter walk", GROUND_POINTS);
+					}
+					if (!add(at)) {
+						return std::format("error: no land loaded at ({:.0f},{:.0f})", at.x, at.y);
+					}
+				}
+			}
+			return std::format("path={} points={} steepest={:.0f} water={}", path, count, steepest, water ? 1 : 0);
+		}
+
 		// ride [find [radius] | base]: who rides what, ours and each rider another game says rides (Riding::Command).
 		std::string RideCommand(std::string_view a_args)
 		{
@@ -1374,6 +1444,7 @@ namespace DevCommands
 			{ "actions", ActionsCommand },
 			{ "faces", FacesCommand },
 			{ "swim", SwimCommand },
+			{ "ground", GroundCommand },
 			{ "ride", RideCommand },
 			{ "sit", SitCommand },
 			{ "party", PartyCommand },

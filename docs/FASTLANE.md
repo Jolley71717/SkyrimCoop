@@ -46,6 +46,10 @@ player's place is Riverwood's bridge in Tamriel.
 | `press <ref> <command...>` | `pickinfo <ref>`: the command only when the crosshair is on the ref |
 | the game's log | `log path` once, `log flush` before each read |
 
+`ground DX,DY DX,DY` answers with a walk over the land's own height between those offsets from the player, for a bot's
+`--path`: the bot knows no ground, and a friend walking level through a hill has its stand-in dropped or put back all the
+way. It knows no rocks or trees either: pick open ground.
+
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
 it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
@@ -71,9 +75,9 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | Lane | Where to stand | What it checks |
 |---|---|---|
 | `smoke` | anywhere | the bot, the server and the game see each other join and leave; the stand-in drawn |
-| `walk` | outdoors, 2000 units clear north and east | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
+| `walk` | outdoors, 2000 units clear north and east (`cow Tamriel -4 -6` is open plain) | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
-| `swim` | by the river in Riverwood | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
+| `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
 
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player

@@ -9,19 +9,22 @@ title the jumps of a friend leave the ground and land, its copy back to the engi
 step jump
 need game
 dev 'standins move on' -- stand-ins walked by the engine on the ground (the default; set again in case a run left it off)
-bot jumper --relative 1 --path 300,0,0;300,1500,0 --jump-every 3 --seconds 20 -- walks north, jumping every 3 s
+need game
+set PATH 'ground 300,0 300,1500' 'path=([-0-9,;]+)' -- the way there over the land
+bot jumper --path $PATH --jump-every 3 --seconds 20 -- walks north, jumping every 3 s
 wait until bot:jumper 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY airborne == 0 3 -- on the ground before its first jump
 expect engine $COPY airborne == 1 6 -- a jump takes it off the ground (engine state)
 expect engine $COPY airborne == 0 4 -- and it lands
 expect engine $COPY driver == engine 3 -- back on the ground, the engine moves it again
 expect engine $COPY airborne == 1 6 -- the next jump
 expect engine $COPY airborne == 0 4 -- lands too
 expect engine $COPY inJumpState == 0 3 -- out of the jump's graph state, not left stuck in it
-expect game none 'Players: player [0-9]+.s stand-in [0-9A-F]{8} is still in a jump on the ground' -- never caught in a jump on the ground
 
-step out
 expect exit bot:jumper 0 -- the bot ended well
+expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path
+expect game none '(is|was) still in a jump on the ground' -- never left in a jump after it landed
 need game
 wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
