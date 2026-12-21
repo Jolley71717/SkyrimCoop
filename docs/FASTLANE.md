@@ -54,7 +54,8 @@ A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` n
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
 it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 
-`status` ends a lane well with `offThread=0` (no game write was asked on a wrong thread); its `hooks=` counts the threads
+`status` ends a lane well with `offThread=0` (no game write was asked on a wrong thread; `offthread` asks for one, which
+must be refused and counted, so a 0 before it means something); its `hooks=` counts the threads
 each hook ran on, as name:main/other/beside our tick (docs/DESIGN.md, "Which thread a hook runs on").
 
 `describe`'s fields for `expect engine` (src/DevCommands.cpp, the engine's own state, read on the main thread):

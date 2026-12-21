@@ -80,6 +80,18 @@ namespace DevCommands
 				Steam::RelayStatus(), Steam::Hosting() ? 1 : 0, Steam::Lobby(), Steam::LobbyMembers(), Steam::CallbacksSeen());
 		}
 
+		// offthread: asks for a game write from a thread of its own, which must be refused: status's offThread and dropped
+		// go up by one and the log names it. Without it a 0 there would not show that the count works. Writes nothing.
+		std::string OffThreadCommand(std::string_view)
+		{
+			std::thread{ [] {
+				if (MainThread::Allowed("Dev: a write asked for from another thread, to see it refused")) {
+					logs::error("Main thread: a write asked for off the game's main thread was let through");
+				}
+			} }.detach();
+			return "asked";
+		}
+
 		// steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why]
 		std::string SteamCommand(std::string_view a_args)
 		{
@@ -1466,6 +1478,7 @@ namespace DevCommands
 		};
 		constexpr Entry COMMANDS[] = {
 			{ "status", Status },
+			{ "offthread", OffThreadCommand },
 			{ "steam", SteamCommand },
 			{ "probe", Probe },
 			{ "session", SessionCommand },
