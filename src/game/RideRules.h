@@ -36,6 +36,7 @@ namespace RideRules
 	// In a round: the console's activate this long after the first try, and the round over this long after it began.
 	inline constexpr auto CONSOLE_AFTER = 2s;
 	inline constexpr auto ROUND_LENGTH = 6s;
+	inline constexpr auto JUMP_WAIT = 3s;  // a try held for its rider's graph's landing at most (Seat)
 	inline constexpr auto ROUND_GAP = 5s;
 	inline constexpr int  MAX_ROUNDS = 3;
 	// A rider is got off no more often than this (the engine's getting off takes a moment to show).
@@ -57,6 +58,7 @@ namespace RideRules
 		bool onWanted = false;   // the engine has it on that mount
 		bool onOther = false;    // the engine has it on another mount, or on one while it should be on foot
 		bool busy = false;       // the engine is getting it on or off now: wait
+		bool jumping = false;    // its graph is in a jump (bInJumpState): a try waits for its landing
 	};
 
 	enum class Act : std::uint8_t
@@ -99,13 +101,20 @@ namespace RideRules
 	// a round once waited for readiness before its console's try and its end, so a rider that lost it after the round's
 	// activate stayed boarding with one round and nothing tried for good (the 9e4870e gate's and gate030o's ride: rounds=1
 	// tried=activate busy=0, no console, no give-up).
+	// A rider whose graph is in a jump (bInJumpState) is not tried: the engine's mount (+6ABE40, ID 37905, its mount check +6D3720,
+	// ID 38706) sets both actors getting on (boolFlags kGettingOnOffMount) and hands the rider the mount
+	// package, whose getting on is its graph's; a graph in a jump turns it away, and the stand-in stays short of the
+	// saddle (gate070432's ride save: the activate at jump=1 right after its landing, then busy=1 seated=0 for good). It
+	// is boarding meanwhile (ready, wanted), so its graph is landed (RemotePlayers' Compare) and no walk is told it; the
+	// round's clock waits with it (jumpWaits counts the ticks a try was held), for JUMP_WAIT at most: a graph its
+	// landing never reaches is tried all the same.
 	class Seat
 	{
 	public:
 		Act Step(const SeatFacts& a_facts, Clock::time_point a_now)
 		{
 			const auto act = Next(a_facts, a_now);
-			boarding = a_facts.wanted && !seated && !givenUp && (a_facts.busy || (roundStart.has_value() && a_facts.ready));
+			boarding = a_facts.wanted && !seated && !givenUp && (a_facts.busy || (a_facts.ready && (roundStart.has_value() || (a_facts.jumping && jumpSince && a_now - *jumpSince < JUMP_WAIT))));
 			return act;
 		}
 
@@ -117,10 +126,17 @@ namespace RideRules
 		[[nodiscard]] Act  SeatedBy() const { return seatedBy; }  // the last try before it was seen seated (none: it was on already)
 		[[nodiscard]] std::uint32_t Dismounts() const { return dismounts; }
 		[[nodiscard]] std::uint32_t UnreadyRounds() const { return unreadyRounds; }  // rounds in which rider or mount lost readiness
+		[[nodiscard]] std::uint64_t JumpWaits() const { return jumpWaits; }  // ticks a try waited for its graph's landing
 
 	private:
 		Act Next(const SeatFacts& a_facts, Clock::time_point a_now)
 		{
+			if (!a_facts.jumping) {
+				jumpSince.reset();
+			} else {
+				jumpSince = jumpSince.value_or(a_now);
+			}
+			const bool jumping = a_facts.jumping && a_now - *jumpSince < JUMP_WAIT;
 			seated = a_facts.wanted && a_facts.onWanted;
 			if (a_facts.onOther || (!a_facts.wanted && a_facts.onWanted)) {
 				Reset();
@@ -155,6 +171,10 @@ namespace RideRules
 				if (!a_facts.ready || (nextRound && a_now < *nextRound)) {
 					return Act::kNone;
 				}
+				if (jumping) {
+					++jumpWaits;
+					return Act::kNone;
+				}
 				roundStart = a_now;
 				step = 1;
 				unreadyInRound = false;
@@ -163,6 +183,12 @@ namespace RideRules
 			const auto in = a_now - *roundStart;
 			if (!a_facts.ready) {
 				unreadyInRound = true;
+			} else if (jumping) {
+				++jumpWaits;
+				if (step == 1 && in >= CONSOLE_AFTER) {
+					roundStart = a_now - CONSOLE_AFTER;  // its console's try once landed, the round's end after it
+				}
+				return Act::kNone;
 			} else if (step == 1 && in >= CONSOLE_AFTER && in < ROUND_LENGTH) {
 				step = 2;
 				return Tried(Act::kConsole);
@@ -208,6 +234,8 @@ namespace RideRules
 		std::uint32_t                    dismounts = 0;
 		bool                             unreadyInRound = false;
 		std::uint32_t                    unreadyRounds = 0;
+		std::uint64_t                    jumpWaits = 0;
+		std::optional<Clock::time_point> jumpSince;
 	};
 
 	// A seated rider far from its saddle: SADDLE_FAR from its mount for SADDLE_HOLD_AFTER, it is finished onto it by the

@@ -470,6 +470,43 @@ TEST("ride seat: boarding (left to the engine, not placed at its friend's saddle
 	CHECK(!never.Boarding());
 }
 
+TEST("ride seat: a rider whose graph is in a jump is not tried until it lands (boarding meanwhile, to be landed); JUMP_WAIT at most")
+{
+	RideRules::Seat      seat;
+	auto                 t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true, .jumping = true };
+	CHECK(seat.Step(facts, t) == Act::kNone);  // in a jump: the activate waits
+	CHECK(seat.Boarding());                    // its graph landed, no walk told it
+	CHECK(seat.JumpWaits() == 1);
+	CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+	facts.jumping = false;  // landed
+	CHECK(seat.Step(facts, t + 2s) == Act::kActivate);
+	// In its round, a jump holds the console's try, which comes once it lands; the round ends after it.
+	facts.jumping = true;
+	CHECK(seat.Step(facts, t + 2s + RideRules::CONSOLE_AFTER) == Act::kNone);
+	CHECK(seat.Step(facts, t + 2s + RideRules::CONSOLE_AFTER + 1s) == Act::kNone);
+	facts.jumping = false;
+	const auto landed = t + 2s + RideRules::CONSOLE_AFTER + 2s;
+	CHECK(seat.Step(facts, landed) == Act::kConsole);
+	CHECK(seat.Rounds() == 0);
+	CHECK(seat.Step(facts, landed + RideRules::ROUND_LENGTH - RideRules::CONSOLE_AFTER) == Act::kNone);
+	CHECK(seat.Rounds() == 1);
+	// A graph its landing never reaches: tried all the same JUMP_WAIT on, and no longer boarding for it between rounds.
+	RideRules::Seat stuck;
+	facts = { .wanted = true, .ready = true, .jumping = true };
+	CHECK(stuck.Step(facts, t) == Act::kNone);
+	CHECK(stuck.Step(facts, t + RideRules::JUMP_WAIT - 1s) == Act::kNone);
+	CHECK(stuck.Step(facts, t + RideRules::JUMP_WAIT) == Act::kActivate);
+	CHECK(stuck.Step(facts, t + RideRules::JUMP_WAIT + RideRules::CONSOLE_AFTER) == Act::kConsole);
+	CHECK(stuck.Step(facts, t + RideRules::JUMP_WAIT + RideRules::ROUND_LENGTH) == Act::kNone);
+	CHECK(!stuck.Boarding());
+	// Not wanted on a mount: a jump is nothing to it.
+	RideRules::Seat afoot;
+	CHECK(afoot.Step(RideRules::SeatFacts{ .jumping = true }, t) == Act::kNone);
+	CHECK(!afoot.Boarding());
+	CHECK(afoot.JumpWaits() == 0);
+}
+
 TEST("ride saddle: a seated rider far from its mount for a second is finished onto it, then put back each second; near, or not long, nothing")
 {
 	RideRules::SaddleWatch watch;

@@ -323,6 +323,10 @@ namespace Riding
 				facts.onOther = false;
 			}
 			facts.busy = GettingOnOrOff(rider.get());
+			{
+				bool jumps = false;  // its graph in a jump: a try waits for its landing (RideRules::Seat)
+				facts.jumping = rider->GetGraphVariableBool("bInJumpState", jumps) && jumps;
+			}
 			a_wanted.engineOn = on != nullptr;
 			a_wanted.onOther = facts.onOther;
 			a_wanted.busy = facts.busy;
@@ -785,10 +789,10 @@ namespace Riding
 			}
 		}
 		for (const auto& [rider, want] : wanted) {
-			out += std::format(" | rider {} on={} mount={} mountHere={:08X} riderHere={:08X} engineOn={} onOther={} busy={} seated={} boarding={} rounds={} tried={} seatedBy={} givenUp={} ready={} unreadyRounds={} gap={:.0f} quicks={} holds={} dismounts={} sender={} handover={} heard={} mx={:.0f} my={:.0f}",
+			out += std::format(" | rider {} on={} mount={} mountHere={:08X} riderHere={:08X} engineOn={} onOther={} busy={} seated={} boarding={} rounds={} tried={} seatedBy={} givenUp={} ready={} unreadyRounds={} jumpWaits={} gap={:.0f} quicks={} holds={} dismounts={} sender={} handover={} heard={} mx={:.0f} my={:.0f}",
 				RiderText(rider), want.on ? 1 : 0, KeyText(want.mount), want.mountActor, want.riderActor, want.engineOn ? 1 : 0, want.onOther ? 1 : 0, want.busy ? 1 : 0,
 				want.seat.Seated() ? 1 : 0, want.seat.Boarding() ? 1 : 0, want.seat.Rounds(), RideRules::ActName(want.seat.LastTried()), RideRules::ActName(want.seat.SeatedBy()), want.seat.GivenUp() ? 1 : 0,
-				want.ready ? 1 : 0, want.seat.UnreadyRounds(),
+				want.ready ? 1 : 0, want.seat.UnreadyRounds(), want.seat.JumpWaits(),
 				want.gap, want.saddle.Quicks(), want.saddle.Holds(), want.seat.Dismounts(), want.sender, want.held ? 1 : 0, want.heard, want.mountX, want.mountY);
 		}
 		out += std::format(" | rides sent={} heard={} notBelieved={} lacked={} activates={} consoles={} quicks={} dismounts={} holds={} releases={} handedToUs={} leaveDismounts={} leaveStuck={} lostDismounts={} lostCannot={}", counts.sent, counts.heard,
