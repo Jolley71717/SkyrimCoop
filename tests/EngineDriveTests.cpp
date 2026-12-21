@@ -70,6 +70,17 @@ TEST("engine drive: what can't be caught up with is put in place")
 	CHECK(EngineDrive::Check(here, {}, true, true, true) == Snap::kStall);
 }
 
+TEST("engine drive: in the air a body may be further behind its friend's height; one whose friend's states stopped up there comes down")
+{
+	using EngineDrive::Height;
+	const Vec here{};
+	CHECK(EngineDrive::Check(here, { 0, 0, -200 }, true, true, false, Height::kAir) == Snap::kNone);
+	CHECK(EngineDrive::Check(here, { 0, 0, -500 }, true, true, false, Height::kAir) == Snap::kFarUp);
+	CHECK(EngineDrive::Check(here, { 0, 0, 900 }, true, true, false, Height::kHeld) == Snap::kNone);
+	CHECK(EngineDrive::Check(here, { 200, 0, 900 }, true, true, false, Height::kHeld) == Snap::kFar);
+	CHECK(EngineDrive::Check(here, { 0, 0, 200 }, true, true, false, Height::kGround) == Snap::kFarUp);
+}
+
 TEST("engine drive: only the actor a target was set for is moved, and only while it is set")
 {
 	EngineDrive::Table<int> table;
@@ -78,6 +89,9 @@ TEST("engine drive: only the actor a target was set for is moved, and only while
 	CHECK(!table.Take(1, 0xFF000802, {}, 0.0f, 0.02f, T0 + 10ms).has_value());
 	CHECK(!table.Take(2, 0xFF000801, {}, 0.0f, 0.02f, T0 + 10ms).has_value());
 	CHECK(!table.Take(1, 0xFF000801, {}, 0.0f, 0.02f, T0 + 300ms).has_value());
+	CHECK(table.Has(1, 0xFF000801, T0 + 10ms));
+	CHECK(!table.Has(1, 0xFF000802, T0 + 10ms));
+	CHECK(!table.Has(1, 0xFF000801, T0 + 300ms));
 	table.Erase(1);
 	CHECK(!table.Take(1, 0xFF000801, {}, 0.0f, 0.02f, T0).has_value());
 }
@@ -147,4 +161,26 @@ TEST("engine drive: a body that stands away from where its friend stands is asid
 	CHECK(EngineDrive::IsAside({ 17405, -47568, -159 }, { 17386, -47523, -87 }, {}));  // seen on the rig: under a rock its friend stood on
 	CHECK(!EngineDrive::IsAside({ 0, 0, 0 }, { 20, 10, 5 }, {}));
 	CHECK(!EngineDrive::IsAside({ 0, 0, 0 }, { 100, 0, 0 }, { 300, 0, 0 }));
+	CHECK(EngineDrive::IsAside({ 0, 0, 0 }, { 10, 0, 100 }, { 300, 0, 0 }));         // its friend walks a roof above it
+	CHECK(!EngineDrive::IsAside({ 0, 0, 0 }, { 10, 0, 100 }, { 300, 0, 0 }, true));  // ... but is only jumping
+	CHECK(!EngineDrive::IsAside({ 0, 0, 0 }, { 0, 0, 100 }, {}, true));              // ... or hangs where their states stopped
+}
+
+TEST("engine drive: the step is told how fast and which way its friend goes, from where it faces")
+{
+	EngineDrive::Table<int> table;
+	const auto              asked = [&](const Vec& a_velocity, float a_heading) {
+		table.Set(1, 0xFF000801, { {}, a_velocity, a_heading }, T0);
+		return *table.Take(1, 0xFF000801, {}, a_heading, 0.02f, T0);
+	};
+	constexpr float QUARTER = std::numbers::pi_v<float> / 2.0f;
+	const auto      ahead = asked({ 0, 150, -300 }, 0.0f);  // north, facing north, falling
+	CHECK(std::abs(ahead.speed - 150.0f) < 0.01f);
+	CHECK(std::abs(ahead.direction) < 0.001f);
+	CHECK(std::abs(asked({ 150, 0, 0 }, 0.0f).direction - QUARTER) < 0.001f);   // east, facing north: to its right
+	CHECK(std::abs(asked({ 150, 0, 0 }, QUARTER).direction) < 0.001f);          // east, facing east
+	CHECK(std::abs(asked({ -150, 0, 0 }, 0.0f).direction + QUARTER) < 0.001f);  // west: to its left
+	const auto still = asked({ 0, 0, -300 }, QUARTER);
+	CHECK(still.speed == 0.0f);
+	CHECK(still.direction == 0.0f);
 }

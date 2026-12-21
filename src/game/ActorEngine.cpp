@@ -48,6 +48,30 @@ namespace ActorEngine
 
 		Vec ToVec(const RE::NiPoint3& a_point) { return { a_point.x, a_point.y, a_point.z }; }
 
+		// The end of a character's move: Actor::Move (+689370) hands its controller's new place to the actor's sink of
+		// bhkCharacterMoveFinishEvent (+6B21B0, ID 37998; SE +60B620, ID 36973; the vtable's slot 1). The game's own places the
+		// reference, and after a landing (the controller's kHitDamage, set by its in-air state's update, +10C7CC0) works out
+		// the fall's damage (+6BD530), takes it from the actor's health and has it cry out (+69BC90). A friend's fall hurts
+		// them in their own game, which says what health they have left: the stand-in's landing hurts nobody here.
+		constexpr std::size_t MOVE_FINISH_VTABLE = 8;  // of Character's: +1923E08; SE +165E5F0
+		constexpr std::size_t MOVE_FINISH_INDEX = 1;
+		using MoveFinishFn = std::uint64_t (*)(void*, const void*, void*);
+		MoveFinishFn               originalMoveFinish = nullptr;
+		std::uint32_t              moveFinishOffset = 0;  // the sink's place in the actor, as the vtable's own type data says
+		std::atomic<std::uint64_t> landings{ 0 };         // of actors we move, their damage not taken
+
+		std::uint64_t MoveFinishHook(void* a_sink, const void* a_event, void* a_source)
+		{
+			const auto actor = reinterpret_cast<RE::Actor*>(static_cast<std::byte*>(a_sink) - moveFinishOffset);
+			if (const auto controller = actor->GetCharController(); controller && controller->flags.any(RE::CHARACTER_FLAGS::kHitDamage) &&
+																	table.Has(actor, actor->GetFormID(), Clock::now())) {
+				// engine-direct: the engine clears this flag raw itself, after the damage here (+6B21B0) and in SetPosition (+6770A0)
+				controller->flags.reset(RE::CHARACTER_FLAGS::kHitDamage);
+				landings.fetch_add(1, std::memory_order_relaxed);
+			}
+			return originalMoveFinish(a_sink, a_event, a_source);
+		}
+
 		// On the game's job threads: the table's lock only, held for a copy.
 		void ModifyHook(RE::Actor* a_this, float a_delta, RE::NiPoint3* a_translation, RE::NiPoint3* a_rotation)
 		{
@@ -64,6 +88,11 @@ namespace ActorEngine
 			}
 			*a_translation = { asked->local.x, asked->local.y, asked->local.z };
 			*a_rotation = { 0.0f, 0.0f, asked->turn };
+			// How fast and which way it goes: the step has just written its AI's answer to that (+67C380: 0, a stand-in's AI does
+			// nothing), and Actor::Move (+689370), next, picks the idles of its fall and landing by it. By the engine's own
+			// virtual for it, which the step ends with too (slot 0x11E, +6B16B0, ID 37994; SE the same slot).
+			const std::array<float, 2> going{ asked->speed, asked->direction };
+			a_this->UpdateFeedbackGraphSpeedAndDirection(reinterpret_cast<const RE::ActorMotionFeedbackOutput&>(going));
 			slot.stepOurs.store(true, std::memory_order_relaxed);
 			steps.fetch_add(1, std::memory_order_relaxed);
 		}
@@ -75,6 +104,11 @@ namespace ActorEngine
 		if (!VtableHook::Slot<ModifyFn>(vtable.address(), MODIFY_INDEX, &ModifyHook, originalModify, "Engine", "Character movement step")) {
 			logs::warn("Engine: without the movement step hook, friends are placed each frame as before");
 			return false;
+		}
+		REL::Relocation<std::uintptr_t> finish{ RE::VTABLE_Character[MOVE_FINISH_VTABLE] };
+		moveFinishOffset = reinterpret_cast<const RE::RTTI::CompleteObjectLocator* const*>(finish.address())[-1]->offset;
+		if (!VtableHook::Slot<MoveFinishFn>(finish.address(), MOVE_FINISH_INDEX, &MoveFinishHook, originalMoveFinish, "Engine", "Character move's end")) {
+			logs::warn("Engine: a friend's stand-in that lands from high up may be hurt here for a moment");
 		}
 		return true;
 	}
@@ -92,6 +126,7 @@ namespace ActorEngine
 		snaps = 0;
 		lastSnap = Snap::kNone;
 		worst = 0.0f;
+		landings = 0;
 		logs::info("Engine: friends are {} from now on", a_on ? "moved by the engine's own movement step" : "placed each frame");
 		return true;
 	}
@@ -107,8 +142,9 @@ namespace ActorEngine
 		const auto id = a_actor->GetFormID();
 		const auto found = ToVec(a_actor->GetPosition());
 		auto       snap = EngineDrive::Check(found, a_target.position, a_body.space == a_space || !a_body.moved, a_body.controller == controller && a_body.moved,
-			table.Stalled(a_actor, id, now));
-		if (!EngineDrive::IsAside(found, a_target.position, a_target.velocity)) {
+			table.Stalled(a_actor, id, now), a_target.height);
+		const bool inAir = a_target.height != EngineDrive::Height::kGround;
+		if (!EngineDrive::IsAside(found, a_target.position, a_target.velocity, inAir || a_actor->IsInMidair())) {
 			a_body.asideSince.reset();
 		} else if (!a_body.asideSince) {
 			a_body.asideSince = now;
@@ -120,6 +156,12 @@ namespace ActorEngine
 			a_actor->SetPosition({ a_target.position.x, a_target.position.y, a_target.position.z }, true);
 			NotePlaced(a_actor);
 			a_actor->SetHeading(a_target.heading);
+			if (a_target.height == EngineDrive::Height::kAir) {
+				// Put into a fall or a jump under way: it goes on at its friend's speed. SetPosition just gave the controller none
+				// by this same call (+6770A0, the controller's vtable 7), and it would drop behind again at once.
+				const float scale = RE::bhkWorld::GetWorldScale();
+				controller->SetLinearVelocityImpl({ a_target.velocity.x * scale, a_target.velocity.y * scale, a_target.velocity.z * scale, 0.0f });
+			}
 			lastSnap = snap;
 			a_body.snap = snap;
 			a_body.snapAt = now;
@@ -170,7 +212,7 @@ namespace ActorEngine
 
 	std::string Describe()
 	{
-		return std::format("moveEngine={} engSteps={} engSnaps={} engLastSnap={} engWorst={:.1f}", !originalModify ? "unhooked" : On() ? "on" : "off", steps.load(), snaps.load(),
-			EngineDrive::Name(lastSnap.load()), worst.load());
+		return std::format("moveEngine={} engSteps={} engSnaps={} engLastSnap={} engWorst={:.1f} engLandings={}", !originalModify ? "unhooked" : On() ? "on" : "off", steps.load(),
+			snaps.load(), EngineDrive::Name(lastSnap.load()), worst.load(), landings.load());
 	}
 }
