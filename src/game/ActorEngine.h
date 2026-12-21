@@ -15,6 +15,7 @@ namespace ActorEngine
 		std::optional<EngineDrive::Clock::time_point> asideSince;  // EngineDrive::IsAside from then on
 		EngineDrive::Snap snap = EngineDrive::Snap::kNone;  // the last time it was put on its path, and when
 		EngineDrive::Clock::time_point                snapAt{};
+		std::uint32_t                                 said = 0;  // how often the log said so of this one
 	};
 
 	// Hooks Character's ModifyMovementData. False: not hooked, and On() stays false.
