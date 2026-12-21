@@ -127,6 +127,48 @@ TEST("gait: a friend whose states stopped coming stands: legs, sprint and jump s
 	CHECK(held.shown.sneaking);
 }
 
+TEST("gait: a graph not told yet is asked for what its owner does now, never for a jump that is over")
+{
+	// a copy as the hook tells it each frame: its graph, its owner's state, whether the engine has it sneaking
+	struct Copy
+	{
+		Gait::Shown shown;
+		Gait::Told  told;
+		Gait::Air   air;
+		std::vector<std::string_view> Tell(const void* a_graph, const Protocol::PlayerState& a_state, bool a_sneaks, float a_rise = 0.0f)
+		{
+			if (told.New(a_graph)) {
+				shown = Gait::Anew(a_sneaks, a_state);
+				air = {};
+			}
+			air.See((a_state.flags & Protocol::kJumping) != 0, a_rise);
+			const auto step = Gait::Next(shown, a_state, false, air);
+			shown = step.shown;
+			return step.events;
+		}
+	};
+	using Events = std::vector<std::string_view>;
+	const int  graphs[3]{};
+	const auto sneaking = Moving(100.0f, Protocol::kSneaking);
+	const auto sprinting = Moving(450.0f, Protocol::kSprinting);
+
+	Copy copy;
+	CHECK((copy.Tell(&graphs[0], sneaking, false) == Events{ "SneakStart" }));
+	CHECK(copy.Tell(&graphs[0], sneaking, true).empty());                      // told once
+	CHECK((copy.Tell(&graphs[1], sneaking, true) == Events{ "SneakStart" }));    // loaded again, still sneaking
+	CHECK(copy.Tell(&graphs[1], sneaking, true).empty());
+	CHECK(copy.Tell(&graphs[2], sprinting, true) == (Events{ "SneakStop", "SprintStart" }));  // by its state now
+	CHECK(copy.Tell(&graphs[2], sprinting, false).empty());
+	copy.told.Forget();  // let go of and taken on again: the same graph, sent back to its default state
+	CHECK((copy.Tell(&graphs[2], sprinting, false) == Events{ "SprintStart" }));
+	CHECK(copy.Tell(nullptr, sprinting, false).empty());  // no graph: nothing to tell
+
+	// It went up on one graph and is down on the next: neither the jump nor its landing.
+	Copy jumper;
+	CHECK((jumper.Tell(&graphs[0], Moving(0.0f, Protocol::kJumping), false, 300.0f) == Events{ "JumpStandingStart" }));
+	CHECK(jumper.Tell(&graphs[1], Moving(0.0f), false).empty());
+}
+
 TEST("gait: the direction is the fraction of a turn the state packed")
 {
 	auto state = Moving(200.0f);
