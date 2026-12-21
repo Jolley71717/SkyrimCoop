@@ -7,11 +7,11 @@
 # player its bot says is here, writes a log and saves; what a real game would hear from a friend about the weather it
 # reads in the soak's own action log.
 #
-#   tools\fastlane\soak-selftest.ps1 [-Mode releasedbg] [-Quick]      -Quick: the rules only, no processes
+#   tools\fastlane\soak-selftest.ps1 [-Mode releasedbg] [-Quick] [-Case "stall"]      -Quick: the rules only, no processes; -Case: the whole runs whose name matches
 #
 # Exit code: 0 when every case came out as it should, 1 when one did not.
 [CmdletBinding()]
-param([string]$Mode = 'releasedbg', [switch]$Quick, [string]$Fake = '', [string]$Work = '')
+param([string]$Mode = 'releasedbg', [switch]$Quick, [string]$Case = '', [string]$Fake = '', [string]$Work = '')
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
@@ -55,7 +55,8 @@ public class FakeSoakGame
 	}
 
 	void Log(string level, string line) { File.AppendAllText(logPath, (plant == "mute" ? level + ": " : "[13:00:00.000] [1    ] [" + level + "] ") + line + "\n"); }
-	long Ticks { get { return (long)(clock.Elapsed.TotalMilliseconds / 16.667); } }
+	// 60 a second; creeping: each minute adds 16 ms to a frame
+	long Ticks { get { var s = clock.Elapsed.TotalSeconds; return (long)(plant == "creep" ? 3600 * Math.Log(1 + s / 60) : s * 60); } }
 
 	public void Run()
 	{
@@ -98,7 +99,12 @@ public class FakeSoakGame
 			nextLeak = clock.Elapsed.TotalSeconds + 1;
 			for (int i = 0; i < 10; i++) leakedHandles.Add(new ManualResetEvent(false));
 		}
+		if (plant == "spam" && clock.Elapsed.TotalSeconds > nextLeak) {
+			nextLeak = clock.Elapsed.TotalSeconds + 1;
+			for (int i = 0; i < 40; i++) Log("W", "NPCs: FF000801 is " + i + ".5 u off (planted)");
+		}
 		if (planted) return;
+		if (plant == "vandal") { planted = true; File.WriteAllText(Path.Combine(saves, "Mine.ess"), "not mine any more"); }
 		if (plant == "stall") { planted = true; var t = Ticks; Thread.Sleep(1800); tickLost += Ticks - t; }
 		if (plant == "hang") { planted = true; Thread.Sleep(3600000); }
 		if (plant == "crash") { Environment.Exit(3); }
@@ -226,7 +232,8 @@ Check 'a warning''s kind leaves its numbers out' ((Get-WarningKind '[13:14:54.95
 
 # ---- whole runs ------------------------------------------------------------------------------------------------------------------------
 $base = Join-Path ([IO.Path]::GetTempPath()) ('skyrimcoop-soak-selftest-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only, [int]$code, [string[]]$has, [int]$perCycle = 2) {
+function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only, [int]$code, [string[]]$has, [int]$perCycle = 2, [string]$soakPlant = '', [string]$savesAfter = 'mine') {
+	if ($Case -and $name -notmatch $Case) { return }
 	$work = Join-Path $base "$plant$(Get-Random -Maximum 9999)"
 	[void](New-Item -ItemType Directory -Force (Join-Path $work 'saves'))
 	Set-Content (Join-Path $work 'dev.token') ([Guid]::NewGuid().ToString('N')) -Encoding ascii
@@ -239,13 +246,16 @@ function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only
 		$env:SKYRIMCOOP_DEV_PORT = (Get-Content (Join-Path $work 'port') -Raw).Trim()
 		$env:SKYRIMCOOP_DEV_TOKEN = Join-Path $work 'dev.token'
 		$env:SKYRIMCOOP_SAVES = Join-Path $work 'saves'
-		$out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'soak.ps1') -Minutes $minutes -Seed 11 -Only $only -PerCycle $perCycle -MostFriends 3 -Mode $Mode -Out (Join-Path $work 'out') 2>&1 | Out-String -Width 400
+		$planted = if ($soakPlant) { @('-Plant', $soakPlant) } else { @() }
+		$out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'soak.ps1') -Minutes $minutes -Seed 11 -Only $only -PerCycle $perCycle -MostFriends 3 -Mode $Mode @planted -Out (Join-Path $work 'out') 2>&1 | Out-String -Width 400
 		$got = $LASTEXITCODE
 		$bad = @()
 		if ($got -ne $code) { $bad += "exit $got, wanted $code" }
 		foreach ($h in $has + 'seed 11') { if ($out -notmatch $h) { $bad += "no line matching /$h/" } }
 		$left = @(Get-ChildItem (Join-Path $work 'saves') | ForEach-Object { $_.Name }) -join ' '
 		if ($left -ne 'Autosave1.ess Mine.ess') { $bad += "the saves are now: $left" }
+		$mine = (Get-Content (Join-Path $work 'saves\Mine.ess') -Raw).Trim()
+		if ($mine -ne $savesAfter) { $bad += "the player's own save now holds: $mine" }
 		Check $name ($bad.Count -eq 0) ($bad -join '; ')
 		if ($bad) { Write-Host (($out -split "`r?`n" | ForEach-Object { "      | $_" }) -join "`n") }
 	} finally {
@@ -265,6 +275,13 @@ if (-not $Quick) {
 		Test-Run 'a copy left behind: the run ends at the quiet point' 'leftover' 3 'rejoin,crash' 1 @('after the last friend left: .*stand-ins=1')
 		Test-Run 'an action that never lands: FAIL' 'deaf' 1 'rejoin,weather' 1 @('weather did not take effect', 'weather was tried \d+ times and never took effect')
 		Test-Run 'a counter the game no longer says: FAIL' 'renamed' 1 'rejoin' 1 @('stand-ins leaving is not in the reply') 1
+		Test-Run 'frames that get longer and longer: FAIL' 'creep' 4 'rejoin' 1 @('FAIL  frame time') 1
+		Test-Run 'a warning over and over: FAIL' 'spam' 0.6 'rejoin' 1 @('FAIL  a warning \d+ times') 1
+		Test-Run 'a save that was there changed: FAIL' 'vandal' 0.3 'rejoin' 1 @('FAIL  a save that was there changed: Mine.ess') 1 '' 'not mine any more'
+		Test-Run 'the server''s memory growing: FAIL' 'none' 3.5 'rejoin' 1 @('FAIL  server memory') 1 'servermem'
+		Test-Run 'the server gone: the run ends' 'none' 1 'rejoin' 1 @('FAIL  the server ended') 1 'server'
+		Test-Run 'a bot gone by itself: the run ends' 'none' 1 'rejoin' 1 @('FAIL  a friend.s bot ended by itself') 1 'bot'
+		Test-Run 'friends that do nothing: every action missed' 'none' 1.2 'rejoin,burst,crash,session' 1 @('rejoin was tried \d+ times and never', 'burst was tried \d+ times and never', 'crash was tried \d+ times and never', 'session was tried \d+ times and never') 4 'deaf'
 		# The checks that look for something bad must have looked at something.
 		Test-Run 'a log in another shape: FAIL, not "no red lines"' 'mute' 1 'rejoin' 1 @('gained no line it could read') 1
 		Test-Run 'a tick count that stands still: FAIL, not "no long frame"' 'frozen' 1 'rejoin' 1 @('counted no frame') 1

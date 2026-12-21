@@ -22,6 +22,11 @@
 # them to be near, and N players and stand-ins are what "nobody in" means. -Server HOST:PORT joins a server that is up
 # (the other PC's own soak).
 #
+# -Plant does something wrong on purpose, so the checks can be seen to fail in a real game too. deaf: what the friends are
+# told (and the few things only our game does) is not done, so every action must be missed; stay: one friend stays past the
+# first cycle, riding, with a spawn, a drop and a talk, so the quiet point must name them; server, bot: that process is
+# ended; servermem: the server's memory is read as growing. It can never pass as a release soak.
+#
 # Exit code: 0 PASS, 1 FAIL, 2 could not run.
 [CmdletBinding()]
 param(
@@ -37,6 +42,8 @@ param(
 	[string]$Saves = '',       # the game's Saves folder
 	[int]$PerCycle = 6,
 	[int]$MostFriends = 7,
+	[ValidateSet('', 'deaf', 'stay', 'server', 'bot', 'servermem')]
+	[string]$Plant = '',       # a fault put in on purpose, to see the soak's checks fail: never a real run (below)
 	[switch]$PlanOnly          # prints the seed's plan and ends
 )
 
@@ -86,7 +93,7 @@ function Stop-Soak([string]$what) { Fault $what; throw 'soak: stopped' }
 
 # ---- the game --------------------------------------------------------------------------------------------------------------------------
 $game = $null; $gameLog = ''; $gameLogAt = 0L; $gameText = New-Object Text.StringBuilder
-$loading = $false; $lastTicks = -1L; $lastAt = 0.0; $nextSample = 0.0
+$loading = $false; $doing = $false; $lastTicks = -1L; $lastAt = 0.0; $nextSample = 0.0
 $frames = @{ Ms = 0.0; Ticks = 0L; Worst = 0.0 }
 $worst = @{ Ms = 0.0; At = '' }
 $looked = @{ LogLines = 0; Frames = 0L }; $lookedAt = @{ LogLines = 0; Frames = 0L }  # what the checks had to go on
@@ -99,7 +106,16 @@ $saved = New-Object System.Collections.Generic.List[object]
 function Test-Game { if ($game.HasExited) { Stop-Soak "the game ended by itself (exit code $($game.ExitCode)) during $current`: a crash" } }
 # One command. The dev channel answers from the game's main thread, or says after 12 s that it did not.
 function Ask([string]$command, [bool]$tell = $true) {
+	$t0 = $clock.Elapsed.TotalMilliseconds
 	$reply = Dev $command
+	$took = $clock.Elapsed.TotalMilliseconds - $t0
+	# The game answers at its next tick, so an answer that took long is a long frame, whatever was asked: most of the run's
+	# questions are not `status`, and a stall under one of them would go unseen by Read-Frame.
+	if (-not $loading -and $reply -notlike 'error: timed out waiting*' -and $reply -notlike '*the dev channel closed*' -and $reply -notlike '*the dev channel did not answer*') {
+		if ($took -gt $frames.Worst) { $frames.Worst = $took }
+		if ($took -gt $worst.Ms) { $worst.Ms = $took; $worst.At = "$current ($command)" }
+		if ($took -gt $SOAK_LIMITS.FrameMs) { Stop-Soak "a frame of $([int]$took) ms (at most $($SOAK_LIMITS.FrameMs)) during $current ($command)" }
+	}
 	if ($reply -like 'error: timed out waiting*') {
 		$from = $clock.Elapsed.TotalSeconds - 12
 		$most = if ($loading) { $SOAK_LIMITS.LoadSeconds } else { $SOAK_LIMITS.HangSeconds }
@@ -119,6 +135,8 @@ function Ask([string]$command, [bool]$tell = $true) {
 	return $reply
 }
 function Look([string]$command) { return (Ask $command $false) }
+# A command that is itself what an action checks, left out when that is planted.
+function Ask-Deed([string]$command) { if ($Plant -eq 'deaf') { Note "  not done (planted): $command"; return '' }; return (Ask $command) }
 # `status` carries the game's tick count: two answers a tick or two apart with much wall time between them are one long
 # frame; many ticks between them is this script having been busy, not the game.
 function Read-Frame {
@@ -173,7 +191,7 @@ function Take-Sample([bool]$isQuiet = $false) {
 		Second = $clock.Elapsed.TotalSeconds; PrivateMB = $game.PrivateMemorySize64 / 1MB; WorkingMB = $game.WorkingSet64 / 1MB; Handles = [double]$game.HandleCount
 		FrameMs = $(if ($frames.Ticks) { $frames.Ms / $frames.Ticks } else { 0.0 }); WorstMs = $frames.Worst; ServerMB = 0.0; Books = ''
 	}
-	if ($serverUp) { $serverChild.Process.Refresh(); $s.ServerMB = $serverChild.Process.PrivateMemorySize64 / 1MB; $s.Books = Get-Books }
+	if ($serverUp -and $Plant -ne 'server') { $serverChild.Process.Refresh(); $s.ServerMB = $serverChild.Process.PrivateMemorySize64 / 1MB; $s.Books = Get-Books }
 	Add-Content $sampleLog ('{0:0},{1},{2},{3:0.0},{4:0.0},{5},{6},{7:0.00},{8:0.0},{9:0.00},{10},{11}' -f $s.Second, [int]$isQuiet, $friends.Count, $s.PrivateMB, $s.WorkingMB, $s.Handles, $game.Threads.Count, $s.FrameMs, $s.WorstMs, $s.ServerMB, (Field $copies 'standins'), (Field $copies 'leaving')) -Encoding ascii
 	$frames.Ms = 0.0; $frames.Ticks = 0L; $frames.Worst = 0.0
 	Reset-Frame
@@ -183,6 +201,7 @@ function Take-Sample([bool]$isQuiet = $false) {
 # Time goes by with the game watched: its frames all the while, a sample every 5 s. With a condition, until it holds
 # (true) or the seconds are over (false).
 function Pump([double]$seconds, [scriptblock]$until = $null) {
+	if ($Plant -eq 'deaf' -and $doing -and $until -and -not $loading) { $seconds = [Math]::Min($seconds, 8) }  # it will not come
 	$end = $clock.Elapsed.TotalSeconds + $seconds
 	$nextLook = 0.0
 	while ($true) {
@@ -243,6 +262,7 @@ function New-Friend {
 	return $f
 }
 function Tell($f, [string]$line) {
+	if ($Plant -eq 'deaf' -and $line -notmatch '^(stand|quit)$') { Note "  $($f.Name) is not told (planted): $line"; return }
 	Note "  $($f.Name) < $line"
 	if (-not $f.Child.Say($line)) { Stop-Soak "a friend's bot no longer listens ($($f.Log))" }
 }
@@ -269,7 +289,7 @@ function Set-Beside($f, [bool]$walk = $true) {
 	if ($walk -and $points.Count -gt 1) { Tell $f 'speed 150'; Tell $f "loop $($points -join ' ')" }
 }
 function Seen([string]$what, [bool]$ok) { Note "  $(if ($ok) { 'seen' } else { 'NOT SEEN' }): $what"; if (-not $ok) { $script:why = $what }; return $ok }
-# Out by a goodbye and in again: the copy goes, and one comes for its new number.
+# Out by a goodbye and in again: the copy goes, and one comes once it is welcomed again.
 function Invoke-Rejoin($f, [string]$in) {
 	$old = Get-Id $f
 	$welcomes = Count-In $f 'welcomed as player'
@@ -420,7 +440,15 @@ $DO.down = { param($f, $rng)
 	[void](Pump 2)
 	[void](Ask "console player.damageav health $([int](Number $d 'health') + 60)")
 	$ok = Seen 'our player is down' (Pump 8 { (Number (Look 'downed') 'downs') -gt (Number $d 'downs') })
-	$ok = (Seen 'and helped up by the friend' (Pump 30 { $n = Look 'downed'; (Number $n 'gotUp') -gt (Number $d 'gotUp') -and (Field $n 'phase') -eq 'up' })) -and $ok
+	$helped = Pump 30 { $n = Look 'downed'; (Number $n 'gotUp') -gt (Number $d 'gotUp') -and (Field $n 'phase') -eq 'up' }
+	$ok = (Seen 'and helped up by the friend' $helped) -and $ok
+	if (-not $helped) {  # nobody helped: the player dies at 45 s and the game loads the last save, one of ours
+		$script:loading = $true
+		[void](Pump 60 { (Number (Look 'downed') 'bledOut') -gt (Number $d 'bledOut') })
+		[void](Pump 25)
+		[void](Pump 60 { (Get-Where) -and (Field (Look 'downed') 'phase') -eq 'up' })
+		$script:loading = $false; Reset-Frame
+	}
 	Tell $f 'help off'
 	[void](Ask 'console player.restoreav health 100000')
 	$id = Get-Id $f
@@ -485,10 +513,10 @@ $DO.loot = { param($f, $rng)
 	if (-not $chests.Count) { return 'skipped' }
 	$chest = [regex]::Match($chests[$rng.Next([Math]::Min(5, $chests.Count))], '\b[0-9A-F]{8}\b').Value
 	$sent = Number (Ask 'loot') 'sent'
-	$put = Ask "loot put $chest F 7"
+	$put = Ask-Deed "loot put $chest F 7"
 	$ok = Seen 'gold put in a chest is told to the session' (($put -like 'put*') -and (Pump 10 { $l = Look 'loot'; (Number $l 'sent') -gt $sent -and (Field $l 'out') -eq '0' }))
 	$sent = Number (Ask 'loot') 'sent'
-	$took = Ask "loot take $chest F 7"
+	$took = Ask-Deed "loot take $chest F 7"
 	$ok = (Seen 'and taken out again' (($took -like 'took*') -and (Pump 10 { $l = Look 'loot'; (Number $l 'sent') -gt $sent -and (Field $l 'out') -eq '0' }))) -and $ok
 	Outcome $ok
 }
@@ -541,29 +569,32 @@ $DO.shots = { param($f, $rng)
 }
 $DO.burst = { param($f, $rng)
 	$rounds = $rng.Next(2, 5)
+	$was = @{}; foreach ($a in $friends) { $was[$a.Name] = Count-In $a 'welcomed as player' }
 	for ($i = 0; $i -lt $rounds; $i++) {  # faster than a copy can be made: joins and leaves run into each other
 		foreach ($a in $friends) { Tell $a 'leave'; Tell $a 'rejoin' }
 		[void](Pump ($rng.Next(3, 25) / 10.0))
 	}
-	$ok = Seen "all $($friends.Count) are here after $rounds rounds of leaving and coming back at once" (Pump 45 { Test-AllHere })
+	# each welcomed again: one that never left is not back
+	$ok = Seen "all $($friends.Count) left and are here again after $rounds rounds at once" (Pump 45 { foreach ($a in $friends) { if ((Count-In $a 'welcomed as player') -le $was[$a.Name]) { return $false } }; Test-AllHere })
 	$want = $friends.Count + $Residents
 	$ok = (Seen 'and none of them twice' (Pump 15 { (Field (Look 'standins') 'standins') -eq "$want" -and (Field (Look 'strays') 'strays') -eq '0' })) -and $ok
 	foreach ($a in $friends) { Set-Beside $a }
 	Outcome $ok
 }
 $DO.session = { param($f, $rng)
-	[void](Ask 'session leave')
+	[void](Ask-Deed 'session leave')
 	$ok = Seen 'our game left: no friend is left in its world' (Pump 20 { $s = Look 'standins'; (Field $s 'standins') -eq '0' -and (Field $s 'leaving') -eq '0' -and (Field (Look 'strays') 'strays') -eq '0' })
-	Join-Session
+	if ($ok) { Join-Session }
 	$ok = (Seen 'back in the session, all are here' (Pump 40 { Test-AllHere })) -and $ok
 	Outcome $ok
 }
 $DO.crash = { param($f, $rng)
 	$old = Get-Id $f
 	$f.Ending = $true
-	$f.Child.Close()  # no goodbye: the server has to notice
-	[void]$friends.Remove($f)
+	if ($Plant -ne 'deaf') { $f.Child.Close() }  # no goodbye: the server has to notice
 	$ok = Seen 'the copy of a friend whose game died goes' (Pump 60 { Test-Gone $old })
+	$f.Child.Close()
+	[void]$friends.Remove($f)
 	$new = New-Friend
 	$ok = (Seen 'and another friend comes' (Pump 30 { Test-Here $new })) -and $ok
 	Set-Beside $new
@@ -625,6 +656,7 @@ function Wait-Quiet {
 	$script:nextSample = $clock.Elapsed.TotalSeconds + 10
 	[void](Pump 5)  # frames with nobody in, for the frame time
 	$s = Take-Sample $true
+	if ($Plant -eq 'servermem') { $s.ServerMB += 5 * $quiet.Count }
 	# What the checks of this cycle looked at: none of them may pass on nothing.
 	$n = $looked.LogLines - $lookedAt.LogLines; $k = $looked.Frames - $lookedAt.Frames
 	if ($n -le 0) { Stop-Soak 'the game''s log gained no line it could read since the last quiet point: its red lines were not looked for' }
@@ -683,6 +715,12 @@ try {
 	$home0 = Get-Where
 	[void](Ask 'console player.setav health 2000')
 	[void](Ask 'console player.additem F 1000')
+	# a save to fall back on, should our player die: without one the game would load whatever save there is
+	$loading = $true
+	[void](Ask "console save SCSoak_${Seed}_0")
+	if (-not (Pump 20 { Test-Path (Join-Path $Saves "SCSoak_${Seed}_0.ess") })) { Stop-Soak "the game wrote no save SCSoak_${Seed}_0 in $Saves" }
+	[void](Pump 1.5)
+	$loading = $false; Reset-Frame
 	Join-Session
 	if ($Residents) {
 		Note "waiting for $Residents other game(s) to join $serverAddress and come near"
@@ -712,18 +750,30 @@ try {
 			$t0 = $clock.Elapsed.TotalSeconds
 			$tally[$action].Tried++
 			Note "  $action with $($f.Name)"
+			$doing = $true
 			$result = @(& $DO[$action] $f $rng)[-1]
+			$doing = $false
 			if ($result -eq 'landed') { $tally[$action].Landed++ } elseif ($result -eq 'skipped') { $tally[$action].Skipped++ } else { $tally[$action].Missed++; Fault "$action did not take effect (cycle $($cycle.Cycle), $($f.Name)): not seen: $why" }
 			Note ('{0} with {1}: {2}, {3:0} s' -f $action, $f.Name, $result, ($clock.Elapsed.TotalSeconds - $t0))
 		}
 		$current = "cycle $($cycle.Cycle)'s end"
 		$rng = New-Object Random ([int](([long]$Seed + $cycle.Cycle) % 2147483647))
 		$dies = $rng.Next($friends.Count * 2)  # in about every other cycle one of them is gone with no goodbye
+		if ($Plant -eq 'server') { $serverChild.Close(); [void](Pump 8) }
+		if ($Plant -eq 'bot') { $friends[0].Child.Close(); [void](Pump 8) }
+		$stays = $null
+		if ($Plant -eq 'stay') {
+			$stays = $friends[0]; [void]$friends.Remove($stays); Set-Beside $stays $false
+			Tell $stays 'spawn 00068D6E'; Tell $stays 'drop F 5'
+			$npc = @(Get-Npcs | Where-Object { $_.Role -eq 'run' })[0]
+			if ($npc) { Tell $stays "talk $($npc.Id)" }
+			$horse = Get-Horse; if ($horse) { Tell $stays "mount $horse" }
+		}
 		for ($k = 0; $k -lt $friends.Count; $k++) {
 			$friends[$k].Ending = $true
 			if ($k -eq $dies) { Note "  $($friends[$k].Name) killed"; $friends[$k].Child.Close() } else { Tell $friends[$k] 'quit' }
 		}
-		if ($serverUp) { [void](Pump 60 { (Field (Get-Books) 'players') -eq "$(1 + $Residents)" }) } else { [void](Pump 30) }
+		if ($serverUp) { [void](Pump $(if ($Plant) { 5 } else { 60 }) { (Field (Get-Books) 'players') -eq "$(1 + $Residents)" }) } else { [void](Pump 30) }
 		foreach ($f in $friends) {
 			$f.Child.Close()
 			$no = [regex]::Match((Read-Text $f.Log), "(?m)^refused '[^\r\n]*")
@@ -759,7 +809,7 @@ try {
 }
 
 # ---- the verdict ----------------------------------------------------------------------------------------------------------------------
-$full = $Minutes -ge 30 -and -not $Only
+$full = $Minutes -ge 30 -and -not $Only -and -not $Plant
 Note "looked at: $($looked.LogLines) lines of the game's log, $($looked.Frames) frames, $($quiet.Count) quiet points"
 if ($looked.LogLines -eq 0 -or $looked.Frames -eq 0 -or $quiet.Count -eq 0) { Fault 'a check had nothing to look at (above): the run proves nothing' }
 $blind = @($shouldCount.Keys | Where-Object { -not $counted[$_] } | Sort-Object)
