@@ -13,6 +13,10 @@
 # a fresh worktree with no build folder works (it needs its submodule: git submodule update --init). That takes about six
 # seconds and is kept until xmake.lua or the list of source files changes. The plugin's sources (src/) are checked too.
 #
+# Time a file, printed for each: about 2 to 10 s of processor time (common/Server.cpp 5 s; src/ the longest), the same by the
+# clock while the PC has a core free. It runs below normal priority, so on a PC with every core busy (a game and other work)
+# a file has taken over a minute: that is waiting, not compiling.
+#
 # It cannot see: a function declared and never defined (the linker's), whether a test passes, and what gcc alone refuses
 # (tests.yml builds the tests, the server and the bot with it).
 #
@@ -181,8 +185,8 @@ try {
 	$me.PriorityClass = 'BelowNormal'  # the compiler takes it over
 	$env:INCLUDE = $inc.Substring(8)
 	foreach ($s in $todo) {
-		# the same flags, less what writes files: no object, no .pdb, and the precompiled header read as a plain one (/FI stays)
-		$a = @($flags[$s] | Select-Object -Skip 1 | Where-Object { $_ -notmatch '^[/-](c$|Zi$|ZI$|FS$|Fd|Fo|Yu|Yc|Fp|d1trimfile)' -and $_.Replace('\', '/') -ne $s })
+		# the same flags, less the static analysis (/analyze, 2.5 times the time) and what writes files: no object, no .pdb, and the precompiled header read as a plain one (/FI stays)
+		$a = @($flags[$s] | Select-Object -Skip 1 | Where-Object { $_ -notmatch '^[/-](c$|Zi$|ZI$|FS$|Fd|Fo|Yu|Yc|Fp|d1trimfile|analyze)' -and $_.Replace('\', '/') -ne $s })
 		[IO.File]::WriteAllLines($rsp, [string[]](@('/Zs') + $a + @($s.Replace('/', '\')) | ForEach-Object { Get-Quoted $_ }), (New-Object Text.UTF8Encoding($true)))
 		$t = [Diagnostics.Stopwatch]::StartNew()
 		$out = @(& $cl "@$rsp"); $code = $LASTEXITCODE
