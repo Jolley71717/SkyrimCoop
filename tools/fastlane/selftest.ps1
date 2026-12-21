@@ -35,7 +35,7 @@ public class FakeSkyrimGame
 	string token, logPath;
 	public volatile bool crashed;  // from the next command on it answers nothing and takes no connection
 	bool joined, aim = true;
-	int looks;
+	int looks, onces;  // onces: how often `fake once` came
 	string smooth = "good";
 	int reads, goneIn;
 	bool gone;
@@ -70,6 +70,7 @@ public class FakeSkyrimGame
 			try {
 				using (client) {
 					var stream = client.GetStream();
+					stream.ReadTimeout = 15000;  // as src/DevChannel.cpp: a client quiet for 15 s is hung up on
 					var reader = new StreamReader(stream, Encoding.ASCII);
 					var writer = new StreamWriter(stream, Encoding.ASCII);
 					writer.NewLine = "\n";
@@ -82,6 +83,7 @@ public class FakeSkyrimGame
 					while ((line = reader.ReadLine()) != null) {
 						if (crashed) { break; }
 						lock (heard) { heard.Add(line); }
+						if (line.Trim() == "fake once") { onces++; break; }  // ran, and the channel is gone before its answer
 						writer.WriteLine(Answer(line.Trim()));
 					}
 				}
@@ -133,6 +135,7 @@ public class FakeSkyrimGame
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
 			if (w.Length == 3 && w[1] == "gone") { goneIn = int.Parse(w[2]); gone = false; return "gone in " + w[2]; }
 			if (w.Length == 2 && w[1] == "crash") { crashed = true; return "crashing"; }
+			if (w.Length == 2 && w[1] == "onces") { return "onces=" + onces; }
 			return "error: fake set <field> <value> | fake smooth good|back|still | fake aim on|off | fake log <line>";
 		case "describe":
 			if (w.Length < 2) { return "error: usage"; }
@@ -364,6 +367,36 @@ bot b --server 127.0.0.1:9 --radius 100 --seconds 4
 wait until bot:b 'welcomed as player ([0-9]+)' 3 -- the second
 "@
 	Test-Case 'a second bot of the same name: its own lines only' @($twice, '-NoGame') 1 @('PASS.*the first', 'FAIL.*the second: no such line')
+
+	$noFlags = Write-Lane 'no-flags' @"
+title a bot line with no flags starts the bot
+step one
+bot b
+wait until bot:b 'welcomed as player ([0-9]+)' 15 -- it is welcomed
+"@
+	Test-Case 'a bot with no flags starts, its own name no stray word' @($noFlags, '-NoGame') 0 @('PASS.*it is welcomed', '--seconds 300') @('  FAIL  ')
+
+	$quiet = Write-Lane 'quiet' @"
+title the game answers after a wait longer than its channel keeps a quiet client
+step one
+need game
+expect engine 14 3d == 1 -- before
+wait 17
+dev 'fake onces'
+expect reply '^onces=' -- after a quiet wait
+"@
+	Test-Case 'a game quiet for 17 s answers the next command' @($quiet) 0 @('PASS.*before', 'PASS.*after a quiet wait')
+
+	$once = Write-Lane 'once' @"
+title a command the channel closed on is not sent again
+step one
+need game
+dev 'fake once'
+expect reply '^error: the dev channel closed' -- the close is said
+dev 'fake onces'
+expect reply '^onces=1$' -- it ran once
+"@
+	Test-Case 'a command whose answer never came is not run twice, and the next one is answered' @($once) 0 @('PASS.*the close is said', 'PASS.*it ran once')
 
 	$goes = Write-Lane 'goes' @"
 title a stand-in that goes half-way was not smooth

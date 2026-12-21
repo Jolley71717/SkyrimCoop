@@ -132,5 +132,6 @@ the thing: put it after the `waitfor` that sees the friend move.
 - The bot sends no NPC states, so it cannot move a horse: `ride` checks that the stand-in stays on its horse while the
   friend rides, not that the horse goes with it.
 - A swimmer's stand-in is placed by us each frame by design (`Water::SwimPlaced`), so `swim` expects `driver=placed`.
-- The dev channel closes a connection quiet for 15 s; the runner opens it again once, so a command that timed out
-  may have run twice.
+- The dev channel closes a connection quiet for 15 s, so the runner opens one idle for 10 s again before a command. A
+  command that got no answer is not sent again: it may have run. Its line reads the error, and the next one gets a new
+  connection.
