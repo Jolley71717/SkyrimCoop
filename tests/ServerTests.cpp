@@ -908,6 +908,7 @@ TEST("server: a password set while the session runs is asked of the next to join
 	CHECK(f.Join(3, hello));
 	f.server.SetPassword("");
 	CHECK(f.Join(4, Fixture::MakeHello("Di")));
+	REQUIRE(f.fake->Settle());  // the count is the loop's, said after the welcome
 	CHECK(f.server.Players() == 3);
 	CHECK(!f.Logged("sweetroll"));
 }
