@@ -308,7 +308,7 @@ pc_foe_counts() {
 	local k t=""
 	for k in turnedOn turnAsked turnNoStandIn turnNoFoe turnAlready foeAsksLet; do t="$t $k $(field "$k" "$3") -> $(field "$k" "$4")"; done
 	[ -n "$t" ] && [ "$3" = - ] && t=""
-	say "peace foe ${5:-after}: the $1's peace:$t; the $1's npcs: $(dc "$1" npcs | grep -o 'hitsIn[A-Za-z]*=[0-9]*' | tr '\n' ' ')the $2's npcs: $(dc "$2" npcs | grep -o 'hits\(Sent\|Applied\|Refused\|Lost\)=[0-9]*' | tr '\n' ' ')"
+	say "peace foe ${5:-after}: the $1's peace:$t; the $1's npcs: $(dc "$1" npcs | grep -o 'hitsIn[A-Za-z]*=[0-9]*' | tr '\n' ' ')the $2's npcs: $(dc "$2" npcs | grep -o '\(hitsSent\|hitsApplied\|hitsRefused\|hitsLost\|givenBack\|takenBack\)=[0-9]*' | tr '\n' ' ')"
 }
 
 peace_foe() {
@@ -340,6 +340,7 @@ peace_foe() {
 	# The console's Cast takes the source as its third word (instant: the caster a script's Spell.Cast uses); without it
 	# the compiler turns the command away ("Missing parameter", clock.sh step 7) and nothing is cast. The rig cast
 	# none and failed the leg "after 1 hit(s)": with no cast sent the wolf had no reason to turn, a rig fault alone.
+	pc_foe_counts "$g" "$o" - - "before the cast"
 	for ((i = 1; i <= PEACE_FOE_CASTS; i++)); do
 		r=$(dc "$o" "console player.cast $PEACE_FIREBOLT $cid instant")
 		[ "$r" = ran ] || { rig_fault input "$label: the $o's player casts Firebolt at its copy $cid (console: an injected attack)" "the console refused: $r"; break; }
