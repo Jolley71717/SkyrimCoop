@@ -118,6 +118,7 @@ namespace NpcSync
 			std::uint32_t         base = 0;
 			StateBuffer::Buffer   buffer;
 			Gait::Shown           shown;
+			Gait::Told            told;  // the graph that was told it
 			Gait::Air             air;  // how it goes up and down while off the ground
 			NpcRules::ActionQueue actions;
 			NpcRules::Mode        mode = NpcRules::Mode::kSilent;
@@ -2120,6 +2121,7 @@ namespace NpcSync
 						// Its own AI may have changed what it wears and holds meanwhile (a torch lit, a weapon drawn): its
 						// runner's gear is put on again.
 						copy.geared = false;
+						copy.told.Forget();  // its graph was its own AI's, or sent back to its default state (ResetLetGo)
 					}
 					copy.mirror = mirror;
 					// Moved by its position alone, as a stand-in is: kept in the cell under it, or the cell it was in is let
@@ -3390,6 +3392,10 @@ namespace NpcSync
 			inFurniture = !actorState || actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
 		}
 		bool seated = riding || furnitureHeld;
+		// The graph it has now: a new one once it was unloaded and loaded again.
+		RE::BSTSmartPointer<RE::BSAnimationGraphManager> graph;
+		a_actor->GetAnimationGraphManager(graph);
+		const bool sneaks = a_actor->IsSneaking();
 		{
 			std::scoped_lock l{ copyLock };
 			const auto       byActor = copyByActor.find(a_actor);
@@ -3410,6 +3416,10 @@ namespace NpcSync
 				const auto p = a_actor->GetPosition();
 				seated = NpcRules::FurnitureHolds(true, inFurniture, std::hypot(p.x - sample->state.x, p.y - sample->state.y, p.z - sample->state.z));
 				copy.waitPlaced += seated ? 0 : 1;
+			}
+			if (copy.told.New(graph.get())) {
+				copy.shown = Gait::Anew(sneaks, sample->state);
+				copy.air = {};
 			}
 			copy.air.See((sample->state.flags & Protocol::kJumping) != 0, copy.buffer.PathVelocity(now)[2]);
 			step = Gait::Next(copy.shown, sample->state, sample->held, copy.air);

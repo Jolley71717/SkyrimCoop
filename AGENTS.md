@@ -78,6 +78,19 @@ and ask.
 - Never permanently delete the maintainer's own files outside the repo, and never change system or security settings.
 - Never change the repository's visibility or its settings.
 
+### Checks that can fail
+
+- Before every push of C++: `tools/check-compile.ps1`. It compiles the changed files alone, in seconds, no build.
+- No scripted edit of code (sed, a replace over files) is committed without reading the diff it made.
+- A new check, in a unit test, a lane, a rig step or a script, is shown failing before it counts: on the code before the
+  fix, or on a fault put in for it. The commit says which. A check nobody has seen fail is "not proven" in the report.
+- "Nothing bad" needs a proof first: that the thing happened, in the same step, by a check that passed. Nothing read is
+  a FAIL, never "none". The lane runner refuses such a check, the rig's `expect_zero`, `expect_none_of` and
+  `expect_log_none` fail it, a unit test that reaches no CHECK fails, and `tools/lint-checks.sh` looks for the rest
+  (docs/FASTLANE.md, tools/rig/README.md).
+- A test or script copied from the sister project is tested here, with its own failing case, not trusted for having
+  worked there.
+
 ### The test rig
 
 The rig is the sister project's: a host PC and a virtual machine, each with its own Steam account that owns the game
@@ -175,6 +188,9 @@ Every "Code review at <sha>" states, for the diff at that head:
 - For each state change, whether it goes through the engine's own function (or its wrapper), and if not, why not.
 - For each hold, retry, re-send or nudge, the upstream cause it names, and whether that cause is our own bypass.
 - The F4 comparison for each engine path (F4's file:line or design line, not only its feature).
+- For each new or changed check, the fault it was shown failing on, and what proves it looked at something. One that would
+  pass if the feature did nothing is a finding. For code carried over, the test run here.
+- That the changed C++ compiles (`tools/check-compile.ps1`, or the build at that head).
 - What it did not read. A part the review did not read is unreviewed, and the `reviewed` label waits until it is
   read. "The rig ran it" is not a review of the code.
 

@@ -79,7 +79,9 @@ lp_phase() {
 		lp_watch "fast travel to $m" || { fail "loadprobe ($label): the VM's game ticks through the host's loads" "stalled for good after the host's fast travel to $m: $LP_SAID"; return 1; }
 		lp_host_coc "$LOADPROBE_HOME"; lp_watch "coc back to $LOADPROBE_HOME" || { fail "loadprobe ($label): the VM's game ticks through the host's loads" "stalled for good: $LP_SAID"; return 1; }
 	done
-	if [ "$LP_STALLS" = "$s0" ]; then pass "loadprobe ($label): the VM's game ticks through the host's loads" "$((LP_LOADS - l0)) host loads, no stall"
+	if [ "$LP_LOADS" = "$l0" ]; then rig_setup state "loadprobe ($label): the VM's game ticks through the host's loads" "the host loaded nothing: nothing to watch"
+	# proof: both are this script's own counts, and the host loaded at least once
+	elif [ "$LP_STALLS" = "$s0" ]; then pass "loadprobe ($label): the VM's game ticks through the host's loads" "$((LP_LOADS - l0)) host loads, no stall"
 	else fail "loadprobe ($label): the VM's game ticks through the host's loads" "$((LP_STALLS - s0)) stall(s) in $((LP_LOADS - l0)) host loads: $LP_SAID"; fi
 }
 

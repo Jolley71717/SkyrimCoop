@@ -82,7 +82,8 @@ whether its body did only what `BodyTable.tla` allows, naming the first sample t
 module and the check parses the same file, so there is one table and nothing to keep equal. It needs no build.
 
 ```
-tools\tla\tracecheck.ps1 samples.txt              # exit 0 allowed, 1 not allowed, 2 can't be read
+tools\tla\tracecheck.ps1 samples.txt              # exit 0 allowed, 1 not allowed, 2 can't be read, 3 too sparse
+tools\tla\tracecheck.ps1 -Rules                   # the rules' names
 tools\tla\tracecheck.ps1 samples.txt -All         # every step not allowed, not only the first
 tools\tla\tracecheck.ps1 samples.txt -Skip 'placed on land'
 tools\tla\tracecheck-selftest.ps1                 # its own tests, run by tla.yml
@@ -90,20 +91,26 @@ tools\tla\tracecheck-selftest.ps1                 # its own tests, run by tla.ym
 
 `samples/jump_placed.txt` is a real recording of the jump fault. The check rejects it at 04.580, the first sample where
 the copy is lifted with its controller on the ground. The engine's own fall and landing before that are allowed. The other
-sequences in the selftest are made up.
+sequences in the selftest are made up, but for two more recordings, each a sample a frame from `expect rules`:
+`samples/jump_placed_frames.txt` (the jump fault again, rejected at 02.575) and `samples/swim.txt` (a steady swim,
+allowed).
 
 Limits:
 
-- It judges only the fields in the recording, and names the rules it could not judge. That recording has no swimming, sit
-  or mounted fields.
+- It judges only the fields in the recording, and names the rules it could not judge. `samples/jump_placed.txt` has no swimming, sit or
+  mounted fields. The start and end of a swim, and any seat or saddle, have not been recorded in a game yet.
 - Between two samples it asks only whether the table's steps can get there in time. Something shorter than the gap between
-  samples can be missed, and two one-frame snaps in two samples running look like one long placing.
+  samples can be missed. A state passed through is not asked to have been seen, so air to jump in one gap is allowed (by
+  way of the ground).
+- A one-frame snap in each of two samples running is let be when `stepBy=ours` says the engine still walks the body; three
+  running are a placing. Two real one-frame placings of such a body, and no more, are not caught.
+- Samples with a hole over 500 ms, or half of them over 100 ms apart, are too sparse: never a pass.
 - `describe` does not show a rider's getting-on flag or a furniture's reservation, so a seat left reserved is not
   judged. Two more fields would do it (proposed: `gettingOnOff`, `reserved`).
 - NPC copies are placed by us every frame: skip `placed on land` for them.
 - The 1.5 s a jump may stay in the graph after landing is chosen, not measured.
 
-How a lane would call it is proposed in `docs/FASTLANE.md`.
+A lane calls it with `expect rules <ref> body` (`docs/FASTLANE.md`).
 
 ## Results
 

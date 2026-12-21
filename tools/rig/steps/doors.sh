@@ -113,8 +113,12 @@ doors_effect() {
 		warn "$user: its use of the $what changed something the rig reads (its script, an open state near it)" "nothing changed: script [$E_S1U]; open [$E_O1U]"
 		return 0
 	fi
-	expect_eq "$watcher: the $what's script reads as the $user's after the $user's use" "$E_S1W" "$E_S1U"
-	expect_eq "$watcher: the open states near the $what read as the $user's after the $user's use" "$E_O1W" "$E_O1U"
+	if [[ "$E_S1U$E_S1W" == *error* ]]; then fail "$watcher: the $what's script reads as the $user's after the $user's use" "not read: $user [$E_S1U] $watcher [$E_S1W]"
+	else expect_eq "$watcher: the $what's script reads as the $user's after the $user's use" "$E_S1W" "$E_S1U"; fi
+	# nothing near it opens: its script is all there is to compare; a state listed but not read ("id= ") is a FAIL
+	if [ -z "$E_O0U$E_O1U$E_O1W" ]; then say "$watcher: nothing near the $what has an open state: its script alone is compared"
+	elif [[ "$E_O1U $E_O1W " == *"= "* ]]; then fail "$watcher: the open states near the $what read as the $user's after the $user's use" "not read: $user [$E_O1U] $watcher [$E_O1W]"
+	else expect_eq "$watcher: the open states near the $what read as the $user's after the $user's use" "$E_O1W" "$E_O1U"; fi
 }
 
 # ---- the checks (each reads both games through dc) ----------------------------------------------------------------
@@ -488,6 +492,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	S0='ref=000C0002 scripts=1 | PuzzlePillar state=- ::face_var=1'; S1='ref=000C0002 scripts=1 | PuzzlePillar state=- ::face_var=2'
 	G0='000C0010=0 '; G1='000C0010=1 '
 	o=$(eff "$S0" "$S0" "$S1" "$S1" "$G0" "$G0" "$G0" "$G0" 1); t "effect: the script followed passes" "$(verdicts "$o")" "PASS=2 "
+	o=$(eff "$S0" "$S0" "$S1" "$S1" "000C0010= " "000C0010= " "000C0010= " "000C0010= " 1b); t "effect: a gate whose state is not read, in both, fails" "$(grep -c '^FAIL host: the open states near' <<<"$o")" 1
+	o=$(eff "$S0" "$S0" "error: timed out" "error: timed out" "" "" "" "" 1c); t "effect: a script not read, in both, fails" "$(grep -c '^FAIL host: the Pillar 000C0002.s script' <<<"$o"),$(grep -c '^PASS' <<<"$o")" 1,0
 	o=$(eff "$S0" "$S0" "$S1" "$S0" "$G0" "$G0" "$G0" "$G0" 2); t "effect: the script not followed fails" "$(grep -c '^FAIL host: the Pillar 000C0002.s script reads as' <<<"$o")" 1
 	o=$(eff "$S0" "$S0" "$S0" "$S0" "$G0" "$G0" "$G1" "$G0" 3); t "effect: a gate raised in the user's game and not in the other fails" "$(grep -c '^FAIL host: the open states near' <<<"$o")" 1
 	o=$(eff "$S0" "$S0" "$S0" "$S0" "$G0" "$G0" "$G1" "$G1" 4); t "effect: the gate followed passes" "$(verdicts "$o")" "PASS=2 "
