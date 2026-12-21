@@ -114,6 +114,9 @@ namespace
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
+		case V::kTrap:
+		case V::kTake:
+		case V::kPut:
 		case V::kLeave:
 			return true;
 		default:
@@ -283,7 +286,7 @@ int main(int argc, char* argv[])
 	std::uint32_t                    mount = 0;
 	std::set<std::uint32_t>          talking;
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
-	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0;
+	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
 	// --record
@@ -407,7 +410,28 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::Talk{ a_action.ref, false }), true);
 			break;
 		case V::kUse:
-			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .lent = a_action.lent }), true);
+			break;
+		case V::kTrap:
+			{
+				Protocol::TrapBatch batch;
+				batch.entries.push_back({ .ref = a_action.ref, .base = a_action.item, .kind = static_cast<Protocol::TrapKind>(a_action.index), .phase = a_action.flags });
+				Net::Send(peer, Protocol::Encode(batch), true);
+			}
+			break;
+		case V::kTake:
+		case V::kPut:
+			{
+				Protocol::LootEntry move;
+				move.tag = ++lootTag;
+				move.kind = a_action.verb == V::kTake ? Protocol::LootEntry::kTake : Protocol::LootEntry::kPut;
+				move.holderId = a_action.ref;
+				move.itemId = a_action.item;
+				move.count = a_action.count;
+				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
+					Net::Send(peer, packet, true);
+				}
+			}
 			break;
 		case V::kLeave:
 			leaving = true;
@@ -552,6 +576,29 @@ int main(int argc, char* argv[])
 							for (const auto& hit : msg->hits) {
 								std::cout << std::format("hit by player {} npc {:08X} item {:08X} magnitude {:.1f}", msg->sender, hit.attacker.id, hit.item, hit.magnitude) << std::endl;
 							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteTraps:
+						if (const auto msg = Protocol::DecodeTrapBatch(data)) {
+							for (const auto& e : msg->entries) {
+								std::cout << std::format("trap {:08X} base {:08X} kind {} phase {} player {}{}", e.ref, e.base, static_cast<int>(e.kind), e.phase, e.playerId,
+											 msg->catchUp ? " (kept)" : "")
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteLoot:
+						if (const auto msg = Protocol::DecodeLootBatch(data)) {
+							for (const auto& e : msg->entries) {
+								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
+											 e.itemId, e.count, e.playerId)
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteActivate:
+						if (const auto msg = Protocol::DecodeActivation(data)) {
+							std::cout << std::format("use {:08X} player {} lent {}", msg->refId, msg->playerId, msg->lent.size()) << std::endl;
 						}
 						break;
 					default:

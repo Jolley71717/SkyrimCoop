@@ -3,14 +3,17 @@
 # whose script checks what its user carries (a claw door's keyhole, a keyhole, an altar) works for a friend: the items
 # its scripts name that the user holds are lent to the user's stand-in in the other game while it makes the use, and
 # taken back after. A mechanism whose script does nothing for a stand-in still does in the other game what it did in the
-# user's: the animations it played and the references it enabled or disabled there are made in the other game. Not run
-# in a game yet.
+# user's: the animations it played and the references it enabled or disabled there are made in the other game. A claw
+# door's rings and keyhole are no such mechanism: they go as their own words (docs/DESIGN.md "Claw doors", protocol 47).
 #
 #   step_claws                                  the step (in the default run, after talk, before jobsreset)
 #   bash tools/rig/steps/claws.sh selftest      the step's reading and its checks with both games faked (CI runs it)
 #
 # What it does (the replies are the plugin's dev commands `refs near`, `ref <id>`, `use <id>`, `script <id>`,
 # `anims <id>`, `enables <id>`, `refs` and `refs refuse <on|off>`, and steps/doors.sh's helpers):
+#   0. The claw door (claws_puzzle): both are put at the keyhole of CLAWS_DOOR; the VM turns each ring to where it is
+#      right (its script's solveState) and, given the claw, uses the keyhole. The host, with no claw, has each ring at the
+#      same position after, and its keyhole's script reads done: the door is open for both.
 #   1. Both players are put in each of CLAWS_CELLS in turn (coc: console placement, said) until the VM lists a mechanism
 #      within CLAWS_NEAR whose scripts name an item (`wants=` on its line: the items a use of it would lend). A cell the
 #      coc did not land in (a name the game lacks leaves both where they were: `where` must read the cell's id) is
@@ -60,6 +63,7 @@
 CLAWS_CELLS=${CLAWS_CELLS:-BleakFallsBarrow02=000371DD}
 CLAWS_NEAR=${CLAWS_NEAR:-20000}      # u: the mechanisms listed, from the cell's coc marker (the most refs near takes)
 CLAWS_PREFER=${CLAWS_PREFER:-Keyhole}  # ERE on the name (spaces as _): tried first
+CLAWS_DOOR=${CLAWS_DOOR:-0004E2B9}   # the keyhole of the claw door in the first of CLAWS_CELLS
 CLAWS_SKIP=${CLAWS_SKIP:-'(^|_)(Nirnroot|Vein|Deposit|Stone)$'}  # ERE on the name: harvest and mining activators, never tried
 CLAWS_WAIT=${CLAWS_WAIT:-10}         # s: for the use to reach the other game and its stand-in to make it
 CLAWS_SETTLE=${CLAWS_SETTLE:-18}     # s: after that, for the watch (UseRules::WATCH_FOR, 10 s), the match (5 s for a use made there) and the loans (10 s) to end
@@ -116,6 +120,18 @@ claws_twice() {
 	done
 	echo "$twice"
 }
+
+# claws_near <traps near reply> <kind>: the references of that kind listed, one id a line
+claws_near() {
+	local line
+	while IFS= read -r line; do
+		[ "$(field kind "$line")" = "$2" ] || continue
+		field ref "$line"
+	done < <(doors_lines "$1")
+}
+# claws_state <script reply>: the first script's state; claws_var <script reply> <name>: one of its properties
+claws_state() { sed -n 's/^[^|]*| [^ ]* state=\([^ ]*\).*/\1/p' <<<"$1"; }
+claws_var() { sed -n "s/.* ::$2_var=\(-\{0,1\}[0-9]*\).*/\1/p" <<<"$1"; }
 
 # claws_named <refs near reply> <name>: the loaded mechanisms of that name, one id a line, nearest first
 claws_named() {
@@ -285,6 +301,45 @@ claws_try() {
 	return 0
 }
 
+# ---- the claw door (protocol 47, docs/DESIGN.md "Claw doors") -----------------------------------------------------
+
+claws_puzzle() {
+	local g r ring want item i
+	local -a rings=()
+	for g in vm host; do
+		doors_run "$g: put at the claw door's keyhole $CLAWS_DOOR (console player.moveto: placement)" "$g" "console player.moveto $CLAWS_DOOR" ran || return
+	done
+	sleep 8
+	for g in vm host; do
+		r=$(claws_state "$(dc "$g" "script $CLAWS_DOOR")")
+		[ "$r" = mainState ] || { rig_setup state "$g: the claw door $CLAWS_DOOR is shut" "its keyhole's script reads ${r:-nothing}"; return; }
+	done
+	mapfile -t rings < <(claws_near "$(dc vm "traps near 3000")" ring)
+	expect_eq "vm: reads the claw door's three rings" "${#rings[@]}" 3
+	[ ${#rings[@]} -eq 3 ] || return
+	item=$(field wants "$(doors_lines "$(dc vm "refs near 3000 mechanism")" | grep "ref=$CLAWS_DOOR ")"); item=${item%%,*}
+	[ -n "$item" ] && [ "$item" != - ] || { rig_setup state "vm: the claw the keyhole $CLAWS_DOOR wants" "its scripts name none"; return; }
+	for ring in "${rings[@]}"; do
+		want=position0$(claws_var "$(dc vm "script $ring")" solveState)
+		for i in 1 2 3; do
+			[ "$(claws_state "$(dc vm "script $ring")")" != "$want" ] || break
+			doors_run "vm: turns the ring $ring" vm "use $ring" used || return
+			sleep 4
+		done
+		expect_eq "vm: turned the ring $ring to where it is right" "$(claws_state "$(dc vm "script $ring")")" "$want"
+	done
+	sleep "$CLAWS_WAIT"
+	for ring in "${rings[@]}"; do
+		expect_eq "host: the ring $ring stands where the vm turned it (its script's state)" "$(claws_state "$(dc host "script $ring")")" "$(claws_state "$(dc vm "script $ring")")"
+	done
+	doors_run "vm: given the claw ($item; console player.additem: set-up)" vm "console player.additem $item 1" ran || return
+	doors_run "vm: puts the claw in the keyhole $CLAWS_DOOR" vm "use $CLAWS_DOOR" used || return
+	sleep "$CLAWS_WAIT"
+	expect_eq "vm: its claw door is open (its keyhole's script)" "$(claws_state "$(dc vm "script $CLAWS_DOOR")")" done
+	expect_eq "host: with no claw, the claw door the vm opened is open (its keyhole's script)" "$(claws_state "$(dc host "script $CLAWS_DOOR")")" done
+	doors_run "vm: the claw taken back (console player.removeitem: set-up)" vm "console player.removeitem $item 1" ran
+}
+
 # ---- trigger areas (protocol 41, docs/DESIGN.md "Trigger areas") --------------------------------------------------
 
 # claws_triggers_shared <refs triggers reply>: the shared, enabled trigger boxes listed, one id a line, nearest first
@@ -336,6 +391,11 @@ claws_trigger() {
 step_claws() {
 	local entry cell cid where list="" id id2 item r s did e
 	local -a found=() rest=() pillars=()
+	section "claws: a claw door one player solves and opens is open for the other, who has no claw"
+	doors_coc "${CLAWS_CELLS%%[= ]*}" || return
+	sleep 3
+	claws_puzzle
+
 	section "claws: a mechanism whose script checks its user's items works for a friend (the items lent to their stand-in)"
 	for entry in $CLAWS_CELLS; do
 		cell=${entry%%=*}; cid=-; [ "$cell" = "$entry" ] || cid=${entry#*=}
@@ -348,7 +408,9 @@ step_claws() {
 		sleep 3
 		list=$(dc vm "refs near $CLAWS_NEAR mechanism")
 		[[ $list == near=* ]] || { rig_broken game "vm: lists the mechanisms near it" "$(cut -c1-160 <<<"$list")"; return; }
-		mapfile -t found < <(claws_wanting "$list")
+		mapfile -t found < <(claws_wanting "$list" | while read -r id item; do
+			case $(field kind "$(dc vm "traps ref $id")") in clawdoor | ring) ;; *) echo "$id $item" ;; esac  # their own words
+		done)
 		[ ${#found[@]} -gt 0 ] && break
 	done
 	if [ ${#found[@]} -eq 0 ]; then
@@ -544,6 +606,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		claws_try() { echo "TRY $*"; CLAWS_DID=; }
 		claws_use() { echo "USE $*"; }
 		claws_trigger() { echo "TRIG $*"; }
+		claws_puzzle() { :; }
 		dc() {
 			case "$2" in
 				where) if [ "$(cat "$d/at")" = BleakFallsBarrow02 ]; then echo "cell=000371DD world=00000000 pos=(0,0,0)"; else echo "cell=00009750 world=0000003C pos=(0,0,0)"; fi ;;
@@ -560,6 +623,27 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "step: a pillar each way, picked from the mechanisms" "$(grep -c '^USE vm 000AA8CD - Pillar refuse' <<<"$o"),$(grep -c '^USE host 000AA8CB - Pillar refuse' <<<"$o")" 1,1
 
 	t "step: the first cell with an enabled shared trigger box, each way" "$(grep '^TRIG ' <<<"$o" | tr '\n' ' ')" "TRIG vm 000B0002 TRIG host 000B0002 "
+
+	# the claw door: both games faked; the VM turns three rings (each needs one turn) and uses the keyhole. P_HOST: whether
+	# the host's puzzle follows
+	pdc() {
+		local g=$1 at=1 st=mainState
+		[ -e "$d/pdone" ] && st=done
+		case "$2" in
+			"console "*) echo ran ;;
+			"traps near 3000") echo "near=4 | ref=000A0001 base=1 kind=ring state=position01 | ref=000A0002 base=1 kind=ring state=position01 | ref=000A0003 base=1 kind=ring state=position01 | ref=0004E2B9 base=2 kind=clawdoor state=mainState" ;;
+			"refs near 3000 mechanism") echo "near=1 | ref=0004E2B9 kind=mechanism loaded=1 wants=00039647 name=Keyhole" ;;
+			"use 0004E2B9") touch "$d/pdone"; echo used ;;
+			"use "*) touch "$d/p${2#use }"; echo used ;;
+			"script 0004E2B9") [ "$g" = host ] && [ "$P_HOST" = 0 ] && st=mainState; echo "ref=0004E2B9 scripts=1 | HallofStoriesKeyholeScript state=$st ::puzzleSolved_var=0" ;;
+			"script "*) [ -e "$d/p${2#script }" ] && at=2; [ "$g" = host ] && [ "$P_HOST" = 0 ] && at=1; echo "ref=${2#script } scripts=1 | HallofStoriesDiskScript state=position0$at ::initialState_var=1 ::solveState_var=2" ;;
+			*) echo "error: the fake has no '$2'" ;;
+		esac
+	}
+	rm -f "$d"/p*; P_HOST=1; o=$(dc() { pdc "$@"; }; run p1 claws_puzzle)
+	t "puzzle: rings turned and the door opened in both passes" "$(fails "$o"),$(grep -c '^PASS host: the ring' <<<"$o"),$(grep -c '^PASS host: with no claw' <<<"$o"),$(grep -c '^RIG' <<<"$o")" 0,3,1,0
+	rm -f "$d"/p*; P_HOST=0; o=$(dc() { pdc "$@"; }; run p2 claws_puzzle)
+	t "puzzle: a host whose rings and door do not follow fails" "$(fails "$o")" 4
 
 	# trigger areas: the reading
 	T='triggers=3 | ref=000B0001 class=noscript dist=10 enabled=1 enter=- | ref=000B0002 class=shared dist=20 enabled=0 enter=A | ref=000B0004 class=shared dist=30 enabled=1 enter=B,C | ref=000B0005 class=runtime dist=40 enabled=1 enter=-'
