@@ -34,7 +34,8 @@
 #   tools/lint-engine-direct.sh --report        counts by rule: baselined (open) and tagged sites
 #   tools/lint-engine-direct.sh --selftest      its own tests, in a throwaway repository
 #   --baseline <file>                           another baseline file (the selftest uses it)
-# Exit code: 0 clean, 1 new untagged sites, 2 a usage or git error. bash, grep and sed only: Git Bash and Linux.
+# Exit code: 0 clean, 1 new untagged sites, 2 a usage or git error, or a check that did not run to its end (never a pass).
+# bash 4.4 or newer, grep and sed only: Git Bash and Linux; macOS needs a newer bash than its own 3.2.
 
 set -u
 export LC_ALL=C
@@ -55,6 +56,10 @@ SRC_DIR=src/game
 EXT_RE='\.(cpp|cc|h|hpp|inl)$'
 
 die() { echo "lint-engine-direct: $*" >&2; exit 2; }
+
+# An older bash has no mapfile or associative arrays: it would read no files and look clean.
+[ "${BASH_VERSINFO[0]}" -gt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -ge 4 ]; } ||
+	die "needs bash 4.4 or newer, this is $BASH_VERSION"
 
 self=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
 mode=diff base=origin/main baseline=
@@ -170,6 +175,15 @@ EOF
 	check "a bad option is a usage error" 2 "unknown option" "" -- --nope
 	check "--report counts the baseline" 0 "actor-state" "" -- --report
 
+	mkdir -p "$t/bin"
+	printf '%s\n' '#!/bin/bash' 'case " $* " in *" -H "*) exit 2 ;; esac' "exec '$(command -v grep)' \"\$@\"" > "$t/bin/grep"
+	chmod +x "$t/bin/grep"
+	out=$(PATH="$t/bin:$PATH" bash "$self" --baseline "$t/repo/base.txt" --all 2>&1); rc=$?
+	if [ "$rc" = 2 ]; then echo "selftest ok: a search that breaks is not a pass"; else
+		echo "selftest FAILED: a search that breaks (exit $rc, wanted 2)"; echo "$out" | sed 's/^/    /'; fails=$((fails + 1)); fi
+	git rm -r -q -f src/game && rm -rf src/game
+	check "--all with no source files is not a pass" 2 "no source files" "" -- --all
+
 	[ $fails -eq 0 ] && { echo "lint-engine-direct selftest: all ok"; exit 0; }
 	echo "lint-engine-direct selftest: $fails FAILED"; exit 1
 fi
@@ -179,7 +193,8 @@ root=$(git rev-parse --show-toplevel 2> /dev/null) || die "not in a git reposito
 cd "$root" || die "cannot enter $root"
 [ -n "$baseline" ] || baseline=tools/engine-direct-baseline.txt
 tmp=$(mktemp -d) || die "mktemp failed"
-trap 'rm -rf "$tmp"' EXIT
+finished=0  # set where a verdict was reached; ending anywhere else is an error, not a pass
+trap 'rc=$?; rm -rf "$tmp"; [ $finished = 1 ] || { [ $rc = 2 ] || echo "lint-engine-direct: stopped before its verdict" >&2; exit 2; }' EXIT
 
 scan_root=.          # where the files are read from (the index copy for --staged)
 declare -A added=()  # "file:n" -> 1, the lines to judge (diff modes)
@@ -223,6 +238,7 @@ case $mode in
 		;;
 	all|update|report)
 		mapfile -t files < <(git -c core.quotePath=false ls-files -co --exclude-standard -- "$SRC_DIR" | grep -E "$EXT_RE")
+		[ ${#files[@]} -gt 0 ] || die "no source files found in $SRC_DIR"
 		;;
 esac
 
@@ -234,10 +250,12 @@ ntagged_rule=()
 if [ ${#files[@]} -gt 0 ]; then
 	all_re=$(IFS='|'; echo "${RULE_RES[*]}")
 	(cd "$scan_root" && grep -n -H -E -- "$TAG_RE" "${files[@]}" 2> /dev/null) > "$tmp/tags"
+	[ $? -le 1 ] || die "could not search the source for tags"
 	while IFS= read -r l; do
 		rest=${l#*:}; tagged["${l%%:*}:${rest%%:*}"]=1
 	done < "$tmp/tags"
 	(cd "$scan_root" && grep -n -H -E -- "$all_re" "${files[@]}" 2> /dev/null) > "$tmp/raw"
+	[ $? -le 1 ] || die "could not search the source"
 	i=0
 	: > "$tmp/code"
 	while IFS= read -r l; do
@@ -284,7 +302,7 @@ if [ "$mode" = update ]; then
 		for i in "${keep[@]}"; do echo "${hf[i]}|${hr[i]}|${ht[i]}"; done | sort
 	} > "$baseline"
 	echo "lint-engine-direct: wrote $baseline with ${#keep[@]} site(s)"
-	exit 0
+	finished=1; exit 0
 fi
 
 if [ -f "$baseline" ]; then
@@ -304,7 +322,7 @@ if [ "$mode" = report ]; then
 		for k in "${!based[@]}"; do [[ $k == *"|${RULE_NAMES[r]}|"* ]] && n=$((n + based[$k])); done
 		printf '%-14s %16s  %6s\n' "${RULE_NAMES[r]}" "$n" "${ntagged_rule[r]}"
 	done
-	exit 0
+	finished=1; exit 0
 fi
 
 # -------------------------------------------------------------------------------------------------------------- verdict
@@ -336,6 +354,6 @@ function, or keep the write and say why on that line or the line above:
     // engine-direct: <why>, +RVA
 (+RVA is the engine function skipped on purpose, or the engine's own raw write of the same field.)
 EOF
-	exit 1
+	finished=1; exit 1
 fi
-exit 0
+finished=1; exit 0
