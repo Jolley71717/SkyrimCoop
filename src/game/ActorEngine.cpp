@@ -201,7 +201,7 @@ namespace ActorEngine
 			a_body.snap = snap;
 			a_body.snapAt = now;
 			const auto count = ++snaps;
-			if (count <= 20) {
+			if (++a_body.said <= 20) {  // of each: a count of all would fall silent in a long session, and a lane reads this line
 				logs::info("Engine: {:08X} put on its path ({}; {:.0f} u off, {:.0f} up or down; {} so far)", id, EngineDrive::Name(snap),
 					(a_target.position - found).LengthXY(), std::abs(a_target.position.z - found.z), count);
 			}
@@ -209,7 +209,7 @@ namespace ActorEngine
 			worst = off;
 		}
 		table.Set(a_actor, id, a_target, now);
-		a_body = { .controller = controller, .space = a_space, .moved = true, .asideSince = a_body.asideSince, .snap = a_body.snap, .snapAt = a_body.snapAt };
+		a_body = { .controller = controller, .space = a_space, .moved = true, .asideSince = a_body.asideSince, .snap = a_body.snap, .snapAt = a_body.snapAt, .said = a_body.said };
 		return true;
 	}
 
@@ -217,7 +217,7 @@ namespace ActorEngine
 	{
 		if (a_body.moved) {
 			table.Erase(a_actor);
-			a_body = {};
+			a_body = { .said = a_body.said };
 		}
 	}
 

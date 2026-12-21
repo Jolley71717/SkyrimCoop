@@ -74,9 +74,9 @@ TEST("gait: sprinting, sneaking and a jump each start and end with their own eve
 
 	// From one to the other: the sprint's stop goes before the sneak (the game refuses it to one that sneaks), its start after.
 	step = Gait::Next({ .moving = true, .sprinting = true }, Moving(100.0f, Protocol::kSneaking), false);
-	CHECK(step.events == std::vector<std::string_view>{ "SprintStop", "SneakStart" });
+	CHECK((step.events == std::vector<std::string_view>{ "SprintStop", "SneakStart" }));
 	step = Gait::Next(step.shown, Moving(500.0f, Protocol::kSprinting), false);
-	CHECK(step.events == std::vector<std::string_view>{ "SneakStop", "SprintStart" });
+	CHECK((step.events == std::vector<std::string_view>{ "SneakStop", "SprintStart" }));
 
 	// A jump on the move is the directional one, a jump standing still the standing one; landing ends both.
 	const auto air = [](std::initializer_list<float> a_rises) {

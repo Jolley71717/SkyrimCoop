@@ -1,6 +1,7 @@
 # A friend jumping as it walks: its stand-in jumps by the engine (MoveActions::Jump) and falls and lands by its own
 # controller: its charState goes 0 (on the ground), 1 (jumping), 2 (in the air), 0, driver=engine in every reading of it,
-# and its graph comes out of the jump by itself soon after (inJumpState, the landing's own animation ends it). About 25 s.
+# and its graph comes out of the jump by itself soon after (inJumpState, the landing's own animation ends it).
+# A friend who falls 2000 units comes down the same way and is not hurt here. About 45 s.
 #   tools\fastlane\fastlane.ps1 jump
 # Stand outdoors on open, flat ground with 1500 units clear to the north. The bot starts 300 units east of the player
 # and jumps every 3 s as it walks north.
@@ -20,10 +21,9 @@ expect passes $COPY charState 0,1,2,0 8 driver=engine -- jumps, flies and lands 
 expect engine $COPY inJumpState == 0 2 -- and its graph is out of the jump
 expect passes $COPY charState 0,1,2,0 8 driver=engine -- the next jump the same
 expect engine $COPY inJumpState == 0 2 -- and out of it
-expect passes $COPY charState 0,1,2,0 8 driver=engine -- and the third
-expect engine $COPY inJumpState == 0 2 -- and out of it
-expect engine $COPY health == 100 -- not hurt by its landings
+expect passes $COPY inJumpState 0,1,0 8 driver=engine -- the third: its graph into a jump and out of it by itself
 expect exit bot:jumper 0 -- the bot ended well
+expect game has 'put on its path \(body;' -- the log says when one is put on its path (its first placement is)
 expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path
 need game
 wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
@@ -41,3 +41,14 @@ expect engine $COPY driver == engine 5 -- walking, the engine moves it
 expect rules $COPY body 10 -- through its jumps its body only does what the Body spec allows
 expect exit bot:rules 0 -- the bot ended well
 wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+step fall
+need game
+set SPOT 'ground 300,0 300,10' 'path=([-0-9,]+);' -- a point on the land
+bot faller --at $SPOT --fall 2000 --seconds 12 -- comes in falling from 2000 units above it, off no jump
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect passes $COPY charState 2,0 8 driver=engine -- falls and lands by its controller
+expect engine $COPY inJumpState == 0 2 -- its graph out of the fall
+expect engine $COPY health == 100 -- not hurt here: what a fall does to a friend, their own game says
+expect exit bot:faller 0
+wait until game 'Players: player [0-9]+ left' 10
