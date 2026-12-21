@@ -68,7 +68,7 @@ wait 12
 dev traps ref $BEAR
 expect reply 'look=armed state=Open' -- its walk snapped nothing here: only the friend's word does
 dev refs
-expect reply '^(?!.* triggers=([0-9]+/){8}$DROPPED/)' -- it did walk into a trap: more of its touches were kept from the scripts
+expect reply ' triggers=(?:[0-9]+/){8}(?!$DROPPED/)[0-9]+/' -- it did walk into a trap: more of its touches were kept from the scripts
 expect game none 'Traps: $BEAR .* told to the session' -- and nothing of it was told as ours
 expect exit bot:walker 0
 

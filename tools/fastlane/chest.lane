@@ -39,5 +39,5 @@ dev loot take $CHEST 1397E 1 -- our player takes the last one, as the container 
 wait until bot:looter 'loot $CHEST take 0001397E x1' 10 -- the friend hears it
 dev loot inv $CHEST
 expect reply '0000000F:25:' -- the gold is still in it
-expect reply '^(?!.*0001397E)' -- and no dagger
+expect reply '^ref=$CHEST items=(?!.*0001397E)' -- and no dagger
 expect exit bot:looter 0

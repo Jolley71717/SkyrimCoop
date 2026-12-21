@@ -16,6 +16,7 @@ dev console player.moveto 0004E2B9
 wait 4
 dev console player.moveto 0004E2B9 -- set-up: to the keyhole, again: right after a load the first may be undone
 wait 6
+set DOOR 'traps ref 0004E2B9' 'ref=([0-9A-F]{8})' -- the keyhole
 set CELL 'where' 'cell=([0-9A-Fa-f]+)'
 set WS 'where' 'world=([0-9A-Fa-f]+)'
 set X 'where' 'pos=\(([-0-9.]+),'
@@ -46,7 +47,7 @@ dev use 0004E2B9
 wait 6
 dev script 0004E2B9
 expect reply 'state=mainState .*::puzzleSolved_var=0' -- with no claw in the bag it stays shut
-expect bot:hears none 'kind 8 phase 1' -- and the friend, who heard every ring, has heard of no opened door
+expect bot:hears none 'trap $DOOR base ' -- and the friend, who heard every ring, has heard of no opened door
 
 step claw
 need game
