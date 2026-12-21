@@ -25,6 +25,8 @@ top=$(git rev-parse --show-toplevel) || die "not a git checkout"
 cd "$top" || die "can't enter $top"
 command -v perl > /dev/null || die "perl is not on the PATH"
 [ -z "$(git ls-files -u | head -n 1)" ] || die "there are unmerged files: finish the merge first"
+# what .gitattributes says of any file at all: its "*" line
+[ "$(git check-attr eol -- any-file)" = "any-file: eol: lf" ] || die ".gitattributes here does not ask for LF everywhere (* text=auto eol=lf): merge that change first"
 
 tmp=$(mktemp -d) || die "mktemp failed"
 trap 'rm -rf "$tmp"' EXIT
@@ -38,12 +40,11 @@ view() {
 
 # "i/<in the index> w/<in the folder> attr/<attributes><TAB><path>", ended by a zero byte.
 git ls-files --eol -z > "$tmp/eol" || die "git ls-files failed"
-want=0
 : > "$tmp/todo"
 : > "$tmp/stored"
 while IFS= read -r -d '' row; do
 	info=${row%%$'\t'*} path=${row#*$'\t'}
-	case $info in *eol=lf*) want=$((want + 1)) ;; *) continue ;; esac
+	case $info in *eol=lf*) ;; *) continue ;; esac
 	case $info in *w/crlf*|*w/mixed*) ;; *) continue ;; esac
 	[ -f "$path" ] && [ ! -L "$path" ] || continue
 	case $info in
@@ -52,7 +53,6 @@ while IFS= read -r -d '' row; do
 		*) printf '%s\0' "$path" >> "$tmp/todo" ;;
 	esac
 done < "$tmp/eol"
-[ "$want" -gt 0 ] || die "no tracked file here has eol=lf in .gitattributes: merge that change first"
 
 count=$(tr -cd '\0' < "$tmp/todo" | wc -c | tr -d ' ')
 rc=0
