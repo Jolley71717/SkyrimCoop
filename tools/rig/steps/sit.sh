@@ -314,7 +314,7 @@ sit_way() {
 
 # sit_npc_way <mover> <watcher> <sit|sleep|lean|work>: a person the mover runs in furniture of that kind
 # st_churn <sitter part>: its ways in and out tried so far (quicks+stalls+stands): unchanged while it is left alone
-st_churn() { echo "$(field quicks "$1")+$(field stalls "$1")+$(field stands "$1")"; }
+st_churn() { local c; c="$(field quicks "$1")+$(field stalls "$1")+$(field stands "$1")"; [[ $c =~ ^[0-9]+\+[0-9]+\+[0-9]+$ ]] && echo "$c"; return 0; }  # empty when one was not read
 # st_rounds_ok <sitter part>: its rounds within SIT_MAX_ROUNDS, and at least one once seated (a seat is a round)
 st_rounds_ok() {
 	local r; r=$(field rounds "$1")
@@ -336,7 +336,7 @@ sit_hold() {
 			st_seated_in "$part" || lost=$((lost + 1))
 		done
 		c1=$(st_churn "$part")
-		if [ "$lost" = 0 ] && [ "$c0" = "$c1" ]; then
+		if [ "$lost" = 0 ] && [ -n "$c0" ] && [ "$c0" = "$c1" ]; then
 			pass "$label: the $w's copy stays in it for ${SIT_HOLD} s, never taken out and put back" "quicks+stalls+stands $c1"
 		else
 			fail "$label: the $w's copy stays in it for ${SIT_HOLD} s, never taken out and put back" "out at $lost of $looks looks; quicks+stalls+stands $c0 -> $c1; $(echo "$part" | cut -c1-200)"
@@ -353,7 +353,7 @@ sit_hold() {
 	c0=$(st_churn "$(st_sitter_npc "$(dc "$w" sit)" "$key")")
 	sleep "$SIT_HOLD_TAIL"
 	part=$(st_sitter_npc "$(dc "$w" sit)" "$key"); c1=$(st_churn "$part")
-	if [ "$c0" = "$c1" ]; then
+	if [ -n "$c0" ] && [ "$c0" = "$c1" ]; then
 		pass "$label: the $w's copy, never put in, has its tries end (no loop in ${SIT_HOLD_TAIL} s)" "quicks+stalls+stands $c1 givenUp=$(field givenUp "$part")"
 	else
 		fail "$label: the $w's copy, never put in, has its tries end (no loop in ${SIT_HOLD_TAIL} s)" "quicks+stalls+stands $c0 -> $c1; $(echo "$part" | cut -c1-200)"
@@ -367,7 +367,7 @@ sit_up_hold() {
 	c0=$(st_churn "$(st_sitter_npc "$(dc "$w" sit)" "$key")")
 	sleep "$SIT_UP_HOLD"
 	part=$(st_sitter_npc "$(dc "$w" sit)" "$key"); c1=$(st_churn "$part")
-	if [ "$c0" = "$c1" ]; then
+	if [ -n "$c0" ] && [ "$c0" = "$c1" ]; then
 		pass "$label: the $w's copy, up, is not taken out of anything again and again while its person stands (TLA+ SeatLoop F9)" "quicks+stalls+stands $c1"
 	else
 		fail "$label: the $w's copy, up, is not taken out of anything again and again while its person stands (TLA+ SeatLoop F9)" "quicks+stalls+stands $c0 -> $c1 in ${SIT_UP_HOLD} s; $(echo "$part" | cut -c1-200)"
@@ -411,7 +411,7 @@ sit_npc_way() {
 		fail "$label: the $w's copy of the person is in its copy of the furniture (seated=1 inWanted=1)" "$(st_sitter_npc "$(dc "$w" sit)" "$key" | cut -c1-220); $(st_counts "$(dc "$w" sit)")"
 	fi
 	part=$(st_sitter_npc "$(dc "$w" sit)" "$key")
-	if [ "$(field found "$part")" = "$furn" ]; then
+	if [ -n "$furn" ] && [ "$(field found "$part")" = "$furn" ]; then
 		pass "$label: the $w puts it in the same furniture ($furn)" "kind=$(field kind "$part") seatedBy=$(field seatedBy "$part")"
 	else
 		fail "$label: the $w puts it in the same furniture ($furn)" "found=$(field found "$part") lacked=$(field lacked "$part")"

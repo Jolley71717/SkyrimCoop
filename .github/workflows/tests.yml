@@ -134,6 +134,16 @@ jobs:
           bash tools/lint-engine-direct.sh --selftest
           bash tools/lint-engine-direct.sh --all
 
+      # AGENTS.md, "Checks that can fail": a check of the rig or of a lane that would pass when nothing happened or nothing
+      # was read. The lint and its own tests, then every lane read by the runner, which refuses such a check (and a lane
+      # with each kind of it, which it must refuse).
+      - name: Checks that pass on nothing
+        if: success() || failure()
+        run: |
+          bash tools/lint-checks.sh --selftest
+          bash tools/lint-checks.sh
+          pwsh -NoProfile -File tools/fastlane/selftest.ps1 -ReadOnly
+
       - name: Summary
         if: always()
         run: |

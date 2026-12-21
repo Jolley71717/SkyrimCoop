@@ -479,7 +479,7 @@ step_npccombat() {
 	section "npccombat: hits, both games"
 	for w in host vm; do
 		s=$(dc $w npcs)
-		expect_zero "$w: no hit on a copy lost (never answered)" "$(field hitsLost "$s")"
+		expect_none_of "$w: no hit on a copy lost (never answered)" "$(field hitsLost "$s")" "$(field hitsSent "$s")" "hits on copies sent"
 		say "npccombat: $w: hits sent $(field hitsSent "$s"), applied $(field hitsApplied "$s"), refused $(field hitsRefused "$s"); friends' hits in $(field hitsIn "$s"), applied $(field hitsInApplied "$s"); set back $(field givenBack "$s") down / $(field takenBack "$s") up; deaths sent $(field deathsSent "$s"), heard $(field deathsIn "$s"); copies killed $(field copyKills "$s"), raised $(field revived "$s"), killed as they loaded $(field killsOnLoad "$s")"
 	done
 	npccombat_rejoin

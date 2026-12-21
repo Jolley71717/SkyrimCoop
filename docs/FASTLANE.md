@@ -33,8 +33,34 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
    one the game said hello with (its log's `Session: said hello (N plugins, load order XXXXXXXX)`): the server takes
    the first player's load order. At the end it sends `session leave`.
 
-With no game up (or `-NoGame`) every line that needs the game is SKIP, and the summary says so. With no game the
+With no game up (or `-NoGame`) every line that needs the game is SKIP, and the summary says PARTIAL. With no game the
 player's place is Riverwood's bridge in Tamriel.
+
+Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
+nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass.
+
+## Checks that cannot pass on nothing
+
+"No error in the log" and "it is over" are true too when the bot never came, the log was not read or the thing never
+happened. So such a check stands on a check before it that saw the thing. The runner reads the lane for this before it
+starts anything (`tools/fastlane/proof.ps1`, also with `-Check`) and refuses it, exit 2, when:
+
+- a `none`, or a `count` that 0 lines satisfy, has no `wait until`, `has` or (for the game's log) engine check of the
+  same source before it in its step;
+- a field is wanted 0, `none` or `false` (or a reply's `field=0`) and no line of the lane wants that field to be
+  something. Wait for `sit == 3` first, then for `sit == 0`. For what must never be so, begin the label with `never` or
+  `not`, after another check of the same ref in the step;
+- a `!=` has no check of the same ref before it in its step: it holds for any other value;
+- a regex matches an empty line, a `$NAME` is set by no line, or the lane checks nothing;
+- a `none` of a lane of this repository looks for words no source file says: the line it watches for was renamed.
+
+As it runs, a check whose proof failed is a FAIL ("nothing to judge"), not a PASS. So are: a field that is not there, for
+any operator; a `none` on the log of a game or a server that is gone; a dev command answered `error` (unless the next
+line is `expect reply`), which also stops the step; `expect smooth` on a stand-in that goes away, hardly moves or is read
+fewer than 5 times a second; a game or a server that is down at the end. A PASS prints the line or value it judged.
+
+What it cannot see is whether the words are the right ones: show a new check failing, on the old plugin or with the
+bot's flag left out, before it counts.
 
 ## What Skyrim's runner sends
 
