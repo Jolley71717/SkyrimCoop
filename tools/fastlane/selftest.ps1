@@ -274,6 +274,23 @@ expect engine `$COPY charState == 5 1 -- never swims
 "@
 	Test-Case 'an engine field that never comes: FAIL, exit 1' @($engineFail) 1 @('FAIL.*never swims', 'charState=0')
 
+	# has, none and count see a later step's lines (they once saw none after the first step, so every none passed).
+	$window = Write-Lane 'window' @"
+title a later step's log lines are seen, the step before's are not
+step one
+need game
+dev 'fake log Early: a line of the first step'
+step two
+need game
+dev 'fake log Late: a line of the second step'
+wait 1
+expect game has 'Late: ' -- has sees it
+expect game count 'Late: ' == 1 -- count sees it once
+expect game none 'Early: ' -- the first step's is outside
+expect game none 'Late: ' -- none sees it
+"@
+	Test-Case 'has, none and count in a later step: its own lines and no others' @($window) 1 @('PASS.*has sees it', 'PASS.*count sees it once', 'PASS.*the first step.s is outside', 'FAIL.*none sees it')
+
 	$smoothFail = Write-Lane 'smooth-fail' @"
 title a 3D that steps back is a FAIL
 step one
