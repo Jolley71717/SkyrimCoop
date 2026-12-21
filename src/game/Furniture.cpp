@@ -645,6 +645,26 @@ namespace Furniture
 				target && target.get() == best.get() ? 1 : 0);
 		}
 
+		// `sit marks <id>`: the places taken in a furniture reference, as the engine keeps them on it (its extra data
+		// ExtraUsedMarkers, which +2FF270 adds a marker's taker to and removes it from): none once it is free.
+		std::string Marks(std::string_view a_id)
+		{
+			const auto id = FormsCommand::ParseHex(a_id);
+			const auto ref = id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*id) : nullptr;
+			if (!ref || !FurnitureBase(ref)) {
+				return "usage: sit marks <furniture reference's form id>";
+			}
+			const auto  used = ref->extraList.GetByType<RE::ExtraUsedMarkers>();
+			std::string by;
+			if (used) {
+				for (const auto& marker : used->usedMarkers) {
+					const auto actor = marker.actorinMarker.get();
+					by += std::format("{}{}:{:08X}", by.empty() ? "" : ",", marker.markerID, actor ? actor->GetFormID() : 0u);
+				}
+			}
+			return std::format("marks id={:08X} markers={} taken={} by={}", *id, Markers(ref), used ? used->usedMarkers.size() : 0, by.empty() ? "-" : by);
+		}
+
 		// `sit off <id>`: an NPC this game runs gets up (set-up for the rig's NPC legs). Refused for any other actor: a
 		// stand-in or a copy follows its own game's word.
 		std::string Off(std::string_view a_id)
@@ -912,6 +932,9 @@ namespace Furniture
 				}
 			}
 			return Find(words.size() > 1 ? std::string_view{ words[1] } : std::string_view{ "any" }, radius, words.size() > 3 && words[3] == "markers");
+		}
+		if (!words.empty() && words[0] == "marks") {
+			return Marks(words.size() == 2 ? words[1] : std::string_view{});
 		}
 		if (!words.empty() && words[0] == "off") {
 			return words.size() == 2 ? Off(words[1]) : "usage: sit off <form id>";

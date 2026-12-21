@@ -62,6 +62,7 @@ namespace Furniture
 	// in within radius (default 3000) of our player, with its markers, bench type, distance and place, and whether the
 	// crosshair is on it (aimed=), for the rig; station is a work spot with a bench type (it opens a crafting menu: what a
 	// player uses with no tool); invisible marker furniture (the idle spots only NPCs use) only with `markers`.
+	// `sit marks <id>`: the places the engine has taken in that furniture (taken=, by=marker:actor); 0 when it is free.
 	// `sit off <id>`: an NPC this game runs gets up (set-up).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }
