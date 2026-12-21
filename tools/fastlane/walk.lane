@@ -120,6 +120,7 @@ wait until game 'Players: player [0-9]+ left' 10
 step unsneak
 need game
 set PATH 'ground 300,0 300,1500' 'path=([-0-9,;]+)' -- the way there over the land
+need clear 300,0 300,1500 -- nothing solid on the way
 bot unsneak --path $PATH --sneak 1 --sneak-until 8 --speed 70 --seconds 16 -- sneaks for 8 s, then walks on upright
 wait until bot:unsneak 'welcomed as player ([0-9]+)' 15
 need game
