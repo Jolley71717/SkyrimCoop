@@ -776,10 +776,10 @@ namespace StandInRules
 
 	// ---- a stand-in that fell here ----
 
-	// A stand-in deals nothing and is never hurt here (its damage nothing, essential, its health kept full and given back
-	// in the health damage hook, a ghost to weapons: "Players"), but a few paths reach its life all the same: a console's
-	// or a script's kill, a reanimating spell on its body, an essential actor's bleedout a wound began before its health
-	// came back, a scene's or a mod's knock-out. Its friend stands, so what fell here no longer shows them: it is taken out
+	// A stand-in deals nothing and is never hurt here (its damage nothing, its health kept full and given back in the
+	// health damage hook, a ghost to weapons: "Players"), but a few paths reach its life all the same: a console's or a
+	// script's kill, a reanimating spell on its body, a bleedout a wound began before its health came back, a scene's or a
+	// mod's knock-out. Its friend stands, so what fell here no longer shows them: it is taken out
 	// of the world at once (never moved by its friend's states again: a dead one would be dragged along as a body) and a
 	// new one is placed. A paired animation it is held in (Pairs.h) ends first: the pair kills or lets go of it itself.
 

@@ -2289,16 +2289,19 @@ namespace RemotePlayers
 			return std::hypot(a_a.x - a_b.x, a_a.y - a_b.y, a_a.z - a_b.z);
 		}
 
-		// What makes a stand-in deal nothing and never fall: its weapons' damage nothing (kAttackDamageMult; its spells'
-		// effects are refused by the magic target hooks), essential, its health, magicka and stamina kept full (KeepFull:
-		// its friend's game is the one that is hurt, tires and runs out of magicka; a stand-in that did would stop
+		// What makes a stand-in deal nothing: its weapons' damage nothing (kAttackDamageMult; its spells' effects are refused
+		// by the magic target hooks). What keeps it up is KeepFull and the health damage hook: its health, magicka and stamina
+		// kept full (its friend's game is the one that is hurt, tires and runs out of magicka; a stand-in that did would stop
 		// casting or power attacking while its friend goes on).
+		// Not an essential flag on the actor: the engine works that one out again from its base and its quest alias each
+		// process update and at the start of a kill (+673F30; SE +5D0E30), so one set here is gone before anything asks. Only
+		// its base's flag would hold, on a game form others share, and all it could change is a kill that takes no health (a
+		// script's, the console's) into a bleedout: either way it fell here, and another is placed (StandInRules::FallOf).
 		void Neutralise(RE::Actor* a_actor)
 		{
 			if (const auto values = a_actor->AsActorValueOwner()) {
 				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 0.0f);
 			}
-			a_actor->GetActorRuntimeData().boolFlags.set(RE::Actor::BOOL_FLAGS::kEssential);
 		}
 
 		void KeepFull(RE::Actor* a_actor)

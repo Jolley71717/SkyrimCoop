@@ -38,7 +38,6 @@ src/game/PathTo.cpp|placement|placed->SetPosition(to);
 src/game/Pickups.cpp|form-flags|a_ref->formFlags |= RE::TESObjectREFR::RecordFlags::kHarvested;
 src/game/QuestSync.cpp|form-flags|a_quest->data.flags.set(RE::QuestFlag::kFailed);
 src/game/QuestSync.cpp|raw-offset|std::memcpy(reinterpret_cast<std::byte*>(r.alias) + r.offset, r.bytes.data(), r.size);
-src/game/RemotePlayers.cpp|actor-state|a_actor->GetActorRuntimeData().boolFlags.set(RE::Actor::BOOL_FLAGS::kEssential);
 src/game/RemotePlayers.cpp|actor-state|auto& flags = state->actorState1;
 src/game/RemotePlayers.cpp|form-flags|a_form->formFlags = *flags;
 src/game/RemotePlayers.cpp|form-flags|form->formFlags = ThroughSave::Without(form->formFlags);
