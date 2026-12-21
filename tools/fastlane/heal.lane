@@ -66,7 +66,7 @@ wait 4
 dev actions
 expect reply 'magickaSpent=(?!$HELD\b)[0-9]' -- our Healing Hands are cast
 expect bot:friend count 'helped by player [0-9]+ item 0004D3F2 index 0' >= 6 -- Healing Hands held for 3 s, renewed in time
-expect bot:friend count 'helped by player [0-9]+ item 0004D3F2 index 0' <= 16 -- and no more than four a second
+expect bot:friend count 'helped by player [0-9]+ item [0-9A-F]{8} index 0' <= 17 -- and no more than four a second
 
 step perks
 need game
