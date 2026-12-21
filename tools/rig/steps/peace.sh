@@ -341,7 +341,11 @@ peace_foe() {
 	# the compiler turns the command away ("Missing parameter", clock.sh step 7) and nothing is cast. The rig cast
 	# none and failed the leg "after 1 hit(s)": with no cast sent the wolf had no reason to turn, a rig fault alone.
 	pc_foe_counts "$g" "$o" - - "before the cast"
+	say "peace foe: the $o's damage on its copy $cid before the casts: $(dc "$o" "damage on $cid" | cut -c1-240)"
+	# The console's cast fires an aimed spell where the caster's crosshair is (+351660), whatever its target word: the
+	# striker walks to within DAMAGE_CAST_REACH of the copy and aims at it first, as damage.sh's casts (dm_near), each cast
 	for ((i = 1; i <= PEACE_FOE_CASTS; i++)); do
+		if declare -F dm_near >/dev/null; then DM_LOOK=aim dm_near "$o" "$cid" "${DAMAGE_CAST_REACH:-300}"; say "peace foe: the $o's aim before cast $i: $(cut -c1-160 <<<"${DM_AIM:-}")"; fi
 		r=$(dc "$o" "console player.cast $PEACE_FIREBOLT $cid instant")
 		[ "$r" = ran ] || { rig_fault input "$label: the $o's player casts Firebolt at its copy $cid (console: an injected attack)" "the console refused: $r"; break; }
 		cast=$i
@@ -350,6 +354,7 @@ peace_foe() {
 	done
 	[ "$on" = 1 ] || [ "$cast" = 0 ] || { wait_until "$PEACE_WAIT" pc_on_standin "$g" "$wid" && on=1; }
 	c1=$(pc_head "$(dc "$g" peace)")
+	say "peace foe: the $o's damage on its copy $cid after the casts: $(dc "$o" "damage on $cid" | cut -c1-240)"
 	pc_foe_counts "$g" "$o" "$c0" "$c1"
 	if [ "$on" = 1 ]; then
 		pass "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1"), foeAsksLet $(field foeAsksLet "$c0") -> $(field foeAsksLet "$c1")"
