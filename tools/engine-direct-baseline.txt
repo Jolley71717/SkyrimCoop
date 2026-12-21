@@ -4,7 +4,6 @@
 src/game/Bodies.cpp|placement|actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
 src/game/Bodies.cpp|placement|actor->SetPosition(RE::NiPoint3{ from.x, from.y, from.z }, true);
 src/game/Bodies.cpp|placement|actor->SetPosition(RE::NiPoint3{ there.x, there.y, there.z }, true);
-src/game/Conversations.cpp|engine-list|manager->subtitles.push_back(std::move(entry));
 src/game/Conversations.cpp|placement|handle.SetPosition(a_speaker->GetPosition());
 src/game/Downed.cpp|actor-state|auto& flags = a_player->GetActorRuntimeData().boolFlags;
 src/game/Downed.cpp|actor-state|auto& flags = a_player->GetActorRuntimeData().boolFlags;
