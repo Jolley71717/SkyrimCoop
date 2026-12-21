@@ -101,6 +101,7 @@ $current = 'the start'; $why = ''; $left = @(); $wolves = @()
 $warnings = @{}; $serverChild = $null; $serverUp = $false
 $friends = New-Object System.Collections.Generic.List[object]
 $quiet = New-Object System.Collections.Generic.List[object]
+$unfreed = @{ Last = 0; Most = 0; Freed = 0 }  # deleted stand-ins the game has not freed yet
 $saved = New-Object System.Collections.Generic.List[object]
 
 function Test-Game { if ($game.HasExited) { Stop-Soak "the game ended by itself (exit code $($game.ExitCode)) during $current`: a crash" } }
@@ -192,6 +193,9 @@ function Take-Sample([bool]$isQuiet = $false) {
 		FrameMs = $(if ($frames.Ticks) { $frames.Ms / $frames.Ticks } else { 0.0 }); WorstMs = $frames.Worst; ServerMB = 0.0; Books = ''
 	}
 	if ($serverUp -and $Plant -ne 'server') { $serverChild.Process.Refresh(); $s.ServerMB = $serverChild.Process.PrivateMemorySize64 / 1MB; $s.Books = Get-Books }
+	$waiting = (Get-Leaving $copies).Waiting
+	if ($waiting -lt $unfreed.Last) { $unfreed.Freed += $unfreed.Last - $waiting }
+	$unfreed.Last = $waiting; $unfreed.Most = [Math]::Max($unfreed.Most, $waiting)
 	Add-Content $sampleLog ('{0:0},{1},{2},{3:0.0},{4:0.0},{5},{6},{7:0.00},{8:0.0},{9:0.00},{10},{11}' -f $s.Second, [int]$isQuiet, $friends.Count, $s.PrivateMB, $s.WorkingMB, $s.Handles, $game.Threads.Count, $s.FrameMs, $s.WorstMs, $s.ServerMB, (Field $copies 'standins'), (Field $copies 'leaving')) -Encoding ascii
 	$frames.Ms = 0.0; $frames.Ticks = 0L; $frames.Worst = 0.0
 	Reset-Frame
@@ -306,7 +310,7 @@ function Number([string]$text, [string]$name) { $v = Field $text $name; if ($v -
 function Parts([string]$text) { return @($text -split ' \| ') }
 function Part([string]$text, [string]$first) { foreach ($p in (Parts $text)) { if ($p.StartsWith($first)) { return $p } }; return '' }
 function Get-Npcs {
-	foreach ($part in (Parts (Look 'npcs'))) {
+	foreach ($part in (Parts (Look 'npcs list'))) {
 		if ($part -match '^([0-9A-F]{8})(?: spawner=(\d+))? local=([0-9A-F]{8}) owner=(\d+) role=(\w+) kind=(\S+) at=(\S+) dead=(\d) child=(\d) weapon=\d combat=(\d)') {
 			[pscustomobject]@{ Id = $Matches[1]; Spawner = $Matches[2]; Local = $Matches[3]; Role = $Matches[5]; Dead = $Matches[8]; Combat = $Matches[10] }
 		}
@@ -319,6 +323,14 @@ function Get-Horse {
 	if (Pump 15 { (Field (Look "describe $horse") '3d') -eq '1' }) { return $horse }
 	return ''
 }
+# A rider mounts from beside its horse, standing.
+function Set-AtHorse($f, [string]$horse) {
+	[void](Pump 3)  # it was just brought: the engine sets it down beside the player
+	if ((Look "describe $horse") -notmatch ' pos=\(([-0-9.]+),([-0-9.]+),([-0-9.]+)\)') { return }
+	Tell $f 'stand'
+	Tell $f "at $([double]$Matches[1] + 80) $($Matches[2]) $($Matches[3])"
+	[void](Pump 1.5)
+}
 
 $DO = @{}
 $DO.rejoin = { param($f, $rng)
@@ -327,12 +339,14 @@ $DO.rejoin = { param($f, $rng)
 $DO.ride = { param($f, $rng)
 	$horse = Get-Horse
 	if (-not $horse) { return 'skipped' }
+	Set-AtHorse $f $horse
 	Tell $f "mount $horse"
 	if (-not (Seen 'the friend is in the saddle' (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '1' }))) { Tell $f 'dismount'; return 'missed' }
 	Confirm-Counted 'riders wanted', 'server rides'
 	[void](Pump 3)
 	$ok = Invoke-Rejoin $f 'in the saddle'
 	$ok = (Seen 'the horse has no rider left on it' (Pump 10 { (Field (Look "describe $horse") 'rider') -eq 'none' })) -and $ok
+	Set-AtHorse $f $horse
 	Tell $f "mount $horse"
 	$ok = (Seen 'in the saddle again' (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '1' })) -and $ok
 	Tell $f 'dismount'
@@ -463,7 +477,7 @@ $DO.save = { param($f, $rng)
 	$ridden = ''
 	if ($rng.Next(2)) {  # a save with a friend in the saddle
 		$horse = Get-Horse
-		if ($horse) { Tell $f "mount $horse"; if (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '1' }) { $ridden = ', a friend in the saddle' } }
+		if ($horse) { Set-AtHorse $f $horse; Tell $f "mount $horse"; if (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '1' }) { $ridden = ', a friend in the saddle' } }
 	}
 	$name = "SCSoak_${Seed}_$($saved.Count + 1)"; $file = Join-Path $Saves "$name.ess"
 	$mark = Get-Mark
@@ -583,7 +597,7 @@ $DO.burst = { param($f, $rng)
 }
 $DO.session = { param($f, $rng)
 	[void](Ask-Deed 'session leave')
-	$ok = Seen 'our game left: no friend is left in its world' (Pump 20 { $s = Look 'standins'; (Field $s 'standins') -eq '0' -and (Field $s 'leaving') -eq '0' -and (Field (Look 'strays') 'strays') -eq '0' })
+	$ok = Seen 'our game left: no friend is left in its world' (Pump 20 { $s = Look 'standins'; (Field $s 'standins') -eq '0' -and (Get-Leaving $s).Disabled -eq '0' -and (Field (Look 'strays') 'strays') -eq '0' })
 	if ($ok) { Join-Session }
 	$ok = (Seen 'back in the session, all are here' (Pump 40 { Test-AllHere })) -and $ok
 	Outcome $ok
@@ -610,16 +624,23 @@ function Join-Session {
 	if ($m.Count) { $script:hash = $m[$m.Count - 1].Groups[1].Value }
 }
 
+# Stand-ins on their way out: disabled ones wait a moment to be deleted; the deleted ones, and those in a cell that is not
+# loaded, wait for the game to free them, which is judged over the run (Waiting), not at each quiet point.
+function Get-Leaving([string]$s) {
+	# its own names, as `standins` says them: leaving=N (disabled=a deleted=b held=c)
+	if ($s -match ' leaving=\d+ \(disabled=(\d+) deleted=(\d+) held=(\d+)\)') { return [pscustomobject]@{ Disabled = $Matches[1]; Waiting = [int]$Matches[2] + [int]$Matches[3] } }
+	return [pscustomobject]@{ Disabled = ''; Waiting = -1 }
+}
 # What must be back at nothing once the friends are gone, as the game and the server count it now.
 function Read-Left {
 	$s = Look 'standins'; $r = Look 'refs'; $l = Look 'loot'; $d = Look 'drops'; $shots = Look 'shots'; $b = Get-Books
 	$have = @{
-		'stand-ins' = (Field $s 'standins'); 'stand-ins leaving' = (Field $s 'leaving'); 'players known' = (Field $s 'players'); 'stand-ins in unloaded cells' = (Field $s 'detachedNow')
+		'stand-ins' = (Field $s 'standins'); 'stand-ins leaving' = (Get-Leaving $s).Disabled; 'players known' = (Field $s 'players')
 		'strays' = (Field (Look 'strays') 'strays'); 'refs pending' = (Field $r 'pending'); 'refs outstanding' = (Field $r 'outstanding')
 		'loot out' = (Field $l 'out'); 'loot waiting' = (Field $l 'waiting'); 'loot again' = (Field $l 'again')
 		'drops lying' = (Field $d 'lying'); 'drops copies' = (Field $d 'copies'); 'drops pending' = (Field $d 'pending'); 'drops unconfirmed' = (Field $d 'unconfirmed')
 		'arrows flying' = (Field (Part $shots 'flying') 'live'); 'shots queued' = (Field (Part $shots 'theirs') 'queued')
-		'npc copies' = "$(@(Get-Npcs | Where-Object { $_.Role -eq 'copy' }).Count)"; 'riders wanted' = "$([regex]::Matches((Look 'ride'), ' \| rider ').Count)"
+		'npc copies' = (Field (Look 'npcs') 'shown'); 'riders wanted' = "$([regex]::Matches((Look 'ride'), ' \| rider ').Count)"
 	}
 	if ($serverUp) {
 		$have['server players'] = "$([int](Number $b 'players') - 1)"
@@ -816,6 +837,8 @@ $blind = @($shouldCount.Keys | Where-Object { -not $counted[$_] } | Sort-Object)
 if ($blind.Count) { Fault "never counted above 0 while there was something to count, so their 0 at the quiet points proves nothing: $($blind -join ', ')" }
 Note "back at 0 after having been above it: $(@($counted.Keys | Sort-Object) -join ', ')"
 Note "seed $Seed; $($quiet.Count) quiet points; $botsMade friends came; worst frame outside loads $([int]$worst.Ms) ms ($($worst.At))"
+Note "deleted stand-ins the game had not freed yet: $($unfreed.Most) at most; $($unfreed.Freed) freed, $($saved.Count) saves loaded"
+if ($saved.Count -and $unfreed.Most -gt 0 -and $unfreed.Freed -eq 0) { Fault "$($unfreed.Most) deleted stand-ins and the game freed none, even with $($saved.Count) loads: something holds them" }
 if ($quiet.Count) {
 	$t = [double[]]@($quiet | ForEach-Object { $_.Second / 60 })
 	$checks = @(

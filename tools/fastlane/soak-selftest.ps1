@@ -84,7 +84,7 @@ public class FakeSoakGame
 		}
 	}
 
-	long tickLost;
+	long tickLost, freed;
 	// The planted faults that come by themselves, once the first friends have been in.
 	void Plant()
 	{
@@ -147,7 +147,9 @@ public class FakeSoakGame
 		int count; bool isHere; string leaving;
 		lock (here) { count = here.Count + stuck.Count; isHere = w.Length == 3 && here.Contains(w[2]); }
 		if (plant == "blind") count = 0;
-		leaving = plant == "renamed" ? "going=0" : "leaving=0";
+		// marked for deletion and not freed: a load frees them, unless that is what is planted
+		var graves = Math.Max(0, joins - freed);
+		leaving = (plant == "renamed" ? "going=" : "leaving=") + graves + " (disabled=0 deleted=" + graves + " held=0)";
 		switch (w[0]) {
 		case "status": return "skyrimcoop protocol=46 ticks=" + (plant == "frozen" ? 5 : Ticks - tickLost) + " frameHook=on offThread=0 postedMost=1";
 		case "where": return "cell=00009732 world=0000003C pos=(1000,2000,-50) heading=0 menus=HUD_Menu";
@@ -162,13 +164,13 @@ public class FakeSoakGame
 			bot.BeginOutputReadLine();
 			Log("I", "Session: said hello (3 plugins, load order 1234ABCD)");
 			return "joining role=friend connection=connecting";
-		case "standins": return "players=" + count + " standins=" + count + " " + leaving + " (disabled=0 deleted=0 held=0) lost=0 detachedNow=0 detachedBack=0";
+		case "standins": return "players=" + count + " standins=" + count + " " + leaving + " lost=0 detachedNow=0 detachedBack=0";
 		case "strays": return "strays=0 standins=" + count + " held=0 presetActors=" + count;
 		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
 		case "loot": return "installed=1 out=0 waiting=0 again=0 sent=0";
 		case "drops": return "installed=1 lying=0 copies=0 pending=0 reported=0 unconfirmed=0";
 		case "shots": return "shots active=1 | ours seen=0 | theirs in=0 launched=0 queued=0 | flying live=0";
-		case "npcs": return "npcs=0";
+		case "npcs": return w.Length == 1 ? "active=1 loaded=0 run=0 copies=0 shown=0 spawnCopies=0" : "npcs=0";
 		case "ride": return "ours on=0 mount=none | rides sent=0";
 		case "ground": return "path=1000,2200,-50;1200,2400,-50 points=2";
 		case "describe": return isHere ? "what=standin found=1 id=FF000801 3d=1" : "what=standin found=0";
@@ -182,7 +184,7 @@ public class FakeSoakGame
 				File.WriteAllBytes(Path.Combine(saves, w[2] + ".ess"), new byte[500000 + (plant == "saves" ? saveCount * 2000000 : saveCount * 100)]);
 				Log("I", "Save: saving \"" + w[2] + "\"");
 			}
-			if (w[1] == "load") { Log("I", "Load: about to load \"" + w[2] + "\""); Thread.Sleep(1500); Log("I", "Load: done"); }
+			if (w[1] == "load") { Log("I", "Load: about to load \"" + w[2] + "\""); Thread.Sleep(1500); Log("I", "Load: done"); if (plant != "unfreed") freed = joins; }
 			if (w[1] == "set") hour = w[4] + ".010";
 			return "ran";
 		}
@@ -265,7 +267,7 @@ function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only
 }
 if (-not $Quick) {
 	try {
-		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'back at 0 after having been above it: .*server players, stand-ins', 'private memory \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
+		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'deleted stand-ins the game had not freed yet: [1-9]\d* at most; [1-9]\d* freed', 'back at 0 after having been above it: .*server players, stand-ins', 'private memory \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
 		Test-Run 'a planted leak of memory: FAIL' 'leak' 3.5 'rejoin,weather' 1 @('FAIL  private memory')
 		Test-Run 'a planted leak of handles: FAIL' 'handles' 3.5 'rejoin,weather' 1 @('FAIL  handles')
 		Test-Run 'a planted stall: the run ends, naming the frame' 'stall' 2 'rejoin,weather' 1 @('a frame of 1[0-9]{3} ms', 'the last actions')
@@ -286,6 +288,7 @@ if (-not $Quick) {
 		Test-Run 'a log in another shape: FAIL, not "no red lines"' 'mute' 1 'rejoin' 1 @('gained no line it could read') 1
 		Test-Run 'a tick count that stands still: FAIL, not "no long frame"' 'frozen' 1 'rejoin' 1 @('counted no frame') 1
 		Test-Run 'copies never counted, even with friends in: FAIL, not "none left behind"' 'blind' 0.3 'rejoin' 1 @('never counted above 0.*stand-ins') 1
+		Test-Run 'deleted copies no load frees: FAIL' 'unfreed' 1 'rejoin,save' 1 @('deleted stand-ins and the game freed none') 2
 		Test-Run 'saves that grow: FAIL' 'saves' 1.5 'save' 1 @('FAIL  save size') 3
 	} finally { Remove-Item -Recurse -Force $base -ErrorAction SilentlyContinue }
 }
