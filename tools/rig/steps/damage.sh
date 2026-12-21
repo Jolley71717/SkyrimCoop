@@ -395,6 +395,10 @@ _dm_reach() {
 	local e s; e=$(dc "$1" effects); s=$(dc "$1" shots)
 	echo "heldBack=$(field heldBack "$e") both=$(field both "$e") seen=$(field seen "$s")"
 }
+# _dm_applied <runner>: its npcs hitsInApplied= (the friends' hits on NPCs it runs, taken off their health). When the
+# striker's `damage on` row stays while its hits reach the runner (gate030z: hits 9-12 on 001066DF applied there, its
+# row said "nothing"), the leg is judged by this line instead.
+_dm_applied() { field hitsInApplied "$(dc "$1" npcs)"; }
 # dm_kind <runner> <NPC> <hitter> <copy> <kind> <label>: one kind, done and judged
 dm_kind() {
 	local runner=$1 rid=$2 hitter=$3 wid=$4 kind=$5 label="$6: $5" by u0 w0 w1 o0 h0 h1 rmax wmax taken others lost said
@@ -403,10 +407,13 @@ dm_kind() {
 	dc "$runner" "console $rid.restoreav health $COMBAT_RESTORE" >/dev/null
 	wait_until "$NPC_WAIT" _dm_same "$runner" "$rid" "$hitter" "$wid" || say "$label: the two games' health of the NPC differ before it ($(_combat_hp "$runner" "$rid") / $(_combat_hp "$hitter" "$wid"))"
 	u0=$(_dm_us "$hitter" "$wid"); w0=$(_dm_us "$hitter" "$wid" "$by"); o0=$(dm_others "$(_dm_on "$runner" "$rid")"); h0=$(_combat_hp "$runner" "$rid")
-	local e0; e0=$(_dm_reach "$hitter")
+	local e0 a0 a1; e0=$(_dm_reach "$hitter"); a0=$(_dm_applied "$runner")
 	dm_do "$hitter" "$wid" "$kind" "$label" || return
 	if ! wait_until "$DAMAGE_WAIT" _dm_up "$hitter" "$wid" "$by" "$w0"; then
-		if _dm_up "$hitter" "$wid" "[a-z]+" "$u0"; then
+		a1=$(_dm_applied "$runner")
+		if is_num "$a0" && is_num "$a1" && [ "$a1" -gt "$a0" ]; then
+			pass "$label: it takes health of the NPC (judged by its runner)" "the $runner's hitsInApplied $a0 -> $a1; the $hitter's damage row of $wid stayed ($(_dm_on "$hitter" "$wid" | cut -c1-120))"
+		elif _dm_up "$hitter" "$wid" "[a-z]+" "$u0"; then
 			fail "$label: it takes health of the copy as our player's ($by)" "only another way: $(_dm_on "$hitter" "$wid" | cut -c1-200)"
 		else
 			rig_fault input "$label: it reaches the copy" "nothing of our player's took health of $wid: $(_dm_on "$hitter" "$wid" | cut -c1-160); aim: $(_dm_scene "$hitter" "$wid"); ours put on copies and launched, before -> after: $e0 -> $(_dm_reach "$hitter")"
@@ -551,12 +558,12 @@ dm_burn_kill() {
 	# Held as long as the flames leg holds it (DAMAGE_HOLD). A stream that never took any health of the copy (our player's
 	# points on it unchanged) is the aim's, as in the flames leg: the f6 run's host held it 1 s three times and the VM's
 	# copy showed no new point of ours (us.lasting 581.2 before and after), so its NPC lived at 0.100.
-	local u0; u0=$(_dm_us "$hitter" "$wid")
+	local u0 a0; u0=$(_dm_us "$hitter" "$wid"); a0=$(_dm_applied "$runner")
 	for i in 1 2 3; do
 		dm_near "$hitter" "$wid"; dm_clear_line "$hitter" "$wid"; act_press "$hitter" "trigger r 1 $DAMAGE_HOLD"
 		wait_until 4 _combat_dead "$runner" "$rid" 1 && break
 	done
-	if ! _combat_dead "$runner" "$rid" 1 && ! dm_rose "$u0" "$(_dm_us "$hitter" "$wid")"; then
+	if ! _combat_dead "$runner" "$rid" 1 && ! dm_rose "$u0" "$(_dm_us "$hitter" "$wid")" && ! { is_num "$a0" && [ "$(_dm_applied "$runner")" -gt "$a0" ] 2>/dev/null; }; then
 		rig_fault input "$label: the burn reaches the copy" "nothing of our player's took health of $wid: $(_dm_on "$hitter" "$wid" | cut -c1-160); aim: $(_dm_scene "$hitter" "$wid")"; return
 	fi
 	if ! _combat_dead "$runner" "$rid" 1; then
