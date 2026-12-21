@@ -56,7 +56,10 @@ TRAPS_CELLS=${TRAPS_CELLS:-"WarehouseTraps EmbershardMine01 Avanchnzel03"}      
 TRAPS_BEAR_CELLS=${TRAPS_BEAR_CELLS:-"WarehouseTraps HonningbrewMeadery02 Irkngthand02"}  # ... for an open bear trap
 TRAPS_GEM_CELLS=${TRAPS_GEM_CELLS:-"WarehouseTraps HobsFallCave01 Valthume02"}           # ... for a soul gem in its trap
 TRAPS_WAIT=${TRAPS_WAIT:-20}      # s: a word is told, passed on and made (four batches a second, read four times a second)
-TRAPS_RADIUS=${TRAPS_RADIUS:-900}   # how far the walker looks for a trap: walks of 193-626 u reached theirs, every one of 1068 u or more stuck (gate030 runs); a cell with none so near gives way to the next
+TRAPS_RADIUS=${TRAPS_RADIUS:-4000}  # how far the walker looks for a trap
+TRAPS_WALK_MAX=${TRAPS_WALK_MAX:-900}  # u: a trap farther than this is reached by a console placement first (walks of 193-626 u reached
+                                       # theirs; every one of 1068 u or more stuck on the cells' walls, gate030 runs)
+TRAPS_PLACE_SHORT=${TRAPS_PLACE_SHORT:-300}  # u: ... that far short of it, on the line from the player, at its height
 TRAPS_FIND_WAIT=${TRAPS_FIND_WAIT:-15}  # s at most: after a coc, each game asked again each second for a trap both worlds hold
 TRAPS_PAST=${TRAPS_PAST:-250}       # u: how far past a tripwire the walker walks on (its trigger is a few units across)
 TRAPS_APPROACH=${TRAPS_APPROACH:-250}  # u: how near a one-shot trap the walker comes before it walks on through it
@@ -167,6 +170,17 @@ tr_dist() { field dist "$(tr_ref "$1" "$2")"; }
 # tr_approach <who> <ref> <near>: that game's player walks up to the trap, to within near (walk_up, as pickups': walkto,
 # real movement, with a side step round what stops it); 1 and a RIG when it could not
 tr_approach() {
+	local d p t to z
+	d=$(tr_dist "$1" "$2"); d=${d%.*}
+	if is_num "$d" && [ "$d" -gt "$TRAPS_WALK_MAX" ]; then
+		p=$(tr_pos "$(dc "$1" where)"); t=$(tr_ref "$1" "$2"); z=$(field z "$t"); z=${z%.*}
+		# shellcheck disable=SC2086
+		if is_num "$z" && to=$(tr_past $p $(tr_xy "$t") "-$TRAPS_PLACE_SHORT"); then
+			dc "$1" "console player.setpos x ${to% *}" >/dev/null; dc "$1" "console player.setpos y ${to#* }" >/dev/null; dc "$1" "console player.setpos z $z" >/dev/null
+			sleep 1
+			say "traps: $1: the trap $2 was $d u off (walks past $TRAPS_WALK_MAX u stick on the cell's walls): placed with the console $TRAPS_PLACE_SHORT u short of it (setpos, set-up), the rest walked: now $(tr_dist "$1" "$2") u"
+		fi
+	fi
 	walk_up "$1" "$2" "$3" tr_dist "$TRAPS_WALK" "$TRAPS_WALKS" && return 0
 	rig_fault walk "$1: walks up to $2 (within $3 u)" "it stood ${WALK_DIST:-?} u from it; the walk: ${WALK_END:-none}"
 	return 1
