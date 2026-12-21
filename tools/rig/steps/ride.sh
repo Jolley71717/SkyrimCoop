@@ -406,6 +406,13 @@ ride_npc_way() {
 		return
 	fi
 	read -r key local <<<"$pick"
+	# the pick is one snapshot: the take-over may not have landed (095527: the vm's 0001348C still the host's, owner=1
+	# local=00000000, after "takes it over: 'used'"), and a mountactor on a person the mover does not run is undone by its
+	# runner's states: both games agree the mover runs it, with a local id, before anything is brought
+	if ! [[ $local =~ ^[0-9A-F]{8}$ ]] || [ "$local" = 00000000 ] || ! ns_agree "$m" "$w" "$key" "$mid"; then
+		rig_fault state "$label: the take-over did not land: the $m runs $key with a local id, and the $w shows its copy (set-up)" "local=${local:-none}; ${NS_AGREE_LAST:-}; $(dc "$m" "npcs $key" | cut -c1-160)"
+		return
+	fi
 	found=$(dc "$w" 'ride order'); horse=$(rd_order "$found")
 	if [ -z "$horse" ] || rd_runtime "$horse"; then
 		rig_fault state "$label: a horse of the load order no one rides (set-up)" "ride order: $found"
@@ -653,7 +660,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 
 	# The NPC way, both games faked: the VM runs a person, the host is given a load-order horse with its console and
 	# runs it, the VM's console sets the person on it; the host's copy follows as the plugin would. FN_MODE: ok, noperson
-	# (the VM runs no person the host shows: the rig's), nohorse (no load-order horse: the rig's), nomount (the console's
+	# (the VM runs no person the host shows: the rig's), notaken
+	# (the VM's list has the person as the host's still: the take-over did not land, the rig's), nohorse (no load-order horse: the rig's), nomount (the console's
 	# mountactor does not seat the person: the rig's), noseat (the host's copy is never seated), kept (the host keeps
 	# running the horse), stuckon (the copy stays on after the person got off).
 	fake_npc() {
@@ -664,6 +672,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm npcs list")
 				on=$(cat "$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
 				[ "$FN_MODE" = noperson ] && echo "npcs=0" && return
+				[ "$FN_MODE" = notaken ] && echo "npcs=1 | 0001A001 local=0001A001 owner=1 role=copy kind=human at=(100,0,0) dead=0 child=0" && return
 				echo "npcs=2 | 0001A001 local=0001A001 owner=2 role=run kind=human at=(100,0,0) dead=0 child=0 | 00097E1E local=00097E1E owner=$owner role=copy kind=horse at=(50,0,0) dead=0 child=0" ;;
 			"host npcs list")
 				on=$(cat "$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
@@ -687,6 +696,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# ok: seated (1), on the load-order horse (1), the horse goes with its rider (1), off (1)
 	t "npc: all of it works" "$(fake_npc ok)" "PASS:4 "
 	t "npc: no person to ride is the rig's" "$(fake_npc noperson)" "RIG:1 "
+	t "npc: a take-over that did not land is the rig's" "$(fake_npc notaken)" "RIG:1 "
 	t "npc: no load-order horse is the rig's" "$(fake_npc nohorse)" "RIG:1 "
 	t "npc: a console mountactor that seats no one is the rig's" "$(fake_npc nomount)" "RIG:1 "
 	t "npc: a copy never seated fails" "$(fake_npc noseat)" "FAIL:1 PASS:3 "
