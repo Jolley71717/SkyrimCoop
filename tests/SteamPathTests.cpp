@@ -150,6 +150,7 @@ TEST("steam path: the vtable slots are the Steamworks SDK 1.55 headers' declarat
 	static_assert(NETWORKING_UTILS_GET_RELAY_NETWORK_STATUS == 1 && NETWORKING_UTILS_CHECK_PING_DATA_UP_TO_DATE == 7 && INIT_RELAY_MAX_AGE_SECONDS == 1e10f);
 	static_assert(USER_STATS_GET_ACHIEVEMENT_AND_UNLOCK_TIME == 9);
 	static_assert(UTILS_GET_APP_ID == 9 && UTILS_IS_OVERLAY_ENABLED == 17 && UTILS_IS_STEAM_RUNNING_ON_STEAM_DECK == 34);
+	Test::Checked();  // by the compiler
 }
 
 TEST("steam path: a vtable call reaches the slot, passes floats and many arguments, and unwraps a returned class")

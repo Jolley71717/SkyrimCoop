@@ -264,7 +264,9 @@ peace_creature() {
 	done
 	c1=$(pc_head "$(dc "$g" peace)")
 	say "peace: in $PEACE_WATCH s the wolf fought the $g's player: $onus; the target and attack checks turned away $(pc_turned "$c0") -> $(pc_turned "$c1") (attackRefused $(field attackRefused "$c0") -> $(field attackRefused "$c1")), the sweep told $(field calmed "$c0") -> $(field calmed "$c1") to stop"
-	if pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then
+	if [ "$picked" = 0 ] && pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then
+		say "$label: the wolf never went for the stand-in in $PEACE_WATCH s: whether the sweep lets its fight be is judged below, once it is made to"
+	elif pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then
 		pass "$label: the wolf, an enemy this game runs, is never told to stop fighting in $PEACE_WATCH s" "on the stand-in in $picked of $PEACE_WATCH reads, on our player: $onus; foes=$(field foes "$c1") foeAsksLet=$(field foeAsksLet "$c1")"
 	else
 		fail "$label: the wolf, an enemy this game runs, is never told to stop fighting in $PEACE_WATCH s" "calmed $(field calmed "$c0") -> $(field calmed "$c1") (on the stand-in in $picked reads; foes=$(field foes "$c1")): the sweep stopped an enemy's fight with the friend"
@@ -280,6 +282,8 @@ peace_creature() {
 		if wait_until "$PEACE_WAIT" pc_on_standin "$g" "$wid"; then
 			c3=$(pc_head "$(dc "$g" peace)")
 			pass "$label: a wolf made to fight the stand-in fights it within $PEACE_WAIT s (an enemy's fight with the friend)" "foeAsksLet $(field foeAsksLet "$c2") -> $(field foeAsksLet "$c3"), calmed $(field calmed "$c2") -> $(field calmed "$c3")"
+			if pc_same "$(field calmed "$c2")" "$(field calmed "$c3")"; then pass "$label: the sweep never told it to stop that fight" "calmed=$(field calmed "$c3")"
+			else fail "$label: the sweep never told it to stop that fight" "calmed $(field calmed "$c2") -> $(field calmed "$c3")"; fi
 		else
 			f=$(pc_find "$g" "$wid"); c3=$(pc_head "$(dc "$g" peace)")
 			if [ "$(pc_found "$f" dead)" = 1 ]; then
@@ -399,7 +403,8 @@ peace_foe() {
 	else
 		fail "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "$(pc_find "$g" "$wid"); turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1") foes=$(field foes "$c1") attackRefused=$(field attackRefused "$c1")"
 	fi
-	if pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then pass "$label: the $g's sweep never told it to stop" "calmed=$(field calmed "$c1")"
+	if [ "$on" != 1 ] && pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then say "$label: the wolf fought no stand-in after a hit: the sweep had no such fight to stop, not judged"
+	elif pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then pass "$label: the $g's sweep never told it to stop" "calmed=$(field calmed "$c1")"
 	else fail "$label: the $g's sweep never told it to stop" "calmed $(field calmed "$c0") -> $(field calmed "$c1")"; fi
 	sleep 3  # its bites, if any
 	d1=$(field dupes "$(dc "$o" playerhits)")
@@ -568,10 +573,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "fire: an actor fighting the stand-in after fails" "$(fake_peace targeted)" "FAIL:1 PASS:4 bounty=0"
 	# creature: an enemy, never told to stop (1), made to fight it and on it (1), none in the other game (1), whole (1)
 	t "creature: all of it" "$(FP_LEG=peace_creature fake_peace ok)" "PASS:4 bounty=0"
-	t "creature: an enemy that picks the stand-in is let be" "$(FP_LEG=peace_creature fake_peace picked)" "PASS:4 bounty=0"
-	t "creature: an enemy told to stop by the sweep fails" "$(FP_LEG=peace_creature fake_peace calmed)" "FAIL:1 PASS:3 bounty=0"
-	t "creature: an enemy turned away from the stand-in fails" "$(FP_LEG=peace_creature fake_peace refused)" "FAIL:1 PASS:3 bounty=0"
-	t "creature: an enemy on our player instead is a WARN" "$(FP_LEG=peace_creature fake_peace ours)" "PASS:3 WARN:1 bounty=0"
+	t "creature: an enemy that picks the stand-in is let be" "$(FP_LEG=peace_creature fake_peace picked)" "PASS:5 bounty=0"
+	t "creature: an enemy told to stop by the sweep fails" "$(FP_LEG=peace_creature fake_peace calmed)" "FAIL:1 PASS:4 bounty=0"
+	t "creature: an enemy turned away from the stand-in fails" "$(FP_LEG=peace_creature fake_peace refused)" "FAIL:2 PASS:1 bounty=0"
+	t "creature: an enemy on our player instead is a WARN" "$(FP_LEG=peace_creature fake_peace ours)" "FAIL:1 PASS:1 WARN:1 bounty=0"
 	t "creature: no wolf placed is the rig's" "$(FP_LEG=peace_creature fake_peace noplace)" "RIG:1 bounty=0"
 	t "creature: an actor fighting the other game's stand-in fails" "$(FP_LEG=peace_creature fake_peace copyfights)" "FAIL:1 PASS:3 bounty=0"
 	t "creature: a wolf killed during the watch is the rig's, not an empty PASS" "$(FP_LEG=peace_creature fake_peace wolfdead)" "RIG:1 bounty=0"
@@ -582,9 +587,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "creature: healed and taken back when no wolf came" "$(FP_SHOW_HEALTH=1 FP_LEG=peace_creature fake_peace noplace)" "RIG:1 bounty=0 health=give,heal,take"
 	# foe (the VM runs the wolf, the host's player strikes it): turns on the stand-in (1), never calmed (1), no dupes (1), whole (1)
 	t "foe: all of it" "$(FP_LEG=peace_foe fake_peace ok)" "PASS:4 bounty=0"
-	t "foe: a crosshair never on the copy is the rig's" "$(FP_LEG=peace_foe fake_peace noaim)" "PASS:3 RIG:1 bounty=0"
-	t "foe: a turn with no hit sent is a WARN (our path not exercised)" "$(FP_LEG=peace_foe fake_peace nohit)" "PASS:3 WARN:1 bounty=0"
-	t "foe: never turned on the striker fails" "$(FP_LEG=peace_foe fake_peace notturned)" "FAIL:1 PASS:3 bounty=0"
+	t "foe: a crosshair never on the copy is the rig's" "$(FP_LEG=peace_foe fake_peace noaim)" "PASS:2 RIG:1 bounty=0"
+	t "foe: a turn with no hit sent is a WARN (our path not exercised)" "$(FP_LEG=peace_foe fake_peace nohit)" "PASS:2 WARN:1 bounty=0"
+	t "foe: never turned on the striker fails" "$(FP_LEG=peace_foe fake_peace notturned)" "FAIL:1 PASS:2 bounty=0"
 	t "foe: stopped by the sweep fails" "$(FP_LEG=peace_foe fake_peace calmfoe)" "FAIL:1 PASS:3 bounty=0"
 	t "foe: a hit taken twice fails" "$(FP_LEG=peace_foe fake_peace dupes)" "FAIL:1 PASS:3 bounty=0"
 	t "foe: no copy of the wolf in the striker's game is the rig's" "$(FP_LEG=peace_foe fake_peace nocopy)" "RIG:1 bounty=0"

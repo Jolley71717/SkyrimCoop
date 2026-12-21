@@ -382,7 +382,7 @@ shots_end() {
 	local w=$1 s
 	s=$(dc "$w" shots)
 	expect_le "$w: its launches fly on their shooters' aim (worst error left after the fix)" "$(field left "$(sh_part "$s" aim)")" "$SHOTS_AIM" degrees
-	expect_zero "$w: none of its launches failed (launchFailed=)" "$(field launchFailed "$(sh_part "$s" theirs)")"
+	expect_none_of "$w: none of its launches failed (launchFailed=)" "$(field launchFailed "$(sh_part "$s" theirs)")" "$(field launched "$(sh_part "$s" theirs)")" "launches for a friend"
 	if wait_until "$SHOTS_END" sh_none_live "$w"; then
 		pass "$w: every launch it made for a friend is ended once its flight is over (live=0)" "$(sh_part "$(dc "$w" shots)" flying | cut -c1-200)"
 	else
@@ -522,7 +522,7 @@ sh_npc_cast() {
 		return 0
 	fi
 	far=$(sh_get "$w" theirs far)
-	if [ "$far" = "$far0" ]; then pass "$label: none too far from its copy to launch (far=)" "$far"; else fail "$label: none too far from its copy to launch (far=)" "$far0 -> $far: the copy stood too far from where the shot left"; fi
+	if is_num "$far0" && [ "$far" = "$far0" ]; then pass "$label: none too far from its copy to launch (far=)" "$far"; else fail "$label: none too far from its copy to launch (far=)" "$far0 -> $far: the copy stood too far from where the shot left"; fi
 	sleep 2  # its flight
 	p=$(sh_get "$w" hits onPlayer); a=$(sh_get "$w" hits againOnPlayer); read -r hp _ <<<"$(act_harm_read "$w")"
 	case "$(sh_delta "$p0" "$p")" in
