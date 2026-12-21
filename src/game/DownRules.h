@@ -445,20 +445,20 @@ namespace DownRules
 
 	// ---- a downed friend's stand-in ----
 
-	// The stand-in of a friend on the ground kneels in the bleedout idle (its graph's own event: never its life state, which
-	// would make it a stand-in that fell here, src/game/StandInRules.h) and gets up when they do. What was asked of the
-	// stand-in now there is tracked by its form id: a new stand-in (placed again, a load) is asked again. An event the
-	// graph turned away is asked again KNEEL_RETRY later, KNEEL_TRIES times at most per change.
+	// The stand-in of a friend on the ground kneels and gets up when they do, by the engine's own bleedout actions
+	// (ActionBleedoutStart and ActionBleedoutStop, which SetLifeState, +693200, does as an actor's life state enters and
+	// leaves the bleedout). Never by its life state, which would make it a stand-in that fell here
+	// (src/game/StandInRules.h). What was asked of the stand-in now there is tracked by its form id: a new stand-in (placed
+	// again, a load) is asked again. An action the engine turned away is asked again KNEEL_RETRY later, KNEEL_TRIES times at
+	// most per change.
 	inline constexpr auto        KNEEL_RETRY = 1s;
 	inline constexpr std::size_t KNEEL_TRIES = 5;
-	inline constexpr std::string_view KNEEL_START = "BleedOutStart";
-	inline constexpr std::string_view KNEEL_STOP = "BleedOutStop";
 
 	enum class Kneel : std::uint8_t
 	{
 		kNothing,
-		kStart,  // send KNEEL_START to its graph
-		kStop,   // send KNEEL_STOP
+		kStart,  // do its bleedout's start action
+		kStop,   // ... its stop action
 	};
 
 	class StandInKneel
@@ -496,7 +496,7 @@ namespace DownRules
 			return kneeling ? Kneel::kStart : Kneel::kStop;
 		}
 
-		// What the graph did with the last event asked.
+		// Whether the last action asked was done.
 		void Took(bool a_taken)
 		{
 			taken = a_taken;

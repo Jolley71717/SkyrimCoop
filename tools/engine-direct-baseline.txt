@@ -8,8 +8,6 @@ src/game/Conversations.cpp|engine-list|manager->subtitles.push_back(std::move(en
 src/game/Conversations.cpp|placement|handle.SetPosition(a_speaker->GetPosition());
 src/game/Downed.cpp|actor-state|auto& flags = a_player->GetActorRuntimeData().boolFlags;
 src/game/Downed.cpp|actor-state|auto& flags = a_player->GetActorRuntimeData().boolFlags;
-src/game/Downed.cpp|graph|a_player->NotifyAnimationGraph(RE::BSFixedString{ DownRules::KNEEL_STOP.data() });
-src/game/Downed.cpp|graph|const bool taken = standIn->NotifyAnimationGraph(RE::BSFixedString{ (start ? DownRules::KNEEL_START : DownRules::KNEEL_STOP).data() });
 src/game/DropSync.cpp|placement|ref->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, a_item.angle });
 src/game/DropSync.cpp|placement|ref->SetPosition(RE::NiPoint3{ a_item.x, a_item.y, a_item.z });
 src/game/Effects.cpp|form-flags|spell->data.flags.set(RE::SpellItem::SpellFlag::kNoAbsorb);
