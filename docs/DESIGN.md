@@ -133,6 +133,7 @@ Read in the game's code; each line holds for 1.7.104 (`+RVA`), and the frame's o
 | `scriptAnswer` | a script call's answer | job and main | the script machine runs in the job "VM update" +6E57D0 (39074) and in the main update |
 | `saving` | SKSE's word before a save, +6227F0 (35727) | main; open for some menus | asked for later, a save is made by the main update (+625B90); some menu callbacks save at once, in the menus' own update |
 | `loading`, `coSave` | SKSE's words of a load +622F30 (35728) | open | the main update, and the save manager's own thread (BGSSaveLoadManager's Thread, +62A030) both reach the load |
+| SKSE's data loaded (not counted) | `OnSKSEMessage`, kDataLoaded: our hooks are set here | not main | seen in the game's log: another thread than the tick's, before the first tick. Only settings are written here (the background setting, the new game's questions) |
 | `deathLoad` | the reload after a death, +7600F0 (40748), +624DE0 (35766) | main; the death box's as the menus | the timed reload is in the player's own update; the box's Reload is a menu's callback |
 
 "any" and "open" are what a game run answers: each hook counts the thread it ran on (`src/HookThreads.h`, `MainThread::Saw`: an atomic count that stops at 9999, so a hook that runs for each actor each frame only reads it from then on), and `status` shows them as `hooks=name:main/other/beside`, `beside` being those on another thread while our tick was running, which by the order above must be 0 for a job.

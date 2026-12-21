@@ -114,7 +114,8 @@ namespace
 
 	void RunInBackground()
 	{
-		if (!MainThread::Allowed("Config: the game's bAlwaysActive")) { return; }
+		// thread: the tick, or before the tick is set, kDataLoaded's: SKSE sends that on the thread that loads the game's data,
+		// while the main thread shows the intro. One bool of the settings, which the main menu must have before the first tick.
 		const auto setting = AlwaysActive();
 		if (!setting) {
 			return;
@@ -136,7 +137,7 @@ namespace
 	//   Survival_PlayerHasBeenPrompted  "Enable Survival Mode? Yes / No" (the bundled Survival Mode, ccQDRSSE001)
 	void NoFirstRunPrompts()
 	{
-		if (!MainThread::Allowed("Rig: the new game's questions")) { return; }
+		// thread: the tick, or before the tick is set, kDataLoaded's thread (as RunInBackground, above): one float a global
 		if (!Config::Get().devChannel) {
 			return;
 		}
