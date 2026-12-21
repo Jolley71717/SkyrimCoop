@@ -35,6 +35,6 @@ if ($Audit) {
 }
 if ($Write) {
 	$header = [MoveScan]::Header($Data)
-	[IO.File]::WriteAllText([IO.Path]::GetFullPath($Out), $header)  # ASCII, CRLF
+	[IO.File]::WriteAllText([IO.Path]::GetFullPath($Out), $header)  # ASCII, LF
 }
 [MoveScan]::Run($Data)

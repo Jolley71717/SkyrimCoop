@@ -1139,12 +1139,32 @@ namespace QuestRules
 				out.push_back({ a_quest.questId, Entry::kObjective, index, state, a_quest.current });
 			}
 		}
-		if (a_quest.completed) {
-			out.push_back({ a_quest.questId, Entry::kCompleted, 0, 0 });
-		} else if (a_quest.failed) {
+		// Failed before completed: the engine marks a failed quest both (SetFailed +3D03D0 sets 0x42), and never fails one
+		// completed, so the failed mark alone says which end it was.
+		if (a_quest.failed) {
 			out.push_back({ a_quest.questId, Entry::kFailed, 0, 0 });
+		} else if (a_quest.completed) {
+			out.push_back({ a_quest.questId, Entry::kCompleted, 0, 0 });
 		}
 		return out;
+	}
+
+	// How the session's word that a quest failed is made here.
+	enum class FailWay : std::uint8_t
+	{
+		kKept,   // it ended here already: its end stands
+		kTold,   // a friend failed it now: the engine's own SetFailed, with its "failed" notice
+		kQuiet,  // the session's past (a join, a load, a quest that waited for its start): the same marks, no notice, so a
+		         // game catching up is not told of every quest the session ever failed, one after another
+	};
+
+	// a_reporter 0 is the session's word sent again (Judge).
+	[[nodiscard]] constexpr FailWay HowToFail(bool a_completed, bool a_failed, std::uint32_t a_reporter)
+	{
+		if (a_completed || a_failed) {
+			return FailWay::kKept;
+		}
+		return a_reporter != 0 ? FailWay::kTold : FailWay::kQuiet;
 	}
 
 	// The entries of a snapshot, in the order a game behind makes them: quest by quest (by form ID), each one's stages

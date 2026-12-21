@@ -127,7 +127,7 @@ namespace QuestSync
 			std::uint64_t parked = 0;      // ... the session's past on a quest it ended and this game never started: put aside
 			std::uint64_t parkedQuests = 0;  // quests started here whose word put aside was given back to be made (Unpark)
 			std::uint64_t failedKept = 0;  // ... an objective failed this game has no command for, or a quest failed that completed here: not made
-			std::uint64_t failedMade = 0;  // ... a quest failed: made by its flag (its stages did not fail it here)
+			std::uint64_t failedMade = 0;  // ... a quest failed: made by SetFailed's steps (its stages did not fail it here)
 			std::uint64_t answered = 0;    // our entries the server answered (not news)
 			std::uint64_t busy = 0;        // ... of them busy: sent again
 			std::uint64_t refused = 0;     // ... refused or full: kept as this game's own, not offered again
@@ -1009,16 +1009,37 @@ namespace QuestSync
 
 		// A failed end: the console has no command for it (a quest fails by its stage's log entry, which `setstage` runs as
 		// it ran where it failed), so a quest the session's word has failed and whose stages did not fail here (one held
-		// far and given up, a branch this game took another way) is failed by the engine's own flag, saved as the quest's
-		// flags are (its change flag set). Never on a quest that completed here: its end was the other way.
-		bool FailHere(RE::TESQuest* a_quest)
+		// far and given up, a branch this game took another way) is failed as the stage path does it (+3E1F60): TESQuest::
+		// SetFailed marks it failed and completed, saves its flags, shows the notice and takes it off the active quests
+		// (a miscellaneous one: neither), then the player's list of quest targets drops it. The session's past is made
+		// without the notice (QuestRules::HowToFail). Never on a quest that completed here: its end was the other way.
+		// Nothing of it is said back: neither function sends a stage or start/stop event, and the poll reads the failed
+		// end, which the session's word holds already.
+		QuestRules::FailWay FailHere(RE::TESQuest* a_quest, std::uint32_t a_reporter)
 		{
-			if (a_quest->IsCompleted()) {
-				return false;
+			const auto way = QuestRules::HowToFail(a_quest->IsCompleted(), Failed(a_quest), a_reporter);
+			if (way == QuestRules::FailWay::kKept) {
+				return way;
 			}
-			a_quest->data.flags.set(RE::QuestFlag::kFailed);
-			a_quest->AddChange(RE::TESQuest::ChangeFlags::kQuestFlags);
-			return true;
+			if (way == QuestRules::FailWay::kTold) {
+				using SetFailed = void (*)(RE::TESQuest*, bool);
+				static REL::Relocation<SetFailed> setFailed{ REL::RelocationID(24469, 24988) };  // +3D03D0; SE +370020
+				setFailed(a_quest, true);
+			} else {
+				// engine-direct: SetFailed always shows its notice, not wanted for the past; its other steps, in its order, +3D03D0
+				a_quest->data.flags.set(RE::QuestFlag::kFailed, RE::QuestFlag::kCompleted);
+				a_quest->AddChange(RE::TESQuest::ChangeFlags::kQuestFlags);
+				if (a_quest->GetType() != RE::QUEST_DATA::Type::kMiscellaneous) {
+					// engine-direct: as above, +3D03D0
+					a_quest->data.flags.reset(RE::QuestFlag::kActive);
+				}
+			}
+			if (const auto player = RE::PlayerCharacter::GetSingleton()) {
+				using DropTargets = void (*)(RE::PlayerCharacter*, RE::TESQuest*);
+				static REL::Relocation<DropTargets> dropTargets{ REL::RelocationID(39440, 40516) };  // +74B6A0; SE +6A4490
+				dropTargets(player, a_quest);
+			}
+			return way;
 		}
 
 		// A game write made here asserts the main thread (MainThread::Assert: off it, logged once and counted, offmain=).
@@ -1143,8 +1164,9 @@ namespace QuestSync
 			}
 		}
 
-		// Makes one thing of the session's word here, by the game's own console command.
-		void Make(const Entry& a_entry)
+		// Makes one thing of the session's word here, by the game's own console command (a failed end: FailHere). a_reporter:
+		// who did it now, 0 for the session's past.
+		void Make(const Entry& a_entry, std::uint32_t a_reporter)
 		{
 			const auto quest = QuestOf(a_entry.questId);
 			if (!quest) {
@@ -1196,11 +1218,12 @@ namespace QuestSync
 				break;
 			case Entry::kFailed:
 				NoteThread();
-				if (FailHere(quest)) {
+				if (const auto way = FailHere(quest, a_reporter); way != QuestRules::FailWay::kKept) {
 					++counts.made;
 					++counts.failedMade;
 					lastMade = std::format("{} failed", name);
-					logs::info("Quests: failed {} here (the session's word; its stages did not fail it here)", name);
+					logs::info("Quests: failed {} here (the session's word; its stages did not fail it here; {})", name,
+						way == QuestRules::FailWay::kTold ? "with the game's notice" : "the session's past, no notice");
 					CheckLater(a_entry);
 				} else {
 					++counts.failedKept;
@@ -1834,7 +1857,7 @@ namespace QuestSync
 			}
 			switch (step->verdict) {
 			case QuestRules::Verdict::kMake:
-				Make(step->want.entry);
+				Make(step->want.entry, step->want.reporter);
 				break;
 			case QuestRules::Verdict::kHas:
 				++counts.has;
