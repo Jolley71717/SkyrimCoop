@@ -1204,6 +1204,14 @@ namespace DevCommands
 			add("inJumpState", a_actor->GetGraphVariableBool("bInJumpState", inJump) ? flag(inJump) : "none");
 			const auto state = a_actor->AsActorState();
 			add("swimming", state ? flag(state->IsSwimming()) : "none");
+			// sneaking, sprinting: the engine's own answers (ActorState's bits 9 and 8: IsSneaking, IsSprinting); isInSneak: its
+			// graph's iIsInSneak, which only the engine's SetSneaking sets (+6AEE40, ID 37951; SE +6089E0, ID 36926) with the bit
+			add("sneaking", state ? flag(state->IsSneaking()) : "none");
+			add("sprinting", state ? flag(state->IsSprinting()) : "none");
+			std::int32_t inSneak = 0;
+			add("isInSneak", a_actor->GetGraphVariableInt("iIsInSneak", inSneak) ? std::to_string(inSneak) : "none");
+			bool graphSneaks = false;
+			add("graphSneaks", a_actor->GetGraphVariableBool("IsSneaking", graphSneaks) ? flag(graphSneaks) : "none");
 			const bool loaded = a_actor->Is3DLoaded();
 			add("inWater", flag(loaded && Water::HeldByWater(a_actor)));
 			const auto at = a_actor->GetPosition();

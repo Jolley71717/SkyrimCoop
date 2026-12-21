@@ -6,7 +6,7 @@
 # Stand outdoors on open, flat ground with 2000 units clear to the north and the east (Riverwood's road toward
 # Whiterun is good, or the fields by the Whiterun stables). The bot starts 300 units east of the player and its points
 # are offsets from where the player stands (--relative 1); the engine finds the ground under it.
-title the walk, run, strafe, sprint and sneak of a friend are moved by the engine and smooth
+title the walk, run, strafe, sprint, sneak and getting up again of a friend are moved by the engine and smooth
 
 step setup
 need game
@@ -71,6 +71,7 @@ need game
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 expect engine $COPY driver == engine 5 -- sprinting, the engine moves it
+expect engine $COPY sprinting == 1 5 -- the engine has it sprinting (ActorState's bit)
 expect smooth $COPY 16 4 -- no hitch back of more than 16 units
 expect engine $COPY inJumpState == 0 -- not in a jump it did not make
 expect exit bot:sprint 0
@@ -86,8 +87,29 @@ need game
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 expect engine $COPY driver == engine 5 -- sneaking, the engine moves it
+expect engine $COPY sneaking == 1 5 -- the engine has it sneaking (ActorState's bit)
+expect engine $COPY isInSneak == 1 2 -- set by the engine's own SetSneaking (the graph's iIsInSneak)
+expect engine $COPY graphSneaks == 1 2 -- and its graph took the sneak action (the graph's IsSneaking)
 expect smooth $COPY 6 4 -- no hitch back of more than 6 units
 expect engine $COPY inJumpState == 0 -- not in a jump it did not make
 expect exit bot:sneak 0
+expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path
+wait until game 'Players: player [0-9]+ left' 10
+
+step unsneak
+need game
+set PATH 'ground 300,0 300,1500' 'path=([-0-9,;]+)' -- the way there over the land
+bot unsneak --path $PATH --sneak 1 --sneak-until 8 --speed 70 --seconds 16 -- sneaks for 8 s, then walks on upright
+wait until bot:unsneak 'welcomed as player ([0-9]+)' 15
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sneaking == 1 5 -- the engine has it sneaking
+wait until bot:unsneak 'do sneak off' 10 -- its friend gets up
+expect engine $COPY sneaking == 0 3 -- the engine has it up again (ActorState's bit)
+expect engine $COPY isInSneak == 0 2 -- by its own SetSneaking (the graph's iIsInSneak)
+expect engine $COPY graphSneaks == 0 2 -- and its graph took the action (the graph's IsSneaking)
+expect engine $COPY driver == engine -- walking on, the engine moves it
+expect exit bot:unsneak 0
 expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path
 wait until game 'Players: player [0-9]+ left' 10

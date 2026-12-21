@@ -72,6 +72,12 @@ TEST("gait: sprinting, sneaking and a jump each start and end with their own eve
 	step = Gait::Next(step.shown, Moving(300.0f), false);
 	CHECK(step.events == std::vector<std::string_view>{ "SneakStop" });
 
+	// From one to the other: the sprint's stop goes before the sneak (the game refuses it to one that sneaks), its start after.
+	step = Gait::Next({ .moving = true, .sprinting = true }, Moving(100.0f, Protocol::kSneaking), false);
+	CHECK(step.events == std::vector<std::string_view>{ "SprintStop", "SneakStart" });
+	step = Gait::Next(step.shown, Moving(500.0f, Protocol::kSprinting), false);
+	CHECK(step.events == std::vector<std::string_view>{ "SneakStop", "SprintStart" });
+
 	// A jump on the move is the directional one, a jump standing still the standing one; landing ends both.
 	const auto air = [](std::initializer_list<float> a_rises) {
 		Gait::Air out;
@@ -192,15 +198,18 @@ TEST("gait: a sneak or sprint the graph does not show is told again, three times
 	CHECK(!watch.Check(false, true, t0 + 10000ms));
 }
 
-TEST("gait: a stand-in's jump is the engine's, and its fall and landing are the engine's to show")
+TEST("gait: a stand-in's sneak, sprint and jump are the engine's actions, and its fall and landing are the engine's to show")
 {
 	CHECK(Gait::TellerOf("JumpDirectionalStart") == Gait::Teller::kJump);
 	CHECK(Gait::TellerOf("JumpStandingStart") == Gait::Teller::kJump);
 	for (const auto event : { "JumpFall", "JumpFallDirectional", "JumpLand", "JumpLandDirectional", "JumpLandEnd" }) {
 		CHECK(Gait::TellerOf(event) == Gait::Teller::kEngine);
 	}
-	CHECK(Gait::TellerOf("SneakStart") == Gait::Teller::kGraph);
-	CHECK(Gait::TellerOf("SprintStop") == Gait::Teller::kGraph);
+	CHECK(Gait::TellerOf("SneakStart") == Gait::Teller::kSneak);
+	CHECK(Gait::TellerOf("SneakStop") == Gait::Teller::kSneak);
+	CHECK(Gait::TellerOf("SprintStart") == Gait::Teller::kSprint);
+	CHECK(Gait::TellerOf("SprintStop") == Gait::Teller::kSprint);
+	CHECK(Gait::TellerOf("IdleForceDefaultState") == Gait::Teller::kGraph);
 }
 
 // ---- what else has hold of a stand-in ----
@@ -312,7 +321,7 @@ TEST("gait: the actor state's movement bits follow what is shown; never the swim
 	CHECK((bits(Moving(150.0f)) == Gait::MoveBits{ .walking = true, .forward = true }));
 	CHECK((bits(Moving(350.0f)) == Gait::MoveBits{ .running = true, .forward = true }));
 	CHECK((bits(Moving(500.0f, Protocol::kSprinting)) == Gait::MoveBits{ .sprinting = true, .forward = true }));
-	CHECK((bits(Moving(0.0f, Protocol::kSneaking)) == Gait::MoveBits{ .sneaking = true }));
+	CHECK((bits(Moving(0.0f, Protocol::kSneaking)) == Gait::MoveBits{}));  // sneaking is SetSneaking's alone
 	CHECK(bits(Moving(0.0f)) == Gait::MoveBits{});
 	// In water the walk's bits as on land: the swimming bit is the engine's (Water::SwimPlaced).
 	CHECK((bits(Moving(100.0f, Protocol::kSwimming), false) == Gait::MoveBits{ .walking = true, .forward = true }));
