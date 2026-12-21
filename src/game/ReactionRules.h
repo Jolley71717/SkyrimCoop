@@ -135,7 +135,8 @@ namespace ReactionRules
 	inline constexpr std::size_t ACTIONS = static_cast<std::size_t>(Action::kCount);
 	inline constexpr std::array<std::string_view, ACTIONS> ACTION_EVENTS{ "staggerStart", "blockHitStart", "recoilStart", "recoilLargeStart" };
 
-	// The events each action can end in, by the idles the loaded plugins list under it (EngineAction::EventsOf).
+	// The events each action can end in on the actor that shows it, by the idles the loaded plugins list under it for its
+	// behaviour file (EngineAction::EventsOf).
 	using ActionEvents = std::array<std::vector<std::string>, ACTIONS>;
 
 	// The action a reaction's event came from: one of a_events' (or the action's plain name, whatever the plugins say), the

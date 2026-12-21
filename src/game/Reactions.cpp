@@ -50,7 +50,6 @@ namespace Reactions
 		std::array<bool, KINDS> toldPlayed{};
 
 		// The engine's stagger done here (Show). Any thread.
-		ReactionRules::ActionEvents actionEvents;  // the events the engine's actions can end in: written once, by Install
 		std::atomic<std::uint64_t> byName{ 0 };    // reactions that are none of those: played by their event's name
 		std::atomic<std::uint64_t> staggers{ 0 };
 		std::atomic<std::uint64_t> staggersAlready{ 0 };
@@ -188,7 +187,9 @@ namespace Reactions
 		{
 			using Action = ReactionRules::Action;
 			using Object = RE::DEFAULT_OBJECT;
-			const auto action = ReactionRules::ActionOf(a_event, actionEvents);
+			const auto action = ReactionRules::ActionOf(a_event, { EngineAction::EventsOf(a_actor, Object::kActionStaggerStart),
+				EngineAction::EventsOf(a_actor, Object::kActionBlockHit), EngineAction::EventsOf(a_actor, Object::kActionRecoil),
+				EngineAction::EventsOf(a_actor, Object::kActionLargeRecoil) });
 			if (!action) {
 				if (a_stagger) {
 					SetStagger(a_actor, *a_stagger);
@@ -215,11 +216,6 @@ namespace Reactions
 
 	void Install()
 	{
-		using Object = RE::DEFAULT_OBJECT;
-		actionEvents = { EngineAction::EventsOf(Object::kActionStaggerStart), EngineAction::EventsOf(Object::kActionBlockHit), EngineAction::EventsOf(Object::kActionRecoil),
-			EngineAction::EventsOf(Object::kActionLargeRecoil) };
-		logs::info("Reactions: graph events of the game's actions: stagger {}, blocked hit {}, recoil {}, large recoil {}", actionEvents[0].size(), actionEvents[1].size(),
-			actionEvents[2].size(), actionEvents[3].size());
 		if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
 			events->AddEventSink<RE::TESHitEvent>(&hitSink);
 		}
@@ -425,9 +421,9 @@ namespace Reactions
 		return std::format(
 			"active={} ours: sent={} byKind={} judgedOurs={} notOurs={} notCopies={} heardDropped={} dropped={} waiting={} touching={} playedHere={} echoesSkipped={}"
 			" | theirs: in={} played={} refused={} tooSoon={} notReactions={} notRun={} notHere={} busy={}"
-			" | staggers done={} already={} cannot={} turnedAway={} events={} byName={}",
+			" | staggers done={} already={} cannot={} turnedAway={} byName={}",
 			active.load() ? 1 : 0, outbox.sent, ByKind(sentByKind), judge.ours, judge.notOurs, notCopies, judge.dropped, outbox.dropped, judge.Waiting(),
 			judge.Touching(), playedHere.load(), echoes.echoes, in, ByKind(playedByKind), refused, tooSoon, notReactions, notRun, notHere, busy, staggers.load(), staggersAlready.load(),
-			staggersCannot.load(), staggersTurnedAway.load(), actionEvents[0].size(), byName.load());
+			staggersCannot.load(), staggersTurnedAway.load(), byName.load());
 	}
 }
