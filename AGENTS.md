@@ -150,6 +150,11 @@ The rule above makes sure a call goes to the right address. These make sure it i
   `*Quick(` calls). One passes only with `// engine-direct: <why>, +RVA` on the line or the line above. The pre-commit
   hook and the Linux tests run it; the sites older than the check are in `tools/engine-direct-baseline.txt`, and a
   fix that removes one runs `tools/lint-engine-direct.sh --update-baseline`. Never add a line to the baseline by hand.
+- Which thread. A function that writes the game asks before its first write (`MainThread::Allowed`, or `MayWrite` when our
+  hook of that actor's own update calls it), or says `// thread: <why>`. Hooks run on the game's job threads: the table is
+  in docs/DESIGN.md, "Which thread a hook runs on"; a new hook gets its row, its name in `src/HookThreads.h` and
+  `MainThread::Saw`. `tools/lint-threads.sh` finds a function that asks nothing (its header says what it can't see); its
+  baseline is `tools/threads-baseline.txt`, never written by hand.
 - Action, not event. A graph event or graph variable that stands for an engine state change (sneak, sprint, jump,
   swim, stagger, bleedout, sit) goes through the engine's action (TESActionData, as `SprintAction` in
   RemotePlayers.cpp does) or its setter. A bare event is allowed only where the engine itself sends that bare event

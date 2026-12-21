@@ -1,6 +1,7 @@
 #include "game/Damage.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/Allies.h"
 #include "game/DamageRules.h"
 #include "game/EffectRules.h"
@@ -188,6 +189,7 @@ namespace Damage
 		template <std::size_t I>
 		void ModifyHook(RE::ValueModifierEffect* a_this, RE::Actor* a_actor, float a_value, RE::ActorValue a_which)
 		{
+			MainThread::Saw(MainThread::Hook::kEffectModify);
 			const auto before = now;
 			const auto base = a_this ? a_this->GetBaseObject() : nullptr;
 			const bool stream = a_this && a_this->spell && a_this->spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
@@ -268,12 +270,14 @@ namespace Damage
 
 		void CharacterHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage)
 		{
+			MainThread::Saw(MainThread::Hook::kHealth);
 			Note(a_this, a_attacker, a_damage);
 			originalCharacter(a_this, a_attacker, a_damage);
 		}
 
 		void PlayerHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage)
 		{
+			MainThread::Saw(MainThread::Hook::kHealth);
 			Note(a_this, a_attacker, a_damage);
 			originalPlayer(a_this, a_attacker, a_damage);
 		}

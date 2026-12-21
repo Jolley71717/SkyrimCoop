@@ -1,6 +1,7 @@
 #include "game/Knocks.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/Allies.h"
 #include "game/Furniture.h"
 #include "game/KnockRules.h"
@@ -176,6 +177,7 @@ namespace Knocks
 
 		void RaiseParalysis(RE::Actor* a_actor, float a_by)
 		{
+			MainThread::Assert("Knocks: paralysis raised or taken back");
 			if (const auto values = a_actor->AsActorValueOwner()) {
 				values->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kParalysis, a_by);
 			}
@@ -189,6 +191,7 @@ namespace Knocks
 		// The engine's knock: a_actor thrown away from a_push.from as hard as a_push.magnitude. False with no process.
 		bool KnockBy(RE::Actor* a_actor, const KnockRules::Push& a_push)
 		{
+			if (!MainThread::Allowed("Knocks: an actor knocked down")) { return false; }
 			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			if (!process) {
 				return false;

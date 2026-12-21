@@ -1,7 +1,6 @@
 #include "game/WorldObjects.h"
 
 #include "MainThread.h"
-
 #include "DevLine.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
@@ -324,6 +323,7 @@ namespace WorldObjects
 		{
 			static bool Thunk(RE::IAnimationGraphManagerHolder* a_this, const RE::BSFixedString& a_event)
 			{
+				MainThread::Saw(MainThread::Hook::kWorldGraph);
 				if (!a_this || making) {
 					return Original(a_this, a_event);
 				}
@@ -532,6 +532,7 @@ namespace WorldObjects
 		{
 			static RE::BSEventNotifyControl Thunk(RE::BSTEventSink<E>* a_this, const E* a_event, RE::BSTEventSource<E>* a_source)
 			{
+				MainThread::Saw(MainThread::Hook::kTrigger);
 				if (a_event && a_event->caster && a_event->target && Config::Get().shareTriggers && RemotePlayers::AnyStandIn() && RemotePlayers::IsStandInId(a_event->target->GetFormID()) &&
 					TriggerRules::DropStandInEvent(true, TriggerClassOf(a_event->caster.get()))) {
 					++triggerCounts.dropped;
@@ -592,7 +593,7 @@ namespace WorldObjects
 				++counts.same;
 				return true;
 			}
-			NoteThread("a door's lock or open state written");
+			if (!MainThread::Allowed("World: a door's lock or open state written")) { return false; }
 			if (change.locked || change.level) {
 				auto lock = ref->GetLock();
 				if (!lock && change.locked.value_or(false)) {
@@ -760,6 +761,7 @@ namespace WorldObjects
 		// A friend's lent items, given to their stand-in for its use here (taken back by Loans).
 		void Lend(RE::Actor* a_standIn, const std::vector<Protocol::LentItem>& a_items)
 		{
+			if (!MainThread::Allowed("World: an item lent to a stand-in")) { return; }
 			std::vector<Protocol::LentItem> given;
 			for (const auto& item : a_items) {
 				const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(item.base);
@@ -1022,7 +1024,7 @@ namespace WorldObjects
 						++useCounts.unloaded;
 						continue;
 					}
-					NoteThread("a friend's use's animation played");
+					if (!MainThread::Allowed("World: a friend's use's animation played")) { continue; }
 					mirror.Made(effect.ref, effect.event, a_now);  // before it is sent: a repeat racing it is held back too
 					making = true;
 					const bool taken = ref->NotifyAnimationGraph(RE::BSFixedString{ effect.event.c_str() });
@@ -1049,7 +1051,7 @@ namespace WorldObjects
 					heldForRide.emplace_back(make, a_now);
 					continue;
 				}
-				NoteThread("a friend's use's enable or disable made");
+				if (!MainThread::Allowed("World: a friend's use's enable or disable made")) { continue; }
 				if (wantDisabled) {
 					ref->Disable();
 				} else {
@@ -1620,7 +1622,7 @@ namespace WorldObjects
 			const auto actor = verdict == TriggerRules::Verdict::kOurPlayer ? static_cast<RE::TESObjectREFR*>(Player()) :
 			                   verdict == TriggerRules::Verdict::kStandIn   ? static_cast<RE::TESObjectREFR*>(standIn) :
 			                                                                  nullptr;
-			NoteThread("a friend's trigger set off");
+			if (!MainThread::Allowed("World: a friend's trigger set off")) { return; }
 			if (!actor || !SetOff(ref, actor)) {
 				++triggerCounts.refused;
 				lastTrigger = actor ? "the script machine took no event" : TriggerRules::VerdictName(verdict);
@@ -1673,7 +1675,7 @@ namespace WorldObjects
 		// here once, as it ran in the user's game. The stand-in's use is no use of our player's: it is not reported. The
 		// words on what the script moves wait until it has run (RefRules::Settle). The stand-in holds what the user held
 		// that the mechanism's scripts name (a claw, a key) while it does, so a script that checks its user finds it.
-		NoteThread("a stand-in's use of a mechanism");
+		if (!MainThread::Allowed("World: a stand-in's use of a mechanism")) { return; }
 		Lend(standIn, a_use.lent);
 		if (!ref->ActivateRef(standIn, 0, nullptr, 0, false)) {
 			++counts.usesRefused;
@@ -1699,7 +1701,7 @@ namespace WorldObjects
 	{
 		// No stand-in is in a save (RemotePlayers::BeforeSave takes them out next), nor anything lent to one: what is out
 		// is taken back now, while they are still there (what a stand-in's run handed on first, so it is not taken twice).
-		// On the main thread, while the tick may run on the task pool: the loans, the moves and the counts it touches are
+		// From SKSE's save message, by reading the main thread's (docs/DESIGN.md): the loans, the moves and the counts it touches are
 		// locked or atomic.
 		ReadLentMoves();
 		const auto out = loans.All();
@@ -1853,6 +1855,7 @@ namespace WorldObjects
 
 	std::string Use(std::string_view a_args)
 	{
+		if (!MainThread::Allowed("World: a use asked for")) { return MainThread::REFUSED; }
 		const auto id = FormsCommand::ParseHex(a_args);
 		const auto ref = id ? Find(*id) : nullptr;
 		const auto player = Player();

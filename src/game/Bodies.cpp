@@ -1,6 +1,7 @@
 #include "game/Bodies.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/ActorEngine.h"
 #include "game/BodyRules.h"
 #include "game/NpcSync.h"
@@ -293,6 +294,7 @@ namespace Bodies
 		// A copy that died here: every bone given its runner's fall.
 		bool Push(const Protocol::Body& a_fall)
 		{
+			if (!MainThread::Allowed("Bodies: a body pushed")) { return false; }
 			if (NpcSync::RunnerOf(a_fall.key) == ourId) {
 				return true;
 			}
@@ -319,6 +321,7 @@ namespace Bodies
 		// A copy dead here a moment: laid where its runner's lies, when it is far off.
 		bool Lay(const Protocol::Body& a_rest, RE::PlayerCharacter* a_player, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Bodies: a body laid")) { return false; }
 			if (NpcSync::RunnerOf(a_rest.key) == ourId) {
 				++counts.ours;
 				return true;  // ours now: our own body is the truth

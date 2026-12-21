@@ -1,5 +1,6 @@
 #include "game/FriendMarkers.h"
 
+#include "MainThread.h"
 #include "game/MarkerRules.h"
 #include "game/Party.h"
 #include "game/RemotePlayers.h"
@@ -110,6 +111,8 @@ namespace FriendMarkers
 
 		void CompassUpdate(RE::Compass* a_this)
 		{
+			MainThread::Saw(MainThread::Hook::kCompass);
+			// thread: the compass's own update, on the thread that updates the menus; the HUD's marker list is that thread's, +9385B0
 			std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;  // friend, stand-in handle
 			{
 				std::scoped_lock l{ lock };
@@ -426,6 +429,7 @@ namespace FriendMarkers
 
 		void HudAdvance(RE::IMenu* a_this, float a_interval, std::uint32_t a_time)
 		{
+			MainThread::Saw(MainThread::Hook::kHud);
 			originalHud(a_this, a_interval, a_time);
 			float      half = MarkerRules::COMPASS_HALF;
 			const auto snap = Taken(&half);
@@ -475,6 +479,7 @@ namespace FriendMarkers
 
 		void MapAdvance(RE::IMenu* a_this, float a_interval, std::uint32_t a_time)
 		{
+			MainThread::Saw(MainThread::Hook::kMap);
 			originalMap(a_this, a_interval, a_time);
 			const auto map = static_cast<RE::MapMenu*>(a_this);
 			const auto movie = map->uiMovie.get();

@@ -1,7 +1,6 @@
 #include "game/VirtualKeys.h"
 
 #include "MainThread.h"
-
 #include "Config.h"
 #include "game/GameThread.h"
 #include "game/KeysPlan.h"
@@ -89,12 +88,14 @@ namespace VirtualKeys
 
 		void KeyboardPoll(RE::BSInputDevice* a_device, float a_delta)
 		{
+			MainThread::Saw(MainThread::Hook::kInputPoll);
 			realKeyboardPoll(a_device, a_delta);
 			Safely(a_device, Device::kKeyboard, a_delta);
 		}
 
 		void MousePoll(RE::BSInputDevice* a_device, float a_delta)
 		{
+			MainThread::Saw(MainThread::Hook::kInputPoll);
 			realMousePoll(a_device, a_delta);
 			Safely(a_device, Device::kMouse, a_delta);
 		}

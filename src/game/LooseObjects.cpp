@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "MainThread.h"
 #include "game/NpcSync.h"
 #include "game/ObjectRules.h"
 #include "game/RemotePlayers.h"
@@ -179,6 +180,7 @@ namespace LooseObjects
 		template <std::size_t I>
 		void OnExplosionUpdate(RE::Explosion* a_this, float a_delta)
 		{
+			MainThread::Saw(MainThread::Hook::kExplosion);
 			const bool before = a_this && a_this->GetExplosionRuntimeData().flags.any(RE::Explosion::Flags::kForcesApplied);
 			explosionUpdates[I](a_this, a_delta);
 			Blasted(a_this, before);
@@ -613,6 +615,7 @@ namespace LooseObjects
 		// (ObjectRules::PartsAlike), its reference from its lead's part, then every part.
 		bool Write(RE::TESObjectREFR* a_ref, const Pose& a_pose, const Vec& a_velocity, bool a_moveRef = true, const std::vector<Protocol::ObjectPart>* a_parts = nullptr)
 		{
+			if (!MainThread::Allowed("Objects: an object put")) { return false; }
 			const auto bodies = a_ref ? BodiesOf(a_ref) : Bodies{};
 			if (!a_ref || bodies.count == 0 || bodies.count > Protocol::MAX_OBJECT_PARTS || !ObjectRules::Finite(a_velocity)) {
 				++counts.writeFails;
@@ -815,6 +818,7 @@ namespace LooseObjects
 		// hold (so it is pushed, picked up and activated as before), its reference where its body is.
 		void Release(RE::FormID a_id, FriendHold& a_hold)
 		{
+			MainThread::Assert("Objects: a held object let go");
 			if (!a_hold.keyframed) {
 				return;
 			}
@@ -1290,6 +1294,7 @@ namespace LooseObjects
 		// Draws each friend's hold in front of their stand-in.
 		void DrawHolds(Clock::time_point a_now, float a_dt)
 		{
+			if (!MainThread::Allowed("Objects: the held objects")) { return; }
 			for (auto it = friendHolds.begin(); it != friendHolds.end();) {
 				auto& [id, hold] = *it;
 				if (a_now - hold.heard > HOLD_STALE) {
@@ -1377,6 +1382,7 @@ namespace LooseObjects
 		// A rest heard (a friend's, or the session's word): put it, or keep it waiting.
 		bool Put(const Protocol::ObjectRest& a_rest, std::uint32_t a_sender, RE::PlayerCharacter* a_player, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Objects: a rest put")) { return false; }
 			const auto id = a_rest.key.id;
 			const Vec  restAt{ a_rest.x, a_rest.y, a_rest.z };
 			// Carried through a door in the sender's game: it rests in another cell than our copy lies in. When that is

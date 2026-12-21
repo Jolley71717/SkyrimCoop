@@ -1,5 +1,6 @@
 #include "game/SaveGuard.h"
 
+#include "MainThread.h"
 #include "game/SaveGuardRules.h"
 
 #include <atomic>
@@ -59,6 +60,7 @@ namespace SaveGuard
 		// True: let the game's load go (its last file now this character's, or kept). False: no load; the main menu.
 		bool Judge(RE::BGSSaveLoadManager* a_manager, std::string_view a_way)
 		{
+			// thread: inside the game's own reload after a death, before its load reads the name written here, +624DE0
 			judged.fetch_add(1, std::memory_order_relaxed);
 			static REL::Relocation<SetLastFn> setLast{ REL::RelocationID(34855, 35765) };  // +624D70; SE +588F20
 			const std::string last = LastName(a_manager);
@@ -111,6 +113,7 @@ namespace SaveGuard
 
 		void TimedLoad(RE::BGSSaveLoadManager* a_manager, std::uint32_t a_event, void* a_3, void* a_4)
 		{
+			MainThread::Saw(MainThread::Hook::kDeathLoad);
 			if (a_manager && a_event == LOAD_LAST_EVENT && !Judge(a_manager, "the reload after a death")) {
 				return;
 			}
@@ -119,6 +122,7 @@ namespace SaveGuard
 
 		bool BoxLoad(RE::BGSSaveLoadManager* a_manager)
 		{
+			MainThread::Saw(MainThread::Hook::kDeathLoad);
 			if (a_manager && !Judge(a_manager, "the death box's Reload")) {
 				return true;
 			}

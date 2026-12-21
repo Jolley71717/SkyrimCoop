@@ -1,7 +1,6 @@
 #include "game/DropSync.h"
 
 #include "MainThread.h"
-
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/DropRules.h"
@@ -337,6 +336,7 @@ namespace DropSync
 		// Puts the item's extras on a reference placed for it.
 		void Dress(RE::TESObjectREFR* a_ref, const DroppedItem& a_item)
 		{
+			if (!MainThread::Allowed("Drops: a copy dressed")) { return; }
 			auto& extra = a_ref->extraList;
 			if (a_item.count > 1) {
 				extra.SetCount(static_cast<std::uint16_t>((std::min<std::uint32_t>)(a_item.count, Protocol::MAX_DROP_COUNT)));
@@ -370,12 +370,12 @@ namespace DropSync
 		// Places a reference of the item: at its own spot (a_atSpot) or at our player's feet. Null when it can't be.
 		RE::TESObjectREFR* PlaceItem(const DroppedItem& a_item, bool a_atSpot)
 		{
+			if (!MainThread::Allowed("Drops: a copy placed")) { return nullptr; }
 			const auto player = Player();
 			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
 			if (!player || !base) {
 				return nullptr;
 			}
-			NoteThread("a dropped item's copy placed");
 			const auto placed = player->PlaceObjectAtMe(base, false);
 			const auto ref = placed.get();
 			if (!ref) {
@@ -404,6 +404,7 @@ namespace DropSync
 		// in between would give our player an item that also lies in the session.
 		void BuryNow(RE::TESObjectREFR* a_ref, RE::FormID a_base, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Drops: a dropped item disabled")) { return; }
 			if (!a_ref) {
 				return;
 			}
@@ -414,7 +415,6 @@ namespace DropSync
 				it = std::prev(graveyard.end());
 			}
 			if (!it->disabledAt) {
-				NoteThread("our dropped item disabled for the session's copy");
 				a_ref->Disable();
 				it->disabledAt = a_now;
 				it->disabledTick = GameThread::Ticks();
@@ -498,12 +498,12 @@ namespace DropSync
 		// again) when our player is near, else at their feet.
 		void TendReturns()
 		{
+			if (!MainThread::Allowed("Drops: a copy made our own")) { return; }
 			if (returns.empty() || !LocalPlayer::InWorld()) {
 				return;
 			}
 			for (auto& back : std::exchange(returns, {})) {
 				if (const auto copy = Ref(back.copy, back.item.base); copy && InWorld(copy)) {
-					NoteThread("a copy made our own again");
 					copy->SetActivationBlocked(false);
 				} else {
 					float      distance = 0;
@@ -689,7 +689,7 @@ namespace DropSync
 
 		void Pick(RE::TESObjectREFR* a_copy, std::uint32_t a_count)
 		{
-			NoteThread("a granted copy picked up");
+			if (!MainThread::Allowed("Drops: a copy picked up")) { return; }
 			a_copy->SetActivationBlocked(false);
 			a_copy->ActivateRef(Player(), 0, nullptr, static_cast<std::int32_t>(a_count), true);
 		}
@@ -751,6 +751,7 @@ namespace DropSync
 		// The copies near our player: placed, removed, and forgotten when they left on their own.
 		void TendCopies(Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Drops: the copies")) { return; }
 			if (a_now < nextCopies) {
 				return;
 			}
@@ -883,6 +884,7 @@ namespace DropSync
 			static RE::ObjectRefHandle* Thunk(RE::Actor* a_this, RE::ObjectRefHandle& a_out, RE::TESBoundObject* a_item, std::int32_t a_count,
 				RE::ITEM_REMOVE_REASON a_reason, RE::ExtraDataList* a_extra, RE::TESObjectREFR* a_moveTo, const RE::NiPoint3* a_at, const RE::NiPoint3* a_rotate)
 			{
+				MainThread::Saw(MainThread::Hook::kPlayerItem);
 				++dropDepth;
 				const auto out = Original(a_this, a_out, a_item, a_count, a_reason, a_extra, a_moveTo, a_at, a_rotate);
 				--dropDepth;
@@ -899,6 +901,7 @@ namespace DropSync
 			static RE::ObjectRefHandle* Thunk(RE::Actor* a_this, RE::ObjectRefHandle& a_out, const RE::TESBoundObject* a_item, RE::ExtraDataList* a_extra,
 				std::int32_t a_count, const RE::NiPoint3* a_at, const RE::NiPoint3* a_rotate)
 			{
+				MainThread::Saw(MainThread::Hook::kPlayerItem);
 				++dropDepth;
 				const auto out = Original(a_this, a_out, a_item, a_extra, a_count, a_at, a_rotate);
 				--dropDepth;
@@ -1358,6 +1361,7 @@ namespace DropSync
 
 		std::string DropCommand(const std::vector<std::string_view>& a_words)
 		{
+			if (!MainThread::Allowed("Drops: a drop asked for")) { return MainThread::REFUSED; }
 			const auto itemId = a_words.size() == 3 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
 			const auto n = a_words.size() == 3 ? DevLine::Number(a_words[2]) : std::nullopt;
 			const auto item = itemId ? RE::TESForm::LookupByID<RE::TESBoundObject>(*itemId) : nullptr;
@@ -1390,6 +1394,7 @@ namespace DropSync
 
 		std::string TakeCommand(const std::vector<std::string_view>& a_words)
 		{
+			if (!MainThread::Allowed("Drops: a take asked for")) { return MainThread::REFUSED; }
 			const auto id = a_words.size() == 2 ? DevLine::Number(a_words[1]) : std::nullopt;
 			if (!id || *id == 0 || *id > 0xFFFFFFFF) {
 				return "error: usage: drops take <drop id>";

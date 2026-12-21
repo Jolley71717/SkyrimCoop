@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "MainThread.h"
 #include "game/Damage.h"
 #include "game/EffectRules.h"
 #include "game/NpcSync.h"
@@ -196,6 +197,7 @@ namespace Effects
 		bool Apply(RE::Actor* a_target, RE::Actor* a_caster, RE::MagicItem* a_item, RE::Effect* a_effect, std::uint32_t a_source, float a_magnitude, float a_power,
 			std::uint8_t a_castingSource, std::uint8_t a_flags)
 		{
+			if (!MainThread::Allowed("Effects: an effect put on")) { return false; }
 			const auto target = a_target->AsMagicTarget();
 			if (!target) {
 				return false;
@@ -539,6 +541,7 @@ namespace Effects
 
 	void Heard(const Protocol::Looks& a_msg)
 	{
+		if (!MainThread::Allowed("Effects: a look shown")) { return; }
 		if (!active || a_msg.sender == ourId) {
 			return;
 		}
@@ -647,6 +650,7 @@ namespace Effects
 		// poison of our player's own, of that one effect, made as the alchemy table makes it (+63F320, ID 36168).
 		std::string PoisonCommand(const std::vector<std::string_view>& a_words)
 		{
+			if (!MainThread::Allowed("Effects: a poison asked for")) { return MainThread::REFUSED; }
 			constexpr auto USAGE = "error: usage: effects poison <poison hex> | effects poison made <magic effect hex> <magnitude> <seconds>";
 			const auto     player = RE::PlayerCharacter::GetSingleton();
 			const bool     made = a_words.size() == 5 && a_words[1] == "made";

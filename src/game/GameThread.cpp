@@ -210,6 +210,11 @@ namespace GameThread
 		return ticks.load();
 	}
 
+	bool Ticking()
+	{
+		return runningSince.load(std::memory_order_relaxed) != 0;
+	}
+
 	void Stage(const char* a_stage, std::uint32_t a_form)
 	{
 		stage = a_stage;

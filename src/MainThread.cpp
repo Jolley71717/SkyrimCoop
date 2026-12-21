@@ -15,6 +15,8 @@ namespace MainThread
 		std::thread::id   mainThread;
 		MainQueue         queue;
 		OffThreadTally    offThread;
+		std::atomic<std::uint64_t> dropped{ 0 };
+		HookThreads::Record        hooks;
 		std::atomic<bool> longTold{ false };
 	}
 
@@ -62,8 +64,41 @@ namespace MainThread
 		}
 	}
 
+	bool Allowed(std::string_view a_where)
+	{
+		if (IsMain()) {
+			return true;
+		}
+		dropped.fetch_add(1, std::memory_order_relaxed);
+		if (offThread.Note(a_where)) {
+			logs::error("Main thread: {} was asked off the game's main thread (thread {}) and was not done; counted in `status` as offThread and dropped", a_where,
+				::GetCurrentThreadId());
+		}
+		return false;
+	}
+
+	bool MayWrite(const void* a_object, std::string_view a_where)
+	{
+		return OwnUpdate::Of(a_object) || Allowed(a_where);
+	}
+
 	std::uint64_t OffThread()
 	{
 		return offThread.Count();
+	}
+
+	std::uint64_t Dropped()
+	{
+		return dropped.load(std::memory_order_relaxed);
+	}
+
+	void Saw(Hook a_hook)
+	{
+		hooks.Note(a_hook, IsMain(), [] { return GameThread::Ticking(); });
+	}
+
+	std::string HooksText()
+	{
+		return hooks.Text();
 	}
 }

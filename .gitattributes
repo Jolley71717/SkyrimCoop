@@ -1,3 +1,4 @@
 * text=auto eol=crlf
 tools/git-hooks/* text eol=lf
 *.sh text eol=lf
+*.awk text eol=lf

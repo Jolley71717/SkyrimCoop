@@ -1,6 +1,7 @@
 #!/bin/sh
 # Refuses a commit whose author/committer or staged content matches a private pattern.
 # It also runs tools/lint-engine-direct.sh --staged: a new direct write to the game's state in src/game needs its tag.
+# And tools/lint-threads.sh --staged: a function that writes the game asks which thread it runs on.
 # The patterns live outside the repo, one case-insensitive regex per line (your real name, your Windows user name,
 # your machine's name, your email, ...): ~/.skyrimcoop-private-patterns, or the sister project's
 # ~/.f4mp-private-patterns when that is the file you already keep.
@@ -30,6 +31,11 @@ fi
 # New direct writes to the game's state in src/game need their reason and +RVA (tools/lint-engine-direct.sh).
 if [ -f tools/lint-engine-direct.sh ] && ! bash tools/lint-engine-direct.sh --staged; then
 	echo "pre-commit: tools/lint-engine-direct.sh refused the staged changes (above)" >&2
+	fail=1
+fi
+# A function that writes the game says which thread it runs on (tools/lint-threads.sh).
+if [ -f tools/lint-threads.sh ] && ! bash tools/lint-threads.sh --staged; then
+	echo "pre-commit: tools/lint-threads.sh refused the staged changes (above)" >&2
 	fail=1
 fi
 exit $fail

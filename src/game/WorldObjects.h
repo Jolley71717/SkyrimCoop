@@ -16,8 +16,8 @@
 // yet; the session's word on each reference is applied here where it reads otherwise, at once when the reference is
 // loaded and once it loads otherwise; a friend's use of a mechanism is made here by their stand-in.
 //
-// From the tick only (GameThread), except the event sinks, which only queue. The tick is not yet the game's main thread
-// (GameThread.h): the game writes made here are counted when they are made off it (`refs`: offmain=).
+// From the tick only (GameThread, the game's main thread), except the event sinks and hooks, which only queue. A game
+// write asked off the main thread is not made, and counted (`refs`: offmain=).
 namespace WorldObjects
 {
 	using SendFn = std::function<void(std::vector<std::uint8_t>)>;

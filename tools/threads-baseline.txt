@@ -1,0 +1,2 @@
+# Functions that write the game and ask no thread (tools/lint-threads.sh): file|function. Each is an open
+# question; fix it, then run tools/lint-threads.sh --update-baseline. Never add a line by hand.

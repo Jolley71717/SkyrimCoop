@@ -1,5 +1,6 @@
 #include "game/Downed.h"
 
+#include "MainThread.h"
 #include "Text.h"
 #include "game/Damage.h"
 #include "game/DownRules.h"
@@ -128,6 +129,7 @@ namespace Downed
 
 		void GiveHealth(RE::PlayerCharacter* a_player)
 		{
+			if (!MainThread::Allowed("Downed: health given")) { return; }
 			const auto values = a_player->AsActorValueOwner();
 			if (!values) {
 				return;
@@ -141,6 +143,7 @@ namespace Downed
 
 		void Apply(RE::PlayerCharacter* a_player, const DownRules::Step& a_step, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Downed: our player's own state")) { return; }
 			if (a_step.essential) {
 				SetOurs(a_player, *a_step.essential);
 			}
@@ -234,6 +237,7 @@ namespace Downed
 		// the ground (DownRules::StandInKneel).
 		void Friends(RE::PlayerCharacter* a_player, const DownRules::Facts& a_ours, const SendFn& a_send, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Downed: a friend's stand-in")) { return; }
 			const bool able = !a_ours.down && !a_ours.dead && !a_ours.paused && LocalPlayer::InWorld();
 			// Where our player is, as a state says it (LocalPlayer::Read, which is not called here: it keeps the speed it sends).
 			std::uint32_t ourCell = 0;

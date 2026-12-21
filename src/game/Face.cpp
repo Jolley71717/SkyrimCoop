@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "MainThread.h"
 #include "game/FaceRules.h"
 
 namespace Face
@@ -639,6 +640,7 @@ namespace Face
 		// theirs by +C68D20 and +D6DF00 on the renderer at +3028490, with the same arguments.
 		RE::NiSourceTexture* TintTextureOf(std::uint32_t a_color)
 		{
+			if (!MainThread::Allowed("Face: a texture made")) { return nullptr; }
 			if (const auto it = tintTextures.find(a_color); it != tintTextures.end()) {
 				return it->second->texture.get();
 			}
@@ -748,6 +750,7 @@ namespace Face
 
 	void Rebuild(RE::Actor* a_actor)
 	{
+		if (!MainThread::Allowed("Face: a head rebuilt")) { return; }
 		if (!a_actor) {
 			return;
 		}
@@ -758,6 +761,7 @@ namespace Face
 
 	bool RepairOurs()
 	{
+		if (!MainThread::Allowed("Face: our head rebuilt")) { return false; }
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		if (!player) {
 			return false;
@@ -804,6 +808,7 @@ namespace Face
 
 	std::string Nudge(std::string_view a_args)
 	{
+		if (!MainThread::Allowed("Face: a nudge asked for")) { return MainThread::REFUSED; }
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto base = player ? player->GetActorBase() : nullptr;
 		const auto race = player ? player->GetRace() : nullptr;

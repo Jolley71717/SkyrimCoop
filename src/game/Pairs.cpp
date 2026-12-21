@@ -1,6 +1,7 @@
 #include "game/Pairs.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/Allies.h"
 #include "game/Furniture.h"
 #include "game/NpcSync.h"
@@ -512,6 +513,7 @@ namespace Pairs
 
 		void Play(std::uint32_t a_sender, const Protocol::Pair& a_pair)
 		{
+			if (!MainThread::Allowed("Pairs: a pair played")) { return; }
 			const auto attacker = HereOf(a_pair.attacker);
 			const auto victim = HereOf(a_pair.victim);
 			const auto idle = IdleFor(a_pair);
@@ -728,6 +730,7 @@ namespace Pairs
 		// `pairs play <idle> <victim> [<attacker>]`: the rig's set-up (an injected attack).
 		std::string PlayCommand(const std::vector<std::string_view>& a_words)
 		{
+			if (!MainThread::Allowed("Pairs: a pair asked for")) { return MainThread::REFUSED; }
 			if (a_words.size() < 3 || a_words.size() > 4) {
 				return "usage: pairs play <idle id> <victim local id> [<attacker local id>]";
 			}

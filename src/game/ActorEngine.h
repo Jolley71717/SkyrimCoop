@@ -24,7 +24,7 @@ namespace ActorEngine
 	// Developer channel (`standins move on|off`). False when it can't be turned on (not hooked).
 	bool SetOn(bool a_on);
 
-	// Actor update, main thread: moves the actor along its path by the engine's step. a_space: the cell or worldspace the path
+	// The actor's own update (a job thread) or the main thread: moves the actor along its path by the engine's step. a_space: the cell or worldspace the path
 	// is in. False: the caller places it itself this frame, as before (the mode is off, it has no 3D or controller yet).
 	bool Move(RE::Actor* a_actor, const EngineDrive::Target& a_target, std::uint32_t a_space, Body& a_body);
 

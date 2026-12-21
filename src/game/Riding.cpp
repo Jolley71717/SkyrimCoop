@@ -1,6 +1,7 @@
 #include "game/Riding.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/ActorEngine.h"
 #include "game/Console.h"
 #include "game/NpcSync.h"
@@ -134,6 +135,7 @@ namespace Riding
 		// engine plays the rest, the camera's way back to the player included. False: refused. Main thread.
 		bool GameDismount(RE::Actor* a_rider)
 		{
+			// thread: its callers ask (Off, Clear, Release)
 			if (!a_rider) {
 				return false;
 			}
@@ -301,6 +303,7 @@ namespace Riding
 		template <class Fn>
 		void Unblocked(RE::Actor* a_mount, const Key& a_mountKey, Fn&& a_activate)
 		{
+			if (!MainThread::Allowed("Riding: a mount used")) { return; }
 			const bool placed = a_mountKey.IsSpawn() && a_mountKey.spawner != ourId;
 			if (placed) {
 				a_mount->extraList.SetExtraFlags(RE::ExtraFlags::Flag::kBlockActivate, false);
@@ -313,6 +316,7 @@ namespace Riding
 
 		void Tend(const Rider& a_rider, Wanted& a_wanted, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Riding: a mount taken")) { return; }
 			const auto rider = RiderActor(a_rider);
 			// Another actor shows the rider now (a stand-in made again after a save, a copy placed again): the old one's
 			// form id is let go of, a run-time id the game may give another actor.
@@ -553,6 +557,7 @@ namespace Riding
 		// way to have an NPC get off). Refused for any other actor: a stand-in or a copy follows its own game's word.
 		std::string Off(std::string_view a_id)
 		{
+			if (!MainThread::Allowed("Riding: off asked for")) { return MainThread::REFUSED; }
 			const auto id = FormsCommand::ParseHex(a_id);
 			if (!id) {
 				return "usage: ride off <form id>";
@@ -699,6 +704,7 @@ namespace Riding
 
 	void Clear()
 	{
+		MainThread::Assert("Riding: every saddle left");
 		for (const auto& [rider, want] : wanted) {
 			if (const auto actor = RiderActor(rider); actor && want.seat.Seated()) {
 				actor->StopInteractingQuick(true);
@@ -732,6 +738,7 @@ namespace Riding
 
 	bool Release(RE::Actor* a_actor, RideRules::Leave& a_leave)
 	{
+		MainThread::Assert("Riding: a saddle left");
 		if (!a_actor) {
 			return true;
 		}

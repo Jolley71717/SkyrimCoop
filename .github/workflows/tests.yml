@@ -134,6 +134,14 @@ jobs:
           bash tools/lint-engine-direct.sh --selftest
           bash tools/lint-engine-direct.sh --all
 
+      # A function that writes the game says which thread it runs on (src/MainThread.h; docs/DESIGN.md, "Which thread a
+      # hook runs on"), or is listed in tools/threads-baseline.txt. Seconds; bash, grep, awk.
+      - name: Thread lint
+        if: success() || failure()
+        run: |
+          bash tools/lint-threads.sh --selftest
+          bash tools/lint-threads.sh
+
       - name: Summary
         if: always()
         run: |

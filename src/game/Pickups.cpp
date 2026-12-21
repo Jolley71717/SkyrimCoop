@@ -1,7 +1,6 @@
 #include "game/Pickups.h"
 
 #include "MainThread.h"
-
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/GameThread.h"
@@ -127,11 +126,6 @@ namespace Pickups
 		RE::PlayerCharacter* Player()
 		{
 			return RE::PlayerCharacter::GetSingleton();
-		}
-
-		void NoteThread(std::string_view a_what)
-		{
-			MainThread::Assert(std::format("Pickups: {}", a_what));
 		}
 
 		ItemKind KindOf(const RE::TESForm* a_form)
@@ -366,8 +360,8 @@ namespace Pickups
 		// Takes a reference out of this world for the session, or harvests it.
 		void Make(RE::TESObjectREFR* a_ref, const Pickup& a_entry)
 		{
+			if (!MainThread::Allowed("Pickups: a reference taken or harvested for the session")) { return; }
 			if (a_entry.kind == Pickup::kHarvested) {
-				NoteThread("a plant harvested for the session");
 				a_ref->formFlags |= RE::TESObjectREFR::RecordFlags::kHarvested;
 				a_ref->AddChange(static_cast<std::uint32_t>(RE::TESForm::ChangeFlags::kFlags) | static_cast<std::uint32_t>(RE::TESObjectREFR::ChangeFlags::kEmpty));  // kept in a save
 				if (a_ref->Is3DLoaded()) {
@@ -378,7 +372,6 @@ namespace Pickups
 				++counts.harvestsApplied;
 				return;
 			}
-			NoteThread("a reference taken out of the world for the session");
 			a_ref->Disable();  // never deleted: a load of a save brings back what its plugin placed
 			++counts.applied;
 		}
@@ -1032,6 +1025,7 @@ namespace Pickups
 		// harvest, as the activate key does.
 		std::string TakeCommand(const std::vector<std::string_view>& a_words)
 		{
+			if (!MainThread::Allowed("Pickups: a take asked for")) { return MainThread::REFUSED; }
 			const auto id = a_words.size() == 2 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
 			if (!id) {
 				return "error: usage: pickups take <ref hex>";

@@ -1,6 +1,7 @@
 #include "game/Menu.h"
 
 #include "Config.h"
+#include "MainThread.h"
 #include "Text.h"
 #include "game/LocalPlayer.h"
 #include "game/MenuModel.h"
@@ -191,6 +192,7 @@ namespace Menu
 			// time of day instead.
 			void AdvanceMovie(float a_interval, std::uint32_t) override
 			{
+				MainThread::Saw(MainThread::Hook::kOurMenu);
 				if (!uiMovie) {
 					return;
 				}
@@ -213,6 +215,7 @@ namespace Menu
 		public:
 			RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
 			{
+				MainThread::Saw(MainThread::Hook::kInputEvent);
 				const bool all = open;
 				for (auto event = a_event ? *a_event : nullptr; event; event = event->next) {
 					const auto device = event->device.get();

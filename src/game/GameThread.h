@@ -9,7 +9,7 @@
 // (another version, a call another plugin made something else) has no tick: multiplayer is off for that run, said in
 // the log. There is no stand-in: SKSE's task queue runs on the game's job threads once a world is loaded (the rig's
 // logs: the ticks ran on three threads, none the main one), and every game write of the tick would race the engine.
-// The rules for the main thread (IsMain, Post, Assert) are MainThread.h's.
+// The rules for the main thread (IsMain, Allowed, Post, Assert) are MainThread.h's.
 namespace GameThread
 {
 	using Tick = void (*)();
@@ -30,6 +30,9 @@ namespace GameThread
 
 	// How many times the tick has run.
 	[[nodiscard]] std::uint64_t Ticks();
+
+	// Whether the tick runs at this moment, asked from any thread (which hooks run beside it: HookThreads.h).
+	[[nodiscard]] bool Ticking();
 
 	// Where the tick is now, for the stall warning: a tick that does not end names the part of it (and the form, when one
 	// is given) it was in. a_stage must be a string literal (it is kept as a pointer). 0 is no form.

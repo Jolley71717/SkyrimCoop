@@ -1,6 +1,7 @@
 #include "game/WorldClock.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/ClockRules.h"
 #include "game/LocalPlayer.h"
 #include "net/FormsCommand.h"
@@ -195,6 +196,7 @@ namespace WorldClock
 		// passes; a console "set gamehour" moves the hour alone).
 		void Shift(RE::Calendar* a_calendar, const ClockRules::Set& a_set, std::string_view a_why)
 		{
+			MainThread::Assert("Clock: our clock moved");
 			const auto from = a_calendar->gameHour->value;
 			a_calendar->gameHour->value = a_set.hour;
 			// A change of weather under way runs by the hours since the sky's mark (Sky::Update, +412810): our move
@@ -208,6 +210,7 @@ namespace WorldClock
 
 		void SetScale(RE::Calendar* a_calendar, float a_value, std::string_view a_why)
 		{
+			MainThread::Assert("Clock: our timescale set");
 			logs::info("Clock: timescale {:.2f} -> {:.2f} ({})", a_calendar->timeScale->value, a_value, a_why);
 			a_calendar->timeScale->value = a_value;
 		}
@@ -279,6 +282,7 @@ namespace WorldClock
 
 		void FollowWeather(const Protocol::ClockState& a_owner, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Clock: the weather followed")) { return; }
 			const auto sky = RE::Sky::GetSingleton();
 			if (!sky) {
 				return;
@@ -448,6 +452,7 @@ namespace WorldClock
 		// override), for the rig: a change no script holds, so the session's weather may undo it.
 		std::string ForceOwn(std::string_view a_id)
 		{
+			if (!MainThread::Allowed("Clock: a weather asked for")) { return MainThread::REFUSED; }
 			const auto id = FormsCommand::ParseHex(a_id);
 			const auto sky = RE::Sky::GetSingleton();
 			const auto target = id ? RE::TESForm::LookupByID<RE::TESWeather>(*id) : nullptr;
@@ -669,6 +674,7 @@ namespace WorldClock
 
 	void HeardAsk(const Protocol::WeatherAsk& a_ask)
 	{
+		if (!MainThread::Allowed("Clock: a friend's weather")) { return; }
 		const auto sky = RE::Sky::GetSingleton();
 		if (!sky || a_ask.playerId == ourId) {
 			return;

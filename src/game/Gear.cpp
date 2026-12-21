@@ -1,6 +1,7 @@
 #include "game/Gear.h"
 
 #include "FormIds.h"
+#include "MainThread.h"
 
 // Windows' headers name GetObjectA GetObject; BGSDefaultObjectManager's GetObject is meant here.
 #ifdef GetObject
@@ -149,6 +150,7 @@ namespace Gear
 
 	Dressed Dress(const Protocol::NpcGear& a_gear, bool a_mayAdd, RE::Actor* a_actor)
 	{
+		if (!MainThread::Allowed("Gear: an actor dressed")) { return {}; }
 		Dressed    out;
 		const auto manager = RE::ActorEquipManager::GetSingleton();
 		if (!manager) {
@@ -284,6 +286,7 @@ namespace Gear
 
 	std::string EquipOne(RE::Actor* a_actor, RE::TESForm* a_form, NpcRules::Hand a_hand)
 	{
+		if (!MainThread::Allowed("Gear: a hand's item")) { return MainThread::REFUSED; }
 		const auto manager = RE::ActorEquipManager::GetSingleton();
 		if (!manager || !a_actor || !a_form) {
 			return "no equip manager, actor or form";
@@ -315,6 +318,7 @@ namespace Gear
 
 	bool SetVoice(RE::Actor* a_actor, std::uint32_t a_voice, bool a_mayAdd)
 	{
+		if (!MainThread::Allowed("Gear: a voice")) { return false; }
 		const auto manager = RE::ActorEquipManager::GetSingleton();
 		if (!manager || !a_actor) {
 			return false;

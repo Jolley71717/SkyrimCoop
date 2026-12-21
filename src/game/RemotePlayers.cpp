@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "MainThread.h"
 #include "game/ActorEngine.h"
 #include "game/Allies.h"
 #include "game/Damage.h"
@@ -453,6 +454,7 @@ namespace RemotePlayers
 		// save's write (+618260) has nothing of it to write.
 		void RemoveChanges(RE::FormID a_id)
 		{
+			MainThread::Assert("Players: a stand-in's save changes removed");
 			const auto changes = RE::BGSSaveLoadGame::GetSingleton();
 			if (!changes || a_id == 0) {
 				return;
@@ -468,6 +470,7 @@ namespace RemotePlayers
 		// its handle, and found again only through it (TakeFlagsOff).
 		bool KeepOutOfSave(RE::TESForm* a_form)
 		{
+			MainThread::Assert("Players: a form kept out of the save");
 			if (!a_form) {
 				return false;
 			}
@@ -491,6 +494,7 @@ namespace RemotePlayers
 		// the NiPointer it gives holds the reference until its flags are written.
 		void TakeFlagsOff()
 		{
+			MainThread::Assert("Players: the save flags taken off");
 			if (throughSave.Empty()) {
 				return;
 			}
@@ -715,6 +719,7 @@ namespace RemotePlayers
 
 		void SpeedPoll(void* a_channel, bool a_flag)
 		{
+			MainThread::Saw(MainThread::Hook::kGraphPoll);
 			if (const auto values = DrivenFor(a_channel)) {
 				PollWith(originalSpeedPoll, a_channel, a_flag, PROCESS_SPEED, values->speed * FloatAt(a_channel, CHANNEL_SCALE));
 				FloatAt(a_channel, CHANNEL_VALUE) = values->speed;
@@ -876,6 +881,7 @@ namespace RemotePlayers
 		// each caster).
 		bool AskCast(RE::MagicCaster* a_caster, RE::MagicItem* a_spell)
 		{
+			// thread: its caller asks (PlayAction)
 			using Fn = bool (*)(RE::MagicCaster*, RE::MagicItem*, RE::TESObjectREFR*, std::uint8_t);
 			static REL::Relocation<Fn> ask{ REL::RelocationID(33623, 34401) };  // +5CA260; SE +54C300
 			return ask(a_caster, a_spell, nullptr, 0);
@@ -885,6 +891,7 @@ namespace RemotePlayers
 		// under way; the left caster asked, dual), as the player's dual press does it.
 		bool AskDualCast(RE::Actor* a_actor)
 		{
+			// thread: its caller asks (PlayAction)
 			using Fn = bool (*)(RE::Actor*, RE::TESObjectREFR*);
 			static REL::Relocation<Fn> ask{ REL::RelocationID(37813, 38762) };  // +6D6930; SE +631F20
 			return ask(a_actor, nullptr);
@@ -894,6 +901,7 @@ namespace RemotePlayers
 		// its StartCastImpl (+5CDC00), which does the hand's release action.
 		void StartCast(RE::MagicCaster* a_caster)
 		{
+			// thread: its caller asks (PlayAction)
 			using Fn = void (*)(RE::MagicCaster*);
 			static REL::Relocation<Fn> start{ REL::RelocationID(33665, 34445) };  // +5CDC00; SE +54FA30
 			start(a_caster);
@@ -920,6 +928,7 @@ namespace RemotePlayers
 		// friend's).
 		Played PlayAction(RE::Actor* a_actor, const NpcRules::Event& a_event)
 		{
+			if (!MainThread::MayWrite(a_actor, "Players: a stand-in's action")) { return Played::kRefused; }
 			const auto bare = [&] { return Reactions::Play(a_actor, a_event) ? Played::kTaken : Played::kRefused; };
 			const auto cast = StandInRules::CastPlayOf(a_event.name);
 			const auto [spell, caster] = cast ? HandCaster(a_actor, cast->hand) : std::pair<RE::MagicItem*, RE::MagicCaster*>{};
@@ -976,6 +985,7 @@ namespace RemotePlayers
 		// is sent again next time, alone (Gait::Settle).
 		void TellGraph(RE::Actor* a_actor, std::uint32_t a_player, const Gait::Step& a_step)
 		{
+			if (!MainThread::MayWrite(a_actor, "Players: a stand-in's graph told")) { return; }
 			if (a_step.events.empty()) {
 				return;
 			}
@@ -1097,6 +1107,7 @@ namespace RemotePlayers
 
 		bool SpecialIdleHook(RE::AIProcess* a_process, RE::Actor* a_actor, RE::DEFAULT_OBJECT a_action, RE::TESIdleForm* a_idle, bool a_check, bool a_force, RE::TESObjectREFR* a_target)
 		{
+			MainThread::Saw(MainThread::Hook::kIdlePick);
 			if (a_actor && Watching() && IsMoved(a_actor)) {
 				if (a_action == RE::DEFAULT_OBJECT::kActionIdle && !a_idle) {
 					if (!Furniture::Held(a_actor) && !SitsOrRides(a_actor)) {
@@ -1174,6 +1185,7 @@ namespace RemotePlayers
 
 		bool ActionHook(void* a_this, RE::TESActionData* a_data)
 		{
+			MainThread::Saw(MainThread::Hook::kAction);
 			if (a_data && a_data->action && a_data->source && watched.load(std::memory_order_relaxed) != 0) {
 				const auto actor = a_data->source->As<RE::Actor>();
 				bool       ours = false;
@@ -1218,6 +1230,7 @@ namespace RemotePlayers
 		int  heldSaid = 0;  // under lock
 		bool FreeStuck(RE::Actor* a_actor, std::uint32_t a_player, bool a_moving, bool a_may, const ActorEngine::Body& a_body)
 		{
+			if (!MainThread::MayWrite(a_actor, "Players: a stand-in's idle stopped")) { return false; }
 			bool driven = false;
 			(void)a_actor->GetGraphVariableBool(Name("bAnimationDriven"), driven);
 			const auto now = Clock::now();
@@ -1278,6 +1291,7 @@ namespace RemotePlayers
 		// landing alone is still asked: a mount begun on a graph stuck in a jump never finishes.
 		void Compare(RE::Actor* a_actor, std::uint32_t a_player, bool a_may, bool a_boarding)
 		{
+			if (!MainThread::MayWrite(a_actor, "Players: a stand-in's landing ended")) { return; }
 			bool sneaks = false, sprints = false;
 			const bool hasSneak = a_actor->GetGraphVariableBool(Name("IsSneaking"), sneaks);
 			const bool hasSprint = a_actor->GetGraphVariableBool(Name("IsSprinting"), sprints);
@@ -1548,6 +1562,7 @@ namespace RemotePlayers
 
 		bool CharacterAddTarget(RE::MagicTarget* a_this, RE::MagicTarget::AddTargetData& a_data)
 		{
+			MainThread::Saw(MainThread::Hook::kEffectAdd);
 			if (!LetMagic(a_this, a_data) || !originalCharacterAddTarget(a_this, a_data)) {
 				return false;
 			}
@@ -1557,6 +1572,7 @@ namespace RemotePlayers
 
 		bool PlayerAddTarget(RE::MagicTarget* a_this, RE::MagicTarget::AddTargetData& a_data)
 		{
+			MainThread::Saw(MainThread::Hook::kEffectAdd);
 			if (!LetMagic(a_this, a_data) || !originalPlayerAddTarget(a_this, a_data)) {
 				return false;
 			}
@@ -1614,6 +1630,7 @@ namespace RemotePlayers
 		// of a stand-in that take hold are its friend's, put on an NPC we run by their game's word (Effects), and its own.
 		void BeforeHealthDamage(RE::Actor* a_target, RE::Actor* a_attacker, float a_damage)
 		{
+			// thread: the hurt actor's own health, inside the engine's damage to it, on the thread that deals it
 			if (!a_attacker || a_attacker == a_target || a_damage == 0.0f || Damage::InEffect()) {
 				return;
 			}
@@ -1662,6 +1679,7 @@ namespace RemotePlayers
 		// one that is hurt; here it never weakens, kneels or falls. Any thread (the engine's hit and damage jobs).
 		float GiveBackHealth(RE::Actor* a_standIn)
 		{
+			// thread: the hurt actor's own health, inside the engine's damage to it, on the thread that deals it
 			const auto values = a_standIn->AsActorValueOwner();
 			if (!values || a_standIn->IsDead()) {
 				return 0.0f;
@@ -1691,6 +1709,7 @@ namespace RemotePlayers
 
 		void CharacterHealthDamage(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage)
 		{
+			MainThread::Saw(MainThread::Hook::kHealth);
 			// A stand-in hurt here by anyone or anything (the ghost flag should let no weapon reach it; this holds when it
 			// does not): its health given back before the engine's own handling, which then sees it whole (no kneeling, no
 			// fall, no kill move), and again after, for anything that handling took. Its friend's game is the one hurt.
@@ -1708,6 +1727,7 @@ namespace RemotePlayers
 
 		void PlayerHealthDamage(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage)
 		{
+			MainThread::Saw(MainThread::Hook::kHealth);
 			BeforeHealthDamage(a_this, a_attacker, a_damage);
 			originalPlayerHealthDamage(a_this, a_attacker, a_damage);
 		}
@@ -1718,6 +1738,7 @@ namespace RemotePlayers
 		{
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESHitEvent* a_event, RE::BSTEventSource<RE::TESHitEvent>*) override
 			{
+				MainThread::Saw(MainThread::Hook::kHitEvent);
 				if (a_event && Watching()) {
 					std::scoped_lock l{ lock };
 					if (const auto remote = RemoteOf(a_event->cause.get())) {
@@ -1758,6 +1779,8 @@ namespace RemotePlayers
 
 		void UpdateHook(RE::Actor* a_this, float a_delta)
 		{
+			MainThread::Saw(MainThread::Hook::kActorUpdate);
+			const MainThread::OwnUpdate own{ a_this };  // this actor is ours to write here, and no other (MainThread::MayWrite)
 			// A getting up asked for by the furniture tick is started here, in the actor's own update, on its thread (its
 			// sit state shares a word with states the update writes): every actor kind, stand-in or copy (Furniture.h).
 			Furniture::BeforeUpdate(a_this);
@@ -2085,6 +2108,7 @@ namespace RemotePlayers
 		// the thread and at the point of the frame it would run it (and what +66BFC0 itself does when tasks are not queued).
 		void DisableNow(RE::Actor* a_actor)
 		{
+			// thread: its caller asks (Tend)
 			using disable_t = void(RE::TESObjectREFR*);
 			static REL::Relocation<disable_t> disable{ REL::RelocationID(19374, 19801) };  // +2F2D70; SE +2986B0
 			if (a_actor && !a_actor->IsPlayerRef()) {
@@ -2096,6 +2120,7 @@ namespace RemotePlayers
 		// Retire::Next says. a_save: before a save; every one still there is named in the co-save.
 		void Tend(bool a_save)
 		{
+			MainThread::Assert("Players: stand-ins on their way out");
 			if (graveyard.empty()) {
 				return;
 			}
@@ -2257,6 +2282,7 @@ namespace RemotePlayers
 		// crosshair is on and the one over its head (FriendMarkers).
 		void ShowName(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor)
 		{
+			if (!MainThread::Allowed("Players: a stand-in's name")) { return; }
 			auto tag = Party::Tag(a_id, a_remote.name);
 			if (tag.empty() || tag == a_remote.tagShown) {
 				return;
@@ -2295,6 +2321,7 @@ namespace RemotePlayers
 		// casting or power attacking while its friend goes on).
 		void Neutralise(RE::Actor* a_actor)
 		{
+			if (!MainThread::Allowed("Players: a stand-in made harmless")) { return; }
 			if (const auto values = a_actor->AsActorValueOwner()) {
 				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 0.0f);
 			}
@@ -2303,6 +2330,7 @@ namespace RemotePlayers
 
 		void KeepFull(RE::Actor* a_actor)
 		{
+			if (!MainThread::Allowed("Players: a stand-in's values")) { return; }
 			const auto values = a_actor->AsActorValueOwner();
 			if (!values) {
 				return;
@@ -2325,6 +2353,7 @@ namespace RemotePlayers
 		// race's flag, unless a teammate), which does nothing: the activation is blocked.
 		void BlockActivation(RE::Actor* a_actor)
 		{
+			if (!MainThread::Allowed("Players: a stand-in's activation blocked")) { return; }
 			a_actor->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
 				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
 				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), true);
@@ -2361,6 +2390,7 @@ namespace RemotePlayers
 
 		void Place(std::uint32_t a_id, Remote& a_remote, const Protocol::PlayerState& a_at)
 		{
+			if (!MainThread::Allowed("Players: a stand-in placed")) { return; }
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto race = a_remote.looks->race;  // none, or a runtime form (another game's ID): a Nord
 			const auto preset = BaseFor(race != 0 && !FormIds::IsRuntime(race) ? race : NORD_RACE, a_remote.looks->female);
@@ -2612,6 +2642,7 @@ namespace RemotePlayers
 		// A stand-in whose friend shoots all evening is never out of arrows (StandInRules::AmmoToAdd).
 		void TopUpAmmo(Remote& a_remote, RE::Actor* a_actor)
 		{
+			if (!MainThread::Allowed("Players: a stand-in's ammunition")) { return; }
 			const auto ammo = a_remote.gear.ammo != 0 && !FormIds::IsRuntime(a_remote.gear.ammo) ? RE::TESForm::LookupByID<RE::TESAmmo>(a_remote.gear.ammo) : nullptr;
 			if (!ammo) {
 				return;
@@ -2682,6 +2713,7 @@ namespace RemotePlayers
 		// told the moment they part, once it holds what its friend holds, and again if the state went back.
 		void FixDraw(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, const Protocol::PlayerState& a_state, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Players: a stand-in's weapon drawn")) { return; }
 			const auto weapon = WeaponOf(a_actor);
 			if (!weapon) {
 				return;
@@ -3455,6 +3487,7 @@ namespace RemotePlayers
 	// friend's wish instead (StandInRules::FinishWish).
 	bool FinishDraw(RE::Actor* a_actor, std::optional<bool> a_friendDrawn)
 	{
+		if (!MainThread::MayWrite(a_actor, "Players: a draw finished")) { return false; }
 		const Own own;
 		const auto weapon = WeaponOf(a_actor);
 		const auto again = weapon ? StandInRules::FinishWish(*weapon, a_friendDrawn) : std::nullopt;
@@ -3851,6 +3884,7 @@ namespace RemotePlayers
 
 	std::string Graph(std::string_view a_args)
 	{
+		if (!MainThread::Allowed("Players: a graph event asked for")) { return MainThread::REFUSED; }
 		const auto words = DevLine::Words(a_args);
 		if (words.size() == 2 && words[0] == "from" && (words[1] == "hook" || words[1] == "tick")) {
 			eventsFromTick = words[1] == "tick";

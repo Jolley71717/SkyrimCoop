@@ -1,6 +1,7 @@
 #include "game/Water.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "game/WaterRules.h"
@@ -146,6 +147,7 @@ namespace Water
 
 	bool HeldByWater(RE::TESObjectREFR* a_ref)
 	{
+		// thread: only reads: the engine's own question, +2F5930
 		using func_t = bool (*)(RE::TESObjectREFR*);
 		static REL::Relocation<func_t> isInWater{ RELOCATION_ID(19414, 19842) };  // +2F5930; SE +29B260
 		return a_ref && a_ref->Is3DLoaded() && isInWater(a_ref);
@@ -153,6 +155,7 @@ namespace Water
 
 	SwimDone SwimPlaced(RE::Actor* a_actor, bool a_ownerSwims)
 	{
+		if (!MainThread::MayWrite(a_actor, "Water: an actor's swim")) { return {}; }
 		SwimDone   done;
 		const auto state = a_actor ? a_actor->AsActorState() : nullptr;
 		const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;

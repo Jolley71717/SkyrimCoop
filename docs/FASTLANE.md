@@ -54,6 +54,9 @@ A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` n
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
 it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 
+`status` ends a lane well with `offThread=0` (no game write was asked on a wrong thread); its `hooks=` counts the threads
+each hook ran on, as name:main/other/beside our tick (docs/DESIGN.md, "Which thread a hook runs on").
+
 `describe`'s fields for `expect engine` (src/DevCommands.cpp, the engine's own state, read on the main thread):
 
 | Field | What |
@@ -66,6 +69,8 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `airborne` `inJumpState` `fallTime` | in the air or jumping; its graph in a jump; how long it has fallen |
 | `swimming` `inWater` `submerged` `waterZ` `depth` | its swimming bit; in water; how much of it is under; the surface; how deep |
 | `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
+| `gettingOnOff` | 1 while it gets on or off a mount |
+| `reserved` | the furniture within 1024 units that counts it as in one of its places, `none` without one: still there with `sit=0`, a seat was left held |
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
 | `health` `healthMax` `dead` `combat` `target` | as named |

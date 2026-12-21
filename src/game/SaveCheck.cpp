@@ -10,6 +10,7 @@ namespace SaveCheck
 		// manager, only reading.
 		bool EngineCan(RE::BGSSaveLoadManager* a_manager)
 		{
+			// thread: only reads: the engine's own question whether it can save, +6231F0
 			using func_t = bool (*)(RE::BGSSaveLoadManager*);
 			static REL::Relocation<func_t> func{ REL::RelocationID(34824, 35734) };  // +6231F0; SE +587960
 			return func(a_manager);
@@ -20,6 +21,7 @@ namespace SaveCheck
 		// at ID 401100 (SE 514960).
 		bool Paired(RE::PlayerCharacter* a_player)
 		{
+			// thread: only reads, under the registry's own lock, +5503F0
 			using func_t = bool (*)(void*, std::uint32_t*);
 			static REL::Relocation<void**> registry{ REL::RelocationID(514960, 401100) };  // +31DF410; SE +2EFF990
 			static REL::Relocation<func_t> func{ REL::RelocationID(32054, 32808) };    // +5503F0; SE +4ED8E0
@@ -33,6 +35,7 @@ namespace SaveCheck
 
 	std::string Command()
 	{
+		// thread: writes its own answer's lifeState, not the game's
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto manager = RE::BGSSaveLoadManager::GetSingleton();
 		if (!player || !manager || !player->Is3DLoaded()) {

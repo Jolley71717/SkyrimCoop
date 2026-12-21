@@ -75,8 +75,8 @@ namespace DevCommands
 		{
 			const auto steam = Steam::Available();
 			const bool se = REL::Module::IsSE();
-			return std::format("skyrimcoop protocol={} game={} addrlib={} runtime={} seoff={} ticks={} frameHook={} offThread={} postedMost={} steam={} steamPath={} loggedon={} app={} relay={} hosting={} lobby={} members={} callbacks={}",
-				Protocol::VERSION, game, addressLibrary, se ? "SE" : "AE", se ? RuntimeFeatures::OFF_ON_SE.size() : 0, GameThread::Ticks(), GameThread::HookState(), MainThread::OffThread(), MainThread::PostedMost(), steam ? "ready" : "unavailable", Steam::ApiPath(), Steam::LoggedOn(), Steam::AppId(),
+			return std::format("skyrimcoop protocol={} game={} addrlib={} runtime={} seoff={} ticks={} frameHook={} offThread={} dropped={} hooks={} postedMost={} steam={} steamPath={} loggedon={} app={} relay={} hosting={} lobby={} members={} callbacks={}",
+				Protocol::VERSION, game, addressLibrary, se ? "SE" : "AE", se ? RuntimeFeatures::OFF_ON_SE.size() : 0, GameThread::Ticks(), GameThread::HookState(), MainThread::OffThread(), MainThread::Dropped(), MainThread::HooksText(), MainThread::PostedMost(), steam ? "ready" : "unavailable", Steam::ApiPath(), Steam::LoggedOn(), Steam::AppId(),
 				Steam::RelayStatus(), Steam::Hosting() ? 1 : 0, Steam::Lobby(), Steam::LobbyMembers(), Steam::CallbacksSeen());
 		}
 
@@ -956,6 +956,7 @@ namespace DevCommands
 
 		std::string Distinct(std::string_view a_args)
 		{
+			if (!MainThread::Allowed("Developer: a hair color")) { return MainThread::REFUSED; }
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto base = player ? player->GetActorBase() : nullptr;
 			const auto race = base ? base->race : nullptr;
@@ -1174,11 +1175,42 @@ namespace DevCommands
 		//   mount           what it rides (Actor::GetMount, +6D32C0, ID 38702; SE +62EBC0, ID 37757: the other side of its
 		//                   ExtraInteraction), "none"; mounted: 1 when it rides one
 		//   rider           who rides it (Actor::GetMountedBy, +6D33D0, ID 38703; SE +62ECD0, ID 37758), as Person names one
+		//   gettingOnOff    1 while it gets on or off a mount (boolFlags 0x8, Actor +0x204; the mount has it too): set by the mount
+		//                   (+6ABE40, ID 37905) and the dismount (+6AC260, ID 37906; SE +605F70, ID 36882), which both refuse
+		//                   while it is set
+		//   reserved        the furniture near it whose used markers name it (HeldSeat), "none"
 		//   driver          who moved it last frame: "engine" (the movement step, ModifyMovementData: ActorEngine::DrivenOf),
 		//                   "placed" (a placement of ours: SetPosition by NpcSync, RemotePlayers, Riding, Bodies or
 		//                   ActorEngine's snap), "none" (neither; also the player, whose step is not hooked: DevLine::DriverOf)
 		//   placedThisFrame 1 when we placed it last frame; stepBy: "ours" when the step carried our path (ActorEngine::Move),
 		//                   "ai" when the engine's own; stepAge, placedAge: ticks since each, none when never
+		// The furniture whose used markers (ExtraUsedMarkers) name an actor: a seat it holds, so no other takes it. The engine
+		// writes the entry as the sit state leaves normal (+722310, ID 39861's state 1 or 5, then +2FF270) and takes it away
+		// with the actor's occupied furniture (+71FEC0, from the quick stop +6D2A40 and the ends of getting up); one on its way
+		// to a seat has only a reservation, another extra (ExtraReservedMarkers: the load +6FC0D0 makes either by the sit
+		// state). So an entry that stays with the sit state normal is a seat left held. Read off the furniture, not off
+		// the actor's occupied furniture: that is cleared first when the entry is left behind.
+		RE::TESObjectREFR* HeldSeat(RE::Actor* a_actor)
+		{
+			constexpr float WITHIN = 1024.0f;
+			const auto      tes = RE::TES::GetSingleton();
+			if (!tes || !a_actor->GetParentCell()) {
+				return nullptr;
+			}
+			const auto         handle = a_actor->GetHandle();
+			RE::TESObjectREFR* held = nullptr;
+			tes->ForEachReferenceInRange(a_actor, WITHIN, [&](RE::TESObjectREFR* a_ref) {
+				const auto base = a_ref ? a_ref->GetBaseObject() : nullptr;
+				const auto used = base && base->Is(RE::FormType::Furniture) ? a_ref->extraList.GetByType<RE::ExtraUsedMarkers>() : nullptr;
+				if (used && std::ranges::any_of(used->usedMarkers, [&](const RE::MarkerUsedData& a_used) { return a_used.actorinMarker == handle; })) {
+					held = a_ref;
+					return RE::BSContainer::ForEachResult::kStop;
+				}
+				return RE::BSContainer::ForEachResult::kContinue;
+			});
+			return held;
+		}
+
 		void AddMotion(std::vector<std::pair<std::string, std::string>>& a_fields, RE::Actor* a_actor)
 		{
 			const auto add = [&](std::string a_key, std::string a_value) { a_fields.emplace_back(std::move(a_key), std::move(a_value)); };
@@ -1220,6 +1252,8 @@ namespace DevCommands
 			add("mount", rides ? Token(mount.get()) : "none");
 			RE::NiPointer<RE::Actor> rider;
 			add("rider", a_actor->GetMountedBy(rider) && rider ? Person(rider.get()) : "none");
+			add("gettingOnOff", flag(a_actor->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount)));
+			add("reserved", Token(HeldSeat(a_actor)));
 			// who moved it: ages in game ticks (GameThread::Ticks); the player's step is not hooked, so its step is never seen
 			const auto driven = ActorEngine::DrivenOf(a_actor);
 			const auto ticks = GameThread::Ticks();

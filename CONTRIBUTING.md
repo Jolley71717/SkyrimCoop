@@ -18,7 +18,7 @@ Agents working on the project also follow [AGENTS.md](AGENTS.md).
 | `src/game/` | Everything that reads or changes the game. Today these are stubs behind small interfaces; [docs/PORTING.md](docs/PORTING.md) says what each one has to become. | yes |
 | `lib/commonlibsse-ng` | CommonLibSSE-NG, a git submodule pinned to a commit. | |
 | `dist/` | What goes in the release zip beside the DLL: the ini, the install page, release notes, the texts in every language (`dist/lang`). | |
-| `tools/` | Packaging, promotion, the Steam library check, the git hooks, the engine-direct lint (`tools/lint-engine-direct.sh`), and the rig scripts (`tools/rig/`, [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)). | |
+| `tools/` | Packaging, promotion, the Steam library check, the git hooks, the engine-direct lint (`tools/lint-engine-direct.sh`), the thread lint (`tools/lint-threads.sh`), and the rig scripts (`tools/rig/`, [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)). | |
 | `docs/` | The design, the plan, the porting map, releasing, prior art, getting started. | |
 
 ## Building
@@ -63,7 +63,7 @@ build/windows/x64/releasedbg/SkyrimCoopTests.exe Protocol   # only tests whose n
 
 | Workflow | When | What |
 | --- | --- | --- |
-| `tests.yml` | every pull request into `main`; the repository owner's pushes to `main`, and to a branch with no open pull request | Linux: builds the game-free targets with line coverage (`tools/coverage.sh`), runs the unit tests, the rig harness self-test and the engine-direct lint (`tools/lint-engine-direct.sh`), and puts the coverage in the run's summary and in one comment on the pull request, kept up to date, with the change against `main` |
+| `tests.yml` | every pull request into `main`; the repository owner's pushes to `main`, and to a branch with no open pull request | Linux: builds the game-free targets with line coverage (`tools/coverage.sh`), runs the unit tests, the rig harness self-test, the engine-direct lint (`tools/lint-engine-direct.sh`) and the thread lint (`tools/lint-threads.sh`), and puts the coverage in the run's summary and in one comment on the pull request, kept up to date, with the change against `main` |
 | `build.yml` | the repository owner's pushes to a branch, and by hand | Windows: builds everything, the plugin included, and runs the unit tests |
 | `vet.yml` | by hand, for an outside pull request | reads and builds the pull request's code on a throwaway machine and reports what it found |
 | `review-label.yml`, `vet-label.yml` | pull request events | keep the `reviewed` and `vetted` labels honest: a new commit removes them |
@@ -77,7 +77,7 @@ A pull request from a fork gets the Linux tests, with its coverage in the run's 
 - C++23. Tabs. Braces on the same line. Names as in the code around the change.
 - Parameters start with `a_` (`a_player`, `a_message`), as in CommonLibSSE-NG.
 - Comments say why, not what. A comment that explains a rule of the game or of Steam is worth its lines; one that repeats the code is not.
-- The game is single-threaded where it matters: everything that reads or changes game data runs on the game's main thread, from the frame callback. Network threads hand their work over; they never touch the game.
+- The game runs its actors, projectiles and menus on several threads beside each other. What changes game data runs on its main thread, from the frame callback, when none of them runs; network threads hand their work over and never touch the game. A hook runs on whichever thread the game calls it: it may write the actor whose own update it hooks, and hands anything else to the tick ([docs/DESIGN.md](docs/DESIGN.md), "Which thread a hook runs on").
 - `common/` stays free of the game and of Windows headers, so it builds and is tested on Linux.
 - No personal data in logs (below).
 - Every text a player reads (a notice, a menu label, a refusal, Steam's status line) is a key in `src/TextEnglish.h`, shown with `Text::Get` or `Text::Format`, and has a line in every `dist/lang` file. The tests fail on a key missing from a language, on placeholders that differ from the English, on a text left in English, and on a literal handed to a call that shows text. A new key's translations are a machine first pass until a speaker checks them; say which in the pull request. The log, the dedicated server's console and the dev channel stay English.
@@ -103,6 +103,8 @@ Code in `src/game` changes a running game, so it follows the game's own code ([A
 ```
 
 The pre-commit hook runs it on the staged lines and the Linux tests on the whole tree. The sites older than the check are listed in `tools/engine-direct-baseline.txt`; a change that fixes one runs `tools/lint-engine-direct.sh --update-baseline`. `--report` counts the open ones.
+
+`tools/lint-threads.sh` finds a function that writes the game without asking which thread it is on: `if (!MainThread::Allowed("Module: what")) { return; }` before the first write, `MayWrite` when our hook of that actor's own update calls it, or `// thread: <why>`. It runs at the same two places, with `tools/threads-baseline.txt` as its list of older ones.
 
 ## Branches and releases
 

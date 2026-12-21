@@ -114,6 +114,7 @@ namespace
 
 	void RunInBackground()
 	{
+		if (!MainThread::Allowed("Config: the game's bAlwaysActive")) { return; }
 		const auto setting = AlwaysActive();
 		if (!setting) {
 			return;
@@ -135,6 +136,7 @@ namespace
 	//   Survival_PlayerHasBeenPrompted  "Enable Survival Mode? Yes / No" (the bundled Survival Mode, ccQDRSSE001)
 	void NoFirstRunPrompts()
 	{
+		if (!MainThread::Allowed("Rig: the new game's questions")) { return; }
 		if (!Config::Get().devChannel) {
 			return;
 		}
@@ -357,6 +359,7 @@ namespace
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
+			MainThread::Saw(MainThread::Hook::kLoading);
 			mainMenuSince = false;  // a load: its world is said by kPostLoadGame
 			loadingSave = true;
 			// Which save is loaded: the line a report of "an old save" is read by.
@@ -383,6 +386,7 @@ namespace
 			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
+			MainThread::Saw(MainThread::Hook::kLoading);
 			mainMenuSince = false;
 			loadingSave = false;
 			// data is not a pointer here: it is whether the load worked.
@@ -401,10 +405,12 @@ namespace
 			CheckSteam();
 			break;
 		case SKSE::MessagingInterface::kNewGame:
+			MainThread::Saw(MainThread::Hook::kLoading);
 			mainMenuSince = false;
 			NewWorld("SKSE's new game");
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
+			MainThread::Saw(MainThread::Hook::kSaving);
 			// Sent before the game writes the save: no stand-in is in it (kept out by the engine's temporary flag, or taken out of the world).
 			logs::info("Save: saving \"{}\"", MessageText(a_msg));
 			PathTo::BeforeSave();  // the player let go: no save holds it AI-driven (driven again after)
@@ -435,6 +441,7 @@ namespace
 	// session's runs (QuestSync), so a load stops one no run claims. Nothing else of a session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
+		MainThread::Saw(MainThread::Hook::kCoSave);
 		RemotePlayers::WriteCoSave(a_intf);
 		LootSync::WriteCoSave(a_intf);
 		DropSync::WriteCoSave(a_intf);
@@ -443,6 +450,7 @@ namespace
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
 	{
+		MainThread::Saw(MainThread::Hook::kCoSave);
 		std::uint32_t type = 0;
 		std::uint32_t version = 0;
 		std::uint32_t length = 0;
@@ -463,6 +471,7 @@ namespace
 
 	void OnRevert(SKSE::SerializationInterface*)
 	{
+		MainThread::Saw(MainThread::Hook::kCoSave);
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();

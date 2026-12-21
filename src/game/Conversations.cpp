@@ -1,7 +1,6 @@
 #include "game/Conversations.h"
 
 #include "MainThread.h"
-
 #include "DevLine.h"
 #include "FormIds.h"
 #include "Text.h"
@@ -86,7 +85,7 @@ namespace Conversations
 		Sink sink;
 
 		// The actor our player activated last, and when (TalkRules::TalkTarget): its greeting begins on that activation,
-		// before the Dialogue Menu is open with it. The event comes on the main thread; kept under queueLock all the same.
+		// before the Dialogue Menu is open with it. On whichever thread the activation runs, so kept under queueLock.
 		std::uint32_t     activated = 0;  // under queueLock
 		Clock::time_point activatedAt{};  // under queueLock
 

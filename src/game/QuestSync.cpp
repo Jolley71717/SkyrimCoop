@@ -1,7 +1,6 @@
 #include "game/QuestSync.h"
 
 #include "MainThread.h"
-
 #include "DevLine.h"
 #include "game/Console.h"
 #include "game/GameThread.h"
@@ -593,6 +592,7 @@ namespace QuestSync
 		// reference (a script that fills the alias again every time is not a line every 2 s).
 		void ForceFills(RE::TESQuest* a_quest)
 		{
+			if (!MainThread::Allowed("Quests: a fill forced")) { return; }
 			const auto id = a_quest->GetFormID();
 			const auto fills = follower.Fills(id);
 			if (!fills) {
@@ -748,6 +748,7 @@ namespace QuestSync
 		// read (+3D5810, ID 25058; SE +375CF0, ID 24529).
 		bool ReservedHere(std::uint32_t a_formId)
 		{
+			// thread: only reads: the engine's own question, under its own lock, +3D5810
 			using func_t = bool (*)(std::uint32_t);
 			static REL::Relocation<func_t> func{ REL::RelocationID(24529, 25058) };  // +3D5810; SE +375CF0
 			return func(a_formId);
@@ -780,6 +781,7 @@ namespace QuestSync
 					locSlot ? "" : ", locations not written in this game", ClassOf(a_quest) == Class::kRadiant ? "its stages dropped meanwhile" : "its stages made as they come");
 				return;
 			}
+			if (!MainThread::Allowed("Quests: a run started")) { return; }
 			Rewritten done{ id, {}, a_now };
 			for (const auto& step : plan.steps) {
 				if (step.way == QuestRunRules::Way::kOwn) {
@@ -795,7 +797,6 @@ namespace QuestSync
 			}
 			bool       result = false;
 			const bool started = a_quest->EnsureQuestStarted(result, true);
-			NoteThread();
 			// the engine writes of a start (the records, the start, the forcing after) run from the tick: which thread that
 			// was is said with each start, for the rig to read (NoteThread asserts it)
 			const bool onMain = MainThread::IsMain();
@@ -948,6 +949,7 @@ namespace QuestSync
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESQuestStageEvent* a_event, RE::BSTEventSource<RE::TESQuestStageEvent>*) override
 			{
+				MainThread::Saw(MainThread::Hook::kQuestEvent);
 				if (a_event && a_event->formID != 0) {
 					Queue({ a_event->formID, a_event->stage, StageEvent::kStage });
 				}
@@ -1012,6 +1014,7 @@ namespace QuestSync
 		// flags are (its change flag set). Never on a quest that completed here: its end was the other way.
 		bool FailHere(RE::TESQuest* a_quest)
 		{
+			if (!MainThread::Allowed("Quests: a quest failed")) { return false; }
 			if (a_quest->IsCompleted()) {
 				return false;
 			}
@@ -2174,6 +2177,7 @@ namespace QuestSync
 		// records are put back once it runs.
 		std::string StartCommand(RE::TESQuest* a_quest, const std::vector<std::string_view>& a_words)
 		{
+			if (!MainThread::Allowed("Quests: a start asked for")) { return MainThread::REFUSED; }
 			const auto id = a_quest->GetFormID();
 			if (a_quest->IsEnabled()) {
 				return std::format("error: {} runs here already", QuestName(id));
@@ -2206,7 +2210,6 @@ namespace QuestSync
 			}
 			bool       result = false;
 			const bool started = a_quest->EnsureQuestStarted(result, true);
-			NoteThread();
 			const auto given = done.rewrites.size();
 			if (!started && !result) {
 				Restore(done);

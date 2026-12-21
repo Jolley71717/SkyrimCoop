@@ -1,7 +1,6 @@
 #include "game/TravelTogether.h"
 
 #include "MainThread.h"
-
 #include "Config.h"
 #include "Text.h"
 #include "game/LocalPlayer.h"
@@ -54,6 +53,7 @@ namespace TravelTogether
 		public:
 			RE::BSEventNotifyControl ProcessEvent(RE::InputEvent* const* a_event, RE::BSTEventSource<RE::InputEvent*>*) override
 			{
+				MainThread::Saw(MainThread::Hook::kInputEvent);
 				const auto key = Config::Get().followKey;
 				for (auto event = a_event ? *a_event : nullptr; key != 0 && event; event = event->next) {
 					if (event->GetEventType() != RE::INPUT_EVENT_TYPE::kButton || event->GetDevice() != RE::INPUT_DEVICE::kKeyboard) {
@@ -197,6 +197,7 @@ namespace TravelTogether
 		// could not be called.
 		bool FastTravel(std::uint32_t a_destination, std::string_view a_why)
 		{
+			if (!MainThread::Allowed("Travel: a fast travel")) { return false; }
 			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 			const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_destination);
 			if (!vm || !ref) {
@@ -289,6 +290,7 @@ namespace TravelTogether
 
 			void operator()(RE::BSScript::Variable a_result) override
 			{
+				MainThread::Saw(MainThread::Hook::kScriptAnswer);
 				const bool enabled = a_result.IsBool() && a_result.GetBool();
 				const auto to = destination;
 				MainThread::Post([enabled, to] {  // SKSE's task queue runs on the game's job threads once in a world
@@ -309,6 +311,7 @@ namespace TravelTogether
 
 		void Follow(RE::PlayerCharacter* a_player)
 		{
+			if (!MainThread::Allowed("Travel: a friend followed")) { return; }
 			const auto now = Clock::now();
 			const auto offer = offers.Live(now);
 			const auto ui = RE::UI::GetSingleton();

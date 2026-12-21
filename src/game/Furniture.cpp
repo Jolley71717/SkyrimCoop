@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "MainThread.h"
 #include "game/Console.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
@@ -369,6 +370,7 @@ namespace Furniture
 
 		void Tend(const Rider& a_rider, Wanted& a_wanted, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Furniture: a seat taken")) { return; }
 			const auto actor = ActorFor(a_rider);
 			const auto believed = StillBelieved(a_rider, a_wanted);
 			const RE::FormID id = actor ? actor->GetFormID() : 0;
@@ -501,6 +503,7 @@ namespace Furniture
 		// state (the event the engine's furniture play leaves it waiting in otherwise), so it walks where it is placed.
 		void FreeHere(RE::Actor* a_actor)
 		{
+			if (!MainThread::MayWrite(a_actor, "Furniture: a seat left at once")) { return; }
 			const auto actorState = a_actor->AsActorState();
 			if (!actorState || a_actor->IsOnMount() || GettingOnOrOffMount(a_actor)) {
 				return;
@@ -612,6 +615,7 @@ namespace Furniture
 		// stand-in or a copy follows its own game's word.
 		std::string Off(std::string_view a_id)
 		{
+			if (!MainThread::Allowed("Furniture: off asked for")) { return MainThread::REFUSED; }
 			const auto id = FormsCommand::ParseHex(a_id);
 			if (!id) {
 				return "usage: sit off <form id>";
@@ -736,6 +740,7 @@ namespace Furniture
 
 	void Clear()
 	{
+		MainThread::Assert("Furniture: every seat left");
 		for (const auto& [rider, want] : wanted) {
 			const auto actor = ActorFor(rider);
 			if (actor && (OccupiedBy(actor.get()) || StateOf(actor.get()) != SitState::kNormal)) {
@@ -775,6 +780,7 @@ namespace Furniture
 
 	void Release(RE::Actor* a_actor)
 	{
+		MainThread::Assert("Furniture: a seat left");
 		if (!a_actor) {
 			return;
 		}
@@ -792,6 +798,7 @@ namespace Furniture
 
 	void BeforeUpdate(RE::Actor* a_actor)
 	{
+		if (!MainThread::MayWrite(a_actor, "Furniture: a seat's state")) { return; }
 		if (!a_actor || (!anyStand.load(std::memory_order_acquire) && !anyFree.load(std::memory_order_acquire))) {
 			return;
 		}

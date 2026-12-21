@@ -30,7 +30,7 @@ namespace RE
 //
 // Projectiles are known by object and form id together (ShotRules::Ident): either alone may name another by the next
 // frame. A launch of ours is written only in its own update (its aim, in the hook) or after a claim that holds while
-// no update of it runs (its end): the tick runs on the game's job threads, and projectiles may update on others.
+// no update of it runs (its end): projectiles update on the game's job threads, the tick is the main thread's.
 //
 // Main thread (the tick), but the update hook and the hit events (any thread).
 namespace Shots

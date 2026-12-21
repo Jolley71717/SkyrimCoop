@@ -1,7 +1,6 @@
 #include "game/Traps.h"
 
 #include "MainThread.h"
-
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/GameThread.h"
@@ -125,11 +124,6 @@ namespace Traps
 		RE::PlayerCharacter* Player()
 		{
 			return RE::PlayerCharacter::GetSingleton();
-		}
-
-		void NoteThread(std::string_view a_what)
-		{
-			MainThread::Assert(std::format("Traps: {}", a_what));
 		}
 
 		const char* KindName(Kind a_kind)
@@ -303,6 +297,7 @@ namespace Traps
 		// One step of making a word, on the trap's own script.
 		bool Do(RE::TESObjectREFR* a_ref, const std::string& a_script, const TrapRules::Step& a_step)
 		{
+			if (!MainThread::Allowed("Traps: a trap's script told")) { return false; }
 			using namespace RE::BSScript;
 			using Step = TrapRules::Step;
 			const auto vm = Internal::VirtualMachine::GetSingleton();
@@ -374,7 +369,7 @@ namespace Traps
 			case Verdict::kRearm:
 				break;
 			}
-			NoteThread("a trap made for the session");
+			if (!MainThread::Allowed("Traps: a trap made for the session")) { return; }
 			++counts.verdicts[static_cast<std::size_t>(verdict)];
 			++counts.made;
 			for (const auto& step : TrapRules::StepsFor(word.kind, verdict)) {
@@ -786,6 +781,7 @@ namespace Traps
 		// a bear trap snapped shut or set open, a magic trap's soul gem taken off.
 		std::string UseCommand(const std::vector<std::string_view>& a_words)
 		{
+			if (!MainThread::Allowed("Traps: a use asked for")) { return MainThread::REFUSED; }
 			constexpr float REACH = 250.0f;
 			const auto      id = a_words.size() == 2 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
 			if (!id) {

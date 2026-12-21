@@ -1,5 +1,6 @@
 #include "game/Reactions.h"
 
+#include "MainThread.h"
 #include "game/Allies.h"
 #include "game/Furniture.h"
 #include "game/NpcSync.h"
@@ -165,6 +166,7 @@ namespace Reactions
 
 	bool Play(RE::Actor* a_actor, const NpcRules::Event& a_event)
 	{
+		if (!MainThread::MayWrite(a_actor, "Reactions: a reaction played")) { return false; }
 		if (!a_actor) {
 			return false;
 		}
@@ -225,6 +227,7 @@ namespace Reactions
 
 	void Heard(const Protocol::NpcReactions& a_msg)
 	{
+		if (!MainThread::Allowed("Reactions: a friend's reaction")) { return; }
 		if (!active.load(std::memory_order_relaxed) || a_msg.player == ourId) {
 			return;
 		}

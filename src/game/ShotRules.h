@@ -34,7 +34,7 @@
 //   (Ident): the game reuses a freed one's memory, and may give its freed 0xFF id to the next reference it makes.
 // - Written only in its own update: a launch of ours is turned to its shooter's aim inside the update hook, on the
 //   thread that updates it (Tracker::Enter), and the main thread ends one only while no update of it runs
-//   (Tracker::Claim). The tick runs on the game's job threads, maybe while projectiles update on others.
+//   (Tracker::Claim). Projectiles update on the game's job threads.
 // - Ended:the ones this game launched are ended once their flight is over (Live): an arrow DWELL after it stopped (an
 //   arrow that sticks is real ammunition a player could pick up), a rune or other lobbed one after its record's life
 //   (at most LOBBER_LIFE), any other after MAX_LIFE, and all before a save. At most MAX_LIVE fly at once.

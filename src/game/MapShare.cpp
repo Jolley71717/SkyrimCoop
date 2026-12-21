@@ -1,6 +1,7 @@
 #include "game/MapShare.h"
 
 #include "Config.h"
+#include "MainThread.h"
 #include "Text.h"
 #include "game/LocalPlayer.h"
 #include "game/MapRules.h"
@@ -105,6 +106,7 @@ namespace MapShare
 		// is left out: a friend's find has ours (map.found). Main thread only (Frame and the developer channel).
 		bool AddToMap(std::uint32_t a_ref, bool a_travel)
 		{
+			if (!MainThread::Allowed("Map: a marker shown")) { return false; }
 			const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ref);
 			const auto data = DataOf(a_ref);
 			if (!ref || !data) {

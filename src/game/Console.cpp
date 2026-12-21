@@ -1,11 +1,13 @@
 #include "game/Console.h"
 
 #include "ConsoleTarget.h"
+#include "MainThread.h"
 
 namespace Console
 {
 	std::string Run(std::string_view a_command, bool a_tellRefused)
 	{
+		if (!MainThread::Allowed("Console: a command run")) { return "asked off the game's main thread"; }
 		// "<ref id>.<command>" runs on that reference. The compiler, given no target, ignores the prefix and runs
 		// nothing, so the reference is looked up here and passed as the target (src/ConsoleTarget.h).
 		const auto         split = ConsoleTarget::SplitTarget(a_command);

@@ -1,6 +1,7 @@
 #include "game/Shots.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "game/ShotRules.h"
@@ -265,6 +266,7 @@ namespace Shots
 		// (the update hook), on the thread that updates it.
 		std::optional<float> AimAt(RE::Projectile* a_projectile, Aim a_aim, bool a_fix)
 		{
+			// thread: the projectile's own update, on the job thread that updates it, +7FA5D0
 			auto&      rd = a_projectile->GetProjectileRuntimeData();
 			const auto v = rd.linearVelocity;
 			const auto error = ShotRules::AimError(v.x, v.y, v.z, a_aim.pitch, a_aim.heading);
@@ -392,6 +394,7 @@ namespace Shots
 		template <std::size_t I>
 		void UpdateHook(RE::Projectile* a_this, float a_delta)
 		{
+			MainThread::Saw(MainThread::Hook::kProjectile);
 			const auto step = OnUpdate(a_this, I == 0);
 			if (step.skip) {
 				return;
@@ -477,6 +480,7 @@ namespace Shots
 		template <std::size_t I>
 		bool ImpactsHook(RE::Projectile* a_this)
 		{
+			MainThread::Saw(MainThread::Hook::kImpacts);
 			const auto shooter = OursShooter(a_this);
 			if (!shooter) {
 				return originalImpacts[I](a_this);
@@ -501,6 +505,7 @@ namespace Shots
 		template <std::size_t I>
 		bool MoveHitsHook(RE::Projectile* a_this, void* a_collector)
 		{
+			MainThread::Saw(MainThread::Hook::kImpacts);
 			const auto shooter = OursShooter(a_this);
 			if (!shooter) {
 				return originalMoveHits[I](a_this, a_collector);
@@ -587,6 +592,7 @@ namespace Shots
 
 		void LaunchOne(const Protocol::Shot& a_shot, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Shots: a friend's shot launched")) { return; }
 			RE::NiPointer<RE::Actor> actor;
 			if (a_shot.player != 0) {
 				actor = RemotePlayers::StandInOf(a_shot.player);
@@ -684,7 +690,7 @@ namespace Shots
 			kWait,  // an update of it runs now: try again later
 		};
 
-		// Ends a launch of ours, only while no update of it runs (Tracker::Claim): the tick runs on the game's job threads,
+		// Ends a launch of ours, only while no update of it runs (Tracker::Claim): projectiles update on the game's job threads,
 		// and the game may update projectiles on others meanwhile.
 		EndResult EndOurs(Ident a_p)
 		{

@@ -6,7 +6,7 @@ Says whether a recorded copy's body only did what the Body spec allows, and name
 
 The samples: one line for each `describe` of one actor, in order, its time first ("04.580", "12:03:04.580" or
 "12:03:04.580Z": the seconds may start over each minute), then describe's words (docs/FASTLANE.md): charState,
-inJumpState, swimming, sit, mounted, driver; any others are ignored. Lines starting with # are comments. A field a
+inJumpState, swimming, sit, mounted, reserved, gettingOnOff, driver; any others are ignored. Lines starting with # are comments. A field a
 recording lacks is not judged, and the answer says so.
 
 What is allowed is specs/tla/BodyTable.tla, the module the Body spec reads too: there is no copy of it here.
@@ -55,8 +55,8 @@ if (-not (Test-Path -LiteralPath $Table)) { Stop-Unread 'table: no such file' }
 $tableLines = [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Table).ProviderPath)
 $ctlSteps = Read-Rows $tableLines 'CtlSteps' 3
 $seatSteps = Read-Rows $tableLines 'SeatSteps' 3
-$limits = Read-Rows $tableLines 'Limits' 8
-$fields = @('driver', 'ctl', 'graph', 'bit', 'seat', 'ride')  # a limit's columns after its name
+$limits = Read-Rows $tableLines 'Limits' 10
+$fields = @('driver', 'ctl', 'graph', 'bit', 'seat', 'ride', 'held', 'onoff')  # a limit's columns after its name
 $Skip = @($Skip | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })  # -File hands 'a,b' over as one word
 foreach ($s in $Skip) { if (@($limits | Where-Object { $_[0] -eq $s }).Count -eq 0) { Stop-Unread "no limit is called '$s'" } }
 
@@ -67,6 +67,8 @@ $words = @{
 	graph = @{ from = 'inJumpState'; to = @{ '0' = '0'; '1' = '1' } }
 	bit  = @{ from = 'swimming'; to = @{ '0' = '0'; '1' = '1' } }
 	ride = @{ from = 'mounted'; to = @{ '0' = '0'; '1' = '1' } }
+	held = @{ from = 'reserved'; to = @{ 'none' = '0' }; any = '1' }  # any furniture's name: held
+	onoff = @{ from = 'gettingOnOff'; to = @{ '0' = '0'; '1' = '1' } }
 	driver = @{ from = 'driver'; to = @{ 'engine' = 'engine'; 'placed' = 'placed'; 'none' = 'none' } }
 }
 if (-not (Test-Path -LiteralPath $Path)) { Stop-Unread 'samples: no such file' }
@@ -92,6 +94,7 @@ foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Path).Prov
 		if ($rest -match "(?:^|\s)$($words[$f].from)=(\S+)") {
 			$v = $Matches[1]
 			if ($words[$f].to.ContainsKey($v)) { $s[$f] = $words[$f].to[$v] }
+			elseif ($words[$f].any) { $s[$f] = $words[$f].any }
 			elseif ($v -ne 'none') { Stop-Unread "samples: line $n has $($words[$f].from)=$v, which the table has no word for" }
 		}
 	}
@@ -136,7 +139,7 @@ for ($i = 0; $i -lt $samples.Count; $i++) {
 		if ($Skip -contains $r[0]) { continue }
 		$holds = $true
 		for ($k = 0; $k -lt $fields.Count -and $holds; $k++) { $holds = $r[$k + 1] -eq '-' -or $r[$k + 1] -eq $s[$fields[$k]] }
-		if ($holds) { $now[$r[0]] = $r[7] }
+		if ($holds) { $now[$r[0]] = $r[$r.Count - 1] }
 	}
 	foreach ($name in @($since.Keys)) { if (-not $now.ContainsKey($name)) { $since.Remove($name) } }
 	foreach ($name in $now.Keys) {

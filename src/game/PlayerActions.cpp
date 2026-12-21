@@ -1,6 +1,7 @@
 #include "game/PlayerActions.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/Furniture.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
@@ -45,6 +46,7 @@ namespace PlayerActions
 
 		bool NotifyHook(RE::IAnimationGraphManagerHolder* a_this, const RE::BSFixedString& a_event)
 		{
+			MainThread::Saw(MainThread::Hook::kPlayerGraph);
 			const bool taken = originalNotify(a_this, a_event);
 			if (!taken) {
 				return taken;

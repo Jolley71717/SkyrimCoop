@@ -15,8 +15,8 @@
 (*   bit, swam  the swimming bit; the swim start action performed, which   *)
 (*              SetSwimming +6AE890 does only when it changes the bit      *)
 (*   seat, on   its sit state, and what it is getting on, in or off        *)
-(*   held       its furniture's reservation, let go of by the process's    *)
-(*              own setter only (+7246A0 to 0, through +736480)            *)
+(*   held       its furniture's used marker naming it, taken away only    *)
+(*              with its occupied furniture (+71FEC0, through +2FF270)     *)
 (* Ours: driver (who moved it last), shown (this jump asked already),      *)
 (* tries, gaveUp (the seat rules' rounds).                                 *)
 (*                                                                         *)
@@ -78,7 +78,8 @@ Row(r, x) ==
     /\ Is(r[2], x.driver) /\ Is(r[3], x.ctl) /\ Is(r[4], IF x.graph = "walk" THEN "0" ELSE "1")
     /\ Is(r[5], IF x.bit THEN "1" ELSE "0") /\ Is(r[6], x.seat)
     /\ Is(r[7], IF x.on = "horse" /\ x.seat # "none" THEN "1" ELSE "0")
-OneFrame == {r \in Limits : r[8] <= 50}
+    /\ Is(r[8], IF x.held THEN "1" ELSE "0") /\ Is(r[9], IF x.on = "horse" /\ x.seat \in {"in", "up"} THEN "1" ELSE "0")
+OneFrame == {r \in Limits : r[10] <= 50}
 LongNames == {r[1] : r \in Limits \ OneFrame}
 In(name) == here /\ \E r \in Limits : r[1] = name /\ Row(r, b)
 

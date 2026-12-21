@@ -1,6 +1,7 @@
 #include "game/StandInPeace.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/Effects.h"
 #include "game/EntryHook.h"
 #include "game/NpcSync.h"
@@ -129,6 +130,7 @@ namespace StandInPeace
 		// A fixed selector on a_standIn joins a_controller's (CombatTargetSelectorFixed's constructor adds it, +561900).
 		FixedSelector* MakeFixed(RE::CombatController* a_controller, RE::Actor* a_standIn)
 		{
+			// thread: its caller asks (TurnOn)
 			using MakeFn = FixedSelector*(FixedSelector*, RE::CombatController*, RE::Actor*, std::int32_t);
 			static REL::Relocation<MakeFn*> make{ REL::RelocationID(45924, 47197) };  // +862A40; SE +7B6810
 			auto* memory = static_cast<FixedSelector*>(RE::malloc(sizeof(FixedSelector)));  // the engine's heap, as +763170's
@@ -169,6 +171,7 @@ namespace StandInPeace
 		// Whether the engine's asking a_asker about a_other is turned away (PeaceRules::Refused); counted. Any thread.
 		bool Turned(Ask a_ask, const RE::Actor* a_asker, const RE::TESObjectREFR* a_other, bool a_friendsDeed = false)
 		{
+			MainThread::Saw(MainThread::Hook::kPeace);
 			const auto i = static_cast<std::size_t>(a_ask);
 			asked[i].fetch_add(1, std::memory_order_relaxed);
 			if (!RemotePlayers::AnyStandIn()) {
@@ -370,6 +373,7 @@ namespace StandInPeace
 
 	void AfterUpdate(RE::Actor* a_standIn)
 	{
+		if (!MainThread::MayWrite(a_standIn, "Peace: a stand-in made a ghost")) { return; }
 		if (!a_standIn) {
 			return;
 		}
@@ -395,6 +399,7 @@ namespace StandInPeace
 
 	void Frame()
 	{
+		if (!MainThread::Allowed("Peace: the fights")) { return; }
 		const auto now = Clock::now();
 		if (now < nextSweep) {
 			return;
@@ -486,6 +491,7 @@ namespace StandInPeace
 
 	bool TurnOn(RE::Actor* a_npc, RE::Actor* a_standIn)
 	{
+		if (!MainThread::Allowed("Peace: a foe turned on a stand-in")) { return false; }
 		++turnAsked;
 		if (!a_npc || !a_standIn || !IsStandIn(a_standIn)) {
 			++turnNoStandIn;

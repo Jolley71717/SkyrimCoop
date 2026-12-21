@@ -1,7 +1,6 @@
 #include "game/QuestRewards.h"
 
 #include "MainThread.h"
-
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/Console.h"

@@ -1,5 +1,6 @@
 #include "game/PathTo.h"
 
+#include "MainThread.h"
 #include "game/PathPlan.h"
 #include "net/Session.h"
 
@@ -44,6 +45,7 @@ namespace PathTo
 
 		void LocationMake(LocationScratch* a_location)
 		{
+			// thread: its caller asks (Drive)
 			using func_t = void(LocationScratch*);
 			static REL::Relocation<func_t> func{ REL::RelocationID(28994, 29796) };  // +4A3370; SE +441130
 			func(a_location);
@@ -51,6 +53,7 @@ namespace PathTo
 
 		void LocationNear(LocationScratch* a_location, RE::TESObjectREFR* a_ref)
 		{
+			// thread: its caller asks (Drive)
 			using func_t = void(LocationScratch*, RE::TESObjectREFR*);
 			static REL::Relocation<func_t> func{ REL::RelocationID(29005, 29811) };  // +4A36B0; SE +441450
 			func(a_location, a_ref);
@@ -58,6 +61,7 @@ namespace PathTo
 
 		void LocationRadius(LocationScratch* a_location, std::uint32_t a_radius)
 		{
+			// thread: its caller asks (Drive)
 			using func_t = void(LocationScratch*, std::uint32_t);
 			static REL::Relocation<func_t> func{ REL::RelocationID(28999, 29801) };  // +4A3530; SE +4412E0
 			func(a_location, a_radius);
@@ -65,6 +69,7 @@ namespace PathTo
 
 		void LocationDrop(LocationScratch* a_location)
 		{
+			// thread: its caller asks (Drive)
 			using func_t = void(LocationScratch*);
 			static REL::Relocation<func_t> func{ REL::RelocationID(28996, 29798) };  // +4A3460; SE +441220
 			func(a_location);
@@ -72,6 +77,7 @@ namespace PathTo
 
 		void PackageLocationSet(RE::TESPackage* a_package, LocationScratch* a_location)
 		{
+			// thread: its caller asks (Drive)
 			using func_t = void(RE::TESPackage*, LocationScratch*);
 			static REL::Relocation<func_t> func{ REL::RelocationID(28752, 29526) };  // +497DD0; SE +4359C0
 			func(a_package, a_location);
@@ -79,6 +85,7 @@ namespace PathTo
 
 		void StampPackageStart(RE::AIProcess* a_process)
 		{
+			// thread: its caller asks (Drive)
 			using func_t = void(RE::AIProcess*);
 			static REL::Relocation<func_t> func{ REL::RelocationID(38158, 39116) };  // +6E8370; SE +642F50
 			func(a_process);
@@ -180,6 +187,7 @@ namespace PathTo
 		// Let go of the player: the run-once package cleared if it is still ours, AI-driven off if we turned it on.
 		void Release()
 		{
+			MainThread::Assert("Path: our player let go");
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			if (const auto process = Process(player); process && ours && process->GetRunningPackage() == ours) {
 				process->SetRunOncePackage(nullptr, player);
@@ -193,6 +201,7 @@ namespace PathTo
 
 		bool Drive(RE::TESObjectREFR* a_target, const PathPlan::Command& a_command)
 		{
+			if (!MainThread::Allowed("Path: our player driven")) { return false; }
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto process = Process(player);
 			if (!player || !process || !a_target) {
@@ -229,6 +238,7 @@ namespace PathTo
 
 		void DropMarker(Walking& a_walk)
 		{
+			MainThread::Assert("Path: a marker taken away");
 			if (const auto marker = a_walk.marker.get()) {
 				marker->Disable();
 				marker->SetDelete(true);
@@ -277,6 +287,7 @@ namespace PathTo
 
 	std::string Command(std::string_view a_args)
 	{
+		if (!MainThread::Allowed("Path: a walk asked for")) { return MainThread::REFUSED; }
 		auto parsed = PathPlan::Parse(a_args);
 		if (const auto error = std::get_if<std::string>(&parsed)) {
 			return *error;

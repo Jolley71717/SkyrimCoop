@@ -1,5 +1,6 @@
 #include "game/ActorEngine.h"
 
+#include "MainThread.h"
 #include "game/GameThread.h"
 #include "game/VtableHook.h"
 
@@ -51,6 +52,7 @@ namespace ActorEngine
 		// On the game's job threads: the table's lock only, held for a copy.
 		void ModifyHook(RE::Actor* a_this, float a_delta, RE::NiPoint3* a_translation, RE::NiPoint3* a_rotation)
 		{
+			MainThread::Saw(MainThread::Hook::kMovement);
 			originalModify(a_this, a_delta, a_translation, a_rotation);
 			auto& slot = SlotOf(a_this->GetFormID(), true);
 			slot.stepTick.store(GameThread::Ticks(), std::memory_order_relaxed);
@@ -98,6 +100,7 @@ namespace ActorEngine
 
 	bool Move(RE::Actor* a_actor, const EngineDrive::Target& a_target, std::uint32_t a_space, Body& a_body)
 	{
+		if (!MainThread::MayWrite(a_actor, "Engine drive: an actor moved")) { return false; }
 		const auto controller = On() && a_actor->Is3DLoaded() ? a_actor->GetCharController() : nullptr;
 		if (!controller) {
 			Release(a_actor, a_body);

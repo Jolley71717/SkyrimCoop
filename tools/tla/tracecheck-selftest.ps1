@@ -29,7 +29,8 @@ function New-Samples([double]$from, [string[]]$parts) {
 		for ($i = 0; $i -lt [int]$count; $i++) { "$(($t % 60).ToString('00.000', $inv)) $words"; $t += 0.08 }
 	}
 }
-$foot = 'swimming=0 sit=0 mounted=0'
+$free = 'reserved=none gettingOnOff=0'
+$foot = "swimming=0 sit=0 mounted=0 $free"
 $stand = "charState=0 inJumpState=0 $foot driver=engine"
 $dry = 'charState=0 inJumpState=0 swimming=0'
 try {
@@ -50,6 +51,12 @@ try {
 	Test-Trace 'getting in without end' (New-Samples 1 @("$dry sit=0 mounted=0 driver=engine*3", "$dry sit=2 mounted=0 driver=none*100")) 1 'what=getting in never ended$'
 	Test-Trace 'a rider whose graph is in a jump' (New-Samples 1 @("charState=0 inJumpState=1 swimming=0 sit=3 mounted=1 driver=none*30")) 1 'what=jump (never ended|in the saddle)$'
 	Test-Trace 'a rider the movement step walks' (New-Samples 1 @("$dry sit=3 mounted=1 driver=engine*10")) 1 'what=walked in the saddle$'
+	Test-Trace 'a seat held while in it, let go of as it is left' (New-Samples 1 @("$dry sit=0 mounted=0 reserved=none driver=engine*3", "$dry sit=1 mounted=0 reserved=00012AB3 driver=none*20",
+			"$dry sit=3 mounted=0 reserved=00012AB3 driver=none*30", "$dry sit=4 mounted=0 reserved=00012AB3 driver=none*30", "$dry sit=0 mounted=0 reserved=00012AB3 driver=engine*2", "$dry sit=0 mounted=0 reserved=none driver=engine*40")) 0 'ALLOWED'
+	Test-Trace 'a seat left held' (New-Samples 1 @("$dry sit=3 mounted=0 reserved=00012AB3 driver=none*5", "$dry sit=0 mounted=0 reserved=00012AB3 driver=engine*40")) 1 'first=01\.400 .*what=seat left held$'
+	Test-Trace 'on a horse and off again' (New-Samples 1 @("$dry sit=0 mounted=0 $free driver=engine*3", "$dry sit=2 mounted=1 reserved=none gettingOnOff=1 driver=none*20",
+			"$dry sit=3 mounted=1 $free driver=none*200", "$dry sit=4 mounted=1 reserved=none gettingOnOff=1 driver=none*30", "$dry sit=0 mounted=0 $free driver=engine*3")) 0 'ALLOWED'
+	Test-Trace 'getting off without end' (New-Samples 1 @("$dry sit=3 mounted=1 $free driver=none*3", "$dry sit=3 mounted=1 reserved=none gettingOnOff=1 driver=none*100")) 1 'first=01\.240 .*what=getting on or off never ended$'
 	Test-Trace 'a minute begun in the middle' (New-Samples 59.8 @("$stand*10")) 0 'ALLOWED samples=10 seconds=0\.7 '
 	Test-Trace 'fields the samples lack are said' (New-Samples 1 @('charState=0 driver=engine*5')) 0 'notJudged=.*jump never ended.*steps of the sit state$'
 

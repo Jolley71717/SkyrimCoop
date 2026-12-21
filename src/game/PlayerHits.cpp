@@ -1,6 +1,7 @@
 #include "game/PlayerHits.h"
 
 #include "DevLine.h"
+#include "MainThread.h"
 #include "game/Allies.h"
 #include "game/NpcSync.h"
 #include "game/PlayerHitRules.h"
@@ -147,6 +148,7 @@ namespace PlayerHits
 
 		void HitMe(RE::Actor* a_attacker, RE::Actor* a_target, RE::Projectile* a_projectile, bool a_leftHand)
 		{
+			MainThread::Saw(MainThread::Hook::kMelee);
 			if (CopyBlowRefused(a_attacker, a_target, a_projectile)) {
 				return;
 			}
@@ -305,6 +307,7 @@ namespace PlayerHits
 
 	void Heard(const Protocol::PlayerHits& a_msg)
 	{
+		if (!MainThread::Allowed("Hits: a friend's hits on us")) { return; }
 		if (!active || a_msg.sender == ourId || a_msg.victim != ourId) {
 			return;
 		}

@@ -1,7 +1,6 @@
 #include "game/LootSync.h"
 
 #include "MainThread.h"
-
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/GameThread.h"
@@ -115,11 +114,6 @@ namespace LootSync
 		{
 			auto key = NpcSync::KeyOf(a_actor);
 			return key && key->IsSpawn() ? key : std::nullopt;
-		}
-
-		void NoteThread(std::string_view a_what)
-		{
-			MainThread::Assert(std::format("Loot: {}", a_what));
 		}
 	}
 
@@ -380,7 +374,7 @@ namespace LootSync
 				}
 				return LootRules::Verdict::kWait;
 			}
-			NoteThread("a container's inventory changed");
+			if (!MainThread::Allowed("Loot: a container's inventory changed")) { return LootRules::Verdict::kWait; }
 			// Its inventory as this game makes it when the place loads (its leveled roll), before the move goes in.
 			(void)ref->GetInventoryChanges();
 			switch (a_move.kind) {
@@ -585,6 +579,7 @@ namespace LootSync
 		public:
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
 			{
+				MainThread::Saw(MainThread::Hook::kItemEvent);
 				// Only our player's own moves: one side is our player, the other a holder. A move made here for the session
 				// (between a holder and nobody) or between two others is not.
 				if (!a_event || a_event->itemCount <= 0 || a_event->baseObj == 0) {
@@ -1103,6 +1098,7 @@ namespace LootSync
 		// `loot take|put <holder> <item> <n>`: our player moves n of the item as the container menu's take and store do.
 		std::string Move(const std::vector<std::string_view>& a_words)
 		{
+			if (!MainThread::Allowed("Loot: a move asked for")) { return MainThread::REFUSED; }
 			const bool take = a_words[0] == "take";
 			const auto holderId = a_words.size() == 4 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
 			const auto itemId = a_words.size() == 4 ? FormsCommand::ParseHex(a_words[2]) : std::nullopt;

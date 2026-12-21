@@ -36,24 +36,23 @@ constant) and must pass.
 | The engine does something we never read | no | **no** | **yes**, when a field shows it | no | yes, if the lane expects it | **yes** |
 | The code no longer does what the spec says | no | **no** | **yes**, for the fields it judges | no | in part | in part |
 | An engine field or bit written past the engine's function | no | no | its effect | **yes**, for the forms it knows | its effect | its effect |
-| A game call from the wrong thread | no | no | no | no | only where an assert stands and the path runs | the same |
+| A game write from the wrong thread | no | no | no | **yes**, a function that asks nothing (`tools/lint-threads.sh`); not a wrong reason | where the path runs: left out and counted (`offThread=`) | the same |
+| A game read from the wrong thread | no | no | no | no | no | by luck |
 | What the player sees: a pose, a face, a sound, a stutter | no | no | no | no | movement only (`expect smooth`) | **yes** |
 | Two real games disagreeing (load orders, latency, a third player) | no | orders only | one game's side | no | no: one game and a bot | **yes** |
 
 A spec knows only the engine behaviour written into it. If a row of `BodyTable.tla` is wrong or missing, TLC passes a
 design the game breaks. The trace check is what holds the table against the game, and only for what was recorded.
 
-**Game calls from the wrong thread** have no spec: which thread runs a line is a fact of the code, not an order to
-search. `MainThread::Assert` logs and counts (`offThread=`) but the call goes on, and it finds only what runs. What is
-covered and what is not:
+**Game writes from the wrong thread** have no spec: which thread runs a line is a fact of the code, not an order to
+search. What covers them (`src/MainThread.h`; docs/DESIGN.md, "Which thread a hook runs on"):
 
-- Asserted: writes in `Conversations`, `DropSync`, `LootSync`, `Pickups`, `QuestRewards`, `QuestSync`, `Traps` and
-  `WorldObjects`.
-- Not asserted, though they change the game: `RemotePlayers`, `NpcSync`, `Riding`, `Furniture`, `CellKeep`, `Water`,
-  `ActorEngine`, `Gear`, `Pairs`, `Knocks`, `Damage`, `Effects`, `Downed`, `Bodies`, `LooseObjects`, `StandInPeace`,
-  `PathTo`, `Reactions`, and `Console::Run` itself.
-- An assert is wrong in an actor's update hook, which may run on a job thread; what is called from there needs its own rule.
-- `tools/lint-engine-direct.sh` has no rule about threads.
+- Every function that writes the game asks first, and off the main thread the write is left out and counted
+  (`MainThread::Allowed`). What our hook of an actor's own update calls may also write that one actor there (`MayWrite`).
+- What is taken back before a save or at a world's end only logs and counts (`Assert`): left out, it would be in the save.
+- `tools/lint-threads.sh` finds a function that writes and asks nothing. It does not know the writes it has no pattern for,
+  whether a `// thread:` reason is true, or any read.
+- `status` `hooks=` counts the threads each hook ran on, which holds docs/DESIGN.md's table against the game.
 
 ## The specs
 
@@ -98,8 +97,8 @@ Limits:
   or mounted fields.
 - Between two samples it asks only whether the table's steps can get there in time. Something shorter than the gap between
   samples can be missed, and two one-frame snaps in two samples running look like one long placing.
-- `describe` does not show a rider's getting-on flag or a furniture's reservation, so a seat left reserved is not
-  judged. Two more fields would do it (proposed: `gettingOnOff`, `reserved`).
+- `reserved` names a furniture within 1024 units that counts the actor in. One left held farther off than that is not seen.
+- The 2 s a seat may stay held and the 7 s a getting on or off may take are chosen, not measured.
 - NPC copies are placed by us every frame: skip `placed on land` for them.
 - The 1.5 s a jump may stay in the graph after landing is chosen, not measured.
 

@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "MainThread.h"
 #include "game/ActorEngine.h"
 #include "game/CellKeep.h"
 #include "game/Conversations.h"
@@ -364,6 +365,7 @@ namespace NpcSync
 
 		void ResurrectHook(RE::Actor* a_this, bool a_resetInventory, bool a_attach3D)
 		{
+			MainThread::Saw(MainThread::Hook::kResurrect);
 			if (a_this && !ourRaise && a_this->IsDead() && a_this->Is3DLoaded() && !a_this->IsPlayerRef()) {
 				++raisesHooked;
 				std::scoped_lock l{ raiseLock };
@@ -381,6 +383,7 @@ namespace NpcSync
 
 		bool NotifyHook(RE::IAnimationGraphManagerHolder* a_this, const RE::BSFixedString& a_event)
 		{
+			MainThread::Saw(MainThread::Hook::kNpcGraph);
 			if (RemotePlayers::HoldsOffSheathe(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str()) ||
 				RemotePlayers::KeepsDriven(static_cast<RE::TESObjectREFR*>(a_this), a_event.c_str())) {
 				return false;
@@ -718,6 +721,7 @@ namespace NpcSync
 		// a_logLeft are logged with its graph's state (NpcRules::RefusalsToLog).
 		void TellCopy(RE::Actor* a_actor, const Key& a_key, const Gait::Step& a_step, const std::vector<NpcRules::Event>& a_events, bool a_runnerDrawn, std::size_t a_logLeft)
 		{
+			if (!MainThread::MayWrite(a_actor, "Npcs: a copy's graph told")) { return; }
 			std::vector<std::string>                         refusedNames;  // the runner's events turned away
 			std::vector<std::pair<std::string, std::string>> turnedAway;    // the first a_logLeft of them, each with the graph's state then
 			std::uint64_t played = 0;
@@ -806,6 +810,7 @@ namespace NpcSync
 		// and is not told twice. Not for a copy that is dead or has no 3D.
 		void DrawAsRunner(RE::Actor* a_actor, const Key& a_key, bool a_wanted, Clock::time_point a_now)
 		{
+			if (!MainThread::MayWrite(a_actor, "Npcs: a copy's weapon drawn")) { return; }
 			const auto state = a_actor->AsActorState();
 			if (!state || a_actor->IsDead() || !a_actor->Is3DLoaded()) {
 				return;
@@ -879,6 +884,7 @@ namespace NpcSync
 		// Main thread, outside copyLock (it calls the game: a graph's notify, which the graph event hook hears).
 		void ResetLetGo()
 		{
+			MainThread::Assert("Npcs: a copy let go");
 			const auto now = Clock::now();
 			if (!LocalPlayer::InWorld()) {
 				inWorldSince.reset();
@@ -962,6 +968,7 @@ namespace NpcSync
 		// +2F11B0, ID 19796, refuses a reference whose ExtraFlags hold kBlockActivate), and the crosshair names nothing on it.
 		void BlockActivation(RE::Actor* a_actor)
 		{
+			if (!MainThread::Allowed("Npcs: a copy's activation blocked")) { return; }
 			a_actor->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
 				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
 				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), true);
@@ -970,6 +977,7 @@ namespace NpcSync
 		// A new actor of a_base where a_at says (outside copyLock: the game's update of it may run at once on a job thread).
 		RE::Actor* PlaceActor(std::uint32_t a_base, const Protocol::PlayerState& a_at)
 		{
+			if (!MainThread::Allowed("Npcs: a copy placed")) { return nullptr; }
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto base = a_base == 0 || FormIds::IsRuntime(a_base) ? nullptr : RE::TESForm::LookupByID<RE::TESNPC>(a_base);
 			if (!player || !base) {
@@ -1190,6 +1198,7 @@ namespace NpcSync
 		// summoning light), and the actor itself goes the stand-ins' way out (disabled, then deleted: Retire.h). Main thread.
 		void EndSummonQuietly(RE::SummonCreatureEffect* a_effect, RE::Actor* a_summon, RE::Actor* a_caster)
 		{
+			if (!MainThread::Allowed("Npcs: a summon ended")) { return; }
 			using ReleaseFn = void (*)(RE::Actor*, RE::ActiveEffect*);
 			using UnpinFn = bool (*)(void*, RE::TESObjectREFR*, RE::TESObjectREFR*, bool);
 			static REL::Relocation<ReleaseFn>     release{ REL::RelocationID(37846, 38800) };  // +6D8AC0; SE +633E90
@@ -1315,6 +1324,7 @@ namespace NpcSync
 		// The magicka a mirrored copy spent here given back (SpellRules::MagickaBack): its runner's NPC is the truth of it.
 		void GiveMagickaBack(const Key& a_key)
 		{
+			if (!MainThread::Allowed("Npcs: magicka given back")) { return; }
 			RE::NiPointer<RE::Actor> actor;
 			bool                     mirror = false;
 			bool                     magic = false;
@@ -1609,6 +1619,7 @@ namespace NpcSync
 
 		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends)
 		{
+			if (!MainThread::Allowed("Npcs: the claims")) { return; }
 			{
 				std::scoped_lock l{ raiseLock };
 				raises.Forget(a_now);
@@ -1911,6 +1922,7 @@ namespace NpcSync
 		// the hook moves it now, and its gear put on.
 		void TendCopies(Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here)
 		{
+			if (!MainThread::Allowed("Npcs: the copies")) { return; }
 			struct Work
 			{
 				Key                   key;
@@ -2350,6 +2362,7 @@ namespace NpcSync
 		// Its health set to a_share of its most (a damage or a restore: no hit, no event).
 		void SetShare(RE::Actor* a_actor, float a_share, float a_max)
 		{
+			if (!MainThread::Allowed("Npcs: a copy's health")) { return; }
 			const auto values = a_actor->AsActorValueOwner();
 			if (!values) {
 				return;
@@ -2432,6 +2445,8 @@ namespace NpcSync
 
 		void KillHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_sendEvent, bool a_ragdollInstant)
 		{
+			MainThread::Saw(MainThread::Hook::kKill);
+			// thread: the killed actor's own health, inside the engine's kill of it, on the thread that kills it
 			if (a_this && !killingOnWord && othersCopyIds.Contains(a_this->GetFormID()) && !a_this->IsDead()) {
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				const bool friends = Allies::IsFriends(a_this->GetFormID());
@@ -2674,6 +2689,7 @@ namespace NpcSync
 		// ours explains set back, killed for its runner's death, raised for its runner's NPC living.
 		void TendCopyHealth(const SendFn& a_send, Clock::time_point a_now)
 		{
+			if (!MainThread::Allowed("Npcs: the copies' health")) { return; }
 			struct Shown
 			{
 				Key             key;
@@ -3182,6 +3198,7 @@ namespace NpcSync
 
 	void Hits(const Protocol::NpcHits& a_msg)
 	{
+		if (!MainThread::Allowed("Npcs: a friend's hits")) { return; }
 		if (!active || a_msg.hitter == 0 || a_msg.hitter == ourId) {
 			return;
 		}
@@ -3336,6 +3353,7 @@ namespace NpcSync
 
 	bool UpdateCopy(RE::Actor* a_actor, float a_delta)
 	{
+		if (!MainThread::MayWrite(a_actor, "Npcs: a copy's update")) { return false; }
 		const auto                          now = Clock::now();
 		Key                                 key;
 		std::optional<StateBuffer::Sampled> sample;
@@ -4153,6 +4171,7 @@ namespace NpcSync
 		// (or the voice) and takes back what arm taught it that it no longer holds.
 		std::string Arm(const std::vector<std::string_view>& a_words)
 		{
+			if (!MainThread::Allowed("Npcs: arms asked for")) { return MainThread::REFUSED; }
 			const auto local = a_words.size() == 5 ? FormId(a_words[2]) : std::nullopt;
 			const auto id = a_words.size() == 5 ? FormId(a_words[4]) : std::nullopt;
 			const auto handWord = a_words.size() == 5 ? a_words[3] : std::string_view{};
