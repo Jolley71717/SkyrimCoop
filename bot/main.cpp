@@ -20,6 +20,7 @@
 //                 [--hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]]  (an NPC the bot runs puts that effect on the player)
 //                 [--claim HEX[:have|fight|follower]] [--release HEX:SECONDS]  (runs that NPC; hands it over at SECONDS)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
+//                 [--do SECONDS:VERB[:WORD...][;SECONDS:VERB...]]  (any lines of a script: a stagger, a knock, a down...)
 //
 //   Recorded movement (bot/Replay.h):
 //                 [--replay FILE [--replay-loop 1] [--replay-offset 1]]  (sends a recording's states instead of its walk)
@@ -114,6 +115,12 @@ namespace
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
+		case V::kAct:
+		case V::kReact:
+		case V::kKnock:
+		case V::kGetUp:
+		case V::kDown:
+		case V::kHelp:
 		case V::kLeave:
 			return true;
 		default:
@@ -408,6 +415,47 @@ int main(int argc, char* argv[])
 			break;
 		case V::kUse:
 			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq }), true);
+			break;
+		case V::kAct:
+		case V::kReact:
+			{
+				// A stagger's size and way, packed as a game packs them (ReactionRules::Pack).
+				std::optional<Protocol::Stagger> stagger;
+				if (a_action.on) {
+					stagger = Protocol::Stagger{ static_cast<std::uint8_t>(std::lround(a_action.value / Protocol::STAGGER_MOST * 255.0f)),
+						static_cast<std::uint8_t>(std::lround(a_action.way * 256.0f) % 256) };
+				}
+				if (a_action.verb == V::kAct) {
+					Protocol::PlayerActions acts;
+					acts.actions.push_back({ .sentMs = Protocol::SentMs(a_now), .event = a_action.event, .stagger = stagger });
+					Net::Send(peer, Protocol::Encode(acts), true);
+				} else {
+					Protocol::NpcReactions reactions;
+					reactions.reactions.push_back({ .key = key(a_action.ref), .event = a_action.event, .stagger = stagger });
+					Net::Send(peer, Protocol::Encode(reactions), true);
+					watched.insert(a_action.ref);
+				}
+			}
+			break;
+		case V::kKnock:
+		case V::kGetUp:
+			{
+				Protocol::Knocks knocks;
+				knocks.knocks.push_back({ .actor = { .player = playerId },
+					.sentMs = Protocol::SentMs(a_now),
+					.phase = a_action.verb == V::kKnock ? Protocol::KnockPhase::kDown : Protocol::KnockPhase::kUp,
+					.kind = a_action.on ? Protocol::KnockKind::kParalysis : Protocol::KnockKind::kPush,
+					.x = walker.at.x,
+					.y = walker.at.y,
+					.z = walker.at.z });
+				Net::Send(peer, Protocol::Encode(knocks), true);
+			}
+			break;
+		case V::kDown:
+			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = a_action.flags, .secondsLeft = static_cast<std::uint16_t>(a_action.flags == 1 ? 45 : 0) }), true);
+			break;
+		case V::kHelp:
+			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
 			break;
 		case V::kLeave:
 			leaving = true;

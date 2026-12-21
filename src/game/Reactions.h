@@ -55,4 +55,7 @@ namespace Reactions
 	// Developer channel `reactions`: ours (heard on copies, judged ours or not, sent by kind, dropped, echoes skipped) and
 	// a friend's (came, played by kind, refused, too soon, not ours, not here, busy). For the rig.
 	[[nodiscard]] std::string Describe();
+	// Developer channel `reactions play <local id> <event> [<magnitude> [<direction>]]` (main thread): a_event shown on that
+	// actor as a friend's reaction on an NPC we run is (Heard), with no friend needed. Not in a session it is only shown here.
+	[[nodiscard]] std::string PlayCommand(const std::vector<std::string_view>& a_words);
 }

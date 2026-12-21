@@ -68,6 +68,12 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
+| `life` | its life state (0 alive, 2 dead, 7 essential down, 8 bleeding out) |
+| `staggered` `staggerMag` `staggerDir` | the staggered bit the engine's stagger sets; the graph's size and way of it |
+| `knock` `ragdoll` `headUp` | its knock state (0 on its feet, 6 getting up); in the engine's ragdoll; how far its head is above its place, in units |
+| `paralysis` `paralyzed` | its Paralysis value; the engine's own bit for it |
+| `essential` | the actor's essential bit, as the engine worked it out last |
+| `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
 | `health` `healthMax` `dead` `combat` `target` | as named |
 
 ## The lanes
@@ -79,9 +85,14 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; a blocked hit and a recoil taken as the engine's actions; the same on an NPC |
+| `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
+| `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one killed is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
 
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
-stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
+stood), `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe) and `--do
+SECONDS:VERB[:WORD...];...` (any lines of a script, `bot/Script.h`: `act` a graph event, `react` a hit reaction on an
+NPC, `knock`, `getup`, `down`, `help`).
 
 ## Gaps
 

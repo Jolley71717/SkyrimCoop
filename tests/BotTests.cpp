@@ -190,6 +190,42 @@ TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --rela
 	CHECK(Protocol::PackDirection(-0.25f) == 192);
 }
 
+TEST("bot flags: --do takes a script's lines: a graph event, a hit reaction, a knock, a down")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	CHECK(BotScript::FromFlag("--do", "2:act:staggerStart:1:0.5;4.5:react:1A66B:recoilStart;5:knock:paralysis;8:getup;9:down:waiting;12:down:up;13:help:2", a) == R::kAdded);
+	REQUIRE(a.size() == 7);
+	CHECK(a[0].verb == V::kAct);
+	CHECK(a[0].ms == 2000);
+	CHECK(a[0].event == "staggerStart");
+	CHECK(a[0].on);
+	CHECK(a[0].value == 1.0f);
+	CHECK(a[0].way == 0.5f);
+	CHECK(a[1].verb == V::kReact);
+	CHECK(a[1].ms == 4500);
+	CHECK(a[1].ref == 0x1A66B);
+	CHECK(a[1].event == "recoilStart");
+	CHECK(!a[1].on);  // no size said
+	CHECK(a[2].verb == V::kKnock);
+	CHECK(a[2].on);
+	CHECK(a[3].verb == V::kGetUp);
+	CHECK(a[4].verb == V::kDown);
+	CHECK(a[4].flags == 1);
+	CHECK(a[5].flags == 0);
+	CHECK(a[6].verb == V::kHelp);
+	CHECK(a[6].player == 2);
+
+	CHECK(BotScript::FromFlag("--do", "act:staggerStart", a) == R::kBad);  // no time
+	CHECK(BotScript::FromFlag("--do", "1:act", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:act:staggerStart:3", a) == R::kBad);  // past the most
+	CHECK(BotScript::FromFlag("--do", "1:react:staggerStart", a) == R::kBad);  // no NPC
+	CHECK(BotScript::FromFlag("--do", "1:knock", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:down:dead", a) == R::kBad);
+	CHECK(a.size() == 7);
+}
+
 TEST("bot motion: the circle is the bot's old walk, facing along it")
 {
 	BotMotion::Walker w;

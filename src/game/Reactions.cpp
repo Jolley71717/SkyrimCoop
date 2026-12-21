@@ -6,10 +6,12 @@
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
 #include "game/ReactionRules.h"
+#include "net/FormsCommand.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <format>
 #include <mutex>
 
@@ -381,6 +383,40 @@ namespace Reactions
 		outbox.Clear();
 		echoes.Clear();
 		gate.Clear();
+	}
+
+	std::string PlayCommand(const std::vector<std::string_view>& a_words)
+	{
+		constexpr std::string_view usage = "usage: reactions play <local id> <event> [<magnitude> [<direction>]]";
+		if (a_words.size() < 3 || a_words.size() > 5) {
+			return std::string{ usage };
+		}
+		const auto id = FormsCommand::ParseHex(a_words[1]);
+		const auto actor = id ? RE::TESForm::LookupByID<RE::Actor>(*id) : nullptr;
+		if (!actor || actor->IsPlayerRef()) {
+			return "refused: no such actor";
+		}
+		if (!ReactionRules::IsReaction(a_words[2])) {
+			return "refused: no reaction's event";
+		}
+		const auto number = [](std::string_view a_word) -> std::optional<float> {
+			float out = 0.0f;
+			return std::from_chars(a_word.data(), a_word.data() + a_word.size(), out).ec == std::errc{} ? std::optional{ out } : std::nullopt;
+		};
+		std::optional<Protocol::Stagger> stagger;
+		if (a_words.size() > 3) {
+			const auto magnitude = number(a_words[3]);
+			const auto direction = a_words.size() > 4 ? number(a_words[4]) : std::optional{ 0.0f };
+			if (!magnitude || !direction) {
+				return std::string{ usage };
+			}
+			stagger = ReactionRules::Pack(*magnitude, *direction);
+		}
+		if (Busy(actor)) {
+			return std::format("busy id={:08X}", actor->GetFormID());
+		}
+		const bool done = Show(actor, a_words[2], stagger);
+		return std::format("played id={:08X} done={}", actor->GetFormID(), done ? 1 : 0);
 	}
 
 	std::string Describe()

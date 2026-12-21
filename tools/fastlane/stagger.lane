@@ -1,0 +1,42 @@
+# A friend's stagger, recoil and blocked hit shown on their stand-in, and a hit reaction on an NPC of this game: each the
+# engine's own action, so the engine itself marks the actor staggered (describe's staggered) and lets go of it again.
+# About a minute.
+#   tools\fastlane\fastlane.ps1 stagger
+# Stand outdoors on open, flat ground with nobody near (cow Tamriel -4 -6).
+title the stagger of a friend and of an NPC is the engine's own: marked, sized, and over by itself
+
+step standin
+need game
+set PATH 'ground 250,0 250,1' 'path=([-0-9,;]+)' -- where the friend stands
+bot friend --path $PATH --seconds 36 --do 12:act:staggerStart:1:0.25;18:act:StaggerPlayer:0.5:0.5;24:act:blockHitStart;27:act:recoilStart -- staggers twice, blocks a hit, recoils
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY 3d == 1 8 -- drawn
+expect engine $COPY staggered == 0 1 -- not staggered before
+expect engine $COPY staggered == 1 14 -- the stagger marks it staggered (engine state)
+expect engine $COPY staggerMag ~ '^(1.00|0.9[89])$' 1 -- as big as the friend's
+expect engine $COPY staggerDir ~ '^0.2[45]$' 1 -- the same way
+expect engine $COPY staggered == 0 5 -- and it is over
+expect engine $COPY staggered == 1 9 -- the player's own event, StaggerPlayer, staggers it again
+expect engine $COPY staggered == 0 5 -- and that is over too
+wait until bot:friend 'do act recoilStart' 15
+wait 2
+dev 'reactions' -- what was done
+expect reply 'staggers done=[1-9][0-9]* already=[0-9]+ cannot=0 turnedAway=0 events=[1-9][0-9]+ byName=0' -- all by the engine's actions, none by a bare event
+expect exit bot:friend 0 -- the bot ended well
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
+step npc
+need game
+dev 'console player.placeatme a2c8e 1' -- a housecarl, a person who is nobody's enemy
+wait 3
+set NPC 'describe name:lydia' 'id=([0-9A-F]{8})' -- the NPC
+expect engine $NPC 3d == 1 10 -- drawn
+dev 'reactions play $NPC staggerStart 1 0' -- staggered as a friend's bash does it
+expect reply 'done=1' -- the engine took the action
+expect engine $NPC staggered == 1 1 -- marked staggered
+expect engine $NPC staggered == 0 5 -- and over by itself
+dev 'reactions play $NPC recoilLargeStart' -- a swing stopped by a block
+expect reply 'done=1' -- the engine took the action
+dev 'console $NPC.disable' -- out of the way

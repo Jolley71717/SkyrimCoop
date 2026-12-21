@@ -1,0 +1,58 @@
+# A downed friend's stand-in kneels and gets up by the engine's bleedout actions, a stand-in killed here is replaced, one
+# taken away is marked for the engine to end, and our own player goes down and is helped up. About two minutes.
+#   tools\fastlane\fastlane.ps1 downed
+# Stand outdoors on open, flat ground with nobody near (cow Tamriel -4 -6). The save you are in is not written, but our
+# player is brought down: load it again after.
+title a downed friend kneels and gets up, a fallen stand-in is replaced, our player is helped up
+
+step kneel
+need game
+set PATH 'ground 400,0 400,1' 'path=([-0-9,;]+)' -- where the friend stands: too far to be helped by standing here
+bot friend --path $PATH --seconds 34 --do 12:down:waiting;20:down:up -- down for 8 s
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY headUp > 90 8 -- standing before
+expect engine $COPY headUp < 90 14 -- kneeling (where the engine draws its head)
+expect engine $COPY life == 0 1 -- its life state left alone: not one that fell here
+dev 'downed'
+expect reply 'kneeling=1 .*kneelTurnedAway=0' -- the engine took the action the first time
+expect engine $COPY headUp > 90 12 -- up again
+expect exit bot:friend 0 -- the bot ended well
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+expect engine $COPY wantsDelete == 1 10 -- marked for the engine to end
+expect engine $COPY deleted == 1 1 -- and deleted
+
+step killed
+need game
+set PATH 'ground 400,0 400,1' 'path=([-0-9,;]+)'
+bot killed --path $PATH --seconds 26
+wait until bot:killed 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 8 -- drawn
+expect engine $COPY essential == 0 2 -- no flag of ours on it that the engine would only clear
+dev 'console $COPY.kill' -- killed outright
+wait until game 'stand-in [0-9A-F]{8} is (dead|down) here .*another placed' 10 -- noticed
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- another stands in its place
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY dead == 0 5 -- alive
+expect exit bot:killed 0
+wait until game 'Players: player [0-9]+ left' 10
+
+step ours
+need game
+set PATH 'ground 200,0 200,1' 'path=([-0-9,;]+)'
+set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
+bot helper --path $PATH --seconds 34 --do 20:help:$ME -- helps the game's player up
+wait until bot:helper 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+expect engine 14 essential == 1 5 -- our player goes down, not dead, with a friend here
+dev 'console player.damageav health 5000' -- a killing blow
+expect engine 14 life == 8 5 -- bleeding out
+expect engine 14 headUp < 90 5 -- on the ground
+wait until bot:helper 'do help' 20 -- the friend helps
+expect engine 14 life == 0 10 -- up again
+expect engine 14 headUp > 90 8 -- standing, its get-up played once
+expect exit bot:helper 0
+wait until game 'Players: player [0-9]+ left' 10
