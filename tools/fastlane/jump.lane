@@ -41,6 +41,7 @@ expect engine $COPY driver == engine 5 -- walking, the engine moves it
 expect rules $COPY body 10 -- through its jumps its body only does what the Body spec allows
 expect exit bot:rules 0 -- the bot ended well
 wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
 step fall
 need game
 set SPOT 'ground 300,0 300,10' 'path=([-0-9,]+);' -- a point on the land
