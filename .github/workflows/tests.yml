@@ -125,6 +125,14 @@ jobs:
         if: success() || failure()
         run: bash tools/rig/selftest.sh
 
+      # .gitattributes: every text file is LF, in the repository and in every working folder. Fails when one is stored
+      # with a carriage return or the rule is lost; and the lint's own tests. Seconds; bash and git.
+      - name: Line endings
+        if: success() || failure()
+        run: |
+          bash tools/lint-line-endings.sh --selftest
+          bash tools/lint-line-endings.sh
+
       # AGENTS.md, "Engine work": a direct write to the game's state in src/game (a state bit, a flag, a graph event,
       # a placement, a raw offset) needs its reason and +RVA on the line, or is listed in tools/engine-direct-baseline.txt.
       # The whole tree against the baseline, so it needs no history; and the lint's own tests. Seconds; bash, grep, sed.
