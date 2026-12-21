@@ -273,7 +273,16 @@ expect game count 'Late: ' == 1 -- count sees it once
 expect game none 'Early: ' -- the first step's is outside
 expect game none 'Late: ' -- none sees it
 "@
-	Test-Case 'has, none and count in a later step: its own lines and no others' @($window) 1 @('PASS.*has sees it', 'PASS.*count sees it once', 'PASS.*the first step.s is outside', 'FAIL.*none sees it')
+	Test-Case 'has, none and count in a later step: its own lines and no others' @($window) 1 @('PASS.*has sees it', 'PASS.*count sees it once', 'PASS.*the first step.s is outside.*none in [1-9][0-9]* lines', 'FAIL.*none sees it')
+
+	# A log with no line in the whole run was not read: a none on it is a FAIL, not a pass on nothing.
+	$empty = Write-Lane 'empty' @"
+title a none on a log that was never written is a FAIL
+step one
+need game
+expect bot:nobody none 'anything' -- nothing looked at
+"@
+	Test-Case 'none on a source with no lines at all: FAIL, exit 1' @($empty) 1 @('FAIL.*nothing looked at.*has no line at all')
 
 	$smoothFail = Write-Lane 'smooth-fail' @"
 title a 3D that steps back is a FAIL
