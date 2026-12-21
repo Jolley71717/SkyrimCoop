@@ -121,6 +121,73 @@ namespace ReactionRules
 		return { static_cast<float>(a_stagger.magnitude) / 255.0f * Protocol::STAGGER_MOST, static_cast<float>(a_stagger.direction) / 256.0f };
 	}
 
+	// ---- a reaction done the engine's way ----
+
+	// The engine starts each reaction by one of its default actions, whose idles pick the event the actor's graph takes.
+	enum class Action : std::uint8_t
+	{
+		kStagger,      // +69FC00; SE +5FA1B0
+		kBlockHit,     // +69FA60; SE +5F9F80
+		kRecoil,       // +69FB20; SE +5FA080
+		kRecoilLarge,  // the same with its second argument set
+		kCount,
+	};
+	inline constexpr std::size_t ACTIONS = static_cast<std::size_t>(Action::kCount);
+	inline constexpr std::array<std::string_view, ACTIONS> ACTION_EVENTS{ "staggerStart", "blockHitStart", "recoilStart", "recoilLargeStart" };
+
+	// The events each action can end in, by the idles the loaded plugins list under it (EngineAction::EventsOf).
+	using ActionEvents = std::array<std::vector<std::string>, ACTIONS>;
+
+	// The action a reaction's event came from: one of a_events' (or the action's plain name, whatever the plugins say), the
+	// first that has it (some creatures recoil by their stagger's event). It is shown by doing that action on the actor that
+	// shows it, which may take another event for it (a player's own stagger is StaggerPlayer, a rider's
+	// MountedStaggerStart). None: a mod's own event, no idle of the actions: played by its name.
+	[[nodiscard]] inline std::optional<Action> ActionOf(std::string_view a_event, const ActionEvents& a_events)
+	{
+		if (!IsReaction(a_event)) {
+			return std::nullopt;
+		}
+		for (std::size_t i = 0; i < ACTIONS; ++i) {
+			if (NpcRules::SameName(a_event, ACTION_EVENTS[i]) || std::ranges::any_of(a_events[i], [&](const auto& a_one) { return NpcRules::SameName(a_one, a_event); })) {
+				return static_cast<Action>(i);
+			}
+		}
+		return std::nullopt;
+	}
+
+	// What the engine asks of an actor before it staggers it (+69FC00, and +687C20 which it calls; SE +5FA1B0, +5E33B0).
+	struct StaggerFacts
+	{
+		bool          has3D = false;
+		bool          hasProcess = false;
+		bool          staggered = false;  // its actor state's staggered bit
+		bool          paralyzed = false;  // its Paralysis value is up (kParalyzed)
+		bool          dead = false;
+		std::uint32_t life = 0;           // ACTOR_LIFE_STATE
+		std::uint32_t knock = 0;          // KNOCK_STATE_ENUM
+	};
+
+	inline constexpr std::uint32_t LIFE_UNCONSCIOUS = 3;
+	inline constexpr std::uint32_t LIFE_RESTRAINED = 6;
+	inline constexpr std::uint32_t KNOCK_NONE = 0;
+	inline constexpr std::uint32_t KNOCK_GETTING_UP = 6;
+
+	enum class StaggerDo : std::uint8_t
+	{
+		kStagger,
+		kAlready,  // staggered now: the engine starts no second one over it
+		kCannot,   // the engine staggers no such actor (not loaded, paralysed, dead, knocked down, unconscious, restrained)
+	};
+
+	[[nodiscard]] constexpr StaggerDo StaggerOf(const StaggerFacts& a_facts)
+	{
+		if (!a_facts.has3D || !a_facts.hasProcess || a_facts.paralyzed || a_facts.dead || a_facts.life == LIFE_RESTRAINED || a_facts.life == LIFE_UNCONSCIOUS ||
+			(a_facts.knock != KNOCK_NONE && a_facts.knock != KNOCK_GETTING_UP)) {
+			return StaggerDo::kCannot;
+		}
+		return a_facts.staggered ? StaggerDo::kAlready : StaggerDo::kStagger;
+	}
+
 	// ---- a copy's reactions our player caused ----
 
 	// A copy's reaction this close in time to a hit between our player and it (either way, before or after: the hit's

@@ -20,7 +20,8 @@ namespace RE
 // - A copy's stagger, recoil or blocked hit that our player's blow or block caused here is sent to the NPC's runner
 //   (kNpcReactions), which plays it on its NPC; the runner's NPC sending it back is not played again on the copy (Echo).
 // - A stagger played again on a stand-in or a copy (a friend's own, a runner's NPC's) is set to the size and way it had
-//   where it happened (StaggerOf where it is heard, Play where it is played).
+//   where it happened (StaggerOf where it is heard, Play where it is played), and done as the engine staggers an actor
+//   (+69FC00: its checks, its action, the staggered bit), never by the bare graph event.
 //
 // Main thread, but HeardGraph, StaggerOf and Play (the graph notify hooks and the actor update hook, on the game's job
 // threads) and the hit sink.

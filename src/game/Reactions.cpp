@@ -1,6 +1,7 @@
 #include "game/Reactions.h"
 
 #include "game/Allies.h"
+#include "game/EngineAction.h"
 #include "game/Furniture.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
@@ -45,6 +46,14 @@ namespace Reactions
 		std::uint64_t notHere = 0;       // run by us, but not loaded
 		std::uint64_t busy = 0;          // dead, in a kill move, or in furniture the engine plays
 		std::array<bool, KINDS> toldPlayed{};
+
+		// The engine's stagger done here (Show). Any thread.
+		ReactionRules::ActionEvents actionEvents;  // the events the engine's actions can end in: written once, by Install
+		std::atomic<std::uint64_t> byName{ 0 };    // reactions that are none of those: played by their event's name
+		std::atomic<std::uint64_t> staggers{ 0 };
+		std::atomic<std::uint64_t> staggersAlready{ 0 };
+		std::atomic<std::uint64_t> staggersCannot{ 0 };
+		std::atomic<std::uint64_t> staggersTurnedAway{ 0 };
 
 		std::size_t Index(Kind a_kind) { return static_cast<std::size_t>(a_kind); }
 
@@ -115,10 +124,100 @@ namespace Reactions
 			       state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal || fly == FS::kTakeOff || fly == FS::kCruising || fly == FS::kHovering ||
 			       fly == FS::kLanding || fly == FS::kAction;
 		}
+
+		void SetStagger(RE::Actor* a_actor, const Protocol::Stagger& a_stagger)
+		{
+			const auto values = ReactionRules::Unpack(a_stagger);
+			// engine-direct: the engine's stagger writes these two itself just before its action, +69FC00
+			a_actor->SetGraphVariableFloat(MagnitudeName(), values.magnitude);
+			// engine-direct: as the line above, +69FC00
+			a_actor->SetGraphVariableFloat(DirectionName(), values.direction);
+		}
+
+		// The engine's stagger (+69FC00, ID 37710; SE +5FA1B0, 36700) step by step: its checks, the size and way on the graph,
+		// the default action ActionStaggerStart tried, and once that took the actor marked staggered, for as long as the
+		// engine's own timer says (or until its graph's stagger ends). Not that function itself: it works the size out again
+		// with the perks of the one who strikes and the one struck, and the way from where the striker stands; here both are
+		// known, as they were where the stagger happened.
+		// True: staggered, or staggering already (nothing to try again).
+		bool EngineStagger(RE::Actor* a_actor, const std::optional<Protocol::Stagger>& a_stagger)
+		{
+			const auto state = a_actor->AsActorState();
+			auto&      runtime = a_actor->GetActorRuntimeData();
+			if (!state) {
+				return false;
+			}
+			switch (ReactionRules::StaggerOf({ .has3D = a_actor->Is3DLoaded(),
+				.hasProcess = runtime.currentProcess != nullptr,
+				.staggered = state->IsStaggered(),
+				.paralyzed = runtime.boolBits.all(RE::Actor::BOOL_BITS::kParalyzed),
+				.dead = a_actor->IsDead(),
+				.life = std::to_underlying(state->GetLifeState()),
+				.knock = std::to_underlying(state->GetKnockState()) })) {
+			case ReactionRules::StaggerDo::kAlready:
+				++staggersAlready;
+				return true;
+			case ReactionRules::StaggerDo::kCannot:
+				++staggersCannot;
+				return false;
+			case ReactionRules::StaggerDo::kStagger:
+				break;
+			}
+			if (a_stagger) {
+				SetStagger(a_actor, *a_stagger);
+			}
+			if (!EngineAction::Do(a_actor, RE::DEFAULT_OBJECT::kActionStaggerStart, RE::ActionInput::Priority::kTry)) {
+				++staggersTurnedAway;
+				return false;
+			}
+			// engine-direct: the engine has no setter for it, its stagger sets the bit in place once the action took, +69FC00
+			state->actorState2.staggered = 1;
+			// How long the bit may stay at most: the process clears it when this runs out.
+			using timer_t = void(RE::AIProcess*);
+			static REL::Relocation<timer_t> startTimer{ REL::RelocationID(38977, 40040) };  // +7286F0; SE +682220
+			startTimer(runtime.currentProcess);
+			++staggers;
+			return true;
+		}
+
+		// A reaction shown on a_actor as the engine starts it. A blocked hit (+69FA60; SE +5F9F80) and a recoil (+69FB20; SE
+		// +5FA080) are their default action, tried, and nothing more.
+		bool Show(RE::Actor* a_actor, std::string_view a_event, const std::optional<Protocol::Stagger>& a_stagger)
+		{
+			using Action = ReactionRules::Action;
+			using Object = RE::DEFAULT_OBJECT;
+			const auto action = ReactionRules::ActionOf(a_event, actionEvents);
+			if (!action) {
+				if (a_stagger) {
+					SetStagger(a_actor, *a_stagger);
+				}
+				++byName;
+				// engine-direct: a mod's own reaction event, which no idle of the engine's actions has: no action to do, +6DFBC0
+				return a_actor->NotifyAnimationGraph(RE::BSFixedString{ a_event });
+			}
+			switch (*action) {
+			case Action::kStagger:
+				return EngineStagger(a_actor, a_stagger);
+			case Action::kBlockHit:
+				return EngineAction::Do(a_actor, Object::kActionBlockHit, RE::ActionInput::Priority::kTry);
+			case Action::kRecoil:
+				return EngineAction::Do(a_actor, Object::kActionRecoil, RE::ActionInput::Priority::kTry);
+			case Action::kRecoilLarge:
+				return EngineAction::Do(a_actor, Object::kActionLargeRecoil, RE::ActionInput::Priority::kTry);
+			case Action::kCount:
+				break;
+			}
+			return false;
+		}
 	}
 
 	void Install()
 	{
+		using Object = RE::DEFAULT_OBJECT;
+		actionEvents = { EngineAction::EventsOf(Object::kActionStaggerStart), EngineAction::EventsOf(Object::kActionBlockHit), EngineAction::EventsOf(Object::kActionRecoil),
+			EngineAction::EventsOf(Object::kActionLargeRecoil) };
+		logs::info("Reactions: graph events of the game's actions: stagger {}, blocked hit {}, recoil {}, large recoil {}", actionEvents[0].size(), actionEvents[1].size(),
+			actionEvents[2].size(), actionEvents[3].size());
 		if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
 			events->AddEventSink<RE::TESHitEvent>(&hitSink);
 		}
@@ -170,12 +269,7 @@ namespace Reactions
 		}
 		const bool was = playing;
 		playing = true;
-		if (a_event.stagger) {
-			const auto values = ReactionRules::Unpack(*a_event.stagger);
-			a_actor->SetGraphVariableFloat(MagnitudeName(), values.magnitude);
-			a_actor->SetGraphVariableFloat(DirectionName(), values.direction);
-		}
-		const bool taken = a_actor->NotifyAnimationGraph(RE::BSFixedString{ std::string_view{ a_event.name } });
+		const bool taken = Show(a_actor, a_event.name, a_event.stagger);
 		playing = was;
 		return taken;
 	}
@@ -263,13 +357,8 @@ namespace Reactions
 			}
 			// Played as the NPC's own: its graph's event goes to its copies as its others do (NpcSync), with the stagger's
 			// size and way set here, and the friend whose blow it was skips it there (Echo).
-			if (reaction.stagger) {
-				const auto values = ReactionRules::Unpack(*reaction.stagger);
-				actor->SetGraphVariableFloat(MagnitudeName(), values.magnitude);
-				actor->SetGraphVariableFloat(DirectionName(), values.direction);
-			}
 			const auto kind = ReactionRules::KindOf(reaction.event);
-			if (actor->NotifyAnimationGraph(RE::BSFixedString{ std::string_view{ reaction.event } })) {
+			if (Show(actor, reaction.event, reaction.stagger)) {
 				++playedByKind[Index(kind)];
 				if (!toldPlayed[Index(kind)]) {
 					toldPlayed[Index(kind)] = true;
@@ -299,8 +388,10 @@ namespace Reactions
 		std::scoped_lock l{ lock };
 		return std::format(
 			"active={} ours: sent={} byKind={} judgedOurs={} notOurs={} notCopies={} heardDropped={} dropped={} waiting={} touching={} playedHere={} echoesSkipped={}"
-			" | theirs: in={} played={} refused={} tooSoon={} notReactions={} notRun={} notHere={} busy={}",
+			" | theirs: in={} played={} refused={} tooSoon={} notReactions={} notRun={} notHere={} busy={}"
+			" | staggers done={} already={} cannot={} turnedAway={} events={} byName={}",
 			active.load() ? 1 : 0, outbox.sent, ByKind(sentByKind), judge.ours, judge.notOurs, notCopies, judge.dropped, outbox.dropped, judge.Waiting(),
-			judge.Touching(), playedHere.load(), echoes.echoes, in, ByKind(playedByKind), refused, tooSoon, notReactions, notRun, notHere, busy);
+			judge.Touching(), playedHere.load(), echoes.echoes, in, ByKind(playedByKind), refused, tooSoon, notReactions, notRun, notHere, busy, staggers.load(), staggersAlready.load(),
+			staggersCannot.load(), staggersTurnedAway.load(), actionEvents[0].size(), byName.load());
 	}
 }

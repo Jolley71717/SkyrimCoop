@@ -40,12 +40,6 @@ src/game/PathTo.cpp|placement|placed->SetPosition(to);
 src/game/Pickups.cpp|form-flags|a_ref->formFlags |= RE::TESObjectREFR::RecordFlags::kHarvested;
 src/game/QuestSync.cpp|form-flags|a_quest->data.flags.set(RE::QuestFlag::kFailed);
 src/game/QuestSync.cpp|raw-offset|std::memcpy(reinterpret_cast<std::byte*>(r.alias) + r.offset, r.bytes.data(), r.size);
-src/game/Reactions.cpp|graph|a_actor->SetGraphVariableFloat(DirectionName(), values.direction);
-src/game/Reactions.cpp|graph|a_actor->SetGraphVariableFloat(MagnitudeName(), values.magnitude);
-src/game/Reactions.cpp|graph|actor->SetGraphVariableFloat(DirectionName(), values.direction);
-src/game/Reactions.cpp|graph|actor->SetGraphVariableFloat(MagnitudeName(), values.magnitude);
-src/game/Reactions.cpp|graph|const bool taken = a_actor->NotifyAnimationGraph(RE::BSFixedString{ std::string_view{ a_event.name } });
-src/game/Reactions.cpp|graph|if (actor->NotifyAnimationGraph(RE::BSFixedString{ std::string_view{ reaction.event } })) {
 src/game/RemotePlayers.cpp|actor-state|a_actor->GetActorRuntimeData().boolFlags.set(RE::Actor::BOOL_FLAGS::kEssential);
 src/game/RemotePlayers.cpp|actor-state|auto& flags = state->actorState1;
 src/game/RemotePlayers.cpp|form-flags|a_form->formFlags = *flags;
