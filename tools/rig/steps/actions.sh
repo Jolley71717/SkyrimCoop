@@ -284,12 +284,23 @@ act_walk_near() {
 		fi
 		still "$m"
 	fi
+	# A walk can stop short (gate030n: 257 and 268 u, where Flames' hits all landed elsewhere, onPlayer=0): one more walk
+	# in when it ended past ACTIONS_REACH + 50
+	d=$(dist2 "$(pos_of "$m")" "$(standin_at "$m")")
+	if is_num "$d" && [ "$d" -gt $((ACTIONS_REACH + 50)) ]; then
+		say "actions: the $m stopped $d u from the $w's player: it walks in again (set-up)"
+		r=$(dc "$m" "walkto $sid 0.5 $ACTIONS_REACH 15")
+		if [[ $r == walking* ]]; then
+			for ((k = 0; k < 18; k++)); do [[ $(dc "$m" walkto) == "not walking"* ]] && break; sleep 1; done
+		fi
+		still "$m"
+	fi
 	dc "$m" "lookat $sid aim" >/dev/null
 	wait_until "$ACTIONS_AIM_WAIT" act_aimed "$m"
 	look=$(dc "$m" lookat)
 	d=$(dist2 "$(pos_of "$m")" "$(standin_at "$m")")
-	if ! is_num "$d" || [ "$d" -gt $((ACTIONS_REACH * 2)) ] || [ "$d" -lt "$ACTIONS_NEAREST" ] || ! act_aimed "$m"; then
-		rig_fault walk "$label" "the $m ended ${d:-?} u from the $w's player ($ACTIONS_NEAREST to $((ACTIONS_REACH * 2)) wanted), its camera: ${look:-?} (within $ACTIONS_AIM_OFF degrees wanted)"
+	if ! is_num "$d" || [ "$d" -gt $((ACTIONS_REACH + 50)) ] || [ "$d" -lt "$ACTIONS_NEAREST" ] || ! act_aimed "$m"; then
+		rig_fault walk "$label" "the $m ended ${d:-?} u from the $w's player ($ACTIONS_NEAREST to $((ACTIONS_REACH + 50)) wanted), its camera: ${look:-?} (within $ACTIONS_AIM_OFF degrees wanted)"
 		dc "$m" "lookat stop" >/dev/null
 		return 1
 	fi
@@ -306,6 +317,9 @@ act_harm_read() {
 # act_shots <watcher>: what its game did with its friend's last shot (dev `shots`: launched by kind, the hits, the aim
 # and near=, the nearest the last launch came to its player's middle, u; -1 for none launched): a miss from a hit the game
 # made nothing of
+# act_on_player <watcher>: the watcher's hits on its own player (shots' hits onPlayer=)
+act_on_player() { awk 'BEGIN { RS = " [|] " } $1 == "hits" { for (i = 2; i <= NF; i++) if ($i ~ /^onPlayer=/) { sub(/^onPlayer=/, "", $i); print $i; exit } }' <<<"$(dc "$1" shots)"; }
+
 act_shots() {
 	local s; s=$(dc "$1" shots)
 	awk 'BEGIN { RS = " [|] " } { sub(/\n$/, "") } $1 == "theirs" || $1 == "hits" || $1 == "aim" { printf "%s%s", (n++ ? "; " : ""), $0 }' <<<"$s" | cut -c1-520
@@ -332,6 +346,7 @@ act_harm() {
 	act_equip "$m" "$w" right "$ACTIONS_FLAMES" "$m readies Flames for the $w's player" || return 1
 	act_draw "$m" "$w" "$m raises its hands at the $w's player" 1 || return 1
 	read -r hp0 mr0 c0 b0 d0 u0 <<<"$(act_harm_read "$w")"
+	local op0 op; op0=$(act_on_player "$w")
 	act_fill "$m"
 	g0=$(act_own_field "$m" magickaSpent)
 	act_press "$m" "trigger r 1 2500"
@@ -342,6 +357,10 @@ act_harm() {
 	act_up_by "$m's Flames at the $w's player: the $w's stand-in casts them (casts=)" "$c0" "$c"
 	if is_num "$mr0" && is_num "$mr" && [ "$mr" -gt "$mr0" ]; then
 		pass "$m's Flames at the $w's player: their effects on the $w's player are refused (magicRefused=)" "$mr0 -> $mr"
+	elif op=$(act_on_player "$w"); is_num "$op0" && is_num "$op" && [ "$op" -le "$op0" ]; then
+		# nothing of the stream touched the watcher's player (its hits landed elsewhere): a miss of the set-up, not a
+		# refusal that failed (gate030n)
+		rig_fault input "$m's Flames at the $w's player: their effects on the $w's player are refused (magicRefused=)" "a miss: no hit on the $w's player (onPlayer $op0 -> $op), magicRefused ${mr0:-?} -> ${mr:-?}; $(dist2 "$(pos_of "$m")" "$(pos_of "$w")") u apart; the $w's shots: $(act_shots "$w")"
 	else
 		# a miss (too far, the aim off) shows apart from a refusal: the shot's distance and the aim, both games
 		fail "$m's Flames at the $w's player: their effects on the $w's player are refused (magicRefused=)" "${mr0:-?} -> ${mr:-?}; $(dist2 "$(pos_of "$m")" "$(pos_of "$w")") u apart (Flames reach about $ACTIONS_FLAMES_REACH u); the $w's shots (aim near= is how near its launch came): $(act_shots "$w")"
