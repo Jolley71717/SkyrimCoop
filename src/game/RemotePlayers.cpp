@@ -839,22 +839,6 @@ namespace RemotePlayers
 		std::atomic<std::uint64_t> jumpsMade{ 0 };     // stand-ins' jumps the engine made (MoveActions::Jump; dev `standins`: jumps=)
 		std::atomic<std::uint64_t> jumpsRefused{ 0 };  // and those it did not make, each time asked (jumpsRefused=)
 
-		// A sprint's start and end as the game makes its own player's (+761490, through +7AE440): the default actions 0x41
-		// and 0x42, tried. The action picks the event the actor's graph takes as it is now, and sets the sprint's own variables.
-		bool SprintAction(RE::Actor* a_actor, bool a_start)
-		{
-			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
-			const auto action = objects ? objects->GetObject<RE::BGSAction>(a_start ? RE::DEFAULT_OBJECT::kActionSprintStart : RE::DEFAULT_OBJECT::kActionSprintStop) : nullptr;
-			const std::unique_ptr<RE::TESActionData> data{ action ? RE::TESActionData::Create() : nullptr };
-			if (!data) {
-				return false;
-			}
-			data->source.reset(a_actor);
-			data->action = action;
-			data->priority = RE::ActionInput::Priority::kTry;
-			return data->Process();
-		}
-
 		// ---- a friend's cast, the game's way (StandInRules::CastPlayOf, CastDoOf) ----
 		// A hand's cast is its magic caster's: the graph's cast events only follow it. The caster asked for a cast as the
 		// player's attack press asks it (+7B1FB0): MagicCaster's request (+5CA260) sets the spell and the target (none: a
@@ -975,7 +959,11 @@ namespace RemotePlayers
 			const Own own;
 			for (const auto event : a_step.events) {
 				// placed each frame (dev: standins move off, or no hook) its controller makes no fall or landing: the graph is told
-				const auto teller = ActorEngine::On() ? Gait::TellerOf(event) : Gait::Teller::kGraph;
+				auto       teller = Gait::TellerOf(event);
+				const bool jumpy = teller == Gait::Teller::kJump || teller == Gait::Teller::kEngine;
+				if (jumpy && !ActorEngine::On()) {
+					teller = Gait::Teller::kGraph;
+				}
 				if (teller == Gait::Teller::kEngine) {
 					results.emplace_back(event, true);
 					continue;
@@ -988,8 +976,9 @@ namespace RemotePlayers
 					results.emplace_back(event, jumped);
 					continue;
 				}
-				const bool sprint = event == Gait::SPRINT_START || event == Gait::SPRINT_STOP;
-				const bool ok = (sprint && SprintAction(a_actor, event == Gait::SPRINT_START)) || a_actor->NotifyAnimationGraph(Name(event));
+				const bool ok = teller == Gait::Teller::kSneak  ? MoveActions::Sneak(a_actor, event == Gait::SNEAK_START) :
+				                teller == Gait::Teller::kSprint ? MoveActions::Sprint(a_actor, event == Gait::SPRINT_START) :
+				                                                  a_actor->NotifyAnimationGraph(Name(event));  // engine-direct: only the jumps of a stand-in placed each frame (dev: standins move off), which +675110 can't carry
 				results.emplace_back(event, ok);
 				if (ok) {
 					++taken;
@@ -3392,11 +3381,14 @@ namespace RemotePlayers
 			return;
 		}
 		auto& flags = state->actorState1;
-		flags.sneaking = a_bits.sneaking ? 1 : 0;
+		const bool sprinted = flags.sprinting != 0;
 		flags.sprinting = a_bits.sprinting ? 1 : 0;
 		flags.running = a_bits.running ? 1 : 0;
 		flags.walking = a_bits.walking ? 1 : 0;
 		flags.movingForward = a_bits.forward ? 1 : 0;
+		if (sprinted != a_bits.sprinting) {
+			MoveActions::DropSpeeds(a_actor);  // as the engine does right after it writes this bit (the end of +6B5520)
+		}
 	}
 
 	bool SwimsAsMode(const RE::Actor* a_actor)

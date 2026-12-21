@@ -99,6 +99,8 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `heading` | angle z in degrees, rounded |
 | `charState` `wantState` | its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and the one Actor::Update asks for |
 | `airborne` `inJumpState` `fallTime` | in the air or jumping; its graph in a jump; how long it has fallen |
+| `sneaking` `sprinting` | the engine's own answers (its actor state's bits) |
+| `isInSneak` `graphSneaks` | its graph's `iIsInSneak`, which the engine's SetSneaking sets, and its `IsSneaking`, which its sneaking pose sets |
 | `swimming` `inWater` `submerged` `waterZ` `depth` | its swimming bit; in water; how much of it is under; the surface; how deep |
 | `swimTaken` `swimRefused` | a friend's stand-in only: swim starts and stops asked of the engine, and those it did not perform (its animations were not told) |
 | `bodyRise` | how upright its body is drawn, pelvis to head: about 85 to 90 degrees standing, far less when it swims forward. The game poses only bodies it draws: `dev 'lookat <ref> aim'` first |

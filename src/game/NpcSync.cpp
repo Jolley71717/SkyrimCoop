@@ -19,6 +19,7 @@
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/MadeRules.h"
+#include "game/MoveActions.h"
 #include "game/NpcRules.h"
 #include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
@@ -731,7 +732,12 @@ namespace NpcSync
 			std::vector<std::pair<std::string_view, bool>> results;
 			results.reserve(a_step.events.size());
 			for (const auto event : a_step.events) {
-				const bool ok = a_actor->NotifyAnimationGraph(Name(event));
+				// Its sneak and its sprint are the engine's actions, as a stand-in's. Its jumps are still events: it is placed
+				// each frame, so its controller neither jumps nor lands.
+				const auto teller = Gait::TellerOf(event);
+				const bool ok = teller == Gait::Teller::kSneak  ? MoveActions::Sneak(a_actor, event == Gait::SNEAK_START, true) :
+				                teller == Gait::Teller::kSprint ? MoveActions::Sprint(a_actor, event == Gait::SPRINT_START) :
+				                                                  a_actor->NotifyAnimationGraph(Name(event));  // engine-direct: a copy is placed each frame, so the controller's jump (+675110) can't carry it: its jump is shown by events
 				results.emplace_back(event, ok);
 				if (!ok) {
 					++walkRefused;
@@ -912,11 +918,14 @@ namespace NpcSync
 				// The flags the hook wrote, cleared whether or not it is loaded (an unloaded NPC keeps them in the save);
 				// the graph only when it has one to send back, and its own state does not hold it there.
 				auto& flags = state->actorState1;
-				flags.sneaking = 0;
+				if (state->IsSneaking()) {
+					MoveActions::SetSneaking(actor.get(), false);
+				}
 				flags.sprinting = 0;
 				flags.running = 0;
 				flags.walking = 0;
 				flags.movingForward = 0;
+				MoveActions::DropSpeeds(actor.get());
 				if (actor->IsDisabled() || !actor->Is3DLoaded() || actor->IsDead() || actor->IsOnMount() || state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal ||
 					state->IsBleedingOut()) {
 					continue;
