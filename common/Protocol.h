@@ -181,7 +181,10 @@ namespace Protocol
 	//    last runner dealt after a takeover on to the new runner (NpcFates::RouteAnswer); a claim of a dropped item and
 	//    its DropGone carry the claimer's number of loads (ClaimDrop::nonce), so a grant answers only the claim made in
 	//    this world (DropRules::Claims).
-	inline constexpr std::uint16_t VERSION = 44;
+	// 45: a spawn's end (ClaimWhy::kGone, NpcOwners::gone): its runner says its engine deleted its spawn (a summon's end:
+	//    SummonCreatureEffect::Finish +5E3540, AE ID 34991, or the fade it starts, +6FE170 then +6FE1F0, AE IDs 39456 and 39457, both SetDelete), so the
+	//    others take their copy away at once, a body too, instead of keeping it as a dead spawn's body (NpcRules::KeepsSpawnBody).
+	inline constexpr std::uint16_t VERSION = 45;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -1167,8 +1170,9 @@ namespace Protocol
 		kFight = 1,     // our player fights or talks to it: ours unless it changed hands or its runner fought it lately
 		kRelease = 2,   // we let go of it (unloaded here, or our player went far): someone else's to claim
 		kFollower = 3,  // it follows our player: ours, unless it also follows its runner's player
+		kGone = 4,      // our spawn our engine deleted (a summon's end): let go of, and the others' copies go at once
 	};
-	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 4;
+	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 5;
 
 	struct NpcClaim
 	{
@@ -1192,10 +1196,13 @@ namespace Protocol
 	};
 
 	// full: every NPC someone runs (a joiner's first): a game forgets owners the list doesn't name. Else changes only.
+	// gone: spawns their spawner's engine deleted (ClaimWhy::kGone; each named in owners too, run by nobody now): a copy
+	// of one goes at once, a body too (no body keep: it lies in no world now), at most MAX_NPC_CLAIMS.
 	struct NpcOwners
 	{
 		bool                  full = false;
 		std::vector<NpcOwner> owners;
+		std::vector<NpcKey>   gone;
 		bool operator==(const NpcOwners&) const = default;
 	};
 
@@ -3824,6 +3831,11 @@ namespace Protocol
 			WriteKey(w, a_msg.owners[i].key);
 			w.U32(a_msg.owners[i].owner);
 		}
+		const auto gone = (std::min)(a_msg.gone.size(), MAX_NPC_CLAIMS);
+		w.U8(static_cast<std::uint8_t>(gone));
+		for (std::size_t i = 0; i < gone; ++i) {
+			WriteKey(w, a_msg.gone[i]);
+		}
 		return w.Data();
 	}
 
@@ -3847,6 +3859,18 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.owners.push_back(owner);
+		}
+		const auto gone = r.U8();
+		if (!r.Ok() || gone > MAX_NPC_CLAIMS) {
+			return std::nullopt;
+		}
+		msg.gone.reserve(gone);
+		for (std::uint8_t i = 0; i < gone && r.Ok(); ++i) {
+			const auto key = ReadKey(r);
+			if (r.Ok() && (key.id == 0 || !key.IsSpawn())) {
+				return std::nullopt;
+			}
+			msg.gone.push_back(key);
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;
@@ -6034,7 +6058,7 @@ namespace Protocol
 	// The most bytes each NPC message can be, every list at its longest (the tests encode those): each fits one message.
 	inline constexpr std::size_t KEY_BYTES = 8;
 	inline constexpr std::size_t STATE_BYTES = 4 + 4 + 4 + 4 * 5 + 1 + 4 + 1 + 1;
-	inline constexpr std::size_t MAX_NPC_OWNERS_SIZE = 1 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4);
+	inline constexpr std::size_t MAX_NPC_OWNERS_SIZE = 1 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4) + 1 + MAX_NPC_CLAIMS * KEY_BYTES;
 	inline constexpr std::size_t GRAPH_BYTES = 2 * 3 + 1;
 	inline constexpr std::size_t MAX_NPC_STATES_SIZE = 1 + 4 + 1 + MAX_NPC_STATES * (KEY_BYTES + 4 + STATE_BYTES + GRAPH_BYTES);
 	inline constexpr std::size_t MAX_NPC_ACTIONS_SIZE = 1 + 4 + 1 + MAX_NPC_ACTIONS * (KEY_BYTES + 4 + 1 + MAX_EVENT_NAME + 3);

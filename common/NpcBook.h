@@ -40,6 +40,7 @@ namespace NpcBook
 		kRefused,   // someone else runs it: the claimant is told who
 		kReleased,  // nobody runs it now: everyone is told
 		kIgnored,   // a release of an NPC the claimant didn't run, or a claim past MAX_NPCS: nothing to tell
+		kGone,      // the claimant's own spawn, deleted by its engine: nobody runs it, and everyone is told it is gone
 	};
 
 	class Book
@@ -49,7 +50,17 @@ namespace NpcBook
 		{
 			using Why = Protocol::ClaimWhy;
 			const auto it = entries.find(a_claim.key);
-			if (a_claim.why == Why::kRelease) {
+			if (a_claim.why == Why::kGone && a_claim.key.IsSpawn() && a_claim.key.spawner == a_player) {
+				// Its spawner's world has it no more: told even if the book had let it go already (a body its copies keep).
+				if (it != entries.end()) {
+					if (it->second.owner != a_player) {
+						return Outcome::kIgnored;
+					}
+					entries.erase(it);
+				}
+				return Outcome::kGone;
+			}
+			if (a_claim.why == Why::kRelease || a_claim.why == Why::kGone) {  // kGone of no spawn of its own: a release
 				if (it == entries.end() || it->second.owner != a_player) {
 					return Outcome::kIgnored;
 				}

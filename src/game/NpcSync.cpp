@@ -100,6 +100,9 @@ namespace NpcSync
 			NpcRules::Crash                  crash;           // its body's fall, once it died flying
 		};
 		std::map<Key, Loaded> loaded;
+		// Our own spawns (a summon of our player's) gone from `loaded` because our engine deleted them, not unloaded: their
+		// release says so (ClaimWhy::kGone, protocol 45), so the others' copies go at once. Filled by Scan, sent by Frame.
+		std::set<Key> deletedSpawns;
 		// The numbers of the states of every NPC we ran this session (not forgotten with its loaded entry).
 		NpcRules::Sequences sequences;
 		// Who runs each NPC, as the server said (0 is never kept: nobody).
@@ -140,6 +143,7 @@ namespace NpcSync
 			NpcRules::Dressing    dressing;  // a body is not dressed; dressed again once it stands
 			std::optional<Clock::time_point> bodySince;  // a spawn's copy dead here: since when (NpcRules::KeepsSpawnBody)
 			bool                  opened = false;  // its activation block lifted as a body (NpcRules::BlocksAgain)
+			bool                  gone = false;    // a spawn its runner's engine deleted (protocol 45): it goes at once, a body too
 			Clock::time_point     nextWearCheck{};
 			bool                  saidLook = false;
 			Protocol::PlayerState lastDrawn;
@@ -224,6 +228,7 @@ namespace NpcSync
 		{
 			std::uint64_t claims = 0, granted = 0, refused = 0, released = 0, hands = 0, letGo = 0, graphsReset = 0;
 			std::uint64_t statesSent = 0, statesIn = 0, actionsSent = 0, actionsIn = 0, echoesSkipped = 0, gearSent = 0, gearIn = 0, gearMissing = 0, gearSkipped = 0, gearTakenOff = 0;
+			std::uint64_t spawnsEnded = 0, spawnsGone = 0;  // our spawns our engine deleted, said; friends' said so, heard
 			std::uint64_t spawnsPlaced = 0, spawnsTaken = 0, bodiesOpened = 0, bodiesClosed = 0, unshared = 0, lookDiffers = 0;
 			std::uint64_t fallbackSilent = 0, fallbackElsewhere = 0, fallbackFar = 0, fallbackTalking = 0;
 			// Flyers shot down (NpcRules::Crash): bodies we ran followed to where they lay still; crash states of others' came.
@@ -1578,6 +1583,16 @@ namespace NpcSync
 						std::scoped_lock l{ raiseLock };
 						raises.Unloaded(it->second.id);
 					}
+					// Our own spawn deleted by our engine, not unloaded: a summon's end (SummonCreatureEffect::Finish +5E3540,
+					// AE ID 34991, SetDelete at once for one in a lower process; for one in a high process the fade it starts,
+					// +6FE170, AE ID 39456, does it as the fade ends, +6FE1F0, AE ID 39457). Its handle no longer finds it
+					// once the reference is freed (its form id may be another spawn's by then), or finds it flagged deleted.
+					if (it->first.IsSpawn() && it->first.spawner == ourId) {
+						const auto held = it->second.handle.get();
+						if (!held || held->GetFormID() != it->second.id || held->IsDeleted()) {
+							deletedSpawns.insert(it->first);
+						}
+					}
 					it = loaded.erase(it);
 				} else {
 					++it;
@@ -1959,7 +1974,7 @@ namespace NpcSync
 								fromUs = Distance(*at, *a_here);
 							}
 							// Kept while our player's container menu shows it, however long (finding F3 of the TLA+ specs).
-							keepBody = NpcRules::KeepsSpawnBody(true, fromUs, a_now - *copy.bodySince, LootSync::MenuShows(copy.actorId));
+							keepBody = NpcRules::KeepsSpawnBody(true, fromUs, a_now - *copy.bodySince, LootSync::MenuShows(copy.actorId), copy.gone);
 						} else {
 							copy.bodySince.reset();
 							// Raised (TendCopyHealth's kRevive blocks it at once; this catches any other way back to life).
@@ -1983,7 +1998,7 @@ namespace NpcSync
 							const auto their = theirMade.find(key);
 							const auto letGo = MadeRules::OnLetGo({ .placed = copy.spawned,
 								.twin = copy.twin,
-								.known = their != theirMade.end() && !their->second.source.Gone(),
+								.known = their != theirMade.end() && !their->second.source.Gone() && !copy.gone,
 								.there = there });
 							if (letGo != MadeRules::LetGo::kTakeAway) {
 								if (held) {
@@ -2012,9 +2027,9 @@ namespace NpcSync
 							}
 						}
 						const bool fresh = !copy.buffer.snapshots.empty() && a_now - copy.buffer.snapshots.back().stamp < FORGET_COPY;
-						if ((!nobody || !fresh) && !keepBody) {
+						if (NpcRules::CopyGoes(nobody, fresh, copy.gone, keepBody)) {
 							const auto held = copy.handle.get();
-							TakeAwaySpawn(key, copy, nobody ? "nobody runs it" : "run here now");
+							TakeAwaySpawn(key, copy, copy.gone ? "deleted in its runner's game" : nobody ? "nobody runs it" : "run here now");
 							if (held) {
 								RemotePlayers::StopLegs(held.get());
 							}
@@ -2901,7 +2916,13 @@ namespace NpcSync
 					continue;  // granted as it was said (kNpcOwners came before its answer): the answer comes next
 				}
 				if (!loaded.contains(key) && releases.claims.size() < Protocol::MAX_NPC_CLAIMS) {
-					releases.claims.push_back({ key, Protocol::ClaimWhy::kRelease });
+					// Our spawn our engine deleted (not one of our made NPCs: those end by their kMadeGone): said gone.
+					const bool deleted = made == ourMade.end() && deletedSpawns.contains(key);
+					releases.claims.push_back({ key, deleted ? Protocol::ClaimWhy::kGone : Protocol::ClaimWhy::kRelease });
+					if (deleted) {
+						++counts.spawnsEnded;
+						logs::info("NPCs: our spawn {:08X} was deleted by our engine (its summon ended): said gone, the friends' copies of it go at once", key.id);
+					}
 					// A made NPC of ours we let go of (unloaded here): the server forgets it, so it is said again as it
 					// loads again (a friend's game may show it by then: it is the twin of theirs then).
 					if (made != ourMade.end() && made->second.rules.phase == MadeRules::Phase::kShared) {
@@ -2911,6 +2932,7 @@ namespace NpcSync
 			}
 			// The ends of our made NPCs go before their releases (so the friends' copies of them go, not kept as theirs),
 			// and what we say of new ones before the claims.
+			deletedSpawns.clear();
 			SendMades(a_send);
 			if (!releases.claims.empty()) {
 				counts.claims += releases.claims.size();
@@ -2942,6 +2964,7 @@ namespace NpcSync
 			held.Clear();
 		}
 		madeEnding.clear();
+		deletedSpawns.clear();
 		// Copies of friends' made NPCs kept as ours were placed by this game: they go as copies do. Our own made NPCs stay
 		// our world's (each its quest's or script's), never touched.
 		const auto now = Clock::now();
@@ -3023,6 +3046,13 @@ namespace NpcSync
 				continue;
 			}
 			owners[key] = owner;
+			{
+				// Run again (its spawner's next spawn, under the same form id): no longer gone.
+				std::scoped_lock l{ copyLock };
+				if (const auto copy = copies.find(key); copy != copies.end()) {
+					copy->second.gone = false;
+				}
+			}
 			if (was == owner) {
 				// a refused claim's answer: someone else runs it
 				counts.refused += owner != ourId ? 1 : 0;
@@ -3058,6 +3088,20 @@ namespace NpcSync
 					copies.erase(copy);
 					RemotePlayers::SetCopies(copyByActor.size());
 				}
+			}
+		}
+		// Spawns their spawner's engine deleted (protocol 45; each released above): the copy goes at once, a body too
+		// (NpcRules::CopyGoes, TendCopies), and its health with it (its form id may be its spawner's next spawn's).
+		for (const auto& key : a_msg.gone) {
+			if (key.spawner == ourId) {
+				continue;
+			}
+			health.erase(key);
+			++counts.spawnsGone;
+			std::scoped_lock l{ copyLock };
+			if (const auto copy = copies.find(key); copy != copies.end()) {
+				copy->second.gone = true;
+				logs::info("NPCs: player {}'s spawn {:08X} was deleted in its game (its summon ended): our copy {:08X} goes at once", key.spawner, key.id, copy->second.actorId);
 			}
 		}
 		ResetLetGo();
@@ -3735,14 +3779,14 @@ namespace NpcSync
 			return std::format(
 				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} letGo={} graphsReset={} statesSent={} statesIn={} "
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
-				"gearSkipped={} gearTakenOff={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
+				"gearSkipped={} gearTakenOff={} spawnsEnded={} spawnsGone={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
 				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
 				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
-				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
+				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsGone, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, counts.fallbackTalking, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
 				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.ownBlowsSaid, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,
 				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,

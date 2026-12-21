@@ -133,6 +133,16 @@ namespace NpcFates
 			unsaid.erase(a_key);
 		}
 
+		// A spawn its spawner's engine deleted (ClaimWhy::kGone): gone, dead or hurt, as a player's who left. Its key may
+		// be its spawner's next spawn's (the engine hands its runtime form ids out again), which starts alive.
+		void Gone(const Protocol::NpcKey& a_key)
+		{
+			said.erase(a_key);
+			dead.erase(a_key);
+			lastRunner.erase(a_key);
+			unsaid.erase(a_key);
+		}
+
 		// A player left: their spawns are gone with them, dead or hurt.
 		void Left(std::uint32_t a_player)
 		{

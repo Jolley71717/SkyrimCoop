@@ -635,11 +635,24 @@ namespace NpcRules
 	// turned to bones; docs/DESIGN.md, "Dragon souls and word walls"), and taking it away would cut them off. And while our
 	// player's container menu shows it (a_inOurMenu: LootSync's menu holder), however long or far: taken away under the
 	// open menu, the takes after it named a container no longer there (the TLA+ spec KillLoot, finding F3).
+	// a_gone: its runner said its engine deleted it (protocol 45, ClaimWhy::kGone): a summon's end, SummonCreatureEffect::
+	// Finish (+5E3540, AE ID 34991) deleting it at once, or, for one in a high process, the fade it starts (+6FE170, AE ID
+	// 39456) deleting it as the fade ends (+6FE1F0, AE ID 39457); both SetDelete, TESForm vtable slot 0x23. That body lies in
+	// no world now, so the keep is not for it: only the open menu holds it. A dragon's or any other body its runner still
+	// has keeps the keep.
 	inline constexpr auto SPAWN_BODY_KEEP = std::chrono::seconds{ 300 };
 
-	[[nodiscard]] inline bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, Clock::duration a_deadFor, bool a_inOurMenu = false)
+	[[nodiscard]] inline bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, Clock::duration a_deadFor, bool a_inOurMenu = false, bool a_gone = false)
 	{
-		return a_dead && (a_inOurMenu || (a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN && a_deadFor < SPAWN_BODY_KEEP));
+		return a_dead && (a_inOurMenu || (!a_gone && a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN && a_deadFor < SPAWN_BODY_KEEP));
+	}
+
+	// Whether a copy no other game runs goes now: one run here now goes (our NPC shows it), one nobody runs goes once its
+	// last state is old (kept a short while meanwhile, its own AI showing it, until another game takes it), and a spawn
+	// its runner said gone (a_gone, above) goes at once; a body kept (KeepsSpawnBody) stays.
+	[[nodiscard]] constexpr bool CopyGoes(bool a_nobody, bool a_fresh, bool a_gone, bool a_keepBody)
+	{
+		return (!a_nobody || !a_fresh || a_gone) && !a_keepBody;
 	}
 
 	// A spawn's copy placed here blocked to activation (a living one is nothing to say to here) has the block lifted once it

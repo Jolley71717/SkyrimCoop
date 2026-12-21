@@ -1504,6 +1504,16 @@ void Server::Run()
 						fates.HandedOver(claim.key, was, now);
 						made.Erase(claim.key);  // its maker let go of it: said again if it loads there again
 						break;
+					case NpcBook::Outcome::kGone:
+						// Its spawner's engine deleted it (protocol 45): run by nobody, and the copies go at once, a body too.
+						changes.owners.push_back({ claim.key, 0 });
+						if (changes.gone.size() < Protocol::MAX_NPC_CLAIMS) {
+							changes.gone.push_back(claim.key);
+						}
+						npcGear.erase(claim.key);
+						fates.Gone(claim.key);
+						made.Erase(claim.key);
+						break;
 					case NpcBook::Outcome::kRefused:
 						refused.owners.push_back({ claim.key, npcs.Owner(claim.key) });
 						break;
