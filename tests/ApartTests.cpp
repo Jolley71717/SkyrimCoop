@@ -164,6 +164,8 @@ TEST("apart: a save from inside the opening loaded before the answer keeps our g
 	CHECK(door.Shut());
 	CHECK((!door.Answered({ 1, true, 3 })));
 	CHECK(door.Step(false) == Door::Do::kAsk);
+	CHECK((!door.Answered({ 1, false, 2 })));  // that first ask's answer, late: another ask is out now
+	CHECK(door.Shut());
 	CHECK((door.Answered({ 1, false, 4 })));
 }
 
