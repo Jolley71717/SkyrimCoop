@@ -156,9 +156,29 @@ combat_bring() {
 
 # combat_cast <hitter> <copy id> <until command...>: casts at the copy, a second and a half apart, until the command
 # succeeds or COMBAT_CASTS were cast; 0 when it succeeded. 2 at once, with COMBAT_REFUSED the reply, when the console
-# refuses a cast (the dev console says so: a cast the game never ran is no miss to wait out)
+# refuses a cast (the dev console says so: a cast the game never ran is no miss to wait out). A caster farther than
+# COMBAT_CAST_REACH from it walks up to it first with its pad (damage.sh's dm_near: path_to, then the camera on it): the
+# console's cast flies from the player at it, and walls and hills stop it. No cast from where the gate runs stood had
+# ever hit (gate030n: 1465 and 7813 u off, 1077 to 7813 u in the gates before, hitsSent 0 each time).
 COMBAT_REFUSED=""
+COMBAT_CAST_REACH=${COMBAT_CAST_REACH:-600}        # u: the farthest a caster casts from at an NPC
+# combat_walk_in <who> <id>: that player walks up to the NPC or copy (to half of COMBAT_CAST_REACH) when it is farther
+# than COMBAT_CAST_REACH, its camera left on it (`lookat stop` after the casts); said
+combat_walk_in() {
+	local who=$1 id=$2 d
+	d=$(_combat_reach "$who" "$id")
+	is_num "$d" && [ "$d" -gt "$COMBAT_CAST_REACH" ] || return 0
+	dm_near "$who" "$id" "$((COMBAT_CAST_REACH / 2))"
+	say "npccombat: the $who walked up to $id to cast at it (set-up): $d -> $(_combat_reach "$who" "$id") u; walk: $(cut -c1-120 <<<"${DM_WALK:-none}")"
+}
 combat_cast() {
+	local who=$1 id=$2 rc=0; shift 2
+	combat_walk_in "$who" "$id"
+	_combat_casts "$who" "$id" "$@" || rc=$?
+	dc "$who" "lookat stop" >/dev/null
+	return $rc
+}
+_combat_casts() {
 	local who=$1 id=$2 i r; shift 2
 	for ((i = 0; i < COMBAT_CASTS; i++)); do
 		r=$(dc "$who" "console player.cast $COMBAT_SPELL $id instant")
@@ -517,7 +537,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			'npcs '*) fk_line "$1" "${2#npcs }" ;;
 			npcs) if [ "$1" = host ]; then echo "hitsInApplied=$(cat "$FK/in") hitsLost=0 ownBlowsSaid=$(cat "$FK/own")"; else echo "hitsSent=$(cat "$FK/sent") hitsApplied=$(cat "$FK/applied") copyKills=$(cat "$FK/kills") hitsLost=0 givenBack=$(cat "$FK/gb") takenBack=$(cat "$FK/tb")"; fi ;;
 			'session status') if [ "$1" = host ]; then echo 'player=1'; else echo 'player=2'; fi ;;
-			where) echo 'cell=00000000 world=0000003C pos=(100,200,0) modal=0' ;;
+			where) echo 'cell=00000000 world=0000003C pos=(${FK_AT:-700},200,0) modal=0' ;;
 			# the hitter's console on its copy: set back, and counted (as the plugin does), unless the mode keeps it
 			*damageav*) if [ "$1" = vm ]; then
 					if [ "$FK_MODE" = keepdrop ]; then fk_sub whp "$(awk -v d="${2##* }" 'BEGIN { printf "%.3f", d / 200 }')"; else fk_set gb $(($(cat "$FK/gb") + 1)); fi
@@ -564,6 +584,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: only essential NPCs is a WARN" "$(fake_fight essential)" "WARN "
 	t "way: an NPC that never fights its runner's player is the scene's (RIG)" "$(fake_fight nofight)" "RIG "
 	t "way: hits that take the NPC over from its fighting runner fail" "$(fake_fight taken)" "PASS PASS PASS PASS PASS PASS FAIL "
+	# a caster past COMBAT_CAST_REACH walks up to half of it first (gate030n: casts from 1465 and 7813 u never hit)
+	t "cast: a caster too far walks up first" "$( _combat_reach() { echo 800; }; dm_near() { echo "near $1 $2 $3"; }; dc() { echo ran; }; combat_cast vm 0001A690 true | grep '^near')" "near vm 0001A690 300"
+	t "cast: one near enough casts where it stands" "$( _combat_reach() { echo 500; }; dm_near() { echo "near $1 $2 $3"; }; dc() { echo ran; }; combat_cast vm 0001A690 true | grep -c '^near')" 0
+	t "cast: an unread distance casts where it stands" "$( _combat_reach() { echo '?'; }; dm_near() { echo "near $1 $2 $3"; }; dc() { echo ran; }; combat_cast vm 0001A690 true | grep -c '^near')" 0
 
 	# the session's dead reach a game that joins: the VM out, the host kills, the VM joins and has it dead. FR_MODE: ok, or
 	# noload (the VM's game keeps it alive).

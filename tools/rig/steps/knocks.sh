@@ -485,8 +485,11 @@ knocks_para_ask_way() {
 	ma0=$(kn_get "$m" askedParalysis); mj0=$(kn_get "$m" joined); mg0=$(kn_get "$m" gaveUp); mu0=$(kn_get "$m" askUpSent)
 	wa0=$(kn_get "$w" paraApplied); ws0=$(kn_get "$w" saidDown); wu0=$(kn_get "$w" saidUp); wl0=$(kn_get "$w" askLetUp)
 	es0=$(field sent "$(dc "$m" effects)"); eh0=$(field heldBack "$(dc "$m" effects)")
+	# from near enough (npccombat.sh's combat_walk_in): gate030n's two casts from 1378 u off reached nothing
+	combat_walk_in "$m" "$cl"
 	r=$(dc "$m" "console player.cast $KNOCKS_PARA_SPELL $cl instant")
 	if [ "$r" != ran ]; then
+		dc "$m" "lookat stop" >/dev/null
 		rig_fault input "$label: the $m's player casts a paralysis at its copy $cl (the rig's injected attack)" "the console refused: $r"
 		return 0
 	fi
@@ -497,6 +500,7 @@ knocks_para_ask_way() {
 	if ! wait_until "$KNOCKS_WAIT" _kn_cast_took; then
 		sleep 2; dc "$m" "console player.cast $KNOCKS_PARA_SPELL $cl instant" >/dev/null
 	fi
+	dc "$m" "lookat stop" >/dev/null
 	if ! wait_until "$KNOCKS_WAIT" _kn_cast_took; then
 		rig_fault input "$label: the $m's paralysis spell reaches its copy $cl (set-up)" "effects sent $es0 -> $(field sent "$(dc "$m" effects)") heldBack $eh0 -> $(field heldBack "$(dc "$m" effects)"), the $w's paraApplied $wa0 -> $(kn_get "$w" paraApplied); two casts, the player $(kn_dist_to "$m" "$cl") u from it; the spell: $(dc "$m" "forms id $KNOCKS_PARA_SPELL" | cut -c1-160)"
 		dc "$m" 'console player.stopcombat' >/dev/null; dc "$m" "console $cl.stopcombat" >/dev/null; dc "$w" "console $rl.stopcombat" >/dev/null
