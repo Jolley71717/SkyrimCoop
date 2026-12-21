@@ -271,6 +271,17 @@ TEST("apart server: the host's quest reset is not owed by a game in its opening;
 	// The friend's first quest word in the world is heard, no reset waited for.
 	f.fake->Deliver(2, Protocol::Encode(Protocol::QuestBatch{ .entries = { { 0x1234, Protocol::QuestEntry::kStage, 10, 0 } } }, MT::kQuests));
 	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kRemoteQuests)));
+	// The host goes into an opening: the clock is the friend's, the longest in the world, and a third player hears it.
+	REQUIRE(f.Join(3, Fixture::MakeHello("Third", 0x3333)));
+	Say(f, 1, true, 1);
+	REQUIRE(Heard(f, 3));
+	(void)f.fake->Take(3);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::ClockState{ .gameHour = 14.0f, .daysPassed = 10.5f, .timeScale = 20.0f, .worldspace = 0x3C }));
+	const auto clock = f.fake->WaitFor(3, Fixture::Type(MT::kRemoteClock));
+	REQUIRE(clock);
+	const auto said = Protocol::DecodeClockState(*clock);
+	REQUIRE(said);
+	CHECK(said->gameHour == 14.0f);
 }
 
 TEST("apart server: a new game started together begins with nothing kept of the world before it")

@@ -26,8 +26,16 @@ wait until game 'our player is in their own opening: apart' 10 -- which goes apa
 wait until game 'Load: a new game started' 120 -- a new world
 wait until game 'NewGame: the opening is at stage [0-9]+' 180 -- the opening runs
 expect engine 14 3d == 1 60 -- our player is in the world
+# One who is in the world and stands right by the cart: were our game not apart, its stand-in would be placed here.
+set NX 'where' 'pos=\(([-0-9.]+),'
+set NY 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set NZ 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+bot near --content-hash $HASH --x $NX --y $NY --z $NZ --radius 100 --seconds 240
+wait until bot:near 'welcomed as player 3' 20 -- another player is in the world, beside the cart
 wait 20
 expect game none 'stand-in [0-9A-F]{8} placed' -- no stand-in in the carts
+stop bot:near
+wait until server 'player 3 left' 40 -- it goes before our opening ends
 
 step out
 need game

@@ -33,12 +33,21 @@ step ride
 need game
 wait until game 'NewGame: the opening is at stage [0-9]+' 180 -- the opening's quest runs
 expect engine 14 3d == 1 60 -- our player is in the world
+# One who is in the world and stands right by the cart: were our game not apart, its stand-in would be placed here.
+set NX 'where' 'pos=\(([-0-9.]+),'
+set NY 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set NZ 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+bot near --server 127.0.0.1:$HOSTPORT --content-hash $HASH --x $NX --y $NY --z $NZ --radius 100 --seconds 240
+wait until bot:near 'welcomed as player 3' 20 -- another player is in the world, beside the cart
 wait until game 'player 2 is out of their own opening' 120 -- the friend is out first
 wait 5
 dev 'session status'
 expect reply 'players=0 .*apart=1 othersApart=0' -- nobody of the session's world is here meanwhile
+expect reply 'serverPlayers=3' -- though both others are in the session
 expect game none 'stand-in [0-9A-F]{8} placed' -- no stand-in in the carts
 expect game none 'NewGame: our player is out of' -- the opening goes on
+stop bot:near
+wait until game 'server: player 3 left' 40 -- it goes before our opening ends
 
 step character
 need game
