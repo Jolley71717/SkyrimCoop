@@ -100,6 +100,8 @@ act_drawn() { [ "$(act_field "$1" drawn)" = "$2" ]; }
 act_up() { local n; n=$(act_played "$1" "$2"); is_num "$n" && [ "$n" -gt "$3" ]; }
 # act_own_drawn <who>: that game's player has its weapon out (where's flags, kWeaponDrawn 0x04)
 act_own_drawn() { local f; f=$(field flags "$(dc "$1" where)"); [[ $f =~ ^0x[0-9a-fA-F]+$ ]] && [ $(( f & 4 )) -ne 0 ]; }
+# _act_hands <who> <0|1>: that game's own player has its hands away (0) or out (1)
+_act_hands() { if [ "$2" = 1 ]; then act_own_drawn "$1"; else ! act_own_drawn "$1"; fi; }
 # act_more <before> <after>: after is a number above before (either may have decimals)
 act_more() { is_num "$1" && is_num "$2" && _cmp "$2" ">" "$1"; }
 
@@ -207,8 +209,16 @@ act_draw() {
 	else
 		act_press "$m" "button x 100"
 		sleep "$ACTIONS_SETTLE"
+		# A press the game did not take is pressed once more, after the hands had ACTIONS_WAIT to come up: the shots
+		# step's first VM leg, a bow given and read back in hand a second before, was left with its hands away
+		# (flags=0x00) in gate030n and in every gate before it, where the same press in the actions step drew
+		if ! wait_until "$ACTIONS_WAIT" _act_hands "$m" "$want"; then
+			say "actions: $label: X left the $m's hands as they were ($(dc "$m" where | grep -o 'flags=[^ ]*\|menus=[^ ]*' | tr '\n' ' ')): X once more (set-up)"
+			act_press "$m" "button x 100"
+			sleep "$ACTIONS_SETTLE"
+		fi
 	fi
-	if [ "$want" = 1 ] && ! act_own_drawn "$m"; then rig_fault input "$label: the $m's press" "X left the $m's weapon away ($(dc "$m" where | grep -o 'flags=[^ ]*'))"; return 1; fi
+	if [ "$want" = 1 ] && ! act_own_drawn "$m"; then rig_fault input "$label: the $m's press" "X left the $m's weapon away ($(dc "$m" where | grep -o 'flags=[^ ]*\|menus=[^ ]*' | tr '\n' ' '))"; return 1; fi
 	if [ "$want" = 0 ] && act_own_drawn "$m"; then rig_fault input "$label: the $m's press" "X left the $m's weapon out"; return 1; fi
 	wait_until "$ACTIONS_WAIT" act_drawn "$w" "$want" && pass "$label: the $w's stand-in follows" "drawn=$want" || {
 		fail "$label: the $w's stand-in follows" "drawn=$(act_field "$w" drawn) wanted=$(act_field "$w" wanted) weaponState=$(act_field "$w" weaponState) drawAsks=$(act_field "$w" drawAsks) drawsFinished=$(act_field "$w" drawsFinished) process=$(act_field "$w" process) responses=$(act_field "$w" responses) equipLoad=$(act_field "$w" equipLoad) loaded=$(act_field "$w" loaded) equipNudges=$(act_field "$w" equipNudges) after $ACTIONS_WAIT s"
@@ -586,6 +596,20 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a Bound Bow the game will not cast is the rig's, and the casts after it are still made" "$(fake_actions nofill)" "PASS:40 RIG:1 "
 	# X is a toggle: hands already as wanted are not pressed the other way
 	t "draw: hands already out are not pressed again" "$(X=$d/x.$RANDOM; dc() { case "$2" in where) echo 'pos=(1,2,3) flags=0x04 modal=0' ;; 'pad button x 100') echo pressed >> "$X" ;; actions) echo "$A" ;; esac; }; ( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; act_draw vm host 'vm draws' 1 >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); cat "$X" 2>/dev/null)" "PASS "
+
+	# a press the game did not take is pressed once more (gate030n: the shots step's first VM bow, flags=0x00): the second
+	# draws (XD_TAKE=2) and the leg goes on; none takes (XD_TAKE=9) and it is the rig's
+	fake_xdraw() {
+		X=$d/x.$RANDOM; echo 0 > "$X"; XD_TAKE=$1
+		dc() { case "$2" in
+			where) if [ "$(cat "$X")" -ge "$XD_TAKE" ]; then echo 'pos=(1,2,3) flags=0x04 modal=0'; else echo 'pos=(1,2,3) flags=0x00 menus=HUD_Menu modal=0'; fi ;;
+			'pad button x 100') echo $(($(cat "$X") + 1)) > "$X" ;;
+			actions) echo "$A" ;; esac; }
+		( A_OUT=$d/dr$RANDOM; mkdir -p "$A_OUT"; a_init dr >/dev/null; act_drawn() { true; }; act_draw vm host 'vm draws' 1 >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); echo "x=$(cat "$X")"
+	}
+	t "draw: a press not taken is pressed once more" "$(fake_xdraw 2)" "PASS x=2"
+	t "draw: one taken at once is pressed once" "$(fake_xdraw 1)" "PASS x=1"
+	t "draw: two presses not taken are the rig's" "$(fake_xdraw 9)" "RIG x=2"
 
 	# the step is wired into the harness: in STEPS before final, a session step, run by default
 	t "actions is a step" "$(case " $STEPS " in *" actions "*) echo yes ;; esac)" yes
