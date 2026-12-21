@@ -124,6 +124,8 @@ rd_walk_over() { [[ $(dc "$1" walkto) == "not walking"* ]]; }
 rd_settled() { local p; p=$(rd_rider "$(dc "$1" ride)" "$2"); rd_seated_in "$p" && [ "$(field busy "$p")" = 0 ]; }
 # rd_owner <who> <NPC key>: who runs it, as that game's book says
 rd_owner() { npc_col "$(npc_rows "$(dc "$1" 'npcs list')")" "$2" 2; }
+# rd_loaded_in <game> <form id>: the game lists it with a local id (loaded there)
+rd_loaded_in() { local l; l=$(npc_col "$(npc_rows "$(dc "$1" 'npcs list')")" "$2" 14); [[ $l =~ ^[0-9A-F]{8}$ ]] && [ "$l" != 00000000 ]; }
 rd_run_by() { [ "$(rd_owner "$1" "$2")" = "$3" ]; }
 rd_run_by_both() { rd_run_by host "$1" "$2" && rd_run_by vm "$1" "$2"; }
 
@@ -429,6 +431,13 @@ ride_npc_way() {
 		say "ride npc: the horse $horse brought to the $w's player (set-up); run by $(rd_owner "$w" "$horse"), not the $w: its letting go is not what hands it over"
 	fi
 	was=$(rd_owner "$w" "$horse")
+	# The horse loaded in the mover's game before its person is sent to it: a moveto to a horse the mover's game has not
+	# loaded sends the person out of its loaded cells, its game lets it go and the watcher takes it back (095527, the take-over
+	# undone by the rig's own moveto)
+	if ! wait_until "$RIDE_NPC_WAIT" rd_loaded_in "$m" "$horse"; then
+		rig_fault state "$label: the horse $horse loaded in the $m's game, near its person $key (set-up)" "not in $RIDE_NPC_WAIT s: the $m's row of it: $(dc "$m" "npcs $horse" | cut -c1-160); the $m at $(pos_of "$m"), the $w at $(pos_of "$w")"
+		return
+	fi
 	# The person beside the horse in the mover's game, out of any fight (set-up): the engine's mount refuses a rider farther
 	# from the mount than a game setting's reach (+6D3720, which +6ABE40 asks first); f6's person stood where it was, on=0.
 	dc "$m" "console $local.stopcombat" >/dev/null
@@ -661,7 +670,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# The NPC way, both games faked: the VM runs a person, the host is given a load-order horse with its console and
 	# runs it, the VM's console sets the person on it; the host's copy follows as the plugin would. FN_MODE: ok, noperson
 	# (the VM runs no person the host shows: the rig's), notaken
-	# (the VM's list has the person as the host's still: the take-over did not land, the rig's), nohorse (no load-order horse: the rig's), nomount (the console's
+	# (the VM's list has the person as the host's still: the take-over did not land, the rig's), farhorse (the VM never
+	# loads the horse: the rig's), nohorse (no load-order horse: the rig's), nomount (the console's
 	# mountactor does not seat the person: the rig's), noseat (the host's copy is never seated), kept (the host keeps
 	# running the horse), stuckon (the copy stays on after the person got off).
 	fake_npc() {
@@ -673,6 +683,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				on=$(cat "$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
 				[ "$FN_MODE" = noperson ] && echo "npcs=0" && return
 				[ "$FN_MODE" = notaken ] && echo "npcs=1 | 0001A001 local=0001A001 owner=1 role=copy kind=human at=(100,0,0) dead=0 child=0" && return
+				[ "$FN_MODE" = farhorse ] && echo "npcs=1 | 0001A001 local=0001A001 owner=2 role=run kind=human at=(100,0,0) dead=0 child=0" && return
 				echo "npcs=2 | 0001A001 local=0001A001 owner=2 role=run kind=human at=(100,0,0) dead=0 child=0 | 00097E1E local=00097E1E owner=$owner role=copy kind=horse at=(50,0,0) dead=0 child=0" ;;
 			"host npcs list")
 				on=$(cat "$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
@@ -697,6 +708,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "npc: all of it works" "$(fake_npc ok)" "PASS:4 "
 	t "npc: no person to ride is the rig's" "$(fake_npc noperson)" "RIG:1 "
 	t "npc: a take-over that did not land is the rig's" "$(fake_npc notaken)" "RIG:1 "
+	t "npc: a horse the mover's game never loads is the rig's" "$(fake_npc farhorse)" "RIG:1 "
 	t "npc: no load-order horse is the rig's" "$(fake_npc nohorse)" "RIG:1 "
 	t "npc: a console mountactor that seats no one is the rig's" "$(fake_npc nomount)" "RIG:1 "
 	t "npc: a copy never seated fails" "$(fake_npc noseat)" "FAIL:1 PASS:3 "
