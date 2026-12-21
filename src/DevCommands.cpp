@@ -1339,6 +1339,8 @@ namespace DevCommands
 			add("isInSneak", a_actor->GetGraphVariableInt("iIsInSneak", inSneak) ? std::to_string(inSneak) : "none");
 			bool graphSneaks = false;
 			add("graphSneaks", a_actor->GetGraphVariableBool("IsSneaking", graphSneaks) ? flag(graphSneaks) : "none");
+			bool graphSprints = false;
+			add("graphSprints", a_actor->GetGraphVariableBool("IsSprinting", graphSprints) ? flag(graphSprints) : "none");
 			const bool loaded = a_actor->Is3DLoaded();
 			add("inWater", flag(loaded && Water::HeldByWater(a_actor)));
 			const auto at = a_actor->GetPosition();

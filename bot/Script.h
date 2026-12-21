@@ -23,6 +23,7 @@
 //   draw on|off            weapon drawn      (kWeaponDrawn)
 //   jump [HEIGHT]          one jump: in the air (kJumping) along a fall's arc HEIGHT high (JUMP_HEIGHT)
 //   jumpevery SECONDS      a jump every SECONDS (0: no more)
+//   fall HEIGHT            in the air (kJumping) from HEIGHT above, falling (off a cliff, no jump first)
 //   swim on|off|under      swimming (kSwimming); under: its head under water too (kUnderwater)
 //   depth D                while swimming, its z is D below the bot's path (the water's surface, when the path is on it)
 //   mount HEX              rides that horse (Rides, the bot's own player; kMounted)
@@ -85,6 +86,7 @@ namespace BotScript
 		kDraw,
 		kJump,
 		kJumpEvery,
+		kFall,
 		kSwim,
 		kDepth,
 		kMount,
@@ -250,6 +252,11 @@ namespace BotScript
 			if (n > 1 || (n == 1 && (!Float(a_words[1], a.value) || a.value <= 0.0f || a.value > 2000.0f))) {
 				return bad("jump [HEIGHT] (above 0, at most 2000)");
 			}
+		} else if (verb == "fall") {
+			a.verb = Verb::kFall;
+			if (n != 1 || !Float(a_words[1], a.value) || a.value <= 0.0f || a.value > 3000.0f) {
+				return bad("fall HEIGHT (above 0, at most 3000)");
+			}
 		} else if (verb == "jumpevery") {
 			a.verb = Verb::kJumpEvery;
 			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f) {
@@ -405,7 +412,7 @@ namespace BotScript
 	// A bot flag that is an action, added to a_out (unsorted). Values split on ':' (fields) and ';' (points, each "X,Y,Z").
 	//
 	//   --at X,Y,Z  --goto X,Y,Z  --path X,Y,Z;X,Y,Z...  --loop X,Y,Z;X,Y,Z...  --run 1  --sneak 1  --sprint 1  --draw 1
-	//   --sneak-until SECONDS  (sneaking off then)
+	//   --sneak-until SECONDS  (sneaking off then)  --fall HEIGHT  (it comes in falling from that high)
 	//   --jump-every SECONDS  --jump-at SECONDS  --swim on|under  --depth D  --mount HEX  --dismount-at SECONDS
 	//   --hit-npc HEX:POINTS[:power|sneak|bash|spell...]  --hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]
 	//   --claim HEX[:have|fight|follower]  --release HEX:SECONDS  --talk HEX  --use HEX  --leave-at SECONDS
@@ -489,6 +496,8 @@ namespace BotScript
 			return add({ "jumpevery", a_value });
 		} else if (a_key == "--jump-at") {
 			return at("jump");
+		} else if (a_key == "--fall") {
+			return add({ "fall", a_value });
 		} else if (a_key == "--swim") {
 			return onOff("swim");
 		} else if (a_key == "--depth") {
