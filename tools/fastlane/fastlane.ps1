@@ -460,6 +460,7 @@ try {
 	$cursor = @{}       # each source's line after the last waitfor's find
 	$lastReply = $null  # $null after a dc that was skipped
 	$stopped = ''
+	$firstStep = $true  # its window opens at the run's start, so what the game wrote while it joined is seen
 	foreach ($line in $lines) {
 		$t = [string[]]$line.Words.Clone()
 		if ($t[0] -eq 'step') {
@@ -467,9 +468,10 @@ try {
 			Write-Host "step $step"
 			foreach ($src in @('server', 'game') + @($bots.Keys | ForEach-Object { "bot:$_" })) {
 				$ls = Lines-Of $src
-				$windowFrom[$src] = if ($ls) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
+				$windowFrom[$src] = if ($ls -and -not $firstStep) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
 				$cursor[$src] = $windowFrom[$src]
 			}
+			$firstStep = $false
 			continue
 		}
 		if ($stopped) { continue }
