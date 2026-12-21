@@ -301,6 +301,16 @@ peace_creature() {
 
 # peace_foe <runner>: a wolf the runner's game runs, placed at its stand-in of the other's player; the other's player
 # strikes its copy of it (Firebolt from the console) and the runner's wolf turns on that player's stand-in
+# pc_foe_counts <runner> <striker> <peace head before|-> <peace head after|-> [before|after]: said, for the leg's reading: the runner's
+# turn counters (a friend's applied hit asks TurnOn: turnAsked=, and why nothing was done), the runner's NPC hits in
+# and the striker's hits sent (whether the Firebolts reached the runner at all)
+pc_foe_counts() {
+	local k t=""
+	for k in turnedOn turnAsked turnNoStandIn turnNoFoe turnAlready foeAsksLet; do t="$t $k $(field "$k" "$3") -> $(field "$k" "$4")"; done
+	[ -n "$t" ] && [ "$3" = - ] && t=""
+	say "peace foe ${5:-after}: the $1's peace:$t; the $1's npcs: $(dc "$1" npcs | grep -o 'hitsIn[A-Za-z]*=[0-9]*' | tr '\n' ' ')the $2's npcs: $(dc "$2" npcs | grep -o 'hits\(Sent\|Applied\|Refused\|Lost\)=[0-9]*' | tr '\n' ' ')"
+}
+
 peace_foe() {
 	local g=$1 o label sid wid cid r c0 c1 d0 d1 i on=0 cast=0 part gb ob
 	o=$(other "$g"); label="peace foe ($1's wolf, struck by the $o's player)"
@@ -310,6 +320,7 @@ peace_foe() {
 	if [ "$(dc "$g" "console player.modav health $PEACE_HEALTH")" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
 	dc "$o" "console player.modav health $PEACE_HEALTH" >/dev/null
 	c0=$(pc_head "$(dc "$g" peace)")
+	pc_foe_counts "$g" "$o" - - before
 	# the wolf this leg places, and its copy: those new since (the rig judged and undid an older wolf leg 3 left once)
 	gb=$(pc_wolves "$g"); ob=$(pc_wolves "$o")
 	r=$(dc "$g" "console $sid.placeatme $PEACE_CREATURE 1")
@@ -338,6 +349,7 @@ peace_foe() {
 	done
 	[ "$on" = 1 ] || [ "$cast" = 0 ] || { wait_until "$PEACE_WAIT" pc_on_standin "$g" "$wid" && on=1; }
 	c1=$(pc_head "$(dc "$g" peace)")
+	pc_foe_counts "$g" "$o" "$c0" "$c1"
 	if [ "$on" = 1 ]; then
 		pass "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1"), foeAsksLet $(field foeAsksLet "$c0") -> $(field foeAsksLet "$c1")"
 	elif [ "$cast" = 0 ]; then

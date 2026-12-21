@@ -429,8 +429,17 @@ ride_npc_way() {
 	say "ride npc: the $m's person $key brought beside the horse $horse with the console (moveto, $RIDE_NPC_SIDE u aside; set-up)"
 	sleep 2
 	r=$(dc "$m" "console $local.mountactor $horse")
+	# Seated only where the mover's game ran the horse itself (gate030o, 19:19: "run by 1, not the vm"); each run where
+	# the watcher ran it the person stayed on=0 mountActor=0, with no line of the mod's: once more, brought to it again,
+	# and what the mover's game had of the horse and the person said with the fault
+	if [ "$r" = ran ] && ! wait_until "$RIDE_WAIT" rd_npc_said "$m" "$key" "$horse"; then
+		say "ride npc: the $m's person $key not on the horse $horse after mountactor (run by $(rd_owner "$m" "$horse") in the $m, $(rd_owner "$w" "$horse") in the $w): brought to it again, mountactor once more (set-up)"
+		dc "$m" "console $local.moveto $horse $RIDE_NPC_SIDE 0 0" >/dev/null
+		sleep 2
+		r=$(dc "$m" "console $local.mountactor $horse")
+	fi
 	if [ "$r" != ran ] || ! wait_until "$RIDE_WAIT" rd_npc_said "$m" "$key" "$horse"; then
-		rig_fault input "$label: the $m's person $key gets on the horse $horse (the console's mountactor; set-up)" "console: $r; $(dc "$m" ride | cut -c1-220)"
+		rig_fault input "$label: the $m's person $key gets on the horse $horse (the console's mountactor; set-up)" "console: $r; the horse run by $(rd_owner "$m" "$horse") in the $m (was $was in the $w); the $m's horse: $(dc "$m" 'ride order' | grep -o "horse id=$horse[^|]*" | head -1 | cut -c1-120); its person: $(dc "$m" "npcs $local" | cut -c1-160); $(dc "$m" ride | cut -c1-220)"
 		dc "$m" "ride off $local" >/dev/null
 		return
 	fi
