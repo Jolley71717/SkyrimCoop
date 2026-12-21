@@ -140,6 +140,34 @@ namespace Gait
 		return step;
 	}
 
+	// Which graph was told what is shown (Shown). An actor loaded again has a new one, and one let go of and taken on again
+	// was sent back to its default state meanwhile: neither shows what was asked for before.
+	class Told
+	{
+	public:
+		// True once for each graph not told yet (none: false, there is nothing to tell).
+		[[nodiscard]] bool New(const void* a_graph)
+		{
+			if (!a_graph || a_graph == graph) {
+				return false;
+			}
+			graph = a_graph;
+			return true;
+		}
+		void Forget() { graph = nullptr; }
+
+	private:
+		const void* graph = nullptr;
+	};
+
+	// What such a graph shows: nothing, so what its owner does now is asked for, and a jump or a fall that is over is not.
+	// a_sneaks: the engine still has the actor sneaking (ActorState's bit outlives its graph); its owner who no longer does
+	// ends it.
+	[[nodiscard]] inline Shown Anew(bool a_sneaks, const Protocol::PlayerState& a_state)
+	{
+		return { .sneaking = a_sneaks && (a_state.flags & Protocol::kSneaking) == 0 };
+	}
+
 	// Whether a stand-in's graph is stuck: its root still driven by an animation (bAnimationDriven: a pose, a stagger) this
 	// long into its friend's walk, so it glides in that pose; or this long (STUCK_STANDING) while its friend just stands,
 	// so that it is free before the next walk starts. True once each time, then counts again. A start or a stop counts anew.
