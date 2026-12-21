@@ -448,9 +448,10 @@ namespace DownRules
 	// The stand-in of a friend on the ground kneels and gets up when they do, by the engine's own bleedout actions
 	// (ActionBleedoutStart and ActionBleedoutStop, which SetLifeState, +693200, does as an actor's life state enters and
 	// leaves the bleedout). Never by its life state, which would make it a stand-in that fell here
-	// (src/game/StandInRules.h). What was asked of the stand-in now there is tracked by its form id: a new stand-in (placed
-	// again, a load) is asked again. An action the engine turned away is asked again KNEEL_RETRY later, KNEEL_TRIES times at
-	// most per change.
+	// (src/game/StandInRules.h). Nothing is asked, and no try counted, before its body is there to do it (StandInBody). What
+	// was asked is tracked by its form id and its body's graph: a new stand-in (placed again, a load) or a body made anew
+	// stands, and is asked again. An action the engine turned away is asked again KNEEL_RETRY later, KNEEL_TRIES times at
+	// most per change. One helped up already (kGettingUp) does not begin to kneel; one that never knelt is not told to rise.
 	inline constexpr auto        KNEEL_RETRY = 1s;
 	inline constexpr std::size_t KNEEL_TRIES = 5;
 
@@ -461,29 +462,46 @@ namespace DownRules
 		kStop,   // ... its stop action
 	};
 
+	// What the engine's own update of an actor asks for before it does anything with it (Actor::Update, +67A7E0, ID 37348;
+	// SE +5D6FB0, 36357): its 3D and an attached cell; and the graph its 3D brings, which an action plays on.
+	struct StandInBody
+	{
+		std::uintptr_t graph = 0;  // which graph (its address); 0: no 3D or no graph yet
+		bool           attached = false;
+	};
+
 	class StandInKneel
 	{
 	public:
-		// a_wanted: its friend is on the ground (waiting or getting up); a_standIn: the stand-in now there (0: none).
-		Kneel Frame(bool a_wanted, std::uint32_t a_standIn, Clock::time_point a_now)
+		// a_said: what its friend's game says of them; a_standIn: the stand-in now there (0: none).
+		Kneel Frame(Said a_said, std::uint32_t a_standIn, const StandInBody& a_body, Clock::time_point a_now)
 		{
-			if (a_standIn == 0) {
+			if (a_standIn == 0 || a_body.graph == 0) {
 				shownOn = 0;
 				return Kneel::kNothing;
 			}
-			if (a_standIn != shownOn) {
-				// A new stand-in stands: it kneels only if its friend is down.
+			if (!a_body.attached) {
+				return Kneel::kNothing;  // the same body, held still: as it was once its cell is back
+			}
+			if (a_standIn != shownOn || a_body.graph != graph) {
+				// A new body stands: it kneels only if its friend is down.
 				shownOn = a_standIn;
+				graph = a_body.graph;
 				kneeling = false;
 				tries = 0;
 				askedAt.reset();
 				taken = true;
 			}
-			if (a_wanted == kneeling && taken) {
+			const bool wanted = a_said == Said::kWaiting || (a_said == Said::kGettingUp && kneeling && taken);
+			if (!wanted && kneeling && !taken) {
+				kneeling = false;  // it never knelt: nothing to get up from
+				taken = true;
+			}
+			if (wanted == kneeling && taken) {
 				return Kneel::kNothing;
 			}
-			if (a_wanted != kneeling) {
-				kneeling = a_wanted;
+			if (wanted != kneeling) {
+				kneeling = wanted;
 				tries = 0;
 				taken = false;
 				askedAt.reset();
@@ -511,6 +529,7 @@ namespace DownRules
 
 	private:
 		std::uint32_t                    shownOn = 0;
+		std::uintptr_t                   graph = 0;
 		bool                             kneeling = false;
 		bool                             taken = true;
 		std::size_t                      tries = 0;

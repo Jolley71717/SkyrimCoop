@@ -231,6 +231,18 @@ namespace Downed
 			(void)a_now;
 		}
 
+		DownRules::StandInBody BodyOf(RE::Actor* a_actor)
+		{
+			DownRules::StandInBody                           body;
+			RE::BSTSmartPointer<RE::BSAnimationGraphManager> graph;
+			if (a_actor && a_actor->Get3D() && a_actor->GetAnimationGraphManager(graph) && graph) {
+				body.graph = reinterpret_cast<std::uintptr_t>(graph.get());
+				const auto cell = a_actor->GetParentCell();
+				body.attached = cell && cell->IsAttached();
+			}
+			return body;
+		}
+
 		// A friend who waits: our player near them helps them up (DownRules::Helper); their stand-in kneels while they are on
 		// the ground (DownRules::StandInKneel).
 		void Friends(RE::PlayerCharacter* a_player, const DownRules::Facts& a_ours, const SendFn& a_send, Clock::time_point a_now)
@@ -260,8 +272,7 @@ namespace Downed
 			};
 			for (auto& [id, f] : friends) {
 				const auto standIn = RemotePlayers::StandInOf(id);
-				const bool onGround = f.said != DownRules::Said::kUp;
-				switch (f.kneel.Frame(onGround, standIn ? standIn->GetFormID() : 0, a_now)) {
+				switch (f.kneel.Frame(f.said, standIn ? standIn->GetFormID() : 0, BodyOf(standIn.get()), a_now)) {
 				case DownRules::Kneel::kStart:
 				case DownRules::Kneel::kStop:
 					{
