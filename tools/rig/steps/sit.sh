@@ -107,8 +107,41 @@ st_up() { st_up_in "$(st_sitter "$(dc "$1" sit)" "$2")"; }
 st_npc_said() { [ "$(st_said_npc "$(dc "$1" sit)" "$2")" = "$3" ]; }
 st_npc_seated() { st_seated_in "$(st_sitter_npc "$(dc "$1" sit)" "$2")"; }
 st_npc_up() { st_up_in "$(st_sitter_npc "$(dc "$1" sit)" "$2")"; }
-# st_aimed <who> <kind> <id>: the crosshair on that furniture
-st_aimed() { local f; f=$(dc "$1" "sit find $2 600"); [ "$(st_find "$f" id)" = "$3" ] && [ "$(st_find "$f" aimed)" = 1 ]; }
+# st_pick_on <pickinfo reply> <id>: the crosshair pick's target is that reference (the pick's own words, ` pick: target=`)
+st_pick_on() { [ "$(sed -n 's/.* pick: target=\([^ ]*\).*/\1/p' <<<"$1")" = "$2" ]; }
+# st_aimed <who> <kind> <id>: the crosshair on that furniture. Read from the pick itself (`pickinfo <id>`), or from `sit
+# find` when that furniture is the nearest free one. `sit find` alone says aimed= of the nearest free furniture only: in
+# the gate030n run the walk to the station 0010E322 ended where 00093C6C, 404 u off, was the nearest free one (0010E322
+# itself no longer free or no longer the nearest), so the id never matched and no work leg had passed in any gate.
+st_aimed() {
+	local f; st_pick_on "$(dc "$1" "pickinfo $3")" "$3" && return 0
+	f=$(dc "$1" "sit find $2 600"); [ "$(st_find "$f" id)" = "$3" ] && [ "$(st_find "$f" aimed)" = 1 ]
+}
+# st_past <x y z of the player> <x y of the furniture>: "x y" SIT_PAST beyond the furniture on the line from the player.
+# `lookat <x y> ground` looks at the ground GROUND_SHORT (60 u) short of its point (PadPlan::AimPoint), so a point that
+# far past a seat looks at the floor under it, through its seat: `lookat <seat> aim` looks 80 u above its origin, over a
+# low seat from 45 to 54 u off (gate030n: aimed=0 both ways, every gate)
+SIT_PAST=${SIT_PAST:-60}
+st_past() {
+	awk -v a="$1" -v b="$2" -v r="$SIT_PAST" 'BEGIN { n = split(a, p, " "); m = split(b, q, " "); if (n < 2 || m < 2) exit
+		dx = q[1] - p[1]; dy = q[2] - p[2]; l = sqrt(dx * dx + dy * dy); if (l < 1) { dx = 1; dy = 0; l = 1 }
+		printf "%.0f %.0f\n", q[1] + dx / l * r, q[2] + dy / l * r }'
+}
+# st_aim <who> <kind> <id> <x y of it>: the camera on it with the right stick, its chest first (`lookat <id> aim`), then
+# the floor under it (st_past); 0 when the crosshair is on it, the look let go either way
+st_aim() {
+	local m=$1 fk=$2 furn=$3 at=$4 spot
+	dc "$m" "lookat $furn aim" >/dev/null
+	if ! wait_until "$SIT_AIM_WAIT" st_aimed "$m" "$fk" "$furn"; then
+		spot=$(st_past "$(pos_of "$m")" "$at")
+		if [ -n "$spot" ]; then
+			dc "$m" "lookat $spot ground" >/dev/null
+			wait_until "$SIT_AIM_WAIT" st_aimed "$m" "$fk" "$furn"
+		fi
+	fi
+	dc "$m" "lookat stop" >/dev/null
+	st_aimed "$m" "$fk" "$furn"
+}
 st_walk_over() { [[ $(dc "$1" walkto) == "not walking"* ]]; }
 
 # sit_save <host's id>: the VM saves while its stand-in of the host's player is in furniture (never the host)
@@ -170,7 +203,7 @@ sit_cell() {
 
 # sit_way <mover> <watcher> <sit|work>: the mover's player in a seat or at a crafting station
 sit_way() {
-	local m=$1 w=$2 kind=$3 label="sit $3 ($1 sits, $2 watches)" id found furn dist secs i part k0 k1 fk range
+	local m=$1 w=$2 kind=$3 label="sit $3 ($1 sits, $2 watches)" id found furn dist secs i part k0 k1 fk range at
 	id=$(field player "$(dc "$m" 'session status')")
 	# 1. furniture by the mover. A player's work leg takes a crafting station only (`sit find station`: a bench type,
 	# a crafting menu): a work spot with none (a chopping block, an ore vein) needs a tool the player may not carry.
@@ -199,9 +232,8 @@ sit_way() {
 	dc "$m" "lookat stop" >/dev/null
 	[[ $(dc "$m" "walkto $furn 1.0 $SIT_REACH $secs") == walking* ]] && wait_until $((secs + 5)) st_walk_over "$m"
 	still "$m"
-	dc "$m" "lookat $furn aim" >/dev/null
-	wait_until "$SIT_AIM_WAIT" st_aimed "$m" "$fk" "$furn"
-	dc "$m" "lookat stop" >/dev/null
+	at="$(st_find "$found" x) $(st_find "$found" y)"
+	st_aim "$m" "$fk" "$furn" "$at"
 	for ((i = 0; i < SIT_TURNS; i++)); do
 		st_aimed "$m" "$fk" "$furn" && break
 		dc "$m" 'pad stick r 0.5 0 150' >/dev/null; sleep 0.4
@@ -212,12 +244,10 @@ sit_way() {
 		say "sit: the $m is put at $furn with player.moveto (console placement), steps back and aims again"
 		dc "$m" "console player.moveto $furn" >/dev/null; sleep 2; still "$m"
 		dc "$m" 'pad stick l 0 -1 700' >/dev/null; still "$m"
-		dc "$m" "lookat $furn aim" >/dev/null
-		wait_until "$SIT_AIM_WAIT" st_aimed "$m" "$fk" "$furn"
-		dc "$m" "lookat stop" >/dev/null
+		st_aim "$m" "$fk" "$furn" "$at"
 	fi
 	if ! st_aimed "$m" "$fk" "$furn"; then
-		rig_fault input "$label: the $m's crosshair on the furniture (set-up)" "$(dc "$m" 'sit find '"$fk"' 600'); walked with ${secs}s for ${dist} u"
+		rig_fault input "$label: the $m's crosshair on the furniture (set-up)" "$furn: $(dc "$m" "pickinfo $furn" | cut -c1-200); nearest free: $(dc "$m" 'sit find '"$fk"' 600'); walked with ${secs}s for ${dist} u"
 		return
 	fi
 	k0=$(field eventsKept "$(st_counts "$(dc "$m" sit)")")
@@ -464,6 +494,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "find: the furniture" "$(st_find 'furniture id=0001A2B3 base=000BB7C1 kind=sit bench=0 markers=2 dist=250 x=10 y=20 z=30 aimed=1' id)" 0001A2B3
 	t "find: aimed" "$(st_find 'furniture id=0001A2B3 base=000BB7C1 kind=sit bench=0 markers=2 dist=250 x=10 y=20 z=30 aimed=0' aimed)" 0
 	t "find: none" "$(st_find 'furniture none' id)" ""
+	P='ref=0010E322 loaded3D=1 player=71 rootOff=0 pick: target=0010E322 targetActor=none grab=none hit=(30,599,-220)'
+	t "pick: on that furniture" "$(st_pick_on "$P" 0010E322 && echo yes)" yes
+	t "pick: not on another" "$(st_pick_on "$P" 00093C6C || echo no)" no
+	t "pick: on nothing" "$(st_pick_on "${P/target=0010E322/target=none}" 0010E322 || echo no)" no
+	t "pick: no reply" "$(st_pick_on "" 0010E322 || echo no)" no
+	t "past: SIT_PAST beyond it from the player" "$(st_past "0 0 0" "100 0")" "160 0"
+	t "past: on its spot, along +x" "$(st_past "5 5 0" "5 5")" "65 5"
+	t "past: no place, nothing" "$(st_past "" "5 5")" ""
 
 	# The player way, both games faked: the mover finds furniture, its view turns onto it (aimed after a few turns), A
 	# puts it in and the left stick or B gets it up; the watcher's stand-in follows as the plugin would. The save and the
