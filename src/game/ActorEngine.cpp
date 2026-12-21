@@ -25,25 +25,54 @@ namespace ActorEngine
 		std::atomic<float>                   worst{ 0.0f };  // the most a moved body was off its path across the ground
 
 		// Who moved each actor last (Driven), by form id: one slot each, written by the job threads' steps and our
-		// placements, read by describe. A slot taken by another actor starts over; a torn read only misdates one answer.
+		// placements, read by describe. A torn read only misdates one answer.
 		struct DrivenSlot
 		{
 			std::atomic<std::uint32_t> id{ 0 };
 			std::atomic<std::uint64_t> stepTick{ 0 };
 			std::atomic<bool>          stepOurs{ false };
 			std::atomic<std::uint64_t> placedTick{ 0 };
+			std::atomic<std::uint64_t> pathTick{ 0 };
+			std::atomic<float>         pathOff{ 0.0f };
+			std::atomic<float>         pathUp{ 0.0f };
 		};
 		std::array<DrivenSlot, 4096> driven;
 
+		// An actor's slot is its home (its id's hash) or one of the next few, so two actors in the world with one home don't
+		// wipe each other's each frame (seen in a game: a copy's placings were gone from describe). Taken: its own, else the
+		// first unused or not written for SLOT_KEPT ticks, else its home, started over. Read: its own, else its home.
+		constexpr std::size_t   SLOT_WAYS = 8;
+		constexpr std::uint64_t SLOT_KEPT = 600;
 		DrivenSlot& SlotOf(std::uint32_t a_id, bool a_take)
 		{
-			auto& slot = driven[(a_id * 2654435761u) >> 20];
-			if (a_take && slot.id.load(std::memory_order_relaxed) != a_id) {
-				slot.stepTick.store(0, std::memory_order_relaxed);
-				slot.placedTick.store(0, std::memory_order_relaxed);
-				slot.id.store(a_id, std::memory_order_relaxed);
+			constexpr auto relaxed = std::memory_order_relaxed;
+			const std::size_t home = (a_id * 2654435761u) >> 20;
+			const auto way = [&](std::size_t a_way) -> DrivenSlot& { return driven[(home + a_way) % driven.size()]; };
+			for (std::size_t i = 0; i < SLOT_WAYS; ++i) {
+				if (way(i).id.load(relaxed) == a_id) {
+					return way(i);
+				}
 			}
-			return slot;
+			if (!a_take) {
+				return way(0);
+			}
+			const auto start = [&](DrivenSlot& a_slot) -> DrivenSlot& {
+				a_slot.stepTick.store(0, relaxed);
+				a_slot.placedTick.store(0, relaxed);
+				a_slot.pathTick.store(0, relaxed);
+				return a_slot;
+			};
+			const auto now = GameThread::Ticks();
+			for (std::size_t i = 0; i < SLOT_WAYS; ++i) {
+				auto&      slot = way(i);
+				auto       was = slot.id.load(relaxed);
+				const auto last = (std::max)(slot.stepTick.load(relaxed), slot.placedTick.load(relaxed));
+				if ((was == 0 || last + SLOT_KEPT < now) && slot.id.compare_exchange_strong(was, a_id, relaxed)) {
+					return start(slot);
+				}
+			}
+			way(0).id.store(a_id, relaxed);
+			return start(way(0));
 		}
 
 		Vec ToVec(const RE::NiPoint3& a_point) { return { a_point.x, a_point.y, a_point.z }; }
@@ -115,6 +144,12 @@ namespace ActorEngine
 		} else if (snap == Snap::kNone && now - *a_body.asideSince > EngineDrive::ASIDE) {
 			snap = Snap::kAside;
 		}
+		{
+			auto& slot = SlotOf(id, true);
+			slot.pathOff.store((a_target.position - found).LengthXY(), std::memory_order_relaxed);
+			slot.pathUp.store(a_target.position.z - found.z, std::memory_order_relaxed);
+			slot.pathTick.store(GameThread::Ticks(), std::memory_order_relaxed);
+		}
 		if (snap != Snap::kNone) {
 			a_body.asideSince.reset();
 			a_actor->SetPosition({ a_target.position.x, a_target.position.y, a_target.position.z }, true);
@@ -161,7 +196,8 @@ namespace ActorEngine
 		if (slot.id.load(std::memory_order_relaxed) != id) {
 			return {};
 		}
-		return { slot.stepTick.load(std::memory_order_relaxed), slot.stepOurs.load(std::memory_order_relaxed), slot.placedTick.load(std::memory_order_relaxed) };
+		return { slot.stepTick.load(std::memory_order_relaxed), slot.stepOurs.load(std::memory_order_relaxed), slot.placedTick.load(std::memory_order_relaxed),
+			slot.pathTick.load(std::memory_order_relaxed), slot.pathOff.load(std::memory_order_relaxed), slot.pathUp.load(std::memory_order_relaxed) };
 	}
 
 	void Forget(RE::Actor* a_actor) { table.Erase(a_actor); }

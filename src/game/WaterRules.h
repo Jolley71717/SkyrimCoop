@@ -114,6 +114,56 @@ namespace WaterRules
 		return {};
 	}
 
+	// What a placed actor's graph has been told of its swim. SetSwimming (+6AE890) changes the bit first and performs the
+	// swim action only on a change, so an action that is not performed is never asked again by it: the bit says one thing
+	// and the graph shows another for good. The graph's own side is kept here, and while the two part the action is due
+	// again. The action reads the bit as it is then (its idles' condition is IsSwimming), so what is asked late is
+	// always today's: an actor out of the water again is never sent into a swim.
+	inline constexpr auto        SWIM_AGAIN = std::chrono::milliseconds{ 250 };
+	inline constexpr std::size_t SWIM_AGAIN_SOON = 20;  // times that often; from then on every SWIM_AGAIN_LATE
+	inline constexpr auto        SWIM_AGAIN_LATE = std::chrono::seconds{ 5 };
+
+	class SwimTold
+	{
+	public:
+		// Each update, before anything is asked. A graph that is new to an actor we moved already (its 3D loaded again) has
+		// heard of no swim; one we meet for the first time shows what its engine's bit says (an NPC that swam on its own).
+		void See(std::uint32_t a_actor, const void* a_graph, bool a_swimming)
+		{
+			if (a_actor != actor) {
+				*this = {};
+				actor = a_actor;
+				shown = a_swimming;
+			} else if (a_graph != graph) {
+				shown = false;
+				tries = 0;
+			}
+			graph = a_graph;
+		}
+
+		[[nodiscard]] bool Due(bool a_swimming, Clock::time_point a_now) const
+		{
+			return shown != a_swimming && (tries == 0 || a_now - askedAt >= (tries < SWIM_AGAIN_SOON ? Clock::duration{ SWIM_AGAIN } : Clock::duration{ SWIM_AGAIN_LATE }));
+		}
+
+		// The action was asked with the bit at a_swimming; a_taken: performed.
+		void Asked(bool a_swimming, bool a_taken, Clock::time_point a_now)
+		{
+			askedAt = a_now;
+			shown = a_taken ? a_swimming : shown;
+			tries = shown == a_swimming ? 0 : tries + 1;
+		}
+
+		[[nodiscard]] bool Shown() const { return shown; }
+
+	private:
+		std::uint32_t     actor = 0;
+		const void*       graph = nullptr;
+		bool              shown = false;
+		std::size_t       tries = 0;  // refused in a row
+		Clock::time_point askedAt{};
+	};
+
 	// ---- water to swim in (the rig's `swim find`) ----
 
 	// Water this many units deeper than the land under it is deep enough to swim in (an actor is about 128 tall and

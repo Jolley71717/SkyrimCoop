@@ -3,18 +3,30 @@
 # 3dx 3dy, where the engine draws it, never stepping back along the way it goes by more than the max). One bot a step,
 # each leaving by itself, so each step's stand-in is a new one. About two minutes.
 #   tools\fastlane\fastlane.ps1 walk
-# Stand outdoors on open, flat ground with 2000 units clear to the north and the east (Riverwood's road toward
-# Whiterun is good, or the fields by the Whiterun stables). The bot starts 300 units east of the player and its points
-# are offsets from where the player stands (--relative 1); the engine finds the ground under it.
+# Stand anywhere outdoors: the setup step goes to clear ground (cell Tamriel 10,0). The bot starts 300 units east of the
+# player and its points are offsets from where the player stands; `ground` gives them the land's height.
 title the walk, run, strafe, sprint and sneak of a friend are moved by the engine and smooth
 
 step setup
 need game
 dev 'standins move on' -- stand-ins walked by the engine (the default; set again in case a run left it off)
+# Clear ground, chosen from the game's data (land heights, and every placed object with collision): no solid thing within 300
+# units of any way below, nowhere steeper than 12 degrees. The lane goes there itself; each step looks again (need clear).
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60 -- loaded there
+dev 'console player.setpos x 41984'
+dev 'console player.setpos y 512'
+dev 'console player.setpos z -4300'
+wait 2
+set X where 'pos=\((4198[0-9]),' -- the player is where the ways below begin
+set Y where 'pos=\([-0-9.]+,(5[01][0-9]),'
+set Z where 'pos=\([-0-9.]+,[-0-9.]+,(-43[0-9][0-9])\)'
 
 step walk
 need game
 set PATH 'ground 300,0 300,1500' 'path=([-0-9,;]+)' -- the way there over the land
+need clear 300,0 300,1500 -- nothing solid on the way
 bot walk --path $PATH --seconds 16 -- walks 1500 units north at 150 u/s
 wait until bot:walk 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 need game
@@ -32,6 +44,7 @@ wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
 step run
 need game
 set PATH 'ground 300,0 300,2500' 'path=([-0-9,;]+)' -- the way there over the land
+need clear 300,0 300,2500 -- nothing solid on the way
 bot run --path $PATH --run 1 --seconds 12 -- runs 2500 units north at 370 u/s
 wait until bot:run 'welcomed as player ([0-9]+)' 15
 need game
@@ -48,6 +61,7 @@ wait until game 'Players: player [0-9]+ left' 10
 step strafe
 need game
 set PATH 'ground 300,0 2100,0' 'path=([-0-9,;]+)' -- the way there over the land
+need clear 300,0 2100,0 -- nothing solid on the way
 bot strafe --face 0 --path $PATH --seconds 16 -- faces north while it walks 1800 units east: a strafe right
 wait until bot:strafe 'welcomed as player ([0-9]+)' 15
 need game
@@ -65,6 +79,7 @@ wait until game 'Players: player [0-9]+ left' 10
 step sprint
 need game
 set PATH 'ground 300,0 300,3500' 'path=([-0-9,;]+)' -- the way there over the land
+need clear 300,0 300,3500 -- nothing solid on the way
 bot sprint --path $PATH --sprint 1 --speed 550 --seconds 12 -- sprints 3500 units north at 550 u/s
 wait until bot:sprint 'welcomed as player ([0-9]+)' 15
 need game
@@ -80,6 +95,7 @@ wait until game 'Players: player [0-9]+ left' 10
 step sneak
 need game
 set PATH 'ground 300,0 300,800' 'path=([-0-9,;]+)' -- the way there over the land
+need clear 300,0 300,800 -- nothing solid on the way
 bot sneak --path $PATH --sneak 1 --speed 70 --seconds 16 -- sneaks 800 units north at 70 u/s
 wait until bot:sneak 'welcomed as player ([0-9]+)' 15
 need game
