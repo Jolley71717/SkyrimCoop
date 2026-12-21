@@ -45,7 +45,7 @@ dev 'session status'
 expect reply 'players=0 .*apart=1 othersApart=0' -- nobody of the session's world is here meanwhile
 expect reply 'serverPlayers=3' -- though both others are in the session
 expect game none 'stand-in [0-9A-F]{8} placed' -- no stand-in in the carts
-expect game none 'NewGame: our player is out of' -- the opening goes on
+expect game none 'NewGame: our player is (out of) the opening' -- the opening goes on
 stop bot:near
 wait until game 'server: player 3 left' 40 -- it goes before our opening ends
 
@@ -57,7 +57,7 @@ dev 'newgame'
 expect reply 'racemenu=1' -- the race menu is open
 dev 'newgame racemenu close'
 wait until game 'NewGame: the opening is at stage (8[0-9]|9[0-9]) ' 120 -- the opening goes on after it
-expect game none 'NewGame: our player is out of' -- in it still
+expect game none 'NewGame: our player is (out of) the opening' -- in it still
 
 step out
 need game
