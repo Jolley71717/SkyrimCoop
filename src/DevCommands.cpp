@@ -1067,8 +1067,8 @@ namespace DevCommands
 		//                   (+6AC260; SE +605F70) reads and refuses on
 		//   swimming        the swim bit of its own ActorState (bit 0x400 of ActorState +0x8): SetSwimming (+6AE890, ID 37946;
 		//                   SE +6083F0, ID 36921) reads it and sets it, and performs the swim action only when it changed.
-		//                   Actor::Update calls SetSwimming from the water each frame for an actor it updates. A friend's
-		//                   stand-in also has it written by us each frame (RemotePlayers' ShowMoves) while that code stands
+		//                   Actor::Update calls SetSwimming from the water each frame for an actor it updates; a stand-in
+		//                   or a copy, which that update skips, has it called by Water::SwimPlaced each frame instead
 		//   inWater         the water holds it (Water::HeldByWater: TESObjectREFR::IsInWater, +2F5930, ID 19842; SE +29B260,
 		//                   ID 19414)
 		//   submerged       the share of its height under water (Actor::GetSubmergedLevel, +685C30, ID 37448; SE +5E1510,

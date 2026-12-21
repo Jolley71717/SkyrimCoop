@@ -1849,6 +1849,7 @@ namespace RemotePlayers
 				}
 				if (!seated && (!walks || !ActorEngine::Move(a_this, { { to.x, to.y, to.z }, velocity, to.heading }, to.cell ? to.cell : to.worldspace, body))) {
 					a_this->SetPosition({ to.x, to.y, to.z }, true);
+					ActorEngine::NotePlaced(a_this);
 					a_this->SetHeading(to.heading);
 				}
 				{
@@ -2397,6 +2398,7 @@ namespace RemotePlayers
 			}
 			lost.Forget(actor->GetFormID());
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
+			ActorEngine::NotePlaced(actor);
 			actor->SetHeading(a_at.heading);
 			// Nothing a player does to a stand-in reaches the preset NPC under it: talking, pickpocketing, trading,
 			// follower commands and any other activation are all one activation, blocked here (BlockActivation). It is
