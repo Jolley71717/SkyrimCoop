@@ -15,7 +15,10 @@
 //   - the player is in a paired animation (a kill move: the engine's registry of paired actors, its ask +5503F0, ID
 //     32808; SE +4ED8E0, 32054, on the registry at ID 401100; SE 514960);
 //   - the camera is the animated one, or the furniture one is current or on its stack (+8F9500), or the transition one;
-//   - and one more the engine keeps to itself (two counters of a queue at +0x120 and +0x16C unequal: work still queued).
+//   - a menu is open that does not allow saving (+1169700, ID 82077, on the UI: menuStack's size, +0x120, unequal to
+//     numAllowSaving, +0x16C, the open menus with kAllowSaving: our own menu, the dialogue, a book, a container, ...);
+//   - and two it keeps to itself: the save system's own ready (BSWin32SaveDataSystemUtility, its vfunc +0xA0) and the
+//     save manager's byte +0x130.
 // No game here: tests/SaveCheckTests.cpp.
 namespace SaveCheckRules
 {
@@ -36,10 +39,12 @@ namespace SaveCheckRules
 		bool animatedCamera = false;
 		bool furnitureCamera = false;    // current or on the camera's stack
 		bool transitionCamera = false;
+		bool menuBlocks = false;          // an open menu does not allow saving (the UI's counts unequal)
+		std::string menus;                // the open menus that do not allow saving, by name ('+' between, '_' for a space)
 	};
 
 	// The reasons read, comma-separated; "none" when it may save. When the engine refuses and none of those read is the
-	// reason, "queued" (its last check, work still queued) or something not read here.
+	// reason, "other" (the save system's own ready or the save manager's byte, not read here).
 	[[nodiscard]] inline std::string Why(const State& a_state)
 	{
 		std::string out;
@@ -57,8 +62,12 @@ namespace SaveCheckRules
 		add(a_state.animatedCamera, "animatedCamera");
 		add(a_state.furnitureCamera, "furnitureCamera");
 		add(a_state.transitionCamera, "transitionCamera");
+		if (a_state.menuBlocks) {
+			out += out.empty() ? "" : ",";
+			out += "menu:" + (a_state.menus.empty() ? std::string{ "?" } : a_state.menus);
+		}
 		if (out.empty() && !a_state.engineCan) {
-			out = "queued";
+			out = "other";
 		}
 		return out.empty() ? std::string{ "none" } : out;
 	}

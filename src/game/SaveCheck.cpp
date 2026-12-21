@@ -57,6 +57,19 @@ namespace SaveCheck
 				s.furnitureCamera = s.furnitureCamera || (furniture && state == furniture);
 			}
 		}
+		// the UI's own test (+1169700, ID 82077): every open menu allows saving. The ones that do not are named from the menu
+		// map (registered once; its menus only read, never held), not the stack the main thread changes as menus open.
+		if (const auto ui = RE::UI::GetSingleton()) {
+			s.menuBlocks = ui->menuStack.size() != ui->numAllowSaving;
+			for (const auto& [key, entry] : ui->menuMap) {
+				const auto menu = entry.menu.get();
+				if (menu && menu->OnStack() && !menu->AllowSaving()) {
+					std::string name = key.c_str();
+					std::ranges::replace(name, ' ', '_');
+					s.menus += (s.menus.empty() ? "" : "+") + name;
+				}
+			}
+		}
 		return SaveCheckRules::Reply(s);
 	}
 }

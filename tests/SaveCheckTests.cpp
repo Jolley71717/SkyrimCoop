@@ -38,16 +38,24 @@ TEST("save check: each reason read is told, in the engine's order")
 	CHECK(SaveCheckRules::Why(s) == "dying,vats,paired,animatedCamera,transitionCamera");
 }
 
-TEST("save check: the engine's refusal with no reason read is its queued work")
-{
-	SaveCheckRules::State s;
-	s.engineCan = false;
-	CHECK(SaveCheckRules::Reply(s) == "can=0 why=queued");
-}
-
 TEST("save check: the engine's verdict is the one, a reason read beside a yes still told")
 {
 	SaveCheckRules::State s;
 	s.mounting = true;
 	CHECK(SaveCheckRules::Reply(s) == "can=1 why=mounting");
+}
+
+TEST("save check: an open menu that does not allow saving is named; the engine's refusal with no reason read is other")
+{
+	SaveCheckRules::State s;
+	s.engineCan = false;
+	s.menuBlocks = true;
+	CHECK(SaveCheckRules::Reply(s) == "can=0 why=menu:?");
+	s.menus = "Dialogue_Menu+CoopMenu";
+	CHECK(SaveCheckRules::Reply(s) == "can=0 why=menu:Dialogue_Menu+CoopMenu");
+	s.mounting = true;
+	CHECK(SaveCheckRules::Why(s) == "mounting,menu:Dialogue_Menu+CoopMenu");
+	s = {};
+	s.engineCan = false;
+	CHECK(SaveCheckRules::Reply(s) == "can=0 why=other");
 }
