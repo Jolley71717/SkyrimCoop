@@ -11,8 +11,8 @@ a spec's limit is over --max (the most a job may take; the workflow passes its o
 when models.txt has a line it can't read.
 
 With --since REF (a pull request's base), only the specs the change since REF touches: a spec's own .tla and .cfg files
-(specs/tla/<Spec>*.tla, <Spec>_*.cfg), and the specs named on the lines of models.txt it changed. Its traces and
-README.md touch none (an empty list: the workflow runs no TLC job). Anything else it reads (tools/tla, the
+(specs/tla/<Spec>*.tla, <Spec>_*.cfg), and the specs named on the lines of models.txt it changed. Its traces,
+README.md, the trace check and its samples touch none (an empty list: the workflow runs no TLC job). Anything else it reads (tools/tla, the
 workflow, runall.sh, a file of specs/tla no spec owns) touches every spec. --files PATH ... does the
 same for a list of changed paths (models.txt among them touches every spec, as there are no lines to read); it takes
 every argument after it, so it comes last. A spec whose module EXTENDS or INSTANCEs a touched spec's module is touched
@@ -27,7 +27,7 @@ from pathlib import Path
 
 MARGIN = 10  # minutes for the checkout, Java and the jar's download
 NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
-QUIET = re.compile(r"^specs/tla/(traces/.*|[^/]*\.md)$")  # read by no TLC job
+QUIET = re.compile(r"^(specs/tla/((traces|samples)/.*|[^/]*\.md)|tools/tla/tracecheck(-selftest)?\.ps1)$")  # read by no TLC job
 OWNED = re.compile(r"^specs/tla/([A-Za-z][A-Za-z0-9_]*)\.(tla|cfg)$")
 
 

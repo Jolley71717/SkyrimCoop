@@ -94,7 +94,7 @@ namespace QuestSync
 		// heard before then is made (it is of the world before the reset). A friend's game: the host's reset heard, to say so
 		// (kQuestResetSeen) before any report of the new world.
 		std::uint32_t        resetsOut = 0;
-		bool                 resetSeen = false;
+		std::uint32_t        resetsHeard = 0;
 		Clock::time_point    resetSentAt{};  // the host's game: when its last reset went
 		// The host's game: a reset the server has not come back with in this long (a server that ignored it) is given up:
 		// others' words are made again, with a warning.
@@ -1577,7 +1577,7 @@ namespace QuestSync
 		askAgain = false;
 		sayWorld = a_host;
 		resetsOut = 0;
-		resetSeen = false;
+		resetsHeard = 0;
 		rebase = true;
 	}
 
@@ -1603,8 +1603,9 @@ namespace QuestSync
 				ECHO_WAIT.count(), resetsOut);
 			resetsOut = 0;
 		}
-		if (std::exchange(resetSeen, false)) {
-			// before any report of the new world: the server drops ours until it hears this
+		for (auto heard = std::exchange(resetsHeard, 0u); heard != 0; --heard) {
+			// before any report of the new world: the server drops ours until it hears this once for each reset (two host
+			// loads may come within one loading screen of ours)
 			a_send(Protocol::Writer{ Protocol::MessageType::kQuestResetSeen }.Data());
 			++counts.resetsSeen;
 		}
@@ -1999,7 +2000,7 @@ namespace QuestSync
 	void HostReset(std::uint32_t a_hostId)
 	{
 		++counts.resets;
-		resetSeen = true;  // said in the next frame, before any report of the new world
+		++resetsHeard;  // said in the next frame, before any report of the new world
 		view.Clear();
 		// our reports of the world before: the server drops those it hears now unanswered, and the answers to the ones it
 		// handled before came ahead of the reset. Out, one would take a later report's answer; sent again (busy), one

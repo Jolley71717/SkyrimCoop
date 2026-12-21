@@ -28,7 +28,12 @@ while read -r cfg spec minutes expect inv rest <&3; do
 	code=$?
 	seconds=$(( $(date +%s) - start ))
 	out="traces/$name.out"
-	violated="$(sed -nE 's/^Error: Invariant ([A-Za-z0-9_]+) is violated.*/\1/p' "$out" | head -n 1)"
+	violated="$(sed -nE 's/^Error: (Invariant|Action property) ([A-Za-z0-9_]+) is violated.*/\2/p' "$out" | head -n 1)"
+	if [ -z "$violated" ] && grep -q '^Error: Temporal properties were violated' "$out"; then
+		# TLC does not say which one: a config that expects one lists that one alone under PROPERTIES
+		props="$(tr -d '\r' < "$cfg" | awk '/^(PROPERTY|PROPERTIES)/ { on = 1; next } /^[^ \t]/ { on = 0 } on { print $1 }')"
+		if [ "$(printf '%s\n' "$props" | grep -c .)" = 1 ]; then violated="$props"; else violated="a temporal property"; fi
+	fi
 	if [ -n "$violated" ]; then
 		got="violates $violated"
 	elif grep -q 'No error has been found' "$out"; then

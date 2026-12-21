@@ -1,6 +1,6 @@
 # The TLC models CI runs (.github/workflows/tla.yml), and what each must give. One per line:
 #   <config.cfg> <Spec> <timeout in minutes> pass
-#   <config.cfg> <Spec> <timeout in minutes> violates <Invariant>
+#   <config.cfg> <Spec> <timeout in minutes> violates <Invariant or property>
 # pass: TLC explores every state and finds no error. violates: a known finding (README.md) that TLC must still find,
 # as that invariant's violation. A model that gives anything else fails the run: a finding that stops violating means the
 # code or the spec changed, and README.md's findings and results table need updating with it.
@@ -38,3 +38,17 @@ SeatLoop_Eject.cfg       SeatLoop   5   violates ActsBounded
 SeatLoop_FixEject.cfg    SeatLoop   5   pass
 SeatLoop_AIPick.cfg      SeatLoop   5   violates ActsBounded
 SeatLoop_FixAIPick.cfg   SeatLoop   5   pass
+# Body (one copy's body: the engine's controller, graph, water and seat, and who drives it; its table is BodyTable.tla)
+Body_Engine.cfg          Body       15  pass
+Body_OldJump.cfg         Body       5   violates NoTwoDrivers
+Body_OldLand.cfg         Body       5   violates JumpEnds
+Body_OldSwim.cfg         Body       5   violates SwimIsTheEngines
+Body_OldMount.cfg        Body       5   violates NotAskedInJump
+Body_OldRejoin.cfg       Body       5   violates NotAskedInAir
+Body_OldCell.cfg         Body       5   violates RideEndsByGettingOff
+Body_OldSeat.cfg         Body       5   violates LeftSeatIsFree
+# QuestReset (the host's loads, and the quest words of the world before)
+QuestReset_Calm.cfg      QuestReset 10  pass
+QuestReset_NoBarrier.cfg QuestReset 5   violates BookIsOfOneWorld
+QuestReset_TwoLoads.cfg  QuestReset 5   violates ReportsTakenAtRest
+QuestReset_FixTwoLoads.cfg QuestReset 15 pass
