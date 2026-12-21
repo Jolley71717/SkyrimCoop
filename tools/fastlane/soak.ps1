@@ -523,9 +523,9 @@ $DO.drops = { param($f, $rng)
 	Outcome $ok
 }
 $DO.loot = { param($f, $rng)
-	$chests = @((Parts (Ask 'loot near 12000')) | Where-Object { $_ -match 'container' -and $_ -match '\b[0-9A-F]{8}\b' })
+	$chests = @((Parts (Ask 'loot near 12000')) | Where-Object { $_ -match '^ref=' -and (Field $_ 'kind') -eq 'container' -and (Field $_ 'loaded') -eq '1' -and (Field $_ 'vendor') -eq '0' -and (Field $_ 'storage') -eq '0' })
 	if (-not $chests.Count) { return 'skipped' }
-	$chest = [regex]::Match($chests[$rng.Next([Math]::Min(5, $chests.Count))], '\b[0-9A-F]{8}\b').Value
+	$chest = Field $chests[$rng.Next([Math]::Min(5, $chests.Count))] 'ref'
 	$sent = Number (Ask 'loot') 'sent'
 	$put = Ask-Deed "loot put $chest F 7"
 	$ok = Seen 'gold put in a chest is told to the session' (($put -like 'put*') -and (Pump 10 { $l = Look 'loot'; (Number $l 'sent') -gt $sent -and (Field $l 'out') -eq '0' }))
