@@ -11,8 +11,10 @@ need game
 dev console coc BleakFallsBarrow02 -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
-wait 3
-dev console player.moveto 0004E2B9 -- set-up: to the keyhole
+wait 8
+dev console player.moveto 0004E2B9
+wait 4
+dev console player.moveto 0004E2B9 -- set-up: to the keyhole, again: right after a load the first may be undone
 wait 6
 set CELL 'where' 'cell=([0-9A-Fa-f]+)'
 set WS 'where' 'world=([0-9A-Fa-f]+)'
@@ -21,7 +23,7 @@ set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
 set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
 
 step rings
-bot hears --seconds 110 -- a friend who only listens
+bot hears --seconds 80 -- a friend who only listens
 wait until bot:hears 'welcomed as player ([0-9]+)' 15
 need game
 wait 3
@@ -40,17 +42,14 @@ wait until bot:hears 'trap 0004E2BC base [0-9A-F]+ kind 7 phase 1' 10
 wait 2
 dev script 0004E2B9
 expect reply 'state=mainState .*::numRingsSolved_var=3 ::puzzleSolved_var=0' -- the puzzle reads solved, the door shut
-
-step noclaw
-need game
 dev use 0004E2B9
 wait 6
 dev script 0004E2B9
 expect reply 'state=mainState .*::puzzleSolved_var=0' -- with no claw in the bag it stays shut
+expect bot:hears none 'kind 8 phase 1' -- and the friend, who heard every ring, has heard of no opened door
 
 step claw
 need game
-expect bot:hears none 'kind 8 phase 1' -- the friend has heard of no opened door until now
 dev console player.additem 00039647 1 -- set-up: the golden claw
 dev use 0004E2B9
 wait until bot:hears 'trap 0004E2B9 base [0-9A-F]+ kind 8 phase 1' 15 -- the friend hears the door opened

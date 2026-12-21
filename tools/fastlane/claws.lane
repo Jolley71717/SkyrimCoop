@@ -11,8 +11,10 @@ need game
 dev console coc BleakFallsBarrow02 -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
-wait 3
-dev console player.moveto 0004E2B9 -- set-up: to the keyhole (padded: 4E2B9 alone reads as a number)
+wait 8
+dev console player.moveto 0004E2B9
+wait 4
+dev console player.moveto 0004E2B9 -- set-up: to the keyhole, again: right after a load the first may be undone (padded: 4E2B9 alone reads as a number)
 wait 6
 set CELL 'where' 'cell=([0-9A-Fa-f]+)'
 set WS 'where' 'world=([0-9A-Fa-f]+)'
