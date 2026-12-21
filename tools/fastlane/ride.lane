@@ -1,0 +1,47 @@
+# A friend mounting a horse, riding and dismounting: its stand-in sits on the game's copy of that horse, stays on it as
+# the friend rides, and gets off. mounted and mount are the stand-in's (Actor::GetMount: AE +6D32C0 ID 38702 / SE
+# +62EBC0 ID 37757), rider the horse's (GetMountedBy: AE +6D33D0 ID 38703 / SE +62ECD0 ID 37758). About a minute.
+#   tools\fastlane\fastlane.ps1 ride
+# Stand outdoors with room around (Whiterun's stables are good, its horses near). `ride order` names a horse of the
+# load order no one rides, which the console brings to the player (set-up). The bot mounts it by its reference, rides
+# 1500 units north and dismounts at 20 s.
+# A gap: the bot sends no NPC states, so the horse is not moved by it; the ride step checks that the stand-in stays on
+# its horse and is not walked by the engine while the friend rides, not that the horse goes where the friend goes.
+title the stand-in of a friend mounts a horse, stays on it while riding, and gets off
+
+step horse
+need game
+set HORSE 'ride order' 'horse id=([0-9A-F]{8})' -- a horse of the load order no one rides
+dev console '$HORSE.moveto player' -- brought to the player (set-up)
+wait 3
+expect engine $HORSE 3d == 1 10 -- drawn (engine state)
+expect engine $HORSE rider == none -- no one on it
+
+step mount
+bot rider --mount $HORSE --relative 1 --path 300,0,0;300,1500,0 --dismount-at 20 --seconds 30 -- mounts the horse, rides north, gets off at 20 s
+wait until bot:rider 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until bot:rider 'do mount $HORSE' 5 -- it mounts
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY mounted == 1 15 -- on a horse (engine state)
+expect engine $HORSE rider ~ '^standin:' 5 -- that horse, its rider the stand-in
+
+step ride
+need game
+wait 5
+expect engine $COPY mounted == 1 -- still on it while the friend rides
+expect engine $COPY driver != engine -- the engine does not walk a rider (it is carried, or placed)
+expect engine $HORSE rider ~ '^standin:'
+
+step dismount
+wait until bot:rider 'do dismount' 20 -- the friend gets off at 20 s
+need game
+expect engine $COPY mounted == 0 15 -- off the horse (engine state)
+expect engine $HORSE rider == none 5 -- the horse has no rider
+expect engine $COPY driver == engine 10 -- on foot again, the engine moves it
+
+step out
+expect exit bot:rider 0 -- the bot ended well
+need game
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes

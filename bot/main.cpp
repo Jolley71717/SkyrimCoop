@@ -12,6 +12,8 @@
 //                 [--at X,Y,Z] [--goto X,Y,Z] [--path X,Y,Z;X,Y,Z...] [--loop X,Y,Z;X,Y,Z...]  (stand, walk there, walk the
 //                                    points once or round and round; at --speed, or --run 1)
 //                 [--sneak 1] [--sprint 1] [--draw 1] [--jump-every SECONDS] [--jump-at SECONDS]
+//                 [--face DEGREES|off]  (keeps facing there whichever way it goes: sideways is a strafe, back a backpedal)
+//                 [--relative 1]    (the points above are offsets from --x --y --z)
 //                 [--swim on|under] [--depth D]      (swimming, its head under; its z D below its path)
 //                 [--mount HEX] [--dismount-at SECONDS]
 //                 [--hit-npc HEX:POINTS[:power|sneak|bash|spell...]]   (hits that NPC: POINTS off its health in its runner's game)
@@ -138,6 +140,7 @@ int main(int argc, char* argv[])
 	bool                           replayOffset = false;
 	std::string                    recordPath;
 	std::uint32_t                  recordPlayer = 0;  // 0: the first other player heard
+	bool                           relative = false;  // --relative 1: the actions' points are offsets from --x --y --z
 
 	if (argc % 2 == 0) {
 		std::cerr << "missing value for " << argv[argc - 1] << '\n';
@@ -195,6 +198,9 @@ int main(int argc, char* argv[])
 			replayOffset = value == "1";
 		} else if (key == "--record") {
 			recordPath = value;
+		} else if (key == "--relative") {
+			ok = value == "0" || value == "1";
+			relative = value == "1";
 		} else if (key == "--record-player") {
 			ok = ParseNumber(value, recordPlayer) && recordPlayer != 0;
 		} else {
@@ -206,6 +212,9 @@ int main(int argc, char* argv[])
 		}
 	}
 	BotScript::Sort(actions);
+	if (relative) {
+		BotScript::Offset(actions, { cx, cy, cz });
+	}
 	// A bot that comes back is the same player again only with an identity.
 	const bool rejoins = std::ranges::any_of(actions, [](const BotScript::Action& a_action) { return a_action.verb == BotScript::Verb::kRejoin; });
 	if (rejoins && identity == 0) {
@@ -269,6 +278,7 @@ int main(int argc, char* argv[])
 	std::optional<Clock::time_point> scriptFrom;  // the first welcome
 	std::size_t                      nextAction = 0;
 	bool                             sneaking = false, sprinting = false, drawn = false, swimming = false, under = false;
+	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
 	std::set<std::uint32_t>          talking;
@@ -316,6 +326,9 @@ int main(int argc, char* argv[])
 			break;
 		case V::kSpeed:
 			walker.speed = a_action.value;
+			break;
+		case V::kFace:
+			facing = a_action.on ? std::optional{ a_action.value * std::numbers::pi_v<float> / 180.0f } : std::nullopt;
 			break;
 		case V::kSneak:
 			sneaking = a_action.on;
@@ -604,8 +617,10 @@ int main(int argc, char* argv[])
 				state.x = walker.at.x;
 				state.y = walker.at.y;
 				state.z = walker.at.z + walker.Rise() - (swimming ? depth : 0.0f);
-				state.heading = walker.heading;
+				state.heading = facing ? *facing : walker.heading;
 				state.speed = walker.moved;
+				// The way it goes against the way it faces: 0 ahead, 64 right, 128 back, 192 left (a strafe, a backpedal).
+				state.direction = facing && walker.moved > 0.0f ? Protocol::PackDirection((walker.heading - *facing) / (2.0f * std::numbers::pi_v<float>)) : std::uint8_t{ 0 };
 				std::uint8_t flags = Protocol::kNone;
 				flags |= sneaking ? Protocol::kSneaking : 0;
 				flags |= sprinting ? Protocol::kSprinting : 0;

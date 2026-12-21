@@ -91,6 +91,17 @@ TEST("dev line: describe names our player, a stand-in by its player id or the fi
 	CHECK(DevLine::Hex("0x") == std::nullopt);
 }
 
+TEST("dev line: describe name:<text> names the nearest actor whose name holds it, in lower case, its blanks kept")
+{
+	using Kind = DevLine::DescribeTarget::Kind;
+	const auto named = DevLine::DescribeArgs(" name:Lucan Valerius ");
+	CHECK(named && named->kind == Kind::kName && named->name == "lucan valerius");
+	CHECK(DevLine::DescribeArgs("name:horse")->name == "horse");
+	CHECK(!DevLine::DescribeArgs("name:"));
+	CHECK(!DevLine::DescribeArgs("name:  "));
+	CHECK(!DevLine::DescribeArgs("Name:horse"));
+}
+
 TEST("dev line: describe's fields are one word each, forms named the same whatever the load order, lists sorted once")
 {
 	CHECK(DevLine::FormToken("Skyrim.esm", 0x00012E49, false) == "Skyrim.esm:012E49");

@@ -73,6 +73,7 @@ namespace BotScript
 		kCircle,
 		kStand,
 		kSpeed,
+		kFace,
 		kSneak,
 		kSprint,
 		kDraw,
@@ -99,9 +100,9 @@ namespace BotScript
 		std::uint32_t      ms = 0;
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
-		float              value = 0;   // at: heading degrees; circle: radius; speed; jump: height; jumpevery: seconds; depth;
+		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
 		                                // hit: points; hitplayer: magnitude
-		bool               on = false;  // sneak, sprint, draw, swim
+		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes)
 		bool               under = false;  // swim under
 		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use; hitplayer: the attacker
 		std::uint32_t      player = 0;  // hitplayer: the victim
@@ -214,6 +215,17 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 5000.0f) {
 				return bad("speed N (0 to 5000)");
 			}
+		} else if (verb == "face") {
+			// face DEG: it keeps facing DEG (0 north, 90 east) whichever way it goes, so going sideways is a strafe and going
+			// back a backpedal (PlayerState::direction says which); face off: it faces the way it goes again
+			a.verb = Verb::kFace;
+			if (n == 1 && a_words[1] == "off") {
+				a.on = false;
+			} else if (n == 1 && Float(a_words[1], a.value)) {
+				a.on = true;
+			} else {
+				return bad("face DEGREES|off");
+			}
 		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
 			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : Verb::kDraw;
 			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
@@ -292,6 +304,17 @@ namespace BotScript
 			return std::nullopt;
 		}
 		return a;
+	}
+
+	// --relative 1: every point of at, goto, path and loop is an offset from the bot's --x --y --z, so a lane can say
+	// "200 units east of where it stands" without knowing where that is.
+	inline void Offset(std::vector<Action>& a_actions, const Point& a_from)
+	{
+		for (auto& a : a_actions) {
+			for (auto& p : a.points) {
+				p = { p.x + a_from.x, p.y + a_from.y, p.z + a_from.z };
+			}
+		}
 	}
 
 	// The actions in time order, those of one time in the order given.
@@ -428,6 +451,8 @@ namespace BotScript
 		} else if (a_key == "--run") {
 			const auto on = detail::OnOff(a_value);
 			return !on ? FlagResult::kBad : *on ? add({ "speed", "370" }) : FlagResult::kAdded;
+		} else if (a_key == "--face") {
+			return add({ "face", a_value });
 		} else if (a_key == "--sneak") {
 			return onOff("sneak");
 		} else if (a_key == "--sprint") {

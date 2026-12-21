@@ -5,6 +5,7 @@
 #include "DevLine.h"
 #include "MainThread.h"
 #include "FirstTest.h"
+#include "Log.h"
 #include "Protocol.h"
 #include "Redact.h"
 #include "RuntimeFeatures.h"
@@ -167,10 +168,32 @@ namespace DevCommands
 				Session::Leave("asked on the developer channel");
 				return "left " + Session::Describe();
 			}
+			// join <host[:port]>: a server by its address over UDP, as the menu's server address does (the fast lane's own
+			// server on 127.0.0.1, docs/FASTLANE.md); status says when it is let in (welcomed=1)
+			if (what == "join") {
+				if (words.size() != 2) {
+					return "error: usage: session join <host[:port]>";
+				}
+				return Session::JoinAddress(std::string{ words[1] }) ? "joining " + Session::Describe() : "error: in a session already: session leave first";
+			}
 			if (what.empty() || what == "status") {
 				return Session::Describe() + " steamPath=" + std::string{ Steam::ApiPath() };
 			}
-			return "error: usage: session [host | leave | status]";
+			return "error: usage: session [host | join <host[:port]> | leave | status]";
+		}
+
+		// log [path | flush]: where this game's log is, and its lines written out now (the fast lane reads it as they come)
+		std::string LogCommand(std::string_view a_args)
+		{
+			const auto words = DevLine::Words(a_args);
+			if (words.size() == 1 && words[0] == "path") {
+				return Log::Path().string();
+			}
+			if (words.size() == 1 && words[0] == "flush") {
+				Log::Flush();
+				return "flushed";
+			}
+			return "error: usage: log [path | flush]";
 		}
 
 		// where: the player's place and movement as they are sent (LocalPlayer::Describe).
@@ -1143,14 +1166,52 @@ namespace DevCommands
 			add("placedAge", DevLine::Age(placedAge));
 		}
 
-		// describe <player | standin [N] | hex form id>: one actor as this game has it loaded, one key=value word each
-		// (DevLine::Fields; the rig splits them a line each to diff two games' answers). Forms are named the same in every
-		// game (DevLine::FormToken), persons as Person says.
+		// The nearest loaded actor (our player, or one in high or middle-high process) whose name, in lower case, holds a_name:
+		// the fast lane's `name:<text>` target (docs/FASTLANE.md). References keep no editor id at run time, so a name is how
+		// a lane names an NPC it did not make.
+		RE::NiPointer<RE::Actor> NamedActor(const std::string& a_name)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto lists = RE::ProcessLists::GetSingleton();
+			if (!player || !lists) {
+				return {};
+			}
+			const auto               me = player->GetPosition();
+			RE::NiPointer<RE::Actor> best;
+			float                    bestDistance = 0.0f;
+			const auto               consider = [&](RE::NiPointer<RE::Actor> a_actor) {
+				const char* name = a_actor ? a_actor->GetDisplayFullName() : nullptr;
+				if (!name) {
+					return;
+				}
+				std::string lower{ name };
+				std::ranges::transform(lower, lower.begin(), [](char a_c) { return static_cast<char>(a_c >= 'A' && a_c <= 'Z' ? a_c - 'A' + 'a' : a_c); });
+				if (lower.find(a_name) == std::string::npos) {
+					return;
+				}
+				const float distance = a_actor->GetPosition().GetDistance(me);
+				if (!best || distance < bestDistance) {
+					best = std::move(a_actor);
+					bestDistance = distance;
+				}
+			};
+			consider(RE::NiPointer<RE::Actor>{ player });
+			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
+				for (const auto& handle : *handles) {
+					consider(handle.get());
+				}
+			}
+			return best;
+		}
+
+		// describe <player | standin [N] | hex form id | name:<text>>: one actor as this game has it loaded, one key=value word
+		// each (DevLine::Fields; the rig splits them a line each to diff two games' answers). Forms are named the same in
+		// every game (DevLine::FormToken), persons as Person says.
 		std::string Describe(std::string_view a_args)
 		{
 			const auto target = DevLine::DescribeArgs(a_args);
 			if (!target) {
-				return "error: usage: describe <player | standin [player id] | hex form id>";
+				return "error: usage: describe <player | standin [player id] | hex form id | name:<text>>";
 			}
 			RE::NiPointer<RE::Actor> held;
 			RE::Actor*               actor = nullptr;
@@ -1178,6 +1239,11 @@ namespace DevCommands
 					AddFace(f, FaceOf(npc, nullptr));
 					return DevLine::Fields(f);
 				}
+				break;
+			case DevLine::DescribeTarget::Kind::kName:
+				held = NamedActor(target->name);
+				actor = held.get();
+				what = "name";
 				break;
 			}
 			if (!actor) {
@@ -1241,6 +1307,17 @@ namespace DevCommands
 			// where, and how it is
 			const auto p = actor->GetPosition();
 			add("pos", std::format("({:.0f},{:.0f},{:.0f})", p.x, p.y, p.z));
+			// the fast lane's words for the same (docs/FASTLANE.md, named as F4Multiplayer's describe names them): its place,
+			// its angle z in degrees, and where its 3D is drawn (the reference's place alone doesn't move its 3D)
+			add("x", std::format("{:.1f}", p.x));
+			add("y", std::format("{:.1f}", p.y));
+			add("z", std::format("{:.1f}", p.z));
+			add("rz", std::format("{:.1f}", actor->GetAngleZ() * 180.0f / std::numbers::pi_v<float>));
+			if (const auto node = actor->Get3D()) {
+				add("3dx", std::format("{:.1f}", node->world.translate.x));
+				add("3dy", std::format("{:.1f}", node->world.translate.y));
+				add("3dz", std::format("{:.1f}", node->world.translate.z));
+			}
 			add("cell", Token(actor->GetParentCell()));
 			add("world", Token(actor->GetWorldspace()));
 			AddMotion(f, actor);
@@ -1288,6 +1365,7 @@ namespace DevCommands
 			{ "steam", SteamCommand },
 			{ "probe", Probe },
 			{ "session", SessionCommand },
+			{ "log", LogCommand },
 			{ "forms", Forms },
 			{ "where", Where },
 			{ "menu", MenuCommand },

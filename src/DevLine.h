@@ -131,8 +131,9 @@ namespace DevLine
 
 	// ---- describe (src/DevCommands.cpp): one actor as the loaded game has it, for the rig's mirror check ------------
 
-	// What `describe` is asked about: our player, a friend's stand-in (by their player id; 0: the first there is), or
-	// any reference by its form id.
+	// What `describe` is asked about: our player, a friend's stand-in (by their player id; 0: the first there is), any
+	// reference by its form id, or the nearest loaded actor whose name holds a text (the fast lane's `name:<text>` target,
+	// docs/FASTLANE.md; lower case, its blanks kept).
 	struct DescribeTarget
 	{
 		enum class Kind
@@ -140,15 +141,34 @@ namespace DevLine
 			kPlayer,
 			kStandIn,
 			kForm,
+			kName,
 		};
 		Kind          kind = Kind::kPlayer;
 		std::uint32_t value = 0;
+		std::string   name;
 		bool operator==(const DescribeTarget&) const = default;
 	};
 
-	// "player" | "standin [N]" | "<hex form id>"; nothing for anything else.
+	// "player" | "standin [N]" | "<hex form id>" | "name:<text>"; nothing for anything else.
 	[[nodiscard]] inline std::optional<DescribeTarget> DescribeArgs(std::string_view a_args)
 	{
+		const auto trim = [](std::string_view a_text) {
+			while (!a_text.empty() && (a_text.front() == ' ' || a_text.front() == '\t')) {
+				a_text.remove_prefix(1);
+			}
+			while (!a_text.empty() && (a_text.back() == ' ' || a_text.back() == '\t' || a_text.back() == '\r')) {
+				a_text.remove_suffix(1);
+			}
+			return a_text;
+		};
+		if (const auto trimmed = trim(a_args); trimmed.starts_with("name:")) {
+			auto name = std::string{ trim(trimmed.substr(5)) };
+			if (name.empty()) {
+				return std::nullopt;
+			}
+			std::ranges::transform(name, name.begin(), [](char a_c) { return static_cast<char>(a_c >= 'A' && a_c <= 'Z' ? a_c - 'A' + 'a' : a_c); });
+			return DescribeTarget{ DescribeTarget::Kind::kName, 0, std::move(name) };
+		}
 		const auto words = Words(a_args);
 		if (words.size() == 1 && words[0] == "player") {
 			return DescribeTarget{ DescribeTarget::Kind::kPlayer, 0 };

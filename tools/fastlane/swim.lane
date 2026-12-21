@@ -1,0 +1,44 @@
+# A friend swimming in the Riverwood river: its stand-in in the game swims too. The engine's swim state (charState 5,
+# the controller's state as Actor::Update reads it: AE +67A7E0 / SE +5D6FB0), the actor state's swimming bit
+# (ActorState::IsSwimming, the bit SetSwimming writes: AE +6AE890 ID 37946 / SE +6083F0 ID 36921) and the driver: a
+# swimming stand-in is placed by us each frame (driver=placed, Gait::EngineWalks is off in the water and
+# Water::SwimPlaced sets its swim state), so this lane expects placed, not engine. About a minute.
+#   tools\fastlane\fastlane.ps1 swim
+# Stand outdoors by the river in Riverwood (on the bridge, or the bank by the mill): `swim find 4096` looks for deep
+# water within 4096 units of the player. First a bot stands at the spot it finds, to read the water's surface there
+# (describe's waterZ of its stand-in); then a second bot swims a short line across that spot, 100 units under the
+# surface (about the depth a swimmer's feet hang at).
+title the copy of a friend swims where the friend swims
+
+step find-water
+need game
+set SX 'swim find 4096' 'spot=\(([-0-9]+),' -- deep water near the player: its x
+set SY 'swim find 4096' 'spot=\([-0-9]+,([-0-9]+)\)' -- and its y
+bot probe --x $SX --y $SY --seconds 10 -- the friend stands at the spot, to find the water's surface
+wait until bot:probe 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set PROBE 'describe standin' 'id=([0-9A-F]{8})' -- that stand-in
+expect engine $PROBE inWater == 1 10 -- it is in the water there (engine state)
+set WZ 'describe $PROBE' 'waterZ=(-?[0-9]+)' -- the water's surface there
+expect exit bot:probe 0 -- the probe ended well
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
+step swim
+bot swimmer --x $SX --y $SY --z $WZ --swim on --depth 100 --relative 1 --loop -150,0,0;150,0,0 --seconds 30 -- swims back and forth across the spot
+wait until bot:swimmer 'welcomed as player ([0-9]+)' 15
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the swimmer's stand-in
+expect engine $COPY inWater == 1 10 -- in the water (engine state)
+expect engine $COPY swimming == 1 10 -- its swimming bit on (ActorState)
+expect engine $COPY charState == 5 10 -- its controller swimming (engine state)
+expect engine $COPY driver == placed 5 -- placed by us each frame, as a swimmer is
+expect engine $COPY submerged >= 0.5 5 -- mostly under the surface, not standing on the river bed or floating above it
+wait 5
+expect engine $COPY charState == 5 -- still swimming 5 s on, back and forth
+expect engine $COPY swimming == 1
+
+step out
+expect exit bot:swimmer 0 -- the bot ended well
+need game
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes

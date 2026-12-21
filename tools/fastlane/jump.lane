@@ -1,0 +1,27 @@
+# A friend jumping as it walks: its stand-in leaves the ground with each jump and lands again. In the air it is placed
+# by us (driver=placed: Gait::EngineWalks is off in the air), back on the ground the engine moves it again
+# (driver=engine). airborne is the controller's state, in the air or jumping (states 1 and 2). About 40 s.
+#   tools\fastlane\fastlane.ps1 jump
+# Stand outdoors on open, flat ground with 1500 units clear to the north. The bot starts 300 units east of the player
+# and jumps every 3 s as it walks north.
+title the jumps of a friend leave the ground and land, its copy back to the engine after each
+
+step jump
+need game
+dev 'standins move on' -- stand-ins walked by the engine on the ground (the default; set again in case a run left it off)
+bot jumper --relative 1 --path 300,0,0;300,1500,0 --jump-every 3 --seconds 20 -- walks north, jumping every 3 s
+wait until bot:jumper 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY airborne == 1 6 -- a jump takes it off the ground (engine state)
+expect engine $COPY airborne == 0 4 -- and it lands
+expect engine $COPY driver == engine 3 -- back on the ground, the engine moves it again
+expect engine $COPY airborne == 1 6 -- the next jump
+expect engine $COPY airborne == 0 4 -- lands too
+expect engine $COPY inJumpState == 0 3 -- out of the jump's graph state, not left stuck in it
+expect game none 'Players: player [0-9]+.s stand-in [0-9A-F]{8} is still in a jump on the ground' -- never caught in a jump on the ground
+
+step out
+expect exit bot:jumper 0 -- the bot ended well
+need game
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes

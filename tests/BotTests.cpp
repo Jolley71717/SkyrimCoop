@@ -166,6 +166,30 @@ TEST("bot flags: each action flag is a script line at its time; the bot's own fl
 	CHECK(a.size() == 8);
 }
 
+TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --relative points are offsets from where it stands")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	CHECK(BotScript::FromFlag("--face", "90", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--face", "off", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--face", "east", a) == R::kBad);
+	REQUIRE(a.size() == 2);
+	CHECK(a[0].verb == V::kFace);
+	CHECK(a[0].on);
+	CHECK(a[0].value == 90.0f);
+	CHECK(!a[1].on);
+
+	CHECK(BotScript::FromFlag("--path", "0,0,0;200,0,0", a) == R::kAdded);
+	BotScript::Offset(a, { 1000, -2000, 50 });
+	REQUIRE(a.size() == 3);
+	CHECK((a[2].points[0] == BotScript::Point{ 1000, -2000, 50 }));
+	CHECK((a[2].points[1] == BotScript::Point{ 1200, -2000, 50 }));
+	// Going east (a quarter turn clockwise of north) while facing north is going right: 64 of 256.
+	CHECK(Protocol::PackDirection(0.25f) == 64);
+	CHECK(Protocol::PackDirection(-0.25f) == 192);
+}
+
 TEST("bot motion: the circle is the bot's old walk, facing along it")
 {
 	BotMotion::Walker w;
