@@ -1,5 +1,7 @@
 #include "game/LootSync.h"
 
+#include "MainThread.h"
+
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/GameThread.h"
@@ -93,7 +95,6 @@ namespace LootSync
 			std::uint64_t stray = 0;          // answers matching no move of ours out
 			std::uint64_t replaced = 0;       // our moves answered busy that a load had taken out of the world: not sent again
 			std::uint64_t openHeld = 0;       // moves held while their holder was open in our container menu
-			std::uint64_t offMain = 0;        // game writes made off the game's main thread
 			std::array<std::uint64_t, LootRules::SCOPE_COUNT> kept{};  // our moves by scope (kShared: reported)
 		};
 		Counts counts;
@@ -118,13 +119,7 @@ namespace LootSync
 
 		void NoteThread(std::string_view a_what)
 		{
-			if (GameThread::IsLoadThread()) {
-				return;
-			}
-			if (counts.offMain++ == 0) {
-				logs::info("Loot: {} made off the game's main thread (the tick runs on SKSE's task queue until the frame hook is written); counted in `loot` as offmain",
-					a_what);
-			}
+			MainThread::Assert(std::format("Loot: {}", a_what));
 		}
 	}
 
@@ -1197,7 +1192,7 @@ namespace LootSync
 				Counted(counts.had), Counted(counts.held), Counted(counts.voided), Counted(counts.waited), Counted(counts.skipped), Counted(counts.asks),
 				Counted(counts.caughtUp), Counted(counts.busy), Counted(counts.full), Counted(counts.refused), Counted(counts.stray), Counted(counts.replaced),
 				Counted(ledger.Lost()), Counted(counts.openHeld), menuHolder.load(), Counted(waiting.Dropped()), Counted(waiting.Expired()), Counted(dropped),
-				kept.empty() ? "-" : kept, Counted(counts.offMain), Counted(counts.readAtSave), spawnBook.Size(), Counted(spawnBook.placedAgain), Counted(spawnBook.overflow));
+				kept.empty() ? "-" : kept, Counted(MainThread::OffThread()), Counted(counts.readAtSave), spawnBook.Size(), Counted(spawnBook.placedAgain), Counted(spawnBook.overflow));
 		}
 		if (words[0] == "near") {
 			return Near(words);

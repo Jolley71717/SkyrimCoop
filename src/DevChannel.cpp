@@ -3,7 +3,8 @@
 #include "Config.h"
 #include "DevCommands.h"
 #include "DevLine.h"
-#include "MainQueue.h"
+#include "MainThread.h"
+#include "game/GameThread.h"
 
 #include <array>
 #include <future>
@@ -19,7 +20,6 @@ namespace DevChannel
 		// A loading screen on a slow machine holds the main thread for longer than a few seconds.
 		constexpr auto MAIN_THREAD_TIMEOUT = 12s;
 
-		MainQueue   mainQueue;
 		std::string token;
 
 		std::optional<std::filesystem::path> TokenPath()
@@ -69,7 +69,7 @@ namespace DevChannel
 					auto answer = a_handler(args);
 					if (answer == DevCommands::LATER) {
 						if (const auto again = weak.lock(); again && a_tries < DevCommands::LATER_TICKS) {
-							mainQueue.Post([again, a_tries]() { (*again)(a_tries + 1); });
+							MainThread::Post([again, a_tries]() { (*again)(a_tries + 1); });
 							return;
 						}
 						answer = std::format("error: held for {} ticks (a stand-in's disable still queued)", a_tries);
@@ -81,11 +81,11 @@ namespace DevChannel
 					promise->set_value("error: command failed");
 				}
 			};
-			mainQueue.Post([run]() { (*run)(0); });
+			MainThread::Post([run]() { (*run)(0); });
 
 			if (future.wait_for(MAIN_THREAD_TIMEOUT) != std::future_status::ready) {
 				abandoned->store(true);
-				return "error: timed out waiting for the game's main thread (is the tick running? `ping` answers without it)";
+				return std::format("error: timed out waiting for the game's main thread (frame hook {}, {} ticks; `ping` answers without it)", GameThread::HookState(), GameThread::Ticks());
 			}
 			return future.get();
 		}
@@ -205,10 +205,5 @@ namespace DevChannel
 			return;
 		}
 		std::thread(Listen, settings.devChannelPort).detach();
-	}
-
-	void Frame()
-	{
-		mainQueue.Drain();
 	}
 }

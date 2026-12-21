@@ -56,7 +56,7 @@
 #      alias only the event fills had nothing to take), a run given up (runsGaveUp=), a reference not loaded when forced
 #      (notLoaded=, distinct references), a location apart while it ran (locApart=) and a location map value that is no
 #      location (locUnread=) are WARNs, named. The report line has the stop and orphan counts, offmain= (console
-#      commands run off the game's main thread), startsOffMain= and lastStartThread= (which thread the starts ran on).
+#      commands run off the game's main thread, the plugin's one count) and lastStartThread= (which thread the starts ran on).
 #  12. (after 6, while the job runs in both) The job's end: the host sets its last stage (console setstage: the input),
 #      which completes and stops it there, the stage and the stop in one frame. The VM makes that stage from the
 #      session's word before the job stops there (its log: "made <quest> stage <s>", then its stop), reads it completed
@@ -553,7 +553,7 @@ jobs_counts() {
 			esac
 		fi
 	done
-	echo "     $1: $(tr ' ' '\n' <<<"$s" | grep -E '^(runs|runsSent|runsHeard|runsStarted|runsAdopted|runsGaveUp|runsRetried|forced|forcedAtStart|locsAtStart|ownAtStart|startFailed|cannotStart|stopsMade|restarts|rewanted|notLoaded|locApart|rewritten|locSlot|locMap|locChecked|locUnread|stopsHeld|endsSaid|endedHere|stopsOld|orphansStopped|candidates|lastOrphan|offmain|startsOffMain|lastStartThread|lastRun)=' | tr '\n' ' ')"
+	echo "     $1: $(tr ' ' '\n' <<<"$s" | grep -E '^(runs|runsSent|runsHeard|runsStarted|runsAdopted|runsGaveUp|runsRetried|forced|forcedAtStart|locsAtStart|ownAtStart|startFailed|cannotStart|stopsMade|restarts|rewanted|notLoaded|locApart|rewritten|locSlot|locMap|locChecked|locUnread|stopsHeld|endsSaid|endedHere|stopsOld|orphansStopped|candidates|lastOrphan|offmain|lastStartThread|lastRun)=' | tr '\n' ' ')"
 }
 
 step_jobs() {
@@ -743,7 +743,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			ping) echo pong ;;
 			quests)
 				local slot=+0x28 map=verified ls=$LOCS; [ "$w" = vm ] && ls=$LOCSVM; [ "$ls" = 1 ] || { slot=none; map=unread; }
-				echo "installed=1 host=$([ "$w" = host ] && echo 1 || echo 0) made=$(cat "$FK/$w.made") moved=0 stuck=0 unmade=0 runs=1 runsSent=4 runsHeard=4 runsStarted=1 runsAdopted=$(cat "$FK/adopted") runsGaveUp=0 runsRetried=0 forced=2 forcedAtStart=2 locsAtStart=1 ownAtStart=0 startFailed=0 cannotStart=0 offmain=0 stopsMade=$(cat "$FK/stops") restarts=0 rewanted=0 notLoaded=0 locApart=0 rewritten=0 locSlot=$slot locMap=$map locChecked=5/5 locUnread=0 stopsHeld=$(cat "$FK/held") endsSaid=0 endedHere=$(cat "$FK/ended") stopsOld=0 orphansStopped=$(cat "$FK/orphans") candidates=0 lastOrphan=none startsOffMain=0 lastStartThread=main lastRun=none" ;;
+				echo "installed=1 host=$([ "$w" = host ] && echo 1 || echo 0) made=$(cat "$FK/$w.made") moved=0 stuck=0 unmade=0 runs=1 runsSent=4 runsHeard=4 runsStarted=1 runsAdopted=$(cat "$FK/adopted") runsGaveUp=0 runsRetried=0 forced=2 forcedAtStart=2 locsAtStart=1 ownAtStart=0 startFailed=0 cannotStart=0 offmain=0 stopsMade=$(cat "$FK/stops") restarts=0 rewanted=0 notLoaded=0 locApart=0 rewritten=0 locSlot=$slot locMap=$map locChecked=5/5 locUnread=0 stopsHeld=$(cat "$FK/held") endsSaid=0 endedHere=$(cat "$FK/ended") stopsOld=0 orphansStopped=$(cat "$FK/orphans") candidates=0 lastOrphan=none lastStartThread=main lastRun=none" ;;
 			"quests runpick "*)
 				read -r _ _ cls n mode <<<"$c"
 				fpick "$cls" "$n" "${mode:-plain}" ;;

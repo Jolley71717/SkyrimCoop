@@ -1,5 +1,6 @@
 #include "game/GameThread.h"
 
+#include "MainThread.h"
 #include "game/HookTarget.h"
 
 #include <Windows.h>
@@ -10,15 +11,12 @@ namespace GameThread
 	{
 		using Clock = std::chrono::steady_clock;
 
-		constexpr auto INTERVAL = 16ms;
-		// A tick queued and not run by then (the stand-in: SKSE's queue is not being run), or none at all from the frame
-		// hook by then (the game's main update is not run: a loading screen can do that). Said once a stall.
+		// No tick from the frame hook by then (the game's main update is not run: a loading screen can do that), or one
+		// that has not ended. Said once a stall.
 		constexpr auto STALL = 10s;
 		constexpr auto WATCH_EVERY = 1s;
 
-		std::thread::id            loadThread;
 		std::atomic<Tick>          tick{ nullptr };
-		std::atomic<bool>          queued{ false };
 		std::atomic<std::uint64_t> ticks{ 0 };
 		Clock::time_point          installedAt;
 		// the tick now running (none: 0): when it began, on which thread, and where it is (Stage)
@@ -42,6 +40,7 @@ namespace GameThread
 		using ScrapFn = void* (*)(void*, const char*);
 		ScrapFn nextScrap = nullptr;  // set before the call is written: the game's function, or the hook we chain to
 		bool    fromFrame = false;
+		bool    hookFailed = false;  // HookFrame found the call not as read: no tick, multiplayer off this run
 
 		std::string DeviceText();
 		void        RunTick();
@@ -68,7 +67,7 @@ namespace GameThread
 			return nextScrap(a_manager, a_name);
 		}
 
-		// ---- the stand-in and the stall watch ----
+		// ---- the stall watch ----
 
 		// The renderer's D3D11 device as a stall is told: whether it was removed (GetDeviceRemovedReason: S_OK while it
 		// lives; DXGI_ERROR_DEVICE_HUNG 887A0006, _REMOVED 887A0005, _RESET 887A0007, DRIVER_INTERNAL_ERROR 887A0020). A
@@ -94,9 +93,8 @@ namespace GameThread
 		{
 			const auto count = ++ticks;
 			if (count == 1) {
-				logs::info("Game thread: the first tick ran {} ms after it was set ({}); on the game's main thread: {}",
-					std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - installedAt).count(),
-					fromFrame ? "the frame hook in the game's main update" : "SKSE's task queue, a stand-in for the frame hook", IsLoadThread() ? "yes" : "NO");
+				logs::info("Game thread: the first tick ran {} ms after it was set (the frame hook in the game's main update); on the game's main thread: {}",
+					std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - installedAt).count(), MainThread::IsMain() ? "yes" : "NO");
 			}
 			runningThread = ::GetCurrentThreadId();
 			Stage("begun");
@@ -106,7 +104,6 @@ namespace GameThread
 			}
 			runningSince = 0;
 			lastEnded = NowTicks();
-			queued = false;
 		}
 
 		void TellUnended()
@@ -146,34 +143,6 @@ namespace GameThread
 				}
 			}
 		}
-
-		void Pump()
-		{
-			const auto tasks = SKSE::GetTaskInterface();
-			auto       queuedAt = Clock::now();
-			bool       stallTold = false;
-			for (;;) {
-				std::this_thread::sleep_for(INTERVAL);
-				// One at a time: a queue that is not being run must not fill with ticks.
-				if (!queued.exchange(true)) {
-					queuedAt = Clock::now();
-					stallTold = false;
-					tasks->AddTask([] {
-						GuardedTick();
-						queued = false;
-					});
-				} else if (!stallTold && Clock::now() - queuedAt >= STALL) {
-					stallTold = true;
-					// Running and not ended (stuck in the part it names), or never begun (SKSE's queue not run).
-					if (runningSince.load() != 0) {
-						TellUnended();
-					} else {
-						logs::warn("Game thread: a tick queued {} s ago has not begun (SKSE's task queue is not being run: a loading screen?); the last one ended in {}; {}",
-							std::chrono::duration_cast<std::chrono::seconds>(STALL).count(), stage.load(), DeviceText());
-					}
-				}
-			}
-		}
 	}
 
 	bool HookFrame()
@@ -193,8 +162,9 @@ namespace GameThread
 		const bool inGame = queried && reinterpret_cast<std::uintptr_t>(info.AllocationBase) == image;
 		const auto verdict = HookTarget::JudgeCall(target, expected, queried, queried ? info.State : 0, queried ? info.Protect : 0, inGame);
 		if (verdict == HookTarget::CallVerdict::kNotTheCall) {
-			logs::warn("Game thread: the game's main update does not make the call the frame hook takes (game+{:X}: {:02X} to {:#x}): not hooked, the tick runs on SKSE's task queue",
+			logs::error("Game thread: the game's main update does not make the call the frame hook takes (game+{:X}: {:02X} to {:#x}): not hooked; multiplayer is off this run",
 				site - image, code[0], target);
+			hookFailed = true;
 			return false;
 		}
 		nextScrap = reinterpret_cast<ScrapFn>(target);
@@ -218,14 +188,11 @@ namespace GameThread
 			logs::info("Game thread: ticking once a frame from the game's main update, on its main thread (the frame hook)");
 			return true;
 		}
-		if (!SKSE::GetTaskInterface()) {
-			logs::error("Game thread: SKSE gives no task interface; nothing of the plugin runs each frame");
-			return false;
-		}
-		tick = a_tick;
-		std::thread(Pump).detach();
-		logs::info("Game thread: ticking every {} ms through SKSE's task queue (the frame hook is not written)", INTERVAL.count());
-		return true;
+		// No tick on SKSE's task queue instead: it runs on the game's job threads once a world is loaded, and every game
+		// write of the tick would race the engine (F4Multiplayer's rule: no frame hook, nothing runs).
+		hookFailed = true;
+		logs::error("Game thread: the frame hook is not written (said above); multiplayer is OFF this run: nothing of the plugin runs each frame, no session starts");
+		return false;
 	}
 
 	bool FromFrame()
@@ -233,19 +200,14 @@ namespace GameThread
 		return fromFrame;
 	}
 
+	const char* HookState()
+	{
+		return fromFrame ? "hooked" : (hookFailed ? "failed" : "pending");
+	}
+
 	std::uint64_t Ticks()
 	{
 		return ticks.load();
-	}
-
-	void NoteLoadThread()
-	{
-		loadThread = std::this_thread::get_id();
-	}
-
-	bool IsLoadThread()
-	{
-		return std::this_thread::get_id() == loadThread;
 	}
 
 	void Stage(const char* a_stage, std::uint32_t a_form)

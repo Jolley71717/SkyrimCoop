@@ -1,5 +1,7 @@
 #include "game/DropSync.h"
 
+#include "MainThread.h"
+
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/DropRules.h"
@@ -176,7 +178,6 @@ namespace DropSync
 			std::uint64_t gaveBack = 0;
 			std::uint64_t returned = 0;    // our items given back to our world after a session
 			std::uint64_t swept = 0;       // copies a load brought back, removed
-			std::uint64_t offMain = 0;
 			std::uint64_t namingFull = 0;  // events past DropRules::Naming::MAX_EVENTS (ordinary items)
 			std::array<std::uint64_t, DropRules::GIVABLE_COUNT> judged{};
 			std::array<std::uint64_t, DropRules::NAMED_BY_COUNT> namedBy{};  // which way each drop's reference was found
@@ -195,13 +196,7 @@ namespace DropSync
 
 		void NoteThread(std::string_view a_what)
 		{
-			if (GameThread::IsLoadThread()) {
-				return;
-			}
-			if (counts.offMain++ == 0) {
-				logs::info("Drops: {} made off the game's main thread (the tick runs on SKSE's task queue until the frame hook is written); counted in `drops` as offmain",
-					a_what);
-			}
+			MainThread::Assert(std::format("Drops: {}", a_what));
 		}
 
 		// A reference of ours by its ID, while it is the same thing (a runtime ID is used again once its form is gone).
@@ -1528,7 +1523,7 @@ namespace DropSync
 				Counted(counts.pickedUp), Counted(counts.refused), Counted(counts.swapped), Counted(counts.kept), Counted(counts.forgotten), Counted(counts.heard),
 				Counted(counts.gone), Counted(counts.placed), Counted(counts.removed), Counted(counts.lost), Counted(counts.unplaceable), Counted(counts.claimsSent),
 				Counted(counts.granted), Counted(counts.took), Counted(counts.unsure), Counted(counts.gaveBack), Counted(counts.returned), Counted(counts.swept),
-				Counted(dropped), judged.empty() ? "-" : judged, Counted(counts.offMain), hooked ? 1 : 0, named.empty() ? "-" : named, naming.Waiting(),
+				Counted(dropped), judged.empty() ? "-" : judged, Counted(MainThread::OffThread()), hooked ? 1 : 0, named.empty() ? "-" : named, naming.Waiting(),
 				naming.Calls(), Counted(naming.Forgotten()), Counted(counts.namingFull), worldNonce, Counted(staleGrants));
 		}
 		if (words[0] == "menu") {

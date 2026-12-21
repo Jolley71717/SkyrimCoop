@@ -1,5 +1,7 @@
 #include "game/WorldObjects.h"
 
+#include "MainThread.h"
+
 #include "DevLine.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
@@ -90,7 +92,6 @@ namespace WorldObjects
 			std::uint64_t settled = 0;   // words held, and changes here not reported, while a friend's use settled
 			std::uint64_t scanned = 0;   // open-state changes found by the scan, not by an event
 			// game writes made off the game's main thread (the tick: GameThread.h); from SKSE's save message too
-			std::atomic<std::uint64_t> offMain{ 0 };
 		};
 		Counts      counts;
 		std::string lastRefused = "none";
@@ -571,21 +572,11 @@ namespace WorldObjects
 			return true;
 		}
 
-		// The game writes here (the lock, the open state, a stand-in's use) are made from the tick, which until the frame
-		// hook is written runs on SKSE's task queue: the earlier rig runs saw it on the task pool's job threads once in
-		// the world, not on the game's main thread (src/game/GameThread.h). Each write made off the main thread is
-		// counted (`refs`: offmain=) and said once in the log, so the rig shows how they are made; the frame hook moves
-		// them to the main thread.
+		// The game writes here (the lock, the open state, a stand-in's use) are the main thread's: each asserts it
+		// (MainThread::Assert: off it, logged once and counted, `refs` offmain=).
 		void NoteThread(std::string_view a_what)
 		{
-			if (GameThread::IsLoadThread()) {
-				return;
-			}
-			if (counts.offMain++ == 0) {
-				logs::info("World: {} made off the game's main thread (the tick runs on SKSE's task queue until the frame hook is written); "
-						   "counted in `refs` as offmain",
-					a_what);
-			}
+			MainThread::Assert(std::format("World: {}", a_what));
 		}
 
 		// Brings a loaded reference to the session's word; false when it is not loaded here (it waits).
@@ -1746,7 +1737,7 @@ namespace WorldObjects
 				installed ? 1 : 0, book.Size(), book.Outstanding(), pending.Size(), outbox.Held(), Counted(counts.events), Counted(counts.sent), Counted(counts.paced),
 				Counted(counts.heard), Counted(counts.applied), Counted(counts.same), Counted(counts.waited), Counted(counts.stale), Counted(pending.Dropped()),
 				Counted(counts.usesSent), Counted(counts.usesMade), Counted(counts.usesRefused), lastRefused, Counted(counts.asks), Counted(counts.notTaken),
-				Counted(counts.resent), Counted(counts.settled), Counted(counts.scanned), watch.Size(), Counted(dropped), Counted(counts.offMain)) +
+				Counted(counts.resent), Counted(counts.settled), Counted(counts.scanned), watch.Size(), Counted(dropped), Counted(MainThread::OffThread())) +
 			       // what uses did: lent=sent/kept/here/back/gone/out/moved/undone (items our uses lent; named, never lent;
 			       // lent here to stand-ins, taken back, not there to take back, still out, handed on by the stand-in's run,
 			       // of them taken back out of a holder the session shares), effects=captured/cut/batches/early (our uses';

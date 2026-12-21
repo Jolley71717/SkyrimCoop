@@ -24,9 +24,9 @@ What it does not prove: the friends list's "Join Game" and the overlay invite (t
 
 `tools\steamcheck.ps1` was run on the host's installed `steam_api64.dll` (2026-11-21): every function the plugin needs is there, and it is the same file Fallout 4 ships. So point 1 should pass; if it does not, the problem is Steam's side (the app id, the account, the client), not a missing function.
 
-### The tick is a stand-in
+### The tick
 
-SKSE has no "every frame" call. Until the frame hook is written ([PORTING.md](PORTING.md), "The frame"), a small thread asks SKSE's task queue every 16 ms to run the plugin's tick once on the game's main thread. That is enough to run Steam's callbacks and the test, but it is not the real thing: whether SKSE's queue runs at the main menu at all is one of the things point 0 finds out (the log line says which thread the tick ran on).
+SKSE has no "every frame" call. The plugin hooks the game's main update ([PORTING.md](PORTING.md), "The frame") and runs its tick there once a frame, on the game's main thread. A game whose code is not as read is not hooked, and then nothing of the plugin runs each frame: multiplayer is off for that run (the log says so, and `status` has `frameHook=failed`).
 
 ## What to buy and download, in this order
 
@@ -81,7 +81,7 @@ Steam: ready (~...); app 489830, logged on yes, relay ...
 - **No `SkyrimCoop.log`.** SKSE did not load the plugin. `skse64.log` lists every plugin it looked at and why it refused one.
 - **`Address Library: ... is not there`.** The file for this game version is not in `Data\SKSE\Plugins`. The plugin says so and stays out, instead of the library's own error box.
 - **"0 plugins read".** Expected: reading the load order comes later ([PORTING.md](PORTING.md)).
-- **No `Game thread:` line.** SKSE's task queue never ran the tick: the stand-in does not work at the main menu, and the frame hook moves up to first.
+- **No `Game thread:` line, or `multiplayer is OFF this run`.** The frame hook was not written (the line before it says why: the game's code is not as read): nothing of the plugin runs each frame.
 - **A crash.** `crash-*.log` from Crash Logger, with `SkyrimCoop.log`, `skse64.log` and the game version, is the first bug to file.
 
 ## If Steam does not work from inside Skyrim: the fallbacks, in order

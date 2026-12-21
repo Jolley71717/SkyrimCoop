@@ -1,5 +1,7 @@
 #include "game/TravelTogether.h"
 
+#include "MainThread.h"
+
 #include "Config.h"
 #include "Text.h"
 #include "game/LocalPlayer.h"
@@ -289,7 +291,7 @@ namespace TravelTogether
 			{
 				const bool enabled = a_result.IsBool() && a_result.GetBool();
 				const auto to = destination;
-				SKSE::GetTaskInterface()->AddTask([enabled, to] {
+				MainThread::Post([enabled, to] {  // SKSE's task queue runs on the game's job threads once in a world
 					if (!enabled) {
 						++controlsOff;
 						Show(Text::Get("travel.refused_now"));

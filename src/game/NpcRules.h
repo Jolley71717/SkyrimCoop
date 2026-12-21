@@ -298,8 +298,8 @@ namespace NpcRules
 	// games). A spawn whose runner sends no states (kSilent: dead, gone) or far is never kept for it.
 	inline constexpr auto SPAWN_LEAVE_AFTER = 2s;
 	// A copy let go of has its graph reset (NpcSync ResetLetGo: NotifyAnimationGraph "IdleForceDefaultState") only once our
-	// player is in the world and has been for LOAD_SETTLE: the tick runs from SKSE's task queue, not always on the game's main
-	// thread (GameThread.h), and a VM's tick froze for good just after a coc handed it 11 NPCs, inside the load (a trigger
+	// player is in the world and has been for LOAD_SETTLE: the tick once ran from SKSE's task queue, not always on the game's main
+	// thread (GameThread.h; now only the frame hook ticks), and a VM's tick froze for good just after a coc handed it 11 NPCs, inside the load (a trigger
 	// entered "during a load" in that tick). An actor's graph read then may be one its loader is still building. Kept
 	// pending meanwhile, reset after.
 	inline constexpr auto LOAD_SETTLE = 3s;

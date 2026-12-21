@@ -1,13 +1,18 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <mutex>
+#include <string>
+#include <string_view>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
-// Work handed to the game's main thread by other threads (the developer channel's listener): Post from any thread,
-// Drain on the main thread once a tick (main.cpp's OnFrame). No game here, so it is unit-tested.
+// Work handed to the game's main thread by other threads (the developer channel's listener, a Papyrus callback): Post
+// from any thread, Drain on the main thread once a tick (main.cpp's OnFrame). No game here, so it is unit-tested;
+// MainThread.h is the one queue all code posts to.
 //
 // The idea of F4Multiplayer's src/MainThread.h (commit 1d29178b1), without its window hook: there the queue was
 // drained by the hooked game window, here by the tick GameThread gives.
@@ -57,4 +62,28 @@ private:
 	mutable std::mutex                 mutex;
 	std::vector<std::function<void()>> work;
 	std::size_t                        most = 0;
+};
+
+// Calls made off the game's main thread (MainThread::Assert): every one counted, each place said once (its first).
+class OffThreadTally
+{
+public:
+	// Counts one; true when a_where was not seen before (the caller logs it).
+	bool Note(std::string_view a_where)
+	{
+		std::scoped_lock lock{ mutex };
+		++count;
+		return seen.emplace(a_where).second;
+	}
+
+	[[nodiscard]] std::uint64_t Count() const
+	{
+		std::scoped_lock lock{ mutex };
+		return count;
+	}
+
+private:
+	mutable std::mutex              mutex;
+	std::uint64_t                   count = 0;
+	std::unordered_set<std::string> seen;
 };

@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "DevChannel.h"
 #include "DevCommands.h"
+#include "MainThread.h"
 #include "Log.h"
 #include "Platform.h"
 #include "Protocol.h"
@@ -214,6 +215,9 @@ namespace
 	// (SessionRequested) before the probe reads its channel.
 	void OnFrame()
 	{
+		// Work other threads handed to the main thread (the developer channel's commands, Papyrus callbacks), first.
+		GameThread::Stage("MainThread::Drain");
+		MainThread::Drain();
 		GameThread::Stage("WatchNewWorld");
 		WatchNewWorld();
 		if (Config::Get().steam) {
@@ -242,8 +246,6 @@ namespace
 		VirtualPad::Frame();
 		GameThread::Stage("PathTo::Frame");
 		PathTo::Frame();  // the developer channel's pathto: after walkto's pad
-		GameThread::Stage("DevChannel::Frame");
-		DevChannel::Frame();
 	}
 
 	// Whether the Address Library has the file for this game version, and an address is found through it: the first
@@ -535,7 +537,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(256);
 	Log::InstallScrubber();
-	GameThread::NoteLoadThread();
+	MainThread::NoteMain();
 
 	if (notKept) {
 		logs::warn("Log: could not keep the previous log ({}); it was overwritten", notKept.message());
@@ -584,7 +586,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	DevChannel::Start();
 	VirtualPad::Install();  // developer channel only; before the game makes its gamepad
 	// On the main thread before the game's loop runs, so the main update is never patched under its feet; the tick it
-	// calls is set at kDataLoaded (GameThread::Install). Not written: the stand-in on SKSE's task queue, said in the log.
+	// calls is set at kDataLoaded (GameThread::Install). Not written: no tick, multiplayer is off this run (said in the log).
 	GameThread::HookFrame();
 
 	return true;

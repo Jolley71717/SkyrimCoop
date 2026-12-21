@@ -399,3 +399,25 @@ TEST("first test: a lobby changed for another in one look says both, the old one
 	CHECK(lines[0] == "First test: left lobby 109775241234567890");
 	CHECK(lines[1].starts_with("First test: joined lobby 109775241234567891 (3 members)"));
 }
+
+TEST("main thread: every call off it is counted, each place said once")
+{
+	OffThreadTally tally;
+	CHECK(tally.Count() == 0);
+	CHECK(tally.Note("Drops: a copy placed"));
+	CHECK(!tally.Note("Drops: a copy placed"));
+	CHECK(tally.Note("Loot: a container's inventory changed"));
+	CHECK(tally.Count() == 3);
+	std::vector<std::thread> threads;
+	for (int t = 0; t < 4; ++t) {
+		threads.emplace_back([&] {
+			for (int i = 0; i < 100; ++i) {
+				(void)tally.Note("Traps: a trap made");
+			}
+		});
+	}
+	for (auto& thread : threads) {
+		thread.join();
+	}
+	CHECK(tally.Count() == 403);
+}

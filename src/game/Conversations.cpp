@@ -1,5 +1,7 @@
 #include "game/Conversations.h"
 
+#include "MainThread.h"
+
 #include "DevLine.h"
 #include "FormIds.h"
 #include "Text.h"
@@ -153,7 +155,6 @@ namespace Conversations
 			std::uint64_t cutLong = 0;
 			std::uint64_t cutCrowded = 0;
 			std::uint64_t cutEnded = 0;
-			std::uint64_t offMain = 0;
 		};
 		Counts counts;
 
@@ -285,17 +286,10 @@ namespace Conversations
 			return hash;
 		}
 
-		// The game's writes are made from the tick, which until the frame hook runs on SKSE's task queue: counted when
-		// off the game's main thread, said once.
+		// A game write made here asserts the main thread (MainThread::Assert: off it, logged once and counted, offmain=).
 		void NoteThread()
 		{
-			if (GameThread::IsLoadThread()) {
-				return;
-			}
-			if (counts.offMain++ == 0) {
-				logs::info("Talk: a subtitle, sound or menu written off the game's main thread (the tick runs on SKSE's task queue until the frame hook is written); "
-						   "counted in `talk` as offmain");
-			}
+			MainThread::Assert("Talk: a subtitle, sound or menu written");
 		}
 
 		std::string NameOfRef(RE::TESObjectREFR* a_ref)
@@ -1349,7 +1343,7 @@ namespace Conversations
 				claimer.Busy() ? 1 : 0, claimer.Holder(), startedByPlayer ? 1 : 0, counts.said, counts.playerLines, counts.ends, counts.talks, lastSaid, counts.heard,
 				counts.subtitled, counts.noticed, counts.dropped, counts.voiced, counts.missing, counts.unplayed, counts.silent, counts.farAway, counts.noSpeaker,
 				counts.repeats, counts.tooMany, counts.busyRefused, counts.busyClosed, sounds.Kept(), counts.cutLong, counts.cutCrowded, counts.cutEnded, up.size(),
-				subtitlesOff ? 1 : 0, lastHeard, lastFrom, AudioOn() ? 1 : 0, counts.offMain, eventsSeen.load(), dropped, lastPicked, counts.heardTalker, lastHeardTalker,
+				subtitlesOff ? 1 : 0, lastHeard, lastFrom, AudioOn() ? 1 : 0, MainThread::OffThread(), eventsSeen.load(), dropped, lastPicked, counts.heardTalker, lastHeardTalker,
 				counts.primed, counts.endsOther, counts.topicUnlisted, counts.topicBusy, counts.menuNoSpeaker, counts.noSpeakerShut, lineCounts.selfSaid, counts.selfOther);
 		}
 	}

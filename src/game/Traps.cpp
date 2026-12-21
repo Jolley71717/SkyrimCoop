@@ -1,5 +1,7 @@
 #include "game/Traps.h"
 
+#include "MainThread.h"
+
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/GameThread.h"
@@ -111,7 +113,6 @@ namespace Traps
 			std::uint64_t asks = 0;
 			std::uint64_t made = 0;       // words made here (each verdict below)
 			std::uint64_t dispatchFailed = 0;
-			std::uint64_t offMain = 0;
 			std::array<std::uint64_t, TrapRules::VERDICT_COUNT> verdicts{};
 		};
 		Counts counts;
@@ -128,13 +129,7 @@ namespace Traps
 
 		void NoteThread(std::string_view a_what)
 		{
-			if (GameThread::IsLoadThread()) {
-				return;
-			}
-			if (counts.offMain++ == 0) {
-				logs::info("Traps: {} off the game's main thread (the tick runs on SKSE's task queue until the frame hook is written); counted in `traps` as offmain",
-					a_what);
-			}
+			MainThread::Assert(std::format("Traps: {}", a_what));
 		}
 
 		const char* KindName(Kind a_kind)
@@ -874,7 +869,7 @@ namespace Traps
 				Counted(counts.found), Counted(counts.reads), Counted(counts.left), Counted(counts.leftTold), Counted(counts.sent), Counted(counts.heard),
 				Counted(counts.catchUps), Counted(counts.asks), Counted(counts.made), verdicts.empty() ? std::string{ "-" } : verdicts, Counted(watch.Quieted()),
 				Counted(watch.FarToggles()), Counted(watch.StandInsNearer()), Counted(watch.Uses()), Counted(counts.dispatchFailed), Counted(waiting.Refused()), Counted(watch.Refused()),
-				Counted(outbox.Overflow()), Counted(counts.offMain));
+				Counted(outbox.Overflow()), Counted(MainThread::OffThread()));
 		}
 		if (words[0] == "ref") {
 			return RefCommand(words);

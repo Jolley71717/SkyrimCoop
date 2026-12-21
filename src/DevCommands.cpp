@@ -3,6 +3,7 @@
 #include "Config.h"
 #include "game/Menu.h"
 #include "DevLine.h"
+#include "MainThread.h"
 #include "FirstTest.h"
 #include "Protocol.h"
 #include "Redact.h"
@@ -70,8 +71,8 @@ namespace DevCommands
 		{
 			const auto steam = Steam::Available();
 			const bool se = REL::Module::IsSE();
-			return std::format("skyrimcoop protocol={} game={} addrlib={} runtime={} seoff={} ticks={} steam={} steamPath={} loggedon={} app={} relay={} hosting={} lobby={} members={} callbacks={}",
-				Protocol::VERSION, game, addressLibrary, se ? "SE" : "AE", se ? RuntimeFeatures::OFF_ON_SE.size() : 0, GameThread::Ticks(), steam ? "ready" : "unavailable", Steam::ApiPath(), Steam::LoggedOn(), Steam::AppId(),
+			return std::format("skyrimcoop protocol={} game={} addrlib={} runtime={} seoff={} ticks={} frameHook={} offThread={} postedMost={} steam={} steamPath={} loggedon={} app={} relay={} hosting={} lobby={} members={} callbacks={}",
+				Protocol::VERSION, game, addressLibrary, se ? "SE" : "AE", se ? RuntimeFeatures::OFF_ON_SE.size() : 0, GameThread::Ticks(), GameThread::HookState(), MainThread::OffThread(), MainThread::PostedMost(), steam ? "ready" : "unavailable", Steam::ApiPath(), Steam::LoggedOn(), Steam::AppId(),
 				Steam::RelayStatus(), Steam::Hosting() ? 1 : 0, Steam::Lobby(), Steam::LobbyMembers(), Steam::CallbacksSeen());
 		}
 

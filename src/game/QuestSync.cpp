@@ -1,5 +1,7 @@
 #include "game/QuestSync.h"
 
+#include "MainThread.h"
+
 #include "DevLine.h"
 #include "game/Console.h"
 #include "game/GameThread.h"
@@ -141,7 +143,6 @@ namespace QuestSync
 			std::uint64_t apartStages = 0; // our stages of a quest apart from the session: this game's own
 			std::uint64_t moved = 0;       // stages made here that moved our player (MoveGuard)
 			std::uint64_t unmade = 0;      // objectives and ends made here that did not read so after CHECK_AFTER
-			std::uint64_t offMain = 0;     // console commands run off the game's main thread
 			std::uint64_t noRun = 0;       // console commands the game made no script for
 			// Runs (QuestRunRules.h)
 			std::uint64_t runsSent = 0;      // the host's game: run words sent (a start, its fills, a radiant job's stop)
@@ -161,7 +162,6 @@ namespace QuestSync
 			std::uint64_t endedHere = 0;     // a friend's game: radiant jobs the host's run of ended that stopped here on their own
 			std::uint64_t stopsOld = 0;      // ... an earlier run's job stopped here for a new run of it
 			std::uint64_t orphansStopped = 0;  // ... radiant jobs started for a run that no run claimed after a reset or load
-			std::uint64_t startsOffMain = 0;   // starts for a run made off the game's main thread
 			std::uint64_t runsCaught = 0;      // the host's game: runs begun for a quest that ran with no start event heard
 			std::uint64_t startsBegun = 0;     // ... start events of a quest whose run was begun already (the snapshot, a catch-up)
 			std::uint64_t stagesWaited = 0;    // ... stages of a shared quest set before its start was done: said after its run's start
@@ -797,10 +797,9 @@ namespace QuestSync
 			const bool started = a_quest->EnsureQuestStarted(result, true);
 			NoteThread();
 			// the engine writes of a start (the records, the start, the forcing after) run from the tick: which thread that
-			// was is said with each start, for the rig to read (the frame hook moves them to the main thread)
-			const bool onMain = GameThread::IsLoadThread();
+			// was is said with each start, for the rig to read (NoteThread asserts it)
+			const bool onMain = MainThread::IsMain();
 			lastStartThread = onMain ? "main" : "off";
-			counts.startsOffMain += onMain ? 0 : 1;
 			const bool took = started || result;
 			logs::info("Quests: started {} here for the host's run {} with {} of its aliases given the host's references, {} of its location aliases the host's "
 					   "locations and {} made empty as the host's ({} this game's own pick, {} of them not loaded here), on {} thread: {}",
@@ -1021,17 +1020,10 @@ namespace QuestSync
 			return true;
 		}
 
-		// The console commands are run from the tick, which until the frame hook runs on SKSE's task queue (as the doors'
-		// writes are: WorldObjects.cpp): counted when off the main thread, said once.
+		// A game write made here asserts the main thread (MainThread::Assert: off it, logged once and counted, offmain=).
 		void NoteThread()
 		{
-			if (GameThread::IsLoadThread()) {
-				return;
-			}
-			if (counts.offMain++ == 0) {
-				logs::info("Quests: a console command run off the game's main thread (the tick runs on SKSE's task queue until the frame hook is written); "
-						   "counted in `quests` as offmain");
-			}
+			MainThread::Assert("Quests: a console command run");
 		}
 
 		// False only when the game made no script to run it in (norun). A command the console could not compile is not
@@ -2352,7 +2344,7 @@ namespace QuestSync
 							   "eventsDropped={} offmain={} norun={} runs={} runsSent={} runsHeard={} runsStarted={} runsAdopted={} runsGaveUp={} forced={} "
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} runsRefusedOut={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
-							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} startsOffMain={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={}",
+							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
@@ -2362,14 +2354,14 @@ namespace QuestSync
 				Counted(counts.resets), Counted(counts.resetsSeen), Counted(counts.reportsDropped), Counted(counts.rebases), Counted(counts.beforeReset), resetsOut, Counted(counts.echoMissed), Counted(counts.snapshots), Counted(counts.snapshotEntries), Counted(counts.snapshotEnded),
 				Counted(apart.Quests()),
 				apart.Quests() ? QuestName(apart.LastQuest()) : "none"s, Counted(counts.apartStages), heldStages.size(), Counted(guard.Moves()), lastMoved, lastMade,
-				Counted(counts.unmade), lastUnmade, Counted(maker.Dropped()), Counted(dropped), Counted(counts.offMain), Counted(counts.noRun),
+				Counted(counts.unmade), lastUnmade, Counted(maker.Dropped()), Counted(dropped), Counted(MainThread::OffThread()), Counted(counts.noRun),
 				host ? keeper.LiveQuests().size() : follower.Live(), Counted(counts.runsSent), Counted(counts.runsHeard), Counted(follower.Started()),
 				Counted(follower.Adopted()), Counted(follower.GaveUp()), Counted(counts.forced), Counted(counts.forcedAtStart), Counted(counts.locsAtStart),
 				Counted(counts.ownAtStart), Counted(counts.startFailed), Counted(counts.cannotStart), Counted(follower.Retried()), Counted(follower.RefusedOut()), Counted(counts.stopsMade),
 				Counted(counts.restartsMade), Counted(counts.rewanted), Counted(follower.NotLoadedCount()), Counted(follower.LocApartCount()), rewritten.size(),
 				locSlot ? std::format("+0x{:X}", LOC_SLOT_BASE + *locSlot * sizeof(std::uintptr_t)) : "none"s, QuestRunRules::LocStateName(locCheck.Now()),
 				locCheck.Held(), locCheck.Samples(), Counted(counts.locUnread), Counted(counts.stopsHeld), Counted(counts.endsSaid), Counted(counts.endedHere),
-				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, Counted(counts.startsOffMain), lastStartThread, lastRun,
+				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, lastStartThread, lastRun,
 				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)),
 				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp));
 		}
