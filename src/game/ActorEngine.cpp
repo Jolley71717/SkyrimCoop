@@ -156,6 +156,13 @@ namespace ActorEngine
 			a_actor->SetPosition({ a_target.position.x, a_target.position.y, a_target.position.z }, true);
 			NotePlaced(a_actor);
 			a_actor->SetHeading(a_target.heading);
+			// Whatever it falls from here on, it falls from here. SetPosition (+6770A0) just set where its fall began to 0, and
+			// the controller's in-air state (+10C7CC0) notes a new start only when it is higher: below 0, where much of the
+			// land is, never. It then takes the fall for none and, after a second of it, for standing on the ground: the
+			// body hung in the air. A jump and a step off a ledge set the start themselves (+10C8030, +10C82D0). SE: +E1D5C0,
+			// +E1D960, +E1DC30.
+			controller->fallStartHeight = a_target.position.z;  // engine-direct: as the engine's own raw write where a jump begins, +10C8030
+			controller->fallTime = 0.0f;  // engine-direct: as the in-air state's own raw write when a fall is over, +10C7CC0
 			if (a_target.height == EngineDrive::Height::kAir) {
 				// Put into a fall or a jump under way: it goes on at its friend's speed. SetPosition just gave the controller none
 				// by this same call (+6770A0, the controller's vtable 7), and it would drop behind again at once.
