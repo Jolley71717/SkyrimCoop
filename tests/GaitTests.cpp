@@ -86,6 +86,7 @@ TEST("gait: sprinting, sneaking and a jump each start and end with their own eve
 		}
 		return out;
 	};
+	step = Gait::Next(step.shown, Moving(300.0f), false);  // the sprint over before the jump
 	step = Gait::Next(step.shown, Moving(300.0f, Protocol::kJumping), false, air({ 300.0f }));
 	CHECK(step.events == std::vector<std::string_view>{ "JumpDirectionalStart" });
 	step = Gait::Next(step.shown, Moving(300.0f), false);
