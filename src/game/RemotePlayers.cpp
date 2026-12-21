@@ -2080,6 +2080,23 @@ namespace RemotePlayers
 			CountWatched();
 		}
 
+		// An actor's disable, run now. Actor::Disable (+6754E0, the vtable's 0x89) only queues a task (+6693D0, kind 0x50)
+		// that the main thread runs at ProcessLists' next drain (+667270 -> +669920) as the reference's own disable,
+		// +2F2D70. SKSE runs its tasks, our tick among them, right after that drain in the same hook (skse64 1.7.104
+		// +198F0 calls +667270 first), so a queued disable waits a whole frame, and any load begun meanwhile (a coc, a
+		// door, a fast travel, a quest's MoveTo of the player) unloads its cell first: the actor goes (id 0) and the task
+		// then made a movement controller of none and read through it (+6A5360 -> +6B6F30 -> +794D20, the crash at
+		// +7964D0; the gate of 2026-12-20, and the full-8 run of 2026-12-18). Run here, it is what the drain would run, on
+		// the thread and at the point of the frame it would run it (and what +66BFC0 itself does when tasks are not queued).
+		void DisableNow(RE::Actor* a_actor)
+		{
+			using disable_t = void(RE::TESObjectREFR*);
+			static REL::Relocation<disable_t> disable{ REL::RelocationID(19374, 19801) };  // +2F2D70; SE +2986B0
+			if (a_actor && !a_actor->IsPlayerRef()) {
+				disable(a_actor);
+			}
+		}
+
 		// The graveyard's step for this tick: each stand-in on its way out is disabled, deleted or let go of, as
 		// Retire::Next says. a_save: before a save; every one still there is named in the co-save.
 		void Tend(bool a_save)
@@ -2153,7 +2170,7 @@ namespace RemotePlayers
 				}
 				switch (Retire::Next(facts)) {
 				case Retire::Step::kDisable:
-					actor->Disable();
+					DisableNow(actor.get());
 					a_grave.disabledAt = now;
 					a_grave.disabledTick = tick;
 					logs::info("Players: stand-in {:08X} disabled{}; deleted once the game has taken it out", a_grave.id, a_save ? " before the save" : "");

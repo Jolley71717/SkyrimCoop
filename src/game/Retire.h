@@ -29,6 +29,8 @@
 // through its null actor (+7964D0, [rcx+0x1F8]): the host's crash of the full-8 rig run (2026-12-18), 16 ms after it
 // disabled a stand-in its player had left behind in a cell our player had just left with a coc. One in a detached cell
 // is left as it is: the game takes it with its cell (Lost, below), or it is disabled when its cell is attached again.
+// The graveyard no longer queues that task: it runs the reference's own disable, +2F2D70, at once (RemotePlayers'
+// DisableNow), so no load can come between the disable and its work.
 //
 // No game here, so it is unit-tested.
 namespace Retire
