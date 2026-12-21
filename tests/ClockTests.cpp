@@ -653,7 +653,7 @@ TEST("clock rules: a walled city and the land round it are one sky: a world on i
 	const auto t0 = Clock::time_point{} + 1000s;
 	const auto at = [&](std::uint32_t a_world, std::uint32_t a_weather) {
 		// Following, the weather here is our pin (WeatherFollower: set as an override).
-		return Sky{ .outside = true, .worldspace = SkyWorld(a_world, parentSky), .weather = a_weather, .pinned = true, .overrideWeather = a_weather, .defaultWeather = a_default };
+		return Sky{ .outside = true, .worldspace = SkyWorld(a_world, parentSky), .weather = a_weather, .pinned = true, .overrideWeather = a_weather };
 	};
 	const auto says = [&](std::uint32_t a_world, std::uint32_t a_weather) { return Outside(a_weather, SkyWorld(a_world, parentSky)); };
 
@@ -1282,11 +1282,11 @@ TEST("weather magic: only magic our player cast on itself opens the watch: never
 	if (kinds.Opens(true, true, fortifyPotion)) {
 		magic.Cast(t0, 0x3C);
 	}
-	CHECK(!magic.Holds());
+	CHECK(!magic.Watching());
 	CHECK(magic.windows == 0u);
 	if (kinds.Opens(true, true, clearSkies)) {
 		magic.Cast(t0 + 1s, 0x3C);
 	}
-	CHECK(magic.Holds());
+	CHECK(magic.Watching());
 	CHECK(magic.windows == 1u);
 }
