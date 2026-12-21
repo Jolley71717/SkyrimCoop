@@ -1,0 +1,25 @@
+# A friend's quest failing: this game fails its own by the engine's SetFailed (+3D03D0, AE ID 24988): marked failed and
+# completed, with the game's "failed" notice (look for it), and the session's word stays "failed" (nothing said back as
+# completed). About 30 s.
+#   tools\fastlane\fastlane.ps1 questfail
+# Anywhere. It starts and fails a quest in the running game: load your save again afterwards, and do not save.
+# Not in the lane: a game that joins later makes it without the notice (it needs the game to join a session that has it).
+title a quest a friend failed is failed here by the engine, once, and stays failed in the session
+
+step quest
+need game
+set QUEST 'quests runpick shared 0 plain' 'id=([0-9A-F]{8})' -- a shared quest that does not run here
+dev 'quests start $QUEST' -- started (set-up)
+wait 3
+dev 'quest $QUEST'
+expect reply 'enabled=1 completed=0 failed=0 ' -- it runs (engine state)
+set RUNS 'quest $QUEST' 'enabled=(1) completed=0 failed=0 ' -- the rest needs it running
+bot failer --radius 100 --fail-quest $QUEST:3 --seconds 20 -- its quest fails at 3 s
+wait until bot:failer 'do failquest' 20
+wait until game 'Quests: failed .* here .*with the game.s notice' 10 -- made here by the engine's SetFailed
+wait 5
+dev 'quest $QUEST'
+expect reply ' completed=1 failed=1 ' -- both marks, as the engine sets them
+expect reply ' sessionEnd=failed ' -- and the session still has it failed
+expect game count 'Quests: failed ' == 1 -- once
+expect exit bot:failer 0 -- the bot ended well

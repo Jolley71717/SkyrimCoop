@@ -106,6 +106,8 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
+| `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
