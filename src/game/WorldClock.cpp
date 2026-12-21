@@ -536,7 +536,7 @@ namespace WorldClock
 				"askLetGo={} joinedDays={} fading={:08X}",
 				Ready() ? 1 : 0, opening.holds ? 1 : 0, c->gameHour->value, c->gameDaysPassed->value, c->rawDaysPassed, c->midnightsPassed,
 				c->gameDay ? c->gameDay->value : 0.0f, c->gameMonth ? c->gameMonth->value + 1.0f : 0.0f, c->timeScale->value,
-				kept ? std::format("{:.2f}", *kept) : std::string{ "-" }, here.outside ? 1 : 0, here.worldspace, here.weather, here.overridden ? 1 : 0,
+				kept ? std::format("{:.2f}", *kept) : std::string{ "-" }, here.outside ? 1 : 0, here.worldspace, here.weather, here.overridden ? 1 : 0, here.overrideWeather, here.defaultWeather,
 				heard ? heard->playerId : 0, heardCount, age, heard ? std::format("{:.3f}", heard->gameHour) : std::string{ "-" }, heard ? heard->weather : 0,
 				follower.Offset() ? std::format("{:.4f}", *follower.Offset()) : std::string{ "-" }, follower.Left(), reports, follower.lineUps, follower.hourSets,
 				follower.backSets, follower.midnightSteps, weather.forced, weather.eased, weather.held, scale.sets, scaleBacks, HerePlace(), waitGate.Open() ? 1 : 0,
