@@ -93,13 +93,15 @@ sg_played_up() { sg_more "$3" "$(sg_played "$1" "$2")"; }
 sg_theirs() { dc "$1" reactions | sed -n 's/.*| theirs: //p' | cut -c1-160; }
 sg_id() { field player "$(dc "$1" 'session status')"; }
 
-# sg_pick <runner> <other> <label>: a person the runner runs that the other shows as a copy (COMBAT_R the runner's,
-# COMBAT_W the other's); false (a set-up missing said) when none
+# sg_pick <runner> <other> <label> [<walker>]: a person the runner runs that the other shows as a copy (COMBAT_R the
+# runner's, COMBAT_W the other's), the nearest to the player that walks up to it (the walker, the runner when not
+# given); false (a set-up missing said) when none. Ranked from the runner's player, the vm's legs on the host's NPCs
+# took one 13120 u from the vm's player (gate030n), and its walk stuck 12461 u short.
 sg_pick() {
-	local rid foes
-	rid=$(sg_id "$1")
+	local rid foes at
+	rid=$(sg_id "$1"); at=$(pos_of "${4:-$1}")
 	local rows; rows=$(npc_rows "$(dc "$1" 'npcs list')")
-	foes=$(dm_rank "$rows" "$(combat_foes "$rows" "$(npc_rows "$(dc "$2" 'npcs list')")" "$rid" "$(pos_of "$1")" human)" "$(pos_of "$1")")
+	foes=$(dm_rank "$rows" "$(combat_foes "$rows" "$(npc_rows "$(dc "$2" 'npcs list')")" "$rid" "$at" human)" "$at")
 	if ! combat_pick "$1" "$foes" "$3"; then
 		rig_setup state "$3: a person the $1 runs, neither essential nor protected, that the $2 shows" "none near: $(dc "$1" npcs | cut -c1-120)"
 		return 1
@@ -176,7 +178,7 @@ sg_putback() {
 stagger_copy_way() {
 	local m=$1 w=$2 label="stagger (the $1 staggers its copy of the $2's NPC)" rl cl s0 j0 n0 e0 p0 j1
 	section "stagger: the $m's player staggers its copy of a person the $w runs"
-	sg_pick "$w" "$m" "$label" || return 0
+	sg_pick "$w" "$m" "$label" "$m" || return 0
 	rl=$COMBAT_R; cl=$COMBAT_W
 	shield_on "$m" >/dev/null; shield_on "$w" >/dev/null
 	if ! sg_arm "$m" "$label"; then sg_putback "$w" "$m" "$rl" "$cl" "$m"; return 0; fi
