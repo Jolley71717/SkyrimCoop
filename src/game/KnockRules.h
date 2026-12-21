@@ -34,12 +34,13 @@
 //   replays say that speed needs (Scale, learnt from them); a paralysis by its Paralysis value. While it is knocked it is
 //   held: not placed by the update hooks, its walk not told, the engine's own update run (HoldStep). Lying while its
 //   friend's or runner's actor is still down, it is kept down by the same value (WantKeptDown), taken back at the up.
-// - Asked: a knock this game gives a copy of an NPC another game runs (our player's explosion, Unrelenting Force or
-//   paralysis spell, poison or enchantment, a fall here) is held as above and asked of the NPC's runner, which knocks its
+// - Asked: a knock this game gives a copy of an NPC another game runs (our player's explosion, Unrelenting Force, a
+//   paralysis no effect of our player's gave it: a trap's, a hazard's, a fall here) is held as above and asked of the NPC's runner, which knocks its
 //   NPC the same way unless it is dead, busy or far (a push also unless it is down already) (JudgeAsk), and then says it
 //   as its own: the asker's held copy joins it. A paralysis asked is held there by the NPC's Paralysis value (Asked)
-//   until the asker says its copy's own paralysis is over (an ask-up, OwnParalysisOver), MAX_DOWN at most: in the
-//   runner's game the asker's stand-in's magic takes no effect, so the effect itself never reaches the NPC.
+//   until the asker says its copy's own paralysis is over (an ask-up, OwnParalysisOver), MAX_DOWN at most. Our player's own
+//   paralysis spell, poison or enchantment on a copy is not asked: the copy never takes it (Effects holds it back and
+//   sends it), its runner puts it on its NPC as our stand-in's, and says that down as its own (the copy plays it).
 // - Let go while down: an actor a hold lets go of while it is not standing (given up), or standing because its knock
 //   never took, is not this world's knock (Quiet): no native hold and no ask until it has stood again (a late take
 //   within LATE_TAKE is the knock that was played).

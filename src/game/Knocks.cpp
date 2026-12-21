@@ -416,8 +416,8 @@ namespace Knocks
 					}
 				}
 				for (const auto& said : natives.Step(id, phase, PosOf(one.actor.get()), paralysed, a_now)) {
-					// A copy's push or paralysis is asked of its runner: in the runner's game the effect that did it here
-					// (our player's stand-in's spell, poison or enchantment) takes none, and a hit carries only health. (A
+					// A copy's push or paralysis this world gave it is asked of its runner: a hit carries only health. (Our
+					// player's paralysis spell, poison or enchantment never reaches the copy: Effects sends it to the runner. A
 					// stand-in's player's game decides its own.)
 					if (said.phase != Protocol::KnockPhase::kDown || !one.copy || !hold || hold->asked) {
 						continue;
