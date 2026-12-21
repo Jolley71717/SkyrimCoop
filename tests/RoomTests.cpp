@@ -348,7 +348,10 @@ TEST("menu: a player in their own opening is told so and asks nobody to come; th
 {
 	MenuModel::World world{ .role = MenuModel::Role::kFriend, .welcomed = true, .others = { "Ada", "Bo" }, .inWorld = true };
 	MenuModel::Model model;
-	const auto       bring = [&] { return *std::ranges::find(model.Show(world).rows, "bring", &MenuModel::Row::id); };
+	const auto       bring = [&] {
+		const auto view = model.Show(world);
+		return *std::ranges::find(view.rows, "bring", &MenuModel::Row::id);
+	};
 	CHECK(bring().enabled);
 	world.opening = "Bo";
 	CHECK(bring().enabled);
