@@ -677,9 +677,32 @@ step_move() {
 	watcher=$(other "$mover")
 	section "move: the $mover's player moves, the $watcher watches"
 	[ "$mover" = vm ] && legs=$MOVE_LEGS_VM || legs=$MOVE_LEGS_HOST
+	to_course "$watcher" "$legs"
 	watch "$watcher"
 	for leg in $legs; do i=$((i + 1)); move_leg "$mover" "$watcher" "$leg" "$mover leg $i"; done
 	unwatch "$watcher"
+}
+# to_course <watcher> <legs>: the watcher walks to the first leg's end when it stands farther than COURSE_NEAR from it.
+# The legs' ends are fixed places (@x,y), so a step run after one that left the players elsewhere had the watcher stand
+# far off the course: rerun000848's engine step began 3000 u east of it (after jobs), and the host's stand-in of the VM
+# was no longer stepped by the engine, nor swung its feet, from some 1100 u off the host on (most likely out of the
+# host's high process list). The engine's movement step runs for the high list's actors only: ProcessLists +77C950
+# (AE ID 41306) runs +789320 (AE ID 41444) for each of them, which runs +67BAC0 (AE ID 37350), which calls the movement
+# step +67C380 (AE ID 37356). Only the watcher walks (the game's own walk, as a player would); the mover starts where it
+# stands, as before.
+COURSE_NEAR=${COURSE_NEAR:-800}
+to_course() {
+	local w=$1 first p tx ty d r
+	first=${2%% *}
+	[[ $first == @* ]] || return 0
+	IFS=, read -r tx ty _ <<<"${first#@}"
+	p=$(pos_of "$w"); [ -n "$p" ] || return 0
+	d=$(dist2 "$p" "$tx $ty 0")
+	is_num "$d" && [ "$d" -gt "$COURSE_NEAR" ] || return 0
+	r=$(dc "$w" "walkto $tx $ty 1.0 90 60")
+	[[ $r == walking* ]] || { echo "     $w does not walk to the course ($d u off): $r"; return 0; }
+	walk_wait "$w" 60
+	echo "     $w walked to the course: it stood $d u off, now $(dist2 "$(pos_of "$w")" "$tx $ty 0") u ($WALK_END)"
 }
 # watch <who>: that player's camera follows its stand-in of the friend (`lookat`, the pad's right stick) until unwatch: the
 # game gives a body out of view no pose (+6B6300), so a stand-in nobody looks at has no legs to judge (stride=unseen)

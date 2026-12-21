@@ -166,6 +166,22 @@ _dm_us() { dm_points "$(_dm_on "$1" "$2")" "us[.](${3:-[a-z]+})"; }
 _dm_up() { dm_rose "$4" "$(_dm_us "$1" "$2" "$3")"; }
 _dm_same() { combat_close "$(_combat_hp "$1" "$2")" "$(_combat_hp "$3" "$4")" "$DAMAGE_TOL"; }
 _dm_player_hp() { local h; h=$(act_own_field "$1" hp); echo "${h%%/*}"; }
+# _dm_snap <who>: that game's damage reply (DM_D) and its player's health (DM_H) read as one: the reply read again after
+# the health until it is the same, at most 4 times. Two reads apart let a blow land between them: rerun000848's
+# target-actor spell check read a loss of 44.2 against 24.7 counted (an NPC the VM ran went on hitting its player, blows
+# of 9.7 to 23.1, one landing between the counts read and the health read), and the fire check 46.0 against 50.7 (a
+# burn's tick between the counts read and the health read before the casts). Call it in this shell, not in $().
+DM_D=""; DM_H=""
+_dm_snap() {
+	local k a b
+	a=$(dc "$1" damage)
+	for ((k = 0; k < 4; k++)); do
+		DM_H=$(_dm_player_hp "$1"); b=$(dc "$1" damage)
+		[ "$a" = "$b" ] && break
+		a=$b
+	done
+	DM_D=$b
+}
 _dm_more() { is_num "$1" && is_num "$2" && [ "$2" -gt "$1" ]; }
 _dm_helped() { field friendsHelped "$(dc "$1" peace)"; }
 _dm_helped_up() { _dm_more "$2" "$(_dm_helped "$1")"; }
@@ -445,7 +461,7 @@ dm_sent() {
 		rig_fault state "$label: the $runner still runs its NPC" "it changed hands (the other player's fight took it over): $(_combat_one "$runner" "$npc" | cut -c1-160)"; return
 	fi
 	s0=$(_dm_ph "$runner" sent); a0=$(_dm_ph "$hitter" applied); n0=$(_dm_ph "$hitter" notTaken); u0=$(_dm_ph "$hitter" dupes)
-	d0=$(dc "$hitter" damage); h0=$(_dm_player_hp "$hitter")
+	_dm_snap "$hitter"; d0=$DM_D; h0=$DM_H
 	# Cast's third parameter (its source: left, right, voice or instant) is not optional: without it the compiler
 	# refuses the command ("Missing parameter Source (Optional)", +347AC0: the name says optional, its flag does not),
 	# as the f8 run's two casts were.
@@ -463,7 +479,7 @@ dm_sent() {
 		fail "$label: the $hitter puts it on its player" "applied $a0 -> $(_dm_ph "$hitter" applied): $(dc "$hitter" playerhits | cut -c1-200)"; return
 	fi
 	expect_eq "$label: heard once (dupes=)" "$(_dm_ph "$hitter" dupes)" "$u0"
-	sleep 2; d1=$(dc "$hitter" damage); h1=$(_dm_player_hp "$hitter")
+	sleep 2; _dm_snap "$hitter"; d1=$DM_D; h1=$DM_H
 	if ! is_num "$h0" || ! is_num "$h1"; then rig_broken game "$label" "no hp= in the $hitter's actions ($h0, $h1)"; return; fi
 	lost=$(dm_less "$h0" "$h1"); read -r counted back <<<"$(dm_counted "$d0" "$d1" "$all")"
 	if dm_near_to "$lost" "$counted" "$DAMAGE_SELF_TOL" && dm_rose 0 "$lost"; then
@@ -475,13 +491,13 @@ dm_sent() {
 
 dm_hurt() {
 	local v=$1 label=$2 dealer=$3 caster=$4 npc=$5 target=$6 from="$3>us[.](effect|lasting)" all="[A-Za-z]+>us[.][a-z]+" friend="standIn>us[.](effect|lasting)" d0 d1 h0 h1 lost counted back i r
-	d0=$(dc "$v" damage); h0=$(_dm_player_hp "$v")
+	_dm_snap "$v"; d0=$DM_D; h0=$DM_H
 	for i in 1 2 3; do
 		r=$(dc "$caster" "console $npc.cast $DAMAGE_FIREBOLT $target instant")
 		[ "$r" = ran ] || { rig_fault input "$label: the cast (console)" "$r"; return; }
 		sleep 3; dm_rose "$(dm_points "$d0" "$from")" "$(dm_points "$(dc "$v" damage)" "$from")" && break
 	done
-	sleep 2; d1=$(dc "$v" damage); h1=$(_dm_player_hp "$v")
+	sleep 2; _dm_snap "$v"; d1=$DM_D; h1=$DM_H
 	if ! is_num "$h0" || ! is_num "$h1"; then rig_broken game "$label" "no hp= in the $v's actions ($h0, $h1)"; return; fi
 	lost=$(dm_less "$h0" "$h1"); read -r counted back <<<"$(dm_counted "$d0" "$d1" "$all")"
 	if ! dm_rose "$(dm_points "$d0" "$from")" "$(dm_points "$d1" "$from")"; then
@@ -879,6 +895,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "hurt: three misses are a WARN" "$(fake_hurt miss)" "WARN "
 	t "hurt: a friend's effect that takes health fails" "$(fake_hurt friend)" "PASS FAIL "
 	t "hurt: a stand-in's blow given back meanwhile is not a loss" "$(fake_hurt back)" "PASS PASS "
+	# _dm_snap: a blow that lands between the counts and the health read is read with both (the counts read again).
+	SN=$d/sn; echo 0 > "$SN"
+	dc() { local c; c=$(cat "$SN")
+		case "$2" in
+			actions) echo 1 > "$SN"; echo "actions hp=375.0/400.0" ;;
+			damage) [ "$c" = 0 ] && echo "runHere>us.blow=1/10.0:stands" || echo "runHere>us.blow=2/35.0:stands" ;; esac; }
+	_dm_snap vm
+	t "snap: a blow between the two reads is read with the health" "$DM_H $(dm_points "$DM_D" "[A-Za-z]+>us[.][a-z]+")" "375.0 35.0"
 	t "points: kept leaves out the blows given back" "$(dm_points "$ALL standIn>us.blow=1/19.6:back" "[A-Za-z]+>us[.][a-z]+" kept)" 43.0
 	t "points: back is the blows given back" "$(dm_points "$ALL standIn>us.blow=1/19.6:back" "[A-Za-z]+>us[.][a-z]+" back)" 19.6
 	t "counted: kept and given back between two replies" "$(dm_counted "$ALL" "$ALL standIn>us.blow=1/19.6:back runHere>us.effect=1/3.0:stands" "[A-Za-z]+>us[.][a-z]+")" "3.0 19.6"

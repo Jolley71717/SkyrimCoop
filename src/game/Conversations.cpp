@@ -646,10 +646,12 @@ namespace Conversations
 			// What the watch starts from, for the log: a greeting never sent (the gate030o VM's of 00013485: no line read in
 			// its talk, none logged) is told from one primed away as the subtitle kept from before (sent only on a begun line).
 			if (++turnsTold <= TALK_TOLD) {
-				logs::info("Talk: the line watch turns to {:08X}: its subtitle now {}, a line begun {}, talking {}", a_who,
+				// high: whether it has the high process data the subtitle is read from (SubtitleOf; none: always blank, rerun000848's
+				// host greeting of 00013485, begun and voiced, never read).
+				logs::info("Talk: the line watch turns to {:08X}: its subtitle now {}, a line begun {}, talking {}, high {}", a_who,
 					SubtitleTime::Blank(text) ? std::string{ "blank" } : std::format("{:08X}", Hash(text)),
 					begun ? std::format("{} ms ago (info {:08X})", std::chrono::duration_cast<std::chrono::milliseconds>(a_now - begun->at).count(), begun->info) : std::string{ "none" },
-					Talking(actor) ? 1 : 0);
+					Talking(actor) ? 1 : 0, actor->GetHighProcess() ? 1 : 0);
 			}
 			if (!SubtitleTime::Blank(text)) {
 				++counts.primed;

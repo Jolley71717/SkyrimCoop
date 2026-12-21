@@ -54,6 +54,7 @@ step_engine() {
 		for mover in vm host; do
 			watcher=$(other "$mover"); i=0
 			[ "$mover" = vm ] && legs=$MOVE_LEGS_VM || legs=$MOVE_LEGS_HOST
+			to_course "$watcher" "$legs"   # the watcher within the engine's high list of the whole course (steps.sh)
 			watch "$watcher"   # a body out of view gets no pose: no legs to judge (as step_move)
 			for leg in $legs; do i=$((i + 1)); engine_leg "$mover" "$watcher" "$leg" "engine $mover leg $i"; done
 			unwatch "$watcher"
@@ -82,5 +83,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "engine_leg: a leg passed over is not judged" "$(engine_leg vm host 0,0,1 leg | grep -c '^\(PASS\|FAIL\)')" 0
 	move_leg() { MOVE_LEG_SKIPPED=0; }
 	t "engine_leg: a leg walked is judged" "$( [ "$(engine_leg vm host 0,0,1 leg | grep -c '^\(PASS\|FAIL\)')" -ge 1 ] && echo judged)" judged
+	# to_course: the watcher far off the first leg's end walks there; near it, or legs of no fixed end, it does not.
+	WALKS=$d/walks; : >"$WALKS"
+	walk_wait() { WALK_END=arrived; }
+	dc() { case $2 in where) echo "pos=($WPOS,-47347,-140)";; walkto*) echo "$2" >>"$WALKS"; echo "walking to";; esac; }
+	WPOS=21300; to_course host "@18300,-47347,1.0 @17290,-47347,1.0" >/dev/null
+	t "to_course: 3000 u off, the watcher walks to the first leg's end" "$(cat "$WALKS")" "walkto 18300 -47347 1.0 90 60"
+	: >"$WALKS"; WPOS=18500; to_course host "@18300,-47347,1.0" >/dev/null
+	t "to_course: 200 u off, no walk" "$(cat "$WALKS")" ""
+	: >"$WALKS"; WPOS=21300; to_course host "0,500,1.0" >/dev/null
+	t "to_course: legs from where the player stands, no walk" "$(cat "$WALKS")" ""
 	rm -rf "$d"; exit $bad
 fi
