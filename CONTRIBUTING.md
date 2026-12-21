@@ -1,6 +1,6 @@
 # Contributing
 
-SkyrimCoop is at its very start: [docs/PLAN.md](docs/PLAN.md) says which phase it is in, and nothing has been run in a game yet. Help is welcome, and the most useful help right now is small and checkable: a build fix, a unit test, a correction to a doc, an engine function found and described.
+SkyrimCoop runs in two games on the test rig, and [docs/PLAN.md](docs/PLAN.md) says which phase it is in. Help is welcome, and the most useful help is small and checkable: a build fix, a unit test, a correction to a doc, an engine function found and described.
 
 Agents working on the project also follow [AGENTS.md](AGENTS.md).
 
@@ -18,7 +18,7 @@ Agents working on the project also follow [AGENTS.md](AGENTS.md).
 | `src/game/` | Everything that reads or changes the game. Today these are stubs behind small interfaces; [docs/PORTING.md](docs/PORTING.md) says what each one has to become. | yes |
 | `lib/commonlibsse-ng` | CommonLibSSE-NG, a git submodule pinned to a commit. | |
 | `dist/` | What goes in the release zip beside the DLL: the ini, the install page, release notes, the texts in every language (`dist/lang`). | |
-| `tools/` | Packaging, promotion, the Steam library check, the git hooks, and the rig scripts of the first test in a game (`tools/rig/`, [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)). | |
+| `tools/` | Packaging, promotion, the Steam library check, the git hooks, the engine-direct lint (`tools/lint-engine-direct.sh`), and the rig scripts (`tools/rig/`, [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)). | |
 | `docs/` | The design, the plan, the porting map, releasing, prior art, getting started. | |
 
 ## Building
@@ -56,14 +56,14 @@ build/windows/x64/releasedbg/SkyrimCoopTests.exe Protocol   # only tests whose n
 ```
 
 - A change to `common/` comes with a test. The tests are plain functions registered with `TEST(...)` in `tests/Test.h`; `tests/ServerFixture.h` runs a whole server and several clients in memory through `tests/FakeTransport.h`.
-- Anything that touches the game (`src/game`, `src/steam`, `src/main.cpp`) can only be tested in a game. Say in the pull request how the change was tested. "Not tested in a game" is a fine answer when it is true, and today it is true of everything.
+- Anything that touches the game (`src/game`, `src/steam`, `src/main.cpp`) can only be tested in a game. Say in the pull request how the change was tested. "Not tested in a game" is a fine answer when it is true.
 - A test that checks behaviour says so in its name, and a check asserts what happened (a value arrived, a count changed), not that a function ran.
 
 ## What GitHub runs
 
 | Workflow | When | What |
 | --- | --- | --- |
-| `tests.yml` | every pull request into `main`; the repository owner's pushes to `main`, and to a branch with no open pull request | Linux: builds the game-free targets with line coverage (`tools/coverage.sh`), runs the unit tests, and puts the coverage in the run's summary and in one comment on the pull request, kept up to date, with the change against `main` |
+| `tests.yml` | every pull request into `main`; the repository owner's pushes to `main`, and to a branch with no open pull request | Linux: builds the game-free targets with line coverage (`tools/coverage.sh`), runs the unit tests, the rig harness self-test and the engine-direct lint (`tools/lint-engine-direct.sh`), and puts the coverage in the run's summary and in one comment on the pull request, kept up to date, with the change against `main` |
 | `build.yml` | the repository owner's pushes to a branch, and by hand | Windows: builds everything, the plugin included, and runs the unit tests |
 | `vet.yml` | by hand, for an outside pull request | reads and builds the pull request's code on a throwaway machine and reports what it found |
 | `review-label.yml`, `vet-label.yml` | pull request events | keep the `reviewed` and `vetted` labels honest: a new commit removes them |
@@ -86,11 +86,34 @@ A pull request from a fork gets the Linux tests, with its coverage in the run's 
 
 `common/Protocol.h` is the wire format. Any change to what goes on the wire (a new message, a field added, a size changed) raises `Protocol::VERSION` in the same change, and comes with a test that writes and reads the message. Two games with different protocol versions refuse each other with a clear message; they never guess.
 
+## Engine work
+
+Code in `src/game` changes a running game, so it follows the game's own code ([AGENTS.md](AGENTS.md), "Engine work", has the full rules):
+
+- Read what the engine does before writing a hook, an engine call, a field write, a graph event or a workaround, and cite its `+RVA` and Address Library ID in the comment and the pull request. The decompiled game text that maintainers read stays on their own PCs; never commit it, paste it or upload it.
+- Change the game's state through the engine's own function, not by writing the field: the function usually does more than the write (a graph variable, a cache, a reservation, a notice). A direct write is right only when no such function exists, when the engine writes that field raw itself, or when the function does something we must not do, and the line says which.
+- A graph event that stands for a state change (sneak, sprint, jump, swim, stagger, bleedout, sit) goes through the engine's action or setter, not a bare `NotifyAnimationGraph`.
+- A hold, retry, re-send or nudge names the upstream cause it covers.
+- Say how [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer) handles the same engine path.
+
+`tools/lint-engine-direct.sh` checks the first rule where a script can: each new direct write in `src/game` (state bits and flags, controller fields, placement outside ActorEngine, `NotifyAnimationGraph` and `SetGraphVariable*`, raw offsets, `*Quick(` calls) needs a tag on that line or the line above:
+
+```
+// engine-direct: <why the engine's function is not called>, +RVA
+```
+
+The pre-commit hook runs it on the staged lines and the Linux tests on the whole tree. The sites older than the check are listed in `tools/engine-direct-baseline.txt`; a change that fixes one runs `tools/lint-engine-direct.sh --update-baseline`. `--report` counts the open ones.
+
 ## Branches and releases
 
 - Work on a branch and open a pull request against `main`. `main` always builds and passes its tests.
-- Every pull request gets a code review at its current head before it merges: a comment that starts "Code review at <sha>" and the `reviewed` label. A new commit removes the label.
-- Releases are made from `main` by the maintainer: a release candidate first, a long two-game test of exactly that build, then the release ([docs/RELEASING.md](docs/RELEASING.md)). Until two games can be run there are no releases.
+- Every pull request gets a code review at its current head before it merges: a comment that starts "Code review at <sha>" and the `reviewed` label. A new commit removes the label. A pull request folded into another branch gets its own review before the fold. The review states:
+  - which engine writes and engine calls it checked against the decompile, each by name and `+RVA` (each new `engine-direct` tag included), or that there are none;
+  - for each state change, whether it goes through the engine's own function or its wrapper, and if not, why not;
+  - for each hold, retry, re-send or nudge, the upstream cause it names;
+  - the F4Multiplayer comparison for each engine path;
+  - what it did not read. That part is unreviewed, and the label waits until it is read.
+- Releases are made from `main` by the maintainer: a release candidate first, the two-game gate (and for a new minor or major version the long two-game test) of exactly that build, then the release ([docs/RELEASING.md](docs/RELEASING.md)).
 
 ## Binaries and new dependencies
 

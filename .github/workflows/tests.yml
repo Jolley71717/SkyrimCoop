@@ -125,6 +125,15 @@ jobs:
         if: success() || failure()
         run: bash tools/rig/selftest.sh
 
+      # AGENTS.md, "Engine work": a direct write to the game's state in src/game (a state bit, a flag, a graph event,
+      # a placement, a raw offset) needs its reason and +RVA on the line, or is listed in tools/engine-direct-baseline.txt.
+      # The whole tree against the baseline, so it needs no history; and the lint's own tests. Seconds; bash, grep, sed.
+      - name: Engine-direct lint
+        if: success() || failure()
+        run: |
+          bash tools/lint-engine-direct.sh --selftest
+          bash tools/lint-engine-direct.sh --all
+
       - name: Summary
         if: always()
         run: |

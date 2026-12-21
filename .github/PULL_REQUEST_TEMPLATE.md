@@ -13,6 +13,15 @@
 - [ ] Two-game test (host and joiner, say which transport and what you did):
 - [ ] Not tested in a game
 
+## Engine work
+
+<!-- Only for changes to src/game. CONTRIBUTING.md, "Engine work". -->
+
+- [ ] Each engine call and state change cites the engine's `+RVA` and ID, read in the game's own code
+- [ ] Each direct write (a state bit, a flag, a graph event, a placement) goes through the engine's own function, or carries `// engine-direct: <why>, +RVA`
+- [ ] Each hold, retry or nudge names the upstream cause it covers
+- [ ] How F4Multiplayer handles the same engine path:
+
 ## Protocol
 
 - [ ] This does not change what goes over the wire

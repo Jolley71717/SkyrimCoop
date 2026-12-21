@@ -8,9 +8,11 @@ and ask.
 
 ### Where the project is
 
-- SkyrimCoop is at its start (docs/PLAN.md, phase 0). The plugin has not been run in a game. Never write, in a commit,
-  a pull request, a doc or a report, that something works in the game unless it was seen there; "unit tests only" and
-  "not tested in a game" are the honest answers today.
+- SkyrimCoop runs in two games on the rig, and releases have shipped (docs/PLAN.md says which phase it is in). Many
+  features are still written but not yet seen in a game: docs/DESIGN.md marks each one "not tested in a game yet"
+  until its rig step passes. Never write, in a commit, a pull request, a doc or a report, that something works in the
+  game unless it was seen there; "unit tests only" and "not tested in a game" are the honest answers when they are
+  true.
 - It is the sister project of [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer), by the same maintainer,
   under the same license. Its code may be carried over (docs/PORTING.md says what has been and what has not).
 
@@ -20,7 +22,9 @@ and ask.
   and tested may be merged without asking the maintainer: keep things moving. Releases still follow the rc-and-soak
   rule below.
 - Every PR gets a code review at its current head before it merges: a PR comment starting "Code review at <sha>" and
-  the `reviewed` label. New commits remove the label (`.github/workflows/review-label.yml`); review again.
+  the `reviewed` label. New commits remove the label (`.github/workflows/review-label.yml`); review again. What the
+  review must say is under "Review" below. A PR folded into another branch (a release branch) gets its own review
+  before the fold.
 - Every outside PR, and every `needs-vetting` PR, merges only with `vetted` at its head and a "Vetted at `<that head>`"
   comment from the label workflow (CONTRIBUTING.md, "Binaries and new dependencies"). Only the "Trusted: report" job's
   summary of a vet counts; the untrusted jobs' summaries can say anything. An outside PR's code is never built or run
@@ -40,9 +44,8 @@ and ask.
 ### Releases (docs/RELEASING.md)
 
 - A GitHub pre-release `vX.Y.Z-rcN` first, then the gate and the soak docs/RELEASING.md sets for that rc's zip (the
-  zip's DLL, not a rebuild), then `tools/promote.ps1 -Rc vX.Y.Z-rcN`. Never publish a release whose rc hasn't soaked.
-  Until the rig can run two games of Skyrim there is no soak, so there are no releases: only pre-releases, marked as
-  untested in a game.
+  zip's DLL, not a rebuild), then `tools/promote.ps1 -Rc vX.Y.Z-rcN`. Never publish a release whose rc hasn't passed
+  what docs/RELEASING.md sets for it (the gate, and the soak for a minor or major version).
 - Release notes go to the maintainer before anything is published. Notes are for players: no issue-tracker ids or
   internal tooling.
 - Nexus uploads only through `gh workflow run nexus-upload.yml -f tag=vX.Y.Z`, never by hand, and only when the
@@ -73,10 +76,10 @@ and ask.
 - Never permanently delete the maintainer's own files outside the repo, and never change system or security settings.
 - Never change the repository's visibility or its settings.
 
-### The test rig (when the rig exists)
+### The test rig
 
-Skyrim is not installed on the rig yet; docs/GETTING-STARTED.md says how the rig the sister project uses (a host PC
-and a virtual machine, each with its own Steam account that owns the game) is meant to be reused. From the day it is:
+The rig is the sister project's: a host PC and a virtual machine, each with its own Steam account that owns the game
+(docs/GETTING-STARTED.md). The scripts are `tools/rig/`.
 
 - One user at a time: take and free the rig's lock. The same machines run the sister project's tests, and the two
   projects never use the rig at once. Back up the ini and session files first and restore them byte for byte after;
@@ -124,6 +127,54 @@ and a virtual machine, each with its own Steam account that owns the game) is me
   its reference is written `RelocationID(0, aeId)` with `// SE: off, <key>` on the line, and the plugin logs it at
   startup. `tests/RuntimeIdTests.cpp` fails the build's tests on any other 0 SE id, or a reference whose line names no
   SE address.
+
+### Engine work
+
+The rule above makes sure a call goes to the right address. These make sure it is the right call.
+
+- Read what the game does in its own code before writing or changing a hook, an engine call, a field write, a graph
+  event, a struct offset or a workaround: the decompiles above, searched with rg in seconds. Cite `+RVA` and the
+  Address Library ID in the comment and the PR (`// SetSwimming +6AE890, ID 37946`). The decompiled text stays on the
+  maintainer's PCs: never in the repository, a PR, an issue or any outside service.
+- Call the engine's own function for a state change, not the field. The engine's function usually does more than the
+  write: SetSneaking +6AEE40 also sets the graph's `iIsInSneak` and the engine then drops the cached movement values
+  (+692580); the AIProcess sit setter +7246A0 also frees the furniture's reservation and marker; TESQuest::SetFailed
+  +3D03D0 also clears kActive and shows the notice. A direct write (an actor-state bit, boolFlags or boolBits, a
+  controller or process field, a form or quest flag, an engine list) is right only when one of these holds, and the
+  line says which:
+  - no such function exists (say where you searched);
+  - the engine writes the field raw itself (cite its `+RVA`);
+  - the function does something we must not do (say what).
+- `tools/lint-engine-direct.sh` flags each new direct write in `src/game` (state bits and flags, controller fields,
+  placement outside ActorEngine, NotifyAnimationGraph and SetGraphVariable*, raw offsets and memcpy into game objects,
+  `*Quick(` calls). One passes only with `// engine-direct: <why>, +RVA` on the line or the line above. The pre-commit
+  hook and the Linux tests run it; the sites older than the check are in `tools/engine-direct-baseline.txt`, and a
+  fix that removes one runs `tools/lint-engine-direct.sh --update-baseline`. Never add a line to the baseline by hand.
+- Action, not event. A graph event or graph variable that stands for an engine state change (sneak, sprint, jump,
+  swim, stagger, bleedout, sit) goes through the engine's action (TESActionData, as `SprintAction` in
+  RemotePlayers.cpp does) or its setter. A bare event is allowed only where the engine itself sends that bare event
+  (cite it).
+- Leaf or wrapper. Before calling an engine function, look at its callers in `refs.tsv`. When the engine always goes
+  through a wrapper that does more (+692580 after a move-state change, SetAltered after a lock change, kWantsDelete
+  after SetDelete), call the wrapper or do the same steps.
+- A workaround is a question. Any hold, nudge, re-send, retry, re-seat, free or "let go after N" names the upstream
+  cause it covers. When the cause is our own direct write, the PR fixes that write or files it on the tracker. A rig
+  PASS gained by a workaround is reported as one.
+- F4 first. For every engine path, say how F4Multiplayer handles the same thing (its docs/DESIGN.md or file:line).
+  Where F4 calls the engine and we don't, say why.
+
+### Review
+
+Every "Code review at <sha>" states, for the diff at that head:
+
+- Which engine writes and engine calls it checked against the decompile, each by name and `+RVA`, or that the diff
+  has none. Each new `engine-direct` tag is one of them: the reviewer reads the engine function it names and says
+  whether its reason holds.
+- For each state change, whether it goes through the engine's own function (or its wrapper), and if not, why not.
+- For each hold, retry, re-send or nudge, the upstream cause it names, and whether that cause is our own bypass.
+- The F4 comparison for each engine path (F4's file:line or design line, not only its feature).
+- What it did not read. A part the review did not read is unreviewed, and the `reviewed` label waits until it is
+  read. "The rig ran it" is not a review of the code.
 
 ### New bugs and requests go on the tracker
 

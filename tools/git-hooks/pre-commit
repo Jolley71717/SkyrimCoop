@@ -1,5 +1,6 @@
 #!/bin/sh
 # Refuses a commit whose author/committer or staged content matches a private pattern.
+# It also runs tools/lint-engine-direct.sh --staged: a new direct write to the game's state in src/game needs its tag.
 # The patterns live outside the repo, one case-insensitive regex per line (your real name, your Windows user name,
 # your machine's name, your email, ...): ~/.skyrimcoop-private-patterns, or the sister project's
 # ~/.f4mp-private-patterns when that is the file you already keep.
@@ -24,6 +25,11 @@ if git diff --cached --diff-filter=ACMR -U0 | grep '^+' | grep -v '^+++' | grep 
 fi
 if git diff --cached --name-only | grep -q -i -E -f "$patterns"; then
 	echo "pre-commit: a staged file name contains a private string" >&2
+	fail=1
+fi
+# New direct writes to the game's state in src/game need their reason and +RVA (tools/lint-engine-direct.sh).
+if [ -f tools/lint-engine-direct.sh ] && ! bash tools/lint-engine-direct.sh --staged; then
+	echo "pre-commit: tools/lint-engine-direct.sh refused the staged changes (above)" >&2
 	fail=1
 fi
 exit $fail
