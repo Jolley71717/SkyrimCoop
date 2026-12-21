@@ -114,7 +114,11 @@ namespace Gait
 		if (swimming != a_was.swimming) {
 			from.sprinting = false;
 		}
-		// Sneaking first (after the water): it changes which walk the engine starts.
+		// A sprint ended before anything else begins: the game's own SprintStop is refused to an actor that sneaks already.
+		if (from.sprinting && !now.sprinting) {
+			step.events.push_back(SPRINT_STOP);
+		}
+		// Then the sneaking: it changes which walk the engine starts.
 		if (now.sneaking != from.sneaking) {
 			step.events.push_back(now.sneaking ? SNEAK_START : SNEAK_STOP);
 		}
@@ -127,8 +131,8 @@ namespace Gait
 		} else if (!now.inAir && from.inAir) {
 			step.events.push_back(a_held || a_air.fall <= HARD ? JUMP_LAND_END : now.moving ? JUMP_LAND_MOVING : JUMP_LAND);
 		}
-		if (now.sprinting != from.sprinting) {
-			step.events.push_back(now.sprinting ? SPRINT_START : SPRINT_STOP);
+		if (now.sprinting && !from.sprinting) {
+			step.events.push_back(SPRINT_START);
 		}
 		step.speed = now.moving ? a_state.speed : 0.0f;
 		step.direction = Protocol::UnpackDirection(a_state.direction);
@@ -176,11 +180,19 @@ namespace Gait
 	enum class Teller : std::uint8_t
 	{
 		kGraph,   // the graph is told
+		kSneak,   // the engine's sneak action and its SetSneaking (MoveActions::Sneak)
+		kSprint,  // the engine's sprint actions (MoveActions::Sprint)
 		kJump,    // the engine's jump
 		kEngine,  // the engine's own movement, when the body falls and lands: nothing to tell
 	};
 	[[nodiscard]] inline Teller TellerOf(std::string_view a_event)
 	{
+		if (a_event == SNEAK_START || a_event == SNEAK_STOP) {
+			return Teller::kSneak;
+		}
+		if (a_event == SPRINT_START || a_event == SPRINT_STOP) {
+			return Teller::kSprint;
+		}
 		if (a_event == JUMP_MOVING || a_event == JUMP_STANDING) {
 			return Teller::kJump;
 		}
@@ -311,10 +323,10 @@ namespace Gait
 
 	// The actor state's movement bits (ActorState::actorState1) of an actor shown doing what a_state says, as a_step
 	// shows it: what the engine's own code reads of it (its sounds, its footsteps, what NPCs make of it). Not its swimming
-	// bit: that is SetSwimming's alone (Water::SwimPlaced), which performs the swim's actions only as it changes it.
+	// bit: that is SetSwimming's alone (Water::SwimPlaced), which performs the swim's actions only as it changes it. Nor its
+	// sneaking bit: that is SetSneaking's (MoveActions::Sneak).
 	struct MoveBits
 	{
-		bool sneaking = false;
 		bool sprinting = false;
 		bool running = false;
 		bool walking = false;
@@ -327,7 +339,6 @@ namespace Gait
 	{
 		const auto& shown = a_step.shown;
 		return {
-			.sneaking = shown.sneaking,
 			.sprinting = shown.sprinting,
 			.running = shown.moving && !shown.sprinting && a_state.speed > RUN_ABOVE,
 			.walking = shown.moving && a_state.speed <= RUN_ABOVE,

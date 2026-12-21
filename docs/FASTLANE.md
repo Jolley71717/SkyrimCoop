@@ -65,6 +65,8 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `heading` | angle z in degrees, rounded |
 | `charState` `wantState` | its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and the one Actor::Update asks for |
 | `airborne` `inJumpState` `fallTime` | in the air or jumping; its graph in a jump; how long it has fallen |
+| `sneaking` `sprinting` | the engine's own answers (its actor state's bits) |
+| `isInSneak` `graphSneaks` | its graph's `iIsInSneak`, which the engine's SetSneaking sets, and its `IsSneaking`, which its sneaking pose sets |
 | `swimming` `inWater` `submerged` `waterZ` `depth` | its swimming bit; in water; how much of it is under; the surface; how deep |
 | `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
@@ -76,7 +78,7 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | Lane | Where to stand | What it checks |
 |---|---|---|
 | `smoke` | anywhere | the bot, the server and the game see each other join and leave; the stand-in drawn |
-| `walk` | outdoors, 2000 units clear north and east (`cow Tamriel -4 -6` is open plain) | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
+| `walk` | outdoors, 2000 units clear north and east (`cow Tamriel -4 -6` is open plain) | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth`; sprinting `sprinting=1`; sneaking `sneaking` `isInSneak` `graphSneaks` 1, and 0 again once its friend gets up |
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `charState` 0, 1, 2, 0 with `driver=engine` all the way (`expect passes`), `inJumpState=0` within 2 s of the landing, `health=100` |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |

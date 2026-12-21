@@ -29,7 +29,6 @@ src/game/MapShare.cpp|engine-list|markers.push_back(id);
 src/game/MapShare.cpp|form-flags|data->flags = static_cast<RE::MapMarkerData::Flag>(after);
 src/game/NpcSync.cpp|actor-state|auto& flags = state->actorState1;
 src/game/NpcSync.cpp|form-flags|state->flags = flags;
-src/game/NpcSync.cpp|graph|const bool ok = a_actor->NotifyAnimationGraph(Name(event));
 src/game/NpcSync.cpp|graph|if (actor->NotifyAnimationGraph(Name("IdleForceDefaultState"))) {
 src/game/NpcSync.cpp|placement|a_actor->SetAngle({ pitch, 0.0f, sample->state.heading });
 src/game/NpcSync.cpp|placement|a_actor->SetPosition({ sample->state.x, sample->state.y, sample->state.z }, true);
@@ -50,8 +49,6 @@ src/game/RemotePlayers.cpp|actor-state|a_actor->GetActorRuntimeData().boolFlags.
 src/game/RemotePlayers.cpp|actor-state|auto& flags = state->actorState1;
 src/game/RemotePlayers.cpp|form-flags|a_form->formFlags = *flags;
 src/game/RemotePlayers.cpp|form-flags|form->formFlags = ThroughSave::Without(form->formFlags);
-src/game/RemotePlayers.cpp|graph|const bool ok = (sprint && SprintAction(a_actor, event == Gait::SPRINT_START)) || a_actor->NotifyAnimationGraph(Name(event));
-src/game/RemotePlayers.cpp|graph|const bool taken = a_actor->NotifyAnimationGraph(Name("JumpLandEnd"));
 src/game/RemotePlayers.cpp|graph|const bool taken = actor->NotifyAnimationGraph(Name(words[2]));
 src/game/RemotePlayers.cpp|placement|a_this->SetPosition({ to.x, to.y, to.z }, true);
 src/game/RemotePlayers.cpp|placement|a_this->data.angle.x = aim;
