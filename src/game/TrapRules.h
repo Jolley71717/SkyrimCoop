@@ -328,11 +328,17 @@ namespace TrapRules
 			if (!was || *was == *side) {
 				return std::nullopt;  // never seen the other way long enough: a load's flicker
 			}
-			if (s.appliedAt && a_now - *s.appliedAt < APPLY_QUIET) {
+			if (s.appliedAt && a_now - *s.appliedAt < APPLY_QUIET && (!s.appliedArmed || *s.appliedArmed == *side)) {
 				++quieted;
 				return std::nullopt;  // ours, made from the session's word
 			}
+			// A change against the word made (a bear trap set open from a friend's word, then snapped by our player's
+			// walk within APPLY_QUIET) is news: the word's making never turns it that way.
+			// One activation makes one change (a bear trap's OnActivate snaps it or sets it open, a gem's takes it): the
+			// change spends the credit, so a later one (our player set it open, then a friend's stand-in walked into it here
+			// within USE_CREDIT) is judged by who was nearer, never credited to that activation.
 			const bool ourUse = s.usedAt && a_now - *s.usedAt < USE_CREDIT;
+			s.usedAt.reset();
 			if (!ourUse && StandInNearer(a_playerDistance, a_standInDistance)) {
 				++standInNearer;
 				return std::nullopt;  // a friend's, told by their game
@@ -358,11 +364,13 @@ namespace TrapRules
 			}
 		}
 
-		// This game made the session's word on a_ref just now.
-		void Applied(std::uint32_t a_ref, Clock::time_point a_now)
+		// This game made the session's word on a_ref just now, toward a_armed (set or spent; none: either way). Within
+		// APPLY_QUIET a change toward that side is the making's, never told; a change against it is.
+		void Applied(std::uint32_t a_ref, Clock::time_point a_now, std::optional<bool> a_armed = std::nullopt)
 		{
 			if (const auto it = seen.find(a_ref); it != seen.end()) {
 				it->second.appliedAt = a_now;
+				it->second.appliedArmed = a_armed;
 			}
 		}
 
@@ -410,6 +418,7 @@ namespace TrapRules
 			Clock::time_point                since{};  // ... since then
 			std::optional<bool>              settled;  // the side it held for SETTLE, until it changes
 			std::optional<Clock::time_point> appliedAt;
+			std::optional<bool>              appliedArmed;  // the side the word made it (none: either)
 			std::optional<Clock::time_point> usedAt;  // our player's last activation of it
 		};
 		std::unordered_map<std::uint32_t, Seen> seen;

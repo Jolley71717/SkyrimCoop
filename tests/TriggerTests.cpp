@@ -55,7 +55,7 @@ TEST("triggers: a stand-in's own trigger events reach a shared trigger's scripts
 	CHECK(!TriggerRules::DropStandInEvent(false, Class::kShared));  // our player's, an NPC's
 	CHECK(!TriggerRules::DropStandInEvent(true, Class::kNoScript));
 	CHECK(!TriggerRules::DropStandInEvent(true, Class::kRuntime));
-	CHECK(!TriggerRules::DropStandInEvent(true, Class::kTrap));
+	CHECK(TriggerRules::DropStandInEvent(true, Class::kTrap));  // a shared trap: the friend's game tells it
 }
 
 TEST("triggers: our player's walks into one trigger are said once in the report gap")

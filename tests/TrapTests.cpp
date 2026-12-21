@@ -507,6 +507,25 @@ TEST("trap rules: a bear trap is told snapped and set again only with our player
 	CHECK(watch.Quieted() == 1);
 	CHECK(!watch.RecentlyApplied(3, T0 + 9s));
 	CHECK(watch.Read(3, k, Look::kArmed, 200.0f, T0 + 12s).has_value());
+
+	// A friend's rearm made here (set open), then our player walks into it within APPLY_QUIET: its snap is against the
+	// word, so it is told; the set open itself is the making's, never told.
+	CHECK(!watch.Read(4, k, Look::kFired, 80.0f, T0));
+	CHECK(!watch.Read(4, k, Look::kFired, 80.0f, T0 + 3s));
+	watch.Applied(4, T0 + 3s, true);
+	CHECK(!watch.Read(4, k, Look::kArmed, 80.0f, T0 + 3s + 250ms));
+	CHECK(watch.Quieted() == 2);
+	const auto walkedIn = watch.Read(4, k, Look::kFired, 60.0f, T0 + 6s);
+	REQUIRE(walkedIn);
+	CHECK(*walkedIn == Trap::kFired);
+	CHECK(watch.Quieted() == 2);
+	// A friend's fire made here: its snap is the making's, quiet; set open again against it within APPLY_QUIET is told.
+	CHECK(!watch.Read(5, k, Look::kArmed, 80.0f, T0));
+	CHECK(!watch.Read(5, k, Look::kArmed, 80.0f, T0 + 3s));
+	watch.Applied(5, T0 + 3s, false);
+	CHECK(!watch.Read(5, k, Look::kFired, 80.0f, T0 + 3s + 250ms));
+	CHECK(watch.Quieted() == 3);
+	CHECK(watch.Read(5, k, Look::kArmed, 80.0f, T0 + 6s).has_value());
 }
 
 TEST("trap rules: a change with a friend's stand-in nearer to the trap than our player is that friend's, told by their game, never here")
@@ -580,9 +599,18 @@ TEST("trap rules: a change with a friend's stand-in nearer to the trap than our 
 	// ... but a change long after our use, the stand-in nearer: theirs again.
 	CHECK(!watch.Read(5, b, Look::kArmed, 95.0f, T0 + 20s, 40.0f));
 	CHECK(watch.StandInsNearer() == 3);
+	// Our player sets a bear trap open (one activation: one change, told), and a friend's stand-in walks into it here
+	// within USE_CREDIT, nearer than our player: the snap is theirs, the open spent the credit.
+	CHECK(!watch.Read(6, b, Look::kFired, 300.0f, T0));
+	CHECK(!watch.Read(6, b, Look::kFired, 300.0f, T0 + 3s));
+	watch.Used(6, T0 + 3s);
+	CHECK(watch.Read(6, b, Look::kArmed, 300.0f, T0 + 4s).has_value());
+	CHECK(!watch.Read(6, b, Look::kArmed, 300.0f, T0 + 7s, 900.0f));
+	CHECK(!watch.Read(6, b, Look::kFired, 58.0f, T0 + 10s, 10.0f));
+	CHECK(watch.StandInsNearer() == 4);
 	// A use of a trap not read here is nothing.
 	watch.Used(99, T0);
-	CHECK(watch.Uses() == 1);
+	CHECK(watch.Uses() == 2);
 }
 
 TEST("trap rules: a trap read once more as it leaves the world is told when that read is news: a magic trap's gem taken")

@@ -387,7 +387,7 @@ namespace Traps
 					++counts.dispatchFailed;
 				}
 			}
-			watch.Applied(word.ref, a_now);
+			watch.Applied(word.ref, a_now, verdict == Verdict::kRearm);
 			++a_entry.attempts;  // checked again after APPLY_QUIET: done when it reads the word's way
 			if (a_entry.attempts > 1 || !a_entry.catchUp || logged++ < MAX_LOGGED) {
 				logs::info("Traps: {:08X} ({}) made {} here: player {} {} it{}", word.ref, KindName(word.kind), TrapRules::VerdictName(verdict), word.playerId,
