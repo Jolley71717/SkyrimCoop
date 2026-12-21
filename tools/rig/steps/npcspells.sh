@@ -332,6 +332,11 @@ ns_casts() {
 		fi
 	fi
 	dc "$m" "console $NS_MLOCAL.stopcombat" >/dev/null
+	dc "$m" "console $NS_MLOCAL.stopcombatalarmonactor" >/dev/null
+	# the fight drew others in (its friends join a fight on it): every NPC either game runs still on a player is stopped,
+	# or one goes on after (8bb77a6 pntt run: 00013491, never named by the rig, beat the host's player down in the inn
+	# during talk, 30 s after this fight)
+	sleep 2; foes_off "$m"; foes_off "$w"
 	if [ "$setav" = 1 ]; then dc "$m" "console $NS_MLOCAL.setav confidence $conf0" >/dev/null; dc "$m" "console $NS_MLOCAL.setav aggression $aggr0" >/dev/null; fi
 	dc "$m" "console player.restoreav health $((NPCSPELLS_HEALTH * 2))" >/dev/null
 	dc "$m" "console player.modav health -$NPCSPELLS_HEALTH" >/dev/null
