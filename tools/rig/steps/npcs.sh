@@ -31,10 +31,10 @@
 #      up) is a FAIL: copies would show the walk and no attack.
 #   6. Summons, both ways: each player in turn learns Conjure Flame Atronach (console addspell, set-up), is given
 #      NPC_MAGICKA magicka and has it filled (console setav and restoreav, set-up: the spell costs 150, a new
-#      character has 100, and a cast it cannot pay for never begins), looks down NPC_LOOK_DOWN short pushes of the right
-#      stick (a target-location spell lands where the crosshair meets the ground) and casts it with the virtual pad (X
-#      readies the hands, the right trigger casts), then looks up as much again; should the pad make no summon, the
-#      console casts it (a HEAL line says so). Conjure Familiar (000640B6, cost 107) made none in the last run from the
+#      character has 100, and a cast it cannot pay for never begins), readies it in the right hand (`actions equip
+#      right`, read back), turns its camera onto the ground a little ahead (`lookat <x y> ground`: a target-location
+#      spell lands where the crosshair meets the ground) and casts it with the virtual pad (X readies the hands, the
+#      right trigger casts); should the pad make no summon, the console casts it (a HEAL line says so) (npcs_conjure). Conjure Familiar (000640B6, cost 107) made none in the last run from the
 #      pad or the console; the Flame Atronach made one from this same console line in the shots step. The caster's game shares it as its spawn (role=run, key <id>:<player>), the other shows a
 #      copy of it (role=copy) within NPC_WAIT; killed with the console, it is taken away there (spawnsTaken= up). The
 #      spell is taken back after.
@@ -69,7 +69,6 @@ NPC_FIGHT_WAIT=${NPC_FIGHT_WAIT:-20}     # s: for a copy to play its fighting ru
 NPC_FIGHT_HEALTH=${NPC_FIGHT_HEALTH:-5000}  # the health a player is given for the fight (taken back after)
 NPC_SPELL=${NPC_SPELL:-000204C3}         # Skyrim.esm's Conjure Flame Atronach (as shots.sh's SHOTS_SUMMON_SPELL)
 NPC_MAGICKA=${NPC_MAGICKA:-1000}         # the caster's magicka for the summon (as actions.sh's ACTIONS_MAGICKA)
-NPC_LOOK_DOWN=${NPC_LOOK_DOWN:-3}        # short pushes down of the right stick before the cast (as many up after)
 NPC_DETOUR=${NPC_DETOUR:-600}            # u: a side-step round what stopped a walk
 # Riverwood's road north towards Whiterun, from the coc marker at about (17225,-47204): x,y points. A first guess, never
 # walked yet: the first rig turn shows whether each point is reached (each leg is said), and new points go here.
@@ -445,47 +444,61 @@ npcs_fight() {
 # npcs_hands_out <who>: that game's player has its hands out (where's flags, kWeaponDrawn 0x04; actions.sh's act_own_drawn)
 npcs_hands_out() { local f; f=$(field flags "$(dc "$1" where)"); [[ $f =~ ^0x[0-9a-fA-F]+$ ]] && [ $(( f & 4 )) -ne 0 ]; }
 
-# npcs_look <who> <-0.5 down|0.5 up>: NPC_LOOK_DOWN short pushes of the right stick that way (drops.sh's look down)
-npcs_look() { local i; for ((i = 0; i < NPC_LOOK_DOWN; i++)); do dc "$1" "pad stick r 0 $2 250" >/dev/null; sleep 0.6; done; }
-
-# npcs_spawn <caster> <watcher>: the caster's player conjures with the pad (the console if the pad makes none); the
-# watcher shows the summon as a copy; killed, it is taken away there
-npcs_spawn() {
-	local caster=$1 watcher=$2 label="npcs: the $1 conjures, the $2 shows the summon" cid taken0 pick key local r
-	section "$label"
-	cid=$(field player "$(dc "$caster" 'session status')")
-	is_num "$cid" || { rig_broken game "$label" "no player id for the $caster"; return; }
-	taken0=$(field spawnsTaken "$(dc "$watcher" npcs)"); is_num "$taken0" || taken0=0
-	[ "$(dc "$caster" "console player.addspell $NPC_SPELL")" = ran ] || { rig_broken input "$label: the spell's set-up" "the $caster's console refused addspell"; return; }
-	say "$label: set-up (console): the $caster's player learns $NPC_SPELL"
+# npcs_conjure <caster> <its player id> <label> <spell>: the caster's player conjures the spell with the virtual pad, the
+# console when the pad makes none (a HEAL line); 0 once its npcs list has a spawn of its player's. The spell is learned,
+# paid for and in the right hand first (set-up). It was readied with `player.equipspell <id> 1`, which the console never
+# compiles (gate030n: "the game refused the command: it did not compile" in both games, every run), so the pad cast
+# whatever the hand held and made nothing, and the console's own cast made none either in 3 of 4 tries: no summon leg
+# had passed since. The hand is given it by the dev channel's equip now (actions.sh's act_equip), read back, and the
+# camera held on the ground a little ahead (shots.sh's sh_look_ground: the summon's spell is a target-location one,
+# launched only at a static, terrain or ground pick, +5CE750, never at an actor), not pushed down by the stick.
+npcs_conjure() {
+	local caster=$1 cid=$2 label=$3 spell=$4 r
+	NPCS_CONJURE_WHY=""
+	[ "$(dc "$caster" "console player.addspell $spell")" = ran ] || { rig_broken input "$label: the spell's set-up" "the $caster's console refused addspell"; return 1; }
 	dc "$caster" "console player.setav magicka $NPC_MAGICKA" >/dev/null
 	dc "$caster" "console player.restoreav magicka $NPC_MAGICKA" >/dev/null
-	say "$label: set-up (console): the $caster's player has $NPC_MAGICKA magicka, filled"
-	dc "$caster" "console player.equipspell $NPC_SPELL 1" >/dev/null
+	say "$label: set-up (console): the $caster's player learns $spell and has $NPC_MAGICKA magicka, filled"
+	r=$(dc "$caster" "actions equip right $spell")
+	if [[ $r == equipped* || $r == asked* ]] && wait_until "$ACTIONS_WAIT" act_own_holds "$caster" right "$spell"; then
+		say "$label: set-up (dev): the $caster's right hand holds $spell"
+	else
+		say "$label: the $caster's right hand holds $(act_own_field "$caster" right), not $spell ($r): the pad's cast is tried anyway"
+	fi
 	# X is a toggle: pressed only when the hands are away (a step before left them out, and X then put them away, so the
-	# trigger only raised them again and nothing was cast in 8 s). The camera's hold on the other player let go first: the
-	# summon's spell is a target-location one, launched only at a static, terrain or ground pick (+5CE750), never at an
-	# actor, and a `lookat` left on pulls the view back up from the stick's pushes down.
-	dc "$caster" "lookat stop" >/dev/null
+	# trigger only raised them again and nothing was cast in 8 s)
 	if npcs_hands_out "$caster"; then
 		say "$label: set-up: the $caster's hands are out already: X not pressed"
 	else
 		dc "$caster" 'pad button x' >/dev/null; sleep 2
 	fi
-	npcs_look "$caster" -0.5
-	dc "$caster" 'pad trigger r 1 2500' >/dev/null; sleep 3; still "$caster"
-	npcs_look "$caster" 0.5
-	if ! wait_until 8 _npcs_spawned "$caster" "$cid"; then
-		healed "$label: the cast" "the pad's cast made no summon in 8 s: the $caster's console casts it (player.cast)"
-		r=$(dc "$caster" "console player.cast $NPC_SPELL player instant")
-		if [ "$r" != ran ]; then   # a cast the console refused makes no summon: nothing to wait for
-			rig_fault input "$label: the summon" "the pad's cast made none and the $caster's console refused its cast: ${r:-no reply}"
-			dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return
-		fi
-		if ! wait_until 8 _npcs_spawned "$caster" "$cid"; then
-			rig_fault state "$label: the summon" "no summon of the $caster's player in its npcs list after the pad's cast and the console's: $(npcs_summon_why "$(dc "$caster" npcs)")"
-			dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return
-		fi
+	sh_look_ground "$caster" down
+	dc "$caster" 'pad trigger r 1 2500' >/dev/null; sleep 3
+	dc "$caster" "lookat stop" >/dev/null; still "$caster"
+	wait_until 8 _npcs_spawned "$caster" "$cid" && return 0
+	healed "$label: the cast" "the pad's cast made no summon in 8 s (${SH_LOOK:-no look}): the $caster's console casts it (player.cast)"
+	r=$(dc "$caster" "console player.cast $spell player instant")
+	if [ "$r" != ran ]; then   # a cast the console refused makes no summon: nothing to wait for
+		NPCS_CONJURE_WHY="the pad's cast made none and the $caster's console refused its cast: ${r:-no reply}"
+		return 1
+	fi
+	wait_until 8 _npcs_spawned "$caster" "$cid" && return 0
+	NPCS_CONJURE_WHY="no summon of the $caster's player in its npcs list after the pad's cast and the console's"
+	return 1
+}
+NPCS_CONJURE_WHY=""
+
+# npcs_spawn <caster> <watcher>: the caster's player conjures (npcs_conjure); the watcher shows the summon as a copy;
+# killed, it is taken away there
+npcs_spawn() {
+	local caster=$1 watcher=$2 label="npcs: the $1 conjures, the $2 shows the summon" cid taken0 pick key local
+	section "$label"
+	cid=$(field player "$(dc "$caster" 'session status')")
+	is_num "$cid" || { rig_broken game "$label" "no player id for the $caster"; return; }
+	taken0=$(field spawnsTaken "$(dc "$watcher" npcs)"); is_num "$taken0" || taken0=0
+	if ! npcs_conjure "$caster" "$cid" "$label" "$NPC_SPELL"; then
+		[ -n "$NPCS_CONJURE_WHY" ] && rig_fault state "$label: the summon" "$NPCS_CONJURE_WHY: $(npcs_summon_why "$(dc "$caster" npcs)")"
+		dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return
 	fi
 	pick=$(npcs_spawn_of "$(_npcs_rows "$caster")" "$cid"); read -r key local <<<"$pick"
 	pass "$label: the $caster's game shares its summon as its spawn" "$key (here $local)"

@@ -593,12 +593,10 @@ shots_npc() {
 		read -r key local _ <<<"$pick"
 		sh_npc_cast "$m" "$w" "$label" "$key" "$local"
 	fi
-	# A summon: a spawn, said under its spawn key.
+	# A summon: a spawn, said under its spawn key. Conjured as npcs.sh's legs do (npcs_conjure: the pad at the ground,
+	# then the console): the console's cast alone made none in the gate030n run's VM leg (made=0).
 	label="shots npc ($m's summon casts, $w watches)"
-	dc "$m" "console player.addspell $SHOTS_SUMMON_SPELL" >/dev/null
-	dc "$m" "console player.cast $SHOTS_SUMMON_SPELL player instant" >/dev/null
-	say "$label: set-up (console): the $m's player conjures $SHOTS_SUMMON_SPELL"
-	if ! wait_until 8 _npcs_spawned "$m" "$mid"; then
+	if ! npcs_conjure "$m" "$mid" "$label" "$SHOTS_SUMMON_SPELL"; then
 		sr=$(dc "$m" npcs); ss=$(dc "$m" "npcs spells")
 		# The made-actor fields (whether the summon was made and judged ours) and the magic the $m refused, not the head
 		# of the line (its refused= counts NPC claims, not magic)
@@ -854,7 +852,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "npc: a hit that takes no health fails" "$(fake_npc_cast harmless)" "FAIL:1 PASS:3 "
 
 	# The NPC legs of one way, faked: a person, a summon and a creature, each cast once; FL_MODE ok, noperson (none to
-	# cast: the rig's), nosummon (the console made none: the rig's), unshown (no copy of the summon), nocreature (none
+	# cast: the rig's), nosummon (neither the pad nor the console made one: the rig's), unshown (no copy of the summon), nocreature (none
 	# near: a WARN)
 	fake_npc_legs() {
 		FL_MODE=$1; FLC=$d/flc.$RANDOM; echo "" > "$FLC"
@@ -872,7 +870,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# heal=2: the watcher's own healing stopped for the casts and given back after
 	t "npc legs: a person, a summon (by its spawn key) and a creature cast" "$(fake_npc_legs ok)" "casts=3 spawn heal=2"
 	t "npc legs: no person is the rig's, the rest goes on" "$(fake_npc_legs noperson)" "RIG:1 casts=2 spawn heal=2"
-	t "npc legs: no summon is the rig's, the rest goes on" "$(fake_npc_legs nosummon)" "RIG:1 casts=2 heal=2"
+	# the pad's cast first, then the console's (a HEAL line), as npcs.sh's legs conjure
+	t "npc legs: no summon is the rig's, the rest goes on" "$(fake_npc_legs nosummon)" "HEAL:1 RIG:1 casts=2 heal=2"
 	t "npc legs: a summon the watcher never shows fails" "$(fake_npc_legs unshown)" "FAIL:1 casts=2 heal=2"
 	t "npc legs: no creature near is a WARN" "$(fake_npc_legs nocreature)" "WARN:1 casts=2 spawn heal=2"
 	t "npc legs: a runner that cannot stand clear of the target: no NPC casts (the rig's)" "$(fake_npc_legs noclear)" "RIG:1 casts=0 heal=0"
