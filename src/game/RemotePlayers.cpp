@@ -12,6 +12,7 @@
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
 #include "game/Gait.h"
+#include "game/EngineDelete.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
 #include "game/Gear.h"
@@ -2173,7 +2174,7 @@ namespace RemotePlayers
 				case Retire::Step::kDelete:
 					PutPresetBack(actor.get());
 					a_grave.copy = nullptr;  // its 3D is gone: the copy may hold another face now
-					actor->SetDelete(true);
+					EngineDelete::Delete(actor.get());
 					a_grave.deleted = true;
 					logs::info("Players: stand-in {:08X} marked for deletion, {} ms and {} ticks after it was disabled", a_grave.id,
 						std::chrono::duration_cast<std::chrono::milliseconds>(*facts.sinceDisabled).count(), facts.ticksSinceDisabled);
