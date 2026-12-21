@@ -2,7 +2,6 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
-#include "game/Console.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "game/RideRules.h"
@@ -84,7 +83,7 @@ namespace Furniture
 		struct Counts
 		{
 			std::uint64_t sent = 0, heard = 0, notBelieved = 0, lacked = 0, taken = 0, scans = 0;
-			std::uint64_t activates = 0, consoles = 0, stands = 0, quicks = 0, frees = 0, releases = 0, handedToUs = 0;
+			std::uint64_t puts = 0, putsTaken = 0, noMarker = 0, stands = 0, quicks = 0, frees = 0, releases = 0, handedToUs = 0;
 		};
 		Counts                     counts;
 		std::atomic<std::uint64_t> eventsKept{ 0 };     // graph events of ours not sent: the engine's furniture play
@@ -114,8 +113,8 @@ namespace Furniture
 
 		// What an actor activating a seat or a mount is like as it does, for the log: how far it is, its graph's jump state
 		// (bInJumpState), its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and its sit
-		// state. A diagnosis of stand-ins never seated by the activate, nothing decided by it.
-		std::string ActivateReadings(RE::Actor* a_actor, const RE::TESObjectREFR* a_target)
+		// state. Said as one is put in furniture, nothing decided by it.
+		std::string PutReadings(RE::Actor* a_actor, const RE::TESObjectREFR* a_target)
 		{
 			bool jumps = false;
 			const bool hasJump = a_actor->GetGraphVariableBool("bInJumpState", jumps);
@@ -203,6 +202,36 @@ namespace Furniture
 		{
 			const auto root = a_ref ? a_ref->Get3D() : nullptr;
 			return root ? RE::BSFurnitureMarkerNode::GetNumFurnitureMarkers(root) : 0;
+		}
+
+		// Whether nobody but a_actor is at that marker, as the engine keeps who is on the reference (ExtraUsedMarkers).
+		bool MarkerFree(RE::TESObjectREFR* a_furniture, std::uint32_t a_marker, const RE::Actor* a_actor)
+		{
+			const auto used = a_furniture->extraList.GetByType<RE::ExtraUsedMarkers>();
+			return !used || std::ranges::none_of(used->usedMarkers, [&](const RE::MarkerUsedData& a_used) {
+				const auto by = a_used.markerID == a_marker ? a_used.actorinMarker.get() : nullptr;
+				return by && by.get() != a_actor;
+			});
+		}
+
+		// A marker of that furniture the actor may use, as the engine's Sit package picks one (+485A50): -1 when none is.
+		std::int32_t FreeMarker(RE::TESObjectREFR* a_furniture, RE::Actor* a_actor)
+		{
+			using Free = std::int32_t (*)(RE::TESObjectREFR*, RE::Actor*, bool);
+			static REL::Relocation<Free> free{ REL::RelocationID(19767, 20162) };  // +2FF700; SE +2A5910
+			return free(a_furniture, a_actor, true);
+		}
+
+		// The actor put in that furniture at that marker now, by the engine's own call: the marker taken for it (+2FF270),
+		// the furniture's action started at its end, the sit state sitting or sleeping (+7246A0) and the actor at the
+		// marker (+6790A0); out again (+6D2A40) if the action is refused. The engine's Sit package started at once does the
+		// same (+485A50). Activating the furniture is the player's way only: TESFurniture::Activate (+26F340, SE +21A4B0)
+		// answers no at once to anyone else, so ActivateRef and the console's activate never sat a stand-in.
+		bool PutIn(RE::Actor* a_actor, RE::TESObjectREFR* a_furniture, std::uint32_t a_marker)
+		{
+			using Put = bool (*)(RE::Actor*, RE::TESObjectREFR*, std::uint32_t);
+			static REL::Relocation<Put> put{ REL::RelocationID(36334, 37324) };  // +678B10; SE +5D5870
+			return put(a_actor, a_furniture, a_marker);
 		}
 
 		// ---- ours ----
@@ -434,16 +463,23 @@ namespace Furniture
 			a_wanted.inOther = facts.inOther;
 			const auto act = a_wanted.seat.Step(facts, a_now);
 			switch (act) {
-			case SitRules::Act::kActivate:
-				++counts.activates;
-				logs::info("Furniture: {} is put in {:08X} ({}): the furniture activated by it ({})", RiderText(a_rider), furniture->GetFormID(), SitRules::KindName(a_wanted.sit.kind),
-					ActivateReadings(actor.get(), furniture.get()));
-				furniture->ActivateRef(actor.get(), 0, nullptr, 1, false);
-				break;
-			case SitRules::Act::kConsole:
-				++counts.consoles;
-				logs::info("Furniture: {} not in {:08X} yet: the console's activate ({})", RiderText(a_rider), furniture->GetFormID(), ActivateReadings(actor.get(), furniture.get()));
-				Console::Run(std::format("{:08X}.activate {:08X}", furniture->GetFormID(), actor->GetFormID()));
+			case SitRules::Act::kPut:
+				{
+					const auto before = PutReadings(actor.get(), furniture.get());
+					const auto said = a_wanted.sit.marker;
+					const auto marker = SitRules::PutMarker(said, Markers(furniture.get()), MarkerFree(furniture.get(), said, actor.get()), FreeMarker(furniture.get(), actor.get()));
+					if (!marker) {
+						++counts.noMarker;
+						logs::info("Furniture: {} not put in {:08X} ({}): no marker of it is free ({})", RiderText(a_rider), furniture->GetFormID(),
+							SitRules::KindName(a_wanted.sit.kind), before);
+						break;
+					}
+					++counts.puts;
+					const bool took = PutIn(actor.get(), furniture.get(), *marker);
+					counts.putsTaken += took ? 1 : 0;
+					logs::info("Furniture: {} is put in {:08X} ({}) at marker {} (said {}): taken={} sitState={} (before: {})", RiderText(a_rider), furniture->GetFormID(),
+						SitRules::KindName(a_wanted.sit.kind), *marker, said, took ? 1 : 0, static_cast<std::uint32_t>(StateOf(actor.get())), before);
+				}
 				break;
 			case SitRules::Act::kStand:
 				++counts.stands;
@@ -964,10 +1000,10 @@ namespace Furniture
 			freesWaiting = freeIds.size();
 		}
 		out += std::format(
-			" | sits sent={} heard={} notBelieved={} lacked={} taken={} scans={} activates={} consoles={} stands={} standsWritten={} standsWaiting={} quicks={} frees={} "
+			" | sits sent={} heard={} notBelieved={} lacked={} taken={} scans={} puts={} putsTaken={} noMarker={} stands={} standsWritten={} standsWaiting={} quicks={} frees={} "
 			"freesWritten={} freesForced={} freesWaiting={} releases={} "
 			"handedToUs={} heldNow={} assistedNow={} assistFrames={} eventsKept={}",
-			counts.sent, counts.heard, counts.notBelieved, counts.lacked, counts.taken, counts.scans, counts.activates, counts.consoles, counts.stands,
+			counts.sent, counts.heard, counts.notBelieved, counts.lacked, counts.taken, counts.scans, counts.puts, counts.putsTaken, counts.noMarker, counts.stands,
 			standsWritten.load(std::memory_order_relaxed), standsWaiting, counts.quicks, counts.frees, freesWritten.load(std::memory_order_relaxed),
 				freesForced.load(std::memory_order_relaxed), freesWaiting, counts.releases, counts.handedToUs, heldNow, assistedNow,
 			assistFrames.load(std::memory_order_relaxed), eventsKept.load(std::memory_order_relaxed));

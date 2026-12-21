@@ -2,8 +2,8 @@
 (***************************************************************************)
 (* One copy's seat (src/game/SitRules.h, SitRules::Seat::Step, run each    *)
 (* tick by Furniture for a stand-in or an NPC copy): put it in the         *)
-(* furniture its runner sits in, in rounds (activate, the console's        *)
-(* activate at 2 s, the round over at 8 s, the next 5 s later, given up    *)
+(* furniture its runner sits in, in rounds (put in by the engine's call,   *)
+(* once more at 2 s, the round over at 8 s, the next 5 s later, given up    *)
 (* after 3), an engine stall getting in (past 6 s) ending its round, and   *)
 (* out of any furniture it should not be in (the engine's getting up, then *)
 (* quick stops, let go of after 2). Time runs in steps of one second (the  *)
@@ -14,7 +14,7 @@
 (* and sits (+7199E0 from +704C70 names it; the play +7246A0), or gets it  *)
 (* up while its runner still sits.                                         *)
 (*                                                                          *)
-(* Checked: the acts the rule asks of the engine (activate, console,       *)
+(* Checked: the acts the rule asks of the engine (put, again,              *)
 (* stand, quick, free) while its runner's sit does not change stay few.    *)
 (***************************************************************************)
 EXTENDS Naturals
@@ -141,9 +141,9 @@ Step(r) ==
                          IF state = "up" \/ r2.givenUp THEN Act(r2, "none")
                          ELSE IF r2.roundAge = None
                          THEN IF r2.nextWait # None /\ r2.nextWait > 0 THEN Act(r2, "none")
-                              ELSE Act([r2 EXCEPT !.roundAge = 0, !.step = 1], "activate")
+                              ELSE Act([r2 EXCEPT !.roundAge = 0, !.step = 1], "put")
                          ELSE IF r2.step = 1 /\ r2.roundAge >= CONSOLE_AFTER
-                         THEN Act([r2 EXCEPT !.step = 2], "console")
+                         THEN Act([r2 EXCEPT !.step = 2], "again")
                          ELSE IF r2.roundAge >= ROUND_LENGTH
                          THEN Act(EndRound(r2), "none")
                          ELSE Act(r2, "none")
@@ -163,7 +163,7 @@ Tick ==
     LET res == Step(Later(s)) IN
     /\ s' = res.s
     /\ acts' = IF res.act = "none" THEN acts ELSE Min(acts + 1, Bound + 1)
-    /\ CASE res.act \in {"activate", "console"} ->
+    /\ CASE res.act \in {"put", "again"} ->
               \* the engine starts getting it in (its AI process names the furniture: +7246A0)
               IF state = "normal" THEN state' = "in" /\ furn' = "wanted" ELSE UNCHANGED <<state, furn>>
          [] res.act = "stand" ->

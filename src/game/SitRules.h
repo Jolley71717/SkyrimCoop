@@ -23,7 +23,7 @@
 //   is of the load order, its base and where it stands always (a runtime one, a bedroll put down, is found by those).
 // - Pick: the furniture here: the reference named when this game has it (and it is of that base), else the nearest of
 //   that base within MATCH_RADIUS of where it stands in the sender's world.
-// - Seat: rounds of ways in (the furniture activated by the actor, the console's activate 2 s later), each waiting for
+// - Seat: rounds of ways in (put in by the engine's own call, once more 2 s later), each waiting for
 //   the actor's and the furniture's 3D; while the engine gets it in, its own update runs for the actor (Assist: a
 //   stand-in's or a copy's AI never runs otherwise, and the engine's sit procedure is the AI's), at most ENTRY_MAX; one
 //   that stalls getting in is taken out (quick) and the rounds go on; 3 rounds 5 s apart, then given up (a round cut
@@ -221,6 +221,19 @@ namespace SitRules
 		return a_oursIsIt && (a_saidMarker == Protocol::NO_MARKER || a_ourMarker == a_saidMarker || a_markers <= 1);
 	}
 
+	// The marker of the furniture to put it at: the one they said, when this game's has it and nobody else is at it here,
+	// else the free one the engine names (+2FF700: -1 when none is). None: it stands by it.
+	[[nodiscard]] constexpr std::optional<std::uint32_t> PutMarker(std::uint8_t a_said, std::uint32_t a_markers, bool a_saidFree, std::int32_t a_engineFree)
+	{
+		if (a_said != Protocol::NO_MARKER && a_said < a_markers && a_saidFree) {
+			return a_said;
+		}
+		if (a_engineFree >= 0) {
+			return static_cast<std::uint32_t>(a_engineFree);
+		}
+		return std::nullopt;
+	}
+
 	// The actor is held (not placed by its friend's or runner's states) within this of the furniture they are in. A long
 	// bench's or a bed's far end is some way off its reference. (Not NEAR: windows.h makes NEAR, near, FAR and far empty.)
 	inline constexpr float HOLD_RADIUS = 256.0f;
@@ -321,8 +334,9 @@ namespace SitRules
 	// A round starts once the actor and the furniture have had their 3D this long (a way in on a skeleton still loading
 	// does not hold).
 	inline constexpr auto READY_AFTER = 1s;
-	// In a round: the console's activate this long after the first try, and the round over this long after it began.
-	inline constexpr auto CONSOLE_AFTER = 2s;
+	// In a round: put in once more this long after the first try (the engine refuses one while an idle of the actor's is
+	// still being taken: +6F2770), and the round over this long after it began.
+	inline constexpr auto AGAIN_AFTER = 2s;
 	inline constexpr auto ROUND_LENGTH = 8s;
 	inline constexpr auto ROUND_GAP = 5s;
 	inline constexpr int  MAX_ROUNDS = 3;
@@ -367,8 +381,7 @@ namespace SitRules
 	enum class Act : std::uint8_t
 	{
 		kNone,
-		kActivate,  // the furniture activated by the actor (TESObjectREFR::ActivateRef)
-		kConsole,   // the console's `<furniture>.activate <actor>`
+		kPut,       // put in it by the engine's own call (+678B10)
 		kStand,     // the engine's own getting up (Actor::StopInteractingQuick(false), animated)
 		kQuick,     // out at once (Actor::StopInteractingQuick)
 		kFree,      // let go of: no longer held, its sit state made normal in its own update, placed where its friend is
@@ -379,10 +392,8 @@ namespace SitRules
 		switch (a_act) {
 		case Act::kNone:
 			return "none";
-		case Act::kActivate:
-			return "activate";
-		case Act::kConsole:
-			return "console";
+		case Act::kPut:
+			return "put";
 		case Act::kStand:
 			return "stand";
 		case Act::kQuick:
@@ -406,7 +417,7 @@ namespace SitRules
 			// Out: it is in other furniture, or in any while none is wanted (its friend got up).
 			if (inOther || (!a_facts.wanted && (occupies || a_facts.state != SitState::kNormal))) {
 				// A round cut short by it being in other furniture counts: one put in the wrong furniture each round
-				// (and let go of from it) is given up after MAX_ROUNDS like any, never activated without end.
+				// (and let go of from it) is given up after MAX_ROUNDS like any, never put in without end.
 				if (a_facts.wanted && roundStart) {
 					++rounds;
 					givenUp = givenUp || rounds >= MAX_ROUNDS;
@@ -502,12 +513,12 @@ namespace SitRules
 				}
 				roundStart = a_now;
 				step = 1;
-				return Tried(Act::kActivate);
+				return Tried(Act::kPut);
 			}
 			const auto in = a_now - *roundStart;
-			if (step == 1 && in >= CONSOLE_AFTER) {
+			if (step == 1 && in >= AGAIN_AFTER) {
 				step = 2;
-				return Tried(Act::kConsole);
+				return Tried(Act::kPut);
 			}
 			if (in >= ROUND_LENGTH) {
 				EndRound(a_now);
