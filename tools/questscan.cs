@@ -1334,22 +1334,22 @@ public static class MoveScan
         return all;
     }
 
-    // src/game/QuestAudit.h (ASCII, CRLF).
+    // src/game/QuestAudit.h (ASCII, LF).
     public static string AuditHeader(List<Audited> a_all)
     {
         var sb = new StringBuilder();
-        sb.Append("#pragma once\r\n\r\n#include \"AuditRule.h\"\r\n\r\n#include <array>\r\n\r\n");
-        sb.Append("// Written by tools/questscan.ps1 -Audit from the game's own files (Skyrim.esm, Update.esm, Dawnguard.esm,\r\n");
-        sb.Append("// HearthFires.esm, Dragonborn.esm and the scripts in Skyrim - Misc.bsa); do not edit by hand, run it again. Every quest\r\n");
-        sb.Append("// of the base game as the game loads it, sorted by form ID: its journal tab, whether it is a radiant job, its stages\r\n");
-        sb.Append("// in STAGE_RULES, and whether a session shares it, with the reason (AuditRule.h). docs/QUEST-AUDIT.md is the same\r\n");
-        sb.Append("// list for reading.\r\n");
-        sb.Append("namespace QuestRules\r\n{\r\n");
-        sb.Append("\tinline constexpr std::array<AuditRow, " + a_all.Count + "> QUEST_AUDIT{ {\r\n");
+        sb.Append("#pragma once\n\n#include \"AuditRule.h\"\n\n#include <array>\n\n");
+        sb.Append("// Written by tools/questscan.ps1 -Audit from the game's own files (Skyrim.esm, Update.esm, Dawnguard.esm,\n");
+        sb.Append("// HearthFires.esm, Dragonborn.esm and the scripts in Skyrim - Misc.bsa); do not edit by hand, run it again. Every quest\n");
+        sb.Append("// of the base game as the game loads it, sorted by form ID: its journal tab, whether it is a radiant job, its stages\n");
+        sb.Append("// in STAGE_RULES, and whether a session shares it, with the reason (AuditRule.h). docs/QUEST-AUDIT.md is the same\n");
+        sb.Append("// list for reading.\n");
+        sb.Append("namespace QuestRules\n{\n");
+        sb.Append("\tinline constexpr std::array<AuditRow, " + a_all.Count + "> QUEST_AUDIT{ {\n");
         foreach (var a in a_all)
-            sb.Append(string.Format("\t\t{{ 0x{0:X8}, \"{1}\", {2}, {3}, {4}, AuditVerdict::{5}, AuditWhy::{6} }},\r\n", a.Quest.Id, a.Quest.Edid, Math.Max(0, a.Quest.Type),
+            sb.Append(string.Format("\t\t{{ 0x{0:X8}, \"{1}\", {2}, {3}, {4}, AuditVerdict::{5}, AuditWhy::{6} }},\n", a.Quest.Id, a.Quest.Edid, Math.Max(0, a.Quest.Type),
                 Game.Radiant(a.Quest) ? "true" : "false", a.Near, a.Verdict, a.Why));
-        sb.Append("\t} };\r\n}\r\n");
+        sb.Append("\t} };\n}\n");
         return sb.ToString();
     }
 
@@ -1368,56 +1368,56 @@ public static class MoveScan
         return "?";
     }
 
-    // docs/QUEST-AUDIT.md: the counts, then every quest with a journal tab, by verdict and tab (CRLF).
+    // docs/QUEST-AUDIT.md: the counts, then every quest with a journal tab, by verdict and tab (LF).
     public static string AuditDoc(List<Audited> a_all)
     {
         var sb = new StringBuilder();
-        sb.Append("# Quest audit\r\n\r\n");
-        sb.Append("Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit by hand, run it again. The code reads the same list (`src/game/QuestAudit.h`): each game checks its records against it at load, and the unit tests check every row against the rules, so nothing here is left unknown. How each kind is shared is in docs/DESIGN.md, \"Quests\". Not tested in a game yet.\r\n\r\n");
-        sb.Append("| Verdict | Why | Quests |\r\n| --- | --- | --- |\r\n");
+        sb.Append("# Quest audit\n\n");
+        sb.Append("Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit by hand, run it again. The code reads the same list (`src/game/QuestAudit.h`): each game checks its records against it at load, and the unit tests check every row against the rules, so nothing here is left unknown. How each kind is shared is in docs/DESIGN.md, \"Quests\". Not tested in a game yet.\n\n");
+        sb.Append("| Verdict | Why | Quests |\n| --- | --- | --- |\n");
         foreach (var g in a_all.GroupBy(a => a.Verdict + "|" + a.Why).OrderBy(g => g.Key))
         {
             var first = g.First();
-            sb.Append(string.Format("| {0} | {1} | {2} |\r\n", Plain(first.Verdict), Plain(first.Why), g.Count()));
+            sb.Append(string.Format("| {0} | {1} | {2} |\n", Plain(first.Verdict), Plain(first.Why), g.Count()));
         }
-        sb.Append(string.Format("| | all | {0} |\r\n", a_all.Count));
+        sb.Append(string.Format("| | all | {0} |\n", a_all.Count));
         foreach (var section in new[] { new[] { "kShared", "Shared" }, new[] { "kLimited", "Shared, with limits" }, new[] { "kNotShared", "Not shared (quests with a journal tab; the game's untyped machinery is only counted above)" } })
         {
             var rows = a_all.Where(a => a.Verdict == section[0] && a.Why != "kUntyped").OrderBy(a => a.Quest.Type).ThenBy(a => a.Quest.Edid, StringComparer.OrdinalIgnoreCase).ToList();
-            sb.Append("\r\n## " + section[1] + "\r\n\r\n");
-            if (rows.Count == 0) { sb.Append("None.\r\n"); continue; }
-            sb.Append("| Quest | Form ID | Tab | Why |\r\n| --- | --- | --- | --- |\r\n");
+            sb.Append("\n## " + section[1] + "\n\n");
+            if (rows.Count == 0) { sb.Append("None.\n"); continue; }
+            sb.Append("| Quest | Form ID | Tab | Why |\n| --- | --- | --- | --- |\n");
             foreach (var a in rows)
-                sb.Append(string.Format("| {0} | {1:X8} | {2} | {3} |\r\n", a.Quest.Edid, a.Quest.Id, TABS[Math.Max(0, Math.Min(11, a.Quest.Type))], WhyText(a)));
+                sb.Append(string.Format("| {0} | {1:X8} | {2} | {3} |\n", a.Quest.Edid, a.Quest.Id, TABS[Math.Max(0, Math.Min(11, a.Quest.Type))], WhyText(a)));
         }
         return sb.ToString();
     }
 
     static string Plain(string a_name) { return a_name.Length > 1 && a_name[0] == 'k' ? char.ToLowerInvariant(a_name[1]) + a_name.Substring(2) : a_name; }
 
-    // src/game/StageRows.h: the rows, each with what was found (ASCII, CRLF).
+    // src/game/StageRows.h: the rows, each with what was found (ASCII, LF).
     public static string Header(string a_data)
     {
         var rows = Rows(a_data);
         var sb = new StringBuilder();
-        sb.Append("#pragma once\r\n\r\n#include \"StageRule.h\"\r\n\r\n#include <array>\r\n\r\n");
-        sb.Append("// Written by tools/questscan.ps1 -Write from the game's own files (Skyrim.esm, Update.esm, Dawnguard.esm,\r\n");
-        sb.Append("// HearthFires.esm, Dragonborn.esm and the scripts in Skyrim - Misc.bsa); do not edit by hand, run it again. Each row is a\r\n");
-        sb.Append("// stage of a quest a session may share whose fragment moves the player, or takes their screen, controls or saving away,\r\n");
-        sb.Append("// itself or through what it calls, sets or starts (tools/questscan.cs, MoveScan): made only with the friend who did it\r\n");
-        sb.Append("// near (StageEffect: what it does, for the log).\r\n");
-        sb.Append("// The comment after each row is the chain the scan followed to it. A row ending in true is its quest's start-up stage:\r\n");
-        sb.Append("// any stage made while the quest is not started starts it and runs that stage too (QuestRules::StageRowHere). Sorted by\r\n");
-        sb.Append("// editor ID (any case), then stage.\r\n");
-        sb.Append("namespace QuestRules\r\n{\r\n");
-        sb.Append("\tinline constexpr std::array<StageRule, " + rows.Count + "> STAGE_RULES{ {\r\n");
+        sb.Append("#pragma once\n\n#include \"StageRule.h\"\n\n#include <array>\n\n");
+        sb.Append("// Written by tools/questscan.ps1 -Write from the game's own files (Skyrim.esm, Update.esm, Dawnguard.esm,\n");
+        sb.Append("// HearthFires.esm, Dragonborn.esm and the scripts in Skyrim - Misc.bsa); do not edit by hand, run it again. Each row is a\n");
+        sb.Append("// stage of a quest a session may share whose fragment moves the player, or takes their screen, controls or saving away,\n");
+        sb.Append("// itself or through what it calls, sets or starts (tools/questscan.cs, MoveScan): made only with the friend who did it\n");
+        sb.Append("// near (StageEffect: what it does, for the log).\n");
+        sb.Append("// The comment after each row is the chain the scan followed to it. A row ending in true is its quest's start-up stage:\n");
+        sb.Append("// any stage made while the quest is not started starts it and runs that stage too (QuestRules::StageRowHere). Sorted by\n");
+        sb.Append("// editor ID (any case), then stage.\n");
+        sb.Append("namespace QuestRules\n{\n");
+        sb.Append("\tinline constexpr std::array<StageRule, " + rows.Count + "> STAGE_RULES{ {\n");
         foreach (var r in rows)
         {
             var why = r.Why.Replace("\r", " ").Replace("\n", " ");
             var startup = r.Quest.Startup().Contains(r.Stage) ? ", true" : "";
-            sb.Append(string.Format("\t\t{{ \"{0}\", {1}, StageVerdict::kMoves, StageEffect::{2}{3} }},  // {4}\r\n", r.Quest.Edid, r.Stage, Effect(r.Why), startup, why));
+            sb.Append(string.Format("\t\t{{ \"{0}\", {1}, StageVerdict::kMoves, StageEffect::{2}{3} }},  // {4}\n", r.Quest.Edid, r.Stage, Effect(r.Why), startup, why));
         }
-        sb.Append("\t} };\r\n}\r\n");
+        sb.Append("\t} };\n}\n");
         return sb.ToString();
     }
 }

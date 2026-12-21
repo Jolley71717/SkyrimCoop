@@ -150,6 +150,9 @@ $menu = Join-Path $stage 'Interface\SkyrimCoop'
 New-Item -ItemType Directory -Force $menu | Out-Null
 Copy-Item (Join-Path $build 'Menu.swf') $menu
 
+# The ini, the texts, the guide and the license, with the line ends the players' zips have always had.
+ConvertTo-PlayerText $stage
+
 # Nothing in the zip may name this PC or its user.
 Assert-LeakScanWorks
 $patterns = @(Get-LeakPatterns)
