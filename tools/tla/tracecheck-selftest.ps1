@@ -6,6 +6,8 @@ $inv = [Globalization.CultureInfo]::InvariantCulture
 $check = Join-Path $PSScriptRoot 'tracecheck.ps1'
 $specs = Join-Path $PSScriptRoot '../../specs/tla'
 $recorded = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/jump_placed.txt')).ProviderPath)
+$swim = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/swim.txt')).ProviderPath)
+$frames = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/jump_placed_frames.txt')).ProviderPath)
 $table = [IO.File]::ReadAllText((Resolve-Path (Join-Path $specs 'BodyTable.tla')).ProviderPath)
 $shell = (Get-Process -Id $PID).Path
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('tracecheck-' + [Guid]::NewGuid().ToString('N'))
@@ -37,6 +39,11 @@ try {
 	$before = @($recorded | Where-Object { $_ -match '^#' -or [string]::CompareOrdinal($_, '04.580') -lt 0 })
 	Test-Trace 'the recording before it: a walk, a real fall and its landing are allowed' $before 0 '^TRACE: ALLOWED samples=31 '
 	Test-Trace 'the recording with the placing let be: the second jump never ends' $recorded 1 'first=08\.534 .*what=jump never ended$' @('-Skip', 'placed on land')
+
+	Test-Trace 'the jump fault sampled each frame: rejected where the lift begins' $frames 1 '^TRACE: REJECT first=02\.575 known=02\.641 line=\d+ what=placed on land$'
+	Test-Trace 'a recorded swim: allowed, every rule judged' $swim 0 '^TRACE: ALLOWED samples=\d+ .*notJudged=none$'
+	Test-Trace 'the same with its swimming bit off (edited)' ($swim -replace 'swimming=1', 'swimming=0') 1 'what=swim state alone$'
+	Test-Trace 'the same with its controller on the ground (edited)' ($swim -replace 'charState=5', 'charState=0' -replace 'driver=placed', 'driver=engine') 1 'what=swim bit alone$'
 
 	Test-Trace 'the engine''s own jump' (New-Samples 1 @("$stand*5", "charState=1 inJumpState=1 $foot driver=engine*1",
 			"charState=2 inJumpState=1 $foot driver=engine*10", "charState=0 inJumpState=1 $foot driver=engine*8", "$stand*5")) 0 'ALLOWED samples=29 .*notJudged=none$'
