@@ -188,6 +188,14 @@ namespace RemotePlayers
 	// given up, how often the water moved it off the height it was shown at (refloats) and the engine's last move of it
 	// (drift).
 	[[nodiscard]] std::string Swim();
+	// The swim starts and stops asked of the engine for a stand-in, and those it did not perform (describe). None for an
+	// actor that is no friend's stand-in.
+	struct SwimAnswers
+	{
+		std::uint64_t taken = 0;
+		std::uint64_t refused = 0;
+	};
+	[[nodiscard]] std::optional<SwimAnswers> SwimAnswersOf(const RE::Actor* a_actor);
 
 	// The co-save record's type: "SKST" (stand-ins).
 	inline constexpr std::uint32_t COSAVE_STANDINS = 0x54534B53;

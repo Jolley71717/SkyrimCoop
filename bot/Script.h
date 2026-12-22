@@ -34,12 +34,23 @@
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
-//   use HEX                uses that mechanism (kActivate)
+//   use HEX [ITEM:COUNT ...]   uses that mechanism (kActivate), lending those items as a player who holds them does
+//   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
+//                          breakaway, bear, soulgem, ring or clawdoor; PHASE fired, disarmed or armed, and for a ring
+//                          its position, 1 to 3
+//   take HEX ITEM COUNT    takes COUNT of ITEM out of that container (kLoot)
+//   put HEX ITEM COUNT     puts them in
+//   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
+//                          is: put it at the furniture's place first (at)
+//   say HEX TEXT...        a line of the NPC the bot talks with (Line kRef; talk HEX first: the session passes no other's)
+//                          (a comma is a blank in a script: --say keeps it)
+//   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
 //   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
 //                                            blockHitStart...); a stagger's size (0 to 2) and way (0 to 1 of a turn)
 //   react HEX EVENT [MAGNITUDE [DIRECTION]]  its blow gave that NPC, which another game runs, a hit reaction (NpcReactions)
 //   knock push|paralysis   it is knocked down where it is (Knocks, the bot's own player)
-//   getup                  ... and gets up again there
+//   getup                  gets up: from the furniture it sits in (Sits), from its knock (Knocks), from both when it is in
+//                          both; in neither it is refused, and the bot's exit code is 6 (Held)
 //   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
 //   help ID                helps that downed player up (HelpUp)
 //   leave                  leaves the session (a goodbye, as a player quitting does)
@@ -58,6 +69,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace BotScript
@@ -97,6 +109,12 @@ namespace BotScript
 		kTalk,
 		kUntalk,
 		kUse,
+		kTrap,
+		kTake,
+		kPut,
+		kSit,
+		kSay,
+		kFailQuest,
 		kAct,
 		kReact,
 		kKnock,
@@ -120,14 +138,40 @@ namespace BotScript
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); act, react: a size is given;
 		                                // knock: a paralysis
 		bool               under = false;  // swim under
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use; hitplayer: the attacker
+		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest; hitplayer: the attacker
 		std::uint32_t      player = 0;  // hitplayer: the victim; help: who is helped
-		std::uint32_t      item = 0;    // hitplayer: the magic item
-		std::uint8_t       index = 0;   // hitplayer: its effect
-		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; down: Protocol::Downed::state
+		std::uint32_t      item = 0;    // hitplayer: the magic item; trap: the trap's base; take, put: the item; sit: the furniture's base record
+		std::uint32_t      count = 0;   // take, put
+		std::uint8_t       index = 0;   // hitplayer: its effect; trap: its kind (Protocol::TrapKind)
+		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
+		std::vector<Protocol::LentItem> lent;  // use
+		std::string        said;        // say: the line
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
 		bool operator==(const Action&) const = default;
+	};
+
+	// What holds the bot's player where it is, and what a getup ends of it: all there is, or nothing, which is a mistake of
+	// the script's (a sit or a knock that was never sent), never a get-up that passes on nothing.
+	class Held
+	{
+	public:
+		struct Up
+		{
+			bool seat = false;
+			bool knock = false;
+
+			[[nodiscard]] bool Refused() const { return !seat && !knock; }
+			bool               operator==(const Up&) const = default;
+		};
+
+		void Sat() { held.seat = true; }
+		void Knocked() { held.knock = true; }
+		void Left() { held = {}; }  // out of the session: nobody there knows of it any more
+		Up   GetUp() { return std::exchange(held, Up{}); }
+
+	private:
+		Up held;
 	};
 
 	struct Parsed
@@ -155,6 +199,40 @@ namespace BotScript
 		}
 
 		inline bool Float(std::string_view a_text, float& a_out) { return Replay::detail::Number(a_text, a_out); }
+
+		// ITEM:COUNT, or ITEM alone for one.
+		inline bool Lent(std::string_view a_text, Protocol::LentItem& a_out)
+		{
+			const auto    at = a_text.find(':');
+			std::uint32_t count = 1;
+			if (!Hex(a_text.substr(0, at), a_out.base) || (at != std::string_view::npos && !Replay::detail::Number(a_text.substr(at + 1), count)) || count == 0 || count > 0xFFFF) {
+				return false;
+			}
+			a_out.count = static_cast<std::uint16_t>(count);
+			return true;
+		}
+
+		inline std::optional<Protocol::TrapKind> TrapKindOf(std::string_view a_text)
+		{
+			using K = Protocol::TrapKind;
+			constexpr std::pair<std::string_view, K> KINDS[] = { { "tripwire", K::kTripwire }, { "hinge", K::kHinge }, { "rockfall", K::kRockfall },
+				{ "breakaway", K::kBreakaway }, { "bear", K::kBearTrap }, { "soulgem", K::kSoulGem }, { "ring", K::kPuzzleRing }, { "clawdoor", K::kPuzzleDoor } };
+			for (const auto& [name, kind] : KINDS) {
+				if (name == a_text) {
+					return kind;
+				}
+			}
+			return std::nullopt;
+		}
+
+		// A trap's phase by its name; a ring's position by its number (0: neither).
+		inline std::uint8_t TrapPhaseOf(Protocol::TrapKind a_kind, std::string_view a_text)
+		{
+			if (a_kind == Protocol::TrapKind::kPuzzleRing) {
+				return a_text.size() == 1 && a_text[0] >= '1' && a_text[0] <= '3' ? static_cast<std::uint8_t>(a_text[0] - '0') : std::uint8_t{ 0 };
+			}
+			return a_text == "fired" ? Protocol::Trap::kFired : a_text == "disarmed" ? Protocol::Trap::kDisarmed : a_text == "armed" ? Protocol::Trap::kArmed : std::uint8_t{ 0 };
+		}
 
 		inline std::optional<bool> OnOff(std::string_view a_text)
 		{
@@ -221,8 +299,8 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value <= 0.0f) {
 				return bad("circle RADIUS (above 0)");
 			}
-		} else if (verb == "stand" || verb == "dismount" || verb == "leave" || verb == "rejoin" || verb == "quit") {
-			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
+		} else if (verb == "stand" || verb == "dismount" || verb == "getup" || verb == "leave" || verb == "rejoin" || verb == "quit") {
+			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "getup" ? Verb::kGetUp : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
 			if (n != 0) {
 				return bad(std::string(verb));
 			}
@@ -274,10 +352,43 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 10000.0f) {
 				return bad("depth D (0 to 10000)");
 			}
-		} else if (verb == "mount" || verb == "release" || verb == "talk" || verb == "untalk" || verb == "use") {
-			a.verb = verb == "mount" ? Verb::kMount : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : verb == "untalk" ? Verb::kUntalk : Verb::kUse;
+		} else if (verb == "mount" || verb == "release" || verb == "talk" || verb == "untalk" || verb == "failquest") {
+			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "mount" ? Verb::kMount : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
+			}
+		} else if (verb == "use") {
+			a.verb = Verb::kUse;
+			bool ok = n >= 1 && n <= 1 + Protocol::MAX_LENT && Hex(a_words[1], a.ref);
+			for (std::size_t i = 2; ok && i < a_words.size(); ++i) {
+				ok = Lent(a_words[i], a.lent.emplace_back());
+			}
+			if (!ok) {
+				return bad("use HEX [ITEM:COUNT ...]");
+			}
+		} else if (verb == "trap") {
+			a.verb = Verb::kTrap;
+			const auto kind = n == 4 ? TrapKindOf(a_words[3]) : std::nullopt;
+			if (!kind || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Protocol::TrapWordFits(*kind, TrapPhaseOf(*kind, a_words[4]))) {
+				return bad("trap HEX BASE tripwire|hinge|rockfall|breakaway|bear|soulgem|ring|clawdoor fired|disarmed|armed (a ring: 1|2|3)");
+			}
+			a.index = static_cast<std::uint8_t>(*kind);
+			a.flags = TrapPhaseOf(*kind, a_words[4]);
+		} else if (verb == "take" || verb == "put") {
+			a.verb = verb == "take" ? Verb::kTake : Verb::kPut;
+			if (n != 3 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 || a.count > Protocol::MAX_LOOT_COUNT) {
+				return bad(std::format("{} HEX ITEM COUNT", verb));
+			}
+		} else if (verb == "sit") {
+			a.verb = Verb::kSit;
+			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
+				return bad("sit HEX BASE");
+			}
+		} else if (verb == "say") {
+			a.verb = Verb::kSay;
+			a.said = Join(a_words, 2);
+			if (n < 2 || !Hex(a_words[1], a.ref) || a.said.size() > Protocol::MAX_LINE_TEXT) {
+				return bad("say HEX TEXT");
 			}
 		} else if (verb == "claim") {
 			a.verb = Verb::kClaim;
@@ -333,11 +444,6 @@ namespace BotScript
 				return bad("knock push|paralysis");
 			}
 			a.on = a_words[1] == "paralysis";
-		} else if (verb == "getup") {
-			a.verb = Verb::kGetUp;
-			if (n != 0) {
-				return bad("getup");
-			}
 		} else if (verb == "down") {
 			a.verb = Verb::kDown;
 			const auto what = n == 1 ? a_words[1] : std::string_view{};
@@ -436,8 +542,10 @@ namespace BotScript
 	//   --at X,Y,Z  --goto X,Y,Z  --path X,Y,Z;X,Y,Z...  --loop X,Y,Z;X,Y,Z...  --run 1  --sneak 1  --sprint 1  --draw 1
 	//   --jump-every SECONDS  --jump-at SECONDS  --swim on|under  --depth D  --mount HEX  --dismount-at SECONDS
 	//   --hit-npc HEX:POINTS[:power|sneak|bash|spell...]  --hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]
-	//   --claim HEX[:have|fight|follower]  --release HEX:SECONDS  --talk HEX  --use HEX  --leave-at SECONDS
-	//   --rejoin-at SECONDS
+	//   --claim HEX[:have|fight|follower]  --release HEX:SECONDS  --talk HEX  --leave-at SECONDS
+	//   --rejoin-at SECONDS  --use HEX[:SECONDS[:ITEM[:COUNT]]]  --trap HEX:BASE:KIND:PHASE[:SECONDS]
+	//   --take HEX:ITEM:COUNT[:SECONDS]  --put HEX:ITEM:COUNT[:SECONDS]
+	//   --sit HEX:BASE  --getup-at SECONDS  --say HEX:SECONDS:TEXT  --fail-quest HEX:SECONDS
 	//   --do SECONDS:VERB[:WORD...][;SECONDS:VERB...]   any lines of a script, ':' for a blank and ';' for a new line
 	inline FlagResult FromFlag(std::string_view a_key, std::string_view a_value, std::vector<Action>& a_out)
 	{
@@ -536,7 +644,36 @@ namespace BotScript
 		} else if (a_key == "--talk") {
 			return add({ "talk", a_value });
 		} else if (a_key == "--use") {
-			return add({ "use", a_value });
+			const auto f = split(a_value, ':');
+			const auto ms = f.size() > 1 ? seconds(f[1]) : std::optional<std::uint32_t>{ 0 };
+			if (!ms || f.size() > 4) {
+				return FlagResult::kBad;
+			}
+			const auto lent = f.size() > 2 ? std::format("{}{}{}", f[2], f.size() > 3 ? ":" : "", f.size() > 3 ? f[3] : std::string_view{}) : std::string{};
+			return lent.empty() ? add({ "use", f[0] }, *ms) : add({ "use", f[0], lent }, *ms);
+		} else if (a_key == "--trap" || a_key == "--take" || a_key == "--put") {
+			// The verb's words, then the time it is said at (none: at once).
+			detail::Words     words{ a_key.substr(2) };
+			const std::size_t takes = a_key == "--trap" ? 4 : 3;
+			auto              f = split(a_value, ':');
+			const auto        ms = f.size() == takes + 1 ? seconds(f.back()) : std::optional<std::uint32_t>{ 0 };
+			if (!ms || f.size() < takes || f.size() > takes + 1) {
+				return FlagResult::kBad;
+			}
+			words.insert(words.end(), f.begin(), f.begin() + static_cast<std::ptrdiff_t>(takes));
+			return add(words, *ms);
+		} else if (a_key == "--sit") {
+			return fields("sit");
+		} else if (a_key == "--getup-at") {
+			return at("getup");
+		} else if (a_key == "--say") {
+			const auto f = split(a_value, ':');
+			const auto ms = f.size() == 3 ? seconds(f[1]) : std::nullopt;
+			return ms ? add({ "say", f[0], f[2] }, *ms) : FlagResult::kBad;
+		} else if (a_key == "--fail-quest") {
+			const auto f = split(a_value, ':');
+			const auto ms = f.size() == 2 ? seconds(f[1]) : std::nullopt;
+			return ms ? add({ "failquest", f[0] }, *ms) : FlagResult::kBad;
 		} else if (a_key == "--leave-at") {
 			return at("leave");
 		} else if (a_key == "--rejoin-at") {

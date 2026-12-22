@@ -21,7 +21,8 @@
 // - A reference keeps the kind it was first reported with: a report of another kind is the same (two games that read one
 //   reference's scripts differently: the first said is kept).
 // - Nobody is sent their own: their world spent the trap itself, and a save of theirs from before has it armed, theirs to
-//   set off again (as with what a player takes: the sister project's lesson).
+//   set off again (as with what a player takes: the sister project's lesson). A claw door's puzzle is the exception: a
+//   ring a player turned, then a friend turned on, has one position, so a load asks for its own words on it too.
 class TrapBook
 {
 public:
@@ -66,13 +67,13 @@ public:
 		return Take::kNews;
 	}
 
-	// Every kept entry not a_playerId's own, in the order the session took them.
+	// Every kept entry not a_playerId's own (a puzzle's: their own too), in the order the session took them.
 	[[nodiscard]] std::vector<Protocol::Trap> For(std::uint32_t a_playerId) const
 	{
 		std::vector<const Kept*> ordered;
 		ordered.reserve(known.size());
 		for (const auto& [ref, kept] : known) {
-			if (kept.entry.playerId != a_playerId) {
+			if (kept.entry.playerId != a_playerId || Protocol::TrapIsPuzzle(kept.entry.kind)) {
 				ordered.push_back(&kept);
 			}
 		}

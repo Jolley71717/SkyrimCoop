@@ -14,7 +14,9 @@
 (*   high       nothing under it (the controller's support flag is off)    *)
 (*   bit, swam  the swimming bit; the swim start action performed, which   *)
 (*              SetSwimming +6AE890 does only when it changes the bit      *)
-(*   seat, on   its sit state, and what it is getting on, in or off        *)
+(*   seat, on   its sit state, and what it is getting on, in or off. A     *)
+(*              horse is asked for (wants, in, sat: the engine's own way); *)
+(*              a chair we put it in at once (Put, +678B10)                *)
 (*   held       its furniture's reservation, let go of by the process's    *)
 (*              own setter only (+7246A0 to 0, through +736480)            *)
 (* Ours: driver (who moved it last), shown (this jump asked already),      *)
@@ -27,7 +29,7 @@
 EXTENDS Naturals, BodyTable
 
 CONSTANTS
-    Old,         \* a subset of {"placeair", "noland", "swimbit", "askanyway", "cellmove", "rawfree"}
+    Old,         \* a subset of {"placeair", "noland", "swimbit", "askanyway", "cellmove", "rawfree", "wantstays", "quickride"}
     MaxChanges,  \* the friend's changes, and ledges walked off, in a run
     MaxRemakes,  \* times the copy is made again (a rejoin, a save) or its friend leaves
     MaxTries     \* the seat rules' rounds (RideRules::MAX_ROUNDS, SitRules::MAX_ROUNDS)
@@ -50,7 +52,7 @@ budget == <<changes, remakes>>
 
 BodyRec == [ctl : {"ground", "jump", "air", "swim"}, want : {"none", "ground", "jump", "swim"},
             graph : {"walk", "jump", "land"}, high : BOOLEAN, bit : BOOLEAN, swam : BOOLEAN,
-            seat : {"none", "in", "sat", "up"}, on : {"none", "horse", "chair"}, held : BOOLEAN,
+            seat : {"none", "wants", "in", "sat", "up"}, on : {"none", "horse", "chair"}, held : BOOLEAN,
             driver : {"engine", "placed", "none"}]
 
 TypeOK ==
@@ -149,15 +151,24 @@ Free ==
 (* is in a jump is taken, marked getting on, and never gets there.                                                       *)
 Wrong(x) == (IF x.ctl = "air" THEN {"air"} ELSE {}) \cup (IF x.graph # "walk" THEN {"jump"} ELSE {})
 Settled(x) == x.ctl = "ground" /\ ~x.high /\ x.graph = "walk" /\ ~x.bit /\ x.want = "none"
+Tried(books) == [books EXCEPT !.tries = IF books.tries < MaxTries THEN books.tries + 1 ELSE books.tries,
+                              !.gaveUp = books.tries + 1 >= MaxTries]
+Shown == [o EXCEPT !.shown = m = "jump" /\ o.shown]
+Mount == [b EXCEPT !.seat = "wants", !.on = "horse", !.driver = "none"]
+(* +678B10: the chair's marker taken, its action started at its end, the sit state sat and the body at the marker, all  *)
+(* in the call; or the action is refused (+6F2770) and it is out again (+6D2A40), nothing held: a round gone.           *)
+Put == [b EXCEPT !.seat = "sat", !.on = "chair", !.held = TRUE, !.high = FALSE, !.driver = "none"]
+PutNow == turn = "ours" /\ turn' = "engine" /\ b.seat = "none" /\ b' = Put
 Board ==
     LET x == Land(Swim(b)) IN
-    /\ IF Settled(b) \/ "askanyway" \in Old
-       THEN /\ bad' = bad \cup Wrong(b)
-            /\ b' = IF b.ctl = "air" THEN [x EXCEPT !.driver = "none"]
-                    ELSE [b EXCEPT !.seat = "in", !.on = IF w = "ride" THEN "horse" ELSE "chair", !.held = w = "sit",
-                                   !.driver = "none"]
-       ELSE b' = [x EXCEPT !.driver = "none"] /\ UNCHANGED bad
-    /\ o' = [o EXCEPT !.shown = m = "jump" /\ o.shown]
+    IF Settled(b) \/ "askanyway" \in Old
+    THEN /\ bad' = bad \cup Wrong(b)
+         /\ IF b.ctl = "air" THEN b' = [x EXCEPT !.driver = "none"] /\ o' = Shown
+            ELSE IF w = "sit" THEN \/ b' = Put /\ o' = Shown
+                                   \/ b' = [b EXCEPT !.driver = "none"] /\ o' = Tried(Shown)
+            \* old "quickride": put in the saddle at once, past the engine's own getting on
+            ELSE b' = (IF "quickride" \in Old THEN [Mount EXCEPT !.seat = "sat", !.high = FALSE] ELSE Mount) /\ o' = Shown
+    ELSE b' = [x EXCEPT !.driver = "none"] /\ o' = Shown /\ UNCHANGED bad
 
 (* In a seat: carried. Off it when its friend is: Actor::Dismount +6AC260 (refused getting on or off, and in a jump),  *)
 (* or getting up +6D2A40(actor, 0).                                                                                     *)
@@ -175,12 +186,12 @@ Ours ==
        ELSE Free /\ UNCHANGED bad
     /\ UNCHANGED <<friend, heard, here, frames, budget>>
 
-(* Its round is over with it still getting in (ENTRY_MAX, ROUND_LENGTH): out at once, and given up after MaxTries. The  *)
+(* Its round is over with it not in yet (ENTRY_MAX, ROUND_LENGTH): out at once, and given up after MaxTries. The        *)
 (* reservation goes with it through +7246A0; old "rawfree": the sit state's bits set to 0 by hand, the seat still held. *)
 RoundOver ==
-    /\ here /\ b.seat = "in"
+    /\ here /\ b.seat \in {"wants", "in"}
     /\ b' = [b EXCEPT !.seat = "none", !.on = "none", !.held = b.held /\ "rawfree" \in Old]
-    /\ o' = [o EXCEPT !.tries = IF o.tries < MaxTries THEN o.tries + 1 ELSE o.tries, !.gaveUp = o.tries + 1 >= MaxTries]
+    /\ o' = Tried(o)
     /\ UNCHANGED <<friend, heard, here, turn, frames, bad, budget>>
 
 (* ---- the engine's turn ---- *)
@@ -209,6 +220,11 @@ ReachesGround ==    \* a fall ends: something is under it
 LandingEnds ==      \* the graph's landing plays out and leaves the jump
     /\ here /\ b.graph = "land"
     /\ b' = [b EXCEPT !.graph = "walk"]
+    /\ UNCHANGED <<friend, heard, o, here, turn, frames, bad, budget>>
+
+StartsIn ==         \* the graph takes the action; old "wantstays": it never does, and no limit of the engine's ends that
+    /\ here /\ b.seat = "wants" /\ b.graph = "walk" /\ "wantstays" \notin Old
+    /\ b' = [b EXCEPT !.seat = "in"]
     /\ UNCHANGED <<friend, heard, o, here, turn, frames, bad, budget>>
 
 GetsIn ==           \* the getting on or in is the graph's own: one in a jump turns it away
@@ -253,13 +269,13 @@ Leave ==
 Next ==
     \/ FriendMoves \/ FriendLands \/ FriendSeats \/ HearMotion \/ HearSeat
     \/ Ours \/ RoundOver \/ Engine
-    \/ ReachesGround \/ LandingEnds \/ GetsIn \/ GetsUp \/ Ledge \/ CellMoves
+    \/ ReachesGround \/ LandingEnds \/ StartsIn \/ GetsIn \/ GetsUp \/ Ledge \/ CellMoves
     \/ Remake \/ Leave
 
 Fair ==
     /\ WF_vars(FriendLands) /\ WF_vars(HearMotion) /\ WF_vars(HearSeat)
     /\ WF_vars(Ours) /\ WF_vars(Engine)
-    /\ WF_vars(ReachesGround) /\ WF_vars(LandingEnds) /\ WF_vars(GetsIn) /\ WF_vars(GetsUp)
+    /\ WF_vars(ReachesGround) /\ WF_vars(LandingEnds) /\ WF_vars(StartsIn) /\ WF_vars(GetsIn) /\ WF_vars(GetsUp)
 
 Spec == Init /\ [][Next]_vars /\ Fair
 
@@ -275,20 +291,22 @@ NotAskedInJump == "jump" \notin bad
 (* A seat no copy is in is free. *)
 LeftSeatIsFree == b.held => (here /\ b.seat # "none")
 
-(* Every step of the controller and of the sit state is a row of the table. *)
+(* Every step of the controller and of the sit state is a row of the table, PutSteps' only where we put it in a seat. *)
 Steps(set, from, to) == from = to \/ \E r \in set : r[1] = from /\ r[2] = to
 StepsAreTheTables ==
-    [][remakes' # remakes \/ (Steps(CtlSteps, b.ctl, b'.ctl) /\ Steps(SeatSteps, b.seat, b'.seat))]_vars
+    [][remakes' # remakes \/ (Steps(CtlSteps, b.ctl, b'.ctl) /\ (Steps(SeatSteps, b.seat, b'.seat)
+                                                                  \/ (PutNow /\ Steps(PutSteps, b.seat, b'.seat))))]_vars
 
 (* A rider in the saddle leaves it only by getting off, which is asked only once its friend is heard off. *)
 RideEndsByGettingOff ==
     [][(remakes' = remakes /\ b.on = "horse" /\ b.seat = "sat") => b'.seat \in {"sat", "up"}]_vars
 
-(* What the table lets hold for a moment only does end: a jump, a swim bit without the swim, a getting in or up. *)
+(* What the table lets hold for a moment only does end: a jump, a swim bit without the swim, a wanting, a getting in or up. *)
 Ends(name) == In(name) ~> ~In(name)
 LimitsEnd == \A name \in LongNames : Ends(name)
 JumpEnds == Ends("jump never ended")
 SwimIsTheEngines == Ends("swim bit alone")
+WantingEnds == Ends("wanting a seat never ended")
 
 (* A mount or a sit is done, given up, or no longer wanted. *)
 SeatIsDoneOrGivenUp ==

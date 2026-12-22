@@ -20,6 +20,8 @@
 //                 [--hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]]  (an NPC the bot runs puts that effect on the player)
 //                 [--claim HEX[:have|fight|follower]] [--release HEX:SECONDS]  (runs that NPC; hands it over at SECONDS)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
+//                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
+//                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]
 //                 [--do SECONDS:VERB[:WORD...][;SECONDS:VERB...]]  (any lines of a script: a stagger, a knock, a down...)
 //
 //   Recorded movement (bot/Replay.h):
@@ -30,7 +32,7 @@
 // It prints who joins and leaves, each action as it does it ("do <line>"), the answers it gets to them (owners of the
 // NPCs it names, talk holders, hit verdicts, rides) and, at the end, how many states of other players it heard.
 // Exit codes: 0 ok, 1 no network, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
-// before --seconds ran out.
+// before --seconds ran out, 6 an action of the script was refused (a getup with nothing to get up from).
 
 #include "Motion.h"
 #include "Net.h"
@@ -115,6 +117,12 @@ namespace
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
+		case V::kTrap:
+		case V::kTake:
+		case V::kPut:
+		case V::kSit:
+		case V::kSay:
+		case V::kFailQuest:
 		case V::kAct:
 		case V::kReact:
 		case V::kKnock:
@@ -288,9 +296,13 @@ int main(int argc, char* argv[])
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
+	BotScript::Held                  held;         // the furniture it sits in, the knock it lies in
+	Protocol::KnockKind              knockKind = Protocol::KnockKind::kPush;
+	bool                             refused = false;  // an action was: exit code 6
+	std::uint32_t                    lineSeq = 0;  // Line::seq
 	std::set<std::uint32_t>          talking;
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
-	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0;
+	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
 	// --record
@@ -303,6 +315,12 @@ int main(int argc, char* argv[])
 		return scriptFrom ? std::chrono::duration<double>(a_now - *scriptFrom).count() : 0.0;
 	};
 	const auto key = [](std::uint32_t a_ref) { return Protocol::NpcKey{ a_ref, 0 }; };
+
+	const auto sendKnock = [&](Protocol::KnockPhase a_phase, Protocol::KnockKind a_kind, Clock::time_point a_now) {
+		Protocol::Knocks knocks;
+		knocks.knocks.push_back({ .actor = { .player = playerId }, .sentMs = Protocol::SentMs(a_now), .phase = a_phase, .kind = a_kind, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z });
+		Net::Send(peer, Protocol::Encode(knocks), true);
+	};
 
 	// One action, now. False: not yet (it needs the session, and the bot is not in it).
 	const auto perform = [&](const BotScript::Action& a_action, Clock::time_point a_now) -> bool {
@@ -414,7 +432,68 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::Talk{ a_action.ref, false }), true);
 			break;
 		case V::kUse:
-			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .lent = a_action.lent }), true);
+			break;
+		case V::kTrap:
+			{
+				Protocol::TrapBatch batch;
+				batch.entries.push_back({ .ref = a_action.ref, .base = a_action.item, .kind = static_cast<Protocol::TrapKind>(a_action.index), .phase = a_action.flags });
+				Net::Send(peer, Protocol::Encode(batch), true);
+			}
+			break;
+		case V::kTake:
+		case V::kPut:
+			{
+				Protocol::LootEntry move;
+				move.tag = ++lootTag;
+				move.kind = a_action.verb == V::kTake ? Protocol::LootEntry::kTake : Protocol::LootEntry::kPut;
+				move.holderId = a_action.ref;
+				move.itemId = a_action.item;
+				move.count = a_action.count;
+				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
+					Net::Send(peer, packet, true);
+				}
+			}
+			break;
+		case V::kSit:
+			{
+				Protocol::Sits sits;
+				sits.sits.push_back({ .player = playerId, .rider = {}, .furniture = a_action.ref, .base = a_action.item, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z, .on = true });
+				Net::Send(peer, Protocol::Encode(sits), true);
+				held.Sat();
+			}
+			break;
+		case V::kGetUp:
+			{
+				const auto up = held.GetUp();
+				if (up.Refused()) {
+					std::cout << "error: getup refused: it neither sits nor lies knocked down" << std::endl;
+					refused = true;
+				}
+				if (up.seat) {
+					// An end names its player only.
+					Protocol::Sits sits;
+					sits.sits.push_back({ .player = playerId, .on = false });
+					Net::Send(peer, Protocol::Encode(sits), true);
+				}
+				if (up.knock) {
+					sendKnock(Protocol::KnockPhase::kUp, knockKind, a_now);
+				}
+			}
+			break;
+		case V::kSay:
+			{
+				Protocol::Line line;
+				line.speaker = a_action.ref;
+				line.seq = ++lineSeq;
+				line.text = a_action.said;
+				Net::Send(peer, Protocol::Encode(line), true);
+			}
+			break;
+		case V::kFailQuest:
+			for (const auto& packet : Protocol::Batches({ { a_action.ref, Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
+				Net::Send(peer, packet, true);
+			}
 			break;
 		case V::kAct:
 		case V::kReact:
@@ -438,18 +517,9 @@ int main(int argc, char* argv[])
 			}
 			break;
 		case V::kKnock:
-		case V::kGetUp:
-			{
-				Protocol::Knocks knocks;
-				knocks.knocks.push_back({ .actor = { .player = playerId },
-					.sentMs = Protocol::SentMs(a_now),
-					.phase = a_action.verb == V::kKnock ? Protocol::KnockPhase::kDown : Protocol::KnockPhase::kUp,
-					.kind = a_action.on ? Protocol::KnockKind::kParalysis : Protocol::KnockKind::kPush,
-					.x = walker.at.x,
-					.y = walker.at.y,
-					.z = walker.at.z });
-				Net::Send(peer, Protocol::Encode(knocks), true);
-			}
+			knockKind = a_action.on ? Protocol::KnockKind::kParalysis : Protocol::KnockKind::kPush;
+			sendKnock(Protocol::KnockPhase::kDown, knockKind, a_now);
+			held.Knocked();
 			break;
 		case V::kDown:
 			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = a_action.flags, .secondsLeft = static_cast<std::uint16_t>(a_action.flags == 1 ? 45 : 0) }), true);
@@ -602,6 +672,29 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kRemoteTraps:
+						if (const auto msg = Protocol::DecodeTrapBatch(data)) {
+							for (const auto& e : msg->entries) {
+								std::cout << std::format("trap {:08X} base {:08X} kind {} phase {} player {}{}", e.ref, e.base, static_cast<int>(e.kind), e.phase, e.playerId,
+											 msg->catchUp ? " (kept)" : "")
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteLoot:
+						if (const auto msg = Protocol::DecodeLootBatch(data)) {
+							for (const auto& e : msg->entries) {
+								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
+											 e.itemId, e.count, e.playerId)
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteActivate:
+						if (const auto msg = Protocol::DecodeActivation(data)) {
+							std::cout << std::format("use {:08X} player {} lent {}", msg->refId, msg->playerId, msg->lent.size()) << std::endl;
+						}
+						break;
 					default:
 						break;
 					}
@@ -617,6 +710,7 @@ int main(int argc, char* argv[])
 					peer = nullptr;
 					talking.clear();
 					mount = 0;
+					held.Left();
 				} else {
 					if (result == 0) {
 						std::cout << "disconnected by the server" << std::endl;
@@ -724,5 +818,5 @@ int main(int argc, char* argv[])
 		std::cout << "never welcomed" << std::endl;
 		return 5;
 	}
-	return result;
+	return result == 0 && refused ? 6 : result;
 }
