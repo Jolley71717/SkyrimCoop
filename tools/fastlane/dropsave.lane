@@ -1,10 +1,11 @@
 # What our player dropped in a session, and nobody took, is not lost with a save made there (docs/DESIGN.md, "Dropped
 # items", "Saves"): loaded in that session the item lies there as before, once; loaded alone it is back where it lay, once,
 # all of it, also when that place was not loaded, indoors and outdoors; and joining the session again after does not lay it
-# down a second time. Every check reads the world and the inventory in the game. About five minutes.
+# down a second time. Every check reads the world and the inventory in the game. About seven minutes. Our player's
+# bag is emptied (set-up).
 #   tools\fastlane\fastlane.ps1 dropsave
 # Stand anywhere: the lane jumps to Riverwood's inn, a shop and an open field (set-up). It writes and loads saves of its own
-# (SkyrimCoopLaneA to E), and no other. Load a save after it.
+# (SkyrimCoopLaneA to F), and no other. Load a save after it.
 title an item dropped in a session and left lying is still there when the save is played alone
 
 step drop
@@ -101,6 +102,83 @@ expect reply 'count=7$' -- all seven, not one (engine inventory)
 dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
+
+step fancy
+need game
+dev console player.removeallitems -- set-up: nothing else in the inventory's list
+wait 1
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+bot giver --seconds 25 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend drops an iron dagger, tempered, enchanted and named
+wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58' -- it lies here
+dev drops take $GIFT -- our player takes it
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- it is in the bag (engine inventory)
+stop bot:giver
+dev drops menu open -- the inventory menu, as a player drops it
+wait 2
+dev pad button right
+wait 1
+dev drops menu 1397E
+expect reply 'inventory=1 selected=0001397E' -- the selection is on the dagger, all our player has
+dev pad button x -- Drop
+wait 2
+dev drops count 1397E
+expect reply 'count=0$' -- it left the bag (engine inventory)
+dev pad button b
+wait 2
+dev drops menu
+expect reply 'inventory=0' -- the menu is shut
+wait 9
+dev drops list
+expect reply 'base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 copy=[0-9A-F]{8} blocked=1' -- whole as it lies in the session: temper, enchantment, charge and name
+dev session leave -- we leave: it is back in our world
+wait 3
+dev console save SkyrimCoopLaneF
+wait until game 'Save: saving .SkyrimCoopLaneF' 10
+wait 6
+dev console load SkyrimCoopLaneF
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set BLADE 'objects near 400' '([0-9A-F]{8}) base=0001397E'
+dev console $BLADE.activate player
+wait 2
+dev drops count 1397E
+expect reply 'count=1$'
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+dev drops menu open -- the inventory menu, as a player drops it
+wait 2
+dev pad button right
+wait 1
+dev drops menu 1397E
+expect reply 'inventory=1 selected=0001397E' -- the selection is on the dagger, all our player has
+dev pad button x -- Drop
+wait 2
+dev drops count 1397E
+expect reply 'count=0$' -- it left the bag (engine inventory)
+dev pad button b
+wait 2
+dev drops menu
+expect reply 'inventory=0' -- the menu is shut
+wait 9
+dev drops list
+expect reply 'base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 copy=[0-9A-F]{8} blocked=1' -- dropped again after the load, read from the item itself: nothing of it was lost
+set MINE 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E'
+dev drops take $MINE -- taken up, so that the next step begins with nothing lying
+wait 3
+dev drops list
+expect reply '^lying=0'
+dev console player.additem 0005ACE4 7 -- set-up for the next step
+wait 1
 
 step away
 need game

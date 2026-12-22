@@ -483,6 +483,8 @@ namespace DropRules
 				sessions.push_back(std::move(session));
 				return;
 			}
+			// One with nothing in it says no more than one not kept: it must not push out one that has.
+			std::erase_if(sessions, [](const Session& a_kept) { return a_kept.made.empty() && a_kept.taken.empty(); });
 			sessions.push_back(Session{ a_session, {}, {} });
 			while (sessions.size() > MAX_SESSIONS) {
 				sessions.pop_front();
@@ -844,10 +846,19 @@ namespace DropRules
 
 		void Add(KeptItem a_kept) { items.push_back(std::move(a_kept)); }
 
-		// The session said where this drop is: lying there, or gone (to a friend, or back to us).
+		// The session said this drop lies there.
 		void Heard(std::uint32_t a_dropId)
 		{
 			std::erase_if(items, [&](const KeptItem& a_kept) { return a_kept.item.dropId == a_dropId; });
+		}
+		// It said the drop is gone. Only a friend's take settles it: gone to us may answer a claim or a take given back from
+		// before a load, and gone to nobody a withdrawal from then. In both our world lacks the item, and the server's answer
+		// to our record is still to come.
+		void Gone(std::uint32_t a_dropId, std::uint32_t a_taker, std::uint32_t a_ourId)
+		{
+			if (a_taker != 0 && a_taker != a_ourId) {
+				Heard(a_dropId);
+			}
 		}
 		// Our record went to the server, and a whole list of what lies there came since.
 		void Told(Clock::time_point a_now)

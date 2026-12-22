@@ -278,7 +278,7 @@ public:
 	}
 
 	// A new session (nobody was in): everything goes. The numbers go on from where they were, so a record of the session
-	// before (the same server run, the same session id) names no drop of this one.
+	// before (the same server run) names no drop of this one.
 	void Clear()
 	{
 		offers.clear();

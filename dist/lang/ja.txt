@@ -109,7 +109,7 @@ down.helped_you = {player} があなたを助け起こしました。
 party.tag_hurt = {name}（{health}%）
 
 map.found = {player}が{place}を発見しました
-drops.back = 落とした{item}がインベントリに戻りました。置いてあった場所はもう存在しません。
+drops.back = {item}がインベントリに戻りました。
 
 travel.offer = {player}が{place}へ移動します。{key}で同行します。
 travel.offer_somewhere = {player}が移動します。{key}で同行します。

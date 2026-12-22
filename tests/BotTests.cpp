@@ -162,6 +162,15 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(p.actions[12].ammo == 0x1397D);
 	CHECK(p.actions[12].count == 3);
 	CHECK(p.actions[13].verb == V::kSwing);
+	const auto fancy = BotScript::Parse("3 drop 1397E 1 1.6 45D58 800 Gift\n");
+	REQUIRE(fancy.actions.size() == 1);
+	CHECK(fancy.actions[0].ref == 0x1397E);
+	CHECK(fancy.actions[0].value == 1.6f);
+	CHECK(fancy.actions[0].item == 0x45D58);
+	CHECK(fancy.actions[0].ammo == 800);
+	CHECK(fancy.actions[0].said == "Gift");
+	CHECK(!BotScript::Parse("3 drop 1397E 1 1.6\n").error.empty());
+	CHECK(!BotScript::Parse("3 drop 1397E 1 0.5 45D58 800 Gift\n").error.empty());
 	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
 	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000)");
 	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close");

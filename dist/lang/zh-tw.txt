@@ -109,7 +109,7 @@ down.helped_you = {player} 扶你起來了。
 party.tag_hurt = {name}（{health}%）
 
 map.found = {player}發現了{place}
-drops.back = 你丟下的{item}已回到你的物品欄。它原來所在的地點已不存在。
+drops.back = {item}已回到你的物品欄。
 
 travel.offer = {player}正在前往{place}。按 {key} 跟隨。
 travel.offer_somewhere = {player}正在旅行。按 {key} 跟隨。

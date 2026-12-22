@@ -134,7 +134,7 @@ namespace Text
 
 		// --- A friend discovered a place: it is now on our map too, ready for fast travel (src/game/MapShare.cpp) ---
 		{ "map.found", "{player} discovered {place}" },
-		{ "drops.back", "{item}, which you had dropped, is back in your inventory. The place it lay in is gone." },
+		{ "drops.back", "{item} is back in your inventory." },
 
 		// --- Fast travel together: a friend near us fast travelled or took a carriage, and we may follow; why following was
 		// refused (src/game/TravelTogether.cpp) ---

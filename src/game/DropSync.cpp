@@ -1086,7 +1086,7 @@ namespace DropSync
 					entrusted.Told(now);
 				}
 				if (const auto gone = entrusted.Settle(now); !gone.empty()) {
-					logs::info("Drops: {} item(s) of ours this save has out in the session lie there no more: taken since", gone.size());
+					logs::info("Drops: {} item(s) of ours this save has out in the session lie there no more: taken since, or the server forgot them", gone.size());
 				}
 				TendPending(now);
 				if (!recordDue) {
@@ -1171,8 +1171,8 @@ namespace DropSync
 			claims.Answered(a_gone.dropId);
 		}
 		unconfirmed.Heard(a_gone.dropId);
-		entrusted.Heard(a_gone.dropId);
-		givingBack.Heard(a_gone.dropId);
+		entrusted.Gone(a_gone.dropId, a_gone.takerId, ourId);
+		givingBack.Gone(a_gone.dropId, a_gone.takerId, ourId);
 		const auto drop = lying.Find(a_gone.dropId);
 		if (heard.toUs && drop && !grants.contains(a_gone.dropId) && !DropRules::AnswersClaim(heard)) {
 			// Granted to us, but for no claim of this world (one made before a load, or the record's reconcile): not

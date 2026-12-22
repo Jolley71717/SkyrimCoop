@@ -839,6 +839,16 @@ TEST("drop record: kept per session, the newest last; nothing kept outside a ses
 	CHECK(many.Sessions() == Record::MAX_SESSIONS);
 	many.Bind(1);
 	CHECK((many.ForSession() == DropRecord{ 1, {}, {} }));
+
+	// Sessions nothing was dropped in push out none that has something.
+	Record quiet;
+	quiet.Bind(1);
+	quiet.Took(7);
+	for (std::uint64_t s = 2; s <= Record::MAX_SESSIONS + 3; ++s) {
+		quiet.Bind(s);
+	}
+	quiet.Bind(1);
+	CHECK(quiet.HasTaken(7));
 }
 
 TEST("drop record: an item given back after we left is unmade in the session it left in, so a rejoin or a later save does not lay it down again")
@@ -1197,8 +1207,14 @@ TEST("drops in a save: an item only the session can place is held until it says 
 	held.Add({ EVENING, Numbered(Item(1), 11, US) });
 	held.Add({ EVENING, Numbered(Item(2), 12, US) });
 	held.Add({ EVENING, Numbered(Item(3), 13, US) });
-	held.Heard(12);  // it lies there, or went to a friend
-	held.Heard(99);
+	held.Gone(11, US, US);  // granted to us: a claim from before the load, and the item is not in this world
+	held.Gone(11, 0, US);   // gone to nobody: withdrawn for a load before this one
+	held.Gone(99, FRIEND, US);
+	CHECK(held.All().size() == 3);
+	held.Heard(12);  // it lies there
+	CHECK(held.All().size() == 2);
+	held.Add({ EVENING, Numbered(Item(5), 15, US) });
+	held.Gone(15, FRIEND, US);  // a friend has it
 	CHECK(held.All().size() == 2);
 	held.Listed();  // the answer to nothing we asked
 	CHECK(held.Settle(T0 + 1h).empty());

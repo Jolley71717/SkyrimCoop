@@ -433,7 +433,7 @@ namespace Protocol
 	struct Welcome
 	{
 		std::uint32_t playerId = 0;
-		std::uint64_t sessionId = 0;  // random per server run
+		std::uint64_t sessionId = 0;  // random; a new one each time the server's session starts again (its last player left)
 		// The host's own game's player id; 0: none in the session (a dedicated server).
 		std::uint32_t hostId = 0;
 
