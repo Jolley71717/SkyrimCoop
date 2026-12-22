@@ -140,6 +140,13 @@ TEST("way back: the quest's own player, who has not been behind the wall, keeps 
 	CHECK(Judge(wall) == Verdict::kNotBeen);
 }
 
+TEST("way back: a cell's reset is no visit")
+{
+	CHECK(WayBackRule::WasLeft(24));  // the first day, as a new game has it
+	CHECK(!WayBackRule::WasLeft(0));
+	CHECK(!WayBackRule::WasLeft(0xFFFFFFFF));
+}
+
 TEST("way back: the Hearthfire homes keep the boxes before wings not built yet, on their real data")
 {
 	// Falkreath's hall upstairs: the door to a wing that is not built (3C93, off, and its other side 3CB5 too), the box 3232

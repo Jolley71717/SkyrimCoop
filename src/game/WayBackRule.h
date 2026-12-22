@@ -115,6 +115,12 @@ namespace WayBackRule
 		return along >= 0.0f && along <= a_meets * length + BODY_HALF_WIDTH && aside <= AT_ARRIVAL && std::abs(a_player.z - ground) <= AT_ARRIVAL_UP;
 	}
 
+	// Whether the time a cell carries says that it was left. The engine writes the time there as it lets go of the cell; a reset
+	// writes RESET_TIME instead, on any cell, visited or not (+A3ED90, +35E110), which is no proof of a visit.
+	inline constexpr std::uint32_t RESET_TIME = 0xFFFFFFFF;
+
+	[[nodiscard]] constexpr bool WasLeft(std::uint32_t a_time) { return a_time != 0 && a_time != RESET_TIME; }
+
 	// The layer the game's data calls L_NAVCUT (Skyrim.esm 0E7518): such a box cuts the paths of others and stops no body.
 	inline constexpr std::uint32_t NAVCUT_LAYER = 49;
 

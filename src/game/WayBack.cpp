@@ -142,11 +142,14 @@ namespace WayBack
 
 		// Our player has been in the interior a_mate stands in: the engine gives a cell the time it was left (ExtraDetachTime)
 		// as it lets go of it, and a save keeps it (AE +2BE610 over +169820; the change flag 0x40000000, CHANGE_CELL_DETACHTIME).
-		// An interior is loaded only while our player is in it. Outdoors it would say only that they passed by.
+		// An interior is loaded for our player's visit: the exceptions are a reset, which writes another value (WasLeft), and the
+		// game's own preloading of the rooms next door (bPreloadLinkedInteriors), off unless someone sets it. Outdoors the time
+		// would say only that they passed by.
 		bool BeenInside(const RE::TESObjectREFR* a_mate)
 		{
 			const auto cell = a_mate->GetParentCell();
-			return cell && cell->IsInteriorCell() && cell->extraList.HasType(RE::ExtraDataType::kDetachTime);
+			const auto left = cell && cell->IsInteriorCell() ? cell->extraList.GetByType<RE::ExtraDetachTime>() : nullptr;
+			return left && WayBackRule::WasLeft(left->time);
 		}
 
 		void ReadCell(const RE::PlayerCharacter* a_player, const RE::TESObjectCELL* a_cell, bool a_fromOutside)

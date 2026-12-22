@@ -4,15 +4,16 @@
 #   tools\fastlane\fastlane.ps1 pitstory
 # Load a save in which the quest never ran (a new character will do), and load it again afterwards.
 # It writes and loads a save of its own, SkyrimCoopLaneStory, and no other. In by the prisoners' door, the stages set in their order and the fighters killed by console; the way out is played.
+# God mode must be off before it, as in a game just started.
 title whose quest the pit is plays it as without us
 
 step in
 need game
+dev console tgm -- set-up: god mode on, till the last step
 set P 'quest ccKRTSSE001_QuestPower' 'id=([0-9A-F]{5})'
 dev quest ccKRTSSE001_QuestPower
 expect reply 'enabled=0 .*current=0 ' -- it never ran here
 bot friend --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 230 -- a friend, elsewhere
-dev console tgm -- set-up
 dev console coc ccKRTSSE001QPInterior01 -- set-up: the cells before the pit
 wait 6
 dev where
@@ -62,7 +63,6 @@ dev quest ccKRTSSE001_QuestPower
 expect reply ' current=70 '
 dev ref ${P}839
 expect reply ' enabled=1 ' -- a load there takes nothing away from whose quest it is
-dev console tgm -- a load ended it
 
 step out
 need game
@@ -99,3 +99,9 @@ dev quest ccKRTSSE001_QuestPower
 expect reply ' current=85 .* done=[0-9,]*70,80,85' -- the quest is where it was
 dev ref ${P}839
 expect reply ' enabled=0 '
+
+step after
+need game
+dev console tgm -- god mode off again: it only toggles, and a load does not end it
+wait 1
+expect engine 14 health > 1 -- our player lived through it
