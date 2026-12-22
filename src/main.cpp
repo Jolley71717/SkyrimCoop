@@ -13,6 +13,7 @@
 #include "game/DropSync.h"
 #include "game/Bodies.h"
 #include "game/Damage.h"
+#include "game/FaceHook.h"
 #include "game/Furniture.h"
 #include "game/HelpBoxes.h"
 #include "game/Keeps.h"
@@ -24,6 +25,7 @@
 #include "game/LootSync.h"
 #include "game/Menu.h"
 #include "game/MapShare.h"
+#include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/PathTo.h"
@@ -317,6 +319,7 @@ namespace
 			logs::warn("Talk: conversations are not shared in this game; a session still runs");
 		}
 		Damage::Install();  // every loss of health, who dealt it and how (says why if not); before the others' hooks of the same call
+		FaceHook::Install();  // a friend's face drawn by the game itself (says why if not); before any copy is made
 		if (!RemotePlayers::Install()) {
 			logs::warn("Players: no stand-ins in this game (the Character update is not hooked); a session still runs");
 		} else {
@@ -355,6 +358,8 @@ namespace
 		switch (a_msg->type) {
 		case SKSE::MessagingInterface::kPostLoad:
 			logs::debug("SKSE: every plugin is loaded");
+			// Here, not as we load: a plugin loaded after us may have the same fix, and the game has no renderer yet.
+			TextureRelease::Install(Config::Get().fixTextureLeak, REL::Module::get().version() == SKSE::RUNTIME_SSE_1_7_104);
 			break;
 		case SKSE::MessagingInterface::kPostPostLoad:
 			logs::debug("SKSE: every plugin has seen the others");
@@ -363,6 +368,7 @@ namespace
 			logs::debug("SKSE: the game's input is ready");
 			break;
 		case SKSE::MessagingInterface::kDataLoaded:
+			TextureRelease::LookAgain();
 			OnDataLoaded();
 			break;
 		case SKSE::MessagingInterface::kPreLoadGame:
@@ -545,7 +551,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 205 bytes today: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 247 bytes today: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14, TextureRelease's branch 14; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(512);

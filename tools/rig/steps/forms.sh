@@ -267,7 +267,7 @@ step_forms() {
 	r=$(forms_vm_backup $names)
 	[ "$r" = ok ] || { rig_unhealed state "forms: the VM's files are backed up" "$r"; [ "$r" = exists ] || forms_vm_heal >/dev/null; FORMS_STATE=""; return; }
 	pass "forms: the VM's files are backed up" "$names in $VM_DIR/forms-backup with their SHA-256, and in $FORMS_STATE"
-	dc vm 'session leave' >/dev/null
+	dc vm 'session leave' >/dev/null; life_end vm "the forms step"
 	bash "$RIG/start.sh" stop --vm-only >/dev/null 2>&1
 	for n in $names; do
 		swapped=$FORMS_STATE/$n.swapped
@@ -318,7 +318,7 @@ forms_restore() {
 	# in the step a broken rig counts towards the breaker; in smoke.sh's restore it must not stop the rest of the restore
 	if [ "${1:-}" = rejoin ]; then bad=rig_broken; section "forms: the VM's load order put back"
 	else [ -n "${keep:-}" ] && say "forms: the VM's game is closed to put its load order back (--keep left it running)"; fi
-	dc vm 'session leave' >/dev/null
+	dc vm 'session leave' >/dev/null; life_end vm "the forms step"
 	bash "$RIG/start.sh" stop --vm-only >/dev/null 2>&1
 	r=$(forms_vm_heal)
 	case "$r" in "restored "*|none) ;; *) ok=0 ;; esac

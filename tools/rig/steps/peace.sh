@@ -117,11 +117,8 @@ pc_line_clear() { [ "$(field clear "$(dc "$1" "peace line $2")")" = 1 ]; }
 pc_sid() { placed "$1" && field standin "$(dc "$1" standins)"; }
 # pc_health_back <who>: the health given for the wolf taken back, its wounds healed first: current health is base +
 # modifier - damage, so taking the modifier back from a bitten player could leave it at 0 or below, and dead (on the
-# host, a death loads a save). restoreav heals no more than the damage there is.
-pc_health_back() {
-	dc "$1" "console player.restoreav health $((PEACE_HEALTH * 2))" >/dev/null
-	dc "$1" "console player.modav health -$PEACE_HEALTH" >/dev/null
-}
+# host, a death loads a save): steps.sh's shield_off.
+pc_health_back() { shield_off "$1" "$PEACE_HEALTH"; }
 
 # peace_state <who>: the hooks, and the stand-in a ghost in no fight
 peace_state() {
@@ -236,7 +233,8 @@ peace_creature() {
 	section "peace: a wolf at the $g's stand-in of the $o's player"
 	sid=$(pc_sid "$g")
 	if [ -z "$sid" ]; then rig_fault state "$label: a stand-in to place the wolf at (set-up)" "$(dc "$g" standins | cut -c1-200)"; return; fi
-	if [ "$(dc "$g" "console player.modav health $PEACE_HEALTH")" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
+	shield_on "$g" "$PEACE_HEALTH" >/dev/null
+	if [ "$SHIELD_SAID" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
 	c0=$(pc_head "$(dc "$g" peace)")
 	before=$(pc_wolves "$g")
 	r=$(dc "$g" "console $sid.placeatme $PEACE_CREATURE 1")
@@ -324,8 +322,9 @@ peace_foe() {
 	section "peace: an enemy the $g's game runs turns on the $o's player, who strikes it"
 	sid=$(pc_sid "$g")
 	if [ -z "$sid" ]; then rig_fault state "$label: a stand-in to place the wolf at (set-up)" "$(dc "$g" standins | cut -c1-200)"; return; fi
-	if [ "$(dc "$g" "console player.modav health $PEACE_HEALTH")" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
-	dc "$o" "console player.modav health $PEACE_HEALTH" >/dev/null
+	shield_on "$g" "$PEACE_HEALTH" >/dev/null
+	if [ "$SHIELD_SAID" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
+	shield_on "$o" "$PEACE_HEALTH" >/dev/null
 	c0=$(pc_head "$(dc "$g" peace)")
 	pc_foe_counts "$g" "$o" - - before
 	# the wolf this leg places, and its copy: those new since (the rig judged and undid an older wolf leg 3 left once)
@@ -517,7 +516,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm actions equip right "*) set -- $2; echo "equipped right $4 holds=$4" ;;
 			"vm walkto FF0008AE "*) echo "walking to FF0008AE" ;;
 			"vm walkto") echo "not walking; last: arrived" ;;
-			"vm actions") echo "actions hooked=1 recording=1 heard=1 byKind=none sent=0 dropped=0 waiting=0 notOurs=0 last=none seen=attack:$(cat "$FP/attack") staminaSpent=0.0 magickaSpent=$(cat "$FP/magicka").0 right=00012EB7 left=00000000 ammo=00000000 voice=00000000 unnamed=0 bound=0 hp=100.0/100.0 | magicHooks character=1 player=1" ;;
+			"vm actions") echo "actions hooked=1 recording=1 heard=1 byKind=none sent=0 dropped=0 waiting=0 notOurs=0 last=none seen=attack:$(cat "$FP/attack") staminaSpent=0.0 magickaSpent=$(cat "$FP/magicka").0 right=00012EB7 left=00000000 ammo=00000000 voice=00000000 unnamed=0 bound=0 $([ "$(grep -c give "$FP/health")" -gt "$(grep -c take "$FP/health")" ] && echo hp=5100.0/5100.0 || echo hp=100.0/100.0) | magicHooks character=1 player=1" ;;
 			"vm pad trigger r 1 150")
 				[ "$FP_MODE" = noswing ] && { echo ok; return; }
 				fp_inc attack
@@ -542,6 +541,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host npcs") n=$(cat "$FP/struck"); [ "$FP_MODE" = nohit ] && n=0; echo "npcs hitsSent=$n hitsApplied=0 givenBack=0 takenBack=0" ;;
 			"host playerhits") echo "playerHits active=1 run=00000000 sent=$(cat "$FP/struck") spared=0 unsent=0 heard=0 applied=0 refused=0 dupes=$(cat "$FP/dupes")" ;;
 			"host console"*) echo ran ;;
+			"host actions") echo "actions hooked=1 hp=5100.0/5100.0" ;;
 			"vm console player.modav health 5000") echo give >> "$FP/health"; echo ran ;;
 			"vm console player.restoreav health 10000") echo heal >> "$FP/health"; echo ran ;;
 			"vm console player.modav health -5000") echo take >> "$FP/health"; echo ran ;;

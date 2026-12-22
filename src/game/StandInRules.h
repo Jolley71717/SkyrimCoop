@@ -499,6 +499,49 @@ namespace StandInRules
 		return a_was == a_now ? Change::kSame : Change::kRedress;
 	}
 
+	// The body a race is shown with: the race its stand-in is of, and the race whose character-creation preset it is made
+	// from. Only the races of the character menu have presets. A race without one is made from the preset of the race it
+	// takes its face from (the race record's NAM8: every vampire race names its own ordinary race there), or a Nord's, and
+	// is given its own race on the copy: the engine takes an actor's race from its base (base +158), as it does for the
+	// game's own vampires. A race whose head is no face of the menu's (a werewolf, a vampire lord, an animal) has no body
+	// here: none, and its friend stays the person they were (docs/DESIGN.md, "Players").
+	struct Body
+	{
+		std::uint32_t race = 0;
+		std::uint32_t preset = 0;
+
+		bool operator==(const Body&) const = default;
+	};
+
+	struct RaceFacts
+	{
+		std::uint32_t race = 0;             // 0: none, or one this game lacks
+		bool          preset = false;       // it has a preset of the friend's sex
+		bool          faceHead = false;     // its head is built from face parts, as a menu character's is
+		std::uint32_t faceRace = 0;         // the race it takes its face from (0: none)
+		bool          faceRacePreset = false;
+	};
+
+	[[nodiscard]] constexpr std::optional<Body> BodyOf(const RaceFacts& a_race, std::uint32_t a_nord)
+	{
+		if (a_race.race == 0) {
+			return std::nullopt;
+		}
+		if (a_race.preset) {
+			return Body{ a_race.race, a_race.race };
+		}
+		if (!a_race.faceHead) {
+			return std::nullopt;
+		}
+		return Body{ a_race.race, a_race.faceRace != 0 && a_race.faceRacePreset ? a_race.faceRace : a_nord };
+	}
+
+	// The body a friend is shown with, whatever their race: never none, or they would be gone from the others' games.
+	[[nodiscard]] constexpr Body BodyFor(const RaceFacts& a_race, const std::optional<Body>& a_was, std::uint32_t a_nord)
+	{
+		return BodyOf(a_race, a_nord).value_or(a_was.value_or(Body{ a_nord, a_nord }));
+	}
+
 	// A stand-in's ammunition: its friend's game counts their arrows, this one only shows them; a stand-in whose friend
 	// shoots all evening is never out. Given AMMO_STOCK whenever it holds fewer than AMMO_LOW.
 	inline constexpr std::int32_t AMMO_LOW = 20;

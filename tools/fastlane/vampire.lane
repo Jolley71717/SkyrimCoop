@@ -1,0 +1,66 @@
+# A friend joins as a vampire; another becomes a vampire, a werewolf and themselves again (docs/DESIGN.md, "What it is"). Only the races of the character
+# menu have presets to make a stand-in from. A vampire's has none: the friend's stand-in is made from their ordinary race's
+# preset and is of the vampire race all the same. A werewolf's body is not shown yet: the friend stays the person they were.
+# Before this, a friend of any such race was gone from the others' games. About two and
+# a half minutes.
+#   tools\fastlane\fastlane.ps1 vampire
+# Stand anywhere: the lane jumps to Riverwood's inn.
+title a friend who becomes a vampire is still there, and is one
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+
+step joins-as-one
+need game
+bot bea --race 88794 --radius 100 --seconds 25 -- a vampire from the start, as most vampire friends are
+wait until game 'Players: player [0-9]+.s face [0-9A-F]{8}: race 00088794' 15 -- they are a vampire
+wait 8 -- placed, with the face
+dev describe standin
+expect reply 'found=1 .*race=Skyrim.esm:088794 .*3d=1 face3d=1 .*skinTint=A7867A' -- they are there, of the vampire race, with a face, their body's own colour (engine state)
+expect exit bot:bea 0
+wait until game 'Players: player [0-9]+ left' 15 -- their stand-in goes
+
+step turns
+need game
+bot ann --radius 100 --do '1:race:13746;20:race:88794;45:race:CDD84;60:race:88844;80:race:13744' --seconds 100 -- a Nord, a Nord vampire, a werewolf, an Imperial vampire, cured
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own' 18 -- the friend as they are
+wait 3
+dev describe standin
+expect reply 'found=1 .*race=Skyrim.esm:013746 .*3d=1 face3d=1 ' -- a Nord with a face (engine state)
+
+step vampire
+need game
+wait until game 'Players: player [0-9]+.s face [0-9A-F]{8}: race 00088794' 25 -- the friend is a vampire now
+wait 8 -- placed again with the face
+set VAMP 'describe standin' 'id=([0-9A-F]{8})' -- they are still there
+dev describe standin
+expect reply 'found=1 .*race=Skyrim.esm:088794 .*3d=1 face3d=1 .*skinTint=A7867A' -- of the vampire race, with a face, their body's own colour (engine state)
+
+step werewolf
+need game
+wait until game 'Players: player [0-9]+.s race 000CDD84 has no body here' 25 -- the friend is a werewolf now
+wait 5
+expect engine $VAMP 3d == 1 5 -- the same stand-in, never taken away
+dev describe standin
+expect reply 'found=1 .*id=$VAMP .*race=Skyrim.esm:088794 ' -- the person they were
+
+step other-race
+need game
+wait until game 'Players: player [0-9]+.s face [0-9A-F]{8}: race 00088844' 25 -- an Imperial vampire
+wait 8
+dev describe standin
+expect reply 'found=1 .*race=Skyrim.esm:088844 .*3d=1 face3d=1 '
+
+step cured
+need game
+wait until game 'Players: player [0-9]+.s face [0-9A-F]{8}: race 00013744' 25 -- cured
+wait 8
+dev describe standin
+expect reply 'found=1 .*race=Skyrim.esm:013744 .*3d=1 face3d=1 ' -- an Imperial again
+expect engine 14 3d == 1 5 -- our own player as they were
+dev faces
+expect reply 'ourHead=1 .*facesGivenUp=0 ' -- every head was built, and ours is there
+expect exit bot:ann 0
