@@ -189,7 +189,7 @@ Board ==
     ELSE b' = [x EXCEPT !.driver = "none"] /\ o' = Shown /\ UNCHANGED bad
 
 (* In a seat: carried. Off it when its friend is: Actor::Dismount +6AC260 (refused getting on or off, and in a jump),  *)
-(* or getting up +6D2A40(actor, 0).                                                                                     *)
+(* or getting up by the engine's own procedure +722E10.                                                                *)
 Seated ==
     LET right == (w = "ride" /\ b.on = "horse") \/ (w = "sit" /\ b.on = "chair") IN
     /\ IF b.seat = "sat" /\ ~right
