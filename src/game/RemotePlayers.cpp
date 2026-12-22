@@ -9,6 +9,7 @@
 #include "game/Effects.h"
 #include "game/EntryHook.h"
 #include "game/Face.h"
+#include "game/FaceHook.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
 #include "game/Gait.h"
@@ -2415,6 +2416,7 @@ namespace RemotePlayers
 			a_remote.drawFix.Reset();
 			a_remote.equipNudge.Reset();
 			a_remote.placedAt = Clock::now();
+			a_remote.tintAt = {};  // a new head is looked at as soon as it is there
 			++a_remote.placed;
 			{
 				std::scoped_lock l{ lock };
@@ -2432,16 +2434,27 @@ namespace RemotePlayers
 		// A stand-in's face tint, once its head is built and every TINT_EVERY after (its 3D may be built again): the
 		// friend's skin tone on a copy that shows their face, the neutral grey on its preset's own face (FaceRules::
 		// FaceTintColor). The engine gives a head built at run time no tint of its own (the dark face).
-		constexpr auto TINT_EVERY = 1s;
+		// A head the game drew from the friend's own layers as it built it (FaceHook.h) is left as it is.
+		constexpr auto                   TINT_EVERY = 1s;
+		std::optional<Clock::time_point> rebuildAsked;  // dev faces rebuild first: when it was asked for
 		void TintStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
 		{
-			if (a_now < a_remote.tintAt || !a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
+			if (!a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
+				return;
+			}
+			if (rebuildAsked && a_remote.placedAt > *rebuildAsked) {
+				rebuildAsked.reset();
+				logs::info("Face: player {}'s stand-in {:08X} asked for its 3D again on the first frame its head is there (dev faces rebuild first)", a_id, a_remote.standInId);
+				Face::Rebuild(a_actor);
+				return;
+			}
+			if (a_now < a_remote.tintAt) {
 				return;
 			}
 			a_remote.tintAt = a_now + TINT_EVERY;
 			const bool onCopy = a_remote.copy && a_remote.face && a_actor->GetActorBase() == a_remote.copy;
 			a_remote.tintColor = onCopy ? FaceRules::FaceTintColor(*a_remote.face) : FaceRules::TINT_GREY;
-			const auto tinted = Face::Tint(a_actor, a_remote.tintColor);
+			const auto tinted = Face::Tint(a_actor, a_remote.tintColor, onCopy ? a_remote.copy : nullptr);
 			a_remote.tintsSet += tinted.set;
 			if (tinted.set > 0) {
 				logs::info("Face: player {}'s stand-in {:08X} given its face tint {:08X} ({}; {} of {} face material(s), which had {})", a_id, a_remote.standInId, a_remote.tintColor,
@@ -2892,6 +2905,7 @@ namespace RemotePlayers
 
 	void Frame()
 	{
+		FaceHook::Frame();
 		if (players.empty()) {
 			return;
 		}
@@ -3740,8 +3754,9 @@ namespace RemotePlayers
 			// Its face tint as its 3D has it now: the face materials with ours of the colour it was given, of all of them, and
 			// what one without it has (the dark face: a head built at run time gets none of its own).
 			{
-				const auto tint = here ? Face::TintShown(actor.get(), remote.tintColor) : Face::Tinted{};
-				out += std::format(" tint={:08X} tintShown={}/{} tintOther={} tintsSet={}", remote.tintColor, tint.set, tint.materials, tint.was.empty() ? "-" : tint.was, remote.tintsSet);
+				const auto tint = here ? Face::TintShown(actor.get(), remote.tintColor, on == remote.copy ? remote.copy : nullptr) : Face::Tinted{};
+				out += std::format(" tint={:08X} tintShown={}/{} tintOther={} tintsSet={} painted={} tintShared={}", remote.tintColor, tint.set, tint.materials, tint.was.empty() ? "-" : tint.was,
+					remote.tintsSet, tint.painted ? 1 : 0, tint.ours ? 1 : 0);
 			}
 			// What its built head shows, read from its 3D: the copy's head parts under its face node, none of the preset's
 			// the copy left out, its hair the colour that came. Then what the copy holds against what came (all equal when
@@ -3755,6 +3770,20 @@ namespace RemotePlayers
 			}
 		}
 		return out;
+	}
+
+	std::string RebuildFace(bool a_first)
+	{
+		if (a_first) {
+			rebuildAsked = Clock::now();
+			return "asked: the next stand-in placed has its 3D built again on the first frame its head is there";
+		}
+		std::size_t asked = 0;
+		for (const auto& [id, actor] : StandIns()) {
+			Face::Rebuild(actor.get());
+			++asked;
+		}
+		return std::format("rebuilt={}", asked);
 	}
 
 	std::string Strays()

@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "game/FaceHook.h"
 #include "game/FaceRules.h"
 
 namespace Face
@@ -27,6 +28,7 @@ namespace Face
 		std::uint64_t repairs = 0;    // our own head asked back
 		std::uint64_t tintsLeft = 0;  // friends' tint layers no mask of this game's race has (put on no copy)
 		std::uint64_t ourTintsLeft = 0;  // our tint masks our race has no mask of (not sent)
+		std::size_t   ourPaintCut = 0;   // of our layers that draw, those over the limit of what is sent
 		std::uint64_t facesSent = 0;
 		std::uint32_t sentHash = 0;
 		std::uint64_t repairsRefused = 0;  // our head asked back while it could not be judged: not done
@@ -165,7 +167,7 @@ namespace Face
 				return;
 			}
 			for (const auto layer : *a_npc->tintLayers) {
-				if (!layer || a_face.tints.size() >= Protocol::MAX_FACE_TINTS) {
+				if (!layer) {
 					continue;
 				}
 				const auto asset = RaceTint(a_race, a_face.female, layer->tintIndex);
@@ -178,6 +180,7 @@ namespace Face
 					.value = static_cast<std::uint8_t>((std::min)(layer->interpolationValue, std::uint16_t{ 100 })),
 					.type = TintType(asset) });
 			}
+			FaceRules::DrawnFirst(a_face.tints);
 		}
 
 		// A colour form of exactly that colour: the game's when it has one (the race's own hair colours), else one made.
@@ -217,6 +220,35 @@ namespace Face
 				}
 			}
 			return 0;
+		}
+
+		// A copy's own tint layers for the game to draw on its face (FaceHook.h). Not the engine's list of an NPC's layers
+		// (+3C8870): it lays a race's defaults on for each layer the friend's game did not name.
+		std::vector<FaceHook::Layer> LayersOf(const RE::TESNPC* a_copy)
+		{
+			std::vector<FaceHook::Layer> out;
+			if (!a_copy->tintLayers) {
+				return out;
+			}
+			const bool                         female = a_copy->GetSex() == RE::SEX::kFemale;
+			std::vector<FaceHook::Layer>       all;
+			std::vector<FaceRules::PaintLayer> what;
+			for (const auto layer : *a_copy->tintLayers) {
+				const auto asset = layer ? RaceTint(a_copy->race, female, layer->tintIndex) : nullptr;
+				if (!asset) {
+					continue;
+				}
+				const auto value = static_cast<std::uint8_t>((std::min)(layer->interpolationValue, std::uint16_t{ 100 }));
+				all.push_back({ .texture = const_cast<RE::TESTexture*>(&asset->texture.file),
+					.color = layer->tintColor,
+					.alpha = static_cast<float>(value) / 100.0f,
+					.type = static_cast<RE::TintMask::Type>(TintType(asset)) });
+				what.push_back({ .value = value, .type = TintType(asset) });
+			}
+			for (const auto i : FaceRules::PaintedLayers(what)) {
+				out.push_back(all[i]);
+			}
+			return out;
 		}
 
 		// a_face on the copy: what the engine builds a character's head and body from. The preset's own arrays are never
@@ -318,6 +350,7 @@ namespace Face
 				layers->push_back(layer);
 			}
 			a_copy->tintLayers = layers;
+			FaceHook::Give(a_copy, LayersOf(a_copy));
 			a_copy->bodyTintColor = Unpack(a_face.bodyTint);
 
 			// Its own face, never another NPC's: no face template, and its traits its own.
@@ -389,7 +422,7 @@ namespace Face
 		const auto  raceTints = RaceTints(race, face.female);
 		std::size_t left = 0;
 		for (const auto mask : masks) {
-			if (!mask || !mask->texture || face.tints.size() >= Protocol::MAX_FACE_TINTS) {
+			if (!mask || !mask->texture) {
 				continue;
 			}
 			const auto path = FaceRules::PathHash(mask->texture->textureName.c_str());
@@ -405,6 +438,12 @@ namespace Face
 				.color = Pack(mask->color),
 				.value = static_cast<std::uint8_t>(std::lround(alpha * 100.0f)),
 				.type = static_cast<std::uint8_t>(type < Protocol::TINT_TYPES ? type : 0u) });
+		}
+		if (const auto cut = FaceRules::DrawnFirst(face.tints); cut != ourPaintCut) {
+			ourPaintCut = cut;
+			if (cut > 0) {
+				logs::warn("Face: our face wears {} tint layers more than a friend can be sent ({}): the last of them are not on their picture of us", cut, Protocol::MAX_FACE_TINTS);
+			}
 		}
 		if (left != ourTintsLeft) {
 			ourTintsLeft = left;
@@ -487,6 +526,7 @@ namespace Face
 		}
 		book.Forget();
 		presets.clear();
+		FaceHook::Forget();
 	}
 
 	bool HasHead(RE::Actor* a_actor)
@@ -634,71 +674,53 @@ namespace Face
 
 	namespace
 	{
-		// The face tint textures made for stand-ins (FaceRules::FaceTintColor): one a colour, kept for the game run (a few
-		// bytes of video memory each; never given back, as the engine keeps its own default textures). The pixels stay with
-		// it too.
-		struct TintTexture
-		{
-			RE::NiPointer<RE::NiSourceTexture>              texture;
-			std::array<std::uint32_t, 16>                   pixels{};
-		};
-		std::unordered_map<std::uint32_t, std::unique_ptr<TintTexture>> tintTextures;
-		constexpr std::size_t                                          MAX_TINT_TEXTURES = 64;
-		constexpr int                                                  TINT_SIZE = 4;           // 4 x 4 pixels, one colour
-		constexpr int                                                  TINT_FORMAT = 0x1C;      // DXGI_FORMAT_R8G8B8A8_UNORM, as the engine's own default textures
-		std::uint64_t                                                  tintsRefused = 0;        // a texture the renderer did not make
-		std::uint64_t                                                  tintsSet = 0;            // face materials given ours
-		std::string                                                    tintWas;                 // what the last one had before (its name; none: no texture)
+		constexpr int TINT_SIZE = 4;         // 4 x 4 pixels, one colour
+		constexpr int TINT_FORMAT = 0x1C;    // DXGI_FORMAT_R8G8B8A8_UNORM, as the engine's own default textures
+		std::uint64_t tintsRefused = 0;      // a texture the renderer did not make
+		std::uint64_t tintsSet = 0;          // face materials given ours
+		std::string   tintWas;               // what the last one had before (its name; none: no texture)
 
-		// A texture of one colour, made the way the engine makes its own default textures (+101D750: DefaultGreyMap,
-		// BSShader_DefFacegenDetail): a NiSourceTexture by name (+EF3B40, id 70717), its renderer texture from pixels
+		std::string TintName(std::uint32_t a_color)
+		{
+			return std::format("SkyrimCoop_FaceTint_{:08X}", a_color);
+		}
+
+		// A new texture of one colour for one face material (FaceRules::FaceTintColor): never two faces with the same one,
+		// whatever their colour. The material holds it alone, so it goes as the stand-in's head goes. Made the way the engine
+		// makes its own default textures (+101D750: DefaultGreyMap, BSShader_DefFacegenDetail): a NiSourceTexture by name
+		// (+EF3B40, id 70717, nothing looked up: a new one each time), its renderer texture from pixels, copied as it is made
 		// (+100DE60, id 77303: the renderer at +3331F40, id 411393; width, height, pixels, usage 0, format, no flag) put in its
 		// rendererTexture (+0x48). Null when the game made none. SE (1.5.97) the same: its default textures (+D7C4E0) make
 		// theirs by +C68D20 and +D6DF00 on the renderer at +3028490, with the same arguments.
-		RE::NiSourceTexture* TintTextureOf(std::uint32_t a_color)
+		RE::NiPointer<RE::NiSourceTexture> NewTintTexture(std::uint32_t a_color)
 		{
-			if (const auto it = tintTextures.find(a_color); it != tintTextures.end()) {
-				return it->second->texture.get();
-			}
-			if (tintTextures.size() >= MAX_TINT_TEXTURES) {
-				return nullptr;
-			}
 			using create_t = RE::NiSourceTexture*(const RE::BSFixedString*);
 			static REL::Relocation<create_t> create{ REL::RelocationID(69335, 70717) };  // +EF3B40; SE +C68D20
 			using make_t = RE::BSGraphics::Texture*(void*, int, int, const void*, int, int, bool);
-			static REL::Relocation<make_t>        make{ REL::RelocationID(75511, 77303) };      // +100DE60; SE +D6DF00
+			static REL::Relocation<make_t>         make{ REL::RelocationID(75511, 77303) };         // +100DE60; SE +D6DF00
 			static REL::Relocation<std::uintptr_t> renderer{ REL::RelocationID(524907, 411393) };  // +3331F40; SE +3028490
-			auto made = std::make_unique<TintTexture>();
-			made->pixels.fill(a_color);
-			const RE::BSFixedString name{ std::format("SkyrimCoop_FaceTint_{:08X}", a_color) };
-			const auto              texture = create(&name);
-			if (!texture) {
+			std::array<std::uint32_t, TINT_SIZE * TINT_SIZE> pixels;
+			pixels.fill(a_color);
+			const RE::BSFixedString                  name{ TintName(a_color) };
+			const RE::NiPointer<RE::NiSourceTexture> texture{ create(&name) };
+			const auto rendered = texture ? make(reinterpret_cast<void*>(renderer.address()), TINT_SIZE, TINT_SIZE, pixels.data(), 0, TINT_FORMAT, false) : nullptr;
+			if (!rendered) {
 				++tintsRefused;
 				return nullptr;
 			}
-			made->texture.reset(texture);
-			const auto rendered = make(reinterpret_cast<void*>(renderer.address()), TINT_SIZE, TINT_SIZE, made->pixels.data(), 0, TINT_FORMAT, false);
-			if (!rendered) {
-				++tintsRefused;
-				return nullptr;  // the source texture goes with made
-			}
 			texture->rendererTexture = rendered;
-			const auto out = texture;
-			tintTextures.emplace(a_color, std::move(made));
-			logs::info("Face: a face tint texture of colour {:08X} made ({} so far)", a_color, tintTextures.size());
-			return out;
+			return texture;
 		}
 
 		// Each face-generated material under an actor's face node (BSLightingShaderMaterialFacegen, feature 4: the one
 		// +3C34C0 gives a FaceTint file), and a_visit on it.
 		template <class F>
-		void ForEachFaceMaterial(RE::Actor* a_actor, F&& a_visit)
+		void ForEachFaceMaterialUnder(RE::NiAVObject* a_root, F&& a_visit)
 		{
-			const auto face = FaceNodeOf(a_actor);
-			if (!face) {
+			if (!a_root) {
 				return;
 			}
-			RE::BSVisit::TraverseScenegraphGeometries(face, [&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
+			RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
 				const auto property = a_geometry->GetGeometryRuntimeData().shaderProperty.get();
 				const auto lighting = property ? ::netimmerse_cast<RE::BSLightingShaderProperty*>(property) : nullptr;
 				const auto material = lighting ? lighting->material : nullptr;
@@ -707,6 +729,12 @@ namespace Face
 				}
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});
+		}
+
+		template <class F>
+		void ForEachFaceMaterial(RE::Actor* a_actor, F&& a_visit)
+		{
+			ForEachFaceMaterialUnder(FaceNodeOf(a_actor), std::forward<F>(a_visit));
 		}
 
 		std::string NameOf(const RE::NiSourceTexture* a_texture)
@@ -719,22 +747,39 @@ namespace Face
 		}
 	}
 
-	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color)
+	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy)
 	{
-		Tinted out;
-		const auto texture = TintTextureOf(a_color);
+		Tinted                   out;
+		std::vector<const void*> players;
+		ForEachFaceMaterial(RE::PlayerCharacter::GetSingleton(), [&](RE::BSLightingShaderMaterialFacegen* a_material) { players.push_back(a_material); });
 		ForEachFaceMaterial(a_actor, [&](RE::BSLightingShaderMaterialFacegen* a_material) {
 			++out.materials;
-			if (!texture || a_material->tintTexture.get() == texture) {
+			if (FaceHook::DrawnFor(a_material->tintTexture.get(), a_copy)) {
+				out.painted = true;  // the game drew it as the head was built (or is about to)
+				out.made = true;
 				return;
 			}
+			if (std::ranges::find(players, a_material) != players.end()) {
+				// Never on our own player's face. The game gives each head it builds a material of its own (+4352C0), so none is
+				// shared; should another plugin share one, what we set would show on us.
+				out.ours = true;
+				return;
+			}
+			if (NameOf(a_material->tintTexture.get()) == TintName(a_color)) {
+				out.made = true;  // it has its own already
+				return;
+			}
+			const auto texture = NewTintTexture(a_color);
+			if (!texture) {
+				return;
+			}
+			out.made = true;
 			// In place, as the engine sets a FaceTint file on the face's material (+3C34C0, material +0xA0); the shader binds it
 			// at each draw (+1548820, the facegen case).
 			out.was = NameOf(a_material->tintTexture.get());
-			a_material->tintTexture.reset(texture);
+			a_material->tintTexture = texture;
 			++out.set;
 		});
-		out.made = texture != nullptr;
 		if (out.set > 0) {
 			tintsSet += out.set;
 			tintWas = out.was;
@@ -742,26 +787,50 @@ namespace Face
 		return out;
 	}
 
-	Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color)
+	Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy)
 	{
-		Tinted     out;
-		const auto it = tintTextures.find(a_color);
-		const auto ours = it != tintTextures.end() ? it->second->texture.get() : nullptr;
-		out.made = ours != nullptr;
+		Tinted                   out;
+		std::vector<const void*> players;
+		ForEachFaceMaterial(RE::PlayerCharacter::GetSingleton(), [&](RE::BSLightingShaderMaterialFacegen* a_material) { players.push_back(a_material); });
 		ForEachFaceMaterial(a_actor, [&](RE::BSLightingShaderMaterialFacegen* a_material) {
 			++out.materials;
-			if (ours && a_material->tintTexture.get() == ours) {
+			out.ours = out.ours || std::ranges::find(players, a_material) != players.end();
+			const auto texture = a_material->tintTexture.get();
+			if (FaceHook::DrawnFor(texture, a_copy)) {
+				out.painted = std::atomic_ref(texture->rendererTexture).load() != nullptr;
+				++out.set;
+			} else if (NameOf(texture) == TintName(a_color)) {
+				out.made = true;
 				++out.set;
 			} else {
-				out.was = NameOf(a_material->tintTexture.get());
+				out.was = NameOf(texture);
 			}
 		});
 		return out;
 	}
 
+	RE::NiPointer<RE::NiSourceTexture> TextureShown(RE::Actor* a_actor)
+	{
+		RE::NiPointer<RE::NiSourceTexture> out;
+		ForEachFaceMaterial(a_actor, [&](RE::BSLightingShaderMaterialFacegen* a_material) {
+			if (!out) {
+				out = a_material->tintTexture;
+			}
+		});
+		return out;
+	}
+
+	std::vector<FaceShown> FacesShown(RE::Actor* a_actor)
+	{
+		std::vector<FaceShown> out;
+		ForEachFaceMaterialUnder(a_actor ? a_actor->Get3D(false) : nullptr,
+			[&](RE::BSLightingShaderMaterialFacegen* a_material) { out.push_back({ .material = a_material, .texture = a_material->tintTexture }); });
+		return out;
+	}
+
 	std::string DescribeTints()
 	{
-		return std::format("tintTextures={} tintsRefused={} tintsSet={} tintWas={}", tintTextures.size(), tintsRefused, tintsSet, tintWas.empty() ? "-" : tintWas);
+		return std::format("tintsRefused={} tintsSet={} tintWas={} {}", tintsRefused, tintsSet, tintWas.empty() ? "-" : tintWas, FaceHook::Describe());
 	}
 
 	void Rebuild(RE::Actor* a_actor)
