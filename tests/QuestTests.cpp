@@ -2129,6 +2129,7 @@ TEST("quests: one that ends and goes off between two polls is read for its end, 
 		CHECK((off.Poll({ 0x200 }) == std::vector<std::uint32_t>{ 0x300 }));
 	}
 	// a new base: what went off before it is no news
+	off.Touched(0x400);
 	off.Clear();
 	CHECK(off.Poll(none).empty());
 }
