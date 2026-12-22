@@ -38,6 +38,10 @@ SeatLoop_Eject.cfg       SeatLoop   5   violates ActsBounded
 SeatLoop_FixEject.cfg    SeatLoop   5   pass
 SeatLoop_AIPick.cfg      SeatLoop   5   violates ActsBounded
 SeatLoop_FixAIPick.cfg   SeatLoop   5   pass
+# DrawLoop (a copy's weapon drawn and put away as its friend's is)
+DrawLoop_Calm.cfg        DrawLoop   5   pass
+DrawLoop_OldCut.cfg      DrawLoop   5   violates EndsAsFriend
+DrawLoop_FixCut.cfg      DrawLoop   5   pass
 # Body (one copy's body: the engine's controller, graph, water and seat, and who drives it; its table is BodyTable.tla)
 Body_Engine.cfg          Body       15  pass
 Body_OldJump.cfg         Body       5   violates NoTwoDrivers
