@@ -7,6 +7,7 @@
 #   tools\fastlane\fastlane.ps1 tools\fastlane\swim.lane    # a scenario by its path
 #   tools\fastlane\fastlane.ps1 smoke -NoGame               # the bot and server checks only, even with a game up
 #   tools\fastlane\fastlane.ps1 smoke -Check                # read the scenario and say what it would do; starts nothing
+#   tools\fastlane\fastlane.ps1 heal -GoTo 'cow Tamriel -4 -6'   # from the main menu or the world: there first, encounters off
 #   [-Port N] [-Mode releasedbg] [-KeepLogs]
 #   tools\fastlane\selftest.ps1                             # the runner against a faked game (no game started)
 #
@@ -20,7 +21,9 @@
 #      is the bot's. Not found, every line that needs the game is SKIP and says so;
 #   3. runs the scenario's steps, printing PASS, FAIL or SKIP for each check;
 #   4. stops the bots and the server, and takes the game out of the session (`session leave`).
-# The game is never started by this script: start it, load a save, then run the lane.
+# The game is never started by this script: start it, load a save (or give -GoTo), then run the lane.
+# Before the first step the game's random encounters are switched off, and a lane is refused by name (exit 2) when one runs
+# already or a menu is open (lib.ps1, Get-SceneFault).
 #
 # Exit code: 0 when every check passed (with -NoGame, the game's own SKIPs allowed: the last line then says PARTIAL), 1 on a
 # FAIL, 2 when the lane could not run or checked nothing (no build, a scenario that does not read or holds a check that
@@ -34,9 +37,11 @@ param(
 	[Parameter(Position = 0)][string]$Scenario = '',
 	[int]$Port = 0,
 	[string]$Mode = 'releasedbg',
+	[string]$GoTo = '',
 	[switch]$NoGame,
 	[switch]$KeepLogs,
-	[switch]$Check
+	[switch]$Check,
+	[string]$Sources = ''  # the self-test's: another tree to compare the build's age with
 )
 
 $ErrorActionPreference = 'Stop'
@@ -129,7 +134,11 @@ function Test-Line([string[]]$t) {
 			if ($n -ge 3 -and $t[1] -eq 'clear' -and @($t[2..($n - 1)] | Where-Object { $_ -notmatch '^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$' }).Count -eq 0) { return '' }
 			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, or clear <DX,DY> [DX,DY...]' }
 		}
-		{ $_ -in 'dev', 'dc' } { if ($n -lt 2) { return 'dev wants a dev command' } }
+		{ $_ -in 'dev', 'dc' } {
+			if ($n -lt 2) { return 'dev wants a dev command' }
+			# the save holds the encounters' switches as the lane set them (lib.ps1): only one of its own name, deleted at the end
+			if (($t[1..($n - 1)] -join ' ') -match '^(console )?(save|savegame|saveandquit)\b' -and ($t[1..($n - 1)] -join ' ') -notmatch '^console save SkyrimCoopLane\w*$') { return 'a lane saves only as console save SkyrimCoopLane<name>: deleted at its end' }
+		}
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
 		'bot' { if ($n -lt 2 -or $t[1] -notmatch '^[A-Za-z0-9_-]+$' -or ($n % 2) -ne 0) { return 'bot wants <name> [--flag value ...] (SkyrimCoopBot''s flags, in pairs)' } }
@@ -213,6 +222,17 @@ $botExe = Join-Path $bin 'SkyrimCoopBot.exe'
 foreach ($exe in $serverExe, $botExe) {
 	if (-not (Test-Path $exe)) { Write-Host "fastlane: $exe not found (build it first: xmake build -j 4 SkyrimCoopServer SkyrimCoopBot)"; exit 2 }
 }
+# Files older than what they are built from prove nothing about it: a build that went to another folder or failed leaves the
+# last one here. A folder named by the environment is another tree's build, its owner's to judge.
+if (-not $env:SKYRIMCOOP_FASTLANE_BIN -or $Sources) {
+	$tree = if ($Sources) { $Sources } else { $root }
+	foreach ($pair in @($serverExe, 'server'), @($botExe, 'bot')) {
+		$from = @('common', $pair[1] | ForEach-Object { Join-Path $tree $_ } | Where-Object { Test-Path $_ })
+		if (-not $from.Count) { continue }  # Get-ChildItem with no folder reads the current one
+		$newest = Get-ChildItem $from -Recurse -File -Include *.cpp, *.h -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+		if ($newest -and $newest.LastWriteTime -gt (Get-Item $pair[0]).LastWriteTime) { Write-Host "fastlane: $($pair[0]) is older than $($newest.FullName): build it again (releasedbg, or -Mode)"; exit 2 }
+	}
+}
 if ($Port -eq 7780) { Write-Host 'fastlane: port 7780 is for real sessions; pick another'; exit 2 }
 if ($Port -eq 0) {
 	$probe = New-Object Net.Sockets.UdpClient (New-Object Net.IPEndPoint ([Net.IPAddress]::Loopback, 0))
@@ -222,187 +242,7 @@ if ($Port -eq 0) {
 $logDir = Join-Path ([IO.Path]::GetTempPath()) ("skyrimcoop-fastlane-{0}-{1}" -f $Port, (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force $logDir | Out-Null
 
-# A process with no window, its output going to a log file as it comes, in a job that kills it when this PowerShell ends
-# (even killed before the finally below runs). As tools/botsoak.ps1's.
-if (-not ('FastLaneChild' -as [type])) {
-	Add-Type -Language CSharp -TypeDefinition @'
-using System;
-using System.Diagnostics;
-using System.IO;
-using System.Runtime.InteropServices;
-
-public class FastLaneChild
-{
-	public Process Process;
-	StreamWriter writer;
-	readonly object gate = new object();
-
-	[StructLayout(LayoutKind.Sequential)]
-	struct BasicLimits
-	{
-		public long PerProcessUserTimeLimit;
-		public long PerJobUserTimeLimit;
-		public uint LimitFlags;
-		public UIntPtr MinimumWorkingSetSize;
-		public UIntPtr MaximumWorkingSetSize;
-		public uint ActiveProcessLimit;
-		public UIntPtr Affinity;
-		public uint PriorityClass;
-		public uint SchedulingClass;
-	}
-
-	[StructLayout(LayoutKind.Sequential)]
-	struct ExtendedLimits
-	{
-		public BasicLimits Basic;
-		public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount;
-		public UIntPtr ProcessMemoryLimit;
-		public UIntPtr JobMemoryLimit;
-		public UIntPtr PeakProcessMemoryUsed;
-		public UIntPtr PeakJobMemoryUsed;
-	}
-
-	[DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
-	[DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int infoClass, ref ExtendedLimits info, uint length);
-	[DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-
-	static readonly IntPtr job = CreateKillOnCloseJob();
-
-	static IntPtr CreateKillOnCloseJob()
-	{
-		var handle = CreateJobObject(IntPtr.Zero, null);
-		if (handle == IntPtr.Zero) return handle;
-		var limits = new ExtendedLimits();
-		limits.Basic.LimitFlags = 0x2000;  // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-		SetInformationJobObject(handle, 9, ref limits, (uint)Marshal.SizeOf(typeof(ExtendedLimits)));
-		return handle;
-	}
-
-	public static FastLaneChild Start(string exe, string arguments, string log)
-	{
-		var run = new FastLaneChild();
-		run.writer = new StreamWriter(new FileStream(log, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete));
-		run.writer.AutoFlush = true;
-		var info = new ProcessStartInfo(exe, arguments);
-		info.UseShellExecute = false;
-		info.CreateNoWindow = true;
-		info.RedirectStandardOutput = true;
-		info.RedirectStandardError = true;
-		run.Process = new Process();
-		run.Process.StartInfo = info;
-		run.Process.OutputDataReceived += (s, e) => run.Write(e.Data, "");
-		run.Process.ErrorDataReceived += (s, e) => run.Write(e.Data, "stderr: ");
-		run.Process.Start();
-		if (job != IntPtr.Zero) AssignProcessToJobObject(job, run.Process.Handle);
-		run.Process.BeginOutputReadLine();
-		run.Process.BeginErrorReadLine();
-		return run;
-	}
-
-	void Write(string line, string prefix)
-	{
-		if (line == null) return;
-		lock (gate) { if (writer != null) writer.WriteLine(prefix + line); }
-	}
-
-	public void Close()
-	{
-		if (!Process.HasExited) { try { Process.Kill(); } catch (InvalidOperationException) { } }
-		Process.WaitForExit();
-		lock (gate) { if (writer != null) { writer.Dispose(); writer = null; } }
-	}
-}
-'@
-}
-
-# From a byte offset when given (a log's length taken earlier), so the text before it is skipped by bytes, not by
-# characters: a cut by characters went past the lines written while the game joined whenever the log held any
-# non-ASCII text before. A file shorter than the offset (started again) is read whole.
-function Read-Text([string]$p, [long]$fromByte = 0) {
-	try {
-		$fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite')
-		if ($fromByte -gt 0 -and $fromByte -le $fs.Length) { [void]$fs.Seek($fromByte, 'Begin') }
-		$reader = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)
-		$text = $reader.ReadToEnd()
-		$reader.Close()
-		return $text
-	} catch { return '' }
-}
-
-# ---- the game's dev channel -------------------------------------------------------------------------------------------------------------
-# One connection for the run, as F4's. Skyrim's channel closes a connection quiet for 15 s (src/DevChannel.cpp), so a
-# command on a closed one connects again once.
-$devPort = if ($env:SKYRIMCOOP_DEV_PORT) { [int]$env:SKYRIMCOOP_DEV_PORT } else { 7791 }
-$tokenPath = if ($env:SKYRIMCOOP_DEV_TOKEN) { $env:SKYRIMCOOP_DEV_TOKEN } else { Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Skyrim Special Edition\SKSE\SkyrimCoop_dev.token' }
-$dev = $null
-function Open-Dev {
-	if (-not (Test-Path $tokenPath)) { return "no dev channel token at $tokenPath (is the game running with bDevChannel = true in SkyrimCoop.ini?)" }
-	$client = New-Object Net.Sockets.TcpClient
-	try {
-		$connect = $client.BeginConnect('127.0.0.1', $devPort, $null, $null)
-		if (-not $connect.AsyncWaitHandle.WaitOne(2000) -or -not $client.Connected) { $client.Close(); return "nothing answers on the dev channel's port $devPort (is the game running?)" }
-		$client.EndConnect($connect)
-	} catch { $client.Close(); return "nothing answers on the dev channel's port $devPort (is the game running?)" }
-	$stream = $client.GetStream()
-	$stream.ReadTimeout = 20000
-	$writer = New-Object IO.StreamWriter($stream)
-	$writer.NewLine = "`n"
-	$writer.AutoFlush = $true
-	$reader = New-Object IO.StreamReader($stream)
-	try {
-		$writer.WriteLine("auth $((Get-Content $tokenPath -Raw).Trim())")
-		$answer = $reader.ReadLine()
-	} catch { $answer = $null }
-	if ($answer -ne 'ok') { $client.Close(); return 'the dev channel refused the token (an old token file from another run?)' }
-	$script:dev = [pscustomobject]@{ Client = $client; Writer = $writer; Reader = $reader }
-	$script:devUsed = [Diagnostics.Stopwatch]::StartNew()
-	return ''
-}
-# The channel hangs up on a client that says nothing for 15 s (src/DevChannel.cpp), as in a long wait on the server or a bot:
-# a connection idle for 10 s is opened again before the command. Never after it: the game may have run a command it did not
-# answer, and a second one of it (a press, a cast) is a scene the lane did not ask for. The next command gets a new one.
-function Dev([string]$command) {
-	$reply = Ask-Dev $command
-	if ($command -match '^describe\s') { return Test-SameThing $command $reply }
-	return $reply
-}
-# An id made as the game ran (FF......) is given out again after a load, to a base form as well as to another actor. Which
-# thing each one was is kept from the first answer about it (what=base or not, and its handle); an answer about another
-# thing is an error, so no check judges it. Asked for by another name (standin, name:) it is learned anew.
-$script:known = @{}
-function Test-SameThing([string]$command, [string]$reply) {
-	$id = Field $reply 'id'
-	if ($id -notmatch '^FF[0-9A-Fa-f]{6}$') { return $reply }
-	$id = $id.ToUpperInvariant()
-	$now = @{ Base = (Field $reply 'what') -eq 'base'; Handle = Field $reply 'handle' }
-	$was = $script:known[$id]
-	if (-not $was -or $command -notmatch '^describe\s+(0x)?[0-9A-Fa-f]{1,8}\s*$') { $script:known[$id] = $now; return $reply }
-	$handles = @($was.Handle, $now.Handle) | Where-Object { $_ -and $_ -ne 'none' }
-	if ($was.Base -ne $now.Base -or (@($handles).Count -eq 2 -and $was.Handle -ne $now.Handle)) {
-		return "error: $id is another thing now ($(if ($now.Base) { 'a base form' } else { 'another reference' })): the one this lane named is gone and its id was given out again (a load in the lane?)"
-	}
-	return $reply
-}
-function Ask-Dev([string]$command) {
-	if (-not $script:dev) { return 'error: no game' }
-	if (-not $script:devUsed -or $script:devUsed.Elapsed.TotalSeconds -ge 10) {
-		$script:dev.Client.Close(); $script:devUsed = $null
-		$reopen = Open-Dev
-		if ($reopen) { return "error: the dev channel, opening it again: $reopen" }
-	}
-	try {
-		$script:dev.Writer.WriteLine($command)
-		$reply = $script:dev.Reader.ReadLine()
-		if ($null -ne $reply) { $script:devUsed.Restart(); return $reply }
-		$why = 'error: the dev channel closed'
-	} catch { $why = "error: the dev channel did not answer ($($_.Exception.Message))" }
-	$script:devUsed = $null
-	return $why
-}
-function Field([string]$text, [string]$name) {
-	if ($text -match "(^|\s)$([regex]::Escape($name))=([^\s]+)") { return $Matches[2] }
-	return ''
-}
+. (Join-Path $PSScriptRoot 'lib.ps1')
 # A lane's <ref> as the form id the game's lookat and pickinfo take: hex as eight digits, a name: by describe's id=.
 function Resolve-Ref([string]$ref) {
 	if ($ref -match '^[0-9A-Fa-f]{1,8}$') { return ([Convert]::ToUInt32($ref, 16)).ToString('X8') }
@@ -451,6 +291,8 @@ $vars = @{ PORT = "$Port"; LANES = $PSScriptRoot }  # LANES: a bot's --script be
 $failedToRun = $false
 $sceneLost = ''
 $samplings = 0  # expect rules' files
+$ownSaves = @(); $began = Get-Date  # the saves this lane makes
+$saveDir = if ($env:SKYRIMCOOP_SAVES) { $env:SKYRIMCOOP_SAVES } else { Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Skyrim Special Edition\Saves' }
 try {
 	$serverLog = Join-Path $logDir 'server.log'
 	$arguments = (@('--port', "$Port", '--max-players', '8', '--loopback-only') + $serverArgs) -join ' '
@@ -464,6 +306,10 @@ try {
 	# The game, if it is up: in the world, then joined to our server.
 	$why = 'not looked for (-NoGame)'
 	if (-not $NoGame) { $why = Open-Dev }
+	if (-not $why -and $GoTo) {
+		$gone = Enter-Scene $GoTo
+		if ($gone) { Write-Host "fastlane: $gone"; $failedToRun = $true; exit 2 }
+	}
 	if (-not $why) {
 		$where = Dev 'where'
 		if ($where -like 'error*' -or $where -like 'not in world*' -or $where -notmatch 'pos=\(') { $why = "the game is not in the world yet ($where)"; $script:dev.Client.Close(); $script:dev = $null }
@@ -487,6 +333,11 @@ try {
 			$life = Field (Dev 'describe player') 'life'
 			if ($life -and $life -ne '0') {
 				Write-Host "fastlane: our player is not up (life state $life), left so by what ran before: load a save, then run the lane"
+				$failedToRun = $true; exit 2
+			}
+			$fault = Get-SceneFault | Select-Object -Last 1
+			if ($fault) {
+				Write-Host "fastlane: the scene is not the lane's own: $fault. Start the game again and give the lane -GoTo, then run it"
 				$failedToRun = $true; exit 2
 			}
 			# the content hash the game said hello with (src/net/Session.cpp: "Session: said hello (N plugins, load order X)"):
@@ -608,6 +459,7 @@ try {
 			'dc' {
 				if ($text -match '^dc (console )?(load|loadgame|qql)\b') { $loadsAsked++ }
 				if ($text -match '^dc console (player|0*14)\.kill\b') { $killAsked = $true; $loadsAsked++ }
+				if ($text -match '^dc console save (SkyrimCoopLane\w*)$' -and $ownSaves -notcontains $Matches[1]) { $ownSaves += $Matches[1] }
 				$lastReply = Dev ($t[1..($t.Count - 1)] -join ' ')
 				Write-Host "        game> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
@@ -625,7 +477,11 @@ try {
 			}
 			'set' {
 				$got = Dev $t[2]; $lastReply = $got
-				if ($got -match $t[3] -and $Matches[1]) { $vars[$t[1]] = $Matches[1]; Write-Host "        $($t[1]) = $($Matches[1])" }
+				if ($got -match $t[3] -and $Matches[1]) {
+					$vars[$t[1]] = $Matches[1]
+					if ($t[2] -notmatch '^describe\s') { Forget-Thing $Matches[1] }  # named anew here: a thing just made often has a freed stand-in's id
+					Write-Host "        $($t[1]) = $($vars[$t[1]])"
+				}
 				else { Say 'FAIL' (Name-Of $line "set $($t[1])") "'$($t[2])' said '$got'"; $stopped = 'a value could not be read' }
 			}
 			'log' {
@@ -891,6 +747,7 @@ try {
 			if ($sceneLost) { $sceneLost = "step $step`: $sceneLost"; Write-Host "  the scene is gone, nothing more is run: $sceneLost" -ForegroundColor Red; break }
 		}
 	}
+	if ($gameUp) { foreach ($l in @((Lines-Of 'game') | Where-Object { $_ -match 'Talk: the Dialogue Menu is (up|gone)' })) { Write-Host "  a talk in this run: $($l.Trim())" -ForegroundColor Yellow } }
 	# Both programs must have lived to the end: one that crashed on the last line fails the lane.
 	$step = 'end'
 	if ($gameUp) { $f = Dev 'session status'; if (-not (Field $f 'role')) { Say 'FAIL' 'the game still answers' $f } }
@@ -898,6 +755,10 @@ try {
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	if ($joined) { [void](Dev 'session leave') }
+	if ($script:dev) { Restore-Encounters }
+	foreach ($own in $ownSaves) {
+		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $own -and $_.LastWriteTime -ge $began })) { Remove-Item -LiteralPath $f.FullName -Force; Write-Host "  the lane's own save $($f.Name) deleted" }
+	}
 	if ($script:dev) { $script:dev.Client.Close() }
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {

@@ -267,6 +267,9 @@ namespace NpcFates
 			unsaid.clear();
 		}
 
+		// The entries it keeps in all, for a soak's log.
+		[[nodiscard]] std::size_t Size() const { return said.size() + dead.size() + lastRunner.size() + unsaid.size(); }
+
 	private:
 		struct Fallen
 		{

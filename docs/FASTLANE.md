@@ -22,7 +22,8 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
 ## Before a run
 
 1. Build the server and the bot: `xmake build -j 4 SkyrimCoopServer SkyrimCoopBot` (the runner uses
-   `build\windows\x64\releasedbg`, or `-Mode`; `SKYRIMCOOP_FASTLANE_BIN` names another folder). The game runs the
+   `build\windows\x64\releasedbg`, or `-Mode`; `SKYRIMCOOP_FASTLANE_BIN` names another folder). A server or bot older than the
+   newest source it is built from is refused (exit 2); the installed plugin's age is not looked at. The game runs the
    plugin you have installed.
 2. In `SkyrimCoop.ini`, set `bDevChannel = true`. The channel is 127.0.0.1:7791, its token
    `Documents\My Games\Skyrim Special Edition\SKSE\SkyrimCoop_dev.token` (`SKYRIMCOOP_DEV_PORT` and
@@ -127,6 +128,24 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `health` `healthMax` `dead` `combat` `target` | as named |
 | `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
+## A scene of the lane's own
+
+The game starts a random encounter (a thief, a dragon, a traveller with a quest) as the player steps into a trigger box on a
+road. `cow Tamriel -4 -6`, where many lanes stand, lies inside such a box, so every arrival there started one: one evening it
+was a thief whose talk stayed open over `heal`'s casts and who then killed our player in `weather`. All those quests hang on
+the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and mourners on `WIEventsEnabled`.
+
+- `fastlane.ps1 <lane> -GoTo 'cow Tamriel -4 -6'`, from the main menu or the world, goes by Riverwood's inn, sets both to 0 there
+  and then goes to the place. An encounter that runs already is not ended by them, so give `-GoTo` to the first lane of a game.
+- Every lane, with or without `-GoTo`, sets both to 0 before its first step and is refused (exit 2) by name when an encounter
+  runs, the switch does not take, or a menu is open. The developer channel's `encounters` says which run; an older build has no
+  such command, and the lane then says that it was not looked for. A build that names every quest is refused as wrong.
+- The log says whom the Dialogue Menu came up with, the quests that hold them, and whether the game or this plugin shut it.
+  The lane repeats those lines at its end.
+- A save holds the switches, so they go back to what they were at the lane's end, and a lane saves only as
+  `console save SkyrimCoopLane<name>`: a save of its own, which the runner deletes at the end. The game's own autosaves in
+  between are not looked after: play on from a save of your own, never from one made while lanes ran.
+
 ## The lanes
 
 | Lane | Where to stand | What it checks |
@@ -140,9 +159,14 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
 | `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
 | `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
+| `lent` | anywhere (it jumps to `BleakFallsBarrow01`); a save you can load again | an item a friend's use lent our player leaves no copy when our player stores or drops it: not in a chest, its menu open or shut, and not in a save (it writes and loads its own, `SkyrimCoopLane`); an own item stored with it stays and is told once |
+| `opening` | outdoors, in a game that came by `coc` from the main menu; play it last and quit the game | the Helgen opening stopped part-way, never completed, holds our clock no more: `clock` says `opening=0` and the session's weather is held here again |
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
+| `stash` | anywhere (it jumps to Riverwood's inn); load the save again after | a script takes all our player carries and gives it back while a friend's game says the same of the same chest: every coin and dagger back, none of the friend's, neither told of the other's |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
+| `talklines` | Riverwood's inn, by day, sound on, the game in English, the courier not met yet | a friend hears each line of our talks with three NPCs, the right words, in order, once each: greetings, an answer after a rejoin in the middle of the talk, and the courier's three in a row |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
+| `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
@@ -154,6 +178,8 @@ first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, w
 session before the game; and it takes a friend's weather magic as the owner's game does), `--ask-weather
 SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
+`--quest-stage HEX:STAGE:SECONDS`: that quest's stage was set in the bot's game (`queststage` in a script).
+
 The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
 claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1`
 (its points are offsets from where the player stood), `--face DEGREES` (it keeps that heading whichever way it goes, so
@@ -161,6 +187,67 @@ going sideways is a strafe) and `--do SECONDS:VERB[:WORD...];...` (any lines of 
 event, `react` a hit reaction on an NPC, `knock`, `down`, `help`...). `getup` ends the sit and the knock the bot is in;
 in neither it is refused, and the bot's exit code is 6, so end with `expect exit bot:<name> 0`.
 
+
+## The soak
+
+`tools/fastlane/soak.ps1` is the release soak ([RELEASING.md](RELEASING.md)) and uses the same parts: the local server, the
+bots and the dev channel. It needs no lane file.
+
+```
+tools\fastlane\soak.ps1                       # 30 minutes, a seed of its own (printed)
+tools\fastlane\soak.ps1 -Minutes 5 -Seed 42   # shorter; the same seed gives the same order
+tools\fastlane\soak.ps1 -Only save,ride       # some actions only
+tools\fastlane\soak.ps1 -PlanOnly -Seed 42    # what that seed would do
+tools\fastlane\soak-selftest.ps1              # without the game: planted faults it must catch
+```
+
+Before it: start the game with `bDevChannel = true` and give the console `coc RiverwoodBridge` at the main menu (or load a
+save of a character that may change: it gets gold and health, fights, and is saved). The run's own saves (`SCSoak_...`) are
+removed at the end, autosaves that were there are put back, and no other save is touched. Nothing else may use the PC
+meanwhile: frame times are judged.
+
+Each cycle: two to seven friends join (seven in the first, a full server), six actions are dealt from a shuffled deck of all
+of them, everyone leaves (now and then one with no goodbye), and at the quiet point nothing of theirs may be left.
+
+| Action | Seen by |
+|---|---|
+| `rejoin` `burst` `crash` `session` | the leaver's copy gone and a new one with 3D; all at once, several times over; a friend whose process dies; the game itself out and in |
+| `ride` `swim` `fight` | `mounted`, `swimming`, wolves in combat, with a leave and a rejoin in the middle; the horse without a rider, the wolves dead and gone |
+| `sit` `downleave` `loadleave` | a friend who leaves in a chair (whether it really sits and gets up is said, not judged: its fix comes after 0.3.0), on its knees and on the way down, and as our game goes in and out of the inn; back each time |
+| `spawn` | a friend's spawns copied here, and gone when it takes them away or leaves |
+| `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side |
+| `save` | a save (sometimes with a friend in the saddle) and its load: still in the session, all back, no copy out of the save |
+| `down` | our player down and helped up by a friend, a friend down and up |
+| `drops` `loot` | gold dropped and taken both ways, gold into a chest and out |
+| `weather` `shots` | a friend's weather here and let go, the hour set; a friend's arrows launched here and none left in the air |
+
+A check that nothing bad happened says what it looked at, and fails on nothing: every cycle must have given lines of the
+game's log to look for errors in and frames to time, and each counter that is to be back at 0 must have been seen above 0
+while there was something to count (a rider while a friend rode, a copy while a spawn stood there). The counters no action
+holds up long enough to see (stand-ins on their way out, what waits in a queue) are not in that rule: the summary's `back
+at 0 after having been above it` names the ones the run did see.
+
+Copies of friends and of items given to the game to free (`collect` on the developer channel, `src/game/EngineDelete.h`) must all be
+freed at every quiet point too, and at least one must have been given. A build from before that fix keeps them until a load:
+`-CountUnfreed` only counts them (`deleted=` of `standins`), and fails if loads free none; it can never pass as a release
+soak. Those left in a cell the game keeps in memory (`held=`) are only said.
+
+Memory is judged twice. What the game uses (its working set) may not climb by the minute. What it has asked for (private
+bytes) climbs in the plain game too, about 150 MB for each place or save loaded, in no session and with no friend, and does not
+level off (measured over 30 loads); so that one is judged by the load. Start the game anew before a full run: 30 minutes ask
+for many GB, and the run stops with under 2 GB left on the PC.
+
+It writes to a folder in TEMP (its first line says which): `actions.log` (every command and what was seen), `samples.csv`
+(memory, handles, frame time every 5 s), the server's, the bots' and the game's logs. When it fails it prints the last
+actions and the command that runs the same order again.
+
+With two real games (the rig), `-Residents 1` starts the server open to other PCs and waits for that many real games to
+join it and stay near; the same can run on the second PC with `-Server HOST:PORT`. That adds what bots cannot: a real
+friend's NPCs, quests and saves, and a second game's memory and crashes. It has not been run that way yet.
+
+The bot's part: `--live 1` takes script lines from its standard input as they come. The verbs added for the soak (`place`,
+`spawn`, `despawn`, `drop`, `takedrops`, `help`, `down`, `up`, `door`, `weather`, `shoot`, `swing`) work in a script file
+too; `bot/Script.h` lists them. The server's `--books S` logs the sizes of its books every S seconds.
 
 ## `expect rules`: a body's states against a table
 
