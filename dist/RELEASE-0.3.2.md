@@ -6,6 +6,7 @@
 Fixed in 0.3.2:
 
 - **Dropped items indoors.** Taking what a friend dropped in an inn, a shop or someone's home is no theft any more. What really was stolen stays stolen.
+- **Travelling riders.** Skyrim itself could crash when an NPC was told to travel just as they got on or off a horse, with or without this mod. The mod now prevents that.
 
 Known issues:
 
