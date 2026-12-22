@@ -466,6 +466,7 @@ TEST("quest rules: the scan's stage rows are sorted as the lookup needs, each on
 	}
 	// the ones the scan found by their own fragment's MoveTo of the player, through the quest's script, and by the
 	// controls taken away; Sovngarde's return
+	CHECK(QuestRules::StageRuleOf(rows, "TG05", 50) == StageVerdict::kMoves);  // by a stage of another quest, TG05SP: Mercer's scene in the ruin
 	CHECK(QuestRules::StageRuleOf(rows, "TG05", 60) == StageVerdict::kMoves);
 	CHECK(QuestRules::StageRuleOf(rows, "DA09", 200) == StageVerdict::kMoves);
 	CHECK(QuestRules::StageRuleOf(rows, "MQ302", 60) == StageVerdict::kMoves);

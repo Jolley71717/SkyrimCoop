@@ -16,7 +16,7 @@
 // not in a cell). Sorted by editor ID (any case), then stage.
 namespace QuestRules
 {
-	inline constexpr std::array<StageRule, 165> STAGE_RULES{ {
+	inline constexpr std::array<StageRule, 166> STAGE_RULES{ {
 		{ "CWAttackCity", 35, StageVerdict::kMoves, StageEffect::kControls },  // QF_CWAttackCity_0004F8BF.Fragment_17: Game.DisablePlayerControls
 		{ "CWFunctions", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_CWFunctions_0002BFAE.Fragment_10: MoveTo temp26
 		{ "CWFunctions", 100, StageVerdict::kMoves, StageEffect::kMove },  // QF_CWFunctions_0002BFAE.Fragment_15: MoveTo temp39
@@ -176,6 +176,7 @@ namespace QuestRules
 		{ "MS02", 0, StageVerdict::kMoves, StageEffect::kControls },  // crimeguardsscript.SetupCidhnaMine -> CidhnaMineJailEventScene 10 -> QF_CidhnaMineJailEventScene_000CD13F.Fragment_0: Game.DisablePlayerControls
 		{ "MS10", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_MS10_0001DBFC.Fragment_26: MoveTo temp21
 		{ "MS12", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_MS12_0002C258.Fragment_11: MoveTo temp17
+		{ "TG05", 50, StageVerdict::kMoves, StageEffect::kMove },  // TG05SP 10 -> QF_TG05SP_0002C367.Fragment_0: MoveTo temp10
 		{ "TG05", 60, StageVerdict::kMoves, StageEffect::kMove },  // QF_TG05_00021551.Fragment_15: MoveTo temp3
 		{ "TG08A", 55, StageVerdict::kMoves, StageEffect::kControls },  // QF_TG08A_00057F99.Fragment_34: Game.DisablePlayerControls
 		{ "TG08B", 1, StageVerdict::kMoves, StageEffect::kMove },  // QF_TG08_00021554.Fragment_34: MoveTo pTG08BPlayerDebugFinalStart
