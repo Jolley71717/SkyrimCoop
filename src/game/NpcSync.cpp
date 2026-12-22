@@ -3104,16 +3104,16 @@ namespace NpcSync
 				counts.claims += ended.claims.size();
 				a_send(Protocol::Encode(ended), true);
 			}
-			Protocol::NpcClaims releases;
+			std::vector<Protocol::NpcClaim> releases;
 			for (const auto& key : before) {
 				const auto made = key.spawner == ourId ? ourMade.find(key.id) : ourMade.end();
 				if (made != ourMade.end() && made->second.rules.phase == MadeRules::Phase::kAsked) {
 					continue;  // granted as it was said (kNpcOwners came before its answer): the answer comes next
 				}
-				if (!loaded.contains(key) && releases.claims.size() < Protocol::MAX_NPC_CLAIMS) {
+				if (!loaded.contains(key)) {
 					// Our spawn our engine deleted (not one of our made NPCs: those end by their kMadeGone): said gone.
 					const bool deleted = made == ourMade.end() && deletedSpawns.contains(key);
-					releases.claims.push_back({ key, deleted ? Protocol::ClaimWhy::kGone : Protocol::ClaimWhy::kRelease });
+					releases.push_back({ key, deleted ? Protocol::ClaimWhy::kGone : Protocol::ClaimWhy::kRelease });
 					if (deleted) {
 						++counts.spawnsEnded;
 						logs::info("NPCs: our spawn {:08X} was deleted by our engine (its summon ended): said gone, the friends' copies of it go at once", key.id);
@@ -3129,9 +3129,13 @@ namespace NpcSync
 			// and what we say of new ones before the claims.
 			deletedSpawns.clear();
 			SendMades(a_send);
-			if (!releases.claims.empty()) {
-				counts.claims += releases.claims.size();
-				a_send(Protocol::Encode(releases), true);
+			// All of them now, in as many messages as it takes: a deleted one's end is known in this frame alone.
+			for (std::size_t first = 0; first < releases.size(); first += Protocol::MAX_NPC_CLAIMS) {
+				const auto          end = (std::min)(releases.size(), first + Protocol::MAX_NPC_CLAIMS);
+				Protocol::NpcClaims some;
+				some.claims.assign(releases.begin() + static_cast<std::ptrdiff_t>(first), releases.begin() + static_cast<std::ptrdiff_t>(end));
+				counts.claims += some.claims.size();
+				a_send(Protocol::Encode(some), true);
 			}
 			SendClaims(a_send, now, here, friends);
 		}

@@ -708,7 +708,7 @@ namespace NpcRules
 	class LeftSpawns
 	{
 	public:
-		static constexpr std::size_t MOST = 1024;
+		static constexpr std::size_t MOST = Protocol::MAX_NPCS;
 
 		void Leave(std::uint32_t a_id, Handle a_handle, LeftSpawn a_was)
 		{
