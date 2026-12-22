@@ -688,7 +688,7 @@ namespace NpcRules
 		bool          dead = false;
 
 		// a_there: its handle still finds it, not deleted. a_idHeld: the engine would not give its id out now (a form has it, or
-		// the save's records keep an unloaded one's). a_baseNow, a_deadNow: the NPC loaded under its id now (no base: none is).
+		// the save's records keep an unloaded one's). a_baseNow, a_deadNow: the NPC loaded under its id now (none: none is; 0: a base no other game knows).
 		// One of the same base, no less alive, is taken for the same one loaded again.
 		[[nodiscard]] constexpr bool Ended(bool a_there, bool a_idHeld, std::optional<std::uint32_t> a_baseNow, bool a_deadNow) const
 		{
@@ -698,8 +698,74 @@ namespace NpcRules
 			if (!a_idHeld) {
 				return true;
 			}
-			return a_baseNow && (*a_baseNow != base || (dead && !a_deadNow));
+			return a_baseNow && ((*a_baseNow != 0 && base != 0 && *a_baseNow != base) || (dead && !a_deadNow));
 		}
+	};
+
+	// Those watched, by form id. An NPC found under such an id is judged as it is seen (Seen), shared or not, before anything is
+	// said of it: an end said later would end the new one in every book.
+	template <class Handle>
+	class LeftSpawns
+	{
+	public:
+		static constexpr std::size_t MOST = 1024;
+
+		void Leave(std::uint32_t a_id, Handle a_handle, LeftSpawn a_was)
+		{
+			if (watched.size() < MOST || watched.contains(a_id)) {
+				watched[a_id] = { a_handle, a_was };
+			}
+		}
+		// A load: every reference is another one now.
+		void WorldGone()
+		{
+			for (auto& [id, one] : watched) {
+				one.handle = {};
+			}
+		}
+		// The NPC a_handle is loaded under a_id. True: it is another one, and the old one's end is to be said first. The same one
+		// stays watched as it is now: it may not be shared again (a body is not), and end later all the same.
+		bool Seen(std::uint32_t a_id, Handle a_handle, std::uint32_t a_base, bool a_dead)
+		{
+			const auto it = watched.find(a_id);
+			if (it == watched.end()) {
+				return false;
+			}
+			auto& [handle, was] = it->second;
+			if (was.Ended(handle == a_handle, true, a_base, a_dead)) {
+				watched.erase(it);
+				return true;
+			}
+			handle = a_handle;
+			was = { a_base != 0 ? a_base : was.base, a_dead };
+			return false;
+		}
+		void Forget(std::uint32_t a_id) { watched.erase(a_id); }
+		// The ones not seen that are no more. a_waits(id): not to be judged yet; a_there(id, handle); a_held(id): see Ended.
+		std::vector<std::uint32_t> Ends(auto a_waits, auto a_there, auto a_held)
+		{
+			std::vector<std::uint32_t> out;
+			std::erase_if(watched, [&](const auto& a_entry) {
+				const auto& [id, one] = a_entry;
+				const bool there = a_there(id, one.handle);
+				if (a_waits(id) || !one.was.Ended(there, there || a_held(id), std::nullopt, false)) {
+					return false;
+				}
+				out.push_back(id);
+				return true;
+			});
+			return out;
+		}
+		void                      Clear() { watched.clear(); }
+		[[nodiscard]] std::size_t Size() const { return watched.size(); }
+
+	private:
+		struct One
+		{
+			Handle    handle{};
+			LeftSpawn was;
+		};
+		std::map<std::uint32_t, One> watched;
 	};
 
 	// A spawn's copy placed here blocked to activation (a living one is nothing to say to here) has the block lifted once it

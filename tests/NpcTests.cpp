@@ -1643,9 +1643,45 @@ TEST("npc rules: a spawn of ours let go of has ended once its id is free or anot
 	CHECK(!body.Ended(false, true, 0x23ABE, true));        // the body loaded again
 	CHECK(body.Ended(false, true, 0x23ABE, false));        // the next one of its kind lives
 	CHECK(body.Ended(false, true, 0x133C6, true));         // another kind
-	CHECK(body.Ended(false, true, 0u, true));              // one of a base no other game knows
+	CHECK(!body.Ended(false, true, 0u, true));             // a base no other game knows tells nothing
+	CHECK(body.Ended(false, true, 0u, false));
 	CHECK(!living.Ended(false, true, 0x23ABE, false));     // loaded again; one just like it can't be told from it
 	CHECK(!living.Ended(false, true, 0x23ABE, true));      // it died away from our player
+}
+
+TEST("npc rules: an NPC found under a watched id is judged as it is seen, once, and the end of one never seen again waits for its release")
+{
+	constexpr std::uint32_t             ID = 0xFF000D80;
+	constexpr std::uint32_t             OTHER = 0xFF000D81;
+	NpcRules::LeftSpawns<std::uint32_t> left;
+	bool                                runs = true, there = true, held = true;
+	const auto                          ends = [&] {
+		return left.Ends([&](std::uint32_t) { return runs; }, [&](std::uint32_t, std::uint32_t a_handle) { return a_handle != 0 && there; }, [&](std::uint32_t) { return held; });
+	};
+	left.Leave(ID, 7, { 0x23ABE, true });
+	CHECK(!left.Seen(OTHER, 8, 0x23ABE, false));
+	CHECK(!left.Seen(ID, 7, 0x23ABE, false));  // the same reference
+	CHECK(!left.Seen(ID, 9, 0x23ABE, true));   // loaded again, dead by now
+	CHECK(left.Size() == 1u);                  // watched on, as it is now
+	left.WorldGone();
+	CHECK(left.Seen(ID, 7, 0x23ABE, false));   // a save from before its death: said gone before it is said again
+	CHECK(!left.Seen(ID, 7, 0x23ABE, false));  // and never after
+	held = false;
+	runs = false;
+	CHECK(ends().empty());
+
+	left.Leave(ID, 7, { 0x23ABE, true });
+	left.Leave(OTHER, 0, { 0x23ABE, true });
+	runs = true;
+	CHECK(ends().empty());  // still ours by the server's word
+	runs = false;
+	CHECK(ends() == std::vector<std::uint32_t>({ OTHER }));
+	there = false;
+	held = true;
+	CHECK(ends().empty());  // put away, its id kept for it
+	held = false;
+	CHECK(ends() == std::vector<std::uint32_t>({ ID }));
+	CHECK(ends().empty());
 }
 
 TEST("npc rules: another base said by a spawn's own spawner is another NPC, once; another runner's reading of its copy is not")

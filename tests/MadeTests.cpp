@@ -584,6 +584,34 @@ namespace
 	}
 }
 
+TEST("made server: one let go of dead, said gone and made again under its id (its maker loaded a save) is kept as made: a joiner hears it, and its own end goes to the others")
+{
+	Fixture f;
+	AllIn(f, 2);
+	const auto bandit = Made(0xFF000801, 1, Placed(LVL_BANDIT, Protocol::BODY_PERSON, 0.0f));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { bandit } }));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { bandit.key, 0, 0 } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { bandit.key, Protocol::ClaimWhy::kGone } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { bandit } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { bandit.key, Protocol::ClaimWhy::kRelease } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { bandit } }));
+	REQUIRE(f.fake->Settle());
+	(void)HeardBy(f, 2);
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	const auto joiner = HeardBy(f, 3);
+	REQUIRE(joiner.mades.size() == 1u);
+	CHECK(joiner.mades[0].mades == std::vector<NpcMade>({ bandit }));
+	auto gone = bandit;
+	gone.source.flags = static_cast<std::uint8_t>(gone.source.flags | Protocol::kMadeGone);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { gone } }));
+	REQUIRE(f.fake->Settle());
+	const auto other = HeardBy(f, 2);
+	REQUIRE(other.mades.size() == 1u);
+	CHECK(other.mades[0].mades[0].source.Gone());
+}
+
 TEST("made server: a made NPC under the id of one that died and is gone is alive: its own death is told")
 {
 	Fixture f;
