@@ -9,6 +9,7 @@
 #include "game/Effects.h"
 #include "game/EntryHook.h"
 #include "game/Face.h"
+#include "game/FaceHook.h"
 #include "game/FaceRules.h"
 #include "game/HeadShape.h"
 #include "game/Furniture.h"
@@ -3005,6 +3006,7 @@ namespace RemotePlayers
 
 	void Frame()
 	{
+		FaceHook::Frame();
 		if (players.empty()) {
 			return;
 		}

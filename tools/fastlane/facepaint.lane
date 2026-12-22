@@ -1,10 +1,12 @@
 # A friend's face is drawn as their own game draws it: skin tone, make-up, war paint (docs/DESIGN.md, "Its face"). The bot
 # sends our player's own face back (--mirror 1), so the friend beside us must show the very picture we show, and `faces
 # picture` reads both textures back from the graphics card and compares them on a grid. Names and lists are not looked at:
-# they once agreed in every word while the picture was another's. About a minute and a half.
+# they once agreed in every word while the picture was another's. Then three friends at once, each with a face of their own:
+# our paint changes in the race menu, a friend's changes, everyone changes clothes, one leaves and comes back, a save and
+# its load; after each, `faces whose` says whose picture every face shows. About six minutes.
 #   tools\fastlane\fastlane.ps1 facepaint
-# Stand anywhere: the lane jumps to Riverwood's inn and changes our player's face. Load a save before it and load it
-# again afterwards: do not save. Both pictures of the last look are beside the log (SkyrimCoop_face_ours.bmp and
+# Stand anywhere: the lane jumps to Riverwood's inn and changes our player's face. It writes and loads a save of its own,
+# SkyrimCoopLane, and no other. Load a save after it. Both pictures of the last look are beside the log (SkyrimCoop_face_ours.bmp and
 # SkyrimCoop_face_friend.bmp).
 title a friend's face shows the paint and make-up their own game draws on it
 
@@ -39,3 +41,107 @@ wait 6
 dev faces picture
 expect reply '^same=1 .*saved=2' -- the new picture, on both
 expect exit bot:bea 0
+
+# Several friends at once, each with a face of their own our game has drawn on us first (`faces keep`), so each face is
+# compared with its owner's. Red, blue and gold are the friends', and red and blue have one skin tone. The bots do their
+# part at their own times (about 4 minutes in all); the lane waits for each.
+step several
+need game
+wait until bot:bea 'heard [0-9]+ states' 60 -- the first friend is gone
+dev faces distinct undo -- set-up
+dev faces distinct 1 -- set-up: the red face
+wait until game 'Session: sent our face' 20
+wait 4
+dev faces keep red
+expect reply '^kept=red ' -- the picture our game draws of it
+bot ann --mirror once --mirror-player 1 --relative 1 --at 90,0,0 --seconds 330 --do 150:wear:12E46:12E4B
+wait until bot:ann 'mirrors player 1:' 20
+dev faces distinct undo -- set-up
+dev faces distinct 2 -- set-up: the blue face
+wait until game 'Session: sent our face' 20
+wait 4
+dev faces keep blue
+expect reply '^kept=blue '
+bot bob --mirror once --mirror-player 1 --relative 1 --at 0,90,0 --seconds 330 --do 90:mirror;130:wear:none
+wait until bot:bob 'mirrors player 1:' 20
+dev faces distinct undo -- set-up
+dev faces distinct 4 -- set-up: the gold face, its skin tone another
+wait until game 'Session: sent our face' 20
+wait 4
+dev faces keep gold
+expect reply '^kept=gold '
+bot cat --mirror once --mirror-player 1 --relative 1 --at -90,0,0 --seconds 330 --do 115:wear:12E49;150:leave;162:rejoin
+wait until bot:cat 'mirrors player 1:' 20
+dev faces distinct undo -- set-up
+dev faces distinct 3 -- set-up: our own, green
+wait until game 'Session: sent our face' 20
+wait 4
+dev faces keep green
+expect reply '^kept=green '
+dev faces whose
+expect reply '^us=green p[0-9]+=red p[0-9]+=blue p[0-9]+=gold faces=4 sharedMaterials=0 sharedTextures=0 live=0 unread=0 ' -- each face shows its owner's picture, and shares nothing
+
+step ours-in-the-menu
+need game
+dev console showracemenu -- the race menu
+wait 5
+dev faces menu 2 4
+expect reply '^open=1 .*worn=[0-9A-F]{6}@' -- our war paint chosen in it
+wait 2
+dev faces whose
+expect reply '^us=other p[0-9]+=red p[0-9]+=blue p[0-9]+=gold faces=4 sharedMaterials=0 sharedTextures=0 ' -- on us, and on no friend
+dev faces menu done
+wait 3
+dev faces menu
+expect reply '^open=0' -- the menu is closed
+wait 4
+dev faces keep menu
+expect reply '^kept=menu '
+dev faces whose
+expect reply '^us=menu p[0-9]+=red p[0-9]+=blue p[0-9]+=gold faces=4 sharedMaterials=0 sharedTextures=0 '
+
+step a-friends
+need game
+wait until bot:bob 'do mirror' 100 -- one friend takes the face we have now
+wait 8
+dev faces whose
+expect reply '^us=menu p[0-9]+=red p[0-9]+=menu p[0-9]+=gold faces=4 sharedMaterials=0 sharedTextures=0 ' -- theirs changed, no other, and not ours
+dev faces distinct undo -- set-up: ours is another again, the menu's war paint with it
+dev faces distinct 1
+wait 5
+dev faces keep ours
+expect reply '^kept=ours '
+
+step clothes
+need game
+dev console player.additem 12E49 1 -- set-up
+dev console player.equipitem 12E49
+wait until bot:ann 'do wear' 100 -- everyone changes clothes
+wait until bot:bob 'do wear' 60
+wait until bot:cat 'do wear' 60
+wait 6
+dev faces whose
+expect reply '^us=ours p[0-9]+=red p[0-9]+=menu p[0-9]+=gold faces=4 sharedMaterials=0 sharedTextures=0 ' -- every face as it was
+
+step there-and-back
+need game
+wait until bot:cat 'left the session' 60 -- one leaves
+wait 3
+dev faces whose
+expect reply '^us=ours p[0-9]+=red p[0-9]+=menu faces=3 ' -- the two who stayed are as they were
+wait until bot:cat 'mirrors player 1:' 40 -- and comes back
+wait 8
+dev faces whose
+expect reply '^us=ours p[0-9]+=red p[0-9]+=menu p[0-9]+=gold faces=4 sharedMaterials=0 sharedTextures=0 '
+
+step loaded
+need game
+dev console save SkyrimCoopLane -- set-up
+wait until game 'Save: saving .SkyrimCoopLane' 10
+wait 8
+dev console load SkyrimCoopLane -- that save, no other, with the friends still in the session
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- our player is back in it, drawn
+wait 20
+dev faces whose
+expect reply '^us=ours p[0-9]+=red p[0-9]+=menu p[0-9]+=gold faces=4 sharedMaterials=0 sharedTextures=0 ' -- every face its owner's after the load

@@ -37,6 +37,11 @@ namespace FaceHook
 	// Before a load: the copies are gone.
 	void Forget();
 
+	// Each frame, on the main thread. The composer draws every face on one canvas and copies it from there. While the race
+	// menu changes our player's paint, our face shows that canvas itself, not a copy (+96BE70, "Player face tint"), and keeps
+	// it until our head is built again: a friend's face drawn then would show on us. Ours is drawn on it again after.
+	void Frame();
+
 	// Whether a texture is one the hook had drawn for that copy.
 	[[nodiscard]] bool DrawnFor(const RE::NiSourceTexture* a_texture, const RE::TESNPC* a_copy);
 
