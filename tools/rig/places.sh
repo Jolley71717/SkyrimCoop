@@ -31,6 +31,7 @@ BleakFallsBarrow02 000371DD - -
 EmbershardMine01 000B6BE6 - -
 HonningbrewMeadery02 0003D35A - -
 Irkngthand02 0007614C - -
+Irkngthand04 000466CB - -
 Avanchnzel03 0004C6DD - -
 HobsFallCave01 0001525F - -
 Valthume02 000336FB - -
