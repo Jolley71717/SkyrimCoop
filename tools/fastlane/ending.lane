@@ -1,0 +1,38 @@
+# A scene begun together that ends with the friend far away does not hold our player for good (docs/DESIGN.md, "Quests",
+# "Near when it happened"): the farewell in Sovngarde (MQ305) takes the controls by its stage 250 and gives them back by 260,
+# which is not made for a far friend. Our own scene cannot end it either: who speaks in it is not here. About four minutes.
+#   tools\fastlane\fastlane.ps1 ending
+# Load a save before it in which the main story is not begun (a new character will do), and load it again afterwards: do not
+# save.
+title a scene begun with a friend lets our player go though the friend is far away when it ends
+
+step begin
+need game
+dev console tgm -- set-up
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
+dev session leave
+wait 3
+dev console startquest MQ305 -- set-up: the quest runs here
+wait 3
+dev 'quest MQ305'
+expect reply 'quest=MQ305 .*enabled=1 '
+dev downed
+expect reply 'movement=1 .*controls=' -- the controls are on before it
+bot ben --radius 60 --script '$LANES\ending.bot' --seconds 240 -- stands by our player, begins it, goes away, ends it
+dev session join 127.0.0.1:$PORT
+wait until game 'Quests: made MQ305 stage 250 here' 45 -- begun together
+wait 4
+dev downed
+expect reply 'movement=0 .*controls=' -- which took the controls (engine state)
+wait until bot:ben 'do queststage 46EF2 260' 40 -- it is over for the friend, far away
+wait 80
+dev 'quest MQ305'
+expect reply 'quest=MQ305 .*current=250 ' -- not at once here: our own scene may be on yet
+wait 65
+dev downed
+expect reply 'movement=1 .*controls=' -- our player can move again (engine state)
+dev 'quest MQ305'
+expect reply 'quest=MQ305 .* done=([0-9]+,)*260' -- by the stage that ends it
+expect game has 'Quests: MQ305 stage 260 ends what holds our player'

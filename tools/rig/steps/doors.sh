@@ -152,7 +152,7 @@ doors_coc() {
 	for w in host vm; do doors_run "both: put in $1 (coc)" $w "console coc $1" ran || return 1; done
 	sleep 5
 	for w in host vm; do
-		wait_until 90 in_world $w || { rig_unhealed state "both: put in $1 (coc)" "$w is not in the world with no box open: $(dc $w where | cut -c1-120)"; return 1; }
+		arrive $w "$1" || { rig_unhealed state "both: put in $1 (coc)" "$ARRIVE_WHY"; return 1; }
 	done
 	if [ "$(space_in "$(dc host where)")" != "$(space_in "$(dc vm where)")" ]; then
 		rig_unhealed state "both: put in $1 (coc)" "not in one space: host $(space_in "$(dc host where)"), vm $(space_in "$(dc vm where)")"; return 1

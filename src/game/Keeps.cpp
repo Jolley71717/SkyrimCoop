@@ -430,6 +430,8 @@ namespace Keeps
 			const auto table = *reinterpret_cast<const std::uintptr_t*>(a_function);
 			const auto asked = reinterpret_cast<const Asked*>(table - sizeof(std::uintptr_t) - offsetof(Asked, table));
 			if (a_stack && !Judge(*asked, *a_stack)) {
+				// Also right for a function the script waits on (latent): the stack is put to sleep in the call left out here
+				// (+14A9C10 calls +14B9EE0), so nothing has to wake it. Never leave out a latent function's code itself.
 				a_stack->returnValue.SetNone();
 				return CallResult::kCompleted;
 			}
