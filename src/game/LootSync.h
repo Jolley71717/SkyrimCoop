@@ -22,8 +22,7 @@ namespace SKSE
 // is dead here too), and keeps a ledger of the numbers its world holds, in its co-save, so a game that loads a save or
 // joins again asks for the moves from there (kAskLoot) and makes the ones its world lacks.
 //
-// From the tick (GameThread: on the task pool's job threads once in the world), and from SKSE's messages and co-save
-// callbacks on the main thread: every entry point takes one lock over LootSync's state. The event sinks never take it:
+// From the tick (GameThread) and from SKSE's messages and co-save callbacks, all on the main thread: every entry point takes one lock over LootSync's state. The event sinks never take it:
 // the container event's only queues, and the container menu's (on the UI's thread) only says which holder the menu
 // shows, where no move is made until it shuts. The game writes made from the tick are counted when they are made off
 // the main thread (`loot`: offmain=).

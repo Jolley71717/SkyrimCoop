@@ -3,6 +3,7 @@
 #include "DevLine.h"
 #include "game/ClockRules.h"
 #include "game/LocalPlayer.h"
+#include "game/QuestFlags.h"
 #include "net/FormsCommand.h"
 
 namespace WorldClock
@@ -96,7 +97,9 @@ namespace WorldClock
 			}
 			const auto controls = RE::ControlMap::GetSingleton();
 			opening.found = true;
-			opening.running = quest->IsRunning();
+			// its enabled flag: set as the new game starts the quest, before the world is there (the main menu's StartNewGame, +959160,
+			// through EnsureQuestStarted, +3D0CB0, to +3D34A0), and cleared by a stop, done or not (an alternate start)
+			opening.running = QuestFlags::Runs(*quest);
 			opening.completed = quest->IsCompleted();
 			opening.stage = quest->GetCurrentStageID();
 			opening.canMove = !controls || controls->IsMovementControlsEnabled();

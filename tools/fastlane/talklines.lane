@@ -34,6 +34,7 @@ dev 'pad button a' -- the first topic is picked
 wait until bot:ears 'heard player [0-9]+ pick ([0-9A-F]{8})' 10 -- our player's own line is heard
 wait until bot:ears 'heard 00013485 say 2: [0-9A-F]{8} [0-9A-F]{8}$' 10 -- the answer is heard, the greeting not again
 wait 8
+expect bot:ears count 'heard player [0-9]+ pick ' == 1 -- the one topic we picked, once
 
 step leave
 need game
@@ -52,6 +53,22 @@ wait until bot:ears 'heard 00013486 say 1: (119D4CA0|9048E2F5|56BA9596|84F980F0|
 wait 6
 expect log bot:ears 'heard 00013486 say 1:' -- the greeting
 expect bot:ears none 'heard $COOK say [2]:' -- not said twice
+
+step keyboard
+need game
+dev pad unplug -- the pad picked above; now a keyboard (the game ignores one while it sees a pad)
+wait 1
+dev 'keys press enter 100' -- the first topic is picked
+wait until bot:ears 'heard player [0-9]+ pick ([0-9A-F]{8})' 10 -- our player's own line is heard
+wait 20 -- the whole answer: a press while it is said only skips a line
+expect bot:ears count 'heard player [0-9]+ pick ' == 1 -- once
+
+step mouse
+need game
+dev 'keys press lmb 100' -- the topic under the mouse's selection is picked
+wait until bot:ears 'heard player [0-9]+ pick ([0-9A-F]{8})' 10 -- our player's own line is heard
+wait 8
+expect bot:ears count 'heard player [0-9]+ pick ' == 1 -- once
 
 step leave-cook
 need game
@@ -72,6 +89,7 @@ wait 6
 set COURIER 'describe 00039FB7' 'id=([0-9A-F]{8})'
 expect log bot:ears 'heard 00039FB7 say 3:' -- all three
 expect bot:ears none 'heard $COURIER say [4]:' -- each said once
+expect bot:ears none 'heard player [0-9]+ pick ' -- and none of its topics as picked by our player, who picked none
 dev talk
 expect reply 'menu=0 ' -- the talk ended by itself
 expect reply 'allSent=1\b' -- lines of talks were sent, and none left unsent (missedLines=)

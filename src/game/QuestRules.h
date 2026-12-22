@@ -97,7 +97,7 @@ namespace QuestRules
 		OwnQuest{ "MQ101DragonAttack", "the dragon's attack on Helgen: the opening's, and its stages set MQ101's" },
 		OwnQuest{ "RelationshipMarriage", "marriage is a character's own" },
 		OwnQuest{ "BYOHRelationshipAdoption", "adoption is a character's own" },
-		OwnQuest{ "VC01", "the cure for vampirism is a character's own: shared, one player's cure would close it to another who wants it" },
+		OwnQuest{ "VC01", "the cure for vampirism is a character's own: shared, one player's cure would cure every vampire" },
 	};
 
 	[[nodiscard]] inline bool SameName(std::string_view a_a, std::string_view a_b)

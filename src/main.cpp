@@ -521,11 +521,11 @@ namespace
 				RuntimeSupport::OLDEST[1], RuntimeSupport::OLDEST[2]);
 			return false;
 		case RuntimeSupport::Verdict::kSpecialEdition:
-			logs::info("Game version {}: the Special Edition line (SE runtime), on its own engine addresses; tested on {}.{}.{}, the Anniversary line", shown,
+			logs::warn("Game version {}: experimental. The mod is made and tested on {}.{}.{}; it loads here, but the whole mod has not been tested on this version.", shown,
 				RuntimeSupport::TESTED[0], RuntimeSupport::TESTED[1], RuntimeSupport::TESTED[2]);
 			return true;
 		case RuntimeSupport::Verdict::kOlder:
-			logs::warn("Game version {}: older than {}.{}.{}, the version the mod is tested on. It may work; nothing is promised.", shown,
+			logs::warn("Game version {}: experimental. The mod is made and tested on {}.{}.{}; it loads here, but the whole mod has not been tested on this version.", shown,
 				RuntimeSupport::TESTED[0], RuntimeSupport::TESTED[1], RuntimeSupport::TESTED[2]);
 			return true;
 		case RuntimeSupport::Verdict::kNewer:
@@ -546,10 +546,10 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, PlayerHits' two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14 today; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 205 bytes today: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
-	SKSE::AllocTrampoline(256);
+	SKSE::AllocTrampoline(512);
 	Log::InstallScrubber();
 	MainThread::NoteMain();
 

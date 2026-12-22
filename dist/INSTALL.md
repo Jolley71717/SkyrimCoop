@@ -1,6 +1,6 @@
 # SkyrimCoop: install
 
-**Pre-alpha.** This is an early test build for two players over Steam (the settings allow up to 4 by default; more than two is untested): it has bugs, and some things in the game are not shared yet. Back up your saves before you play with it. The release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases) say what works and what is known not to; [docs/PLAN.md](https://github.com/Jolley71717/SkyrimCoop/blob/main/docs/PLAN.md) says what comes next.
+**Alpha.** This is an early build for two players over Steam (the settings allow up to 4 by default; more than two is untested): it has bugs, and some things in the game are not shared yet. Back up your saves before you play with it. The release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases) say what works and what is known not to; [docs/PLAN.md](https://github.com/Jolley71717/SkyrimCoop/blob/main/docs/PLAN.md) says what comes next.
 
 Everyone in a session needs the same version of the mod, and the same mods otherwise.
 
@@ -12,7 +12,7 @@ Everyone in a session needs the same version of the mod, and the same mods other
 - **Address Library for SKSE Plugins**, the file made for your game version, from [its page on Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/32444?tab=files): "All in One (1.7.104.0)" for the current game, or the Special Edition file `version-1-5-97-0.bin` for game 1.5.97. Without it the plugin does not load, and its log says why.
 - This mod: install the zip with a mod manager, or extract it into `Skyrim Special Edition\Data`.
 
-The mod is tested on game version 1.7.104 (the current Steam version). Older Anniversary Edition versions (1.6.317 and later) load with a warning in the log. Game 1.5.97, the last Special Edition build that many modded setups keep, is supported by the same DLL but not yet tested in a game; its log says which game line it runs on. Other 1.5 builds are not supported.
+The mod is made and tested on game version 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, with a warning in the log, but the whole mod has not been tested there. All others do not load.
 
 Always start the game with SKSE (`skse64_loader.exe`, or your mod manager's SKSE launcher).
 

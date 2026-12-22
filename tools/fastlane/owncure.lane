@@ -1,0 +1,35 @@
+# A friend is cured of vampirism (VC01) beside our player, a vampire too: their cure is their own (docs/DESIGN.md,
+# "Quests", OWN_QUESTS). Our player stays a vampire, and their own
+# quest for it stays where it was. The dragon's attack on Helgen (MQ101DragonAttack) of a friend in the opening is not
+# made here either. About a minute.
+#   tools\fastlane\fastlane.ps1 owncure
+# Stand anywhere: the lane jumps to Riverwood's inn and changes our player's race (console). Load a save before it and
+# load it again afterwards: do not save.
+title a friend's cure for vampirism cures nobody else
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+dev console player.setrace NordRaceVampire -- set-up: a vampire
+dev console startquest VC01 -- set-up: their own quest for a cure
+dev console setstage VC01 50 -- set-up: heard of it, no more
+wait 4
+dev faces
+expect reply 'read=1 .*race=00088794 ' -- a vampire's race (engine state)
+dev 'quest 0005C625'
+expect reply 'quest=VC01 .*enabled=1 completed=0 .*current=50 '
+
+step cured
+need game
+bot ben --radius 100 --quest-stage 5C625:150:3 --quest-stage 5C625:200:6 --quest-stage D0593:5:8 --quest-stage 1F257:200:11 --seconds 30 -- a friend pays, and is cured; then a quest that is everyone's
+wait until game 'Quests: made MG07 stage 200 here' 30 -- the last thing the friend did is made here: what they did before it was heard
+wait 10
+dev faces
+expect reply 'read=1 .*race=00088794 ' -- our player is a vampire still (engine state)
+dev 'quest 0005C625'
+expect reply 'quest=VC01 .*enabled=1 completed=0 .*current=50 ' -- their own quest is where it was
+expect game count 'Quests: made .* stage .* here' == 1 -- and nothing else they did
+expect exit bot:ben 0
