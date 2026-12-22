@@ -44,6 +44,8 @@
 #      back (none left lying).
 #   7b. A take saved: the host drops 9 gold, the VM takes it and saves at once (the take still being finished). The
 #      VM's gain plus what lies in the session is 9, before and after the VM loads that save; the host's count is unchanged.
+#   7a. In an inn, both ways: one drops a dagger, the other's game says taking it is no theft (crime=0, where the inn's
+#      own things say 1), the other takes it, and has no bounty and no fight for it.
 #   7c. A take claimed before a load (TLA+ DropSave F10): the VM saves, the host drops 10 gold, the VM takes it and loads
 #      its save at once (the claim on its way as the load runs). Its world number (`drops`: world=) rose by one; the
 #      VM's gain plus what lies in the session is 10 (a grant from before the load picked up after it, while the load's
@@ -61,6 +63,9 @@ DROPS_TURN_MS=${DROPS_TURN_MS:-60}
 DROPS_MENU_STEPS=${DROPS_MENU_STEPS:-40}             # pad moves in the inventory menu before a RIG
 DROPS_MENU_LIST=${DROPS_MENU_LIST:-12}               # downs in one category's list before the next category
 DROPS_MENU_DROP=${DROPS_MENU_DROP:-x}                # the pad button of the inventory menu's Drop
+DROPS_INN=${DROPS_INN:-RiverwoodSleepingGiantInn}      # an owned place, its people in it, for the leg drops_inn
+DROPS_INN_ITEM=${DROPS_INN_ITEM:-0001397E}         # an iron dagger (Skyrim.esm)
+DROPS_INN_WAIT=${DROPS_INN_WAIT:-12}               # s after a take for whoever saw a theft to come
 DROPS_GOLD_ID=0000000F                               # Skyrim.esm's gold
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -482,6 +487,46 @@ drops_take_load() {
 	[ "$lay" = 1 ] && drops_take host "$id" "$item" 10
 }
 
+# drops_crime <who> <ref>: the game's own theft check of that reference (crime= in `pickups near`): 1 a theft, 0 none
+drops_crime() { dc "$1" 'pickups near 400' | sed 's/ | /\n/g' | grep -E "^ref=$2 " | head -1 | sed -nE 's/.* crime=([01])( .*)?$/\1/p'; }
+drops_bounty() { field bounty "$(dc "$1" peace)"; }
+
+# drops_inn <who>: in an inn that player drops a dagger and the other takes it: no theft by the game's own check, no
+# bounty, nobody fights the taker. The inn's own things are thefts to take (the check is seen to say 1 there), and the
+# taker has no bounty before.
+drops_inn() {
+	local who=$1 taker id copy b0 all
+	taker=$(other "$who")
+	all=$(dc "$taker" 'pickups near 400' | sed 's/ | /\n/g' | grep -E '^ref=' | grep -c ' crime=1')
+	[ "$all" -ge 1 ] 2>/dev/null || { rig_setup state "$taker: something of the inn's own near it, a theft to take" "none within 400 u"; return; }
+	pass "$taker: the inn's own things near it are thefts to take (the game's own check)" "$all of them"
+	b0=$(drops_bounty "$taker")
+	[ "$b0" = 0 ] || { rig_setup state "$taker: no bounty before" "bounty='$b0'"; return; }
+	drops_give "$who" "$DROPS_INN_ITEM" 1 && drops_drop "$who" "$DROPS_INN_ITEM" 1 || return
+	id=$DROP_ID
+	copy=$(field copy "$(drops_line "$(dc "$taker" 'drops list')" "$id")")
+	expect_eq "$taker: taking what the $who dropped in the inn is no theft (the game's own check)" "$(drops_crime "$taker" "$copy")" 0
+	drops_take "$taker" "$id" "$DROPS_INN_ITEM" 1 || return
+	sleep "$DROPS_INN_WAIT"
+	expect_eq "$taker: no bounty for taking it" "$(drops_bounty "$taker")" 0
+	expect_eq "$taker: nobody fights it over it (engine: in combat)" "$(field combat "$(dc "$taker" 'engine 14')")" 0
+}
+
+# drops_inn_end: whatever a theft left is put right, so that the next steps begin in peace: out of every fight, the bounty
+# in the hold paid (console, said), and read back. What stays is said as the rig's, with the numbers.
+drops_quiet() { [ "$(drops_bounty "$1")" = 0 ] && [ "$(field combat "$(dc "$1" 'engine 14')")" = 0 ]; }
+drops_inn_end() {
+	local w
+	for w in host vm; do
+		drops_quiet "$w" && continue
+		say "drops: $w: bounty $(drops_bounty "$w"), in combat $(field combat "$(dc "$w" 'engine 14')") after the inn: put right (console: stopcombat, stopcombatalarmonactor, paycrimegold)"
+		foes_off host; foes_off vm
+		dc "$w" 'console player.stopcombatalarmonactor' >/dev/null
+		dc "$w" "console player.paycrimegold 0 0 $COMBAT_CRIME_FACTION" >/dev/null
+		wait_until 20 drops_quiet "$w" || rig_setup state "$w: at peace again after the inn" "bounty $(drops_bounty "$w"), in combat $(field combat "$(dc "$w" 'engine 14')")"
+	done
+}
+
 step_drops() {
 	local g=$DROPS_GOLD_ID id weapon w
 	section "drops: an item one player drops lies in the other's world, and the one who takes it has it"
@@ -525,6 +570,14 @@ step_drops() {
 
 	section "drops: a take claimed just before a load is not picked up after it (one of the item)"
 	drops_take_load "$g"
+
+	section "drops: what a friend dropped in an inn is no theft to take"
+	if doors_coc "$DROPS_INN"; then
+		sleep 3
+		drops_inn host
+		drops_inn vm
+		drops_inn_end
+	fi
 
 	# How the plugin made its game writes (until the frame hook, off the game's main thread: counted, for the record)
 	# and which way each drop's reference was found (named=event|late|call|search|none; hooked=1: the drop calls read)
@@ -746,6 +799,27 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "load: a drop undone by a load is listed no more: no FAIL" "$(verdicts "$o" | grep -oE '(FAIL|RIG|WARN)=.*')|$(grep -c '^PASS vm: lists its own drop no more after the load: gone' <<<"$o")" "|1"
 	fake 1; o=$(run 33 eval 'UNDO=0; drops_load 0000000F')
 	t "load: ... still listed fails" "$(grep -c '^FAIL vm: lists its own drop no more after the load' <<<"$o")" 1
+	# In the inn: the copy no theft (THEFT=0), as 0.3.0 has it (1: the game's check, the bounty and the fight), and an inn
+	# with nothing of its own in reach (OWN=0), where a crime=0 would prove nothing
+	inn() { fake 1; eval "$(declare -f dc | sed '1s/dc/dc_plain/')"; dc() { case "$2" in
+			"pickups near 400") echo -n "near=2"; [ "$OWN" = 1 ] && echo -n " | ref=00060185 base=000319E3 sort=misc runtime=0 crime=1 aimed=0 dist=90"; [ -s "$FK/list" ] && echo -n " | ref=FF000010 base=0001397E sort=weapon runtime=1 crime=$THEFT aimed=0 dist=50"; echo ;;
+			peace) echo "combat=0 bounty=$([ -f "$FK/lasttaken" ] && echo $((THEFT * 15)) || echo 0)" ;;
+			"engine 14") echo "ref=00000014 combat=$([ -f "$FK/lasttaken" ] && echo "$THEFT" || echo 0)" ;;
+			"console player.additem "*) put "$1" "$DROPS_INN_ITEM" $(( $(get "$1" "$DROPS_INN_ITEM") + 1 )); echo ran ;;
+			"console player.paycrimegold "*) [ "$PAID" = 1 ] && THEFT=0; echo ran ;;
+			"console player.stopcombatalarmonactor") echo ran ;;
+			"npcs list") echo "npcs=0" ;;
+			*) dc_plain "$@" ;;
+		esac; }; put host "$DROPS_INN_ITEM" 0; put vm "$DROPS_INN_ITEM" 0; drops_inn host; drops_inn_end; }
+	OWN=1; THEFT=0; PAID=1; o=$(run 40 inn)
+	t "inn: no theft, no bounty, no fight: passes" "$(verdicts "$o")" "PASS=15 "
+	THEFT=1; o=$(run 41 inn)
+	t "inn: a copy that is a theft to take fails the check, the bounty and the fight" "$(grep '^FAIL' <<<"$o" | grep -cE 'is no theft|no bounty for|nobody fights')" 3
+	t "inn: ... and is put right before the next step, nothing left of it" "$(grep -c 'after the inn: put right' <<<"$o"),$(grep -c 'at peace again' <<<"$o")" "1,0"
+	PAID=0; o=$(run 43 inn)
+	t "inn: a bounty that stays is said, for the steps after it" "$(grep -c 'at peace again after the inn' <<<"$o" | awk '{print ($1 > 0)}')" 1
+	OWN=0; THEFT=0; o=$(run 42 inn)
+	t "inn: with nothing of the inn's in reach it is the rig's set-up, never a PASS" "$(verdicts "$o")" "RIG=1 RIGFAULT=1 "
 	# a drop's line as a healthy round's results hold it
 	RL='id=7 owner=2 base=0000000F count=4 health=-1.00 ench=00000000 charge=-1 poison=00000000 poisonCount=0 soul=0 named=0 copy=FF001047 blocked=1 aimed=0 dist=145'
 	t "word: listed, gone, gone from an empty list" "$(drops_word "lying=1 | $RL" 7) $(drops_word "lying=1 | $RL" 8) $(drops_word "lying=0" 7)" "listed gone gone"
