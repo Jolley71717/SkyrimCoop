@@ -1285,6 +1285,7 @@ namespace DevCommands
 		//   fallTime        the controller's +0x244 (Actor::Update reads it to tell a fall into water)
 		//   airborne        charState 1 or 2 (Actor::IsInMidair, +6747F0, ID 37243; SE +5D1620, ID 36259, judges a rider by
 		//                   its mount's state 2 the same way)
+		//   package         the type of the package its AI is on (27: the engine's DoNothing, a stand-in's), none without one
 		//   inJumpState     the graph's bInJumpState (none when its graph has no such variable), which Actor::Dismount
 		//                   (+6AC260; SE +605F70) reads and refuses on
 		//   swimming        the swim bit of its own ActorState (bit 0x400 of ActorState +0x8): SetSwimming (+6AE890, ID 37946;
@@ -1297,6 +1298,7 @@ namespace DevCommands
 		//                   ID 36452: the water's height less its z, over its height, at most 1)
 		//   waterZ, depth   the water's height where it stands (Water::HeightAt) and how far below it its z is; none where
 		//                   there is no water
+		//   seatPuts        how often this game has put it in a seat by the engine's own call (Furniture::SeatPuts), never set back
 		//   sit             ActorState's sitSleepState (bits 14-17 of ActorState +0x8, as +45F920 reads them; SE the same
 		//                   bits): 0 normal, 1 wanting to sit, 2 waiting to sit, 3 sitting (and riding), 4 wanting to stand,
 		//                   5-8 the same for a bed
@@ -1348,6 +1350,9 @@ namespace DevCommands
 			add("airborne", flag(charState == 1 || charState == 2));
 			bool inJump = false;
 			add("inJumpState", a_actor->GetGraphVariableBool("bInJumpState", inJump) ? flag(inJump) : "none");
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
+			const auto package = process ? process->currentPackage.package : nullptr;
+			add("package", package ? std::format("{}", static_cast<int>(std::to_underlying(package->packData.packType.get()))) : "none");
 			const auto state = a_actor->AsActorState();
 			add("swimming", state ? flag(state->IsSwimming()) : "none");
 			// sneaking, sprinting: the engine's own answers (ActorState's bits 9 and 8: IsSneaking, IsSprinting); isInSneak: its
@@ -1362,7 +1367,6 @@ namespace DevCommands
 			add("graphSprints", a_actor->GetGraphVariableBool("IsSprinting", graphSprints) ? flag(graphSprints) : "none");
 			// when it may cry out again: only the engine's cry of pain writes it (+69BC90 through +702580), 0 before the first
 			static_assert(offsetof(RE::HighProcessData, voiceTimer) == 0x328);
-			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			add("criedAt", process && process->high ? std::format("{:.1f}", process->high->voiceTimer) : "none");
 			const bool loaded = a_actor->Is3DLoaded();
 			add("inWater", flag(loaded && Water::HeldByWater(a_actor)));
@@ -1374,6 +1378,7 @@ namespace DevCommands
 			add("waterZ", water ? std::format("{:.0f}", *water) : "none");
 			add("depth", water ? std::format("{:.0f}", *water - at.z) : "none");
 			add("sit", state ? std::to_string(std::to_underlying(state->GetSitSleepState())) : "none");
+			add("seatPuts", std::to_string(Furniture::SeatPuts(a_actor)));
 			RE::NiPointer<RE::Actor> mount;
 			const bool               rides = a_actor->GetMount(mount) && mount;
 			add("mounted", flag(rides));

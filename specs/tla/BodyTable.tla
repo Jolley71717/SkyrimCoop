@@ -43,7 +43,7 @@ CtlSteps == {
 (* The sit state's steps, furniture and saddle alike (a ride is a seated state), with the same "least".              *)
 (* Traced: in 1.5 s (a horse) to 3.6 s (a bench), up 2.4 to 3.4 s; least is well under, for other furniture.          *)
 (* wants: a seat asked for (1, a bed 5) and its action not yet playing. Then in (2, 6) while it plays.                *)
-(* to none and to up: +6D2A40 (38697), quick (to 0 in one call) or animated (1 to 4 become 4, 5 to 8 become 8).       *)
+(* to none: +6D2A40 (38697), quick, in one call. To up: +722E10 (39865), animated (1 to 4 become 4, 5 to 8 become 8). *)
 (* No none-sat row: the engine's own way in goes through the others, and a ride put on at once has failed              *)
 (* (RideRules.h, SADDLE_FAR). Ours is PutSteps.                                                                        *)
 SeatSteps == {

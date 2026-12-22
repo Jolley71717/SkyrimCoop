@@ -23,7 +23,7 @@
 //   is of the load order, its base and where it stands always (a runtime one, a bedroll put down, is found by those).
 // - Pick: the furniture here: the reference named when this game has it (and it is of that base), else the nearest of
 //   that base within MATCH_RADIUS of where it stands in the sender's world.
-// - Seat: rounds of ways in (the furniture activated by the actor, the console's activate 2 s later), each waiting for
+// - Seat: rounds of ways in (put in by the engine's own call, once more 2 s later), each waiting for
 //   the actor's and the furniture's 3D; while the engine gets it in, its own update runs for the actor (Assist: a
 //   stand-in's or a copy's AI never runs otherwise, and the engine's sit procedure is the AI's), at most ENTRY_MAX; one
 //   that stalls getting in is taken out (quick) and the rounds go on; 3 rounds 5 s apart, then given up (a round cut
@@ -37,8 +37,8 @@
 //   by its friend's states (they would stand it on the chair), nor told its walk: it stays where it stood as they sat
 //   down when no way in takes; a copy of an NPC only waiting by it is held only near its runner (NpcRules::
 //   FurnitureHolds). Which actor is held or assisted is kept per sit (Marks), so none stays so once it goes.
-// - Out: the engine's getting up is started by the actor's sit state, written in its own update (StandState), never
-//   from the tick: the word it is in holds the actor's life, knock and fly states, which its update writes too.
+// - Out: the engine's getting up is started in the actor's own update (StandState; the engine's get-up procedure, +722E10),
+//   never from the tick: the word it is in holds the actor's life, knock and fly states, which its update writes too.
 // - Events: a graph event an actor's graph takes while the engine has it in furniture, getting in or out (and not on a
 //   mount, whose sit state is the same) is the engine's own: it is never sent, as every game plays it itself.
 // No game here: tests/SitTests.cpp.
@@ -221,6 +221,19 @@ namespace SitRules
 		return a_oursIsIt && (a_saidMarker == Protocol::NO_MARKER || a_ourMarker == a_saidMarker || a_markers <= 1);
 	}
 
+	// The marker of the furniture to put it at: the one they said, when this game's has it and nobody else is at it here,
+	// else the free one the engine names (+2FF700: -1 when none is). None: it stands by it.
+	[[nodiscard]] constexpr std::optional<std::uint32_t> PutMarker(std::uint8_t a_said, std::uint32_t a_markers, bool a_saidFree, std::int32_t a_engineFree)
+	{
+		if (a_said != Protocol::NO_MARKER && a_said < a_markers && a_saidFree) {
+			return a_said;
+		}
+		if (a_engineFree >= 0) {
+			return static_cast<std::uint32_t>(a_engineFree);
+		}
+		return std::nullopt;
+	}
+
 	// The actor is held (not placed by its friend's or runner's states) within this of the furniture they are in. A long
 	// bench's or a bed's far end is some way off its reference. (Not NEAR: windows.h makes NEAR, near, FAR and far empty.)
 	inline constexpr float HOLD_RADIUS = 256.0f;
@@ -238,9 +251,15 @@ namespace SitRules
 	// vein) needs a tool a player may not carry: the rig's player legs take stations only (`sit find station`).
 	[[nodiscard]] constexpr bool IsStation(std::uint8_t a_benchType) { return a_benchType != 0; }
 
-	// The sit state the engine's own getting up is started with, from in it: want-to-wake from a bed, want-to-stand from
-	// the rest; none when it is not settled in it (getting in, getting up already, or up). Written in the actor's own
-	// update, on the thread that updates it (the same word holds its life, knock and fly states).
+	// Whose setter makes a sit state normal: the process's (+7246A0, which also frees the furniture) while the actor has a
+	// middle-high process, as the engine's exit handlers choose (+7CD1F0); without one it does nothing, and the actor
+	// state's own setter is the one called.
+	[[nodiscard]] constexpr bool ProcessSets(bool a_process, bool a_middleHigh) { return a_process && a_middleHigh; }
+
+	// The sit state the engine's own getting up starts with, from in it: want-to-wake from a bed, want-to-stand from
+	// the rest (+722E10 picks the same); none when it is not settled in it (getting in, getting up already, or up).
+	// Started in the actor's own update, on the thread that updates it (the same word holds its life, knock and fly
+	// states).
 	[[nodiscard]] constexpr std::optional<SitState> StandState(SitState a_state)
 	{
 		if (a_state == SitState::kIsSleeping) {
@@ -315,15 +334,18 @@ namespace SitRules
 	// A round starts once the actor and the furniture have had their 3D this long (a way in on a skeleton still loading
 	// does not hold).
 	inline constexpr auto READY_AFTER = 1s;
-	// In a round: the console's activate this long after the first try, and the round over this long after it began.
-	inline constexpr auto CONSOLE_AFTER = 2s;
+	// In a round: put in once more this long after the first try (the engine refuses one while an idle of the actor's is
+	// still being taken: +6F2770), and the round over this long after it began.
+	inline constexpr auto AGAIN_AFTER = 2s;
 	inline constexpr auto ROUND_LENGTH = 8s;
 	inline constexpr auto ROUND_GAP = 5s;
 	inline constexpr int  MAX_ROUNDS = 3;
 	// The engine's own update runs for an actor getting in at most this long; one still getting in after it is stalled.
 	inline constexpr auto ENTRY_MAX = 6s;
-	// The engine's own getting up (its update running) is given this long before the actor is taken out at once.
-	inline constexpr auto STAND_WAIT = 3s;
+	// The engine's own getting up (its update running) is given this long before the actor is taken out at once. A bench at
+	// an inn takes about 3.4 s from the start to up (seen in the game), so 3 s cut it off; the engine's own limit is 15 s
+	// (+7246A0 sets it with want-to-stand and want-to-wake).
+	inline constexpr auto STAND_WAIT = 6s;
 	// An actor is taken out at once no more often than this.
 	inline constexpr auto QUICK_EVERY = 1s;
 	// Out of furniture, at once is tried this many times; an actor still in it (or still in a sit state) after them is let go
@@ -359,9 +381,8 @@ namespace SitRules
 	enum class Act : std::uint8_t
 	{
 		kNone,
-		kActivate,  // the furniture activated by the actor (TESObjectREFR::ActivateRef)
-		kConsole,   // the console's `<furniture>.activate <actor>`
-		kStand,     // the engine's own getting up: its sit state set to want-to-stand (or want-to-wake)
+		kPut,       // put in it by the engine's own call (+678B10)
+		kStand,     // the engine's own getting up, animated (+722E10)
 		kQuick,     // out at once (Actor::StopInteractingQuick)
 		kFree,      // let go of: no longer held, its sit state made normal in its own update, placed where its friend is
 	};
@@ -371,10 +392,8 @@ namespace SitRules
 		switch (a_act) {
 		case Act::kNone:
 			return "none";
-		case Act::kActivate:
-			return "activate";
-		case Act::kConsole:
-			return "console";
+		case Act::kPut:
+			return "put";
 		case Act::kStand:
 			return "stand";
 		case Act::kQuick:
@@ -398,7 +417,7 @@ namespace SitRules
 			// Out: it is in other furniture, or in any while none is wanted (its friend got up).
 			if (inOther || (!a_facts.wanted && (occupies || a_facts.state != SitState::kNormal))) {
 				// A round cut short by it being in other furniture counts: one put in the wrong furniture each round
-				// (and let go of from it) is given up after MAX_ROUNDS like any, never activated without end.
+				// (and let go of from it) is given up after MAX_ROUNDS like any, never put in without end.
 				if (a_facts.wanted && roundStart) {
 					++rounds;
 					givenUp = givenUp || rounds >= MAX_ROUNDS;
@@ -406,6 +425,7 @@ namespace SitRules
 				ResetRounds();
 				enterSince.reset();
 				seatedSince.reset();
+				risingSince.reset();
 				return Out(a_facts.state, a_now);
 			}
 			outSince.reset();
@@ -421,6 +441,7 @@ namespace SitRules
 				ResetRounds();
 				enterSince.reset();
 				seatedSince.reset();
+				risingSince.reset();
 				givenUp = false;
 				stallFreed = false;
 				rounds = 0;
@@ -440,6 +461,7 @@ namespace SitRules
 					nextRound.reset();
 				}
 				enterSince.reset();
+				risingSince.reset();
 				return Act::kNone;
 			}
 			seatedSince.reset();
@@ -470,10 +492,18 @@ namespace SitRules
 				return Quick(a_now);
 			}
 			enterSince.reset();
-			// Getting up by itself while it should stay: wait for it to be up, then the rounds put it back.
+			// Getting up by itself while it should stay (the engine gets a seated NPC up as it is attacked, +6CCC50): the
+			// engine's update runs for it as for a getting up of ours, and it is taken out at once if not up in time, so it
+			// never keeps the seat half-way up; then the rounds put it back.
 			if (GettingUp(a_facts.state)) {
-				return Act::kNone;
+				risingSince = risingSince.value_or(a_now);
+				if (a_now - *risingSince < STAND_WAIT) {
+					assist = true;
+					return Act::kNone;
+				}
+				return Quick(a_now);
 			}
+			risingSince.reset();
 			if (!a_facts.ready || givenUp) {
 				return Act::kNone;
 			}
@@ -483,12 +513,12 @@ namespace SitRules
 				}
 				roundStart = a_now;
 				step = 1;
-				return Tried(Act::kActivate);
+				return Tried(Act::kPut);
 			}
 			const auto in = a_now - *roundStart;
-			if (step == 1 && in >= CONSOLE_AFTER) {
+			if (step == 1 && in >= AGAIN_AFTER) {
 				step = 2;
-				return Tried(Act::kConsole);
+				return Tried(Act::kPut);
 			}
 			if (in >= ROUND_LENGTH) {
 				EndRound(a_now);
@@ -529,7 +559,7 @@ namespace SitRules
 					return Act::kNone;
 				}
 				++stands;
-				assist = true;  // the stand is written in its own update (the caller's), which the engine runs in full
+				assist = true;  // the stand is started in its own update (the caller's), which the engine runs in full
 				return Act::kStand;
 			}
 			if (standTried && a_now - *outSince < STAND_WAIT && (GettingUp(a_state) || Settled(a_state))) {
@@ -596,6 +626,7 @@ namespace SitRules
 		std::optional<Clock::time_point> roundStart;
 		std::optional<Clock::time_point> nextRound;
 		std::optional<Clock::time_point> enterSince;
+		std::optional<Clock::time_point> risingSince;  // getting up by itself while it should stay
 		std::optional<Clock::time_point> outSince;
 		std::optional<Clock::time_point> lastQuick;
 		std::optional<Clock::time_point> seatedSince;

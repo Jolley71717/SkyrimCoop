@@ -625,6 +625,49 @@ namespace StandInRules
 		return a_friendDrawn && !a_ours && (a_event == "Unequip" || a_event == "weaponSheathe");
 	}
 
+	// A stand-in runs no package of its own. The hooked update is not all of an actor's AI: its process's part runs by
+	// itself (+679D50, +6E67C0, +704C70), on the package its preset NPC has. Seen in the game: that package's sit procedure
+	// (+486DD0) found the stand-in in a chair it had not picked and asked for its get-up (+691370), at once or two seconds
+	// after it sat, its friend still seated. So it is given the engine's own "do nothing" package (+67FC60), as the engine
+	// gives one to an actor a scene holds still (+679D50) or that bleeds out (+6AC870): must-complete, so no evaluation puts
+	// another in its place. Given when its 3D comes (placed, or built again without it), and asked again every COOL
+	// until it is on it; one the engine puts in its place later, its 3D still there, is the engine's.
+	class NoPackages
+	{
+	public:
+		static constexpr auto COOL = 1s;
+		std::uint32_t given = 0;
+
+		// This tick: the actor that shows its friend, whether it is ready for one (its 3D, a high or middle-high process)
+		// and whether it is on it. True: give it now.
+		bool Due(std::uint32_t a_id, bool a_ready, bool a_on, Clock::time_point a_now)
+		{
+			if (a_id != id || !a_ready) {
+				id = a_id;
+				owed = true;
+				next = {};
+			}
+			if (!a_ready || !owed) {
+				return false;
+			}
+			if (a_on) {
+				owed = false;
+				return false;
+			}
+			if (a_now < next) {
+				return false;
+			}
+			next = a_now + COOL;
+			++given;
+			return true;
+		}
+
+	private:
+		std::uint32_t     id = 0;
+		bool              owed = true;
+		Clock::time_point next{};
+	};
+
 	// Skyrim SE 1.7.104: an actor's draw is only asked of its graph once the models of what its hands hold have loaded.
 	// While an equip's model load is pending (the middle-high process's hand load ids, +0x1F8 and +0x1FA, not 0xFFFF),
 	// DrawWeaponMagicHands leaves it wanting to draw without asking. Actor::OnItemEquipped (vfunc 0xB2) checks the load

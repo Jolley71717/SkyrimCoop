@@ -104,6 +104,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `3dx` `3dy` `3dz` | where its 3D is drawn |
 | `heading` | angle z in degrees, rounded |
 | `charState` `wantState` | its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and the one Actor::Update asks for |
+| `package` | the type of the package its AI is on (27: the engine's DoNothing, which a stand-in is given) |
 | `airborne` `inJumpState` `fallTime` | in the air or jumping; its graph in a jump; how long it has fallen |
 | `sneaking` `sprinting` | the engine's own answers (its actor state's bits) |
 | `criedAt` | when it may next cry out in pain, 0 if it never did: only the engine's cry of pain writes it (+69BC90) |
@@ -114,7 +115,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `pathOff` `pathUp` | how far it is from where its path has it, across the ground and up; put back on it at 128 across. `none` when the engine is not moving it for us |
 | `zSteps` | a stand-in's height through its last update: as that found it / as our part left it / after the engine's |
 | `ccZ` `ccVelZ` | where its character controller has it in height, and how fast that goes up |
-| `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
+| `sit` `seatPuts` `mounted` `mount` `rider` | sit or sleep state; how often this game has put it in a seat by the engine's own call; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
 | `life` | its life state (0 alive, 2 dead, 7 essential down, 8 bleeding out) |
@@ -160,6 +161,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `lent` | anywhere (it jumps to `BleakFallsBarrow01`); a save you can load again | an item a friend's use lent our player leaves no copy when our player stores or drops it: not in a chest, its menu open or shut, and not in a save (it writes and loads its own, `SkyrimCoopLane`); an own item stored with it stays and is told once |
 | `opening` | outdoors, in a game that came by `coc` from the main menu; play it last and quit the game | the Helgen opening stopped part-way, never completed, holds our clock no more: `clock` says `opening=0` and the session's weather is held here again |
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
+| `sit` | near a free chair or bench (`coc RiverwoodSleepingGiantInn`) | the stand-in sits (3), gets up by the engine's animation (4, then 0) with no quick stop, stays seated as long as its friend does, and the chair is free after it gets up and after it leaves while seated (`sit marks`) |
 | `stash` | anywhere (it jumps to Riverwood's inn); load the save again after | a script takes all our player carries and gives it back while a friend's game says the same of the same chest: every coin and dagger back, none of the friend's, neither told of the other's |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `talklines` | Riverwood's inn, by day, sound on, the game in English, the courier not met yet | a friend hears each line of our talks with three NPCs, the right words, in order, once each: greetings, an answer after a rejoin in the middle of the talk, and the courier's three in a row |

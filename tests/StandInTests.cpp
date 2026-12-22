@@ -894,6 +894,28 @@ TEST("stand-in fall: dying, dead, a thrall or a recycled body is dead; bleeding 
 	CHECK(StandInRules::FallName(Fall::kStanding) == "standing");
 }
 
+TEST("stand-in runs no package: given the engine's DoNothing when its 3D comes, again until it is on it, and when the 3D is back")
+{
+	StandInRules::NoPackages idle;
+	const auto               t0 = Steady::now();
+	CHECK(!idle.Due(0xFF000801, false, false, t0));  // no 3D yet
+	CHECK(idle.Due(0xFF000801, true, false, t0 + 1s));
+	CHECK(!idle.Due(0xFF000801, true, false, t0 + 1500ms));  // not taken yet: not asked every tick
+	CHECK(idle.Due(0xFF000801, true, false, t0 + 2s));
+	CHECK(!idle.Due(0xFF000801, true, true, t0 + 2100ms));
+	// One the engine puts in its place, its 3D still there: the engine's.
+	CHECK(!idle.Due(0xFF000801, true, false, t0 + 60s));
+	// Its 3D gone and back: with it still on it nothing, without it given again.
+	CHECK(!idle.Due(0xFF000801, false, false, t0 + 61s));
+	CHECK(!idle.Due(0xFF000801, true, true, t0 + 62s));
+	CHECK(!idle.Due(0xFF000801, false, false, t0 + 63s));
+	CHECK(idle.Due(0xFF000801, true, false, t0 + 63100ms));
+	CHECK(!idle.Due(0xFF000801, true, true, t0 + 63200ms));
+	// Another actor shows its friend.
+	CHECK(idle.Due(0xFF000802, true, false, t0 + 63300ms));
+	CHECK(idle.given == 4);
+}
+
 TEST("stand-in fall: placed again at once, but after a wait when they keep falling, and never given up on")
 {
 	StandInRules::Falls falls;

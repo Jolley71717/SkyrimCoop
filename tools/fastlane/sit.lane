@@ -1,0 +1,59 @@
+# A friend sitting in a chair, getting up, and leaving while seated: its stand-in is put in the game's copy of that chair,
+# gets up by the engine's own animated way (want to stand, 4, then up, 0; no quick stop), and the chair ends free each
+# time. taken is what the engine keeps on the chair (ExtraUsedMarkers, which +2FF270 adds to and removes from: AE ID 20159),
+# sit the stand-in's sit state. About a minute and a half.
+#   tools\fastlane\fastlane.ps1 sit
+# Stand within 1500 units of a chair or bench no one uses, inside or out (the Sleeping Giant Inn: `coc RiverwoodSleepingGiantInn`).
+# One that never sits stops its step there: the chair being free after it would say nothing.
+# Not in the lane: a stand-in hit while seated (the bot has no one to hit it).
+title the stand-in of a friend sits in a chair, gets up, and leaves while seated; the chair ends free
+
+step chair
+need game
+set CHAIR 'sit find sit 1500' 'furniture id=([0-9A-F]{8})' -- a seat no one uses
+set BASE 'sit find sit 1500' 'base=([0-9A-F]{8})' -- its base record
+set CX 'sit find sit 1500' ' x=(-?[0-9]+)' -- where it stands
+set CY 'sit find sit 1500' ' y=(-?[0-9]+)'
+set CZ 'sit find sit 1500' ' z=(-?[0-9]+)'
+dev 'sit marks $CHAIR'
+expect reply 'taken=0 ' -- free (engine state)
+set QUICKS 'sit' 'sits sent=.* quicks=([0-9]+)' -- actors taken out at once so far
+set FREES 'sit' 'sits sent=.* frees=([0-9]+)' -- and let go of
+
+step sit
+bot sitter --at $CX,$CY,$CZ --sit $CHAIR:$BASE --getup-at 25 --seconds 45 -- sits in it at once, gets up at 25 s
+wait until bot:sitter 'do sit' 15 -- the friend sits
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY sit == 3 20 -- sitting (engine state)
+expect engine $COPY package == 27 3 -- its own AI on the engine's DoNothing package
+expect engine $COPY seatPuts >= 1 3 -- put there by us, once or more
+set SEATED 'sit marks $CHAIR' 'taken=1 by=[0-9]+:($COPY)' -- the chair is taken by it (engine state); the rest needs it seated
+wait until bot:sitter 'do getup' 25 -- the friend gets up
+expect engine $COPY sit == 4 3 -- getting up, the engine's animated way
+expect engine $COPY sit == 0 6 -- up
+dev 'sit marks $CHAIR'
+expect reply 'taken=0 ' -- the chair is free
+dev 'sit'
+expect reply 'sits sent=.* quicks=$QUICKS frees=$FREES ' -- by the getting up alone: never taken out at once, never let go of
+expect engine $COPY driver == engine 10 -- on foot again, the engine moves it
+
+step out
+expect exit bot:sitter 0 -- the bot ended well
+need game
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
+step leave
+bot goer --at $CX,$CY,$CZ --sit $CHAIR:$BASE --seconds 25 -- sits, and leaves the session while seated
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- its stand-in
+expect engine $COPY sit == 3 20 -- sitting
+set SEATED 'sit marks $CHAIR' 'taken=1 by=[0-9]+:($COPY)' -- in the chair; the rest needs it seated
+wait 12
+expect engine $COPY sit == 3 2 -- still sitting: its own AI does not get it up
+wait until game 'Players: player [0-9]+ left' 30 -- it leaves
+wait 5
+dev 'sit marks $CHAIR'
+expect reply 'taken=0 ' -- the chair is free
