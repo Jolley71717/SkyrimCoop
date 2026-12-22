@@ -211,7 +211,7 @@ gather() {
 	why=$(together_why); [ -z "$why" ] && return 0
 	for w in host vm; do
 		still "$w"
-		[ "$(dc "$w" "console coc $cell")" = ran ] || { rig_setup input "$1: both players together" "$why; the $w's console refused coc $cell"; return 1; }
+		coc_may_run "$(dc "$w" "console coc $cell")" || { rig_setup input "$1: both players together" "$why; the $w's console refused coc $cell"; return 1; }
 	done
 	sleep 5
 	for w in host vm; do arrive "$w" "$cell" || { rig_setup state "$1: both players together" "$why; after coc $cell $ARRIVE_WHY"; return 1; }; done
@@ -343,7 +343,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				'talk topics') [ "$FM" = row ] && echo "rows=2 shown=0:1:2 picked=none" || echo "rows=0 shown=- picked=none" ;;
 				'pad button a') echo a >> "$F/did"; [ "$FM" = line ] && : > "$F/menu"; echo ok ;;
 				'pad button b') echo b >> "$F/did"; [ "$FM" = row ] && : > "$F/menu"; [ -n "$m" ] || echo TweenMenu > "$F/menu"; echo ok ;;
-				"console coc"*) echo "coc" >> "$F/did"; if [ "$FC" = 0 ]; then echo 0 > "$F/x"; [ "$1" = vm ] && : > "$F/menu"; fi; echo ran ;;
+				"console coc"*) echo "coc" >> "$F/did"; if [ "$FC" = 0 ]; then echo 0 > "$F/x"; [ "$1" = vm ] && : > "$F/menu"; fi; echo "${COC_SAYS:-ran}" ;;
 				*disable) echo "$2" >> "$F/did"; echo ran ;;
 				downed) echo "phase=up" ;;
 				*) echo ran ;;
@@ -366,12 +366,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 
 	# the encounters, in a real game's words (at the inn, on the road). EN: what it says of them once the switches are set (E1 before); a load brings E1 back
 	E1='switch=1 running=none of=143 eventSwitch=1 events=none ofEvents=35 talk=none'; E0=${E1//witch=1/witch=0}
-	enc() { ( ENCOUNTERS=off; A_OUT=$d/e$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init en >/dev/null; EN=$1; : > "$d/set"
-		is_at() { :; }; dc() { case "$2" in encounters) [ -s "$d/set" ] && echo "$EN" || echo "${E1ST:-$E1}" ;; "console set "*) echo "$2" >> "$d/set"; echo ran ;; where) echo "cell=00000001 menus=HUD_Menu modal=0" ;; *) echo ran ;; esac; }
+	enc() { ( ENCOUNTERS=off; A_OUT=$d/e$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init en >/dev/null; EN=$1; : > "$d/set"; rm -f "$d/cocd"
+		is_at() { :; }; dc() { [[ $2 != "console coc "* ]] || { : > "$d/cocd"; echo "${COC_SAYS:-ran}"; return; }; [ -z "${MAIN_MENU:-}" ] || [ "$2" != where ] || [ -e "$d/cocd" ] || { echo "not in world"; return; }; case "$2" in encounters) [ -s "$d/set" ] && echo "$EN" || echo "${E1ST:-$E1}" ;; "console set "*) echo "$2" >> "$d/set"; echo ran ;; where) echo "cell=00000001 menus=HUD_Menu modal=0" ;; *) echo ran ;; esac; }
 		"${@:2}" >/dev/null; echo "$(res)| $(sort "$d/set" | uniq -c | awk '{print $4 "=" $6 "x" $1}' | tr '\n' ' ')" ); }
 	t "encounters: both switched off, none runs: nothing said" "$(enc "$E0" encounters_off vm x)" "| WEEnabled=0x1 WIEventsEnabled=0x1 "
 	t "encounters: off already: not set again" "$(E1ST=$E0 enc "$E0" encounters_off vm x)" "| "
 	t "encounters: one that runs is named, once" "$(enc "${E0/running=none/running=WERoad09}" eval 'encounters_off vm x; encounters_off vm y; grep -c "encounter WERoad09 runs" "$A_RESULTS" >> "$d/said"')$(cat "$d/said")" "RIGFAULT:1 | WEEnabled=0x2 WIEventsEnabled=0x2 1"
+	t "encounters: a game started afresh in a round, the inn's load too slow for an answer: off before its first road" "$(MAIN_MENU=1 COC_SAYS="error: timed out waiting for the game's main thread (x)" enc "$E0" encounters_inn vm)" "| WEEnabled=0x1 WIEventsEnabled=0x1 "
 	t "encounters: a switch that does not take" "$(enc "$E1" encounters_off vm x)" "RIGFAULT:1 | WEEnabled=0x1 WIEventsEnabled=0x1 "
 	t "encounters: a game that names none to look for, or does not answer" "$(enc "${E0/of=143/of=0}" encounters_off vm x | cut -d'|' -f1)$(enc "" encounters_off vm x | cut -d'|' -f1)" "RIGFAULT:1 RIGFAULT:1 "
 	UN='error: unknown command (help)'
@@ -412,6 +413,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake "" self 300;           t "gather: together already: nothing done" "$(try gather x)|$(did)" "rc=0 |"
 	fake "" self 5265;          t "gather: apart: both put together, said" "$(try gather x)|$(did)" "rc=0 HEAL:1 |coc coc "
 	fake "" self 5265 1;        t "gather: a coc that does not take: one reason, the leg not begun" "$(try gather x)" "rc=1 RIGFAULT:1 "
+	SLOW="error: timed out waiting for the game's main thread (frame hook hooked, 427 ticks; \`ping\` answers without it)"
+	fake "" self 5265;          t "gather: a load too slow for an answer: waited for, both together" "$(COC_SAYS=$SLOW try gather x)|$(did)" "rc=0 HEAL:1 |coc coc "
+	fake "" self 5265 1;        t "gather: ... that never took: one reason" "$(COC_SAYS=$SLOW try gather x)" "rc=1 RIGFAULT:1 "
+	fake "" self 5265;          t "gather: a refused coc is not waited for" "$(COC_SAYS="error: no such command" try gather x)|$(did)" "rc=1 RIGFAULT:1 |coc "
+	t "wired: nobody takes a coc's slow answer for a refusal" "$(grep -rnE '"console coc [^"]*"\)"?;? *(\[ "\$r" =|=) ran' "$RIG" --include=*.sh | grep -vc 'wired: nobody')" 0
 	body() { echo "body" >> "$F/did"; }
 	fake "" self 5265 1;        try leg body >/dev/null; t "leg: not together: not begun" "$(did)" "coc coc "
 	fake "" self 5265;          try leg body >/dev/null; t "leg: put together, then begun" "$(did)" "coc coc body "

@@ -19,16 +19,13 @@ into_world() {
 	if [ "$ENCOUNTERS" = off ]; then  # by an inn first: the game's random encounters off before a road can start one (env.sh)
 		$who "console coc $ENCOUNTERS_INN" >/dev/null
 		for i in $(seq 1 60); do w=$($who where); [[ $w == *" modal=0"* ]] && is_at "$ENCOUNTERS_INN" "$w" && break; sleep 1; done
-		for r in $ENCOUNTER_SWITCHES; do $who "console set $r to 0" >/dev/null; done
-		say "$who: the game's random encounters switched off ($ENCOUNTER_SWITCHES)"
+		w=""; for r in $ENCOUNTER_SWITCHES; do [ "$($who "console set $r to 0")" = ran ] || w="$w $r"; done
+		if [ -z "$w" ]; then say "$who: the game's random encounters switched off ($ENCOUNTER_SWITCHES)"
+		else say "$who: the game's random encounters: no answer to switching off$w; the run's steps set and read them again"; fi
 	fi
 	r=$($who "console coc $cell")
-	# a cold load can hold the game's main thread past the channel's 10 s: the coc runs all the same, and `where` below says if it did
-	case "$r" in
-	ran) ;;
-	"error: timed out waiting for the game's main thread"*) say "$who: no answer to coc $cell in the channel's 10 s: a slow load, or a game that stands still; waiting for the player there" ;;
-	*) say "$who: coc $cell refused ('$r')"; return 1 ;;
-	esac
+	coc_may_run "$r" || { say "$who: coc $cell refused ('$r')"; return 1; }
+	[ "$r" = ran ] || say "$who: no answer to coc $cell in the channel's 10 s: a slow load, or a game that stands still; waiting for the player there"
 	for i in $(seq 1 90); do
 		w=$($who where)
 		if [[ $w == *" modal=0"* ]] && is_at "$cell" "$w"; then say "$who: in $cell: $w"; return 0; fi
@@ -45,14 +42,18 @@ if [ "${1:-}" = selftest ]; then
 	SLOW="error: timed out waiting for the game's main thread (frame hook hooked, 427 ticks; \`ping\` answers without it)"
 	fake() {  # fake <command>: COC is the answer to a coc; the player is there from the ARRIVES'th `where` on (0: never)
 		case "$1" in
-		"console coc"*) echo "$COC" ;;
-		where) echo x >> "$D/where"; [ "$ARRIVES" -gt 0 ] && [ "$(wc -l < "$D/where")" -ge "$ARRIVES" ] && echo "$THERE" || echo "not in world" ;;
+		"console coc $ENCOUNTERS_INN") : > "$D/inn"; echo "$COC" ;;
+		"console coc"*) rm -f "$D/inn"; echo "$COC" ;;
+		"console set "*) echo "$1" >> "$D/set"; echo "${SET:-ran}" ;;
+		where) [ ! -e "$D/inn" ] || { [ "${INN:-1}" = 1 ] && place_where "$ENCOUNTERS_INN" || echo "not in world"; return; }
+			echo x >> "$D/where"; [ "$ARRIVES" -gt 0 ] && [ "$(wc -l < "$D/where")" -ge "$ARRIVES" ] && echo "$THERE" || echo "not in world" ;;
 		*) echo ran ;;
 		esac
 	}
 	it() {  # it <what> <coc's answer> <arrives> <exit> <how many `where`s> <in what it says>
 		local r out n; COC=$2; ARRIVES=$3; : > "$D/where"
-		out=$(ENCOUNTERS=on; into_world fake); r=$?; n=$(wc -l < "$D/where" | tr -d ' ')
+		: > "$D/set"; rm -f "$D/inn"
+		out=$(ENCOUNTERS=${EN:-on}; into_world fake); r=$?; n=$(wc -l < "$D/where" | tr -d ' ')
 		if [ "$r $n" = "$4 $5" ] && [[ $out == *"$6"* ]]; then echo "ok   $1"; else echo "FAIL $1: exit $r after $n looks, said: $out"; bad=1; fi
 	}
 	it "a coc that ran, the player there" ran 3 0 3 "in Riverwood"
@@ -61,6 +62,12 @@ if [ "${1:-}" = selftest ]; then
 	it "a timed-out answer, the player there later" "$SLOW" 40 0 40 "in Riverwood"
 	it "a timed-out answer, the player never there" "$SLOW" 0 1 90 "not in Riverwood with no box open after 90 s"
 	it "a coc that ran, the player never there" ran 0 1 90 "not in Riverwood with no box open after 90 s"
+	# a round as it is run: the encounters off, by the inn, whose own first load can be the slow one
+	EN=off it "encounters off: by the inn, both switches, then the cell" ran 3 0 3 "encounters switched off"
+	if [ "$(tr '\n' '|' < "$D/set")" = "console set WEEnabled to 0|console set WIEventsEnabled to 0|" ]; then echo "ok   ... both were set"; else echo "FAIL ... set: $(cat "$D/set")"; bad=1; fi
+	EN=off it "encounters off: the inn's load too slow for an answer" "$SLOW" 3 0 3 "in Riverwood"
+	EN=off INN=0 it "encounters off: the inn never reached: the cell all the same" ran 3 0 3 "in Riverwood"
+	EN=off SET=$SLOW it "encounters off: a switch that gave no answer is not said to be off" ran 3 0 3 "no answer to switching off WEEnabled WIEventsEnabled"
 	[ $bad = 0 ] && echo "start.sh selftest: all ok" || echo "start.sh selftest: FAILED"
 	exit $bad
 fi

@@ -221,7 +221,7 @@ arrive() {
 }
 coc_to() {
 	local r; r=$(dc "$1" "console coc $2")
-	[ "$r" = ran ] || { ARRIVE_WHY="the $1's console refused coc $2 ('$r')"; return 1; }
+	coc_may_run "$r" || { ARRIVE_WHY="the $1's console refused coc $2 ('$r')"; return 1; }
 	sleep "${3:-3}"; arrive "$1" "$2"
 }
 # angle_diff <a> <b>: the angle between two headings in radians (0 to pi), 3 decimals; empty when either is not a number

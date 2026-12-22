@@ -47,6 +47,10 @@ is_at() {
 	awk -v x="${BASH_REMATCH[1]}" -v y="${BASH_REMATCH[2]}" -v g="$grid" 'function fl(v) { return v < int(v) ? int(v) - 1 : int(v) }
 		BEGIN { split(g, c, ","); dx = fl(x / 4096) - c[1]; dy = fl(y / 4096) - c[2]; exit !(dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1) }'
 }
+# coc_may_run <the reply to a coc>: 0 for ran, and for no answer in the channel's 10 s: a coc that itself holds the game's main
+# thread that long still ends in the cell, one that was still waiting then is dropped by the plugin (src/DevChannel.cpp). Only
+# where the player is (is_at) tells which, so the caller waits for that; any other reply is a refusal.
+coc_may_run() { [ "$1" = ran ] || [[ $1 == "error: timed out waiting for the game's main thread"* ]]; }
 # place_where <cell>: what `where` says of a player in the middle of it, for the self-tests' fake games
 place_where() {
 	local form world grid; read -r form world grid <<<"$(place_row "$1")"

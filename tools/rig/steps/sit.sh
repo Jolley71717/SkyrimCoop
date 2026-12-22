@@ -226,7 +226,7 @@ sit_save() {
 sit_cell() {
 	local w=$1 id=$2 furn=$3 r went
 	section "sit: the $w goes to $SIT_CELL and back while its stand-in of the mover is at the station (console placement, set-up)"
-	r=$(dc "$w" "console coc $SIT_CELL"); [ "$r" = ran ] || { rig_fault state "sit cell: the $w goes to $SIT_CELL (set-up)" "the console refused coc $SIT_CELL: $r"; return 0; }
+	r=$(dc "$w" "console coc $SIT_CELL"); coc_may_run "$r" || { rig_fault state "sit cell: the $w goes to $SIT_CELL (set-up)" "the console refused coc $SIT_CELL: $r"; return 0; }
 	sleep 10
 	if [ "$(dc host ping)" != pong ] || [ "$(dc vm ping)" != pong ]; then
 		fail "sit cell: both games live through the $w's cell change with a stand-in in furniture" "$(alive)"
