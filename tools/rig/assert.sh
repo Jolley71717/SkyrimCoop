@@ -149,11 +149,15 @@ _cmp() { awk -v a="$1" -v b="$3" "BEGIN{exit !(a $2 b)}"; }  # _cmp a <= b
 # Two empty readings are equal and say nothing: a count that was never read, before and after, is a FAIL. A 0 wanted is a
 # "nothing happened" check: something in this step must have passed before it (_shown), or it stands on nothing.
 expect_eq() {
-	if [[ $2 != "$3" ]]; then fail "$1" "got '$2', want '$3'"
-	elif [ -z "${3//[[:space:]]/}" ]; then fail "$1" "nothing was read, neither now nor what it should be"
+	# an empty wanted side is no check: a healthy empty reading and no reading look the same. Read the reply, then name
+	# what it says in a word (sprint or none, listed or gone) and want that word. tools/lint-checks.sh finds a written one.
+	if [ -z "${3//[[:space:]]/}" ]; then fail "$1" "got '${2:-}', and what it should be is empty (nothing was read, or the script asks for nothing: $(_asked_at))"
+	elif [[ $2 != "$3" ]]; then fail "$1" "got '$2', want '$3'"
 	elif [ "$3" = 0 ] && ! _shown; then fail "$1" "0, but nothing in this step passed before it: it proves nothing (check first that the thing was there)"
 	else pass "$1" "$2"; fi
 }
+# _asked_at: the script and line that called the check
+_asked_at() { local i; for ((i = 1; i < ${#BASH_SOURCE[@]}; i++)); do [[ ${BASH_SOURCE[i]} == */assert.sh ]] || { echo "${BASH_SOURCE[i]##*/}:${BASH_LINENO[i - 1]}"; return; }; done; echo "assert.sh:${BASH_LINENO[1]}"; }
 # _shown: a check of this step (the word before the section title's colon) passed already, one that is not itself a 0
 _shown() { awk -F'\t' -v s="${A_SECTION%%:*}" '$1 == "PASS" && $4 != "0" { split($2, a, ":"); if (a[1] == s) { f = 1; exit } } END { exit !f }' "$A_RESULTS"; }
 expect_zero() { expect_eq "$1" "$2" 0; }
@@ -342,6 +346,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	expect_zero a 0 >/dev/null; t "zero pass" "$(last)" PASS
 	expect_eq a "" "" >/dev/null; t "eq: two empty readings are a fail" "$(last)" FAIL
 	expect_eq a " " " " >/dev/null; t "eq: two readings of blanks are a fail" "$(last)" FAIL
+	caller=$(mktemp); printf '\nexpect_eq a "" ""\n' > "$caller"
+	t "eq: an empty wanted value names the script and its line" "$(. "$caller" | grep -c "${caller##*/}:2)")" 1; rm -f "$caller"
 	section s0 >/dev/null; expect_zero a 0 >/dev/null; t "zero with nothing shown before it in its step is a fail" "$(last)" FAIL
 	expect_zero a 0 >/dev/null; t "... a zero never shows for another" "$(last)" FAIL
 	fail b x >/dev/null; expect_zero a 0 >/dev/null; t "... nor does a failed check" "$(last)" FAIL
