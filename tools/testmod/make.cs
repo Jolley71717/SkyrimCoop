@@ -11,7 +11,7 @@ public static class TestMod
     // Skyrim.esm: a marker in Whiterun's inn (the Bannered Mare), gold, the player
     const uint INN = 0x000D7506, GOLD = 0x0000000F, PLAYER = 0x00000014;
     const uint OURS = 0x01000000;
-    const uint STORY = OURS | 0x800, CHOICE = OURS | 0x801, MISC = OURS | 0x802, JOB = OURS | 0x803, TRACKER = OURS | 0x804, CALLED = OURS | 0x805, AGAIN = OURS | 0x806, NEXT = 0x810;
+    const uint STORY = OURS | 0x800, CHOICE = OURS | 0x801, MISC = OURS | 0x802, JOB = OURS | 0x803, TRACKER = OURS | 0x804, CALLED = OURS | 0x805, AGAIN = OURS | 0x806, OWN = OURS | 0x807, NEXT = 0x810;
     // A quest's flags (DNAM): starts with the game, sets its stages again, runs once. Its type: none, the misc tab.
     const int STARTS = 0x0001, REPEATS = 0x0008, ONCE = 0x0100, NONE = 0, MISC_TAB = 6;
 
@@ -151,13 +151,11 @@ public static class TestMod
         }
     }
 
-    static List<Quest> Quests()
+    // The story: two quests alike, as one that runs once cannot be started again. A friend plays the first, our player the other.
+    static Quest Story(uint a_id, string a_edid, string a_name)
     {
         Func<Code> code = () => new Code();
-        var none = new string[0][];
-        var all = new List<Quest>();
-
-        var story = new Quest { Id = STORY, Edid = "SCTestStory", Name = "Test: the story", Script = "SCTestStoryStages", Flags = ONCE, Type = NONE, Journal = "A test quest of SkyrimCoop.", Objective = "Test the shared story", End = 100,
+        var story = new Quest { Id = a_id, Edid = a_edid, Name = a_name, Script = "SCTestStoryStages", Flags = ONCE, Type = NONE, Journal = "A test quest of SkyrimCoop.", Objective = "Test the shared story", End = 100,
             Properties = new[] { new[] { "Inn", "ObjectReference" }, new[] { "Gold", "Form" }, new[] { "Called", "Quest" } }, Forms = new[] { INN, GOLD, CALLED } };
         story.Stages[10] = code().Show(10);
         story.Stages[20] = code().OnPlayer("MoveTo", N(Var("Inn")), 0.0f, 0.0f, 0.0f, true).Stage(21);
@@ -170,7 +168,17 @@ public static class TestMod
         story.Stages[60] = code().Start("Called").StageOf("Called", 10).Stage(61);
         story.Stages[61] = code();
         story.Stages[100] = code().Done(10);
-        all.Add(story);
+        return story;
+    }
+
+    static List<Quest> Quests()
+    {
+        Func<Code> code = () => new Code();
+        var none = new string[0][];
+        var all = new List<Quest>();
+
+        all.Add(Story(STORY, "SCTestStory", "Test: the story"));
+        all.Add(Story(OWN, "SCTestOwn", "Test: the story, our own"));
 
         var choice = new Quest { Id = CHOICE, Edid = "SCTestChoice", Name = "Test: the choice", Script = "SCTestChoiceStages", Flags = ONCE, Type = NONE, Journal = "A choice of SkyrimCoop's test.", Objective = "Choose" };
         choice.Stages[10] = code().Show(10);

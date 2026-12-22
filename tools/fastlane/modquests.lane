@@ -67,30 +67,28 @@ expect exit bot:far 0
 
 step own
 need game
-dev console resetquest SCTestStory -- set-up: the story anew, in our own player's hands
+dev console startquest SCTestOwn -- set-up
 wait 2
-dev console startquest SCTestStory -- set-up
-wait 2
-dev console setstage SCTestStory 40
+dev console setstage SCTestOwn 40
 wait 3
 dev drops count F
 expect reply 'count=(?!$GOLD\b)' -- its script takes the gold (engine inventory)
-dev console setstage SCTestStory 30
+dev console setstage SCTestOwn 30
 wait 3
 dev downed
 expect reply 'movement=0 ' -- and the controls (engine state)
 dev cansave
 expect reply 'can=0 '
-dev console setstage SCTestStory 35
+dev console setstage SCTestOwn 35
 wait 3
 dev downed
 expect reply 'movement=1 '
-dev console setstage SCTestStory 20
+dev console setstage SCTestOwn 20
 wait 8
 expect engine 14 3d == 1 60
 dev where
 expect reply 'cell=(?!$INN)' -- and moves our player out of the inn
-dev console setstage SCTestStory 60
+dev console setstage SCTestOwn 60
 wait 5
 dev quest SCTestCalled
 expect reply 'quest=SCTestCalled .*class=shared enabled=1 .* current=10 ' -- and starts the other
