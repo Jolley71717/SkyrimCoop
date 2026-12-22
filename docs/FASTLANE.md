@@ -125,6 +125,24 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `health` `healthMax` `dead` `combat` `target` | as named |
 | `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
+## A scene of the lane's own
+
+The game starts a random encounter (a thief, a dragon, a traveller with a quest) as the player steps into a trigger box on a
+road. `cow Tamriel -4 -6`, where many lanes stand, lies inside such a box, so every arrival there started one: one evening it
+was a thief whose talk stayed open over `heal`'s casts and who then killed our player in `weather`. All those quests hang on
+the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and mourners on `WIEventsEnabled`.
+
+- `fastlane.ps1 <lane> -GoTo 'cow Tamriel -4 -6'`, from the main menu or the world, goes by Riverwood's inn, sets both to 0 there
+  and then goes to the place. An encounter that runs already is not ended by them, so give `-GoTo` to the first lane of a game.
+- Every lane, with or without `-GoTo`, sets both to 0 before its first step and is refused (exit 2) by name when an encounter
+  runs, the switch does not take, or a menu is open. The developer channel's `encounters` says which run; an older build has no
+  such command, and the lane then says that it was not looked for.
+- The log says whom the Dialogue Menu came up with, the quests that hold them, and whether the game or this plugin shut it.
+  The lane repeats those lines at its end.
+- A save holds the switches, so they go back to what they were at the lane's end, and a lane saves only as
+  `console save SkyrimCoopLane<name>`: a save of its own, which the runner deletes at the end. The game's own autosaves in
+  between are not looked after: play on from a save of your own, never from one made while lanes ran.
+
 ## The lanes
 
 | Lane | Where to stand | What it checks |

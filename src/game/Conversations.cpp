@@ -231,6 +231,8 @@ namespace Conversations
 		OpenLine                   openLine;     // our NPC's last line, until its end is said
 		bool                       wasOpen = false;
 		bool                       speakerless = false;  // this menu was counted in menuNoSpeaker
+		Clock::time_point          menuOpened{};         // when the Dialogue Menu open now came up, for the log
+		bool                       menuShutHere = false;  // ShutMenu was asked of it: the mod's doing, not the game's
 		TalkRules::Speakerless     noSpeakerMenu;        // a menu with no speaker: shut, its NPC still claimed a while
 		bool                       startedByPlayer = false;
 		const void*                pickedDialogue = nullptr;  // the topic last picked (or there when the menu opened): compared only
@@ -652,12 +654,33 @@ namespace Conversations
 			}
 		}
 
+		// Whom the Dialogue Menu came up with, who began it and the quests that hold them in an alias, so a menu nobody meant is
+		// told from one the mod had a part in.
+		void TellMenu(RE::MenuTopicManager* a_topics, RE::TESObjectREFR* a_partner)
+		{
+			const auto  last = a_topics->lastSpeaker.get();
+			const auto  who = a_partner ? a_partner : last.get();
+			std::string quests;
+			if (const auto held = who ? who->extraList.GetByType<RE::ExtraAliasInstanceArray>() : nullptr) {
+				RE::BSReadLockGuard guard{ held->lock };
+				for (const auto item : held->aliases) {
+					if (item && item->quest) {
+						quests += quests.empty() ? "" : ",";
+						quests += std::format("{}({:08X})", item->quest->formEditorID.c_str() ? item->quest->formEditorID.c_str() : "", item->quest->GetFormID());
+					}
+				}
+			}
+			logs::info("Talk: the Dialogue Menu is up with {:08X} ({}), {}; held by {}", who ? who->GetFormID() : 0, a_partner ? NameOfRef(who) : "no speaker, the last one",
+				a_topics->isGreetingPlayer ? "who greets our player" : "whom our player spoke to", quests.empty() ? "no quest" : quests);
+		}
+
 		// The Dialogue Menu shut as the engine shuts it (+98E450): kHide with a BSUIMessageData whose flag (+0x20) is set,
 		// which the menu (DialogueMenu::ProcessMessage +92A5A0) plays out (StartHideMenu) before it asks to go (+92AC00,
 		// kHide with no data); its close event then has the MenuTopicManager end the talk with its speaker, if any
 		// (+5EE850, shutMenu). A kHide with no data is that last step alone: the menu goes without its own close.
 		void ShutMenu()
 		{
+			menuShutHere = true;
 			NoteThread();
 			RE::BSUIMessageData::SendUIBoolMessage(RE::DialogueMenu::MENU_NAME, RE::UI_MESSAGE_TYPE::kHide, true);
 		}
@@ -710,6 +733,8 @@ namespace Conversations
 			}
 			const auto speakerlessClaim = partnerId == 0 ? noSpeakerMenu.Claimed(a_now) : 0;
 			if (open && !wasOpen) {
+				menuOpened = a_now;
+				TellMenu(topics, partner);
 				// A talk begins: our player's (a greeting of the NPC's is not; Answered leaves that one running), and the
 				// topic there when the menu opened is no line of this talk (its pointer compared only; its text when read).
 				startedByPlayer = !topics->isGreetingPlayer;
@@ -717,6 +742,11 @@ namespace Conversations
 				pickedText = read && read->copied ? std::optional{ read->text } : std::nullopt;
 				picked = {};
 				pickAgain = false;
+			}
+			if (!open && wasOpen) {
+				logs::info("Talk: the Dialogue Menu is gone after {} ms, {}", std::chrono::duration_cast<std::chrono::milliseconds>(a_now - menuOpened).count(),
+					menuShutHere ? "shut by this plugin" : "by the game or our player");
+				menuShutHere = false;
 			}
 			wasOpen = open;
 			if (read && read->copied) {
@@ -1572,6 +1602,7 @@ namespace Conversations
 		watch.Clear();
 		watched = 0;
 		wasOpen = false;
+		menuShutHere = false;
 		openLine = {};
 		begins.Clear();
 		nearWatch.Clear();
@@ -1593,6 +1624,7 @@ namespace Conversations
 		nearWatch.Clear();
 		picked = {};
 		wasOpen = false;
+		menuShutHere = false;
 		ourId = 0;
 		(void)TakeQueue();
 	}

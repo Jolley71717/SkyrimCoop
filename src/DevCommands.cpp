@@ -39,6 +39,7 @@
 #include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Downed.h"
+#include "game/Encounters.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
@@ -766,6 +767,12 @@ namespace DevCommands
 		std::string LinesCommand(std::string_view a_args)
 		{
 			return Conversations::Lines(a_args);
+		}
+
+		// encounters: the game's random encounters, their switch and those that run now (Encounters)
+		std::string EncountersCommand(std::string_view a_args)
+		{
+			return Encounters::Command(a_args);
 		}
 
 		// ---- describe: one actor as the loaded game has it (the rig's mirror check, tools/rig/steps/mirror.sh) ----------
@@ -1732,6 +1739,7 @@ namespace DevCommands
 			{ "traps", TrapsCommand },
 			{ "talk", TalkCommand },
 			{ "lines", LinesCommand },
+			{ "encounters", EncountersCommand },
 			{ "describe", Describe },
 		};
 	}

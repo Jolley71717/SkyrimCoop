@@ -7,6 +7,7 @@
 #   tools\fastlane\fastlane.ps1 tools\fastlane\swim.lane    # a scenario by its path
 #   tools\fastlane\fastlane.ps1 smoke -NoGame               # the bot and server checks only, even with a game up
 #   tools\fastlane\fastlane.ps1 smoke -Check                # read the scenario and say what it would do; starts nothing
+#   tools\fastlane\fastlane.ps1 heal -GoTo 'cow Tamriel -4 -6'   # from the main menu or the world: there first, encounters off
 #   [-Port N] [-Mode releasedbg] [-KeepLogs]
 #   tools\fastlane\selftest.ps1                             # the runner against a faked game (no game started)
 #
@@ -20,7 +21,9 @@
 #      is the bot's. Not found, every line that needs the game is SKIP and says so;
 #   3. runs the scenario's steps, printing PASS, FAIL or SKIP for each check;
 #   4. stops the bots and the server, and takes the game out of the session (`session leave`).
-# The game is never started by this script: start it, load a save, then run the lane.
+# The game is never started by this script: start it, load a save (or give -GoTo), then run the lane.
+# Before the first step the game's random encounters are switched off, and a lane is refused by name (exit 2) when one runs
+# already or a menu is open (lib.ps1, Get-SceneFault).
 #
 # Exit code: 0 when every check passed (with -NoGame, the game's own SKIPs allowed: the last line then says PARTIAL), 1 on a
 # FAIL, 2 when the lane could not run or checked nothing (no build, a scenario that does not read or holds a check that
@@ -34,6 +37,7 @@ param(
 	[Parameter(Position = 0)][string]$Scenario = '',
 	[int]$Port = 0,
 	[string]$Mode = 'releasedbg',
+	[string]$GoTo = '',
 	[switch]$NoGame,
 	[switch]$KeepLogs,
 	[switch]$Check
@@ -129,7 +133,11 @@ function Test-Line([string[]]$t) {
 			if ($n -ge 3 -and $t[1] -eq 'clear' -and @($t[2..($n - 1)] | Where-Object { $_ -notmatch '^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$' }).Count -eq 0) { return '' }
 			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, or clear <DX,DY> [DX,DY...]' }
 		}
-		{ $_ -in 'dev', 'dc' } { if ($n -lt 2) { return 'dev wants a dev command' } }
+		{ $_ -in 'dev', 'dc' } {
+			if ($n -lt 2) { return 'dev wants a dev command' }
+			# the save holds the encounters' switches as the lane set them (lib.ps1): only one of its own name, deleted at the end
+			if (($t[1..($n - 1)] -join ' ') -match '^(console )?(save|savegame|saveandquit)\b' -and ($t[1..($n - 1)] -join ' ') -notmatch '^console save SkyrimCoopLane\w*$') { return 'a lane saves only as console save SkyrimCoopLane<name>: deleted at its end' }
+		}
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
 		'bot' { if ($n -lt 2 -or $t[1] -notmatch '^[A-Za-z0-9_-]+$' -or ($n % 2) -ne 0) { return 'bot wants <name> [--flag value ...] (SkyrimCoopBot''s flags, in pairs)' } }
@@ -271,6 +279,8 @@ $vars = @{ PORT = "$Port"; LANES = $PSScriptRoot }  # LANES: a bot's --script be
 $failedToRun = $false
 $sceneLost = ''
 $samplings = 0  # expect rules' files
+$ownSaves = @(); $began = Get-Date  # the saves this lane makes
+$saveDir = if ($env:SKYRIMCOOP_SAVES) { $env:SKYRIMCOOP_SAVES } else { Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Skyrim Special Edition\Saves' }
 try {
 	$serverLog = Join-Path $logDir 'server.log'
 	$arguments = (@('--port', "$Port", '--max-players', '8', '--loopback-only') + $serverArgs) -join ' '
@@ -284,6 +294,10 @@ try {
 	# The game, if it is up: in the world, then joined to our server.
 	$why = 'not looked for (-NoGame)'
 	if (-not $NoGame) { $why = Open-Dev }
+	if (-not $why -and $GoTo) {
+		$gone = Enter-Scene $GoTo
+		if ($gone) { Write-Host "fastlane: $gone"; $failedToRun = $true; exit 2 }
+	}
 	if (-not $why) {
 		$where = Dev 'where'
 		if ($where -like 'error*' -or $where -like 'not in world*' -or $where -notmatch 'pos=\(') { $why = "the game is not in the world yet ($where)"; $script:dev.Client.Close(); $script:dev = $null }
@@ -307,6 +321,11 @@ try {
 			$life = Field (Dev 'describe player') 'life'
 			if ($life -and $life -ne '0') {
 				Write-Host "fastlane: our player is not up (life state $life), left so by what ran before: load a save, then run the lane"
+				$failedToRun = $true; exit 2
+			}
+			$fault = Get-SceneFault | Select-Object -Last 1
+			if ($fault) {
+				Write-Host "fastlane: the scene is not the lane's own: $fault. Start the game again and give the lane -GoTo, then run it"
 				$failedToRun = $true; exit 2
 			}
 			# the content hash the game said hello with (src/net/Session.cpp: "Session: said hello (N plugins, load order X)"):
@@ -428,6 +447,7 @@ try {
 			'dc' {
 				if ($text -match '^dc (console )?(load|loadgame|qql)\b') { $loadsAsked++ }
 				if ($text -match '^dc console (player|0*14)\.kill\b') { $killAsked = $true; $loadsAsked++ }
+				if ($text -match '^dc console save (SkyrimCoopLane\w*)$' -and $ownSaves -notcontains $Matches[1]) { $ownSaves += $Matches[1] }
 				$lastReply = Dev ($t[1..($t.Count - 1)] -join ' ')
 				Write-Host "        game> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
@@ -706,6 +726,7 @@ try {
 			if ($sceneLost) { $sceneLost = "step $step`: $sceneLost"; Write-Host "  the scene is gone, nothing more is run: $sceneLost" -ForegroundColor Red; break }
 		}
 	}
+	if ($gameUp) { foreach ($l in @((Lines-Of 'game') | Where-Object { $_ -match 'Talk: the Dialogue Menu is (up|gone)' })) { Write-Host "  a talk in this run: $($l.Trim())" -ForegroundColor Yellow } }
 	# Both programs must have lived to the end: one that crashed on the last line fails the lane.
 	$step = 'end'
 	if ($gameUp) { $f = Dev 'session status'; if (-not (Field $f 'role')) { Say 'FAIL' 'the game still answers' $f } }
@@ -713,6 +734,10 @@ try {
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
 	if ($joined) { [void](Dev 'session leave') }
+	if ($script:dev) { Restore-Encounters }
+	foreach ($own in $ownSaves) {
+		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $own -and $_.LastWriteTime -ge $began })) { Remove-Item -LiteralPath $f.FullName -Force; Write-Host "  the lane's own save $($f.Name) deleted" }
+	}
 	if ($script:dev) { $script:dev.Client.Close() }
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {
