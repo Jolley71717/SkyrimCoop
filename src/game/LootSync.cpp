@@ -77,7 +77,7 @@ namespace LootSync
 			std::uint64_t events = 0;         // queued by the sink
 			std::uint64_t readAtSave = 0;     // of them, read at a save (BeforeSave)
 			std::uint64_t sent = 0;           // our moves sent
-			std::uint64_t again = 0;          // ... of them sent again (busy)
+			std::uint64_t again = 0;          // ... of them that had waited (busy, a save, a catch-up)
 			std::uint64_t emptiedSent = 0;    // our emptied markers
 			std::uint64_t heard = 0;          // moves of the session heard
 			std::uint64_t made = 0;           // ... made here
@@ -573,23 +573,21 @@ namespace LootSync
 		}
 
 		// The frame's moves onto a_packets (sent once the state lock is let go), in the order the others must make them:
-		// what a load has undone, then the ones of before that wait to go (Ledger::Due), then this frame's, each tagged. This
-		// frame's stay in the outbox while a catch-up is coming, or while one of before must wait.
+		// what a load has undone, then ours in the order made. Each is tagged at once, and waits in the ledger while a
+		// catch-up is coming or one before it must wait (Ledger::Due).
 		void Flush(Packets& a_packets, Clock::time_point a_now)
 		{
 			std::vector<LootEntry> tagged;
 			for (const auto& move : Undone()) {
 				tagged.push_back(ledger.Sent(move, a_now));
 			}
-			for (const auto& move : ledger.Due(a_now)) {
-				tagged.push_back(move);
-				++counts.again;
+			const auto waited = ledger.Unsent();
+			for (const auto& move : std::exchange(outbox, {})) {
+				(void)ledger.Sent(move, a_now, true);
 			}
-			if (!ledger.Holding()) {
-				for (const auto& move : std::exchange(outbox, {})) {
-					tagged.push_back(ledger.Sent(move, a_now));
-				}
-			}
+			const auto due = ledger.Due(a_now);
+			counts.again += (std::min)(waited, due.size());  // the ones that waited go first
+			tagged.insert(tagged.end(), due.begin(), due.end());
 			if (tagged.empty()) {
 				return;
 			}
@@ -867,7 +865,21 @@ namespace LootSync
 	void CaughtUp(const Protocol::LootCaughtUp& a_msg)
 	{
 		std::lock_guard guard{ stateLock };
-		const auto      steps = ledger.CatchUp(catching, a_msg, ourId);
+		// How many of a move's item its holder holds here now, when that can be known.
+		const auto have = [](const LootEntry& a_heard) -> std::optional<std::int64_t> {
+			const auto move = Localized(a_heard);
+			if ((a_heard.spawner != 0 && a_heard.spawner != ourId) || move.holderId == 0 || waiting.Has(move.holderId) || !LocalPlayer::InWorld()) {
+				return std::nullopt;
+			}
+			const auto ref = Find(move.holderId);
+			const auto item = RE::TESForm::LookupByID<RE::TESBoundObject>(move.itemId);
+			if (!ref || !item || !Loaded(ref)) {
+				return std::nullopt;
+			}
+			(void)ref->GetInventoryChanges();  // its roll, as in Make
+			return PlainCount(ref, item);
+		};
+		const auto steps = ledger.CatchUp(catching, a_msg, ourId, have);
 		if (!steps) {
 			return;
 		}

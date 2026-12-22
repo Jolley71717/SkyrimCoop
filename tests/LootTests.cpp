@@ -953,6 +953,7 @@ namespace
 		Clock::time_point now = T0;
 		bool              lostOnTheWay = false;  // the session hears our moves, and nobody hears it
 		bool              busy = false;          // the server answers busy
+		bool              loaded = true;         // the chest's place is loaded as a catch-up ends
 
 		Looting(int a_chest, int a_bags)
 		{
@@ -1002,13 +1003,11 @@ namespace
 				a_from.told.push_back(move);
 				tagged.push_back(a_from.ledger.Sent(move, now));
 			}
+			for (const auto& move : std::exchange(a_from.outbox, {})) {
+				(void)a_from.ledger.Sent(move, now, true);
+			}
 			for (const auto& move : a_from.ledger.Due(now)) {
 				tagged.push_back(move);
-			}
-			if (!a_from.ledger.Holding()) {
-				for (const auto& move : std::exchange(a_from.outbox, {})) {
-					tagged.push_back(a_from.ledger.Sent(move, now));
-				}
 			}
 			for (auto move : tagged) {
 				LootEntry numbered;
@@ -1074,7 +1073,8 @@ namespace
 		void Answers(Game& a_game, const LootAsk& a_ask)
 		{
 			const auto from = log.StartFor(a_ask.logId, a_ask.from);
-			const auto steps = a_game.ledger.CatchUp(log.From(from), { .ask = a_ask.ask, .logId = log.Id(), .from = from, .next = log.Next() }, a_game.id);
+			const auto steps = a_game.ledger.CatchUp(log.From(from), { .ask = a_ask.ask, .logId = log.Id(), .from = from, .next = log.Next() }, a_game.id,
+				[&](const LootEntry&) { return loaded ? std::optional<std::int64_t>{ a_game.world.chest } : std::nullopt; });
 			REQUIRE(steps);
 			for (const auto& step : *steps) {
 				Does(a_game, step.move, step.what);
@@ -1433,6 +1433,113 @@ TEST("loot and saves: a friend emptied the chest before our take, and our game h
 	s.Loads(s.us, save);
 	CHECK(s.us.world.chest == 6);
 	CHECK(s.us.world.bags == 0);
+	CHECK(s.Same());
+	CHECK(s.All() == 10);
+}
+
+TEST("loot and saves: a friend and we took the last of it before either heard the other: a load gives nothing back that they have")
+{
+	for (const int ours : { 10, 4 }) {
+		Looting    s{ 10, 0 };
+		const auto save = s.Saves(s.us);
+		s.lostOnTheWay = true;
+		s.Takes(s.them, 10);
+		s.Takes(s.us, ours);
+		s.lostOnTheWay = false;
+		s.Loads(s.us, save);
+		CHECK(s.us.told.empty());
+		CHECK(s.us.world.chest == 0);
+		CHECK(s.Same());
+		CHECK(s.All() == 10);
+	}
+	// They took a part, so our take found the rest.
+	Looting    s{ 10, 0 };
+	const auto save = s.Saves(s.us);
+	s.lostOnTheWay = true;
+	s.Takes(s.them, 7);
+	s.Takes(s.us, 10);
+	s.them.world.chest = 0;  // what the session made of ours in their copy
+	s.lostOnTheWay = false;
+	s.Reads(s.us, save);
+	s.us.ledger.Begin();
+	const auto ask = s.Asks(s.us);
+	s.Takes(s.us, 2);  // and two again before the catch-up is done
+	s.Answers(s.us, ask);
+	s.Flushes(s.us);
+	CHECK(s.us.told.size() == 1);
+	CHECK(s.us.world.chest == 1);
+	CHECK(s.Same());
+	CHECK(s.All() == 10);
+}
+
+TEST("loot and saves: a friend took the last of our put just before our taking back came: loaded once more, nothing is told")
+{
+	Looting    s{ 0, 5 };
+	const auto save = s.Saves(s.us);
+	s.Puts(s.us, 5);
+	s.Takes(s.them, 3);
+	s.Reads(s.us, save);
+	s.us.ledger.Begin();
+	s.Answers(s.us, s.Asks(s.us));
+	s.Takes(s.them, 2);
+	s.Flushes(s.us);
+	CHECK(s.us.told.size() == 1);
+	CHECK(s.Same());
+	s.Loads(s.us, save);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.chest == 0);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: a chest whose place is not loaded as the catch-up ends: our whole take is told")
+{
+	Looting    s{ 10, 0 };
+	const auto save = s.Saves(s.us);
+	s.Takes(s.us, 4);
+	s.loaded = false;
+	s.Loads(s.us, save);
+	CHECK(s.us.told.size() == 1);
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.Same());
+}
+
+TEST("loot and saves: what we put there while the catch-up is coming stays, whatever a friend emptied before")
+{
+	Looting    s{ 10, 5 };
+	const auto save = s.Saves(s.us);
+	s.lostOnTheWay = true;
+	s.Takes(s.them, 10);
+	CHECK(s.SaysEmpty(s.them));
+	s.lostOnTheWay = false;
+	s.Reads(s.us, save);
+	s.us.ledger.Begin();
+	const auto ask = s.Asks(s.us);
+	s.Puts(s.us, 5);
+	s.Answers(s.us, ask);
+	s.Flushes(s.us);
+	CHECK(s.us.world.chest == 5);
+	CHECK(s.us.world.bags == 0);
+	CHECK(s.Same());
+	CHECK(s.All() == 15);
+}
+
+TEST("loot and saves: the connection lost with a move waiting, or with what a load undid not told yet: told once we are back in that session")
+{
+	Looting    s{ 10, 0 };
+	const auto save = s.Saves(s.us);
+	s.us.ledger.Begin();
+	(void)s.Asks(s.us);
+	s.Takes(s.us, 4);  // waits for the catch-up, which never comes
+	CHECK(s.them.world.chest == 10);
+	s.Joins(s.us);
+	CHECK(s.us.world.chest == 6);
+	CHECK(s.Same());
+	s.Reads(s.us, save);
+	s.us.ledger.Begin();
+	s.Answers(s.us, s.Asks(s.us));
+	s.Joins(s.us);  // back before a frame told it
+	CHECK(s.us.world.chest == 10);
+	CHECK(s.Same());
 	CHECK(s.All() == 10);
 }
 

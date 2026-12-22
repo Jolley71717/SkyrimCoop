@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -408,28 +409,50 @@ namespace LootRules
 		// is not made here (its count goes down, to 0 at the least) and not taken back in the others' copies, so all the
 		// copies come out alike, and nothing another player put there since is touched.
 		//
+		// Of a take of ours undone, only what their copies had to give went out of them, and only that is told back: when both
+		// took the last of a thing before either heard the other, there is nothing to give back. a_have(move) is how many of
+		// the move's item its holder holds here now (nullopt: not known, its place is not loaded; then the whole take is
+		// told). Their copies hold that, plus the sum of ours undone up to there.
+		//
 		// Our moves still out that the log does not have never got there (none is sent while asking): they go again (Due), unless
 		// the log is another session's, which is not told of them.
-		[[nodiscard]] std::optional<std::vector<Step>> CatchUp(const std::vector<LootEntry>& a_moves, const Protocol::LootCaughtUp& a_msg, std::uint32_t a_ourId)
+		template <class Have>
+		[[nodiscard]] std::optional<std::vector<Step>> CatchUp(const std::vector<LootEntry>& a_moves, const Protocol::LootCaughtUp& a_msg, std::uint32_t a_ourId, Have a_have)
 		{
-			if (!asking || askDue || a_msg.ask != ask) {
+			if (!Awaits(a_msg.ask)) {
 				return std::nullopt;
 			}
+			const bool same = mark.logId == a_msg.logId;
+			if (!same) {
+				undone.clear();  // of a session that is over
+			}
 			mark.next = (std::min)(mark.next, a_msg.from);
-			std::vector<Step> steps;
+			// Our moves out were made here already, and come at their own place in the log, or after it.
+			std::map<Key, std::int64_t> ahead;
+			for (const auto& o : out) {
+				if (!o.before && o.move.itemId != 0) {
+					ahead[KeyOf(o.move)] += o.move.Puts() ? -std::int64_t{ o.move.count } : std::int64_t{ o.move.count };
+				}
+			}
+			std::map<Key, std::optional<std::int64_t>> held;
+			std::vector<Step>                          steps;
 			steps.reserve(a_moves.size());
 			for (const auto& move : a_moves) {
-				Step step{ move, Take(move, ask, a_ourId) };
-				if (step.what == Heard::kMake && (move.kind == LootEntry::kTake || move.kind == LootEntry::kPick)) {
-					if (const auto it = undone.find(KeyOf(move)); it != undone.end() && it->second.count > 0) {
-						const auto ours = (std::min<std::int64_t>)(it->second.count, move.count);
-						it->second.count -= ours;
-						step.move.count -= static_cast<std::uint32_t>(ours);
+				Step step{ move, Take(move, a_msg.ask, a_ourId) };
+				if (move.kind != LootEntry::kEmptied && move.holderId != 0 && move.itemId != 0) {
+					const auto key = KeyOf(move);
+					auto       have = held.find(key);
+					if (have == held.end()) {
+						std::optional<std::int64_t> now = a_have(move);
+						if (const auto it = ahead.find(key); now && it != ahead.end()) {
+							*now += it->second;
+						}
+						have = held.emplace(key, now).first;
 					}
+					Follow(step, have->second);
 				}
 				steps.push_back(step);
 			}
-			const bool same = mark.logId == a_msg.logId;
 			std::erase_if(out, [&](const OutMove& a_out) { return a_out.before || (!same && !a_out.unsent); });
 			for (auto& o : out) {
 				o.unsent = true;
@@ -444,7 +467,7 @@ namespace LootRules
 		// ask's, or one nobody asked for, is false and changes nothing.
 		bool CaughtUp(const Protocol::LootCaughtUp& a_msg)
 		{
-			if (!asking || askDue || a_msg.ask != ask) {
+			if (!Awaits(a_msg.ask)) {
 				return false;
 			}
 			asking = false;
@@ -583,11 +606,11 @@ namespace LootRules
 
 		// A session's end, or a welcome before its Begin: no catch-up is coming. The mark stays (the world's), and so do
 		// our moves out: a rejoin's catch-up holds those that got there, and the others go again, if it is the same session.
+		// What is undone and not told yet waits for it too (CatchUp).
 		void Disconnected()
 		{
 			asking = false;
 			askDue = false;
-			undone.clear();
 			for (auto& o : out) {
 				o.unsent = false;
 			}
@@ -619,6 +642,34 @@ namespace LootRules
 		static Key KeyOf(const LootEntry& a_move) { return { a_move.spawner, a_move.holderId, a_move.itemId }; }
 
 		static std::uint32_t Most(std::int64_t a_count) { return static_cast<std::uint32_t>((std::min<std::int64_t>)(a_count, Protocol::MAX_LOOT_COUNT)); }
+
+		// A move of a catch-up, followed at a holder that holds a_have of its item in this world at that place in the log
+		// (CatchUp). Changes how many of a friend's take are made here, and how many of ours are to be taken back.
+		void Follow(Step& a_step, std::optional<std::int64_t>& a_have)
+		{
+			auto&      move = a_step.move;
+			const auto it = undone.find(KeyOf(move));
+			auto*      sum = it != undone.end() ? &it->second.count : nullptr;
+			if (a_step.what == Heard::kUndone) {
+				if (!move.Puts() && a_have) {
+					// Take has it in the sum whole: their copies held the sum before it more than ours.
+					const auto theirs = (std::max<std::int64_t>)(0, *a_have + *sum + move.count);
+					*sum += move.count - (std::min<std::int64_t>)(move.count, theirs);
+				}
+				return;
+			}
+			if (a_step.what == Heard::kMake && !move.Puts() && sum && *sum > 0) {
+				const auto ours = (std::min<std::int64_t>)(*sum, move.count);
+				*sum -= ours;
+				move.count -= static_cast<std::uint32_t>(ours);
+			}
+			if (a_have && (a_step.what == Heard::kMake || a_step.what == Heard::kOwn)) {
+				*a_have = (std::max<std::int64_t>)(0, *a_have + (move.Puts() ? std::int64_t{ move.count } : -std::int64_t{ move.count }));
+				if (sum) {
+					*sum = (std::max)(*sum, -*a_have);  // the rolls differ: never more back than there is here
+				}
+			}
+		}
 
 		void Keep(const OutMove& a_out)
 		{
