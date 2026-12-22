@@ -20,7 +20,8 @@ namespace SKSE
 // if it is the session's (kLoot). The server numbers every move it takes and passes it to every game; each game makes
 // the others' moves in its own copy of the holder (at once when it is loaded, once it loads otherwise; a body's once it
 // is dead here too), and keeps a ledger of the numbers its world holds, in its co-save, so a game that loads a save or
-// joins again asks for the moves from there (kAskLoot) and makes the ones its world lacks.
+// joins again asks for the moves from there (kAskLoot) and makes the ones its world lacks. Its own made in a world a load
+// has replaced are not made again: the save's chests and bags stand, and the others are told to take them back.
 //
 // From the tick (GameThread) and from SKSE's messages and co-save callbacks, all on the main thread: every entry point takes one lock over LootSync's state. The event sinks never take it:
 // the container event's only queues, and the container menu's (on the UI's thread) only says which holder the menu
@@ -78,6 +79,12 @@ namespace LootSync
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
+
+	// Our moves still out as the save was made (LootRules::Ledger::StillOut), a record of its own: an older build leaves out
+	// one it does not know and keeps the ledger.
+	inline constexpr std::uint32_t COSAVE_OUT = 0x4F4C4B53;  // "SKLO"
+	inline constexpr std::uint32_t COSAVE_OUT_VERSION = 1;
+	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 
 	// The kind of an item as the loot rules judge it (kOther: nothing a player carries), and its name in the dev lines.
 	// Quest rewards (QuestRewards.cpp) judge items by it too.

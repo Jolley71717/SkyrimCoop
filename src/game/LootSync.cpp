@@ -68,6 +68,7 @@ namespace LootSync
 		// Read from the co-save at a load, taken by AfterLoad.
 		std::optional<LootRules::Ledger::Mark> loadedMark;
 		std::vector<LootEntry>                 loadedWaiting;
+		std::vector<LootEntry>                 loadedOut;
 
 		struct Counts
 		{
@@ -84,6 +85,9 @@ namespace LootSync
 			std::uint64_t removed = 0;        // items the markers took out of our copies
 			std::uint64_t shortTakes = 0;     // takes that found fewer here than the move took
 			std::uint64_t own = 0;            // our own, echoed (nothing to make)
+			std::uint64_t undone = 0;         // our own, made in a world a load replaced: not made here
+			std::uint64_t takenBack = 0;      // moves told to take those back in the others' games
+			std::uint64_t markersLeft = 0;    // emptied markers not made: the holder has again what we took
 			std::uint64_t had = 0;            // numbered before what this world holds
 			std::uint64_t held = 0;           // heard while a catch-up was coming
 			std::uint64_t voided = 0;         // a catch-up asked for a world since replaced
@@ -465,7 +469,10 @@ namespace LootSync
 			}
 		}
 
+		using Packets = std::vector<std::vector<std::uint8_t>>;
+
 		std::vector<LootEntry> outbox;  // our moves this frame, sent at its end
+		Packets                owed;    // the ones read at a save, tagged for it, sent with the next frame
 
 		// Our move at a spawn's body goes out naming the spawn (its spawner's own id and the spawner), which every game
 		// finds in its own actor of it (protocol 43). Moves already so named (sent again) go as they are.
@@ -548,8 +555,6 @@ namespace LootSync
 			}
 		}
 
-		using Packets = std::vector<std::vector<std::uint8_t>>;
-
 		// The frame's moves, each tagged as it goes out, onto a_packets (sent once the state lock is let go).
 		void Flush(Packets& a_packets, Clock::time_point a_now)
 		{
@@ -566,6 +571,21 @@ namespace LootSync
 			}
 			counts.sent += outbox.size();
 			outbox.clear();
+		}
+
+		// The others' games are told what our moves a load has undone come to (Ledger::TakeBack). This world is the save's
+		// already, so nothing is made here.
+		void TellUndone()
+		{
+			const auto moves = ledger.TakeBack();
+			for (const auto& move : moves) {
+				outbox.push_back(move);
+			}
+			if (!moves.empty()) {
+				counts.takenBack += moves.size();
+				logs::info("Loot: the save loaded is from before moves of ours: chests and bags are the save's here, and the session is told to take back what they came to ({} move(s))",
+					moves.size());
+			}
 		}
 
 		std::vector<Event> TakeQueue()
@@ -704,6 +724,7 @@ namespace LootSync
 		ourId = a_playerId;
 		ledger.Disconnected();
 		Forget();
+		owed.clear();
 		ledger.Begin();  // from now, moves passed on are held until the catch-up: the ask goes out from the world
 	}
 
@@ -716,6 +737,8 @@ namespace LootSync
 			if (!LocalPlayer::InWorld()) {
 				return;  // a loading screen, the main menu: the events wait in the queue, the ask waits, moves heard are held
 			}
+			packets = std::exchange(owed, {});  // before the ask: its catch-up has them
+			TellUndone();
 			if (const auto ask = ledger.AskDue()) {
 				packets.push_back(Protocol::Encode(*ask));
 				++counts.asks;
@@ -768,16 +791,20 @@ namespace LootSync
 		for (const auto& heard : a_batch.entries) {
 			const auto move = Localized(heard);
 			const bool friendsSpawn = heard.spawner != 0 && heard.spawner != ourId;
-			if (move.holderId == 0) {
+			if (move.holderId == 0 && (ourId == 0 || heard.playerId != ourId)) {
 				if (friendsSpawn) {
 					spawnBook.Add(heard, 0);  // no copy of the spawn shown now: made on the one placed next
 				}
 				continue;  // a holder this game lacks
 			}
 			++counts.heard;
-			switch (ledger.Take(move, a_batch.ask, ourId)) {
+			switch (ledger.Take(heard, a_batch.ask, ourId)) {
 			case LootRules::Ledger::Heard::kMake:
 				{
+					if (heard.kind == LootEntry::kEmptied && ledger.TakesUndone(heard.holderId, heard.spawner)) {
+						++counts.markersLeft;  // its sender's copy lacked what we took, which is here again
+						break;
+					}
 					const auto before = counts.made;
 					if (friendsSpawn && spawnBook.Add(heard, 0)) {
 						SyncSpawn({ heard.holderId, heard.spawner }, move.holderId, now);
@@ -797,9 +824,12 @@ namespace LootSync
 				++counts.own;
 				++own;
 				// Our put, numbered: a friend's emptied marker as of before it keeps it.
-				if (move.Puts()) {
+				if (move.Puts() && move.holderId != 0) {
 					taken.Put(move.holderId, move.itemId, move.count, move.number);
 				}
+				break;
+			case LootRules::Ledger::Heard::kUndone:
+				++counts.undone;
 				break;
 			case LootRules::Ledger::Heard::kHeld:
 				++counts.held;
@@ -870,10 +900,13 @@ namespace LootSync
 		}
 		// The takes since the last frame, read now (Frame's read, without the send): each one at a spawn's body is named by
 		// the spawn while our copy of it is still here (Queue: SpawnOf), before NpcSync::BeforeSave takes the copies away.
-		// They go out with the next frame's moves.
+		// They go out with the next frame, tagged now: the co-save says they are out (WriteCoSave), as this save holds them.
 		const auto              now = Clock::now();
 		std::vector<RE::FormID> takenFrom;
 		std::size_t             read = 0;
+		if (LocalPlayer::InWorld()) {
+			TellUndone();
+		}
 		for (const auto& event : TakeQueue()) {
 			++counts.events;
 			++read;
@@ -886,6 +919,7 @@ namespace LootSync
 			counts.readAtSave += read;
 			logs::info("Loot: {} move(s) of our player read at the save, before the copies are taken out of it; sent with the next frame", read);
 		}
+		Flush(owed, now);
 	}
 
 	bool MenuShows(RE::FormID a_holder)
@@ -897,17 +931,18 @@ namespace LootSync
 	{
 		std::lock_guard guard{ stateLock };
 		Forget();
-		ledger.Loaded(loadedMark.value_or(LootRules::Ledger::Mark{}));
+		ledger.Loaded(loadedMark.value_or(LootRules::Ledger::Mark{}), loadedOut, Clock::now());
 		waiting.Clear();
 		taken.Clear();
 		const auto now = Clock::now();
 		for (const auto& move : loadedWaiting) {
 			waiting.Add(move, now);
 		}
-		logs::info("Loot: this world's ledger is {} (next {}), {} move(s) waiting for their holder", loadedMark ? "the save's" : "none",
-			ledger.Saved().next, loadedWaiting.size());
+		logs::info("Loot: this world's ledger is {} (next {}), {} move(s) waiting for their holder, {} of ours not numbered yet", loadedMark ? "the save's" : "none",
+			ledger.Saved().next, loadedWaiting.size(), loadedOut.size());
 		loadedMark.reset();
 		loadedWaiting.clear();
+		loadedOut.clear();
 		if (ourId != 0) {
 			// The world is the save's from now: moves passed on are held from this moment (the loading screen still up, the
 			// ask not sent yet), so the catch-up asked from the save's ledger brings them with the ones before.
@@ -921,6 +956,7 @@ namespace LootSync
 		ourId = 0;
 		ledger.Disconnected();
 		Forget();
+		owed.clear();
 	}
 
 	bool SharesPut(std::uint32_t a_holder, std::uint32_t a_item)
@@ -953,6 +989,22 @@ namespace LootSync
 	{
 		std::lock_guard guard{ stateLock };  // the tick may be making (and erasing) the moves that wait right now
 		const auto      mark = ledger.Saved();
+		// Our moves the session has not numbered yet: this save holds them, and the ledger's number does not say so.
+		if (const auto stillOut = ledger.StillOut(); !stillOut.empty()) {
+			if (a_intf->OpenRecord(COSAVE_OUT, COSAVE_OUT_VERSION)) {
+				Put(a_intf, static_cast<std::uint32_t>(stillOut.size()));
+				for (const auto& move : stillOut) {
+					Put(a_intf, move.tag);
+					Put(a_intf, move.spawner);
+					Put(a_intf, move.holderId);
+					Put(a_intf, move.itemId);
+					Put(a_intf, move.count);
+					Put(a_intf, move.kind);
+				}
+			} else {
+				logs::warn("Co-save: could not open the record of our moves of loot still out");
+			}
+		}
 		if (mark.logId == 0 && waiting.Size() == 0) {
 			return;  // a world that never was in a session
 		}
@@ -1014,9 +1066,38 @@ namespace LootSync
 			lacking ? std::format(" ({} of a plugin no longer loaded dropped)", lacking) : "");
 	}
 
+	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::lock_guard guard{ stateLock };
+		loadedOut.clear();
+		std::uint32_t           count = 0;
+		constexpr std::uint32_t MOVE_BYTES = 5 * sizeof(std::uint32_t) + 1;
+		if (a_version != COSAVE_OUT_VERSION || !Get(a_intf, count) || count > LootRules::Ledger::MAX_OUT || a_length != sizeof(std::uint32_t) + count * MOVE_BYTES) {
+			logs::warn("Co-save: a record of our moves of loot still out that can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		for (std::uint32_t i = 0; i < count; ++i) {
+			LootEntry move;
+			if (!Get(a_intf, move.tag) || !Get(a_intf, move.spawner) || !Get(a_intf, move.holderId) || !Get(a_intf, move.itemId) || !Get(a_intf, move.count) ||
+				!Get(a_intf, move.kind)) {
+				logs::warn("Co-save: the record of our moves of loot still out ended early; {} read", loadedOut.size());
+				return;
+			}
+			// Known by its tag whatever became of its forms; a spawn's id is its spawner's own, in no load order.
+			RE::FormID resolved = 0;
+			if (move.spawner == 0) {
+				move.holderId = a_intf->ResolveFormID(move.holderId, resolved) ? resolved : 0;
+			}
+			move.itemId = move.itemId != 0 && a_intf->ResolveFormID(move.itemId, resolved) ? resolved : 0;
+			loadedOut.push_back(move);
+		}
+		logs::info("Co-save: {} move(s) of loot of ours were still on their way as this save was made", loadedOut.size());
+	}
+
 	void RevertCoSave()
 	{
 		std::lock_guard guard{ stateLock };
+		loadedOut.clear();
 		loadedMark.reset();
 		loadedWaiting.clear();
 	}
@@ -1211,11 +1292,12 @@ namespace LootSync
 			}
 			const auto mark = ledger.Saved();
 			return std::format("installed={} log={:08X} next={} asking={} out={} waiting={} again={} events={} sent={} resent={} emptiedSent={} heard={} made={} "
-							   "takes={} puts={} emptied={} removed={} short={} own={} had={} held={} voided={} waited={} skipped={} asks={} caughtUp={} "
+							   "takes={} puts={} emptied={} removed={} short={} own={} undone={} takenBack={} markersLeft={} had={} held={} voided={} waited={} skipped={} asks={} caughtUp={} "
 							   "busy={} full={} refused={} stray={} replaced={} lost={} openHeld={} menu={:08X} dropped={} expired={} eventsDropped={} kept={} offmain={} readAtSave={} spawnBooks={} placedAgain={} bookFull={}",
 				installed ? 1 : 0, static_cast<std::uint32_t>(mark.logId), mark.next, ledger.Asking() ? 1 : 0, ledger.Out(), waiting.Size(), again.Size(),
 				Counted(counts.events), Counted(counts.sent), Counted(counts.again), Counted(counts.emptiedSent), Counted(counts.heard), Counted(counts.made),
 				Counted(counts.takes), Counted(counts.puts), Counted(counts.emptied), Counted(counts.removed), Counted(counts.shortTakes), Counted(counts.own),
+				Counted(counts.undone), Counted(counts.takenBack), Counted(counts.markersLeft),
 				Counted(counts.had), Counted(counts.held), Counted(counts.voided), Counted(counts.waited), Counted(counts.skipped), Counted(counts.asks),
 				Counted(counts.caughtUp), Counted(counts.busy), Counted(counts.full), Counted(counts.refused), Counted(counts.stray), Counted(counts.replaced),
 				Counted(ledger.Lost()), Counted(counts.openHeld), menuHolder.load(), Counted(waiting.Dropped()), Counted(waiting.Expired()), Counted(dropped),

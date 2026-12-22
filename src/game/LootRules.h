@@ -12,6 +12,7 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -250,10 +251,16 @@ namespace LootRules
 	// ---- the ledger ---------------------------------------------------------------------------------------------------
 
 	// What this game's world holds of the session's numbered moves: the log's id and the first number it does not hold
-	// yet. Kept in the co-save, so a save loaded later asks for the moves from there (its own among them: the load took
-	// them from its world). Its own moves still out (sent, no echo or answer yet) are kept here too, each by the tag it
-	// was sent with: the server answers each move once, with a numbered echo or a kLootAnswer, and carries the tag back as
-	// it was (the forms may come back as 0).
+	// yet. Kept in the co-save, so a save loaded later asks for the moves from there. Its own moves still out (sent, no
+	// echo or answer yet) are kept here too, each by the tag it was sent with: the server answers each move once, with a
+	// numbered echo or a kLootAnswer, and carries the tag back as it was (the forms may come back as 0). A save keeps them as
+	// well (StillOut): its world holds them, though its number does not say so yet.
+	//
+	// Our own moves this world lacks (made in a world a load has replaced) are not made in it: its chests and its player's
+	// bags are both the save's, and to take from the one what the other does not have would lose it, to put it there would
+	// double it. The other games made those moves, though, so they are told the opposite (TakeBack): what our player took is
+	// in the chest again, what they put there is not. It is their sum that is told, and what was told is a move of ours like
+	// any other: once it is in the log, the sum of ours from an older save's number is nothing, however often it is loaded.
 	//
 	// The world is replaced at a welcome and at a load (Begin): from that moment, not from when the ask goes out, every
 	// move passed on is held until the catch-up of this world's newest ask is done. So a move heard on the loading screen,
@@ -274,10 +281,11 @@ namespace LootRules
 		// What a move heard from the session is to this game.
 		enum class Heard : std::uint8_t
 		{
-			kMake,  // make it here
+			kMake,  // another player's: make it here
 			kOwn,   // ours, made in this world as we made it: nothing to make (its number is the ledger's now)
 			kHeld,  // heard while this world's catch-up is coming: not made now (the catch-up brings it, if this world lacks it)
 			kHad,   // numbered before what this world holds already
+			kUndone,  // ours, made in a world a load has replaced: not made here, and to be taken back in the others' (TakeBack)
 			kVoid,  // the catch-up of an ask older than this world's newest (a load or a welcome since): not this world's
 		};
 
@@ -293,15 +301,32 @@ namespace LootRules
 
 		// A load (from its co-save; {0, 1} when it held none) or a new game: the world is that one now. A catch-up still
 		// coming was asked for the world before: void. Our moves still out were made in the world before: this world
-		// lacks them, so their echoes are made here as anyone's are.
-		void Loaded(Mark a_mark)
+		// lacks them (kUndone), but for those that were out as this save was made (a_stillOut, from its co-save): it holds them.
+		void Loaded(Mark a_mark, const std::vector<LootEntry>& a_stillOut = {}, Clock::time_point a_now = {})
 		{
 			mark = a_mark.next == 0 ? Mark{ a_mark.logId, 1 } : a_mark;
 			asking = false;
 			askDue = false;
+			undone.clear();
 			for (auto& o : out) {
 				o.before = true;
 			}
+			for (const auto& move : a_stillOut) {
+				std::erase_if(out, [&](const OutMove& a_out) { return a_out.move.tag == move.tag; });
+				Keep({ move, a_now, false, false });
+			}
+		}
+
+		// Our moves this world holds and the session has not numbered for all it knows: for the co-save.
+		[[nodiscard]] std::vector<LootEntry> StillOut() const
+		{
+			std::vector<LootEntry> moves;
+			for (const auto& o : out) {
+				if (!o.before) {
+					moves.push_back(o.move);
+				}
+			}
+			return moves;
 		}
 
 		// This world asks the session for the moves it lacks (a welcome, or a load in a session). From now until the
@@ -328,8 +353,10 @@ namespace LootRules
 
 		// A move the session passed on (kRemoteLoot): what to do with it. a_ask is the ask its batch answers as a catch-up
 		// (0: a move passed on as it came). Our own, matched by its tag, is no longer out: made in this world, it is
-		// kOwn; made in a world a load replaced since, this world lacks it and it is made (kMake), in a live echo and in a
-		// catch-up alike. A move held is not matched: the catch-up brings it again, and matches it then.
+		// kOwn; made in a world a load replaced since, this world lacks it (kUndone), in a live echo and in a catch-up alike.
+		// One of ours in a catch-up that was not out is of a replaced world too; as a live echo it is one given up on, and of
+		// this world. A move held is not matched: the catch-up brings it again, and matches it then. a_move is named as the
+		// session named it (its spawner, if any): what is taken back goes out by that name.
 		Heard Take(const LootEntry& a_move, std::uint32_t a_ask, std::uint32_t a_ourId)
 		{
 			if (a_ask != 0) {
@@ -339,12 +366,52 @@ namespace LootRules
 			} else if (asking) {
 				return Heard::kHeld;
 			}
-			const auto mine = a_ourId != 0 && a_move.playerId == a_ourId ? Match(a_move.tag, nullptr) : Mine::kNone;
+			const bool ours = a_ourId != 0 && a_move.playerId == a_ourId;
+			const auto mine = ours ? Match(a_move.tag, nullptr) : Mine::kNone;
 			if (a_move.number < mark.next) {
 				return Heard::kHad;
 			}
 			mark.next = a_move.number + 1;
-			return mine == Mine::kNow ? Heard::kOwn : Heard::kMake;
+			if (!ours) {
+				return Heard::kMake;
+			}
+			if (mine == Mine::kNow || (mine == Mine::kNone && a_ask == 0)) {
+				return Heard::kOwn;
+			}
+			if (a_move.kind != LootEntry::kEmptied && a_move.holderId != 0 && a_move.itemId != 0) {
+				auto& sum = undone[{ a_move.spawner, a_move.holderId, a_move.itemId }];
+				sum.count += a_move.Puts() ? std::int64_t{ a_move.count } : -std::int64_t{ a_move.count };
+				sum.pocket = sum.pocket || a_move.Pocket();
+			}
+			return Heard::kUndone;
+		}
+
+		// Whether more was taken from a holder than put there by the moves of ours undone and not told yet: it holds that
+		// again here, which a friend who emptied it since did not know.
+		[[nodiscard]] bool TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner) const
+		{
+			return std::ranges::any_of(undone, [&](const auto& a_one) {
+				return std::get<0>(a_one.first) == a_spawner && std::get<1>(a_one.first) == a_holder && a_one.second.count < 0;
+			});
+		}
+
+		// What to tell the session of our moves undone, once each: the opposite of their sum at each holder, by item (none
+		// while a catch-up is coming, which may bring more of them). Made here already: the save is from before them.
+		[[nodiscard]] std::vector<LootEntry> TakeBack()
+		{
+			std::vector<LootEntry> moves;
+			if (asking) {
+				return moves;
+			}
+			for (const auto& [key, sum] : undone) {
+				const auto kind = sum.count < 0 ? (sum.pocket ? LootEntry::kPlant : LootEntry::kPut) : (sum.pocket ? LootEntry::kPick : LootEntry::kTake);
+				for (auto left = sum.count < 0 ? -sum.count : sum.count; left > 0; left -= Protocol::MAX_LOOT_COUNT) {
+					moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key),
+						.count = static_cast<std::uint32_t>((std::min<std::int64_t>)(left, Protocol::MAX_LOOT_COUNT)), .spawner = std::get<0>(key), .kind = kind });
+				}
+			}
+			undone.clear();
+			return moves;
 		}
 
 		// The end of a catch-up. True when it ends this world's newest ask (the ledger is the log's from now); an older
@@ -357,6 +424,7 @@ namespace LootRules
 			asking = false;
 			mark.logId = a_msg.logId;
 			mark.next = a_msg.next;
+			std::erase_if(out, [](const OutMove& a_out) { return a_out.lost; });  // not in the log: they never got there
 			return true;
 		}
 
@@ -365,15 +433,11 @@ namespace LootRules
 		// Our move goes out: tagged, and out until its echo or answer. The move as it is sent (with its tag).
 		LootEntry Sent(LootEntry a_move, Clock::time_point a_now)
 		{
-			if (out.size() >= MAX_OUT) {
-				out.pop_front();
-				++lost;
-			}
 			a_move.tag = nextTag++;
 			if (nextTag == 0) {
 				nextTag = 1;
 			}
-			out.push_back({ a_move, a_now, false });
+			Keep({ a_move, a_now, false, false });
 			return a_move;
 		}
 
@@ -385,12 +449,15 @@ namespace LootRules
 		// the move as we sent it (its forms ours, whatever the answer's came back as), to send again when it was busy.
 		Mine Answered(const LootEntry& a_move, LootEntry& a_sent) { return Match(a_move.tag, &a_sent); }
 
-		// Moves out longer than OUT_LOST are given up on (a connection that dropped them): counted as lost.
+		// Moves out longer than OUT_LOST are given up on (a connection that dropped them): counted as lost, and out no more.
+		// They are still known by their tag until the next catch-up is done: it says whether the session had them.
 		void Expire(Clock::time_point a_now)
 		{
-			while (!out.empty() && a_now - out.front().at > OUT_LOST) {
-				out.pop_front();
-				++lost;
+			for (auto& o : out) {
+				if (!o.lost && a_now - o.at > OUT_LOST) {
+					o.lost = true;
+					++lost;
+				}
 			}
 		}
 
@@ -399,14 +466,14 @@ namespace LootRules
 		{
 			std::uint64_t n = 0;
 			for (const auto& o : out) {
-				if (!o.before && o.move.Puts() && o.move.holderId == a_holder && o.move.itemId == a_item) {
+				if (!o.before && !o.lost && o.move.Puts() && o.move.holderId == a_holder && o.move.itemId == a_item) {
 					n += o.move.count;
 				}
 			}
 			return static_cast<std::uint32_t>((std::min<std::uint64_t>)(n, Protocol::MAX_LOOT_COUNT));
 		}
 
-		[[nodiscard]] std::size_t   Out() const { return out.size(); }
+		[[nodiscard]] std::size_t   Out() const { return static_cast<std::size_t>(std::ranges::count(out, false, &OutMove::lost)); }
 		[[nodiscard]] std::uint64_t Lost() const { return lost; }
 
 		// A session's end, or a welcome before its Begin: no catch-up is coming. The mark stays (the world's), and so do
@@ -421,6 +488,23 @@ namespace LootRules
 		static constexpr auto        OUT_LOST = std::chrono::seconds(60);
 
 	private:
+		struct OutMove
+		{
+			LootEntry         move;
+			Clock::time_point at;
+			bool              before = false;  // made in a world a load has replaced since
+			bool              lost = false;    // out longer than OUT_LOST
+		};
+
+		void Keep(const OutMove& a_out)
+		{
+			if (out.size() >= MAX_OUT) {
+				lost += out.front().lost ? 0 : 1;
+				out.pop_front();
+			}
+			out.push_back(a_out);
+		}
+
 		Mine Match(std::uint32_t a_tag, LootEntry* a_sent)
 		{
 			if (a_tag == 0) {
@@ -439,12 +523,14 @@ namespace LootRules
 			return mine;
 		}
 
-		struct OutMove
+		// The sum of our moves undone at a holder, of an item: what we put there less what we took.
+		struct Sum
 		{
-			LootEntry         move;
-			Clock::time_point at;
-			bool              before = false;  // made in a world a load has replaced since
+			std::int64_t count = 0;
+			bool         pocket = false;  // a living person's pockets
 		};
+		std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, Sum> undone;  // by spawner, holder, item
+
 		Mark                mark;
 		std::deque<OutMove> out;
 		std::uint32_t       ask = 0;         // this world's newest ask (0: none yet)
