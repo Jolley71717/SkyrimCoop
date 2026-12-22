@@ -4,7 +4,7 @@ SkyrimCoop is for playing Skyrim Special Edition through with a few friends: one
 
 [ROADMAP.md](ROADMAP.md) says what is released, what comes next and what is wanted. This page is the feature plan. For each feature it says what players get, how it is meant to be built, what the Fallout 4 sister mod ([F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer)) already does, and in which release it is meant to arrive. It is a draft for the maintainer to review: nothing here is a promise or a date. [PLAN.md](PLAN.md) has the phases and what each must prove; [DESIGN.md](DESIGN.md) has the decisions made so far.
 
-**Where it is today.** Version 0.2.0 is released; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
+**Where it is today.** The newest version is 0.3.1; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
 
 ## How to read this page
 
@@ -18,9 +18,10 @@ SkyrimCoop is for playing Skyrim Special Edition through with a few friends: one
 Other Skyrim co-op mods exist and some are well loved. Players' most common complaints about them are the ones this project was started for:
 
 - **Joining is a Steam invite.** No server program, no port forwarding, no private network to set up.
+- **A lost connection is made again by itself.** The game tries for a few minutes, says so, and can be told to stop.
 - **Your mods are fine.** Friends may have different mods, or the same ones in another order. What only one of you has is left out for the other, and the game says which mods differ. Nobody has to play unmodded.
 - **Quests do not need a "leader".** Whoever does a quest's step moves the quest on for everyone. Nobody has to stand back while one player talks to every quest giver.
-- **Each release is played for hours first.** Two scripted games play every release candidate for a long session before it ships ([RELEASING.md](RELEASING.md)).
+- **Each release is played first.** One game plays the release candidate with scripted friends for 30 minutes before it ships ([RELEASING.md](RELEASING.md)).
 
 ## 1. Players: movement and animation
 
