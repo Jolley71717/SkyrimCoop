@@ -114,7 +114,11 @@ namespace Gait
 		if (swimming != a_was.swimming) {
 			from.sprinting = false;
 		}
-		// Sneaking first (after the water): it changes which walk the engine starts.
+		// A sprint ended before anything else begins: the game's own SprintStop is refused to an actor that sneaks already.
+		if (from.sprinting && !now.sprinting) {
+			step.events.push_back(SPRINT_STOP);
+		}
+		// Then the sneaking: it changes which walk the engine starts.
 		if (now.sneaking != from.sneaking) {
 			step.events.push_back(now.sneaking ? SNEAK_START : SNEAK_STOP);
 		}
@@ -127,13 +131,41 @@ namespace Gait
 		} else if (!now.inAir && from.inAir) {
 			step.events.push_back(a_held || a_air.fall <= HARD ? JUMP_LAND_END : now.moving ? JUMP_LAND_MOVING : JUMP_LAND);
 		}
-		if (now.sprinting != from.sprinting) {
-			step.events.push_back(now.sprinting ? SPRINT_START : SPRINT_STOP);
+		if (now.sprinting && !from.sprinting) {
+			step.events.push_back(SPRINT_START);
 		}
 		step.speed = now.moving ? a_state.speed : 0.0f;
 		step.direction = Protocol::UnpackDirection(a_state.direction);
 		step.shown = now;
 		return step;
+	}
+
+	// Which graph was told what is shown (Shown). An actor loaded again has a new one, and one let go of and taken on again
+	// was sent back to its default state meanwhile: neither shows what was asked for before.
+	class Told
+	{
+	public:
+		// True once for each graph not told yet (none: false, there is nothing to tell).
+		[[nodiscard]] bool New(const void* a_graph)
+		{
+			if (!a_graph || a_graph == graph) {
+				return false;
+			}
+			graph = a_graph;
+			return true;
+		}
+		void Forget() { graph = nullptr; }
+
+	private:
+		const void* graph = nullptr;
+	};
+
+	// What such a graph shows: nothing, so what its owner does now is asked for, and a jump or a fall that is over is not.
+	// a_sneaks: the engine still has the actor sneaking (ActorState's bit outlives its graph); its owner who no longer does
+	// ends it.
+	[[nodiscard]] inline Shown Anew(bool a_sneaks, const Protocol::PlayerState& a_state)
+	{
+		return { .sneaking = a_sneaks && (a_state.flags & Protocol::kSneaking) == 0 };
 	}
 
 	// Whether a stand-in's graph is stuck: its root still driven by an animation (bAnimationDriven: a pose, a stagger) this
@@ -168,24 +200,32 @@ namespace Gait
 		bool                             moving = false;
 	};
 
-	// How a stand-in still in a jump on the ground is landed (its graph's bInJumpState on while its friend is on the
-	// ground). The engine lands an actor with its default action ActionLand (BGSDefaultObjectManager 58), whose Skyrim.esm
-	// idles are JumpLand and JumpLandDirectional: those take a graph in its jump's fall loop to its landing, and the
-	// landing's own end leaves the jump state. JumpLandEnd alone is only that end: a graph still in the fall loop (one
-	// placed above the ground, or that fell, with no landing ever asked: a stand-in's own update never runs) turns it
-	// away for good, and a dismount (+6AC260) and the mount's finish wait for a graph out of the jump. So when the
-	// stand-in's own character controller stands on the ground (hkpCharacterState kOnGround, 0: the physics' own landing
-	// has happened), the landing action is asked first; JumpLandEnd is asked when the action is refused (the graph may
-	// already be in its landing) and while the controller is not on the ground (as before).
-	inline constexpr std::uint32_t CONTROLLER_ON_GROUND = 0;
-	enum class LandAsk : std::uint8_t
+	// Who makes a step's event happen on a stand-in, whose own controller carries it (ActorEngine.h). Its jump is the
+	// engine's (MoveActions::Jump), and the engine shows its fall and its landing itself: Actor::Move (+689370, ID 37507;
+	// SE +5E4880, ID 36507) performs ActionFall as the controller goes down and ActionLand as it lands, whose Skyrim.esm
+	// idles (by the graph's VelocityZ) are the events below. A copy of an NPC is placed each frame, so its graph still gets
+	// the events.
+	enum class Teller : std::uint8_t
 	{
-		kAction,  // ActionLand, then JumpLandEnd if it is refused
-		kEnd,     // JumpLandEnd only
+		kGraph,   // the graph is told
+		kSneak,   // the engine's sneak action and its SetSneaking (MoveActions::Sneak)
+		kSprint,  // the engine's sprint actions (MoveActions::Sprint)
+		kJump,    // the engine's jump
+		kEngine,  // the engine's own movement, when the body falls and lands: nothing to tell
 	};
-	[[nodiscard]] constexpr LandAsk LandOf(std::uint32_t a_controllerState)
+	[[nodiscard]] inline Teller TellerOf(std::string_view a_event)
 	{
-		return a_controllerState == CONTROLLER_ON_GROUND ? LandAsk::kAction : LandAsk::kEnd;
+		if (a_event == SNEAK_START || a_event == SNEAK_STOP) {
+			return Teller::kSneak;
+		}
+		if (a_event == SPRINT_START || a_event == SPRINT_STOP) {
+			return Teller::kSprint;
+		}
+		if (a_event == JUMP_MOVING || a_event == JUMP_STANDING) {
+			return Teller::kJump;
+		}
+		return a_event == JUMP_FALL || a_event == JUMP_FALL_MOVING || a_event == JUMP_LAND || a_event == JUMP_LAND_MOVING || a_event == JUMP_LAND_END ? Teller::kEngine :
+		                                                                                                                                             Teller::kGraph;
 	}
 
 	// Whether the graph has really done what it was told: one state of it (a sneak, a sprint) against what it was last told.
@@ -241,20 +281,20 @@ namespace Gait
 	// How long after a friend's action (a swing, a power attack, a bash, a shout) its animation may still drive the stand-in.
 	inline constexpr std::chrono::milliseconds ACTED{ 3000 };
 
-	// Whether the engine's own movement step may carry it (ActorEngine.h): on its feet, on the ground. Anything else places
-	// it, or (seated) has the engine's furniture or saddle place it. An action does not matter: the step's translation is ours
-	// whatever its animation asks.
+	// Whether the engine's own movement step may carry it (ActorEngine.h): on its feet or in the air, where its controller
+	// jumps, falls and lands. In water it is placed, and seated the engine's furniture or saddle places it. An action does not
+	// matter: the step's translation is ours whatever its animation asks.
 	[[nodiscard]] constexpr bool EngineWalks(const Doing& a_doing)
 	{
-		return !a_doing.seated && !a_doing.swimming && !a_doing.inAir;
+		return !a_doing.seated && !a_doing.swimming;
 	}
 
 	// Whether a graph driven by an animation may be freed (StuckWatch) and a sneak or sprint compared and told again
 	// (DriftWatch): not while something else rightly has the graph. bAnimationDriven is 1 in an attack, a stagger, and on the
-	// way in and out of furniture and the saddle.
+	// way in and out of furniture and the saddle; a jump has its own animations.
 	[[nodiscard]] constexpr bool MayCorrect(const Doing& a_doing)
 	{
-		return EngineWalks(a_doing) && !a_doing.acting;
+		return EngineWalks(a_doing) && !a_doing.inAir && !a_doing.acting;
 	}
 
 	// An event of the engine's own that a stand-in's graph is not to get. When a pose is stopped at once (+6F0E30), or by
@@ -311,10 +351,10 @@ namespace Gait
 
 	// The actor state's movement bits (ActorState::actorState1) of an actor shown doing what a_state says, as a_step
 	// shows it: what the engine's own code reads of it (its sounds, its footsteps, what NPCs make of it). Not its swimming
-	// bit: that is SetSwimming's alone (Water::SwimPlaced), which performs the swim's actions only as it changes it.
+	// bit: that is SetSwimming's alone (Water::SwimPlaced), which performs the swim's actions only as it changes it. Nor its
+	// sneaking bit: that is SetSneaking's (MoveActions::Sneak).
 	struct MoveBits
 	{
-		bool sneaking = false;
 		bool sprinting = false;
 		bool running = false;
 		bool walking = false;
@@ -327,7 +367,6 @@ namespace Gait
 	{
 		const auto& shown = a_step.shown;
 		return {
-			.sneaking = shown.sneaking,
 			.sprinting = shown.sprinting,
 			.running = shown.moving && !shown.sprinting && a_state.speed > RUN_ABOVE,
 			.walking = shown.moving && a_state.speed <= RUN_ABOVE,

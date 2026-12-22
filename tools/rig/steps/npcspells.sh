@@ -361,11 +361,11 @@ step_npcspells() {
 	local g
 	for g in host vm; do still $g; done
 	NS_PREV_KEY=""
-	npcspells_way vm host
+	leg -p vm host npcspells_way vm host
 	# the vm way ended with startcombat on its person: the vm's game claims it NPCSPELLS_FIGHT_HOLD s after
 	say "npcspells: waiting $NPCSPELLS_FIGHT_HOLD s: the vm's fight claim on ${NS_PREV_KEY:-its person} lapses"
 	sleep "$NPCSPELLS_FIGHT_HOLD"
-	npcspells_way host vm
+	leg -p host vm npcspells_way host vm
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------

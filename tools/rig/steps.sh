@@ -56,6 +56,7 @@ declare -A STEP_INFO=(
 	[move_host]="the host's player runs, sprints and walks; the VM's stand-in of it follows the same way"
 	[gait]="sneak and jump, each way: the watcher's stand-in shows it"
 	[gaits]="runs, walks and sneaks left, right, back and at an angle, each way: the stand-in goes the same way, legs moving, facing as its friend does; its friend looks up and down (right stick) and its graph Pitch follows (steps/gaits.sh)"
+	[jumps]="each way, on plain land (console placement): the mover walks and jumps with its virtual pad, walks up and down a steep slope, runs off a ledge and falls JUMPS_FALL units; the watcher's stand-in leaves the ground, flies and lands by its own controller, moved by the engine all the while and out of its graph's jump after, keeps to its friend's path on the slope, and is never put back on it (steps/jumps.sh)"
 	[menu]="the F1 menu in both games: every page and setting (each put back), keyboard and controller; the host hosts and the VM joins its Steam friend through the menu, leaves and stops through it (steps/menu.sh)"
 	[pickpocket]="what one player picks from a living person's pockets is gone from them in the other's game while they live, which never stops, both ways (steps/pickpocket.sh)"
 	[save_rejoin]="the VM saves mid-session (no stand-in in the save; each friend's stand-in stays in the world through it, exactly one in each game), leaves, rejoins, loads that save; the host ends the session and hosts again"
@@ -68,7 +69,7 @@ declare -A STEP_INFO=(
 	[shots]="each way, the mover looses an arrow and a bolt, casts a spell of each projectile kind the load order has (missile, flame, beam, rune), dual casts and shouts with its virtual pad (console and dev set-up); its game says each shot and the watcher launches the same kind from its stand-in of it; an arrow at the watcher harms no one there; each game's launches fly on their shooter's aim, none fails and all are ended once their flight is over; the VM saves with a launch of its own lying (all ended for the save); a person each game runs casts at a stand-in (console set-up) and the other game launches it from its copy (steps/shots.sh)"
 	[sit]="each way, the mover sits in a seat and works at a crafting station by its virtual pad (aimed, A); the watcher's stand-in of it is put in its copy of the same furniture by the engine's own way in, and the engine's furniture play is not sent; the VM saves with a stand-in in furniture, and the watcher goes to an interior and back while one is at the station (console placement), and it is in it again; it gets up with the mover (left stick, or B from the menu); a person the mover runs is put in a seat, a bed, a lean spot and a work spot with the console, its copy is put in the same one and gets up with it (steps/sit.sh)"
 	[peace]="in each game, its stand-in of the other player is a ghost in no fight with the five hooks in; that game's player walks up to it with its virtual pad and swings a sword, casts Flames and Firebolt (console) at it: nothing lands, no bounty, no fight, no actor turns on it; a wolf placed at it (console) never picks it in 15 s, and made to fight it with the console is turned away or told to stop (steps/peace.sh)"
-	[damage]="each way, the mover's player hurts its copy of an NPC the other game runs with Flames held (and what burns on), a wall, a rune, a blast, a cloak, a poisoned and an enchanted sword: both games show the same health and the NPC loses each once; a poison the player made reaches it; the NPC's fire hurts each player once, in their own game; a killing burn kills in both, the player its killer; Healing Hands heal the friend (steps/damage.sh)"
+	[damage]="each way, the mover's player hurts its copy of an NPC the other game runs with Flames held (and what burns on), a wall, a rune, a blast, a cloak, a poisoned and an enchanted sword: both games show the same health and the NPC loses each once; a poison the player made reaches it; the NPC's fire hurts each player once, in their own game; a killing burn kills in both, the player its killer; Healing Hands heal the friend, both games showing the wound and then the same health (steps/damage.sh)"
 	[npcspells]="each way, a person one game runs is armed with spells and a power (dev set-up) and the other game's copy of it, taught them by the console, holds each; a spell the copy does not know is never taught to it (lacks); the copy's summon cast from the console is refused by the effect hook, and one let through is ended by the scan; set on its runner's player, the copy plays its runner's casts (steps/npcspells.sh)"
 	[pairs]="each way, the mover's player plays a kill move idle on a person the mover runs (dev set-up, as an injected attack), an NPC of the mover's on another, and the mover's player on a person the watcher runs: the mover says the pair once (and holds its copy of a victim it does not run), the watcher plays it on the stand-in and the copies (or its own NPC) and both halves take it close together, none of its events is sent as an action or said back, the victim dies once in both games (the mover's player its killer), and the actors are let go and the stand-in placed again (steps/pairs.sh)"
 	[made]="each way, an NPC one game's console places by its player (a script's PlaceAtMe; nobody commands it) is shared as that game's and copied in the other where it stands; one placed in both games at one load-order NPC is one NPC (the second's own shows the first's, no copy either way); the VM saves holding them and lives, its twin a twin again; the VM leaves and the host keeps its copy of the VM's as its own, and joined again the VM's own shows that one; a quest's created alias started in both games (MADE_QUEST) is shared once (steps/made.sh)"
@@ -77,8 +78,8 @@ declare -A STEP_INFO=(
 	[downed]="the VM's player brought to no health with the console (damageav) goes down, not dead; the host sees it down (its stand-in kneels), walks up with its pad and helps it up; both say it up, its health back, its pad moves it again; the host's player the same with the VM helping (the watch of the host's downed paused for that leg alone, only after the VM's down held, and the host's game closed if it is not up in time); the VM down again with nobody near: its time runs out, it dies and loads the save it made first, back in the session up again; the host never loads; flags as before (steps/downed.sh)"
 	[forms]="(only when named) the VM's plugins in another order: it joins, and an armor each puts on is on the other's stand-in as that game's own form (steps/forms.sh)"
 	[doors]="a door, a load door and a container one game locks are locked in the other, and unlocked back; a door one opens is open in the other, and after the VM loads a save or joins again; a pillar one player uses is used by their stand-in, and its script and the gates near it read the same in both; a lever that moves a gate (picked by its children=, never a trap) pulled by each moves the gate in both, and one the host pulls while the VM is away reads so once it joins again (steps/doors.sh)"
-	[quests]="a shared quest neither game has started: a stage, an objective and an end one game does is made in the other by the session's word (its made= count and its log say so), both ways; after the VM loads a save, joins again and the host hosts anew (its snapshot) the VM makes the session's stages; MQ101 is each player's own; no stage made moved a player (steps/quests.sh)"
-	[clock]="the host's clock is the session's: its wait through midnight (as long as asked) is the VM's too (the date rolled over, the day count moved with the hours); the VM's own wait runs untouched, its menu shuts by itself, and it is undone once after it, the host's clock never moving; the host's timescale is the VM's, the VM's own goes into its save (read back after a load) and comes back when it leaves; a rejoin and a load line it up again; outside, the host's weather is the VM's (held against its climate), inside a walled city's walls or outside them, the VM's weather spell is the host's sky until it is dispelled, and no weather override is left (steps/clock.sh)"
+	[quests]="a shared quest neither game has started: a stage, an objective and an end one game does (completed; failed by its own failing stage) is made in the other by the session's word (its made= count and its log say so), both ways; one failed before the VM joined is failed there once it has; after the VM loads a save, joins again and the host hosts anew (its snapshot) the VM makes the session's stages; MQ101 is each player's own; no stage made moved a player (steps/quests.sh)"
+	[clock]="the host's clock is the session's: its wait through midnight (as long as asked) is the VM's too (the date rolled over, the day count moved with the hours); the VM's own wait runs untouched, its menu shuts by itself, and it is undone once after it, the host's clock never moving; the host's timescale is the VM's, the VM's own goes into its save (read back after a load) and comes back when it leaves; a rejoin and a load line it up again; outside, the host's weather is the VM's (held against its climate), inside a walled city's walls or outside them, the VM's weather spell is the host's sky until it is dispelled and the host's is the VM's, and no weather override is left (steps/clock.sh)"
 	[jobs]="a radiant job and a shared quest the host's game starts run in the VM's as the host's run, their aliases holding the host's references (given by the start there for the run, not forced after, its log says so); jobs with a location, by conditions or by the Story Manager's event, run there at the host's location; their stages go both ways; the host's stop of the job stops it in the VM, begun again it is a new run there too, and a VM that joins again takes it; a job its last stage ends in the host has that stage made in the VM before it stops there; a job a VM's load brings back for a run now over is stopped there; a radiant job the VM starts stays its own (steps/jobs.sh)"
 	[newgame]="(only when named: the opening saves by itself) both games at the main menu; the host opens a new game together through the F1 menu, the VM joins and says ready through its menu, the host starts; each game starts its own new game for one run and plays its own opening apart from the session's world; the VM out first (MQ101 900, set-up) leaves the host's opening alone; both out, one world; the mirror check after; both coc'd back (steps/newgame.sh)"
 	[jobsreset]="the host's world new mid-job (its game to the main menu (the dev command mainmenu), then coc; no save loaded): the VM stops the radiant job it ran for the host's run, which that world does not have; last before final (steps/jobs.sh)"
@@ -92,18 +93,18 @@ declare -A STEP_INFO=(
 	[traps]="a one-shot trap (a tripwire, a breakaway floor) one player walks through (real movement, god mode on) is spent in the other's world, both ways; (the VM saves, loads and rejoins) a save from before the other set one off, loaded, has it spent again; one from before our own has it armed again, never sent its own; a player who joins again hears what went off while it was away; a bear trap one player snaps shut and sets open (an activation) is so in the other's, both ways, never sent as a mechanism's use; a magic trap's soul gem one player takes is disarmed in the other's (its trap stops), both ways; the other's game hears and makes each word and never tells a friend's stand-in's set-off as its own (steps/traps.sh)"
 	[away]="each player goes far away and comes back: its friend stands there once, the old stand-in sent out (steps/away.sh)"
 	[swimprobe]="a probe of swimming as a player swims, opt-in: each way, both at the river by Riverwood's bridge, the swimmer's console gives it a companion (Lydia placed, a teammate, its follower); the swimmer walks into the river, swims about 20 s and walks out, both games read each second; the watcher's stand-in of the swimmer and copy of the companion swim within 2 s of their own, within 300 u of them, and leave the swim on the bank (steps/swimprobe.sh)"
-	[loadprobe]="a probe, not a check of the mod: the host loads (coc to big exteriors, fast travels away, each followed by a coc back) while the VM idles joined, then again with the VM out of the session; the VM's main thread watched after each load for a stall (steps/loadprobe.sh)"
+	[loadprobe]="a probe: the host loads (coc to big exteriors, fast travels away, each followed by a coc back) while the VM idles joined; then LOADPROBE_TRIPS trips both games make together; with LOADPROBE_APART=1 the first again with the VM out of the session; the VM's main thread watched after each load for a stall (steps/loadprobe.sh)"
 	[bring]="the host brings the VM with Bring my friends (dev bring, as the key): from far outside, into an interior and out of one, the VM arriving within 2048 u; a second ask inside the cooldown waits; with the VM's menu open it is refused as busy, the reason reaches the host and the VM stays put (steps/bring.sh)"
 	[travel]="one player fast travels (the game's own Game.FastTravel) to a marker both maps have and the other, near, is offered the trip and takes it with the follow key (pressed on its keyboard): both arrive there with their stand-ins, both ways; one player rides Whiterun's carriage (talks with the driver, picks the topic and a destination with the pad) and the other follows it the same way (steps/travel.sh)"
 	[maps]="a place one player discovers (the VM by walking to it, the host by the game's AddToMap) is discovered and fast-travelable on the other's map, both ways; each friend is drawn on the other's compass at their bearing, named over their head with the crosshair on them, on the world map (m) and the local map (l), and at the way in once inside (steps/maps.sh)"
 	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
 )
-STEPS="preflight world menu join see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel bring maps loadprobe swimprobe jobsreset final"
+STEPS="preflight world menu join see mirror move_vm move_host loadprobe travel gait gaits jumps save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away bring maps swimprobe jobsreset final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
-SESSION_STEPS="see mirror move_vm move_host gait gaits save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel bring maps loadprobe swimprobe jobsreset"
+SESSION_STEPS="see mirror move_vm move_host gait gaits jumps save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel bring maps loadprobe swimprobe jobsreset"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
-OPTIN_STEPS="forms loadprobe swimprobe newgame"
+OPTIN_STEPS="forms swimprobe newgame"
 
 # --- small readers ---------------------------------------------------------------------------------------------
 # wait_until <seconds> <command...>: until the command succeeds, every second. Bounded by the clock too, at twice the
@@ -263,7 +264,7 @@ still() { dc "$1" 'walkto stop' >/dev/null; dc "$1" 'pad off' >/dev/null; }
 WALK_SIDESTEP=${WALK_SIDESTEP:-250}
 WALK_END=""; WALK_DIST=""
 # walk_wait <who> <s>: waits for that game's walk to end (at most s, and a little over); WALK_END its status
-walk_wait() { local k st=""; for ((k = 0; k < $2 * 2 + 4; k++)); do st=$(dc "$1" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done; WALK_END=${st#not walking; }; still "$1"; sleep 1; }
+walk_wait() { local k st=""; for ((k = 0; k < $2 * 2 + 4; k++)); do st=$(dc "$1" walkto); [[ $st == "not walking"* ]] && break; sleep 0.5; done; WALK_END=${st#not walking; }; [[ $WALK_END == *stuck* ]] && WALK_END="$WALK_END ($(held_by "$1"))"; still "$1"; sleep 1; }
 # walk_side <px> <py> <tx> <ty> <d> <side 1|-1>: the point d units across the line from the player (px,py) to the target
 # (tx,ty), to its left (1) or right (-1), a quarter of d on toward the target, as whole units; nothing with no line
 walk_side() { awk -v px="$1" -v py="$2" -v tx="$3" -v ty="$4" -v d="$5" -v s="$6" 'BEGIN { dx = tx - px; dy = ty - py; l = sqrt(dx * dx + dy * dy); if (l < 1) exit 1; ux = dx / l; uy = dy / l; printf "%d %d\n", px - uy * d * s + ux * d / 4, py + ux * d * s + uy * d / 4 }'; }
@@ -327,6 +328,8 @@ path_wait() {
 	for ((k = 0; k < $3 * 2 + 4; k++)); do st=$(dc "$1" "$2"); [[ $st == "not walking"* ]] && break; sleep 0.5; done
 	[[ $st == "not walking"* ]] || { dc "$1" "$2 stop" >/dev/null; st=$(dc "$1" "$2"); }
 	st=${st#not walking; }; PATH_END=${st#last: }
+	[[ $PATH_END == stuck* ]] && PATH_END="$PATH_END ($(held_by "$1"))"
+	return 0
 }
 path_to() {
 	local who=$1 target=$2 speed=${3:-0.6} radius=${4:-80} timeout=${5:-40} start=$SECONDS r xy left refused z
@@ -554,7 +557,9 @@ step_preflight() {
 		expect_eq "$w: Steam app" "$(field app "$s")" "$APP_ID"
 		[ $w = host ] && hs=$s || vs=$s
 	done
+	[ -f "$STALL_DUMP" ] || warn "a VM game that stops for good can be dumped" "no $STALL_DUMP on this machine: the run says it stopped, with no dump"
 	[ -n "${hs:-}" ] && [ -n "${vs:-}" ] && expect_eq "both games speak the same protocol" "$(field protocol "$vs")" "$(field protocol "$hs")"
+	for w in host vm; do sound_check "$w"; done
 	# the frame rate: told here; the guard before each step that times something stops that step when it is low
 	s=$(tick_rates)
 	for w in host vm; do
@@ -566,6 +571,16 @@ step_preflight() {
 	if [ -n "$a" ] && [ "$a" = "$b" ]; then pass "the same SkyrimCoop.dll on both" "md5 $a"; else fail "the same SkyrimCoop.dll on both" "host '${a:-none}', vm '${b:-none}'"; fi
 	if [ -n "${CHECK_DLL:-}" ]; then expect_eq "the DLL is the build asked for (CHECK_DLL)" "$a" "$CHECK_DLL"; fi
 	no_host_load ""
+}
+# sound_line <who>: what the plugin's log says of its game's sound as it started: on, off or unknown; empty: not said
+sound_line() { mkdir -p "$A_OUT"; _log_fetch "$1" "$A_OUT/logsound-$1"; sed -n "s/.*Config: the game's sound is \([a-z]*\) .*/\1/p" "$A_OUT/logsound-$1/0.log" 2>/dev/null | tail -1; }
+# sound_check <who>: a player's game has sound, and a line of talk may never end in one without: off is the rig's, by name
+# (a WARN when VM_NO_AUDIO=1 asked for it)
+sound_check() {
+	local s; s=$(sound_line "$1")
+	if [ "$s" = on ]; then pass "$1: its game's sound is on" "its log says so"
+	elif [ "$1" = vm ] && [ "$s" = off ] && [ "$VM_NO_AUDIO" = 1 ]; then warn "vm: its game's sound is on" "off, as VM_NO_AUDIO=1 asked: nothing that needs sound is tested in the VM this round"
+	else rig_fault state "$1: its game's sound is on" "its log says: ${s:-nothing}; players have sound (start.ps1's output says what it did to the setting)"; fi
 }
 # runtime_judge <who> <game version> <runtime=> <seoff=>: the plugin runs on the line of its game (docs/DESIGN.md, "Both game
 # lines"): SE on 1.5.97, AE on 1.6 and later. On AE no feature is off; on SE the ones turned off there (src/RuntimeFeatures.h)
@@ -1000,6 +1015,7 @@ declare -F step_drops >/dev/null || . "$RIG/steps/drops.sh"
 declare -F step_engine >/dev/null || . "$RIG/steps/engine.sh"
 declare -F step_away >/dev/null || . "$RIG/steps/away.sh"
 declare -F step_mirror >/dev/null || . "$RIG/steps/mirror.sh"
+declare -F leg >/dev/null || . "$RIG/steps/ready.sh"
 declare -F step_loadprobe >/dev/null || . "$RIG/steps/loadprobe.sh"
 declare -F step_swimprobe >/dev/null || . "$RIG/steps/swimprobe.sh"
 declare -F gait_stats >/dev/null || . "$RIG/steps/gait-stats.sh"
@@ -1028,6 +1044,7 @@ declare -F step_rewards >/dev/null || . "$RIG/steps/rewards.sh"
 declare -F step_claws >/dev/null || . "$RIG/steps/claws.sh"
 declare -F step_pickups >/dev/null || . "$RIG/steps/pickups.sh"
 declare -F step_traps >/dev/null || . "$RIG/steps/traps.sh"
+declare -F step_jumps >/dev/null || . "$RIG/steps/jumps.sh"
 declare -F step_travel >/dev/null || . "$RIG/steps/travel.sh"
 declare -F step_bring >/dev/null || . "$RIG/steps/bring.sh"
 declare -F step_maps >/dev/null || . "$RIG/steps/maps.sh"
@@ -1058,6 +1075,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "runtime_judge: SE on 1.5.97, all on" "$(runtime_judge vm 1.5.97.0 SE 0 | grep -c '^PASS')" 2
 	t "runtime_judge: SE on 1.5.97, some off, warns" "$(runtime_judge vm 1.5.97.0 SE 3 | grep -c '^WARN')" 1
 	t "runtime_judge: an old build without runtime= fails" "$(runtime_judge vm 1.7.104.0 '' '' | grep -c '^FAIL')" 2
+	snd() { ( A_OUT=$d/snd$RANDOM; mkdir -p "$A_OUT"; a_init snd >/dev/null; _log_fetch() { mkdir -p "$2"; echo "$SND" > "$2/0.log"; }; SND=$2; VM_NO_AUDIO=$3; sound_check "$1" | cut -d' ' -f1 ); }
+	SL="[1] [1] [I] Config: the game's sound is"
+	t "sound: on passes" "$(snd vm "$SL on ([Audio] bEnableAudio)" 0)" PASS
+	t "sound: off in the VM is the rig's, by name" "$(snd vm "$SL off ([Audio] bEnableAudio)" 0)" RIG
+	t "sound: off as asked is a WARN" "$(snd vm "$SL off ([Audio] bEnableAudio)" 1)" WARN
+	t "sound: off in the host is never as asked" "$(snd host "$SL off ([Audio] bEnableAudio)" 1)" RIG
+	t "sound: a log that does not say is no pass" "$(snd vm "nothing here" 0)" RIG
 	t "in_world" "$(dc() { echo "$WHERE"; }; in_world host && echo yes)" yes
 	t "in_world: a modal box is not" "$(dc() { echo "${WHERE/modal=0/modal=1}"; }; in_world host || echo no)" no
 	t "in_world: the main menu is not" "$(dc() { echo 'not in world menus=Main_Menu modal=0'; }; in_world host || echo no)" no
@@ -1278,7 +1302,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		  dc() { local n; n=$(($(cat "$DN/n") + 1)); echo $n > "$DN/n"; [ $n -ge 3 ] && echo "phase=$DW_PHASE said=waiting" || echo "phase=up said=up"; }
 		  down_close_host() { echo closed > "$DN/closed"; }
 		  command sleep 30 & pid=$!
-		  [ "$1" = up ] && ( command sleep 0.5; : > "$DN/flag.off" ) &
+		  [ "$1" = up ] && ( command sleep 4; : > "$DN/flag.off" ) &
 		  down_watch "$pid" "$DN/flag"; command sleep 0.2
 		  if kill -0 "$pid" 2>/dev/null; then echo "run:alive"; kill "$pid"; else echo "run:stopped"; fi
 		  echo "closed:$(cat "$DN/closed" 2>/dev/null || echo no) flag:$(cut -c1-10 "$DN/flag" 2>/dev/null || echo none)" ) 2>/dev/null | tr '\n' ' '
@@ -1309,7 +1333,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		  dc() { local n; n=$(($(cat "$DN/n") + 1)); echo $n > "$DN/n"; [ $n -ge 3 ] && echo "phase=$DW_PHASE said=waiting secondsLeft=$DW_LEFT" || echo "phase=up said=up secondsLeft=0"; }
 		  down_close_host() { echo closed > "$DN/closed"; }
 		  command sleep 30 & pid=$!
-		  ( command sleep 0.5; : > "$DN/flag.off" ) &
+		  ( command sleep 4; : > "$DN/flag.off" ) &
 		  down_watch "$pid" "$DN/flag"; command sleep 0.2
 		  if kill -0 "$pid" 2>/dev/null; then echo "run:alive"; kill "$pid"; else echo "run:stopped"; fi
 		  echo "closed:$(cat "$DN/closed" 2>/dev/null || echo no)" ) 2>/dev/null | tr '\n' ' '
@@ -1355,13 +1379,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		  echo "$rc|$PATH_HOW|$(cut -c1-24 <<<"$PATH_END")|$(grep -v '^pathto$\|^walkto$' "$PT/said" | tr '\n' ';')" )
 	}
 	t "path_to: a pathto that arrives is all" "$(pt_run arrived arrived 0001A2B3)" "0|pathto|arrived to 0001A2B3 dist|pathto 0001A2B3 0.6 80 20;"
-	t "path_to: a pathto stuck short: walkto on, and it arrives" "$(pt_run stuck arrived 0001A2B3)" "0|walkto|arrived to 0001A2B3 dist|pathto 0001A2B3 0.6 80 20;walkto 0001A2B3 0.6 80 20;"
-	t "path_to: both short: 1, the walkto's end said" "$(pt_run stuck stuck 0001A2B3)" "1|walkto|stuck to 0001A2B3 dist=6|pathto 0001A2B3 0.6 80 20;walkto 0001A2B3 0.6 80 20;"
+	t "path_to: a pathto stuck short: walkto on, and it arrives" "$(pt_run stuck arrived 0001A2B3)" "0|walkto|arrived to 0001A2B3 dist|pathto 0001A2B3 0.6 80 20;where;downed;walkto 0001A2B3 0.6 80 20;"
+	t "path_to: both short: 1, the walkto's end said" "$(pt_run stuck stuck 0001A2B3)" "1|walkto|stuck to 0001A2B3 dist=6|pathto 0001A2B3 0.6 80 20;where;downed;walkto 0001A2B3 0.6 80 20;where;downed;"
 	t "path_to: a plugin without pathto: walkto alone" "$(pt_run refused arrived 0001A2B3)" "0|walkto|arrived to 0001A2B3 dist|pathto 0001A2B3 0.6 80 20;walkto 0001A2B3 0.6 80 20;"
 	t "path_to: neither starts: 2, both replies said" "$(pt_run refused refused 0001A2B3 | cut -d'|' -f1,2,3)" "2||pathto replied 'error: u"
 	t "path_to: a pathto short and no walkto: 1, the pathto's end stands" "$(pt_run stuck refused 0001A2B3 | cut -d'|' -f1-3)" "1|pathto|stuck (moved 3 in 5 s) t"
 	t "path_to: a pathto past its time is stopped, then walkto for at least PATH_MIN_PAD s" "$(pt_run never arrived 0001A2B3 | cut -d'|' -f4)" "pathto 0001A2B3 0.6 80 20;pathto stop;walkto 0001A2B3 0.6 80 5;"
-	t "path_to: a point x y z: pathto to it, walkto to its x y" "$(pt_run stuck arrived "100 -200 30" | cut -d'|' -f4)" "pathto 100 -200 30 0.6 80 20;walkto 100 -200 0.6 80 20;"
+	t "path_to: a point x y z: pathto to it, walkto to its x y" "$(pt_run stuck arrived "100 -200 30" | cut -d'|' -f4)" "pathto 100 -200 30 0.6 80 20;where;downed;walkto 100 -200 0.6 80 20;"
 	t "path_to: a point x y: z where the player stands" "$(pt_run arrived arrived "100 -200" | cut -d'|' -f4)" "where;pathto 100 -200 -128 0.6 80 20;"
 	t "walk_up: six arguments under set -u (f17: radius=$7 unbound ended the run)" "$(VM_SSH=$VM_SSH bash -uc '. tools/rig/steps.sh >/dev/null 2>&1; d() { echo 10; }; walk_up vm 00000001 50 d 5 3 >/dev/null 2>&1; echo rc=$?' 2>&1 | tail -1)" "rc=0"
 	t "env.sh: the dev channel's exec is braced, so its 2>/dev/null does not stay on for the run" "$(grep -cE '^[[:space:]]*if exec 3<>.* 2>/dev/null' tools/rig/env.sh)" 0

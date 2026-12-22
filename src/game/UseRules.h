@@ -24,7 +24,9 @@
 // may do nothing for anyone but the player. Two things close that, each by what the engine keeps, never by a script's
 // name, so a mod's mechanism is covered as the base game's are:
 // - the items the mechanism's own scripts name (their properties: an item, a list of items, an alias's item) that the
-//   user holds go with the use, and are lent to the stand-in while it makes it (Loans), then taken back;
+//   user holds go with the use, and are lent while it is made (Loans), then taken back: to the stand-in, and to our own
+//   player too, since the base game's scripts take any user but look for the item on the player (every activator script of
+//   the base game that checks an item asks Game.GetPlayer() for it, none asks who used it);
 // - the user's game says what the use did near the mechanism for 10 seconds after it (Capture): the animation events
 //   played on activators and movable statics (a claw door's rings and its fall, a pillar's turn, a gate built as an
 //   activator), and the references enabled or disabled (a wall that opens a hidden way, a bridge put across). Each other
@@ -92,7 +94,7 @@ namespace UseRules
 		return out;
 	}
 
-	// Items lent here to stand-ins for a friend's use: taken back LEND_FOR after (the script has checked by then), before
+	// Items lent here to stand-ins and to our player for a friend's use: taken back LEND_FOR after (the script has checked by then), before
 	// a save (no stand-in is in a save, nor what it holds) and, past MAX_LOANS, the oldest at once.
 	inline constexpr auto        LEND_FOR = std::chrono::seconds(10);
 	inline constexpr std::size_t MAX_LOANS = 128;
@@ -103,7 +105,11 @@ namespace UseRules
 		std::uint32_t     base = 0;
 		std::uint16_t     count = 0;
 		Clock::time_point until{};
+		std::int64_t      own = 0;  // of its own the borrower held (our player's): never taken back
 	};
+
+	// A borrower that is our player (its reference id), else a stand-in's.
+	inline constexpr std::uint32_t OUR_PLAYER = 0x14;
 
 	class Loans
 	{
@@ -115,6 +121,28 @@ namespace UseRules
 					loans.push_back({ a_standIn, item.base, item.count, a_now + LEND_FOR });
 				}
 			}
+			Trim(a_now);
+		}
+
+		// One item lent to our player, who held a_held of it as it was lent: what is theirs stays theirs, whatever the script
+		// took meanwhile.
+		void LentToUs(const LentItem& a_item, std::int64_t a_held, Clock::time_point a_now)
+		{
+			if (a_item.base == 0 || a_item.count == 0) {
+				return;
+			}
+			std::int64_t out = 0;  // of what they hold, already on loan
+			for (const auto* book : { &early, &loans }) {
+				for (const auto& loan : *book) {
+					out += loan.standIn == OUR_PLAYER && loan.base == a_item.base ? loan.count : 0;
+				}
+			}
+			loans.push_back({ OUR_PLAYER, a_item.base, a_item.count, a_now + LEND_FOR, (std::max<std::int64_t>)(a_held - out, 0) });
+			Trim(a_now);
+		}
+
+		void Trim(Clock::time_point a_now)
+		{
 			while (loans.size() > MAX_LOANS) {
 				loans.front().until = a_now;  // due at once
 				early.push_back(loans.front());
@@ -171,6 +199,52 @@ namespace UseRules
 			return lent;
 		}
 
+		// Our player's items of a base moved out of their inventory, of those they held as their own and those lent to them.
+		struct Split
+		{
+			std::uint32_t own = 0;   // the session's to hear, as any move of our player's
+			std::uint32_t lent = 0;  // out of the book: never told as ours, and no copy of it stays where it went by hand
+		};
+
+		// a_count of a_base left our player: by their own hand (a menu they moved it in) or by a script. A hand gives its
+		// own first, the lent ones only past those: what a player puts in a chest is theirs as long as they had one. A
+		// script in the friend's use asks for what the friend had, which is what was lent.
+		[[nodiscard]] Split Left(std::uint32_t a_base, std::uint32_t a_count, bool a_byHand)
+		{
+			const auto ours = [&](const Loan& a_loan) { return a_loan.standIn == OUR_PLAYER && a_loan.base == a_base; };
+			std::int64_t own = 0;
+			for (const auto* book : { &early, &loans }) {
+				for (const auto& loan : *book) {
+					own = ours(loan) ? (std::max)(own, loan.own) : own;
+				}
+			}
+			const auto first = a_byHand ? static_cast<std::uint32_t>((std::min<std::int64_t>)(own, a_count)) : 0;
+			Split      out;
+			out.lent = Moved(OUR_PLAYER, a_base, a_count - first);
+			out.own = a_count - out.lent;
+			for (auto* book : { &early, &loans }) {
+				for (auto& loan : *book) {
+					if (ours(loan)) {
+						loan.own = (std::max<std::int64_t>)(loan.own - out.own, 0);
+					}
+				}
+			}
+			return out;
+		}
+
+		// a_count lent items our player put in a holder by hand are theirs again (they took them back out before the holder
+		// was cleared of them): on loan, due at once.
+		void Again(std::uint32_t a_base, std::uint32_t a_count, Clock::time_point a_now)
+		{
+			std::int64_t own = 0;
+			for (const auto& loan : loans) {
+				own = loan.standIn == OUR_PLAYER && loan.base == a_base ? (std::max)(own, loan.own) : own;
+			}
+			if (a_base != 0 && a_count != 0) {
+				early.push_back({ OUR_PLAYER, a_base, static_cast<std::uint16_t>((std::min<std::uint32_t>)(a_count, 0xFFFF)), a_now, own });
+			}
+		}
+
 		[[nodiscard]] std::size_t Out() const { return loans.size() + early.size(); }
 		void                      Clear()
 		{
@@ -178,12 +252,85 @@ namespace UseRules
 			early.clear();
 		}
 
-		// How many to take back: what was lent, at most what the stand-in holds now (the script may have taken it).
-		[[nodiscard]] static std::int32_t Back(const Loan& a_loan, std::int64_t a_held) { return static_cast<std::int32_t>(std::clamp<std::int64_t>(a_held, 0, a_loan.count)); }
+		// How many to take back: what was lent, at most what the borrower holds now past its own (the script may have taken it).
+		[[nodiscard]] static std::int32_t Back(const Loan& a_loan, std::int64_t a_held)
+		{
+			return static_cast<std::int32_t>(std::clamp<std::int64_t>(a_held - a_loan.own, 0, a_loan.count));
+		}
 
 	private:
 		std::vector<Loan> loans;
 		std::vector<Loan> early;
+	};
+
+	// The lent items our player put in holders by hand: each comes out of its holder again once no menu shows it (the
+	// menu's list names the holder's entries), unless our player took it back out first.
+	class HandPuts
+	{
+	public:
+		struct Put
+		{
+			std::uint32_t holder = 0;
+			std::uint32_t base = 0;
+			std::uint32_t count = 0;
+		};
+
+		void Add(std::uint32_t a_holder, std::uint32_t a_base, std::uint32_t a_count)
+		{
+			const auto it = std::ranges::find_if(puts, [&](const Put& a_put) { return a_put.holder == a_holder && a_put.base == a_base; });
+			if (it != puts.end()) {
+				it->count += a_count;
+			} else if (a_count != 0) {
+				puts.push_back({ a_holder, a_base, a_count });
+			}
+		}
+
+		// Our player took a_count of a_base out of a_holder: how many of those are the lent ones they had put there.
+		[[nodiscard]] std::uint32_t BackOut(std::uint32_t a_holder, std::uint32_t a_base, std::uint32_t a_count)
+		{
+			const auto it = std::ranges::find_if(puts, [&](const Put& a_put) { return a_put.holder == a_holder && a_put.base == a_base; });
+			if (it == puts.end()) {
+				return 0;
+			}
+			const auto n = (std::min)(it->count, a_count);
+			it->count -= n;
+			if (it->count == 0) {
+				puts.erase(it);
+			}
+			return n;
+		}
+
+		[[nodiscard]] std::vector<std::uint32_t> Holders() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& put : puts) {
+				out.push_back(put.holder);
+			}
+			return out;
+		}
+
+		// Those to take out of their holders now, out of the book: every one whose holder no menu shows.
+		template <class Shown>
+		[[nodiscard]] std::vector<Put> Due(Shown&& a_shown)
+		{
+			std::vector<Put> out;
+			std::erase_if(puts, [&](const Put& a_put) {
+				if (a_shown(a_put.holder)) {
+					return false;
+				}
+				out.push_back(a_put);
+				return true;
+			});
+			return out;
+		}
+
+		// Every one, out of the book, whatever menu shows its holder (a save: none may be in it).
+		[[nodiscard]] std::vector<Put> All() { return std::exchange(puts, {}); }
+
+		void Clear() { puts.clear(); }
+
+	private:
+		std::vector<Put> puts;
 	};
 
 	// Where a lent item the stand-in's run handed on went, and what this game does about it. The user's game made the

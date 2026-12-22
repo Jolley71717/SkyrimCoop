@@ -55,7 +55,9 @@
 #      after (npccombat's npccombat_putback).
 #   5. Healing Hands: the hitter's player walks up to the runner's (its stand-in there), whose console took DAMAGE_WOUND
 #      health off it (set-up), and holds Healing Hands on it: the runner's player gains health and its game counted the
-#      help (`peace` friendsHelped= up).
+#      help (`playerhits` healsTaken= up). Without the shield, so the wound and the heal show in the share of health each
+#      game shows of that player (`party`: ours there, `player <id>` in the healer's): the wound in both, then the heal in
+#      both, the two within DAMAGE_SHARE_TOL.
 # First, in each game, losses are counted (`damage` counting=1); after both ways no hit was lost (hitsLost=0).
 # Said for the record: every kind of loss each game saw (`damage`).
 # Not on the rig yet: a staff, a scroll, an enemy's hazard, a dragon's breath, a blast near a friend's follower, a third
@@ -97,6 +99,7 @@ DAMAGE_AIM_WAIT=${DAMAGE_AIM_WAIT:-4}      # s at most: for the camera to get th
 DAMAGE_SWINGS=${DAMAGE_SWINGS:-4}          # swings at most, until one lands
 DAMAGE_LEFT=${DAMAGE_LEFT:-6}              # points left before the killing burn
 DAMAGE_WOUND=${DAMAGE_WOUND:-60}           # points off the player to be healed
+DAMAGE_SHARE_TOL=${DAMAGE_SHARE_TOL:-4}    # percent points: the healed player's health as the two games show it (it comes back a little meanwhile)
 DAMAGE_KINDS=${DAMAGE_KINDS:-"flames wall rune fireball cloak poison enchanted"}
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -183,7 +186,22 @@ _dm_snap() {
 	DM_D=$b
 }
 _dm_more() { is_num "$1" && is_num "$2" && [ "$2" -gt "$1" ]; }
-_dm_helped() { field friendsHelped "$(dc "$1" peace)"; }
+# a friend's target-actor spell (Healing Hands, Heal Other) put on this player: its game sent it (playerhits healsTaken)
+_dm_helped() { field healsTaken "$(dc "$1" playerhits)"; }
+# _dm_share <who> [<id>]: the share of health (0 to 100) that game shows of its own player, or of its friend <id>
+_dm_share() {
+	local p; p=$(dc "$1" party)
+	if [ -n "${2:-}" ]; then p=$(tr '|' '\n' <<<"$p" | grep -E "^ *player $2 "); else p=${p%%|*}; fi
+	field health "$p"
+}
+# _dm_shares <healer> <healed> <its id>: both games' share of the healed player, "<its own> <the healer's>"
+_dm_shares() { echo "$(_dm_share "$2") $(_dm_share "$1" "$3")"; }
+# _dm_shares_meet <healer> <healed> <id> <up|down> <share>: both read above (below) that share, and as one
+_dm_shares_meet() {
+	local o t; read -r o t <<<"$(_dm_shares "$1" "$2" "$3")"
+	is_num "$o" && is_num "$t" && dm_near_to "$o" "$t" "$DAMAGE_SHARE_TOL" || return 1
+	if [ "$4" = up ]; then _cmp "$o" ">" "$5" && _cmp "$t" ">" "$5"; else _cmp "$o" "<" "$5" && _cmp "$t" "<" "$5"; fi
+}
 _dm_helped_up() { _dm_more "$2" "$(_dm_helped "$1")"; }
 _dm_made_up() { _dm_more "$3" "$(dm_made "$(dc "$1" effects)" "$2")"; }
 _dm_looks_up() { _dm_more "$3" "$(dm_looks "$(dc "$1" effects)" "$2")"; }
@@ -216,7 +234,7 @@ dm_hold() {
 		act_press "$1" "button x 100"
 		wait_until "$ACTIONS_WAIT" act_own_drawn "$1" && return 0
 	done
-	rig_fault input "$3: the $1's press" "X left its hands down, twice ($(dc "$1" where | grep -o 'flags=[^ ]*'); downed: $(down_phase "$(dc "$1" downed)"))"
+	rig_fault input "$3: the $1's press" "X left its hands down, twice ($(dc "$1" where | grep -o 'flags=[^ ]*'); downed: $(down_phase "$(dc "$1" downed)"); $(held_by "$1"))"
 	return 1
 }
 # _dm_aimed <who>: its camera is on what it looks at, both ways (`lookat`: off= and pitchOff= within DAMAGE_AIM_OFF)
@@ -587,7 +605,7 @@ dm_burn_kill() {
 
 # dm_heal <healer> <healed> <label>: Healing Hands held on a friend heals them in their own game
 dm_heal() {
-	local a=$1 b=$2 label="$3: the $1's Healing Hands heal the $2's player" h0 h1 f0 f1 m0 m1 r sid d
+	local a=$1 b=$2 label="$3: the $1's Healing Hands heal the $2's player" h0 h1 f0 f1 m0 m1 r sid d id s0
 	# Walked up and aimed as at the copy (dm_near): the actions step's walk-up (a slow walk of 20 s, judged by the body's
 	# heading) left the healer 1156 u short once and, 65 u off, facing away the other time; what the hands need is the
 	# camera on the friend.
@@ -598,18 +616,27 @@ dm_heal() {
 	if ! is_num "$d" || [ "$d" -gt $((DAMAGE_REACH * 3)) ] || ! _dm_aimed "$a"; then
 		rig_fault walk "$label: the $a walks up to the $b's player and looks at it" "${d:-?} u from it; ${DM_AIM:-no aim}"; return
 	fi
+	id=$(field player "$(dc "$b" 'session status')"); h0=$(_dm_player_hp "$b")
+	if ! is_num "$id" || ! is_num "$h0" || _cmp "$h0" "<" $((DAMAGE_WOUND + 20)); then rig_fault state "$label: set-up" "player id '$id', health '$h0', a wound of $DAMAGE_WOUND"; return; fi
 	r=$(dc "$b" "console player.damageav health $DAMAGE_WOUND"); [ "$r" = ran ] || { rig_fault input "$label: set-up" "$r"; return; }
+	# The wound seen by both first: the heal after it is then a rise in both, not a health that never moved.
+	if wait_until "$DAMAGE_WAIT" _dm_shares_meet "$a" "$b" "$id" down 90; then pass "$label: both games show the wound" "its own and the $a's: $(_dm_shares "$a" "$b" "$id")"
+	else fail "$label: both games show the wound" "its own and the $a's: $(_dm_shares "$a" "$b" "$id") (percent)"; fi
+	s0=$(_dm_share "$b"); is_num "$s0" || s0=100
 	h0=$(_dm_player_hp "$b"); f0=$(_dm_helped "$b"); m0=$(act_own_field "$a" magickaSpent)
 	act_press "$a" "trigger r 1 3000" wait:4
-	# The friend's game launches it from its stand-in a moment later (Shots): its help is waited for, not read once.
+	# The healer's game sends it to the friend's (PlayerHits): its help is waited for, not read once.
 	wait_until "$DAMAGE_WAIT" _dm_helped_up "$b" "$f0"
 	h1=$(_dm_player_hp "$b"); f1=$(_dm_helped "$b"); m1=$(act_own_field "$a" magickaSpent)
-	if _dm_more "$f0" "$f1" && dm_rose "$h0" "$h1"; then pass "$label" "hp $h0 -> $h1, friendsHelped $f0 -> $f1"
+	if _dm_more "$f0" "$f1" && dm_rose "$h0" "$h1"; then
+		pass "$label" "hp $h0 -> $h1, healsTaken $f0 -> $f1"
+		if wait_until "$DAMAGE_WAIT" _dm_shares_meet "$a" "$b" "$id" up $((s0 + 5)); then pass "$label: both games show the same health after it" "was $s0, now its own and the $a's: $(_dm_shares "$a" "$b" "$id")"
+		else fail "$label: both games show the same health after it" "was $s0, now its own and the $a's: $(_dm_shares "$a" "$b" "$id") (percent)"; fi
 	elif ! act_more "$m0" "$m1"; then rig_fault input "$label: the press" "the $a spent no magicka ($m0 -> $m1)"
 	else
-		# Said with what the friend's game did with its stand-in's magic (refused as harm, kept) and what it launched,
-		# so a miss of the relaunch is told from a refusal.
-		fail "$label" "hp $h0 -> $h1 (wounded by $DAMAGE_WOUND), friendsHelped $f0 -> $f1; the $b's peace: $(dc "$b" peace | grep -o 'magic[A-Za-z]*=[^ ]*' | tr '\n' ' '); its shots: $(dc "$b" shots | cut -c1-160)"
+		# Said with what the healer's game noted and sent and what the friend's heard, so a spell that never took the
+		# stand-in as its target is told from one lost on the way or refused.
+		fail "$label" "hp $h0 -> $h1 (wounded by $DAMAGE_WOUND), healsTaken $f0 -> $f1; the $a's: $(dc "$a" playerhits | grep -o 'heals[A-Za-z]*=[^ ]*' | tr '\n' ' '); the $b's: $(dc "$b" playerhits | cut -c1-300)"
 	fi
 	dc "$b" "console player.restoreav health $DAMAGE_WOUND" >/dev/null
 }
@@ -819,9 +846,8 @@ damage_way() {
 	dm_holding "$runner" "$r" dm_burn_kill "$runner" "$r" "$hitter" "$w" "$hid" "$label"
 	sleep "$COMBAT_FIGHT_HOLD"
 	npccombat_putback "$runner" "$hitter" "$r"
-	dm_heal "$hitter" "$runner" "$label"
-
 	for x in "$runner" "$hitter"; do dm_steady "$x" player off; done
+	dm_heal "$hitter" "$runner" "$label"   # after the shields: 60 points of 5000 more would show in no share
 	dc "$hitter" "lookat stop" >/dev/null
 	act_own_drawn "$hitter" && act_press "$hitter" "button x 100"
 	dc "$hitter" "console player.modav magicka -$DAMAGE_HEALTH" >/dev/null
@@ -838,8 +864,8 @@ step_damage() {
 		if [ "$(field counting "$s")" != 1 ]; then fail "damage: the $w counts losses (its hooks)" "$(cut -c1-120 <<<"$s")"; return; fi
 		pass "damage: the $w counts losses (its hooks)" ""
 	done
-	damage_way host vm
-	damage_way vm host
+	leg -p host vm damage_way host vm
+	leg -p vm host damage_way vm host
 	section "damage: hits and losses, both games"
 	for w in host vm; do
 		s=$(dc $w npcs); expect_none_of "$w: no hit on a copy lost (never answered)" "$(field hitsLost "$s")" "$(field hitsSent "$s")" "hits on copies sent"
@@ -1127,22 +1153,30 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "made: sent and never put on fails" "$(fake_made lost)" "FAIL "
 	t "made: a blow on another NPC is the rig's" "$(fake_made elsewhere)" "RIG "
 
-	# Healing Hands, faked. DE_MODE: ok, refused (the help turned away), nopress (nothing cast), far (the walk fell short).
+	# Healing Hands, faked. DE_MODE: ok, refused (the help turned away), nopress (nothing cast), far (the walk fell short), unseen (the
+	# healer's game shows the wound and never the heal), never (it shows neither), weak (too little health to wound).
 	fake_heal() {
-		DE=$d/de.$RANDOM; DE_MODE=$1; echo 0 > "$DE"; echo 0 > "$DE.m"
+		DE=$d/de.$RANDOM; DE_MODE=$1; echo 0 > "$DE"; echo 0 > "$DE.m"; echo 0 > "$DE.w"; DAMAGE_WAIT=1
 		dm_hold() { return 0; }; dm_near() { DM_AIM="looking off=1 pitchOff=2 on=FF000801"; }; _dm_aimed() { return 0; }
 		pos_of() { echo "0 0 0"; }; standin_at() { [ "$DE_MODE" = far ] && echo "1156 0 0" || echo "90 0 0"; }
 		act_press() { [ "$DE_MODE" = nopress ] && return; echo 40 > "$DE.m"; [ "$DE_MODE" = refused ] || echo 1 > "$DE"; }
 		dc() { local n; n=$(cat "$DE"); case "$2" in
-			peace) echo "peace friendsHelped=$n" ;;
+			playerhits) echo "playerHits active=1 healsSent=$n healsTaken=$n" ;;
 			standins) echo "standins=1 standin=FF000801" ;;
-			actions) echo "actions hp=$((340 + n * 30)).0/400.0 magickaSpent=$(cat "$DE.m") | player 1 standin=FF000801" ;;
+			'session status') echo "connection=up player=1" ;;
+			'console player.damageav'*) echo 1 > "$DE.w"; echo ran ;;
+			party) local w o t; w=$(cat "$DE.w"); o=$((100 - w * 60 + n * 30)); t=$o; [ "$DE_MODE" = unseen ] && t=$((100 - w * 60)); [ "$DE_MODE" = never ] && t=100
+				if [ "$1" = host ]; then echo "ours health=$o travelling=0 | player 2 health=77 heard=1"; else echo "ours health=77 travelling=0 | player 1 health=$t travelling=0 heard=3"; fi ;;
+			actions) echo "actions hp=$([ "$DE_MODE" = weak ] && echo 50 || echo $((100 - $(cat "$DE.w") * 60 + n * 30))).0/100.0 magickaSpent=$(cat "$DE.m") | player 1 standin=FF000801" ;;
 			*) echo ran ;; esac; }
 		( A_OUT=$d/de$RANDOM; mkdir -p "$A_OUT"; a_init de >/dev/null; dm_heal vm host t >/dev/null; verdicts )
 	}
-	t "heal: a friend's hands heal" "$(fake_heal ok)" "PASS "
-	t "heal: refused fails" "$(fake_heal refused)" "FAIL "
-	t "heal: nothing cast is the rig's" "$(fake_heal nopress)" "RIG "
+	t "heal: a friend's hands heal" "$(fake_heal ok)" "PASS PASS PASS "
+	t "heal: a heal the healer's game never shows fails" "$(fake_heal unseen)" "PASS PASS FAIL "
+	t "heal: a health the healer's game never shows fails, wound and heal" "$(fake_heal never)" "FAIL PASS FAIL "
+	t "heal: a player with too little health to wound is the rig's" "$(fake_heal weak)" "RIG "
+	t "heal: refused fails" "$(fake_heal refused)" "PASS FAIL "
+	t "heal: nothing cast is the rig's" "$(fake_heal nopress)" "PASS RIG "
 	t "heal: a walk that fell short is the rig's" "$(fake_heal far)" "RIG "
 
 	# the step is wired into the harness: in STEPS after peace and before final, a session step, run by default

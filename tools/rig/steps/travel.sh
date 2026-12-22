@@ -342,11 +342,12 @@ tv_carriage() {
 step_travel() {
 	section "travel: both together in $SMOKE_CELL"
 	doors_coc "$SMOKE_CELL" || return
-	tv_way vm host
-	tv_way host vm
+	mem_note "before the travels"
+	tv_way vm host; mem_note "after the travel vm first"
+	tv_way host vm; mem_note "after the travel host first"
 	section "travel: both together in $SMOKE_CELL again"
 	doors_coc "$SMOKE_CELL" || return
-	tv_carriage vm host
+	tv_carriage vm host; mem_note "after the carriage"
 	section "travel: both back in $SMOKE_CELL"
 	doors_coc "$SMOKE_CELL"
 }

@@ -372,3 +372,46 @@ TEST("reaction rules: a stagger's size and way go with the event through a copy'
 	CHECK((taken[0].stagger == Protocol::Stagger{ 1, 2 }));
 	CHECK(!taken[1].stagger);
 }
+
+TEST("reaction rules: a reaction is the engine's action its event is of, a mod's own is played by name")
+{
+	using Action = ReactionRules::Action;
+	const ReactionRules::ActionEvents events{ std::vector<std::string>{ "staggerstart", "staggerplayer", "mountedstaggerstart", "00nextclip" }, { "blockhitstart" },
+		{ "recoilstart", "recoilstartspecial" }, { "recoillargestart", "staggerstart" } };
+	CHECK(ReactionRules::ActionOf("staggerStart", events) == Action::kStagger);   // a creature's large recoil by that name too
+	CHECK(ReactionRules::ActionOf("StaggerPlayer", events) == Action::kStagger);  // a player's own: its stand-in's action picks its own event
+	CHECK(ReactionRules::ActionOf("blockHitStart", events) == Action::kBlockHit);
+	CHECK(ReactionRules::ActionOf("recoilStartSpecial", events) == Action::kRecoil);
+	CHECK(ReactionRules::ActionOf("recoilLargeStart", events) == Action::kRecoilLarge);
+	for (std::size_t i = 0; i < ReactionRules::ACTIONS; ++i) {
+		CHECK(ReactionRules::ActionOf(ReactionRules::ACTION_EVENTS[i], {}) == static_cast<Action>(i));  // whatever the plugins list
+	}
+	CHECK(!ReactionRules::ActionOf("MOD_StaggerSpin", events));
+	CHECK(!ReactionRules::ActionOf("00NextClip", events));  // no reaction by its name
+	CHECK(!ReactionRules::ActionOf("staggerStop", events));
+	CHECK(!ReactionRules::ActionOf("attackStart", events));
+}
+
+TEST("reaction rules: an actor is staggered only where the engine staggers one")
+{
+	using Do = ReactionRules::StaggerDo;
+	const ReactionRules::StaggerFacts fine{ .has3D = true, .hasProcess = true };
+	CHECK(ReactionRules::StaggerOf(fine) == Do::kStagger);
+	const auto with = [&](auto a_change) {
+		auto facts = fine;
+		a_change(facts);
+		return ReactionRules::StaggerOf(facts);
+	};
+	CHECK(with([](auto& a_f) { a_f.has3D = false; }) == Do::kCannot);
+	CHECK(with([](auto& a_f) { a_f.hasProcess = false; }) == Do::kCannot);
+	CHECK(with([](auto& a_f) { a_f.paralyzed = true; }) == Do::kCannot);
+	CHECK(with([](auto& a_f) { a_f.dead = true; }) == Do::kCannot);
+	CHECK(with([](auto& a_f) { a_f.life = 6; }) == Do::kCannot);   // restrained
+	CHECK(with([](auto& a_f) { a_f.life = 3; }) == Do::kCannot);   // unconscious
+	CHECK(with([](auto& a_f) { a_f.life = 8; }) == Do::kStagger);  // bleeding out: the action's own idles say no, not this
+	for (std::uint32_t knock = 1; knock < 8; ++knock) {
+		CHECK(with([&](auto& a_f) { a_f.knock = knock; }) == (knock == 6 ? Do::kStagger : Do::kCannot));
+	}
+	CHECK(with([](auto& a_f) { a_f.staggered = true; }) == Do::kAlready);
+	CHECK(with([](auto& a_f) { a_f.staggered = true; a_f.dead = true; }) == Do::kCannot);
+}

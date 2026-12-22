@@ -108,6 +108,14 @@ namespace BotMotion
 			sinceJump = 0;
 		}
 
+		// A jump's second half: from its highest down.
+		void Fall(float a_height)
+		{
+			jumpFor = 0;
+			Jump(a_height);
+			jumpT = jumpFor / 2.0f;
+		}
+
 		[[nodiscard]] bool  InAir() const { return jumpFor > 0.0f; }
 		[[nodiscard]] float Rise() const { return InAir() ? JumpRise(jumpHeight, jumpT) : 0.0f; }
 

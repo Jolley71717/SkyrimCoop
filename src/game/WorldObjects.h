@@ -39,8 +39,28 @@ namespace WorldObjects
 	// (docs/DESIGN.md, "What a use did"; the rules are src/game/UseRules.h).
 	void HeardEffects(const Protocol::UseEffects& a_effects);
 
-	// SKSE's kSaveGame, before the game writes the save (and before the stand-ins are taken out): the items lent to
-	// stand-ins for friends' uses are taken back.
+	// Whether our player holds a_base on loan for a friend's use now (UseRules::Loans): a script's move of it is the friend's
+	// own move, which their game says, and getting it is no reward. Any thread.
+	[[nodiscard]] bool LentToUs(std::uint32_t a_base);
+
+	// a_count of a_base left our player's inventory (the container event's sinks, any thread): how many of them were their
+	// own, which the session hears of as it does of any move of our player's, and how many were lent, which it never does
+	// (UseRules::Loans::Left; a_byHand: a menu our player moved it in was open). PutByUs also sees to the lent ones in the
+	// holder they went into; what lies on the ground is DropSync's, which clears it (own and lent: LeftByUs).
+	struct LeftUs
+	{
+		std::uint32_t own = 0;
+		std::uint32_t lent = 0;
+	};
+	[[nodiscard]] LeftUs        LeftByUs(std::uint32_t a_base, std::uint32_t a_count, bool a_byHand);
+	[[nodiscard]] std::uint32_t PutByUs(std::uint32_t a_holder, std::uint32_t a_base, std::uint32_t a_count, bool a_byHand);
+	// ... and a_count taken out of a_holder: less the lent ones our player had put there by hand (on loan again).
+	[[nodiscard]] std::uint32_t TakenByUs(std::uint32_t a_holder, std::uint32_t a_base, std::uint32_t a_count);
+	// Whether the item leaving our player on this thread now is a loan being taken back: no move of theirs at all.
+	[[nodiscard]] bool TakingBack();
+
+	// SKSE's kSaveGame, before the game writes the save (and before the stand-ins are taken out): the items lent for
+	// friends' uses are taken back.
 	void BeforeSave();
 
 	// From the session: a report of ours it did not take (kRefRefused). It is no longer out; a busy one goes again.

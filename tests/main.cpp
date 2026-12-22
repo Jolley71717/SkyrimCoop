@@ -26,6 +26,9 @@ namespace
 	// The test running now, or null between tests and after the summary.
 	std::atomic<const char*> g_running{ nullptr };
 
+	// The tests still to run after that one: a crash ends the run, so they are not run at all, and the line says so.
+	std::atomic<int> g_left{ 0 };
+
 	const char* RunningName()
 	{
 		const char* name = g_running.load();
@@ -34,7 +37,7 @@ namespace
 
 	[[noreturn]] void Crashed(const char* a_what)
 	{
-		std::fprintf(stderr, "\nCRASHED in %s: %s\n", RunningName(), a_what);
+		std::fprintf(stderr, "\nCRASHED in %s: %s\n%d tests after it were not run\n", RunningName(), a_what, g_left.load());
 		std::fflush(stderr);
 		std::_Exit(kCrashExit);
 	}
@@ -145,10 +148,14 @@ int main(int a_argc, char** a_argv)
 	int         failed = 0;
 	int         known = 0;  // known bugs still failing
 	for (const auto& test : Test::Cases()) {
+		g_left += !filter || std::strstr(test.name, filter) ? 1 : 0;
+	}
+	for (const auto& test : Test::Cases()) {
 		if (filter && !std::strstr(test.name, filter)) {
 			continue;
 		}
 		++run;
+		--g_left;
 		const int before = Test::Failures();
 		const int knownBefore = Test::KnownFailures();
 		const auto checksBefore = Test::Checks().load();

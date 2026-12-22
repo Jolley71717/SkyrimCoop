@@ -333,7 +333,7 @@ namespace
 		NoFirstRunPrompts();
 		HelpBoxes::Frame();  // the rig only: no tutorial box
 		RunInBackground();  // before the first tick: the main menu must not stall either
-		// Whether the game's sound is on: the rig's VM, which has no audio device, runs with it off (tools/rig/start.ps1).
+		// Whether the game's sound is on: the rig reads this line at the start of a round (tools/rig, preflight).
 		const auto ini = RE::INISettingCollection::GetSingleton();
 		const auto audio = ini ? ini->GetSetting("bEnableAudio:Audio") : nullptr;
 		logs::info("Config: the game's sound is {} ([Audio] bEnableAudio)", !audio ? "unknown" : audio->GetBool() ? "on" : "off");

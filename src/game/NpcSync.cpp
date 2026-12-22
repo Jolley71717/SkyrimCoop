@@ -19,6 +19,7 @@
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/MadeRules.h"
+#include "game/MoveActions.h"
 #include "game/NpcRules.h"
 #include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
@@ -117,6 +118,7 @@ namespace NpcSync
 			std::uint32_t         base = 0;
 			StateBuffer::Buffer   buffer;
 			Gait::Shown           shown;
+			Gait::Told            told;  // the graph that was told it
 			Gait::Air             air;  // how it goes up and down while off the ground
 			NpcRules::ActionQueue actions;
 			NpcRules::Mode        mode = NpcRules::Mode::kSilent;
@@ -731,7 +733,12 @@ namespace NpcSync
 			std::vector<std::pair<std::string_view, bool>> results;
 			results.reserve(a_step.events.size());
 			for (const auto event : a_step.events) {
-				const bool ok = a_actor->NotifyAnimationGraph(Name(event));
+				// Its sneak and its sprint are the engine's actions, as a stand-in's. Its jumps are still events: it is placed
+				// each frame, so its controller neither jumps nor lands.
+				const auto teller = Gait::TellerOf(event);
+				const bool ok = teller == Gait::Teller::kSneak  ? MoveActions::Sneak(a_actor, event == Gait::SNEAK_START, true) :
+				                teller == Gait::Teller::kSprint ? MoveActions::Sprint(a_actor, event == Gait::SPRINT_START) :
+				                                                  a_actor->NotifyAnimationGraph(Name(event));  // engine-direct: a copy is placed each frame, so the controller's jump (+675110) can't carry it: its jump is shown by events
 				results.emplace_back(event, ok);
 				if (!ok) {
 					++walkRefused;
@@ -912,11 +919,14 @@ namespace NpcSync
 				// The flags the hook wrote, cleared whether or not it is loaded (an unloaded NPC keeps them in the save);
 				// the graph only when it has one to send back, and its own state does not hold it there.
 				auto& flags = state->actorState1;
-				flags.sneaking = 0;
+				if (state->IsSneaking()) {
+					MoveActions::SetSneaking(actor.get(), false);
+				}
 				flags.sprinting = 0;
 				flags.running = 0;
 				flags.walking = 0;
 				flags.movingForward = 0;
+				MoveActions::DropSpeeds(actor.get());
 				if (actor->IsDisabled() || !actor->Is3DLoaded() || actor->IsDead() || actor->IsOnMount() || state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal ||
 					state->IsBleedingOut()) {
 					continue;
@@ -2112,6 +2122,7 @@ namespace NpcSync
 						// Its own AI may have changed what it wears and holds meanwhile (a torch lit, a weapon drawn): its
 						// runner's gear is put on again.
 						copy.geared = false;
+						copy.told.Forget();  // its graph was its own AI's, or sent back to its default state (ResetLetGo)
 					}
 					copy.mirror = mirror;
 					// Moved by its position alone, as a stand-in is: kept in the cell under it, or the cell it was in is let
@@ -3383,6 +3394,10 @@ namespace NpcSync
 			inFurniture = !actorState || actorState->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal;
 		}
 		bool seated = riding || furnitureHeld;
+		// The graph it has now: a new one once it was unloaded and loaded again.
+		RE::BSTSmartPointer<RE::BSAnimationGraphManager> graph;
+		a_actor->GetAnimationGraphManager(graph);
+		const bool sneaks = a_actor->IsSneaking();
 		{
 			std::scoped_lock l{ copyLock };
 			const auto       byActor = copyByActor.find(a_actor);
@@ -3403,6 +3418,10 @@ namespace NpcSync
 				const auto p = a_actor->GetPosition();
 				seated = NpcRules::FurnitureHolds(true, inFurniture, std::hypot(p.x - sample->state.x, p.y - sample->state.y, p.z - sample->state.z));
 				copy.waitPlaced += seated ? 0 : 1;
+			}
+			if (copy.told.New(graph.get())) {
+				copy.shown = Gait::Anew(sneaks, sample->state);
+				copy.air = {};
 			}
 			copy.air.See((sample->state.flags & Protocol::kJumping) != 0, copy.buffer.PathVelocity(now)[2]);
 			step = Gait::Next(copy.shown, sample->state, sample->held, copy.air);

@@ -36,6 +36,7 @@ namespace Traps
 		constexpr std::size_t MAX_OWNED = 32768;
 		constexpr std::size_t MAX_TRACKED = 1024;
 		constexpr std::size_t MAX_LOGGED = 32;
+		constexpr std::size_t MAX_SHAPES = 8192;
 
 		// Whether a reference is a trap, by its scripts: any thread (WorldObjects asks), its own lock.
 		std::mutex                     ownLock;
@@ -86,6 +87,7 @@ namespace Traps
 		TrapRules::Watch      watch;
 		TrapRules::Outbox     outbox;
 		TrapRules::Waiting    waiting;
+		PuzzleRules::RingWatch rings;  // a claw door's rings, by the position each stands at
 		Clock::time_point     nextFind{};
 		Clock::time_point     nextRead{};
 		std::size_t           logged = 0;
@@ -113,6 +115,8 @@ namespace Traps
 			std::uint64_t asks = 0;
 			std::uint64_t made = 0;       // words made here (each verdict below)
 			std::uint64_t dispatchFailed = 0;
+			std::uint64_t ringTurns = 0;  // turns made here for a friend's
+			std::uint64_t doorsOpened = 0;
 			std::array<std::uint64_t, TrapRules::VERDICT_COUNT> verdicts{};
 		};
 		Counts counts;
@@ -147,14 +151,24 @@ namespace Traps
 				return "bear";
 			case Kind::kSoulGem:
 				return "soulgem";
+			case Kind::kPuzzleRing:
+				return "ring";
+			case Kind::kPuzzleDoor:
+				return "clawdoor";
 			case Kind::kNone:
 				break;
 			}
 			return "none";
 		}
 
-		const char* PhaseName(std::uint8_t a_phase)
+		std::string PhaseName(Kind a_kind, std::uint8_t a_phase)
 		{
+			if (a_kind == Kind::kPuzzleRing) {
+				return std::format("position{}", a_phase);
+			}
+			if (a_kind == Kind::kPuzzleDoor) {
+				return "opened";
+			}
 			switch (a_phase) {
 			case Trap::kFired:
 				return "fired";
@@ -200,6 +214,41 @@ namespace Traps
 			}
 		}
 
+		// The puzzle kind a script's own functions and properties make it (PuzzleRules::KindOfShape): a mod's copy of the claw
+		// door's scripts under another name. One answer a script name, kept (IsTrap is asked of many references).
+		Kind ShapeKind(const RE::BSScript::ObjectTypeInfo* a_type, std::string_view a_name)
+		{
+			static std::mutex                            shapeLock;
+			static std::unordered_map<std::string, Kind> shapes;
+			const std::string                            key{ a_name };
+			{
+				std::lock_guard guard{ shapeLock };
+				if (const auto it = shapes.find(key); it != shapes.end()) {
+					return it->second;
+				}
+			}
+			PuzzleRules::Shape shape;
+			std::size_t        depth = 0;
+			for (auto link = a_type; link && depth < 16; link = link->GetParent(), ++depth) {
+				const auto functions = link->GetMemberFuncIter();
+				for (std::uint32_t i = 0; functions && i < link->GetNumMemberFuncs(); ++i) {
+					if (functions[i].func) {
+						shape.functions.emplace_back(functions[i].func->GetName().c_str());
+					}
+				}
+				const auto properties = link->GetPropertyIter();
+				for (std::uint32_t i = 0; properties && i < link->GetNumProperties(); ++i) {
+					shape.properties.emplace_back(properties[i].name.c_str());
+				}
+			}
+			const auto      kind = PuzzleRules::KindOfShape(shape);
+			std::lock_guard guard{ shapeLock };
+			if (shapes.size() < MAX_SHAPES) {
+				shapes.emplace(key, kind);
+			}
+			return kind;
+		}
+
 		// What a reference's scripts say: the first bound script whose chain is a trap's, its name and its state.
 		struct ScriptRead
 		{
@@ -237,7 +286,11 @@ namespace Traps
 					const auto name = link->GetName();
 					chain.emplace_back(name ? name : "");
 				}
-				if (const auto kind = TrapRules::Classify(chain); kind != Kind::kNone) {
+				auto kind = TrapRules::Classify(chain);
+				if (kind == Kind::kNone) {
+					kind = ShapeKind(type, chain.front());
+				}
+				if (kind != Kind::kNone) {
 					out.kind = kind;
 					out.script = chain.front();
 					out.state = object->currentState.empty() ? std::string{} : std::string{ object->currentState.c_str() };
@@ -300,8 +353,74 @@ namespace Traps
 			return nearest;
 		}
 
-		// One step of making a word, on the trap's own script.
-		bool Do(RE::TESObjectREFR* a_ref, const std::string& a_script, const TrapRules::Step& a_step)
+		// One whole-number or true/false property of a script object (none: it has no such property).
+		std::optional<int> NumberOf(const RE::BSScript::Object& a_object, const char* a_name)
+		{
+			const auto value = a_object.GetVariable(RE::BSFixedString{ std::format("::{}_var", a_name).c_str() });  // an auto property's own variable
+			if (value && value->IsInt()) {
+				return value->GetSInt();
+			}
+			return value && value->IsBool() ? std::optional<int>{ value->GetBool() ? 1 : 0 } : std::nullopt;
+		}
+
+		// A claw door opened here for the session's word, by its own script (PuzzleRules::HowToOpen). False when it is to be
+		// tried again at the next read: the puzzle was just set solved through the script machine (SetPropertyValue, slot 0x20
+		// of its vtable: +14B2DE0, which checks the type and writes as a script's own assignment does), and is judged once it
+		// reads so.
+		bool OpenPuzzle(RE::TESObjectREFR* a_ref, const std::string& a_script, bool& a_dispatched)
+		{
+			using namespace RE::BSScript;
+			a_dispatched = false;
+			const auto vm = Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto handle = policy ? policy->GetHandleForObject(a_ref->GetFormType(), a_ref) : 0;
+			RE::BSTSmartPointer<Object> object;
+			if (!policy || handle == policy->EmptyHandle() || !vm->FindBoundObject(handle, a_script.c_str(), object) || !object) {
+				return true;
+			}
+			PuzzleRules::DoorFacts facts;
+			std::size_t            depth = 0;
+			for (auto link = static_cast<const ObjectTypeInfo*>(object->GetTypeInfo()); link && !facts.hasCheck && depth < 16; link = link->GetParent(), ++depth) {
+				const auto functions = link->GetMemberFuncIter();
+				for (std::uint32_t i = 0; functions && i < link->GetNumMemberFuncs() && !facts.hasCheck; ++i) {
+					facts.hasCheck = functions[i].func && PuzzleRules::Same(functions[i].func->GetName().c_str(), "checkSuccess");
+				}
+			}
+			facts.alwaysSucceeds = NumberOf(*object, "activationAlwaysSucceeds").value_or(0) != 0;
+			facts.solved = NumberOf(*object, "numRingsSolved");
+			facts.wanted = NumberOf(*object, "ringCount");
+			const auto how = PuzzleRules::HowToOpen(facts);
+			if (how == PuzzleRules::Opening::kSolveFirst) {
+				Variable value;
+				value.SetSInt(*facts.wanted);
+				a_dispatched = vm->SetPropertyValue(object, "numRingsSolved", value);
+				return false;
+			}
+			RE::BSTSmartPointer<IStackCallbackFunctor> none;
+			a_dispatched = vm->DispatchMethodCall2(handle, RE::BSFixedString{ a_script.c_str() },
+				RE::BSFixedString{ how == PuzzleRules::Opening::kCheckSuccess ? "checkSuccess" : "openDoor" }, RE::MakeFunctionArguments(), none);
+			return true;
+		}
+
+		// A puzzle's ring turned one position on, by its own script's OnActivate as our player's use runs it (it turns for no
+		// one else). Sent to the script alone, not as an activation: nothing else hears our player used it.
+		bool TurnRing(RE::TESObjectREFR* a_ref, const std::string& a_script)
+		{
+			using namespace RE::BSScript;
+			const auto vm = Internal::VirtualMachine::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			const auto handle = policy ? policy->GetHandleForObject(a_ref->GetFormType(), a_ref) : 0;
+			if (!policy || handle == policy->EmptyHandle()) {
+				return false;
+			}
+			RE::BSTSmartPointer<IStackCallbackFunctor> none;
+			return vm->DispatchMethodCall2(handle, RE::BSFixedString{ a_script.c_str() }, "OnActivate",
+				RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(Player())), none);
+		}
+
+		// One step of making a word, on the trap's own script. a_actor: who set it off (the friend's stand-in, or our player
+		// while the stand-in is not placed), for a script told who walked in.
+		bool Do(RE::TESObjectREFR* a_ref, const std::string& a_script, const TrapRules::Step& a_step, RE::TESObjectREFR* a_actor)
 		{
 			using namespace RE::BSScript;
 			using Step = TrapRules::Step;
@@ -323,18 +442,73 @@ namespace Traps
 			case Step::kAnim:
 				return a_ref->NotifyAnimationGraph(RE::BSFixedString{ arg.c_str() });
 			case Step::kTriggerEnter:
-				return vm->DispatchMethodCall2(handle, script, "OnTriggerEnter", RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(a_ref)), none);
+				return vm->DispatchMethodCall2(handle, script, "OnTriggerEnter", RE::MakeFunctionArguments(std::move(a_actor)), none);
 			case Step::kDisable:
 				a_ref->Disable();
 				return true;
+			case Step::kOpenPuzzle:
+				break;  // OpenPuzzle
 			}
 			return false;
+		}
+
+		// The session's word on a claw door's ring: turned here until it stands there.
+		void TryRing(TrapRules::Waiting::Entry& a_entry, Clock::time_point a_now)
+		{
+			using Verdict = PuzzleRules::RingVerdict;
+			const auto&            word = a_entry.word;
+			const auto             ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(word.ref);
+			PuzzleRules::RingFacts facts;
+			ScriptRead             read;
+			if (ref && tracked.contains(word.ref) && Loaded(ref)) {
+				read = ReadScripts(ref);
+				const auto base = ref->GetBaseObject();
+				facts.loaded = true;
+				facts.settled = watch.Settled(word.ref, a_now);
+				facts.sameRing = read.kind == Kind::kPuzzleRing && base && base->GetFormID() == word.base;
+				facts.position = PuzzleRules::PositionOf(read.state);
+				if (const auto door = ref->GetLinkedRef(nullptr)) {
+					const auto doorRead = ReadScripts(door);
+					const auto look = TrapRules::LookOf(doorRead.kind, doorRead.state);
+					facts.doorBusy = look == Look::kBusy;
+					facts.doorOpen = look == Look::kFired;
+				}
+			}
+			facts.turns = a_entry.attempts;
+			facts.justTurned = a_entry.attempts > 0 && a_now - a_entry.madeAt < PuzzleRules::TURN_EVERY;
+			switch (PuzzleRules::JudgeRing(word.phase, facts)) {
+			case Verdict::kWait:
+				return;
+			case Verdict::kTurn:
+				NoteThread("a claw door's ring turned for the session");
+				rings.Made(word.ref);
+				++counts.ringTurns;
+				if (!TurnRing(ref, read.script)) {
+					++counts.dispatchFailed;
+				}
+				++a_entry.attempts;
+				a_entry.madeAt = a_now;
+				logs::info("Traps: {:08X} (ring) turned here from position {}: player {} turned it to {}", word.ref, facts.position, word.playerId, word.phase);
+				return;
+			case Verdict::kGiveUp:
+				logs::warn("Traps: ring {:08X} was turned here {} times and stands at {}, not player {}'s {}; left as it is", word.ref, a_entry.attempts, facts.position,
+					word.playerId, word.phase);
+				break;
+			case Verdict::kDone:
+			case Verdict::kSkip:
+				break;
+			}
+			waiting.Remove(word.ref);
 		}
 
 		// The session's word on a trap, made here if it is loaded and reads otherwise; else it waits.
 		void Try(TrapRules::Waiting::Entry& a_entry, Clock::time_point a_now)
 		{
 			const auto& word = a_entry.word;
+			if (word.kind == Kind::kPuzzleRing) {
+				TryRing(a_entry, a_now);
+				return;
+			}
 			const auto  ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(word.ref);
 			const auto  at = tracked.find(word.ref);
 			TrapRules::Facts facts;
@@ -365,7 +539,7 @@ namespace Traps
 			case Verdict::kGiveUp:
 				++counts.verdicts[static_cast<std::size_t>(verdict)];
 				logs::warn("Traps: player {}'s word on {:08X} ({} {}) was made here {} times and it still reads {}; left as it is", word.playerId, word.ref,
-					KindName(word.kind), PhaseName(word.phase), a_entry.attempts, TrapRules::LookName(facts.look));
+					KindName(word.kind), PhaseName(word.kind, word.phase), a_entry.attempts, TrapRules::LookName(facts.look));
 				waiting.Remove(word.ref);
 				return;
 			case Verdict::kFireLive:
@@ -375,10 +549,21 @@ namespace Traps
 				break;
 			}
 			NoteThread("a trap made for the session");
+			if (word.kind == Kind::kPuzzleDoor) {
+				bool       dispatched = false;
+				const bool opened = OpenPuzzle(ref, read.script, dispatched);
+				if (!opened && dispatched && a_entry.solving < PuzzleRules::MAX_TURNS) {
+					++a_entry.solving;
+					return;  // set solved: opened at the next read
+				}
+				++(opened && dispatched ? counts.doorsOpened : counts.dispatchFailed);
+			}
 			++counts.verdicts[static_cast<std::size_t>(verdict)];
 			++counts.made;
+			const auto standIn = RemotePlayers::StandInOf(word.playerId);
+			const auto actor = standIn && !standIn->IsDisabled() && standIn->Is3DLoaded() ? static_cast<RE::TESObjectREFR*>(standIn.get()) : Player();
 			for (const auto& step : TrapRules::StepsFor(word.kind, verdict)) {
-				if (!Do(ref, read.script, step)) {
+				if (step.op != TrapRules::Step::kOpenPuzzle && !Do(ref, read.script, step, actor)) {
 					++counts.dispatchFailed;
 				}
 			}
@@ -386,7 +571,7 @@ namespace Traps
 			++a_entry.attempts;  // checked again after APPLY_QUIET: done when it reads the word's way
 			if (a_entry.attempts > 1 || !a_entry.catchUp || logged++ < MAX_LOGGED) {
 				logs::info("Traps: {:08X} ({}) made {} here: player {} {} it{}", word.ref, KindName(word.kind), TrapRules::VerdictName(verdict), word.playerId,
-					PhaseName(word.phase), a_entry.attempts > 1 ? std::format(" (try {})", a_entry.attempts) : "");
+					PhaseName(word.kind, word.phase), a_entry.attempts > 1 ? std::format(" (try {})", a_entry.attempts) : "");
 			}
 		}
 
@@ -432,17 +617,21 @@ namespace Traps
 		}
 
 		// A read of a trap, told to the session if it is news.
-		bool Tell(RE::TESObjectREFR* a_ref, Kind a_kind, Look a_look, float a_distance, float a_standIn, Clock::time_point a_now, bool a_leaving)
+		bool Tell(RE::TESObjectREFR* a_ref, const ScriptRead& a_read, float a_distance, float a_standIn, Clock::time_point a_now, bool a_leaving)
 		{
 			const auto id = a_ref->GetFormID();
-			const auto phase = watch.Read(id, a_kind, a_look, a_distance, a_now, a_standIn);
+			const auto a_kind = a_read.kind;
+			auto       phase = watch.Read(id, a_kind, TrapRules::LookOf(a_kind, a_read.state), a_distance, a_now, a_standIn);
+			if (a_kind == Kind::kPuzzleRing) {
+				phase = rings.Read(id, PuzzleRules::PositionOf(a_read.state), a_now);
+			}
 			const auto base = phase ? a_ref->GetBaseObject() : nullptr;
 			if (!base) {
 				return false;
 			}
 			outbox.Add({ .ref = id, .base = base->GetFormID(), .kind = a_kind, .phase = *phase });
 			++counts.sent;
-			logs::info("Traps: {:08X} ({}) {} in our game{} (our player {:.0f} away); told to the session", id, KindName(a_kind), PhaseName(*phase),
+			logs::info("Traps: {:08X} ({}) {} in our game{} (our player {:.0f} away); told to the session", id, KindName(a_kind), PhaseName(a_kind, *phase),
 				a_leaving ? " as it left the world" : "", a_distance);
 			return true;
 		}
@@ -458,6 +647,11 @@ namespace Traps
 				std::lock_guard guard{ useLock };
 				for (const auto id : usesHeard) {
 					watch.Used(id, a_now);
+					// Our player turns a ring: a friend's word on it still waiting here is older than that.
+					if (const auto entry = waiting.Find(id); entry && entry->word.kind == Kind::kPuzzleRing) {
+						waiting.Remove(id);
+					}
+					rings.Used(id, a_now);
 				}
 				usesHeard.clear();
 			}
@@ -495,7 +689,7 @@ namespace Traps
 							const bool placed = ref->GetParentCell() != nullptr;
 							const auto reach = placed && distance >= 0.0f ? Reach(us, ref) : it->second.distance;
 							const auto standIn = placed ? NearestStandIn(ref, standIns) : it->second.standIn;
-							if (Tell(ref, read.kind, TrapRules::LookOf(read.kind, read.state), reach, standIn, a_now, true)) {
+							if (Tell(ref, read, reach, standIn, a_now, true)) {
 								++counts.leftTold;
 							}
 						}
@@ -503,6 +697,7 @@ namespace Traps
 					if (ref && ref->IsDisabled()) {
 						waiting.Left(id);  // a word made on it is done: its making ended in a disable
 					}
+					rings.Forget(id);
 					watch.Forget(id);  // read afresh when it is loaded near again
 					it = tracked.erase(it);
 					continue;
@@ -516,7 +711,7 @@ namespace Traps
 				it->second.distance = Reach(us, ref);
 				it->second.standIn = NearestStandIn(ref, standIns);
 				if (read.kind != Kind::kNone) {
-					Tell(ref, read.kind, TrapRules::LookOf(read.kind, read.state), it->second.distance, it->second.standIn, a_now, false);
+					Tell(ref, read, it->second.distance, it->second.standIn, a_now, false);
 				}
 				if (const auto entry = waiting.Find(id)) {
 					Try(*entry, a_now);
@@ -528,6 +723,7 @@ namespace Traps
 		void ForgetWorld()
 		{
 			watch.Clear();
+			rings.Clear();
 			waiting.Clear();
 			tracked.clear();
 			notTraps.clear();
@@ -549,7 +745,7 @@ namespace Traps
 			logs::warn("Traps: the game's event source is not there; a trap our player uses with a friend's stand-in nearer is left to the friend's game");
 		}
 		installed = true;
-		logs::info("Traps: tripwires, trapped hinges, rockfalls, breakaway floors, bear traps and magic traps' soul gems are shared");
+		logs::info("Traps: tripwires, trapped hinges, rockfalls, breakaway floors, bear traps, magic traps' soul gems and claw doors are shared");
 		return true;
 	}
 
@@ -609,7 +805,7 @@ namespace Traps
 				logs::warn("Traps: {} of the session's words wait here, the most; a new one is not made (counted in `traps` as refused)", waiting.Size());
 			}
 			if (!a_batch.catchUp) {
-				logs::info("Traps: player {} says {:08X} ({}) {}", entry.playerId, entry.ref, KindName(entry.kind), PhaseName(entry.phase));
+				logs::info("Traps: player {} says {:08X} ({}) {}", entry.playerId, entry.ref, KindName(entry.kind), PhaseName(entry.kind, entry.phase));
 			}
 		}
 	}
@@ -738,7 +934,7 @@ namespace Traps
 		std::string PickCommand(const std::vector<std::string_view>& a_words, bool a_all)
 		{
 			constexpr std::size_t MAX_PICKS = 20;
-			constexpr auto USAGE = "error: usage: traps pick|picks <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius]";
+			constexpr auto USAGE = "error: usage: traps pick|picks <tripwire|hinge|rockfall|breakaway|bear|soulgem|ring|clawdoor|oneshot|any> [armed|spent] [radius]";
 			if (a_words.size() < 2 || a_words.size() > 4) {
 				return USAGE;
 			}
@@ -756,7 +952,7 @@ namespace Traps
 			if (!radius) {
 				return USAGE;
 			}
-			constexpr std::array<std::string_view, 8> SORTS{ "tripwire", "hinge", "rockfall", "breakaway", "bear", "soulgem", "oneshot", "any" };
+			constexpr std::array<std::string_view, 10> SORTS{ "tripwire", "hinge", "rockfall", "breakaway", "bear", "soulgem", "ring", "clawdoor", "oneshot", "any" };
 			if (std::ranges::find(SORTS, sort) == SORTS.end()) {
 				return USAGE;
 			}
@@ -770,7 +966,7 @@ namespace Traps
 				if (FormIds::IsRuntime(spot.ref->GetFormID()) || !Loaded(spot.ref) || spot.distance < 0.0f || !side || *side != wantArmed) {
 					continue;
 				}
-				const bool match = sort == "any" || (sort == "oneshot" && !Protocol::TrapToggles(spot.read.kind)) || sort == KindName(spot.read.kind);
+				const bool match = sort == "any" || (sort == "oneshot" && !Protocol::TrapToggles(spot.read.kind) && !Protocol::TrapIsPuzzle(spot.read.kind)) || sort == KindName(spot.read.kind);
 				if (match && !a_all) {
 					return Line(spot);
 				}
@@ -833,7 +1029,7 @@ namespace Traps
 							   "attempts={} x={} y={} z={} dist={:.0f}",
 				*id, ref ? 1 : 0, base ? base->GetFormID() : 0, KindName(read.kind), TrapRules::LookName(look), state, ref && ref->IsDisabled() ? 1 : 0,
 				ref && ref->IsDestroyed() ? 1 : 0, ref && Loaded(ref) ? 1 : 0, tracked.contains(*id) ? 1 : 0, watch.Settled(*id, now) ? 1 : 0, entry ? 1 : 0,
-				entry ? PhaseName(entry->word.phase) : "-", entry ? entry->attempts : 0, Coord(ref, 0), Coord(ref, 1), Coord(ref, 2), ref ? Distance(Player(), ref) : -1.0f);
+				entry ? PhaseName(entry->word.kind, entry->word.phase) : "-", entry ? entry->attempts : 0, Coord(ref, 0), Coord(ref, 1), Coord(ref, 2), ref ? Distance(Player(), ref) : -1.0f);
 		}
 	}
 
@@ -863,17 +1059,17 @@ namespace Traps
 				ownedNow = owned.size();
 			}
 			return std::format("installed={} us={} session={} tracked={} owned={} watched={} waiting={} queued={} finds={} found={} reads={} left={} leftTold={} "
-							   "sent={} heard={} catchUps={} asks={} made={} verdicts={} quieted={} farToggles={} standInNearer={} ourUses={} dispatchFailed={} refused={} "
+							   "sent={} heard={} catchUps={} asks={} made={} verdicts={} quieted={} farToggles={} standInNearer={} ourUses={} dispatchFailed={} rings={} doors={} refused={} "
 							   "watchRefused={} overflow={} offmain={}",
 				installed ? 1 : 0, ourId, active ? 1 : 0, tracked.size(), ownedNow, watch.Size(), waiting.Size(), outbox.Size(), Counted(counts.finds),
 				Counted(counts.found), Counted(counts.reads), Counted(counts.left), Counted(counts.leftTold), Counted(counts.sent), Counted(counts.heard),
 				Counted(counts.catchUps), Counted(counts.asks), Counted(counts.made), verdicts.empty() ? std::string{ "-" } : verdicts, Counted(watch.Quieted()),
-				Counted(watch.FarToggles()), Counted(watch.StandInsNearer()), Counted(watch.Uses()), Counted(counts.dispatchFailed), Counted(waiting.Refused()), Counted(watch.Refused()),
+				Counted(watch.FarToggles()), Counted(watch.StandInsNearer()), Counted(watch.Uses()), Counted(counts.dispatchFailed), Counted(counts.ringTurns), Counted(counts.doorsOpened), Counted(waiting.Refused()), Counted(watch.Refused()),
 				Counted(outbox.Overflow()), Counted(MainThread::OffThread()));
 		}
 		if (words[0] == "ref") {
 			return RefCommand(words);
 		}
-		return "error: usage: traps [near [radius] | pick|picks <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>]";
+		return "error: usage: traps [near [radius] | pick|picks <tripwire|hinge|rockfall|breakaway|bear|soulgem|ring|clawdoor|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>]";
 	}
 }

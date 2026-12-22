@@ -48,6 +48,8 @@ public class FakeSkyrimGame
 	string ground = "clear=1 points=3 rays=21";
 	int walkers = 0;
 	System.Diagnostics.Stopwatch played;
+	string[] jump = null;  // charState:driver a reading, then as set
+	int jumpAt;
 	double x3d = 1000, y3d = 2000;
 	public Dictionary<string, string> standIn = new Dictionary<string, string>();
 	public List<string> heard = new List<string>();
@@ -100,6 +102,9 @@ public class FakeSkyrimGame
 		}
 	}
 
+	public string life = "0";    // our player's life state
+	bool   reused;        // FF000801 is a base form now
+
 	static string F(double v) { return v.ToString("0.0", CultureInfo.InvariantCulture); }
 
 	string StandIn()
@@ -120,6 +125,7 @@ public class FakeSkyrimGame
 			if (standIn.ContainsKey("gone") && standIn["gone"] == "1") { return "what=standin found=0"; }
 		}
 		var sb = new StringBuilder("what=standin found=1 id=FF000801 x=" + F(x3d) + " y=" + F(y3d) + " z=0.0 3dx=" + F(x3d) + " 3dy=" + F(y3d) + " 3dz=0.0");
+		if (jump != null) { var now = jump[Math.Min(jumpAt++, jump.Length - 1)].Split(':'); standIn["charState"] = now[0]; standIn["driver"] = now[1]; }
 		foreach (var kv in standIn) { sb.Append(" " + kv.Key + "=" + kv.Value); }
 		return sb.ToString();
 	}
@@ -151,11 +157,13 @@ public class FakeSkyrimGame
 			return "error: usage: log [path | flush]";
 		case "fake":
 			if (w.Length == 4 && w[1] == "set") { standIn[w[2]] = w[3]; return "set"; }
+			if (w.Length == 3 && w[1] == "reused") { reused = w[2] == "on"; return "reused " + w[2]; }
 			if (w.Length == 3 && w[1] == "body") { body = w[2] == "off" ? null : w[2].Split(';'); played = null; standIn.Remove("gone"); return "body"; }
 			if (w.Length == 3 && w[1] == "pace") { pace = int.Parse(w[2]); return "pace " + pace; }
 			if (w.Length == 3 && w[1] == "walker") { walkers = int.Parse(w[2]); return "walker"; }
 			if (w.Length >= 3 && w[1] == "ground") { ground = c.Substring(c.IndexOf("ground ") + 7); return "ground"; }
 			if (w.Length == 3 && w[1] == "smooth") { smooth = w[2]; return "smooth " + smooth; }
+			if (w.Length == 3 && w[1] == "jump") { jump = w[2] == "off" ? null : w[2].Split(','); jumpAt = 0; return "jump"; }
 			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
 			if (w.Length == 3 && w[1] == "gone") { goneIn = int.Parse(w[2]); gone = false; return "gone in " + w[2]; }
@@ -165,7 +173,8 @@ public class FakeSkyrimGame
 		case "describe":
 			if (w.Length < 2) { return "error: usage"; }
 			var what = c.Substring(9).Trim().ToLowerInvariant();
-			if (what == "player" || what == "14" || what == "00000014") { return "what=player found=1 id=00000014 3d=1 x=1000.0 y=2000.0 z=-50.0 charState=0 driver=engine"; }
+			if (what == "player" || what == "14" || what == "00000014") { return "what=player found=1 id=00000014 3d=1 x=1000.0 y=2000.0 z=-50.0 charState=0 driver=engine life=" + life; }
+			if (what == "ff000801" && reused) { return "what=base found=1 id=FF000801 face=58E81D07 charState=0"; }
 			if (what == "standin" || what == "standin 2" || what == "ff000801") { return StandIn(); }
 			if (what == "name:horse" || what == "1abcd" || what == "0001abcd") { return "what=name found=1 id=0001ABCD 3d=1 rider=none mounted=0"; }
 			return "what=" + what + " found=0";
@@ -262,6 +271,20 @@ wait until server 'server: player [0-9]+ left' 10
 	Test-Case 'no game: the bot and server checks pass, the game lines SKIP: PARTIAL, exit 3' @($basic) 3 @('FASTLANE: PARTIAL', 'PASS.*the bot is welcomed', 'PASS.*the server took it', 'SKIP', 'no game', 'PASS.*the bot ended well') @('  FAIL  ') $nothing
 	Test-Case '-NoGame with a game up: the same, asked for: exit 0' @($basic, '-NoGame') 0 @('FASTLANE: PARTIAL', 'PASS.*the bot is welcomed', 'SKIP', 'not looked for') @('  FAIL  ')
 
+	# A bot's getup with nothing to get up from is its exit code 6, so a lane can't pass on it; out of a knock and a seat it is 0.
+	$getup = Write-Lane 'getup' @"
+title a get-up that did nothing is said
+step nothing
+bot idle --seconds 3 --do 1:getup
+wait until bot:idle 'error: getup refused' 15 -- the bot says so
+expect exit bot:idle 0 -- and does not end well
+step both
+bot held --seconds 4 --do 1:sit:1341E:1338C;1.5:knock:push;2:getup
+wait until bot:held 'do getup' 15
+expect exit bot:held 0 -- up from both
+"@
+	Test-Case 'a getup with nothing to get up from: exit code 6, a FAIL; from a seat and a knock: 0' @($getup, '-NoGame') 1 @('PASS +the bot says so', 'FAIL +and does not end well: .*6', 'PASS +up from both')
+
 	# The faked game: joined to the lane's server, its hash taken for the bot; engine, smooth, aim and press pass.
 	$pass = Write-Lane 'pass' @"
 title every kind of check against the faked game
@@ -316,6 +339,18 @@ set COPY 'describe standin' 'id=([0-9A-F]{8})'
 expect engine `$COPY charState == 5 1 -- never swims
 "@
 	Test-Case 'an engine field that never comes: FAIL, exit 1' @($engineFail) 1 @('FAIL.*never swims', 'charState=0')
+
+	$engineLate = Write-Lane 'engine-late' @"
+title a field is read once more as its time is up
+step one
+need game
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+dev 'fake body 0:late=0;800:late=1;1700:late=2'
+expect engine `$COPY late == 1 1 -- there after 0.8 s of 1
+expect engine `$COPY late == 2 0 -- not there yet
+dev 'fake body off'
+"@
+	Test-Case 'an engine field that comes in the last half second is seen, one that comes later is not' @($engineLate) 1 @('PASS.*there after 0.8 s of 1', 'FAIL.*not there yet')
 
 	# has, none and count see a later step's lines (they once saw none after the first step, so every none passed).
 	$window = Write-Lane 'window' @"
@@ -487,6 +522,25 @@ expect smooth FF000801 5 1 -- never moves
 "@
 	Test-Case 'a 3D that does not move: FAIL, exit 1' @($stillFail) 1 @('FAIL.*never moves')
 
+	$passes = Write-Lane 'passes' @"
+title a state that goes through its values, one that skips one, and one placed on the way
+step good
+need game
+dev 'fake jump 2:engine,0:placed,0:engine,1:engine,2:engine,2:engine,0:engine'
+expect passes FF000801 charState 0,1,2,0 3 driver=engine -- a whole jump
+step skips
+dev 'fake jump 0:engine,2:engine,0:engine'
+expect passes FF000801 charState 0,1,2,0 3 -- no take-off
+step placed
+dev 'fake jump 0:engine,1:engine,2:placed,0:engine'
+expect passes FF000801 charState 0,1,2,0 3 driver=engine -- placed in the air
+step never
+dev 'fake jump 0:engine'
+expect passes FF000801 charState 0,1,2,0 1 -- never jumps
+dev 'fake jump off'
+"@
+	Test-Case 'a state through its values passes; skipping one, another driver on the way, or never starting: FAIL, exit 1' @($passes) 1 @('PASS.*a whole jump', 'FAIL.*no take-off: charState went from 0 to 2, not 1', 'FAIL.*placed in the air: driver=placed, not engine, at charState=2', 'FAIL.*never jumps: in time charState only got to 0')
+
 	$aimFail = Write-Lane 'aim-fail' @"
 title a crosshair that never comes on its reference is a FAIL, and the press after it does not run
 step one
@@ -505,6 +559,33 @@ set NOPE 'describe name:nobody' 'id=([0-9A-F]{8})' -- no one by that name
 expect engine `$NOPE 3d == 1 -- uses it
 "@
 	Test-Case 'a set that finds nothing: FAIL, exit 1, the rest of the step not run' @($missing) 1 @('FAIL.*no one by that name', 'a value could not be read') @('PASS.*uses it')
+
+	# An id given out again after a load is not the stand-in the lane named, whatever the new thing's fields say.
+	$reused = Write-Lane 'reused' @"
+title an id that is another thing now is never judged
+step one
+need game
+dev 'fake set charState 0'
+dev 'fake set handle 00100801'
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine `$COPY charState == 0 -- the stand-in itself
+dev 'fake reused on'
+expect engine `$COPY charState == 0 -- a base form now
+dev 'fake reused off'
+expect engine `$COPY charState == 0 -- itself again
+dev 'fake set handle 00200801'
+expect engine `$COPY charState == 0 -- another reference now
+expect smooth `$COPY 5 1 -- smooth of another
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine `$COPY charState == 0 -- named anew
+"@
+	Test-Case 'an id given out again: a FAIL that says so, though the value fits; named anew it is judged' @($reused) 1 @('PASS +the stand-in itself', 'FAIL +a base form now: error: FF000801 is another thing now \(a base form\)',
+		'PASS +itself again', 'FAIL +another reference now: error: FF000801 is another thing now \(another reference\)', 'FAIL +smooth of another: .*another thing', 'PASS +named anew')
+
+	# Our player down from the lane before: nothing is judged, and it says why.
+	if (-not $ReadOnly) { $game.life = '7' }
+	Test-Case 'our player down at the start: not run, exit 2' @($pass) 2 @('our player is not up \(life state 7\)') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { $game.life = '0' }
 
 	# expect rules: samples of the faked stand-in judged by the Body spec's table.
 	$whole = 'charState=0,wantState=11,inJumpState=0,swimming=0,sit=0,mounted=0,driver=engine,stepBy=ours,placedAge=none'
@@ -620,6 +701,25 @@ expect samples all charState == 0 -- the step before's samples
 		'PASS +all stand: [0-9]+ of [0-9]+ samples', 'PASS +some far off: .*first 00\.[0-9]+ pathOff=90\.5', 'PASS +back at the last: .*pathOff=2\.0', 'FAIL +never far off: [0-9]+ are not, the first 00\.[4-5][0-9]+ pathOff=90\.5',
 		'FAIL +never that far: none of', 'FAIL +far at the last: the last is .*pathOff=2\.0', 'FAIL +a field that is none: only 0 of', 'FAIL +the step before''s samples: no expect rules in this step')
 
+	# swim.lane's own line for a body drawn upright again, on what its recordings say of bodyRise: 88 at their end, 28 to 33
+	# in the middle of the swim. One that ends there is a FAIL.
+	$upright = (Select-String -Path (Join-Path $PSScriptRoot 'swim.lane') -Pattern '^expect samples last bodyRise .*drawn upright again').Line
+	$drawn = Write-Lane 'drawn-upright' @"
+title a body drawn upright again, and one still lying
+step out
+need game
+dev 'fake pace 15'
+dev 'fake body 0:$whole,bodyRise=83;300:bodyRise=28;700:bodyRise=88'
+expect rules FF000801 body 1
+$upright
+step lying
+need game
+dev 'fake body 0:$whole,bodyRise=83;300:bodyRise=33;700:bodyRise=28'
+expect rules FF000801 body 1
+$upright
+"@
+	Test-Case 'swim.lane''s drawn upright again: PASS at 88 degrees, FAIL on a recording that ends lying at 28' @($drawn) 1 @('PASS +drawn upright again.*bodyRise=88', 'FAIL +drawn upright again.*the last is .*bodyRise=28')
+
 	Test-Case 'expect rules with no game: SKIP, nothing checked, exit 2' @($rulesPass) 2 @('SKIP', 'NOTHING CHECKED') @('  FAIL  ', '  PASS  ') $nothing
 
 	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
@@ -628,6 +728,33 @@ expect samples all charState == 0 -- the step before's samples
 		$bad = Write-Lane 'rules-unread' "title one that does not read`nstep one`n$($case[1])"
 		Test-Case "expect rules, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @($case[2], 'does not read')
 	}
+
+	# Our player dies, or the game loads a save nobody asked for: the scene is gone, and nothing after it is run.
+	$lost = @(@('our player dies', 'Downed: no help came: our player dies (1 kill(s) asked)'), @('a load by the game itself', 'Load: about to load "Autosave1.ess" (our player is dead)'),
+		@('a load nobody asked for', 'Load: about to load "Save3.ess"'))
+	foreach ($case in $lost) {
+		$gone = Write-Lane 'scene-lost' @"
+title the scene is lost half-way
+step one
+need game
+expect engine 14 3d == 1 -- it runs
+dev 'fake log $($case[1])'
+expect engine 14 3d == 1 -- judged in another scene
+step two
+need game
+expect engine 14 3d == 1 -- and so is this
+"@
+		Test-Case "$($case[0]): the lane stops there, exit 4" @($gone) 4 @('PASS.*it runs', 'FASTLANE: STOPPED', 'step one: ') @('judged in another scene', 'and so is this')
+	}
+	$asked = Write-Lane 'load-asked' @"
+title a load the lane asks for is no loss
+step one
+need game
+dev 'console load Save3'
+dev 'fake log Load: about to load "Save3.ess"'
+expect engine 14 3d == 1 -- it goes on
+"@
+	Test-Case 'a load the lane asks for: it goes on' @($asked) 0 @('PASS.*it goes on') @('STOPPED')
 
 	# Last: the game ends under the lane. Nothing it did not write after that counts for it.
 	$crash = Write-Lane 'crash' @"

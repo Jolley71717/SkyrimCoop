@@ -274,7 +274,7 @@ TEST("server: a burst of statuses is held back past a few, and the newest still 
 	}
 	REQUIRE(f.fake->Settle());
 	auto sent = SentStatuses(f, 1);
-	CHECK(sent.size() >= 8u);
+	REQUIRE(sent.size() >= 8u);
 	CHECK(sent.size() < 30u);
 	// The newest is owed and sent within a second.
 	const auto deadline = std::chrono::steady_clock::now() + 5s;

@@ -7,11 +7,13 @@ Says whether a recorded copy's body only did what the Body spec allows, and name
 
 The samples: one line for each `describe` of one actor, in order, its time first ("04.580", "12:03:04.580" or
 "12:03:04.580Z": the seconds may start over each minute), then describe's words (docs/FASTLANE.md): charState,
-inJumpState, swimming, sit, mounted, driver; any others are ignored. Lines starting with # are comments. A field a
+inJumpState, swimming, sit, mounted, driver, seatPuts; any others are ignored. Lines starting with # are comments. A field a
 recording lacks is not judged, and the answer says so.
 
 What is allowed is specs/tla/BodyTable.tla, the module the Body spec reads too: there is no copy of it here.
   Steps     charState and sit: between two samples only what a run of the table's steps can do in that time.
+            A step of PutSteps (from standing straight to seated) holds only where seatPuts, how often we have put the body
+            in a seat, grew between the two samples. Without that word, or with the same count, the engine seated it.
   Limits    a condition that lasts longer than its row's time. It is named by the sample it began at ("first"), and by
             the one where it was certain ("known"). Samples more than -Gap ms apart begin it again.
   Snaps     a placement of a body the engine still walks for us (stepBy=ours) is a snap, one frame by design. Two of them
@@ -67,6 +69,7 @@ if (-not (Test-Path -LiteralPath $Table)) { Stop-Unread 'table: no such file' }
 $tableLines = [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Table).ProviderPath)
 $ctlSteps = Read-Rows $tableLines 'CtlSteps' 3
 $seatSteps = Read-Rows $tableLines 'SeatSteps' 3
+$putSteps = Read-Rows $tableLines 'PutSteps' 3
 $limits = Read-Rows $tableLines 'Limits' 8
 $fields = @('driver', 'ctl', 'graph', 'bit', 'seat', 'ride')  # a limit's columns after its name
 $Skip = @($Skip | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })  # -File hands 'a,b' over as one word
@@ -79,7 +82,7 @@ if (-not $Path) { Stop-Unread 'samples: no file named' }
 # ---- the samples ----
 $words = [ordered]@{
 	ctl  = @{ from = 'charState'; to = @{ '0' = 'ground'; '1' = 'jump'; '2' = 'air'; '3' = 'climb'; '4' = 'fly'; '5' = 'swim' } }
-	seat = @{ from = 'sit'; to = @{ '0' = 'none'; '1' = 'in'; '2' = 'in'; '3' = 'sat'; '4' = 'up'; '5' = 'in'; '6' = 'in'; '7' = 'sat'; '8' = 'up' } }
+	seat = @{ from = 'sit'; to = @{ '0' = 'none'; '1' = 'wants'; '2' = 'in'; '3' = 'sat'; '4' = 'up'; '5' = 'wants'; '6' = 'in'; '7' = 'sat'; '8' = 'up' } }
 	graph = @{ from = 'inJumpState'; to = @{ '0' = '0'; '1' = '1' } }
 	bit  = @{ from = 'swimming'; to = @{ '0' = '0'; '1' = '1' } }
 	ride = @{ from = 'mounted'; to = @{ '0' = '0'; '1' = '1' } }
@@ -114,6 +117,7 @@ foreach ($line in [IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Path).Prov
 	}
 	$s.stepBy = if ($rest -match '(?:^|\s)stepBy=(\S+)') { $Matches[1] } else { '' }
 	$s.placedAge = if ($rest -match '(?:^|\s)placedAge=(\d+)') { [int]$Matches[1] } else { $null }
+	$s.puts = if ($rest -match '(?:^|\s)seatPuts=(\d+)') { [int]$Matches[1] } else { $null }
 	[void]$samples.Add($s)
 }
 if ($samples.Count -lt 3) { Stop-Unread "samples: only $($samples.Count) of them, too few to judge" }
@@ -144,9 +148,13 @@ for ($i = 0; $i -lt $samples.Count; $i++) {
 			if ($Skip -contains $STEP_RULES[$pair[0]]) { continue }
 			$a = $was[$pair[0]]; $b = $s[$pair[0]]
 			if ($null -eq $a -or $null -eq $b -or $a -eq $b) { continue }
-			$least = Get-Least $pair[1] $a $b
+			$put = $pair[0] -eq 'seat' -and $null -ne $was.puts -and $null -ne $s.puts -and $s.puts -gt $was.puts
+			$least = Get-Least $(if ($put) { $pair[1] + $putSteps } else { $pair[1] }) $a $b
 			if ($null -eq $least -or $least -gt $s.at - $was.at + $SLACK) {
 				$why = if ($null -eq $least) { 'no steps of the table do that' } else { "the table's steps take $least ms at least" }
+				if ($pair[0] -eq 'seat' -and -not $put -and @($putSteps | Where-Object { $_[0] -eq $a -and $_[1] -eq $b }).Count) {
+					$why += "; only a seating of ours does it, and seatPuts $(if ($null -eq $s.puts) { 'is not in the samples' } else { "stayed $($s.puts)" })"
+				}
 				[void]$found.Add(@{ first = $s; known = $s; what = $STEP_RULES[$pair[0]]; why = "$a to $b in $([int]($s.at - $was.at)) ms: $why" })
 			}
 		}

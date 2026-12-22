@@ -345,6 +345,7 @@ made_putback() {
 step_made() {
 	local g vmid id key own
 	for g in host vm; do still $g; done
+	gather "made: both together in the open" || return 0   # steps/ready.sh
 	MADE_PLACED=(); MADE_TWIN=""
 	made_way host vm
 	for id in $(mr_placed_by host "$(printf '%s\n' ${MADE_PLACED[@]+"${MADE_PLACED[@]}"})"); do
@@ -425,7 +426,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "drop: still there is the rig's" "$(fake_drop yes)" "vm FF000901 | RIG "
 	# The legs' order: each leg's horses taken away before the next, the vm's way last (made_keep keeps its horse).
 	t "order: each leg alone" "$(
-		still() { :; }; section() { :; }; say() { :; }; _mr_pid() { [ "$1" = host ] && echo 1 || echo 2; }; dc() { echo ran; }
+		gather() { :; }; still() { :; }; section() { :; }; say() { :; }; _mr_pid() { [ "$1" = host ] && echo 1 || echo 2; }; dc() { echo ran; }
 		made_way() { echo "way:$1"; MADE_PLACED+=("$1 FF00$1"); }
 		made_twin() { echo twin; MADE_PLACED+=("host FF00t1" "vm FF00t2"); MADE_TWIN="FF00t1:1 FF00t2"; }
 		made_save() { echo save; }; made_keep() { echo "keep:$1"; }; made_quest() { :; }; made_putback() { echo "putback:${#MADE_PLACED[@]}"; }

@@ -470,6 +470,29 @@ TEST("ride seat: boarding (left to the engine, not placed at its friend's saddle
 	CHECK(!never.Boarding());
 }
 
+TEST("ride seat: a getting on that the engine began and gives up after its 8 seconds is tried again, and given up in the end")
+{
+	// The engine marks rider and mount getting on before the rider's graph has begun to (+6ABE40, ID 37905), and only its own
+	// limit (fMountDismountTimeout, 8 s) takes the mark off a getting on that never came. Each try goes so here.
+	RideRules::Seat      seat;
+	const auto           t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true };
+	Steady::time_point   marked{};
+	int                  tries = 0;
+	for (auto now = t; now < t + 3min; now += 100ms) {
+		facts.busy = marked != Steady::time_point{} && now - marked < 8s;
+		const auto act = seat.Step(facts, now);
+		if (act == Act::kActivate || act == Act::kConsole) {
+			CHECK(!facts.busy);
+			marked = now;
+			++tries;
+		}
+	}
+	CHECK(tries >= RideRules::MAX_ROUNDS);
+	CHECK(seat.GivenUp());
+	CHECK(!seat.Boarding());  // with its friend again, not short of the saddle for good
+}
+
 TEST("ride seat: a rider whose graph is in a jump is not tried until it lands (boarding meanwhile, to be landed); JUMP_WAIT at most")
 {
 	RideRules::Seat      seat;

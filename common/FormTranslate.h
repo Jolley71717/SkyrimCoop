@@ -997,11 +997,11 @@ namespace FormTranslate
 			detail::Apply<Protocol::Allies>(a_packet, ctx, Protocol::DecodeAllies,
 				[&](Protocol::Allies& a_msg) { ctx.Entries(a_msg.npcs, [&](Protocol::NpcKey& a_npc) { return ctx.Npc(a_npc); }); });
 			break;
-		// What an NPC did to a player: one by an NPC the other side lacks, or of a magic item it lacks (a mod's spell), is left
+		// What an NPC did to a player, or the sender itself (no NPC to translate): one by an NPC the other side lacks, or of a magic item it lacks (a mod's spell), is left
 		// out; a source it lacks becomes none.
 		case MT::kPlayerHits:
 			detail::Apply<Protocol::PlayerHits>(a_packet, ctx, Protocol::DecodePlayerHits, [&](Protocol::PlayerHits& a_msg) {
-				ctx.Entries(a_msg.hits, [&](Protocol::PlayerHit& a_hit) { return ctx.Npc(a_hit.attacker) && ctx.Key(a_hit.item); });
+				ctx.Entries(a_msg.hits, [&](Protocol::PlayerHit& a_hit) { return (Protocol::FromSender(a_hit) || ctx.Npc(a_hit.attacker)) && ctx.Key(a_hit.item); });
 				for (auto& hit : a_msg.hits) {
 					ctx.Detail(hit.source);
 				}

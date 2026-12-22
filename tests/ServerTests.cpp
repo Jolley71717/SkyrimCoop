@@ -854,7 +854,7 @@ TEST("server: a burst of looks faster than a game changes clothes is held back, 
 	}
 	REQUIRE(f.fake->Settle());
 	auto sent = SentLooks(f, 1);
-	CHECK(sent.size() >= 10);
+	REQUIRE(sent.size() >= 10);
 	CHECK(sent.size() < BURST);
 	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
 	while ((sent.empty() || sent.back().first.looks != last) && std::chrono::steady_clock::now() < deadline) {

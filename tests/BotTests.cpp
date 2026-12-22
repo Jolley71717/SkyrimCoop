@@ -111,6 +111,45 @@ TEST("bot script: lines read in time order, + after the line before, each with i
 	CHECK(p.actions[10].verb == V::kRejoin);
 }
 
+TEST("bot script: a heal on a player, the session's clock and weather magic")
+{
+	const auto p = BotScript::Parse("0 healplayer 0 12FD2 75\n1 healplayer 2 4D3F2 10 1\n2 clock 3C 81A\n3 clock 3C C8220 6.5\n4 askweather 3C 81A\n5 askweather 3C 81A once\n6 endweather\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 7);
+	using V = BotScript::Verb;
+	CHECK(p.actions[0].verb == V::kHealPlayer);
+	CHECK(p.actions[0].player == 0);
+	CHECK(p.actions[0].item == 0x12FD2);
+	CHECK(p.actions[0].value == 75.0f);
+	CHECK(p.actions[1].player == 2);
+	CHECK(p.actions[1].index == 1);
+	CHECK(p.actions[2].verb == V::kClock);
+	CHECK(p.actions[2].ref == 0x3C);
+	CHECK(p.actions[2].item == 0x81A);
+	CHECK(p.actions[2].value == 12.0f);
+	CHECK(p.actions[3].value == 6.5f);
+	CHECK(p.actions[4].verb == V::kAskWeather);
+	CHECK(p.actions[4].on);
+	CHECK(!p.actions[5].on);
+	CHECK(p.actions[6].verb == V::kEndWeather);
+	CHECK(BotScript::Parse("0 healplayer 1 0 75\n").error == "line 1: wants healplayer ID ITEM MAGNITUDE [INDEX]");
+	CHECK(BotScript::Parse("0 clock 3C 81A 24\n").error == "line 1: wants clock WORLD WEATHER [HOUR] (0 to under 24)");
+	CHECK(BotScript::Parse("0 askweather 3C 81A maybe\n").error == "line 1: wants askweather WORLD WEATHER [held|once]");
+
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	CHECK(BotScript::FromFlag("--heal-player", "5:0:12FD2:75", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--clock", "3C:81A", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--ask-weather", "2.5:3C:81A:held", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--end-weather-at", "9", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--heal-player", "0", a) == R::kBad);
+	REQUIRE(a.size() == 4);
+	CHECK(a[0].ms == 5000);
+	CHECK(a[0].item == 0x12FD2);
+	CHECK(a[2].ms == 2500);
+	CHECK(a[3].ms == 9000);
+}
+
 TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags are the same")
 {
 	using V = BotScript::Verb;
@@ -143,6 +182,15 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[3].verb == V::kFailQuest);
 	CHECK(flags[2].said == "Hello there, friend.");
 	CHECK(flags[3].ms == 4000);
+}
+
+TEST("bot script: a clock read before the welcome makes no later action due")
+{
+	using namespace std::chrono_literals;
+	const std::chrono::steady_clock::time_point welcome{ 100s };
+	CHECK(BotScript::MsSince(welcome, welcome - 3ms) == 0);
+	CHECK(BotScript::MsSince(welcome, welcome) == 0);
+	CHECK(BotScript::MsSince(welcome, welcome + 25s) == 25000);
 }
 
 TEST("bot script: a wrong line refuses the whole script, saying where and what it wants")
@@ -193,11 +241,63 @@ TEST("bot flags: each action flag is a script line at its time; the bot's own fl
 	CHECK(a[7].verb == V::kLeave);
 	CHECK(a[7].ms == 5000);
 
+	std::vector<BotScript::Action> sneaks;
+	CHECK(BotScript::FromFlag("--sneak-until", "6", sneaks) == R::kAdded);
+	CHECK(BotScript::FromFlag("--sneak-until", "off", sneaks) == R::kBad);
+	CHECK(BotScript::FromFlag("--fall", "0", sneaks) == R::kBad);
+	REQUIRE(sneaks.size() == 1);
+	CHECK(sneaks[0].verb == V::kSneak);
+	CHECK(!sneaks[0].on);
+	CHECK(sneaks[0].ms == 6000);
+
 	CHECK(BotScript::FromFlag("--goto", "1,2", a) == R::kBad);
 	CHECK(BotScript::FromFlag("--sneak", "yes", a) == R::kBad);
 	CHECK(BotScript::FromFlag("--release", "1A66B", a) == R::kBad);  // it needs its time
 	CHECK(BotScript::FromFlag("--mount", "horse", a) == R::kBad);
 	CHECK(a.size() == 8);
+}
+
+TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves and a use with what it lends")
+{
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 trap 247B7 22F54 tripwire fired\n1 trap 4E2BA 4E2AB ring 3\n2 take 1A66B F 10\n3 put 1A66B F 5\n4 use 1A66B 4B56C:1 F\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 5);
+	CHECK(p.actions[0].verb == V::kTrap);
+	CHECK(p.actions[0].ref == 0x247B7);
+	CHECK(p.actions[0].item == 0x22F54);
+	CHECK(p.actions[0].index == static_cast<std::uint8_t>(Protocol::TrapKind::kTripwire));
+	CHECK(p.actions[0].flags == Protocol::Trap::kFired);
+	CHECK(p.actions[1].flags == 3);
+	CHECK(p.actions[2].verb == V::kTake);
+	CHECK(p.actions[2].count == 10);
+	CHECK(p.actions[3].verb == V::kPut);
+	REQUIRE(p.actions[4].lent.size() == 2);
+	CHECK(p.actions[4].lent[0].base == 0x4B56C);
+	CHECK(p.actions[4].lent[1].count == 1);
+	CHECK(!BotScript::Parse("0 trap 247B7 22F54 tripwire armed\n").error.empty());  // never set again
+	CHECK(!BotScript::Parse("0 trap 247B7 22F54 ring 4\n").error.empty());
+	CHECK(!BotScript::Parse("0 trap 247B7 22F54 clawdoor disarmed\n").error.empty());
+	CHECK(!BotScript::Parse("0 take 1A66B F 0\n").error.empty());
+
+	std::vector<BotScript::Action> a;
+	CHECK(BotScript::FromFlag("--trap", "4E2B9:4E2A9:clawdoor:fired:6", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--trap", "247B7:22F54:tripwire:fired", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--take", "1A66B:F:10:2.5", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--put", "1A66B:F:10", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--use", "1A66B", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--use", "1A66B:3:4B56C:2", a) == R::kAdded);
+	REQUIRE(a.size() == 6);
+	CHECK(a[0].ms == 6000);
+	CHECK(a[1].ms == 0);
+	CHECK(a[2].ms == 2500);
+	CHECK(a[2].count == 10);
+	CHECK(a[4].lent.empty());
+	CHECK(a[5].ms == 3000);
+	CHECK(a[5].lent[0].count == 2);
+	CHECK(BotScript::FromFlag("--trap", "247B7:22F54:tripwire", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--take", "1A66B:F", a) == R::kBad);
 }
 
 TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --relative points are offsets from where it stands")
@@ -222,6 +322,65 @@ TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --rela
 	// Going east (a quarter turn clockwise of north) while facing north is going right: 64 of 256.
 	CHECK(Protocol::PackDirection(0.25f) == 64);
 	CHECK(Protocol::PackDirection(-0.25f) == 192);
+}
+
+TEST("bot getup: ends the sit, the knock or both, whichever it is in; in neither it is refused")
+{
+	using Up = BotScript::Held::Up;
+	BotScript::Held held;
+	CHECK(held.GetUp().Refused());  // nothing ever held it
+	held.Sat();
+	CHECK((held.GetUp() == Up{ .seat = true, .knock = false }));
+	CHECK(held.GetUp().Refused());  // up already
+	held.Knocked();
+	CHECK((held.GetUp() == Up{ .seat = false, .knock = true }));
+	CHECK(held.GetUp().Refused());
+	held.Sat();
+	held.Knocked();
+	const auto both = held.GetUp();
+	CHECK((both == Up{ .seat = true, .knock = true }));
+	CHECK(!both.Refused());
+	CHECK(held.GetUp().Refused());
+	held.Sat();
+	held.Knocked();
+	held.Left();  // a rejoin starts on its feet
+	CHECK(held.GetUp().Refused());
+}
+
+TEST("bot flags: --do takes a script's lines: a graph event, a hit reaction, a knock, a down")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	CHECK(BotScript::FromFlag("--do", "2:act:staggerStart:1:0.5;4.5:react:1A66B:recoilStart;5:knock:paralysis;8:getup;9:down:waiting;12:down:up;13:help:2", a) == R::kAdded);
+	REQUIRE(a.size() == 7);
+	CHECK(a[0].verb == V::kAct);
+	CHECK(a[0].ms == 2000);
+	CHECK(a[0].event == "staggerStart");
+	CHECK(a[0].on);
+	CHECK(a[0].value == 1.0f);
+	CHECK(a[0].way == 0.5f);
+	CHECK(a[1].verb == V::kReact);
+	CHECK(a[1].ms == 4500);
+	CHECK(a[1].ref == 0x1A66B);
+	CHECK(a[1].event == "recoilStart");
+	CHECK(!a[1].on);  // no size said
+	CHECK(a[2].verb == V::kKnock);
+	CHECK(a[2].on);
+	CHECK(a[3].verb == V::kGetUp);
+	CHECK(a[4].verb == V::kDown);
+	CHECK(a[4].flags == 1);
+	CHECK(a[5].flags == 0);
+	CHECK(a[6].verb == V::kHelp);
+	CHECK(a[6].player == 2);
+
+	CHECK(BotScript::FromFlag("--do", "act:staggerStart", a) == R::kBad);  // no time
+	CHECK(BotScript::FromFlag("--do", "1:act", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:act:staggerStart:3", a) == R::kBad);  // past the most
+	CHECK(BotScript::FromFlag("--do", "1:react:staggerStart", a) == R::kBad);  // no NPC
+	CHECK(BotScript::FromFlag("--do", "1:knock", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "1:down:dead", a) == R::kBad);
+	CHECK(a.size() == 7);
 }
 
 TEST("bot motion: the circle is the bot's old walk, facing along it")
@@ -286,6 +445,16 @@ TEST("bot motion: a jump rises to its height and lands after its time; jumps com
 	w.Step(BotMotion::JumpSeconds(70));
 	CHECK(!w.InAir());
 	CHECK(w.Rise() == 0.0f);
+
+	BotMotion::Walker falls;  // from its highest down: no way up first
+	falls.Put({ 0, 0, 0 }, 0);
+	falls.Fall(2000);
+	CHECK(falls.InAir());
+	CHECK(std::abs(falls.Rise() - 2000) < 0.5f);
+	falls.Step(0.1f);
+	CHECK(falls.Rise() < 2000);
+	falls.Step(BotMotion::JumpSeconds(2000) / 2);
+	CHECK(!falls.InAir());
 
 	w.jumpEvery = 1.0f;
 	w.Step(0.6f);

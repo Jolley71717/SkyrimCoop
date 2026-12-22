@@ -150,7 +150,7 @@ rewards_talk_why() { dc "$1" talk | tr ' ' '\n' | grep -E '^(menu|partner|curren
 # rewards_way <talker> <topic> <item> <what>: the talker takes the item from Eorlund's topic; the watcher is given it
 # once, the talker not again
 rewards_way() {
-	local t=$1 topic=$2 item=$3 what=$4 w c0t c0w rt rw r k v n rc s0
+	local t=$1 topic=$2 item=$3 what=$4 w c0t c0w rt rw r k v n rc s0 why
 	w=$(other "$t")
 	c0t=$(rewards_count "$t" "$item"); c0w=$(rewards_count "$w" "$item"); rt=$(rewards_of "$t"); rw=$(rewards_of "$w")
 	if ! is_num "$c0t" || ! is_num "$c0w" || [ "$(field installed "$rt")" != 1 ] || [ "$(field installed "$rw")" != 1 ]; then
@@ -167,7 +167,12 @@ rewards_way() {
 	fi
 	if [ $rc != 0 ]; then talk_leave "$t" quiet; return; fi
 	rewards_choose "$t" "$topic" "the $what"; rc=$?
-	[ $rc = 1 ] && rig_setup state "$t: Eorlund offers the $what (its row)" "not among the rows: $(dc "$t" 'talk topics' | cut -c1-200)"
+	if [ $rc = 1 ]; then
+		# With a game's sound off no NPC's line begins (+68CC00 waits for its recording to have a length), so the answer that
+		# opens the branch's rows never comes: three rounds' VM, each with its sound off, stayed on the first rows here.
+		why=""; [ "$(talk_n "$t" audio)" = 0 ] && why="the $t's game has its sound off, so Eorlund never answers the branch and its rows never open; "
+		rig_setup state "$t: Eorlund offers the $what (its row)" "${why}not among the rows: $(dc "$t" 'talk topics' | cut -c1-200); $(rewards_talk_why "$t")"
+	fi
 	if [ $rc != 0 ]; then talk_leave "$t" quiet; return; fi
 	if wait_until "$REWARDS_GOT_WAIT" rewards_count_ge "$t" "$item" $((c0t + 1)); then
 		pass "$t: Eorlund gives its player the $what (the topic's own fragment)" "count $c0t -> $(rewards_count "$t" "$item")"

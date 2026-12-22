@@ -729,6 +729,7 @@ namespace DropRules
 			bool              byPlayer = false;
 			bool              late = false;  // named by the handle read on the tick, not in the sink
 			Clock::time_point at{};          // when the tick first read it
+			std::uint32_t     lent = 0;      // of count, those lent our player (UseRules::Loans): carried along
 		};
 
 		struct Named
@@ -747,6 +748,17 @@ namespace DropRules
 			bool          inWorld = false;
 			float         distance = 0.0f;
 		};
+
+		// Of a stack of a_count dropped by hand, a_lent of them lent our player for a friend's use: how many stay in the
+		// world, their own (0: none does, the whole stack goes).
+		[[nodiscard]] static constexpr std::uint32_t Stays(std::uint32_t a_count, std::uint32_t a_lent) { return a_count - (std::min)(a_count, a_lent); }
+
+		// Whether a save made now would hold a lent item dropped by hand that is not taken out of the world yet: one still
+		// waiting to be named here (a_queued: or one the tick has not read at all).
+		[[nodiscard]] bool SaveHoldsLent(bool a_queued) const
+		{
+			return a_queued || std::ranges::any_of(events, [](const Event& a_event) { return a_event.lent != 0; });
+		}
 
 		// An event of our player's drop. False when full (the caller counts it, and the drop stays an ordinary item).
 		bool AddEvent(const Event& a_event)

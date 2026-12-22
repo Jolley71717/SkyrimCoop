@@ -131,7 +131,7 @@ namespace DevLine
 
 	// ---- describe (src/DevCommands.cpp): one actor as the loaded game has it, for the rig's mirror check ------------
 
-	// What `describe` is asked about: our player, a friend's stand-in (by their player id; 0: the first there is), any
+	// What `describe` is asked about: our player, a friend's stand-in (by their player id; 0: the only one there is), any
 	// reference by its form id, or the nearest loaded actor whose name holds a text (the fast lane's `name:<text>` target,
 	// docs/FASTLANE.md; lower case, its blanks kept).
 	struct DescribeTarget
@@ -189,6 +189,44 @@ namespace DevLine
 			}
 		}
 		return std::nullopt;
+	}
+
+	// A friend's stand-in as `describe standin` may name it: placed for that player now, and not on its way out.
+	struct StandInNow
+	{
+		std::uint32_t player = 0;
+		bool          deleted = false;
+	};
+
+	// Which of a_standIns `describe standin [player]` means (its index), or none and why: a_player's (0: the only one there
+	// is), never a deleted one, and never one picked out of several.
+	struct StandInPick
+	{
+		std::optional<std::size_t> index;
+		std::string                why;  // an error to answer with; empty with no index: there is none
+	};
+
+	[[nodiscard]] inline StandInPick PickStandIn(const std::vector<StandInNow>& a_standIns, std::uint32_t a_player)
+	{
+		StandInPick              out;
+		std::vector<std::uint32_t> live;
+		for (std::size_t i = 0; i < a_standIns.size(); ++i) {
+			const auto& one = a_standIns[i];
+			if (!one.deleted && (a_player == 0 || one.player == a_player)) {
+				out.index = i;
+				live.push_back(one.player);
+			}
+		}
+		if (live.size() > 1) {
+			std::ranges::sort(live);
+			std::string ids;
+			for (const auto id : live) {
+				ids += (ids.empty() ? "" : ", ") + std::to_string(id);
+			}
+			out.index.reset();
+			out.why = "error: " + std::to_string(live.size()) + " stand-ins here, of players " + ids + ": describe standin <player id>";
+		}
+		return out;
 	}
 
 	// One value of a key=value field: one word (a space is '_'), "none" for nothing.
