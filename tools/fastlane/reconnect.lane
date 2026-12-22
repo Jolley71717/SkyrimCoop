@@ -1,0 +1,70 @@
+# The connection to the session is cut and comes back: our game goes back in by itself, as the same player, with nothing there
+# twice; and not once our player has left. The line between the game and the server is cut (docs/FASTLANE.md, `line`); the
+# friend, the session's host, stays in all the while. About 3 minutes.
+#   tools\fastlane\fastlane.ps1 reconnect
+title a lost connection is made again by itself, and not after our player left
+server --host-identity 40571
+
+step cut
+need game
+set ME 'session status' ' player=([0-9]+)' -- our player's number
+set HORSE 'describe 00068D74' 'id=([0-9A-F]{8})' -- the stable's horse at Whiterun (`ride order` gave the carriage's there, which no one can ride)
+dev console '$HORSE.moveto player' -- brought to the player (set-up)
+dev console '$HORSE.setav speedmult 1' -- set-up: it would walk home, and be far from its rider once the line is back
+wait 3
+expect engine $HORSE 3d == 1 10
+dev 'ride order'
+expect reply 'horse id=$HORSE .*isMount=1' -- one that can be ridden, and no one does
+bot host --identity 40571 --mount $HORSE --do 3:drop:5ACE4:3 --radius 60 --speed 0 --seconds 420 -- on the horse, and drops three iron ingots
+wait until bot:host 'welcomed as player ([0-9]+)' 15 -- the friend is the session's host
+log HOST bot:host 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' 20 -- drawn in our game
+wait until bot:host 'drop [0-9]+ of 0005ACE4 lies' 15
+dev console player.additem 0005ACE4 1 -- set-up: one of our player's own
+set OWN 'drops drop 5ACE4 1' 'ref=([0-9A-F]{8})' -- our player drops it
+set LEFT 'drops count 5ACE4' '^count=([0-9]+)' -- what is left in the bag
+wait 5
+dev drops
+expect reply ' lying=2 copies=2 ' -- both drops lie there
+expect engine $HORSE rider ~ '^standin:' 15 -- the friend sits on the horse
+line down
+wait until game 'the connection to the host ended' 45 -- our game notices
+wait until game 'Session: trying to get back in every' 5 -- and tries again
+wait until game 'another try to get back in' 20
+expect engine $HORSE rider == none -- the horse is let go of
+wait until server 'server: player $ME left' 45 -- to the others our player is gone meanwhile
+dev 'session status'
+expect reply 'welcomed=0 .*trying=1' -- not in yet, and trying
+line up
+wait until game 'Session: in the session as player $ME ' 60 -- in again by itself, as the same player
+expect game has 'Session: back in' -- and says so
+wait until server 'server: player $ME joined' 5
+wait until game 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' 20 -- the friend is drawn again
+dev 'session status'
+expect reply 'role=friend .*welcomed=1 .*players=1 .*trying=0' -- once, and the tries are over
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 10 -- drawn (engine state)
+expect engine $COPY mounted == 1 15 -- on a horse
+expect engine $HORSE rider ~ '^standin:' 5 -- the same one
+wait 5
+dev drops
+expect reply ' lying=1 copies=1 ' -- the friend's drop once; our player's own went back to our world, as when one leaves
+dev drops count 5ACE4
+expect reply 'count=$LEFT$' -- and is not in the bag as well
+expect game count 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' == 2 -- one stand-in each time, none twice
+
+step left
+need game
+line down
+wait until game 'Session: trying to get back in every' 45 -- cut again, and tried again
+dev 'session leave'
+wait until game 'Session: no more tries to get back in' 5 -- our player calls it off
+line up
+
+step quiet
+need game
+expect engine 14 3d == 1 -- our player plays on
+wait 25
+expect game none 'another try to get back in' -- no try more, the line is there again
+dev 'session status'
+expect reply 'role=none .*trying=0'
