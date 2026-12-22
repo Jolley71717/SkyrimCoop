@@ -956,4 +956,13 @@ namespace CopyHealth
 		std::unordered_map<std::uint32_t, Owed>              entries;
 		std::unordered_map<std::uint32_t, Clock::time_point> essentialAt;  // copies seen essential here, when last
 	};
+
+	// A load or a new game takes the world: what was seen of its raises, and the kills owed in it, go with it. A kill owed
+	// was that world's story: the one loaded may not be there yet, and put on in it (HeldKills::Run) the next save would
+	// keep the NPC dead. Whom the session has dead comes back by the server's word. The caller locks both.
+	inline void WorldGone(Raises& a_raises, HeldKills& a_held)
+	{
+		a_raises.Clear();
+		a_held.Clear();
+	}
 }

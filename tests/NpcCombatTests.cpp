@@ -1710,6 +1710,30 @@ TEST("copy health: a KillEssential is a kill of a copy seen essential a moment b
 	CHECK(kill.hit.flags == (Protocol::kHitScript | Protocol::kHitEssential));
 }
 
+TEST("copy health: a kill owed in the world before a load is not made in the one loaded, and one owed after it is")
+{
+	using Held = CopyHealth::HeldKills;
+	const Steady::time_point t0{ 100s };
+	Held               held;
+	CopyHealth::Raises raises;
+	raises.Look(0x1234, true, false, t0);                 // a body seen there
+	CHECK(!held.Look(0x2345, true, true, t0).script);     // one essential there
+	REQUIRE(held.Script(0x1234, true, t0));               // a quest's kill, refused where the NPC is run: owed for a take-over
+	held.Answered(0x1234);
+	REQUIRE(held.Owes(0x1234));
+	CopyHealth::WorldGone(raises, held);
+	CHECK(!held.Look(0x1234, true, false, t0 + 1s).script);
+	CHECK(!held.Run(0x1234));                             // this game comes to run it: it lives
+	CHECK(held.Size() == 0u);
+	CHECK(!raises.Look(0x1234, false, false, t0 + 1s));   // alive in the loaded world: no raise
+	// The loaded world's own: owed as ever, and the essential one of before is no reason for a KillEssential.
+	REQUIRE(held.Script(0x2345, false, t0 + 1s));
+	const auto due = held.Look(0x2345, true, false, t0 + 1s);
+	CHECK(due.script);
+	CHECK(!due.essential);
+	CHECK(held.Run(0x2345) == std::optional<bool>{ false });
+}
+
 TEST("copy health: a script's kill its runner answered is sent no more, but stays owed for a take-over; resends are bounded")
 {
 	using Held = CopyHealth::HeldKills;

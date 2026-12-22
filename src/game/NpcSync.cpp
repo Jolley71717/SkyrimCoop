@@ -3646,8 +3646,8 @@ namespace NpcSync
 		// The new world's actors are new ones: the session's dead are killed again as they load; our hits were on the old.
 		deadHere.Clear();
 		{
-			std::scoped_lock r{ raiseLock };
-			raises.Clear();
+			std::scoped_lock r{ raiseLock, heldLock };
+			CopyHealth::WorldGone(raises, held);
 		}
 		hitApplied.clear();
 		std::scoped_lock f{ fightLock };
