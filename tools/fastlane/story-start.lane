@@ -24,7 +24,8 @@ wait until game 'Quests: made MQ106 stage 10 here' 60 -- the quest the session i
 step story
 need game
 wait until game 'Quests: made MQ105 stage 290 here' 240 -- the last of the four it has finished
-wait 15
+wait until game 'Quests: made MQ102 stage 200 here' 60 -- the first of them, which never started here: it began when the rest were made
+wait 5
 dev quests
 dev quest MQ102
 expect reply 'completed=1 ' -- done in our game too (engine state)
