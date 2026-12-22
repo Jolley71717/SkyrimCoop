@@ -1,0 +1,272 @@
+#include "Test.h"
+
+#include "game/ControlsRule.h"
+
+#include <chrono>
+#include <optional>
+#include <string_view>
+
+// When our player's controls are given back because a quest that took them never will (src/game/ControlsRule.h). Whether the
+// game's own function gives them back is seen in a game only: tools/fastlane/stuck.lane.
+
+namespace
+{
+	using ControlsRule::Clock;
+	using ControlsRule::ROWS;
+	using ControlsRule::Watch;
+	using ControlsRule::Why;
+	using std::chrono::milliseconds;
+	using std::chrono::seconds;
+
+	std::size_t RowOf(std::string_view a_quest)
+	{
+		for (std::size_t k = 0; k < ROWS.size(); ++k) {
+			if (ROWS[k].quest == a_quest) {
+				return k;
+			}
+		}
+		return ROWS.size();
+	}
+
+	// A game looked at once a second: whether, and after how many seconds without movement, the controls are given back.
+	struct Play
+	{
+		Watch               watch;
+		Watch::Heres        heres{};
+		ControlsRule::Player player;
+		Clock::time_point   now = Clock::now();
+
+		std::optional<ControlsRule::Back> Run(int a_looks, milliseconds a_every = seconds{ 1 }, int* a_at = nullptr)
+		{
+			for (int k = 0; k < a_looks; ++k) {
+				now += a_every;
+				if (const auto back = watch.Look(player, heres, now)) {
+					if (a_at) {
+						*a_at = k + 1;
+					}
+					return back;
+				}
+			}
+			return std::nullopt;
+		}
+	};
+
+	// Mercer's fight done by a friend (40), then our player walks into the room's trigger.
+	Play Mercer()
+	{
+		Play play;
+		auto& here = play.heres[RowOf("TG08B")];
+		here.running = true;
+		here.given = true;
+		play.Run(5);
+		here.atTrigger = true;
+		play.player.canMove = false;
+		return play;
+	}
+
+	// The council's scene begun here from the session's 52, its end (300) made before it took the controls (60).
+	Play Council()
+	{
+		Play play;
+		auto& here = play.heres[RowOf("MQ302")];
+		here.running = true;
+		here.given = true;
+		play.Run(5);
+		here.taken = true;
+		play.player.canMove = false;
+		return play;
+	}
+}
+
+TEST("controls: a trigger that takes them after the quest's giving stage is done: given back after 30 s, not before")
+{
+	auto play = Mercer();
+	int  at = 0;
+	const auto back = play.Run(60, seconds{ 1 }, &at);
+	REQUIRE(back.has_value());
+	CHECK(ROWS[back->row].quest == "TG08B");
+	CHECK(back->why == Why::kGivenAlready);
+	CHECK(at == 30);
+}
+
+TEST("controls: a scene's stage that takes them after the giving stage is done: given back")
+{
+	auto play = Council();
+	const auto back = play.Run(60);
+	REQUIRE(back.has_value());
+	CHECK(ROWS[back->row].quest == "MQ302");
+	CHECK(back->why == Why::kGivenAlready);
+}
+
+TEST("controls: nothing while our player can move, whatever the quests say")
+{
+	auto play = Mercer();
+	play.player.canMove = true;
+	CHECK(!play.Run(300).has_value());
+	auto council = Council();
+	council.player.canMove = true;
+	CHECK(!council.Run(300).has_value());
+}
+
+TEST("controls: off for less than 30 s, again and again, is nothing")
+{
+	auto play = Mercer();
+	for (int k = 0; k < 10; ++k) {
+		play.player.canMove = false;
+		CHECK(!play.Run(29).has_value());
+		play.player.canMove = true;
+		play.Run(1);
+	}
+}
+
+TEST("controls: the giving stage still to come is the quest's own: nothing")
+{
+	auto play = Mercer();
+	play.heres[RowOf("TG08B")].given = false;
+	CHECK(!play.Run(300).has_value());
+	auto council = Council();
+	council.heres[RowOf("MQ302")].given = false;
+	CHECK(!council.Run(300).has_value());
+}
+
+TEST("controls: a giving stage done between two looks, then the trigger: given back")
+{
+	Play play;
+	play.heres[RowOf("TG08B")].running = true;
+	play.Run(5);
+	play.heres[RowOf("TG08B")].given = true;
+	play.heres[RowOf("TG08B")].atTrigger = true;
+	play.player.canMove = false;
+	CHECK(play.Run(60).has_value());
+}
+
+TEST("controls: a giving stage done while they are off has 30 s from then to give them back")
+{
+	// the trigger took them; a friend's 40 comes 29 s later, and what took them takes them again
+	Play play;
+	auto& here = play.heres[RowOf("TG08B")];
+	here.running = true;
+	here.atTrigger = true;
+	play.Run(5);
+	play.player.canMove = false;
+	CHECK(!play.Run(29).has_value());
+	here.given = true;
+	int at = 0;
+	CHECK(play.Run(60, seconds{ 1 }, &at).has_value());
+	CHECK(at == 31);  // the look that sees it, and 30 s
+
+	// it gave them back itself, as it does alone: nothing
+	Play alone;
+	auto& own = alone.heres[RowOf("TG08B")];
+	own.running = true;
+	own.atTrigger = true;
+	alone.Run(5);
+	alone.player.canMove = false;
+	own.taken = true;
+	alone.Run(20);
+	own.given = true;
+	alone.Run(1);
+	alone.player.canMove = true;
+	CHECK(!alone.Run(300).has_value());
+}
+
+TEST("controls: Maro's scene gives them back itself at its end: it has 90 s")
+{
+	Play play;
+	auto& here = play.heres[RowOf("DB09")];
+	here.given = true;
+	play.Run(5);
+	here.atTrigger = true;
+	play.player.canMove = false;
+	int at = 0;
+	const auto back = play.Run(200, seconds{ 1 }, &at);
+	REQUIRE(back.has_value());
+	CHECK(ROWS[back->row].quest == "DB09");
+	CHECK(at == 90);
+}
+
+TEST("controls: away from the trigger, the trigger's quest is not what took them: nothing")
+{
+	auto play = Mercer();
+	play.heres[RowOf("TG08B")].atTrigger = false;
+	CHECK(!play.Run(300).has_value());
+}
+
+TEST("controls: a scene's quest that does not run, or never set its taking stage, is not what took them: nothing")
+{
+	auto over = Council();
+	over.heres[RowOf("MQ302")].running = false;
+	CHECK(!over.Run(300).has_value());
+	auto never = Council();
+	never.heres[RowOf("MQ302")].taken = false;
+	CHECK(!never.Run(300).has_value());
+}
+
+TEST("controls: another listed quest between taking and giving holds them rightly: nothing until it is done")
+{
+	auto play = Mercer();
+	auto& odahviing = play.heres[RowOf("MQ303")];
+	odahviing.running = true;
+	odahviing.taken = true;
+	CHECK(!play.Run(300).has_value());
+	odahviing.running = false;  // it ended: it holds nothing more
+	CHECK(play.Run(60).has_value());
+}
+
+TEST("controls: a kill move, a down, a talk or another quest's scene is left to end; the 30 s begin after it")
+{
+	auto play = Mercer();
+	play.player.busy = true;
+	CHECK(!play.Run(300).has_value());
+	play.player.busy = false;
+	int at = 0;
+	CHECK(play.Run(60, seconds{ 1 }, &at).has_value());
+	CHECK(at == 30);
+}
+
+TEST("controls: a stall or a load is not play: a look that comes late counts two seconds at most")
+{
+	auto play = Mercer();
+	CHECK(!play.Run(14, seconds{ 60 }).has_value());
+	CHECK(play.Run(2, seconds{ 60 }).has_value());
+}
+
+TEST("controls: a save made without them: given back when the giving stage is done and the quest is by, nothing else")
+{
+	Play play;
+	auto& here = play.heres[RowOf("ccKRTSSE001_zQuest")];
+	here.running = true;
+	here.taken = true;
+	here.given = true;
+	play.player.canMove = false;
+	CHECK(play.Run(60).has_value());
+
+	Play none;
+	none.player.canMove = false;
+	CHECK(!none.Run(300).has_value());
+}
+
+TEST("controls: taken for the peace council while our player is not in its hall: given back; in the hall they are the council's")
+{
+	Play play;
+	auto& here = play.heres[RowOf("MQ302")];
+	here.running = true;
+	play.Run(5);
+	here.taken = true;
+	play.player.canMove = false;
+	CHECK(!play.Run(300).has_value());
+	here.inHall = false;
+	const auto back = play.Run(60);
+	REQUIRE(back.has_value());
+	CHECK(ROWS[back->row].quest == "MQ302");
+	CHECK(back->why == Why::kNotThere);
+}
+
+TEST("controls: still off after they were given back, they are given again, 30 s later")
+{
+	auto play = Mercer();
+	REQUIRE(play.Run(60).has_value());
+	int at = 0;
+	CHECK(play.Run(60, seconds{ 1 }, &at).has_value());
+	CHECK(at == 30);
+}
