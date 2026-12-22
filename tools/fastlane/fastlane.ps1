@@ -521,7 +521,18 @@ try {
 				$ref = Resolve-Ref $t[1]
 				$got = "error: no reference $($t[1]) ($ref)"
 				for ($n = 0; $ref -match '^[0-9A-F]{8}$' -and $n -lt $tries; $n++) {
-					$got = Dev "lookat $ref aim"
+					# A thing that lies on the floor has no chest: after the first try the floor at it is looked at, and a little
+					# past it, so that the crosshair's line crosses it (the rig's drops step does the same).
+					$look = "lookat $ref aim"
+					if ($n -gt 0 -and $got -notmatch ' dead=') {
+						$at = [regex]::Match((Dev "ref $ref"), ' at=\(?(-?[0-9.]+)[, ]+(-?[0-9.]+)'); $me = [regex]::Match((Dev 'where'), 'pos=\((-?[0-9.]+),(-?[0-9.]+)')
+						if ($at.Success -and $me.Success) {
+							$x = [double]$at.Groups[1].Value; $y = [double]$at.Groups[2].Value; $dx = $x - [double]$me.Groups[1].Value; $dy = $y - [double]$me.Groups[2].Value
+							$far = [Math]::Max(1, [Math]::Sqrt($dx * $dx + $dy * $dy)); $past = 8 * (($n - 1) % 5)
+							$look = "lookat $([Math]::Round($x + $dx / $far * $past)) $([Math]::Round($y + $dy / $far * $past)) ground"
+						}
+					}
+					$got = Dev $look
 					if ($got -like 'error*') { break }
 					Start-Sleep -Seconds 1
 					$got = Dev "pickinfo $ref"; $lastReply = $got

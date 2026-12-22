@@ -27,11 +27,14 @@ set WS 'where' 'world=([0-9A-Fa-f]+)'
 set X 'where' 'pos=\(([-0-9.]+),'
 set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
 set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
-bot giver --radius 100 --seconds 60 --do 5:drop:1397E:1 -- a friend drops an iron dagger beside our player
+bot giver --radius 100 --seconds 90 --do 4.5:at:-232:-247:60 --do 5:drop:1397E:1 --do 5.5:at:-165:-341:0 -- a friend lets an iron dagger fall a step from our player, from the hand's height: put at the floor's own, it falls through
 wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
-wait 3
+wait 4
+dev drops list
 set GIFT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E [^|]*runtime=1 ' -- its copy here
 expect reply 'ref=$GIFT base=0001397E [^|]*crime=0 ' -- taking it is no crime (the game's own check)
+dev walkto $GIFT 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $GIFT 10 -- the crosshair on it
 press $GIFT pad button a -- Take
 wait 3
@@ -59,6 +62,8 @@ dev drops ref $OWN
 expect reply 'inworld=0' -- the session's copy stands for them now
 set MINE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
 expect reply 'ref=$MINE base=0005ACE4 [^|]*crime=0 ' -- the copy too is no crime to take
+dev walkto $MINE 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $MINE 10
 press $MINE pad button a -- our player takes them back
 wait 3
@@ -77,6 +82,8 @@ dev session leave -- we leave: they are back in our world
 wait 3
 set BACK 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
 expect reply 'ref=$BACK base=0005ACE4 [^|]*crime=0 ' -- and no crime to take
+dev walkto $BACK 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $BACK 10
 press $BACK pad button a
 wait 3
@@ -102,6 +109,8 @@ dev console $THEIRS.setownership 00035D44 -- set-up: it is the inn's now
 wait 1
 dev pickups near 400
 expect reply 'ref=$THEIRS base=0005ACE5 [^|]*crime=1 ' -- so taking it is a theft
+dev walkto $THEIRS 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $THEIRS 10
 press $THEIRS pad button a -- our player steals it
 wait 3
@@ -124,6 +133,8 @@ dev session leave
 wait 3
 set HOT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
 expect reply 'ref=$HOT base=0005ACE5 [^|]*crime=1 ' -- and so is the item once it is back in our world
+dev walkto $HOT 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $HOT 10
 press $HOT pad button a -- our player takes it up, with nobody there to see
 wait 3
@@ -148,6 +159,8 @@ dev console $THEFT.setownership 00035D44 -- set-up: the inn's
 wait 1
 dev pickups near 400
 expect reply 'ref=$THEFT base=0005ACE4 [^|]*crime=1 ' -- a theft to take
+dev walkto $THEFT 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $THEFT 10
 press $THEFT pad button a -- our player steals it before the people of the inn
 wait 5
