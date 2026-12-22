@@ -584,6 +584,117 @@ TEST("talk rules: a talk's start never sends the subtitle left up from before (a
 	CHECK(watch.Read("Hello.", t0 + 51s));
 }
 
+TEST("talk rules: a talk in the menu: each response is one line, as its speaker starts it")
+{
+	MenuWatch  watch;
+	const int  dialogue = 0, one = 0, two = 0, three = 0;
+	const auto at = [&](const int& a_node, bool a_first) { return std::optional{ MenuWatch::At{ &dialogue, &a_node, 0x39F79, a_first } }; };
+
+	// Three responses in a row, as a real talk read: each current a few ticks before its voice starts, then said a while.
+	CHECK(!watch.Read(at(one, true), false, 0x39F79));  // its recording still loads
+	CHECK(watch.Read(at(one, true), true, 0x39F79));
+	CHECK(!watch.Read(at(one, true), true, 0x39F79));
+	CHECK(!watch.Read(at(one, true), false, 0x39F79));  // done, not moved on yet
+	CHECK(!watch.Read(at(two, false), false, 0x39F79));
+	CHECK(watch.Read(at(two, false), true, 0x39F79));
+	CHECK(!watch.Read(at(two, false), true, 0x39F79));
+	// The silence between two lines fell between two reads: still a line, once.
+	CHECK(watch.Read(at(three, false), true, 0x39F79));
+	CHECK(!watch.Read(at(three, false), false, 0x39F79));
+	CHECK(!watch.Read(at(three, false), true, 0x39F79));
+	CHECK(!watch.Read(std::nullopt, false, 0));  // the answer is over
+
+	// The same topic picked again, its dialogue made in the same place: its lines go again.
+	CHECK(!watch.Read(at(one, true), false, 0));
+	CHECK(watch.Read(at(one, true), true, 0));
+}
+
+TEST("talk rules: a talk in the menu: words from before it, and a line said to the session before, are not its lines")
+{
+	MenuWatch  watch;
+	const int  dialogue = 0, one = 0, two = 0;
+	const auto first = std::optional{ MenuWatch::At{ &dialogue, &one, 0x4544C, true } };
+	const auto next = std::optional{ MenuWatch::At{ &dialogue, &two, 0x4544C, false } };
+
+	// The menu opens while its speaker still says something else (another info began last): held until that is over.
+	CHECK(!watch.Read(first, true, 0xBCAF3));
+	CHECK(!watch.Read(first, true, 0xBCAF3));
+	CHECK(!watch.Read(first, false, 0xBCAF3));
+	CHECK(watch.Read(first, true, 0xBCAF3));
+	CHECK(!watch.Read(first, true, 0xBCAF3));
+
+	// The greeting itself was under way when the watch turned to its speaker: sent at once.
+	watch.Clear();
+	CHECK(watch.Read(first, true, 0x4544C));
+
+	// A new session in the middle of a line: that line is not sent again, the next one is.
+	watch.SkipSaid();
+	watch.Clear();
+	CHECK(!watch.Read(first, true, 0x4544C));
+	CHECK(!watch.Read(first, true, 0x4544C));
+	CHECK(watch.Read(next, true, 0));
+	// ... and between two lines, the next one is.
+	watch.SkipSaid();
+	watch.Clear();
+	CHECK(!watch.Read(next, false, 0));
+	CHECK(watch.Read(next, true, 0));
+}
+
+TEST("talk rules: a talk in the menu: an info with another's responses, or none known begun, is sent; a line never sent is counted")
+{
+	const int  dialogue = 0, one = 0, two = 0;
+	// An info that has another's responses (dataInfo): the engine's begin event and its dialogue both name the info itself,
+	// not the one the words come from, so the line goes, though its speaker is talking already.
+	const auto shared = std::optional{ MenuWatch::At{ &dialogue, &one, 0x23EE1, true } };
+	const auto next = std::optional{ MenuWatch::At{ &dialogue, &two, 0x23EE1, false } };
+	{
+		MenuWatch watch;
+		CHECK(watch.Read(shared, true, 0x23EE1));
+		CHECK(!watch.Read(std::nullopt, false, 0x23EE1));
+		CHECK(watch.Missed() == 0);
+	}
+	{
+		MenuWatch watch;  // its begin is not known any more: sent, never held on nothing
+		CHECK(watch.Read(shared, true, 0));
+		CHECK(watch.Missed() == 0);
+	}
+	{
+		MenuWatch watch;  // held to its end, by the other info's begin: never sent, counted once
+		CHECK(!watch.Read(shared, true, 0x39F80));
+		CHECK(!watch.Read(shared, false, 0x39F80));
+		CHECK(!watch.Read(std::nullopt, false, 0x39F80));
+		CHECK(!watch.Read(std::nullopt, false, 0x39F80));
+		CHECK(watch.Missed() == 1);
+	}
+	{
+		MenuWatch watch;  // the menu's lock held through a short line: counted
+		CHECK(!watch.Read(shared, false, 0x23EE1));
+		watch.Unread(false);
+		watch.Unread(true);
+		watch.Unread(true);
+		CHECK(!watch.Read(next, false, 0x23EE1));
+		CHECK(watch.Missed() == 1);
+		watch.Unread(true);  // ... held as the next one starts, free before its end: sent, late, not missed
+		CHECK(watch.Read(next, true, 0x23EE1));
+		watch.Unread(true);  // ... and as it ends
+		CHECK(!watch.Read(next, false, 0x23EE1));
+		watch.Clear();
+		CHECK(watch.Missed() == 1);
+	}
+}
+
+TEST("talk rules: the subtitle kept through a talk in the menu is no line as the talk ends; the next one is")
+{
+	LineWatch  watch;
+	const auto t0 = std::chrono::steady_clock::now();
+	watch.Prime("Until next time.", std::nullopt);
+	watch.Begin(t0);
+	watch.Hold("Until next time.", true);  // it says the talk's lines, which are not its subtitle
+	CHECK(!watch.Read("Until next time.", t0 + 1s, true));
+	CHECK(!watch.Read("Until next time.", t0 + 2s, false));
+	CHECK(watch.Read("Leaving already?", t0 + 3s, true));
+}
+
 TEST("talk rules: each speaker's last begun line is kept a while; a line ends only by its own info's end")
 {
 	Begins     begins;

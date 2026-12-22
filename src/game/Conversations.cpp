@@ -225,6 +225,8 @@ namespace Conversations
 		std::uint32_t              ourId = 0;
 		TalkRules::Claimer         claimer;
 		TalkRules::LineWatch       watch;
+		TalkRules::MenuWatch       menuWatch;    // the lines of the talk in the Dialogue Menu (MenuLineOf)
+		std::uint64_t              menuLines = 0;  // of them, sent
 		TalkRules::Begins          begins;       // the lines the engine began, each speaker's last
 		std::uint32_t              watched = 0;  // whose subtitle the watch reads
 		std::uint32_t              seq = 0;      // our lines' numbers, rising for the plugin's life
@@ -557,6 +559,60 @@ namespace Conversations
 			return std::nullopt;
 		}
 
+		// Our talk's line as the engine has it now.
+		struct MenuLine
+		{
+			bool                                    inTalk = false;  // a_actor talks with our player: its subtitle is none of the talk's lines
+			bool                                    unread = false;  // the menu's lock was held elsewhere: read next tick
+			std::optional<TalkRules::MenuWatch::At> at;
+			std::string                             text;
+			Response                                response;
+		};
+
+		// The response the menu's dialogue is at (MenuTopicManager +0x38, its node +0x40), copied under the menu's lock. The
+		// engine puts these words up for a speaker in a talk with the player (UpdateSoundCallBack +68E150, SE +5E9270 (ID 36543): the process says it
+		// talks to the player, high +0x458, +6F5180, and the menu has a dialogue: +5EDF10), never the process's voiceSubtitle
+		// (+0x218). The dialogue is freed and replaced only under that lock (ReadTopic above: +5EFE90, +5EE910), its
+		// responses with it (+5F2420); a line's end only moves the node on (+5EFDF0), to null after the last.
+		MenuLine MenuLineOf(RE::MenuTopicManager* a_topics, RE::Actor* a_actor, bool a_open)
+		{
+			MenuLine   line;
+			const auto high = a_actor->GetHighProcess();
+			const auto speaker = a_topics->speaker.get();
+			const bool speaks = speaker && speaker.get() == a_actor;
+			line.inTalk = (high && high->talkingToPC) || (a_open && speaks);
+			if (!line.inTalk || !speaks) {
+				return line;
+			}
+			const auto section = reinterpret_cast<::CRITICAL_SECTION*>(&a_topics->criticalSection);
+			if (!::TryEnterCriticalSection(section)) {
+				line.unread = true;
+				return line;
+			}
+			if (const auto dialogue = a_topics->lastSelectedDialogue) {
+				const auto node = dialogue->currentResponse;
+				if (const auto response = node ? node->item : nullptr) {
+					std::uint32_t number = 0;
+					std::uint32_t at = 0;
+					for (const auto one : dialogue->responses) {
+						if (++number > MAX_RESPONSES) {
+							break;
+						}
+						if (one == response) {
+							at = number;
+							break;
+						}
+					}
+					const auto text = response->text.c_str();
+					line.text = text ? text : "";
+					line.response = ResponseOf(*response, dialogue->parentTopicInfo, at);
+					line.at = TalkRules::MenuWatch::At{ dialogue, node, line.response.info, at == 1 };
+				}
+			}
+			::LeaveCriticalSection(section);
+			return line;
+		}
+
 		void SayEnd(const SendFn& a_send)
 		{
 			if (openLine.seq == 0) {
@@ -572,7 +628,7 @@ namespace Conversations
 			openLine = {};
 		}
 
-		void SayNpcLine(RE::Actor* a_actor, const std::string& a_text, const SendFn& a_send, Clock::time_point a_now)
+		void SayNpcLine(RE::Actor* a_actor, const std::string& a_text, const std::optional<Response>& a_found, const SendFn& a_send, Clock::time_point a_now)
 		{
 			Line line;
 			line.kind = Line::kSay;
@@ -581,11 +637,11 @@ namespace Conversations
 			line.seq = ++seq;
 			line.name = NameOfRef(a_actor);
 			line.text = a_text;
-			if (const auto found = FindResponse(a_actor, a_text)) {
-				line.info = found->info;
-				line.response = found->number;
-				if (!found->descriptor) {
-					line.voice = TalkRules::VoiceBase(found->voice).value_or(std::string{});
+			if (a_found) {
+				line.info = a_found->info;
+				line.response = a_found->number;
+				if (!a_found->descriptor) {
+					line.voice = TalkRules::VoiceBase(a_found->voice).value_or(std::string{});
 				}
 			}
 			a_send(Protocol::Encode(line));
@@ -629,6 +685,7 @@ namespace Conversations
 		void TurnWatch(std::uint32_t a_who, Clock::time_point a_now)
 		{
 			watched = a_who;
+			menuWatch.Clear();
 			const auto actor = ActorOf(a_who);
 			if (!actor) {
 				watch.Clear();
@@ -778,9 +835,28 @@ namespace Conversations
 			if (!actor) {
 				return;  // a talking activator, a thing: no process, no subtitle to read (docs/DESIGN.md, "Not yet")
 			}
+			// In the talk its lines are the menu's (MenuLineOf); its subtitle only outside one (a goodbye after the menu shut).
+			const auto line = MenuLineOf(topics, actor, open && partnerId == who);
 			const auto text = SubtitleOf(actor);
-			if (watch.Read(text, a_now, Talking(actor))) {
-				SayNpcLine(actor, text, a_send, a_now);
+			const bool talking = Talking(actor);  // after the line: MenuWatch::Read
+			if (line.inTalk) {
+				watch.Hold(text, talking);
+				const auto begun = begins.Of(who, a_now, BEGUN_FOR_END);  // its last, whenever it began
+				if (line.unread) {
+					menuWatch.Unread(talking);
+				} else if (menuWatch.Read(line.at, talking, begun ? begun->info : 0) && !SubtitleTime::Blank(line.text)) {
+					++menuLines;
+					SayNpcLine(actor, line.text, line.response, a_send, a_now);
+				}
+			} else {
+				(void)menuWatch.Read(std::nullopt, talking, 0);  // no talk's line
+				if (watch.Read(text, a_now, talking)) {
+					SayNpcLine(actor, text, FindResponse(actor, text), a_send, a_now);
+				}
+			}
+			if (static bool told = false; menuWatch.Missed() > 0 && !told) {
+				told = true;
+				logs::warn("Talk: a line {:08X} said in our talk was not sent (info {:08X}); counted after this (missedLines=)", who, line.response.info);
 			}
 		}
 
@@ -1347,12 +1423,17 @@ namespace Conversations
 		{
 			const auto     manager = RE::SubtitleManager::GetSingleton();
 			std::size_t    listed = 0;
+			std::uint32_t  newest = 0;  // the words the engine put up last, whoever says them: a lane sets a line heard against them
 			if (manager) {
 				RE::BSSpinLockGuard guard{ manager->lock };
 				listed = manager->subtitles.size();
+				if (listed > 0) {
+					const auto text = manager->subtitles.back().subtitle.c_str();
+					newest = text ? Hash(text) : 0;
+				}
 			}
-			return std::format("general={} dialogue={} manager={} listed={} ours={} off={} drops={}", GeneralSubtitles() ? 1 : 0, DialogueSubtitles() ? 1 : 0,
-				manager ? 1 : 0, listed, up.size(), subtitlesOff ? 1 : 0, subtitleDrops);
+			return std::format("general={} dialogue={} manager={} listed={} ours={} off={} drops={} newest={:08X}", GeneralSubtitles() ? 1 : 0, DialogueSubtitles() ? 1 : 0,
+				manager ? 1 : 0, listed, up.size(), subtitlesOff ? 1 : 0, subtitleDrops, newest);
 		}
 
 		std::string Describe()
@@ -1367,13 +1448,14 @@ namespace Conversations
 				"installed={} us={} menu={} partner={:08X} current={:08X} lingering={:08X} granted={} busy={} holder={} started={} said={} playerLines={} ends={} "
 				"talks={} lastSaid={:08X} heard={} subtitled={} noticed={} dropped={} voiced={} missing={} unplayed={} silent={} far={} noSpeaker={} repeats={} "
 				"tooMany={} busyRefused={} busyClosed={} sounds={} cutLong={} cutCrowded={} cutEnded={} subUp={} subsOff={} lastHeard={:08X} lastFrom={} audio={} "
-				"offmain={} events={} eventsDropped={} lastPicked={:08X} heardTalker={} lastHeardTalker={:08X} primed={} endsOther={} topicUnlisted={} topicBusy={} noSpeakerMenu={} noSpeakerShut={} selfSaid={} selfOther={}",
+				"offmain={} events={} eventsDropped={} lastPicked={:08X} heardTalker={} lastHeardTalker={:08X} primed={} endsOther={} topicUnlisted={} topicBusy={} noSpeakerMenu={} noSpeakerShut={} selfSaid={} selfOther={} missedLines={} allSent={}",
 				installed ? 1 : 0, ourId, DialogueOpen() ? 1 : 0, partner ? partner->GetFormID() : 0, claimer.Current(), claimer.Lingering(), claimer.Granted() ? 1 : 0,
 				claimer.Busy() ? 1 : 0, claimer.Holder(), startedByPlayer ? 1 : 0, counts.said, counts.playerLines, counts.ends, counts.talks, lastSaid, counts.heard,
 				counts.subtitled, counts.noticed, counts.dropped, counts.voiced, counts.missing, counts.unplayed, counts.silent, counts.farAway, counts.noSpeaker,
 				counts.repeats, counts.tooMany, counts.busyRefused, counts.busyClosed, sounds.Kept(), counts.cutLong, counts.cutCrowded, counts.cutEnded, up.size(),
 				subtitlesOff ? 1 : 0, lastHeard, lastFrom, AudioOn() ? 1 : 0, MainThread::OffThread(), eventsSeen.load(), dropped, lastPicked, counts.heardTalker, lastHeardTalker,
-				counts.primed, counts.endsOther, counts.topicUnlisted, counts.topicBusy, counts.menuNoSpeaker, counts.noSpeakerShut, lineCounts.selfSaid, counts.selfOther);
+				counts.primed, counts.endsOther, counts.topicUnlisted, counts.topicBusy, counts.menuNoSpeaker, counts.noSpeakerShut, lineCounts.selfSaid, counts.selfOther, menuWatch.Missed(),
+				menuLines > 0 && menuWatch.Missed() == 0 ? 1 : 0);
 		}
 	}
 
@@ -1399,6 +1481,9 @@ namespace Conversations
 		ourId = a_playerId;
 		claimer.Clear();  // a talk under way is said again on the next tick
 		watch.Clear();
+		if (wasOpen && watched != 0) {
+			menuWatch.SkipSaid();
+		}
 		watched = 0;  // the watch turns again next tick, primed: the line up now is not sent again (TurnWatch)
 		openLine = {};
 		hearing.Clear();
@@ -1565,11 +1650,13 @@ namespace Conversations
 		EndEverything();
 		openLine = {};
 		watch.Clear();
+		menuWatch.Clear();
 	}
 
 	void AfterLoad()
 	{
 		watch.Clear();
+		menuWatch.Clear();
 		watched = 0;
 		wasOpen = false;
 		openLine = {};
@@ -1587,6 +1674,7 @@ namespace Conversations
 		claimer.Clear();
 		noSpeakerMenu.Clear();
 		watch.Clear();
+		menuWatch.Clear();
 		watched = 0;
 		openLine = {};
 		begins.Clear();

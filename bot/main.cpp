@@ -48,6 +48,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <numbers>
 #include <optional>
 #include <random>
@@ -300,6 +301,7 @@ int main(int argc, char* argv[])
 	std::size_t                      nextAction = 0;
 	bool                             sneaking = false, sprinting = false, drawn = false, swimming = false, under = false;
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
+	std::map<std::uint32_t, std::string> heardLines;    // each NPC's lines heard, their texts' hashes
 	std::uint32_t                    heardWeather = 0;  // the session's weather last heard
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
@@ -745,6 +747,23 @@ int main(int argc, char* argv[])
 								clock->weather = msg->weather;
 								nextClock = now;
 							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteLine:
+						// The lines of an NPC another player talks with, by their texts' hashes (as the game's dev command `talk` says
+						// them), all of them so far in the order they came: a line missed, said twice or out of turn shows.
+						if (const auto msg = Protocol::DecodeLine(data); msg && msg->kind == Protocol::Line::kSay && msg->speakerKind != Protocol::Line::kNear) {
+							std::uint32_t hash = 2166136261u;
+							for (const unsigned char c : msg->text) {
+								hash = (hash ^ c) * 16777619u;
+							}
+							if (msg->speakerKind == Protocol::Line::kTalker) {
+								std::cout << std::format("heard player {} pick {:08X}", msg->playerId, hash) << std::endl;
+								break;
+							}
+							auto& lines = heardLines[msg->speaker];
+							lines += std::format(" {:08X}", hash);
+							std::cout << std::format("heard {:08X} say {}:{}", msg->speaker, lines.size() / 9, lines) << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kRemoteTraps:
