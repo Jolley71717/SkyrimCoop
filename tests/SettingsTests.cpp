@@ -41,6 +41,7 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 		"sLogLevel = debug\n"
 		"bRunInBackground = false\n"
 		"bShareMap = false\n"
+		"bShareBodyShapes = false\n"
 		"iFollowKey = 34\n"
 		"bDevChannel = true\n"
 		"iKeyMenu = 0\n"
@@ -64,6 +65,8 @@ TEST("settings: every key is read, with comments, blank lines and either line en
 	CHECK(values.menuKey == 0);
 	CHECK(Settings::Parse("").runInBackground);  // on unless the player turns it off
 	CHECK(!values.shareMap);
+	CHECK(!values.shareBodyShapes);
+	CHECK(Settings::Parse("").shareBodyShapes);
 	CHECK(values.followKey == 34u);
 	CHECK(Settings::Parse("").followKey == 0x41u);  // F7
 	CHECK(Settings::Parse("iFollowKey = 0").followKey == 0u);

@@ -47,6 +47,9 @@ namespace Settings
 		// Map markers a friend discovers in the session go on our map, ready for fast travel, and ours go on theirs
 		// (src/game/MapShare.h). Off: neither.
 		bool shareMap = true;
+		// The shapes a player gave body and clothes with a tool like BodySlide (src/game/WornShapes.h): ours sent to friends who
+		// have the same meshes, theirs shown. Off: neither.
+		bool shareBodyShapes = true;
 		// Trigger areas a friend walks into are set off in our game too, and ours in theirs (src/game/TriggerRules.h).
 		// Off until tested in a game: each game's triggers are its own player's, as before.
 		bool shareTriggers = false;
@@ -155,6 +158,9 @@ namespace Settings
 		}
 		if (const auto share = IniFile::GetValue(a_text, "bShareMap")) {
 			values.shareMap = detail::ParseBool(*share, values.shareMap);
+		}
+		if (const auto share = IniFile::GetValue(a_text, "bShareBodyShapes")) {
+			values.shareBodyShapes = detail::ParseBool(*share, values.shareBodyShapes);
 		}
 		if (const auto share = IniFile::GetValue(a_text, "bShareTriggers")) {
 			values.shareTriggers = detail::ParseBool(*share, values.shareTriggers);

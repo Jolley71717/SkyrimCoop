@@ -917,6 +917,13 @@ namespace RaceMenu
 		return Dye(a_actor, mine);
 	}
 
+	void Reshape(RE::Actor* a_actor)
+	{
+		if (body && a_actor && !a_actor->IsPlayerRef()) {
+			body->Rebuild(a_actor, false);
+		}
+	}
+
 	std::optional<std::vector<ModLooks::Bone>> ReadBones(RE::Actor* a_actor)
 	{
 		return bones && a_actor ? std::optional{ ReadAllBones(a_actor) } : std::nullopt;

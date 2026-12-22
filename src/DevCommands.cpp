@@ -57,6 +57,7 @@
 #include "game/Water.h"
 #include "game/WorldClock.h"
 #include "game/WorldObjects.h"
+#include "game/WornShapes.h"
 #include "net/Session.h"
 #include "steam/Steam.h"
 #include "steam/SteamProbe.h"
@@ -299,7 +300,7 @@ namespace DevCommands
 		// modlooks: what looks mods keep of our player and of each stand-in here (RaceMenu::Describe).
 		std::string ModLooksCommand(std::string_view)
 		{
-			return RaceMenu::Describe() + " | " + HeadShape::Describe() + RemotePlayers::DescribeHeads();
+			return RaceMenu::Describe() + " | " + HeadShape::Describe() + RemotePlayers::DescribeHeads() + " | " + WornShapes::Describe();
 		}
 
 		std::string Npcs(std::string_view a_args)

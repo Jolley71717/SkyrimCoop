@@ -47,6 +47,7 @@
 #include "game/Water.h"
 #include "game/WorldClock.h"
 #include "game/WorldObjects.h"
+#include "game/WornShapes.h"
 #include "net/FormsCommand.h"
 #include "net/Identity.h"
 #include "net/LaunchArgs.h"
@@ -145,6 +146,7 @@ namespace Session
 				settle.Reset();
 			}
 			modLooksOut.Clear();
+			WornShapes::Forget();
 		}
 
 		// Our player's looks from mods, as read now: a kind that changed and holds still goes into the outbox.
@@ -197,6 +199,7 @@ namespace Session
 				}
 				put(Protocol::ModLookKind::kDyes, ModLooks::EncodeDyes(*read));
 			}
+			put(Protocol::ModLookKind::kShapes, BodyShapes::EncodePrints(WornShapes::Ours()));
 		}
 
 		void Reset()
@@ -763,6 +766,9 @@ namespace Session
 						Face::Sent(*face);  // which says it in the log
 					}
 				}
+			}
+			for (auto& out : WornShapes::TakeOut()) {
+				modLooksOut.Put(out.player, out.kind, std::move(out.bytes));
 			}
 			while (!modLooksOut.Empty() && modLooksPace.Take(a_now)) {
 				Send(Protocol::Encode(*modLooksOut.Next()), true);

@@ -61,6 +61,10 @@ namespace RaceMenu
 	// again, since a piece may come on later than its dyes. True: a piece's dyes changed, which only a body built again shows.
 	bool ShowDyes(RE::Actor* a_actor, const std::vector<ModLooks::Dye>& a_dyes);
 
+	// The bodies and clothes of a stand-in made with its sliders again, from what RaceMenu keeps of them unshaped (WornShapes
+	// changed that).
+	void Reshape(RE::Actor* a_actor);
+
 	// Before a stand-in goes: RaceMenu keeps nothing of it.
 	void Forget(RE::Actor* a_actor);
 

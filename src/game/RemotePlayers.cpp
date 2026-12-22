@@ -39,6 +39,7 @@
 #include "game/ThroughSave.h"
 #include "game/VtableHook.h"
 #include "game/Water.h"
+#include "game/WornShapes.h"
 
 #include <array>
 #include <cmath>
@@ -281,6 +282,7 @@ namespace RemotePlayers
 			std::optional<std::vector<ModLooks::Skin>>                skins;
 			bool                                                      skinsShown = false;
 			std::vector<ModLooks::Dye>                                dyes;
+			std::vector<BodyShapes::Print>                            shapes;
 			std::uint32_t                                             slidersAgain = 0;
 			Clock::time_point                                         modLooksAt{};
 			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
@@ -2231,6 +2233,7 @@ namespace RemotePlayers
 				ActorEngine::Forget(actor.get());
 				a_remote.body = {};
 				RaceMenu::Forget(actor.get());
+				WornShapes::Gone(actor.get());
 				SendOut(actor.get(), a_remote.placedAt);
 				logs::info("Players: player {}'s stand-in {:08X} taken away ({})", a_id, a_remote.standInId, a_why);
 			} else {
@@ -3029,6 +3032,21 @@ namespace RemotePlayers
 				remote.modLooksAt = {};
 			}
 			break;
+		case Protocol::ModLookKind::kShapes:
+			if (auto shapes = BodyShapes::DecodePrints(*whole)) {
+				remote.shapes = std::move(*shapes);
+			}
+			break;
+		case Protocol::ModLookKind::kShapeWanted:
+			if (const auto wanted = BodyShapes::DecodeWanted(*whole)) {
+				WornShapes::Asked(a_part.player, *wanted);
+			}
+			break;
+		case Protocol::ModLookKind::kShapePlaces:
+			if (auto places = BodyShapes::DecodePlaces(*whole)) {
+				WornShapes::Came(a_part.player, std::move(*places));
+			}
+			break;
 		}
 	}
 
@@ -3145,6 +3163,7 @@ namespace RemotePlayers
 				KeepInCell(id, actor.get());
 			}
 			ModLooksStep(id, remote, actor.get(), now);
+			WornShapes::Step(id, actor.get(), remote.shapes);
 			if (!remote.dressed) {
 				Dress(id, remote, actor.get());
 			} else if (now >= remote.nextCheck && actor->Is3DLoaded()) {

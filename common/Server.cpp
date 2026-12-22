@@ -42,6 +42,10 @@ namespace
 	// A connection, known by the transport it came in on and that transport's id for it.
 	using PeerKey = std::pair<std::size_t, PeerId>;
 
+	// The most bytes of what games pass to one another (ModLooks::PassedOn) that wait for one of them: past it a shape is not
+	// passed on, and asked for again later. A friend with many large pieces of clothing has a few MB.
+	constexpr std::size_t MAX_PASSED_ON = 32 * 1024 * 1024;
+
 	struct Peer
 	{
 		Clock::time_point connectedAt;
@@ -1464,6 +1468,14 @@ void Server::Run()
 					break;
 				}
 				auto whole = in.Add(*part);
+				if (ModLooks::PassedOn(part->kind)) {
+					// To the one game it is for, and not kept: gone once sent.
+					const auto to = std::ranges::find_if(peers, [&](const auto& a_other) { return a_other.second.joined && a_other.second.playerId == part->player; });
+					if (whole && ModLooks::Valid(part->kind, *whole) && to != peers.end() && to->first != a_key && to->second.modLooksOut.Waiting() + whole->size() <= MAX_PASSED_ON) {
+						to->second.modLooksOut.Put(a_peer.playerId, part->kind, std::make_shared<const ModLooks::Bytes>(std::move(*whole)));
+					}
+					break;
+				}
 				if (!whole || !ModLooks::Valid(part->kind, *whole) || (a_peer.modLooks[kind] && *a_peer.modLooks[kind] == *whole)) {
 					break;
 				}

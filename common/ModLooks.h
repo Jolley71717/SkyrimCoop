@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BodyShapes.h"
 #include "Protocol.h"
 
 #include <algorithm>
@@ -760,6 +761,9 @@ namespace ModLooks
 
 	// ---- any kind -------------------------------------------------------------------
 
+	// Whether a kind goes from one game to another and is kept by none (the rest: to everyone, the newest kept).
+	[[nodiscard]] constexpr bool PassedOn(Kind a_kind) { return a_kind == Kind::kShapeWanted || a_kind == Kind::kShapePlaces; }
+
 	// The most bytes a kind's run may hold (0: no such kind).
 	[[nodiscard]] constexpr std::size_t MaxSize(Kind a_kind)
 	{
@@ -776,6 +780,12 @@ namespace ModLooks
 			return 2 + MAX_SKINS * (4 + MAX_DRAWN_SIZE);
 		case Kind::kDyes:
 			return 1 + MAX_DYES * (8 + 1 + std::size_t{ DYE_TEXTURES } * DYE_LAYERS * (1 + 4 + 4 + 1 + MAX_BLEND_NAME + 1 + Protocol::MAX_TEXTURE_PATH));
+		case Kind::kShapes:
+			return 2 + BodyShapes::MAX_PRINTS * (3 * 8 + 2);
+		case Kind::kShapeWanted:
+			return BodyShapes::WANTED_SIZE;
+		case Kind::kShapePlaces:
+			return BodyShapes::MAX_PLACES_SIZE;
 		}
 		return 0;
 	}
@@ -797,6 +807,12 @@ namespace ModLooks
 			return DecodeSkins(a_bytes).has_value();
 		case Kind::kDyes:
 			return DecodeDyes(a_bytes).has_value();
+		case Kind::kShapes:
+			return BodyShapes::DecodePrints(a_bytes).has_value();
+		case Kind::kShapeWanted:
+			return BodyShapes::DecodeWanted(a_bytes).has_value();
+		case Kind::kShapePlaces:
+			return BodyShapes::DecodePlaces(a_bytes).has_value();
 		}
 		return false;
 	}
@@ -855,26 +871,40 @@ namespace ModLooks
 	// ---- parts still to send --------------------------------------------------------
 
 	// What one connection is still to be sent: the lower kind first, whoever's it is, so a friend's body is not held up by
-	// another's bigger things. A newer run of the same player and kind takes the place of one not finished.
+	// another's bigger things. A newer run of the same player and kind takes the place of one not finished;
+	// those passed on (PassedOn) go one after the other instead, each whole.
 	class Outbox
 	{
 	public:
 		void Put(std::uint32_t a_player, Kind a_kind, Shared a_bytes)
 		{
 			if (a_bytes) {
-				runs[{ a_kind, a_player }] = { std::move(a_bytes), 0 };
+				const bool passed = PassedOn(a_kind);
+				waiting += passed ? a_bytes->size() : 0;
+				runs[{ a_kind, passed ? ++last : 0, a_player }] = { std::move(a_bytes), 0 };
 			}
 		}
 
 		// The player left: nothing more of theirs goes.
 		void Forget(std::uint32_t a_player)
 		{
-			std::erase_if(runs, [&](const auto& a_run) { return a_run.first.second == a_player; });
+			std::erase_if(runs, [&](const auto& a_run) {
+				const bool gone = std::get<2>(a_run.first) == a_player;
+				waiting -= gone && PassedOn(std::get<0>(a_run.first)) ? a_run.second.bytes->size() : 0;
+				return gone;
+			});
 		}
 
-		void Clear() { runs.clear(); }
+		void Clear()
+		{
+			runs.clear();
+			waiting = 0;
+		}
 
 		[[nodiscard]] bool Empty() const { return runs.empty(); }
+
+		// The bytes of the runs passed on that are not all sent.
+		[[nodiscard]] std::size_t Waiting() const { return waiting; }
 
 		std::optional<Protocol::ModLookPart> Next()
 		{
@@ -888,12 +918,13 @@ namespace ModLooks
 			const auto length = (std::min)(bytes->size() - first, Protocol::MAX_MOD_LOOK_PART);
 
 			Protocol::ModLookPart part;
-			part.player = it->first.second;
-			part.kind = it->first.first;
+			part.player = std::get<2>(it->first);
+			part.kind = std::get<0>(it->first);
 			part.index = static_cast<std::uint16_t>(index);
 			part.count = static_cast<std::uint16_t>(parts);
 			part.bytes.assign(bytes->begin() + static_cast<std::ptrdiff_t>(first), bytes->begin() + static_cast<std::ptrdiff_t>(first + length));
 			if (++index >= parts) {
+				waiting -= PassedOn(part.kind) ? bytes->size() : 0;
 				runs.erase(it);
 			}
 			return part;
@@ -905,7 +936,9 @@ namespace ModLooks
 			Shared      bytes;
 			std::size_t index = 0;
 		};
-		std::map<std::pair<Kind, std::uint32_t>, Run> runs;
+		std::map<std::tuple<Kind, std::uint64_t, std::uint32_t>, Run> runs;
+		std::uint64_t                                                 last = 0;
+		std::size_t                                                   waiting = 0;
 	};
 
 	// ---- when ours goes -------------------------------------------------------------
