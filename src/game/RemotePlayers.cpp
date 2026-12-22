@@ -278,6 +278,8 @@ namespace RemotePlayers
 			bool                                                      headShown = false;
 			std::optional<std::vector<ModLooks::Bone>>                bones;
 			bool                                                      bonesShown = false;
+			std::optional<std::vector<ModLooks::Skin>>                skins;
+			bool                                                      skinsShown = false;
 			std::uint32_t                                             slidersAgain = 0;
 			Clock::time_point                                         modLooksAt{};
 			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
@@ -2257,7 +2259,7 @@ namespace RemotePlayers
 			a_remote.watch = {};
 			a_remote.equipNudge.Reset();
 			a_remote.drawnWatch.Reset();
-			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = a_remote.bonesShown = false;
+			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = a_remote.bonesShown = a_remote.skinsShown = false;
 			a_remote.placeAfter = Clock::now() + RESPAWN_AFTER;
 		}
 
@@ -2508,6 +2510,15 @@ namespace RemotePlayers
 				a_remote.bonesShown = true;
 				if (RaceMenu::ShowBones(a_actor, *a_remote.bones)) {
 					logs::info("RaceMenu: player {}'s stand-in {:08X} given their {} changes of bones", a_id, a_remote.standInId, a_remote.bones->size());
+				}
+			}
+			if (a_remote.skins && !a_remote.skinsShown) {
+				a_remote.skinsShown = true;
+				if (const auto again = RaceMenu::ShowSkins(a_actor, *a_remote.skins)) {
+					logs::info("RaceMenu: player {}'s stand-in {:08X} given what their skin is drawn with, on {} sets of slots", a_id, a_remote.standInId, a_remote.skins->size());
+					if (*again) {
+						Face::Rebuild(a_actor);
+					}
 				}
 			}
 			// A head built from now on has it (the hook on the game's head building); one it has already is given it here.
@@ -2998,6 +3009,14 @@ namespace RemotePlayers
 				remote.modLooksAt = {};
 			}
 			break;
+		case Protocol::ModLookKind::kSkin:
+			if (auto skins = ModLooks::DecodeSkins(*whole)) {
+				logs::info("RaceMenu: player {}'s skin is drawn with something else on {} sets of slots", a_part.player, skins->size());
+				remote.skins = std::move(*skins);
+				remote.skinsShown = false;
+				remote.modLooksAt = {};
+			}
+			break;
 		}
 	}
 
@@ -3207,7 +3226,7 @@ namespace RemotePlayers
 			remote.faceShown = 0;
 			remote.faceTried = 0;
 			remote.watch = {};
-			remote.slidersShown = remote.overlaysShown = remote.headShown = remote.bonesShown = false;
+			remote.slidersShown = remote.overlaysShown = remote.headShown = remote.bonesShown = remote.skinsShown = false;
 			remote.dressed = false;
 			remote.shown = {};
 			remote.buffer.Clear();  // the states before the load are of another moment

@@ -172,6 +172,17 @@ namespace RaceMenu
 			virtual void Slot24() = 0;
 			virtual void Slot25() = 0;
 			virtual void RemoveNodes(RE::TESObjectREFR* a_ref) = 0;  // 26: every node's of that actor
+			virtual void Slot27() = 0;
+			virtual void Slot28() = 0;
+			virtual void AddOnSkin(RE::TESObjectREFR* a_ref, bool a_female, bool a_first, std::uint32_t a_slots, std::uint16_t a_key, std::uint8_t a_index, Value& a_value) = 0;    // 29
+			virtual bool GetOnSkin(RE::TESObjectREFR* a_ref, bool a_female, bool a_first, std::uint32_t a_slots, std::uint16_t a_key, std::uint8_t a_index, Reader& a_reader) = 0;  // 30
+			virtual void Slot31() = 0;
+			virtual void ApplySkins(RE::TESObjectREFR* a_ref, bool a_now) = 0;  // 32
+			virtual void Slot33() = 0;
+			virtual void Slot34() = 0;
+			virtual void Slot35() = 0;
+			virtual void Slot36() = 0;
+			virtual void RemoveSkins(RE::TESObjectREFR* a_ref) = 0;  // 37: all of that actor
 		};
 
 		// What an override is of.
@@ -181,6 +192,9 @@ namespace RaceMenu
 			kGlowStrength = 1,
 			kGloss = 2,
 			kSpecular = 3,
+			kSoft = 4,
+			kRim = 5,
+			kSet = 6,  // a texture set of the game's data, all its textures at once
 			kTint = 7,
 			kAlpha = 8,
 			kTexture = 9,  // of the index given; every other key's index is ANY
@@ -208,6 +222,7 @@ namespace RaceMenu
 			std::optional<std::vector<ModLooks::Slider>>  sliders;
 			std::optional<std::vector<ModLooks::Overlay>> overlays;
 			std::optional<std::vector<ModLooks::Bone>>    bones;
+			std::optional<std::vector<ModLooks::Skin>>    skins;
 		};
 		std::map<RE::FormID, Given> given;
 
@@ -245,9 +260,11 @@ namespace RaceMenu
 			void Int(std::int32_t a_value) override { number = a_value; }
 			void Float(float a_value) override { real = a_value; }
 			void String(const char* a_value) override { text = a_value ? a_value : ""; }
+			void Set(const RE::BGSTextureSet* a_value) override { set = a_value; }
 			std::optional<std::int32_t> number;
 			std::optional<float>        real;
 			std::string                 text;
+			const RE::BGSTextureSet*    set = nullptr;
 		};
 
 		struct Put : Overrides::Value
@@ -283,6 +300,100 @@ namespace RaceMenu
 			return stream.good();
 		}
 
+		// What is set of a shape, from what a_get(key, index) finds of it.
+		template <class Get>
+		void TakeDrawn(ModLooks::Drawn& a_into, const Get& a_get)
+		{
+			using D = ModLooks::Drawn;
+			const auto colour = [&](Key a_key, std::uint32_t& a_value, std::uint8_t a_bit) {
+				if (const auto got = a_get(a_key, ANY); got.number) {
+					a_value = static_cast<std::uint32_t>(*got.number);
+					a_into.has |= a_bit;
+				}
+			};
+			const auto number = [&](Key a_key, float& a_value, std::uint8_t a_bit, float a_most) {
+				if (const auto got = a_get(a_key, ANY); got.real && std::isfinite(*got.real)) {
+					a_value = std::clamp(*got.real, 0.0f, a_most);
+					a_into.has |= a_bit;
+				}
+			};
+			colour(kGlow, a_into.glow, D::kGlow);
+			number(kGlowStrength, a_into.glowStrength, D::kGlowStrength, ModLooks::MAX_DRAWN_VALUE);
+			number(kGloss, a_into.gloss, D::kGloss, ModLooks::MAX_DRAWN_VALUE);
+			number(kSpecular, a_into.specular, D::kSpecular, ModLooks::MAX_DRAWN_VALUE);
+			colour(kTint, a_into.tint, D::kTint);
+			number(kAlpha, a_into.alpha, D::kAlpha, 1.0f);
+			number(kSoft, a_into.soft, D::kSoft, ModLooks::MAX_DRAWN_VALUE);
+			number(kRim, a_into.rim, D::kRim, ModLooks::MAX_DRAWN_VALUE);
+			const auto set = a_get(kSet, ANY).set;
+			for (std::uint8_t index = 0; index < ModLooks::DRAWN_TEXTURES; ++index) {
+				auto path = FaceRules::TexturePath(a_get(kTexture, index).text);
+				if (path.empty() && set && index < std::size(set->textures)) {
+					path = FaceRules::TexturePath(set->textures[index].textureName.c_str());
+				}
+				if (Protocol::TexturePathOk(path)) {
+					a_into.textures.push_back({ index, std::move(path) });
+				}
+			}
+		}
+
+		// The same given with a_put(key, index, value), without the textures that are not here.
+		template <class To>
+		void PutDrawn(const ModLooks::Drawn& a_drawn, const To& a_put)
+		{
+			using D = ModLooks::Drawn;
+			const auto one = [&](std::uint8_t a_bit, Key a_key, auto a_value) {
+				if (a_drawn.has & a_bit) {
+					a_put(a_key, ANY, Put{ a_value });
+				}
+			};
+			for (const auto& texture : a_drawn.textures) {
+				if (HasTexture(texture.path)) {
+					a_put(kTexture, texture.index, Put{ texture.path });
+				}
+			}
+			one(D::kGlow, kGlow, a_drawn.glow);
+			one(D::kGlowStrength, kGlowStrength, a_drawn.glowStrength);
+			one(D::kGloss, kGloss, a_drawn.gloss);
+			one(D::kSpecular, kSpecular, a_drawn.specular);
+			one(D::kTint, kTint, a_drawn.tint);
+			one(D::kAlpha, kAlpha, a_drawn.alpha);
+			one(D::kSoft, kSoft, a_drawn.soft);
+			one(D::kRim, kRim, a_drawn.rim);
+		}
+
+		// The sets of slots an actor's skin may be kept by: RaceMenu lists none, so these are asked for one by one. A piece's skin
+		// is found by the slots that the piece and its part both have; scripts name mostly a single slot.
+		std::vector<std::uint32_t> SkinSlots(RE::Actor* a_actor)
+		{
+			std::vector<std::uint32_t> slots;
+			for (std::uint32_t slot = 0; slot < 32; ++slot) {
+				slots.push_back(1u << slot);
+			}
+			if (const auto& biped = a_actor->GetBiped(false)) {
+				for (const auto& object : biped->objects) {
+					const auto armour = object.item ? object.item->As<RE::TESObjectARMO>() : nullptr;
+					if (armour && object.addon) {
+						slots.push_back(armour->GetSlotMask().underlying() & object.addon->GetSlotMask().underlying());
+					}
+				}
+			}
+			std::ranges::sort(slots);
+			const auto twice = std::ranges::unique(slots);
+			slots.erase(twice.begin(), twice.end());
+			std::erase(slots, 0u);
+			return slots;
+		}
+
+		void Give(RE::Actor* a_actor, const std::vector<ModLooks::Skin>& a_skins)
+		{
+			const bool female = Female(a_actor);
+			overrides->RemoveSkins(a_actor);
+			for (const auto& skin : a_skins) {
+				PutDrawn(skin, [&](Key a_key, std::uint8_t a_index, Put a_value) { overrides->AddOnSkin(a_actor, female, false, skin.slots, a_key, a_index, a_value); });
+			}
+		}
+
 		// The shapes made (or asked for), and what they are drawn with. How many pictures went on.
 		std::size_t Give(RE::Actor* a_actor, const std::vector<ModLooks::Overlay>& a_overlays)
 		{
@@ -294,30 +405,7 @@ namespace RaceMenu
 				if (node.empty() || !HasTexture(overlay.textures.front().path)) {
 					continue;
 				}
-				const auto put = [&](Key a_key, std::uint8_t a_index, Put a_value) { overrides->AddOnNode(a_actor, female, node.c_str(), a_key, a_index, a_value); };
-				for (const auto& texture : overlay.textures) {
-					if (texture.index == 0 || HasTexture(texture.path)) {
-						put(kTexture, texture.index, Put{ texture.path });
-					}
-				}
-				if (overlay.has & ModLooks::Overlay::kGlow) {
-					put(kGlow, ANY, Put{ overlay.glow });
-				}
-				if (overlay.has & ModLooks::Overlay::kGlowStrength) {
-					put(kGlowStrength, ANY, Put{ overlay.glowStrength });
-				}
-				if (overlay.has & ModLooks::Overlay::kGloss) {
-					put(kGloss, ANY, Put{ overlay.gloss });
-				}
-				if (overlay.has & ModLooks::Overlay::kSpecular) {
-					put(kSpecular, ANY, Put{ overlay.specular });
-				}
-				if (overlay.has & ModLooks::Overlay::kTint) {
-					put(kTint, ANY, Put{ overlay.tint });
-				}
-				if (overlay.has & ModLooks::Overlay::kAlpha) {
-					put(kAlpha, ANY, Put{ overlay.alpha });
-				}
+				PutDrawn(overlay, [&](Key a_key, std::uint8_t a_index, Put a_value) { overrides->AddOnNode(a_actor, female, node.c_str(), a_key, a_index, a_value); });
 				++on;
 			}
 			if (on > 0) {
@@ -413,6 +501,9 @@ namespace RaceMenu
 			if (a_given.overlays) {
 				overrides->RemoveNodes(a_actor);
 				overlays->Erase(a_actor, true);
+			}
+			if (a_given.skins) {
+				overrides->RemoveSkins(a_actor);
 			}
 			if (a_given.bones) {
 				Remove(a_actor, *a_given.bones);
@@ -515,37 +606,17 @@ namespace RaceMenu
 						}
 						return got;
 					};
-					const auto picture = node.empty() ? std::string{} : FaceRules::TexturePath(get(kTexture, 0).text);
-					if (picture.empty() || picture.ends_with(EMPTY_PICTURE)) {
+					if (node.empty()) {
 						continue;
 					}
-					ModLooks::Overlay overlay{ .place = place, .slot = static_cast<std::uint8_t>(slot), .magic = magic };
-					const auto        colour = [&](Key a_key, std::uint32_t& a_into, std::uint8_t a_bit) {
-						if (const auto got = get(a_key, ANY); got.number) {
-							a_into = static_cast<std::uint32_t>(*got.number);
-							overlay.has |= a_bit;
-						}
-					};
-					const auto number = [&](Key a_key, float& a_into, std::uint8_t a_bit, float a_most) {
-						if (const auto got = get(a_key, ANY); got.real && std::isfinite(*got.real)) {
-							a_into = std::clamp(*got.real, 0.0f, a_most);
-							overlay.has |= a_bit;
-						}
-					};
-					number(kAlpha, overlay.alpha, ModLooks::Overlay::kAlpha, 1.0f);
-					if ((overlay.has & ModLooks::Overlay::kAlpha) && overlay.alpha == 0.0f) {
-						continue;  // not to be seen
-					}
-					colour(kGlow, overlay.glow, ModLooks::Overlay::kGlow);
-					colour(kTint, overlay.tint, ModLooks::Overlay::kTint);
-					number(kGlowStrength, overlay.glowStrength, ModLooks::Overlay::kGlowStrength, ModLooks::MAX_OVERLAY_VALUE);
-					number(kGloss, overlay.gloss, ModLooks::Overlay::kGloss, ModLooks::MAX_OVERLAY_VALUE);
-					number(kSpecular, overlay.specular, ModLooks::Overlay::kSpecular, ModLooks::MAX_OVERLAY_VALUE);
-					overlay.textures.push_back({ 0, picture });
-					for (std::uint8_t index = 1; index < ModLooks::OVERLAY_TEXTURES; ++index) {
-						if (auto path = FaceRules::TexturePath(get(kTexture, index).text); Protocol::TexturePathOk(path)) {
-							overlay.textures.push_back({ index, std::move(path) });
-						}
+					ModLooks::Overlay overlay;
+					overlay.place = place;
+					overlay.slot = static_cast<std::uint8_t>(slot);
+					overlay.magic = magic;
+					TakeDrawn(overlay, get);
+					if (overlay.textures.empty() || overlay.textures.front().index != 0 || overlay.textures.front().path.ends_with(EMPTY_PICTURE) ||
+						((overlay.has & ModLooks::Drawn::kAlpha) && overlay.alpha == 0.0f)) {
+						continue;  // none there, or not to be seen
 					}
 					if (ModLooks::OverlayOk(overlay)) {
 						read.push_back(std::move(overlay));
@@ -555,7 +626,7 @@ namespace RaceMenu
 				}
 			}
 		}
-		std::ranges::sort(read, {}, ModLooks::PlaceOf);
+		std::ranges::sort(read, {}, [](const ModLooks::Overlay& a_overlay) { return ModLooks::PlaceOf(a_overlay); });
 		return read;
 	}
 
@@ -573,6 +644,52 @@ namespace RaceMenu
 		mine.actor = a_actor->GetHandle();
 		mine.overlays = a_overlays;
 		return on;
+	}
+
+	std::optional<std::vector<ModLooks::Skin>> ReadSkins(RE::Actor* a_actor, std::size_t& a_left)
+	{
+		a_left = 0;
+		if (!overrides || !a_actor) {
+			return std::nullopt;
+		}
+		const bool                  female = Female(a_actor);
+		std::vector<ModLooks::Skin> read;
+		for (const auto slots : SkinSlots(a_actor)) {
+			ModLooks::Skin skin;
+			skin.slots = slots;
+			TakeDrawn(skin, [&](Key a_key, std::uint8_t a_index) {
+				Got got;
+				if (!overrides->GetOnSkin(a_actor, female, false, slots, a_key, a_index, got)) {
+					got = {};
+				}
+				return got;
+			});
+			if (skin.has == 0 && skin.textures.empty()) {
+				continue;
+			}
+			if (ModLooks::SkinOk(skin)) {
+				read.push_back(std::move(skin));
+			} else {
+				++a_left;
+			}
+		}
+		return read;
+	}
+
+	std::optional<bool> ShowSkins(RE::Actor* a_actor, const std::vector<ModLooks::Skin>& a_skins)
+	{
+		if (!overrides || !a_actor || a_actor->IsPlayerRef()) {
+			return std::nullopt;
+		}
+		auto&      mine = given[a_actor->GetFormID()];
+		const bool less = mine.skins && !mine.skins->empty() && *mine.skins != a_skins;
+		Give(a_actor, a_skins);
+		mine.actor = a_actor->GetHandle();
+		mine.skins = a_skins;
+		if (!less && !a_skins.empty() && a_actor->Is3DLoaded()) {
+			overrides->ApplySkins(a_actor, false);
+		}
+		return less;
 	}
 
 	std::optional<std::vector<ModLooks::Bone>> ReadBones(RE::Actor* a_actor)
@@ -624,6 +741,9 @@ namespace RaceMenu
 			if (const auto still = ReadOverlays(actor.get(), unsendable)) {
 				left += still->size() + unsendable;
 			}
+			if (const auto still = ReadSkins(actor.get(), unsendable)) {
+				left += still->size() + unsendable;
+			}
 			if (const auto still = ReadBones(actor.get())) {
 				left += std::ranges::count_if(*still, [](const ModLooks::Bone& a_bone) { return !ModLooks::SameText(a_bone.maker, ModLooks::ARMOUR_MAKER); });
 			}
@@ -646,6 +766,9 @@ namespace RaceMenu
 				}
 				if (had.overlays) {
 					(void)Give(actor.get(), *had.overlays);
+				}
+				if (had.skins) {
+					Give(actor.get(), *had.skins);
 				}
 				if (had.bones) {
 					Give(actor.get(), *had.bones);  // its bones are as they were: RaceMenu only forgot why
@@ -680,6 +803,12 @@ namespace RaceMenu
 				for (std::size_t i = 0; i < read->size() && i < 8; ++i) {
 					const auto& overlay = (*read)[i];
 					out += std::format(" {}:{}={}", overlay.place, overlay.slot, overlay.textures.front().path);
+				}
+			}
+			if (const auto read = ReadSkins(a_actor, left)) {
+				out += std::format(" skins={}", read->size());
+				for (std::size_t i = 0; i < read->size() && i < 8; ++i) {
+					out += std::format(" {:08X}:{:02X}:{}", (*read)[i].slots, (*read)[i].has, (*read)[i].textures.empty() ? std::string{ "-" } : (*read)[i].textures.front().path);
 				}
 			}
 			if (const auto read = ReadBones(a_actor)) {

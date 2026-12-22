@@ -136,7 +136,14 @@ namespace
 	ModLooks::Overlay Tattoo(std::uint8_t a_place = 0, std::uint8_t a_slot = 0)
 	{
 		using O = ModLooks::Overlay;
-		return { .place = a_place, .slot = a_slot, .has = O::kTint | O::kAlpha, .tint = 0xFF112233, .alpha = 0.5f, .textures = { { 0, "actors\\ours\\mark.dds" } } };
+		O overlay;
+		overlay.place = a_place;
+		overlay.slot = a_slot;
+		overlay.has = O::kTint | O::kAlpha;
+		overlay.tint = 0xFF112233;
+		overlay.alpha = 0.5f;
+		overlay.textures = { { 0, "actors\\ours\\mark.dds" } };
+		return overlay;
 	}
 }
 
@@ -144,11 +151,13 @@ TEST("mod looks: overlays read back as written, all that was set of them and not
 {
 	auto full = Tattoo(1, 255);
 	full.magic = true;
-	full.has = ModLooks::Overlay::kAll;
+	full.has = 0xFF;
 	full.glow = 0x00FF8000;
 	full.glowStrength = 2.5f;
 	full.gloss = 30.0f;
 	full.specular = 1.5f;
+	full.soft = 0.25f;
+	full.rim = 4.0f;
 	full.textures = { { 0, "a.dds" }, { 1, "a_n.dds" }, { 8, "a_b.dds" } };
 	const std::vector<ModLooks::Overlay> all{ Tattoo(0, 0), Tattoo(0, 5), full, Tattoo(3, 2) };
 	CHECK(ModLooks::DecodeOverlays(ModLooks::EncodeOverlays(all)) == all);
@@ -164,7 +173,7 @@ TEST("mod looks: overlays read back as written, all that was set of them and not
 		overlay.magic = (i & 0x100) != 0;
 		overlay.slot = static_cast<std::uint8_t>(i & 0xFF);
 		overlay.textures.clear();
-		for (std::uint8_t index = 0; index < ModLooks::OVERLAY_TEXTURES; ++index) {
+		for (std::uint8_t index = 0; index < ModLooks::DRAWN_TEXTURES; ++index) {
 			overlay.textures.push_back({ index, std::string(Protocol::MAX_TEXTURE_PATH - 4, 'x') + ".dds" });
 		}
 		most.push_back(std::move(overlay));
@@ -197,7 +206,6 @@ TEST("mod looks: overlays that do not hold are refused whole")
 	CHECK(refused(with([](auto& o) { o.alpha = -0.5f; })));
 	CHECK(refused(with([](auto& o) { o.alpha = std::numeric_limits<float>::quiet_NaN(); })));
 	CHECK(refused(with([](auto& o) { o.has |= ModLooks::Overlay::kGlowStrength; o.glowStrength = std::numeric_limits<float>::infinity(); })));
-	CHECK(refused(with([](auto& o) { o.has = 0x40; })));  // a thing this version does not know
 
 	auto bytes = ModLooks::EncodeOverlays({ Tattoo() });
 	bytes.push_back(0);
@@ -354,6 +362,60 @@ TEST("mod looks: heads with many points go whole, the largest part left out firs
 	const auto most = ModLooks::EncodeHead(head);
 	CHECK(most.size() <= ModLooks::MaxSize(Kind::kHead));
 	CHECK(ModLooks::Valid(Kind::kHead, most));
+}
+
+TEST("mod looks: what the skin is drawn with reads back as written, a skin with nothing set or out of order is refused")
+{
+	const auto skin = [](std::uint32_t a_slots) {
+		ModLooks::Skin made;
+		made.slots = a_slots;
+		made.has = ModLooks::Drawn::kGloss;
+		made.gloss = 45.0f;
+		return made;
+	};
+	auto full = skin(0x80000004);
+	full.has = 0xFF;
+	full.tint = 0x00C08060;
+	full.alpha = 1.0f;
+	full.rim = 2.0f;
+	full.textures = { { 0, "actors\\ours\\skin.dds" }, { 1, "actors\\ours\\skin_n.dds" } };
+	auto pictures = skin(0x8);
+	pictures.has = 0;
+	pictures.gloss = 0.0f;
+	pictures.textures = full.textures;
+	const std::vector<ModLooks::Skin> all{ skin(0x4), pictures, full };
+	CHECK(ModLooks::DecodeSkins(ModLooks::EncodeSkins(all)) == all);
+	CHECK(ModLooks::Valid(Kind::kSkin, ModLooks::EncodeSkins(all)));
+	CHECK(ModLooks::Valid(Kind::kSkin, ModLooks::EncodeSkins({})));
+
+	const auto refused = [](const std::vector<ModLooks::Skin>& a_skins) { return !ModLooks::Valid(Kind::kSkin, ModLooks::EncodeSkins(a_skins)); };
+	CHECK(refused({ skin(0) }));
+	CHECK(refused({ skin(8), skin(4) }));
+	CHECK(refused({ skin(4), skin(4) }));
+	auto nothing = skin(4);
+	nothing.has = 0;
+	CHECK(refused({ nothing }));
+	auto elsewhere = pictures;
+	elsewhere.textures.front().path = "..\\..\\a.dds";
+	CHECK(refused({ elsewhere }));
+	auto endless = skin(4);
+	endless.gloss = std::numeric_limits<float>::infinity();
+	CHECK(refused({ endless }));
+
+	std::vector<ModLooks::Skin> most;
+	for (std::uint32_t i = 1; i <= ModLooks::MAX_SKINS; ++i) {
+		auto one = full;
+		one.slots = i;
+		one.textures.clear();
+		for (std::uint8_t index = 0; index < ModLooks::DRAWN_TEXTURES; ++index) {
+			one.textures.push_back({ index, std::string(Protocol::MAX_TEXTURE_PATH - 4, 'x') + ".dds" });
+		}
+		most.push_back(std::move(one));
+	}
+	CHECK(ModLooks::EncodeSkins(most).size() == ModLooks::MaxSize(Kind::kSkin));
+	CHECK(ModLooks::Valid(Kind::kSkin, ModLooks::EncodeSkins(most)));
+	most.push_back(full);
+	CHECK(refused(most));
 }
 
 TEST("mod looks: changes of bones read back as written, an armour's own left out")

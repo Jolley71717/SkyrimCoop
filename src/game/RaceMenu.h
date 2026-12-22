@@ -47,6 +47,13 @@ namespace RaceMenu
 	// A friend's on their stand-in, in place of those it was given before; what armour it wears does stays. False: no interface.
 	bool ShowBones(RE::Actor* a_actor, const std::vector<ModLooks::Bone>& a_bones);
 
+	// What an actor's skin is drawn with, third person's. None without the interface. a_left: how many of it can't be sent.
+	[[nodiscard]] std::optional<std::vector<ModLooks::Skin>> ReadSkins(RE::Actor* a_actor, std::size_t& a_left);
+
+	// A friend's on their stand-in, in place of what it was given before; a texture that isn't here is left out. None: no
+	// interface; true: some of what it wore is no more, which only a body built again shows.
+	std::optional<bool> ShowSkins(RE::Actor* a_actor, const std::vector<ModLooks::Skin>& a_skins);
+
 	// Before a stand-in goes: RaceMenu keeps nothing of it.
 	void Forget(RE::Actor* a_actor);
 

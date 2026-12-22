@@ -112,6 +112,7 @@ namespace Session
 		std::size_t                                            overlaysLeft = 0;
 		std::size_t                                            headLeft = 0;
 		std::size_t                                            bonesLeft = 0;
+		std::size_t                                            skinsLeft = 0;
 		std::unordered_map<std::uint32_t, Clock::time_point> beats;  // heartbeat token -> when it went
 		std::uint32_t                     beatToken = 0;
 		float                             rttMs = -1.0f;
@@ -182,6 +183,12 @@ namespace Session
 					logs::info("Session: {} changes of our bones can't be sent (a name or a value out of range)", left);
 				}
 				put(Protocol::ModLookKind::kBones, ModLooks::EncodeBones(bones));
+			}
+			if (const auto read = RaceMenu::ReadSkins(RE::PlayerCharacter::GetSingleton(), left)) {
+				if (left != std::exchange(skinsLeft, left) && left > 0) {
+					logs::info("Session: what our skin is drawn with can't be sent for {} sets of slots", left);
+				}
+				put(Protocol::ModLookKind::kSkin, ModLooks::EncodeSkins(*read));
 			}
 		}
 
