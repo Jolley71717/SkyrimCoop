@@ -223,6 +223,139 @@ TEST("mod looks: the body goes before the pictures on it, whoever's they are")
 	CHECK(second->index == 1);  // goes on where it was
 }
 
+namespace
+{
+	std::vector<ModLooks::Point> Mesh(std::size_t a_points, float a_from = 0.0f)
+	{
+		std::vector<ModLooks::Point> mesh;
+		for (std::size_t i = 0; i < a_points; ++i) {
+			const auto n = static_cast<float>(i);
+			mesh.push_back({ a_from + n * 0.01f, 5.0f - n * 0.002f, 120.0f + static_cast<float>(i % 17) });
+		}
+		return mesh;
+	}
+
+	// Pulled about: up to a_most along each axis.
+	std::vector<ModLooks::Point> Sculpted(std::vector<ModLooks::Point> a_mesh, float a_most)
+	{
+		for (std::size_t i = 0; i < a_mesh.size(); ++i) {
+			a_mesh[i].x += a_most * static_cast<float>(i % 5) / 4.0f;
+			a_mesh[i].y -= a_most * static_cast<float>(i % 7) / 6.0f;
+			a_mesh[i].z += a_most * static_cast<float>(i % 3) / 2.0f - a_most / 2.0f;
+		}
+		return a_mesh;
+	}
+}
+
+TEST("mod looks: a sculpted head comes out as its friend's, on the same mesh only")
+{
+	const auto mesh = Mesh(2000);
+	const auto shaped = Sculpted(mesh, 1.5f);
+	const auto part = ModLooks::HeadPartOf("OurFace", mesh, shaped);
+	REQUIRE(part);
+	const auto back = ModLooks::DecodeHead(ModLooks::EncodeHead({ *part }));
+	REQUIRE(back);
+	CHECK(back->front() == *part);
+	const auto points = ModLooks::PointsOf(back->front(), mesh);
+	REQUIRE(points);
+	CHECK(ModLooks::Farthest(*points, shaped) < 0.0005f);
+	CHECK(ModLooks::Farthest(*points, mesh) > 1.4f);
+
+	// Another mesh of as many points, one point off; one of a point fewer.
+	auto other = mesh;
+	other[1999].z += 0.001f;
+	CHECK(!ModLooks::PointsOf(*part, other));
+	CHECK(!ModLooks::PointsOf(*part, std::span{ mesh }.first(1999)));
+
+	// Put on twice it is the same: it takes the points' place, it is not added to them.
+	CHECK(ModLooks::PointsOf(*part, mesh) == points);
+
+	// A part as its mesh has it: said so, in a few bytes.
+	const auto plain = ModLooks::HeadPartOf("Plain", mesh, mesh);
+	REQUIRE(plain);
+	CHECK(plain->offsets.empty());
+	CHECK(ModLooks::PointsOf(*plain, mesh) == mesh);
+	CHECK(ModLooks::EncodeHead({ *plain }).size() < 32);
+}
+
+TEST("mod looks: a head's shape that does not hold is refused, by its sender and by who gets it")
+{
+	const auto mesh = Mesh(10);
+	const auto nan = std::numeric_limits<float>::quiet_NaN();
+	const auto with = [&](auto a_change) {
+		auto points = mesh;
+		a_change(points);
+		return ModLooks::HeadPartOf("Face", mesh, points).has_value();
+	};
+	CHECK(with([](auto&) {}));
+	CHECK(!with([&](auto& p) { p[3].y = nan; }));
+	CHECK(!with([](auto& p) { p[3].y = std::numeric_limits<float>::infinity(); }));
+	CHECK(!with([](auto& p) { p[3].y += ModLooks::MAX_HEAD_OFFSET + 1.0f; }));
+	CHECK(!with([](auto& p) { p.pop_back(); }));
+	CHECK(with([](auto& p) { p[3].y += ModLooks::MAX_HEAD_OFFSET - 0.01f; }));
+	CHECK(!ModLooks::HeadPartOf("", mesh, mesh));
+	CHECK(!ModLooks::HeadPartOf("Fa\nce", mesh, mesh));
+	CHECK(!ModLooks::HeadPartOf("Face", {}, {}));
+
+	const auto good = *ModLooks::HeadPartOf("Face", mesh, Sculpted(mesh, 1.0f));
+	const auto refused = [&](auto a_change) {
+		auto part = good;
+		a_change(part);
+		return !ModLooks::Valid(Kind::kHead, ModLooks::EncodeHead({ part }));
+	};
+	CHECK(!refused([](auto&) {}));
+	CHECK(refused([&](auto& p) { p.step = nan; }));
+	CHECK(refused([](auto& p) { p.step = -p.step; }));
+	CHECK(refused([](auto& p) { p.step = 1.0f; }));  // far past what a head can be
+	CHECK(refused([](auto& p) { p.offsets[4] = -32768; }));
+	CHECK(refused([](auto& p) { ++p.points; }));  // more points than there are offsets for
+	CHECK(refused([](auto& p) { p.points = 0; }));
+	CHECK(refused([](auto& p) { p.name.clear(); }));
+	CHECK(!ModLooks::Valid(Kind::kHead, ModLooks::EncodeHead({ good, good })));  // one part twice
+	auto bytes = ModLooks::EncodeHead({ good });
+	bytes.push_back(0);
+	CHECK(!ModLooks::Valid(Kind::kHead, bytes));
+}
+
+TEST("mod looks: heads with many points go whole, the largest part left out first past a head's most")
+{
+	// The largest a part can be in the game itself.
+	const auto mesh = Mesh(0xFFFF);
+	const auto part = ModLooks::HeadPartOf("Large", mesh, Sculpted(mesh, 2.0f));
+	REQUIRE(part);
+	const auto bytes = ModLooks::EncodeHead({ *part });
+	ModLooks::Outbox out;
+	out.Put(1, Kind::kHead, std::make_shared<const ModLooks::Bytes>(bytes));
+	ModLooks::Assembler in;
+	decltype(in.Add({})) whole;
+	std::size_t parts = 0;
+	while (const auto p = out.Next()) {
+		whole = in.Add(*p);
+		++parts;
+	}
+	CHECK(parts == ModLooks::PartsOf(bytes.size()));
+	REQUIRE(whole);
+	const auto back = ModLooks::DecodeHead(*whole);
+	REQUIRE(back);
+	CHECK(back->front() == *part);
+
+	// Five of them are more than a head's most; the small ones all stay.
+	std::vector<ModLooks::HeadPart> head;
+	for (int i = 0; i < 5; ++i) {
+		auto large = *part;
+		large.name = std::format("Large{}", i);
+		head.push_back(std::move(large));
+	}
+	head.push_back(*ModLooks::HeadPartOf("Brows", Mesh(300), Sculpted(Mesh(300), 0.5f)));
+	CHECK(ModLooks::FitHead(head) == 1);
+	CHECK(head.size() == 5);
+	CHECK(std::ranges::find(head, "Brows", &ModLooks::HeadPart::name) != head.end());
+	CHECK(std::ranges::is_sorted(head, {}, &ModLooks::HeadPart::name));
+	const auto most = ModLooks::EncodeHead(head);
+	CHECK(most.size() <= ModLooks::MaxSize(Kind::kHead));
+	CHECK(ModLooks::Valid(Kind::kHead, most));
+}
+
 TEST("mod looks protocol: a part reads back as written, as message 111, and carries no forms")
 {
 	static_assert(Protocol::VERSION >= 49);

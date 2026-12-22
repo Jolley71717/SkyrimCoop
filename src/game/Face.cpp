@@ -4,6 +4,9 @@
 #include "FormIds.h"
 #include "game/FaceHook.h"
 #include "game/FaceRules.h"
+#include "game/HeadShape.h"
+
+#include <map>
 
 namespace Face
 {
@@ -236,7 +239,7 @@ namespace Face
 			}
 			const auto texture = RE::calloc<RE::TESTexture>(1);
 			if (texture) {
-				stl::emplace_vtable(texture);
+				SKSE::stl::emplace_vtable(texture);
 				texture->textureName = a_path;
 				made.emplace(a_path, texture);
 			}
@@ -562,6 +565,12 @@ namespace Face
 		book.Forget();
 		presets.clear();
 		FaceHook::Forget();
+		HeadShape::Forget();
+	}
+
+	RE::NiAVObject* HeadNode(RE::Actor* a_actor)
+	{
+		return FaceNodeOf(a_actor);
 	}
 
 	bool HasHead(RE::Actor* a_actor)

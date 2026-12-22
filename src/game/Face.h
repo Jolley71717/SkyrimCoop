@@ -45,6 +45,8 @@ namespace Face
 
 	// Whether an actor's third-person 3D has a face node (its head was built).
 	[[nodiscard]] bool HasHead(RE::Actor* a_actor);
+	// That node (null: none, or our own player's in first person).
+	[[nodiscard]] RE::NiAVObject* HeadNode(RE::Actor* a_actor);
 
 	// Our own player's head, for FaceRules::Watch: its third-person 3D loaded, a face node on it, and whether it can be
 	// judged now (judged: in the race it last had a face node in, so not a werewolf's or a vampire lord's form, not in

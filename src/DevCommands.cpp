@@ -34,6 +34,7 @@
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/Traps.h"
+#include "game/HeadShape.h"
 #include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
@@ -298,7 +299,7 @@ namespace DevCommands
 		// modlooks: what looks mods keep of our player and of each stand-in here (RaceMenu::Describe).
 		std::string ModLooksCommand(std::string_view)
 		{
-			return RaceMenu::Describe();
+			return RaceMenu::Describe() + " | " + HeadShape::Describe() + RemotePlayers::DescribeHeads();
 		}
 
 		std::string Npcs(std::string_view a_args)

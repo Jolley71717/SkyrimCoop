@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -248,6 +250,179 @@ namespace ModLooks
 		return overlays;
 	}
 
+	// ---- the head's shape -----------------------------------------------------------
+
+	struct Point
+	{
+		float x = 0.0f, y = 0.0f, z = 0.0f;
+		bool operator==(const Point&) const = default;
+	};
+
+	// One part of a head (the face, the mouth, the hair...), by the text its game names it with: how far each of its points is
+	// from the part's own mesh. The mesh itself never goes, only a fingerprint of it: with another mesh there the offsets
+	// would be another head's, so they go on none but the same.
+	struct HeadPart
+	{
+		std::string               name;
+		std::uint64_t             mesh = 0;      // FingerprintOf
+		std::uint16_t             points = 0;    // the mesh's: a part has no more than 65,535 in the game itself
+		float                     step = 0.0f;   // one unit of an offset; 0: every point is where the mesh has it
+		std::vector<std::int16_t> offsets;       // x, y, z of each point, none with step 0
+		bool operator==(const HeadPart&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_HEAD_PARTS = 64;       // a character has about seven, a face editor's extras with them a few more
+	inline constexpr std::size_t MAX_HEAD_POINTS = 262144;  // of all parts together: four of the largest a part can be
+	inline constexpr float       MAX_HEAD_OFFSET = 64.0f;   // in the game's units; a head is about twenty high
+	inline constexpr float       HEAD_STEPS = 32767.0f;
+
+	[[nodiscard]] inline std::uint64_t FingerprintOf(std::span<const Point> a_mesh)
+	{
+		std::uint64_t hash = 14695981039346656037ull;
+		for (const auto byte : std::as_bytes(a_mesh)) {
+			hash = (hash ^ static_cast<std::uint8_t>(byte)) * 1099511628211ull;
+		}
+		return hash;
+	}
+
+	[[nodiscard]] inline bool HeadPartOk(const HeadPart& a_part)
+	{
+		return !a_part.name.empty() && a_part.name.size() <= 255 && std::ranges::all_of(a_part.name, [](const char c) { return c >= 0x20 && c <= 0x7E; }) &&
+		       a_part.points > 0 && std::isfinite(a_part.step) && a_part.step >= 0.0f && a_part.step * HEAD_STEPS <= MAX_HEAD_OFFSET * 1.001f &&
+		       a_part.offsets.size() == (a_part.step > 0.0f ? std::size_t{ a_part.points } * 3 : 0) &&
+		       std::ranges::none_of(a_part.offsets, [](const std::int16_t v) { return v == std::numeric_limits<std::int16_t>::min(); });
+	}
+
+	// A part as it is sent, from its mesh and its points as they are. None: it can't go (a name no text can be, points and mesh
+	// not as many, a point nowhere or too far off).
+	[[nodiscard]] inline std::optional<HeadPart> HeadPartOf(std::string a_name, std::span<const Point> a_mesh, std::span<const Point> a_points)
+	{
+		if (a_mesh.empty() || a_mesh.size() > 0xFFFF || a_mesh.size() != a_points.size()) {
+			return std::nullopt;
+		}
+		std::vector<float> off;
+		off.reserve(a_mesh.size() * 3);
+		float most = 0.0f;
+		for (std::size_t i = 0; i < a_mesh.size(); ++i) {
+			for (const float d : { a_points[i].x - a_mesh[i].x, a_points[i].y - a_mesh[i].y, a_points[i].z - a_mesh[i].z }) {
+				if (!std::isfinite(d) || std::fabs(d) > MAX_HEAD_OFFSET) {
+					return std::nullopt;
+				}
+				off.push_back(d);
+				most = (std::max)(most, std::fabs(d));
+			}
+		}
+		HeadPart part{ .name = std::move(a_name), .mesh = FingerprintOf(a_mesh), .points = static_cast<std::uint16_t>(a_mesh.size()) };
+		if (most > 0.0001f) {  // less is what a sum of floats loses
+			part.step = most / HEAD_STEPS;
+			part.offsets.reserve(off.size());
+			for (const float d : off) {
+				part.offsets.push_back(static_cast<std::int16_t>(std::clamp(std::lround(d / part.step), -32767l, 32767l)));
+			}
+		}
+		return HeadPartOk(part) ? std::optional{ std::move(part) } : std::nullopt;
+	}
+
+	// Where the points of a_part are on a_mesh. None for another mesh.
+	[[nodiscard]] inline std::optional<std::vector<Point>> PointsOf(const HeadPart& a_part, std::span<const Point> a_mesh)
+	{
+		if (!HeadPartOk(a_part) || a_mesh.size() != a_part.points || FingerprintOf(a_mesh) != a_part.mesh) {
+			return std::nullopt;
+		}
+		std::vector<Point> points{ a_mesh.begin(), a_mesh.end() };
+		for (std::size_t i = 0; i * 3 < a_part.offsets.size(); ++i) {
+			points[i].x += a_part.offsets[i * 3] * a_part.step;
+			points[i].y += a_part.offsets[i * 3 + 1] * a_part.step;
+			points[i].z += a_part.offsets[i * 3 + 2] * a_part.step;
+		}
+		return points;
+	}
+
+	// How far apart two shapes of one mesh are at most, along any one axis.
+	[[nodiscard]] inline float Farthest(std::span<const Point> a_one, std::span<const Point> a_other)
+	{
+		float most = a_one.size() == a_other.size() ? 0.0f : std::numeric_limits<float>::infinity();
+		for (std::size_t i = 0; i < (std::min)(a_one.size(), a_other.size()); ++i) {
+			most = (std::max)({ most, std::fabs(a_one[i].x - a_other[i].x), std::fabs(a_one[i].y - a_other[i].y), std::fabs(a_one[i].z - a_other[i].z) });
+		}
+		return most;
+	}
+
+	// a_parts as they are sent: by name, each once, no more than a head's most: the largest go first out of it. How many went.
+	[[nodiscard]] inline std::size_t FitHead(std::vector<HeadPart>& a_parts)
+	{
+		const auto before = a_parts.size();
+		std::ranges::stable_sort(a_parts, {}, &HeadPart::name);
+		const auto twice = std::ranges::unique(a_parts, {}, &HeadPart::name);
+		a_parts.erase(twice.begin(), twice.end());
+		const auto points = [&] {
+			std::size_t all = 0;
+			for (const auto& part : a_parts) {
+				all += part.points;
+			}
+			return all;
+		};
+		while (a_parts.size() > MAX_HEAD_PARTS || points() > MAX_HEAD_POINTS) {
+			a_parts.erase(std::ranges::max_element(a_parts, {}, &HeadPart::points));
+		}
+		return before - a_parts.size();
+	}
+
+	// a_parts each HeadPartOk, as FitHead leaves them.
+	[[nodiscard]] inline Bytes EncodeHead(const std::vector<HeadPart>& a_parts)
+	{
+		Protocol::Writer w;
+		w.U8(static_cast<std::uint8_t>(a_parts.size()));
+		for (const auto& part : a_parts) {
+			w.Str(part.name, 255);
+			w.U64(part.mesh);
+			w.U16(part.points);
+			w.F32(part.step);
+			for (const auto offset : part.offsets) {
+				w.U16(static_cast<std::uint16_t>(offset));
+			}
+		}
+		return w.Data();
+	}
+
+	[[nodiscard]] inline std::optional<std::vector<HeadPart>> DecodeHead(std::span<const std::uint8_t> a_bytes)
+	{
+		Protocol::Reader r{ a_bytes };
+		const auto       count = r.U8();
+		if (!r.Ok() || count > MAX_HEAD_PARTS) {
+			return std::nullopt;
+		}
+		std::vector<HeadPart> parts;
+		std::size_t           points = 0;
+		for (std::size_t i = 0; i < count; ++i) {
+			HeadPart part;
+			part.name = r.Str(255);
+			part.mesh = r.U64();
+			part.points = r.U16();
+			part.step = r.F32();
+			points += part.points;
+			if (!r.Ok() || points > MAX_HEAD_POINTS) {
+				return std::nullopt;
+			}
+			if (part.step != 0.0f) {
+				const auto bytes = r.Bytes(std::size_t{ part.points } * 3 * sizeof(std::int16_t));
+				if (!r.Ok()) {
+					return std::nullopt;
+				}
+				part.offsets.resize(std::size_t{ part.points } * 3);
+				std::memcpy(part.offsets.data(), bytes.data(), bytes.size());
+			}
+			if (!HeadPartOk(part) || (!parts.empty() && part.name <= parts.back().name)) {
+				return std::nullopt;
+			}
+			parts.push_back(std::move(part));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return parts;
+	}
+
 	// ---- any kind -------------------------------------------------------------------
 
 	// The most bytes a kind's run may hold (0: no such kind).
@@ -258,10 +433,12 @@ namespace ModLooks
 			return 2 + MAX_SLIDERS * (1 + MAX_SLIDER_NAME + 4);
 		case Kind::kOverlays:
 			return 2 + MAX_OVERLAYS * (3 + 6 * 4 + 1 + OVERLAY_TEXTURES * (2 + Protocol::MAX_TEXTURE_PATH));
+		case Kind::kHead:
+			return 1 + MAX_HEAD_PARTS * (1 + 255 + 8 + 2 + 4) + MAX_HEAD_POINTS * 6;
 		}
 		return 0;
 	}
-	static_assert((std::max)(MaxSize(Kind::kSliders), MaxSize(Kind::kOverlays)) <= Protocol::MAX_MOD_LOOK_PART * std::size_t{ 0xFFFF });
+	static_assert((std::max)({ MaxSize(Kind::kSliders), MaxSize(Kind::kOverlays), MaxSize(Kind::kHead) }) <= Protocol::MAX_MOD_LOOK_PART * std::size_t{ 0xFFFF });
 
 	// Whether a run of bytes from another player reads whole as its kind.
 	[[nodiscard]] inline bool Valid(Kind a_kind, std::span<const std::uint8_t> a_bytes)
@@ -271,6 +448,8 @@ namespace ModLooks
 			return DecodeSliders(a_bytes).has_value();
 		case Kind::kOverlays:
 			return DecodeOverlays(a_bytes).has_value();
+		case Kind::kHead:
+			return DecodeHead(a_bytes).has_value();
 		}
 		return false;
 	}

@@ -10,6 +10,7 @@
 #include "game/EntryHook.h"
 #include "game/Face.h"
 #include "game/FaceRules.h"
+#include "game/HeadShape.h"
 #include "game/Furniture.h"
 #include "game/Gait.h"
 #include "game/EngineDelete.h"
@@ -272,6 +273,8 @@ namespace RemotePlayers
 			bool                                                      slidersShown = false;
 			std::optional<std::vector<ModLooks::Overlay>>             overlays;
 			bool                                                      overlaysShown = false;
+			std::optional<HeadShape::Shape>                           head;
+			bool                                                      headShown = false;
 			std::uint32_t                                             slidersAgain = 0;
 			Clock::time_point                                         modLooksAt{};
 			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
@@ -2251,7 +2254,7 @@ namespace RemotePlayers
 			a_remote.watch = {};
 			a_remote.equipNudge.Reset();
 			a_remote.drawnWatch.Reset();
-			a_remote.slidersShown = a_remote.overlaysShown = false;
+			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = false;
 			a_remote.placeAfter = Clock::now() + RESPAWN_AFTER;
 		}
 
@@ -2387,6 +2390,9 @@ namespace RemotePlayers
 			}
 			a_remote.fit = fit;
 			a_remote.faceTried = WantedFace(a_remote, preset);
+			if (base != preset) {
+				HeadShape::Give(base, a_remote.head.value_or(HeadShape::Shape{}));  // for its head from the first; none: a copy used again keeps no other's
+			}
 			const auto placed = player->PlaceObjectAtMe(base, false);
 			const auto actor = placed ? placed->As<RE::Actor>() : nullptr;
 			if (!actor) {
@@ -2493,6 +2499,15 @@ namespace RemotePlayers
 				if (const auto on = RaceMenu::ShowOverlays(a_actor, *a_remote.overlays)) {
 					logs::info("RaceMenu: player {}'s stand-in {:08X} given {} of the {} pictures on their skin (the others' textures or slots are not here)", a_id, a_remote.standInId, *on,
 						a_remote.overlays->size());
+				}
+			}
+			// A head built from now on has it (the hook on the game's head building); one it has already is given it here.
+			if (a_remote.head && !a_remote.headShown && a_remote.copy) {
+				HeadShape::Give(a_remote.copy, *a_remote.head);
+				if (const auto on = HeadShape::Show(a_actor, *a_remote.head)) {
+					a_remote.headShown = true;
+					logs::info("Face: player {}'s stand-in {:08X} has the shape of {} of their head's {} parts (the others' meshes are not here)", a_id, a_remote.standInId, *on,
+						a_remote.head->size());
 				}
 			}
 			if (!a_remote.sliders) {
@@ -2958,6 +2973,14 @@ namespace RemotePlayers
 				remote.modLooksAt = {};
 			}
 			break;
+		case Protocol::ModLookKind::kHead:
+			if (auto head = ModLooks::DecodeHead(*whole)) {
+				logs::info("Face: player {}'s head has the shape of {} parts, {} bytes", a_part.player, head->size(), whole->size());
+				remote.head = std::move(*head);
+				remote.headShown = false;
+				remote.modLooksAt = {};
+			}
+			break;
 		}
 	}
 
@@ -3166,7 +3189,7 @@ namespace RemotePlayers
 			remote.faceShown = 0;
 			remote.faceTried = 0;
 			remote.watch = {};
-			remote.slidersShown = remote.overlaysShown = false;
+			remote.slidersShown = remote.overlaysShown = remote.headShown = false;
 			remote.dressed = false;
 			remote.shown = {};
 			remote.buffer.Clear();  // the states before the load are of another moment
@@ -3658,6 +3681,19 @@ namespace RemotePlayers
 	void NotPutBy(RE::FormID a_id)
 	{
 		lost.Forget(a_id);
+	}
+
+	std::string DescribeHeads()
+	{
+		std::string out;
+		for (const auto& [id, remote] : players) {
+			const auto actor = remote.standIn.get();
+			out += std::format(" | player={} headSent={} headShown={}", id, remote.head ? remote.head->size() : 0, remote.headShown ? 1 : 0);
+			if (actor && remote.head) {
+				out += " " + HeadShape::Compare(actor.get(), *remote.head);
+			}
+		}
+		return out;
 	}
 
 	std::string Describe()

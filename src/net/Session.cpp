@@ -15,6 +15,7 @@
 #include "game/Bodies.h"
 #include "game/LooseObjects.h"
 #include "game/FaceRules.h"
+#include "game/HeadShape.h"
 #include "game/Furniture.h"
 #include "game/FriendMarkers.h"
 #include "game/LoadOrder.h"
@@ -109,6 +110,7 @@ namespace Session
 		std::uint64_t                                          modLooksSent = 0;
 		std::size_t                                            modLooksLeft = 0;
 		std::size_t                                            overlaysLeft = 0;
+		std::size_t                                            headLeft = 0;
 		std::unordered_map<std::uint32_t, Clock::time_point> beats;  // heartbeat token -> when it went
 		std::uint32_t                     beatToken = 0;
 		float                             rttMs = -1.0f;
@@ -166,6 +168,12 @@ namespace Session
 					logs::info("Session: {} pictures on our skin can't be sent (a texture's path no other game could use)", left);
 				}
 				put(Protocol::ModLookKind::kOverlays, ModLooks::EncodeOverlays(*read));
+			}
+			if (const auto read = HeadShape::Read(RE::PlayerCharacter::GetSingleton(), left)) {
+				if (left != std::exchange(headLeft, left) && left > 0) {
+					logs::info("Session: the shape of {} parts of our head can't be sent (too far from its mesh, or too large)", left);
+				}
+				put(Protocol::ModLookKind::kHead, ModLooks::EncodeHead(*read));
 			}
 		}
 

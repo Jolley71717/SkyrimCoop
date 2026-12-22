@@ -331,6 +331,11 @@ namespace RaceMenu
 		logs::info("RaceMenu: here, its interfaces {} (a version this mod does not know is not used)", answered);
 	}
 
+	bool Here()
+	{
+		return body || overlays;
+	}
+
 	std::optional<std::vector<ModLooks::Slider>> ReadSliders(RE::Actor* a_actor)
 	{
 		if (!body || !a_actor) {
