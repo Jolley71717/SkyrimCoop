@@ -639,6 +639,7 @@ int main(int argc, char* argv[])
 				move.tag = ++lootTag;
 				move.kind = a_action.verb == V::kTake ? Protocol::LootEntry::kTake : Protocol::LootEntry::kPut;
 				move.holderId = a_action.ref;
+				move.spawner = a_action.player;
 				move.itemId = a_action.item;
 				move.count = a_action.count;
 				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {

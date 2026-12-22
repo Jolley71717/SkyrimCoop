@@ -65,8 +65,9 @@
 //   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
 //                          breakaway, bear, soulgem, ring or clawdoor; PHASE fired, disarmed or armed, and for a ring
 //                          its position, 1 to 3
-//   take HEX ITEM COUNT    takes COUNT of ITEM out of that container (kLoot)
-//   put HEX ITEM COUNT     puts them in
+//   take HEX ITEM COUNT [PLAYER]   takes COUNT of ITEM out of that container (kLoot); PLAYER: the body of a spawn of that
+//                          player's game
+//   put HEX ITEM COUNT [PLAYER]    puts them in
 //   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
 //                          is: put it at the furniture's place first (at)
 //   say HEX TEXT...        a line of the NPC the bot talks with (Line kRef; talk HEX first: the session passes no other's)
@@ -470,8 +471,9 @@ namespace BotScript
 			a.flags = TrapPhaseOf(*kind, a_words[4]);
 		} else if (verb == "take" || verb == "put") {
 			a.verb = verb == "take" ? Verb::kTake : Verb::kPut;
-			if (n != 3 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 || a.count > Protocol::MAX_LOOT_COUNT) {
-				return bad(std::format("{} HEX ITEM COUNT", verb));
+			if (n < 3 || n > 4 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 || a.count > Protocol::MAX_LOOT_COUNT ||
+				(n == 4 && (!Replay::detail::Number(a_words[4], a.player) || a.player == 0))) {
+				return bad(std::format("{} HEX ITEM COUNT [PLAYER]", verb));
 			}
 		} else if (verb == "sit") {
 			a.verb = Verb::kSit;

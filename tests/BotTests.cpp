@@ -359,6 +359,10 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	CHECK(!BotScript::Parse("0 trap 247B7 22F54 ring 4\n").error.empty());
 	CHECK(!BotScript::Parse("0 trap 247B7 22F54 clawdoor disarmed\n").error.empty());
 	CHECK(!BotScript::Parse("0 take 1A66B F 0\n").error.empty());
+	CHECK(!BotScript::Parse("0 take 1A66B F 1 0\n").error.empty());
+	const auto body = BotScript::Parse("0 take FF000D80 F 1 2\n");
+	REQUIRE(body.actions.size() == 1u);
+	CHECK(body.actions[0].player == 2u);
 
 	std::vector<BotScript::Action> a;
 	CHECK(BotScript::FromFlag("--trap", "4E2B9:4E2A9:clawdoor:fired:6", a) == R::kAdded);
