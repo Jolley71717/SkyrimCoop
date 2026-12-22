@@ -17,6 +17,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 // What a friend's stand-in does, holds and is let do in this game (docs/DESIGN.md, "Players"): which of a player's graph
@@ -624,6 +625,27 @@ namespace StandInRules
 	{
 		return a_friendDrawn && !a_ours && (a_event == "Unequip" || a_event == "weaponSheathe");
 	}
+
+	// The stand-ins whose friend has the weapon, spells or fists out, by form id (under a lock of the caller's: the hooks ask
+	// on any thread). An id goes with its stand-in, for the engine gives it to something else after.
+	class DrawnOut
+	{
+	public:
+		void Shown(std::uint32_t a_id, bool a_drawn)
+		{
+			if (a_drawn) {
+				ids.insert(a_id);
+			} else {
+				ids.erase(a_id);
+			}
+		}
+		void               Gone(std::uint32_t a_id) { ids.erase(a_id); }
+		void               Clear() { ids.clear(); }
+		[[nodiscard]] bool Has(std::uint32_t a_id) const { return ids.contains(a_id); }
+
+	private:
+		std::unordered_set<std::uint32_t> ids;
+	};
 
 	// Skyrim SE 1.7.104: an actor's draw is only asked of its graph once the models of what its hands hold have loaded.
 	// While an equip's model load is pending (the middle-high process's hand load ids, +0x1F8 and +0x1FA, not 0xFFFF),

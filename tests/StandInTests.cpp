@@ -913,3 +913,18 @@ TEST("stand-in fall: placed again at once, but after a wait when they keep falli
 	CHECK(falls.total == 7);
 	CHECK(falls.waits == 3);
 }
+
+TEST("stand-in weapons: a weapon out is known by its stand-in's id only while that stand-in is there")
+{
+	StandInRules::DrawnOut out;
+	out.Shown(0xFF000AAA, true);
+	out.Shown(0xFF000BBB, true);
+	CHECK(out.Has(0xFF000AAA));
+	out.Shown(0xFF000BBB, false);
+	CHECK(!out.Has(0xFF000BBB));
+	out.Gone(0xFF000AAA);  // taken away with it out: the id is anything's now
+	CHECK(!out.Has(0xFF000AAA));
+	out.Shown(0xFF000CCC, true);
+	out.Clear();
+	CHECK(!out.Has(0xFF000CCC));
+}
