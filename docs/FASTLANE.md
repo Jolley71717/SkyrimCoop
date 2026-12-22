@@ -137,7 +137,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
   and then goes to the place. An encounter that runs already is not ended by them, so give `-GoTo` to the first lane of a game.
 - Every lane, with or without `-GoTo`, sets both to 0 before its first step and is refused (exit 2) by name when an encounter
   runs, the switch does not take, or a menu is open. The developer channel's `encounters` says which run; an older build has no
-  such command, and the lane then says that it was not looked for.
+  such command, and the lane then says that it was not looked for. A build that names every quest is refused as wrong.
 - The log says whom the Dialogue Menu came up with, the quests that hold them, and whether the game or this plugin shut it.
   The lane repeats those lines at its end.
 - A save holds the switches, so they go back to what they were at the lane's end, and a lane saves only as

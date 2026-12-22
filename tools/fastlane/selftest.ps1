@@ -104,6 +104,7 @@ public class FakeSkyrimGame
 	public string life = "0";    // our player's life state
 	public string encounter = "none", menus = "HUD_Menu", talk = "none";  // the encounter that runs, the menus open, the talk's NPC
 	public bool   oldBuild, stuckSwitch;  // no `encounters` command; WEEnabled stays 1
+	public bool   namesAll;  // a build that takes a quest that never started for one that runs, as one of ours did
 	public string saves = "", savedWith = "";  // where its console save writes
 	public string place = "";  // where a console coc or cow took it: "main" is the main menu
 	string        weOn = "1", wiOn = "1";
@@ -111,6 +112,17 @@ public class FakeSkyrimGame
 	bool   reused;        // FF000801 is a base form now
 
 	static string F(double v) { return v.ToString("0.0", CultureInfo.InvariantCulture); }
+
+	// The quests behind WEEnabled as a game holds them, by their flags: most never started (the start-game flag 0x10 clear, the
+	// enabled flag 0x1 clear), one was stopped, and `encounter` runs.
+	string Encounters()
+	{
+		var flags = new SortedDictionary<string, int>(StringComparer.Ordinal) { { "WERJ02", 0 }, { "WERoad03", 0 }, { "WERoad05", 0x100 }, { "WEDL01", 0x80 } };
+		if (encounter != "none") { flags[encounter] = 0x1; }
+		var runs = new List<string>();
+		foreach (var q in flags) { if (namesAll || (q.Value & 0x1) != 0) { runs.Add(q.Key); } }
+		return (runs.Count == 0 ? "none" : string.Join(",", runs)) + " of=" + flags.Count;
+	}
 
 	string StandIn()
 	{
@@ -146,7 +158,7 @@ public class FakeSkyrimGame
 			return "cell=00000000 world=0000003C pos=(1000.0,2000.0,-50.0) heading=0 flags=0 menus=" + menus + " modal=0";
 		case "encounters":
 			if (oldBuild) { return "error: unknown command (encounters)"; }
-			return "switch=" + weOn + " running=" + encounter + " of=90 eventSwitch=" + wiOn + " events=none ofEvents=20 talk=" + talk;
+			return "switch=" + weOn + " running=" + Encounters() + " eventSwitch=" + wiOn + " events=none ofEvents=20 talk=" + talk;
 		case "session":
 			if (w.Length == 1 || w[1] == "status") { return "role=" + (joined ? "friend connection=up welcomed=1 player=1" : "none connection=down welcomed=0 player=0") + " steamPath=none"; }
 			if (w[1] == "leave") { joined = false; Log("Session: left"); return "left role=none"; }
@@ -625,7 +637,11 @@ expect engine 14 3d == 1
 "@
 	if (-not $ReadOnly) { $game.encounter = 'WERJ02' }
 	Test-Case 'a random encounter runs at the start: refused by its name, exit 2' @($pass) 2 @('random encounter WERJ02 runs here') @('  PASS  ', '  FAIL  ')
-	if (-not $ReadOnly) { $game.encounter = 'none'; $game.menus = 'Dialogue_Menu,HUD_Menu'; $game.talk = 'FF0008C5' }
+	if (-not $ReadOnly) { $game.encounter = 'none' }
+	Test-Case 'quests that never started or were stopped are no encounter: the lane runs' @($plain) 0 @('switch=0 running=none of=4', 'FASTLANE: PASS')
+	if (-not $ReadOnly) { $game.namesAll = $true }
+	Test-Case 'a build that names every quest as running: the build is at fault, not the scene, exit 2' @($plain) 2 @('names 4 of 4 quests as running') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { $game.namesAll = $false; $game.menus = 'Dialogue_Menu,HUD_Menu'; $game.talk = 'FF0008C5' }
 	Test-Case 'a menu open at the start: refused by its name and whom it is with, exit 2' @($pass) 2 @('a menu is open: Dialogue_Menu, with FF0008C5') @('  PASS  ', '  FAIL  ')
 	if (-not $ReadOnly) { $game.menus = ''; $game.talk = 'none' }
 	Test-Case 'a game that says no menus at all is refused, not taken for none open' @($pass) 2 @('does not say which menus') @('  PASS  ', '  FAIL  ')

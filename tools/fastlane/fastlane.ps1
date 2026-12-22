@@ -227,7 +227,9 @@ foreach ($exe in $serverExe, $botExe) {
 if (-not $env:SKYRIMCOOP_FASTLANE_BIN -or $Sources) {
 	$tree = if ($Sources) { $Sources } else { $root }
 	foreach ($pair in @($serverExe, 'server'), @($botExe, 'bot')) {
-		$newest = Get-ChildItem @('common', $pair[1] | ForEach-Object { Join-Path $tree $_ } | Where-Object { Test-Path $_ }) -Recurse -File -Include *.cpp, *.h -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+		$from = @('common', $pair[1] | ForEach-Object { Join-Path $tree $_ } | Where-Object { Test-Path $_ })
+		if (-not $from.Count) { continue }  # Get-ChildItem with no folder reads the current one
+		$newest = Get-ChildItem $from -Recurse -File -Include *.cpp, *.h -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
 		if ($newest -and $newest.LastWriteTime -gt (Get-Item $pair[0]).LastWriteTime) { Write-Host "fastlane: $($pair[0]) is older than $($newest.FullName): build it again (releasedbg, or -Mode)"; exit 2 }
 	}
 }

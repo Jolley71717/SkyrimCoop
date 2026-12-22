@@ -1,6 +1,7 @@
 #include "game/Encounters.h"
 
 #include "game/LocalPlayer.h"
+#include "game/QuestFlags.h"
 
 #include <set>
 #include <vector>
@@ -54,7 +55,7 @@ namespace Encounters
 		{
 			std::string out;
 			for (const auto quest : a_quests) {
-				if (quest->IsRunning()) {
+				if (QuestFlags::Runs(*quest)) {
 					const auto name = quest->formEditorID.c_str();
 					out += out.empty() ? "" : ",";
 					out += name && *name ? std::string{ name } : std::format("{:08X}", quest->GetFormID());

@@ -227,6 +227,8 @@ function Get-SceneFault {
 	elseif ($now -notmatch '(^|\s)of=[1-9]') { return "the game does not say which encounters run ($now)" }
 	else {
 		$runs = Field $now 'running'
+		$named = @($runs -split ',').Count; $of = [int](Field $now 'of')
+		if ($runs -ne 'none' -and $of -gt 1 -and $named -ge $of) { return "this build's encounters command names $named of $of quests as running: it takes quests that never started for running ones" }
 		if ($runs -ne 'none') { return "the game's random encounter $runs runs here" }
 		if ((Field $now 'switch') -ne '0' -or (Field $now 'eventSwitch') -ne '0') { return "the game's random encounters could not be switched off ($now)" }
 	}
