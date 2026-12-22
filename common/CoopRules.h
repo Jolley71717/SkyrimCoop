@@ -90,7 +90,7 @@ namespace CoopRules
 
 	struct WordInfo
 	{
-		std::string_view name;
+		std::string_view text;
 		Group            group;
 		std::uint32_t    options;  // Bit()s, kElse aside
 		bool             onTalk;   // means something for a scene or a line
@@ -356,7 +356,7 @@ namespace CoopRules
 	constexpr std::optional<Word> WordOf(std::string_view a_name)
 	{
 		for (std::size_t k = 0; k < WORDS.size(); ++k) {
-			if (Detail::Same(WORDS[k].name, a_name)) {
+			if (Detail::Same(WORDS[k].text, a_name)) {
 				return static_cast<Word>(k);
 			}
 		}
@@ -497,14 +497,14 @@ namespace CoopRules
 			rule.word = *word;
 			const auto& info = InfoOf(*word);
 			if (!info.onTalk && (part->kind == PartKind::kScene || part->kind == PartKind::kLine)) {
-				a_why = "\"" + std::string{ info.name } + "\" means nothing for a scene or a line";
+				a_why = "\"" + std::string{ info.text } + "\" means nothing for a scene or a line";
 				return std::nullopt;
 			}
 			for (const auto& [key, value] : options) {
 				const auto at = std::ranges::find_if(OPTIONS, [&](std::string_view o) { return Same(o, key); });
 				const auto option = static_cast<Option>(at - OPTIONS.begin());
 				if (at == OPTIONS.end() || (info.options & Bit(option)) == 0) {
-					a_why = "\"" + std::string{ info.name } + "\" has no option \"" + Clean(key) + "\"";
+					a_why = "\"" + std::string{ info.text } + "\" has no option \"" + Clean(key) + "\"";
 					return std::nullopt;
 				}
 				const auto record = [&](Record& a_into) {

@@ -107,7 +107,7 @@ namespace ModRulesFiles
 				logs::info("Rules: {} has a file of its own: this mod's {} rule(s) for it are not used", plugin, ours->rules.size());
 				for (const auto& rule : ours->rules) {
 					logs::info("Rules: ... {} {}: {}", rule.quest.editorId.empty() ? std::format("0x{:06X}", rule.quest.local.value_or(0)) : rule.quest.editorId,
-						rule.part.kind == CoopRules::PartKind::kStages ? std::format("{}-{}", rule.part.first, rule.part.last) : "*"s, CoopRules::InfoOf(rule.word).name);
+						rule.part.kind == CoopRules::PartKind::kStages ? std::format("{}-{}", rule.part.first, rule.part.last) : "*"s, CoopRules::InfoOf(rule.word).text);
 				}
 			} else if (ours) {
 				rules = ours;
@@ -152,7 +152,7 @@ namespace ModRulesFiles
 			for (const auto& rule : read.rules) {
 				const auto word = static_cast<CoopRules::Word>(rule.word);
 				if (word == CoopRules::Word::kNoMove || word == CoopRules::Word::kOnlyDoer) {
-					logs::info("Rules: {}: {:08X} {}-{} {}: what keeps a far friend from being moved is off there", plugin, rule.questId, rule.first, rule.last, CoopRules::InfoOf(word).name);
+					logs::info("Rules: {}: {:08X} {}-{} {}: what keeps a far friend from being moved is off there", plugin, rule.questId, rule.first, rule.last, CoopRules::InfoOf(word).text);
 				}
 			}
 			out.insert(out.end(), read.rules.begin(), read.rules.end());

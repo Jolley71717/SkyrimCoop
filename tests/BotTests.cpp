@@ -262,7 +262,7 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[0].count == 70);
 	CHECK(flags[0].ms == 4000);
 
-	const auto start = BotScript::Parse("5 queststart FE001803 0=D7506 3=14\\n");
+	const auto start = BotScript::Parse("5 queststart FE001803 0=D7506 3=14\n");
 	REQUIRE(start.error.empty());
 	REQUIRE(start.actions.size() == 1);
 	CHECK(start.actions[0].verb == V::kQuestStart);
@@ -270,13 +270,13 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	REQUIRE(start.actions[0].fills.size() == 2);
 	CHECK((start.actions[0].fills[0] == Protocol::AliasFill{ 0, 0xD7506, Protocol::AliasFill::kRef }));
 	CHECK((start.actions[0].fills[1] == Protocol::AliasFill{ 3, 0x14, Protocol::AliasFill::kRef }));
-	CHECK(BotScript::Parse("5 queststart FE001803\\n").error.empty());
-	CHECK(!BotScript::Parse("5 queststart FE001803 0\\n").error.empty());
-	CHECK(!BotScript::Parse("5 queststart FE001803 0=0\\n").error.empty());
-	const auto looks = BotScript::Parse("5 questlooks FE001801 1234567890ABCDEF\\n");
+	CHECK(BotScript::Parse("5 queststart FE001803\n").error.empty());
+	CHECK(!BotScript::Parse("5 queststart FE001803 0\n").error.empty());
+	CHECK(!BotScript::Parse("5 queststart FE001803 0=0\n").error.empty());
+	const auto looks = BotScript::Parse("5 questlooks FE001801 1234567890ABCDEF\n");
 	REQUIRE(looks.actions.size() == 1);
 	CHECK(looks.actions[0].print == 0x1234567890ABCDEFull);
-	CHECK(!BotScript::Parse("5 questlooks FE001801\\n").error.empty());
+	CHECK(!BotScript::Parse("5 questlooks FE001801\n").error.empty());
 }
 
 TEST("bot script: a clock read before the welcome makes no later action due")
