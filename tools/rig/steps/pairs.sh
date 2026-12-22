@@ -279,7 +279,7 @@ pr_leg() {
 	if [ "$rd$cd" = 11 ]; then
 		pass "$label: the victim dies once, in both games" "the $m's $(_combat_one "$m" "$vl" | grep -o 'dead=[01]\|sessionDead=[01] killer=[0-9]*' | tr '\n' ' ')/ the $w's $(_combat_one "$w" "$wl" | grep -o 'dead=[01]\|sessionDead=[01] killer=[0-9]*' | tr '\n' ' ')"
 	elif [ "$rd$cd" = 10 ]; then
-		npc_fail "$runner" "$rl" "$label: the victim dies once, in both games" "$rname is dead, $cname lives after $PAIRS_DEATH_WAIT s: $(_combat_one "$cg" "$cl" | cut -c1-200)"
+		fail "$label: the victim dies once, in both games" "$rname is dead, $cname lives after $PAIRS_DEATH_WAIT s: $(_combat_one "$cg" "$cl" | cut -c1-200)"
 	elif [ "$rd$cd" = 01 ]; then
 		fail "$label: the victim dies once, in both games" "$cname died while $rname lives: a death of its own"
 	else

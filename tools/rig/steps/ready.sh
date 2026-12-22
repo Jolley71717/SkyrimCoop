@@ -251,6 +251,71 @@ own_person() {
 }
 _op_has() { combat_pick "$r" "$(_op_foes)" x >/dev/null; }
 
+# ---- an NPC that changes its runner in the middle of a leg ------------------------------------------------------------
+# A check that goes by who ran the NPC as the leg began asks the wrong game once the session gave it to the other. That is no
+# verdict on the mod, and no pass: a hand-over is where a real fault can sit. So both games must show the NPC the same after it
+# (handed_same, a FAIL when not), the leg is made once more with an NPC its game still runs, and a check not made then
+# either is the rig's, named in the summary (handed_summary).
+HANDED_WAIT=${HANDED_WAIT:-10}     # s: for the two games to show it the same after the hand-over
+HANDED_NEAR=${HANDED_NEAR:-300}    # u: its place in the two
+HANDED_HEALTH=${HANDED_HEALTH:-0.05}   # share of its most health
+HANDED=(); HANDED_LEG=""; HANDED_SEEN=""
+# npc_handed <game> <its id there>: that game ran the NPC as the leg began, and shows a copy of it now
+npc_handed() { [ "$(combat_one "$(_combat_one "$1" "$2")" role)" = copy ]; }
+# npc_unjudged <check> <what was read>: a check the hand-over left unmade: kept for the leg's repeat; the rig's at once
+# outside of a leg
+npc_unjudged() {
+	if [ -z "$HANDED_LEG" ]; then rig_fault state "$1" "$2"; return; fi
+	HANDED+=("$1"); say "$1: not judged: $2"
+}
+# npc_fail <the game that ran it> <its id there> <check> <what was read>: a FAIL, or npc_unjudged when the NPC changed hands
+npc_fail() {
+	npc_handed "$1" "$2" || { fail "$3" "$4"; return; }
+	npc_unjudged "$3" "the NPC $2 changed its runner since the leg began (no more the $1's), and the check goes by who ran it then; $4"
+	handed_same "$1" "$2" "${3%%:*}"
+}
+# handed_same <the game that ran it> <its id there> <label>: both games show that NPC the same: dead or alive, its share of
+# health, down or up, and where. Once a leg for each NPC.
+handed_same() {
+	local g=$1 id=$2 o row key oid said
+	case "$HANDED_SEEN" in *" $g:$id "*) return ;; esac
+	HANDED_SEEN="$HANDED_SEEN $g:$id "
+	o=$([ "$g" = host ] && echo vm || echo host)
+	while IFS= read -r row; do [ "$(field local "$row")" = "$id" ] && key=$(mirror_key "$row"); done < <(mirror_rows "$(dc "$g" 'npcs list')")
+	[ -n "${key:-}" ] && oid=$(mirror_local "$(dc "$o" 'npcs list')" "$key" run)
+	if [ -z "${oid:-}" ]; then rig_fault state "$3: both games show $id the same after it changed its runner" "the $o's game does not list it as its own: ${key:-its key not read}"; return; fi
+	_handed_same() { said=$(handed_apart "$(dc "$g" "npcs $id"); $(dc "$g" "knocks state $id")" "$(dc "$o" "npcs $oid"); $(dc "$o" "knocks state $oid")"); [ -z "$said" ]; }
+	if wait_until "$HANDED_WAIT" _handed_same; then pass "$3: both games show $id the same after it changed its runner" "$(handed_line "$(dc "$g" "npcs $id"); $(dc "$g" "knocks state $id")")"
+	else fail "$3: both games show $id the same after it changed its runner" "$said (the $g's, then the $o's, which runs it now)"; fi
+}
+# handed_line <npcs reply; knocks state reply>: "dead=.. hp=.. phase=.. at=(..)"
+handed_line() { local n=${1%%; state*} k=${1#*; }; echo "dead=$(combat_one "$n" dead) hp=$(combat_one "$n" hp) phase=$(field phase "$k") at=$(combat_one "$n" at)"; }
+# handed_apart <one game's two replies> <the other's>: what differs; nothing when the same. A value not read differs.
+handed_apart() {
+	awk -v a="$(handed_line "$1")" -v b="$(handed_line "$2")" -v near="$HANDED_NEAR" -v tol="$HANDED_HEALTH" 'BEGIN {
+		n = split(a, x, " "); m = split(b, y, " "); if (n != 4 || m != 4) { print "not read: " a " | " b; exit }
+		for (i = 1; i <= 4; i++) { split(x[i], p, "="); split(y[i], q, "="); bad = (p[2] == "" || q[2] == "")
+			if (i == 2) bad = bad || p[2] - q[2] > tol || q[2] - p[2] > tol
+			else if (i == 4) { gsub(/[()]/, "", p[2]); gsub(/[()]/, "", q[2]); bad = bad || split(p[2], u, ",") != 3 || split(q[2], v, ",") != 3 || sqrt((u[1] - v[1]) ^ 2 + (u[2] - v[2]) ^ 2) > near }
+			else bad = bad || p[2] != q[2]
+			if (bad) out = out (out == "" ? "" : ", ") x[i] " | " y[i] }
+		print out }'
+}
+# _handed_name <check>: without the ids in it: the repeat's NPC may be another
+_handed_name() { sed -E 's/[0-9A-F]{8}/ID/g' <<<"$1"; }
+# _handed_left <first line of the repeat's results> <checks>...: those with no PASS or FAIL from there on
+_handed_left() {
+	local from=$1 c made; shift
+	made=$(tail -n +"$from" "$A_RESULTS" | awk -F'\t' '$1 == "PASS" || $1 == "FAIL" { print $3 }' | sed -E 's/[0-9A-F]{8}/ID/g')
+	for c in "$@"; do grep -qxF -- "$(_handed_name "$c")" <<<"$made" || echo "$c"; done
+}
+# handed_summary: such legs, for the summary (assert.sh, a_summary)
+handed_summary() {
+	[ -s "$A_OUT/handed.tsv" ] || return 0
+	echo "legs whose NPC changed its runner in the middle: $(wc -l < "$A_OUT/handed.tsv"), made again; checks never shown after that: $(awk -F'\t' '{ n += $3 } END { print n + 0 }' "$A_OUT/handed.tsv")"
+	awk -F'\t' '{ printf "  %s: %s check(s) left open, %s\n", $1, $2, ($3 == 0 ? "all shown by the repeat" : "NEVER SHOWN: " $4) }' "$A_OUT/handed.tsv"
+}
+
 # leg [-p <runner> <other>] <function> [<arguments>]: the function, begun with both players together, no menu open, and
 # (-p) the runner's game running a person the other shows. Not begun when they can't be put together: gather's one line
 # says why, in place of a failure of each of its checks.
@@ -261,7 +326,21 @@ leg() {
 	[ -n "$A_RIG_STOPPED" ] && return 0
 	gather "$label" || return 0
 	[ -n "$pr" ] && own_person "$pr" "$po" "$label"
-	"$@"
+	local rc first left c; local -a open=()
+	HANDED=(); HANDED_SEEN=""; HANDED_LEG=$label
+	"$@"; rc=$?
+	if [ ${#HANDED[@]} -gt 0 ]; then
+		open=("${HANDED[@]}"); first=$(($(wc -l < "$A_RESULTS") + 1)); HANDED=(); HANDED_SEEN=""
+		if [ -z "$A_RIG_STOPPED" ]; then
+			say "$label: made again: its NPC changed its runner in the middle (${#open[@]} check(s) left open)"
+			if gather "$label"; then [ -n "$pr" ] && own_person "$pr" "$po" "$label"; "$@"; rc=$?; fi
+		fi
+		left=$(_handed_left "$first" "${open[@]}" "${HANDED[@]}" | sort -u)
+		while IFS= read -r c; do [ -n "$c" ] && rig_fault state "$c" "never shown: the NPC changed its runner in the middle of the leg, and the leg made again did not show it either"; done <<<"$left"
+		printf '%s\t%s\t%s\t%s\n' "$label" "${#open[@]}" "$(grep -c . <<<"$left")" "$(paste -sd';' <<<"$left")" >> "$A_OUT/handed.tsv"
+	fi
+	HANDED=(); HANDED_LEG=""
+	return $rc
 }
 
 # mem_read <who>: that machine's memory as its game runs, MB: private= and working= (the game's private bytes and working
@@ -426,6 +505,27 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake Dialogue_Menu never 0; t "held_by: the talk and who with" "$(held_by vm)" "held: a menu is open: Dialogue_Menu with 00039FB7"
 	fake "" self 0;             t "held_by: nothing read" "$(held_by vm)" "held: no menu, not down: something in its way"
 	t "held_by: down" "$(dc() { case "$2" in where) echo "cell=1 world=0 pos=(0,0,0) menus=HUD_Menu modal=0" ;; downed) echo "phase=down" ;; esac; }; held_by vm)" "held: its player is down"
+
+	# an NPC that changes its runner. HD: what becomes of it in each pass: keep (its game runs it), hand (the other's from the
+	# check on); HS: how the two games show it after: same, dead, hurt, down, far, unread
+	hd() { ( HD=($1); HS=$2; HN=-1; A_OUT=$d/hd$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init hd >/dev/null; GN=0; gather() { GN=$((GN + 1)); [ $GN = 1 ] || return "${NOGATHER:-0}"; }; HANDED_WAIT=1
+		dc() { local role=run oth=copy v="dead=0 hp=1.000" at="(100,200,0)" ph=standing
+			[ "${HD[$HN]}" = hand ] && { role=copy; oth=run; }; [ "$1" = vm ] && role=$oth
+			if [ "$1" = vm ]; then case $HS in dead) v="dead=1 hp=1.000" ;; hurt) v="dead=0 hp=0.500" ;; down) ph=down ;; far) at="(900,200,0)" ;; unread) v="" ;; esac; fi
+			case "$2" in 'npcs '*) echo "npcs=1 | 0001A67C local=0001A67C owner=1 role=$role kind=human at=$at $v" ;; 'knocks state'*) echo "state id=0001A67C phase=$ph" ;; *) echo ran ;; esac; }
+		body_npc() { HN=$((HN + 1)); if [ "${HD[$HN]}" = keep ]; then ${KEPT:-pass} "x: its copy 0001A6A$HN plays it" y; else npc_fail host 0001A67C "x: its copy 0001A6A$HN plays it" y; fi; }
+		if [ -n "${BARE:-}" ]; then HN=0; npc_fail host 0001A67C x y; else leg body_npc; fi > /dev/null
+		echo "$(res)$(handed_summary | tail -n +2 | grep -oE 'all shown|NEVER SHOWN.*')" ); }
+	t "handed: a leg whose NPC keeps its runner is made once" "$(hd keep same)" "PASS:1 "
+	t "handed: a hand-over: both games compared, the leg made again, its check shown" "$(hd "hand keep" same)" "PASS:2 all shown"
+	t "handed: ... and a fault of the mod's in the repeat fails" "$(KEPT=fail hd "hand keep" same)" "FAIL:1 PASS:1 all shown"
+	t "handed: ... never shown is the rig's, by name" "$(hd "hand hand" same)" "PASS:2 RIG:2 NEVER SHOWN: x: its copy 0001A6A0 plays it;x: its copy 0001A6A1 plays it"
+	t "handed: ... the repeat not begun: never shown" "$(NOGATHER=1 hd "hand keep" same)" "PASS:1 RIG:1 NEVER SHOWN: x: its copy 0001A6A0 plays it"
+	for h in dead hurt down far; do t "handed: the two games apart after it fails: $h" "$(hd "hand keep" $h)" "FAIL:1 PASS:1 all shown"; done
+	t "handed: ... a value not read is no same" "$(hd "hand keep" unread)" "FAIL:1 PASS:1 all shown"
+	t "handed: outside of a leg it is the rig's at once" "$(BARE=1 hd hand same)" "PASS:1 RIG:1 "
+	t "handed: a failed check on an NPC its game still runs is a FAIL" "$( (A_OUT=$d/hf; mkdir -p "$A_OUT"; a_init hf >/dev/null; dc() { echo "npcs=1 | 1 local=1 role=run"; }; npc_fail host 1 x y >/dev/null; res) )" "FAIL:1 "
+	t "handed: the summary asks for them" "$(declare -f a_summary | grep -c handed_summary)" 1
 
 	# the steps: none begins a leg of two players bare (the 07:04 gate's players, apart from one step's walk on)
 	for s in knocks_ways stagger_ways step_pairs step_npcspells step_sit step_peace step_damage step_actions step_npccombat step_shots step_ride; do

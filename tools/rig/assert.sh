@@ -315,6 +315,7 @@ a_summary() {  # prints the one-screen summary, writes $A_OUT/summary.txt, exits
 		elif [ "$empty" = 1 ]; then echo "VERDICT: FAIL ($A_NAME: no check was made)"
 		else echo "VERDICT: PASS ($A_NAME$([ "$nh" -gt 0 ] && echo "; $nh rig state(s) healed, every check made")$vnote)"; fi
 		declare -F reach_summary >/dev/null && reach_summary
+		declare -F handed_summary >/dev/null && handed_summary
 		declare -F life_summary >/dev/null && life_summary
 		echo "details: $A_OUT"
 	} | tee "$A_OUT/summary.txt"

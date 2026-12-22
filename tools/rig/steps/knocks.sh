@@ -180,18 +180,21 @@ kn_lies() {
 	else fail "$1: it lies down in both games" "$(kn_both_say)"; fi
 }
 kn_stands() {
-	[ "$KN_LAY" = 1 ] || { say "$1: it gets up in both games: not judged, it was not seen down in both"; return 0; }
-	if wait_until "$KNOCKS_UP_WAIT" kn_both standing; then pass "$1: it gets up in both games" "$(kn_both_say)"
+	if [ "$KN_LAY" != 1 ]; then say "$1: it gets up in both games: not judged, it was not seen down in both"
+	elif wait_until "$KNOCKS_UP_WAIT" kn_both standing; then pass "$1: it gets up in both games" "$(kn_both_say)"
 	else fail "$1: it gets up in both games" "after $KNOCKS_UP_WAIT s: $(kn_both_say)"; fi
+	local r rl _; read -r r rl _ <<<"$KN_NPC"; [ "$KN_HANDED" = 1 ] && npc_handed "$r" "$rl" && handed_same "$r" "$rl" "$1"
+	return 0
 }
 # kn_fail <check> <what was read>: a check that names the first runner or the other's copy: a FAIL, unless the NPC changed
-# its runner, when it asks the wrong game (said; the checks that go by the runner, kn_lies and kn_stands judge the leg)
-kn_fail() { if kn_handed; then say "$1: not judged, the NPC changed its runner: $2"; else fail "$1" "$2"; fi; }
-# kn_fail_push <check> <what was read>: as kn_fail for a push, too short to read in both games after: the rig's, once a leg
+# its runner, when it asks the wrong game (steps/ready.sh npc_unjudged: the leg is made again for it; the checks that go by the
+# runner, kn_lies and kn_stands judge this one)
+kn_fail() { if kn_handed; then npc_unjudged "$1" "the NPC changed its runner: $2"; else fail "$1" "$2"; fi; }
+# kn_fail_push <check> <what was read>: as kn_fail for a push, too short to read down in both games after
 KN_PUSH_SAID=0
 kn_fail_push() {
 	local r rl _; read -r r rl _ <<<"$KN_NPC"
-	[ "$KN_PUSH_SAID" = 1 ] && { say "$1: not judged, the NPC changed its runner: $2"; return; }
+	[ "$KN_PUSH_SAID" = 1 ] && { npc_unjudged "$1" "the NPC changed its runner: $2"; return; }
 	if [ -n "$rl" ]; then npc_handed "$r" "$rl" && KN_PUSH_SAID=1; npc_fail "$r" "$rl" "$1" "$2"; else fail "$1" "$2"; fi
 }
 
@@ -919,7 +922,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 						*) echo 'npcs=3 | 0001A67C local=0001A67C owner=2 role=run kind=human at=(100,200,0) dead=0 child=0 | 0001A6A0 local=0001A6A0 owner=2 role=run kind=creature at=(300,200,0) dead=0 child=0 | 0001B111 local=0001B111 owner=1 role=copy kind=human at=(151,200,0) dead=0 child=0 runner=1 mode=mirror' ;;
 					esac ;;
 				"host npcs list")
-					case "$FK_MODE" in
+					case "$([ "$(fk_get swapped)" = none ] && echo "$FK_MODE" || echo swapped)" in
+						swapped) echo 'npcs=2 | 0001A67C local=0001A67C owner=1 role=run kind=human at=(100,200,0) dead=0 child=0 | 0001A6A0 local=0001A6A0 owner=2 role=copy kind=creature at=(301,200,0) dead=0 child=0 runner=2 mode=mirror' ;;
 						nopick) echo "npcs=0" ;;
 						*) echo 'npcs=3 | 0001A67C local=0001A67C owner=2 role=copy kind=human at=(101,200,0) dead=0 child=0 runner=2 mode=mirror | 0001A6A0 local=0001A6A0 owner=2 role=copy kind=creature at=(301,200,0) dead=0 child=0 runner=2 mode=mirror | 0001B111 local=0001B111 owner=1 role=run kind=human at=(150,200,0) dead=0 child=0' ;;
 					esac ;;
@@ -993,12 +997,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "para asked, the host the mover: all of it" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn ok)" "PASS:19"
 	# The spell's NPC becomes the mover's as the cast lands: that game says it down and up, the watcher's copy plays it; the
 	# ask goes to another the watcher runs. All of it passes, and what is truly wrong still fails.
-	t "para: the runner changes with the cast: judged by the new roles, all of it" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handed)" "PASS:19"
-	t "para: the runner changes, and no game says it down" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handedmute)" "FAIL:1 PASS:17"
-	t "para: the runner changes, and it never lies down in the other game" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handedstand)" "FAIL:1 PASS:17"
-	t "para: the runner changes, and it never gets up in its game" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handedup)" "FAIL:1 PASS:18"
-	t "push: the runner changes meanwhile: the rig's, once, never the mod's" "$(FK_LEGS='knocks_npc_way vm host human' fake_kn handpush)" "PASS:1 RIG:1 WARN:1"
-	t "para: the runner changes as the ask comes" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn askhanded)" "PASS:14"
+	t "para: the runner changes with the cast: judged by the new roles, all of it" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handed)" "PASS:20"
+	t "para: the runner changes, and no game says it down" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handedmute)" "FAIL:1 PASS:18 RIG:1"
+	t "para: the runner changes, and it never lies down in the other game" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handedstand)" "FAIL:1 PASS:18"
+	t "para: the runner changes, and it never gets up in its game" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn handedup)" "FAIL:2 PASS:18"
+	t "push: the runner changes meanwhile: outside of a leg each check is the rig's, never the mod's" "$(FK_LEGS='knocks_npc_way vm host human' fake_kn handpush)" "PASS:2 RIG:3 WARN:1"
+	t "para: the runner changes as the ask comes" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn askhanded)" "PASS:15 RIG:3"
 	t "para on a copy: the spell never put on the runner's NPC fails it, said, played and its up" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn noeff)" "FAIL:5 PASS:13"
 	t "para on a copy: the copy took the spell itself and asked fails" "$(FK_LEGS='knocks_para_ask_way host vm' fake_kn selfask)" "FAIL:1 PASS:18"
 	# the host the mover, the VM watching a paralysis: 9 and the save (lives, log, savedBack, kept again: 4)
