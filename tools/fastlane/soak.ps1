@@ -615,7 +615,7 @@ function Get-TalkState([string]$npc) {
 	$d = Look "describe $npc"
 	return ((@('combat', 'target', 'life', 'fade', 'scene', 'commandedBy', 'paralyzed', 'talking', 'sit') | ForEach-Object { "$_=$(if (Field $d $_) { Field $d $_ } else { '?' })" }) -join ' ')
 }
-$refusals = New-Object System.Collections.Generic.List[string]  # uses the game refused, each with the NPC's state then
+$refusals = New-Object System.Collections.Generic.List[string]  # uses the game refused, or took and did nothing with as the NPC was sitting down or getting up, each with its state then
 $DO.talk = { param($f, $rng)
 	if (-not (Enter-Inn)) { return 'missed' }
 	Set-Beside $f $false
@@ -629,18 +629,32 @@ $DO.talk = { param($f, $rng)
 	Tell $f "untalk $npc"
 	[void](Pump 2)
 	$talks = Number (Ask 'talk') 'talks'
-	# An NPC can be busy for a moment (a fight, a scene, a fade): the game says no, and a player asks again. So does this,
-	# for 15 s; each no is said with the NPC's state, and a talk that never comes is a miss as any.
-	$till = $clock.Elapsed.TotalSeconds + 15; $times = 0
+	# An NPC can be busy for a moment. In a fight, a scene, a fade the game says no; one on the way into a seat or out of it
+	# it says yes to and does nothing (Test-SeatMoving). A player asks again, and so does this, for 20 s: it uses the NPC only
+	# at rest, and again only when the state read just before or just after the use says why nothing came. Each such time is
+	# said with the state. A use of an NPC at rest that opens nothing is a miss, whatever a later one does.
+	$till = $clock.Elapsed.TotalSeconds + 20; $times = 0; $waits = 0; $talking = $false; $silent = ''
 	do {
 		[void](Ask "console player.moveto $npc"); [void](Pump 1.5)
-		$reply = Ask "use $npc" $false; $times++
-		Note "  > use $npc"; Note "    $reply"
-		$no = $reply -match '^error: the game refused it'
-		if ($no) { $state = Get-TalkState $npc; $refusals.Add("$current, try $times`: $npc $state"); Note "  the game refused the talk (try $times): $state" }
-		elseif ($reply -like 'error*') { Fault "the game refused a command during $current`: use $npc`: $reply" }
-	} while ($no -and $clock.Elapsed.TotalSeconds -lt $till)
-	$ok = (Seen "our player talks with it after$(if ($times -gt 1) { ", asked $times times" })" ((-not $no) -and (Pump 12 { $n = Look 'talk'; (Number $n 'talks') -gt $talks -and (Field $n 'menu') -eq '1' }))) -and $ok
+		$state = Get-TalkState $npc
+		if (Test-SeatMoving (Field $state 'sit')) { $waits++; if ($waits -eq 1) { Note "  on the way into a seat or out of it, waited for: $state" }; [void](Pump 0.5); continue }
+		$reply = Ask "use $npc" $false; $times++; $after = Get-TalkState $npc
+		Note "  > use $npc"; Note "    $reply"; Note "    before: $state"; Note "    after:  $after"
+		if ($reply -match '^error: the game refused it') { $refusals.Add("$current, try $times`: $npc $after"); Note "  the game refused the talk (try $times): $after"; continue }
+		if ($reply -like 'error*') { Fault "the game refused a command during $current`: use $npc`: $reply"; break }
+		$talking = Pump $(if (Test-SeatMoving (Field $after 'sit')) { 3 } else { 12 }) { $n = Look 'talk'; (Number $n 'talks') -gt $talks -and (Field $n 'menu') -eq '1' }
+		if ($talking) { break }
+		if (Test-SeatMoving (Field $after 'sit')) { $refusals.Add("$current, try $times`: nothing came, on the way into a seat or out of it: $npc $after"); Note "  nothing came of the use (try $times), the NPC was on the way into a seat or out of it"; continue }
+		$silent = "a use of $npc at rest opened nothing in 12 s: before $state; after $after; now $(Get-TalkState $npc)"
+		break
+	} while ($clock.Elapsed.TotalSeconds -lt $till)
+	if ($silent) {
+		Fault "$silent ($current)"
+		# for the record only: does another use open it?
+		[void](Ask "console player.moveto $npc"); [void](Pump 1.5); [void](Ask "use $npc" $false)
+		Note "  used once more: $(if (Pump 5 { (Field (Look 'talk') 'menu') -eq '1' }) { 'the talk came' } else { 'nothing again' }): $(Get-TalkState $npc)"
+	}
+	$ok = (Seen "our player talks with it after$(if ($times -gt 1) { ", asked $times times" })$(if ($waits) { ", once it was at rest" })" $talking) -and $ok
 	[void](Pump 3)
 	$ok = (Seen 'and leaves the talk' (Pump 25 { if ((Field (Look 'talk') 'menu') -eq '0') { $true } else { [void](Look 'pad button b'); $false } })) -and $ok
 	Go-Home
@@ -648,19 +662,25 @@ $DO.talk = { param($f, $rng)
 	$ok = (Seen 'all are here at home again' (Pump 30 { Test-AllHere })) -and $ok
 	Outcome $ok
 }
+$skies = @{ Ours = 0; Friends = 0 }  # weather changes that landed, by who kept the clock
 $DO.weather = { param($f, $rng)
-	$kind = @('rain', 'cloudy', 'clear', 'snow')[$rng.Next(4)]
-	$want = Field (Ask "clock pick $kind") 'weather'
-	if ($want -notmatch '^[0-9A-F]{8}$') { return 'skipped' }
+	# not the weather that shows already: that one is not shared, and seeing it would say nothing
+	$kinds = @('rain', 'cloudy', 'clear', 'snow'); $first = $rng.Next(4); $shows = Field (Look 'clock') 'weather'; $want = ''
+	for ($i = 0; $i -lt 4 -and ($want -notmatch '^[0-9A-F]{8}$' -or $want -eq $shows); $i++) { $kind = $kinds[($first + $i) % 4]; $want = Field (Ask "clock pick $kind") 'weather' }
+	if ($want -notmatch '^[0-9A-F]{8}$' -or $want -eq $shows) { return 'skipped' }
 	$hour = $rng.Next(6, 21)
 	# The sky is the clock keeper's: a friend's weather magic is asked of that game alone, and everyone's sky follows it.
 	$ours = [int](Number (Look 'session status') 'player')
 	$ids = @{}; foreach ($a in $friends) { $n = Get-Id $a; if ($n) { $ids[[int]$n] = $a } }
-	$keeper = Get-ClockKeeper $ours @($ids.Keys) ([int](Number (Look 'clock') 'owner'))
+	# a server elsewhere (-Server) has no log here: the one whose clock our game hears, else ours
+	$keeper = if ($Server) { [int](Number (Look 'clock') 'owner') } else { Get-ClockKeeper (Read-Text $serverLog) }
+	if ($keeper -le 0) { $keeper = $ours }
 	if ($keeper -ne $ours -and -not $ids[$keeper]) {
 		Note "  another real game keeps the clock (player $keeper): the friend's weather is asked of it"
 		Tell $f "askweather 3C $want once"
-		return (Outcome (Seen "the friend's weather ($kind) is over us too" (Pump 60 { (Field (Look 'clock') 'weather') -eq $want })))
+		$ok = Seen "the friend's weather ($kind) is over us too" (Pump 60 { (Field (Look 'clock') 'weather') -eq $want })
+		if ($ok) { $skies.Friends++ }
+		return (Outcome $ok)
 	}
 	if ($keeper -ne $ours) {
 		$k = $ids[$keeper]
@@ -676,6 +696,7 @@ $DO.weather = { param($f, $rng)
 		if ($k -ne $f) { Tell $f 'endweather' }
 		Tell $k "clock 3C $want $hour"
 		$ok = (Seen "it is $hour o'clock, as there" (Pump 20 { [Math]::Abs((Number (Look 'clock') 'hour') - $hour) -lt 0.6 })) -and $ok
+		if ($ok) { $skies.Friends++ }
 		return (Outcome $ok)
 	}
 	Tell $f "askweather 3C $want once"
@@ -684,6 +705,7 @@ $DO.weather = { param($f, $rng)
 	$ok = (Seen 'and is let go' (Pump 15 { (Field (Look 'clock') 'asked') -eq '00000000' })) -and $ok
 	[void](Ask "console set gamehour to $hour")
 	$ok = (Seen "it is $hour o'clock" (Pump 8 { [Math]::Abs((Number (Look 'clock') 'hour') - $hour) -lt 0.6 })) -and $ok
+	if ($ok) { $skies.Ours++ }
 	Outcome $ok
 }
 $DO.shots = { param($f, $rng)
@@ -1075,10 +1097,15 @@ foreach ($w in ($warnings.GetEnumerator() | Sort-Object Value -Descending | Sele
 	if ($w.Value -gt $SOAK_LIMITS.WarningsPerMinute * [Math]::Max(1, $clock.Elapsed.TotalMinutes)) { Fault "a warning $($w.Value) times: $($w.Key)" } else { Note "warning, $($w.Value) times: $($w.Key)" }
 }
 if ($tally['talk'] -and $tally['talk'].Tried) {
-	Note "talks: $($tally['talk'].Landed) of $($tally['talk'].Tried) came; the game refused our player's use of the NPC $($refusals.Count) times first (asked again, as a player would)"
-	foreach ($r in $refusals) { Note "  refused: $r" }
+	Note "talks: $($tally['talk'].Landed) of $($tally['talk'].Tried) came; the game refused or passed over our player's use of the NPC $($refusals.Count) times first (asked again, as a player would)"
+	foreach ($r in $refusals) { Note "  not taken: $r" }
 }
 foreach ($k in $later.Keys) { Note "not judged until its fix is in: $k (seen $($later[$k].Seen), not seen $($later[$k].Not))" }
+if ($tally['weather'] -and $tally['weather'].Tried) {
+	Note "weather changes seen: $($skies.Ours) while our game kept the clock, $($skies.Friends) while a friend did; $($tally['weather'].Skipped) skipped, not counted"
+}
+$few = Test-WeatherSeen $skies.Ours $skies.Friends
+if ($full -and -not $limit -and $few) { Fault $few }
 $coverage = Test-Coverage $tally $names $full
 Note $coverage.Line
 foreach ($c in $coverage.Fails) { if (-not $limit -and $c -notmatch 'did not take effect') { Fault $c } }  # those were said as they happened
