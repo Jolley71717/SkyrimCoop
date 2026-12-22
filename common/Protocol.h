@@ -191,7 +191,8 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	inline constexpr std::uint16_t VERSION = 48;
+	// 49: a player's plugin list goes to the others (kPlayerMods), so each game can say which mods they do not share.
+	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -325,6 +326,8 @@ namespace Protocol
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
+		// 104-139: free.
+		kPlayerMods = 140,   // server -> the others (and each one there, to the one who joined), reliable: that player's plugins
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -428,6 +431,15 @@ namespace Protocol
 		std::vector<std::string> plugins;
 
 		bool operator==(const PluginTable&) const = default;
+	};
+
+	// A player's load order as their hello gave it (kPlayerMods). None is sent for a hello without a list.
+	struct PlayerMods
+	{
+		std::uint32_t            playerId = 0;
+		std::vector<std::string> plugins;
+
+		bool operator==(const PlayerMods&) const = default;
 	};
 
 	struct Welcome
@@ -2799,6 +2811,28 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return PluginTable{ std::move(*plugins) };
+	}
+
+	inline std::vector<std::uint8_t> Encode(const PlayerMods& a_msg)
+	{
+		Writer w{ MessageType::kPlayerMods };
+		w.U32(a_msg.playerId);
+		WritePlugins(w, a_msg.plugins);
+		return w.Data();
+	}
+
+	inline std::optional<PlayerMods> DecodePlayerMods(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		PlayerMods msg;
+		msg.playerId = r.U32();
+		auto plugins = ReadPlugins(r);
+		if (!plugins || !r.AtEnd()) {
+			return std::nullopt;
+		}
+		msg.plugins = std::move(*plugins);
+		return msg;
 	}
 
 	// kRefState: refId, open, locked, lockLevel. kRemoteRefState: the same, then playerId. None for a part out of its

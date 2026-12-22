@@ -314,7 +314,9 @@ namespace Menu
 			const auto       session = Session::Now();
 			world.role = session.host ? MenuModel::Role::kHost : session.joining ? MenuModel::Role::kFriend : MenuModel::Role::kNone;
 			world.welcomed = session.welcomed;
-			world.others = session.others;
+			for (const auto& other : session.others) {
+				world.others.push_back({ other.id, other.name, other.mods });
+			}
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();

@@ -1,9 +1,11 @@
 #pragma once
 
 #include "game/MenuRows.h"
+#include "net/ModDiff.h"
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,12 +33,20 @@ namespace MenuModel
 		std::uint64_t lobby = 0;
 	};
 
+	// Another player in the session. mods: our mods against theirs (none: their list is not known).
+	struct Player
+	{
+		std::uint32_t                              id = 0;
+		std::string                                name;
+		std::shared_ptr<const ModDiff::Difference> mods;
+	};
+
 	// What the menu shows of the game and the session.
 	struct World
 	{
 		Role                     role = Role::kNone;
 		bool                     welcomed = false;  // in the session (else still joining)
-		std::vector<std::string> others;            // the other players' names
+		std::vector<Player>      others;            // the other players
 		int                      pingMs = -1;
 		bool                     inWorld = false;  // a save is loaded
 		bool                     steam = false;    // Steam can be used
@@ -98,9 +108,11 @@ namespace MenuModel
 		kSettings,
 		kOptions,  // one setting's, as a list
 		kAbout,    // the version, and the bug report
+		kMods,     // the other players, and how many mods differ from each one's
+		kModsOf,   // the mods that differ from one player's
 	};
 
-	inline constexpr Page LAST_PAGE = Page::kAbout;
+	inline constexpr Page LAST_PAGE = Page::kModsOf;
 
 	// The page as the developer channel names it.
 	[[nodiscard]] constexpr std::string_view PageName(Page a_page)
@@ -118,6 +130,10 @@ namespace MenuModel
 			return "options";
 		case Page::kAbout:
 			return "about";
+		case Page::kMods:
+			return "mods";
+		case Page::kModsOf:
+			return "modsof";
 		}
 		return "unknown";
 	}
@@ -155,6 +171,7 @@ namespace MenuModel
 	};
 
 	inline constexpr std::size_t ROWS_SHOWN = 11;
+	inline constexpr std::size_t MODS_LISTED = 200;  // of one player's; the log names them all
 
 	// Where things are on the menu's own 1280 by 720 stage, which the game fits in the middle of any screen.
 	namespace Layout
@@ -346,7 +363,7 @@ namespace MenuModel
 		// The player left the session, or got in one: the page that asked about it is over.
 		void SessionChanged()
 		{
-			if (!editor && (At() == Page::kFriends || At() == Page::kStop)) {
+			if (!editor && (At() == Page::kFriends || At() == Page::kStop || At() == Page::kMods || At() == Page::kModsOf)) {
 				pages.resize(1);
 				pages.back().focus = 0;
 			}
@@ -358,7 +375,8 @@ namespace MenuModel
 			Page             page = Page::kMain;
 			std::size_t      focus = 0;
 			std::size_t      top = 0;
-			std::string_view key;  // kOptions: the setting's
+			std::string_view key;         // kOptions: the setting's
+			std::uint32_t    player = 0;  // kModsOf: whose
 		};
 		struct Editor
 		{
@@ -447,6 +465,19 @@ namespace MenuModel
 			if (a_id == "settings") {
 				Go(Page::kSettings);
 				return std::nullopt;
+			}
+			if (a_id == "mods") {
+				Go(Page::kMods);
+				return std::nullopt;
+			}
+			if (a_id.starts_with("mods:")) {
+				const auto id = a_world.others.at(pages.back().focus).id;
+				Go(Page::kModsOf);
+				pages.back().player = id;
+				return std::nullopt;
+			}
+			if (a_id.starts_with("mod:")) {
+				return std::nullopt;  // a row to read
 			}
 			if (a_id == "about") {
 				Go(Page::kAbout);
@@ -552,6 +583,9 @@ namespace MenuModel
 						add("leave", "menu.leave", "menu.leave.what");
 					}
 				}
+				if (!a_world.others.empty()) {
+					add("mods", "menu.mods", "menu.mods.what");
+				}
 				add("settings", "menu.settings", "menu.settings.what");
 				add("about", "menu.about", "menu.about.what");
 				add("close", "menu.close");
@@ -570,6 +604,40 @@ namespace MenuModel
 			case Page::kAbout:
 				add("report", "menu.bug_report", "menu.bug_report.what");
 				add("back", "menu.back");
+				break;
+			case Page::kMods:
+				for (const auto& other : a_world.others) {
+					const auto known = other.mods.get();
+					const bool differ = known && known->Count() != 0;
+					rows.push_back({ "mods:" + std::to_string(other.id), other.name,
+						!known ? Text::Get("menu.mods.unknown") : differ ? Text::Format("menu.mods.differ", { { "n", known->Count() } }) : Text::Get("menu.mods.same"),
+						{}, differ, true });
+				}
+				add("back", "menu.back");
+				break;
+			case Page::kModsOf:
+				{
+					const auto  who = std::ranges::find(a_world.others, at.player, &Player::id);
+					const auto  known = who != a_world.others.end() ? who->mods.get() : nullptr;
+					std::size_t left = known ? known->Count() : 0;
+					if (known) {
+						for (const auto* list : { &known->theirs, &known->yours }) {
+							const bool ours = list == &known->yours;
+							for (const auto& name : *list) {
+								if (rows.size() == MODS_LISTED) {
+									break;
+								}
+								rows.push_back({ "mod:" + std::to_string(rows.size()), name, Text::Get(ours ? "menu.mods.yours" : "menu.mods.theirs"),
+									Text::Get(ours ? "menu.mods.yours.what" : "menu.mods.theirs.what"), true, true });
+								--left;
+							}
+						}
+					}
+					if (left != 0) {
+						rows.push_back({ "mod:more", Text::Format("menu.mods.more", { { "n", left } }), {}, Text::Get("menu.mods.more.what") });
+					}
+					add("back", "menu.back");
+				}
 				break;
 			case Page::kSettings:
 				for (const auto& row : MenuRows::ROWS) {
@@ -619,6 +687,9 @@ namespace MenuModel
 				return Text::Get(MenuRows::Find(pages.back().key)->name);
 			case Page::kAbout:
 				return Text::Get("menu.about");
+			case Page::kMods:
+			case Page::kModsOf:
+				return Text::Get("menu.mods");
 			case Page::kMain:
 				break;
 			}
@@ -642,6 +713,9 @@ namespace MenuModel
 					}
 					return about;
 				}
+			case Page::kMods:
+			case Page::kModsOf:
+				return Text::Get("menu.mods.body");
 			case Page::kMain:
 				break;
 			default:
@@ -662,8 +736,8 @@ namespace MenuModel
 				body += " " + Text::Format("menu.ping", { { "ms", a_world.pingMs } });
 			}
 			std::string names;
-			for (const auto& name : a_world.others) {
-				names += (names.empty() ? "" : ", ") + name;
+			for (const auto& other : a_world.others) {
+				names += (names.empty() ? "" : ", ") + other.name;
 			}
 			body += "\n" + (names.empty() ? Text::Get("menu.nobody") : Text::Format("menu.with", { { "players", names } }));
 			return body;

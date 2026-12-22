@@ -335,6 +335,34 @@ TEST("server: a whole Skyrim load order is let in, and one that differs from it 
 	CHECK(f.LoggedSoon("server: fake 3 has another load order (1 plugins the session has not, 1 of the session's it lacks)"));
 }
 
+TEST("server: each player hears the plugins of every other, after their join, and none of a hello without a list")
+{
+	Fixture f;
+	const auto wait = std::chrono::seconds(30);
+	auto       first = Fixture::MakeHello("First");
+	first.plugins = { "Skyrim.esm", "One.esp" };
+	auto second = Fixture::MakeHello("Second");
+	second.plugins = { "Skyrim.esm", "Two.esp" };
+	REQUIRE(f.Join(1, first));
+	const auto two = f.Join(2, second);
+	REQUIRE(two);
+	const auto toFirst = f.fake->WaitFor(1, Fixture::Type(MT::kPlayerMods), wait);
+	REQUIRE(toFirst);
+	CHECK((Protocol::DecodePlayerMods(*toFirst) == Protocol::PlayerMods{ two->playerId, second.plugins }));
+	const auto toSecond = f.fake->WaitFor(2, Fixture::Type(MT::kPlayerMods), wait);
+	REQUIRE(toSecond);
+	CHECK(Protocol::DecodePlayerMods(*toSecond)->plugins == first.plugins);
+	(void)f.fake->Take(1);
+	REQUIRE(f.Join(3, Fixture::MakeHello("None")));
+	REQUIRE(f.fake->Settle());
+	bool joined = false;
+	for (const auto& packet : f.fake->Take(1)) {
+		joined = joined || Protocol::PeekType(packet) == MT::kPlayerJoined;
+		CHECK(Protocol::PeekType(packet) != MT::kPlayerMods);
+	}
+	CHECK(joined);
+}
+
 TEST("server: an empty session takes the next player's load order and plugin table")
 {
 	Fixture    f;

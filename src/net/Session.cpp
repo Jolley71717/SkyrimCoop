@@ -107,6 +107,8 @@ namespace Session
 		std::uint64_t                     actionsSent = 0;  // our player's graph events sent (PlayerActions)
 		std::string                       lastEnd = "none";
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
+		// Our mods against each other player's (kPlayerMods), for the menu's Compare mods page.
+		std::map<std::uint32_t, std::shared_ptr<const ModDiff::Difference>> mods;
 		std::string                       problem;
 		bool                              turnedAway = false;  // the host said why, so the end of the connection says nothing more
 		// This game's edge to the session's form IDs (common/FormTranslate.h): our load order as the hello sent it, and
@@ -127,6 +129,7 @@ namespace Session
 			welcomed = false;
 			turnedAway = false;
 			names.clear();
+			mods.clear();
 			playerId = 0;
 			hostId = 0;
 			sentLooks.reset();
@@ -207,6 +210,19 @@ namespace Session
 			logs::info("Session: the session's plugin table has {} plugins: {} ({} of ours it lacks, {} of its this game lacks)", tableSize,
 				forms.Identity() ? "the same as ours, nothing to translate" : "form ids are translated by plugin name", forms.OursOnly(), forms.SessionsOnly());
 			SayDifferences();
+		}
+
+		// Another player's plugins came: named in the log where they differ from ours, and said on the screen once.
+		void OnMods(const Protocol::PlayerMods& a_msg)
+		{
+			const auto difference = std::make_shared<const ModDiff::Difference>(ModDiff::Compare(ourOrder, a_msg.plugins));
+			mods[a_msg.playerId] = difference;
+			for (const auto& line : ModDiff::LogLines(a_msg.playerId, *difference, [](const std::string& a_name) { return FormsCommand::Shown(a_name); })) {
+				logs::info("Mods: {}", line);
+			}
+			if (difference->Count() != 0) {
+				RE::SendHUDMessage::ShowHUDMessage(Text::Format("notice.mods", { { "player", names[a_msg.playerId] }, { "n", difference->Count() } }).c_str());
+			}
 		}
 
 		void SayHello()
@@ -320,9 +336,15 @@ namespace Session
 					QuestSync::PlayerJoined(msg->playerId);
 				}
 				break;
+			case Protocol::MessageType::kPlayerMods:
+				if (const auto msg = Protocol::DecodePlayerMods(a_data); msg && msg->playerId != playerId && names.contains(msg->playerId)) {
+					OnMods(*msg);
+				}
+				break;
 			case Protocol::MessageType::kPlayerLeft:
 				if (const auto msg = Protocol::DecodePlayerLeft(a_data)) {
 					names.erase(msg->playerId);
+					mods.erase(msg->playerId);
 					RemotePlayers::Left(msg->playerId);
 					WorldClock::Left(msg->playerId);
 					Riding::Left(msg->playerId);
@@ -953,7 +975,8 @@ namespace Session
 	{
 		Status status{ .host = role == Role::kHost, .joining = role == Role::kFriend, .welcomed = welcomed };
 		for (const auto& [id, name] : names) {
-			status.others.push_back(name);
+			const auto known = mods.find(id);
+			status.others.push_back({ id, name, known != mods.end() ? known->second : nullptr });
 		}
 		if (rttMs >= 0) {
 			status.pingMs = static_cast<int>(std::lround(rttMs));
@@ -1045,11 +1068,15 @@ namespace Session
 
 	std::string Describe()
 	{
-		const auto status = client ? client->GetStatus() : ClientConnection::Status::kDisconnected;
-		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} lastEnd={}",
+		const auto  status = client ? client->GetStatus() : ClientConnection::Status::kDisconnected;
+		std::size_t differ = 0;  // plugins, over all the other players
+		for (const auto& [id, difference] : mods) {
+			differ += difference->Count();
+		}
+		return std::format("role={} connection={} welcomed={} player={} host={} players={} sent={} received={} looksSent={} facesSent={} actionsSent={} rtt={} serverPlayers={} modsKnown={} modsDiffer={} lastEnd={}",
 			role == Role::kHost ? "host" : role == Role::kFriend ? "friend" : "none",
 			status == ClientConnection::Status::kConnected ? "up" : status == ClientConnection::Status::kConnecting ? "connecting" : "down",
 			welcomed ? 1 : 0, playerId, hostId, RemotePlayers::Count(), statesSent, statesIn, looksSent, facesSent, actionsSent, rttMs < 0 ? std::string{ "?" } : std::format("{:.0f}", rttMs),
-			server ? std::to_string(server->Players()) : std::string{ "-" }, lastEnd);
+			server ? std::to_string(server->Players()) : std::string{ "-" }, mods.size(), differ, lastEnd);
 	}
 }

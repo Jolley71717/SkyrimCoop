@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Protocol.h"
+#include "net/ModDiff.h"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -30,13 +32,21 @@ namespace Session
 	// a session.
 	bool JoinAddress(const std::string& a_address);
 
+	// Another player, for the screen, never for the log. mods: our mods against theirs (none: their list is not known).
+	struct Other
+	{
+		std::uint32_t                              id = 0;
+		std::string                                name;
+		std::shared_ptr<const ModDiff::Difference> mods;
+	};
+
 	// For the menu (game/Menu.h).
 	struct Status
 	{
 		bool                     host = false;
 		bool                     joining = false;   // or joined to someone's
 		bool                     welcomed = false;  // let in
-		std::vector<std::string> others;            // the other players' names: for the screen, never for the log
+		std::vector<Other>       others;
 		int                      pingMs = -1;
 	};
 	[[nodiscard]] Status Now();

@@ -5,6 +5,7 @@
 //                 --x 0 --y 0 --z 0 [--radius 300] [--speed 150] [--content-hash HEX] [--password X]
 //                 [--identity HEX]  (sent in the hello; the server gives the same identity the same player id again. A bot
 //                                    that leaves and rejoins makes one up when none is given)
+//                 [--plugins A.esm,B.esp]  (its load order in the hello, for Compare mods)
 //                 [--seconds N]     (leaves after N seconds; without it, runs until killed or a script's quit)
 //
 //   What it does (each flag is a line of a script at its time, bot/Script.h; times from its first welcome):
@@ -167,6 +168,7 @@ int main(int argc, char* argv[])
 	std::uint32_t worldspace = 0x3C;  // Tamriel
 	std::uint32_t contentHash = 0;
 	std::uint64_t identity = 0;
+	std::vector<std::string> plugins;
 	float         cx = 0, cy = 0, cz = 0, radius = 300, walkSpeed = 150;
 	int           seconds = 0;  // 0 = run until killed
 
@@ -199,6 +201,13 @@ int main(int argc, char* argv[])
 			ok = ParseNumber(value, worldspace, 16);
 		} else if (key == "--content-hash") {
 			ok = ParseNumber(value, contentHash, 16);
+		} else if (key == "--plugins") {
+			// its load order, "A.esm,B.esp": a list of its own is let in beside any content hash
+			for (std::string_view rest = value; !rest.empty();) {
+				const auto comma = rest.find(',');
+				plugins.emplace_back(rest.substr(0, comma));
+				rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+			}
 		} else if (key == "--identity") {
 			ok = ParseNumber(value, identity, 16);
 		} else if (key == "--x") {
@@ -733,7 +742,7 @@ int main(int argc, char* argv[])
 		while (!done && enet_host_service(host, &event, 5) > 0) {
 			switch (event.type) {
 			case ENET_EVENT_TYPE_CONNECT:
-				Net::Send(peer, Protocol::Encode(Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .identity = identity }), true);
+				Net::Send(peer, Protocol::Encode(Protocol::Hello{ .contentHash = contentHash, .name = name, .password = password, .identity = identity, .plugins = plugins }), true);
 				break;
 			case ENET_EVENT_TYPE_RECEIVE:
 				{

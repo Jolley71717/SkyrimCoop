@@ -60,6 +60,7 @@ namespace
 		// The player's newest face, kept and passed on like the looks: a game sends it once it settles after a change (a
 		// barber, a mirror, a race menu), so a burst of four, then one a second, and the newest owed past that.
 		std::optional<Protocol::PlayerFace> face;
+		std::vector<std::string>            plugins;  // their load order as the hello gave it: for the others' Compare mods page
 		TokenBucket                         faceBudget{ 4.0, 1.0 };
 		bool                                faceOwed = false;
 		// The player's newest status (health, travel, the way in on the map: kPlayerStatus), kept and passed on like the face: a game
@@ -792,6 +793,7 @@ void Server::Run()
 		a_peer.identity = hello->identity;
 		a_peer.name = Name::Shown(hello->name, a_peer.playerId);
 		a_peer.anyState = false;
+		a_peer.plugins = hello->plugins;
 		a_peer.joinedAt = Clock::now();
 		a_peer.clockOwed = false;
 		if (options.hostIdentity != 0 && hello->identity == options.hostIdentity && transports[a_key.first]->IsLocal(a_key.second)) {
@@ -802,6 +804,9 @@ void Server::Run()
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && key != a_key) {
 				send(a_key, Protocol::Encode(Protocol::PlayerJoined{ peer.playerId, peer.name }), true);
+				if (!peer.plugins.empty()) {
+					send(a_key, Protocol::Encode(Protocol::PlayerMods{ peer.playerId, peer.plugins }), true);
+				}
 				if (peer.looks) {
 					send(a_key, Protocol::Encode(Protocol::RemoteLooks{ peer.playerId, *peer.looks }), true);
 				}
@@ -874,6 +879,9 @@ void Server::Run()
 			sendBodies(a_key, std::move(all), true);
 		}
 		broadcast(Protocol::Encode(Protocol::PlayerJoined{ a_peer.playerId, a_peer.name }), true, &a_key);
+		if (!a_peer.plugins.empty()) {
+			broadcast(Protocol::Encode(Protocol::PlayerMods{ a_peer.playerId, a_peer.plugins }), true, &a_key);
+		}
 		players = countPlayers();
 		log(std::format("server: player {} joined from {}{} ({} in the session)", a_peer.playerId, transports[a_key.first]->Describe(a_key.second),
 			a_peer.playerId == hostId ? ", the host" : "", countPlayers()));

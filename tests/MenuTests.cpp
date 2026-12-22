@@ -194,7 +194,7 @@ TEST("menu: a friend who hosts is found and joined")
 	CHECK(model.At() == Page::kMain);
 	CHECK(model.Show(world).body == Text::Get("menu.joining"));
 	world.welcomed = true;
-	world.others = { "Serana", "Lydia" };
+	world.others = { { 2, "Serana" }, { 3, "Lydia" } };
 	world.pingMs = 31;
 	const auto body = model.Show(world).body;
 	CHECK(body.find("31") != std::string::npos);
@@ -213,7 +213,7 @@ TEST("menu: stopping a game friends are in asks first, with No under the player'
 	CHECK(Select(model, world, "invite")->kind == Command::Kind::kInvite);
 	CHECK(Select(model, world, "leave")->kind == Command::Kind::kLeave);  // nobody is there: no question
 
-	world.others = { "Lydia" };
+	world.others = { { 2, "Lydia" } };
 	CHECK(!Select(model, world, "leave"));
 	CHECK(model.At() == Page::kStop);
 	CHECK(!model.Press(Key::kSelect, world));  // "back" is where it starts
@@ -474,6 +474,57 @@ TEST("menu: the rows and all around them fit the panel")
 	static_assert(LEFT + RIGHT == WIDTH);
 	static_assert(TOP + BOTTOM == HEIGHT);
 	Test::Checked();  // by the compiler
+}
+
+TEST("menu: Compare mods lists each player, and the plugins only one of two has")
+{
+	Model model;
+	auto  world = Playing();
+	world.role = Role::kFriend;
+	world.welcomed = true;
+	model.Open();
+	CHECK(!RowOf(model.Show(world), "mods"));  // nobody to compare with
+	const auto diff = std::make_shared<const ModDiff::Difference>(ModDiff::Compare({ "Skyrim.esm", "Mine.esp" }, { "Skyrim.esm", "Theirs.esp" }));
+	const auto same = std::make_shared<const ModDiff::Difference>(ModDiff::Compare({ "Skyrim.esm" }, { "skyrim.esm" }));
+	world.others = { { 1, "Host", same }, { 3, "Lydia", diff }, { 4, "Unknown", nullptr } };
+	CHECK(!Select(model, world, "mods"));
+	REQUIRE(model.At() == Page::kMods);
+	const auto page = model.Show(world);
+	REQUIRE(RowOf(page, "mods:1") && RowOf(page, "mods:3") && RowOf(page, "mods:4"));
+	CHECK(!RowOf(page, "mods:1")->enabled);  // the same: nothing to list
+	CHECK(!RowOf(page, "mods:4")->enabled);
+	CHECK(RowOf(page, "mods:3")->value == "different: 2");
+	CHECK(!Select(model, world, "mods:3"));
+	REQUIRE(model.At() == Page::kModsOf);
+	auto list = model.Show(world);
+	REQUIRE(list.rows.size() == 3u);
+	CHECK(list.rows[0].label == "Theirs.esp" && list.rows[0].value == "only them");
+	CHECK(list.rows[1].label == "Mine.esp" && list.rows[1].value == "only you");
+	CHECK(!Select(model, world, "mod:0"));  // a row to read: nothing happens
+	CHECK(model.At() == Page::kModsOf);
+	world.others.erase(world.others.begin() + 1);  // they left: an empty list, no other player's
+	CHECK(model.Show(world).rows.size() == 1u);
+	model.SessionChanged();
+	CHECK(model.At() == Page::kMain);
+}
+
+TEST("menu: a very long list of mods is cut, and says how many are left")
+{
+	std::vector<std::string> ours, theirs;
+	for (int i = 0; i < 150; ++i) {
+		ours.push_back(std::format("Ours{}.esp", i));
+		theirs.push_back(std::format("Theirs{}.esp", i));
+	}
+	Model model;
+	auto  world = Playing();
+	world.role = Role::kHost;
+	world.welcomed = true;
+	world.others = { { 2, "Lydia", std::make_shared<const ModDiff::Difference>(ModDiff::Compare(ours, theirs)) } };
+	(void)Select(model, world, "mods");
+	(void)Select(model, world, "mods:2");
+	const auto view = model.Show(world);
+	REQUIRE(view.rows.size() == MenuModel::MODS_LISTED + 2);
+	CHECK(view.rows[MenuModel::MODS_LISTED].label == "And 100 more");
 }
 
 TEST("menu: every page has a name for the developer channel")
