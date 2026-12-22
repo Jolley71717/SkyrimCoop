@@ -640,13 +640,13 @@ expect samples all charState == 0 -- the step before's samples
 	$upright = (Select-String -Path (Join-Path $PSScriptRoot 'swim.lane') -Pattern '^expect samples last bodyRise .*drawn upright again').Line
 	$drawn = Write-Lane 'drawn-upright' @"
 title a body drawn upright again, and one still lying
-step out of the water
+step out
 need game
 dev 'fake pace 15'
 dev 'fake body 0:$whole,bodyRise=83;300:bodyRise=28;700:bodyRise=88'
 expect rules FF000801 body 1
 $upright
-step still lying
+step lying
 need game
 dev 'fake body 0:$whole,bodyRise=83;300:bodyRise=33;700:bodyRise=28'
 expect rules FF000801 body 1
