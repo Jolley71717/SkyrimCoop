@@ -106,7 +106,7 @@ While our Steam has no connection to its own servers nothing is tried: it waits 
 - **No frame without a window** (the loop's call of its update, +651460). Closing the window destroys it and sets the flag, and with `bAlwaysActive` on, which we turn on in a session, the loop drew one more frame: Direct3D had no back buffer to give and the game crashed (+1012512). That frame is left out. A frame begun already, as in a loading screen that answers Windows' messages itself, is not covered.
 - **Nothing of ours is destroyed after the game is gone** (`src/PluginEntry.cpp`, the DLL's own entry point). At the end of the process the C++ runtime would destroy the plugin's statics, and one that held a texture let go of it into a renderer that was gone: 0.3.0 crashed so at a quit after a friend's face was drawn. Windows takes the memory back anyway. A plugin unloaded from a running process is cleaned up as always.
 
-A call that is not as read is left alone, and the log says what that costs. The sister project has none of the three: it reads the same quit flag only to stop its watches (its `src/main.cpp` and `src/HangWatch.cpp`), and its session ends with the process.
+A call that is not as read is left alone, and the log says what that costs. The sister project ends its session at the game's shutdown stage too (its `src/main.cpp`, `Session::Shutdown`) and mends three quit crashes of its own game (`ExitMusic`, `ExitInventory`, `ExitTexture`). It has no entry point of its own and does not leave out a frame.
 
 To design when phase 1 is built: what a friend sees while joining, joining in the middle of a fight or a scene, the host leaving, a friend's game crashing, bans.
 

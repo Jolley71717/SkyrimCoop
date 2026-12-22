@@ -83,7 +83,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Released (0.3.1) |
+| Version | Newest version (0.3.1) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | experimental |
