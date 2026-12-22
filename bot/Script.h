@@ -49,10 +49,17 @@
 //   put HEX ITEM COUNT     puts them in
 //   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
 //                          is: put it at the furniture's place first (at)
-//   getup                  gets up from it
 //   say HEX TEXT...        a line of the NPC the bot talks with (Line kRef; talk HEX first: the session passes no other's)
 //                          (a comma is a blank in a script: --say keeps it)
 //   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
+//   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
+//                                            blockHitStart...); a stagger's size (0 to 2) and way (0 to 1 of a turn)
+//   react HEX EVENT [MAGNITUDE [DIRECTION]]  its blow gave that NPC, which another game runs, a hit reaction (NpcReactions)
+//   knock push|paralysis   it is knocked down where it is (Knocks, the bot's own player)
+//   getup                  gets up: from the furniture it sits in (Sits), from its knock (Knocks), from both when it is in
+//                          both; in neither it is refused, and the bot's exit code is 6 (Held)
+//   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
+//   help ID                helps that downed player up (HelpUp)
 //   leave                  leaves the session (a goodbye, as a player quitting does)
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
@@ -117,9 +124,14 @@ namespace BotScript
 		kTake,
 		kPut,
 		kSit,
-		kGetUp,
 		kSay,
 		kFailQuest,
+		kAct,
+		kReact,
+		kKnock,
+		kGetUp,
+		kDown,
+		kHelp,
 		kLeave,
 		kRejoin,
 		kQuit,
@@ -131,20 +143,46 @@ namespace BotScript
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
-		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour
-		bool               on = false;  // askweather: held; sneak, sprint, draw, swim, face (off: facing the way it goes)
+		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size
+		float              way = 0;     // act, react: a stagger's way, a share of a turn
+		std::string        event;       // act, react: the graph event
+		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); act, react: a size is given;
+		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
 		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest; hitplayer: the attacker; clock, askweather: the worldspace
-		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim
+		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record
 		std::uint32_t      count = 0;   // take, put
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind)
-		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase
+		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use
 		std::string        said;        // say: the line
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
 		bool operator==(const Action&) const = default;
+	};
+
+	// What holds the bot's player where it is, and what a getup ends of it: all there is, or nothing, which is a mistake of
+	// the script's (a sit or a knock that was never sent), never a get-up that passes on nothing.
+	class Held
+	{
+	public:
+		struct Up
+		{
+			bool seat = false;
+			bool knock = false;
+
+			[[nodiscard]] bool Refused() const { return !seat && !knock; }
+			bool               operator==(const Up&) const = default;
+		};
+
+		void Sat() { held.seat = true; }
+		void Knocked() { held.knock = true; }
+		void Left() { held = {}; }  // out of the session: nobody there knows of it any more
+		Up   GetUp() { return std::exchange(held, Up{}); }
+
+	private:
+		Up held;
 	};
 
 	struct Parsed
@@ -419,6 +457,36 @@ namespace BotScript
 			if ((n != 2 && n != 3) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || (n == 3 && a_words[3] != "held" && a_words[3] != "once")) {
 				return bad("askweather WORLD WEATHER [held|once]");
 			}
+		} else if (verb == "act" || verb == "react") {
+			const bool        on = verb == "react";  // on an NPC: its id first
+			const std::size_t at = on ? 2 : 1;
+			a.verb = on ? Verb::kReact : Verb::kAct;
+			const auto words = a_words.size();
+			if (words <= at || words > at + 3 || (on && !Hex(a_words[1], a.ref)) || a_words[at].size() > Protocol::MAX_EVENT_NAME ||
+				(words > at + 1 && (!Float(a_words[at + 1], a.value) || a.value < 0.0f || a.value > Protocol::STAGGER_MOST)) ||
+				(words > at + 2 && (!Float(a_words[at + 2], a.way) || a.way < 0.0f || a.way >= 1.0f))) {
+				return bad(on ? "react HEX EVENT [MAGNITUDE (0 to 2) [DIRECTION (0 to below 1)]]" : "act EVENT [MAGNITUDE (0 to 2) [DIRECTION (0 to below 1)]]");
+			}
+			a.event = std::string(a_words[at]);
+			a.on = words > at + 1;
+		} else if (verb == "knock") {
+			a.verb = Verb::kKnock;
+			if (n != 1 || (a_words[1] != "push" && a_words[1] != "paralysis")) {
+				return bad("knock push|paralysis");
+			}
+			a.on = a_words[1] == "paralysis";
+		} else if (verb == "down") {
+			a.verb = Verb::kDown;
+			const auto what = n == 1 ? a_words[1] : std::string_view{};
+			if (what != "waiting" && what != "gettingup" && what != "up") {
+				return bad("down waiting|gettingup|up");
+			}
+			a.flags = what == "up" ? 0 : what == "waiting" ? 1 : 2;  // DownRules::Said
+		} else if (verb == "help") {
+			a.verb = Verb::kHelp;
+			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
+				return bad("help ID");
+			}
 		} else {
 			a_why = std::format("no verb {}", verb);
 			return std::nullopt;
@@ -511,6 +579,7 @@ namespace BotScript
 	//   --rejoin-at SECONDS  --use HEX[:SECONDS[:ITEM[:COUNT]]]  --trap HEX:BASE:KIND:PHASE[:SECONDS]
 	//   --take HEX:ITEM:COUNT[:SECONDS]  --put HEX:ITEM:COUNT[:SECONDS]
 	//   --sit HEX:BASE  --getup-at SECONDS  --say HEX:SECONDS:TEXT  --fail-quest HEX:SECONDS
+	//   --do SECONDS:VERB[:WORD...][;SECONDS:VERB...]   any lines of a script, ':' for a blank and ';' for a new line
 	inline FlagResult FromFlag(std::string_view a_key, std::string_view a_value, std::vector<Action>& a_out)
 	{
 		const auto split = [](std::string_view a_text, char a_on) {
@@ -663,6 +732,16 @@ namespace BotScript
 			return at("leave");
 		} else if (a_key == "--rejoin-at") {
 			return at("rejoin");
+		} else if (a_key == "--do") {
+			std::string text{ a_value };
+			std::ranges::replace(text, ':', ' ');
+			std::ranges::replace(text, ';', '\n');
+			auto parsed = Parse(text);
+			if (!parsed.error.empty()) {
+				return FlagResult::kBad;
+			}
+			a_out.insert(a_out.end(), parsed.actions.begin(), parsed.actions.end());
+			return FlagResult::kAdded;
 		}
 		return FlagResult::kNotOurs;
 	}

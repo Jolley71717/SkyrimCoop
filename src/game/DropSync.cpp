@@ -5,6 +5,7 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/DropRules.h"
+#include "game/EngineDelete.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/Retire.h"
@@ -471,7 +472,7 @@ namespace DropSync
 				};
 				if (Retire::Next(facts) == Retire::Step::kDelete) {
 					NoteThread("a copy deleted");
-					ref->SetDelete(true);
+					EngineDelete::Delete(ref);
 					it = graveyard.erase(it);
 					continue;
 				}
