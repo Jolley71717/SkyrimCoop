@@ -1,0 +1,28 @@
+# What `describe` says of why the game would refuse our player's use of an NPC (scene, commandedBy, fade, talking): read
+# once of an NPC at rest and once of the same NPC talking with our player. The soak logs these words when a talk is refused.
+# A minute.
+#   tools\fastlane\fastlane.ps1 talkstate
+# Anywhere: it goes to Riverwood's inn.
+title describe says an NPC's scene, commander, fade and talk
+
+step talk
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 8
+expect engine 14 3d == 1 60
+set NPC 'talk pick' 'ref=([0-9A-F]{8})' -- someone there who can talk
+dev console player.moveto $NPC
+wait 3
+expect engine $NPC 3d == 1 10
+dev 'describe $NPC'
+expect reply ' combat=0 .*scene=([0-9A-F]{8}|none) commandedBy=none fade=0 talking=0' -- at rest
+dev use $NPC
+expect reply '^used' -- the game takes our player's use of them
+expect engine $NPC talking == 1 10 -- in a talk with our player
+dev 'describe $NPC'
+expect reply 'commandedBy=none fade=0 talking=1' -- and so says describe
+wait 4
+dev pad button b
+wait 2
+dev pad button b
+expect engine $NPC talking == 0 15 -- it is over
