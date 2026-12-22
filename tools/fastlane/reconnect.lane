@@ -10,8 +10,10 @@ need game
 set ME 'session status' ' player=([0-9]+)' -- our player's number
 set HORSE 'ride order' 'horse id=([0-9A-F]{8})' -- a horse of the load order no one rides
 dev console '$HORSE.moveto player' -- brought to the player (set-up)
+dev console '$HORSE.setav speedmult 1' -- set-up: it would walk home, and be far from its rider once the line is back
+wait 3
 expect engine $HORSE 3d == 1 10
-bot host --identity 40571 --mount $HORSE --do 3:drop:5ACE4:3 --radius 150 --seconds 420 -- on the horse, and drops three iron ingots
+bot host --identity 40571 --mount $HORSE --do 3:drop:5ACE4:3 --radius 60 --speed 0 --seconds 420 -- on the horse, and drops three iron ingots
 wait until bot:host 'welcomed as player ([0-9]+)' 15 -- the friend is the session's host
 log HOST bot:host 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' 20 -- drawn in our game
