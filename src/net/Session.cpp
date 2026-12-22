@@ -111,6 +111,7 @@ namespace Session
 		std::size_t                                            modLooksLeft = 0;
 		std::size_t                                            overlaysLeft = 0;
 		std::size_t                                            headLeft = 0;
+		std::size_t                                            bonesLeft = 0;
 		std::unordered_map<std::uint32_t, Clock::time_point> beats;  // heartbeat token -> when it went
 		std::uint32_t                     beatToken = 0;
 		float                             rttMs = -1.0f;
@@ -174,6 +175,13 @@ namespace Session
 					logs::info("Session: the shape of {} parts of our head can't be sent (too far from its mesh, or too large)", left);
 				}
 				put(Protocol::ModLookKind::kHead, ModLooks::EncodeHead(*read));
+			}
+			if (auto read = RaceMenu::ReadBones(RE::PlayerCharacter::GetSingleton())) {
+				const auto bones = ModLooks::Sendable(std::move(*read), left);
+				if (left != std::exchange(bonesLeft, left) && left > 0) {
+					logs::info("Session: {} changes of our bones can't be sent (a name or a value out of range)", left);
+				}
+				put(Protocol::ModLookKind::kBones, ModLooks::EncodeBones(bones));
 			}
 		}
 

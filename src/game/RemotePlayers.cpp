@@ -276,6 +276,8 @@ namespace RemotePlayers
 			bool                                                      overlaysShown = false;
 			std::optional<HeadShape::Shape>                           head;
 			bool                                                      headShown = false;
+			std::optional<std::vector<ModLooks::Bone>>                bones;
+			bool                                                      bonesShown = false;
 			std::uint32_t                                             slidersAgain = 0;
 			Clock::time_point                                         modLooksAt{};
 			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
@@ -2255,7 +2257,7 @@ namespace RemotePlayers
 			a_remote.watch = {};
 			a_remote.equipNudge.Reset();
 			a_remote.drawnWatch.Reset();
-			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = false;
+			a_remote.slidersShown = a_remote.overlaysShown = a_remote.headShown = a_remote.bonesShown = false;
 			a_remote.placeAfter = Clock::now() + RESPAWN_AFTER;
 		}
 
@@ -2500,6 +2502,12 @@ namespace RemotePlayers
 				if (const auto on = RaceMenu::ShowOverlays(a_actor, *a_remote.overlays)) {
 					logs::info("RaceMenu: player {}'s stand-in {:08X} given {} of the {} pictures on their skin (the others' textures or slots are not here)", a_id, a_remote.standInId, *on,
 						a_remote.overlays->size());
+				}
+			}
+			if (a_remote.bones && !a_remote.bonesShown) {
+				a_remote.bonesShown = true;
+				if (RaceMenu::ShowBones(a_actor, *a_remote.bones)) {
+					logs::info("RaceMenu: player {}'s stand-in {:08X} given their {} changes of bones", a_id, a_remote.standInId, a_remote.bones->size());
 				}
 			}
 			// A head built from now on has it (the hook on the game's head building); one it has already is given it here.
@@ -2982,6 +2990,14 @@ namespace RemotePlayers
 				remote.modLooksAt = {};
 			}
 			break;
+		case Protocol::ModLookKind::kBones:
+			if (auto bones = ModLooks::DecodeBones(*whole)) {
+				logs::info("RaceMenu: player {} has {} changes of bones", a_part.player, bones->size());
+				remote.bones = std::move(*bones);
+				remote.bonesShown = false;
+				remote.modLooksAt = {};
+			}
+			break;
 		}
 	}
 
@@ -3191,7 +3207,7 @@ namespace RemotePlayers
 			remote.faceShown = 0;
 			remote.faceTried = 0;
 			remote.watch = {};
-			remote.slidersShown = remote.overlaysShown = remote.headShown = false;
+			remote.slidersShown = remote.overlaysShown = remote.headShown = remote.bonesShown = false;
 			remote.dressed = false;
 			remote.shown = {};
 			remote.buffer.Clear();  // the states before the load are of another moment

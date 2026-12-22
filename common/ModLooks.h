@@ -3,6 +3,7 @@
 #include "Protocol.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -11,6 +12,8 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -24,6 +27,13 @@ namespace ModLooks
 	using Kind = Protocol::ModLookKind;
 	using Bytes = std::vector<std::uint8_t>;
 	using Shared = std::shared_ptr<const Bytes>;
+
+	// Whether two texts are the same to RaceMenu, which tells no capital from a small letter.
+	[[nodiscard]] inline bool SameText(std::string_view a_one, std::string_view a_other)
+	{
+		const auto low = [](const char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; };
+		return std::ranges::equal(a_one, a_other, {}, low, low);
+	}
 
 	// ---- body sliders ---------------------------------------------------------------
 
@@ -423,6 +433,140 @@ namespace ModLooks
 		return parts;
 	}
 
+	// ---- bones ------------------------------------------------------------------------
+
+	// One change of a bone (its place, its turn, its size), as one who made it named it: a bone may have several, and RaceMenu
+	// puts them together. By text, the bone's and the maker's.
+	struct Bone
+	{
+		enum Has : std::uint8_t
+		{
+			kPlace = 1 << 0,
+			kTurn = 1 << 1,
+			kSize = 1 << 2,
+			kSizeMode = 1 << 3,
+			kAll = (1 << 4) - 1,
+		};
+		std::string          node;
+		std::string          maker;
+		std::uint8_t         has = 0;
+		std::array<float, 3> place{};  // the game's units
+		std::array<float, 3> turn{};   // degrees
+		float                size = 1.0f;
+		std::uint8_t         sizeMode = 0;  // how its size goes with the others': times, the mean, added, the largest
+
+		bool operator==(const Bone&) const = default;
+	};
+
+	inline constexpr std::size_t MAX_BONES = 4096;         // a skeleton has a few hundred
+	inline constexpr float       MAX_BONE_PLACE = 1000.0f;  // a character is about 128 high
+	inline constexpr float       MAX_BONE_TURN = 3600.0f;
+	inline constexpr float       MAX_BONE_SIZE = 100.0f;
+	inline constexpr std::uint8_t BONE_SIZE_MODES = 4;
+
+	// What a piece of armour's own file does to the bones (a heel's height), RaceMenu keeps under this maker. It does it to
+	// everyone who wears the piece, a stand-in too: never sent, or it would count twice.
+	inline constexpr std::string_view ARMOUR_MAKER = "internal";
+
+	[[nodiscard]] inline bool PlainName(std::string_view a_name)
+	{
+		return !a_name.empty() && a_name.size() <= 255 && std::ranges::all_of(a_name, [](const char c) { return c >= 0x20 && c <= 0x7E; });
+	}
+
+	[[nodiscard]] inline bool BoneOk(const Bone& a_bone)
+	{
+		const auto within = [](const std::array<float, 3>& a_values, float a_most) {
+			return std::ranges::all_of(a_values, [&](const float v) { return std::isfinite(v) && std::fabs(v) <= a_most; });
+		};
+		return PlainName(a_bone.node) && PlainName(a_bone.maker) && !SameText(a_bone.maker, ARMOUR_MAKER) && a_bone.has != 0 && (a_bone.has & ~Bone::kAll) == 0 &&
+		       within(a_bone.place, MAX_BONE_PLACE) && within(a_bone.turn, MAX_BONE_TURN) && std::isfinite(a_bone.size) && a_bone.size >= 0.0f && a_bone.size <= MAX_BONE_SIZE &&
+		       a_bone.sizeMode < BONE_SIZE_MODES;
+	}
+
+	// What of a_bones goes: not an armour's own, each bone and maker once, in their order. a_left: how many that should go can't.
+	[[nodiscard]] inline std::vector<Bone> Sendable(std::vector<Bone> a_bones, std::size_t& a_left)
+	{
+		a_left = 0;
+		std::erase_if(a_bones, [&](const Bone& a_bone) {
+			if (SameText(a_bone.maker, ARMOUR_MAKER) || a_bone.has == 0) {
+				return true;
+			}
+			const bool ok = BoneOk(a_bone);
+			a_left += ok ? 0 : 1;
+			return !ok;
+		});
+		const auto by = [](const Bone& a_bone) { return std::tie(a_bone.node, a_bone.maker); };
+		std::ranges::stable_sort(a_bones, {}, by);
+		const auto twice = std::ranges::unique(a_bones, {}, by);
+		a_bones.erase(twice.begin(), twice.end());
+		if (a_bones.size() > MAX_BONES) {
+			a_left += a_bones.size() - MAX_BONES;
+			a_bones.resize(MAX_BONES);
+		}
+		return a_bones;
+	}
+
+	// a_bones as Sendable leaves them.
+	[[nodiscard]] inline Bytes EncodeBones(const std::vector<Bone>& a_bones)
+	{
+		Protocol::Writer w;
+		w.U16(static_cast<std::uint16_t>(a_bones.size()));
+		for (const auto& bone : a_bones) {
+			w.Str(bone.node, 255);
+			w.Str(bone.maker, 255);
+			w.U8(bone.has);
+			for (const float v : bone.place) {
+				if (bone.has & Bone::kPlace) {
+					w.F32(v);
+				}
+			}
+			for (const float v : bone.turn) {
+				if (bone.has & Bone::kTurn) {
+					w.F32(v);
+				}
+			}
+			if (bone.has & Bone::kSize) {
+				w.F32(bone.size);
+			}
+			if (bone.has & Bone::kSizeMode) {
+				w.U8(bone.sizeMode);
+			}
+		}
+		return w.Data();
+	}
+
+	[[nodiscard]] inline std::optional<std::vector<Bone>> DecodeBones(std::span<const std::uint8_t> a_bytes)
+	{
+		Protocol::Reader r{ a_bytes };
+		const auto       count = r.U16();
+		if (!r.Ok() || count > MAX_BONES) {
+			return std::nullopt;
+		}
+		std::vector<Bone> bones;
+		for (std::size_t i = 0; i < count; ++i) {
+			Bone bone;
+			bone.node = r.Str(255);
+			bone.maker = r.Str(255);
+			bone.has = r.U8();
+			for (float& v : bone.place) {
+				v = bone.has & Bone::kPlace ? r.F32() : 0.0f;
+			}
+			for (float& v : bone.turn) {
+				v = bone.has & Bone::kTurn ? r.F32() : 0.0f;
+			}
+			bone.size = bone.has & Bone::kSize ? r.F32() : 1.0f;
+			bone.sizeMode = bone.has & Bone::kSizeMode ? r.U8() : std::uint8_t{ 0 };
+			if (!r.Ok() || !BoneOk(bone) || (!bones.empty() && std::tie(bone.node, bone.maker) <= std::tie(bones.back().node, bones.back().maker))) {
+				return std::nullopt;
+			}
+			bones.push_back(std::move(bone));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return bones;
+	}
+
 	// ---- any kind -------------------------------------------------------------------
 
 	// The most bytes a kind's run may hold (0: no such kind).
@@ -435,10 +579,12 @@ namespace ModLooks
 			return 2 + MAX_OVERLAYS * (3 + 6 * 4 + 1 + OVERLAY_TEXTURES * (2 + Protocol::MAX_TEXTURE_PATH));
 		case Kind::kHead:
 			return 1 + MAX_HEAD_PARTS * (1 + 255 + 8 + 2 + 4) + MAX_HEAD_POINTS * 6;
+		case Kind::kBones:
+			return 2 + MAX_BONES * (2 * 256 + 1 + 7 * 4 + 1);
 		}
 		return 0;
 	}
-	static_assert((std::max)({ MaxSize(Kind::kSliders), MaxSize(Kind::kOverlays), MaxSize(Kind::kHead) }) <= Protocol::MAX_MOD_LOOK_PART * std::size_t{ 0xFFFF });
+	static_assert((std::max)({ MaxSize(Kind::kSliders), MaxSize(Kind::kOverlays), MaxSize(Kind::kHead), MaxSize(Kind::kBones) }) <= Protocol::MAX_MOD_LOOK_PART * std::size_t{ 0xFFFF });
 
 	// Whether a run of bytes from another player reads whole as its kind.
 	[[nodiscard]] inline bool Valid(Kind a_kind, std::span<const std::uint8_t> a_bytes)
@@ -450,6 +596,8 @@ namespace ModLooks
 			return DecodeOverlays(a_bytes).has_value();
 		case Kind::kHead:
 			return DecodeHead(a_bytes).has_value();
+		case Kind::kBones:
+			return DecodeBones(a_bytes).has_value();
 		}
 		return false;
 	}

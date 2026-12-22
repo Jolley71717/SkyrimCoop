@@ -40,6 +40,13 @@ namespace RaceMenu
 	// RaceMenu settings say how many each place has), is left out. How many went on; none without the interfaces.
 	std::optional<std::size_t> ShowOverlays(RE::Actor* a_actor, const std::vector<ModLooks::Overlay>& a_overlays);
 
+	// What the makers of bones' changes made of an actor's third-person bones, a piece of armour's own with them
+	// (ModLooks::Sendable leaves those out). None without the interface.
+	[[nodiscard]] std::optional<std::vector<ModLooks::Bone>> ReadBones(RE::Actor* a_actor);
+
+	// A friend's on their stand-in, in place of those it was given before; what armour it wears does stays. False: no interface.
+	bool ShowBones(RE::Actor* a_actor, const std::vector<ModLooks::Bone>& a_bones);
+
 	// Before a stand-in goes: RaceMenu keeps nothing of it.
 	void Forget(RE::Actor* a_actor);
 

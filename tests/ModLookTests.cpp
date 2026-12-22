@@ -356,6 +356,68 @@ TEST("mod looks: heads with many points go whole, the largest part left out firs
 	CHECK(ModLooks::Valid(Kind::kHead, most));
 }
 
+TEST("mod looks: changes of bones read back as written, an armour's own left out")
+{
+	using B = ModLooks::Bone;
+	std::size_t left = 9;
+	const auto  bones = ModLooks::Sendable(std::vector<B>{
+			{ .node = "NPC", .maker = "Zed", .has = B::kPlace, .place = { 0.0f, 0.0f, 4.5f } },
+			{ .node = "NPC", .maker = "INTERNAL", .has = B::kPlace, .place = { 0.0f, 0.0f, 9.0f } },
+			{ .node = "NPC Head [Head]", .maker = "Us", .has = B::kAll, .place = { 1.0f, -2.0f, 3.0f }, .turn = { 10.0f, -20.0f, 30.0f }, .size = 1.25f, .sizeMode = 3 },
+			{ .node = "NPC", .maker = "Age", .has = B::kSize, .size = 0.9f },
+			{ .node = "NPC", .maker = "None" },
+			},
+		 left);
+	CHECK(left == 0);
+	REQUIRE(bones.size() == 3);
+	CHECK(bones[0].maker == "Age");
+	CHECK(bones[1].maker == "Zed");
+	CHECK(ModLooks::DecodeBones(ModLooks::EncodeBones(bones)) == bones);
+	CHECK(ModLooks::Valid(Kind::kBones, ModLooks::EncodeBones(bones)));
+	CHECK(ModLooks::DecodeBones(ModLooks::EncodeBones({})) == std::vector<B>{});
+
+	// The most there can be is within the kind's size.
+	std::vector<B> most;
+	for (std::size_t i = 0; i < ModLooks::MAX_BONES + 3; ++i) {
+		auto bone = bones[2];
+		bone.node = std::format("{:05}", i) + std::string(250, 'n');
+		bone.maker = std::string(255, 'm');
+		most.push_back(std::move(bone));
+	}
+	const auto sent = ModLooks::Sendable(std::move(most), left);
+	CHECK(left == 3);
+	CHECK(ModLooks::EncodeBones(sent).size() == ModLooks::MaxSize(Kind::kBones));
+	CHECK(ModLooks::Valid(Kind::kBones, ModLooks::EncodeBones(sent)));
+}
+
+TEST("mod looks: changes of bones that do not hold are left out by their sender and refused by who gets them")
+{
+	using B = ModLooks::Bone;
+	const B    good{ .node = "NPC", .maker = "Us", .has = B::kAll, .place = { 1.0f, 2.0f, 3.0f }, .turn = { 1.0f, 2.0f, 3.0f }, .size = 1.0f, .sizeMode = 1 };
+	const auto nan = std::numeric_limits<float>::quiet_NaN();
+	const auto refused = [&](auto a_change) {
+		auto bone = good;
+		a_change(bone);
+		std::size_t left = 0;
+		const auto  sent = ModLooks::Sendable({ bone }, left);
+		return sent.empty() && !ModLooks::Valid(Kind::kBones, ModLooks::EncodeBones({ bone }));
+	};
+	CHECK(!refused([](B&) {}));
+	CHECK(refused([&](B& b) { b.place[1] = nan; }));
+	CHECK(refused([&](B& b) { b.turn[2] = std::numeric_limits<float>::infinity(); }));
+	CHECK(refused([](B& b) { b.place[0] = -5000.0f; }));
+	CHECK(refused([](B& b) { b.size = -1.0f; }));
+	CHECK(refused([](B& b) { b.size = 1000.0f; }));
+	CHECK(refused([](B& b) { b.sizeMode = 4; }));
+	CHECK(refused([](B& b) { b.node.clear(); }));
+	CHECK(refused([](B& b) { b.maker = "Internal"; }));  // an armour's own, whoever sends it
+	CHECK(refused([](B& b) { b.has = 0x10; }));
+	auto other = good;
+	other.maker = "Another";
+	CHECK(!ModLooks::Valid(Kind::kBones, ModLooks::EncodeBones({ good, other })));  // out of order
+	CHECK(!ModLooks::Valid(Kind::kBones, ModLooks::EncodeBones({ good, good })));
+}
+
 TEST("mod looks protocol: a part reads back as written, as message 111, and carries no forms")
 {
 	static_assert(Protocol::VERSION >= 49);

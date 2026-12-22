@@ -80,6 +80,48 @@ namespace RaceMenu
 			[[nodiscard]] virtual const char*   Format(std::int32_t a_row, std::int32_t a_place) = 0;  // 12: their shapes' names, "...%d..."
 		};
 
+		// The bones' changes (a_first: of the first-person bones; a_female: of a woman's).
+		constexpr auto          BONES_NAME = "NiTransform";
+		constexpr std::uint32_t BONES_VERSION = 3;
+		class Bones : public Plugin
+		{
+		public:
+			struct Three
+			{
+				float v[3]{};
+			};
+			class Visitor
+			{
+			public:
+				virtual bool Place(const char* a_node, const char* a_maker, Three& a_place) = 0;
+				virtual bool Turn(const char* a_node, const char* a_maker, Three& a_turn) = 0;
+				virtual bool Size(const char* a_node, const char* a_maker, float a_size) = 0;
+				virtual bool SizeMode(const char* a_node, const char* a_maker, std::uint32_t a_mode) = 0;
+			};
+
+			virtual void Slot3() = 0;
+			virtual void Slot4() = 0;
+			virtual void Slot5() = 0;
+			virtual void Slot6() = 0;
+			virtual void AddPlace(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, const char* a_node, const char* a_maker, Three& a_place) = 0;           // 7
+			virtual void AddTurn(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, const char* a_node, const char* a_maker, Three& a_turn) = 0;             // 8: writes to a_turn
+			virtual void AddSize(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, const char* a_node, const char* a_maker, float a_size) = 0;              // 9
+			virtual void AddSizeMode(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, const char* a_node, const char* a_maker, std::uint32_t a_mode) = 0;  // 10
+			virtual void Slot11() = 0;
+			virtual void Slot12() = 0;
+			virtual void Slot13() = 0;
+			virtual void Slot14() = 0;
+			virtual void Slot15() = 0;
+			virtual void Slot16() = 0;
+			virtual void Slot17() = 0;
+			virtual void Slot18() = 0;
+			virtual bool Remove(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, const char* a_node, const char* a_maker) = 0;  // 19
+			virtual void Slot20() = 0;
+			virtual void Slot21() = 0;
+			virtual void Apply(RE::TESObjectREFR* a_ref) = 0;                                              // 22: every bone's
+			virtual void Visit(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, Visitor& a_visitor) = 0;  // 23
+		};
+
 		// What a shape by its name is drawn with, in place of what its file says.
 		constexpr auto          OVERRIDE_NAME = "Override";
 		constexpr std::uint32_t OVERRIDE_VERSION = 2;
@@ -154,6 +196,7 @@ namespace RaceMenu
 		Body*         body = nullptr;
 		Overlays*     overlays = nullptr;   // both or neither
 		Overrides*    overrides = nullptr;
+		Bones*        bones = nullptr;
 		std::uint64_t shown = 0;
 		std::uint64_t heldBack = 0;  // of stand-ins, over all saves
 		bool          saving = false;  // taken back for a save, not given again yet
@@ -164,6 +207,7 @@ namespace RaceMenu
 			RE::ActorHandle               actor;
 			std::optional<std::vector<ModLooks::Slider>>  sliders;
 			std::optional<std::vector<ModLooks::Overlay>> overlays;
+			std::optional<std::vector<ModLooks::Bone>>    bones;
 		};
 		std::map<RE::FormID, Given> given;
 
@@ -283,6 +327,83 @@ namespace RaceMenu
 			return on;
 		}
 
+		std::vector<ModLooks::Bone> ReadAllBones(RE::Actor* a_actor)
+		{
+			// Every change whole by its bone and maker: they come one thing at a time, and more than once.
+			struct Seen : Bones::Visitor
+			{
+				ModLooks::Bone& Of(const char* a_node, const char* a_maker, ModLooks::Bone::Has a_has)
+				{
+					const std::string node = a_node ? a_node : "";
+					const std::string maker = a_maker ? a_maker : "";
+					auto&             bone = all[{ node, maker }];
+					bone.node = node;
+					bone.maker = maker;
+					bone.has |= a_has;
+					return bone;
+				}
+				bool Place(const char* a_node, const char* a_maker, Bones::Three& a_place) override
+				{
+					std::ranges::copy(a_place.v, Of(a_node, a_maker, ModLooks::Bone::kPlace).place.begin());
+					return false;
+				}
+				bool Turn(const char* a_node, const char* a_maker, Bones::Three& a_turn) override
+				{
+					std::ranges::copy(a_turn.v, Of(a_node, a_maker, ModLooks::Bone::kTurn).turn.begin());
+					return false;
+				}
+				bool Size(const char* a_node, const char* a_maker, float a_size) override
+				{
+					Of(a_node, a_maker, ModLooks::Bone::kSize).size = a_size;
+					return false;
+				}
+				bool SizeMode(const char* a_node, const char* a_maker, std::uint32_t a_mode) override
+				{
+					Of(a_node, a_maker, ModLooks::Bone::kSizeMode).sizeMode = static_cast<std::uint8_t>((std::min)(a_mode, 0xFFu));
+					return false;
+				}
+				std::map<std::pair<std::string, std::string>, ModLooks::Bone> all;
+			} seen;
+			bones->Visit(a_actor, false, Female(a_actor), seen);
+			std::vector<ModLooks::Bone> read;
+			for (auto& [by, bone] : seen.all) {
+				read.push_back(std::move(bone));
+			}
+			return read;
+		}
+
+		void Remove(RE::Actor* a_actor, const std::vector<ModLooks::Bone>& a_bones)
+		{
+			const bool female = Female(a_actor);
+			for (const auto& bone : a_bones) {
+				(void)bones->Remove(a_actor, false, female, bone.node.c_str(), bone.maker.c_str());
+			}
+		}
+
+		void Give(RE::Actor* a_actor, const std::vector<ModLooks::Bone>& a_bones)
+		{
+			const bool female = Female(a_actor);
+			const auto three = [](const std::array<float, 3>& a_values) { return Bones::Three{ { a_values[0], a_values[1], a_values[2] } }; };
+			for (const auto& bone : a_bones) {
+				const auto node = bone.node.c_str();
+				const auto maker = bone.maker.c_str();
+				if (bone.has & ModLooks::Bone::kPlace) {
+					auto place = three(bone.place);
+					bones->AddPlace(a_actor, false, female, node, maker, place);
+				}
+				if (bone.has & ModLooks::Bone::kTurn) {
+					auto turn = three(bone.turn);
+					bones->AddTurn(a_actor, false, female, node, maker, turn);
+				}
+				if (bone.has & ModLooks::Bone::kSize) {
+					bones->AddSize(a_actor, false, female, node, maker, bone.size);
+				}
+				if (bone.has & ModLooks::Bone::kSizeMode) {
+					bones->AddSizeMode(a_actor, false, female, node, maker, bone.sizeMode);
+				}
+			}
+		}
+
 		// All of a stand-in's, back from RaceMenu.
 		void TakeBack(RE::Actor* a_actor, const Given& a_given)
 		{
@@ -292,6 +413,9 @@ namespace RaceMenu
 			if (a_given.overlays) {
 				overrides->RemoveNodes(a_actor);
 				overlays->Erase(a_actor, true);
+			}
+			if (a_given.bones) {
+				Remove(a_actor, *a_given.bones);
 			}
 		}
 
@@ -324,6 +448,7 @@ namespace RaceMenu
 		find(body, BODY_NAME, BODY_VERSION);
 		find(overlays, OVERLAY_NAME, OVERLAY_VERSION);
 		find(overrides, OVERRIDE_NAME, OVERRIDE_VERSION);
+		find(bones, BONES_NAME, BONES_VERSION);
 		if (!overlays || !overrides) {
 			overlays = nullptr;
 			overrides = nullptr;
@@ -333,7 +458,7 @@ namespace RaceMenu
 
 	bool Here()
 	{
-		return body || overlays;
+		return body || overlays || bones;
 	}
 
 	std::optional<std::vector<ModLooks::Slider>> ReadSliders(RE::Actor* a_actor)
@@ -450,6 +575,29 @@ namespace RaceMenu
 		return on;
 	}
 
+	std::optional<std::vector<ModLooks::Bone>> ReadBones(RE::Actor* a_actor)
+	{
+		return bones && a_actor ? std::optional{ ReadAllBones(a_actor) } : std::nullopt;
+	}
+
+	bool ShowBones(RE::Actor* a_actor, const std::vector<ModLooks::Bone>& a_bones)
+	{
+		if (!bones || !a_actor || a_actor->IsPlayerRef()) {
+			return false;
+		}
+		auto& mine = given[a_actor->GetFormID()];
+		if (mine.bones) {
+			Remove(a_actor, *mine.bones);
+		}
+		Give(a_actor, a_bones);
+		mine.actor = a_actor->GetHandle();
+		mine.bones = a_bones;
+		if (a_actor->Is3DLoaded()) {
+			bones->Apply(a_actor);
+		}
+		return true;
+	}
+
 	void Forget(RE::Actor* a_actor)
 	{
 		const auto it = a_actor ? given.find(a_actor->GetFormID()) : given.end();
@@ -476,6 +624,9 @@ namespace RaceMenu
 			if (const auto still = ReadOverlays(actor.get(), unsendable)) {
 				left += still->size() + unsendable;
 			}
+			if (const auto still = ReadBones(actor.get())) {
+				left += std::ranges::count_if(*still, [](const ModLooks::Bone& a_bone) { return !ModLooks::SameText(a_bone.maker, ModLooks::ARMOUR_MAKER); });
+			}
 			++heldBack;
 			return false;
 		});
@@ -495,6 +646,9 @@ namespace RaceMenu
 				}
 				if (had.overlays) {
 					(void)Give(actor.get(), *had.overlays);
+				}
+				if (had.bones) {
+					Give(actor.get(), *had.bones);  // its bones are as they were: RaceMenu only forgot why
 				}
 			}
 		}
@@ -526,6 +680,14 @@ namespace RaceMenu
 				for (std::size_t i = 0; i < read->size() && i < 8; ++i) {
 					const auto& overlay = (*read)[i];
 					out += std::format(" {}:{}={}", overlay.place, overlay.slot, overlay.textures.front().path);
+				}
+			}
+			if (const auto read = ReadBones(a_actor)) {
+				out += std::format(" bones={}", read->size());
+				for (std::size_t i = 0; i < read->size() && i < 8; ++i) {
+					const auto& bone = (*read)[i];
+					out += std::format(" [{}|{}]={:.3f},{:.3f},{:.3f}/{:.1f},{:.1f},{:.1f}/{:.3f}", bone.node, bone.maker, bone.place[0], bone.place[1], bone.place[2], bone.turn[0], bone.turn[1],
+						bone.turn[2], bone.size);
 				}
 			}
 		};
