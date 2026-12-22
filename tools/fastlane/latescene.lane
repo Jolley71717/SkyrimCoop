@@ -29,6 +29,11 @@ dev session join 127.0.0.1:$PORT
 wait until bot:ben 'do queststage 21551 50' 40
 wait until game 'Quests: TG05 stage 50 .* given up here: .* begins a scene' 10 -- they were not near: at once, not in a minute
 wait 15
+dev console coc SnowVeilSanctum02 -- set-up: to the room first, away from the box: the console knows the box only once its room is loaded
+wait 6
+expect engine 14 3d == 1 60
+dev where
+expect reply 'cell=00025E24' -- in the room
 dev console player.moveto 0005622B -- our player walks in: into the box that begins it
 expect engine 14 3d == 1 60
 wait 10
