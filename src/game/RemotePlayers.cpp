@@ -2441,11 +2441,11 @@ namespace RemotePlayers
 			a_remote.tintAt = a_now + TINT_EVERY;
 			const bool onCopy = a_remote.copy && a_remote.face && a_actor->GetActorBase() == a_remote.copy;
 			a_remote.tintColor = onCopy ? FaceRules::FaceTintColor(*a_remote.face) : FaceRules::TINT_GREY;
-			const auto tinted = Face::Tint(a_actor, a_remote.tintColor);
+			const auto tinted = Face::Tint(a_actor, a_remote.tintColor, onCopy ? a_remote.copy : nullptr);
 			a_remote.tintsSet += tinted.set;
 			if (tinted.set > 0) {
 				logs::info("Face: player {}'s stand-in {:08X} given its face tint {:08X} ({}; {} of {} face material(s), which had {})", a_id, a_remote.standInId, a_remote.tintColor,
-					onCopy ? "their skin tone" : "the neutral grey", tinted.set, tinted.materials, tinted.was);
+					tinted.painted ? "their paint and make-up, drawn" : onCopy ? "their skin tone" : "the neutral grey", tinted.set, tinted.materials, tinted.was);
 				a_remote.tintSaid = true;
 			} else if (!tinted.made && !a_remote.tintSaid) {
 				logs::warn("Face: no face tint texture of colour {:08X} for player {}'s stand-in {:08X}; its face is drawn as the engine left it", a_remote.tintColor, a_id, a_remote.standInId);
@@ -3740,8 +3740,9 @@ namespace RemotePlayers
 			// Its face tint as its 3D has it now: the face materials with ours of the colour it was given, of all of them, and
 			// what one without it has (the dark face: a head built at run time gets none of its own).
 			{
-				const auto tint = here ? Face::TintShown(actor.get(), remote.tintColor) : Face::Tinted{};
-				out += std::format(" tint={:08X} tintShown={}/{} tintOther={} tintsSet={}", remote.tintColor, tint.set, tint.materials, tint.was.empty() ? "-" : tint.was, remote.tintsSet);
+				const auto tint = here ? Face::TintShown(actor.get(), remote.tintColor, on == remote.copy ? remote.copy : nullptr) : Face::Tinted{};
+				out += std::format(" tint={:08X} tintShown={}/{} tintOther={} tintsSet={} painted={} tintShared={}", remote.tintColor, tint.set, tint.materials, tint.was.empty() ? "-" : tint.was,
+					remote.tintsSet, tint.painted ? 1 : 0, tint.ours ? 1 : 0);
 			}
 			// What its built head shows, read from its 3D: the copy's head parts under its face node, none of the preset's
 			// the copy left out, its hair the colour that came. Then what the copy holds against what came (all equal when

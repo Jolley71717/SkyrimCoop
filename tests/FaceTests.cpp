@@ -428,6 +428,17 @@ TEST("face rules: a face goes on a stand-in only when it is for that preset's ra
 	CHECK(FaceRules::FitName(Fit::kCount) == "?");
 }
 
+TEST("face rules: the tint layers that show are drawn on a face, in their order, as many as the engine lays on at once")
+{
+	CHECK(FaceRules::PaintedLayers({}).empty());
+	const std::vector<std::uint8_t> none{ 0, 0, 0 };
+	CHECK(FaceRules::PaintedLayers(none).empty());
+	const std::vector<std::uint8_t> some{ 0, 100, 0, 1, 60 };
+	CHECK(FaceRules::PaintedLayers(some) == std::vector<std::size_t>({ 1, 3, 4 }));
+	const std::vector<std::uint8_t> many(40, 50);
+	CHECK(FaceRules::PaintedLayers(many).size() == FaceRules::MAX_PAINT_LAYERS);
+}
+
 TEST("face rules: a face's fingerprint is the same for the same face, and another for any change")
 {
 	const auto face = FaceOf();

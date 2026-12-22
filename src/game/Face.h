@@ -86,10 +86,14 @@ namespace Face
 		std::size_t set = 0;
 		std::string was;
 		bool        made = false;
+		bool        painted = false;  // the texture given is the face's own tint layers drawn (war paint, make-up)
+		bool        ours = false;     // TintShown: one of the materials is our own player's face's too
 	};
-	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color);
-	// What it shows, changing nothing: set counts the materials with our texture of a_color, was names another's.
-	[[nodiscard]] Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color);
+	// a_copy: the copy it stands on with its friend's face (nullptr: its preset's own). Its tint layers are drawn into one
+	// texture by the engine, a frame or more after they are asked for; until then the face has a_color.
+	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy);
+	// What it shows, changing nothing: set counts the materials with the texture they should have, was names another's.
+	[[nodiscard]] Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy);
 	// The texture an actor's face is drawn with (null: no head, or its material has none): `faces picture` reads it back.
 	[[nodiscard]] RE::NiPointer<RE::NiSourceTexture> TextureShown(RE::Actor* a_actor);
 	// The tint textures made, refused and set, and what the last material had before ours (developer channel `faces`).

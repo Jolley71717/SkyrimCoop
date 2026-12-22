@@ -460,6 +460,22 @@ namespace FaceRules
 		return Protocol::PackColor(channel(0), channel(8), channel(16), 0xFF);
 	}
 
+	// Which of a face's tint layers are drawn into one texture for it (war paint, make-up, dirt, the skin tone): those that
+	// show, in their order, no more than the engine's shader lays on at once (16: +43C530 fills that many places). None: the
+	// one colour of FaceTintColor does.
+	inline constexpr std::size_t MAX_PAINT_LAYERS = 16;
+
+	[[nodiscard]] inline std::vector<std::size_t> PaintedLayers(std::span<const std::uint8_t> a_values)
+	{
+		std::vector<std::size_t> out;
+		for (std::size_t i = 0; i < a_values.size() && out.size() < MAX_PAINT_LAYERS; ++i) {
+			if (a_values[i] > 0) {
+				out.push_back(i);
+			}
+		}
+		return out;
+	}
+
 	// Of the player's own list of tint masks and the one a race lays over it (a vampire's), the one the engine draws the face
 	// from: the second while it is there, were it empty (+73F650). Null: neither.
 	template <class List>
