@@ -117,6 +117,22 @@ namespace CopyHealth
 		return a_onRunnersWord || (a_inOurKillMove && !a_friendsCompanion);
 	}
 
+	// The engine's life states a script's call can put on an actor whatever state it was in (ACTOR_LIFE_STATE, and 9, which
+	// CommonLib does not name): Papyrus's SetUnconscious, SetRestrained and SetDontMove.
+	inline constexpr std::uint32_t LIFE_DYING = 1;
+	inline constexpr std::uint32_t LIFE_DEAD = 2;
+	inline constexpr std::uint32_t LIFE_UNCONSCIOUS = 3;
+	inline constexpr std::uint32_t LIFE_RESTRAINED = 6;
+	inline constexpr std::uint32_t LIFE_DONT_MOVE = 9;
+
+	// Whether a new life state would stand a dying or dead one up by one of those three calls, none of which means to: it
+	// is left as it is, so it goes on dying and its quest hears of it. A raise (alive, or a thrall's or a zombie's state),
+	// and dying turned to dead, are never held.
+	[[nodiscard]] constexpr bool StaysDead(std::uint32_t a_now, std::uint32_t a_wanted)
+	{
+		return (a_now == LIFE_DYING || a_now == LIFE_DEAD) && (a_wanted == LIFE_UNCONSCIOUS || a_wanted == LIFE_RESTRAINED || a_wanted == LIFE_DONT_MOVE);
+	}
+
 	// Our player's last hit on the copy (a hit event of theirs on it, or the kill move they are in with it, paired).
 	struct OurHit
 	{
