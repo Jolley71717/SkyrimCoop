@@ -96,7 +96,7 @@ Carried from the sister project and unit-tested:
 - the session found there is not the one that was lost (the host stopped and hosts again, maybe with another character). It is left before any of it is taken in, and the player is told;
 - it was let in and lost again within 15 seconds three times in a row: a host before 0.3.1 does not tell two games with one identity (a copied or synced Documents folder) why each takes the other's place.
 
-What the player does between the loss and the return is shared with nobody: quest stages, things taken and containers changed then stay that world's own, and an item dropped then can be there twice.
+What the player does between the loss and the return is shared with nobody: quest stages, things taken and containers changed then stay that world's own, and an item dropped then can be there twice. One exception: a container move sent into the dead line, before the loss was noticed, is still in the ledger and is sent again after the return to the same session, unless the server had it.
 
 While our Steam has no connection to its own servers nothing is tried: it waits for that and says so. The lobby the host advertises then is asked for, as its own may be a new one. A lobby the player asked for as the link went is asked for again when it is back, within 2 minutes.
 
