@@ -29,7 +29,7 @@ Also known:
 - Game versions older than 1.7.104: Anniversary Edition 1.6.317 and later load with a warning and are untested; 1.5.97 and older do not load.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
-How it was tested: Unit tests pass. This candidate is being tested on two PCs before release.
+How it was tested: Unit tests pass. This candidate is being tested with two copies of the game, one of them in a virtual PC, before release.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach `SkyrimCoop.log` from `Documents\My Games\Skyrim Special Edition\SKSE`. The log leaves out player names, Steam ids and addresses; check anything else you attach.
 
