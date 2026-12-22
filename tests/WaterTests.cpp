@@ -628,15 +628,17 @@ TEST("water: a creature the game's data gives no swim start is owed none, one wh
 {
 	using enum WaterRules::SwimAnswer;
 	using WaterRules::SwimAnswerFor;
-	CHECK(SwimAnswerFor(true, true, true) == kTaken);
+	CHECK(SwimAnswerFor(true, true, true, true) == kTaken);
 	// swimming was asked about on the way to the idle, a start or a stop, and the graph turned it away: owed
-	CHECK(SwimAnswerFor(false, true, true) == kRefused);
-	// no idle found: nothing is known, so it is owed too
-	CHECK(SwimAnswerFor(false, false, false) == kRefused);
+	CHECK(SwimAnswerFor(false, true, true, true) == kRefused);
+	// it has idles for it and none held just then: owed too
+	CHECK(SwimAnswerFor(false, true, false, false) == kRefused);
+	// a chicken: none in the data at all
+	CHECK(SwimAnswerFor(false, false, false, false) == kNoSwim);
 	// a cow: its stop is picked whether it swims or not
-	CHECK(SwimAnswerFor(false, true, false) == kNoSwim);
+	CHECK(SwimAnswerFor(false, true, true, false) == kNoSwim);
 	// a start that asks nothing and is taken is a swim (another mod's creature)
-	CHECK(SwimAnswerFor(true, true, false) == kTaken);
+	CHECK(SwimAnswerFor(true, true, true, false) == kTaken);
 
 	const auto           t = WaterRules::Clock::time_point{} + 1h;
 	int                  graph = 0;
@@ -657,6 +659,6 @@ TEST("water: a creature the game's data gives no swim start is owed none, one wh
 	// a cow met while it swims already: its stop is not in the data either, and is not asked for as long as it walks
 	WaterRules::SwimTold met;
 	met.See(8, &graph, true);
-	met.Asked(false, SwimAnswerFor(false, true, false), t);
+	met.Asked(false, SwimAnswerFor(false, true, true, false), t);
 	CHECK(!met.Due(false, t + 1h));
 }

@@ -230,14 +230,13 @@ swim_copies() {
 		else
 			npc_fail "$m" "${where[$key]%% *}" "$label: the $w's engine has its copy of the $m's ${kindof[$key]} $key swimming (charState=5 engineSwimming=1)" "$(sw_engine_says "$k") gap=$(field gap "$k") swimTaken=$(field swimTaken "$k") drift=$(field drift "$k") refloats=$(field refloats "$k")"
 		fi
-		if [ "$(field walks "$k")" = 1 ] && is_num "$(field swimTaken "$k")" && [ "$(field swimTaken "$k")" -ge 1 ] && [ "$(field swimRefused "$k")" = 0 ] &&
-			{ [ "$(field swimNone "$k")" = 0 ] || { [ "${kindof[$key]}" = creature ] && is_num "$(field swimNone "$k")"; }; }; then
-			if is_num "$(field swimNone "$k")" && [ "$(field swimNone "$k")" -ge 1 ]; then
-				say "swim: the game's data has no swim start for the ${kindof[$key]} $key (base $(field base "$k")): the engine never starts it, the $m's own neither"
-			fi
-			pass "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed, or its data has none" "walks=1 swimTaken=$(field swimTaken "$k") swimRefused=0 swimNone=$(field swimNone "$k")"
+		if [ "$(field walks "$k")" = 1 ] && is_num "$(field swimTaken "$k")" && [ "$(field swimTaken "$k")" -ge 1 ] && [ "$(field swimRefused "$k")" = 0 ] && is_num "$(field swimNone "$k")" &&
+			[ "$(field swimNone "$k")" -ge 1 ] && [ "${kindof[$key]}" = creature ]; then
+			warn "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed" "the plugin finds no swim start in the game's data for base $(field base "$k") (swimNone=$(field swimNone "$k")): right for a cow, a chicken, a goat; wrong for a horse, a bear, a wolf, a deer, which have one"
+		elif [ "$(field walks "$k")" = 1 ] && is_num "$(field swimTaken "$k")" && [ "$(field swimTaken "$k")" -ge 1 ] && [ "$(field swimRefused "$k")" = 0 ] && [ "$(field swimNone "$k")" = 0 ]; then
+			pass "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed" "walks=1 swimTaken=$(field swimTaken "$k") swimRefused=0 swimNone=$(field swimNone "$k")"
 		else
-			npc_fail "$m" "${where[$key]%% *}" "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed, or its data has none" "walks=$(field walks "$k") swimTaken=$(field swimTaken "$k") swimRefused=$(field swimRefused "$k") swimNone=$(field swimNone "$k") (base $(field base "$k")) $(sw_engine_says "$k")"
+			npc_fail "$m" "${where[$key]%% *}" "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed" "walks=$(field walks "$k") swimTaken=$(field swimTaken "$k") swimRefused=$(field swimRefused "$k") swimNone=$(field swimNone "$k") (base $(field base "$k")) $(sw_engine_says "$k")"
 		fi
 	done
 	# At rest, every copy checked: how often its engine moved it off its depth.
@@ -432,7 +431,7 @@ swim_way() {
 		warn "$label: the $w's stand-in's angle is its friend's pitch under water" "its friend swam at ${fp:-?} degrees: too level to judge (the right stick's push moved the view too little)"
 	fi
 	# Its body as the engine drew it (from its 3D): from treading water, upright, to a stroke, lying forward, as the dive's
-	# stroke is. That a dive is steeper than a level stroke does not show in it (33 to 40 either way).
+	# stroke is. That a dive is steeper than a level stroke does not show in it (a two-PC run read 33 in a dive, 40 in a level stroke).
 	st=$(sw_drop "$sb0" "$sb1"); ot=$(sw_drop "$ob0" "$ob1")
 	if ! is_num "$fp" || [ "$fp" -gt "-$SWIM_TIP" ]; then
 		warn "$label: the $w's stand-in's body lies forward in the dive as its friend's does (body=)" "its friend swam at ${fp:-?} degrees: not down enough to judge; body tip ${st:-?} (stand-in), ${ot:-?} (the $m's own)"
@@ -686,8 +685,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a watcher whose camera never finds the stand-in is the rig's, before any check" "$(fake_swim blind)" "RIG:1 "
 	t "way: a stand-in out of view as it dives judges nothing of its body" "$(fake_swim lost)" "PASS:24 RIG:1 "
 	t "way: a mover whose view does not turn down is the rig's" "$(fake_swim noview)" "PASS:6 RIG:1 "
-	t "way: a cow, whose data has no swim start, is no refusal" "$(fake_swim cow)" "PASS:25 "
+	t "way: a creature said to have no swim start is a WARN, neither a refusal nor a pass" "$(fake_swim cow)" "PASS:24 WARN:1 "
 	t "way: a person or a friend said to have no swim start fails: the friend twice, the person" "$(fake_swim noswim | grep -o 'FAIL:[0-9]*')" "FAIL:3"
+	t "way: a game that turns its view fast dives and comes up all the same" "$(FW_TURN=6 fake_swim ok)" "PASS:25 "
 	t "way: a game that turns its view slowly dives and comes up all the same" "$(FW_TURN=25 fake_swim shortonce)" "PASS:25 "
 	t "way: a stand-in still shown swimming out of the water fails" "$(fake_swim stuck | grep -o 'FAIL:[0-9]*')" "FAIL:1"
 	# nounder: its friend never under (1), the stand-in's angle (1) and body (1) level under water

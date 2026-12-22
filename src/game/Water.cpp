@@ -1,6 +1,7 @@
 #include "game/Water.h"
 
 #include "DevLine.h"
+#include "game/EngineAction.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
 #include "game/WaterRules.h"
@@ -153,7 +154,8 @@ namespace Water
 					}
 				}
 			}
-			return WaterRules::SwimAnswerFor(taken, data->animObjIdle != nullptr, asksSwim);
+			const bool listed = taken || data->animObjIdle || !EngineAction::EventsOf(a_actor, RE::DEFAULT_OBJECT::kActionSwimStateChange).empty();
+			return WaterRules::SwimAnswerFor(taken, listed, data->animObjIdle != nullptr, asksSwim);
 		}
 	}
 

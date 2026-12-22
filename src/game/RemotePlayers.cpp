@@ -3823,7 +3823,7 @@ namespace RemotePlayers
 		std::scoped_lock l{ lock };
 		for (const auto& [id, remote] : players) {
 			if (a_actor && remote.standInId != 0 && remote.standInId == a_actor->GetFormID()) {
-				return SwimAnswers{ remote.swimTaken, remote.swimRefused };
+				return SwimAnswers{ remote.swimTaken, remote.swimRefused, remote.swimNone };
 			}
 		}
 		return std::nullopt;

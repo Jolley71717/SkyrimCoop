@@ -112,7 +112,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `criedAt` | when it may next cry out in pain, 0 if it never did: only the engine's cry of pain writes it (+69BC90) |
 | `isInSneak` `graphSneaks` `graphSprints` | its graph's `iIsInSneak`, which the engine's SetSneaking sets, and its `IsSneaking` and `IsSprinting`, which its poses set |
 | `swimming` `inWater` `submerged` `waterZ` `depth` | its swimming bit; in water; how much of it is under; the surface; how deep |
-| `swimTaken` `swimRefused` | a friend's stand-in only: swim starts and stops asked of the engine, and those it did not perform (its animations were not told) |
+| `swimTaken` `swimRefused` `swimNone` | a friend's stand-in only: swim starts and stops asked of the engine, those it did not perform (its animations were not told), and those not performed because the game's data has no swim for that creature (wrong for a person) |
 | `bodyRise` | how upright its body is drawn, pelvis to head: about 85 to 90 degrees standing, far less when it swims forward. The game poses only bodies it draws, so it is `unseen` for one out of view: `dev 'lookat <ref> aim'` first |
 | `pathOff` `pathUp` | how far it is from where its path has it, across the ground and up; put back on it at 128 across. `none` when the engine is not moving it for us |
 | `zSteps` | a stand-in's height through its last update: as that found it / as our part left it / after the engine's |

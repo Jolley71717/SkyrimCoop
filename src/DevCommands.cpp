@@ -1510,6 +1510,7 @@ namespace DevCommands
 			const auto swims = RemotePlayers::SwimAnswersOf(a_actor);
 			add("swimTaken", swims ? std::to_string(swims->taken) : "none");
 			add("swimRefused", swims ? std::to_string(swims->refused) : "none");
+			add("swimNone", swims ? std::to_string(swims->none) : "none");
 			const auto heightAge = age(driven.heightTick);
 			add("zSteps", heightAge && *heightAge <= 2 ? std::format("{:.1f}/{:.1f}/{:.1f}", driven.heights[0], driven.heights[1], driven.heights[2]) : "none");
 			if (const auto controller = loaded ? a_actor->GetCharController() : nullptr) {

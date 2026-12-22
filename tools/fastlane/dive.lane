@@ -1,9 +1,10 @@
 # A friend who dives in the river by Riverwood's bridge, seen and not seen, one who leaves the water for a moment, and a cow in it.
-# A dive is drawn by the swimming graph alone: SwimIdle treads water upright (bodyRise about 84), its moveStart leads to
-# SwimLocomotion, the body lying forward (33 to 40). The engine poses no bones of a body out of view (+6B6300; SE +60F3A0,
-# ID 37026), so a diver nobody looks at still has the bones it had last: bodyRise says unseen then, never an old number.
-# The cow's swim idles have the stop, which has no condition, before the start, so the engine never starts a cow's swim,
-# its own player's neither: that is no action refused (swimNone=, not swimRefused=). About three minutes.
+# A dive is drawn by the swimming graph alone: SwimIdle treads water upright (bodyRise about 84 in a two-PC run), its
+# moveStart leads to SwimLocomotion, the body lying forward (33 to 40). The engine poses no bones of a body out of view
+# (+6B6300; SE +60F3A0, ID 37026), so a diver nobody looks at still has the bones it had last: bodyRise says unseen then,
+# never an old number. The cow's swim idles have the stop, which has no condition, before the start, so no cow's swim
+# animation starts, in its runner's game neither: that is no action refused (swimNone=, not swimRefused=). About three
+# minutes.
 #   tools\fastlane\fastlane.ps1 dive -GoTo 'cow Tamriel 10 0'
 # The water: the rig's own, 185 deep at (22959,-39492), its surface at -250.
 title a friend's dive is drawn, and an unseen body says so
@@ -25,6 +26,7 @@ expect engine $COPY bodyRise <= 60 -- and still so while it swims on along the b
 dev 'lookat'
 expect reply '^looking off=-?1?[0-9]\b' -- in view all the while, within 20 degrees of the middle
 expect engine $COPY bodyRise >= 70 15 -- up again and treading water
+expect engine $COPY swimNone == 0 -- never settled as a creature the data gives no swim
 dev 'lookat stop'
 expect exit bot:diver 0
 wait until game 'Players: player [0-9]+ left' 10
@@ -38,7 +40,8 @@ set COPY 'describe standin' 'id=([0-9A-F]{8})'
 dev 'lookat $COPY aim'
 expect engine $COPY swimming == 1 10
 expect engine $COPY bodyRise <= 60 10 -- it swims, lying forward
-expect engine $COPY swimTaken >= 3 20 -- in, out for half a second, and in again
+expect engine $COPY swimTaken == 1 -- one start so far
+expect engine $COPY swimTaken == 3 20 -- out for half a second, and in again
 expect engine $COPY swimming == 1 5
 wait 2
 expect engine $COPY bodyRise <= 60 -- its graph was told of the second swim as of the first: not carried along upright
@@ -73,6 +76,6 @@ wait 10
 dev swim
 expect reply 'base=00023A90 walks=1 runnerSwims=1 shown=w' -- the cow's copy is in the water
 expect reply 'base=00023A90 [^|]*engineSwimming=1 charState=5' -- and the engine has it swimming
-expect reply 'base=00023A90 [^|]*swimTaken=1 swimRefused=0 swimNone=1 ' -- asked once: its data has no start, which is no refusal
+expect reply 'base=00023A90 [^|]*swimTaken=1 swimRefused=0 swimNone=1 ' -- its data has no start, which is no refusal
 expect exit bot:herder 0
 wait until game 'Players: player [0-9]+ left' 10
