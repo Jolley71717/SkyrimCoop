@@ -874,11 +874,11 @@ namespace QuestRunRules
 		}
 
 		// So long was no play (QuestRules::PlayTime): a start held for a far host waits on.
-		void NotPlayed(Clock::duration a_time)
+		void NotPlayed(Clock::duration a_time, Clock::time_point a_now)
 		{
 			for (auto& [id, q] : quests) {
 				if (q.farSince) {
-					*q.farSince += a_time;
+					*q.farSince = (std::min)(*q.farSince + a_time, a_now);
 				}
 			}
 		}

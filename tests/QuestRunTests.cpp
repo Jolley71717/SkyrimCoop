@@ -506,7 +506,7 @@ TEST("quest follower: a minute in a menu does not give up a start held for a far
 	far.startUpMoves = true;
 	f.Hear(Filled(0x10, 1, { Ref(0, 0x50) }), far, T0);
 	CHECK(f.Due(0x10, far, T0) == Act::kHeldFar);
-	f.NotPlayed(90s);
+	f.NotPlayed(90s, T0 + 90s);
 	CHECK(f.Due(0x10, far, T0 + 90s + QuestRunRules::START_FAR_WAIT - 1s) == Act::kNothing);
 	CHECK(f.Due(0x10, far, T0 + 90s + QuestRunRules::START_FAR_WAIT) == Act::kFarGiveUp);
 }
