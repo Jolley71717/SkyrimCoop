@@ -38,3 +38,4 @@ expect game count 'NPCs: ${P}83F is dead in the session .*kept still until it do
 dev npcs
 expect reply ' questWaits=[1-9][0-9]* questWaitsOver=0 ' -- and by that, not by the clock
 expect game has 'NPCs: copy ${P}83F of .*killed: its runner' -- by the runner's word, the other of the two kills
+expect game count 'NPCs: ${P}83F, kept still, is held by every quest that would hear its death' == 1 -- and let go of before it, not by the look after
