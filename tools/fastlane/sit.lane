@@ -28,6 +28,7 @@ wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
 expect engine $COPY sit == 3 20 -- sitting (engine state)
 expect engine $COPY package == 27 3 -- its own AI on the engine's DoNothing package
+expect engine $COPY seatPuts >= 1 3 -- put there by us, once or more
 set SEATED 'sit marks $CHAIR' 'taken=1 by=[0-9]+:($COPY)' -- the chair is taken by it (engine state); the rest needs it seated
 wait until bot:sitter 'do getup' 25 -- the friend gets up
 expect engine $COPY sit == 4 3 -- getting up, the engine's animated way

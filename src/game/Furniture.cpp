@@ -14,6 +14,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -222,6 +223,10 @@ namespace Furniture
 			return free(a_furniture, a_actor, true);
 		}
 
+		// How often this game has put each actor in a seat (PutIn), for describe: seated from standing in one step is right
+		// only then (specs/tla/BodyTable.tla, PutSteps). Never set back. Main thread, as PutIn and describe are.
+		std::unordered_map<RE::FormID, std::uint32_t> seatPuts;
+
 		// The actor put in that furniture at that marker now, by the engine's own call: the marker taken for it (+2FF270),
 		// the furniture's action started at its end, the sit state sitting or sleeping (+7246A0) and the actor at the
 		// marker (+6790A0); out again (+6D2A40) if the action is refused. The engine's Sit package started at once does the
@@ -231,6 +236,7 @@ namespace Furniture
 		{
 			using Put = bool (*)(RE::Actor*, RE::TESObjectREFR*, std::uint32_t);
 			static REL::Relocation<Put> put{ REL::RelocationID(36334, 37324) };  // +678B10; SE +5D5870
+			++seatPuts[a_actor->GetFormID()];
 			return put(a_actor, a_furniture, a_marker);
 		}
 
@@ -881,6 +887,12 @@ namespace Furniture
 		standIds.erase(a_actor->GetFormID());
 		freeIds.erase(a_actor->GetFormID());
 		Published();
+	}
+
+	std::uint32_t SeatPuts(const RE::Actor* a_actor)
+	{
+		const auto it = a_actor ? seatPuts.find(a_actor->GetFormID()) : seatPuts.end();
+		return it != seatPuts.end() ? it->second : 0;
 	}
 
 	void BeforeUpdate(RE::Actor* a_actor)
