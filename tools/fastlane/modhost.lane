@@ -9,14 +9,14 @@ server --host first
 
 step rules
 need game
+set STORY 'quest SCTestStory' 'id=([0-9A-F]{8})'
+set JOB 'quest SCTestJob' 'id=([0-9A-F]{8})'
+wait until game 'Rules: SCTest\.esp line 8: there is no such quest' 20 -- the quest that is not there is said
 wait until game 'Rules: 2 rule\(s\) of SCTest\.esp count in this session' 20
-wait until game 'Rules: SCTest\.esp line 9: ' 5 -- the quest that is not there is said
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 wait 3
-set STORY 'quest SCTestStory' 'id=([0-9A-F]{8})'
-set JOB 'quest SCTestJob' 'id=([0-9A-F]{8})'
 dev quest SCTestErrand
 expect reply 'quest=SCTestErrand .*class=own ' -- the file keeps it to its doer
 dev quest SCTestStory
