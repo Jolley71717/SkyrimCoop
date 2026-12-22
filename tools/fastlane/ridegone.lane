@@ -53,7 +53,7 @@ expect engine $AGAIN mounted == 1 10 -- on their horse again (engine state)
 expect engine $THEIRS rider ~ '^standin:' 5 -- the stand-in rides it
 expect engine $THEIRS health > 0 -- and it lives
 dev 'npcs made'
-expect reply ' adopted=0 ' -- it is the only one: no horse of theirs kept as ours stands there too
+expect reply '^ours=[0-9]+ adopted=0 ' -- it is the only one: no horse of theirs kept as ours stands there too
 
 step gone
 expect exit bot:rider 0 -- they leave for good, on the horse, at 40 s
@@ -75,5 +75,5 @@ wait until bot:maker 'do release FF000800' 15
 need game
 wait until game 'FF000800 is nobody.s now and stands here: our copy [0-9A-F]{8} of it is kept as ours' 6 -- kept, as every made NPC is
 dev 'npcs made'
-expect reply ' adopted=1 ' -- one of ours now
+expect reply '^ours=[0-9]+ adopted=1 ' -- one of ours now
 expect exit bot:maker 0 -- they were in the session all the while
