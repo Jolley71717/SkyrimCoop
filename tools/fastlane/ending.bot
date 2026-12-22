@@ -1,0 +1,5 @@
+# SkyrimCoopBot's script (bot/Script.h) for the lane ending: the friend begins the farewell in Sovngarde with our player, and
+# is far away when it ends (MQ305 250 takes the controls, 260 gives them back).
+20 queststage 46EF2 250
+30 place 0 3C 0 0 0
+42 queststage 46EF2 260

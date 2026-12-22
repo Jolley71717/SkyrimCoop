@@ -1605,6 +1605,24 @@ namespace DropSync
 			return out;
 		}
 
+		// The extras of a stack of exactly this many that our player has: the inventory's Drop hands them to DropObject. Null:
+		// a plain stack, or no one stack of that many.
+		RE::ExtraDataList* StackOf(RE::TESBoundObject* a_item, std::uint32_t a_count)
+		{
+			const auto inventory = Player()->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == a_item; });
+			for (const auto& [object, held] : inventory) {
+				if (!held.second || !held.second->extraLists) {
+					continue;
+				}
+				for (const auto list : *held.second->extraLists) {
+					if (list && static_cast<std::uint32_t>((std::max<std::int32_t>)(list->GetCount(), 1)) == a_count) {
+						return list;
+					}
+				}
+			}
+			return nullptr;
+		}
+
 		std::string DropCommand(const std::vector<std::string_view>& a_words)
 		{
 			const auto itemId = a_words.size() == 3 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
@@ -1625,7 +1643,7 @@ namespace DropSync
 			// A script's DropObject, which is ours here: the event it makes is our player's drop (devDropping when it is
 			// sent from inside the call, devDrops when later); any other script's stays an ordinary local item.
 			devDropping = true;
-			const auto handle = player->DropObject(item, nullptr, static_cast<std::int32_t>(*n), nullptr, nullptr);
+			const auto handle = player->DropObject(item, StackOf(item, static_cast<std::uint32_t>(*n)), static_cast<std::int32_t>(*n), nullptr, nullptr);
 			devDropping = false;
 			const auto ref = handle.get();
 			if (ref) {
