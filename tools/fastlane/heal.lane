@@ -9,7 +9,7 @@
 title a friend's Heal Other heals our player; our Heal Other and Healing Hands reach the friend
 
 step join
-bot friend --relative 1 --at 0,100,0 --heal-player 25:0:00012FD2:75 --heal-player 35:0:00012FCD:8 --seconds 170 -- a friend a step away, who casts at 25 s and 35 s
+bot friend --relative 1 --at 0,100,0 --heal-player 25:0:00012FD2:75 --heal-player 35:0:00012FCD:100 --seconds 170 -- a friend a step away, who casts at 25 s and 35 s
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 need game
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
@@ -35,7 +35,7 @@ wait until bot:friend 'do healplayer 0 00012FCD' 15 -- the same way, a spell tha
 wait 1
 dev playerhits
 expect reply 'friendly=(?!$REFUSED\b)[1-9]' -- it came and was refused: the count rose
-expect engine 14 health >= 120 -- a friend harms no one (engine state)
+expect engine 14 health >= 120 -- a friend harms no one: Flames of 100 took nothing (engine state)
 
 step we-heal-friend
 need game
