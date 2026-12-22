@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <string>
 
-// Our player let out again by the door they came in by, when a quest's invisible wall stands before it (docs/DESIGN.md,
+// Our player let out again by a door they have come in by, when an invisible wall of a quest stands before it (docs/DESIGN.md,
 // "Quests", "The way back"; the rules are src/game/WayBackRule.h). In a session only.
 //
 // Main thread.

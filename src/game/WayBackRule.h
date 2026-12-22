@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 // The way back out of a place a session let our player into from its wrong end (docs/DESIGN.md, "Quests", "The way back").
@@ -10,8 +12,9 @@
 // A quest may keep the end of its way out shut with an invisible wall it takes away itself at a late stage: nobody comes in
 // there in a game played alone, as the way is locked. In a session a friend's play has unlocked it for everyone. Who goes
 // in by it is put down past the wall, their quest goes on from a stage after the one that takes the wall away, and the door
-// they came by is behind it for good (the pit of "A Dying Wish"). Taking that one wall away opens nothing new: behind it is
-// only the door our player has just come out of.
+// they came by is behind it for good (the pit of "A Dying Wish"). Taking that one wall away opens only the way to a place our
+// player has been in already: they came by the door, or have been on its other side. The quest's own player, who comes from
+// the other end, has not, and keeps the wall until the quest takes it away.
 namespace WayBackRule
 {
 	struct Point
@@ -70,33 +73,62 @@ namespace WayBackRule
 		}
 	}
 
-	// Whether a wall stands across the way from a_arrival (where the door puts who comes through) back to a_door. One the
-	// arrival itself is in is no wall across it (a weather's box, a whole room's).
-	[[nodiscard]] inline bool Between(const Point& a_arrival, const Point& a_door, const Box& a_wall)
+	// How far along the way from a_arrival (where the door puts who comes through) back to a_door a wall across it stops a
+	// body, 0 to 1; none when no such wall stands across it. One the arrival itself is in is none (a whole room's box).
+	[[nodiscard]] inline std::optional<float> Meets(const Point& a_arrival, const Point& a_door, const Box& a_wall)
 	{
 		if (!(a_wall.half.x > 0.0f && a_wall.half.y > 0.0f && a_wall.half.z > 0.0f)) {
-			return false;
+			return std::nullopt;
 		}
 		auto from = detail::Inside(a_wall, a_arrival);
 		auto to = detail::Inside(a_wall, a_door);
 		from.z += CHEST;
 		to.z += CHEST;
 		if (std::abs(from.x) <= a_wall.half.x && std::abs(from.y) <= a_wall.half.y && std::abs(from.z) <= a_wall.half.z) {
-			return false;
+			return std::nullopt;
 		}
 		float first = 0.0f;
 		float last = 1.0f;
-		return detail::Clip(from.x, to.x, a_wall.half.x + BODY_HALF_WIDTH, first, last) && detail::Clip(from.y, to.y, a_wall.half.y + BODY_HALF_WIDTH, first, last) &&
+		const bool across = detail::Clip(from.x, to.x, a_wall.half.x + BODY_HALF_WIDTH, first, last) && detail::Clip(from.y, to.y, a_wall.half.y + BODY_HALF_WIDTH, first, last) &&
 		       detail::Clip(from.z, to.z, a_wall.half.z, first, last);
+		return across ? std::optional{ first } : std::nullopt;
 	}
 
-	// What is read of an invisible wall that stands across the way back.
+	// Whether our player stands on that way, on this side of the wall: at the arrival, against the wall, or anywhere between
+	// (one who found no way out has most likely walked up to it, and saved there). a_meets is Meets' answer.
+	[[nodiscard]] inline bool Before(const Point& a_player, const Point& a_arrival, const Point& a_door, float a_meets)
+	{
+		if (Arrived(a_player, a_arrival)) {
+			return true;
+		}
+		const float dx = a_door.x - a_arrival.x;
+		const float dy = a_door.y - a_arrival.y;
+		const float length = std::hypot(dx, dy);
+		if (length < 1.0f) {
+			return false;
+		}
+		const float px = a_player.x - a_arrival.x;
+		const float py = a_player.y - a_arrival.y;
+		const float along = (px * dx + py * dy) / length;
+		const float aside = std::abs(px * dy - py * dx) / length;
+		const float ground = a_arrival.z + (a_door.z - a_arrival.z) * std::clamp(along / length, 0.0f, 1.0f);
+		return along >= 0.0f && along <= a_meets * length + BODY_HALF_WIDTH && aside <= AT_ARRIVAL && std::abs(a_player.z - ground) <= AT_ARRIVAL_UP;
+	}
+
+	// The layer the game's data calls L_NAVCUT (Skyrim.esm 0E7518): such a box cuts the paths of others and stops no body.
+	inline constexpr std::uint32_t NAVCUT_LAYER = 49;
+
+	// What is read of an invisible wall that stands across the way back, and of the door behind it.
 	struct Wall
 	{
+		bool doorShown = false;     // the door and its other side are enabled: not one of a wing that is not built
+		bool beenThere = false;     // our player came by the door, or has been in the place on its other side
+		bool stopsBodies = false;   // not on NAVCUT_LAYER
 		bool standing = false;      // enabled now
 		bool putUp = false;         // switched on since the data was made: something put it up, to keep someone in
 		bool hasParent = false;     // it follows another reference's state: not ours to change apart from it
-		bool questNames = false;    // a quest's own script or alias names it: the quest is what takes it away
+		bool hasChildren = false;   // others follow it: more than the wall would change
+		bool questNames = false;    // a quest's own script or alias names it, so it is part of a story and no fixed edge of the place
 	};
 
 	enum class Verdict : std::uint8_t
@@ -105,6 +137,10 @@ namespace WayBackRule
 		kAway,       // it is gone already
 		kPutUp,      // it was put up in play: it is meant to keep our player in
 		kFollows,    // it follows another reference
+		kNoDoor,     // the door, or its other side, is switched off: no way back is there
+		kNotBeen,    // our player has not been behind it: the quest's own to open
+		kNoStop,     // it stops nobody
+		kFollowed,   // others follow it
 		kNoQuest,    // no quest names it: part of the place, for a game played alone as well
 	};
 
@@ -113,11 +149,23 @@ namespace WayBackRule
 		if (!a_wall.standing) {
 			return Verdict::kAway;
 		}
+		if (!a_wall.doorShown) {
+			return Verdict::kNoDoor;
+		}
+		if (!a_wall.stopsBodies) {
+			return Verdict::kNoStop;
+		}
 		if (a_wall.putUp) {
 			return Verdict::kPutUp;
 		}
 		if (a_wall.hasParent) {
 			return Verdict::kFollows;
+		}
+		if (a_wall.hasChildren) {
+			return Verdict::kFollowed;
+		}
+		if (!a_wall.beenThere) {
+			return Verdict::kNotBeen;
 		}
 		return a_wall.questNames ? Verdict::kOpen : Verdict::kNoQuest;
 	}
@@ -133,6 +181,14 @@ namespace WayBackRule
 			return "left standing: it was put up in play";
 		case Verdict::kFollows:
 			return "left standing: it follows another reference";
+		case Verdict::kNoDoor:
+			return "left standing: its door is switched off";
+		case Verdict::kNotBeen:
+			return "left standing: our player has not been behind it";
+		case Verdict::kNoStop:
+			return "left standing: it stops nobody";
+		case Verdict::kFollowed:
+			return "left standing: others follow it";
 		default:
 			return "left standing: no quest names it";
 		}

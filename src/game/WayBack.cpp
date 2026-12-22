@@ -6,6 +6,7 @@
 #include "net/Session.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <format>
 #include <string>
@@ -20,7 +21,11 @@ namespace WayBack
 	{
 		constexpr RE::FormID COLLISION_MARKER = 0x21;  // Skyrim.esm's CollisionMarker: every invisible wall's base
 
-		std::uint32_t                     lookedAt = 0;  // the cell looked at since our player came into it, in this session
+		constexpr auto LOOK_EVERY = std::chrono::seconds{ 1 };
+
+		std::uint32_t                     inCell = 0;          // the cell our player is in, 0 after a load
+		bool                              wasOutside = false;  // and that it is outdoors
+		std::chrono::steady_clock::time_point nextLook{};
 		std::unordered_set<std::uint32_t> opened;
 		std::uint32_t                     walls = 0;  // walls met across a way back
 		std::string                       last = "-";
@@ -30,7 +35,7 @@ namespace WayBack
 		// Half the size of an invisible wall's box, 0 0 0 for any other shape. CommonLibSSE-NG does not have BGSPrimitive:
 		// its kind is at +0x8 (1: a box, as its maker sets it, +212710) and a box's halves at +0xC, +0x10 and +0x14, which
 		// its own test of a point reads (+213340, slot 3 of its vtable, AE 188233, SE 232109). The vtable is compared first,
-		// so another shape, or a game version laid out otherwise, is no wall here.
+		// so another shape is no wall here; 1.5.97 has the same layout (+1C16B0).
 		WayBackRule::Point HalfOf(const RE::TESObjectREFR* a_ref)
 		{
 			const auto extra = a_ref->extraList.GetByType<RE::ExtraPrimitive>();
@@ -114,16 +119,40 @@ namespace WayBack
 			return nullptr;
 		}
 
-		struct Door
+		// An invisible wall across the way back to a load door of the cell our player is in.
+		struct Across
 		{
-			WayBackRule::Point at;
-			WayBackRule::Point arrival;
-			std::uint32_t      id = 0;
+			RE::ObjectRefHandle door;
+			RE::ObjectRefHandle box;
+			WayBackRule::Point  arrival;
+			WayBackRule::Point  at;     // the door's place
+			WayBackRule::Point  half;
+			float               meets = 0.0f;  // how far along the way back the wall is met
+			bool                cameBy = false;  // our player was seen to come in by that door from outside
+			bool                judged = false;
 		};
+		std::vector<Across> across;  // of the cell looked at: nearly always none
 
-		void Look(const RE::PlayerCharacter* a_player, const RE::TESObjectCELL* a_cell)
+		// The other side of a load door that leads back to it.
+		RE::NiPointer<RE::TESObjectREFR> MateOf(RE::TESObjectREFR* a_door)
 		{
-			std::vector<Door>                            doors;
+			const auto teleport = a_door->extraList.GetByType<RE::ExtraTeleport>();
+			return teleport && teleport->teleportData ? teleport->teleportData->linkedDoor.get() : RE::NiPointer<RE::TESObjectREFR>{};
+		}
+
+		// Our player has been in the interior a_mate stands in: the engine gives a cell the time it was left (ExtraDetachTime)
+		// as it lets go of it, and a save keeps it (AE +2BE610 over +169820; the change flag 0x40000000, CHANGE_CELL_DETACHTIME).
+		// An interior is loaded only while our player is in it. Outdoors it would say only that they passed by.
+		bool BeenInside(const RE::TESObjectREFR* a_mate)
+		{
+			const auto cell = a_mate->GetParentCell();
+			return cell && cell->IsInteriorCell() && cell->extraList.HasType(RE::ExtraDataType::kDetachTime);
+		}
+
+		void ReadCell(const RE::PlayerCharacter* a_player, const RE::TESObjectCELL* a_cell, bool a_fromOutside)
+		{
+			across.clear();
+			std::vector<Across>                           doors;
 			std::vector<RE::NiPointer<RE::TESObjectREFR>> boxes;
 			a_cell->ForEachReference([&](RE::TESObjectREFR* a_ref) {
 				const auto base = a_ref && !a_ref->IsDeleted() ? a_ref->GetBaseObject() : nullptr;
@@ -131,42 +160,68 @@ namespace WayBack
 					boxes.emplace_back(a_ref);
 				} else if (base && base->Is(RE::FormType::Door)) {
 					// Where a door puts who comes through it is kept by the door on the other side.
-					const auto teleport = a_ref->extraList.GetByType<RE::ExtraTeleport>();
-					const auto mate = teleport && teleport->teleportData ? teleport->teleportData->linkedDoor.get() : RE::NiPointer<RE::TESObjectREFR>{};
+					const auto mate = MateOf(a_ref);
 					const auto back = mate ? mate->extraList.GetByType<RE::ExtraTeleport>() : nullptr;
 					if (back && back->teleportData && back->teleportData->linkedDoor.get().get() == a_ref) {
-						const Door door{ PointOf(a_ref->GetPosition()), PointOf(back->teleportData->position), a_ref->GetFormID() };
-						if (WayBackRule::Arrived(PointOf(a_player->GetPosition()), door.arrival)) {
-							doors.push_back(door);
-						}
+						Across door;
+						door.door = a_ref->GetHandle();
+						door.arrival = PointOf(back->teleportData->position);
+						door.at = PointOf(a_ref->GetPosition());
+						door.cameBy = a_fromOutside && mate->GetWorldspace() && WayBackRule::Arrived(PointOf(a_player->GetPosition()), door.arrival);
+						doors.push_back(door);
 					}
 				}
 				return RE::BSContainer::ForEachResult::kContinue;
 			});
-			for (const auto& door : doors) {
-				for (const auto& box : boxes) {
-					const auto half = HalfOf(box.get());
-					if (!WayBackRule::Between(door.arrival, door.at, { PointOf(box->GetPosition()), half, box->GetAngleZ() })) {
-						continue;
+			for (const auto& box : boxes) {
+				const auto half = HalfOf(box.get());
+				for (auto door : doors) {
+					if (const auto meets = WayBackRule::Meets(door.arrival, door.at, { PointOf(box->GetPosition()), half, box->GetAngleZ() })) {
+						door.box = box->GetHandle();
+						door.half = half;
+						door.meets = *meets;
+						across.push_back(door);
 					}
-					++walls;
-					WayBackRule::Wall wall;
-					wall.standing = !box->IsDisabled();
-					wall.putUp = Switched(box.get());
-					wall.hasParent = box->extraList.HasType(RE::ExtraDataType::kEnableStateParent);
-					const auto quest = wall.standing && !wall.putUp && !wall.hasParent ? QuestNaming(box.get()) : nullptr;
-					wall.questNames = quest != nullptr;
-					const auto verdict = WayBackRule::Judge(wall);
-					last = std::format("{:08X}", box->GetFormID());
-					const auto size = std::format("{:.0f} x {:.0f} x {:.0f}", half.x * 2.0f, half.y * 2.0f, half.z * 2.0f);
-					if (verdict == WayBackRule::Verdict::kOpen) {
-						opened.insert(box->GetFormID());
-						box->Disable();
-						logs::info("Quests: our player came in by door {:08X}: the invisible wall {:08X} ({}) before it was taken away, as {} would have", door.id, box->GetFormID(), size,
-							quest->GetFormEditorID() ? quest->GetFormEditorID() : "its quest");
-					} else {
-						logs::info("Quests: our player came in by door {:08X}: the invisible wall {:08X} ({}) before it is {}", door.id, box->GetFormID(), size, WayBackRule::Name(verdict));
-					}
+				}
+			}
+			walls += static_cast<std::uint32_t>(across.size());
+		}
+
+		void Look(const RE::PlayerCharacter* a_player)
+		{
+			for (auto& wall : across) {
+				if (wall.judged || !WayBackRule::Before(PointOf(a_player->GetPosition()), wall.arrival, wall.at, wall.meets)) {
+					continue;
+				}
+				wall.judged = true;  // once each time our player is in the cell
+				const auto door = wall.door.get();
+				const auto box = wall.box.get();
+				const auto mate = door ? MateOf(door.get()) : nullptr;
+				if (!box || !mate) {
+					continue;
+				}
+				const auto        layer = box->extraList.GetByType<RE::ExtraCollisionData>();
+				WayBackRule::Wall read;
+				read.doorShown = !door->IsDisabled() && !mate->IsDisabled();
+				read.beenThere = wall.cameBy || BeenInside(mate.get());
+				read.stopsBodies = !layer || !layer->collisionData || static_cast<std::uint32_t>(layer->collisionData->layer) != WayBackRule::NAVCUT_LAYER;
+				read.standing = !box->IsDisabled();
+				read.putUp = Switched(box.get());
+				read.hasParent = box->extraList.HasType(RE::ExtraDataType::kEnableStateParent);
+				read.hasChildren = box->extraList.HasType(RE::ExtraDataType::kEnableStateChildren);
+				read.questNames = true;
+				const auto quest = WayBackRule::Judge(read) == WayBackRule::Verdict::kOpen ? QuestNaming(box.get()) : nullptr;  // the dear question last
+				read.questNames = quest != nullptr;
+				const auto verdict = WayBackRule::Judge(read);
+				last = std::format("{:08X}", box->GetFormID());
+				const auto size = std::format("{:.0f} x {:.0f} x {:.0f}", wall.half.x * 2.0f, wall.half.y * 2.0f, wall.half.z * 2.0f);
+				if (verdict == WayBackRule::Verdict::kOpen) {
+					opened.insert(box->GetFormID());
+					box->Disable();
+					logs::info("Quests: the invisible wall {:08X} ({}) between our player and door {:08X}, behind which they have been, was taken away; quest {} names it", box->GetFormID(), size,
+						door->GetFormID(), quest->GetFormEditorID() ? quest->GetFormEditorID() : "?");
+				} else {
+					logs::info("Quests: the invisible wall {:08X} ({}) between our player and door {:08X} is {}", box->GetFormID(), size, door->GetFormID(), WayBackRule::Name(verdict));
 				}
 			}
 		}
@@ -174,28 +229,45 @@ namespace WayBack
 
 	void Frame()
 	{
-		if (!Session::Active()) {
-			lookedAt = 0;  // a session begun where our player stands looks there
-			return;
-		}
 		if (!LocalPlayer::InWorld()) {
 			return;
 		}
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		const auto cell = player ? player->GetParentCell() : nullptr;
-		if (!cell || !cell->IsAttached() || cell->GetFormID() == lookedAt) {
+		if (!cell || !cell->IsAttached()) {
 			return;
 		}
-		lookedAt = cell->GetFormID();
-		if (cell->IsInteriorCell()) {
-			MainThread::Assert("a wall before the way back");
-			Look(player, cell);
+		const auto now = std::chrono::steady_clock::now();
+		if (const auto id = cell->GetFormID(); id != inCell) {
+			const bool fromOutside = inCell != 0 && wasOutside;  // 0: a load, where our player stood already
+			inCell = id;
+			wasOutside = !cell->IsInteriorCell();
+			across.clear();
+			if (!wasOutside) {
+				ReadCell(player, cell, fromOutside);
+			}
+			nextLook = now;
 		}
+		if (across.empty() || now < nextLook) {
+			return;
+		}
+		nextLook = now + LOOK_EVERY;
+		const auto session = Session::Now();
+		if (!session.host && !session.welcomed) {
+			for (auto& wall : across) {
+				wall.judged = false;  // a session begun later looks again
+			}
+			return;  // on our own, or a join that has not been let in: nothing is changed
+		}
+		MainThread::Assert("a wall before the way back");
+		Look(player);
 	}
 
 	void ForgetWorld()
 	{
-		lookedAt = 0;
+		inCell = 0;
+		wasOutside = false;
+		across.clear();
 		opened.clear();
 	}
 

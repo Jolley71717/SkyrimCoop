@@ -1,0 +1,69 @@
+# A player who is shut in in the pit of the Creation "A Dying Wish" (ccKRTSSE001) already, and saved there, gets out: they
+# went in by its way out (pitout), walked up to the invisible wall before the door and saved against it. The save is loaded
+# in a session. About two minutes.
+#   tools\fastlane\fastlane.ps1 pitstuck
+# Load a save in which the quest never ran (a new character will do), and load it again afterwards. It writes and loads a
+# save of its own, SkyrimCoopLaneStuck, and no other. That save is made with no session running, as 0.3.0 would have left it.
+title who is shut in in the pit already gets out after a load
+
+step shut-in
+need game
+dev session leave
+wait 3
+set P 'quest ccKRTSSE001_QuestPower' 'id=([0-9A-F]{5})'
+dev quest ccKRTSSE001_QuestPower
+expect reply 'enabled=0 .*current=0 ' -- it never ran here
+dev console tgm -- set-up: the fighters are alive
+dev console coc FalkreathWatchtowerExterior -- set-up: outside the way out
+wait 6
+expect engine 14 3d == 1 60
+dev console 01002FE4.unlock -- set-up: a friend's play unlocked it
+wait 2
+dev use 020153C0
+wait 8
+dev where
+expect reply 'cell=01002FD4 ' -- in by the outer door
+expect engine 14 3d == 1 60
+dev use ${P}94D
+wait 8
+dev where
+expect reply 'cell=01002FD5 ' -- and into the pit by the inner
+expect engine 14 3d == 1 60
+dev quest ccKRTSSE001_QuestPower
+expect reply ' enabled=1 .*current=85 ' -- past stage 80, which never ran here
+dev use ${P}864 -- the gate of the way out
+wait 5
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 3
+dev walkto 1120 8290 0.5 24 8
+wait 9
+expect engine 14 y > 8262 -- against the wall, further than a door puts anyone
+expect engine 14 y < 8289 -- and not through it
+dev ref ${P}839
+expect reply ' enabled=1 ' -- the wall stands
+dev console save SkyrimCoopLaneStuck -- set-up
+wait until game 'Save: saving .SkyrimCoopLaneStuck' 10
+wait 8
+
+step freed
+need game
+bot friend --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --seconds 120 -- a friend, elsewhere
+dev session join 127.0.0.1:$PORT
+wait 10
+dev session status
+expect reply ' welcomed=1' -- in a session
+dev console load SkyrimCoopLaneStuck
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+expect engine 14 y > 8262 -- where they saved
+dev pad stick l 0 0 100
+wait 3
+dev walkto 1120 8290 0.5 24 8
+wait 9
+set E816 'ref ${P}816' 'ref=([0-9A-F]{8})'
+aim $E816 8 -- the door out
+press $E816 pad button a 100
+wait 8
+dev where
+expect reply 'cell=01002FD4 ' -- out of the pit

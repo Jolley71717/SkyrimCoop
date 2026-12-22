@@ -62,6 +62,8 @@ need game
 dev console save SkyrimCoopLanePit -- set-up: a save of its own, no other
 wait until game 'Save: saving .SkyrimCoopLanePit' 10
 wait 8
+dev session leave -- alone: what is read now is the save's, nothing of ours changes a wall
+wait 3
 dev console load SkyrimCoopLanePit
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
@@ -78,6 +80,8 @@ expect reply 'cell=01002FD5 '
 dev ref ${P}839
 expect reply ' enabled=0 ' -- the wall is away in the save too
 dev use ${P}816
+wait 8
+dev session join 127.0.0.1:$PORT
 wait 8
 
 step control
