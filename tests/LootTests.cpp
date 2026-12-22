@@ -1220,3 +1220,26 @@ TEST("server: moves at a spawn's body go with the spawn: a joiner hears none of 
 	}
 	CHECK(items == std::vector<std::uint32_t>({ 0x1397E }));
 }
+
+TEST("loot spawn book: a spawn gone takes its moves with it: the next one under its key is given none of them, and its place is free")
+{
+	LootRules::SpawnBook                 book;
+	const LootRules::SpawnBook::Key key{ 0xFF000D80u, 1u };
+	auto                                 move = Take(0xFF000D80, 0xF, 5);
+	move.spawner = 1;
+	move.number = 1;
+	REQUIRE(book.Add(move, 0));
+	REQUIRE(book.Sync(key, 0xFF000AAA).size() == 1u);
+	REQUIRE(book.Sync(key, 0xFF000BBB).size() == 1u);  // a copy placed again is given them again
+	book.Gone(key);
+	CHECK(book.Sync(key, 0xFF000CCC).empty());
+	// As many spawns as the book holds, one after another: every one of them has its place.
+	for (std::uint32_t i = 0; i < 3 * LootRules::SpawnBook::MAX_SPAWNS; ++i) {
+		move.number = 2 + i;
+		move.holderId = 0xFF001000 + i;
+		CHECK(book.Add(move, 0));
+		book.Gone({ move.holderId, 1u });
+	}
+	CHECK(book.Size() == 0u);
+	CHECK(book.overflow == 0u);
+}

@@ -3133,6 +3133,7 @@ namespace NpcSync
 				continue;
 			}
 			health.erase(key);
+			LootSync::SpawnGone(key);
 			++counts.spawnsGone;
 			std::scoped_lock l{ copyLock };
 			if (const auto copy = copies.find(key); copy != copies.end()) {
@@ -3542,6 +3543,7 @@ namespace NpcSync
 					it->second.source.flags = static_cast<std::uint8_t>(it->second.source.flags | Protocol::kMadeGone);
 					++madeCounts.theirsGone;
 				}
+				LootSync::SpawnGone(made.key);
 				continue;
 			}
 			if (theirMade.size() >= Protocol::MAX_NPCS && !theirMade.contains(made.key)) {

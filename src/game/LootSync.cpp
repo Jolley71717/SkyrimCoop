@@ -828,6 +828,12 @@ namespace LootSync
 			counts.caughtUpMade, waiting.Size());
 	}
 
+	void SpawnGone(const Protocol::NpcKey& a_spawn)
+	{
+		std::lock_guard guard{ stateLock };
+		spawnBook.Gone({ a_spawn.id, a_spawn.spawner });
+	}
+
 	void Answered(const Protocol::LootBatch& a_batch)
 	{
 		std::lock_guard guard{ stateLock };

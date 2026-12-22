@@ -791,6 +791,10 @@ namespace LootRules
 			return out;
 		}
 
+		// The spawn is gone from its spawner's game (never a copy taken away or placed again, which this book is for): its
+		// key may be the next spawn's, whose body holds what it holds.
+		void Gone(const Key& a_key) { books.erase(a_key); }
+
 		void Clear() { books.clear(); }
 		[[nodiscard]] std::size_t Size() const { return books.size(); }
 
