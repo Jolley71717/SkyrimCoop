@@ -167,14 +167,15 @@ smoke_backup() {
 	for f in $INIS; do cp -p "$HOST_MYGAMES/$f" "$b/host/" 2>/dev/null; vmscp "$VM_SSH:$VM_MYGAMES/$f" "$b/vm/" 2>/dev/null; done
 	_md5s_host > "$b/host.md5"; _md5s_vm > "$b/vm.md5"
 	_saves_host > "$b/host-saves.tsv"; _saves_vm > "$b/vm-saves.tsv"
-	# a save under the test's name that is there already is not this run's: refused before BACKUP_OK, so the restore leaves it
-	if grep -qi "^$SAVE_NAME\." "$b/vm-saves.tsv"; then
-		_rig_stop "the test save's name is taken" "the VM's Saves folder already holds $SAVE_NAME.*: this run would write over it. Give another name (SAVE_NAME=<letters and digits>), or move that one aside if an earlier run left it; nothing was changed"; return 1
-	fi
 	dll_md5 host > "$b/host-dll.md5"; dll_md5 vm > "$b/vm-dll.md5"
 	for w in host vm; do
 		saves_copy $w "$b" || { _rig_stop "no backup of the saves" "the $w's Saves folder could not be copied whole into $b/$w (not read, no room, or a save written meanwhile): nothing is changed without a backup"; return 1; }
 	done
+	# a save under the test's name that is there already is not this run's: refused before BACKUP_OK, so the restore leaves it.
+	# Looked for in the copy just proven against the VM's own hashes: the listing above is empty too when the VM gave no answer
+	if [ -n "$(find "$b/vm/Saves" -maxdepth 1 -type f -iname "$SAVE_NAME.*" 2>/dev/null)" ]; then
+		_rig_stop "the test save's name is taken" "the VM's Saves folder already holds $SAVE_NAME.*: this run would write over it. Give another name (SAVE_NAME=<letters and digits>), or move that one aside if an earlier run left it; nothing was changed"; return 1
+	fi
 	pass "backup: both machines' Saves folders, whole" "host $(saves_count "$b/host-saves.sha256") files, VM $(saves_count "$b/vm-saves.sha256"), each copy's SHA-256 the same"
 	if [ "$(wc -l < "$b/host.md5")" = 2 ] && [ "$(wc -l < "$b/vm.md5")" = 2 ] && [ -s "$b/host/Skyrim.ini" ] && [ -s "$b/vm/Skyrim.ini" ] && [ -s "$b/host/SkyrimPrefs.ini" ] && [ -s "$b/vm/SkyrimPrefs.ini" ]; then
 		BACKUP_OK=1
@@ -466,6 +467,10 @@ if [ $mode = selftest ]; then
 	t "backup: a machine with no Saves folder has nothing to copy" "$(grep -E '^(ok=|STOP)' <<<"$o" | tr '\n' ' ')" "ok=1 "
 	o=$( (fake 11; echo mine > "$V/Saves/${SAVE_NAME,,}.ess"; smoke_backup; echo "ok=${BACKUP_OK:-}"; cat "$sd/stops" "$V/Saves/${SAVE_NAME,,}.ess") 2>&1 )
 	t "backup: a save already under the test's name stops the run, that save untouched" "$(grep -E '^(ok=|STOP|mine)' <<<"$o" | tr '\n' ' ')" "ok= STOP the test save's name is taken mine "
+	o=$( (fake 13; _saves_vm() { :; }; echo mine > "$V/Saves/$SAVE_NAME.ess"; smoke_backup; echo "ok=${BACKUP_OK:-}"; cat "$sd/stops" "$V/Saves/$SAVE_NAME.ess") 2>&1 )
+	t "... also when the VM's listing gave no answer" "$(grep -E '^(ok=|STOP|mine)' <<<"$o" | tr '\n' ' ')" "ok= STOP the test save's name is taken mine "
+	o=$( (fake 14; echo mine > "$V/Saves/$SAVE_NAME.skse"; smoke_backup; echo "ok=${BACKUP_OK:-}"; cat "$sd/stops" "$V/Saves/$SAVE_NAME.skse") 2>&1 )
+	t "... also when only its .skse file is there" "$(grep -E '^(ok=|STOP|mine)' <<<"$o" | tr '\n' ' ')" "ok= STOP the test save's name is taken mine "
 	o=$( (fake 12; echo other > "$V/Saves/${SAVE_NAME}2.ess"; smoke_backup; echo "ok=${BACKUP_OK:-}"; cat "$sd/stops") 2>&1 )
 	t "... a longer name is another save" "$(grep -E '^(ok=|STOP)' <<<"$o" | tr '\n' ' ')" "ok=1 "
 	o=$( (fake 5; smoke_backup; autosaves_off; cat "$sd/stops"; for w in h v; do ini_get "$sd/$w/Skyrim.ini" SaveGame bDisableAutoSave; for k in Pause Wait Rest Travel; do ini_get "$sd/$w/SkyrimPrefs.ini" main bsaveon$k; done; ini_get "$sd/$w/SkyrimPrefs.ini" SaveGame fAutosaveEveryXMins; done | tr '\n' ' '; echo; grep -c $'\r$' "$sd/v/SkyrimPrefs.ini"; grep -vc $'\r$' "$sd/v/Skyrim.ini"; restore_ini "$A_OUT/backup"; cmp "$sd/v/SkyrimPrefs.ini" "$A_OUT/backup/vm/SkyrimPrefs.ini" && echo back) 2>&1 )
