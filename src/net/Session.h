@@ -58,6 +58,11 @@ namespace Session
 	// another one (net/ReconnectRules.h); one we are in goes on.
 	void WorldGone(std::string_view a_why);
 
+	// The game quits, before its shutdown: the others are told, and the connection, the server and the Steam room end while
+	// everything they need is still there; the tries to get back in end too. The world is left as it is: it goes with the
+	// game, and nothing is saved after.
+	void Quit();
+
 	// For the developer channel's `session`: one line, key=value, never a name or a Steam id.
 	[[nodiscard]] std::string Describe();
 

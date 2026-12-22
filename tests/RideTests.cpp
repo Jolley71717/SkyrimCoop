@@ -550,6 +550,62 @@ TEST("ride saddle: a seated rider far from its mount for a second is finished on
 	CHECK(watch.Step(-1.0f, t + 8s) == Act::kNone);  // not seated
 }
 
+TEST("ride graph left: got off while it still climbed on, its graph goes into the saddle after: reset; never while it rides, boards or sits")
+{
+	using Left = RideRules::GraphLeft;
+	using Do = Left::Do;
+	const auto t = Steady::time_point{} + 1h;
+	const auto facts = [](bool a_riding) { return RideRules::GraphLeftFacts{ .riding = a_riding }; };
+
+	// As seen: bIsRiding 0 as it gets off, 1 from half a second later on.
+	Left climbed;
+	CHECK(climbed.Step(facts(false), t) == Do::kWatch);
+	CHECK(climbed.Step(facts(false), t + 400ms) == Do::kWatch);
+	CHECK(climbed.Step(facts(true), t + 500ms) == Do::kWatch);
+	CHECK(climbed.Step(facts(true), t + 799ms) == Do::kWatch);
+	CHECK(climbed.Step(facts(true), t + 800ms) == Do::kReset);
+	CHECK(climbed.Step(facts(true), t + 900ms) == Do::kWatch);    // asked: given a moment
+	CHECK(climbed.Step(facts(false), t + 1000ms) == Do::kWatch);  // it stands
+	CHECK(climbed.Step(facts(false), t + 5s) == Do::kDone);
+	CHECK(climbed.Tries() == 1);
+
+	// A graph that never takes it: a try each second, GRAPH_TRIES of them, then let be.
+	Left        stuck;
+	std::size_t resets = 0;
+	bool        done = false;
+	for (auto at = 0ms; at < 20s && !done; at += 100ms) {
+		const auto what = stuck.Step(facts(true), t + at);
+		resets += what == Do::kReset ? 1 : 0;
+		done = what == Do::kDone;
+	}
+	CHECK(done);
+	CHECK(resets == RideRules::GRAPH_TRIES);
+
+	// A clean way off is never touched, and is watched GRAPH_WATCH only.
+	Left clean;
+	CHECK(clean.Step(facts(false), t) == Do::kWatch);
+	CHECK(clean.Step(facts(false), t + RideRules::GRAPH_WATCH) == Do::kDone);
+
+	// On a mount again: its graph rides rightly.
+	Left again;
+	CHECK(again.Step(facts(true), t) == Do::kWatch);
+	CHECK(again.Step(RideRules::GraphLeftFacts{ .onMount = true, .riding = true }, t + 1s) == Do::kDone);
+
+	// Getting on or off, however long: never touched, and watched from its end on.
+	Left busy;
+	CHECK(busy.Step(RideRules::GraphLeftFacts{ .busy = true, .riding = true }, t) == Do::kWatch);
+	CHECK(busy.Step(RideRules::GraphLeftFacts{ .busy = true, .riding = true }, t + 8s) == Do::kWatch);
+	CHECK(busy.Step(facts(true), t + 8100ms) == Do::kWatch);
+	CHECK(busy.Step(facts(true), t + 8400ms) == Do::kReset);
+
+	// Its sit state not normal yet: the engine still ends the ride.
+	Left sits;
+	CHECK(sits.Step(RideRules::GraphLeftFacts{ .sits = true, .riding = true }, t) == Do::kWatch);
+	CHECK(sits.Step(RideRules::GraphLeftFacts{ .sits = true, .riding = true }, t + 2s) == Do::kWatch);
+	CHECK(sits.Step(facts(true), t + 2100ms) == Do::kWatch);
+	CHECK(sits.Step(facts(true), t + 2400ms) == Do::kReset);
+}
+
 TEST("ride handover: an NPC's ride from a game that runs it no more is kept a moment for its new runner, then not believed")
 {
 	RideRules::Handover handover;
@@ -851,4 +907,20 @@ TEST("ride server: a spawn deleted in the saddle rides no more: the others hear 
 	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
 	REQUIRE(f.fake->Settle());
 	CHECK(heard(3).empty());
+}
+
+TEST("ride order: a carriage's horse is never picked, however near")
+{
+	using Horse = RideRules::HorseSeen;
+	const Horse carriage{ .mount = false, .loaded = true, .distance = 50.0f };
+	const Horse stable{ .mount = true, .loaded = true, .distance = 900.0f };
+	const Horse nearer{ .mount = true, .loaded = true, .distance = 400.0f };
+	const Horse away{ .mount = true, .loaded = false, .distance = 10.0f };
+	CHECK(!RideRules::BetterHorse(carriage, nullptr));  // alone there: none is better than one nobody can ride
+	CHECK(!RideRules::BetterHorse(carriage, &stable));
+	CHECK(RideRules::BetterHorse(stable, nullptr));
+	CHECK(RideRules::BetterHorse(nearer, &stable));
+	CHECK(!RideRules::BetterHorse(stable, &nearer));
+	CHECK(RideRules::BetterHorse(stable, &away));  // one with its 3D before one without
+	CHECK(!RideRules::BetterHorse(away, &stable));
 }

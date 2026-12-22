@@ -99,7 +99,10 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: xmake build -y
+        run: |
+          xmake build -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tools/check-entry.ps1 -Dll build/windows/x64/releasedbg/SkyrimCoop.dll
 
       - name: Unit tests
         shell: pwsh
@@ -131,4 +134,5 @@ jobs:
             build/windows/x64/releasedbg/SkyrimCoopServer.exe
             build/windows/x64/releasedbg/SkyrimCoopBot.exe
             build/windows/x64/releasedbg/SkyrimCoopTests.exe
+            build/windows/x64/releasedbg/SkyrimCoopExitProbe.dll
             tests.log
