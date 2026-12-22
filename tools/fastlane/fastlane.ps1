@@ -613,6 +613,15 @@ try {
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
 				$next = $lines[$lines.IndexOf($line) + 1]
 				if ($lastReply -match '^error\b' -and -not ($next -and $next.Words[0] -eq 'expect' -and $next.Words[1] -eq 'reply')) { Say 'FAIL' (Name-Of $line $text) $lastReply; $stopped = 'the game refused a command' }
+				# A coc is done once our player is there: the console says ran to it either way (proof.ps1 knows the places).
+				$going = Get-Going ($t[1..($t.Count - 1)] -join ' ')
+				if ($going -and -not $stopped) {
+					$within = if ($env:SKYRIMCOOP_LANE_ARRIVE) { [int]$env:SKYRIMCOOP_LANE_ARRIVE } else { 60 }
+					$clock = [Diagnostics.Stopwatch]::StartNew()
+					while (-not (Test-Arrived $going ($is = Dev 'where')) -and $clock.Elapsed.TotalSeconds -lt $within) { Start-Sleep -Milliseconds 500 }
+					if (Test-Arrived $going $is) { Write-Host "        there: $($going.Name)" }
+					else { Say 'FAIL' (Name-Of $line $text) "our player never came to $($going.Name) in $within s: $is"; $stopped = 'our player is not at the place' }
+				}
 			}
 			'set' {
 				$got = Dev $t[2]; $lastReply = $got

@@ -56,11 +56,13 @@ starts anything (`tools/fastlane/proof.ps1`, also with `-Check`) and refuses it,
 - the same for one field of the samples: `expect samples last swimming == 0` wants an `expect samples some swimming == 1`
   before it, and a `never` wants the step's `expect rules`. `need clear` shows the ground and nobody on it, so it is no proof
   for a `none` on the game's log;
-- a `none` of a lane of this repository looks for words no source file says: the line it watches for was renamed.
+- a `none` of a lane of this repository looks for words no source file says: the line it watches for was renamed;
+- a `console coc` names no cell of `tools/rig/places.sh`, or a `console cow` no worldspace the runner knows. The game answers
+  "ran" to any name and leaves the player where they were. For a new place, look the cell up in the game's data and add its row.
 
 As it runs, a check whose proof failed is a FAIL ("nothing to judge"), not a PASS. So are: a field that is not there, for
 any operator; a `none` on the log of a game or a server that is gone; a dev command answered `error` (unless the next
-line is `expect reply`), which also stops the step; `expect smooth` on a stand-in that goes away, hardly moves or is read
+line is `expect reply`), which also stops the step; a coc or cow whose place our player is not at within 60 s, the same; `expect smooth` on a stand-in that goes away, hardly moves or is read
 fewer than 5 times a second; a game or a server that is down at the end. A PASS prints the line or value it judged.
 
 What it cannot see is whether the words are the right ones: show a new check failing, on the old plugin or with the

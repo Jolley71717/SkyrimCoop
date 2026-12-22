@@ -102,6 +102,7 @@ public class FakeSkyrimGame
 	}
 
 	public string life = "0";    // our player's life state
+	string here = "cell=00000000 world=0000003C pos=(1000.0,2000.0,-50.0)", next = null;  // next: where a coc or cow leads, once
 	bool   reused;        // FF000801 is a base form now
 
 	static string F(double v) { return v.ToString("0.0", CultureInfo.InvariantCulture); }
@@ -135,7 +136,7 @@ public class FakeSkyrimGame
 		if (w.Length == 0) { return "error: empty"; }
 		switch (w[0]) {
 		case "where":
-			return "cell=00000000 world=0000003C pos=(1000.0,2000.0,-50.0) heading=0 flags=0";
+			return here + " heading=0 flags=0";
 		case "session":
 			if (w.Length == 1 || w[1] == "status") { return "role=" + (joined ? "friend connection=up welcomed=1 player=1" : "none connection=down welcomed=0 player=0") + " steamPath=none"; }
 			if (w[1] == "leave") { joined = false; Log("Session: left"); return "left role=none"; }
@@ -164,6 +165,7 @@ public class FakeSkyrimGame
 			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
 			if (w.Length == 3 && w[1] == "gone") { goneIn = int.Parse(w[2]); gone = false; return "gone in " + w[2]; }
+			if (w.Length >= 3 && w[1] == "leads") { next = c.Substring(c.IndexOf("leads ") + 6); return "leads"; }
 			if (w.Length == 2 && w[1] == "crash") { crashed = true; return "crashing"; }
 			if (w.Length == 2 && w[1] == "onces") { return "onces=" + onces; }
 			return "error: fake set <field> <value> | fake smooth good|back|still | fake aim on|off | fake log <line>";
@@ -183,7 +185,8 @@ public class FakeSkyrimGame
 			if (w.Length != 2) { return "error: usage: pickinfo <refHex>"; }
 			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
 		case "console":
-			return "ran";
+			if (w.Length > 2 && (w[1] == "coc" || w[1] == "cow") && next != null) { here = next; next = null; }
+			return "ran";  // to any name, as the game does
 		case "standins":
 			return "stand-ins moved by the engine";
 		case "swim":
@@ -725,6 +728,27 @@ expect engine 14 3d == 1 -- it goes on
 "@
 	Test-Case 'a load the lane asks for: it goes on' @($asked) 0 @('PASS.*it goes on') @('STOPPED')
 
+	# A lane that goes somewhere: a name that is no cell is refused before anything starts, and one the game did not take us
+	# to is a FAIL, though the console said ran.
+	foreach ($case in @(@('coc to no cell', 'dev console coc RiftenExterior01', "coc 'RiftenExterior01': no cell of that name"), @('coc to nothing', "dev 'console coc'", "coc '': no cell of that name"),
+			@('coc to a value', "set X where 'pos=\(([0-9]+)'`ndev 'console coc `$X'", 'no cell of that name'), @('cow to no known world', "dev 'console cow Tamrel 10 0'", "cow 'Tamrel 10 0': wants a worldspace"),
+			@('cow with no y', "dev 'console cow Tamriel 10'", "cow 'Tamriel 10': wants"), @('coc in a set', "set X 'console coc Riverwood' '(ran)'", 'on a dev line of its own'))) {
+		$lane = Write-Lane 'no-place' "title it goes nowhere`nstep one`nneed game`n$($case[1])`nexpect engine 14 3d == 1 -- it runs"
+		Test-Case "$($case[0]): refused in -Check" @($lane, '-Check') 2 @([regex]::Escape($case[2]), 'fastlane: refused, 1 check')
+		Test-Case "... and in a run, before anything starts" @($lane) 2 @('fastlane: refused, 1 check') @('  PASS  ', 'server on')
+	}
+	$env:SKYRIMCOOP_LANE_ARRIVE = '2'
+	$places = @(@('coc RiverwoodSleepingGiantInn', 'cell=000133C6 world=00000000 pos=(1.0,2.0,3.0)', 'cell=00000000 world=0000003C pos=(18000.0,-46000.0,0.0)'),
+		@('coc RiverwoodBridge', 'cell=000096F3 world=0000003C pos=(21000.0,-40000.0,0.0)', 'cell=000096F3 world=0001A26F pos=(21000.0,-40000.0,0.0)'),
+		@('cow Tamriel -4 -6', 'cell=00000000 world=0000003C pos=(-15000.0,-23000.0,0.0)', 'cell=00000000 world=0000003C pos=(1000.0,-23000.0,0.0)'))
+	foreach ($case in $places) {
+		$lane = Write-Lane 'goes' "title it goes there`nstep one`nneed game`ndev 'fake leads $($case[1])'`ndev 'console $($case[0])' -- set-up`nexpect engine 14 3d == 1 -- it runs"
+		Test-Case "$($case[0]), and it is there: goes on" @($lane) 0 @('there: ', 'PASS +it runs')
+		$lane = Write-Lane 'elsewhere' "title it is elsewhere`nstep one`nneed game`ndev 'fake leads $($case[2])'`ndev 'console $($case[0])' -- set-up`nexpect engine 14 3d == 1 -- it runs"
+		Test-Case "$($case[0]), and it is elsewhere: FAIL, the rest of the step not run" @($lane) 1 @('FAIL +set-up: our player never came to ') @('it runs')
+	}
+	Remove-Item Env:SKYRIMCOOP_LANE_ARRIVE
+
 	# Last: the game ends under the lane. Nothing it did not write after that counts for it.
 	$crash = Write-Lane 'crash' @"
 title a game that went down wrote nothing bad
@@ -743,6 +767,7 @@ expect game none 'boom' -- nothing bad
 	Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 	Remove-Item Env:SKYRIMCOOP_DEV_PORT -ErrorAction SilentlyContinue
 	Remove-Item Env:SKYRIMCOOP_DEV_TOKEN -ErrorAction SilentlyContinue
+	Remove-Item Env:SKYRIMCOOP_LANE_ARRIVE -ErrorAction SilentlyContinue
 }
 
 Write-Host ''

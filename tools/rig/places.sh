@@ -1,4 +1,5 @@
-# places.sh: where each cell the rig puts a player in is, in the game's data (Skyrim.esm), sourced by env.sh. `coc` answers "ran"
+# places.sh: where each cell the rig and the fast lanes put a player in is, in the game's data (Skyrim.esm), sourced by env.sh and
+# read by tools/fastlane/proof.ps1 (one row a line). `coc` answers "ran"
 # whatever it is given: RiftenExterior01, which is no cell, left the player standing where they were and the step went on.
 # So a coc counts only once the player is read there (is_at). A cell without a row here is refused by name: add its row.
 #   <editor id> <form id> <worldspace> <grid x,y>     "- -" for an interior
@@ -24,6 +25,7 @@ WarehouseBookshelves 000A0359 - -
 WarehouseCrafting 00104871 - -
 WarehouseTraps 000243DF - -
 RiftenEsbernsVault 0003B696 - -
+DarkBrotherhoodSanctuary 000AD5A1 - -
 BleakFallsBarrow01 000371DE - -
 BleakFallsBarrow02 000371DD - -
 EmbershardMine01 000B6BE6 - -
