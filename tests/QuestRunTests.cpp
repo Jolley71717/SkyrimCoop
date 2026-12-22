@@ -498,6 +498,19 @@ TEST("quest follower: a run whose start-up stage moves the player waits for the 
 	CHECK(f.HeldFar() == 1);
 }
 
+TEST("quest follower: a minute in a menu does not give up a start held for a far host")
+{
+	using QuestRunRules::Act;
+	QuestRunRules::Follower f;
+	auto                    far = RunsHere();
+	far.startUpMoves = true;
+	f.Hear(Filled(0x10, 1, { Ref(0, 0x50) }), far, T0);
+	CHECK(f.Due(0x10, far, T0) == Act::kHeldFar);
+	f.NotPlayed(90s);
+	CHECK(f.Due(0x10, far, T0 + 90s + QuestRunRules::START_FAR_WAIT - 1s) == Act::kNothing);
+	CHECK(f.Due(0x10, far, T0 + 90s + QuestRunRules::START_FAR_WAIT) == Act::kFarGiveUp);
+}
+
 TEST("quest follower: a start held for a far host is given up after START_FAR_WAIT, and made still if the host comes near while the run is on")
 {
 	using QuestRunRules::Act;

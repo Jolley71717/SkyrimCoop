@@ -873,6 +873,16 @@ namespace QuestRunRules
 			armedAt.reset();
 		}
 
+		// So long was no play (QuestRules::PlayTime): a start held for a far host waits on.
+		void NotPlayed(Clock::duration a_time)
+		{
+			for (auto& [id, q] : quests) {
+				if (q.farSince) {
+					*q.farSince += a_time;
+				}
+			}
+		}
+
 		// This game is a friend in a session and asked for the session's runs (welcomed, the host's world new, its own
 		// load): the candidates that no run claims within START_WAIT are judged then.
 		void Arm(Clock::time_point a_now) { armedAt = a_now; }

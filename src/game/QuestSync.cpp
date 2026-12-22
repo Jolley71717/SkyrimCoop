@@ -62,6 +62,7 @@ namespace QuestSync
 		std::uint32_t                  runsFrom = 0;  // the player whose runs this friend's game hears (the host's)
 		QuestRules::View               view;
 		QuestRules::Maker              maker;
+		QuestRules::PlayTime           playTime;
 		QuestRules::MoveGuard          guard;
 		QuestRules::Apart              apart;
 		// The friends in the session, each with the last time it was read near ours (Near; zero: never): a stage that
@@ -131,7 +132,7 @@ namespace QuestSync
 			std::uint64_t farHeld = 0;     // ... said by a friend not near at its step: held (each once)
 			std::uint64_t farLeft = 0;     // ... held, and given up when that friend left (counted in farPast too)
 			std::uint64_t farWaited = 0;   // ... held, and given up after FAR_WAIT (counted in farPast too)
-			std::uint64_t farBegins = 0;   // ... never held, as it begins a scene (counted in farPast too)
+			std::uint64_t farBegins = 0;   // ... never held, as it begins a scene, or ends one not begun here (counted in farPast too)
 			std::uint64_t startsHeldFar = 0;    // runs whose start here waited: start-up stage moves the player, host far
 			std::uint64_t startsFarGaveUp = 0;  // ... given up after START_FAR_WAIT with the host still far
 			std::uint64_t owedWords = 0;    // words of power taught here for a stage not made here (STAGE_OWED)
@@ -1185,13 +1186,12 @@ namespace QuestSync
 					here.begins = QuestRules::BeginsScene(EditorId(quest), a_entry.index, row->effect, !here.started && StartUpRowNow(quest));
 				}
 				here.reporterNear = here.rule && Near(a_reporter);
-				if (const auto ending = here.rule && here.started && !here.has ? QuestRules::EndingOf(EditorId(quest), a_entry.index) : nullptr;
-					ending && StageDone(quest, ending->begin)) {
+				if (const auto ending = here.rule && !here.has ? QuestRules::EndingOf(EditorId(quest), a_entry.index) : nullptr; ending && !StageDone(quest, ending->begin)) {
+					here.notBegun = ending->onlyBegun;
+				} else if (ending && here.started) {
 					const auto map = RE::ControlMap::GetSingleton();
-					const auto ui = RE::UI::GetSingleton();
 					here.ending = ending;
 					here.canMove = !map || map->IsMovementControlsEnabled();
-					here.paused = ui && ui->GameIsPaused();
 				}
 				break;
 			case Entry::kObjective:
@@ -1754,9 +1754,15 @@ namespace QuestSync
 		if (!LocalPlayer::InWorld()) {
 			return;  // a loading screen, the main menu: the events wait in the queue (up to MAX_QUEUED)
 		}
+		const auto ui = RE::UI::GetSingleton();
+		const auto idle = playTime.Frame(now, ui && ui->GameIsPaused());
+		maker.NotPlayed(idle);
+		follower.NotPlayed(idle);
 		for (auto& [id, seen] : friends) {
 			if (Near(id)) {
 				seen = now;
+			} else if (seen != Clock::time_point{}) {
+				seen += idle;
 			}
 		}
 		Catalog();
@@ -2023,11 +2029,14 @@ namespace QuestSync
 				if (step->release != QuestRules::Maker::Release::kNone) {
 					const bool left = step->release == QuestRules::Maker::Release::kLeft;
 					const bool begins = step->release == QuestRules::Maker::Release::kBegins;
-					++(left ? counts.farLeft : begins ? counts.farBegins : counts.farWaited);
-					logs::info("Quests: {} stage {} (it {}) given up here: player {} who set it {}; it is not made, the quest's later stages go on",
-						QuestName(step->want.entry.questId), step->want.entry.index, EffectOf(step->want.entry), step->want.reporter,
+					const bool notBegun = step->release == QuestRules::Maker::Release::kNotBegun;
+					++(left ? counts.farLeft : begins || notBegun ? counts.farBegins : counts.farWaited);
+					logs::info("Quests: {} stage {} (it {}) given up here: {} {}; it is not made, the quest's later stages go on",
+						QuestName(step->want.entry.questId), step->want.entry.index, EffectOf(step->want.entry),
+						step->want.reporter == 0 ? "the session, which has it,"s : std::format("player {} who set it", step->want.reporter),
 						left ? "left the session"s :
 						begins ? "was not near ours then, and it begins a scene that is not played late"s :
+						notBegun ? "is past a scene that never began here, which it ends"s :
 						step->want.quiet != Clock::time_point{} ? "was not near ours, and our player can move without it"s :
 							   std::format("was not near ours for {} s", QuestRules::FAR_WAIT.count()));
 				}
@@ -2060,7 +2069,7 @@ namespace QuestSync
 			++counts.farHeld;
 			if (held.quiet != Clock::time_point{}) {
 				logs::info("Quests: {} stage {} (it {}) held here, as what it ends was begun here: made if our player still cannot move once their own quest "
-						   "has not moved on for long enough",
+						   "has not moved on for long enough, or soon if they can and the friend is near",
 					QuestName(held.entry.questId), held.entry.index, EffectOf(held.entry));
 				continue;
 			}

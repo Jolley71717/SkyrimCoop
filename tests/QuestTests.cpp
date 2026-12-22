@@ -958,7 +958,6 @@ namespace
 		bool                                              completed = false;
 		std::map<std::uint32_t, QuestRules::StageEnding>  endings;  // by quest
 		bool                                              canMove = true;
-		bool                                              paused = false;
 		std::set<std::pair<std::uint32_t, std::uint16_t>> begins;
 
 		std::uint16_t Current(std::uint32_t a_quest) const
@@ -989,10 +988,13 @@ namespace
 					here.rule = QuestRules::StageVerdict::kMoves;
 				}
 				here.begins = begins.contains({ a_e.questId, a_e.index });
-				if (const auto it = endings.find(a_e.questId); it != endings.end() && it->second.end == a_e.index && !here.has && done.contains({ a_e.questId, it->second.begin })) {
-					here.ending = &it->second;
-					here.canMove = canMove;
-					here.paused = paused;
+				if (const auto it = endings.find(a_e.questId); it != endings.end() && it->second.end == a_e.index && !here.has) {
+					if (done.contains({ a_e.questId, it->second.begin })) {
+						here.ending = &it->second;
+						here.canMove = canMove;
+					} else {
+						here.notBegun = it->second.onlyBegun;
+					}
 				}
 			} else if (a_e.kind == QuestEntry::kObjective) {
 				const auto it = objectives.find(a_e.index);
@@ -1201,7 +1203,8 @@ TEST("quest endings: each ends a scene the player is held in, both its stages ro
 	}
 	CHECK(QuestRules::EndingOf("TG05", 60)->quiet > std::chrono::seconds{ 165 });  // its scene has no stage of TG05
 	CHECK(QuestRules::BeginsScene("TG08A", 55, QuestRules::StageEffect::kControls, false));
-	CHECK(!QuestRules::BeginsScene("DA15", 55, QuestRules::StageEffect::kMove, false));  // "come with me": a late friend is brought along
+	CHECK(!QuestRules::BeginsScene("DA14", 200, QuestRules::StageEffect::kMove, false));  // "come with me": a late friend is brought along
+	CHECK(QuestRules::EndingOf("TG05", 60)->onlyBegun);  // the box in the ruin sets 50 whatever stage the quest is at
 	CHECK(!QuestRules::BeginsScene("MQ301", 10, QuestRules::StageEffect::kScreen, true));  // a later stage would start the quest and run it
 	CHECK(QuestRules::EndingOf("mq305", 260) != nullptr);
 	CHECK(QuestRules::EndingOf("MQ201", 100) == nullptr);  // takes all the player carries
@@ -1237,15 +1240,30 @@ TEST("quest maker: what ends a scene our player was put in here is made at last,
 		CHECK(step->want.entry == Stage(0x10, 60));
 	}
 
-	// A friend near, our player free to move: at once, as ever.
+	// A friend near, our player free to move: once our own scene had the time to take the controls.
 	QuestRules::Maker near;
 	auto              with = held();
 	with.near.insert(2);
 	with.canMove = true;
 	near.Add(Stage(0x10, 60), 2, T0);
-	auto step = near.Next(T0, with.Looker());
+	CHECK(!near.Next(T0, with.Looker()));
+	CHECK(!near.Next(T0 + QuestRules::ENDING_SETTLE - 1ms, with.Looker()));
+	auto step = near.Next(T0 + QuestRules::ENDING_SETTLE, with.Looker());
 	REQUIRE(step);
 	CHECK(step->verdict == Verdict::kMake);
+
+	// ... and it takes them in that time: not in the middle of it.
+	QuestRules::Maker just;
+	just.Add(Stage(0x10, 60), 2, T0);
+	CHECK(!just.Next(T0, with.Looker()));
+	with.canMove = false;
+	CHECK(!just.Next(T0 + QuestRules::ENDING_SETTLE, with.Looker()));
+	CHECK(!just.Next(T0 + ENDING_QUIET - 1ms, with.Looker()));
+	// ... and never gives them back: made at last, the friend near too.
+	step = just.Next(T0 + ENDING_QUIET, with.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+	CHECK(step->release == QuestRules::Maker::Release::kEnds);
 
 	// A friend near whose scene began before ours: not in the middle of ours, which ends itself; its later stages wait.
 	QuestRules::Maker behind;
@@ -1298,11 +1316,9 @@ TEST("quest maker: a scene still on here is not cut short by the stage that ends
 	CHECK(!maker.Next(T0 + ENDING_QUIET, game.Looker()));
 	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET - 1ms, game.Looker()));
 	// a pause is no time of the scene's
-	game.paused = true;
-	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET, game.Looker()));
-	game.paused = false;
-	CHECK(!maker.Next(T0 + 3 * ENDING_QUIET - 1ms, game.Looker()));
-	auto step = maker.Next(T0 + 3 * ENDING_QUIET, game.Looker());
+	maker.NotPlayed(300s);
+	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET + 300s - 1ms, game.Looker()));
+	auto step = maker.Next(T0 + 2 * ENDING_QUIET + 300s, game.Looker());
 	REQUIRE(step);
 	CHECK(step->verdict == Verdict::kMake);
 
@@ -1325,6 +1341,46 @@ TEST("quest maker: a scene still on here is not cut short by the stage that ends
 	REQUIRE(step);
 	CHECK(step->verdict == Verdict::kFarPast);
 	CHECK(step->release == QuestRules::Maker::Release::kWaited);
+}
+
+TEST("quest maker: a scene's own quiet counts, and one that may still begin here is not ended for a player who never began it")
+{
+	using QuestRules::Verdict;
+	FakeGame game;
+	game.moves = { { 0x10, 50 }, { 0x10, 60 } };
+	game.endings[0x10] = { "", 50, 60, 240s, true };
+	game.done.insert({ 0x10, 50 });
+	game.canMove = false;
+	QuestRules::Maker slow;
+	slow.Add(Stage(0x10, 60), 2, T0);
+	CHECK(!slow.Next(T0, game.Looker()));
+	CHECK(!slow.Next(T0 + 240s - 1ms, game.Looker()));
+	auto step = slow.Next(T0 + 240s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+
+	game.done.clear();
+	game.started.insert(0x10);
+	game.canMove = true;
+	game.near.insert(2);
+	QuestRules::Maker with;
+	with.Add(Stage(0x10, 60), 2, T0, true);
+	with.Add(Stage(0x10, 70), 2, T0, true);
+	step = with.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kFarPast);
+	CHECK(step->release == QuestRules::Maker::Release::kNotBegun);
+	step = with.Next(T0 + 1s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+	CHECK(step->want.entry == Stage(0x10, 70));
+	// one that never begins again is made for who is near, begun here or not
+	game.endings[0x10].onlyBegun = false;
+	QuestRules::Maker other;
+	other.Add(Stage(0x10, 60), 2, T0, true);
+	step = other.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
 }
 
 TEST("quest maker: a stage that begins a scene is made with the friend near as they do it, or not at all")
@@ -1353,6 +1409,34 @@ TEST("quest maker: a stage that begins a scene is made with the friend near as t
 	step = with.Next(T0, game.Looker());
 	REQUIRE(step);
 	CHECK(step->verdict == Verdict::kMake);
+}
+
+TEST("quest play time: a pause, a load and a window put aside are none of it, a slow frame is")
+{
+	QuestRules::PlayTime play;
+	CHECK(play.Frame(T0, false) == 0s);
+	CHECK(play.Frame(T0 + 16ms, false) == 0s);
+	CHECK(play.Frame(T0 + 1016ms, false) == 0s);         // a slow frame
+	CHECK(play.Frame(T0 + 1116ms, true) == 100ms);       // a menu that pauses
+	CHECK(play.Frame(T0 + 61116ms, true) == 60s);        // ... and a load begun in it
+	CHECK(play.Frame(T0 + 91116ms, false) == 28s);       // no frames for 30 s, two of them counted
+	CHECK(play.Frame(T0 + 91132ms, false) == 0s);
+}
+
+TEST("quest maker: a minute in a menu does not give up a stage held for a far friend")
+{
+	FakeGame game;
+	game.moves = { { 0x10, 50 } };
+	QuestRules::Maker maker;
+	maker.Add(Stage(0x10, 50), 2, T0);
+	CHECK(!maker.Next(T0, game.Looker()));
+	maker.NotPlayed(90s);
+	CHECK(!maker.Next(T0 + 90s, game.Looker()));  // they had no time to come near
+	CHECK(!maker.Next(T0 + 90s + QuestRules::FAR_WAIT - 1ms, game.Looker()));
+	const auto step = maker.Next(T0 + 90s + QuestRules::FAR_WAIT, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kFarPast);
+	CHECK(step->release == QuestRules::Maker::Release::kWaited);
 }
 
 TEST("quest maker: a stage held for a far friend is given up after FAR_WAIT, or when they leave, and its quest goes on")
