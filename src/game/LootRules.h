@@ -515,13 +515,17 @@ namespace LootRules
 
 		// Our move goes out: tagged, and out until its echo or answer. The move as it is sent (with its tag). a_unsent: it is
 		// tagged for a save and goes out later (Due).
-		LootEntry Sent(LootEntry a_move, Clock::time_point a_now, bool a_unsent = false)
+		// a_first: it goes before every other that waits (what a load has undone, before what was done since: TakeBack).
+		LootEntry Sent(LootEntry a_move, Clock::time_point a_now, bool a_unsent = false, bool a_first = false)
 		{
 			a_move.tag = nextTag++;
 			if (nextTag == 0) {
 				nextTag = 1;
 			}
 			Keep({ .move = a_move, .at = a_now, .unsent = a_unsent });
+			if (a_first) {
+				std::rotate(out.rbegin(), out.rbegin() + 1, out.rend());
+			}
 			return a_move;
 		}
 
@@ -662,6 +666,9 @@ namespace LootRules
 				const auto ours = (std::min<std::int64_t>)(*sum, move.count);
 				*sum -= ours;
 				move.count -= static_cast<std::uint32_t>(ours);
+			}
+			if (a_step.what == Heard::kMake && !move.Puts() && a_have) {
+				move.count = Most((std::min<std::int64_t>)(move.count, *a_have));  // the rest was not here for them: not out of what we put in since
 			}
 			if (a_have && (a_step.what == Heard::kMake || a_step.what == Heard::kOwn)) {
 				*a_have = (std::max<std::int64_t>)(0, *a_have + (move.Puts() ? std::int64_t{ move.count } : -std::int64_t{ move.count }));

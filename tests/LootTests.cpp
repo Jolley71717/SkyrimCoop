@@ -1001,7 +1001,7 @@ namespace
 			std::vector<LootEntry> tagged;
 			for (const auto& move : a_from.ledger.TakeBack()) {
 				a_from.told.push_back(move);
-				tagged.push_back(a_from.ledger.Sent(move, now));
+				tagged.push_back(a_from.ledger.Sent(move, now, false, true));
 			}
 			for (const auto& move : std::exchange(a_from.outbox, {})) {
 				(void)a_from.ledger.Sent(move, now, true);
@@ -1052,10 +1052,11 @@ namespace
 		// LootSync's BeforeSave and the co-save.
 		World Saves(Game& a_game)
 		{
-			for (const auto& moves : { a_game.ledger.TakeBack(), std::exchange(a_game.outbox, {}) }) {
-				for (const auto& move : moves) {
-					(void)a_game.ledger.Sent(move, now, true);
-				}
+			for (const auto& move : a_game.ledger.TakeBack()) {
+				(void)a_game.ledger.Sent(move, now, true, true);
+			}
+			for (const auto& move : std::exchange(a_game.outbox, {})) {
+				(void)a_game.ledger.Sent(move, now, true);
 			}
 			auto save = a_game.world;
 			save.mark = a_game.ledger.Saved();
@@ -1375,19 +1376,39 @@ TEST("loot and saves: what a friend puts into the chest after taking what we had
 
 TEST("loot and saves: what we take before the catch-up is done is told after what the load undid")
 {
-	Looting s{ 10, 0 };
-	const auto save = s.Saves(s.us);
-	s.Takes(s.us, 4);
-	s.Reads(s.us, save);
-	s.us.ledger.Begin();
-	const auto ask = s.Asks(s.us);
-	s.Takes(s.us, 10);
-	CHECK(s.them.world.chest == 6);  // not told yet
-	s.Answers(s.us, ask);
-	s.Flushes(s.us);
-	CHECK(s.us.world.chest == 0);
-	CHECK(s.Same());
-	CHECK(s.All() == 10);
+	enum class Then
+	{
+		kSent,
+		kBusy,   // answered busy, and sent again
+		kSaved,  // a save between, and that loaded by the game started anew
+	};
+	for (const auto then : { Then::kSent, Then::kBusy, Then::kSaved }) {
+		Looting    s{ 10, 0 };
+		const auto save = s.Saves(s.us);
+		s.Takes(s.us, 4);
+		s.Reads(s.us, save);
+		s.us.ledger.Begin();
+		const auto ask = s.Asks(s.us);
+		s.Takes(s.us, 10);
+		s.Flushes(s.us);
+		CHECK(s.them.world.chest == 6);  // not told yet
+		s.Answers(s.us, ask);
+		if (then == Then::kBusy) {
+			s.busy = true;
+			s.Flushes(s.us);
+			s.busy = false;
+			CHECK(s.them.world.chest == 6);
+			s.now += Ledger::AGAIN_AFTER;
+		} else if (then == Then::kSaved) {
+			const auto between = s.Saves(s.us);
+			Looting::Restarts(s.us);
+			s.Loads(s.us, between);
+		}
+		s.Flushes(s.us);
+		CHECK(s.us.world.chest == 0);
+		CHECK(s.Same());
+		CHECK(s.All() == 10);
+	}
 }
 
 TEST("loot and saves: a save made while a load's catch-up is coming, or before what it undid was told, loses none of it")
@@ -1521,6 +1542,19 @@ TEST("loot and saves: what we put there while the catch-up is coming stays, what
 	CHECK(s.us.world.bags == 0);
 	CHECK(s.Same());
 	CHECK(s.All() == 15);
+	// Their game's roll was more than ours, and they took it all: not out of what we put in.
+	Looting t{ 4, 5 };
+	t.them.world.chest = 10;
+	t.lostOnTheWay = true;
+	t.Takes(t.them, 10);
+	t.lostOnTheWay = false;
+	t.us.ledger.Begin();
+	const auto again = t.Asks(t.us);
+	t.Puts(t.us, 5);
+	t.Answers(t.us, again);
+	t.Flushes(t.us);
+	CHECK(t.us.world.chest == 5);
+	CHECK(t.Same());
 }
 
 TEST("loot and saves: the connection lost with a move waiting, or with what a load undid not told yet: told once we are back in that session")

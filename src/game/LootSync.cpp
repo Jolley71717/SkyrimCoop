@@ -579,7 +579,7 @@ namespace LootSync
 		{
 			std::vector<LootEntry> tagged;
 			for (const auto& move : Undone()) {
-				tagged.push_back(ledger.Sent(move, a_now));
+				tagged.push_back(ledger.Sent(move, a_now, false, true));
 			}
 			const auto waited = ledger.Unsent();
 			for (const auto& move : std::exchange(outbox, {})) {
@@ -797,7 +797,7 @@ namespace LootSync
 					// later, nobody would know.
 					++counts.markersLeft;
 				} else if (a_heard.count == 0 && !a_heard.Puts() && a_heard.kind != LootEntry::kEmptied) {
-					// All they took was what we had put there, which the save has in our bags (Ledger::CatchUp).
+					// All they took was what we had put there, which the save has in our bags, or was never here (Ledger::CatchUp).
 					taken.Took(move.holderId, move.itemId, true);
 				} else if (friendsSpawn) {
 					// With no copy of the spawn shown now: made on the one placed next.
@@ -950,10 +950,11 @@ namespace LootSync
 			counts.readAtSave += read;
 			logs::info("Loot: {} move(s) of our player read at the save, before the copies are taken out of it; sent with the next frame", read);
 		}
-		for (const auto& moves : { Undone(), std::exchange(outbox, {}) }) {
-			for (const auto& move : moves) {
-				(void)ledger.Sent(move, now, true);
-			}
+		for (const auto& move : Undone()) {
+			(void)ledger.Sent(move, now, true, true);
+		}
+		for (const auto& move : std::exchange(outbox, {})) {
+			(void)ledger.Sent(move, now, true);
 		}
 	}
 
