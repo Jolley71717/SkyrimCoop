@@ -377,6 +377,30 @@ TEST("quest rules: the Story Manager's repeating jobs are radiant; one it starts
 	CHECK(Classify({ .type = 6, .event = 3, .flags = 0, .editorId = "Favor01" }) == Class::kMisc);  // the tab first
 }
 
+TEST("quest rules: a quest's flags are its record's, not whether it runs now: its class is the same before, while and after")
+{
+	using namespace QuestRules;
+	constexpr std::uint16_t RUNS_NOW = 1 << 0;      // in the game, bit 0 (QuestFlag::kEnabled)
+	constexpr std::uint16_t STARTS = 1 << 4;        // and what the record's bit 0 says is bit 4
+	CHECK(RecordFlags(RUNS_NOW) == 0);
+	CHECK(RecordFlags(STARTS) == FLAG_STARTS_WITH_GAME);
+	CHECK(RecordFlags(STARTS | RUNS_NOW | FLAG_REPEATS_STAGES) == (FLAG_STARTS_WITH_GAME | FLAG_REPEATS_STAGES));
+	CHECK(RecordFlags(FLAG_RUN_ONCE | RUNS_NOW) == FLAG_RUN_ONCE);
+
+	const auto classOf = [](std::uint16_t a_live, bool a_named) {
+		return Classify({ .type = 0, .event = -1, .flags = RecordFlags(a_live), .editorId = "aModsQuest", .objective = true, .told = true, .named = a_named });
+	};
+	// one that keeps track of something: from the start of the game, its stages set again
+	CHECK(classOf(STARTS | FLAG_REPEATS_STAGES, false) == Class::kUntyped);
+	CHECK(classOf(STARTS | FLAG_REPEATS_STAGES | RUNS_NOW, false) == Class::kUntyped);
+	// a story that repeats its stages, run by a script
+	CHECK(classOf(FLAG_REPEATS_STAGES, false) == Class::kShared);
+	CHECK(classOf(FLAG_REPEATS_STAGES | RUNS_NOW, false) == Class::kShared);
+	// a job a script starts anew
+	CHECK(classOf(0, true) == Class::kRadiant);
+	CHECK(classOf(RUNS_NOW, true) == Class::kRadiant);
+}
+
 TEST("quest rules: a story with no journal tab is shared by what it does, as the base game's and the Creations' are")
 {
 	using QuestRules::Class;

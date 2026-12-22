@@ -373,7 +373,7 @@ namespace QuestSync
 			return {
 				.type = type,
 				.event = static_cast<std::int32_t>(a_quest->eventID),
-				.flags = a_quest->data.flags.underlying(),
+				.flags = QuestRules::RecordFlags(a_quest->data.flags.underlying()),
 				.editorId = EditorId(a_quest),
 				.objective = objective,
 				.told = asked && (HasPlayerLine(a_quest) || HasJournal(a_quest)),

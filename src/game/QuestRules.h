@@ -120,6 +120,15 @@ namespace QuestRules
 		return it == OWN_QUESTS.end() ? nullptr : &*it;
 	}
 
+	// A quest's flags as its record has them, from those of the quest in the game. There bit 0 says that it runs now: at
+	// start-up the game moves the record's "starts with the game" to bit 4 (QuestFlag::kStartsEnabled).
+	inline constexpr std::uint16_t FLAG_LIVE_STARTS_WITH_GAME = 1 << 4;
+	[[nodiscard]] constexpr std::uint16_t RecordFlags(std::uint16_t a_live)
+	{
+		const auto rest = static_cast<std::uint16_t>(a_live & ~(FLAG_STARTS_WITH_GAME | FLAG_LIVE_STARTS_WITH_GAME));
+		return static_cast<std::uint16_t>(rest | ((a_live & FLAG_LIVE_STARTS_WITH_GAME) != 0 ? FLAG_STARTS_WITH_GAME : 0));
+	}
+
 	// Whether an objective's text names an alias of its quest (the engine puts the name in when it is shown).
 	[[nodiscard]] inline bool NamesAlias(const char* a_text)
 	{
