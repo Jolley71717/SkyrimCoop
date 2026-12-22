@@ -1,5 +1,6 @@
 #include "game/PathTo.h"
 
+#include "game/Collect.h"
 #include "game/PathPlan.h"
 #include "net/Session.h"
 
@@ -230,8 +231,15 @@ namespace PathTo
 		void DropMarker(Walking& a_walk)
 		{
 			if (const auto marker = a_walk.marker.get()) {
+				// It has no 3D, and a plain reference's disable runs at once (+2F2D70), so both steps are taken now. The
+				// walk's package, let go of before this, names it by its handle: that finds nothing from here on.
+				const auto may = Collect::Ask(marker.get(), false);
 				marker->Disable();
-				marker->SetDelete(true);
+				if (may == Collect::Answer::kGive) {
+					Collect::Give(marker.get(), Collect::Kind::kMarker);
+				} else {
+					marker->SetDelete(true);  // a load under way: it goes with its cell (Collect.h)
+				}
 			}
 			a_walk.marker.reset();
 		}
