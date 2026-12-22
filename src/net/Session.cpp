@@ -3,10 +3,12 @@
 #include "Config.h"
 #include "FormIds.h"
 #include "FormTranslate.h"
+#include "ModLooks.h"
 #include "Protocol.h"
 #include "Redact.h"
 #include "Server.h"
 #include "Text.h"
+#include "TokenBucket.h"
 #include "game/Conversations.h"
 #include "game/DropSync.h"
 #include "game/Face.h"
@@ -22,6 +24,7 @@
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
 #include "game/Pickups.h"
+#include "game/RaceMenu.h"
 #include "game/Traps.h"
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
@@ -51,6 +54,8 @@
 #include "steam/Steam.h"
 #include "steam/SteamTransport.h"
 
+#include <array>
+#include <memory>
 #include <Windows.h>
 
 namespace Session
@@ -96,6 +101,13 @@ namespace Session
 		std::optional<Protocol::PlayerFace> sentFace;
 		FaceRules::Settle                   faceSettle;
 		std::uint64_t                       facesSent = 0;
+		// What looks mods add to our player (common/ModLooks.h), read and sent the same way, but in parts: 32 a second at
+		// most, half of what the server takes, behind everything else this game says.
+		std::array<ModLooks::Settle, Protocol::MOD_LOOK_KINDS> modLooksSettle;
+		ModLooks::Outbox                                       modLooksOut;
+		TokenBucket                                            modLooksPace{ 2.0, 32.0 };
+		std::uint64_t                                          modLooksSent = 0;
+		std::size_t                                            modLooksLeft = 0;
 		std::unordered_map<std::uint32_t, Clock::time_point> beats;  // heartbeat token -> when it went
 		std::uint32_t                     beatToken = 0;
 		float                             rttMs = -1.0f;
@@ -120,6 +132,35 @@ namespace Session
 		bool                              launchChecked = false;
 		bool                              autoHosted = false;
 
+		// A new connection: the server knows nothing of ours yet.
+		void ForgetModLooks()
+		{
+			for (auto& settle : modLooksSettle) {
+				settle.Reset();
+			}
+			modLooksOut.Clear();
+		}
+
+		// Our player's looks from mods, as read now: a kind that changed and holds still goes into the outbox.
+		void ReadModLooks(bool a_editing)
+		{
+			const auto put = [&](Protocol::ModLookKind a_kind, const ModLooks::Bytes& a_bytes) {
+				if (auto bytes = modLooksSettle[static_cast<std::size_t>(a_kind)].Next(a_bytes, a_editing)) {
+					logs::info("Session: sending our looks from mods, kind {}, {} bytes", static_cast<std::uint32_t>(a_kind), bytes->size());
+					modLooksOut.Put(0, a_kind, std::make_shared<const ModLooks::Bytes>(std::move(*bytes)));
+					++modLooksSent;
+				}
+			};
+			if (auto read = RaceMenu::ReadSliders(RE::PlayerCharacter::GetSingleton())) {
+				std::size_t left = 0;
+				const auto  sliders = ModLooks::Sendable(std::move(*read), left);
+				if (left != std::exchange(modLooksLeft, left) && left > 0) {
+					logs::info("Session: {} of our body sliders can't be sent (a name or a value out of range)", left);
+				}
+				put(Protocol::ModLookKind::kSliders, ModLooks::EncodeSliders(sliders));
+			}
+		}
+
 		void Reset()
 		{
 			welcomed = false;
@@ -130,6 +171,7 @@ namespace Session
 			sentLooks.reset();
 			sentFace.reset();
 			faceSettle.Reset();
+			ForgetModLooks();
 			PlayerActions::Recording(false);
 			beats.clear();
 			rttMs = -1.0f;
@@ -272,6 +314,7 @@ namespace Session
 					sentLooks.reset();
 					sentFace.reset();
 					faceSettle.Reset();
+					ForgetModLooks();
 					nextState = nextLooks = nextHands = nextFace = nextBeat = Clock::now();
 					PlayerActions::Recording(true);
 					NpcSync::Started(playerId, hostId);
@@ -441,6 +484,11 @@ namespace Session
 			case Protocol::MessageType::kRemoteFace:
 				if (const auto msg = Protocol::DecodeRemoteFace(a_data); msg && msg->playerId != playerId) {
 					RemotePlayers::Faced(msg->playerId, msg->face);
+				}
+				break;
+			case Protocol::MessageType::kModLook:
+				if (const auto msg = Protocol::DecodeModLookPart(a_data); msg && msg->player != playerId) {
+					RemotePlayers::ModLooked(*msg);
 				}
 				break;
 			case Protocol::MessageType::kRemoteStatus:
@@ -669,6 +717,7 @@ namespace Session
 					if (editing && !faceSettle.Editing()) {
 						logs::info("Session: {}: our face is sent when it closes", Face::FaceEditorOpen() ? "a face editor is open" : "a menu that pauses the game is open");
 					}
+					ReadModLooks(editing);
 					if (const auto face = faceSettle.Next(*read, sentFace, editing)) {
 						Send(Protocol::Encode(*face), true);
 						sentFace = face;
@@ -676,6 +725,9 @@ namespace Session
 						Face::Sent(*face);  // which says it in the log
 					}
 				}
+			}
+			while (!modLooksOut.Empty() && modLooksPace.Take(a_now)) {
+				Send(Protocol::Encode(*modLooksOut.Next()), true);
 			}
 			// What our player did since the last tick: reliable, in order, so a swing is never played without its end.
 			for (auto actions = PlayerActions::Take(); !actions.empty(); actions = PlayerActions::Take()) {

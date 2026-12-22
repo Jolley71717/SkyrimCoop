@@ -7,6 +7,7 @@
 #include "MapBook.h"
 #include "Name.h"
 #include "MadeBook.h"
+#include "ModLooks.h"
 #include "NpcBook.h"
 #include "NpcFates.h"
 #include "PickupBook.h"
@@ -24,6 +25,7 @@
 #include "TokenBucket.h"
 
 #include <algorithm>
+#include <array>
 #include <format>
 #include <map>
 #include <optional>
@@ -62,6 +64,15 @@ namespace
 		std::optional<Protocol::PlayerFace> face;
 		TokenBucket                         faceBudget{ 4.0, 1.0 };
 		bool                                faceOwed = false;
+		// What looks mods add to the player (common/ModLooks.h), kept whole, each kind's newest, for whoever joins later;
+		// the parts still coming in; and what this game is still to be sent of the others', a part at a time behind all else.
+		// Parts in: a burst of 256, then 64 a second (a game sends 32 a second): past it the run is dropped, said once.
+		std::array<ModLooks::Shared, Protocol::MOD_LOOK_KINDS>      modLooks;
+		std::array<ModLooks::Assembler, Protocol::MOD_LOOK_KINDS>   modLooksIn;
+		ModLooks::Outbox                                            modLooksOut;
+		TokenBucket                                                 modLookBudget{ 256.0, 64.0 };
+		TokenBucket                                                 modLookPace{ 2.0, 32.0 };
+		bool                                                        toldModLooksDropped = false;
 		// The player's newest status (health, travel, the way in on the map: kPlayerStatus), kept and passed on like the face: a game
 		// sends it when it changes, at most a few a second (MarkerRules::Worth), so a burst of eight, then four a second, and
 		// the newest owed past that.
@@ -520,6 +531,9 @@ void Server::Run()
 	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why) {
 		log(std::format("server: player {} left ({})", a_peer.playerId, a_why));
 		broadcast(Protocol::Encode(Protocol::PlayerLeft{ a_peer.playerId }), true, &a_key);
+		for (auto& [key, peer] : peers) {
+			peer.modLooksOut.Forget(a_peer.playerId);
+		}
 		// The NPC they talked with is free for the others.
 		(void)talks.Left(a_peer.playerId);
 		// Their drops still lying go with them: their game puts each back in its world as it leaves the session.
@@ -810,6 +824,9 @@ void Server::Run()
 				}
 				if (peer.status) {
 					send(a_key, Protocol::Encode(Protocol::RemoteStatus{ peer.playerId, *peer.status }), true);
+				}
+				for (std::size_t kind = 0; kind < peer.modLooks.size(); ++kind) {
+					a_peer.modLooksOut.Put(peer.playerId, static_cast<Protocol::ModLookKind>(kind), peer.modLooks[kind]);
 				}
 			}
 		}
@@ -1430,6 +1447,31 @@ void Server::Run()
 					broadcast(Protocol::Encode(Protocol::RemoteFace{ a_peer.playerId, *a_peer.face }), true, &a_key);
 				} else {
 					a_peer.faceOwed = true;
+				}
+			}
+			break;
+		case MT::kModLook:
+			// As the face, but in parts: a run is kept and passed on once it is whole and reads; one that does not is dropped
+			// whole, and what was kept before stays.
+			if (const auto part = Protocol::DecodeModLookPart(a_data)) {
+				const auto kind = static_cast<std::size_t>(part->kind);
+				auto&      in = a_peer.modLooksIn[kind];
+				if (!a_peer.modLookBudget.Take(Clock::now())) {
+					in.Reset();
+					if (!std::exchange(a_peer.toldModLooksDropped, true)) {
+						log(std::format("server: player {} sends looks from mods too fast: dropped", a_peer.playerId));
+					}
+					break;
+				}
+				auto whole = in.Add(*part);
+				if (!whole || !ModLooks::Valid(part->kind, *whole) || (a_peer.modLooks[kind] && *a_peer.modLooks[kind] == *whole)) {
+					break;
+				}
+				a_peer.modLooks[kind] = std::make_shared<const ModLooks::Bytes>(std::move(*whole));
+				for (auto& [key, peer] : peers) {
+					if (peer.joined && key != a_key) {
+						peer.modLooksOut.Put(a_peer.playerId, part->kind, a_peer.modLooks[kind]);
+					}
 				}
 			}
 			break;
@@ -2310,6 +2352,9 @@ void Server::Run()
 			if (peer.joined && peer.faceOwed && peer.face && peer.faceBudget.Take(now)) {
 				peer.faceOwed = false;
 				broadcast(Protocol::Encode(Protocol::RemoteFace{ peer.playerId, *peer.face }), true, &key);
+			}
+			while (peer.joined && !peer.modLooksOut.Empty() && peer.modLookPace.Take(now)) {
+				send(key, Protocol::Encode(*peer.modLooksOut.Next()), true);
 			}
 			if (peer.joined && peer.statusOwed && peer.status && peer.statusBudget.Take(now)) {
 				peer.statusOwed = false;

@@ -32,6 +32,7 @@
 #include "game/QuestRewards.h"
 #include "game/QuestSync.h"
 #include "game/Traps.h"
+#include "game/RaceMenu.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/Allies.h"
@@ -271,6 +272,12 @@ namespace DevCommands
 				return "error: usage: faces [nudge [undo] | distinct [1 | 2 | undo]]";
 			}
 			return Face::Describe(Session::SessionFaceHash) + " | " + RemotePlayers::Faces(Session::SessionFaceHash);
+		}
+
+		// modlooks: what looks mods keep of our player and of each stand-in here (RaceMenu::Describe).
+		std::string ModLooksCommand(std::string_view)
+		{
+			return RaceMenu::Describe();
 		}
 
 		std::string Npcs(std::string_view a_args)
@@ -1690,6 +1697,7 @@ namespace DevCommands
 			{ "standins", StandIns },
 			{ "actions", ActionsCommand },
 			{ "faces", FacesCommand },
+			{ "modlooks", ModLooksCommand },
 			{ "swim", SwimCommand },
 			{ "ground", GroundCommand },
 			{ "ride", RideCommand },

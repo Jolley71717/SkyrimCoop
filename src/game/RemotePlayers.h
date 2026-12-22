@@ -53,6 +53,10 @@ namespace RemotePlayers
 	// when it is for that preset's race and sex (src/game/FaceRules.h, Fits).
 	void Faced(std::uint32_t a_playerId, const Protocol::PlayerFace& a_face);
 
+	// A part of what looks mods add to a player's character (common/ModLooks.h): kept once it is whole, and put on their
+	// stand-in when this game has the mod it is for (src/game/RaceMenu.h).
+	void ModLooked(const Protocol::ModLookPart& a_part);
+
 	// Once a tick: places, dresses and takes away stand-ins as the players and this game's world say.
 	void Frame();
 

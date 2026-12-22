@@ -22,6 +22,7 @@
 #include "game/Pairs.h"
 #include "game/Knocks.h"
 #include "game/Party.h"
+#include "game/RaceMenu.h"
 #include "game/PlayerHits.h"
 #include "game/PeaceRules.h"
 #include "game/Reactions.h"
@@ -37,6 +38,7 @@
 #include "game/VtableHook.h"
 #include "game/Water.h"
 
+#include <array>
 #include <cmath>
 #include <deque>
 #include <numbers>
@@ -261,6 +263,14 @@ namespace RemotePlayers
 			Clock::time_point                   tintAt{};
 			std::uint64_t                       tintsSet = 0;
 			bool                                tintSaid = false;
+			// What looks mods add to it (common/ModLooks.h; main thread): the runs still coming in, its friend's sliders once a
+			// whole one came, and whether the stand-in has them (RaceMenu). Looked at again every MOD_LOOKS_EVERY: another
+			// mod here may give it a body of its own, and is not fought for ever.
+			std::array<ModLooks::Assembler, Protocol::MOD_LOOK_KINDS> modLooksIn;
+			std::optional<std::vector<ModLooks::Slider>>              sliders;
+			bool                                                      slidersShown = false;
+			std::uint32_t                                             slidersAgain = 0;
+			Clock::time_point                                         modLooksAt{};
 			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
 			StandInRules::EquipNudge equipNudge;  // an equip whose model load stays pending, finished the game's own way
 			// Frames (not asks) that told it again, as the game's own update would: one slow draw counts dozens (under lock).
@@ -2194,6 +2204,7 @@ namespace RemotePlayers
 				drive.Erase(actor.get());
 				ActorEngine::Forget(actor.get());
 				a_remote.body = {};
+				RaceMenu::Forget(actor.get());
 				SendOut(actor.get(), a_remote.placedAt);
 				logs::info("Players: player {}'s stand-in {:08X} taken away ({})", a_id, a_remote.standInId, a_why);
 			} else {
@@ -2223,6 +2234,7 @@ namespace RemotePlayers
 			a_remote.watch = {};
 			a_remote.equipNudge.Reset();
 			a_remote.drawnWatch.Reset();
+			a_remote.slidersShown = false;
 			a_remote.placeAfter = Clock::now() + RESPAWN_AFTER;
 		}
 
@@ -2437,6 +2449,28 @@ namespace RemotePlayers
 			} else if (!tinted.made && !a_remote.tintSaid) {
 				logs::warn("Face: no face tint texture of colour {:08X} for player {}'s stand-in {:08X}; its face is drawn as the engine left it", a_remote.tintColor, a_id, a_remote.standInId);
 				a_remote.tintSaid = true;
+			}
+		}
+
+		// What looks mods add to a placed stand-in, given once and looked at again now and then.
+		constexpr auto          MOD_LOOKS_EVERY = 2s;
+		constexpr std::uint32_t MOD_LOOKS_AGAIN = 5;
+		void ModLooksStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
+		{
+			if (!a_remote.sliders || a_now < a_remote.modLooksAt) {
+				return;
+			}
+			a_remote.modLooksAt = a_now + MOD_LOOKS_EVERY;
+			if (!a_remote.slidersShown) {
+				a_remote.slidersShown = true;
+				if (RaceMenu::ShowSliders(a_actor, *a_remote.sliders)) {
+					logs::info("RaceMenu: player {}'s stand-in {:08X} given their {} body sliders", a_id, a_remote.standInId, a_remote.sliders->size());
+				}
+			} else if (a_remote.slidersAgain < MOD_LOOKS_AGAIN && !RaceMenu::SlidersHold(a_actor)) {
+				++a_remote.slidersAgain;
+				logs::info("RaceMenu: something here changed the body of player {}'s stand-in {:08X}: given theirs again ({} of {})", a_id, a_remote.standInId, a_remote.slidersAgain,
+					MOD_LOOKS_AGAIN);
+				(void)RaceMenu::ShowSliders(a_actor, *a_remote.sliders);
 			}
 		}
 
@@ -2848,6 +2882,30 @@ namespace RemotePlayers
 		// A stand-in already there is placed again with it in the next frame (FaceStep), when it is one that goes on.
 	}
 
+	void ModLooked(const Protocol::ModLookPart& a_part)
+	{
+		const auto it = players.find(a_part.player);
+		if (it == players.end()) {
+			return;
+		}
+		auto&      remote = it->second;
+		const auto whole = remote.modLooksIn[static_cast<std::size_t>(a_part.kind)].Add(a_part);
+		if (!whole) {
+			return;
+		}
+		switch (a_part.kind) {
+		case Protocol::ModLookKind::kSliders:
+			if (auto sliders = ModLooks::DecodeSliders(*whole)) {
+				logs::info("RaceMenu: player {}'s body has {} sliders", a_part.player, sliders->size());
+				remote.sliders = std::move(*sliders);
+				remote.slidersShown = false;
+				remote.slidersAgain = 0;
+				remote.modLooksAt = {};
+			}
+			break;
+		}
+	}
+
 	void Acted(std::uint32_t a_playerId, const std::vector<Protocol::PlayerAction>& a_actions)
 	{
 		const auto     now = Clock::now();
@@ -2959,6 +3017,7 @@ namespace RemotePlayers
 				remote.nextCellCheck = now + SpaceRules::CELL_CHECK_EVERY;
 				KeepInCell(id, actor.get());
 			}
+			ModLooksStep(id, remote, actor.get(), now);
 			if (!remote.dressed) {
 				Dress(id, remote, actor.get());
 			} else if (now >= remote.nextCheck && actor->Is3DLoaded()) {
@@ -3020,6 +3079,7 @@ namespace RemotePlayers
 	void TendGraveyard()
 	{
 		TakeFlagsOff();  // the save is written by the next frame: what stayed through it loses the temporary flag first
+		RaceMenu::AfterSave();  // ... and has its looks from mods with RaceMenu again
 		KeepDetachedOut(false);
 		EngineDelete::Tick();
 		Tend(false);
@@ -3040,6 +3100,7 @@ namespace RemotePlayers
 		KeepDetachedOut(true);
 		drive.Clear();
 		ActorEngine::Clear();
+		RaceMenu::ForgetAll();
 		Face::ForgetCopies();  // a load may free the copies made before it: new ones are made
 		std::scoped_lock l{ lock };
 		for (auto& [id, remote] : players) {
@@ -3050,6 +3111,7 @@ namespace RemotePlayers
 			remote.faceShown = 0;
 			remote.faceTried = 0;
 			remote.watch = {};
+			remote.slidersShown = false;
 			remote.dressed = false;
 			remote.shown = {};
 			remote.buffer.Clear();  // the states before the load are of another moment
@@ -3115,6 +3177,7 @@ namespace RemotePlayers
 				++taken;
 			}
 		}
+		RaceMenu::BeforeSave();  // those that stay: RaceMenu writes what it holds of any actor into its own co-save
 		// Each taken out is disabled now, and kept out of the save while it goes; none is deleted in the same frame
 		// (Retire.h: that crashed both games). Those disabled a while ago are deleted now; the others a second after the
 		// save, and the co-save names them all, so a load of this save removes any it kept.

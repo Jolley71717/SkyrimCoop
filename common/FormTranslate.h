@@ -187,6 +187,7 @@ namespace FormTranslate
 		case MT::kAskPickups:
 		case MT::kAskTraps:
 		case MT::kQuestResetSeen:
+		case MT::kModLook:  // names, no forms (common/ModLooks.h)
 			return false;
 		}
 		return false;  // a type this version does not know

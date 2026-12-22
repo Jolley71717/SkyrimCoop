@@ -191,7 +191,8 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	// 49: a face carries the paints a face editor laid on from textures of its own (PlayerFace::paints).
+	// 49: a face carries the paints a face editor laid on from textures of its own (PlayerFace::paints). What looks mods
+	//    add beyond the face goes in a message of its own, in parts (kModLook, common/ModLooks.h): the body's sliders.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -326,6 +327,7 @@ namespace Protocol
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
+		kModLook = 111,     // both ways, reliable: a part of what looks mods add to our player (ModLooks.h); the server names the player
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -2210,12 +2212,14 @@ namespace Protocol
 	{
 	public:
 		explicit Writer(MessageType a_type) { U8(static_cast<std::uint8_t>(a_type)); }
+		Writer() = default;  // bytes inside a message (ModLooks.h): no type in front
 
 		void U8(std::uint8_t a_value) { buffer.push_back(a_value); }
 		void U16(std::uint16_t a_value) { Raw(&a_value, sizeof(a_value)); }
 		void U32(std::uint32_t a_value) { Raw(&a_value, sizeof(a_value)); }
 		void U64(std::uint64_t a_value) { Raw(&a_value, sizeof(a_value)); }
 		void F32(float a_value) { Raw(&a_value, sizeof(a_value)); }
+		void Bytes(std::span<const std::uint8_t> a_bytes) { Raw(a_bytes.data(), a_bytes.size()); }
 
 		// Cut short at a whole character (Utf8Prefix).
 		void Str(std::string_view a_value, std::size_t a_maxLength)
@@ -2259,6 +2263,17 @@ namespace Protocol
 		std::uint32_t U32() { return Read<std::uint32_t>(); }
 		std::uint64_t U64() { return Read<std::uint64_t>(); }
 		float         F32() { return Read<float>(); }
+
+		std::vector<std::uint8_t> Bytes(std::size_t a_size)
+		{
+			if (failed || a_size > data.size() - offset) {
+				failed = true;
+				return {};
+			}
+			const auto part = data.subspan(offset, a_size);
+			offset += a_size;
+			return { part.begin(), part.end() };
+		}
 
 		std::string Str(std::size_t a_maxLength)
 		{
@@ -5387,6 +5402,66 @@ namespace Protocol
 			return std::nullopt;
 		}
 		return msg;
+	}
+
+	// ---- what looks mods add to a character (common/ModLooks.h) ---------------------
+
+	// The kinds, in the order they are sent: small and seen at once first.
+	enum class ModLookKind : std::uint8_t
+	{
+		kSliders = 0,  // the body's sliders
+	};
+	inline constexpr std::uint8_t MOD_LOOK_KINDS = 1;
+
+	// One part's most bytes: small, so that what else a game says goes between them.
+	inline constexpr std::size_t MAX_MOD_LOOK_PART = 4096;
+
+	// kModLook: one part of a kind's run of bytes. A game sends it with player 0; the server puts the whole run together,
+	// reads it, keeps it and sends it on, the player named, at a pace of its own to each game.
+	struct ModLookPart
+	{
+		std::uint32_t             player = 0;
+		ModLookKind               kind = ModLookKind::kSliders;
+		std::uint16_t             index = 0;  // 0 starts the run
+		std::uint16_t             count = 1;  // of the whole run
+		std::vector<std::uint8_t> bytes;      // at most MAX_MOD_LOOK_PART
+
+		bool operator==(const ModLookPart&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const ModLookPart& a_part)
+	{
+		Writer     w{ MessageType::kModLook };
+		const auto size = (std::min)(a_part.bytes.size(), MAX_MOD_LOOK_PART);
+		w.U32(a_part.player);
+		w.U8(static_cast<std::uint8_t>(a_part.kind));
+		w.U16(a_part.index);
+		w.U16(a_part.count);
+		w.U16(static_cast<std::uint16_t>(size));
+		w.Bytes(std::span{ a_part.bytes }.first(size));
+		return w.Data();
+	}
+
+	// None for an unknown kind, an index past the count, more bytes than a part holds, or bytes left over.
+	inline std::optional<ModLookPart> DecodeModLookPart(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		ModLookPart part;
+		part.player = r.U32();
+		const auto kind = r.U8();
+		part.index = r.U16();
+		part.count = r.U16();
+		const auto size = r.U16();
+		if (!r.Ok() || kind >= MOD_LOOK_KINDS || part.index >= part.count || size > MAX_MOD_LOOK_PART) {
+			return std::nullopt;
+		}
+		part.kind = static_cast<ModLookKind>(kind);
+		part.bytes = r.Bytes(size);
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return part;
 	}
 
 	inline constexpr std::size_t PLAYER_HIT_BYTES = 4 + 8 + 4 + 1 + 4 + 4 + 4 + 1 + 1;
