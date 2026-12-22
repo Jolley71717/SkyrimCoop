@@ -17,7 +17,7 @@
 #   P7  a lane with no check at all.
 $NOTHING_RE = '^(0+(\.0+)?|none|false)$'
 $STATE_FIELDS = 'charState', 'wantState', 'life', 'heading', 'x', 'y', 'z', 'rz', '3dx', '3dy', '3dz'  # 0 is a place or a state there, not "nothing"
-$SOURCE_DIRS = @{ game = 'src', 'common'; server = 'server', 'common'; bot = 'bot', 'common' }
+$SOURCE_DIRS = @{ game = 'src', 'common'; game2 = 'src', 'common'; server = 'server', 'common'; bot = 'bot', 'common' }
 
 # Would a count check hold with no line at all?
 function Test-CountHoldsAtZero([string]$op, [int]$n) {
@@ -34,6 +34,14 @@ function Test-CountHoldsAtZero([string]$op, [int]$n) {
 #   Not      the ref whose field it wants not to be a value, or ''
 #   Check    whether it is a check at all
 function Get-LineProof([string[]]$t) {
+	# A line of the second game shows that game at work, and its refs are its own: the same id is another body there.
+	if ($t[0] -eq 'game2') {
+		$p = Get-LineProof $t[1..($t.Count - 1)]
+		$p.Shows = @($p.Shows | ForEach-Object { if ($_ -eq 'game') { 'game2' } elseif ($_ -like 'ref:*' -and $_ -ne 'ref:samples') { 'ref:game2 ' + $_.Substring(4) } else { $_ } })
+		foreach ($k in 'Fields', 'Nothing') { $p[$k] = @($p[$k] | ForEach-Object { if ($_ -like 'reply|*' -or $_ -like 'samples|*') { $_ } else { "game2 $_" } }) }
+		if ($p.Not -and $p.Not -ne 'samples') { $p.Not = "game2 $($p.Not)" }
+		return $p
+	}
 	$p = @{ Shows = @(); Fields = @(); Nothing = @(); Absent = ''; Not = ''; Check = $false }
 	$reply = ''
 	switch ($t[0]) {
@@ -49,6 +57,7 @@ function Get-LineProof([string[]]$t) {
 			switch ($t[1]) {
 				'reply' { $reply = $t[2] }
 				'exit' { }
+				'together' { $p.Shows = @('game', 'game2', "ref:$($t[2])", "ref:game2 $($t[3])") }
 				'engine' {
 					$key = "$($t[2])|$($t[3])"
 					if ($t[4] -eq '!=') { if ($t[5] -match $NOTHING_RE) { $p.Shows = @('game', "ref:$($t[2])"); $p.Fields = @($key) } else { $p.Not = $t[2] } }
@@ -85,6 +94,7 @@ function Get-LineProof([string[]]$t) {
 	return $p
 }
 function Get-Regexes([string[]]$t) {
+	if ($t[0] -eq 'game2') { return Get-Regexes $t[1..($t.Count - 1)] }
 	switch ($t[0]) {
 		'waitfor' { return @($t[2]) }
 		'log' { return @($t[3]) }
@@ -131,6 +141,7 @@ function Get-ProofFaults($lines, [string]$repo, [string[]]$known) {
 		$t = [string[]]$lines[$i].Words; $p = $proofs[$i]; $at = $lines[$i].At
 		if ($t[0] -eq 'step') { $shown = @{}; continue }
 		if ($p.Check) { $checks++ }
+		if ($t[0] -eq 'game2') { $t = [string[]]$t[1..($t.Count - 1)] }
 		for ($w = 1; $w -lt $t.Count; $w++) {
 			if (($t[0] -eq 'set' -or $t[0] -eq 'log') -and $w -eq 1) { continue }
 			foreach ($m in [regex]::Matches($t[$w], '\$\{?([A-Z][A-Z0-9_]*)\}?')) { if (-not $names.ContainsKey($m.Groups[1].Value)) { [void]$faults.Add("$at`: `$$($m.Groups[1].Value) is set by no line before it"); $names[$m.Groups[1].Value] = $true } }
@@ -150,7 +161,7 @@ function Get-ProofFaults($lines, [string]$repo, [string[]]$known) {
 		foreach ($k in $p.Nothing) {
 			$ref, $field = $k -split '\|', 2
 			if ($somethings.ContainsKey($k)) { continue }
-			if ($never -and ($shown.ContainsKey("ref:$ref") -or ($ref -eq 'reply' -and $shown.ContainsKey('game')))) { continue }
+			if ($never -and ($shown.ContainsKey("ref:$ref") -or ($ref -eq 'reply' -and ($shown.ContainsKey('game') -or $shown.ContainsKey('game2'))))) { continue }
 			[void]$faults.Add("$at`: no line of the lane wants $field to be anything but nothing$(if ($ref -ne 'reply') { " on $ref" }), so it passes when the thing never happened: check that it is so first (docs/FASTLANE.md)")
 		}
 		if ($p.Not -and -not $shown.ContainsKey("ref:$($p.Not)")) { [void]$faults.Add("$at`: a != passes on any other value: put a check that shows $($p.Not) in the state it should be in before it, in its step") }

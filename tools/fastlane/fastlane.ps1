@@ -20,6 +20,8 @@
 #      is the bot's. Not found, every line that needs the game is SKIP and says so;
 #   3. runs the scenario's steps, printing PASS, FAIL or SKIP for each check;
 #   4. stops the bots and the server, and takes the game out of the session (`session leave`).
+# A lane that names game2 has a second real game in the session too (docs/FASTLANE.md, "Two games"): its dev channel is
+# SKYRIMCOOP_DEV_PORT2 (7792) with the token SKYRIMCOOP_DEV_TOKEN2, as tools/fastlane/games.ps1 starts it.
 # The game is never started by this script: start it, load a save, then run the lane.
 #
 # Exit code: 0 when every check passed (with -NoGame, the game's own SKIPs allowed: the last line then says PARTIAL), 1 on a
@@ -88,7 +90,7 @@ function Split-Label([string]$s) {
 	return @($s, '')
 }
 
-$SOURCE_RE = '^(game|server|bot:[A-Za-z0-9_-]+)$'
+$SOURCE_RE = '^(game|game2|server|bot:[A-Za-z0-9_-]+)$'
 $AIM_RE = '^([0-9A-Fa-f]{1,8}|name:.+|\$\{?[A-Z][A-Z0-9_]*\}?)$'
 # The tables `expect rules <ref> <table>` knows: the check that judges samples by it (tools/tla/tracecheck.ps1's words:
 # -Rules lists its rules; exit 0 allowed, 1 refused, 2 unread, 3 too sparse) and the table it reads.
@@ -120,13 +122,18 @@ function Read-RulesLine([string[]]$t) {
 # Why a line (its words) is not a well-formed directive, or ''.
 function Test-Line([string[]]$t) {
 	$n = $t.Count
+	if ($t[0] -eq 'game2') {
+		if ($n -lt 2 -or $t[1] -notin 'dev', 'dc', 'set', 'aim', 'press', 'expect') { return 'game2 wants dev, set, aim, press or expect after it: that line, run in the second game' }
+		if ($t[1] -eq 'expect' -and ($n -lt 3 -or $t[2] -notin 'engine', 'smooth', 'rules', 'samples', 'reply')) { return 'game2 expect wants engine, smooth, rules, samples or reply; its log is a source: expect game2 has|none|count' }
+		return Test-Line $t[1..($n - 1)]
+	}
 	switch ($t[0]) {
 		'title' { if ($n -lt 2) { return 'title wants text' } }
 		'server' { if ($n -lt 2) { return 'server wants the server''s extra arguments' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
 		'need' {
 			if ($n -ge 3 -and $t[1] -eq 'clear' -and @($t[2..($n - 1)] | Where-Object { $_ -notmatch '^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$' }).Count -eq 0) { return '' }
-			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, or clear <DX,DY> [DX,DY...]' }
+			if ($n -ne 2 -or $t[1] -notin 'game', 'game2') { return 'need wants game, or clear <DX,DY> [DX,DY...], or game2' }
 		}
 		{ $_ -in 'dev', 'dc' } { if ($n -lt 2) { return 'dev wants a dev command' } }
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
@@ -146,6 +153,10 @@ function Test-Line([string[]]$t) {
 			if ($t[1] -eq 'samples') {
 				if ($n -eq 6 -and $t[2] -match '^(all|some|last)$' -and $t[3] -match '^[A-Za-z0-9_]+$' -and $t[4] -match '^(==|!=|<|<=|>|>=|~)$') { return '' }
 				return 'expect samples wants all|some|last <field> <op> <value>'
+			}
+			if ($t[1] -eq 'together') {
+				if (($n -eq 5 -or $n -eq 6) -and $t[2] -match $AIM_RE -and $t[3] -match $AIM_RE -and $t[4] -match '^[0-9]+$' -and ($n -eq 5 -or $t[5] -match '^[0-9]+$')) { return '' }
+				return 'expect together wants <ref in game> <ref in game2> <max units> [seconds]'
 			}
 			if ($n -eq 4 -and $t[1] -eq 'log' -and $t[2] -match $SOURCE_RE) { return '' }
 			if (($n -eq 6 -or $n -eq 7) -and $t[1] -eq 'engine' -and $t[2] -match $AIM_RE -and $t[3] -match '^[A-Za-z0-9_]+$' -and $t[4] -match '^(==|!=|<|<=|>|>=|~)$' -and ($n -eq 6 -or $t[6] -match '^[0-9]+$')) { return '' }
@@ -180,7 +191,7 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	}
 	if ($t[0] -eq 'step') { $steps++ } elseif ($steps -eq 0) { Write-Host "$path`:$ln`: '$($t[0])' before any step"; $bad++; continue }
 	# The shared format's words (docs/FASTLANE.md) on the ones run below: dev is dc, wait until is waitfor, expect log is has.
-	if ($t[0] -eq 'dev') { $t[0] = 'dc' }
+	if ($t[0] -eq 'dev') { $t[0] = 'dc' } elseif ($t[0] -eq 'game2' -and $t[1] -eq 'dev') { $t[1] = 'dc' }
 	if ($t[0] -eq 'wait' -and $t[1] -eq 'until') { $t = @('waitfor') + $t[2..4] }
 	if ($t[0] -eq 'expect' -and $t[1] -eq 'log') { $t = @('expect', $t[2], 'has', $t[3]) }
 	[void]$lines.Add([pscustomobject]@{ Words = $t; Label = $label; At = "$(Split-Path $path -Leaf):$ln" })
@@ -402,6 +413,25 @@ function Test-Value([string]$have, [string]$op, [string]$want) {
 	return $false
 }
 
+# ---- a second game ----
+# Everything above about "the game" is one game's: its channel, its log, whether it is up. Use-Game puts the other one's in
+# place, so each line runs as it always did, in the game it names.
+$usesGame2 = @($lines | Where-Object { $_.Words[0] -eq 'game2' -or $_.Words[1] -eq 'game2' -or ($_.Words[0] -eq 'log' -and $_.Words[2] -eq 'game2') -or ($_.Words[0] -eq 'expect' -and $_.Words[1] -eq 'together') }).Count -gt 0
+$onGame = 'game'
+$perGame = 'dev', 'devUsed', 'devPort', 'tokenPath', 'gameUp', 'gameLog', 'gameLogFrom', 'joined'
+$otherGame = @{ dev = $null; devUsed = $null; gameUp = $false; gameLog = ''; gameLogFrom = 0; joined = $false
+	devPort = if ($env:SKYRIMCOOP_DEV_PORT2) { [int]$env:SKYRIMCOOP_DEV_PORT2 } else { 7792 }
+	tokenPath = if ($env:SKYRIMCOOP_DEV_TOKEN2) { $env:SKYRIMCOOP_DEV_TOKEN2 } else { "$env:LOCALAPPDATA\SkyrimCoopGames\2\Documents\My Games\Skyrim Special Edition\SKSE\SkyrimCoop_dev.token" } }
+function Use-Game([string]$name) {
+	if ($name -eq $script:onGame) { return }
+	foreach ($k in $perGame) {
+		$mine = Get-Variable -Name $k -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+		Set-Variable -Name $k -Scope Script -Value $script:otherGame[$k]
+		$script:otherGame[$k] = $mine
+	}
+	$script:onGame = $name
+}
+
 # ---- results ----------------------------------------------------------------------------------------------------------------------------
 $counts = @{ PASS = 0; FAIL = 0; SKIP = 0 }
 $fails = New-Object System.Collections.ArrayList
@@ -412,6 +442,7 @@ function Say([string]$verdict, [string]$what, [string]$why) {
 	Write-Host ("  {0,-4}  {1}{2}" -f $verdict, $what, $(if ($why) { ": $why" } else { '' })) -ForegroundColor $color
 	if ($verdict -eq 'FAIL') { [void]$fails.Add("$step`: $what`: $why") }
 }
+function Some-Place([string]$s) { return "($(Field $s 'x'), $(Field $s 'y'), $(Field $s 'z'))" }
 function Short-Line([string]$s) { $s = $s.Trim(); if ($s.Length -gt 110) { return $s.Substring(0, 107) + '...' }; return $s }
 function Name-Of($line, [string]$fallback) { if ($line.Label) { return $line.Label }; if ($fallback.Length -gt 90) { return $fallback.Substring(0, 87) + '...' }; return $fallback }
 
@@ -472,6 +503,26 @@ try {
 			if (-not $said.Count) { Write-Host "  (no hello line in the game's log: the bot says hash 0, which the server takes only while no one else is in)" -ForegroundColor Yellow }
 		}
 	}
+	# The second game, into the same server: a real friend in place of a bot.
+	if ($usesGame2) {
+		Use-Game 'game2'
+		$why2 = 'not looked for (-NoGame)'
+		if (-not $NoGame) { $why2 = Open-Dev }
+		if (-not $why2) { $where = Dev 'where'; if ($where -notmatch 'pos=\(' -or $where -like 'not in world*') { $why2 = "it is not in the world yet ($where)"; $script:dev.Client.Close(); $script:dev = $null } }
+		if (-not $why2) {
+			if ((Field (Dev 'session status') 'role') -ne 'none') { [void](Dev 'session leave'); Start-Sleep -Seconds 2 }
+			$gameLog = Dev 'log path'
+			[void](Dev 'log flush')
+			$gameLogFrom = if ($gameLog -notlike 'error*' -and (Test-Path $gameLog)) { (Get-Item $gameLog).Length } else { 0 }
+			$asked = Dev "session join 127.0.0.1:$Port"
+			$deadline = (Get-Date).AddSeconds(30)
+			do { Start-Sleep -Milliseconds 500; $net = Dev 'session status' } while ((Get-Date) -lt $deadline -and (Field $net 'welcomed') -ne '1')
+			if ((Field $net 'welcomed') -eq '1') { $joined = $true; $gameUp = $true; Write-Host "  the second game joined, as player $(Field $net 'player')" }
+			else { $why2 = "it was not let into the lane's server in 30 s ($asked; then $net)" }
+		}
+		if (-not $gameUp) { Write-Host "  no second game: $why2. Every line that needs it is SKIP." -ForegroundColor Yellow }
+		Use-Game 'game'
+	}
 	if (-not $gameUp) {
 		Write-Host "  no game: $why. Every line that needs it is SKIP." -ForegroundColor Yellow
 		# Riverwood's bridge (RiverwoodBridge's marker, tools/rig/steps/swim.sh), in Tamriel; any hash: the bot is first in
@@ -481,10 +532,12 @@ try {
 	# Each source's text since the lane began, as lines.
 	function Lines-Of([string]$src) {
 		if ($src -eq 'server') { $text = Read-Text $serverLog }
-		elseif ($src -eq 'game') {
-			if (-not $gameUp) { return $null }
-			[void](Dev 'log flush')
-			$text = Read-Text $gameLog $gameLogFrom
+		elseif ($src -in 'game', 'game2') {
+			$back = $script:onGame; Use-Game $src
+			$up = $script:gameUp
+			if ($up) { [void](Dev 'log flush'); $text = Read-Text $script:gameLog $script:gameLogFrom }
+			Use-Game $back
+			if (-not $up) { return $null }
 		} else {
 			$b = $bots[$src.Substring(4)]
 			if (-not $b) { return @() }
@@ -505,10 +558,13 @@ try {
 	$firstStep = $true  # its window opens at the run's start, so what the game wrote while it joined is seen
 	foreach ($line in $lines) {
 		$t = [string[]]$line.Words.Clone()
+		# the game this line is about: named first (game2 dev ...), or as its source or its need
+		Use-Game $(if ($t[0] -eq 'game2' -or $t[1] -eq 'game2' -or ($t[0] -eq 'log' -and $t[2] -eq 'game2')) { 'game2' } else { 'game' })
+		if ($t[0] -eq 'game2') { $t = [string[]]$t[1..($t.Count - 1)] }
 		if ($t[0] -eq 'step') {
 			$step = $t[1]; $stopped = ''; $recorded = @(); $shown = @{}
 			Write-Host "step $step"
-			foreach ($src in @('server', 'game') + @($bots.Keys | ForEach-Object { "bot:$_" })) {
+			foreach ($src in @('server', 'game') + @(if ($usesGame2) { 'game2' }) + @($bots.Keys | ForEach-Object { "bot:$_" })) {
 				$ls = Lines-Of $src
 				$windowFrom[$src] = if ($ls -and -not $firstStep) { [Math]::Max(0, $ls.Count - 1) } else { 0 }
 				$cursor[$src] = $windowFrom[$src]
@@ -525,12 +581,13 @@ try {
 		$text = $t -join ' '
 		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; continue }
 		$proof = Get-LineProof ([string[]]$line.Words); $passes = $counts.PASS; $failures = $counts.FAIL
-		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth')
-		if ($t[0] -eq 'expect' -and $t[1] -in 'rules', 'samples') { $needsGame = $true }
-		if ($needsGame -and -not $gameUp) {
-			if ($t[0] -eq 'need') { Say 'SKIP' "step $step" 'no game: the rest of the step needs one'; $stopped = 'no game'; continue }
+		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press' -or ($t[0] -in 'waitfor', 'expect' -and $t[1] -in 'game', 'game2') -or ($t[0] -eq 'log' -and $t[2] -in 'game', 'game2') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth')
+		if ($t[0] -eq 'expect' -and $t[1] -in 'rules', 'samples', 'together') { $needsGame = $true }
+		$here = $gameUp -and ($t[0] -ne 'expect' -or $t[1] -ne 'together' -or $otherGame.gameUp)
+		if ($needsGame -and -not $here) {
+			if ($t[0] -eq 'need') { Say 'SKIP' "step $step" "no $onGame`: the rest of the step needs it"; $stopped = 'no game'; continue }
 			if ($t[0] -eq 'dc') { $lastReply = $null }
-			Say 'SKIP' (Name-Of $line $text) 'no game'
+			Say 'SKIP' (Name-Of $line $text) $(if ($usesGame2) { 'one of the two games is not there' } else { 'no game' })
 			continue
 		}
 		# "It is over" or "it never was" stands on what was seen: a field wanted to be something above that never was, or a
@@ -558,7 +615,7 @@ try {
 			}
 			'dc' {
 				$lastReply = Dev ($t[1..($t.Count - 1)] -join ' ')
-				Write-Host "        game> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
+				Write-Host "        $onGame> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
 				$next = $lines[$lines.IndexOf($line) + 1]
 				if ($lastReply -match '^error\b' -and -not ($next -and $next.Words[0] -eq 'expect' -and $next.Words[1] -eq 'reply')) { Say 'FAIL' (Name-Of $line $text) $lastReply; $stopped = 'the game refused a command' }
@@ -650,6 +707,21 @@ try {
 					if ($ok) { Say 'PASS' $what "$field=$have" }
 					elseif ($got -like 'error*') { Say 'FAIL' $what $got }
 					else { Say 'FAIL' $what "$field=$(if ($have) { $have } else { '(none)' }) in: $(if ($got.Length -gt 200) { $got.Substring(0, 200) } else { $got })" }
+				} elseif ($t[1] -eq 'together') {
+					# The same body in two games: where the first has <ref> and where the second has <ref2>, read one right after the
+					# other, no farther apart than <max> units. Again each half second for up to [seconds], as expect engine.
+					$max = [double]$t[4]; $deadline = (Get-Date).AddSeconds($(if ($t.Count -gt 5) { [int]$t[5] } else { 0 }))
+					$what = Name-Of $line "together $($t[2]) $($t[3]) <= $max"
+					do {
+						$a = Dev "describe $($t[2])"; Use-Game 'game2'; $b = Dev "describe $($t[3])"; Use-Game 'game'; $lastReply = $b
+						$off = @('x', 'y', 'z' | ForEach-Object { $p = Field $a $_; $q = Field $b $_; if ($p -ne '' -and $q -ne '') { [double]$p - [double]$q } })
+						$far = if ($off.Count -eq 3) { [Math]::Sqrt($off[0] * $off[0] + $off[1] * $off[1] + $off[2] * $off[2]) } else { -1 }
+						$ok = $far -ge 0 -and $far -le $max
+						if (-not $ok -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+					} while (-not $ok -and (Get-Date) -lt $deadline)
+					if ($ok) { Say 'PASS' $what "$([Math]::Round($far, 1)) units apart" }
+					elseif ($far -ge 0) { Say 'FAIL' $what "$([Math]::Round($far, 1)) units apart: $(Some-Place $a) in game, $(Some-Place $b) in game2" }
+					else { Say 'FAIL' $what "one of them has no place: $(Short-Line $a) | $(Short-Line $b)" }
 				} elseif ($t[1] -eq 'rules') {
 					# The reference's own state read as fast as the dev channel answers (one describe at a time, each run by the
 					# game's next tick: once a frame at most) for [seconds], kept in the run's folder, and judged by the table's
@@ -772,7 +844,7 @@ try {
 					$what = Name-Of $line "$src $($t[2]) /$($t[3])/"
 					# A program that ended writes no more lines: nothing it did not write counts for it.
 					if ($proof.Absent) {
-						$dead = if ($src -eq 'game') { $f = Dev 'log flush'; if ($f -ne 'flushed') { "the game does not answer ($f)" } } elseif ($src -eq 'server' -and $server.Process.HasExited) { "the server ended (exit $($server.Process.ExitCode))" }
+						$dead = if ($src -in 'game', 'game2') { $f = Dev 'log flush'; if ($f -ne 'flushed') { "the game does not answer ($f)" } } elseif ($src -eq 'server' -and $server.Process.HasExited) { "the server ended (exit $($server.Process.ExitCode))" }
 						if ($dead) { Say 'FAIL' $what "$dead`: nothing to judge"; continue }
 					}
 					# A log with nothing in it in the whole run was not read: no check on it can pass, a none least of all.
@@ -797,12 +869,18 @@ try {
 	}
 	# Both programs must have lived to the end: one that crashed on the last line fails the lane.
 	$step = 'end'
-	if ($gameUp) { $f = Dev 'session status'; if (-not (Field $f 'role')) { Say 'FAIL' 'the game still answers' $f } }
+	foreach ($g in @('game') + @(if ($usesGame2) { 'game2' })) {
+		Use-Game $g
+		if ($gameUp) { $f = Dev 'session status'; if (-not (Field $f 'role')) { Say 'FAIL' "the $g still answers" $f } }
+	}
 	if ($server.Process.HasExited) { Say 'FAIL' 'the server still runs' "it ended (exit $($server.Process.ExitCode))" }
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
-	if ($joined) { [void](Dev 'session leave') }
-	if ($script:dev) { $script:dev.Client.Close() }
+	foreach ($g in 'game2', 'game') {
+		Use-Game $g
+		if ($joined) { [void](Dev 'session leave') }
+		if ($script:dev) { $script:dev.Client.Close() }
+	}
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {
 		$verdict = if ($counts.FAIL) { 'FAIL' } elseif (-not $counts.PASS) { 'NOTHING CHECKED' } elseif ($counts.SKIP) { 'PARTIAL' } else { 'PASS' }
