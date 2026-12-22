@@ -72,6 +72,7 @@ What differs on SE, as read (an earlier build ran one rig round with a 1.5.97 ho
 | A stand-in's actions: the doing of an action (TESActionData::Process ends in it) | +6DFBC0, `push rdi; sub rsp, 30h` | +63AF10 (Process is a jump to it), `mov [rsp+10h], rbx; push rsi` |
 | Compass markers: the Compass's Update | adds the player's marker itself | calls a function that does (+8823F0); the same store, add and types |
 | A friend's dual cast | the eligibility check inlined | the check in a function of its own (+632080); the same request |
+| A rider without a path: the travel procedure's hand-over of its stored path | +0x28F of +4893D0, into +6A56B0 | +0x293 of +427730, into +5FFA90; the same bytes around it |
 
 The same on both, checked in each: every vtable slot the plugin hooks (each class's table has the same length and order), the graph channels' layout (value +0x18, scale +0x24, actor +0x28 or +0x20), the movement fields the channels read (+0xB0, +0xB8, +0x2A8 in the process's middle-high data), the save manager's last-file fields (+0x240, +0x250; the SE setter is byte for byte the AE one), the package-location functions, and the default-texture path the face tint uses.
 
@@ -127,6 +128,12 @@ To decide later: a host option to refuse friends whose mods differ (the sister p
 ## The frame
 
 Everything that reads or changes the game happens on the game's main thread, once per frame; network threads only queue. The stand-ins' movement does not wait for the tick: they are placed inside their own actor update, which the game runs every frame. SKSE offers no "every frame" call, so the plugin hooks the game's main update ([PORTING.md](PORTING.md), "The frame"): the tick runs once a frame on the main thread, where the console's own commands run. A game whose code is not as read has no tick: multiplayer is off for that run, said in the log (`status`: `frameHook=failed`). There is no stand-in on SKSE's task queue: the rig's logs showed SKSE running its queue on the game's job threads once a world is loaded, where the tick's game writes raced the engine. The rules for the main thread are one set for all code, after F4Multiplayer's (`src/MainThread.h`): `MainThread::IsMain`; `MainThread::Post`, the one way for another thread (the developer channel's listener, a Papyrus callback) to hand work to the main thread, run at the start of the next tick; and `MainThread::Assert`, which every place that writes the game calls: off the main thread it is logged as an error, once a place, and counted (`status`: `offThread=`; each module's reply shows the same count as `offmain=`).
+
+## A fault of the game's own: a rider without a path
+
+The game ends, with or without this mod, when an NPC at middle distance is to travel, first has to get on or off a horse for it, and has no path yet: Hadvar at the end of the Helgen opening, when the player is far off by then. Its travel procedure for that distance (+4893D0) starts the getting on or off (+45C650) and makes no path on that update, but still hands over the one it has stored, which is null, and the receiver reads it (+11CC0A0). A session may bring it about where a game alone would not: a quest's stage made here can start an NPC on its way while our player is elsewhere.
+
+`src/game/PathGuard` stands on that one call (+48965F). With a path the call goes on as it came. With none it answers "not taken", which is what the game answers for a path it cannot use: the procedure returns, and makes a path at a later update, once the getting on or off has begun. The log names each NPC once. It is put in only where the code around the call is the game's own as read (`PathGuardRules.h`); otherwise nothing is written and the log says so. 1.5.97 has the same gap and the same code around it, by reading; it has not been seen there.
 
 ## Players
 
