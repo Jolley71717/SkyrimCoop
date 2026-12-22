@@ -38,6 +38,9 @@ TEST("stage moves: what puts the player somewhere is asked about, on the player 
 	}
 	CHECK(Asked("Actor", "MoveToPackageLocation", {}, ON_PLAYER));
 	CHECK(Asked("Game", "FastTravel", { 0 }));
+	CHECK(Asked("Faction", "SendPlayerToJail", { 1, 0 }));
+	CHECK(Asked("Faction", "PlayerPayCrimeGold", { 1, 1 }));
+	CHECK(Asked("Game", "ServeTime"));
 	CHECK(Asked("ObjectReference", "Activate", { 0, 0 }, { .playerActs = true, .door = true }));
 	CHECK(!Asked("ObjectReference", "Activate", { 0, 0 }, { .playerActs = true }));  // a lever, a chair
 	CHECK(!Asked("ObjectReference", "Activate", { 0, 0 }, { .door = true }));       // a guard goes through it

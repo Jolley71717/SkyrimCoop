@@ -23,7 +23,7 @@ namespace StageMoves
 	{
 		kMove,      // the player put somewhere
 		kDoor,      // ... through a door they are made to use: Activate, the player its first argument
-		kTravel,    // Game.FastTravel
+		kTravel,    // Game.FastTravel, and what the law does: jail, time served, a bounty paid (to the jail for it)
 		kControls,  // Game.DisablePlayerControls: eight switches, any on
 		kAlone,     // one switch, on unless said off: Game.SetPlayerAIDriven, Actor.SetRestrained, Actor.SetDontMove
 		kThinking,  // Actor.EnableAI: a switch that holds them when off
@@ -44,10 +44,10 @@ namespace StageMoves
 	};
 
 	// The natives of the game's script engine (SE 1.7.104: ObjectReference's are given to it in +A4A610, Actor's in +A03C00,
-	// Game's in +A25A70, ImageSpaceModifier's in +A3A5B0). TranslateToRef and SplineTranslateToRef are scripts over these.
-	// Three are latent (MoveToMyEditorLocation, MoveToInteractionLocation, MoveToPackageLocation): a script waits in one only
-	// when its call answers 3 (+14BA380 puts the stack aside then; at 0 the script goes on), so a refusal, which answers 0,
-	// leaves none waiting.
+	// Game's in +A25A70, ImageSpaceModifier's in +A3A5B0, Faction's in +A34EF0). TranslateToRef and SplineTranslateToRef are
+	// scripts over these. Four are latent (MoveToMyEditorLocation, MoveToInteractionLocation, MoveToPackageLocation, and
+	// SendPlayerToJail, +A34C40): a script waits in one only when its call answers 3 (+14BA380 puts the stack aside then; at 0
+	// the script goes on), so a refusal, which answers 0, leaves none waiting.
 	inline constexpr std::array HOLD_CALLS{
 		HoldCall{ "ObjectReference", "MoveTo", Hold::kMove, true, "move them" },
 		HoldCall{ "ObjectReference", "MoveToNode", Hold::kMove, true, "move them" },
@@ -63,6 +63,9 @@ namespace StageMoves
 		HoldCall{ "Actor", "SetDontMove", Hold::kAlone, true, "keep them from moving" },
 		HoldCall{ "Actor", "EnableAI", Hold::kThinking, true, "freeze them" },
 		HoldCall{ "Game", "FastTravel", Hold::kTravel, false, "travel with them" },
+		HoldCall{ "Game", "ServeTime", Hold::kTravel, false, "have them serve time" },
+		HoldCall{ "Faction", "SendPlayerToJail", Hold::kTravel, false, "jail them" },
+		HoldCall{ "Faction", "PlayerPayCrimeGold", Hold::kTravel, false, "have them pay their bounty" },
 		HoldCall{ "Game", "DisablePlayerControls", Hold::kControls, false, "take their controls" },
 		HoldCall{ "Game", "SetPlayerAIDriven", Hold::kAlone, false, "take their controls" },
 		HoldCall{ "Game", "SetInChargen", Hold::kChargen, false, "stop them saving and waiting" },
