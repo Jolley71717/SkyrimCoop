@@ -100,6 +100,7 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `charState` `wantState` | its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and the one Actor::Update asks for |
 | `airborne` `inJumpState` `fallTime` | in the air or jumping; its graph in a jump; how long it has fallen |
 | `sneaking` `sprinting` | the engine's own answers (its actor state's bits) |
+| `criedAt` | when it may next cry out in pain, 0 if it never did: only the engine's cry of pain writes it (+69BC90) |
 | `isInSneak` `graphSneaks` `graphSprints` | its graph's `iIsInSneak`, which the engine's SetSneaking sets, and its `IsSneaking` and `IsSprinting`, which its poses set |
 | `swimming` `inWater` `submerged` `waterZ` `depth` | its swimming bit; in water; how much of it is under; the surface; how deep |
 | `swimTaken` `swimRefused` | a friend's stand-in only: swim starts and stops asked of the engine, and those it did not perform (its animations were not told) |
@@ -120,10 +121,15 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `jump` | anywhere outdoors: it goes to the same cell, then to a ledge in cell Tamriel -4,-6 | a walking friend jumping every 3 s: `charState` 0, 1, 2, 0 with `driver=engine` all the way (`expect passes`), `inJumpState=0` within 2 s of the landing; one falling 2000 units lands the same way, `health=100`; one running off a ledge falls and lands with no jump |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
+| `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
+| `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
+| `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 
-The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
+The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
+claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
 
 ## `expect rules`: a body's states against a table

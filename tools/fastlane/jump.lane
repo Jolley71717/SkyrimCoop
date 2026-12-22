@@ -71,7 +71,8 @@ wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 expect passes $COPY charState 2,0 8 driver=engine -- falls and lands by its controller
 expect engine $COPY inJumpState == 0 2 -- its graph out of the fall
-expect engine $COPY health == 100 -- not hurt here: what a fall does to a friend, their own game says
+# Its health would say nothing: a stand-in is a ghost here, whose health the engine's fall damage leaves alone (+6797C0).
+expect engine $COPY criedAt == 0 -- never cried out in pain at the landing: what a fall does to a friend, their own game says
 expect exit bot:faller 0
 wait until game 'Players: player [0-9]+ left' 10
 

@@ -205,6 +205,11 @@ namespace WorldObjects
 				std::lock_guard guard{ lock };
 				book.Lent(a_standIn, a_items, a_now);
 			}
+			void LentToUs(const Protocol::LentItem& a_item, std::int64_t a_held, Clock::time_point a_now)
+			{
+				std::lock_guard guard{ lock };
+				book.LentToUs(a_item, a_held, a_now);
+			}
 			[[nodiscard]] bool Lends(std::uint32_t a_standIn, std::uint32_t a_base)
 			{
 				std::lock_guard guard{ lock };
@@ -532,8 +537,8 @@ namespace WorldObjects
 		{
 			static RE::BSEventNotifyControl Thunk(RE::BSTEventSink<E>* a_this, const E* a_event, RE::BSTEventSource<E>* a_source)
 			{
-				if (a_event && a_event->caster && a_event->target && Config::Get().shareTriggers && RemotePlayers::AnyStandIn() && RemotePlayers::IsStandInId(a_event->target->GetFormID()) &&
-					TriggerRules::DropStandInEvent(true, TriggerClassOf(a_event->caster.get()))) {
+				if (a_event && a_event->caster && a_event->target && RemotePlayers::AnyStandIn() && RemotePlayers::IsStandInId(a_event->target->GetFormID()) &&
+					TriggerRules::DropStandInEvent(true, TriggerClassOf(a_event->caster.get()), Config::Get().shareTriggers)) {
 					++triggerCounts.dropped;
 					return RE::BSEventNotifyControl::kContinue;
 				}
@@ -757,7 +762,8 @@ namespace WorldObjects
 			return UseRules::PickLent(named);
 		}
 
-		// A friend's lent items, given to their stand-in for its use here (taken back by Loans).
+		// A friend's lent items, given to their stand-in and to our player for the stand-in's use here (taken back by Loans).
+		// The loan is in the book before the item is given: what hears our player get it (a quest's rewards) asks LentToUs.
 		void Lend(RE::Actor* a_standIn, const std::vector<Protocol::LentItem>& a_items)
 		{
 			std::vector<Protocol::LentItem> given;
@@ -768,6 +774,11 @@ namespace WorldObjects
 				}
 				a_standIn->AddObjectToContainer(base, nullptr, item.count, nullptr);
 				given.push_back(item);
+				if (const auto player = Player()) {
+					loans.LentToUs(item, Held(player, base), Clock::now());
+					player->AddObjectToContainer(base, nullptr, item.count, nullptr);
+					useCounts.lentHere += item.count;
+				}
 				useCounts.lentHere += item.count;
 			}
 			if (!given.empty()) {
@@ -786,7 +797,7 @@ namespace WorldObjects
 				}
 				const auto back = UseRules::Loans::Back(loan, Held(standIn, base));
 				if (back > 0) {
-					NoteThread("an item lent to a stand-in taken back");
+					NoteThread("an item lent for a friend's use taken back");
 					standIn->RemoveItem(base, back, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
 				}
 				useCounts.lentBack += static_cast<std::uint64_t>(back);
@@ -1472,9 +1483,25 @@ namespace WorldObjects
 		}
 	}
 
+	namespace
+	{
+		// Every item still lent, taken back now (the world it was lent in is still ours: never after a load).
+		std::size_t TakeAllBack()
+		{
+			if (!LocalPlayer::InWorld()) {
+				return 0;
+			}
+			ReadLentMoves();
+			const auto out = loans.All();
+			TakeBack(out);
+			return out.size();
+		}
+	}
+
 	void Welcomed(std::uint32_t a_playerId)
 	{
 		ourId = a_playerId;
+		TakeAllBack();
 		Forget();
 		askAgain = false;
 	}
@@ -1695,6 +1722,11 @@ namespace WorldObjects
 		listening.store(true, std::memory_order_relaxed);
 	}
 
+	bool LentToUs(std::uint32_t a_base)
+	{
+		return loans.Lends(UseRules::OUR_PLAYER, a_base);
+	}
+
 	void BeforeSave()
 	{
 		// No stand-in is in a save (RemotePlayers::BeforeSave takes them out next), nor anything lent to one: what is out
@@ -1705,7 +1737,7 @@ namespace WorldObjects
 		const auto out = loans.All();
 		if (!out.empty()) {
 			TakeBack(out);
-			logs::info("World: {} item(s) lent to stand-ins for friends' uses taken back before the save", out.size());
+			logs::info("World: {} item(s) lent for friends' uses taken back before the save", out.size());
 		}
 	}
 
@@ -1718,6 +1750,7 @@ namespace WorldObjects
 	void Clear()
 	{
 		ourId = 0;
+		TakeAllBack();  // the session ended with something lent: our player keeps none of it
 		Forget();
 		askAgain = false;
 	}

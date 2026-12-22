@@ -8,6 +8,7 @@
 #include "game/LocalPlayer.h"
 #include "game/LootRules.h"
 #include "game/NpcSync.h"
+#include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
 
 namespace LootSync
@@ -595,6 +596,9 @@ namespace LootSync
 					Push({ .holder = a_event->oldContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = true,
 						.pocket = menuPocket && menuHolder == a_event->oldContainer });
 				} else if (a_event->oldContainer == PLAYER_REF && a_event->newContainer != 0 && a_event->newContainer != PLAYER_REF) {
+					if (WorldObjects::LentToUs(a_event->baseObj)) {
+						return RE::BSEventNotifyControl::kContinue;  // a script put a friend's lent item there: their game says that put
+					}
 					Push({ .holder = a_event->newContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = false,
 						.pocket = menuPocket && menuHolder == a_event->newContainer });
 				}

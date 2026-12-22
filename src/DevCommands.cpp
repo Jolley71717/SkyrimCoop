@@ -1341,6 +1341,10 @@ namespace DevCommands
 			add("graphSneaks", a_actor->GetGraphVariableBool("IsSneaking", graphSneaks) ? flag(graphSneaks) : "none");
 			bool graphSprints = false;
 			add("graphSprints", a_actor->GetGraphVariableBool("IsSprinting", graphSprints) ? flag(graphSprints) : "none");
+			// when it may cry out again: only the engine's cry of pain writes it (+69BC90 through +702580), 0 before the first
+			static_assert(offsetof(RE::HighProcessData, voiceTimer) == 0x328);
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
+			add("criedAt", process && process->high ? std::format("{:.1f}", process->high->voiceTimer) : "none");
 			const bool loaded = a_actor->Is3DLoaded();
 			add("inWater", flag(loaded && Water::HeldByWater(a_actor)));
 			const auto at = a_actor->GetPosition();
