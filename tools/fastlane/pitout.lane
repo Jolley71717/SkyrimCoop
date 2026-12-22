@@ -4,8 +4,8 @@
 #   tools\fastlane\fastlane.ps1 pitout
 # Load a save in which the quest never ran (a new character will do), and load it again afterwards. It writes and
 # loads a save of its own, SkyrimCoopLanePit, and no other.
-# Going in is by `use`; going out is played: the virtual pad walks, the crosshair must be on the lever and the door, and
-# its button a uses them. The last step is the lane's own check: with the wall taken away by hand the same walk, aim and
+# Going in is by `use`; going out is played: the virtual pad walks, the crosshair must be on the door, and its
+# button a uses it (the lever of the gate by `use`: the aim is at a chest's height, over it). The last step is the lane's own check: with the wall taken away by hand the same walk, aim and
 # button must get out, so a red in the step before is the wall and not the aim.
 title who goes into the pit by its way out gets out again
 
@@ -40,9 +40,7 @@ step out
 need game
 dev pad stick l 0 0 100 -- plugs the virtual pad in
 wait 3
-set E864 'ref ${P}864' 'ref=([0-9A-F]{8})'
-aim $E864 10 -- the lever of the gate
-press $E864 pad button a 100
+dev use ${P}864 -- the lever of the gate
 wait 5
 dev ref ${P}892
 expect reply ' open=1 ' -- the gate is open
@@ -86,10 +84,16 @@ wait 8
 
 step control
 need game
-dev use ${P}94D
-wait 8
+dev console player.moveto ${P}864 -- in the pit again, or still there
+wait 6
+expect engine 14 3d == 1 60
+dev console player.setpos x 1120 -- where the way out's door puts who comes in
+dev console player.setpos y 8160
+wait 3
 dev where
-expect reply 'cell=01002FD5 ' -- in the pit again
+expect reply 'cell=01002FD5 ' -- in the pit
+dev ref ${P}892
+expect reply ' open=1 ' -- its gate open
 dev console ${P}839.disable -- by hand: the wall gone
 wait 2
 dev walkto 1120 8290 0.5 24 8

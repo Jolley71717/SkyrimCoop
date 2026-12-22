@@ -68,9 +68,7 @@ step out
 need game
 dev pad stick l 0 0 100 -- plugs the virtual pad in
 wait 3
-set E864 'ref ${P}864' 'ref=([0-9A-F]{8})'
-aim $E864 10
-press $E864 pad button a 100
+dev use ${P}864 -- the lever of the gate
 wait 6
 dev quest ccKRTSSE001_QuestPower
 expect reply ' current=80 ' -- the lever's own stage

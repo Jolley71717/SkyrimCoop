@@ -39,7 +39,7 @@ wait 3
 dev walkto 1120 8330 0.5 16 8 -- a place in the wall: only the wall stops the walk
 wait 9
 dev describe 14
-expect engine 14 y > 8262 -- against the wall, further than a door puts anyone
+expect engine 14 y > 8256 -- against the wall (8260), further than a door puts anyone (96 from 8160)
 expect engine 14 y < 8300 -- and not through it: nothing else keeps them from 8314 on
 dev ref ${P}839
 expect reply ' enabled=1 ' -- the wall stands
@@ -58,7 +58,7 @@ dev console load SkyrimCoopLaneStuck
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
-expect engine 14 y > 8262 -- where they saved
+expect engine 14 y > 8256 -- where they saved
 dev ref ${P}839
 expect reply ' enabled=0 ' -- the wall is away
 dev pad stick l 0 0 100
