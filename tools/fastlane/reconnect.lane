@@ -7,15 +7,27 @@ server --host-identity 40571
 
 step cut
 need game
-log ME game 'Session: in the session as player ([0-9]+) ' -- our player's number
-bot host --identity 40571 --radius 200 --seconds 420
+set ME 'session status' ' player=([0-9]+)' -- our player's number
+set HORSE 'ride order' 'horse id=([0-9A-F]{8})' -- a horse of the load order no one rides
+dev console '$HORSE.moveto player' -- brought to the player (set-up)
+expect engine $HORSE 3d == 1 10
+bot host --identity 40571 --mount $HORSE --do 3:drop:5ACE4:3 --radius 150 --seconds 420 -- on the horse, and drops three iron ingots
 wait until bot:host 'welcomed as player ([0-9]+)' 15 -- the friend is the session's host
 log HOST bot:host 'welcomed as player ([0-9]+)'
 wait until game 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' 20 -- drawn in our game
+wait until bot:host 'drop [0-9]+ of 0005ACE4 lies' 15
+dev console player.additem 0005ACE4 1 -- set-up: one of our player's own
+set OWN 'drops drop 5ACE4 1' 'ref=([0-9A-F]{8})' -- our player drops it
+set LEFT 'drops count 5ACE4' '^count=([0-9]+)' -- what is left in the bag
+wait 5
+dev drops
+expect reply ' lying=2 copies=2 ' -- both drops lie there
+expect engine $HORSE rider ~ '^standin:' 15 -- the friend sits on the horse
 line down
 wait until game 'the connection to the host ended' 45 -- our game notices
 wait until game 'Session: trying to get back in every' 5 -- and tries again
 wait until game 'another try to get back in' 20
+expect engine $HORSE rider == none -- the horse is let go of
 wait until server 'server: player $ME left' 45 -- to the others our player is gone meanwhile
 dev 'session status'
 expect reply 'welcomed=0 .*trying=1' -- not in yet, and trying
@@ -28,6 +40,13 @@ dev 'session status'
 expect reply 'role=friend .*welcomed=1 .*players=1 .*trying=0' -- once, and the tries are over
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 expect engine $COPY 3d == 1 10 -- drawn (engine state)
+expect engine $COPY mounted == 1 15 -- on a horse
+expect engine $HORSE rider ~ '^standin:' 5 -- the same one
+wait 5
+dev drops
+expect reply ' lying=1 copies=1 ' -- the friend's drop once; our player's own went back to our world, as when one leaves
+dev drops count 5ACE4
+expect reply 'count=$LEFT$' -- and is not in the bag as well
 expect game count 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' == 2 -- one stand-in each time, none twice
 
 step left
