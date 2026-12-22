@@ -922,7 +922,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "shielded: both players, around the leg, even one that ends early" "$(dc() { echo "$1 $2" >> "$d/sh"; }; leg() { echo "leg" >> "$d/sh"; return 1; }
 		sh_shielded leg >/dev/null; echo "rc=$? $(tr '\n' ';' < "$d/sh")"; rm -f "$d/sh")" \
 		"rc=1 host console player.modav health $PLAYER_SHIELD;vm console player.modav health $PLAYER_SHIELD;leg;host console player.restoreav health $((PLAYER_SHIELD * 2));host console player.modav health -$PLAYER_SHIELD;vm console player.restoreav health $((PLAYER_SHIELD * 2));vm console player.modav health -$PLAYER_SHIELD;"
-	t "shielded: every leg of the step" "$(declare -f step_shots | grep -cE '^\s+sh_shielded shots_(way|npc|save)')" 5
+	t "shielded: every leg of the step" "$(declare -f step_shots | grep -cE '^\s+leg (-p (vm|host) (vm|host) )?sh_shielded shots_(way|npc|save)')" 5
 
 	# The save and the load alone, faked: FV_MODE ok, kept (the rune came back from the save without its shooter),
 	# norecord (no lobbed spell's record: the load not tried, the rig's); refused (the engine would refuse the save: the save and

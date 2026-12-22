@@ -35,7 +35,13 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-$myGames = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Skyrim Special Edition'
+$documents = [Environment]::GetFolderPath('MyDocuments')
+if (-not $documents) {
+	# a Linux runner has none: -SoundOnly works on the ini it is given, the rest is for Windows
+	if (-not $SoundOnly) { throw 'No Documents folder: the game keeps its ini and logs there' }
+	$documents = [IO.Path]::GetTempPath()
+}
+$myGames = Join-Path $documents 'My Games\Skyrim Special Edition'
 $skyrimIni = Join-Path $myGames 'Skyrim.ini'
 if ($SoundOnly) {
 	if (-not $IniPath) { throw '-SoundOnly takes -IniPath' }
