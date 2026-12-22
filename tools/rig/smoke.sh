@@ -335,7 +335,7 @@ if [ $mode = run ]; then
 		CARD_SINCE=$(date +%s)
 		case " world join preflight final " in *" $s "*) ;; *) guard_world "$s" || return 0 ;; esac
 		case " $SESSION_STEPS " in *" $s "*) guard_session "$s" || return 0 ;; esac
-		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume   # a pause of the watch (steps/downed.sh) ends with its step
+		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume; shields_settle "$s"   # a pause of the watch (steps/downed.sh) ends with its step
 		life_step "$s"; for w in host vm; do [ -n "${LIFE_FROM[$w]}" ] || life_begin $w; done   # a step that started a game itself
 		STEP_BEFORE=$s
 		case " $RERUN_STEPS " in *" $s "*) ;; *) return 0 ;; esac
@@ -344,7 +344,7 @@ if [ $mode = run ]; then
 			healed "$s: run again after a rig fault" "$sig"
 			# the second attempt starts from a checked state too (a walk that stuck is stopped, both in the world)
 			guard_world "$s" || return 0
-			A_AGAIN=1; a_attempt_mark; "step_$s"; down_resume; A_AGAIN=""
+			A_AGAIN=1; a_attempt_mark; "step_$s"; down_resume; shields_settle "$s"; A_AGAIN=""
 			if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
 				a_attempt_void "$first"
 				rig_unhealed walk "$s: a rig fault in both attempts" "$sig"
@@ -457,6 +457,7 @@ if [ $mode = selftest ]; then
 	o=$(env -u SKYRIMCOOP_SKIP_LOCK_CHECK SKYRIMCOOP_RIG_OWNER=someone bash "$me" --only see 2>&1); r=$?   # never a real run
 	t "a run without the rig's lock is refused" "$r" 2; case "$o" in *"nobody holds the rig"*) echo "ok   ... saying why";; *) echo "FAIL ... saying why: [$o]"; bad=1;; esac
 	t "run() ends any pause of the watch after each step it runs" "$(sed -n '/^	run() {/,/^	}/p' "$me" | grep -c '"step_$s"; down_resume')" 2
+	t "run() takes back what a step left of its shields" "$(sed -n '/^	run() {/,/^	}/p' "$me" | grep -c 'shields_settle "$s"')" 2
 	for s in $STEPS; do grep -q "\`$s\`" "$RIG/README.md" || { echo "FAIL README.md does not describe step $s"; bad=1; }; done
 	echo "ok   README.md names every step"
 	only=""; skip="see"; selected see && { echo "FAIL selected: a skipped step"; bad=1; } || echo "ok   selected: a skipped step is not run"

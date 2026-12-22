@@ -105,6 +105,7 @@ game_again() {
 		left=$(autosave_left "$w"); [ -z "$left" ] || { _rig_stop "autosaves not off" "$w: its game started afresh with them on: $left"; return 1; }
 	fi
 	[ "$w" = vm ] || no_host_load "started afresh: " || return 1
+	SHIELD_GIVEN[$w]=0; SHIELD_POINTS[$w]=""   # a new game's player: none of ours on it
 	life_begin "$w"
 	mirror_inline mirror_apart
 	healed "$what" "before $2 (each life's memory is in the summary)"

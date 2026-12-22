@@ -391,17 +391,43 @@ DOWN_WATCH_EVERY=${DOWN_WATCH_EVERY:-2}   # s: how often the watch reads the hos
 # shield_on/shield_off are counted per game (SHIELD_GIVEN): shield_off takes back only a shield this run gave and has
 # not taken back. In f13 a leg that gave one game its shield took back both games' at its put-back, and the host lost
 # 5000 it was never given (100 -> -4900, downed by the rig's own set-up).
+# Every health a step gives a player goes through here (2026-12-22: npcs and npccombat gave 5000 of their own, nothing took
+# it back, and the host's player grew to about 60,000). Never call shield_on inside $(...): the count would be the
+# subshell's. Its reply is in SHIELD_SAID as well: `shield_on "$w" >/dev/null; [ "$SHIELD_SAID" = ran ]`. One the console
+# refused ("error...") gave nothing and is not counted.
 declare -A SHIELD_GIVEN=()
-shield_on() { SHIELD_GIVEN[$1]=$(( ${SHIELD_GIVEN[$1]:-0} + 1 )); dc "$1" "console player.modav health ${2:-$PLAYER_SHIELD}"; }
+SHIELD_SAID=""
+shield_on() {
+	SHIELD_SAID=$(dc "$1" "console player.modav health ${2:-$PLAYER_SHIELD}")
+	[[ $SHIELD_SAID == error* ]] || { SHIELD_GIVEN[$1]=$(( ${SHIELD_GIVEN[$1]:-0} + 1 )); SHIELD_POINTS[$1]="${2:-$PLAYER_SHIELD} ${SHIELD_POINTS[$1]:-}"; }
+	echo "$SHIELD_SAID"
+}
+declare -A SHIELD_POINTS=()   # each player's shields still on, the last given first
 # shield_off <who> [<points>]: given back, its wounds healed first: current health is base + modifier - damage, so taking
 # the modifier back from a hurt player could leave it at 0 or below, downed (peace.sh's pc_health_back). restoreav heals
-# no more than the damage there is.
+# no more than the damage there is. Without <points>: as many as the last one given had.
 shield_off() {
+	local n=${2:-} p=${SHIELD_POINTS[$1]:-}
 	if [ "${SHIELD_GIVEN[$1]:-0}" -le 0 ]; then say "shield: the $1's player has no shield of ours to take back (none given, or taken back already)"; return 0; fi
 	SHIELD_GIVEN[$1]=$(( SHIELD_GIVEN[$1] - 1 ))
-	dc "$1" "console player.restoreav health $((${2:-$PLAYER_SHIELD} * 2))" >/dev/null
-	dc "$1" "console player.modav health -${2:-$PLAYER_SHIELD}" >/dev/null
+	[ -n "$n" ] || n=${p%% *}; [ -n "$n" ] || n=$PLAYER_SHIELD
+	# off the list: the first of that size
+	p=" $p"; SHIELD_POINTS[$1]=${p/ $n / }; SHIELD_POINTS[$1]=${SHIELD_POINTS[$1]# }
+	dc "$1" "console player.restoreav health $((n * 2))" >/dev/null
+	dc "$1" "console player.modav health -$n" >/dev/null
 }
+# shields_settle <step>: after a step, both games: a shield it left on (it stopped early) is taken back, and said
+shields_settle() {
+	local w
+	for w in host vm; do
+		[ "${SHIELD_GIVEN[$w]:-0}" -gt 0 ] || continue
+		say "shield: $1 ended with ${SHIELD_GIVEN[$w]} still on the $w's player: taken back"
+		while [ "${SHIELD_GIVEN[$w]:-0}" -gt 0 ]; do shield_off "$w"; done
+	done
+}
+# shield_sum <file>: for the self-tests, whose dc writes "<who> <command>" lines: what was given in all, and what is left on
+# each player: "given=<points> host=<left> vm=<left>"
+shield_sum() { awk '$2 == "console" && $3 == "player.modav" && $4 == "health" { s[$1] += $5; if ($5 > 0) g += $5 } END { printf "given=%d host=%d vm=%d\n", g, s["host"], s["vm"] }' "$1"; }
 # foes_off <who>: no NPC that game runs is left fighting its player. Each one in combat (`npcs list`: role=run combat=1)
 # whose combat target is that game's player (`npcs <local>`: targetsUs=1) is taken out of the fight (`stopcombat`,
 # set-up) and said; FOES_OFF is how many. A step that set one NPC on a player (startcombat) and stopped only that one
@@ -1322,6 +1348,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "shield: none given, none taken back" "$(dc() { echo "$2"; }; say() { :; }; shield_off host; echo done)" "done"
 	t "shield: one given, one taken back" "$(dc() { echo "$2"; }; say() { :; }; shield_on vm >/dev/null; shield_off vm; shield_off vm; echo "${SHIELD_GIVEN[vm]}")" "0"
 	t "shield: taken back, wounds healed first" "$(dc() { echo "$2"; }; SHIELD_GIVEN[host]=1; shield_off host 300 | tr '\n' ';')" "" # replies thrown away
+	t "shield: one the console refused is not counted, nor taken back" "$(dc() { echo "$1 $2" >> "$DN/ref"; echo "error: not in the world"; }; shield_on vm >/dev/null; shield_off vm >/dev/null; echo "$SHIELD_SAID,${SHIELD_GIVEN[vm]:-0},$(shield_sum "$DN/ref")")" "error: not in the world,0,given=5000 host=0 vm=5000"
+	t "shield: two of different size, each taken back whole" "$(dc() { echo "$1 $2" >> "$DN/two"; echo ran; }; shield_on vm 300 >/dev/null; shield_on vm >/dev/null; shield_off vm; shield_off vm; shield_sum "$DN/two")" "given=5300 host=0 vm=0"
+	t "shield: the first given taken back first, by its size" "$(dc() { echo "$1 $2" >> "$DN/size"; echo ran; }; shield_on vm 300 >/dev/null; shield_on vm >/dev/null; shield_off vm 300; shield_off vm; shield_sum "$DN/size")" "given=5300 host=0 vm=0"
+	t "shield: what a step left on is taken back after it, and said" "$(dc() { echo "$1 $2" >> "$DN/left"; echo ran; }; say() { echo "$*"; }; shield_on vm 300 >/dev/null; shield_on vm >/dev/null; shield_on host >/dev/null; shields_settle npcs | grep -c 'npcs ended with'; shield_sum "$DN/left")" "2
+given=10300 host=0 vm=0"
+	# no step gives a player health of its own: what shield_on does not know of is never taken back
+	t "shield: every health a step gives a player goes through shield_on" "$(grep -nE '^[^#]*player\.modav health' "$RIG"/steps/*.sh | grep -vE '\)\s+echo |\) echo|^[^:]*:[0-9]+:\s+(t|"rc=)' | cut -c1-200)" ""
+	t "shield: shield_on is never called in a subshell" "$(grep -nE '^[^#]*[$][(]shield_on' "$RIG"/steps/*.sh)" ""
 	t "shield: the order" "$(dc() { echo "$2" >> "$DN/order"; }; SHIELD_GIVEN[host]=1; shield_off host 300; tr '\n' ';' < "$DN/order")" "console player.restoreav health 600;console player.modav health -300;"
 	DOWNED_UP='phase=up said=up secondsLeft=0 oursOn=1 essential=1 noRecovery=0 lifeState=0 downs=0'
 	t "down_now: up is not" "$(down_now "$DOWNED_UP" || echo no)" no

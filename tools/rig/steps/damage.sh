@@ -101,7 +101,8 @@ DAMAGE_AIM_OFF=${DAMAGE_AIM_OFF:-8}        # degrees: the camera on the chest of
 DAMAGE_AIM_WAIT=${DAMAGE_AIM_WAIT:-4}      # s at most: for the camera to get there
 DAMAGE_SWINGS=${DAMAGE_SWINGS:-4}          # swings at most, until one lands
 DAMAGE_LEFT=${DAMAGE_LEFT:-6}              # points left before the killing burn
-DAMAGE_WOUND=${DAMAGE_WOUND:-60}           # points off the player to be healed
+DAMAGE_WOUND=${DAMAGE_WOUND:-60}           # points off the player to be healed, at least
+DAMAGE_WOUND_PART=${DAMAGE_WOUND_PART:-15} # percent of the health the player has then, at least: both games must show under 90
 DAMAGE_SHARE_TOL=${DAMAGE_SHARE_TOL:-4}    # percent points: the healed player's health as the two games show it (it comes back a little meanwhile)
 DAMAGE_KINDS=${DAMAGE_KINDS:-"flames wall rune fireball cloak poison enchanted"}
 
@@ -646,9 +647,12 @@ dm_burn_kill() {
 	expect_eq "$label: the $hitter's game names its player the killer" "$(combat_one "$(_combat_one "$hitter" "$wid")" killer)" "$hid"
 }
 
+# dm_wound <health>: the points to take: DAMAGE_WOUND, or DAMAGE_WOUND_PART percent of that health when it is more (a
+# player of 60,000 lost 60 of them and showed 100 percent before and after)
+dm_wound() { awk -v h="$1" -v w="$DAMAGE_WOUND" -v p="$DAMAGE_WOUND_PART" 'BEGIN { n = h * p / 100; n = (n == int(n)) ? n : int(n) + 1; print (n > w) ? n : w }'; }
 # dm_heal <healer> <healed> <label>: Healing Hands held on a friend heals them in their own game
 dm_heal() {
-	local a=$1 b=$2 label="$3: the $1's Healing Hands heal the $2's player" h0 h1 f0 f1 m0 m1 r sid d id s0
+	local a=$1 b=$2 label="$3: the $1's Healing Hands heal the $2's player" h0 h1 f0 f1 m0 m1 r sid d id s0 wound
 	# Walked up and aimed as at the copy (dm_near): the actions step's walk-up (a slow walk of 20 s, judged by the body's
 	# heading) left the healer 1156 u short once and, 65 u off, facing away the other time; what the hands need is the
 	# camera on the friend.
@@ -661,7 +665,8 @@ dm_heal() {
 	fi
 	id=$(field player "$(dc "$b" 'session status')"); h0=$(_dm_player_hp "$b")
 	if ! is_num "$id" || ! is_num "$h0" || _cmp "$h0" "<" $((DAMAGE_WOUND + 20)); then rig_fault state "$label: set-up" "player id '$id', health '$h0', a wound of $DAMAGE_WOUND"; return; fi
-	r=$(dc "$b" "console player.damageav health $DAMAGE_WOUND"); [ "$r" = ran ] || { rig_fault input "$label: set-up" "$r"; return; }
+	wound=$(dm_wound "$h0")
+	r=$(dc "$b" "console player.damageav health $wound"); [ "$r" = ran ] || { rig_fault input "$label: set-up" "$r"; return; }
 	# The wound seen by both first: the heal after it is then a rise in both, not a health that never moved.
 	if wait_until "$DAMAGE_WAIT" _dm_shares_meet "$a" "$b" "$id" down 90; then pass "$label: both games show the wound" "its own and the $a's: $(_dm_shares "$a" "$b" "$id")"
 	else fail "$label: both games show the wound" "its own and the $a's: $(_dm_shares "$a" "$b" "$id") (percent)"; fi
@@ -679,9 +684,9 @@ dm_heal() {
 	else
 		# Said with what the healer's game noted and sent and what the friend's heard, so a spell that never took the
 		# stand-in as its target is told from one lost on the way or refused.
-		fail "$label" "hp $h0 -> $h1 (wounded by $DAMAGE_WOUND), healsTaken $f0 -> $f1; the $a's: $(dc "$a" playerhits | grep -o 'heals[A-Za-z]*=[^ ]*' | tr '\n' ' '); the $b's: $(dc "$b" playerhits | cut -c1-300)"
+		fail "$label" "hp $h0 -> $h1 (wounded by $wound), healsTaken $f0 -> $f1; the $a's: $(dc "$a" playerhits | grep -o 'heals[A-Za-z]*=[^ ]*' | tr '\n' ' '); the $b's: $(dc "$b" playerhits | cut -c1-300)"
 	fi
-	dc "$b" "console player.restoreav health $DAMAGE_WOUND" >/dev/null
+	dc "$b" "console player.restoreav health $wound" >/dev/null
 }
 
 # dm_steady <who> <id|player> <on|off>: DAMAGE_HEALTH more health and none back by itself (set-up), and undone. A player
@@ -1208,6 +1213,22 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "ready: the first short, the second gathers" "$(fake_ready 1 | tr '\n' ' ')" "ready 0001A692 putback=1 "
 	t "ready: every try short is the rig's, once" "$(fake_ready 3 | tr '\n' ' ')" "putback=3 RIG "
 
+	# ... with the real fight's set-up and put-back: every health and healing given is taken back, whichever NPC gathered. The
+	# fight's own 5000 was not counted once: each NPC tried left 5000 on the runner's player, and its healing at none.
+	fake_even() {
+		( dm_short=$1; HP=$d/ev$RANDOM; : > "$HP"; A_OUT=$d/ev$RANDOM; mkdir -p "$A_OUT"; a_init ev >/dev/null
+		  dc() { echo "$1 $2" >> "$HP"; case "$2" in npcs*) echo "npcs=1 | 0001A691 local=0001A691 combat=1 weapon=1 confidence=0 aggression=0" ;; *startcombat*) [ "$dm_short" = refused ] && echo "error: refused" || echo ran ;; *) echo ran ;; esac; }
+		  dm_choose() { local n; n=$(($(wc -w <<<"$5") + 1)); [ "$n" -le 3 ] || return 1; COMBAT_KEY=0001A69$n; COMBAT_R=$COMBAT_KEY; COMBAT_W=$COMBAT_KEY; COMBAT_KIND=human; }
+		  wait_until() { shift; "$@"; }; dm_holding() { shift 2; "$@"; }; _dm_apart() { :; }
+		  dm_gather() { if [ "${2: -1}" -le "$dm_short" ]; then DM_FAULT=(walk "$5: gather" "short of $2"); return 1; fi; DM_FAULT=(); }
+		  if DAMAGE_TRIES=3 dm_ready host vm 1 t >/dev/null; then npccombat_putback host vm "$COMBAT_R" >/dev/null; for x in host vm; do dm_steady $x player off; done; fi
+		  echo "$(shield_sum "$HP") healing=$(awk '$3 == "player.modav" && $4 == "healratemult" { s[$1] += $5 } END { print s["host"] + 0 "," s["vm"] + 0 }' "$HP")" )
+	}
+	t "even: the first gathers, all taken back" "$(fake_even 0)" "given=15000 host=0 vm=0 healing=0,0"
+	t "even: the second gathers, all taken back" "$(fake_even 1)" "given=30000 host=0 vm=0 healing=0,0"
+	t "even: none gathers, all taken back" "$(fake_even 3)" "given=45000 host=0 vm=0 healing=0,0"
+	t "even: the fight refused, all taken back" "$(fake_even refused)" "given=5000 host=0 vm=0 healing=0,0"
+
 	# The runner's game no longer has its NPC: said as let go, not as a fight's takeover
 	t "kept: an NPC gone from the runner's world is said so" "$(dc() { case "$2" in 'npcs '*) [ "$1" = host ] && echo "npcs=1 | 0001A690 local=00000000 owner=2 role=other kind=? at=none" || echo "npcs=1 | 0001A690 local=0001A690 owner=2 role=run fought=0" ;; esac; }
 		( A_OUT=$d/dkp; mkdir -p "$A_OUT"; a_init dkp >/dev/null; dm_kept host 0001A690 t >/dev/null; cut -f4 "$A_RESULTS" | grep -c 'no longer has it loaded' ))" 1
@@ -1275,7 +1296,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# Healing Hands, faked. DE_MODE: ok, refused (the help turned away), nopress (nothing cast), far (the walk fell short), unseen (the
 	# healer's game shows the wound and never the heal), never (it shows neither), weak (too little health to wound).
 	fake_heal() {
-		DE=$d/de.$RANDOM; DE_MODE=$1; echo 0 > "$DE"; echo 0 > "$DE.m"; echo 0 > "$DE.w"; DAMAGE_WAIT=1
+		DE=$d/de.$RANDOM; DE_MODE=$1; DE_TOOK=$d/de.wound; echo 0 > "$DE"; echo 0 > "$DE.m"; echo 0 > "$DE.w"; DAMAGE_WAIT=1
 		dm_hold() { return 0; }; dm_near() { DM_AIM="looking off=1 pitchOff=2 on=FF000801"; }; _dm_aimed() { return 0; }
 		pos_of() { echo "0 0 0"; }; standin_at() { [ "$DE_MODE" = far ] && echo "1156 0 0" || echo "90 0 0"; }
 		act_press() { [ "$DE_MODE" = nopress ] && return; echo 40 > "$DE.m"; [ "$DE_MODE" = refused ] || echo 1 > "$DE"; }
@@ -1283,10 +1304,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			playerhits) echo "playerHits active=1 healsSent=$n healsTaken=$n" ;;
 			standins) echo "standins=1 standin=FF000801" ;;
 			'session status') echo "connection=up player=1" ;;
-			'console player.damageav'*) echo 1 > "$DE.w"; echo ran ;;
-			party) local w o t; w=$(cat "$DE.w"); o=$((100 - w * 60 + n * 30)); t=$o; [ "$DE_MODE" = unseen ] && t=$((100 - w * 60)); [ "$DE_MODE" = never ] && t=100
+			'console player.damageav'*) echo "${2##* }" > "$DE_TOOK"; echo $((${2##* } * 100 / ${DE_MAX:-100})) > "$DE.w"; echo ran ;;   # in percent of its health
+			party) local w o t; w=$(cat "$DE.w"); o=$((100 - w + n * 30)); t=$o; [ "$DE_MODE" = unseen ] && t=$((100 - w)); [ "$DE_MODE" = never ] && t=100
 				if [ "$1" = host ]; then echo "ours health=$o travelling=0 | player 2 health=77 heard=1"; else echo "ours health=77 travelling=0 | player 1 health=$t travelling=0 heard=3"; fi ;;
-			actions) echo "actions hp=$([ "$DE_MODE" = weak ] && echo 50 || echo $((100 - $(cat "$DE.w") * 60 + n * 30))).0/100.0 magickaSpent=$(cat "$DE.m") | player 1 standin=FF000801" ;;
+			actions) echo "actions hp=$([ "$DE_MODE" = weak ] && echo 50 || echo $(((100 - $(cat "$DE.w") + n * 30) * ${DE_MAX:-100} / 100))).0/${DE_MAX:-100}.0 magickaSpent=$(cat "$DE.m") | player 1 standin=FF000801" ;;
 			*) echo ran ;; esac; }
 		( A_OUT=$d/de$RANDOM; mkdir -p "$A_OUT"; a_init de >/dev/null; dm_heal vm host t >/dev/null; verdicts )
 	}
@@ -1294,6 +1315,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "heal: a heal the healer's game never shows fails" "$(fake_heal unseen)" "PASS PASS FAIL "
 	t "heal: a health the healer's game never shows fails, wound and heal" "$(fake_heal never)" "FAIL PASS FAIL "
 	t "heal: a player with too little health to wound is the rig's" "$(fake_heal weak)" "RIG "
+	t "heal: the wound is 60, or 15 percent of a large health" "$(dm_wound 100) $(dm_wound 400) $(dm_wound 401.5) $(dm_wound 60100)" "60 60 61 9015"
+	t "heal: a player of 60,000 is wounded enough to show" "$(DE_MAX=60000 fake_heal ok) $(cat "$d/de.wound")" "PASS PASS PASS  9000"
 	t "heal: refused fails" "$(fake_heal refused)" "PASS FAIL "
 	t "heal: nothing cast is the rig's" "$(fake_heal nopress)" "PASS RIG "
 	t "heal: a walk that fell short is the rig's" "$(fake_heal far)" "RIG "
