@@ -635,39 +635,129 @@ TEST("downed helper: an approach that ends before its help says why, once")
 
 // ---- a downed friend's stand-in ----
 
-TEST("downed stand-in: kneels while its friend is down and gets up with them; a new stand-in is asked again; a refusal retried 5 times")
+TEST("downed stand-in: kneels while its friend is down and gets up with them; a new stand-in is asked again; a refusal asked again, soon and then slower")
 {
 	using DownRules::Kneel;
+	using DownRules::Said;
+	constexpr DownRules::StandInBody BODY{ .graph = 0x1000, .attached = true };
 	DownRules::StandInKneel kneel;
 	const auto              t = Steady::now();
-	CHECK(kneel.Frame(false, 0x101, t) == Kneel::kNothing);
-	CHECK(kneel.Frame(true, 0x101, t) == Kneel::kStart);
+	CHECK(kneel.Frame(Said::kUp, 0x101, BODY, t) == Kneel::kNothing);
+	CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t) == Kneel::kStart);
 	kneel.Took(true);
 	CHECK(kneel.Kneeling());
-	CHECK(kneel.Frame(true, 0x101, t + 2s) == Kneel::kNothing);
-	CHECK(kneel.Frame(false, 0x101, t + 3s) == Kneel::kStop);
+	CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t + 2s) == Kneel::kNothing);
+	CHECK(kneel.Frame(Said::kUp, 0x101, BODY, t + 3s) == Kneel::kStop);
 	kneel.Took(true);
-	CHECK(kneel.Frame(false, 0x101, t + 4s) == Kneel::kNothing);
+	CHECK(kneel.Frame(Said::kUp, 0x101, BODY, t + 4s) == Kneel::kNothing);
 	// Placed again while down: the new one kneels too.
-	CHECK(kneel.Frame(true, 0x101, t + 5s) == Kneel::kStart);
+	CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t + 5s) == Kneel::kStart);
 	kneel.Took(true);
-	CHECK(kneel.Frame(true, 0x202, t + 6s) == Kneel::kStart);
+	CHECK(kneel.Frame(Said::kWaiting, 0x202, BODY, t + 6s) == Kneel::kStart);
 	kneel.Took(false);
-	// Turned away: again each second, five times at most.
+	// Turned away: again each second, KNEEL_TRIES times, then every KNEEL_LATE.
 	std::size_t asked = 1;
 	for (int i = 1; i <= 20; ++i) {
-		const auto what = kneel.Frame(true, 0x202, t + 6s + i * 500ms);
+		const auto what = kneel.Frame(Said::kWaiting, 0x202, BODY, t + 6s + i * 500ms);
 		if (what == Kneel::kStart) {
 			++asked;
 			kneel.Took(false);
 		}
 	}
-	CHECK(asked == DownRules::KNEEL_TRIES);
-	CHECK(kneel.turnedAway == DownRules::KNEEL_TRIES);
+	CHECK(asked == DownRules::KNEEL_TRIES + 1);
+	CHECK(kneel.turnedAway == DownRules::KNEEL_TRIES + 1);
+	CHECK(!kneel.Kneeling());  // it never took it
 	// Gone: nothing, and a stand-in placed later while its friend is up does nothing.
-	CHECK(kneel.Frame(true, 0, t + 30s) == Kneel::kNothing);
+	CHECK(kneel.Frame(Said::kWaiting, 0, BODY, t + 30s) == Kneel::kNothing);
 	CHECK(!kneel.Kneeling());
-	CHECK(kneel.Frame(false, 0x303, t + 31s) == Kneel::kNothing);
+	CHECK(kneel.Frame(Said::kUp, 0x303, BODY, t + 31s) == Kneel::kNothing);
+}
+
+TEST("downed stand-in: a graph busy for longer than the quick tries still hears of a down and of an up, for what is true by then")
+{
+	using DownRules::Kneel;
+	using DownRules::Said;
+	constexpr DownRules::StandInBody BODY{ .graph = 0x1000, .attached = true };
+	const auto t = Steady::now();
+	for (const bool down : { true, false }) {
+		DownRules::StandInKneel kneel;
+		if (!down) {  // kneeling already, its friend now up
+			CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t - 1s) == Kneel::kStart);
+			kneel.Took(true);
+		}
+		int  asked = 0;
+		bool taken = false;
+		for (int i = 0; i < 600 && !taken; ++i) {
+			const auto what = kneel.Frame(down ? Said::kWaiting : Said::kUp, 0x101, BODY, t + i * 100ms);
+			if (what != Kneel::kNothing) {
+				CHECK(what == (down ? Kneel::kStart : Kneel::kStop));
+				++asked;
+				taken = i >= 200;  // its graph takes nothing for 20 s
+				kneel.Took(taken);
+			}
+		}
+		CHECK(taken);
+		CHECK(kneel.Kneeling() == down);
+		CHECK(asked <= 10);  // not every frame meanwhile
+	}
+	{
+		// Down again while its up was still turned away: it kneels as it is, nothing more is asked.
+		DownRules::StandInKneel kneel;
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t) == Kneel::kStart);
+		kneel.Took(true);
+		CHECK(kneel.Frame(Said::kUp, 0x101, BODY, t + 1s) == Kneel::kStop);
+		kneel.Took(false);
+		CHECK(kneel.Kneeling());
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t + 20s) == Kneel::kNothing);
+	}
+}
+
+TEST("downed stand-in: a friend down before their body is there: nothing asked and no try spent until it is, then it kneels")
+{
+	using DownRules::Kneel;
+	using DownRules::Said;
+	using Body = DownRules::StandInBody;
+	const auto t = Steady::now();
+	{
+		DownRules::StandInKneel kneel;
+		for (int i = 0; i < 40; ++i) {  // longer than all the tries would last
+			CHECK(kneel.Frame(Said::kWaiting, 0x101, i < 20 ? Body{} : Body{ .graph = 0x1000 }, t + i * 500ms) == Kneel::kNothing);
+		}
+		CHECK(!kneel.Kneeling());
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x1000, true }, t + 20s) == Kneel::kStart);
+		kneel.Took(true);
+		CHECK(kneel.Kneeling());
+		CHECK(kneel.turnedAway == 0u);
+		// Its cell let go and back with the same body: it kneels still. A new body under the same id stands: asked again.
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x1000, false }, t + 21s) == Kneel::kNothing);
+		CHECK(kneel.Kneeling());
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x1000, true }, t + 22s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x2000, true }, t + 23s) == Kneel::kStart);
+		kneel.Took(true);
+		// Up while the cell was away: it rises as the cell is back.
+		CHECK(kneel.Frame(Said::kUp, 0x101, { 0x2000, false }, t + 24s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kUp, 0x101, { 0x2000, true }, t + 25s) == Kneel::kStop);
+	}
+	for (const auto said : { Said::kUp, Said::kGettingUp }) {
+		// Helped, or up, before the body came: no kneel begun late, and nothing to rise from.
+		DownRules::StandInKneel kneel;
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, {}, t) == Kneel::kNothing);
+		CHECK(kneel.Frame(said, 0x101, { 0x1000, true }, t + 1s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kUp, 0x101, { 0x1000, true }, t + 2s) == Kneel::kNothing);
+		CHECK(!kneel.Kneeling());
+	}
+	{
+		// One that kneels stays down while it is helped, and rises when it is up; one turned away never knelt.
+		DownRules::StandInKneel kneel;
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x1000, true }, t) == Kneel::kStart);
+		kneel.Took(false);
+		CHECK(kneel.Frame(Said::kGettingUp, 0x101, { 0x1000, true }, t + 2s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kUp, 0x101, { 0x1000, true }, t + 3s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x1000, true }, t + 4s) == Kneel::kStart);
+		kneel.Took(true);
+		CHECK(kneel.Frame(Said::kGettingUp, 0x101, { 0x1000, true }, t + 5s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kUp, 0x101, { 0x1000, true }, t + 6s) == Kneel::kStop);
+	}
 }
 
 TEST("downed controls: a stale stored set of controls gets the ones on now (StoredOnDown, LostOnUp)")

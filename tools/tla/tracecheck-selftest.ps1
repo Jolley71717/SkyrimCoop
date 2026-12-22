@@ -7,6 +7,7 @@ $check = Join-Path $PSScriptRoot 'tracecheck.ps1'
 $specs = Join-Path $PSScriptRoot '../../specs/tla'
 $recorded = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/jump_placed.txt')).ProviderPath)
 $swim = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/swim.txt')).ProviderPath)
+$inOut = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/swim_in_out.txt')).ProviderPath)
 $frames = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/jump_placed_frames.txt')).ProviderPath)
 $table = [IO.File]::ReadAllText((Resolve-Path (Join-Path $specs 'BodyTable.tla')).ProviderPath)
 $shell = (Get-Process -Id $PID).Path
@@ -42,6 +43,10 @@ try {
 
 	Test-Trace 'the jump fault sampled each frame: rejected where the lift begins' $frames 1 '^TRACE: REJECT first=02\.575 known=02\.641 line=\d+ what=placed on land$'
 	Test-Trace 'a recorded swim: allowed, every rule judged' $swim 0 '^TRACE: ALLOWED samples=\d+ .*notJudged=none$'
+	$wayIn = @($inOut | Where-Object { $_ -match '^#' -or [string]::CompareOrdinal($_, '09.60') -lt 0 })
+	Test-Trace 'a recorded walk into the water and its swim: allowed' $wayIn 0 '^TRACE: ALLOWED samples=\d+ .*notJudged=none$'
+	Test-Trace 'the same, its swimming bit seconds late (edited)' ($wayIn -replace '^(0[678]\..*)swimming=1', '$1swimming=0') 1 'first=06\.563 .*what=swim state alone$'
+	Test-Trace 'its way out: rejected where it stands and is placed still' $inOut 1 'first=09\.613 .*what=placed on land$'
 	Test-Trace 'the same with its swimming bit off (edited)' ($swim -replace 'swimming=1', 'swimming=0') 1 'what=swim state alone$'
 	Test-Trace 'the same with its controller on the ground (edited)' ($swim -replace 'charState=5', 'charState=0' -replace 'driver=placed', 'driver=engine') 1 'what=swim bit alone$'
 
@@ -54,6 +59,16 @@ try {
 	Test-Trace 'a sit and a stand, as traced' (New-Samples 1 @("$dry sit=0 mounted=0 driver=engine*3", "$dry sit=1 mounted=0 driver=none*1",
 			"$dry sit=2 mounted=0 driver=none*44", "$dry sit=3 mounted=0 driver=none*5", "$dry sit=4 mounted=0 driver=none*42", "$dry sit=0 mounted=0 driver=engine*3")) 0 'ALLOWED'
 	Test-Trace 'getting up, then seated 80 ms later' (New-Samples 1 @("$dry sit=3 mounted=0 driver=none*3", "$dry sit=4 mounted=0 driver=none*2", "$dry sit=3 mounted=0 driver=none*3")) 1 'first=01\.400 .*what=step of the sit state$'
+	$never = New-Samples 1 @("$dry sit=0 mounted=0 driver=engine*3", "$dry sit=1 mounted=0 driver=none*40")
+	Test-Trace 'wanting a seat without end' $never 1 'first=01\.240 .*what=wanting a seat never ended$'
+	Test-Trace 'the same for a bed' ($never -replace 'sit=1', 'sit=5') 1 'what=wanting a seat never ended$'
+	Test-Trace 'as long getting in is allowed' ($never -replace 'sit=1', 'sit=2') 0 'ALLOWED'
+	$puts = @("$dry sit=0 mounted=0 driver=engine seatPuts=0*3", "$dry sit=3 mounted=0 driver=none seatPuts=1*5", "$dry sit=4 mounted=0 driver=none seatPuts=1*42", "$dry sit=0 mounted=0 driver=engine seatPuts=1*3")
+	Test-Trace 'put in its seat by us, and up again' (New-Samples 1 $puts) 0 'ALLOWED'
+	Test-Trace 'the same in a bed' ((New-Samples 1 $puts) -replace 'sit=3', 'sit=7' -replace 'sit=4', 'sit=8') 0 'ALLOWED'
+	Test-Trace 'seated at once, and not by us' ((New-Samples 1 $puts) -replace 'seatPuts=1', 'seatPuts=0') 1 'first=01\.240 .*what=step of the sit state$'
+	Test-Trace 'seated at once, and the samples do not say by whom' ((New-Samples 1 $puts) -replace ' seatPuts=\d', '') 1 'first=01\.240 .*what=step of the sit state$'
+	Test-Trace 'put in once, seated at once a second time' (New-Samples 1 ($puts + "$dry sit=3 mounted=0 driver=none seatPuts=1*3")) 1 'first=05\.240 .*what=step of the sit state$'
 	Test-Trace 'getting in without end' (New-Samples 1 @("$dry sit=0 mounted=0 driver=engine*3", "$dry sit=2 mounted=0 driver=none*100")) 1 'what=getting in never ended$'
 	Test-Trace 'a rider whose graph is in a jump' (New-Samples 1 @("charState=0 inJumpState=1 swimming=0 sit=3 mounted=1 driver=none*30")) 1 'what=jump (never ended|in the saddle)$'
 	Test-Trace 'a rider the movement step walks' (New-Samples 1 @("$dry sit=3 mounted=1 driver=engine*10")) 1 'what=walked in the saddle$'
@@ -86,6 +101,8 @@ try {
 	Test-Trace 'another limit in the table, another verdict' $recorded 1 'first=08\.534 .*what=jump never ended$' @('-Table', $other)
 	[IO.File]::WriteAllText($other, ($table -replace '    <<"sat", "none", 0>>\r?\n', ''))
 	Test-Trace 'a step not in the table' (New-Samples 1 @("$dry sit=3 mounted=0 driver=none*3", "$dry sit=0 mounted=0 driver=none*3")) 1 'what=step of the sit state$' @('-Table', $other)
+	[IO.File]::WriteAllText($other, ($table -replace '<<"none", "sat", 0>>', '<<"none", "in", 0>>'))
+	Test-Trace 'no such step of ours in the table' (New-Samples 1 $puts) 1 'first=01\.240 .*what=step of the sit state$' @('-Table', $other)
 	[IO.File]::WriteAllText($other, ($table -replace '<<"ground", "air", 0>>', '<<"ground", "air", soon>>'))
 	Test-Trace 'a row that can''t be read' $recorded 2 'UNREAD table: CtlSteps' @('-Table', $other)
 } finally { Remove-Item -Recurse -Force $dir }

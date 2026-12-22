@@ -45,6 +45,7 @@ namespace LootSync
 		std::atomic<RE::FormID> menuHolder{ 0 };
 		std::atomic<bool>       menuShut{ false };
 		std::atomic<bool>       menuPocket{ false };  // it shows a living person's pockets
+		thread_local bool       devMoving = false;    // the developer channel moves an item as our player's hand does (`loot put`)
 
 		// Everything below, between the tick (which runs on the task pool's job threads, not the main thread) and SKSE's
 		// callbacks on the main thread (a load, the co-save, a new game). Taken by every entry point of LootSync, never
@@ -60,6 +61,7 @@ namespace LootSync
 		LootRules::Again               again;
 		LootRules::SpawnBook           spawnBook;  // friends' spawns' bodies: their moves, for a copy placed again
 		std::unordered_set<RE::FormID> vendorChests;  // every faction's merchant container
+		std::unordered_set<RE::FormID> jailChests;    // every faction's containers for what its jail takes from the player
 		bool                           installed = false;
 		Clock::time_point              lastBarter{};
 		Clock::time_point              nextRetry{};
@@ -269,6 +271,7 @@ namespace LootSync
 				holder.kind = LootRules::HolderKind::kContainer;
 			}
 			holder.vendor = vendorChests.contains(a_ref->GetFormID());
+			holder.stash = LootRules::IsStash(a_ref->GetFormID(), jailChests);
 			const auto cell = a_ref->GetParentCell();
 			holder.storage = OwnedByPlayer(a_ref->GetOwner()) || (cell && OwnedByPlayer(cell->GetOwner()));
 			return holder;
@@ -591,13 +594,21 @@ namespace LootSync
 				if (!a_event || a_event->itemCount <= 0 || a_event->baseObj == 0) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				const auto count = static_cast<std::uint32_t>(a_event->itemCount);
+				// Of what our player moves, what was lent them for a friend's use is not the session's: their game says that
+				// item's own moves (WorldObjects::PutByUs, TakenByUs).
+				auto count = static_cast<std::uint32_t>(a_event->itemCount);
 				if (a_event->newContainer == PLAYER_REF && a_event->oldContainer != 0 && a_event->oldContainer != PLAYER_REF) {
+					count = WorldObjects::TakenByUs(a_event->oldContainer, a_event->baseObj, count);
+					if (count == 0) {
+						return RE::BSEventNotifyControl::kContinue;
+					}
 					Push({ .holder = a_event->oldContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = true,
 						.pocket = menuPocket && menuHolder == a_event->oldContainer });
 				} else if (a_event->oldContainer == PLAYER_REF && a_event->newContainer != 0 && a_event->newContainer != PLAYER_REF) {
-					if (WorldObjects::LentToUs(a_event->baseObj)) {
-						return RE::BSEventNotifyControl::kContinue;  // a script put a friend's lent item there: their game says that put
+					const bool byHand = devMoving || menuHolder == a_event->newContainer;  // else a script put it there
+					count = WorldObjects::PutByUs(a_event->newContainer, a_event->baseObj, count, byHand);
+					if (count == 0) {
+						return RE::BSEventNotifyControl::kContinue;
 					}
 					Push({ .holder = a_event->newContainer, .item = a_event->baseObj, .count = count, .uniqueID = a_event->uniqueID, .take = false,
 						.pocket = menuPocket && menuHolder == a_event->newContainer });
@@ -668,12 +679,22 @@ namespace LootSync
 				if (faction && faction->vendorData.merchantContainer) {
 					vendorChests.insert(faction->vendorData.merchantContainer->GetFormID());
 				}
+				// Where PlayerCharacter::GoToPrison (+759E50, through +75F920) and PayFine (+75A660) put what they take, and
+				// ServePrisonTime (+75A390) takes it back from: the faction's crime data.
+				if (faction) {
+					for (const auto chest : { faction->crimeData.factionPlayerInventoryContainer, faction->crimeData.factionStolenContainer }) {
+						if (chest) {
+							jailChests.insert(chest->GetFormID());
+						}
+					}
+				}
 			}
 		}
 		std::random_device random;
 		ledger.FirstTag(random());
 		installed = true;
-		logs::info("Loot: watching our player's takes and puts ({} merchants' chests known)", vendorChests.size());
+		logs::info("Loot: watching our player's takes and puts ({} merchants' chests known; {} jail chests and {} script stashes are each player's own)", vendorChests.size(),
+			jailChests.size(), LootRules::STASHES.size());
 		return true;
 	}
 
@@ -1125,7 +1146,9 @@ namespace LootSync
 			}
 			logs::info("Loot: the developer channel has our player {} {} x {:08X} {} {:08X}", take ? "take" : "put", *n, item->GetFormID(), take ? "from" : "into",
 				holder->GetFormID());
+			devMoving = true;
 			from->RemoveItem(item, static_cast<std::int32_t>(*n), RE::ITEM_REMOVE_REASON::kStoreInContainer, nullptr, to);
+			devMoving = false;
 			return std::format("{} {}", take ? "took" : "put", *n);
 		}
 

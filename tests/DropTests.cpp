@@ -926,6 +926,28 @@ namespace
 	}
 }
 
+TEST("drop naming: a lent item dropped by hand leaves only the player's own of the stack, and none waits past a save")
+{
+	CHECK(Naming::Stays(1, 1) == 0);
+	CHECK(Naming::Stays(3, 1) == 2);
+	CHECK(Naming::Stays(2, 0) == 2);
+	CHECK(Naming::Stays(1, 2) == 0);
+
+	Naming naming;
+	CHECK(naming.AddEvent(Dropped(GOLD, 7, T0)));
+	CHECK(!naming.SaveHoldsLent(false));  // their own drop may wait
+	CHECK(naming.SaveHoldsLent(true));    // one the tick has not read
+	auto lent = Dropped(DAGGER, 1, T0);
+	lent.lent = 1;
+	CHECK(naming.AddEvent(lent));
+	CHECK(naming.SaveHoldsLent(false));  // read, waiting for its call
+	CHECK(naming.Take(T0).empty());
+	const auto named = naming.Take(T0 + Naming::CALL_WAIT);  // as a save takes it: at once
+	REQUIRE(named.size() == 2);
+	CHECK(named[1].event.lent == 1);
+	CHECK(!naming.SaveHoldsLent(false));
+}
+
 TEST("drop naming: an event that names its reference is named by it (in the sink, or late on the tick); a call of that reference goes to no other event")
 {
 	Naming naming;

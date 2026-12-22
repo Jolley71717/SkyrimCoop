@@ -264,7 +264,7 @@ kn_leg() {
 			if wait_until "$KNOCKS_WAIT" kn_kept "$w" "$wl"; then
 				pass "$label: the $w keeps its copy down while its runner's NPC is" "$(dc "$w" "knocks state $wl" | cut -c1-160)"
 			else
-				fail "$label: the $w keeps its copy down while its runner's NPC is" "$(dc "$w" "knocks state $wl" | cut -c1-160) keptDown=$(kn_get "$w" keptDown) byCall=$(kn_get "$w" byCall)"
+				fail "$label: the $w keeps its copy down while its runner's NPC is" "$(dc "$w" "knocks state $wl" | cut -c1-160) keptDown=$(kn_get "$w" keptDown)"
 			fi
 			# P2. the VM saves with it kept down
 			[ "$w" = vm ] && sleep "$KNOCKS_PARA_HOLD" && kn_save "$w" "$wl" "$label"
@@ -633,12 +633,12 @@ knocks_para_ask_way() {
 
 # knocks_ways <mover> <watcher>: every leg one way
 knocks_ways() {
-	knocks_npc_way "$1" "$2" human
-	knocks_npc_way "$1" "$2" creature
-	knocks_player_way "$1" "$2"
-	knocks_para_way "$1" "$2"
-	knocks_ask_way "$1" "$2"
-	knocks_para_ask_way "$1" "$2"
+	leg -p "$1" "$2" knocks_npc_way "$1" "$2" human
+	leg knocks_npc_way "$1" "$2" creature
+	leg knocks_player_way "$1" "$2"
+	leg -p "$1" "$2" knocks_para_way "$1" "$2"
+	leg -p "$2" "$1" knocks_ask_way "$1" "$2"
+	leg -p "$2" "$1" knocks_para_ask_way "$1" "$2"
 }
 
 step_knocks() {
@@ -657,7 +657,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	sleep() { :; }; lock_keepalive() { :; }
 
 	# replies in the formats the plugin writes (Knocks' Command)
-	K='knocks ours watched=1 saidDown=3 saidUp=2 saidPush=2 saidParalysis=1 launchMax=640 | theirs heard=4 played=2 playedPush=1 playedParalysis=1 inPlace=0 refused=far:1,busy:1 failed=0 joined=1 took=2 keptDown=1 byValue=1 byCall=0 letUp=1 ended=2 noTake=0 gaveUp=0 released=0 died=0 handedOver=0 holdFull=0 upHeard=2 upUnknown=1 restGapLast=35 restGapMax=80 heldNow=0 waiting=0 late=0 dropped=0 | native copies=1 standIns=0 asked=1 | asks askHeard=1 applied=1 askRefused=none | scale perMagnitude=120 learnt=1 ignored=0 speedLast=610 wantedLast=640 | savedBack=1 eventsKept=12'
+	K='knocks ours watched=1 saidDown=3 saidUp=2 saidPush=2 saidParalysis=1 launchMax=640 | theirs heard=4 played=2 playedPush=1 playedParalysis=1 inPlace=0 refused=far:1,busy:1 failed=0 joined=1 took=2 keptDown=1 letUp=1 ended=2 noTake=0 gaveUp=0 released=0 died=0 handedOver=0 holdFull=0 upHeard=2 upUnknown=1 restGapLast=35 restGapMax=80 heldNow=0 waiting=0 late=0 dropped=0 | native copies=1 standIns=0 asked=1 | asks askHeard=1 applied=1 askRefused=none | scale perMagnitude=120 learnt=1 ignored=0 speedLast=610 wantedLast=640 | savedBack=1 eventsKept=12'
 	L='said actor=npc:0001A67C phase=up kind=push at=(100,200,0) speed=0 | played actor=player:2 phase=down kind=push at=(5,6,7) speed=640 on FF000AAA | asked none'
 	t "get: ours" "$(field saidDown "$K")" 3
 	t "get: theirs, not its kinds" "$(field played "$K")" 2
@@ -796,7 +796,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		}
 		fk_report() {
 			local g=$1
-			echo "knocks ours watched=1 saidDown=$(fk_get "$g.saidDown") saidUp=$(fk_get "$g.saidUp") saidPush=0 saidParalysis=0 launchMax=500 | theirs heard=1 played=$(fk_get "$g.played") playedPush=0 playedParalysis=0 inPlace=0 refused=$(case "$FK_MODE" in noplay) echo far:1 ;; busy) echo "already:1,busy:$(fk_get "$g.busy")" ;; *) echo none ;; esac) failed=0 joined=$(fk_get "$g.joined") took=$(fk_get "$g.took") keptDown=$(fk_get "$g.keptDown") byValue=0 byCall=0 letUp=$(fk_get "$g.letUp") ended=$(fk_get "$g.ended") noTake=$(fk_get "$g.noTake") gaveUp=$(fk_get "$g.gaveUp") released=0 died=0 handedOver=0 holdFull=0 upHeard=$(fk_get "$g.upHeard") upUnknown=0 restGapLast=$(fk_get "$g.restGapLast") restGapMax=600 heldNow=$(fk_get "$g.heldNow") waiting=0 late=0 dropped=0 | native copies=$(fk_get "$g.copies") standIns=0 asked=$(fk_get "$g.asked") askedParalysis=$(fk_get "$g.askedParalysis") askUpSent=$(fk_get "$g.askUpSent") quiet=0 quietLetGo=0 quietSkipped=0 | asks askHeard=1 applied=$(fk_get "$g.applied") askRefused=$([ "$FK_MODE" = noapply ] && echo busy:1 || echo none) paraApplied=$(fk_get "$g.paraApplied") paraMore=0 askUpHeard=1 askLetUp=$(fk_get "$g.askLetUp") askGaveUp=0 askLeft=0 askByCall=0 askKeptNow=$(fk_get "$g.askKept") | scale perMagnitude=120 learnt=0 ignored=0 speedLast=none wantedLast=none | savedBack=$(fk_get "$g.savedBack") eventsKept=$(fk_get "$g.eventsKept")"
+			echo "knocks ours watched=1 saidDown=$(fk_get "$g.saidDown") saidUp=$(fk_get "$g.saidUp") saidPush=0 saidParalysis=0 launchMax=500 | theirs heard=1 played=$(fk_get "$g.played") playedPush=0 playedParalysis=0 inPlace=0 refused=$(case "$FK_MODE" in noplay) echo far:1 ;; busy) echo "already:1,busy:$(fk_get "$g.busy")" ;; *) echo none ;; esac) failed=0 joined=$(fk_get "$g.joined") took=$(fk_get "$g.took") keptDown=$(fk_get "$g.keptDown") letUp=$(fk_get "$g.letUp") ended=$(fk_get "$g.ended") noTake=$(fk_get "$g.noTake") gaveUp=$(fk_get "$g.gaveUp") released=0 died=0 handedOver=0 holdFull=0 upHeard=$(fk_get "$g.upHeard") upUnknown=0 restGapLast=$(fk_get "$g.restGapLast") restGapMax=600 heldNow=$(fk_get "$g.heldNow") waiting=0 late=0 dropped=0 | native copies=$(fk_get "$g.copies") standIns=0 asked=$(fk_get "$g.asked") askedParalysis=$(fk_get "$g.askedParalysis") askUpSent=$(fk_get "$g.askUpSent") quiet=0 quietLetGo=0 quietSkipped=0 | asks askHeard=1 applied=$(fk_get "$g.applied") askRefused=$([ "$FK_MODE" = noapply ] && echo busy:1 || echo none) paraApplied=$(fk_get "$g.paraApplied") paraMore=0 askUpHeard=1 askLetUp=$(fk_get "$g.askLetUp") askGaveUp=0 askLeft=0 askByCall=0 askKeptNow=$(fk_get "$g.askKept") | scale perMagnitude=120 learnt=0 ignored=0 speedLast=none wantedLast=none | savedBack=$(fk_get "$g.savedBack") eventsKept=$(fk_get "$g.eventsKept")"
 		}
 		fk_one() {  # $1 game, $2 the NPC
 			local role kind=human
@@ -831,11 +831,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					echo "pushed id=$3 magnitude=$4.0 from=(0,0,0)" ;;
 				*" knocks paralyze "*" on")
 					[ "$FK_MODE" = refused ] && { echo "refused: the actor is dead or not loaded"; return; }
-					if fk_copy "$g" "$3"; then fk_para_ask "$g" "$3"; echo "on id=$3 paralysis=1.0 knock=1"; return; fi
+					if fk_copy "$g" "$3"; then fk_para_ask "$g" "$3"; echo "on id=$3 paralysis=1.0 knock=3"; return; fi
 					fk_down "$g" "$3" paralysis; fk_set "$g.paraon" 1
 					local w; w=$(fk_other "$g")
 					if [ "$FK_MODE" != noplay ] && [ "$FK_MODE" != nokeep ] && [ "$FK_MODE" != busy ]; then fk_inc "$w.keptDown"; fk_set "$w.kept" 1; fk_set "$w.paralysis" 1.0; fi
-					echo "on id=$3 paralysis=1.0 knock=1" ;;
+					echo "on id=$3 paralysis=1.0 knock=3" ;;
 				*" knocks paralyze "*" off")
 					if fk_copy "$g" "$3"; then fk_para_over ask; echo "off id=$3 raised=1 paralysis=0.0"; return; fi
 					if [ "$(fk_get "$g.paraon")" = 1 ]; then fk_set "$g.paraon" 0; fk_up "$g" "$3" paralysis; fi

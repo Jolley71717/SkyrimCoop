@@ -5,9 +5,11 @@
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/DropRules.h"
+#include "game/EngineDelete.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/Retire.h"
+#include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
 
 #include <array>
@@ -38,6 +40,7 @@ namespace DropSync
 			RE::FormID          base = 0;
 			std::uint32_t       count = 0;
 			bool                byPlayer = false;  // a drop menu was open (the inventory, the console), or the dev channel dropped it
+			std::uint32_t       lent = 0;          // of count, those lent our player for a friend's use (dropped by hand: none stays)
 		};
 
 		// A reference our player's drop call made (the hooks on the player's RemoveItem and DropObject, below).
@@ -445,8 +448,8 @@ namespace DropSync
 			return base ? base->GetFormID() : 0;
 		}
 
-		// The references on their way out: disabled, then deleted a second and some ticks later.
-		void TendGraveyard(Clock::time_point a_now)
+		// The references on their way out: disabled, then deleted (EngineDelete.h) a second and some ticks later.
+		void TendGraveyard(Clock::time_point a_now, bool a_saving)
 		{
 			const auto ticks = GameThread::Ticks();
 			for (auto it = graveyard.begin(); it != graveyard.end();) {
@@ -471,7 +474,11 @@ namespace DropSync
 				};
 				if (Retire::Next(facts) == Retire::Step::kDelete) {
 					NoteThread("a copy deleted");
-					ref->SetDelete(true);
+					const RE::NiPointer<RE::TESObjectREFR> held{ ref };
+					if (EngineDelete::Delete(ref, EngineDelete::Kind::kItem, a_saving) == EngineDelete::Done::kWait) {
+						++it;  // a save being written, or a load: asked again at a later tick
+						continue;
+					}
 					it = graveyard.erase(it);
 					continue;
 				}
@@ -575,7 +582,8 @@ namespace DropSync
 		}
 
 		// Our drops: judged as they come, reported once at rest; one picked up again first is forgotten.
-		void TendPending(Clock::time_point a_now)
+		// a_save: those that wait to be named wait no longer.
+		void TendPending(Clock::time_point a_now, bool a_save = false)
 		{
 			std::vector<DropEvent> events;
 			std::vector<DropCall>  calls;
@@ -589,7 +597,7 @@ namespace DropSync
 			}
 			for (const auto& event : events) {
 				++counts.events;
-				DropRules::Naming::Event named{ .ref = event.ref, .base = event.base, .count = event.count, .byPlayer = event.byPlayer, .at = a_now };
+				DropRules::Naming::Event named{ .ref = event.ref, .base = event.base, .count = event.count, .byPlayer = event.byPlayer, .at = a_now, .lent = event.lent };
 				if (named.ref == 0) {
 					// The event's handle, read again now: the reference may have been made after the event was sent.
 					if (const auto late = event.handle.get()) {
@@ -601,7 +609,7 @@ namespace DropSync
 					++counts.namingFull;
 				}
 			}
-			for (auto& [event, by] : naming.Take(a_now)) {
+			for (auto& [event, by] : naming.Take(a_save ? a_now + DropRules::Naming::CALL_WAIT : a_now)) {
 				if (by == DropRules::NamedBy::kSearch) {
 					const auto found = SearchNear(event.base, event.count);
 					event.ref = found.value_or(0);
@@ -612,6 +620,17 @@ namespace DropSync
 				}
 				++counts.namedBy[static_cast<std::size_t>(by)];
 				const auto ref = event.ref != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(event.ref) : nullptr;
+				if (event.lent != 0 && ref && FormIds::IsRuntime(event.ref)) {
+					// Lent our player for a friend's use, and dropped by hand: the friend still has theirs, so none of it stays
+					// here (a script's drop of it stays as the script left it: UseRules::LentWent). Their own in the stack do.
+					const auto own = DropRules::Naming::Stays(event.count, event.lent);
+					logs::info("Drops: {} of the {} x {:08X} our player dropped were lent for a friend's use: taken out of the world", event.lent, event.count, event.base);
+					if (own == 0) {
+						BuryNow(ref, event.base, a_now);
+						continue;
+					}
+					ref->extraList.SetCount(static_cast<std::uint16_t>(own));
+				}
 				DropRules::ItemFacts facts;
 				facts.named = ref != nullptr;
 				facts.created = FormIds::IsRuntime(event.ref);
@@ -812,19 +831,21 @@ namespace DropSync
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
 			{
 				// Our player's drop: from our player to nobody, the reference it became named.
-				if (!a_event || a_event->oldContainer != PLAYER_REF || a_event->newContainer != 0 || a_event->itemCount <= 0 || a_event->baseObj == 0) {
+				if (!a_event || a_event->oldContainer != PLAYER_REF || a_event->newContainer != 0 || a_event->itemCount <= 0 || a_event->baseObj == 0 || WorldObjects::TakingBack()) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				const auto ref = a_event->reference.get();
 				// Our player's own drop (a drop menu open, or the dev channel's call), else a script's.
 				const bool      byPlayer = devDropping.exchange(false) || DropMenuOpen();
+				const auto      left = WorldObjects::LeftByUs(a_event->baseObj, static_cast<std::uint32_t>(a_event->itemCount), byPlayer);
 				std::lock_guard guard{ queueLock };
 				if (dropQueue.size() < MAX_QUEUED) {
 					dropQueue.push_back({ .ref = ref ? ref->GetFormID() : 0,
 						.handle = a_event->reference,
 						.base = a_event->baseObj,
 						.count = static_cast<std::uint32_t>(a_event->itemCount),
-						.byPlayer = byPlayer });
+						.byPlayer = byPlayer,
+						.lent = byPlayer ? left.lent : 0 });
 				} else {
 					++queueDropped;
 				}
@@ -1002,7 +1023,7 @@ namespace DropSync
 	void Idle()
 	{
 		std::lock_guard guard{ stateLock };
-		TendGraveyard(Clock::now());
+		TendGraveyard(Clock::now(), false);
 		TendReturns();  // before a new welcome's record goes: it says these are back
 	}
 
@@ -1115,6 +1136,16 @@ namespace DropSync
 		std::lock_guard guard{ stateLock };
 		savedOut.clear();
 		std::size_t taken = 0;
+		// A lent item dropped by hand and not taken out of the world yet goes now (TendPending: buried, and named below with the rest):
+		// the save would keep a copy of what the friend still has.
+		bool lentQueued = false;
+		{
+			std::lock_guard queueGuard{ queueLock };
+			lentQueued = std::ranges::any_of(dropQueue, [](const DropEvent& a_event) { return a_event.lent != 0; });
+		}
+		if (naming.SaveHoldsLent(lentQueued)) {
+			TendPending(Clock::now(), true);
+		}
 		// Our takes not finished yet are finished now (DropRules::JudgeTakeAtSave): a grant left to the next frame had
 		// the save hold the item (picked up, or the copy lying unblocked) with a record lacking the take, so a load of it
 		// laid the item down in the session again while the save still had it. The pick-up is the engine's activation
@@ -1146,7 +1177,7 @@ namespace DropSync
 		}
 		// Each is disabled now, so none is in the world the save is made of; deleted later (Retire.h), and named in the
 		// co-save so a load of this save removes any it kept.
-		TendGraveyard(Clock::now());
+		TendGraveyard(Clock::now(), true);
 		for (const auto& out : graveyard) {
 			savedOut.emplace_back(out.id, out.base);
 		}

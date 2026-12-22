@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <map>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -475,14 +477,14 @@ TEST("server: an ask past its budget is owed and answered once there is room, ne
 	REQUIRE(f.fake->Settle());
 	auto packets = f.fake->Take(1);
 	auto done = CaughtUpsIn(packets);
-	CHECK(done.size() >= 4);
+	REQUIRE(done.size() >= 4);
 	// The newest one owed is answered once the budget has room; the ones it replaced never are.
 	if (done.empty() || done.back().ask != newest) {
 		auto later = f.fake->TakeThrough(1, Type(MT::kLootCaughtUp));
 		packets.insert(packets.end(), later.begin(), later.end());
 		done = CaughtUpsIn(packets);
 	}
-	CHECK(done.size() == 5);
+	REQUIRE(done.size() == 5);
 	REQUIRE(!done.empty());
 	CHECK(done.back().ask == newest);
 	for (const auto& end : done) {
@@ -559,6 +561,147 @@ TEST("loot scope: every container and every dead actor's body shares its plain i
 	CHECK(Of(Holder{ .kind = HolderKind::kContainer, .storage = true }, GOLD, false) == Scope::kShared);
 	// The holder decides first: a living actor's key is the living actor's.
 	CHECK(Of(LIVING, Item{ .kind = ItemKind::kKey }, false) == Scope::kLiving);
+}
+
+// ---- what is taken from a player and given back -------------------------------------------------------------------------
+
+namespace
+{
+	constexpr std::uint32_t GOLD_ID = 0xF, SWORD_ID = 0x12EB7, ARMOR_ID = 0x12E49, ARROWS_ID = 0x1397D;
+
+	// A stack a player carries: plain, or with its own extras (tempered or enchanted by a player).
+	using Carried = std::map<std::pair<std::uint32_t, bool>, std::int64_t>;
+
+	const Carried ANNA{ { { GOLD_ID, false }, 500 }, { { SWORD_ID, false }, 1 }, { { ARROWS_ID, false }, 40 }, { { SWORD_ID, true }, 1 } };
+	const Carried BEN{ { { GOLD_ID, false }, 120 }, { { SWORD_ID, false }, 2 }, { { ARMOR_ID, false }, 1 }, { { ARMOR_ID, true }, 1 } };
+
+	// One game: its player, its own copy of one container, and what LootSync does with a move by the real rules: a script
+	// or the engine moves everything, each stack is judged as our player's move and reported if it is the session's.
+	struct StashGame
+	{
+		std::uint32_t                         id;
+		std::uint32_t                         chest;
+		const std::unordered_set<std::uint32_t>& jails;
+		Carried                               carried, held;
+		LootRules::TakenBook                  taken;
+
+		Holder Facts() const { return { .kind = HolderKind::kContainer, .stash = LootRules::IsStash(chest, jails) }; }
+
+		std::vector<LootEntry> MoveAll(Carried& a_from, Carried& a_to, bool a_take)
+		{
+			std::vector<LootEntry> said;
+			for (const auto& [item, n] : a_from) {
+				a_to[item] += n;
+				if (n > 0 && Of(Facts(), Item{ .kind = ItemKind::kWeapon, .instance = item.second }, false) == Scope::kShared) {
+					said.push_back(a_take ? Take(chest, item.first, static_cast<std::uint32_t>(n)) : ::Put(chest, item.first, static_cast<std::uint32_t>(n)));
+				}
+			}
+			a_from.clear();
+			if (a_take && !said.empty()) {
+				said.push_back(Emptied(chest, 1000));
+			}
+			return said;
+		}
+		std::vector<LootEntry> Stripped() { return MoveAll(carried, held, false); }
+		std::vector<LootEntry> GivenBack() { return MoveAll(held, carried, true); }
+
+		void Hear(const std::vector<LootEntry>& a_moves, std::uint32_t a_player)
+		{
+			for (const auto& m : a_moves) {
+				const bool marker = m.kind == LootEntry::kEmptied;
+				if (Judge(true, Facts(), Item{ .kind = ItemKind::kWeapon }, marker).verdict != Verdict::kMake) {
+					continue;
+				}
+				auto& here = held[{ m.itemId, false }];
+				if (m.kind == LootEntry::kPut) {
+					here += m.count;
+					taken.Put(chest, m.itemId, m.count, 1);
+				} else if (m.kind == LootEntry::kTake) {
+					here -= LootRules::TakeHere(m.count, here);
+					taken.Took(chest, m.itemId, a_player != id);
+				} else {
+					for (const auto& [item, keep] : taken.Emptied(chest, m.count, [](std::uint32_t) { return 0u; })) {
+						auto& left = held[{ item, false }];
+						left -= LootRules::EmptyHere(left, keep);
+					}
+				}
+			}
+		}
+	};
+
+	constexpr std::uint32_t JAIL_CHEST = 0x267E8, EVIDENCE_CHEST = 0x9DC64;
+	const std::unordered_set<std::uint32_t> JAILS{ JAIL_CHEST, EVIDENCE_CHEST };
+
+	std::vector<std::uint32_t> StashChests()
+	{
+		std::vector<std::uint32_t> out(LootRules::STASHES.begin(), LootRules::STASHES.end());
+		out.insert(out.end(), JAILS.begin(), JAILS.end());
+		return out;
+	}
+}
+
+TEST("loot stash: both players' things are taken and both get all of theirs back, whichever game is first")
+{
+	for (const auto chest : StashChests()) {
+		for (const bool annaBackFirst : { true, false }) {
+			for (const bool annaTakenFirst : { true, false }) {
+				StashGame anna{ 1, chest, JAILS, ANNA, {}, {} };
+				StashGame ben{ 2, chest, JAILS, BEN, {}, {} };
+				auto&     in1 = annaTakenFirst ? anna : ben;
+				auto&     in2 = annaTakenFirst ? ben : anna;
+				in2.Hear(in1.Stripped(), in1.id);
+				in1.Hear(in2.Stripped(), in2.id);
+				CHECK(anna.carried.empty());
+				CHECK(ben.carried.empty());
+				auto& out1 = annaBackFirst ? anna : ben;
+				auto& out2 = annaBackFirst ? ben : anna;
+				out2.Hear(out1.GivenBack(), out1.id);  // the other game hears it before its own gives theirs back
+				out1.Hear(out2.GivenBack(), out2.id);
+				CHECK(anna.carried == ANNA);  // gold, plain gear, and what a player tempered or enchanted: the same counts
+				CHECK(ben.carried == BEN);
+			}
+		}
+	}
+}
+
+TEST("loot stash: a friend who leaves while their things are kept finds them all when they come back for them")
+{
+	for (const auto chest : StashChests()) {
+		StashGame anna{ 1, chest, JAILS, ANNA, {}, {} };
+		StashGame ben{ 2, chest, JAILS, BEN, {}, {} };
+		ben.Hear(anna.Stripped(), anna.id);
+		(void)ben.Stripped();  // sent as he leaves: nobody hears it, and he hears nothing more
+		(void)anna.GivenBack();
+		CHECK(anna.carried == ANNA);
+		(void)ben.GivenBack();
+		CHECK(ben.carried == BEN);
+	}
+	// and one player taken alone, the other a free friend whose own copy hears of it
+	StashGame anna{ 1, JAIL_CHEST, JAILS, ANNA, {}, {} };
+	StashGame ben{ 2, JAIL_CHEST, JAILS, BEN, {}, {} };
+	ben.Hear(anna.Stripped(), anna.id);
+	CHECK(ben.held.empty());  // nothing of hers for him to take
+	ben.Hear(anna.GivenBack(), anna.id);
+	CHECK(anna.carried == ANNA);
+	CHECK(ben.carried == BEN);
+}
+
+TEST("loot stash: the scan's containers and the jails' are each player's own, taken by hand too; any other container is not")
+{
+	const std::unordered_set<std::uint32_t> none;
+	for (const std::uint32_t ref : { 0x000D0754u, 0x000539EFu, 0x00039CF1u, 0x0002AC73u }) {  // the Augur's, Delphine's, the embassy's, Sheogorath's
+		CHECK(LootRules::IsStash(ref, none));
+	}
+	CHECK(LootRules::IsStash(JAIL_CHEST, JAILS));
+	CHECK(!LootRules::IsStash(JAIL_CHEST, none));  // known only by the crime data
+	CHECK(!LootRules::IsStash(0x000D9A2C, JAILS));
+	CHECK(!LootRules::IsStash(0, JAILS));
+	const Holder stash{ .kind = HolderKind::kContainer, .stash = true };
+	CHECK(Of(stash, GOLD, false) == Scope::kStash);
+	CHECK(LootRules::HolderScope(stash, false) == Scope::kStash);  // never said empty
+	CHECK(Judge(true, stash, GOLD, false).verdict == Verdict::kSkip);
+	CHECK(Judge(true, stash, Item{}, true).verdict == Verdict::kSkip);
+	CHECK(Judge(false, stash, GOLD, false).verdict == Verdict::kSkip);  // not kept waiting for its place to load
 }
 
 TEST("loot scope: keys, books, quest items, instances and runtime forms stay each player's own")
@@ -992,7 +1135,7 @@ TEST("loot: a friend's spawn's copy placed again is given every move at it again
 	CHECK(book.Add(at(2, LootEntry::kPut, 3), 0));
 	CHECK(book.Sync(key, 0xFF000D7Au).size() == 1u);
 	const auto again = book.Sync(key, 0xFF000D90u);
-	CHECK(again.size() == 3u);
+	REQUIRE(again.size() == 3u);
 	CHECK(again[0].number == 1u && again[1].kind == LootEntry::kTake && again[2].number == 2u);
 	CHECK(book.placedAgain == 1u);
 	CHECK(book.Sync(key, 0xFF000D90u).empty());

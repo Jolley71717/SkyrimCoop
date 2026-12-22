@@ -420,10 +420,10 @@ peace_foe() {
 step_peace() {
 	local g
 	for g in host vm; do still $g; done
-	for g in vm host; do peace_state "$g"; done
-	for g in vm host; do peace_fire "$g"; done
-	for g in vm host; do peace_creature "$g"; done
-	peace_foe host
+	for g in vm host; do leg peace_state "$g"; done
+	for g in vm host; do leg peace_fire "$g"; done
+	for g in vm host; do leg peace_creature "$g"; done
+	leg peace_foe host
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------

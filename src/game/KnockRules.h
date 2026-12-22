@@ -31,9 +31,10 @@
 //   (or stands again) it is said up, with where it rests.
 // - Played: a friend's down, due when the actor that shows it here is drawn at that moment (Inbox), knocks that actor
 //   when Judge says so: a push by the engine's own knock from just behind its launch, as hard as this game's own
-//   replays say that speed needs (Scale, learnt from them); a paralysis by its Paralysis value. While it is knocked it is
+//   replays say that speed needs (Scale, learnt from them); a paralysis as the engine's effect does one: its Paralysis
+//   value and the paralysis knock together, both undone together (Knocks.cpp). While it is knocked it is
 //   held: not placed by the update hooks, its walk not told, the engine's own update run (HoldStep). Lying while its
-//   friend's or runner's actor is still down, it is kept down by the same value (WantKeptDown), taken back at the up.
+//   friend's or runner's actor is still down, it is kept down by the same (WantKeptDown), undone at the up.
 // - Asked: a knock this game gives a copy of an NPC another game runs (our player's explosion, Unrelenting Force, a
 //   paralysis no effect of our player's gave it: a trap's, a hazard's, a fall here) is held as above and asked of the NPC's runner, which knocks its
 //   NPC the same way unless it is dead, busy or far (a push also unless it is down already) (JudgeAsk), and then says it
@@ -44,8 +45,8 @@
 // - Let go while down: an actor a hold lets go of while it is not standing (given up), or standing because its knock
 //   never took, is not this world's knock (Quiet): no native hold and no ask until it has stood again (a late take
 //   within LATE_TAKE is the knock that was played).
-// The engine's details (whether its knock moves the reference with the ragdoll, how fast a magnitude throws, whether a
-// Paralysis value alone keeps an actor down) are the rig's to confirm: the counts say each.
+// The engine's details (whether its knock moves the reference with the ragdoll, how fast a magnitude throws) are the
+// rig's to confirm: the counts say each.
 namespace KnockRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -57,7 +58,6 @@ namespace KnockRules
 	inline constexpr auto  STAND_GRACE = 300ms;  // a held actor standing again this long is let go
 	inline constexpr auto  UP_WAIT = 8s;         // ... and one still down this long after its friend's up
 	inline constexpr auto  MAX_DOWN = 40s;       // ... and one with no up this long after its down (a paralysis lasts 30 s at most)
-	inline constexpr auto  PARALYZE_CALL = 250ms;  // a paralysis by value not down by then gets the engine's paralysis knock
 	inline constexpr float REACH = 1500.0f;      // u: the actor shown here is this near where the knock began
 	inline constexpr float BEHIND = 100.0f;      // u: the knock comes from this far behind the launch
 	inline constexpr float MIN_SPEED = 30.0f;    // u/s: a slower launch is a fall in place

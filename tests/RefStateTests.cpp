@@ -688,7 +688,7 @@ TEST("server: a report that changes nothing goes back to its reporter alone")
 	const auto toA = RefStatesIn(f.fake->TakeThrough(1, Type(MT::kRemoteRefState)));
 	const auto atA = RefStatesIn(f.fake->TakeThrough(1, Type(MT::kRemoteRefState)));
 	CHECK(toA.size() == 1);
-	CHECK(atA.size() == 1);
+	REQUIRE(atA.size() == 1);
 	CHECK(atA[0].refId == 0x41);  // A never heard B's same word
 	auto toB = RefStatesIn(f.fake->TakeThrough(2, Type(MT::kRemoteRefState)));
 	REQUIRE(toB.size() == 1);

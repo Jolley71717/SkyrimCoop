@@ -371,10 +371,10 @@ stagger_block_way() {
 
 # stagger_ways <mover> <watcher>: every leg one way
 stagger_ways() {
-	stagger_copy_way "$1" "$2"
-	stagger_run_way "$1" "$2"
-	stagger_player_way "$1" "$2"
-	stagger_block_way "$1" "$2"
+	leg -p "$2" "$1" stagger_copy_way "$1" "$2"
+	leg -p "$1" "$2" stagger_run_way "$1" "$2"
+	leg -p "$1" "$2" stagger_player_way "$1" "$2"
+	leg -p "$1" "$2" stagger_block_way "$1" "$2"
 }
 
 step_stagger() {
@@ -469,6 +469,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					else echo 'npcs=2 | 0001A67C local=0001A67C owner=2 role=run kind=human at=(100,200,0) dead=0 child=0 | 0001B111 local=0001B111 owner=1 role=copy kind=human at=(151,200,0) dead=0 child=0 runner=1 mode=mirror'; fi ;;
 				"npcs 0001"*) fs_one "$g" "$2" ;;
 				npcs) echo "npcs run=1 copies=1" ;;
+				standins) echo "standins n=1 | player $([ "$g" = host ] && echo 2 || echo 1) standin=FF000801 placed=1 dressed=1 at=(100,200,0) heading=1.500 target=(100,200,0) speed=0" ;;
 				reactions) echo "active=1 ours: sent=$(fs_get "$g.sent") byKind=$( [ "$(fs_get "$g.sent")" = 0 ] && echo none || echo "stagger:$(fs_get "$g.sent")") judgedOurs=$(fs_get "$g.judged") notOurs=0 notCopies=$(fs_get "$g.notCopies") heardDropped=0 dropped=0 waiting=0 touching=1 playedHere=$(fs_get "$g.playedHere") echoesSkipped=$(fs_get "$g.echoes") | theirs: in=$(fs_get "$g.played") played=$( [ "$(fs_get "$g.played")" = 0 ] && echo none || echo "stagger:$(fs_get "$g.played")") refused=0 tooSoon=0 notReactions=0 notRun=0 notHere=0 busy=0" ;;
 				actions) echo "actions hooked=1 recording=1 heard=$(fs_get "$g.heard") byKind=none sent=0 dropped=0 waiting=0 notOurs=0 last=$(fs_get "$g.last") seen=none staminaSpent=0.0 magickaSpent=0.0 right=$(fs_get "$g.right") left=$(fs_get "$g.left") ammo=00000000 voice=00000000 unnamed=0 bound=0 hp=100.0/100.0 | magicHooks character=1 player=1 | player 1 standin=FF000801 played=0 byKind=none refused=0 refusedKinds=none drawn=0" ;;
 				"actions equip right "*) fs_set "$g.right" "$4"; echo equipped ;;
