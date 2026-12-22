@@ -448,6 +448,14 @@ void Server::Run()
 			}
 		}
 	};
+	// A spawn's end: its spawner's game deleted it, or its maker says it is gone from its world. Everything kept under its
+	// key goes, in every book, for the key may be the spawner's next spawn's: the engine gives its run-time form ids out
+	// again. A book kept by NPC keys is cleared here. (Let go of, it only unloaded there: what is kept of it stays.)
+	const auto endNpc = [&](const Protocol::NpcKey& a_key) {
+		npcGear.erase(a_key);
+		fates.Gone(a_key);
+		made.Erase(a_key);
+	};
 	// The same for loose objects' rests (as many as one message holds: Protocol::ObjectRestsFit, by count and parts);
 	// sender 0 is the session's word.
 	const auto sendObjectRests = [&](const PeerKey* a_to, const PeerKey* a_except, const std::vector<Protocol::ObjectRest>& a_rests, bool a_full, std::uint32_t a_sender = 0) {
@@ -1510,9 +1518,7 @@ void Server::Run()
 						if (changes.gone.size() < Protocol::MAX_NPC_CLAIMS) {
 							changes.gone.push_back(claim.key);
 						}
-						npcGear.erase(claim.key);
-						fates.Gone(claim.key);
-						made.Erase(claim.key);
+						endNpc(claim.key);
 						break;
 					case NpcBook::Outcome::kRefused:
 						refused.owners.push_back({ claim.key, npcs.Owner(claim.key) });
@@ -1567,6 +1573,9 @@ void Server::Run()
 						// gone from its maker's world: the others' copies go with it (passed on), nothing to answer
 						if (made.Gone(a_peer.playerId, said)) {
 							shared.mades.push_back(said);
+						}
+						if (said.key.IsSpawn() && said.key.spawner == a_peer.playerId) {
+							endNpc(said.key);
 						}
 						continue;
 					}

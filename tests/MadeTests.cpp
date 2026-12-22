@@ -562,3 +562,45 @@ TEST("made server: two of one alias shared apart that come near: the later's mak
 	CHECK(earlier.owners[0].owners == std::vector<Protocol::NpcOwner>({ { bos.key, 0 } }));
 	CHECK(f.LoggedSoon("stands as the twin of player 1's FF000801"));
 }
+
+// The key of a made NPC that is gone may be its maker's next one's: nothing kept of the old one is the new one's.
+namespace
+{
+	// Ada's made NPC, shared with Bo; what is to be known of it; it is gone, and another is made under its id.
+	template <class Between>
+	void MadeAgain(Fixture& a_f, const NpcMade& a_made, Between&& a_between)
+	{
+		a_f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { a_made } }));
+		(void)a_f.fake->Settle();
+		a_between();
+		(void)a_f.fake->Settle();
+		MadeSource gone = a_made.source;
+		gone.flags = static_cast<std::uint8_t>(gone.flags | Protocol::kMadeGone);
+		a_f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { NpcMade{ a_made.key, gone } } }));
+		a_f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { a_made.key, Protocol::ClaimWhy::kRelease } } }));
+		(void)a_f.fake->Settle();
+		a_f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { a_made } }));
+		(void)a_f.fake->Settle();
+	}
+}
+
+TEST("made server: a made NPC under the id of one that died and is gone is alive: its own death is told")
+{
+	Fixture f;
+	AllIn(f, 2);
+	const auto bandit = Made(0xFF000801, 1, Placed(LVL_BANDIT, Protocol::BODY_PERSON, 0.0f));
+	const auto died = Protocol::Encode(Protocol::NpcDeaths{ .deaths = { Protocol::NpcDeath{ .key = bandit.key } } });
+	MadeAgain(f, bandit, [&] { f.fake->Deliver(1, died); });
+	std::size_t told = 0;
+	for (const auto& packet : f.fake->Take(2)) {
+		told += Protocol::PeekType(packet) == Protocol::PeekType(Protocol::Encode(Protocol::NpcDeaths{ .runner = 1, .deaths = { Protocol::NpcDeath{ .key = bandit.key } } })) ? 1 : 0;
+	}
+	REQUIRE(told == 1u);  // the first one's
+	f.fake->Deliver(1, died);
+	REQUIRE(f.fake->Settle());
+	told = 0;
+	for (const auto& packet : f.fake->Take(2)) {
+		told += Protocol::PeekType(packet) == Protocol::PeekType(died) ? 1 : 0;
+	}
+	CHECK(told == 1u);  // and the second one's
+}
