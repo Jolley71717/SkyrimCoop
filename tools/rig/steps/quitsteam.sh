@@ -26,7 +26,7 @@ _qs_md5() { md5sum < "$1" 2>/dev/null | cut -c1-32; }
 # qs_ini_on: minidumps on for the next start of the host's game. The copy first, then the marker, then the change.
 qs_ini_on() {
 	local f="$HOST_GAME/$QS_INI" k=$QS_KEEP new
-	[ ! -e "$k/marker" ] || return 1   # an earlier run's file is still to be put back: not copied over
+	[ -n "$STAGE" ] && [ ! -e "$k/marker" ] || return 1   # an earlier run's file is still to be put back: not copied over
 	if [ -e "$f" ] && grep -qiE '^[[:space:]]*WriteMinidumps[[:space:]]*=[[:space:]]*1' "$f"; then return 0; fi
 	if [ -e "$f" ] && grep -qiE '^[[:space:]]*\[Debug\]' "$f"; then return 1; fi   # somebody's own: not mixed with ours
 	rm -rf "$k"; mkdir -p "$k" || return 1
@@ -56,7 +56,7 @@ _qs_ini_back() {
 			cp -p "$k/kept" "$f" && [ "$(_qs_md5 "$f")" = "$(_qs_md5 "$k/kept")" ] || { echo "it could not be written; the copy from before is $k/kept"; return 1; }
 		fi
 	else echo "its copy is missing in $k"; return 1; fi
-	rm -rf "$k"
+	rm -f "$k/marker" && rm -rf "$k"   # the marker first: without its copy it would stop the next run
 }
 # quitsteam_restore: at the step's end, or at the end of a run stopped inside it
 quitsteam_restore() {
@@ -70,7 +70,7 @@ quitsteam_heal() {
 	local why
 	[ -e "$QS_KEEP/marker" ] || return 0
 	if why=$(_qs_ini_back); then healed "host: SKSE.ini put back" "a run was killed inside the quit step"
-	else _rig_stop "SKSE.ini left changed" "a run was killed inside the quit step: $why"; fi
+	else _rig_stop "SKSE.ini left changed" "a run was killed inside the quit step: $why. Look at $HOST_GAME/$QS_INI, make it what it should be, then remove $QS_KEEP"; fi
 }
 
 # qs_pid <who>: the process of that machine's game, by the developer channel's port
@@ -81,7 +81,7 @@ qs_pid() {
 # qs_wait <who> <file> <process id>: in the background: holds the process and writes "on" (or "none"), then "exit=<code>"
 # (Windows tells a process' exit code only to one that held it). sed -u: "on" must be read while it still runs.
 qs_wait() {
-	local c="\$p = Get-Process -Id $3 -ErrorAction SilentlyContinue; if (\$p) { [void]\$p.Handle; 'on'; if (\$p.WaitForExit($(((QS_LISTEN + QS_ENDS + 40) * 1000)))) { 'exit=' + \$p.ExitCode } else { 'still runs' } } else { 'none' }"
+	local c="\$p = Get-Process -Id $3 -ErrorAction SilentlyContinue; if (\$p -and \$p.Handle) { 'on'; if (\$p.WaitForExit($(((QS_LISTEN + QS_ENDS + 40) * 1000)))) { 'exit=' + \$p.ExitCode } else { 'still runs' } } else { 'none' }"
 	if [ "$1" = host ]; then powershell -NoProfile -Command "$c" 2>/dev/null
 	else ssh -i "$VM_KEY" -o LogLevel=ERROR -o ConnectTimeout=20 -o BatchMode=yes "$VM_SSH" "$c" 2>/dev/null; fi | sed -u 's/\r$//' > "$2"
 }
@@ -104,22 +104,39 @@ qs_hold() {
 	QS_PID=$(qs_pid "$1"); : > "$2"
 	is_num "$QS_PID" || { echo "no game listens on its port $DEV_PORT" > "$2"; return 1; }
 	qs_wait "$1" "$2" "$QS_PID" & QS_JOB=$!
-	wait_until 20 _qs_on "$2" && grep -q '^on' "$2"
+	wait_until 20 _qs_on "$2" && grep -q '^on' "$2" || return 1
+	pass "$1: its game's process is held, for its exit code" "process $QS_PID"
 }
-# qs_ended_well <who> <label> <file> <crash list from before>: exit code 0 and no new crash log
+# qs_up <who> <process id>: up, gone, or nothing when the machine gives no answer
+qs_up() {
+	local c="if (Get-Process -Id $2 -ErrorAction SilentlyContinue) { 'up' } else { 'gone' }"
+	if [ "$1" = host ]; then powershell -NoProfile -Command "$c" 2>/dev/null | tr -d '\r'; else vmssh "$c"; fi
+}
+# qs_end <who> <file>: how the held process ended: its exit code, "runs", or "unread" (the hold was lost, over ssh say)
+qs_end() {
+	local x; x=$(sed -n 's/^exit=//p' "$2")
+	if [ -n "$x" ]; then echo "$x"
+	elif grep -q '^still' "$2" || [ "$(qs_up "$1" "$QS_PID")" = up ]; then echo runs
+	else echo unread; fi
+}
+# qs_ended_well <who> <label> <qs_end's word> <crash list from before>: exit code 0 and no new crash log
 qs_ended_well() {
-	local w=$1 what=$2 f=$3 before=$4 list
-	expect_eq "$w: its process ended with exit code 0 ($what)" "$(grep -E '^exit=|^still' "$f" | sed 's/^exit=//')" 0
+	local w=$1 what=$2 end=$3 before=$4 list
+	case "$end" in
+	runs) fail "$w: its process ended with exit code 0 ($what)" "it still runs $QS_ENDS s after" ;;
+	unread) rig_fault state "$w: its process ended with exit code 0 ($what)" "its exit code was not read: the hold on it was lost" ;;
+	*) expect_eq "$w: its process ended with exit code 0 ($what)" "$end" 0 ;;
+	esac
 	if ! _crash_list "$w" > "$before.now"; then rig_fault state "$w: no new crash log ($what)" "its crash logs could not be listed"; return; fi
 	list=$(_crash_new "$before" "$before.now" | grep -E '^crash-[0-9-]+\.log$' | tr '\n' ' ')
 	if [ -n "$list" ]; then fail "$w: no new crash log ($what)" "$list"
-	elif ! grep -q '^exit=' "$f"; then rig_fault state "$w: no new crash log ($what)" "not judged: its process still runs"
+	elif [ "$end" = runs ]; then rig_fault state "$w: no new crash log ($what)" "not judged: its process still runs"
 	else pass "$w: no new crash log ($what)" "$([ "$w" = vm ] && echo "SKSE's minidumps are not on there: a crash with exit code 0 and no crash log would not be seen")"; fi
 }
 
 # qs_go <qqq|window> <what a check calls it>
 qs_go() {
-	local how=$1 what=$2 f="$A_OUT/quitsteam-$1.txt" c="$A_OUT/quitsteam-$1-crashes" r t0 t1="" vline n h0 h1 s="" said skse
+	local how=$1 what=$2 f="$A_OUT/quitsteam-$1.txt" c="$A_OUT/quitsteam-$1-crashes" r t0 t1="" vline n h0 h1 s="" said skse end
 	section "quitsteam: the host quits while it hosts through Steam ($what)"
 	game_again host "its quit ($what)" || return 1
 	qs_skse | grep -q 'minidumps enabled' || { rig_setup state "host: SKSE's minidumps are on" "skse64.log does not say so: a crash at the quit might not be told"; return 1; }
@@ -141,9 +158,9 @@ qs_go() {
 		[ "$(field welcomed "$s")" = 0 ] && { t1=$(qs_now); break; }
 		sleep 0.3
 	done
-	wait_until "$QS_ENDS" _qs_ended "$f"
+	wait_until "$QS_ENDS" _qs_ended "$f"; end=$(qs_end host "$f")
 	h1=$(log_count host 'Session: ended, the game quits')
-	if [ -z "$t1" ] && [ -n "$s" ] && ! grep -q '^exit=' "$f" && [ "$h1" = "$h0" ]; then
+	if [ -z "$t1" ] && [ -n "$s" ] && [ "$end" = runs ] && [ "$h1" = "$h0" ]; then
 		rig_setup input "host: its game is asked to end ($what)" "it did not take it: it still runs, its log says nothing of an end, and the VM is still in"; return 1
 	fi
 
@@ -169,9 +186,9 @@ qs_go() {
 	else expect_eq "vm: it is out of any session ($what)" "$(field role "$s")" none; fi
 
 	# the host's side
-	qs_ended_well host "$what" "$f" "$c"
+	qs_ended_well host "$what" "$end" "$c"
 	skse=$(qs_skse)
-	if ! grep -q '^exit=' "$f"; then rig_fault state "host: SKSE wrote of no crash ($what)" "not judged: its process still runs"
+	if [ "$end" = runs ]; then rig_fault state "host: SKSE wrote of no crash ($what)" "not judged: its process still runs"
 	elif ! grep -q 'minidumps enabled' <<<"$skse"; then rig_fault state "host: SKSE wrote of no crash ($what)" "its log was not read"
 	elif grep -q 'has crashed' <<<"$skse"; then fail "host: SKSE wrote of no crash ($what)" "$(grep -m1 'has crashed' <<<"$skse" | cut -c1-80)"
 	else pass "host: SKSE wrote of no crash ($what)" "its minidumps were on"; fi
@@ -190,7 +207,7 @@ qs_vm() {
 	r=$(qs_quit vm qqq "$QS_PID") || { rig_setup input "vm: its game is asked to end ($what)" "$r"; return 1; }
 	wait_until "$QS_ENDS" _qs_ended "$f"
 	sleep 3
-	qs_ended_well vm "$what" "$f" "$A_OUT/quitsteam-vm-crashes"
+	qs_ended_well vm "$what" "$(qs_end vm "$f")" "$A_OUT/quitsteam-vm-crashes"
 }
 
 step_quitsteam() {
@@ -212,6 +229,7 @@ step_quitsteam() {
 if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	: "${VM_SSH:=selftest-no-vm}"; export SKYRIMCOOP_STAGE; SKYRIMCOOP_STAGE=$(mktemp -d)
 	RIG=$(cd "$(dirname "$0")/.." && pwd); . "$RIG/steps.sh"; . "$RIG/crashlib.sh"
+	QS_KEEP="$STAGE/quitsteam-ini"   # run by itself, this file was read before env.sh named STAGE
 	bad=0; d=$(mktemp -d)
 	t() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; bad=1; fi; }
 	# the real hold, on a process of our own
@@ -230,9 +248,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	game_again() {
 		echo "$1" >> "$d/starts"; [ "$1" = host ] || return 0
 		rm -f "$d/gone"
-		{ echo "SKSE64 runtime"; [ -s "$ini" ] && grep -q 'WriteMinidumps=1' "$ini" && [ -z "$NODUMP" ] && echo "minidumps enabled"; } > "$HOST_SKSE/skse64.log"
+		{ echo "SKSE64 runtime"; [ -s "$ini" ] && grep -q 'WriteMinidumps=1' "$ini" && [ -z "$NODUMP" ] && echo "minidumps enabled"; true; } > "$HOST_SKSE/skse64.log"
 	}
-	session_up() { echo in > "$d/vm"; }; placed() { :; }; in_world() { :; }
+	session_up() { echo in > "$d/vm"; }; placed() { :; }; qs_up() { echo "$UP"; }
+	in_world() { [ -z "$CUT" ] || _rig_stop cut "the self-test stops the run here"; }   # called in the step's own shell, SKSE.ini changed
 	log_delta_file() { echo "$d/$1.log"; }; log_count() { grep -cE -- "$2" "$d/$1.log"; }
 	qs_now() { local n; n=$(cat "$d/ms"); echo $((n + STEP)) > "$d/ms"; echo "$n"; }
 	qs_pid() { echo 4711; }; qs_racemenu() { echo "$RM"; }; vmssh() { echo "$VMPS"; }
@@ -240,7 +259,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	qs_wait() {
 		local n code=$CODE; [ "$1" = vm ] && code=$VMCODE
 		echo on > "$2"; for n in $(seq 1 40); do [ -e "$d/gone" ] && break; command sleep 0.05; done
-		[ "$code" = runs ] || echo "exit=$code" >> "$2"
+		[ "$code" = runs ] || [ "$code" = lost ] || echo "exit=$code" >> "$2"
 	}
 	dc() {
 		case "$1 $2" in
@@ -252,11 +271,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		esac
 	}
 	ends() {   # the host's game ends, as the case has it
-		[ -n "$CUT" ] && _rig_stop cut "the self-test stops the run here" >> "$d/stop.txt"
 		[ -n "$DULL" ] && return
 		[ -n "$CRASH" ] && echo "Skyrim has crashed. A minidump" >> "$HOST_SKSE/skse64.log"
 		[ -n "$LOGGED" ] && echo "crash-2026-12-22-01-00-0$(wc -l < "$d/crashes-host" | tr -d ' ').log" >> "$d/crashes-host"
 		[ -n "$SILENT" ] || echo "[x] Session: ended, the game quits$LONG" >> "$d/host.log"
+		[ -z "$DEAF" ] || echo "[x] some other line" >> "$d/vm.log"
 		[ -n "$DEAF$MUTE" ] || { echo out > "$d/vm"; echo "[x] SteamClient: host closed the connection" >> "$d/vm.log"; }
 		[ -n "$TRIES" ] && echo "[x] Session: trying to get back in every 5 s, for 5 min" >> "$d/vm.log"
 		: > "$d/gone"
@@ -264,13 +283,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	eval "real_$(declare -f qs_quit)"
 	qs_quit() { [ "$1 $2" = "host window" ] && { ends; return 0; }; real_qs_quit "$@"; }
 	a_on_stop() { [ -n "$NOBACK" ] || quitsteam_restore; }
-	k=0
+	A_RESULTS=$d/results.tsv   # for the restore and the heal called outside a run
 	run() {   # run <settings...>: one run with them
-		NODUMP="" CODE=0 CRASH="" SILENT="" LONG="" DEAF="" TRIES="" CUT="" STEP=400 MUTE="" REFUSE="" DULL="" LOGGED="" VMCODE=0 VMCRASH="" NOLIST="" RM=yes VMPS=up NOBACK=""
+		NODUMP="" CODE=0 CRASH="" SILENT="" LONG="" DEAF="" TRIES="" CUT="" STEP=400 MUTE="" REFUSE="" DULL="" LOGGED="" VMCODE=0 VMCRASH="" NOLIST="" RM=yes VMPS=up NOBACK="" UP=gone
 		local "$@"
-		rm -f "$d/starts" "$d/gone" "$d/stop.txt"; echo 1000 > "$d/ms"; echo in > "$d/vm"
+		rm -f "$d/starts" "$d/gone"; echo 1000 > "$d/ms"; echo in > "$d/vm"
 		echo "[x] old" > "$d/host.log"; echo "[x] old" > "$d/vm.log"; echo crash-2026-12-01-00-00-00.log | tee "$d/crashes-host" > "$d/crashes-vm"
-		A_OUT=$d/run-$k-$RANDOM; mkdir -p "$A_OUT"; a_init "qs" >/dev/null; step_quitsteam 2>&1
+		A_OUT=$d/run-$RANDOM; mkdir -p "$A_OUT"; a_init "qs" >/dev/null; step_quitsteam 2>&1
 	}
 	c() { grep -cE "$1" <<<"$o"; }
 	there() { [ -e "$ini" ] && echo there || echo none; }
@@ -288,8 +307,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	o=$(run MUTE=1); t "a VM that gives no answer is the rig's" "$(c '^RIG +vm: hears that .*no answer') $(c '^(PASS|FAIL) vm: hears')" "2 0"
 	o=$(run MUTE=1 VMPS=gone); t "... but one whose game is gone fails" "$(c '^FAIL vm: hears that .*is gone')" 2
 	o=$(run REFUSE=1); t "a quit refused is a set-up fault" "$(c '^RIGFAULT host: its game is asked to end') $(c '^(PASS|FAIL) vm: hears')" "1 0"
-	o=$(run DULL=1 CODE=runs); t "a quit not taken is a set-up fault" "$(c '^RIGFAULT host: its game is asked to end .*did not take it') $(c '^(PASS|FAIL) vm: hears')" "1 0"
-	o=$(run CODE=runs); t "a host that never ends fails, and no crash is judged" "$(c '^FAIL host: its process ended') $(c '^PASS host: (no new crash|SKSE wrote)')" "2 0"
+	o=$(run DULL=1 CODE=runs UP=up); t "a quit not taken is a set-up fault" "$(c '^RIGFAULT host: its game is asked to end .*did not take it') $(c '^(PASS|FAIL) vm: hears')" "1 0"
+	o=$(run CODE=runs UP=up); t "a host that never ends fails, and no crash is judged" "$(c '^FAIL host: its process ended') $(c '^PASS host: (no new crash|SKSE wrote)')" "2 0"
 	o=$(run TRIES=1); t "a friend that tries again fails" "$(c '^FAIL vm: it does not try')" 2
 	o=$(run CRASH=1); t "a crash SKSE wrote of fails, with exit code 0 too" "$(c '^FAIL host: SKSE wrote of no crash') $(c '^FAIL')" "2 2"
 	o=$(run LOGGED=1); t "a new crash log fails, with SKSE silent and exit code 0" "$(c '^FAIL host: no new crash log') $(c '^FAIL')" "2 2"
@@ -298,10 +317,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	o=$(run "LONG= (its goodbyes took too long: not waited for)"); t "goodbyes cut short fail" "$(c '^FAIL host: ... and its goodbyes')" 2
 	o=$(run NODUMP=1); t "minidumps not on: not judged" "$(c '^FAIL') $(c '^RIGFAULT') $(c '^PASS host: SKSE wrote')" "0 1 0"
 	o=$(run VMCODE=5); t "the VM's own quit: another exit code fails" "$(c '^FAIL vm: its process ended') $(c '^FAIL')" "1 1"
+	o=$(run VMCODE=lost); t "the VM's own quit: a lost hold is the rig's, not a failure" "$(c '^RIG +vm: its process ended .*not read') $(c '^FAIL')" "1 0"
+	o=$(run VMCODE=lost UP=up); t "... but a process that is still there fails" "$(c '^FAIL vm: its process ended .*still runs') $(c '^PASS vm: no new crash')" "1 0"
 	o=$(run VMCRASH=1); t "the VM's own quit: a new crash log fails" "$(c '^FAIL vm: no new crash log') $(c '^FAIL')" "1 1"
 	o=$(run NOLIST=1); t "the VM's own quit: crash logs not listed is the rig's" "$(c '^RIGFAULT vm: its crash logs are listed') $(c '^PASS vm: no new')" "1 0"
 	o=$(run RM=no); t "RaceMenu not there is a warning" "$(c '^WARN (host|vm): RaceMenu') $(c '^FAIL')" "2 0"
-	o=$(run CUT=1); t "a run stopped inside it puts SKSE.ini back" "$(grep -c '^STOP' "$d/stop.txt") $(grep -c '^PASS host: SKSE.ini is as before' "$d/stop.txt") $(there) $(marked) $(c '^PASS vm: hears')" "1 1 none closed 0"
+	o=$(run CUT=1); t "a run stopped inside it puts SKSE.ini back" "$(c '^STOP') $(c '^PASS host: SKSE.ini is as before') $(there) $(marked) $(c '^PASS vm: hears') $(tr '\n' ' ' < "$d/starts")" "1 1 none closed 0 host "
 	printf '[Other]\r\na=1\r\n' > "$ini"; was=$(_qs_md5 "$ini")
 	o=$(run CUT=1 NOBACK=1); t "a run killed inside it leaves it changed, and says so by its marker" "$([ "$(_qs_md5 "$ini")" = "$was" ] && echo same || echo changed) $(marked)" "changed open"
 	o=$(run); t "... a step after that copies nothing over" "$([ "$(_qs_md5 "$QS_KEEP/kept" 2>/dev/null)" = "$was" ] || [ "$(_qs_md5 "$ini")" = "$was" ] && echo kept)" kept
