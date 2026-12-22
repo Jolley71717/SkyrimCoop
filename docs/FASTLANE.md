@@ -91,8 +91,14 @@ When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it st
 
 **Saves.** A lane saves only as `console save SkyrimCoopLane<name>`. It is not begun while a file of that name is there, whatever its
 ending and capitals, or while the folder cannot be looked at; at the end its save is moved into the run's folder, never deleted.
-`need newest SkyrimCoopLane<name>` goes before anything that may kill our player: that save is the newest there and the game's
-autosaves read as off in both ini files, or the lane stops before the death. From then on a load of any other save stops it.
+`need newest <save>` goes before anything that may kill our player: that save is the newest there and the game's autosaves read
+as off in both ini files, or the lane stops before the death. From then on a load of any other save stops it. A save that a death
+is to load is named `Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_000001_20260101000000_1_1`, the shape of the game's own names:
+the game reads the mark of a game with mods from the third part, and with mods loaded and no mark there it asks whether to go on
+loading and waits, our player dead behind the question. A death no line asked for stops the lane, load or no load.
+
+**A step called `setup`** shows that the lane's own scene works before anything is judged. What fails in it is printed as
+`NO SET-UP`, never as a FAIL, and the lane stops there (exit 4).
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes

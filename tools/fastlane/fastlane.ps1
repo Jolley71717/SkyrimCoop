@@ -58,6 +58,12 @@ $path = $Scenario
 if (-not (Test-Path $path)) { $path = Join-Path $laneDir "$Scenario.lane" }
 if (-not (Test-Path $path)) { Write-Host "fastlane: no scenario $Scenario (looked for $path)"; exit 2 }
 
+# A save the lane makes. One that a death is to load carries a name in the game's own shape (nine parts, the third the mark
+# of a game with mods): the reload after a death reads that mark from the name (+159BBC0), and with mods loaded and no mark it
+# asks "Do you wish to continue loading this save?" and waits (+627DE0). A console load does not ask.
+$deathSave = 'Save1_00000000_1_4C616E65_SkyrimCoopLane[A-Za-z0-9]*_000001_20260101000000_1_1'
+$laneSave = "(?:SkyrimCoopLane[A-Za-z0-9]*|$deathSave)"
+
 # ---- reading a scenario -----------------------------------------------------------------------------------------------------------------
 # Words split on blanks, '...' one word taken as it is ('' inside it is one '): tools/rig/runplan.sh's tok. A ' opens a
 # quote only at a word's start, so an apostrophe inside a word (a title's "player's") is a letter.
@@ -133,13 +139,13 @@ function Test-Line([string[]]$t) {
 		'line' { if ($n -ne 2 -or $t[1] -notin 'down', 'up') { return 'line wants down or up' } }
 		'need' {
 			if ($n -ge 3 -and $t[1] -eq 'clear' -and @($t[2..($n - 1)] | Where-Object { $_ -notmatch '^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$' }).Count -eq 0) { return '' }
-			if ($n -eq 3 -and $t[1] -eq 'newest' -and $t[2] -match '^SkyrimCoopLane\w*$') { return '' }
-			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, newest SkyrimCoopLane<name>, or clear <DX,DY> [DX,DY...]' }
+			if ($n -eq 3 -and $t[1] -eq 'newest' -and $t[2] -match "^$deathSave$") { return '' }
+			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_000001_20260101000000_1_1 (a death asks before it loads any other name), or clear <DX,DY> [DX,DY...]' }
 		}
 		{ $_ -in 'dev', 'dc' } {
 			if ($n -lt 2) { return 'dev wants a dev command' }
 			# the save holds the encounters' switches as the lane set them (lib.ps1): only one of its own name, moved aside at the end
-			if (($t[1..($n - 1)] -join ' ') -match '^(console )?(save|savegame|saveandquit)\b' -and ($t[1..($n - 1)] -join ' ') -notmatch '^console save SkyrimCoopLane\w*$') { return 'a lane saves only as console save SkyrimCoopLane<name>: moved into the run''s folder at its end' }
+			if (($t[1..($n - 1)] -join ' ') -match '^(console )?(save|savegame|saveandquit)\b' -and ($t[1..($n - 1)] -join ' ') -notmatch "^console save $laneSave$") { return 'a lane saves only as console save SkyrimCoopLane<name>: moved into the run''s folder at its end' }
 		}
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
@@ -274,6 +280,12 @@ $counts = @{ PASS = 0; FAIL = 0; SKIP = 0 }
 $fails = New-Object System.Collections.ArrayList
 $step = ''
 function Say([string]$verdict, [string]$what, [string]$why) {
+	# A step called setup only shows that the lane's own scene works: what fails there is no verdict on the mod, and ends the lane.
+	if ($verdict -eq 'FAIL' -and $step -eq 'setup' -and $gameUp) {
+		Write-Host "  NO SET-UP  $what`: $why" -ForegroundColor Red
+		if (-not $script:unsafe) { $script:unsafe = "the set-up is not there, nothing of the mod was judged: $what" }
+		return
+	}
 	$counts[$verdict]++
 	$color = @{ PASS = 'Green'; FAIL = 'Red'; SKIP = 'Yellow' }[$verdict]
 	Write-Host ("  {0,-4}  {1}{2}" -f $verdict, $what, $(if ($why) { ": $why" } else { '' })) -ForegroundColor $color
@@ -300,7 +312,7 @@ $unsafe = ''     # why no death may come now (need newest)
 $saveDir = if ($env:SKYRIMCOOP_SAVES) { $env:SKYRIMCOOP_SAVES } else { Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Skyrim Special Edition\Saves' }
 # A save is never deleted or written over: a lane that saves does not begin while a file of that name is there (.ess, .skse or
 # any other, whatever its capitals), nor when the folder cannot be looked at.
-$willSave = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc console save (SkyrimCoopLane\w*)$') { $Matches[1] } } | Select-Object -Unique)
+$willSave = @($lines | ForEach-Object { if (($_.Words -join ' ') -match "^dc console save ($laneSave)$") { $Matches[1] } } | Select-Object -Unique)
 if ($willSave.Count -and -not $NoGame) {
 	$there = ''
 	try { $there = (@(Get-ChildItem -LiteralPath $saveDir -Recurse -Force -ErrorAction Stop | Where-Object { $willSave -contains ($_.Name -split '\.')[0] }) | ForEach-Object Name) -join ', '; if ($there) { $there = "a save of the lane's own name is there already ($there): move it away first" } }
@@ -432,6 +444,7 @@ try {
 		$script:sceneRead = [Math]::Max(0, $ls.Count - 1)  # the last may be half a line: read again
 		foreach ($l in $new) {
 			if ($l -match 'Downed: no help came: our player dies' -and -not $script:killAsked) { return "our player died: $(Short-Line $l)" }
+			if ($l -match 'Death: the reload after a death' -and -not $script:killAsked) { return "our player died: $(Short-Line $l)" }
 			# a lane that killed our player itself is about dying: the load after a bleed-out is asked for too
 			if ($l -match 'Downed: no help came: our player dies \(1 kill') { $script:loadsAsked++ }
 			if ($script:onlySave -and $l -match 'Load: about to load "([^"]*)"' -and $Matches[1] -notmatch "^$($script:onlySave)(\.ess)?$") { return "the game loads another save than $($script:onlySave): $(Short-Line $l)" }
@@ -520,7 +533,7 @@ try {
 			'dc' {
 				if ($text -match '^dc (console )?(load|loadgame|qql)\b') { $loadsAsked++ }
 				if ($text -match '^dc console (player|0*14)\.kill\b') { $killAsked = $true; $loadsAsked++ }
-				if ($text -match '^dc console save (SkyrimCoopLane\w*)$' -and $ownSaves -notcontains $Matches[1]) { $ownSaves += $Matches[1] }
+				if ($text -match "^dc console save ($laneSave)$" -and $ownSaves -notcontains $Matches[1]) { $ownSaves += $Matches[1] }
 				$lastReply = Dev ($t[1..($t.Count - 1)] -join ' ')
 				Write-Host "        game> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
@@ -581,7 +594,7 @@ try {
 					if ($null -eq $hit) { Start-Sleep -Milliseconds 500 }
 				} while ($null -eq $hit -and (Get-Date) -lt $deadline)
 				if ($null -ne $hit) { $cursor[$src] = $hit + 1; Say 'PASS' (Name-Of $line "waitfor $src /$($t[2])/") (Short-Line $ls[$hit]) }
-				else { Say 'FAIL' (Name-Of $line "waitfor $src /$($t[2])/") "no such line in $($t[3]) s"; $stopped = 'what it waited for never came' }
+				else { Say 'FAIL' (Name-Of $line "waitfor $src /$($t[2])/") "no such line in $($t[3]) s"; $stopped = 'what it waited for never came'; if ($src -eq 'game' -and $gameUp) { Write-Host "        menus then: $(Dev 'boxes')" } }
 			}
 			'aim' {
 				# F4's aim (aimat, then crosshair) in Skyrim's words: `lookat <ref> aim` turns the player's view onto the

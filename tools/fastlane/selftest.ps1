@@ -707,26 +707,48 @@ wait 1
 title a lane whose player dies
 step one
 need game
-dev console save SkyrimCoopLane
-need newest SkyrimCoopLane -- safe to die
+dev console save Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1
+need newest Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1 -- safe to die
 dev console player.kill
-dev 'fake log Load: about to load "SkyrimCoopLane.ess" (our player is dead)'
+dev 'fake log Load: about to load "Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1.ess" (our player is dead)'
 expect engine 14 3d == 1 -- its own save came up
 dev console player.kill
 dev 'fake log Load: about to load "Mine.ess" (our player is dead)'
 expect engine 14 3d == 1 -- judged in another scene
 "@
 	Write-Inis 1 0
-	Test-Case 'a death that loads the lane''s save goes on; one that loads another stops it at once, exit 4' @($dies) 4 @('PASS +safe to die', 'PASS +its own save came up', 'loads another save than SkyrimCoopLane') @('judged in another scene')
+	Test-Case 'a death that loads the lane''s save goes on; one that loads another stops it at once, exit 4' @($dies) 4 @('PASS +safe to die', 'PASS +its own save came up', 'loads another save than Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1') @('judged in another scene')
 	foreach ($case in @(@('the autosaves on', 0, 0, 'bDisableAutoSave=0'), @('a save on waiting', 1, 1, 'bSaveOnWait=1'))) {
 		Write-Inis $case[1] $case[2]
 		Test-Case "$($case[0]): no death, exit 4" @($dies) 4 @('FAIL +safe to die', [regex]::Escape($case[3]), 'no death may come now') @('player\.kill', 'its own save came up')
 	}
 	Write-Inis 1 0
 	if (-not $ReadOnly) { (Get-Item (Join-Path $saveDir 'Mine.ess')).LastWriteTime = (Get-Date).AddHours(1) }
-	Test-Case 'another save is newer: no death, exit 4' @($dies) 4 @('the newest save is Mine\.ess, not SkyrimCoopLane') @('player\.kill', 'its own save came up')
+	Test-Case 'another save is newer: no death, exit 4' @($dies) 4 @('the newest save is Mine\.ess, not Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1') @('player\.kill', 'its own save came up')
 	if (-not $ReadOnly) { (Get-Item (Join-Path $saveDir 'Mine.ess')).LastWriteTime = (Get-Date).AddHours(-1); Remove-Item $inis }
 	Test-Case 'no ini to read back: no death, exit 4' @($dies) 4 @('ini files cannot be read') @('player\.kill')
+	$byName = Write-Lane 'death-name' (([IO.File]::ReadAllText($dies)) -replace 'Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1', 'SkyrimCoopLane')
+	Test-Case 'a death that is to load a save without the mods mark in its name does not read: exit 2' @($byName, '-Check') 2 @('a death asks before it loads any other name')
+	# A death nobody asked for, with no load after it (the game's own question is up): the lane stops all the same.
+	$felled = Write-Lane 'felled' @"
+title a lane whose player is killed by someone
+step one
+need game
+dev 'fake log Death: the reload after a death: the last save "Mine" is this character''s (00000000): loaded as the game does'
+expect engine 14 3d == 1 -- judged with our player dead
+"@
+	Test-Case 'our player killed by someone, no load after it: stopped, exit 4' @($felled) 4 @('our player died') @('judged with our player dead')
+	# The set-up step's failure is the lane's, never the mod's.
+	$noSetup = Write-Lane 'no-setup' @"
+title a lane whose set-up is not there
+step setup
+need game
+wait until game 'Load: about to load .Never' 1 -- the lane's own scene
+step one
+need game
+expect engine 14 3d == 1 -- judged without a set-up
+"@
+	Test-Case 'a set-up that is not there: stopped as that, no FAIL, exit 4' @($noSetup) 4 @('NO SET-UP +the lane''s own scene', 'menus then:', 'nothing of the mod was judged', 'STOPPED [0-9]+ PASS, 0 FAIL') @('judged without a set-up', '  FAIL  ')
 	$saveBad = Write-Lane 'save-bad' @"
 title a lane that saves over another name
 step one
@@ -897,7 +919,7 @@ $upright
 	Test-Case 'expect rules with no game: SKIP, nothing checked, exit 2' @($rulesPass) 2 @('SKIP', 'NOTHING CHECKED') @('  FAIL  ', '  PASS  ') $nothing
 
 	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
-			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, newest SkyrimCoopLane<name>, or clear'),
+			@('samples with no such word', 'expect samples most charState == 0', 'expect samples wants'), @('a way of one word', 'need clear 300', 'need wants game, newest Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_'),
 			@('a skip with no rule', 'expect rules 14 body skip', 'expect rules wants'), @('no table', 'expect rules 14', 'expect rules wants'))) {
 		$bad = Write-Lane 'rules-unread' "title one that does not read`nstep one`n$($case[1])"
 		Test-Case "expect rules, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @($case[2], 'does not read')
