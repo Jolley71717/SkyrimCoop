@@ -35,7 +35,8 @@ wait until bot:friend 'do healplayer 0 00012FCD' 15 -- the same way, a spell tha
 wait 1
 dev playerhits
 expect reply 'friendly=(?!$REFUSED\b)[1-9]' -- it came and was refused: the count rose
-expect engine 14 health >= 120 -- a friend harms no one: Flames of 100 took nothing (engine state)
+# The next one looks at the game, not at our refusal: with the refusal taken out the game stops the harm by itself. The count above judges.
+expect engine 14 health >= 120 -- and the game took nothing off either (not a check of our refusal)
 
 step we-heal-friend
 need game

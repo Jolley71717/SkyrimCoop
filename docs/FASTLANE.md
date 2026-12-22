@@ -126,6 +126,24 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `health` `healthMax` `dead` `combat` `target` | as named |
 | `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
+## A scene of the lane's own
+
+The game starts a random encounter (a thief, a dragon, a traveller with a quest) as the player steps into a trigger box on a
+road. `cow Tamriel -4 -6`, where many lanes stand, lies inside such a box, so every arrival there started one: one evening it
+was a thief whose talk stayed open over `heal`'s casts and who then killed our player in `weather`. All those quests hang on
+the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and mourners on `WIEventsEnabled`.
+
+- `fastlane.ps1 <lane> -GoTo 'cow Tamriel -4 -6'`, from the main menu or the world, goes by Riverwood's inn, sets both to 0 there
+  and then goes to the place. An encounter that runs already is not ended by them, so give `-GoTo` to the first lane of a game.
+- Every lane, with or without `-GoTo`, sets both to 0 before its first step and is refused (exit 2) by name when an encounter
+  runs, the switch does not take, or a menu is open. The developer channel's `encounters` says which run; an older build has no
+  such command, and the lane then says that it was not looked for. A build that names every quest is refused as wrong.
+- The log says whom the Dialogue Menu came up with, the quests that hold them, and whether the game or this plugin shut it.
+  The lane repeats those lines at its end.
+- A save holds the switches, so they go back to what they were at the lane's end, and a lane saves only as
+  `console save SkyrimCoopLane<name>`: a save of its own, which the runner deletes at the end. The game's own autosaves in
+  between are not looked after: play on from a save of your own, never from one made while lanes ran.
+
 ## The lanes
 
 | Lane | Where to stand | What it checks |
@@ -140,6 +158,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
 | `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
 | `lent` | anywhere (it jumps to `BleakFallsBarrow01`); a save you can load again | an item a friend's use lent our player leaves no copy when our player stores or drops it: not in a chest, its menu open or shut, and not in a save (it writes and loads its own, `SkyrimCoopLane`); an own item stored with it stays and is told once |
+| `opening` | outdoors, in a game that came by `coc` from the main menu; play it last and quit the game | the Helgen opening stopped part-way, never completed, holds our clock no more: `clock` says `opening=0` and the session's weather is held here again |
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
 | `stash` | anywhere (it jumps to Riverwood's inn); load the save again after | a script takes all our player carries and gives it back while a friend's game says the same of the same chest: every coin and dagger back, none of the friend's, neither told of the other's |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
