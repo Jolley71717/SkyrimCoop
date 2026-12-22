@@ -187,6 +187,46 @@ wait 2
 dev drops count 5ACE3
 expect reply 'count=2$' -- both of them
 
+step lost
+need game
+dev console player.removeallitems -- set-up
+dev console player.additem 0005AD99 2 -- set-up: two
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set CUT 'drops drop 5AD99 2' 'ref=([0-9A-F]{8})'
+dev drops ref $CUT
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $CUT
+expect reply 'inworld=0' -- it lies in the session
+line down -- the connection is lost, nobody leaves
+wait until game 'item.s. of ours go back to our world' 60
+wait 3
+dev session leave -- no more tries to go back in
+dev drops made 5AD99
+expect reply ' here=1 out=' -- it is in our world again
+dev console save SkyrimCoopLaneLiesJ
+wait until game 'Save: saving .SkyrimCoopLaneLiesJ' 10
+wait 6
+set HOME 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005AD99'
+dev drops ref $HOME
+expect reply 'found=1'
+dev use $HOME
+wait 4
+dev drops ref $HOME
+expect reply 'found=0' -- out of memory: what comes is from the save
+line up
+dev console load SkyrimCoopLaneLiesJ
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set OUT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005AD99'
+dev use $OUT
+wait 2
+dev drops count 5AD99
+expect reply 'count=2$' -- and is in the saves made after, both of them
+
 step many
 need game
 dev console coc WarehouseBookshelves
