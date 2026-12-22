@@ -1,9 +1,9 @@
 # Loose things and plants with a friend (docs/DESIGN.md, "Taken from the world"): what the friend picks up goes out of our
-# world, what our player picks up is told to the friend, once, and so is a plant our player harvests. About a minute and
-# a half.
+# world, what our player picks up is told to the friend, once, and so is a plant our player harvests. About two
+# minutes.
 #   tools\fastlane\fastlane.ps1 pickup
 # Stand anywhere: the lane jumps to Esbern's vault in Riften, then to Riverwood (coc and player.moveto, set-up). Load a
-# save after it: two loose things and a plant are gone.
+# save after it: three loose things and a plant are gone.
 title a loose thing one player picks up goes out of the other's world, and a harvest is told
 
 step setup
@@ -18,7 +18,7 @@ set THEIRS 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- the nearest loose thi
 set THEIRBASE 'pickups ref $THEIRS' 'base=([0-9A-F]{8})'
 dev pickups ref $THEIRS
 expect reply 'inworld=1' -- in our world until then (engine state)
-bot friend --do 5:pickup:$THEIRS:$THEIRBASE --seconds 100 -- the friend takes it
+bot friend --do 5:pickup:$THEIRS:$THEIRBASE --seconds 150 -- the friend takes it
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 wait 8
 need game
@@ -43,6 +43,33 @@ expect reply '^count=(?!$HAD$)[1-9]' -- and in our player's hands
 wait until bot:friend 'player $ME took $OURS' 5 -- the friend is told (red up to 0.3.0-rc2)
 wait 3
 expect bot:friend count 'player $ME took $OURS' == 1 -- once
+
+# Two players at one thing: the friend's take reaches the session first, and our game hears of it only after our player took
+# the thing too (`pickups late` holds the session's word back, as a slow line does). Each has one; nobody loses anything.
+step tie
+need game
+set TIE 'pickups pick item 1500' 'ref=([0-9A-F]{8})'
+set TIEBASE 'pickups ref $TIE' 'base=([0-9A-F]{8})'
+set HAD 'drops count $TIEBASE' '^count=([0-9]+)'
+dev console player.moveto $TIE -- set-up
+wait 2
+dev pickups late 10
+expect reply 'late=10'
+bot first --do 1:pickup:$TIE:$TIEBASE --seconds 25 -- another friend takes it
+wait until bot:friend 'player [0-9]+ took $TIE' 7 -- the session has it as theirs
+dev pickups ref $TIE
+expect reply 'inworld=1' -- our game has not heard of it
+dev pickups take $TIE -- our player takes it too
+dev drops count $TIEBASE
+expect reply '^count=(?!$HAD$)[1-9]' -- in our player's hands
+set NOW 'drops count $TIEBASE' '^count=([0-9]+)'
+wait until game 'our player both took $TIE before either heard' 12 -- now it hears
+wait 2
+dev drops count $TIEBASE
+expect reply '^count=$NOW$' -- ours stays
+dev pickups
+expect reply ' bothTook=1 '
+expect bot:friend count 'took $TIE' == 1 -- told once: the first one's
 
 step harvest
 need game

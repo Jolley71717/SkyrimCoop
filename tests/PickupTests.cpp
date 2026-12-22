@@ -1096,3 +1096,46 @@ TEST("pickup rules: what a script gives while a pick-up is under way is not that
 	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kInCall);
 	CHECK(gains.End(true) == 0x1A2B3u);
 }
+
+// ---- two players, one thing ---------------------------------------------------------------------------------------
+
+TEST("server and game: two take one thing at once; the session keeps and tells the first alone, and nothing is taken from either")
+{
+	Fixture    f;
+	const auto ada = f.Join(1, Fixture::MakeHello("Ada"));
+	const auto bo = f.Join(2, Fixture::MakeHello("Bo"));
+	const auto cy = f.Join(3, Fixture::MakeHello("Cy"));
+	REQUIRE(ada);
+	REQUIRE(bo);
+	REQUIRE(cy);
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { 1, 2, 3 }) {
+		(void)f.fake->Take(peer);
+	}
+	f.fake->Deliver(1, Batch({ Taken(0x1A2B3) }));
+	f.fake->Deliver(2, Batch({ Taken(0x1A2B3) }));
+	REQUIRE(f.fake->Settle());
+	const auto told = [&](PeerId a_peer) {
+		std::vector<Pickup> out;
+		for (const auto& batch : Heard(f.fake->Take(a_peer))) {
+			out.insert(out.end(), batch.entries.begin(), batch.entries.end());
+		}
+		return out;
+	};
+	CHECK(told(1).empty());  // first at it
+	CHECK(told(3).size() == 1u);  // a third hears of it once
+	const auto bos = told(2);
+	REQUIRE(bos.size() == 1u);
+	// In Bo's game the reference left the world as Bo took it: deleted, or itself in the inventory (a persistent item).
+	using PickupRules::Facts;
+	using PickupRules::ItemKind;
+	using PickupRules::Verdict;
+	const Facts deleted{ .found = true, .base = SWEETROLL, .item = ItemKind::kPotion, .inCell = true, .deleted = true };
+	const Facts held{ .found = true, .base = SWEETROLL, .item = ItemKind::kPotion };
+	const auto  onDeleted = PickupRules::Receive(bos.front(), deleted, 240.0f).verdict;
+	const auto  onHeld = PickupRules::Receive(bos.front(), held, 240.0f).verdict;
+	CHECK(onDeleted == Verdict::kAlready);
+	CHECK(onHeld == Verdict::kHeld);
+	CHECK(!PickupRules::KeepAfter(onDeleted, Pickup::kTaken, true, std::nullopt));  // nor watched for later
+	CHECK(!PickupRules::KeepAfter(onHeld, Pickup::kTaken, true, std::nullopt));
+}

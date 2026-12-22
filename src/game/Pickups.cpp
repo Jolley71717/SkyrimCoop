@@ -14,6 +14,7 @@
 
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <deque>
 
 namespace Pickups
@@ -76,6 +77,7 @@ namespace Pickups
 		PickupRules::Plants     plants;
 		std::deque<Pickup>      heard;  // from the session, made a few a tick
 		std::deque<bool>        heardNews;  // ... each: news (not a catch-up), for the log
+		Clock::time_point       heardLate{};  // the developer channel's (late): not made before, as on a slow line
 		constexpr std::size_t   MAX_HEARD = Protocol::MAX_PICKUPS;
 		constexpr std::size_t   MADE_PER_TICK = 64;
 		constexpr std::size_t   SWEEP_COUNT = 32;
@@ -657,6 +659,7 @@ namespace Pickups
 			plants.Clear();
 			heard.clear();
 			heardNews.clear();
+			heardLate = {};
 			anyWaiting = false;
 			loggedCatchUp = 0;
 		}
@@ -785,7 +788,7 @@ namespace Pickups
 						Try(copy, false, true);
 					}
 				}
-				for (std::size_t i = 0; i < MADE_PER_TICK && !heard.empty(); ++i) {
+				for (std::size_t i = 0; i < MADE_PER_TICK && !heard.empty() && now >= heardLate; ++i) {
 					const auto entry = heard.front();
 					const bool news = heardNews.front();
 					heard.pop_front();
@@ -1173,6 +1176,16 @@ namespace Pickups
 		if (words[0] == "ref") {
 			return RefCommand(words);
 		}
-		return "error: usage: pickups [near [radius] | pick <item|book|key|flora|tree> [radius] | ref <ref hex> | take <ref hex>]";
+		// late <seconds>: what the session says is made that much later, once: two players at one thing, on one PC.
+		if (words[0] == "late" && words.size() == 2) {
+			std::uint32_t seconds = 0;
+			const auto    end = words[1].data() + words[1].size();
+			if (const auto [at, error] = std::from_chars(words[1].data(), end, seconds); error == std::errc{} && at == end && seconds <= 10) {
+				heardLate = Clock::now() + std::chrono::seconds(seconds);
+				return std::format("late={}", seconds);
+			}
+			return "error: usage: pickups late <0 to 10 seconds>";
+		}
+		return "error: usage: pickups [near [radius] | pick <item|book|key|flora|tree> [radius] | ref <ref hex> | take <ref hex> | late <seconds>]";
 	}
 }

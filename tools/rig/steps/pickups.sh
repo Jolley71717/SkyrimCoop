@@ -19,6 +19,7 @@
 #      side step round what stops it; one on another level is never tried, and one it cannot reach gives way to the next
 #      nearest, up to PICKUPS_TRIES; reached by none, it is put at one with the console, a HEAL) and takes it. Its own world: out (in its inventory, or no longer in memory) and told to
 #      the session (sent= up). Within PICKUPS_WAIT the other's world has it out (disabled), never deleted.
+#      Then both take the same item in the same moment: each has one (bothTook= up in one of them).
 #   3. A book (a note, a journal) each way, here or in each of PICKUPS_BOOK_CELLS in turn (coc) until each finds one the
 #      other's world holds too (then both are put back where the items were): the picker takes one as a player does:
 #      activating it opens the Book Menu to read it, and Take there (the pad, PICKUPS_BOOK_TAKE) takes it. It stays
@@ -279,6 +280,34 @@ _pk_item() {
 	if is_num "$a0"; then expect_ge "$o: counts what it took out for the session" "$(pk_count "$o" applied)" $((a0 + 1)); fi
 }
 
+# pk_tie: both players take the same item in the same moment: each has one, it is in neither world, and one of the games says
+# both took it (bothTook=). A take that lost by so much that the item was out of its world already is a WARN: no tie was made.
+pk_tie() { _pk_tie; local rc=$?; pk_shut host "its take in the same moment"; pk_shut vm "its take in the same moment"; return $rc; }
+_pk_tie() {
+	local ref h0 v0 h v d n b hb vb ha va
+	pk_reach host item "$PICKUPS_RADIUS" || return 1
+	ref=$PK_REACHED
+	dc vm "console player.moveto $ref" >/dev/null; sleep 3
+	pk_within vm "$ref" || { rig_fault walk "vm: put at $ref, the host's item" "${WALK_DIST:-?} u from it"; return 1; }
+	b=$(field base "$(pk_ref host "$ref")"); [ "$b" = "$(field base "$(pk_ref vm "$ref")")" ] || { warn "both: $ref is the same kind of thing in both worlds" "each rolled its own: no tie"; return 0; }
+	h0=$(pk_count host bothTook); v0=$(pk_count vm bothTook)
+	hb=$(field count "$(dc host "drops count $b")"); vb=$(field count "$(dc vm "drops count $b")")
+	is_num "$hb" && is_num "$vb" && is_num "$h0" && is_num "$v0" || { fail "both: say how many of $b they have" "count was '$hb' and '$vb', bothTook '$h0' and '$v0'"; return 1; }
+	d=$(mktemp -d)
+	dc host "pickups take $ref" >"$d/host" & dc vm "pickups take $ref" >"$d/vm" & wait
+	h=$(cat "$d/host"); v=$(cat "$d/vm"); rm -rf "$d"
+	[ "$h" = activated ] && [ "$v" = activated ] || { warn "both: take $ref in the same moment" "host '$h', vm '$v': one was too late, nothing judged"; return 0; }
+	if wait_until 10 pk_gone host "$ref" && wait_until 10 pk_gone vm "$ref"; then pass "both: $ref both took is in neither world" ""
+	else fail "both: $ref both took is in neither world" "$(pk_ref host "$ref" | cut -c1-120) | $(pk_ref vm "$ref" | cut -c1-120)"; fi
+	sleep 3
+	ha=$(field count "$(dc host "drops count $b")"); va=$(field count "$(dc vm "drops count $b")")
+	if is_num "$ha" && is_num "$va" && [ "$ha" -gt "$hb" ] && [ "$va" -gt "$vb" ]; then pass "both: each has the $b they took" "host $hb to $ha, vm $vb to $va"
+	else fail "both: each has the $b they took" "host $hb to $ha, vm $vb to $va"; fi
+	h=$(( $(pk_count host bothTook) - h0 )); v=$(( $(pk_count vm bothTook) - v0 )); n=$((h + v))
+	if [ "$n" = 1 ]; then pass "both: the session kept the first and told the other alone" "host heard $h, vm $v"
+	else fail "both: the session kept the first and told the other alone" "host heard $h, vm $v"; fi
+}
+
 # pk_book_cell: both players where each finds a book to take that the other's world holds too: here, or each of
 # PICKUPS_BOOK_CELLS in turn (coc: console placement, said). PK_BOOK_MOVED: 1 when they were put elsewhere.
 PK_BOOK_MOVED=0
@@ -434,6 +463,9 @@ step_pickups() {
 		pk_item host
 		pk_item vm
 
+		section "pickups: both take the same item in the same moment: each has one"
+		pk_tie
+
 		section "pickups: a book stays each player's own"
 		pk_book_cell
 		pk_book host
@@ -510,13 +542,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# off, harv, flag); SHARE=1 is the mod at work (a take or harvest is made in the other world), 0 a mod that shares
 	# nothing; LEAK=1 a mod that shares a book too; FLAT=1 a mod that sets a harvest's flag but never makes its 3D again
 	# (flag: reads harvested, shows the growing plant); FREE=1 the engine frees a picked-up reference (gone: found=0);
+	# TIE=1 both take an item at once and the VM hears the host was first, 2 the VM loses its own for it, 3 the VM is too
+	# late, 4 the session tells both;
 	# SAME=1 a plant whose harvest the shape reading sees no change in. Books as the game takes them: activating one opens
 	# the Book Menu and takes nothing (MENU=1; MENU=0 a mod that takes it on activation), Take in the menu is pad TAKEBTN
 	# ("none": no button takes it) and shuts the menu, b shuts it (STUCK=1: it never shuts). A press with no menu up is
 	# counted (worldpress: a press in the world, never wanted).
 	fake() {
-		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; LEAK=${2:-0}; FLAT=${3:-0}; FREE=${4:-0}; SAME=${5:-0}; F_MENU=${MENU:-1}; F_TAKEBTN=${TAKEBTN:-a}; F_STUCK=${STUCK:-0}
-		for w in host vm; do for r in 000A0001 000B0001 000F0001 000E0001; do echo in > "$FK/$w.$r"; done; for c in sent harvestsSent applied asks catchUps book worldpress; do echo 0 > "$FK/$w.$c"; done; echo none > "$FK/$w.menu"; echo > "$FK/$w.presses"; done
+		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; LEAK=${2:-0}; FLAT=${3:-0}; FREE=${4:-0}; SAME=${5:-0}; F_MENU=${MENU:-1}; F_TAKEBTN=${TAKEBTN:-a}; F_STUCK=${STUCK:-0}; F_TIE=${TIE:-0}
+		for w in host vm; do for r in 000A0001 000B0001 000F0001 000E0001; do echo in > "$FK/$w.$r"; done; for c in inv bothTook sent harvestsSent applied asks catchUps book worldpress; do echo 0 > "$FK/$w.$c"; done; echo none > "$FK/$w.menu"; echo > "$FK/$w.presses"; done
 	}
 	get() { cat "$FK/$1.$2" 2>/dev/null || echo 0; }
 	put() { echo "$3" > "$FK/$1.$2"; }
@@ -545,6 +579,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		case "$2" in
 			000F* | 000E*) put "$1" "$2" harv; up "$1" harvestsSent; [ "$SHARE" = 1 ] && put "$o" "$2" "$([ "$FLAT" = 1 ] && echo flag || echo harv)" ;;
 			000B*) if [ "$F_MENU" = 1 ]; then put "$1" menu Book_Menu; else fbook "$1" "$2"; fi ;;
+			000A*) [ "$F_TIE" = 3 ] && [ "$1" = vm ] && { echo "error: not there"; return; }
+				[ "$F_TIE" != 0 ] && { [ "$1" = vm ] || [ "$F_TIE" = 4 ]; } && up "$1" bothTook
+				[ "$F_TIE" = 2 ] && [ "$1" = vm ] || up "$1" inv
+				put "$1" "$2" "$([ "$FREE" = 1 ] && echo gone || echo held)"; up "$1" sent; [ "$SHARE" = 1 ] && [ "$F_TIE" = 0 ] && { put "$o" "$2" off; up "$o" applied; } ;;
 			*) put "$1" "$2" "$([ "$FREE" = 1 ] && echo gone || echo held)"; up "$1" sent; [ "$SHARE" = 1 ] && { put "$o" "$2" off; up "$o" applied; } ;;
 		esac
 		echo activated
@@ -556,7 +594,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"pickups near "*) echo "${NEAR_REPLY:-near=0}" ;;
 			"pickups ref "*) refline "$w" "${a[2]}" ;;
 			"pickups take "*) ftake "$w" "${a[2]}" ;;
-			pickups) echo "installed=1 takes=$(get "$w" sent) takesCall=$(get "$w" sent) takesNamed=0 takesNoRef=0 takesOtherBase=0 sent=$(get "$w" sent) harvestsSent=$(get "$w" harvestsSent) applied=$(get "$w" applied) asks=$(get "$w" asks) catchUps=$(get "$w" catchUps) judged=book:$(get "$w" book) offmain=0" ;;
+			"drops count "*) echo "count=$(get "$w" inv)" ;;
+			pickups) echo "installed=1 takes=$(get "$w" sent) takesCall=$(get "$w" sent) takesNamed=0 bothTook=$(get "$w" bothTook) takesNoRef=0 takesOtherBase=0 sent=$(get "$w" sent) harvestsSent=$(get "$w" harvestsSent) applied=$(get "$w" applied) asks=$(get "$w" asks) catchUps=$(get "$w" catchUps) judged=book:$(get "$w" book) offmain=0" ;;
 			"pathto "*) [ "${a[1]}" = stop ] && echo stopped || echo "pathing to ${a[1]}" ;;
 			pathto) echo "not walking; last: arrived to it" ;;
 			"walkto "*) [ "${a[1]}" = stop ] && echo stopped || echo "walking to ${a[1]}" ;;
@@ -598,6 +637,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "item: one on another level (the inn's cellar) is put at, not called missing: passes" "$(verdicts "$o")" "PASS=4 "
 	fake 1; o=$(run 34 eval 'pk_dist() { echo 214; }; pk_item host')
 	t "item: a walk that stopped within the take's reach will do, nothing placed" "$(verdicts "$o")|$([ -f "$FK/host.at" ] && echo put)" "PASS=4 |"
+	TIE=1 fake 1; o=$(run 40 pk_tie)
+	t "tie: both take it, each has one: passes" "$(verdicts "$o")" "PASS=3 "
+	TIE=2 fake 1; o=$(run 41 pk_tie)
+	t "tie: one of them has none of it: fails" "$(grep -c '^FAIL both: each has the 00064B3D' <<<"$o"),$(verdicts "$o" | grep -c PASS=2)" 1,1
+	TIE=3 fake 1; o=$(run 42 pk_tie)
+	t "tie: one was too late: a WARN, never a PASS" "$(verdicts "$o")" "WARN=1 "
+	TIE=4 fake 1; o=$(run 43 pk_tie)
+	t "tie: each is told of the other's: fails" "$(grep -c '^FAIL both: the session kept the first' <<<"$o"),$(verdicts "$o" | grep -c PASS=2)" 1,1
 	fake 1; o=$(run 4 pk_book host)
 	t "book host to VM: taken with Take in the Book Menu, stays in the other's world, judged its own: passes" "$(verdicts "$o")" "PASS=3 "
 	t "book: ... Take pressed in the menu, nothing in the world, no menu left up, nothing to heal" "$(get host presses),$(get host worldpress),$(get host menu),$(grep -c '^HEAL ' <<<"$o")" a,0,none,0
