@@ -41,6 +41,12 @@ wait until game 'Quests: made DLC1VQElder stage 25 here' 30
 wait until game 'Quests: made NN01 stage 200 here' 30
 wait until game 'Quests: made MQ104 stage 90 here' 30
 wait 10
+dev 'quest 000C9BA0'
+expect reply 'enabled=0 .*current=200 ' -- the script went on after what was refused, to its last line, which stops the quest (engine state)
+dev 'quest 02005DA9'
+expect reply 'done=[0-9,]*\b20\b' -- and here, where the last line sets stage 20
+dev 'quest 0002610C'
+expect reply 'objectives=.*30:[23].*40:1' -- and here, after the souls
 dev drops count F
 expect reply 'count=$GOLD' -- every coin is still ours (engine inventory)
 dev drops count B701A
