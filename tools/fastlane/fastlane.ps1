@@ -24,7 +24,8 @@
 #
 # Exit code: 0 when every check passed (with -NoGame, the game's own SKIPs allowed: the last line then says PARTIAL), 1 on a
 # FAIL, 2 when the lane could not run or checked nothing (no build, a scenario that does not read or holds a check that
-# could pass on nothing (proof.ps1), a server that did not start), 3 when nothing failed but checks were SKIPped (no game).
+# could pass on nothing (proof.ps1), a server that did not start), 3 when nothing failed but checks were SKIPped (no game), 4 when
+# the lane stopped half-way because its scene was gone (our player died, or a save was loaded that it did not ask for).
 #
 # The scenario format is F4Multiplayer's rig plan's: one directive a line, '...' is one word ('' inside is one '),
 # "-- <label>" ends a line with its name, $NAME is a value set before. docs/FASTLANE.md lists them.
@@ -426,6 +427,7 @@ $gameLogFrom = 0
 $joined = $false
 $vars = @{ PORT = "$Port"; LANES = $PSScriptRoot }  # LANES: a bot's --script beside its lane
 $failedToRun = $false
+$sceneLost = ''
 $samplings = 0  # expect rules' files
 try {
 	$serverLog = Join-Path $logDir 'server.log'
@@ -495,6 +497,22 @@ try {
 		return , ($text -split "`r?`n")
 	}
 
+	# What ends the lane's scene: our player died, or a save is loaded that no line of the lane asked for (a dead player's game
+	# loads its last one by itself). What comes after would be judged in another place, so nothing after it is run. The words
+	# are the plugin's (src/game/Downed.cpp, src/main.cpp).
+	$sceneRead = 0; $loadsAsked = 0; $loadsSeen = 0; $killAsked = $false
+	function Scene-Lost {
+		$ls = Lines-Of 'game'
+		if (-not $ls) { return '' }
+		$new = @($ls | Select-Object -Skip $script:sceneRead)
+		$script:sceneRead = [Math]::Max(0, $ls.Count - 1)  # the last may be half a line: read again
+		foreach ($l in $new) {
+			if ($l -match 'Downed: no help came: our player dies' -and -not $script:killAsked) { return "our player died: $(Short-Line $l)" }
+			if ($l -match 'Load: about to load' -and ++$script:loadsSeen -gt $script:loadsAsked) { return "the game loads a save the lane did not ask for: $(Short-Line $l)" }
+		}
+		return ''
+	}
+
 	# ---- the steps ----------------------------------------------------------------------------------------------------------------------
 	$windowFrom = @{}   # each source's first line in this step's window
 	$cursor = @{}       # each source's line after the last waitfor's find
@@ -559,6 +577,8 @@ try {
 				}
 			}
 			'dc' {
+				if ($text -match '^dc (console )?(load|loadgame|qql)\b') { $loadsAsked++ }
+				if ($text -match '^dc console (player|0*14)\.kill\b') { $killAsked = $true; $loadsAsked++ }
 				$lastReply = Dev ($t[1..($t.Count - 1)] -join ' ')
 				Write-Host "        game> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
@@ -828,6 +848,10 @@ try {
 			foreach ($k in $proof.Fields) { $fieldSeen[$k] = $true }
 		}
 		if ($stopped) { Write-Host "        (the rest of step $step is not run: $stopped)" }
+		if ($gameUp) {
+			$sceneLost = Scene-Lost
+			if ($sceneLost) { $sceneLost = "step $step`: $sceneLost"; Write-Host "  the scene is gone, nothing more is run: $sceneLost" -ForegroundColor Red; break }
+		}
 	}
 	# Both programs must have lived to the end: one that crashed on the last line fails the lane.
 	$step = 'end'
@@ -839,14 +863,16 @@ try {
 	if ($script:dev) { $script:dev.Client.Close() }
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {
-		$verdict = if ($counts.FAIL) { 'FAIL' } elseif (-not $counts.PASS) { 'NOTHING CHECKED' } elseif ($counts.SKIP) { 'PARTIAL' } else { 'PASS' }
+		$verdict = if ($sceneLost) { 'STOPPED' } elseif ($counts.FAIL) { 'FAIL' } elseif (-not $counts.PASS) { 'NOTHING CHECKED' } elseif ($counts.SKIP) { 'PARTIAL' } else { 'PASS' }
 		$skipped = if ($counts.SKIP) { ", $($counts.SKIP) SKIP$(if (-not $gameUp) { ' (no game: run it again with the game up for those)' })" } else { '' }
 		Write-Host ''
 		foreach ($f in $fails) { Write-Host "  failed: $f" -ForegroundColor Red }
-		Write-Host "FASTLANE: $verdict $($counts.PASS) PASS, $($counts.FAIL) FAIL$skipped" -ForegroundColor $(if ($counts.FAIL) { 'Red' } else { 'Green' })
-		if ($counts.FAIL -or $KeepLogs) { Write-Host "  logs: $logDir" } else { Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue }
+		if ($sceneLost) { Write-Host "  stopped: $sceneLost" -ForegroundColor Red }
+		Write-Host "FASTLANE: $verdict $($counts.PASS) PASS, $($counts.FAIL) FAIL$skipped" -ForegroundColor $(if ($counts.FAIL -or $sceneLost) { 'Red' } else { 'Green' })
+		if ($counts.FAIL -or $sceneLost -or $KeepLogs) { Write-Host "  logs: $logDir" } else { Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue }
 	}
 }
+if ($sceneLost) { exit 4 }
 if ($counts.FAIL) { exit 1 }
 if (-not $counts.PASS) { exit 2 }
 if ($counts.SKIP -and -not $NoGame) { exit 3 }

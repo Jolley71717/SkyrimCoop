@@ -633,6 +633,33 @@ expect samples all charState == 0 -- the step before's samples
 		Test-Case "expect rules, $($case[0]): exit 2 in -Check" @($bad, '-Check') 2 @($case[2], 'does not read')
 	}
 
+	# Our player dies, or the game loads a save nobody asked for: the scene is gone, and nothing after it is run.
+	$lost = @(@('our player dies', 'Downed: no help came: our player dies (1 kill(s) asked)'), @('a load by the game itself', 'Load: about to load "Autosave1.ess" (our player is dead)'),
+		@('a load nobody asked for', 'Load: about to load "Save3.ess"'))
+	foreach ($case in $lost) {
+		$gone = Write-Lane 'scene-lost' @"
+title the scene is lost half-way
+step one
+need game
+expect engine 14 3d == 1 -- it runs
+dev 'fake log $($case[1])'
+expect engine 14 3d == 1 -- judged in another scene
+step two
+need game
+expect engine 14 3d == 1 -- and so is this
+"@
+		Test-Case "$($case[0]): the lane stops there, exit 4" @($gone) 4 @('PASS.*it runs', 'FASTLANE: STOPPED', 'step one: ') @('judged in another scene', 'and so is this')
+	}
+	$asked = Write-Lane 'load-asked' @"
+title a load the lane asks for is no loss
+step one
+need game
+dev 'console load Save3'
+dev 'fake log Load: about to load "Save3.ess"'
+expect engine 14 3d == 1 -- it goes on
+"@
+	Test-Case 'a load the lane asks for: it goes on' @($asked) 0 @('PASS.*it goes on') @('STOPPED')
+
 	# Last: the game ends under the lane. Nothing it did not write after that counts for it.
 	$crash = Write-Lane 'crash' @"
 title a game that went down wrote nothing bad

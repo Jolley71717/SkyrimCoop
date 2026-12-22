@@ -37,7 +37,8 @@ With no game up (or `-NoGame`) every line that needs the game is SKIP, and the s
 player's place is Riverwood's bridge in Tamriel.
 
 Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
-nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass.
+nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
+stopped half-way (STOPPED) because its scene was gone: our player died, or the game loaded a save the lane did not ask for.
 
 ## Checks that cannot pass on nothing
 
