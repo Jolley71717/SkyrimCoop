@@ -19,7 +19,7 @@ wait until game 'Quests: our player is in a (talk|scene): what the session said 
 wait 8
 dev talk
 expect reply 'menu=1 partner=00013485' -- we still talk
-expect game none 'Quests: made MG07 stage 200 here'
+expect game count 'Quests: made .* stage .* here' == 0
 dev quest MG07
 expect reply 'completed=0 .*current=0 ' -- not made (engine state)
 
