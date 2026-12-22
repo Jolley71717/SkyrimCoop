@@ -5,6 +5,7 @@
 #include "game/ActorEngine.h"
 #include "game/Allies.h"
 #include "game/Damage.h"
+#include "game/DrawWatch.h"
 #include "game/EffectRules.h"
 #include "game/Effects.h"
 #include "game/EntryHook.h"
@@ -3462,7 +3463,9 @@ namespace RemotePlayers
 	// friend's wish instead (StandInRules::FinishWish).
 	bool FinishDraw(RE::Actor* a_actor, std::optional<bool> a_friendDrawn)
 	{
-		const Own own;
+		const Own  own;
+		const auto load = EquipLoadOf(a_actor);
+		DrawWatch::Tend(a_actor, load && load->Pending());  // one under way for too long is ended, as the game ends its player's
 		const auto weapon = WeaponOf(a_actor);
 		const auto again = weapon ? StandInRules::FinishWish(*weapon, a_friendDrawn) : std::nullopt;
 		if (!again) {
