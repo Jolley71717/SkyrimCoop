@@ -4,7 +4,7 @@
 # Stand outdoors under Tamriel's sky (`cow Tamriel -4 -6`), no weather spell on. All of it is read from the engine's own
 # sky (describe 14: skyWeather the weather on, skyOverride the one held over the climate).
 # friend-casts: our game keeps the clock; the bot asks for a storm as a friend's game does, then lets it go.
-# follow, our-spells, storm-call: the bot keeps the clock (it is in the session first) and does with an ask what
+# follow (with a heal on ourselves), our-spells, storm-call: the bot keeps the clock (it is in the session first) and does with an ask what
 # the owner's game does; our player's Clear Skies and Storm Call are cast by the console (the spells the shouts cast on us).
 title a friend's weather spell changes our sky, and ours changes the session's; any other spell changes no sky
 
@@ -31,6 +31,16 @@ dev session join 127.0.0.1:$PORT
 wait until bot:owner 'player [0-9]+ is here' 30 -- our game joins it
 expect engine 14 skyWeather == $OURS 60 -- our sky is the session's (engine state)
 expect engine 14 skyOverride == $OURS 10 -- held against our climate
+# any other spell of ours: the first version asked for the weather our own sky fell back to
+set OPENED 'clock' 'magicWindows=([0-9]+)'
+dev console player.cast 0002F3B8 player instant -- Fast Healing
+expect reply '^ran'
+wait 7
+dev clock
+expect reply 'magicWindows=(?!$OPENED\b)[1-9]' -- the heal took hold: the watch looked at the sky
+expect bot:owner none 'weather asked' -- a heal on ourselves asks for no weather (the next step shows an ask is said)
+expect engine 14 skyWeather == $OURS -- and our sky stays the session's (engine state)
+expect engine 14 skyOverride == $OURS -- still held
 
 step our-spells
 need game
@@ -44,16 +54,6 @@ wait until bot:owner 'weather let go by player' 15 -- it ends: the owner is told
 expect engine 14 skyWeather == $OURS 60 -- the session's sky again
 expect engine 14 skyOverride == $OURS 10
 expect bot:owner count 'weather asked' == 1 -- asked once
-# after it, so that the bot has shown it says an ask: any other spell of ours asks nothing
-set OPENED 'clock' 'magicWindows=([0-9]+)'
-dev console player.cast 0002F3B8 player instant -- Fast Healing
-expect reply '^ran'
-wait 7
-dev clock
-expect reply 'magicWindows=(?!$OPENED\b)[1-9]' -- the heal took hold: the watch looked at the sky
-expect bot:owner count 'weather asked' == 1 -- the one of Clear Skies: a heal on ourselves asks for no weather
-expect engine 14 skyWeather == $OURS -- and our sky stays the session's (engine state)
-expect engine 14 skyOverride == $OURS -- still held
 
 step storm-call
 need game

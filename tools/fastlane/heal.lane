@@ -67,6 +67,7 @@ dev actions
 expect reply 'magickaSpent=(?!$HELD\b)[0-9]' -- our Healing Hands are cast
 expect bot:friend count 'helped by player [0-9]+ item 0004D3F2 index 0' >= 6 -- Healing Hands held for 3 s, renewed in time
 expect bot:friend count 'helped by player [0-9]+ item [0-9A-F]{8} index 0' <= 17 -- and no more than four a second
+expect bot:friend count 'helped by player [0-9]+ item [0-9A-F]{8} index 1' == 0 -- not the stamina: only a healer with Respite gives it
 
 step perks
 need game
@@ -75,4 +76,9 @@ aim $COPY 10 -- the crosshair on the friend
 dev pad trigger r 1 1000
 wait until bot:friend 'helped by player [0-9]+ item 0004D3F2 index 0 magnitude [0-9.]+ power 1.50' 8 -- with our perk (Regeneration, half again)
 dev console player.removeperk 000581F8
+dev console player.addperk 000581F9
+aim $COPY 10 -- the crosshair on the friend
+dev pad trigger r 1 1000
+wait until bot:friend 'helped by player [0-9]+ item [0-9A-F]{8} index 1 magnitude' 8 -- with Respite: the stamina too
+dev console player.removeperk 000581F9
 dev pad button x 100
