@@ -4,6 +4,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "game/Collect.h"
 #include "game/DropRules.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
@@ -445,8 +446,8 @@ namespace DropSync
 			return base ? base->GetFormID() : 0;
 		}
 
-		// The references on their way out: disabled, then deleted a second and some ticks later.
-		void TendGraveyard(Clock::time_point a_now)
+		// The references on their way out: disabled, then given to the game to free a second and some ticks later (Collect.h).
+		void TendGraveyard(Clock::time_point a_now, bool a_saving)
 		{
 			const auto ticks = GameThread::Ticks();
 			for (auto it = graveyard.begin(); it != graveyard.end();) {
@@ -470,8 +471,18 @@ namespace DropSync
 					.ticksSinceDisabled = ticks - it->disabledTick,
 				};
 				if (Retire::Next(facts) == Retire::Step::kDelete) {
+					const auto may = Collect::Ask(ref, a_saving);
+					if (may == Collect::Answer::kWait) {
+						++it;
+						continue;
+					}
 					NoteThread("a copy deleted");
-					ref->SetDelete(true);
+					if (may == Collect::Answer::kGive) {
+						const RE::NiPointer<RE::TESObjectREFR> held{ ref };  // ours until Give is done with it
+						Collect::Give(ref, Collect::Kind::kItem);
+					} else {
+						ref->SetDelete(true);
+					}
 					it = graveyard.erase(it);
 					continue;
 				}
@@ -1002,7 +1013,7 @@ namespace DropSync
 	void Idle()
 	{
 		std::lock_guard guard{ stateLock };
-		TendGraveyard(Clock::now());
+		TendGraveyard(Clock::now(), false);
 		TendReturns();  // before a new welcome's record goes: it says these are back
 	}
 
@@ -1146,7 +1157,7 @@ namespace DropSync
 		}
 		// Each is disabled now, so none is in the world the save is made of; deleted later (Retire.h), and named in the
 		// co-save so a load of this save removes any it kept.
-		TendGraveyard(Clock::now());
+		TendGraveyard(Clock::now(), true);
 		for (const auto& out : graveyard) {
 			savedOut.emplace_back(out.id, out.base);
 		}
