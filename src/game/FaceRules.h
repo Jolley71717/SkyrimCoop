@@ -172,9 +172,9 @@ namespace FaceRules
 		return i < std::size(FIT_NAMES) ? FIT_NAMES[i] : "?";
 	}
 
-	// a_presetRace / a_presetFemale: the stand-in's preset, as this game picked it from the looks (a Nord for a race this
-	// game lacks). The face goes on only when it is for exactly that race and sex.
-	[[nodiscard]] inline Fit Fits(const std::optional<Protocol::PlayerFace>& a_face, std::uint32_t a_presetRace, bool a_presetFemale, bool a_givenUp, bool a_full)
+	// a_bodyRace / a_bodyFemale: the race and sex the stand-in is shown with, as this game picked them from the looks
+	// (StandInRules::BodyFor). The face goes on only when it is for exactly that race and sex.
+	[[nodiscard]] inline Fit Fits(const std::optional<Protocol::PlayerFace>& a_face, std::uint32_t a_bodyRace, bool a_bodyFemale, bool a_givenUp, bool a_full)
 	{
 		if (!a_face) {
 			return Fit::kNoFace;
@@ -182,10 +182,10 @@ namespace FaceRules
 		if (a_face->race == 0 || FormIds::IsRuntime(a_face->race)) {
 			return Fit::kNoRace;
 		}
-		if (a_face->race != a_presetRace) {
+		if (a_face->race != a_bodyRace) {
 			return Fit::kOtherRace;
 		}
-		if (a_face->female != a_presetFemale) {
+		if (a_face->female != a_bodyFemale) {
 			return Fit::kOtherSex;
 		}
 		if (a_givenUp) {
@@ -460,25 +460,12 @@ namespace FaceRules
 		return Protocol::PackColor(channel(0), channel(8), channel(16), 0xFF);
 	}
 
-	// ---- the body's skin colour ----
-
-	// The colour the engine gives a player's body from its skin tone mask (Protocol::PackColor, alpha 255), as
-	// TESNPC::SetSkinFromTint (SE +360480, ID 24206; AE +3BFE40, ID 24710) writes it into TESNPC::bodyTintColor (+0x246)
-	// from the first mask of type kSkinTone (TintMask +0x10 == 6): each channel (int)((c * alpha / 255 + (1 - max(alpha, 0))
-	// * 0.5) * 255), clamped to 0-255 (AE's constants at +1B5BDC8 = 1/255, +1B5BE28 = 1, +1B5BE14 = 0.5, +1B5BF6C = 255).
-	// A mask at alpha 0 gives the neutral grey 7F7F7F, never its colour: a body tint read from the colour alone, as it was,
-	// gave a stand-in a black body (0x000000) for a skin tone mask of colour 0 that draws nothing. The body's own skin
-	// material reads bodyTintColor / 255 when it is built (SE +1CCD50, ID 15561: SetSkinFromTint with no mask).
-	[[nodiscard]] inline std::uint32_t BodyTintOfSkinTone(std::uint32_t a_color, float a_alpha)
+	// Of the player's own list of tint masks and the one a race lays over it (a vampire's), the one the engine draws the face
+	// from: the second while it is there, were it empty (+73F650). Null: neither.
+	template <class List>
+	[[nodiscard]] List* DrawnTints(List* a_own, List* a_overlay)
 	{
-		const float alpha = std::isfinite(a_alpha) ? a_alpha : 0.0f;
-		const float rest = (1.0f - (alpha <= 0.0f ? 0.0f : alpha)) * 0.5f;
-		const auto  channel = [&](int a_shift) {
-			const float c = static_cast<float>((a_color >> a_shift) & 0xFF);
-			const float v = (c * alpha * (1.0f / 255.0f) + rest) * 255.0f;
-			return static_cast<std::uint8_t>(std::isfinite(v) ? static_cast<int>(std::clamp(v, 0.0f, 255.0f)) : 0);  // truncated, as the engine's cast
-		};
-		return Protocol::PackColor(channel(0), channel(8), channel(16), 0xFF);
+		return a_overlay ? a_overlay : a_own;
 	}
 
 	// ---- what a stand-in's head shows ----

@@ -108,20 +108,28 @@ namespace Face
 			return std::bit_cast<float>(Protocol::FACE_UNSET);
 		}
 
+		// Those head parts as the face's own, in place of any it had.
+		void ReadParts(RE::BGSHeadPart* const* a_parts, std::uint32_t a_count, Protocol::PlayerFace& a_face)
+		{
+			a_face.headParts.clear();
+			a_face.partTypes = 0;
+			for (std::uint32_t i = 0; a_parts && i < a_count; ++i) {
+				const auto part = a_parts[i];
+				if (!part || a_face.headParts.size() >= Protocol::MAX_FACE_HEAD_PARTS) {
+					continue;
+				}
+				a_face.headParts.push_back(part->GetFormID());
+				a_face.partTypes = static_cast<std::uint8_t>(a_face.partTypes | FaceRules::TypeBit(static_cast<std::uint8_t>(part->type.underlying())));
+			}
+		}
+
 		// Everything but the tints, which differ for the player (its own masks) and an NPC (its layers).
 		Protocol::PlayerFace ReadCommon(const RE::TESNPC* a_npc, const RE::TESRace* a_race)
 		{
 			Protocol::PlayerFace face;
 			face.race = IdOf(a_race);
 			face.female = a_npc->GetSex() == RE::SEX::kFemale;
-			for (std::int8_t i = 0; a_npc->headParts && i < a_npc->numHeadParts; ++i) {
-				const auto part = a_npc->headParts[i];
-				if (!part || face.headParts.size() >= Protocol::MAX_FACE_HEAD_PARTS) {
-					continue;
-				}
-				face.headParts.push_back(part->GetFormID());
-				face.partTypes = static_cast<std::uint8_t>(face.partTypes | FaceRules::TypeBit(static_cast<std::uint8_t>(part->type.underlying())));
-			}
+			ReadParts(a_npc->headParts, a_npc->numHeadParts > 0 ? static_cast<std::uint32_t>(a_npc->numHeadParts) : 0u, face);
 			// The hair colour and complexion the engine builds the head with: the NPC's own, else its race's defaults for its
 			// sex. A character never changed in the face editor (the game's default new character) has no HeadRelatedData
 			// at all. The engine's hair colour getter (+3BF670) and its head part builder (+433120) both read
@@ -218,7 +226,14 @@ namespace Face
 		// still hold one of them from the stand-in that stood on it).
 		void Apply(RE::TESNPC* a_copy, const RE::TESNPC* a_preset, const Protocol::PlayerFace& a_face, float a_weight)
 		{
-			const auto race = a_preset->race;
+			// The friend's own race, which may have no preset (a vampire's: StandInRules::BodyOf; the face goes on only when it
+			// is for the race the stand-in is shown with). An actor takes its race from its base when it is made (+158 of the
+			// base), the head builder (+433120) and the tint reader (+3C8870) read it there, and the engine's own change of an
+			// NPC's race (+3BE3C0) gives it the race's attacks with it.
+			const auto own = RE::TESForm::LookupByID<RE::TESRace>(a_face.race);
+			const auto race = own ? own : a_preset->race;
+			a_copy->race = race;
+			a_copy->attackDataMap = race ? race->attackDataMap : a_preset->attackDataMap;
 
 			std::vector<FaceRules::Part> theirs;
 			for (const auto id : a_face.headParts) {
@@ -355,22 +370,25 @@ namespace Face
 		}
 		auto face = ReadCommon(base, race);
 		// The player's tints are its own masks (what character creation and a face editor set), not its base's layers;
-		// each named by the race's mask of the same texture. Its skin tone mask makes the colour of its skin.
-		const auto& masks = player->GetPlayerRuntimeData().tintMasks;
+		// each named by the race's mask of the same texture. A race that lays its own look over a face (a vampire's: TESNPC's
+		// SetRace, +3BE3C0) leaves the player's masks and head parts as they were and keeps second lists beside them, which
+		// the engine draws from while they are there (+73F650; +43D490 with +3C8C00): those then, or a friend who became a
+		// vampire kept the skin and the head they had before.
+		// The body's colour is the base's own (ReadCommon: bodyTintColor, +0x246), never worked out from a mask here: the
+		// engine draws the body from it as it stands (+433120, +21EDF0) and writes it from a skin tone mask only in the race
+		// menu (+96D6D0, +96A1E0) and as the race changes, so a character no race menu made has another than its mask says.
+		if (base->HasOverlays()) {
+			ReadParts(base->GetBaseOverlays(), base->GetNumBaseOverlays(), face);
+		}
+		auto&       runtime = player->GetPlayerRuntimeData();
+		const auto& masks = *FaceRules::DrawnTints(&runtime.tintMasks, runtime.overlayTintMasks);
 		if (masks.empty()) {
 			ReadLayers(base, race, face);
 			return face;
 		}
 		const auto  raceTints = RaceTints(race, face.female);
 		std::size_t left = 0;
-		bool        skinToneRead = false;
 		for (const auto mask : masks) {
-			// The body's colour as the engine makes it: from the list's first skin tone mask, whatever its texture, its
-			// alpha with it (FaceRules::BodyTintOfSkinTone; SetSkinFromTint SE +360480, ID 24206; AE +3BFE40, ID 24710).
-			if (mask && !skinToneRead && static_cast<std::uint32_t>(mask->type.underlying()) == static_cast<std::uint32_t>(std::to_underlying(RE::TintMask::Type::kSkinTone))) {
-				skinToneRead = true;
-				face.bodyTint = FaceRules::BodyTintOfSkinTone(Protocol::PackColor(mask->color.red, mask->color.green, mask->color.blue, 255), mask->alpha);
-			}
 			if (!mask || !mask->texture || face.tints.size() >= Protocol::MAX_FACE_TINTS) {
 				continue;
 			}
@@ -788,9 +806,12 @@ namespace Face
 			out = "read=0";
 		} else {
 			const auto set = std::ranges::count_if(face->morphs, [](float a_v) { return std::bit_cast<std::uint32_t>(a_v) != Protocol::FACE_UNSET; });
-			out = std::format("read=1 hash={:08X} sessionHash={:08X} race={:08X} female={} parts={} types={:#04x} hair={:08X}/{:08X} details={:08X} skin={:08X} height={:.3f} morphsSet={} tints={} body={:08X}",
+			const auto tone = std::ranges::find(face->tints, static_cast<std::uint8_t>(std::to_underlying(RE::TintMask::Type::kSkinTone)), &Protocol::FaceTint::type);
+			const auto rgb = [](std::uint32_t a_packed) { const auto c = Unpack(a_packed); return std::format("{:02X}{:02X}{:02X}", c.red, c.green, c.blue); };
+			out = std::format("read=1 hash={:08X} sessionHash={:08X} race={:08X} female={} parts={} types={:#04x} hair={:08X}/{:08X} details={:08X} skin={:08X} height={:.3f} morphsSet={} tints={} body={:08X} bodyRgb={} skinTone={}",
 				FaceRules::Hash(*face), a_sessionHash ? a_sessionHash(*face) : 0u, face->race, face->female ? 1 : 0, face->headParts.size(), face->partTypes, face->hairColor, face->hairRgb, face->faceDetails, face->skin,
-				face->height, set, face->tints.size(), face->bodyTint);
+				face->height, set, face->tints.size(), face->bodyTint, rgb(face->bodyTint),
+				tone == face->tints.end() ? std::string{ "none" } : std::format("{}:{}", rgb(tone->color), tone->value));
 		}
 		const auto ours = OurHead();
 		const auto runtime = CountRuntimePresets();

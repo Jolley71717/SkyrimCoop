@@ -815,19 +815,15 @@ TEST("faces: the tint texture is the skin tone's colour, drawn toward grey by it
 	CHECK(FaceRules::FaceTintColor(face) >> 24 == 0xFFu);
 }
 
-TEST("faces: the body's colour is the skin tone mask's as the engine makes it, its alpha with it")
+TEST("faces: a vampire's tints are the ones laid over the player's own")
 {
-	using FaceRules::BodyTintOfSkinTone;
-	const auto skin = Protocol::PackColor(167, 134, 122, 255);
-	// drawn fully: its own colour
-	CHECK(BodyTintOfSkinTone(skin, 1.0f) == skin);
-	// a mask that draws nothing: the engine's neutral grey, never black (the stand-in's black body)
-	CHECK(BodyTintOfSkinTone(Protocol::PackColor(0, 0, 0, 255), 0.0f) == Protocol::PackColor(127, 127, 127, 255));
-	// half: halfway to grey, truncated as the engine casts
-	CHECK(BodyTintOfSkinTone(Protocol::PackColor(255, 0, 100, 255), 0.5f) == Protocol::PackColor(191, 63, 113, 255));
-	// no colour read from a broken alpha
-	CHECK(BodyTintOfSkinTone(skin, std::numeric_limits<float>::quiet_NaN()) == Protocol::PackColor(127, 127, 127, 255));
-	CHECK(BodyTintOfSkinTone(skin, 1e30f) >> 24 == 0xFFu);
+	std::vector<int> own{ 1, 2 };
+	std::vector<int> overlay{ 3 };
+	std::vector<int> none;
+	std::vector<int>* absent = nullptr;
+	CHECK(FaceRules::DrawnTints(&own, absent) == &own);
+	CHECK(FaceRules::DrawnTints(&own, &overlay) == &overlay);
+	CHECK(FaceRules::DrawnTints(&own, &none) == &none);  // there but empty: the engine draws from it all the same
 }
 
 TEST("faces: a tint put on our player's list goes at its race asset's own place, as a save keeps the list by place")

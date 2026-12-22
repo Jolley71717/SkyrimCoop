@@ -20,6 +20,8 @@
 //   circle RADIUS          walk a circle from where it stands (what the bot does at its start, about --x --y --z)
 //   stand                  stop where it is
 //   speed N                units a second (the game walks below 200 and runs above; RUN_SPEED is a run)
+//   race HEX               it is of that race from now on (a vampire's, a werewolf's), and says so as a game does: its
+//                          looks, and a plain face for that race (its preset's head parts, no tints, a body of A7867A)
 //   sneak on|off           sneaking          (PlayerState kSneaking)
 //   sprint on|off          sprinting         (kSprinting)
 //   draw on|off            weapon drawn      (kWeaponDrawn)
@@ -115,6 +117,7 @@ namespace BotScript
 		kStand,
 		kSpeed,
 		kFace,
+		kRace,
 		kSneak,
 		kSprint,
 		kDraw,
@@ -365,6 +368,11 @@ namespace BotScript
 				a.on = true;
 			} else {
 				return bad("face DEGREES|off");
+			}
+		} else if (verb == "race") {
+			a.verb = Verb::kRace;
+			if (n != 1 || !Hex(a_words[1], a.ref) || a.ref == 0) {
+				return bad("race RACEHEX");
 			}
 		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
 			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : Verb::kDraw;

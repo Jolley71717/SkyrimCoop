@@ -15,6 +15,7 @@
 #include "game/DropSync.h"
 #include "game/EngineDelete.h"
 #include "game/Face.h"
+#include "game/FaceRules.h"
 #include "game/FriendMarkers.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
@@ -1004,7 +1005,7 @@ namespace DevCommands
 				// (kAE1799ShiftBytes); the runtime data accessor accounts for the shift. Same choice as +73F650 makes:
 				// the overlay masks when set, else the player's own.
 				auto&      runtime = a_player->GetPlayerRuntimeData();
-				const auto masks   = runtime.overlayTintMasks ? runtime.overlayTintMasks : &runtime.tintMasks;
+				const auto masks   = FaceRules::DrawnTints(&runtime.tintMasks, runtime.overlayTintMasks);
 				for (std::uint32_t i = 0; masks && i < masks->size(); ++i) {
 					const auto mask = (*masks)[i];
 					if (!mask || !mask->texture || !std::isfinite(mask->alpha) || std::lround(mask->alpha * 100.0f) <= 0) {
@@ -1565,8 +1566,9 @@ namespace DevCommands
 			const auto base = actor->GetActorBase();
 			add("race", Token(actor->GetRace()));
 			add("sex", base ? (base->GetSex() == RE::SEX::kFemale ? "f" : "m") : "none");
-			// head parts and face tints: what the engine builds the head from (the player's tints are its own masks)
-			add("headparts", std::to_string(base ? std::max<int>(base->numHeadParts, 0) : 0));
+			// head parts and face tints: what the engine builds the head from (the player's tints are its own masks; a vampire's
+			// head parts are the second list its race laid over its own)
+			add("headparts", std::to_string(!base ? 0u : base->HasOverlays() ? base->GetNumBaseOverlays() : static_cast<std::uint32_t>(std::max<int>(base->numHeadParts, 0))));
 			std::size_t tints = 0;
 			if (actor->IsPlayerRef()) {
 				tints = static_cast<RE::PlayerCharacter*>(actor)->GetPlayerRuntimeData().tintMasks.size();
