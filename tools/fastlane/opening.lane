@@ -9,6 +9,8 @@ step follow
 need game
 set WORLD 'clock' ' world=([0-9A-F]{8})' -- the sky we stand under
 set OURS 'clock pick rain' 'weather=([0-9A-F]{8})' -- the weather of the session to come
+dev session leave
+wait 3
 bot owner --radius 200 --clock $WORLD:$OURS:12 --seconds 200 -- a friend who keeps the session's clock
 wait until bot:owner 'welcomed as player ([0-9]+)' 15
 dev session join 127.0.0.1:$PORT
