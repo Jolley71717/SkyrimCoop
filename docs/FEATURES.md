@@ -20,7 +20,7 @@ Other Skyrim co-op mods exist and some are well loved. Players' most common comp
 - **Joining is a Steam invite.** No server program, no port forwarding, no private network to set up.
 - **Your mods are fine.** Friends may have different mods, or the same ones in another order. What only one of you has is left out for the other, and the game says which mods differ. Nobody has to play unmodded.
 - **Quests do not need a "leader".** Whoever does a quest's step moves the quest on for everyone. Nobody has to stand back while one player talks to every quest giver.
-- **Each release is played for hours first.** Two scripted games play every release candidate for a long session before it ships ([RELEASING.md](RELEASING.md)).
+- **Each release is played first.** One game plays the release candidate with scripted friends for 30 minutes before it ships ([RELEASING.md](RELEASING.md)).
 
 ## 1. Players: movement and animation
 

@@ -7,7 +7,7 @@ SkyrimCoop will be a co-op mod for The Elder Scrolls V: Skyrim Special Edition o
 - **Join through Steam.** The host invites friends from the Steam overlay. No server to set up, no ports to open.
 - **The host's world is the world.** One player hosts from their own save; friends play in it with their own characters.
 - **Quests are shared.** What the group does counts for the group, not only for the player who started it.
-- **Tested for hours before each release.** Every release candidate is played by a scripted game with scripted friends for a long session before it becomes a release.
+- **Tested before each release.** One game plays the release candidate with scripted friends for 30 minutes before it becomes a release.
 
 ## Where it is today
 
