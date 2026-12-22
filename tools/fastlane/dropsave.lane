@@ -24,6 +24,7 @@ expect reply 'inworld=1' -- it is in the world first (engine reference)
 dev pickups near 400
 expect reply 'ref=$OWN base=0005ACE4 [^|]*runtime=1' -- and the listing the checks below read shows a dropped item
 bot stays --radius 900 --seconds 600 -- a friend who drops and takes nothing: the session lives on when our player leaves it
+wait until bot:stays 'welcomed as player ([0-9]+)' 15
 wait 9
 dev drops ref $OWN
 expect reply 'inworld=0' -- the session's copy stands for the item now, as before a friend takes it
@@ -84,6 +85,8 @@ dev drops count 5ACE4
 expect reply 'count=7$' -- all seven are in the bag (engine inventory)
 dev pickups near 400
 expect reply '^near=[0-9]+(?!.*base=0005ACE4)' -- and none is left on the floor
+dev markers
+expect reply '^hooks hud=[01] map=[01] friends=1 ' -- the friend was in the session all along
 stop bot:stays
 
 step left
