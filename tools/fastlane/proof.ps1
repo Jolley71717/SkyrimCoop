@@ -26,7 +26,8 @@ function Test-CountHoldsAtZero([string]$op, [int]$n) {
 }
 
 # What one line (its words) shows and what it leans on:
-#   Shows    the sources and refs it shows to be there when it passes ('game', 'bot:x', 'ref:$COPY')
+#   Shows    the sources and refs it shows to be there when it passes ('game', 'bot:x', 'ref:$COPY', 'ref:samples': what the
+#            step's last expect rules recorded, 'ground': a way with nothing solid on it)
 #   Fields   the fields it shows to be something ('$COPY|sit', 'reply|taken')
 #   Nothing  the fields it wants to be nothing
 #   Absent   the source it wants no line of, or ''
@@ -36,6 +37,8 @@ function Get-LineProof([string[]]$t) {
 	$p = @{ Shows = @(); Fields = @(); Nothing = @(); Absent = ''; Not = ''; Check = $false }
 	$reply = ''
 	switch ($t[0]) {
+		# the ground, and nothing that stands or walks on it: a none on the game's log needs more than that before it
+		'need' { if ($t[1] -eq 'clear') { $p.Check = $true; $p.Shows = @('ground') } }
 		'waitfor' { $p.Check = $true; $p.Shows = @($t[1]) }
 		'log' { $p.Shows = @($t[2]) }
 		'set' { $p.Shows = @('game'); $reply = $t[3] }
@@ -54,7 +57,16 @@ function Get-LineProof([string[]]$t) {
 					elseif ($t[4] -in '<', '<=' -or ($t[4] -eq '>=' -and $t[5] -match '^(0|-)')) { $p.Shows = @('game', "ref:$($t[2])") }  # 0 would hold too
 					else { $p.Shows = @('game', "ref:$($t[2])"); $p.Fields = @($key) }
 				}
-				{ $_ -in 'smooth', 'passes', 'rules' } { $p.Shows = @('game', "ref:$($t[2])"); if ($_ -eq 'passes') { $p.Fields = @("$($t[2])|$($t[3])") } }
+				# One field through the samples of the step's last expect rules: "samples" stands for their ref.
+				'samples' {
+					$key = "samples|$($t[3])"
+					if ($t[4] -eq '!=' -and $t[5] -notmatch $NOTHING_RE) { $p.Not = 'samples' }
+					elseif ($t[4] -eq '==' -and $t[5] -match $NOTHING_RE -and $t[3] -notin $STATE_FIELDS) { $p.Nothing = @($key) }
+					elseif ($t[4] -eq '~' -and '' -match $t[5]) { }
+					elseif ($t[4] -in '<', '<=' -or ($t[4] -eq '>=' -and $t[5] -match '^(0|-)')) { $p.Shows = @('ref:samples') }
+					else { $p.Shows = @('ref:samples'); $p.Fields = @($key) }
+				}
+				{ $_ -in 'smooth', 'passes', 'rules' } { $p.Shows = @('game', "ref:$($t[2])"); if ($_ -eq 'rules') { $p.Shows += 'ref:samples' }; if ($_ -eq 'passes') { $p.Fields = @("$($t[2])|$($t[3])") } }
 				default {
 					if ($t[2] -eq 'none' -or ($t[2] -eq 'count' -and (Test-CountHoldsAtZero $t[4] ([int]$t[5])))) { $p.Absent = $t[1] } else { $p.Shows = @($t[1]) }
 				}
@@ -79,7 +91,7 @@ function Get-Regexes([string[]]$t) {
 		'set' { return @($t[3]) }
 		'expect' {
 			if ($t[1] -eq 'reply') { return @($t[2]) }
-			if ($t[1] -eq 'engine' -and $t[4] -eq '~') { return @($t[5]) }
+			if ($t[1] -in 'engine', 'samples' -and $t[4] -eq '~') { return @($t[5]) }
 			if ($t.Count -gt 3 -and $t[2] -in 'has', 'none', 'count') { return @($t[3]) }
 		}
 	}

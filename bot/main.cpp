@@ -20,6 +20,8 @@
 //                 [--hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]]  (an NPC the bot runs puts that effect on the player)
 //                 [--claim HEX[:have|fight|follower]] [--release HEX:SECONDS]  (runs that NPC; hands it over at SECONDS)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
+//                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
+//                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]
 //
 //   Recorded movement (bot/Replay.h):
 //                 [--replay FILE [--replay-loop 1] [--replay-offset 1]]  (sends a recording's states instead of its walk)
@@ -117,6 +119,10 @@ namespace
 		case V::kTrap:
 		case V::kTake:
 		case V::kPut:
+		case V::kSit:
+		case V::kGetUp:
+		case V::kSay:
+		case V::kFailQuest:
 		case V::kLeave:
 			return true;
 		default:
@@ -284,6 +290,8 @@ int main(int argc, char* argv[])
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
+	Protocol::Sit                    sat;          // the furniture it sits in (sat.on)
+	std::uint32_t                    lineSeq = 0;  // Line::seq
 	std::set<std::uint32_t>          talking;
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
@@ -431,6 +439,37 @@ int main(int argc, char* argv[])
 				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
 					Net::Send(peer, packet, true);
 				}
+			}
+			break;
+		case V::kSit:
+		case V::kGetUp:
+			{
+				if (a_action.verb == V::kSit) {
+					sat = { .player = playerId, .rider = {}, .furniture = a_action.ref, .base = a_action.item, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z, .on = true };
+				} else if (!sat.on) {
+					std::cout << "getup: not sitting" << std::endl;
+					break;
+				} else {
+					// An end names its player only.
+					sat = { .player = playerId, .on = false };
+				}
+				Protocol::Sits sits;
+				sits.sits.push_back(sat);
+				Net::Send(peer, Protocol::Encode(sits), true);
+			}
+			break;
+		case V::kSay:
+			{
+				Protocol::Line line;
+				line.speaker = a_action.ref;
+				line.seq = ++lineSeq;
+				line.text = a_action.said;
+				Net::Send(peer, Protocol::Encode(line), true);
+			}
+			break;
+		case V::kFailQuest:
+			for (const auto& packet : Protocol::Batches({ { a_action.ref, Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
+				Net::Send(peer, packet, true);
 			}
 			break;
 		case V::kLeave:
