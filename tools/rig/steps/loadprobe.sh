@@ -121,7 +121,7 @@ lp_together() {
 		[ $rc = 0 ] || { [ -n "$STALL_SEEN" ] && fail "$label" "the $STALL_SEEN stopped on trip $i ($made whole trips before it)"; return 1; }
 		made=$((made + 1))
 	done
-	if [ "$made" = "$LOADPROBE_TRIPS" ]; then pass "$label" "$made trips there and back, no game stopped$([ "$LP_SLOW" -gt 0 ] && echo "; $LP_SLOW read(s) unanswered for a while")"
+	if [ "$made" -gt 0 ] && [ "$made" -eq "$LOADPROBE_TRIPS" ]; then pass "$label" "$made trips there and back, no game stopped$([ "$LP_SLOW" -gt 0 ] && echo "; $LP_SLOW read(s) unanswered for a while")"
 	else rig_fault state "$label" "$made of $LOADPROBE_TRIPS trips made: the others were refused"; fi
 }
 
