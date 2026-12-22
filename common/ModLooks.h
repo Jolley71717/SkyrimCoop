@@ -272,7 +272,7 @@ namespace ModLooks
 	};
 
 	inline constexpr std::size_t MAX_HEAD_PARTS = 64;       // a character has about seven, a face editor's extras with them a few more
-	inline constexpr std::size_t MAX_HEAD_POINTS = 262144;  // of all parts together: four of the largest a part can be
+	inline constexpr std::size_t MAX_HEAD_POINTS = 4 * 0xFFFF + 0x8000;  // of all parts together: four of the largest a part can be, and a head's small ones
 	inline constexpr float       MAX_HEAD_OFFSET = 64.0f;   // in the game's units; a head is about twenty high
 	inline constexpr float       HEAD_STEPS = 32767.0f;
 
