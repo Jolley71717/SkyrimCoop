@@ -54,7 +54,7 @@ function Say-Console([string]$line) { $said = Dev "console $line"; if ($said -ne
 # Into a cell by its editor id, and there: our player's 3D up, no loading screen.
 function Enter-Cell([string]$name, [string]$id) {
 	Say-Console "coc $name"
-	[void](Need 'where' "cell=$id .*menus=(none|HUD_Menu)\s*$" 120 "into $name")
+	[void](Need 'where' "cell=$id .*menus=(none|HUD_Menu)(\s|$)" 120 "into $name")
 	[void](Need 'describe player' '\b3d=1\b' 30 "our player in $name")
 	Start-Sleep -Seconds 4  # the cell's actors get their processes
 }
@@ -87,7 +87,7 @@ function Stop-Game([string]$tag) {
 # A world of its own with our player at a level, no fight, no harm.
 function New-World([int]$level) {
 	Say-Console 'coc RiverwoodSleepingGiantInn'
-	[void](Need 'where' 'cell=[0-9A-F]{8} world=0+ .*menus=(none|HUD_Menu)\s*$' 120 'into the inn')
+	[void](Need 'where' 'cell=[0-9A-F]{8} world=0+ .*menus=(none|HUD_Menu)(\s|$)' 120 'into the inn')
 	[void](Need 'describe player' '\b3d=1\b' 30 'our player in the inn')
 	[void](Stop-Encounters)
 	Say-Console "player.setlevel $level"; Say-Console 'tgm'; Say-Console 'tcai'
@@ -96,6 +96,13 @@ function Join-Session([int]$level) {
 	if ((Dev "session join 127.0.0.1:$Port") -like 'error*') { throw 'session join' }
 	[void](Need 'session status' 'welcomed=1' 30 'into the session')
 	if (-not $Old) { [void](Need 'rolls' "level=$level " 15 "the session's level") } else { Start-Sleep -Seconds 4 }
+}
+# The bot's level, and that it said it.
+function Bot-Level([int]$level) {
+	if ($Old) { return }
+	[void]$bot.Say("level $level")
+	Start-Sleep -Seconds 1
+	if ((Read-Text (Join-Path $Out 'bot.log')) -notmatch "(?m)^\S*\s*do level $level\b") { throw "the bot did not take 'level $level': $(Join-Path $Out 'bot.log')" }
 }
 function Ref([int]$number) { return '{0}{1:X6}' -f $script:own, $number }
 # Which pick each of the lane's own levelled NPCs is, by the gold it carries.
@@ -148,9 +155,10 @@ try {
 	$bot = [FastLaneChild]::Start((Join-Path $Bin 'SkyrimCoopBot.exe'), "--server 127.0.0.1:$Port --name Bot --cell 0 --worldspace 0000003C --x 0 --y 0 --z 0 --live 1", (Join-Path $Out 'bot.log'))
 	Start-Sleep -Seconds 2
 	if ((Read-Text (Join-Path $Out 'bot.log')) -notmatch 'welcomed as player') { throw 'the bot is not in the session' }
+	[void]$bot.Say('')  # Windows PowerShell puts a byte-order mark before the first line: on its own, not on a verb
 
 	Write-Host "1. the first game: our player is level 8, the friend 40"
-	if (-not $Old) { [void]$bot.Say('level 40') }
+	Bot-Level 40
 	Start-Game @('SCRolls.esp')
 	New-World 8
 	Join-Session 24
@@ -199,7 +207,7 @@ try {
 	Stop-Game 'first'
 
 	Write-Host '3. a second game in the same session: a new world, our player level 30, and a plugin that changes a list of the base game'
-	if (-not $Old) { [void]$bot.Say('level 18') }
+	Bot-Level 18
 	Start-Game $OURS
 	New-World 30
 	Join-Session 24
