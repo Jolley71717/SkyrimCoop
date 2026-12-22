@@ -20,7 +20,7 @@ Fixed in 0.3.1:
 - **Graphics memory.** Skyrim 1.7 itself loses some graphics memory on every long trip, with or without this mod. SkyrimCoop now fixes that. The fix is based on [GOG and 1.7 Memory Leak Fix](https://www.nexusmods.com/skyrimspecialedition/mods/169302) by DwemerEngineer, with thanks. If you have that mod installed, ours stays off and theirs does the work.
 - **Loading an older save.** What you took from chests and bodies since that save is back in them, as it should be, instead of gone from the chest and from your bags.
 - **Lost connection.** If your connection drops, the mod tries to get you back into the session by itself. Leaving on purpose still means leaving.
-- **Leaving the game.** Quitting to the desktop or closing the window while you played together often crashed the game as it closed. That is fixed, and your friends now hear at once that you left.
+- **Leaving the game.** Quitting to the desktop or closing the window while you played together often crashed the game as it closed. In most cases it no longer does, and your friends are told that you left.
 - **The dead stay dead.** In a few places a quest holds people or animals in place, like the pit in A Dying Wish. If a friend had killed them there and you came in later, they stood up again for everyone. They stay dead now.
 
 Known issues:
