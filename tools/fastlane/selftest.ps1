@@ -551,6 +551,31 @@ expect engine `$COPY charState == 0 -- named anew
 	Test-Case 'an id given out again: a FAIL that says so, though the value fits; named anew it is judged' @($reused) 1 @('PASS +the stand-in itself', 'FAIL +a base form now: error: FF000801 is another thing now \(a base form\)',
 		'PASS +itself again', 'FAIL +another reference now: error: FF000801 is another thing now \(another reference\)', 'FAIL +smooth of another: .*another thing', 'PASS +named anew')
 
+	# ${NAME+80} and ${NAME:}: a place and a path as --do wants them; a sum with what is no number has no value.
+	$sums = Write-Lane 'sums' @"
+title a number with something added, and a path for --do
+step sums
+need game
+set WX 'where' 'pos=\((-?[0-9.]+)' -- where our player stands
+set WZ 'where' ',(-?[0-9.]+)\)' -- how high
+set WAY 'where' 'pos=\((.+)\) heading' -- as a path
+bot friend --x `${WX+80} --y 0 --z 0 --do '0:stand;1:path:`${WAY:};2:goto:`${WX+80}:0:`${WZ-80};3:quit' --seconds 20
+wait until bot:friend 'do path 1000.0 2000.0 -50.0$' 15 -- the path
+wait until bot:friend 'do goto 1080 0 -130$' 10 -- the sums
+step out
+expect exit bot:friend 0 -- the bot ended well
+"@
+	Test-Case 'a number with something added, a path with colons' @($sums) 0 @('PASS.*the path', 'PASS.*the sums') @('  FAIL  ', '  SKIP  ')
+	$nosum = Write-Lane 'nosum' @"
+title a sum with what is no number
+step sums
+need game
+set WAY 'where' 'pos=\((.+)\) heading'
+dev 'fake log `${WAY+80}' -- the sum
+expect reply 'logged'
+"@
+	Test-Case 'a sum with what is no number: FAIL' @($nosum) 1 @('WAY has no value') @('PASS.*the sum')
+
 	# A build older than its sources is not run; one newer is.
 	if (-not $ReadOnly) {
 		$tree = Join-Path $work 'tree'; New-Item -ItemType Directory -Force (Join-Path $tree 'bot') | Out-Null

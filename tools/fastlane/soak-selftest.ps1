@@ -113,6 +113,7 @@ public class FakeSoakGame
 		if (plant == "hang") { planted = true; Thread.Sleep(3600000); }
 		if (plant == "crash") { Environment.Exit(3); }
 		if (plant == "red") { planted = true; Log("E", "Players: a planted error"); }
+		if (plant == "lost") { planted = true; Log("W", "the renderer's device: removed, reason 887A0005"); Thread.Sleep(3600000); }
 	}
 
 	void Heard(string line)
@@ -288,7 +289,10 @@ if (-not $Quick) {
 		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'back at 0 after having been above it: .*actors not freed.*stand-ins not freed', 'back at 0 after having been above it: .*server players, stand-ins', 'memory in use \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
 		Test-Run 'a planted leak of memory: FAIL' 'leak' 3.5 'rejoin,weather' 1 @('FAIL  memory in use')
 		Test-Run 'more asked for at each load than the plain game does: FAIL' 'loadleak' 3 'save' 1 @('FAIL  memory asked for') 1
-		Test-Run 'nearly nothing left for the game to ask for: the run ends' 'none' 1 'rejoin' 1 @('Windows has only 1000 MB left') 1 'commit'
+		Test-Run 'nearly nothing left for the game to ask for: the run ends' 'none' 1 'rejoin' 2 @('soak: NOT JUDGED, this PC.s limit', 'Windows has only 1000 MB left') 1 'commit'
+		Test-Run 'a full graphics card: the run ends, naming the card' 'none' 1 'rejoin' 2 @('soak: NOT JUDGED, this PC.s limit', '500 MB of the graphics card is free') 1 'card'
+		Test-Run 'a graphics device lost on a full card: this PC''s limit, not judged' 'lost' 2 'rejoin,weather' 2 @('soak: NOT JUDGED, this PC.s limit', 'lost its graphics device, with 500 MB') 2 'cardlost'
+		Test-Run 'a graphics device lost with room on the card: FAIL' 'lost' 2 'rejoin,weather' 1 @('no longer answers|the game hangs')
 		Test-Run 'a planted leak of handles: FAIL' 'handles' 3.5 'rejoin,weather' 1 @('FAIL  handles')
 		Test-Run 'a planted stall: the run ends, naming the frame' 'stall' 2 'rejoin,weather' 1 @('a frame of 1[0-9]{3} ms', 'the last actions')
 		Test-Run 'a planted hang: the run ends' 'hang' 2 'rejoin,weather' 1 @('no longer answers|the game hangs')

@@ -89,7 +89,8 @@ When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it st
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
-it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`. With several friends in, `describe standin` is an error: name the
+it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`. `${NAME+80}` is a number with 80 added (`${NAME-80}` less it),
+`${NAME:}` a path with `:` between its numbers, as `--do` wants them. With several friends in, `describe standin` is an error: name the
 player (`describe standin 3`). A load takes every such reference away and gives its id to something else, so the runner
 keeps which thing an id was (its `handle`) and a check on one that is another thing now is a FAIL that says so. A lane does
 not start while our player is down or dead: they would bleed out, and the game load a save, in the middle of it.
@@ -126,6 +127,9 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `health` `healthMax` `dead` `combat` `target` | as named |
 | `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
+Not covered by any lane: the marker a stand-in walks to (`pathto`). Only that developer command makes one, never a session, so
+`collect`'s `markers:` stays 0.
+
 ## The lanes
 
 | Lane | Where to stand | What it checks |
@@ -135,7 +139,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `slope` | anywhere outdoors: it goes to a 24 degree slope (cell Tamriel 10,-1) | a friend walking up it, facing ahead and strafing: the copy keeps up (`pathOff`) |
 | `jump` | anywhere outdoors: it goes to the same cell, then to a ledge in cell Tamriel -4,-6 | a walking friend jumping every 3 s: `charState` 0, 1, 2, 0 with `driver=engine` all the way (`expect passes`), `inJumpState=0` within 2 s of the landing; one falling 2000 units lands the same way, `health=100`; one running off a ledge falls and lands with no jump |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
-| `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `ride` | anywhere outdoors: it goes to `walk`'s place, no horse needed | `ride base` and the console make a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
 | `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
 | `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
 | `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
@@ -212,9 +216,11 @@ freed at every quiet point too, and at least one must have been given. A build f
 soak. Those left in a cell the game keeps in memory (`held=`) are only said.
 
 Memory is judged twice. What the game uses (its working set) may not climb by the minute. What it has asked for (private
-bytes) climbs in the plain game too, about 150 MB for each place or save loaded, in no session and with no friend, and does not
+bytes) climbs in the plain game too (without the plugin as well), about 150 MB for each place or save loaded, in no session and with no friend, and does not
 level off (measured over 30 loads); so that one is judged by the load. Start the game anew before a full run: 30 minutes ask
-for many GB, and the run stops with under 2 GB left on the PC.
+for many GB, and the run stops with under 2 GB left on the PC or under 1 GB on the graphics card
+(exit 2, `NOT JUDGED`: this PC's limit, no fault of the mod and no pass; faults seen before it still fail the run). The summary
+says what the game and the card had at the first look and at the last.
 
 It writes to a folder in TEMP (its first line says which): `actions.log` (every command and what was seen), `samples.csv`
 (memory, handles, frame time every 5 s), the server's, the bots' and the game's logs. When it fails it prints the last

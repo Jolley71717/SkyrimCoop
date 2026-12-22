@@ -27,7 +27,7 @@
 # first cycle, riding, with a spawn, a drop and a talk, so the quiet point must name them; server, bot: that process is
 # ended; serverend: the server is, after the last cycle; servermem: the server's memory is read as growing. It can never pass as a release soak.
 #
-# Exit code: 0 PASS, 1 FAIL, 2 could not run.
+# Exit code: 0 PASS, 1 FAIL, 2 could not run, or this PC's limit ended it (memory, the graphics card): not judged, no pass.
 [CmdletBinding()]
 param(
 	[double]$Minutes = 30,
@@ -42,7 +42,7 @@ param(
 	[string]$Saves = '',       # the game's Saves folder
 	[int]$PerCycle = 6,
 	[int]$MostFriends = 7,
-	[ValidateSet('', 'deaf', 'stay', 'server', 'serverend', 'bot', 'servermem', 'commit')]
+	[ValidateSet('', 'deaf', 'stay', 'server', 'serverend', 'bot', 'servermem', 'commit', 'card', 'cardlost')]
 	[string]$Plant = '',       # a fault put in on purpose, to see the soak's checks fail: never a real run (below)
 	[switch]$CountUnfreed,     # for a build before the fix that frees them: deleted copies still in memory are counted, not a FAIL (never a release soak)
 	[switch]$PlanOnly          # prints the seed's plan and ends
@@ -90,7 +90,17 @@ function Note([string]$line, [string]$color = 'Gray') {
 $faults = New-Object System.Collections.Generic.List[string]
 function Fault([string]$what) { $faults.Add($what); Note "FAIL  $what" 'Red' }
 # Ends the run: the catch at the bottom reports it.
-function Stop-Soak([string]$what) { Fault $what; throw 'soak: stopped' }
+function Stop-Soak([string]$what) {
+	if (Test-CardLost) { Stop-Limit "$what`: the game lost its graphics device, with $($card.Least) MB of the graphics card free at the least ($($SOAK_LIMITS.FreeCardMB) wanted): games lose it on a full card, whatever the mod does" }
+	Fault $what; throw 'soak: stopped'
+}
+# This PC's own limit, not the mod's fault: the run ends and is not judged (exit 2). Faults seen before it stay faults.
+$limit = ''
+function Stop-Limit([string]$what) { $script:limit = $what; Note "THIS PC'S LIMIT  $what"; throw 'soak: stopped' }
+$card = @{ First = -1; Last = -1; Least = -1 }  # the graphics card's free memory, MB; -1: not read
+function Test-CardLost {
+	return ($card.Least -ge 0 -and $card.Least -lt $SOAK_LIMITS.FreeCardMB -and $gameLog -and ($gameText.ToString() + (Read-Text $gameLog $gameLogAt)) -match "the renderer's device: removed")
+}
 
 # ---- the game --------------------------------------------------------------------------------------------------------------------------
 $game = $null; $gameLog = ''; $gameLogAt = 0L; $gameText = New-Object Text.StringBuilder
@@ -183,6 +193,7 @@ function Get-Books {
 	if ($m.Count) { return $m[$m.Count - 1].Groups[1].Value }
 	return ''
 }
+$samples = New-Object System.Collections.ArrayList  # the first and the last
 function Take-Sample([bool]$isQuiet = $false) {
 	Test-Game
 	if ($serverUp -and $serverChild.Process.HasExited) { Stop-Soak "the server ended (exit code $($serverChild.Process.ExitCode)) during $current" }
@@ -194,18 +205,34 @@ function Take-Sample([bool]$isQuiet = $false) {
 		Second = $clock.Elapsed.TotalSeconds; PrivateMB = $game.PrivateMemorySize64 / 1MB; WorkingMB = $game.WorkingSet64 / 1MB; Loads = $loads; Handles = [double]$game.HandleCount
 		FrameMs = $(if ($frames.Ticks) { $frames.Ms / $frames.Ticks } else { 0.0 }); WorstMs = $frames.Worst; ServerMB = 0.0; Books = ''
 	}
+	if ($samples.Count -lt 2) { [void]$samples.Add($s) } else { $samples[1] = $s }
 	if ($serverUp -and $Plant -ne 'server') { $serverChild.Process.Refresh(); $s.ServerMB = $serverChild.Process.PrivateMemorySize64 / 1MB; $s.Books = Get-Books }
 	$waiting = (Get-Leaving $copies).Deleted
 	if ($waiting -lt $unfreed.Last) { $unfreed.Freed += $unfreed.Last - $waiting }
 	$unfreed.Last = $waiting; $unfreed.Most = [Math]::Max($unfreed.Most, $waiting)
 	Add-Content $sampleLog ('{0:0},{1},{2},{3:0.0},{4:0.0},{5},{6},{7:0.00},{8:0.0},{9:0.00},{10},{11}' -f $s.Second, [int]$isQuiet, $friends.Count, $s.PrivateMB, $s.WorkingMB, $s.Handles, $game.Threads.Count, $s.FrameMs, $s.WorstMs, $s.ServerMB, (Field $copies 'standins'), (Field $copies 'leaving')) -Encoding ascii
 	$frames.Ms = 0.0; $frames.Ticks = 0L; $frames.Worst = 0.0
+	$free = Get-FreeCard
+	if ($free -ge 0) {
+		$card.Last = $free
+		if ($card.First -lt 0) { $card.First = $free }
+		if ($card.Least -lt 0 -or $free -lt $card.Least) { $card.Least = $free }
+	}
 	Reset-Frame
 	return $s
 }
 
 # What Windows can still give out to programs, in MB (memory and page file together).
 function Get-FreeCommit { return (Get-CimInstance Win32_OperatingSystem).FreeVirtualMemory / 1KB }
+
+# The graphics card's free memory in MB; -1 when it cannot be read (no nvidia-smi).
+function Get-FreeCard {
+	if ($Plant -eq 'card' -or ($Plant -eq 'cardlost' -and -not $isQuiet)) { return 500 }  # $isQuiet: Take-Sample's
+	if (-not (Get-Command nvidia-smi -ErrorAction SilentlyContinue)) { return -1 }
+	try { $free = [string](& nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | Select-Object -First 1) } catch { return -1 }
+	if ($free -match '^\s*(\d+)\s*$') { return [int]$Matches[1] }
+	return -1
+}
 
 # Time goes by with the game watched: its frames all the while, a sample every 5 s. With a condition, until it holds
 # (true) or the seconds are over (false).
@@ -796,7 +823,9 @@ function Wait-Quiet {
 	if ($k -le 0 -or $s.FrameMs -le 0) { Stop-Soak 'the game counted no frame since the last quiet point: no frame time was judged' }
 	$commit = Get-FreeCommit
 	if ($Plant -eq 'commit') { $commit = 1000 }
-	if ($commit -lt $SOAK_LIMITS.FreeCommitMB) { Stop-Soak ('Windows has only {0:0} MB left to give out (memory and page file), the game holds {1:0}: close other programs, start the game anew and run again' -f $commit, $s.PrivateMB) }
+	if ($commit -lt $SOAK_LIMITS.FreeCommitMB) { Stop-Limit ('Windows has only {0:0} MB left to give out (memory and page file), the game holds {1:0}: close other programs, start the game anew and run again' -f $commit, $s.PrivateMB) }
+	Note $(if ($card.Last -ge 0) { "the graphics card: $($card.Last) MB free" } else { 'the graphics card''s free memory is not read (nvidia-smi gives none): a full card would not be told from a fault of the mod' })
+	if ($card.Last -ge 0 -and $card.Last -lt $SOAK_LIMITS.FreeCardMB) { Stop-Limit "$($card.Last) MB of the graphics card is free (at least $($SOAK_LIMITS.FreeCardMB) wanted): games lose their graphics device on a full card, whatever the mod does. Start the game anew and run again" }
 	if ($s.PrivateMB -le 0 -or $s.WorkingMB -le 0 -or $s.Handles -le 0) { Stop-Soak 'the game''s memory and handles read as nothing' }
 	$lookedAt.LogLines = $looked.LogLines; $lookedAt.Frames = $looked.Frames
 	$quiet.Add($s)
@@ -927,10 +956,10 @@ try {
 		$ErrorActionPreference = 'Continue'
 		# A game or a server that is down at the end is a FAIL, also when it went after the last sample.
 		if (-not $game.HasExited) { [void](Dev 'session leave'); [void](Dev 'log flush'); if ($Plant -eq 'serverend') { $serverChild.Close() }; Start-Sleep -Milliseconds 1500 }
-		if ($game.HasExited -and "$faults" -notmatch 'the game (ended|no longer)') { Fault "the game was down at the end (exit code $($game.ExitCode))" }
+		if ($game.HasExited -and -not $limit -and "$faults" -notmatch 'the game (ended|no longer)') { Fault "the game was down at the end (exit code $($game.ExitCode))" }
 		if ($serverUp -and $serverChild.Process.HasExited -and "$faults" -notmatch 'the server ended') { Fault "the server was down at the end (exit code $($serverChild.Process.ExitCode))" }
 		$tail = Get-RedLines (Read-Text $gameLog $gameLogAt)
-		if ($tail.Count -and -not $faults.Count) { Fault "a red line in the game's log as the run ended: $($tail[0])" }
+		if ($tail.Count -and -not $faults.Count -and -not $limit) { Fault "a red line in the game's log as the run ended: $($tail[0])" }
 		foreach ($f in $friends) { $f.Child.Close() }
 		if ($serverChild) { $serverChild.Close() }
 		if ($gameLog) { Set-Content (Join-Path $logDir 'game.log') ($gameText.ToString() + (Read-Text $gameLog $gameLogAt)) -Encoding utf8 }
@@ -955,13 +984,17 @@ try {
 $full = $Minutes -ge 30 -and -not $Only -and -not $Plant -and -not $CountUnfreed
 if (-not $CountUnfreed) { $shouldCount['stand-ins not freed'] = $true; if ($tally['drops'] -and $tally['drops'].Landed) { $shouldCount['items not freed'] = $true } }
 Note "looked at: $($looked.LogLines) lines of the game's log, $($looked.Frames) frames, $($quiet.Count) quiet points"
-if ($looked.LogLines -eq 0 -or $looked.Frames -eq 0 -or $quiet.Count -eq 0) { Fault 'a check had nothing to look at (above): the run proves nothing' }
+if (-not $limit -and ($looked.LogLines -eq 0 -or $looked.Frames -eq 0 -or $quiet.Count -eq 0)) { Fault 'a check had nothing to look at (above): the run proves nothing' }
 $blind = @($shouldCount.Keys | Where-Object { -not $counted[$_] } | Sort-Object)
-if ($blind.Count) { Fault "never counted above 0 while there was something to count, so their 0 at the quiet points proves nothing: $($blind -join ', ')" }
+if ($blind.Count -and -not $limit) { Fault "never counted above 0 while there was something to count, so their 0 at the quiet points proves nothing: $($blind -join ', ')" }
 Note "back at 0 after having been above it: $(@($counted.Keys | Sort-Object) -join ', ')"
 $unseen = @($watched.Keys | Where-Object { -not $counted[$_] } | Sort-Object)
 if ($unseen.Count) { Note "never seen above 0, so their 0 says nothing about this run: $($unseen -join ', ')" }
 Note "seed $Seed; $($quiet.Count) quiet points; $botsMade friends came; worst frame outside loads $([int]$worst.Ms) ms ($($worst.At))"
+if ($samples.Count) {
+	$a = $samples[0]; $z = $samples[1]
+	Note ('the game from the first look to the last ({0:0.0} minutes, {1} loads): asked for {2:0} to {3:0} MB, in use {4:0} to {5:0} MB; the graphics card''s free memory {6}' -f (($z.Second - $a.Second) / 60), ($z.Loads - $a.Loads), $a.PrivateMB, $z.PrivateMB, $a.WorkingMB, $z.WorkingMB, $(if ($card.First -ge 0) { "$($card.First) to $($card.Last) MB, $($card.Least) at the least" } else { 'not read' }))
+}
 Note "deleted stand-ins the game had not freed yet: $($unfreed.Most) at most, at the quiet points $($unfreed.Quiet -join ' '); $($unfreed.Freed) freed, $($saved.Count) saves loaded"
 if ($saved.Count -and $unfreed.Most -gt 0 -and $unfreed.Freed -eq 0) { Fault "$($unfreed.Most) deleted stand-ins and the game freed none, even with $($saved.Count) loads: something holds them" }
 if ($quiet.Count) {
@@ -975,7 +1008,7 @@ if ($quiet.Count) {
 	if ($saved.Count) { $checks += Test-Trend 'save size (KB)' @(1..$saved.Count) @($saved | ForEach-Object { $_.KB }) $SOAK_LIMITS.SaveKBPerSave 'KB a save' 0 3 }
 	$checks += Test-FrameCreep @($quiet | ForEach-Object { $_.FrameMs })
 	foreach ($c in $checks) { if (-not $c.Ok) { Fault $c.Text } else { Note $c.Text } }
-	if ($full -and -not $faults.Count -and @($checks | Where-Object { -not $_.Judged }).Count) { Fault 'a full run with too few points to judge a trend' }
+	if ($full -and -not $limit -and -not $faults.Count -and @($checks | Where-Object { -not $_.Judged }).Count) { Fault 'a full run with too few points to judge a trend' }
 	Note "server books at the first quiet point: $($quiet[0].Books)"
 	Note "server books at the last: $($quiet[$quiet.Count - 1].Books)"
 }
@@ -985,7 +1018,7 @@ foreach ($w in ($warnings.GetEnumerator() | Sort-Object Value -Descending | Sele
 foreach ($k in $later.Keys) { Note "not judged until its fix is in: $k (seen $($later[$k].Seen), not seen $($later[$k].Not))" }
 $coverage = Test-Coverage $tally $names $full
 Note $coverage.Line
-foreach ($c in $coverage.Fails) { if ($c -notmatch 'did not take effect') { Fault $c } }  # those were said as they happened
+foreach ($c in $coverage.Fails) { if (-not $limit -and $c -notmatch 'did not take effect') { Fault $c } }  # those were said as they happened
 if ($faults.Count) {
 	Write-Host "soak: FAIL, $($faults.Count) fault(s), seed $Seed" -ForegroundColor Red
 	foreach ($x in $faults) { Write-Host "  $x" -ForegroundColor Red }
@@ -993,6 +1026,11 @@ if ($faults.Count) {
 	Get-Content $actionLog | Where-Object { $_ -match '^\S+   ?(>|seen|NOT SEEN|friend|[a-z]+ with)' } | Select-Object -Last 15 | ForEach-Object { Write-Host "  $_" }
 	Write-Host "again: tools\fastlane\soak.ps1 -Minutes $Minutes -Seed $Seed$(if ($Only) { " -Only $($names -join ',')" }); logs in $logDir"
 	exit 1
+}
+if ($limit) {
+	Write-Host "soak: NOT JUDGED, this PC's limit and not a fault of the mod, seed $Seed, logs in $logDir" -ForegroundColor Yellow
+	Write-Host "  $limit"
+	exit 2
 }
 Write-Host "soak: PASS$(if (-not $full) { ' (a short or partial run: not a release soak)' }), seed $Seed, logs in $logDir" -ForegroundColor Green
 if ($Candidate -and $full) {

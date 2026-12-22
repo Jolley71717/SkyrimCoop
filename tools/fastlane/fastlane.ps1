@@ -396,10 +396,19 @@ try {
 			continue
 		}
 		if ($stopped) { continue }
-		# $NAME: its value. One with none (its set was skipped or failed) skips the line.
+		# $NAME: its value; ${NAME+80} a number with that added; ${NAME:} a path with ':' between its numbers (for --do).
+		# One with none (its set was skipped or failed) skips the line.
 		$missing = ''
 		for ($i = 0; $i -lt $t.Count; $i++) {
-			$t[$i] = [regex]::Replace($t[$i], '\$\{?([A-Z][A-Z0-9_]*)\}?', { param($m) $n = $m.Groups[1].Value; if ($vars.ContainsKey($n)) { $vars[$n] } else { $script:missing = $n; $m.Value } })
+			$t[$i] = [regex]::Replace($t[$i], '\$\{([A-Z][A-Z0-9_]*)([+-]\d+|:)\}|\$\{?([A-Z][A-Z0-9_]*)\}?', {
+				param($m)
+				$n = $m.Groups[1].Value + $m.Groups[3].Value; $how = $m.Groups[2].Value
+				if (-not $vars.ContainsKey($n)) { $script:missing = $n; return $m.Value }
+				if (-not $how) { return $vars[$n] }
+				if ($how -eq ':') { return $vars[$n] -replace '[,;]', ':' }
+				if ($vars[$n] -notmatch '^-?\d+(\.\d+)?$') { $script:missing = $n; return $m.Value }  # no number: nothing to add to
+				return ([double]$vars[$n] + [int]$how).ToString([Globalization.CultureInfo]::InvariantCulture)
+			})
 		}
 		$text = $t -join ' '
 		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; continue }
