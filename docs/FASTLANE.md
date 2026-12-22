@@ -163,6 +163,40 @@ expect samples all pathOff <= 64
 It judges what happens while it samples: put it after the check that sees the friend do the thing. A pass says the body
 did nothing the table forbids, not that it did the thing.
 
+## Two games
+
+Two real copies of the game on this one PC, each with the mod, in one session: what the player of one does is judged on
+its stand-in in the other. For private testing on this PC only.
+
+    tools\fastlane\games.ps1 start 1 [-Dll <SkyrimCoop.dll>]
+    tools\fastlane\games.ps1 start 2 [-Dll <the same>]
+    (travel in each: `console cow Tamriel 10 0` and the like, until `where` answers a place)
+    tools\fastlane\fastlane.ps1 twogames
+    tools\fastlane\games.ps1 stop all
+
+Hold the `game` lock, and `quiet` for the smoothness checks. `games.ps1` refuses beside a game it did not start or
+beside Fallout 4, and with Steam not running. Each game has a home of its own (ini files, saves, logs, token) under
+`%LOCALAPPDATA%\SkyrimCoopGames`: the user's saves are neither read nor written. What it changes in the game's folder
+(SkyrimCoop.ini, SkyrimCoop.dll, a test-only plugin) is put back when the games are gone, also after a crash or a killed
+script; `games.ps1 restore` does it by hand. `games-selftest.ps1` tests that with a faked game.
+
+The game's own check for a second window of itself is answered "none" by the test-only plugin, in memory
+(`twin/twin.cpp`). It is no ownership check: Steam and its checks are not touched, and if Steam refuses, stop there.
+
+In a lane:
+
+- `need game2`: the rest of the step needs the second game.
+- `game2 dev|set|aim|press|expect ...`: that line goes to the second game. Its values and samples are its own.
+- `game2` as a source: `wait until game2 '<regex>'`, `expect game2 none '<regex>'`.
+- `expect together <ref> <ref in game2> <max units> [seconds]`: the two stand in the same place within the seconds.
+- What proves a check about one game never proves one about the other.
+
+A game that does not quit is ended after 60 s, with every thread's stack written to its home first (`stacks.ps1`). A game
+with its sound switched off (`bEnableAudio=0`) was seen to hang so each time it was asked by `qqq`; `games.ps1` turns
+the volume to 0 instead. That this quits cleanly is not yet seen.
+
+Not yet seen in the game: `twogames.lane` itself. Its lines are read and its runner tested against two faked games only.
+
 ## Gaps
 
 - The bot sends no NPC states, so it cannot move a horse: `ride` checks that the stand-in stays on its horse while the

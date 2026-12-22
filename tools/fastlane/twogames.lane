@@ -1,0 +1,96 @@
+# Two real games on this PC: what the player of the first does with real input (the virtual pad, through the game's own
+# gamepad code) is what the second game's engine has its stand-in doing. No bot. About a minute and a half.
+#   tools\fastlane\games.ps1 start 1 ; tools\fastlane\games.ps1 start 2      (docs/FASTLANE.md, "Two games")
+#   tools\fastlane\fastlane.ps1 twogames
+# Start both from a loaded world (console coc or cow in each); the lane takes both to the plain of the walk lane.
+title a real player's walk, jump, sneak and drawn weapon are done by its stand-in in a second real game
+
+step setup
+need game
+need game2
+dev 'standins move on'
+game2 dev 'standins move on' -- stand-ins walked by the engine (the default; set again in case a run left it off)
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun
+game2 dev 'console cow Tamriel 10 0'
+wait 5
+expect engine 14 3d == 1 60 -- loaded in the first game
+game2 expect engine 14 3d == 1 60 -- loaded in the second game
+dev 'console 000DC583.disable' -- two enemies who live near and kill the player; a new game has no save to load then
+dev 'console 000DC584.disable'
+game2 dev 'console 000DC583.disable'
+game2 dev 'console 000DC584.disable'
+expect engine 000DC583 disabled == 1 5 -- the first is gone in the first game
+expect engine 000DC584 disabled == 1 5 -- the second too
+game2 expect engine 000DC583 disabled == 1 5 -- the first is gone in the second game
+game2 expect engine 000DC584 disabled == 1 5 -- the second too, there
+dev 'console player.setpos x 41984' -- console placement, to reach the scene only
+dev 'console player.setpos y 512'
+dev 'console player.setpos z -4300'
+game2 dev 'console player.setpos x 41600' -- the second player stands aside and looks on
+game2 dev 'console player.setpos y 900'
+game2 dev 'console player.setpos z -4300'
+dev 'console player.additem 12eb7 1'
+dev 'console player.equipitem 12eb7' -- an iron sword
+dev 'lookat 41984 9000' -- facing north, the way it walks
+wait 3
+dev 'lookat stop'
+need clear 0,0 0,1500 -- nothing solid on the way
+game2 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the first player, as the second game has it
+game2 expect engine $COPY 3d == 1 20 -- drawn there
+expect together 14 $COPY 48 10 -- standing where the player stands
+
+step walk
+need game
+need game2
+game2 dev 'lookat $COPY'
+expect engine 14 sneaking == 0 -- never sneaking before it is asked to; upright
+dev 'pad stick l 0 0.5 9000' -- the left stick forward for 9 s
+wait 1
+game2 expect rules $COPY body 5 -- its body only does what the Body spec allows (specs/tla/BodyTable.tla)
+game2 expect samples some driver == engine -- walked by the engine
+game2 expect smooth $COPY 8 2 -- it goes on, with no hitch back of more than 8 units
+wait 3
+expect together 14 $COPY 48 5 -- and ends where the player ended
+
+step jump
+need game
+need game2
+expect engine 14 charState == 0 5 -- the player stands on the ground
+dev 'pad button y 150' -- one press of the jump button
+game2 expect rules $COPY body 4 -- the jump as the Body spec allows it, landing included
+game2 expect samples some airborne == 1 -- it left the ground
+game2 expect samples last airborne == 0 -- and came down again
+game2 expect engine $COPY inJumpState == 0 3 -- never left in the jump's graph state
+
+step sneak
+need game
+need game2
+dev 'pad button ls 150' -- the left stick pressed in
+expect engine 14 sneaking == 1 5 -- the player sneaks
+game2 expect engine $COPY sneaking == 1 5 -- so does the stand-in
+game2 expect engine $COPY inSneak == 1 5 -- and its graph, so its body is down
+dev 'pad stick l 0 0.5 6000' -- on it goes, sneaking
+wait 1
+game2 expect rules $COPY body 3
+game2 expect samples all sneaking == 1 -- sneaking all the way
+game2 expect smooth $COPY 8 1
+wait 2
+dev 'pad button ls 150' -- up again
+expect engine 14 sneaking == 0 5 -- the player stands up
+game2 expect engine $COPY sneaking == 0 5 -- so does the stand-in
+expect together 14 $COPY 48 5 -- still where the player is
+
+step draw
+need game
+need game2
+expect engine 14 right ~ '12EB7' 5 -- the player holds the sword
+game2 expect engine $COPY right ~ '12EB7' 10 -- so does the stand-in
+dev 'pad button x 150' -- ready the weapon
+expect engine 14 drawn == 1 6 -- the player drew it
+game2 expect engine $COPY drawn == 1 6 -- so did the stand-in
+game2 expect rules $COPY body 2
+dev 'pad button x 150' -- and away
+expect engine 14 drawn == 0 6 -- the player put it away
+game2 expect engine $COPY drawn == 0 6 -- so did the stand-in
+expect game none 'put on its path \((far|farUp|stall|aside);' -- nothing dragged back to its path here
+expect game2 none 'put on its path \((far|farUp|stall|aside);' -- nor there
