@@ -749,6 +749,9 @@ void Server::Run()
 		if (replaced) {
 			const auto old = peers.find(*replaced);
 			left(*replaced, old->second, "joined again on a new connection");
+			// Still there to hear it, it is another game with this player's identity: told why, it does not come back to do
+			// the same to this one. A connection that is dead hears nothing.
+			send(*replaced, Protocol::Encode(Protocol::Reject{ Text::GetEnglish("reject.elsewhere") }), true);
 			transports[replaced->first]->Disconnect(replaced->second);
 			peers.erase(old);
 		}

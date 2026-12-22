@@ -517,6 +517,39 @@ TEST("stand-in rules: another body remakes a stand-in, other gear re-dresses it,
 	}
 }
 
+TEST("stand-in rules: a race without a preset is shown with its own race on its face race's preset, and never not at all")
+{
+	using StandInRules::Body;
+	using StandInRules::BodyFor;
+	using StandInRules::BodyOf;
+	constexpr std::uint32_t NORD = 0x00013746;
+	constexpr std::uint32_t IMPERIAL = 0x00013744;
+	constexpr std::uint32_t VAMPIRE = 0x00088844;   // an Imperial vampire: a face, no preset, NAM8 the Imperial race
+	constexpr std::uint32_t WEREWOLF = 0x000CDD84;  // no face, no preset, no NAM8
+	constexpr std::uint32_t MODDED = 0x05000D62;    // a mod's race with a face and no preset
+
+	const StandInRules::RaceFacts imperial{ .race = IMPERIAL, .preset = true, .faceHead = true };
+	const StandInRules::RaceFacts vampire{ .race = VAMPIRE, .faceHead = true, .faceRace = IMPERIAL, .faceRacePreset = true };
+	const StandInRules::RaceFacts werewolf{ .race = WEREWOLF };
+	const StandInRules::RaceFacts modded{ .race = MODDED, .faceHead = true };
+
+	CHECK((BodyFor(imperial, std::nullopt, NORD) == Body{ IMPERIAL, IMPERIAL }));
+	CHECK((BodyFor(vampire, Body{ IMPERIAL, IMPERIAL }, NORD) == Body{ VAMPIRE, IMPERIAL }));
+	CHECK((BodyFor(vampire, std::nullopt, NORD) == Body{ VAMPIRE, IMPERIAL }));
+	CHECK((BodyFor(modded, std::nullopt, NORD) == Body{ MODDED, NORD }));
+	auto lost = vampire;  // its face race has no preset either
+	lost.faceRacePreset = false;
+	CHECK((BodyFor(lost, std::nullopt, NORD) == Body{ VAMPIRE, NORD }));
+
+	// A beast form, or a race this game lacks: the person they were, a vampire too, or a Nord when they came as one.
+	CHECK(!BodyOf(werewolf, NORD));
+	CHECK((!BodyOf({}, NORD)));
+	CHECK((BodyFor(werewolf, Body{ IMPERIAL, IMPERIAL }, NORD) == Body{ IMPERIAL, IMPERIAL }));
+	CHECK((BodyFor(werewolf, Body{ VAMPIRE, IMPERIAL }, NORD) == Body{ VAMPIRE, IMPERIAL }));
+	CHECK((BodyFor(werewolf, std::nullopt, NORD) == Body{ NORD, NORD }));
+	CHECK((BodyFor({}, std::nullopt, NORD) == Body{ NORD, NORD }));
+}
+
 TEST("stand-in rules: a stand-in's quiver is filled when it runs low, never past the stock")
 {
 	CHECK(StandInRules::AmmoToAdd(0) == StandInRules::AMMO_STOCK);

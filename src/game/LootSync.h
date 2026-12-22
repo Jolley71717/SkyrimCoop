@@ -20,7 +20,8 @@ namespace SKSE
 // if it is the session's (kLoot). The server numbers every move it takes and passes it to every game; each game makes
 // the others' moves in its own copy of the holder (at once when it is loaded, once it loads otherwise; a body's once it
 // is dead here too), and keeps a ledger of the numbers its world holds, in its co-save, so a game that loads a save or
-// joins again asks for the moves from there (kAskLoot) and makes the ones its world lacks.
+// joins again asks for the moves from there (kAskLoot) and makes the ones its world lacks. Its own made in a world a load
+// has replaced are not made again: the save's chests and bags stand, and the others are told to take them back.
 //
 // From the tick (GameThread) and from SKSE's messages and co-save callbacks, all on the main thread: every entry point takes one lock over LootSync's state. The event sinks never take it:
 // the container event's only queues, and the container menu's (on the UI's thread) only says which holder the menu
@@ -53,14 +54,16 @@ namespace LootSync
 
 	// A save was loaded (its co-save read first) or a new game started: the world's ledger is the save's (none for a new
 	// game), and the moves it lacks are asked for again; in a session, moves passed on are held from now (the loading
-	// screen still up), not from when the ask can go out.
-
-	void AfterLoad();
+	// screen still up), not from when the ask can go out. BeforeLoad names the save (SKSE's kPreLoadGame).
+	// a_worked false: the load failed, so there is no new world, and nothing changes.
+	void BeforeLoad(std::string_view a_name);
+	void AfterLoad(bool a_worked = true);
 
 	// A save is about to be written (SKSE's kSaveGame, between frames), before NpcSync::BeforeSave takes the copies of
 	// spawns out of it: our player's takes since the last frame are read now, so a take from a spawn's body is named by
-	// the spawn while the copy is still here (the TLA+ spec KillLoot, finding F4). They go out with the next frame.
-	void BeforeSave();
+	// the spawn while the copy is still here (the TLA+ spec KillLoot, finding F4). They go out with the next frame, and are
+	// remembered by the save's name (LootRules::SaveBook), as the save holds them.
+	void BeforeSave(std::string_view a_name);
 
 	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
 	// shows there (NpcRules::KeepsSpawnBody). Main thread.

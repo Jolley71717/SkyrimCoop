@@ -403,7 +403,8 @@ npcs_fight() {
 	if is_num "$conf0" && is_num "$aggr0"; then
 		dc "$runner" "console $local.setav confidence $NPC_FIGHT_CONFIDENCE" >/dev/null; dc "$runner" "console $local.setav aggression $NPC_FIGHT_AGGRESSION" >/dev/null; setav=1
 	fi
-	if [ "$(dc "$runner" "console player.modav health $NPC_FIGHT_HEALTH")" != ran ] || [ "$(dc "$runner" "console $local.startcombat player")" != ran ]; then
+	shield_on "$runner" "$NPC_FIGHT_HEALTH" >/dev/null
+	if [ "$SHIELD_SAID" != ran ] || [ "$(dc "$runner" "console $local.startcombat player")" != ran ]; then
 		rig_broken input "$label: the fight's set-up" "the $runner's console refused modav or startcombat"
 		[ "$setav" = 1 ] && { dc "$runner" "console $local.setav confidence $conf0" >/dev/null; dc "$runner" "console $local.setav aggression $aggr0" >/dev/null; }
 		shield_off "$runner" "$NPC_FIGHT_HEALTH"; return
@@ -718,7 +719,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 
 	# the fight, faked: the runner's console sets the NPC on its player; the watcher's copy plays (or not)
 	fight() {  # fight <watcher plays: yes|no> <runner sends: yes|no> [<runner's NPC draws: yes|no>]: the fight's verdicts
-		FT=$d/ft; echo 0 > "$FT"; FT_PLAYS=$1; FT_SENDS=$2; FT_DRAWS=${3:-yes}; FT_AV=$d/ft.av; : > "$FT_AV"
+		FT=$d/ft; echo 0 > "$FT"; FT_PLAYS=$1; FT_SENDS=$2; FT_DRAWS=${3:-yes}; FT_AV=$d/ft.av; : > "$FT_AV"; FT_HP=$d/ft.hp; : > "$FT_HP"
 		dc() { local n; n=$(cat "$FT"); case "$2" in
 			'npcs list') if [ "$1" = host ]; then
 					if [ "$n" -ge 1 ] && [ "$FT_DRAWS" = yes ]; then echo "${HOST_LIST/dead=0 child=0 weapon=0 combat=0/dead=0 child=0 weapon=1 combat=1}"; else echo "$HOST_LIST"; fi
@@ -727,7 +728,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			npcs) if [ "$1" = host ] && [ "$n" -ge 1 ] && [ "$FT_SENDS" = yes ]; then echo 'actionsSent=12'; else echo 'actionsSent=4'; fi ;;
 			'session status') if [ "$1" = host ]; then echo 'player=1'; else echo 'player=2'; fi ;;
 			where) echo 'cell=00000000 world=0000003C pos=(120,200,0) modal=0' ;;
-			*startcombat*) echo 1 > "$FT"; echo ran ;;
+			*modav*) echo "$1 $2" >> "$FT_HP"; [ -n "${FT_NOHP:-}" ] && echo "error: refused" || echo ran ;;
+			*startcombat*) [ -n "${FT_NOFIGHT:-}" ] && { echo "error: refused"; return; }; echo 1 > "$FT"; echo ran ;;
 			*setav*) echo "${2#console }" >> "$FT_AV"; echo ran ;;
 			console*) echo ran ;;
 			*) echo ok ;; esac; }
@@ -737,6 +739,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "fight: the copy plays its runner's events: passes" "$(grep -o 'PASS:0001A67C: played 3 -> 9' <<<"$o")" "PASS:0001A67C: played 3 -> 9"
 	t "fight: ... and turns fewer away than it plays" "$(grep -c 'FAIL' <<<"$o")" 0
 	t "fight: ... the NPC made to stand and fight, its own values put back after" "$(tr '\n' ';' < "$d/ft.av")" "0001A67C.setav confidence 4;0001A67C.setav aggression 1;0001A67C.setav confidence 0;0001A67C.setav aggression 0;"
+	t "fight: ... the health given for it taken back" "$(shield_sum "$d/ft.hp")" "given=5000 host=0 vm=0"
+	t "fight: ... also when the console refuses the fight" "$(FT_NOFIGHT=1 fight yes yes | grep -c 'rig broken (input)'),$(shield_sum "$d/ft.hp")" "1,given=5000 host=0 vm=0"
+	t "fight: ... and none taken that was refused" "$(FT_NOHP=1 fight yes yes | grep -c 'rig broken (input)'),$(grep -c -- '-5000' "$d/ft.hp")" "1,0"
 	t "fight: a deaf hook, the NPC fighting, fails as such" "$(grep -c 'FAIL:.*hook heard nothing' <<<"$(fight no no)")" 1
 	t "fight: events sent but not played fails as such" "$(grep -c 'FAIL:.*sent events' <<<"$(fight no yes)")" 1
 	o=$(fight no no no)
