@@ -22,7 +22,8 @@ namespace SKSE
 // that can't be finished goes back to the session (kGiveBack).
 //
 // Copies are never saved: they are taken out before a save (and named in the co-save, so a load removes any a save kept),
-// and placed again after. The co-save holds this world's record of the session's drops (what left it, what it took in),
+// and placed again after. Our own items lying in the session are in every save, as ordinary items: loaded outside that
+// session they are ours again, loaded in it they go and the server decides. The co-save holds this world's record of the session's drops (what left it, what it took in),
 // sent to the server after every welcome and load, so a load is made to agree with the session.
 //
 // As our player leaves the session, our drops still lying, and our drops the server had not confirmed yet, go back to our
@@ -54,8 +55,11 @@ namespace DropSync
 	void Gone(const Protocol::DropGone& a_gone);
 	void Listed(const Protocol::DropList& a_list);
 
-	// kSaveGame: the copies are taken out of the world (named in the co-save), placed again after.
+	// kSaveGame: the copies are taken out of the world (named in the co-save), placed again after; and our own items lying in
+	// the session are put into it, for the game's call that writes the save alone.
 	void BeforeSave();
+	// As that call returns (SaveCall.h): they are out of our world again.
+	void AfterSave();
 
 	// A save was loaded (its co-save read first) or a new game started: the copies of the world before are forgotten,
 	// those the save kept removed, the record is the save's (none for a new game), and it is sent again in a session.

@@ -901,6 +901,117 @@ TEST("drop record: kept per session, the newest last; nothing kept outside a ses
 	CHECK((many.ForSession() == DropRecord{ 1, {}, {} }));
 }
 
+TEST("a save holds our items lying in the session: only ours, only those out of our world, the unconfirmed too, and none when they could not be taken out after")
+{
+	DropRules::Lying       lying;
+	DropRules::Unconfirmed unconfirmed;
+	Record                 record;
+	const auto             item = [](std::uint32_t a_id, std::uint32_t a_owner, std::uint64_t a_nonce) {
+        DroppedItem drop;
+        drop.dropId = a_id;
+        drop.ownerId = a_owner;
+        drop.nonce = a_nonce;
+        drop.base = 0x1397E;
+        drop.count = 1;
+        return drop;
+	};
+	record.Bind(10);
+	lying.Placed(item(1, 5, 100));
+	record.Made(100);
+	lying.Placed(item(2, 6, 200));  // a friend's
+	lying.Placed(item(3, 5, 300));  // ours by the server's book, but it never left this world (a load before the drop)
+	CHECK(unconfirmed.Swapped(item(4, 5, 400)));
+	record.Made(400);
+	CHECK(unconfirmed.Swapped(item(1, 5, 100)));  // heard lying already: once
+	const auto held = DropRules::InSave(true, record, lying, unconfirmed, 5);
+	CHECK(held.size() == 2);
+	CHECK(held.front().dropId == 1);
+	CHECK(held.back().dropId == 4);
+	// The game's call was not found where it was read, or another plugin's hook is around ours: the save as it was before.
+	CHECK(DropRules::InSave(false, record, lying, unconfirmed, 5).empty());
+	CHECK(DropRules::InSave(true, record, lying, unconfirmed, 0).empty());  // in no session
+}
+
+TEST("a load keeps our items a save held anywhere but in the session they lie in, and never a copy")
+{
+	using DropRules::AtLoad;
+	using DropRules::JudgeAtLoad;
+	CHECK(JudgeAtLoad(true, 0, 10) == AtLoad::kKeep);     // in no session
+	CHECK(JudgeAtLoad(true, 11, 10) == AtLoad::kKeep);    // in another
+	CHECK(JudgeAtLoad(true, 10, 10) == AtLoad::kRemove);  // in the same: the server knows who has it
+	CHECK(JudgeAtLoad(false, 0, 10) == AtLoad::kRemove);  // a copy, disabled before the save was written
+	CHECK(JudgeAtLoad(false, 10, 10) == AtLoad::kRemove);
+}
+
+TEST("drop record: the items a save held are told from those a friend had taken, by their places, and come back alone")
+{
+	Record record;
+	record.Bind(9);
+	record.Made(1);
+	record.Bind(10);
+	for (std::uint64_t nonce = 100; nonce < 105; ++nonce) {
+		record.Made(nonce);
+	}
+	CHECK(record.Newest() == 10);
+	record.HeldBySave({ 103, 101, 999 });  // 100, 102 and 104 a friend had; 999 is no drop of ours
+	CHECK((record.ForSession() == DropRecord{ 10, { 100, 102, 104, 103, 101 }, {} }));
+	Record loaded;
+	CHECK(loaded.Load(record.Save()));
+	CHECK(loaded.Newest() == 10);
+	Record one;
+	CHECK(one.Load(record.Save()));
+	loaded.NewestBack({ 1, 0, 77 });  // both are in the loaded world; a place the record lacks is nothing
+	loaded.Bind(10);
+	CHECK((loaded.ForSession() == DropRecord{ 10, { 100, 102, 104 }, {} }));
+	loaded.Bind(9);
+	CHECK((loaded.ForSession() == DropRecord{ 9, { 1 }, {} }));  // the session before is left as it was
+	one.NewestBack({ 1 });  // 103 alone came back
+	one.Bind(10);
+	CHECK((one.ForSession() == DropRecord{ 10, { 100, 102, 104, 101 }, {} }));
+	Record none;
+	none.NewestBack({ 0 });
+	CHECK(none.Newest() == 0);
+}
+
+TEST("an item a save held, loaded outside its session and joined again, is ours alone; one a friend had before the save is still theirs")
+{
+	constexpr std::uint64_t S = 77;
+	DropStore               store;
+	Record                  world;
+	world.Bind(S);
+	const auto kept = store.Add(1, Item(10)).drop->dropId;
+	const auto given = store.Add(1, Item(11)).drop->dropId;
+	(void)store.Confirm(1, kept);
+	(void)store.Confirm(1, given);
+	world.Made(10);
+	world.Made(11);
+	(void)store.Take(2, given);  // a friend has the second before the save
+	world.HeldBySave({ 10 });
+	const auto save = world.Save();
+	(void)store.Left(1);
+	Record loaded;
+	CHECK(loaded.Load(save));
+	loaded.NewestBack({ 0 });  // the first is in our world by the load
+	loaded.Bind(S);
+	auto result = store.Reconcile(1, loaded.ForSession(), S);
+	CHECK(result.returned.empty());  // not laid down again beside ours
+	CHECK(result.dupRisk == 0);      // and the second is known to be out of our world
+	CHECK(store.LyingCount() == 0);
+	// The friend loads a save from before they took the second: it lies there again, and our world does not claim it.
+	result = store.Reconcile(2, DropRecord{ S, {}, {} }, S);
+	REQUIRE(result.returned.size() == 1);
+	result = store.Reconcile(1, loaded.ForSession(), S);
+	CHECK(result.withdrawn.empty());
+	CHECK(store.Find(given));
+	// The same save loaded in the session itself: our game removes its own, and the server lays the first down again.
+	Record inside;
+	CHECK(inside.Load(save));
+	inside.Bind(S);
+	result = store.Reconcile(1, inside.ForSession(), S);
+	REQUIRE(result.returned.size() == 1);
+	CHECK(result.returned[0].dropId == kept);
+}
+
 TEST("drop record: an item given back after we left is unmade in the session it left in, so a rejoin or a later save does not lay it down again")
 {
 	constexpr std::uint64_t S = 0x5E55;

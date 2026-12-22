@@ -448,6 +448,7 @@ namespace DropRules
 		// The server says it lies there (or lay there: someone took it).
 		bool Heard(std::uint32_t a_dropId) { return out.erase(a_dropId) != 0; }
 
+		[[nodiscard]] const std::map<std::uint32_t, Protocol::DroppedItem>& All() const { return out; }
 		// We left: the ones never heard of, in the order they were dropped, to be given back to our world.
 		std::vector<Protocol::DroppedItem> TakeAll()
 		{
@@ -511,6 +512,38 @@ namespace DropRules
 		{
 			if (const auto s = Find(a_session)) {
 				Erase(s->made, a_nonce);
+			}
+		}
+		// The session played last as the save was made, whose items the save may hold (InSave). 0: none.
+		[[nodiscard]] std::uint64_t Newest() const { return sessions.empty() ? 0 : sessions.back().id; }
+		// The save being made holds these items of ours (InSave): their nonces go to the end of this session's, in this order,
+		// as their references come last in the list of what the save names. So a load knows which is whose with nothing more
+		// in the save, and a game that knows nothing of it reads the record as ever.
+		void HeldBySave(const std::vector<std::uint64_t>& a_nonces)
+		{
+			auto& made = Entry()->made;
+			for (const auto nonce : a_nonces) {
+				if (std::erase(made, nonce) != 0) {
+					made.push_back(nonce);
+				}
+			}
+		}
+		// A load gave some of them back to this world (AtLoad::kKeep), each by its place from the end of that list (0: the
+		// last): they are out of it no more.
+		void NewestBack(const std::vector<std::size_t>& a_fromEnd)
+		{
+			if (sessions.empty()) {
+				return;
+			}
+			auto&                      made = sessions.back().made;
+			std::vector<std::uint64_t> back;
+			for (const auto at : a_fromEnd) {
+				if (at < made.size()) {
+					back.push_back(made[made.size() - 1 - at]);
+				}
+			}
+			for (const auto nonce : back) {
+				Erase(made, nonce);
 			}
 		}
 		// We took a drop: it is in our world.
@@ -779,6 +812,47 @@ namespace DropRules
 		std::unordered_set<std::uint32_t>              listed;
 		bool                                           listing = false;
 	};
+
+	// ---- our items lying in the session, in a save ------------------------------------------------------------------------
+
+	// Those of our items that a save made now must hold: they left our world for the session (the record says so), and still
+	// lie there, or the server has not said yet that they do. A save without them would have them nowhere once it is loaded
+	// outside the session. a_takenOutAfter: whether what is placed for the save is sure to be taken out as it is written
+	// (SaveCall::Inside); if not, none is placed, and the save is as it was before.
+	[[nodiscard]] inline std::vector<Protocol::DroppedItem> InSave(bool a_takenOutAfter, const Record& a_record, const Lying& a_lying,
+		const Unconfirmed& a_unconfirmed, std::uint32_t a_us)
+	{
+		std::vector<Protocol::DroppedItem> items;
+		if (!a_takenOutAfter || a_us == 0) {
+			return items;
+		}
+		for (auto& drop : a_lying.OwnedBy(a_us)) {
+			if (a_record.HasMade(drop.nonce)) {
+				items.push_back(std::move(drop));
+			}
+		}
+		for (const auto& [id, drop] : a_unconfirmed.All()) {
+			if (a_record.HasMade(drop.nonce) && !a_lying.Find(id)) {
+				items.push_back(drop);
+			}
+		}
+		return items;
+	}
+
+	// What a load does with a reference its co-save names. The list has two kinds: the session's copies, disabled before the
+	// save was written, and our own items lying in the session (InSave), in the world as it was written. A game of 0.3.2 or
+	// older removes both.
+	enum class AtLoad : std::uint8_t
+	{
+		kRemove,  // a copy; or our item, loaded in the very session it lies in: the server knows who has it now
+		kKeep,    // our item, loaded anywhere else: ours again, whoever took it since (nothing lost goes before never doubled)
+	};
+
+	// a_inWorld: the reference is enabled. a_session: the session we are in (0: none). a_saved: Record::Newest of the save.
+	[[nodiscard]] constexpr AtLoad JudgeAtLoad(bool a_inWorld, std::uint64_t a_session, std::uint64_t a_saved)
+	{
+		return a_inWorld && (a_session == 0 || a_session != a_saved) ? AtLoad::kKeep : AtLoad::kRemove;
+	}
 
 	// ---- an offer heard ---------------------------------------------------------------------------------------------------
 
