@@ -1,1085 +1,1037 @@
 {
  "release": "0.2.0",
  "known_issues": [],
- "updated": "2026-12-19T05:59:52+00:00",
+ "updated": "2026-12-22T04:07:23+00:00",
  "stages": [
   "Queued",
   "Looked into",
-  "Pull request",
+  "Built",
   "Reviewed",
-  "Rig-tested",
+  "Game-tested",
   "Merged",
-  "Release candidate",
+  "Test build",
   "Shipped"
  ],
  "items": [
   {
-   "id": "a-dead-horse-or-summon-s-body-vanishes-in-the-friend-s-game",
-   "title": "A dead horse or summon's body vanishes in the friend's game",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "a-failed-quest-end-is-counted-but-not-made-in-the-other-game",
-   "title": "A failed quest end is counted but not made in the other games",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 2,
-   "note": ""
-  },
-  {
-   "id": "a-friend-going-through-a-door-into-a-cave-or-out-of-town-lea",
-   "title": "A friend going through a door, into a cave or out of town leaves and arrives properly",
+   "id": "a-conversation-s-reward-is-given-to-every-player",
+   "title": "A conversation's reward is given to every player",
    "kind": "feature",
-   "priority": 1,
-   "stage": 2,
-   "note": ""
-  },
-  {
-   "id": "a-friend-s-attacks-blocks-bow-shots-spells-and-shouts-are-sh",
-   "title": "A friend's attacks, blocks, bow shots, spells and shouts are shown on their character",
-   "kind": "feature",
-   "priority": 1,
    "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 22
+   "note": "",
+   "issue": 95,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Quests: a conversation's reward is given to every player.\n\nThe work is in #42. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "a-copied-npc-keeps-the-spells-and-voice-it-has-in-the-other",
+   "title": "A copied NPC keeps the spells and voice it has in the other game",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 92,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: NPCs: copies hold their runner's spells and voice, and make nothing here.\n\nThe work is in #39. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "a-dead-horse-s-or-summon-s-body-vanishes-in-the-friend-s-gam",
+   "title": "A dead horse's or summon's body vanishes in the friend's game",
+   "kind": "bug",
+   "stage": 0,
+   "note": "",
+   "issue": 174,
+   "milestone": "After 0.3.1",
+   "desc": "The body is there for one player and gone for the other."
+  },
+  {
+   "id": "a-dead-npc-falls-and-lies-in-the-same-place-in-every-game",
+   "title": "A dead NPC falls and lies in the same place in every game",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 90,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Bodies: a dead NPC's body falls the same way and lies in the same place in every game.\n\nThe work is in #37. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "a-dropped-item-is-found-even-when-the-game-doesn-t-name-it",
+   "title": "A dropped item is found even when the game doesn't name it",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 117,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Drops: the reference a drop became is found when the engine's event names none (SE 1.7.104).\n\nThe work is in #66. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "a-failed-quest-fails-for-everyone",
+   "title": "A failed quest fails for everyone",
+   "kind": "feature",
+   "stage": 2,
+   "note": "",
+   "issue": 96,
+   "milestone": "0.3.0",
+   "desc": "When a quest fails for one player it fails for everyone, instead of staying open in a friend's journal. Built for 0.3.0 and being tested."
+  },
+  {
+   "id": "a-friend-can-help-you-up-when-you-go-down",
+   "title": "A friend can help you up when you go down",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 104,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: A player brought down is helped up by a friend instead of a reload.\n\nThe work is in #51. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "a-friend-s-character-has-their-face",
+   "title": "A friend's character has their face",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 77,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Players: a friend's stand-in has their face.\n\nThe work is in #24. This issue tracks the feature until that work is merged and released."
   },
   {
    "id": "a-friend-s-character-is-never-written-into-your-save",
    "title": "A friend's character is never written into your save",
    "kind": "feature",
-   "priority": 1,
    "stage": 7,
-   "note": "Shipped in 0.1.0",
-   "pr": 5
+   "note": "",
+   "issue": 191,
+   "milestone": "0.2.0",
+   "desc": "What the session needs in your world is taken out before the game saves."
+  },
+  {
+   "id": "a-friend-s-character-leaves-through-doors-and-arrives-where",
+   "title": "A friend's character leaves through doors and arrives where they arrive",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 107,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Stand-ins leave at doors and travel, arrive where their player arrives, and keep to the cell under them.\n\nThe work is in #55. This issue tracks the feature until that work is merged and released."
   },
   {
    "id": "a-friend-s-character-may-vanish-after-travelling-together-ac",
    "title": "A friend's character may vanish after travelling together across the map",
    "kind": "bug",
-   "priority": 2,
-   "stage": 1,
-   "note": ""
-  },
-  {
-   "id": "a-friend-s-enchanted-weapons-and-armor-don-t-glow-on-their-s",
-   "title": "A friend's enchanted weapons and armor don't glow on their stand-in yet",
-   "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 175,
+   "milestone": "After 0.3.1",
+   "desc": "Found while testing an early build. It still has to be checked again on the current one."
   },
   {
-   "id": "a-friend-s-name-over-their-head",
-   "title": "A friend's name over their head",
+   "id": "a-friend-s-character-that-falls-over-is-put-back-on-its-feet",
+   "title": "A friend's character that falls over is put back on its feet",
    "kind": "feature",
-   "priority": 2,
-   "stage": 2,
-   "note": ""
-  },
-  {
-   "id": "a-friend-s-weapons-shield-spells-and-torch-are-shown-in-each",
-   "title": "A friend's weapons, shield, spells and torch are shown in each hand",
-   "kind": "feature",
-   "priority": 1,
    "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 22
-  },
-  {
-   "id": "a-friend-sitting-sleeping-or-working-at-a-station-is-shown",
-   "title": "A friend sitting, sleeping or working at a station is shown",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 3,
    "note": "",
-   "pr": 30
-  },
-  {
-   "id": "a-friend-swimming-shows-as-swimming",
-   "title": "A friend swimming shows as swimming",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 3,
-   "note": "",
-   "pr": 25
+   "issue": 102,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Stand-ins: one that falls here is taken away and another placed, never dragged as a body.\n\nThe work is in #49. This issue tracks the feature until that work is merged and released."
   },
   {
    "id": "a-friend-who-joins-late-sees-what-changed-before",
    "title": "A friend who joins late sees what changed before",
    "kind": "feature",
-   "priority": 2,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 180,
+   "milestone": "After 0.3.1",
+   "desc": "Doors, levers, traps and puzzles used before a friend joined, and after the host starts the session again."
   },
   {
-   "id": "a-list-of-every-quest-shared-shared-with-limits-or-not",
-   "title": "A list of every quest: shared, shared with limits, or not",
+   "id": "a-menu-in-the-game-to-host-invite-and-join",
+   "title": "A menu in the game to host, invite and join",
    "kind": "feature",
-   "priority": 2,
+   "stage": 7,
+   "note": "",
+   "issue": 186,
+   "milestone": "0.2.0",
+   "desc": "Press F1, in the game or on the main menu. Every setting is there too."
+  },
+  {
+   "id": "a-quest-that-starts-for-the-host-starts-for-everyone-about-t",
+   "title": "A quest that starts for the host starts for everyone, about the same people and places",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 80,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Quest runs: a quest the host's game starts runs in every game with the host's references in its aliases.\n\nThe work is in #27. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "a-weather-spell-changes-everyone-s-sky",
+   "title": "A weather spell changes everyone's sky",
+   "kind": "feature",
    "stage": 2,
-   "note": ""
-  },
-  {
-   "id": "a-menu-in-the-game-for-hosting-and-joining",
-   "title": "A menu in the game for hosting and joining",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "a-player-guide-install-host-invite-and-what-works-so-far",
-   "title": "A player guide: install, host, invite, and what works so far",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "altars-that-want-a-weapon-or-armor-follow-a-friend-s-use",
-   "title": "Altars that want a weapon or armor follow a friend's use",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 113,
+   "milestone": "0.3.0",
+   "desc": "When a player casts a weather spell, such as a storm call or clear skies, the sky changes for everyone. In 0.2.0 only the caster sees it. Built for 0.3.0 and being tested."
   },
   {
    "id": "an-item-dropped-while-a-friend-picks-it-up-can-come-back-aft",
    "title": "An item dropped while a friend picks it up can come back after a reload",
    "kind": "bug",
-   "priority": 1,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 176,
+   "milestone": "After 0.3.1",
+   "desc": "If one player drops something, a friend takes it, and the first player loads an earlier save, there can be two."
   },
   {
-   "id": "anniversary-edition-content",
-   "title": "Anniversary Edition content",
+   "id": "anniversary-edition-content-tested",
+   "title": "Anniversary Edition content tested",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 172,
+   "milestone": "After 0.3.1",
+   "desc": "The paid Creation Club content loads like any other mod, but hasn't been tested in co-op."
   },
   {
-   "id": "arrows-and-bolts-fly-and-hit-in-both-games",
-   "title": "Arrows and bolts fly and hit in both games",
+   "id": "approve-who-joins-and-bans",
+   "title": "Approve who joins, and bans",
    "kind": "feature",
-   "priority": 2,
+   "stage": 0,
+   "note": "",
+   "issue": 171,
+   "milestone": "After 0.3.1",
+   "desc": "A password works today. This would let the host accept or refuse each player."
+  },
+  {
+   "id": "areas-that-start-something-when-you-walk-in",
+   "title": "Areas that start something when you walk in",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 161,
+   "milestone": "After 0.3.1",
+   "desc": "An ambush or a scene that starts when a player walks into a spot answers only that player today. Sharing it is built but off, until it is tested."
+  },
+  {
+   "id": "arrows-bolts-spells-and-shouts-fly-in-every-game",
+   "title": "Arrows, bolts, spells and shouts fly in every game",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 82,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Projectiles: arrows, bolts, every spell projectile, dual casts, held streams and shouts fly in every game.\n\nThe work is in #29. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "calm-fear-paralysis-and-other-mind-spells-in-both-games",
+   "title": "Calm, fear, paralysis and other mind spells in both games",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 165,
+   "milestone": "After 0.3.1",
+   "desc": "Illusion and Alteration effects on an enemy should hold in every game."
+  },
+  {
+   "id": "carrying-things-telekinesis-included-is-shared",
+   "title": "Carrying things, telekinesis included, is shared",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 100,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Loose objects: carrying shared: telekinesis, smooth following, both grabbing, the copy usable after, doors and cell borders.\n\nThe work is in #47. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "chests-and-other-containers-are-shared",
+   "title": "Chests and other containers are shared",
+   "kind": "feature",
    "stage": 2,
-   "note": ""
+   "note": "",
+   "issue": 76,
+   "milestone": "0.3.0",
+   "desc": "What one player takes from a chest is gone for the others, and what they put in is there for everyone. Built for 0.3.0 and being tested."
   },
   {
-   "id": "bodies-and-their-loot-the-dead-stay-dead",
-   "title": "Bodies and their loot; the dead stay dead",
+   "id": "crime-and-bounty-in-co-op",
+   "title": "Crime and bounty in co-op",
    "kind": "feature",
-   "priority": 2,
+   "stage": 0,
+   "note": "",
+   "issue": 151,
+   "milestone": "After 0.3.1",
+   "desc": "Who gets the bounty, and what guards do to a friend standing by. To be decided."
+  },
+  {
+   "id": "daedric-quests-and-artifacts",
+   "title": "Daedric quests and artifacts",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 157,
+   "milestone": "After 0.3.1",
+   "desc": "Who gets the artifact when a group does the quest. To be decided."
+  },
+  {
+   "id": "dawnguard-and-dragonborn-stories-together",
+   "title": "Dawnguard and Dragonborn stories together",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 155,
+   "milestone": "After 0.3.1",
+   "desc": "Playing both add-on stories through as a group. Their quests are shared by the same rules as the main quest; a full play through hasn't been tested."
+  },
+  {
+   "id": "doors-and-locks-opened-by-one-are-open-for-all",
+   "title": "Doors and locks opened by one are open for all",
+   "kind": "feature",
    "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 58
+   "note": "",
+   "issue": 189,
+   "milestone": "0.2.0",
+   "desc": "Picked, unlocked or opened: it counts for everyone."
   },
   {
-   "id": "carriages-ride-together-to-another-hold",
-   "title": "Carriages: ride together to another hold",
+   "id": "dragon-attacks-happen-for-everyone",
+   "title": "Dragon attacks happen for everyone",
    "kind": "feature",
-   "priority": 4,
+   "stage": 0,
+   "note": "",
+   "issue": 179,
+   "milestone": "After 0.3.1",
+   "desc": "A dragon that attacks one player attacks the group."
+  },
+  {
+   "id": "dragons-fly-bank-and-crash-the-same-in-every-game",
+   "title": "Dragons fly, bank and crash the same in every game",
+   "kind": "feature",
    "stage": 7,
-   "note": "Shipped in 0.2.0"
+   "note": "",
+   "issue": 103,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Dragons: a copied dragon flies, banks and crashes as its runner's does.\n\nThe work is in #50. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "catch-up-with-a-friend-who-is-far-away",
-   "title": "Catch up with a friend who is far away",
+   "id": "drop-an-item-and-a-friend-can-pick-it-up",
+   "title": "Drop an item and a friend can pick it up",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "An idea, not planned or promised yet."
-  },
-  {
-   "id": "check-a-friend-s-poisons-enchantments-and-a-ridden-horse-acr",
-   "title": "Check a friend's poisons, enchantments and a ridden horse across save and reload",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "check-the-quest-stage-done-bit-on-the-rig",
-   "title": "Check the quest stage done bit on the rig",
-   "kind": "task",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "chests-and-containers-what-one-player-takes-is-gone-for-the",
-   "title": "Chests and containers: what one player takes is gone for the other",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 3,
-   "note": ""
-  },
-  {
-   "id": "claw-doors-and-item-checking-levers-used-by-a-friend",
-   "title": "Claw doors and item-checking levers used by a friend",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 3,
-   "note": ""
-  },
-  {
-   "id": "cleared-places-that-reset",
-   "title": "Cleared places that reset",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "conversations-one-talks-the-others-see-and-hear-it",
-   "title": "Conversations: one talks, the others see and hear it",
-   "kind": "feature",
-   "priority": 2,
    "stage": 7,
-   "note": "Shipped in 0.2.0"
+   "note": "",
+   "issue": 79,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Drops: an item one player drops lies in every world, and the one who takes it has it.\n\nThe work is in #26. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "crafting-together-forge-enchanting-alchemy-and-cooking",
-   "title": "Crafting together: forge, enchanting, alchemy and cooking",
+   "id": "duels-and-pvp-host-setting",
+   "title": "Duels and PvP (host setting)",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "crime-and-bounty-in-co-op-to-decide",
-   "title": "Crime and bounty in co-op (to decide)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "To be decided first; nothing is built yet."
-  },
-  {
-   "id": "daedric-quests-and-artifacts-to-decide",
-   "title": "Daedric quests and artifacts (to decide)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "To be decided first; nothing is built yet."
-  },
-  {
-   "id": "dawnguard-and-dragonborn-add-on-stories-together",
-   "title": "Dawnguard and Dragonborn add-on stories together",
-   "kind": "feature",
-   "priority": 4,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "dogs-and-other-animal-companions",
-   "title": "Dogs and other animal companions",
-   "kind": "feature",
-   "priority": 4,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "doors-and-locks-kept-across-a-hosted-session-s-restart",
-   "title": "Doors and locks kept across a hosted session's restart",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "doors-and-locks-opened-or-picked-for-everyone",
-   "title": "Doors and locks: opened or picked for everyone",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.1.0",
-   "pr": 17
-  },
-  {
-   "id": "dragon-attacks-are-shared",
-   "title": "Dragon attacks are shared",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "dragon-souls-when-a-dragon-dies-to-decide",
-   "title": "Dragon souls when a dragon dies (to decide)",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.2.0"
-  },
-  {
-   "id": "dragons-fly-land-and-fight-the-same-in-both-games",
-   "title": "Dragons fly, land and fight the same in both games",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.2.0"
-  },
-  {
-   "id": "dragons-fly-the-same-in-both-games",
-   "title": "Dragons fly the same in both games",
-   "kind": "task",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 149,
+   "milestone": "After 0.3.1",
+   "desc": "Friendly fire is always off today. This would let the host allow it."
   },
   {
    "id": "each-player-keeps-their-own-horse",
    "title": "Each player keeps their own horse",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 183,
+   "milestone": "After 0.3.1",
+   "desc": "Your horse stays yours, and doesn't get lost when a friend rides or travels."
   },
   {
-   "id": "enemies-can-kill-a-friend-s-character",
-   "title": "Enemies can kill a friend's character",
-   "kind": "bug",
-   "priority": 2,
+   "id": "every-base-game-quest-checked-for-how-it-can-be-shared",
+   "title": "Every base game quest checked for how it can be shared",
+   "kind": "feature",
    "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 49
+   "note": "",
+   "issue": 98,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Quests: an audit of every base game quest, as data the code reads.\n\nThe work is in #45. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "enemy-levels-when-friends-are-at-different-levels",
-   "title": "Enemy levels when friends are at different levels",
+   "id": "every-player-absorbs-the-dragon-s-soul-in-their-own-game",
+   "title": "Every player absorbs the dragon's soul in their own game",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "An idea, not planned or promised yet."
-  },
-  {
-   "id": "every-message-in-the-player-s-language-14-languages",
-   "title": "Every message in the player's language (14 languages)",
-   "kind": "feature",
-   "priority": 2,
    "stage": 7,
-   "note": "Shipped in 0.1.0",
-   "pr": 10,
-   "desc": "The mod's texts come from one file per language, with English when a file lacks a text. The tests fail when a language is missing a text or a message is written in the code."
+   "note": "",
+   "issue": 109,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Dragon souls: each player absorbs the soul in their own game, and a body stays bones.\n\nThe work is in #57. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "experience-from-fights-and-quests-done-together",
-   "title": "Experience from fights and quests done together",
+   "id": "fast-travel-and-carriages-together",
+   "title": "Fast travel and carriages together",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "An idea, not planned or promised yet."
+   "stage": 7,
+   "note": "",
+   "issue": 112,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Fast travel together: a friend near a player who fast travels or takes a carriage may follow them there.\n\nThe work is in #60. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "faces-are-copies-of-presets-made-before-a-load-freed-by-it",
-   "title": "Faces: are copies of presets made before a load freed by it",
-   "kind": "task",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "faces-racemenu-body-morphs-overlays-and-node-transforms-not",
-   "title": "Faces: RaceMenu body morphs, overlays and node transforms not carried to stand-ins",
-   "kind": "task",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "faces-rig-check-does-a-chargen-preset-copy-build-its-head-at",
-   "title": "Faces rig check: does a chargen-preset copy build its head at run time, and are its tint layers drawn",
-   "kind": "task",
-   "priority": 1,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "faces-the-tias-preset-index-of-a-tint-layer-chosen-by-colour",
-   "title": "Faces: the TIAS preset index of a tint layer chosen by colour match only",
-   "kind": "task",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "faction-questlines-together",
-   "title": "Faction questlines together",
+   "id": "followers-that-stay-with-their-player",
+   "title": "Followers that stay with their player",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 145,
+   "milestone": "After 0.3.1",
+   "desc": "Each follower has one owner, never doubles up, and keeps their gear."
   },
   {
-   "id": "fast-travel-together-to-decide",
-   "title": "Fast travel together (to decide)",
+   "id": "friends-and-npcs-show-in-the-saddle-of-their-horse",
+   "title": "Friends and NPCs show in the saddle of their horse",
    "kind": "feature",
-   "priority": 3,
+   "stage": 7,
+   "note": "",
+   "issue": 81,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Riding: a friend on a horse is shown in its saddle, and NPCs' mounts too.\n\nThe work is in #28. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "friends-draw-swing-block-shoot-cast-and-shout-in-your-game",
+   "title": "Friends draw, swing, block, shoot, cast and shout in your game",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 75,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Players: stand-ins draw, swing, block, shoot, cast and shout, holding what their friends hold.\n\nThe work is in #22. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "friends-on-the-compass-and-map-with-their-name-over-their-he",
+   "title": "Friends on the compass and map, with their name over their head",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 105,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Friends on the compass and the maps, and their name over their head.\n\nThe work is in #52. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "friends-see-and-hear-your-conversation-with-an-npc",
+   "title": "Friends see and hear your conversation with an NPC",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 84,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Conversations: a player's talk with an NPC is seen and heard by the others near.\n\nThe work is in #31. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "friends-with-different-mods-can-play-together",
+   "title": "Friends with different mods can play together",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 190,
+   "milestone": "0.2.0",
+   "desc": "What only one of you has is left out for the other. Large load orders work too."
+  },
+  {
+   "id": "glow-of-enchanted-weapons-and-armor-on-friends",
+   "title": "Glow of enchanted weapons and armor on friends",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 167,
+   "milestone": "After 0.3.1",
+   "desc": "A friend's enchanted gear shows without its glow today."
+  },
+  {
+   "id": "guild-questlines-together",
+   "title": "Guild questlines together",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 156,
+   "milestone": "After 0.3.1",
+   "desc": "The Companions, the College, the Thieves Guild and the Dark Brotherhood, played through as a group."
+  },
+  {
+   "id": "healing-a-friend-with-a-spell",
+   "title": "Healing a friend with a spell",
+   "kind": "feature",
    "stage": 2,
-   "note": "To be decided first; nothing is built yet."
+   "note": "",
+   "issue": 136,
+   "milestone": "0.3.0",
+   "desc": "In 0.2.0 a healing spell cast on a friend doesn't heal them. Built for 0.3.0 and in testing now."
   },
   {
-   "id": "fill-the-quest-stage-rules-from-a-scan-of-quest-fragments",
-   "title": "Fill the quest stage rules from a scan of quest fragments",
-   "kind": "task",
-   "priority": 2,
-   "stage": 2,
-   "note": ""
-  },
-  {
-   "id": "fire-frost-and-shock-spells-hit-in-both-games",
-   "title": "Fire, frost and shock spells hit in both games",
+   "id": "hearthfire-building-together",
+   "title": "Hearthfire building together",
    "kind": "feature",
-   "priority": 2,
-   "stage": 2,
-   "note": ""
-  },
-  {
-   "id": "followers-walk-and-fight-in-both-games",
-   "title": "Followers walk and fight in both games",
-   "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 184,
+   "milestone": "After 0.3.1",
+   "desc": "Building a house as a group."
   },
   {
-   "id": "friendly-fire-setting",
-   "title": "Friendly fire setting",
+   "id": "items-picked-up-and-plants-harvested-are-gone-for-everyone",
+   "title": "Items picked up and plants harvested are gone for everyone",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "friends-look-like-their-own-character-face-hair-body-and-ski",
-   "title": "Friends look like their own character: face, hair, body and skin",
-   "kind": "feature",
-   "priority": 1,
    "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 24
-  },
-  {
-   "id": "friends-shown-on-the-map-and-compass",
-   "title": "Friends shown on the map and compass",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.2.0"
-  },
-  {
-   "id": "friends-whose-mod-lists-differ-only-a-little-can-t-join-yet",
-   "title": "Friends whose mod lists differ only a little can't join yet, and aren't told which mods differ",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 7,
-   "note": "Shipped in 0.1.0",
-   "pr": 16
-  },
-  {
-   "id": "giving-an-item-to-a-friend",
-   "title": "Giving an item to a friend",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "guards-and-townsfolk-leave-a-friend-s-character-alone",
-   "title": "Guards and townsfolk leave a friend's character alone",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 32
-  },
-  {
-   "id": "healing-a-friend-with-restoration-spells",
-   "title": "Healing a friend with Restoration spells",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "hosting-and-inviting-with-a-key-or-console-commands-before-t",
-   "title": "Hosting and inviting with a key or console commands, before there is a menu",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "illusion-and-alteration-effects-on-enemies-calm-fear-paralys",
-   "title": "Illusion and Alteration effects on enemies (calm, fear, paralysis)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "items-lying-about-and-dropped-items",
-   "title": "Items lying about, and dropped items",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.2.0"
+   "note": "",
+   "issue": 93,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Taken from the world: loose items picked up and plants harvested, in every world.\n\nThe work is in #40. This issue tracks the feature until that work is merged and released."
   },
   {
    "id": "join-by-address-and-the-dedicated-server",
    "title": "Join by address and the dedicated server",
    "kind": "feature",
-   "priority": 2,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 182,
+   "milestone": "After 0.3.1",
+   "desc": "For playing without Steam invites. The server is in the GitHub download, but hasn't been tested in a long session."
   },
   {
-   "id": "joining-a-friend-s-game-from-steam-an-invite-or-join-game",
-   "title": "Joining a friend's game from Steam: an invite or Join Game",
+   "id": "join-from-steam-by-an-invite-or-join-game",
+   "title": "Join from Steam, by an invite or Join Game",
    "kind": "feature",
-   "priority": 1,
    "stage": 7,
-   "note": "Shipped in 0.1.0",
-   "pr": 5
+   "note": "",
+   "issue": 187,
+   "milestone": "0.2.0",
+   "desc": "No server to set up and no ports to open."
   },
   {
-   "id": "kill-moves-in-co-op-to-decide",
-   "title": "Kill moves in co-op (to decide)",
+   "id": "kill-moves",
+   "title": "Kill moves",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": "To be decided first; nothing is built yet."
+   "note": "",
+   "issue": 99,
+   "milestone": "After 0.3.1",
+   "desc": "Kill moves and other paired animations play in both games. In 0.2.0 a friend doesn't see them."
   },
   {
-   "id": "late-joiners-see-what-earlier-mechanism-uses-did",
-   "title": "Late joiners see what earlier mechanism uses did",
+   "id": "knocked-down-characters-show-in-every-game",
+   "title": "Knocked-down characters show in every game",
    "kind": "feature",
-   "priority": 3,
+   "stage": 7,
+   "note": "",
+   "issue": 114,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Knockdowns: knocked-down and ragdolled actors shown in every game (stacked on #46).\n\nThe work is in #62. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "leveled-enemies-when-friends-are-at-different-levels",
+   "title": "Leveled enemies when friends are at different levels",
+   "kind": "feature",
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 163,
+   "milestone": "After 0.3.1",
+   "desc": "How strong enemies should be when one friend is level 8 and another is level 40."
   },
   {
    "id": "leveled-npcs-look-the-same",
    "title": "Leveled NPCs look the same",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "levers-puzzles-and-claw-doors-in-dungeons",
-   "title": "Levers, puzzles and claw doors in dungeons",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 3,
-   "note": "Built and reviewed (PR 17, protocol 5); waits for its rig step; not tested in a game",
-   "pr": 17
-  },
-  {
-   "id": "load-orders-with-more-than-512-plugins-can-t-join-a-session",
-   "title": "Load orders with more than 512 plugins can't join a session",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.1.0",
-   "pr": 11
-  },
-  {
-   "id": "mages-spells-on-copies",
-   "title": "Mages' spells on copies",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 39
-  },
-  {
-   "id": "marriage-and-spouses-are-each-player-s-own-to-confirm",
-   "title": "Marriage and spouses are each player's own (to confirm)",
-   "kind": "feature",
-   "priority": 4,
-   "stage": 0,
-   "note": "To be decided first; nothing is built yet."
-  },
-  {
-   "id": "melee-staggers-blocks-and-bashes-count-in-both-games",
-   "title": "Melee: staggers, blocks and bashes count in both games",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 56
-  },
-  {
-   "id": "misc-quests-find-which-play-the-same-in-every-game-and-share",
-   "title": "Misc quests: find which play the same in every game, and share those",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "no-leftover-script-data-in-saves",
-   "title": "No leftover script data in saves",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "npc-deaths-in-both-games",
-   "title": "NPC deaths in both games",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 46
-  },
-  {
-   "id": "npc-health-and-deaths-agree-in-both-games",
-   "title": "NPC health and deaths agree in both games",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 20
-  },
-  {
-   "id": "npcs-sit-in-both-games",
-   "title": "NPCs sit in both games",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 2,
    "note": "",
-   "pr": 30
+   "issue": 164,
+   "milestone": "After 0.3.1",
+   "desc": "A bandit or guard whose looks are picked by chance should have the same face and gear in every game."
   },
   {
-   "id": "objects-of-several-parts-shared",
-   "title": "Objects of several parts shared",
+   "id": "levers-and-mechanisms-that-check-for-an-item-work-when-a-fri",
+   "title": "Levers and mechanisms that check for an item work when a friend uses them",
    "kind": "feature",
-   "priority": 2,
    "stage": 7,
-   "note": "Shipped in 0.2.0"
+   "note": "",
+   "issue": 86,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Mechanisms: items a use's scripts name are lent to the stand-in; what a use did is made where it did not.\n\nThe work is in #33. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "old-style-mechanism-animations-follow-a-friend-s-use",
-   "title": "Old-style mechanism animations follow a friend's use",
-   "kind": "bug",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "older-game-versions-1-5-97",
-   "title": "Older game versions (1.5.97)",
+   "id": "linux-and-the-steam-deck",
+   "title": "Linux and the Steam Deck",
    "kind": "feature",
-   "priority": 4,
    "stage": 0,
-   "note": "An idea, not planned or promised yet."
+   "note": "",
+   "issue": 173,
+   "milestone": "After 0.3.1",
+   "desc": "Playing through Proton. Not tested yet: tell us if you try it."
   },
   {
-   "id": "password-approving-who-joins-and-bans",
-   "title": "Password, approving who joins, and bans",
+   "id": "loading-a-save-as-the-host-doesn-t-mix-old-quest-steps-into",
+   "title": "Loading a save as the host doesn't mix old quest steps into the session",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "picking-things-up-and-carrying-them-shared",
-   "title": "Picking things up and carrying them, shared",
-   "kind": "feature",
-   "priority": 1,
    "stage": 7,
-   "note": "Shipped in 0.2.0"
+   "note": "",
+   "issue": 91,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Quests: no word crosses the host's reset; a quest stopped without ending keeps its passed stages.\n\nThe work is in #38. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "misc-quests-shared",
+   "title": "Misc quests shared",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 159,
+   "milestone": "After 0.3.1",
+   "desc": "The small favours in the misc tab are each player's own today. The ones that play the same in every game could be shared."
+  },
+  {
+   "id": "npc-health-and-deaths-agree-in-every-game",
+   "title": "NPC health and deaths agree in every game",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 73,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: NPC health and deaths: hits on copies go to the runner, health and deaths agree in every game.\n\nThe work is in #20. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "npcs-and-creatures-leave-a-friend-s-character-alone-in-your",
+   "title": "NPCs and creatures leave a friend's character alone in your game",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 85,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Stand-ins: the world leaves them alone (no fight, talk, crowd or flight; friendly fire off).\n\nThe work is in #32. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "npcs-made-by-quests-and-encounters-are-one-npc-in-every-game",
+   "title": "NPCs made by quests and encounters are one NPC in every game",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 116,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Run-time NPCs: one NPC in every game (quest aliases, encounters, script spawns).\n\nThe work is in #65. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "npcs-move-and-fight-the-same-in-every-game",
+   "title": "NPCs move and fight the same in every game",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 71,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: NPCs: each NPC near a player is run by one game and copied in the others.\n\nThe work is in #18. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "objects-made-of-several-parts-come-to-rest-whole",
+   "title": "Objects made of several parts come to rest whole",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 101,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Loose objects: objects of several bodies rest whole.\n\nThe work is in #48. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "pings-and-shared-map-waypoints",
+   "title": "Pings and shared map waypoints",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 141,
+   "milestone": "After 0.3.1",
+   "desc": "Point out a spot to your friends, and see each other's custom marker on the map."
   },
   {
    "id": "places-one-player-discovers-show-on-everyone-s-map",
    "title": "Places one player discovers show on everyone's map",
    "kind": "feature",
-   "priority": 2,
    "stage": 7,
-   "note": "Shipped in 0.2.0"
+   "note": "",
+   "issue": 111,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Map markers a player discovers show on every player's map, ready for fast travel.\n\nThe work is in #59. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "plants-you-pick-and-ore-you-mine",
-   "title": "Plants you pick and ore you mine",
+   "id": "places-that-reset",
+   "title": "Places that reset",
    "kind": "feature",
-   "priority": 3,
-   "stage": 3,
-   "note": "Built and reviewed (PR 40, protocol 22, stacked); waits for its rig step; not tested in a game"
-  },
-  {
-   "id": "player-houses-and-hearthfire-building",
-   "title": "Player houses and Hearthfire building",
-   "kind": "feature",
-   "priority": 4,
    "stage": 0,
-   "note": "An idea, not planned or promised yet."
+   "note": "",
+   "issue": 169,
+   "milestone": "After 0.3.1",
+   "desc": "When a cleared dungeon fills again, it should do so for everyone at once."
   },
   {
-   "id": "proton-and-the-steam-deck",
-   "title": "Proton and the Steam Deck",
+   "id": "player-homes-shared-or-each-player-s-own-host-setting",
+   "title": "Player homes: shared or each player's own (host setting)",
    "kind": "feature",
-   "priority": 4,
    "stage": 0,
-   "note": "An idea, not planned or promised yet."
+   "note": "",
+   "issue": 148,
+   "milestone": "After 0.3.1",
+   "desc": "Let the host choose whether house chests belong to the group or to each player."
   },
   {
-   "id": "puzzle-scripts-keep-the-same-progress-in-both-games",
-   "title": "Puzzle scripts keep the same progress in both games",
-   "kind": "bug",
-   "priority": 3,
+   "id": "puzzles-and-altars-that-ask-for-an-item",
+   "title": "Puzzles and altars that ask for an item",
+   "kind": "feature",
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 181,
+   "milestone": "After 0.3.1",
+   "desc": "Puzzle progress, altars that want a weapon or armor, and traps set by a lever, the same in every game."
   },
   {
-   "id": "quest-aliases-an-npc-a-quest-creates-is-the-same-one-in-ever",
-   "title": "Quest aliases: an NPC a quest creates is the same one in every game",
+   "id": "quest-catch-up-for-a-friend-who-joins-later",
+   "title": "Quest catch-up for a friend who joins later",
    "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
+   "stage": 1,
+   "note": "",
+   "issue": 139,
+   "milestone": "0.3.1",
+   "desc": "A friend who is behind on a quest the host has running or has finished is caught up already, if they had started it. This is about the rest: joining a host who is far into the story with a new character, without missing what the group needs. Being looked into."
   },
   {
-   "id": "quest-and-encounter-npcs-shared",
-   "title": "Quest and encounter NPCs shared",
+   "id": "quest-scan-a-flash-of-the-screen-isn-t-mistaken-for-a-held-s",
+   "title": "Quest scan: a flash of the screen isn't mistaken for a held screen",
    "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "quest-choices-kept-in-script-variables-are-not-shared",
-   "title": "Quest choices kept in script variables are not shared",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 2,
-   "note": ""
-  },
-  {
-   "id": "quest-items-and-rewards-for-everyone",
-   "title": "Quest items and rewards for everyone",
-   "kind": "feature",
-   "priority": 3,
    "stage": 7,
-   "note": "Shipped in 0.2.0"
+   "note": "",
+   "issue": 94,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Quest scan: a flash is not a held screen.\n\nThe work is in #41. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "quests-shared-whoever-does-the-step-moves-everyone-on",
-   "title": "Quests shared: whoever does the step moves everyone on",
+   "id": "quest-steps-that-move-a-player-move-only-the-player-they-hap",
+   "title": "Quest steps that move a player move only the player they happen to",
    "kind": "feature",
-   "priority": 2,
    "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 19
+   "note": "",
+   "issue": 87,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Quests: stages that move the player come from a scan of the game's own fragments.\n\nThe work is in #34. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "quests-the-host-finished-before-the-session-are-not-in-its-s",
-   "title": "Quests the host finished before the session are not in its snapshot",
+   "id": "quests-are-shared-and-nobody-has-to-be-the-leader",
+   "title": "Quests are shared, and nobody has to be the leader",
    "kind": "feature",
-   "priority": 3,
-   "stage": 2,
-   "note": ""
-  },
-  {
-   "id": "radiant-jobs-and-bounties",
-   "title": "Radiant jobs and bounties",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "radiant-quests-share-the-job-the-host-s-story-manager-picked",
-   "title": "Radiant quests: share the job the host's Story Manager picked",
-   "kind": "feature",
-   "priority": 3,
    "stage": 7,
-   "note": "Shipped in 0.2.0"
+   "note": "",
+   "issue": 72,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Shared quests: stages, objectives and ends are the session's.\n\nThe work is in #19. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "riding-a-friend-on-horseback-is-shown-mounting-and-getting-o",
-   "title": "Riding: a friend on horseback is shown, mounting and getting off",
+   "id": "quests-the-host-has-finished-reach-friends-who-had-started-t",
+   "title": "Quests the host has finished reach friends who had started them",
    "kind": "feature",
-   "priority": 2,
    "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 28
+   "note": "",
+   "issue": 89,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Quests: the host's ended quests reach friends; one a friend never started waits until it starts there.\n\nThe work is in #36. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "riding-dragons-dragonborn-add-on",
-   "title": "Riding dragons (Dragonborn add-on)",
+   "id": "racemenu-body-changes-and-overlays-on-friends",
+   "title": "RaceMenu body changes and overlays on friends",
    "kind": "feature",
-   "priority": 4,
    "stage": 0,
-   "note": "An idea, not planned or promised yet."
+   "note": "",
+   "issue": 168,
+   "milestone": "After 0.3.1",
+   "desc": "Faces are carried over. Body sliders and overlays from RaceMenu aren't yet."
   },
   {
-   "id": "rig-walk-legs-arrive-with-the-wrong-radius",
-   "title": "Rig walk legs arrive with the wrong radius",
-   "kind": "bug",
-   "priority": 3,
+   "id": "riding-dragons-dragonborn",
+   "title": "Riding dragons (Dragonborn)",
+   "kind": "feature",
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 162,
+   "milestone": "After 0.3.1",
+   "desc": "A friend who rides a dragon shows on its back in your game."
   },
   {
    "id": "scenes-written-for-one-player",
    "title": "Scenes written for one player",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 160,
+   "milestone": "After 0.3.1",
+   "desc": "Some quest scenes expect a single player to stand in one spot. This is about finding them and making them work for a group."
   },
   {
-   "id": "server-checks-a-door-report-is-within-reach",
-   "title": "Server checks a door report is within reach",
+   "id": "share-combat-skill-xp-with-the-group-host-setting",
+   "title": "Share combat skill XP with the group (host setting)",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 147,
+   "milestone": "After 0.3.1",
+   "desc": "When one player's combat skill grows, the others gain some too, if the host turns it on."
   },
   {
-   "id": "shops-each-game-s-own-stock-to-confirm",
-   "title": "Shops: each game's own stock (to confirm)",
+   "id": "shouts-and-spells-work-on-every-npc-and-slow-time-slows-the",
+   "title": "Shouts and spells work on every NPC, and Slow Time slows the group's world",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "To be decided first; nothing is built yet."
+   "stage": 7,
+   "note": "",
+   "issue": 106,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Shouts and spells work on NPCs other games run; Slow Time slows the group's world.\n\nThe work is in #54. This issue tracks the feature until that work is merged and released."
   },
   {
-   "id": "shouts-a-friend-s-thu-um-is-seen-heard-and-works-on-enemies",
-   "title": "Shouts: a friend's Thu'um is seen, heard and works on enemies",
+   "id": "sitting-sleeping-and-working-at-crafting-stations",
+   "title": "Sitting, sleeping and working at crafting stations",
    "kind": "feature",
-   "priority": 2,
-   "stage": 2,
-   "note": ""
+   "stage": 1,
+   "note": "",
+   "issue": 83,
+   "milestone": "0.3.1",
+   "desc": "Friends and NPCs show sitting in chairs, lying in beds, leaning, and working at forges and tables. In 0.2.0 they stand. Planned for 0.3.1."
   },
   {
-   "id": "skyrimcoop-on-nexus-mods",
-   "title": "SkyrimCoop on Nexus Mods",
+   "id": "sleep-and-wait-together",
+   "title": "Sleep and wait together",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": "Later: after the first release on GitHub."
-  },
-  {
-   "id": "sleeping-and-waiting-in-co-op-to-decide",
-   "title": "Sleeping and waiting in co-op (to decide)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "To be decided first; nothing is built yet."
+   "note": "",
+   "issue": 146,
+   "milestone": "After 0.3.1",
+   "desc": "Today the host's sleep or wait moves the day for everyone, and a friend who sleeps is brought back to the host's time. This is about a friend's sleep counting too, Survival Mode included."
   },
   {
    "id": "sneaking-and-sneak-attacks-with-two-players",
    "title": "Sneaking and sneak attacks with two players",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 166,
+   "milestone": "After 0.3.1",
+   "desc": "Enemies should notice each player by their own sneaking, and sneak attacks should count for the one who is hidden."
+  },
+  {
+   "id": "some-quest-choices-aren-t-shared",
+   "title": "Some quest choices aren't shared",
+   "kind": "bug",
+   "stage": 0,
+   "note": "",
+   "issue": 177,
+   "milestone": "After 0.3.1",
+   "desc": "A few quests remember a choice in a way other than a quest step, for example which side you took in a conversation. A friend's game may not know that choice."
+  },
+  {
+   "id": "staggers-recoils-and-blocked-hits-count-in-both-games",
+   "title": "Staggers, recoils and blocked hits count in both games",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 108,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Melee: staggers, recoils and blocked hits count in both games.\n\nThe work is in #56. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "start-a-new-game-together",
+   "title": "Start a new game together",
+   "kind": "feature",
+   "stage": 1,
+   "note": "",
+   "issue": 137,
+   "milestone": "0.3.1",
+   "desc": "A waiting room in the menu: gather your friends, start a new game together, and arrive in the world at the same time, with an invite or a password for the room. In the works; it still has to be proven with two real players."
   },
   {
    "id": "summoned-atronachs-and-raised-dead-fight-in-both-games",
    "title": "Summoned atronachs and raised dead fight in both games",
    "kind": "feature",
-   "priority": 3,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 178,
+   "milestone": "After 0.3.1",
+   "desc": "In 0.2.0 a friend's summon can stay in your game for a while after it is gone in theirs."
   },
   {
-   "id": "test-rig-the-dagger-reward-talk-step-does-not-pick-its-line",
-   "title": "Test rig: the dagger reward talk step does not pick its line",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "the-civil-war-one-side-for-the-group-to-decide",
-   "title": "The Civil War: one side for the group (to decide)",
+   "id": "swimming-a-friend-swims-and-dives-in-your-game",
+   "title": "Swimming: a friend swims and dives in your game",
    "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "To be decided first; nothing is built yet."
-  },
-  {
-   "id": "the-first-release-a-test-build-on-github-played-for-a-long-s",
-   "title": "The first release: a test build on GitHub, played for a long session, then the real one",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "the-game-pauses-in-a-session-when-its-window-is-in-the-backg",
-   "title": "The game pauses in a session when its window is in the background",
-   "kind": "bug",
-   "priority": 1,
-   "stage": 1,
-   "note": "We know why; the fix is planned."
-  },
-  {
-   "id": "the-host-loading-an-older-save-or-crashing",
-   "title": "The host loading an older save, or crashing",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "the-host-s-settings-in-the-game",
-   "title": "The host's settings in the game",
-   "kind": "feature",
-   "priority": 4,
-   "stage": 0,
-   "note": "An idea, not planned or promised yet."
-  },
-  {
-   "id": "the-mod-reads-the-load-order-so-both-games-can-compare-their",
-   "title": "The mod reads the load order, so both games can compare theirs",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 7,
-   "note": "Shipped in 0.1.0",
-   "pr": 5
-  },
-  {
-   "id": "the-mod-runs-once-every-frame-in-the-world",
-   "title": "The mod runs once every frame in the world",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 7,
-   "note": "Shipped in 0.1.0",
-   "pr": 5
-  },
-  {
-   "id": "the-opening-at-helgen-to-decide",
-   "title": "The opening at Helgen (to decide)",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 0,
-   "note": "To be decided first; nothing is built yet."
-  },
-  {
-   "id": "the-same-enemies-in-both-games",
-   "title": "The same enemies in both games",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 18
-  },
-  {
-   "id": "the-save-clean-up-runs-even-when-no-session-was-played",
-   "title": "The save clean-up runs even when no session was played",
-   "kind": "bug",
-   "priority": 2,
-   "stage": 1,
-   "note": ""
-  },
-  {
-   "id": "time-of-day-and-weather-follow-the-host",
-   "title": "Time of day and weather follow the host",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.2.0"
-  },
-  {
-   "id": "traps-a-lever-sets-off-act-the-same-in-both-games",
-   "title": "Traps a lever sets off act the same in both games",
-   "kind": "bug",
-   "priority": 4,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "traps-are-set-off-for-everyone",
-   "title": "Traps are set off for everyone",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 3,
-   "note": ""
-  },
-  {
-   "id": "two-players-see-each-other-move",
-   "title": "Two players see each other move",
-   "kind": "feature",
-   "priority": 1,
-   "stage": 7,
-   "note": "Shipped in 0.1.0",
-   "pr": 5
-  },
-  {
-   "id": "vampire-lord-form-shown-on-a-friend-dawnguard",
-   "title": "Vampire Lord form shown on a friend (Dawnguard)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "vampirism-and-lycanthropy-are-each-player-s-own-to-confirm",
-   "title": "Vampirism and lycanthropy are each player's own (to confirm)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "To be decided first; nothing is built yet."
-  },
-  {
-   "id": "werewolf-form-shown-on-a-friend",
-   "title": "Werewolf form shown on a friend",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": ""
-  },
-  {
-   "id": "when-a-player-falls-downed-and-a-friend-helps-them-up",
-   "title": "When a player falls: downed, and a friend helps them up",
-   "kind": "feature",
-   "priority": 2,
-   "stage": 7,
-   "note": "Shipped in 0.2.0",
-   "pr": 51
-  },
-  {
-   "id": "who-is-the-dragonborn-in-co-op-to-decide",
-   "title": "Who is the Dragonborn in co-op (to decide)",
-   "kind": "feature",
-   "priority": 3,
-   "stage": 0,
-   "note": "To be decided first; nothing is built yet."
-  },
-  {
-   "id": "word-walls-each-player-learns-the-word",
-   "title": "Word walls: each player learns the word",
-   "kind": "feature",
-   "priority": 3,
    "stage": 2,
-   "note": ""
+   "note": "",
+   "issue": 78,
+   "milestone": "0.3.0",
+   "desc": "A friend who swims shows swimming in your game, at their depth, and dives. In 0.2.0 they walk along the bottom. Built for 0.3.0 and being tested."
   },
   {
-   "id": "your-character-stays-your-own-skills-perks-and-gear",
-   "title": "Your character stays your own: skills, perks and gear",
+   "id": "teleport-to-a-friend",
+   "title": "Teleport to a friend",
    "kind": "feature",
-   "priority": 2,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 140,
+   "milestone": "After 0.3.1",
+   "desc": "Get back together after splitting up, from the menu, as in our Fallout 4 mod."
+  },
+  {
+   "id": "test-more-skyrim-versions-1-6-640-and-1-6-1170",
+   "title": "Test more Skyrim versions: 1.6.640 and 1.6.1170",
+   "kind": "feature",
+   "stage": 1,
+   "note": "",
+   "issue": 152,
+   "milestone": "0.3.1",
+   "desc": "Tested in 0.2.0: 1.7.104, the current Steam version. Versions from 1.6.317 load with a warning and aren't tested. 1.5.97 is planned for 0.3.0. This issue is about testing the 1.6 versions people keep for their mods, and saying clearly which ones are supported. Which version do you play on? Tell us here."
+  },
+  {
+   "id": "test-with-three-and-more-players",
+   "title": "Test with three and more players",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 153,
+   "milestone": "After 0.3.1",
+   "desc": "Up to 8 can join, but only two together have been tested."
+  },
+  {
+   "id": "text-chat",
+   "title": "Text chat",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 142,
+   "milestone": "After 0.3.1",
+   "desc": "Type to the group in the game."
+  },
+  {
+   "id": "the-civil-war-as-a-group",
+   "title": "The Civil War as a group",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 158,
+   "milestone": "After 0.3.1",
+   "desc": "One side for the whole group, and the battles together. To be decided."
+  },
+  {
+   "id": "the-dead-stay-dead-for-everyone",
+   "title": "The dead stay dead for everyone",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 110,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: NPCs: the session's dead stay dead when they rise again in one game or a kill does not take.\n\nThe work is in #58. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "the-host-loads-an-older-save-or-crashes",
+   "title": "The host loads an older save, or crashes",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 170,
+   "milestone": "After 0.3.1",
+   "desc": "Friends should come back into the host's world without losing or doubling anything."
+  },
+  {
+   "id": "the-host-s-clock-and-sky-are-everyone-s",
+   "title": "The host's clock and sky are everyone's",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 74,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Time and weather: the host's clock, timescale and sky followed in every game.\n\nThe work is in #21. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "the-mod-s-texts-in-14-languages",
+   "title": "The mod's texts in 14 languages",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 188,
+   "milestone": "0.2.0",
+   "desc": "It follows the game's own language. The translations are a machine-translated first pass; corrections are welcome."
+  },
+  {
+   "id": "things-you-hold-throw-or-knock-over-end-up-in-the-same-place",
+   "title": "Things you hold, throw or knock over end up in the same place in every game",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 88,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Loose objects: held, thrown and knocked objects end up in the same place in every game.\n\nThe work is in #35. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "traps-and-dragon-claw-doors-are-shared",
+   "title": "Traps and dragon claw doors are shared",
+   "kind": "feature",
+   "stage": 2,
+   "note": "",
+   "issue": 115,
+   "milestone": "0.3.0",
+   "desc": "A trap set off by one player is set off for everyone, and a friend can use the claw doors. In 0.2.0 each game's traps are its own. Built for 0.3.0 and being tested."
+  },
+  {
+   "id": "voice-chat",
+   "title": "Voice chat",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 143,
+   "milestone": "After 0.3.1",
+   "desc": "Talk in the game, louder up close, as in our Fallout 4 mod."
+  },
+  {
+   "id": "wabbajack-and-other-effects-that-change-a-target",
+   "title": "Wabbajack and other effects that change a target",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 150,
+   "milestone": "After 0.3.1",
+   "desc": "What a target turns into should be the same in every game."
+  },
+  {
+   "id": "werewolf-and-vampire-lord-forms-shown-to-friends",
+   "title": "Werewolf and vampire lord forms shown to friends",
+   "kind": "feature",
+   "stage": 0,
+   "note": "",
+   "issue": 144,
+   "milestone": "After 0.3.1",
+   "desc": "Friends see you change, fight and change back."
+  },
+  {
+   "id": "what-an-arrow-a-blast-or-a-falling-body-knocks-over-moves-th",
+   "title": "What an arrow, a blast or a falling body knocks over moves the same in every game",
+   "kind": "feature",
+   "stage": 7,
+   "note": "",
+   "issue": 97,
+   "milestone": "0.2.0",
+   "desc": "A co-op feature: Loose objects: what a fast arrow, a cone, a falling body or a thrown object knocks over is its owner's.\n\nThe work is in #44. This issue tracks the feature until that work is merged and released."
+  },
+  {
+   "id": "xp-catch-up-for-a-friend-who-is-behind",
+   "title": "XP catch-up for a friend who is behind",
+   "kind": "feature",
+   "stage": 1,
+   "note": "",
+   "issue": 138,
+   "milestone": "0.3.1",
+   "desc": "A player below the group's level levels up faster until they've caught up, as in our Fallout 4 mod. Skyrim levels through skills, so it is skill XP that grows. The host can turn it off. In design."
   },
   {
    "id": "your-own-save-is-safe-after-playing-as-a-guest",
    "title": "Your own save is safe after playing as a guest",
    "kind": "feature",
-   "priority": 1,
    "stage": 0,
-   "note": ""
+   "note": "",
+   "issue": 185,
+   "milestone": "After 0.3.1",
+   "desc": "Your character keeps their skills, perks and gear, and nothing of the session breaks your own game. Until this is proven, back up your saves."
   }
  ]
 }
