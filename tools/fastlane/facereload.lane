@@ -35,10 +35,10 @@ wait 6
 dev faces picture
 expect reply '^same=1 .*saved=2' -- the same picture on both, after the load
 expect exit bot:bea 0
+wait until game 'Players: player [0-9]+ left' 15 -- the first is gone
 
 step another-friend
 need game
-wait until game 'Players: player [0-9]+ left' 15 -- the first is gone
 bot cid --radius 60 --seconds 30 -- a friend with a plain face: no paint, no skin tone
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
 wait 6
