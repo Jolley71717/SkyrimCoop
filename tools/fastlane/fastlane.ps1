@@ -29,7 +29,8 @@
 # Exit code: 0 when every check passed (with -NoGame, the game's own SKIPs allowed: the last line then says PARTIAL), 1 on a
 # FAIL, 2 when the lane could not run or checked nothing (no build, a scenario that does not read or holds a check that
 # could pass on nothing (proof.ps1), a server that did not start), 3 when nothing failed but checks were SKIPped (no game), 4 when
-# the lane stopped half-way because its scene was gone (our player died, or a save was loaded that it did not ask for).
+# the lane stopped half-way because its scene was gone (our player died, a save was loaded that it did not ask for, or its
+# set-up was not there) and the game still answers: one that is gone is a FAIL, 1, in every step.
 #
 # The scenario format is F4Multiplayer's rig plan's: one directive a line, '...' is one word ('' inside is one '),
 # "-- <label>" ends a line with its name, $NAME is a value set before. docs/FASTLANE.md lists them.
@@ -442,13 +443,22 @@ try {
 	$sceneRead = 0; $loadsAsked = 0; $loadsSeen = 0
 	# The deaths the lane means (player.kill, or may die where something else is to kill) and those that ended in their load.
 	$deathsAsked = 0; $deathsOver = 0; $loading = $false
+	$deathHangs = $false  # a death the lane meant that no load ended: a FAIL, not a lost scene
 	# Our player dead (life state 1 or 2) with no line that meant it: the game may never load by itself (its question before a
 	# save with no mods mark), and it takes 6 s to ask for the load, so the log alone says it late or not at all.
-	function Find-UnaskedDeath {
-		if ($script:unsafe -or $script:loading -or $script:deathsAsked -gt $script:deathsOver) { return '' }
+	# A death that was meant is over by its step's end: one that is not (no load came, or the blow only felled our player) gives
+	# no later death leave to come.
+	function Find-DeadPlayer([bool]$stepEnds) {
+		$open = $script:deathsAsked - $script:deathsOver
+		if ($open -gt 0 -and -not $stepEnds) { return '' }
+		if ($open -gt 0) { $script:loadsAsked = [Math]::Max($script:loadsSeen, $script:loadsAsked - $open); $script:deathsAsked = $script:deathsOver }
+		if ($script:unsafe -or $script:loading) { return '' }
 		$life = Field (Dev 'describe player') 'life'
-		if ($life -in '1', '2') { return "our player died and no line of the lane meant it (life state $life)" }
-		return ''
+		if ($life -notin '1', '2') { return '' }
+		if ($open -le 0) { return "our player died and no line of the lane meant it (life state $life)" }
+		if ($step -ne 'setup') { $script:deathHangs = $true }
+		Say 'FAIL' 'the death the lane meant ends in a load' "our player is still dead as the step ends (life state $life)"
+		return 'our player lies dead, no load came'
 	}
 	function Scene-Lost {
 		if ($script:unsafe) { return $script:unsafe }
@@ -459,11 +469,20 @@ try {
 		foreach ($l in $new) {
 			if ($l -match 'Downed: no help came: our player dies|Death: (the reload after a death|the death box)' -and $script:deathsAsked -le $script:deathsOver) { return "our player died and no line of the lane meant it: $(Short-Line $l)" }
 			if ($l -match 'Load: about to load') { $script:loading = $true; if ($l -match '\(our player is dead\)') { $script:deathsOver++ } }
-			if ($l -match 'Load: done') { $script:loading = $false }
+			if ($l -match 'Load: (done|failed)') { $script:loading = $false }
 			if ($script:onlySave -and $l -match 'Load: about to load "([^"]*)"' -and $Matches[1] -notmatch "^$($script:onlySave)(\.ess)?$") { return "the game loads another save than $($script:onlySave): $(Short-Line $l)" }
 			if ($l -match 'Load: about to load' -and ++$script:loadsSeen -gt $script:loadsAsked) { return "the game loads a save the lane did not ask for: $(Short-Line $l)" }
 		}
 		return ''
+	}
+	# What ends the lane here, said and named by its step, or nothing: after a line, after one that failed, at a step's end.
+	function Get-SceneEnd([string]$after) {
+		if (-not $gameUp) { return '' }
+		$why = Scene-Lost
+		if (-not $why -and $after -ne 'line') { $why = Find-DeadPlayer ($after -eq 'step') }
+		if (-not $why) { return '' }
+		Write-Host "  the scene is gone, nothing more is run: step $step`: $why" -ForegroundColor Red
+		return "step $step`: $why"
 	}
 
 	# ---- the steps ----------------------------------------------------------------------------------------------------------------------
@@ -479,7 +498,7 @@ try {
 	foreach ($line in $lines) {
 		$t = [string[]]$line.Words.Clone()
 		if ($t[0] -eq 'step') {
-			if ($gameUp -and -not $firstStep) { $sceneLost = Scene-Lost; if (-not $sceneLost) { $sceneLost = Find-UnaskedDeath }; if ($sceneLost) { $sceneLost = "step $step`: $sceneLost"; Write-Host "  the scene is gone, nothing more is run: $sceneLost" -ForegroundColor Red; break } }
+			if (-not $firstStep) { $sceneLost = Get-SceneEnd 'step'; if ($sceneLost) { break } }
 			$step = $t[1]; $stopped = ''; $recorded = @(); $shown = @{}
 			Write-Host "step $step"
 			foreach ($src in @('server', 'game') + @($bots.Keys | ForEach-Object { "bot:$_" })) {
@@ -506,7 +525,7 @@ try {
 			})
 		}
 		$text = $t -join ' '
-		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; continue }
+		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; $sceneLost = Get-SceneEnd 'failure'; if ($sceneLost) { break }; continue }
 		$proof = Get-LineProof ([string[]]$line.Words); $passes = $counts.PASS; $failures = $counts.FAIL
 		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
 		if ($t[0] -eq 'expect' -and $t[1] -in 'rules', 'samples') { $needsGame = $true }
@@ -521,7 +540,7 @@ try {
 		$unseen = @($proof.Nothing | Where-Object { $wanted.ContainsKey($_) -and -not $fieldSeen.ContainsKey($_) })
 		if ($proof.Absent -and -not $shown.ContainsKey($proof.Absent)) { $unseen += $proof.Absent }
 		foreach ($k in $proof.Fields) { $wanted[$k] = $true }
-		if ($unseen.Count) { Say 'FAIL' (Name-Of $line $text) "nothing to judge: $(($unseen -replace '\|', ' ') -join ', ') was never seen to be there before it"; continue }
+		if ($unseen.Count) { Say 'FAIL' (Name-Of $line $text) "nothing to judge: $(($unseen -replace '\|', ' ') -join ', ') was never seen to be there before it"; $sceneLost = Get-SceneEnd 'failure'; if ($sceneLost) { break }; continue }
 		switch ($t[0]) {
 			'need' {
 				if ($t[1] -eq 'newest') {
@@ -843,20 +862,18 @@ try {
 			foreach ($k in $proof.Fields) { $fieldSeen[$k] = $true }
 		}
 		if ($stopped) { Write-Host "        (the rest of step $step is not run: $stopped)" }
-		if ($gameUp) {
-			$sceneLost = Scene-Lost
-			if (-not $sceneLost -and $counts.FAIL -gt $failures) { $sceneLost = Find-UnaskedDeath }
-			if ($sceneLost) { $sceneLost = "step $step`: $sceneLost"; Write-Host "  the scene is gone, nothing more is run: $sceneLost" -ForegroundColor Red; break }
-		}
+		$sceneLost = Get-SceneEnd $(if ($counts.FAIL -gt $failures) { 'failure' } else { 'line' })
+		if ($sceneLost) { break }
 	}
 	if ($gameUp) { foreach ($l in @((Lines-Of 'game') | Where-Object { $_ -match 'Talk: the Dialogue Menu is (up|gone)' })) { Write-Host "  a talk in this run: $($l.Trim())" -ForegroundColor Yellow } }
-	if ($gameUp -and -not $sceneLost) { $sceneLost = Scene-Lost; if (-not $sceneLost) { $sceneLost = Find-UnaskedDeath }; if ($sceneLost) { $sceneLost = "step $step`: $sceneLost"; Write-Host "  the scene is gone: $sceneLost" -ForegroundColor Red } }
+	if (-not $sceneLost) { $sceneLost = Get-SceneEnd 'step' }
 	# Both programs must have lived to the end: one that crashed on the last line fails the lane.
-	$step = 'end'
-	if ($gameUp) { $f = Dev 'session status'; if (-not (Field $f 'role')) { Say 'FAIL' 'the game still answers' $f } }
+	# That is a FAIL in every step, a set-up too: a crash is never "play it again".
+	$step = 'end'; $gameDown = $false
+	if ($gameUp) { $f = Dev 'session status'; if (-not (Field $f 'role')) { $gameDown = $true; Say 'FAIL' 'the game still answers' $f } }
 	# After what the lane itself saved is known, and with the bots still in: most players leave with their friends there.
 	if ($Quit -and -not $gameUp) { Say 'SKIP' 'the game ends well' 'no game' }
-	if ($Quit -and $gameUp -and -not $counts.FAIL) {
+	if ($Quit -and $gameUp -and -not $counts.FAIL -and -not $sceneLost) {
 		$why = Get-QuitFault $f
 		if ($why) { Say 'FAIL' 'the game ends well' $why } else { Say 'PASS' 'the game ends well' "gone, SKSE wrote of no crash, $(if ((Field $f 'role') -eq 'none') { 'NO SESSION was left to end: the goodbye is not tested' } else { 'and its session ended first' })" }
 		if ($script:gameGone) { $joined = $false; $script:switchesWere = $null }  # nothing left to put back
@@ -877,6 +894,7 @@ try {
 	if ($wire) { $wire.Close() }
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {
+		if ($gameDown -or $deathHangs) { $sceneLost = '' }  # said as the FAIL it is
 		$verdict = if ($sceneLost) { 'STOPPED' } elseif ($counts.FAIL) { 'FAIL' } elseif (-not $counts.PASS) { 'NOTHING CHECKED' } elseif ($counts.SKIP) { 'PARTIAL' } else { 'PASS' }
 		$skipped = if ($counts.SKIP) { ", $($counts.SKIP) SKIP$(if (-not $gameUp) { ' (no game: run it again with the game up for those)' })" } else { '' }
 		Write-Host ''

@@ -39,7 +39,9 @@ player's place is Riverwood's bridge in Tamriel.
 
 Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
 nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
-stopped half-way (STOPPED) because its scene was gone: our player died, or the game loaded a save the lane did not ask for.
+stopped half-way (STOPPED) because its scene was gone: our player died, the game loaded a save the lane did not ask for, or the
+set-up was not there. A 4 is no verdict: the lane is played again. A game that is gone or no longer answers is a FAIL (1) in every
+step, a set-up too.
 
 ## Checks that cannot pass on nothing
 
@@ -100,10 +102,13 @@ loading and waits, our player dead behind the question. A death no line meant st
 **Our player's death.** A lane whose player dies without a line that meant it is stopped (exit 4), whether or not the game then
 loads: what follows would be judged with a dead player. The runner reads the game's log after each line, and the life state after
 each FAIL, at each step's end and at the lane's end. `dev console player.kill` means one death. Where something else is to kill
-our player (a bleed-out nobody ends), `may die -- <why>` goes before it and means one too.
+our player (a bleed-out nobody ends), `may die -- <why>` goes before it and means one too. A death that is meant ends in its load
+within its own step: our player still dead as the step ends is a FAIL and ends the lane, and one that never came gives no later
+death leave.
 
 **A step called `setup`** shows that the lane's own scene works before anything is judged. What fails in it is printed as
-`NO SET-UP`, never as a FAIL, and the lane stops there (exit 4).
+`NO SET-UP`, never as a FAIL, and the lane stops there (exit 4). It says that nothing of the mod was judged, not that the mod is
+free of the fault: it runs in the set-up too.
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
