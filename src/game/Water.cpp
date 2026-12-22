@@ -8,8 +8,11 @@
 
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <numbers>
+
+#undef GetObject  // Windows' macro; the default objects' member is meant
 
 namespace Water
 {
@@ -108,8 +111,29 @@ namespace Water
 			if (!spot) {
 				return std::format("none radius={:.0f} looked={} from=({:.0f},{:.0f})", radius, looked, at.x, at.y);
 			}
-			return std::format("spot=({:.0f},{:.0f}) depth={:.0f} dist={:.0f} radius={:.0f} looked={} from=({:.0f},{:.0f})", spot->x, spot->y, spot->depth,
-				spot->distance, radius, looked, at.x, at.y);
+			RE::NiPoint3 there{ spot->x, spot->y, at.z };
+			const auto   surface = HeightAt(there, tes->GetCell(there));
+			return std::format("spot=({:.0f},{:.0f}) depth={:.0f} dist={:.0f} radius={:.0f} looked={} from=({:.0f},{:.0f}) water={}", spot->x, spot->y, spot->depth,
+				spot->distance, radius, looked, at.x, at.y, surface ? std::format("{:.0f}", *surface) : "none");
+		}
+	}
+
+	namespace
+	{
+		// The swim's start or stop action alone, as SetSwimming performs it for an actor that is not the player (+6AE890:
+		// ActionSwimStateChange, tried): its idles read the swimming bit and pick the graph's SwimStart or SwimStop.
+		bool SwimAction(RE::Actor* a_actor)
+		{
+			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
+			const auto action = objects ? objects->GetObject<RE::BGSAction>(RE::DEFAULT_OBJECT::kActionSwimStateChange) : nullptr;
+			const std::unique_ptr<RE::TESActionData> data{ action ? RE::TESActionData::Create() : nullptr };
+			if (!data) {
+				return false;
+			}
+			data->source.reset(a_actor);
+			data->action = action;
+			data->priority = RE::ActionInput::Priority::kTry;
+			return data->Process();
 		}
 	}
 
@@ -153,17 +177,23 @@ namespace Water
 		return a_ref && a_ref->Is3DLoaded() && isInWater(a_ref);
 	}
 
-	SwimDone SwimPlaced(RE::Actor* a_actor, bool a_ownerSwims)
+	SwimDone SwimPlaced(RE::Actor* a_actor, bool a_ownerSwims, WaterRules::SwimTold& a_told)
 	{
 		if (!MainThread::MayWrite(a_actor, "Water: an actor's swim")) { return {}; }
 		SwimDone   done;
 		const auto state = a_actor ? a_actor->AsActorState() : nullptr;
 		const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
-		if (!state || !cell) {
+		if (!state || !cell || !cell->IsAttached() || !a_actor->Get3D()) {
 			return done;
 		}
+		RE::BSTSmartPointer<RE::BSAnimationGraphManager> graph;
+		if (!a_actor->GetAnimationGraphManager(graph) || !graph) {
+			return done;
+		}
+		const auto now = Clock::now();
 		const auto controller = a_actor->GetCharController();
 		const bool swimming = state->IsSwimming();
+		a_told.See(a_actor->GetFormID(), graph.get(), swimming);
 		// Actor::Update's own reading (SE +5E1510, ID 36452; AE +685C30, ID 37448)
 		const float submerged = a_actor->GetSubmergedLevel(a_actor->GetPositionZ(), cell);
 		const auto  current = controller ? static_cast<std::int32_t>(std::to_underlying(controller->context.currentState)) : WaterRules::STATE_ON_GROUND;
@@ -177,7 +207,15 @@ namespace Water
 			held = setSwimming(a_actor, start);
 			done.started = start && !swimming;
 			done.stopped = !start && swimming;
-			done.refused = (done.started || done.stopped) && !held;
+			if (done.started || done.stopped) {
+				done.refused = !held;
+				a_told.Asked(start, held, now);
+			}
+		}
+		if (const bool is = state->IsSwimming(); !done.started && !done.stopped && a_told.Due(is, now)) {
+			done.again = true;
+			done.refused = !SwimAction(a_actor);
+			a_told.Asked(is, !done.refused, now);
 		}
 		if (controller) {
 			static_assert(offsetof(RE::bhkCharacterController, wantState) == 0x21C);

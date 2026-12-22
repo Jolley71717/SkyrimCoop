@@ -21,7 +21,7 @@ expect engine $COPY airborne == 0 4 -- and it lands
 expect engine $COPY driver == engine 3 -- back on the ground, the engine moves it again
 expect engine $COPY airborne == 1 6 -- the next jump
 expect engine $COPY airborne == 0 4 -- lands too
-expect engine $COPY inJumpState == 0 3 -- out of the jump's graph state, not left stuck in it
+expect engine $COPY inJumpState == 0 3 -- not left stuck in the jump's graph state
 
 expect exit bot:jumper 0 -- the bot ended well
 expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path

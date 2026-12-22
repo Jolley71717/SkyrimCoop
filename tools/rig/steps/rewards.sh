@@ -130,7 +130,7 @@ rewards_choose() {
 			pass "$who: picks $what ($topic, row $row of $rows) with the pad" "its choices shown: $(dc "$who" 'talk topics' | cut -c1-160)"; return 0
 		fi
 		picked=$(rewards_picked "$(dc "$who" 'talk topics')")
-		if [ "$picked" = "$topic" ]; then pass "$who: picks $what ($topic, row $row of $rows) with the pad" "picked=$picked"; return 0; fi
+		if [ -n "$picked" ] && [ "$picked" = "$topic" ]; then pass "$who: picks $what ($topic, row $row of $rows) with the pad" "picked=$picked"; return 0; fi
 		if [ -z "$picked" ]; then warn "$who: picks $what ($topic, row $row of $rows) with the pad" "a topic went (playerLines= up) and the menu's last pick was not read: the next checks say whether it was this one"; return 0; fi
 		rig_fault input "$who: picks $what ($topic, row $row of $rows) with the pad" "picked $picked, another row (the menu's highlight did not stop at its top row: rows were '$(field shown "$r")')"
 		return 2

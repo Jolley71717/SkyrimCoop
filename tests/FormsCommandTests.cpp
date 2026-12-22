@@ -42,6 +42,7 @@ TEST("forms command: each form of the command is read, plugin names with spaces 
 TEST("forms command: what can't be read is a usage error, never a guess")
 {
 	for (const auto* bad : { "id", "id xyz", "id 123456789", "id 12 34", "find A.esp", "find 800", "find A.esp 80g", "place", "armor", "status now", "nonsense" }) {
+		Test::Checked();
 		if (Parse(bad).kind != Kind::kBad) {
 			Test::Fail(__FILE__, __LINE__, std::format("'{}' was read as a command", bad));
 		}

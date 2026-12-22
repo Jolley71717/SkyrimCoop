@@ -62,6 +62,7 @@ mirror_compare() {
 	if [ "$kind" = player ]; then must=$MIRROR_MUST_PLAYER; should=$MIRROR_SHOULD_PLAYER; else must=$MIRROR_MUST_NPC; should=$MIRROR_SHOULD_NPC; fi
 	for key in $must; do
 		va=$(mirror_value "$key" "$a"); vb=$(mirror_value "$key" "$b")
+		[[ " $a $b" == *" $key="* ]] || { bad+="$key: in neither reply; "; continue; }
 		if [ "$key" = healthShare ]; then mirror_share_near "$va" "$vb" && continue
 		elif [ "$va" = "$vb" ]; then continue; fi
 		bad+="$key: $va | $vb; "
@@ -77,6 +78,7 @@ mirror_compare() {
 	if ! is_num "$d"; then bad+="pos: $(field pos "$a") | $(field pos "$b"); "
 	elif [ "$d" -gt "$tol" ]; then bad+="pos: ${d} u apart (at most $tol); "; fi
 	mirror_save "$label" "$an" "$a" "$bn" "$b"
+	# proof: a place neither game gave is in bad above
 	if [ -z "$bad" ]; then pass "$label: the same in both games ($an | $bn)" "$(field race "$a") $(field worn "$a" | cut -c1-80) ${d:-?} u apart"
 	else fail "$label: the same in both games ($an | $bn)" "${bad%; }"; fi
 	[ -z "$soft" ] || warn "$label: ... and alike in how it fights and looks ($an | $bn)" "${soft%; }"
@@ -140,6 +142,7 @@ mirror_face_match() {
 	[ "$MIRROR_SAME_FACES" = 1 ] && return 0
 	mirror_face_save "$label" "$w player" "$p" "$o standin" "$s"
 	if ! mirror_face_ok "$p" || ! mirror_face_ok "$s"; then fail "$label: the $w's player's face on its stand-in in the $o's game" "no face read: ${p:0:80} / ${s:0:80}"; return; fi
+	# proof: mirror_face_ok read both, above
 	if [ "$(field face "$p")" = "$(field face "$s")" ]; then pass "$label: the $w's player's face on its stand-in in the $o's game" "face=$(field face "$p")"
 	else fail "$label: the $w's player's face on its stand-in in the $o's game" "face $(field face "$p") | $(field face "$s"): $(mirror_face_diff "$p" "$s")"; fi
 	local was=${MIRROR_FACE0[$w]:-}
@@ -372,6 +375,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	o=$(mirror_compare "hp" npc host "${D/healthShare=1.000/healthShare=0.500}" vm "$S"); t "compare: an NPC's health apart fails" "$(n FAIL)" 1
 	o=$(mirror_compare "hp player" player host "${D/healthShare=1.000/healthShare=0.500}" vm "$S"); t "compare: a player's health against its stand-in's is a warning" "$(n FAIL) $(n WARN)" "0 1"
 	o=$(mirror_compare "gone" player host "$D" vm "what=standin:1 found=0"); t "compare: a stand-in not there fails" "$(n FAIL)" 1
+	o=$(mirror_compare "no key" player host "${D/ tints=12/}" vm "${S/ tints=12/}"); t "compare: a thing neither game says fails" "$(n FAIL)" 1
 	o=$(mirror_compare "silent" player host "$D" vm ""); t "compare: no reply fails" "$(n FAIL)" 1
 	t "save: the side-by-side file marks what differs" "$(grep -c '^\* faceTint: 1 | 0' "$A_OUT/mirror.txt")" 1
 

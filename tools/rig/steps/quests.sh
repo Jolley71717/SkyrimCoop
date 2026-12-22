@@ -303,6 +303,7 @@ quests_status() {
 # the console did, said
 quests_counts() {
 	local s; s=$(dc "$1" quests)
+	if [ "$(field made "$s")" = 0 ]; then say "$1: made no stage the session's word asked for, so what those did is not judged (made=0)"; return; fi
 	if [ "$(field moved "$s")" = 0 ]; then pass "$1: no stage the session's word made moved its player" "moved=0"
 	else warn "$1: no stage the session's word made moved its player" "moved=$(field moved "$s") last=$(field lastMoved "$s"): a row for the stage rules"; fi
 	if [ "$(field stuck "$s")" = 0 ]; then pass "$1: every stage made here read done" "stuck=0"
