@@ -961,7 +961,7 @@ namespace DropSync
 		installed = true;
 		logs::info("Drops: watching our player's drops and takes");
 		if (!hooked) {
-			// The reference each of our player's drop calls made: the container event names none on SE 1.7.104.
+			// The reference each of our player's drop calls made: for an event whose own names nothing (DropRules::Naming).
 			REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_PlayerCharacter[0] };
 			RemoveItemHook::Original = vtable.write_vfunc(0x56, RemoveItemHook::Thunk);
 			DropObjectHook::Original = vtable.write_vfunc(0xCB, DropObjectHook::Thunk);

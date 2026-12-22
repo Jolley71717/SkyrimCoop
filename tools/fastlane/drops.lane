@@ -13,6 +13,7 @@ dev console coc WarehouseBookshelves -- set-up: a place nobody owns, with nobody
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
 bot stays --radius 900 --seconds 400 -- a friend who drops and takes nothing: the session lives on when our player leaves it
+wait until game 'Drops: told the session' 30 -- the first time, as the lane joined
 wait until bot:stays 'welcomed as player ([0-9]+)' 15
 dev console player.removeitem 0005ACE4 9999 -- set-up: no iron ingot in the bag
 dev console player.additem 0005ACE4 7 -- set-up: seven
@@ -28,7 +29,7 @@ expect reply 'lying=1 .*base=0005ACE4 count=7 .*copy=[0-9A-F]{8} blocked=1' -- s
 dev session leave -- we leave: they are back in our world
 wait 3
 set WHOLE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
-dev pickups take $WHOLE
+dev use $WHOLE
 wait 2
 dev drops count 5ACE4
 expect reply 'count=7$' -- all seven, with no save in between: so the take below takes a whole stack
@@ -51,7 +52,7 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
 set KEPT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4' -- there after the load
-dev pickups take $KEPT
+dev use $KEPT
 wait 2
 dev drops count 5ACE4
 expect reply 'count=7$' -- all seven after a save and a load, not one
@@ -70,7 +71,7 @@ line down
 wait 5.5
 dev drops
 expect reply ' lying=0 .* reported=1 ' -- told to the server, which can't have heard it yet
-dev pickups take $FIVE -- taken up again
+dev use $FIVE -- taken up again
 wait 0.5
 dev drops count 5ACE4
 expect reply 'count=8$' -- all eight in the bag
