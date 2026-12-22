@@ -161,7 +161,7 @@ Free ==
        THEN \* SetPosition each frame (Gait::EngineWalks off in the air): lifted, the controller asked nothing
             /\ b' = [b EXCEPT !.driver = "placed", !.high = TRUE, !.graph = IF o.shown THEN b.graph ELSE "jump"]
             /\ o' = [o EXCEPT !.shown = TRUE]
-       ELSE /\ \E z \in shows, d \in drivers : b' = [z EXCEPT !.driver = d]
+       ELSE /\ \E z \in shows, by \in drivers : b' = [z EXCEPT !.driver = by]
             /\ o' = [o EXCEPT !.shown = m = "jump" /\ (o.shown \/ jumps)]
 
 (* Wanted in a seat and not in it (Riding::Boarding, Furniture::Held): not placed; it settles, then is asked.           *)
