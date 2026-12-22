@@ -1,11 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <map>
-#include <set>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -31,6 +31,33 @@ namespace KeepRules
 {
 	using Clock = std::chrono::steady_clock;
 	using namespace std::chrono_literals;
+
+	// What a story quest made here long after its players finished it gives our player (QuestRules::StoryStarter, and the ones
+	// its end starts): what the story needs later, nothing they would have earned by playing. Shouts, perks, factions and
+	// friendships are given by other functions and always are; every item a script adds is kept out but the ones here, and so
+	// is every achievement: those stay for good. Nothing left out is asked for by a later quest or talk (the scan's -Rewards
+	// and every dialogue condition on an item).
+	struct PastGift
+	{
+		std::uint32_t    item;
+		std::string_view what;
+	};
+	inline constexpr std::array PAST_GIFTS{
+		PastGift{ 0x000990DF, "the key to Delphine's secret room (MQ106 200): the Blades are met there later" },
+	};
+
+	[[nodiscard]] constexpr bool PastGives(std::uint32_t a_item)
+	{
+		return std::ranges::any_of(PAST_GIFTS, [&](const PastGift& a_gift) { return a_gift.item == a_item; });
+	}
+
+	// Whose doing a fragment is: our own player's, a stage of the session's word, or one of its past our player missed.
+	enum class Whose : std::uint8_t
+	{
+		kOurs,
+		kSession,
+		kPast,
+	};
 
 	inline constexpr auto        MADE_FOR = 30s;  // a stage made or a quest started for the session: its event comes within this
 	inline constexpr std::size_t MAX_LEDGER = 4096;
@@ -177,44 +204,58 @@ namespace KeepRules
 	class Marks
 	{
 	public:
-		void Stage(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_now) { stages[{ a_quest, a_stage }] = a_now; }
-		void Start(std::uint32_t a_quest, Clock::time_point a_now) { starts[a_quest] = a_now; }
+		void Stage(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_now, Whose a_whose = Whose::kSession) { stages[{ a_quest, a_stage }] = { a_now, a_whose }; }
+		void Start(std::uint32_t a_quest, Clock::time_point a_now, Whose a_whose = Whose::kSession) { starts[a_quest] = { a_now, a_whose }; }
 
 		// The game says a stage was set: whether for the session's word. a_startUp: one of the quest's start-up stages, set
 		// by its start.
-		[[nodiscard]] bool OfSession(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now)
+		[[nodiscard]] Whose WhoseStage(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now)
 		{
-			std::erase_if(stages, [&](const auto& a_e) { return a_now - a_e.second > MADE_FOR; });
-			std::erase_if(starts, [&](const auto& a_e) { return a_now - a_e.second > MADE_FOR; });
-			return stages.contains({ a_quest, a_stage }) || (a_startUp && starts.contains(a_quest));
+			std::erase_if(stages, [&](const auto& a_e) { return a_now - a_e.second.first > MADE_FOR; });
+			std::erase_if(starts, [&](const auto& a_e) { return a_now - a_e.second.first > MADE_FOR; });
+			if (const auto it = stages.find({ a_quest, a_stage }); it != stages.end()) {
+				return it->second.second;
+			}
+			const auto it = a_startUp ? starts.find(a_quest) : starts.end();
+			return it != starts.end() ? it->second.second : Whose::kOurs;
 		}
 
-		void Fragment(std::uint32_t a_quest, std::string_view a_name, bool a_session)
+		[[nodiscard]] bool OfSession(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now) { return WhoseStage(a_quest, a_stage, a_startUp, a_now) != Whose::kOurs; }
+
+		void Fragment(std::uint32_t a_quest, std::string_view a_name, Whose a_whose)
 		{
-			if (a_session) {
-				fragments[a_quest].insert(Lower(a_name));
+			if (a_whose != Whose::kOurs) {
+				fragments[a_quest][Lower(a_name)] = a_whose;
 			} else if (const auto it = fragments.find(a_quest); it != fragments.end()) {
 				it->second.erase(Lower(a_name));
 			}
 		}
 
-		[[nodiscard]] bool Runs(std::uint32_t a_quest, std::string_view a_name) const
+		[[nodiscard]] Whose Runs(std::uint32_t a_quest, std::string_view a_name) const
 		{
 			const auto it = fragments.find(a_quest);
-			return it != fragments.end() && it->second.contains(Lower(a_name));
+			if (it == fragments.end()) {
+				return Whose::kOurs;
+			}
+			const auto at = it->second.find(Lower(a_name));
+			return at != it->second.end() ? at->second : Whose::kOurs;
 		}
 
 		// A fragment, or a script it called, starts a scene: whether what the scene's own fragments do is the session's.
-		void Scene(std::uint32_t a_scene, bool a_session)
+		void Scene(std::uint32_t a_scene, Whose a_whose)
 		{
-			if (a_session) {
-				scenes.insert(a_scene);
+			if (a_whose != Whose::kOurs) {
+				scenes[a_scene] = a_whose;
 			} else {
 				scenes.erase(a_scene);
 			}
 		}
 
-		[[nodiscard]] bool PlaysScene(std::uint32_t a_scene) const { return a_scene != 0 && scenes.contains(a_scene); }
+		[[nodiscard]] Whose PlaysScene(std::uint32_t a_scene) const
+		{
+			const auto it = scenes.find(a_scene);
+			return a_scene != 0 && it != scenes.end() ? it->second : Whose::kOurs;
+		}
 
 		void Clear()
 		{
@@ -233,9 +274,11 @@ namespace KeepRules
 			return out;
 		}
 
-		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::time_point> stages;
-		std::map<std::uint32_t, Clock::time_point>                           starts;
-		std::map<std::uint32_t, std::set<std::string>>                       fragments;
-		std::set<std::uint32_t>                                              scenes;
+		using Mark = std::pair<Clock::time_point, Whose>;
+
+		std::map<std::pair<std::uint32_t, std::uint16_t>, Mark>  stages;
+		std::map<std::uint32_t, Mark>                            starts;
+		std::map<std::uint32_t, std::map<std::string, Whose>>    fragments;
+		std::map<std::uint32_t, Whose>                           scenes;
 	};
 }

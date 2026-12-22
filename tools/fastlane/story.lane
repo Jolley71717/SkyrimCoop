@@ -8,6 +8,8 @@ title in Helgen a friend gets none of the session's quests; out of it, their sto
 
 step opening
 need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+expect reply 'awards=off asked=1'
 dev session leave
 wait 3
 bot ben --radius 200 --script '$LANES\story.bot' --seconds 400 -- a session far into the story
@@ -55,3 +57,5 @@ dev quest MQ106
 expect reply 'enabled=1 completed=0 .*current=10 ' -- and our story is where the session's is
 dev quests
 expect game none 'Quests: our player moved'
+dev keeps
+expect reply 'pastItems=[1-9][0-9]* pastAwards=[1-9]' -- the Jarl's gifts and two achievements are not given for what the others did

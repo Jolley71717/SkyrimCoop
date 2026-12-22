@@ -7,6 +7,8 @@ title a character from another start gets the story the session has finished, up
 
 step join
 need game
+dev keeps awards off -- this PC's player gets no achievement for a test
+expect reply 'awards=off asked=1'
 dev session leave
 wait 3
 bot ben --radius 200 --script '$LANES\story.bot' --seconds 330 -- a session far into the story
@@ -34,3 +36,5 @@ dev quest MQ105
 expect reply 'completed=1 '
 dev quest MQ106
 expect reply 'enabled=1 completed=0 .*current=10 ' -- and our story is where the session's is
+dev keeps
+expect reply 'pastItems=[1-9][0-9]* pastAwards=[1-9]' -- the Jarl's gifts and two achievements are not given for what the others did

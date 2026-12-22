@@ -37,6 +37,9 @@ namespace Keeps
 			std::uint64_t spells = 0;     // spells a quest's script puts on them, any stage's
 			std::uint64_t curses = 0;     // a spell that only harms not put on them
 			std::uint64_t calls = 0;      // a script that changes the character not run
+			std::uint64_t pastItems = 0;   // items of a story quest finished before us, not given
+			std::uint64_t pastAwards = 0;  // ... achievements
+			std::uint64_t testAwards = 0;  // ... of any other script, while a test keeps them all out (keeps awards off)
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
 		};
 		Counts      counts;
@@ -90,8 +93,10 @@ namespace Keeps
 			return out;
 		}
 
-		// Whether what a stack does is for a stage another player set. Under the lock.
-		bool OfSession(const Origin& a_origin)
+		bool awardsOff = false;  // `keeps awards off`: a test gives this PC's player no achievement for good. Under the lock
+
+		// Whose stage a stack runs for. Under the lock.
+		KeepRules::Whose WhoseIs(const Origin& a_origin)
 		{
 			return a_origin.scene != 0 ? marks.PlaysScene(a_origin.scene) : marks.Runs(a_origin.quest, a_origin.function);
 		}
@@ -142,6 +147,7 @@ namespace Keeps
 			kAddSpell,    // Actor.AddSpell
 			kSetStage,    // Quest.SetCurrentStageID, which SetStage calls
 			kStartQuest,  // Quest.Start
+			kAchievement,  // Game.AddAchievement
 			kStartScene,  // Scene.Start, Scene.ForceStart
 			kCharacter,   // a row of CharacterCalls.h
 		};
@@ -177,6 +183,7 @@ namespace Keeps
 				add("Actor", "AddSpell", Act::kAddSpell);
 				add("Quest", "SetCurrentStageID", Act::kSetStage);
 				add("Quest", "Start", Act::kStartQuest);
+				add("Game", "AddAchievement", Act::kAchievement);
 				add("Scene", "Start", Act::kStartScene);
 				add("Scene", "ForceStart", Act::kStartScene);
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
@@ -216,7 +223,7 @@ namespace Keeps
 			if (a_asked.act == Act::kStartScene) {
 				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {
 					std::lock_guard guard{ lock };
-					marks.Scene(scene->GetFormID(), OfSession(origin));
+					marks.Scene(scene->GetFormID(), WhoseIs(origin));
 				}
 				return true;
 			}
@@ -224,19 +231,29 @@ namespace Keeps
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
 				if (quest) {
 					std::lock_guard guard{ lock };
-					if (OfSession(origin)) {
+					if (const auto whose = WhoseIs(origin); whose != KeepRules::Whose::kOurs) {
 						const auto now = Clock::now();
 						if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {
-							marks.Stage(quest->GetFormID(), static_cast<std::uint16_t>(arg(0).GetSInt()), now);
+							marks.Stage(quest->GetFormID(), static_cast<std::uint16_t>(arg(0).GetSInt()), now, whose);
 						}
-						marks.Start(quest->GetFormID(), now);  // a stage set on a quest that does not run starts it
+						marks.Start(quest->GetFormID(), now, whose);  // a stage set on a quest that does not run starts it
 					}
 				}
 				return true;
 			}
+			if (a_asked.act == Act::kAchievement) {
+				std::lock_guard guard{ lock };
+				if (WhoseIs(origin) != KeepRules::Whose::kPast) {
+					counts.testAwards += awardsOff ? 1 : 0;
+					return !awardsOff;
+				}
+				++counts.pastAwards;
+				logs::info("Keeps: {} (finished before our player came to it) would give an achievement: not given", QuestName(origin.quest));
+				return false;
+			}
 			if (a_asked.act == Act::kCharacter) {
 				std::lock_guard guard{ lock };
-				if (!OfSession(origin)) {
+				if (WhoseIs(origin) == KeepRules::Whose::kOurs) {
 					return true;
 				}
 				++counts.calls;
@@ -250,7 +267,8 @@ namespace Keeps
 				return true;
 			}
 			std::lock_guard guard{ lock };
-			const bool      session = OfSession(origin);
+			const auto      whose = WhoseIs(origin);
+			const bool      session = whose != KeepRules::Whose::kOurs;
 			const auto      denied = [&](std::uint64_t& a_count, std::string a_what) {
 				++a_count;
 				last = std::format("{}: {}", QuestName(origin.quest), a_what);
@@ -319,6 +337,11 @@ namespace Keeps
 					if (!base) {
 						return true;  // a list of forms: the engine's own business
 					}
+					if (a_asked.act == Act::kGiveItem && whose == KeepRules::Whose::kPast && !KeepRules::PastGives(base->GetFormID())) {
+						++counts.pastItems;
+						logs::info("Keeps: {} (finished before our player came to it) would give {} x{}: not given", QuestName(origin.quest), base->GetName(), asked);
+						return false;
+					}
 					if (a_asked.act == Act::kGiveItem) {
 						ledger.Give(origin.quest, KeepRules::Kind::kItem, base->GetFormID(), asked);
 						return true;
@@ -366,6 +389,13 @@ namespace Keeps
 					return function;
 				}
 			}
+			const auto globals = type->GetGlobalFuncIter();
+			for (std::uint32_t i = 0; i < type->GetNumGlobalFuncs(); ++i) {
+				const auto function = globals[i].func.get();
+				if (function && ::_stricmp(function->GetName().c_str(), name.c_str()) == 0) {
+					return function;
+				}
+			}
 			return nullptr;
 		}
 
@@ -408,8 +438,8 @@ namespace Keeps
 
 		struct Setting
 		{
-			std::uint32_t quest = 0;
-			bool          session = false;
+			std::uint32_t    quest = 0;
+			KeepRules::Whose whose = KeepRules::Whose::kOurs;
 		};
 		thread_local Setting setting;  // the stage whose event the game's sink is on, on this thread
 
@@ -444,8 +474,8 @@ namespace Keeps
 			if (a_event && a_event->formID != 0) {
 				const bool      startUp = StartUp(RE::TESForm::LookupByID<RE::TESQuest>(a_event->formID), a_event->stage);
 				std::lock_guard guard{ lock };
-				setting = { a_event->formID, marks.OfSession(a_event->formID, a_event->stage, startUp, Clock::now()) };
-				counts.stages += setting.session ? 1 : 0;
+				setting = { a_event->formID, marks.WhoseStage(a_event->formID, a_event->stage, startUp, Clock::now()) };
+				counts.stages += setting.whose != KeepRules::Whose::kOurs ? 1 : 0;
 			}
 			const auto result = originalStage(a_sink, a_event, a_source);
 			setting = before;
@@ -461,8 +491,8 @@ namespace Keeps
 		{
 			if (setting.quest != 0) {
 				std::lock_guard guard{ lock };
-				marks.Fragment(setting.quest, a_function.c_str() ? a_function.c_str() : "", setting.session);  // before it can run
-				counts.fragments += setting.session ? 1 : 0;
+				marks.Fragment(setting.quest, a_function.c_str() ? a_function.c_str() : "", setting.whose);  // before it can run
+				counts.fragments += setting.whose != KeepRules::Whose::kOurs ? 1 : 0;
 			}
 			return originalDispatch(a_vm, a_handle, a_script, a_function, a_args, a_result);
 		}
@@ -494,16 +524,17 @@ namespace Keeps
 		}
 	}
 
-	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past)
 	{
 		if (!installed || !a_quest) {
 			return;
 		}
 		AskAll();
 		const auto      now = Clock::now();
+		const auto      whose = a_past ? KeepRules::Whose::kPast : KeepRules::Whose::kSession;
 		std::lock_guard guard{ lock };
-		marks.Stage(a_quest->GetFormID(), a_stage, now);
-		marks.Start(a_quest->GetFormID(), now);  // a stage set on a quest that does not run starts it
+		marks.Stage(a_quest->GetFormID(), a_stage, now, whose);
+		marks.Start(a_quest->GetFormID(), now, whose);  // a stage set on a quest that does not run starts it
 	}
 
 	void BeforeStart(const RE::TESQuest* a_quest)
@@ -585,6 +616,13 @@ namespace Keeps
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			return spell && player ? std::format("spell={:08X} has={}", id, player->HasSpell(spell) ? 1 : 0) : "keeps: no such spell";
 		}
+		if (a_args == "awards off") {
+			AskAll();
+			const bool asked = std::ranges::any_of(AllAsked(), [](const auto& a_one) { return a_one->act == Act::kAchievement && a_one->original != 0; });
+			std::lock_guard guard{ lock };
+			awardsOff = true;
+			return std::format("awards=off asked={}", asked ? 1 : 0);
+		}
 		if (a_args.starts_with("strip ")) {
 			std::uint32_t id = 0;
 			const auto    text = a_args.substr(6);
@@ -617,8 +655,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, counts.testAwards, ledger.Size(), last);
 	}
 }

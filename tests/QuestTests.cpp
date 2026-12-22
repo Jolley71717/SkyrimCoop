@@ -2088,6 +2088,50 @@ TEST("quest audit: a game's own judgement against the audit is the same, apart, 
 	CHECK(QuestRules::CheckAudit(audit, 0xFE000100, Class::kShared, 0) == AuditCheck::kNotAudited);
 }
 
+TEST("quest story: the stories' own quests, by tab and name; never a side quest filed under them")
+{
+	CHECK(QuestRules::StoryQuest(1, "MQ102"));
+	CHECK(QuestRules::StoryQuest(1, "mq105Ustengrav"));
+	CHECK(QuestRules::StoryQuest(10, "DLC1VQ05"));
+	CHECK(QuestRules::StoryQuest(11, "DLC2MQ02"));
+	CHECK(!QuestRules::StoryQuest(1, "MQPaarthurnax"));
+	CHECK(!QuestRules::StoryQuest(1, "dunPinewatchQST"));
+	CHECK(!QuestRules::StoryQuest(1, "MQ"));
+	CHECK(!QuestRules::StoryQuest(8, "MQ102"));
+	CHECK(!QuestRules::StoryQuest(10, "DLC1VampireBaseIntro"));
+	CHECK(!QuestRules::StoryQuest(11, "DLC1VQ05"));
+}
+
+TEST("quest story: what the session has finished is begun one quest at a time, in the stories' order, once all is quiet")
+{
+	using Starter = QuestRules::StoryStarter;
+	Starter                    starter;
+	std::vector<Starter::Aside> aside{ { 5, 10, "DLC1VQ01" }, { 1, 1, "MQ104" }, { 2, 1, "MQ103" }, { 3, 8, "MS11" }, { 4, 1, "MQPaarthurnax" } };
+	CHECK(!starter.Next(false, aside, T0));
+	CHECK(!starter.Next(true, aside, T0 + 1s));
+	CHECK(!starter.Next(true, aside, T0 + 5s));
+	CHECK(!starter.Next(false, aside, T0 + 6s));  // something came: quiet anew
+	CHECK(!starter.Next(true, aside, T0 + 12s));
+	CHECK(starter.Next(true, aside, T0 + 22s) == std::optional{ 2u });
+	CHECK(starter.Begun(2));
+	CHECK(!starter.Begun(1));
+	aside.erase(aside.begin() + 2);
+	CHECK(!starter.Next(true, aside, T0 + 23s));  // one at a time
+	CHECK(starter.Next(true, aside, T0 + 33s) == std::optional{ 1u });
+	aside.erase(aside.begin() + 1);
+	CHECK(!starter.Next(true, aside, T0 + 34s));
+	CHECK(starter.Next(true, aside, T0 + 44s) == std::optional{ 5u });
+	CHECK(!starter.Next(true, aside, T0 + 55s));
+	CHECK(!starter.Next(true, aside, T0 + 5min));  // the rest are not of a story, or begun once
+	CHECK(starter.Count() == 3);
+
+	// Put aside no more once begun: its past is made.
+	QuestRules::Here here{ .exists = true, .cls = QuestRules::Class::kShared, .sessionEnded = true };
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) == QuestRules::Verdict::kParked);
+	here.caughtUp = true;
+	CHECK(QuestRules::Judge(Stage(0x10, 10), 0, here) == QuestRules::Verdict::kMake);
+}
+
 TEST("quest opening: held from the first look in it, out only after five seconds without a break, and never held outside it")
 {
 	using Gate = QuestRules::OpeningGate;

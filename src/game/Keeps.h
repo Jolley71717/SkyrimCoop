@@ -27,8 +27,9 @@ namespace Keeps
 	// After a load or a new game: the functions asked about, in a script engine that may have made them anew.
 	void AfterLoad();
 
-	// Before a stage of the session's word is made here, or a quest started for it.
-	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage);
+	// Before a stage of the session's word is made here, or a quest started for it. a_past: a stage of a quest the session
+	// had finished before our player came to it (KeepRules::PAST_GIFTS).
+	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past = false);
 	void BeforeStart(const RE::TESQuest* a_quest);
 
 	// A reward of a quest given to our player by us (QuestRewards): the quest may take it back.

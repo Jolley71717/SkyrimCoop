@@ -105,6 +105,8 @@ namespace QuestSync
 		std::vector<OwedWord> owedWords;
 		constexpr auto       OWED_WAIT = std::chrono::seconds{ 30 };
 		bool                 askAgain = false;
+		QuestRules::StoryStarter story;            // brings our player's story through the quests the session has ended
+		std::unordered_set<std::uint32_t> pastQuests;  // the quests put aside and made since: what they give is kept out (KeepRules)
 		BusyRules::Watch     busyWatch;            // our player's talk or scene holds the session's steps back
 		bool                 busyHolds = false;    // ... now, with something waiting (said once)
 		QuestRules::OpeningGate opening;  // a friend's game in the Helgen opening: nothing of the session's quests is made
@@ -1183,6 +1185,7 @@ namespace QuestSync
 				here.cls = Class::kShared;  // a radiant job this game runs as the session's run
 			}
 			here.hold = !host && follower.Hold(quest->GetFormID());
+			here.caughtUp = story.Begun(quest->GetFormID());
 			here.started = Started(quest);
 			here.sessionEnded = view.Known(Entry{ a_entry.questId, Entry::kCompleted, 0, 0 }) || view.Known(Entry{ a_entry.questId, Entry::kFailed, 0, 0 });
 			here.current = Current(quest);
@@ -1254,7 +1257,7 @@ namespace QuestSync
 			case Entry::kStage:
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());
 				busyWatch.Made(quest->GetFormID(), Clock::now());
-				Keeps::BeforeStage(quest, a_entry.index);  // what its fragment would take from our player stays theirs
+				Keeps::BeforeStage(quest, a_entry.index, a_reporter == 0 && pastQuests.contains(quest->GetFormID()));  // what its fragment would take from our player stays theirs
 				if (Run(std::format("setstage {} {}", name, a_entry.index))) {
 					++counts.made;
 					lastMade = std::format("{} {}", name, a_entry.index);
@@ -1516,7 +1519,25 @@ namespace QuestSync
 		{
 			if (const auto n = maker.Unpark(a_quest, a_now); n != 0) {
 				++counts.parkedQuests;
+				pastQuests.insert(a_quest);
 				logs::info("Quests: {} started here: the session's word on it ({} entries, put aside as it never ran here) is made now", QuestName(a_quest), n);
+			}
+		}
+
+		// The next story quest the session has ended and this game never started (QuestRules::StoryStarter).
+		void StepStory(Clock::time_point a_now)
+		{
+			std::vector<QuestRules::StoryStarter::Aside> aside;
+			if (maker.Idle()) {
+				for (const auto id : maker.ParkedIds()) {
+					if (const auto quest = QuestOf(id)) {
+						aside.push_back({ id, static_cast<std::uint8_t>(quest->GetType()), EditorId(quest) });
+					}
+				}
+			}
+			if (const auto id = story.Next(maker.Idle(), aside, a_now)) {
+				logs::info("Quests: {} is of the story the session has finished and never started here: our player's story is brought through it now", QuestName(*id));
+				Unpark(*id, a_now);
 			}
 		}
 
@@ -1556,6 +1577,8 @@ namespace QuestSync
 		{
 			view.Clear();
 			maker.Clear();
+			story.Clear();
+			pastQuests.clear();
 			guard.Clear();
 			apart.Clear();
 			again.clear();
@@ -2089,6 +2112,9 @@ namespace QuestSync
 				break;
 			}
 		}
+		if (!host && !busy) {
+			StepStory(now);
+		}
 		StepWords(now);
 		for (const auto& held : maker.TakeHeld()) {
 			++counts.farHeld;
@@ -2560,7 +2586,7 @@ namespace QuestSync
 			const auto look = [](const Entry& a_e, std::uint32_t a_r) { return Look(a_e, a_r); };
 			return std::format("installed={} host={} quests={} shared={} own={} radiant={} misc={} untyped={} noname={} audit={}/{}/{} doneBit={} session={}/{} outstanding={} "
 							   "based={} kept={} wants={} inflight={} held={} events={} sent={} heard={} made={} has={} missing={} nothere={} ownStages={} opening={} inOpening={} talkHolds={} busyWaits={} farPast={} farHeld={} farLeft={} farWaited={} "
-							   "passed={} notStarted={} stopped={} parked={}/{} parkedNow={}/{} unparked={} failedKept={} failedMade={} failObjective={} answered={} busy={} refused={} stuck={} lastStuck={} asks={} "
+							   "passed={} notStarted={} stopped={} parked={}/{} parkedNow={}/{} unparked={} storyBegun={} failedKept={} failedMade={} failObjective={} answered={} busy={} refused={} stuck={} lastStuck={} asks={} "
 							   "resets={} resetsSeen={} reportsDropped={} rebases={} beforeReset={} resetsOut={} echoMissed={} snapshots={}/{} snapshotEnded={} "
 							   "apart={} lastApart={} apartStages={} apartHeld={} moved={} lastMoved={} lastMade={} unmade={} lastUnmade={} wantsDropped={} "
 							   "eventsDropped={} offmain={} norun={} runs={} runsSent={} runsHeard={} runsStarted={} runsAdopted={} runsGaveUp={} forced={} "
@@ -2572,7 +2598,7 @@ namespace QuestSync
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
 				Counted(counts.missing), Counted(counts.notHere), Counted(counts.own), opening.Holds() ? 1 : 0, Counted(counts.inOpening), busyHolds ? 1 : 0, Counted(counts.busyWaits), Counted(counts.farPast), Counted(counts.farHeld), Counted(counts.farLeft), Counted(counts.farWaited), Counted(counts.passed), Counted(counts.notStarted), Counted(counts.stopped),
-				Counted(counts.parked), Counted(counts.parkedQuests), maker.Parked(), maker.ParkedQuests(), Counted(maker.Unparked()), Counted(counts.failedKept), Counted(counts.failedMade), canFailObjective ? 1 : 0, Counted(counts.answered), Counted(counts.busy), Counted(counts.refused), Counted(maker.Stuck()),
+				Counted(counts.parked), Counted(counts.parkedQuests), maker.Parked(), maker.ParkedQuests(), Counted(maker.Unparked()), story.Count(), Counted(counts.failedKept), Counted(counts.failedMade), canFailObjective ? 1 : 0, Counted(counts.answered), Counted(counts.busy), Counted(counts.refused), Counted(maker.Stuck()),
 				maker.LastStuck() ? std::format("{:08X}:{}", maker.LastStuck()->questId, maker.LastStuck()->index) : "none"s, Counted(counts.asks),
 				Counted(counts.resets), Counted(counts.resetsSeen), Counted(counts.reportsDropped), Counted(counts.rebases), Counted(counts.beforeReset), resetsOut, Counted(counts.echoMissed), Counted(counts.snapshots), Counted(counts.snapshotEntries), Counted(counts.snapshotEnded),
 				Counted(apart.Quests()),

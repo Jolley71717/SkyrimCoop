@@ -110,31 +110,50 @@ TEST("keep marks: only a stage made for the session, or a start-up stage of a qu
 TEST("keep marks: a fragment is the session's until our own player's stage runs it; names are the same in any case")
 {
 	Marks marks;
-	marks.Fragment(ELDER, "Fragment_7", true);
-	CHECK(marks.Runs(ELDER, "fragment_7"));
-	CHECK(!marks.Runs(ELDER, "Fragment_8"));
-	CHECK(!marks.Runs(OTHER, "Fragment_7"));
-	marks.Fragment(ELDER, "FRAGMENT_7", false);
-	CHECK(!marks.Runs(ELDER, "Fragment_7"));
-	marks.Fragment(ELDER, "Fragment_7", true);
+	marks.Fragment(ELDER, "Fragment_7", Whose::kSession);
+	CHECK(marks.Runs(ELDER, "fragment_7") == Whose::kSession);
+	CHECK(marks.Runs(ELDER, "Fragment_8") == Whose::kOurs);
+	CHECK(marks.Runs(OTHER, "Fragment_7") == Whose::kOurs);
+	marks.Fragment(ELDER, "FRAGMENT_7", Whose::kOurs);
+	CHECK(marks.Runs(ELDER, "Fragment_7") == Whose::kOurs);
+	marks.Fragment(ELDER, "Fragment_7", Whose::kSession);
 	marks.Clear();
-	CHECK(!marks.Runs(ELDER, "Fragment_7"));
+	CHECK(marks.Runs(ELDER, "Fragment_7") == Whose::kOurs);
 }
 
 TEST("keep marks: what a scene does is the session's when the session's fragment started it, until our own player's does")
 {
 	constexpr std::uint32_t SCENE = 0x0200E885;
 	Marks                   marks;
-	CHECK(!marks.PlaysScene(SCENE));
-	marks.Scene(SCENE, true);
-	CHECK(marks.PlaysScene(SCENE));
-	CHECK(!marks.PlaysScene(SCENE + 1));
-	CHECK(!marks.PlaysScene(0));
-	marks.Scene(SCENE, false);
-	CHECK(!marks.PlaysScene(SCENE));
-	marks.Scene(SCENE, true);
+	CHECK(marks.PlaysScene(SCENE) == Whose::kOurs);
+	marks.Scene(SCENE, Whose::kSession);
+	CHECK(marks.PlaysScene(SCENE) == Whose::kSession);
+	CHECK(marks.PlaysScene(SCENE + 1) == Whose::kOurs);
+	CHECK(marks.PlaysScene(0) == Whose::kOurs);
+	marks.Scene(SCENE, Whose::kOurs);
+	CHECK(marks.PlaysScene(SCENE) == Whose::kOurs);
+	marks.Scene(SCENE, Whose::kSession);
 	marks.Clear();
-	CHECK(!marks.PlaysScene(SCENE));
+	CHECK(marks.PlaysScene(SCENE) == Whose::kOurs);
+}
+
+TEST("keep past: a story quest finished before us is told from one a friend plays now, and gives only what the story needs")
+{
+	Marks marks;
+	marks.Stage(ELDER, 25, T0, Whose::kPast);
+	marks.Stage(OTHER, 25, T0);
+	CHECK(marks.WhoseStage(ELDER, 25, false, T0 + 1s) == Whose::kPast);
+	CHECK(marks.WhoseStage(OTHER, 25, false, T0 + 1s) == Whose::kSession);
+	CHECK(marks.WhoseStage(ELDER, 30, false, T0 + 1s) == Whose::kOurs);
+	marks.Start(ELDER, T0, Whose::kPast);
+	CHECK(marks.WhoseStage(ELDER, 0, true, T0 + 1s) == Whose::kPast);
+	marks.Fragment(ELDER, "Fragment_7", Whose::kPast);
+	CHECK(marks.Runs(ELDER, "Fragment_7") == Whose::kPast);
+	marks.Scene(ELDER, Whose::kPast);
+	CHECK(marks.PlaysScene(ELDER) == Whose::kPast);
+	CHECK(PastGives(0x000990DF));  // the key to Delphine's secret room
+	CHECK(!PastGives(0x000139BD));
+	CHECK(!PastGives(0));
 }
 
 TEST("keep calls: the scan's list holds both gifts of vampire blood and the script that makes a vampire")

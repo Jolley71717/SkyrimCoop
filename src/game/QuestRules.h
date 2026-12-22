@@ -614,6 +614,8 @@ namespace QuestRules
 		// The session's word has the quest ended (completed or failed): one the host's world finished, before the session
 		// or in it.
 		bool                        sessionEnded = false;
+		// ... and this game brings our player's story through it now (StoryStarter): its past is made, not put aside.
+		bool                        caughtUp = false;
 
 		// This game ran the quest: it runs, has ended, or was stopped part way (it has a current stage). The one notion of
 		// "started here" the rules use (kParked, PAST_SETTLE, kPassed, kStopped).
@@ -712,7 +714,7 @@ namespace QuestRules
 		// friend's save is from before it): the friend's world is not walked through every quest the host ever ended, one
 		// after another, at a join. Its word waits until the quest starts here, and is made then; a quest started here, a
 		// stage or end said live, are made as ever.
-		if (!a_here.Ran() && a_reporter == 0 && a_here.sessionEnded) {
+		if (!a_here.Ran() && a_reporter == 0 && a_here.sessionEnded && !a_here.caughtUp) {
 			return Verdict::kParked;
 		}
 		// Stopped here part way (ran, not running, not ended): the session's word does not start it again. Its stages below
@@ -1011,6 +1013,19 @@ namespace QuestRules
 			return n;
 		}
 
+		// The quests put aside.
+		[[nodiscard]] std::vector<std::uint32_t> ParkedIds() const
+		{
+			std::vector<std::uint32_t> out;
+			for (const auto& [id, list] : parked) {
+				out.push_back(id);
+			}
+			return out;
+		}
+
+		// Whether nothing is to be judged or waited for: every step heard was made, dropped or put aside.
+		[[nodiscard]] bool Idle() const { return wants.empty() && flight.empty(); }
+
 		[[nodiscard]] std::size_t   Parked() const { return parkedCount; }
 		[[nodiscard]] std::size_t   ParkedQuests() const { return parked.size(); }
 		[[nodiscard]] std::uint64_t Unparked() const { return unparked; }
@@ -1109,6 +1124,74 @@ namespace QuestRules
 		std::unordered_map<std::uint32_t, std::vector<Want>>     parked;  // by quest, in the order put aside
 		std::size_t                                              parkedCount = 0;
 		std::uint64_t                                            unparked = 0;
+	};
+
+	// ---- the story a session has finished ---------------------------------------------------------------------------
+
+	// Whether a quest is one of the three stories' own (main quest, Dawnguard, Dragonborn), whose quests follow each other
+	// and open the world to those after: its tab, and its name, a story's prefix and its number in it (MQ204, DLC1VQ05,
+	// DLC2MQ02). A side quest filed under a story's tab is not (dunPinewatchQST, MQPaarthurnax: a choice).
+	[[nodiscard]] constexpr bool StoryQuest(std::uint8_t a_type, std::string_view a_editorId)
+	{
+		const auto named = [&](std::string_view a_prefix) {
+			return a_editorId.size() > a_prefix.size() && SameName(a_editorId.substr(0, a_prefix.size()), a_prefix) && a_editorId[a_prefix.size()] >= '0' && a_editorId[a_prefix.size()] <= '9';
+		};
+		return (a_type == 1 && named("MQ")) || (a_type == 10 && named("DLC1VQ")) || (a_type == 11 && named("DLC2MQ"));
+	}
+
+	// Brings the story of a friend's character to where the session is. The quests the session has ended that never ran here
+	// are put aside (kParked), and each is made once it starts here, by the end of the one before, as in play. But a
+	// character from another start never has the first, or one whose game lacks a link. So once all that was heard is made
+	// (Maker::Idle) and nothing new came for QUIET, the first story quest put aside, in the stories' order, is begun: one at
+	// a time, since its end mostly starts the next.
+	class StoryStarter
+	{
+	public:
+		static constexpr auto QUIET = std::chrono::seconds{ 10 };
+
+		struct Aside
+		{
+			std::uint32_t id = 0;
+			std::uint8_t  type = 0;
+			std::string   editorId;
+		};
+
+		// The quest to begin now, if any. a_aside: the quests put aside.
+		[[nodiscard]] std::optional<std::uint32_t> Next(bool a_idle, const std::vector<Aside>& a_aside, Clock::time_point a_now)
+		{
+			if (!a_idle || a_aside.empty()) {
+				quietSince.reset();
+				return std::nullopt;
+			}
+			if (!quietSince) {
+				quietSince = a_now;
+			}
+			if (a_now - *quietSince < QUIET) {
+				return std::nullopt;
+			}
+			const Aside* first = nullptr;
+			for (const auto& quest : a_aside) {
+				if (StoryQuest(quest.type, quest.editorId) && !begun.contains(quest.id) &&
+					(!first || quest.type < first->type || (quest.type == first->type && CompareName(quest.editorId, first->editorId) < 0))) {
+					first = &quest;
+				}
+			}
+			if (!first) {
+				return std::nullopt;
+			}
+			quietSince.reset();
+			begun.insert(first->id);
+			return first->id;
+		}
+
+		[[nodiscard]] bool        Begun(std::uint32_t a_quest) const { return begun.contains(a_quest); }
+		[[nodiscard]] std::size_t Count() const { return begun.size(); }
+
+		void Clear() { *this = {}; }
+
+	private:
+		std::optional<Clock::time_point>  quietSince;
+		std::unordered_set<std::uint32_t> begun;
 	};
 
 	// ---- a stage that moved our player ------------------------------------------------------------------------------
