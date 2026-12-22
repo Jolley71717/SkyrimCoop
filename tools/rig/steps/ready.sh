@@ -117,6 +117,22 @@ _together() { [ -z "$(together_why)" ]; }
 # (the soak, as in real play). A switch ends none that already runs, and a load brings the save's own back.
 # A self-test's fakes have no such game.
 [ "${VM_SSH:-}" != selftest-no-vm ] || ENCOUNTERS=on
+# archives_ready host|vm: that game's archives are as long as their own indexes say (tools/archives.ps1, which only reads).
+# One cut off by a broken download is still opened by the game, which then crashes on what it reads past the end: that
+# reads as the mod's crash. Damaged or not looked at, the run stops as the rig's fault.
+archives_ready() {
+	local w=$1 s
+	if [ "$w" = host ]; then s=$(powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$REPO/tools/archives.ps1")" "$(cygpath -w "$HOST_GAME/Data")" 2>/dev/null | tr -d '\r')
+	elif vmscp "$REPO/tools/archives.ps1" "$VM_SSH:$VM_DIR/"; then s=$(vmssh "powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/archives.ps1 '$VM_GAME/Data'")
+	else s="archives not looked at: archives.ps1 could not be copied to the VM"; fi
+	if [[ $s =~ ^archives:\ [1-9][0-9]*\ whole$ ]]; then pass "$w: its game's archives are whole" "$s"; return 0; fi
+	case "$s" in
+		"this PC's game files are damaged: "*) rig_stop "the $w's game files are damaged" "$w: $s" ;;
+		*) rig_stop "the $w's game files are not looked at" "$w: ${s:-no answer from archives.ps1}" ;;
+	esac
+	return 1
+}
+
 # encounters_fault <encounters reply>: why the scene is not the step's own, or nothing
 encounters_fault() {
 	local of run; of=$(field of "$1"); run=$(sed -n 's/.*running=\(.*\) of=.*/\1/p' <<<"$1")
@@ -337,6 +353,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	res() { cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; }
 	try() { ( A_OUT=$d/o$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init rt >/dev/null; "$@" >/dev/null 2>&1; echo "rc=$? $(res)" ); }
 	did() { tr '\n' ' ' < "$F/did"; }
+
+	# the archives, both PCs faked: AR what archives.ps1 says there
+	DAMAGED="this PC's game files are damaged: x.bsa"
+	ar() { ( A_OUT=$d/a$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init ar >/dev/null; AR=$2; cygpath() { echo "$2"; }; powershell() { printf '%s\r\n' "$AR"; }; vmssh() { echo "$AR"; }; vmscp() { [ -z "${NOCOPY:-}" ]; }
+		(archives_ready "$1"; echo "went on $?") > "$d/ar.txt"; echo "$(grep -c "^went on" "$d/ar.txt") $(res)$(grep -c "^STOP (rig): the $1's game files are ${3:-damaged}: $1: ${4:-$DAMAGED}" "$d/ar.txt")" ); }
+	CUT="$DAMAGED (160 bytes long, its index needs 377: 3 of its 7 files lie past its end)"
+	t "archives: whole, on both PCs" "$(ar host 'archives: 47 whole') $(ar vm 'archives: 47 whole')" "1 PASS:1 0 1 PASS:1 0"
+	t "archives: one cut off stops the run as the rig's, whose and which" "$(ar host "$CUT") $(ar vm "$CUT")" "0 RIGFAULT:1 1 0 RIGFAULT:1 1"
+	t "archives: none looked at, no answer or no copy is never whole" "$(ar host 'archives not looked at: none in x' 'not looked at' 'archives not'),$(ar vm '' 'not looked at' 'no answer'),$(ar vm 'archives: 0 whole' 'not looked at' 'archives: 0'),$(NOCOPY=1 ar vm 'archives: 47 whole' 'not looked at' 'archives not')" "0 RIGFAULT:1 1,0 RIGFAULT:1 1,0 RIGFAULT:1 1,0 RIGFAULT:1 1"
+	t "archives: the preflight asks both PCs" "$(declare -f step_preflight | grep -c 'archives_ready "$w" || return')" 1
 
 	# the encounters, in a real game's words (at the inn, on the road). EN: what it says of them once the switches are set (E1 before); a load brings E1 back
 	E1='switch=1 running=none of=143 eventSwitch=1 events=none ofEvents=35 talk=none'; E0=${E1//witch=1/witch=0}
