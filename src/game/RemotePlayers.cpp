@@ -2439,16 +2439,15 @@ namespace RemotePlayers
 		std::optional<Clock::time_point> rebuildAsked;  // dev faces rebuild first: when it was asked for
 		void TintStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
 		{
-			if (!a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
+			// The time first: looking for the head goes through the whole 3D. A new stand-in's is due at once (Place), so its head
+			// is looked for each frame only until it is there.
+			if (a_now < a_remote.tintAt || !a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
 				return;
 			}
 			if (rebuildAsked && a_remote.placedAt > *rebuildAsked) {
 				rebuildAsked.reset();
 				logs::info("Face: player {}'s stand-in {:08X} asked for its 3D again on the first frame its head is there (dev faces rebuild first)", a_id, a_remote.standInId);
 				Face::Rebuild(a_actor);
-				return;
-			}
-			if (a_now < a_remote.tintAt) {
 				return;
 			}
 			a_remote.tintAt = a_now + TINT_EVERY;

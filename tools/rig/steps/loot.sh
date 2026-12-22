@@ -22,9 +22,11 @@
 #      and puts it in, the VM's copy has it; the VM takes it, the host's copy has it no more.
 #   4. A book (`loot find book`: neither a spell tome nor a skill book) the VM puts in stays the VM's own: after
 #      LOOT_WAIT the host's copy holds none more, and the VM's count of moves kept as books goes up. The VM takes it back.
-#   5. The session's moves after a load: the VM saves ($SAVE_NAME), then takes 2 gold (its own move) and the host puts 9
-#      in; the VM loads its save, and right after its load starts (its loading screen up) the host puts 3 more in. The
-#      VM asks the session (asks= and caughtUp= go up) and its copy must hold what it held before the load and the 3:
+#   5. Loot after a save: the VM saves ($SAVE_NAME), then takes 2 gold and the host puts 9 in; the VM loads its save, and
+#      right after its load starts (its loading screen up) the host puts 3 more in. The VM asks the session (asks= and
+#      caughtUp= go up). Its take is undone: its copy must hold what it held at the save and the host's 12, its player's
+#      gold must be the save's, and the host's copy must have the 2 back. (Up to 0.3.0 the take was made again: the 2
+#      gold were in no copy and in no bag, and this leg fails there.)
 #      a move heard on the loading screen is held for the catch-up, never moving the VM's ledger past the moves its save
 #      lacks (held= going up says the put landed in that window; a WARN when it landed outside it). A rejoin: the VM
 #      leaves, the host takes 4 gold, the VM joins again and its copy holds 4 less.
@@ -194,13 +196,17 @@ loot_personal() {
 # loot_again <holder>: the session's moves after the VM loads a save (one of them made on its loading screen), and after
 # it joins again
 loot_again() {
-	local holder=$1 g=$LOOT_GOLD_ID want asks0 caught0 held0 r host0 hp
+	local holder=$1 g=$LOOT_GOLD_ID want asks0 caught0 held0 r host0 hp chest0 bags0
+	chest0=$(loot_n vm "$holder" "$g"); bags0=$(loot_n vm 14 "$g")
+	is_num "$chest0" && is_num "$bags0" || { rig_broken game "vm: reads $holder and its player's gold" "chest '$chest0', player '$bags0'"; return; }
 	loot_run "vm: saves" vm "console save $SAVE_NAME" ran || return
 	sleep 8
 	[ "$(dc vm ping)" = pong ] || { fail "vm: the game lives through its save" "its dev channel went silent"; return; }
 	loot_trade vm take "$holder" "$g" 2 || return
 	loot_give host "$g" 12 && loot_trade host put "$holder" "$g" 9 || return
-	want=$(loot_n vm "$holder" "$g"); host0=$(loot_n host "$holder" "$g")
+	want=$((chest0 + 9)); host0=$(loot_n host "$holder" "$g")
+	is_num "$host0" || { rig_broken game "host: reads $holder" "'$host0'"; return; }
+	expect_eq "vm: has the 2 gold it took after its save" "$(loot_n vm 14 "$g")" $((bags0 + 2))
 	r=$(dc vm loot); asks0=$(field asks "$r"); caught0=$(field caughtUp "$r"); held0=$(field held "$r")
 	loot_run "vm: loads its save (before its take and the host's put)" vm "console load $SAVE_NAME" ran || return
 	# At once, while the VM's loading screen is up: the host puts 3 more in (its own read of its copy comes after).
@@ -209,9 +215,9 @@ loot_again() {
 	sleep 5
 	wait_until 90 in_world vm || { fail "vm: back in the world after its load" "$(dc vm where | cut -c1-160)"; return; }
 	wait_until 30 welcomed vm || { fail "vm: still in the session after its load" "$(dc vm 'session status' | cut -c1-160)"; return; }
-	loot_own "host: put 3 gold in $holder while the VM loaded" host "$holder" "$g" $((host0 + 3)) || return
-	loot_expect "vm: after loading its save, its copy holds what the session's moves since make it, the host's put on its loading screen too ($want + 3 gold)" \
+	loot_expect "vm: after loading its save, its copy holds what it held then and what the host put in since, on its loading screen too ($chest0 + 9 + 3 gold): its own take is undone" \
 		vm "$holder" "$g" $((want + 3))
+	expect_eq "vm: after loading its save, its player has the save's gold" "$(loot_n vm 14 "$g")" "$bags0"
 	r=$(dc vm loot)
 	if is_num "$asks0" && is_num "$caught0" && is_num "$held0"; then
 		expect_ge "vm: asked the session for its moves again after the load" "$(field asks "$r")" $((asks0 + 1))
@@ -223,7 +229,7 @@ loot_again() {
 			warn "vm: the host's put landed while its catch-up was coming" "held=$(field held "$r") (was $held0): it landed before the load was done or after the catch-up; the loading-screen window was not exercised this run"
 		fi
 	else fail "vm: counts its asks" "$(cut -c1-160 <<<"$r")"; fi
-	expect_eq "host: its copy changed by its own put alone, not by the VM's load" "$(loot_n host "$holder" "$g")" $((host0 + 3))
+	loot_expect "host: its copy has its own 3 more, and the 2 gold the VM's load gave back" host "$holder" "$g" $((host0 + 5))
 
 	want=$(( $(loot_n vm "$holder" "$g") - 4 ))
 	r=$(dc vm 'session leave'); [[ $r == left* ]] || { fail "vm: leaves" "$r"; return; }
@@ -638,6 +644,47 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# a mod that shares the book: the host's copy has it, and the VM never counted it kept
 	fake 1; BOOKS=shared; o=$(run 8 loot_personal vm 0001A6B0 000ED617 book); BOOKS=
 	t "personal: a book shared fails, and so does its count" "$(grep -c '^FAIL host: its copy of 0001A6B0 holds no more of the book' <<<"$o"),$(grep -c '^FAIL vm: kept the move as its own' <<<"$o")" 1,1
+
+	# Loot after a save: AGAIN is ok, remade (0.3.0: the VM's own take made again after its load), untold (undone, and the
+	# host not told) or kept (the player keeps what they took).
+	fake_again() {
+		FK=$d/again.$1; mkdir -p "$FK"; AGAIN=$1; SHARE=1; OWN=1
+		for w in host vm; do echo 20 > "$FK/$w.0001A6B0.0000000F"; echo 30 > "$FK/$w.14.0000000F"; done
+		echo 0 > "$FK/asks"; echo 0 > "$FK/held"
+	}
+	ag_dc() {
+		local w=$1 c=$2 a n; read -ra a <<<"$c"
+		case "$w $c" in
+			"vm console save "*) cp "$FK/vm.0001A6B0.0000000F" "$FK/chest"; cp "$FK/vm.14.0000000F" "$FK/bags"; echo 0 > "$FK/theirs"; echo ran ;;
+			"vm console load "*)
+				[ "$AGAIN" = kept ] || cp "$FK/bags" "$FK/vm.14.0000000F"
+				echo $(( $(cat "$FK/chest") + $(cat "$FK/theirs") - $([ "$AGAIN" = remade ] && echo 2 || echo 0) )) > "$FK/vm.0001A6B0.0000000F"
+				case $AGAIN in ok|kept) add host 0001A6B0 0000000F 2 ;; esac
+				echo $(( $(cat "$FK/asks") + 1 )) > "$FK/asks"; echo 1 > "$FK/held"; echo ran ;;
+			*" loot take "*|*" loot put "*)
+				n=${a[4]}; [ "${a[1]}" = take ] && n=$((-n))
+				add "$w" "${a[2]}" "${a[3]}" "$n"; add "$w" 14 "${a[3]}" $((-n)); add "$(other "$w")" "${a[2]}" "${a[3]}" "$n"
+				[ "$w" = host ] && [ -f "$FK/theirs" ] && echo $(( $(cat "$FK/theirs") + n )) > "$FK/theirs"
+				[ "${a[1]}" = take ] && echo "took ${a[4]}" || echo "put ${a[4]}" ;;
+			*" console player.additem "*) add "$w" 14 "${a[2]}" "${a[3]}"; echo ran ;;
+			"vm loot") echo "installed=1 asks=$(cat "$FK/asks") caughtUp=$(cat "$FK/asks") asking=0 held=$(cat "$FK/held")" ;;
+			"vm ping") echo pong ;;
+			"vm session leave") echo "error: the fake ends here" ;;
+			*" loot inv "*) echo "ref=${a[2]} items=1 | 0000000F:$(get "$w" "${a[2]}" 0000000F):misc:shared" ;;
+			*) echo "error: the fake has no '$c'" ;;
+		esac
+	}
+	ag() { fake_again "$1"; dc() { ag_dc "$@"; }; in_world() { :; }; welcomed() { :; }; run "again$1" loot_again 0001A6B0; }
+	agf() { grep '^FAIL ' <<<"$1" | grep -vc 'vm: leaves'; }
+	o=$(ag ok)
+	t "again: loot after a save undone, in both copies and the bags: only the fake's end fails" "$(agf "$o"),$(grep -c '^RIG' <<<"$o")" 0,0
+	t "again: ... each of the three was checked" "$(grep -cE '^PASS (vm: after loading its save, its copy|vm: after loading its save, its player|host: its copy has its own 3 more)' <<<"$o")" 3
+	o=$(ag remade)
+	t "again: the take made again (0.3.0) fails for the VM's copy and the host's" "$(agf "$o"),$(grep -c '^FAIL vm: after loading its save, its copy' <<<"$o"),$(grep -c '^FAIL host: its copy has its own 3 more' <<<"$o")" 2,1,1
+	o=$(ag untold)
+	t "again: undone and the host not told fails for the host's copy" "$(agf "$o"),$(grep -c '^FAIL host: its copy has its own 3 more' <<<"$o")" 1,1
+	o=$(ag kept)
+	t "again: a player who keeps what the load undid fails" "$(agf "$o"),$(grep -c '^FAIL vm: after loading its save, its player' <<<"$o")" 1,1
 
 	# A spawn's body: the host's spawn FF000A01 (player 1), the VM's copy FF000B02. SPAWN: ok, blocked (the copy's menu
 	# never opens), noshare (no move reaches the other game), alive (the copy never dies), nocopy.

@@ -26,7 +26,7 @@ wait 6
 dev faces picture
 expect reply '^same=1 .*saved=2' -- the friend's face shows the picture ours shows (both textures, read back)
 dev faces
-expect reply 'headHook=1 .* painted=1 ' -- drawn by the game's own head building, not the one colour
+expect reply 'headHook=1 .* painted=1 ' -- left to the game's own head building, not the one colour (the picture above says it is drawn)
 
 step another
 need game
