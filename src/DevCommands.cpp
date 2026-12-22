@@ -1128,11 +1128,10 @@ namespace DevCommands
 				call("ChangeMaskColor", { RE::GFxValue{ static_cast<double>(colorAt) }, RE::GFxValue{ static_cast<double>(*color) } });
 			}
 			std::string worn;
-			if (const auto masks = player->GetTintList()) {
-				for (const auto mask : *masks) {
-					if (mask && mask->type == RE::TintMask::Type::kWarPaint && mask->alpha > 0.0f) {
-						worn += std::format("{}{:06X}@{:.2f}", worn.empty() ? "" : ",", Rgb(mask->color), mask->alpha);
-					}
+			const auto& runtime = player->GetPlayerRuntimeData();
+			for (const auto mask : runtime.overlayTintMasks ? *runtime.overlayTintMasks : runtime.tintMasks) {
+				if (mask && mask->type == RE::TintMask::Type::kWarPaint && mask->alpha > 0.0f) {
+					worn += std::format("{}{:06X}@{:.2f}", worn.empty() ? "" : ",", Rgb(mask->color), mask->alpha);
 				}
 			}
 			return std::format("open=1 paintSlider={} colourSlider={} paints={} colours={} worn={}", *paint, *color, sliders[*paint].max, sliders[*color].max, worn.empty() ? "none" : worn);
