@@ -1193,7 +1193,7 @@ int main(int argc, char* argv[])
 				state.flags = flags;
 			}
 			Net::Send(peer, Protocol::Encode(state), false);
-			// Its spawns stand beside it, on foot, in a row.
+			// Its spawns stand beside it, on foot, in a row; while it swims they do.
 			if (!spawns.empty()) {
 				Protocol::NpcStates states;
 				++spawnSequence;
@@ -1201,7 +1201,7 @@ int main(int argc, char* argv[])
 				for (const auto& [id, base] : spawns) {
 					auto at = state;
 					at.sequence = spawnSequence;
-					at.flags = Protocol::kNone;
+					at.flags = state.flags & Protocol::kSwimming;
 					beside += 90.0f;
 					at.x += beside;
 					states.npcs.push_back({ .key = { id, playerId }, .base = base, .state = at });
