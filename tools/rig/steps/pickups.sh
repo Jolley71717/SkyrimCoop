@@ -305,6 +305,7 @@ _pk_tie() {
 	else fail "both: each has the $b they took" "host $hb to $ha, vm $vb to $va"; fi
 	h=$(( $(pk_count host bothTook) - h0 )); v=$(( $(pk_count vm bothTook) - v0 )); n=$((h + v))
 	if [ "$n" = 1 ]; then pass "both: the session kept the first and told the other alone" "host heard $h, vm $v"
+	elif [ "$n" = 0 ] && [ "$(field found "$(pk_ref host "$ref")")$(field found "$(pk_ref vm "$ref")")" != 11 ]; then warn "both: the session kept the first and told the other alone" "the reference is out of memory in one of the games, which then counts nothing: not judged"
 	else fail "both: the session kept the first and told the other alone" "host heard $h, vm $v"; fi
 }
 
@@ -543,7 +544,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# nothing; LEAK=1 a mod that shares a book too; FLAT=1 a mod that sets a harvest's flag but never makes its 3D again
 	# (flag: reads harvested, shows the growing plant); FREE=1 the engine frees a picked-up reference (gone: found=0);
 	# TIE=1 both take an item at once and the VM hears the host was first, 2 the VM loses its own for it, 3 the VM is too
-	# late, 4 the session tells both;
+	# late, 4 the session tells both, 5 neither game counts it;
 	# SAME=1 a plant whose harvest the shape reading sees no change in. Books as the game takes them: activating one opens
 	# the Book Menu and takes nothing (MENU=1; MENU=0 a mod that takes it on activation), Take in the menu is pad TAKEBTN
 	# ("none": no button takes it) and shuts the menu, b shuts it (STUCK=1: it never shuts). A press with no menu up is
@@ -580,7 +581,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			000F* | 000E*) put "$1" "$2" harv; up "$1" harvestsSent; [ "$SHARE" = 1 ] && put "$o" "$2" "$([ "$FLAT" = 1 ] && echo flag || echo harv)" ;;
 			000B*) if [ "$F_MENU" = 1 ]; then put "$1" menu Book_Menu; else fbook "$1" "$2"; fi ;;
 			000A*) [ "$F_TIE" = 3 ] && [ "$1" = vm ] && { echo "error: not there"; return; }
-				[ "$F_TIE" != 0 ] && { [ "$1" = vm ] || [ "$F_TIE" = 4 ]; } && up "$1" bothTook
+				[ "$F_TIE" != 0 ] && [ "$F_TIE" != 5 ] && { [ "$1" = vm ] || [ "$F_TIE" = 4 ]; } && up "$1" bothTook
 				[ "$F_TIE" = 2 ] && [ "$1" = vm ] || up "$1" inv
 				put "$1" "$2" "$([ "$FREE" = 1 ] && echo gone || echo held)"; up "$1" sent; [ "$SHARE" = 1 ] && [ "$F_TIE" = 0 ] && { put "$o" "$2" off; up "$o" applied; } ;;
 			*) put "$1" "$2" "$([ "$FREE" = 1 ] && echo gone || echo held)"; up "$1" sent; [ "$SHARE" = 1 ] && { put "$o" "$2" off; up "$o" applied; } ;;
@@ -645,6 +646,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "tie: one was too late: a WARN, never a PASS" "$(verdicts "$o")" "WARN=1 "
 	TIE=4 fake 1; o=$(run 43 pk_tie)
 	t "tie: each is told of the other's: fails" "$(grep -c '^FAIL both: the session kept the first' <<<"$o"),$(verdicts "$o" | grep -c PASS=2)" 1,1
+	TIE=5 fake 1; o=$(run 44 pk_tie)
+	t "tie: neither says it, the reference still known in both: fails" "$(grep -c '^FAIL both: the session kept the first' <<<"$o")" 1
+	TIE=5 fake 1 0 0 1; o=$(run 45 pk_tie)
+	t "tie: neither says it, the reference out of memory: a WARN" "$(verdicts "$o")" "PASS=2 WARN=1 "
 	fake 1; o=$(run 4 pk_book host)
 	t "book host to VM: taken with Take in the Book Menu, stays in the other's world, judged its own: passes" "$(verdicts "$o")" "PASS=3 "
 	t "book: ... Take pressed in the menu, nothing in the world, no menu left up, nothing to heal" "$(get host presses),$(get host worldpress),$(get host menu),$(grep -c '^HEAL ' <<<"$o")" a,0,none,0

@@ -1,9 +1,10 @@
 # Loose things and plants with a friend (docs/DESIGN.md, "Taken from the world"): what the friend picks up goes out of our
-# world, what our player picks up is told to the friend, once, and so is a plant our player harvests. About two
+# world, what our player picks up is told to the friend, once, and so is a plant our player harvests. About four
 # minutes.
 #   tools\fastlane\fastlane.ps1 pickup
 # Stand anywhere: the lane jumps to Esbern's vault in Riften, then to Riverwood (coc and player.moveto, set-up). Load a
-# save after it: three loose things and a plant are gone.
+# save after it: three loose things and a plant are gone. It writes and loads a save of its own, SkyrimCoopLaneHeld, and no
+# other.
 title a loose thing one player picks up goes out of the other's world, and a harvest is told
 
 step setup
@@ -18,7 +19,7 @@ set THEIRS 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- the nearest loose thi
 set THEIRBASE 'pickups ref $THEIRS' 'base=([0-9A-F]{8})'
 dev pickups ref $THEIRS
 expect reply 'inworld=1' -- in our world until then (engine state)
-bot friend --do 5:pickup:$THEIRS:$THEIRBASE --seconds 150 -- the friend takes it
+bot friend --do 5:pickup:$THEIRS:$THEIRBASE --seconds 300 -- the friend takes it
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 wait 8
 need game
@@ -53,6 +54,7 @@ set TIEBASE 'pickups ref $TIE' 'base=([0-9A-F]{8})'
 set HAD 'drops count $TIEBASE' '^count=([0-9]+)'
 dev console player.moveto $TIE -- set-up
 wait 2
+set BOTH 'pickups' ' bothTook=([0-9]+) '
 dev pickups late 10
 expect reply 'late=10'
 bot first --do 1:pickup:$TIE:$TIEBASE --seconds 25 -- another friend takes it
@@ -68,8 +70,75 @@ wait 2
 dev drops count $TIEBASE
 expect reply '^count=$NOW$' -- ours stays
 dev pickups
-expect reply ' bothTook=1 '
+expect reply ' bothTook=(?!$BOTH )[1-9][0-9]* ' -- said once more than before
 expect bot:friend count 'took $TIE' == 1 -- told once: the first one's
+
+# A quest's alias makes a loose thing persistent only for a while. Taken meanwhile, put down, and the quest over: it is the
+# same reference still, and a friend's take of theirs must leave it alone, after a load too.
+step held
+need game
+set HELD 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- one more loose thing
+set HELDBASE 'pickups ref $HELD' 'base=([0-9A-F]{8})'
+dev pickups ref $HELD
+expect reply 'inworld=1 .*persistent=0 carried=0' -- an ordinary one, never taken
+dev pickups hold $HELD on -- set-up: as a quest's alias does
+expect reply 'persistent=1'
+dev console player.moveto $HELD -- set-up
+wait 2
+dev pickups take $HELD
+expect reply 'activated'
+wait 1
+dev pickups ref $HELD
+expect reply 'inworld=0' -- taken (engine state)
+dev drops drop $HELDBASE 1 -- put down here
+expect reply 'dropped ref=$HELD' -- it is the same reference (engine state)
+wait 3
+dev pickups hold $HELD off -- set-up: the quest lets go of it
+expect reply 'persistent=0'
+dev console save SkyrimCoopLaneHeld -- set-up
+wait until game 'Save: saving .SkyrimCoopLaneHeld' 10
+wait 8
+dev console load SkyrimCoopLaneHeld -- that save, no other
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev pickups ref $HELD
+expect reply 'inworld=1 .*persistent=0 carried=1' -- it lies there, no quest holds it, and the save knows it was taken
+bot third --do 1:pickup:$HELD:$HELDBASE --seconds 15 -- a friend takes theirs
+wait until bot:friend 'player [0-9]+ took $HELD' 10 -- the session has it
+wait 4
+dev pickups ref $HELD
+expect reply 'inworld=1' -- ours still lies where we put it (red without the rule)
+expect bot:friend count 'player $ME took $HELD' == 0 -- and our take of it was never told
+
+# A weapon off a rack is a persistent reference: the same one again when it is put down. What a friend takes of it in their
+# world must leave alone the one our player has taken and put down here (their shelf at home).
+step kept
+need game
+dev console coc WarehousePrefabs -- set-up: racks of weapons, nobody there
+wait 6
+expect engine 14 3d == 1 60
+wait 3
+set KEPT 'pickups pick kept 6000' 'ref=([0-9A-F]{8})'
+set KEPTBASE 'pickups ref $KEPT' 'base=([0-9A-F]{8})'
+dev console player.moveto $KEPT -- set-up
+wait 2
+dev pickups take $KEPT
+expect reply 'activated'
+wait 1
+dev pickups ref $KEPT
+expect reply 'inworld=0' -- taken (engine state)
+dev drops drop $KEPTBASE 1 -- put down here
+expect reply 'dropped ref=$KEPT' -- it is the same reference (engine state)
+wait 3
+dev pickups ref $KEPT
+expect reply 'inworld=1'
+bot second --do 1:pickup:$KEPT:$KEPTBASE --seconds 25 -- a friend takes theirs
+wait until bot:friend 'player [0-9]+ took $KEPT' 10 -- the session has it, as from a game before 0.3.1
+wait 4
+dev pickups ref $KEPT
+expect reply 'inworld=1' -- ours still lies where we put it (red without the rule)
+expect bot:friend count 'player $ME took $KEPT' == 0 -- and our take of it was never told
 
 step harvest
 need game

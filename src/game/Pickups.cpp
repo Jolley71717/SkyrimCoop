@@ -34,6 +34,7 @@ namespace Pickups
 			RE::FormID    ref = 0;
 			RE::FormID    base = 0;
 			bool          quest = false;  // a quest alias held it as it was taken
+			bool          persistent = false;  // read before the engine's call too
 			bool          trap = false;   // its script is a trap's (read before the engine lets go of its scripts)
 		};
 		struct ActivateEvent
@@ -246,6 +247,27 @@ namespace Pickups
 			return a_ref && (a_ref->GetFormFlags() & RE::TESObjectREFR::RecordFlags::kHarvested) != 0;
 		}
 
+		// Taking it leaves it itself, in the inventory (+2E7B60), and putting it down puts the same reference back in the world.
+		bool PersistentNow(const RE::TESObjectREFR* a_ref)
+		{
+			return a_ref && (a_ref->GetFormFlags() & RE::TESObjectREFR::RecordFlags::kPersistent) != 0;
+		}
+
+		// Whether it was taken as a persistent one before, however long ago: the engine marks its change record then (+2E7B60:
+		// AddChange 0x400, as it notes the reference on the item) and never takes that mark off by itself (a save keeps it:
+		// +618260 with the reference's own test +2E0A40; so do an unload, +616430, and a load), while the persistent bit goes
+		// when the last quest alias lets go of the reference (+204BA0). The question is the engine's own (+616DC0, ID 35577).
+		bool Carried(RE::TESObjectREFR* a_ref)
+		{
+			const auto saves = RE::BGSSaveLoadGame::GetSingleton();
+			return a_ref && saves && saves->GetChange(a_ref, RE::TESObjectREFR::ChangeFlags::kItemExtraData);
+		}
+
+		bool Persistent(RE::TESObjectREFR* a_ref)
+		{
+			return PickupRules::ItselfTaken(PersistentNow(a_ref), Carried(a_ref));
+		}
+
 		bool QuestAlias(RE::TESObjectREFR* a_ref)
 		{
 			return a_ref && a_ref->extraList.HasQuestObjectAlias();
@@ -286,6 +308,7 @@ namespace Pickups
 			facts.item = KindOf(base);
 			(void)ProduceOf(base, facts.plant);
 			facts.questAlias = QuestAlias(ref);
+			facts.persistent = Persistent(ref);
 			const auto cell = ref->GetParentCell();
 			facts.inCell = cell != nullptr;
 			facts.attached = cell && cell->IsAttached();
@@ -492,7 +515,7 @@ namespace Pickups
 		{
 			const auto base = a_ref.GetBaseObject();
 			return { .ref = a_ref.GetFormID(), .base = base ? base->GetFormID() : 0,
-				.quest = a_ref.extraList.HasQuestObjectAlias(), .trap = Traps::IsTrap(&a_ref) };
+				.quest = a_ref.extraList.HasQuestObjectAlias(), .persistent = Persistent(&a_ref), .trap = Traps::IsTrap(&a_ref) };
 		}
 
 		thread_local PickupRules::Gains gains;
@@ -733,7 +756,7 @@ namespace Pickups
 			for (const auto& take : takes) {
 				++counts.takes;
 				const auto base = RE::TESForm::LookupByID(take.base);
-				const auto why = PickupRules::Takeable(KindOf(base), FormIds::IsRuntime(take.ref), take.quest);
+				const auto why = PickupRules::Takeable(KindOf(base), FormIds::IsRuntime(take.ref), take.quest, take.persistent);
 				++counts.sentJudged[static_cast<std::size_t>(why)];
 				if (waiting.Find(take.ref)) {
 					// The session's word had us watch it (parked, or taken out here and enabled since): our player has it now,
@@ -954,7 +977,7 @@ namespace Pickups
 			return out;
 		}
 
-		// pick <item|book|key|flora|tree> [radius]: the nearest one of that sort the session would share a take of (of the
+		// pick <item|kept|book|key|flora|tree> [radius]: the nearest one of that sort the session would share a take of (of the
 		// load order, no quest's, in the world, its 3D loaded: never a marker-like reference with nothing drawn; a plant not
 		// harvested), that our player's activation takes as a player's does (not blocked by a script, which would take it
 		// its own way or not at all; a light only if it can be carried, KindOf; a book that can be taken and teaches
@@ -963,13 +986,13 @@ namespace Pickups
 		// "tree": a tree with something to harvest.
 		std::string PickCommand(const std::vector<std::string_view>& a_words)
 		{
-			constexpr auto USAGE = "error: usage: pickups pick <item|book|key|flora|tree> [radius]";
+			constexpr auto USAGE = "error: usage: pickups pick <item|kept|book|key|flora|tree> [radius]";
 			const auto     radius = Radius(a_words, 2, 1500.0f);
 			if (a_words.size() < 2 || a_words.size() > 3 || !radius) {
 				return USAGE;
 			}
 			const auto sort = a_words[1];
-			if (sort != "item" && sort != "book" && sort != "key" && sort != "flora" && sort != "tree") {
+			if (sort != "item" && sort != "kept" && sort != "book" && sort != "key" && sort != "flora" && sort != "tree") {
 				return USAGE;
 			}
 			if (!LocalPlayer::InWorld()) {
@@ -999,7 +1022,7 @@ namespace Pickups
 				} else if (sort == "key") {
 					match = !spot.plant && spot.item == ItemKind::kKey;
 				} else {
-					match = !spot.plant && PickupRules::Takeable(spot.item, false, false) == Why::kShared;
+					match = !spot.plant && PickupRules::Takeable(spot.item, false, false, Persistent(spot.ref)) == (sort == "kept" ? Why::kPersistent : Why::kShared);
 				}
 				if (match) {
 					const auto at = spot.ref->GetPosition();
@@ -1085,11 +1108,28 @@ namespace Pickups
 			const auto ref = facts.found ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*id) : nullptr;
 			const auto shape = ShapeOf(ref);
 			return std::format("ref={:08X} found={} base={:08X} inworld={} disabled={} deleted={} harvested={} held={} waiting={} watch={} known={} ours={} "
-							   "seenGrowing={} loaded3d={} shown={}:{:08X} dist={:.0f}",
+							   "seenGrowing={} persistent={} carried={} loaded3d={} shown={}:{:08X} dist={:.0f}",
 				*id, facts.found ? 1 : 0, facts.base, facts.found && facts.inCell && !facts.disabled && !facts.deleted ? 1 : 0, facts.disabled ? 1 : 0,
 				facts.deleted ? 1 : 0, facts.harvested ? 1 : 0, facts.found && !facts.inCell ? 1 : 0, waiting.Find(*id) ? 1 : 0, StateName(waiting.StateOf(*id)),
-				known.Has(*id) ? 1 : 0, known.IsOurs(*id) ? 1 : 0, plants.SeenGrowing(*id) ? 1 : 0, shape.loaded ? 1 : 0, shape.count, shape.hash,
+				known.Has(*id) ? 1 : 0, known.IsOurs(*id) ? 1 : 0, plants.SeenGrowing(*id) ? 1 : 0, PersistentNow(ref) ? 1 : 0, Carried(ref) ? 1 : 0, shape.loaded ? 1 : 0, shape.count, shape.hash,
 				ref ? Distance(Player(), ref) : -1.0f);
+		}
+
+		// hold <ref hex> <on|off>: the persistent bit alone, as a quest's alias sets it (+2049C0) and takes it off (+204BA0).
+		std::string HoldCommand(const std::vector<std::string_view>& a_words)
+		{
+			const auto id = a_words.size() == 3 && (a_words[2] == "on" || a_words[2] == "off") ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
+			const auto ref = id ? RE::TESForm::LookupByID<RE::TESObjectREFR>(*id) : nullptr;
+			if (!ref) {
+				return id ? "error: no such reference in memory here" : "error: usage: pickups hold <ref hex> <on|off>";
+			}
+			constexpr auto PERSISTENT = static_cast<std::uint32_t>(RE::TESObjectREFR::RecordFlags::kPersistent);
+			if (a_words[2] == "on") {
+				ref->formFlags |= PERSISTENT;  // engine-direct: a test sets the bit alone, not the lists of the cell, +1E6450
+			} else {
+				ref->formFlags &= ~PERSISTENT;  // engine-direct: a test clears the bit alone, not the lists of the cell, +1E6450
+			}
+			return std::format("ref={:08X} persistent={}", *id, PersistentNow(ref) ? 1 : 0);
 		}
 
 		// take <ref hex>: our player's activation of a reference within reach (the rig walks there first): a Take, or a
@@ -1176,6 +1216,9 @@ namespace Pickups
 		if (words[0] == "ref") {
 			return RefCommand(words);
 		}
+		if (words[0] == "hold") {
+			return HoldCommand(words);
+		}
 		// late <seconds>: what the session says is made that much later, once: two players at one thing, on one PC.
 		if (words[0] == "late" && words.size() == 2) {
 			std::uint32_t seconds = 0;
@@ -1186,6 +1229,6 @@ namespace Pickups
 			}
 			return "error: usage: pickups late <0 to 10 seconds>";
 		}
-		return "error: usage: pickups [near [radius] | pick <item|book|key|flora|tree> [radius] | ref <ref hex> | take <ref hex> | late <seconds>]";
+		return "error: usage: pickups [near [radius] | pick <item|kept|book|key|flora|tree> [radius] | ref <ref hex> | take <ref hex> | hold <ref hex> <on|off> | late <seconds>]";
 	}
 }

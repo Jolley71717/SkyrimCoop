@@ -513,13 +513,19 @@ TEST("pickup rules: every loose item kind is the session's; keys, books, a quest
 	using PickupRules::Why;
 	for (const auto kind : { ItemKind::kWeapon, ItemKind::kArmor, ItemKind::kAmmo, ItemKind::kPotion, ItemKind::kIngredient, ItemKind::kMisc,
 			 ItemKind::kSoulGem, ItemKind::kScroll, ItemKind::kLight, ItemKind::kApparatus }) {
-		CHECK(PickupRules::Takeable(kind, false, false) == Why::kShared);
-		CHECK(PickupRules::Takeable(kind, true, false) == Why::kRuntime);
-		CHECK(PickupRules::Takeable(kind, false, true) == Why::kQuest);
+		CHECK(PickupRules::Takeable(kind, false, false, false) == Why::kShared);
+		CHECK(PickupRules::Takeable(kind, true, false, false) == Why::kRuntime);
+		CHECK(PickupRules::Takeable(kind, false, true, false) == Why::kQuest);
+		CHECK(PickupRules::Takeable(kind, false, false, true) == Why::kPersistent);
 	}
-	CHECK(PickupRules::Takeable(ItemKind::kKey, false, false) == Why::kKey);
-	CHECK(PickupRules::Takeable(ItemKind::kBook, false, false) == Why::kBook);
-	CHECK(PickupRules::Takeable(ItemKind::kOther, false, false) == Why::kNotItem);
+	// The engine's own in an inventory: persistent now, or taken while a quest held it and put down since.
+	CHECK(!PickupRules::ItselfTaken(false, false));
+	CHECK(PickupRules::ItselfTaken(true, false));
+	CHECK(PickupRules::ItselfTaken(false, true));
+	CHECK(PickupRules::ItselfTaken(true, true));
+	CHECK(PickupRules::Takeable(ItemKind::kKey, false, false, false) == Why::kKey);
+	CHECK(PickupRules::Takeable(ItemKind::kBook, false, false, false) == Why::kBook);
+	CHECK(PickupRules::Takeable(ItemKind::kOther, false, false, false) == Why::kNotItem);
 	CHECK(PickupRules::Harvestable(true, false, false) == Why::kShared);
 	CHECK(PickupRules::Harvestable(false, false, false) == Why::kNotItem);
 	CHECK(PickupRules::Harvestable(true, true, false) == Why::kRuntime);
@@ -555,6 +561,11 @@ TEST("pickup rules: the receiver takes its own reference out, or knows it gone, 
 	CHECK((with([](Facts& a_f) { a_f.item = ItemKind::kBook; }) == Judged{ Verdict::kSkip, Why::kBook }));
 	CHECK((with([](Facts& a_f) { a_f.item = ItemKind::kOther; }) == Judged{ Verdict::kSkip, Why::kNotItem }));
 	CHECK((with([](Facts& a_f) { a_f.questAlias = true; }) == Judged{ Verdict::kSkip, Why::kQuest }));
+	// A persistent one is itself wherever our player put it: lying here, held, or disabled by something else.
+	CHECK((with([](Facts& a_f) { a_f.persistent = true; }) == Judged{ Verdict::kSkip, Why::kPersistent }));
+	CHECK((with([](Facts& a_f) { a_f.persistent = true; a_f.inCell = false; }) == Judged{ Verdict::kSkip, Why::kPersistent }));
+	CHECK((with([](Facts& a_f) { a_f.persistent = true; a_f.disabled = true; }) == Judged{ Verdict::kSkip, Why::kPersistent }));
+	CHECK(!PickupRules::KeepAfter(Verdict::kSkip, Pickup::kTaken, false, PickupRules::Waiting::State::kWaiting));  // nor watched
 	CHECK((with(same, Taken(0xFF000123)) == Judged{ Verdict::kSkip, Why::kRuntime }));
 }
 
@@ -1126,7 +1137,7 @@ TEST("server and game: two take one thing at once; the session keeps and tells t
 	CHECK(told(3).size() == 1u);  // a third hears of it once
 	const auto bos = told(2);
 	REQUIRE(bos.size() == 1u);
-	// In Bo's game the reference left the world as Bo took it: deleted, or itself in the inventory (a persistent item).
+	// In Bo's game the reference left the world as Bo took it: deleted, or in no cell.
 	using PickupRules::Facts;
 	using PickupRules::ItemKind;
 	using PickupRules::Verdict;

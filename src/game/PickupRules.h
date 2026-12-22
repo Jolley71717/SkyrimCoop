@@ -27,8 +27,11 @@
 //   deleted: a load of a save brings back what its plugin placed).
 // - every plant and tree our player harvests (a flora or a tree with something to harvest): harvested in every game, and
 //   growing back there on that game's own schedule; a harvest older than that game's respawn time is not made.
-// What stays each player's own: keys and books (each player reads their own, as with loot), a reference a quest alias
-// holds (judged by each game on its own reference), runtime references (FF: placed by one game as it ran, a dropped
+// What stays each player's own: keys and books (each player reads their own, as with loot), a persistent reference (the
+// engine keeps it itself in the inventory of whoever takes it, and it is that same reference which is put down again: one
+// taken out of the other worlds could be the one a friend has on a shelf at home), one that was persistent as it was taken
+// and is so no more (a quest's alias held it: ItselfTaken), a reference a quest alias marks as a
+// quest object (judged by each game on its own reference), runtime references (FF: placed by one game as it ran, a dropped
 // item's copy). Ore veins keep their count in their script: each player's own (no script variable is written by name).
 namespace PickupRules
 {
@@ -44,7 +47,8 @@ namespace PickupRules
 		kNotItem,    // its base is no inventory item (taken) or no plant (harvested)
 		kKey,
 		kBook,
-		kQuest,      // a quest alias holds it here
+		kQuest,      // a quest alias holds it here, as a quest object
+		kPersistent,  // a persistent reference: itself in an inventory, and again when it is put down
 		kOtherBase,  // the reference here is of another base (a mod that replaced it, an ID used again)
 		kRegrown,    // a harvest older than this game's respawn time: grown back here by now
 	};
@@ -65,6 +69,8 @@ namespace PickupRules
 			return "book";
 		case Why::kQuest:
 			return "quest";
+		case Why::kPersistent:
+			return "persistent";
 		case Why::kOtherBase:
 			return "otherBase";
 		case Why::kRegrown:
@@ -73,9 +79,14 @@ namespace PickupRules
 		return "?";
 	}
 
+	// Whether a reference is one the engine keeps itself in an inventory: persistent now (a_persistent), or once taken as such
+	// (a_carried, a mark its save keeps). A quest's alias makes one persistent only for a while; what was taken meanwhile and
+	// put down is the same reference still, on a shelf at home, when the quest has let go of it.
+	[[nodiscard]] constexpr bool ItselfTaken(bool a_persistent, bool a_carried) { return a_persistent || a_carried; }
+
 	// Whether our player's pickup of a reference of this item kind is the session's (the sender's judge; the receiver
 	// judges again on its own reference, with its quest aliases).
-	[[nodiscard]] constexpr Why Takeable(ItemKind a_kind, bool a_runtimeRef, bool a_questAlias)
+	[[nodiscard]] constexpr Why Takeable(ItemKind a_kind, bool a_runtimeRef, bool a_questAlias, bool a_persistent)
 	{
 		if (a_runtimeRef) {
 			return Why::kRuntime;
@@ -90,7 +101,7 @@ namespace PickupRules
 		default:
 			break;
 		}
-		return a_questAlias ? Why::kQuest : Why::kShared;
+		return a_questAlias ? Why::kQuest : a_persistent ? Why::kPersistent : Why::kShared;
 	}
 
 	// Whether our player's harvest of a reference is the session's.
@@ -112,8 +123,9 @@ namespace PickupRules
 		std::uint32_t base = 0;          // its base form
 		ItemKind      item = ItemKind::kOther;  // its base as an inventory item (kOther: none)
 		bool          plant = false;     // its base is a flora, or a tree with something to harvest
-		bool          questAlias = false;  // a quest alias holds it here
-		bool          inCell = false;    // in a cell (not in an inventory: a persistent item picked up stays itself there)
+		bool          questAlias = false;  // a quest alias holds it here, as a quest object
+		bool          persistent = false;  // the engine keeps it itself in an inventory, or did (ItselfTaken)
+		bool          inCell = false;    // in a cell (not in an inventory)
 		bool          attached = false;  // ... and that cell is attached (loaded around a player here)
 		bool          disabled = false;
 		bool          deleted = false;
@@ -163,7 +175,7 @@ namespace PickupRules
 			}
 			return { Verdict::kApply, Why::kShared };
 		}
-		if (const auto why = Takeable(a_ref.item, false, a_ref.questAlias); why != Why::kShared) {
+		if (const auto why = Takeable(a_ref.item, false, a_ref.questAlias, a_ref.persistent); why != Why::kShared) {
 			return { Verdict::kSkip, why };
 		}
 		if (a_ref.deleted) {
