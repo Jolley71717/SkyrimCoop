@@ -28,6 +28,7 @@ the game is the session's host, so `modquests.lane` plays the same with it.
 
 | Quest | What it is |
 |---|---|
+| `SCTestOwn` | the story again, for our own player: a quest that runs once cannot be started a second time, not after `resetquest` either |
 | `SCTestChoice` | one choice: stage 20 or stage 30 |
 | `SCTestErrand` | in the misc tab: an objective and no journal entry |
 | `SCTestJob` | in the misc tab, can run again, and names who it is for by an alias: a job each game picks |
