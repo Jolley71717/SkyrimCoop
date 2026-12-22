@@ -609,7 +609,8 @@ namespace QuestRules
 	// end (its stages say so, a loaded save's too) it is made after all, once the quest has not moved on here for
 	// ENDING_QUIET of play and they still cannot move: their own scene may be on yet, and ends itself. For anyone else it
 	// is as any other. Not here, as their ends put the player where only later stages let them out: MQ201 95 and 100 (100
-	// takes all they carry and shuts them in the embassy), DA01 75 and 85 (into Azura's Star).
+	// takes all they carry and shuts them in the embassy), DA01 75 and 85 (into Azura's Star). There ControlsBack gives the
+	// controls back alone (ControlsRule::ROWS).
 	struct StageEnding
 	{
 		std::string_view editorId;
@@ -640,7 +641,7 @@ namespace QuestRules
 		Class                       cls = Class::kUntyped;
 		bool                        has = false;      // the stage is done here, the objective as far on, the end so
 		bool                        started = false;  // the quest runs here, or has ended here
-		std::uint16_t               current = 0;      // its current stage here (the last one set)
+		std::uint16_t               current = 0;      // its current stage here (the highest set: +3D0DC0 only raises it)
 		std::optional<StageVerdict> rule;             // a stage's row in STAGE_RULES
 		bool                        reporterNear = false;  // the player who did it is near ours
 		const StageEnding*          ending = nullptr;      // the stage ends what this game's own quest began and has not ended

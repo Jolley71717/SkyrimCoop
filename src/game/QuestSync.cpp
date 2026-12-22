@@ -1774,7 +1774,7 @@ namespace QuestSync
 		const auto done = [&](std::uint16_t a_stage) {
 			return a_stage != 0 && (StageDone(quest, a_stage) || std::ranges::any_of(stages, [&](const StageRead& a_s) { return a_s.index == a_stage && a_s.done; }));
 		};
-		return TwoStages{ Runs(quest), done(a_first), done(a_second) };
+		return TwoStages{ Runs(quest), done(a_first), done(a_second), Current(quest) };
 	}
 
 	bool HearsOthers() { return resetsOut == 0; }
@@ -2119,7 +2119,9 @@ namespace QuestSync
 					++(left ? counts.farLeft : counts.farWaited);
 					logs::info("Quests: {} stage {} (it {}) given up here: player {} who set it {}; it is not made, the quest's later stages go on",
 						QuestName(step->want.entry.questId), step->want.entry.index, EffectOf(step->want.entry), step->want.reporter,
-						left ? "left the session"s : std::format("was not near ours for {} s", QuestRules::FAR_WAIT.count()));
+						left ? "left the session"s :
+						step->want.quiet != Clock::time_point{} ? std::format("was not near ours, and our player can move without it ({} s after their own quest last moved on)", QuestRules::ENDING_QUIET.count()) :
+							   std::format("was not near ours for {} s", QuestRules::FAR_WAIT.count()));
 				}
 				break;
 			case QuestRules::Verdict::kPassed:
