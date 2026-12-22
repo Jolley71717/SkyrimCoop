@@ -709,7 +709,7 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
 			break;
 		case V::kLevel:
-			Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ .level = static_cast<std::uint16_t>(a_action.count) }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::PlayerStatus{ .flags = static_cast<std::uint8_t>(a_action.on ? Protocol::kStatusOpening : 0), .level = static_cast<std::uint16_t>(a_action.count) }), true);
 			break;
 		case V::kEarnXp:
 			Net::Send(peer, Protocol::Encode(Protocol::SkillShare{ 0, a_action.value }), true);

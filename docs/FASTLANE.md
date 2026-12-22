@@ -168,7 +168,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `owncure` | anywhere (it jumps to Riverwood's inn); load the save again after | a friend is cured of vampirism: our vampire stays one, and their own quest for a cure stays where it was |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
-| `catchup` | anywhere; load the save again after | the same use of One-Handed five levels behind the group gains half as much again (`xp gained`), a level given by the console is no use of it; a friend's combat XP gives us the host's half, less of it when we are ahead |
+| `catchup` | anywhere; load the save again after | the same use of One-Handed five levels behind the group gains half as much again (`xp gained`), a level given by the console is no use of it; a friend's combat XP gives us the host's half, less of it when we are ahead; a friend still in the opening is left out of the average |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
 | `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
@@ -180,7 +180,7 @@ SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 `--quest-stage HEX:STAGE:SECONDS`: that quest's stage was set in the bot's game (`queststage` in a script).
 
-For `catchup`: the bot's `--level N` (its character's level) and the script lines `level N` and `earnxp XP` (what its combat
+For `catchup`: the bot's `--level N` (its character's level) and the script lines `level N [opening]` (still in Helgen) and `earnxp XP` (what its combat
 skills earned); the server's `--catch-up-xp` and `--share-combat-xp`; and the dev command `xp`: the rules, our level, the
 average and what is made of them, `xp mark <skill>` (its actor value, 6 One-Handed) and `xp gained [xp]`, what that skill has
 gained since by the game's own count, `times=` that many times the XP given.

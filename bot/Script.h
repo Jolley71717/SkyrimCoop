@@ -74,7 +74,7 @@
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
 //   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
 //   help ID                helps that downed player up (HelpUp)
-//   level N                its character is level N (PlayerStatus: catch-up XP; not said until then)
+//   level N [opening]      its character is level N (PlayerStatus: catch-up XP; not said until then); opening: still in Helgen
 //   earnxp XP              its use of combat skills earned that much skill XP (SkillShare: shared when the host shares it)
 //   leave                  leaves the session (a goodbye, as a player quitting does)
 //   rejoin                 joins again, with the same identity
@@ -183,7 +183,7 @@ namespace BotScript
 		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size
 		float              way = 0;     // act, react: a stagger's way, a share of a turn
 		std::string        event;       // act, react: the graph event
-		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
+		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; level: in the opening; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
 		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
@@ -356,9 +356,10 @@ namespace BotScript
 			}
 		} else if (verb == "level") {
 			a.verb = Verb::kLevel;
-			if (n != 1 || !Replay::detail::Number(a_words[1], a.count) || a.count == 0 || a.count > 0xFFFF) {
-				return bad("level N (1 to 65535)");  // past MAX_LEVEL too: what a changed game could say
+			if (n < 1 || n > 2 || !Replay::detail::Number(a_words[1], a.count) || a.count == 0 || a.count > 0xFFFF || (n == 2 && a_words[2] != "opening")) {
+				return bad("level N (1 to 65535) [opening]");  // past MAX_LEVEL too: what a changed game could say
 			}
+			a.on = n == 2;
 		} else if (verb == "earnxp") {
 			a.verb = Verb::kEarnXp;
 			if (n != 1 || !Float(a_words[1], a.value) || !std::isfinite(a.value) || a.value <= 0.0f) {

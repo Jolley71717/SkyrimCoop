@@ -110,14 +110,9 @@ namespace WorldClock
 			return opening;
 		}
 
-		bool InOpening()
-		{
-			return ReadOpening().holds;
-		}
-
 		bool Ready()
 		{
-			return LocalPlayer::InWorld() && Calendar() && !InOpening();
+			return LocalPlayer::InWorld() && Calendar() && !ReadOpening().holds;
 		}
 
 		// The log says each time the opening starts or stops holding our clock, with what it read: a game that never
@@ -738,6 +733,11 @@ namespace WorldClock
 		keeperRepin = 0;
 		saveDays.Reset();  // the loaded save's day count is the one this game is in the session with
 		fresh = heard.has_value();  // the owner's last word, followed again from the loaded save's clock
+	}
+
+	bool InOpening()
+	{
+		return ReadOpening().holds;
 	}
 
 	void Clear()

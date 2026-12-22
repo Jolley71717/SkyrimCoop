@@ -405,9 +405,14 @@ TEST("bot script and flags: its character's level and the XP its combat skills e
 	CHECK(parsed.actions[0].verb == V::kLevel);
 	CHECK(parsed.actions[0].count == 10u);
 	CHECK(parsed.actions[1].count == 65535u);
+	CHECK(!parsed.actions[1].on);
+	const auto opening = BotScript::Parse("0 level 10 opening\n");
+	REQUIRE(opening.actions.size() == 1);
+	CHECK(opening.actions[0].on);
+	CHECK(opening.actions[0].count == 10u);
 	CHECK(parsed.actions[2].verb == V::kEarnXp);
 	CHECK(parsed.actions[2].value == 63.5f);
-	for (const auto* wrong : { "0 level", "0 level 0", "0 level 65536", "0 level ten", "0 earnxp 0", "0 earnxp -3", "0 earnxp nan", "0 earnxp" }) {
+	for (const auto* wrong : { "0 level", "0 level 0", "0 level 65536", "0 level ten", "0 level 10 helgen", "0 level 10 opening 2", "0 earnxp 0", "0 earnxp -3", "0 earnxp nan", "0 earnxp" }) {
 		CHECK(!BotScript::Parse(wrong).error.empty());
 	}
 	std::vector<BotScript::Action> flags;

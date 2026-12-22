@@ -97,6 +97,32 @@ TEST("catch-up xp: the average leaves out players not heard from and rounds to t
 	CHECK(!Average(Levels{}));
 }
 
+TEST("catch-up xp: a player still in the game's opening is left out of the average, and counts once they are through")
+{
+	Protocol::PlayerStatus helgen{ .flags = Protocol::kStatusOpening, .level = 1 };
+	Protocol::PlayerStatus friendly{ .level = 20 };
+	// Ours 10, a friend 20: five behind the average. One who has just begun a new game takes nothing of that.
+	const auto beside = Of(10, 10, Levels{ 10, LevelOf(friendly), LevelOf(helgen) });
+	CHECK(beside == Of(10, 10, Levels{ 10, 20 }));
+	CHECK(beside.behind == 5);
+	// With them alone nothing changes: we are not ahead of a group of one.
+	CHECK(Of(10, 10, Levels{ 10, LevelOf(helgen) }).share == 1.0f);
+	CHECK(Of(10, 10, Levels{ 10, LevelOf(helgen) }).behind == 0);
+	// Other flags leave them in, and so does the end of the opening.
+	helgen.flags = Protocol::kStatusTravelling | Protocol::kStatusInside;
+	CHECK(LevelOf(helgen) == 1);
+	CHECK(Of(10, 10, Levels{ 10, LevelOf(helgen) }).behind == -4);
+	// It travels, and the end of it is worth a status by itself.
+	Protocol::PlayerStatus in{ .flags = Protocol::kStatusOpening, .level = 1 };
+	const auto             back = Protocol::DecodePlayerStatus(Protocol::Encode(in));
+	REQUIRE(back);
+	CHECK(LevelOf(*back) == 0);
+	auto through = in;
+	through.flags = 0;
+	CHECK(MarkerRules::Worth(in, through, std::chrono::seconds{ 1 }));
+	CHECK(!MarkerRules::Worth(in, in, std::chrono::seconds{ 1 }));
+}
+
 TEST("catch-up xp: a level no player has counts as the most there is, and hurts nobody")
 {
 	// A changed game says 65535: 32768 without the limit.

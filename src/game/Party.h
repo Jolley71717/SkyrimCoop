@@ -35,7 +35,8 @@ namespace Party
 
 	// A friend's newest status (none: none came yet).
 	[[nodiscard]] std::optional<Protocol::PlayerStatus> StatusOf(std::uint32_t a_playerId);
-	// The levels of the other players in the session, as their statuses said them (0: not known).
+	// The levels of the other players in the session, as their statuses said them (0: not known, or still in the
+	// game's opening: CatchUpXp::LevelOf).
 	[[nodiscard]] std::vector<std::uint16_t> Levels();
 	// Our own status as it would be sent now (none outside a world), for the rig.
 	[[nodiscard]] std::optional<Protocol::PlayerStatus> Ours();

@@ -4602,8 +4602,9 @@ namespace Protocol
 	{
 		kStatusTravelling = 1 << 0,  // a load door, a fast travel or a loading screen is taking them away from where they stand
 		kStatusInside = 1 << 1,      // in an interior: the map spot is the way in (mapWorld 0: no way in known)
+		kStatusOpening = 1 << 2,     // still in the game's opening (Helgen): their level counts in no average (catch-up XP)
 	};
-	inline constexpr std::uint8_t kStatusAllFlags = kStatusTravelling | kStatusInside;
+	inline constexpr std::uint8_t kStatusAllFlags = kStatusTravelling | kStatusInside | kStatusOpening;
 
 	// A player's status: what the others need beside the 20 states a second to show them where the states can't (the
 	// compass and the maps, while far or inside) and to put their health on the name over their head. Sent reliably when

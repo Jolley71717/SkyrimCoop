@@ -36,6 +36,13 @@ namespace CatchUpXp
 		bool operator==(const Factors&) const = default;
 	};
 
+	// The level a friend's status brings to the average: none (0) while they are still in the game's opening. They are level 1
+	// there whoever they are, and would pull down the average of those who play.
+	[[nodiscard]] constexpr std::uint16_t LevelOf(const Protocol::PlayerStatus& a_status)
+	{
+		return (a_status.flags & Protocol::kStatusOpening) != 0 ? std::uint16_t{ 0 } : a_status.level;
+	}
+
 	// The mean of the levels that are not 0, rounded to the nearest (a half up); nothing with none. A level past
 	// Protocol::MAX_LEVEL counts as that.
 	[[nodiscard]] inline std::optional<std::uint16_t> Average(std::span<const std::uint16_t> a_levels)
