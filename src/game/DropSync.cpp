@@ -374,6 +374,9 @@ namespace DropSync
 				return nullptr;
 			}
 			Dress(ref, a_item);
+			// As the engine's own drop does (+230E10): without the flag a save keeps none of what Dress put on, not even the count
+			// (+2E0B10 writes the extras only for one of the flags in its mask, this one among them).
+			ref->AddChange(RE::TESObjectREFR::ChangeFlags::kItemExtraData);
 			if (a_atSpot) {
 				ref->SetPosition(RE::NiPoint3{ a_item.x, a_item.y, a_item.z });
 				ref->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, a_item.angle });

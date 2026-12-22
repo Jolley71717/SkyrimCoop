@@ -1,0 +1,85 @@
+# What our player dropped neither doubles nor shrinks (docs/DESIGN.md, "Dropped items"). A stack that comes back to our world
+# as we leave a session is whole after a save and a load; and five dropped and taken up again, with three dropped in their place
+# before the server has answered, are three in the session, not five. The answer is held back by cutting the line to the
+# server for some seconds (docs/FASTLANE.md, `line`). Every count is the engine's own inventory. About three minutes.
+#   tools\fastlane\fastlane.ps1 drops
+# Stand anywhere: the lane jumps to the game's own warehouse of bookshelves, which nobody owns (set-up). Our player's iron ingots
+# are taken away. It writes and loads a save of its own (SkyrimCoopLaneDrops), and no other. Load a save after it.
+title a dropped stack comes back whole from a save, and one dropped in place of another does not double it
+
+step single
+need game
+dev console coc WarehouseBookshelves -- set-up: a place nobody owns, with nobody in it
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+bot stays --radius 900 --seconds 400 -- a friend who drops and takes nothing: the session lives on when our player leaves it
+wait until bot:stays 'welcomed as player ([0-9]+)' 15
+dev console player.removeitem 0005ACE4 9999 -- set-up: no iron ingot in the bag
+dev console player.additem 0005ACE4 7 -- set-up: seven
+wait 1
+set FIRST 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- our player drops them
+dev drops ref $FIRST
+expect reply 'inworld=1' -- in the world first (engine reference)
+wait 9
+dev drops ref $FIRST
+expect reply 'inworld=0' -- the session's copy stands for them now
+dev drops list
+expect reply 'lying=1 .*base=0005ACE4 count=7 .*copy=[0-9A-F]{8} blocked=1' -- seven lie in the session
+dev session leave -- we leave: they are back in our world
+wait 3
+set WHOLE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
+dev pickups take $WHOLE
+wait 2
+dev drops count 5ACE4
+expect reply 'count=7$' -- all seven, with no save in between: so the take below takes a whole stack
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 2
+set AGAIN 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- the same once more
+wait 9
+dev drops ref $AGAIN
+expect reply 'inworld=0'
+dev session leave
+wait 3
+dev drops count 5ACE4
+expect reply 'count=0$' -- they lie there, not in the bag
+dev console save SkyrimCoopLaneDrops
+wait until game 'Save: saving .SkyrimCoopLaneDrops' 10
+wait 6
+dev console load SkyrimCoopLaneDrops
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set KEPT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4' -- there after the load
+dev pickups take $KEPT
+wait 2
+dev drops count 5ACE4
+expect reply 'count=7$' -- all seven after a save and a load, not one
+
+step replaced
+need game
+dev console player.removeitem 0005ACE4 9999 -- set-up
+dev console player.additem 0005ACE4 8 -- set-up: eight
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+dev drops list
+expect reply '^lying=0' -- nothing lies in the session
+set FIVE 'drops drop 5ACE4 5' 'ref=([0-9A-F]{8})' -- five of them dropped
+line down
+wait 5.5
+dev drops
+expect reply ' lying=0 .* reported=1 ' -- told to the server, which can't have heard it yet
+dev pickups take $FIVE -- taken up again
+wait 0.5
+dev drops count 5ACE4
+expect reply 'count=8$' -- all eight in the bag
+dev drops drop 5ACE4 3 -- and three dropped
+expect reply 'ref=$FIVE$' -- which the game gives the five's old number: the scene this step is about
+line up
+wait 12
+expect game none 'the connection to the host ended' -- the line was not down long enough to lose the session
+dev drops list
+expect reply '^lying=1 .*base=0005ACE4 count=3 ' -- three lie in the session, not five
+dev drops count 5ACE4
+expect reply 'count=5$' -- and five are in the bag: eight in all
