@@ -1183,6 +1183,14 @@ namespace QuestSync
 					here.rule = row->verdict;
 				}
 				here.reporterNear = here.rule && Near(a_reporter);
+				if (const auto ending = here.rule && here.started && !here.has ? QuestRules::EndingOf(EditorId(quest), a_entry.index) : nullptr;
+					ending && StageDone(quest, ending->begin)) {
+					const auto map = RE::ControlMap::GetSingleton();
+					const auto ui = RE::UI::GetSingleton();
+					here.ending = ending;
+					here.canMove = !map || map->IsMovementControlsEnabled();
+					here.paused = ui && ui->GameIsPaused();
+				}
 				break;
 			case Entry::kObjective:
 				here.has = !QuestRules::ObjectiveToMake(a_entry, ObjectiveState(quest, a_entry.index), here.current).Any();
@@ -1990,6 +1998,11 @@ namespace QuestSync
 			}
 			switch (step->verdict) {
 			case QuestRules::Verdict::kMake:
+				if (step->release == QuestRules::Maker::Release::kEnds) {
+					logs::info("Quests: {} stage {} ends what holds our player since an earlier stage of it, and they still cannot move: it is made here, though "
+							   "the friend who set it is not near",
+						QuestName(step->want.entry.questId), step->want.entry.index);
+				}
 				Make(step->want.entry, step->want.reporter);
 				break;
 			case QuestRules::Verdict::kHas:
@@ -2040,6 +2053,12 @@ namespace QuestSync
 		StepWords(now);
 		for (const auto& held : maker.TakeHeld()) {
 			++counts.farHeld;
+			if (held.quiet != Clock::time_point{}) {
+				logs::info("Quests: {} stage {} (it {}) held here, as what it ends was begun here: made if our player still cannot move once their own quest "
+						   "has not moved on for {} s",
+					QuestName(held.entry.questId), held.entry.index, EffectOf(held.entry), QuestRules::ENDING_QUIET.count());
+				continue;
+			}
 			logs::info("Quests: {} stage {} (it {}) held here: player {} who set it was not near ours then; made if they come near, given up "
 					   "if they leave or after {} s (the quest's later stages wait behind it)",
 				QuestName(held.entry.questId), held.entry.index, EffectOf(held.entry), held.reporter, QuestRules::FAR_WAIT.count());

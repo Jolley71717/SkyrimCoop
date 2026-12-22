@@ -124,6 +124,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `essential` | the actor's essential bit, as the engine worked it out last |
 | `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
 | `health` `healthMax` `dead` `combat` `target` | as named |
+| `scene` `commandedBy` `fade` `talking` | what the game's answer to an activation goes by too: the scene it is in; who commands it; its fade (0 none, 1 in, 2 out, 3 to 6 teleporting or going); in a talk with our player (`none`: not in high process) |
 | `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
 ## A scene of the lane's own
@@ -166,6 +167,9 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 | `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
 | `owncure` | anywhere (it jumps to Riverwood's inn); load the save again after | a friend is cured of vampirism: our vampire stays one, and their own quest for a cure stays where it was |
+| `reborn` | outdoors, flat, nobody near (`cow Tamriel -4 -6`) | a horse of ours killed and deleted, and the next one the engine makes under its form id: it lives, and dies only of its own death (a summon ends the same way; the console's cast makes none here) |
+| `talkstate` | anywhere (it jumps to Riverwood's inn) | `describe`'s `scene`, `commandedBy`, `fade` and `talking` of an NPC at rest and in a talk with our player |
+| `ending` | Riverwood's inn (`-GoTo 'coc RiverwoodSleepingGiantInn'`: the friend stands where the lane begins), the main story not begun; load a save again after | the farewell in Sovngarde begun together and ended by a friend far away: it holds our player at first, and lets go by itself after two minutes |
 | `stuck` | anywhere (it jumps to Riverwood's inn and to Irkngthand), with the Creation "A Dying Wish"; load the save again after | a quest a friend is ahead in never leaves our player without controls: Mercer's room gives them back, saving and waiting too; controls taken by something else are left alone; "A Dying Wish" stays our own |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
