@@ -436,7 +436,11 @@ try {
 			}
 			'set' {
 				$got = Dev $t[2]; $lastReply = $got
-				if ($got -match $t[3] -and $Matches[1]) { $vars[$t[1]] = $Matches[1]; Write-Host "        $($t[1]) = $($Matches[1])" }
+				if ($got -match $t[3] -and $Matches[1]) {
+					$vars[$t[1]] = $Matches[1]
+					if ($t[2] -notmatch '^describe\s') { Forget-Thing $Matches[1] }  # named anew here: a thing just made often has a freed stand-in's id
+					Write-Host "        $($t[1]) = $($vars[$t[1]])"
+				}
 				else { Say 'FAIL' (Name-Of $line "set $($t[1])") "'$($t[2])' said '$got'"; $stopped = 'a value could not be read' }
 			}
 			'log' {

@@ -216,6 +216,12 @@ function Check([string]$name, [bool]$ok, [string]$why = '') {
 	if ($ok) { Write-Host "ok    $name" } else { $script:failed++; Write-Host "FAIL  $name$(if ($why) { ": $why" })" -ForegroundColor Red }
 }
 
+. (Join-Path $PSScriptRoot 'lib.ps1')
+[void](Test-SameThing 'describe standin 2' 'what=standin:2 id=FF000801 handle=00100801')
+Check 'an id given out again is refused, until the new thing is named' ((Test-SameThing 'describe FF000801' 'what=ref id=FF000801 handle=00200801') -like 'error: FF000801 is another thing now*')
+Forget-Thing 'ff000801'
+Check 'a thing just made with a freed one''s id is judged as itself' ((Test-SameThing 'describe FF000801' 'what=ref id=FF000801 handle=00200801 3d=1') -like 'what=ref*3d=1')
+
 $all = 'a', 'b', 'c', 'd', 'e', 'f', 'g'
 $p1 = New-SoakPlan 7 $all 20 3 7; $p2 = New-SoakPlan 7 $all 20 3 7; $p3 = New-SoakPlan 8 $all 20 3 7
 $flat = { param($p) ($p | ForEach-Object { "$($_.Friends):$($_.Actions -join ',')" }) -join ' ' }
