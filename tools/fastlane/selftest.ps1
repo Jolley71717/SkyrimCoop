@@ -561,6 +561,9 @@ need game
 dev 'fake aim off'
 aim name:horse 2 -- never on
 press name:horse console 'activate' -- not pressed
+step again
+need game
+dev 'fake aim on' -- as it was, for the cases after this one
 "@
 	Test-Case 'an aim never on its reference: FAIL, exit 1, the rest of the step not run' @($aimFail) 1 @('FAIL.*never on') @('PASS.*not pressed')
 
