@@ -33,6 +33,7 @@ Better in 0.3.0:
 - **Looting.** You can search the body of a creature or person your friend's game spawned, and its loot is shared.
 - **No "Talk" prompt on your friend.** Looking at a friend's character no longer offers to talk to it.
 - **Quests far away.** When a friend does a quest step far from you, you still learn the word of power it teaches and get the next quest it starts.
+- **Controls after a quest scene.** If a scene leaves you without controls because a friend's game was further on in the quest, you get them back after about half a minute.
 - **What stays yours.** When a quest takes everything you carry and gives it back, a friend doing the same quest no longer mixes your things with theirs. A friend cured of vampirism no longer cures you.
 - **Sync rules checked by machine.** That found ten rare cases where two games could disagree, such as a hit counted twice. All ten are fixed and have tests of their own; they came from the checking, not from play.
 
@@ -50,12 +51,13 @@ Known issues:
 - A weather spell that sets the weather already showing isn't shared.
 - If you cut the Helgen opening short (with the console or an alternate start), its own weather can stay in your game.
 - If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. If they come back, a second horse can stand where theirs is and hurt them or the horse. Get off before you leave.
-- A friend who becomes a vampire may keep their old face and skin in your game.
-- A character that never went through character creation can show to friends with another body colour.
+- A friend who becomes a vampire can't be seen by the others until they are cured. The same goes for a friend in werewolf or vampire lord form.
+- War paint and make-up on a friend's face don't show in your game. The face has only its skin tone.
 - Skyrim 1.7 itself loses graphics memory: each long trip leaves some of it used until you quit the game, with or without this mod. We recommend the free mod [GOG and 1.7 Memory Leak Fix](https://www.nexusmods.com/skyrimspecialedition/mods/169302) by DwemerEngineer, which stopped it in our test on one PC, alone and with SkyrimCoop.
 - Sneaking up to a friend's character shows a "Pickpocket" prompt that does nothing, and a friend's character lying down shows "Search".
 - Trigger areas (an ambush or scene that starts when someone walks into a spot) answer only the player in that game. Sharing them is off by default (`bShareTriggers = false`) until it's tested.
-- Misc quests (the small favours tab) aren't shared.
+- Misc quests (the small favours tab) aren't shared, and neither are most quests from Creation Club content.
+- The Creation "A Dying Wish" isn't shared: each player plays it for themselves.
 - Up to 8 players can join (4 by default; change it in the menu), but only two real players together have been tested. If you play with three or more, tell us how it goes.
 - Other mods that change the world, the quests or the player are untested. Start with a vanilla game. The Anniversary Edition's extra content is untested too.
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
