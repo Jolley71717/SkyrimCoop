@@ -251,6 +251,13 @@ namespace LootRules
 		return { item == Scope::kShared ? Verdict::kMake : Verdict::kSkip, item };
 	}
 
+	// Whether what a holder holds here now says what it holds for the session (Ledger::CatchUp counts by it): not while its
+	// place is not loaded, and not an actor alive here, whose death adds to what it carries. Moves at both wait.
+	[[nodiscard]] constexpr bool Countable(bool a_loaded, const Holder& a_holder)
+	{
+		return a_loaded && HolderScope(a_holder, false) != Scope::kLiving;
+	}
+
 	// ---- the ledger ---------------------------------------------------------------------------------------------------
 
 	// What this game's world holds of the session's numbered moves: the log's id and the first number it does not hold
@@ -413,8 +420,8 @@ namespace LootRules
 		//
 		// Of a take of ours undone, only what their copies had to give went out of them, and only that is told back: when both
 		// took the last of a thing before either heard the other, there is nothing to give back. a_have(move) is how many of
-		// the move's item its holder holds here now (nullopt: not known, its place is not loaded; then the whole take is
-		// told). Their copies hold that, plus the sum of ours undone up to there.
+		// the move's item its holder holds here now (nullopt: not known, not Countable; then the whole take is
+		// told, and a friend's is made as they made it). Their copies hold that, plus the sum of ours undone up to there.
 		//
 		// Our moves still out that the log does not have never got there (none is sent while asking): they go again (Due), unless
 		// the log is another session's, which is not told of them.

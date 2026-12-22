@@ -935,6 +935,8 @@ namespace
 			int                    bags = 0;
 			Ledger::Mark           mark;
 			std::string            name;
+			bool                   alive = false;  // the holder is an enemy, alive in this world
+			std::vector<LootEntry> waiting;        // the moves at it that wait for its death here
 		};
 		struct Game
 		{
@@ -979,6 +981,10 @@ namespace
 				a_game.taken.Put(CHEST, ITEM, a_move.count, a_move.number);
 			}
 			if (a_what != Ledger::Heard::kMake) {
+				return;
+			}
+			if (w.alive) {
+				w.waiting.push_back(a_move);
 				return;
 			}
 			if (a_move.kind == LootEntry::kEmptied) {
@@ -1078,7 +1084,10 @@ namespace
 		{
 			const auto from = log.StartFor(a_ask.logId, a_ask.from);
 			const auto steps = a_game.ledger.CatchUp(log.From(from), { .ask = a_ask.ask, .logId = log.Id(), .from = from, .next = log.Next() }, a_game.id,
-				[&](const LootEntry&) { return loaded ? std::optional<std::int64_t>{ a_game.world.chest } : std::nullopt; });
+				[&](const LootEntry&) {
+					const Holder holder{ .kind = a_game.world.alive ? HolderKind::kActor : HolderKind::kContainer };
+					return Countable(loaded, holder) ? std::optional<std::int64_t>{ a_game.world.chest } : std::nullopt;
+				});
 			REQUIRE(steps);
 			for (const auto& step : *steps) {
 				Does(a_game, step.move, step.what);
@@ -1110,6 +1119,15 @@ namespace
 			Reads(a_game, a_save);
 			a_game.ledger.Begin();
 			CatchesUp(a_game);
+		}
+		// The enemy dies in this game's world, and has what its death gives it; then the moves that waited are made.
+		static void Dies(Game& a_game, int a_has)
+		{
+			a_game.world.alive = false;
+			a_game.world.chest += a_has;
+			for (const auto& move : std::exchange(a_game.world.waiting, {})) {
+				Does(a_game, move, Ledger::Heard::kMake);
+			}
 		}
 		// The game started anew: it knows nothing of its moves but the number in the save.
 		static void Restarts(Game& a_game)
@@ -1590,6 +1608,37 @@ TEST("loot and saves: a friend took the last of our put just before our taking b
 	CHECK(s.us.told.empty());
 	CHECK(s.us.world.chest == 0);
 	CHECK(s.Same());
+}
+
+TEST("loot and saves: an enemy we killed after the save is alive again: what a friend took from its body is gone from it once it dies again")
+{
+	Looting s{ 0, 0 };
+	s.us.world.alive = s.them.world.alive = true;
+	const auto save = s.Saves(s.us);
+	Looting::Dies(s.us, 3);
+	Looting::Dies(s.them, 3);
+	s.Takes(s.them, 1);
+	s.Takes(s.us, 2);
+	CHECK(s.them.world.chest == 0);
+	s.Loads(s.us, save);  // we died in that fight
+	CHECK(s.us.world.waiting.size() == 1);
+	CHECK(s.them.world.chest == 2);  // ours, back in their body of it
+	Looting::Dies(s.us, 3);
+	CHECK(s.us.world.chest == 2);
+	CHECK(s.Same());
+	CHECK(s.All() == 3);
+}
+
+TEST("loot rules: what a holder has is counted where its place is loaded, never on an actor alive here")
+{
+	const Holder chest{ .kind = HolderKind::kContainer };
+	const Holder living{ .kind = HolderKind::kActor };
+	const Holder body{ .kind = HolderKind::kActor, .dead = true };
+	CHECK(Countable(true, chest));
+	CHECK(Countable(true, body));
+	CHECK(!Countable(true, living));
+	CHECK(!Countable(false, chest));
+	CHECK(!Countable(false, body));
 }
 
 TEST("loot and saves: a chest whose place is not loaded as the catch-up ends: our whole take is told")

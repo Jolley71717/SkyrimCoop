@@ -877,7 +877,7 @@ namespace LootSync
 			}
 			const auto ref = Find(move.holderId);
 			const auto item = RE::TESForm::LookupByID<RE::TESBoundObject>(move.itemId);
-			if (!ref || !item || !Loaded(ref)) {
+			if (!ref || !item || !LootRules::Countable(Loaded(ref), HolderOf(ref))) {
 				return std::nullopt;
 			}
 			(void)ref->GetInventoryChanges();  // its roll, as in Make
@@ -890,7 +890,7 @@ namespace LootSync
 		catching.clear();
 		if (const auto undone = std::ranges::count(*steps, LootRules::Ledger::Heard::kUndone, &LootRules::Ledger::Step::what); undone > 0 && std::exchange(guessed, false)) {
 			// Not known which of the two: taken so, a thing may be there twice, and none is lost.
-			logs::info("Loot: {} move(s) of ours are not in this save's number, and the save is not of this run of the game: taken as made after it, so given back; one still on its way as it was made may be there twice now", undone);
+			logs::info("Loot: {} move(s) of ours are not in this save's number, and the save is not of this run of the game: taken as made after it, so given back; one still on its way as it was made may be there twice now, or be gone if a friend had just emptied its chest", undone);
 		}
 		const auto now = Clock::now();
 		for (const auto& step : *steps) {
@@ -978,9 +978,18 @@ namespace LootSync
 		loadingName = a_name;
 	}
 
-	void AfterLoad()
+	void AfterLoad(bool a_worked)
 	{
 		std::lock_guard guard{ stateLock };
+		if (!a_worked) {
+			// The world is not the save's: what was read for it goes, and the ledger stays the one of the world there is.
+			loadingName.clear();
+			loadedMark.reset();
+			loadedWaiting.clear();
+			loadedUnread = false;
+			logs::warn("Loot: the load failed; the ledger stays as it was (next {})", ledger.Saved().next);
+			return;
+		}
 		Forget();
 		const auto mark = loadedMark.value_or(LootRules::Ledger::Mark{});
 		const auto stillOut = saveBook.Of(std::exchange(loadingName, {}), mark);
