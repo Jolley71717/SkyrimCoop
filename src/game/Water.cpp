@@ -62,13 +62,12 @@ namespace Water
 					charController->flags.all(RE::CHARACTER_FLAGS::kSwimAtWaterSurface) ? 1 : 0, charController->flags.all(RE::CHARACTER_FLAGS::kShouldersUnderWater) ? 1 : 0,
 					charController->waterHeight);
 			}
-			const auto body = BodyRise(player);
 			return std::format("ours swimming={} engineSwimming={} inWater={} under={} engineUnder={} submerged={:.2f} charState={} z={:.0f} water={} depth={} pitch={:.0f} body={} waterRef={}"
 							   " entered={} left={} dived={} surfaced={} heardIn={} heardOut={} heardDive={} heardSurface={}",
 				swimming ? 1 : 0, data.boolBits.all(RE::Actor::BOOL_BITS::kSwimming) ? 1 : 0, data.boolBits.all(RE::Actor::BOOL_BITS::kInWater) ? 1 : 0,
 				Under(player, swimming) ? 1 : 0, engineUnder ? 1 : 0, std::isfinite(submerged) ? submerged : -1.0f, controller, at.z,
 				water ? std::format("{:.0f}", *water) : "none", water ? std::format("{:.0f}", *water - at.z) : "none",
-				-player->GetAngleX() * 180.0f / std::numbers::pi_v<float>, body ? std::format("{:.0f}", *body) : "none", HeldByWater(player) ? 1 : 0, watch.entered, watch.left, watch.dived, watch.surfaced, HeardAround(watch.enteredAt),
+				-player->GetAngleX() * 180.0f / std::numbers::pi_v<float>, BodyRiseText(player), HeldByWater(player) ? 1 : 0, watch.entered, watch.left, watch.dived, watch.surfaced, HeardAround(watch.enteredAt),
 				HeardAround(watch.leftAt), HeardAround(watch.divedAt), HeardAround(watch.surfacedAt));
 		}
 
@@ -121,18 +120,40 @@ namespace Water
 	{
 		// The swim's start or stop action alone, as SetSwimming performs it for an actor that is not the player (+6AE890:
 		// ActionSwimStateChange, tried): its idles read the swimming bit and pick the graph's SwimStart or SwimStop.
-		bool SwimAction(RE::Actor* a_actor)
+		// Performed or not, and which idle it picked (animObjIdle, +0x48: written with the event by +3B9040; SE +359760, ID
+		// 24104) says whether the data has a swim for this creature at all.
+		WaterRules::SwimAnswer SwimAction(RE::Actor* a_actor)
 		{
+			using enum WaterRules::SwimAnswer;
 			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
 			const auto action = objects ? objects->GetObject<RE::BGSAction>(RE::DEFAULT_OBJECT::kActionSwimStateChange) : nullptr;
 			const std::unique_ptr<RE::TESActionData> data{ action ? RE::TESActionData::Create() : nullptr };
 			if (!data) {
-				return false;
+				return kRefused;
 			}
 			data->source.reset(a_actor);
 			data->action = action;
 			data->priority = RE::ActionInput::Priority::kTry;
-			return data->Process();
+			const bool taken = data->Process();
+			bool       asksSwim = false;
+			const auto look = [&asksSwim](const RE::TESForm* a_idle) {
+				for (auto condition = static_cast<const RE::TESIdleForm*>(a_idle)->conditions.head; condition; condition = condition->next) {
+					asksSwim |= condition->data.functionData.function == RE::FUNCTION_DATA::FunctionID::kIsSwimming;
+				}
+			};
+			for (const RE::TESIdleForm* idle = data->animObjIdle; idle; idle = idle->parentIdle) {
+				look(idle);
+				// those tried before it, in the order +3B78D0 goes through them
+				if (const auto siblings = idle->parentIdle ? idle->parentIdle->childIdles : nullptr) {
+					const auto all = siblings->begin();
+					for (std::uint32_t i = 0; i < siblings->capacity() && all[i] != idle; ++i) {
+						if (all[i]) {
+							look(all[i]);
+						}
+					}
+				}
+			}
+			return WaterRules::SwimAnswerFor(taken, data->animObjIdle != nullptr, asksSwim);
 		}
 	}
 
@@ -152,6 +173,15 @@ namespace Water
 		const auto& p = pelvis->world.translate;
 		const auto& h = head->world.translate;
 		return WaterRules::BodyRise(p.x, p.y, p.z, h.x, h.y, h.z);
+	}
+
+	std::string BodyRiseText(RE::Actor* a_actor)
+	{
+		const auto rise = BodyRise(a_actor);
+		if (!rise) {
+			return "none";
+		}
+		return a_actor->Get3D(false)->GetFlags().any(RE::NiAVObject::Flag::kNotVisible) ? "unseen" : std::format("{:.0f}", *rise);
 	}
 
 	std::optional<float> HeightAt(const RE::NiPoint3& a_at, RE::TESObjectCELL* a_cell)
@@ -205,14 +235,19 @@ namespace Water
 			done.started = start && !swimming;
 			done.stopped = !start && swimming;
 			if (done.started || done.stopped) {
-				done.refused = !held;
-				a_told.Asked(start, held, now);
+				// Not performed: SetSwimming does not say why, so it is asked once more by us, which does.
+				const auto answer = held ? WaterRules::SwimAnswer::kTaken : SwimAction(a_actor);
+				done.refused = answer == WaterRules::SwimAnswer::kRefused;
+				done.none = answer == WaterRules::SwimAnswer::kNoSwim;
+				a_told.Asked(start, answer, now);
 			}
 		}
 		if (const bool is = state->IsSwimming(); !done.started && !done.stopped && a_told.Due(is, now)) {
 			done.again = true;
-			done.refused = !SwimAction(a_actor);
-			a_told.Asked(is, !done.refused, now);
+			const auto answer = SwimAction(a_actor);
+			done.refused = answer == WaterRules::SwimAnswer::kRefused;
+			done.none = answer == WaterRules::SwimAnswer::kNoSwim;
+			a_told.Asked(is, answer, now);
 		}
 		if (controller) {
 			static_assert(offsetof(RE::bhkCharacterController, wantState) == 0x21C);

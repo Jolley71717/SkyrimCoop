@@ -160,6 +160,7 @@ namespace NpcSync
 			WaterRules::SwimTold  swimTold;         // what its graph has taken of the swims below
 			std::uint64_t         swimTaken = 0;    // the engine's swim starts and stops SetSwimming made (Water::SwimPlaced)
 			std::uint64_t         swimRefused = 0;  // ... of those, the actions not performed
+			std::uint64_t         swimNone = 0;     // ... and those the game's data has none for (a cow's: WaterRules::SwimAnswer)
 			std::uint64_t         refloats = 0;  // the engine's update moved it off the height it is shown at (RemotePlayers::OffDepth)
 			float                 drift = 0.0f;  // the engine's last update's move off its height while swimming
 			std::string           lastRefused;
@@ -3496,11 +3497,12 @@ namespace NpcSync
 						it->second.swimTold = swimTold;
 						count = it->second.swimTaken += swam.started || swam.stopped ? 1 : 0;
 						it->second.swimRefused += swam.refused ? 1 : 0;
+						it->second.swimNone += swam.none ? 1 : 0;
 					}
 				}
 				if ((swam.started || swam.stopped) && count > 0 && count <= 2) {
 					logs::info("NpcSync: copy {:08X} {} swimming (the engine's swim {} {})", a_actor->GetFormID(), swam.started ? "starts" : "stops",
-						swam.started ? "start" : "stop", swam.refused ? "refused" : "performed");
+						swam.started ? "start" : "stop", swam.refused ? "refused" : swam.none ? "not in the game's data" : "performed");
 				}
 			}
 		}
@@ -4449,11 +4451,11 @@ namespace NpcSync
 						charState = static_cast<int>(std::to_underlying(controller->context.currentState));
 					}
 				}
-				list += std::format(" | copy {:08X}{} base={:08X} walks={} runnerSwims={} shown={} under={} engineSwimming={} charState={} swimTaken={} swimRefused={}"
+				list += std::format(" | copy {:08X}{} base={:08X} walks={} runnerSwims={} shown={} under={} engineSwimming={} charState={} swimTaken={} swimRefused={} swimNone={}"
 									" refloats={} drift={:.0f} z={} runnerZ={:.0f} depthErr={} waterRef={} submerged={:.2f} gap={:.0f}",
 					key.id, key.IsSpawn() ? std::format(" spawner={}", key.spawner) : "", copy.base, walks ? 1 : 0, runnerSwims ? 1 : 0,
 					copy.shown.swimming ? "w" : "-", (copy.lastDrawn.flags & Protocol::kUnderwater) != 0 ? 1 : 0, engineSwimming, charState, copy.swimTaken,
-					copy.swimRefused, copy.refloats, copy.drift, here ? std::format("{:.0f}", actor->GetPositionZ()) : "none", copy.lastDrawn.z,
+					copy.swimRefused, copy.swimNone, copy.refloats, copy.drift, here ? std::format("{:.0f}", actor->GetPositionZ()) : "none", copy.lastDrawn.z,
 					here ? std::format("{:.0f}", actor->GetPositionZ() - copy.lastDrawn.z) : "none", waterRef, submerged, gap);
 				++listed;
 			}
