@@ -152,6 +152,11 @@ jobs:
           bash tools/lint-checks.sh
           pwsh -NoProfile -File tools/fastlane/selftest.ps1 -ReadOnly
 
+      # tools/archives.ps1: a game archive cut off by a broken download is found by its own index. Seconds.
+      - name: Game archives check
+        if: success() || failure()
+        run: pwsh -NoProfile -File tools/archives.ps1 selftest
+
       - name: Summary
         if: always()
         run: |

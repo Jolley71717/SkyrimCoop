@@ -465,13 +465,13 @@ ride_npc_way() {
 	if wait_until "$RIDE_WAIT" rd_npc_seated "$w" "$key"; then
 		pass "$label: the $w's copy of the person is seated on a mount (seated=1 engineOn=1 onOther=0)" "$(rd_rider_npc "$(dc "$w" ride)" "$key" | cut -c1-220)"
 	else
-		fail "$label: the $w's copy of the person is seated on a mount (seated=1 engineOn=1 onOther=0)" "$(rd_rider_npc "$(dc "$w" ride)" "$key" | cut -c1-220); $(rd_counts "$(dc "$w" ride)")"
+		npc_fail "$m" "$local" "$label: the $w's copy of the person is seated on a mount (seated=1 engineOn=1 onOther=0)" "$(rd_rider_npc "$(dc "$w" ride)" "$key" | cut -c1-220); $(rd_counts "$(dc "$w" ride)")"
 	fi
 	part=$(rd_rider_npc "$(dc "$w" ride)" "$key")
 	if [ -n "$horse" ] && [ "$(field mount "$part")" = "$horse" ]; then
 		pass "$label: the $w seats it on its copy of the load-order horse (mount=$horse)" "mountHere=$(field mountHere "$part")"
 	else
-		fail "$label: the $w seats it on its copy of the load-order horse (mount=$horse)" "mount=$(field mount "$part") mountHere=$(field mountHere "$part")"
+		npc_fail "$m" "$local" "$label: the $w seats it on its copy of the load-order horse (mount=$horse)" "mount=$(field mount "$part") mountHere=$(field mountHere "$part")"
 	fi
 	if wait_until "$RIDE_NPC_WAIT" rd_run_by_both "$horse" "$mid"; then
 		pass "$label: the horse goes with its rider: the $m runs it in both books (it was ${was:-nobody}'s)" "owner=$mid"
@@ -488,7 +488,7 @@ ride_npc_way() {
 	if wait_until "$RIDE_WAIT" rd_npc_off "$w" "$key"; then
 		pass "$label: the $w's copy gets off with it" "$(rd_counts "$(dc "$w" ride)")"
 	else
-		fail "$label: the $w's copy gets off with it" "$(rd_rider_npc "$(dc "$w" ride)" "$key" | cut -c1-220)"
+		npc_fail "$m" "$local" "$label: the $w's copy gets off with it" "$(rd_rider_npc "$(dc "$w" ride)" "$key" | cut -c1-220)"
 	fi
 	say "ride npc: the horse $horse stays where it was brought (the host never saves; the VM's test saves are moved aside)"
 }

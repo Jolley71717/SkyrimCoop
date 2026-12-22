@@ -433,8 +433,8 @@ _clock_both_show() { _clock_weather_is host "$1" && _clock_weather_is vm "$1"; }
 
 # clock_back <who>: that player back in SMOKE_CELL (console coc: the scene, said)
 clock_back() {
-	if [ "$(dc "$1" "console coc $SMOKE_CELL")" = ran ] && wait_until 90 in_world "$1"; then pass "$1: back in $SMOKE_CELL (console coc: the scene)" "$(dc "$1" where | cut -c1-80)"; return 0; fi
-	rig_unhealed state "$1: back in $SMOKE_CELL (console coc)" "$(dc "$1" where | cut -c1-120)"; return 1
+	if coc_to "$1" "$SMOKE_CELL"; then pass "$1: back in $SMOKE_CELL (console coc: the scene)" "$(dc "$1" where | cut -c1-80)"; return 0; fi
+	rig_unhealed state "$1: back in $SMOKE_CELL (console coc)" "$ARRIVE_WHY"; return 1
 }
 
 # clock_city_leg <who inside> <who outside>: one player inside CLOCK_CITY's walls (a child worldspace on Tamriel's climate),
@@ -444,7 +444,7 @@ clock_city_leg() {
 	local in=$1 out=$2 c o place wx where
 	clock_console "$in: inside $CLOCK_CITY's walls, the scene (console coc)" "$in" "coc $CLOCK_CITY" || return 1
 	sleep 3
-	wait_until 90 in_world "$in" || { rig_unhealed state "$in: in the world inside $CLOCK_CITY's walls" "$(dc "$in" where | cut -c1-120)"; return 1; }
+	arrive "$in" "$CLOCK_CITY" || { rig_unhealed state "$in: in the world inside $CLOCK_CITY's walls" "$ARRIVE_WHY"; return 1; }
 	wait_until "$CLOCK_CITY_WAIT" _clock_apart "$in" "$out"   # the game may still read as the old place after the coc's load
 	c=$(clock_of "$in"); o=$(clock_of "$out")
 	place=$(clock_hex "$c" place)
@@ -651,7 +651,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"clock release") echo "released=0 override=0" ;;
 			"quest MQ101") echo "quest=MQ101 id=0003372B type=1 class=own enabled=0 completed=1 failed=0 current=1000" ;;
 			"session status") echo "role=x connection=up welcomed=1 player=$([ $w = host ] && echo 1 || echo 2) host=1" ;;
-			where) echo "cell=00000000 world=$(g $w place) pos=(1,2,3) heading=0 speed=0 menus=HUD_Menu$([ "$(g $w menu)" = 1 ] && echo ,Sleep/Wait_Menu) modal=0" ;;
+			where) echo "cell=00000000 world=$(g $w place) $(place_where "$([ "$(g $w place)" = 0001A26F ] && echo "$CLOCK_CITY" || echo Riverwood)" | grep -oE "pos=[^ ]*") heading=0 speed=0 menus=HUD_Menu$([ "$(g $w menu)" = 1 ] && echo ,Sleep/Wait_Menu) modal=0" ;;
 			"pad button back") [ "$MENU" != 0 ] && s $w menu 1; echo "button back" ;;
 			"pad button right") [ "$MENU" != noright ] && inc $w rights; echo "button right" ;;
 			"pad button a") fwait $w; echo "button a" ;;
@@ -773,7 +773,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	dc() { case "$2" in "console coc $CLOCK_CITY") echo ran ;; *) _dc_fake "$@" ;; esac; }
 	eval "_dc_fake ${dcfake#dc }"
 	o=$(CLOCK_CITY_WAIT=1 run 21 clock_city_leg host vm)
-	t "city: a coc that did not leave the player in another worldspace is the rig's (RIG), not a FAIL" "$(count "$o" "^RIG +host: inside $CLOCK_CITY"),$(count "$o" '^FAIL ')" 1,0
+	t "city: a coc that did not leave the player in another worldspace is the rig's (RIG), not a FAIL" "$(count "$o" "^RIGFAULT +host: in the world inside $CLOCK_CITY.*not in $CLOCK_CITY"),$(count "$o" '^FAIL ')" 1,0
 	eval "$dcfake"
 
 	gather() { :; }
