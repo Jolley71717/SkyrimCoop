@@ -513,13 +513,19 @@ TEST("pickup rules: every loose item kind is the session's; keys, books, a quest
 	using PickupRules::Why;
 	for (const auto kind : { ItemKind::kWeapon, ItemKind::kArmor, ItemKind::kAmmo, ItemKind::kPotion, ItemKind::kIngredient, ItemKind::kMisc,
 			 ItemKind::kSoulGem, ItemKind::kScroll, ItemKind::kLight, ItemKind::kApparatus }) {
-		CHECK(PickupRules::Takeable(kind, false, false) == Why::kShared);
-		CHECK(PickupRules::Takeable(kind, true, false) == Why::kRuntime);
-		CHECK(PickupRules::Takeable(kind, false, true) == Why::kQuest);
+		CHECK(PickupRules::Takeable(kind, false, false, false) == Why::kShared);
+		CHECK(PickupRules::Takeable(kind, true, false, false) == Why::kRuntime);
+		CHECK(PickupRules::Takeable(kind, false, true, false) == Why::kQuest);
+		CHECK(PickupRules::Takeable(kind, false, false, true) == Why::kPersistent);
 	}
-	CHECK(PickupRules::Takeable(ItemKind::kKey, false, false) == Why::kKey);
-	CHECK(PickupRules::Takeable(ItemKind::kBook, false, false) == Why::kBook);
-	CHECK(PickupRules::Takeable(ItemKind::kOther, false, false) == Why::kNotItem);
+	// The engine's own in an inventory: persistent now, or taken while a quest held it and put down since.
+	CHECK(!PickupRules::ItselfTaken(false, false));
+	CHECK(PickupRules::ItselfTaken(true, false));
+	CHECK(PickupRules::ItselfTaken(false, true));
+	CHECK(PickupRules::ItselfTaken(true, true));
+	CHECK(PickupRules::Takeable(ItemKind::kKey, false, false, false) == Why::kKey);
+	CHECK(PickupRules::Takeable(ItemKind::kBook, false, false, false) == Why::kBook);
+	CHECK(PickupRules::Takeable(ItemKind::kOther, false, false, false) == Why::kNotItem);
 	CHECK(PickupRules::Harvestable(true, false, false) == Why::kShared);
 	CHECK(PickupRules::Harvestable(false, false, false) == Why::kNotItem);
 	CHECK(PickupRules::Harvestable(true, true, false) == Why::kRuntime);
@@ -555,6 +561,11 @@ TEST("pickup rules: the receiver takes its own reference out, or knows it gone, 
 	CHECK((with([](Facts& a_f) { a_f.item = ItemKind::kBook; }) == Judged{ Verdict::kSkip, Why::kBook }));
 	CHECK((with([](Facts& a_f) { a_f.item = ItemKind::kOther; }) == Judged{ Verdict::kSkip, Why::kNotItem }));
 	CHECK((with([](Facts& a_f) { a_f.questAlias = true; }) == Judged{ Verdict::kSkip, Why::kQuest }));
+	// A persistent one is itself wherever our player put it: lying here, held, or disabled by something else.
+	CHECK((with([](Facts& a_f) { a_f.persistent = true; }) == Judged{ Verdict::kSkip, Why::kPersistent }));
+	CHECK((with([](Facts& a_f) { a_f.persistent = true; a_f.inCell = false; }) == Judged{ Verdict::kSkip, Why::kPersistent }));
+	CHECK((with([](Facts& a_f) { a_f.persistent = true; a_f.disabled = true; }) == Judged{ Verdict::kSkip, Why::kPersistent }));
+	CHECK(!PickupRules::KeepAfter(Verdict::kSkip, Pickup::kTaken, false, PickupRules::Waiting::State::kWaiting));  // nor watched
 	CHECK((with(same, Taken(0xFF000123)) == Judged{ Verdict::kSkip, Why::kRuntime }));
 }
 
@@ -1037,4 +1048,105 @@ TEST("pickup rules: a mod's harvest read by the census before the delayed scan i
 	plants.Saw(0xC3, true);
 	CHECK(!scan(0xC3));
 	CHECK(!plants.StateOf(0xC4).has_value());
+}
+
+// ---- which thing our player took ----------------------------------------------------------------------------------
+
+using GainHeard = PickupRules::Gains::Heard;
+
+TEST("pickup rules: a pick-up whose event names no reference is told from its call, once it is out of the world")
+{
+	PickupRules::Gains gains;
+	gains.Begin(0x1A2B3, SWEETROLL, true);
+	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kInCall);  // 1.7.104: the event of a loose item's pick-up names nothing
+	CHECK(gains.End(true) == 0x1A2B3u);
+	CHECK(!gains.End(true));  // and that is all
+	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kUnnamed);
+}
+
+TEST("pickup rules: a pick-up whose event does name its reference is one take, not two")
+{
+	PickupRules::Gains gains;
+	gains.Begin(0x1A2B3, SWEETROLL, true);
+	CHECK(gains.Gained(SWEETROLL, 0x1A2B3) == GainHeard::kInCall);
+	CHECK(gains.End(true) == 0x1A2B3u);
+}
+
+TEST("pickup rules: a pick-up the engine refused leaves the thing there: nothing told")
+{
+	PickupRules::Gains gains;
+	gains.Begin(0x1A2B3, SWEETROLL, true);
+	CHECK(!gains.End(false));
+	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kUnnamed);
+}
+
+TEST("pickup rules: a trader's own item, out of their chest by the same call, is no take from the world")
+{
+	PickupRules::Gains gains;
+	gains.Begin(0x1A2B3, SWEETROLL, false);
+	CHECK(gains.Gained(SWEETROLL, 0x1A2B3) == GainHeard::kInCall);
+	CHECK(!gains.End(true));
+}
+
+TEST("pickup rules: with no pick-up under way a script's reference is a take by its name, its plain item is none")
+{
+	PickupRules::Gains gains;
+	CHECK(gains.Gained(SWEETROLL, 0x1A2B3) == GainHeard::kNamed);
+	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kUnnamed);
+}
+
+TEST("pickup rules: what a script gives while a pick-up is under way is not that pick-up; one inside another keeps its own")
+{
+	PickupRules::Gains gains;
+	gains.Begin(0x1A2B3, SWEETROLL, true);
+	CHECK(gains.Gained(DAGGER, 0) == GainHeard::kUnnamed);
+	CHECK(gains.Gained(DAGGER, 0x1A2B4) == GainHeard::kNamed);
+	gains.Begin(0x1A2B4, DAGGER, true);
+	CHECK(gains.Gained(DAGGER, 0) == GainHeard::kInCall);
+	CHECK(gains.End(true) == 0x1A2B4u);
+	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kInCall);
+	CHECK(gains.End(true) == 0x1A2B3u);
+}
+
+// ---- two players, one thing ---------------------------------------------------------------------------------------
+
+TEST("server and game: two take one thing at once; the session keeps and tells the first alone, and nothing is taken from either")
+{
+	Fixture    f;
+	const auto ada = f.Join(1, Fixture::MakeHello("Ada"));
+	const auto bo = f.Join(2, Fixture::MakeHello("Bo"));
+	const auto cy = f.Join(3, Fixture::MakeHello("Cy"));
+	REQUIRE(ada);
+	REQUIRE(bo);
+	REQUIRE(cy);
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { 1, 2, 3 }) {
+		(void)f.fake->Take(peer);
+	}
+	f.fake->Deliver(1, Batch({ Taken(0x1A2B3) }));
+	f.fake->Deliver(2, Batch({ Taken(0x1A2B3) }));
+	REQUIRE(f.fake->Settle());
+	const auto told = [&](PeerId a_peer) {
+		std::vector<Pickup> out;
+		for (const auto& batch : Heard(f.fake->Take(a_peer))) {
+			out.insert(out.end(), batch.entries.begin(), batch.entries.end());
+		}
+		return out;
+	};
+	CHECK(told(1).empty());  // first at it
+	CHECK(told(3).size() == 1u);  // a third hears of it once
+	const auto bos = told(2);
+	REQUIRE(bos.size() == 1u);
+	// In Bo's game the reference left the world as Bo took it: deleted, or in no cell.
+	using PickupRules::Facts;
+	using PickupRules::ItemKind;
+	using PickupRules::Verdict;
+	const Facts deleted{ .found = true, .base = SWEETROLL, .item = ItemKind::kPotion, .inCell = true, .deleted = true };
+	const Facts held{ .found = true, .base = SWEETROLL, .item = ItemKind::kPotion };
+	const auto  onDeleted = PickupRules::Receive(bos.front(), deleted, 240.0f).verdict;
+	const auto  onHeld = PickupRules::Receive(bos.front(), held, 240.0f).verdict;
+	CHECK(onDeleted == Verdict::kAlready);
+	CHECK(onHeld == Verdict::kHeld);
+	CHECK(!PickupRules::KeepAfter(onDeleted, Pickup::kTaken, true, std::nullopt));  // nor watched for later
+	CHECK(!PickupRules::KeepAfter(onHeld, Pickup::kTaken, true, std::nullopt));
 }

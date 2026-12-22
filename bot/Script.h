@@ -56,6 +56,7 @@
 //   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone, then run
 //                          again; silent: with no word of it, as for one it had only let go of
 //   drop BASE COUNT        drops that item where it stands, for the others to take
+//   pickup REF BASE        took that loose thing out of its world (kPickups)
 //   takedrops on|off       takes each item another player drops
 //   helpall on|off         helps up each player that says it is down
 //   door HEX open|close    opened or closed that door (kRefState)
@@ -153,6 +154,7 @@ namespace BotScript
 		kDespawn,
 		kRespawn,
 		kDrop,
+		kPickUp,
 		kTakeDrops,
 		kHelpAll,
 		kDoor,
@@ -551,6 +553,11 @@ namespace BotScript
 				return bad("respawn BASE [silent]");
 			}
 			a.on = n == 1;
+		} else if (verb == "pickup") {
+			a.verb = Verb::kPickUp;
+			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
+				return bad("pickup REF BASE");
+			}
 		} else if (verb == "drop") {
 			a.verb = Verb::kDrop;
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count == 0 || a.count > 1000) {

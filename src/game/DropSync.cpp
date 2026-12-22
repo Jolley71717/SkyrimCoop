@@ -1463,8 +1463,19 @@ namespace DropSync
 			logs::info("Drops: the developer channel has our player drop {} x {:08X}", *n, item->GetFormID());
 			// A script's DropObject, which is ours here: the event it makes is our player's drop (devDropping when it is
 			// sent from inside the call, devDrops when later); any other script's stays an ordinary local item.
+			// The one with a reference of its own first (a persistent item's): by its own extra list, which the drop reads the
+			// reference from (+22DA70). Never for more than that list counts, as the menu never does.
+			RE::ExtraDataList* kept = nullptr;
+			for (const auto& [object, stack] : player->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == item; })) {
+				if (const auto lists = stack.second ? stack.second->extraLists : nullptr) {
+					for (const auto list : *lists) {
+						kept = !kept && list && list->HasType(RE::ExtraDataType::kReferenceHandle) && static_cast<std::int64_t>(*n) <= list->GetCount() ? list : kept;
+					}
+				}
+			}
 			devDropping = true;
-			const auto handle = player->DropObject(item, StackOf(item, static_cast<std::uint32_t>(*n)), static_cast<std::int32_t>(*n), nullptr, nullptr);
+			// ... else the one stack of exactly this many, with all it carries (whose it was, a temper).
+			const auto handle = player->DropObject(item, kept ? kept : StackOf(item, static_cast<std::uint32_t>(*n)), static_cast<std::int32_t>(*n), nullptr, nullptr);
 			devDropping = false;
 			const auto ref = handle.get();
 			if (ref) {

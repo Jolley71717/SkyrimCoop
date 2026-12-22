@@ -143,6 +143,7 @@ namespace
 		case V::kDespawn:
 		case V::kRespawn:
 		case V::kDrop:
+		case V::kPickUp:
 		case V::kHelpAll:
 		case V::kDoor:
 		case V::kShoot:
@@ -692,6 +693,9 @@ int main(int argc, char* argv[])
 				std::cout << std::format("spawned {:08X} of {:08X} again{}", id, base, a_action.on ? "" : ", its old one's end not said") << std::endl;
 			}
 			break;
+		case V::kPickUp:
+			Net::Send(peer, Protocol::Encode(Protocol::PickupBatch{ .entries = { { .ref = a_action.ref, .base = a_action.item } } }), true);
+			break;
 		case V::kDrop:
 			{
 				Protocol::DroppedItem drop;
@@ -981,6 +985,13 @@ int main(int argc, char* argv[])
 									Net::Send(peer, Protocol::Encode(Protocol::ClaimDrop{ .dropId = msg->dropId, .op = Protocol::DropClaim::kPlaced }), true);
 								}
 								std::cout << (msg->dropId != 0 ? std::format("drop {} of {:08X} lies", msg->dropId, msg->base) : std::string{ "drop refused" }) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemotePickups:
+						if (const auto msg = Protocol::DecodePickupBatch(data)) {
+							for (const auto& entry : msg->entries) {
+								std::cout << std::format("player {} {} {:08X}", entry.playerId, entry.kind == Protocol::Pickup::kHarvested ? "harvested" : "took", entry.ref) << std::endl;
 							}
 						}
 						break;

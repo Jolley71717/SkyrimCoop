@@ -2,8 +2,10 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "game/ContainerEvent.h"
 #include "game/NpcSync.h"
 #include "game/ObjectRules.h"
+#include "game/Pickups.h"
 #include "game/RemotePlayers.h"
 #include "game/ShotRules.h"
 #include "game/Shots.h"
@@ -224,7 +226,8 @@ namespace LooseObjects
 		};
 		HitSink hitSink;
 
-		// Our player picked something up out of the world: the session keeps no place for it any more.
+		// Something our player got with its reference named (an item that keeps it): the session keeps no place for it any more.
+		// What they pick up from the world comes from the engine's call (Pickups).
 		struct ContainerSink final : RE::BSTEventSink<RE::TESContainerChangedEvent>
 		{
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
@@ -232,14 +235,8 @@ namespace LooseObjects
 				if (!a_event || a_event->oldContainer != 0 || a_event->newContainer != 0x14 || !active.load(std::memory_order_relaxed)) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				const auto ref = a_event->reference.get();
-				if (!ref || FormIds::IsRuntime(ref->GetFormID())) {
-					return RE::BSEventNotifyControl::kContinue;
-				}
-				std::scoped_lock l{ recordLock };
-				if (pickups.size() < MAX_RECORDED) {
-					pickups.push_back(ref->GetFormID());
-					pickupsHeard.fetch_add(1, std::memory_order_relaxed);
+				if (!Pickups::PickingUp(a_event->baseObj)) {  // its call tells of it
+					PickedUp(ContainerEvent::NamedReference(*a_event));
 				}
 				return RE::BSEventNotifyControl::kContinue;
 			}
@@ -1737,6 +1734,18 @@ namespace LooseObjects
 			} else {
 				++it;
 			}
+		}
+	}
+
+	void PickedUp(RE::FormID a_ref)
+	{
+		if (a_ref == 0 || FormIds::IsRuntime(a_ref) || !active.load(std::memory_order_relaxed)) {
+			return;
+		}
+		std::scoped_lock l{ recordLock };
+		if (pickups.size() < MAX_RECORDED) {
+			pickups.push_back(a_ref);
+			pickupsHeard.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
 
