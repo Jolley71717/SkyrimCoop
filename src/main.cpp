@@ -166,6 +166,7 @@ namespace
 	void NewWorld(std::string_view a_how)
 	{
 		logs::info("Load: a new game started ({})", a_how);
+		Session::WorldGone("a new game");
 		PathTo::ForgetWorld("a new game");  // the player let go before the old world goes
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
@@ -206,7 +207,9 @@ namespace
 		if (!inWorld) {
 			const auto ui = RE::UI::GetSingleton();
 			if (everInWorld && !loadingSave && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
-				mainMenuSince = true;
+				if (!std::exchange(mainMenuSince, true)) {
+					Session::WorldGone("back at the main menu");
+				}
 			}
 			return;
 		}
@@ -379,6 +382,9 @@ namespace
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				const bool died = player && player->Is3DLoaded() && player->IsDead();
 				logs::info("Load: about to load \"{}\"{}", MessageText(a_msg), died ? " (our player is dead)" : "");
+				if (!died) {
+					Session::WorldGone("another save is loaded");
+				}
 			}
 			PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
 			Riding::ForgetWorld();

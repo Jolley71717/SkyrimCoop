@@ -88,6 +88,18 @@ Carried from the sister project and unit-tested:
 - Each game has a random identity kept on its PC; a player who drops and returns gets the same player id. It is not a Steam id and says nothing about the person.
 - Up to 8 players by protocol, 4 by default.
 
+**Getting back in.** A joined game that loses the host, or gets no answer as it joins, tries again every 5 seconds for 5 minutes (`src/net/ReconnectRules.h`). What it did for the session is cleared first, as when the player leaves, so a return is the same as a join by hand and nothing is there twice; the server gives the player their old id. It stops for good when:
+
+- the host turns the player away (version, password, full, the same player let in from another game), or closes the session. A goodbye is that only to one who was let in: the server also says it to one slow to say hello, in a long load. Steam's goodbye says the last; over UDP the server's disconnect carries a number, which a host before 0.3.1 does not send: that one is tried until the time is up;
+- the player stops it in the menu, hosts, or joins someone else;
+- the player's world goes: another save, a new game, the main menu. The game's own load after the player's death is not that: the game asks for it from the dead player's own update (+7600F0) with the life state it died with, which only the load itself takes away;
+- the session found there is not the one that was lost (the host stopped and hosts again, maybe with another character). It is left before any of it is taken in, and the player is told;
+- it was let in and lost again within 15 seconds three times in a row: a host before 0.3.1 does not tell two games with one identity (a copied or synced Documents folder) why each takes the other's place.
+
+What the player does between the loss and the return is shared with nobody: quest stages, things taken and containers changed then stay that world's own, and an item dropped then can be there twice. One exception: a container move sent into the dead line, before the loss was noticed, is still in the ledger and is sent again after the return to the same session, unless the server had it.
+
+While our Steam has no connection to its own servers nothing is tried: it waits for that and says so. The lobby the host advertises then is asked for, as its own may be a new one. A lobby the player asked for as the link went is asked for again when it is back, within 2 minutes.
+
 To design when phase 1 is built: what a friend sees while joining, joining in the middle of a fight or a scene, the host leaving, a friend's game crashing, bans.
 
 ## Form ids across load orders
