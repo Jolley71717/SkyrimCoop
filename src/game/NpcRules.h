@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // What each game decides about the NPCs near its player (docs/DESIGN.md, "NPCs"): which to ask to run and which to let
@@ -654,6 +655,30 @@ namespace NpcRules
 	{
 		return (!a_nobody || !a_fresh || a_gone) && !a_keepBody;
 	}
+
+	// Whether a spawn's key is another NPC's now: the engine gives a run-time form id out again. The spawner says the old one
+	// gone and runs one under the key again, or its own word of the NPC's base changed (one it only let go of, deleted since).
+	// The spawner's word alone: another game that runs it reads the base off its own copy. The copy that shows the old one
+	// goes then, a body too, and a new one is placed. One of the same base with no word of the old one's end is not known here.
+	class KeyHolder
+	{
+	public:
+		// It is run (again); a_gone: it was said gone, and its copy still stands here.
+		[[nodiscard]] static constexpr bool Granted(bool a_gone, bool a_placedByUs) { return a_gone && a_placedByUs; }
+
+		// A state of it, from a_runner of a spawn of a_spawner's: true once when it is another NPC than the one before.
+		bool Said(std::uint32_t a_base, std::uint32_t a_runner, std::uint32_t a_spawner)
+		{
+			if (a_spawner == 0 || a_runner != a_spawner || a_base == 0) {
+				return false;
+			}
+			const auto was = std::exchange(base, a_base);
+			return was != 0 && was != a_base;
+		}
+
+	private:
+		std::uint32_t base = 0;  // as its spawner last said
+	};
 
 	// A spawn's copy placed here blocked to activation (a living one is nothing to say to here) has the block lifted once it
 	// lies dead, to be searched. Should it live again (raised in its runner's game, then here: CopyHealth's kRevive), the

@@ -1624,3 +1624,26 @@ TEST("npc rules: a spawn's body placed again after a save stays until it dies, o
 	CHECK(SpawnLeaves(Mode::kSilent, BODY_BACK_WAIT, true));        // the kill never came
 	CHECK(SpawnLeaves(Mode::kSilent, 48ms, false));
 }
+
+TEST("npc rules: a spawn's key run again after its end was said is another NPC's: the copy placed for the old one goes")
+{
+	using NpcRules::KeyHolder;
+	CHECK(KeyHolder::Granted(true, true));
+	CHECK(!KeyHolder::Granted(false, true));  // handed over, or run again after an unload: the same NPC
+	CHECK(!KeyHolder::Granted(true, false));  // our own NPC shows it (a twin), or nothing does: nothing placed to take away
+}
+
+TEST("npc rules: another base said by a spawn's own spawner is another NPC, once; another runner's reading of its copy is not")
+{
+	NpcRules::KeyHolder holder;
+	CHECK(!holder.Said(0x23ABE, 1, 1));
+	CHECK(!holder.Said(0x23ABE, 1, 1));
+	CHECK(!holder.Said(0x133C6, 2, 1));  // player 2 runs it now
+	CHECK(!holder.Said(0x23ABE, 1, 1));  // and player 1 again
+	CHECK(!holder.Said(0, 1, 1));        // a base the reader lacks
+	CHECK(holder.Said(0x133C6, 1, 1));
+	CHECK(!holder.Said(0x133C6, 1, 1));
+	NpcRules::KeyHolder named;
+	CHECK(!named.Said(0x23ABE, 1, 0));  // a load-order NPC: its id is its own for good
+	CHECK(!named.Said(0x133C6, 1, 0));
+}
