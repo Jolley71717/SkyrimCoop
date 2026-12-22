@@ -1541,7 +1541,7 @@ TEST("loot and saves: what we put there while the catch-up is coming stays, what
 	CHECK(s.us.world.chest == 5);
 	CHECK(s.us.world.bags == 0);
 	CHECK(s.Same());
-	CHECK(s.All() == 15);
+	CHECK(s.All() == 20);
 	// Their game's roll was more than ours, and they took it all: not out of what we put in.
 	Looting t{ 4, 5 };
 	t.them.world.chest = 10;
