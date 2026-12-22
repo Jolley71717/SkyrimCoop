@@ -625,7 +625,7 @@ int main(int argc, char* argv[])
 						.x = walker.at.x + 40.0f * std::sin(way),
 						.y = walker.at.y + 40.0f * std::cos(way),
 						.z = walker.at.z + 110.0f,
-						.pitch = -0.15f,
+						.pitch = -a_action.value * std::numbers::pi_v<float> / 180.0f,
 						.heading = way });
 				}
 				Net::Send(peer, Protocol::Encode(shots), true);

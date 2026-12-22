@@ -178,6 +178,9 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	CHECK((rules.actions[2].value == 20.5f && rules.actions[2].way == 0.0f));
 	CHECK(rules.actions[3].on);
 	CHECK(!BotScript::Parse("0 rules on 10 5\n").error.empty());
+	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 1 -5\n").actions.at(0).value == -5.0f);
+	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D\n").actions.at(0).value == 8.6f);
+	CHECK(!BotScript::Parse("0 shoot 3BE11 13985 1397D 1 91\n").error.empty());
 	CHECK(!BotScript::Parse("0 rules on 90 6\n").error.empty());
 	CHECK(!BotScript::Parse("0 blows -1 0\n").error.empty());
 	const auto p = BotScript::Parse("0 healplayer 0 12FD2 75\n1 healplayer 2 4D3F2 10 1\n2 clock 3C 81A\n3 clock 3C C8220 6.5\n4 askweather 3C 81A\n5 askweather 3C 81A once\n6 endweather\n");

@@ -52,7 +52,7 @@
 //   takedrops on|off       takes each item another player drops
 //   helpall on|off         helps up each player that says it is down
 //   door HEX open|close    opened or closed that door (kRefState)
-//   shoot PROJECTILE WEAPON AMMO [N]   looses N arrows (1) the way it faces (kShots)
+//   shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]]   looses N arrows (1) the way it faces, 8.6 degrees up unless said (kShots)
 //   swing                  swings its weapon (the graph event attackStart)
 //   use HEX [ITEM:COUNT ...]   uses that mechanism (kActivate), lending those items as a player who holds them does
 //   trap HEX BASE KIND PHASE   says what became of a trap or a claw door's puzzle (kTraps): KIND tripwire, hinge, rockfall,
@@ -184,7 +184,7 @@ namespace BotScript
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
-		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size; blows: the right hand's
+		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size; blows: the right hand's; shoot: degrees up
 		float              way = 0;     // act, react: a stagger's way, a share of a turn; blows: the left hand's
 		std::string        event;       // act, react: the graph event
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
@@ -531,9 +531,11 @@ namespace BotScript
 			a.on = a_words[2] == "open";
 		} else if (verb == "shoot") {
 			a.verb = Verb::kShoot;
-			if ((n != 3 && n != 4) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Hex(a_words[3], a.ammo) ||
-				(n == 4 && (!Replay::detail::Number(a_words[4], a.count) || a.count == 0 || a.count > 16))) {
-				return bad("shoot PROJECTILE WEAPON AMMO [N] (1 to 16)");
+			a.value = 8.6f;
+			if (n < 3 || n > 5 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Hex(a_words[3], a.ammo) ||
+				(n >= 4 && (!Replay::detail::Number(a_words[4], a.count) || a.count == 0 || a.count > 16)) ||
+				(n == 5 && (!Float(a_words[5], a.value) || !(a.value >= -90.0f && a.value <= 90.0f)))) {
+				return bad("shoot PROJECTILE WEAPON AMMO [N [DEGREES UP]] (1 to 16, -90 to 90)");
 			}
 		} else if (verb == "healplayer") {
 			a.verb = Verb::kHealPlayer;
