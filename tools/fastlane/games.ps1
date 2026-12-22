@@ -10,6 +10,8 @@
 #   [-Console]                     the test plugin takes console lines from outside, also in a game without the mod
 #                                  (twin/twin.cpp: SkyrimCoopTwin.do and .state). Skyrim SE never runs its ini's
 #                                  sStartingConsoleCommand.
+#   [-Plain]                       without the user's mods: none of their plugin files, no loose files, by the game's own
+#                                  home only. SKSE's plugins stay: SKSE reads those from the game's folder
 #   [-NoMod] [-NoTwin]             without the mod, without the test plugin: whose fault something is. A game without the
 #                                  mod has no dev channel: stop closes its window, which sets the flag qqq sets (+65F270)
 #   [-Sound] [-NoAudio]            heard; or the game's sound switched off (bEnableAudio=0). Neither: on at volume 0, as a
@@ -45,6 +47,7 @@ param(
 	[string]$Dll = '',
 	[switch]$Console,
 	[switch]$NoMod,
+	[switch]$Plain,
 	[switch]$NoTwin,
 	[int]$QuitSeconds = 60,
 	[int]$ParentId = 0,
@@ -186,6 +189,7 @@ function Start-Game([int]$n) {
 	$text = Set-Key $text 'General' 'bAlwaysActive' '1'
 	$text = Set-Key $text 'Interface' 'bShowTutorials' '0'  # no box over a game nobody watches; the mod does it only with its dev channel on
 	$text = Set-Key $text 'Audio' 'bEnableAudio' $(if ($NoAudio) { '0' } else { '1' })
+	if ($Plain) { $text = Set-Key $text 'Archive' 'bInvalidateOlderFiles' '0' }  # the engine looks at loose files only when this is on (+65E02E)
 	[IO.File]::WriteAllText((Join-Path $games 'Skyrim.ini'), $text, $latin)
 	$prefs = [IO.File]::ReadAllText((Join-Path $userGames 'SkyrimPrefs.ini'), $latin)
 	foreach ($kv in @('bFull Screen', '0'), @('bBorderless', '0'), @('iSize W', "$Width"), @('iSize H', "$Height"), @('iVSyncPresentInterval', '1'), @('iLocation X', "$(($n - 1) * ($Width + 20))"), @('iLocation Y', '40')) {
@@ -197,6 +201,8 @@ function Start-Game([int]$n) {
 	foreach ($f in 'Plugins.txt', 'loadorder.txt', 'ContentCatalog.txt') {
 		if (Test-Path -LiteralPath (Join-Path $userLocal $f)) { Copy-Item -LiteralPath (Join-Path $userLocal $f) -Destination (Join-Path $local $f) -Force }
 	}
+	$mods = Join-Path $local 'Plugins.txt'
+	if ($Plain -and (Test-Path -LiteralPath $mods)) { [IO.File]::WriteAllLines($mods, [string[]]@([IO.File]::ReadAllLines($mods) -replace '^\*', '')) }
 
 	$twinDll = Build-Twin
 	if (-not $ours.Count) { $left = Restore-All; if ($left) { Write-Host "left over from an earlier start and not put back: $left"; return 2 } }  # one that was cut off

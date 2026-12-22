@@ -47,7 +47,7 @@ $docs = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Skyrim
 $shell = (Get-Process -Id $PID).Path
 $common = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $script)
 $tail = @('-Root', $root, '-Game', $game, '-ExeName', $exe, '-BasePort', '17790')
-$failed = 0
+$failed = 0; $listHash = (Get-FileHash (Join-Path $env:LOCALAPPDATA 'Skyrim Special Edition\Plugins.txt')).Hash
 function Check([string]$what, [bool]$ok, [string]$why = '') { if ($ok) { Write-Host "ok    $what" } else { $script:failed++; Write-Host "FAIL  $what $why" -ForegroundColor Red } }
 function Games([string[]]$a) { $out = & $shell @common @a @tail 2>&1 | Out-String; $script:code = $LASTEXITCODE; return $out.Trim() }
 function As-It-Was([string]$when, [int]$seconds = 0) {
@@ -104,10 +104,14 @@ try {
 
 	# started without the mod, and without the test plugin
 	$env:FAKE_MODE = 'hang'
-	$said = Games 'start', '1', '-NoMod', '-NoTwin', '-WaitSeconds', '4'
+	$said = Games 'start', '1', '-NoMod', '-NoTwin', '-Plain', '-WaitSeconds', '4'
 	Check 'without the mod: it is out, no test plugin is in' (-not (Test-Path $dll) -and -not (Test-Path $twin) -and $said -match 'no window yet') $said
 	$said = Games 'stop', '1', '-QuitSeconds', '2'
 	$mine = Join-Path $root '1\Documents\My Games\Skyrim Special Edition'
+	$list = Join-Path $root '1\AppData\Local\Skyrim Special Edition\Plugins.txt'; $theirs = Join-Path $env:LOCALAPPDATA 'Skyrim Special Edition\Plugins.txt'
+	$named = @(Get-Content $theirs | Where-Object { $_ -match '^\*' })  # none on: nothing to switch off here, and the check says so by failing
+	Check '... with -Plain no mod is on, and loose files are off' ($named.Count -gt 0 -and @(Get-Content $list | Where-Object { $_ -match '^\*' }).Count -eq 0 -and (Get-Content (Join-Path $mine 'Skyrim.ini')) -contains 'bInvalidateOlderFiles=0') "on for the user: $($named.Count)"
+	Check '... and the user''s own list is untouched' ((Get-FileHash $theirs).Hash -eq $listHash)
 	Check '... its sound is on at volume 0' ((Get-Content (Join-Path $mine 'Skyrim.ini')) -contains 'bEnableAudio=1' -and @(Get-Content (Join-Path $mine 'SkyrimPrefs.ini') | Where-Object { $_ -match '^fAudioMasterVolume=' }) -join ',' -eq 'fAudioMasterVolume=0.0000')
 	Check '... one that hangs: its stacks are written, then it is ended' ($code -eq 1 -and @(Get-ChildItem (Join-Path $root '1') -Filter 'stacks-*.txt' | Where-Object { (Get-Content $_.FullName -Raw) -match 'thread \d+' }).Count -eq 1 -and -not (Get-Process $exe -ErrorAction SilentlyContinue)) $said
 	As-It-Was '... after it' 20
