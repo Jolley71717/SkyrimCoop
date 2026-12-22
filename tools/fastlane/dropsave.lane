@@ -23,6 +23,7 @@ dev drops ref $OWN
 expect reply 'inworld=1' -- it is in the world first (engine reference)
 dev pickups near 400
 expect reply 'ref=$OWN base=0005ACE4 [^|]*runtime=1' -- and the listing the checks below read shows a dropped item
+bot stays --radius 900 --seconds 600 -- a friend who drops and takes nothing: the session lives on when our player leaves it
 wait 9
 dev drops ref $OWN
 expect reply 'inworld=0' -- the session's copy stands for the item now, as before a friend takes it
@@ -70,7 +71,7 @@ expect reply '^(?!.*base=0005ACE4.*base=0005ACE4).*base=0005ACE4' -- still there
 
 step again
 need game
-dev session join 127.0.0.1:$PORT -- the same session, which still runs
+dev session join 127.0.0.1:$PORT -- the same session, which still runs: the friend is in it
 wait until game 'Drops: told the session what this world holds of its drops \(0 of ours out' 30 -- it is told that none of ours is out
 wait 4
 dev drops list
@@ -83,6 +84,7 @@ dev drops count 5ACE4
 expect reply 'count=7$' -- all seven are in the bag (engine inventory)
 dev pickups near 400
 expect reply '^near=[0-9]+(?!.*base=0005ACE4)' -- and none is left on the floor
+stop bot:stays
 
 step left
 need game
@@ -281,6 +283,8 @@ dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
 set LOOT 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
+dev pickups near 400
+expect reply 'ref=$LOOT base=0005ACE5 [^|]*crime=1 ' -- stolen, as the game's own drop has it
 dev drops ref $LOOT
 expect reply 'inworld=1' -- it is in the world first (engine reference)
 wait 9
@@ -295,7 +299,11 @@ expect reply 'count=2$'
 set AGAIN 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
 dev pickups near 400
 expect reply 'ref=$AGAIN base=0005ACE5 [^|]*crime=1 ' -- stolen in the bag too, taken as a copy
+dev drops ref $AGAIN
+expect reply 'inworld=1'
 wait 9
+dev drops ref $AGAIN
+expect reply 'inworld=0' -- it is out in the session when the save is made
 expect engine 14 healthShare == 1.000 20
 dev console save SkyrimCoopLaneG
 wait until game 'Save: saving .SkyrimCoopLaneG' 10
@@ -307,4 +315,23 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
 dev pickups near 400
-expect reply 'base=0005ACE5 [^|]*crime=1 ' -- back where it lay, and stolen still
+expect reply '^(?!.*base=0005ACE5.*base=0005ACE5).*base=0005ACE5 [^|]*crime=1 ' -- back where it lay, once, and stolen still
+dev console player.removeallitems -- set-up
+dev drops back 5ACE4 3 35D44 -- as a loaded save gives our player an item whose place is no more, one they had stolen
+expect reply '^given'
+wait 1
+dev drops count 5ACE4
+expect reply 'count=3$' -- in the bag (engine inventory)
+set BAG 'drops drop 5ACE4 3' 'ref=([0-9A-F]{8})'
+wait 1
+dev pickups near 400
+expect reply 'ref=$BAG base=0005ACE4 [^|]*crime=1 ' -- stolen still
+dev drops back 5AD93 3 0 -- and one that was their own
+expect reply '^given'
+wait 1
+dev drops count 5AD93
+expect reply 'count=3$'
+set CLEAN 'drops drop 5AD93 3' 'ref=([0-9A-F]{8})'
+wait 1
+dev pickups near 400
+expect reply 'ref=$CLEAN base=0005AD93 [^|]*crime=0 ' -- is so still

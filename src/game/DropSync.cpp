@@ -404,12 +404,16 @@ namespace DropSync
 			a_ref->AddChange(RE::TESObjectREFR::ChangeFlags::kOwnershipExtra);
 		}
 
-		// Places a reference of the item: at its own spot (a_atSpot) or at our player's feet. Null when it can't be.
-		RE::TESObjectREFR* PlaceItem(const DroppedItem& a_item, bool a_atSpot)
+		// Places a reference of the item: at its own spot (a_atSpot) or at our player's feet. Null when it can't be. a_back: our
+		// own item going back into our world, which is better our player's than lost when whom it was stolen from is gone.
+		RE::TESObjectREFR* PlaceItem(const DroppedItem& a_item, bool a_atSpot, bool a_back = false)
 		{
 			const auto player = Player();
 			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
-			const auto owner = OwnerForm(a_item);
+			auto       owner = OwnerForm(a_item);
+			if (!owner && a_back && player) {
+				owner = player->GetActorBase();
+			}
 			if (!player || !base || !owner) {
 				return nullptr;
 			}
@@ -620,7 +624,7 @@ namespace DropSync
 				} else {
 					float      distance = 0;
 					const bool nearby = SameSpace(back.item, distance) && distance <= DropRules::PLACE_WITHIN;
-					if (!PlaceItem(back.item, nearby)) {
+					if (!PlaceItem(back.item, nearby, true)) {
 						logs::warn("Drops: an item of ours ({:08X} x {}) could not be given back to our world after the session (this game lacks it)", back.item.base,
 							back.item.count);
 						continue;
@@ -785,7 +789,15 @@ namespace DropSync
 				}
 				DropRules::ItemFacts facts;
 				auto                 item = Describe(ref, facts);
-				std::uint64_t        nonce = 0;
+				facts.named = true;
+				facts.created = FormIds::IsRuntime(it->ref);
+				// Judged again as it is now: something may have changed it since it fell (its owner, a quest).
+				if (const auto why = DropRules::Judge(facts); why != DropRules::Givable::kYes) {
+					++counts.judged[static_cast<std::size_t>(why)];
+					it = pending.erase(it);
+					continue;
+				}
+				std::uint64_t nonce = 0;
 				while (nonce == 0 || reported.Contains(nonce)) {
 					nonce = nonces();
 				}
@@ -1655,6 +1667,22 @@ namespace DropSync
 			return ref ? std::format("dropped ref={:08X}", ref->GetFormID()) : "dropped ref=none";
 		}
 
+		// What a loaded save does with an item whose place is no more.
+		std::string BackCommand(const std::vector<std::string_view>& a_words)
+		{
+			const auto  itemId = a_words.size() == 4 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
+			const auto  n = a_words.size() == 4 ? DevLine::Number(a_words[2]) : std::nullopt;
+			const auto  from = a_words.size() == 4 ? FormsCommand::ParseHex(a_words[3]) : std::nullopt;
+			DroppedItem item;
+			if (!itemId || !n || *n == 0 || *n > Protocol::MAX_DROP_COUNT || !from || !LocalPlayer::InWorld()) {
+				return "error: usage: drops back <item hex> <count> <stolen from hex, or 0>, in the world";
+			}
+			item.base = *itemId;
+			item.count = static_cast<std::uint32_t>(*n);
+			item.poison = *from;  // Protocol::StolenFrom
+			return GiveToPlayer(item) ? "given" : "error: this game lacks it";
+		}
+
 		std::string TakeCommand(const std::vector<std::string_view>& a_words)
 		{
 			const auto id = a_words.size() == 2 ? DevLine::Number(a_words[1]) : std::nullopt;
@@ -1802,6 +1830,9 @@ namespace DropSync
 		if (words[0] == "drop") {
 			return DropCommand(words);
 		}
+		if (words[0] == "back") {
+			return BackCommand(words);
+		}
 		if (words[0] == "take") {
 			return TakeCommand(words);
 		}
@@ -1811,6 +1842,6 @@ namespace DropSync
 		if (words[0] == "ref") {
 			return RefCommand(words);
 		}
-		return "error: usage: drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
+		return "error: usage: drops [list | drop <item hex> <n> | back <item hex> <n> <from hex> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
 	}
 }
