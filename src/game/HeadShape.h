@@ -36,6 +36,10 @@ namespace HeadShape
 	// Before a load: the copies are gone.
 	void Forget();
 
+	// Developer channel, set-up of a test: our own player's face made larger or smaller by a share, as a sculpt would. How many
+	// parts of the head.
+	std::size_t TryOnOurs(float a_share);
+
 	// Developer channel `modlooks`.
 	[[nodiscard]] std::string Describe();
 	// How a head differs from a shape: its parts with the points they should have, of those both have.

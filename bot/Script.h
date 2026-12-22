@@ -23,7 +23,7 @@
 //   race HEX               it is of that race from now on (a vampire's, a werewolf's), and says so as a game does: its
 //                          looks, and a plain face for that race (its preset's head parts, no tints, a body of A7867A)
 //   mirror                 with --mirror: looks from now on as the player it mirrors does now
-//   wear HEX... | none     its clothes from now on are those items (its looks said again)
+//   wear HEX... | none | theirs     its clothes from now on are those items (its looks said again)
 //   sneak on|off           sneaking          (PlayerState kSneaking)
 //   sprint on|off          sprinting         (kSprinting)
 //   draw on|off            weapon drawn      (kWeaponDrawn)
@@ -386,13 +386,14 @@ namespace BotScript
 		} else if (verb == "wear") {
 			a.verb = Verb::kWear;
 			bool read = n >= 1;
-			for (std::size_t i = 1; read && !(n == 1 && a_words[1] == "none") && i <= n; ++i) {
+			a.on = n == 1 && a_words[1] == "theirs";
+			for (std::size_t i = 1; read && !a.on && !(n == 1 && a_words[1] == "none") && i <= n; ++i) {
 				Protocol::LentItem item{ .count = 1 };
 				read = Hex(a_words[i], item.base);
 				a.lent.push_back(item);
 			}
 			if (!read) {
-				return bad("wear HEX... | none");
+				return bad("wear HEX... | none | theirs");
 			}
 		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
 			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : Verb::kDraw;

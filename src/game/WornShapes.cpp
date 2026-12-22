@@ -442,6 +442,32 @@ namespace WornShapes
 		Drop();
 	}
 
+	std::size_t TryOnOurs(float a_share)
+	{
+		const auto  player = RE::PlayerCharacter::GetSingleton();
+		std::size_t on = 0;
+		bool        sliders = false;
+		for (const auto& part : PartsOf(*player)) {
+			auto points = BodyShapes::PointsOf(part.vertices);
+			for (auto& [x, y, z] : points) {
+				x *= 1.0f + a_share;
+				y *= 1.0f + a_share;
+			}
+			if (part.unshaped) {
+				BodyShapes::Reshape(part.vertices, TrianglesOf(*part.partition), points);
+				sliders = true;
+				++on;
+			} else {
+				on += GiveOwn(part, points) ? 1 : 0;
+			}
+		}
+		if (sliders) {
+			RaceMenu::Reshape(player);
+		}
+		ours.clear();  // looked at anew
+		return on;
+	}
+
 	std::string Describe()
 	{
 		Drop();

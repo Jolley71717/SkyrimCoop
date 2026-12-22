@@ -3,7 +3,9 @@
 #include "ModLooks.h"
 
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // RaceMenu, when a game has it (docs/DESIGN.md, "Players": "Looks from mods"): what it keeps of our player's looks beyond
@@ -61,7 +63,7 @@ namespace RaceMenu
 	// again, since a piece may come on later than its dyes. True: a piece's dyes changed, which only a body built again shows.
 	bool ShowDyes(RE::Actor* a_actor, const std::vector<ModLooks::Dye>& a_dyes);
 
-	// The bodies and clothes of a stand-in made with its sliders again, from what RaceMenu keeps of them unshaped (WornShapes
+	// The bodies and clothes of an actor made with its sliders again, from what RaceMenu keeps of them unshaped (WornShapes
 	// changed that).
 	void Reshape(RE::Actor* a_actor);
 
@@ -74,6 +76,9 @@ namespace RaceMenu
 
 	// A load: RaceMenu drops all it holds, and the stand-ins go with the world.
 	void ForgetAll();
+
+	// Developer channel, set-up of a test: one thing set on our own player as RaceMenu's menu or a mod would (LooksTry.h).
+	[[nodiscard]] std::string TryOnOurs(std::span<const std::string_view> a_words);
 
 	// The developer channel's line: what answered, our sliders, how many stand-ins have theirs.
 	[[nodiscard]] std::string Describe();

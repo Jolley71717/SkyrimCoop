@@ -129,6 +129,7 @@ namespace HeadShape
 		}
 
 		// a_shape's points of that part on it. False: the shape has none for it, or for another mesh.
+		bool PutPoints(const Part& a_part, const Points& a_points);
 		bool Put(const Part& a_part, const Shape& a_shape)
 		{
 			const auto found = std::ranges::find(a_shape, a_part.name, &ModLooks::HeadPart::name);
@@ -140,18 +141,23 @@ namespace HeadShape
 				++otherMesh;
 				return false;
 			}
+			return PutPoints(a_part, *points);
+		}
+
+		bool PutPoints(const Part& a_part, const Points& a_points)
+		{
 			const auto kept = OwnKept(a_part);
 			if (!kept) {
 				return false;
 			}
 			// engine-direct: the engine has no function that sets these points; its own sliders write them so too, +437520
-			std::memcpy(kept->vertexData, points->data(), points->size() * sizeof(ModLooks::Point));
+			std::memcpy(kept->vertexData, a_points.data(), a_points.size() * sizeof(ModLooks::Point));
 			// On the drawn mesh too, as the game does once a head is built (+43D080): its next update may be a while off.
 			auto&                      data = a_part.drawn->GetDynamicTrishapeRuntimeData();
 			const RE::BSSpinLockGuard l{ data.lock };
 			const auto                 bytes = static_cast<std::uint8_t*>(data.dynamicData);
-			for (std::size_t i = 0; i < points->size(); ++i) {
-				std::memcpy(bytes + i * DRAWN_POINT, &(*points)[i], sizeof(ModLooks::Point));
+			for (std::size_t i = 0; i < a_points.size(); ++i) {
+				std::memcpy(bytes + i * DRAWN_POINT, &a_points[i], sizeof(ModLooks::Point));
 			}
 			++shaped;
 			return true;
@@ -231,6 +237,23 @@ namespace HeadShape
 	void Forget()
 	{
 		copies.Clear();
+	}
+
+	std::size_t TryOnOurs(float a_share)
+	{
+		const auto  head = Face::HeadNode(RE::PlayerCharacter::GetSingleton());
+		std::size_t on = 0;
+		for (const auto& part : head ? PartsOf(head) : std::vector<Part>{}) {
+			auto points = KeptOf(part);
+			for (auto& [x, y, z] : points) {
+				x *= 1.0f + a_share;  // to the sides alone: nothing leaves the neck
+			}
+			on += PutPoints(part, points) ? 1 : 0;
+		}
+		if (on > 0) {
+			AskExpression(head);
+		}
+		return on;
 	}
 
 	std::string Describe()

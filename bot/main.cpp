@@ -9,6 +9,9 @@
 //                 [--mirror 1]      (the first other player's body and face sent back as its own, whenever they change: their
 //                                    game then shows them themselves. It joins with no looks, so no stand-in, till it has them)
 //                 [--mirror once]   (their body and face as they are when it first hears them, kept; the verb mirror takes them anew)
+//                                    What looks mods add to them (ModLooks.h) is sent back with it. A shape another game asks
+//                                    the bot for is asked of the player it mirrors and passed on: the bot has no meshes.
+//                                    --mirror-mods 0: not sent back till the verb mirror
 //                 [--mirror-player ID]  (that player, not the first other one heard: with several friends in the session)
 //                 [--seconds N]     (leaves after N seconds; without it, runs until killed or a script's quit)
 //
@@ -45,6 +48,7 @@
 // Exit codes: 0 ok, 1 no network, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
 // before --seconds ran out, 6 an action of the script was refused (a getup with nothing to get up from).
 
+#include "ModLooks.h"
 #include "Motion.h"
 #include "Net.h"
 #include "Protocol.h"
@@ -174,11 +178,17 @@ int main(int argc, char* argv[])
 	std::uint32_t race = 0x00013746;  // a Nord
 	bool          faceSaid = false;   // it says a face for its race too: only one given a race does
 	bool          mirror = false;     // it looks as another player does (--mirror 1, once)
+	bool          mirrorMods = true;  // --mirror-mods 0: what looks mods add is heard and not sent back
 	bool          mirrorOnce = false; // as they were when first heard, till the verb mirror
 	std::uint32_t mirrored = 0;       // that player's id (0: the first other one heard)
 	std::optional<Protocol::PlayerLooks> heardLooks;  // theirs now
 	std::optional<Protocol::PlayerFace>  heardFace;
 	std::optional<std::vector<std::uint32_t>> worn;   // wear: what it has on instead of what it came in
+	bool                                      wearsTheirs = false;  // wear theirs: what the player it mirrors wears
+	std::map<ModLooks::Kind, ModLooks::Shared>     heardMods;       // what looks mods add to them, by its kind, whole
+	std::map<std::pair<std::uint32_t, ModLooks::Kind>, ModLooks::Assembler> modsIn;  // as it comes, by whom from
+	ModLooks::Outbox                          modsOut;
+	std::map<std::uint64_t, std::set<std::uint32_t>> shapeAsked;  // a shape's fingerprint: who asked the bot for it
 	std::optional<Protocol::PlayerLooks> mirrorLooks;
 	std::optional<Protocol::PlayerFace>  mirrorFace;
 	std::uint32_t cell = 0;
@@ -218,6 +228,9 @@ int main(int argc, char* argv[])
 			mirror = value == "1" || value == "once";
 			mirrorOnce = value == "once";
 			ok = mirror || value == "0";
+		} else if (key == "--mirror-mods") {
+			ok = value == "0" || value == "1";
+			mirrorMods = value == "1";
 		} else if (key == "--mirror-player") {
 			ok = ParseNumber(value, mirrored) && mirrored != 0;
 		} else if (key == "--cell") {
@@ -324,6 +337,7 @@ int main(int argc, char* argv[])
 	const auto    started = Clock::now();
 	auto          nextState = started;
 	auto          nextBeat = started;
+	auto          nextMod = started;
 	auto          nextTalk = started;
 	auto          lastStep = started;
 	bool          welcomed = false;
@@ -428,7 +442,9 @@ int main(int argc, char* argv[])
 			looks.weight = mirrorLooks->weight;
 			looks.worn = { 0x00012E49, 0x00012E4B };  // no helmet: the face is what is looked at
 		}
-		if (worn) {
+		if (wearsTheirs && heardLooks) {
+			looks.worn = heardLooks->worn;
+		} else if (worn) {
 			looks.worn.assign(worn->begin(), worn->end());
 		}
 		Net::Send(peer, Protocol::Encode(looks), true);
@@ -455,6 +471,36 @@ int main(int argc, char* argv[])
 		mirrorLooks = heardLooks;
 		mirrorFace = heardFace;
 		sendLooks();
+	};
+
+	// A whole run of what looks mods add, from another player's game: the mirrored one's is the bot's own from now on; what
+	// is about shapes goes between who asks and who has them.
+	const auto heardMod = [&](std::uint32_t a_from, ModLooks::Kind a_kind, ModLooks::Bytes&& a_bytes) {
+		auto bytes = std::make_shared<const ModLooks::Bytes>(std::move(a_bytes));
+		if (a_kind == ModLooks::Kind::kShapeWanted) {
+			if (const auto wanted = BodyShapes::DecodeWanted(*bytes); wanted && mirrored != 0) {
+				shapeAsked[wanted->shape].insert(a_from);
+				modsOut.Put(mirrored, a_kind, bytes);
+			}
+			return;
+		}
+		if (a_kind == ModLooks::Kind::kShapePlaces) {
+			if (const auto places = BodyShapes::DecodePlaces(*bytes)) {
+				for (const auto to : std::exchange(shapeAsked[places->shape], {})) {
+					modsOut.Put(to, a_kind, bytes);
+				}
+				std::cout << "passes on the places of " << places->points.size() << " points" << std::endl;
+			}
+			return;
+		}
+		if (a_from != mirrored) {
+			return;
+		}
+		const bool first = heardMods.insert_or_assign(a_kind, bytes).second;
+		if (mirrorMods && (first || !mirrorOnce)) {
+			modsOut.Put(0, a_kind, bytes);
+			std::cout << "mirrors mod looks " << static_cast<int>(a_kind) << ": " << bytes->size() << " bytes" << std::endl;
+		}
 	};
 
 	// One action, now. False: not yet (it needs the session, and the bot is not in it).
@@ -508,8 +554,13 @@ int main(int argc, char* argv[])
 			mirrorLooks = heardLooks;
 			mirrorFace = heardFace;
 			sendLooks();
+			for (const auto& [kind, bytes] : heardMods) {
+				mirrorMods = true;
+				modsOut.Put(0, kind, bytes);
+			}
 			break;
 		case V::kWear:
+			wearsTheirs = a_action.on;
 			worn.emplace();
 			for (const auto& item : a_action.lent) {
 				worn->push_back(item.base);
@@ -845,6 +896,12 @@ int main(int argc, char* argv[])
 							}
 							std::cout << "welcomed as player " << msg->playerId << (msg->hostId ? " (a host is in the session)" : "") << std::endl;
 							sendLooks();
+							modsOut.Clear();
+							for (const auto& [kind, bytes] : heardMods) {
+								if (mirrorMods) {
+									modsOut.Put(0, kind, bytes);  // back in: the server keeps nothing of who left
+								}
+							}
 						}
 						break;
 					case Protocol::MessageType::kReject:
@@ -878,6 +935,13 @@ int main(int argc, char* argv[])
 							mirrored = msg->playerId;
 							heardFace = msg->face;
 							heardMirrored();
+						}
+						break;
+					case Protocol::MessageType::kModLook:
+						if (const auto part = mirror ? Protocol::DecodeModLookPart(data) : std::nullopt) {
+							if (auto whole = modsIn[{ part->player, part->kind }].Add(*part)) {
+								heardMod(part->player, part->kind, std::move(*whole));
+							}
 						}
 						break;
 					case Protocol::MessageType::kRemoteState:
@@ -1214,6 +1278,13 @@ int main(int argc, char* argv[])
 			clock->gameHour = std::fmod(total, 24.0f);
 			clock->daysPassed = 1.0f + total / 24.0f;
 			Net::Send(peer, Protocol::Encode(*clock), true);
+		}
+		// as a game does: 32 parts a second (Session.cpp), here one each 30 ms
+		if (now >= nextMod && welcomed) {
+			if (const auto part = modsOut.Next()) {
+				nextMod = now + std::chrono::milliseconds(30);
+				Net::Send(peer, Protocol::Encode(*part), true);
+			}
 		}
 		if (now >= nextBeat) {
 			nextBeat = now + std::chrono::seconds(1);

@@ -20,6 +20,7 @@
 #include "game/FriendMarkers.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
+#include "game/LooksTry.h"
 #include "game/LooseObjects.h"
 #include "game/GameThread.h"
 #include "game/HelpBoxes.h"
@@ -297,9 +298,12 @@ namespace DevCommands
 			return Face::Describe(Session::SessionFaceHash) + " | " + RemotePlayers::Faces(Session::SessionFaceHash);
 		}
 
-		// modlooks: what looks mods keep of our player and of each stand-in here (RaceMenu::Describe).
-		std::string ModLooksCommand(std::string_view)
+		// modlooks: what looks mods keep of our player and of each stand-in here (RaceMenu::Describe); with words, LooksTry's.
+		std::string ModLooksCommand(std::string_view a_args)
 		{
+			if (const auto words = DevLine::Words(a_args); !words.empty()) {
+				return LooksTry::Command(words);
+			}
 			return RaceMenu::Describe() + " | " + HeadShape::Describe() + RemotePlayers::DescribeHeads() + " | " + WornShapes::Describe();
 		}
 

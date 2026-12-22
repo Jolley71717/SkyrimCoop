@@ -44,6 +44,10 @@ namespace WornShapes
 	void Gone(RE::Actor* a_standIn);
 	void Forget();
 
+	// Developer channel, set-up of a test: every mesh our own player wears made wider or slimmer by a share, as if its files had
+	// been made with BodySlide. How many. The one thing here that touches our own player's meshes: copies of them, as a friend's.
+	std::size_t TryOnOurs(float a_share);
+
 	// The developer channel's line: how many meshes were made for stand-ins and how many of those are still there.
 	[[nodiscard]] std::string Describe();
 }

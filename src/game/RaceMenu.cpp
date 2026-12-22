@@ -3,6 +3,7 @@
 #include "game/FaceRules.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <map>
@@ -919,7 +920,7 @@ namespace RaceMenu
 
 	void Reshape(RE::Actor* a_actor)
 	{
-		if (body && a_actor && !a_actor->IsPlayerRef()) {
+		if (body && a_actor) {
 			body->Rebuild(a_actor, false);
 		}
 	}
@@ -1019,6 +1020,110 @@ namespace RaceMenu
 	{
 		given.clear();
 		saving = false;
+	}
+
+	std::string TryOnOurs(std::span<const std::string_view> a_words)
+	{
+		constexpr auto MAKER = "SkyrimCoopTry";
+		const auto     player = RE::PlayerCharacter::GetSingleton();
+		const bool     female = Female(player);
+		const auto     what = a_words.front();
+		const auto     count = a_words.size();
+		const auto     word = [&](std::size_t a_at) { return std::string{ a_words[a_at] }; };
+		bool           read = true;
+		const auto     whole = [&]<class T>(std::size_t a_at, T a_into, int a_base) {
+			const auto text = a_words[a_at];
+			const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), a_into, a_base);
+			read = read && error == std::errc{} && end == text.data() + text.size();
+			return a_into;
+		};
+		const auto real = [&](std::size_t a_at) {
+			float      value = 0.0f;
+			const auto text = a_words[a_at];
+			const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+			read = read && error == std::errc{} && end == text.data() + text.size() && std::isfinite(value);
+			return value;
+		};
+		if (what == "slider" && count == 3 && body) {
+			const auto value = real(2);
+			if (read) {
+				body->Set(player, word(1).c_str(), MAKER, value);
+				body->Rebuild(player, false);
+				return std::format("slider={} value={:.3f}", a_words[1], body->Value(player, word(1).c_str()));
+			}
+		} else if (what == "overlay" && count == 6 && overlays) {
+			const auto place = whole(1, std::uint8_t{}, 10);
+			const auto slot = whole(2, std::uint32_t{}, 10);
+			const auto tint = whole(4, std::uint32_t{}, 16);
+			const auto alpha = real(5);
+			if (read && place < ModLooks::OVERLAY_PLACES && slot < overlays->Count(0, place)) {
+				const auto path = word(3);
+				if (!HasTexture(path)) {
+					return "error: no such texture";
+				}
+				const auto node = NodeOf(place, false, slot);
+				const auto put = [&](Key a_key, std::uint8_t a_index, Put a_value) { overrides->AddOnNode(player, female, node.c_str(), a_key, a_index, a_value); };
+				put(kTexture, 0, Put{ path });
+				put(kTint, ANY, Put{ tint });
+				put(kAlpha, ANY, Put{ alpha });
+				put(kGlow, ANY, Put{ tint });
+				put(kGlowStrength, ANY, Put{ 0.5f });
+				overlays->Add(player, true);
+				overrides->ApplyNodes(player, false);
+				return std::format("overlay={}", node);
+			}
+		} else if (what == "skin" && count == 4 && overrides) {
+			const auto slots = whole(1, std::uint32_t{}, 16);
+			const auto path = word(2);
+			const auto tint = a_words[3] == "-" ? 0u : whole(3, std::uint32_t{}, 16);
+			if (read && slots != 0) {
+				if (path != "-") {
+					if (!HasTexture(path)) {
+						return "error: no such texture";
+					}
+					Put value{ path };
+					overrides->AddOnSkin(player, female, false, slots, kTexture, 0, value);
+				}
+				if (a_words[3] != "-") {
+					Put value{ tint };
+					overrides->AddOnSkin(player, female, false, slots, kTint, ANY, value);
+				}
+				overrides->ApplySkins(player, false);
+				return std::format("skin={:08X}", slots);
+			}
+		} else if (what == "bone" && count >= 3 && bones) {
+			std::string node = word(1);  // a bone's name has blanks in it
+			for (std::size_t i = 2; i + 1 < count; ++i) {
+				node += " " + word(i);
+			}
+			const auto size = real(count - 1);
+			if (read && size > 0.0f) {
+				bones->AddSize(player, false, female, node.c_str(), MAKER, size);
+				bones->Apply(player);
+				return std::format("bone={} size={:.3f}", node, size);
+			}
+		} else if (what == "dye" && count == 4 && dyes) {
+			const auto  slots = whole(1, std::uint32_t{}, 16);
+			const auto  layer = whole(2, std::int32_t{}, 10);
+			const auto  colour = whole(3, std::uint32_t{}, 16);
+			std::size_t on = 0;
+			if (read) {
+				ForWorn(player, [&](RE::TESObjectARMO& a_armour, RE::ExtraDataList& a_extra) {
+					Dyes::Which which;
+					which.form = &a_armour;
+					which.extra = &a_extra;
+					if ((a_armour.GetSlotMask().underlying() & slots) != 0) {
+						if (const auto number = dyes->Number(player, which, true)) {
+							dyes->SetColour(number, 0, layer, colour);
+							++on;
+						}
+					}
+				});
+				return std::format("dyed={}", on);
+			}
+		}
+		return "error: usage: modlooks slider <name> <value> | overlay <place> <slot> <texture> <rgb> <alpha> | skin <slots> <texture or -> <rgb or -> | bone <node> <size> | dye <slots> <layer> <argb> | "
+			   "head <share> | swell <share> | compare | watch | watched (each wants RaceMenu's interface for it)";
 	}
 
 	std::string Describe()
