@@ -41,6 +41,7 @@ namespace Keeps
 			std::uint64_t pastItems = 0;   // items of a story quest finished before us, not given
 			std::uint64_t pastAwards = 0;  // ... achievements
 			std::uint64_t testAwards = 0;  // ... of any other script, while a test keeps them all out (keeps awards off)
+			std::uint64_t again = 0;      // stages that would start a quest that is over again, not set
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
 		};
 		Counts      counts;
@@ -214,6 +215,17 @@ namespace Keeps
 			const auto origin = OriginOf(a_stack);
 			const auto page = frame->GetPageForFrame();
 			const auto arg = [&](std::uint32_t a_index) -> Variable& { return frame->GetStackFrameVariable(a_index, page); };
+			if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {  // whoever's script it is: a trigger box's too
+				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
+				const auto stage = static_cast<std::uint16_t>(arg(0).GetSInt());
+				if (QuestSync::SetsOffAgain(quest, stage)) {
+					std::lock_guard guard{ lock };
+					++counts.again;
+					last = std::format("{}: stage {} not set, the quest is over", QuestName(quest->GetFormID()), stage);
+					logs::info("Keeps: {} is over here and its stage {} was left out: a script that sets it now would start the quest again, so it is not set", QuestName(quest->GetFormID()), stage);
+					return false;
+				}
+			}
 			if (origin.quest == 0) {
 				if (a_asked.act == Act::kTakeAll) {
 					KeptIn(*frame, arg(0));  // a trigger's script, a mod's: nobody's stage, so it takes
@@ -594,8 +606,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} again={} ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, counts.testAwards, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, counts.testAwards, counts.again, ledger.Size(), last);
 	}
 }

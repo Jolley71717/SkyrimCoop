@@ -727,6 +727,26 @@ namespace QuestRules
 		return nullptr;
 	}
 
+	// What this game reads of a quest a script is about to set a stage of, for SetsOffAgain.
+	struct EndedQuest
+	{
+		bool          shared = false;  // one for the whole session by its record (Class::kShared), no job that comes again
+		bool          runs = false;
+		bool          ended = false;  // completed or failed
+		std::uint16_t current = 0;
+		bool          stageDone = false;
+	};
+
+	// Whether a script's own setstage would set off again a quest that is over here, for a stage this game left out: the
+	// game starts a quest that does not run before it sets its stage (+A5FB50, +3D0CB0; not one that runs once). A friend
+	// finished "Speaking With Silence"; its stage 50 was not made here, so the box in the ruin that sets it, whatever stage
+	// the quest is at, waits for our player yet: walked into, the scene, the quest's end and all it pays would come again.
+	// Only a stage with a row: every other one below the end was made here, or is of a branch not taken.
+	[[nodiscard]] inline bool SetsOffAgain(std::span<const StageRule> a_rules, std::string_view a_editorId, std::uint16_t a_stage, const EndedQuest& a_quest)
+	{
+		return a_quest.shared && a_quest.ended && !a_quest.runs && !a_quest.stageDone && a_stage < a_quest.current && StageRowOf(a_rules, a_editorId, a_stage);
+	}
+
 	// Whether a row's stage begins a scene that plays on by itself: it takes the controls, the screen, saving or what the
 	// player carries, or ENDINGS has it as a beginning. Such a stage is made as the friend does it, with them near, or not
 	// at all: made late, for a friend who comes up within FAR_WAIT, our player's scene would run behind the session's,

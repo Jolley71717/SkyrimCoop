@@ -1526,6 +1526,31 @@ TEST("quest maker: a quest's later stages wait for our player's own scene in it 
 	CHECK(step->verdict == Verdict::kMake);
 }
 
+TEST("quests: a script does not set off again a quest that is over here, for the stage that was left out")
+{
+	// "Speaking With Silence", brought to its end by a friend's word without the scene in the ruin (50): the box there sets it yet
+	const auto over = [](std::string_view a_name, std::uint16_t a_stage, const QuestRules::EndedQuest& a_quest) { return QuestRules::SetsOffAgain(QuestRules::STAGE_RULES, a_name, a_stage, a_quest); };
+	const QuestRules::EndedQuest ended{ .shared = true, .runs = false, .ended = true, .current = 200, .stageDone = false };
+	CHECK(over("TG05", 50, ended));
+	CHECK(over("tg05", 60, ended));
+	auto other = ended;
+	other.runs = true;  // still on: its own scene is the player's
+	CHECK(!over("TG05", 50, other));
+	other = ended;
+	other.ended = false;  // never begun, or stopped part way: a script may start it
+	CHECK(!over("TG05", 50, other));
+	other = ended;
+	other.stageDone = true;  // played here: the game's own business
+	CHECK(!over("TG05", 50, other));
+	other = ended;
+	other.shared = false;  // a job that comes again
+	CHECK(!over("TG05", 50, other));
+	other = ended;
+	other.current = 50;  // ended at that very stage or before it: not left out below the end
+	CHECK(!over("TG05", 50, other));
+	CHECK(!over("TG05", 45, ended));  // no row: it was made here, or is of a branch not taken
+}
+
 TEST("quest endings: the scene a player may be in is the one begun and not ended here")
 {
 	const auto on = [](std::set<std::uint16_t> a_done) { return QuestRules::SceneOn("tg05", [&](std::uint16_t a_s) { return a_done.contains(a_s); }); };

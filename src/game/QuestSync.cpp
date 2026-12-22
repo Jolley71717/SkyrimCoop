@@ -1795,6 +1795,15 @@ namespace QuestSync
 		return std::ranges::any_of(Stages(a_quest), [&](const StageRead& a_read) { return a_read.index == a_stage && a_read.startUp; });
 	}
 
+	bool SetsOffAgain(RE::TESQuest* a_quest, std::uint16_t a_stage)
+	{
+		if (!a_quest || a_quest->IsEnabled() || !(a_quest->IsCompleted() || Failed(a_quest))) {
+			return false;
+		}
+		const bool done = std::ranges::any_of(Stages(a_quest), [&](const StageRead& a_read) { return a_read.index == a_stage && a_read.done; });
+		return QuestRules::SetsOffAgain(QuestRules::STAGE_RULES, EditorId(a_quest), a_stage, { ClassOf(a_quest) == Class::kShared, false, true, Current(a_quest), done });
+	}
+
 	bool SharesQuest(std::uint32_t a_questId)
 	{
 		const auto quest = QuestOf(a_questId);

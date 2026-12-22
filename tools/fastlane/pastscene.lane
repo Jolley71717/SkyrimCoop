@@ -1,6 +1,7 @@
 # A player whose own quest is before a scene joins a session that is past it (docs/DESIGN.md, "Quests", "Near when it happened"):
 # "Speaking With Silence" (TG05) is brought to its end without taking them into Snow Veil Sanctum or taking their controls.
-# About two minutes.
+# Then they walk into the ruin's last room all the same, where a box sets the scene's stage whatever stage the quest is at: it
+# must not start the finished quest again (its end pays, and would pay twice). About three minutes.
 #   tools\fastlane\fastlane.ps1 pastscene
 # Load a save before it in which that quest is not begun (a new character will do), and load it again afterwards: do not save.
 title a player who joins a session past a scene is not put into it
@@ -32,3 +33,14 @@ expect reply 'movement=1 .*controls=' -- our player can move (engine state)
 dev where
 expect reply 'cell=000133C6' -- and is where they were, not in the ruin
 expect game none 'Quests: made (TG05 stage 50) here'
+dev 'quest TG05'
+expect reply 'quest=TG05 .*enabled=0 .*current=200 ' -- the quest is over here (engine state)
+dev console 'player.moveto 0005622B' -- into the box (set-up)
+wait until game 'Keeps: TG05 is over here and its stage 50 was left out' 60 -- its script asked, and was refused
+wait 15
+dev 'quest TG05'
+expect reply 'quest=TG05 .*enabled=0 .*current=200 ' -- not begun again (engine state)
+dev 'quest TG05SP'
+expect reply 'quest=TG05SP .*enabled=0 ' -- nor the scene's own quest
+dev downed
+expect reply 'movement=1 .*controls=' -- and our player can move
