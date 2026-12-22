@@ -140,7 +140,7 @@ public class FakeSoakGame
 		var weather = "0010A230";
 		try {
 			using (var f = new FileStream(Path.Combine(work, "out", "actions.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-				foreach (Match m in Regex.Matches(new StreamReader(f).ReadToEnd(), "< weather (\\w+)")) weather = m.Groups[1].Value == "off" ? "0010A230" : m.Groups[1].Value;
+				foreach (Match m in Regex.Matches(new StreamReader(f).ReadToEnd(), "< (?:askweather \\w+ (\\w+)|endweather)")) weather = m.Groups[1].Success ? m.Groups[1].Value : "0010A230";
 		} catch (IOException) { }
 		return weather;
 	}
