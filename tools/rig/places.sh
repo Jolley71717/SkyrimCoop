@@ -32,6 +32,7 @@ EmbershardMine01 000B6BE6 - -
 HonningbrewMeadery02 0003D35A - -
 Irkngthand02 0007614C - -
 Irkngthand04 000466CB - -
+SnowVeilSanctum02 00025E24 - -
 Avanchnzel03 0004C6DD - -
 HobsFallCave01 0001525F - -
 Valthume02 000336FB - -
