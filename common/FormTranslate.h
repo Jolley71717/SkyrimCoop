@@ -53,6 +53,9 @@
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
 // - a quest's reward (kQuestReward, kRemoteQuestReward) whose quest or item has none is not sent (kDrop): that game's
 //   players get nothing of it, never another item.
+// - an encounter zone's level (kZoneLevels) or a levelled NPC's roll (kRolls, kSessionRolls) whose zone or reference has no
+//   ID on the other side is left out; a roll whose pick or original has none keeps the reference with 0 there (that game
+//   lacks the enemy the others met: its own roll stands).
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -161,6 +164,9 @@ namespace FormTranslate
 		case MT::kRemoteTraps:
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
+		case MT::kZoneLevels:
+		case MT::kRolls:
+		case MT::kSessionRolls:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -187,6 +193,8 @@ namespace FormTranslate
 		case MT::kAskPickups:
 		case MT::kAskTraps:
 		case MT::kQuestResetSeen:
+		case MT::kMyLevel:  // levels alone
+		case MT::kSessionLevel:
 			return false;
 		}
 		return false;  // a type this version does not know
@@ -320,6 +328,26 @@ namespace FormTranslate
 			if (a_ctx.changed) {
 				a_ctx.out.kind = Result::Kind::kChanged;
 				a_ctx.out.packet = Protocol::Encode(static_cast<const T&>(value));
+			}
+		}
+
+		// Levelled NPCs' rolls: one the other side lacks (a mod's NPC) is left out; a pick or an original it lacks (a mod adds
+		// an enemy to a list in one game alone) reads none: coming in, that game keeps its own roll, still hearing of the
+		// life; going out, the server refuses it.
+		inline void ApplyRolls(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
+		{
+			auto msg = Protocol::DecodeRolls(a_packet);
+			if (!msg) {
+				return;
+			}
+			a_ctx.Entries(msg->rolls, [&](Protocol::Roll& a_roll) { return a_ctx.Key(a_roll.ref); });
+			for (auto& roll : msg->rolls) {
+				a_ctx.Detail(roll.original);
+				a_ctx.Detail(roll.pick);
+			}
+			if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg, a_type);
 			}
 		}
 
@@ -1100,6 +1128,16 @@ namespace FormTranslate
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
 			detail::ApplyReward(a_packet, ctx, *type);
+			break;
+		// Encounter zones' levels: one the other side lacks (a mod's) is left out.
+		case MT::kZoneLevels:
+			detail::Apply<Protocol::ZoneLevels>(a_packet, ctx, Protocol::DecodeZoneLevels, [&](Protocol::ZoneLevels& a_msg) {
+				ctx.Entries(a_msg.zones, [&](Protocol::ZoneLevel& a_zone) { return ctx.Key(a_zone.zone); });
+			});
+			break;
+		case MT::kRolls:
+		case MT::kSessionRolls:
+			detail::ApplyRolls(a_packet, ctx, *type);
 			break;
 		default:
 			break;

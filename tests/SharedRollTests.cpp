@@ -1,0 +1,960 @@
+#include "Test.h"
+
+#include "FormTranslate.h"
+#include "Protocol.h"
+#include "RollBook.h"
+#include "ServerFixture.h"
+#include "SessionLevel.h"
+#include "Settings.h"
+#include "SharedRoll.h"
+#include "game/HookTarget.h"
+#include "game/RollRules.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+// Shared enemy rolls (docs/DESIGN.md): the dice and levels every game rolls a levelled NPC with (common/SharedRoll.h),
+// whose level counts (common/SessionLevel.h), the server's word where games still differ (common/RollBook.h), a game's own
+// side of it and what it puts back after a session (src/game/RollRules.h), and the calls its hooks look for
+// (src/game/HookTarget.h).
+
+using namespace std::chrono_literals;
+
+namespace
+{
+	using MT = Protocol::MessageType;
+	using Protocol::Roll;
+	using RollBook::Taken;
+	using Rule = Protocol::NpcLevelRule;
+
+	static_assert(Protocol::VERSION >= 49);
+
+	constexpr std::uint32_t GUARD = 0x0001A66B;    // a reference
+	constexpr std::uint32_t LIST_NPC = 0x0003DF08;  // what it was placed as
+	constexpr std::uint32_t WEAK = 0x00037C00;
+	constexpr std::uint32_t STRONG = 0x00037C01;
+	constexpr std::uint32_t MODDED = 0x05000801;
+	constexpr std::uint32_t CAVE = 0x00020D40;  // an encounter zone
+	constexpr std::uint64_t SESSION = 0x1122334455667788ull;
+
+	constexpr RollRules::Settings GAME{ .scale = 0.6f, .down = 1, .up = 1 };
+
+	std::uint64_t KeyOf(std::uint32_t a_ref)
+	{
+		return SharedRoll::StableKey(SharedRoll::PluginHash("Skyrim.esm"), FormIds::LocalPart(a_ref));
+	}
+
+	Roll RolledAs(std::uint32_t a_ref, std::uint32_t a_pick, std::uint32_t a_life = 0, std::uint8_t a_flags = Protocol::kRollOurWay)
+	{
+		return { .ref = a_ref, .original = LIST_NPC, .pick = a_pick, .life = a_life, .flags = a_flags };
+	}
+
+	// One game's list code, much as the engine's: the entries at or below the level, one of them by the dice. It stands for
+	// the engine's here (which is not in the tests): what matters is that it is fed the plan's level and dice.
+	struct OneList
+	{
+		struct Entry
+		{
+			std::uint16_t level;
+			std::uint32_t pick;
+		};
+		std::vector<Entry> entries;
+
+		[[nodiscard]] std::uint32_t Pick(const RollRules::Plan& a_plan) const
+		{
+			SharedRoll::Rng            dice{ a_plan.seed };
+			std::vector<std::uint32_t> open;
+			for (const auto& entry : entries) {
+				if (entry.level <= a_plan.listLevel) {
+					open.push_back(entry.pick);
+				}
+			}
+			return open.empty() ? 0 : open[dice.AsEngine(static_cast<std::uint32_t>(open.size()))];
+		}
+	};
+
+	const OneList BANDITS{ { { 1, 0x101 }, { 1, 0x102 }, { 5, 0x103 }, { 9, 0x104 }, { 14, 0x105 }, { 19, 0x106 }, { 25, 0x107 } } };
+
+	// A game in the session, whose level it has heard.
+	RollRules::Book GameIn(std::uint64_t a_session, std::uint16_t a_level)
+	{
+		RollRules::Book book;
+		book.Start(a_session);
+		book.Level({ a_level, Rule::kAverage });
+		return book;
+	}
+
+	template <class T, class Decode>
+	std::vector<T> Sent(Fixture& a_f, PeerId a_peer, MT a_type, Decode a_decode)
+	{
+		std::vector<T> out;
+		for (const auto& packet : a_f.fake->Take(a_peer)) {
+			if (Protocol::PeekType(packet) == a_type) {
+				const auto msg = a_decode(packet);
+				CHECK(msg);
+				if (msg) {
+					out.push_back(*msg);
+				}
+			}
+		}
+		return out;
+	}
+
+	std::vector<Roll> RollsIn(const std::vector<Protocol::Rolls>& a_msgs)
+	{
+		std::vector<Roll> out;
+		for (const auto& msg : a_msgs) {
+			out.insert(out.end(), msg.rolls.begin(), msg.rolls.end());
+		}
+		return out;
+	}
+}
+
+// ---- seeds and dice ------------------------------------------------------------------------------------------------
+
+TEST("shared rolls: the dice are the same in every build: known numbers for known seeds")
+{
+	// SplitMix64's published first outputs for seed 0: a change of the dice, or of how they are drawn, fails here.
+	SharedRoll::Rng rng{ 0 };
+	CHECK(rng.Next() == 0xE220A8397B1DCDAFull);
+	CHECK(rng.Next() == 0x6E789E6AA1B965F4ull);
+	CHECK(rng.Next() == 0x06C45D188009454Full);
+	CHECK(SharedRoll::Mix(0) == 0xE220A8397B1DCDAFull);
+	CHECK(SharedRoll::PluginHash("") == 0xCBF29CE484222325ull);
+	CHECK(SharedRoll::PluginHash("a") == 0xAF63DC4C8601EC8Cull);  // FNV-1a's own
+	CHECK(SharedRoll::PluginHash("Skyrim.ESM") == SharedRoll::PluginHash("skyrim.esm"));
+	CHECK(SharedRoll::PluginHash("A.esp") != SharedRoll::PluginHash("B.esp"));
+}
+
+TEST("shared rolls: the dice answer as the engine's own do: none for 0, any 32 bits for all ones, else below what is asked")
+{
+	SharedRoll::Rng rng{ 42 };
+	CHECK(rng.AsEngine(0) == 0);
+	std::set<std::uint32_t> faces;
+	std::uint32_t           high = 0;
+	for (int i = 0; i < 2000; ++i) {
+		const auto face = rng.AsEngine(7);
+		REQUIRE(face < 7);
+		faces.insert(face);
+		high = (std::max)(high, rng.AsEngine(0xFFFFFFFF));
+	}
+	CHECK(faces.size() == 7);
+	CHECK(high > 0xF0000000);  // not cut to a smaller range
+}
+
+TEST("shared rolls: another session, reference, plugin or life is another roll; a load order is not")
+{
+	const auto a = SharedRoll::PluginHash("A.esp");
+	const auto b = SharedRoll::PluginHash("B.esp");
+	std::set<std::uint64_t> seeds;
+	for (const auto session : { 1ull, 2ull }) {
+		for (const auto plugin : { a, b }) {
+			for (const std::uint32_t local : { 0x800u, 0x801u }) {
+				for (const std::uint32_t life : { 0u, 1u }) {
+					seeds.insert(SharedRoll::SeedOf(session, SharedRoll::StableKey(plugin, local), life));
+				}
+			}
+		}
+	}
+	CHECK(seeds.size() == 16);
+	// The same reference of A.esp, third in one game's order and fifth in another's: one seed.
+	CHECK(SharedRoll::StableKey(a, FormIds::LocalPart(0x03000800)) == SharedRoll::StableKey(a, FormIds::LocalPart(0x05000800)));
+}
+
+// ---- levels --------------------------------------------------------------------------------------------------------
+
+TEST("shared rolls: a zone's level is worked out as the engine does for its player")
+{
+	using SharedRoll::Zone;
+	using SharedRoll::ZoneLevel;
+	CHECK(ZoneLevel(24, std::nullopt, 0.6f) == 24);  // no zone: the session's
+	CHECK(ZoneLevel(5, Zone{ .min = 10, .max = 0 }, 0.6f) == 10);
+	CHECK(ZoneLevel(5, Zone{ .min = 10, .max = 0, .matchBelowMin = true }, 0.6f) == 5);
+	CHECK(ZoneLevel(10, Zone{ .min = 10 }, 0.6f) == 10);
+	CHECK(ZoneLevel(24, Zone{ .min = 10 }, 0.6f) == 18);  // 10 + 14 * 0.6 = 18.4, cut
+	CHECK(ZoneLevel(24, Zone{ .min = 10, .max = 15 }, 0.6f) == 15);
+	CHECK(ZoneLevel(24, Zone{ .min = 10 }, 1.0f) == 24);
+	CHECK(ZoneLevel(0, std::nullopt, 1.0f) == 1);
+	CHECK(ZoneLevel(1000, Zone{ .min = 1 }, 100.0f) == 1000);  // held to what a message can say
+	CHECK(ZoneLevel(24, Zone{ .min = 10 }, std::numeric_limits<float>::quiet_NaN()) == 24);
+}
+
+TEST("shared rolls: a list is read at the zone's level or a step beside it, the same step in every game, every step met")
+{
+	std::set<std::uint16_t> met;
+	for (std::uint64_t seed = 0; seed < 200; ++seed) {
+		const auto level = SharedRoll::ListLevel(20, 1, 1, seed);
+		CHECK(level == SharedRoll::ListLevel(20, 1, 1, seed));
+		met.insert(level);
+	}
+	CHECK((met == std::set<std::uint16_t>{ 19, 20, 21 }));
+	CHECK(SharedRoll::ListLevel(20, 0, 0, 7) == 20);
+	for (std::uint64_t seed = 0; seed < 50; ++seed) {
+		CHECK(SharedRoll::ListLevel(1, 3, 0, seed) == 1);  // never below 1
+		CHECK(SharedRoll::ListLevel(1000, 0, 3, seed) == 1000);
+		CHECK(SharedRoll::ListLevel(20, -5, INT32_MIN, seed) == 20);  // settings no game has
+	}
+}
+
+TEST("shared rolls: a record's level by the player's is the session's times its share, within its bounds")
+{
+	CHECK(SharedRoll::NpcLevel(24, 1000, 0, 0) == 24);
+	CHECK(SharedRoll::NpcLevel(24, 500, 0, 0) == 12);
+	CHECK(SharedRoll::NpcLevel(25, 500, 0, 0) == 12);  // cut
+	CHECK(SharedRoll::NpcLevel(24, 1000, 30, 0) == 30);
+	CHECK(SharedRoll::NpcLevel(24, 1000, 1, 10) == 10);
+	CHECK(SharedRoll::NpcLevel(1000, 0xFFFF, 0, 0) == 0xFFFF);
+}
+
+TEST("session level: whose it is, by the host's setting")
+{
+	using SessionLevel::Next;
+	const std::vector<SessionLevel::Player> two{ { 8, false }, { 40, true } };
+	CHECK(Next(Rule::kAverage, 0, two) == 24);
+	CHECK(Next(Rule::kHighest, 0, two) == 40);
+	CHECK(Next(Rule::kHost, 0, two) == 40);
+	CHECK(Next(Rule::kOwn, 24, two) == 0);
+	CHECK(Next(Rule::kAverage, 0, std::vector<SessionLevel::Player>{ { 10 }, { 11 } }) == 11);  // to the nearest
+	// One not heard yet does not pull it down; with nobody heard it stays.
+	CHECK(Next(Rule::kAverage, 0, std::vector<SessionLevel::Player>{ { 0 }, { 40 } }) == 40);
+	CHECK(Next(Rule::kAverage, 24, std::vector<SessionLevel::Player>{ { 0 } }) == 24);
+	CHECK(Next(Rule::kHighest, 40, std::vector<SessionLevel::Player>{ { 8 } }) == 40);
+	CHECK(Next(Rule::kHost, 40, std::vector<SessionLevel::Player>{ { 8 } }) == 40);             // the host is away
+	CHECK(Next(Rule::kHost, 0, std::vector<SessionLevel::Player>{ { 8 }, { 12 } }, false) == 10);  // a dedicated server
+	CHECK(SessionLevel::Parse("Average") == Rule::kAverage);
+	CHECK(SessionLevel::Parse("HOST") == Rule::kHost);
+	CHECK(!SessionLevel::Parse("mine"));
+	CHECK(!SessionLevel::Parse(""));
+	for (const auto rule : { Rule::kAverage, Rule::kHighest, Rule::kHost, Rule::kOwn }) {
+		CHECK(SessionLevel::Parse(SessionLevel::Name(rule)) == rule);
+	}
+}
+
+TEST("settings: whose level the enemies are made for is read, any case, and a word that is none of them is said")
+{
+	CHECK(Settings::Parse("").npcLevel == "average");
+	CHECK(Settings::Parse("sNpcLevel = Highest\n").npcLevel == "highest");
+	std::vector<std::string> notes;
+	CHECK(Settings::Parse("sNpcLevel = hard\n", &notes).npcLevel == "average");
+	REQUIRE(notes.size() == 1);
+	CHECK(notes[0].find("sNpcLevel") != std::string::npos);
+}
+
+// ---- a game's own side ---------------------------------------------------------------------------------------------
+
+TEST("shared rolls: two games with players of other levels roll a whole camp alike, with no word between them")
+{
+	auto one = GameIn(SESSION, 24);
+	auto two = GameIn(SESSION, 24);
+	auto other = GameIn(SESSION + 1, 24);
+	int  elsewhere = 0;
+	std::set<std::uint32_t> picks;
+	for (std::uint32_t ref = 0x1000; ref < 0x1100; ++ref) {
+		const auto a = one.For(ref, KeyOf(ref), {}, GAME);
+		const auto b = two.For(ref, KeyOf(ref), {}, GAME);
+		const auto c = other.For(ref, KeyOf(ref), {}, GAME);
+		REQUIRE(a && b && c);
+		REQUIRE(BANDITS.Pick(*a) == BANDITS.Pick(*b));
+		picks.insert(BANDITS.Pick(*a));
+		elsewhere += BANDITS.Pick(*a) != BANDITS.Pick(*c);
+	}
+	CHECK(picks.size() >= 6);  // rolled, not all one
+	CHECK(elsewhere > 128);    // another session is another roll
+}
+
+TEST("shared rolls: a list a plugin adds, or changes in both games, rolls alike; changed in one game alone, the server's word settles it")
+{
+	auto    changed = BANDITS;
+	changed.entries.push_back({ 1, MODDED });
+	auto one = GameIn(SESSION, 24);
+	auto two = GameIn(SESSION, 24);
+	RollBook::Rolls server;
+	int same = 0;
+	int settled = 0;
+	for (std::uint32_t ref = 0x05001000; ref < 0x05001100; ++ref) {
+		const auto a = one.For(ref, KeyOf(ref), {}, GAME);
+		const auto b = two.For(ref, KeyOf(ref), {}, GAME);
+		REQUIRE(a && b);
+		REQUIRE(changed.Pick(*a) == changed.Pick(*b));
+		// One game alone has the mod, and rolls first.
+		const auto first = RolledAs(ref, changed.Pick(*a));
+		const auto second = RolledAs(ref, BANDITS.Pick(*b));
+		CHECK(server.Take(first, true, {}) == Taken::kNew);
+		const auto taken = server.Take(second, false, {});
+		same += taken == Taken::kSame;
+		settled += taken == Taken::kStands;
+		CHECK(server.Of(ref)->pick == first.pick);
+	}
+	CHECK(settled > 0);
+	CHECK(same + settled == 256);
+}
+
+TEST("shared rolls: nothing is rolled for a session that has none, no level yet, or whose level is nobody's")
+{
+	RollRules::Book book;
+	CHECK(!book.For(GUARD, KeyOf(GUARD), {}, GAME));
+	book.Start(SESSION);
+	CHECK(!book.For(GUARD, KeyOf(GUARD), {}, GAME));
+	book.Level({ 0, Rule::kOwn });
+	CHECK(!book.For(GUARD, KeyOf(GUARD), {}, GAME));
+	book.Level({ 24, Rule::kAverage });
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME));
+	book.Clear();
+	CHECK(!book.For(GUARD, KeyOf(GUARD), {}, GAME));
+	CHECK(book.SessionLevel() == 0);
+}
+
+TEST("shared rolls: the average counts only for rolls after it changes: players far apart, and one who joins later")
+{
+	// Two in the session at 8 and 40 (24): one meets a guard and a cave.
+	const RollRules::ZoneHere zone{ CAVE, { .min = 6 } };
+	const RollRules::ZoneHere open{};
+	const RollRules::Settings still{ .scale = 1.0f };
+	auto                      near = GameIn(SESSION, SessionLevel::Next(Rule::kAverage, 0, std::vector<SessionLevel::Player>{ { 8 }, { 40, true } }));
+	auto                      far = near;
+	const auto                first = near.For(GUARD, KeyOf(GUARD), open, still);
+	const auto                inCave = near.For(GUARD + 1, KeyOf(GUARD + 1), zone, still);
+	REQUIRE(first && inCave);
+	CHECK(first->listLevel == 24);
+	CHECK(inCave->zoneLevel == 24);
+	CHECK(inCave->newZone);
+	near.Rolled(GUARD, LIST_NPC, STRONG, first->life);
+
+	// What the session holds then: the server's books, told to all.
+	RollBook::Rolls rolls;
+	RollBook::Zones zones;
+	CHECK(rolls.Take(RolledAs(GUARD, STRONG), false, {}) == Taken::kNew);
+	CHECK(zones.Take({ CAVE, inCave->zoneLevel }, false) == Taken::kNew);
+
+	// A third of level 60 joins: 36. Theirs is told the books first; the far one hears both.
+	const auto now = SessionLevel::Next(Rule::kAverage, 24, std::vector<SessionLevel::Player>{ { 8 }, { 40, true }, { 60 } });
+	CHECK(now == 36);
+	auto late = GameIn(SESSION, now);
+	near.Level({ now, Rule::kAverage });
+	far.Level({ now, Rule::kAverage });
+	for (auto* game : { &far, &late }) {
+		game->Zones({ .zones = zones.All() });
+		for (const auto& roll : rolls.All()) {
+			CHECK(!game->Said(roll));
+		}
+	}
+	for (auto* game : { &near, &far, &late }) {
+		// The guard rolled before stays as it was, whoever meets it; so does the cave's level, for the ones not rolled yet.
+		CHECK(game->For(GUARD, KeyOf(GUARD), open, still)->pick == STRONG);
+		const auto deeper = game->For(GUARD + 2, KeyOf(GUARD + 2), zone, still);
+		CHECK(deeper->zoneLevel == 24);
+		CHECK(!deeper->newZone);
+		// One nobody has met is rolled at the new level.
+		const auto fresh = game->For(GUARD + 3, KeyOf(GUARD + 3), open, still);
+		CHECK(fresh->pick == 0);
+		CHECK(fresh->listLevel == 36);
+	}
+}
+
+TEST("shared rolls: one that died is the same body for who meets it later, and another roll once its cell brings it back")
+{
+	auto       one = GameIn(SESSION, 24);
+	auto       two = GameIn(SESSION, 24);
+	const auto first = one.For(GUARD, KeyOf(GUARD), {}, GAME);
+	one.Rolled(GUARD, LIST_NPC, STRONG, first->life);
+	const auto dead = RolledAs(GUARD, STRONG, 0, Protocol::kRollOurWay | Protocol::kRollDead);
+	CHECK(!one.Said(dead));
+	CHECK(!two.Said(dead));
+	// It never stood in the second game: that game meets the body.
+	const auto body = two.For(GUARD, KeyOf(GUARD), {}, GAME);
+	CHECK(body->life == 0);
+	CHECK(body->pick == STRONG);
+	// The first game had it: its cell brings it back, another life with other dice.
+	const auto next = one.For(GUARD, KeyOf(GUARD), {}, GAME);
+	CHECK(next->life == 1);
+	CHECK(next->pick == 0);
+	CHECK(next->seed != first->seed);
+	one.Rolled(GUARD, LIST_NPC, WEAK, 1);
+	// The other hears of that life, and rolls it the same way.
+	two.Rolled(GUARD, LIST_NPC, STRONG, 0);
+	CHECK(!two.Said(RolledAs(GUARD, WEAK, 1)));
+	CHECK(two.For(GUARD, KeyOf(GUARD), {}, GAME)->life == 1);
+	CHECK(two.For(GUARD, KeyOf(GUARD), {}, GAME)->pick == WEAK);
+}
+
+TEST("shared rolls: one a loaded save already holds dead is another life at its next roll, and a load forgets what stood before")
+{
+	auto       book = GameIn(SESSION, 24);
+	const auto dead = RolledAs(GUARD, STRONG, 0, Protocol::kRollDead);
+	book.Said(dead);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME)->life == 0);
+	book.Stands(GUARD);
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME)->life == 1);
+	CHECK((book.Dead() == std::vector<std::uint32_t>{ GUARD }));
+	book.ForgetWorld();
+	CHECK(book.For(GUARD, KeyOf(GUARD), {}, GAME)->life == 0);
+	book.Stands(GUARD + 1);  // the session never had it
+	CHECK(book.For(GUARD + 1, KeyOf(GUARD + 1), {}, GAME)->life == 0);
+}
+
+TEST("shared rolls: a game hears when the session has one otherwise than it stands there")
+{
+	auto book = GameIn(SESSION, 24);
+	CHECK(!book.Said(RolledAs(GUARD, WEAK)));  // never met here
+	book.Rolled(GUARD, LIST_NPC, WEAK, 0);
+	CHECK(!book.Said(RolledAs(GUARD, WEAK)));
+	CHECK(book.Said(RolledAs(GUARD, STRONG)));
+}
+
+TEST("shared rolls: which hooks are in says how a game takes part")
+{
+	using RollRules::Of;
+	using RollRules::Part;
+	static_assert(Of(true, true, true) == Part::kFull);
+	static_assert(Of(true, false, true) == Part::kTakesOnly);
+	static_assert(Of(true, true, false) == Part::kTakesOnly);
+	static_assert(Of(false, true, true) == Part::kOff);
+}
+
+// ---- the server's books --------------------------------------------------------------------------------------------
+
+TEST("roll book: the first word on a life stands, a better one takes its place only while nobody has met it long")
+{
+	const RollBook::Clock::time_point t{};
+	RollBook::Rolls                   book;
+	CHECK(book.Take(RolledAs(GUARD, WEAK, 0, 0), false, t) == Taken::kNew);  // a game that can't roll our way
+	CHECK(book.Take(RolledAs(GUARD, WEAK), false, t) == Taken::kSame);
+	CHECK(book.Take(RolledAs(GUARD, STRONG), false, t + 5s) == Taken::kReplaced);  // the session's own dice, soon after
+	CHECK(book.Take(RolledAs(GUARD, WEAK), false, t + 6s) == Taken::kStands);
+	CHECK(book.Of(GUARD)->pick == STRONG);
+	// The host's save is the world, but nobody turns an NPC others have met for a while.
+	CHECK(book.Take(RolledAs(GUARD, WEAK, 0, Protocol::kRollSaved), true, t + 60s) == Taken::kStands);
+	CHECK(book.Take(RolledAs(GUARD + 1, STRONG), false, t) == Taken::kNew);
+	CHECK(book.Take(RolledAs(GUARD + 1, WEAK, 0, Protocol::kRollSaved), false, t + 1s) == Taken::kStands);  // a friend's save
+	CHECK(book.Take(RolledAs(GUARD + 1, WEAK, 0, Protocol::kRollSaved), true, t + 2s) == Taken::kReplaced);
+	CHECK(book.Take(RolledAs(GUARD + 2, WEAK, 0, 0), false, t) == Taken::kNew);
+	CHECK(book.Take(RolledAs(GUARD + 2, STRONG), false, t + 11s) == Taken::kStands);  // too late
+}
+
+TEST("roll book: a dead one keeps its roll until a game rolls its next life; words on other lives change nothing")
+{
+	const RollBook::Clock::time_point t{};
+	RollBook::Rolls                   book;
+	CHECK(!book.Died(GUARD));
+	CHECK(book.Take(RolledAs(GUARD, STRONG, 0, Protocol::kRollOurWay | Protocol::kRollDead), false, t) == Taken::kNew);
+	CHECK((book.Of(GUARD)->flags & Protocol::kRollDead) == 0);  // no game says one dead that way
+	CHECK(book.Take(RolledAs(GUARD, WEAK, 1), false, t) == Taken::kStands);  // it lives
+	const auto dead = book.Died(GUARD);
+	REQUIRE(dead);
+	CHECK((dead->flags & Protocol::kRollDead) != 0);
+	CHECK(dead->pick == STRONG);
+	CHECK(!book.Died(GUARD));  // once
+	CHECK(book.Take(RolledAs(GUARD, STRONG), false, t) == Taken::kSame);
+	CHECK(book.Take(RolledAs(GUARD, WEAK, 0, Protocol::kRollSaved), true, t) == Taken::kStands);  // the body stays the one that died
+	CHECK(book.Take(RolledAs(GUARD, WEAK, 2), false, t) == Taken::kStands);
+	CHECK(book.Take(RolledAs(GUARD, WEAK, 1), false, t) == Taken::kNew);
+	CHECK(book.Of(GUARD)->life == 1);
+	CHECK((book.Of(GUARD)->flags & Protocol::kRollDead) == 0);
+	CHECK(book.Take(RolledAs(GUARD, STRONG, 0), false, t) == Taken::kStands);
+}
+
+TEST("roll book: what no session can name is refused, and it holds only so many")
+{
+	RollBook::Rolls book;
+	CHECK(book.Take(RolledAs(0xFF000800, WEAK), false, {}) == Taken::kRefused);
+	CHECK(book.Take(RolledAs(GUARD, 0xFF000800), false, {}) == Taken::kRefused);
+	CHECK(book.Take(RolledAs(GUARD, 0), false, {}) == Taken::kRefused);
+	for (std::uint32_t i = 0; i < RollBook::MAX_ROLLS; ++i) {
+		REQUIRE(book.Take(RolledAs(0x10000 + i, WEAK), false, {}) == Taken::kNew);
+	}
+	CHECK(book.Take(RolledAs(0x9000, WEAK), false, {}) == Taken::kRefused);
+	CHECK(book.Take(RolledAs(0x10000, STRONG), false, {}) == Taken::kStands);
+	RollBook::Zones zones;
+	CHECK(zones.Take({ CAVE, 0 }, true) == Taken::kRefused);
+	CHECK(zones.Take({ CAVE, 1001 }, true) == Taken::kRefused);
+	CHECK(zones.Take({ 0xFF000001, 5 }, true) == Taken::kRefused);
+	for (std::uint32_t i = 0; i < RollBook::MAX_ZONES; ++i) {
+		REQUIRE(zones.Take({ 0x10000 + i, 5 }, false) == Taken::kNew);
+	}
+	CHECK(zones.Take({ CAVE, 5 }, true) == Taken::kRefused);
+}
+
+TEST("roll book: a zone's first level stands, but the host's save comes before any")
+{
+	RollBook::Zones zones;
+	CHECK(zones.Take({ CAVE, 24 }, false) == Taken::kNew);
+	CHECK(zones.Take({ CAVE, 30 }, false) == Taken::kStands);
+	CHECK(zones.Take({ CAVE, 12 }, true) == Taken::kReplaced);
+	CHECK(zones.Take({ CAVE, 30 }, true) == Taken::kStands);
+	CHECK(zones.Take({ CAVE, 12 }, false) == Taken::kSame);
+	CHECK(zones.Of(CAVE) == 12);
+}
+
+TEST("roll book: whatever order the games' words arrive in, every game ends with the server's")
+{
+	// Four games meet one NPC at the same moment, each before it hears of another: ours twice (alike), one with a mod that
+	// changes the list, one that can't roll our way. Each arrival order, all within the time a better word is taken in.
+	struct Word
+	{
+		int  game;
+		Roll roll;
+	};
+	std::vector<Word> words{ { 0, RolledAs(GUARD, STRONG) }, { 1, RolledAs(GUARD, STRONG) }, { 2, RolledAs(GUARD, MODDED) }, { 3, RolledAs(GUARD, WEAK, 0, 0) } };
+	std::array        order{ 0, 1, 2, 3 };
+	int               orders = 0;
+	do {
+		RollBook::Rolls                server;
+		std::array<RollRules::Book, 4> games;
+		for (int g = 0; g < 4; ++g) {
+			games[static_cast<std::size_t>(g)] = GameIn(SESSION, 24);
+			games[static_cast<std::size_t>(g)].Rolled(GUARD, LIST_NPC, words[static_cast<std::size_t>(g)].roll.pick, 0);
+		}
+		RollBook::Clock::time_point t{};
+		for (const int at : order) {
+			const auto& word = words[static_cast<std::size_t>(at)];
+			t += 1s;
+			// As the server does (Server.cpp, kRolls): one that stands goes to the others, else its sender hears which does.
+			switch (server.Take(word.roll, false, t)) {
+			case Taken::kNew:
+			case Taken::kReplaced:
+				for (int g = 0; g < 4; ++g) {
+					if (g != word.game) {
+						games[static_cast<std::size_t>(g)].Said(*server.Of(GUARD));
+					} else {
+						games[static_cast<std::size_t>(g)].Rolled(GUARD, LIST_NPC, word.roll.pick, 0);
+					}
+				}
+				break;
+			case Taken::kStands:
+				games[static_cast<std::size_t>(word.game)].Said(*server.Of(GUARD));
+				break;
+			default:
+				break;
+			}
+		}
+		++orders;
+		CHECK(server.Of(GUARD)->pick != WEAK);  // a game's own dice never win over the session's
+		for (auto& game : games) {
+			CHECK(game.For(GUARD, KeyOf(GUARD), {}, GAME)->pick == server.Of(GUARD)->pick);
+		}
+	} while (std::ranges::next_permutation(order).found);
+	CHECK(orders == 24);
+}
+
+// ---- messages ------------------------------------------------------------------------------------------------------
+
+TEST("roll messages: each reads back as it was written")
+{
+	const Protocol::MyLevel mine{ 40, true };
+	CHECK(Protocol::DecodeMyLevel(Protocol::Encode(mine)) == mine);
+	const Protocol::SessionLevelIs level{ 24, Rule::kHighest };
+	CHECK(Protocol::DecodeSessionLevel(Protocol::Encode(level)) == level);
+	const Protocol::ZoneLevels zones{ .saved = true, .zones = { { CAVE, 12 }, { CAVE + 1, 1000 } } };
+	CHECK(Protocol::DecodeZoneLevels(Protocol::Encode(zones)) == zones);
+	const Protocol::Rolls rolls{ { RolledAs(GUARD, STRONG, 3, Protocol::kRollAllFlags), RolledAs(GUARD + 1, 0) } };
+	for (const auto type : { MT::kRolls, MT::kSessionRolls }) {
+		const auto packet = Protocol::Encode(rolls, type);
+		CHECK(Protocol::PeekType(packet) == type);
+		CHECK(Protocol::DecodeRolls(packet) == rolls);
+	}
+}
+
+TEST("roll messages: one cut short, too long, or of what no game has is refused")
+{
+	const std::vector<std::vector<std::uint8_t>> good{ Protocol::Encode(Protocol::MyLevel{ 40, true }), Protocol::Encode(Protocol::SessionLevelIs{ 24, Rule::kHost }),
+		Protocol::Encode(Protocol::ZoneLevels{ .zones = { { CAVE, 12 } } }), Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls) };
+	const auto reads = [](std::size_t a_which, const std::vector<std::uint8_t>& a_packet) {
+		switch (a_which) {
+		case 0:
+			return Protocol::DecodeMyLevel(a_packet).has_value();
+		case 1:
+			return Protocol::DecodeSessionLevel(a_packet).has_value();
+		case 2:
+			return Protocol::DecodeZoneLevels(a_packet).has_value();
+		default:
+			return Protocol::DecodeRolls(a_packet).has_value();
+		}
+	};
+	for (std::size_t i = 0; i < good.size(); ++i) {
+		CHECK(reads(i, good[i]));
+		for (std::size_t size = 1; size < good[i].size(); ++size) {
+			CHECK(!reads(i, { good[i].begin(), good[i].begin() + static_cast<std::ptrdiff_t>(size) }));
+		}
+		auto longer = good[i];
+		longer.push_back(0);
+		CHECK(!reads(i, longer));
+	}
+	CHECK(!Protocol::DecodeMyLevel(Protocol::Encode(Protocol::MyLevel{ 0, true })));
+	CHECK(!Protocol::DecodeMyLevel(Protocol::Encode(Protocol::MyLevel{ 1001, true })));
+	CHECK(!Protocol::DecodeSessionLevel(Protocol::Encode(Protocol::SessionLevelIs{ 24, static_cast<Rule>(4) })));
+	CHECK(!Protocol::DecodeZoneLevels(Protocol::Encode(Protocol::ZoneLevels{ .zones = { { 0, 12 } } })));
+	CHECK(!Protocol::DecodeZoneLevels(Protocol::Encode(Protocol::ZoneLevels{ .zones = { { CAVE, 0 } } })));
+	CHECK(!Protocol::DecodeRolls(Protocol::Encode(Protocol::Rolls{ { RolledAs(0, STRONG) } }, MT::kRolls)));
+	CHECK(!Protocol::DecodeRolls(Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG, 0, 0x80) } }, MT::kRolls)));
+}
+
+TEST("roll messages: a long list goes in as many messages as it needs, each one datagram, none left out")
+{
+	std::vector<Roll>                rolls;
+	std::vector<Protocol::ZoneLevel> zones;
+	for (std::uint32_t i = 1; i <= 300; ++i) {
+		rolls.push_back(RolledAs(i, WEAK));
+		zones.push_back({ i, 7 });
+	}
+	std::vector<Roll> back;
+	for (const auto& packet : Protocol::RollBatches(rolls, MT::kSessionRolls)) {
+		CHECK(packet.size() <= 1200);
+		const auto msg = Protocol::DecodeRolls(packet);
+		REQUIRE(msg);
+		back.insert(back.end(), msg->rolls.begin(), msg->rolls.end());
+	}
+	CHECK(back == rolls);
+	std::size_t zonesBack = 0;
+	for (const auto& packet : Protocol::ZoneBatches(zones, true)) {
+		const auto msg = Protocol::DecodeZoneLevels(packet);
+		REQUIRE(msg);
+		CHECK(msg->saved);
+		zonesBack += msg->zones.size();
+	}
+	CHECK(zonesBack == 300);
+	CHECK(Protocol::RollBatches({}, MT::kRolls).empty());
+}
+
+TEST("roll messages: forms are read in each game's own numbering; what a game lacks is left out, or read as none")
+{
+	using FormTranslate::Way;
+	const auto host = Protocol::ComparedLoadOrder({ "Skyrim.esm", "A.esp", "Mod.esp" }, {});
+	const auto guest = Protocol::ComparedLoadOrder({ "Skyrim.esm", "B.esp", "A.esp" }, {});
+	std::vector<std::string> session;
+	FormIds::Extend(session, host);
+	FormIds::Extend(session, guest);
+	const FormIds::Mapper hostEdge{ host, session };
+	const FormIds::Mapper guestEdge{ guest, session };
+	const auto across = [&](const std::vector<std::uint8_t>& a_packet) {
+		const auto sent = FormTranslate::Translate(hostEdge, Way::kToSession, a_packet);
+		const auto on = sent.kind == FormTranslate::Result::Kind::kChanged ? sent.packet : a_packet;
+		const auto got = FormTranslate::Translate(guestEdge, Way::kToLocal, on);
+		return got.kind == FormTranslate::Result::Kind::kChanged ? got.packet : on;
+	};
+	const Protocol::Rolls rolls{ { RolledAs(0x01000801, WEAK), RolledAs(0x01000802, 0x02000900), RolledAs(0x02000803, WEAK) } };
+	const auto            read = Protocol::DecodeRolls(across(Protocol::Encode(rolls, MT::kSessionRolls)));
+	REQUIRE(read);
+	REQUIRE(read->rolls.size() == 2);  // the reference of Mod.esp is no game's but the host's
+	CHECK(read->rolls[0].ref == 0x02000801);
+	CHECK(read->rolls[0].pick == WEAK);
+	CHECK(read->rolls[1].ref == 0x02000802);
+	CHECK(read->rolls[1].pick == 0);  // an enemy the guest lacks: its own roll stands
+	const auto zones = Protocol::DecodeZoneLevels(across(Protocol::Encode(Protocol::ZoneLevels{ .zones = { { 0x01000810, 9 }, { 0x02000810, 9 } } })));
+	REQUIRE(zones);
+	CHECK((zones->zones == std::vector<Protocol::ZoneLevel>{ { 0x02000810, 9 } }));
+	CHECK(FormTranslate::CarriesForms(MT::kRolls));
+	CHECK(!FormTranslate::CarriesForms(MT::kMyLevel));
+}
+
+// ---- the server ----------------------------------------------------------------------------------------------------
+
+TEST("roll server: the session's level follows its players, and every game hears each change")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("A")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::MyLevel{ 8, true }));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::MyLevel{ 40, true }));
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { 1u, 2u }) {
+		const auto told = Sent<Protocol::SessionLevelIs>(f, peer, MT::kSessionLevel, Protocol::DecodeSessionLevel);
+		REQUIRE(told.size() >= 3);
+		CHECK(told.front().level == 0);  // at the welcome: nobody had said theirs
+		CHECK(told[told.size() - 2].level == 8);
+		CHECK(told.back().level == 24);
+	}
+	// Said again: no change, no word. One leaves: the other's alone.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::MyLevel{ 40, true }));
+	REQUIRE(f.fake->Settle());
+	CHECK(Sent<Protocol::SessionLevelIs>(f, 1, MT::kSessionLevel, Protocol::DecodeSessionLevel).empty());
+	f.fake->Drop(1);
+	REQUIRE(f.fake->Settle());
+	const auto told = Sent<Protocol::SessionLevelIs>(f, 2, MT::kSessionLevel, Protocol::DecodeSessionLevel);
+	REQUIRE(told.size() == 1);
+	CHECK(told[0].level == 40);
+}
+
+TEST("roll server: what one game rolled goes to the others and to who joins later; another word is answered with the one that stands")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("A")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ZoneLevels{ .zones = { { CAVE, 24 } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
+	REQUIRE(f.fake->Settle());
+	CHECK((RollsIn(Sent<Protocol::Rolls>(f, 2, MT::kSessionRolls, Protocol::DecodeRolls)) == std::vector<Roll>{ RolledAs(GUARD, STRONG) }));
+	CHECK(f.fake->Take(1).empty());
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, MODDED) } }, MT::kRolls));
+	REQUIRE(f.fake->Settle());
+	CHECK((RollsIn(Sent<Protocol::Rolls>(f, 2, MT::kSessionRolls, Protocol::DecodeRolls)) == std::vector<Roll>{ RolledAs(GUARD, STRONG) }));
+	CHECK(f.fake->Take(1).empty());
+
+	REQUIRE(f.Join(3, Fixture::MakeHello("C")));
+	REQUIRE(f.fake->Settle());
+	const auto packets = f.fake->Take(3);
+	std::vector<Roll>                rolls;
+	std::vector<Protocol::ZoneLevel> zones;
+	for (const auto& packet : packets) {
+		if (Protocol::PeekType(packet) == MT::kSessionRolls) {
+			rolls = Protocol::DecodeRolls(packet)->rolls;
+		} else if (Protocol::PeekType(packet) == MT::kZoneLevels) {
+			zones = Protocol::DecodeZoneLevels(packet)->zones;
+		}
+	}
+	CHECK((rolls == std::vector<Roll>{ RolledAs(GUARD, STRONG) }));
+	CHECK((zones == std::vector<Protocol::ZoneLevel>{ { CAVE, 24 } }));
+}
+
+TEST("roll server: a levelled NPC's death marks its roll for everyone, and its next life is taken as new")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("A")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { { GUARD, 0 }, Protocol::ClaimWhy::kHave } } }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = { GUARD, 0 } } } }));
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { 1u, 2u }) {
+		const auto told = RollsIn(Sent<Protocol::Rolls>(f, peer, MT::kSessionRolls, Protocol::DecodeRolls));
+		REQUIRE(told.size() == 1);
+		CHECK((told[0].flags & Protocol::kRollDead) != 0);
+		CHECK(told[0].pick == STRONG);
+	}
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, WEAK, 1) } }, MT::kRolls));
+	REQUIRE(f.fake->Settle());
+	CHECK((RollsIn(Sent<Protocol::Rolls>(f, 1, MT::kSessionRolls, Protocol::DecodeRolls)) == std::vector<Roll>{ RolledAs(GUARD, WEAK, 1) }));
+}
+
+TEST("roll server: only the host's save says the zones' levels, and a session of nobody's level shares nothing")
+{
+	{
+		Fixture f{ [] {
+			Server::Options o;
+			o.hostIdentity = 0x4057;
+			return o;
+		}() };
+		f.fake->SetLocal(1);
+		const auto host = f.Join(1, Fixture::MakeHello("Host", 0x4057));
+		REQUIRE(host);
+		REQUIRE(host->hostId == host->playerId);
+		REQUIRE(f.Join(2, Fixture::MakeHello("B", 0x2222)));
+		(void)f.fake->Take(1);
+		f.fake->Deliver(2, Protocol::Encode(Protocol::ZoneLevels{ .saved = true, .zones = { { CAVE, 40 } } }));
+		REQUIRE(f.fake->Settle());
+		CHECK(f.fake->Take(1).empty());
+		(void)f.fake->Take(2);
+		f.fake->Deliver(1, Protocol::Encode(Protocol::ZoneLevels{ .saved = true, .zones = { { CAVE, 12 } } }));
+		REQUIRE(f.fake->Settle());
+		const auto told = Sent<Protocol::ZoneLevels>(f, 2, MT::kZoneLevels, Protocol::DecodeZoneLevels);
+		REQUIRE(told.size() == 1);
+		CHECK((told[0].zones == std::vector<Protocol::ZoneLevel>{ { CAVE, 12 } }));
+	}
+	Server::Options own;
+	own.npcLevel = Rule::kOwn;
+	Fixture f{ own };
+	REQUIRE(f.Join(1, Fixture::MakeHello("A")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::MyLevel{ 40, true }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
+	REQUIRE(f.fake->Settle());
+	CHECK(f.fake->Take(2).empty());
+}
+
+// ---- put back after a session --------------------------------------------------------------------------------------
+
+TEST("put back: one a session left above our level is brought back; whoever a respawn would spoil is left as it is")
+{
+	using RollRules::Facts;
+	using RollRules::Judge;
+	using RollRules::Verdict;
+	const Facts plain{ .listed = true, .sureOfBase = true };
+	CHECK(Judge(plain) == Verdict::kPutBack);
+	const auto with = [&](bool Facts::* a_fact, bool a_value = true) {
+		auto facts = plain;
+		facts.*a_fact = a_value;
+		return Judge(facts);
+	};
+	CHECK(with(&Facts::listed, false) == Verdict::kNotListed);
+	for (const auto fact : { &Facts::session, &Facts::loading, &Facts::playersCell }) {
+		CHECK(with(fact) == Verdict::kNotNow);
+	}
+	CHECK(with(&Facts::dead) == Verdict::kForget);
+	CHECK(with(&Facts::sureOfBase, false) == Verdict::kLeft);
+	for (const auto fact : { &Facts::touched, &Facts::disabled, &Facts::special, &Facts::alias, &Facts::companion, &Facts::liked, &Facts::elsewhere }) {
+		CHECK(with(fact) == Verdict::kLeft);
+	}
+	// A dead one in a session is not forgotten on what may be another's word: not now.
+	auto facts = plain;
+	facts.dead = facts.session = true;
+	CHECK(Judge(facts) == Verdict::kNotNow);
+}
+
+TEST("put back: the list holds each NPC once, knows who our player touched, and takes no more than its size")
+{
+	RollRules::PutBacks list;
+	CHECK(list.After(0) == 0);
+	CHECK(list.Add(GUARD));
+	list.Touch(GUARD);
+	list.Touch(GUARD + 9);  // not on it
+	CHECK(list.Add(GUARD));
+	CHECK(list.Size() == 1);
+	CHECK(list.Of(GUARD)->touched);
+	CHECK(!list.Of(GUARD + 9));
+	CHECK(list.Add(GUARD + 1));
+	CHECK(list.After(0) == GUARD);
+	CHECK(list.After(GUARD) == GUARD + 1);
+	CHECK(list.After(GUARD + 1) == GUARD);  // round again
+	CHECK(list.Erase(GUARD));
+	CHECK(!list.Erase(GUARD));
+	CHECK(list.Add(GUARD));
+	CHECK(!list.Of(GUARD)->touched);  // another roll of it: what was done to the one before is over
+	list.Clear();
+	for (std::uint32_t i = 1; i <= RollRules::MAX_PUT_BACK; ++i) {
+		REQUIRE(list.Add(i));
+	}
+	CHECK(!list.Add(0x99999));
+	CHECK(list.Add(1));
+	CHECK(list.Size() == RollRules::MAX_PUT_BACK);
+}
+
+namespace
+{
+	std::string PluginOf(const std::vector<std::string>& a_full, const std::vector<std::string>& a_light, std::uint32_t a_ref)
+	{
+		const auto  place = FormIds::PlaceOf(a_ref);
+		const auto& names = place && place->light ? a_light : a_full;
+		return place && place->index < names.size() ? names[place->index] : std::string{};
+	}
+
+	std::uint32_t FormOf(const std::vector<std::string>& a_full, const std::vector<std::string>& a_light, const std::string& a_plugin, std::uint32_t a_number)
+	{
+		if (const auto at = std::ranges::find(a_full, a_plugin); at != a_full.end()) {
+			return static_cast<std::uint32_t>(at - a_full.begin()) << 24 | a_number;
+		}
+		if (const auto at = std::ranges::find(a_light, a_plugin); at != a_light.end()) {
+			return 0xFE000000 | static_cast<std::uint32_t>(at - a_light.begin()) << 12 | a_number;
+		}
+		return 0;
+	}
+}
+
+TEST("put back: the co-save names the same NPCs in a changed load order, and lets go those of a plugin that is gone")
+{
+	const std::vector<std::string> before{ "Skyrim.esm", "A.esp", "B.esp" };
+	const std::vector<std::string> lightBefore{ "L1.esl", "L2.esl" };
+	const std::vector<std::string> after{ "Skyrim.esm", "New.esp", "B.esp" };
+	const std::vector<std::string> lightAfter{ "L2.esl" };
+	const std::vector<RollRules::Harder> list{ { 0x0001A66B, false }, { 0x01000801, true }, { 0x02000802, true }, { 0xFE001803, false }, { 0xFF000900, false }, { 0x07000001, false } };
+	const auto bytes = RollRules::WritePutBacks(list, [&](std::uint32_t a_ref) { return PluginOf(before, lightBefore, a_ref); });
+	const auto read = [&](const std::vector<std::string>& a_full, const std::vector<std::string>& a_light) {
+		return RollRules::ReadPutBacks(bytes, [&](const std::string& a_plugin, std::uint32_t a_number) { return FormOf(a_full, a_light, a_plugin, a_number); });
+	};
+	const auto same = read(before, lightBefore);
+	REQUIRE(same);
+	// All but the runtime one and the one of no plugin.
+	CHECK((same->list == std::vector<RollRules::Harder>{ list[0], list[1], list[2], list[3] }));
+	CHECK(same->gone == 0);
+	const auto moved = read(after, lightAfter);
+	REQUIRE(moved);
+	CHECK((moved->list == std::vector<RollRules::Harder>{ { 0x0001A66B, false }, { 0x02000802, true }, { 0xFE000803, false } }));
+	CHECK(moved->gone == 1);
+}
+
+TEST("put back: a list in the co-save that this mod did not write is refused whole, whatever is wrong with it")
+{
+	const auto plugin = [](std::uint32_t) { return std::string{ "A.esp" }; };
+	const auto form = [](const std::string&, std::uint32_t a_number) { return a_number; };
+	const auto good = RollRules::WritePutBacks({ { 0x801, true }, { 0x802, false } }, plugin);
+	REQUIRE(RollRules::ReadPutBacks(good, form));
+	CHECK(RollRules::ReadPutBacks(good, form)->list.size() == 2);
+	for (std::size_t size = 0; size < good.size(); ++size) {
+		CHECK(!RollRules::ReadPutBacks(std::span{ good }.first(size), form));
+	}
+	auto longer = good;
+	longer.push_back(0);
+	CHECK(!RollRules::ReadPutBacks(longer, form));
+	const auto changed = [&](std::size_t a_at, std::uint8_t a_value) {
+		auto bytes = good;
+		bytes[a_at] = a_value;
+		return RollRules::ReadPutBacks(bytes, form).has_value();
+	};
+	// U16 1 plugin, U16 5, "A.esp", U32 2 entries at 9, then U16 plugin at 13, U32 number at 15, U8 touched at 19.
+	CHECK(changed(4, 'B'));
+	CHECK(!changed(0, 2));      // more plugins than there are
+	CHECK(!changed(2, 0));      // a name of none
+	CHECK(!changed(3, 0xFF));   // a name longer than any
+	CHECK(!changed(9, 3));      // more entries
+	CHECK(!changed(12, 0x80));  // far more
+	CHECK(!changed(13, 1));     // a plugin that is not listed
+	CHECK(!changed(18, 1));     // a number no plugin gives
+	CHECK(!changed(19, 2));
+	CHECK(!RollRules::ReadPutBacks(std::vector<std::uint8_t>(RollRules::MAX_PUT_BACK_BYTES + 1), form));
+	// The most the list holds is written and read back.
+	std::vector<RollRules::Harder> many;
+	for (std::uint32_t i = 1; i <= RollRules::MAX_PUT_BACK + 10; ++i) {
+		many.push_back({ i, false });
+	}
+	const auto full = RollRules::ReadPutBacks(RollRules::WritePutBacks(many, plugin), form);
+	REQUIRE(full);
+	CHECK(full->list.size() == RollRules::MAX_PUT_BACK);
+}
+
+// ---- finding the calls to hook -------------------------------------------------------------------------------------
+
+TEST("hook target: a function's calls are found by what they call, wherever they stand")
+{
+	constexpr std::uintptr_t  BASE = 0x1401E9530;
+	constexpr std::uintptr_t  WANTED = 0x140300B90;
+	std::vector<std::uint8_t> code(64, 0x90);
+	const auto                call = [&](std::size_t a_at, std::uintptr_t a_target) {
+		const auto rel = static_cast<std::uint32_t>(static_cast<std::int32_t>(static_cast<std::intptr_t>(a_target) - static_cast<std::intptr_t>(BASE + a_at + 5)));
+		code[a_at] = 0xE8;
+		for (std::size_t i = 0; i < 4; ++i) {
+			code[a_at + 1 + i] = static_cast<std::uint8_t>(rel >> (8 * i));
+		}
+	};
+	const auto find = [&] { return HookTarget::FindCalls(BASE, code, [&](std::uintptr_t a_target) { return a_target == WANTED; }); };
+	CHECK(find().empty());
+	call(7, WANTED);
+	call(20, 0x140111111);
+	call(59, WANTED);  // the last five bytes
+	CHECK((find() == std::vector<std::size_t>{ 7, 59 }));
+	code[6] = 0xE8;  // a byte before that only looks like a call
+	CHECK((find() == std::vector<std::size_t>{ 7, 59 }));
+}
+
+TEST("hook target: the calls hooked are the ones that were read: all the game's, or with other plugins' hooks making up the number")
+{
+	using HookTarget::ChooseCalls;
+	using Calls = std::vector<std::size_t>;
+	CHECK((ChooseCalls({ 5, 9, 40 }, {}, 3) == Calls{ 5, 9, 40 }));
+	CHECK((ChooseCalls({ 5, 9, 40 }, { 70 }, 3) == Calls{ 5, 9, 40 }));  // another plugin's call elsewhere in it is not ours
+	CHECK((ChooseCalls({ 5, 40 }, { 9 }, 3) == Calls{ 5, 9, 40 }));      // one of them is hooked already: chained
+	CHECK((ChooseCalls({}, { 9 }, 1) == Calls{ 9 }));
+	CHECK(ChooseCalls({ 5 }, {}, 3).empty());
+	CHECK(ChooseCalls({ 5, 9, 40, 50 }, {}, 3).empty());
+	CHECK(ChooseCalls({ 5 }, { 9 }, 3).empty());
+	CHECK(ChooseCalls({}, {}, 1).empty());
+}
+
+TEST("hook target: an entry another plugin made a jump is read through, near or far")
+{
+	constexpr std::uintptr_t SITE = 0x1401DD3B0;
+	const auto               read = [](std::uintptr_t a_at) { return a_at == SITE + 6 + 0x10 ? std::uintptr_t{ 0x7FF812345678 } : std::uintptr_t{ 0 }; };
+	CHECK(HookTarget::JumpTarget(SITE, { 0xE9, 0x20, 0, 0, 0, 0x90 }, read) == SITE + 5 + 0x20);
+	CHECK(HookTarget::JumpTarget(SITE, { 0xFF, 0x25, 0x10, 0, 0, 0 }, read) == 0x7FF812345678);
+	CHECK(HookTarget::JumpTarget(SITE, { 0x8B, 0x41, 0x08, 0x44, 0x0F, 0xB7 }, read) == 0);
+	CHECK(HookTarget::JumpTarget(SITE, { 0xFF, 0x15, 0x10, 0, 0, 0 }, read) == 0);  // a call, no jump
+}

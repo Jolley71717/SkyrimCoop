@@ -18,6 +18,8 @@
 #include "Redact.h"
 #include "RefBook.h"
 #include "RideBook.h"
+#include "RollBook.h"
+#include "SessionLevel.h"
 #include "SitBook.h"
 #include "TalkBook.h"
 #include "Text.h"
@@ -68,6 +70,12 @@ namespace
 		std::optional<Protocol::PlayerStatus> status;
 		TokenBucket                           statusBudget{ 8.0, 4.0 };
 		bool                                  statusOwed = false;
+		// The player's level and whether its game rolls the session's way (kMyLevel); 0: not heard yet. Its rolls and zones: a
+		// burst of 256 messages (a host's save can hold every zone, a game that walks into a city rolls dozens at once), then
+		// 16 a second; past it dropped (said once, counted): every other game rolls the same by itself.
+		std::uint16_t rollLevel = 0;
+		TokenBucket   rollBudget{ 256.0, 16.0 };
+		std::uint64_t rollsDropped = 0;
 		// Trips passed on (kTrip): a burst of 4, then one every 2 s. Past it a trip is dropped: an offer to follow is for
 		// then, and no player fast travels that often.
 		TokenBucket tripBudget{ 4.0, 0.5 };
@@ -360,6 +368,12 @@ void Server::Run()
 	std::map<Protocol::NpcKey, Protocol::NpcGear> npcGear;
 	// The health of the NPCs run and those dead (common/NpcFates.h), for whoever joins after, and where each hit on a copy goes.
 	NpcFates::Book fates;
+	// The session's levelled NPCs (docs/DESIGN.md, "Shared enemy rolls"): the level they are rolled at (0: none), what each
+	// was rolled as and each zone's level (common/RollBook.h), for the games that meet them later.
+	std::uint16_t   sessionLevel = 0;
+	RollBook::Rolls rolls;
+	RollBook::Zones zoneLevels;
+	bool            rollsFullSaid = false;
 	// Who rides what (common/RideBook.h), for whoever joins after.
 	RideBook::Book rides;
 	// Who is in what furniture (common/SitBook.h), for whoever joins after.
@@ -516,6 +530,24 @@ void Server::Run()
 			sendObjectRests(&a_key, nullptr, answers, false);
 		}
 	};
+	// The session's enemy level after who is here now (but a_except, on their way out) and what they said, to everyone when
+	// it changed. It counts for rolls from here on: what the books hold stays.
+	const auto updateLevel = [&](std::uint32_t a_except = 0) {
+		std::vector<SessionLevel::Player> here;
+		for (const auto& [key, peer] : peers) {
+			if (peer.joined && peer.playerId != a_except) {
+				here.push_back({ peer.rollLevel, peer.playerId == hostId });
+			}
+		}
+		const auto next = SessionLevel::Next(options.npcLevel, sessionLevel, here, options.hostIdentity != 0);
+		if (next == sessionLevel) {
+			return;
+		}
+		sessionLevel = next;
+		log(std::format("server: levelled NPCs are rolled at level {} from now on ({} of {} player(s))", sessionLevel, SessionLevel::Name(options.npcLevel), here.size()));
+		broadcast(Protocol::Encode(Protocol::SessionLevelIs{ sessionLevel, options.npcLevel }), true, nullptr);
+	};
+
 	// A joined player is gone: the others hear it.
 	const auto left = [&](const PeerKey& a_key, const Peer& a_peer, std::string_view a_why) {
 		log(std::format("server: player {} left ({})", a_peer.playerId, a_why));
@@ -561,6 +593,7 @@ void Server::Run()
 		// What they held or threw is nobody's now (the others' games end a hold that stops coming).
 		objects.Leave(a_peer.playerId);
 		bodies.Leave(a_peer.playerId);
+		updateLevel(a_peer.playerId);
 	};
 
 	// Whose clock is the session's: the host's game while it is in, else the player in the session longest (a dedicated
@@ -760,6 +793,10 @@ void Server::Run()
 			pickupsFullSaid = false;
 			traps.Clear();  // ... and what became of its traps
 			trapsFullSaid = false;
+			sessionLevel = 0;  // ... and its enemies
+			rolls.Clear();
+			zoneLevels.Clear();
+			rollsFullSaid = false;
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -799,6 +836,15 @@ void Server::Run()
 		}
 
 		send(a_key, Protocol::Encode(Protocol::Welcome{ a_peer.playerId, sessionId, hostId }), true);
+		// The session's enemies next, before anything that could bring one into the joiner's world: the level (always: its game
+		// rolls its own until it hears one), the zones' and what each NPC was rolled as.
+		send(a_key, Protocol::Encode(Protocol::SessionLevelIs{ sessionLevel, options.npcLevel }), true);
+		for (const auto& packet : Protocol::ZoneBatches(zoneLevels.All(), false)) {
+			send(a_key, packet, true);
+		}
+		for (const auto& packet : Protocol::RollBatches(rolls.All(), MT::kSessionRolls)) {
+			send(a_key, packet, true);
+		}
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && key != a_key) {
 				send(a_key, Protocol::Encode(Protocol::PlayerJoined{ peer.playerId, peer.name }), true);
@@ -1753,12 +1799,18 @@ void Server::Run()
 			// ago (NpcFates::Death::kLate: it died there before that game heard it lost it) goes to every game as the
 			// server's word, that game too: its body is a copy now, and the new runner kills the NPC it has alive.
 			if (auto msg = Protocol::DecodeNpcDeaths(a_data); msg && !msg->full) {
-				const auto          now = Clock::now();
-				Protocol::NpcDeaths late;
+				const auto                  now = Clock::now();
+				Protocol::NpcDeaths         late;
+				std::vector<Protocol::Roll> over;  // levelled ones: their rolls marked dead, so their next is another life
 				std::erase_if(msg->deaths, [&](const Protocol::NpcDeath& a_death) {
 					const auto taken = fates.Died(a_peer.playerId, npcs.Owner(a_death.key), a_death, now);
 					if (taken == NpcFates::Death::kLate) {
 						late.deaths.push_back(a_death);
+					}
+					if (taken == NpcFates::Death::kNew || taken == NpcFates::Death::kLate) {
+						if (const auto roll = a_death.key.IsSpawn() ? std::nullopt : rolls.Died(a_death.key.id)) {
+							over.push_back(*roll);
+						}
 					}
 					if (taken != NpcFates::Death::kRefused && a_death.key.IsSpawn()) {
 						made.Erase(a_death.key);  // a dead one is no twin of a later one made of the same
@@ -1772,6 +1824,105 @@ void Server::Run()
 				if (!late.deaths.empty()) {
 					log(std::format("server: player {} says {} NPC(s) it ran a moment ago died there: everyone is told", a_peer.playerId, late.deaths.size()));
 					broadcast(Protocol::Encode(late), true, nullptr);
+				}
+				for (const auto& packet : Protocol::RollBatches(over, MT::kSessionRolls)) {
+					broadcast(packet, true, nullptr);
+				}
+			}
+			break;
+		case MT::kMyLevel:
+			if (const auto msg = Protocol::DecodeMyLevel(a_data)) {
+				if (a_peer.rollLevel == 0) {
+					log(std::format("server: player {} is level {} and {}", a_peer.playerId, msg->level,
+						msg->ourWay ? "rolls the session's way" : "can't roll the session's way: its game takes the others' rolls"));
+				}
+				if (a_peer.rollLevel != msg->level) {
+					a_peer.rollLevel = msg->level;
+					updateLevel();
+				}
+			}
+			break;
+		case MT::kZoneLevels:
+			// Zones first met in a game, or locked in the host's save: each new one goes to everyone, and a game that says
+			// another level than the one that stands hears that one.
+			if (const auto msg = Protocol::DecodeZoneLevels(a_data)) {
+				const bool host = hostId != 0 && a_peer.playerId == hostId;
+				if (options.npcLevel == Protocol::NpcLevelRule::kOwn || (msg->saved && !host)) {
+					break;  // nobody's level counts, or a friend's save, which is not the session's world
+				}
+				if (!a_peer.rollBudget.Take(Clock::now())) {
+					if (a_peer.rollsDropped++ == 0) {
+						log(std::format("server: player {} says rolls past their budget; those are dropped", a_peer.playerId));
+					}
+					break;
+				}
+				std::vector<Protocol::ZoneLevel> fresh;
+				std::vector<Protocol::ZoneLevel> answers;
+				for (const auto& zone : msg->zones) {
+					switch (zoneLevels.Take(zone, msg->saved)) {
+					case RollBook::Taken::kNew:
+					case RollBook::Taken::kReplaced:
+						fresh.push_back(zone);
+						break;
+					case RollBook::Taken::kStands:
+						answers.push_back({ zone.zone, zoneLevels.Of(zone.zone) });
+						break;
+					case RollBook::Taken::kSame:
+					case RollBook::Taken::kRefused:
+						break;
+					}
+				}
+				for (const auto& packet : Protocol::ZoneBatches(fresh, false)) {
+					broadcast(packet, true, &a_key);
+				}
+				for (const auto& packet : Protocol::ZoneBatches(answers, false)) {
+					send(a_key, packet, true);
+				}
+			}
+			break;
+		case MT::kRolls:
+			// What levelled NPCs were rolled as in a game: each that stands goes to the others, and a game that says another
+			// than the one that stands hears that one (common/RollBook.h).
+			if (const auto msg = Protocol::DecodeRolls(a_data)) {
+				const auto now = Clock::now();
+				if (options.npcLevel == Protocol::NpcLevelRule::kOwn) {
+					break;
+				}
+				if (!a_peer.rollBudget.Take(now)) {
+					if (a_peer.rollsDropped++ == 0) {
+						log(std::format("server: player {} says rolls past their budget; those are dropped", a_peer.playerId));
+					}
+					break;
+				}
+				std::vector<Protocol::Roll> fresh;
+				std::vector<Protocol::Roll> answers;
+				for (const auto& roll : msg->rolls) {
+					switch (rolls.Take(roll, hostId != 0 && a_peer.playerId == hostId, now)) {
+					case RollBook::Taken::kNew:
+					case RollBook::Taken::kReplaced:
+						fresh.push_back(*rolls.Of(roll.ref));
+						break;
+					case RollBook::Taken::kStands:
+						answers.push_back(*rolls.Of(roll.ref));
+						break;
+					case RollBook::Taken::kSame:
+						break;
+					case RollBook::Taken::kRefused:
+						if (rolls.Size() >= RollBook::MAX_ROLLS && !rollsFullSaid) {
+							rollsFullSaid = true;
+							log("server: the book of levelled NPCs is full; the rest are each game's own (said once)");
+						}
+						break;
+					}
+				}
+				for (const auto& packet : Protocol::RollBatches(fresh, MT::kSessionRolls)) {
+					broadcast(packet, true, &a_key);
+				}
+				if (!answers.empty()) {
+					log(std::format("server: {} levelled NPC(s) of player {} rolled otherwise than the session has them: told", answers.size(), a_peer.playerId));
+					for (const auto& packet : Protocol::RollBatches(answers, MT::kSessionRolls)) {
+						send(a_key, packet, true);
+					}
 				}
 			}
 			break;
@@ -2236,10 +2387,10 @@ void Server::Run()
 		if (options.bookSizes.count() > 0 && Clock::now() >= nextBookSizes) {
 			nextBookSizes = Clock::now() + options.bookSizes;
 			log(std::format("server: books players={} connections={} identities={} refs={} npcs={} gear={} fates={} rides={} talks={} loot={} "
-							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} map={} made={}",
+							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} map={} made={} rolls={} zones={}",
 				countPlayers(), peers.size(), knownIds.size(), refs.Size(), npcs.Size(), npcGear.size(), fates.Size(), rides.Count(), talks.Size(), loot.Size(),
 				drops.LyingCount(), drops.OfferCount(), drops.TakenCount(), quests.Quests(), quests.Entries(), questRuns.Quests(), objects.Places(), objects.Moves(),
-				bodies.Size(), pickups.Size(), traps.Size(), mapBook.Size(), made.Size()));
+				bodies.Size(), pickups.Size(), traps.Size(), mapBook.Size(), made.Size(), rolls.Size(), zoneLevels.Size()));
 		}
 		for (std::size_t index = 0; index < transports.size(); ++index) {
 			events.clear();

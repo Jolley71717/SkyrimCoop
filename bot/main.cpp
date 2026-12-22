@@ -138,6 +138,8 @@ namespace
 		case V::kShoot:
 		case V::kSwing:
 		case V::kTrap:
+		case V::kLevel:
+		case V::kRolled:
 		case V::kTake:
 		case V::kPut:
 		case V::kSit:
@@ -530,6 +532,13 @@ int main(int argc, char* argv[])
 				batch.entries.push_back({ .ref = a_action.ref, .base = a_action.item, .kind = static_cast<Protocol::TrapKind>(a_action.index), .phase = a_action.flags });
 				Net::Send(peer, Protocol::Encode(batch), true);
 			}
+			break;
+		case V::kLevel:
+			Net::Send(peer, Protocol::Encode(Protocol::MyLevel{ static_cast<std::uint16_t>(a_action.count), a_action.on }), true);
+			break;
+		case V::kRolled:
+			Net::Send(peer, Protocol::Encode(Protocol::Rolls{ { { .ref = a_action.ref, .original = a_action.item, .pick = a_action.ammo, .life = a_action.count, .flags = Protocol::kRollOurWay } } },
+								Protocol::MessageType::kRolls), true);
 			break;
 		case V::kTake:
 		case V::kPut:
@@ -927,6 +936,27 @@ int main(int argc, char* argv[])
 							auto& lines = heardLines[msg->speaker];
 							lines += std::format(" {:08X}", hash);
 							std::cout << std::format("heard {:08X} say {}:{}", msg->speaker, lines.size() / 9, lines) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kSessionLevel:
+						if (const auto msg = Protocol::DecodeSessionLevel(data)) {
+							std::cout << std::format("sessionlevel {} rule {}", msg->level, static_cast<int>(msg->rule)) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kZoneLevels:
+						if (const auto msg = Protocol::DecodeZoneLevels(data)) {
+							for (const auto& zone : msg->zones) {
+								std::cout << std::format("zone {:08X} level {}", zone.zone, zone.level) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kSessionRolls:
+						if (const auto msg = Protocol::DecodeRolls(data)) {
+							for (const auto& roll : msg->rolls) {
+								std::cout << std::format("roll {:08X} base {:08X} pick {:08X} life {}{}", roll.ref, roll.original, roll.pick, roll.life,
+											 (roll.flags & Protocol::kRollDead) != 0 ? " dead" : "")
+										  << std::endl;
+							}
 						}
 						break;
 					case Protocol::MessageType::kRemoteTraps:

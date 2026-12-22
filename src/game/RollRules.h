@@ -1,0 +1,440 @@
+#pragma once
+
+#include "FormIds.h"
+#include "Protocol.h"
+#include "SharedRoll.h"
+
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+// How this game rolls a levelled NPC in a session, and what it puts back after one (docs/DESIGN.md, "Shared enemy
+// rolls"). The engine's side is SharedRolls.cpp. Form ids here are this game's own (translated at the edge,
+// FormTranslate.h). No game code: tests/SharedRollTests.cpp.
+namespace RollRules
+{
+	// ---- the session, as this game knows it ------------------------------------------------------------------------
+
+	// What a zone gives the engine, and which it is (0: none).
+	struct ZoneHere
+	{
+		std::uint32_t    id = 0;
+		SharedRoll::Zone bounds;
+	};
+
+	// The game's own settings the level is worked out with.
+	struct Settings
+	{
+		float        scale = 1.0f;  // fLevelScalingMult
+		std::int32_t down = 0;      // iCalcLevelAdjustDown
+		std::int32_t up = 0;        // iCalcLevelAdjustUp
+	};
+
+	// One roll to make now.
+	struct Plan
+	{
+		std::uint16_t zoneLevel = 0;  // the zone's, before the small variance: what is compared with our player's own
+		std::uint16_t listLevel = 0;  // what the list is read at
+		std::uint64_t seed = 0;
+		std::uint32_t life = 0;
+		std::uint32_t pick = 0;       // the session's, which stands whatever our dice give; 0: none said yet
+		bool          newZone = false;  // this game is the first to meet the zone, as far as it knows: said to the session
+	};
+
+	class Book
+	{
+	public:
+		// A welcome: a new session's, or the same one's again. What it holds is sent again after it.
+		void Start(std::uint64_t a_session)
+		{
+			Clear();
+			session = a_session;
+			on = true;
+		}
+
+		void Clear()
+		{
+			on = false;
+			session = 0;
+			level = 0;
+			zones.clear();
+			rolls.clear();
+			lived.clear();
+		}
+
+		void Level(const Protocol::SessionLevelIs& a_msg) { level = a_msg.level; }
+
+		void Zones(const Protocol::ZoneLevels& a_msg)
+		{
+			for (const auto& zone : a_msg.zones) {
+				if (zones.contains(zone.zone) || zones.size() < MAX_KEPT) {
+					zones[zone.zone] = zone.level;  // the server's word stands
+				}
+			}
+		}
+
+		// The session's word on one NPC. True when this game rolled that life otherwise (it stands here as it was rolled).
+		bool Said(const Protocol::Roll& a_roll)
+		{
+			const auto was = rolls.find(a_roll.ref);
+			if (was == rolls.end()) {
+				if (rolls.size() < MAX_KEPT) {
+					rolls.emplace(a_roll.ref, a_roll);
+				}
+				return false;
+			}
+			const bool other = Lived(a_roll.ref, a_roll.life) && was->second.life == a_roll.life && was->second.pick != a_roll.pick;
+			was->second = a_roll;
+			return other;
+		}
+
+		// Whether levelled NPCs are rolled the session's way now: in a session whose level is known.
+		[[nodiscard]] bool          On() const { return on && level != 0; }
+		[[nodiscard]] std::uint16_t SessionLevel() const { return on ? level : std::uint16_t{ 0 }; }
+		[[nodiscard]] std::size_t   ZoneCount() const { return zones.size(); }
+		[[nodiscard]] std::size_t   RollCount() const { return rolls.size(); }
+
+		// a_key: the reference's name in every game (SharedRoll::StableKey). None when nothing is rolled for the session.
+		std::optional<Plan> For(std::uint32_t a_ref, std::uint64_t a_key, const ZoneHere& a_zone, const Settings& a_settings)
+		{
+			if (!On()) {
+				return std::nullopt;
+			}
+			Plan plan;
+			if (const auto said = rolls.find(a_ref); said != rolls.end()) {
+				plan.life = said->second.life;
+				plan.pick = said->second.pick;
+				if ((said->second.flags & Protocol::kRollDead) != 0 && Lived(a_ref, plan.life)) {
+					++plan.life;  // it lived and died here, and its cell brings it back: another life
+					plan.pick = 0;
+				}
+			}
+			plan.seed = SharedRoll::SeedOf(session, a_key, plan.life);
+			if (const auto zone = a_zone.id != 0 ? zones.find(a_zone.id) : zones.end(); zone != zones.end()) {
+				plan.zoneLevel = zone->second;
+			} else {
+				plan.zoneLevel = SharedRoll::ZoneLevel(level, a_zone.id != 0 ? std::optional{ a_zone.bounds } : std::nullopt, a_settings.scale);
+				if (a_zone.id != 0 && zones.size() < MAX_KEPT) {
+					zones.emplace(a_zone.id, plan.zoneLevel);
+					plan.newZone = true;
+				}
+			}
+			plan.listLevel = SharedRoll::ListLevel(plan.zoneLevel, a_settings.down, a_settings.up, plan.seed);
+			return plan;
+		}
+
+		// This game rolled a_ref's life as a_pick: it is that until the session says otherwise.
+		void Rolled(std::uint32_t a_ref, std::uint32_t a_original, std::uint32_t a_pick, std::uint32_t a_life)
+		{
+			if (!lived.contains(a_ref) && lived.size() >= MAX_KEPT) {
+				return;
+			}
+			lived[a_ref] = a_life;
+			if (const auto said = rolls.find(a_ref); said == rolls.end()) {
+				if (rolls.size() < MAX_KEPT) {
+					rolls.emplace(a_ref, Protocol::Roll{ .ref = a_ref, .original = a_original, .pick = a_pick, .life = a_life });
+				}
+			} else if (said->second.life < a_life || said->second.pick == 0) {
+				const auto dead = said->second.life == a_life ? said->second.flags & Protocol::kRollDead : 0;
+				said->second = { .ref = a_ref, .original = a_original, .pick = a_pick, .life = a_life, .flags = static_cast<std::uint8_t>(dead) };
+			}
+		}
+
+		// A levelled NPC this game's save held already stands here as the session's life of it: after its death, its next
+		// roll here is another life.
+		void Stands(std::uint32_t a_ref)
+		{
+			if (const auto said = rolls.find(a_ref); said != rolls.end() && (lived.contains(a_ref) || lived.size() < MAX_KEPT)) {
+				lived[a_ref] = said->second.life;
+			}
+		}
+
+		// Another world is loaded: what this game rolled in the one before stands nowhere.
+		void ForgetWorld() { lived.clear(); }
+
+		// The dead ones the session told of: after a load, those the loaded world holds stand here (Stands).
+		[[nodiscard]] std::vector<std::uint32_t> Dead() const
+		{
+			std::vector<std::uint32_t> dead;
+			for (const auto& [ref, roll] : rolls) {
+				if ((roll.flags & Protocol::kRollDead) != 0) {
+					dead.push_back(ref);
+				}
+			}
+			return dead;
+		}
+
+	private:
+		static constexpr std::size_t MAX_KEPT = 32768;
+
+		[[nodiscard]] bool Lived(std::uint32_t a_ref, std::uint32_t a_life) const
+		{
+			const auto here = lived.find(a_ref);
+			return here != lived.end() && here->second == a_life;
+		}
+
+		bool                                              on = false;
+		std::uint64_t                                     session = 0;
+		std::uint16_t                                     level = 0;
+		std::unordered_map<std::uint32_t, std::uint16_t>  zones;
+		std::unordered_map<std::uint32_t, Protocol::Roll> rolls;
+		std::unordered_map<std::uint32_t, std::uint32_t>  lived;  // the last life of each this game rolled
+	};
+
+	// ---- which hooks are in ----------------------------------------------------------------------------------------
+
+	enum class Part
+	{
+		kOff,        // the resolver's call is not ours: levelled NPCs are this game's own, as before protocol 49
+		kTakesOnly,  // the dice or the level are not: this game rolls its own and takes the session's pick where it has one
+		kFull,
+	};
+
+	[[nodiscard]] constexpr Part Of(bool a_list, bool a_level, bool a_dice)
+	{
+		return !a_list ? Part::kOff : a_level && a_dice ? Part::kFull : Part::kTakesOnly;
+	}
+
+	// ---- put back after a session ----------------------------------------------------------------------------------
+	//
+	// An NPC rolled in a session above our own player's level stays that in our save. The engine would roll some of them
+	// again one day (those with the Respawn flag, in a zone that resets: +676210), the rest never. So each is kept in the
+	// co-save, and when its cell comes back with no session on, the engine is let bring it back as it does its own
+	// respawns: rolled again, at our own player's level.
+
+	// More than any evening's play meets; a list that says more was not written by this mod.
+	inline constexpr std::size_t MAX_PUT_BACK = 4096;
+
+	struct Harder
+	{
+		std::uint32_t ref = 0;
+		bool          touched = false;  // our player moved items to or from it, or had it follow: left as it is
+		bool operator==(const Harder&) const = default;
+	};
+
+	class PutBacks
+	{
+	public:
+		// False: the list is full.
+		bool Add(std::uint32_t a_ref)
+		{
+			if (list.contains(a_ref)) {
+				return true;  // rolled again above our level: still one, and what our player did to it stays known
+			}
+			if (list.size() >= MAX_PUT_BACK) {
+				return false;
+			}
+			list.emplace(a_ref, false);
+			return true;
+		}
+
+		bool Erase(std::uint32_t a_ref) { return list.erase(a_ref) != 0; }
+
+		// The one after a_ref, round and round (0: the list is empty): one is looked at a frame.
+		[[nodiscard]] std::uint32_t After(std::uint32_t a_ref) const
+		{
+			if (list.empty()) {
+				return 0;
+			}
+			const auto next = list.upper_bound(a_ref);
+			return next != list.end() ? next->first : list.begin()->first;
+		}
+
+		void Touch(std::uint32_t a_ref)
+		{
+			if (const auto it = list.find(a_ref); it != list.end()) {
+				it->second = true;
+			}
+		}
+
+		[[nodiscard]] std::optional<Harder> Of(std::uint32_t a_ref) const
+		{
+			const auto it = list.find(a_ref);
+			return it != list.end() ? std::optional{ Harder{ it->first, it->second } } : std::nullopt;
+		}
+
+		[[nodiscard]] std::vector<Harder> All() const
+		{
+			std::vector<Harder> all;
+			all.reserve(list.size());
+			for (const auto& [ref, touched] : list) {
+				all.push_back({ ref, touched });
+			}
+			return all;
+		}
+
+		[[nodiscard]] std::size_t Size() const { return list.size(); }
+		void                      Clear() { list.clear(); }
+
+	private:
+		std::map<std::uint32_t, bool> list;
+	};
+
+	// Whether an NPC on the list is put back now. Read from the engine as its cell comes back; what can't be read is unsure,
+	// and one that is unsure is left as it is.
+	struct Facts
+	{
+		bool listed = false;
+		bool touched = false;
+		bool session = false;       // in one, or on the way into one
+		bool loading = false;       // a save is being loaded
+		bool playersCell = false;   // our player stood in this cell before it came back (a load into it, a session's end)
+		bool dead = false;
+		bool disabled = false;      // or deleted
+		bool sureOfBase = false;    // its record and the one it was placed as could be read
+		bool special = false;       // essential, protected or unique, on the reference or either record
+		bool alias = false;         // a quest's alias holds it
+		bool companion = false;     // follows our player, summoned, commanded
+		bool liked = false;         // a relationship with our player above neutral
+		bool elsewhere = false;     // not in the cell or the land it was placed in, or that can't be read
+	};
+
+	enum class Verdict
+	{
+		kNotListed,
+		kNotNow,    // its turn may come: it stays on the list
+		kForget,    // dead: off the list
+		kLeft,      // left as it is; it stays on the list, and may be put back when that changes
+		kPutBack,
+	};
+
+	[[nodiscard]] constexpr Verdict Judge(const Facts& a_facts)
+	{
+		if (!a_facts.listed) {
+			return Verdict::kNotListed;
+		}
+		if (a_facts.session || a_facts.loading || a_facts.playersCell) {
+			return Verdict::kNotNow;
+		}
+		if (a_facts.dead) {
+			return Verdict::kForget;
+		}
+		if (a_facts.touched || a_facts.disabled || !a_facts.sureOfBase || a_facts.special || a_facts.alias || a_facts.companion || a_facts.liked || a_facts.elsewhere) {
+			return Verdict::kLeft;
+		}
+		return Verdict::kPutBack;
+	}
+
+	// ---- the list in the co-save ------------------------------------------------------------------------------------
+	// By plugin file name and the reference's number within it, so a changed load order names the same NPCs:
+	// U16 plugins, each a U16 length and its name; U32 entries, each a U16 plugin, a U32 number and a U8 (1: touched).
+
+	inline constexpr std::uint32_t PUT_BACK_VERSION = 1;
+	inline constexpr std::size_t   MAX_PUT_BACK_BYTES = 2 + MAX_PUT_BACK * (2 + Protocol::MAX_PLUGIN_NAME_LENGTH) + 4 + MAX_PUT_BACK * 7;
+
+	namespace detail
+	{
+		template <class T>
+		void Put(std::vector<std::uint8_t>& a_out, T a_value)
+		{
+			const auto at = a_out.size();
+			a_out.resize(at + sizeof(T));
+			std::memcpy(a_out.data() + at, &a_value, sizeof(T));
+		}
+
+		struct Taker
+		{
+			std::span<const std::uint8_t> data;
+			bool                          ok = true;
+
+			template <class T>
+			T Take()
+			{
+				T value{};
+				if (!ok || data.size() < sizeof(T)) {
+					ok = false;
+					return value;
+				}
+				std::memcpy(&value, data.data(), sizeof(T));
+				data = data.subspan(sizeof(T));
+				return value;
+			}
+		};
+	}
+
+	// a_pluginOf(ref): the plugin's file name, empty when it has none (left out).
+	template <class PluginOf>
+	[[nodiscard]] std::vector<std::uint8_t> WritePutBacks(const std::vector<Harder>& a_list, PluginOf a_pluginOf)
+	{
+		std::vector<std::string>                       plugins;
+		std::unordered_map<std::string, std::uint16_t> places;
+		std::vector<std::uint8_t>                      entries;
+		std::uint32_t                                  count = 0;
+		for (const auto& entry : a_list) {
+			const std::string plugin{ a_pluginOf(entry.ref) };
+			if (plugin.empty() || plugin.size() > Protocol::MAX_PLUGIN_NAME_LENGTH || FormIds::IsRuntime(entry.ref) || count >= MAX_PUT_BACK) {
+				continue;
+			}
+			const auto [place, added] = places.try_emplace(plugin, static_cast<std::uint16_t>(plugins.size()));
+			if (added) {
+				plugins.push_back(plugin);
+			}
+			detail::Put(entries, place->second);
+			detail::Put(entries, FormIds::LocalPart(entry.ref));
+			detail::Put(entries, static_cast<std::uint8_t>(entry.touched ? 1 : 0));
+			++count;
+		}
+		std::vector<std::uint8_t> out;
+		detail::Put(out, static_cast<std::uint16_t>(plugins.size()));
+		for (const auto& plugin : plugins) {
+			detail::Put(out, static_cast<std::uint16_t>(plugin.size()));
+			out.insert(out.end(), plugin.begin(), plugin.end());
+		}
+		detail::Put(out, count);
+		out.insert(out.end(), entries.begin(), entries.end());
+		return out;
+	}
+
+	struct ReadBack
+	{
+		std::vector<Harder> list;
+		std::uint32_t       gone = 0;  // of plugins this load order lacks: their NPCs are gone with them
+	};
+
+	// None for anything WritePutBacks does not write. a_formOf(plugin, number): the reference's id in this load order, or 0.
+	template <class FormOf>
+	[[nodiscard]] std::optional<ReadBack> ReadPutBacks(std::span<const std::uint8_t> a_data, FormOf a_formOf)
+	{
+		if (a_data.size() > MAX_PUT_BACK_BYTES) {
+			return std::nullopt;
+		}
+		detail::Taker            in{ a_data };
+		std::vector<std::string> plugins;
+		const auto               pluginCount = in.Take<std::uint16_t>();
+		if (!in.ok || pluginCount > MAX_PUT_BACK) {
+			return std::nullopt;
+		}
+		for (std::uint16_t i = 0; i < pluginCount; ++i) {
+			const auto length = in.Take<std::uint16_t>();
+			if (!in.ok || length == 0 || length > Protocol::MAX_PLUGIN_NAME_LENGTH || in.data.size() < length) {
+				return std::nullopt;
+			}
+			plugins.emplace_back(reinterpret_cast<const char*>(in.data.data()), length);
+			in.data = in.data.subspan(length);
+		}
+		const auto count = in.Take<std::uint32_t>();
+		if (!in.ok || count > MAX_PUT_BACK || in.data.size() != count * std::size_t{ 7 }) {
+			return std::nullopt;
+		}
+		ReadBack out;
+		for (std::uint32_t i = 0; i < count; ++i) {
+			const auto plugin = in.Take<std::uint16_t>();
+			const auto number = in.Take<std::uint32_t>();
+			const auto touched = in.Take<std::uint8_t>();
+			if (!in.ok || plugin >= plugins.size() || number == 0 || number > FormIds::FULL_LOCAL || touched > 1) {
+				return std::nullopt;
+			}
+			if (const std::uint32_t ref = a_formOf(plugins[plugin], number); ref != 0) {
+				out.list.push_back({ ref, touched == 1 });
+			} else {
+				++out.gone;
+			}
+		}
+		return out;
+	}
+}

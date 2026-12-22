@@ -37,6 +37,7 @@
 #include "game/Knocks.h"
 #include "game/Party.h"
 #include "game/SaveGuard.h"
+#include "game/SharedRolls.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
@@ -174,6 +175,7 @@ namespace
 		Party::ForgetWorld();
 		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
+		SharedRolls::AfterLoad();
 		Conversations::BeforeLoad();
 		WorldObjects::AfterLoad();
 		QuestSync::AfterLoad();
@@ -200,7 +202,9 @@ namespace
 		if (!inWorld) {
 			const auto ui = RE::UI::GetSingleton();
 			if (everInWorld && !loadingSave && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
-				mainMenuSince = true;
+				if (!std::exchange(mainMenuSince, true)) {
+					SharedRolls::RevertCoSave();  // that world is gone, and no co-save is read for one a coc starts
+				}
 			}
 			return;
 		}
@@ -317,6 +321,7 @@ namespace
 		if (!NpcSync::Install()) {
 			logs::warn("NPCs: copies of the NPCs this game runs show no actions in the others' games (the graph notify is not hooked)");
 		}
+		SharedRolls::Install();  // levelled NPCs rolled alike in every game of a session (says why if not)
 		Reactions::Install();  // our player's hits, for the copies' hit reactions they cause
 		PlayerHits::Install();  // a copy's melee blow lands only on a player it fights here (says why if not)
 		LooseObjects::Install();  // what explosions, hits and pickups do to loose objects (says why if not)
@@ -379,6 +384,7 @@ namespace
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
+			SharedRolls::BeforeLoad();        // the levelled NPCs a load rolls are the game's
 			QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
 			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
@@ -387,6 +393,7 @@ namespace
 			loadingSave = false;
 			// data is not a pointer here: it is whether the load worked.
 			logs::info("Load: {}", a_msg->data ? "done" : "failed");
+			SharedRolls::AfterLoad();
 			RemotePlayers::AfterLoad();  // any stand-in the save brought back goes
 			WorldObjects::AfterLoad();   // the loaded world's doors are the save's: the session's words are asked for again
 			QuestSync::AfterLoad();      // ... and its quests: the host says them again, a friend asks for the session's
@@ -432,13 +439,15 @@ namespace
 	// that the save brought back, and the loot ledger (LootSync): which of the session's moves of loot this world holds,
 	// and the ones still waiting for their holder; and the dropped items' record (DropSync): which of the session's drops
 	// left this world and which it took in, and the copies taken out for the save; and the radiant jobs that ran for the
-	// session's runs (QuestSync), so a load stops one no run claims. Nothing else of a session is kept.
+	// session's runs (QuestSync), so a load stops one no run claims; and the levelled NPCs a session rolled
+	// above our player's level (SharedRolls), so they are put back after it. Nothing else of a session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
 		RemotePlayers::WriteCoSave(a_intf);
 		LootSync::WriteCoSave(a_intf);
 		DropSync::WriteCoSave(a_intf);
 		QuestSync::WriteCoSave(a_intf);
+		SharedRolls::WriteCoSave(a_intf);
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -455,6 +464,8 @@ namespace
 				DropSync::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestSync::COSAVE_RUNS) {
 				QuestSync::ReadCoSave(a_intf, version, length);
+			} else if (type == SharedRolls::COSAVE_HARDER) {
+				SharedRolls::ReadCoSave(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}
@@ -477,6 +488,7 @@ namespace
 		LootSync::RevertCoSave();
 		DropSync::RevertCoSave();
 		QuestSync::RevertCoSave();
+		SharedRolls::RevertCoSave();
 	}
 
 	// Which runtime CommonLib picked (its addresses are that line's), and every feature turned off on it.
@@ -532,7 +544,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 205 bytes today: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 325 bytes today: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14, SharedRolls' seven calls 14 each and its entry 22; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(512);

@@ -2,6 +2,7 @@
 
 #include "IniFile.h"
 #include "Protocol.h"
+#include "SessionLevel.h"
 
 #include <charconv>
 #include <cstdint>
@@ -32,6 +33,9 @@ namespace Settings
 		// When hosting: players in the session at once, the host included.
 		std::uint32_t maxPlayers = 4;
 		std::string   password;
+		// When hosting: whose level the session's levelled enemies are rolled at (common/SessionLevel.h): "average",
+		// "highest", "host" or "own".
+		std::string   npcLevel = "average";
 		// The plugin uses the game's Steam library (lobbies, invites, relay). Off: it leaves Steam alone, for
 		// finding out whether a start-up problem is Steam's; only direct UDP is left.
 		bool steam = true;
@@ -134,6 +138,13 @@ namespace Settings
 				values.password = *password;
 			} else {
 				note("sPassword is longer than " + std::to_string(Protocol::MAX_PASSWORD_LENGTH) + " characters; no password is used");
+			}
+		}
+		if (const auto level = IniFile::GetValue(a_text, "sNpcLevel")) {
+			if (const auto rule = SessionLevel::Parse(*level)) {
+				values.npcLevel = SessionLevel::Name(*rule);
+			} else {
+				note("sNpcLevel = " + *level + " is not average, highest, host or own; it is " + values.npcLevel);
 			}
 		}
 		if (const auto key = IniFile::GetValue(a_text, "iKeyMenu")) {

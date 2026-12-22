@@ -138,7 +138,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 **Leveled enemies and group difficulty.** Everyone meets the same enemies, built at a level the host chooses (the group's average by default). The host can make enemies tougher for each extra player.
 
-*How:* the runner's game picks which leveled NPC appears and sends that pick (the Fallout 4 mod's "rolls"); a level rule from the host; the group difficulty multiplier carries.
+*How:* every game rolls its leveled NPCs with the game's own code, fed the session's dice and the session's level, and the server settles what still differs (DESIGN.md, "Shared enemy rolls"). `sNpcLevel` in the host's settings says whose level counts. Enemies a session made harder are put back to the player's own level when they play alone again. Written and unit tested, not tested in a game yet; the group difficulty multiplier is still to come.
 
 ## 3. Quests
 

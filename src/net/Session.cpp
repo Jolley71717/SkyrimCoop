@@ -6,6 +6,7 @@
 #include "Protocol.h"
 #include "Redact.h"
 #include "Server.h"
+#include "SessionLevel.h"
 #include "Text.h"
 #include "game/Conversations.h"
 #include "game/DropSync.h"
@@ -37,6 +38,7 @@
 #include "game/Knocks.h"
 #include "game/Party.h"
 #include "game/PlayerHits.h"
+#include "game/SharedRolls.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/TravelTogether.h"
@@ -274,6 +276,7 @@ namespace Session
 					faceSettle.Reset();
 					nextState = nextLooks = nextHands = nextFace = nextBeat = Clock::now();
 					PlayerActions::Recording(true);
+					SharedRolls::Started(playerId, hostId, msg->sessionId);  // the session's enemies: its level, zones and rolls follow the welcome
 					NpcSync::Started(playerId, hostId);
 					Riding::Started(playerId);
 					Furniture::Started(playerId);
@@ -578,6 +581,21 @@ namespace Session
 					Effects::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kSessionLevel:
+				if (const auto msg = Protocol::DecodeSessionLevel(a_data); msg && welcomed) {
+					SharedRolls::Level(*msg);
+				}
+				break;
+			case Protocol::MessageType::kZoneLevels:
+				if (const auto msg = Protocol::DecodeZoneLevels(a_data); msg && welcomed) {
+					SharedRolls::Zones(*msg);
+				}
+				break;
+			case Protocol::MessageType::kSessionRolls:
+				if (const auto msg = Protocol::DecodeRolls(a_data); msg && welcomed) {
+					SharedRolls::Rolls(*msg);
+				}
+				break;
 			case Protocol::MessageType::kDowned:
 				if (const auto msg = Protocol::DecodeDowned(a_data); msg && msg->player != playerId) {
 					Downed::Heard(*msg);
@@ -740,6 +758,7 @@ namespace Session
 			.password = config.password,
 			.udpLoopbackOnly = steam,  // friends come through Steam; the port takes only this game's own connection
 			.hostIdentity = Identity::Get(),
+			.npcLevel = SessionLevel::Parse(config.npcLevel).value_or(Protocol::NpcLevelRule::kAverage),
 		};
 		std::vector<std::unique_ptr<ServerTransport>> extra;
 		if (steam) {
@@ -811,6 +830,8 @@ namespace Session
 		Furniture::Clear();  // and sitters out of their furniture
 		LooseObjects::Clear();  // what friends held falls
 		Bodies::Clear();
+		SharedRolls::Clear();
+		SharedRolls::Busy(false);
 		NpcSync::Clear();
 		RemotePlayers::Clear();
 		WorldObjects::Clear();
@@ -836,6 +857,9 @@ namespace Session
 	void Frame()
 	{
 		LookForJoin();
+		GameThread::Stage("SharedRolls::Tend");
+		SharedRolls::Busy(role != Role::kNone);
+		SharedRolls::Tend();  // in a session or not: what one left harder is put back after it
 		GameThread::Stage("DropSync::Idle");
 		DropSync::Idle();  // in a session or not: copies on their way out, our items back after one
 		if (Config::Get().host && !autoHosted && role == Role::kNone && LocalPlayer::InWorld()) {
@@ -893,6 +917,8 @@ namespace Session
 			LootSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("DropSync::Frame");
 			DropSync::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
+			GameThread::Stage("SharedRolls::Frame");
+			SharedRolls::Frame([](std::vector<std::uint8_t> a_packet) { Send(std::move(a_packet), true); });
 			GameThread::Stage("NpcSync::Frame");
 			NpcSync::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Riding::Frame");

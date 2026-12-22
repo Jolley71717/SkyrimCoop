@@ -534,3 +534,24 @@ TEST("bot motion: a jump rises to its height and lands after its time; jumps com
 	w.Step(0.6f);
 	CHECK(w.InAir());
 }
+
+TEST("bot script: its level and what its game rolled a levelled NPC as")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 level 40\n1 level 8 own\n2 rolled 1A66B 3DF08 37C00\n3 rolled 1A66B 3DF08 37C00 2\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 4);
+	CHECK(p.actions[0].verb == V::kLevel);
+	CHECK(p.actions[0].count == 40);
+	CHECK(p.actions[0].on);
+	CHECK(!p.actions[1].on);
+	CHECK(p.actions[2].verb == V::kRolled);
+	CHECK(p.actions[2].ref == 0x1A66B);
+	CHECK(p.actions[2].item == 0x3DF08);
+	CHECK(p.actions[2].ammo == 0x37C00);
+	CHECK(p.actions[2].count == 0);
+	CHECK(p.actions[3].count == 2);
+	CHECK(!BotScript::Parse("0 level 0\n").error.empty());
+	CHECK(!BotScript::Parse("0 level 1001\n").error.empty());
+	CHECK(!BotScript::Parse("0 rolled 1A66B 3DF08\n").error.empty());
+}
