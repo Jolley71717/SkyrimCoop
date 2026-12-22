@@ -1,0 +1,47 @@
+# The connection to the session is cut and comes back: our game goes back in by itself, as the same player, with nothing there
+# twice; and not once our player has left. The line between the game and the server is cut (docs/FASTLANE.md, `line`); the
+# friend, the session's host, stays in all the while. About 3 minutes.
+#   tools\fastlane\fastlane.ps1 reconnect
+title a lost connection is made again by itself, and not after our player left
+server --host-identity 40571
+
+step cut
+need game
+log ME game 'Session: in the session as player ([0-9]+) ' -- our player's number
+bot host --identity 40571 --radius 200 --seconds 420
+wait until bot:host 'welcomed as player ([0-9]+)' 15 -- the friend is the session's host
+log HOST bot:host 'welcomed as player ([0-9]+)'
+wait until game 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' 20 -- drawn in our game
+line down
+wait until game 'the connection to the host ended' 45 -- our game notices
+wait until game 'Session: trying to get back in every' 5 -- and tries again
+wait until game 'another try to get back in' 20
+wait until server 'server: player $ME left' 45 -- to the others our player is gone meanwhile
+dev 'session status'
+expect reply 'welcomed=0 .*trying=1' -- not in yet, and trying
+line up
+wait until game 'Session: in the session as player $ME ' 60 -- in again by itself, as the same player
+expect game has 'Session: back in' -- and says so
+wait until server 'server: player $ME joined' 5
+wait until game 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' 20 -- the friend is drawn again
+dev 'session status'
+expect reply 'role=friend .*welcomed=1 .*players=1 .*trying=0' -- once, and the tries are over
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 10 -- drawn (engine state)
+expect game count 'Players: player $HOST.s stand-in [0-9A-F]{8} placed' == 2 -- one stand-in each time, none twice
+
+step left
+need game
+line down
+wait until game 'Session: trying to get back in every' 45 -- cut again, and tried again
+dev 'session leave'
+wait until game 'Session: no more tries to get back in' 5 -- our player calls it off
+line up
+
+step quiet
+need game
+expect engine 14 3d == 1 -- our player plays on
+wait 25
+expect game none 'another try to get back in' -- no try more, the line is there again
+dev 'session status'
+expect reply 'role=none .*trying=0'

@@ -130,6 +130,7 @@ function Test-Line([string[]]$t) {
 		'title' { if ($n -lt 2) { return 'title wants text' } }
 		'server' { if ($n -lt 2) { return 'server wants the server''s extra arguments' } }
 		'step' { if ($n -ne 2 -or $t[1] -notmatch '^[A-Za-z0-9_.-]+$') { return 'step wants one name (letters, digits, . _ -)' } }
+		'line' { if ($n -ne 2 -or $t[1] -notin 'down', 'up') { return 'line wants down or up' } }
 		'need' {
 			if ($n -ge 3 -and $t[1] -eq 'clear' -and @($t[2..($n - 1)] | Where-Object { $_ -notmatch '^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$' }).Count -eq 0) { return '' }
 			if ($n -ne 2 -or $t[1] -ne 'game') { return 'need wants game, or clear <DX,DY> [DX,DY...]' }
@@ -202,7 +203,7 @@ if ($bad) { Write-Host "fastlane: the scenario does not read ($bad above)"; exit
 # A check that could pass on nothing is refused before anything starts.
 . (Join-Path $laneDir 'proof.ps1')
 $ours = (Split-Path (Resolve-Path $path) -Parent) -eq $laneDir
-$unproven = Get-ProofFaults $lines $(if ($ours) { $root } else { '' }) @('PORT', 'HASH', 'X', 'Y', 'Z', 'CELL', 'WS', 'LANES')
+$unproven = Get-ProofFaults $lines $(if ($ours) { $root } else { '' }) @('PORT', 'HASH', 'X', 'Y', 'Z', 'CELL', 'WS', 'LANES', 'LINE')
 if ($unproven.Count) {
 	foreach ($u in $unproven) { Write-Host "  $u" }
 	Write-Host "fastlane: refused, $($unproven.Count) check(s) could pass on nothing (docs/FASTLANE.md, `"Checks that cannot pass on nothing`")"
@@ -283,6 +284,7 @@ function Name-Of($line, [string]$fallback) { if ($line.Label) { return $line.Lab
 # ---- start ------------------------------------------------------------------------------------------------------------------------------
 $server = $null
 $bots = @{}
+$wire = $null  # the line to the server, in a lane that cuts it (lib.ps1)
 $gameUp = $false
 $gameLog = ''
 $gameLogFrom = 0
@@ -302,6 +304,12 @@ try {
 	if ((Read-Text $serverLog) -notmatch 'listening on UDP port') { Write-Host "fastlane: the server did not start (see $serverLog)"; $failedToRun = $true; exit 2 }
 	Write-Host "lane $(Split-Path $path -Leaf): $title"
 	Write-Host "  server on 127.0.0.1:$Port, logs in $logDir"
+	$gamePort = $Port
+	if (@($lines | Where-Object { $_.Words[0] -eq 'line' }).Count) {
+		$wire = New-Object FastLaneLine $Port
+		$gamePort = $wire.Port; $vars["LINE"] = "$gamePort"
+		Write-Host "  the game joins through a line the lane cuts, 127.0.0.1:$gamePort"
+	}
 
 	# The game, if it is up: in the world, then joined to our server.
 	$why = 'not looked for (-NoGame)'
@@ -320,7 +328,7 @@ try {
 		$gameLog = Dev 'log path'
 		[void](Dev 'log flush')
 		$gameLogFrom = if ($gameLog -notlike 'error*' -and (Test-Path $gameLog)) { (Get-Item $gameLog).Length } else { 0 }
-		$asked = Dev "session join 127.0.0.1:$Port"
+		$asked = Dev "session join 127.0.0.1:$gamePort"
 		$deadline = (Get-Date).AddSeconds(30)
 		do { Start-Sleep -Milliseconds 500; $net = Dev 'session status' } while ((Get-Date) -lt $deadline -and (Field $net 'welcomed') -ne '1')
 		if ((Field $net 'welcomed') -ne '1') {
@@ -501,6 +509,7 @@ try {
 				$b = $bots[$t[1].Substring(4)]
 				if ($b) { $b.Run.Close(); Write-Host "        $($t[1]) stopped (exit $($b.Run.Process.ExitCode))" } else { Say 'FAIL' (Name-Of $line $text) 'no such bot' }
 			}
+			'line' { $wire.Down = $t[1] -eq 'down'; Write-Host "        the line to the server is $($t[1]) ($($wire.Passed) packets passed, $($wire.Lost) lost)" }
 			'wait' { Start-Sleep -Milliseconds ([int]([double]$t[1] * 1000)) }
 			'waitfor' {
 				$src = $t[1]; $deadline = (Get-Date).AddSeconds([int]$t[3]); $hit = $null
@@ -751,6 +760,7 @@ try {
 		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $own -and $_.LastWriteTime -ge $began })) { Remove-Item -LiteralPath $f.FullName -Force; Write-Host "  the lane's own save $($f.Name) deleted" }
 	}
 	if ($script:dev) { $script:dev.Client.Close() }
+	if ($wire) { $wire.Close() }
 	if ($server) { $server.Close() }
 	if (-not $failedToRun) {
 		$verdict = if ($sceneLost) { 'STOPPED' } elseif ($counts.FAIL) { 'FAIL' } elseif (-not $counts.PASS) { 'NOTHING CHECKED' } elseif ($counts.SKIP) { 'PARTIAL' } else { 'PASS' }

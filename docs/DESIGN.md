@@ -88,6 +88,15 @@ Carried from the sister project and unit-tested:
 - Each game has a random identity kept on its PC; a player who drops and returns gets the same player id. It is not a Steam id and says nothing about the person.
 - Up to 8 players by protocol, 4 by default.
 
+**Getting back in.** A joined game that loses the host, or gets no answer as it joins, tries again every 5 seconds for 5 minutes (`src/net/ReconnectRules.h`). What it did for the session is cleared first, as when the player leaves, so a return is the same as a join by hand and nothing is there twice; the server gives the player their old id. It stops for good when:
+
+- the host turns the player away (version, password, full), or closes the session. Steam's goodbye says the last; over UDP the server's disconnect carries a number, which a host before 0.3.1 does not send: that one is tried until the time is up;
+- the player stops it in the menu, hosts, or joins someone else;
+- the player's world goes: another save, a new game, the main menu. The game's own load after the player's death is not that;
+- the session found there is not the one that was lost (the host stopped and hosts again, maybe with another character). It is left before any of it is taken in, and the player is told.
+
+While our Steam has no connection to its own servers nothing is tried: it waits for that and says so. The lobby the host advertises then is asked for, as its own may be a new one. A lobby the player asked for as the link went is asked for again when it is back, within 2 minutes.
+
 To design when phase 1 is built: what a friend sees while joining, joining in the middle of a fight or a scene, the host leaving, a friend's game crashing, bans.
 
 ## Form ids across load orders
