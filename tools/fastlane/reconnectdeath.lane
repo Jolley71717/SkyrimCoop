@@ -92,6 +92,7 @@ need newest Save1_00000000_1_4C616E65_SkyrimCoopLaneDeath_000001_20260101000000_
 dev console player.damageav health 5000 -- a killing blow
 expect engine 14 life ~ '^[78]$' 5 -- down (engine state)
 wait until bot:host 'player $ME is down' 5
+may die -- nobody is left to help: the bleed-out ends in a death
 line down
 wait until game 'the connection to the host ended' 40
 expect engine 14 life ~ '^[78]$' 1 -- still down as the friend is gone

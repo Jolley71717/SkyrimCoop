@@ -186,6 +186,7 @@ public class FakeSkyrimGame
 			if (w.Length == 3 && w[1] == "smooth") { smooth = w[2]; return "smooth " + smooth; }
 			if (w.Length == 3 && w[1] == "jump") { jump = w[2] == "off" ? null : w[2].Split(','); jumpAt = 0; return "jump"; }
 			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
+			if (w.Length == 3 && w[1] == "life") { life = w[2]; return "ok"; }
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
 			if (w.Length == 3 && w[1] == "gone") { goneIn = int.Parse(w[2]); gone = false; return "gone in " + w[2]; }
 			if (w.Length >= 3 && w[1] == "leads") { next = c.Substring(c.IndexOf("leads ") + 6); return "leads"; }
@@ -729,7 +730,7 @@ expect engine 14 3d == 1 -- judged in another scene
 	Test-Case 'no ini to read back: no death, exit 4' @($dies) 4 @('ini files cannot be read') @('player\.kill')
 	$byName = Write-Lane 'death-name' (([IO.File]::ReadAllText($dies)) -replace 'Save1_00000000_1_4C616E65_SkyrimCoopLane_000001_20260101000000_1_1', 'SkyrimCoopLane')
 	Test-Case 'a death that is to load a save without the mods mark in its name does not read: exit 2' @($byName, '-Check') 2 @('a death asks before it loads any other name')
-	# A death nobody asked for, with no load after it (the game's own question is up): the lane stops all the same.
+	# A death no line meant: the lane stops by the log's word of it, and by the life state where the log has none.
 	$felled = Write-Lane 'felled' @"
 title a lane whose player is killed by someone
 step one
@@ -737,7 +738,55 @@ need game
 dev 'fake log Death: the reload after a death: the last save "Mine" is this character''s (00000000): loaded as the game does'
 expect engine 14 3d == 1 -- judged with our player dead
 "@
-	Test-Case 'our player killed by someone, no load after it: stopped, exit 4' @($felled) 4 @('our player died') @('judged with our player dead')
+	Test-Case 'our player killed by someone, no load after it: stopped, exit 4' @($felled) 4 @('no line of the lane meant it: ') @('judged with our player dead')
+	if (-not $ReadOnly) { $game.life = '0' }
+	$quiet = Write-Lane 'felled-quietly' @"
+title a lane whose player is killed and the log has no word of it yet
+step one
+need game
+dev 'fake life 2'
+expect engine 14 3d == 7 -- fails as our player is dead
+expect engine 14 3d == 1 -- judged with our player dead
+"@
+	Test-Case 'our player dead at a FAIL: stopped, exit 4' @($quiet) 4 @('meant it \(life state 2\)', 'STOPPED') @('judged with our player dead')
+	if (-not $ReadOnly) { $game.life = '0' }
+	foreach ($rest in 'step two', '') {
+		$passing = Write-Lane 'felled-passing' @"
+title a lane that passes with a dead player
+step one
+need game
+dev 'fake life 2'
+expect engine 14 3d == 1 -- passes all the same
+$rest
+$(if ($rest) { "need game`nexpect engine 14 3d == 1 -- judged with our player dead" })
+"@
+		Test-Case "our player dead at $(if ($rest) { 'a step''s end' } else { 'the lane''s end' }): stopped, exit 4" @($passing) 4 @('PASS +passes all the same', 'meant it \(life state 2\)', 'STOPPED') @('judged with our player dead')
+		if (-not $ReadOnly) { $game.life = '0' }
+	}
+	# One death is meant by one line: the next one stops the lane.
+	foreach ($how in 'may die -- nobody helps', 'dev console player.kill') {
+		$meant = Write-Lane 'meant' @"
+title a lane that means one death
+step one
+need game
+$how
+dev 'fake life 2'
+dev 'fake log Death: the reload after a death: the last save "Mine" is this character''s (00000000): loaded as the game does'
+expect engine 14 3d == 1 -- judged with a death that was meant
+dev 'fake log Load: about to load "Mine.ess" (our player is dead)'
+dev 'fake life 0'
+dev 'fake log Load: done'
+step two
+need game
+expect engine 14 3d == 1 -- alive again
+dev 'fake log Death: the reload after a death: the last save "Mine" is this character''s (00000000): loaded as the game does'
+expect engine 14 3d == 1 -- judged after a second death
+"@
+		Test-Case "a death meant by '$how': goes on, and a second one stops it, exit 4" @($meant) 4 @('PASS +judged with a death that was meant', 'PASS +alive again', 'no line of the lane meant it: ') @('judged after a second death')
+		if (-not $ReadOnly) { $game.life = '0' }
+	}
+	$mayBad = Write-Lane 'may-bad' "title a may with no die`nstep one`nneed game`nmay fall"
+	Test-Case 'may with another word does not read: exit 2' @($mayBad, '-Check') 2 @('may wants die')
 	# The set-up step's failure is the lane's, never the mod's.
 	$noSetup = Write-Lane 'no-setup' @"
 title a lane whose set-up is not there
@@ -959,6 +1008,7 @@ need game
 dev console player.kill
 dev 'fake log Load: about to load "Save3.ess" (our player is dead)'
 expect engine 14 3d == 1 -- after its kill
+may die -- nobody helps
 dev 'fake log Downed: no help came: our player dies (1 kill(s) asked)'
 dev 'fake log Load: about to load "Save3.ess" (our player is dead)'
 expect engine 14 3d == 1 -- after the bleed-out

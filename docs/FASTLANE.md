@@ -95,7 +95,12 @@ ending and capitals, or while the folder cannot be looked at; at the end its sav
 as off in both ini files, or the lane stops before the death. From then on a load of any other save stops it. A save that a death
 is to load is named `Save1_00000000_1_4C616E65_SkyrimCoopLane<name>_000001_20260101000000_1_1`, the shape of the game's own names:
 the game reads the mark of a game with mods from the third part, and with mods loaded and no mark there it asks whether to go on
-loading and waits, our player dead behind the question. A death no line asked for stops the lane, load or no load.
+loading and waits, our player dead behind the question. A death no line meant stops the lane.
+
+**Our player's death.** A lane whose player dies without a line that meant it is stopped (exit 4), whether or not the game then
+loads: what follows would be judged with a dead player. The runner reads the game's log after each line, and the life state after
+each FAIL, at each step's end and at the lane's end. `dev console player.kill` means one death. Where something else is to kill
+our player (a bleed-out nobody ends), `may die -- <why>` goes before it and means one too.
 
 **A step called `setup`** shows that the lane's own scene works before anything is judged. What fails in it is printed as
 `NO SET-UP`, never as a FAIL, and the lane stops there (exit 4).
