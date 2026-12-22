@@ -297,23 +297,33 @@ namespace LootRules
 			kBefore,  // ours, made in a world a load has replaced since: this world never made it
 		};
 
+		// A move of a catch-up, as the session named it, and what it is to this world.
+		struct Step
+		{
+			LootEntry move;
+			Heard     what = Heard::kVoid;
+		};
+
 		[[nodiscard]] Mark Saved() const { return mark; }
 
 		// A load (from its co-save; {0, 1} when it held none) or a new game: the world is that one now. A catch-up still
 		// coming was asked for the world before: void. Our moves still out were made in the world before: this world
-		// lacks them (kUndone), but for those that were out as this save was made (a_stillOut, from its co-save): it holds them.
-		void Loaded(Mark a_mark, const std::vector<LootEntry>& a_stillOut = {}, Clock::time_point a_now = {})
+		// lacks them (kUndone), but for those that were out as this save was made (a_stillOut, from its co-save): it holds
+		// them. a_known false: the save's ledger could not be read, so which of our moves it holds is not known: none is undone.
+		void Loaded(Mark a_mark, const std::vector<LootEntry>& a_stillOut = {}, Clock::time_point a_now = {}, bool a_known = true)
 		{
 			mark = a_mark.next == 0 ? Mark{ a_mark.logId, 1 } : a_mark;
 			asking = false;
 			askDue = false;
+			known = a_known;
 			undone.clear();
+			std::erase_if(out, [](const OutMove& a_out) { return a_out.unsent; });  // nobody was told: nothing to undo
 			for (auto& o : out) {
 				o.before = true;
 			}
 			for (const auto& move : a_stillOut) {
 				std::erase_if(out, [&](const OutMove& a_out) { return a_out.move.tag == move.tag; });
-				Keep({ move, a_now, false, false });
+				Keep({ .move = move, .at = a_now });
 			}
 		}
 
@@ -375,19 +385,86 @@ namespace LootRules
 			if (!ours) {
 				return Heard::kMake;
 			}
-			if (mine == Mine::kNow || (mine == Mine::kNone && a_ask == 0)) {
+			if (mine == Mine::kNow || (mine == Mine::kNone && (a_ask == 0 || !known))) {
 				return Heard::kOwn;
 			}
 			if (a_move.kind != LootEntry::kEmptied && a_move.holderId != 0 && a_move.itemId != 0) {
-				auto& sum = undone[{ a_move.spawner, a_move.holderId, a_move.itemId }];
+				auto& sum = undone[KeyOf(a_move)];
 				sum.count += a_move.Puts() ? std::int64_t{ a_move.count } : -std::int64_t{ a_move.count };
 				sum.pocket = sum.pocket || a_move.Pocket();
 			}
 			return Heard::kUndone;
 		}
 
-		// Whether more was taken from a holder than put there by the moves of ours undone and not told yet: it holds that
-		// again here, which a friend who emptied it since did not know.
+		// A whole catch-up, once its end is here (a_msg): each move in order, and what it is to this world. Nothing when it is
+		// not the answer to this world's newest ask. Only now does the ledger move, so a save made before holds a world and a
+		// number that belong together, and everything of ours that is undone is known before any move is made.
+		//
+		// A log that starts over (from a lower number than asked) is another session's than the save's: its numbers are not
+		// the ones this world counted.
+		//
+		// What a friend took out of a holder where we had put some of it takes what we put first: the save has that in our
+		// bags again and they keep it (both have it, as with a dropped item taken after the save). That much of their take
+		// is not made here (its count goes down, to 0 at the least) and not taken back in the others' copies, so all the
+		// copies come out alike, and nothing another player put there since is touched.
+		//
+		// Our moves still out that the log does not have never got there (none is sent while asking): they go again (Due), unless
+		// the log is another session's, which is not told of them.
+		[[nodiscard]] std::optional<std::vector<Step>> CatchUp(const std::vector<LootEntry>& a_moves, const Protocol::LootCaughtUp& a_msg, std::uint32_t a_ourId)
+		{
+			if (!asking || askDue || a_msg.ask != ask) {
+				return std::nullopt;
+			}
+			mark.next = (std::min)(mark.next, a_msg.from);
+			std::vector<Step> steps;
+			steps.reserve(a_moves.size());
+			for (const auto& move : a_moves) {
+				Step step{ move, Take(move, ask, a_ourId) };
+				if (step.what == Heard::kMake && (move.kind == LootEntry::kTake || move.kind == LootEntry::kPick)) {
+					if (const auto it = undone.find(KeyOf(move)); it != undone.end() && it->second.count > 0) {
+						const auto ours = (std::min<std::int64_t>)(it->second.count, move.count);
+						it->second.count -= ours;
+						step.move.count -= static_cast<std::uint32_t>(ours);
+					}
+				}
+				steps.push_back(step);
+			}
+			const bool same = mark.logId == a_msg.logId;
+			std::erase_if(out, [&](const OutMove& a_out) { return a_out.before || (!same && !a_out.unsent); });
+			for (auto& o : out) {
+				o.unsent = true;
+				o.lost = false;
+				o.notBefore = {};
+			}
+			CaughtUp(a_msg);
+			return steps;
+		}
+
+		// The end of a catch-up. True when it ends this world's newest ask (the ledger is the log's from now); an older
+		// ask's, or one nobody asked for, is false and changes nothing.
+		bool CaughtUp(const Protocol::LootCaughtUp& a_msg)
+		{
+			if (!asking || askDue || a_msg.ask != ask) {
+				return false;
+			}
+			asking = false;
+			mark.logId = a_msg.logId;
+			mark.next = a_msg.next;
+			return true;
+		}
+
+		[[nodiscard]] bool Asking() const { return asking; }
+		// Whether a_ask is the ask this world waits on: a part of its catch-up is kept for CatchUp.
+		[[nodiscard]] bool Awaits(std::uint32_t a_ask) const { return asking && !askDue && a_ask == ask; }
+
+		// How much more of an item our moves undone, and not told yet, had taken from a holder than put there: it holds that
+		// again here, which a friend who emptied it did not know.
+		[[nodiscard]] std::uint32_t TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner, std::uint32_t a_item) const
+		{
+			const auto it = undone.find({ a_spawner, a_holder, a_item });
+			return it != undone.end() && it->second.count < 0 ? Most(-it->second.count) : 0;
+		}
+		// ... of any item.
 		[[nodiscard]] bool TakesUndone(std::uint32_t a_holder, std::uint32_t a_spawner) const
 		{
 			return std::ranges::any_of(undone, [&](const auto& a_one) {
@@ -406,38 +483,22 @@ namespace LootRules
 			for (const auto& [key, sum] : undone) {
 				const auto kind = sum.count < 0 ? (sum.pocket ? LootEntry::kPlant : LootEntry::kPut) : (sum.pocket ? LootEntry::kPick : LootEntry::kTake);
 				for (auto left = sum.count < 0 ? -sum.count : sum.count; left > 0; left -= Protocol::MAX_LOOT_COUNT) {
-					moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key),
-						.count = static_cast<std::uint32_t>((std::min<std::int64_t>)(left, Protocol::MAX_LOOT_COUNT)), .spawner = std::get<0>(key), .kind = kind });
+					moves.push_back({ .holderId = std::get<1>(key), .itemId = std::get<2>(key), .count = Most(left), .spawner = std::get<0>(key), .kind = kind });
 				}
 			}
 			undone.clear();
 			return moves;
 		}
 
-		// The end of a catch-up. True when it ends this world's newest ask (the ledger is the log's from now); an older
-		// ask's, or one nobody asked for, is false and changes nothing.
-		bool CaughtUp(const Protocol::LootCaughtUp& a_msg)
-		{
-			if (!asking || askDue || a_msg.ask != ask) {
-				return false;
-			}
-			asking = false;
-			mark.logId = a_msg.logId;
-			mark.next = a_msg.next;
-			std::erase_if(out, [](const OutMove& a_out) { return a_out.lost; });  // not in the log: they never got there
-			return true;
-		}
-
-		[[nodiscard]] bool Asking() const { return asking; }
-
-		// Our move goes out: tagged, and out until its echo or answer. The move as it is sent (with its tag).
-		LootEntry Sent(LootEntry a_move, Clock::time_point a_now)
+		// Our move goes out: tagged, and out until its echo or answer. The move as it is sent (with its tag). a_unsent: it is
+		// tagged for a save and goes out later (Due).
+		LootEntry Sent(LootEntry a_move, Clock::time_point a_now, bool a_unsent = false)
 		{
 			a_move.tag = nextTag++;
 			if (nextTag == 0) {
 				nextTag = 1;
 			}
-			Keep({ a_move, a_now, false, false });
+			Keep({ .move = a_move, .at = a_now, .unsent = a_unsent });
 			return a_move;
 		}
 
@@ -445,16 +506,59 @@ namespace LootRules
 		// ours never meets a tag still out in this one).
 		void FirstTag(std::uint32_t a_tag) { nextTag = a_tag != 0 ? a_tag : 1; }
 
-		// Our move answered (kLootAnswer): no longer out. Whose it was (kNone: a stray, or one given up on), and a_sent
-		// the move as we sent it (its forms ours, whatever the answer's came back as), to send again when it was busy.
-		Mine Answered(const LootEntry& a_move, LootEntry& a_sent) { return Match(a_move.tag, &a_sent); }
+		// Our moves that wait to be sent, in the order made: tagged for a save, answered busy AGAIN_AFTER ago or longer, or
+		// found missing by a catch-up. They go by the tag they have, which a save may hold. None while asking. One that must
+		// wait still holds back the ones after it, and any new one (Holding).
+		[[nodiscard]] std::vector<LootEntry> Due(Clock::time_point a_now)
+		{
+			std::vector<LootEntry> moves;
+			if (asking) {
+				return moves;
+			}
+			for (auto& o : out) {
+				if (o.unsent && !o.before) {
+					if (o.notBefore > a_now) {
+						break;
+					}
+					o.unsent = false;
+					o.at = a_now;
+					moves.push_back(o.move);
+				}
+			}
+			return moves;
+		}
+
+		// Whether a new move of ours must wait: while a catch-up is coming (what it shows undone is told first, or a friend's
+		// copy would lack what we take now and be given it after), and behind one that waits to go again.
+		[[nodiscard]] bool Holding() const
+		{
+			return asking || std::ranges::any_of(out, [](const OutMove& a_out) { return a_out.unsent && !a_out.before; });
+		}
+
+		// Our move answered (kLootAnswer). Whose it was (kNone: a stray, or one given up on), and a_sent the move as we sent
+		// it (its forms ours, whatever the answer's came back as). It is no longer out, but for one of this world's answered
+		// busy: that goes again (Due).
+		Mine Answered(const LootEntry& a_move, LootEntry& a_sent, Clock::time_point a_now = {})
+		{
+			if (a_move.answer == LootEntry::kBusy && a_move.tag != 0) {
+				const auto it = std::ranges::find_if(out, [&](const OutMove& a_out) { return a_out.move.tag == a_move.tag && !a_out.before; });
+				if (it != out.end()) {
+					it->unsent = true;
+					it->lost = false;
+					it->notBefore = a_now + AGAIN_AFTER;
+					a_sent = it->move;
+					return Mine::kNow;
+				}
+			}
+			return Match(a_move.tag, &a_sent);
+		}
 
 		// Moves out longer than OUT_LOST are given up on (a connection that dropped them): counted as lost, and out no more.
 		// They are still known by their tag until the next catch-up is done: it says whether the session had them.
 		void Expire(Clock::time_point a_now)
 		{
 			for (auto& o : out) {
-				if (!o.lost && a_now - o.at > OUT_LOST) {
+				if (!o.lost && !o.unsent && a_now - o.at > OUT_LOST) {
 					o.lost = true;
 					++lost;
 				}
@@ -464,28 +568,34 @@ namespace LootRules
 		// How many of a_item our player put into a_holder in this world that the session has not numbered yet.
 		[[nodiscard]] std::uint32_t PutsOut(std::uint32_t a_holder, std::uint32_t a_item) const
 		{
-			std::uint64_t n = 0;
+			std::int64_t n = 0;
 			for (const auto& o : out) {
 				if (!o.before && !o.lost && o.move.Puts() && o.move.holderId == a_holder && o.move.itemId == a_item) {
 					n += o.move.count;
 				}
 			}
-			return static_cast<std::uint32_t>((std::min<std::uint64_t>)(n, Protocol::MAX_LOOT_COUNT));
+			return Most(n);
 		}
 
 		[[nodiscard]] std::size_t   Out() const { return static_cast<std::size_t>(std::ranges::count(out, false, &OutMove::lost)); }
+		[[nodiscard]] std::size_t   Unsent() const { return static_cast<std::size_t>(std::ranges::count(out, true, &OutMove::unsent)); }
 		[[nodiscard]] std::uint64_t Lost() const { return lost; }
 
 		// A session's end, or a welcome before its Begin: no catch-up is coming. The mark stays (the world's), and so do
-		// our moves out: a rejoin's catch-up may hold their echoes (ours, made here), and the rest are lost in OUT_LOST.
+		// our moves out: a rejoin's catch-up holds those that got there, and the others go again, if it is the same session.
 		void Disconnected()
 		{
 			asking = false;
 			askDue = false;
+			undone.clear();
+			for (auto& o : out) {
+				o.unsent = false;
+			}
 		}
 
 		static constexpr std::size_t MAX_OUT = 4096;
 		static constexpr auto        OUT_LOST = std::chrono::seconds(60);
+		static constexpr auto        AGAIN_AFTER = std::chrono::seconds(1);
 
 	private:
 		struct OutMove
@@ -494,7 +604,21 @@ namespace LootRules
 			Clock::time_point at;
 			bool              before = false;  // made in a world a load has replaced since
 			bool              lost = false;    // out longer than OUT_LOST
+			bool              unsent = false;  // to be sent yet, or again (Due) ...
+			Clock::time_point notBefore{};     // ... from then
 		};
+
+		// The sum of our moves undone at a holder, of an item: what we put there less what we took.
+		struct Sum
+		{
+			std::int64_t count = 0;
+			bool         pocket = false;  // a living person's pockets
+		};
+		using Key = std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>;  // spawner, holder, item
+
+		static Key KeyOf(const LootEntry& a_move) { return { a_move.spawner, a_move.holderId, a_move.itemId }; }
+
+		static std::uint32_t Most(std::int64_t a_count) { return static_cast<std::uint32_t>((std::min<std::int64_t>)(a_count, Protocol::MAX_LOOT_COUNT)); }
 
 		void Keep(const OutMove& a_out)
 		{
@@ -519,23 +643,16 @@ namespace LootRules
 				*a_sent = it->move;
 			}
 			out.erase(it);
-
 			return mine;
 		}
 
-		// The sum of our moves undone at a holder, of an item: what we put there less what we took.
-		struct Sum
-		{
-			std::int64_t count = 0;
-			bool         pocket = false;  // a living person's pockets
-		};
-		std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, Sum> undone;  // by spawner, holder, item
-
+		std::map<Key, Sum>  undone;
 		Mark                mark;
 		std::deque<OutMove> out;
 		std::uint32_t       ask = 0;         // this world's newest ask (0: none yet)
 		bool                asking = false;  // ... its catch-up not done: moves passed on are held
 		bool                askDue = false;  // ... and not sent yet
+		bool                known = true;    // which of our moves this world holds is known
 		std::uint32_t       nextTag = 1;
 		std::uint64_t       lost = 0;
 	};
@@ -753,41 +870,6 @@ namespace LootRules
 		std::unordered_set<std::uint32_t> said;
 	};
 
-	// ---- our moves going out ------------------------------------------------------------------------------------------
-
-	// Moves the server answered busy go again after AGAIN_AFTER, as they were.
-	class Again
-	{
-	public:
-		static constexpr auto        AGAIN_AFTER = std::chrono::seconds(1);
-		static constexpr std::size_t MAX_AGAIN = 4096;
-
-		void Add(LootEntry a_move, Clock::time_point a_now)
-		{
-			if (held.size() >= MAX_AGAIN) {
-				return;
-			}
-			a_move.answer = 0;
-			held.push_back({ a_move, a_now + AGAIN_AFTER });
-		}
-
-		[[nodiscard]] std::vector<LootEntry> Due(Clock::time_point a_now)
-		{
-			std::vector<LootEntry> out;
-			while (!held.empty() && held.front().second <= a_now) {
-				out.push_back(held.front().first);
-				held.pop_front();
-			}
-			return out;
-		}
-
-		[[nodiscard]] std::size_t Size() const { return held.size(); }
-		void                      Clear() { held.clear(); }
-
-	private:
-		std::deque<std::pair<LootEntry, Clock::time_point>> held;
-	};
-
 	// How many of a stack a take makes here: as many as the move took, but never more than the copy holds plain (an
 	// instance of the item here, tempered or enchanted by a player, is never taken for another game's plain one).
 	[[nodiscard]] constexpr std::uint32_t TakeHere(std::uint32_t a_wanted, std::int64_t a_plainHere)
@@ -804,6 +886,7 @@ namespace LootRules
 		const auto n = a_plainHere - static_cast<std::int64_t>(a_keep);
 		return n > 0 ? static_cast<std::uint32_t>((std::min<std::int64_t>)(n, Protocol::MAX_LOOT_COUNT)) : 0;
 	}
+
 	// A friend's spawn's body shown here by our copy of it, which NpcSync takes away and places again (around a save, a
 	// load): the moves at it, in order, so a copy placed again (a new reference, holding only its base's roll) is made
 	// to hold what they made, as its runner's body does. Each spawn's book knows the copy its moves were made on and
