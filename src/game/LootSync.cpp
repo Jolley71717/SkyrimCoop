@@ -67,7 +67,11 @@ namespace LootSync
 		// Read from the co-save at a load, taken by AfterLoad.
 		std::optional<LootRules::Ledger::Mark> loadedMark;
 		std::vector<LootEntry>                 loadedWaiting;
-		std::vector<LootEntry>                 loadedOut;
+		// Our moves on their way as each save of this run was made, by its name; the save being written, and the one being loaded.
+		LootRules::SaveBook                    saveBook;
+		std::string                            savingName;
+		std::string                            loadingName;
+		bool                                   guessed = false;  // this world's save is not of this run: such moves of it are not known
 		bool                                   loadedUnread = false;  // ... a ledger was there and could not be read
 		// The catch-up of this world's newest ask as far as it is here, looked at once its end is (CaughtUp).
 		std::vector<LootEntry> catching;
@@ -884,6 +888,10 @@ namespace LootSync
 			return;
 		}
 		catching.clear();
+		if (const auto undone = std::ranges::count(*steps, LootRules::Ledger::Heard::kUndone, &LootRules::Ledger::Step::what); undone > 0 && std::exchange(guessed, false)) {
+			// Not known which of the two: taken so, a thing may be there twice, and none is lost.
+			logs::info("Loot: {} move(s) of ours are not in this save's number, and the save is not of this run of the game: taken as made after it, so given back; one still on its way as it was made may be there twice now", undone);
+		}
 		const auto now = Clock::now();
 		for (const auto& step : *steps) {
 			Do(step.move, step.what, now);
@@ -926,15 +934,16 @@ namespace LootSync
 		}
 	}
 
-	void BeforeSave()
+	void BeforeSave(std::string_view a_name)
 	{
 		std::lock_guard guard{ stateLock };
+		savingName = a_name;
 		if (ourId == 0) {
 			return;  // out of a session the queue waits for the frame (Welcomed forgets it)
 		}
 		// The takes since the last frame, read now (Frame's read, without the send): each one at a spawn's body is named by
 		// the spawn while our copy of it is still here (Queue: SpawnOf), before NpcSync::BeforeSave takes the copies away.
-		// They go out with the next frame, tagged now: the co-save says they are out (WriteCoSave), as this save holds them.
+		// They go out with the next frame, tagged now: the save's page says they are out (WriteCoSave), as it holds them.
 		const auto              now = Clock::now();
 		std::vector<RE::FormID> takenFrom;
 		std::size_t             read = 0;
@@ -963,22 +972,31 @@ namespace LootSync
 		return ShownInMenu(a_holder);
 	}
 
+	void BeforeLoad(std::string_view a_name)
+	{
+		std::lock_guard guard{ stateLock };
+		loadingName = a_name;
+	}
+
 	void AfterLoad()
 	{
 		std::lock_guard guard{ stateLock };
 		Forget();
-		ledger.Loaded(loadedMark.value_or(LootRules::Ledger::Mark{}), loadedOut, Clock::now(), !loadedUnread);
+		const auto mark = loadedMark.value_or(LootRules::Ledger::Mark{});
+		const auto stillOut = saveBook.Of(std::exchange(loadingName, {}), mark);
+		ledger.Loaded(mark, stillOut.value_or(std::vector<LootEntry>{}), Clock::now(), !loadedUnread);
+		guessed = loadedMark && !stillOut;
 		waiting.Clear();
 		taken.Clear();
 		const auto now = Clock::now();
 		for (const auto& move : loadedWaiting) {
 			waiting.Add(move, now);
 		}
-		logs::info("Loot: this world's ledger is {} (next {}), {} move(s) waiting for their holder, {} of ours not numbered yet", loadedMark ? "the save's" : "none",
-			ledger.Saved().next, loadedWaiting.size(), loadedOut.size());
+		logs::info("Loot: this world's ledger is {} (next {}), {} move(s) waiting for their holder, {} of ours not numbered yet{}", loadedMark ? "the save's" : "none",
+			ledger.Saved().next, loadedWaiting.size(), ledger.StillOut().size(),
+			guessed ? " (the save is not of this run of the game: whether any were on their way as it was made is not known)" : "");
 		loadedMark.reset();
 		loadedWaiting.clear();
-		loadedOut.clear();
 		loadedUnread = false;
 		if (ourId != 0) {
 			// The world is the save's from now: moves passed on are held from this moment (the loading screen still up, the
@@ -1026,21 +1044,7 @@ namespace LootSync
 		std::lock_guard guard{ stateLock };  // the tick may be making (and erasing) the moves that wait right now
 		const auto      mark = ledger.Saved();
 		// Our moves the session has not numbered yet: this save holds them, and the ledger's number does not say so.
-		if (const auto stillOut = ledger.StillOut(); !stillOut.empty()) {
-			if (a_intf->OpenRecord(COSAVE_OUT, COSAVE_OUT_VERSION)) {
-				Put(a_intf, static_cast<std::uint32_t>(stillOut.size()));
-				for (const auto& move : stillOut) {
-					Put(a_intf, move.tag);
-					Put(a_intf, move.spawner);
-					Put(a_intf, move.holderId);
-					Put(a_intf, move.itemId);
-					Put(a_intf, move.count);
-					Put(a_intf, move.kind);
-				}
-			} else {
-				logs::warn("Co-save: could not open the record of our moves of loot still out");
-			}
-		}
+		saveBook.Note(std::exchange(savingName, {}), mark, ledger.StillOut());
 		if (mark.logId == 0 && waiting.Size() == 0) {
 			return;  // a world that never was in a session
 		}
@@ -1104,38 +1108,9 @@ namespace LootSync
 			lacking ? std::format(" ({} of a plugin no longer loaded dropped)", lacking) : "");
 	}
 
-	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
-	{
-		std::lock_guard guard{ stateLock };
-		loadedOut.clear();
-		std::uint32_t           count = 0;
-		constexpr std::uint32_t MOVE_BYTES = 5 * sizeof(std::uint32_t) + 1;
-		if (a_version != COSAVE_OUT_VERSION || !Get(a_intf, count) || count > LootRules::Ledger::MAX_OUT || a_length != sizeof(std::uint32_t) + count * MOVE_BYTES) {
-			logs::warn("Co-save: a record of our moves of loot still out that can't be read (version {}, {} bytes)", a_version, a_length);
-			return;
-		}
-		for (std::uint32_t i = 0; i < count; ++i) {
-			LootEntry move;
-			if (!Get(a_intf, move.tag) || !Get(a_intf, move.spawner) || !Get(a_intf, move.holderId) || !Get(a_intf, move.itemId) || !Get(a_intf, move.count) ||
-				!Get(a_intf, move.kind)) {
-				logs::warn("Co-save: the record of our moves of loot still out ended early; {} read", loadedOut.size());
-				return;
-			}
-			// Known by its tag whatever became of its forms; a spawn's id is its spawner's own, in no load order.
-			RE::FormID resolved = 0;
-			if (move.spawner == 0) {
-				move.holderId = a_intf->ResolveFormID(move.holderId, resolved) ? resolved : 0;
-			}
-			move.itemId = move.itemId != 0 && a_intf->ResolveFormID(move.itemId, resolved) ? resolved : 0;
-			loadedOut.push_back(move);
-		}
-		logs::info("Co-save: {} move(s) of loot of ours were still on their way as this save was made", loadedOut.size());
-	}
-
 	void RevertCoSave()
 	{
 		std::lock_guard guard{ stateLock };
-		loadedOut.clear();
 		loadedUnread = false;
 		loadedMark.reset();
 		loadedWaiting.clear();

@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <format>
 #include <map>
 #include <string>
 #include <unordered_set>
@@ -933,7 +934,7 @@ namespace
 			int                    chest = 0;
 			int                    bags = 0;
 			Ledger::Mark           mark;
-			std::vector<LootEntry> stillOut;
+			std::string            name;
 		};
 		struct Game
 		{
@@ -942,6 +943,7 @@ namespace
 			Ledger                 ledger;
 			TakenBook              taken;
 			EmptyWatch             empty;
+			SaveBook               saves;
 			std::vector<LootEntry> outbox;
 			std::vector<LootEntry> told;  // what it told the session to take back since its last catch-up began
 		};
@@ -950,6 +952,7 @@ namespace
 		Game              us;
 		Game              them;
 		Clock::time_point now = T0;
+		int               saved = 0;
 		bool              lostOnTheWay = false;  // the session hears our moves, and nobody hears it
 		bool              busy = false;          // the server answers busy
 		bool              loaded = true;         // the chest's place is loaded as a catch-up ends
@@ -1059,7 +1062,8 @@ namespace
 			}
 			auto save = a_game.world;
 			save.mark = a_game.ledger.Saved();
-			save.stillOut = a_game.ledger.StillOut();
+			save.name = std::format("Save{}", ++saved);
+			a_game.saves.Note(save.name, save.mark, a_game.ledger.StillOut());
 			return save;
 		}
 		LootAsk Asks(Game& a_game)
@@ -1099,7 +1103,7 @@ namespace
 			a_game.taken.Clear();
 			a_game.empty.Clear();
 			a_game.outbox.clear();
-			a_game.ledger.Loaded(a_save.mark, a_save.stillOut, now, a_known);
+			a_game.ledger.Loaded(a_save.mark, a_game.saves.Of(a_save.name + ".ess", a_save.mark).value_or(std::vector<LootEntry>{}), now, a_known);
 		}
 		void Loads(Game& a_game, const World& a_save)
 		{
@@ -1107,11 +1111,12 @@ namespace
 			a_game.ledger.Begin();
 			CatchesUp(a_game);
 		}
-		// The game started anew: what it knew of its moves is only what a save says.
+		// The game started anew: it knows nothing of its moves but the number in the save.
 		static void Restarts(Game& a_game)
 		{
 			a_game.ledger = Ledger{};
 			a_game.ledger.FirstTag(500'000);
+			a_game.saves = SaveBook{};
 		}
 		// All there is: the chest is one, whichever game it is looked at in.
 		int  All() const { return us.world.chest + us.world.bags + them.world.bags; }
@@ -1286,15 +1291,12 @@ TEST("loot and saves: a save made while our move was on its way holds it; so doe
 	s.lostOnTheWay = true;
 	s.Takes(s.us, 4);
 	const auto save = s.Saves(s.us);
-	CHECK(save.stillOut.size() == 1);
+	CHECK(s.us.ledger.StillOut().size() == 1);
 	CHECK(save.mark.next == 1);
 	s.lostOnTheWay = false;
 	s.Joins(s.them);
 	CHECK(s.them.world.chest == 6);
-	for (int i = 0; i < 2; ++i) {  // each time that save is loaded, by the same run of the game and by another
-		if (i == 1) {
-			Looting::Restarts(s.us);
-		}
+	for (int i = 0; i < 2; ++i) {  // each time that save is loaded in this run of the game
 		s.Loads(s.us, save);
 		CHECK(s.us.told.empty());
 		CHECK(s.us.world.chest == 6);
@@ -1316,6 +1318,73 @@ TEST("loot and saves: a save made while our move was on its way holds it; so doe
 	CHECK(s.us.world.chest == 5);
 	CHECK(s.Same());
 	CHECK(s.All() == 10);
+}
+
+TEST("loot and saves: a save with our move on its way, loaded once the game was started anew: nothing is lost, though it may be there twice")
+{
+	for (const bool arrived : { true, false }) {
+		// A take: in the save's bags.
+		Looting s{ 10, 0 };
+		s.lostOnTheWay = true;
+		s.busy = !arrived;
+		s.Takes(s.us, 4);
+		auto save = s.Saves(s.us);
+		s.lostOnTheWay = s.busy = false;
+		s.Joins(s.them);
+		Looting::Restarts(s.us);
+		s.Loads(s.us, save);
+		CHECK(s.us.world.bags == 4);
+		CHECK(s.us.world.chest == 6);
+		CHECK(s.them.world.chest == 10);
+		// All of it taken: our copy has none, so there is nothing to give back, and it is there once.
+		Looting all{ 10, 0 };
+		all.lostOnTheWay = true;
+		all.busy = !arrived;
+		all.Takes(all.us, 10);
+		save = all.Saves(all.us);
+		all.lostOnTheWay = all.busy = false;
+		all.Joins(all.them);
+		Looting::Restarts(all.us);
+		all.Loads(all.us, save);
+		CHECK(all.us.world.bags == 10);
+		CHECK(all.them.world.chest == (arrived ? 0 : 10));
+		// A put: in the save's chest, and it stays there.
+		Looting t{ 0, 5 };
+		t.lostOnTheWay = true;
+		t.busy = !arrived;
+		t.Puts(t.us, 5);
+		save = t.Saves(t.us);
+		t.lostOnTheWay = t.busy = false;
+		t.Joins(t.them);
+		Looting::Restarts(t.us);
+		t.Loads(t.us, save);
+		CHECK(t.us.world.bags == 0);
+		CHECK(t.us.world.chest == 5);
+	}
+}
+
+TEST("loot saves: a save's page is found by its name with folder, .ess and any case, is the newest of that name, and only for the ledger it had")
+{
+	SaveBook           book;
+	const Ledger::Mark mark{ .logId = 5, .next = 9 };
+	CHECK(!book.Of("Quicksave0", mark));
+	book.Note("Quicksave0", mark, { Take(0xA, 0xF, 3) });
+	REQUIRE(book.Of("C:\\Saves\\quicksave0.ESS", mark));
+	CHECK(book.Of("Quicksave0", mark)->size() == 1);
+	CHECK(!book.Of("Quicksave0", { .logId = 5, .next = 10 }));  // another file has that name now
+	CHECK(!book.Of("Quicksave", mark));
+	book.Note("QUICKSAVE0", mark, {});
+	REQUIRE(book.Of("Quicksave0", mark));
+	CHECK(book.Of("Quicksave0", mark)->empty());
+	CHECK(book.Size() == 1);
+	book.Note("", mark, { Take(0xA, 0xF, 3) });  // no name: nothing to find it by
+	CHECK(!book.Of("", mark));
+	for (std::size_t i = 0; i < SaveBook::MAX_SAVES; ++i) {
+		book.Note(std::format("Save{}", i), mark, {});
+	}
+	CHECK(book.Size() == SaveBook::MAX_SAVES);
+	CHECK(!book.Of("Quicksave0", mark));  // the oldest goes
+	CHECK(book.Of("Save0", mark));
 }
 
 TEST("loot and saves: out of a living person's pockets and into them, taken back by the same kinds")
@@ -1379,7 +1448,7 @@ TEST("loot and saves: what we take before the catch-up is done is told after wha
 	{
 		kSent,
 		kBusy,   // answered busy, and sent again
-		kSaved,  // a save between, and that loaded by the game started anew
+		kSaved,  // a save between, and that loaded
 	};
 	for (const auto then : { Then::kSent, Then::kBusy, Then::kSaved }) {
 		Looting    s{ 10, 0 };
@@ -1400,7 +1469,6 @@ TEST("loot and saves: what we take before the catch-up is done is told after wha
 			s.now += Ledger::AGAIN_AFTER;
 		} else if (then == Then::kSaved) {
 			const auto between = s.Saves(s.us);
-			Looting::Restarts(s.us);
 			s.Loads(s.us, between);
 		}
 		s.Flushes(s.us);
@@ -1413,7 +1481,7 @@ TEST("loot and saves: what we take before the catch-up is done is told after wha
 TEST("loot and saves: a save made while a load's catch-up is coming, or before what it undid was told, loses none of it")
 {
 	for (const bool done : { false, true }) {
-		for (const bool quits : { false, true }) {
+		for (const bool atOnce : { false, true }) {
 			Looting s{ 10, 0 };
 			const auto save = s.Saves(s.us);
 			s.Takes(s.us, 4);
@@ -1424,14 +1492,13 @@ TEST("loot and saves: a save made while a load's catch-up is coming, or before w
 				s.Answers(s.us, ask);
 			}
 			const auto between = s.Saves(s.us);
-			if (!quits) {
+			if (!atOnce) {
 				if (!done) {
 					s.Answers(s.us, ask);
 				}
 				s.Flushes(s.us);
 				CHECK(s.Same());
 			}
-			Looting::Restarts(s.us);
 			s.Loads(s.us, between);
 			CHECK(s.us.world.chest == 10);
 			CHECK(s.us.world.bags == 0);
@@ -1611,15 +1678,13 @@ TEST("loot and saves: a move answered busy is the save's, whether it was answere
 				LootEntry sent;
 				CHECK(s.us.ledger.Answered(move, sent, s.now) == Ledger::Mine::kNow);
 			}
-			CHECK(save.stillOut.size() == 1);
+			CHECK(s.us.ledger.StillOut().size() == 1);
 			CHECK(s.them.world.chest == 10);
 			if (resent) {
 				s.now += Ledger::AGAIN_AFTER;
 				s.Flushes(s.us);
 				CHECK(s.them.world.chest == 6);
-			} else {
-				Looting::Restarts(s.us);  // the game ended before it went again: the save sends it
-			}
+			}  // else loaded before it went again: the save's page has it sent
 			s.Loads(s.us, save);
 			CHECK(s.us.told.empty());
 			CHECK(s.us.world.chest == 6);

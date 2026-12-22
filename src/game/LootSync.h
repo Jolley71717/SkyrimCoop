@@ -51,14 +51,15 @@ namespace LootSync
 
 	// A save was loaded (its co-save read first) or a new game started: the world's ledger is the save's (none for a new
 	// game), and the moves it lacks are asked for again; in a session, moves passed on are held from now (the loading
-	// screen still up), not from when the ask can go out.
-
+	// screen still up), not from when the ask can go out. BeforeLoad names the save (SKSE's kPreLoadGame).
+	void BeforeLoad(std::string_view a_name);
 	void AfterLoad();
 
 	// A save is about to be written (SKSE's kSaveGame, between frames), before NpcSync::BeforeSave takes the copies of
 	// spawns out of it: our player's takes since the last frame are read now, so a take from a spawn's body is named by
-	// the spawn while the copy is still here (the TLA+ spec KillLoot, finding F4). They go out with the next frame.
-	void BeforeSave();
+	// the spawn while the copy is still here (the TLA+ spec KillLoot, finding F4). They go out with the next frame, and are
+	// remembered by the save's name (LootRules::SaveBook), as the save holds them.
+	void BeforeSave(std::string_view a_name);
 
 	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
 	// shows there (NpcRules::KeepsSpawnBody). Main thread.
@@ -79,12 +80,6 @@ namespace LootSync
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
-
-	// Our moves still out as the save was made (LootRules::Ledger::StillOut), a record of its own: an older build leaves out
-	// one it does not know and keeps the ledger.
-	inline constexpr std::uint32_t COSAVE_OUT = 0x4F4C4B53;  // "SKLO"
-	inline constexpr std::uint32_t COSAVE_OUT_VERSION = 1;
-	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 
 	// The kind of an item as the loot rules judge it (kOther: nothing a player carries), and its name in the dev lines.
 	// Quest rewards (QuestRewards.cpp) judge items by it too.

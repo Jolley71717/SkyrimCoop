@@ -12,6 +12,8 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <unordered_map>
@@ -309,7 +311,7 @@ namespace LootRules
 
 		// A load (from its co-save; {0, 1} when it held none) or a new game: the world is that one now. A catch-up still
 		// coming was asked for the world before: void. Our moves still out were made in the world before: this world
-		// lacks them (kUndone), but for those that were out as this save was made (a_stillOut, from its co-save): it holds
+		// lacks them (kUndone), but for those that were out as this save was made (a_stillOut, SaveBook): it holds
 		// them. a_known false: the save's ledger could not be read, so which of our moves it holds is not known: none is undone.
 		void Loaded(Mark a_mark, const std::vector<LootEntry>& a_stillOut = {}, Clock::time_point a_now = {}, bool a_known = true)
 		{
@@ -328,7 +330,7 @@ namespace LootRules
 			}
 		}
 
-		// Our moves this world holds and the session has not numbered for all it knows: for the co-save.
+		// Our moves this world holds and the session has not numbered for all it knows: for the save's page (SaveBook).
 		[[nodiscard]] std::vector<LootEntry> StillOut() const
 		{
 			std::vector<LootEntry> moves;
@@ -707,6 +709,72 @@ namespace LootRules
 		bool                known = true;    // which of our moves this world holds is known
 		std::uint32_t       nextTag = 1;
 		std::uint64_t       lost = 0;
+	};
+
+	// Which of our moves were still on their way as each save of this run of the game was made: the save's world holds
+	// them, and its ledger's number does not say so. Kept in memory by the save's name, so what a save file holds stays as
+	// it was; a game started anew does not know them (LootSync::AfterLoad says what is assumed then).
+	class SaveBook
+	{
+	public:
+		static constexpr std::size_t MAX_SAVES = 256;
+
+		// A save written: in place of an older one of that name.
+		void Note(std::string_view a_name, const Ledger::Mark& a_mark, std::vector<LootEntry> a_stillOut)
+		{
+			auto name = NameOf(a_name);
+			std::erase_if(saves, [&](const Page& a_page) { return a_page.name == name; });
+			if (name.empty()) {
+				return;
+			}
+			if (saves.size() >= MAX_SAVES) {
+				saves.pop_front();
+			}
+			saves.push_back({ std::move(name), a_mark, std::move(a_stillOut) });
+		}
+
+		// The moves on their way as the save of that name, with that ledger, was made; nullopt: not a save of this run (or
+		// another file has its name now).
+		[[nodiscard]] std::optional<std::vector<LootEntry>> Of(std::string_view a_name, const Ledger::Mark& a_mark) const
+		{
+			const auto name = NameOf(a_name);
+			const auto it = std::ranges::find(saves, name, &Page::name);
+			if (name.empty() || it == saves.end() || it->mark != a_mark) {
+				return std::nullopt;
+			}
+			return it->stillOut;
+		}
+
+		[[nodiscard]] std::size_t Size() const { return saves.size(); }
+
+	private:
+		struct Page
+		{
+			std::string            name;
+			Ledger::Mark           mark;
+			std::vector<LootEntry> stillOut;
+		};
+
+		// The game says it with and without its folder and .ess, in either case.
+		static std::string NameOf(std::string_view a_name)
+		{
+			while (!a_name.empty() && a_name.back() == '\0') {
+				a_name.remove_suffix(1);
+			}
+			if (const auto at = a_name.find_last_of("\\/"); at != std::string_view::npos) {
+				a_name.remove_prefix(at + 1);
+			}
+			std::string name(a_name);
+			for (auto& c : name) {
+				c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+			}
+			if (name.ends_with(".ess")) {
+				name.resize(name.size() - 4);
+			}
+			return name;
+		}
+
+		std::deque<Page> saves;
 	};
 
 	// ---- moves that wait ----------------------------------------------------------------------------------------------

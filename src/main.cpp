@@ -384,6 +384,7 @@ namespace
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
+			LootSync::BeforeLoad(MessageText(a_msg));  // which of our moves were on their way as it was made is known by its name
 			QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
 			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
@@ -418,7 +419,7 @@ namespace
 			Downed::BeforeSave();   // our flags never in a save (back next frame while down)
 			Shots::BeforeSave();    // our launches ended first: none is in the save
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
-			LootSync::BeforeSave();  // our takes since the frame read while the spawns' bodies they came from are here
+			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			RemotePlayers::BeforeSave();
@@ -456,8 +457,6 @@ namespace
 				RemotePlayers::ReadCoSave(a_intf, version, length);
 			} else if (type == LootSync::COSAVE_LOOT) {
 				LootSync::ReadCoSave(a_intf, version, length);
-			} else if (type == LootSync::COSAVE_OUT) {
-				LootSync::ReadCoSaveOut(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_DROPS) {
 				DropSync::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestSync::COSAVE_RUNS) {
