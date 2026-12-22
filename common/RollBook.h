@@ -35,7 +35,7 @@ namespace RollBook
 	enum class Taken
 	{
 		kNew,       // it stands: every game is told
-		kReplaced,  // it stands in the place of another: every game is told
+		kReplaced,  // it stands in the place of another: every game is told, its reporter too (it may have heard the other)
 		kSame,      // it is the one that stands: nothing to say
 		kStands,    // another stands: the reporter is told which
 		kRefused,   // it names nothing the session can (a runtime form), or the book is full

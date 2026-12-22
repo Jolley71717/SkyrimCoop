@@ -836,15 +836,6 @@ void Server::Run()
 		}
 
 		send(a_key, Protocol::Encode(Protocol::Welcome{ a_peer.playerId, sessionId, hostId }), true);
-		// The session's enemies next, before anything that could bring one into the joiner's world: the level (always: its game
-		// rolls its own until it hears one), the zones' and what each NPC was rolled as.
-		send(a_key, Protocol::Encode(Protocol::SessionLevelIs{ sessionLevel, options.npcLevel }), true);
-		for (const auto& packet : Protocol::ZoneBatches(zoneLevels.All(), false)) {
-			send(a_key, packet, true);
-		}
-		for (const auto& packet : Protocol::RollBatches(rolls.All(), MT::kSessionRolls)) {
-			send(a_key, packet, true);
-		}
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && key != a_key) {
 				send(a_key, Protocol::Encode(Protocol::PlayerJoined{ peer.playerId, peer.name }), true);
@@ -859,7 +850,16 @@ void Server::Run()
 				}
 			}
 		}
-		// The session's doors, after the players: what was opened, closed, locked and picked before they came.
+		// The session's enemies, after the players and before anything that could bring one into the joiner's world: the level
+		// (always: its game rolls its own until it hears one), the zones' and what each NPC was rolled as.
+		send(a_key, Protocol::Encode(Protocol::SessionLevelIs{ sessionLevel, options.npcLevel }), true);
+		for (const auto& packet : Protocol::ZoneBatches(zoneLevels.All(), false)) {
+			send(a_key, packet, true);
+		}
+		for (const auto& packet : Protocol::RollBatches(rolls.All(), MT::kSessionRolls)) {
+			send(a_key, packet, true);
+		}
+		// The session's doors: what was opened, closed, locked and picked before they came.
 		sendRefs(a_key);
 		sendQuests(a_key);  // ... and its quests: the stages done, the objectives, the ends
 		sendPickups(a_key, a_peer.playerId);  // ... and what the others took from the world (theirs is in their world)
@@ -1860,8 +1860,10 @@ void Server::Run()
 				std::vector<Protocol::ZoneLevel> answers;
 				for (const auto& zone : msg->zones) {
 					switch (zoneLevels.Take(zone, msg->saved)) {
-					case RollBook::Taken::kNew:
 					case RollBook::Taken::kReplaced:
+						answers.push_back(zone);  // its sender may have heard the one it replaces
+						[[fallthrough]];
+					case RollBook::Taken::kNew:
 						fresh.push_back(zone);
 						break;
 					case RollBook::Taken::kStands:
@@ -1896,13 +1898,17 @@ void Server::Run()
 				}
 				std::vector<Protocol::Roll> fresh;
 				std::vector<Protocol::Roll> answers;
+				std::size_t                 others = 0;  // of the answers, those that tell it of another
 				for (const auto& roll : msg->rolls) {
 					switch (rolls.Take(roll, hostId != 0 && a_peer.playerId == hostId, now)) {
-					case RollBook::Taken::kNew:
 					case RollBook::Taken::kReplaced:
+						answers.push_back(*rolls.Of(roll.ref));  // its sender may have heard the one it replaces, and holds that
+						[[fallthrough]];
+					case RollBook::Taken::kNew:
 						fresh.push_back(*rolls.Of(roll.ref));
 						break;
 					case RollBook::Taken::kStands:
+						++others;
 						answers.push_back(*rolls.Of(roll.ref));
 						break;
 					case RollBook::Taken::kSame:
@@ -1918,11 +1924,11 @@ void Server::Run()
 				for (const auto& packet : Protocol::RollBatches(fresh, MT::kSessionRolls)) {
 					broadcast(packet, true, &a_key);
 				}
-				if (!answers.empty()) {
-					log(std::format("server: {} levelled NPC(s) of player {} rolled otherwise than the session has them: told", answers.size(), a_peer.playerId));
-					for (const auto& packet : Protocol::RollBatches(answers, MT::kSessionRolls)) {
-						send(a_key, packet, true);
-					}
+				if (others != 0) {
+					log(std::format("server: {} levelled NPC(s) of player {} rolled otherwise than the session has them: told", others, a_peer.playerId));
+				}
+				for (const auto& packet : Protocol::RollBatches(answers, MT::kSessionRolls)) {
+					send(a_key, packet, true);
 				}
 			}
 			break;

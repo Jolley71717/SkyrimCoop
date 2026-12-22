@@ -405,16 +405,18 @@ TEST("shared rolls: a game hears when the session has one otherwise than it stan
 	book.Rolled(GUARD, LIST_NPC, WEAK, 0);
 	CHECK(!book.Said(RolledAs(GUARD, WEAK)));
 	CHECK(book.Said(RolledAs(GUARD, STRONG)));
+	CHECK(!book.Said(RolledAs(GUARD, STRONG)));  // said again: known
+	CHECK(!book.Said(RolledAs(GUARD, WEAK)));    // and back to what stands here
 }
 
 TEST("shared rolls: which hooks are in says how a game takes part")
 {
 	using RollRules::Of;
 	using RollRules::Part;
-	static_assert(Of(true, true, true) == Part::kFull);
-	static_assert(Of(true, false, true) == Part::kTakesOnly);
-	static_assert(Of(true, true, false) == Part::kTakesOnly);
-	static_assert(Of(false, true, true) == Part::kOff);
+	CHECK(Of(true, true, true) == Part::kFull);
+	CHECK(Of(true, false, true) == Part::kTakesOnly);
+	CHECK(Of(true, true, false) == Part::kTakesOnly);
+	CHECK(Of(false, true, true) == Part::kOff);
 }
 
 // ---- the server's books --------------------------------------------------------------------------------------------
@@ -516,13 +518,13 @@ TEST("roll book: whatever order the games' words arrive in, every game ends with
 			t += 1s;
 			// As the server does (Server.cpp, kRolls): one that stands goes to the others, else its sender hears which does.
 			switch (server.Take(word.roll, false, t)) {
-			case Taken::kNew:
 			case Taken::kReplaced:
+				games[static_cast<std::size_t>(word.game)].Said(*server.Of(GUARD));
+				[[fallthrough]];
+			case Taken::kNew:
 				for (int g = 0; g < 4; ++g) {
 					if (g != word.game) {
 						games[static_cast<std::size_t>(g)].Said(*server.Of(GUARD));
-					} else {
-						games[static_cast<std::size_t>(g)].Rolled(GUARD, LIST_NPC, word.roll.pick, 0);
 					}
 				}
 				break;
@@ -685,6 +687,7 @@ TEST("roll server: what one game rolled goes to the others and to who joins late
 	Fixture f;
 	REQUIRE(f.Join(1, Fixture::MakeHello("A")));
 	REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+	REQUIRE(f.fake->Settle());
 	(void)f.fake->Take(1);
 	(void)f.fake->Take(2);
 	f.fake->Deliver(1, Protocol::Encode(Protocol::ZoneLevels{ .zones = { { CAVE, 24 } } }));
@@ -711,6 +714,36 @@ TEST("roll server: what one game rolled goes to the others and to who joins late
 	}
 	CHECK((rolls == std::vector<Roll>{ RolledAs(GUARD, STRONG) }));
 	CHECK((zones == std::vector<Protocol::ZoneLevel>{ { CAVE, 24 } }));
+}
+
+TEST("roll server: a word that takes another's place goes to its sender too, which may have heard the other")
+{
+	Fixture f{ [] {
+		Server::Options o;
+		o.hostIdentity = 0x4057;
+		return o;
+	}() };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("B", 0x2222)));
+	// B's game can't roll our way, and is first with its own dice; it meets the cave first too. Both words reach the host.
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, WEAK, 0, 0) } }, MT::kRolls));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::ZoneLevels{ .zones = { { CAVE, 24 } } }));
+	REQUIRE(f.fake->Settle());
+	CHECK((RollsIn(Sent<Protocol::Rolls>(f, 1, MT::kSessionRolls, Protocol::DecodeRolls)) == std::vector<Roll>{ RolledAs(GUARD, WEAK, 0, 0) }));
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { 1u, 2u }) {
+		CHECK((RollsIn(Sent<Protocol::Rolls>(f, peer, MT::kSessionRolls, Protocol::DecodeRolls)) == std::vector<Roll>{ RolledAs(GUARD, STRONG) }));
+	}
+	f.fake->Deliver(1, Protocol::Encode(Protocol::ZoneLevels{ .saved = true, .zones = { { CAVE, 12 } } }));
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { 1u, 2u }) {
+		const auto told = Sent<Protocol::ZoneLevels>(f, peer, MT::kZoneLevels, Protocol::DecodeZoneLevels);
+		REQUIRE(told.size() == 1);
+		CHECK((told[0].zones == std::vector<Protocol::ZoneLevel>{ { CAVE, 12 } }));
+	}
 }
 
 TEST("roll server: a levelled NPC's death marks its roll for everyone, and its next life is taken as new")
@@ -749,6 +782,7 @@ TEST("roll server: only the host's save says the zones' levels, and a session of
 		REQUIRE(host);
 		REQUIRE(host->hostId == host->playerId);
 		REQUIRE(f.Join(2, Fixture::MakeHello("B", 0x2222)));
+		REQUIRE(f.fake->Settle());
 		(void)f.fake->Take(1);
 		f.fake->Deliver(2, Protocol::Encode(Protocol::ZoneLevels{ .saved = true, .zones = { { CAVE, 40 } } }));
 		REQUIRE(f.fake->Settle());
@@ -765,6 +799,7 @@ TEST("roll server: only the host's save says the zones' levels, and a session of
 	Fixture f{ own };
 	REQUIRE(f.Join(1, Fixture::MakeHello("A")));
 	REQUIRE(f.Join(2, Fixture::MakeHello("B")));
+	REQUIRE(f.fake->Settle());
 	(void)f.fake->Take(2);
 	f.fake->Deliver(1, Protocol::Encode(Protocol::MyLevel{ 40, true }));
 	f.fake->Deliver(1, Protocol::Encode(Protocol::Rolls{ { RolledAs(GUARD, STRONG) } }, MT::kRolls));

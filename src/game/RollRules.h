@@ -88,7 +88,7 @@ namespace RollRules
 				}
 				return false;
 			}
-			const bool other = Lived(a_roll.ref, a_roll.life) && was->second.life == a_roll.life && was->second.pick != a_roll.pick;
+			const bool other = Lived(a_roll.ref, a_roll.life) && lived[a_roll.ref].pick != a_roll.pick && was->second.pick != a_roll.pick;
 			was->second = a_roll;
 			return other;
 		}
@@ -134,7 +134,7 @@ namespace RollRules
 			if (!lived.contains(a_ref) && lived.size() >= MAX_KEPT) {
 				return;
 			}
-			lived[a_ref] = a_life;
+			lived[a_ref] = { a_life, a_pick };
 			if (const auto said = rolls.find(a_ref); said == rolls.end()) {
 				if (rolls.size() < MAX_KEPT) {
 					rolls.emplace(a_ref, Protocol::Roll{ .ref = a_ref, .original = a_original, .pick = a_pick, .life = a_life });
@@ -150,7 +150,7 @@ namespace RollRules
 		void Stands(std::uint32_t a_ref)
 		{
 			if (const auto said = rolls.find(a_ref); said != rolls.end() && (lived.contains(a_ref) || lived.size() < MAX_KEPT)) {
-				lived[a_ref] = said->second.life;
+				lived[a_ref] = { said->second.life, said->second.pick };
 			}
 		}
 
@@ -175,15 +175,21 @@ namespace RollRules
 		[[nodiscard]] bool Lived(std::uint32_t a_ref, std::uint32_t a_life) const
 		{
 			const auto here = lived.find(a_ref);
-			return here != lived.end() && here->second == a_life;
+			return here != lived.end() && here->second.life == a_life;
 		}
+
+		struct Here
+		{
+			std::uint32_t life = 0;
+			std::uint32_t pick = 0;
+		};
 
 		bool                                              on = false;
 		std::uint64_t                                     session = 0;
 		std::uint16_t                                     level = 0;
 		std::unordered_map<std::uint32_t, std::uint16_t>  zones;
 		std::unordered_map<std::uint32_t, Protocol::Roll> rolls;
-		std::unordered_map<std::uint32_t, std::uint32_t>  lived;  // the last life of each this game rolled
+		std::unordered_map<std::uint32_t, Here>           lived;  // the last life of each this game rolled, and as what it stands
 	};
 
 	// ---- which hooks are in ----------------------------------------------------------------------------------------
