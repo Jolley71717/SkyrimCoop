@@ -3,9 +3,18 @@
 #   games.ps1 start 1              the first game, dev channel on 127.0.0.1:7791
 #   games.ps1 start 2              a second one beside it, dev channel on 7792
 #   games.ps1 stop 2 | stop all    asks it to quit by its own console (qqq) and says how it went
+#   games.ps1 restore            puts back what a start changed in the game's folder (each start and stop does it too)
 #   games.ps1 status               which of ours run, their ports and token files
 #   games.ps1 env                  the lines that point fastlane.ps1 at them
-#   [-Width 960] [-Height 540] [-Sound] [-WaitSeconds 240] [-Root <folder>]
+#   [-Dll <SkyrimCoop.dll>]       the mod to start with: put in the plugins folder, the one that was there put back after
+#   [-First 'coc Riverwood']     a console command the game runs by itself at its main menu (its own ini setting)
+#   [-NoMod] [-NoTwin]             without the mod, without the test plugin: whose fault something is. A game without the
+#                                  mod has no dev channel: stop closes its window, which sets the flag qqq sets (+65F270)
+#   [-Sound] [-NoAudio]            heard; or the game's sound switched off (bEnableAudio=0). Neither: on at volume 0, as a
+#                                  1.7.104 game with it off was seen to hang on qqq: its shutdown (+CCAE20) waits for its
+#                                  sound thread (+CD1030) to say it ended, and that one is begun on first use (+CD00D0)
+#   [-QuitSeconds 60]              how long a stop waits; one that hangs has its threads' stacks written before it is ended
+#   [-Width 960] [-Height 540] [-WaitSeconds 240] [-Root <folder>]
 #
 # Each game has a home of its own (<Root>\1, <Root>\2; %LOCALAPPDATA%\SkyrimCoopGames unless said): Windows' answer to
 # "where are the documents and the app data" follows USERPROFILE, which is set for that game only. So its ini files, saves,
@@ -16,17 +25,29 @@
 #   the one-window check   SkyrimCoopTwin.dll (twin/twin.cpp), test-only, in the plugins folder only from start to stop
 #   SkyrimCoop.ini         in the game's folder, read once as the plugin loads: written for this game, then put back byte
 #                          for byte as soon as this game's log says it was read
+# What is put back is put back even when this script is killed or a game crashes: the originals are kept in <Root>\keep, and
+# a small hidden guard process, begun before anything is changed, puts them back once the start is over and our games are
+# gone. A start and a stop look for leftovers too. A file someone else has put there since is never overwritten.
 # Steam is left alone: both games run on the account that is signed in, as Steam allows or not.
 #
 # Take the game lock first (PC-SHARING): this script does not. It never stops a game it did not start.
 # Exit code: 0 done, 1 it did not work (said why), 2 used wrongly or not safe to begin.
 [CmdletBinding()]
 param(
-	[Parameter(Position = 0)][ValidateSet('start', 'stop', 'status', 'env')][string]$Action = 'status',
+	[Parameter(Position = 0)][ValidateSet('start', 'stop', 'restore', 'status', 'env', 'guard')][string]$Action = 'status',
 	[Parameter(Position = 1)][ValidateSet('1', '2', 'all')][string]$Which = 'all',
 	[int]$Width = 960,
 	[int]$Height = 540,
 	[switch]$Sound,
+	[switch]$NoAudio,
+	[string]$Dll = '',
+	[string]$First = '',
+	[switch]$NoMod,
+	[switch]$NoTwin,
+	[int]$QuitSeconds = 60,
+	[int]$ParentId = 0,
+	[string]$ExeName = 'SkyrimSE',  # games-selftest.ps1's faked game has another name, and other ports
+	[int]$BasePort = 7790,
 	[int]$WaitSeconds = 240,
 	[string]$Root = (Join-Path $env:LOCALAPPDATA 'SkyrimCoopGames'),
 	[string]$Game = 'C:\Program Files (x86)\Steam\steamapps\common\Skyrim Special Edition'
@@ -40,7 +61,7 @@ $latin = [Text.Encoding]::GetEncoding(28591)  # every byte is one character and 
 
 function Home-Of([int]$n) { return Join-Path $Root "$n" }
 function Skse-Of([int]$n) { return Join-Path (Home-Of $n) 'Documents\My Games\Skyrim Special Edition\SKSE' }
-function Port-Of([int]$n) { return 7790 + $n }
+function Port-Of([int]$n) { return $BasePort + $n }
 function Read-Shared([string]$p) {
 	try { $fs = [IO.File]::Open($p, 'Open', 'Read', 'ReadWrite, Delete') } catch { return '' }
 	try { return (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Dispose() }
@@ -49,9 +70,9 @@ function Read-Shared([string]$p) {
 function Game-Of([int]$n) {
 	$f = Join-Path (Home-Of $n) 'game.txt'
 	if (-not (Test-Path -LiteralPath $f)) { return $null }
-	$id, $began = ([IO.File]::ReadAllText($f)).Trim() -split '\s+'
+	$id, $began, $kind = ([IO.File]::ReadAllText($f)).Trim() -split '\s+'
 	$p = Get-Process -Id ([int]$id) -ErrorAction SilentlyContinue
-	if ($p -and $p.ProcessName -eq 'SkyrimSE' -and "$($p.StartTime.Ticks)" -eq $began) { return $p }
+	if ($p -and $p.ProcessName -eq $ExeName -and "$($p.StartTime.Ticks)" -eq $began) { return $p }
 	return $null
 }
 function Ask([int]$n, [string]$line) {
@@ -74,17 +95,61 @@ function Set-Key([string]$text, [string]$section, [string]$key, [string]$value) 
 	$lines.Insert($at + 1, "$key=$value")
 	return $lines -join "`r`n"
 }
-function Restore-ModIni {
-	$keep = Join-Path $Root 'SkyrimCoop.ini.keep'
-	if (-not (Test-Path -LiteralPath $keep)) { return }
-	# only over what this script wrote: a file someone else put there since is theirs
-	if (-not (Test-Path -LiteralPath $ini) -or [IO.File]::ReadAllText($ini, $latin).StartsWith($MARK)) { [IO.File]::WriteAllBytes($ini, [IO.File]::ReadAllBytes($keep)) }
-	Remove-Item -LiteralPath $keep -Force
+$keep = Join-Path $Root 'keep'
+$modInGame = Join-Path $plugins 'SkyrimCoop.dll'
+function Hash-Of([string]$p) { if (Test-Path -LiteralPath $p) { return (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash }; return '' }
+# A file is written beside its place and moved over it, so one cut off half-way leaves no half file.
+function Put-File([string]$from, [string]$to) {
+	$new = "$to.games-new"
+	Copy-Item -LiteralPath $from -Destination $new -Force
+	Move-Item -LiteralPath $new -Destination $to -Force
 }
-function Remove-Twin {
-	# a loaded DLL cannot be deleted: it goes with the last game that has it
-	if (Test-Path -LiteralPath $twinInGame) { try { Remove-Item -LiteralPath $twinInGame -Force } catch { return $false } }
-	return $true
+function Keep-File([string]$from, [string]$name) {
+	[void](New-Item -ItemType Directory -Force $keep)
+	Put-File $from (Join-Path $keep $name)
+}
+function Restore-ModIni {
+	$k = Join-Path $keep 'SkyrimCoop.ini'
+	if (-not (Test-Path -LiteralPath $k)) { return }
+	# only over what this script wrote: a file someone else put there since is theirs
+	if (-not (Test-Path -LiteralPath $ini) -or [IO.File]::ReadAllText($ini, $latin).StartsWith($MARK)) { Put-File $k $ini }
+	Remove-Item -LiteralPath $k -Force
+}
+# Everything, once none of our games runs (a DLL in use can't be replaced): what is still not put back, or ''.
+function Restore-All {
+	Restore-ModIni
+	if ((Game-Of 1) -or (Game-Of 2)) { return 'a game of ours still runs' }
+	$left = @()
+	try { if (Test-Path -LiteralPath $twinInGame) { Remove-Item -LiteralPath $twinInGame -Force } } catch { $left += 'SkyrimCoopTwin.dll' }
+	$k = Join-Path $keep 'SkyrimCoop.dll'; $ours = Join-Path $keep 'installed.sha256'
+	if (Test-Path -LiteralPath $k) {
+		try {
+			if ((Hash-Of $modInGame) -in '', $(if (Test-Path -LiteralPath $ours) { [IO.File]::ReadAllText($ours) })) { Put-File $k $modInGame }
+			Remove-Item -LiteralPath $k -Force; Remove-Item -LiteralPath $ours -Force -ErrorAction SilentlyContinue
+		} catch { $left += 'SkyrimCoop.dll' }
+	}
+	return $left -join ', '
+}
+# Begun hidden before the first change: the start script gone, the ini goes back; our games gone too, everything does.
+function Start-Guard {
+	$quote = { param($x) '"' + $x + '"' }
+	$line = "-NoProfile -ExecutionPolicy Bypass -File $(& $quote $PSCommandPath) guard -ParentId $PID -Root $(& $quote $Root) -Game $(& $quote $Game) -ExeName $ExeName -BasePort $BasePort"
+	return (Start-Process powershell -ArgumentList $line -WindowStyle Hidden -PassThru).Id
+}
+# One start, stop or put-back at a time, so a guard never takes away what a new start is putting there.
+$turn = New-Object Threading.Mutex($false, "SkyrimCoopGames-$ExeName")
+function Take-Turn { try { [void]$turn.WaitOne() } catch [Threading.AbandonedMutexException] { } }  # its holder was killed: ours now
+function Run-Guard {
+	$parent = Get-Process -Id $ParentId -ErrorAction SilentlyContinue
+	# the start itself: killed or done
+	if ($parent) { $parent.WaitForExit() }
+	while ($true) {
+		# a game the start was killed over before it wrote it down is still ours: nobody else's has the test plugin in use
+		Take-Turn
+		try { $left = Restore-All } finally { $turn.ReleaseMutex() }
+		if (-not $left) { return }
+		Start-Sleep -Seconds 3
+	}
 }
 function Build-Twin {
 	$source = Join-Path $PSScriptRoot 'twin\twin.cpp'
@@ -101,9 +166,9 @@ function Build-Twin {
 
 function Start-Game([int]$n) {
 	if (Game-Of $n) { Write-Host "game $n runs already"; return 2 }
-	if (Get-Process Fallout4 -ErrorAction SilentlyContinue) { Write-Host 'Fallout 4 is running: not beside it'; return 2 }
-	if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { Write-Host 'Steam is not running: start it (signed in) first'; return 2 }
-	$running = @(Get-Process SkyrimSE -ErrorAction SilentlyContinue)
+	if ($ExeName -eq 'SkyrimSE' -and (Get-Process Fallout4 -ErrorAction SilentlyContinue)) { Write-Host 'Fallout 4 is running: not beside it'; return 2 }
+	if ($ExeName -eq 'SkyrimSE' -and -not (Get-Process steam -ErrorAction SilentlyContinue)) { Write-Host 'Steam is not running: start it (signed in) first'; return 2 }
+	$running = @(Get-Process $ExeName -ErrorAction SilentlyContinue | Where-Object { $_.Threads.Count })  # none: what Windows keeps of one that crashed
 	$ours = @(1, 2 | ForEach-Object { Game-Of $_ } | Where-Object { $_ } | ForEach-Object { $_.Id })
 	$theirs = @($running | Where-Object { $ours -notcontains $_.Id })
 	if ($theirs.Count) { Write-Host "a game is running that this script did not start (process $($theirs[0].Id)): not beside it"; return 2 }
@@ -117,26 +182,35 @@ function Start-Game([int]$n) {
 	# The game's own settings: the user's, with a small window, running on unfocused, no autosaves and no start command.
 	$text = [IO.File]::ReadAllText((Join-Path $userGames 'Skyrim.ini'), $latin) -replace '(?m)^\s*sStartingConsoleCommand\s*=[^\r\n]*\r?\n', ''
 	$text = Set-Key $text 'General' 'bAlwaysActive' '1'
-	$text = Set-Key $text 'Audio' 'bEnableAudio' $(if ($Sound) { '1' } else { '0' })
+	$text = Set-Key $text 'Audio' 'bEnableAudio' $(if ($NoAudio) { '0' } else { '1' })
+	if ($First) { $text = Set-Key $text 'General' 'sStartingConsoleCommand' $First }
 	[IO.File]::WriteAllText((Join-Path $games 'Skyrim.ini'), $text, $latin)
 	$prefs = [IO.File]::ReadAllText((Join-Path $userGames 'SkyrimPrefs.ini'), $latin)
 	foreach ($kv in @('bFull Screen', '0'), @('bBorderless', '0'), @('iSize W', "$Width"), @('iSize H', "$Height"), @('iVSyncPresentInterval', '1'), @('iLocation X', "$(($n - 1) * ($Width + 20))"), @('iLocation Y', '40')) {
 		$prefs = Set-Key $prefs 'Display' $kv[0] $kv[1]
 	}
+	if (-not $Sound) { $prefs = Set-Key $prefs 'AudioMenu' 'fAudioMasterVolume' '0.0000' }
 	foreach ($k in 'bSaveOnPause', 'bSaveOnTravel', 'bSaveOnWait', 'bSaveOnRest') { $prefs = Set-Key $prefs 'MAIN' $k '0' }
 	[IO.File]::WriteAllText((Join-Path $games 'SkyrimPrefs.ini'), $prefs, $latin)
 	foreach ($f in 'Plugins.txt', 'loadorder.txt', 'ContentCatalog.txt') {
 		if (Test-Path -LiteralPath (Join-Path $userLocal $f)) { Copy-Item -LiteralPath (Join-Path $userLocal $f) -Destination (Join-Path $local $f) -Force }
 	}
 
-	$dll = Build-Twin
-	if (-not (Test-Path -LiteralPath $twinInGame)) { Copy-Item -LiteralPath $dll -Destination $twinInGame }
+	$twinDll = Build-Twin
+	if (-not $ours.Count) { $left = Restore-All; if ($left) { Write-Host "left over from an earlier start and not put back: $left"; return 2 } }  # one that was cut off
+	[void](Start-Guard)
+	if ($NoMod) {
+		if ($ours.Count) { Write-Host 'another game of ours has the mod in use'; return 2 }
+		Keep-File $modInGame 'SkyrimCoop.dll'; [IO.File]::WriteAllText((Join-Path $keep 'installed.sha256'), 'none'); Remove-Item -LiteralPath $modInGame -Force
+	} elseif ($Dll) {
+		if ($ours.Count -and (Hash-Of $Dll) -ne (Hash-Of $modInGame)) { Write-Host 'another game of ours has the mod in use: both games run the same one'; return 2 }
+		if (-not $ours.Count) { Keep-File $modInGame 'SkyrimCoop.dll'; [IO.File]::WriteAllText((Join-Path $keep 'installed.sha256'), (Hash-Of $Dll)); Put-File $Dll $modInGame }
+	}
+	if (-not $NoTwin -and -not (Test-Path -LiteralPath $twinInGame)) { Copy-Item -LiteralPath $twinDll -Destination $twinInGame }
 	$twinLog = Join-Path $skse 'SkyrimCoopTwin.log'
 	if (Test-Path -LiteralPath $twinLog) { Remove-Item -LiteralPath $twinLog -Force }
 
-	Restore-ModIni  # one left by a start that was cut off
-	$keep = Join-Path $Root 'SkyrimCoop.ini.keep'
-	[IO.File]::WriteAllBytes($keep, [IO.File]::ReadAllBytes($ini))
+	Keep-File $ini 'SkyrimCoop.ini'
 	$log = Join-Path $skse 'SkyrimCoop.log'
 	$was = @{}
 	$state = 'the game was not started'
@@ -156,7 +230,7 @@ function Start-Game([int]$n) {
 		$told = & powershell -NoProfile -Command "[Environment]::GetFolderPath('MyDocuments'); [Environment]::GetFolderPath('LocalApplicationData')"
 		if ($told[0] -ne (Join-Path $myHome 'Documents') -or $told[1] -ne (Join-Path $myHome 'AppData\Local')) { Write-Host "this PC's folders do not follow USERPROFILE ($($told -join ', ')): not started"; return 2 }
 		$info = New-Object Diagnostics.ProcessStartInfo (Join-Path $Game 'skse64_loader.exe')
-		$info.WorkingDirectory = $Game; $info.UseShellExecute = $false; $info.CreateNoWindow = $true
+		$info.WorkingDirectory = $Game; $info.WindowStyle = 'Hidden'  # through the shell: it takes the environment, not our output pipes, which would stay open as long as the game
 		$began = Get-Date
 		[void][Diagnostics.Process]::Start($info)
 		foreach ($k in $was.Keys) { [Environment]::SetEnvironmentVariable($k, $was[$k]) }
@@ -165,12 +239,16 @@ function Start-Game([int]$n) {
 		while (((Get-Date) - $began).TotalSeconds -lt $WaitSeconds) {
 			Start-Sleep -Milliseconds 500
 			if (-not $p) {
-				$p = Get-Process SkyrimSE -ErrorAction SilentlyContinue | Where-Object { $running.Id -notcontains $_.Id } | Select-Object -First 1
+				$p = Get-Process $ExeName -ErrorAction SilentlyContinue | Where-Object { $running.Id -notcontains $_.Id } | Select-Object -First 1
 				if (-not $p) { continue }
-				[IO.File]::WriteAllText((Join-Path $myHome 'game.txt'), "$($p.Id) $($p.StartTime.Ticks)")
+				[IO.File]::WriteAllText((Join-Path $myHome 'game.txt'), "$($p.Id) $($p.StartTime.Ticks)$(if ($NoMod) { ' nomod' })")
 				$state = 'the game runs; the mod has not read its settings yet'
 			}
 			if ($p.HasExited) { $state = "$state; then the game quit"; break }
+			if ($NoMod) {  # nothing of ours to read: its window, there for 10 s
+				$p.Refresh(); if ($p.MainWindowHandle -eq [IntPtr]::Zero) { $state = 'the game runs, no window yet'; $shown = $null; continue }
+				if (-not $shown) { $shown = Get-Date }; if (((Get-Date) - $shown).TotalSeconds -ge 10) { $state = 'up'; break }; continue
+			}
 			if (-not (Test-Path -LiteralPath $log) -or (Get-Item -LiteralPath $log).LastWriteTime -lt $began) { continue }
 			$text = Read-Shared $log
 			if (-not $read -and $text -match 'dev channel on \(port ([0-9]+)\)') {
@@ -195,15 +273,18 @@ function Stop-Game([int]$n) {
 	$p = Game-Of $n
 	if (-not $p) { Write-Host "game $n does not run"; return 0 }
 	$handle = $p.Handle  # held, so the exit code can be read after
-	$said = Ask $n 'console qqq'
-	if ($p.WaitForExit(60000)) {
+	$asked = Get-Date
+	$said = if ((Read-Shared (Join-Path (Home-Of $n) 'game.txt')) -match 'nomod') { "its window asked to close: $($p.CloseMainWindow())" } else { Ask $n 'console qqq' }
+	if ($p.WaitForExit($QuitSeconds * 1000)) {
 		$crash = @(Get-ChildItem -LiteralPath (Skse-Of $n) -Filter 'crash-*' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $p.StartTime })
-		Write-Host "game $n quit, exit code $($p.ExitCode)$(if ($crash.Count) { ", with a crash log: $($crash[-1].Name)" })"
+		Write-Host "game $n quit in $([Math]::Round(((Get-Date) - $asked).TotalSeconds, 1)) s, exit code $($p.ExitCode)$(if ($crash.Count) { ", with a crash log: $($crash[-1].Name)" })"
 		Remove-Item -LiteralPath (Join-Path (Home-Of $n) 'game.txt') -Force
 		if ($crash.Count) { return 1 }
 		return 0
 	}
-	Write-Host "game $n did not quit in 60 s after qqq ($said): stopped, as this script started it"
+	Write-Host "game $n did not quit in $QuitSeconds s ($said): stopped, as this script started it"
+	# where it hangs, before it is gone
+	& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\stacks.ps1" -Id $p.Id -Out (Join-Path (Home-Of $n) "stacks-$(Get-Date -Format HHmmss).txt") | Write-Host
 	$p.Kill(); [void]$p.WaitForExit(10000)
 	Remove-Item -LiteralPath (Join-Path (Home-Of $n) 'game.txt') -Force
 	return 1
@@ -212,19 +293,21 @@ function Stop-Game([int]$n) {
 [void](New-Item -ItemType Directory -Force $Root)
 $numbers = if ($Which -eq 'all') { 1, 2 } else { @([int]$Which) }
 $code = 0
+if ($Action -in 'start', 'stop', 'restore') { Take-Turn }
+try {
 switch ($Action) {
 	'start' {
-		if (-not (Test-Path -LiteralPath $ini)) { Write-Host "no $ini`: install the mod first"; exit 2 }
+		if (-not (Test-Path -LiteralPath $ini) -and -not (Test-Path -LiteralPath (Join-Path $keep 'SkyrimCoop.ini'))) { Write-Host "no $ini`: install the mod first"; $code = 2; break }
 		foreach ($n in $numbers) { $code = Start-Game $n; if ($code) { break } }
 	}
 	'stop' {
 		foreach ($n in $numbers) { $c = Stop-Game $n; if ($c) { $code = $c } }
-		Restore-ModIni
-		if (-not (Game-Of 1) -and -not (Game-Of 2)) {
-			Start-Sleep -Seconds 1
-			if (-not (Remove-Twin)) { Write-Host "SkyrimCoopTwin.dll could not be taken out of the plugins folder: run stop again"; $code = 1 }
-		}
+		$left = Restore-All
+		for ($i = 0; $i -lt 10 -and $left -and $left -notlike '*still runs'; $i++) { Start-Sleep -Milliseconds 500; $left = Restore-All }
+		if ($left -and $left -notlike '*still runs') { Write-Host "not put back: $left (run: games.ps1 restore)"; $code = 1 }
 	}
+	'restore' { $left = Restore-All; Write-Host $(if ($left) { "not put back: $left" } else { 'everything is as it was' }); if ($left) { $code = 1 } }
+	'guard' { Run-Guard }
 	'status' {
 		foreach ($n in $numbers) { $p = Game-Of $n; Write-Host "game $n`: $(if ($p) { "runs, process $($p.Id), dev channel 127.0.0.1:$(Port-Of $n)" } else { 'does not run' }), files in $(Skse-Of $n)" }
 	}
@@ -233,4 +316,5 @@ switch ($Action) {
 		"`$env:SKYRIMCOOP_DEV_PORT2 = '$(Port-Of 2)'; `$env:SKYRIMCOOP_DEV_TOKEN2 = '$(Join-Path (Skse-Of 2) 'SkyrimCoop_dev.token')'"
 	}
 }
+} finally { if ($Action -in 'start', 'stop', 'restore') { $turn.ReleaseMutex() } }
 exit $code
