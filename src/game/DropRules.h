@@ -718,7 +718,7 @@ namespace DropRules
 		static constexpr auto        CALL_KEEP = std::chrono::seconds(2);         // a call no event took is forgotten after this
 		static constexpr std::size_t MAX_EVENTS = 64;
 		static constexpr std::size_t MAX_CALLS = 64;
-		static constexpr std::size_t MAX_RECENT = 256;    // references named lately, never handed to a later event
+		static constexpr std::size_t MAX_RECENT = 256;    // references named lately and still there, never handed to a later event
 		static constexpr float       SEARCH_RADIUS = 1024.0f;  // units around our player (an item rolls down stairs)
 
 		struct Event
@@ -845,7 +845,7 @@ namespace DropRules
 			return best;
 		}
 
-		// A reference named (by the search too): never handed to another event.
+		// A reference named (by the search too): never handed to another event while it exists (ForgetGone).
 		void Gave(std::uint32_t a_ref)
 		{
 			if (a_ref == 0 || recent.contains(a_ref)) {
@@ -857,6 +857,22 @@ namespace DropRules
 			}
 			recentOrder.push_back(a_ref);
 			recent.insert(a_ref);
+		}
+
+		// A reference named and gone from the world since: the game gives its run-time ID to the next thing it makes, so a
+		// call or a search that finds the ID again found a new item. a_exists(ref): whether this game still has it. Called
+		// before the calls are taken in, on every tick, so an ID is seen free between its two lives.
+		template <class Exists>
+		void ForgetGone(Exists&& a_exists)
+		{
+			for (auto it = recentOrder.begin(); it != recentOrder.end();) {
+				if (a_exists(*it)) {
+					++it;
+					continue;
+				}
+				recent.erase(*it);
+				it = recentOrder.erase(it);
+			}
 		}
 
 		[[nodiscard]] std::size_t   Waiting() const { return events.size(); }
