@@ -91,14 +91,15 @@ tools\tla\tracecheck-selftest.ps1                 # its own tests, run by tla.ym
 
 `samples/jump_placed.txt` is a real recording of the jump fault. The check rejects it at 04.580, the first sample where
 the copy is lifted with its controller on the ground. The engine's own fall and landing before that are allowed. The other
-sequences in the selftest are made up, but for two more recordings, each a sample a frame from `expect rules`:
-`samples/jump_placed_frames.txt` (the jump fault again, rejected at 02.575) and `samples/swim.txt` (a steady swim,
-allowed).
+sequences in the selftest are made up, but for three more recordings, each a sample a frame from `expect rules`:
+`samples/jump_placed_frames.txt` (the jump fault again, rejected at 02.575), `samples/swim.txt` (a steady swim, allowed)
+and `samples/swim_in_out.txt` (a walk into the water and a swim, allowed; the climb out rejected at 09.613, where the copy
+stands at the water's edge and is still placed).
 
 Limits:
 
 - It judges only the fields in the recording, and names the rules it could not judge. `samples/jump_placed.txt` has no swimming, sit or
-  mounted fields. The start and end of a swim, and any seat or saddle, have not been recorded in a game yet.
+  mounted fields. No seat or saddle has been recorded in a game yet.
 - Between two samples it asks only whether the table's steps can get there in time. Something shorter than the gap between
   samples can be missed. A state passed through is not asked to have been seen, so air to jump in one gap is allowed (by
   way of the ground).
@@ -158,6 +159,8 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 | Body_OldRejoin | violates NotAskedInAir (made again in the saddle, asked as it falls) | 8 steps |
 | Body_OldCell | violates RideEndsByGettingOff (the ridden horse moved by the engine's move) | 6 steps |
 | Body_OldSeat | violates LeftSeatIsFree (the sit state written by hand) | 5 steps |
+| Body_OldWant | violates WantingEnds (a seat wanted, its action never played) | 8 steps |
+| Body_OldQuickRide | violates StepsAreTheTables (put in the saddle at once) | 4 steps |
 | QuestReset_Calm | pass | 7,410 |
 | QuestReset_NoBarrier | violates BookIsOfOneWorld (before the barrier) | 6 steps |
 | QuestReset_TwoLoads | violates ReportsTakenAtRest (F11) | 17 steps |

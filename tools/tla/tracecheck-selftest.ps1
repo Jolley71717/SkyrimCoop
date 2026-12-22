@@ -7,6 +7,7 @@ $check = Join-Path $PSScriptRoot 'tracecheck.ps1'
 $specs = Join-Path $PSScriptRoot '../../specs/tla'
 $recorded = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/jump_placed.txt')).ProviderPath)
 $swim = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/swim.txt')).ProviderPath)
+$inOut = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/swim_in_out.txt')).ProviderPath)
 $frames = [IO.File]::ReadAllLines((Resolve-Path (Join-Path $specs 'samples/jump_placed_frames.txt')).ProviderPath)
 $table = [IO.File]::ReadAllText((Resolve-Path (Join-Path $specs 'BodyTable.tla')).ProviderPath)
 $shell = (Get-Process -Id $PID).Path
@@ -42,6 +43,10 @@ try {
 
 	Test-Trace 'the jump fault sampled each frame: rejected where the lift begins' $frames 1 '^TRACE: REJECT first=02\.575 known=02\.641 line=\d+ what=placed on land$'
 	Test-Trace 'a recorded swim: allowed, every rule judged' $swim 0 '^TRACE: ALLOWED samples=\d+ .*notJudged=none$'
+	$wayIn = @($inOut | Where-Object { $_ -match '^#' -or [string]::CompareOrdinal($_, '09.60') -lt 0 })
+	Test-Trace 'a recorded walk into the water and its swim: allowed' $wayIn 0 '^TRACE: ALLOWED samples=\d+ .*notJudged=none$'
+	Test-Trace 'the same, its swimming bit seconds late (edited)' ($wayIn -replace '^(0[678]\..*)swimming=1', '$1swimming=0') 1 'first=06\.563 .*what=swim state alone$'
+	Test-Trace 'its way out: rejected where it stands and is placed still' $inOut 1 'first=09\.613 .*what=placed on land$'
 	Test-Trace 'the same with its swimming bit off (edited)' ($swim -replace 'swimming=1', 'swimming=0') 1 'what=swim state alone$'
 	Test-Trace 'the same with its controller on the ground (edited)' ($swim -replace 'charState=5', 'charState=0' -replace 'driver=placed', 'driver=engine') 1 'what=swim bit alone$'
 
