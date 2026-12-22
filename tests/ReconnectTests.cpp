@@ -234,6 +234,13 @@ TEST("reconnect: let in and out again within seconds, three times in a row, it s
 	CHECK(stayed.Welcomed(7, at + 60s));
 	CHECK(stayed.Ended(End::kLost, true, at + 61s));
 
+	// One short stay counts once: the tries after it, quick as they fail, are not more of them.
+	auto once = Lost();
+	CHECK(once.Welcomed(7, START + 5s));
+	for (int i = 0; i < 2 * MOST_QUICK; ++i) {
+		CHECK(once.Ended(End::kLost, true, START + 6s + i * 1s));
+	}
+
 	// Tries no answer comes to are not that: each failed before anyone was let in.
 	auto tries = Lost();
 	for (int i = 0; i < 2 * MOST_QUICK; ++i) {
