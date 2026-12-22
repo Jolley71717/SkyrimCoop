@@ -166,6 +166,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 | `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
 | `owncure` | anywhere (it jumps to Riverwood's inn); load the save again after | a friend is cured of vampirism: our vampire stays one, and their own quest for a cure stays where it was |
+| `seranagift` | a new character, or a save where Serana's quest never ran; load it again after | a friend who becomes a vampire makes nobody else one |
 | `curse` | anywhere, a save in which Dawnguard has not begun; load it again after | a friend lets Serana trap a part of their soul: her scene and its stage here put no curse on our player |
 | `story` | a new character by `coc` from the main menu, the game quit after it | a character still in Helgen gets none of the session's quests; out of it, their story is brought through the four the session has finished to the one it is at |
 | `story-start` | the same, another game | the same for a character that never played Helgen (another start) |

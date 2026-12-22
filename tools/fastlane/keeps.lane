@@ -1,13 +1,13 @@
 # What a friend's stage would take from our player, or make of them, it does not (docs/DESIGN.md, "What a friend's stage
 # never takes"): a friend next to us pays 2000 gold for an Elder Scroll (DLC1VQElder 25), hands in thirty red nirnroots
-# (NN01 200), loses their dragon souls (MQ104 90) and takes Serana's gift (DLC1VQ04 110). Her curse is curse.lane's. Then a stage of our own takes
-# its gold, and a container a script puts everything our player carries in is theirs alone from then on.
+# (NN01 200) and loses their dragon souls (MQ104 90). Serana's gift is seranagift.lane's, her curse curse.lane's. Then a
+# stage of our own takes its gold, and a container a script puts everything our player carries in is theirs alone from then on.
 # About two minutes.
 #   tools\fastlane\fastlane.ps1 keeps
 # Load a save before it in which none of these quests ran (a new character will do), and load it again afterwards: do not
 # save. With Dawnguard third in the load order (its forms begin with 02), as it always is.
 # Not in the lane: what a quest gave and may take back, and the co-save (unit tests, KeepTests.cpp).
-title a stage a friend sets takes no gold, no gear and no souls of ours, and makes nobody else a vampire
+title a stage a friend sets takes no gold, no gear and no souls of ours
 
 step setup
 need game
@@ -35,12 +35,11 @@ expect reply 'count=30' -- the thirty nirnroots
 
 step friend
 need game
-bot ben --cell $CELL --worldspace $WS --x $X --y $Y --z $Z --quest-stage 2005DA9:25:4 --quest-stage C9BA0:200:8 --quest-stage 2610C:90:12 --quest-stage 200284F:110:20  --seconds 75 -- a friend beside us sets the four
+bot ben --cell $CELL --worldspace $WS --x $X --y $Y --z $Z --quest-stage 2005DA9:25:4 --quest-stage C9BA0:200:8 --quest-stage 2610C:90:12 --seconds 60 -- a friend beside us sets the three
 wait until bot:ben 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 wait until game 'Quests: made DLC1VQElder stage 25 here' 30
 wait until game 'Quests: made NN01 stage 200 here' 30
 wait until game 'Quests: made MQ104 stage 90 here' 30
-wait until game 'Quests: made DLC1VQ04 stage 110 here' 40
 wait 10
 dev drops count F
 expect reply 'count=$GOLD' -- every coin is still ours (engine inventory)
@@ -48,7 +47,7 @@ dev drops count B701A
 expect reply 'count=30' -- and every nirnroot
 dev keeps
 expect reply 'race=$RACE souls=5 ' -- the souls and the race are as they were (engine state)
-expect reply 'items=2 all=0 races=0 values=1 .*calls=1 ' -- each was asked for, once, and refused
+expect reply 'items=2 all=0 races=0 values=1 ' -- each was asked for, once, and refused
 expect exit bot:ben 0
 
 step own
