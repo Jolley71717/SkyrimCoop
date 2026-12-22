@@ -164,14 +164,14 @@ namespace FaceHook
 			return;
 		}
 		const auto player = RE::PlayerCharacter::GetSingleton();
-		const auto masks = player ? player->GetTintList() : nullptr;
-		if (!masks) {
+		if (!player) {
 			return;
 		}
+		auto& runtime = player->GetPlayerRuntimeData();
 		for (const auto& face : Face::FacesShown(player)) {
 			const auto rendered = face.texture ? face.texture->rendererTexture : nullptr;
 			if (rendered && !rendered->texture) {  // a view of the canvas, no texture of its own (+100DD60)
-				Compose(*masks, nullptr);
+				Compose(*FaceRules::DrawnTints(&runtime.tintMasks, runtime.overlayTintMasks), nullptr);
 				++canvasGivenBack;
 				return;
 			}
