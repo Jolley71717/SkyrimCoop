@@ -101,6 +101,9 @@ public class FakeSkyrimGame
 		}
 	}
 
+	public string life = "0";    // our player's life state
+	bool   reused;        // FF000801 is a base form now
+
 	static string F(double v) { return v.ToString("0.0", CultureInfo.InvariantCulture); }
 
 	string StandIn()
@@ -151,6 +154,7 @@ public class FakeSkyrimGame
 			return "error: usage: log [path | flush]";
 		case "fake":
 			if (w.Length == 4 && w[1] == "set") { standIn[w[2]] = w[3]; return "set"; }
+			if (w.Length == 3 && w[1] == "reused") { reused = w[2] == "on"; return "reused " + w[2]; }
 			if (w.Length == 3 && w[1] == "body") { body = w[2] == "off" ? null : w[2].Split(';'); played = null; standIn.Remove("gone"); return "body"; }
 			if (w.Length == 3 && w[1] == "pace") { pace = int.Parse(w[2]); return "pace " + pace; }
 			if (w.Length == 3 && w[1] == "walker") { walkers = int.Parse(w[2]); return "walker"; }
@@ -166,7 +170,8 @@ public class FakeSkyrimGame
 		case "describe":
 			if (w.Length < 2) { return "error: usage"; }
 			var what = c.Substring(9).Trim().ToLowerInvariant();
-			if (what == "player" || what == "14" || what == "00000014") { return "what=player found=1 id=00000014 3d=1 x=1000.0 y=2000.0 z=-50.0 charState=0 driver=engine"; }
+			if (what == "player" || what == "14" || what == "00000014") { return "what=player found=1 id=00000014 3d=1 x=1000.0 y=2000.0 z=-50.0 charState=0 driver=engine life=" + life; }
+			if (what == "ff000801" && reused) { return "what=base found=1 id=FF000801 face=58E81D07 charState=0"; }
 			if (what == "standin" || what == "standin 2" || what == "ff000801") { return StandIn(); }
 			if (what == "name:horse" || what == "1abcd" || what == "0001abcd") { return "what=name found=1 id=0001ABCD 3d=1 rider=none mounted=0"; }
 			return "what=" + what + " found=0";
@@ -262,6 +267,20 @@ wait until server 'server: player [0-9]+ left' 10
 "@
 	Test-Case 'no game: the bot and server checks pass, the game lines SKIP: PARTIAL, exit 3' @($basic) 3 @('FASTLANE: PARTIAL', 'PASS.*the bot is welcomed', 'PASS.*the server took it', 'SKIP', 'no game', 'PASS.*the bot ended well') @('  FAIL  ') $nothing
 	Test-Case '-NoGame with a game up: the same, asked for: exit 0' @($basic, '-NoGame') 0 @('FASTLANE: PARTIAL', 'PASS.*the bot is welcomed', 'SKIP', 'not looked for') @('  FAIL  ')
+
+	# A bot's getup with nothing to get up from is its exit code 6, so a lane can't pass on it; out of a knock and a seat it is 0.
+	$getup = Write-Lane 'getup' @"
+title a get-up that did nothing is said
+step nothing
+bot idle --seconds 3 --do 1:getup
+wait until bot:idle 'error: getup refused' 15 -- the bot says so
+expect exit bot:idle 0 -- and does not end well
+step both
+bot held --seconds 4 --do 1:sit:1341E:1338C;1.5:knock:push;2:getup
+wait until bot:held 'do getup' 15
+expect exit bot:held 0 -- up from both
+"@
+	Test-Case 'a getup with nothing to get up from: exit code 6, a FAIL; from a seat and a knock: 0' @($getup, '-NoGame') 1 @('PASS +the bot says so', 'FAIL +and does not end well: .*6', 'PASS +up from both')
 
 	# The faked game: joined to the lane's server, its hash taken for the bot; engine, smooth, aim and press pass.
 	$pass = Write-Lane 'pass' @"
@@ -510,6 +529,33 @@ expect engine `$NOPE 3d == 1 -- uses it
 "@
 	Test-Case 'a set that finds nothing: FAIL, exit 1, the rest of the step not run' @($missing) 1 @('FAIL.*no one by that name', 'a value could not be read') @('PASS.*uses it')
 
+	# An id given out again after a load is not the stand-in the lane named, whatever the new thing's fields say.
+	$reused = Write-Lane 'reused' @"
+title an id that is another thing now is never judged
+step one
+need game
+dev 'fake set charState 0'
+dev 'fake set handle 00100801'
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine `$COPY charState == 0 -- the stand-in itself
+dev 'fake reused on'
+expect engine `$COPY charState == 0 -- a base form now
+dev 'fake reused off'
+expect engine `$COPY charState == 0 -- itself again
+dev 'fake set handle 00200801'
+expect engine `$COPY charState == 0 -- another reference now
+expect smooth `$COPY 5 1 -- smooth of another
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine `$COPY charState == 0 -- named anew
+"@
+	Test-Case 'an id given out again: a FAIL that says so, though the value fits; named anew it is judged' @($reused) 1 @('PASS +the stand-in itself', 'FAIL +a base form now: error: FF000801 is another thing now \(a base form\)',
+		'PASS +itself again', 'FAIL +another reference now: error: FF000801 is another thing now \(another reference\)', 'FAIL +smooth of another: .*another thing', 'PASS +named anew')
+
+	# Our player down from the lane before: nothing is judged, and it says why.
+	if (-not $ReadOnly) { $game.life = '7' }
+	Test-Case 'our player down at the start: not run, exit 2' @($pass) 2 @('our player is not up \(life state 7\)') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { $game.life = '0' }
+
 	# expect rules: samples of the faked stand-in judged by the Body spec's table.
 	$whole = 'charState=0,wantState=11,inJumpState=0,swimming=0,sit=0,mounted=0,driver=engine,stepBy=ours,placedAge=none'
 	$rulesPass = Write-Lane 'rules-pass' @"
@@ -623,6 +669,25 @@ expect samples all charState == 0 -- the step before's samples
 	Test-Case 'expect samples: all, some and last hold or FAIL with the first sample that is not; nothing to look at is a FAIL' @($samples) 1 @('FAIL +before any rules: no expect rules in this step',
 		'PASS +all stand: [0-9]+ of [0-9]+ samples', 'PASS +some far off: .*first 00\.[0-9]+ pathOff=90\.5', 'PASS +back at the last: .*pathOff=2\.0', 'FAIL +never far off: [0-9]+ are not, the first 00\.[4-5][0-9]+ pathOff=90\.5',
 		'FAIL +never that far: none of', 'FAIL +far at the last: the last is .*pathOff=2\.0', 'FAIL +a field that is none: only 0 of', 'FAIL +the step before''s samples: no expect rules in this step')
+
+	# swim.lane's own line for a body drawn upright again, on what its recordings say of bodyRise: 88 at their end, 28 to 33
+	# in the middle of the swim. One that ends there is a FAIL.
+	$upright = (Select-String -Path (Join-Path $PSScriptRoot 'swim.lane') -Pattern '^expect samples last bodyRise .*drawn upright again').Line
+	$drawn = Write-Lane 'drawn-upright' @"
+title a body drawn upright again, and one still lying
+step out
+need game
+dev 'fake pace 15'
+dev 'fake body 0:$whole,bodyRise=83;300:bodyRise=28;700:bodyRise=88'
+expect rules FF000801 body 1
+$upright
+step lying
+need game
+dev 'fake body 0:$whole,bodyRise=83;300:bodyRise=33;700:bodyRise=28'
+expect rules FF000801 body 1
+$upright
+"@
+	Test-Case 'swim.lane''s drawn upright again: PASS at 88 degrees, FAIL on a recording that ends lying at 28' @($drawn) 1 @('PASS +drawn upright again.*bodyRise=88', 'FAIL +drawn upright again.*the last is .*bodyRise=28')
 
 	Test-Case 'expect rules with no game: SKIP, nothing checked, exit 2' @($rulesPass) 2 @('SKIP', 'NOTHING CHECKED') @('  FAIL  ', '  PASS  ') $nothing
 

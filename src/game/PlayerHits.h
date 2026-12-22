@@ -17,6 +17,9 @@
 // stand-in is), the next tick sends it to that friend's game numbered (kPlayerHits), and that game puts it on its player
 // (Heard), its copy of the NPC the caster, through the same AddTarget, which the hook lets through (Applying). The same
 // kind from a copy on our player is refused (RefusesFromCopy): its runner sends it.
+//
+// Our own player's healing spell on a friend (Healing Hands, Heal Other) is of that kind too: sent the same way, its attacker
+// none, and put on the friend by our stand-in there.
 namespace PlayerHits
 {
 	using SendFn = std::function<void(std::vector<std::uint8_t>, bool)>;
@@ -32,7 +35,7 @@ namespace PlayerHits
 	void Heard(const Protocol::PlayerHits& a_msg);
 	void Clear();
 
-	// For the effect hook (any thread): an effect a_caster puts on a friend's stand-in. True: it is that friend's game's to
+	// For the effect hook (any thread): an effect a_caster (an NPC, or our player) puts on a friend's stand-in. True: it is that friend's game's to
 	// take (noted, to be sent); the hook refuses it on the stand-in either way.
 	bool NoteOnStandIn(RE::Actor* a_caster, RE::Actor* a_standIn, const RE::MagicTarget::AddTargetData& a_data);
 	// For the effect hook (any thread): whether an effect a_caster puts on our player is refused, its runner's game sending

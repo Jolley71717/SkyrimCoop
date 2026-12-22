@@ -1,26 +1,15 @@
 #include "game/MoveActions.h"
 
-#ifdef GetObject
-#	undef GetObject
-#endif
+#include "game/EngineAction.h"
 
 namespace MoveActions
 {
 	namespace
 	{
-		// A default action tried on an actor as the engine tries its own: +6DFBC0 (ID 38949), TESActionData::Process.
+		// A default action tried on an actor as the engine tries its own.
 		bool Try(RE::Actor* a_actor, RE::DEFAULT_OBJECT a_which)
 		{
-			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
-			const auto action = objects ? objects->GetObject<RE::BGSAction>(a_which) : nullptr;
-			const std::unique_ptr<RE::TESActionData> data{ action ? RE::TESActionData::Create() : nullptr };
-			if (!data) {
-				return false;
-			}
-			data->source.reset(a_actor);
-			data->action = action;
-			data->priority = RE::ActionInput::Priority::kTry;
-			return data->Process();
+			return EngineAction::Do(a_actor, a_which, RE::ActionInput::Priority::kTry);
 		}
 	}
 

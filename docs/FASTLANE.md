@@ -88,13 +88,17 @@ When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it st
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
-it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
+it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`. With several friends in, `describe standin` is an error: name the
+player (`describe standin 3`). A load takes every such reference away and gives its id to something else, so the runner
+keeps which thing an id was (its `handle`) and a check on one that is another thing now is a FAIL that says so. A lane does
+not start while our player is down or dead: they would bleed out, and the game load a save, in the middle of it.
 
 `describe`'s fields for `expect engine` (src/DevCommands.cpp, the engine's own state, read on the main thread):
 
 | Field | What |
 |---|---|
 | `id` `3d` | its form id; its 3D loaded (1 or 0) |
+| `handle` | the reference's handle: another one is another reference, whatever its id |
 | `x` `y` `z` `rz` | its reference's place, angle z in degrees |
 | `3dx` `3dy` `3dz` | where its 3D is drawn |
 | `heading` | angle z in degrees, rounded |
@@ -107,10 +111,19 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `swimTaken` `swimRefused` | a friend's stand-in only: swim starts and stops asked of the engine, and those it did not perform (its animations were not told) |
 | `bodyRise` | how upright its body is drawn, pelvis to head: about 85 to 90 degrees standing, far less when it swims forward. The game poses only bodies it draws: `dev 'lookat <ref> aim'` first |
 | `pathOff` `pathUp` | how far it is from where its path has it, across the ground and up; put back on it at 128 across. `none` when the engine is not moving it for us |
+| `zSteps` | a stand-in's height through its last update: as that found it / as our part left it / after the engine's |
+| `ccZ` `ccVelZ` | where its character controller has it in height, and how fast that goes up |
 | `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
+| `life` | its life state (0 alive, 2 dead, 7 essential down, 8 bleeding out) |
+| `staggered` `staggerMag` `staggerDir` | the staggered bit the engine's stagger sets; the graph's size and way of it |
+| `knock` `ragdoll` `headUp` | its knock state (0 on its feet, 6 getting up); in the engine's ragdoll; how far its head is above its place, in units |
+| `paralysis` `paralyzed` | its Paralysis value; the engine's own bit for it |
+| `essential` | the actor's essential bit, as the engine worked it out last |
+| `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
 | `health` `healthMax` `dead` `combat` `target` | as named |
+| `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
 ## The lanes
 
@@ -128,10 +141,24 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
+| `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
+| `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
+| `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
+| `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
+| `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
+
+The bot's flags for `heal` and `weather`: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
+first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, when it is the clock's owner: in the
+session before the game; and it takes a friend's weather magic as the owner's game does), `--ask-weather
+SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
-claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1` (its points are offsets from where the player
-stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
+claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1`
+(its points are offsets from where the player stood), `--face DEGREES` (it keeps that heading whichever way it goes, so
+going sideways is a strafe) and `--do SECONDS:VERB[:WORD...];...` (any lines of a script, bot/Script.h: `act` a graph
+event, `react` a hit reaction on an NPC, `knock`, `down`, `help`...). `getup` ends the sit and the knock the bot is in;
+in neither it is refused, and the bot's exit code is 6, so end with `expect exit bot:<name> 0`.
+
 
 ## `expect rules`: a body's states against a table
 
@@ -178,8 +205,8 @@ did nothing the table forbids, not that it did the thing.
 - The bot sends no NPC states, so it cannot move a horse: `ride` checks that the stand-in stays on its horse while the
   friend rides, not that the horse goes with it.
 - A swimmer's stand-in is placed by us each frame by design (`Water::SwimPlaced`), so `swim` expects `driver=placed`.
-- `swim`'s last step, in-and-out, fails today, and for a real fault: at the water's edge the copy decides by its own depth
-  against one line (0.70 of it under), so it stops while its friend still swims, or starts again for a frame.
+- `expect rules` judges its samples once it has them all, some 3 ms each on a busy PC (7 s for 40 s of samples), while the bot
+  goes on. What is to hold at the end is `expect samples last`, not an `expect engine` after it: the friend may have left.
 - The dev channel closes a connection quiet for 15 s, so the runner opens one idle for 10 s again before a command. A
   command that got no answer is not sent again: it may have run. Its line reads the error, and the next one gets a new
   connection.

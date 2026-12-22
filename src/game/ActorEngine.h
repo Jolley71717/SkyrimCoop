@@ -47,10 +47,15 @@ namespace ActorEngine
 		std::uint64_t pathTick = 0;
 		float         pathOff = 0.0f;
 		float         pathUp = 0.0f;
+		// Its height through a stand-in's last update (NoteHeight): as that found it, as our part left it, after the engine's.
+		std::uint64_t         heightTick = 0;
+		std::array<float, 3>  heights{};
 	};
 
 	// We put this actor somewhere ourselves (SetPosition): any thread.
 	void NotePlaced(const RE::Actor* a_actor);
+	// Its height now, at a moment of its update (0 to 2, Driven::heights): which of them moves it.
+	void NoteHeight(const RE::Actor* a_actor, std::size_t a_moment);
 	[[nodiscard]] Driven DrivenOf(const RE::Actor* a_actor);
 
 	// Developer channel: "moveEngine=on engSteps=.. engSnaps=.. engLastSnap=.. engWorst=.. engLandings=.." (words of `standins`).

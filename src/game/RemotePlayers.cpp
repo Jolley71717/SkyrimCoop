@@ -12,6 +12,7 @@
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
 #include "game/Gait.h"
+#include "game/EngineDelete.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
 #include "game/Gear.h"
@@ -1398,7 +1399,7 @@ namespace RemotePlayers
 
 		// Whether an effect may take hold on a_this (PeaceRules::JudgeMagic): a stand-in's on anyone else is refused (its
 		// friend's game deals it), and so is anyone's on a stand-in (a spell, a shout, a trap's, a hazard's, our player's
-		// heal: its friend is not here, and their own game gives them what lands on them); a stand-in's own on itself, of
+		// heal: its friend is not here; what is meant for them goes to their game, PlayerHits); a stand-in's own on itself, of
 		// a kind MagicKept keeps, holds. Counted on its stand-in. On whatever thread the game adds effects; the lock is
 		// taken only when one of the two is a stand-in or on its way out (watchedIds, read with no lock).
 		bool LetMagic(RE::MagicTarget* a_this, const RE::MagicTarget::AddTargetData& a_data)
@@ -1441,9 +1442,9 @@ namespace RemotePlayers
 			} else if (caster && target && Effects::Forwards(caster, target, a_data, archetype)) {
 				return false;
 			}
-			// One pipe for what NPCs do to players (PlayerHitRules): a copy's target-actor effect on our player is its runner's to
-			// send, and an NPC of ours's on a friend's stand-in is sent to that friend's game (it is refused here below, as every
-			// effect on a stand-in is).
+			// One pipe for a target-actor effect on a player (PlayerHitRules): a copy's or a stand-in's on our player is its own
+			// game's to send, and an NPC of ours's, or our player's own that helps (Healing Hands), on a friend's stand-in is sent
+			// to that friend's game (it is refused here below, as every effect on a stand-in is).
 			if (caster && target && !onItself) {
 				if (target->IsPlayerRef() && PlayerHits::RefusesFromCopy(caster, a_data)) {
 					return false;
@@ -1791,6 +1792,7 @@ namespace RemotePlayers
 			Gait::Doing doing;
 			if (sample) {
 				const auto& to = sample->state;
+				ActorEngine::NoteHeight(a_this, 0);
 				doing = DoingOf(a_this, to, seated, actedAt);
 				// On its feet and in the air the engine's own movement step carries it there (ActorEngine.h). In water it is
 				// placed, as it is whenever the engine can't. Seated, the engine's furniture or saddle has it: neither.
@@ -1804,6 +1806,7 @@ namespace RemotePlayers
 					ActorEngine::NotePlaced(a_this);
 					a_this->SetHeading(to.heading);
 				}
+				ActorEngine::NoteHeight(a_this, 1);
 				{
 					std::scoped_lock l{ lock };
 					if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
@@ -1850,6 +1853,9 @@ namespace RemotePlayers
 					}
 				}
 				a_this->UpdateNoAI(a_delta);
+			}
+			if (sample) {
+				ActorEngine::NoteHeight(a_this, 2);
 			}
 			// Weapons and spells pass through it, after whatever its update did (StandInPeace.h).
 			StandInPeace::AfterUpdate(a_this);
@@ -2129,7 +2135,7 @@ namespace RemotePlayers
 				case Retire::Step::kDelete:
 					PutPresetBack(actor.get());
 					a_grave.copy = nullptr;  // its 3D is gone: the copy may hold another face now
-					actor->SetDelete(true);
+					EngineDelete::Delete(actor.get());
 					a_grave.deleted = true;
 					logs::info("Players: stand-in {:08X} marked for deletion, {} ms and {} ticks after it was disabled", a_grave.id,
 						std::chrono::duration_cast<std::chrono::milliseconds>(*facts.sinceDisabled).count(), facts.ticksSinceDisabled);
@@ -2245,16 +2251,20 @@ namespace RemotePlayers
 			return std::hypot(a_a.x - a_b.x, a_a.y - a_b.y, a_a.z - a_b.z);
 		}
 
-		// What makes a stand-in deal nothing and never fall: its weapons' damage nothing (kAttackDamageMult; its spells'
-		// effects are refused by the magic target hooks), essential, its health, magicka and stamina kept full (KeepFull:
-		// its friend's game is the one that is hurt, tires and runs out of magicka; a stand-in that did would stop
+		// What makes a stand-in deal nothing: its weapons' damage nothing (kAttackDamageMult; its spells' effects are refused
+		// by the magic target hooks). What keeps it up is KeepFull and the health damage hook: its health, magicka and stamina
+		// kept full (its friend's game is the one that is hurt, tires and runs out of magicka; a stand-in that did would stop
 		// casting or power attacking while its friend goes on).
+		// Not an essential flag on the actor: the engine works that one out again from its base and its quest alias each
+		// process update and at the start of a kill (+673F30; SE +5D0E30), so one set here is gone before anything asks. Only
+		// its base's flag would hold, on a game form others share, and all it could change is a kill that takes no health into
+		// a bleedout: either way it fell here, and another is placed (StandInRules::FallOf). The console's kill was seen to do
+		// nothing to a stand-in.
 		void Neutralise(RE::Actor* a_actor)
 		{
 			if (const auto values = a_actor->AsActorValueOwner()) {
 				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 0.0f);
 			}
-			a_actor->GetActorRuntimeData().boolFlags.set(RE::Actor::BOOL_FLAGS::kEssential);
 		}
 
 		void KeepFull(RE::Actor* a_actor)

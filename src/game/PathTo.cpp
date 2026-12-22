@@ -1,5 +1,6 @@
 #include "game/PathTo.h"
 
+#include "game/EngineDelete.h"
 #include "game/PathPlan.h"
 #include "net/Session.h"
 
@@ -231,7 +232,7 @@ namespace PathTo
 		{
 			if (const auto marker = a_walk.marker.get()) {
 				marker->Disable();
-				marker->SetDelete(true);
+				EngineDelete::Delete(marker.get());
 			}
 			a_walk.marker.reset();
 		}

@@ -1,14 +1,17 @@
 #include "game/Reactions.h"
 
 #include "game/Allies.h"
+#include "game/EngineAction.h"
 #include "game/Furniture.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
 #include "game/ReactionRules.h"
+#include "net/FormsCommand.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <format>
 #include <mutex>
 
@@ -45,6 +48,13 @@ namespace Reactions
 		std::uint64_t notHere = 0;       // run by us, but not loaded
 		std::uint64_t busy = 0;          // dead, in a kill move, or in furniture the engine plays
 		std::array<bool, KINDS> toldPlayed{};
+
+		// The engine's stagger done here (Show). Any thread.
+		std::atomic<std::uint64_t> byName{ 0 };    // reactions that are none of those: played by their event's name
+		std::atomic<std::uint64_t> staggers{ 0 };
+		std::atomic<std::uint64_t> staggersAlready{ 0 };
+		std::atomic<std::uint64_t> staggersCannot{ 0 };
+		std::atomic<std::uint64_t> staggersTurnedAway{ 0 };
 
 		std::size_t Index(Kind a_kind) { return static_cast<std::size_t>(a_kind); }
 
@@ -115,6 +125,93 @@ namespace Reactions
 			       state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal || fly == FS::kTakeOff || fly == FS::kCruising || fly == FS::kHovering ||
 			       fly == FS::kLanding || fly == FS::kAction;
 		}
+
+		void SetStagger(RE::Actor* a_actor, const Protocol::Stagger& a_stagger)
+		{
+			const auto values = ReactionRules::Unpack(a_stagger);
+			// engine-direct: the engine's stagger writes these two itself just before its action, +69FC00
+			a_actor->SetGraphVariableFloat(MagnitudeName(), values.magnitude);
+			// engine-direct: as the line above, +69FC00
+			a_actor->SetGraphVariableFloat(DirectionName(), values.direction);
+		}
+
+		// The engine's stagger (+69FC00, ID 37710; SE +5FA1B0, 36700) step by step: its checks, the size and way on the graph,
+		// the default action ActionStaggerStart tried, and once that took the actor marked staggered, for as long as the
+		// engine's own timer says (or until its graph's stagger ends). Not that function itself: it works the size out again
+		// with the perks of the one who strikes and the one struck, and the way from where the striker stands; here both are
+		// known, as they were where the stagger happened.
+		// True: staggered, or staggering already (nothing to try again).
+		bool EngineStagger(RE::Actor* a_actor, const std::optional<Protocol::Stagger>& a_stagger)
+		{
+			const auto state = a_actor->AsActorState();
+			auto&      runtime = a_actor->GetActorRuntimeData();
+			if (!state) {
+				return false;
+			}
+			switch (ReactionRules::StaggerOf({ .has3D = a_actor->Is3DLoaded(),
+				.hasProcess = runtime.currentProcess != nullptr,
+				.staggered = state->IsStaggered(),
+				.paralyzed = runtime.boolBits.all(RE::Actor::BOOL_BITS::kParalyzed),
+				.dead = a_actor->IsDead(),
+				.life = std::to_underlying(state->GetLifeState()),
+				.knock = std::to_underlying(state->GetKnockState()) })) {
+			case ReactionRules::StaggerDo::kAlready:
+				++staggersAlready;
+				return true;
+			case ReactionRules::StaggerDo::kCannot:
+				++staggersCannot;
+				return false;
+			case ReactionRules::StaggerDo::kStagger:
+				break;
+			}
+			if (a_stagger) {
+				SetStagger(a_actor, *a_stagger);
+			}
+			if (!EngineAction::Do(a_actor, RE::DEFAULT_OBJECT::kActionStaggerStart, RE::ActionInput::Priority::kTry)) {
+				++staggersTurnedAway;
+				return false;
+			}
+			// engine-direct: the engine has no setter for it, its stagger sets the bit in place once the action took, +69FC00
+			state->actorState2.staggered = 1;
+			// How long the bit may stay at most: the process clears it when this runs out.
+			using timer_t = void(RE::AIProcess*);
+			static REL::Relocation<timer_t> startTimer{ REL::RelocationID(38977, 40040) };  // +7286F0; SE +682220
+			startTimer(runtime.currentProcess);
+			++staggers;
+			return true;
+		}
+
+		// A reaction shown on a_actor as the engine starts it. A blocked hit (+69FA60; SE +5F9F80) and a recoil (+69FB20; SE
+		// +5FA080) are their default action, tried, and nothing more.
+		bool Show(RE::Actor* a_actor, std::string_view a_event, const std::optional<Protocol::Stagger>& a_stagger)
+		{
+			using Action = ReactionRules::Action;
+			using Object = RE::DEFAULT_OBJECT;
+			const auto action = ReactionRules::ActionOf(a_event, { EngineAction::EventsOf(a_actor, Object::kActionStaggerStart),
+				EngineAction::EventsOf(a_actor, Object::kActionBlockHit), EngineAction::EventsOf(a_actor, Object::kActionRecoil),
+				EngineAction::EventsOf(a_actor, Object::kActionLargeRecoil) });
+			if (!action) {
+				if (a_stagger) {
+					SetStagger(a_actor, *a_stagger);
+				}
+				++byName;
+				// engine-direct: a mod's own reaction event, which no idle of the engine's actions has: no action to do, +6DFBC0
+				return a_actor->NotifyAnimationGraph(RE::BSFixedString{ a_event });
+			}
+			switch (*action) {
+			case Action::kStagger:
+				return EngineStagger(a_actor, a_stagger);
+			case Action::kBlockHit:
+				return EngineAction::Do(a_actor, Object::kActionBlockHit, RE::ActionInput::Priority::kTry);
+			case Action::kRecoil:
+				return EngineAction::Do(a_actor, Object::kActionRecoil, RE::ActionInput::Priority::kTry);
+			case Action::kRecoilLarge:
+				return EngineAction::Do(a_actor, Object::kActionLargeRecoil, RE::ActionInput::Priority::kTry);
+			case Action::kCount:
+				break;
+			}
+			return false;
+		}
 	}
 
 	void Install()
@@ -170,12 +267,7 @@ namespace Reactions
 		}
 		const bool was = playing;
 		playing = true;
-		if (a_event.stagger) {
-			const auto values = ReactionRules::Unpack(*a_event.stagger);
-			a_actor->SetGraphVariableFloat(MagnitudeName(), values.magnitude);
-			a_actor->SetGraphVariableFloat(DirectionName(), values.direction);
-		}
-		const bool taken = a_actor->NotifyAnimationGraph(RE::BSFixedString{ std::string_view{ a_event.name } });
+		const bool taken = Show(a_actor, a_event.name, a_event.stagger);
 		playing = was;
 		return taken;
 	}
@@ -263,13 +355,8 @@ namespace Reactions
 			}
 			// Played as the NPC's own: its graph's event goes to its copies as its others do (NpcSync), with the stagger's
 			// size and way set here, and the friend whose blow it was skips it there (Echo).
-			if (reaction.stagger) {
-				const auto values = ReactionRules::Unpack(*reaction.stagger);
-				actor->SetGraphVariableFloat(MagnitudeName(), values.magnitude);
-				actor->SetGraphVariableFloat(DirectionName(), values.direction);
-			}
 			const auto kind = ReactionRules::KindOf(reaction.event);
-			if (actor->NotifyAnimationGraph(RE::BSFixedString{ std::string_view{ reaction.event } })) {
+			if (Show(actor, reaction.event, reaction.stagger)) {
 				++playedByKind[Index(kind)];
 				if (!toldPlayed[Index(kind)]) {
 					toldPlayed[Index(kind)] = true;
@@ -294,13 +381,49 @@ namespace Reactions
 		gate.Clear();
 	}
 
+	std::string PlayCommand(const std::vector<std::string_view>& a_words)
+	{
+		constexpr std::string_view usage = "usage: reactions play <local id> <event> [<magnitude> [<direction>]]";
+		if (a_words.size() < 3 || a_words.size() > 5) {
+			return std::string{ usage };
+		}
+		const auto id = FormsCommand::ParseHex(a_words[1]);
+		const auto actor = id ? RE::TESForm::LookupByID<RE::Actor>(*id) : nullptr;
+		if (!actor || actor->IsPlayerRef()) {
+			return "refused: no such actor";
+		}
+		if (!ReactionRules::IsReaction(a_words[2])) {
+			return "refused: no reaction's event";
+		}
+		const auto number = [](std::string_view a_word) -> std::optional<float> {
+			float out = 0.0f;
+			return std::from_chars(a_word.data(), a_word.data() + a_word.size(), out).ec == std::errc{} ? std::optional{ out } : std::nullopt;
+		};
+		std::optional<Protocol::Stagger> stagger;
+		if (a_words.size() > 3) {
+			const auto magnitude = number(a_words[3]);
+			const auto direction = a_words.size() > 4 ? number(a_words[4]) : std::optional{ 0.0f };
+			if (!magnitude || !direction) {
+				return std::string{ usage };
+			}
+			stagger = ReactionRules::Pack(*magnitude, *direction);
+		}
+		if (Busy(actor)) {
+			return std::format("busy id={:08X}", actor->GetFormID());
+		}
+		const bool done = Show(actor, a_words[2], stagger);
+		return std::format("played id={:08X} done={}", actor->GetFormID(), done ? 1 : 0);
+	}
+
 	std::string Describe()
 	{
 		std::scoped_lock l{ lock };
 		return std::format(
 			"active={} ours: sent={} byKind={} judgedOurs={} notOurs={} notCopies={} heardDropped={} dropped={} waiting={} touching={} playedHere={} echoesSkipped={}"
-			" | theirs: in={} played={} refused={} tooSoon={} notReactions={} notRun={} notHere={} busy={}",
+			" | theirs: in={} played={} refused={} tooSoon={} notReactions={} notRun={} notHere={} busy={}"
+			" | staggers done={} already={} cannot={} turnedAway={} byName={}",
 			active.load() ? 1 : 0, outbox.sent, ByKind(sentByKind), judge.ours, judge.notOurs, notCopies, judge.dropped, outbox.dropped, judge.Waiting(),
-			judge.Touching(), playedHere.load(), echoes.echoes, in, ByKind(playedByKind), refused, tooSoon, notReactions, notRun, notHere, busy);
+			judge.Touching(), playedHere.load(), echoes.echoes, in, ByKind(playedByKind), refused, tooSoon, notReactions, notRun, notHere, busy, staggers.load(), staggersAlready.load(),
+			staggersCannot.load(), staggersTurnedAway.load(), byName.load());
 	}
 }
