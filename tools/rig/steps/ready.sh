@@ -338,16 +338,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	try() { ( A_OUT=$d/o$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init rt >/dev/null; "$@" >/dev/null 2>&1; echo "rc=$? $(res)" ); }
 	did() { tr '\n' ' ' < "$F/did"; }
 
-	# the encounters. EN: what the game says of them once the switches are set (E1 before); a load brings E1 back
-	E1='switch=1 running=none of=40 eventSwitch=1 events=none ofEvents=9 talk=none'; E0=${E1//witch=1/witch=0}
+	# the encounters, in a real game's words (at the inn, on the road). EN: what it says of them once the switches are set (E1 before); a load brings E1 back
+	E1='switch=1 running=none of=143 eventSwitch=1 events=none ofEvents=35 talk=none'; E0=${E1//witch=1/witch=0}
 	enc() { ( ENCOUNTERS=off; A_OUT=$d/e$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init en >/dev/null; EN=$1; : > "$d/set"
 		is_at() { :; }; dc() { case "$2" in encounters) [ -s "$d/set" ] && echo "$EN" || echo "${E1ST:-$E1}" ;; "console set "*) echo "$2" >> "$d/set"; echo ran ;; where) echo "cell=00000001 menus=HUD_Menu modal=0" ;; *) echo ran ;; esac; }
 		"${@:2}" >/dev/null; echo "$(res)| $(sort "$d/set" | uniq -c | awk '{print $4 "=" $6 "x" $1}' | tr '\n' ' ')" ); }
 	t "encounters: both switched off, none runs: nothing said" "$(enc "$E0" encounters_off vm x)" "| WEEnabled=0x1 WIEventsEnabled=0x1 "
 	t "encounters: off already: not set again" "$(E1ST=$E0 enc "$E0" encounters_off vm x)" "| "
-	t "encounters: one that runs is named, once" "$(enc "${E0/running=none/running=WERJ02}" eval 'encounters_off vm x; encounters_off vm y; grep -c "encounter WERJ02 runs" "$A_RESULTS" >> "$d/said"')$(cat "$d/said")" "RIGFAULT:1 | WEEnabled=0x2 WIEventsEnabled=0x2 1"
+	t "encounters: one that runs is named, once" "$(enc "${E0/running=none/running=WERoad09}" eval 'encounters_off vm x; encounters_off vm y; grep -c "encounter WERoad09 runs" "$A_RESULTS" >> "$d/said"')$(cat "$d/said")" "RIGFAULT:1 | WEEnabled=0x2 WIEventsEnabled=0x2 1"
 	t "encounters: a switch that does not take" "$(enc "$E1" encounters_off vm x)" "RIGFAULT:1 | WEEnabled=0x1 WIEventsEnabled=0x1 "
-	t "encounters: a game that names none to look for, or does not answer" "$(enc "${E0/of=40/of=0}" encounters_off vm x | cut -d'|' -f1)$(enc "" encounters_off vm x | cut -d'|' -f1)" "RIGFAULT:1 RIGFAULT:1 "
+	t "encounters: a game that names none to look for, or does not answer" "$(enc "${E0/of=143/of=0}" encounters_off vm x | cut -d'|' -f1)$(enc "" encounters_off vm x | cut -d'|' -f1)" "RIGFAULT:1 RIGFAULT:1 "
 	UN='error: unknown command (help)'
 	t "encounters: a build without the command, let by the switch: set, said once" "$(E1ST=$UN enc "$UN" eval 'NO_ENCOUNTER_WATCH=1; encounters_watch vm; encounters_off vm x; encounters_off vm y')" "WARN:1 | WEEnabled=0x2 WIEventsEnabled=0x2 "
 	t "encounters: ... in the summary, by the switch's name" "$(E1ST=$UN enc "$UN" eval 'NO_ENCOUNTER_WATCH=1; encounters_watch vm; pass x y; (a_summary) > "$d/sum"' >/dev/null; grep -A1 '^warnings' "$d/sum" | grep -c 'allowed by --no-encounter-watch')" 1
