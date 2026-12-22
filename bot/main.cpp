@@ -151,6 +151,7 @@ namespace
 		case V::kSit:
 		case V::kSay:
 		case V::kFailQuest:
+		case V::kEndQuest:
 		case V::kQuestStage:
 		case V::kAct:
 		case V::kReact:
@@ -756,7 +757,8 @@ int main(int argc, char* argv[])
 			}
 			break;
 		case V::kFailQuest:
-			for (const auto& packet : Protocol::Batches({ { a_action.ref, Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
+		case V::kEndQuest:
+			for (const auto& packet : Protocol::Batches({ { a_action.ref, a_action.verb == V::kEndQuest ? Protocol::QuestEntry::kCompleted : Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
 				Net::Send(peer, packet, true);
 			}
 			break;
