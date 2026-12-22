@@ -166,6 +166,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 | `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
 | `owncure` | anywhere (it jumps to Riverwood's inn); load the save again after | a friend is cured of vampirism: our vampire stays one, and their own quest for a cure stays where it was |
+| `vampire` | anywhere (it jumps to Riverwood's inn) | a friend who becomes a vampire is still there and of the vampire race, of two races; as a werewolf they stay the person they were; cured, their own race again |
 | `skintone` | anywhere (it jumps to Riverwood's inn); load the save again after | our player's body colour, skin tone and head parts are sent as our own game draws them: the default character, a vampire, cured |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |

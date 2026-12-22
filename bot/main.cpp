@@ -5,6 +5,7 @@
 //                 --x 0 --y 0 --z 0 [--radius 300] [--speed 150] [--content-hash HEX] [--password X]
 //                 [--identity HEX]  (sent in the hello; the server gives the same identity the same player id again. A bot
 //                                    that leaves and rejoins makes one up when none is given)
+//                 [--race HEX]      (joins as one of that race, with a plain face for it: a vampire, say; else a Nord)
 //                 [--seconds N]     (leaves after N seconds; without it, runs until killed or a script's quit)
 //
 //   What it does (each flag is a line of a script at its time, bot/Script.h; times from its first welcome):
@@ -118,6 +119,7 @@ namespace
 	{
 		using V = BotScript::Verb;
 		switch (a_verb) {
+		case V::kRace:
 		case V::kMount:
 		case V::kDismount:
 		case V::kHit:
@@ -163,6 +165,8 @@ int main(int argc, char* argv[])
 	std::string   server = "127.0.0.1";
 	std::string   name = "Bot";
 	std::string   password;
+	std::uint32_t race = 0x00013746;  // a Nord
+	bool          faceSaid = false;   // it says a face for its race too: only one given a race does
 	std::uint32_t cell = 0;
 	std::uint32_t worldspace = 0x3C;  // Tamriel
 	std::uint32_t contentHash = 0;
@@ -193,6 +197,9 @@ int main(int argc, char* argv[])
 			name = value;
 		} else if (key == "--password") {
 			password = value;
+		} else if (key == "--race") {
+			ok = ParseNumber(value, race, 16) && race != 0;
+			faceSaid = true;
 		} else if (key == "--cell") {
 			ok = ParseNumber(value, cell, 16);
 		} else if (key == "--worldspace") {
@@ -383,6 +390,26 @@ int main(int argc, char* argv[])
 		Net::Send(peer, Protocol::Encode(knocks), true);
 	};
 
+	// Its looks, as a game says them (a stand-in is only placed once its player's looks are known: SpaceRules::Judge): a man
+	// in iron with an iron sword, all of Skyrim.esm (index 00 in any load order), of his race; and a face for it when he was given one:
+	// the preset's own head parts, no tints, a body of A7867A.
+	const auto sendLooks = [&] {
+		Protocol::PlayerLooks looks;
+		looks.race = race;
+		looks.weight = 50.0f;
+		looks.worn = { 0x00012E46, 0x00012E49, 0x00012E4B };
+		looks.right = 0x00012EB7;
+		Net::Send(peer, Protocol::Encode(looks), true);
+		if (faceSaid) {
+			Protocol::PlayerFace face;
+			face.race = race;
+			face.morphs.fill(std::bit_cast<float>(Protocol::FACE_UNSET));
+			face.presets.fill(Protocol::FACE_UNSET);
+			face.bodyTint = Protocol::PackColor(0xA7, 0x86, 0x7A, 0xFF);
+			Net::Send(peer, Protocol::Encode(face), true);
+		}
+	};
+
 	// One action, now. False: not yet (it needs the session, and the bot is not in it).
 	const auto perform = [&](const BotScript::Action& a_action, Clock::time_point a_now) -> bool {
 		using V = BotScript::Verb;
@@ -419,6 +446,11 @@ int main(int argc, char* argv[])
 			break;
 		case V::kFace:
 			facing = a_action.on ? std::optional{ a_action.value * std::numbers::pi_v<float> / 180.0f } : std::nullopt;
+			break;
+		case V::kRace:
+			race = a_action.ref;
+			faceSaid = true;
+			sendLooks();
 			break;
 		case V::kSneak:
 			sneaking = a_action.on;
@@ -748,14 +780,7 @@ int main(int argc, char* argv[])
 								scriptFrom = Clock::now();
 							}
 							std::cout << "welcomed as player " << msg->playerId << (msg->hostId ? " (a host is in the session)" : "") << std::endl;
-							// A stand-in is only placed once its player's looks are known (SpaceRules::Judge), so the bot says some as
-							// a game does: a Nord man in iron with an iron sword, all of Skyrim.esm (index 00 in any load order).
-							Protocol::PlayerLooks looks;
-							looks.race = 0x00013746;
-							looks.weight = 50.0f;
-							looks.worn = { 0x00012E46, 0x00012E49, 0x00012E4B };
-							looks.right = 0x00012EB7;
-							Net::Send(peer, Protocol::Encode(looks), true);
+							sendLooks();
 						}
 						break;
 					case Protocol::MessageType::kReject:

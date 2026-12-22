@@ -172,9 +172,9 @@ namespace FaceRules
 		return i < std::size(FIT_NAMES) ? FIT_NAMES[i] : "?";
 	}
 
-	// a_presetRace / a_presetFemale: the stand-in's preset, as this game picked it from the looks (a Nord for a race this
-	// game lacks). The face goes on only when it is for exactly that race and sex.
-	[[nodiscard]] inline Fit Fits(const std::optional<Protocol::PlayerFace>& a_face, std::uint32_t a_presetRace, bool a_presetFemale, bool a_givenUp, bool a_full)
+	// a_bodyRace / a_bodyFemale: the race and sex the stand-in is shown with, as this game picked them from the looks
+	// (StandInRules::BodyFor). The face goes on only when it is for exactly that race and sex.
+	[[nodiscard]] inline Fit Fits(const std::optional<Protocol::PlayerFace>& a_face, std::uint32_t a_bodyRace, bool a_bodyFemale, bool a_givenUp, bool a_full)
 	{
 		if (!a_face) {
 			return Fit::kNoFace;
@@ -182,10 +182,10 @@ namespace FaceRules
 		if (a_face->race == 0 || FormIds::IsRuntime(a_face->race)) {
 			return Fit::kNoRace;
 		}
-		if (a_face->race != a_presetRace) {
+		if (a_face->race != a_bodyRace) {
 			return Fit::kOtherRace;
 		}
-		if (a_face->female != a_presetFemale) {
+		if (a_face->female != a_bodyFemale) {
 			return Fit::kOtherSex;
 		}
 		if (a_givenUp) {

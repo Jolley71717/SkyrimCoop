@@ -226,7 +226,14 @@ namespace Face
 		// still hold one of them from the stand-in that stood on it).
 		void Apply(RE::TESNPC* a_copy, const RE::TESNPC* a_preset, const Protocol::PlayerFace& a_face, float a_weight)
 		{
-			const auto race = a_preset->race;
+			// The friend's own race, which may have no preset (a vampire's: StandInRules::BodyOf; the face goes on only when it
+			// is for the race the stand-in is shown with). An actor takes its race from its base when it is made (+158 of the
+			// base), the head builder (+433120) and the tint reader (+3C8870) read it there, and the engine's own change of an
+			// NPC's race (+3BE3C0) gives it the race's attacks with it.
+			const auto own = RE::TESForm::LookupByID<RE::TESRace>(a_face.race);
+			const auto race = own ? own : a_preset->race;
+			a_copy->race = race;
+			a_copy->attackDataMap = race ? race->attackDataMap : a_preset->attackDataMap;
 
 			std::vector<FaceRules::Part> theirs;
 			for (const auto id : a_face.headParts) {
