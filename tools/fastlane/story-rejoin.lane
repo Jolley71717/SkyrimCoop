@@ -24,7 +24,7 @@ expect reply 'enabled=1 completed=0 .*current=(30|50|75|80|100|110|150) ' -- bef
 step again
 need game
 dev session join 127.0.0.1:$PORT
-wait until game 'Quests: made MQ102 stage 200 here' 60
+wait until game 'Quests: made MQ102 stage 160 here' 60 -- its script goes on to 200, the end, by itself
 wait 3
 expect game has 'Keeps: MQ102 .* would give .*: not given' -- the Jarl's gift, as without the leave
 expect game count 'Quests: made MQ102 stage 30 here' == 1 -- what was made is not made again
