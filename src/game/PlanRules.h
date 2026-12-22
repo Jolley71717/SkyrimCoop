@@ -101,6 +101,7 @@ namespace PlanRules
 			return out;
 		}
 
+		[[nodiscard]] bool        Knows(std::uint32_t a_quest) const { return ours.contains(a_quest); }
 		[[nodiscard]] bool        Apart(std::uint32_t a_quest) const { return apart.contains(a_quest); }
 		[[nodiscard]] std::size_t ApartCount() const { return apart.size(); }
 		[[nodiscard]] std::size_t Size() const { return ours.size(); }

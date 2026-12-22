@@ -9,6 +9,8 @@
 #include "game/GameThread.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
+#include "game/ModRules.h"
+#include "game/ModRulesFiles.h"
 #include "game/PlanRules.h"
 #include "game/QuestRules.h"
 #include "game/QuestRunRules.h"
@@ -50,7 +52,8 @@ namespace QuestSync
 		struct Known
 		{
 			RE::TESQuest* quest = nullptr;
-			Class         cls = Class::kUntyped;
+			Class         cls = Class::kUntyped;     // as it counts now (Reclass)
+			Class         record = Class::kUntyped;  // as its record has it
 		};
 		std::vector<Known>                               catalog;
 		std::unordered_map<RE::FormID, std::size_t>      byId;
@@ -58,11 +61,15 @@ namespace QuestSync
 		// What the quests other plugins add look like here and in the session (PlanRules.h): one that is another there is each
 		// player's own here (its class in the catalog) until the session ends.
 		PlanRules::Plan          plan;
-		std::vector<Known>       partedFrom;       // ... as the catalog had them before
 		std::vector<std::string> partedPlugins;    // the plugins to tell our player of, then empty
 		std::set<std::string>    partedSaid;       // ... told of in this session
 		bool                     sayPlan = false;  // ours are due
 		std::vector<Protocol::QuestPrint> planHeard;  // the session's, heard before that
+		std::vector<Protocol::QuestPrint> planOwed;   // of quests a rules file shares, to say after ours
+		// The co-op rules files (ModRules.h): the host's own, or the set its game sent; empty outside a session.
+		ModRules::Set      modRules;
+		ModRules::Warnings warnings;  // the stages everyone goes along with, their warning up
+		std::uint64_t      warned = 0;
 		std::optional<QuestRules::BitVerdict>            bit;  // judged once, with the catalog
 		// The base game's quests checked against the audit (QuestRules::QUEST_AUDIT) as the catalog is built: the same, apart
 		// (a mod changed the record: the record wins), or not in it.
@@ -482,6 +489,18 @@ namespace QuestSync
 			return QuestRules::ClearHere(a_row, StageByName, cell ? cell->GetFormID() : 0);
 		}
 
+		std::vector<std::uint16_t> StageNumbers(RE::TESQuest* a_quest);
+		std::optional<std::uint16_t> StartUpStageOf(RE::TESQuest* a_quest);
+
+		// What the session's rules files say of a stage of a_quest set here now (its start-up stage too, when it would start).
+		ModRules::Set::Stage FileRule(RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			if (!modRules.Has(a_quest->GetFormID())) {
+				return {};
+			}
+			return modRules.Of(a_quest->GetFormID(), a_stage, Started(a_quest) ? std::nullopt : StartUpStageOf(a_quest));
+		}
+
 		// The row a stage of a_quest is judged by here now, and its start-up stage's (those whose effect can happen).
 		const QuestRules::StageRule* RowNow(RE::TESQuest* a_quest, std::uint16_t a_stage)
 		{
@@ -492,6 +511,17 @@ namespace QuestSync
 		{
 			const auto row = QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, EditorId(a_quest));
 			return row && !RowClear(*row) ? row : nullptr;
+		}
+
+		// Whether a start of a_quest here waits for the friend who started it to be near: our own row, or a file's word.
+		bool StartUpMoves(RE::TESQuest* a_quest)
+		{
+			const auto row = StartUpRowNow(a_quest);
+			auto       treat = ModRules::Treat::kNone;
+			if (const auto stage = modRules.Has(a_quest->GetFormID()) ? StartUpStageOf(a_quest) : std::nullopt) {
+				treat = modRules.Of(a_quest->GetFormID(), *stage).treat;
+			}
+			return ModRules::VerdictHere(treat, row ? std::optional{ row->verdict } : std::nullopt) == QuestRules::StageVerdict::kMoves || treat == ModRules::Treat::kOwn;
 		}
 
 		bool StartUnderWay(const RE::TESQuest* a_quest) { return a_quest->data.flags.any(RE::QuestFlag::kStageWait); }
@@ -511,8 +541,7 @@ namespace QuestSync
 			here.exists = true;
 			// the quest's start-up stage is a row that moves the player (the scan's rows: StageRule::startUp), whichever
 			// stage it is; a start here runs it on our player, so it waits for the host as that stage would
-			const auto startUp = StartUpRowNow(a_quest);
-			here.startUpMoves = startUp && startUp->verdict == QuestRules::StageVerdict::kMoves;
+			here.startUpMoves = StartUpMoves(a_quest);
 			here.hostNear = a_hostNear;
 			here.shared = cls == Class::kShared;
 			here.radiant = cls == Class::kRadiant;
@@ -1047,6 +1076,37 @@ namespace QuestSync
 			return PlanRules::PrintOf(shape);
 		}
 
+		std::vector<std::uint16_t> StageNumbers(RE::TESQuest* a_quest)
+		{
+			std::vector<std::uint16_t> out;
+			for (const auto& s : Stages(a_quest)) {
+				out.push_back(s.index);
+			}
+			return out;
+		}
+
+		std::optional<std::uint16_t> StartUpStageOf(RE::TESQuest* a_quest)
+		{
+			const auto stages = Stages(a_quest);
+			const auto it = std::ranges::find_if(stages, &StageRead::startUp);
+			return it != stages.end() ? std::optional{ it->index } : std::nullopt;
+		}
+
+		// How each quest counts in this session: another version's is each player's own, then as the rules files say, then as
+		// its record has it. A quest a file shares that is not shared by its record owes the others what it looks like.
+		void Reclass()
+		{
+			for (auto& known : catalog) {
+				const auto id = known.quest->GetFormID();
+				known.cls = ModRules::ClassHere(known.record, modRules.Shares(id), plan.Apart(id));
+				if (known.cls == Class::kShared && known.record != Class::kShared && !QuestRules::OfAuditedMaster(id) && !FormIds::IsRuntime(id) && !plan.Knows(id)) {
+					const auto print = PrintOf(known.quest, FactsOf(known.quest));
+					plan.SetOurs(id, print);
+					planOwed.push_back({ id, print });
+				}
+			}
+		}
+
 		// The quests that are another in the session: each player's own here until it ends.
 		void Part(const std::vector<std::uint32_t>& a_quests)
 		{
@@ -1055,9 +1115,7 @@ namespace QuestSync
 				if (it == byId.end()) {
 					continue;
 				}
-				auto& known = catalog[it->second];
-				partedFrom.push_back(known);
-				known.cls = Class::kOwn;
+				const auto& known = catalog[it->second];
 				const auto        file = known.quest->GetFile(0);
 				const std::string plugin = file ? std::string{ file->GetFilename() } : std::string{};
 				logs::warn("Quests: {} ({:08X}) of {} is another here than in the session, another version of the mod: it stays each player's own", QuestName(id), id,
@@ -1066,19 +1124,18 @@ namespace QuestSync
 					partedPlugins.push_back(plugin);
 				}
 			}
+			Reclass();
 		}
 
+		// The session is over (or another begins): every quest as its record has it, and no other game's word on any.
 		void Unpart()
 		{
-			for (const auto& before : partedFrom) {
-				if (const auto it = byId.find(before.quest->GetFormID()); it != byId.end()) {
-					catalog[it->second].cls = before.cls;
-				}
-			}
-			partedFrom.clear();
 			partedPlugins.clear();
 			partedSaid.clear();
 			plan.EndSession();
+			modRules.Use({});
+			warnings.Clear();
+			Reclass();
 		}
 
 		void Catalog()
@@ -1104,7 +1161,7 @@ namespace QuestSync
 					}
 				}
 				byId[quest->GetFormID()] = catalog.size();
-				catalog.push_back({ quest, cls });
+				catalog.push_back({ quest, cls, cls });
 				++classCounts[static_cast<std::size_t>(cls)];
 				CheckAudit(quest, cls);
 				if (quest->data.questType.underlying() != 0) {
@@ -1339,10 +1396,22 @@ namespace QuestSync
 			switch (a_entry.kind) {
 			case Entry::kStage:
 				here.has = StageDone(quest, a_entry.index);
-				if (const auto row = RowNow(quest, a_entry.index)) {
-					here.rule = row->verdict;
+				{
+					const auto row = RowNow(quest, a_entry.index);
+					const auto file = FileRule(quest, a_entry.index);
+					here.rule = ModRules::VerdictHere(file.treat, row ? std::optional{ row->verdict } : std::nullopt);
+					here.reporterNear = here.rule && Near(a_reporter);
+					if (file.treat == ModRules::Treat::kEveryone && a_reporter != 0 && !here.hold && QuestRules::Judge(a_entry, a_reporter, here) == QuestRules::Verdict::kMake) {
+						bool fresh = false;
+						here.hold = warnings.Holds(a_entry.questId, a_entry.index, file.warn, Clock::now(), fresh);
+						if (fresh) {
+							++warned;
+							logs::info("Quests: {} stage {} takes our player along in {} s, by its plugin's rules file", QuestName(a_entry.questId), a_entry.index, file.warn);
+							NoteThread();
+							RE::SendHUDMessage::ShowHUDMessage(Text::Format("quest.everyone_moves", { { "seconds", std::to_string(file.warn) } }).c_str(), nullptr, false);
+						}
+					}
 				}
-				here.reporterNear = here.rule && Near(a_reporter);
 				break;
 			case Entry::kObjective:
 				here.has = !QuestRules::ObjectiveToMake(a_entry, ObjectiveState(quest, a_entry.index), here.current).Any();
@@ -1404,7 +1473,9 @@ namespace QuestSync
 			case Entry::kStage:
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());
 				busyWatch.Made(quest->GetFormID(), Clock::now());
-				Keeps::BeforeStage(quest, a_entry.index, a_reporter == 0 && pastQuests.contains(quest->GetFormID()), a_nearAtStep || Near(a_reporter));  // what its fragment would take from our player stays theirs
+				Keeps::BeforeStage(quest, a_entry.index, a_reporter == 0 && pastQuests.contains(quest->GetFormID()),
+					a_nearAtStep || Near(a_reporter) || ModRules::TakesAlong(FileRule(quest, a_entry.index).treat, a_reporter == 0));  // what its fragment would take from our player stays theirs
+				warnings.Made(a_entry.questId, a_entry.index);
 				if (Run(std::format("setstage {} {}", name, a_entry.index))) {
 					++counts.made;
 					lastMade = std::format("{} {}", name, a_entry.index);
@@ -1959,10 +2030,23 @@ namespace QuestSync
 		}
 		Catalog();
 		if (std::exchange(sayPlan, false)) {
+			if (host) {
+				modRules.Use(ModRulesFiles::Read(StageNumbers));
+			}
+			Reclass();
+			planOwed.clear();  // in ours below
 			for (auto& packet : Protocol::PlanBatches(plan.Ours())) {  // before anything of these quests
 				a_send(std::move(packet));
 			}
+			if (host && !modRules.All().empty()) {
+				for (auto& packet : Protocol::RuleBatches(modRules.All())) {
+					a_send(std::move(packet));
+				}
+			}
 			Part(plan.Heard(std::exchange(planHeard, {})));
+		}
+		for (auto& packet : Protocol::PlanBatches(std::exchange(planOwed, {}))) {
+			a_send(std::move(packet));
 		}
 		for (const auto& plugin : std::exchange(partedPlugins, {})) {
 			NoteThread();
@@ -2443,6 +2527,21 @@ namespace QuestSync
 		Part(plan.Heard(a_plan.entries));
 	}
 
+	void HeardRules(const Protocol::QuestRuleSet& a_rules)
+	{
+		if (host) {
+			return;
+		}
+		auto all = a_rules.first ? std::vector<Protocol::QuestRule>{} : modRules.All();
+		if (all.size() + a_rules.rules.size() > Protocol::MAX_SESSION_QUEST_RULES) {
+			return;
+		}
+		all.insert(all.end(), a_rules.rules.begin(), a_rules.rules.end());
+		modRules.Use(std::move(all));
+		logs::info("Quests: the host's rules files have {} rule(s) for quests of this game", modRules.All().size());
+		Reclass();
+	}
+
 	void HeardRun(const Protocol::QuestRun& a_run)
 	{
 		if (host || ourId == 0 || opening.Holds()) {
@@ -2722,7 +2821,7 @@ namespace QuestSync
 				}
 				// a start-up stage that moves the player, takes the screen or the controls: its start would do that to the
 				// host's player, and a far friend's start of the run waits for the host (QuestRunRules::START_FAR_WAIT)
-				if (const auto startUp = StartUpRowNow(quest); startUp && startUp->verdict == QuestRules::StageVerdict::kMoves) {
+				if (StartUpMoves(quest)) {
 					continue;
 				}
 				std::size_t refs = 0, byConditions = 0, refEvent = 0, locs = 0, locByConditions = 0, locEvent = 0;
@@ -2771,7 +2870,7 @@ namespace QuestSync
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} runsRefusedOut={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
 							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={} "
-							   "owedWords={} owedWaiting={} owedStarts={} owedRefused={}",
+							   "owedWords={} owedWaiting={} owedStarts={} owedRefused={} versions={}/{} rules={} warned={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
@@ -2791,7 +2890,7 @@ namespace QuestSync
 				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, lastStartThread, lastRun,
 				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)),
 				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp), Counted(counts.owedWords), owedWords.size(),
-				Counted(counts.owedStarts), Counted(counts.owedRefused));
+				Counted(counts.owedStarts), Counted(counts.owedRefused), plan.ApartCount(), plan.Size(), modRules.All().size(), Counted(warned));
 		}
 		// `quests word <hex>`: a word of power as the game has it for our player, and whether they have its shout.
 		if (words[0] == "word") {

@@ -100,6 +100,7 @@ namespace
 		// What its mods' quests look like (kQuestPlan): said once at its welcome, a few messages; past it dropped.
 		TokenBucket questPlanBudget{ 128.0, 1.0 };
 		bool        toldPlanApart = false;
+		bool        toldRulesNotHost = false;
 		TokenBucket questAskBudget{ 2.0, 0.2 };
 		bool        questAsksOwed = false;
 		std::uint64_t questsDropped = 0;
@@ -356,6 +357,8 @@ void Server::Run()
 	// host's changes nothing in it.
 	PrintBook prints;
 	bool      printsFullSaid = false;
+	// ... and the host's co-op rules (docs/COOP-RULES.md), as its game last said them.
+	std::vector<Protocol::QuestRule> coopRules;
 	// ... and the runs of its quests (common/QuestRuns.h): the host's word on each quest its game started, the
 	// references in its aliases, and the radiant jobs stopped. Kept and cleared with the quests.
 	QuestRuns questRuns;
@@ -756,6 +759,7 @@ void Server::Run()
 			questRunsFullSaid = false;
 			prints.Clear();        // ... and what they look like
 			printsFullSaid = false;
+			coopRules.clear();
 			sessionClock.reset();  // ... and its clock was another world's
 			loot.Restart((std::uint64_t{ random() } << 32) | random());  // ... and its loot, under a new log id
 			lootFullSaid = false;
@@ -827,6 +831,11 @@ void Server::Run()
 		sendRefs(a_key);
 		for (const auto& packet : Protocol::PlanBatches(prints.All())) {
 			send(a_key, packet, true);  // ... and what its mods' quests look like: ahead of what was done in them
+		}
+		if (!coopRules.empty()) {
+			for (const auto& packet : Protocol::RuleBatches(coopRules)) {
+				send(a_key, packet, true);  // ... and how the host's rules files have them judged
+			}
 		}
 		sendQuests(a_key);  // ... and its quests: the stages done, the objectives, the ends
 		sendPickups(a_key, a_peer.playerId);  // ... and what the others took from the world (theirs is in their world)
@@ -1198,6 +1207,25 @@ void Server::Run()
 				if (took.full && !std::exchange(printsFullSaid, true)) {
 					log(std::format("server: the session keeps what {} quests of mods look like, its most; more are shared without a look at their version", prints.Size()));
 				}
+			}
+			break;
+		case MT::kQuestRules:
+			// The host's co-op rules files, their quests found: one set for the session.
+			if (auto rules = Protocol::DecodeQuestRules(a_data)) {
+				if (a_peer.playerId != hostId || hostId == 0) {
+					if (!std::exchange(a_peer.toldRulesNotHost, true)) {
+						log(std::format("server: player {} is not the host: its co-op rules are not the session's", a_peer.playerId));
+					}
+					break;
+				}
+				if (rules->first) {
+					coopRules.clear();
+				}
+				if (coopRules.size() + rules->rules.size() > Protocol::MAX_SESSION_QUEST_RULES) {
+					break;  // the host's game sends no more than that
+				}
+				coopRules.insert(coopRules.end(), rules->rules.begin(), rules->rules.end());
+				broadcast(Protocol::Encode(*rules), true, &a_key);
 			}
 			break;
 		case MT::kAskQuests:

@@ -121,3 +121,4 @@ talk.line = {speaker}: “{line}”
 talk.busy = {name} está platicando con {player}.
 talk.another = otro jugador
 quest.other_version = Tu versión de {plugin} es distinta a la de la sesión. Las misiones que difieren son solo tuyas.
+quest.everyone_moves = La historia te llevará con tus amigos en {seconds} segundos.

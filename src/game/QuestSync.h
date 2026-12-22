@@ -57,6 +57,8 @@ namespace QuestSync
 	// What the quests of mods look like in the session (kQuestPlan): one that is another here, another version of the mod, is
 	// this game's own until the session ends, and our player is told (docs/DESIGN.md, "The same quest in every game").
 	void HeardPlan(const Protocol::QuestPlan& a_plan);
+	// The host's co-op rules files (kQuestRules): how some quests of mods are judged for everyone (docs/COOP-RULES.md).
+	void HeardRules(const Protocol::QuestRuleSet& a_rules);
 
 	// A friend joined or left the session (kPlayerJoined, kPlayerLeft): a stage that moves the player is judged by how
 	// near its doer was as its word came, and a stage held for a friend who left is given up (QuestRules::Maker).

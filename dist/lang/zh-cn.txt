@@ -121,3 +121,4 @@ talk.line = {speaker}：{line}
 talk.busy = {name}正在与{player}交谈。
 talk.another = 另一名玩家
 quest.other_version = 你的{plugin}版本与会话中的不同。有差异的任务不会共享。
+quest.everyone_moves = {seconds}秒后，剧情将带你与好友一同前往。

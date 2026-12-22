@@ -373,6 +373,11 @@ namespace Session
 					QuestSync::HeardPlan(*msg);
 				}
 				break;
+			case Protocol::MessageType::kQuestRules:
+				if (const auto msg = Protocol::DecodeQuestRules(a_data); msg && welcomed) {
+					QuestSync::HeardRules(*msg);
+				}
+				break;
 			case Protocol::MessageType::kQuestAnswer:
 				if (const auto msg = Protocol::DecodeQuestBatch(a_data); msg && welcomed) {
 					QuestSync::Answered(*msg);

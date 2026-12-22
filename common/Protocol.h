@@ -192,7 +192,8 @@ namespace Protocol
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
 	// 49: each game says what the quests mods add look like in it (kQuestPlan): a game whose quest is another than the
-	//    session's, another version of the mod, does not share it (docs/DESIGN.md "The same quest in every game").
+	//    session's, another version of the mod, does not share it (docs/DESIGN.md "The same quest in every game"); and the
+	//    host's co-op rules files count for everyone (kQuestRules, docs/COOP-RULES.md).
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -328,6 +329,7 @@ namespace Protocol
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 		kQuestPlan = 130,    // both ways, reliable: what the quests of mods look like in a game; from the server, in the session (all of it, to a joiner, ahead of the quests)
+		kQuestRules = 131,   // host -> server -> the others, and a joiner ahead of the quests, reliable: what the host's co-op rules files say (docs/COOP-RULES.md)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -741,6 +743,30 @@ namespace Protocol
 	};
 	inline constexpr std::size_t MAX_QUEST_PLAN = 100;     // in a message
 	inline constexpr std::size_t MAX_QUEST_PRINTS = 8192;  // in a session
+
+	// One rule of a co-op rules file, its quest found (src/game/ModRules.h): kQuestRules.
+	struct QuestRule
+	{
+		static constexpr std::uint8_t WORDS = 18;     // CoopRules::Word::kCount
+		static constexpr std::uint8_t MAX_WARN = 30;  // CoopRules::MAX_WARN
+		static constexpr std::uint8_t WARN = 10;      // seconds, unless the file says
+
+		std::uint32_t questId = 0;
+		std::uint16_t first = 0;
+		std::uint16_t last = 0;
+		std::uint8_t  word = 0;  // CoopRules::Word
+		std::uint8_t  warn = 0;
+		bool          all = false;  // the whole quest, not a range that happens to hold every stage
+		bool operator==(const QuestRule&) const = default;
+	};
+	struct QuestRuleSet
+	{
+		bool                   first = false;  // begins the set again
+		std::vector<QuestRule> rules;
+		bool operator==(const QuestRuleSet&) const = default;
+	};
+	inline constexpr std::size_t MAX_QUEST_RULES = 100;           // in a message
+	inline constexpr std::size_t MAX_SESSION_QUEST_RULES = 8000;  // in a session: CoopRules::MAX_SESSION_RULES
 
 	// The host's world is new (kQuestReset): from the host, empty; from the server, to the others and back to the host, the host's player id.
 	struct QuestReset
@@ -3131,6 +3157,73 @@ namespace Protocol
 			e.questId = r.U32();
 			e.print = r.U64();
 			msg.entries.push_back(e);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kQuestRules: whether it begins the set, a count (0 only in a message that begins it), then each rule.
+	inline std::vector<std::uint8_t> Encode(const QuestRuleSet& a_msg)
+	{
+		Writer     w{ MessageType::kQuestRules };
+		const auto count = (std::min)(a_msg.rules.size(), MAX_QUEST_RULES);
+		w.U8(a_msg.first ? 1 : 0);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			const auto& r = a_msg.rules[i];
+			w.U32(r.questId);
+			w.U16(r.first);
+			w.U16(r.last);
+			w.U8(r.word);
+			w.U8(r.warn);
+			w.U8(r.all ? 1 : 0);
+		}
+		return w.Data();
+	}
+
+	// A whole set in messages of MAX_QUEST_RULES, the first of them beginning it (one for an empty set).
+	inline std::vector<std::vector<std::uint8_t>> RuleBatches(const std::vector<QuestRule>& a_rules)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		std::size_t                            at = 0;
+		do {
+			const auto end = (std::min)(a_rules.size(), at + MAX_QUEST_RULES);
+			out.push_back(Encode(QuestRuleSet{ at == 0, { a_rules.begin() + static_cast<std::ptrdiff_t>(at), a_rules.begin() + static_cast<std::ptrdiff_t>(end) } }));
+			at = end;
+		} while (at < a_rules.size());
+		return out;
+	}
+
+	inline std::optional<QuestRuleSet> DecodeQuestRules(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kQuestRules) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		QuestRuleSet msg;
+		const auto first = r.U8();
+		const auto count = r.U8();
+		if (first > 1 || count > MAX_QUEST_RULES || (count == 0 && first == 0)) {
+			return std::nullopt;
+		}
+		msg.first = first != 0;
+		msg.rules.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			QuestRule e;
+			e.questId = r.U32();
+			e.first = r.U16();
+			e.last = r.U16();
+			e.word = r.U8();
+			e.warn = r.U8();
+			const auto all = r.U8();
+			if (e.first > e.last || e.word >= QuestRule::WORDS || e.warn > QuestRule::MAX_WARN || all > 1) {
+				return std::nullopt;
+			}
+			e.all = all != 0;
+			msg.rules.push_back(e);
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;
