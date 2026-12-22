@@ -58,6 +58,7 @@ declare -A STEP_INFO=(
 	[gaits]="runs, walks and sneaks left, right, back and at an angle, each way: the stand-in goes the same way, legs moving, facing as its friend does; its friend looks up and down (right stick) and its graph Pitch follows (steps/gaits.sh)"
 	[jumps]="each way, on plain land (console placement): the mover walks and jumps with its virtual pad, walks up and down a steep slope, runs off a ledge and falls JUMPS_FALL units; the watcher's stand-in leaves the ground, flies and lands by its own controller, moved by the engine all the while and out of its graph's jump after, keeps to its friend's path on the slope, and is never put back on it (steps/jumps.sh)"
 	[menu]="the F1 menu in both games: every page and setting (each put back), keyboard and controller; the host hosts and the VM joins its Steam friend through the menu, leaves and stops through it (steps/menu.sh)"
+	[jail]="both players jailed in one hold (console player.gotojail, the arrest's own call) and let out one after the other, either first, then each alone with the other free: each gets back exactly what it was taken in with, and nobody's things change for the other (steps/jail.sh)"
 	[pickpocket]="what one player picks from a living person's pockets is gone from them in the other's game while they live, which never stops, both ways (steps/pickpocket.sh)"
 	[save_rejoin]="the VM saves mid-session (no stand-in in the save; each friend's stand-in stays in the world through it, exactly one in each game), leaves, rejoins, loads that save; the host ends the session and hosts again"
 	[npcs]="every NPC near both players has one runner both games agree on; copies stand where their runners have them and wear their gear; a fighting NPC's copy plays its actions, a summon cast with the pad is shared, both ways; walking the road away hands NPCs over, both ways (steps/npcs.sh)"
@@ -97,9 +98,9 @@ declare -A STEP_INFO=(
 	[maps]="a place one player discovers (the VM by walking to it, the host by the game's AddToMap) is discovered and fast-travelable on the other's map, both ways; each friend is drawn on the other's compass at their bearing, named over their head with the crosshair on them, on the world map (m) and the local map (l), and at the way in once inside (steps/maps.sh)"
 	[final]="both games still up, no stray stand-ins, the plugin logs (errors, privacy), the host never saved or loaded, no crash"
 )
-STEPS="preflight world menu join see mirror move_vm move_host loadprobe travel gait gaits jumps save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away maps swimprobe jobsreset final"
+STEPS="preflight world menu join see mirror move_vm move_host loadprobe travel gait gaits jumps save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket jail drops engine talk rewards claws pickups traps away maps swimprobe jobsreset final"
 # Steps that need the two games in one session; the state guard puts them back in one first (smoke.sh run()).
-SESSION_STEPS="see mirror move_vm move_host gait gaits jumps save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket drops engine talk rewards claws pickups traps away travel maps loadprobe swimprobe jobsreset"
+SESSION_STEPS="see mirror move_vm move_host gait gaits jumps save_rejoin npcs npccombat actions faces swim ride shots sit peace damage npcspells pairs made knocks stagger downed forms doors quests jobs clock loot pickpocket jail drops engine talk rewards claws pickups traps away travel maps loadprobe swimprobe jobsreset"
 # Steps a run makes only when --only names them: they change a game's files for a while (each puts them back, and the
 # set-up heals what a run that died left), which the maintainer agrees to before they run by default.
 OPTIN_STEPS="forms swimprobe"
@@ -1049,6 +1050,7 @@ declare -F step_swimprobe >/dev/null || . "$RIG/steps/swimprobe.sh"
 declare -F gait_stats >/dev/null || . "$RIG/steps/gait-stats.sh"
 declare -F step_gaits >/dev/null || . "$RIG/steps/gaits.sh"
 declare -F step_pickpocket >/dev/null || . "$RIG/steps/pickpocket.sh"
+declare -F step_jail >/dev/null || . "$RIG/steps/jail.sh"
 declare -F menu_ids >/dev/null || . "$RIG/steps/menu-read.sh"
 declare -F step_menu >/dev/null || . "$RIG/steps/menu.sh"
 declare -F step_npcs >/dev/null || . "$RIG/steps/npcs.sh"
