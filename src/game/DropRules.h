@@ -767,12 +767,11 @@ namespace DropRules
 
 	// ---- which reference a drop became -----------------------------------------------------------------------------------
 
-	// The engine's container event for our player's drop is meant to name the reference the item became. On the rig's
-	// runtime (SE 1.7.104) it named none, for every drop, so nothing was ever given (every drop judged noref). The
-	// reference is now found three ways, the first that answers, whichever way our player dropped the item (the
+	// The engine's container event for our player's drop names the reference the item became by its form ID. Read as
+	// the handle CommonLib declares there it named none, for every drop, so nothing was given at first (every drop judged
+	// noref). The reference is found three ways, the first that answers, whichever way our player dropped the item (the
 	// inventory menu's Drop, the console's player.drop, a script's DropObject, the dev channel's):
-	//   1. the event's own handle, read in the sink and read again on the tick (the reference may only be made after the
-	//      event is sent): kEvent, kLate;
+	//   1. the event's own ID, of a reference there as the event came (kEvent) or by the tick (kLate);
 	//   2. what our player's drop call returned: the game side hooks the player's RemoveItem (reason kDropping, into the
 	//      world) and DropObject, and hands each reference they made here (AddCall); an event of the same item takes the
 	//      oldest one of the same count, else the oldest of that item: kCall;
@@ -782,8 +781,8 @@ namespace DropRules
 	// An event none of them names is kNone, judged noref as before: nothing taken out of our world, nothing given.
 	enum class NamedBy : std::uint8_t
 	{
-		kEvent,   // the event's handle, in the sink
-		kLate,    // the event's handle, read again on the tick
+		kEvent,   // the event's ID, its reference there in the sink
+		kLate,    // the event's ID, its reference there by the tick
 		kCall,    // the reference our player's drop call returned
 		kSearch,  // found near our player
 		kNone,    // not found: noref
@@ -819,11 +818,11 @@ namespace DropRules
 
 		struct Event
 		{
-			std::uint32_t     ref = 0;  // the reference the event named (in the sink, or late); 0: none
+			std::uint32_t     ref = 0;  // the reference the event named (there in the sink, or late); 0: none
 			std::uint32_t     base = 0;
 			std::uint32_t     count = 0;
 			bool              byPlayer = false;
-			bool              late = false;  // named by the handle read on the tick, not in the sink
+			bool              late = false;  // its reference was there on the tick, not yet in the sink
 			Clock::time_point at{};          // when the tick first read it
 			std::uint32_t     lent = 0;      // of count, those lent our player (UseRules::Loans): carried along
 		};

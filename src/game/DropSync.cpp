@@ -30,13 +30,12 @@ namespace DropSync
 
 		constexpr RE::FormID PLAYER_REF = 0x14;
 
-		// An item our player dropped, as the container event named it, read on the next frame. On SE 1.7.104 the event
-		// names no reference (ref 0): its handle is kept to read again on the tick, and the reference is otherwise found
-		// by our player's drop call or a search near our player (DropRules::Naming).
+		// An item our player dropped, as the container event named it, read on the next frame. One the event names
+		// none for (ref 0) is found by our player's drop call or a search near our player (DropRules::Naming).
 		struct DropEvent
 		{
 			RE::FormID          ref = 0;
-			RE::ObjectRefHandle handle;
+			bool                late = false;  // ... and no reference had that ID yet as the event came
 			RE::FormID          base = 0;
 			std::uint32_t       count = 0;
 			bool                byPlayer = false;  // a drop menu was open (the inventory, the console), or the dev channel dropped it
@@ -593,13 +592,9 @@ namespace DropSync
 			}
 			for (const auto& event : events) {
 				++counts.events;
-				DropRules::Naming::Event named{ .ref = event.ref, .base = event.base, .count = event.count, .byPlayer = event.byPlayer, .at = a_now, .lent = event.lent };
-				if (named.ref == 0) {
-					// The event's handle, read again now: the reference may have been made after the event was sent.
-					if (const auto late = event.handle.get()) {
-						named.ref = late->GetFormID();
-						named.late = true;
-					}
+				DropRules::Naming::Event named{ .ref = event.ref, .base = event.base, .count = event.count, .byPlayer = event.byPlayer, .late = event.late, .at = a_now, .lent = event.lent };
+				if (!Ref(named.ref, named.base)) {
+					named.ref = 0;  // gone already, or no reference of that item: the call or the search says
 				}
 				if (!naming.AddEvent(named)) {
 					++counts.namingFull;
@@ -814,6 +809,14 @@ namespace DropSync
 			}
 		}
 
+		// The reference the event names, by its form ID; 0: none. The engine writes the ID there, not a handle as CommonLib
+		// declares the field (the senders +2310F0 and, for an item gained, +23F640; SE's +1ECE20 the same): read as a handle it
+		// found nothing, and could have found some other reference.
+		RE::FormID NamedBy(const RE::TESContainerChangedEvent& a_event)
+		{
+			return static_cast<RE::FormID>(a_event.reference.native_handle());
+		}
+
 		class Sinks :
 			public RE::BSTEventSink<RE::TESContainerChangedEvent>,
 			public RE::BSTEventSink<RE::TESActivateEvent>
@@ -825,14 +828,14 @@ namespace DropSync
 				if (!a_event || a_event->oldContainer != PLAYER_REF || a_event->newContainer != 0 || a_event->itemCount <= 0 || a_event->baseObj == 0 || WorldObjects::TakingBack()) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
-				const auto ref = a_event->reference.get();
+				const auto named = NamedBy(*a_event);
 				// Our player's own drop (a drop menu open, or the dev channel's call), else a script's.
 				const bool      byPlayer = devDropping.exchange(false) || DropMenuOpen();
 				const auto      left = WorldObjects::LeftByUs(a_event->baseObj, static_cast<std::uint32_t>(a_event->itemCount), byPlayer);
 				std::lock_guard guard{ queueLock };
 				if (dropQueue.size() < MAX_QUEUED) {
-					dropQueue.push_back({ .ref = ref ? ref->GetFormID() : 0,
-						.handle = a_event->reference,
+					dropQueue.push_back({ .ref = named,
+						.late = named != 0 && !RE::TESForm::LookupByID<RE::TESObjectREFR>(named),
 						.base = a_event->baseObj,
 						.count = static_cast<std::uint32_t>(a_event->itemCount),
 						.byPlayer = byPlayer,
