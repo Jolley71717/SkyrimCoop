@@ -151,6 +151,9 @@ TEST("keep past: a story quest finished before us is told from one a friend play
 	CHECK(marks.Runs(ELDER, "Fragment_7") == Whose::kPast);
 	marks.Scene(ELDER, Whose::kPast);
 	CHECK(marks.PlaysScene(ELDER) == Whose::kPast);
+	CHECK(MaySetRace(Whose::kOurs));
+	CHECK(!MaySetRace(Whose::kSession));
+	CHECK(!MaySetRace(Whose::kPast));
 	CHECK(PastGives(0x000990DF));  // the key to Delphine's secret room
 	CHECK(!PastGives(0x000139BD));
 	CHECK(!PastGives(0));

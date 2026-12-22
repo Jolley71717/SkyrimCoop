@@ -59,6 +59,10 @@ namespace KeepRules
 		kPast,
 	};
 
+	// Whether a fragment may set our player's race: who becomes a vampire, or is one no more, is who chose it. The functions of
+	// CharacterCalls.h are stopped before they come to it; this holds for a script not among them.
+	[[nodiscard]] constexpr bool MaySetRace(Whose a_whose) { return a_whose == Whose::kOurs; }
+
 	inline constexpr auto        MADE_FOR = 30s;  // a stage made or a quest started for the session: its event comes within this
 	inline constexpr std::size_t MAX_LEDGER = 4096;
 	inline constexpr int         MAX_COUNT = 1'000'000;

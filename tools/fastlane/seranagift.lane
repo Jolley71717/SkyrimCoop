@@ -20,5 +20,5 @@ dev 'quest 0200284F'
 expect reply 'objectives=.*120:1' -- the script that turns who plays it ran to its end here (engine state)
 dev keeps
 expect reply 'race=$RACE ' -- our player is what they were (engine state)
-expect reply 'calls=1 ' -- it was asked for once, and refused
+expect reply 'races=0 .*calls=1 .*ReceiveSeranasGift not run' -- the gift was asked for once, and stopped before any of it
 expect exit bot:ben 0

@@ -284,10 +284,11 @@ namespace Keeps
 				}
 				return !session;
 			case Act::kSetRace:
-				if (session) {
-					denied(counts.races, "set their race");
+				if (KeepRules::MaySetRace(whose)) {
+					return true;
 				}
-				return !session;
+				denied(counts.races, "set their race");
+				return false;
 			case Act::kAddSpell:
 				{
 					const auto spell = arg(0).IsObject() ? arg(0).Unpack<RE::SpellItem*>() : nullptr;
@@ -336,7 +337,8 @@ namespace Keeps
 					const auto base = ref ? ref->GetBaseObject() : form->As<RE::TESBoundObject>();
 					const int  asked = arg(1).GetSInt();
 					if (!base) {
-						return true;  // a list of forms: the engine's own business
+						// a list of forms: the engine's own business, but for what a finished story quest gives (KeepRules::PAST_GIFTS)
+						return a_asked.act != Act::kGiveItem || whose != KeepRules::Whose::kPast;
 					}
 					if (a_asked.act == Act::kGiveItem && whose == KeepRules::Whose::kPast && !KeepRules::PastGives(base->GetFormID())) {
 						++counts.pastItems;
