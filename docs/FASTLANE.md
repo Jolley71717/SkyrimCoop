@@ -168,6 +168,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `jump` | anywhere outdoors: it goes to the same cell, then to a ledge in cell Tamriel -4,-6 | a walking friend jumping every 3 s: `charState` 0, 1, 2, 0 with `driver=engine` all the way (`expect passes`), `inJumpState=0` within 2 s of the landing; one falling 2000 units lands the same way, `health=100`; one running off a ledge falls and lands with no jump |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
 | `ride` | anywhere outdoors: it goes to `walk`'s place, no horse needed | `ride base` and the console make a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `reconnect` | anywhere in the world | the line to the server is cut for half a minute and comes back: our game goes back in by itself as the same player, the friend is drawn once; cut again and left, it does not |
 | `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
 | `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
 | `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
@@ -279,6 +280,13 @@ after each load, reads `encounters`, and ends as `NOT JUDGED` (exit 2) when eith
 The bot's part: `--live 1` takes script lines from its standard input as they come. The verbs added for the soak (`place`,
 `spawn`, `despawn`, `drop`, `takedrops`, `help`, `down`, `up`, `door`, `weather`, `shoot`, `swing`) work in a script file
 too; `bot/Script.h` lists them. The server's `--books S` logs the sizes of its books every S seconds.
+
+## Cutting the line
+
+`line down` and `line up`: what the game and the server send each other goes nowhere, then through again, as when a cable is
+pulled. Neither is told, so each notices by itself (10 to 20 seconds). In a lane with such a line the game joins at a port of
+the runner's own, which passes everything on; `$LINE` is that port, for a bot that is to be cut off too (`--server
+127.0.0.1:$LINE`). The other bots join the server straight.
 
 ## `expect rules`: a body's states against a table
 

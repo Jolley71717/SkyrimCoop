@@ -355,6 +355,22 @@ expect exit bot:friend 0 -- the bot ended well
 	if ($ReadOnly) { } elseif (-not ($game.heard -contains 'session leave')) { $failed++; Write-Host 'FAIL  the runner took the game out of the session at the end: no session leave heard' -ForegroundColor Red } else { Write-Host 'ok    the runner took the faked game out of the session at the end' }
 	$cases++
 
+	# The line to the server: a bot through it is cut off for good while it is down, and one through it once it is up joins.
+	$cut = Write-Lane 'line' @"
+title the line to the server is cut and made again
+step one
+bot friend --server 127.0.0.1:`$LINE --radius 0 --seconds 60
+wait until server 'server: player [0-9]+ joined' 15 -- in, through the line
+line down
+wait until server 'server: player [0-9]+ left' 45 -- cut off
+line up
+bot again --server 127.0.0.1:`$LINE --radius 0 --seconds 10
+wait until server 'server: player [0-9]+ joined' 15 -- in once more
+"@
+	Test-Case 'line down cuts the game off, line up lets it in' @($cut, '-NoGame') 0 @('PASS.*in, through the line', 'PASS.*cut off', 'PASS.*in once more', 'packets passed') @('  FAIL  ')
+	$badLine = Write-Lane 'line-unread' "title a line that is neither`nstep one`nline sideways"
+	Test-Case 'line wants down or up' @($badLine, '-Check') 2 @('line wants down or up')
+
 	$engineFail = Write-Lane 'engine-fail' @"
 title an engine field that never comes is a FAIL
 step one
