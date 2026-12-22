@@ -189,6 +189,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `facereload` | anywhere (it jumps to Riverwood's inn); writes and loads a save of its own; load a save after | the same picture on a friend after our game saved and loaded; none of it on the next friend once they left |
 | `skintone` | anywhere (it jumps to Riverwood's inn); load the save again after | our player's body colour, skin tone and head parts are sent as our own game draws them: the default character, a vampire, cured |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
+| `textures` | anywhere, in a game just started | long trips between Whiterun and Solitude, alone and with three friends, leave the graphics card's memory within 300 MB of what it was ([TEXTURE-LEAK.md](TEXTURE-LEAK.md)) |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |

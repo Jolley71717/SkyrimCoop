@@ -1,0 +1,73 @@
+# The game's texture leak (docs/TEXTURE-LEAK.md): long trips there and back leave the card's memory as it was, alone and
+# with friends about. About five minutes. The memory is Windows' own count for the game (`textures`: cardMB, grewMB since
+# the last `textures mark`). Seen on one PC in 1.7.104: the first step's three trips add 738 MB with the leak and 131 with
+# our fix; the second step's four take 103 MB off with our fix.
+#   tools\fastlane\fastlane.ps1 textures
+# Anywhere, in a game just started (the lane goes to the places itself). It must FAIL with bFixTextureLeak = false and no
+# other fix installed. With DwemerEngineer's plugin installed it passes too, by theirs: the reply says fix=theirs.
+title long trips leave the graphics card's memory as it was
+
+step alone
+need game
+dev 'console tgm' -- nothing on the way may end the run
+dev 'console cow Tamriel 10 0' -- where the measured trips began
+expect engine 14 x > 38000 60
+expect engine 14 3d == 1 60
+wait 20
+dev textures mark
+expect reply 'cardMB=[1-9][0-9]+ grewMB=0\b' -- the card's memory is read
+dev 'console coc WhiterunExterior01' -- the first trip
+expect engine 14 x < 35000 60
+expect engine 14 3d == 1 60
+wait 20
+dev 'console coc SolitudeExterior01' -- the second
+expect engine 14 y > 70000 60
+expect engine 14 3d == 1 60
+wait 20
+dev 'console coc WhiterunExterior01' -- the third
+expect engine 14 y < 20000 60
+expect engine 14 3d == 1 60
+wait 20
+dev textures
+expect reply 'fix=(on freed=[0-9]{3,}|theirs) ' -- a fix is in place, and ours has freed textures
+dev textures
+expect reply 'grewMB=(-[0-9]+|[0-9][0-9]?|[12][0-9][0-9])\b' -- less than 300 MB more in use than before
+
+step friends
+need game
+set X where 'pos=\((-?[0-9]+)' -- the friends stand where we do
+set Y where 'pos=\([-0-9.]+,(-?[0-9]+)'
+set Z where 'pos=\([-0-9.]+,[-0-9.]+,(-?[0-9]+)'
+bot one --radius 150 --seconds 300
+bot two --radius 250 --seconds 300
+bot three --radius 350 --seconds 300
+wait until bot:one 'welcomed as player ([0-9]+)' 15
+wait until bot:two 'welcomed as player ([0-9]+)' 15
+wait until bot:three 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20 -- a friend stands there
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20 -- a second
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20 -- and the third
+wait 15
+dev textures mark
+expect reply 'cardMB=[1-9][0-9]+ grewMB=0\b' -- the card's memory is read
+dev 'console coc SolitudeExterior01' -- away
+expect engine 14 y > 70000 60
+expect engine 14 3d == 1 60
+wait 20
+dev 'console coc WhiterunExterior01' -- and back to them
+expect engine 14 y < 20000 60
+expect engine 14 3d == 1 60
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20 -- a friend is there again
+wait 15
+dev 'console coc SolitudeExterior01'
+expect engine 14 y > 70000 60
+expect engine 14 3d == 1 60
+wait 20
+dev 'console coc WhiterunExterior01'
+expect engine 14 y < 20000 60
+expect engine 14 3d == 1 60
+wait 20
+dev textures
+expect reply 'fix=(on freed=[0-9]{3,}|theirs) ' -- the fix is still in place
+dev textures
+expect reply 'grewMB=(-[0-9]+|[0-9][0-9]?|[12][0-9][0-9])\b' -- less than 300 MB more in use than before
