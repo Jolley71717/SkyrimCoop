@@ -34,9 +34,10 @@ namespace TextureReleaseRules
 		kFix,        // the tested game, its function as it left the factory
 		kOff,        // the player turned it off
 		kOtherGame,  // another version: not read there, so not touched
-		kTheirs,     // the other plugin that fixes this is loaded
+		kTheirs,     // the other plugin that fixes this is loaded, and the function is changed: by it
+		kTheirsIdle, // it is loaded, and the function is still the game's own: nobody fixes it, and ours stays off all the same
 		kOtherCode,  // the tested game, but not its code there: another mod's change, most likely
-		kTakenOver,  // ours was in place, and another mod wrote over it later
+		kTakenOver,  // ours was in place, and another mod changed the same spot later: ours runs only if that mod calls on
 	};
 
 	// The word the developer channel says (`textures`: fix=).
@@ -53,6 +54,8 @@ namespace TextureReleaseRules
 			return "othergame";
 		case Verdict::kTheirs:
 			return "theirs";
+		case Verdict::kTheirsIdle:
+			return "theirsidle";
 		case Verdict::kOtherCode:
 			return "othercode";
 		case Verdict::kTakenOver:
@@ -71,11 +74,12 @@ namespace TextureReleaseRules
 		if (!a_testedGame) {
 			return Verdict::kOtherGame;
 		}
-		if (a_theirsLoaded) {
-			return Verdict::kTheirs;
-		}
 		const std::span<const std::uint8_t> code = a_code();
-		return code.size() == a_size && Hash(code) == a_hash ? Verdict::kFix : Verdict::kOtherCode;
+		const bool                          games = code.size() == a_size && Hash(code) == a_hash;
+		if (a_theirsLoaded) {
+			return games ? Verdict::kTheirsIdle : Verdict::kTheirs;
+		}
+		return games ? Verdict::kFix : Verdict::kOtherCode;
 	}
 
 	// A user of a texture lets go of it: the last one (the count was 1) frees it. The engine's own test, +100F190 and

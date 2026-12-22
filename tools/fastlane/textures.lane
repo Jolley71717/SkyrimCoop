@@ -1,6 +1,7 @@
 # The game's texture leak (docs/TEXTURE-LEAK.md): long trips there and back leave the card's memory as it was, alone and
 # with friends about. About five minutes. The memory is Windows' own count for the game (`textures`: cardMB, grewMB since
-# the last `textures mark`). Seen on one PC in 1.7.104: three trips add about 2300 MB with the leak, about 50 without.
+# the last `textures mark`). Seen on one PC in 1.7.104: the first step's three trips add 738 MB with the leak and 131 with
+# our fix; the second step's four take 103 MB off with our fix.
 #   tools\fastlane\fastlane.ps1 textures
 # Anywhere, in a game just started (the lane goes to the places itself). It must FAIL with bFixTextureLeak = false and no
 # other fix installed. With DwemerEngineer's plugin installed it passes too, by theirs: the reply says fix=theirs.
@@ -30,7 +31,7 @@ wait 20
 dev textures
 expect reply 'fix=(on freed=[0-9]{3,}|theirs) ' -- a fix is in place, and ours has freed textures
 dev textures
-expect reply 'grewMB=(-[0-9]+|[0-9][0-9]?|[1-4][0-9][0-9])\b' -- less than 500 MB more in use than before
+expect reply 'grewMB=(-[0-9]+|[0-9][0-9]?|[12][0-9][0-9])\b' -- less than 300 MB more in use than before
 
 step friends
 need game
@@ -69,4 +70,4 @@ wait 20
 dev textures
 expect reply 'fix=(on freed=[0-9]{3,}|theirs) ' -- the fix is still in place
 dev textures
-expect reply 'grewMB=(-[0-9]+|[0-9][0-9]?|[1-4][0-9][0-9])\b' -- less than 500 MB more in use than before
+expect reply 'grewMB=(-[0-9]+|[0-9][0-9]?|[12][0-9][0-9])\b' -- less than 300 MB more in use than before

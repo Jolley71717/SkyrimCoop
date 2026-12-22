@@ -13,7 +13,8 @@
 
 #include <dxgi1_4.h>
 
-// The replacement (Destroy) follows src/main.cpp of DwemerEngineer's GOG-Leak-Fix (GPL-3.0), see TextureRelease.h.
+// The replacement (Destroy) is modified from src/main.cpp of DwemerEngineer's GOG-Leak-Fix (GPL-3.0), December 2026: written
+// anew around the checks and counts here. See TextureRelease.h.
 
 namespace TextureRelease
 {
@@ -101,6 +102,9 @@ namespace TextureRelease
 		case Verdict::kTheirs:
 			logs::info("Textures: DwemerEngineer's GOG-Leak-Fix is loaded and fixes the game's texture leak: ours stays off");
 			return;
+		case Verdict::kTheirsIdle:
+			logs::warn("Textures: DwemerEngineer's GOG-Leak-Fix is loaded, but the game's texture destroy is unchanged: the leak is not fixed (ours stays off while that plugin is there)");
+			return;
 		case Verdict::kOtherCode:
 			logs::warn("Textures: the game's texture destroy is already changed (by another mod?): left alone, ours stays off");
 			return;
@@ -116,7 +120,7 @@ namespace TextureRelease
 	{
 		if (state == Verdict::kFix && std::memcmp(ours.data(), reinterpret_cast<const void*>(entry), ours.size()) != 0) {
 			state = Verdict::kTakenOver;
-			logs::warn("Textures: another mod wrote over our fix for the game's texture leak: theirs is the one that runs");
+			logs::warn("Textures: another mod changed the game's texture destroy after our fix for its leak: ours runs only if that mod calls on");
 		}
 	}
 

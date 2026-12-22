@@ -3,8 +3,8 @@
 #include <string>
 #include <string_view>
 
-// Skyrim 1.7.104 loses the graphics memory of nearly every texture it lets go of, with or without this mod: 700 to 900 MB
-// a trip to a far city and back (docs/TEXTURE-LEAK.md). Its texture destroy (+100F190, ID 77322) releases each object of a
+// Skyrim 1.7.104 loses the graphics memory of nearly every texture it lets go of, with or without this mod: hundreds
+// of MB in a few trips to a far city (docs/TEXTURE-LEAK.md). Its texture destroy (+100F190, ID 77322) releases each object of a
 // texture twice; the file loader (+101F230) hands out one reference, and 1.5.97's destroy (+D6EC70, ID 75527) releases
 // once. This puts a destroy in its place that releases each once (TextureReleaseRules.h).
 //

@@ -76,7 +76,7 @@ TEST("texture leak: fixed only while every byte of the function is the game's")
 	CHECK(Of(code, TextureReleaseRules::CODE_HASH) == Verdict::kOtherCode);
 }
 
-TEST("texture leak: turned off, in another version or beside the other fix, the code is not even looked at")
+TEST("texture leak: turned off or in another version, the code is not even looked at")
 {
 	int        looked = 0;
 	const auto code = Code();
@@ -86,12 +86,23 @@ TEST("texture leak: turned off, in another version or beside the other fix, the 
 	};
 	CHECK(Judge(false, true, false, read, Hash(code)) == Verdict::kOff);
 	CHECK(Judge(true, false, false, read, Hash(code)) == Verdict::kOtherGame);
-	CHECK(Judge(true, true, true, read, Hash(code)) == Verdict::kTheirs);  // the other plugin that fixes it: ours stays off
 	CHECK(Judge(false, true, true, read, Hash(code)) == Verdict::kOff);
 	CHECK(Judge(true, false, true, read, Hash(code)) == Verdict::kOtherGame);
 	CHECK(looked == 0);
 	CHECK(Judge(true, true, false, read, Hash(code)) == Verdict::kFix);
 	CHECK(looked == 1);
+}
+
+TEST("texture leak: beside the other fix ours stays off, and a plugin of that name that changed nothing is not called a fix")
+{
+	const auto code = Code();
+	auto       theirs = code;
+	theirs[0] = 0xE9;  // its jump
+	const auto of = [&](const std::vector<std::uint8_t>& a_code) {
+		return Judge(true, true, true, [&] { return std::span<const std::uint8_t>{ a_code }; }, Hash(code));
+	};
+	CHECK(of(theirs) == Verdict::kTheirs);
+	CHECK(of(code) == Verdict::kTheirsIdle);
 }
 
 // What 1.7.104 does itself (+100F190): view, texture, second slot, then texture, second slot, view again.
@@ -158,7 +169,7 @@ TEST("texture leak: only the last user of a texture frees it")
 TEST("texture leak: every state has a word of its own for the test tools")
 {
 	std::vector<std::string_view> words;
-	for (const auto state : { Verdict::kWaiting, Verdict::kFix, Verdict::kOff, Verdict::kOtherGame, Verdict::kTheirs, Verdict::kOtherCode, Verdict::kTakenOver }) {
+	for (const auto state : { Verdict::kWaiting, Verdict::kFix, Verdict::kOff, Verdict::kOtherGame, Verdict::kTheirs, Verdict::kTheirsIdle, Verdict::kOtherCode, Verdict::kTakenOver }) {
 		const auto word = TextureReleaseRules::Word(state);
 		CHECK(word != "unknown" && std::ranges::find(words, word) == words.end());
 		words.push_back(word);
