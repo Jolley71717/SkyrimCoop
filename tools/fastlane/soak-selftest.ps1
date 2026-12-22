@@ -151,8 +151,9 @@ public class FakeSoakGame
 		int count; bool isHere; string leaving;
 		lock (here) { count = here.Count + stuck.Count; isHere = w.Length == 3 && here.Contains(w[2]); }
 		if (plant == "blind") count = 0;
-		// marked for deletion and not freed: a load frees them, unless that is what is planted
+		// marked for deletion and not freed: gone at the next look, unless that is what is planted (keeps: until a load)
 		var graves = Math.Max(0, joins - freed);
+		if (plant != "unfreed" && plant != "keeps") freed = joins;
 		leaving = (plant == "renamed" ? "going=" : "leaving=") + graves + " (disabled=0 deleted=" + graves + " held=0)";
 		switch (w[0]) {
 		case "status": return "skyrimcoop protocol=46 ticks=" + (plant == "frozen" ? 5 : Ticks - tickLost) + " frameHook=on offThread=0 postedMost=1";
@@ -174,6 +175,7 @@ public class FakeSoakGame
 			Log("I", "Session: said hello (3 plugins, load order 1234ABCD)");
 			return "joining role=friend connection=connecting";
 		case "standins": return "players=" + count + " standins=" + count + " " + leaving + " lost=0 detachedNow=0 detachedBack=0";
+		case "collect": return plant == "keeps" ? "error: unknown command collect" : "actors: given=" + (plant == "ungiven" ? 0 : joins) + " freed=0 waiting=0 | items: given=0 freed=0 waiting=0 | markers: given=0 freed=0 waiting=0";
 		case "strays": return "strays=0 standins=" + count + " held=0 presetActors=" + count;
 		case "refs": return "installed=1 book=0 outstanding=0 pending=0 held=0";
 		case "loot": return "installed=1 out=0 waiting=0 again=0 sent=0";
@@ -244,7 +246,7 @@ Check 'a warning''s kind leaves its numbers out' ((Get-WarningKind '[13:14:54.95
 
 # ---- whole runs ------------------------------------------------------------------------------------------------------------------------
 $base = Join-Path ([IO.Path]::GetTempPath()) ('skyrimcoop-soak-selftest-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
-function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only, [int]$code, [string[]]$has, [int]$perCycle = 2, [string]$soakPlant = '', [string]$savesAfter = 'mine') {
+function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only, [int]$code, [string[]]$has, [int]$perCycle = 2, [string]$soakPlant = '', [string]$savesAfter = 'mine', [switch]$CountUnfreed) {
 	if ($Case -and $name -notmatch $Case) { return }
 	$work = Join-Path $base "$plant$(Get-Random -Maximum 9999)"
 	[void](New-Item -ItemType Directory -Force (Join-Path $work 'saves'))
@@ -258,7 +260,7 @@ function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only
 		$env:SKYRIMCOOP_DEV_PORT = (Get-Content (Join-Path $work 'port') -Raw).Trim()
 		$env:SKYRIMCOOP_DEV_TOKEN = Join-Path $work 'dev.token'
 		$env:SKYRIMCOOP_SAVES = Join-Path $work 'saves'
-		$planted = if ($soakPlant) { @('-Plant', $soakPlant) } else { @() }
+		$planted = @(if ($soakPlant) { '-Plant'; $soakPlant }) + @(if ($CountUnfreed) { '-CountUnfreed' })
 		$out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'soak.ps1') -Minutes $minutes -Seed 11 -Only $only -PerCycle $perCycle -MostFriends 3 -Mode $Mode @planted -Out (Join-Path $work 'out') 2>&1 | Out-String -Width 400
 		$got = $LASTEXITCODE
 		$bad = @()
@@ -277,7 +279,7 @@ function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only
 }
 if (-not $Quick) {
 	try {
-		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'deleted stand-ins the game had not freed yet: [1-9]\d* at most; [1-9]\d* freed', 'back at 0 after having been above it: .*server players, stand-ins', 'private memory \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
+		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'back at 0 after having been above it: .*actors not freed.*stand-ins not freed', 'back at 0 after having been above it: .*server players, stand-ins', 'private memory \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
 		Test-Run 'a planted leak of memory: FAIL' 'leak' 3.5 'rejoin,weather' 1 @('FAIL  private memory')
 		Test-Run 'a planted leak of handles: FAIL' 'handles' 3.5 'rejoin,weather' 1 @('FAIL  handles')
 		Test-Run 'a planted stall: the run ends, naming the frame' 'stall' 2 'rejoin,weather' 1 @('a frame of 1[0-9]{3} ms', 'the last actions')
@@ -302,7 +304,11 @@ if (-not $Quick) {
 		Test-Run 'a server that goes down after the last cycle: FAIL' 'none' 0.2 'rejoin' 1 @('the server was down at the end') 1 'serverend'
 		Test-Run 'a red line after the last cycle: FAIL' 'endred' 0.2 'rejoin' 1 @('a red line in the game.s log as the run ended') 1
 		Test-Run 'a command the game refuses: FAIL' 'refuses' 0.2 'weather' 1 @('the game refused a command') 1
-		Test-Run 'deleted copies no load frees: FAIL' 'unfreed' 1 'rejoin,save' 1 @('deleted stand-ins and the game freed none') 2
+		Test-Run 'deleted copies that stay in memory: the run ends at the quiet point' 'unfreed' 0.3 'rejoin' 1 @('after the last friend left: .*stand-ins not freed=[1-9]') 1
+		Test-Run 'no copy ever given to the game to free: FAIL, not "none left"' 'ungiven' 0.3 'rejoin' 1 @('never counted above 0.*stand-ins not freed') 1
+		Test-Run 'a build that does not say what it gave: FAIL' 'keeps' 0.3 'rejoin' 1 @('actors not freed is not in the reply') 1
+		Test-Run 'the same build, its deleted copies only counted: PASS once a load freed them' 'keeps' 1 'rejoin,save' 0 @('soak: PASS', 'at the quiet points .*[1-9]') 2 '' 'mine' -CountUnfreed
+		Test-Run 'only counted, and no load frees them: FAIL' 'unfreed' 1 'rejoin,save' 1 @('deleted stand-ins and the game freed none') 2 '' 'mine' -CountUnfreed
 		Test-Run 'saves that grow: FAIL' 'saves' 1.5 'save' 1 @('FAIL  save size') 3
 	} finally { Remove-Item -Recurse -Force $base -ErrorAction SilentlyContinue }
 }

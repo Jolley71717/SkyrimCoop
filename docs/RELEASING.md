@@ -65,7 +65,7 @@ tools\fastlane\soak.ps1 -Candidate dist\out\SkyrimCoop-X.Y.Z-rcN.manifest.txt
 
 It replaces a 90-minute run. Time alone finds little; what goes wrong over hours goes wrong because something was done often: a copy left behind each time a friend leaves, a little memory at each load. So the soak does those things as often as it can, in a shuffled order from a seed it prints (`-Seed N` runs the same order again):
 
-- friends join, leave, come back, all at once and one by one, in the saddle, swimming, in a fight, with their spawns out, and with no goodbye at all; the game itself leaves the session and joins again;
+- friends join, leave, come back, all at once and one by one, in the saddle, in a chair, swimming, in a fight, down, while the game loads, with their spawns out, and with no goodbye at all; the game itself leaves the session and joins again;
 - the player goes in and out of the inn, fast travels, saves and loads (with a friend in the saddle too), goes down and is helped up, moves doors, gold, chests and drops, talks, and fights;
 - friends' arrows, weather and downs come in while all that goes on.
 

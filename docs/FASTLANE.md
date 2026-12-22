@@ -148,6 +148,7 @@ of them, everyone leaves (now and then one with no goodbye), and at the quiet po
 |---|---|
 | `rejoin` `burst` `crash` `session` | the leaver's copy gone and a new one with 3D; all at once, several times over; a friend whose process dies; the game itself out and in |
 | `ride` `swim` `fight` | `mounted`, `swimming`, wolves in combat, with a leave and a rejoin in the middle; the horse without a rider, the wolves dead and gone |
+| `sit` `downleave` `loadleave` | a friend who leaves in a chair, on its knees and on the way down, and as our game goes in and out of the inn; back each time |
 | `spawn` | a friend's spawns copied here, and gone when it takes them away or leaves |
 | `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side |
 | `save` | a save (sometimes with a friend in the saddle) and its load: still in the session, all back, no copy out of the save |
@@ -161,9 +162,10 @@ while there was something to count (a rider while a friend rode, a copy while a 
 holds up long enough to see (stand-ins on their way out, what waits in a queue) are not in that rule: the summary's `back
 at 0 after having been above it` names the ones the run did see.
 
-Stand-ins deleted but not yet freed by the engine (`standins` says `deleted=`) are not a counter that returns to 0 by itself: in
-the game a load freed them and two changes of cell did not. The summary says the most there were and how many were freed; a
-run that loads saves and sees none freed fails.
+Copies of friends and of items given to the game to free (`collect` on the developer channel, `src/game/Collect.h`) must all be
+freed at every quiet point too, and at least one must have been given. A build from before that fix keeps them until a load:
+`-CountUnfreed` only counts them (`deleted=` of `standins`), and fails if loads free none; it can never pass as a release
+soak. Those left in a cell the game keeps in memory (`held=`) are only said.
 
 It writes to a folder in TEMP (its first line says which): `actions.log` (every command and what was seen), `samples.csv`
 (memory, handles, frame time every 5 s), the server's, the bots' and the game's logs. When it fails it prints the last
