@@ -1453,6 +1453,14 @@ TEST("npc protocol 45: a spawn's end (kGone) and the owners' gone list read back
 	CHECK(!Protocol::DecodeNpcOwners(forged));
 }
 
+TEST("npc rules: another actor under a known run-time form id is a new one, as is any once the engine freed the old one")
+{
+	const int one = 0, other = 0;
+	CHECK(!NpcRules::Reborn(&one, &one));
+	CHECK(NpcRules::Reborn(&one, &other));
+	CHECK(NpcRules::Reborn(nullptr, &one));
+}
+
 TEST("npc book: a spawn's end (kGone) is its spawner's alone to say; it lets the spawn go and is told even when let go of already")
 {
 	NpcBook::Book book;

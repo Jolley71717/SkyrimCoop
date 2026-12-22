@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -736,6 +737,67 @@ namespace CopyHealth
 		std::map<std::uint32_t, State> states;
 	};
 
+	// Every NPC the session has dead, by its runner's word, and what this game does with one of them alive here.
+	// A spawn of our own lives in this game's world alone, and only this game says its death: what the session says of it is
+	// an echo of that word, never news. The engine gives a deleted reference's run-time form id to the next one it makes, so
+	// a living spawn of ours under a dead one's id is another being: it never inherits the death, whichever comes first, the
+	// old one's end or the new one (Ended, Born, Word). Loaded from an older save it lives too, as the host's own kills do.
+	struct SessionDead
+	{
+		using Key = Protocol::NpcKey;
+
+		std::map<Key, Protocol::NpcDeath> dead;  // and how each died
+		std::set<Key>                     ours;  // of those, the ones this game said
+		DeadHere                          here;  // those killed here, since the world loaded
+
+		void Forget(const Key& a_key)
+		{
+			dead.erase(a_key);
+			ours.erase(a_key);
+			here.Forget(a_key.id);
+		}
+
+		// Our spawn was deleted by our engine: its death ends with it, as the server's does (NpcFates::Gone).
+		void Ended(const Key& a_key) { Forget(a_key); }
+
+		// One loaded here, looked at: a living spawn of ours that the session has dead is a new one under an old one's id.
+		// True when a death was forgotten for it.
+		bool Born(const Key& a_key, DeadLooks a_looks, std::uint32_t a_ourId)
+		{
+			if (a_looks == DeadLooks::kBody || !a_key.IsSpawn() || a_key.spawner != a_ourId || !dead.contains(a_key)) {
+				return false;
+			}
+			Forget(a_key);
+			return true;
+		}
+
+		// The session's word of a death. False for a spawn of our own: nothing is to be done with it (one said late, the
+		// server's word to everyone, may name an id a new spawn of ours has by now).
+		bool Word(const Protocol::NpcDeath& a_death, std::uint32_t a_ourId)
+		{
+			if (a_death.key.IsSpawn() && a_death.key.spawner == a_ourId) {
+				return false;
+			}
+			if (dead.size() < Protocol::MAX_NPCS || dead.contains(a_death.key)) {
+				dead[a_death.key] = a_death;
+			}
+			return true;
+		}
+
+		// Whether this game sees to it that one loaded here is dead (DeadHere says how).
+		[[nodiscard]] bool Kills(const Key& a_key, DeadLooks a_looks, bool a_weAreHost) const
+		{
+			return dead.contains(a_key) && a_looks != DeadLooks::kSessionsRaise && KillsOnLoad(a_weAreHost, ours.contains(a_key));
+		}
+
+		void Clear()
+		{
+			dead.clear();
+			ours.clear();
+			here.Clear();
+		}
+	};
+
 	// Kills of copies held here (DiesHere) and still owed, by the copy's form id (the kill hook adds them on any thread:
 	// the caller locks).
 	// - Our player's blow: sent as a killing blow at the copy's next look with its runner's word (Seen::heldByUs). Owed for
@@ -895,4 +957,13 @@ namespace CopyHealth
 		std::unordered_map<std::uint32_t, Owed>              entries;
 		std::unordered_map<std::uint32_t, Clock::time_point> essentialAt;  // copies seen essential here, when last
 	};
+
+	// A load or a new game takes the world: what was seen of its raises, and the kills owed in it, go with it. A kill owed
+	// was that world's story: the one loaded may not be there yet, and put on in it (HeldKills::Run) the next save would
+	// keep the NPC dead. Whom the session has dead comes back by the server's word. The caller locks both.
+	inline void WorldGone(Raises& a_raises, HeldKills& a_held)
+	{
+		a_raises.Clear();
+		a_held.Clear();
+	}
 }
