@@ -2390,7 +2390,7 @@ TEST("quest maker: a quest our player had begun is caught up by the stages they 
 	CHECK(given == (std::map<std::uint16_t, int>{ { 50, 1 } }));
 }
 
-TEST("quest story: a quest caught up that our player never began keeps its gifts out after a second join")
+TEST("quest story: a quest caught up that our player never began keeps its gifts out after a second join and a load too")
 {
 	QuestRules::CaughtUp caught;
 	CHECK(!caught.Withholds(0x10, 0));  // begun by themselves: its gifts are theirs
@@ -2398,8 +2398,11 @@ TEST("quest story: a quest caught up that our player never began keeps its gifts
 	CHECK(caught.Withholds(0x10, 0));
 	CHECK(!caught.Withholds(0x10, 2));  // done with a friend now: as for everyone
 	CHECK(!caught.Withholds(0x20, 0));
-	caught.Clear();  // a load
-	CHECK(!caught.Withholds(0x10, 0));
+	QuestRules::CaughtUp loaded;
+	loaded.Load(caught.Rows());
+	CHECK(loaded.Withholds(0x10, 0));
+	loaded.Load({});  // a save from before it
+	CHECK(!loaded.Withholds(0x10, 0));
 }
 
 TEST("quest story: what the session has finished is begun one quest at a time, in the stories' order, once all is quiet")

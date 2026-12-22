@@ -146,7 +146,7 @@ namespace LootRules
 	}
 
 	// The containers a script put everything our player carried in, whichever script did it (a mod's too, which the scan
-	// can't know): private from then on, until a load.
+	// can't know): private from then on, in this world and its saves.
 	class KeptBook
 	{
 	public:

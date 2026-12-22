@@ -538,7 +538,53 @@ namespace Keeps
 		ledger.Give(a_quest, KeepRules::Kind::kItem, a_item, static_cast<int>((std::min<std::uint32_t>)(a_count, KeepRules::MAX_COUNT)));
 	}
 
-	void ForgetWorld()
+	void WriteCoSave(SKSE::SerializationInterface* a_intf)
+	{
+		std::vector<KeepRules::Ledger::Row> rows;
+		{
+			std::lock_guard guard{ lock };
+			rows = ledger.Rows();
+		}
+		// a thing made as the game ran has no name a load can find again
+		std::erase_if(rows, [](const auto& a_row) { return a_row.quest >= 0xFF000000 || (a_row.kind == KeepRules::Kind::kItem && a_row.id >= 0xFF000000); });
+		if (rows.empty()) {
+			return;
+		}
+		if (!a_intf->OpenRecord(COSAVE_KEEPS, COSAVE_KEEPS_VERSION)) {
+			logs::warn("Co-save: could not open the record of what quests gave");
+			return;
+		}
+		const auto count = static_cast<std::uint32_t>(rows.size());
+		a_intf->WriteRecordData(&count, sizeof(count));
+		a_intf->WriteRecordData(rows.data(), static_cast<std::uint32_t>(rows.size() * sizeof(rows[0])));
+	}
+
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		using Row = KeepRules::Ledger::Row;
+		std::uint32_t count = 0;
+		if (a_version != COSAVE_KEEPS_VERSION || a_length < sizeof(count) || a_intf->ReadRecordData(&count, sizeof(count)) != sizeof(count) ||
+			count > KeepRules::MAX_LEDGER || a_length != sizeof(count) + count * sizeof(Row)) {
+			logs::warn("Co-save: a record of what quests gave that can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		std::vector<Row> rows;
+		for (std::uint32_t i = 0; i < count; ++i) {
+			Row row;
+			if (a_intf->ReadRecordData(&row, sizeof(row)) != sizeof(row)) {
+				logs::warn("Co-save: the record of what quests gave ended early");
+				break;
+			}
+			// a quest or an item of a plugin this load order lacks is gone
+			if (a_intf->ResolveFormID(row.quest, row.quest) && (row.kind != KeepRules::Kind::kItem || a_intf->ResolveFormID(row.id, row.id))) {
+				rows.push_back(row);
+			}
+		}
+		std::lock_guard guard{ lock };
+		ledger.Load(rows);
+	}
+
+	void RevertCoSave()
 	{
 		std::lock_guard guard{ lock };
 		ledger.Load({});

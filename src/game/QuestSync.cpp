@@ -2436,7 +2436,52 @@ namespace QuestSync
 	{
 		std::lock_guard lock{ coSaveLock };
 		loadedRuns.clear();
-		caughtUp.Clear();  // not in the save: a quest caught up half way in it counts as begun by our player
+		caughtUp.Load({});
+	}
+
+	void WriteCaughtUp(SKSE::SerializationInterface* a_intf)
+	{
+		std::vector<std::uint32_t> rows;
+		{
+			std::lock_guard lock{ coSaveLock };
+			rows = caughtUp.Rows();
+		}
+		if (rows.empty()) {
+			return;
+		}
+		if (!a_intf->OpenRecord(COSAVE_CAUGHT_UP, COSAVE_CAUGHT_UP_VERSION)) {
+			logs::warn("Co-save: could not open the record of the quests caught up");
+			return;
+		}
+		const auto count = static_cast<std::uint32_t>(rows.size());
+		a_intf->WriteRecordData(&count, sizeof(count));
+		a_intf->WriteRecordData(rows.data(), static_cast<std::uint32_t>(rows.size() * sizeof(rows[0])));
+		logs::info("Co-save: {} quest(s) caught up that our player never began", rows.size());
+	}
+
+	void ReadCaughtUp(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		constexpr std::uint32_t MAX_QUESTS = 4096;
+		std::uint32_t           count = 0;
+		if (a_version != COSAVE_CAUGHT_UP_VERSION || a_length < sizeof(count) || a_intf->ReadRecordData(&count, sizeof(count)) != sizeof(count) || count > MAX_QUESTS ||
+			a_length != sizeof(count) + count * sizeof(std::uint32_t)) {
+			logs::warn("Co-save: a record of the quests caught up that can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		std::vector<std::uint32_t> rows;
+		for (std::uint32_t i = 0; i < count; ++i) {
+			RE::FormID id = 0;
+			if (a_intf->ReadRecordData(&id, sizeof(id)) != sizeof(id)) {
+				logs::warn("Co-save: the record of the quests caught up ended early");
+				break;
+			}
+			RE::FormID resolved = 0;
+			if (a_intf->ResolveFormID(id, resolved) && resolved != 0) {
+				rows.push_back(resolved);
+			}
+		}
+		std::lock_guard lock{ coSaveLock };
+		caughtUp.Load(rows);
 	}
 
 	void Clear()

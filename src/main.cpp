@@ -443,13 +443,17 @@ namespace
 	// that the save brought back, and the loot ledger (LootSync): which of the session's moves of loot this world holds,
 	// and the ones still waiting for their holder; and the dropped items' record (DropSync): which of the session's drops
 	// left this world and which it took in, and the copies taken out for the save; and the radiant jobs that ran for the
-	// session's runs (QuestSync), so a load stops one no run claims. Nothing else of a session is kept.
+	// session's runs (QuestSync), so a load stops one no run claims; and what each quest gave our player (Keeps), which is
+	// all a friend's stage may take back. Nothing else of a session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
 		RemotePlayers::WriteCoSave(a_intf);
 		LootSync::WriteCoSave(a_intf);
 		DropSync::WriteCoSave(a_intf);
 		QuestSync::WriteCoSave(a_intf);
+		QuestSync::WriteCaughtUp(a_intf);
+		Keeps::WriteCoSave(a_intf);
+		LootSync::WriteKept(a_intf);
 	}
 
 	void OnLoad(SKSE::SerializationInterface* a_intf)
@@ -466,6 +470,12 @@ namespace
 				DropSync::ReadCoSave(a_intf, version, length);
 			} else if (type == QuestSync::COSAVE_RUNS) {
 				QuestSync::ReadCoSave(a_intf, version, length);
+			} else if (type == QuestSync::COSAVE_CAUGHT_UP) {
+				QuestSync::ReadCaughtUp(a_intf, version, length);
+			} else if (type == Keeps::COSAVE_KEEPS) {
+				Keeps::ReadCoSave(a_intf, version, length);
+			} else if (type == LootSync::COSAVE_KEPT) {
+				LootSync::ReadKept(a_intf, version, length);
 			} else {
 				logs::warn("Co-save: a record of a type this version does not know ({:08X}); skipped", type);
 			}
@@ -489,7 +499,7 @@ namespace
 		LootSync::RevertCoSave();
 		DropSync::RevertCoSave();
 		QuestSync::RevertCoSave();
-		Keeps::ForgetWorld();
+		Keeps::RevertCoSave();
 	}
 
 	// Which runtime CommonLib picked (its addresses are that line's), and every feature turned off on it.
