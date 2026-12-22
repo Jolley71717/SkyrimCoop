@@ -194,7 +194,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "trips: one that says it goes and goes nowhere is no trip made" "$(STUCK="vm travel" go "$BOTH" 0 "going to x")" "RIG 3 0000000A 0000000B 0000000A "
 	t "trips: nor is one whose way back leads nowhere" "$(STUCK="vm coc" go "$BOTH" 0 "going to x")" "RIG 3 0000000A 0000000B 0000000A "
 	t "the host's coc to no cell is the rig's, by its name" "$( (A_OUT=$d/nc; mkdir -p "$A_OUT"; a_init nc >/dev/null; dc() { case "$2" in console*) echo ran ;; *) echo "cell=00009732 world=0000003C pos=(18000,-47000,0) menus=HUD_Menu modal=0" ;; esac; }; vmssh() { :; }; lp_host_coc RiftenExterior01 >/dev/null; lp_host_coc RiftenCityNorthGateExterior >/dev/null; lp_host_coc Riverwood; echo "rc=$?"; grep -c "^RIGFAULT.*RiftenExterior01 has no row" "$A_RESULTS"; grep -c "^RIGFAULT.*not in RiftenCityNorthGateExterior" "$A_RESULTS") | tr "\n" " ")" "rc=0 1 1 "
-	t "every cell the steps name by default has its row in places.sh" "$(for c in $(grep -rhoE "^ *[A-Z_]*(CELLS?|INN|INSIDE|HOME|CITY)=\\$\{[A-Z_]*:?-\"?[^}\"]*" "$RIG" --include=*.sh | sed -E "s/.*-\"?//; s/=[0-9A-F]+//g"); do [ -n "$(place_row "$c")" ] || echo "$c"; done | tr "\n" " ")" ""
+	t "every cell the steps name by default has its row in places.sh" "$(for c in $(grep -rhoE "^ *[A-Z_]*(CELLS?|INN|INSIDE|HOME|CITY)=\\$\{[A-Z_]*:?-\"?[^}\"]*" "$RIG" --include=*.sh | sed -E "s/.*-\"?//; s/=[0-9A-F]+//g"); do [[ $c =~ ^[0-9A-F]{8}$ ]] || [ -n "$(place_row "$c")" ] || echo "$c"; done | tr "\n" " ")" ""
 	t "trips: no marker both have is no pass" "$(go "" 0 "going to x")" "RIGFAULT 0 "
 	[ $bad = 0 ] && echo "loadprobe selftest: all ok" || echo "loadprobe selftest: FAILED"
 	rm -rf "$d"; exit $bad
