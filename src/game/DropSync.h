@@ -70,6 +70,11 @@ namespace DropSync
 	inline constexpr std::uint32_t COSAVE_DROPS_VERSION = 1;
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+	// Our items still out in the session when the save was made, whole (DropRules::ItemsToKeep): loaded outside that session
+	// they go back into our world. Since 0.3.1; 0.3.0 skips the record.
+	inline constexpr std::uint32_t COSAVE_KEPT = 0x494B4453;  // "SDKI"
+	inline constexpr std::uint32_t COSAVE_KEPT_VERSION = 1;
+	void ReadKept(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
 	// Developer channel: `drops` (one line of counts), `drops list` (what lies in the session, each with its copy here),

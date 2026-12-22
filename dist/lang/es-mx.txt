@@ -109,6 +109,7 @@ down.helped_you = {player} te levantó.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player} descubrió {place}
+drops.back = {item}, que habías soltado, está de nuevo en tu inventario. El lugar donde estaba ya no existe.
 
 travel.offer = {player} viaja a {place}. Presiona {key} para seguirlo.
 travel.offer_somewhere = {player} se va de viaje. Presiona {key} para seguirlo.

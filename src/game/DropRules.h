@@ -4,13 +4,16 @@
 #include "game/LootRules.h"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <map>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -421,6 +424,7 @@ namespace DropRules
 			return all;
 		}
 
+		[[nodiscard]] const std::map<std::uint32_t, Protocol::DroppedItem>& All() const { return out; }
 		[[nodiscard]] bool        Waiting(std::uint32_t a_dropId) const { return out.contains(a_dropId); }
 		[[nodiscard]] std::size_t Size() const { return out.size(); }
 		void                      Clear() { out.clear(); }
@@ -428,6 +432,30 @@ namespace DropRules
 	private:
 		std::map<std::uint32_t, Protocol::DroppedItem> out;
 	};
+
+	// ---- the co-save's bytes: whole numbers, the low byte first -------------------------------------------------------------
+
+	template <class T>
+	void Put(std::vector<std::uint8_t>& a_out, T a_value)
+	{
+		for (std::size_t i = 0; i < sizeof(T); ++i) {
+			a_out.push_back(static_cast<std::uint8_t>((static_cast<std::uint64_t>(a_value) >> (8 * i)) & 0xFF));
+		}
+	}
+	template <class T>
+	[[nodiscard]] bool Get(std::span<const std::uint8_t> a_in, std::size_t& a_at, T& a_value)
+	{
+		if (a_at + sizeof(T) > a_in.size()) {
+			return false;
+		}
+		std::uint64_t v = 0;
+		for (std::size_t i = 0; i < sizeof(T); ++i) {
+			v |= static_cast<std::uint64_t>(a_in[a_at + i]) << (8 * i);
+		}
+		a_value = static_cast<T>(v);
+		a_at += sizeof(T);
+		return true;
+	}
 
 	// ---- what our world holds of the session's drops ------------------------------------------------------------------
 
@@ -633,28 +661,6 @@ namespace DropRules
 			std::erase(a_list, a_value);
 		}
 
-		template <class T>
-		static void Put(std::vector<std::uint8_t>& a_out, T a_value)
-		{
-			for (std::size_t i = 0; i < sizeof(T); ++i) {
-				a_out.push_back(static_cast<std::uint8_t>((static_cast<std::uint64_t>(a_value) >> (8 * i)) & 0xFF));
-			}
-		}
-		template <class T>
-		static bool Get(std::span<const std::uint8_t> a_in, std::size_t& a_at, T& a_value)
-		{
-			if (a_at + sizeof(T) > a_in.size()) {
-				return false;
-			}
-			std::uint64_t v = 0;
-			for (std::size_t i = 0; i < sizeof(T); ++i) {
-				v |= static_cast<std::uint64_t>(a_in[a_at + i]) << (8 * i);
-			}
-			a_value = static_cast<T>(v);
-			a_at += sizeof(T);
-			return true;
-		}
-
 		std::deque<Session> sessions;
 		std::uint64_t       current = 0;
 		Session             unbound;
@@ -763,6 +769,136 @@ namespace DropRules
 			return a_stillThere ? Offer::kSwap : Offer::kKept;
 		}
 		return a_dropId == 0 ? Offer::kRefused : Offer::kLies;
+	}
+
+	// ---- our items out in a session, in a save ------------------------------------------------------------------------------
+
+	// A save made in a session holds none of our player's own drops that still lie there: the copies are taken out of it, and
+	// the record keeps only their numbers, which mean something to that one server run. Played on alone, or hosted anew, the
+	// items were in no world and gone for good. So the save keeps the items too, each with the session it is out in, in a
+	// co-save record of its own (the record above stays byte for byte what 0.3.0 writes and reads; 0.3.0 skips this one).
+	struct KeptItem
+	{
+		std::uint64_t         session = 0;
+		Protocol::DroppedItem item;
+
+		bool operator==(const KeptItem&) const = default;
+	};
+
+	inline constexpr std::uint16_t KEPT_VERSION = 1;
+	inline constexpr std::size_t   MAX_KEPT = 1024;
+
+	// What a save made now keeps: of the session we are in, our drops this world has let go of (the record's made: not one
+	// from after the save that was loaded) that nobody has taken as far as we know (lying, or not confirmed yet), then
+	// a_others: those on their way back to this world, or left to the session and not heard of yet. Each once.
+	[[nodiscard]] inline std::vector<KeptItem> ItemsToKeep(const Record& a_record, const Lying& a_lying, const Unconfirmed& a_unconfirmed,
+		std::uint32_t a_us, std::span<const KeptItem> a_others)
+	{
+		std::vector<KeptItem>             out;
+		std::unordered_set<std::uint64_t> seen;
+		const auto keep = [&](std::uint64_t a_session, const Protocol::DroppedItem& a_item) {
+			if (out.size() < MAX_KEPT && seen.insert(a_item.nonce).second) {
+				out.push_back({ a_session, a_item });
+			}
+		};
+		for (const auto* drops : { &a_lying.All(), &a_unconfirmed.All() }) {
+			for (const auto& [id, drop] : *drops) {
+				if (a_us != 0 && drop.ownerId == a_us && a_record.HasMade(drop.nonce)) {
+					keep(a_record.Current(), drop);
+				}
+			}
+		}
+		for (const auto& other : a_others) {
+			keep(other.session, other.item);
+		}
+		return out;
+	}
+
+	// The items of a loaded save (a_saved), in a_session (0: none). One out in the very session we are in is the session's to
+	// settle: the server is told by the record that this world lacks it, and lays it down again unless a friend took it. Any
+	// other is out in no session this game can reach: it goes back into our world, and its number off the record before the
+	// record is next sent (Record::Unmade), or a rejoin would lay it down a second time.
+	struct LoadedItems
+	{
+		std::vector<KeptItem> toWorld;
+		std::vector<KeptItem> toSession;
+	};
+
+	[[nodiscard]] inline LoadedItems SettleLoaded(std::vector<KeptItem> a_saved, std::uint64_t a_session)
+	{
+		LoadedItems out;
+		for (auto& kept : a_saved) {
+			(a_session != 0 && kept.session == a_session ? out.toSession : out.toWorld).push_back(std::move(kept));
+		}
+		return out;
+	}
+
+	[[nodiscard]] inline std::vector<std::uint8_t> SaveKept(std::span<const KeptItem> a_items)
+	{
+		const auto                n = (std::min)(a_items.size(), MAX_KEPT);
+		std::vector<std::uint8_t> out;
+		Put(out, KEPT_VERSION);
+		Put(out, static_cast<std::uint16_t>(n));
+		for (const auto& [session, d] : a_items.first(n)) {
+			Put(out, session);
+			Put(out, d.dropId);
+			Put(out, d.ownerId);
+			Put(out, d.nonce);
+			Put(out, d.base);
+			Put(out, d.count);
+			Put(out, d.enchantment);
+			Put(out, d.enchantmentMax);
+			Put(out, d.poison);
+			Put(out, d.poisonCount);
+			Put(out, d.soul);
+			Put(out, d.cell);
+			Put(out, d.worldspace);
+			for (const auto f : { d.health, d.charge, d.x, d.y, d.z, d.angle }) {
+				Put(out, std::bit_cast<std::uint32_t>(f));
+			}
+			const auto name = std::string_view{ d.name }.substr(0, Protocol::MAX_ITEM_NAME_LENGTH);
+			Put(out, static_cast<std::uint16_t>(name.size()));
+			out.insert(out.end(), name.begin(), name.end());
+		}
+		return out;
+	}
+
+	// None for bytes that can't be read, or that hold an item no game could place.
+	[[nodiscard]] inline std::optional<std::vector<KeptItem>> LoadKept(std::span<const std::uint8_t> a_bytes)
+	{
+		std::vector<KeptItem> out;
+		std::size_t           at = 0;
+		std::uint16_t         version = 0;
+		std::uint16_t         count = 0;
+		if (!Get(a_bytes, at, version) || version != KEPT_VERSION || !Get(a_bytes, at, count) || count > MAX_KEPT) {
+			return std::nullopt;
+		}
+		for (std::uint16_t i = 0; i < count; ++i) {
+			KeptItem kept;
+			auto&    d = kept.item;
+			bool     read = Get(a_bytes, at, kept.session) && Get(a_bytes, at, d.dropId) && Get(a_bytes, at, d.ownerId) && Get(a_bytes, at, d.nonce) &&
+			            Get(a_bytes, at, d.base) && Get(a_bytes, at, d.count) && Get(a_bytes, at, d.enchantment) && Get(a_bytes, at, d.enchantmentMax) &&
+			            Get(a_bytes, at, d.poison) && Get(a_bytes, at, d.poisonCount) && Get(a_bytes, at, d.soul) && Get(a_bytes, at, d.cell) &&
+			            Get(a_bytes, at, d.worldspace);
+			for (auto* f : { &d.health, &d.charge, &d.x, &d.y, &d.z, &d.angle }) {
+				std::uint32_t bits = 0;
+				read = read && Get(a_bytes, at, bits);
+				*f = std::bit_cast<float>(bits);
+				read = read && std::isfinite(*f);
+			}
+			std::uint16_t length = 0;
+			if (!read || !Get(a_bytes, at, length) || length > Protocol::MAX_ITEM_NAME_LENGTH || at + length > a_bytes.size() || kept.session == 0 ||
+				d.nonce == 0 || d.base == 0 || d.count == 0 || d.count > Protocol::MAX_DROP_COUNT || d.soul > Protocol::MAX_SOUL) {
+				return std::nullopt;
+			}
+			d.name.assign(a_bytes.begin() + at, a_bytes.begin() + at + length);
+			at += length;
+			out.push_back(std::move(kept));
+		}
+		if (at != a_bytes.size()) {
+			return std::nullopt;
+		}
+		return out;
 	}
 
 	// ---- which reference a drop became -----------------------------------------------------------------------------------

@@ -109,6 +109,7 @@ down.helped_you = {player} підняв вас.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player}: відкрито місце «{place}»
+drops.back = Викинутий предмет ({item}) знову у вашому інвентарі. Місця, де він лежав, більше немає.
 
 travel.offer = {player}: подорож до «{place}». Натисніть {key}, щоб вирушити слідом.
 travel.offer_somewhere = {player}: подорож. Натисніть {key}, щоб вирушити слідом.

@@ -436,7 +436,8 @@ namespace
 	// The co-save: the list of stand-ins taken out of the world for the save (RemotePlayers), so a load can remove any
 	// that the save brought back, and the loot ledger (LootSync): which of the session's moves of loot this world holds,
 	// and the ones still waiting for their holder; and the dropped items' record (DropSync): which of the session's drops
-	// left this world and which it took in, and the copies taken out for the save; and the radiant jobs that ran for the
+	// left this world and which it took in, and the copies taken out for the save, and our own items still out in the
+	// session, whole; and the radiant jobs that ran for the
 	// session's runs (QuestSync), so a load stops one no run claims. Nothing else of a session is kept.
 	void OnSave(SKSE::SerializationInterface* a_intf)
 	{
@@ -458,6 +459,8 @@ namespace
 				LootSync::ReadCoSave(a_intf, version, length);
 			} else if (type == DropSync::COSAVE_DROPS) {
 				DropSync::ReadCoSave(a_intf, version, length);
+			} else if (type == DropSync::COSAVE_KEPT) {
+				DropSync::ReadKept(a_intf, version, length);
 			} else if (type == QuestSync::COSAVE_RUNS) {
 				QuestSync::ReadCoSave(a_intf, version, length);
 			} else {

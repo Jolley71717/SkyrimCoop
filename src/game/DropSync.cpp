@@ -4,6 +4,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "Text.h"
 #include "game/DropRules.h"
 #include "game/EngineDelete.h"
 #include "game/GameThread.h"
@@ -99,6 +100,7 @@ namespace DropSync
 			std::uint32_t                    tries = 1;
 			Clock::time_point                lastTry{};
 			std::optional<Clock::time_point> gone;
+			DroppedItem                      item;
 		};
 
 		// A reference on its way out: disabled first, deleted later (Retire.h).
@@ -117,6 +119,7 @@ namespace DropSync
 			DroppedItem   item;
 			RE::FormID    copy = 0;
 			std::uint64_t session = 0;
+			bool          saved = false;  // out in a session when the save our player loaded was made: back where it lay, however far
 		};
 
 		bool          installed = false;
@@ -139,6 +142,10 @@ namespace DropSync
 		std::map<std::uint32_t, Grant>         grants;
 		std::vector<Retiring>                  graveyard;
 		std::vector<Return>                    returns;
+		// Our items the save our player loaded has out in the session we are in, until its list says which lie there: a save
+		// made or a session ended first still has them.
+		std::vector<DropRules::KeptItem> entrusted;
+		std::vector<DropRules::KeptItem> givingBack;  // ours, a take of them given back as a save is made: for that save
 		std::vector<std::vector<std::uint8_t>> outbox;  // from the session's handlers, sent by the next Frame
 		Clock::time_point                      nextCopies{};
 		constexpr auto                         COPIES_EVERY = std::chrono::milliseconds(250);
@@ -146,6 +153,7 @@ namespace DropSync
 
 		// Read from the co-save at a load, taken by AfterLoad.
 		std::optional<std::vector<std::uint8_t>>     loadedRecord;
+		std::vector<DropRules::KeptItem>               loadedKept;
 		std::vector<std::pair<RE::FormID, RE::FormID>> loadedOut;  // copies the save was written without (id, base)
 		std::vector<std::pair<RE::FormID, RE::FormID>> savedOut;   // ... the ones the next save is written without
 
@@ -155,6 +163,7 @@ namespace DropSync
 			std::uint64_t reports = 0;     // reported
 			std::uint64_t pickedUp = 0;    // picked up again before they came to rest
 			std::uint64_t refused = 0;     // offers refused by the server (ours still)
+			std::uint64_t putBack = 0;     // a loaded save's items put back into our world
 			std::uint64_t swapped = 0;     // our items taken out of our world for the session's copy
 			std::uint64_t kept = 0;        // offers our player had picked up again first
 			std::uint64_t forgotten = 0;   // reports never answered
@@ -328,9 +337,8 @@ namespace DropSync
 		}
 
 		// Puts the item's extras on a reference placed for it.
-		void Dress(RE::TESObjectREFR* a_ref, const DroppedItem& a_item)
+		void Dress(RE::ExtraDataList& extra, const DroppedItem& a_item)
 		{
-			auto& extra = a_ref->extraList;
 			if (a_item.count > 1) {
 				extra.SetCount(static_cast<std::uint16_t>((std::min<std::uint32_t>)(a_item.count, Protocol::MAX_DROP_COUNT)));
 			}
@@ -374,12 +382,68 @@ namespace DropSync
 			if (!ref) {
 				return nullptr;
 			}
-			Dress(ref, a_item);
+			Dress(ref->extraList, a_item);
 			if (a_atSpot) {
 				ref->SetPosition(RE::NiPoint3{ a_item.x, a_item.y, a_item.z });
 				ref->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, a_item.angle });
 			}
 			return ref;
+		}
+
+		// An item of a loaded save, back where it lay, wherever our player is. The engine makes a reference in a place that is
+		// not loaded as well as in one that is, and its PlaceAtMe goes through the same call (TESDataHandler's create reference
+		// at location, +1BC1C0, ID 13723; SE +16C210, ID 13625): it is added to the interior cell's own list (+2D6F80), or
+		// outside, with no cell loaded there, kept as a persistent one of the worldspace (+3106F0), and drawn when a player
+		// comes. False when the place is no more (its plugin is gone).
+		bool PlaceWhereItLay(const DroppedItem& a_item)
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
+			const auto cell = a_item.cell != 0 ? RE::TESForm::LookupByID<RE::TESObjectCELL>(a_item.cell) : nullptr;
+			const auto world = a_item.cell == 0 && a_item.worldspace != 0 ? RE::TESForm::LookupByID<RE::TESWorldSpace>(a_item.worldspace) : nullptr;
+			if (!data || !base || (!world && (!cell || !cell->IsInteriorCell()))) {
+				return false;
+			}
+			NoteThread("a saved item put back where it lay");
+			const auto placed = data->CreateReferenceAtLocation(base, RE::NiPoint3{ a_item.x, a_item.y, a_item.z }, RE::NiPoint3{ 0.0f, 0.0f, a_item.angle },
+				cell, world, nullptr, nullptr, RE::ObjectRefHandle(), false, true);
+			const auto ref = placed.get();
+			if (!ref) {
+				return false;
+			}
+			Dress(ref->extraList, a_item);
+			return true;
+		}
+
+		// ... or, with no such place, into our player's inventory, with a message. False when this game lacks the item.
+		bool GiveToPlayer(const DroppedItem& a_item)
+		{
+			const auto player = Player();
+			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
+			if (!player || !base) {
+				return false;
+			}
+			NoteThread("a saved item given to our player");
+			RE::ExtraDataList* extra = nullptr;
+			if (a_item.health > 1.0f || a_item.enchantment != 0 || a_item.poison != 0 || a_item.soul != 0 || !a_item.name.empty()) {
+				extra = new RE::ExtraDataList();
+				Dress(*extra, a_item);
+			}
+			player->AddObjectToContainer(base, extra, static_cast<std::int32_t>(a_item.count), nullptr);
+			RE::SendHUDMessage::ShowHUDMessage(Text::Format("drops.back", { { "item", a_item.name.empty() ? base->GetName() : a_item.name.c_str() } }).c_str());
+			return true;
+		}
+
+		// The items a save made now keeps (DropRules::ItemsToKeep).
+		std::vector<DropRules::KeptItem> ToKeep()
+		{
+			std::vector<DropRules::KeptItem> others;
+			for (const auto& back : returns) {
+				others.push_back({ back.session, back.item });
+			}
+			others.insert(others.end(), entrusted.begin(), entrusted.end());
+			others.insert(others.end(), givingBack.begin(), givingBack.end());
+			return DropRules::ItemsToKeep(record, lying, unconfirmed, ourId, others);
 		}
 
 		void Bury(RE::FormID a_id, RE::FormID a_base)
@@ -502,6 +566,14 @@ namespace DropSync
 				if (const auto copy = Ref(back.copy, back.item.base); copy && InWorld(copy)) {
 					NoteThread("a copy made our own again");
 					copy->SetActivationBlocked(false);
+				} else if (back.saved) {
+					if (!PlaceWhereItLay(back.item) && !GiveToPlayer(back.item)) {
+						logs::warn("Drops: an item of ours ({:08X} x {}) this save has out in a session could not be put back (this game lacks it)", back.item.base,
+							back.item.count);
+						continue;
+					}
+					++counts.putBack;
+					logs::info("Drops: {} x {:08X}, out in a session when this save was made, put back into our world", back.item.count, back.item.base);
 				} else {
 					float      distance = 0;
 					const bool nearby = SameSpace(back.item, distance) && distance <= DropRules::PLACE_WITHIN;
@@ -1098,7 +1170,7 @@ namespace DropSync
 				return;
 			}
 			const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(drop->base);
-			grants[a_gone.dropId] = { .copy = copy->GetFormID(), .base = drop->base, .count = drop->count, .before = CountOf(base), .tries = 1, .lastTry = Clock::now() };
+			grants[a_gone.dropId] = { .copy = copy->GetFormID(), .base = drop->base, .count = drop->count, .before = CountOf(base), .tries = 1, .lastTry = Clock::now(), .item = *drop };
 			Pick(copy, drop->count);
 			lying.Gone(a_gone.dropId);
 			return;
@@ -1125,6 +1197,9 @@ namespace DropSync
 			}
 			logs::info("Drops: {} item(s) lie in the session", lying.Size());
 			nextCopies = {};
+			if (!recordDue) {
+				entrusted.clear();  // the answer to our record: those nobody took lie there again
+			}
 		}
 	}
 
@@ -1132,6 +1207,7 @@ namespace DropSync
 	{
 		std::lock_guard guard{ stateLock };
 		savedOut.clear();
+		givingBack.clear();
 		std::size_t taken = 0;
 		// A lent item dropped by hand and not taken out of the world yet goes now (TendPending: buried, and named below with the rest):
 		// the save would keep a copy of what the friend still has.
@@ -1160,6 +1236,9 @@ namespace DropSync
 				Bury(grant.copy, grant.base);
 				Claim(dropId, Protocol::DropClaim::kGiveBack);
 				++counts.gaveBack;
+				if (grant.item.ownerId == ourId && record.HasMade(grant.item.nonce)) {
+					givingBack.push_back({ record.Current(), grant.item });
+				}
 				logs::info("Save: drop {} still lay there as the save is made; taken out for the save and given back to the session", dropId);
 			}
 			copies.erase(dropId);
@@ -1199,6 +1278,8 @@ namespace DropSync
 		reported.Clear();
 		unconfirmed.Clear();
 		returns.clear();
+		entrusted.clear();
+		givingBack.clear();
 		devDrops.clear();
 		naming.Clear();
 		{
@@ -1226,6 +1307,17 @@ namespace DropSync
 			record.Clear();
 		}
 		loadedRecord.reset();
+		// The items of ours the save has out in a session: that session's to settle when we are in it, else back into our world
+		// (TendReturns, before the record is sent).
+		auto settled = DropRules::SettleLoaded(std::exchange(loadedKept, {}), ourId != 0 ? sessionId : 0);
+		if (!settled.toWorld.empty() || !settled.toSession.empty()) {
+			logs::info("Load: this save has {} item(s) of ours out in a session: {} go back into our world, {} are this session's", settled.toWorld.size() + settled.toSession.size(),
+				settled.toWorld.size(), settled.toSession.size());
+		}
+		for (auto& kept : settled.toWorld) {
+			returns.push_back({ .item = std::move(kept.item), .copy = 0, .session = kept.session, .saved = true });
+		}
+		entrusted = std::move(settled.toSession);
 		if (ourId != 0) {
 			record.Bind(sessionId);
 			recordDue = true;
@@ -1237,6 +1329,7 @@ namespace DropSync
 		{
 			std::lock_guard guard{ stateLock };
 			loadedRecord.reset();
+			loadedKept.clear();
 			loadedOut.clear();
 		}
 		AfterLoad();
@@ -1249,6 +1342,7 @@ namespace DropSync
 		// each unmade in this session's entry once it is back (TendReturns, after the record is bound to none).
 		const auto              left = record.Current();
 		std::set<std::uint32_t> back;
+		std::set<std::uint64_t> going;
 		for (const auto& drop : lying.OwnedBy(ourId)) {
 			const auto it = copies.find(drop.dropId);
 			returns.push_back({ drop, it != copies.end() ? it->second : 0, left });
@@ -1258,6 +1352,15 @@ namespace DropSync
 			if (back.insert(drop.dropId).second) {
 				const auto it = copies.find(drop.dropId);
 				returns.push_back({ drop, it != copies.end() ? it->second : 0, left });
+			}
+		}
+		// Those of the save our player loaded that the session had not answered for yet.
+		for (const auto& ret : returns) {
+			going.insert(ret.item.nonce);
+		}
+		for (auto& kept : std::exchange(entrusted, {})) {
+			if (going.insert(kept.item.nonce).second) {
+				returns.push_back({ .item = std::move(kept.item), .copy = 0, .session = kept.session, .saved = true });
 			}
 		}
 		for (const auto id : back) {
@@ -1294,6 +1397,16 @@ namespace DropSync
 	void WriteCoSave(SKSE::SerializationInterface* a_intf)
 	{
 		std::lock_guard guard{ stateLock };
+		// Our items out in a session, in a record of their own: 0.3.0 reads the one below as before and skips this.
+		if (const auto kept = ToKeep(); !kept.empty()) {
+			const auto bytes = DropRules::SaveKept(kept);
+			if (a_intf->OpenRecord(COSAVE_KEPT, COSAVE_KEPT_VERSION) && a_intf->WriteRecordData(bytes.data(), static_cast<std::uint32_t>(bytes.size()))) {
+				logs::info("Co-save: {} item(s) of ours out in a session kept ({} bytes)", kept.size(), bytes.size());
+			} else {
+				logs::warn("Co-save: could not write our {} item(s) out in a session", kept.size());
+			}
+		}
+		givingBack.clear();
 		if (record.Empty() && savedOut.empty()) {
 			return;  // a world that never had a drop given
 		}
@@ -1349,10 +1462,43 @@ namespace DropSync
 		loadedRecord = std::move(bytes);
 	}
 
+	void ReadKept(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::lock_guard guard{ stateLock };
+		loadedKept.clear();
+		constexpr std::uint32_t   MAX_BYTES = 1u << 20;
+		std::vector<std::uint8_t> bytes(a_version == COSAVE_KEPT_VERSION && a_length <= MAX_BYTES ? a_length : 0);
+		auto read = !bytes.empty() && a_intf->ReadRecordData(bytes.data(), a_length) == a_length ? DropRules::LoadKept(bytes) : std::nullopt;
+		if (!read) {
+			logs::warn("Co-save: our items out in a session can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		for (auto& kept : *read) {
+			auto& item = kept.item;
+			// The load order may have changed since. 0: its plugin is gone.
+			const auto now = [&](RE::FormID a_saved) {
+				RE::FormID id = 0;
+				return a_saved != 0 && a_intf->ResolveFormID(a_saved, id) ? id : 0;
+			};
+			const auto was = item.base;
+			item.base = now(was);
+			if (item.base == 0 || !RE::TESForm::LookupByID<RE::TESBoundObject>(item.base)) {
+				logs::warn("Co-save: {} x {:08X} of ours, out in a session when this save was made, is left out: its plugin is gone", item.count, was);
+				continue;
+			}
+			item.enchantment = now(item.enchantment);
+			item.poison = now(item.poison);
+			item.cell = now(item.cell);
+			item.worldspace = now(item.worldspace);
+			loadedKept.push_back(std::move(kept));
+		}
+	}
+
 	void RevertCoSave()
 	{
 		std::lock_guard guard{ stateLock };
 		loadedRecord.reset();
+		loadedKept.clear();
 		loadedOut.clear();
 	}
 
@@ -1542,12 +1688,12 @@ namespace DropSync
 				}
 			}
 			const auto mine = record.ForSession();
-			return std::format("installed={} us={} session={} lying={} copies={} pending={} reported={} unconfirmed={} claims={} grants={} graveyard={} returns={} "
+			return std::format("installed={} us={} session={} lying={} copies={} pending={} reported={} unconfirmed={} claims={} grants={} graveyard={} returns={} entrusted={} putBack={} "
 							   "made={} taken={} events={} reports={} pickedUp={} refused={} swapped={} kept={} forgotten={} heard={} gone={} placed={} removed={} "
 							   "lost={} unplaceable={} claimsSent={} granted={} took={} unsure={} gaveBack={} returned={} swept={} eventsDropped={} judged={} offmain={} "
 							   "hooked={} named={} naming={} calls={} callsForgotten={} namingFull={} world={} staleGrants={}",
 				installed ? 1 : 0, ourId, sessionId != 0 ? 1 : 0, lying.Size(), copies.size(), pending.size(), reported.Size(), unconfirmed.Size(), claims.Size(),
-				grants.size(), graveyard.size(), returns.size(), mine.made.size(), mine.taken.size(), Counted(counts.events), Counted(counts.reports),
+				grants.size(), graveyard.size(), returns.size(), entrusted.size(), Counted(counts.putBack), mine.made.size(), mine.taken.size(), Counted(counts.events), Counted(counts.reports),
 				Counted(counts.pickedUp), Counted(counts.refused), Counted(counts.swapped), Counted(counts.kept), Counted(counts.forgotten), Counted(counts.heard),
 				Counted(counts.gone), Counted(counts.placed), Counted(counts.removed), Counted(counts.lost), Counted(counts.unplaceable), Counted(counts.claimsSent),
 				Counted(counts.granted), Counted(counts.took), Counted(counts.unsure), Counted(counts.gaveBack), Counted(counts.returned), Counted(counts.swept),

@@ -109,6 +109,7 @@ down.helped_you = {player} helped you up.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player} discovered {place}
+drops.back = {item}, which you had dropped, is back in your inventory. The place it lay in is gone.
 
 travel.offer = {player} is travelling to {place}. Press {key} to follow.
 travel.offer_somewhere = {player} is travelling. Press {key} to follow.

@@ -1,0 +1,140 @@
+# What our player dropped in a session, and nobody took, is not lost with a save made there (docs/DESIGN.md, "Dropped
+# items", "Saves"): loaded in that session the item lies there as before, once; loaded alone it is back where it lay, once,
+# all of it, also when that place was not loaded, indoors and outdoors; and joining the session again after does not lay it
+# down a second time. Every check reads the world and the inventory in the game. About four minutes.
+#   tools\fastlane\fastlane.ps1 dropsave
+# Stand anywhere: the lane jumps to Riverwood's inn, a shop and an open field (set-up). It writes and loads saves of its own
+# (SkyrimCoopLaneA to D), and no other. Load a save after it.
+title an item dropped in a session and left lying is still there when the save is played alone
+
+step drop
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+dev console player.removeitem 0005ACE4 9999 -- set-up: no iron ingot in the bag
+dev console player.additem 0005ACE4 7 -- set-up: seven
+wait 1
+set OWN 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- our player drops them
+dev drops ref $OWN
+expect reply 'inworld=1' -- it is in the world first (engine reference)
+wait 9
+dev drops ref $OWN
+expect reply 'inworld=0' -- the session's copy stands for the item now, as before a friend takes it
+dev drops list
+expect reply 'lying=1 .*base=0005ACE4 count=7 .*copy=[0-9A-F]{8} blocked=1' -- it lies in the session, its copy here
+dev console save SkyrimCoopLaneA -- a save in the middle of the evening
+wait until game 'Save: saving .SkyrimCoopLaneA' 10
+wait 6
+
+step within
+need game
+dev console load SkyrimCoopLaneA -- that save, in the same session
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 8
+dev drops list
+expect reply 'lying=1 .*base=0005ACE4 count=7 .*copy=[0-9A-F]{8} blocked=1' -- the session has it, as before
+dev objects near 400
+expect reply '^(?!.*base=0005ACE4.*base=0005ACE4).*base=0005ACE4' -- and it lies here once: the copy (engine references)
+
+step alone
+need game
+dev session leave
+wait 3
+dev console load SkyrimCoopLaneA -- the same save, played alone
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev objects near 400
+expect reply '^(?!.*base=0005ACE4.*base=0005ACE4).*base=0005ACE4' -- the item lies there, once
+dev console save SkyrimCoopLaneB -- saved again alone: an ordinary item of the world now
+wait until game 'Save: saving .SkyrimCoopLaneB' 10
+wait 6
+dev console load SkyrimCoopLaneB
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev objects near 400
+expect reply '^(?!.*base=0005ACE4.*base=0005ACE4).*base=0005ACE4' -- still there, still once
+
+step again
+need game
+dev session join 127.0.0.1:$PORT -- the same session, which still runs
+wait until game 'Drops: told the session what this world holds of its drops \(0 of ours out' 30 -- it is told that none of ours is out
+wait 4
+dev drops list
+expect reply '^lying=0' -- nothing of ours lies in it a second time
+set BACK 'objects near 400' '([0-9A-F]{8}) base=0005ACE4' -- the item in our world
+dev console $BACK.activate player -- our player takes it
+wait 2
+dev drops count 5ACE4
+expect reply 'count=7$' -- all seven are in the bag (engine inventory)
+dev objects near 400
+expect reply '^near count=[0-9]+(?!.*base=0005ACE4)' -- and none is left on the floor
+
+step away
+need game
+set INSIDE 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- dropped in the inn once more
+dev drops ref $INSIDE
+expect reply 'inworld=1' -- it is in the world first (engine reference)
+wait 9
+dev drops ref $INSIDE
+expect reply 'inworld=0'
+dev console cow Tamriel -4 -6 -- set-up: an open field
+wait 6
+expect engine 14 3d == 1 60
+wait 3
+dev console player.removeitem 0005ACE5 9999 -- set-up
+dev console player.additem 0005ACE5 3 -- set-up: three steel ingots
+wait 1
+set OUTSIDE 'drops drop 5ACE5 3' 'ref=([0-9A-F]{8})' -- and those dropped in the field
+dev drops ref $OUTSIDE
+expect reply 'inworld=1' -- it is in the world first (engine reference)
+wait 9
+dev drops ref $OUTSIDE
+expect reply 'inworld=0'
+dev console coc RiverwoodRiverwoodTrader -- set-up: a shop, both places left behind
+wait 6
+expect engine 14 3d == 1 60
+wait 5
+dev drops list
+expect reply '^lying=2 ' -- both lie in the session
+dev console save SkyrimCoopLaneC
+wait until game 'Save: saving .SkyrimCoopLaneC' 10
+wait 6
+dev session leave
+wait 3
+dev console load SkyrimCoopLaneC -- alone, neither place loaded
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops count 5ACE4
+expect reply 'count=0$' -- not put in the bag: their places are still there
+dev objects near 400
+expect reply '^near count=[0-9]+(?!.*base=0005ACE[45])' -- nor laid at our player's feet
+dev console save SkyrimCoopLaneD -- saved again before going there
+wait until game 'Save: saving .SkyrimCoopLaneD' 10
+wait 6
+dev console load SkyrimCoopLaneD
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 4
+dev console coc RiverwoodSleepingGiantInn
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+dev objects near 400
+expect reply '^(?!.*base=0005ACE4.*base=0005ACE4).*base=0005ACE4' -- the iron lies in the inn, once
+dev console cow Tamriel -4 -6
+wait 6
+expect engine 14 3d == 1 60
+wait 4
+dev objects near 400
+expect reply '^(?!.*base=0005ACE5.*base=0005ACE5).*base=0005ACE5' -- the steel in the field, once
+set FIELD 'objects near 400' '([0-9A-F]{8}) base=0005ACE5'
+dev console $FIELD.activate player
+wait 2
+dev drops count 5ACE5
+expect reply 'count=3$' -- all three (engine inventory)

@@ -883,6 +883,310 @@ TEST("drop record: an item given back after we left is unmade in the session it 
 	CHECK(result.returned.size() == 1);
 }
 
+// ---- our items out in a session, in a save (DropRules::ItemsToKeep, SettleLoaded, SaveKept) ----------------------------------
+
+namespace
+{
+	constexpr std::uint32_t US = 1;
+	constexpr std::uint32_t FRIEND = 2;
+	constexpr std::uint64_t EVENING = 0x5E55;  // one run of a server
+	constexpr std::uint64_t ANOTHER = 0x5E56;  // the next one
+
+	// One player's game as src/game/DropSync does it, its world a list of the nonces lying there as our player's own items; the
+	// session's side is the server's own book.
+	struct SavingGame
+	{
+		struct Save
+		{
+			std::vector<std::uint64_t> world;
+			std::vector<std::uint8_t>  record;
+			std::vector<std::uint8_t>  kept;
+		};
+
+		std::vector<std::uint64_t> world;
+		Record                     record;
+		Lying                      lying;
+		Unconfirmed                unconfirmed;
+		std::vector<KeptItem>      returns;    // on their way back into our world
+		std::vector<KeptItem>      entrusted;  // the session's to settle
+		std::uint64_t              session = 0;
+
+		[[nodiscard]] std::size_t Own(std::uint64_t a_nonce) const { return static_cast<std::size_t>(std::ranges::count(world, a_nonce)); }
+
+		void Join(DropStore& a_store, std::uint64_t a_session)
+		{
+			lying.Clear();
+			session = a_session;
+			record.Bind(a_session);
+			Tell(a_store);
+		}
+		// A tick in the world gives back what is due first; only then the record goes, and the list that answers it comes.
+		void Tell(DropStore& a_store)
+		{
+			Tick();
+			(void)a_store.Reconcile(US, record.ForSession(), session);
+			for (const auto& drop : a_store.Lying()) {
+				lying.Listed(drop);
+			}
+			(void)lying.EndList();
+			entrusted.clear();
+		}
+		void Tick()
+		{
+			for (auto& back : std::exchange(returns, {})) {
+				world.push_back(back.item.nonce);
+				record.Unmade(back.session, back.item.nonce);
+			}
+		}
+		// Our player drops an item, and the session has it.
+		std::uint32_t Drop(DropStore& a_store, std::uint64_t a_nonce)
+		{
+			const auto added = a_store.Add(US, Item(a_nonce));
+			const auto id = added.drop ? added.drop->dropId : 0;
+			unconfirmed.Swapped(Numbered(Item(a_nonce), id, US));
+			record.Made(a_nonce);
+			lying.Placed(Numbered(Item(a_nonce), id, US));
+			(void)a_store.Confirm(US, id);
+			unconfirmed.Heard(id);
+			return id;
+		}
+		[[nodiscard]] Save MakeSave() const
+		{
+			auto others = returns;
+			others.insert(others.end(), entrusted.begin(), entrusted.end());
+			return { world, record.Save(), SaveKept(ItemsToKeep(record, lying, unconfirmed, session != 0 ? US : 0, others)) };
+		}
+		void Load(const Save& a_save)
+		{
+			world = a_save.world;
+			unconfirmed.Clear();
+			CHECK(record.Load(a_save.record));
+			const auto kept = LoadKept(a_save.kept);
+			CHECK(kept.has_value());
+			auto settled = SettleLoaded(kept.value_or(std::vector<KeptItem>{}), session);
+			returns = std::move(settled.toWorld);
+			entrusted = std::move(settled.toSession);
+			if (session != 0) {
+				record.Bind(session);
+			}
+		}
+		// The game is closed, or its session is over, with no save made after.
+		void Quit(DropStore& a_store)
+		{
+			(void)a_store.Left(US);
+			*this = {};
+		}
+	};
+}
+
+TEST("drops in a save: an item out in the session when the save was made is back in our world when that save is played alone, once")
+{
+	DropStore  store;
+	SavingGame game;
+	game.Join(store, EVENING);
+	game.Drop(store, 41);
+	CHECK(game.Own(41) == 0);  // in our world no more: the session's copy stands for it
+	const auto save = game.MakeSave();
+	game.Quit(store);
+	game.Load(save);
+	game.Tick();
+	CHECK(game.Own(41) == 1);
+	game.Tick();
+	CHECK(game.Own(41) == 1);
+	// A save made then has it as any item of the world, and keeps none for a later load.
+	const auto after = game.MakeSave();
+	CHECK(LoadKept(after.kept)->empty());
+	game.Load(after);
+	game.Tick();
+	CHECK(game.Own(41) == 1);
+}
+
+TEST("drops in a save: loaded, then hosted anew: back once, and nothing of it lies in the new session")
+{
+	DropStore  store;
+	SavingGame game;
+	game.Join(store, EVENING);
+	game.Drop(store, 41);
+	const auto save = game.MakeSave();
+	game.Quit(store);
+	// Loaded, the new session's welcome before the first tick in the world.
+	game.Load(save);
+	DropStore next;
+	game.Join(next, ANOTHER);
+	CHECK(game.Own(41) == 1);
+	CHECK(next.LyingCount() == 0);
+	// Loaded with the new session on already: it is not that session's either.
+	game.Load(save);
+	game.Tell(next);
+	CHECK(game.Own(41) == 1);
+	CHECK(next.LyingCount() == 0);
+}
+
+TEST("drops in a save: loaded alone, then the same session joined again while it runs: back in our world and not lying there too")
+{
+	DropStore  store;
+	SavingGame game;
+	game.Join(store, EVENING);
+	game.Drop(store, 41);
+	const auto save = game.MakeSave();
+	game.Quit(store);
+	game.Load(save);
+	game.Tick();
+	CHECK(!game.record.Save().empty());
+	game.Join(store, EVENING);
+	CHECK(game.Own(41) == 1);
+	CHECK(store.LyingCount() == 0);
+	// The same with the join before the first tick in the world.
+	game.Quit(store);
+	game.Load(save);
+	game.Join(store, EVENING);
+	CHECK(game.Own(41) == 1);
+	CHECK(store.LyingCount() == 0);
+}
+
+TEST("drops in a save: loaded within the session it was made in: the session has it, our world does not, whatever was loaded between")
+{
+	DropStore  store;
+	SavingGame game;
+	game.Join(store, EVENING);
+	const auto before = game.MakeSave();
+	const auto id = game.Drop(store, 41);
+	const auto save = game.MakeSave();
+	game.Load(save);
+	CHECK(game.returns.empty());
+	// A save made, or the session ended, before the session answers still has it.
+	CHECK(LoadKept(game.MakeSave().kept)->size() == 1);
+	CHECK(game.entrusted.size() == 1);
+	game.Tell(store);
+	CHECK(game.Own(41) == 0);
+	CHECK(store.LyingCount() == 1);
+	// An older save, which has it in the world (its nonce not made there), and this one again: laid down again by the session.
+	game.Load(before);
+	game.Tell(store);
+	CHECK(store.LyingCount() == 0);
+	CHECK(LoadKept(game.MakeSave().kept)->empty());
+	game.Load(save);
+	game.Tell(store);
+	CHECK(game.Own(41) == 0);
+	CHECK(store.LyingCount() == 1);
+	// Taken by a friend after the save: theirs in that session.
+	REQUIRE(store.Take(FRIEND, id));
+	game.Load(save);
+	game.Tell(store);
+	CHECK(game.Own(41) == 0);
+	CHECK(store.LyingCount() == 0);
+	CHECK(LoadKept(game.MakeSave().kept)->empty());
+}
+
+TEST("drops in a save: saved again after a load with nothing played between, the item is still in one of the two, once")
+{
+	DropStore  store;
+	SavingGame game;
+	game.Join(store, EVENING);
+	game.Drop(store, 41);
+	const auto save = game.MakeSave();
+	game.Quit(store);
+	game.Load(save);
+	const auto again = game.MakeSave();  // before the first tick in the world
+	CHECK(again.world.empty());
+	CHECK(LoadKept(again.kept)->size() == 1);
+	game.Quit(store);
+	game.Load(again);
+	game.Tick();
+	CHECK(game.Own(41) == 1);
+}
+
+TEST("drops in a save: two saves of one session loaded one after the other each give back their own, and none of the other's")
+{
+	DropStore  store;
+	SavingGame game;
+	game.Join(store, EVENING);
+	game.Drop(store, 41);
+	const auto first = game.MakeSave();
+	game.Drop(store, 42);
+	const auto second = game.MakeSave();
+	game.Quit(store);
+	for (int i = 0; i < 2; ++i) {
+		game.Load(first);
+		game.Tick();
+		CHECK(game.Own(41) == 1);
+		CHECK(game.Own(42) == 0);
+		game.Load(second);
+		CHECK(game.returns.size() == 2);
+		game.Tick();
+		CHECK(game.Own(41) == 1);
+		CHECK(game.Own(42) == 1);
+	}
+}
+
+TEST("drops in a save: only ours, let go of by this world, and not taken: a friend's, a taken one and one the loaded save still has are not kept")
+{
+	Record      record;
+	Lying       lying;
+	Unconfirmed unconfirmed;
+	record.Bind(EVENING);
+	record.Made(1);
+	record.Made(2);
+	record.Made(3);
+	lying.Placed(Numbered(Item(1), 11, US));
+	lying.Placed(Numbered(Item(2), 12, US));
+	lying.Placed(Numbered(Item(9), 19, FRIEND));
+	lying.Placed(Numbered(Item(4), 14, US));  // not made in this world: a save from before its drop was loaded
+	unconfirmed.Swapped(Numbered(Item(3), 13, US));
+	unconfirmed.Swapped(Numbered(Item(1), 11, US));  // lying as well: once
+	const std::vector<KeptItem> others{ { ANOTHER, Item(7) }, { EVENING, Item(2) } };
+	const auto nonces = [&] {
+		std::vector<std::uint64_t> out;
+		for (const auto& kept : ItemsToKeep(record, lying, unconfirmed, US, others)) {
+			out.push_back(kept.item.nonce);
+			CHECK(kept.session == (kept.item.nonce == 7 ? ANOTHER : EVENING));
+		}
+		return out;
+	};
+	CHECK((nonces() == std::vector<std::uint64_t>{ 1, 2, 3, 7 }));
+	lying.Gone(11);  // a friend took it, and we heard
+	unconfirmed.Heard(11);
+	CHECK((nonces() == std::vector<std::uint64_t>{ 2, 3, 7 }));
+	CHECK(ItemsToKeep(record, lying, unconfirmed, 0, others).size() == 2);  // in no session: those on their way back alone
+}
+
+TEST("drops in a save: the bytes hold the whole item and its session; any that can't be read hold none; the drops' record is as 0.3.0 wrote it")
+{
+	auto fancy = Numbered(Fancy(5), 21, US);
+	fancy.soul = Protocol::MAX_SOUL;
+	const std::vector<KeptItem> items{ { EVENING, fancy }, { ANOTHER, Numbered(Item(6, 0xF, 300), 22, US) } };
+	const auto                  bytes = SaveKept(items);
+	const auto                  read = LoadKept(bytes);
+	REQUIRE(read);
+	CHECK(*read == items);
+	for (std::size_t n = 0; n < bytes.size(); ++n) {
+		CHECK(!LoadKept(std::span{ bytes }.first(n)));
+	}
+	auto broken = bytes;
+	broken.push_back(0);
+	CHECK(!LoadKept(broken));
+	broken = bytes;
+	broken[0] = 9;  // another version
+	CHECK(!LoadKept(broken));
+	const auto refused = [&](auto a_change) {
+		auto item = fancy;
+		a_change(item);
+		return !LoadKept(SaveKept(std::vector<KeptItem>{ { EVENING, item } }));
+	};
+	CHECK(refused([](DroppedItem& a_i) { a_i.nonce = 0; }));
+	CHECK(refused([](DroppedItem& a_i) { a_i.base = 0; }));
+	CHECK(refused([](DroppedItem& a_i) { a_i.count = 0; }));
+	CHECK(refused([](DroppedItem& a_i) { a_i.x = std::numeric_limits<float>::quiet_NaN(); }));
+
+	// The record 0.3.0 reads and writes, byte for byte (version 1, one session, one made, one taken).
+	Record record;
+	record.Bind(0x0102030405060708);
+	record.Made(0x1112131415161718);
+	record.Took(0x21222324);
+	const std::vector<std::uint8_t> as030{ 1, 0, 1, 0, 8, 7, 6, 5, 4, 3, 2, 1, 1, 0, 0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11, 1, 0, 0x24, 0x23, 0x22, 0x21 };
+	CHECK(record.Save() == as030);
+}
+
 TEST("drop lying: a list replaces what this game heard once its last packet comes; one placed while it comes stays")
 {
 	Lying lying;

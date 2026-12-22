@@ -109,6 +109,7 @@ down.helped_you = {player} cię podniósł.
 party.tag_hurt = {name} ({health}%)
 
 map.found = {player} odkrywa: {place}
+drops.back = Upuszczony przedmiot ({item}) wrócił do ekwipunku. Miejsce, w którym leżał, już nie istnieje.
 
 travel.offer = {player} – podróż do: {place}. Naciśnij {key}, aby podążyć.
 travel.offer_somewhere = {player} – podróż. Naciśnij {key}, aby podążyć.
