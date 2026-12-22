@@ -4,7 +4,7 @@
 # swimming stand-in is placed by us each frame (driver=placed, Gait::EngineWalks is off in the water and
 # Water::SwimPlaced sets its swim state), so this lane expects placed, not engine. About a minute.
 #   tools\fastlane\fastlane.ps1 swim
-# Stand outdoors by the river in Riverwood (on the bridge, or the bank by the mill): `swim find 4096` looks for deep
+# It goes to the bridge at Riverwood itself: `swim find 4096` looks for deep
 # water within 4096 units of the player, and the water's surface there. First a bot is there swimming, to see its stand-in in
 # the water (describe's waterZ); then a second bot swims a short line across that spot, 100 units under the surface (about
 # the depth a swimmer's feet hang at); then a third walks in from the south shore, swims and climbs out (swim-shore.bot), so
@@ -12,6 +12,8 @@
 title the copy of a friend swims where the friend swims
 
 step find-water
+need game
+dev console coc RiverwoodBridge -- set-up: the lane's river, wherever it was started
 need game
 set SX 'swim find 4096' 'spot=\(([-0-9]+),' -- deep water near the player: its x
 set SY 'swim find 4096' 'spot=\([-0-9]+,([-0-9]+)\)' -- and its y
