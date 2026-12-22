@@ -124,6 +124,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `essential` | the actor's essential bit, as the engine worked it out last |
 | `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
 | `health` `healthMax` `dead` `combat` `target` | as named |
+| `scene` `commandedBy` `fade` `talking` | what the game's answer to an activation goes by too: the scene it is in; who commands it; its fade (0 none, 1 in, 2 out, 3 to 6 teleporting or going); in a talk with our player (`none`: not in high process) |
 | `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
 ## A scene of the lane's own
