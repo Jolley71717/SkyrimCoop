@@ -213,9 +213,9 @@ wait 8
 dev drops list
 expect reply '^lying=0' -- nothing lies in the session
 set FIVE 'drops drop 5ACE4 5' 'ref=([0-9A-F]{8})' -- five of them dropped
-wait 2
+wait 1
 line down
-wait 3.5
+wait 4.5
 dev drops
 expect reply ' lying=0 .* reported=1 ' -- told to the server, which can't have heard it yet
 dev drops ref $FIVE
