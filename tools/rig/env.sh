@@ -26,7 +26,7 @@ VM_SKSE=${VM_SKSE:-$VM_MYGAMES/SKSE}
 VM_KEY=${VM_KEY:-$STAGE/vm_ssh_key}
 VM_NO_AUDIO=${VM_NO_AUDIO:-0}             # 1: the VM's game with its sound off (start.ps1 -NoAudio), if it dies on its audio thread
 ENCOUNTERS=${ENCOUNTERS:-off}             # off: the game's random encounters off in both games (steps/ready.sh); on: left alone, as in
-                                        # real play (the soak turns them on itself, whatever this is)
+                                        # real play (soak.sh turns them on in both games itself, whatever this is)
 NO_ENCOUNTER_WATCH=${NO_ENCOUNTER_WATCH:-0}  # 1: a build too old to say which encounters run may be tested (smoke.sh --no-encounter-watch)
 ENCOUNTER_SWITCHES="WEEnabled WIEventsEnabled"  # the game's own switches: road encounters; couriers, thieves and mourners
 ENCOUNTERS_INN=${ENCOUNTERS_INN:-RiverwoodSleepingGiantInn}  # a cell with no encounter's box: the switches are set here first

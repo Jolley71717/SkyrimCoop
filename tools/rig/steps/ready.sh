@@ -165,6 +165,13 @@ encounters_off() {
 	record RIGFAULT "$who: no random encounter of the game's runs" "rig fault (state), before $2: $why; what the steps after this say may be its doing"
 	return 0
 }
+# encounters_on <who>: both switches on in that game, for a soak (soak.sh), read back; prints why when they are not
+encounters_on() {
+	local g r
+	for g in $ENCOUNTER_SWITCHES; do r=$(dc "$1" "console set $g to 1"); [ "$r" = ran ] || { echo "'console set $g to 1' replied '$r'"; return; }; done
+	r=$(dc "$1" encounters)
+	[ "$(field switch "$r")" = 1 ] && [ "$(field eventSwitch "$r")" = 1 ] || echo "'encounters' says '${r:-nothing}'"
+}
 # encounters_back <who>: the switches as they were before the run
 encounters_back() {
 	local we wi f="${A_OUT:-}/encounters-were-$1"
@@ -339,6 +346,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "encounters: ... without the switch: the run stops, its verdict FAIL" "$(E1ST=$UN enc "$UN" eval 'pass x y; (encounters_watch vm; echo went on) > "$d/sum"' >/dev/null; grep -c '^VERDICT: FAIL' "$d/sum"),$(grep -c 'went on' "$d/sum"),$(grep -c "no 'encounters' command" "$d/sum" | sed 's/^[1-9].*/said/')" 1,0,said
 	t "encounters: no reply stops it too" "$(E1ST=" " enc "" eval 'dc() { :; }; pass x y; (encounters_watch vm; echo went on) > "$d/sum"' >/dev/null; grep -c '^VERDICT: FAIL' "$d/sum"),$(grep -c 'went on' "$d/sum")" 1,0
 	t "encounters: at the main menu a game that knows the command passes" "$(E1ST='error: not in the world' enc x eval 'encounters_watch vm; encounters_watch vm')" "PASS:1 | "
+	t "encounters: on for a soak, read back" "$(enc "$E1" eval '[ -z "$(encounters_on vm)" ] && pass x y')" "PASS:1 | WEEnabled=1x1 WIEventsEnabled=1x1 "
+	t "encounters: ... one switch still off, no command, no reply: said why" "$(for r in "${E1/eventSwitch=1/eventSwitch=0}" "$E0" "$UN" ""; do enc "$r" eval '[ -n "$(encounters_on vm)" ] && pass x y' | cut -d'|' -f1; done | tr -d '\n')" "PASS:1 PASS:1 PASS:1 PASS:1 "
+	# soak.sh on two fake games and a fake soak.ps1: it starts only when both have them on
+	so() { ( mkdir -p "$d/so/rig" "$d/so/fastlane"; : > "$d/so/fastlane/soak.ps1"; cp "$RIG/soak.sh" "$d/so/rig/"
+		printf 'RIG=%s\n' "$d/so/rig" > "$d/so/rig/assert.sh"
+		{ declare -f encounters_on field; echo "ENCOUNTER_SWITCHES='$ENCOUNTER_SWITCHES'"; echo "dc() { case \"\$2\" in encounters) [ \"\$1\" = vm ] && echo '$1' || echo '$E1' ;; *) echo ran ;; esac; }"
+			echo 'cygpath() { echo "$2"; }; rig_guard() { :; }; lock_keepalive() { :; }; powershell() { echo "STARTED ${*: -3}"; return 7; }'; } > "$d/so/rig/steps.sh"
+		bash "$d/so/rig/soak.sh" -Minutes 30 > "$d/so/out"; echo "rc=$? $(grep -c '^STARTED 1 -Minutes 30' "$d/so/out") $(grep -c "^FAIL  soak: .* on in the vm's game" "$d/so/out")" ); }
+	t "soak.sh: both games have them on: the soak starts, its exit code kept" "$(so "$E1")" "rc=7 1 0"
+	t "soak.sh: the VM's stay off: it does not start, and says whose" "$(so "$E0")" "rc=1 0 1"
 	t "encounters: the preflight asks both games" "$(declare -f step_preflight | grep -A2 'for w in host vm' | grep -c 'encounters_watch "$w" || return')" 1
 	t "encounters: on (the soak): left alone" "$(enc "$E0" eval 'ENCOUNTERS=on; encounters_off vm x')" "| "
 	t "encounters: set back to what they were" "$(enc "$E0" eval 'encounters_off vm x; encounters_back vm; encounters_back vm')" "| WEEnabled=0x1 WEEnabled=1x1 WIEventsEnabled=0x1 WIEventsEnabled=1x1 "
