@@ -15,6 +15,8 @@
 #include "game/DropSync.h"
 #include "game/EngineDelete.h"
 #include "game/Face.h"
+#include "game/FacePictureRead.h"
+#include "game/FaceRules.h"
 #include "game/FriendMarkers.h"
 #include "game/Bodies.h"
 #include "game/Furniture.h"
@@ -259,6 +261,8 @@ namespace DevCommands
 		// (RemotePlayers::Faces); nudge: the rig changes our face (a slider and the hair colour), undo puts it back.
 		std::string Distinct(std::string_view a_args);
 
+		std::string FaceMenu(const std::vector<std::string_view>& a_words);
+
 		std::string FacesCommand(std::string_view a_args)
 		{
 			const auto words = DevLine::Words(a_args);
@@ -268,8 +272,25 @@ namespace DevCommands
 			if (!words.empty() && words[0] == "distinct") {
 				return Distinct(words.size() > 1 ? words[1] : std::string_view{});
 			}
+			if (words.size() == 1 && words[0] == "picture") {
+				// the one friend's here: what their face is drawn with against what ours is (game/FacePicture.h)
+				const auto all = RemotePlayers::StandIns();
+				return all.size() == 1 ? FacePicture::Command(all.front().second.get()) : std::format("error: {} friends' stand-ins here, it wants one", all.size());
+			}
+			if (words.size() == 2 && words[0] == "keep") {
+				return FacePicture::Keep(words[1]);
+			}
+			if (words.size() == 1 && words[0] == "whose") {
+				return FacePicture::Whose(RemotePlayers::StandIns());
+			}
+			if (!words.empty() && words[0] == "menu") {
+				return FaceMenu(words);
+			}
+			if (!words.empty() && words[0] == "rebuild" && (words.size() == 1 || words[1] == "first")) {
+				return RemotePlayers::RebuildFace(words.size() > 1);
+			}
 			if (!words.empty()) {
-				return "error: usage: faces [nudge [undo] | distinct [1 | 2 | undo]]";
+				return "error: usage: faces [nudge [undo] | distinct [1 | 2 | 3 | 4 | undo] | picture | keep <name> | whose | menu [<paint> <colour> | done] | rebuild [first]]";
 			}
 			return Face::Describe(Session::SessionFaceHash) + " | " + RemotePlayers::Faces(Session::SessionFaceHash);
 		}
@@ -1010,7 +1031,7 @@ namespace DevCommands
 				// (kAE1799ShiftBytes); the runtime data accessor accounts for the shift. Same choice as +73F650 makes:
 				// the overlay masks when set, else the player's own.
 				auto&      runtime = a_player->GetPlayerRuntimeData();
-				const auto masks   = runtime.overlayTintMasks ? runtime.overlayTintMasks : &runtime.tintMasks;
+				const auto masks   = FaceRules::DrawnTints(&runtime.tintMasks, runtime.overlayTintMasks);
 				for (std::uint32_t i = 0; masks && i < masks->size(); ++i) {
 					const auto mask = (*masks)[i];
 					if (!mask || !mask->texture || !std::isfinite(mask->alpha) || std::lround(mask->alpha * 100.0f) <= 0) {
@@ -1049,7 +1070,74 @@ namespace DevCommands
 			a_fields.emplace_back("weight", print.weight);
 		}
 
-		// ---- faces distinct [1 | 2 | undo]: the rig's two characters given faces of their own (tools/rig/steps/mirror.sh) ----
+		// ---- faces menu: our player's war paint chosen in the race menu itself ----
+		//
+		// The menu open (console showracemenu), what its war paint sliders do is asked of it as its own movie asks: the
+		// callbacks ChangeMask and ChangeMaskColor (registered in +968C50; +96A320 and +96A390 take the value and the slider's
+		// place), which change our player's layer and draw the face again (+96BE70). done: the name entered at its end
+		// (ChangeName, +969430), the one our player has.
+		std::string FaceMenu(const std::vector<std::string_view>& a_words)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			const auto menu = ui ? ui->GetMenu<RE::RaceSexMenu>() : nullptr;
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto base = player ? player->GetActorBase() : nullptr;
+			if (!menu || !menu->uiMovie || !menu->fxDelegate || !base) {
+				return "open=0";
+			}
+			const auto call = [&](const char* a_name, std::initializer_list<RE::GFxValue> a_values) {
+				std::vector<RE::GFxValue> args{ RE::GFxValue{ 0.0 } };  // the answer's number first; the callback gets the rest
+				args.insert(args.end(), a_values);
+				menu->fxDelegate->Callback(menu->uiMovie.get(), a_name, args.data(), static_cast<std::uint32_t>(args.size()));
+			};
+			if (a_words.size() == 2 && a_words[1] == "done") {
+				const std::string name = base->GetFullName();
+				call("ChangeName", { RE::GFxValue{ name.c_str() } });
+				return "open=1 done=asked";
+			}
+			auto&      data = menu->GetRuntimeData();
+			const auto sex = std::to_underlying(data.sex.get());
+			if (sex > 1 || data.raceIndex >= data.sliderData[sex].size()) {
+				return "error: the race menu has no sliders yet";
+			}
+			auto&                        sliders = data.sliderData[sex][data.raceIndex].sliders;
+			std::optional<std::uint32_t> paint, color;
+			for (std::uint32_t i = 0; i < sliders.size(); ++i) {
+				if (sliders[i].type == RE::RaceMenuSlider::kTypeMask && sliders[i].index == std::to_underlying(RE::TintMask::Type::kWarPaint) && !paint) {
+					paint = i;
+				}
+			}
+			for (std::uint32_t i = 0; paint && i < sliders.size(); ++i) {
+				if (sliders[i].type == RE::RaceMenuSlider::kTypeMaskColor && sliders[i].unk12C == *paint && !color) {
+					color = i;
+				}
+			}
+			if (!paint || !color) {
+				return std::format("error: no war paint among the race menu's {} sliders", sliders.size());
+			}
+			int paintAt = 0, colorAt = 0;
+			if (a_words.size() == 3) {
+				const auto number = [](std::string_view a_text, int& a_out) {
+					return std::from_chars(a_text.data(), a_text.data() + a_text.size(), a_out).ec == std::errc{} && a_out >= 0;
+				};
+				if (!number(a_words[1], paintAt) || !number(a_words[2], colorAt)) {
+					return "error: usage: faces menu [<paint> <colour> | done]";
+				}
+				call("ChangeMask", { RE::GFxValue{ static_cast<double>(paintAt) }, RE::GFxValue{ static_cast<double>(*paint) } });
+				call("ChangeMaskColor", { RE::GFxValue{ static_cast<double>(colorAt) }, RE::GFxValue{ static_cast<double>(*color) } });
+			}
+			std::string worn;
+			if (const auto masks = player->GetTintList()) {
+				for (const auto mask : *masks) {
+					if (mask && mask->type == RE::TintMask::Type::kWarPaint && mask->alpha > 0.0f) {
+						worn += std::format("{}{:06X}@{:.2f}", worn.empty() ? "" : ",", Rgb(mask->color), mask->alpha);
+					}
+				}
+			}
+			return std::format("open=1 paintSlider={} colourSlider={} paints={} colours={} worn={}", *paint, *color, sliders[*paint].max, sliders[*color].max, worn.empty() ? "none" : worn);
+		}
+
+		// ---- faces distinct [1 | 2 | 3 | 4 | undo]: the rig's two characters given faces of their own (tools/rig/steps/mirror.sh) ----
 		//
 		// A run starts both games from the main menu with coc: both players are the game's default new character, one face,
 		// and a stand-in that shows "its friend's face" proves nothing. In memory only (never saved: the host never saves,
@@ -1085,6 +1173,9 @@ namespace DevCommands
 			decltype(RE::TintMask::type) oldType{};
 			RE::Color                 oldColor{};
 			float                     oldAlpha = 0.0f;
+			RE::TintMask*             skin = nullptr;  // the skin tone changed (a load frees it: put back only where it still is)
+			RE::Color                 skinColor{};
+			float                     skinAlpha = 0.0f;
 			int                       set = 0;
 		};
 		std::optional<DistinctWas> distinct;
@@ -1131,6 +1222,10 @@ namespace DevCommands
 						}
 					}
 				}
+				if (was.skin && std::ranges::find(masks, was.skin) != masks.end()) {
+					was.skin->color = was.skinColor;
+					was.skin->alpha = was.skinAlpha;
+				}
 				if (was.newFace && base->faceData == was.newFace) {
 					base->faceData = was.oldFace;
 					RE::free(was.newFace);
@@ -1147,9 +1242,9 @@ namespace DevCommands
 				distinct.reset();
 				return done("put back");
 			}
-			const int set = a_args.empty() ? 1 : a_args == "1" ? 1 : a_args == "2" ? 2 : 0;
+			const int set = a_args.empty() ? 1 : a_args == "1" ? 1 : a_args == "2" ? 2 : a_args == "3" ? 3 : a_args == "4" ? 4 : 0;
 			if (set == 0) {
-				return "error: usage: faces distinct [1 | 2 | undo]";
+				return "error: usage: faces distinct [1 | 2 | 3 | 4 | undo]";
 			}
 			if (distinct) {
 				return "error: already distinct (faces distinct undo first)";
@@ -1210,7 +1305,8 @@ namespace DevCommands
 				const auto asset = (*data->tintMasks)[at];
 				const auto size = static_cast<std::uint32_t>(masks.size());
 				const auto place = FaceRules::PlaceTint(size, at, at < size && masks[at] != nullptr);
-				const auto color = set == 1 ? RE::Color{ 150, 30, 30, 255 } : RE::Color{ 30, 60, 150, 255 };
+				constexpr std::array COLORS{ RE::Color{ 150, 30, 30, 255 }, RE::Color{ 30, 60, 150, 255 }, RE::Color{ 30, 130, 40, 255 }, RE::Color{ 180, 150, 20, 255 } };
+				const auto color = COLORS[set - 1];
 				if (place.put && place.replace) {
 					const auto mask = masks[at];
 					was.maskReplaced = true;
@@ -1252,6 +1348,19 @@ namespace DevCommands
 					was.maskRgb = Rgb(masks[at]->color);
 					was.maskAt = at;
 					was.masksWere = size;
+				}
+			}
+			// the fourth also has a skin tone of its own; the others share the player's
+			if (set == 4) {
+				for (const auto mask : masks) {
+					if (mask && mask->type == RE::TintMask::Type::kSkinTone) {
+						was.skin = mask;
+						was.skinColor = mask->color;
+						was.skinAlpha = mask->alpha;
+						mask->color = RE::Color{ 110, 80, 60, 255 };
+						mask->alpha = 1.0f;
+						break;
+					}
 				}
 			}
 			// two sliders on a FaceData of its own
@@ -1571,8 +1680,9 @@ namespace DevCommands
 			const auto base = actor->GetActorBase();
 			add("race", Token(actor->GetRace()));
 			add("sex", base ? (base->GetSex() == RE::SEX::kFemale ? "f" : "m") : "none");
-			// head parts and face tints: what the engine builds the head from (the player's tints are its own masks)
-			add("headparts", std::to_string(base ? std::max<int>(base->numHeadParts, 0) : 0));
+			// head parts and face tints: what the engine builds the head from (the player's tints are its own masks; a vampire's
+			// head parts are the second list its race laid over its own)
+			add("headparts", std::to_string(!base ? 0u : base->HasOverlays() ? base->GetNumBaseOverlays() : static_cast<std::uint32_t>(std::max<int>(base->numHeadParts, 0))));
 			std::size_t tints = 0;
 			if (actor->IsPlayerRef()) {
 				tints = static_cast<RE::PlayerCharacter*>(actor)->GetPlayerRuntimeData().tintMasks.size();
@@ -1764,7 +1874,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs] | describe <player | standin [player id] | hex form id>";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo] | distinct [1 | 2 | undo] | picture | rebuild [first]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs] | describe <player | standin [player id] | hex form id>";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

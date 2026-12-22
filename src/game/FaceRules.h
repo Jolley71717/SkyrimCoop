@@ -179,9 +179,9 @@ namespace FaceRules
 		return i < std::size(FIT_NAMES) ? FIT_NAMES[i] : "?";
 	}
 
-	// a_presetRace / a_presetFemale: the stand-in's preset, as this game picked it from the looks (a Nord for a race this
-	// game lacks). The face goes on only when it is for exactly that race and sex.
-	[[nodiscard]] inline Fit Fits(const std::optional<Protocol::PlayerFace>& a_face, std::uint32_t a_presetRace, bool a_presetFemale, bool a_givenUp, bool a_full)
+	// a_bodyRace / a_bodyFemale: the race and sex the stand-in is shown with, as this game picked them from the looks
+	// (StandInRules::BodyFor). The face goes on only when it is for exactly that race and sex.
+	[[nodiscard]] inline Fit Fits(const std::optional<Protocol::PlayerFace>& a_face, std::uint32_t a_bodyRace, bool a_bodyFemale, bool a_givenUp, bool a_full)
 	{
 		if (!a_face) {
 			return Fit::kNoFace;
@@ -189,10 +189,10 @@ namespace FaceRules
 		if (a_face->race == 0 || FormIds::IsRuntime(a_face->race)) {
 			return Fit::kNoRace;
 		}
-		if (a_face->race != a_presetRace) {
+		if (a_face->race != a_bodyRace) {
 			return Fit::kOtherRace;
 		}
-		if (a_face->female != a_presetFemale) {
+		if (a_face->female != a_bodyFemale) {
 			return Fit::kOtherSex;
 		}
 		if (a_givenUp) {
@@ -448,6 +448,8 @@ namespace FaceRules
 	// calls: the skin tone's colour where the face has a skin-tone layer (the base the engine's tint is composed on), drawn
 	// toward the shader's neutral grey by its strength; that grey (128) otherwise, with which the face shader draws the skin
 	// texture as it is (DefaultGreyMap, 0x80808080, the engine's own default tint).
+	// Only a face the game did not draw from its own layers gets it (FaceHook.h: a preset's own face, one with no layers, or
+	// every friend's where the hook could not be laid).
 	inline constexpr std::uint8_t  TINT_NEUTRAL = 128;
 	inline constexpr std::uint8_t  TINT_SKIN_TONE = 6;  // TintMask::Type::kSkinTone
 	inline constexpr std::uint32_t TINT_GREY = 0xFF808080;
@@ -467,25 +469,89 @@ namespace FaceRules
 		return Protocol::PackColor(channel(0), channel(8), channel(16), 0xFF);
 	}
 
-	// ---- the body's skin colour ----
+	// Which of a face's tint layers the engine draws into its picture (war paint, make-up, dirt, the skin tone): those that
+	// show, in their order. Its composer (+43C530) has room for 16 and does not check, so never more: past that the lowest
+	// go, for they lie under the others, but never the skin tone, which all of them lie on. None: the one colour of
+	// FaceTintColor does.
+	inline constexpr std::size_t MAX_PAINT_LAYERS = 16;
 
-	// The colour the engine gives a player's body from its skin tone mask (Protocol::PackColor, alpha 255), as
-	// TESNPC::SetSkinFromTint (SE +360480, ID 24206; AE +3BFE40, ID 24710) writes it into TESNPC::bodyTintColor (+0x246)
-	// from the first mask of type kSkinTone (TintMask +0x10 == 6): each channel (int)((c * alpha / 255 + (1 - max(alpha, 0))
-	// * 0.5) * 255), clamped to 0-255 (AE's constants at +1B5BDC8 = 1/255, +1B5BE28 = 1, +1B5BE14 = 0.5, +1B5BF6C = 255).
-	// A mask at alpha 0 gives the neutral grey 7F7F7F, never its colour: a body tint read from the colour alone, as it was,
-	// gave a stand-in a black body (0x000000) for a skin tone mask of colour 0 that draws nothing. The body's own skin
-	// material reads bodyTintColor / 255 when it is built (SE +1CCD50, ID 15561: SetSkinFromTint with no mask).
-	[[nodiscard]] inline std::uint32_t BodyTintOfSkinTone(std::uint32_t a_color, float a_alpha)
+	struct PaintLayer
 	{
-		const float alpha = std::isfinite(a_alpha) ? a_alpha : 0.0f;
-		const float rest = (1.0f - (alpha <= 0.0f ? 0.0f : alpha)) * 0.5f;
-		const auto  channel = [&](int a_shift) {
-			const float c = static_cast<float>((a_color >> a_shift) & 0xFF);
-			const float v = (c * alpha * (1.0f / 255.0f) + rest) * 255.0f;
-			return static_cast<std::uint8_t>(std::isfinite(v) ? static_cast<int>(std::clamp(v, 0.0f, 255.0f)) : 0);  // truncated, as the engine's cast
-		};
-		return Protocol::PackColor(channel(0), channel(8), channel(16), 0xFF);
+		std::uint8_t value = 0;  // how strongly it is laid on, 0 to 100
+		std::uint8_t type = 0;   // TintMask::Type
+	};
+
+	[[nodiscard]] inline std::vector<std::size_t> PaintedLayers(std::span<const PaintLayer> a_layers)
+	{
+		std::vector<std::size_t> out;
+		for (std::size_t i = 0; i < a_layers.size(); ++i) {
+			if (a_layers[i].value > 0) {
+				out.push_back(i);
+			}
+		}
+		const auto skin = std::ranges::find(out, TINT_SKIN_TONE, [&](std::size_t a_at) { return a_layers[a_at].type; });
+		const auto kept = skin != out.end() ? std::optional{ *skin } : std::nullopt;
+		for (auto it = out.begin(); out.size() > MAX_PAINT_LAYERS;) {
+			it = kept && *it == *kept ? it + 1 : out.erase(it);
+		}
+		return out;
+	}
+
+	// A face's tint layers as they are sent: those that show first, in their order, then the rest, no more than a message
+	// holds. A list in the game's own order could leave the paint a player wears past the limit, behind layers that draw
+	// nothing. Returns how many that show did not fit.
+	inline std::size_t DrawnFirst(std::vector<Protocol::FaceTint>& a_tints)
+	{
+		const auto rest = std::ranges::stable_partition(a_tints, [](const Protocol::FaceTint& a_tint) { return a_tint.value > 0; });
+		const auto drawn = a_tints.size() - rest.size();
+		if (a_tints.size() > Protocol::MAX_FACE_TINTS) {
+			a_tints.resize(Protocol::MAX_FACE_TINTS);
+		}
+		return drawn > Protocol::MAX_FACE_TINTS ? drawn - Protocol::MAX_FACE_TINTS : 0;
+	}
+
+	// A face's, with its paints told anew how many tints lie under each: those that draw nothing are now above, where they
+	// cover nothing.
+	inline std::size_t DrawnFirst(Protocol::PlayerFace& a_face)
+	{
+		for (auto& paint : a_face.paints) {
+			const auto under = std::span{ a_face.tints }.first((std::min)(std::size_t{ paint.order }, a_face.tints.size()));
+			const auto drawn = std::ranges::count_if(under, [](const Protocol::FaceTint& a_tint) { return a_tint.value > 0; });
+			paint.order = static_cast<std::uint8_t>((std::min)(static_cast<std::size_t>(drawn), Protocol::MAX_FACE_TINTS));
+		}
+		return DrawnFirst(a_face.tints);
+	}
+
+	// A friend's tints and paints as they lie on the face, the lowest first. a_tintOf: which of the face's tints each of a
+	// copy's layers is, for those this race has no mask of are on no layer.
+	struct LaidOn
+	{
+		bool        paint = false;
+		std::size_t at = 0;  // of the paints, or of the copy's layers
+		bool operator==(const LaidOn&) const = default;
+	};
+	[[nodiscard]] inline std::vector<LaidOn> Laid(std::span<const std::uint8_t> a_tintOf, std::span<const Protocol::FacePaint> a_paints)
+	{
+		std::vector<LaidOn> out;
+		std::size_t         paint = 0;
+		for (std::size_t i = 0; i < a_tintOf.size(); ++i) {
+			for (; paint < a_paints.size() && a_paints[paint].order <= a_tintOf[i]; ++paint) {
+				out.push_back({ true, paint });
+			}
+			out.push_back({ false, i });
+		}
+		for (; paint < a_paints.size(); ++paint) {
+			out.push_back({ true, paint });
+		}
+		return out;
+	}
+
+	// Of the player's own list of tint masks and the one a race lays over it (a vampire's), the one the engine draws the face
+	// from: the second while it is there, were it empty (+73F650). Null: neither.
+	template <class List>
+	[[nodiscard]] List* DrawnTints(List* a_own, List* a_overlay)
+	{
+		return a_overlay ? a_overlay : a_own;
 	}
 
 	// ---- what a stand-in's head shows ----
@@ -619,7 +685,7 @@ namespace FaceRules
 			.color = a_color,
 			.value = a_value,
 			.type = static_cast<std::uint8_t>(a_type < Protocol::TINT_TYPES ? a_type : 0u),
-			.order = static_cast<std::uint8_t>((std::min)(a_face.tints.size(), Protocol::MAX_FACE_TINTS)) });
+			.order = static_cast<std::uint8_t>((std::min)(a_face.tints.size(), std::size_t{ 0xFF })) });
 		return !full;
 	}
 

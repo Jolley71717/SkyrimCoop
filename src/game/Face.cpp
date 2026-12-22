@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
+#include "game/FaceHook.h"
 #include "game/FaceRules.h"
 
 namespace Face
@@ -26,7 +27,9 @@ namespace Face
 		std::uint64_t rebuilds = 0;   // stand-ins' 3D built again for a head that did not come
 		std::uint64_t repairs = 0;    // our own head asked back
 		std::uint64_t tintsLeft = 0;  // friends' tint layers no mask of this game's race has (put on no copy)
+		std::uint64_t paintsLeft = 0;  // friends' paints of a texture this game has not (not drawn)
 		std::uint64_t ourTintsLeft = 0;  // our drawn layers of no race mask that could not be sent as paints either
+		std::size_t   ourPaintCut = 0;   // of our layers that draw, those over the limit of what is sent
 		std::uint64_t facesSent = 0;
 		std::uint32_t sentHash = 0;
 		std::uint64_t repairsRefused = 0;  // our head asked back while it could not be judged: not done
@@ -108,20 +111,28 @@ namespace Face
 			return std::bit_cast<float>(Protocol::FACE_UNSET);
 		}
 
+		// Those head parts as the face's own, in place of any it had.
+		void ReadParts(RE::BGSHeadPart* const* a_parts, std::uint32_t a_count, Protocol::PlayerFace& a_face)
+		{
+			a_face.headParts.clear();
+			a_face.partTypes = 0;
+			for (std::uint32_t i = 0; a_parts && i < a_count; ++i) {
+				const auto part = a_parts[i];
+				if (!part || a_face.headParts.size() >= Protocol::MAX_FACE_HEAD_PARTS) {
+					continue;
+				}
+				a_face.headParts.push_back(part->GetFormID());
+				a_face.partTypes = static_cast<std::uint8_t>(a_face.partTypes | FaceRules::TypeBit(static_cast<std::uint8_t>(part->type.underlying())));
+			}
+		}
+
 		// Everything but the tints, which differ for the player (its own masks) and an NPC (its layers).
 		Protocol::PlayerFace ReadCommon(const RE::TESNPC* a_npc, const RE::TESRace* a_race)
 		{
 			Protocol::PlayerFace face;
 			face.race = IdOf(a_race);
 			face.female = a_npc->GetSex() == RE::SEX::kFemale;
-			for (std::int8_t i = 0; a_npc->headParts && i < a_npc->numHeadParts; ++i) {
-				const auto part = a_npc->headParts[i];
-				if (!part || face.headParts.size() >= Protocol::MAX_FACE_HEAD_PARTS) {
-					continue;
-				}
-				face.headParts.push_back(part->GetFormID());
-				face.partTypes = static_cast<std::uint8_t>(face.partTypes | FaceRules::TypeBit(static_cast<std::uint8_t>(part->type.underlying())));
-			}
+			ReadParts(a_npc->headParts, a_npc->numHeadParts > 0 ? static_cast<std::uint32_t>(a_npc->numHeadParts) : 0u, face);
 			// The hair colour and complexion the engine builds the head with: the NPC's own, else its race's defaults for its
 			// sex. A character never changed in the face editor (the game's default new character) has no HeadRelatedData
 			// at all. The engine's hair colour getter (+3BF670) and its head part builder (+433120) both read
@@ -157,7 +168,7 @@ namespace Face
 				return;
 			}
 			for (const auto layer : *a_npc->tintLayers) {
-				if (!layer || a_face.tints.size() >= Protocol::MAX_FACE_TINTS) {
+				if (!layer) {
 					continue;
 				}
 				const auto asset = RaceTint(a_race, a_face.female, layer->tintIndex);
@@ -170,6 +181,7 @@ namespace Face
 					.value = static_cast<std::uint8_t>((std::min)(layer->interpolationValue, std::uint16_t{ 100 })),
 					.type = TintType(asset) });
 			}
+			FaceRules::DrawnFirst(a_face.tints);
 		}
 
 		// A colour form of exactly that colour: the game's when it has one (the race's own hair colours), else one made.
@@ -211,6 +223,64 @@ namespace Face
 			return 0;
 		}
 
+		// A paint's texture as the composer takes it, which is by its path (+43C530 reads the name alone). Made once for each
+		// path and never freed: a head may be built from it at any time. Null: this game has no such file. Main thread.
+		RE::TESTexture* PaintTexture(const std::string& a_path)
+		{
+			static std::map<std::string, RE::TESTexture*, std::less<>> made;
+			if (const auto it = made.find(a_path); it != made.end()) {
+				return it->second;
+			}
+			if (!RE::BSResourceNiBinaryStream{ "textures\\" + a_path }.good()) {
+				return nullptr;  // asked again next time: nothing is kept of a file that is not there
+			}
+			const auto texture = RE::calloc<RE::TESTexture>(1);
+			if (texture) {
+				stl::emplace_vtable(texture);
+				texture->textureName = a_path;
+				made.emplace(a_path, texture);
+			}
+			return texture;
+		}
+
+		// A copy's own tint layers for the game to draw on its face (FaceHook.h). Not the engine's list of an NPC's layers
+		// (+3C8870): it lays a race's defaults on for each layer the friend's game did not name.
+		std::vector<FaceHook::Layer> LayersOf(const RE::TESNPC* a_copy, std::span<const std::uint8_t> a_tintOf, std::span<const Protocol::FacePaint> a_paints)
+		{
+			std::vector<FaceHook::Layer> out;
+			const bool                         female = a_copy->GetSex() == RE::SEX::kFemale;
+			std::vector<FaceHook::Layer>       all;
+			std::vector<FaceRules::PaintLayer> what;
+			const auto                         count = a_copy->tintLayers ? a_copy->tintLayers->size() : 0u;
+			for (const auto& laid : FaceRules::Laid(a_tintOf, a_paints)) {
+				if (laid.paint) {
+					const auto& paint = a_paints[laid.at];
+					if (const auto texture = PaintTexture(paint.path)) {
+						all.push_back({ .texture = texture, .color = Unpack(paint.color), .alpha = static_cast<float>(paint.value) / 100.0f, .type = static_cast<RE::TintMask::Type>(paint.type) });
+						what.push_back({ .value = paint.value, .type = paint.type });
+					} else {
+						++paintsLeft;
+					}
+					continue;
+				}
+				const auto layer = laid.at < count ? (*a_copy->tintLayers)[static_cast<std::uint32_t>(laid.at)] : nullptr;
+				const auto asset = layer ? RaceTint(a_copy->race, female, layer->tintIndex) : nullptr;
+				if (!asset) {
+					continue;
+				}
+				const auto value = static_cast<std::uint8_t>((std::min)(layer->interpolationValue, std::uint16_t{ 100 }));
+				all.push_back({ .texture = const_cast<RE::TESTexture*>(&asset->texture.file),
+					.color = layer->tintColor,
+					.alpha = static_cast<float>(value) / 100.0f,
+					.type = static_cast<RE::TintMask::Type>(TintType(asset)) });
+				what.push_back({ .value = value, .type = TintType(asset) });
+			}
+			for (const auto i : FaceRules::PaintedLayers(what)) {
+				out.push_back(all[i]);
+			}
+			return out;
+		}
+
 		// a_face on the copy: what the engine builds a character's head and body from. The preset's own arrays are never
 		// written to: the copy gets its own (a duplicate may share the preset's). Every field is set from the face or, where
 		// it has none, from the preset, so a copy written again (CopyBook::Free) keeps nothing of the face it held. The
@@ -218,7 +288,14 @@ namespace Face
 		// still hold one of them from the stand-in that stood on it).
 		void Apply(RE::TESNPC* a_copy, const RE::TESNPC* a_preset, const Protocol::PlayerFace& a_face, float a_weight)
 		{
-			const auto race = a_preset->race;
+			// The friend's own race, which may have no preset (a vampire's: StandInRules::BodyOf; the face goes on only when it
+			// is for the race the stand-in is shown with). An actor takes its race from its base when it is made (+158 of the
+			// base), the head builder (+433120) and the tint reader (+3C8870) read it there, and the engine's own change of an
+			// NPC's race (+3BE3C0) gives it the race's attacks with it.
+			const auto own = RE::TESForm::LookupByID<RE::TESRace>(a_face.race);
+			const auto race = own ? own : a_preset->race;
+			a_copy->race = race;
+			a_copy->attackDataMap = race ? race->attackDataMap : a_preset->attackDataMap;
 
 			std::vector<FaceRules::Part> theirs;
 			for (const auto id : a_face.headParts) {
@@ -289,6 +366,7 @@ namespace Face
 
 			const auto raceTints = RaceTints(race, a_face.female);
 			const auto layers = new RE::BSTArray<RE::TESNPC::Layer*>();
+			std::vector<std::uint8_t> tintOf;  // which of the face's tints each layer is
 			for (const auto& tint : a_face.tints) {
 				const auto index = FaceRules::TintIndexFor(tint, raceTints);
 				const auto layer = index ? RE::calloc<RE::TESNPC::Layer>(1) : nullptr;
@@ -301,8 +379,10 @@ namespace Face
 				layer->preset = PresetFor(race, a_face.female, *index, tint.color);
 				layer->interpolationValue = tint.value;
 				layers->push_back(layer);
+				tintOf.push_back(static_cast<std::uint8_t>(&tint - a_face.tints.data()));
 			}
 			a_copy->tintLayers = layers;
+			FaceHook::Give(a_copy, LayersOf(a_copy, tintOf, a_face.paints));
 			a_copy->bodyTintColor = Unpack(a_face.bodyTint);
 
 			// Its own face, never another NPC's: no face template, and its traits its own.
@@ -355,36 +435,36 @@ namespace Face
 		}
 		auto face = ReadCommon(base, race);
 		// The player's tints are its own masks (what character creation and a face editor set), not its base's layers;
-		// each named by the race's mask of the same texture. Its skin tone mask makes the colour of its skin.
-		const auto& masks = player->GetPlayerRuntimeData().tintMasks;
+		// each named by the race's mask of the same texture. A race that lays its own look over a face (a vampire's: TESNPC's
+		// SetRace, +3BE3C0) leaves the player's masks and head parts as they were and keeps second lists beside them, which
+		// the engine draws from while they are there (+73F650; +43D490 with +3C8C00): those then, or a friend who became a
+		// vampire kept the skin and the head they had before.
+		// The body's colour is the base's own (ReadCommon: bodyTintColor, +0x246), never worked out from a mask here: the
+		// engine draws the body from it as it stands (+433120, +21EDF0) and writes it from a skin tone mask only in the race
+		// menu (+96D6D0, +96A1E0) and as the race changes, so a character no race menu made has another than its mask says.
+		if (base->HasOverlays()) {
+			ReadParts(base->GetBaseOverlays(), base->GetNumBaseOverlays(), face);
+		}
+		auto&       runtime = player->GetPlayerRuntimeData();
+		const auto& masks = *FaceRules::DrawnTints(&runtime.tintMasks, runtime.overlayTintMasks);
 		if (masks.empty()) {
 			ReadLayers(base, race, face);
 			return face;
 		}
 		const auto  raceTints = RaceTints(race, face.female);
 		std::size_t left = 0;
-		bool        skinToneRead = false;
 		for (const auto mask : masks) {
-			// The body's colour as the engine makes it: from the list's first skin tone mask, whatever its texture, its
-			// alpha with it (FaceRules::BodyTintOfSkinTone; SetSkinFromTint SE +360480, ID 24206; AE +3BFE40, ID 24710).
-			if (mask && !skinToneRead && static_cast<std::uint32_t>(mask->type.underlying()) == static_cast<std::uint32_t>(std::to_underlying(RE::TintMask::Type::kSkinTone))) {
-				skinToneRead = true;
-				face.bodyTint = FaceRules::BodyTintOfSkinTone(Protocol::PackColor(mask->color.red, mask->color.green, mask->color.blue, 255), mask->alpha);
-			}
 			if (!mask || !mask->texture) {
 				continue;
 			}
 			const float alpha = std::isfinite(mask->alpha) ? std::clamp(mask->alpha, 0.0f, 1.0f) : 0.0f;
 			const auto  value = static_cast<std::uint8_t>(std::lround(alpha * 100.0f));
 			const auto  type = static_cast<std::uint32_t>(mask->type.underlying());
-			const auto path = FaceRules::PathHash(mask->texture->textureName.c_str());
-			const auto known = std::ranges::find(raceTints, path, &FaceRules::RaceTint::path);
+			const auto  path = FaceRules::PathHash(mask->texture->textureName.c_str());
+			const auto  known = std::ranges::find(raceTints, path, &FaceRules::RaceTint::path);
 			if (known == raceTints.end()) {
 				// a mask the race does not list (a face editor's own): no other game could find it but by its texture's path
 				left += FaceRules::AddPaint(face, mask->texture->textureName.c_str(), Pack(mask->color), value, static_cast<std::uint8_t>((std::min)(type, 0xFFu))) ? 0 : 1;
-				continue;
-			}
-			if (face.tints.size() >= Protocol::MAX_FACE_TINTS) {
 				continue;
 			}
 			face.tints.push_back({ .index = known->index,
@@ -392,6 +472,12 @@ namespace Face
 				.color = Pack(mask->color),
 				.value = value,
 				.type = static_cast<std::uint8_t>(type < Protocol::TINT_TYPES ? type : 0u) });
+		}
+		if (const auto cut = FaceRules::DrawnFirst(face); cut != ourPaintCut) {
+			ourPaintCut = cut;
+			if (cut > 0) {
+				logs::warn("Face: our face wears {} tint layers more than a friend can be sent ({}): the last of them are not on their picture of us", cut, Protocol::MAX_FACE_TINTS);
+			}
 		}
 		if (left != ourTintsLeft) {
 			ourTintsLeft = left;
@@ -475,6 +561,7 @@ namespace Face
 		}
 		book.Forget();
 		presets.clear();
+		FaceHook::Forget();
 	}
 
 	bool HasHead(RE::Actor* a_actor)
@@ -680,13 +767,12 @@ namespace Face
 		// Each face-generated material under an actor's face node (BSLightingShaderMaterialFacegen, feature 4: the one
 		// +3C34C0 gives a FaceTint file), and a_visit on it.
 		template <class F>
-		void ForEachFaceMaterial(RE::Actor* a_actor, F&& a_visit)
+		void ForEachFaceMaterialUnder(RE::NiAVObject* a_root, F&& a_visit)
 		{
-			const auto face = FaceNodeOf(a_actor);
-			if (!face) {
+			if (!a_root) {
 				return;
 			}
-			RE::BSVisit::TraverseScenegraphGeometries(face, [&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
+			RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
 				const auto property = a_geometry->GetGeometryRuntimeData().shaderProperty.get();
 				const auto lighting = property ? ::netimmerse_cast<RE::BSLightingShaderProperty*>(property) : nullptr;
 				const auto material = lighting ? lighting->material : nullptr;
@@ -695,6 +781,12 @@ namespace Face
 				}
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});
+		}
+
+		template <class F>
+		void ForEachFaceMaterial(RE::Actor* a_actor, F&& a_visit)
+		{
+			ForEachFaceMaterialUnder(FaceNodeOf(a_actor), std::forward<F>(a_visit));
 		}
 
 		std::string NameOf(const RE::NiSourceTexture* a_texture)
@@ -707,12 +799,27 @@ namespace Face
 		}
 	}
 
-	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color)
+	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy)
 	{
-		Tinted out;
-		const auto texture = TintTextureOf(a_color);
+		Tinted                   out;
+		RE::NiSourceTexture*     texture = nullptr;
+		std::vector<const void*> players;
+		ForEachFaceMaterial(RE::PlayerCharacter::GetSingleton(), [&](RE::BSLightingShaderMaterialFacegen* a_material) { players.push_back(a_material); });
 		ForEachFaceMaterial(a_actor, [&](RE::BSLightingShaderMaterialFacegen* a_material) {
 			++out.materials;
+			if (FaceHook::DrawnFor(a_material->tintTexture.get(), a_copy)) {
+				out.painted = true;  // the game drew it as the head was built (or is about to)
+				out.made = true;
+				return;
+			}
+			if (std::ranges::find(players, a_material) != players.end()) {
+				// Never on our own player's face: the game draws our paint again into whatever texture that has (+75CF20), and a
+				// texture of ours shows on every stand-in of its colour.
+				out.ours = true;
+				return;
+			}
+			texture = TintTextureOf(a_color);
+			out.made = out.made || texture;
 			if (!texture || a_material->tintTexture.get() == texture) {
 				return;
 			}
@@ -722,7 +829,6 @@ namespace Face
 			a_material->tintTexture.reset(texture);
 			++out.set;
 		});
-		out.made = texture != nullptr;
 		if (out.set > 0) {
 			tintsSet += out.set;
 			tintWas = out.was;
@@ -730,26 +836,52 @@ namespace Face
 		return out;
 	}
 
-	Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color)
+	Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy)
 	{
-		Tinted     out;
-		const auto it = tintTextures.find(a_color);
-		const auto ours = it != tintTextures.end() ? it->second->texture.get() : nullptr;
-		out.made = ours != nullptr;
+		Tinted                   out;
+		const auto               it = tintTextures.find(a_color);
+		const auto               flat = it != tintTextures.end() ? it->second->texture.get() : nullptr;
+		std::vector<const void*> players;
+		out.made = flat != nullptr;
+		ForEachFaceMaterial(RE::PlayerCharacter::GetSingleton(), [&](RE::BSLightingShaderMaterialFacegen* a_material) { players.push_back(a_material); });
 		ForEachFaceMaterial(a_actor, [&](RE::BSLightingShaderMaterialFacegen* a_material) {
 			++out.materials;
-			if (ours && a_material->tintTexture.get() == ours) {
+			out.ours = out.ours || std::ranges::find(players, a_material) != players.end();
+			const auto texture = a_material->tintTexture.get();
+			if (FaceHook::DrawnFor(texture, a_copy)) {
+				out.painted = std::atomic_ref(texture->rendererTexture).load() != nullptr;
+				++out.set;
+			} else if (flat && texture == flat) {
 				++out.set;
 			} else {
-				out.was = NameOf(a_material->tintTexture.get());
+				out.was = NameOf(texture);
 			}
 		});
 		return out;
 	}
 
+	RE::NiPointer<RE::NiSourceTexture> TextureShown(RE::Actor* a_actor)
+	{
+		RE::NiPointer<RE::NiSourceTexture> out;
+		ForEachFaceMaterial(a_actor, [&](RE::BSLightingShaderMaterialFacegen* a_material) {
+			if (!out) {
+				out = a_material->tintTexture;
+			}
+		});
+		return out;
+	}
+
+	std::vector<FaceShown> FacesShown(RE::Actor* a_actor)
+	{
+		std::vector<FaceShown> out;
+		ForEachFaceMaterialUnder(a_actor ? a_actor->Get3D(false) : nullptr,
+			[&](RE::BSLightingShaderMaterialFacegen* a_material) { out.push_back({ .material = a_material, .texture = a_material->tintTexture }); });
+		return out;
+	}
+
 	std::string DescribeTints()
 	{
-		return std::format("tintTextures={} tintsRefused={} tintsSet={} tintWas={}", tintTextures.size(), tintsRefused, tintsSet, tintWas.empty() ? "-" : tintWas);
+		return std::format("tintTextures={} tintsRefused={} tintsSet={} tintWas={} {}", tintTextures.size(), tintsRefused, tintsSet, tintWas.empty() ? "-" : tintWas, FaceHook::Describe());
 	}
 
 	void Rebuild(RE::Actor* a_actor)
@@ -794,16 +926,19 @@ namespace Face
 			out = "read=0";
 		} else {
 			const auto set = std::ranges::count_if(face->morphs, [](float a_v) { return std::bit_cast<std::uint32_t>(a_v) != Protocol::FACE_UNSET; });
-			out = std::format("read=1 hash={:08X} sessionHash={:08X} race={:08X} female={} parts={} types={:#04x} hair={:08X}/{:08X} details={:08X} skin={:08X} height={:.3f} morphsSet={} tints={} body={:08X}",
+			const auto tone = std::ranges::find(face->tints, static_cast<std::uint8_t>(std::to_underlying(RE::TintMask::Type::kSkinTone)), &Protocol::FaceTint::type);
+			const auto rgb = [](std::uint32_t a_packed) { const auto c = Unpack(a_packed); return std::format("{:02X}{:02X}{:02X}", c.red, c.green, c.blue); };
+			out = std::format("read=1 hash={:08X} sessionHash={:08X} race={:08X} female={} parts={} types={:#04x} hair={:08X}/{:08X} details={:08X} skin={:08X} height={:.3f} morphsSet={} tints={} body={:08X} bodyRgb={} skinTone={}",
 				FaceRules::Hash(*face), a_sessionHash ? a_sessionHash(*face) : 0u, face->race, face->female ? 1 : 0, face->headParts.size(), face->partTypes, face->hairColor, face->hairRgb, face->faceDetails, face->skin,
-				face->height, set, face->tints.size(), face->bodyTint);
+				face->height, set, face->tints.size(), face->bodyTint, rgb(face->bodyTint),
+				tone == face->tints.end() ? std::string{ "none" } : std::format("{}:{}", rgb(tone->color), tone->value));
 		}
 		const auto ours = OurHead();
 		const auto runtime = CountRuntimePresets();
 		out += std::format(
-			" ourTintsLeft={} sent={} sentHash={:08X} nudged={} copiesMade={} copiesKept={} copiesRewritten={} full={} refused={} colors={} tintsLeft={} rebuilds={} repairs={}"
+			" ourTintsLeft={} sent={} sentHash={:08X} nudged={} copiesMade={} copiesKept={} copiesRewritten={} full={} refused={} colors={} tintsLeft={} paintsLeft={} rebuilds={} repairs={}"
 			" repairsRefused={} firstPerson={} editing={} ourHead={} ourHeadJudged={} ourHeadRace={:08X} runtimePresets={} savedCopies={}",
-			ourTintsLeft, facesSent, sentHash, nudged ? 1 : 0, book.Made(), book.Kept(), book.Rewrites(), book.CanMake() ? 0 : 1, refused, colors.size(), tintsLeft, rebuilds, repairs,
+			ourTintsLeft, facesSent, sentHash, nudged ? 1 : 0, book.Made(), book.Kept(), book.Rewrites(), book.CanMake() ? 0 : 1, refused, colors.size(), tintsLeft, paintsLeft, rebuilds, repairs,
 			repairsRefused, FirstPerson() ? 1 : 0, Editing() ? 1 : 0, ours.head ? 1 : 0, ours.judged ? 1 : 0, ourHeadRace, runtime.all, runtime.notOurs);
 		return out;
 	}
