@@ -8,6 +8,8 @@
 //                 [--race HEX]      (joins as one of that race, with a plain face for it: a vampire, say; else a Nord)
 //                 [--mirror 1]      (the first other player's body and face sent back as its own, whenever they change: their
 //                                    game then shows them themselves. It joins with no looks, so no stand-in, till it has them)
+//                 [--mirror once]   (their body and face as they are when it first hears them, kept; the verb mirror takes them anew)
+//                 [--mirror-player ID]  (that player, not the first other one heard: with several friends in the session)
 //                 [--seconds N]     (leaves after N seconds; without it, runs until killed or a script's quit)
 //
 //   What it does (each flag is a line of a script at its time, bot/Script.h; times from its first welcome):
@@ -122,6 +124,8 @@ namespace
 		using V = BotScript::Verb;
 		switch (a_verb) {
 		case V::kRace:
+		case V::kMirror:
+		case V::kWear:
 		case V::kMount:
 		case V::kDismount:
 		case V::kHit:
@@ -169,8 +173,12 @@ int main(int argc, char* argv[])
 	std::string   password;
 	std::uint32_t race = 0x00013746;  // a Nord
 	bool          faceSaid = false;   // it says a face for its race too: only one given a race does
-	bool          mirror = false;     // it looks as the first other player does (--mirror 1)
-	std::uint32_t mirrored = 0;       // that player's id
+	bool          mirror = false;     // it looks as another player does (--mirror 1, once)
+	bool          mirrorOnce = false; // as they were when first heard, till the verb mirror
+	std::uint32_t mirrored = 0;       // that player's id (0: the first other one heard)
+	std::optional<Protocol::PlayerLooks> heardLooks;  // theirs now
+	std::optional<Protocol::PlayerFace>  heardFace;
+	std::optional<std::vector<std::uint32_t>> worn;   // wear: what it has on instead of what it came in
 	std::optional<Protocol::PlayerLooks> mirrorLooks;
 	std::optional<Protocol::PlayerFace>  mirrorFace;
 	std::uint32_t cell = 0;
@@ -207,8 +215,11 @@ int main(int argc, char* argv[])
 			ok = ParseNumber(value, race, 16) && race != 0;
 			faceSaid = true;
 		} else if (key == "--mirror") {
-			mirror = value == "1";
+			mirror = value == "1" || value == "once";
+			mirrorOnce = value == "once";
 			ok = mirror || value == "0";
+		} else if (key == "--mirror-player") {
+			ok = ParseNumber(value, mirrored) && mirrored != 0;
 		} else if (key == "--cell") {
 			ok = ParseNumber(value, cell, 16);
 		} else if (key == "--worldspace") {
@@ -417,6 +428,9 @@ int main(int argc, char* argv[])
 			looks.weight = mirrorLooks->weight;
 			looks.worn = { 0x00012E49, 0x00012E4B };  // no helmet: the face is what is looked at
 		}
+		if (worn) {
+			looks.worn = *worn;
+		}
 		Net::Send(peer, Protocol::Encode(looks), true);
 		if (mirror) {
 			Net::Send(peer, Protocol::Encode(*mirrorFace), true);
@@ -431,6 +445,16 @@ int main(int argc, char* argv[])
 			face.bodyTint = Protocol::PackColor(0xA7, 0x86, 0x7A, 0xFF);
 			Net::Send(peer, Protocol::Encode(face), true);
 		}
+	};
+
+	// The player it mirrors was heard: as they are now, at once, or only the first time (--mirror once).
+	const auto heardMirrored = [&] {
+		if (!heardLooks || !heardFace || (mirrorOnce && mirrorLooks && mirrorFace)) {
+			return;
+		}
+		mirrorLooks = heardLooks;
+		mirrorFace = heardFace;
+		sendLooks();
 	};
 
 	// One action, now. False: not yet (it needs the session, and the bot is not in it).
@@ -473,6 +497,23 @@ int main(int argc, char* argv[])
 		case V::kRace:
 			race = a_action.ref;
 			faceSaid = true;
+			sendLooks();
+			break;
+		case V::kMirror:
+			if (!mirror || !heardLooks || !heardFace) {
+				std::cout << "refused: nobody to mirror" << std::endl;
+				refused = true;
+				break;
+			}
+			mirrorLooks = heardLooks;
+			mirrorFace = heardFace;
+			sendLooks();
+			break;
+		case V::kWear:
+			worn.emplace();
+			for (const auto& item : a_action.lent) {
+				worn->push_back(item.base);
+			}
 			sendLooks();
 			break;
 		case V::kSneak:
@@ -828,15 +869,15 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kRemoteLooks:
 						if (const auto msg = mirror ? Protocol::DecodeRemoteLooks(data) : std::nullopt; msg && (mirrored == 0 || mirrored == msg->playerId)) {
 							mirrored = msg->playerId;
-							mirrorLooks = msg->looks;
-							sendLooks();
+							heardLooks = msg->looks;
+							heardMirrored();
 						}
 						break;
 					case Protocol::MessageType::kRemoteFace:
 						if (const auto msg = mirror ? Protocol::DecodeRemoteFace(data) : std::nullopt; msg && (mirrored == 0 || mirrored == msg->playerId)) {
 							mirrored = msg->playerId;
-							mirrorFace = msg->face;
-							sendLooks();
+							heardFace = msg->face;
+							heardMirrored();
 						}
 						break;
 					case Protocol::MessageType::kRemoteState:

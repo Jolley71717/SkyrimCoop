@@ -372,6 +372,23 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	CHECK(BotScript::FromFlag("--take", "1A66B:F", a) == R::kBad);
 }
 
+TEST("bot script: mirror takes a face anew, wear changes clothes")
+{
+	using V = BotScript::Verb;
+	using R = BotScript::FlagResult;
+	std::vector<BotScript::Action> a;
+	CHECK(BotScript::FromFlag("--do", "5:mirror;6:wear:12E49:12E4B;7:wear:none", a) == R::kAdded);
+	REQUIRE(a.size() == 3u);
+	CHECK(a[0].verb == V::kMirror);
+	CHECK(a[1].verb == V::kWear);
+	REQUIRE(a[1].lent.size() == 2u);
+	CHECK(a[1].lent[0].base == 0x12E49u && a[1].lent[1].base == 0x12E4Bu);
+	CHECK(a[2].verb == V::kWear && a[2].lent.empty());
+	CHECK(BotScript::FromFlag("--do", "5:mirror:2", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "5:wear", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "5:wear:none:12E49", a) == R::kBad);
+}
+
 TEST("bot script: race changes the race it says it is of")
 {
 	std::vector<BotScript::Action> a;
