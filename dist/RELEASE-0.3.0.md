@@ -34,6 +34,7 @@ Better in 0.3.0:
 - **No "Talk" prompt on your friend.** Looking at a friend's character no longer offers to talk to it.
 - **Quests far away.** When a friend does a quest step far from you, you still learn the word of power it teaches and get the next quest it starts.
 - **Controls after a quest scene.** If a scene leaves you without controls because a friend's game was further on in the quest, you get them back after about half a minute.
+- **Dropped items.** When you drop several things one after another, your friend now sees them all. Before, some stayed only in your own game.
 - **What stays yours.** When a quest takes everything you carry and gives it back, a friend doing the same quest no longer mixes your things with theirs. A friend cured of vampirism no longer cures you.
 - **Sync rules checked by machine.** That found ten rare cases where two games could disagree, such as a hit counted twice. All ten are fixed and have tests of their own; they came from the checking, not from play.
 
