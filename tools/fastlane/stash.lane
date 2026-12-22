@@ -2,7 +2,7 @@
 # (docs/DESIGN.md, "Containers and loot": a container that keeps a player's own things is never shared): everything of
 # ours comes back with the right counts, nothing of the friend's comes with it, and neither game hears of the other's. The
 # script's move is the console's removeallitems, which is the engine call of Papyrus's RemoveAllItems (+239E60).
-# About a minute.
+# About a minute and a half.
 #   tools\fastlane\fastlane.ps1 stash
 # Stand anywhere: the lane jumps to Riverwood's inn (coc, set-up), where Delphine's chest is, gives our player gold and
 # gear, and puts all they carry in it. Load a save before it and do not save after: if the lane stops half way, their
@@ -12,6 +12,7 @@ title what a script takes from our player and keeps comes back whole, whatever a
 
 step setup
 need game
+set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
@@ -31,7 +32,7 @@ dev loot inv 000539EF
 expect reply '^ref=000539EF items=0' -- the chest is empty (engine inventory)
 
 step taken
-bot ben --cell $CELL --worldspace $WS --x $X --y $Y --z $Z --put 000539EF:F:120:12 --put 000539EF:1397E:2:12 --take 000539EF:F:60000:18 --take 000539EF:1397E:900:18 --seconds 40 -- a friend whose own things go into their copy, and who gets theirs back first
+bot ben --cell $CELL --worldspace $WS --x $X --y $Y --z $Z --put 000539EF:F:120:12 --put 000539EF:1397E:2:12 --take 000539EF:F:60000:18 --take 000539EF:1397E:900:18 --put 000539EF:F:7:40 --seconds 50 -- a friend whose own things go into their copy, and who gets theirs back first
 wait until bot:ben 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 need game
 dev console player.removeallitems 000539EF -- a script takes all our player carries
@@ -46,6 +47,7 @@ wait 4
 dev loot inv 000539EF
 expect reply '0000000F:$GOLD:' -- ours are still there, all of them, and none of the friend's (engine inventory)
 expect reply '0001397E:$DAGGERS:'
+expect bot:ben none 'loot .* player $ME$' -- the friend, who heard their own moves, heard of none of ours going in
 
 step back
 need game
@@ -57,6 +59,6 @@ dev drops count 1397E
 expect reply 'count=$DAGGERS'
 dev loot inv 000539EF
 expect reply '^ref=000539EF items=0'
-expect bot:ben has 'loot .* x120 player ' -- the line the next looks for is this one
-expect bot:ben none 'loot .* x$GOLD player ' -- the friend never heard of our gold, going in or coming out
+wait until bot:ben 'loot 000539EF put 0000000F x7 ' 30 -- the friend moves something after it all
+expect bot:ben none 'loot .* player $ME$' -- and heard of none of ours coming out
 expect exit bot:ben 0
