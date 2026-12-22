@@ -23,9 +23,9 @@ namespace QuestRules
 		kWhole,       // kShared: every stage as it is
 		kNearStages,  // kLimited: some stages are made only with the friend who did the step near (STAGE_RULES)
 		kHostRun,     // kLimited: a radiant job, shared while it runs as the host's run, with the host's targets
-		kOwnList,     // kNotShared: a typed quest each player plays for themselves (OWN_QUESTS)
+		kOwnList,     // kNotShared: each player plays it for themselves (OWN_QUESTS)
 		kMisc,        // kNotShared: the misc tab, in this version
-		kUntyped,     // kNotShared: no journal tab: the game's machinery (dialogue, followers, trackers, encounters)
+		kUntyped,     // kNotShared: no journal tab, and no story by what it does: the game's machinery, mostly
 		kNoName,      // kNotShared: no editor ID to name it by when it is made
 	};
 
@@ -63,12 +63,23 @@ namespace QuestRules
 		return "?";
 	}
 
+	// What the player learns of a quest.
+	enum class AuditTold : std::uint8_t
+	{
+		kNoObjective,
+		kObjective,  // an objective, and nothing more
+		kTold,       // an objective, and a journal entry or a line for the player
+	};
+
 	struct AuditRow
 	{
 		std::uint32_t    formId = 0;    // as the game loads it: the master's index (Skyrim.esm 00 ... Dragonborn.esm 04) on top
 		std::string_view editorId;
 		std::uint8_t     type = 0;      // the journal tab (QuestRules::Facts::type)
-		bool             radiant = false;  // started by the Story Manager for an event, and not run once
+		bool             event = false;  // the Story Manager starts it for an event
+		std::uint16_t    flags = 0;      // QuestFlag
+		AuditTold        told = AuditTold::kNoObjective;
+		bool             named = false;  // half its objectives or more name one of its aliases
 		std::uint16_t    nearStages = 0;   // its stages in STAGE_RULES
 		AuditVerdict     verdict = AuditVerdict::kNotShared;
 		AuditWhy         why = AuditWhy::kUntyped;

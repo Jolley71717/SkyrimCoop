@@ -1,7 +1,7 @@
 # questscan.ps1 [-Data <game Data folder>] [-Write [-Out <header>]] [-Audit] [-Owed] [-Order] [-Choices] [-Rewards] [-Dump <editor ID>]
 # Reads Skyrim Special Edition's own files (Skyrim.esm, Update.esm, Dawnguard.esm, HearthFires.esm, Dragonborn.esm and the
 # scripts in Skyrim - Misc.bsa, then the loose ones in Data\Scripts; nothing is written there) and lists every stage of a
-# quest a session may share (a journal type other than misc, an editor ID) whose fragment moves the player, fades the
+# quest a session may share (a journal type other than misc, or none and by what it does a story, and an editor ID) whose fragment moves the player, fades the
 # screen out or takes their controls away, itself or through the scripts it calls and the stages it sets or the quests it
 # starts (tools/questscan.cs, MoveScan), each with the chain it followed. With -Write: writes those stages as
 # src/game/StageRows.h (or -Out), QuestRules::STAGE_RULES's rows (docs/DESIGN.md, "Stages that move the player"), with the

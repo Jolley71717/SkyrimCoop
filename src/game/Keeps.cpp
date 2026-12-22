@@ -4,6 +4,7 @@
 #include "game/KeepRules.h"
 #include "game/LootSync.h"
 #include "game/QuestSync.h"
+#include "game/StageMoves.h"
 #include "game/VtableHook.h"
 
 #include <array>
@@ -22,9 +23,10 @@ namespace Keeps
 		constexpr RE::FormID PLAYER_REF = 0x14;
 		constexpr RE::FormID GOLD = 0xF;  // Gold001
 
-		std::mutex        lock;  // over marks, ledger, counts and last
+		std::mutex        lock;  // over marks, ledger, screens, counts and last
 		KeepRules::Marks  marks;
 		KeepRules::Ledger ledger;
+		StageMoves::Screens screens;
 		bool              installed = false;
 
 		struct Counts
@@ -42,9 +44,11 @@ namespace Keeps
 			std::uint64_t pastAwards = 0;  // ... achievements
 			std::uint64_t testAwards = 0;  // ... of any other script, while a test keeps them all out (keeps awards off)
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
+			std::uint64_t moves = 0;      // a far friend's stage that would move or hold our player: that call not made
 		};
 		Counts      counts;
 		std::string last;
+		std::string lastMove;
 
 		// ---- whose stage a script runs for ----
 
@@ -97,7 +101,7 @@ namespace Keeps
 		bool awardsOff = false;  // `keeps awards off`: a test gives this PC's player no achievement for good. Under the lock
 
 		// Whose stage a stack runs for. Under the lock.
-		KeepRules::Whose WhoseIs(const Origin& a_origin)
+		KeepRules::By WhoseIs(const Origin& a_origin)
 		{
 			return a_origin.scene != 0 ? marks.PlaysScene(a_origin.scene) : marks.Runs(a_origin.quest, a_origin.function);
 		}
@@ -151,6 +155,7 @@ namespace Keeps
 			kAchievement,  // Game.AddAchievement
 			kStartScene,  // Scene.Start, Scene.ForceStart
 			kCharacter,   // a row of CharacterCalls.h
+			kHold,        // a row of StageMoves::HOLD_CALLS
 		};
 
 		using CallFn = CallResult (*)(IFunction*, const RE::BSTSmartPointer<Stack>&, ErrorLogger*, VM*, bool);
@@ -164,6 +169,7 @@ namespace Keeps
 			std::string_view type;
 			std::string_view function;
 			Act              act;
+			const StageMoves::HoldCall* hold = nullptr;  // kHold: its row
 
 			std::uintptr_t                               original = 0;  // the table the function came with
 			CallFn                                       call = nullptr;
@@ -190,6 +196,10 @@ namespace Keeps
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
 					add(row.script, row.function, Act::kCharacter);
 				}
+				for (const auto& row : StageMoves::HOLD_CALLS) {
+					add(row.script, row.function, Act::kHold);
+					out.back()->hold = &row;
+				}
 				return out;
 			}();
 			return all;
@@ -204,12 +214,57 @@ namespace Keeps
 			}
 		}
 
+		// A call that would move our player or hold them (StageMoves.h): made, unless it runs for a far friend's stage.
+		template <class Arg>
+		bool JudgeHold(const StageMoves::HoldCall& a_row, const StackFrame& a_frame, const Origin& a_origin, const Arg& a_arg)
+		{
+			std::array<float, 8> args{};
+			const auto           count = (std::min<std::size_t>)(a_frame.size, args.size());
+			for (std::uint32_t i = 0; i < count; ++i) {
+				const auto& one = a_arg(i);
+				args[i] = one.IsBool() ? (one.GetBool() ? 1.0f : 0.0f) : one.IsInt() ? static_cast<float>(one.GetSInt()) : one.IsFloat() ? one.GetFloat() : 0.0f;
+			}
+			const auto isPlayer = [](const RE::TESObjectREFR* a_ref) { return a_ref && a_ref->GetFormID() == PLAYER_REF; };
+			StageMoves::Call call{ .args = std::span{ args }.first(count) };
+			if (a_row.ofPlayer || a_row.hold == StageMoves::Hold::kDoor) {
+				const auto self = a_frame.self.IsObject() ? a_frame.self.Unpack<RE::TESObjectREFR*>() : nullptr;
+				call.onPlayer = isPlayer(self);
+				if (a_row.hold == StageMoves::Hold::kDoor && self && count != 0 && a_arg(0).IsObject()) {
+					call.playerActs = isPlayer(a_arg(0).Unpack<RE::TESObjectREFR*>());
+					call.door = self->extraList.HasType(RE::ExtraDataType::kTeleport);
+				}
+			}
+			if (!StageMoves::Takes(a_row, call)) {
+				return true;
+			}
+			const auto idOf = [](const RE::TESForm* a_form) { return a_form ? a_form->GetFormID() : 0; };
+			const auto screen = [&](const Variable& a_of) { return a_of.IsObject() ? idOf(a_of.Unpack<RE::TESImageSpaceModifier*>()) : 0; };
+			std::lock_guard guard{ lock };
+			const bool      away = WhoseIs(a_origin).away;
+			const bool      made = a_row.hold == StageMoves::Hold::kScreen ? screens.Apply(screen(a_frame.self), away) :
+			                       a_row.hold == StageMoves::Hold::kPop    ? screens.PopTo(screen(a_frame.self), count != 0 ? screen(a_arg(0)) : 0, away) :
+			                                                                 !away;
+			if (!made) {
+				++counts.moves;
+				lastMove = std::format("{}: {}.{}", QuestName(a_origin.quest), a_row.script, a_row.function);
+				logs::info("Keeps: {} (a stage set by a player who was not near ours) would {} ({}.{}): not done here", QuestName(a_origin.quest), a_row.does,
+					a_row.script, a_row.function);
+			}
+			return made;
+		}
+
 		// The game's own call, or none: the function answers nothing, as one that does nothing.
 		bool Judge(const Asked& a_asked, Stack& a_stack)
 		{
 			const auto* frame = a_stack.top;
 			if (!frame) {
 				return true;
+			}
+			if (a_asked.hold && a_asked.hold->ofPlayer) {  // the game moves many things; ours is told at once
+				const auto moved = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;
+				if (!moved || moved->GetFormID() != PLAYER_REF) {
+					return true;
+				}
 			}
 			const auto origin = OriginOf(a_stack);
 			const auto page = frame->GetPageForFrame();
@@ -221,6 +276,9 @@ namespace Keeps
 				return true;
 			}
 
+			if (a_asked.act == Act::kHold) {
+				return JudgeHold(*a_asked.hold, *frame, origin, arg);
+			}
 			if (a_asked.act == Act::kStartScene) {
 				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {
 					std::lock_guard guard{ lock };
@@ -441,8 +499,8 @@ namespace Keeps
 
 		struct Setting
 		{
-			std::uint32_t    quest = 0;
-			KeepRules::Whose whose = KeepRules::Whose::kOurs;
+			std::uint32_t quest = 0;
+			KeepRules::By whose;
 		};
 		thread_local Setting setting;  // the stage whose event the game's sink is on, on this thread
 
@@ -507,27 +565,27 @@ namespace Keeps
 		}
 	}
 
-	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past)
+	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near)
 	{
 		if (!installed || !a_quest) {
 			return;
 		}
 		AskAll();
 		const auto      now = Clock::now();
-		const auto      whose = a_past ? KeepRules::Whose::kPast : KeepRules::Whose::kSession;
+		const KeepRules::By whose{ a_past ? KeepRules::Whose::kPast : KeepRules::Whose::kSession, !a_near };
 		std::lock_guard guard{ lock };
 		marks.Stage(a_quest->GetFormID(), a_stage, now, whose);
 		marks.Start(a_quest->GetFormID(), now, whose);  // a stage set on a quest that does not run starts it
 	}
 
-	void BeforeStart(const RE::TESQuest* a_quest)
+	void BeforeStart(const RE::TESQuest* a_quest, bool a_near)
 	{
 		if (!installed || !a_quest) {
 			return;
 		}
 		AskAll();
 		std::lock_guard guard{ lock };
-		marks.Start(a_quest->GetFormID(), Clock::now());
+		marks.Start(a_quest->GetFormID(), Clock::now(), { KeepRules::Whose::kSession, !a_near });
 	}
 
 	void Given(std::uint32_t a_quest, std::uint32_t a_item, std::uint32_t a_count)
@@ -587,6 +645,7 @@ namespace Keeps
 		std::lock_guard guard{ lock };
 		ledger.Load({});
 		marks.Clear();
+		screens.Clear();
 	}
 
 	std::string Command(std::string_view a_args)
@@ -638,8 +697,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} pastItems={} pastAwards={} testAwards={} moves={} lastMove=\"{}\" ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, counts.testAwards, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, counts.pastItems, counts.pastAwards, counts.testAwards, counts.moves, lastMove, ledger.Size(), last);
 	}
 }

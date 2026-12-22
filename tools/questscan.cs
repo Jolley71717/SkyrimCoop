@@ -51,6 +51,9 @@ public static class SkyrimFiles
         public string Event = "";  // ENAM: the Story Manager event that starts it, if any
         public List<Stage> Stages = new List<Stage>();
         public int Objectives;
+        public int Named;          // ... whose text names one of its aliases (NNAM)
+        public bool Journal;       // a stage writes in the journal (CNAM with a text)
+        public bool PlayerLine;    // the player has a line in it: a topic of theirs (DIAL) on a branch
         // its stage fragments: the stage, the script that holds them and each function's name
         public string FragmentScript = "";
         public Dictionary<int, List<string>> Fragments = new Dictionary<int, List<string>>();
@@ -134,7 +137,63 @@ public static class SkyrimFiles
         }
     }
 
-    static Quest ReadQuest(byte[] a_body, int a_at, int a_size, Func<uint, uint> a_global)
+    // A master's own texts, by number (the records of a localized file hold only the numbers), in whichever language the
+    // game's Interface archive has: what is read of them is the engine's tags, the same in each.
+    static readonly Dictionary<string, Dictionary<uint, string>> strings = new Dictionary<string, Dictionary<uint, string>>(StringComparer.OrdinalIgnoreCase);
+    public const string STRINGS = "Skyrim - Interface.bsa";
+
+    public static void Strings(string a_data)
+    {
+        foreach (var kv in Bsa(Path.Combine(a_data, STRINGS), n => n.EndsWith(".strings", StringComparison.OrdinalIgnoreCase), null))
+        {
+            var name = Path.GetFileNameWithoutExtension(kv.Key);
+            int cut = name.LastIndexOf('_');
+            if (cut < 0) continue;
+            var b = kv.Value;
+            int count = BitConverter.ToInt32(b, 0), start = 8 + 8 * count;
+            var texts = new Dictionary<uint, string>();
+            for (int i = 0; i < count; i++)
+            {
+                int at = start + BitConverter.ToInt32(b, 12 + 8 * i), end = at;
+                while (end < b.Length && b[end] != 0) end++;
+                texts[BitConverter.ToUInt32(b, 8 + 8 * i)] = Encoding.UTF8.GetString(b, at, end - at);
+            }
+            strings[name.Substring(0, cut)] = texts;
+        }
+    }
+
+    // A frame of LZ4, as the archives pack a file.
+    static byte[] Unpack(byte[] a_in, int a_size)
+    {
+        var to = new byte[a_size];
+        int flags = a_in[4], p = 7 + ((flags & 8) != 0 ? 8 : 0), w = 0;
+        while (w < a_size)
+        {
+            uint head = BitConverter.ToUInt32(a_in, p);
+            p += 4;
+            if (head == 0) break;
+            int len = (int)(head & 0x7FFFFFFF), end = p + len;
+            if ((head & 0x80000000) != 0) { Buffer.BlockCopy(a_in, p, to, w, len); w += len; p = end; }
+            while (p < end)
+            {
+                int token = a_in[p++], more;
+                int run = token >> 4;
+                if (run == 15) do { more = a_in[p++]; run += more; } while (more == 255);
+                Buffer.BlockCopy(a_in, p, to, w, run);
+                p += run; w += run;
+                if (p >= end) break;
+                int back = a_in[p] | a_in[p + 1] << 8;
+                p += 2;
+                int same = token & 15;
+                if (same == 15) do { more = a_in[p++]; same += more; } while (more == 255);
+                for (same += 4; same > 0; same--, w++) to[w] = to[w - back];
+            }
+            if ((flags & 16) != 0) p += 4;
+        }
+        return to;
+    }
+
+    static Quest ReadQuest(byte[] a_body, int a_at, int a_size, Func<uint, uint> a_global, Dictionary<uint, string> a_texts)
     {
         var q = new Quest();
         int s = a_at, se = a_at + a_size, big = -1;
@@ -152,7 +211,13 @@ public static class SkyrimFiles
             else if (st == "ENAM" && ss >= 4) q.Event = Encoding.ASCII.GetString(a_body, d, 4);
             else if (st == "INDX" && ss >= 3) { stage = new Stage { Index = BitConverter.ToUInt16(a_body, d), Flags = a_body[d + 2] }; q.Stages.Add(stage); }
             else if (st == "QSDT" && ss >= 1 && stage != null) { stage.Completes |= (a_body[d] & 0x01) != 0; stage.Fails |= (a_body[d] & 0x02) != 0; }
+            else if (st == "CNAM" && stage != null) q.Journal |= ss >= 4 && BitConverter.ToUInt32(a_body, d) != 0;  // a localized master's text is its number
             else if (st == "QOBJ") { q.Objectives++; stage = null; }
+            else if (st == "NNAM" && q.Objectives > 0 && ss >= 4)
+            {
+                string text;
+                if (a_texts != null && a_texts.TryGetValue(BitConverter.ToUInt32(a_body, d), out text) && text.IndexOf("<Alias", StringComparison.OrdinalIgnoreCase) >= 0) q.Named++;
+            }
             else if (st == "VMAD") Vmad(a_body, d, ss, q, a_global);
             else if (st == "ANAM") stage = null;  // the aliases begin
             else if (st == "ALID") alias = Encoding.ASCII.GetString(a_body, d, Math.Max(0, ss - 1));
@@ -166,9 +231,11 @@ public static class SkyrimFiles
     // changed (it replaces the earlier file's record).
     public static void Quests(string a_path, int a_file, Dictionary<uint, Quest> a_into)
     {
+        Dictionary<uint, string> texts;
+        strings.TryGetValue(Path.GetFileNameWithoutExtension(a_path), out texts);
         Records(a_path, a_file, "QUST", (id, body, at, size, global) =>
         {
-            var q = ReadQuest(body, at, size, global);
+            var q = ReadQuest(body, at, size, global, texts);
             q.Id = id;
             q.File = a_file;
             a_into[q.Id] = q;
@@ -181,8 +248,9 @@ public static class SkyrimFiles
     // function's index, its first parameter (a form ID as the game loads it, for the functions that take a form) and the
     // value compared to.
     public class Cond { public int Op; public bool Or; public int Func; public uint Param; public float Value; }
-    // A topic (DIAL): its editor ID and its quest (QNAM).
-    public class Topic { public uint Id; public string Edid = ""; public uint Quest; }
+    // A topic (DIAL): its editor ID, its quest (QNAM), whether the player says it (DATA's category 0) and whether it is on a
+    // branch (BNAM): the engine keeps a player's topic with its quest only by its branch (+3DAA10).
+    public class Topic { public uint Id; public string Edid = ""; public uint Quest; public bool OfPlayer; public bool Branch; }
     // A topic info (INFO): its topic (the DIAL whose group holds it), its fragment script (TIF__...) and the forms of that
     // script's object properties by name, its conditions, and the topics it offers next (TCLT: its choices).
     public class Info
@@ -212,6 +280,8 @@ public static class SkyrimFiles
                     int d = s + 6;
                     if (st == "EDID") topic.Edid = Encoding.ASCII.GetString(body, d, Math.Max(0, ss - 1));
                     else if (st == "QNAM" && ss >= 4) topic.Quest = global(BitConverter.ToUInt32(body, d));
+                    else if (st == "BNAM" && ss >= 4) topic.Branch = BitConverter.ToUInt32(body, d) != 0;
+                    else if (st == "DATA" && ss >= 4) topic.OfPlayer = body[d + 1] == 0;
                     s = d + ss;
                 }
                 a_topics[id] = topic;
@@ -450,7 +520,13 @@ public static class SkyrimFiles
                 size &= 0x3FFFFFFF;
                 fs.Position = offsets[i];
                 if (embedded) { int n = br.ReadByte(); br.ReadBytes(n); size -= (uint)(n + 1); }
-                if (packed) { a_compressed.Add(full); continue; }
+                if (packed && a_compressed != null) { a_compressed.Add(full); continue; }
+                if (packed)
+                {
+                    int whole = (int)br.ReadUInt32();
+                    result[full] = Unpack(br.ReadBytes((int)size - 4), whole);
+                    continue;
+                }
                 result[full] = br.ReadBytes((int)size);
             }
         }
@@ -612,12 +688,25 @@ public static class Game
     {
         if (quests.Count > 0) return;
         data = a_data;
+        SkyrimFiles.Strings(a_data);
         for (int file = 0; file < SkyrimFiles.MASTERS.Length; file++)
         {
             var path = Path.Combine(a_data, SkyrimFiles.MASTERS[file]);
             if (!File.Exists(path)) { notes.Add("# not installed: " + SkyrimFiles.MASTERS[file]); continue; }
             SkyrimFiles.Quests(path, file, quests);
             SkyrimFiles.Imods(path, file, imods);
+        }
+        var topics = new Dictionary<uint, SkyrimFiles.Topic>();
+        var infos = new Dictionary<uint, SkyrimFiles.Info>();
+        for (int file = 0; file < SkyrimFiles.MASTERS.Length; file++)
+        {
+            var path = Path.Combine(a_data, SkyrimFiles.MASTERS[file]);
+            if (File.Exists(path)) SkyrimFiles.Dialogue(path, file, topics, infos);
+        }
+        foreach (var t in topics.Values)
+        {
+            SkyrimFiles.Quest q;
+            if (t.OfPlayer && t.Branch && quests.TryGetValue(t.Quest, out q)) q.PlayerLine = true;
         }
         foreach (var q in quests.Values)
         {
@@ -643,8 +732,16 @@ public static class Game
 
     // The class a game gives a quest by its record (src/game/QuestRules.h, Classify), less the hand list of each
     // player's own quests: what a session could share.
-    public static bool Typed(SkyrimFiles.Quest a_q) { return a_q.Type >= 1 && a_q.Type <= 11 && a_q.Type != 6 && a_q.Edid.Length > 0; }
-    public static bool Radiant(SkyrimFiles.Quest a_q) { return a_q.Event.Length > 0 && (a_q.Flags & 0x0100) == 0; }
+    public static bool Once(SkyrimFiles.Quest a_q) { return (a_q.Flags & 0x0100) != 0 || (a_q.Flags & 0x0009) == 0x0001; }
+    public static bool Again(SkyrimFiles.Quest a_q) { return (a_q.Flags & 0x0101) == 0; }
+    public static bool NamesTargets(SkyrimFiles.Quest a_q) { return a_q.Named > 0 && 2 * a_q.Named >= a_q.Objectives; }
+    public static bool Told(SkyrimFiles.Quest a_q) { return a_q.Journal || a_q.PlayerLine; }
+    public static bool Typed(SkyrimFiles.Quest a_q)
+    {
+        if (a_q.Edid.Length == 0 || a_q.Type == 6 || a_q.Type > 11) return false;
+        return a_q.Type >= 1 || (a_q.Objectives > 0 && Told(a_q) && (Once(a_q) || Again(a_q)));
+    }
+    public static bool Radiant(SkyrimFiles.Quest a_q) { return a_q.Event.Length > 0 ? (a_q.Flags & 0x0100) == 0 : (a_q.Type == 0 || a_q.Type == 6) && Again(a_q) && NamesTargets(a_q); }
 }
 
 // The stages that move the player, or take their screen, controls or saving away: a stage's own fragment (Direct: MoveTo,
@@ -1182,7 +1279,7 @@ public static class MoveScan
     // Quick starts: stages that jump ahead for testing (no player sets them) and look like a next quest's start.
     static readonly string[] QUICK_STARTS = { "DA08 1" };
     // The quests that are each game's own whatever their record says (the audit's own list).
-    static readonly string[] OWN_QUESTS = { "MQ101", "MQ101DragonAttack", "RelationshipMarriage", "BYOHRelationshipAdoption", "VC01" };
+    static readonly string[] OWN_QUESTS = { "MQ101", "MQ101DragonAttack", "RelationshipMarriage", "BYOHRelationshipAdoption", "VC01", "DialogueTutorial", "C00VilkasTrainingQuest" };
 
     // Why a debt of a row's stage is not one a game that drops the stage has to pay, or null: it is (STAGE_OWED). a_all: all
     // of that stage's debts. A quest's: one a session shares, not running from the game's start, set at a stage that does
@@ -1772,10 +1869,9 @@ public static class MoveScan
             var a = new Audited { Quest = q };
             near.TryGetValue(q.Edid, out a.Near);
             own.TryGetValue(q.Edid, out a.Own);
-            if (q.Type <= 0 || q.Type > 11) { a.Verdict = "kNotShared"; a.Why = "kUntyped"; }
-            else if (q.Type == 6) { a.Verdict = "kNotShared"; a.Why = "kMisc"; }
-            else if (q.Edid.Length == 0) { a.Verdict = "kNotShared"; a.Why = "kNoName"; }
-            else if (OWN_QUESTS.Any(o => string.Equals(o, q.Edid, StringComparison.OrdinalIgnoreCase))) { a.Verdict = "kNotShared"; a.Why = "kOwnList"; }
+            if (OWN_QUESTS.Any(o => string.Equals(o, q.Edid, StringComparison.OrdinalIgnoreCase))) { a.Verdict = "kNotShared"; a.Why = "kOwnList"; }
+            else if (q.Type >= 1 && q.Type <= 11 && q.Type != 6 && q.Edid.Length == 0) { a.Verdict = "kNotShared"; a.Why = "kNoName"; }
+            else if (!Game.Typed(q)) { a.Verdict = "kNotShared"; a.Why = q.Type == 6 ? "kMisc" : "kUntyped"; }
             else if (Game.Radiant(q)) { a.Verdict = "kLimited"; a.Why = "kHostRun"; }
             else if (a.Near > 0) { a.Verdict = "kLimited"; a.Why = "kNearStages"; }
             else { a.Verdict = "kShared"; a.Why = "kWhole"; }
@@ -1791,14 +1887,14 @@ public static class MoveScan
         sb.Append("#pragma once\n\n#include \"AuditRule.h\"\n\n#include <array>\n\n");
         sb.Append("// Written by tools/questscan.ps1 -Audit from the game's own files (Skyrim.esm, Update.esm, Dawnguard.esm,\n");
         sb.Append("// HearthFires.esm, Dragonborn.esm and the scripts in Skyrim - Misc.bsa); do not edit by hand, run it again. Every quest\n");
-        sb.Append("// of the base game as the game loads it, sorted by form ID: its journal tab, whether it is a radiant job, its stages\n");
-        sb.Append("// in STAGE_RULES, and whether a session shares it, with the reason (AuditRule.h). docs/QUEST-AUDIT.md is the same\n");
+        sb.Append("// of the base game as the game loads it, sorted by form ID: its journal tab, whether an event starts it, its flags,\n");
+        sb.Append("// what the player is told of it, whether its objectives name what it picked, its stages in STAGE_RULES, and whether a session shares it, with the reason (AuditRule.h). docs/QUEST-AUDIT.md is the same\n");
         sb.Append("// list for reading.\n");
         sb.Append("namespace QuestRules\n{\n");
         sb.Append("\tinline constexpr std::array<AuditRow, " + a_all.Count + "> QUEST_AUDIT{ {\n");
         foreach (var a in a_all)
-            sb.Append(string.Format("\t\t{{ 0x{0:X8}, \"{1}\", {2}, {3}, {4}, AuditVerdict::{5}, AuditWhy::{6} }},\n", a.Quest.Id, a.Quest.Edid, Math.Max(0, a.Quest.Type),
-                Game.Radiant(a.Quest) ? "true" : "false", a.Near, a.Verdict, a.Why));
+            sb.Append(string.Format("\t\t{{ 0x{0:X8}, \"{1}\", {2}, {3}, 0x{4:X4}, AuditTold::{5}, {6}, {7}, AuditVerdict::{8}, AuditWhy::{9} }},\n", a.Quest.Id, a.Quest.Edid, Math.Max(0, a.Quest.Type),
+                a.Quest.Event.Length > 0 ? "true" : "false", a.Quest.Flags, a.Quest.Objectives == 0 ? "kNoObjective" : Game.Told(a.Quest) ? "kTold" : "kObjective", Game.NamesTargets(a.Quest) ? "true" : "false", a.Near, a.Verdict, a.Why));
         sb.Append("\t} };\n}\n");
         return sb.ToString();
     }
@@ -1817,13 +1913,13 @@ public static class MoveScan
             case "kHostRun": return "a radiant job: shared while it runs as the host's, with the host's targets" + (a_a.Near > 0 ? "; " + a_a.Near + " near-only " + (a_a.Near == 1 ? "stage" : "stages") : "");
             case "kOwnList": return "each player plays it for themselves";
             case "kMisc": return "the misc tab: each player's own in this version";
-            case "kUntyped": return "the game's machinery (no journal tab)";
+            case "kUntyped": return !Game.Told(a_a.Quest) ? "it has an objective, but no journal entry and no line for the player" : "it runs from the start of the game and sets its stages again, as one that keeps track of something does";
             case "kNoName": return "no editor ID";
         }
         return "?";
     }
 
-    // docs/QUEST-AUDIT.md: the counts, then every quest with a journal tab, by verdict and tab (LF).
+    // docs/QUEST-AUDIT.md: the counts, then every quest with a journal tab or an objective, by verdict and tab (LF).
     public static string AuditDoc(List<Audited> a_all)
     {
         var sb = new StringBuilder();
@@ -1836,9 +1932,9 @@ public static class MoveScan
             sb.Append(string.Format("| {0} | {1} | {2} |\n", Plain(first.Verdict), Plain(first.Why), g.Count()));
         }
         sb.Append(string.Format("| | all | {0} |\n", a_all.Count));
-        foreach (var section in new[] { new[] { "kShared", "Shared" }, new[] { "kLimited", "Shared, with limits" }, new[] { "kNotShared", "Not shared (quests with a journal tab; the game's untyped machinery is only counted above)" } })
+        foreach (var section in new[] { new[] { "kShared", "Shared" }, new[] { "kLimited", "Shared, with limits" }, new[] { "kNotShared", "Not shared (quests with a journal tab or an objective; the rest, the game's machinery, is only counted above)" } })
         {
-            var rows = a_all.Where(a => a.Verdict == section[0] && a.Why != "kUntyped").OrderBy(a => a.Quest.Type).ThenBy(a => a.Quest.Edid, StringComparer.OrdinalIgnoreCase).ToList();
+            var rows = a_all.Where(a => a.Verdict == section[0] && (a.Why != "kUntyped" || a.Quest.Objectives > 0)).OrderBy(a => a.Quest.Type).ThenBy(a => a.Quest.Edid, StringComparer.OrdinalIgnoreCase).ToList();
             sb.Append("\n## " + section[1] + "\n\n");
             if (rows.Count == 0) { sb.Append("None.\n"); continue; }
             sb.Append("| Quest | Form ID | Tab | Why |\n| --- | --- | --- | --- |\n");

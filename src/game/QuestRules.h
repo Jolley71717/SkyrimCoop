@@ -31,11 +31,12 @@
 //
 // A quest is judged by what its record says, never by a name list alone, so a mod's quest is shared as the base game's
 // are and the load order does not matter: its type (the journal's tab: the main quest, the guilds, the Daedric quests,
-// side quests, the Civil War, Dawnguard and Dragonborn are shared; misc and untyped quests are each game's own in this
-// version), and whether the Story Manager starts it for an event again and again (a radiant job: shared while it runs as
-// the host's run, with the host's targets, QuestRunRules.h; a friend's own job stays its own). A short list names the typed
-// quests that are each player's own anyway (the Helgen opening). Every game judges again by its own record before it
-// makes anything.
+// side quests, the Civil War, Dawnguard and Dragonborn are shared), what it does when it has no tab (most of those are the
+// game's machinery, but whole stories are filed so too, the base game's own Heart of Dibella and nearly every Creation's:
+// one with an objective, that tells the player something, is a story), and whether the Story Manager starts it for an event
+// again and again, or it can run again and its objectives name who and where it picked this time (a radiant job: shared while it runs as the host's run, with the host's targets, QuestRunRules.h; a friend's own job
+// stays its own). A short list names the quests that are each player's own anyway (the Helgen opening). Every game judges
+// again by its own record before it makes anything.
 namespace QuestRules
 {
 	using Clock = std::chrono::steady_clock;
@@ -51,17 +52,22 @@ namespace QuestRules
 		std::int32_t  event = -1;   // QuestEvent: the Story Manager event that starts it, -1 none
 		std::uint16_t flags = 0;    // QuestFlag
 		std::string   editorId;     // its editor ID (quests keep theirs in the game)
+		bool          objective = false;  // it has an objective
+		bool          told = false;       // ... and tells the player of it: a stage writes in the journal, or the player has a line in it
+		bool          named = false;      // half its objectives or more name one of its aliases ("for <Alias=Innkeeper>"): it picks them anew
 	};
 
-	inline constexpr std::uint16_t FLAG_RUN_ONCE = 1 << 8;  // QuestFlag::kRunOnce
+	inline constexpr std::uint16_t FLAG_STARTS_WITH_GAME = 1 << 0;  // QuestFlag::kStartGameEnabled
+	inline constexpr std::uint16_t FLAG_REPEATS_STAGES = 1 << 3;    // QuestFlag::kRepeatStages
+	inline constexpr std::uint16_t FLAG_RUN_ONCE = 1 << 8;          // QuestFlag::kRunOnce
 
 	enum class Class : std::uint8_t
 	{
 		kShared,   // its stages, objectives and end are the session's
-		kOwn,      // a typed quest each player plays for themselves (OWN_QUESTS)
-		kRadiant,  // the Story Manager starts it for an event, again and again: a run of the host's is shared (QuestRunRules.h)
+		kOwn,      // a quest each player plays for themselves (OWN_QUESTS)
+		kRadiant,  // a job, started for an event or by a script again and again: a run of the host's is shared (QuestRunRules.h)
 		kMisc,     // the misc tab ("more quests": shared later, once a scan shows which play the same everywhere)
-		kUntyped,  // no journal tab: the game's machinery (dialogue, followers, radiant trackers, encounters)
+		kUntyped,  // no journal tab, and no story by what it does (WhyNotShared): the game's machinery, mostly
 		kNoName,   // no editor ID: nothing to name it by when it is made here (QuestSync makes stages by the console)
 	};
 
@@ -84,7 +90,7 @@ namespace QuestRules
 		return "?";
 	}
 
-	// Typed quests that are each player's own, by editor ID (any case), each for a reason the record does not show.
+	// Quests that are each player's own, by editor ID (any case), each for a reason the record does not show.
 	// The audit of every quest (docs/QUEST-AUDIT.md, QUEST_AUDIT) lists them as ownList; a mod's quest is judged
 	// by its record like any other.
 	struct OwnQuest
@@ -98,6 +104,8 @@ namespace QuestRules
 		OwnQuest{ "RelationshipMarriage", "marriage is a character's own" },
 		OwnQuest{ "BYOHRelationshipAdoption", "adoption is a character's own" },
 		OwnQuest{ "VC01", "the cure for vampirism is a character's own: shared, one player's cure would cure every vampire" },
+		OwnQuest{ "DialogueTutorial", "the game's first steps are shown to each new player" },
+		OwnQuest{ "C00VilkasTrainingQuest", "Vilkas tries out the one who fights him" },
 	};
 
 	[[nodiscard]] inline bool SameName(std::string_view a_a, std::string_view a_b)
@@ -112,13 +120,50 @@ namespace QuestRules
 		return it == OWN_QUESTS.end() ? nullptr : &*it;
 	}
 
+	// Whether an objective's text names an alias of its quest (the engine puts the name in when it is shown).
+	[[nodiscard]] inline bool NamesAlias(const char* a_text)
+	{
+		constexpr std::string_view TAG = "<alias";
+		const std::string_view     text = a_text ? a_text : "";
+		return !std::ranges::search(text, TAG, [](char a_a, char a_b) { return (a_a >= 'A' && a_a <= 'Z' ? a_a + ('a' - 'A') : a_a) == a_b; }).empty();
+	}
+
+	// Whether a quest runs once: marked so, or started with the game and not one that sets its stages again.
+	[[nodiscard]] constexpr bool RunsOnce(std::uint16_t a_flags)
+	{
+		return (a_flags & FLAG_RUN_ONCE) != 0 || ((a_flags & FLAG_STARTS_WITH_GAME) != 0 && (a_flags & FLAG_REPEATS_STAGES) == 0);
+	}
+
+	// Whether it can be started again: neither run once nor started with the game, which runs on or never.
+	[[nodiscard]] constexpr bool RunsAgain(std::uint16_t a_flags) { return (a_flags & (FLAG_RUN_ONCE | FLAG_STARTS_WITH_GAME)) == 0; }
+
+	// Why a quest with no tab in the journal is not shared; empty: it is one (the sister project's rule, by which it shares
+	// the stories other mods file so: an objective, something told to the player, and either run once or able to run
+	// again). Trackers, settings, dialogue and encounters have none, or tell nothing.
+	[[nodiscard]] constexpr std::string_view WhyUntyped(const Facts& a_facts)
+	{
+		if (!a_facts.objective) {
+			return "it has no journal tab and no objective";
+		}
+		if (!a_facts.told) {
+			return "it has an objective, but no journal entry and no line for the player";
+		}
+		if (!RunsOnce(a_facts.flags) && !RunsAgain(a_facts.flags)) {
+			return "it runs from the start of the game and sets its stages again, as one that keeps track of something does";
+		}
+		return {};
+	}
+
 	[[nodiscard]] inline Class Classify(const Facts& a_facts)
 	{
-		if (a_facts.type == 0 || a_facts.type > 11) {
+		if (a_facts.type > 11) {
 			return Class::kUntyped;
 		}
 		if (a_facts.type == 6) {
-			return Class::kMisc;
+			return OwnQuestOf(a_facts.editorId) ? Class::kOwn : Class::kMisc;
+		}
+		if (a_facts.type == 0 && !WhyUntyped(a_facts).empty()) {
+			return OwnQuestOf(a_facts.editorId) ? Class::kOwn : Class::kUntyped;
 		}
 		if (a_facts.editorId.empty()) {
 			return Class::kNoName;
@@ -127,11 +172,33 @@ namespace QuestRules
 			return Class::kOwn;
 		}
 		// Started by the Story Manager for an event and not once only: a job each game's Story Manager picks for itself
-		// (its targets come from the event), so the same quest is a different job in each game.
+		// (its targets come from the event), so the same quest is a different job in each game. One a script starts tells the
+		// same by its objectives (the Fishing Creation's "for <Alias=Innkeeper> in <Alias=Town>"). Being able to run again
+		// says nothing by itself: Forbidden Legend and that Creation's own story are not marked to run once either.
 		if (a_facts.event >= 0 && (a_facts.flags & FLAG_RUN_ONCE) == 0) {
 			return Class::kRadiant;
 		}
+		if (a_facts.type == 0 && a_facts.named && RunsAgain(a_facts.flags)) {
+			return Class::kRadiant;
+		}
 		return Class::kShared;
+	}
+
+	// Why this game does not share a quest, for its log (docs/QUEST-AUDIT.md has the base game's); empty: it does.
+	[[nodiscard]] inline std::string_view WhyNotShared(const Facts& a_facts)
+	{
+		switch (Classify(a_facts)) {
+		case Class::kOwn:
+			return OwnQuestOf(a_facts.editorId)->why;
+		case Class::kMisc:
+			return "it is in the misc tab";
+		case Class::kUntyped:
+			return a_facts.type == 0 ? WhyUntyped(a_facts) : "its journal tab is none the game has";
+		case Class::kNoName:
+			return "it has no editor ID to make its stages by";
+		default:
+			return {};
+		}
 	}
 
 	// ---- stages that are not made as they are ---------------------------------------------------------------------
@@ -258,10 +325,10 @@ namespace QuestRules
 		return Class::kUntyped;
 	}
 
-	// The facts an audit row keeps, as QuestSync reads them from the game (the event is any one when it is radiant).
+	// The facts an audit row keeps, as QuestSync reads them from the game (which event it is does not matter).
 	[[nodiscard]] inline Facts FactsOf(const AuditRow& a_row)
 	{
-		return { a_row.type, a_row.radiant ? 0 : -1, 0, std::string{ a_row.editorId } };
+		return { a_row.type, a_row.event ? 0 : -1, a_row.flags, std::string{ a_row.editorId }, a_row.told != AuditTold::kNoObjective, a_row.told == AuditTold::kTold, a_row.named };
 	}
 
 	// A base game quest's row (QUEST_AUDIT, sorted by form ID), by its form ID as the game loads it; none for any other.

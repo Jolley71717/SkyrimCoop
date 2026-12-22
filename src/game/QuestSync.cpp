@@ -254,16 +254,7 @@ namespace QuestSync
 		std::string QuestName(std::uint32_t a_questId);
 		void        NoteThread();
 		bool        Run(const std::string& a_command);
-
-		QuestRules::Facts FactsOf(const RE::TESQuest* a_quest)
-		{
-			return {
-				.type = static_cast<std::uint8_t>(a_quest->data.questType.underlying()),
-				.event = static_cast<std::int32_t>(a_quest->eventID),
-				.flags = a_quest->data.flags.underlying(),
-				.editorId = EditorId(a_quest),
-			};
-		}
+		bool        NearLately(std::uint32_t a_playerId, Clock::time_point a_now);
 
 		// A quest's stages as the engine keeps them: its index, whether bit 0 (done) is set, and its record flags.
 		//
@@ -307,6 +298,50 @@ namespace QuestSync
 			return out;
 		}
 
+		// Whether a stage of the quest writes in the journal. The record's loader (+3CE9D0; SE +36E780) hangs a stage's log
+		// entries on the stage at +8, the first node of a list itself, and marks one that has a text (hasLogEntry). The
+		// text of a localized plugin is known by its number; any other plugin's stays in its file, and is read from there.
+		struct ItemNode
+		{
+			RE::TESQuestStageItem* item;
+			ItemNode*              next;
+		};
+		bool HasJournal(const RE::TESQuest* a_quest)
+		{
+			std::size_t walked = 0;
+			for (auto node = reinterpret_cast<const StageNode*>(&a_quest->executedStages); node && walked < MAX_STAGES; node = node->next, ++walked) {
+				if (!node->stage) {
+					continue;
+				}
+				const auto first = reinterpret_cast<const ItemNode*>(reinterpret_cast<const std::byte*>(node->stage) + sizeof(RE::TESQuestStage));
+				for (auto at = first; at && walked < MAX_STAGES; at = at->next, ++walked) {
+					if (!at->item || !at->item->hasLogEntry) {
+						continue;
+					}
+					if (at->item->logEntry.id != 0) {
+						return true;
+					}
+					const auto text = at->item->GetLogEntry(a_quest);
+					if (text && *text) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// Whether the player has a line in the quest: a topic of theirs, in the quest's own lists since its record was
+		// loaded (+3EDDF0 puts each topic there, +3DAA10; SE +37EEF0). What is said in it is read later, on demand.
+		bool HasPlayerLine(const RE::TESQuest* a_quest)
+		{
+			for (const auto& [branch, topics] : a_quest->branchedDialogue[RE::DIALOGUE_TYPES::kPlayerDialogue]) {
+				if (topics && !topics->empty()) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		std::vector<std::pair<std::uint16_t, std::uint8_t>> Objectives(RE::TESQuest* a_quest)
 		{
 			std::vector<std::pair<std::uint16_t, std::uint8_t>> out;
@@ -320,6 +355,30 @@ namespace QuestSync
 			}
 			std::ranges::sort(out);
 			return out;
+		}
+
+		QuestRules::Facts FactsOf(const RE::TESQuest* a_quest)
+		{
+			const auto type = static_cast<std::uint8_t>(a_quest->data.questType.underlying());
+			std::size_t objectives = 0;
+			std::size_t named = 0;  // the text is in the objective since its record was loaded (NNAM, +39B130; SE +33BC40)
+			for (const auto one : const_cast<RE::TESQuest*>(a_quest)->objectives) {  // the library's list has no const walk
+				if (one) {
+					++objectives;
+					named += QuestRules::NamesAlias(one->displayText.c_str()) ? 1 : 0;
+				}
+			}
+			const bool objective = objectives != 0;
+			const bool asked = objective && (type == 0 || type == 6);  // a tab of its own says enough
+			return {
+				.type = type,
+				.event = static_cast<std::int32_t>(a_quest->eventID),
+				.flags = a_quest->data.flags.underlying(),
+				.editorId = EditorId(a_quest),
+				.objective = objective,
+				.told = asked && (HasPlayerLine(a_quest) || HasJournal(a_quest)),
+				.named = named != 0 && 2 * named >= objectives,
+			};
 		}
 
 		bool          Failed(const RE::TESQuest* a_quest) { return a_quest->data.flags.any(RE::QuestFlag::kFailed); }
@@ -842,7 +901,7 @@ namespace QuestSync
 					RewriteAlias(done, alias, step);
 				}
 			}
-			Keeps::BeforeStart(a_quest);
+			Keeps::BeforeStart(a_quest, follower.NearAtWord(id) || NearLately(runsFrom, a_now));
 			busyWatch.Made(id, a_now);
 			// a radiant job that ran here before starts afresh (the Story Manager resets one it starts again)
 			if (ClassOf(a_quest) == Class::kRadiant && a_quest->alreadyRun && !a_quest->IsEnabled()) {
@@ -942,6 +1001,21 @@ namespace QuestSync
 			}
 		}
 
+		// A quest another plugin adds: whether it is shared here, and why not, where a player would miss it (it has an
+		// objective). The base game's are in docs/QUEST-AUDIT.md.
+		std::array<std::size_t, 3> addedCounts{};  // shared, the host's runs, with an objective and not shared
+		void NoteAdded(const RE::TESQuest* a_quest, const QuestRules::Facts& a_facts, Class a_class)
+		{
+			constexpr std::size_t SAY = 100;
+			if (a_class == Class::kShared || a_class == Class::kRadiant) {
+				++addedCounts[a_class == Class::kShared ? 0 : 1];
+				return;
+			}
+			if (a_facts.objective && addedCounts[2]++ < SAY) {
+				logs::info("Quests: {} ({:08X}) of another plugin is each player's own here: {}", EditorId(a_quest), a_quest->GetFormID(), QuestRules::WhyNotShared(a_facts));
+			}
+		}
+
 		void Catalog()
 		{
 			if (!catalog.empty()) {
@@ -956,7 +1030,11 @@ namespace QuestSync
 				if (!quest) {
 					continue;
 				}
-				const auto cls = QuestRules::Classify(FactsOf(quest));
+				const auto facts = FactsOf(quest);
+				const auto cls = QuestRules::Classify(facts);
+				if (!QuestRules::OfAuditedMaster(quest->GetFormID())) {
+					NoteAdded(quest, facts, cls);
+				}
 				byId[quest->GetFormID()] = catalog.size();
 				catalog.push_back({ quest, cls });
 				++classCounts[static_cast<std::size_t>(cls)];
@@ -979,6 +1057,7 @@ namespace QuestSync
 					   "the stages' done bit is {} ({} of {} running quests read their current stage done, {} never run read a stage done)",
 				catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				bit->trusted ? "trusted" : "NOT trusted: only stages seen set and current stages count as done", bit->currentDone, bit->currentChecked, bit->neverRunWithDone);
+			logs::info("Quests: of other plugins {} are shared, {} as the host's runs; {} with an objective are each player's own", addedCounts[0], addedCounts[1], addedCounts[2]);
 			ProbeLocations(data);
 		}
 
@@ -1245,8 +1324,8 @@ namespace QuestSync
 		}
 
 		// Makes one thing of the session's word here, by the game's own console command (a failed end: FailHere). a_reporter:
-		// who did it now, 0 for the session's past.
-		void Make(const Entry& a_entry, std::uint32_t a_reporter)
+		// who did it now, 0 for the session's past. a_nearAtStep: they were near ours as they did it.
+		void Make(const Entry& a_entry, std::uint32_t a_reporter, bool a_nearAtStep)
 		{
 			const auto quest = QuestOf(a_entry.questId);
 			if (!quest) {
@@ -1257,7 +1336,7 @@ namespace QuestSync
 			case Entry::kStage:
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());
 				busyWatch.Made(quest->GetFormID(), Clock::now());
-				Keeps::BeforeStage(quest, a_entry.index, a_reporter == 0 && pastQuests.contains(quest->GetFormID()));  // what its fragment would take from our player stays theirs
+				Keeps::BeforeStage(quest, a_entry.index, a_reporter == 0 && pastQuests.contains(quest->GetFormID()), a_nearAtStep || Near(a_reporter));  // what its fragment would take from our player stays theirs
 				if (Run(std::format("setstage {} {}", name, a_entry.index))) {
 					++counts.made;
 					lastMade = std::format("{} {}", name, a_entry.index);
@@ -1385,7 +1464,7 @@ namespace QuestSync
 				NoteThread();
 				// the engine's own start: nothing on a quest that runs, refused for one that runs once and has (+3D0CB0)
 				bool       result = false;
-				Keeps::BeforeStart(next);
+				Keeps::BeforeStart(next, false);  // owed by a stage not made here: its player is elsewhere
 				const bool took = next->EnsureQuestStarted(result, true) || result;
 				++(took ? counts.owedStarts : counts.owedRefused);
 				logs::info("Quests: {} here: {} stage {} starts it, and was not made here: {}", took ? "started " + std::string{ owed.what } : std::string{ owed.what } + " not started",
@@ -2070,7 +2149,7 @@ namespace QuestSync
 			}
 			switch (step->verdict) {
 			case QuestRules::Verdict::kMake:
-				Make(step->want.entry, step->want.reporter);
+				Make(step->want.entry, step->want.reporter, step->want.nearAtStep);
 				break;
 			case QuestRules::Verdict::kHas:
 				++counts.has;
@@ -2753,9 +2832,9 @@ namespace QuestSync
 		const auto  row = QuestRules::AuditOf(id);
 		const auto  audit = row ? std::format("{}/{}", QuestRules::AuditVerdictName(row->verdict), QuestRules::AuditWhyName(row->why)) : std::string{ "-" };
 		return std::format("quest={} id={:08X} type={} class={} enabled={} completed={} failed={} current={} stages={} done={} seen={} objectives={} "
-						   "session={} sessionObjectives={} sessionEnd={} apart={} audit={}",
+						   "session={} sessionObjectives={} sessionEnd={} apart={} audit={} why=\"{}\"",
 			EditorId(quest).empty() ? "-" : EditorId(quest), id, quest->data.questType.underlying(), QuestRules::ClassName(ClassOf(quest)),
 			quest->IsEnabled() ? 1 : 0, quest->IsCompleted() ? 1 : 0, Failed(quest) ? 1 : 0, quest->GetCurrentStageID(), Joined(all), Joined(done),
-			Joined(seenHere), Joined(objectives), Joined(session), Joined(sessionObjectives), sessionEnd, apart.StageOf(id), audit);
+			Joined(seenHere), Joined(objectives), Joined(session), Joined(sessionObjectives), sessionEnd, apart.StageOf(id), audit, QuestRules::WhyNotShared(FactsOf(quest)));
 	}
 }

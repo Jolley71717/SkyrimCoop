@@ -202,18 +202,31 @@ namespace KeepRules
 		return !a_session || !a_constant || a_effects == 0 || a_harmful < a_effects;
 	}
 
+	// Whose doing a fragment is, and whether the player who did it was far from ours (StageMoves.h): then it moves and holds
+	// nobody here. Our own player's doing is never far.
+	struct By
+	{
+		Whose whose = Whose::kOurs;
+		bool  away = false;
+
+		constexpr By() = default;
+		constexpr By(Whose a_whose, bool a_away = false) :
+			whose(a_whose), away(a_away && a_whose != Whose::kOurs) {}
+		constexpr operator Whose() const { return whose; }
+	};
+
 	// Which fragments run for the session's word. Before a stage is made here (or a quest started) it is marked; its event
 	// names it, and the fragment the game then runs for it is remembered by its quest and its name, which is how a script
 	// on its way is told again (its first frame). A fragment that runs for our own player's stage is forgotten.
 	class Marks
 	{
 	public:
-		void Stage(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_now, Whose a_whose = Whose::kSession) { stages[{ a_quest, a_stage }] = { a_now, a_whose }; }
-		void Start(std::uint32_t a_quest, Clock::time_point a_now, Whose a_whose = Whose::kSession) { starts[a_quest] = { a_now, a_whose }; }
+		void Stage(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_now, By a_by = Whose::kSession) { stages[{ a_quest, a_stage }] = { a_now, a_by }; }
+		void Start(std::uint32_t a_quest, Clock::time_point a_now, By a_by = Whose::kSession) { starts[a_quest] = { a_now, a_by }; }
 
 		// The game says a stage was set: whether for the session's word. a_startUp: one of the quest's start-up stages, set
 		// by its start.
-		[[nodiscard]] Whose WhoseStage(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now)
+		[[nodiscard]] By WhoseStage(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now)
 		{
 			std::erase_if(stages, [&](const auto& a_e) { return a_now - a_e.second.first > MADE_FOR; });
 			std::erase_if(starts, [&](const auto& a_e) { return a_now - a_e.second.first > MADE_FOR; });
@@ -221,44 +234,44 @@ namespace KeepRules
 				return it->second.second;
 			}
 			const auto it = a_startUp ? starts.find(a_quest) : starts.end();
-			return it != starts.end() ? it->second.second : Whose::kOurs;
+			return it != starts.end() ? it->second.second : By{};
 		}
 
 		[[nodiscard]] bool OfSession(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now) { return WhoseStage(a_quest, a_stage, a_startUp, a_now) != Whose::kOurs; }
 
-		void Fragment(std::uint32_t a_quest, std::string_view a_name, Whose a_whose)
+		void Fragment(std::uint32_t a_quest, std::string_view a_name, By a_by)
 		{
-			if (a_whose != Whose::kOurs) {
-				fragments[a_quest][Lower(a_name)] = a_whose;
+			if (a_by.whose != Whose::kOurs) {
+				fragments[a_quest][Lower(a_name)] = a_by;
 			} else if (const auto it = fragments.find(a_quest); it != fragments.end()) {
 				it->second.erase(Lower(a_name));
 			}
 		}
 
-		[[nodiscard]] Whose Runs(std::uint32_t a_quest, std::string_view a_name) const
+		[[nodiscard]] By Runs(std::uint32_t a_quest, std::string_view a_name) const
 		{
 			const auto it = fragments.find(a_quest);
 			if (it == fragments.end()) {
-				return Whose::kOurs;
+				return {};
 			}
 			const auto at = it->second.find(Lower(a_name));
-			return at != it->second.end() ? at->second : Whose::kOurs;
+			return at != it->second.end() ? at->second : By{};
 		}
 
 		// A fragment, or a script it called, starts a scene: whether what the scene's own fragments do is the session's.
-		void Scene(std::uint32_t a_scene, Whose a_whose)
+		void Scene(std::uint32_t a_scene, By a_by)
 		{
-			if (a_whose != Whose::kOurs) {
-				scenes[a_scene] = a_whose;
+			if (a_by.whose != Whose::kOurs) {
+				scenes[a_scene] = a_by;
 			} else {
 				scenes.erase(a_scene);
 			}
 		}
 
-		[[nodiscard]] Whose PlaysScene(std::uint32_t a_scene) const
+		[[nodiscard]] By PlaysScene(std::uint32_t a_scene) const
 		{
 			const auto it = scenes.find(a_scene);
-			return a_scene != 0 && it != scenes.end() ? it->second : Whose::kOurs;
+			return a_scene != 0 && it != scenes.end() ? it->second : By{};
 		}
 
 		void Clear()
@@ -278,11 +291,11 @@ namespace KeepRules
 			return out;
 		}
 
-		using Mark = std::pair<Clock::time_point, Whose>;
+		using Mark = std::pair<Clock::time_point, By>;
 
 		std::map<std::pair<std::uint32_t, std::uint16_t>, Mark>  stages;
 		std::map<std::uint32_t, Mark>                            starts;
-		std::map<std::uint32_t, std::map<std::string, Whose>>    fragments;
-		std::map<std::uint32_t, Whose>                           scenes;
+		std::map<std::uint32_t, std::map<std::string, By>>       fragments;
+		std::map<std::uint32_t, By>                              scenes;
 	};
 }

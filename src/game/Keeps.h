@@ -28,9 +28,10 @@ namespace Keeps
 	void AfterLoad();
 
 	// Before a stage of the session's word is made here, or a quest started for it. a_past: a stage of a quest the session
-	// had finished before our player came to it (KeepRules::PAST_GIFTS).
-	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past = false);
-	void BeforeStart(const RE::TESQuest* a_quest);
+	// had finished before our player came to it (KeepRules::PAST_GIFTS). a_near:
+	// the player who set it is near ours, so it may take our player along (StageMoves.h).
+	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage, bool a_past, bool a_near);
+	void BeforeStart(const RE::TESQuest* a_quest, bool a_near);
 
 	// A reward of a quest given to our player by us (QuestRewards): the quest may take it back.
 	void Given(std::uint32_t a_quest, std::uint32_t a_item, std::uint32_t a_count);

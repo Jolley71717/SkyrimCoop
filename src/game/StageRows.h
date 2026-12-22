@@ -16,7 +16,7 @@
 // not in a cell). Sorted by editor ID (any case), then stage.
 namespace QuestRules
 {
-	inline constexpr std::array<StageRule, 165> STAGE_RULES{ {
+	inline constexpr std::array<StageRule, 168> STAGE_RULES{ {
 		{ "CWAttackCity", 35, StageVerdict::kMoves, StageEffect::kControls },  // QF_CWAttackCity_0004F8BF.Fragment_17: Game.DisablePlayerControls
 		{ "CWFunctions", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_CWFunctions_0002BFAE.Fragment_10: MoveTo temp26
 		{ "CWFunctions", 100, StageVerdict::kMoves, StageEffect::kMove },  // QF_CWFunctions_0002BFAE.Fragment_15: MoveTo temp39
@@ -120,6 +120,8 @@ namespace QuestRules
 		{ "DLC2MQ05", 320, StageVerdict::kMoves, StageEffect::kControls },  // DLC2_QF_DLC2MQ04_020179DE.Fragment_42: Game.DisablePlayerControls
 		{ "DLC2MQ06", 330, StageVerdict::kMoves, StageEffect::kControls },  // DLC2_QF_DLC2MQ07_020179D7.Fragment_6: Game.DisablePlayerControls
 		{ "DLC2RR01", 0, StageVerdict::kMoves, StageEffect::kMove },  // DLC2_QF_DLC2RR01_02018B13.Fragment_1: MoveTo pDLC2RR01StartMarker
+		{ "dunForelhostQST", 1, StageVerdict::kMoves, StageEffect::kMove },  // QF_dunForelhostQST_00035354.Fragment_24: MoveTo temp16
+		{ "dunHillgrundsTombQST", 101, StageVerdict::kMoves, StageEffect::kMove },  // QF_dunHillgrundsTombQST_0003E897.Fragment_21: MoveTo testMarker
 		{ "MG04MonkSceneQuest", 0, StageVerdict::kMoves, StageEffect::kScreen, true },  // QF_MG04MonkSceneQuest_00076F39.Fragment_0: ImageSpaceModifier.PopTo LoopFX
 		{ "mg06", 99, StageVerdict::kMoves, StageEffect::kMove },  // QF_MG06_0001F256.Fragment_18: MoveTo MG05PlayerStartMarker
 		{ "MG08", 0, StageVerdict::kMoves, StageEffect::kMove, true, { "MG07", 50 } },  // QF_MG08_0001F258.Fragment_0: MoveTo MG07TolfdirBridgeMarker
@@ -174,6 +176,7 @@ namespace QuestRules
 		{ "MQ305", 250, StageVerdict::kMoves, StageEffect::kControls },  // QF_MQ305_00046EF2.Fragment_15: Game.DisablePlayerControls
 		{ "MQ305", 260, StageVerdict::kMoves, StageEffect::kMove },  // QF_MQ305_00046EF2.Fragment_35: MoveTo TamrielMarker
 		{ "MS02", 0, StageVerdict::kMoves, StageEffect::kControls },  // crimeguardsscript.SetupCidhnaMine -> CidhnaMineJailEventScene 10 -> QF_CidhnaMineJailEventScene_000CD13F.Fragment_0: Game.DisablePlayerControls
+		{ "MS06Start", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_MS06Start_00093807.Fragment_0: MoveTo temp3
 		{ "MS10", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_MS10_0001DBFC.Fragment_26: MoveTo temp21
 		{ "MS12", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_MS12_0002C258.Fragment_11: MoveTo temp17
 		{ "TG05", 60, StageVerdict::kMoves, StageEffect::kMove },  // QF_TG05_00021551.Fragment_15: MoveTo temp3

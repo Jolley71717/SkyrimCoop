@@ -4,18 +4,25 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 
 | Verdict | Why | Quests |
 | --- | --- | --- |
-| limited | hostRun | 80 |
-| limited | nearStages | 46 |
-| notShared | misc | 337 |
-| notShared | ownList | 3 |
-| notShared | untyped | 1608 |
-| shared | whole | 200 |
+| limited | hostRun | 81 |
+| limited | nearStages | 49 |
+| notShared | misc | 335 |
+| notShared | ownList | 7 |
+| notShared | untyped | 1595 |
+| shared | whole | 207 |
 | | all | 2274 |
 
 ## Shared
 
 | Quest | Form ID | Tab | Why |
 | --- | --- | --- | --- |
+| dunGauldursonQST | 000E4D31 | none | every stage as it is |
+| dunNchuandZelQst | 000C3709 | none | every stage as it is |
+| dunShipwreck04QST | 00043BAB | none | every stage as it is |
+| MGRitual05 | 000D0755 | none | every stage as it is |
+| T01 | 00023B6C | none | every stage as it is |
+| t02 | 000211D5 | none | every stage as it is |
+| T03 | 0001C48E | none | every stage as it is |
 | CreatureDialogueAtronachFrost | 0004E848 | main | every stage as it is |
 | CreatureDialogueChaurus | 0006399F | main | every stage as it is |
 | CreatureDialogueDeer | 0007C727 | main | every stage as it is |
@@ -221,6 +228,10 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 
 | Quest | Form ID | Tab | Why |
 | --- | --- | --- | --- |
+| dunForelhostQST | 00035354 | none | 1 stage made only with the friend who did it near |
+| dunHighGateRuinsQST | 000443F4 | none | a radiant job: shared while it runs as the host's, with the host's targets |
+| dunHillgrundsTombQST | 0003E897 | none | 1 stage made only with the friend who did it near |
+| MS06Start | 00093807 | none | 1 stage made only with the friend who did it near |
 | CWDialogueSoldiersHellos | 0006B190 | main | a radiant job: shared while it runs as the host's, with the host's targets |
 | DA10HauntingController | 0002BB38 | main | a radiant job: shared while it runs as the host's, with the host's targets; 1 near-only stage |
 | FreeformWinterholdCFin | 0006531D | main | a radiant job: shared while it runs as the host's, with the host's targets |
@@ -348,10 +359,15 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | DLC2MQ05 | 040179DE | Dragonborn | 1 stage made only with the friend who did it near |
 | DLC2MQ06 | 040179D7 | Dragonborn | 1 stage made only with the friend who did it near |
 
-## Not shared (quests with a journal tab; the game's untyped machinery is only counted above)
+## Not shared (quests with a journal tab or an objective; the rest, the game's machinery, is only counted above)
 
 | Quest | Form ID | Tab | Why |
 | --- | --- | --- | --- |
+| C00VilkasTrainingQuest | 000A3EBC | none | each player plays it for themselves |
+| DialogueTutorial | 000DBA41 | none | each player plays it for themselves |
+| dunBleakFallsBarrowQST | 000354CC | none | it has an objective, but no journal entry and no line for the player |
+| dunYngolBarrowQST | 000434A3 | none | it has an objective, but no journal entry and no line for the player |
+| TG03SP | 000549F3 | none | it has an objective, but no journal entry and no line for the player |
 | MQ101 | 0003372B | main | each player plays it for themselves |
 | MQ101DragonAttack | 000D0593 | main | each player plays it for themselves |
 | AchievementsQuest | 000FC85D | misc | the misc tab: each player's own in this version |
@@ -369,7 +385,7 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | BYOHHousePale | 03010BEE | misc | the misc tab: each player's own in this version |
 | BYOHRelationshipAdoptable | 03004291 | misc | the misc tab: each player's own in this version |
 | BYOHRelationshipAdoptableStewardCourier | 03003F7B | misc | the misc tab: each player's own in this version |
-| BYOHRelationshipAdoption | 030042B4 | misc | the misc tab: each player's own in this version |
+| BYOHRelationshipAdoption | 030042B4 | misc | each player plays it for themselves |
 | BYOHRelationshipAdoptionCWSiegeHandler | 03003F7E | misc | the misc tab: each player's own in this version |
 | BYOHRelationshipAdoptionNewAdoptionHandler | 03003F6E | misc | the misc tab: each player's own in this version |
 | BYOHRelationshipAdoptionScheduler | 0300401C | misc | the misc tab: each player's own in this version |
@@ -610,7 +626,7 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | MS10MiscObjPointer | 0010D3BB | misc | the misc tab: each player's own in this version |
 | MS13Intro | 000B6031 | misc | the misc tab: each player's own in this version |
 | PerksQuest | 0005F596 | misc | the misc tab: each player's own in this version |
-| RelationshipMarriage | 00074793 | misc | the misc tab: each player's own in this version |
+| RelationshipMarriage | 00074793 | misc | each player plays it for themselves |
 | RelationshipMarriageBreakUp | 0007431B | misc | the misc tab: each player's own in this version |
 | RelationshipMarriageFIN | 00021382 | misc | the misc tab: each player's own in this version |
 | RelationshipMarriageWedding | 0007404E | misc | the misc tab: each player's own in this version |

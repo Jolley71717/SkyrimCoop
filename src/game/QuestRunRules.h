@@ -795,6 +795,12 @@ namespace QuestRunRules
 			const auto it = quests.find(a_questId);
 			return it != quests.end() ? it->second.run : 0;
 		}
+		// Whether the host was near ours as the run's word came.
+		[[nodiscard]] bool NearAtWord(std::uint32_t a_questId) const
+		{
+			const auto it = quests.find(a_questId);
+			return it != quests.end() && it->second.nearAtWord;
+		}
 		[[nodiscard]] bool WasOurs(std::uint32_t a_questId) const
 		{
 			const auto it = quests.find(a_questId);

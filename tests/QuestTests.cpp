@@ -351,7 +351,7 @@ TEST("quest book: everything kept comes back quest by quest in the order first r
 
 // ---- which quests are shared --------------------------------------------------------------------------------------
 
-TEST("quest rules: a quest is shared by its record's type; misc and untyped are each game's own")
+TEST("quest rules: a quest is shared by its record's type; misc, and machinery with no tab, are each game's own")
 {
 	using QuestRules::Class;
 	using QuestRules::Classify;
@@ -375,6 +375,51 @@ TEST("quest rules: the Story Manager's repeating jobs are radiant; one it starts
 	CHECK(Classify({ .type = 8, .event = 2, .flags = QuestRules::FLAG_RUN_ONCE, .editorId = "Side01" }) == Class::kShared);
 	CHECK(Classify({ .type = 8, .event = -1, .flags = 0, .editorId = "Side02" }) == Class::kShared);
 	CHECK(Classify({ .type = 6, .event = 3, .flags = 0, .editorId = "Favor01" }) == Class::kMisc);  // the tab first
+}
+
+TEST("quest rules: a story with no journal tab is shared by what it does, as the base game's and the Creations' are")
+{
+	using QuestRules::Class;
+	using QuestRules::Classify;
+	const auto untyped = [](std::int32_t a_event, std::uint16_t a_flags, bool a_objective, bool a_told) {
+		return QuestRules::Facts{ .type = 0, .event = a_event, .flags = a_flags, .editorId = "SomeStory", .objective = a_objective, .told = a_told };
+	};
+	CHECK(Classify(untyped(-1, 0x0011, true, true)) == Class::kShared);   // The Heart of Dibella: starts with the game, once
+	CHECK(Classify(untyped(-1, 0x0100, true, true)) == Class::kShared);   // Ghosts of the Tribunal
+	CHECK(Classify(untyped(0, 0x0100, true, true)) == Class::kShared);    // Ancestral Worship: once, for an event
+	CHECK(Classify(untyped(-1, 0x0000, true, true)) == Class::kShared);   // Forbidden Legend, the Fishing Creation: not marked once
+	CHECK(Classify(untyped(0, 0x0000, true, true)) == Class::kRadiant);   // A Scroll For Anska: for an event, again and again
+	CHECK(Classify(untyped(-1, 0x0100, true, false)) == Class::kUntyped);  // Yngol's Barrow: an objective, nothing told
+	CHECK(Classify(untyped(-1, 0x0100, false, true)) == Class::kUntyped);  // dialogue
+	CHECK(Classify(untyped(-1, 0x0019, true, true)) == Class::kUntyped);   // runs from the start and sets its stages again: a tracker
+	auto job = untyped(-1, 0x0000, true, true);  // the Fishing Creation's jobs: a script starts them, for another innkeeper each time
+	job.named = true;
+	CHECK(Classify(job) == Class::kRadiant);
+	job.flags = 0x0100;
+	CHECK(Classify(job) == Class::kShared);  // once: whoever it picked, it is the same everywhere from then on
+	CHECK(QuestRules::NamesAlias("Obtain a pygmy sunfish for <Alias=Alchemist> in <Alias=Town>"));
+	CHECK(QuestRules::NamesAlias("Talk to <alias.ShortName=Innkeeper>"));
+	CHECK(!QuestRules::NamesAlias("Obtain <Global=Total> pieces of firewood"));
+	CHECK(!QuestRules::NamesAlias(nullptr));
+	auto nameless = untyped(-1, 0x0100, true, true);
+	nameless.editorId.clear();
+	CHECK(Classify(nameless) == Class::kNoName);
+}
+
+TEST("quest rules: a quest that is not shared has a reason for the log, and one that is has none")
+{
+	using QuestRules::Facts;
+	using QuestRules::WhyNotShared;
+	CHECK(WhyNotShared(Facts{ .type = 0, .flags = 0x100, .editorId = "A", .objective = true, .told = true }).empty());
+	CHECK(WhyNotShared(Facts{ .type = 8, .editorId = "A" }).empty());
+	std::set<std::string_view> whys;
+	for (const auto& facts : { Facts{ .type = 0, .editorId = "A" }, Facts{ .type = 0, .editorId = "A", .objective = true },
+			 Facts{ .type = 0, .flags = 0x19, .editorId = "A", .objective = true, .told = true }, Facts{ .type = 6, .editorId = "A" }, Facts{ .type = 12, .editorId = "A" },
+			 Facts{ .type = 8 }, Facts{ .type = 1, .editorId = "MQ101" } }) {
+		CHECK(!WhyNotShared(facts).empty());
+		whys.insert(WhyNotShared(facts));
+	}
+	CHECK(whys.size() == std::size_t{ 7 });  // each its own
 }
 
 TEST("quest rules: the Helgen opening and a character's own life are each player's own, by editor ID in any case")
@@ -2034,9 +2079,8 @@ TEST("quest audit: the hand list of each player's own quests and the stage rows 
 	for (const auto& own : QuestRules::OWN_QUESTS) {
 		const auto it = byName(own.editorId);
 		REQUIRE(it != audit.end());
-		// Never shared: by the list when it has a journal tab the game shares, else as misc (marriage, adoption) or untyped.
 		CHECK(it->verdict == QuestRules::AuditVerdict::kNotShared);
-		CHECK((it->why == QuestRules::AuditWhy::kOwnList && it->type != 0) || it->why == QuestRules::AuditWhy::kMisc || it->why == QuestRules::AuditWhy::kUntyped);
+		CHECK(it->why == QuestRules::AuditWhy::kOwnList);
 	}
 	for (const auto& row : audit) {
 		if (row.why == QuestRules::AuditWhy::kOwnList) {
@@ -2059,6 +2103,13 @@ TEST("quest audit: the hand list of each player's own quests and the stage rows 
 	const auto siege = byName("CWSiege");
 	REQUIRE(siege != audit.end());
 	CHECK(siege->why == QuestRules::AuditWhy::kHostRun);
+	// Whole stories filed under no tab: the temples of Dibella, Mara and Kynareth, and Forbidden Legend.
+	for (const auto name : { "T01", "t02", "T03", "dunGauldursonQST" }) {
+		const auto story = byName(name);
+		REQUIRE(story != audit.end());
+		CHECK(story->type == 0);
+		CHECK(story->verdict == QuestRules::AuditVerdict::kShared);
+	}
 	const auto mq206 = byName("MQ206");
 	REQUIRE(mq206 != audit.end());
 	CHECK(mq206->why == QuestRules::AuditWhy::kNearStages);
@@ -2068,13 +2119,14 @@ TEST("quest audit: the hand list of each player's own quests and the stage rows 
 TEST("quest audit: a game's own judgement against the audit is the same, apart, missing, or not the base game's")
 {
 	using QuestRules::AuditCheck;
+	using QuestRules::AuditTold;
 	using QuestRules::AuditVerdict;
 	using QuestRules::AuditWhy;
 	using QuestRules::Class;
 	const std::array<QuestRules::AuditRow, 3> audit{ {
-		{ 0x00000100, "A", 8, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
-		{ 0x00000200, "B", 8, false, 2, AuditVerdict::kLimited, AuditWhy::kNearStages },
-		{ 0x02000300, "C", 6, false, 0, AuditVerdict::kNotShared, AuditWhy::kMisc },
+		{ 0x00000100, "A", 8, false, 0, AuditTold::kTold, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
+		{ 0x00000200, "B", 8, false, 0, AuditTold::kTold, false, 2, AuditVerdict::kLimited, AuditWhy::kNearStages },
+		{ 0x02000300, "C", 6, false, 0, AuditTold::kObjective, false, 0, AuditVerdict::kNotShared, AuditWhy::kMisc },
 	} };
 	CHECK(QuestRules::AuditOf(audit, 0x00000200) == &audit[1]);
 	CHECK(!QuestRules::AuditOf(audit, 0x00000201));
