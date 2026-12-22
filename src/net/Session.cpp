@@ -96,6 +96,7 @@ namespace Session
 		// whenever they change. What comes the other way is another player's game's word: RemotePlayers takes a race
 		// only as the race of a load-order preset and a worn id only as a TESObjectARMO.
 		std::optional<Protocol::PlayerLooks> sentLooks;
+		std::optional<Protocol::BlowDamage>  sentBlows;
 		// Our face, the same way: sent after every welcome and when it changed (FaceRules::Settle: once it holds still).
 		std::optional<Protocol::PlayerFace> sentFace;
 		FaceRules::Settle                   faceSettle;
@@ -139,6 +140,7 @@ namespace Session
 			playerId = 0;
 			hostId = 0;
 			sentLooks.reset();
+			sentBlows.reset();
 			sentFace.reset();
 			faceSettle.Reset();
 			PlayerActions::Recording(false);
@@ -295,6 +297,7 @@ namespace Session
 					playerId = msg->playerId;
 					hostId = msg->hostId;
 					sentLooks.reset();
+					sentBlows.reset();
 					sentFace.reset();
 					faceSettle.Reset();
 					nextState = nextLooks = nextHands = nextFace = nextBeat = Clock::now();
@@ -354,6 +357,11 @@ namespace Session
 					HostRules::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kBlowDamage:
+				if (const auto msg = Protocol::DecodeBlowDamage(a_data); msg && msg->player != playerId) {
+					PlayerHits::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kHostInfo:
 				if (auto msg = Protocol::DecodeHostInfo(a_data); msg && role == Role::kHost) {
 					bans = std::move(msg->bans);
@@ -377,6 +385,7 @@ namespace Session
 					Furniture::Left(msg->playerId);
 					Pairs::Left(msg->playerId);
 					Downed::Left(msg->playerId);
+					PlayerHits::Left(msg->playerId);
 					Knocks::Left(msg->playerId);
 					Party::Left(msg->playerId);
 					LooseObjects::Left(msg->playerId);
@@ -703,6 +712,11 @@ namespace Session
 				if (const auto hands = LocalPlayer::Hands(); hands && sentLooks &&
 					*hands != Gear::Hands{ sentLooks->right, sentLooks->left, sentLooks->ammo, sentLooks->voice, sentLooks->unnamed }) {
 					nextLooks = a_now;
+				}
+				// With friendly fire on, what our blows do goes with them: a friend's game reckons one on its player by it.
+				if (const auto blows = HostRules::FriendlyFire() ? PlayerHits::OurBlows() : std::nullopt; blows && blows != sentBlows) {
+					Send(Protocol::Encode(*blows), true);
+					sentBlows = blows;
 				}
 			}
 			if (a_now >= nextLooks) {

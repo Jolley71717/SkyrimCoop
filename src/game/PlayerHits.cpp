@@ -8,8 +8,10 @@
 #include "game/PlayerHitRules.h"
 #include "game/RemotePlayers.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <format>
 #include <map>
@@ -146,7 +148,8 @@ namespace PlayerHits
 		// SE (1.5.97): the swing is +627930 (37650) and the hit +628C20 (37673), the same arguments. The swing's own call of
 		// the hit is at +0x38B (+627CBB); the sweep's extra targets are a function of their own there (+62B870, 37689,
 		// which the swing calls at +0x374 just before), its call of the hit at +0xDD (+62B94D). AE has that function
-		// inlined in the swing. The hit has one more caller on each line, not a blow's (SE +754740, AE +802FD0).
+		// inlined in the swing. The hit has one more caller on each line, a projectile's (+802F40, 44218; SE +7546B0, 43027:
+		// its shooter, whom it hit, itself), hooked for a friend's arrow with friendly fire on.
 		using HitMeFn = void (*)(RE::Actor*, RE::Actor*, RE::Projectile*, bool);
 		std::uintptr_t SweepSite()
 		{
@@ -158,11 +161,47 @@ namespace PlayerHits
 			// +6CC33A - +6CBEE0; SE +627CBB - +627930.
 			return REL::RelocationID(37650, 38603).address() + (REL::Module::IsSE() ? 0x38B : 0x45A);  // +6CBEE0; SE +627930
 		}
+		std::uintptr_t ShotSite()
+		{
+			// Both +0x90: +802FD0 - +802F40; SE +754740 - +7546B0.
+			return REL::RelocationID(43027, 44218).address() + 0x90;  // +802F40; SE +7546B0
+		}
 		HitMeFn                  originalHitMe = nullptr;
 		std::atomic<std::uint64_t> copyBlowsRefused{ 0 };  // a copy's blow on our player who it does not fight here
 		std::atomic<std::uint64_t> copyBlowsLet{ 0 };      // ... on our player who it does
 		std::atomic<RE::FormID>    lastRefused{ 0 };
 		std::atomic<std::uint64_t> standInBlows{ 0 };  // a friend's on our player, friendly fire on
+		std::atomic<std::uint64_t> standInShots{ 0 };  // ... their arrows among them
+		std::mutex                                    blowsLock;
+		std::map<std::uint32_t, Protocol::BlowDamage> blows;  // what each friend's blow does (theirs to say)
+		std::string                                   lastBlow;  // under blowsLock
+
+		// What a blow of a_actor's does with a hand, by the game's own reckoning for the inventory (PlayerCharacter::GetDamage,
+		// +739980, AE 40253; SE +693050, 39179, through +73AC40): the weapon, its temper, the wielder's skill, the perks for
+		// weapons, and kAttackDamageMult. It reads nothing an actor lacks, so a stand-in's is reckoned the same way. With no
+		// weapon in the hand it gives 0: bare hands do kUnarmedDamage (+41E9B0).
+		float BlowOf(RE::Actor* a_actor, bool a_left)
+		{
+			const auto entry = a_actor->GetEquippedEntryData(a_left);
+			if (entry && entry->object && entry->object->IsWeapon()) {
+				return static_cast<RE::PlayerCharacter*>(a_actor)->GetDamage(entry);
+			}
+			const auto values = a_actor->AsActorValueOwner();
+			return values ? values->GetActorValue(RE::ActorValue::kUnarmedDamage) * values->GetActorValue(RE::ActorValue::kAttackDamageMult) : 0.0f;
+		}
+
+		// The stand-in's kAttackDamageMult for one blow of its friend's (PlayerHitRules::BlowScale). It is 1 as this is asked.
+		float ScaleOf(RE::Actor* a_standIn, bool a_left, bool a_shot)
+		{
+			const auto  player = RemotePlayers::PlayerOf(a_standIn);
+			const float own = BlowOf(a_standIn, a_left);
+			std::scoped_lock l{ blowsLock };
+			const auto       it = blows.find(player);
+			const float      theirs = it == blows.end() ? 0.0f : a_left ? it->second.left : it->second.right;
+			const float      scale = PlayerHitRules::BlowScale(theirs, own);
+			lastBlow = std::format("player={} {} {} theirs={:.1f} standIns={:.1f} scale={:.3f}", player, a_shot ? "shot" : "blow", a_left ? "left" : "right", theirs, own, scale);
+			return scale;
+		}
 
 		bool CopyBlowRefused(RE::Actor* a_attacker, RE::Actor* a_target, RE::Projectile* a_projectile)
 		{
@@ -191,8 +230,12 @@ namespace PlayerHits
 			                    PlayerHitRules::StandInBlowCounts(RemotePlayers::IsStandInId(a_attacker->GetFormID()), a_target->IsPlayerRef(), HostRules::FriendlyFire());
 			const auto values = counts ? a_attacker->AsActorValueOwner() : nullptr;
 			if (values) {
-				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 1.0f);  // the hit is reckoned within the call (HitData::Populate, +7EFCA0)
+				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 1.0f);  // the hit is reckoned within the call (HitData::Populate, +7EFCA0; a projectile's, +7F0030)
+				values->SetActorValue(RE::ActorValue::kAttackDamageMult, ScaleOf(a_attacker, a_leftHand, a_projectile != nullptr));
 				standInBlows.fetch_add(1, std::memory_order_relaxed);
+				if (a_projectile) {
+					standInShots.fetch_add(1, std::memory_order_relaxed);
+				}
 			}
 			originalHitMe(a_attacker, a_target, a_projectile, a_leftHand);
 			if (values) {
@@ -207,7 +250,7 @@ namespace PlayerHits
 			std::int32_t rel = 0;
 			std::memcpy(&rel, code + 1, sizeof(rel));
 			if (code[0] != 0xE8 || a_site + 5 + static_cast<std::intptr_t>(rel) != a_hitMe) {
-				logs::warn("PlayerHits: the game's melee swing does not call its hit as it should ({}): not hooked, a copy's swing may strike our player beside its runner's foe",
+				logs::warn("PlayerHits: the game does not call its hit as it should ({}): not hooked; a copy's swing may strike our player beside its runner's foe, or a friend's arrow do nothing with friendly fire on",
 					a_what);
 				return false;
 			}
@@ -222,10 +265,33 @@ namespace PlayerHits
 		originalHitMe = reinterpret_cast<HitMeFn>(hitMe);
 		bool all = HookCall(SweepSite(), hitMe, "a sweep's extra target");
 		all = HookCall(SwingSite(), hitMe, "the swing's target") && all;
+		all = HookCall(ShotSite(), hitMe, "a projectile's target") && all;
 		if (all) {
-			logs::info("PlayerHits: hooked the melee swing's hits (a copy's blow lands only on a player it fights)");
+			logs::info("PlayerHits: hooked the hits of a swing and of a projectile (a copy's blow lands only on a player it fights)");
 		}
 		return all;
+	}
+
+	std::optional<Protocol::BlowDamage> OurBlows()
+	{
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		if (!player || !player->Is3DLoaded()) {
+			return std::nullopt;
+		}
+		const auto sound = [](float a_v) { return std::isfinite(a_v) ? std::clamp(a_v, 0.0f, Protocol::BlowDamage::MOST) : 0.0f; };
+		return Protocol::BlowDamage{ .right = sound(BlowOf(player, false)), .left = sound(BlowOf(player, true)) };
+	}
+
+	void Heard(const Protocol::BlowDamage& a_blows)
+	{
+		std::scoped_lock l{ blowsLock };
+		blows[a_blows.player] = a_blows;
+	}
+
+	void Left(std::uint32_t a_player)
+	{
+		std::scoped_lock l{ blowsLock };
+		blows.erase(a_player);
 	}
 
 	void Started(std::uint32_t a_ourId)
@@ -243,6 +309,10 @@ namespace PlayerHits
 		{
 			std::scoped_lock l{ notedLock };
 			noted.clear();
+		}
+		{
+			std::scoped_lock l{ blowsLock };
+			blows.clear();
 		}
 		seqs.Clear();
 		healRepeats.Clear();
@@ -458,7 +528,8 @@ namespace PlayerHits
 	{
 		const auto words = DevLine::Words(a_args);
 		if (!words.empty() && words[0] == "last") {
-			return std::format("sent: {} | applied: {}", lastSent.empty() ? "none" : lastSent, lastApplied.empty() ? "none" : lastApplied);
+			std::scoped_lock l{ blowsLock };
+			return std::format("sent: {} | applied: {} | blow: {}", lastSent.empty() ? "none" : lastSent, lastApplied.empty() ? "none" : lastApplied, lastBlow.empty() ? "none" : lastBlow);
 		}
 		if (!words.empty() && words[0] == "find") {
 			// The lowest-id spell delivered to a target actor whose first effect takes health: what an NPC's script casts at
@@ -487,9 +558,9 @@ namespace PlayerHits
 		const auto refused = counts.friendly.load() + counts.noPlayer.load() + counts.notTaken.load() + counts.noItem.load() + counts.noCaster.load();
 		return std::format(
 			"playerHits active={} run={:08X} sent={} spared={} unsent={} heard={} applied={} refused={} dupes={} notTaken={} noItem={} friendly={} noPlayer={} "
-			"noCaster={} fromCopyRefused={} standInHits={} standInBlows={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X} healsNoted={} healsSent={} healsRepeated={} healsUnmet={} healsTaken={}",
+			"noCaster={} fromCopyRefused={} standInHits={} standInBlows={} standInShots={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X} healsNoted={} healsSent={} healsRepeated={} healsUnmet={} healsTaken={}",
 			active ? 1 : 0, run, counts.sent.load(), counts.spared.load(), counts.unsent.load(), counts.heard.load(), counts.applied.load(), refused, counts.dupes.load(),
 			counts.notTaken.load(), counts.noItem.load(), counts.friendly.load(), counts.noPlayer.load(), counts.noCaster.load(), counts.fromCopyRefused.load(), counts.standInHits.load(),
-			standInBlows.load(), copyBlowsRefused.load(), copyBlowsLet.load(), lastRefused.load(), counts.healsNoted.load(), counts.healsSent.load(), counts.healsRepeated.load(), counts.healsUnmet.load(), counts.healsTaken.load());
+			standInBlows.load(), standInShots.load(), copyBlowsRefused.load(), copyBlowsLet.load(), lastRefused.load(), counts.healsNoted.load(), counts.healsSent.load(), counts.healsRepeated.load(), counts.healsUnmet.load(), counts.healsTaken.load());
 	}
 }

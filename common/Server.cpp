@@ -54,6 +54,7 @@ namespace
 		// The player's newest looks, for whoever joins after (none until the first come). Always the newest: looks are
 		// state, and the last of a burst is the one that counts.
 		std::optional<Protocol::PlayerLooks> looks;
+		std::optional<Protocol::BlowDamage>  blows;
 		// Looks passed on: a burst of ten, then four a second (a game sends them when its player changes clothes, or
 		// what a hand holds: a sword for a bow, a spell for a torch). Past it, the newest are kept and owed: passed on from
 		// the server's loop once the budget has room.
@@ -213,6 +214,7 @@ namespace
 		// A player's companions (kAllies): a burst of 8, then 2 a second (a change now and then, and all of them every few
 		// seconds). Past it dropped: the next says them all.
 		TokenBucket allyBudget{ 8.0, 2.0 };
+		TokenBucket blowBudget{ 20.0, 10.0 };  // a game says it at most ten times a second
 		// What NPCs a game runs did to friends' stand-ins, passed to each friend's game (kPlayerHits): a burst of 32, then 16 a
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
 		TokenBucket playerHitBudget{ 32.0, 16.0 };
@@ -888,6 +890,9 @@ void Server::Run()
 				}
 				if (peer.looks) {
 					send(a_key, Protocol::Encode(Protocol::RemoteLooks{ peer.playerId, *peer.looks }), true);
+				}
+				if (peer.blows) {
+					send(a_key, Protocol::Encode(*peer.blows), true);
 				}
 				if (peer.face) {
 					send(a_key, Protocol::Encode(Protocol::RemoteFace{ peer.playerId, *peer.face }), true);
@@ -2316,6 +2321,14 @@ void Server::Run()
 				log(std::format("server: the host's rules: friendly fire {}, {} s to be helped up, difficulty {}", rules.friendlyFire ? "on" : "off", rules.downSeconds,
 					rules.difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "each player's own" } : std::to_string(rules.difficulty)));
 				broadcast(Protocol::Encode(rules), true, nullptr);
+			}
+			break;
+		case MT::kBlowDamage:
+			// To the others, the player named, and kept for whoever joins later.
+			if (auto msg = Protocol::DecodeBlowDamage(a_data); msg && a_peer.blowBudget.Take(Clock::now())) {
+				msg->player = a_peer.playerId;
+				a_peer.blows = *msg;
+				broadcast(Protocol::Encode(*msg), true, &a_key);
 			}
 			break;
 		case MT::kHostCommand:

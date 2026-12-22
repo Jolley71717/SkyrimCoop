@@ -191,7 +191,9 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	// 49: a player's plugin list goes to the others (kPlayerMods), so each game can say which mods they do not share.
+	// 49: a player's plugin list goes to the others (kPlayerMods), so each game can say which mods they do not share. The host
+	//    removes and bans players (kHostCommand) and sets rules for everyone (kRules); how hard a player's blows are goes to the
+	//    others (kBlowDamage), whose games reckon a friend's blow on their player by it.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -332,6 +334,7 @@ namespace Protocol
 		kRemoved = 142,      // server -> a player the host removed: why; the connection closes after it
 		kHostInfo = 143,     // server -> the host's own game: the ban list, at its welcome and after each command
 		kRules = 144,        // the host's own game -> server -> every game, that one too: the host's rules
+		kBlowDamage = 145,   // both ways, reliable: what a blow of that player's does before it meets armor; the server names the player
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -458,6 +461,20 @@ namespace Protocol
 		std::uint8_t  difficulty = OWN_DIFFICULTY;
 
 		bool operator==(const Rules&) const = default;
+	};
+
+	// What a blow of a player's does with what each hand holds, as their own game reckons it (PlayerCharacter::GetDamage,
+	// +739980: the weapon, its temper, their skill, perks and enchantments). Bare hands: their unarmed damage. Said with
+	// friendly fire on, when it changes (kBlowDamage).
+	struct BlowDamage
+	{
+		static constexpr float MOST = 100000.0f;
+
+		std::uint32_t player = 0;  // the server's to set
+		float         right = 0;
+		float         left = 0;
+
+		bool operator==(const BlowDamage&) const = default;
 	};
 
 	// What the host does about a player (kHostCommand). Only the host's own game is heard (Server::Options::hostIdentity).
@@ -2925,6 +2942,30 @@ namespace Protocol
 		msg.difficulty = r.U8();
 		if (!r.AtEnd() || fire > 1 || msg.downSeconds < Rules::MIN_DOWN || msg.downSeconds > Rules::MAX_DOWN ||
 			(msg.difficulty > Rules::MAX_DIFFICULTY && msg.difficulty != Rules::OWN_DIFFICULTY)) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const BlowDamage& a_msg)
+	{
+		Writer w{ MessageType::kBlowDamage };
+		w.U32(a_msg.player);
+		w.F32(a_msg.right);
+		w.F32(a_msg.left);
+		return w.Data();
+	}
+
+	inline std::optional<BlowDamage> DecodeBlowDamage(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		BlowDamage msg;
+		msg.player = r.U32();
+		msg.right = r.F32();
+		msg.left = r.F32();
+		const auto sound = [](float a_v) { return a_v >= 0.0f && a_v <= BlowDamage::MOST; };  // not a number: neither
+		if (!r.AtEnd() || !sound(msg.right) || !sound(msg.left)) {
 			return std::nullopt;
 		}
 		return msg;

@@ -119,6 +119,21 @@ namespace PlayerHitRules
 		return a_attackerIsStandIn && a_onOurPlayer && a_friendlyFire;
 	}
 
+	// How much stronger than their stand-in's such a blow is: the stand-in holds the friend's weapon, with none of their
+	// skill, perks, temper or enchantments. a_theirs: what their own game says the hand's blow does (Protocol::BlowDamage);
+	// a_standIns: the same reckoning here of the stand-in's own (PlayerCharacter::GetDamage, +739980). Their quotient is the
+	// stand-in's kAttackDamageMult for that hit, which the engine multiplies the blow by before our player's armor (+7F17C0).
+	// Either unknown (an older word, a hand that does nothing): the weapon as the stand-in has it.
+	[[nodiscard]] constexpr float BlowScale(float a_theirs, float a_standIns)
+	{
+		constexpr float LEAST = 0.05f, MOST = 100.0f;
+		if (!(a_theirs > 0.0f) || !(a_standIns > 0.0f)) {
+			return 1.0f;
+		}
+		const float scale = a_theirs / a_standIns;
+		return scale < LEAST ? LEAST : scale > MOST ? MOST : scale;
+	}
+
 	// In the victim's game, a hit its friend's game sent.
 	enum class Heard : std::uint8_t
 	{

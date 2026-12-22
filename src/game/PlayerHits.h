@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -27,6 +28,13 @@ namespace PlayerHits
 	// The melee swing's hits, hooked at load: a copy's blow lands on our player only when it fights them here
 	// (PlayerHitRules::CopyBlowLands). False (said in the log) when the game's code is not as it should be.
 	bool Install();
+
+	// What a blow of our player's does now, by the game's own reckoning, for the friends' games (Protocol::BlowDamage; the
+	// player is the server's to name). Main thread.
+	[[nodiscard]] std::optional<Protocol::BlowDamage> OurBlows();
+	// ... and a friend's.
+	void Heard(const Protocol::BlowDamage& a_blows);
+	void Left(std::uint32_t a_player);
 
 	void Started(std::uint32_t a_ourId);
 	// Once a tick in a session after the welcome: what the hook noted, sent to each friend's game.

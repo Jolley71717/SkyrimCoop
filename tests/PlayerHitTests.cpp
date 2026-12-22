@@ -162,6 +162,14 @@ TEST("player hit rules: a copy's target-actor effect on our player is refused (i
 
 TEST("player hit rules: a copy's blow lands only on a player it fights here (the engine's own check for a fighter)")
 {
+	// A friend's blow with friendly fire on: as hard as their own game says, over what their stand-in's would do.
+	CHECK(BlowScale(60.0f, 15.0f) == 4.0f);
+	CHECK(BlowScale(5.0f, 10.0f) == 0.5f);   // weaker than the stand-in's (a poor hand at it)
+	CHECK(BlowScale(0.0f, 10.0f) == 1.0f);   // not said yet: the weapon alone
+	CHECK(BlowScale(60.0f, 0.0f) == 1.0f);   // nothing to scale by
+	CHECK(BlowScale(100000.0f, 1.0f) == 100.0f);
+	CHECK(BlowScale(1.0f, 1000.0f) == 0.05f);
+	CHECK(BlowScale(std::numeric_limits<float>::quiet_NaN(), 10.0f) == 1.0f);
 	CHECK(!CopyBlowLands(false, false, false));  // a townsman fighting its runner's player: our player beside them is spared
 	CHECK(CopyBlowLands(true, false, false));    // a bandit: hostile to our player here
 	CHECK(CopyBlowLands(false, true, false));    // our player struck it lately: their fight

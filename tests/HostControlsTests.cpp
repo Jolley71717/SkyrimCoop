@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <limits>
 
 // The host removes and bans players (kHostCommand), and the bans outlive the server (common/BanList.h). After
 // F4Multiplayer's tests/HostControlsTests.cpp.
@@ -226,6 +227,36 @@ TEST("host rules: the host's go to every game, a joiner's too, and no one else's
 	const auto late = f.fake->WaitFor(3, Fixture::Type(MT::kRules));
 	REQUIRE(late);
 	CHECK((Protocol::DecodeRules(*late) == rules));
+}
+
+TEST("blow damage: a player's goes to the others under their own name, and to whoever joins later")
+{
+	Fixture f{ Options() };
+	(void)JoinHost(f);
+	const auto bob = JoinBob(f, 2);
+	(void)f.fake->Take(1);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::BlowDamage{ .player = 1, .right = 41.5f, .left = 8.0f }));  // not theirs to say who
+	const Protocol::BlowDamage blows{ .player = bob, .right = 41.5f, .left = 8.0f };
+	const auto                 told = f.fake->WaitFor(1, Fixture::Type(MT::kBlowDamage));
+	REQUIRE(told);
+	CHECK((Protocol::DecodeBlowDamage(*told) == blows));
+	REQUIRE(f.Join(3, Fixture::MakeHello("Carol", 0xCA)));
+	const auto late = f.fake->WaitFor(3, Fixture::Type(MT::kBlowDamage));
+	REQUIRE(late);
+	CHECK((Protocol::DecodeBlowDamage(*late) == blows));
+}
+
+TEST("blow damage: nothing but a number a blow can do is read")
+{
+	const auto reads = [](float a_right, float a_left) { return Protocol::DecodeBlowDamage(Protocol::Encode(Protocol::BlowDamage{ .right = a_right, .left = a_left })).has_value(); };
+	CHECK(reads(0.0f, Protocol::BlowDamage::MOST));
+	CHECK(!reads(-1.0f, 0.0f));
+	CHECK(!reads(0.0f, 100001.0f));
+	CHECK(!reads(std::numeric_limits<float>::quiet_NaN(), 0.0f));
+	CHECK(!reads(0.0f, std::numeric_limits<float>::infinity()));
+	auto packet = Protocol::Encode(Protocol::BlowDamage{ .right = 1.0f });
+	packet.push_back(0);
+	CHECK(!Protocol::DecodeBlowDamage(packet));
 }
 
 TEST("host rules: they come back as they went, and nothing out of range is read")
