@@ -2,7 +2,7 @@
 # alone. J'zargo's and Onmund's first quests, both shared, do so (stage 255 fails, 200 completes; both go off at once). Before this the poll
 # read quests that run only, and never saw their end. About 40 s.
 #   tools\fastlane\fastlane.ps1 questend
-# Anywhere. It starts and ends two quests in the running game: load your save again afterwards, and do not save.
+# Anywhere, in a save where neither quest has ended. It starts and ends two quests in the running game: load your save again afterwards, and do not save.
 title a quest that ends and goes off within a stage has its end in the session's record
 
 step fails

@@ -1437,7 +1437,7 @@ namespace QuestSync
 
 		// What the poll reads now: the objectives and ends of the shared quests that run, and of those that ended and went
 		// off since the last one (QuestRules::WentOff).
-		std::vector<Entry> Polled(Clock::time_point a_now)
+		std::vector<Entry> Polled()
 		{
 			std::vector<Entry>         out;
 			std::vector<std::uint32_t> running;
@@ -1445,7 +1445,7 @@ namespace QuestSync
 				running.push_back(a_quest->GetFormID());
 				AddRead(a_quest, out);
 			});
-			for (const auto id : wentOff.Poll(std::move(running), a_now)) {
+			for (const auto id : wentOff.Poll(std::move(running))) {
 				const auto quest = QuestOf(id);
 				// a radiant job's end goes with its run's (EndRun)
 				if (quest && ClassOf(quest) == Class::kShared && !quest->IsEnabled() && (quest->IsCompleted() || Failed(quest))) {
@@ -1460,7 +1460,7 @@ namespace QuestSync
 		void Rebase(Clock::time_point a_now)
 		{
 			wentOff.Clear();
-			auto held = Polled(a_now);
+			auto held = Polled();
 			EachEnded([&](RE::TESQuest* a_quest) { AddRead(a_quest, held); });
 			view.Rebase(held);
 			std::vector<std::pair<std::uint32_t, std::uint16_t>> at;
@@ -1841,7 +1841,7 @@ namespace QuestSync
 			}
 			if (event.kind == StageEvent::kStop) {
 				seen.erase(event.quest);  // a run's stages end with it: a radiant job started again sets them anew
-				wentOff.Touched(event.quest, now);
+				wentOff.Touched(event.quest);
 				if (host) {
 					// a radiant job's stop is said once its stages (this batch's, and any the engine reports just after) and
 					// its end are said: StopsDue, below
@@ -1855,7 +1855,7 @@ namespace QuestSync
 				continue;
 			}
 			seen[event.quest].insert(event.stage);
-			wentOff.Touched(event.quest, now);
+			wentOff.Touched(event.quest);
 			maker.Done(event.quest, event.stage, now);
 			Unpark(event.quest, now);
 			if (quest && SharedHere(quest)) {
@@ -1975,7 +1975,7 @@ namespace QuestSync
 		}
 		if (now >= nextPoll) {
 			nextPoll = now + POLL_EVERY;
-			for (const auto& entry : Polled(now)) {
+			for (const auto& entry : Polled()) {
 				if (ApartSay(entry.questId, now) == QuestRules::Apart::Say::kReport && view.Offer(entry)) {
 					news.push_back(entry);
 				}
