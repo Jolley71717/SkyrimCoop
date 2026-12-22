@@ -13,6 +13,7 @@
 #include "game/ActorEngine.h"
 #include "game/Console.h"
 #include "game/DropSync.h"
+#include "game/EngineDelete.h"
 #include "game/Face.h"
 #include "game/FriendMarkers.h"
 #include "game/Bodies.h"
@@ -583,6 +584,11 @@ namespace DevCommands
 		std::string PeaceCommand(std::string_view a_args)
 		{
 			return StandInPeace::Command(a_args);
+		}
+
+		std::string Collected(std::string_view)
+		{
+			return EngineDelete::Describe();
 		}
 
 		std::string Strays(std::string_view)
@@ -1698,6 +1704,7 @@ namespace DevCommands
 			{ "reactions", ReactionsCommand },
 			{ "knocks", KnocksCommand },
 			{ "strays", Strays },
+			{ "collect", Collected },
 			{ "npcs", Npcs },
 			{ "graph", Graph },
 			{ "pad", Pad },

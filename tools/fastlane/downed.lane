@@ -23,8 +23,10 @@ expect engine $COPY headUp > 90 12 -- up again
 dev 'lookat stop'
 expect exit bot:friend 0 -- the bot ended well
 wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
-expect engine $COPY wantsDelete == 1 10 -- marked for the engine to end
-expect engine $COPY deleted == 1 1 -- and deleted
+wait until game 'stand-in $COPY marked for deletion and given to the game to free' 12 -- deleted as the engine deletes its own
+wait 2
+dev 'collect'
+expect reply 'actors: given=([1-9][0-9]*) freed=\1 waiting=0' -- and freed, not left till its cell unloads
 
 step already
 need game
@@ -55,7 +57,7 @@ dev 'console $COPY.setunconscious 1' -- knocked out here, as a scene or a mod ma
 wait until game 'stand-in [0-9A-F]{8} is (dead|down) here .*another placed' 10 -- noticed
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- another stands in its place
 set NEW 'describe standin' 'id=([0-9A-F]{8})'
-expect engine $COPY deleted == 1 5 -- the fallen one is gone
+wait until game 'stand-in $COPY marked for deletion and given to the game to free' 12 -- the fallen one is gone
 expect engine $NEW life == 0 5 -- the new one is alive and up
 expect exit bot:fallen 0
 wait until game 'Players: player [0-9]+ left' 10
