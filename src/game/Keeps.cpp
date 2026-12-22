@@ -34,6 +34,7 @@ namespace Keeps
 			std::uint64_t all = 0;        // RemoveAllItems refused
 			std::uint64_t races = 0;      // SetRace refused
 			std::uint64_t values = 0;     // a value's lowering cut or refused
+			std::uint64_t curses = 0;     // a spell that only harms not put on them
 			std::uint64_t calls = 0;      // a script that changes the character not run
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
 		};
@@ -125,6 +126,7 @@ namespace Keeps
 			kTakeAll,     // ObjectReference.RemoveAllItems
 			kSetRace,     // Actor.SetRace
 			kValue,       // Actor.ModActorValue
+			kAddSpell,    // Actor.AddSpell
 			kSetStage,    // Quest.SetCurrentStageID, which SetStage calls
 			kStartQuest,  // Quest.Start
 			kCharacter,   // a row of CharacterCalls.h
@@ -158,6 +160,7 @@ namespace Keeps
 				add("ObjectReference", "RemoveAllItems", Act::kTakeAll);
 				add("Actor", "SetRace", Act::kSetRace);
 				add("Actor", "ModActorValue", Act::kValue);
+				add("Actor", "AddSpell", Act::kAddSpell);
 				add("Quest", "SetCurrentStageID", Act::kSetStage);
 				add("Quest", "Start", Act::kStartQuest);
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
@@ -228,7 +231,7 @@ namespace Keeps
 			const auto      refuse = [&](std::uint64_t& a_count, std::string a_what) {
 				++a_count;
 				last = std::format("{}: {}", QuestName(origin.quest), a_what);
-				logs::info("Keeps: {} (a stage another player set) would {}: our player keeps it", QuestName(origin.quest), a_what);
+				logs::info("Keeps: {} (a stage another player set) would {}: not done here", QuestName(origin.quest), a_what);
 			};
 			switch (a_asked.act) {
 			case Act::kTakeAll:
@@ -243,6 +246,24 @@ namespace Keeps
 					refuse(counts.races, "set their race");
 				}
 				return !session;
+			case Act::kAddSpell:
+				{
+					const auto spell = arg(0).IsObject() ? arg(0).Unpack<RE::SpellItem*>() : nullptr;
+					if (!spell) {
+						return true;
+					}
+					const auto  type = spell->GetSpellType();
+					const bool  constant = type == RE::MagicSystem::SpellType::kAbility || type == RE::MagicSystem::SpellType::kDisease;
+					std::size_t harmful = 0;
+					for (const auto* effect : spell->effects) {
+						harmful += effect && effect->baseEffect && effect->baseEffect->IsDetrimental() ? 1 : 0;
+					}
+					if (KeepRules::MayAddSpell(session, constant, harmful, spell->effects.size())) {
+						return true;
+					}
+					refuse(counts.curses, std::format("put the spell {:08X} on them, which only harms", spell->GetFormID()));
+					return false;
+				}
 			case Act::kValue:
 				{
 					if (!arg(0).IsString() || !arg(1).IsFloat()) {
@@ -564,8 +585,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} calls={} allowed={} ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} curses={} calls={} allowed={} ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.calls, counts.allowed, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.curses, counts.calls, counts.allowed, ledger.Size(), last);
 	}
 }

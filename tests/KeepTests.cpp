@@ -62,6 +62,16 @@ TEST("keep rules: a friend's stage lowers a value only as far as the quest raise
 	CHECK(MayChange(ledger, true, ELDER, SOULS, -0.5f) == -0.5f);  // a fraction the quest gave is its to take, no more
 }
 
+TEST("keep rules: a friend's stage puts no curse on our player; a gift, a spell to cast and a mixed blessing are given")
+{
+	CHECK(!MayAddSpell(true, true, 7, 7));  // Serana's soul trap: seven effects, all harm
+	CHECK(MayAddSpell(false, true, 7, 7));  // our own choice
+	CHECK(MayAddSpell(true, true, 0, 1));
+	CHECK(MayAddSpell(true, true, 1, 2));
+	CHECK(MayAddSpell(true, false, 3, 3));  // it harms who it is cast at
+	CHECK(MayAddSpell(true, true, 0, 0));
+}
+
 TEST("keep rules: the ledger is saved whole and holds a bounded number of rows")
 {
 	Ledger ledger;

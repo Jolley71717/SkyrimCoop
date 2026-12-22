@@ -21,6 +21,8 @@
 // - gold is never taken, nor all they carry, nor a value lowered (dragon souls) that the quest had not raised;
 // - an item is taken only as far as the quest gave it to our player before (Ledger), or when it is the quest's own thing:
 //   one it names by reference, or one it holds in an alias;
+// - a spell that only harms who holds it (Serana's soul trap, DLC1VQ04 115: 45 health, magicka and stamina less) is not
+//   put on them;
 // - our player's race is never set, and a script that makes or cures a vampire is not run (CharacterCalls.h).
 // All that only in a fragment run for a stage the session's word made here, or for one such a fragment sets (Marks). A
 // stage our own player sets takes what it always took.
@@ -159,6 +161,13 @@ namespace KeepRules
 		const float asked = (std::min)(-a_by, static_cast<float>(MAX_COUNT));
 		const int   given = a_ledger.Take(a_quest, Kind::kValue, a_value, static_cast<int>(asked + 0.999f));
 		return a_session ? -(std::min)(-a_by, static_cast<float>(given)) : a_by;
+	}
+
+	// Whether a quest's script may put a spell on our player. a_constant: one that works by being held (an ability, a
+	// disease), not one they cast; a_harmful, a_effects: how many of its effects harm who has them, of how many.
+	[[nodiscard]] constexpr bool MayAddSpell(bool a_session, bool a_constant, std::size_t a_harmful, std::size_t a_effects)
+	{
+		return !a_session || !a_constant || a_effects == 0 || a_harmful < a_effects;
 	}
 
 	// Which fragments run for the session's word. Before a stage is made here (or a quest started) it is marked; its event
