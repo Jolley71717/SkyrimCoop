@@ -1277,7 +1277,11 @@ namespace DropSync
 		if (taken > 0) {
 			logs::info("Save: {} dropped item cop(ies) taken out of the world before the save; placed again after", taken);
 		}
-		PlaceForSave();
+		try {
+			PlaceForSave();
+		} catch (const std::exception& e) {
+			logs::error("Save: our items lying in the session could not be put into this save: {}", e.what());  // the save goes on without them
+		}
 	}
 
 	void AfterSave()
