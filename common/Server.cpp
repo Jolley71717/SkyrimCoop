@@ -455,6 +455,12 @@ void Server::Run()
 		npcGear.erase(a_key);
 		fates.Gone(a_key);
 		made.Erase(a_key);
+		if (auto ended = rides.Gone(a_key); !ended.empty()) {
+			sendRides(nullptr, nullptr, std::move(ended), false);
+		}
+		if (auto ended = sits.Gone(a_key); !ended.empty()) {
+			sendSits(nullptr, nullptr, std::move(ended), false);
+		}
 	};
 	// The same for loose objects' rests (as many as one message holds: Protocol::ObjectRestsFit, by count and parts);
 	// sender 0 is the session's word.

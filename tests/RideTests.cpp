@@ -812,3 +812,43 @@ TEST("ride dismount gate: why the engine's way off would refuse a rider, in the 
 		CHECK(RideRules::DismountBlockName(block) != "?");
 	}
 }
+
+TEST("ride book: a spawn's end ends its ride, and only its own; a sit's book does the same")
+{
+	RideBook::Book          book;
+	const Protocol::NpcKey  rider{ 0xFF000900, 1 };
+	const auto              all = [](const Protocol::NpcKey&) { return true; };
+	REQUIRE(book.Take(1, { NpcOn(rider, HORSE), NpcOn(SOLDIER, OTHER_HORSE) }, all).size() == 2u);
+	CHECK(book.Gone(rider) == std::vector<Ride>({ NpcOff(rider) }));
+	CHECK(book.Gone(rider).empty());
+	CHECK(book.All() == std::vector<Ride>({ NpcOn(SOLDIER, OTHER_HORSE) }));
+}
+
+TEST("ride server: a spawn deleted in the saddle rides no more: the others hear its end, and a joiner nothing of it")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.fake->Settle());
+	const Protocol::NpcKey rider{ 0xFF000900, 1 };
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { rider, Protocol::ClaimWhy::kHave } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { NpcOn(rider, HORSE) } }));
+	REQUIRE(f.fake->Settle());
+	const auto heard = [&](PeerId a_peer) {
+		std::vector<Ride> out;
+		for (const auto& packet : f.fake->Take(a_peer)) {
+			if (const auto msg = Protocol::PeekType(packet) == MT::kRides ? Protocol::DecodeRides(packet) : std::nullopt) {
+				out.insert(out.end(), msg->rides.begin(), msg->rides.end());
+			}
+		}
+		return out;
+	};
+	REQUIRE(heard(2) == std::vector<Ride>({ NpcOn(rider, HORSE) }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { rider, Protocol::ClaimWhy::kGone } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Rides{ .rides = { NpcOff(rider) } }));  // too late: it runs it no more
+	REQUIRE(f.fake->Settle());
+	CHECK(heard(2) == std::vector<Ride>({ NpcOff(rider) }));
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	CHECK(heard(3).empty());
+}

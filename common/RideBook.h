@@ -114,6 +114,14 @@ namespace RideBook
 			return out;
 		}
 
+		// An NPC's end: its ride (or sit) ends, returned to pass on. Its game says no end of it that would be taken (it let go
+		// of the NPC first), and its key may be the next spawn's.
+		std::vector<Item> Gone(const Protocol::NpcKey& a_npc)
+		{
+			const Rider rider{ 0, a_npc };
+			return rides.erase(rider) != 0 ? std::vector<Item>{ EndOf<Item>(rider) } : std::vector<Item>{};
+		}
+
 		// A change of a_sender's held back by its budget: its newest state goes later (Owed).
 		void Owe(std::uint32_t a_sender, const Item& a_ride) { owed[a_sender].insert(RiderOf(a_ride)); }
 
