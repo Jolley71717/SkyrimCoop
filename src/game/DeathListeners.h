@@ -28,7 +28,7 @@ namespace DeathListeners
 	[[nodiscard]] RE::TESQuest* Unready(const std::vector<Listener>& a_listeners, RE::Actor* a_actor);
 
 	// "MQ101 (0003372B)", for the log.
-	[[nodiscard]] std::string NameOf(RE::TESQuest* a_quest);
+	[[nodiscard]] std::string EditorIdOf(RE::TESQuest* a_quest);
 
 	// Kept still until it is killed: its AI off and a ghost, so it neither fights nor is hit. True: it was not yet.
 	bool Hold(RE::Actor* a_actor);

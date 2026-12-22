@@ -160,7 +160,7 @@ namespace DeathListeners
 		return nullptr;
 	}
 
-	std::string NameOf(RE::TESQuest* a_quest)
+	std::string EditorIdOf(RE::TESQuest* a_quest)
 	{
 		const auto name = a_quest ? a_quest->formEditorID.c_str() : nullptr;
 		return std::format("{} ({:08X})", name ? name : "", a_quest ? a_quest->GetFormID() : 0);

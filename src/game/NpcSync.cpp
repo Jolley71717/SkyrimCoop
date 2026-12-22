@@ -1665,7 +1665,7 @@ namespace NpcSync
 			const auto late = a_npc.deathListeners ? DeathListeners::Unready(*a_npc.deathListeners, a_actor) : nullptr;
 			counts.questWaitsOver += late ? 1 : 0;
 			logs::info("NPCs: {:08X}, kept still, {} {} ms after it loaded", a_key.id,
-				late ? std::format("waits no longer: {} did not come to hold it,", DeathListeners::NameOf(late)) : std::string{ "is held by every quest that would hear its death," },
+				late ? std::format("waits no longer: {} did not come to hold it,", DeathListeners::EditorIdOf(late)) : std::string{ "is held by every quest that would hear its death," },
 				std::chrono::duration_cast<std::chrono::milliseconds>(a_npc.loadedFor).count());
 		}
 
@@ -1756,7 +1756,7 @@ namespace NpcSync
 							++counts.questWaits;
 							logs::info("NPCs: {:08X} is dead in the session and lives here as it loaded, but {} would hear its death and does not hold it yet: kept still until it "
 									   "does, {} s at most",
-								key.id, DeathListeners::NameOf(waitsFor), NpcRules::QUEST_WAIT.count());
+								key.id, DeathListeners::EditorIdOf(waitsFor), NpcRules::QUEST_WAIT.count());
 						}
 					} else if (alive) {
 						EndDeathWait(key, npc, actor.get());
