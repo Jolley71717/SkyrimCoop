@@ -635,6 +635,25 @@ expect samples all charState == 0 -- the step before's samples
 		'PASS +all stand: [0-9]+ of [0-9]+ samples', 'PASS +some far off: .*first 00\.[0-9]+ pathOff=90\.5', 'PASS +back at the last: .*pathOff=2\.0', 'FAIL +never far off: [0-9]+ are not, the first 00\.[4-5][0-9]+ pathOff=90\.5',
 		'FAIL +never that far: none of', 'FAIL +far at the last: the last is .*pathOff=2\.0', 'FAIL +a field that is none: only 0 of', 'FAIL +the step before''s samples: no expect rules in this step')
 
+	# swim.lane's own line for a body drawn upright again, on what its recordings say of bodyRise: 88 at their end, 28 to 33
+	# in the middle of the swim. One that ends there is a FAIL.
+	$upright = (Select-String -Path (Join-Path $PSScriptRoot 'swim.lane') -Pattern '^expect samples last bodyRise .*drawn upright again').Line
+	$drawn = Write-Lane 'drawn-upright' @"
+title a body drawn upright again, and one still lying
+step out
+need game
+dev 'fake pace 15'
+dev 'fake body 0:$whole,bodyRise=83;300:bodyRise=28;700:bodyRise=88'
+expect rules FF000801 body 1
+$upright
+step lying
+need game
+dev 'fake body 0:$whole,bodyRise=83;300:bodyRise=33;700:bodyRise=28'
+expect rules FF000801 body 1
+$upright
+"@
+	Test-Case 'swim.lane''s drawn upright again: PASS at 88 degrees, FAIL on a recording that ends lying at 28' @($drawn) 1 @('PASS +drawn upright again.*bodyRise=88', 'FAIL +drawn upright again.*the last is .*bodyRise=28')
+
 	Test-Case 'expect rules with no game: SKIP, nothing checked, exit 2' @($rulesPass) 2 @('SKIP', 'NOTHING CHECKED') @('  FAIL  ', '  PASS  ') $nothing
 
 	foreach ($case in @(@('no such table', 'expect rules 14 soul 5', "no table 'soul' \(there is: body\)"), @('no such rule', "expect rules 14 body 5 skip 'placed on land' skip 'placed on sea'", "has no rule 'placed on sea'"),
