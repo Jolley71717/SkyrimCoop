@@ -1,5 +1,8 @@
 #include "game/RaceMenu.h"
 
+#include "game/FaceRules.h"
+
+#include <algorithm>
 #include <cmath>
 #include <format>
 #include <map>
@@ -59,10 +62,98 @@ namespace RaceMenu
 			virtual void                Rebuild(RE::TESObjectREFR* a_ref, bool a_now) = 0;  // 14: the meshes it wears, with its sliders
 		};
 
+		// The pictures laid over the skin: which actors have the shapes they are drawn on, and how many each place has.
+		constexpr auto          OVERLAY_NAME = "Overlay";
+		constexpr std::uint32_t OVERLAY_VERSION = 2;
+		class Overlays : public Plugin
+		{
+		public:
+			virtual void                        Slot3() = 0;
+			virtual void                        Add(RE::TESObjectREFR* a_ref, bool a_later) = 0;  // 4
+			virtual void                        Slot5() = 0;
+			virtual void                        Slot6() = 0;
+			virtual void                        Slot7() = 0;
+			virtual void                        Erase(RE::TESObjectREFR* a_ref, bool a_later) = 0;  // 8: emptied, and forgotten
+			virtual void                        Slot9() = 0;
+			virtual void                        Slot10() = 0;
+			[[nodiscard]] virtual std::uint32_t Count(std::int32_t a_row, std::int32_t a_place) = 0;   // 11: row 0, or 1 for magic's looks
+			[[nodiscard]] virtual const char*   Format(std::int32_t a_row, std::int32_t a_place) = 0;  // 12: their shapes' names, "...%d..."
+		};
+
+		// What a shape by its name is drawn with, in place of what its file says.
+		constexpr auto          OVERRIDE_NAME = "Override";
+		constexpr std::uint32_t OVERRIDE_VERSION = 2;
+		class Overrides : public Plugin
+		{
+		public:
+			class Reader
+			{
+			public:
+				virtual void Int(std::int32_t) {}
+				virtual void Float(float) {}
+				virtual void String(const char*) {}
+				virtual void Bool(bool) {}
+				virtual void Set(const RE::BGSTextureSet*) {}
+			};
+			class Value
+			{
+			public:
+				virtual std::int32_t        Type() = 0;  // 1 int, 2 float, 3 string
+				virtual std::int32_t        Int() { return 0; }
+				virtual float               Float() { return 0.0f; }
+				virtual const char*         String() { return nullptr; }
+				virtual bool                Bool() { return false; }
+				virtual RE::BGSTextureSet*  Set() { return nullptr; }
+			};
+
+			virtual void Slot3() = 0;
+			virtual void Slot4() = 0;
+			virtual void Slot5() = 0;
+			virtual void Slot6() = 0;
+			virtual void Slot7() = 0;
+			virtual void Slot8() = 0;
+			virtual void Slot9() = 0;
+			virtual void Slot10() = 0;
+			virtual void Slot11() = 0;
+			virtual void Slot12() = 0;
+			virtual void Slot13() = 0;
+			virtual void Slot14() = 0;
+			virtual void Slot15() = 0;
+			virtual void Slot16() = 0;
+			virtual void Slot17() = 0;
+			virtual void AddOnNode(RE::TESObjectREFR* a_ref, bool a_female, const char* a_node, std::uint16_t a_key, std::uint8_t a_index, Value& a_value) = 0;    // 18
+			virtual bool GetOnNode(RE::TESObjectREFR* a_ref, bool a_female, const char* a_node, std::uint16_t a_key, std::uint8_t a_index, Reader& a_reader) = 0;  // 19
+			virtual void Slot20() = 0;
+			virtual void ApplyNodes(RE::TESObjectREFR* a_ref, bool a_now) = 0;  // 21
+			virtual void Slot22() = 0;
+			virtual void Slot23() = 0;
+			virtual void Slot24() = 0;
+			virtual void Slot25() = 0;
+			virtual void RemoveNodes(RE::TESObjectREFR* a_ref) = 0;  // 26: every node's of that actor
+		};
+
+		// What an override is of.
+		enum Key : std::uint16_t
+		{
+			kGlow = 0,
+			kGlowStrength = 1,
+			kGloss = 2,
+			kSpecular = 3,
+			kTint = 7,
+			kAlpha = 8,
+			kTexture = 9,  // of the index given; every other key's index is ANY
+		};
+		constexpr std::uint8_t ANY = 0xFF;
+
+		// What every slot is drawn with until a picture is chosen.
+		constexpr std::string_view EMPTY_PICTURE = "\\default.dds";
+
 		constexpr auto OUR_KEY = "SkyrimCoop";
 
 		std::string   answered = "none";  // what Connect found, for the log and the developer channel
 		Body*         body = nullptr;
+		Overlays*     overlays = nullptr;   // both or neither
+		Overrides*    overrides = nullptr;
 		std::uint64_t shown = 0;
 		std::uint64_t heldBack = 0;  // of stand-ins, over all saves
 		bool          saving = false;  // taken back for a save, not given again yet
@@ -71,7 +162,8 @@ namespace RaceMenu
 		struct Given
 		{
 			RE::ActorHandle               actor;
-			std::vector<ModLooks::Slider> sliders;
+			std::optional<std::vector<ModLooks::Slider>>  sliders;
+			std::optional<std::vector<ModLooks::Overlay>> overlays;
 		};
 		std::map<RE::FormID, Given> given;
 
@@ -98,6 +190,111 @@ namespace RaceMenu
 			return sliders;
 		}
 
+		[[nodiscard]] bool Female(RE::Actor* a_actor)
+		{
+			const auto base = a_actor->GetActorBase();
+			return base && base->IsFemale();
+		}
+
+		struct Got : Overrides::Reader
+		{
+			void Int(std::int32_t a_value) override { number = a_value; }
+			void Float(float a_value) override { real = a_value; }
+			void String(const char* a_value) override { text = a_value ? a_value : ""; }
+			std::optional<std::int32_t> number;
+			std::optional<float>        real;
+			std::string                 text;
+		};
+
+		struct Put : Overrides::Value
+		{
+			explicit Put(std::uint32_t a_value) : type(1), number(static_cast<std::int32_t>(a_value)) {}
+			explicit Put(float a_value) : type(2), real(a_value) {}
+			explicit Put(const std::string& a_value) : type(3), text(a_value.c_str()) {}
+			std::int32_t Type() override { return type; }
+			std::int32_t Int() override { return number; }
+			float        Float() override { return real; }
+			const char*  String() override { return text; }
+			std::int32_t type;
+			std::int32_t number = 0;
+			float        real = 0.0f;
+			const char*  text = nullptr;
+		};
+
+		// The shape's name of a place's slot, by RaceMenu's own pattern ("Body [Ovl%d]"); empty for a pattern of another make.
+		std::string NodeOf(std::uint8_t a_place, bool a_magic, std::uint32_t a_slot)
+		{
+			const auto             format = overlays->Format(a_magic ? 1 : 0, a_place);
+			const std::string_view pattern = format ? format : "";
+			const auto             at = pattern.find("%d");
+			if (at == std::string_view::npos || pattern.find('%', at + 1) != std::string_view::npos || pattern.find('%') != at) {
+				return {};
+			}
+			return std::format("{}{}{}", pattern.substr(0, at), a_slot, pattern.substr(at + 2));
+		}
+
+		[[nodiscard]] bool HasTexture(const std::string& a_path)
+		{
+			RE::BSResourceNiBinaryStream stream{ "textures\\" + a_path };
+			return stream.good();
+		}
+
+		// The shapes made (or asked for), and what they are drawn with. How many pictures went on.
+		std::size_t Give(RE::Actor* a_actor, const std::vector<ModLooks::Overlay>& a_overlays)
+		{
+			const bool female = Female(a_actor);
+			overrides->RemoveNodes(a_actor);
+			std::size_t on = 0;
+			for (const auto& overlay : a_overlays) {
+				const auto node = overlay.slot < overlays->Count(overlay.magic ? 1 : 0, overlay.place) ? NodeOf(overlay.place, overlay.magic, overlay.slot) : std::string{};
+				if (node.empty() || !HasTexture(overlay.textures.front().path)) {
+					continue;
+				}
+				const auto put = [&](Key a_key, std::uint8_t a_index, Put a_value) { overrides->AddOnNode(a_actor, female, node.c_str(), a_key, a_index, a_value); };
+				for (const auto& texture : overlay.textures) {
+					if (texture.index == 0 || HasTexture(texture.path)) {
+						put(kTexture, texture.index, Put{ texture.path });
+					}
+				}
+				if (overlay.has & ModLooks::Overlay::kGlow) {
+					put(kGlow, ANY, Put{ overlay.glow });
+				}
+				if (overlay.has & ModLooks::Overlay::kGlowStrength) {
+					put(kGlowStrength, ANY, Put{ overlay.glowStrength });
+				}
+				if (overlay.has & ModLooks::Overlay::kGloss) {
+					put(kGloss, ANY, Put{ overlay.gloss });
+				}
+				if (overlay.has & ModLooks::Overlay::kSpecular) {
+					put(kSpecular, ANY, Put{ overlay.specular });
+				}
+				if (overlay.has & ModLooks::Overlay::kTint) {
+					put(kTint, ANY, Put{ overlay.tint });
+				}
+				if (overlay.has & ModLooks::Overlay::kAlpha) {
+					put(kAlpha, ANY, Put{ overlay.alpha });
+				}
+				++on;
+			}
+			if (on > 0) {
+				overlays->Add(a_actor, true);  // built with what was put above, now and with every body it puts on
+				overrides->ApplyNodes(a_actor, false);  // on those already there
+			}
+			return on;
+		}
+
+		// All of a stand-in's, back from RaceMenu.
+		void TakeBack(RE::Actor* a_actor, const Given& a_given)
+		{
+			if (a_given.sliders) {
+				body->ClearAll(a_actor);
+			}
+			if (a_given.overlays) {
+				overrides->RemoveNodes(a_actor);
+				overlays->Erase(a_actor, true);
+			}
+		}
+
 		void Give(RE::Actor* a_actor, const std::vector<ModLooks::Slider>& a_sliders)
 		{
 			body->ClearAll(a_actor);
@@ -115,13 +312,23 @@ namespace RaceMenu
 			logs::info("RaceMenu: not here; friends' body sliders are not shown");
 			return;
 		}
-		const auto found = ask.interfaces->Find(BODY_NAME);
-		const auto version = found ? found->Version() : 0;
-		if (version == BODY_VERSION) {
-			body = static_cast<Body*>(found);
+		answered.clear();
+		const auto find = [&]<class T>(T*& a_into, const char* a_name, std::uint32_t a_known) {
+			const auto found = ask.interfaces->Find(a_name);
+			const auto version = found ? found->Version() : 0;
+			if (version == a_known) {
+				a_into = static_cast<T*>(found);
+			}
+			answered += std::format("{}{}:{}{}", answered.empty() ? "" : ",", a_name, version, a_into ? "" : "(not used)");
+		};
+		find(body, BODY_NAME, BODY_VERSION);
+		find(overlays, OVERLAY_NAME, OVERLAY_VERSION);
+		find(overrides, OVERRIDE_NAME, OVERRIDE_VERSION);
+		if (!overlays || !overrides) {
+			overlays = nullptr;
+			overrides = nullptr;
 		}
-		answered = std::format("body={}{}", version, body ? "" : "(not used)");
-		logs::info("RaceMenu: here; its body sliders' interface is version {}{}", version, body ? "" : ", one this mod does not know: not used");
+		logs::info("RaceMenu: here, its interfaces {} (a version this mod does not know is not used)", answered);
 	}
 
 	std::optional<std::vector<ModLooks::Slider>> ReadSliders(RE::Actor* a_actor)
@@ -138,7 +345,9 @@ namespace RaceMenu
 			return false;
 		}
 		Give(a_actor, a_sliders);
-		given[a_actor->GetFormID()] = { a_actor->GetHandle(), a_sliders };
+		auto& mine = given[a_actor->GetFormID()];
+		mine.actor = a_actor->GetHandle();
+		mine.sliders = a_sliders;
 		++shown;
 		if (a_actor->Is3DLoaded()) {
 			body->Rebuild(a_actor, false);
@@ -149,23 +358,105 @@ namespace RaceMenu
 	bool SlidersHold(RE::Actor* a_actor)
 	{
 		const auto it = a_actor ? given.find(a_actor->GetFormID()) : given.end();
-		if (!body || saving || it == given.end()) {
+		if (!body || saving || it == given.end() || !it->second.sliders) {
 			return true;
 		}
 		std::size_t left = 0;
-		return ModLooks::SameBody(ModLooks::Sendable(Read(a_actor), left), it->second.sliders);
+		return ModLooks::SameBody(ModLooks::Sendable(Read(a_actor), left), *it->second.sliders);
+	}
+
+	std::optional<std::vector<ModLooks::Overlay>> ReadOverlays(RE::Actor* a_actor, std::size_t& a_left)
+	{
+		a_left = 0;
+		if (!overlays || !a_actor) {
+			return std::nullopt;
+		}
+		const bool                     female = Female(a_actor);
+		std::vector<ModLooks::Overlay> read;
+		for (std::uint8_t place = 0; place < ModLooks::OVERLAY_PLACES; ++place) {
+			for (const bool magic : { false, true }) {
+				const auto count = (std::min)(overlays->Count(magic ? 1 : 0, place), 256u);
+				for (std::uint32_t slot = 0; slot < count; ++slot) {
+					const auto node = NodeOf(place, magic, slot);
+					const auto get = [&](Key a_key, std::uint8_t a_index) {
+						Got got;
+						if (!overrides->GetOnNode(a_actor, female, node.c_str(), a_key, a_index, got)) {
+							got = {};
+						}
+						return got;
+					};
+					const auto picture = node.empty() ? std::string{} : FaceRules::TexturePath(get(kTexture, 0).text);
+					if (picture.empty() || picture.ends_with(EMPTY_PICTURE)) {
+						continue;
+					}
+					ModLooks::Overlay overlay{ .place = place, .slot = static_cast<std::uint8_t>(slot), .magic = magic };
+					const auto        colour = [&](Key a_key, std::uint32_t& a_into, std::uint8_t a_bit) {
+						if (const auto got = get(a_key, ANY); got.number) {
+							a_into = static_cast<std::uint32_t>(*got.number);
+							overlay.has |= a_bit;
+						}
+					};
+					const auto number = [&](Key a_key, float& a_into, std::uint8_t a_bit, float a_most) {
+						if (const auto got = get(a_key, ANY); got.real && std::isfinite(*got.real)) {
+							a_into = std::clamp(*got.real, 0.0f, a_most);
+							overlay.has |= a_bit;
+						}
+					};
+					number(kAlpha, overlay.alpha, ModLooks::Overlay::kAlpha, 1.0f);
+					if ((overlay.has & ModLooks::Overlay::kAlpha) && overlay.alpha == 0.0f) {
+						continue;  // not to be seen
+					}
+					colour(kGlow, overlay.glow, ModLooks::Overlay::kGlow);
+					colour(kTint, overlay.tint, ModLooks::Overlay::kTint);
+					number(kGlowStrength, overlay.glowStrength, ModLooks::Overlay::kGlowStrength, ModLooks::MAX_OVERLAY_VALUE);
+					number(kGloss, overlay.gloss, ModLooks::Overlay::kGloss, ModLooks::MAX_OVERLAY_VALUE);
+					number(kSpecular, overlay.specular, ModLooks::Overlay::kSpecular, ModLooks::MAX_OVERLAY_VALUE);
+					overlay.textures.push_back({ 0, picture });
+					for (std::uint8_t index = 1; index < ModLooks::OVERLAY_TEXTURES; ++index) {
+						if (auto path = FaceRules::TexturePath(get(kTexture, index).text); Protocol::TexturePathOk(path)) {
+							overlay.textures.push_back({ index, std::move(path) });
+						}
+					}
+					if (ModLooks::OverlayOk(overlay)) {
+						read.push_back(std::move(overlay));
+					} else {
+						++a_left;
+					}
+				}
+			}
+		}
+		std::ranges::sort(read, {}, ModLooks::PlaceOf);
+		return read;
+	}
+
+	std::optional<std::size_t> ShowOverlays(RE::Actor* a_actor, const std::vector<ModLooks::Overlay>& a_overlays)
+	{
+		if (!overlays || !a_actor || a_actor->IsPlayerRef()) {
+			return std::nullopt;
+		}
+		auto&      mine = given[a_actor->GetFormID()];
+		const bool had = mine.overlays && !mine.overlays->empty();
+		const auto on = Give(a_actor, a_overlays);
+		if (on == 0 && had) {
+			overlays->Erase(a_actor, true);
+		}
+		mine.actor = a_actor->GetHandle();
+		mine.overlays = a_overlays;
+		return on;
 	}
 
 	void Forget(RE::Actor* a_actor)
 	{
-		if (a_actor && given.erase(a_actor->GetFormID()) != 0 && body) {
-			body->ClearAll(a_actor);
+		const auto it = a_actor ? given.find(a_actor->GetFormID()) : given.end();
+		if (it != given.end()) {
+			TakeBack(a_actor, it->second);
+			given.erase(it);
 		}
 	}
 
 	void BeforeSave()
 	{
-		if (!body || given.empty()) {
+		if (given.empty()) {
 			return;
 		}
 		std::size_t left = 0;
@@ -174,13 +465,17 @@ namespace RaceMenu
 			if (!actor || actor->GetFormID() != a_given.first) {
 				return true;
 			}
-			body->ClearAll(actor.get());  // what RaceMenu holds, not the body as it is drawn
-			left += Read(actor.get()).size();
+			TakeBack(actor.get(), a_given.second);
+			left += body ? Read(actor.get()).size() : 0;
+			std::size_t unsendable = 0;
+			if (const auto still = ReadOverlays(actor.get(), unsendable)) {
+				left += still->size() + unsendable;
+			}
 			++heldBack;
 			return false;
 		});
 		saving = true;
-		logs::info("RaceMenu: {} stand-ins' looks taken back for the save ({} sliders left with it)", given.size(), left);
+		logs::info("RaceMenu: {} stand-ins' looks taken back for the save ({} left with it)", given.size(), left);
 	}
 
 	void AfterSave()
@@ -190,7 +485,12 @@ namespace RaceMenu
 		}
 		for (const auto& [id, had] : given) {
 			if (const auto actor = had.actor.get(); actor && actor->GetFormID() == id) {
-				Give(actor.get(), had.sliders);  // its body is still drawn with them: not built again
+				if (had.sliders) {
+					Give(actor.get(), *had.sliders);  // its body is still drawn with them: not built again
+				}
+				if (had.overlays) {
+					(void)Give(actor.get(), *had.overlays);
+				}
 			}
 		}
 	}
@@ -213,6 +513,14 @@ namespace RaceMenu
 						break;
 					}
 					out += std::format(" {}={:.3f}", slider.name, slider.value);
+				}
+			}
+			std::size_t left = 0;
+			if (const auto read = ReadOverlays(a_actor, left)) {
+				out += std::format(" overlays={}+{}", read->size(), left);
+				for (std::size_t i = 0; i < read->size() && i < 8; ++i) {
+					const auto& overlay = (*read)[i];
+					out += std::format(" {}:{}={}", overlay.place, overlay.slot, overlay.textures.front().path);
 				}
 			}
 		};

@@ -29,6 +29,14 @@ namespace RaceMenu
 	// Whether a stand-in still has the sliders it was given (true for one given none): another mod may set its own.
 	[[nodiscard]] bool SlidersHold(RE::Actor* a_actor);
 
+	// The pictures laid over the skin that are drawn (a picture of its own, not see-through). a_left: how many of those can't
+	// go (a texture's path no other game could use, a value out of range). None without the interfaces.
+	[[nodiscard]] std::optional<std::vector<ModLooks::Overlay>> ReadOverlays(RE::Actor* a_actor, std::size_t& a_left);
+
+	// Lays a friend's over their stand-in's skin, in place of any it had. One this game has no texture for, or no slot (its own
+	// RaceMenu settings say how many each place has), is left out. How many went on; none without the interfaces.
+	std::optional<std::size_t> ShowOverlays(RE::Actor* a_actor, const std::vector<ModLooks::Overlay>& a_overlays);
+
 	// Before a stand-in goes: RaceMenu keeps nothing of it.
 	void Forget(RE::Actor* a_actor);
 

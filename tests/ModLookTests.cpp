@@ -1,11 +1,17 @@
-#include "pch.h"
+#include "Test.h"
 
 #include "FormTranslate.h"
 #include "ModLooks.h"
 #include "ServerFixture.h"
-#include "Test.h"
 
+#include <algorithm>
+#include <format>
 #include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 // What looks mods add to a character (common/ModLooks.h): the runs of bytes, their parts, and the server that keeps them.
 
@@ -123,6 +129,98 @@ TEST("mod looks: sliders that do not hold are refused whole")
 	Protocol::Writer w;
 	w.U16(static_cast<std::uint16_t>(ModLooks::MAX_SLIDERS + 1));
 	CHECK(!ModLooks::Valid(Kind::kSliders, w.Data()));
+}
+
+namespace
+{
+	ModLooks::Overlay Tattoo(std::uint8_t a_place = 0, std::uint8_t a_slot = 0)
+	{
+		using O = ModLooks::Overlay;
+		return { .place = a_place, .slot = a_slot, .has = O::kTint | O::kAlpha, .tint = 0xFF112233, .alpha = 0.5f, .textures = { { 0, "actors\\ours\\mark.dds" } } };
+	}
+}
+
+TEST("mod looks: overlays read back as written, all that was set of them and nothing else")
+{
+	auto full = Tattoo(1, 255);
+	full.magic = true;
+	full.has = ModLooks::Overlay::kAll;
+	full.glow = 0x00FF8000;
+	full.glowStrength = 2.5f;
+	full.gloss = 30.0f;
+	full.specular = 1.5f;
+	full.textures = { { 0, "a.dds" }, { 1, "a_n.dds" }, { 8, "a_b.dds" } };
+	const std::vector<ModLooks::Overlay> all{ Tattoo(0, 0), Tattoo(0, 5), full, Tattoo(3, 2) };
+	CHECK(ModLooks::DecodeOverlays(ModLooks::EncodeOverlays(all)) == all);
+	CHECK(ModLooks::DecodeOverlays(ModLooks::EncodeOverlays({})) == std::vector<ModLooks::Overlay>{});
+	CHECK(ModLooks::Valid(Kind::kOverlays, ModLooks::EncodeOverlays(all)));
+	CHECK(!ModLooks::Valid(Kind::kSliders, ModLooks::EncodeOverlays(all)));
+
+	// Every slot of every place, each with every texture at the longest path: still within the kind's size.
+	std::vector<ModLooks::Overlay> most;
+	for (std::size_t i = 0; i < ModLooks::MAX_OVERLAYS; ++i) {
+		auto overlay = full;
+		overlay.place = static_cast<std::uint8_t>(i >> 9);
+		overlay.magic = (i & 0x100) != 0;
+		overlay.slot = static_cast<std::uint8_t>(i & 0xFF);
+		overlay.textures.clear();
+		for (std::uint8_t index = 0; index < ModLooks::OVERLAY_TEXTURES; ++index) {
+			overlay.textures.push_back({ index, std::string(Protocol::MAX_TEXTURE_PATH - 4, 'x') + ".dds" });
+		}
+		most.push_back(std::move(overlay));
+	}
+	const auto bytes = ModLooks::EncodeOverlays(most);
+	CHECK(bytes.size() == ModLooks::MaxSize(Kind::kOverlays));
+	CHECK(ModLooks::Valid(Kind::kOverlays, bytes));
+}
+
+TEST("mod looks: overlays that do not hold are refused whole")
+{
+	const auto refused = [](std::vector<ModLooks::Overlay> a_overlays) { return !ModLooks::DecodeOverlays(ModLooks::EncodeOverlays(a_overlays)); };
+	const auto with = [](auto a_change) {
+		auto overlay = Tattoo();
+		a_change(overlay);
+		return std::vector{ overlay };
+	};
+	CHECK(!refused({ Tattoo() }));
+	CHECK(refused({ Tattoo(0, 1), Tattoo(0, 0) }));  // out of order
+	CHECK(refused({ Tattoo(), Tattoo() }));          // twice in one place
+	CHECK(refused({ Tattoo(ModLooks::OVERLAY_PLACES) }));
+	CHECK(refused(with([](auto& o) { o.textures.clear(); })));
+	CHECK(refused(with([](auto& o) { o.textures = { { 1, "a.dds" } }; })));                    // no picture itself
+	CHECK(refused(with([](auto& o) { o.textures = { { 0, "a.dds" }, { 9, "b.dds" } }; })));    // past a texture set
+	CHECK(refused(with([](auto& o) { o.textures = { { 0, "a.dds" }, { 0, "b.dds" } }; })));
+	CHECK(refused(with([](auto& o) { o.textures.front().path = "..\\..\\a.dds"; })));
+	CHECK(refused(with([](auto& o) { o.textures.front().path = "c:\\a.dds"; })));
+	CHECK(refused(with([](auto& o) { o.textures.front().path = "a.exe"; })));
+	CHECK(refused(with([](auto& o) { o.alpha = 1.5f; })));
+	CHECK(refused(with([](auto& o) { o.alpha = -0.5f; })));
+	CHECK(refused(with([](auto& o) { o.alpha = std::numeric_limits<float>::quiet_NaN(); })));
+	CHECK(refused(with([](auto& o) { o.has |= ModLooks::Overlay::kGlowStrength; o.glowStrength = std::numeric_limits<float>::infinity(); })));
+	CHECK(refused(with([](auto& o) { o.has = 0x40; })));  // a thing this version does not know
+
+	auto bytes = ModLooks::EncodeOverlays({ Tattoo() });
+	bytes.push_back(0);
+	CHECK(!ModLooks::Valid(Kind::kOverlays, bytes));
+	bytes.resize(bytes.size() - 3);
+	CHECK(!ModLooks::Valid(Kind::kOverlays, bytes));
+}
+
+TEST("mod looks: the body goes before the pictures on it, whoever's they are")
+{
+	const auto       big = std::make_shared<const ModLooks::Bytes>(ModLooks::Bytes(3 * Protocol::MAX_MOD_LOOK_PART));
+	const auto       small = std::make_shared<const ModLooks::Bytes>(ModLooks::EncodeSliders(Body(1)));
+	ModLooks::Outbox out;
+	out.Put(4, Kind::kOverlays, big);
+	REQUIRE(out.Next());
+	out.Put(5, Kind::kSliders, small);
+	const auto first = out.Next();
+	REQUIRE(first);
+	CHECK(first->kind == Kind::kSliders);
+	const auto second = out.Next();
+	REQUIRE(second);
+	CHECK(second->kind == Kind::kOverlays);
+	CHECK(second->index == 1);  // goes on where it was
 }
 
 TEST("mod looks protocol: a part reads back as written, as message 111, and carries no forms")

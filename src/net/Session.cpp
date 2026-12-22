@@ -108,6 +108,7 @@ namespace Session
 		TokenBucket                                            modLooksPace{ 2.0, 32.0 };
 		std::uint64_t                                          modLooksSent = 0;
 		std::size_t                                            modLooksLeft = 0;
+		std::size_t                                            overlaysLeft = 0;
 		std::unordered_map<std::uint32_t, Clock::time_point> beats;  // heartbeat token -> when it went
 		std::uint32_t                     beatToken = 0;
 		float                             rttMs = -1.0f;
@@ -158,6 +159,13 @@ namespace Session
 					logs::info("Session: {} of our body sliders can't be sent (a name or a value out of range)", left);
 				}
 				put(Protocol::ModLookKind::kSliders, ModLooks::EncodeSliders(sliders));
+			}
+			std::size_t left = 0;
+			if (const auto read = RaceMenu::ReadOverlays(RE::PlayerCharacter::GetSingleton(), left)) {
+				if (left != std::exchange(overlaysLeft, left) && left > 0) {
+					logs::info("Session: {} pictures on our skin can't be sent (a texture's path no other game could use)", left);
+				}
+				put(Protocol::ModLookKind::kOverlays, ModLooks::EncodeOverlays(*read));
 			}
 		}
 

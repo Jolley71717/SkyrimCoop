@@ -109,6 +109,145 @@ namespace ModLooks
 		return sliders;
 	}
 
+	// ---- overlays -------------------------------------------------------------------
+
+	// One picture laid over the skin (a tattoo, paint, a scar): where, and what it is drawn with. Only what was set of it
+	// is there; what was not is left as the friend's game has it.
+	struct Overlay
+	{
+		enum Has : std::uint8_t
+		{
+			kGlow = 1 << 0,
+			kGlowStrength = 1 << 1,
+			kGloss = 1 << 2,
+			kSpecular = 1 << 3,
+			kTint = 1 << 4,
+			kAlpha = 1 << 5,
+			kAll = (1 << 6) - 1,
+		};
+		// One of its textures: 0 the picture itself, then the others a skin has (its normals, its glow...).
+		struct Texture
+		{
+			std::uint8_t index = 0;
+			std::string  path;  // Protocol::TexturePathOk
+			bool operator==(const Texture&) const = default;
+		};
+
+		std::uint8_t         place = 0;  // 0 body, 1 hands, 2 feet, 3 face
+		std::uint8_t         slot = 0;   // which of the place's
+		bool                 magic = false;  // of the place's own row for magic's looks
+		std::uint8_t         has = 0;
+		std::uint32_t        glow = 0;  // a colour, as the game packs it
+		float                glowStrength = 0.0f;
+		float                gloss = 0.0f;
+		float                specular = 0.0f;
+		std::uint32_t        tint = 0;
+		float                alpha = 0.0f;  // 0 to 1
+		std::vector<Texture> textures;     // by index, the picture itself always among them
+
+		bool operator==(const Overlay&) const = default;
+	};
+
+	inline constexpr std::uint8_t OVERLAY_PLACES = 4;
+	inline constexpr std::size_t  OVERLAY_TEXTURES = 9;  // a skin's texture set
+	inline constexpr std::size_t  MAX_OVERLAYS = std::size_t{ OVERLAY_PLACES } * 2 * 256;  // every slot a place can have
+	inline constexpr float        MAX_OVERLAY_VALUE = 100000.0f;  // a shader's number: any a person sets, nothing endless
+
+	[[nodiscard]] inline bool OverlayOk(const Overlay& a_overlay)
+	{
+		const auto number = [](float a_value) { return std::isfinite(a_value) && a_value >= 0.0f && a_value <= MAX_OVERLAY_VALUE; };
+		if (a_overlay.place >= OVERLAY_PLACES || (a_overlay.has & ~Overlay::kAll) != 0 || !number(a_overlay.glowStrength) || !number(a_overlay.gloss) || !number(a_overlay.specular) ||
+			!number(a_overlay.alpha) || a_overlay.alpha > 1.0f || a_overlay.textures.empty() || a_overlay.textures.size() > OVERLAY_TEXTURES || a_overlay.textures.front().index != 0) {
+			return false;
+		}
+		for (std::size_t i = 0; i < a_overlay.textures.size(); ++i) {
+			const auto& texture = a_overlay.textures[i];
+			if (texture.index >= OVERLAY_TEXTURES || (i > 0 && texture.index <= a_overlay.textures[i - 1].index) || !Protocol::TexturePathOk(texture.path)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// Where an overlay is, as one number: no two of a character's are in one place.
+	[[nodiscard]] constexpr std::uint32_t PlaceOf(const Overlay& a_overlay)
+	{
+		return (static_cast<std::uint32_t>(a_overlay.place) << 9) | (a_overlay.magic ? 1u << 8 : 0u) | a_overlay.slot;
+	}
+
+	// a_overlays each OverlayOk, by PlaceOf.
+	[[nodiscard]] inline Bytes EncodeOverlays(const std::vector<Overlay>& a_overlays)
+	{
+		Protocol::Writer w;
+		w.U16(static_cast<std::uint16_t>(a_overlays.size()));
+		for (const auto& overlay : a_overlays) {
+			w.U8(static_cast<std::uint8_t>(overlay.place | (overlay.magic ? 0x80 : 0)));
+			w.U8(overlay.slot);
+			w.U8(overlay.has);
+			if (overlay.has & Overlay::kGlow) {
+				w.U32(overlay.glow);
+			}
+			if (overlay.has & Overlay::kGlowStrength) {
+				w.F32(overlay.glowStrength);
+			}
+			if (overlay.has & Overlay::kGloss) {
+				w.F32(overlay.gloss);
+			}
+			if (overlay.has & Overlay::kSpecular) {
+				w.F32(overlay.specular);
+			}
+			if (overlay.has & Overlay::kTint) {
+				w.U32(overlay.tint);
+			}
+			if (overlay.has & Overlay::kAlpha) {
+				w.F32(overlay.alpha);
+			}
+			w.U8(static_cast<std::uint8_t>(overlay.textures.size()));
+			for (const auto& texture : overlay.textures) {
+				w.U8(texture.index);
+				w.Str(texture.path, Protocol::MAX_TEXTURE_PATH);
+			}
+		}
+		return w.Data();
+	}
+
+	[[nodiscard]] inline std::optional<std::vector<Overlay>> DecodeOverlays(std::span<const std::uint8_t> a_bytes)
+	{
+		Protocol::Reader r{ a_bytes };
+		const auto       count = r.U16();
+		if (!r.Ok() || count > MAX_OVERLAYS) {
+			return std::nullopt;
+		}
+		std::vector<Overlay> overlays;
+		for (std::size_t i = 0; i < count; ++i) {
+			Overlay    overlay;
+			const auto place = r.U8();
+			overlay.place = place & 0x7F;
+			overlay.magic = (place & 0x80) != 0;
+			overlay.slot = r.U8();
+			overlay.has = r.U8();
+			overlay.glow = overlay.has & Overlay::kGlow ? r.U32() : 0;
+			overlay.glowStrength = overlay.has & Overlay::kGlowStrength ? r.F32() : 0.0f;
+			overlay.gloss = overlay.has & Overlay::kGloss ? r.F32() : 0.0f;
+			overlay.specular = overlay.has & Overlay::kSpecular ? r.F32() : 0.0f;
+			overlay.tint = overlay.has & Overlay::kTint ? r.U32() : 0;
+			overlay.alpha = overlay.has & Overlay::kAlpha ? r.F32() : 0.0f;
+			const auto textures = r.U8();
+			for (std::size_t t = 0; t < textures && r.Ok(); ++t) {
+				const auto index = r.U8();
+				overlay.textures.push_back({ index, r.Str(Protocol::MAX_TEXTURE_PATH) });
+			}
+			if (!r.Ok() || !OverlayOk(overlay) || (!overlays.empty() && PlaceOf(overlay) <= PlaceOf(overlays.back()))) {
+				return std::nullopt;
+			}
+			overlays.push_back(std::move(overlay));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return overlays;
+	}
+
 	// ---- any kind -------------------------------------------------------------------
 
 	// The most bytes a kind's run may hold (0: no such kind).
@@ -117,10 +256,12 @@ namespace ModLooks
 		switch (a_kind) {
 		case Kind::kSliders:
 			return 2 + MAX_SLIDERS * (1 + MAX_SLIDER_NAME + 4);
+		case Kind::kOverlays:
+			return 2 + MAX_OVERLAYS * (3 + 6 * 4 + 1 + OVERLAY_TEXTURES * (2 + Protocol::MAX_TEXTURE_PATH));
 		}
 		return 0;
 	}
-	static_assert(MaxSize(Kind::kSliders) <= Protocol::MAX_MOD_LOOK_PART * std::size_t{ 0xFFFF });
+	static_assert((std::max)(MaxSize(Kind::kSliders), MaxSize(Kind::kOverlays)) <= Protocol::MAX_MOD_LOOK_PART * std::size_t{ 0xFFFF });
 
 	// Whether a run of bytes from another player reads whole as its kind.
 	[[nodiscard]] inline bool Valid(Kind a_kind, std::span<const std::uint8_t> a_bytes)
@@ -128,6 +269,8 @@ namespace ModLooks
 		switch (a_kind) {
 		case Kind::kSliders:
 			return DecodeSliders(a_bytes).has_value();
+		case Kind::kOverlays:
+			return DecodeOverlays(a_bytes).has_value();
 		}
 		return false;
 	}

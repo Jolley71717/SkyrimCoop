@@ -192,7 +192,8 @@ namespace Protocol
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
 	// 49: a face carries the paints a face editor laid on from textures of its own (PlayerFace::paints). What looks mods
-	//    add beyond the face goes in a message of its own, in parts (kModLook, common/ModLooks.h): the body's sliders.
+	//    add beyond the face goes in a message of its own, in parts (kModLook, common/ModLooks.h): the body's sliders, the pictures
+	//    laid over its skin.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -5409,9 +5410,10 @@ namespace Protocol
 	// The kinds, in the order they are sent: small and seen at once first.
 	enum class ModLookKind : std::uint8_t
 	{
-		kSliders = 0,  // the body's sliders
+		kSliders = 0,   // the body's sliders
+		kOverlays = 1,  // pictures laid over the skin (tattoos, paint)
 	};
-	inline constexpr std::uint8_t MOD_LOOK_KINDS = 1;
+	inline constexpr std::uint8_t MOD_LOOK_KINDS = 2;
 
 	// One part's most bytes: small, so that what else a game says goes between them.
 	inline constexpr std::size_t MAX_MOD_LOOK_PART = 4096;
