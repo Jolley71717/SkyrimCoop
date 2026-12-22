@@ -1,4 +1,4 @@
-# places.sh: where each cell the rig and the fast lanes put a player in is, in the game's data (Skyrim.esm), sourced by env.sh and
+# places.sh: where each cell the rig and the fast lanes put a player in is, in the game's data (Skyrim.esm; a Creation's cell in Update.esm), sourced by env.sh and
 # read by tools/fastlane/proof.ps1 (one row a line). `coc` answers "ran"
 # whatever it is given: RiftenExterior01, which is no cell, left the player standing where they were and the step went on.
 # So a coc counts only once the player is read there (is_at). A cell without a row here is refused by name: add its row.
@@ -36,6 +36,7 @@ Irkngthand04 000466CB - -
 Avanchnzel03 0004C6DD - -
 HobsFallCave01 0001525F - -
 Valthume02 000336FB - -
+ccKRTSSE001QPInterior03 01002FD4 - -
 '
 place_row() { awk -v n="$1" 'NF == 4 && tolower($1) == tolower(n) { print $2, $3, $4; exit }' <<<"$PLACES"; }
 # is_at <cell> <where reply>: 0 when that player is there: in that interior, or outside in its worldspace on the cell or one next

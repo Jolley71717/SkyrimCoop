@@ -165,6 +165,7 @@ namespace
 	void NewWorld(std::string_view a_how)
 	{
 		logs::info("Load: a new game started ({})", a_how);
+		Session::WorldGone("a new game");
 		PathTo::ForgetWorld("a new game");  // the player let go before the old world goes
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
@@ -204,7 +205,9 @@ namespace
 		if (!inWorld) {
 			const auto ui = RE::UI::GetSingleton();
 			if (everInWorld && !loadingSave && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
-				mainMenuSince = true;
+				if (!std::exchange(mainMenuSince, true)) {
+					Session::WorldGone("back at the main menu");
+				}
 			}
 			return;
 		}
@@ -375,6 +378,9 @@ namespace
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				const bool died = player && player->Is3DLoaded() && player->IsDead();
 				logs::info("Load: about to load \"{}\"{}", MessageText(a_msg), died ? " (our player is dead)" : "");
+				if (!died) {
+					Session::WorldGone("another save is loaded");
+				}
 			}
 			PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
 			Riding::ForgetWorld();
@@ -545,7 +551,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 247 bytes today: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14, TextureRelease's branch 14; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 280 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14, TextureRelease's branch 14; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(512);
