@@ -1,6 +1,75 @@
 # What fastlane.ps1 and soak.ps1 share (dot-sourced by each): a child process whose output goes to a log file and which ends
 # with this PowerShell, reading a log while it is written, and the game's dev channel.
 
+# The line between the game and the lane's server, for a lane that cuts it (`line down`, `line up`): the game joins at this
+# one's port, and what it and the server send goes through here, or nowhere while it is down. Neither side is told, as when a
+# cable is pulled. Each address that sends gets a socket of its own to the server, so a new connection is a new one there.
+if (-not ('FastLaneLine' -as [type])) {
+	Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Net;
+using System.Net.Sockets;
+using System.Threading;
+
+public class FastLaneLine
+{
+	readonly Socket front;
+	readonly IPEndPoint server;
+	readonly Dictionary<string, Socket> ways = new Dictionary<string, Socket>();
+	volatile bool down, closed;
+	int passed, lost;
+	public int Port { get { return ((IPEndPoint)front.LocalEndPoint).Port; } }
+	public bool Down { get { return down; } set { down = value; } }
+	public int Passed { get { return passed; } }
+	public int Lost { get { return lost; } }
+
+	public FastLaneLine(int serverPort)
+	{
+		server = new IPEndPoint(IPAddress.Loopback, serverPort);
+		front = Make();
+		Run(() => Pump(front, null));
+	}
+
+	static Socket Make()
+	{
+		var s = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+		s.IOControl(-1744830452, new byte[] { 0, 0, 0, 0 }, null);  // SIO_UDP_CONNRESET off: a closed port at the other end is silence
+		s.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+		return s;
+	}
+
+	static void Run(ThreadStart what) { var t = new Thread(what); t.IsBackground = true; t.Start(); }
+
+	// back: the game's address the server's answers on this socket go to; null for the game's side
+	void Pump(Socket from, EndPoint back)
+	{
+		var data = new byte[65536];
+		while (!closed) {
+			try {
+				EndPoint who = new IPEndPoint(IPAddress.Any, 0);
+				var n = from.ReceiveFrom(data, ref who);
+				if (down) { Interlocked.Increment(ref lost); continue; }
+				Interlocked.Increment(ref passed);
+				if (back != null) { front.SendTo(data, n, SocketFlags.None, back); continue; }
+				Socket way;
+				if (!ways.TryGetValue(who.ToString(), out way)) {
+					way = Make();
+					ways[who.ToString()] = way;
+					var game = who;
+					var mine = way;
+					Run(() => Pump(mine, game));
+				}
+				way.SendTo(data, n, SocketFlags.None, server);
+			} catch (ObjectDisposedException) { return; } catch (SocketException) { if (closed) { return; } }
+		}
+	}
+
+	public void Close() { closed = true; front.Close(); foreach (var w in new List<Socket>(ways.Values)) { w.Close(); } }
+}
+'@
+}
+
 # A process with no window, its output going to a log file as it comes, in a job that kills it when this PowerShell ends
 # (even killed before the finally below runs). As tools/botsoak.ps1's.
 if (-not ('FastLaneChild' -as [type])) {
