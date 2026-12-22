@@ -44,6 +44,9 @@ namespace Riding
 	// Whether this game is getting a_actor onto its mount now (RideRules::Seat::Boarding): the update hooks leave it to the
 	// engine as a seated one, not placed at its friend's saddle height (any thread).
 	[[nodiscard]] bool Boarding(const RE::Actor* a_actor);
+	// Whether the engine has yet to get a_actor into its saddle: boarding, or on its mount with the climb still on. Its
+	// weapon is away for so long (RideRules::ShowsDrawn; any thread).
+	[[nodiscard]] bool GettingOn(const RE::Actor* a_actor);
 	// Developer channel `ride`: ours (on a mount or not, the mount's key and actor, the rides said), then each rider
 	// another game says rides: on or not, the mount's key and the actor that shows it here, the rider's actor, what the
 	// engine says (on that mount, on another, getting on or off), seated, the rounds tried and how, given up, its distance

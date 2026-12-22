@@ -1885,8 +1885,9 @@ namespace RemotePlayers
 				Compare(a_this, playerId, Gait::MayCorrect(doing));
 			}
 			// A draw or a sheathe its graph turned away is asked again, as the game's own update would, with its friend's
-			// wish (FinishDraw).
-			if (sample && RemotePlayers::FinishDraw(a_this, (sample->state.flags & Protocol::kWeaponDrawn) != 0)) {
+			// wish (FinishDraw); away while it gets on a horse.
+			const bool drawn = sample && RideRules::ShowsDrawn((sample->state.flags & Protocol::kWeaponDrawn) != 0, Riding::GettingOn(a_this));
+			if (sample && RemotePlayers::FinishDraw(a_this, drawn)) {
 				std::scoped_lock l{ lock };
 				if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
 					++player->second.drawsFinished;
@@ -1895,7 +1896,7 @@ namespace RemotePlayers
 			if (sample) {
 				RemotePlayers::TraceState(a_this);
 				std::scoped_lock held{ drawnLock };
-				if ((sample->state.flags & Protocol::kWeaponDrawn) != 0) {
+				if (drawn) {
 					drawnIds.insert(a_this->GetFormID());
 				} else {
 					drawnIds.erase(a_this->GetFormID());
@@ -2690,7 +2691,7 @@ namespace RemotePlayers
 			if (!weapon) {
 				return;
 			}
-			const bool wanted = (a_state.flags & Protocol::kWeaponDrawn) != 0;
+			const bool wanted = RideRules::ShowsDrawn((a_state.flags & Protocol::kWeaponDrawn) != 0, Riding::GettingOn(a_actor));
 			const bool ready = a_remote.dressed && a_remote.checked && a_actor->Is3DLoaded();
 			// An equip whose hands' models stay pending holds every draw back (StandInRules::EquipNudge): finished the
 			// game's own way.

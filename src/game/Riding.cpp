@@ -67,6 +67,7 @@ namespace Riding
 		std::mutex                     seatLock;
 		std::unordered_set<RE::FormID> seated;
 		std::unordered_set<RE::FormID> boarding;  // getting on (RideRules::Seat::Boarding): left to the engine too
+		std::unordered_set<RE::FormID> climbing;  // on its mount for the engine, and the climb still on (GettingOn)
 
 		struct Counts
 		{
@@ -90,7 +91,7 @@ namespace Riding
 			return a_rider.player != 0 ? std::format("player={}", a_rider.player) : std::format("npc={}", KeyText(a_rider.npc));
 		}
 
-		void SetSeated(RE::FormID a_id, bool a_seated, bool a_boarding = false)
+		void SetSeated(RE::FormID a_id, bool a_seated, bool a_boarding = false, bool a_climbing = false)
 		{
 			std::scoped_lock l{ seatLock };
 			if (a_seated) {
@@ -102,6 +103,11 @@ namespace Riding
 				boarding.insert(a_id);
 			} else {
 				boarding.erase(a_id);
+			}
+			if (a_seated && a_climbing) {
+				climbing.insert(a_id);
+			} else {
+				climbing.erase(a_id);
 			}
 		}
 
@@ -413,7 +419,7 @@ namespace Riding
 				break;
 			}
 			const bool nowSeated = a_wanted.seat.Seated();
-			SetSeated(rider->GetFormID(), nowSeated, a_wanted.seat.Boarding());
+			SetSeated(rider->GetFormID(), nowSeated, a_wanted.seat.Boarding(), GettingOnOrOff(rider.get()));
 			a_wanted.gap = -1.0f;
 			if (mount) {
 				const auto mountAt = mount->GetPosition();
@@ -760,6 +766,7 @@ namespace Riding
 			std::scoped_lock l{ seatLock };
 			seated.clear();
 			boarding.clear();
+			climbing.clear();
 		}
 		active = false;
 		ourId = 0;
@@ -779,6 +786,7 @@ namespace Riding
 		std::scoped_lock l{ seatLock };
 		seated.clear();
 		boarding.clear();
+		climbing.clear();
 	}
 
 	bool Release(RE::Actor* a_actor, RideRules::Leave& a_leave)
@@ -874,6 +882,16 @@ namespace Riding
 		}
 		std::scoped_lock l{ seatLock };
 		return !boarding.empty() && boarding.contains(a_actor->GetFormID());
+	}
+
+	bool GettingOn(const RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return false;
+		}
+		std::scoped_lock l{ seatLock };
+		const auto id = a_actor->GetFormID();
+		return (!boarding.empty() && boarding.contains(id)) || (!climbing.empty() && climbing.contains(id));
 	}
 
 	std::string Command(std::string_view a_args)

@@ -90,6 +90,14 @@ namespace RideRules
 		return "?";
 	}
 
+	// Whether a rider shows its weapon, spells or fists out: as its player or runner has them, but away while the engine gets
+	// it on. The mount package's own step (+704C70, ID 39637, its procedure 0x16; SE +6707F0, ID 38638) puts no rider on a
+	// horse whose weapon state is kDrawn or past it: it calls DrawWeaponMagicHands(false) and waits for the weapon to be away.
+	// A player may draw in the saddle, so a stand-in made while its friend rides so (one who joins, loads or comes near) had
+	// its sword out before it got on; the engine's sheathe was turned away for it (StandInRules::HoldsOffSheathe), and it
+	// stood by the horse until its rounds were given up (seen on 0.3.0 and 0.3.1: three rounds, never on). Out again once it sits.
+	[[nodiscard]] constexpr bool ShowsDrawn(bool a_drawn, bool a_gettingOn) { return a_drawn && !a_gettingOn; }
+
 	// One rider's seat: what to do each tick to have it where its player or runner says it is.
 	//
 	// Boarding: wanted on a mount here, not on it yet, and a round of tries under way or the engine getting it on or off.
