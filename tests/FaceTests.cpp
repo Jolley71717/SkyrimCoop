@@ -428,15 +428,50 @@ TEST("face rules: a face goes on a stand-in only when it is for that preset's ra
 	CHECK(FaceRules::FitName(Fit::kCount) == "?");
 }
 
-TEST("face rules: the tint layers that show are drawn on a face, in their order, as many as the engine lays on at once")
+TEST("face rules: the tint layers that show are drawn on a face, in their order, as many as the engine has room for")
 {
+	using Layers = std::vector<FaceRules::PaintLayer>;
+	constexpr std::uint8_t PAINT = 7;
 	CHECK(FaceRules::PaintedLayers({}).empty());
-	const std::vector<std::uint8_t> none{ 0, 0, 0 };
-	CHECK(FaceRules::PaintedLayers(none).empty());
-	const std::vector<std::uint8_t> some{ 0, 100, 0, 1, 60 };
-	CHECK(FaceRules::PaintedLayers(some) == std::vector<std::size_t>({ 1, 3, 4 }));
-	const std::vector<std::uint8_t> many(40, 50);
-	CHECK(FaceRules::PaintedLayers(many).size() == FaceRules::MAX_PAINT_LAYERS);
+	CHECK(FaceRules::PaintedLayers(Layers(3)).empty());
+	CHECK(FaceRules::PaintedLayers(Layers{ { 0, 0 }, { 100, 6 }, { 0, PAINT }, { 1, PAINT }, { 60, 14 } }) == std::vector<std::size_t>({ 1, 3, 4 }));
+	// Forty that show: the topmost sixteen, or the skin tone and the topmost fifteen, wherever the skin tone lies.
+	Layers     many(40, { 50, PAINT });
+	const auto top = FaceRules::PaintedLayers(many);
+	CHECK(top.size() == FaceRules::MAX_PAINT_LAYERS);
+	CHECK(top.front() == 24u && top.back() == 39u);
+	many[3].type = FaceRules::TINT_SKIN_TONE;
+	const auto toned = FaceRules::PaintedLayers(many);
+	CHECK(toned.size() == FaceRules::MAX_PAINT_LAYERS);
+	CHECK(toned[0] == 3u && toned[1] == 25u && toned.back() == 39u);
+	many[3].value = 0;  // a skin tone that is not laid on keeps no place
+	CHECK(FaceRules::PaintedLayers(many).front() == 24u);
+	CHECK(FaceRules::PaintedLayers(Layers(16, { 50, PAINT })).size() == 16u);
+}
+
+TEST("face rules: of seventy tint layers the worn paint is sent, though it is the last")
+{
+	std::vector<Protocol::FaceTint> tints;
+	for (std::uint16_t i = 0; i < 70; ++i) {
+		tints.push_back({ .index = i, .path = 1000u + i, .color = 0xFF000000u + i, .value = 0, .type = 0 });
+	}
+	tints[2].value = 100;  // the skin tone
+	tints[69].value = 80;  // the paint
+	CHECK(FaceRules::DrawnFirst(tints) == 0u);
+	REQUIRE(tints.size() == Protocol::MAX_FACE_TINTS);
+	CHECK(tints[0].index == 2 && tints[1].index == 69);  // in the order they are laid on
+	CHECK(tints[2].index == 0 && tints[3].index == 1 && tints[4].index == 3);
+	auto face = FaceOf();
+	face.tints = tints;
+	const auto back = Protocol::DecodePlayerFace(Protocol::Encode(face));
+	REQUIRE(back.has_value());
+	CHECK(std::ranges::any_of(back->tints, [](const Protocol::FaceTint& a_tint) { return a_tint.index == 69 && a_tint.value == 80; }));
+	// More that show than a message holds: said, the lowest kept.
+	std::vector<Protocol::FaceTint> all(70, { .index = 0, .path = 1, .color = 0, .value = 50, .type = 0 });
+	CHECK(FaceRules::DrawnFirst(all) == 6u);
+	CHECK(all.size() == Protocol::MAX_FACE_TINTS);
+	std::vector<Protocol::FaceTint> none;
+	CHECK(FaceRules::DrawnFirst(none) == 0u && none.empty());
 }
 
 TEST("face rules: a face's fingerprint is the same for the same face, and another for any change")

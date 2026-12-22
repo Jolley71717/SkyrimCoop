@@ -23,14 +23,18 @@ wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own
 wait 6
 dev faces picture
 expect reply '^same=1 .*saved=2' -- the friend's face shows the picture ours shows (both textures, read back)
+dev faces
+expect reply 'headHook=1 .* painted=1 ' -- drawn by the game's own head building, not the one colour
 
 step another
 need game
+dev faces rebuild first -- the next stand-in's 3D is built again on the first frame its head is there
 dev faces distinct undo -- set-up
 dev faces distinct 2 -- set-up: another tint
 expect reply '^distinct set=2 .*tintColors=[^ ]*:'
 wait until bot:bea 'mirrors player' 20 -- the friend changes with us
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed .*face own' 20 -- placed again with it
+wait until game 'Face: player [0-9]+.s stand-in [0-9A-F]{8} asked for its 3D again' 15 -- built again while its face may still wait to be drawn
 wait 6
 dev faces picture
 expect reply '^same=1 .*saved=2' -- the new picture, on both

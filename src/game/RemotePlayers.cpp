@@ -2415,6 +2415,7 @@ namespace RemotePlayers
 			a_remote.drawFix.Reset();
 			a_remote.equipNudge.Reset();
 			a_remote.placedAt = Clock::now();
+			a_remote.tintAt = {};  // a new head is looked at as soon as it is there
 			++a_remote.placed;
 			{
 				std::scoped_lock l{ lock };
@@ -2432,10 +2433,21 @@ namespace RemotePlayers
 		// A stand-in's face tint, once its head is built and every TINT_EVERY after (its 3D may be built again): the
 		// friend's skin tone on a copy that shows their face, the neutral grey on its preset's own face (FaceRules::
 		// FaceTintColor). The engine gives a head built at run time no tint of its own (the dark face).
-		constexpr auto TINT_EVERY = 1s;
+		// A head the game drew from the friend's own layers as it built it (FaceHook.h) is left as it is.
+		constexpr auto                   TINT_EVERY = 1s;
+		std::optional<Clock::time_point> rebuildAsked;  // dev faces rebuild first: when it was asked for
 		void TintStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
 		{
-			if (a_now < a_remote.tintAt || !a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
+			if (!a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
+				return;
+			}
+			if (rebuildAsked && a_remote.placedAt > *rebuildAsked) {
+				rebuildAsked.reset();
+				logs::info("Face: player {}'s stand-in {:08X} asked for its 3D again on the first frame its head is there (dev faces rebuild first)", a_id, a_remote.standInId);
+				Face::Rebuild(a_actor);
+				return;
+			}
+			if (a_now < a_remote.tintAt) {
 				return;
 			}
 			a_remote.tintAt = a_now + TINT_EVERY;
@@ -2445,7 +2457,7 @@ namespace RemotePlayers
 			a_remote.tintsSet += tinted.set;
 			if (tinted.set > 0) {
 				logs::info("Face: player {}'s stand-in {:08X} given its face tint {:08X} ({}; {} of {} face material(s), which had {})", a_id, a_remote.standInId, a_remote.tintColor,
-					tinted.painted ? "their paint and make-up, drawn" : onCopy ? "their skin tone" : "the neutral grey", tinted.set, tinted.materials, tinted.was);
+					onCopy ? "their skin tone" : "the neutral grey", tinted.set, tinted.materials, tinted.was);
 				a_remote.tintSaid = true;
 			} else if (!tinted.made && !a_remote.tintSaid) {
 				logs::warn("Face: no face tint texture of colour {:08X} for player {}'s stand-in {:08X}; its face is drawn as the engine left it", a_remote.tintColor, a_id, a_remote.standInId);
@@ -3756,6 +3768,20 @@ namespace RemotePlayers
 			}
 		}
 		return out;
+	}
+
+	std::string RebuildFace(bool a_first)
+	{
+		if (a_first) {
+			rebuildAsked = Clock::now();
+			return "asked: the next stand-in placed has its 3D built again on the first frame its head is there";
+		}
+		std::size_t asked = 0;
+		for (const auto& [id, actor] : StandIns()) {
+			Face::Rebuild(actor.get());
+			++asked;
+		}
+		return std::format("rebuilt={}", asked);
 	}
 
 	std::string Strays()

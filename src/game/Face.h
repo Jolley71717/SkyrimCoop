@@ -86,11 +86,11 @@ namespace Face
 		std::size_t set = 0;
 		std::string was;
 		bool        made = false;
-		bool        painted = false;  // the texture given is the face's own tint layers drawn (war paint, make-up)
-		bool        ours = false;     // TintShown: one of the materials is our own player's face's too
+		bool        painted = false;  // the game drew the face's own tint layers (FaceHook.h): left as it is, none of ours set
+		bool        ours = false;     // one of the materials is our own player's face's too: never given ours
 	};
-	// a_copy: the copy it stands on with its friend's face (nullptr: its preset's own). Its tint layers are drawn into one
-	// texture by the engine, a frame or more after they are asked for; until then the face has a_color.
+	// a_copy: the copy it stands on with its friend's face (nullptr: its preset's own). One colour is what a face without
+	// layers of its own gets, and every friend's where the game's head building could not be hooked.
 	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy);
 	// What it shows, changing nothing: set counts the materials with the texture they should have, was names another's.
 	[[nodiscard]] Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy);
