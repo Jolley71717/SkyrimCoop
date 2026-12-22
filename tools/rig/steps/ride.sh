@@ -496,10 +496,10 @@ ride_npc_way() {
 step_ride() {
 	local w
 	for w in host vm; do still $w; done
-	ride_way vm host
-	ride_way host vm
-	ride_npc_way vm host
-	ride_npc_way host vm
+	leg ride_way vm host
+	leg ride_way host vm
+	leg -p vm host ride_npc_way vm host
+	leg -p host vm ride_npc_way host vm
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------

@@ -234,7 +234,7 @@ dm_hold() {
 		act_press "$1" "button x 100"
 		wait_until "$ACTIONS_WAIT" act_own_drawn "$1" && return 0
 	done
-	rig_fault input "$3: the $1's press" "X left its hands down, twice ($(dc "$1" where | grep -o 'flags=[^ ]*'); downed: $(down_phase "$(dc "$1" downed)"))"
+	rig_fault input "$3: the $1's press" "X left its hands down, twice ($(dc "$1" where | grep -o 'flags=[^ ]*'); downed: $(down_phase "$(dc "$1" downed)"); $(held_by "$1"))"
 	return 1
 }
 # _dm_aimed <who>: its camera is on what it looks at, both ways (`lookat`: off= and pitchOff= within DAMAGE_AIM_OFF)
@@ -864,8 +864,8 @@ step_damage() {
 		if [ "$(field counting "$s")" != 1 ]; then fail "damage: the $w counts losses (its hooks)" "$(cut -c1-120 <<<"$s")"; return; fi
 		pass "damage: the $w counts losses (its hooks)" ""
 	done
-	damage_way host vm
-	damage_way vm host
+	leg -p host vm damage_way host vm
+	leg -p vm host damage_way vm host
 	section "damage: hits and losses, both games"
 	for w in host vm; do
 		s=$(dc $w npcs); expect_none_of "$w: no hit on a copy lost (never answered)" "$(field hitsLost "$s")" "$(field hitsSent "$s")" "hits on copies sent"

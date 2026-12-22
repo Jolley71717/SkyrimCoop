@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <format>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -19,6 +20,8 @@ namespace EngineDelete
 			RE::ObjectRefHandle handle;  // the one the collector lists it under
 			Kind                kind = Kind::kActor;
 		};
+		// The tick runs on the game's job threads, and a save or a load comes on the main thread: both under this lock.
+		std::mutex          lock;
 		std::vector<Given>  waiting;
 		DeleteRules::Counts counts;
 
@@ -52,11 +55,14 @@ namespace EngineDelete
 		{
 			const auto id = a_ref->GetFormID();
 			RE::GarbageCollector::GetSingleton()->Add(a_ref, true);  // +64DAB0; SE +5AA050
-			++counts.given[Index(a_kind)];
 			// Add made it a new handle as it listed it. With none it was not listed, and asking for one would make one,
 			// which holds the reference: it goes when the last pointer to it does.
-			if (a_ref->IsHandleValid()) {
-				waiting.push_back({ .handle = a_ref->GetHandle(), .kind = a_kind });
+			const bool listed = a_ref->IsHandleValid();
+			const auto handle = listed ? a_ref->GetHandle() : RE::ObjectRefHandle{};
+			std::scoped_lock l{ lock };
+			++counts.given[Index(a_kind)];
+			if (listed) {
+				waiting.push_back({ .handle = handle, .kind = a_kind });
 			} else {
 				logs::warn("Delete: {:08X} was given to the game's collector and not listed", id);
 			}
@@ -100,6 +106,7 @@ namespace EngineDelete
 
 	void Tick()
 	{
+		std::scoped_lock l{ lock };
 		std::erase_if(waiting, [](const Given& a_given) {
 			if (a_given.handle.get()) {
 				return false;
@@ -111,19 +118,26 @@ namespace EngineDelete
 
 	void Forget()
 	{
+		std::scoped_lock l{ lock };
 		waiting.clear();
 	}
 
 	std::size_t Waiting(Kind a_kind)
 	{
+		std::scoped_lock l{ lock };
 		return static_cast<std::size_t>(std::ranges::count(waiting, a_kind, &Given::kind));
 	}
 
 	std::string Describe()
 	{
 		std::string out;
+		DeleteRules::Counts said;
+		{
+			std::scoped_lock l{ lock };
+			said = counts;
+		}
 		for (const auto& [kind, name] : { std::pair{ Kind::kActor, "actors" }, std::pair{ Kind::kItem, "items" }, std::pair{ Kind::kMarker, "markers" } }) {
-			out += std::format("{}{}: given={} freed={} waiting={}", out.empty() ? "" : " | ", name, counts.given[Index(kind)], counts.freed[Index(kind)], Waiting(kind));
+			out += std::format("{}{}: given={} freed={} waiting={}", out.empty() ? "" : " | ", name, said.given[Index(kind)], said.freed[Index(kind)], Waiting(kind));
 		}
 		return out;
 	}

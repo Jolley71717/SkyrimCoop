@@ -362,6 +362,109 @@ TEST("use: an item lent to our player is taken back past what they hold of their
 	CHECK(UseRules::Loans::Back(of(0x20, 2), 4) == 0);  // never one of their own
 }
 
+TEST("use: what our player moves by hand during a loan is their own first, and what is lent leaves no copy behind")
+{
+	const auto t0 = Clock::now();
+	const auto after = t0 + UseRules::LEND_FOR;
+	const auto takenBack = [&](UseRules::Loans& a_loans, std::int64_t a_held) {  // of all loans due, one after another
+		std::int32_t n = 0;
+		for (const auto& loan : a_loans.Due(after)) {
+			n += UseRules::Loans::Back(loan, a_held - n);
+		}
+		return n;
+	};
+	{
+		// One of their own, one lent; the player puts one in a chest: theirs, told, and the lent one goes back.
+		UseRules::Loans loans;
+		loans.LentToUs({ GOLDEN_CLAW, 1 }, 1, t0);
+		const auto put = loans.Left(GOLDEN_CLAW, 1, true);
+		CHECK(put.own == 1);
+		CHECK(put.lent == 0);
+		CHECK(loans.Lends(UseRules::OUR_PLAYER, GOLDEN_CLAW));
+		CHECK(takenBack(loans, 1) == 1);
+	}
+	{
+		// Both of them: one told, one lent, and nothing left to take back.
+		UseRules::Loans loans;
+		loans.LentToUs({ GOLDEN_CLAW, 1 }, 1, t0);
+		const auto put = loans.Left(GOLDEN_CLAW, 2, true);
+		CHECK(put.own == 1);
+		CHECK(put.lent == 1);
+		CHECK(takenBack(loans, 0) == 0);
+	}
+	{
+		// Two loans of a base our player holds three of: all six go by hand, their own three first.
+		UseRules::Loans loans;
+		loans.LentToUs({ 0x20, 1 }, 3, t0);
+		loans.LentToUs({ 0x20, 2 }, 4, t0 + seconds(1));
+		const auto first = loans.Left(0x20, 2, true);
+		CHECK(first.own == 2);
+		CHECK(first.lent == 0);
+		const auto then = loans.Left(0x20, 2, true);
+		CHECK(then.own == 1);
+		CHECK(then.lent == 1);
+		CHECK(loans.Due(t0 + seconds(1)).empty());
+		CHECK(loans.Left(0x20, 1, true).lent == 1);
+		CHECK(loans.Left(0x20, 1, true).lent == 1);
+		CHECK(!loans.Lends(UseRules::OUR_PLAYER, 0x20));
+	}
+	{
+		// A script takes the lent one, whatever our player holds; past those, their own, which is told.
+		UseRules::Loans loans;
+		loans.LentToUs({ GOLDEN_CLAW, 1 }, 2, t0);
+		const auto script = loans.Left(GOLDEN_CLAW, 2, false);
+		CHECK(script.lent == 1);
+		CHECK(script.own == 1);
+		CHECK(takenBack(loans, 1) == 0);
+	}
+	{
+		// None of a loan's: all their own.
+		UseRules::Loans loans;
+		const auto put = loans.Left(GOLDEN_CLAW, 3, true);
+		CHECK(put.own == 3);
+		CHECK(put.lent == 0);
+	}
+	{
+		// A lent one put in a chest and taken out again before the chest was cleared of it: on loan again, and due.
+		UseRules::Loans loans;
+		loans.LentToUs({ GOLDEN_CLAW, 1 }, 0, t0);
+		CHECK(loans.Left(GOLDEN_CLAW, 1, true).lent == 1);
+		loans.Again(GOLDEN_CLAW, 1, t0);
+		CHECK(loans.Lends(UseRules::OUR_PLAYER, GOLDEN_CLAW));
+		CHECK(takenBack(loans, 1) == 1);
+	}
+}
+
+TEST("use: lent items our player put in a holder by hand wait there for its menu to shut, and may be taken out again")
+{
+	UseRules::HandPuts puts;
+	constexpr std::uint32_t CHEST = 0x1A66B;
+	puts.Add(CHEST, GOLDEN_CLAW, 1);
+	puts.Add(CHEST, GOLDEN_CLAW, 1);
+	puts.Add(0x601C3, 0x20, 2);
+	const std::vector<std::uint32_t> holders{ CHEST, 0x601C3 };
+	CHECK(puts.Holders() == holders);
+	CHECK(puts.BackOut(CHEST, 0x20, 1) == 0);
+	CHECK(puts.BackOut(CHEST, GOLDEN_CLAW, 1) == 1);
+	const auto shut = puts.Due([](std::uint32_t a_holder) { return a_holder == CHEST; });  // that one's menu still shows
+	REQUIRE(shut.size() == 1);
+	CHECK(shut[0].holder == 0x601C3);
+	CHECK(shut[0].count == 2);
+	CHECK(puts.BackOut(CHEST, GOLDEN_CLAW, 5) == 1);
+	CHECK(puts.Due([](std::uint32_t) { return false; }).empty());
+
+	// A save while the menu still shows the chest: all of them come out first, so none is in it.
+	puts.Add(CHEST, GOLDEN_CLAW, 1);
+	puts.Add(0x601C3, 0x20, 1);
+	CHECK(puts.Due([](std::uint32_t) { return true; }).empty());
+	const auto saved = puts.All();
+	REQUIRE(saved.size() == 2);
+	CHECK(saved[0].holder == CHEST);
+	CHECK(saved[1].count == 1);
+	CHECK(puts.Holders().empty());
+	CHECK(puts.BackOut(CHEST, GOLDEN_CLAW, 1) == 0);
+}
+
 TEST("use: lent items are taken back after LEND_FOR, all at once before a save, the oldest early past MAX_LOANS")
 {
 	UseRules::Loans loans;

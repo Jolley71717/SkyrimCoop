@@ -371,10 +371,10 @@ stagger_block_way() {
 
 # stagger_ways <mover> <watcher>: every leg one way
 stagger_ways() {
-	stagger_copy_way "$1" "$2"
-	stagger_run_way "$1" "$2"
-	stagger_player_way "$1" "$2"
-	stagger_block_way "$1" "$2"
+	leg -p "$2" "$1" stagger_copy_way "$1" "$2"
+	leg -p "$1" "$2" stagger_run_way "$1" "$2"
+	leg -p "$1" "$2" stagger_player_way "$1" "$2"
+	leg -p "$1" "$2" stagger_block_way "$1" "$2"
 }
 
 step_stagger() {
