@@ -1,0 +1,98 @@
+# A player who goes into the pit of the Creation "A Dying Wish" (ccKRTSSE001) by its way out, which a friend's play has
+# unlocked, can walk out of it again. The last of the way out is an invisible wall before the door, which the quest takes
+# away at its own stage 80 only; this player comes in at stage 85 and never has 80. About three minutes.
+#   tools\fastlane\fastlane.ps1 pitout
+# Load a save in which the quest never ran (a new character will do), and load it again afterwards. It writes and
+# loads a save of its own, SkyrimCoopLanePit, and no other.
+# Going in is by `use`; going out is played: the virtual pad walks, the crosshair must be on the lever and the door, and
+# its button a uses them. The last step is the lane's own check: with the wall taken away by hand the same walk, aim and
+# button must get out, so a red in the step before is the wall and not the aim.
+title who goes into the pit by its way out gets out again
+
+step enter
+need game
+set P 'quest ccKRTSSE001_QuestPower' 'id=([0-9A-F]{5})'
+dev quest ccKRTSSE001_QuestPower
+expect reply 'enabled=0 .*current=0 ' -- it never ran here
+bot friend --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '1:claim ${P}852;1:claim ${P}85C;1:claim ${P}853;1:claim ${P}82B;1:claim ${P}83F;3:died ${P}852;3:died ${P}85C;3:died ${P}853;3:died ${P}82B;3:died ${P}83F' --seconds 260 -- a friend who has done it, and is elsewhere now
+wait until bot:friend 'do died ${P}83F' 20
+dev console coc FalkreathWatchtowerExterior -- set-up: outside the way out
+wait 6
+expect engine 14 3d == 1 60
+dev console 01002FE4.unlock -- set-up: the friend's play unlocked it
+wait 2
+dev use 020153C0
+wait 8
+dev where
+expect reply 'cell=01002FD4 ' -- in by the outer door
+expect engine 14 3d == 1 60
+dev use ${P}94D
+wait 8
+dev where
+expect reply 'cell=01002FD5 ' -- and into the pit by the inner
+expect engine 14 3d == 1 60
+wait 8
+dev quest ccKRTSSE001_QuestPower
+expect reply ' enabled=1 .*current=85 ' -- past stage 80, which never ran here
+expect reply ' done=(?![0-9,]*\b80\b)' -- so its wall was never taken away by the quest
+
+step out
+need game
+dev pad stick l 0 0 100 -- plugs the virtual pad in
+wait 3
+set E864 'ref ${P}864' 'ref=([0-9A-F]{8})'
+aim $E864 10 -- the lever of the gate
+press $E864 pad button a 100
+wait 5
+dev ref ${P}892
+expect reply ' open=1 ' -- the gate is open
+dev walkto 1120 8290 0.5 24 8 -- to the door
+wait 9
+dev describe 14
+dev ref ${P}839 -- the wall
+set E816 'ref ${P}816' 'ref=([0-9A-F]{8})'
+aim $E816 8 -- the door out
+press $E816 pad button a 100
+wait 8
+dev where
+expect reply 'cell=01002FD4 ' -- out of the pit
+
+step saved
+need game
+dev console save SkyrimCoopLanePit -- set-up: a save of its own, no other
+wait until game 'Save: saving .SkyrimCoopLanePit' 10
+wait 8
+dev console load SkyrimCoopLanePit
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+dev where
+expect reply 'cell=01002FD4 ' -- where our player saved
+dev ref ${P}94D
+expect reply ' loaded=1 '
+dev quest ccKRTSSE001_QuestPower
+expect reply ' enabled=1 .*current=85 ' -- the quest as it was
+dev use ${P}94D
+wait 8
+dev where
+expect reply 'cell=01002FD5 '
+dev ref ${P}839
+expect reply ' enabled=0 ' -- the wall is away in the save too
+dev use ${P}816
+wait 8
+
+step control
+need game
+dev use ${P}94D
+wait 8
+dev where
+expect reply 'cell=01002FD5 ' -- in the pit again
+dev console ${P}839.disable -- by hand: the wall gone
+wait 2
+dev walkto 1120 8290 0.5 24 8
+wait 9
+set E816 'ref ${P}816' 'ref=([0-9A-F]{8})'
+aim $E816 8 -- the same aim
+press $E816 pad button a 100
+wait 8
+dev where
+expect reply 'cell=01002FD4 ' -- gets out
