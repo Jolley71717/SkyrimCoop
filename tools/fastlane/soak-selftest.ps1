@@ -41,7 +41,7 @@ public class FakeSoakGame
 	readonly HashSet<string> stuck = new HashSet<string>();
 	Process bot;
 	string us = "0", hour = "8.000", sky = "", place = "3C";
-	int talks, uses; bool talkOpen;  // the inn's one NPC, and our player's talk with it
+	int talks, uses, looks, slip; bool talkOpen;  // the inn's one NPC, and our player's talk with it
 	int saveCount, joins;
 	double nextLeak;
 	bool planted;
@@ -118,29 +118,37 @@ public class FakeSoakGame
 		if (plant == "lost") { planted = true; Log("W", "the renderer's device: removed, reason 887A0005"); Thread.Sleep(3600000); }
 	}
 
+	bool inSession;
 	void Heard(string line)
 	{
 		if (line == null) return;
 		lock (here) {
+			// The bot says the session's sky when it is another than the one it said last, also over a leave: so it is kept here
+			// as our game comes back, when the server says the same sky again.
 			var m = Regex.Match(line, "^sky of player \\d+ world \\w+ weather (\\w+)");
 			if (m.Success) { sky = m.Groups[1].Value; return; }
 			m = Regex.Match(line, "^welcomed as player (\\d+)");
-			if (m.Success) { us = m.Groups[1].Value; here.Clear(); sky = ""; Log("I", "Session: in the session as player " + us); }
+			if (m.Success) { us = m.Groups[1].Value; here.Clear(); Log("I", "Session: in the session as player " + us); }
 			m = Regex.Match(line, "^player (\\d+) is here");
 			if (m.Success) { here.Add(m.Groups[1].Value); joins++; Log("I", "Players: player " + m.Groups[1].Value + " joined"); }
 			m = Regex.Match(line, "^player (\\d+) left");
+			if (m.Success) elders.Remove(m.Groups[1].Value);
 			if (m.Success && here.Remove(m.Groups[1].Value) && plant == "leftover" && joins > 6 && stuck.Count == 0) { stuck.Add(m.Groups[1].Value); }
 		}
 	}
 
+	// The same player comes back later, so its connection is only shut: the bot stays and joins again under its own id.
 	void Leave()
 	{
-		if (bot != null) { try { bot.StandardInput.WriteLine("quit"); if (!bot.WaitForExit(3000)) bot.Kill(); } catch { } bot = null; }
-		lock (here) { here.Clear(); us = "0"; }
+		if (bot != null) bot.StandardInput.WriteLine("leave");
+		inSession = false;
+		lock (here) { elders.Clear(); elders.UnionWith(here); here.Clear(); us = "0"; }
 	}
 
-	// The longest in keeps the clock (the lowest player id): a friend, once our game has left and come back.
-	bool WeKeepTheClock() { lock (here) { foreach (var id in here) { if (int.Parse(id) < int.Parse(us)) return false; } } return true; }
+	// The longest in keeps the clock: a friend who was here when our game left, once it is back (under its old id, as the
+	// server gives it out: so the lowest id says nothing), until that friend leaves.
+	readonly HashSet<string> elders = new HashSet<string>();
+	bool WeKeepTheClock() { lock (here) return elders.Count == 0; }
 
 	string Weather()
 	{
@@ -182,18 +190,24 @@ public class FakeSoakGame
 			return "talks=" + talks + " menu=" + (talkOpen ? 1 : 0);
 		case "use":  // a busy NPC: refused twice, then not; a deaf one: always
 			uses++;
+			// as the game does with an NPC on the way into a seat: taken, and nothing comes of it
+			if ((plant == "sitting" && looks < 4) || plant == "restless") return "used";
+			if (plant == "slips" && uses == 1) { slip = 1; return "used"; }
+			if (plant == "silent" && uses == 1) return "used";
 			if (plant == "never" || (plant == "busy" && uses < 3)) return "error: the game refused it";
 			talks++; talkOpen = true; return "used";
 		case "pad": talkOpen = false; return "ok";
 		case "log": return w[1] == "path" ? logPath : "flushed";
 		case "session":
-			if (w.Length == 1 || w[1] == "status") return "role=" + (bot == null ? "none" : "friend") + " connection=" + (bot == null ? "down" : "up") + " welcomed=" + (us == "0" ? 0 : 1) + " player=" + us;
+			if (w.Length == 1 || w[1] == "status") return "role=" + (inSession ? "friend" : "none") + " connection=" + (inSession ? "up" : "down") + " welcomed=" + (us == "0" ? 0 : 1) + " player=" + us;
 			if (w[1] == "leave") {
 				Leave();
-				if (plant == "endcrash" && joins > 0) Environment.Exit(3);
+				if (plant == "endcrash" && joins > 0) { bot.Kill(); Environment.Exit(3); }
 				if (plant == "endred" && joins > 0) Log("E", "Players: a planted error at the end");
 				return "left role=none";
 			}
+			inSession = true;
+			if (bot != null) { bot.StandardInput.WriteLine("rejoin"); Log("I", "Session: said hello (3 plugins, load order 1234ABCD)"); return "joining role=friend connection=connecting"; }
 			var info = new ProcessStartInfo(botExe, "--server " + w[2] + " --name fakegame --content-hash 1234ABCD --live 1 --seconds 100000 --cell 0 --worldspace 3C --x 1000 --y 2000 --z -50");
 			info.UseShellExecute = false; info.CreateNoWindow = true; info.RedirectStandardInput = true; info.RedirectStandardOutput = true;
 			bot = Process.Start(info);
@@ -213,10 +227,12 @@ public class FakeSoakGame
 		case "ride": return "ours on=0 mount=none | rides sent=0";
 		case "ground": return "path=1000,2200,-50;1200,2400,-50 points=2";
 		case "describe":
-			if (c == "describe 0001347A") return "what=ref found=1 id=0001347A 3d=1 combat=0 target=none life=0 fade=0 scene=000F2D3C commandedBy=none paralyzed=0 talking=0 sit=3";
+			if (c == "describe 0001347A") looks++;
+			var sit = plant == "restless" || (plant == "sitting" && looks < 4) || slip-- > 0 ? 2 : 3;
+			if (c == "describe 0001347A") return "what=ref found=1 id=0001347A 3d=1 combat=0 target=none life=0 fade=0 scene=000F2D3C commandedBy=none paralyzed=0 talking=0 sit=" + sit;
 			return isHere ? "what=standin found=1 id=FF000801 3d=1" : "what=standin found=0";
 		case "clock":
-			if (w.Length == 3) return "weather=0010A7A8 kind=" + w[2] + " of=4";
+			if (w.Length == 3) return "weather=" + (w[2] == "rain" ? "0010A7A8" : w[2] == "cloudy" ? "0010A7A7" : w[2] == "clear" ? "0010A7A6" : "0010A7A5") + " kind=" + w[2] + " of=4";
 			var weather = Weather();
 			if (!WeKeepTheClock()) return "ready=1 hour=" + KeepersHour() + " weather=" + weather + " owner=0 asked=00000000";
 			return "ready=1 hour=" + hour + " weather=" + weather + " asked=" + (weather == "0010A230" ? "00000000" : weather);
@@ -270,11 +286,18 @@ Set-ThingFromLog 'ff000b47' 'game [2] a copy FF000B47 of the wolf'
 Check 'an id a later line of the log gives to a new thing is judged as that one' ((Test-SameThing 'describe FF000B47' 'what=ref id=FF000B47 handle=00200B47 3d=1') -like 'what=ref*3d=1')
 Check 'and that one is guarded in its turn' ((Test-SameThing 'describe FF000B47' 'what=ref id=FF000B47 handle=00300B47') -like 'error: FF000B47 is another thing now*')
 
-Check 'the clock is ours while we are longest in' ((Get-ClockKeeper 1 @(4, 2, 9)) -eq 1)
-Check 'after we left and came back the friend longest in keeps it' ((Get-ClockKeeper 12 @(9, 10, 11)) -eq 9)
-Check 'alone it is ours' ((Get-ClockKeeper 12 @()) -eq 12)
-Check 'a clock nobody is named for is nobody''s' ((Get-ClockKeeper 12 @(9, 10) -1) -eq 9)
-Check 'another real game that is heard keeps it' ((Get-ClockKeeper 12 @(9, 10) 3) -eq 3)
+# the server's own lines, as it wrote them in a soak
+$came = { param([int[]]$ids) ($ids | ForEach-Object { "server: player $_ joined from udp 127.0.0.1:54865 (2 in the session)" }) -join "`r`n" }
+$went = "`r`nserver: player 1 left (disconnected)`r`nserver: the 21 NPC(s) player 1 ran are nobody's now`r`n"
+$word = "`r`nserver: player 1 does not keep the session's clock (player 9 does): its clock is not passed on"
+Check 'an NPC is on the way into a seat or out of it, or at rest' (-not (@('1', '2', '4', '5', '6', '8') | Where-Object { -not (Test-SeatMoving $_) }) -and -not (@('0', '3', '7', '', 'none') | Where-Object { Test-SeatMoving $_ }))
+Check 'three weather changes seen, both ways, are enough' (-not (Test-WeatherSeen 2 1) -and -not (Test-WeatherSeen 1 2))
+Check 'two are not, nor three with one side alone keeping the clock' ((Test-WeatherSeen 1 1) -and (Test-WeatherSeen 3 0) -and (Test-WeatherSeen 0 3))
+Check 'the clock is ours while we are longest in' ((Get-ClockKeeper (& $came 1, 9, 10)) -eq 1)
+Check 'our game back under its old id is the last one in: the friend longest in keeps it' ((Get-ClockKeeper ((& $came 1, 9, 10) + $went + (& $came 1))) -eq 9)
+Check 'and ours again once the friends who stayed have left' ((Get-ClockKeeper ((& $came 1, 9) + $went + (& $came 1, 12) + $word + "`r`nserver: player 9 left (disconnected)")) -eq 1)
+Check 'the server''s own word on it holds' ((Get-ClockKeeper ((& $came 1, 8, 9) + $word)) -eq 9)
+Check 'with nobody in it is nobody''s' ((Get-ClockKeeper ((& $came 1) + $went)) -eq 0 -and (Get-ClockKeeper '') -eq 0)
 $born = '[04:39:54.668] [50348] [I] NPCs: FF000ECC is dead in the session (player 0''s kill) and lives here again (it rose here after it died): killed'
 Check 'a new NPC of ours killed for an old one''s death is named' ((Get-RebornKills $born).Count -eq 1)
 Check 'an NPC of the load order killed as it loaded is right, not named' ((Get-RebornKills ($born -replace 'FF000ECC', '00013485')).Count -eq 0 -and (Get-RebornKills '[04:39:54.668] [50348] [I] NPCs: FF000ECC (player 1''s spawn) died here (killer: player 0)').Count -eq 0)
@@ -371,9 +394,13 @@ if (-not $Quick) {
 		Test-Run 'the server gone: the run ends' 'none' 1 'rejoin' 1 @('FAIL  the server ended') 1 'server'
 		Test-Run 'a bot gone by itself: the run ends' 'none' 1 'rejoin' 1 @('FAIL  a friend.s bot ended by itself') 1 'bot'
 		Test-Run 'friends that do nothing: every action missed' 'none' 1.2 'rejoin,burst,crash,session' 1 @('rejoin was tried \d+ times and never', 'burst was tried \d+ times and never', 'crash was tried \d+ times and never', 'session was tried \d+ times and never') 4 'deaf'
-		Test-Run 'the clock kept by a friend after our game left and came back: PASS' 'none' 1.2 'session,weather' 0 @('soak: PASS', 'keeps the clock \(player \d+, longest in\)', "seen: it is \d+ o.clock, as there") 6
-		Test-Run 'a busy NPC is asked again: PASS, each refusal said with its state' 'busy' 0.8 'talk' 0 @('soak: PASS', 'refused our player.s use of the NPC 2 times first', 'refused: talk .*try 1: 0001347A combat=0 .*fade=0 scene=000F2D3C') 1
-		Test-Run 'an NPC that never talks: FAIL' 'never' 0.8 'talk' 1 @('talk did not take effect', 'refused: talk .*try 3') 1
+		Test-Run 'the clock kept by a friend after our game left and came back: PASS' 'none' 1.2 'session,weather' 0 @('soak: PASS', 'weather changes seen: \d+ while our game kept the clock, ([3-9]|[1-9]\d+) while a friend did; 0 skipped', 'keeps the clock \(player \d+, longest in\)', "seen: it is \d+ o.clock, as there") 6
+		Test-Run 'a busy NPC is asked again: PASS, each refusal said with its state' 'busy' 0.8 'talk' 0 @('soak: PASS', 'refused or passed over our player.s use of the NPC 2 times first', 'not taken: talk .*try 1: 0001347A combat=0 .*fade=0 scene=000F2D3C') 1
+		Test-Run 'an NPC that never talks: FAIL' 'never' 0.8 'talk' 1 @('talk did not take effect', 'not taken: talk .*try 3') 1
+		Test-Run 'an NPC sitting down is waited for: PASS, said with its state' 'sitting' 0.8 'talk' 0 @('soak: PASS', 'waited for: combat=0 .*sit=2', 'talks with it after, once it was at rest') 1
+		Test-Run 'an NPC that began to sit as it was used is asked again: PASS' 'slips' 0.8 'talk' 0 @('soak: PASS', 'passed over our player.s use of the NPC 1 times first', 'not taken: talk .*try 1: nothing came, .*sit=2') 1
+		Test-Run 'an NPC at rest and no talk: FAIL, though the next use opens it' 'silent' 0.8 'talk' 1 @('FAIL  a use of 0001347A at rest opened nothing in 12 s: before combat=0 .*sit=3; after combat=0 .*sit=3', 'used once more: the talk came', 'talk did not take effect') 1
+		Test-Run 'an NPC that never comes to rest: FAIL' 'restless' 0.8 'talk' 1 @('talk did not take effect', 'waited for: ') 1
 		Test-Run 'a new horse killed for the death of the one whose id it got: FAIL' 'reborn' 0.8 'talk' 1 @('FAIL  a new NPC of our own was killed') 1
 		# The checks that look for something bad must have looked at something.
 		Test-Run 'a log in another shape: FAIL, not "no red lines"' 'mute' 1 'rejoin' 1 @('gained no line it could read') 1
