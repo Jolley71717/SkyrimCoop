@@ -42,7 +42,7 @@ expect reply 'times=1.50' -- the same use earns half as much again (engine state
 wait until bot:friend 'player [0-9]+ earned 63.00 XP of combat skills' 5 -- and goes to the friend without our bonus
 set USES 'xp' ' uses=([1-9][0-9]*)'
 dev xp mark 6
-dev console IncrementPCSkill onehanded 1 -- a level given, as a trainer or a book does
+dev console IncrementPCSkill onehanded -- a level given, as a trainer or a book does
 dev xp gained
 expect reply 'levels=1' -- given (engine state)
 dev xp
