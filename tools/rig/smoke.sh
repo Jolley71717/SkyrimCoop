@@ -276,6 +276,7 @@ restore_closed() {
 	local b=$1 r run fails0; run=$(dirname "$b")
 	fails0=$(grep -c '^FAIL' "$A_RESULTS" 2>/dev/null); fails0=${fails0:-0}
 	restore_ini "$b"
+	address_restore "$run"   # steps/address.sh: SkyrimCoop.ini, when the run was stopped inside that step
 	if [ -s "$run/build-record" ]; then
 		bash "$RIG/install.sh" undo --record "$(cat "$run/build-record")" --missing-ok > "$A_OUT/install-undo.log" 2>&1 && pass "restore: the build's install undone" "" || fail "restore: the build's install undone" "install.sh undo failed: $A_OUT/install-undo.log"
 	fi
@@ -443,6 +444,9 @@ if [ $mode = selftest ]; then
 	mkdir -p "$rd/fake"; printf '%s\n' 'echo "$*" >> "$(dirname "$0")/args"' > "$rd/fake/install.sh"; rm -f "$rd/restored"
 	echo smoke-x > "$rd/build-record"; ( RIG=$rd/fake; rc 3 aaa ); r=$(cat "$rd/fake/args" 2>/dev/null)
 	t "restore_closed: the run's install record is undone, missing machines allowed" "$r" "undo --record smoke-x --missing-ok"
+	# ... after the address step's ini files are back: the undo leaves a changed one alone
+	rm -f "$rd/restored" "$rd/fake/args"; ( RIG=$rd/fake; address_restore() { echo "address $1" >> "$rd/fake/args"; }; rc 4 aaa )
+	t "restore_closed: the address step's ini files go back first" "$(cut -d" " -f1 "$rd/fake/args" | tr '\n' ' ')" "address undo "
 	rm -rf "$rd"
 	# the saves' copies and the autosave settings, both machines faked as folders
 	sd=$(mktemp -d)
