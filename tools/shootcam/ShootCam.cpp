@@ -6,7 +6,7 @@
 // the token file, no other file. The one thing it can make the game write is a picture (shot), and it refuses that unless
 // the game was started with SHOOTCAM_PICTURES=1 in its environment.
 //
-// It listens on 127.0.0.1:7792 only. A connection sends two lines, "auth <token>" and one command, and gets a line back
+// It listens on 127.0.0.1:7795 only. A connection sends two lines, "auth <token>" and one command, and gets a line back
 // for each ("ok", then the answer). The token is made new at each start and written to ShootCam.token beside SKSE's logs;
 // it is never logged. The whole list of commands:
 //   cam <x> <y> <z> <yaw deg> <pitch deg> [fov]   the free camera there (yaw 0 north, 90 east; pitch down is positive)
@@ -37,9 +37,10 @@
 
 namespace
 {
-	constexpr std::uint16_t PORT = 7792;
+	constexpr std::uint16_t PORT = 7795;
 	constexpr float         DEG = 57.29577951f;
 	constexpr auto          GAME_TIMEOUT = 5s;
+	constexpr auto          LINE_TIMEOUT = 5s;  // for a whole line: a client that is slow or says nothing must not hold the door
 
 	std::string token;
 	bool        pictures = false;
@@ -144,7 +145,8 @@ namespace
 		std::string out = std::format("sex={} race={}", sex, data.raceIndex);
 		if (a_verb == "races") {
 			for (std::uint32_t i = 0; i < races.size(); ++i) {
-				out += std::format(" | {} {}", i, races[i].race ? races[i].race->GetFormEditorID() : "-");
+				const char* id = races[i].race ? races[i].race->GetFormEditorID() : nullptr;
+				out += std::format(" | {} {}", i, id && *id ? id : "-");
 			}
 			return out;
 		}
@@ -228,15 +230,31 @@ namespace
 		return later.get();
 	}
 
+	// One line, or nothing when it did not end in time, was too long or the client left.
 	std::string ReadLine(SOCKET a_from)
 	{
+		const auto  until = std::chrono::steady_clock::now() + LINE_TIMEOUT;
 		std::string line;
-		for (char c = 0; line.size() < 500 && recv(a_from, &c, 1, 0) == 1 && c != '\n';) {
+		while (line.size() < 500) {
+			const auto left = std::chrono::duration_cast<std::chrono::microseconds>(until - std::chrono::steady_clock::now()).count();
+			if (left <= 0) {
+				return {};
+			}
+			fd_set ready{};
+			FD_SET(a_from, &ready);
+			const timeval wait{ static_cast<long>(left / 1000000), static_cast<long>(left % 1000000) };
+			char          c = 0;
+			if (select(0, &ready, nullptr, nullptr, &wait) != 1 || recv(a_from, &c, 1, 0) != 1) {
+				return {};
+			}
+			if (c == '\n') {
+				return line;
+			}
 			if (c != '\r') {
 				line += c;
 			}
 		}
-		return line;
+		return {};
 	}
 
 	void Send(SOCKET a_to, std::string a_reply)
@@ -290,8 +308,8 @@ namespace
 				std::this_thread::sleep_for(100ms);
 				continue;
 			}
-			const DWORD quiet = 5000;  // a client that says nothing must not hold the door
-			setsockopt(one, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&quiet), sizeof(quiet));
+			const DWORD slow = 5000;  // nor one that does not take its answer
+			setsockopt(one, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&slow), sizeof(slow));
 			if (DevLine::Authorises(ReadLine(one), token)) {
 				Send(one, "ok");
 				if (const auto line = ReadLine(one); !line.empty()) {
