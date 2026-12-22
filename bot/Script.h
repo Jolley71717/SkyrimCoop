@@ -40,6 +40,8 @@
 //                          its position, 1 to 3
 //   take HEX ITEM COUNT    takes COUNT of ITEM out of that container (kLoot)
 //   put HEX ITEM COUNT     puts them in
+//   pick HEX ITEM COUNT    picks COUNT of ITEM out of that living NPC's pockets (the roll was its own game's: one that worked)
+//   plant HEX ITEM COUNT   slips them into its pockets
 //   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
 //                          is: put it at the furniture's place first (at)
 //   getup                  gets up from it
@@ -105,6 +107,8 @@ namespace BotScript
 		kTrap,
 		kTake,
 		kPut,
+		kPick,
+		kPlant,
 		kSit,
 		kGetUp,
 		kSay,
@@ -125,8 +129,8 @@ namespace BotScript
 		bool               under = false;  // swim under
 		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest; hitplayer: the attacker
 		std::uint32_t      player = 0;  // hitplayer: the victim
-		std::uint32_t      item = 0;    // hitplayer: the magic item; trap: the trap's base; take, put: the item; sit: the furniture's base record
-		std::uint32_t      count = 0;   // take, put
+		std::uint32_t      item = 0;    // hitplayer: the magic item; trap: the trap's base; take, put, pick, plant: the item; sit: the furniture's base record
+		std::uint32_t      count = 0;   // take, put, pick, plant
 		std::uint8_t       index = 0;   // hitplayer: its effect; trap: its kind (Protocol::TrapKind)
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase
 		std::vector<Protocol::LentItem> lent;  // use
@@ -222,6 +226,24 @@ namespace BotScript
 				a_out.push_back(p);
 			}
 			return true;
+		}
+	}
+
+	// The word a heard move of the session's is printed with: the verb that says it, or "emptied".
+	[[nodiscard]] constexpr std::string_view LootWord(std::uint8_t a_kind)
+	{
+		using Move = Protocol::LootEntry;
+		switch (a_kind) {
+		case Move::kPut:
+			return "put";
+		case Move::kEmptied:
+			return "emptied";
+		case Move::kPick:
+			return "pick";
+		case Move::kPlant:
+			return "plant";
+		default:
+			return "take";
 		}
 	}
 
@@ -336,8 +358,8 @@ namespace BotScript
 			}
 			a.index = static_cast<std::uint8_t>(*kind);
 			a.flags = TrapPhaseOf(*kind, a_words[4]);
-		} else if (verb == "take" || verb == "put") {
-			a.verb = verb == "take" ? Verb::kTake : Verb::kPut;
+		} else if (verb == "take" || verb == "put" || verb == "pick" || verb == "plant") {
+			a.verb = verb == "take" ? Verb::kTake : verb == "put" ? Verb::kPut : verb == "pick" ? Verb::kPick : Verb::kPlant;
 			if (n != 3 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 || a.count > Protocol::MAX_LOOT_COUNT) {
 				return bad(std::format("{} HEX ITEM COUNT", verb));
 			}
@@ -476,7 +498,7 @@ namespace BotScript
 	//   --hit-npc HEX:POINTS[:power|sneak|bash|spell...]  --hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]
 	//   --claim HEX[:have|fight|follower]  --release HEX:SECONDS  --talk HEX  --leave-at SECONDS
 	//   --rejoin-at SECONDS  --use HEX[:SECONDS[:ITEM[:COUNT]]]  --trap HEX:BASE:KIND:PHASE[:SECONDS]
-	//   --take HEX:ITEM:COUNT[:SECONDS]  --put HEX:ITEM:COUNT[:SECONDS]
+	//   --take HEX:ITEM:COUNT[:SECONDS]  --put HEX:ITEM:COUNT[:SECONDS]  --pick and --plant the same, of an NPC's pockets
 	//   --sit HEX:BASE  --getup-at SECONDS  --say HEX:SECONDS:TEXT  --fail-quest HEX:SECONDS
 	inline FlagResult FromFlag(std::string_view a_key, std::string_view a_value, std::vector<Action>& a_out)
 	{
@@ -582,7 +604,7 @@ namespace BotScript
 			}
 			const auto lent = f.size() > 2 ? std::format("{}{}{}", f[2], f.size() > 3 ? ":" : "", f.size() > 3 ? f[3] : std::string_view{}) : std::string{};
 			return lent.empty() ? add({ "use", f[0] }, *ms) : add({ "use", f[0], lent }, *ms);
-		} else if (a_key == "--trap" || a_key == "--take" || a_key == "--put") {
+		} else if (a_key == "--trap" || a_key == "--take" || a_key == "--put" || a_key == "--pick" || a_key == "--plant") {
 			// The verb's words, then the time it is said at (none: at once).
 			detail::Words     words{ a_key.substr(2) };
 			const std::size_t takes = a_key == "--trap" ? 4 : 3;

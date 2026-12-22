@@ -119,6 +119,8 @@ namespace
 		case V::kTrap:
 		case V::kTake:
 		case V::kPut:
+		case V::kPick:
+		case V::kPlant:
 		case V::kSit:
 		case V::kGetUp:
 		case V::kSay:
@@ -429,10 +431,15 @@ int main(int argc, char* argv[])
 			break;
 		case V::kTake:
 		case V::kPut:
+		case V::kPick:
+		case V::kPlant:
 			{
 				Protocol::LootEntry move;
 				move.tag = ++lootTag;
-				move.kind = a_action.verb == V::kTake ? Protocol::LootEntry::kTake : Protocol::LootEntry::kPut;
+				move.kind = a_action.verb == V::kTake ? Protocol::LootEntry::kTake :
+				            a_action.verb == V::kPut  ? Protocol::LootEntry::kPut :
+				            a_action.verb == V::kPick ? Protocol::LootEntry::kPick :
+				                                        Protocol::LootEntry::kPlant;
 				move.holderId = a_action.ref;
 				move.itemId = a_action.item;
 				move.count = a_action.count;
@@ -629,7 +636,7 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kRemoteLoot:
 						if (const auto msg = Protocol::DecodeLootBatch(data)) {
 							for (const auto& e : msg->entries) {
-								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
+								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}", e.holderId, BotScript::LootWord(e.kind),
 											 e.itemId, e.count, e.playerId)
 										  << std::endl;
 							}

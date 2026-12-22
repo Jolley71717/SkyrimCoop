@@ -243,6 +243,37 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	CHECK(BotScript::FromFlag("--take", "1A66B:F", a) == R::kBad);
 }
 
+TEST("bot script and flags: a pick out of an NPC's pockets and a plant into them, and the words heard moves are printed in")
+{
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 pick 1348C 1397E 1\n1 plant 1348C F 5\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 2);
+	CHECK(p.actions[0].verb == V::kPick);
+	CHECK(p.actions[0].ref == 0x1348C);
+	CHECK(p.actions[0].item == 0x1397E);
+	CHECK(p.actions[1].verb == V::kPlant);
+	CHECK(p.actions[1].count == 5);
+	CHECK(!BotScript::Parse("0 pick 1348C 1397E 0\n").error.empty());
+
+	std::vector<BotScript::Action> a;
+	CHECK(BotScript::FromFlag("--pick", "1348C:F:20:4", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--plant", "1348C:1397E:1", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--pick", "1348C:F", a) == R::kBad);
+	REQUIRE(a.size() == 2);
+	CHECK(a[0].verb == V::kPick);
+	CHECK(a[0].ms == 4000);
+	CHECK(a[1].verb == V::kPlant);
+
+	using Protocol::LootEntry;
+	const std::pair<std::uint8_t, std::string_view> words[] = { { LootEntry::kTake, "take" }, { LootEntry::kPut, "put" }, { LootEntry::kEmptied, "emptied" },
+		{ LootEntry::kPick, "pick" }, { LootEntry::kPlant, "plant" } };
+	for (const auto& [kind, word] : words) {
+		CHECK(BotScript::LootWord(kind) == word);
+	}
+}
+
 TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --relative points are offsets from where it stands")
 {
 	std::vector<BotScript::Action> a;
