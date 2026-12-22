@@ -171,6 +171,8 @@ function Test-SameThing([string]$command, [string]$reply) {
 	}
 	return $reply
 }
+# For an id a thing just made here has: what had it before is gone (a freed stand-in's id is the next one given out).
+function Forget-Thing([string]$id) { [void]$script:known.Remove($id.ToUpperInvariant()) }
 function Ask-Dev([string]$command) {
 	if (-not $script:dev) { return 'error: no game' }
 	if (-not $script:devUsed -or $script:devUsed.Elapsed.TotalSeconds -ge 10) {

@@ -341,7 +341,10 @@ function Get-Horse {
 	$script:madeHorse = $null
 	if (-not (Pump 12 { $script:madeHorse = @(Get-Npcs | Where-Object { $_.Kind -eq 'horse' -and $_.Role -eq 'run' -and $_.Spawner -and $had -notcontains $_.Local })[0]; $madeHorse })) { return '' }
 	$local = $madeHorse.Local
+	Forget-Thing $local  # often the id of a stand-in freed a moment ago
 	if (Pump 10 { (Field (Look "describe $local") '3d') -eq '1' }) { return $local }
+	Note "  the horse $local never stood here drawn: $(Look "describe $local")"
+	[void](Ask "console $local.disable"); [void](Ask "console $local.markfordelete")
 	return ''
 }
 # It goes, once nobody is on it (a horse deleted under its rider is a crash).
@@ -628,7 +631,7 @@ $DO.burst = { param($f, $rng)
 }
 $DO.session = { param($f, $rng)
 	[void](Ask-Deed 'session leave')
-	$ok = Seen 'our game left: no friend is left in its world' (Pump 20 { $s = Look 'standins'; (Field $s 'standins') -eq '0' -and (Get-Leaving $s).Disabled -eq '0' -and (Field (Look 'strays') 'strays') -eq '0' })
+	$ok = Seen 'our game left: no friend is left in its world' (Pump 20 { $s = Look 'standins'; (Field $s 'standins') -eq '0' -and (Get-Leaving $s).ToGo -eq '0' -and (Field (Look 'strays') 'strays') -eq '0' })
 	if ($ok) { Join-Session }
 	$ok = (Seen 'back in the session, all are here' (Pump 40 { Test-AllHere })) -and $ok
 	Outcome $ok
@@ -645,7 +648,7 @@ $DO.sit = { param($f, $rng)
 	Tell $f $sit
 	# what a stand-in does with a chair is fixed after 0.3.0: only the leaving is judged
 	Later 'sit: the friend sits' (Pump 12 { (Field (Get-Copy $f) 'sit') -eq '3' })
-	$ok = Invoke-Rejoin $f 'in a chair'
+	$ok = Invoke-Rejoin $f 'told to sit'
 	Tell $f $by; [void](Pump 2)
 	Tell $f $sit
 	Later 'sit: and sits there again' (Pump 12 { (Field (Get-Copy $f) 'sit') -eq '3' })
@@ -724,15 +727,16 @@ function Join-Session {
 # a moment too: all must be over at a quiet point (-CountUnfreed: the second only counted). Those held are in a cell the
 # game keeps in memory and is not in: they go when it is entered again or let go of, so they are only said.
 function Get-Leaving([string]$s) {
-	# its own names, as `standins` says them: leaving=N (disabled=a deleted=b held=c)
-	if ($s -match ' leaving=\d+ \(disabled=(\d+) deleted=(\d+) held=(\d+)\)') { return [pscustomobject]@{ Disabled = $Matches[1]; Deleted = [int]$Matches[2]; Held = [int]$Matches[3] } }
-	return [pscustomobject]@{ Disabled = ''; Deleted = -1; Held = -1 }
+	# its own names, as `standins` says them: leaving=N (disabled=a deleted=b held=c). A held one may be disabled too, so
+	# those still to go here are the ones neither deleted nor held.
+	if ($s -match ' leaving=(\d+) \(disabled=\d+ deleted=(\d+) held=(\d+)\)') { return [pscustomobject]@{ ToGo = "$([int]$Matches[1] - [int]$Matches[2] - [int]$Matches[3])"; Deleted = [int]$Matches[2]; Held = [int]$Matches[3] } }
+	return [pscustomobject]@{ ToGo = ''; Deleted = -1; Held = -1 }
 }
 # What must be back at nothing once the friends are gone, as the game and the server count it now.
 function Read-Left {
 	$s = Look 'standins'; $r = Look 'refs'; $l = Look 'loot'; $d = Look 'drops'; $shots = Look 'shots'; $b = Get-Books
 	$have = @{
-		'stand-ins' = (Field $s 'standins'); 'stand-ins leaving' = (Get-Leaving $s).Disabled; 'players known' = (Field $s 'players')
+		'stand-ins' = (Field $s 'standins'); 'stand-ins leaving' = (Get-Leaving $s).ToGo; 'players known' = (Field $s 'players')
 		'strays' = (Field (Look 'strays') 'strays'); 'refs outstanding' = (Field $r 'outstanding')
 		'loot out' = (Field $l 'out'); 'loot waiting' = (Field $l 'waiting'); 'loot again' = (Field $l 'again')
 		'drops lying' = (Field $d 'lying'); 'drops copies' = (Field $d 'copies'); 'drops pending' = (Field $d 'pending'); 'drops unconfirmed' = (Field $d 'unconfirmed')
