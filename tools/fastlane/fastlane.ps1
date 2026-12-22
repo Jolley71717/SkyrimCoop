@@ -147,6 +147,7 @@ function Test-Line([string[]]$t) {
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
 		'bot' { if ($n -lt 2 -or $t[1] -notmatch '^[A-Za-z0-9_-]+$' -or ($n % 2) -ne 0) { return 'bot wants <name> [--flag value ...] (SkyrimCoopBot''s flags, in pairs)' } }
+		'tell' { if ($n -lt 3 -or $t[1] -notmatch '^bot:[A-Za-z0-9_-]+$') { return 'tell wants bot:<name> <a script line without its time> (bot/Script.h)' } }
 		'stop' { if ($n -ne 2 -or $t[1] -notmatch '^bot:[A-Za-z0-9_-]+$') { return 'stop wants bot:<name>' } }
 		'wait' {
 			if ($n -eq 5 -and $t[1] -eq 'until' -and $t[2] -match $SOURCE_RE -and $t[4] -match '^[0-9]+$') { return '' }
@@ -181,6 +182,7 @@ function Test-Line([string[]]$t) {
 }
 
 $lines = New-Object System.Collections.ArrayList
+$listens = @{}  # the bots above this line, and whether each reads its standard input (--live 1)
 $title = ''; $serverArgs = @(); $bad = 0; $steps = 0; $ln = 0
 foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 	$ln++
@@ -196,6 +198,8 @@ foreach ($raw in [IO.File]::ReadAllLines((Resolve-Path $path))) {
 		continue
 	}
 	if ($t[0] -eq 'step') { $steps++ } elseif ($steps -eq 0) { Write-Host "$path`:$ln`: '$($t[0])' before any step"; $bad++; continue }
+	if ($t[0] -eq 'bot') { $listens[$t[1]] = ($t -join ' ') -match ' --live 1( |$)' }
+	if ($t[0] -eq 'tell' -and -not $listens[$t[1].Substring(4)]) { Write-Host "$path`:$ln`: tell wants a line above that starts $($t[1].Substring(4)) with --live 1: no other bot hears it"; $bad++; continue }
 	# The shared format's words (docs/FASTLANE.md) on the ones run below: dev is dc, wait until is waitfor, expect log is has.
 	if ($t[0] -eq 'dev') { $t[0] = 'dc' }
 	if ($t[0] -eq 'wait' -and $t[1] -eq 'until') { $t = @('waitfor') + $t[2..4] }
@@ -569,6 +573,20 @@ try {
 				$bots[$name] = [pscustomobject]@{ Run = [FastLaneChild]::Start($botExe, (($argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '), $log); Log = $log }
 				$windowFrom["bot:$name"] = $before; $cursor["bot:$name"] = $before
 				Write-Host "        bot $name`: SkyrimCoopBot $($argv -join ' ')"
+			}
+			'tell' {
+				# The bot runs it as it comes and prints "do <line>", or "refused '<line>'": waited for, so what comes after is after it.
+				$b = $bots[$t[1].Substring(4)]; $said = $t[2..($t.Count - 1)] -join ' '
+				$ls = Lines-Of $t[1]; $from = $ls.Count - 1; $heard = ''
+				$there = $b -and -not $b.Run.Process.HasExited -and $b.Run.Say($said)
+				$clock = [Diagnostics.Stopwatch]::StartNew()
+				while ($there -and -not $heard -and $clock.Elapsed.TotalSeconds -lt 5) {
+					Start-Sleep -Milliseconds 20
+					$ls = Lines-Of $t[1]
+					$heard = @($ls | Select-Object -Skip $from | Where-Object { $_ -match '^(t=\S+ do|refused) ' }) | Select-Object -First 1
+				}
+				if ($heard -match '^t=') { Write-Host "        $($t[1])> $said" }
+				else { Say 'FAIL' (Name-Of $line $text) $(if ($heard) { $heard } elseif ($there) { 'the bot did not do it in 5 s' } else { 'the bot is not there' }); $stopped = 'the bot did not do as told' }
 			}
 			'stop' {
 				$b = $bots[$t[1].Substring(4)]

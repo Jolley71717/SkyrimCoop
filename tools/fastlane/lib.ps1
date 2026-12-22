@@ -137,6 +137,9 @@ public class FastLaneChild
 		info.RedirectStandardOutput = true;
 		info.RedirectStandardError = true;
 		info.RedirectStandardInput = true;
+		// Its standard input is written in the console's encoding. A UTF-8 console's begins with a byte order mark, which the bot
+		// takes for part of the first line it is told: the same encoding without one.
+		if (Console.InputEncoding.GetPreamble().Length > 0) { Console.InputEncoding = new System.Text.UTF8Encoding(false); }
 		run.Process = new Process();
 		run.Process.StartInfo = info;
 		run.Process.OutputDataReceived += (s, e) => run.Write(e.Data, "");
