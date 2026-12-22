@@ -13,7 +13,7 @@ namespace QuestRules
 	{
 		kMoves,  // its fragment moves the player, or takes their screen or controls (a summons, "come with me", a scene
 		         // the player is held in): made only with the friend who did it near
-		kOwn,    // each game's own: never made from the session's word
+		kOwn,    // each game's own: never made from the session's word (a trigger every player walks into takes all they carry)
 	};
 
 	// What a kMoves row's fragment does to the player, as the scan found it (for the log line of a stage held or given
@@ -25,6 +25,7 @@ namespace QuestRules
 		kControls,  // controls taken (DisablePlayerControls, SetPlayerAIDriven)
 		kFrozen,    // the player restrained, made not to move, or their AI off
 		kChargen,   // SetInChargen: no saving or waiting
+		kItems,     // RemoveAllItems: all they carry put into a container
 	};
 
 	[[nodiscard]] constexpr std::string_view EffectName(StageEffect a_effect)
@@ -40,6 +41,8 @@ namespace QuestRules
 			return "freezes the player";
 		case StageEffect::kChargen:
 			return "stops saving and waiting";
+		case StageEffect::kItems:
+			return "takes all the player carries";
 		}
 		return "?";
 	}

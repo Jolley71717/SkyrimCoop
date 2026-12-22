@@ -5,11 +5,11 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | Verdict | Why | Quests |
 | --- | --- | --- |
 | limited | hostRun | 80 |
-| limited | nearStages | 45 |
+| limited | nearStages | 46 |
 | notShared | misc | 337 |
 | notShared | ownList | 1 |
 | notShared | untyped | 1608 |
-| shared | whole | 203 |
+| shared | whole | 202 |
 | | all | 2274 |
 
 ## Shared
@@ -63,7 +63,6 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | MGRitual01 | 000A4E82 | College | every stage as it is |
 | MGRitual02 | 000B3233 | College | every stage as it is |
 | MGRitual03 | 00099F27 | College | every stage as it is |
-| MGRitual04 | 000CD987 | College | every stage as it is |
 | MGRRogue | 0005A609 | College | every stage as it is |
 | TG00 | 00021556 | Thieves Guild | every stage as it is |
 | TG00SP | 00020BE7 | Thieves Guild | every stage as it is |
@@ -229,7 +228,7 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | FreeformWinterholdCFin | 0006531D | main | a radiant job: shared while it runs as the host's, with the host's targets |
 | MG04MonkSceneQuest | 00076F39 | main | 1 stage made only with the friend who did it near |
 | MQ105 | 000242BA | main | 1 stage made only with the friend who did it near |
-| MQ201 | 00035D5F | main | 2 stages made only with the friend who did it near |
+| MQ201 | 00035D5F | main | 3 stages made only with the friend who did it near |
 | MQ203 | 00036192 | main | 2 stages made only with the friend who did it near |
 | MQ206 | 00036193 | main | 9 stages made only with the friend who did it near |
 | MQ301 | 00044C56 | main | 2 stages made only with the friend who did it near |
@@ -242,6 +241,7 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | WISabotage | 0006D1E1 | main | a radiant job: shared while it runs as the host's, with the host's targets |
 | mg06 | 0001F256 | College | 1 stage made only with the friend who did it near |
 | MG08 | 0001F258 | College | 2 stages made only with the friend who did it near |
+| MGRitual04 | 000CD987 | College | 1 stage each player's own, never made for another |
 | MGSuspensionQuest | 0005B5DC | College | a radiant job: shared while it runs as the host's, with the host's targets |
 | TG05 | 00021551 | Thieves Guild | 1 stage made only with the friend who did it near |
 | TG08A | 00057F99 | Thieves Guild | 1 stage made only with the friend who did it near |

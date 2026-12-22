@@ -8,14 +8,15 @@
 // HearthFires.esm, Dragonborn.esm and the scripts in Skyrim - Misc.bsa); do not edit by hand, run it again. Each row is a
 // stage of a quest a session may share whose fragment moves the player, or takes their screen, controls or saving away,
 // itself or through what it calls, sets or starts (tools/questscan.cs, MoveScan): made only with the friend who did it
-// near (StageEffect: what it does, for the log).
+// near (StageEffect: what it does, for the log). A kOwn row takes all the player carries as they walk into a trigger: each
+// game's own, never made from the session's word.
 // The comment after each row is the chain the scan followed to it. A row ending in true is its quest's start-up stage:
 // any stage made while the quest is not started starts it and runs that stage too (QuestRules::StageRowHere). A row with
 // a condition after that is a row only while it does not hold (StageClear: a quest at a stage or past it, or the player
 // not in a cell). Sorted by editor ID (any case), then stage.
 namespace QuestRules
 {
-	inline constexpr std::array<StageRule, 163> STAGE_RULES{ {
+	inline constexpr std::array<StageRule, 165> STAGE_RULES{ {
 		{ "CWAttackCity", 35, StageVerdict::kMoves, StageEffect::kControls },  // QF_CWAttackCity_0004F8BF.Fragment_17: Game.DisablePlayerControls
 		{ "CWFunctions", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_CWFunctions_0002BFAE.Fragment_10: MoveTo temp26
 		{ "CWFunctions", 100, StageVerdict::kMoves, StageEffect::kMove },  // QF_CWFunctions_0002BFAE.Fragment_15: MoveTo temp39
@@ -123,6 +124,7 @@ namespace QuestRules
 		{ "mg06", 99, StageVerdict::kMoves, StageEffect::kMove },  // QF_MG06_0001F256.Fragment_18: MoveTo MG05PlayerStartMarker
 		{ "MG08", 0, StageVerdict::kMoves, StageEffect::kMove, true, { "MG07", 50 } },  // QF_MG08_0001F258.Fragment_0: MoveTo MG07TolfdirBridgeMarker
 		{ "MG08", 1, StageVerdict::kMoves, StageEffect::kMove, false, { "MG07", 200 } },  // QF_MG08_0001F258.Fragment_15: MoveTo temp1
+		{ "MGRitual04", 30, StageVerdict::kOwn, StageEffect::kItems },  // QF_MGRitual04_000CD987.Fragment_8: RemoveAllItems of the player
 		{ "MQ101", 0, StageVerdict::kMoves, StageEffect::kMove, true },  // 10 -> QF_MQ101_0003372B.Fragment_4: MoveTo temp214
 		{ "MQ101", 5, StageVerdict::kMoves, StageEffect::kMove },  // QF_MQ101_0003372B.Fragment_56: MoveTo PlayerMarker4
 		{ "MQ101", 6, StageVerdict::kMoves, StageEffect::kMove },  // QF_MQ101_0003372B.Fragment_57: MoveTo PlayerImperialKeepMarker1
@@ -140,6 +142,7 @@ namespace QuestRules
 		{ "MQ101", 202, StageVerdict::kMoves, StageEffect::kControls },  // QF_MQ101_0003372B.Fragment_311: Game.DisablePlayerControls
 		{ "MQ105", 270, StageVerdict::kMoves, StageEffect::kControls },  // QF_MQ105_000242BA.Fragment_83: Game.DisablePlayerControls
 		{ "MQ201", 95, StageVerdict::kMoves, StageEffect::kControls },  // QF_MQ201_00035D5F.Fragment_104: Game.DisablePlayerControls
+		{ "MQ201", 98, StageVerdict::kMoves, StageEffect::kItems },  // QF_MQ201_00035D5F.Fragment_106: RemoveAllItems of the player
 		{ "MQ201", 100, StageVerdict::kMoves, StageEffect::kMove },  // QF_MQ201_00035D5F.Fragment_15: MoveTo PartyArrivalMarker
 		{ "MQ203", 5, StageVerdict::kMoves, StageEffect::kMove },  // QF_MQ203_00036192.Fragment_24: MoveTo temp11
 		{ "MQ203", 6, StageVerdict::kMoves, StageEffect::kMove },  // 5 -> QF_MQ203_00036192.Fragment_24: MoveTo temp11

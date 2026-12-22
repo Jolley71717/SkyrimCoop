@@ -455,6 +455,27 @@ TEST("quest rules: the scan's rows cover the class: the screen held, controls, t
 	CHECK(effect("MQ305", 260) == StageEffect::kMove);       // fades and moves: the move is said
 	CHECK(effect("TG05", 60) == StageEffect::kMove);
 	CHECK(QuestRules::EffectName(StageEffect::kScreen) == "fades or holds the screen black");
+	CHECK(effect("DA15", 55) == StageEffect::kMove);         // takes all they carry and moves them: the move is said
+}
+
+TEST("quest rules: another player's stage never takes all our player carries; what gives it back is made as ever")
+{
+	const auto& rows = QuestRules::STAGE_RULES;
+	// the Augur's trial takes it as each player walks in: never from the session's word, near or not
+	const auto trial = QuestRules::StageRowOf(rows, "MGRitual04", 30);
+	REQUIRE(trial);
+	CHECK(trial->verdict == QuestRules::StageVerdict::kOwn);
+	CHECK(trial->effect == QuestRules::StageEffect::kItems);
+	CHECK(!QuestRules::StageRowOf(rows, "MGRitual04", 40));
+	CHECK(!QuestRules::StageRowOf(rows, "MGRitual04", 200));  // theirs back, if they walked in
+	// the cart to the embassy takes the whole party there: only with the friend who boarded near
+	const auto cart = QuestRules::StageRowOf(rows, "MQ201", 98);
+	REQUIRE(cart);
+	CHECK(cart->verdict == QuestRules::StageVerdict::kMoves);
+	CHECK(cart->effect == QuestRules::StageEffect::kItems);
+	CHECK(QuestRules::StageRuleOf(rows, "MQ201", 100) == QuestRules::StageVerdict::kMoves);
+	CHECK(QuestRules::StageRuleOf(rows, "DA15", 55) == QuestRules::StageVerdict::kMoves);
+	CHECK(QuestRules::EffectName(QuestRules::StageEffect::kItems) == "takes all the player carries");
 }
 
 TEST("quest rules: a stage of a quest not started here is judged by the quest's start-up row too (setstage runs it)")
