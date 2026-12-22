@@ -277,6 +277,7 @@ restore_closed() {
 	fails0=$(grep -c '^FAIL' "$A_RESULTS" 2>/dev/null); fails0=${fails0:-0}
 	restore_ini "$b"
 	address_restore "$run"   # steps/address.sh: SkyrimCoop.ini, when the run was stopped inside that step
+	quitsteam_restore "$run"   # steps/quitsteam.sh: the host's SKSE.ini, likewise
 	if [ -s "$run/build-record" ]; then
 		bash "$RIG/install.sh" undo --record "$(cat "$run/build-record")" --missing-ok > "$A_OUT/install-undo.log" 2>&1 && pass "restore: the build's install undone" "" || fail "restore: the build's install undone" "install.sh undo failed: $A_OUT/install-undo.log"
 	fi
