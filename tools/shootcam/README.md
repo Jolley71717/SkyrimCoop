@@ -13,3 +13,8 @@ character menu's sliders).
 Build, from committed source only:
 
     powershell -File tools\shootcam\build.ps1 -Tree <built SkyrimCoop checkout> -Out <folder>
+
+`players.sh` drives two games with it (the one on this PC and the VM's, reached as `tools/rig` reaches them): a new character in
+each, its face by `face.sh`, then its place and pose for each picture. Its head has the commands. It reads its lists from
+`faces/` and `out/` beside it, which are made for each session and are not kept here. It loads and makes no save, and stops at a
+message box, a loaded save, autosaves left on or a taken port.
