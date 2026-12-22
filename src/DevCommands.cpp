@@ -1282,6 +1282,10 @@ namespace DevCommands
 		//                   ID 36452: the water's height less its z, over its height, at most 1)
 		//   waterZ, depth   the water's height where it stands (Water::HeightAt) and how far below it its z is; none where
 		//                   there is no water
+		//   sneaking        the sneak bit of its own ActorState (bit 0x200 of ActorState +0x8); inSneak: its graph's iIsInSneak,
+		//                   which SetSneaking (+6AEE40) sets: a copy with the bit and not the graph still walks upright
+		//   drawn           whether its hands are out (weaponState 3 to 5); weaponState: ActorState +0xC, bits 5-7: 0 away,
+		//                   1 wanting to draw, 2 drawing, 3 out, 4 wanting to put away, 5 putting away
 		//   sit             ActorState's sitSleepState (bits 14-17 of ActorState +0x8, as +45F920 reads them; SE the same
 		//                   bits): 0 normal, 1 wanting to sit, 2 waiting to sit, 3 sitting (and riding), 4 wanting to stand,
 		//                   5-8 the same for a bed
@@ -1340,6 +1344,11 @@ namespace DevCommands
 			const auto water = cell ? Water::HeightAt(at, cell) : std::nullopt;
 			add("waterZ", water ? std::format("{:.0f}", *water) : "none");
 			add("depth", water ? std::format("{:.0f}", *water - at.z) : "none");
+			add("sneaking", state ? flag(state->IsSneaking()) : "none");
+			int inSneak = 0;
+			add("inSneak", a_actor->GetGraphVariableInt("iIsInSneak", inSneak) ? std::to_string(inSneak) : "none");
+			add("drawn", state ? flag(state->IsWeaponDrawn()) : "none");
+			add("weaponState", state ? std::to_string(std::to_underlying(state->GetWeaponState())) : "none");
 			add("sit", state ? std::to_string(std::to_underlying(state->GetSitSleepState())) : "none");
 			RE::NiPointer<RE::Actor> mount;
 			const bool               rides = a_actor->GetMount(mount) && mount;
