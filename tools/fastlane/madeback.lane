@@ -28,7 +28,6 @@ expect reply 'local=$HORSE .* dead=1 .*sessionDead=1' -- the session has it dead
 
 step back
 need game
-need newest SkyrimCoopLaneMade
 dev console load SkyrimCoopLaneMade -- that save, no other
 wait until game 'Load: done' 90
 wait until game 'our spawn $HORSE, let go of before, is no more: said gone' 20 -- the dead one's end
