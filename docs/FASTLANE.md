@@ -170,6 +170,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `curse` | anywhere, a save in which Dawnguard has not begun; load it again after | a friend lets Serana trap a part of their soul: her scene and its stage here put no curse on our player |
 | `story` | a new character by `coc` from the main menu, the game quit after it | a character still in Helgen gets none of the session's quests; out of it, their story is brought through the four the session has finished to the one it is at |
 | `story-start` | the same, another game | the same for a character that never played Helgen (another start) |
+| `story-rejoin` | the same, another game | a story quest left half way through its catch-up: after a second join it goes on once, still without its gifts |
 | `talkwait` | Riverwood's inn, by day; load the save again after | a friend's quest step waits until our talk is over, and is made then |
 | `keeps` | anywhere (it jumps to Riverwood's inn), in a save where the quests it names have not begun; load it again after | stages a friend sets near us that would take gold, thirty nirnroots, dragon souls and our race: all kept; our own stage takes its gold; a container a script puts everything in is ours alone |
 

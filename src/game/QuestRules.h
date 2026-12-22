@@ -17,6 +17,7 @@
 #include <functional>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1299,6 +1300,22 @@ namespace QuestRules
 	private:
 		std::optional<Clock::time_point>  quietSince;
 		std::unordered_set<std::uint32_t> begun;
+	};
+
+	// The quests the session had finished before our player ever began them, caught up here since: what the session's past
+	// makes in them gives only what the story needs (KeepRules). Theirs for good: a session left half way through one and
+	// joined again finds it started here, and it is no quest our player began for that. So it is kept over a leave,
+	// until a load.
+	class CaughtUp
+	{
+	public:
+		void               Add(std::uint32_t a_quest) { quests.insert(a_quest); }
+		[[nodiscard]] bool Withholds(std::uint32_t a_quest, std::uint32_t a_reporter) const { return a_reporter == 0 && quests.contains(a_quest); }
+
+		void Clear() { quests.clear(); }
+
+	private:
+		std::set<std::uint32_t> quests;
 	};
 
 	// ---- a stage that moved our player ------------------------------------------------------------------------------

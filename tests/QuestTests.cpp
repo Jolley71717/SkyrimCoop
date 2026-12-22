@@ -2343,6 +2343,65 @@ TEST("quest story: the stories' own quests, by tab and name; never a side quest 
 	CHECK(!QuestRules::StoryQuest(11, "DLC1VQ05"));
 }
 
+TEST("quest maker: a quest our player had begun is caught up by the stages they lack alone, so nothing is given twice")
+{
+	FakeGame game;
+	game.done = { { 0x10, 10 }, { 0x10, 30 } };  // begun and played here by themselves, 20 passed by
+	std::map<std::uint16_t, int> given;          // how often each stage's fragment ran for the session here
+	auto                         now = T0;
+	const auto join = [&] {
+		QuestRules::Maker maker;  // a join, a rejoin and a load begin with an empty one, and hear the past anew
+		for (const std::uint16_t stage : { 10, 20, 30, 40, 50 }) {
+			maker.Add(Stage(0x10, stage), 0, now);
+		}
+		maker.Add({ 0x10, QuestEntry::kCompleted, 0, 0 }, 0, now);
+		for (int i = 0; i < 200; ++i) {
+			now += 1s;
+			if (const auto step = maker.Next(now, game.Looker()); step && step->verdict == QuestRules::Verdict::kMake) {
+				if (step->want.entry.kind == QuestEntry::kStage) {
+					++given[step->want.entry.index];
+				}
+				game.Made(step->want.entry);
+				if (step->want.entry.kind == QuestEntry::kStage) {
+					maker.Done(0x10, step->want.entry.index, now);
+				}
+			}
+		}
+		CHECK(maker.Idle());
+	};
+	const auto before = game;
+	join();
+	CHECK(game.completed);
+	CHECK(given == (std::map<std::uint16_t, int>{ { 40, 1 }, { 50, 1 } }));
+	join();  // the same world again
+	CHECK(given == (std::map<std::uint16_t, int>{ { 40, 1 }, { 50, 1 } }));
+
+	// A save from before the join: what 40 and 50 gave is not in it, and they are made in it once.
+	game = before;
+	given.clear();
+	join();
+	CHECK(given == (std::map<std::uint16_t, int>{ { 40, 1 }, { 50, 1 } }));
+
+	// A save from half way: 40 is done in it, with what it gave.
+	game = before;
+	game.done.insert({ 0x10, 40 });
+	given.clear();
+	join();
+	CHECK(given == (std::map<std::uint16_t, int>{ { 50, 1 } }));
+}
+
+TEST("quest story: a quest caught up that our player never began keeps its gifts out after a second join")
+{
+	QuestRules::CaughtUp caught;
+	CHECK(!caught.Withholds(0x10, 0));  // begun by themselves: its gifts are theirs
+	caught.Add(0x10);
+	CHECK(caught.Withholds(0x10, 0));
+	CHECK(!caught.Withholds(0x10, 2));  // done with a friend now: as for everyone
+	CHECK(!caught.Withholds(0x20, 0));
+	caught.Clear();  // a load
+	CHECK(!caught.Withholds(0x10, 0));
+}
+
 TEST("quest story: what the session has finished is begun one quest at a time, in the stories' order, once all is quiet")
 {
 	using Starter = QuestRules::StoryStarter;

@@ -107,7 +107,6 @@ namespace QuestSync
 		constexpr auto       OWED_WAIT = std::chrono::seconds{ 30 };
 		bool                 askAgain = false;
 		QuestRules::StoryStarter story;            // brings our player's story through the quests the session has ended
-		std::unordered_set<std::uint32_t> pastQuests;  // the quests put aside and made since: what they give is kept out (KeepRules)
 		BusyRules::Watch     busyWatch;            // our player's talk or scene holds the session's steps back
 		bool                 busyHolds = false;    // ... now, with something waiting (said once)
 		QuestRules::OpeningGate opening;  // a friend's game in the Helgen opening: nothing of the session's quests is made
@@ -212,6 +211,13 @@ namespace QuestSync
 		std::mutex              coSaveLock;
 		std::vector<RE::FormID> savedRuns;   // under coSaveLock
 		std::vector<RE::FormID> loadedRuns;  // under coSaveLock
+		QuestRules::CaughtUp    caughtUp;    // under coSaveLock: what they give is kept out (KeepRules)
+
+		bool Withholds(RE::FormID a_quest, std::uint32_t a_reporter)
+		{
+			std::lock_guard lock{ coSaveLock };
+			return caughtUp.Withholds(a_quest, a_reporter);
+		}
 
 		// Location aliases (QuestRunRules::LocProbe, LocCheck): the slot of a location alias's record that holds its forced
 		// location (found at the catalog, or none), every location of the load order (a value read from the engine is used
@@ -1266,7 +1272,7 @@ namespace QuestSync
 			case Entry::kStage:
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());
 				busyWatch.Made(quest->GetFormID(), Clock::now());
-				Keeps::BeforeStage(quest, a_entry.index, a_reporter == 0 && pastQuests.contains(quest->GetFormID()));  // what its fragment would take from our player stays theirs
+				Keeps::BeforeStage(quest, a_entry.index, Withholds(quest->GetFormID(), a_reporter));  // what its fragment would take from our player stays theirs
 				if (Run(std::format("setstage {} {}", name, a_entry.index))) {
 					++counts.made;
 					lastMade = std::format("{} {}", name, a_entry.index);
@@ -1528,7 +1534,10 @@ namespace QuestSync
 		{
 			if (const auto n = maker.Unpark(a_quest, a_now); n != 0) {
 				++counts.parkedQuests;
-				pastQuests.insert(a_quest);
+				{
+					std::lock_guard lock{ coSaveLock };
+					caughtUp.Add(a_quest);
+				}
 				logs::info("Quests: {} started here: the session's word on it ({} entries, put aside as it never ran here) is made now", QuestName(a_quest), n);
 			}
 		}
@@ -1587,7 +1596,6 @@ namespace QuestSync
 			view.Clear();
 			maker.Clear();
 			story.Clear();
-			pastQuests.clear();
 			guard.Clear();
 			apart.Clear();
 			again.clear();
@@ -2428,6 +2436,7 @@ namespace QuestSync
 	{
 		std::lock_guard lock{ coSaveLock };
 		loadedRuns.clear();
+		caughtUp.Clear();  // not in the save: a quest caught up half way in it counts as begun by our player
 	}
 
 	void Clear()
