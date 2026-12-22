@@ -24,6 +24,8 @@ dev drops ref $OWN
 expect reply 'inworld=0' -- the session's copy stands for the item now, as before a friend takes it
 dev drops list
 expect reply 'lying=1 .*base=0005ACE4 count=7 .*copy=[0-9A-F]{8} blocked=1' -- it lies in the session, its copy here
+dev drops
+expect reply 'named=[^ ]*(event|late)' -- the game's own drop event named the item it became
 dev console save SkyrimCoopLaneA -- a save in the middle of the evening
 wait until game 'Save: saving .SkyrimCoopLaneA' 10
 wait 6
