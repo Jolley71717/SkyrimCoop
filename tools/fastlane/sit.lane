@@ -27,9 +27,17 @@ need game
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
 expect engine $COPY sit == 3 20 -- sitting (engine state)
-expect engine $COPY package == 27 3 -- its own AI on the engine's DoNothing package
 expect engine $COPY seatPuts >= 1 3 -- put there by us, once or more
 set SEATED 'sit marks $CHAIR' 'taken=1 by=[0-9]+:($COPY)' -- the chair is taken by it (engine state); the rest needs it seated
+set PUTS 'describe $COPY' 'seatPuts=([0-9]+)' -- how often it was put there so far
+dev console '$COPY.evp' -- its own AI looks for something to do (the console's EvaluatePackage)
+wait 4
+dev console '$COPY.evp'
+wait 6
+dev sit
+expect reply 'getUpsRefused=[1-9]' -- its own AI did ask to get it up, and was refused
+expect engine $COPY sit == 3 -- it sits all the same
+expect engine $COPY seatPuts == $PUTS -- and never left the chair: it was not put back in
 wait until bot:sitter 'do getup' 25 -- the friend gets up
 expect engine $COPY sit == 4 3 -- getting up, the engine's animated way
 expect engine $COPY sit == 0 6 -- up
@@ -51,8 +59,6 @@ wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- its stand-in
 expect engine $COPY sit == 3 20 -- sitting
 set SEATED 'sit marks $CHAIR' 'taken=1 by=[0-9]+:($COPY)' -- in the chair; the rest needs it seated
-wait 12
-expect engine $COPY sit == 3 2 -- still sitting: its own AI does not get it up
 wait until game 'Players: player [0-9]+ left' 30 -- it leaves
 wait 5
 dev 'sit marks $CHAIR'

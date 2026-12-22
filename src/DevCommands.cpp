@@ -1285,7 +1285,6 @@ namespace DevCommands
 		//   fallTime        the controller's +0x244 (Actor::Update reads it to tell a fall into water)
 		//   airborne        charState 1 or 2 (Actor::IsInMidair, +6747F0, ID 37243; SE +5D1620, ID 36259, judges a rider by
 		//                   its mount's state 2 the same way)
-		//   package         the type of the package its AI is on (27: the engine's DoNothing, a stand-in's), none without one
 		//   inJumpState     the graph's bInJumpState (none when its graph has no such variable), which Actor::Dismount
 		//                   (+6AC260; SE +605F70) reads and refuses on
 		//   swimming        the swim bit of its own ActorState (bit 0x400 of ActorState +0x8): SetSwimming (+6AE890, ID 37946;
@@ -1350,9 +1349,6 @@ namespace DevCommands
 			add("airborne", flag(charState == 1 || charState == 2));
 			bool inJump = false;
 			add("inJumpState", a_actor->GetGraphVariableBool("bInJumpState", inJump) ? flag(inJump) : "none");
-			const auto process = a_actor->GetActorRuntimeData().currentProcess;
-			const auto package = process ? process->currentPackage.package : nullptr;
-			add("package", package ? std::format("{}", static_cast<int>(std::to_underlying(package->packData.packType.get()))) : "none");
 			const auto state = a_actor->AsActorState();
 			add("swimming", state ? flag(state->IsSwimming()) : "none");
 			// sneaking, sprinting: the engine's own answers (ActorState's bits 9 and 8: IsSneaking, IsSprinting); isInSneak: its
@@ -1367,6 +1363,7 @@ namespace DevCommands
 			add("graphSprints", a_actor->GetGraphVariableBool("IsSprinting", graphSprints) ? flag(graphSprints) : "none");
 			// when it may cry out again: only the engine's cry of pain writes it (+69BC90 through +702580), 0 before the first
 			static_assert(offsetof(RE::HighProcessData, voiceTimer) == 0x328);
+			const auto process = a_actor->GetActorRuntimeData().currentProcess;
 			add("criedAt", process && process->high ? std::format("{:.1f}", process->high->voiceTimer) : "none");
 			const bool loaded = a_actor->Is3DLoaded();
 			add("inWater", flag(loaded && Water::HeldByWater(a_actor)));

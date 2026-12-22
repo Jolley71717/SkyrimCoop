@@ -261,7 +261,6 @@ namespace RemotePlayers
 			Clock::time_point                   tintAt{};
 			std::uint64_t                       tintsSet = 0;
 			bool                                tintSaid = false;
-			StandInRules::NoPackages noPackages;  // its own AI kept from starting packages (the engine's DoNothing)
 			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
 			StandInRules::EquipNudge equipNudge;  // an equip whose model load stays pending, finished the game's own way
 			// Frames (not asks) that told it again, as the game's own update would: one slow draw counts dozens (under lock).
@@ -2279,22 +2278,6 @@ namespace RemotePlayers
 			}
 		}
 
-		// Its own AI runs no package: on the engine's DoNothing one (StandInRules::NoPackages; Actor::
-		// InitiateDoNothingPackage, +67FC60, AE ID 37402; SE ID 36408), which wants a process of level 0 or 1.
-		void KeepIdle(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
-		{
-			const auto process = a_actor->GetActorRuntimeData().currentProcess;
-			const bool ready = a_actor->Is3DLoaded() && process && std::to_underlying(process->processLevel.get()) < 2;
-			const auto package = process ? process->currentPackage.package : nullptr;
-			const bool on = package && package->packData.packType == RE::PACKAGE_TYPE::kDoNothing;
-			if (!a_remote.noPackages.Due(a_actor->GetFormID(), ready, on, a_now)) {
-				return;
-			}
-			const auto had = package ? package->GetFormID() : 0;
-			a_actor->InitiateDoNothingPackage();
-			logs::info("Players: player {}'s stand-in {:08X} given the engine's DoNothing package (was on {:08X}; {} given)", a_id, a_actor->GetFormID(), had, a_remote.noPackages.given);
-		}
-
 		void KeepFull(RE::Actor* a_actor)
 		{
 			const auto values = a_actor->AsActorValueOwner();
@@ -2985,7 +2968,6 @@ namespace RemotePlayers
 				remote.stride.Look(actor.get(), now);
 			}
 			KeepFull(actor.get());
-			KeepIdle(id, remote, actor.get(), now);
 			ShowName(id, remote, actor.get());  // their health on it when it changed (their status)
 			FixDraw(id, remote, actor.get(), sample->state, now);
 			if (eventsFromTick && actor->Is3DLoaded()) {

@@ -281,12 +281,13 @@ namespace SitRules
 			bool          held = false;
 			bool          assisted = false;
 			bool          dropped = false;  // no longer this sit's actor: anything else waiting for it (a stand) goes too
+			bool          kept = false;     // a getting up of its own AI's is refused (KeepsSeat)
 			auto operator<=>(const Change&) const = default;
 		};
 
 		// This tick: the actor that shows it here (0: none) and whether it is held and assisted. Returns what the sets are
 		// told: the old actor's unmarking first, then the actor's own marks.
-		std::vector<Change> Set(std::uint32_t a_id, bool a_held, bool a_assisted)
+		std::vector<Change> Set(std::uint32_t a_id, bool a_held, bool a_assisted, bool a_kept = false)
 		{
 			std::vector<Change> out;
 			if (id != 0 && id != a_id) {
@@ -295,8 +296,9 @@ namespace SitRules
 			id = a_id;
 			holding = a_id != 0 && a_held;
 			assisting = a_id != 0 && a_assisted;
+			keeping = a_id != 0 && a_kept;
 			if (a_id != 0) {
-				out.push_back({ .id = a_id, .held = holding, .assisted = assisting });
+				out.push_back({ .id = a_id, .held = holding, .assisted = assisting, .kept = keeping });
 			}
 			return out;
 		}
@@ -314,11 +316,13 @@ namespace SitRules
 		[[nodiscard]] std::uint32_t Id() const { return id; }
 		[[nodiscard]] bool          Holding() const { return holding; }
 		[[nodiscard]] bool          Assisting() const { return assisting; }
+		[[nodiscard]] bool          Keeping() const { return keeping; }
 
 	private:
 		std::uint32_t id = 0;
 		bool          holding = false;
 		bool          assisting = false;
+		bool          keeping = false;
 	};
 
 	// Not placed by its states, nor told its walk: in furniture or getting in or out as the engine has it, or near the
@@ -327,6 +331,19 @@ namespace SitRules
 	[[nodiscard]] constexpr bool Held(bool a_saidIn, bool a_near, SitState a_state, bool a_occupies, bool a_freed = false)
 	{
 		return (a_saidIn && a_near) || (!a_freed && (a_state != SitState::kNormal || a_occupies));
+	}
+
+	// Whether an actor's own AI may not get it up: its friend or runner is in the furniture this game has it in, or is about
+	// to put it in. The hooked update is not all of an actor's AI: its process's part runs on its own (+6E67C0, +704C70), and
+	// a package that starts there gets a seated actor up first (+691590, unless it is a sit or sleep one), as some twenty
+	// package procedures do: all through the actor's own get-up (+691370, vtable slot 0xDE). Seen in the game: a stand-in
+	// put in a chair left it 32 ms later, again and again, its friend still seated. One dead, knocked down or in a paired
+	// animation is the engine's to get out, and a getting up already begun (it was hit: +6CCC50) goes on through the same call
+	// (+704C70, at want-to-stand and want-to-wake). A rider is not kept: only furniture is a seat here.
+	[[nodiscard]] constexpr bool KeepsSeat(bool a_wanted, bool a_ready, bool a_freed) { return a_wanted && a_ready && !a_freed; }
+	[[nodiscard]] constexpr bool RefusesGetUp(bool a_kept, bool a_rising, bool a_dead, bool a_knocked, bool a_paired)
+	{
+		return a_kept && !a_rising && !a_dead && !a_knocked && !a_paired;
 	}
 
 	// A round starts once the actor and the furniture have had their 3D this long (a way in on a skeleton still loading

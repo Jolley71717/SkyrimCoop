@@ -6,7 +6,10 @@
 #include "game/RemotePlayers.h"
 #include "game/RideRules.h"
 #include "game/SitRules.h"
+#include "game/VtableHook.h"
 #include "net/FormsCommand.h"
+
+#include <intrin.h>
 
 #include <atomic>
 #include <cmath>
@@ -66,11 +69,14 @@ namespace Furniture
 		std::unordered_set<RE::FormID> standIds;
 		// Actors let go of (SitRules::Act::kFree): out of their furniture in their next update, on its thread.
 		std::unordered_set<RE::FormID> freeIds;
+		// Actors whose own AI may not get them up (SitRules::KeepsSeat).
+		std::unordered_set<RE::FormID> keptIds;
 		// Whether each set holds any actor: the update hooks ask for every actor every frame, and skip the lock when none.
 		std::atomic<bool> anyHeld{ false };
 		std::atomic<bool> anyAssisted{ false };
 		std::atomic<bool> anyStand{ false };
 		std::atomic<bool> anyFree{ false };
+		std::atomic<bool> anyKept{ false };
 
 		// After a change to the sets (setLock held).
 		void Published()
@@ -79,6 +85,7 @@ namespace Furniture
 			anyAssisted.store(!assistedIds.empty(), std::memory_order_release);
 			anyStand.store(!standIds.empty(), std::memory_order_release);
 			anyFree.store(!freeIds.empty(), std::memory_order_release);
+			anyKept.store(!keptIds.empty(), std::memory_order_release);
 		}
 
 		struct Counts
@@ -92,6 +99,8 @@ namespace Furniture
 		std::atomic<std::uint64_t> standsWritten{ 0 };  // stands started in the actor's own update (kStand)
 		std::atomic<std::uint64_t> freesWritten{ 0 };   // actors let go of in their own update (kFree)
 		std::atomic<std::uint64_t> freesForced{ 0 };    // of those, still in it after the engine's quick stop
+
+		std::atomic<std::uint64_t> getUpsRefused{ 0 };  // of an actor's own AI, its friend or runner still in its seat
 
 		std::string KeyText(const Key& a_key)
 		{
@@ -147,6 +156,7 @@ namespace Furniture
 			for (const auto& change : a_changes) {
 				SetIn(heldIds, change.id, change.held);
 				SetIn(assistedIds, change.id, change.assisted);
+				SetIn(keptIds, change.id, change.kept);
 				if (change.dropped) {
 					standIds.erase(change.id);
 				}
@@ -154,9 +164,9 @@ namespace Furniture
 			Published();
 		}
 
-		void Mark(SitRules::Marks& a_marks, RE::FormID a_id, bool a_held, bool a_assisted)
+		void Mark(SitRules::Marks& a_marks, RE::FormID a_id, bool a_held, bool a_assisted, bool a_kept = false)
 		{
-			Apply(a_marks.Set(a_id, a_held, a_assisted));
+			Apply(a_marks.Set(a_id, a_held, a_assisted, a_kept));
 		}
 
 		bool GettingOnOrOffMount(const RE::Actor* a_actor)
@@ -437,7 +447,8 @@ namespace Furniture
 				// Kept where it is (held as it was, when it is the same actor), but the engine's full update no longer runs
 				// for it: its new runner says what comes next.
 				a_wanted.readySince.reset();
-				Mark(a_wanted.marks, id, a_wanted.marks.Id() == id && a_wanted.marks.Holding(), false);
+				const bool same = a_wanted.marks.Id() == id;
+				Mark(a_wanted.marks, id, same && a_wanted.marks.Holding(), false, same && a_wanted.marks.Keeping());
 				return;
 			}
 			const bool saidIn = a_wanted.sit.on && believed;
@@ -497,6 +508,8 @@ namespace Furniture
 						break;  // ready means the furniture's 3D is here, and wanted that a place is free: never
 					}
 					++counts.puts;
+					// Kept before it is in: its process's part of the AI runs on other threads and may ask for its get-up at once.
+					Mark(a_wanted.marks, id, true, a_wanted.seat.Assist(), true);
 					const bool took = PutIn(actor.get(), furniture.get(), *place);
 					counts.putsTaken += took ? 1 : 0;
 					logs::info("Furniture: {} is put in {:08X} ({}) at marker {} (said {}): taken={} sitState={} (before: {})", RiderText(a_rider), furniture->GetFormID(),
@@ -549,7 +562,50 @@ namespace Furniture
 			}
 			a_wanted.markerHere = a_wanted.seat.Seated() ? MarkerOf(actor.get()) : Protocol::NO_MARKER;
 			Mark(a_wanted.marks, id, SitRules::Held(saidIn, a_wanted.nearBy, state, SitRules::Occupying(facts.inWanted, facts.inOther, state), a_wanted.seat.Freed()),
-				a_wanted.seat.Assist());
+				a_wanted.seat.Assist(), SitRules::KeepsSeat(facts.wanted, facts.ready, a_wanted.seat.Freed()));
+		}
+
+		// The actor's own get-up (Actor's vtable slot 0xDE, 222: +691370; SE the same slot, +5EC540): every way its AI has out
+		// of a seat but the quick stop. It gives the actor a get-up package, which its process plays two frames later. Ours
+		// (kStand: +722E10) does not come through here. Any thread.
+		constexpr std::size_t GET_UP_INDEX = 0xDE;
+		using GetUpFn = void (*)(RE::Actor*);
+		GetUpFn originalGetUp = nullptr;
+
+		void GetUpHook(RE::Actor* a_actor)
+		{
+			if (a_actor && anyKept.load(std::memory_order_acquire)) {
+				bool kept = false;
+				{
+					std::scoped_lock l{ setLock };
+					kept = keptIds.contains(a_actor->GetFormID());
+				}
+				const auto state = kept ? a_actor->AsActorState() : nullptr;
+				if (state && SitRules::RefusesGetUp(kept, SitRules::GettingUp(StateOf(a_actor)), a_actor->IsDead(), state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal, a_actor->IsInKillMove())) {
+					// Whose it was, for the first few: the caller's place in the game and the package the actor is on.
+					if (const auto n = getUpsRefused.fetch_add(1, std::memory_order_relaxed); n < 8) {
+						const auto process = a_actor->GetActorRuntimeData().currentProcess;
+						const auto package = process ? process->currentPackage.package : nullptr;
+						logs::info("Furniture: {:08X} kept in its seat: its own AI would get it up (from game+{:X}, package {:08X} type {}, sitState={})", a_actor->GetFormID(),
+							reinterpret_cast<std::uintptr_t>(_ReturnAddress()) - REL::Module::get().base(), package ? package->GetFormID() : 0,
+							package ? static_cast<int>(std::to_underlying(package->packData.packType.get())) : -1, static_cast<std::uint32_t>(StateOf(a_actor)));
+					}
+					return;
+				}
+			}
+			originalGetUp(a_actor);
+		}
+
+		void HookGetUp()
+		{
+			static bool tried = false;
+			if (std::exchange(tried, true)) {
+				return;
+			}
+			REL::Relocation<std::uintptr_t> vtable{ RE::VTABLE_Character[0] };
+			if (!VtableHook::Slot(vtable.address(), GET_UP_INDEX, &GetUpHook, originalGetUp, "Furniture", "Character get-up")) {
+				logs::warn("Furniture: a stand-in's own AI may get it out of its seat");
+			}
 		}
 
 		// An actor's sit state made normal as the engine's own exit handler does it (+7CD1F0; SE +721590): through its
@@ -763,6 +819,7 @@ namespace Furniture
 
 	void Started(std::uint32_t a_ourId)
 	{
+		HookGetUp();
 		ourId = a_ourId;
 		active = true;
 		said.Clear();
@@ -868,6 +925,7 @@ namespace Furniture
 			assistedIds.clear();
 			standIds.clear();
 			freeIds.clear();
+			keptIds.clear();
 			Published();
 		}
 		active = false;
@@ -888,6 +946,7 @@ namespace Furniture
 		assistedIds.clear();
 		standIds.clear();
 		freeIds.clear();
+		keptIds.clear();
 		Published();
 	}
 
@@ -905,6 +964,7 @@ namespace Furniture
 		assistedIds.erase(a_actor->GetFormID());
 		standIds.erase(a_actor->GetFormID());
 		freeIds.erase(a_actor->GetFormID());
+		keptIds.erase(a_actor->GetFormID());
 		Published();
 	}
 
@@ -1029,11 +1089,11 @@ namespace Furniture
 		out += std::format(
 			" | sits sent={} heard={} notBelieved={} lacked={} taken={} scans={} puts={} putsTaken={} stands={} standsWritten={} standsWaiting={} quicks={} frees={} "
 			"freesWritten={} freesForced={} freesWaiting={} releases={} "
-			"handedToUs={} heldNow={} assistedNow={} assistFrames={} eventsKept={}",
+			"handedToUs={} heldNow={} assistedNow={} assistFrames={} eventsKept={} getUpsRefused={}",
 			counts.sent, counts.heard, counts.notBelieved, counts.lacked, counts.taken, counts.scans, counts.puts, counts.putsTaken, counts.stands,
 			standsWritten.load(std::memory_order_relaxed), standsWaiting, counts.quicks, counts.frees, freesWritten.load(std::memory_order_relaxed),
 				freesForced.load(std::memory_order_relaxed), freesWaiting, counts.releases, counts.handedToUs, heldNow, assistedNow,
-			assistFrames.load(std::memory_order_relaxed), eventsKept.load(std::memory_order_relaxed));
+			assistFrames.load(std::memory_order_relaxed), eventsKept.load(std::memory_order_relaxed), getUpsRefused.load(std::memory_order_relaxed));
 		return out;
 	}
 }

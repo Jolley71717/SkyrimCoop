@@ -878,7 +878,7 @@ TEST("sit seat: one its own AI sits in other furniture again and again while its
 
 TEST("sit acts: each try has a name for the developer channel")
 {
-	for (const auto act : { Act::kNone, Act::kPut, Act::kPut, Act::kStand, Act::kQuick, Act::kFree }) {
+	for (const auto act : { Act::kNone, Act::kPut, Act::kStand, Act::kQuick, Act::kFree }) {
 		CHECK(SitRules::ActName(act) != "?");
 	}
 }
@@ -920,6 +920,35 @@ TEST("sit marks: an actor that goes or changes is let go of, and a sit with no a
 	const auto dropped = other.Drop();
 	CHECK((dropped && *dropped == Change{ .id = 0xFF000901, .dropped = true }));
 	CHECK(!other.Drop());
+}
+
+TEST("sit keeps its seat: an actor's own AI can't get it up while its friend is seated, and the mark goes with the sit")
+{
+	using Change = SitRules::Marks::Change;
+	CHECK(SitRules::KeepsSeat(true, true, false));
+	CHECK(!SitRules::KeepsSeat(false, false, false));  // its friend got up
+	CHECK(!SitRules::KeepsSeat(true, false, false));   // dead, far or without its 3D
+	CHECK(!SitRules::KeepsSeat(true, true, true));     // let go of
+	CHECK(SitRules::RefusesGetUp(true, false, false, false, false));
+	CHECK(!SitRules::RefusesGetUp(false, false, false, false, false));
+	CHECK(!SitRules::RefusesGetUp(true, true, false, false, false));  // one already begun goes on
+	CHECK(!SitRules::RefusesGetUp(true, false, true, false, false));
+	CHECK(!SitRules::RefusesGetUp(true, false, false, true, false));
+	CHECK(!SitRules::RefusesGetUp(true, false, false, false, true));
+
+	SitRules::Marks marks;
+	auto changes = marks.Set(0xFF000801, true, false, true);
+	CHECK((changes.size() == 1u && changes[0] == Change{ .id = 0xFF000801, .held = true, .kept = true }));
+	CHECK(marks.Keeping());
+	// Its friend is up: still held while it gets up, no longer kept.
+	changes = marks.Set(0xFF000801, true, true, false);
+	CHECK((changes.size() == 1u && changes[0] == Change{ .id = 0xFF000801, .held = true, .assisted = true }));
+	CHECK(!marks.Keeping());
+	// Another actor shows it: the old one unmarked, none kept with no actor.
+	(void)marks.Set(0xFF000801, true, false, true);
+	changes = marks.Set(0, true, true, true);
+	CHECK((changes.size() == 1u && changes[0] == Change{ .id = 0xFF000801, .dropped = true }));
+	CHECK(!marks.Keeping());
 }
 
 TEST("sit find: a cell is walked for furniture at most once a second; a station is one with a bench type")
