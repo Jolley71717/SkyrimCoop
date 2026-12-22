@@ -79,7 +79,7 @@ pk_shape() { pk_is "$1" loaded3d 1 && field shown "$1"; }
 # pk_judged <counts reply> <why>: how many of our player's own were judged so (0 when none)
 pk_judged() { local j n; j=$(field judged "$1"); n=$(tr ',' '\n' <<<"$j" | sed -n "s/^$2://p" | head -1); echo "${n:-0}"; }
 # pk_why_untold <counts reply>: the counts that say why a pickup was not told (for a FAIL's reason)
-pk_why_untold() { tr ' ' '\n' <<<"$1" | grep -E '^(takes|takesNoRef|takesOtherBase|sent|judged|queued|eventsDropped)=' | tr '\n' ' '; }
+pk_why_untold() { tr ' ' '\n' <<<"$1" | grep -E '^(takes|takesCall|takesNamed|takesNoRef|takesOtherBase|sent|judged|queued|eventsDropped)=' | tr '\n' ' '; }
 
 # ---- the checks (each reads both games through dc) ----------------------------------------------------------------
 
@@ -464,8 +464,9 @@ step_pickups() {
 	fi
 
 	# How the plugin made its game writes (until the frame hook, off the game's main thread: counted, for the record), and
-	# the take events that named no reference or another base (a FAIL to tell the session reads them)
-	for w in host vm; do echo "     $w: $(dc $w pickups | tr ' ' '\n' | grep -E '^(offmain|takesNoRef|takesOtherBase|bothTook|parked|reapplied|held|waited|attached|ownTakesWatched|overflow|refused|eventsDropped|heardDropped|plants|censuses|judged|skipped|respawnHours)=' | tr '\n' ' ')"; done
+	# our player's gains the engine's pick-up call told (takesCall), an event named (takesNamed), or neither (takesNoRef: a
+	# script's item, no pick-up), and those that named another base (a FAIL to tell the session reads them)
+	for w in host vm; do echo "     $w: $(dc $w pickups | tr ' ' '\n' | grep -E '^(offmain|takesCall|takesNamed|takesNoRef|takesOtherBase|bothTook|parked|reapplied|held|waited|attached|ownTakesWatched|overflow|refused|eventsDropped|heardDropped|plants|censuses|judged|skipped|respawnHours)=' | tr '\n' ' ')"; done
 
 	section "pickups: both back in $SMOKE_CELL"
 	doors_coc "$SMOKE_CELL"
@@ -503,7 +504,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "side step: 250 across the line, left then right, a quarter on" "$(walk_side 0 0 100 0 250 1),$(walk_side 0 0 100 0 250 -1)" "62 250,62 -250"
 	t "side step: no line when on it" "$(walk_side 5 5 5 5 250 1 || echo none)" none
 	t "at: a ref's place" "$(walk_at 'ref=000A0E41 kind=none dist=320 at=(-12.5,170,34) enabled=1')" "-12.5 170 34"
-	t "untold: the counts that say why" "$(pk_why_untold 'installed=1 takes=0 takesNoRef=3 takesOtherBase=0 sent=0 judged=- x=1')" "takes=0 takesNoRef=3 takesOtherBase=0 sent=0 judged=- "
+	t "untold: the counts that say why" "$(pk_why_untold 'installed=1 takes=0 takesCall=0 takesNamed=0 takesNoRef=3 takesOtherBase=0 sent=0 judged=- x=1')" "takes=0 takesCall=0 takesNamed=0 takesNoRef=3 takesOtherBase=0 sent=0 judged=- "
 
 	# Both games faked: references (item I1, book B1, flora F1, tree T1) each with a state in each world (in, held, gone,
 	# off, harv, flag); SHARE=1 is the mod at work (a take or harvest is made in the other world), 0 a mod that shares
@@ -555,7 +556,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"pickups near "*) echo "${NEAR_REPLY:-near=0}" ;;
 			"pickups ref "*) refline "$w" "${a[2]}" ;;
 			"pickups take "*) ftake "$w" "${a[2]}" ;;
-			pickups) echo "installed=1 takes=$(get "$w" sent) takesNoRef=0 takesOtherBase=0 sent=$(get "$w" sent) harvestsSent=$(get "$w" harvestsSent) applied=$(get "$w" applied) asks=$(get "$w" asks) catchUps=$(get "$w" catchUps) judged=book:$(get "$w" book) offmain=0" ;;
+			pickups) echo "installed=1 takes=$(get "$w" sent) takesCall=$(get "$w" sent) takesNamed=0 takesNoRef=0 takesOtherBase=0 sent=$(get "$w" sent) harvestsSent=$(get "$w" harvestsSent) applied=$(get "$w" applied) asks=$(get "$w" asks) catchUps=$(get "$w" catchUps) judged=book:$(get "$w" book) offmain=0" ;;
 			"pathto "*) [ "${a[1]}" = stop ] && echo stopped || echo "pathing to ${a[1]}" ;;
 			pathto) echo "not walking; last: arrived to it" ;;
 			"walkto "*) [ "${a[1]}" = stop ] && echo stopped || echo "walking to ${a[1]}" ;;

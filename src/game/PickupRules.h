@@ -21,8 +21,8 @@
 //
 // The class is judged by what the engine keeps, never by a record's or a script's name, so a mod's item or plant is
 // shared as the base game's are:
-// - every loose item reference of the load order our player picks up (TESContainerChangedEvent from nothing to our player,
-//   naming the reference): a weapon, armor, ammo, a potion or food, an ingredient, misc (gold, gems, ore, clutter), a
+// - every loose item reference of the load order our player picks up (the player's PickUpObject, or an item gained from
+//   nobody whose event names its reference): a weapon, armor, ammo, a potion or food, an ingredient, misc (gold, gems, ore, clutter), a
 //   soul gem, a scroll, a torch, an apparatus. In every other game that reference goes out of the world (disabled, never
 //   deleted: a load of a save brings back what its plugin placed).
 // - every plant and tree our player harvests (a flora or a tree with something to harvest): harvested in every game, and
@@ -613,6 +613,55 @@ namespace PickupRules
 
 		std::unordered_map<std::uint32_t, State> seen;
 		std::uint64_t                            forgot = 0;
+	};
+
+	// One word for each loose item our player gains. The engine takes a reference out of the world in the player's own
+	// PickUpObject, and sends the event of the item gained from inside it. That event names the reference only when the item
+	// keeps it (a persistent one), so the call says what was taken, and the event is heard only outside of it: a script that
+	// puts a reference straight into our player's inventory. One of these a thread.
+	class Gains
+	{
+	public:
+		enum class Heard : std::uint8_t
+		{
+			kInCall,   // the item of the pick-up under way: its call tells of it
+			kNamed,    // a reference put in the inventory with no pick-up
+			kUnnamed,  // no reference: a script's item, a quest's reward
+		};
+
+		// A pick-up begins. a_loose: its reference lay in the world (in a cell, not disabled): a trader's own is picked up by
+		// the same call, out of their chest.
+		void Begin(std::uint32_t a_ref, std::uint32_t a_base, bool a_loose) { calls.push_back({ a_ref, a_base, a_loose }); }
+
+		// The pick-up is over: the reference our player took from the world, or none. a_out: it is out of the world now (the
+		// engine takes no item it calls unplayable, and leaves it lying there).
+		std::optional<std::uint32_t> End(bool a_out)
+		{
+			if (calls.empty()) {
+				return std::nullopt;
+			}
+			const auto call = calls.back();
+			calls.pop_back();
+			return call.loose && a_out ? std::optional{ call.ref } : std::nullopt;
+		}
+
+		// An item came to our player from nobody. a_ref: the reference its event names, 0 for none.
+		[[nodiscard]] Heard Gained(std::uint32_t a_base, std::uint32_t a_ref) const
+		{
+			if (!calls.empty() && calls.back().base == a_base) {
+				return Heard::kInCall;
+			}
+			return a_ref != 0 ? Heard::kNamed : Heard::kUnnamed;
+		}
+
+	private:
+		struct Call
+		{
+			std::uint32_t ref = 0;
+			std::uint32_t base = 0;
+			bool          loose = false;
+		};
+		std::vector<Call> calls;
 	};
 
 	// The references this game told the session of or made from its word since the welcome or the load: a friend's word on

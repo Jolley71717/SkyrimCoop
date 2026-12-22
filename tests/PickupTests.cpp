@@ -1038,3 +1038,61 @@ TEST("pickup rules: a mod's harvest read by the census before the delayed scan i
 	CHECK(!scan(0xC3));
 	CHECK(!plants.StateOf(0xC4).has_value());
 }
+
+// ---- which thing our player took ----------------------------------------------------------------------------------
+
+using GainHeard = PickupRules::Gains::Heard;
+
+TEST("pickup rules: a pick-up whose event names no reference is told from its call, once it is out of the world")
+{
+	PickupRules::Gains gains;
+	gains.Begin(0x1A2B3, SWEETROLL, true);
+	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kInCall);  // 1.7.104: the event of a loose item's pick-up names nothing
+	CHECK(gains.End(true) == 0x1A2B3u);
+	CHECK(!gains.End(true));  // and that is all
+	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kUnnamed);
+}
+
+TEST("pickup rules: a pick-up whose event does name its reference is one take, not two")
+{
+	PickupRules::Gains gains;
+	gains.Begin(0x1A2B3, SWEETROLL, true);
+	CHECK(gains.Gained(SWEETROLL, 0x1A2B3) == GainHeard::kInCall);
+	CHECK(gains.End(true) == 0x1A2B3u);
+}
+
+TEST("pickup rules: a pick-up the engine refused leaves the thing there: nothing told")
+{
+	PickupRules::Gains gains;
+	gains.Begin(0x1A2B3, SWEETROLL, true);
+	CHECK(!gains.End(false));
+	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kUnnamed);
+}
+
+TEST("pickup rules: a trader's own item, out of their chest by the same call, is no take from the world")
+{
+	PickupRules::Gains gains;
+	gains.Begin(0x1A2B3, SWEETROLL, false);
+	CHECK(gains.Gained(SWEETROLL, 0x1A2B3) == GainHeard::kInCall);
+	CHECK(!gains.End(true));
+}
+
+TEST("pickup rules: with no pick-up under way a script's reference is a take by its name, its plain item is none")
+{
+	PickupRules::Gains gains;
+	CHECK(gains.Gained(SWEETROLL, 0x1A2B3) == GainHeard::kNamed);
+	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kUnnamed);
+}
+
+TEST("pickup rules: what a script gives while a pick-up is under way is not that pick-up; one inside another keeps its own")
+{
+	PickupRules::Gains gains;
+	gains.Begin(0x1A2B3, SWEETROLL, true);
+	CHECK(gains.Gained(DAGGER, 0) == GainHeard::kUnnamed);
+	CHECK(gains.Gained(DAGGER, 0x1A2B4) == GainHeard::kNamed);
+	gains.Begin(0x1A2B4, DAGGER, true);
+	CHECK(gains.Gained(DAGGER, 0) == GainHeard::kInCall);
+	CHECK(gains.End(true) == 0x1A2B4u);
+	CHECK(gains.Gained(SWEETROLL, 0) == GainHeard::kInCall);
+	CHECK(gains.End(true) == 0x1A2B3u);
+}

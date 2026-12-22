@@ -44,6 +44,10 @@ namespace Pickups
 	// The session ended: what it told us is forgotten (what was made here stays made: this world's now).
 	void Clear();
 
+	// Asked by the other sinks of the container event, on its thread: whether a_base came to our player from the world just
+	// now (the event of a pick-up names no reference).
+	[[nodiscard]] bool PickingUp(std::uint32_t a_base);
+
 	// Developer channel: `pickups` (one line of counts), `pickups near [radius]` (loose items and plants near our player),
 	// `pickups pick <item|book|key|flora> [radius]` (the nearest one of that sort, for the rig to walk to), `pickups ref
 	// <ref hex>` (what became of a reference here), `pickups take <ref hex>` (our player's activation of it, within reach:

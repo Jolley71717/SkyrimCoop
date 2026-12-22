@@ -1,0 +1,60 @@
+# Loose things and plants with a friend (docs/DESIGN.md, "Taken from the world"): what the friend picks up goes out of our
+# world, what our player picks up is told to the friend, once, and so is a plant our player harvests. About a minute and
+# a half.
+#   tools\fastlane\fastlane.ps1 pickup
+# Stand anywhere: the lane jumps to Esbern's vault in Riften, then to Riverwood (coc and player.moveto, set-up). Load a
+# save after it: two loose things and a plant are gone.
+title a loose thing one player picks up goes out of the other's world, and a harvest is told
+
+step setup
+need game
+dev console coc RiftenEsbernsVault -- set-up: a cell full of loose things no one owns
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+
+step theirs
+set THEIRS 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- the nearest loose thing our player may take
+set THEIRBASE 'pickups ref $THEIRS' 'base=([0-9A-F]{8})'
+dev pickups ref $THEIRS
+expect reply 'inworld=1' -- in our world until then (engine state)
+bot friend --do 5:pickup:$THEIRS:$THEIRBASE --seconds 100 -- the friend takes it
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait 8
+need game
+dev pickups ref $THEIRS
+expect reply 'inworld=0' -- out of our world (engine state)
+
+step ours
+need game
+set ME 'session status' 'player=([0-9]+)' -- our player's number
+set OURS 'pickups pick item 1500' 'ref=([0-9A-F]{8})' -- the next loose thing
+set OURBASE 'pickups ref $OURS' 'base=([0-9A-F]{8})'
+set HAD 'drops count $OURBASE' '^count=([0-9]+)' -- how many our player has of it
+dev console player.moveto $OURS -- set-up: our player at it
+wait 2
+dev pickups take $OURS -- our player activates it, as the activate key does
+expect reply 'activated'
+wait 1
+dev pickups ref $OURS
+expect reply 'inworld=0' -- out of the world (engine state; the proof for the next check)
+dev drops count $OURBASE
+expect reply '^count=(?!$HAD$)[1-9]' -- and in our player's hands
+wait until bot:friend 'player $ME took $OURS' 5 -- the friend is told (red up to 0.3.0-rc2)
+wait 3
+expect bot:friend count 'player $ME took $OURS' == 1 -- once
+
+step harvest
+need game
+dev console coc Riverwood -- set-up
+wait 6
+expect engine 14 3d == 1 60
+wait 5
+set PLANT 'pickups pick flora 8000' 'ref=([0-9A-F]{8})' -- the nearest plant not harvested
+dev console player.moveto $PLANT -- set-up
+wait 2
+dev pickups take $PLANT
+expect reply 'activated'
+wait until bot:friend 'player $ME harvested $PLANT' 8 -- the friend is told of a harvest
+dev pickups ref $PLANT
+expect reply 'harvested=1' -- harvested here (engine state)

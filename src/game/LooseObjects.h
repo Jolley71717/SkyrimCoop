@@ -40,6 +40,8 @@ namespace LooseObjects
 	void Rests(const Protocol::ObjectRests& a_msg);
 	// A player left: what they held falls (dynamic again where it is).
 	void Left(std::uint32_t a_playerId);
+	// Our player has a_ref in their inventory now (any thread).
+	void PickedUp(RE::FormID a_ref);
 	// The session ended: every copy held for a friend falls, and nothing is known.
 	void Clear();
 	// A load or a new game takes the world: nothing of the old one is held; the session's places are asked for again.
