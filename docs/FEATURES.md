@@ -2,9 +2,9 @@
 
 SkyrimCoop is for playing Skyrim Special Edition through with a few friends: one world, the host's, and everyone's own character in it. The host invites friends from the Steam overlay and they join. There is no server to rent or run, no port to open and no address to pass around. It is meant to play with the mods you already use, whatever order you load them in, and with friends whose mods are not quite the same as yours.
 
-This page is the feature plan. For each feature it says what players get, how it is meant to be built, what the Fallout 4 sister mod ([F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer)) already does, and in which release it is meant to arrive. It is a draft for the maintainer to review: nothing here is a promise or a date. [PLAN.md](PLAN.md) has the phases and what each must prove; [DESIGN.md](DESIGN.md) has the decisions made so far.
+[ROADMAP.md](ROADMAP.md) says what is released, what comes next and what is wanted. This page is the feature plan. For each feature it says what players get, how it is meant to be built, what the Fallout 4 sister mod ([F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer)) already does, and in which release it is meant to arrive. It is a draft for the maintainer to review: nothing here is a promise or a date. [PLAN.md](PLAN.md) has the phases and what each must prove; [DESIGN.md](DESIGN.md) has the decisions made so far.
 
-**Where it is today.** Nothing is released to play yet. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
+**Where it is today.** Version 0.2.0 is released; [ROADMAP.md](ROADMAP.md) says what is in it. Much of this page is written in the plugin by now and checked by unit tests: movement, actions, faces, riding, furniture, projectiles, NPCs and their fights, doors, quests, conversations, loot, drops, traps, the clock and weather, map markers, fast travel together. Little of it has been seen in a running game. [DESIGN.md](DESIGN.md) says of each part what is written and what has been tested; the *How* lines below are the plan as it was drafted before most of it was written, so where the two differ, DESIGN.md is right.
 
 ## How to read this page
 
@@ -378,7 +378,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 ## 7. The feature chart
 
-"In the Fallout 4 mod" is F4Multiplayer 0.21: shipped, partial (some of it), or no (not built, or not a thing in Fallout 4). "Target" is when SkyrimCoop means to have it: v0.1 (first playable), v0.2, later, or not planned. Difficulty is a rough size: S (days), M (a week or two), L (weeks, with engine work), XL (the hardest problems, a month or more).
+The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md). "In the Fallout 4 mod" is F4Multiplayer 0.21: shipped, partial (some of it), or no (not built, or not a thing in Fallout 4). "Target" is when SkyrimCoop means to have it: v0.1 (first playable), v0.2, later, or not planned. Difficulty is a rough size: S (days), M (a week or two), L (weeks, with engine work), XL (the hardest problems, a month or more).
 
 | Feature | In the Fallout 4 mod | SkyrimCoop target | Difficulty | Notes |
 | --- | --- | --- | --- | --- |
