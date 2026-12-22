@@ -110,6 +110,8 @@ party.tag_hurt = {name} ({health}%)
 
 map.found = {player} odkrywa: {place}
 
+loot.picked_first = {player} ma już: {item}.
+
 travel.offer = {player} – podróż do: {place}. Naciśnij {key}, aby podążyć.
 travel.offer_somewhere = {player} – podróż. Naciśnij {key}, aby podążyć.
 travel.refused_combat = Nie można podążyć podczas walki.

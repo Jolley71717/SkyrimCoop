@@ -110,6 +110,8 @@ party.tag_hurt = {name}（{health}%）
 
 map.found = {player}が{place}を発見しました
 
+loot.picked_first = {player}が先に{item}を取りました。
+
 travel.offer = {player}が{place}へ移動します。{key}で同行します。
 travel.offer_somewhere = {player}が移動します。{key}で同行します。
 travel.refused_combat = 戦闘中は同行できません。

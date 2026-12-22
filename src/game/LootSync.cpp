@@ -8,8 +8,11 @@
 #include "game/LocalPlayer.h"
 #include "game/LootRules.h"
 #include "game/NpcSync.h"
+#include "game/RemotePlayers.h"
 #include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
+
+#include "Text.h"
 
 namespace LootSync
 {
@@ -59,6 +62,7 @@ namespace LootSync
 		LootRules::TakenBook           taken;
 		LootRules::EmptyWatch          empty;
 		LootRules::Again               again;
+		LootRules::PickRace            pickRace;  // our picks, for one another player made first
 		LootRules::SpawnBook           spawnBook;  // friends' spawns' bodies: their moves, for a copy placed again
 		std::unordered_set<RE::FormID> vendorChests;  // every faction's merchant container
 		bool                           installed = false;
@@ -96,6 +100,7 @@ namespace LootSync
 			std::uint64_t refused = 0;        // ... refused
 			std::uint64_t stray = 0;          // answers matching no move of ours out
 			std::uint64_t replaced = 0;       // our moves answered busy that a load had taken out of the world: not sent again
+			std::uint64_t pickedFirst = 0;    // items our player gave back: another player picked them first
 			std::uint64_t openHeld = 0;       // moves held while their holder was open in our container menu
 			std::array<std::uint64_t, LootRules::SCOPE_COUNT> kept{};  // our moves by scope (kShared: reported)
 		};
@@ -356,6 +361,26 @@ namespace LootSync
 			return cell && cell->IsAttached();
 		}
 
+		// Another player's pick found a_short fewer of a_item in a_move's pockets here than it took: those our player picked
+		// after it go back out of their inventory (LootRules::PickRace), and they are told who was first.
+		void GiveBackPicks(const LootEntry& a_move, RE::TESBoundObject* a_item, std::uint32_t a_short)
+		{
+			const auto due = pickRace.GiveBack(a_move.holderId, a_move.itemId, a_move.number, a_short);
+			const auto n = LootRules::TakeHere(due, due != 0 ? PlainCount(Player(), a_item) : 0);
+			if (n == 0) {
+				return;
+			}
+			WorldObjects::TakeFromUs(a_item, static_cast<std::int32_t>(n));
+			counts.pickedFirst += n;
+			logs::info("Loot: player {} picked {:08X} out of {:08X}'s pockets first (move {}): our player gives {} back", a_move.playerId, a_move.itemId, a_move.holderId, a_move.number, n);
+			for (const auto& friendOf : RemotePlayers::Friends()) {
+				const auto name = a_item->GetName();
+				if (friendOf.id == a_move.playerId && !friendOf.name.empty() && name && name[0] != '\0') {
+					RE::SendHUDMessage::ShowHUDMessage(Text::Format("loot.picked_first", { { "player", friendOf.name }, { "item", name } }).c_str());
+				}
+			}
+		}
+
 		// Makes a move of the session's here, or says why not now.
 		LootRules::Verdict Make(const LootEntry& a_move)
 		{
@@ -395,6 +420,9 @@ namespace LootSync
 					}
 					if (n > 0) {
 						ref->RemoveItem(item, static_cast<std::int32_t>(n), RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+					}
+					if (n < a_move.count && a_move.kind == LootEntry::kPick && a_move.playerId != ourId) {
+						GiveBackPicks(a_move, item, a_move.count - n);
 					}
 					taken.Took(a_move.holderId, a_move.itemId, a_move.playerId != ourId);
 					++counts.takes;
@@ -557,7 +585,10 @@ namespace LootSync
 			std::vector<LootEntry> tagged;
 			tagged.reserve(outbox.size());
 			for (const auto& move : outbox) {
-				tagged.push_back(ledger.Sent(move, a_now));
+				const auto& sent = tagged.emplace_back(ledger.Sent(move, a_now));
+				if (sent.kind == LootEntry::kPick) {
+					pickRace.Ours(sent.tag, Localized(sent).holderId, sent.itemId, sent.count);
+				}
 			}
 			for (auto& packet : Protocol::LootBatches(tagged, Protocol::MessageType::kLoot)) {
 				a_packets.push_back(std::move(packet));
@@ -652,6 +683,7 @@ namespace LootSync
 			again.Clear();
 			empty.Clear();
 			spawnBook.Clear();
+			pickRace.Clear();
 		}
 	}
 
@@ -784,6 +816,7 @@ namespace LootSync
 			case LootRules::Ledger::Heard::kOwn:
 				++counts.own;
 				++own;
+				pickRace.Numbered(move.tag, move.number);
 				// Our put, numbered: a friend's emptied marker as of before it keeps it.
 				if (move.Puts()) {
 					taken.Put(move.holderId, move.itemId, move.count, move.number);
@@ -823,6 +856,7 @@ namespace LootSync
 		for (const auto& move : a_batch.entries) {
 			LootEntry  sent;
 			const auto mine = ledger.Answered(move, sent);
+			pickRace.Refused(move.tag);
 			if (mine == LootRules::Ledger::Mine::kNone) {
 				++counts.stray;
 			}
@@ -1199,11 +1233,11 @@ namespace LootSync
 			}
 			const auto mark = ledger.Saved();
 			return std::format("installed={} log={:08X} next={} asking={} out={} waiting={} again={} events={} sent={} resent={} emptiedSent={} heard={} made={} "
-							   "takes={} puts={} emptied={} removed={} short={} own={} had={} held={} voided={} waited={} skipped={} asks={} caughtUp={} "
+							   "takes={} puts={} emptied={} removed={} short={} pickedFirst={} own={} had={} held={} voided={} waited={} skipped={} asks={} caughtUp={} "
 							   "busy={} full={} refused={} stray={} replaced={} lost={} openHeld={} menu={:08X} dropped={} expired={} eventsDropped={} kept={} offmain={} readAtSave={} spawnBooks={} placedAgain={} bookFull={}",
 				installed ? 1 : 0, static_cast<std::uint32_t>(mark.logId), mark.next, ledger.Asking() ? 1 : 0, ledger.Out(), waiting.Size(), again.Size(),
 				Counted(counts.events), Counted(counts.sent), Counted(counts.again), Counted(counts.emptiedSent), Counted(counts.heard), Counted(counts.made),
-				Counted(counts.takes), Counted(counts.puts), Counted(counts.emptied), Counted(counts.removed), Counted(counts.shortTakes), Counted(counts.own),
+				Counted(counts.takes), Counted(counts.puts), Counted(counts.emptied), Counted(counts.removed), Counted(counts.shortTakes), Counted(counts.pickedFirst), Counted(counts.own),
 				Counted(counts.had), Counted(counts.held), Counted(counts.voided), Counted(counts.waited), Counted(counts.skipped), Counted(counts.asks),
 				Counted(counts.caughtUp), Counted(counts.busy), Counted(counts.full), Counted(counts.refused), Counted(counts.stray), Counted(counts.replaced),
 				Counted(ledger.Lost()), Counted(counts.openHeld), menuHolder.load(), Counted(waiting.Dropped()), Counted(waiting.Expired()), Counted(dropped),

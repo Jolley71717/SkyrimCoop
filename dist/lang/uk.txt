@@ -110,6 +110,8 @@ party.tag_hurt = {name} ({health}%)
 
 map.found = {player}: відкрито місце «{place}»
 
+loot.picked_first = {player}: предмет «{item}» взято раніше.
+
 travel.offer = {player}: подорож до «{place}». Натисніть {key}, щоб вирушити слідом.
 travel.offer_somewhere = {player}: подорож. Натисніть {key}, щоб вирушити слідом.
 travel.refused_combat = Не можна вирушити слідом під час бою.

@@ -110,6 +110,8 @@ party.tag_hurt = {name} ({health}%)
 
 map.found = {player} descubrió {place}
 
+loot.picked_first = {player} se llevó {item} primero.
+
 travel.offer = {player} viaja a {place}. Presiona {key} para seguirlo.
 travel.offer_somewhere = {player} se va de viaje. Presiona {key} para seguirlo.
 travel.refused_combat = No puedes seguirlo en combate.

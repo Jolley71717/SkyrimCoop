@@ -1764,6 +1764,15 @@ namespace WorldObjects
 		return takingBack;
 	}
 
+	void TakeFromUs(RE::TESBoundObject* a_base, std::int32_t a_count)
+	{
+		if (const auto player = Player(); player && a_base && a_count > 0) {
+			takingBack = true;
+			player->RemoveItem(a_base, a_count, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+			takingBack = false;
+		}
+	}
+
 	LeftUs LeftByUs(std::uint32_t a_base, std::uint32_t a_count, bool a_byHand)
 	{
 		if (takingBack) {

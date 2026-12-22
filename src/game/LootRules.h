@@ -226,6 +226,72 @@ namespace LootRules
 		return { item == Scope::kShared ? Verdict::kMake : Verdict::kSkip, item };
 	}
 
+	// ---- one item, two thieves ----------------------------------------------------------------------------------------
+
+	// Two players' hands in one person's pockets: both may take the same item, each out of their own game's copy of it.
+	// The session's order decides whose it is: the pick numbered first keeps it, the later one gives it back. Each game
+	// judges its own player alone, when it makes the other's pick here: the pick finds fewer in the pockets than it took
+	// (ours are out already), and ours of that item from those pockets were numbered later, or not numbered yet, which is
+	// later too (every move is heard in its order).
+	class PickRace
+	{
+	public:
+		static constexpr std::size_t MAX_PICKS = 256;  // ours remembered (the oldest forgotten)
+
+		// Our player's pick goes out under a_tag.
+		void Ours(std::uint32_t a_tag, std::uint32_t a_holder, std::uint32_t a_item, std::uint32_t a_count)
+		{
+			if (picks.size() >= MAX_PICKS) {
+				picks.pop_front();
+			}
+			picks.push_back({ a_tag, a_holder, a_item, a_count, 0 });
+		}
+
+		// Its echo: the session numbered it.
+		void Numbered(std::uint32_t a_tag, std::uint32_t a_number)
+		{
+			if (const auto it = std::ranges::find(picks, a_tag, &Pick::tag); it != picks.end()) {
+				it->number = a_number;
+			}
+		}
+
+		// The session did not take it (sent again under a new tag, or this game's own).
+		void Refused(std::uint32_t a_tag)
+		{
+			std::erase_if(picks, [&](const Pick& a_pick) { return a_pick.tag == a_tag; });
+		}
+
+		// Another player's pick numbered a_number found a_short fewer of a_item in a_holder's pockets here than it took:
+		// how many of ours our player gives back.
+		[[nodiscard]] std::uint32_t GiveBack(std::uint32_t a_holder, std::uint32_t a_item, std::uint32_t a_number, std::uint32_t a_short)
+		{
+			std::uint32_t back = 0;
+			for (auto it = picks.rbegin(); it != picks.rend() && back < a_short; ++it) {
+				if (it->holder != a_holder || it->item != a_item || (it->number != 0 && it->number < a_number)) {
+					continue;
+				}
+				const auto n = (std::min)(it->count, a_short - back);
+				it->count -= n;
+				back += n;
+			}
+			std::erase_if(picks, [](const Pick& a_pick) { return a_pick.count == 0; });
+			return back;
+		}
+
+		void Clear() { picks.clear(); }
+
+	private:
+		struct Pick
+		{
+			std::uint32_t tag = 0;
+			std::uint32_t holder = 0;
+			std::uint32_t item = 0;
+			std::uint32_t count = 0;
+			std::uint32_t number = 0;  // 0: not numbered yet
+		};
+		std::deque<Pick> picks;
+	};
+
 	// ---- the ledger ---------------------------------------------------------------------------------------------------
 
 	// What this game's world holds of the session's numbered moves: the log's id and the first number it does not hold

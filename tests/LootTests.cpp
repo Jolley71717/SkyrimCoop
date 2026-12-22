@@ -1007,3 +1007,48 @@ TEST("loot: our own first move at a friend's spawn's copy is not given to it aga
 	CHECK(book.Sync(key, 0xFF000D7Au).empty());
 	CHECK(book.Sync(key, 0xFF000D91u).size() == 1u);
 }
+
+TEST("loot: of two players who pick one item from one person's pockets, the one numbered first keeps it")
+{
+	constexpr std::uint32_t WHO = 0x1348C;
+	constexpr std::uint32_t RING = 0x3B97C;
+	{
+		// Theirs was numbered first: heard before the echo of ours.
+		LootRules::PickRace race;
+		race.Ours(7, WHO, RING, 1);
+		CHECK(race.GiveBack(WHO, 0xF, 4, 1) == 0);      // another item
+		CHECK(race.GiveBack(0x1348D, RING, 4, 1) == 0);  // another person
+		CHECK(race.GiveBack(WHO, RING, 4, 0) == 0);      // it was there for them
+		CHECK(race.GiveBack(WHO, RING, 4, 1) == 1);
+		CHECK(race.GiveBack(WHO, RING, 5, 1) == 0);  // given back once
+	}
+	{
+		// Ours was first: theirs finds nothing here, and we keep it.
+		LootRules::PickRace race;
+		race.Ours(7, WHO, RING, 1);
+		race.Numbered(7, 4);
+		CHECK(race.GiveBack(WHO, RING, 5, 1) == 0);
+	}
+	{
+		// Theirs was first, but waited here while our menu showed the pockets: ours is numbered by the time it is made.
+		LootRules::PickRace race;
+		race.Ours(7, WHO, RING, 1);
+		race.Numbered(7, 5);
+		CHECK(race.GiveBack(WHO, RING, 4, 1) == 1);
+	}
+	{
+		// Gold: they took 20 of the 30 there, we took 25 of the same: we give back what they lack, the newest of ours first.
+		LootRules::PickRace race;
+		race.Ours(7, WHO, 0xF, 15);
+		race.Ours(8, WHO, 0xF, 10);
+		CHECK(race.GiveBack(WHO, 0xF, 4, 12) == 12);
+		CHECK(race.GiveBack(WHO, 0xF, 5, 20) == 13);
+	}
+	{
+		// One the session did not take is this game's own: nobody else hears of it, and it goes again under a new tag.
+		LootRules::PickRace race;
+		race.Ours(7, WHO, RING, 1);
+		race.Refused(7);
+		CHECK(race.GiveBack(WHO, RING, 4, 1) == 0);
+	}
+}

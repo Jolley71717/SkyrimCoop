@@ -110,6 +110,8 @@ party.tag_hurt = {name}（{health}%）
 
 map.found = {player}发现了{place}
 
+loot.picked_first = {player}先拿走了{item}。
+
 travel.offer = {player}正在前往{place}。按 {key} 跟随。
 travel.offer_somewhere = {player}正在旅行。按 {key} 跟随。
 travel.refused_combat = 战斗中无法跟随。

@@ -135,6 +135,10 @@ namespace Text
 		// --- A friend discovered a place: it is now on our map too, ready for fast travel (src/game/MapShare.cpp) ---
 		{ "map.found", "{player} discovered {place}" },
 
+		// --- Our player and a friend picked the same thing out of one person's pockets, the friend first: ours is given back
+		// (src/game/LootSync.cpp) ---
+		{ "loot.picked_first", "{player} got to {item} first." },
+
 		// --- Fast travel together: a friend near us fast travelled or took a carriage, and we may follow; why following was
 		// refused (src/game/TravelTogether.cpp) ---
 		{ "travel.offer", "{player} is traveling to {place}. Press {key} to follow." },

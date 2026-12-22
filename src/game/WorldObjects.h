@@ -58,6 +58,9 @@ namespace WorldObjects
 	[[nodiscard]] std::uint32_t TakenByUs(std::uint32_t a_holder, std::uint32_t a_base, std::uint32_t a_count);
 	// Whether the item leaving our player on this thread now is a loan being taken back: no move of theirs at all.
 	[[nodiscard]] bool TakingBack();
+	// a_count of a_base out of our player's inventory, to nobody, as a loan is taken back (LootSync: a pick a friend made
+	// first).
+	void TakeFromUs(RE::TESBoundObject* a_base, std::int32_t a_count);
 
 	// SKSE's kSaveGame, before the game writes the save (and before the stand-ins are taken out): the items lent for
 	// friends' uses are taken back.
