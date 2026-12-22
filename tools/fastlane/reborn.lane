@@ -2,7 +2,7 @@
 # its form id: it lives. The engine gives a deleted reference's id to the next one it makes, so a friend's new horse or summon
 # died the moment it was born: the session had the old one's death under that id.
 # Four horses are made at a time, so the one that gets the id is among them: `npcs <id>` finds it, and a run where none got
-# it fails. Two minutes.
+# it fails. Three minutes.
 #   tools\fastlane\fastlane.ps1 reborn
 # Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6).
 title a new spawn of ours under a dead one's form id lives
@@ -40,6 +40,20 @@ wait until game 'NPCs: $HORSE .*died here' 10 -- and that death is its own
 wait 4
 dev 'npcs $HORSE'
 expect reply 'local=$HORSE .* dead=1 .*sessionDead=1' -- a body stays a body
+
+step horse-at-once
+need game
+dev console $AGAIN.disable
+dev console $AGAIN.markfordelete
+dev console player.placeatme $BASE 4 -- the next ones in the same moment: one may have the id before the old one's end is seen
+wait 6
+dev console player.placeatme $BASE 4 -- and four more, should the engine have kept the id for a while
+wait 6
+set THIRD 'npcs $HORSE' 'local=($HORSE) .*role=run ' -- the one under that id now, ours to run
+expect engine $THIRD 3d == 1 10 -- drawn
+expect engine $THIRD dead == 0 -- not killed as it was born (engine state)
+dev 'npcs $THIRD'
+expect reply ' dead=0 .*sessionDead=0' -- nor dead for the session
 
 step summon
 need game
