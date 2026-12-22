@@ -51,11 +51,15 @@ TEST("triggers: a trigger is shared when it is of the load order and a script of
 
 TEST("triggers: a stand-in's own trigger events reach a shared trigger's scripts never, any other's always")
 {
-	CHECK(TriggerRules::DropStandInEvent(true, Class::kShared));
-	CHECK(!TriggerRules::DropStandInEvent(false, Class::kShared));  // our player's, an NPC's
-	CHECK(!TriggerRules::DropStandInEvent(true, Class::kNoScript));
-	CHECK(!TriggerRules::DropStandInEvent(true, Class::kRuntime));
-	CHECK(TriggerRules::DropStandInEvent(true, Class::kTrap));  // a shared trap: the friend's game tells it
+	CHECK(TriggerRules::DropStandInEvent(true, Class::kShared, true));
+	CHECK(!TriggerRules::DropStandInEvent(false, Class::kShared, true));  // our player's, an NPC's
+	CHECK(!TriggerRules::DropStandInEvent(true, Class::kNoScript, true));
+	CHECK(!TriggerRules::DropStandInEvent(true, Class::kRuntime, true));
+	CHECK(TriggerRules::DropStandInEvent(true, Class::kTrap, true));  // a shared trap: the friend's game tells it
+	// With bShareTriggers off (the players' default) a stand-in's walk sets triggers off as before, but never a shared trap.
+	CHECK(!TriggerRules::DropStandInEvent(true, Class::kShared, false));
+	CHECK(TriggerRules::DropStandInEvent(true, Class::kTrap, false));
+	CHECK(!TriggerRules::DropStandInEvent(false, Class::kTrap, false));
 }
 
 TEST("triggers: our player's walks into one trigger are said once in the report gap")
