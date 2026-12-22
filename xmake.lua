@@ -94,6 +94,16 @@ target("SkyrimCoop")
     add_syslinks("ws2_32", "bcrypt", "shell32", "ole32", "user32")
 end
 
+-- test only, never packaged: lets a second game start on one PC (tools/fastlane/games.ps1, which builds it itself). Here so
+-- tools/check-compile.ps1 sees it; a plain xmake build leaves it out.
+if is_plat("windows") then
+target("SkyrimCoopTwin")
+    set_kind("shared")
+    set_default(false)
+    add_files("tools/fastlane/twin/twin.cpp")
+    add_syslinks("user32")
+end
+
 -- the movie file the mod's menu is drawn on (src/game/MenuMovie.h): built, then run to write Menu.swf beside the DLL
 target("SkyrimCoopMenuMovie")
     set_kind("binary")
