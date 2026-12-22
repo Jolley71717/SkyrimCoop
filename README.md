@@ -37,6 +37,10 @@ Found a bug or have an idea? Use the [bug form](https://github.com/Jolley71717/S
 - [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md): setting up a game to develop against.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and sending a change.
 
+## Credits
+
+- **DwemerEngineer** wrote [GOG and 1.7 Memory Leak Fix](https://www.nexusmods.com/skyrimspecialedition/mods/169302) ([source](https://github.com/DwemerEngineer/GOG-Leak-Fix), GPL-3.0). SkyrimCoop's fix for the game's graphics memory leak is built on it ([docs/TEXTURE-LEAK.md](docs/TEXTURE-LEAK.md)).
+
 ## Supporters
 
 This project is free and always will be. If you'd like to help keep it going, you can sponsor it on [GitHub Sponsors](https://github.com/sponsors/Jolley71717) or donate through [PayPal](https://www.paypal.com/donate/?hosted_button_id=BY3XE6ENUHJLG). Thank you.

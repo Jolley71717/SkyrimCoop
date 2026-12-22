@@ -44,6 +44,7 @@ This is an alpha: these are in the released version, tested on two PCs with two 
 | XP catch-up for a friend who is behind | [#138](https://github.com/Jolley71717/SkyrimCoop/issues/138) |
 | Quest catch-up for a friend who joins later | [#139](https://github.com/Jolley71717/SkyrimCoop/issues/139) |
 | Sitting, sleeping and working at crafting stations | [#83](https://github.com/Jolley71717/SkyrimCoop/issues/83) |
+| The game's own graphics memory leak fixed (1.7.104), with DwemerEngineer's fix built in | [docs/TEXTURE-LEAK.md](TEXTURE-LEAK.md) |
 | More Skyrim versions tested | [#152](https://github.com/Jolley71717/SkyrimCoop/issues/152) |
 
 ## Wanted after that, in no fixed order

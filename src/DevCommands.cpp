@@ -25,6 +25,7 @@
 #include "game/Conversations.h"
 #include "game/LootSync.h"
 #include "game/MapShare.h"
+#include "game/TextureRelease.h"
 #include "game/TravelTogether.h"
 #include "game/NpcSync.h"
 #include "game/PlayerActions.h"
@@ -1672,6 +1673,12 @@ namespace DevCommands
 			return DevLine::Fields(f);
 		}
 
+		// textures: whether the game's texture leak is fixed here, what the fix has done, and the graphics memory used, since the last `textures mark` too (game/TextureRelease.h)
+		std::string TexturesCommand(std::string_view a_args)
+		{
+			return TextureRelease::Command(a_args);
+		}
+
 		struct Entry
 		{
 			std::string_view name;
@@ -1685,6 +1692,7 @@ namespace DevCommands
 			{ "log", LogCommand },
 			{ "forms", Forms },
 			{ "where", Where },
+			{ "textures", TexturesCommand },
 			{ "menu", MenuCommand },
 			{ "boxes", BoxesCommand },
 			{ "standins", StandIns },
