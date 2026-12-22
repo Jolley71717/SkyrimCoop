@@ -327,7 +327,7 @@ namespace Conversations
 			return setting && setting->GetBool();
 		}
 
-		// Whether this game plays sound at all (the rig's VM runs with it off: tools/rig/start.ps1).
+		// Whether this game plays sound at all (a rig's VM may run with it off: tools/rig/start.ps1 -NoAudio).
 		bool AudioOn()
 		{
 			static RE::Setting* const setting = [] {

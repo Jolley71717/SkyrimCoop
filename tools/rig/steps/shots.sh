@@ -667,13 +667,13 @@ sh_shielded() {
 step_shots() {
 	local w
 	for w in host vm; do still $w; done
-	sh_shielded shots_way vm host
-	sh_shielded shots_way host vm
-	sh_shielded shots_npc vm host
-	sh_shielded shots_npc host vm
+	leg sh_shielded shots_way vm host
+	leg sh_shielded shots_way host vm
+	leg -p vm host sh_shielded shots_npc vm host
+	leg -p host vm sh_shielded shots_npc host vm
 	section "shots: what each game launched for the other"
 	for w in host vm; do shots_end $w; done
-	sh_shielded shots_save
+	leg sh_shielded shots_save
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------

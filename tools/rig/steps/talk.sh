@@ -99,6 +99,9 @@ talk_aimed() { talk_aim_ok "$(dc "$1" lookat)" "$2"; }
 # talk_why <who>: what may have kept the menu shut (its sneak, its menus, the talk) for a rig fault's reason
 talk_why() { echo "$(stand_why "$1")$(dc "$1" talk | cut -c1-160)"; }
 
+# talk_sound: each game's sound, as the plugin reads it (audio=1 on, 0 off): a talk's line may not end in a game without
+talk_sound() { local w; for w in host vm; do echo -n "$w audio=$(talk_n "$w" audio) "; done; }
+
 # talk_open <who> <npc>: that game's player stands (the step before may leave it sneaking: a sneak's activation of a
 # person opens their pockets, +3C05C0), walks up to the NPC (real movement), puts its crosshair on it (`lookat <npc> aim`,
 # the right stick) and presses a; its Dialogue Menu is open with it. A menu that does not open is RIG (the input), and
@@ -108,6 +111,7 @@ talk_dist() { field player "$(dc "$1" "pickinfo $2")"; }
 
 talk_open() {
 	local who=$1 npc=$2 r rc=0 aim
+	say "talk: sound: $(talk_sound)"
 	dc "$who" "lookat stop" >/dev/null
 	stand_up "$who" || rig_fault input "$who: stands up before it talks (a sneak's activation opens pockets)" "the left stick press did not take: $(stand_why "$who")"
 	# f16: the pad's straight walk stuck on what stood between (544-713 u off, 12 s): walk_up steps round it and walks
@@ -227,7 +231,7 @@ talk_heard() {
 	else fail "$w: shows $t's $what (subtitle area or notice)" "$(dc "$w" talk | cut -c1-900); $(dc "$w" 'talk subs')"; ok=1; fi
 	[ -n "$v0" ] || return $ok
 	if [ "$(talk_n "$w" audio)" != 1 ]; then
-		warn "$w: plays $t's $what from the NPC" "its game's sound is off (the rig's VM): not checked here"; return $ok
+		warn "$w: plays $t's $what from the NPC" "its game's sound is off (preflight says so too): not checked here"; return $ok
 	fi
 	m0=$(talk_n "$w" missing); u0=$(talk_n "$w" unplayed)
 	if wait_until 5 talk_ge "$w" voiced $((v0 + 1)); then pass "$w: plays $t's $what from the NPC" "voiced=$(talk_n "$w" voiced)"

@@ -633,12 +633,12 @@ knocks_para_ask_way() {
 
 # knocks_ways <mover> <watcher>: every leg one way
 knocks_ways() {
-	knocks_npc_way "$1" "$2" human
-	knocks_npc_way "$1" "$2" creature
-	knocks_player_way "$1" "$2"
-	knocks_para_way "$1" "$2"
-	knocks_ask_way "$1" "$2"
-	knocks_para_ask_way "$1" "$2"
+	leg -p "$1" "$2" knocks_npc_way "$1" "$2" human
+	leg knocks_npc_way "$1" "$2" creature
+	leg knocks_player_way "$1" "$2"
+	leg -p "$1" "$2" knocks_para_way "$1" "$2"
+	leg -p "$2" "$1" knocks_ask_way "$1" "$2"
+	leg -p "$2" "$1" knocks_para_ask_way "$1" "$2"
 }
 
 step_knocks() {

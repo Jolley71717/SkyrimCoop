@@ -345,6 +345,7 @@ made_putback() {
 step_made() {
 	local g vmid id key own
 	for g in host vm; do still $g; done
+	gather "made: both together in the open" || return 0   # steps/ready.sh
 	MADE_PLACED=(); MADE_TWIN=""
 	made_way host vm
 	for id in $(mr_placed_by host "$(printf '%s\n' ${MADE_PLACED[@]+"${MADE_PLACED[@]}"})"); do
