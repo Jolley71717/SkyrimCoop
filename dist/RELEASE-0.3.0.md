@@ -33,7 +33,8 @@ Better in 0.3.0:
 - **Looting.** You can search the body of a creature or person your friend's game spawned, and its loot is shared.
 - **No "Talk" prompt on your friend.** Looking at a friend's character no longer offers to talk to it.
 - **Quests far away.** When a friend does a quest step far from you, you still learn the word of power it teaches and get the next quest it starts.
-- **Controls after a quest scene.** If a scene leaves you without controls because a friend's game was further on in the quest, you get them back after about half a minute.
+- **Controls after a quest scene.** If a scene leaves you without controls because a friend's game was further on in the quest, you get them back after about half a minute. After the farewell in Sovngarde it takes about two minutes, if your friend was far away when it ended.
+- **New horses and summons.** After a horse or a summon of yours had died, a new one could drop dead the moment it appeared. It lives now.
 - **Dropped items.** When you drop several things one after another, your friend now sees them all. Before, some stayed only in your own game.
 - **What stays yours.** When a quest takes everything you carry and gives it back, a friend doing the same quest no longer mixes your things with theirs. A friend cured of vampirism no longer cures you.
 - **Sync rules checked by machine.** That found ten rare cases where two games could disagree, such as a hit counted twice. All ten are fixed and have tests of their own; they came from the checking, not from play.
@@ -46,6 +47,13 @@ Known issues:
 - Hinged traps, falling rocks and breakaway floors are meant to be shared too, but haven't been tried in the game.
 - In the Dawnguard quest Chasing Echoes, when one player lets Serana trap part of their soul, the other player can get the curse too, with less health, magicka and stamina.
 - A quest step another player does can take gold or items from you, when that step takes them from the player.
+- In a few story scenes that take your controls away (in Diplomatic Immunity and The Black Star), stay close to your friend until the scene is over. If your controls don't come back, load a save from before the scene. Those in Waking Nightmare and Alduin's Bane should end by themselves now, but that hasn't been tried in the game.
+- If you've started Speaking With Silence but not finished it, finish it before you join a friend who's already past it. Otherwise you may be left without controls; loading a save from before you joined gets you out.
+- In the Creation A Dying Wish, don't go into the pit through its exit door after a friend has opened it: you may find no way out again. If that happens, load a save from before you went in.
+- **Dropped items and saving.** Something you drop while playing together and nobody picks up can be missing from later saves, or come back as a single plain one, without its enchantment or improvements. Before you save or quit, pick it up or put it in a chest. (0.2.0 has this too; the fix comes next.)
+- **Dropped items indoors.** In an inn, a shop or someone's home, taking what a friend dropped can count as stealing, and the people there may turn on you. Hand things over outdoors instead. The fix comes next.
+- **Loading an older save in the middle of a session** doesn't undo what you took from chests and bodies since that save: those things can be gone from the chest and from your bags. Save after a good haul. Quest items, keys, books and gear with improvements or enchantments of your own aren't affected.
+- **Things lying in the world** (like a sword on a table) aren't shared yet on game 1.7.104: one player can take a thing, and it still lies there for the other, who can take it too. Plants you harvest, chests, bodies and what you drop yourselves are shared.
 - When two players pickpocket the same item at the same moment, both can keep it.
 - Healing a friend gives you no Restoration experience.
 - The Respite perk's stamina reaches a healed friend only if you both have the perk.
@@ -59,6 +67,7 @@ Known issues:
 - Trigger areas (an ambush or scene that starts when someone walks into a spot) answer only the player in that game. Sharing them is off by default (`bShareTriggers = false`) until it's tested.
 - Misc quests (the small favours tab) aren't shared, and neither are most quests from Creation Club content.
 - The Creation "A Dying Wish" isn't shared: each player plays it for themselves.
+- At the peace council in High Hrothgar, stay until the talks are over. If the player who started them leaves the session early, the other can be left without controls. Loading a save from before the council, outside the session, gets you out.
 - Up to 8 players can join (4 by default; change it in the menu), but only two real players together have been tested. If you play with three or more, tell us how it goes.
 - Other mods that change the world, the quests or the player are untested. Start with a vanilla game. The Anniversary Edition's extra content is untested too.
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
