@@ -284,7 +284,7 @@ namespace MarkerRules
 		const bool health = std::abs(static_cast<int>(s.health) - static_cast<int>(a_now.health)) >= HEALTH_STEP ||
 		                    (s.health != a_now.health && (a_now.health == 0 || a_now.health == 100));
 		const bool moved = std::hypot(s.mapX - a_now.mapX, s.mapY - a_now.mapY, s.mapZ - a_now.mapZ) >= SPOT_MOVE;
-		return health || s.level != a_now.level || ((s.flags ^ a_now.flags) & Protocol::kStatusOpening) != 0 || s.flags != a_now.flags || s.location != a_now.location || s.mapWorld != a_now.mapWorld || moved;
+		return health || s.level != a_now.level || s.flags != a_now.flags || s.location != a_now.location || s.mapWorld != a_now.mapWorld || moved;
 	}
 
 	// Health in percent from the actor's value and its whole (the permanent value and what is added to it for now): 0 to
