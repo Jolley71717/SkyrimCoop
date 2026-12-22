@@ -26,6 +26,7 @@ namespace Text
 		{ "reject.password", "Wrong password." },
 		{ "reject.full", "The game is full ({n} players)." },
 		{ "reject.mods", "Your mods differ from the host's." },
+		{ "reject.elsewhere", "You joined this game from another running Skyrim." },
 
 		// --- Steam: the status line friends see beside our name in their friends list (src/steam/Steam.cpp), in the
 		// language of the player who sets it ---

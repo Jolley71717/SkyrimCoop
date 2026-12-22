@@ -243,6 +243,14 @@ namespace Session
 			logs::info("Session: said hello ({} plugins, load order {:08X})", plugins.full.size() + plugins.light.size(), hello.contentHash);
 		}
 
+		// The lobby we are in is the one to go back to: kept while we have it, as our Steam loses it with its link.
+		void KeepLobby()
+		{
+			if (const auto lobby = Steam::Lobby(); target.host && lobby) {
+				target.lobby = lobby;
+			}
+		}
+
 		// A connection to the target begins: a join of the player's, or a try to get back in.
 		void Connect()
 		{
@@ -291,7 +299,7 @@ namespace Session
 			case Protocol::MessageType::kWelcome:
 				if (const auto msg = Protocol::DecodeWelcome(a_data)) {
 					const bool back = keeper.Trying();
-					if (role == Role::kFriend && !keeper.Welcomed(msg->sessionId)) {
+					if (role == Role::kFriend && !keeper.Welcomed(msg->sessionId, Clock::now())) {
 						otherSession = true;  // Frame leaves, before anything of it is heard here
 						break;
 					}
@@ -300,6 +308,7 @@ namespace Session
 						RE::SendHUDMessage::ShowHUDMessage(Text::Get("notice.back").c_str());
 						logs::info("Session: back in");
 					}
+					KeepLobby();
 					welcomed = true;
 					playerId = msg->playerId;
 					hostId = msg->hostId;
@@ -727,6 +736,8 @@ namespace Session
 			}
 		}
 
+		void EndNow(std::string_view a_why, bool a_intoLobby = false);
+
 		// The join Steam asked for: an invite or Join Game while running, a steam://joinlobby address, or the lobby on the
 		// command line this game was started with.
 		void LookForJoin()
@@ -752,13 +763,15 @@ namespace Session
 				return;
 			}
 			if (role == Role::kFriend) {
-				Leave("joining another host");
+				keeper.Stop();
+				EndNow("joining another host", true);
 			}
 			Join(*asked);
 		}
 
 		// Out of the session, or of a connection that never got in one. Whether it is tried again is the caller's word (keeper).
-		void EndNow(std::string_view a_why)
+		// a_intoLobby: for a friend's lobby just entered, which is not left with it.
+		void EndNow(std::string_view a_why, bool a_intoLobby)
 		{
 			if (role == Role::kNone) {
 				return;
@@ -772,7 +785,7 @@ namespace Session
 			if (Config::Get().steam && Steam::Available()) {
 				if (was == Role::kHost) {
 					Steam::StopHosting();
-				} else {
+				} else if (!a_intoLobby) {
 					Steam::Leave();
 				}
 			}
@@ -819,11 +832,9 @@ namespace Session
 			const bool told = turnedAway;
 			const bool wasIn = welcomed;
 			const bool trying = keeper.Trying();
-			if (const auto lobby = Steam::Lobby(); target.host && lobby) {
-				target.lobby = lobby;
-			}
+			KeepLobby();
 			EndNow(told ? "turned away" : wasIn ? "the connection ended" : "could not get in");
-			const auto end = hosted ? End::kHosted : told ? End::kTurnedAway : a_hostClosed ? End::kHostClosed : End::kLost;
+			const auto end = ReconnectRules::HowEnded(hosted, told, a_hostClosed, wasIn);
 			if (keeper.Ended(end, LocalPlayer::InWorld(), Clock::now())) {
 				if (!trying) {
 					logs::info("Session: trying to get back in every {} s, for {} min", ReconnectRules::DELAY.count(), ReconnectRules::WITHIN.count());

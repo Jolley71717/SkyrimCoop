@@ -12,13 +12,17 @@
 // After F4Multiplayer's, which tries every 5 seconds for as long as it takes. What went wrong there is why this one stops:
 // a friend left waiting who loaded another save took it into the session, and a host who came back with another character
 // got the friend back into a story that was not theirs. So a try is given up for good once the player's own world changes,
-// and a session that is not the one lost is left again before anything of it is heard.
+// and a session that is not the one lost is left again before anything of it is heard. Nor does it go on where being let in
+// is what ends it: two games with one identity (a copied or synced Documents folder) each take the other's place.
 namespace ReconnectRules
 {
 	using Clock = std::chrono::steady_clock;
 
 	inline constexpr auto DELAY = std::chrono::seconds{ 5 };   // from a lost connection, or a try that failed, to the next try
 	inline constexpr auto WITHIN = std::chrono::minutes{ 5 };  // no try begins later than this after the connection was lost
+
+	inline constexpr auto QUICK = std::chrono::seconds{ 15 };  // lost this soon after being let in: let in for nothing
+	inline constexpr int  MOST_QUICK = 3;                      // that often in a row, and it stops
 
 	// How a connection to a host ended.
 	enum class End : std::uint8_t
@@ -28,6 +32,14 @@ namespace ReconnectRules
 		kTurnedAway,  // the host said no, and why
 		kHosted,      // the host was this game itself
 	};
+
+	// a_hosted: the host was this game; a_told: the host said why; a_goodbye: the connection ended with a goodbye; a_wasIn: we
+	// had been let in. The server also says goodbye to one who is slow to say hello (a long load just then), so before the
+	// welcome a goodbye does not mean that the host stopped.
+	[[nodiscard]] constexpr End HowEnded(bool a_hosted, bool a_told, bool a_goodbye, bool a_wasIn)
+	{
+		return a_hosted ? End::kHosted : a_told ? End::kTurnedAway : a_goodbye && a_wasIn ? End::kHostClosed : End::kLost;
+	}
 
 	enum class Do : std::uint8_t
 	{
@@ -48,12 +60,15 @@ namespace ReconnectRules
 		void Stop() { *this = Keeper{}; }
 
 		// Let into a session. False when it is another one than the one that was lost: the caller leaves it at once.
-		bool Welcomed(std::uint64_t a_session)
+		bool Welcomed(std::uint64_t a_session, Clock::time_point a_now)
 		{
 			const bool same = !lostSession || *lostSession == a_session;
+			const int  soFar = quick;
 			*this = Keeper{};
 			if (same) {
 				session = a_session;
+				letIn = a_now;
+				quick = soFar;
 			}
 			return same;
 		}
@@ -64,6 +79,13 @@ namespace ReconnectRules
 			if (a_end != End::kLost) {
 				Stop();
 				return false;
+			}
+			if (const auto in = std::exchange(letIn, std::nullopt)) {
+				quick = a_now - *in < QUICK ? quick + 1 : 0;
+				if (quick >= MOST_QUICK) {
+					Stop();
+					return false;
+				}
 			}
 			if (!since) {
 				since = a_now;
@@ -115,6 +137,8 @@ namespace ReconnectRules
 		std::optional<std::uint64_t>     session;      // the one we are in
 		std::optional<std::uint64_t>     lostSession;  // the one we were in as the connection was lost; none when we never were
 		std::optional<Clock::time_point> since;        // lost then, and trying since
+		std::optional<Clock::time_point> letIn;        // into the one we are in
+		int                              quick = 0;    // times in a row it was lost within QUICK of that
 		Clock::time_point                next{};
 		bool                             hadWorld = false;
 		bool                             steamDown = false;

@@ -7,6 +7,7 @@ reject.version = Este jogo usa outra versão do mod (protocolo {you}, o anfitri�
 reject.password = Senha incorreta.
 reject.full = O jogo está cheio ({n} jogadores).
 reject.mods = Seus mods são diferentes dos do anfitrião.
+reject.elsewhere = Você entrou neste jogo a partir de outro Skyrim aberto.
 
 steam.status_hosting = Hospedando Skyrim co-op
 steam.status_playing = Jogando Skyrim co-op

@@ -16,7 +16,7 @@ namespace
 	{
 		Keeper keeper;
 		keeper.Join();
-		CHECK(keeper.Welcomed(a_session));
+		CHECK(keeper.Welcomed(a_session, START - 1h));
 		CHECK(!keeper.Trying());
 		CHECK(keeper.Ended(End::kLost, a_inWorld, START));
 		return keeper;
@@ -50,7 +50,7 @@ TEST("reconnect: a lost connection is tried again after a moment, and again afte
 TEST("reconnect: back in the session it lost, it is as before; the next loss is a new one")
 {
 	auto keeper = Lost(7);
-	CHECK(keeper.Welcomed(7));
+	CHECK(keeper.Welcomed(7, START + 9s));
 	CHECK(!keeper.Trying());
 	CHECK(!TriesAgain(keeper, START + 10s));
 	const auto later = START + 60min;
@@ -64,7 +64,7 @@ TEST("reconnect: a join no answer came to is tried again, and lets into whatever
 	keeper.Join();
 	CHECK(keeper.Ended(End::kLost, true, START));
 	CHECK(TriesAgain(keeper, START));
-	CHECK(keeper.Welcomed(99));
+	CHECK(keeper.Welcomed(99, START - 1h));
 }
 
 TEST("reconnect: it gives up after a few minutes, says so once, and tries no more")
@@ -100,7 +100,7 @@ TEST("reconnect: never after a refusal: as the player joins, in a session, or in
 	CHECK(!TriesAgain(joining, START));
 
 	Keeper inside;
-	CHECK(inside.Welcomed(7));
+	CHECK(inside.Welcomed(7, START - 1h));
 	CHECK(!inside.Ended(End::kTurnedAway, true, START));
 	CHECK(!TriesAgain(inside, START));
 
@@ -114,7 +114,7 @@ TEST("reconnect: never after a refusal: as the player joins, in a session, or in
 TEST("reconnect: never after the host closed the session")
 {
 	Keeper inside;
-	CHECK(inside.Welcomed(7));
+	CHECK(inside.Welcomed(7, START - 1h));
 	CHECK(!inside.Ended(End::kHostClosed, true, START));
 	CHECK(!TriesAgain(inside, START));
 
@@ -127,7 +127,7 @@ TEST("reconnect: never after this game hosted itself, even with a session joined
 {
 	Keeper keeper;
 	keeper.Join();
-	CHECK(keeper.Welcomed(7));
+	CHECK(keeper.Welcomed(7, START - 1h));
 	CHECK(!keeper.Ended(End::kHosted, true, START));
 	CHECK(!TriesAgain(keeper, START));
 }
@@ -146,13 +146,13 @@ TEST("reconnect: another join ends the tries for the one before, and forgets whi
 	keeper.Join();
 	CHECK(!keeper.Trying());
 	CHECK(!TriesAgain(keeper, START));
-	CHECK(keeper.Welcomed(8));
+	CHECK(keeper.Welcomed(8, START - 1h));
 }
 
 TEST("reconnect: a session that is not the one lost is left again, and not tried again")
 {
 	auto keeper = Lost(7);
-	CHECK(!keeper.Welcomed(8));
+	CHECK(!keeper.Welcomed(8, START - 1h));
 	CHECK(!keeper.Trying());
 	CHECK(!TriesAgain(keeper, START));
 }
@@ -176,7 +176,7 @@ TEST("reconnect: another save, a new game or the main menu ends it; the first lo
 
 	// In the session, no loads end anything: the session goes on through them.
 	Keeper inside;
-	CHECK(inside.Welcomed(7));
+	CHECK(inside.Welcomed(7, START - 1h));
 	CHECK(!inside.WorldGone());
 	CHECK(inside.Ended(End::kLost, true, START));
 }
@@ -197,4 +197,46 @@ TEST("reconnect: with Steam's own connection down it waits for that, says so onc
 	CHECK(down.Step(START + 1s, true, false, true) == Do::kSaySteam);
 	CHECK(down.Step(START + WITHIN, true, false, true) == Do::kGiveUp);
 	CHECK(!down.Trying());
+}
+
+TEST("reconnect: a goodbye is the host stopping only to one who was let in; before that it is tried again")
+{
+	CHECK(HowEnded(false, false, true, true) == End::kHostClosed);
+	CHECK(HowEnded(false, false, true, false) == End::kLost);  // too slow to say hello, in a long load
+	CHECK(HowEnded(false, false, false, true) == End::kLost);
+	CHECK(HowEnded(false, true, true, true) == End::kTurnedAway);
+	CHECK(HowEnded(false, true, true, false) == End::kTurnedAway);
+	CHECK(HowEnded(true, false, true, true) == End::kHosted);
+
+	auto keeper = Lost();
+	CHECK(keeper.Step(START + DELAY, true, false, false) == Do::kTry);
+	CHECK(keeper.Ended(HowEnded(false, false, true, false), true, START + 16s));
+	CHECK(TriesAgain(keeper, START + 16s));
+}
+
+TEST("reconnect: let in and out again within seconds, three times in a row, it stops; a longer stay counts from nothing")
+{
+	auto at = START;
+	auto keeper = Lost();
+	for (int i = 1; i < MOST_QUICK; ++i) {
+		CHECK(keeper.Welcomed(7, at + 5s));
+		CHECK(keeper.Ended(End::kLost, true, at + 11s));
+		at += 11s;
+	}
+	auto stayed = keeper;
+	CHECK(keeper.Welcomed(7, at + 5s));
+	CHECK(!keeper.Ended(End::kLost, true, at + 11s));
+	CHECK(!keeper.Trying());
+	CHECK(!TriesAgain(keeper, at + 11s));
+
+	CHECK(stayed.Welcomed(7, at + 5s));
+	CHECK(stayed.Ended(End::kLost, true, at + 5s + QUICK));
+	CHECK(stayed.Welcomed(7, at + 60s));
+	CHECK(stayed.Ended(End::kLost, true, at + 61s));
+
+	// Tries no answer comes to are not that: each failed before anyone was let in.
+	auto tries = Lost();
+	for (int i = 0; i < 2 * MOST_QUICK; ++i) {
+		CHECK(tries.Ended(End::kLost, true, START + i * 1s));
+	}
 }

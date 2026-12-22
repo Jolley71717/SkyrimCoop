@@ -7,26 +7,46 @@
 #
 # The line is cut without touching either machine's network: a game's process is held still for RECONNECT_STALL s, longer
 # than the 20 s after which either side takes the other for gone. Nothing is sent and nobody says goodbye, as when a cable
-# is pulled. The process that holds it lets it go again itself. Legs:
+# is pulled. The process that holds it lets it go again itself, and so
+# does a second one when the first cannot (rc_hold). Legs:
 #   host   the host's game stands still: the friend's notices, tries, and is back once the host's runs again
 #   vm     the friend's game stands still: the host's lets it go, and it comes back by itself
 #   left   the friend leaves: no try follows; then the VM joins again for the steps after this one
 
 RECONNECT_STALL=${RECONNECT_STALL:-26}   # s a game is held still
+RECONNECT_GUARD=${RECONNECT_GUARD:-10}   # s after which a game still held is let go by a process of its own
 RECONNECT_BACK=${RECONNECT_BACK:-75}     # s within which the friend is in again, once both run
 RECONNECT_LEFT=${RECONNECT_LEFT:-12}     # s watched after leaving: two tries' time
 
-# rc_hold <who> <s>: that game's process held still that long, then let go. Prints held, then resumed.
-rc_hold() {
-	local ps enc
-	ps="\$ErrorActionPreference = 'Stop'; \$ProgressPreference = 'SilentlyContinue'
-Add-Type -Namespace Rig -Name Hold -MemberDefinition '[DllImport(\"ntdll.dll\")] public static extern int NtSuspendProcess(IntPtr p); [DllImport(\"ntdll.dll\")] public static extern int NtResumeProcess(IntPtr p);'
-\$p = Get-Process '$GAME_EXE' | Select-Object -First 1; \$h = \$p.Handle
-if ([Rig.Hold]::NtSuspendProcess(\$h) -ne 0) { 'not held'; exit 1 }
-try { 'held'; Start-Sleep $2 } finally { if ([Rig.Hold]::NtResumeProcess(\$h) -eq 0) { 'resumed' } else { 'not resumed' } }"
-	enc=$(iconv -t UTF-16LE <<<"$ps" | base64 -w0)
+# rc_ps <who> <text>: that text run by PowerShell on that machine
+rc_ps() {
+	local enc; enc=$(iconv -t UTF-16LE <<<"$2" | base64 -w0)
 	if [ "$1" = vm ]; then vmssh "powershell -NoProfile -EncodedCommand $enc"
 	else powershell -NoProfile -EncodedCommand "$enc" 2>/dev/null | tr -d '\r'; fi
+}
+RC_PS="\$ErrorActionPreference = 'Stop'; \$ProgressPreference = 'SilentlyContinue'
+Add-Type -Namespace Rig -Name Hold -MemberDefinition '[DllImport(\"ntdll.dll\")] public static extern int NtSuspendProcess(IntPtr p); [DllImport(\"ntdll.dll\")] public static extern int NtResumeProcess(IntPtr p);'"
+# rc_free <who>: that game's process let go (nothing to it that runs). Prints freed.
+rc_free() {
+	rc_ps "$1" "$RC_PS
+Get-Process '$GAME_EXE' | ForEach-Object { if ([Rig.Hold]::NtResumeProcess(\$_.Handle) -eq 0) { 'freed' } }"
+}
+# rc_hold <who> <s>: that game's process held still that long, then let go. Prints held, then resumed. Never left held:
+# before it is, a process of its own is up on that machine (made by WMI, so it outlives this one, its ssh session and the
+# run) that lets the same game go RECONNECT_GUARD s after its time, whatever became of the rest.
+rc_hold() {
+	rc_ps "$1" "$RC_PS
+\$p = Get-Process '$GAME_EXE' | Select-Object -First 1; \$h = \$p.Handle
+\$guard = @'
+$RC_PS
+\$p = Get-Process -Id PID; \$h = \$p.Handle; Start-Sleep $(($2 + RECONNECT_GUARD)); [void][Rig.Hold]::NtResumeProcess(\$h)
+'@ -replace 'PID', \$p.Id
+\$line = 'powershell -NoProfile -WindowStyle Hidden -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes(\$guard))
+\$g = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = \$line }
+Start-Sleep 4
+if (\$g.ReturnValue -ne 0 -or -not (Get-Process -Id \$g.ProcessId -ErrorAction SilentlyContinue)) { 'no guard'; exit 1 }
+if ([Rig.Hold]::NtSuspendProcess(\$h) -ne 0) { 'not held'; exit 1 }
+try { 'held'; Start-Sleep $2 } finally { if ([Rig.Hold]::NtResumeProcess(\$h) -eq 0) { 'resumed' } else { 'not resumed' } }"
 }
 rc_status() { field "$2" "$(dc "$1" 'session status')"; }
 _rc_in() { [ "$(rc_status vm welcomed)" = 1 ] && [ "$(rc_status host serverPlayers)" = "$1" ]; }
@@ -41,12 +61,15 @@ rc_leg() {
 	log_mark vm; log_mark host
 	rc_hold "$w" "$RECONNECT_STALL" > "$A_OUT/reconnect-hold-$w.txt" &
 	if [ "$w" = host ]; then
-		if wait_until $((RECONNECT_STALL + 5)) _rc_trying; then pass "vm: its friend's line gone, it notices and tries again" "trying=1"
+		if wait_until $((RECONNECT_STALL + 10)) _rc_trying; then pass "vm: its friend's line gone, it notices and tries again" "trying=1"
 		else fail "vm: its friend's line gone, it notices and tries again" "$(dc vm 'session status' | cut -c1-160)"; fi
 	fi
 	wait $!
 	said=$(tr '\n' ' ' < "$A_OUT/reconnect-hold-$w.txt")
-	[ "$said" = "held resumed " ] || { rig_fault state "$w: its game held still for $RECONNECT_STALL s" "it said '$said'"; return 1; }
+	if [ "$said" != "held resumed " ]; then
+		rig_fault state "$w: its game held still for $RECONNECT_STALL s" "it said '$said'; let go now: $(rc_free "$w" | tr '\n' ' ')"; return 1; fi
+	# a host that stopped hosting by itself (its Steam) says nothing of the friend
+	if [ "$(rc_status host role)" != host ]; then rig_fault state "host: still hosts once it runs again" "$(dc host 'session status' | cut -c1-160)"; return 1; fi
 	# in again, and by a new entry: "still in" would also read welcomed=1
 	for ((i = 0; i < RECONNECT_BACK; i++)); do
 		_rc_in "$n" && [ "$(log_count vm 'Session: back in')" = 1 ] && break; sleep 1
@@ -103,9 +126,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# The fake: s in, trying, out or left (the friend's), and how the mod behaves (MODE).
 	rc_hold() {
 		[ "$MODE" = unheld ] && { echo "not held"; return; }
+		[ "$MODE" = cut ] && { echo held; return; }
 		case $MODE in never) echo out > "$d/s" ;; deaf) ;; *) echo trying > "$d/s"; ;; esac
 		: > "$d/held"; echo held; echo resumed
 	}
+	rc_free() { echo "freed $1" >> "$d/freed"; echo freed; }
 	vm_join() { echo in > "$d/s"; }
 	joined_both() { [ "$(cat "$d/s")" = in ]; }
 	dc() {
@@ -113,7 +138,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		case "$2" in
 			"session leave") echo left > "$d/s"; [ "$MODE" = clingy ] && { echo trying > "$d/s"; echo "Session: another try to get back in" >> "$d/log"; } ;;
 			"session status")
-				if [ "$1" = host ]; then echo "role=host welcomed=1 player=1 serverPlayers=$([ "$MODE" = twice ] && [ -e "$d/held" ] && echo 3 || echo 2) received=$got trying=0"
+				if [ "$1" = host ]; then echo "role=$([ "$MODE" = unhosted ] && echo none || echo host) welcomed=1 player=1 serverPlayers=$([ "$MODE" = twice ] && [ -e "$d/held" ] && echo 3 || echo 2) received=$got trying=0"
 				elif [ "$s" = in ]; then echo "role=friend welcomed=1 player=$([ "$MODE" = other ] && [ -e "$d/held" ] && echo 3 || echo 2) received=$([ "$MODE" = quiet ] && echo 5 || echo "$got") trying=0"
 				elif [ "$s" = trying ]; then
 					# read twice while it tries, then it is back
@@ -136,6 +161,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	o=$(go double leg_host); t "a stand-in left standing fails" "$(grep -c '^FAIL .*stands there once' <<<"$o")" 2
 	o=$(go quiet leg_host); t "no states after it fails" "$(grep -c "^FAIL vm: its friend's states" <<<"$o")" 1
 	o=$(go unheld leg_vm); t "a game not held is the rig's" "$(n RIG) $(n PASS) $(n FAIL)" "1 0 0"
+	rm -f "$d/freed"; o=$(go cut leg_vm); t "one whose holder was killed is let go again, and is the rig's" "$(n RIG) $(n PASS) $(cat "$d/freed" 2>/dev/null)" "1 0 freed vm"
+	o=$(go unhosted leg_vm); t "a host that hosts no more is the rig's" "$(n RIG) $(n FAIL)" "1 0"
 	o=$(go fixed leg_host out); t "not in a session at first is the rig's" "$(n RIG) $(n PASS) $(n FAIL)" "1 0 0"
 	o=$(go fixed rc_left); t "left: stays out, and is in again after" "$(n PASS) $(n FAIL) $(n RIG) $(cat "$d/s")" "2 0 0 in"
 	o=$(go clingy rc_left); t "left: one that tries again fails" "$(n FAIL)" 2
