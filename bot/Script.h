@@ -21,6 +21,8 @@
 //   sneak on|off           sneaking          (PlayerState kSneaking)
 //   sprint on|off          sprinting         (kSprinting)
 //   draw on|off            weapon drawn      (kWeaponDrawn)
+//   equip RIGHT LEFT [shield]   holds those in its hands (PlayerLooks: base form ids, 0 for an empty hand; a two-handed one
+//                          is the right hand's alone); shield: the left one is a shield, which is worn too
 //   jump [HEIGHT]          one jump: in the air (kJumping) along a fall's arc HEIGHT high (JUMP_HEIGHT)
 //   jumpevery SECONDS      a jump every SECONDS (0: no more)
 //   swim on|off|under      swimming (kSwimming); under: its head under water too (kUnderwater)
@@ -83,6 +85,7 @@ namespace BotScript
 		kSneak,
 		kSprint,
 		kDraw,
+		kEquip,
 		kJump,
 		kJumpEvery,
 		kSwim,
@@ -113,6 +116,8 @@ namespace BotScript
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
 		                                // hit: points; hitplayer: magnitude
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes)
+		std::uint32_t      right = 0, left = 0;  // equip
+		bool               shield = false;       // equip: the left one is a shield
 		bool               under = false;  // swim under
 		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest; hitplayer: the attacker
 		std::uint32_t      player = 0;  // hitplayer: the victim
@@ -237,6 +242,13 @@ namespace BotScript
 			} else {
 				return bad("face DEGREES|off");
 			}
+		} else if (verb == "equip") {
+			a.verb = Verb::kEquip;
+			if ((n != 2 && n != 3) || !Replay::detail::Number(a_words[1], a.right, 16) || !Replay::detail::Number(a_words[2], a.left, 16) ||
+				(n == 3 && (a_words[3] != "shield" || a.left == 0))) {
+				return bad("equip RIGHT LEFT [shield]");
+			}
+			a.shield = n == 3;
 		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
 			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : Verb::kDraw;
 			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;

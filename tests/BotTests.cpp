@@ -145,6 +145,24 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[3].ms == 4000);
 }
 
+TEST("bot script: equip puts a thing in each hand, 0 for none; a shield is said as one")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 equip 12EB7 0\n1 equip 0 12EB6 shield\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 2);
+	CHECK(p.actions[0].verb == V::kEquip);
+	CHECK(p.actions[0].right == 0x12EB7);
+	CHECK(p.actions[0].left == 0);
+	CHECK(!p.actions[0].shield);
+	CHECK(p.actions[1].right == 0);
+	CHECK(p.actions[1].left == 0x12EB6);
+	CHECK(p.actions[1].shield);
+	for (const auto* wrong : { "0 equip 12EB7\n", "0 equip sword 0\n", "0 equip 12EB7 0 shield\n", "0 equip 12EB7 12EB6 torch\n" }) {
+		CHECK(BotScript::Parse(wrong).error == "line 1: wants equip RIGHT LEFT [shield]");
+	}
+}
+
 TEST("bot script: a wrong line refuses the whole script, saying where and what it wants")
 {
 	CHECK(BotScript::Parse("0 goto 1 2\n").error == "line 1: wants goto X Y Z");

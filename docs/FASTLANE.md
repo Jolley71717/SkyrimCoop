@@ -102,6 +102,7 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `swimTaken` `swimRefused` | a friend's stand-in only: swim starts and stops asked of the engine, and those it did not perform (its animations were not told) |
 | `bodyRise` | how upright its body is drawn, pelvis to head: about 85 to 90 degrees standing, far less when it swims forward. The game poses only bodies it draws: `dev 'lookat <ref> aim'` first |
 | `pathOff` `pathUp` | how far it is from where its path has it, across the ground and up; put back on it at 128 across. `none` when the engine is not moving it for us |
+| `weaponState` `drawsEnded` | sheathed 0, wants to draw 1, drawing 2, drawn 3, wants to sheathe 4, sheathing 5; a friend's or a copy's draws and sheathes that were cut off and ended for it |
 | `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |

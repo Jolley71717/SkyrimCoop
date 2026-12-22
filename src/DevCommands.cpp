@@ -38,6 +38,7 @@
 #include "game/Damage.h"
 #include "game/Effects.h"
 #include "game/Downed.h"
+#include "game/DrawWatch.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
 #include "game/Knocks.h"
@@ -1287,6 +1288,8 @@ namespace DevCommands
 		//                   5-8 the same for a bed
 		//   mount           what it rides (Actor::GetMount, +6D32C0, ID 38702; SE +62EBC0, ID 37757: the other side of its
 		//                   ExtraInteraction), "none"; mounted: 1 when it rides one
+		//   weaponState     sheathed 0, wants to draw 1, drawing 2, drawn 3, wants to sheathe 4, sheathing 5 (ActorState);
+		//   drawsEnded      a friend's or a copy's draws and sheathes that never ended and were ended for it (DrawWatch)
 		//   rider           who rides it (Actor::GetMountedBy, +6D33D0, ID 38703; SE +62ECD0, ID 37758), as Person names one
 		//   driver          who moved it last frame: "engine" (the movement step, ModifyMovementData: ActorEngine::DrivenOf),
 		//                   "placed" (a placement of ours: SetPosition by NpcSync, RemotePlayers, Riding, Bodies or
@@ -1340,6 +1343,8 @@ namespace DevCommands
 			const auto water = cell ? Water::HeightAt(at, cell) : std::nullopt;
 			add("waterZ", water ? std::format("{:.0f}", *water) : "none");
 			add("depth", water ? std::format("{:.0f}", *water - at.z) : "none");
+			add("weaponState", state ? std::to_string(std::to_underlying(state->GetWeaponState())) : "none");
+			add("drawsEnded", std::to_string(DrawWatch::EndedOf(a_actor)));
 			add("sit", state ? std::to_string(std::to_underlying(state->GetSitSleepState())) : "none");
 			RE::NiPointer<RE::Actor> mount;
 			const bool               rides = a_actor->GetMount(mount) && mount;

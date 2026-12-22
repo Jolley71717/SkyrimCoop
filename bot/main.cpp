@@ -107,6 +107,7 @@ namespace
 	{
 		using V = BotScript::Verb;
 		switch (a_verb) {
+		case V::kEquip:
 		case V::kMount:
 		case V::kDismount:
 		case V::kHit:
@@ -304,6 +305,11 @@ int main(int argc, char* argv[])
 		return scriptFrom ? std::chrono::duration<double>(a_now - *scriptFrom).count() : 0.0;
 	};
 	const auto key = [](std::uint32_t a_ref) { return Protocol::NpcKey{ a_ref, 0 }; };
+	Protocol::PlayerLooks looks;  // as it joins; the equip verb changes its hands
+	looks.race = 0x00013746;
+	looks.weight = 50.0f;
+	looks.worn = { 0x00012E46, 0x00012E49, 0x00012E4B };
+	looks.right = 0x00012EB7;
 
 	// One action, now. False: not yet (it needs the session, and the bot is not in it).
 	const auto perform = [&](const BotScript::Action& a_action, Clock::time_point a_now) -> bool {
@@ -350,6 +356,17 @@ int main(int argc, char* argv[])
 			break;
 		case V::kDraw:
 			drawn = a_action.on;
+			break;
+		case V::kEquip:
+			{
+				auto now = looks;
+				now.right = a_action.right;
+				now.left = a_action.left;
+				if (a_action.shield) {
+					now.worn.push_back(a_action.left);
+				}
+				Net::Send(peer, Protocol::Encode(now), true);
+			}
 			break;
 		case V::kJump:
 			walker.Jump(a_action.value);
@@ -495,11 +512,6 @@ int main(int argc, char* argv[])
 							std::cout << "welcomed as player " << msg->playerId << (msg->hostId ? " (a host is in the session)" : "") << std::endl;
 							// A stand-in is only placed once its player's looks are known (SpaceRules::Judge), so the bot says some as
 							// a game does: a Nord man in iron with an iron sword, all of Skyrim.esm (index 00 in any load order).
-							Protocol::PlayerLooks looks;
-							looks.race = 0x00013746;
-							looks.weight = 50.0f;
-							looks.worn = { 0x00012E46, 0x00012E49, 0x00012E4B };
-							looks.right = 0x00012EB7;
 							Net::Send(peer, Protocol::Encode(looks), true);
 						}
 						break;
