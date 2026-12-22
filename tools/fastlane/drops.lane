@@ -1,10 +1,11 @@
 # What our player dropped neither doubles nor shrinks (docs/DESIGN.md, "Dropped items"). A stack that comes back to our world
 # as we leave a session is whole after a save and a load; and five dropped and taken up again, with three dropped in their place
-# before the server has answered, are three in the session, not five. The answer is held back by cutting the line to the
-# server for some seconds (docs/FASTLANE.md, `line`). Every count is the engine's own inventory. About three minutes.
+# before the server has answered, are three in the session, not five. One tempered, enchanted and named keeps all that through
+# such a save, and a stolen one is stolen still. The answer is held back by cutting the line to the
+# server for some seconds (docs/FASTLANE.md, `line`). Every count is the engine's own inventory. About seven minutes.
 #   tools\fastlane\fastlane.ps1 drops
-# Stand anywhere: the lane jumps to the game's own warehouse of bookshelves, which nobody owns (set-up). Our player's iron ingots
-# are taken away. It writes and loads a save of its own (SkyrimCoopLaneDrops), and no other. Load a save after it.
+# Stand anywhere: the lane jumps to the game's own warehouse of bookshelves, which nobody owns (set-up). Our player's bag
+# is emptied. It writes and loads saves of its own (SkyrimCoopLaneDrops, W and S), and no other. Load a save after it.
 title a dropped stack comes back whole from a save, and one dropped in place of another does not double it
 
 step single
@@ -56,6 +57,115 @@ dev use $KEPT
 wait 2
 dev drops count 5ACE4
 expect reply 'count=7$' -- all seven after a save and a load, not one
+
+step whole
+need game
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+dev console player.removeallitems -- set-up: nothing else in the inventory's list
+wait 1
+bot giver --seconds 40 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend drops an iron dagger, tempered, enchanted and named
+wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
+wait 3
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58' -- it lies here
+dev drops take $GIFT -- our player takes it
+wait 3
+dev drops count 1397E
+expect reply 'count=1$' -- it is in the bag (engine inventory)
+stop bot:giver
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev drops menu open -- the inventory menu, as a player drops it
+wait 5
+dev pad button right
+wait 1
+dev drops menu 1397E
+expect reply 'inventory=1 selected=0001397E' -- the selection is on the dagger, all our player has
+dev pad button x -- Drop
+wait 2
+dev drops count 1397E
+expect reply 'count=0$' -- it left the bag (engine inventory)
+dev pad button b
+wait 2
+dev drops menu
+expect reply 'inventory=0' -- the menu is shut
+wait 9
+dev drops list
+expect reply 'base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 copy=[0-9A-F]{8} blocked=1' -- whole as it lies in the session
+dev session leave -- we leave: it is back in our world
+wait 3
+dev console save SkyrimCoopLaneDropsW
+wait until game 'Save: saving .SkyrimCoopLaneDropsW' 10
+wait 6
+dev console load SkyrimCoopLaneDropsW
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set BLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E' -- there after the load
+dev use $BLADE
+wait 2
+dev drops count 1397E
+expect reply 'count=1$'
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+dev pad stick l 0 0 100 -- a load unplugs the virtual pad
+wait 3
+dev drops menu open
+wait 5
+dev pad button right
+wait 1
+dev drops menu 1397E
+expect reply 'inventory=1 selected=0001397E'
+dev pad button x -- Drop
+wait 2
+dev drops count 1397E
+expect reply 'count=0$'
+dev pad button b
+wait 2
+dev drops menu
+expect reply 'inventory=0'
+wait 9
+dev drops list
+expect reply 'base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 copy=[0-9A-F]{8} blocked=1' -- read from the item itself after the save: temper, enchantment, charge and name
+
+step stolen
+need game
+dev session leave
+wait 3
+dev console player.removeallitems -- set-up
+dev console player.additem 0005ACE5 2 -- set-up: two steel ingots
+wait 1
+set THEIRS 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
+wait 3
+dev console $THEIRS.setownership 00035D44 -- set-up: they are an innkeeper's now
+wait 1
+dev use $THEIRS -- our player steals them, with nobody there to see
+wait 2
+dev drops count 5ACE5
+expect reply 'count=2$'
+dev session join 127.0.0.1:$LINE
+wait until game 'Drops: told the session' 30
+wait 3
+set LOOT 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
+wait 9
+dev drops ref $LOOT
+expect reply 'inworld=0' -- the session's copy stands for them
+dev session leave
+wait 3
+dev console save SkyrimCoopLaneDropsS
+wait until game 'Save: saving .SkyrimCoopLaneDropsS' 10
+wait 6
+dev console load SkyrimCoopLaneDropsS
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set HOT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5 [^|]*crime=1 ' -- stolen still after a save and a load
+dev use $HOT
+wait 2
+dev drops count 5ACE5
+expect reply 'count=2$' -- and both of them
 
 step replaced
 need game

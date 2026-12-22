@@ -995,6 +995,15 @@ TEST("drop offer: 5 dropped and picked up before their offer, 3 dropped that get
 	CHECK(offer(reports, 1, five) == Offer::kSwap);  // still the 5, wherever they rolled
 	CHECK(offer(reports, 1, three) == Offer::kKept);
 	CHECK(offer(reports, 1, std::nullopt) == Offer::kKept);
+	// an own five and a stolen five (whom from travels in the poison's field, with no hits left) are not the same thing
+	auto stolen = five;
+	stolen.poison = 0x0001414D;
+	CHECK(Protocol::StolenFrom(stolen) == 0x0001414D);
+	CHECK(offer(reports, 1, stolen) == Offer::kKept);
+	auto fromAnother = stolen;
+	fromAnother.poison = 0x00035D44;
+	CHECK(!SameItem(stolen, fromAnother));
+	CHECK(SameItem(stolen, stolen));
 	// the 3 named first, and another 5 (which nothing else tells from the first)
 	reports.Named(REF + 1);
 	CHECK(offer(reports, 1, five) == Offer::kSwap);
