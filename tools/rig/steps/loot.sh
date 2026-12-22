@@ -37,24 +37,45 @@
 #      nothing shared (a RIG verdict otherwise: the menu did not take the pad), its emptiedSent= goes up, the VM's
 #      emptied= goes up, and the VM's copy holds none of the items the host took (the ones only the VM's roll had more
 #      of come out too).
-#   8. Bodies: both are put in LOOT_BODY_CELL (coc). A creature (not essential, not runtime) near both and alive in both:
+#   8. Bodies: both are put in LOOT_BODY_CELLS in turn (coc) until one has it. A creature (not essential, not runtime) near both and alive in both:
 #      the VM puts 3 gold into it, alive, and the host's copy holds none more (a living actor's inventory is its own).
 #      The VM kills its copy (console `kill`, set-up: each game's own fight is not this step's), puts 4 gold into the
 #      body. While actors' deaths are each game's own, the host's copy, alive, waits for its death (waiting= at least 1,
 #      its gold unchanged); the host kills its copy, and the 4 gold is in it within LOOT_WAIT. Once deaths are shared
 #      (the host's copy died with the VM's kill), the 4 gold is in the host's copy at once. The host takes the 4 gold;
 #      the VM's copy holds 4 less.
+#  8b. A spawn's body (protocol 43): the host's console places LOOT_SPAWN_BASE by its player (set-up: a script's
+#      PlaceAtMe, an NPC the host's game made as it ran), the VM shows a copy of it (`npcs list`, its key
+#      <id>:<host's player>), and the host's console kills it (set-up). Dead in both, the VM opens its copy (`use`, the
+#      activate key's own call): its container menu shows it (a copy was placed blocked to activation; a FAIL when the
+#      body still can't be searched) and is shut (pad b). The host puts 6 gold in its spawn's body and the VM's copy
+#      holds 6 more; the VM takes all the gold its copy holds and the host's body holds as much less (none below 0):
+#      emptied of it in both.
+#  8c. That body, the TLA+ KillLoot findings (rig-checked from this round): the host puts 3 gold more in it. A take in the
+#      frame of a save (F4): the VM takes 1 and saves ($SAVE_NAME, the VM's own) at once; the host's body holds 1 less
+#      (readAtSave= says whether the take was read by the save itself; a WARN when it landed outside that window). The
+#      keep while the menu is open (F3): the VM opens its copy and keeps its menu open until LOOT_SPAWN_KEEP s after the
+#      death (past the copy's 300 s keep), then takes 1: its copy is still there (its row in `npcs list`) and the
+#      host's body holds 1 less; LOOT_SPAWN_KEEP=0 leaves this out (a WARN, not tested). The block again (F5): the
+#      host's console resurrects its spawn (set-up); the VM's copy stands again and its block is set again
+#      (bodiesClosed= rose).
+#      The spawn is disabled and marked for deletion after.
 #   9. Both are put back in the harness's cell (coc).
 
 LOOT_CELL=${LOOT_CELL:-RiverwoodSleepingGiantInn}  # containers (chests, barrels, sacks) near the coc marker
 LOOT_FREE_CELL=${LOOT_FREE_CELL:-QASmoke}          # where an unowned container is looked for when LOOT_CELL has none (the game's test cell: nothing hostile)
 LOOT_FREE_SKIP=${LOOT_FREE_SKIP-04026B6F 04026B72} # ... but not these: its chests of over 650 items
-LOOT_BODY_CELL=${LOOT_BODY_CELL:-Riverwood}        # chickens and dogs, killed by console in both games
+LOOT_BODY_CELLS=${LOOT_BODY_CELLS:-"Riverwood LoreiusFarmExterior MixwaterMillExterior SnowShodFarmExterior01"}  # tried in
+                                                   # turn for a chicken, a cow or a dog (Riverwood's may be dead by now: the
+                                                   # steps before use them), killed by console in both games
 LOOT_NEAR=${LOOT_NEAR:-1800}                       # u: how far from each player the containers are looked for
 LOOT_BODY_NEAR=${LOOT_BODY_NEAR:-4000}             # u: ... and the creatures
 LOOT_GOLD=${LOOT_GOLD:-20}                         # gold the VM's player is given and puts in
 LOOT_LEAVE_OUT=${LOOT_LEAVE_OUT:-}                 # legs to leave out of this run, "menu" (6 and 7) and "body" (8): each is a WARN "not tested"
 LOOT_WAIT=${LOOT_WAIT:-10}                         # s: for a move to reach the other game and be made there
+LOOT_SPAWN_BASE=${LOOT_SPAWN_BASE:-00068D6E}       # what the host's console places for the spawn's body: EncHorsePalomino, a plain horse
+LOOT_SPAWN_WAIT=${LOOT_SPAWN_WAIT:-15}             # s: for a spawn to be shared and copied, and to die in both
+LOOT_SPAWN_KEEP=${LOOT_SPAWN_KEEP:-320}            # s after a spawn's death the VM's menu stays open on its copy (NpcRules SPAWN_BODY_KEEP is 300); 0: not tested
 LOOT_GOLD_ID=0000000F                              # Skyrim.esm's gold
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
@@ -285,6 +306,22 @@ loot_takeall() {
 }
 _loot_ge() { local n; n=$(field "$2" "$(dc "$1" loot)"); is_num "$n" && [ "$n" -ge "$3" ]; }
 
+# loot_creature: both players in the first of LOOT_BODY_CELLS with a creature alive near both, a base game's own one.
+# LOOT_CREATURE: it; LOOT_NONE: what each cell passed over had.
+LOOT_CREATURE=""; LOOT_NONE=""
+loot_creature() {
+	local cell list vlist
+	LOOT_CREATURE=""; LOOT_NONE=""
+	for cell in $LOOT_BODY_CELLS; do
+		doors_coc "$cell" || { LOOT_NONE="$LOOT_NONE $cell: not reached;"; warn "both: a creature alive near both in $cell" "both not put there: skipped for the next cell"; continue; }
+		sleep 3
+		list=$(dc host "loot near $LOOT_BODY_NEAR"); vlist=$(dc vm "loot near $LOOT_BODY_NEAR")
+		LOOT_CREATURE=$(loot_pick "$list" "$vlist" npc) && return 0
+		LOOT_NONE="$LOOT_NONE $cell: $(loot_kinds "$list" | cut -c1-120);"
+		warn "both: a creature alive near both in $cell" "host: $(loot_kinds "$list" | cut -c1-120); vm: $(loot_kinds "$vlist" | cut -c1-120): skipped for the next cell"
+	done
+	return 1
+}
 # loot_body <id>: a creature alive in both: a put into it alive is the VM's own; once dead in the VM's game a put waits
 # in the host's until it dies there too; a take from the body is the VM's too
 loot_body() {
@@ -313,7 +350,127 @@ loot_body() {
 	fi
 	loot_trade host take "$id" "$g" 4
 }
-_loot_dead() { loot_lines "$(dc "$1" "loot near $LOOT_BODY_NEAR")" | grep -q "^ref=$2 kind=body "; }
+# a body whose death is done: one still dying (dying=1, life state kDying) is refused by the game's own activate
+# (TESNPC::Activate +3C05C0): the rig saw its use 0.3 s after its copy was killed refused so
+_loot_dead() { loot_lines "$(dc "$1" "loot near $LOOT_BODY_NEAR")" | grep "^ref=$2 kind=body " | grep -qv " dying=1"; }
+
+# loot_new_npc <loot near before> <loot near after>: a runtime living NPC in after that before lacked (empty: none)
+loot_new_npc() {
+	awk 'NR == FNR { if ($1 ~ /^ref=/) seen[$1] = 1; next } $1 ~ /^ref=/ && !seen[$1] && $2 == "kind=npc" && / runtime=1 / { sub(/^ref=/, "", $1); print $1; exit }' \
+		<(loot_lines "$1") <(loot_lines "$2")
+}
+_loot_spawn_seen() { [ -n "$(loot_new_npc "$1" "$(dc host "loot near $LOOT_BODY_NEAR")")" ]; }
+_loot_copy_of() { [ -n "$(mr_row "$(dc "$1" 'npcs list')" "$2" local)" ]; }
+
+# loot_spawn: a body of an NPC the host's game made as it ran (a spawn), dead in both: the VM can search its copy, and
+# what each player moves in or out of it is so in the other's
+loot_spawn() {
+	local g=$LOOT_GOLD_ID before hid pid key cid h0 v0 v1 want
+	before=$(dc host "loot near $LOOT_BODY_NEAR")
+	loot_run "host: its console places $LOOT_SPAWN_BASE by its player (set-up)" host "console player.placeatme $LOOT_SPAWN_BASE 1" ran || return
+	if ! wait_until 5 _loot_spawn_seen "$before"; then
+		rig_fault state "host: the NPC its console placed is near it (set-up)" "no new runtime npc in \`loot near\`"; return
+	fi
+	hid=$(loot_new_npc "$before" "$(dc host "loot near $LOOT_BODY_NEAR")")
+	pid=$(field player "$(dc host 'session status')"); key="$hid:$pid"
+	say "loot: set-up (console): the host placed its spawn $hid ($LOOT_SPAWN_BASE), key $key"
+	if ! wait_until "$LOOT_SPAWN_WAIT" _loot_copy_of vm "$key"; then
+		fail "vm: shows a copy of the host's spawn $key" "none in \`npcs list\` after $LOOT_SPAWN_WAIT s"
+		dc host "console $hid.disable" >/dev/null; dc host "console $hid.markfordelete" >/dev/null; return
+	fi
+	cid=$(mr_row "$(dc vm 'npcs list')" "$key" local)
+	pass "vm: shows a copy of the host's spawn $key" "local=$cid"
+	local killed
+	if loot_run "host: kills its spawn $hid (console kill, set-up)" host "console $hid.kill" ran && wait_until 10 _loot_dead host "$hid"; then
+		killed=$(date +%s)
+		if wait_until "$LOOT_SPAWN_WAIT" _loot_dead vm "$cid"; then
+			pass "vm: its copy $cid of the host's spawn is a body too" "kind=body"
+			loot_run "vm: opens the body $cid (use)" vm "use $cid" used
+			if wait_until 5 _loot_menu vm "$cid"; then
+				pass "vm: the body of the host's spawn can be searched (its container menu shows $cid)" "menu=$cid; bodiesOpened=$(field bodiesOpened "$(dc vm npcs)")"
+			else
+				fail "vm: the body of the host's spawn can be searched (its container menu shows $cid)" "loot says $(dc vm loot | tr ' ' '\n' | grep '^menu='); bodiesOpened=$(field bodiesOpened "$(dc vm npcs)")"
+			fi
+			dc vm 'pad button b' >/dev/null
+			wait_until 5 _loot_menu vm 00000000
+			if loot_give host "$g" 9; then
+				h0=$(loot_n host "$hid" "$g"); v0=$(loot_n vm "$cid" "$g")
+				loot_run "host: puts 6 gold in its spawn's body $hid" host "loot put $hid $g 6" "put 6" &&
+					loot_own "host: puts 6 gold in its spawn's body $hid" host "$hid" "$g" $((h0 + 6)) &&
+					loot_expect "vm: its copy $cid of the host's spawn holds the 6 gold the host put in" vm "$cid" "$g" $((v0 + 6))
+				v1=$(loot_n vm "$cid" "$g"); h0=$(loot_n host "$hid" "$g")
+				if is_num "$v1" && [ "$v1" -gt 0 ] && is_num "$h0"; then
+					want=$((h0 - v1)); [ "$want" -lt 0 ] && want=0
+					loot_run "vm: takes all $v1 gold from its copy $cid" vm "loot take $cid $g $v1" "took $v1" &&
+						loot_own "vm: takes all $v1 gold from its copy $cid" vm "$cid" "$g" 0 &&
+						loot_expect "host: its spawn's body $hid holds the $v1 gold the VM took less (emptied of it in both)" host "$hid" "$g" "$want"
+				fi
+				loot_spawn_tla "$hid" "$cid" "$key" "$killed"
+			fi
+		else
+			fail "vm: its copy $cid of the host's spawn is a body too" "not a body whose death is done after $LOOT_SPAWN_WAIT s: $(loot_lines "$(dc vm "loot near $LOOT_BODY_NEAR")" | grep "^ref=$cid " | cut -c1-200)"
+		fi
+	else
+		rig_fault input "host: kills its spawn $hid (console kill, set-up)" "not a body in its \`loot near\`"
+	fi
+	dc host "console $hid.disable" >/dev/null; dc host "console $hid.markfordelete" >/dev/null
+	say "loot: the host's spawn $hid disabled and marked for deletion (set-up undone)"
+}
+
+_loot_alive() { loot_lines "$(dc "$1" "loot near $LOOT_BODY_NEAR")" | grep -q "^ref=$2 kind=npc "; }
+_loot_closed_ge() { local n; n=$(field bodiesClosed "$(dc vm npcs)"); is_num "$n" && [ "$n" -ge "$1" ]; }
+
+# loot_spawn_tla <host's spawn> <VM's copy> <key> <its death, epoch s>: 8c. the TLA+ KillLoot findings on the spawn's body:
+# a take in the frame of a save (F4), a take after the copy's keep ran out with its menu open (F3), and the block set
+# again when the spawn is raised (F5). The host's body holds 3 gold of the host's when it starts.
+loot_spawn_tla() {
+	local hid=$1 cid=$2 key=$3 killed=$4 g=$LOOT_GOLD_ID h0 r ras0 left c0
+	loot_run "host: puts 3 gold more in its spawn's body $hid" host "loot put $hid $g 3" "put 3" || return
+	loot_expect "vm: its copy $cid holds the 3 gold more" vm "$cid" "$g" 3 || return
+	# F4: the take and the save at once
+	h0=$(loot_n host "$hid" "$g"); ras0=$(field readAtSave "$(dc vm loot)")
+	loot_run "vm: takes 1 gold from its copy $cid as it saves" vm "loot take $cid $g 1" "took 1" || return
+	r=$(dc vm "console save $SAVE_NAME"); [ "$r" = ran ] || { rig_broken input "vm: saves as it takes" "'console save' replied '$r'"; return; }
+	sleep 8
+	[ "$(dc vm ping)" = pong ] || { fail "vm: the game lives through its save" "its dev channel went silent"; return; }
+	loot_expect "host: its spawn's body $hid holds the 1 gold the VM took as it saved less (TLA+ KillLoot F4)" host "$hid" "$g" $((h0 - 1))
+	r=$(field readAtSave "$(dc vm loot)")
+	if is_num "$ras0" && is_num "$r" && [ "$r" -gt "$ras0" ]; then say "loot: the VM's take was read by its save itself (readAtSave $ras0 -> $r)"
+	else warn "loot: the VM's take as it saved landed in the save's frame (readAtSave=)" "readAtSave $ras0 -> $r: read by a frame before the save; F4's window not exercised"; fi
+	# F3: the menu open past the copy's keep
+	if [ "$LOOT_SPAWN_KEEP" = 0 ]; then
+		warn "loot: not tested in this run: a take from a spawn's copy with its menu open past its keep (TLA+ KillLoot F3)" "LOOT_SPAWN_KEEP=0"
+	else
+		# the save takes the copy out and places a new one after it (a new local id): open the one there now
+		c0=$cid; wait_until 5 _loot_copy_of vm "$key" && cid=$(mr_row "$(dc vm 'npcs list')" "$key" local)
+		if [ -z "$cid" ] || ! _loot_copy_of vm "$key"; then
+			fail "vm: its copy of the spawn is placed again after the save" "no copy of $key in \`npcs list\` (was $c0)"; return
+		fi
+		[ "$cid" != "$c0" ] && say "loot: the VM's copy is $cid after the save (was $c0)"
+		loot_run "vm: opens the body $cid again (use)" vm "use $cid" used || return
+		if wait_until 5 _loot_menu vm "$cid"; then
+			left=$(( killed + LOOT_SPAWN_KEEP - $(date +%s) ))
+			say "loot: the VM's menu stays open on $cid for ${left} s more (past the copy's keep, $LOOT_SPAWN_KEEP s after its death)"
+			[ "$left" -gt 0 ] && sleep "$left"
+			h0=$(loot_n host "$hid" "$g")
+			if _loot_copy_of vm "$key"; then pass "vm: its copy of the spawn stays while its menu shows it, past its keep (TLA+ KillLoot F3)" "$(mr_row "$(dc vm 'npcs list')" "$key" local)"
+			else fail "vm: its copy of the spawn stays while its menu shows it, past its keep (TLA+ KillLoot F3)" "gone from \`npcs list\` $LOOT_SPAWN_KEEP s after its death, its menu open"; fi
+			loot_run "vm: takes 1 gold from its copy $cid, its menu open past the keep" vm "loot take $cid $g 1" "took 1" &&
+				loot_expect "host: its spawn's body $hid holds the 1 gold the VM took past the keep less (TLA+ KillLoot F3)" host "$hid" "$g" $((h0 - 1))
+		else
+			rig_fault input "vm: opens the body $cid again (use)" "its menu did not show it: $(dc vm loot | tr ' ' '\n' | grep '^menu=')"
+		fi
+		dc vm 'pad button b' >/dev/null
+		wait_until 5 _loot_menu vm 00000000
+	fi
+	# F5: raised, its copy stands blocked again
+	c0=$(field bodiesClosed "$(dc vm npcs)")
+	loot_run "host: raises its spawn $hid (console resurrect, set-up)" host "console $hid.resurrect" ran || return
+	if wait_until "$LOOT_SPAWN_WAIT" _loot_alive vm "$cid"; then pass "vm: its copy $cid stands again with the host's raised spawn" "kind=npc"
+	else fail "vm: its copy $cid stands again with the host's raised spawn" "$(loot_lines "$(dc vm "loot near $LOOT_BODY_NEAR")" | grep "^ref=$cid " | cut -c1-120)"; return; fi
+	if is_num "$c0" && wait_until 5 _loot_closed_ge $((c0 + 1)); then pass "vm: its raised copy is blocked from activation again (bodiesClosed=; TLA+ KillLoot F5)" "bodiesClosed $c0 -> $(field bodiesClosed "$(dc vm npcs)")"
+	else fail "vm: its raised copy is blocked from activation again (bodiesClosed=; TLA+ KillLoot F5)" "bodiesClosed $c0 -> $(field bodiesClosed "$(dc vm npcs)")"; fi
+}
 
 # loot_free <host's loot near> <vm's loot near>: the unowned container for the menu's legs, in LOOT_CELL, else in
 # LOOT_FREE_CELL (both players put there with coc, and left there); empty and a RIG verdict when neither has one
@@ -371,14 +528,12 @@ step_loot() {
 
 	section "loot: a body's inventory is shared once dead in both games; a living actor's never"
 	if loot_left_out body "a body's inventory"; then :
-	elif doors_coc "$LOOT_BODY_CELL"; then
-		sleep 3
-		list=$(dc host "loot near $LOOT_BODY_NEAR"); vlist=$(dc vm "loot near $LOOT_BODY_NEAR")
-		if creature=$(loot_pick "$list" "$vlist" npc); then
-			loot_body "$creature"
-		else
-			rig_setup state "both: a creature alive near both players" "none within $LOOT_BODY_NEAR u of both in $LOOT_BODY_CELL: $(loot_kinds "$list" | cut -c1-200)"
-		fi
+	else
+		if loot_creature; then loot_body "$LOOT_CREATURE"
+		else rig_setup state "both: a creature alive near both players" "none within $LOOT_BODY_NEAR u of both:$LOOT_NONE"; fi
+
+		section "loot: the body of an NPC the host's game made as it ran is searched in the VM's, and shared"
+		loot_spawn
 	fi
 
 	# How the plugin made its game writes (until the frame hook, off the game's main thread: counted, for the record)
@@ -419,6 +574,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "pick: none when the VM's is not loaded" "$(loot_pick "$NEAR" "near=1 | ${C1/loaded=1/loaded=0}" container || echo none)" none
 	t "pick: a creature alive, not essential (never a person)" "$(loot_pick "$NEAR" "$NEAR" npc)" 0001B003
 	t "pick: not one dead in the VM's game" "$(loot_pick "$NEAR" "near=1 | $B3" npc || echo none)" none
+	lc() { ( doors_coc() { echo "$1" > "$d/cell"; }; dc() { if [ "$(cat "$d/cell")" = "$LIVE" ]; then echo "$NEAR"; else echo "near=1 | $B3"; fi; }; warn() { echo "W ${1##* }"; }; LOOT_BODY_CELLS="A B C"; loot_creature; echo "$? $LOOT_CREATURE $(cat "$d/cell")" ) }
+	LIVE=B; t "creature: all dead in the first cell: the next one's" "$(lc | tr '\n' ' ')" "W A 0 0001B003 B "
+	LIVE=none; t "creature: alive in none" "$(lc | tr '\n' ' ')" "W A W B W C 1  C "
 	t "kinds" "$(loot_kinds "near=2 | $C1 | $N3")" "container:0001A6B0:owned=0 npc:0001B003:owned= "
 
 	INV='ref=0001A6B0 items=3 | 0000000F:25:misc:shared 0001397E:1:weapon:shared 000ED617:0:book:book 0001B3AE:2:book:book'
@@ -480,6 +638,68 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# a mod that shares the book: the host's copy has it, and the VM never counted it kept
 	fake 1; BOOKS=shared; o=$(run 8 loot_personal vm 0001A6B0 000ED617 book); BOOKS=
 	t "personal: a book shared fails, and so does its count" "$(grep -c '^FAIL host: its copy of 0001A6B0 holds no more of the book' <<<"$o"),$(grep -c '^FAIL vm: kept the move as its own' <<<"$o")" 1,1
+
+	# A spawn's body: the host's spawn FF000A01 (player 1), the VM's copy FF000B02. SPAWN: ok, blocked (the copy's menu
+	# never opens), noshare (no move reaches the other game), alive (the copy never dies), nocopy.
+	fake_spawn() {
+		FK=$d/spawn.$RANDOM; mkdir -p "$FK"; SPAWN=$1
+		echo 0 > "$FK/placed"; echo 0 > "$FK/hdead"; echo 00000000 > "$FK/menu"
+		echo 0 > "$FK/raised"; echo 0 > "$FK/ras"; echo 0 > "$FK/opens"; echo 0 > "$FK/lose"
+		echo 3 > "$FK/host.FF000A01.0000000F"; echo 2 > "$FK/vm.FF000B02.0000000F"; echo 10 > "$FK/host.14.0000000F"
+	}
+	twin() { [ "$1" = FF000A01 ] && echo FF000B02 || echo FF000A01; }
+	sp_dc() {
+		local w=$1 c=$2 a st; read -ra a <<<"$c"
+		case "$w $c" in
+			"host loot near "*) if [ "$(cat "$FK/placed")" = 1 ]; then st=npc; [ "$(cat "$FK/hdead")" = 1 ] && st=body
+				echo "near=2 | $N3 | ref=FF000A01 kind=$st loaded=1 items=1 shared=1 vendor=0 storage=0 runtime=1 creature=1 essential=0 dist=90 at=(1,2,3)"; else echo "near=1 | $N3"; fi ;;
+			"vm loot near "*) st=npc; [ "$(cat "$FK/hdead")" = 1 ] && [ "$SPAWN" != alive ] && st=body
+				[ "$(cat "$FK/raised")" = 1 ] && [ "$SPAWN" = staysdead ] && st=body
+				echo "near=2 | $N3 | ref=FF000B02 kind=$st loaded=1 items=1 shared=1 vendor=0 storage=0 runtime=1 creature=1 essential=0 dist=90 at=(1,2,3)" ;;
+			"host console player.placeatme 00068D6E 1") echo 1 > "$FK/placed"; echo ran ;;
+			"host console FF000A01.kill") echo 1 > "$FK/hdead"; echo ran ;;
+			"host console FF000A01.resurrect") echo 0 > "$FK/hdead"; echo 1 > "$FK/raised"; echo ran ;;
+			"host console player.additem 0000000F "*) add host 14 0000000F "${a[3]}"; echo ran ;;
+			"vm console save "*) [ "$SPAWN" = savelost ] && add host FF000A01 0000000F 1; echo 1 > "$FK/ras"; echo ran ;;  # savelost: the take before it never reached the host
+			"host session status") echo "players=1 player=1" ;;
+			"vm npcs list") if [ "$SPAWN" = nocopy ] || { [ "$SPAWN" = keepout ] && [ "$(cat "$FK/menu")" = FF000B02 ] && [ "$(cat "$FK/opens")" -ge 2 ]; }; then echo "npcs=0"; else echo "npcs=1 | FF000A01 spawner=1 role=copy local=FF000B02 dead=$(cat "$FK/hdead")"; fi ;;
+			"vm ping") echo pong ;;
+			"vm npcs") echo "npcs=1 bodiesOpened=1 bodiesClosed=$([ "$SPAWN" != noblock ] && cat "$FK/raised" || echo 0)" ;;
+			"vm use FF000B02") [ "$SPAWN" = blocked ] || echo FF000B02 > "$FK/menu"; echo $(( $(cat "$FK/opens") + 1 )) > "$FK/opens"; echo used ;;
+			"vm loot") echo "installed=1 menu=$(cat "$FK/menu") readAtSave=$(cat "$FK/ras")" ;;
+			"vm pad button b") echo 00000000 > "$FK/menu"; echo ok ;;
+			*" loot inv "*) echo "ref=${a[2]} items=1 | 0000000F:$(get "$w" "${a[2]}" 0000000F):misc:shared" ;;
+			*" loot take "*|*" loot put "*)
+				local n=${a[4]}; [ "${a[1]}" = take ] && n=$((-n))
+				add "$w" "${a[2]}" "${a[3]}" "$n"; [ "$w" = host ] && [ "${a[1]}" = put ] && add host 14 "${a[3]}" $((-${a[4]}))
+				if [ "$SPAWN" != noshare ] && [ "$(cat "$FK/lose")" != 1 ] && ! { [ "$SPAWN" = keepout ] && [ "$(cat "$FK/opens")" -ge 2 ]; }; then local o=$(other "$w") t; t=$(twin "${a[2]}"); add "$o" "$t" "${a[3]}" "$n"; [ "$(get "$o" "$t" "${a[3]}")" -lt 0 ] && echo 0 > "$FK/$o.$t.${a[3]}"; fi
+				[ "${a[1]}" = take ] && echo "took ${a[4]}" || echo "put ${a[4]}" ;;
+			*" console "*) echo ran ;;
+			*) echo "error: the fake has no '$c'" ;;
+		esac
+	}
+	sp() { dc() { sp_dc "$@"; }; run "s$SPAWN" loot_spawn; }
+	fake_spawn ok; o=$(sp)
+	t "spawn: all of it, and the TLA+ KillLoot legs" "$(verdicts "$o")" "PASS=13 "
+	t "spawn: ... the gold in both after the takes" "$(get host FF000A01 0000000F),$(get vm FF000B02 0000000F)" 2,1
+	fake_spawn blocked; o=$(sp)
+	t "spawn: a body that can't be searched fails (and the keep leg is the rig's)" "$(verdicts "$o")" "FAIL=1 PASS=10 RIG=1 "
+	fake_spawn noshare; o=$(sp)
+	t "spawn: moves not shared fail both ways" "$(verdicts "$o")" "FAIL=3 PASS=5 "
+	fake_spawn savelost; o=$(sp)
+	t "spawn: a take made as the VM saves that never reaches the host fails (F4)" "$(grep -c '^FAIL host: its spawn.s body FF000A01 holds the 1 gold the VM took as it saved less' <<<"$o")" 1
+	fake_spawn keepout; o=$(sp)
+	t "spawn: a copy gone with its menu open past the keep fails, and its take with it (F3)" "$(grep -c 'TLA+ KillLoot F3' <<<"$(grep '^FAIL' <<<"$o")")" 2
+	fake_spawn noblock; o=$(sp)
+	t "spawn: a raised copy not blocked again fails (F5)" "$(verdicts "$o")" "FAIL=1 PASS=12 "
+	fake_spawn staysdead; o=$(sp)
+	t "spawn: a copy that stays a body when its spawn is raised fails" "$(verdicts "$o")" "FAIL=1 PASS=11 "
+	LOOT_SPAWN_KEEP=0; fake_spawn ok; o=$(sp); LOOT_SPAWN_KEEP=320
+	t "spawn: LOOT_SPAWN_KEEP=0 leaves the keep leg out (a WARN)" "$(verdicts "$o")" "PASS=11 WARN=1 "
+	fake_spawn alive; o=$(sp)
+	t "spawn: a copy that never dies fails" "$(verdicts "$o")" "FAIL=1 PASS=1 "
+	fake_spawn nocopy; o=$(sp)
+	t "spawn: no copy fails" "$(verdicts "$o")" "FAIL=1 "
 
 	# the step is wired into the harness: in STEPS before final, a session step, in the default run
 	t "loot is a step, before final" "$(case " $STEPS " in *" loot "*"final "*) echo yes;; esac)" yes

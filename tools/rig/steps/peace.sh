@@ -1,8 +1,9 @@
 #!/bin/bash
 # steps/peace.sh: the rig step `peace` (no protocol change, docs/DESIGN.md "Players": "The world leaves it alone"),
 # sourced by steps.sh. A friend's stand-in is no one's fight, talk, crowd or threat here, and friends' weapons and spells
-# pass through each other: no actor of this game picks the stand-in as a combat target (the engine's own check is turned
-# away), one made to fight it all the same is told to stop, a stand-in in a fight is taken out of it, our player's blows
+# pass through each other: no friendly actor of this game picks the stand-in as a combat target (the engine's own check is
+# turned away), one made to fight it all the same is told to stop, a stand-in in a fight is taken out of it, but an enemy
+# of the players this game runs fights the friend here as it fights our player (its fight is this game's), our player's blows
 # and spells on it make no hit, no crime and no fight, and whatever still takes health from it is given back at once.
 # Not run in a game yet.
 #
@@ -37,23 +38,29 @@
 #      modifier is taken back, so the bites never leave it at 0: on the host a death would load a save) and finds it
 #      (`peace find`, the nearest living one; none is a rig fault), given PEACE_WOLF_HEALTH health (console modav,
 #      set-up: Riverwood's guards and hunters killed the unhurt ones within 6 s). For PEACE_WATCH s it is read each
-#      second (by its id: another one found is a rig fault): it never has the stand-in as its combat target (PASS; it
-#      may fight our player). A wolf dead before the watch ends (Riverwood's hunters and guards) is a rig fault:
-#      the watch proved nothing. Picked and then told to stop by the sweep (calmed= rose) is a WARN: the engine chose
-#      it on a path the target check does not see. Still on the stand-in at the end is a FAIL. Then the
-#      console makes it fight the stand-in (`<wolf>.startcombat <stand-in>`): within PEACE_WAIT it is not on the
-#      stand-in, refused at a check (targetRefused= or attackRefused= rose: the may-it-attack check is the one a creature's
-#      fight asks, before the stand-in could join its combat group's targets) or told to stop (calmed= rose); neither rose is a WARN (the
-#      console may have set nothing). Still on the stand-in is a FAIL; dead by then is a rig fault. The other game has no
-#      actor fighting its stand-in either, and the stand-in is whole after it all. The wolf is disabled and marked for
-#      deletion after.
+#      second (by its id: another one found is a rig fault). The wolf is an enemy of the players this game runs
+#      (StandInPeace's foes): it may fight the stand-in as it may our player, and the sweep never tells it to stop
+#      (calmed= unchanged; risen is a FAIL). A wolf dead before the watch ends (Riverwood's hunters and guards) is a rig
+#      fault: the watch proved nothing. Then the console makes it fight the stand-in (`<wolf>.startcombat <stand-in>`):
+#      within PEACE_WAIT it has the stand-in as its target (its asking let through: foeAsksLet=). On our player instead
+#      is a WARN (it chose ours); on neither is a FAIL (turned away as a friendly NPC would be); dead by then is a rig
+#      fault. The other game has no actor fighting its stand-in (its copy's AI does not run), and the stand-in is whole
+#      after it all (its blows pass through the ghost). The wolf is disabled and marked for deletion after.
+#   4. An enemy turns on the friend who strikes it: the host's console places a wolf at its stand-in of the VM's player
+#      (set-up; the host's player stays back and does not fight), both players given PEACE_HEALTH health. The VM finds
+#      its copy of the wolf (`peace find`) and casts Firebolt at it from the console (an injected attack, up to
+#      PEACE_FOE_CASTS, one a second) until the host's wolf has the VM's stand-in as its combat target, within PEACE_WAIT
+#      after the last (a FAIL otherwise; turnedOn= in the host's `peace` counts the hits that turned it). The host's sweep
+#      never told it to stop (calmed= unchanged), the VM's game took no hit twice (`playerhits` dupes= unchanged: its
+#      blows land once, in the VM's game, through the copy), and the stand-in is whole. Undone as leg 3.
 # Not on the rig yet: a guard's crime alarm at a stand-in's harmless swing in a town, a crowd for a brawl, a
 # conversation an NPC starts (they are counted by kind in `peace`: talkAsked=, watchAsked=, fleeAsked=), the stand-in's
 # own blows staggering an NPC, a stand-in in a fight taken out of it (standInsStopped=; no rig path puts one there yet).
 
 PEACE_CREATURE=${PEACE_CREATURE:-00023ABE}            # Skyrim.esm's wolf (an actor base hostile to every player)
 PEACE_WATCH=${PEACE_WATCH:-15}                        # s: the wolf is read each second this long
-PEACE_WAIT=${PEACE_WAIT:-8}                           # s: for a wolf made to fight the stand-in to be off it
+PEACE_WAIT=${PEACE_WAIT:-8}                           # s: for a wolf made to fight the stand-in to be on it
+PEACE_FOE_CASTS=${PEACE_FOE_CASTS:-4}                 # Firebolts at most the friend casts at the enemy's copy
 PEACE_FIND=${PEACE_FIND:-3000}                        # u: the wolf is looked for within this of the game's player
 PEACE_REACH=${PEACE_REACH:-120}                       # u: the player walks to within this of the stand-in
 PEACE_SWINGS=${PEACE_SWINGS:-3}                       # swings of the sword at the stand-in
@@ -91,11 +98,18 @@ pc_whole() {
 	[ "$(field dead "$1")" = 0 ] && [ "$(field bleedout "$1")" != 1 ] && is_num "$hp" && is_num "$max" && _cmp "$hp" ">=" "$(awk -v m="$max" 'BEGIN { print m - 1 }')"
 }
 pc_whole_line() { echo "hp=$(field hp "$1")/$(field hpMax "$1") dead=$(field dead "$1") bleedout=$(field bleedout "$1") woundsOn=$(field woundsOn "$1") healthBack=$(field healthBack "$1")"; }
-# pc_on_standin <who>: that game's wolf has a stand-in as its combat target now
-pc_on_standin() { [ "$(pc_found "$(dc "$1" "peace find $PEACE_CREATURE $PEACE_FIND")" targetStandIn)" = 1 ]; }
-pc_off_standin() { ! pc_on_standin "$1"; }
-pc_wolf_found() { [ -n "$(pc_found "$(dc "$1" "peace find $PEACE_CREATURE $PEACE_FIND")" id)" ]; }
-pc_wolf_dead() { [ "$(pc_found "$(dc "$1" "peace find $PEACE_CREATURE $PEACE_FIND")" dead)" = 1 ]; }
+# pc_find <who> [<id>]: that game's `peace find` of the wolf base: that one wolf when an id is given, else the nearest
+pc_find() { dc "$1" "peace find $PEACE_CREATURE $PEACE_FIND${2:+ $2}"; }
+# pc_wolves <who>: the ids of every wolf of that game, comma-separated (nothing when none)
+pc_wolves() { local ids; ids=$(field ids "$(dc "$1" "peace find $PEACE_CREATURE $PEACE_FIND all")"); [ "$ids" = - ] || echo "$ids"; }
+# pc_new_wolf <who> <ids before>: a wolf of that game not among those before (the one a leg's placeatme made, or its copy):
+# the rig once judged and undid an older wolf an earlier leg left, nearer than the new one
+pc_new_wolf() { local id; for id in $(pc_wolves "$1" | tr ',' ' '); do [[ ",$2," == *",$id,"* ]] || { echo "$id"; return; }; done; }
+pc_new_found() { [ -n "$(pc_new_wolf "$1" "$2")" ]; }
+# pc_on_standin <who> [<id>]: that game's wolf has a stand-in as its combat target now
+pc_on_standin() { [ "$(pc_found "$(pc_find "$1" "${2:-}")" targetStandIn)" = 1 ]; }
+pc_off_standin() { ! pc_on_standin "$@"; }
+pc_wolf_found() { [ -n "$(pc_found "$(pc_find "$1" "${2:-}")" id)" ]; }
 pc_walk_over() { [[ $(dc "$1" walkto) == "not walking"* ]]; }
 # pc_line_clear <who> <stand-in>: no living actor of that game on the line from its player through the stand-in
 pc_line_clear() { [ "$(field clear "$(dc "$1" "peace line $2")")" = 1 ]; }
@@ -217,19 +231,21 @@ peace_creature_undo() {
 
 # peace_creature <who>: a wolf placed at that game's stand-in, read, then made to fight it
 peace_creature() {
-	local g=$1 o label="peace creature ($1's game: a wolf at its stand-in)" sid r wid c0 c1 c2 c3 picked=0 onus=0 i f part
+	local g=$1 o label="peace creature ($1's game: a wolf at its stand-in)" sid r wid c0 c1 c2 c3 picked=0 onus=0 i f part before
 	o=$(other "$g")
 	section "peace: a wolf at the $g's stand-in of the $o's player"
 	sid=$(pc_sid "$g")
 	if [ -z "$sid" ]; then rig_fault state "$label: a stand-in to place the wolf at (set-up)" "$(dc "$g" standins | cut -c1-200)"; return; fi
 	if [ "$(dc "$g" "console player.modav health $PEACE_HEALTH")" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
 	c0=$(pc_head "$(dc "$g" peace)")
+	before=$(pc_wolves "$g")
 	r=$(dc "$g" "console $sid.placeatme $PEACE_CREATURE 1")
-	if [ "$r" != ran ] || ! wait_until 5 pc_wolf_found "$g"; then
-		rig_fault state "$label: a wolf placed at the stand-in (set-up)" "console: $r; $(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND")"
+	if [ "$r" != ran ] || ! wait_until 5 pc_new_found "$g" "$before"; then
+		rig_fault state "$label: a wolf placed at the stand-in (set-up)" "console: $r; wolves before: ${before:-none}, now: $(pc_wolves "$g")"
 		peace_creature_undo "$g" ""; return
 	fi
-	wid=$(pc_found "$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND")" id)
+	# the wolf this leg placed: one not there before (a nearer one an earlier leg left is not it)
+	wid=$(pc_new_wolf "$g" "$before")
 	# it must outlive the watch: Riverwood's guards and hunters killed the last run's within 6 s; given
 	# PEACE_WOLF_HEALTH, and read by its own id (a corpse of the same base, or another wolf, is not it)
 	dc "$g" "console $wid.modav health $PEACE_WOLF_HEALTH" >/dev/null
@@ -237,7 +253,7 @@ peace_creature() {
 
 	# the watch: it never picks the stand-in (a dead wolf proves nothing)
 	for ((i = 0; i < PEACE_WATCH; i++)); do
-		f=$(dc "$g" "peace find $PEACE_CREATURE $PEACE_FIND")
+		f=$(pc_find "$g" "$wid")
 		if [ "$(pc_found "$f" dead)" = 1 ] || [ "$(pc_found "$f" id)" != "$wid" ]; then
 			rig_fault state "$label: the wolf lives through the watch" "dead or gone after $i of $PEACE_WATCH s (the scene's hunters or guards?): the watch proves nothing; $f"
 			peace_creature_undo "$g" "$wid"; return
@@ -248,12 +264,12 @@ peace_creature() {
 	done
 	c1=$(pc_head "$(dc "$g" peace)")
 	say "peace: in $PEACE_WATCH s the wolf fought the $g's player: $onus; the target and attack checks turned away $(pc_turned "$c0") -> $(pc_turned "$c1") (attackRefused $(field attackRefused "$c0") -> $(field attackRefused "$c1")), the sweep told $(field calmed "$c0") -> $(field calmed "$c1") to stop"
-	if pc_on_standin "$g"; then
-		fail "$label: the wolf never fights the stand-in in $PEACE_WATCH s" "it has the stand-in as its target at the end ($picked of $PEACE_WATCH reads); calmed $(field calmed "$c0") -> $(field calmed "$c1"), givenUp=$(field givenUp "$c1")"
-	elif [ "$picked" -gt 0 ]; then
-		warn "$label: the wolf never fights the stand-in in $PEACE_WATCH s" "it picked it in $picked of $PEACE_WATCH reads and was told to stop (calmed $(field calmed "$c0") -> $(field calmed "$c1")): a path the target check does not see"
+	if [ "$picked" = 0 ] && pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then
+		say "$label: the wolf never went for the stand-in in $PEACE_WATCH s: whether the sweep lets its fight be is judged below, once it is made to"
+	elif pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then
+		pass "$label: the wolf, an enemy this game runs, is never told to stop fighting in $PEACE_WATCH s" "on the stand-in in $picked of $PEACE_WATCH reads, on our player: $onus; foes=$(field foes "$c1") foeAsksLet=$(field foeAsksLet "$c1")"
 	else
-		pass "$label: the wolf never fights the stand-in in $PEACE_WATCH s" "alive throughout; turned away $(pc_turned "$c0") -> $(pc_turned "$c1") (targetRefused=$(field targetRefused "$c1") attackRefused=$(field attackRefused "$c1"))"
+		fail "$label: the wolf, an enemy this game runs, is never told to stop fighting in $PEACE_WATCH s" "calmed $(field calmed "$c0") -> $(field calmed "$c1") (on the stand-in in $picked reads; foes=$(field foes "$c1")): the sweep stopped an enemy's fight with the friend"
 	fi
 
 	# made to fight it
@@ -263,17 +279,20 @@ peace_creature() {
 		rig_fault input "$label: the console makes the wolf fight the stand-in" "the console refused startcombat: $r"
 	else
 		sleep 1
-		if wait_until "$PEACE_WAIT" pc_off_standin "$g"; then
+		if wait_until "$PEACE_WAIT" pc_on_standin "$g" "$wid"; then
 			c3=$(pc_head "$(dc "$g" peace)")
-			if pc_wolf_dead "$g"; then
-				rig_fault state "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "the wolf died first: off it proves nothing"
-			elif pc_rose "$(field calmed "$c2")" "$(field calmed "$c3")" || pc_rose "$(pc_turned "$c2")" "$(pc_turned "$c3")"; then
-				pass "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "turned away $(pc_turned "$c2") -> $(pc_turned "$c3") (attackRefused=$(field attackRefused "$c3")), calmed $(field calmed "$c2") -> $(field calmed "$c3")"
-			else
-				warn "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "off it, but nothing was turned away or told to stop (targetRefused=$(field targetRefused "$c3") attackRefused=$(field attackRefused "$c3") calmed=$(field calmed "$c3")): did startcombat set anything?"
-			fi
+			pass "$label: a wolf made to fight the stand-in fights it within $PEACE_WAIT s (an enemy's fight with the friend)" "foeAsksLet $(field foeAsksLet "$c2") -> $(field foeAsksLet "$c3"), calmed $(field calmed "$c2") -> $(field calmed "$c3")"
+			if pc_same "$(field calmed "$c2")" "$(field calmed "$c3")"; then pass "$label: the sweep never told it to stop that fight" "calmed=$(field calmed "$c3")"
+			else fail "$label: the sweep never told it to stop that fight" "calmed $(field calmed "$c2") -> $(field calmed "$c3")"; fi
 		else
-			fail "$label: a wolf made to fight the stand-in is off it within $PEACE_WAIT s" "$(dc "$g" 'peace targeting' | cut -c1-200); $(pc_head "$(dc "$g" peace)" | grep -o 'calmed=[0-9]*\|givenUp=[0-9]*\|targetRefused=[0-9]*\|attackRefused=[0-9]*' | tr '\n' ' ')"
+			f=$(pc_find "$g" "$wid"); c3=$(pc_head "$(dc "$g" peace)")
+			if [ "$(pc_found "$f" dead)" = 1 ]; then
+				rig_fault state "$label: a wolf made to fight the stand-in fights it within $PEACE_WAIT s" "the wolf died first: $f"
+			elif [ "$(pc_found "$f" target)" = 00000014 ]; then
+				warn "$label: a wolf made to fight the stand-in fights it within $PEACE_WAIT s" "it fights our player instead (its pick): $f"
+			else
+				fail "$label: a wolf made to fight the stand-in fights it within $PEACE_WAIT s" "$f; $(grep -o 'foes=[0-9]*\|foeAsksLet=[0-9]*\|calmed=[0-9]*\|targetRefused=[0-9]*\|attackRefused=[0-9]*' <<<"$c3" | tr '\n' ' ')"
+			fi
 		fi
 	fi
 	expect_zero "$label: no actor of the $o's game fights its stand-in either (targeting=)" "$(field targeting "$(dc "$o" 'peace targeting')")"
@@ -284,12 +303,127 @@ peace_creature() {
 	peace_creature_undo "$g" "$wid"
 }
 
+# peace_foe <runner>: a wolf the runner's game runs, placed at its stand-in of the other's player; the other's player
+# strikes its copy of it (Firebolt from the console) and the runner's wolf turns on that player's stand-in
+PEACE_AIM_TRIES=${PEACE_AIM_TRIES:-4}      # the striker's aim at the wolf copy before each cast, tries
+PEACE_CAST_REACH=${PEACE_CAST_REACH:-200}  # u: ... from this near
+
+# pc_foe_counts <runner> <striker> <peace head before|-> <peace head after|-> [before|after]: said, for the leg's reading: the runner's
+# turn counters (a friend's applied hit asks TurnOn: turnAsked=, and why nothing was done), the runner's NPC hits in
+# and the striker's hits sent (whether the Firebolts reached the runner at all)
+pc_foe_counts() {
+	local k t=""
+	for k in turnedOn turnAsked turnNoStandIn turnNoFoe turnAlready foeAsksLet; do t="$t $k $(field "$k" "$3") -> $(field "$k" "$4")"; done
+	[ -n "$t" ] && [ "$3" = - ] && t=""
+	say "peace foe ${5:-after}: the $1's peace:$t; the $1's npcs: $(dc "$1" npcs | grep -o 'hitsIn[A-Za-z]*=[0-9]*' | tr '\n' ' ')the $2's npcs: $(dc "$2" npcs | grep -o '\(hitsSent\|hitsApplied\|hitsRefused\|hitsLost\|givenBack\|takenBack\)=[0-9]*' | tr '\n' ' ')"
+}
+
+peace_foe() {
+	local g=$1 o label sid wid cid r c0 c1 d0 d1 i on=0 cast=0 part gb ob
+	o=$(other "$g"); label="peace foe ($1's wolf, struck by the $o's player)"
+	section "peace: an enemy the $g's game runs turns on the $o's player, who strikes it"
+	sid=$(pc_sid "$g")
+	if [ -z "$sid" ]; then rig_fault state "$label: a stand-in to place the wolf at (set-up)" "$(dc "$g" standins | cut -c1-200)"; return; fi
+	if [ "$(dc "$g" "console player.modav health $PEACE_HEALTH")" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
+	dc "$o" "console player.modav health $PEACE_HEALTH" >/dev/null
+	c0=$(pc_head "$(dc "$g" peace)")
+	pc_foe_counts "$g" "$o" - - before
+	# the wolf this leg places, and its copy: those new since (the rig judged and undid an older wolf leg 3 left once)
+	gb=$(pc_wolves "$g"); ob=$(pc_wolves "$o")
+	r=$(dc "$g" "console $sid.placeatme $PEACE_CREATURE 1")
+	if [ "$r" != ran ] || ! wait_until 5 pc_new_found "$g" "$gb"; then
+		rig_fault state "$label: a wolf placed at the stand-in (set-up)" "console: $r; wolves before: ${gb:-none}, now: $(pc_wolves "$g")"
+		peace_creature_undo "$g" ""; pc_health_back "$o"; return
+	fi
+	wid=$(pc_new_wolf "$g" "$gb")
+	dc "$g" "console $wid.modav health $PEACE_WOLF_HEALTH" >/dev/null
+	say "peace: the $g's console placed the wolf $wid at its stand-in $sid of the $o's player (set-up; the $g's player stays back)"
+	if ! wait_until 10 pc_new_found "$o" "$ob"; then
+		rig_fault state "$label: the $o shows a copy of the wolf" "wolves before: ${ob:-none}, now: $(pc_wolves "$o")"
+		peace_creature_undo "$g" "$wid"; pc_health_back "$o"; return
+	fi
+	cid=$(pc_new_wolf "$o" "$ob")
+	# The copy is given the wolf's health too (set-up): a hit the striker's game judges a killing one is applied as a kill
+	# (gate030y: its copy at base health died to a 38-point Firebolt, and the runner took 3022 of 3022), so the wolf died
+	# at the first cast and could never turn.
+	dc "$o" "console $cid.modav health $PEACE_WOLF_HEALTH" >/dev/null
+	d0=$(field dupes "$(dc "$o" playerhits)")
+	# The console's Cast takes the source as its third word (instant: the caster a script's Spell.Cast uses); without it
+	# the compiler turns the command away ("Missing parameter", clock.sh step 7) and nothing is cast. The rig cast
+	# none and failed the leg "after 1 hit(s)": with no cast sent the wolf had no reason to turn, a rig fault alone.
+	pc_foe_counts "$g" "$o" - - "before the cast"
+	say "peace foe: the $o's damage on its copy $cid before the casts: $(dc "$o" "damage on $cid" | cut -c1-240)"
+	# The console's cast fires an aimed spell where the caster's crosshair is (+351660), whatever its target word: before
+	# each cast the striker walks to within PEACE_CAST_REACH of the copy and aims until its crosshair is on it (lookat on=,
+	# damage.sh's dm_near, side-steps by dm_clear_line), PEACE_AIM_TRIES at most: a RIG fault when it never is (a cast
+	# that misses proves nothing). Our turn path is shown only by a hit that landed: the striker's hitsSent= and the
+	# runner's turnAsked= up. A wolf on the stand-in with no such hit (its own pick) is a WARN: the path not exercised.
+	local hs0 ta0 aimed landed=0 self=0 k
+	hs0=$(field hitsSent "$(dc "$o" npcs)"); ta0=$(field turnAsked "$c0")
+	# A wolf already on the stand-in before any cast (its own pick, gate030y peace2) is pointed at the runner's player first
+	# (console startcombat, set-up), so the casts can show our turn
+	if pc_on_standin "$g" "$wid"; then
+		dc "$g" "console $wid.startcombat player" >/dev/null; sleep 2
+		say "peace foe: the $g's wolf $wid picked the $o's stand-in before any cast: pointed at the $g's player from the console (set-up); on the stand-in now: $(pc_on_standin "$g" "$wid" && echo yes || echo no)"
+	fi
+	for ((i = 1; i <= PEACE_FOE_CASTS; i++)); do
+		if pc_on_standin "$g" "$wid"; then on=1; [ "$cast" = 0 ] && self=1; break; fi
+		aimed=0
+		if declare -F dm_near >/dev/null; then
+			for ((k = 1; k <= PEACE_AIM_TRIES; k++)); do
+				DM_LOOK=aim dm_near "$o" "$cid" "$PEACE_CAST_REACH"
+				[ "$(field on "$DM_AIM")" = "$cid" ] && { aimed=1; break; }
+				dm_clear_line "$o" "$cid" >/dev/null 2>&1 || true
+				[ "$(field on "$DM_AIM")" = "$cid" ] && { aimed=1; break; }
+			done
+			say "peace foe: the $o's aim before cast $i ($k tries): $(cut -c1-160 <<<"${DM_AIM:-}")"
+		fi
+		if [ "$aimed" != 1 ]; then rig_fault input "$label: the $o's crosshair on its copy $cid before cast $i (lookat on=, $PEACE_AIM_TRIES tries)" "$(cut -c1-200 <<<"${DM_AIM:-no aim}")"; break; fi
+		r=$(dc "$o" "console player.cast $PEACE_FIREBOLT $cid instant")
+		[ "$r" = ran ] || { rig_fault input "$label: the $o's player casts Firebolt at its copy $cid (console: an injected attack)" "the console refused: $r"; break; }
+		cast=$i
+		sleep 1
+		if pc_on_standin "$g" "$wid"; then on=1; break; fi
+	done
+	[ "$on" = 1 ] || [ "$cast" = 0 ] || { wait_until "$PEACE_WAIT" pc_on_standin "$g" "$wid" && on=1; }
+	c1=$(pc_head "$(dc "$g" peace)")
+	say "peace foe: the $o's damage on its copy $cid after the casts: $(dc "$o" "damage on $cid" | cut -c1-240)"
+	pc_foe_counts "$g" "$o" "$c0" "$c1"
+	is_num "$hs0" && is_num "$ta0" && [ "$(field hitsSent "$(dc "$o" npcs)")" -gt "$hs0" ] 2>/dev/null && [ "$(field turnAsked "$c1")" -gt "$ta0" ] 2>/dev/null && landed=1
+	if [ "$on" = 1 ] && [ "$landed" != 1 ]; then
+		warn "$label: the $g's wolf turns on the $o's stand-in: turn path not exercised" "$([ "$self" = 1 ] && echo "it was on the stand-in before any cast (its own pick)" || echo "on it after $cast cast(s) with no hit landed"): hitsSent ${hs0:-?} -> $(field hitsSent "$(dc "$o" npcs)"), turnAsked ${ta0:-?} -> $(field turnAsked "$c1")"
+		on=judged
+	fi
+	if [ "$on" = 1 ]; then
+		pass "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1"), foeAsksLet $(field foeAsksLet "$c0") -> $(field foeAsksLet "$c1")"
+	elif [ "$cast" = 0 ]; then
+		say "$label: no Firebolt cast, so nothing to turn the wolf: not judged (the rig fault above)"
+	elif [ "$on" = judged ]; then
+		:
+	else
+		fail "$label: the $g's wolf turns on the $o's stand-in after $cast hit(s)" "$(pc_find "$g" "$wid"); turnedOn $(field turnedOn "$c0") -> $(field turnedOn "$c1") foes=$(field foes "$c1") attackRefused=$(field attackRefused "$c1")"
+	fi
+	if [ "$on" != 1 ] && pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then say "$label: the wolf fought no stand-in after a hit: the sweep had no such fight to stop, not judged"
+	elif pc_same "$(field calmed "$c0")" "$(field calmed "$c1")"; then pass "$label: the $g's sweep never told it to stop" "calmed=$(field calmed "$c1")"
+	else fail "$label: the $g's sweep never told it to stop" "calmed $(field calmed "$c0") -> $(field calmed "$c1")"; fi
+	sleep 3  # its bites, if any
+	d1=$(field dupes "$(dc "$o" playerhits)")
+	if pc_same "$d0" "$d1"; then pass "$label: the $o's game took no hit twice (playerhits dupes=)" "dupes=$d1"
+	else fail "$label: the $o's game took no hit twice (playerhits dupes=)" "dupes $d0 -> $d1"; fi
+	part=$(pc_standin "$(dc "$g" peace)" "$sid")
+	if pc_whole "$part"; then pass "$label: the stand-in is whole after the wolf (its bites pass through it here)" "$(pc_whole_line "$part")"
+	else fail "$label: the stand-in is whole after the wolf (its bites pass through it here)" "$(if [ -n "$part" ]; then pc_whole_line "$part"; else echo "no part for $sid"; fi)"; fi
+	peace_creature_undo "$g" "$wid"
+	pc_health_back "$o"
+}
+
 step_peace() {
 	local g
 	for g in host vm; do still $g; done
-	for g in vm host; do peace_state "$g"; done
-	for g in vm host; do peace_fire "$g"; done
-	for g in vm host; do peace_creature "$g"; done
+	for g in vm host; do leg peace_state "$g"; done
+	for g in vm host; do leg peace_fire "$g"; done
+	for g in vm host; do leg peace_creature "$g"; done
+	leg peace_foe host
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------
@@ -339,14 +473,16 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# (a blow takes health that stays lost: a WARN and a FAIL), kneel (brought to its knees: a WARN and a FAIL), blocked
 	# (a villager on the cast line throughout: the casts skipped, a WARN), bystander (the Firebolt passes through into a
 	# villager: a bounty, two WARNs), bounty (a bounty with no one else hit: a FAIL), fight (the stand-in fights after: a
-	# FAIL), targeted (a guard fights it after: a FAIL); for the wolf: picked (the wolf picks it twice, the sweep stops
-	# it: a WARN), stuck (on it to the end, and after startcombat: two FAILs), noplace (the rig's), silent (startcombat
-	# sets nothing and nothing is turned away: a WARN), copyfights (the host's game has an actor fighting its stand-in: a
-	# FAIL), wolfdead (killed during the watch: the rig's), wolfbites (the wolf hurts the stand-in: a FAIL).
+	# FAIL), targeted (a guard fights it after: a FAIL); for the wolf: picked (the wolf picks it twice, as an enemy may),
+	# calmed (the sweep stops the enemy's fight: a FAIL), refused (startcombat turned away: a FAIL), ours (after
+	# startcombat it fights our player: a WARN), noplace (the rig's), copyfights (the host's game has an actor fighting
+	# its stand-in: a FAIL), wolfdead (killed during the watch: the rig's), wolfbites (the wolf hurts the stand-in: a
+	# FAIL); for the foe (peace_foe vm, the host's player strikes its copy): notturned (never on the stand-in: a FAIL),
+	# calmfoe (the sweep stops it: a FAIL), dupes (the host's game takes a hit twice: a FAIL), nocopy (the rig's).
 	# FP_SHOW_HEALTH=1 adds the player's health commands in order.
 	fake_peace() {
 		FP=$d/fp.$RANDOM; mkdir -p "$FP"; FP_MODE=$1
-		local f; for f in hits wounds magic bounty attack magicka refused calmed placed finds forced fighting elsewhere kneel; do echo 0 > "$FP/$f"; done
+		local f; for f in hits wounds magic bounty attack magicka refused calmed placed finds forced fighting elsewhere kneel struck dupes; do echo 0 > "$FP/$f"; done
 		echo 100.0 > "$FP/hp"; : > "$FP/health"
 		[ "$FP_MODE" = fighting ] && echo 1 > "$FP/fighting"
 		fp_inc() { echo $(( $(cat "$FP/$1") + ${2:-1} )) > "$FP/$1"; }
@@ -356,23 +492,27 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm where") if [ "$FP_MODE" = far ]; then echo "cell=0000A1B2 world=0000003C pos=(100,900,0) modal=0"; else echo "cell=0000A1B2 world=0000003C pos=(100,120,0) modal=0"; fi ;;
 			"vm peace")
 				[ "$FP_MODE" = nohooks ] && hooks=0; [ "$FP_MODE" = noghost ] && ghost=0
-				echo "peace hooks=target:1,talk:1,watch:1,flee:1,attack:$hooks targetAsked=20 targetRefused=0 attackAsked=40 attackRefused=$(cat "$FP/refused") sweeps=10 calmed=$(cat "$FP/calmed") givenUp=0 targeting=0 standInsFighting=$(cat "$FP/fighting") standInsStopped=0 lastStandInStopped=00000000 book=0 ghostSet=$ghost noProcess=0 bounty=$(cat "$FP/bounty") ourHitsElsewhere=$(cat "$FP/elsewhere") lastHitElsewhere=0001A68A | standin player=1 id=FF0008AE ghost=$ghost processGhost=$ghost inCombat=$(cat "$FP/fighting") combatTarget=00000000 crimeFaction=00000000 hp=$(cat "$FP/hp") hpMax=100.0 dead=0 bleedout=$(cat "$FP/kneel") hitsOn=$(cat "$FP/hits") woundsOn=$(cat "$FP/wounds") healthBack=0.0 magicOn=$(cat "$FP/magic") blows=0 magicRefused=0" ;;
+				echo "peace turnAsked=$(cat "$FP/struck") hooks=target:1,talk:1,watch:1,flee:1,attack:$hooks targetAsked=20 targetRefused=0 attackAsked=40 attackRefused=$(cat "$FP/refused") sweeps=10 calmed=$(cat "$FP/calmed") givenUp=0 targeting=0 standInsFighting=$(cat "$FP/fighting") standInsStopped=0 lastStandInStopped=00000000 book=0 ghostSet=$ghost noProcess=0 bounty=$(cat "$FP/bounty") ourHitsElsewhere=$(cat "$FP/elsewhere") lastHitElsewhere=0001A68A foes=1 foeAsksLet=$(cat "$FP/forced") turnedOn=$(cat "$FP/struck") lastTurnedOn=FF000900 | standin player=1 id=FF0008AE ghost=$ghost processGhost=$ghost inCombat=$(cat "$FP/fighting") combatTarget=00000000 crimeFaction=00000000 hp=$(cat "$FP/hp") hpMax=100.0 dead=0 bleedout=$(cat "$FP/kneel") hitsOn=$(cat "$FP/hits") woundsOn=$(cat "$FP/wounds") healthBack=0.0 magicOn=$(cat "$FP/magic") blows=0 magicRefused=0" ;;
 			"vm peace targeting") [ "$FP_MODE" = targeted ] && [ "$(cat "$FP/attack")" -gt 0 ] && targeting=1
 				[ "$targeting" = 1 ] && echo "targeting=1 standInsFighting=0 | 0001A68A base=0001A68B standIn=FF0008AE dead=0" || echo "targeting=0 standInsFighting=0" ;;
 			"host peace targeting") [ "$FP_MODE" = copyfights ] && echo "targeting=1 standInsFighting=0 | FF000901 base=00023ABE standIn=FF0008B2 dead=0" || echo "targeting=0 standInsFighting=0" ;;
 			"vm peace line FF0008AE") if [ "$FP_MODE" = blocked ]; then echo "line clear=0 n=1 standIn=FF0008AE beyond=3000 width=200 | 0001A68A along=400"
 				else echo "line clear=1 n=0 standIn=FF0008AE beyond=3000 width=200"; fi ;;
-			"vm peace find 00023ABE 3000")
+			# an older wolf, FF0008FF, is always there too (left by another leg): never the one judged
+			"vm peace find 00023ABE 3000 all") if [ "$(cat "$FP/placed")" = 0 ]; then echo "actors base=00023ABE ids=FF0008FF"; else echo "actors base=00023ABE ids=FF0008FF,FF000900"; fi ;;
+			"vm peace find 00023ABE 3000"|"vm peace find 00023ABE 3000 FF000900")
 				if [ "$(cat "$FP/placed")" = 0 ]; then echo "actor none (no 00023ABE within 3000)"; return; fi
 				fp_inc finds; n=$(cat "$FP/finds"); ts=0
+				[ "$(cat "$FP/forced")" = 1 ] && ts=1
+				[ "$(cat "$FP/struck")" -gt 0 ] && [ "$FP_MODE" != notturned ] && ts=1
 				case "$FP_MODE" in
-					picked) { [ "$n" = 3 ] || [ "$n" = 4 ]; } && ts=1; [ "$n" = 5 ] && echo 1 > "$FP/calmed" ;;
-					stuck) ts=1 ;;
+					picked) { [ "$n" = 3 ] || [ "$n" = 4 ]; } && ts=1 ;;
+					calmed) [ "$n" = 5 ] && echo 1 > "$FP/calmed" ;;
+					refused|ours) ts=0 ;;
 					wolfdead) [ "$n" -ge 4 ] && dead=1 ;;
 					wolfbites) echo 60.0 > "$FP/hp" ;;
-					*) [ "$(cat "$FP/forced")" = 0 ] && fp_inc refused ;;
 				esac
-				tgt=00000014; [ "$ts" = 1 ] && tgt=FF0008AE
+				tgt=00000014; [ "$ts" = 1 ] && tgt=FF0008AE; [ "$FP_MODE" = refused ] && [ "$(cat "$FP/forced")" = 1 ] && tgt=00000000
 				echo "actor id=FF000900 base=00023ABE dist=150 dead=$dead combat=1 target=$tgt targetStandIn=$ts" ;;
 			"vm actions equip right "*) set -- $2; echo "equipped right $4 holds=$4" ;;
 			"vm walkto FF0008AE "*) echo "walking to FF0008AE" ;;
@@ -393,7 +533,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm console player.cast 00012FD0 FF0008AE instant") fp_inc magic; [ "$FP_MODE" = bystander ] && { fp_inc elsewhere; fp_inc bounty 40; }; echo ran ;;
 			"vm console player.paycrimegold"*) echo 0 > "$FP/bounty"; echo ran ;;
 			"vm console FF0008AE.placeatme 00023ABE 1") [ "$FP_MODE" = noplace ] || echo 1 > "$FP/placed"; echo ran ;;
-			"vm console FF000900.startcombat FF0008AE") echo 1 > "$FP/forced"; [ "$FP_MODE" = silent ] || [ "$FP_MODE" = stuck ] || fp_inc refused; echo ran ;;
+			"vm console FF000900.startcombat FF0008AE") echo 1 > "$FP/forced"; [ "$FP_MODE" = refused ] && fp_inc refused; echo ran ;;
+			"host peace find 00023ABE 3000 all") if [ "$FP_MODE" = nocopy ] || [ "$(cat "$FP/placed")" = 0 ]; then echo "actors base=00023ABE ids=-"; else echo "actors base=00023ABE ids=FF000950"; fi ;;
+			"host peace find 00023ABE 3000"|"host peace find 00023ABE 3000 FF000950") [ "$FP_MODE" = nocopy ] && { echo "actor none (no 00023ABE within 3000)"; return; }
+				echo "actor id=FF000950 base=00023ABE dist=200 dead=0 combat=0 target=00000000 targetStandIn=0" ;;
+			"host console player.cast 00012FD0 FF000950 instant") fp_inc struck; [ "$FP_MODE" = calmfoe ] && echo 1 > "$FP/calmed"; [ "$FP_MODE" = dupes ] && echo 1 > "$FP/dupes"; echo ran ;;
+			"host lookat"|"host lookat FF000950 aim"*) [ "$FP_MODE" = noaim ] && { echo "looking off=108 pitchOff=-3 on=none"; return; }; echo "looking off=0 pitchOff=0 on=FF000950" ;;
+			"host npcs") n=$(cat "$FP/struck"); [ "$FP_MODE" = nohit ] && n=0; echo "npcs hitsSent=$n hitsApplied=0 givenBack=0 takenBack=0" ;;
+			"host playerhits") echo "playerHits active=1 run=00000000 sent=$(cat "$FP/struck") spared=0 unsent=0 heard=0 applied=0 refused=0 dupes=$(cat "$FP/dupes")" ;;
+			"host console"*) echo ran ;;
 			"vm console player.modav health 5000") echo give >> "$FP/health"; echo ran ;;
 			"vm console player.restoreav health 10000") echo heal >> "$FP/health"; echo ran ;;
 			"vm console player.modav health -5000") echo take >> "$FP/health"; echo ran ;;
@@ -423,12 +571,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "fire: a bounty with no one else hit fails, and is paid back" "$(fake_peace bounty)" "FAIL:1 PASS:4 bounty=0"
 	t "fire: a stand-in in a fight after fails" "$(fake_peace fight)" "FAIL:1 PASS:4 bounty=0"
 	t "fire: an actor fighting the stand-in after fails" "$(fake_peace targeted)" "FAIL:1 PASS:4 bounty=0"
-	# creature: never picks it (1), made to fight it and off it (1), none in the other game (1), whole (1)
+	# creature: an enemy, never told to stop (1), made to fight it and on it (1), none in the other game (1), whole (1)
 	t "creature: all of it" "$(FP_LEG=peace_creature fake_peace ok)" "PASS:4 bounty=0"
-	t "creature: picked and stopped by the sweep is a WARN" "$(FP_LEG=peace_creature fake_peace picked)" "PASS:3 WARN:1 bounty=0"
-	t "creature: on it to the end fails, and made to fight it too" "$(FP_LEG=peace_creature fake_peace stuck)" "FAIL:2 PASS:2 bounty=0"
+	t "creature: an enemy that picks the stand-in is let be" "$(FP_LEG=peace_creature fake_peace picked)" "PASS:5 bounty=0"
+	t "creature: an enemy told to stop by the sweep fails" "$(FP_LEG=peace_creature fake_peace calmed)" "FAIL:1 PASS:4 bounty=0"
+	t "creature: an enemy turned away from the stand-in fails" "$(FP_LEG=peace_creature fake_peace refused)" "FAIL:2 PASS:1 bounty=0"
+	t "creature: an enemy on our player instead is a WARN" "$(FP_LEG=peace_creature fake_peace ours)" "FAIL:1 PASS:1 WARN:1 bounty=0"
 	t "creature: no wolf placed is the rig's" "$(FP_LEG=peace_creature fake_peace noplace)" "RIG:1 bounty=0"
-	t "creature: startcombat that sets nothing is a WARN" "$(FP_LEG=peace_creature fake_peace silent)" "PASS:3 WARN:1 bounty=0"
 	t "creature: an actor fighting the other game's stand-in fails" "$(FP_LEG=peace_creature fake_peace copyfights)" "FAIL:1 PASS:3 bounty=0"
 	t "creature: a wolf killed during the watch is the rig's, not an empty PASS" "$(FP_LEG=peace_creature fake_peace wolfdead)" "RIG:1 bounty=0"
 	t "creature: a wolf that hurts the stand-in fails" "$(FP_LEG=peace_creature fake_peace wolfbites)" "FAIL:1 PASS:3 bounty=0"
@@ -436,6 +585,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "creature: health healed before it is taken back" "$(FP_SHOW_HEALTH=1 FP_LEG=peace_creature fake_peace ok)" "PASS:4 bounty=0 health=give,heal,take"
 	t "creature: healed and taken back after a dead wolf too" "$(FP_SHOW_HEALTH=1 FP_LEG=peace_creature fake_peace wolfdead)" "RIG:1 bounty=0 health=give,heal,take"
 	t "creature: healed and taken back when no wolf came" "$(FP_SHOW_HEALTH=1 FP_LEG=peace_creature fake_peace noplace)" "RIG:1 bounty=0 health=give,heal,take"
+	# foe (the VM runs the wolf, the host's player strikes it): turns on the stand-in (1), never calmed (1), no dupes (1), whole (1)
+	t "foe: all of it" "$(FP_LEG=peace_foe fake_peace ok)" "PASS:4 bounty=0"
+	t "foe: a crosshair never on the copy is the rig's" "$(FP_LEG=peace_foe fake_peace noaim)" "PASS:2 RIG:1 bounty=0"
+	t "foe: a turn with no hit sent is a WARN (our path not exercised)" "$(FP_LEG=peace_foe fake_peace nohit)" "PASS:2 WARN:1 bounty=0"
+	t "foe: never turned on the striker fails" "$(FP_LEG=peace_foe fake_peace notturned)" "FAIL:1 PASS:2 bounty=0"
+	t "foe: stopped by the sweep fails" "$(FP_LEG=peace_foe fake_peace calmfoe)" "FAIL:1 PASS:3 bounty=0"
+	t "foe: a hit taken twice fails" "$(FP_LEG=peace_foe fake_peace dupes)" "FAIL:1 PASS:3 bounty=0"
+	t "foe: no copy of the wolf in the striker's game is the rig's" "$(FP_LEG=peace_foe fake_peace nocopy)" "RIG:1 bounty=0"
+	t "foe: both players' health given and taken back" "$(FP_SHOW_HEALTH=1 FP_LEG=peace_foe fake_peace ok)" "PASS:4 bounty=0 health=give,heal,take"
 
 	# the step is wired into the harness: in STEPS before final, a session step, run by default
 	t "peace is a step" "$(case " $STEPS " in *" peace "*) echo yes ;; esac)" yes

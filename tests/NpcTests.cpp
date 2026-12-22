@@ -768,6 +768,25 @@ TEST("npc rules: a spawn's copy lying dead near our player is kept a while, for 
 	CHECK(!KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP));
 }
 
+TEST("npc rules: a spawn's body our container menu shows is kept however long or far; a living one never (TLA+ KillLoot F3)")
+{
+	using namespace NpcRules;
+	CHECK(KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP, true));              // the keep ran out with the menu open
+	CHECK(KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP + std::chrono::minutes{ 10 }, true));
+	CHECK(KeepsSpawnBody(true, std::nullopt, std::chrono::seconds{ 10 }, true));
+	CHECK(!KeepsSpawnBody(false, 1000.0f, std::chrono::seconds{ 10 }, true));
+	CHECK(!KeepsSpawnBody(true, 1000.0f, SPAWN_BODY_KEEP, false));            // shut: it goes as before
+}
+
+TEST("npc rules: a spawn's body opened to be searched is blocked again once it lives; one never opened is left as it is (TLA+ KillLoot F5)")
+{
+	using namespace NpcRules;
+	CHECK(BlocksAgain(true, false));    // raised: blocked again
+	CHECK(!BlocksAgain(true, true));    // still a body: searched as before
+	CHECK(!BlocksAgain(false, false));  // blocked since it was placed
+	CHECK(!BlocksAgain(false, true));
+}
+
 TEST("npc rules: a body is not dressed in its runner's gear, and a copy that stands again is dressed again")
 {
 	using namespace NpcRules;
@@ -822,6 +841,9 @@ TEST("npc rules: a copy plays its runner's events but not the walk's own, whatev
 	}
 	CHECK(!Replayed("MOVESTART"));
 	CHECK(!Replayed("sprintstop"));
+	// The movement controller's own (+6A92A0), sent by every actor's engine as it walks: never its runner's fight.
+	CHECK(!Replayed("CyclicFreeze"));
+	CHECK(!Replayed("cycliccrossblend"));
 	CHECK(!Replayed(""));
 	CHECK(!Replayed(std::string(Protocol::MAX_EVENT_NAME + 1, 'a')));
 	CHECK(!Replayed("attack\nStart"));
@@ -1360,6 +1382,116 @@ TEST("npc server: a runner lets go, and everyone hears the NPC is nobody's; anot
 	}
 }
 
+TEST("npc protocol 45: a spawn's end (kGone) and the owners' gone list read back; a gone NPC of no spawn, or a list past its limit, is refused")
+{
+	static_assert(Protocol::VERSION >= 45);
+	static_assert(static_cast<std::uint8_t>(Why::kGone) == 4 && Protocol::CLAIM_WHY_COUNT == 5);
+	const auto claims = Claims({ { ATRONACH_OF_1, Why::kGone } });
+	CHECK(Protocol::DecodeNpcClaims(Protocol::Encode(claims)) == claims);
+	auto unknown = Protocol::Encode(claims);
+	unknown.back() = Protocol::CLAIM_WHY_COUNT;
+	CHECK(!Protocol::DecodeNpcClaims(unknown));
+
+	const Protocol::NpcOwners owners{ .owners = { { ATRONACH_OF_1, 0 }, { WOLF, 2 } }, .gone = { ATRONACH_OF_1 } };
+	CHECK(Protocol::DecodeNpcOwners(Protocol::Encode(owners)) == owners);
+	const Protocol::NpcOwners none{ .owners = { { WOLF, 0 } } };
+	CHECK(Protocol::DecodeNpcOwners(Protocol::Encode(none)) == none);
+	// Each gone key is a spawn: a load-order NPC is never deleted by a summon's end.
+	CHECK(!Protocol::DecodeNpcOwners(Protocol::Encode(Protocol::NpcOwners{ .gone = { WOLF } })));
+	auto cut = Protocol::Encode(owners);
+	cut.pop_back();
+	CHECK(!Protocol::DecodeNpcOwners(cut));
+	Protocol::NpcOwners many;
+	for (std::uint32_t i = 0; i < Protocol::MAX_NPC_CLAIMS + 5; ++i) {
+		many.gone.push_back({ 0xFF000900 + i, 1 });
+	}
+	const auto manyBytes = Protocol::Encode(many);
+	const auto read = Protocol::DecodeNpcOwners(manyBytes);
+	REQUIRE(read);
+	CHECK(read->gone.size() == Protocol::MAX_NPC_CLAIMS);  // the encoder writes no more than the limit
+	auto forged = manyBytes;
+	forged[4] = static_cast<std::uint8_t>(Protocol::MAX_NPC_CLAIMS + 1);
+	CHECK(!Protocol::DecodeNpcOwners(forged));
+}
+
+TEST("npc book: a spawn's end (kGone) is its spawner's alone to say; it lets the spawn go and is told even when let go of already")
+{
+	NpcBook::Book book;
+	const auto    t = Steady::now();
+	REQUIRE(book.Claim(1, { ATRONACH_OF_1, Why::kHave }, t) == NpcBook::Outcome::kGranted);
+	CHECK(book.Claim(2, { ATRONACH_OF_1, Why::kGone }, t) == NpcBook::Outcome::kIgnored);  // not its spawner
+	CHECK(book.Owner(ATRONACH_OF_1) == 1u);
+	CHECK(book.Claim(1, { ATRONACH_OF_1, Why::kGone }, t) == NpcBook::Outcome::kGone);
+	CHECK(book.Owner(ATRONACH_OF_1) == 0u);
+	// Released first (it unloaded as it died), then deleted: the copies kept as a body still hear it is gone.
+	CHECK(book.Claim(1, { ATRONACH_OF_1, Why::kGone }, t) == NpcBook::Outcome::kGone);
+	// Its form id handed out again to its spawner's next spawn: that one is its spawner's as ever.
+	CHECK(book.Claim(1, { ATRONACH_OF_1, Why::kHave }, t) == NpcBook::Outcome::kGranted);
+	// A load-order NPC said gone: no spawn of the claimant's, so a plain release.
+	REQUIRE(book.Claim(2, { WOLF, Why::kHave }, t) == NpcBook::Outcome::kGranted);
+	CHECK(book.Claim(1, { WOLF, Why::kGone }, t) == NpcBook::Outcome::kIgnored);
+	CHECK(book.Claim(2, { WOLF, Why::kGone }, t) == NpcBook::Outcome::kReleased);
+	CHECK(book.Owner(WOLF) == 0u);
+}
+
+TEST("npc server: a spawn its spawner's engine deleted is nobody's, and everyone hears it is gone; a dead one's fate goes with it")
+{
+	Fixture f;
+	TwoIn(f);
+	f.fake->Deliver(1, Protocol::Encode(Claims({ { ATRONACH_OF_1, Why::kHave } })));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { .key = ATRONACH_OF_1 } } }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(2, Protocol::Encode(Claims({ { ATRONACH_OF_1, Why::kGone } })));
+	REQUIRE(f.fake->Settle());
+	CHECK(f.fake->Take(1).empty());
+	CHECK(f.fake->Take(2).empty());
+	f.fake->Deliver(1, Protocol::Encode(Claims({ { ATRONACH_OF_1, Why::kGone } })));
+	REQUIRE(f.fake->Settle());
+	for (const PeerId peer : { 1u, 2u }) {
+		const auto told = OwnersSent(f, peer);
+		REQUIRE(told.size() == 1u);
+		CHECK(told[0].second);
+		CHECK(told[0].first.owners == std::vector<Protocol::NpcOwner>({ { ATRONACH_OF_1, 0 } }));
+		CHECK(told[0].first.gone == std::vector<Protocol::NpcKey>({ ATRONACH_OF_1 }));
+	}
+	// A plain release tells nobody it is gone.
+	f.fake->Deliver(1, Protocol::Encode(Claims({ { ATRONACH_OF_1, Why::kHave } })));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	(void)f.fake->Take(2);
+	f.fake->Deliver(1, Protocol::Encode(Claims({ { ATRONACH_OF_1, Why::kRelease } })));
+	REQUIRE(f.fake->Settle());
+	const auto told = OwnersSent(f, 2);
+	REQUIRE(told.size() == 1u);
+	CHECK(told[0].first.gone.empty());
+	// One who joins now hears of no death of it: the dead summon went with its end (its id may be a new one's).
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	for (const auto& [deaths, reliable] : SentOf<Protocol::NpcDeaths>(f, 3, MT::kNpcDeaths, Protocol::DecodeNpcDeaths)) {
+		for (const auto& death : deaths.deaths) {
+			CHECK(death.key != ATRONACH_OF_1);
+		}
+	}
+}
+
+TEST("npc rules: a spawn its runner said gone goes at once, a body too, save under our open container menu; other bodies keep the keep")
+{
+	using namespace NpcRules;
+	// The body keep: a dragon's (not gone) is kept; a summon's deleted in its runner's game is not, near or fresh.
+	CHECK(KeepsSpawnBody(true, 1000.0f, std::chrono::seconds{ 10 }, false, false));
+	CHECK(!KeepsSpawnBody(true, 1000.0f, std::chrono::seconds{ 0 }, false, true));
+	CHECK(KeepsSpawnBody(true, 1000.0f, std::chrono::seconds{ 10 }, true, true));  // our menu shows it (TLA+ KillLoot F3)
+	// Whether the copy goes.
+	CHECK(!CopyGoes(true, true, false, false));  // nobody runs it a short while: kept, its own AI showing it
+	CHECK(CopyGoes(true, true, true, false));    // gone: at once, fresh or not
+	CHECK(CopyGoes(true, false, false, false));  // nobody's a while
+	CHECK(CopyGoes(false, true, false, false));  // run here now
+	CHECK(!CopyGoes(true, false, false, true));  // a body kept
+	CHECK(!CopyGoes(true, true, true, true));    // gone, but under our open menu
+}
+
 TEST("npc rules: a spell leaves a hand by a deselect that empties both, so a hand filled again keeps the other's spell")
 {
 	using namespace NpcRules;
@@ -1454,4 +1586,33 @@ TEST("gear check: a copy whose hands hold other than its runner's is dressed aga
 	// Worn armor short or ammo different, hands right: not this rule's (the check only says it).
 	NpcRules::GearShown armor{ .named = 3, .matched = 1, .ammo = false };
 	CHECK(!NpcRules::RedressesHands(armor, 0));
+}
+
+TEST("npc rules: a spawn's copy not mirrored is taken away at once, but one just placed and now elsewhere (SPAWN_LEAVE_AFTER)")
+{
+	using namespace NpcRules;
+	CHECK(SpawnLeaves(Mode::kSilent, 0ms));                        // its runner sends no states: a summon dead or gone
+	CHECK(SpawnLeaves(Mode::kFar, 0ms));
+	CHECK(SpawnLeaves(Mode::kSilent, 10s));
+	CHECK(!SpawnLeaves(Mode::kElsewhere, 260ms));                  // the made horse's copy, 0.26 s after its place
+	CHECK(!SpawnLeaves(Mode::kElsewhere, SPAWN_LEAVE_AFTER - 1ms));
+	CHECK(SpawnLeaves(Mode::kElsewhere, SPAWN_LEAVE_AFTER));       // through a door for real
+}
+
+TEST("npc rules: a let-go copy's graph is reset only once our player has been in the world LOAD_SETTLE")
+{
+	using namespace NpcRules;
+	CHECK(GraphResetWaits(false, 10s));                 // a loading screen
+	CHECK(GraphResetWaits(true, 0ms));                  // the VM's freeze: 11 NPCs handed over inside the load
+	CHECK(GraphResetWaits(true, LOAD_SETTLE - 1ms));
+	CHECK(!GraphResetWaits(true, LOAD_SETTLE));
+}
+
+TEST("npc rules: a spawn's body placed again after a save stays until it dies, or BODY_BACK_WAIT")
+{
+	using namespace NpcRules;
+	CHECK(!SpawnLeaves(Mode::kSilent, 48ms, true));                // the rig's copy, taken away 48 ms after it came back
+	CHECK(!SpawnLeaves(Mode::kFar, BODY_BACK_WAIT - 1ms, true));
+	CHECK(SpawnLeaves(Mode::kSilent, BODY_BACK_WAIT, true));        // the kill never came
+	CHECK(SpawnLeaves(Mode::kSilent, 48ms, false));
 }

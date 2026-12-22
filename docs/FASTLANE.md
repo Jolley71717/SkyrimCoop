@@ -1,0 +1,300 @@
+# The fast lane
+
+A feature tested on one PC in a few minutes, with no second game and no rig. It runs:
+
+- a local `SkyrimCoopServer` on 127.0.0.1 (a free port, `--loopback-only`),
+- the real game you already have running, as one player, driven through its dev channel,
+- `SkyrimCoopBot` as the friend, the other player, doing what its flags say (or playing back a recording).
+
+The format of a scenario (`tools/fastlane/*.lane`) is the one F4Multiplayer's fast lane reads, kept the same on
+purpose so a lane reads in either project. Its directives, the step window and the verdicts are documented in
+F4Multiplayer's `docs/FASTLANE.md`; the runner here (`tools/fastlane/fastlane.ps1`) is a port of its runner. This page
+says what is Skyrim's.
+
+```
+tools\fastlane\fastlane.ps1 smoke                 # tools\fastlane\smoke.lane
+tools\fastlane\fastlane.ps1 path\to\other.lane    # a scenario by its path
+tools\fastlane\fastlane.ps1 smoke -NoGame         # the server and bot checks only
+tools\fastlane\fastlane.ps1 smoke -Check          # read the scenario, start nothing
+tools\fastlane\selftest.ps1                       # the runner against a faked game
+```
+
+## Before a run
+
+1. Build the server and the bot: `xmake build -j 4 SkyrimCoopServer SkyrimCoopBot` (the runner uses
+   `build\windows\x64\releasedbg`, or `-Mode`; `SKYRIMCOOP_FASTLANE_BIN` names another folder). A server or bot older than the
+   newest source it is built from is refused (exit 2); the installed plugin's age is not looked at. The game runs the
+   plugin you have installed.
+2. In `SkyrimCoop.ini`, set `bDevChannel = true`. The channel is 127.0.0.1:7791, its token
+   `Documents\My Games\Skyrim Special Edition\SKSE\SkyrimCoop_dev.token` (`SKYRIMCOOP_DEV_PORT` and
+   `SKYRIMCOOP_DEV_TOKEN` name others).
+3. Start the game and load a save at the place the lane's header names.
+4. Run the lane. It takes the game out of any session (`session leave`), joins it to its server
+   (`session join 127.0.0.1:<port>`) and waits for `session status` to say `welcomed=1`. The bot's content hash is the
+   one the game said hello with (its log's `Session: said hello (N plugins, load order XXXXXXXX)`): the server takes
+   the first player's load order. At the end it sends `session leave`.
+
+With no game up (or `-NoGame`) every line that needs the game is SKIP, and the summary says PARTIAL. With no game the
+player's place is Riverwood's bridge in Tamriel.
+
+Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
+nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
+stopped half-way (STOPPED) because its scene was gone: our player died, or the game loaded a save the lane did not ask for.
+
+## Checks that cannot pass on nothing
+
+"No error in the log" and "it is over" are true too when the bot never came, the log was not read or the thing never
+happened. So such a check stands on a check before it that saw the thing. The runner reads the lane for this before it
+starts anything (`tools/fastlane/proof.ps1`, also with `-Check`) and refuses it, exit 2, when:
+
+- a `none`, or a `count` that 0 lines satisfy, has no `wait until`, `has` or (for the game's log) engine check of the
+  same source before it in its step;
+- a field is wanted 0, `none` or `false` (or a reply's `field=0`) and no line of the lane wants that field to be
+  something. Wait for `sit == 3` first, then for `sit == 0`. For what must never be so, begin the label with `never` or
+  `not`, after another check of the same ref in the step;
+- a `!=` has no check of the same ref before it in its step: it holds for any other value;
+- a regex matches an empty line, a `$NAME` is set by no line, or the lane checks nothing;
+- the same for one field of the samples: `expect samples last swimming == 0` wants an `expect samples some swimming == 1`
+  before it, and a `never` wants the step's `expect rules`. `need clear` shows the ground and nobody on it, so it is no proof
+  for a `none` on the game's log;
+- a `none` of a lane of this repository looks for words no source file says: the line it watches for was renamed.
+
+As it runs, a check whose proof failed is a FAIL ("nothing to judge"), not a PASS. So are: a field that is not there, for
+any operator; a `none` on the log of a game or a server that is gone; a dev command answered `error` (unless the next
+line is `expect reply`), which also stops the step; `expect smooth` on a stand-in that goes away, hardly moves or is read
+fewer than 5 times a second; a game or a server that is down at the end. A PASS prints the line or value it judged.
+
+What it cannot see is whether the words are the right ones: show a new check failing, on the old plugin or with the
+bot's flag left out, before it counts.
+
+## What Skyrim's runner sends
+
+| Directive | Dev commands |
+|---|---|
+| `expect engine <ref> <field> ...` | `describe <ref>`: one `key=value` word a field |
+| `expect smooth <ref> ...` | `describe <ref>` as fast as it answers, its `3dx` `3dy` |
+| `expect rules <ref> <table> ...` | `describe <ref>` as fast as it answers, all its fields ([below](#expect-rules-a-bodys-states-against-a-table)) |
+| `expect passes <ref> <field> <v1,v2,...> [seconds] [<field>=<value> ...]` | `describe <ref>` as fast as it answers (about once a frame): the field goes through these values, each right after the one before, with the other fields so in every reading on the way |
+| `aim <ref> [tries]` | `lookat <ref> aim` (the virtual pad turns the view), then `pickinfo <ref>` until its `target=` is the ref; `lookat stop` after |
+| `press <ref> <command...>` | `pickinfo <ref>`: the command only when the crosshair is on the ref |
+| the game's log | `log path` once, `log flush` before each read |
+
+`ground DX,DY DX,DY` answers with a walk over the land's own height between those offsets from the player, for a bot's
+`--path`: the bot knows no ground, and a friend walking level through a hill has its stand-in dropped or put back all the
+way. It knows no rocks or trees either. `need clear DX,DY DX,DY` asks the game that (`ground clear`: the engine's own rays
+along the way, for a body's width, on the layer characters collide on). When something solid is met the check FAILs with "the
+ground is not clear" and what it is, and the rest of the step does not run, so a rock can't look like a movement fault.
+Someone standing there is given 30 s to move on. It looks once, before the walk: an animal can still run in later.
+When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it stopped at names what stands about it.
+
+A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
+name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
+it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`. With several friends in, `describe standin` is an error: name the
+player (`describe standin 3`). A load takes every such reference away and gives its id to something else, so the runner
+keeps which thing an id was (its `handle`) and a check on one that is another thing now is a FAIL that says so. A lane does
+not start while our player is down or dead: they would bleed out, and the game load a save, in the middle of it.
+
+`describe`'s fields for `expect engine` (src/DevCommands.cpp, the engine's own state, read on the main thread):
+
+| Field | What |
+|---|---|
+| `id` `3d` | its form id; its 3D loaded (1 or 0) |
+| `handle` | the reference's handle: another one is another reference, whatever its id |
+| `x` `y` `z` `rz` | its reference's place, angle z in degrees |
+| `3dx` `3dy` `3dz` | where its 3D is drawn |
+| `heading` | angle z in degrees, rounded |
+| `charState` `wantState` | its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and the one Actor::Update asks for |
+| `airborne` `inJumpState` `fallTime` | in the air or jumping; its graph in a jump; how long it has fallen |
+| `sneaking` `sprinting` | the engine's own answers (its actor state's bits) |
+| `criedAt` | when it may next cry out in pain, 0 if it never did: only the engine's cry of pain writes it (+69BC90) |
+| `isInSneak` `graphSneaks` `graphSprints` | its graph's `iIsInSneak`, which the engine's SetSneaking sets, and its `IsSneaking` and `IsSprinting`, which its poses set |
+| `swimming` `inWater` `submerged` `waterZ` `depth` | its swimming bit; in water; how much of it is under; the surface; how deep |
+| `swimTaken` `swimRefused` | a friend's stand-in only: swim starts and stops asked of the engine, and those it did not perform (its animations were not told) |
+| `bodyRise` | how upright its body is drawn, pelvis to head: about 85 to 90 degrees standing, far less when it swims forward. The game poses only bodies it draws: `dev 'lookat <ref> aim'` first |
+| `pathOff` `pathUp` | how far it is from where its path has it, across the ground and up; put back on it at 128 across. `none` when the engine is not moving it for us |
+| `zSteps` | a stand-in's height through its last update: as that found it / as our part left it / after the engine's |
+| `ccZ` `ccVelZ` | where its character controller has it in height, and how fast that goes up |
+| `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
+| `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
+| `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
+| `life` | its life state (0 alive, 2 dead, 7 essential down, 8 bleeding out) |
+| `staggered` `staggerMag` `staggerDir` | the staggered bit the engine's stagger sets; the graph's size and way of it |
+| `knock` `ragdoll` `headUp` | its knock state (0 on its feet, 6 getting up); in the engine's ragdoll; how far its head is above its place, in units |
+| `paralysis` `paralyzed` | its Paralysis value; the engine's own bit for it |
+| `essential` | the actor's essential bit, as the engine worked it out last |
+| `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
+| `health` `healthMax` `dead` `combat` `target` | as named |
+| `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
+
+## A scene of the lane's own
+
+The game starts a random encounter (a thief, a dragon, a traveller with a quest) as the player steps into a trigger box on a
+road. `cow Tamriel -4 -6`, where many lanes stand, lies inside such a box, so every arrival there started one: one evening it
+was a thief whose talk stayed open over `heal`'s casts and who then killed our player in `weather`. All those quests hang on
+the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and mourners on `WIEventsEnabled`.
+
+- `fastlane.ps1 <lane> -GoTo 'cow Tamriel -4 -6'`, from the main menu or the world, goes by Riverwood's inn, sets both to 0 there
+  and then goes to the place. An encounter that runs already is not ended by them, so give `-GoTo` to the first lane of a game.
+- Every lane, with or without `-GoTo`, sets both to 0 before its first step and is refused (exit 2) by name when an encounter
+  runs, the switch does not take, or a menu is open. The developer channel's `encounters` says which run; an older build has no
+  such command, and the lane then says that it was not looked for. A build that names every quest is refused as wrong.
+- The log says whom the Dialogue Menu came up with, the quests that hold them, and whether the game or this plugin shut it.
+  The lane repeats those lines at its end.
+- A save holds the switches, so they go back to what they were at the lane's end, and a lane saves only as
+  `console save SkyrimCoopLane<name>`: a save of its own, which the runner deletes at the end. The game's own autosaves in
+  between are not looked after: play on from a save of your own, never from one made while lanes ran.
+
+## The lanes
+
+| Lane | Where to stand | What it checks |
+|---|---|---|
+| `smoke` | anywhere | the bot, the server and the game see each other join and leave; the stand-in drawn |
+| `walk` | anywhere outdoors: it goes to cell Tamriel 10,0, clear of solid things for 3500 units north and 1800 east | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
+| `slope` | anywhere outdoors: it goes to a 24 degree slope (cell Tamriel 10,-1) | a friend walking up it, facing ahead and strafing: the copy keeps up (`pathOff`) |
+| `jump` | anywhere outdoors: it goes to the same cell, then to a ledge in cell Tamriel -4,-6 | a walking friend jumping every 3 s: `charState` 0, 1, 2, 0 with `driver=engine` all the way (`expect passes`), `inJumpState=0` within 2 s of the landing; one falling 2000 units lands the same way, `health=100`; one running off a ledge falls and lands with no jump |
+| `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
+| `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
+| `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
+| `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
+| `lent` | anywhere (it jumps to `BleakFallsBarrow01`); a save you can load again | an item a friend's use lent our player leaves no copy when our player stores or drops it: not in a chest, its menu open or shut, and not in a save (it writes and loads its own, `SkyrimCoopLane`); an own item stored with it stays and is told once |
+| `opening` | outdoors, in a game that came by `coc` from the main menu; play it last and quit the game | the Helgen opening stopped part-way, never completed, holds our clock no more: `clock` says `opening=0` and the session's weather is held here again |
+| `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
+| `stash` | anywhere (it jumps to Riverwood's inn); load the save again after | a script takes all our player carries and gives it back while a friend's game says the same of the same chest: every coin and dagger back, none of the friend's, neither told of the other's |
+| `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
+| `talklines` | Riverwood's inn, by day, sound on, the game in English, the courier not met yet | a friend hears each line of our talks with three NPCs, the right words, in order, once each: greetings, an answer after a rejoin in the middle of the talk, and the courier's three in a row |
+| `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
+| `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
+| `owncure` | anywhere (it jumps to Riverwood's inn); load the save again after | a friend is cured of vampirism: our vampire stays one, and their own quest for a cure stays where it was |
+| `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
+| `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
+| `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
+| `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
+| `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
+
+The bot's flags for `heal` and `weather`: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
+first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, when it is the clock's owner: in the
+session before the game; and it takes a friend's weather magic as the owner's game does), `--ask-weather
+SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
+
+`--quest-stage HEX:STAGE:SECONDS`: that quest's stage was set in the bot's game (`queststage` in a script).
+
+The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
+claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1`
+(its points are offsets from where the player stood), `--face DEGREES` (it keeps that heading whichever way it goes, so
+going sideways is a strafe) and `--do SECONDS:VERB[:WORD...];...` (any lines of a script, bot/Script.h: `act` a graph
+event, `react` a hit reaction on an NPC, `knock`, `down`, `help`...). `getup` ends the sit and the knock the bot is in;
+in neither it is refused, and the bot's exit code is 6, so end with `expect exit bot:<name> 0`.
+
+
+## The soak
+
+`tools/fastlane/soak.ps1` is the release soak ([RELEASING.md](RELEASING.md)) and uses the same parts: the local server, the
+bots and the dev channel. It needs no lane file.
+
+```
+tools\fastlane\soak.ps1                       # 30 minutes, a seed of its own (printed)
+tools\fastlane\soak.ps1 -Minutes 5 -Seed 42   # shorter; the same seed gives the same order
+tools\fastlane\soak.ps1 -Only save,ride       # some actions only
+tools\fastlane\soak.ps1 -PlanOnly -Seed 42    # what that seed would do
+tools\fastlane\soak-selftest.ps1              # without the game: planted faults it must catch
+```
+
+Before it: start the game with `bDevChannel = true` and give the console `coc RiverwoodBridge` at the main menu (or load a
+save of a character that may change: it gets gold and health, fights, and is saved). The run's own saves (`SCSoak_...`) are
+removed at the end, autosaves that were there are put back, and no other save is touched. Nothing else may use the PC
+meanwhile: frame times are judged.
+
+Each cycle: two to seven friends join (seven in the first, a full server), six actions are dealt from a shuffled deck of all
+of them, everyone leaves (now and then one with no goodbye), and at the quiet point nothing of theirs may be left.
+
+| Action | Seen by |
+|---|---|
+| `rejoin` `burst` `crash` `session` | the leaver's copy gone and a new one with 3D; all at once, several times over; a friend whose process dies; the game itself out and in |
+| `ride` `swim` `fight` | `mounted`, `swimming`, wolves in combat, with a leave and a rejoin in the middle; the horse without a rider, the wolves dead and gone |
+| `sit` `downleave` `loadleave` | a friend who leaves in a chair (whether it really sits and gets up is said, not judged: its fix comes after 0.3.0), on its knees and on the way down, and as our game goes in and out of the inn; back each time |
+| `spawn` | a friend's spawns copied here, and gone when it takes them away or leaves |
+| `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side |
+| `save` | a save (sometimes with a friend in the saddle) and its load: still in the session, all back, no copy out of the save |
+| `down` | our player down and helped up by a friend, a friend down and up |
+| `drops` `loot` | gold dropped and taken both ways, gold into a chest and out |
+| `weather` `shots` | a friend's weather here and let go, the hour set; a friend's arrows launched here and none left in the air |
+
+A check that nothing bad happened says what it looked at, and fails on nothing: every cycle must have given lines of the
+game's log to look for errors in and frames to time, and each counter that is to be back at 0 must have been seen above 0
+while there was something to count (a rider while a friend rode, a copy while a spawn stood there). The counters no action
+holds up long enough to see (stand-ins on their way out, what waits in a queue) are not in that rule: the summary's `back
+at 0 after having been above it` names the ones the run did see.
+
+Copies of friends and of items given to the game to free (`collect` on the developer channel, `src/game/EngineDelete.h`) must all be
+freed at every quiet point too, and at least one must have been given. A build from before that fix keeps them until a load:
+`-CountUnfreed` only counts them (`deleted=` of `standins`), and fails if loads free none; it can never pass as a release
+soak. Those left in a cell the game keeps in memory (`held=`) are only said.
+
+Memory is judged twice. What the game uses (its working set) may not climb by the minute. What it has asked for (private
+bytes) climbs in the plain game too, about 150 MB for each place or save loaded, in no session and with no friend, and does not
+level off (measured over 30 loads); so that one is judged by the load. Start the game anew before a full run: 30 minutes ask
+for many GB, and the run stops with under 2 GB left on the PC.
+
+It writes to a folder in TEMP (its first line says which): `actions.log` (every command and what was seen), `samples.csv`
+(memory, handles, frame time every 5 s), the server's, the bots' and the game's logs. When it fails it prints the last
+actions and the command that runs the same order again.
+
+With two real games (the rig), `-Residents 1` starts the server open to other PCs and waits for that many real games to
+join it and stay near; the same can run on the second PC with `-Server HOST:PORT`. That adds what bots cannot: a real
+friend's NPCs, quests and saves, and a second game's memory and crashes. It has not been run that way yet.
+
+The bot's part: `--live 1` takes script lines from its standard input as they come. The verbs added for the soak (`place`,
+`spawn`, `despawn`, `drop`, `takedrops`, `help`, `down`, `up`, `door`, `weather`, `shoot`, `swing`) work in a script file
+too; `bot/Script.h` lists them. The server's `--books S` logs the sizes of its books every S seconds.
+
+## `expect rules`: a body's states against a table
+
+```
+expect rules <ref> <table> [seconds] [skip <rule>]...
+expect rules $COPY body 10
+expect rules name:lydia body 10 skip 'placed on land'
+```
+
+The runner reads `describe <ref>` for that long (10 s unless said), one at a time as fast as the dev channel answers. Each
+is run by the game's next tick, so that is once a frame at most. Nothing else of the lane runs meanwhile; the bot goes on.
+The samples are kept in the run's folder (`samples-NN-<step>-<table>.txt`, a time and `describe`'s answer a line), which
+stays on a FAIL or with `-KeepLogs`.
+
+- **Table**: a word the runner looks up (`$RULE_TABLES` in `fastlane.ps1`). `body` is `specs/tla/BodyTable.tla`, judged by
+  `tools/tla/tracecheck.ps1`. Another table needs an entry there and a check with the same answers, no new format.
+- **Skip**: one rule by its name, quoted when it has blanks; may repeat. `tools\tla\tracecheck.ps1 -Rules` lists them. A
+  copy of an NPC is placed by us every frame, so it needs `skip 'placed on land'`.
+- `-Check` refuses a lane that names a table or a rule there is not.
+
+| Result | When | What it says |
+|---|---|---|
+| PASS | every sample is allowed | the number of samples, each rule skipped, each rule not judged as `describe` lacked its field |
+| FAIL | the table refuses a sample | the rule, the time of the first one refused, the values in the sample before it and in it |
+| FAIL | no samples | how many readings, and the last answer |
+| FAIL | samples too sparse to judge | the hole (more than 500 ms, at the end too), or how far apart half of them are (more than 100 ms) |
+| SKIP | no game | |
+
+`expect samples all|some|last <field> <op> <value>` then looks at one field through those same samples, in the same step: every
+one of them (a FAIL gives the first that is not), at least one, or the last. Samples that have `none` there are left out, and
+fewer than ten with a value is a FAIL. Use it to show that the thing happened, and how far a value went:
+
+```
+expect rules $COPY body 9
+expect samples some swimming == 1
+expect samples all pathOff <= 64
+```
+
+It judges what happens while it samples: put it after the check that sees the friend do the thing. A pass says the body
+did nothing the table forbids, not that it did the thing.
+
+## Gaps
+
+- The bot sends no NPC states, so it cannot move a horse: `ride` checks that the stand-in stays on its horse while the
+  friend rides, not that the horse goes with it.
+- A swimmer's stand-in is placed by us each frame by design (`Water::SwimPlaced`), so `swim` expects `driver=placed`.
+- `expect rules` judges its samples once it has them all, some 3 ms each on a busy PC (7 s for 40 s of samples), while the bot
+  goes on. What is to hold at the end is `expect samples last`, not an `expect engine` after it: the friend may have left.
+- The dev channel closes a connection quiet for 15 s, so the runner opens one idle for 10 s again before a command. A
+  command that got no answer is not sent again: it may have run. Its line reads the error, and the next one gets a new
+  connection.

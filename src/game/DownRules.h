@@ -44,6 +44,7 @@ namespace DownRules
 	inline constexpr auto  KILL_RETRY = 2s;           // a kill the game did not take is tried again
 	inline constexpr auto  CAMERA_STRAY = 1s;         // a bleedout camera with nobody down this long is ended
 	inline constexpr auto  CAMERA_RETRY = 2s;
+	inline constexpr int   CAMERA_TRIES = 3;          // ends asked for one stray camera; then it is said once and left
 	inline constexpr auto  SAY_EVERY = 5s;            // a down is said again (its seconds left) this often
 	inline constexpr int   REMIND_AT[] = { 30, 10 };  // seconds left told to the downed player (when the bleed-out is longer)
 
@@ -103,6 +104,7 @@ namespace DownRules
 		bool dead = false;           // dying or dead
 		bool paused = false;         // a menu stops the game
 		bool bleedCamera = false;    // the camera is in its bleedout state
+		bool knocked = false;        // in a knock (thrown, lying, getting up): the engine's knock has the bleedout view too
 	};
 
 	// What to do, in this order: the flag, then the rest.
@@ -118,6 +120,7 @@ namespace DownRules
 		bool kill = false;
 		bool gotUp = false;
 		bool fixCamera = false;         // end a bleedout camera nobody's down is in
+		bool cameraStuck = false;       // CAMERA_TRIES ends did not take: said once, left alone
 		bool say = false;               // tell the others our down now (Said)
 		int  remind = 0;                // tell our player this many seconds are left (0: nothing)
 	};
@@ -135,6 +138,7 @@ namespace DownRules
 		std::uint64_t neverUp = 0;      // get-ups that never happened: ended in the bleed-out's death
 		std::uint64_t kills = 0;        // kills asked (retries included)
 		std::uint64_t cameraFixes = 0;
+		std::uint64_t camerasStuck = 0; // stray cameras CAMERA_TRIES ends did not end
 	};
 
 	class Self
@@ -256,14 +260,28 @@ namespace DownRules
 				}
 				break;
 			}
-			// A bleedout camera with nobody down in it (a get-up by any path that left it, a knock-down's): ended.
-			if (a_facts.bleedCamera && !a_facts.down && !a_facts.dead) {
+			// A bleedout camera with nobody down or knocked in it (a get-up by any path that left it): ended. The
+			// engine ends it only when the life state leaves bleedout (SetLifeState +693200 calls the camera's end, +8F9EB0),
+			// and that end does nothing while the camera is still in its transition into the bleedout view, which then lands
+			// with nobody down. A few ends at most; one that does not take is said once and left (no warning every 2 s).
+			// A knock's is the knock's own: the engine puts a knocked player's camera in it (+7360D0, from the push's
+			// +7237C0) and ends it when the knock does (+723FF0 calls +8F9EB0); ended under a lying player, the knock never
+			// got up (the rig's knocks and H7: lying at knock state 5, its ragdoll never let go).
+			if (a_facts.bleedCamera && !a_facts.down && !a_facts.knocked && !a_facts.dead) {
 				if (!strayCameraSince) {
 					strayCameraSince = a_now;
+					cameraTries = 0;
 				} else if (a_now - *strayCameraSince >= CAMERA_STRAY && (!cameraFixAt || a_now - *cameraFixAt >= CAMERA_RETRY)) {
 					cameraFixAt = a_now;
-					++counts.cameraFixes;
-					step.fixCamera = true;
+					if (cameraTries < CAMERA_TRIES) {
+						++cameraTries;
+						++counts.cameraFixes;
+						step.fixCamera = true;
+					} else if (cameraTries == CAMERA_TRIES) {
+						++cameraTries;
+						++counts.camerasStuck;
+						step.cameraStuck = true;
+					}
 				}
 			} else {
 				strayCameraSince.reset();
@@ -356,6 +374,7 @@ namespace DownRules
 		std::optional<Clock::time_point> standUpAt;
 		std::optional<Clock::time_point> strayCameraSince;
 		std::optional<Clock::time_point> cameraFixAt;
+		int                              cameraTries = 0;  // ends asked for the stray camera now
 	};
 
 	// ---- helping a friend up ----
@@ -370,11 +389,13 @@ namespace DownRules
 		// True: send a help now.
 		bool Frame(bool a_waits, bool a_able, std::optional<float> a_distance, Clock::time_point a_now)
 		{
-			if (!a_waits) {
-				nearSince.reset();
-				return false;
-			}
-			if (!a_able || !a_distance || *a_distance > HELP_RANGE) {
+			const Off off = !a_waits ? Off::kNotWaiting : !a_able ? Off::kUnable : !a_distance ? Off::kNoStandIn : *a_distance > HELP_RANGE ? Off::kFar : Off::kNone;
+			if (off != Off::kNone) {
+				if (nearSince) {
+					// an approach that ended before its help: why (the rig read approaches=10 helpsSent=0, the cause unsaid)
+					ended = off;
+					++endedBy[static_cast<std::size_t>(off)];
+				}
 				nearSince.reset();
 				return false;
 			}
@@ -390,6 +411,25 @@ namespace DownRules
 			return true;
 		}
 
+		// Why an approach ends before its help (Frame): kNone, none ended.
+		enum class Off : std::uint8_t
+		{
+			kNone,
+			kNotWaiting,  // the friend no longer waits (helped, up, dead)
+			kUnable,      // our player down, dead, in a menu or out of the world
+			kNoStandIn,   // no stand-in of them here (taken away)
+			kFar,         // past HELP_RANGE
+		};
+		static constexpr std::size_t OFF_COUNT = 5;
+		[[nodiscard]] static constexpr std::string_view OffName(Off a_off)
+		{
+			constexpr std::string_view names[OFF_COUNT] = { "none", "notWaiting", "unable", "noStandIn", "far" };
+			return names[static_cast<std::size_t>(a_off)];
+		}
+		// The last approach's end (kNone: none ended since it was read), taken once.
+		[[nodiscard]] Off TakeEnded() { return std::exchange(ended, Off::kNone); }
+		[[nodiscard]] std::uint64_t EndedBy(Off a_off) const { return endedBy[static_cast<std::size_t>(a_off)]; }
+
 		// Whether our player is within reach and the help is under way (for the notice).
 		[[nodiscard]] bool Helping() const { return nearSince.has_value(); }
 
@@ -399,66 +439,80 @@ namespace DownRules
 	private:
 		std::optional<Clock::time_point> nearSince;
 		std::optional<Clock::time_point> sentAt;
+		Off                              ended = Off::kNone;
+		std::uint64_t                    endedBy[OFF_COUNT]{};
 	};
 
 	// ---- a downed friend's stand-in ----
 
-	// The stand-in of a friend on the ground kneels in the bleedout idle (its graph's own event: never its life state, which
-	// would make it a stand-in that fell here, src/game/StandInRules.h) and gets up when they do. What was asked of the
-	// stand-in now there is tracked by its form id: a new stand-in (placed again, a load) is asked again. An event the
-	// graph turned away is asked again KNEEL_RETRY later, KNEEL_TRIES times at most per change.
+	// The stand-in of a friend on the ground kneels and gets up when they do, by the engine's own bleedout actions
+	// (ActionBleedoutStart and ActionBleedoutStop, which SetLifeState, +693200, does as an actor's life state enters and
+	// leaves the bleedout). Never by its life state, which would make it a stand-in that fell here
+	// (src/game/StandInRules.h). Nothing is asked, and no try counted, before its body is there to do it (StandInBody). What
+	// was asked is tracked by its form id and its body's graph: a new stand-in (placed again, a load) or a body made anew
+	// stands, and is asked again. An action the engine turned away (its graph busy: a stagger, a get-up) is asked again
+	// KNEEL_RETRY later, KNEEL_TRIES times, then every KNEEL_LATE for as long as it is still wanted, so none is left kneeling
+	// with its friend up, or standing with its friend down. One helped up already (kGettingUp) does not begin to kneel; one
+	// that never knelt is not told to rise.
 	inline constexpr auto        KNEEL_RETRY = 1s;
+	inline constexpr auto        KNEEL_LATE = 5s;
 	inline constexpr std::size_t KNEEL_TRIES = 5;
-	inline constexpr std::string_view KNEEL_START = "BleedOutStart";
-	inline constexpr std::string_view KNEEL_STOP = "BleedOutStop";
 
 	enum class Kneel : std::uint8_t
 	{
 		kNothing,
-		kStart,  // send KNEEL_START to its graph
-		kStop,   // send KNEEL_STOP
+		kStart,  // do its bleedout's start action
+		kStop,   // ... its stop action
+	};
+
+	// What the engine's own update of an actor asks for before it does anything with it (Actor::Update, +67A7E0, ID 37348;
+	// SE +5D6FB0, 36357): its 3D and an attached cell; and the graph its 3D brings, which an action plays on.
+	struct StandInBody
+	{
+		std::uintptr_t graph = 0;  // which graph (its address); 0: no 3D or no graph yet
+		bool           attached = false;
 	};
 
 	class StandInKneel
 	{
 	public:
-		// a_wanted: its friend is on the ground (waiting or getting up); a_standIn: the stand-in now there (0: none).
-		Kneel Frame(bool a_wanted, std::uint32_t a_standIn, Clock::time_point a_now)
+		// a_said: what its friend's game says of them; a_standIn: the stand-in now there (0: none).
+		Kneel Frame(Said a_said, std::uint32_t a_standIn, const StandInBody& a_body, Clock::time_point a_now)
 		{
-			if (a_standIn == 0) {
+			if (a_standIn == 0 || a_body.graph == 0) {
 				shownOn = 0;
 				return Kneel::kNothing;
 			}
-			if (a_standIn != shownOn) {
-				// A new stand-in stands: it kneels only if its friend is down.
+			if (!a_body.attached) {
+				return Kneel::kNothing;  // the same body, held still: as it was once its cell is back
+			}
+			if (a_standIn != shownOn || a_body.graph != graph) {
+				// A new body stands: it kneels only if its friend is down.
 				shownOn = a_standIn;
+				graph = a_body.graph;
 				kneeling = false;
 				tries = 0;
-				askedAt.reset();
-				taken = true;
 			}
-			if (a_wanted == kneeling && taken) {
+			const bool wanted = a_said == Said::kWaiting || (a_said == Said::kGettingUp && kneeling);
+			if (wanted == kneeling) {
+				tries = 0;
 				return Kneel::kNothing;
 			}
-			if (a_wanted != kneeling) {
-				kneeling = a_wanted;
-				tries = 0;
-				taken = false;
-				askedAt.reset();
-			}
-			if (tries >= KNEEL_TRIES || (askedAt && a_now - *askedAt < KNEEL_RETRY)) {
+			if (tries > 0 && a_now - askedAt < (tries < KNEEL_TRIES ? KNEEL_RETRY : KNEEL_LATE)) {
 				return Kneel::kNothing;
 			}
 			askedAt = a_now;
 			++tries;
-			return kneeling ? Kneel::kStart : Kneel::kStop;
+			return wanted ? Kneel::kStart : Kneel::kStop;
 		}
 
-		// What the graph did with the last event asked.
+		// Whether the last action asked was done.
 		void Took(bool a_taken)
 		{
-			taken = a_taken;
-			if (!a_taken) {
+			if (a_taken) {
+				kneeling = !kneeling;
+				tries = 0;
+			} else {
 				++turnedAway;
 			}
 		}
@@ -468,10 +522,37 @@ namespace DownRules
 		std::uint64_t turnedAway = 0;
 
 	private:
-		std::uint32_t                    shownOn = 0;
-		bool                             kneeling = false;
-		bool                             taken = true;
-		std::size_t                      tries = 0;
-		std::optional<Clock::time_point> askedAt;
+		std::uint32_t     shownOn = 0;
+		std::uintptr_t    graph = 0;
+		bool              kneeling = false;  // what it last did
+		std::size_t       tries = 0;         // turned away in a row
+		Clock::time_point askedAt{};
 	};
+
+	// ---- the controls around our player's bleed-out ----
+
+	// The engine's own, in SetLifeState (+693200; ControlMap's get and set of the two are
+	// CommonLib's, +CEFB80 and +CEFBA0): our player going down keeps the controls on as the stored set (+CEFB30, only when none is stored,
+	// NONE_STORED) and turns off activate, POV switch and jumping (BLEEDOUT_OFF, +CEFAA0); getting up it puts the stored set
+	// back whole (+CEFB50). A stored set left from before (a down a load or a death ended, never put back) is what that
+	// up puts back: the rig's H7, helped up with movement and looking off. What to store when our player goes down
+	// instead: the stale set with the controls on now added (none: it is the engine's fresh one, or holds them all).
+	inline constexpr std::uint32_t NONE_STORED = 0x80000000u;
+	inline constexpr std::uint32_t BLEEDOUT_OFF = 0x424u;
+
+	[[nodiscard]] constexpr std::optional<std::uint32_t> StoredOnDown(std::uint32_t a_enabled, std::uint32_t a_stored)
+	{
+		if (a_stored == NONE_STORED) {
+			return std::nullopt;
+		}
+		const auto lacking = a_enabled & ~a_stored & ~BLEEDOUT_OFF;
+		return lacking != 0 ? std::optional<std::uint32_t>{ a_stored | lacking } : std::nullopt;
+	}
+
+	// The controls on as our player went down (after the engine's BLEEDOUT_OFF) that are off once they are up: given
+	// back (0: none). Whatever took them, it was the up's put back.
+	[[nodiscard]] constexpr std::uint32_t LostOnUp(std::uint32_t a_enabledAtDown, std::uint32_t a_enabledNow)
+	{
+		return a_enabledAtDown & ~a_enabledNow & ~BLEEDOUT_OFF;
+	}
 }

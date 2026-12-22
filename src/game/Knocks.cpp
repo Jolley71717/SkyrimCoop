@@ -70,8 +70,7 @@ namespace Knocks
 			Vec                              rest;  // where the friend's actor rests (its up)
 			bool                             everKnocked = false;
 			std::optional<Clock::time_point> standingSince;
-			bool                             kept = false;  // its Paralysis value raised by this game (KEPT)
-			std::optional<Clock::time_point> paralyzeCallAt;  // a paralysis by value: the engine's knock if not down by then
+			bool                             kept = false;  // paralysed by this game (Paralyse)
 			// A push played here: where it was, how hard, how fast its friend's was thrown; measured once (Scale).
 			Vec                              playedAt;
 			float                            magnitude = 0.0f;
@@ -85,21 +84,19 @@ namespace Knocks
 		};
 		std::vector<Hold> holds;
 
-		constexpr float KEPT = KnockRules::KEPT;  // the Paralysis value a kept actor is raised by
+		constexpr float KEPT = KnockRules::KEPT;  // what a kept actor's Paralysis value is raised by
 
 		KnockRules::Watch         ours;     // our player's and our NPCs' knocks
 		KnockRules::Watch         natives;  // this world's knocks of copies and stand-ins
 		KnockRules::Quiet         quiet;    // actors let go while down: not this world's knock until they stand again
 		KnockRules::Asked         paralysesAsked;  // paralyses asked of this game for the NPCs it runs
 
-		// The NPCs a paralysis asked of this game holds down: their Paralysis value raised by KEPT (kept; not after a save,
-		// until the next tick), the engine's paralysis knock when the value alone has not put it down by callAt.
+		// The NPCs a paralysis asked of this game holds down: paralysed by it (kept; not after a save, until the next tick).
 		struct Raised
 		{
-			RE::ActorHandle                  handle;
-			RE::FormID                       id = 0;
-			bool                             kept = false;
-			std::optional<Clock::time_point> callAt;
+			RE::ActorHandle handle;
+			RE::FormID      id = 0;
+			bool            kept = false;
 		};
 		std::map<Protocol::NpcKey, Raised> raised;
 		KnockRules::Inbox         inbox;
@@ -115,17 +112,17 @@ namespace Knocks
 		};
 		std::vector<Ask> asks;  // heard, applied by the next tick
 
-		std::unordered_map<RE::FormID, float> devKept;  // `knocks paralyze`: what it raised, per actor
+		std::unordered_set<RE::FormID> devKept;  // the actors `knocks paralyze` paralysed
 
 		struct Counts
 		{
 			std::uint64_t saidDown = 0, saidUp = 0, saidPush = 0, saidParalysis = 0;
 			float         launchMax = 0.0f;
 			std::uint64_t heard = 0, upHeard = 0, upUnknown = 0, playedPush = 0, playedParalysis = 0, inPlace = 0, failed = 0, joined = 0, took = 0;
-			std::uint64_t keptDown = 0, byValue = 0, byCall = 0, letUp = 0, ended = 0, noTake = 0, gaveUp = 0, released = 0, died = 0, handedOver = 0, holdFull = 0;
+			std::uint64_t keptDown = 0, letUp = 0, ended = 0, noTake = 0, gaveUp = 0, released = 0, died = 0, handedOver = 0, holdFull = 0;
 			std::uint64_t alliesSpared = 0, nativeCopies = 0, nativeStandIns = 0, asked = 0, askHeard = 0, askApplied = 0, savedBack = 0;
 			std::uint64_t askedParalysis = 0, askUpSent = 0, quietLetGo = 0;
-			std::uint64_t paraApplied = 0, paraMore = 0, askUpHeard = 0, askLetUp = 0, askGaveUp = 0, askLeft = 0, askByCall = 0;
+			std::uint64_t paraApplied = 0, paraMore = 0, askUpHeard = 0, askLetUp = 0, askGaveUp = 0, askLeft = 0;
 			float         restGapLast = -1.0f, restGapMax = -1.0f, speedLast = -1.0f, wantedLast = -1.0f;
 		};
 		Counts counts;
@@ -174,11 +171,37 @@ namespace Knocks
 			return values ? values->GetActorValue(RE::ActorValue::kParalysis) : 0.0f;
 		}
 
-		void RaiseParalysis(RE::Actor* a_actor, float a_by)
+		void ChangeParalysis(RE::Actor* a_actor, float a_by)
 		{
 			if (const auto values = a_actor->AsActorValueOwner()) {
 				values->ModActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kParalysis, a_by);
 			}
+		}
+
+		// An actor paralysed as the engine's paralysis effect does it (ParalysisEffect's Start, +5D9C60, ID 34727; SE +55AA60),
+		// in its order: not on a dead one (the callers look); its Paralysis value raised (by a temporary change, as an effect
+		// that recovers makes it), the process' paralysis knock at once (+723620, which does nothing to one knocked down already), its talk
+		// stopped. Not a real effect of a spell put on it: which spell, its caster and how long it lasts are the other
+		// game's, which says when it is over; one here would run out on its own and be written into saves.
+		void Paralyse(RE::Actor* a_actor)
+		{
+			ChangeParalysis(a_actor, KEPT);
+			if (const auto process = a_actor->GetActorRuntimeData().currentProcess) {
+				process->KnockParalyze(a_actor);
+			}
+			a_actor->StopCurrentDialogue();
+		}
+
+		// The end of one of ours, as the effect's Finish does it (+5D9D40, ID 34729; SE +55AB40): the fall its body lay in
+		// forgotten, so getting up is no landing from a height, then the value given back; the engine gets it up.
+		void EndParalysis(RE::Actor* a_actor)
+		{
+			if (const auto controller = a_actor->GetCharController()) {
+				// engine-direct: the effect's end writes both in place (one 8-byte zero at +0x240), +5D9D40
+				controller->fallStartHeight = 0.0f;
+				controller->fallTime = 0.0f;
+			}
+			ChangeParalysis(a_actor, -KEPT);
 		}
 
 		bool Busy(RE::Actor* a_actor)
@@ -197,15 +220,6 @@ namespace Knocks
 			return true;
 		}
 
-		bool KnockParalyze(RE::Actor* a_actor)
-		{
-			const auto process = a_actor->GetActorRuntimeData().currentProcess;
-			if (!process) {
-				return false;
-			}
-			process->KnockParalyze(a_actor);
-			return true;
-		}
 
 		void Publish()
 		{
@@ -226,7 +240,7 @@ namespace Knocks
 			return it != holds.end() ? &*it : nullptr;
 		}
 
-		// Its Paralysis value given back, when this game raised it (the actor still the one held).
+		// Its paralysis of ours ended, when it has one (the actor still the one held).
 		void TakeBack(Hold& a_hold)
 		{
 			if (!a_hold.kept) {
@@ -234,14 +248,14 @@ namespace Knocks
 			}
 			a_hold.kept = false;
 			if (const auto actor = a_hold.handle.get(); actor && actor->GetFormID() == a_hold.id) {
-				RaiseParalysis(actor.get(), -KEPT);
+				EndParalysis(actor.get());
 				++counts.letUp;
 			}
 		}
 
 		void Keep(Hold& a_hold, RE::Actor* a_actor)
 		{
-			RaiseParalysis(a_actor, KEPT);
+			Paralyse(a_actor);
 			a_hold.kept = true;
 		}
 
@@ -272,7 +286,7 @@ namespace Knocks
 
 		// ---- paralyses asked of this game ----
 
-		// Its Paralysis value taken back (when this game raised it and the actor is still the one), forgotten.
+		// Its paralysis of ours ended (when it has one and the actor is still the one), forgotten.
 		void LowerAsked(const Protocol::NpcKey& a_npc)
 		{
 			const auto it = raised.find(a_npc);
@@ -281,7 +295,7 @@ namespace Knocks
 			}
 			if (it->second.kept) {
 				if (const auto actor = it->second.handle.get(); actor && actor->GetFormID() == it->second.id) {
-					RaiseParalysis(actor.get(), -KEPT);
+					EndParalysis(actor.get());
 					++counts.askLetUp;
 				}
 			}
@@ -416,8 +430,8 @@ namespace Knocks
 					}
 				}
 				for (const auto& said : natives.Step(id, phase, PosOf(one.actor.get()), paralysed, a_now)) {
-					// A copy's push or paralysis is asked of its runner: in the runner's game the effect that did it here
-					// (our player's stand-in's spell, poison or enchantment) takes none, and a hit carries only health. (A
+					// A copy's push or paralysis this world gave it is asked of its runner: a hit carries only health. (Our
+					// player's paralysis spell, poison or enchantment never reaches the copy: Effects sends it to the runner. A
 					// stand-in's player's game decides its own.)
 					if (said.phase != Protocol::KnockPhase::kDown || !one.copy || !hold || hold->asked) {
 						continue;
@@ -522,12 +536,8 @@ namespace Knocks
 			const auto actor = here.actor.get();
 			Hold       hold{ .handle = actor->GetHandle(), .id = actor->GetFormID(), .side = a_knock.actor, .sender = a_sender, .from = From::kPlayed, .kind = a_knock.kind, .since = a_now, .heardDown = true };
 			if (a_knock.kind == Kind::kParalysis) {
-				// By its Paralysis value (what a paralysis spell or poison raises); the engine's paralysis knock if that alone
-				// has not put it down by PARALYZE_CALL.
 				Keep(hold, actor);
-				hold.paralyzeCallAt = a_now + KnockRules::PARALYZE_CALL;
 				++counts.playedParalysis;
-				++counts.byValue;
 			} else {
 				const auto push = KnockRules::PushFor(PosOf(actor), { a_knock.vx, a_knock.vy, a_knock.vz }, scale.SpeedPerMagnitude());
 				if (!KnockBy(actor, push)) {
@@ -602,18 +612,17 @@ namespace Knocks
 					continue;
 				}
 				if (paralysis) {
-					// Held down by its Paralysis value (what the effect on the asker's copy raised there) until the asker's
-					// ask-up; the engine's paralysis knock if the value alone has not put it down by PARALYZE_CALL.
+					// Paralysed, as the effect on the asker's copy did there, until the asker's ask-up.
 					const auto add = paralysesAsked.Ask(npc, ask.sender, a_now);
 					if (add == KnockRules::Asked::Add::kFirst) {
-						RaiseParalysis(actor.get(), KEPT);
-						raised[npc] = Raised{ .handle = actor->GetHandle(), .id = actor->GetFormID(), .kept = true, .callAt = a_now + KnockRules::PARALYZE_CALL };
+						Paralyse(actor.get());
+						raised[npc] = Raised{ .handle = actor->GetHandle(), .id = actor->GetFormID(), .kept = true };
 						++counts.paraApplied;
 					} else {
 						++counts.paraMore;
 					}
 					++counts.askApplied;
-					logs::info("Knocks: applied {} from player {} to {:08X} (held by its Paralysis value, {} asking)", KnockText(ask.knock), ask.sender, actor->GetFormID(),
+					logs::info("Knocks: applied {} from player {} to {:08X} (paralysed, {} asking)", KnockText(ask.knock), ask.sender, actor->GetFormID(),
 						paralysesAsked.Askers(npc));
 					continue;
 				}
@@ -626,8 +635,8 @@ namespace Knocks
 			asks.clear();
 		}
 
-		// The NPCs a paralysis asked of this game holds: kept down (again after a save), the engine's paralysis knock when
-		// the value alone did not take, let up MAX_DOWN after the last ask, and forgotten when gone, dead or not ours.
+		// The NPCs a paralysis asked of this game holds: kept down (again after a save), let up MAX_DOWN after the last ask,
+		// and forgotten when gone, dead or not ours.
 		void TendAsked(Clock::time_point a_now)
 		{
 			for (const auto& npc : paralysesAsked.Expired(a_now)) {
@@ -651,14 +660,8 @@ namespace Knocks
 					continue;
 				}
 				if (!one.kept) {
-					RaiseParalysis(actor.get(), KEPT);  // after a save
+					Paralyse(actor.get());  // after a save
 					one.kept = true;
-				}
-				if (one.callAt && a_now >= *one.callAt) {
-					one.callAt.reset();
-					if (KnockRules::PhaseOf(KnockStateOf(actor.get())) == Phase::kStanding && KnockParalyze(actor.get())) {
-						++counts.askByCall;
-					}
 				}
 			}
 		}
@@ -706,13 +709,6 @@ namespace Knocks
 				} else {
 					a_hold.standingSince.reset();
 				}
-				// A paralysis by value that has not put it down: the engine's paralysis knock.
-				if (a_hold.paralyzeCallAt && a_now >= *a_hold.paralyzeCallAt) {
-					a_hold.paralyzeCallAt.reset();
-					if (phase == Phase::kStanding && !a_hold.upAt && KnockParalyze(actor.get())) {
-						++counts.byCall;
-					}
-				}
 				// A push played here: how fast it was thrown, once (what a magnitude does in this game).
 				if (a_hold.from == From::kPlayed && a_hold.kind == Kind::kPush && !a_hold.inPlace && !a_hold.measured && a_now - a_hold.since >= KnockRules::SAMPLE) {
 					a_hold.measured = true;
@@ -722,7 +718,7 @@ namespace Knocks
 					counts.speedLast = speed;
 					counts.wantedLast = a_hold.wanted;
 				}
-				// Lying while its friend's actor is still down: kept down by its Paralysis value.
+				// Lying while its friend's actor is still down: kept down by a paralysis.
 				if (KnockRules::WantKeptDown(a_hold.heardDown, a_hold.upAt.has_value(), a_hold.kept,
 						KnockRules::Resting(state) || a_hold.kind == Kind::kParalysis, true)) {
 					Keep(a_hold, actor.get());
@@ -759,20 +755,20 @@ namespace Knocks
 		{
 			return std::format(
 				"knocks ours watched={} saidDown={} saidUp={} saidPush={} saidParalysis={} launchMax={:.0f} | theirs heard={} played={} playedPush={} playedParalysis={} "
-				"inPlace={} refused={} failed={} joined={} took={} keptDown={} byValue={} byCall={} letUp={} ended={} noTake={} gaveUp={} released={} died={} handedOver={} "
+				"inPlace={} refused={} failed={} joined={} took={} keptDown={} letUp={} ended={} noTake={} gaveUp={} released={} died={} handedOver={} "
 				"holdFull={} upHeard={} upUnknown={} restGapLast={} restGapMax={} heldNow={} waiting={} late={} dropped={} | native copies={} standIns={} asked={} "
 				"alliesSpared={} askedParalysis={} askUpSent={} quiet={} quietLetGo={} quietSkipped={} "
-				"| asks askHeard={} applied={} askRefused={} paraApplied={} paraMore={} askUpHeard={} askLetUp={} askGaveUp={} askLeft={} askByCall={} askKeptNow={} "
+				"| asks askHeard={} applied={} askRefused={} paraApplied={} paraMore={} askUpHeard={} askLetUp={} askGaveUp={} askLeft={} askKeptNow={} "
 				"| scale perMagnitude={:.0f} learnt={} ignored={} speedLast={} wantedLast={} | savedBack={} eventsKept={}",
 				ours.Size(), counts.saidDown, counts.saidUp, counts.saidPush, counts.saidParalysis, counts.launchMax, counts.heard,
 				counts.playedPush + counts.playedParalysis, counts.playedPush, counts.playedParalysis, counts.inPlace, verdicts.Others(), counts.failed, counts.joined,
-				counts.took, counts.keptDown, counts.byValue, counts.byCall, counts.letUp, counts.ended, counts.noTake, counts.gaveUp, counts.released, counts.died,
+				counts.took, counts.keptDown, counts.letUp, counts.ended, counts.noTake, counts.gaveUp, counts.released, counts.died,
 				counts.handedOver, counts.holdFull, counts.upHeard, counts.upUnknown,
 				counts.restGapLast < 0.0f ? std::string{ "none" } : std::format("{:.0f}", counts.restGapLast),
 				counts.restGapMax < 0.0f ? std::string{ "none" } : std::format("{:.0f}", counts.restGapMax), holds.size(), inbox.Size(), inbox.late, inbox.dropped,
 				counts.nativeCopies, counts.nativeStandIns, counts.asked, counts.alliesSpared, counts.askedParalysis, counts.askUpSent, quiet.Size(), counts.quietLetGo, quiet.skipped,
 				counts.askHeard, counts.askApplied, askVerdicts.Others(), counts.paraApplied, counts.paraMore, counts.askUpHeard, counts.askLetUp, counts.askGaveUp,
-				counts.askLeft, counts.askByCall, raised.size(), scale.SpeedPerMagnitude(), scale.learnt,
+				counts.askLeft, raised.size(), scale.SpeedPerMagnitude(), scale.learnt,
 				scale.ignored, counts.speedLast < 0.0f ? std::string{ "none" } : std::format("{:.0f}", counts.speedLast),
 				counts.wantedLast < 0.0f ? std::string{ "none" } : std::format("{:.0f}", counts.wantedLast), counts.savedBack, eventsKept.load());
 		}
@@ -818,9 +814,13 @@ namespace Knocks
 			                  actor->IsOnMount()    ? "mount" :
 			                  sitting               ? "sitting" :
 			                                          "none";
-			return std::format("state id={:08X} knock={} phase={} resting={} paralysis={:.1f} dead={} held={} kept={} askKept={} quiet={} askUpOwed={} busy={} at=({:.0f},{:.0f},{:.0f})",
+			// ragdoll: in the engine's ragdoll now; saidDown: a down of ours said and its up not yet (Watch: its knock state
+			// has not left down; the engine's GetUpStart handler, +7CEAD0, sets it to 6, getting up, its GetUpEnd's,
+			// +7CEC80, to 0). Why an up of ours is never said.
+			return std::format("state id={:08X} knock={} phase={} resting={} paralysis={:.1f} dead={} held={} kept={} askKept={} quiet={} askUpOwed={} busy={} ragdoll={} saidDown={} at=({:.0f},{:.0f},{:.0f})",
 				actor->GetFormID(), state, KnockRules::NameOf(KnockRules::PhaseOf(state)), KnockRules::Resting(state) ? 1 : 0, ParalysisOf(actor), actor->IsDead() ? 1 : 0,
-				hold ? 1 : 0, hold && hold->kept ? 1 : 0, keptForAsk ? 1 : 0, quiet.Has(actor->GetFormID()) ? 1 : 0, hold && hold->askUpOwed ? 1 : 0, busy, at.x, at.y, at.z);
+				hold ? 1 : 0, hold && hold->kept ? 1 : 0, keptForAsk ? 1 : 0, quiet.Has(actor->GetFormID()) ? 1 : 0, hold && hold->askUpOwed ? 1 : 0, busy,
+				actor->IsInRagdollState() ? 1 : 0, Knocks::ours.Down(actor->GetFormID()) ? 1 : 0, at.x, at.y, at.z);
 		}
 
 		// `knocks push <local> <magnitude> [<from local>]`: the rig's set-up (an injected push).
@@ -872,7 +872,7 @@ namespace Knocks
 				if (it == devKept.end()) {
 					return std::format("off id={:08X} raised=0", id);
 				}
-				RaiseParalysis(actor, -it->second);
+				EndParalysis(actor);
 				devKept.erase(it);
 				logs::info("Knocks: the developer channel took back {:08X}'s paralysis", id);
 				return std::format("off id={:08X} raised=1 paralysis={:.1f}", id, ParalysisOf(actor));
@@ -880,13 +880,11 @@ namespace Knocks
 			if (actor->IsDead() || !actor->Is3DLoaded()) {
 				return "refused: the actor is dead or not loaded";
 			}
-			if (!devKept.contains(id)) {
-				RaiseParalysis(actor, KEPT);
-				devKept[id] = KEPT;
+			if (devKept.insert(id).second) {
+				Paralyse(actor);
 			}
-			const bool called = KnockParalyze(actor);
 			logs::info("Knocks: the developer channel paralysed {:08X}", id);
-			return std::format("on id={:08X} paralysis={:.1f} knock={}", id, ParalysisOf(actor), called ? 1 : 0);
+			return std::format("on id={:08X} paralysis={:.1f} knock={}", id, ParalysisOf(actor), KnockStateOf(actor));
 		}
 	}
 
@@ -1008,13 +1006,13 @@ namespace Knocks
 			}
 			one.kept = false;
 			if (const auto actor = one.handle.get(); actor && actor->GetFormID() == one.id) {
-				RaiseParalysis(actor.get(), -KEPT);
-				++counts.savedBack;  // raised again by the next tick (TendAsked)
+				EndParalysis(actor.get());
+				++counts.savedBack;  // paralysed again by the next tick (TendAsked)
 			}
 		}
-		for (const auto& [id, raised] : devKept) {
+		for (const auto id : devKept) {
 			if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
-				RaiseParalysis(actor, -raised);
+				EndParalysis(actor);
 				logs::info("Knocks: {:08X}'s paralysis from the developer channel taken back before the save", id);
 			}
 		}

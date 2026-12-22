@@ -81,6 +81,7 @@ namespace NpcFates
 			if (was != dead.end() && was->second.late && a_now - was->second.at < DEATH_GRACE) {
 				return Health::kStale;
 			}
+			unsaid.erase(a_health.key);  // its blows dealt so far are in this word
 			const bool revived = was != dead.end();
 			if (revived) {
 				dead.erase(was);
@@ -107,6 +108,7 @@ namespace NpcFates
 			if (dead.contains(a_death.key)) {
 				return Death::kKnown;
 			}
+			unsaid.erase(a_death.key);
 			said.erase(a_death.key);
 			if (dead.size() < Protocol::MAX_NPCS) {
 				dead.emplace(a_death.key, Fallen{ a_death, a_now, late });
@@ -125,7 +127,21 @@ namespace NpcFates
 		}
 
 		// Nobody runs it now: its next runner says its own health (a dead one stays dead).
-		void Released(const Protocol::NpcKey& a_key) { said.erase(a_key); }
+		void Released(const Protocol::NpcKey& a_key)
+		{
+			said.erase(a_key);
+			unsaid.erase(a_key);
+		}
+
+		// A spawn its spawner's engine deleted (ClaimWhy::kGone): gone, dead or hurt, as a player's who left. Its key may
+		// be its spawner's next spawn's (the engine hands its runtime form ids out again), which starts alive.
+		void Gone(const Protocol::NpcKey& a_key)
+		{
+			said.erase(a_key);
+			dead.erase(a_key);
+			lastRunner.erase(a_key);
+			unsaid.erase(a_key);
+		}
 
 		// A player left: their spawns are gone with them, dead or hurt.
 		void Left(std::uint32_t a_player)
@@ -133,9 +149,94 @@ namespace NpcFates
 			std::erase_if(said, [&](const auto& a_entry) { return a_entry.first.spawner == a_player; });
 			std::erase_if(dead, [&](const auto& a_entry) { return a_entry.first.spawner == a_player; });
 			std::erase_if(lastRunner, [&](const auto& a_entry) { return a_entry.second.player == a_player; });
+			std::erase_if(unsaid, [&](const auto& a_entry) { return a_entry.first.spawner == a_player; });
 		}
 
 		[[nodiscard]] bool IsDead(const Protocol::NpcKey& a_key) const { return dead.contains(a_key); }
+
+		// Whether a_player ran a_key until a moment ago (let go of it or lost it in the last DEATH_GRACE): what it says
+		// of the NPC from before it heard (a hit sent to it, answered) is still its runner's word.
+		[[nodiscard]] bool RanLately(const Protocol::NpcKey& a_key, std::uint32_t a_player, Clock::time_point a_now) const
+		{
+			const auto was = lastRunner.find(a_key);
+			return a_player != 0 && was != lastRunner.end() && was->second.player == a_player && a_now - was->second.at <= DEATH_GRACE;
+		}
+
+		// Where a runner's answer to a hit goes (kNpcHitAnswers), from a_sender, a_owner running the NPC now (0: nobody):
+		// - to its hitter, from the NPC's runner or the game that ran it until a moment ago (RanLately), unless the hitter
+		//   is the sender (a runner's answer for its own player's blow: nothing to tell);
+		// - and passed on to the runner now as a hit of the hitter's (`passOn`), when it is the last runner's applied answer
+		//   with a blow in it (`blow`, the share it dealt): that game dealt it after it lost the NPC, so its health no longer
+		//   counts and the new runner, which runs the NPC from its copy's health, lacks it. Not when the new runner is the
+		//   hitter, whose copy took that blow already and whose blow stands as it takes the NPC over (the TLA+ spec
+		//   NpcBlow, findings F6 and F7: the old runner's answer for its own player's blow carries that blow too).
+		// Anything from another game is refused: its answer would set the copy's health in the hitter's game.
+		struct AnswerRoute
+		{
+			bool                    refused = false;
+			bool                    toHitter = false;
+			std::optional<Protocol::NpcHit> passOn;  // to a_owner, as a hit of answer.hitter's
+		};
+
+		[[nodiscard]] AnswerRoute RouteAnswer(std::uint32_t a_sender, std::uint32_t a_owner, const Protocol::NpcHitAnswer& a_answer, Clock::time_point a_now) const
+		{
+			AnswerRoute out;
+			const bool  runs = a_sender != 0 && a_owner == a_sender;
+			const bool  ran = !runs && RanLately(a_answer.key, a_sender, a_now);
+			if (!runs && !ran) {
+				out.refused = true;
+				return out;
+			}
+			out.toHitter = a_answer.hitter != a_sender;
+			if (ran && a_answer.verdict == Protocol::HitVerdict::kApplied && a_answer.blow > 0.0f && a_owner != 0 && a_owner != a_answer.hitter &&
+				!dead.contains(a_answer.key)) {
+				out.passOn = Protocol::NpcHit{ .key = a_answer.key, .seq = a_answer.seq, .share = a_answer.blow, .flags = a_answer.flags };
+			}
+			return out;
+		}
+
+		// A blow its runner dealt and answered (kApplied, `blow` the share), not yet in a health it said: kept until its next
+		// word (Said), which the runner sends after its answers in the same frame. A takeover granted in between (the word
+		// still on its way, then refused: the old runner's) would have the new runner run it from its copy's health, which
+		// lacks the blow: TakeUnsaid hands those blows to it (the TLA+ spec NpcBlow, findings F6 and F7: the answer that
+		// reaches the server before the claim; RouteAnswer's passOn is the one that comes after). Its own player's blow
+		// (a_answer.hitter the runner) as any other.
+		struct Unsaid
+		{
+			std::uint32_t    hitter = 0;
+			Protocol::NpcHit hit;
+			bool operator==(const Unsaid&) const = default;
+		};
+
+		void Dealt(std::uint32_t a_sender, std::uint32_t a_runner, const Protocol::NpcHitAnswer& a_answer)
+		{
+			if (a_sender == 0 || a_sender != a_runner || a_answer.verdict != Protocol::HitVerdict::kApplied || !(a_answer.blow > 0.0f) || dead.contains(a_answer.key)) {
+				return;
+			}
+			if (!unsaid.contains(a_answer.key) && unsaid.size() >= Protocol::MAX_NPCS) {
+				return;
+			}
+			auto& blows = unsaid[a_answer.key];
+			if (blows.size() < Protocol::MAX_NPC_HITS) {
+				blows.push_back({ a_answer.hitter, Protocol::NpcHit{ .key = a_answer.key, .seq = a_answer.seq, .share = a_answer.blow, .flags = a_answer.flags } });
+			}
+		}
+
+		// a_key changed hands to a_runner: the blows its last runner dealt since its last word, for a_runner to deal as each
+		// hitter's hit (kNpcHits). Not a_runner's own: its copy took that blow already, and it stands as it takes the NPC over.
+		[[nodiscard]] std::vector<Unsaid> TakeUnsaid(const Protocol::NpcKey& a_key, std::uint32_t a_runner)
+		{
+			std::vector<Unsaid> out;
+			if (const auto it = unsaid.find(a_key); it != unsaid.end()) {
+				for (const auto& blow : it->second) {
+					if (blow.hitter != a_runner) {
+						out.push_back(blow);
+					}
+				}
+				unsaid.erase(it);
+			}
+			return out;
+		}
 
 		// For a joiner: the last word of every NPC run now, and every one the session has dead.
 		[[nodiscard]] std::vector<Protocol::NpcHealth> Healths() const
@@ -163,7 +264,11 @@ namespace NpcFates
 			said.clear();
 			dead.clear();
 			lastRunner.clear();
+			unsaid.clear();
 		}
+
+		// The entries it keeps in all, for a soak's log.
+		[[nodiscard]] std::size_t Size() const { return said.size() + dead.size() + lastRunner.size() + unsaid.size(); }
 
 	private:
 		struct Fallen
@@ -181,5 +286,6 @@ namespace NpcFates
 		std::map<Protocol::NpcKey, float> said;        // each NPC's runner's last word, while it is run
 		std::map<Protocol::NpcKey, Fallen> dead;
 		std::map<Protocol::NpcKey, Was>   lastRunner;  // who ran each NPC that changed hands in the last DEATH_GRACE
+		std::map<Protocol::NpcKey, std::vector<Unsaid>> unsaid;  // each NPC's runner's blows dealt since its last word (Dealt)
 	};
 }

@@ -328,6 +328,11 @@ TEST("pair rules: an event's part in a pair, in any case: the idle's own, the vi
 		{ "KillMoveEnd", Role::kEnd },
 		{ "weaponSwing", Role::kNone },
 		{ "IdleChairSitting", Role::kNone },
+		{ "pa_HorseEnter", Role::kNone },  // getting on a horse: the rider's and the horse's, Riding's, never a pair said
+		{ "pa_HorseExit", Role::kNone },
+		{ "PA_HORSEENTERINSTANT", Role::kNone },
+		{ "pa_DragonMountEnter", Role::kNone },
+		{ "pa_HorseKillMoveDecap", Role::kAttacker },  // a kill move done from a horse is still one
 		{ "pa", Role::kNone },
 		{ "", Role::kNone },
 	};
@@ -636,4 +641,13 @@ TEST("pair rules: hold: a kill held while in it (at least MIN_HOLD, at most MAX_
 	// One that kills no one (a feeding): no flag to end by.
 	CHECK(PairRules::HoldStep(since, since + 5s, false, false, false) == Hold::kHold);
 	CHECK(PairRules::HoldStep(since, since + PairRules::FEED_HOLD, false, false, false) == Hold::kEnded);
+}
+
+TEST("pair rules: an attacker's event with no partner yet is asked again for PARTNER_WAIT (the engine marks the victim after the hook)")
+{
+	using namespace PairRules;
+	const auto t0 = Clock::time_point{} + 50s;
+	CHECK(PartnerWaits(t0, t0));
+	CHECK(PartnerWaits(t0, t0 + PARTNER_WAIT - 1ms));
+	CHECK(!PartnerWaits(t0, t0 + PARTNER_WAIT));
 }

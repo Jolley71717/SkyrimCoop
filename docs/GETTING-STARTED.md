@@ -24,9 +24,9 @@ What it does not prove: the friends list's "Join Game" and the overlay invite (t
 
 `tools\steamcheck.ps1` was run on the host's installed `steam_api64.dll` (2026-11-21): every function the plugin needs is there, and it is the same file Fallout 4 ships. So point 1 should pass; if it does not, the problem is Steam's side (the app id, the account, the client), not a missing function.
 
-### The tick is a stand-in
+### The tick
 
-SKSE has no "every frame" call. Until the frame hook is written ([PORTING.md](PORTING.md), "The frame"), a small thread asks SKSE's task queue every 16 ms to run the plugin's tick once on the game's main thread. That is enough to run Steam's callbacks and the test, but it is not the real thing: whether SKSE's queue runs at the main menu at all is one of the things point 0 finds out (the log line says which thread the tick ran on).
+SKSE has no "every frame" call. The plugin hooks the game's main update ([PORTING.md](PORTING.md), "The frame") and runs its tick there once a frame, on the game's main thread. A game whose code is not as read is not hooked, and then nothing of the plugin runs each frame: multiplayer is off for that run (the log says so, and `status` has `frameHook=failed`).
 
 ## What to buy and download, in this order
 
@@ -55,7 +55,7 @@ Everything in `tools/rig/` is written but has never been run. Each script says a
 | --- | --- | --- |
 | 1 | `install.sh` | Puts SKSE, the Address Library file, Crash Logger and the plugin (with the developer channel on) into both game folders; backs up anything it replaces; keeps a record. `install.sh undo` takes out exactly what it put in, and the folders it made once they are empty. |
 | 2 | `firststart.sh` | Writes the ini files the launcher would on a first start (windowed, 1280x720, no intro video), and checks Steam's update setting and the C++ runtime. `firststart.sh check` changes nothing; `undo` puts them back. |
-| 3 | `start.sh` | Starts both games through `skse64_loader.exe` and waits for the plugin's tick on both; then reaches the VM's developer channel through an ssh tunnel. The VM's game runs with its sound off (`[Audio] bEnableAudio=0` in its Skyrim.ini, kept; `VM_NO_AUDIO=0` leaves it alone): the VM has no audio device, and Skyrim then sometimes died on its audio thread seconds after the start. A game that dies in its first 60 s, with a crash log whose call stack has no SkyrimCoop frame, is started once more, and the retry is said; two in a row stop the start. |
+| 3 | `start.sh` | Starts both games through `skse64_loader.exe` and waits for the plugin's tick on both; then reaches the VM's developer channel through an ssh tunnel. Both games run with their sound on, as a player's does; the VM needs a sound device for that (a virtual cable will do). Without one, Skyrim sometimes dies on its audio thread seconds after the start: `VM_NO_AUDIO=1` turns the VM's sound off (`[Audio] bEnableAudio=0` in its Skyrim.ini), and the next start without it turns it back on. A sound setting of your own is left as it is. The rig's `preflight` step says on both machines whether the sound is on. A game that dies in its first 60 s, with a crash log whose call stack has no SkyrimCoop frame, is started once more, and the retry is said; two in a row stop the start. |
 | 4 | `lobbytest.sh` | The test above. Writes `run.log`, `result.txt` and both machines' logs to `checks/skyrim-lobby-<time>/`. `lobbytest.sh --join url` is the second run, joining through Steam's own path. |
 | 5 | `start.sh stop` | Closes both games. |
 | 6 | `fetchlogs.sh` | Copies both machines' logs again, any time. SKSE's and Crash Logger's logs hold the Windows user's paths: never attach or commit them as they are. |
@@ -81,7 +81,7 @@ Steam: ready (~...); app 489830, logged on yes, relay ...
 - **No `SkyrimCoop.log`.** SKSE did not load the plugin. `skse64.log` lists every plugin it looked at and why it refused one.
 - **`Address Library: ... is not there`.** The file for this game version is not in `Data\SKSE\Plugins`. The plugin says so and stays out, instead of the library's own error box.
 - **"0 plugins read".** Expected: reading the load order comes later ([PORTING.md](PORTING.md)).
-- **No `Game thread:` line.** SKSE's task queue never ran the tick: the stand-in does not work at the main menu, and the frame hook moves up to first.
+- **No `Game thread:` line, or `multiplayer is OFF this run`.** The frame hook was not written (the line before it says why: the game's code is not as read): nothing of the plugin runs each frame.
 - **A crash.** `crash-*.log` from Crash Logger, with `SkyrimCoop.log`, `skse64.log` and the game version, is the first bug to file.
 
 ## If Steam does not work from inside Skyrim: the fallbacks, in order
@@ -101,5 +101,5 @@ The same two machines and the same lock as F4Multiplayer's tests ([AGENTS.md](..
 
 The full list is in [DESIGN.md](DESIGN.md). The ones this page touches:
 
-- The tested version is now 1.7.104. Older Anniversary Edition builds (1.6.317 and later) load with a warning; 1.5.97 is refused.
+- The mod is made and tested on 1.7.104. Older versions (1.5.97 on its own engine addresses, docs/DESIGN.md, "Both game lines", and 1.6.317 and later) are experimental: they load with a warning, but the whole mod has not been tested there. Other 1.5 builds are refused.
 - Proton and the Steam Deck: the start-up log reports them, nothing more is planned yet.

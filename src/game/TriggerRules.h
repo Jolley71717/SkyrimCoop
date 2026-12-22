@@ -95,10 +95,16 @@ namespace TriggerRules
 	}
 
 	// A friend's stand-in's own trigger event here (enter, inside, leave) is not sent to the trigger's scripts when the
-	// trigger is shared: the friend's word sets it off (Judge). Any other reference's, or any other trigger's, is sent.
-	[[nodiscard]] constexpr bool DropStandInEvent(bool a_standIn, Class a_class)
+	// trigger is shared (the friend's word sets it off: Judge) or is a trap this game shares (a bear trap's or a
+	// tripwire's own OnTriggerEnter: the friend's game, where its player walked in, tells it and the word sets it off
+	// here, Traps.cpp). A stand-in walking into a bear trap here snapped it with our player beside it (58 u), and the
+	// snap was told as ours (TrapRules::Watch: our player nearer), the 9e4870e gate's traps FAIL. Any other reference's,
+	// or any other trigger's (a pressure plate, a trap that sets itself again: each game's own), is sent.
+	// The trap's holds whatever bShareTriggers says: traps are shared with it off too (the players' default), and the
+	// friend's walk was snapping them here as our player's.
+	[[nodiscard]] constexpr bool DropStandInEvent(bool a_standIn, Class a_class, bool a_shareTriggers)
 	{
-		return a_standIn && a_class == Class::kShared;
+		return a_standIn && (a_class == Class::kTrap || (a_class == Class::kShared && a_shareTriggers));
 	}
 
 	// ---- our player's set-offs -------------------------------------------------------------------------------------

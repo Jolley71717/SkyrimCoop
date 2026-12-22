@@ -243,11 +243,44 @@ namespace ClockRules
 	// Whether the Helgen opening holds this game's clock (its own time and weather, nothing said): its quest (MQ101)
 	// runs, is not done, and has begun in this game: a stage of it set, or the player's movement taken from them (the
 	// cart ride). A game put in the world another way (the console's coc from the main menu, an alternate start) that
-	// leaves the quest running untouched at its first stage, with the player free to move, is no opening.
-	[[nodiscard]] constexpr bool OpeningHolds(bool a_running, bool a_completed, std::uint16_t a_stage, bool a_canMove)
+	// leaves the quest running untouched at its first stage, with the player free to move, is no opening; and in such a
+	// game a later loss of movement with the quest still at its first stage (a carriage's seat, a scene) is no opening
+	// either (a_seenFree: since this game's load or new game, the player was seen free with the quest at its first stage).
+	[[nodiscard]] constexpr bool OpeningHolds(bool a_running, bool a_completed, std::uint16_t a_stage, bool a_canMove, bool a_seenFree = false)
 	{
-		return a_running && !a_completed && (a_stage > 0 || !a_canMove);
+		return a_running && !a_completed && (a_stage > 0 || (!a_canMove && !a_seenFree));
 	}
+
+	// Whether a read of the opening shows the player free in a game the opening never began in (OpeningHolds' a_seenFree).
+	[[nodiscard]] constexpr bool OpeningSeenFree(bool a_running, bool a_completed, std::uint16_t a_stage, bool a_canMove)
+	{
+		return a_canMove && (!a_running || a_completed || a_stage == 0);
+	}
+
+	// After a load (the loading menu shut) or our player's fast travel (a carriage's too: the trip, its hours passed and its
+	// load run in one call, +744600, ID 40445, under +743090, ID 40438, with PlayerCharacter's byte +0xBEC bit 0 set for it), the session's
+	// clock is left alone this long: the world the load brought is settling (the NPCs handed over, the actors' catch-up
+	// for the trip's hours, the scripts that ran the trip), and the owner's clock is followed once it has.
+	inline constexpr auto SETTLE_AFTER = std::chrono::seconds{ 5 };
+
+	class SettleGate
+	{
+	public:
+		// a_busy: a load or a fast travel of ours under way now. True while the clock is to be left alone.
+		bool Holds(bool a_busy, std::chrono::steady_clock::time_point a_now)
+		{
+			if (a_busy) {
+				until = a_now + SETTLE_AFTER;
+				return true;
+			}
+			return until && a_now < *until;
+		}
+
+		void Reset() { until.reset(); }
+
+	private:
+		std::optional<std::chrono::steady_clock::time_point> until;
+	};
 
 	// Parents walked at most, for a worldspace whose parents loop (a broken mod).
 	inline constexpr int MAX_SKY_PARENTS = 8;
@@ -322,6 +355,7 @@ namespace ClockRules
 		bool          overridden = false;  // a script of this game forced a weather (Sky::overrideWeather, and not our pin)
 		bool          pinned = false;      // the override is our pin: the owner's weather, held against this game's climate
 		std::uint32_t overrideWeather = 0; // the weather any override holds (ours or a script's), 0 none
+		std::uint32_t defaultWeather = 0;  // the weather the sky takes with no override (Sky::defaultWeather), 0 none
 	};
 
 	// While following, this game holds the owner's weather as an override of its own (the pin), so its climate never
@@ -465,7 +499,8 @@ namespace ClockRules
 	// ReleaseOverride: the magic ones are these three, all on an ActiveMagicEffect of the caster). The class is told by
 	// what it does, never by a name: a weather change in this game soon after our player's own magic took hold on our
 	// player (MagicKinds), while we follow the owner's sky. Such a weather is asked of the owner, whose game sets it (and
-	// lets it go when ours does), so it is every game's sky; meanwhile this game leaves its own sky to the magic.
+	// lets it go when ours does), so it is every game's sky. The owner's weather stays pinned here meanwhile: a script's override
+	// replaces the pin, and one not held is seen under it (MagicWatch::SetByScript).
 
 	// Which magic opens the watch. A weather spell's script runs on an effect its caster cast on itself (Clear Skies, Storm
 	// Call, the sun arrow, a mod's), so only an effect our player cast on our player opens it: never one on someone else
@@ -508,9 +543,6 @@ namespace ClockRules
 	// After our player's magic takes hold, a weather change here within this long is its (a script runs a few frames,
 	// or under load a few seconds, after its effect starts).
 	inline constexpr auto MAGIC_WINDOW = std::chrono::seconds{ 5 };
-	// A weather magic not held (an override's end never comes): this game leaves its sky alone until the owner's report
-	// carries it, or this long.
-	inline constexpr auto MAGIC_ANSWER = std::chrono::seconds{ 10 };
 	// A held weather magic never let go (a mod's effect that never ends): let go after this, here and at the owner.
 	inline constexpr auto MAGIC_HOLD_MAX = std::chrono::minutes{ 30 };
 
@@ -533,72 +565,62 @@ namespace ClockRules
 	{
 	public:
 		// Our player's magic took hold (TESMagicEffectApplyEvent, caster our player), seen this tick, with the worldspace of
-		// the owner's sky (0 none heard). The sky before it is the one Seen last noted (the script may already have run).
+		// the owner's sky (0 none heard). What it does is told by comparing each tick's sky with the one Seen last noted (the
+		// script may already have run).
 		void Cast(Clock::time_point a_now, std::uint32_t a_ownerWorldspace)
 		{
 			if (!lastSeen || !lastSeen->outside || lastSeen->worldspace == 0 || lastSeen->worldspace != a_ownerWorldspace) {
 				return;  // inside, not under the owner's sky, or nothing seen yet: our magic's weather is our own there
 			}
 			++windows;
+			window = true;
 			windowUntil = a_now + MAGIC_WINDOW;
-			if (state == State::kIdle || state == State::kWindow) {
-				state = State::kWindow;
-				before = *lastSeen;
-			}
 		}
 
-		// Each tick, with our sky now and the owner's weather heard (0 none): what to do. Seen is called after, once this
-		// game's own changes of the tick are made.
-		[[nodiscard]] MagicStep Look(Clock::time_point a_now, const Sky& a_here, std::uint32_t a_ownerWeather)
+		// Each tick, with our sky now: what to do. Seen is called after, once this game's own changes of the tick are made.
+		[[nodiscard]] MagicStep Look(Clock::time_point a_now, const Sky& a_here)
 		{
-			switch (state) {
-			case State::kIdle:
-				return {};
-			case State::kWindow:
-				if (a_here.outside && a_here.worldspace == before.worldspace && Changed(a_here)) {
-					return Ask(a_now, a_here);
-				}
-				if (a_now >= windowUntil) {
-					state = State::kIdle;
-				}
-				return {};
-			case State::kAskedHeld:
+			if (held) {
 				if (!a_here.outside || a_here.worldspace != asked.worldspace || a_here.overrideWeather == 0 || a_here.pinned ||
 					a_now - askedAt >= MAGIC_HOLD_MAX) {
 					return Release();  // let go (its effect ended), out from under that sky, or held too long
 				}
 				if (a_here.overrideWeather != asked.weather) {
-					return Ask(a_now, a_here);  // another magic's (a second shout): it replaces ours at the owner
+					return Ask(a_now, a_here, true);  // another magic's (a second shout): it replaces ours at the owner
 				}
 				return {};
-			case State::kAskedOnce:
-				if (a_now < windowUntil && a_here.outside && a_here.worldspace == asked.worldspace && a_here.overridden && a_here.overrideWeather != asked.weather) {
-					return Ask(a_now, a_here);  // the same magic held it after all (the sun arrow: release, then set)
-				}
-				if (a_ownerWeather == asked.weather || a_now - askedAt >= MAGIC_ANSWER || !a_here.outside || a_here.worldspace != asked.worldspace) {
-					state = State::kIdle;
-				}
+			}
+			if (!window) {
 				return {};
+			}
+			if (lastSeen && a_here.outside && a_here.worldspace == lastSeen->worldspace) {
+				if (HeldByScript(a_here)) {
+					return Ask(a_now, a_here, true);
+				}
+				if (SetByScript(a_here)) {
+					return Ask(a_now, a_here, false);
+				}
+			}
+			if (a_now >= windowUntil) {
+				window = false;
 			}
 			return {};
 		}
 
-		// The sky as this tick leaves it (after our own changes): what the next cast is compared with.
+		// The sky as this tick leaves it (after our own changes): what the next tick is compared with.
 		void Seen(const Sky& a_here) { lastSeen = a_here; }
 
-		// This game leaves its sky to our magic (follows nothing, pins nothing): a window open or an ask under way.
-		[[nodiscard]] bool Holds() const { return state != State::kIdle; }
+		// A window open, or a weather of our magic asked and held.
+		[[nodiscard]] bool Watching() const { return window || held; }
 
 		// A held weather magic of ours asked and not yet let go (the session ending says so to the owner).
-		[[nodiscard]] std::optional<std::uint32_t> Asked() const
-		{
-			return state == State::kAskedHeld ? std::optional<std::uint32_t>{ asked.weather } : std::nullopt;
-		}
+		[[nodiscard]] std::optional<std::uint32_t> Asked() const { return held ? std::optional<std::uint32_t>{ asked.weather } : std::nullopt; }
 
 		// A load, a new session, the owner gone: nothing of ours is asked any more.
 		void Reset()
 		{
-			state = State::kIdle;
+			window = false;
+			held = false;
 			lastSeen.reset();
 		}
 
@@ -607,43 +629,46 @@ namespace ClockRules
 		std::uint64_t releases = 0;  // held ones let go
 
 	private:
-		enum class State
+		// A script put an override of its own (SetActive with bOverride, ForceActive) where the last tick left our pin, none
+		// or another script's. One that holds the very weather we have pinned is not told from the pin: the owner's sky has
+		// that weather already.
+		[[nodiscard]] bool HeldByScript(const Sky& a_here) const
 		{
-			kIdle,
-			kWindow,     // our magic took hold: a change of sky now is its
-			kAskedHeld,  // asked, held as an override here until the magic lets go
-			kAskedOnce,  // asked, not held: left alone until the owner's sky has it
-		};
-
-		// The sky changed since the cast, by something not ours: the weather, or an override of a script's.
-		[[nodiscard]] bool Changed(const Sky& a_here) const
-		{
-			if (a_here.overridden && a_here.overrideWeather != 0 && a_here.overrideWeather != before.overrideWeather) {
-				return true;
-			}
-			return a_here.weather != 0 && a_here.weather != before.weather && !a_here.pinned;
+			return a_here.overridden && a_here.overrideWeather != 0 && !(lastSeen->overridden && lastSeen->overrideWeather == a_here.overrideWeather);
 		}
 
-		MagicStep Ask(Clock::time_point a_now, const Sky& a_here)
+		// A script set a weather and does not hold it (SetActive with no override): Sky::SetWeather (+415440; SE +3B49A0)
+		// writes it to the sky's default weather and leaves the override alone. While an override holds the sky, nothing
+		// else writes the default (Sky::Update, +412810; SE +3B1C80, picks the climate's weathers only with no override), so
+		// a default that changed under our pin is a script's. Never told by the current weather: with no override the sky
+		// goes to its climate's default on its next frame, which is no one's magic.
+		[[nodiscard]] bool SetByScript(const Sky& a_here) const
 		{
-			const bool held = a_here.overridden && a_here.overrideWeather != 0;
-			asked = MagicStep{ MagicStep::Kind::kAsk, a_here.worldspace, held ? a_here.overrideWeather : a_here.weather, held };
+			return a_here.pinned && lastSeen->pinned && a_here.defaultWeather != 0 && a_here.defaultWeather != lastSeen->defaultWeather;
+		}
+
+		MagicStep Ask(Clock::time_point a_now, const Sky& a_here, bool a_held)
+		{
+			asked = MagicStep{ MagicStep::Kind::kAsk, a_here.worldspace, a_held ? a_here.overrideWeather : a_here.defaultWeather, a_held };
 			askedAt = a_now;
-			state = held ? State::kAskedHeld : State::kAskedOnce;
+			held = a_held;
+			if (held) {
+				window = false;  // one not held may still be held by the same magic: the window stays
+			}
 			++asks;
 			return asked;
 		}
 
 		MagicStep Release()
 		{
-			state = State::kIdle;
+			held = false;
 			++releases;
 			return MagicStep{ MagicStep::Kind::kRelease, asked.worldspace, asked.weather, true };
 		}
 
-		State                state = State::kIdle;
+		bool                 window = false;  // our magic took hold: a script's change of the sky now is its
+		bool                 held = false;    // asked, held as an override here until the magic lets go
 		std::optional<Sky>   lastSeen;
-		Sky                  before;
 		Clock::time_point    windowUntil{};
 		MagicStep            asked;
 		Clock::time_point    askedAt{};

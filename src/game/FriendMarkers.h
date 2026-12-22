@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -9,7 +10,9 @@
 //
 // Drawn with the menus' own Flash (ActionScript 2: empty clips and the drawing API, a text field for the name), in a
 // layer of ours on top of each: no swf of ours, nothing of the menus changed. The HUD's layer is drawn as the HUD menu
-// advances (the compass and the names), the map's as the map menu does.
+// advances (the compass and the names), the map's as the map menu does. And the game's own compass shows each friend
+// whose stand-in is loaded here as its own marker (a hook of the Compass's update adds it to the compass's store, as
+// the game adds the player's own marker): then ours is not drawn on the compass for that friend.
 //
 // Main thread: Frame takes what is to be drawn; the menus' hooks draw it.
 namespace FriendMarkers
@@ -23,7 +26,12 @@ namespace FriendMarkers
 	void Clear();
 
 	// Developer channel `markers`: what each menu drew last (the compass found and its width, the map's camera and the
-	// spot of each friend in its units, the names shown), and `markers span <degrees>` sets how much of a turn the
+	// spot of each friend in its units, the names shown; the engine part: the game's own compass markers of friends added and
+	// how many markers the compass was handed), and `markers span <degrees>` sets how much of a turn the
 	// compass shows (the rig measures it).
 	[[nodiscard]] std::string Command(std::string_view a_args);
+
+	// Whether the game's own compass showed this friend (by player id) last frame: its stand-in is loaded here, and our
+	// layer then draws no second mark for it (developer channel `describe`).
+	[[nodiscard]] bool EngineShows(std::uint32_t a_player);
 }

@@ -195,6 +195,8 @@ smoke_restore() {
 	local b=$A_OUT/backup w r stamp
 	section "restore"
 	if [ -z "${BACKUP_OK:-}" ]; then warn "restore: nothing to put back" "the run stopped before its backup was whole: it changed nothing on either machine, and leaves them as they are"; return; fi
+	stall_check "as the run ends, after ${STEP_BEFORE:-the start}"   # steps/ready.sh: a game that stopped is dumped before anything closes it
+	mirror_apart_undo   # steps/mirror.sh: the faces the run set apart put back, in memory
 	forms_restore   # steps/forms.sh: the VM's load order put back if that step left it changed (it closes the VM's game then)
 	for w in host vm; do still $w; done
 	dc vm 'session leave' >/dev/null; dc host 'session leave' >/dev/null; dc host 'steam stophost' >/dev/null
@@ -238,6 +240,7 @@ move_new_saves() {
 		c=$(wc -l < "$h"); [ $n -eq $c ] && pass "restore: the host's new saves are moved aside" "$n file(s) into $STAGE/$run-moved-saves" || fail "restore: the host's new saves are moved aside" "only $n of $c moved into $STAGE/$run-moved-saves (one of that name there already?): the rest are still in the Saves folder"; fi
 	_new_saves "$b/vm-saves.tsv" <(_saves_vm) > "$h"
 	if [ -s "$h" ]; then r=$(_saves_move_vm "$h" "$VM_DIR\\$run-moved-saves" | tr -d '\r')
+		# proof: r is compared only when it starts with "moved", the VM's own answer; the list c counts is not empty (-s above)
 		c=$(wc -l < "$h"); if [[ $r != moved* ]]; then warn "restore: the VM's new saves are moved aside" "no answer over ssh"; elif [ "${r#moved }" = "$c" ]; then pass "restore: the VM's new saves are moved aside" "$c file(s) into $VM_DIR\\$run-moved-saves"; else fail "restore: the VM's new saves are moved aside" "only ${r#moved } of $c moved into $VM_DIR\\$run-moved-saves: the rest are still in the Saves folder"; fi; fi
 	rm -f "$h"
 }
@@ -291,6 +294,7 @@ fi
 # --- the run ---------------------------------------------------------------------------------------------------
 if [ $mode = run ]; then
 	rig_guard || exit 2
+	one_smoke || exit 2
 	a_init smoke
 	JOIN_MARK=$A_OUT/joined-once; rm -f "$JOIN_MARK"   # --join url-first: made at the run's first session (steps.sh join_way)
 	a_log_to "$A_OUT/run.log"   # a tee that Ctrl-C does not kill, so the restore still runs and is logged
@@ -338,9 +342,11 @@ if [ $mode = run ]; then
 		selected "$s" || return 0
 		[ -n "$A_RIG_STOPPED" ] && return 0
 		lock_keepalive
+		stall_check "before $s, after ${STEP_BEFORE:-the start}" || { _rig_stop "a game stopped" "$STALL_SEEN's main thread does not answer"; return 0; }
 		case " world join preflight final " in *" $s "*) ;; *) guard_world "$s" || return 0 ;; esac
 		case " $SESSION_STEPS " in *" $s "*) guard_session "$s" || return 0 ;; esac
 		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume   # a pause of the watch (steps/downed.sh) ends with its step
+		STEP_BEFORE=$s
 		case " $RERUN_STEPS " in *" $s "*) ;; *) return 0 ;; esac
 		if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
 			a_attempt_void
@@ -362,8 +368,7 @@ if [ $mode = run ]; then
 			[ "$(dc $w ping)" = pong ] || { rig_broken game "state before $1: $w answers" "its dev channel gives no answer"; return 1; }
 			[[ $(dc $w walkto) == walking* ]] && { still $w; healed "state before $1" "$w: a walk left going was stopped"; }
 			dc $w 'pad off' >/dev/null
-			in_world $w && continue
-			wait_until 20 in_world $w && continue
+			if in_world $w || wait_until 20 in_world $w; then clear_menus $w "$1" || return 1; continue; fi
 			if [[ $(dc $w where) == "not in world"* ]]; then place $w "state before $1: $w in the world" || return 1
 			elif close_boxes $w "state before $1: $w in the world"; then continue
 			else rig_unhealed state "state before $1: $w in the world" "a box stays open: $(dc $w where | grep -o 'menus=.*')"; return 1; fi

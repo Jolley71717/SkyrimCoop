@@ -3,6 +3,7 @@
 #include "Text.h"
 #include "game/Damage.h"
 #include "game/DownRules.h"
+#include "game/EngineAction.h"
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
 
@@ -24,6 +25,8 @@ namespace Downed
 
 		std::uint32_t                            ourId = 0;
 		DownRules::Self                          self;
+		std::optional<std::uint32_t>             enabledAtDown;  // ControlMap's controls on as our player went down (LostOnUp)
+		std::uint64_t                            storedFixed = 0, controlsBack = 0;
 		bool                                     oursOn = false;  // our flag is on the player (we set it)
 		// Which of the flags are ours: only those we turned on are ever turned off by us, so another mod's or a quest's
 		// essential flag set before ours stays (one set on the same flag while ours is on cannot be told apart).
@@ -119,6 +122,8 @@ namespace Downed
 			facts.paused = ui && ui->GameIsPaused();
 			const auto camera = RE::PlayerCamera::GetSingleton();
 			facts.bleedCamera = camera && camera->IsInBleedoutMode();
+			// In a knock (its state off normal, or its ragdoll still on): the bleedout view is the knock's (DownRules::Facts).
+			facts.knocked = (state && state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal) || a_player->IsInRagdollState();
 			return facts;
 		}
 
@@ -154,25 +159,38 @@ namespace Downed
 				// What took its health, blow by blow (Damage): the evidence of a down nobody expected.
 				logs::info("Downed: our player's last losses (30 s): {}", Damage::OurLosses(std::chrono::seconds{ 30 }));
 				Show(Text::Format("down.you", { { "n", static_cast<int>(DownRules::BLEED_OUT.count()) } }));
+				// A stored set of controls left from before is what the engine's up puts back (DownRules::StoredOnDown).
+				if (const auto map = RE::ControlMap::GetSingleton()) {
+					std::uint32_t enabled = 0;
+					std::uint32_t stored = 0;
+					map->GetControlsState(enabled, stored);
+					enabledAtDown = enabled;
+					if (const auto fixed = DownRules::StoredOnDown(enabled, stored)) {
+						++storedFixed;
+						logs::warn("Downed: the controls the engine puts back at the up were stored before this down ({:08X}, on now {:08X}): {:08X} added", stored, enabled, *fixed);
+						map->SetControlsState(enabled, *fixed);
+					}
+				}
 			}
 			if (a_step.remind != 0) {
 				Show(Text::Format("down.left", { { "n", a_step.remind } }));
 			}
 			if (a_step.standUp) {
-				// The engine's own get-up did not come: its end of the bleedout by hand (the life state back to alive, the
-				// graph's bleedout idle ended).
+				// The engine's own get-up did not come: its end of the bleedout by hand, the last step of both of its own
+				// (+6CF240 by time, +6CF330 by health): the life state back to alive, which also does the get-up's action
+				// (ActionBleedoutStop) and ends the bleedout camera (+693200).
 				if (a_step.flagless) {
 					logs::warn("Downed: our player is down with no flag holding them (a save made while down, loaded?): stood up ({} so far)", self.counts.flagless);
 				} else {
 					logs::info("Downed: our player is helped but still down: stood up by hand ({} so far)", self.counts.standUps);
 				}
 				a_player->SetLifeState(RE::ACTOR_LIFE_STATE::kAlive);
-				a_player->NotifyAnimationGraph(RE::BSFixedString{ DownRules::KNEEL_STOP.data() });
 			}
 			if (a_step.kill) {
 				// Our flag first (it is off by now), then the engine's kill: its death loads the save, as a death alone does.
 				SetOurs(a_player, false);
 				SetNoRecovery(a_player, false);
+				enabledAtDown.reset();
 				logs::info("Downed: no help came: our player dies ({} kill(s) asked)", self.counts.kills);
 				if (self.counts.kills % 2 == 1) {
 					a_player->KillImpl(nullptr, 0.0f, true, false);
@@ -182,14 +200,47 @@ namespace Downed
 			}
 			if (a_step.gotUp) {
 				logs::info("Downed: our player is up again (phase {})", DownRules::PhaseName(self.Now()));
+				if (const auto map = RE::ControlMap::GetSingleton(); map && enabledAtDown) {
+					std::uint32_t enabled = 0;
+					std::uint32_t stored = 0;
+					map->GetControlsState(enabled, stored);
+					if (const auto lost = DownRules::LostOnUp(*enabledAtDown, enabled); lost != 0) {
+						++controlsBack;
+						logs::warn("Downed: our player is up with controls off that were on as they went down ({:08X} of {:08X}): given back", lost, *enabledAtDown);
+						map->SetControlsState(enabled | lost, stored);
+					}
+				}
+				enabledAtDown.reset();
 			}
 			if (a_step.fixCamera) {
-				logs::warn("Downed: the camera stayed in its bleedout view with nobody down: put back in third person ({} so far)", self.counts.cameraFixes);
+				logs::warn("Downed: the camera stayed in its bleedout view with nobody down: ended as the engine ends it ({} so far)", self.counts.cameraFixes);
 				if (const auto camera = RE::PlayerCamera::GetSingleton()) {
-					camera->ForceThirdPerson();
+					// The engine's own end of the bleedout camera (+8F9EB0), what SetLifeState (+693200) calls when the
+					// player's bleedout ends: from the bleedout view it tweens back to the view it came from. Not
+					// PlayerCamera::ForceThirdPerson (+8F8F40): that returns at once when the camera's state is third
+					// person or above (its id above 8; bleedout is 11), so it never left this view and the warning came
+					// every 2 s.
+					using end_t = void(RE::PlayerCamera*, bool);
+					static REL::Relocation<end_t> endBleedout{ REL::RelocationID(49891, 50824) };  // +8F9EB0; SE +84C280
+					endBleedout(camera, false);
 				}
 			}
+			if (a_step.cameraStuck) {
+				logs::warn("Downed: the camera is still in its bleedout view with nobody down after {} ends: left alone", DownRules::CAMERA_TRIES);
+			}
 			(void)a_now;
+		}
+
+		DownRules::StandInBody BodyOf(RE::Actor* a_actor)
+		{
+			DownRules::StandInBody                           body;
+			RE::BSTSmartPointer<RE::BSAnimationGraphManager> graph;
+			if (a_actor && a_actor->Get3D() && a_actor->GetAnimationGraphManager(graph) && graph) {
+				body.graph = reinterpret_cast<std::uintptr_t>(graph.get());
+				const auto cell = a_actor->GetParentCell();
+				body.attached = cell && cell->IsAttached();
+			}
+			return body;
 		}
 
 		// A friend who waits: our player near them helps them up (DownRules::Helper); their stand-in kneels while they are on
@@ -197,29 +248,64 @@ namespace Downed
 		void Friends(RE::PlayerCharacter* a_player, const DownRules::Facts& a_ours, const SendFn& a_send, Clock::time_point a_now)
 		{
 			const bool able = !a_ours.down && !a_ours.dead && !a_ours.paused && LocalPlayer::InWorld();
+			// Where our player is, as a state says it (LocalPlayer::Read, which is not called here: it keeps the speed it sends).
+			std::uint32_t ourCell = 0;
+			std::uint32_t ourWorld = 0;
+			if (const auto cell = a_player->GetParentCell()) {
+				if (cell->IsInteriorCell()) {
+					ourCell = cell->GetFormID();
+				} else if (const auto world = a_player->GetWorldspace()) {
+					ourWorld = world->GetFormID();
+				} else {
+					ourCell = cell->GetFormID();
+				}
+			}
+			const auto ourAt = a_player->GetPosition();
+			const auto friendsNow = RemotePlayers::Friends();
+			const auto StateOf = [&](std::uint32_t a_id) -> std::optional<Protocol::PlayerState> {
+				for (const auto& one : friendsNow) {
+					if (one.id == a_id) {
+						return one.state;
+					}
+				}
+				return std::nullopt;
+			};
 			for (auto& [id, f] : friends) {
 				const auto standIn = RemotePlayers::StandInOf(id);
-				const bool onGround = f.said != DownRules::Said::kUp;
-				switch (f.kneel.Frame(onGround, standIn ? standIn->GetFormID() : 0, a_now)) {
+				switch (const auto what = f.kneel.Frame(f.said, standIn ? standIn->GetFormID() : 0, BodyOf(standIn.get()), a_now)) {
 				case DownRules::Kneel::kStart:
 				case DownRules::Kneel::kStop:
 					{
-						const bool start = f.kneel.Kneeling();
-						const bool taken = standIn->NotifyAnimationGraph(RE::BSFixedString{ (start ? DownRules::KNEEL_START : DownRules::KNEEL_STOP).data() });
+						const bool start = what == DownRules::Kneel::kStart;
+						// As SetLifeState (+693200; SE +5EDEF0) does it: imperative, whatever the actor is doing.
+						const bool taken = EngineAction::Do(standIn.get(), start ? RE::DEFAULT_OBJECT::kActionBleedoutStart : RE::DEFAULT_OBJECT::kActionBleedoutStop,
+							RE::ActionInput::Priority::kImperative);
 						f.kneel.Took(taken);
 						++kneels;
 						kneelsTurnedAway += taken ? 0 : 1;
 						if (!taken) {
-							logs::info("Downed: player {}'s stand-in {:08X} turned {} away", id, standIn->GetFormID(), start ? DownRules::KNEEL_START : DownRules::KNEEL_STOP);
+							logs::info("Downed: player {}'s stand-in {:08X} turned the bleedout's {} away", id, standIn->GetFormID(), start ? "start" : "end");
 						}
 					}
 					break;
 				case DownRules::Kneel::kNothing:
 					break;
 				}
+				// From where they lie: their stand-in here, or their own newest state where we are (the stand-in may be taken
+				// away and placed again meanwhile, or stand off from where they are), the nearer of the two.
 				std::optional<float> distance;
+				std::optional<float> toStandIn;
+				std::optional<float> toState;
 				if (standIn) {
-					distance = a_player->GetPosition().GetDistance(standIn->GetPosition());
+					toStandIn = a_player->GetPosition().GetDistance(standIn->GetPosition());
+				}
+				if (const auto at = StateOf(id); at && (ourCell != 0 || ourWorld != 0) && at->cell == ourCell && at->worldspace == ourWorld) {
+					toState = std::hypot(at->x - ourAt.x, at->y - ourAt.y, at->z - ourAt.z);
+				}
+				if (toStandIn && toState) {
+					distance = std::min(*toStandIn, *toState);
+				} else {
+					distance = toStandIn ? toStandIn : toState;
 				}
 				const bool waits = f.said == DownRules::Said::kWaiting;
 				if (f.helper.Frame(waits, able, distance, a_now) && a_send) {
@@ -227,6 +313,12 @@ namespace Downed
 					++helpsSent;
 					logs::info("Downed: our player helps player {} up ({:.0f} u from them)", id, distance.value_or(-1.0f));
 					Show(Text::Format("down.helped_them", { { "player", NameOf(id) } }));
+				}
+				if (const auto off = f.helper.TakeEnded(); off != DownRules::Helper::Off::kNone) {
+					logs::info("Downed: our player's help of player {} stopped before it was sent ({}): {:.0f} u from its stand-in {:08X}, {:.0f} u from their state, "
+							   "down={} dead={} paused={} inWorld={}",
+						id, DownRules::Helper::OffName(off), toStandIn.value_or(-1.0f), standIn ? standIn->GetFormID() : 0, toState.value_or(-1.0f), a_ours.down ? 1 : 0,
+						a_ours.dead ? 1 : 0, a_ours.paused ? 1 : 0, LocalPlayer::InWorld() ? 1 : 0);
 				}
 				if (waits && f.helper.Helping() && !f.toldHelping) {
 					f.toldHelping = true;
@@ -347,18 +439,37 @@ namespace Downed
 		const auto now = Clock::now();
 		const auto& c = self.counts;
 		std::string out = std::format("phase={} said={} secondsLeft={} oursOn={} essential={} noRecovery={} lifeState={} downs={} helped={} helpsRefused={} gotUp={} upElsewise={} flagless={} standUps={} bledOut={}"
-									  " neverUp={} kills={} cameraFixes={} helpsIn={} helpsSent={} downsHeard={} kneels={} kneelsTurnedAway={}",
+									  " neverUp={} kills={} cameraFixes={} camerasStuck={} helpsIn={} helpsSent={} downsHeard={} kneels={} kneelsTurnedAway={}",
 			DownRules::PhaseName(self.Now()), DownRules::SaidName(self.Says()), self.SecondsLeft(now), oursOn ? 1 : 0,
 			player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential) ? 1 : 0, player && player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kNoBleedoutRecovery) ? 1 : 0, state ? std::to_underlying(state->GetLifeState()) : 0u,
-			c.downs, c.helped, c.helpsRefused, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, helpsIn, helpsSent, downsHeard, kneels,
+			c.downs, c.helped, c.helpsRefused, c.gotUp, c.upElsewise, c.flagless, c.standUps, c.bledOut, c.neverUp, c.kills, c.cameraFixes, c.camerasStuck, helpsIn, helpsSent, downsHeard, kneels,
 			kneelsTurnedAway);
 		// Our player's health now, and its most: a down read beside what took it (`damage ours`).
 		if (const auto values = player ? player->AsActorValueOwner() : nullptr) {
 			out += std::format(" health={:.1f} max={:.1f}", values->GetActorValue(RE::ActorValue::kHealth), player->GetActorValueMax(RE::ActorValue::kHealth));
 		}
+		// What lets our player move after a down (the rig's pad moved a helped player 0 u): the game's movement controls
+		// (ControlMap), its AI drive (a package of ours or a scene's), and the engine's own bleedout flag.
+		if (player) {
+			const auto map = RE::ControlMap::GetSingleton();
+			out += std::format(" movement={} fighting={} aiDriven={} bleeding={}", map ? (map->IsMovementControlsEnabled() ? 1 : 0) : -1,
+				map ? (map->IsFightingControlsEnabled() ? 1 : 0) : -1, player->GetPlayerFlags().aiControlledToPos || player->GetPlayerFlags().aiControlledPackage ? 1 : 0,
+				state && state->IsBleedingOut() ? 1 : 0);
+			std::uint32_t enabled = 0;
+			std::uint32_t stored = 0;
+			if (map) {
+				map->GetControlsState(enabled, stored);
+			}
+			out += std::format(" knock={} ragdoll={}", state ? std::to_underlying(state->GetKnockState()) : 0u, player->IsInRagdollState() ? 1 : 0);
+			out += std::format(" looking={} controls={:08X} stored={:08X} storedFixed={} controlsBack={}", map ? (map->IsLookingControlsEnabled() ? 1 : 0) : -1, enabled, stored, storedFixed,
+				controlsBack);
+		}
 		for (const auto& [id, f] : friends) {
-			out += std::format(" | friend player={} said={} secondsLeft={} kneeling={} approaches={} helpsSent={} kneelTurnedAway={}", id, DownRules::SaidName(f.said),
-				f.secondsLeft, f.kneel.Kneeling() ? 1 : 0, f.helper.approaches, f.helper.sent, f.kneel.turnedAway);
+			out += std::format(" | friend player={} said={} secondsLeft={} kneeling={} approaches={} helpsSent={} kneelTurnedAway={}"
+							   " endedFar={} endedNoStandIn={} endedUnable={} endedNotWaiting={}",
+				id, DownRules::SaidName(f.said), f.secondsLeft, f.kneel.Kneeling() ? 1 : 0, f.helper.approaches, f.helper.sent, f.kneel.turnedAway,
+				f.helper.EndedBy(DownRules::Helper::Off::kFar), f.helper.EndedBy(DownRules::Helper::Off::kNoStandIn), f.helper.EndedBy(DownRules::Helper::Off::kUnable),
+				f.helper.EndedBy(DownRules::Helper::Off::kNotWaiting));
 		}
 		return out;
 	}

@@ -94,8 +94,10 @@ namespace QuestRules
 	};
 	inline constexpr std::array OWN_QUESTS{
 		OwnQuest{ "MQ101", "the Helgen opening: each player plays it alone, and joins after it" },
+		OwnQuest{ "MQ101DragonAttack", "the dragon's attack on Helgen: the opening's, and its stages set MQ101's" },
 		OwnQuest{ "RelationshipMarriage", "marriage is a character's own" },
 		OwnQuest{ "BYOHRelationshipAdoption", "adoption is a character's own" },
+		OwnQuest{ "VC01", "the cure for vampirism is a character's own: shared, one player's cure would cure every vampire" },
 	};
 
 	[[nodiscard]] inline bool SameName(std::string_view a_a, std::string_view a_b)
@@ -172,13 +174,27 @@ namespace QuestRules
 		return nullptr;
 	}
 
-	// The row a stage is judged by here: its own, or, while its quest is not started here, its quest's start-up stage's.
-	[[nodiscard]] inline const StageRule* StageRowHere(std::span<const StageRule> a_rules, std::string_view a_editorId, std::uint16_t a_stage, bool a_started)
+	// Whether a row's effect cannot happen in this game now (StageRule::clear). a_stageOf: a quest's current stage here, by
+	// its editor ID. a_cell: the cell our player is in, 0 when not known (then not clear of any).
+	[[nodiscard]] inline bool ClearHere(const StageRule& a_row, const std::function<std::uint16_t(std::string_view)>& a_stageOf, std::uint32_t a_cell)
 	{
-		if (const auto row = StageRowOf(a_rules, a_editorId, a_stage)) {
+		if (!a_row.clear.quest.empty()) {
+			return a_stageOf && a_stageOf(a_row.clear.quest) >= a_row.clear.stage;
+		}
+		return a_row.clear.cell != 0 && a_cell != 0 && a_cell != a_row.clear.cell;
+	}
+
+	// The row a stage is judged by here: its own, or, while its quest is not started here, its quest's start-up stage's.
+	// a_clear: whether a row's effect cannot happen here now (ClearHere), so it is no row now; none given, every row counts.
+	[[nodiscard]] inline const StageRule* StageRowHere(std::span<const StageRule> a_rules, std::string_view a_editorId, std::uint16_t a_stage, bool a_started,
+		const std::function<bool(const StageRule&)>& a_clear = {})
+	{
+		const auto counts = [&](const StageRule* a_row) { return a_row && !(a_clear && a_clear(*a_row)); };
+		if (const auto row = StageRowOf(a_rules, a_editorId, a_stage); counts(row)) {
 			return row;
 		}
-		return a_started ? nullptr : StartUpRowOf(a_rules, a_editorId);
+		const auto startUp = a_started ? nullptr : StartUpRowOf(a_rules, a_editorId);
+		return counts(startUp) ? startUp : nullptr;
 	}
 
 	// ---- the audit: every quest of the base game, shared or not, with the reason ------------------------------------
@@ -721,6 +737,52 @@ namespace QuestRules
 		return Verdict::kMake;
 	}
 
+	// ---- what a dropped stage still owes ------------------------------------------------------------------------------
+
+	// Whether a verdict leaves a stage's fragment never run here though the session has it: dropped as it moves our player
+	// (kFarPast), or below the stage its quest is at here (kPassed: also a game that dropped it before this rule was).
+	[[nodiscard]] constexpr bool LeavesOwed(Verdict a_verdict)
+	{
+		return a_verdict == Verdict::kFarPast || a_verdict == Verdict::kPassed;
+	}
+
+	// What a stage owes when it is dropped (STAGE_OWED).
+	[[nodiscard]] inline std::vector<StageOwed> OwedOf(std::span<const StageOwed> a_owed, std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		std::vector<StageOwed> out;
+		std::ranges::copy_if(a_owed, std::back_inserter(out), [&](const StageOwed& a_o) { return a_o.stage == a_stage && CompareName(a_o.editorId, a_editorId) == 0; });
+		return out;
+	}
+
+	// What is done next about an owed word of power: taught first (that gives the shout), unlocked once the game reads it
+	// known; each asked once, nothing of what the player has.
+	enum class WordStep : std::uint8_t
+	{
+		kDone,
+		kTeach,
+		kUnlock,
+		kWait,
+	};
+
+	[[nodiscard]] constexpr WordStep NextWordStep(bool a_known, bool a_unlocked, bool a_teachAsked, bool a_unlockAsked)
+	{
+		if (!a_known) {
+			return a_teachAsked ? WordStep::kWait : WordStep::kTeach;
+		}
+		if (!a_unlocked) {
+			return a_unlockAsked ? WordStep::kWait : WordStep::kUnlock;
+		}
+		return WordStep::kDone;
+	}
+
+	// Whether an owed next quest is started here: one a session shares, that never ran here (runs, ended, or stopped part
+	// way: Here::Ran), that no run of the host's is about to start (Here::hold), and whose own start-up stage would not
+	// move our player (Here::rule).
+	[[nodiscard]] inline bool StartsOwed(const Here& a_here)
+	{
+		return a_here.exists && a_here.cls == Class::kShared && !a_here.Ran() && !a_here.hold && !a_here.rule;
+	}
+
 	// The most wants put aside for quests not started here (kParked); past it a new one is dropped (counted).
 	inline constexpr std::size_t MAX_PARKED = 8192;
 
@@ -1134,12 +1196,32 @@ namespace QuestRules
 				out.push_back({ a_quest.questId, Entry::kObjective, index, state, a_quest.current });
 			}
 		}
-		if (a_quest.completed) {
-			out.push_back({ a_quest.questId, Entry::kCompleted, 0, 0 });
-		} else if (a_quest.failed) {
+		// Failed before completed: the engine marks a failed quest both (SetFailed +3D03D0 sets 0x42), and never fails one
+		// completed, so the failed mark alone says which end it was.
+		if (a_quest.failed) {
 			out.push_back({ a_quest.questId, Entry::kFailed, 0, 0 });
+		} else if (a_quest.completed) {
+			out.push_back({ a_quest.questId, Entry::kCompleted, 0, 0 });
 		}
 		return out;
+	}
+
+	// How the session's word that a quest failed is made here.
+	enum class FailWay : std::uint8_t
+	{
+		kKept,   // it ended here already: its end stands
+		kTold,   // a friend failed it now: the engine's own SetFailed, with its "failed" notice
+		kQuiet,  // the session's past (a join, a load, a quest that waited for its start): the same marks, no notice, so a
+		         // game catching up is not told of every quest the session ever failed, one after another
+	};
+
+	// a_reporter 0 is the session's word sent again (Judge).
+	[[nodiscard]] constexpr FailWay HowToFail(bool a_completed, bool a_failed, std::uint32_t a_reporter)
+	{
+		if (a_completed || a_failed) {
+			return FailWay::kKept;
+		}
+		return a_reporter != 0 ? FailWay::kTold : FailWay::kQuiet;
 	}
 
 	// The entries of a snapshot, in the order a game behind makes them: quest by quest (by form ID), each one's stages

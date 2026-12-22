@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "game/StashRows.h"
 
 #include <algorithm>
 #include <chrono>
@@ -29,10 +30,15 @@
 // - a living actor's inventory (a follower's or a horse's pack, a stand-in), but for what a player picks from their
 //   pockets or slips into them: that is shared, and made in the other games while that person lives;
 // - a merchant's chest (any faction's vendor container), and anything moved while the barter menu is open or just shut;
+// - a container that keeps a player's own things for a while (IsStash): where a jail puts what it takes from them (each
+//   faction's crime data) and where a script puts all they carry (STASHES, from the scan). Each game's holds its own
+//   player's: shared, the first to get theirs back would take the others' out of every copy;
 // - keys, books (notes, journals, skill books and spell tomes: each player reads their own), quest items, and an
 //   instance with its own extras (tempered, enchanted or poisoned by a player, renamed, a soul gem a player filled): a
 //   move carries the item's base form only, so another game would get a plain copy;
-// - a runtime holder or item (FF: made by one game as it ran, a placed chest, a summoned body, a player's potion).
+// - a runtime holder or item (FF: made by one game as it ran, a placed chest, a summoned body, a player's potion), but
+//   for the body of a session spawn (an NPC a game made as it ran that NpcSync shares: its own, or its copy of a
+//   friend's): moves at it name the spawner (protocol 43), and each game makes them in its own actor of that spawn.
 // Weapons and armor that are plain base forms (all of Skyrim's loot, enchanted loot included: its enchantment is the
 // form's own) are shared like gold, food, ingredients, ammo, potions, soul gems, scrolls and torches.
 namespace LootRules
@@ -71,7 +77,9 @@ namespace LootRules
 		bool       dead = false;     // an actor that is dead here
 		bool       vendor = false;   // some faction's merchant container
 		bool       storage = false;  // the player's own (owned by the player or the player's faction, or in a cell they own)
+		bool       stash = false;    // keeps a player's own things for a while (IsStash)
 		bool       runtime = false;  // a runtime reference (FF)
+		bool       spawn = false;    // ... that is a session spawn's actor here (NpcSync: ours, or a copy of a friend's)
 	};
 
 	// What a game knows of the item of a move.
@@ -91,6 +99,7 @@ namespace LootRules
 		kRuntimeHolder,  // a runtime reference
 		kLiving,         // a living actor's inventory
 		kVendor,         // a merchant's chest
+		kStash,          // a container that keeps each player's own things for a while
 		kBarter,         // the barter menu open, or shut less than BARTER_GRACE ago
 		kNotItem,        // a form this class doesn't share
 		kRuntimeItem,    // a runtime form
@@ -114,6 +123,8 @@ namespace LootRules
 			return "living";
 		case Scope::kVendor:
 			return "vendor";
+		case Scope::kStash:
+			return "stash";
 		case Scope::kBarter:
 			return "barter";
 		case Scope::kNotItem:
@@ -132,6 +143,13 @@ namespace LootRules
 		return "?";
 	}
 
+	// Whether a container keeps a player's own things for a while: one of the scan's (STASHES), or one a faction's crime data
+	// names for what a jail takes (a_jails: the player's things and the stolen ones).
+	[[nodiscard]] bool IsStash(std::uint32_t a_ref, const auto& a_jails)
+	{
+		return a_ref != 0 && (std::ranges::find(STASHES, a_ref) != STASHES.end() || a_jails.contains(a_ref));
+	}
+
 	// How long after the barter menu shuts a move still counts as a trade (its last items land as it closes).
 	inline constexpr auto BARTER_GRACE = std::chrono::seconds(1);
 
@@ -141,8 +159,11 @@ namespace LootRules
 		if (a_holder.kind == HolderKind::kOther) {
 			return Scope::kNotHolder;
 		}
-		if (a_holder.runtime) {
+		if (a_holder.runtime && !a_holder.spawn) {
 			return Scope::kRuntimeHolder;
+		}
+		if (a_holder.stash) {
+			return Scope::kStash;
 		}
 		if (a_barter) {
 			return Scope::kBarter;
@@ -205,6 +226,9 @@ namespace LootRules
 	};
 	[[nodiscard]] constexpr Judged Judge(bool a_loaded, const Holder& a_holder, const Item& a_item, bool a_emptied, bool a_pocket = false)
 	{
+		if (a_holder.stash) {
+			return { Verdict::kSkip, Scope::kStash };  // known by its form: not kept waiting for its place to load
+		}
 		if (!a_loaded) {
 			return { Verdict::kWait, Scope::kShared };
 		}
@@ -694,4 +718,92 @@ namespace LootRules
 		const auto n = a_plainHere - static_cast<std::int64_t>(a_keep);
 		return n > 0 ? static_cast<std::uint32_t>((std::min<std::int64_t>)(n, Protocol::MAX_LOOT_COUNT)) : 0;
 	}
+	// A friend's spawn's body shown here by our copy of it, which NpcSync takes away and places again (around a save, a
+	// load): the moves at it, in order, so a copy placed again (a new reference, holding only its base's roll) is made
+	// to hold what they made, as its runner's body does. Each spawn's book knows the copy its moves were made on and
+	// how many; a new copy gets them all again. The session's moves are known by their number (a catch-up sends one
+	// again); our own go in as our player makes them (on the copy shown then), their echo is not noted.
+	class SpawnBook
+	{
+	public:
+		static constexpr std::size_t MAX_SPAWNS = 64;
+		static constexpr std::size_t MAX_MOVES = 256;  // of one spawn
+
+		using Key = std::pair<std::uint32_t, std::uint32_t>;  // the spawn's id in its spawner's game, the spawner
+
+		// A move at the spawn a_move names (holderId, spawner). a_madeOn: the copy it was made on here (0: not made
+		// yet: Sync gives it). False: not noted (seen already, or past the bounds: then made as before, once).
+		bool Add(const LootEntry& a_move, std::uint32_t a_madeOn)
+		{
+			const Key key{ a_move.holderId, a_move.spawner };
+			auto      it = books.find(key);
+			if (it == books.end()) {
+				if (books.size() >= MAX_SPAWNS) {
+					++overflow;
+					return false;
+				}
+				it = books.emplace(key, Book{}).first;
+			}
+			auto& book = it->second;
+			if (a_move.number != 0 && std::ranges::any_of(book.moves, [&](const LootEntry& a_one) { return a_one.number == a_move.number; })) {
+				return false;
+			}
+			if (book.moves.size() >= MAX_MOVES) {
+				++overflow;
+				return false;
+			}
+			book.moves.push_back(a_move);
+			if (a_madeOn != 0 && (a_madeOn == book.on || book.on == 0) && book.made + 1 == book.moves.size()) {
+				book.on = a_madeOn;
+				book.made = book.moves.size();
+			}
+			return true;
+		}
+
+		// The moves to make on a_copy, the copy of a_key shown now (0: none): all of them when it is a new one, else
+		// those not made on it yet. Counted as made once given.
+		std::vector<LootEntry> Sync(const Key& a_key, std::uint32_t a_copy)
+		{
+			const auto it = books.find(a_key);
+			if (it == books.end() || a_copy == 0) {
+				return {};
+			}
+			auto& book = it->second;
+			if (book.on != a_copy) {
+				if (book.on != 0) {
+					++placedAgain;
+				}
+				book.on = a_copy;
+				book.made = 0;
+			}
+			std::vector<LootEntry> out(book.moves.begin() + static_cast<std::ptrdiff_t>(book.made), book.moves.end());
+			book.made = book.moves.size();
+			return out;
+		}
+
+		[[nodiscard]] std::vector<Key> Keys() const
+		{
+			std::vector<Key> out;
+			out.reserve(books.size());
+			for (const auto& [key, book] : books) {
+				out.push_back(key);
+			}
+			return out;
+		}
+
+		void Clear() { books.clear(); }
+		[[nodiscard]] std::size_t Size() const { return books.size(); }
+
+		std::uint64_t overflow = 0;     // moves not noted for the bounds
+		std::uint64_t placedAgain = 0;  // copies placed again, given their spawn's moves again
+
+	private:
+		struct Book
+		{
+			std::vector<LootEntry> moves;
+			std::uint32_t          on = 0;    // the copy they were made on
+			std::size_t            made = 0;  // how many of them
+		};
+		std::map<Key, Book> books;
+	};
 }

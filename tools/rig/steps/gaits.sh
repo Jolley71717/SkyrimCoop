@@ -78,6 +78,9 @@ gait_sneaking() {
 	done
 	[ "$(field graphSneak "$(dc "$1" where)")" = "$2" ]
 }
+# gait_why <who>: what that game's `where` says of its player when a press did not take: its sneak, flags and menus (the
+# gate030n host's three presses in the pickpocket step said nothing more, where its gaits step's had taken)
+gait_why() { dc "$1" where | grep -o 'graphSneak=[^ ]*\|flags=[^ ]*\|menus=[^ ]*\|modal=[^ ]*' | tr '\n' ' '; }
 
 step_gaits() {
 	local mover watcher leg x y sneak place
@@ -94,7 +97,7 @@ step_gaits() {
 		watch "$watcher"
 		for leg in $GAITS; do
 			sneak=0; [[ $leg == *,sneak ]] && sneak=1
-			if ! gait_sneaking "$mover" $sneak; then rig_fault input "$mover ${leg%%,*}: sneaking is $sneak" "the left stick press did not take"; continue; fi
+			if ! gait_sneaking "$mover" $sneak; then rig_fault input "$mover ${leg%%,*}: sneaking is $sneak" "the left stick press did not take ($(gait_why "$mover"))"; continue; fi
 			gait_leg "$mover" "$watcher" "$leg"
 		done
 		gait_sneaking "$mover" 0 || rig_fault input "$mover: stands up again" "the left stick press did not take"

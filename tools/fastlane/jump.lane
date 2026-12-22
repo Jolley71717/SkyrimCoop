@@ -1,0 +1,91 @@
+# A friend jumping as it walks: its stand-in jumps by the engine (MoveActions::Jump) and falls and lands by its own
+# controller: its charState goes 0 (on the ground), 1 (jumping), 2 (in the air), 0, driver=engine in every reading of it,
+# and its graph comes out of the jump by itself soon after (inJumpState, the landing's own animation ends it).
+# A friend who falls 2000 units comes down the same way and is not hurt here, and one who runs off a ledge
+# falls and lands without a jump. About a minute and a half.
+#   tools\fastlane\fastlane.ps1 jump
+# Stand anywhere outdoors: the setup step goes to clear ground (cell Tamriel 10,0, as walk.lane's), the last to the ledge.
+# The bot starts 300 units east of the player and jumps every 3 s as it walks north.
+title a friend's jumps are the engine's own on its copy, from the take-off to the landing
+
+step setup
+need game
+dev 'standins move on' -- stand-ins walked by the engine (the default; set again in case a run left it off)
+# Clear ground, chosen from the game's data (land heights, and every placed object with collision): no solid thing within 300
+# units of any way below, nowhere steeper than 12 degrees. The lane goes there itself; each step looks again (need clear).
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60 -- loaded there
+dev 'console 000DC583.disable' -- two enemies who live near and would kill the player (once seen: the reload took it elsewhere)
+dev 'console 000DC584.disable'
+expect engine 000DC583 disabled == 1 5 -- the first is gone
+expect engine 000DC584 disabled == 1 5 -- the second too
+dev 'console player.setpos x 41984'
+dev 'console player.setpos y 512'
+dev 'console player.setpos z -4300'
+wait 2
+set X where 'pos=\((4198[0-9]),' -- the player is where the ways below begin
+set Y where 'pos=\([-0-9.]+,(5[01][0-9]),'
+set Z where 'pos=\([-0-9.]+,[-0-9.]+,(-43[0-9][0-9])\)'
+
+step jump
+need game
+set PATH 'ground 300,0 300,1500' 'path=([-0-9,;]+)' -- the way there over the land
+need clear 300,0 300,1500 -- nothing solid on the way
+bot jumper --path $PATH --jump-every 3 --seconds 20 -- walks north, jumping every 3 s
+wait until bot:jumper 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY driver == engine 3 -- walking, the engine moves it
+expect passes $COPY charState 0,1,2,0 8 driver=engine -- jumps, flies and lands by its controller, the engine moving it all the while
+expect engine $COPY inJumpState == 0 2 -- and its graph is out of the jump
+expect passes $COPY charState 0,1,2,0 8 driver=engine -- the next jump the same
+expect engine $COPY inJumpState == 0 2 -- and out of it
+expect passes $COPY inJumpState 0,1,0 8 driver=engine -- the third: its graph into a jump and out of it by itself
+expect exit bot:jumper 0 -- the bot ended well
+expect game has 'put on its path \(body;' -- the log says when one is put on its path (its first placement is)
+expect game none 'put on its path \((far|farUp|stall|aside);' -- never dragged back to its path
+need game
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
+# Every reading of a few jumps, judged by the Body spec's table (specs/tla/BodyTable.tla): never placed by us while its
+# controller moves it, each landing out of the graph's jump, no step the engine's controller does not make.
+step rules
+need game
+set PATH 'ground 300,0 300,1500' 'path=([-0-9,;]+)' -- the way there over the land
+need clear 300,0 300,1500 -- nothing solid on the way
+bot rules --path $PATH --jump-every 3 --seconds 18 -- walks north, jumping every 3 s
+wait until bot:rules 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY driver == engine 5 -- walking, the engine moves it
+expect rules $COPY body 10 -- through its jumps its body only does what the Body spec allows
+expect exit bot:rules 0 -- the bot ended well
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
+step fall
+need game
+set SPOT 'ground 300,0 300,10' 'path=([-0-9,]+);' -- a point on the land
+bot faller --at $SPOT --fall 2000 --seconds 12 -- comes in falling from 2000 units above it, off no jump
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect passes $COPY charState 2,0 8 driver=engine -- falls and lands by its controller
+expect engine $COPY inJumpState == 0 2 -- its graph out of the fall
+# Its health would say nothing: a stand-in is a ghost here, whose health the engine's fall damage leaves alone (+6797C0).
+expect engine $COPY criedAt == 0 -- never cried out in pain at the landing: what a fall does to a friend, their own game says
+expect exit bot:faller 0
+wait until game 'Players: player [0-9]+ left' 10
+
+# A real ledge, about 135 units high, on the plain south-west of Whiterun. The bot runs over it and never says it jumps.
+step ledge
+need game
+dev 'console cow Tamriel -4 -6'
+wait 5
+expect engine 14 3d == 1 60 -- loaded there
+bot ledge --run 1 --seconds 12 --path '-14509,-20850,-6226;-14509,-20645,-6240;-14509,-20600,-6390;-14509,-20200,-6400;-14509,-19700,-6425' -- runs north, off the ledge
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect passes $COPY charState 0,2,0 8 driver=engine -- off the ledge it falls and lands by its controller, with no jump (1)
+expect engine $COPY inJumpState == 0 1 -- its graph out of the fall by itself
+expect exit bot:ledge 0
+wait until game 'Players: player [0-9]+ left' 10

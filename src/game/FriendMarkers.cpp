@@ -47,6 +47,7 @@ namespace FriendMarkers
 			bool                label = false;
 			RE::NiPoint3        head;  // where the name is drawn over
 			std::string         tag;   // the name with their health when hurt
+			std::uint32_t       standIn = 0;  // its stand-in's handle, when loaded and shown (the engine's compass marker)
 		};
 
 		// What the menus draw, as Frame took it.
@@ -77,6 +78,76 @@ namespace FriendMarkers
 		AdvanceFn originalMap = nullptr;
 		bool      hudHooked = false;
 		bool      mapHooked = false;
+
+		// The engine's own compass marker of each friend whose stand-in is loaded here. The HUD's update gathers the
+		// compass's markers into one store each frame (+933180: the quest targets +93B0B0, the locations +93D1C0, the
+		// enemies), then calls each HUD object's Update; the Compass's (vtable slot 1, +9385B0) adds the player's own
+		// marker with the store's add (+93C540: the reference by its handle, a bearing, a size and a type, at most 48) and
+		// hands the store to the compass's Flash (SetCompassMarkers). Ours are added the same way, before it: the game's
+		// compass draws them as its own, whatever HUD is installed. The type is the compass's player-set marker's (the
+		// types the compass movie gave, +9388C0: Quest, QuestDoor, PlayerSet, Enemy, Locations, Undiscovered).
+		// SE (1.5.97): the Compass's Update (+882070) has the add and the hand-over in a function of their own (+8823F0),
+		// called first; the store's add is +885FE0 (the same arguments, at most 48), the store +2F4CA00, the types
+		// +2F4C950 in the same order (+8822A0).
+		using CompassUpdateFn = void (*)(RE::Compass*);
+		using AddMarkerFn = bool (*)(void* a_store, void* a_values, float* a_places, const std::uint32_t* a_handle, std::uint32_t a_type);
+		constexpr std::size_t COMPASS_UPDATE_SLOT = 1;
+		constexpr std::size_t PLAYER_SET_TYPE = 2;  // the third of the types
+
+		struct EngineDrawn
+		{
+			std::uint64_t frames = 0;
+			std::uint64_t added = 0;    // markers of friends added, all frames
+			std::uint64_t refused = 0;  // adds the store refused (full, or the reference gone)
+			std::string   ids;          // the friends added last frame
+			std::uint32_t targets = 0;  // the compass's markers last frame, all of them (its CompassTargetDataA / 4)
+		};
+
+		CompassUpdateFn         originalCompassUpdate = nullptr;
+		bool                    compassHooked = false;
+		EngineDrawn             engineDrawn;  // under lock
+		std::set<std::uint32_t> engineShown;  // under lock: the friends the engine's compass showed last frame
+
+		void CompassUpdate(RE::Compass* a_this)
+		{
+			std::vector<std::pair<std::uint32_t, std::uint32_t>> wanted;  // friend, stand-in handle
+			{
+				std::scoped_lock l{ lock };
+				if (snapshot.active) {
+					for (const auto& shown : snapshot.friends) {
+						if (shown.standIn != 0) {
+							wanted.emplace_back(shown.id, shown.standIn);
+						}
+					}
+				}
+			}
+			std::string             ids;
+			std::uint64_t           added = 0, refused = 0;
+			std::set<std::uint32_t> shownNow;
+			if (!wanted.empty()) {
+				static REL::Relocation<AddMarkerFn> addMarker{ REL::RelocationID(50851, 51728) };  // +93C540; SE +885FE0
+				const auto store = reinterpret_cast<void*>(REL::RelocationID(519611, 406154).address());  // +32567B0; SE +2F4CA00
+				const auto types = reinterpret_cast<const std::uint32_t*>(REL::RelocationID(519587, 406118).address());  // +32566A8; SE +2F4C950
+				for (const auto& [id, handle] : wanted) {
+					if (addMarker(store, store, nullptr, &handle, types[PLAYER_SET_TYPE])) {
+						++added;
+						shownNow.insert(id);
+						ids += std::format("{}{}", ids.empty() ? "" : ",", id);
+					} else {
+						++refused;
+					}
+				}
+			}
+			originalCompassUpdate(a_this);
+			const auto       targets = a_this->compassTargetData.IsArray() ? a_this->compassTargetData.GetArraySize() / 4 : 0;
+			std::scoped_lock l{ lock };
+			engineDrawn.frames += 1;
+			engineDrawn.added += added;
+			engineDrawn.refused += refused;
+			engineDrawn.ids = ids.empty() ? "-" : ids;
+			engineDrawn.targets = targets;
+			engineShown = std::move(shownNow);
+		}
 
 		// The map a worldspace is shown on: a walled city's own worldspace that uses its parent's map (Whiterun's, on
 		// Tamriel's) is its parent's, in the same coordinates. 0: none.
@@ -224,7 +295,7 @@ namespace FriendMarkers
 			return {};
 		}
 
-		void DrawCompass(RE::HUDMenu* a_hud, const Snapshot& a_snap, float a_half)
+		void DrawCompass(RE::HUDMenu* a_hud, const Snapshot& a_snap, float a_half, const std::set<std::uint32_t>& a_engine)
 		{
 			std::string how;
 			auto        clip = CompassClip(a_hud, how);
@@ -248,8 +319,12 @@ namespace FriendMarkers
 						}
 						const float rel = MarkerRules::Relative(spot->x - a_snap.at.x, spot->y - a_snap.at.y, yaw);
 						const auto  at = MarkerRules::CompassAt(rel, halfWidth, a_half);
-						DrawShape(*layer, shown.look, mid + at.x, y, COMPASS_SIZE, MarkerRules::Alpha(at.pinned, spot->inside));
-						drawn.spots += std::format(" player {} x={:.0f}{}{}", shown.id, at.x, at.pinned ? " pinned" : "", spot->inside ? " wayIn" : "");
+						// A friend the engine's compass shows (CompassUpdate) gets no second marker of ours.
+						const bool byEngine = a_engine.contains(shown.id);
+						if (!byEngine) {
+							DrawShape(*layer, shown.look, mid + at.x, y, COMPASS_SIZE, MarkerRules::Alpha(at.pinned, spot->inside));
+						}
+						drawn.spots += std::format(" player {} x={:.0f}{}{}{}", shown.id, at.x, at.pinned ? " pinned" : "", spot->inside ? " wayIn" : "", byEngine ? " engine" : "");
 					}
 				} else if (!bounds) {
 					drawn.how += " (no bounds)";
@@ -372,7 +447,12 @@ namespace FriendMarkers
 				}
 				return;
 			}
-			DrawCompass(hud, snap, half);
+			std::set<std::uint32_t> engine;
+			{
+				std::scoped_lock l{ lock };
+				engine = engineShown;
+			}
+			DrawCompass(hud, snap, half, engine);
 			DrawNames(hud, snap);
 		}
 
@@ -459,8 +539,13 @@ namespace FriendMarkers
 	{
 		hudHooked = VtableHook::Slot<AdvanceFn>(RE::VTABLE_HUDMenu[0].address(), ADVANCE_SLOT, &HudAdvance, originalHud, "Markers", "HUD menu's advance");
 		mapHooked = VtableHook::Slot<AdvanceFn>(RE::VTABLE_MapMenu[0].address(), ADVANCE_SLOT, &MapAdvance, originalMap, "Markers", "map menu's advance");
+		compassHooked = VtableHook::Slot<CompassUpdateFn>(RE::VTABLE_Compass[0].address(), COMPASS_UPDATE_SLOT, &CompassUpdate, originalCompassUpdate, "Markers",
+			"compass's update");
 		if (!hudHooked) {
 			logs::warn("Markers: friends are not on the compass and their names are not over their heads (the HUD menu is not hooked)");
+		}
+		if (!compassHooked) {
+			logs::warn("Markers: the game's compass shows no marker of a friend (its update is not hooked): only ours, drawn on it");
 		}
 		if (!mapHooked) {
 			logs::warn("Markers: friends are not on the maps (the map menu is not hooked)");
@@ -501,6 +586,7 @@ namespace FriendMarkers
 				}
 				const auto actor = f.standIn.get();
 				if (actor && actor->Is3DLoaded() && !actor->IsDisabled()) {
+					shown.standIn = f.standIn.native_handle();
 					const bool looked = aimed && aimed.get() == actor.get();
 					if (looked) {
 						lookedAt[f.id] = now;
@@ -530,6 +616,12 @@ namespace FriendMarkers
 		snapshot = {};
 	}
 
+	bool EngineShows(std::uint32_t a_player)
+	{
+		std::scoped_lock l{ lock };
+		return engineShown.contains(a_player);
+	}
+
 	std::string Command(std::string_view a_args)
 	{
 		if (a_args.starts_with("span")) {
@@ -552,6 +644,8 @@ namespace FriendMarkers
 		std::string out = std::format("hooks hud={} map={} friends={} here=(cell {:08X} map {:08X}) span={:.0f}", hudHooked ? 1 : 0, mapHooked ? 1 : 0,
 			snapshot.friends.size(), snapshot.here.cell, snapshot.here.mapWorld, compassHalf * 360.0f / MarkerRules::PI);
 		out += line("compass", compassDrawn);
+		out += std::format(" | engine hooked={} frames={} added={} refused={} friends={} targets={}", compassHooked ? 1 : 0, engineDrawn.frames, engineDrawn.added,
+			engineDrawn.refused, engineDrawn.ids.empty() ? "-" : engineDrawn.ids, engineDrawn.targets);
 		out += line("names", namesDrawn);
 		out += line("world", worldDrawn);
 		out += line("local", localDrawn);

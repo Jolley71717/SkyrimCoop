@@ -34,7 +34,7 @@ This is an alpha: these are in the released version, tested on two PCs with two 
 | Healing a friend with a spell | [#136](https://github.com/Jolley71717/SkyrimCoop/issues/136) |
 | Weather spells change everyone's sky | [#113](https://github.com/Jolley71717/SkyrimCoop/issues/113) |
 | Failed quests fail for everyone | [#96](https://github.com/Jolley71717/SkyrimCoop/issues/96) |
-| Skyrim 1.5.97 as well as 1.7.104 | see "Skyrim versions" below |
+| Skyrim 1.5.97 loads too, as an experiment | see "Skyrim versions" below |
 
 ## Next, in 0.3.1
 
@@ -88,9 +88,11 @@ This is an alpha: these are in the released version, tested on two PCs with two 
 
 | Version | Released (0.2.0) | Planned for 0.3.0 |
 |---|---|---|
-| 1.7.104, the current Steam version | tested | tested |
-| 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | loads with a warning, not tested | the same; tests are planned ([#152](https://github.com/Jolley71717/SkyrimCoop/issues/152)) |
-| 1.5.97, the last Special Edition version | no | yes |
+| 1.7.104, the current Steam version | tested | made and tested on this version |
+| 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | loads with a warning, not tested | experimental |
+| 1.5.97, the last Special Edition version | no | experimental |
 | Skyrim VR, the 2011 game, GOG and Microsoft Store | no | no |
+
+Experimental: the mod loads, but the whole mod has not been tested there, so expect more bugs. Testing those versions comes later ([#152](https://github.com/Jolley71717/SkyrimCoop/issues/152)).
 
 Your idea isn't here? [Propose it](https://github.com/Jolley71717/SkyrimCoop/issues/new?template=idea.yml).

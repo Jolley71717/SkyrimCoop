@@ -433,7 +433,8 @@ namespace FormTranslate
 				std::vector<Protocol::LootEntry> kept;
 				kept.reserve(msg->entries.size());
 				for (auto entry : msg->entries) {
-					if (a_ctx.Key(entry.holderId) && a_ctx.Key(entry.itemId)) {
+					// a spawn's body: its spawner's own id, never translated (as a spawn key's)
+					if ((entry.spawner != 0 || a_ctx.Key(entry.holderId)) && a_ctx.Key(entry.itemId)) {
 						kept.push_back(entry);
 					}
 				}
@@ -451,7 +452,9 @@ namespace FormTranslate
 				return;
 			}
 			for (auto& entry : msg->entries) {
-				a_ctx.Detail(entry.holderId);
+				if (entry.spawner == 0) {
+					a_ctx.Detail(entry.holderId);
+				}
 				a_ctx.Detail(entry.itemId);
 			}
 			if (a_ctx.changed) {
@@ -993,11 +996,11 @@ namespace FormTranslate
 			detail::Apply<Protocol::Allies>(a_packet, ctx, Protocol::DecodeAllies,
 				[&](Protocol::Allies& a_msg) { ctx.Entries(a_msg.npcs, [&](Protocol::NpcKey& a_npc) { return ctx.Npc(a_npc); }); });
 			break;
-		// What an NPC did to a player: one by an NPC the other side lacks, or of a magic item it lacks (a mod's spell), is left
+		// What an NPC did to a player, or the sender itself (no NPC to translate): one by an NPC the other side lacks, or of a magic item it lacks (a mod's spell), is left
 		// out; a source it lacks becomes none.
 		case MT::kPlayerHits:
 			detail::Apply<Protocol::PlayerHits>(a_packet, ctx, Protocol::DecodePlayerHits, [&](Protocol::PlayerHits& a_msg) {
-				ctx.Entries(a_msg.hits, [&](Protocol::PlayerHit& a_hit) { return ctx.Npc(a_hit.attacker) && ctx.Key(a_hit.item); });
+				ctx.Entries(a_msg.hits, [&](Protocol::PlayerHit& a_hit) { return (Protocol::FromSender(a_hit) || ctx.Npc(a_hit.attacker)) && ctx.Key(a_hit.item); });
 				for (auto& hit : a_msg.hits) {
 					ctx.Detail(hit.source);
 				}

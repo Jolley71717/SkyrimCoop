@@ -12,10 +12,12 @@
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
 #include "game/Gait.h"
+#include "game/EngineDelete.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
 #include "game/Gear.h"
 #include "game/LocalPlayer.h"
+#include "game/MoveActions.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
 #include "game/Knocks.h"
@@ -31,6 +33,7 @@
 #include "game/StandInPeace.h"
 #include "game/StandInRules.h"
 #include "game/StateBuffer.h"
+#include "game/ThroughSave.h"
 #include "game/VtableHook.h"
 #include "game/Water.h"
 
@@ -171,13 +174,13 @@ namespace RemotePlayers
 			std::uint64_t takenEvents = 0;
 			std::uint64_t refusedEvents = 0;
 			std::string   lastRefused;
-			// In water (under lock): the swim events its graph took and turned away, the changes it gave up on
-			// (Gait::SWIM_TRIES), and how often the water moved it off the height it is shown at (HoldDepth).
+			// In water (under lock): the engine's swim starts and stops SetSwimming made (Water::SwimPlaced), of those the
+			// actions not performed, and how often the engine's update moved it off the height it is shown at (OffDepth).
+			WaterRules::SwimTold swimTold;  // what its graph has taken of them
 			std::uint64_t swimTaken = 0;
 			std::uint64_t swimRefused = 0;
-			std::uint64_t swimGivenUp = 0;
 			std::uint64_t refloats = 0;
-			float         drift = 0.0f;  // the engine's last update's move off its height while swimming (HoldDepth's a_drift)
+			float         drift = 0.0f;  // the engine's last update's move off its height while swimming (OffDepth's a_drift)
 			Protocol::PlayerState lastDrawn;
 			bool          hasDrawn = false;
 			Stride            stride;  // main thread
@@ -186,7 +189,7 @@ namespace RemotePlayers
 			bool              heldByAnimation = false;  // its graph's bAnimationDriven as last read (under lock)
 			std::string       lastEvent;                // the last event its graph was sent, "-" before it if turned away (under lock)
 			std::optional<Clock::time_point> lastEventAt;
-			Gait::DriftWatch  sneakDrift, sprintDrift, airDrift;  // under lock
+			Gait::DriftWatch  sneakDrift, sprintDrift;  // under lock
 			Gait::Air         air;  // under lock: how it goes up and down while off the ground
 			std::optional<Clock::time_point> actedAt;  // when its last action was played (under lock; Gait::Doing::acting)
 
@@ -252,6 +255,12 @@ namespace RemotePlayers
 			bool                                faceGivenUp = false;
 			std::uint64_t                       faceRemakes = 0;
 			Clock::time_point                   faceRemakeAfter{};
+			// Its face tint (Face::Tint, the dark face's fix): the colour it is given, when it is next looked at (its 3D may
+			// be built again), the face materials given it and whether that was said.
+			std::uint32_t                       tintColor = 0;
+			Clock::time_point                   tintAt{};
+			std::uint64_t                       tintsSet = 0;
+			bool                                tintSaid = false;
 			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
 			StandInRules::EquipNudge equipNudge;  // an equip whose model load stays pending, finished the game's own way
 			// Frames (not asks) that told it again, as the game's own update would: one slow draw counts dozens (under lock).
@@ -426,6 +435,156 @@ namespace RemotePlayers
 		};
 		std::vector<Taken>      takenForSave;
 		std::vector<Taken>      namedByLoad;
+
+		// What stays in the world through the save under way, with the engine's temporary flag until the next frame
+		// (ThroughSave.h), and its counts: stand-ins kept so (all saves, and the last), those taken out all the same
+		// (seated, riding, out of a cell, the book full), and flags taken off after.
+		ThroughSave::Book throughSave;
+		std::uint64_t     keptThroughSaves = 0;
+		std::uint64_t     keptLastSave = 0;
+		std::uint64_t     notKeptForSave = 0;
+		std::uint64_t     flagsTakenOff = 0;
+		std::uint64_t     keptInRide = 0;  // graves still in a ride at a save, kept out of it all the same (Tend)
+		// Stand-ins in a cell that is not attached, their change record dropped each frame while it is (no temporary bit:
+		// ThroughSave::KeptOutWhileDetached), by id only, and their counts: new to a detached cell, attached again, gone.
+		ThroughSave::DetachedWatch detached;
+		std::uint64_t              detachedKept = 0;
+		std::uint64_t     detachedBack = 0;
+		std::uint64_t     detachedGone = 0;
+
+		// BGSSaveLoadGame::RemoveChanges(form id) (+617030, id 35584): the form's entry goes from both change maps, so the
+		// save's write (+618260) has nothing of it to write.
+		void RemoveChanges(RE::FormID a_id)
+		{
+			const auto changes = RE::BGSSaveLoadGame::GetSingleton();
+			if (!changes || a_id == 0) {
+				return;
+			}
+			using func_t = void(RE::BGSSaveLoadGame*, RE::FormID);
+			static REL::Relocation<func_t> func{ REL::RelocationID(34661, 35584) };  // +617030; SE +57BAD0
+			func(changes, a_id);
+		}
+
+		// A form of ours (a stand-in, the copy of its preset it stands on) kept out of the save under way while it stays in
+		// the world: the temporary bit first (from here on the engine adds no record for it, +616CE0), then the record it
+		// has goes. False when it is not kept so (the book full, or the bit is the engine's own). A reference is listed with
+		// its handle, and found again only through it (TakeFlagsOff).
+		bool KeepOutOfSave(RE::TESForm* a_form)
+		{
+			if (!a_form) {
+				return false;
+			}
+			if (throughSave.Has(a_form)) {
+				return true;
+			}
+			const auto ref = a_form->AsReference();
+			const auto flags = throughSave.Keep(a_form->GetFormID(), a_form, a_form->formFlags, ref ? ref->GetHandle().native_handle() : 0);
+			if (!flags) {
+				return false;
+			}
+			a_form->formFlags = *flags;
+			RemoveChanges(a_form->GetFormID());
+			return true;
+		}
+
+		// The temporary bit off every form kept through the last save that is still the same form. Once the save is written:
+		// at the next frame, the next save's start, a load. A reference is found through its handle, never its id: one the
+		// engine deleted meanwhile, with the bit, stays in the forms' map under its id, freed (ThroughSave.h,
+		// KeptOutWhileDetached: +64DAB0, +1E5D60, +1E6BD0). The handle is freed before the reference is (+64DAB0), and
+		// the NiPointer it gives holds the reference until its flags are written.
+		void TakeFlagsOff()
+		{
+			if (throughSave.Empty()) {
+				return;
+			}
+			const auto                                    kept = throughSave.Size();
+			std::vector<RE::NiPointer<RE::TESObjectREFR>> held;
+			held.reserve(kept);
+			const auto back = throughSave.TakeBack([&](const ThroughSave::Book::Entry& a_entry) -> const void* {
+				if (a_entry.handle == 0) {
+					return RE::TESForm::LookupByID(a_entry.id);  // a base form of ours (a preset's copy): no unload frees it
+				}
+				auto ref = RE::TESObjectREFR::LookupByHandle(a_entry.handle);
+				if (!ref || ref.get() != a_entry.form || ref->GetFormID() != a_entry.id) {
+					if (!ref && RE::TESForm::LookupByID(a_entry.id) == a_entry.form) {
+						// Deleted with the bit: its id still names its address in the forms' map (compared, never read).
+						logs::warn("Save: {:08X}, kept through the save, was deleted before the bit came off: its id is left in the forms' map", a_entry.id);
+					}
+					return nullptr;
+				}
+				held.push_back(ref);
+				return ref.get();
+			});
+			for (const auto& entry : back) {
+				// The same form as it was kept (TakeBack compared it; a reference held above): only its flags are written.
+				auto* const form = static_cast<RE::TESForm*>(const_cast<void*>(entry.form));
+				form->formFlags = ThroughSave::Without(form->formFlags);
+			}
+			flagsTakenOff += back.size();
+			if (back.size() != kept) {
+				logs::warn("Save: {} of the {} form(s) kept through the save are no longer there after it", kept - back.size(), kept);
+			}
+		}
+
+		// Of an actor reached through its handle this frame (held by the NiPointer the handle gave): a deleted reference's
+		// parent cell is not read.
+		ThroughSave::InCell InCellOf(RE::Actor* a_actor)
+		{
+			const bool there = a_actor && !a_actor->IsDeleted();
+			const auto cell = there ? a_actor->GetParentCell() : nullptr;
+			return { .there = there, .cell = cell != nullptr, .attached = cell && cell->IsAttached() };
+		}
+
+		// Each frame (after TakeFlagsOff): the change record of each of our stand-ins in a cell that is not attached is
+		// dropped, so the cell's unload keeps nothing of it (ThroughSave::KeptOutWhileDetached, finding F2 of the TLA+
+		// specs). No temporary bit, no pointer kept from one frame to the next: each actor is reached through its handle
+		// (ThroughSave.h tells of the crash the bit and an id lookup made). a_all: a load; the watch is let go of.
+		void KeepDetachedOut(bool a_all)
+		{
+			if (a_all) {
+				detached.Clear();
+				return;
+			}
+			std::vector<std::uint32_t> inDetached;
+			std::vector<std::uint32_t> there;
+			const auto look = [&](RE::Actor* a_actor) {
+				const auto where = InCellOf(a_actor);
+				if (!where.there) {
+					return;
+				}
+				const auto formId = a_actor->GetFormID();
+				there.push_back(formId);
+				if (!ThroughSave::KeptOutWhileDetached(where) || throughSave.Has(a_actor)) {
+					return;
+				}
+				RemoveChanges(formId);
+				if (!detached.Has(formId) && std::ranges::find(inDetached, formId) == inDetached.end()) {
+					++detachedKept;
+					logs::info("Players: stand-in {:08X} is in a detached cell {:08X}: its change record is dropped each frame until it is attached again ({} so far)",
+						formId, a_actor->GetParentCell()->GetFormID(), detachedKept);
+				}
+				inDetached.push_back(formId);
+			};
+			for (auto& [id, remote] : players) {
+				if (remote.standInId == 0) {
+					continue;
+				}
+				if (const auto actor = remote.standIn.get(); actor && actor->GetFormID() == remote.standInId) {
+					look(actor.get());
+				}
+			}
+			for (const auto& grave : graveyard) {
+				if (const auto actor = grave.actor.get(); actor && actor->GetFormID() == grave.id && !grave.deleted) {
+					look(actor.get());
+				}
+			}
+			const auto frame = detached.Look(inDetached, there);
+			detachedBack += frame.back;
+			detachedGone += frame.gone;
+			if (frame.gone != 0) {
+				logs::info("Players: {} stand-in(s) last seen in a detached cell are no longer there ({} so far)", frame.gone, detachedGone);
+			}
+		}
 		bool                    hooked = false;         // the Character update is ours: without it, no stand-in is placed
 		// Stand-ins taken away because their friend's status said travelling, statuses that said it past
 		// SpaceRules::TRAVEL_HIDES_FOR, stand-ins moved into the cell under them, and ones taken away with no 3D (main thread).
@@ -480,12 +639,6 @@ namespace RemotePlayers
 				it = names.emplace(std::string{ a_text }, RE::BSFixedString{ a_text }).first;
 			}
 			return it->second;
-		}
-
-		// The water's events, counted apart (dev `swim`).
-		bool IsSwimEvent(std::string_view a_event)
-		{
-			return a_event == Gait::SWIM_START || a_event == Gait::SWIM_STOP;
 		}
 
 		// Where the graph's events are sent from: the stand-in's own update (the hook, by default) or the tick (dev
@@ -684,21 +837,8 @@ namespace RemotePlayers
 			return out;
 		}
 
-		// A sprint's start and end as the game makes its own player's (+761490, through +7AE440): the default actions 0x41
-		// and 0x42, tried. The action picks the event the actor's graph takes as it is now, and sets the sprint's own variables.
-		bool SprintAction(RE::Actor* a_actor, bool a_start)
-		{
-			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
-			const auto action = objects ? objects->GetObject<RE::BGSAction>(a_start ? RE::DEFAULT_OBJECT::kActionSprintStart : RE::DEFAULT_OBJECT::kActionSprintStop) : nullptr;
-			const std::unique_ptr<RE::TESActionData> data{ action ? RE::TESActionData::Create() : nullptr };
-			if (!data) {
-				return false;
-			}
-			data->source.reset(a_actor);
-			data->action = action;
-			data->priority = RE::ActionInput::Priority::kTry;
-			return data->Process();
-		}
+		std::atomic<std::uint64_t> jumpsMade{ 0 };     // stand-ins' jumps the engine made (MoveActions::Jump; dev `standins`: jumps=)
+		std::atomic<std::uint64_t> jumpsRefused{ 0 };  // and those it did not make, each time asked (jumpsRefused=)
 
 		// ---- a friend's cast, the game's way (StandInRules::CastPlayOf, CastDoOf) ----
 		// A hand's cast is its magic caster's: the graph's cast events only follow it. The caster asked for a cast as the
@@ -710,7 +850,7 @@ namespace RemotePlayers
 		bool AskCast(RE::MagicCaster* a_caster, RE::MagicItem* a_spell)
 		{
 			using Fn = bool (*)(RE::MagicCaster*, RE::MagicItem*, RE::TESObjectREFR*, std::uint8_t);
-			static REL::Relocation<Fn> ask{ REL::RelocationID(0, 34401) };  // +5CA260
+			static REL::Relocation<Fn> ask{ REL::RelocationID(33623, 34401) };  // +5CA260; SE +54C300
 			return ask(a_caster, a_spell, nullptr, 0);
 		}
 
@@ -719,7 +859,7 @@ namespace RemotePlayers
 		bool AskDualCast(RE::Actor* a_actor)
 		{
 			using Fn = bool (*)(RE::Actor*, RE::TESObjectREFR*);
-			static REL::Relocation<Fn> ask{ REL::RelocationID(0, 38762) };  // +6D6930
+			static REL::Relocation<Fn> ask{ REL::RelocationID(37813, 38762) };  // +6D6930; SE +631F20
 			return ask(a_actor, nullptr);
 		}
 
@@ -728,7 +868,7 @@ namespace RemotePlayers
 		void StartCast(RE::MagicCaster* a_caster)
 		{
 			using Fn = void (*)(RE::MagicCaster*);
-			static REL::Relocation<Fn> start{ REL::RelocationID(0, 34445) };  // +5CDC00
+			static REL::Relocation<Fn> start{ REL::RelocationID(33665, 34445) };  // +5CDC00; SE +54FA30
 			start(a_caster);
 		}
 
@@ -806,7 +946,7 @@ namespace RemotePlayers
 		}
 
 		// Sends a step's events to a stand-in's graph and keeps the count of those taken and turned away. A start turned away
-		// is sent again next time, alone (Gait::Settle; a swim event only SWIM_TRIES times for one change).
+		// is sent again next time, alone (Gait::Settle).
 		void TellGraph(RE::Actor* a_actor, std::uint32_t a_player, const Gait::Step& a_step)
 		{
 			if (a_step.events.empty()) {
@@ -817,21 +957,35 @@ namespace RemotePlayers
 			std::string   refused;
 			std::uint64_t taken = 0;
 			std::uint64_t refusals = 0;
-			std::uint64_t swimTaken = 0;
-			std::uint64_t swimRefused = 0;
 			const Own own;
 			for (const auto event : a_step.events) {
-				const bool sprint = event == Gait::SPRINT_START || event == Gait::SPRINT_STOP;
-				const bool ok = (sprint && SprintAction(a_actor, event == Gait::SPRINT_START)) || a_actor->NotifyAnimationGraph(Name(event));
+				// placed each frame (dev: standins move off, or no hook) its controller makes no fall or landing: the graph is told
+				auto       teller = Gait::TellerOf(event);
+				const bool jumpy = teller == Gait::Teller::kJump || teller == Gait::Teller::kEngine;
+				if (jumpy && !ActorEngine::On()) {
+					teller = Gait::Teller::kGraph;
+				}
+				if (teller == Gait::Teller::kEngine) {
+					results.emplace_back(event, true);
+					continue;
+				}
+				if (teller == Gait::Teller::kJump) {
+					// Refused while the body is still up from the last one, or by the action's own conditions (a stagger, a swing):
+					// asked again as long as its friend goes up (Gait::Settle), and not after.
+					const bool jumped = MoveActions::Jump(a_actor);
+					jumped ? ++jumpsMade : ++jumpsRefused;
+					results.emplace_back(event, jumped);
+					continue;
+				}
+				const bool ok = teller == Gait::Teller::kSneak  ? MoveActions::Sneak(a_actor, event == Gait::SNEAK_START) :
+				                teller == Gait::Teller::kSprint ? MoveActions::Sprint(a_actor, event == Gait::SPRINT_START) :
+				                                                  a_actor->NotifyAnimationGraph(Name(event));  // engine-direct: only the jumps of a stand-in placed each frame (dev: standins move off), which +675110 can't carry
 				results.emplace_back(event, ok);
 				if (ok) {
 					++taken;
 				} else {
 					refused = event;
 					++refusals;
-				}
-				if (IsSwimEvent(event)) {
-					++(ok ? swimTaken : swimRefused);
 				}
 			}
 			const auto settled = Gait::Settle(a_step.shown, results);
@@ -854,16 +1008,6 @@ namespace RemotePlayers
 					a_step.events.size(), refused.empty() ? "" : "; turned away " + refused);
 			}
 			remote.takenEvents += taken;
-			remote.swimTaken += swimTaken;
-			remote.swimRefused += swimRefused;
-			if (swimTaken > 0 && remote.swimTaken == swimTaken) {
-				logs::info("Players: player {}'s stand-in {:08X}: its graph took its first swim event", a_player, remote.standInId);
-			}
-			if (settled.swimGivenUp) {
-				++remote.swimGivenUp;
-				logs::info("Players: player {}'s stand-in {:08X}: its graph turned {} away {} times in a row; left as it is until its friend next goes in or out of the water ({} so far)",
-					a_player, remote.standInId, settled.swimming ? Gait::SWIM_START : Gait::SWIM_STOP, Gait::SWIM_TRIES, remote.swimGivenUp);
-			}
 			remote.shown = settled;
 			remote.lastEvent = std::format("{}{}", results.back().second ? "" : "-", results.back().first);
 			remote.lastEventAt = Clock::now();
@@ -975,7 +1119,8 @@ namespace RemotePlayers
 
 		bool HookIdlePick()
 		{
-			return HookEntry<SpecialIdleFn>(REL::RelocationID(38290, 39256).address(), SPECIAL_IDLE_START, &SpecialIdleHook, originalSpecialIdle, "pick of a standing pose");
+			return HookEntry<SpecialIdleFn>(REL::RelocationID(38290, 39256).address(), SPECIAL_IDLE_START, &SpecialIdleHook, originalSpecialIdle,  // +6F0A20; SE +64B140
+				"pick of a standing pose");
 		}
 
 		// What else an NPC does of itself: one that talks or listens is given a gesture, one whose package begins or ends a path
@@ -988,7 +1133,9 @@ namespace RemotePlayers
 		// The pose's action also carries the idles asked for by name: +6F0A20 puts the idle in the data (+48, animObjIdle)
 		// before it is done, and the queued one keeps it (+71BDF0). Our kill moves are played so (Pairs: PlayIdle). Those go
 		// through here as they do in SpecialIdleHook, and so does the pose of one that sits or rides.
+		// SE (1.5.97): the same function is +63AF10 (37996; TESActionData::Process, +6E6120, is a jump to it), its own start.
 		constexpr std::array<std::uint8_t, 6> ACTION_START{ 0x40, 0x57, 0x48, 0x83, 0xEC, 0x30 };  // push rdi; sub rsp, 30h (Skyrim SE 1.7.104)
+		constexpr std::array<std::uint8_t, 6> ACTION_START_SE{ 0x48, 0x89, 0x5C, 0x24, 0x10, 0x56 };  // mov [rsp+10h], rbx; push rsi
 		using ActionFn = bool (*)(void*, RE::TESActionData*);
 		ActionFn originalAction = nullptr;
 
@@ -1034,7 +1181,8 @@ namespace RemotePlayers
 
 		bool HookActions()
 		{
-			return HookEntry<ActionFn>(REL::RelocationID(0, 38949).address(), ACTION_START, &ActionHook, originalAction, "doing of an action");
+			return HookEntry<ActionFn>(REL::RelocationID(37996, 38949).address(), REL::Module::IsSE() ? ACTION_START_SE : ACTION_START, &ActionHook,  // +6DFBC0; SE +63AF10
+				originalAction, "doing of an action");
 		}
 
 		// What else has hold of a stand-in than its walk (Gait::Doing). a_seated: in the saddle or held by furniture; its own sit
@@ -1045,7 +1193,7 @@ namespace RemotePlayers
 			return {
 				.seated = a_seated || (state && state->GetSitSleepState() != RE::SIT_SLEEP_STATE::kNormal),
 				.swimming = (a_state.flags & Protocol::kSwimming) != 0,
-				.inAir = (a_state.flags & Protocol::kJumping) != 0,
+				.inAir = (a_state.flags & Protocol::kJumping) != 0 || a_actor->IsInMidair(),
 				.acting = (a_actedAt && Clock::now() - *a_actedAt < Gait::ACTED) ||
 				          (state && (state->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone || state->IsStaggered() || state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal)),
 			};
@@ -1112,45 +1260,24 @@ namespace RemotePlayers
 		}
 
 		// Compares what a stand-in's graph does with what it was told, after it was told: its IsSneaking and IsSprinting. One
-		// that took the event and left the state since (or never came to it) is told again at the next update. One still in a
-		// jump (bInJumpState) whose friend is on the ground is told the jump's end.
+		// that took the event and left the state since (or never came to it) is told again at the next update.
 		// a_may: Gait::MayCorrect; while not, the counts start over.
 		void Compare(RE::Actor* a_actor, std::uint32_t a_player, bool a_may)
 		{
 			bool sneaks = false, sprints = false;
 			const bool hasSneak = a_actor->GetGraphVariableBool(Name("IsSneaking"), sneaks);
 			const bool hasSprint = a_actor->GetGraphVariableBool(Name("IsSprinting"), sprints);
-			bool jumps = false;
-			(void)a_actor->GetGraphVariableBool(Name("bInJumpState"), jumps);
-			bool land = false;
-			{
-				std::scoped_lock l{ lock };
-				const auto       player = players.find(a_player);
-				if (player == players.end() || player->second.standInId != a_actor->GetFormID()) {
-					return;
-				}
-				auto& remote = player->second;
-				if (!a_may || remote.shown.inAir) {
-					remote.sneakDrift = {};
-					remote.sprintDrift = {};
-					remote.airDrift = {};
-					return;
-				}
-				land = remote.airDrift.Check(false, jumps, Clock::now());
-			}
-			if (land) {
-				const bool taken = a_actor->NotifyAnimationGraph(Name("JumpLandEnd"));
-				if (const auto count = ++retold; count <= 20) {
-					logs::info("Players: player {}'s stand-in {:08X} is still in a jump on the ground: told JumpLandEnd ({}; {} so far)", a_player,
-						a_actor->GetFormID(), taken ? "taken" : "turned away", count);
-				}
-			}
 			std::scoped_lock l{ lock };
 			const auto       player = players.find(a_player);
 			if (player == players.end() || player->second.standInId != a_actor->GetFormID()) {
 				return;
 			}
-			auto&      remote = player->second;
+			auto& remote = player->second;
+			if (!a_may) {
+				remote.sneakDrift = {};
+				remote.sprintDrift = {};
+				return;
+			}
 			const auto now = Clock::now();
 			const auto check = [&](bool a_has, Gait::DriftWatch& a_watch, bool& a_told, bool a_reads, std::string_view a_what) {
 				if (!a_has || !a_watch.Check(a_told, a_reads, now)) {
@@ -1272,7 +1399,7 @@ namespace RemotePlayers
 
 		// Whether an effect may take hold on a_this (PeaceRules::JudgeMagic): a stand-in's on anyone else is refused (its
 		// friend's game deals it), and so is anyone's on a stand-in (a spell, a shout, a trap's, a hazard's, our player's
-		// heal: its friend is not here, and their own game gives them what lands on them); a stand-in's own on itself, of
+		// heal: its friend is not here; what is meant for them goes to their game, PlayerHits); a stand-in's own on itself, of
 		// a kind MagicKept keeps, holds. Counted on its stand-in. On whatever thread the game adds effects; the lock is
 		// taken only when one of the two is a stand-in or on its way out (watchedIds, read with no lock).
 		bool LetMagic(RE::MagicTarget* a_this, const RE::MagicTarget::AddTargetData& a_data)
@@ -1315,9 +1442,9 @@ namespace RemotePlayers
 			} else if (caster && target && Effects::Forwards(caster, target, a_data, archetype)) {
 				return false;
 			}
-			// One pipe for what NPCs do to players (PlayerHitRules): a copy's target-actor effect on our player is its runner's to
-			// send, and an NPC of ours's on a friend's stand-in is sent to that friend's game (it is refused here below, as every
-			// effect on a stand-in is).
+			// One pipe for a target-actor effect on a player (PlayerHitRules): a copy's or a stand-in's on our player is its own
+			// game's to send, and an NPC of ours's, or our player's own that helps (Healing Hands), on a friend's stand-in is sent
+			// to that friend's game (it is refused here below, as every effect on a stand-in is).
 			if (caster && target && !onItself) {
 				if (target->IsPlayerRef() && PlayerHits::RefusesFromCopy(caster, a_data)) {
 					return false;
@@ -1589,6 +1716,7 @@ namespace RemotePlayers
 			std::optional<StateBuffer::Sampled> sample;
 			EngineDrive::Vec                    velocity;  // its path's
 			ActorEngine::Body                   body;
+			WaterRules::SwimTold                swimTold;
 			Gait::Step                          step;
 			bool                                ours = false;
 			std::uint32_t                       playerId = 0;
@@ -1616,8 +1744,12 @@ namespace RemotePlayers
 							const auto way = remote.buffer.PathVelocity(Clock::now());
 							velocity = { way[0], way[1], way[2] };
 							body = remote.body;
-							remote.air.See((sample->state.flags & Protocol::kJumping) != 0, velocity.z);
-							step = Gait::Next(remote.shown, sample->state, sample->held, remote.air, SwimsAsMode(a_this));
+							swimTold = remote.swimTold;
+							// How fast it goes up from here on, not up to here: its jump starts as its friend's does on the path it is
+							// drawn along, not once they are off the ground (the states ahead are here already: Delay).
+							remote.air.See((sample->state.flags & Protocol::kJumping) != 0,
+								(std::max)(velocity.z, remote.buffer.PathVelocity(Clock::now() + StateBuffer::PATH_SPAN)[2]));
+							step = Gait::Next(remote.shown, sample->state, sample->held, remote.air);
 							if (seated) {
 								step.events.clear();
 							} else if (eventsHere) {
@@ -1660,18 +1792,21 @@ namespace RemotePlayers
 			Gait::Doing doing;
 			if (sample) {
 				const auto& to = sample->state;
+				ActorEngine::NoteHeight(a_this, 0);
 				doing = DoingOf(a_this, to, seated, actedAt);
-				// On the ground the engine's own movement step may carry it there (ActorEngine.h). In the air or in water it is
-				// placed, as it is whenever the engine can't: its character controller would keep it on the ground. Seated, the
-				// engine's furniture or saddle has it: neither.
+				// On its feet and in the air the engine's own movement step carries it there (ActorEngine.h). In water it is
+				// placed, as it is whenever the engine can't. Seated, the engine's furniture or saddle has it: neither.
 				const bool walks = Gait::EngineWalks(doing);
 				if (!walks) {
 					ActorEngine::Release(a_this, body);
 				}
-				if (!seated && (!walks || !ActorEngine::Move(a_this, { { to.x, to.y, to.z }, velocity, to.heading }, to.cell ? to.cell : to.worldspace, body))) {
+				const auto height = (to.flags & Protocol::kJumping) == 0 ? EngineDrive::Height::kGround : sample->held ? EngineDrive::Height::kHeld : EngineDrive::Height::kAir;
+				if (!seated && (!walks || !ActorEngine::Move(a_this, { { to.x, to.y, to.z }, velocity, to.heading, height }, to.cell ? to.cell : to.worldspace, body))) {
 					a_this->SetPosition({ to.x, to.y, to.z }, true);
+					ActorEngine::NotePlaced(a_this);
 					a_this->SetHeading(to.heading);
 				}
+				ActorEngine::NoteHeight(a_this, 1);
 				{
 					std::scoped_lock l{ lock };
 					if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
@@ -1697,14 +1832,37 @@ namespace RemotePlayers
 			if (Furniture::Assisted(a_this) || Pairs::Held(a_this) || Knocks::Held(a_this)) {
 				originalUpdate(a_this, a_delta);
 			} else {
+				// Its swim as the engine's own update would make it (that update does not run for it): by the water here.
+				if (sample && !seated && SwimsAsMode(a_this)) {
+					const auto swam = Water::SwimPlaced(a_this, (sample->state.flags & Protocol::kSwimming) != 0, swimTold);
+					{
+						std::scoped_lock l{ lock };
+						if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
+							auto& remote = player->second;
+							remote.swimTold = swimTold;
+							remote.swimTaken += swam.started || swam.stopped ? 1 : 0;
+							remote.swimRefused += swam.refused ? 1 : 0;
+							if ((swam.started || swam.stopped) && (remote.swimTaken <= 4 || remote.swimTaken % 50 == 0)) {
+								logs::info("Players: player {}'s stand-in {:08X} {} swimming (the engine's swim {} {}; {} so far)", playerId, remote.standInId,
+									swam.started ? "starts" : "stops", swam.started ? "start" : "stop", swam.refused ? "refused" : "performed", remote.swimTaken);
+							} else if (swam.again && (!swam.refused || remote.swimRefused <= 4)) {
+								logs::info("Players: player {}'s stand-in {:08X}'s swim {} asked again: {}", playerId, remote.standInId, swimTold.Shown() == swam.refused ? "stop" : "start",
+									swam.refused ? "refused" : "performed");
+							}
+						}
+					}
+				}
 				a_this->UpdateNoAI(a_delta);
+			}
+			if (sample) {
+				ActorEngine::NoteHeight(a_this, 2);
 			}
 			// Weapons and spells pass through it, after whatever its update did (StandInPeace.h).
 			StandInPeace::AfterUpdate(a_this);
-			// In water, at its friend's depth: the water's pull to the surface does not lift it (Gait::Refloat).
+			// In water: whether the engine kept it at its friend's depth (Gait::Refloat; counted, not put back).
 			if (sample) {
 				float      drift = 0.0f;
-				const bool held = HoldDepth(a_this, sample->state, &drift);
+				const bool held = OffDepth(a_this, sample->state, &drift);
 				if ((sample->state.flags & Protocol::kSwimming) != 0) {
 					std::scoped_lock l{ lock };
 					if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
@@ -1879,6 +2037,23 @@ namespace RemotePlayers
 			CountWatched();
 		}
 
+		// An actor's disable, run now. Actor::Disable (+6754E0, the vtable's 0x89) only queues a task (+6693D0, kind 0x50)
+		// that the main thread runs at ProcessLists' next drain (+667270 -> +669920) as the reference's own disable,
+		// +2F2D70. SKSE runs its tasks, our tick among them, right after that drain in the same hook (skse64 1.7.104
+		// +198F0 calls +667270 first), so a queued disable waits a whole frame, and any load begun meanwhile (a coc, a
+		// door, a fast travel, a quest's MoveTo of the player) unloads its cell first: the actor goes (id 0) and the task
+		// then made a movement controller of none and read through it (+6A5360 -> +6B6F30 -> +794D20, the crash at
+		// +7964D0; the gate of 2026-12-20, and the full-8 run of 2026-12-18). Run here, it is what the drain would run, on
+		// the thread and at the point of the frame it would run it (and what +66BFC0 itself does when tasks are not queued).
+		void DisableNow(RE::Actor* a_actor)
+		{
+			using disable_t = void(RE::TESObjectREFR*);
+			static REL::Relocation<disable_t> disable{ REL::RelocationID(19374, 19801) };  // +2F2D70; SE +2986B0
+			if (a_actor && !a_actor->IsPlayerRef()) {
+				disable(a_actor);
+			}
+		}
+
 		// The graveyard's step for this tick: each stand-in on its way out is disabled, deleted or let go of, as
 		// Retire::Next says. a_save: before a save; every one still there is named in the co-save.
 		void Tend(bool a_save)
@@ -1908,7 +2083,18 @@ namespace RemotePlayers
 				if (!a_grave.rideFree && !a_grave.disabledAt) {
 					if (!Riding::Release(actor.get(), a_grave.leave)) {
 						if (a_save) {
-							logs::info("Players: {:08X} is still in a ride with our player: left as it is for this save (the co-save names it)", a_grave.id);
+							// Still in a ride: kept out of the save first, as any grave is below (the engine's AddChange
+							// +616CE0 adds no record for a form with the temporary bit, RemoveChanges +617030 drops the one
+							// it has). Returning before that wrote it on the run-time copy of its preset, a base no load
+							// has (the TLA+ spec SavePath, finding F1).
+							const auto base = actor->GetObjectReference();
+							const bool kept = KeepOutOfSave(actor.get()) && (!Face::PresetOf(base) || KeepOutOfSave(base));
+							if (!kept) {
+								PutPresetBack(actor.get());
+							}
+							++keptInRide;
+							logs::info("Players: {:08X} is still in a ride with our player: left as it is for this save, {} (the co-save names it; {} so far)", a_grave.id,
+								kept ? "kept out of it" : "on its preset", keptInRide);
 						}
 						return false;
 					}
@@ -1941,15 +2127,26 @@ namespace RemotePlayers
 				}
 				switch (Retire::Next(facts)) {
 				case Retire::Step::kDisable:
-					actor->Disable();
+					DisableNow(actor.get());
 					a_grave.disabledAt = now;
 					a_grave.disabledTick = tick;
 					logs::info("Players: stand-in {:08X} disabled{}; deleted once the game has taken it out", a_grave.id, a_save ? " before the save" : "");
 					break;
 				case Retire::Step::kDelete:
-					PutPresetBack(actor.get());
-					a_grave.copy = nullptr;  // its 3D is gone: the copy may hold another face now
-					actor->SetDelete(true);
+					{
+						if (!EngineDelete::MayNow(actor.get(), a_save)) {
+							break;  // kept out of this save below, as any other is; deleted at a later tick
+						}
+						PutPresetBack(actor.get());
+						a_grave.copy = nullptr;  // its 3D is gone: the copy may hold another face now
+						if (EngineDelete::Delete(actor.get(), EngineDelete::Kind::kActor, a_save) == EngineDelete::Done::kCollected) {
+							// Its id may be the next placed one's: the books let go of it now, not when the actor is found gone.
+							logs::info("Players: stand-in {:08X} marked for deletion and given to the game to free, {} ms and {} ticks after it was disabled", a_grave.id,
+								std::chrono::duration_cast<std::chrono::milliseconds>(*facts.sinceDisabled).count(), facts.ticksSinceDisabled);
+							LetGo(a_grave);
+							return true;
+						}
+					}
 					a_grave.deleted = true;
 					logs::info("Players: stand-in {:08X} marked for deletion, {} ms and {} ticks after it was disabled", a_grave.id,
 						std::chrono::duration_cast<std::chrono::milliseconds>(*facts.sinceDisabled).count(), facts.ticksSinceDisabled);
@@ -1960,9 +2157,18 @@ namespace RemotePlayers
 						logs::warn("Players: stand-in {:08X} was disabled {} s ago and still has its 3D; left disabled, not deleted", a_grave.id,
 							std::chrono::duration_cast<std::chrono::seconds>(*facts.sinceDisabled).count());
 					} else if (a_save && !a_grave.disabledAt) {
-						logs::info("Players: stand-in {:08X} is still loading its 3D: left as it is for this save (the co-save names it)", a_grave.id);
+						logs::info("Players: stand-in {:08X} is still loading its 3D: kept out of this save, deleted after it (the co-save names it too)", a_grave.id);
 					}
 					break;
+				}
+				if (a_save && !a_grave.deleted) {
+					// On its way out, it is kept out of the save as one that stays is (ThroughSave.h): the save holds nothing
+					// of it, whatever step it is at, even one still loading its 3D, and it goes on its way out after the
+					// save. Its base is left as it is (a copy's head may still be built from it on a job thread).
+					const auto base = actor->GetObjectReference();
+					if (KeepOutOfSave(actor.get()) && (!Face::PresetOf(base) || KeepOutOfSave(base))) {
+						return false;
+					}
 				}
 				if (a_save) {
 					// The save holds it on its preset, whatever step it is at. One still loading its 3D (never disabled)
@@ -2056,16 +2262,20 @@ namespace RemotePlayers
 			return std::hypot(a_a.x - a_b.x, a_a.y - a_b.y, a_a.z - a_b.z);
 		}
 
-		// What makes a stand-in deal nothing and never fall: its weapons' damage nothing (kAttackDamageMult; its spells'
-		// effects are refused by the magic target hooks), essential, its health, magicka and stamina kept full (KeepFull:
-		// its friend's game is the one that is hurt, tires and runs out of magicka; a stand-in that did would stop
+		// What makes a stand-in deal nothing: its weapons' damage nothing (kAttackDamageMult; its spells' effects are refused
+		// by the magic target hooks). What keeps it up is KeepFull and the health damage hook: its health, magicka and stamina
+		// kept full (its friend's game is the one that is hurt, tires and runs out of magicka; a stand-in that did would stop
 		// casting or power attacking while its friend goes on).
+		// Not an essential flag on the actor: the engine works that one out again from its base and its quest alias each
+		// process update and at the start of a kill (+673F30; SE +5D0E30), so one set here is gone before anything asks. Only
+		// its base's flag would hold, on a game form others share, and all it could change is a kill that takes no health into
+		// a bleedout: either way it fell here, and another is placed (StandInRules::FallOf). The console's kill was seen to do
+		// nothing to a stand-in.
 		void Neutralise(RE::Actor* a_actor)
 		{
 			if (const auto values = a_actor->AsActorValueOwner()) {
 				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 0.0f);
 			}
-			a_actor->GetActorRuntimeData().boolFlags.set(RE::Actor::BOOL_FLAGS::kEssential);
 		}
 
 		void KeepFull(RE::Actor* a_actor)
@@ -2082,12 +2292,20 @@ namespace RemotePlayers
 		}
 
 		// Talking, pickpocketing, trading, follower commands and looting its body (a dead actor's container menu is an
-		// activation too): all blocked, the prompt hidden where the game knows that flag.
+		// activation too): all blocked. And no "Talk" prompt over it. The blocks stop the activation (ActivateRef +2F11B0,
+		// AE 19796, turns one away on kBlockActivate), but the crosshair's prompt (+757A70, AE 40621) reads none of these
+		// flags: it shows what the base's GetActivateText gives, and TESNPC's (+3C1000, AE 24716) gives "Talk" whenever the
+		// actor can talk to the player (+686770, AE 37469: its ExtraCanTalkToPlayer, else its race's allow-PC-dialogue
+		// flag, which every playable race has). So that is turned off on the stand-in itself, as Papyrus' AllowPCDialogue
+		// does (the engine's setter +1701C0, AE 11981; SE 11841; CommonLib's Actor::AllowPCDialogue writes the same extra): with
+		// it off and our player not sneaking, the game gives no prompt at all. Sneaking still shows "Pickpocket" (the
+		// race's flag, unless a teammate), which does nothing: the activation is blocked.
 		void BlockActivation(RE::Actor* a_actor)
 		{
 			a_actor->extraList.SetExtraFlags(static_cast<RE::ExtraFlags::Flag>(
 				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivate) | std::to_underlying(RE::ExtraFlags::Flag::kBlockPlayerActivate) |
 				std::to_underlying(RE::ExtraFlags::Flag::kBlockActivateText)), true);
+			a_actor->AllowPCDialogue(false);
 		}
 
 		// Whether a stand-in fell here (StandInRules::FallOf): its life state, and the engine's own word on its death.
@@ -2157,6 +2375,7 @@ namespace RemotePlayers
 			}
 			lost.Forget(actor->GetFormID());
 			actor->SetPosition({ a_at.x, a_at.y, a_at.z }, true);
+			ActorEngine::NotePlaced(actor);
 			actor->SetHeading(a_at.heading);
 			// Nothing a player does to a stand-in reaches the preset NPC under it: talking, pickpocketing, trading,
 			// follower commands and any other activation are all one activation, blocked here (BlockActivation). It is
@@ -2197,6 +2416,30 @@ namespace RemotePlayers
 				base->GetFormID(), preset->GetFormID(), FaceRules::FitName(fit), a_at.x, a_at.y, a_at.z, a_at.cell ? a_at.cell : a_at.worldspace);
 		}
 
+		// A stand-in's face tint, once its head is built and every TINT_EVERY after (its 3D may be built again): the
+		// friend's skin tone on a copy that shows their face, the neutral grey on its preset's own face (FaceRules::
+		// FaceTintColor). The engine gives a head built at run time no tint of its own (the dark face).
+		constexpr auto TINT_EVERY = 1s;
+		void TintStep(std::uint32_t a_id, Remote& a_remote, RE::Actor* a_actor, Clock::time_point a_now)
+		{
+			if (a_now < a_remote.tintAt || !a_actor->Is3DLoaded() || !Face::HasHead(a_actor)) {
+				return;
+			}
+			a_remote.tintAt = a_now + TINT_EVERY;
+			const bool onCopy = a_remote.copy && a_remote.face && a_actor->GetActorBase() == a_remote.copy;
+			a_remote.tintColor = onCopy ? FaceRules::FaceTintColor(*a_remote.face) : FaceRules::TINT_GREY;
+			const auto tinted = Face::Tint(a_actor, a_remote.tintColor);
+			a_remote.tintsSet += tinted.set;
+			if (tinted.set > 0) {
+				logs::info("Face: player {}'s stand-in {:08X} given its face tint {:08X} ({}; {} of {} face material(s), which had {})", a_id, a_remote.standInId, a_remote.tintColor,
+					onCopy ? "their skin tone" : "the neutral grey", tinted.set, tinted.materials, tinted.was);
+				a_remote.tintSaid = true;
+			} else if (!tinted.made && !a_remote.tintSaid) {
+				logs::warn("Face: no face tint texture of colour {:08X} for player {}'s stand-in {:08X}; its face is drawn as the engine left it", a_remote.tintColor, a_id, a_remote.standInId);
+				a_remote.tintSaid = true;
+			}
+		}
+
 		// A placed stand-in's face: placed again (no sooner than FACE_REMAKE_COOL after the last time) when the face it
 		// should show is not the one it was placed for (a face came, changed, or was given up), and its head watched while
 		// it stands on a copy (FaceRules::Watch): built again once, then its friend's face given up for the session when
@@ -2212,6 +2455,7 @@ namespace RemotePlayers
 				TakeAway(a_id, a_remote, "their face changed");
 				return true;
 			}
+			TintStep(a_id, a_remote, a_actor, a_now);
 			if (!a_remote.copy) {
 				return false;
 			}
@@ -2731,7 +2975,7 @@ namespace RemotePlayers
 				std::vector<NpcRules::Event> actions;
 				{
 					std::scoped_lock l{ lock };
-					step = Gait::Next(remote.shown, sample->state, sample->held, remote.air, SwimsAsMode(actor.get()));
+					step = Gait::Next(remote.shown, sample->state, sample->held, remote.air);
 					if (Riding::Seated(actor.get()) || Riding::Boarding(actor.get()) || Furniture::Held(actor.get()) || Pairs::Held(actor.get()) || Knocks::Held(actor.get())) {
 						step.events.clear();  // in the saddle (Riding.h) or furniture (Furniture.h): its walk is told again once it is out
 					} else {
@@ -2775,11 +3019,25 @@ namespace RemotePlayers
 
 	void TendGraveyard()
 	{
+		TakeFlagsOff();  // the save is written by the next frame: what stayed through it loses the temporary flag first
+		KeepDetachedOut(false);
+		EngineDelete::Tick();
 		Tend(false);
+	}
+
+	bool DisableQueued()
+	{
+		return std::ranges::any_of(graveyard, [](const Grave& a_grave) {
+			const auto actor = a_grave.actor.get();
+			return !a_grave.deleted && actor && actor->GetFormID() == a_grave.id &&
+			       Retire::DisableQueued({ .has3D = actor->Is3DLoaded(), .sinceDisabled = a_grave.disabledAt ? std::optional{ Clock::now() - *a_grave.disabledAt } : std::nullopt });
+		});
 	}
 
 	void ForgetStandIns()
 	{
+		TakeFlagsOff();  // before anything is handed to the load: no form of ours keeps the temporary flag into it
+		KeepDetachedOut(true);
 		drive.Clear();
 		ActorEngine::Clear();
 		Face::ForgetCopies();  // a load may free the copies made before it: new ones are made
@@ -2800,6 +3058,7 @@ namespace RemotePlayers
 		// Those on their way out go with the world too: the load lets go of every reference this game placed.
 		retiring.clear();
 		graveyard.clear();
+		EngineDelete::Forget();
 		{
 			std::scoped_lock h{ heardLock };
 			heardBy.clear();
@@ -2811,21 +3070,52 @@ namespace RemotePlayers
 	void BeforeSave()
 	{
 		takenForSave.clear();
+		TakeFlagsOff();  // a flag an earlier save left (no frame ran since) comes off first
+		keptLastSave = 0;
 		std::size_t taken = 0;
+		std::size_t kept = 0;
 		for (auto& [id, remote] : players) {
-			if (remote.standInId != 0) {
-				TakeAway(id, remote, "a save is written");
-				++taken;
+			if (remote.standInId == 0) {
+				continue;
 			}
+			// One standing in a cell stays where it is, drawn, kept out of the save all the same (ThroughSave.h): taken out
+			// and placed anew, the friend vanished at every save. One still loading its 3D stays too and finishes after.
+			const auto       actor = remote.standIn.get();
+			const bool       there = actor && actor->GetFormID() == remote.standInId && !actor->IsDeleted();
+			const ThroughSave::StandIn facts{
+				.there = there,
+				.disabled = there && actor->IsDisabled(),
+				.anchored = there && actor->GetParentCell() != nullptr,
+				.seated = there && Furniture::Held(actor.get()),
+				.riding = there && (Riding::Seated(actor.get()) || Riding::Boarding(actor.get())),
+			};
+			if (ThroughSave::Stays(facts)) {
+				const auto base = actor->GetObjectReference();
+				// The stand-in first, then the copy of its preset it stands on (its friend's face), so the save names neither.
+				if (KeepOutOfSave(actor.get()) && (!Face::PresetOf(base) || KeepOutOfSave(base))) {
+					++kept;
+					++keptLastSave;
+					++keptThroughSaves;
+					// Named in the co-save all the same: should a save ever hold it, a load of that save removes it.
+					takenForSave.push_back({ actor->GetFormID(), Face::PresetOf(base) ? Face::PresetOf(base)->GetFormID() : (base ? base->GetFormID() : 0) });
+					logs::info("Players: player {}'s stand-in {:08X} stays in the world through the save, kept out of it", id, remote.standInId);
+					continue;
+				}
+			}
+			++notKeptForSave;
+			logs::info("Players: player {}'s stand-in {:08X} is taken out for the save (there={} disabled={} in a cell={} seated={} riding={})", id, remote.standInId, facts.there,
+				facts.disabled, facts.anchored, facts.seated, facts.riding);
+			TakeAway(id, remote, "a save is written");
+			++taken;
 		}
 		// And any other placed preset actor (one an earlier save brought back that a sweep missed): none is saved.
 		for (const auto actor : SweepWanted() ? PresetActors() : std::vector<RE::Actor*>{}) {
-			if (!actor->IsDisabled() && !InGraveyard(actor->GetFormID())) {
+			if (!actor->IsDisabled() && !InGraveyard(actor->GetFormID()) && !throughSave.Has(actor)) {
 				SendOut(actor, {});
 				++taken;
 			}
 		}
-		// Each is disabled now, so none stands in the world the save is made of; none is deleted in the same frame
+		// Each taken out is disabled now, and kept out of the save while it goes; none is deleted in the same frame
 		// (Retire.h: that crashed both games). Those disabled a while ago are deleted now; the others a second after the
 		// save, and the co-save names them all, so a load of this save removes any it kept.
 		Tend(true);
@@ -2836,7 +3126,8 @@ namespace RemotePlayers
 			}
 		}
 		if (taken > 0 || !takenForSave.empty() || !players.empty()) {
-			logs::info("Save: {} stand-in(s) taken out of the world before the save, {} named in the co-save; placed again after", taken, takenForSave.size());
+			logs::info("Save: {} stand-in(s) stay in the world through the save, kept out of it; {} taken out (placed again after); {} named in the co-save; {} form(s) with the temporary flag until the next frame",
+				kept, taken, takenForSave.size(), throughSave.Size());
 		}
 	}
 
@@ -3113,12 +3404,14 @@ namespace RemotePlayers
 			return;
 		}
 		auto& flags = state->actorState1;
-		flags.sneaking = a_bits.sneaking ? 1 : 0;
+		const bool sprinted = flags.sprinting != 0;
 		flags.sprinting = a_bits.sprinting ? 1 : 0;
 		flags.running = a_bits.running ? 1 : 0;
 		flags.walking = a_bits.walking ? 1 : 0;
 		flags.movingForward = a_bits.forward ? 1 : 0;
-		flags.swimming = a_bits.swimming ? 1 : 0;
+		if (sprinted != a_bits.sprinting) {
+			MoveActions::DropSpeeds(a_actor);  // as the engine does right after it writes this bit (the end of +6B5520)
+		}
 	}
 
 	bool SwimsAsMode(const RE::Actor* a_actor)
@@ -3127,7 +3420,7 @@ namespace RemotePlayers
 		return !race || race->data.flags.any(RE::RACE_DATA::Flag::kWalks);
 	}
 
-	bool HoldDepth(RE::Actor* a_actor, const Protocol::PlayerState& a_state, float* a_drift)
+	bool OffDepth(RE::Actor* a_actor, const Protocol::PlayerState& a_state, float* a_drift)
 	{
 		if ((a_state.flags & Protocol::kSwimming) == 0 || !a_actor) {
 			return false;
@@ -3136,11 +3429,7 @@ namespace RemotePlayers
 		if (a_drift) {
 			*a_drift = after - a_state.z;
 		}
-		if (!Gait::Refloat(a_state, a_state.z, after)) {
-			return false;
-		}
-		a_actor->SetPosition({ a_state.x, a_state.y, a_state.z }, true);
-		return true;
+		return Gait::Refloat(a_state, a_state.z, after);
 	}
 
 	// Actor::Update ends so (Skyrim SE 1.7.104): while the weapon state is kWantToDraw or kWantToSheathe it calls
@@ -3261,12 +3550,14 @@ namespace RemotePlayers
 		std::size_t held = 0;  // not deleted, its cell detached: out of sight until the game takes it with the cell
 		for (const auto& grave : graveyard) {
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
-			deleted += grave.deleted ? 1 : 0;
+			deleted += grave.deleted ? 1 : 0;  // marked only (EngineDelete::Done::kMarked)
 			held += !grave.deleted && grave.heldNow ? 1 : 0;
 		}
-		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={} held={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} {}",
-			players.size(), standIns.load(), graveyard.size(), disabled, deleted, held, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), pitchesDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
-			recelled, recelledMounts, no3dTaken, ActorEngine::Describe());
+		// Given to the game and not freed yet: still in memory, though out of the books here.
+		const auto unfreed = EngineDelete::Waiting(EngineDelete::Kind::kActor);
+		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={} held={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} jumps={} jumpsRefused={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} keptThroughSave={} keptLastSave={} notKeptForSave={} savingFlags={} flagsTakenOff={} keptInRide={} detachedKept={} detachedNow={} detachedBack={} detachedGone={} {}",
+			players.size(), standIns.load(), graveyard.size() + unfreed, disabled, deleted + unfreed, held, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), pitchesDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), jumpsMade.load(), jumpsRefused.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
+			recelled, recelledMounts, no3dTaken, keptThroughSaves, keptLastSave, notKeptForSave, throughSave.Size(), flagsTakenOff, keptInRide, detachedKept, detached.Size(), detachedBack, detachedGone, ActorEngine::Describe());
 		const auto  here = LocalPlayer::Read();
 		// What each stand-in really has on: the armor its inventory holds as worn, not what its friend's looks named (the
 		// rig's `forms` step checks an item is on the actor). Read before the lock: the game's inventory has its own.
@@ -3322,7 +3613,14 @@ namespace RemotePlayers
 			// and whether this game's crosshair is on it (the rig's activation check).
 			std::string_view named = "none";
 			bool             aimed = false;
+			// And whether the game would offer it talk (talk=1: its "Talk" prompt; CanTalkToPlayer, as +686770 reads it)
+			// and whether its activation is blocked (blocked=1), the rig's check that a friend is no NPC to talk to.
+			int talk = -1;
+			int blocked = -1;
 			if (actor) {
+				talk = actor->CanTalkToPlayer() ? 1 : 0;
+				const auto flags = actor->extraList.GetByType<RE::ExtraFlags>();
+				blocked = flags && flags->flags.all(RE::ExtraFlags::Flag::kBlockActivate, RE::ExtraFlags::Flag::kBlockPlayerActivate) ? 1 : 0;
 				const auto shown = actor->GetDisplayFullName();
 				const auto baseName = remote.base ? remote.base->GetName() : nullptr;
 				const std::string_view text = shown ? shown : "";
@@ -3347,7 +3645,8 @@ namespace RemotePlayers
 				}
 			}
 			const auto on = equipped.find(id);
-			out += std::format(" why={} cell={} named={} aimed={} race={:08X} worn={}/{} wornIds={} equippedIds={}", SpaceRules::WhyName(remote.why), cellNote, named, aimed ? 1 : 0, remote.looks ? remote.looks->race : 0u, remote.wornShown,
+			out += std::format(" why={} cell={} named={} aimed={} talk={} blocked={} race={:08X} worn={}/{} wornIds={} equippedIds={}", SpaceRules::WhyName(remote.why), cellNote, named, aimed ? 1 : 0,
+				talk < 0 ? "none" : std::to_string(talk), blocked < 0 ? "none" : std::to_string(blocked), remote.looks ? remote.looks->race : 0u, remote.wornShown,
 				remote.looks ? remote.looks->worn.size() : 0u, wornIds.empty() ? "none" : wornIds, on == equipped.end() || on->second.empty() ? "none" : on->second);
 			out += look;
 		}
@@ -3405,8 +3704,8 @@ namespace RemotePlayers
 
 	std::string Faces(const std::function<std::uint32_t(const Protocol::PlayerFace&)>& a_sessionHash)
 	{
-		std::string out = std::format("facesGivenUp={} oursGivenUp={} presetsPutBack={} presetsNamed={} putBackLoading={} heldForCell={} oursRepaired={}", facesGivenUp, oursGivenUp,
-			presetsPutBack, presetsNamed, putBackLoading, heldForCell, oursRepaired ? 1 : 0);
+		std::string out = std::format("facesGivenUp={} oursGivenUp={} presetsPutBack={} presetsNamed={} putBackLoading={} heldForCell={} oursRepaired={} {}", facesGivenUp, oursGivenUp,
+			presetsPutBack, presetsNamed, putBackLoading, heldForCell, oursRepaired ? 1 : 0, Face::DescribeTints());
 		for (const auto& [id, remote] : players) {
 			const auto actor = remote.standIn.get();
 			const bool here = actor && actor->GetFormID() == remote.standInId;
@@ -3415,6 +3714,12 @@ namespace RemotePlayers
 				remote.face ? std::format("{:08X}", FaceRules::Hash(*remote.face)) : std::string{ "none" }, remote.face && a_sessionHash ? a_sessionHash(*remote.face) : 0u, remote.facesIn, FaceRules::FitName(remote.fit), remote.standInId,
 				on ? on->GetFormID() : 0u, remote.base ? remote.base->GetFormID() : 0u, remote.copy ? remote.copy->GetFormID() : 0u, remote.faceShown,
 				here && remote.copy && on == remote.copy ? 1 : 0, here && Face::HasHead(actor.get()) ? 1 : 0, remote.watch.State(), remote.faceGivenUp ? 1 : 0, remote.faceRemakes);
+			// Its face tint as its 3D has it now: the face materials with ours of the colour it was given, of all of them, and
+			// what one without it has (the dark face: a head built at run time gets none of its own).
+			{
+				const auto tint = here ? Face::TintShown(actor.get(), remote.tintColor) : Face::Tinted{};
+				out += std::format(" tint={:08X} tintShown={}/{} tintOther={} tintsSet={}", remote.tintColor, tint.set, tint.materials, tint.was.empty() ? "-" : tint.was, remote.tintsSet);
+			}
 			// What its built head shows, read from its 3D: the copy's head parts under its face node, none of the preset's
 			// the copy left out, its hair the colour that came. Then what the copy holds against what came (all equal when
 			// the face went on the form whole; it says nothing of what the engine built from it).
@@ -3460,6 +3765,17 @@ namespace RemotePlayers
 		return std::format("strays={} standins={} held={} presetActors={}{}", live - (std::min)(live, ours + held), ours, held, live, list);
 	}
 
+	std::optional<SwimAnswers> SwimAnswersOf(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ lock };
+		for (const auto& [id, remote] : players) {
+			if (a_actor && remote.standInId != 0 && remote.standInId == a_actor->GetFormID()) {
+				return SwimAnswers{ remote.swimTaken, remote.swimRefused };
+			}
+		}
+		return std::nullopt;
+	}
+
 	std::string Swim()
 	{
 		// What each stand-in's game objects say, read before the lock (the game's own locks).
@@ -3473,6 +3789,9 @@ namespace RemotePlayers
 			float                pitch = 0.0f;  // its angle x, up positive, in degrees
 			std::optional<float> body;          // its body's rise as drawn (Water::BodyRise)
 			std::optional<float> water;
+			RE::NiPoint3         at;
+			float                submerged = -1.0f;  // the engine's share of it under water (GetSubmergedLevel)
+			int                  waterRef = -1;      // the water holds it as in it (Water::HeldByWater)
 		};
 		std::unordered_map<std::uint32_t, Read> reads;
 		for (const auto& [id, remote] : players) {
@@ -3484,7 +3803,7 @@ namespace RemotePlayers
 			const auto state = actor->AsActorState();
 			read.swimming = state && state->IsSwimming() ? 1 : 0;
 			const auto& data = actor->GetActorRuntimeData();
-			read.engineSwimming = data.boolBits.all(RE::Actor::BOOL_BITS::kSwimming) ? 1 : 0;
+			read.engineSwimming = read.swimming;  // the actor state's bit, SetSwimming's alone (Water::SwimPlaced)
 			read.inWater = data.boolBits.all(RE::Actor::BOOL_BITS::kInWater) ? 1 : 0;
 			if (const auto controller = actor->GetCharController()) {
 				read.charState = static_cast<int>(std::to_underlying(controller->context.currentState));
@@ -3494,6 +3813,12 @@ namespace RemotePlayers
 			read.pitch = -actor->GetAngleX() * 180.0f / std::numbers::pi_v<float>;
 			read.body = Water::BodyRise(actor.get());
 			read.water = Water::HeightAt(at, actor->GetParentCell());
+			read.at = at;
+			if (const auto cell = actor->GetParentCell()) {
+				const float submerged = actor->GetSubmergedLevel(at.z, cell);
+				read.submerged = std::isfinite(submerged) ? submerged : -1.0f;
+			}
+			read.waterRef = Water::HeldByWater(actor.get()) ? 1 : 0;
 			reads[id] = read;
 		}
 		std::string      out;
@@ -3503,14 +3828,18 @@ namespace RemotePlayers
 			const auto& friendState = remote.lastDrawn;
 			const bool  known = remote.hasDrawn && read.swimming >= 0;
 			out += std::format(" | player {} standin={:08X} friendSwims={} friendUnder={} shown={} swimming={} engineSwimming={} inWater={} charState={} z={} friendZ={} depthErr={}"
-							   " water={} pitch={} friendPitch={} body={} swimTaken={} swimRefused={} swimGivenUp={} refloats={} drift={:.0f}",
+							   " water={} pitch={} friendPitch={} body={} swimTaken={} swimRefused={} refloats={} drift={:.0f}"
+							   " waterRef={} submerged={:.2f} at={} gap={}",
 				id, remote.standInId, remote.hasDrawn ? ((friendState.flags & Protocol::kSwimming) != 0 ? 1 : 0) : -1,
 				remote.hasDrawn ? ((friendState.flags & Protocol::kUnderwater) != 0 ? 1 : 0) : -1, remote.shown.swimming ? "w" : "-", read.swimming,
 				read.engineSwimming, read.inWater, read.charState, known ? std::format("{:.0f}", read.z) : "none",
 				remote.hasDrawn ? std::format("{:.0f}", friendState.z) : "none", known ? std::format("{:.0f}", read.z - friendState.z) : "none",
 				read.water ? std::format("{:.0f}", *read.water) : "none", known ? std::format("{:.0f}", read.pitch) : "none",
 				remote.hasDrawn ? std::to_string(friendState.pitch) : "none", read.body ? std::format("{:.0f}", *read.body) : "none", remote.swimTaken, remote.swimRefused,
-				remote.swimGivenUp, remote.refloats, remote.drift);
+				remote.refloats, remote.drift, read.waterRef, read.submerged,
+				known ? std::format("({:.0f},{:.0f},{:.0f})", read.at.x, read.at.y, read.at.z) : "none",
+				// The stand-in from its friend's state as drawn now (the state buffer's delay behind its friend's own place).
+				known ? std::format("{:.0f}", std::hypot(read.at.x - friendState.x, read.at.y - friendState.y, read.at.z - friendState.z)) : "none");
 		}
 		return out;
 	}

@@ -499,6 +499,29 @@ TEST("downed rules: a bleedout camera with nobody down is ended after a second, 
 	CHECK(!self.Frame(down, t + 20s).fixCamera);
 }
 
+TEST("downed rules: a bleedout camera that stays is ended three times at most, then said once and left")
+{
+	DownRules::Self self;
+	auto            t = Steady::now();
+	auto            facts = Standing();
+	facts.bleedCamera = true;
+	int fixes = 0, stuck = 0;
+	for (int s = 0; s <= 60; ++s) {
+		const auto step = self.Frame(facts, t + std::chrono::seconds{ s });
+		fixes += step.fixCamera;
+		stuck += step.cameraStuck;
+	}
+	CHECK(fixes == DownRules::CAMERA_TRIES);
+	CHECK(stuck == 1);
+	CHECK(self.counts.cameraFixes == static_cast<std::uint64_t>(DownRules::CAMERA_TRIES));
+	CHECK(self.counts.camerasStuck == 1);
+	// It ended, then came again: a new stray, its tries anew.
+	auto clear = Standing();
+	CHECK(!self.Frame(clear, t + 61s).fixCamera);
+	CHECK(!self.Frame(facts, t + 62s).fixCamera);
+	CHECK(self.Frame(facts, t + 64s).fixCamera);
+}
+
 TEST("downed rules: 2000 random frames never leave us down past the bleed-out with nobody acting, nor with our flag on alone and up")
 {
 	std::mt19937 rng{ 7 };
@@ -583,39 +606,194 @@ TEST("downed helper: near a friend who waits for 2 s is a help, not again for 3 
 	CHECK(never.sent == 0u);
 }
 
+TEST("downed helper: an approach that ends before its help says why, once")
+{
+	using Off = DownRules::Helper::Off;
+	DownRules::Helper helper;
+	const auto        t = Steady::now();
+	CHECK(helper.TakeEnded() == Off::kNone);
+	CHECK(!helper.Frame(true, true, 200.0f, t));
+	CHECK(!helper.Frame(true, true, std::nullopt, t + 1s));  // the stand-in taken away
+	CHECK(helper.TakeEnded() == Off::kNoStandIn);
+	CHECK(helper.TakeEnded() == Off::kNone);
+	CHECK(!helper.Frame(true, true, std::nullopt, t + 1500ms));  // no approach to end
+	CHECK(helper.TakeEnded() == Off::kNone);
+	CHECK(!helper.Frame(true, true, 200.0f, t + 2s));
+	CHECK(!helper.Frame(true, false, 200.0f, t + 3s));
+	CHECK(helper.TakeEnded() == Off::kUnable);
+	CHECK(!helper.Frame(true, true, 200.0f, t + 4s));
+	CHECK(!helper.Frame(true, true, 400.0f, t + 5s));
+	CHECK(!helper.Frame(true, true, 200.0f, t + 6s));
+	CHECK(!helper.Frame(false, true, 200.0f, t + 7s));
+	CHECK(helper.approaches == 4u);
+	CHECK(helper.EndedBy(Off::kFar) == 1u);
+	CHECK(helper.EndedBy(Off::kNoStandIn) == 1u);
+	CHECK(helper.EndedBy(Off::kUnable) == 1u);
+	CHECK(helper.EndedBy(Off::kNotWaiting) == 1u);
+	CHECK(DownRules::Helper::OffName(Off::kFar) == "far");
+}
+
 // ---- a downed friend's stand-in ----
 
-TEST("downed stand-in: kneels while its friend is down and gets up with them; a new stand-in is asked again; a refusal retried 5 times")
+TEST("downed stand-in: kneels while its friend is down and gets up with them; a new stand-in is asked again; a refusal asked again, soon and then slower")
 {
 	using DownRules::Kneel;
+	using DownRules::Said;
+	constexpr DownRules::StandInBody BODY{ .graph = 0x1000, .attached = true };
 	DownRules::StandInKneel kneel;
 	const auto              t = Steady::now();
-	CHECK(kneel.Frame(false, 0x101, t) == Kneel::kNothing);
-	CHECK(kneel.Frame(true, 0x101, t) == Kneel::kStart);
+	CHECK(kneel.Frame(Said::kUp, 0x101, BODY, t) == Kneel::kNothing);
+	CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t) == Kneel::kStart);
 	kneel.Took(true);
 	CHECK(kneel.Kneeling());
-	CHECK(kneel.Frame(true, 0x101, t + 2s) == Kneel::kNothing);
-	CHECK(kneel.Frame(false, 0x101, t + 3s) == Kneel::kStop);
+	CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t + 2s) == Kneel::kNothing);
+	CHECK(kneel.Frame(Said::kUp, 0x101, BODY, t + 3s) == Kneel::kStop);
 	kneel.Took(true);
-	CHECK(kneel.Frame(false, 0x101, t + 4s) == Kneel::kNothing);
+	CHECK(kneel.Frame(Said::kUp, 0x101, BODY, t + 4s) == Kneel::kNothing);
 	// Placed again while down: the new one kneels too.
-	CHECK(kneel.Frame(true, 0x101, t + 5s) == Kneel::kStart);
+	CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t + 5s) == Kneel::kStart);
 	kneel.Took(true);
-	CHECK(kneel.Frame(true, 0x202, t + 6s) == Kneel::kStart);
+	CHECK(kneel.Frame(Said::kWaiting, 0x202, BODY, t + 6s) == Kneel::kStart);
 	kneel.Took(false);
-	// Turned away: again each second, five times at most.
+	// Turned away: again each second, KNEEL_TRIES times, then every KNEEL_LATE.
 	std::size_t asked = 1;
 	for (int i = 1; i <= 20; ++i) {
-		const auto what = kneel.Frame(true, 0x202, t + 6s + i * 500ms);
+		const auto what = kneel.Frame(Said::kWaiting, 0x202, BODY, t + 6s + i * 500ms);
 		if (what == Kneel::kStart) {
 			++asked;
 			kneel.Took(false);
 		}
 	}
-	CHECK(asked == DownRules::KNEEL_TRIES);
-	CHECK(kneel.turnedAway == DownRules::KNEEL_TRIES);
+	CHECK(asked == DownRules::KNEEL_TRIES + 1);
+	CHECK(kneel.turnedAway == DownRules::KNEEL_TRIES + 1);
+	CHECK(!kneel.Kneeling());  // it never took it
 	// Gone: nothing, and a stand-in placed later while its friend is up does nothing.
-	CHECK(kneel.Frame(true, 0, t + 30s) == Kneel::kNothing);
+	CHECK(kneel.Frame(Said::kWaiting, 0, BODY, t + 30s) == Kneel::kNothing);
 	CHECK(!kneel.Kneeling());
-	CHECK(kneel.Frame(false, 0x303, t + 31s) == Kneel::kNothing);
+	CHECK(kneel.Frame(Said::kUp, 0x303, BODY, t + 31s) == Kneel::kNothing);
+}
+
+TEST("downed stand-in: a graph busy for longer than the quick tries still hears of a down and of an up, for what is true by then")
+{
+	using DownRules::Kneel;
+	using DownRules::Said;
+	constexpr DownRules::StandInBody BODY{ .graph = 0x1000, .attached = true };
+	const auto t = Steady::now();
+	for (const bool down : { true, false }) {
+		DownRules::StandInKneel kneel;
+		if (!down) {  // kneeling already, its friend now up
+			CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t - 1s) == Kneel::kStart);
+			kneel.Took(true);
+		}
+		int  asked = 0;
+		bool taken = false;
+		for (int i = 0; i < 600 && !taken; ++i) {
+			const auto what = kneel.Frame(down ? Said::kWaiting : Said::kUp, 0x101, BODY, t + i * 100ms);
+			if (what != Kneel::kNothing) {
+				CHECK(what == (down ? Kneel::kStart : Kneel::kStop));
+				++asked;
+				taken = i >= 200;  // its graph takes nothing for 20 s
+				kneel.Took(taken);
+			}
+		}
+		CHECK(taken);
+		CHECK(kneel.Kneeling() == down);
+		CHECK(asked <= 10);  // not every frame meanwhile
+	}
+	{
+		// Down again while its up was still turned away: it kneels as it is, nothing more is asked.
+		DownRules::StandInKneel kneel;
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t) == Kneel::kStart);
+		kneel.Took(true);
+		CHECK(kneel.Frame(Said::kUp, 0x101, BODY, t + 1s) == Kneel::kStop);
+		kneel.Took(false);
+		CHECK(kneel.Kneeling());
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, BODY, t + 20s) == Kneel::kNothing);
+	}
+}
+
+TEST("downed stand-in: a friend down before their body is there: nothing asked and no try spent until it is, then it kneels")
+{
+	using DownRules::Kneel;
+	using DownRules::Said;
+	using Body = DownRules::StandInBody;
+	const auto t = Steady::now();
+	{
+		DownRules::StandInKneel kneel;
+		for (int i = 0; i < 40; ++i) {  // longer than all the tries would last
+			CHECK(kneel.Frame(Said::kWaiting, 0x101, i < 20 ? Body{} : Body{ .graph = 0x1000 }, t + i * 500ms) == Kneel::kNothing);
+		}
+		CHECK(!kneel.Kneeling());
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x1000, true }, t + 20s) == Kneel::kStart);
+		kneel.Took(true);
+		CHECK(kneel.Kneeling());
+		CHECK(kneel.turnedAway == 0u);
+		// Its cell let go and back with the same body: it kneels still. A new body under the same id stands: asked again.
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x1000, false }, t + 21s) == Kneel::kNothing);
+		CHECK(kneel.Kneeling());
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x1000, true }, t + 22s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x2000, true }, t + 23s) == Kneel::kStart);
+		kneel.Took(true);
+		// Up while the cell was away: it rises as the cell is back.
+		CHECK(kneel.Frame(Said::kUp, 0x101, { 0x2000, false }, t + 24s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kUp, 0x101, { 0x2000, true }, t + 25s) == Kneel::kStop);
+	}
+	for (const auto said : { Said::kUp, Said::kGettingUp }) {
+		// Helped, or up, before the body came: no kneel begun late, and nothing to rise from.
+		DownRules::StandInKneel kneel;
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, {}, t) == Kneel::kNothing);
+		CHECK(kneel.Frame(said, 0x101, { 0x1000, true }, t + 1s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kUp, 0x101, { 0x1000, true }, t + 2s) == Kneel::kNothing);
+		CHECK(!kneel.Kneeling());
+	}
+	{
+		// One that kneels stays down while it is helped, and rises when it is up; one turned away never knelt.
+		DownRules::StandInKneel kneel;
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x1000, true }, t) == Kneel::kStart);
+		kneel.Took(false);
+		CHECK(kneel.Frame(Said::kGettingUp, 0x101, { 0x1000, true }, t + 2s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kUp, 0x101, { 0x1000, true }, t + 3s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kWaiting, 0x101, { 0x1000, true }, t + 4s) == Kneel::kStart);
+		kneel.Took(true);
+		CHECK(kneel.Frame(Said::kGettingUp, 0x101, { 0x1000, true }, t + 5s) == Kneel::kNothing);
+		CHECK(kneel.Frame(Said::kUp, 0x101, { 0x1000, true }, t + 6s) == Kneel::kStop);
+	}
+}
+
+TEST("downed controls: a stale stored set of controls gets the ones on now (StoredOnDown, LostOnUp)")
+{
+	using namespace DownRules;
+	constexpr std::uint32_t all = 0xFFFFFFFFu & ~NONE_STORED;
+	// The engine's fresh store: nothing to add.
+	CHECK(!StoredOnDown(all & ~BLEEDOUT_OFF, NONE_STORED));
+	CHECK(!StoredOnDown(all & ~BLEEDOUT_OFF, all));
+	// Left from before with movement (1) and looking (2) off: those back, BLEEDOUT_OFF stays as stored.
+	const auto fixed = StoredOnDown(all & ~BLEEDOUT_OFF, all & ~0x3u & ~BLEEDOUT_OFF);
+	REQUIRE(fixed);
+	CHECK((*fixed & 0x3u) == 0x3u);
+	CHECK((*fixed & BLEEDOUT_OFF) == 0u);
+	// Up with movement and looking off that were on at the down: given back; BLEEDOUT_OFF never counted.
+	CHECK(LostOnUp(all & ~BLEEDOUT_OFF, all & ~0x3u) == 0x3u);
+	CHECK(LostOnUp(all & ~BLEEDOUT_OFF, all) == 0u);
+	CHECK(LostOnUp(0x3u, BLEEDOUT_OFF) == 0x3u);
+	CHECK(LostOnUp(BLEEDOUT_OFF, 0u) == 0u);
+}
+
+TEST("downed rules: a knocked player's bleedout camera is the knock's: never ended under it, its stray time counted from the up")
+{
+	DownRules::Self self;
+	auto            t = Steady::now();
+	auto            knocked = Standing();
+	knocked.bleedCamera = true;
+	knocked.knocked = true;
+	for (int s = 0; s <= 30; ++s) {
+		const auto step = self.Frame(knocked, t + std::chrono::seconds{ s });
+		CHECK(!step.fixCamera);
+		CHECK(!step.cameraStuck);
+	}
+	// Up from the knock with the view left: a stray from then on.
+	auto up = Standing();
+	up.bleedCamera = true;
+	CHECK(!self.Frame(up, t + 31s).fixCamera);
+	CHECK(self.Frame(up, t + 32s).fixCamera);
 }

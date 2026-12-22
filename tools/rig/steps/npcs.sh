@@ -31,10 +31,10 @@
 #      up) is a FAIL: copies would show the walk and no attack.
 #   6. Summons, both ways: each player in turn learns Conjure Flame Atronach (console addspell, set-up), is given
 #      NPC_MAGICKA magicka and has it filled (console setav and restoreav, set-up: the spell costs 150, a new
-#      character has 100, and a cast it cannot pay for never begins), looks down NPC_LOOK_DOWN short pushes of the right
-#      stick (a target-location spell lands where the crosshair meets the ground) and casts it with the virtual pad (X
-#      readies the hands, the right trigger casts), then looks up as much again; should the pad make no summon, the
-#      console casts it (a HEAL line says so). Conjure Familiar (000640B6, cost 107) made none in the last run from the
+#      character has 100, and a cast it cannot pay for never begins), readies it in the right hand (`actions equip
+#      right`, read back), turns its camera onto the ground a little ahead (`lookat <x y> ground`: a target-location
+#      spell lands where the crosshair meets the ground) and casts it with the virtual pad (X readies the hands, the
+#      right trigger casts); should the pad make no summon, the console casts it (a HEAL line says so) (npcs_conjure). Conjure Familiar (000640B6, cost 107) made none in the last run from the
 #      pad or the console; the Flame Atronach made one from this same console line in the shots step. The caster's game shares it as its spawn (role=run, key <id>:<player>), the other shows a
 #      copy of it (role=copy) within NPC_WAIT; killed with the console, it is taken away there (spawnsTaken= up). The
 #      spell is taken back after.
@@ -69,7 +69,6 @@ NPC_FIGHT_WAIT=${NPC_FIGHT_WAIT:-20}     # s: for a copy to play its fighting ru
 NPC_FIGHT_HEALTH=${NPC_FIGHT_HEALTH:-5000}  # the health a player is given for the fight (taken back after)
 NPC_SPELL=${NPC_SPELL:-000204C3}         # Skyrim.esm's Conjure Flame Atronach (as shots.sh's SHOTS_SUMMON_SPELL)
 NPC_MAGICKA=${NPC_MAGICKA:-1000}         # the caster's magicka for the summon (as actions.sh's ACTIONS_MAGICKA)
-NPC_LOOK_DOWN=${NPC_LOOK_DOWN:-3}        # short pushes down of the right stick before the cast (as many up after)
 NPC_DETOUR=${NPC_DETOUR:-600}            # u: a side-step round what stopped a walk
 # Riverwood's road north towards Whiterun, from the coc marker at about (17225,-47204): x,y points. A first guess, never
 # walked yet: the first rig turn shows whether each point is reached (each leg is said), and new points go here.
@@ -117,11 +116,15 @@ npc_rows() {
 # npc_col <rows> <key> <column>: that column of that NPC's row (empty when not listed)
 npc_col() { awk -v k="$2" -v c="$3" '$1 == k { print $c; exit }' <<<"$1"; }
 
-# npcs_agree <host rows> <vm rows>: "both=N agreed=N bad=<key>:<host owner>/<vm owner>,..." over the NPCs both list
+# npcs_agree <host rows> <vm rows>: "both=N agreed=N bad=<key>:<host owner>/<vm owner>,... [bodies=N]" over the NPCs both list.
+# A body dead in both games with nobody running it in either (owner 0/0: nobody runs a body, by design) agrees (bodies=).
 npcs_agree() {
-	awk 'NF == 0 { next } FILENAME == ARGV[1] { owner[$1] = $2; next }
-		($1 in owner) { both++; if (owner[$1] == $2 && $2 != "0" && $2 != "-") agreed++; else bad = bad (bad ? "," : "") $1 ":" owner[$1] "/" $2 }
-		END { printf "both=%d agreed=%d bad=%s\n", both, agreed, bad ? bad : "none" }' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
+	awk 'NF == 0 { next } FILENAME == ARGV[1] { owner[$1] = $2; dead[$1] = $15; next }
+		($1 in owner) { both++
+			if (owner[$1] == $2 && $2 != "0" && $2 != "-") agreed++
+			else if (owner[$1] == "0" && $2 == "0" && dead[$1] == "1" && $15 == "1") { agreed++; bodies++ }
+			else bad = bad (bad ? "," : "") $1 ":" owner[$1] "/" $2 }
+		END { printf "both=%d agreed=%d bad=%s%s\n", both, agreed, bad ? bad : "none", bodies ? " bodies=" bodies : "" }' <(printf '%s\n' "$1") <(printf '%s\n' "$2")
 }
 
 # npcs_copies <runner rows> <watcher rows> <runner's player id>: "copies=N within=N share=P mean=D max=D off=<key>:<d>,...
@@ -309,7 +312,7 @@ npcs_walk_route() {
 			d=$(npcs_leg "$who" "$x" "$y") || { echo "point $i ($x,$y): the walkto was refused"; return 1; }
 		done
 		if ! is_num "$d" || [ "$d" -gt 400 ]; then
-			echo "point $i ($x,$y) not reached: stopped ${d:-?} u from it at ($(pos_of "$who" | awk '{print $1 "," $2}')), side-steps tried"
+			echo "point $i ($x,$y) not reached: stopped ${d:-?} u from it at ($(pos_of "$who" | awk '{print $1 "," $2}')), side-steps tried; $(held_by "$who")"
 			return 1
 		fi
 	done < <(npcs_points "$2")
@@ -381,7 +384,7 @@ npcs_handover() {
 # npcs_fight <runner> <watcher>: an NPC the runner runs is set on the runner's player (console set-up); the watcher's
 # copy of it plays its runner's events
 npcs_fight() {
-	local runner=$1 watcher=$2 label="npcs: an NPC the $1 runs fights, the $2's copy plays its actions" rid pick key local p0 sent0 sent1 played refused one conf0 aggr0 setav=0
+	local runner=$1 watcher=$2 label="npcs: an NPC the $1 runs fights, the $2's copy plays its actions" rid pick key local p0 r0 sent0 sent1 played refused one conf0 aggr0 setav=0
 	section "$label"
 	rid=$(field player "$(dc "$runner" 'session status')")
 	is_num "$rid" || { rig_broken game "$label" "no player id for the $runner"; return; }
@@ -392,6 +395,7 @@ npcs_fight() {
 	fi
 	read -r key local <<<"$pick"
 	p0=$(npc_col "$(_npcs_rows "$watcher")" "$key" 8); is_num "$p0" || p0=0
+	r0=$(npc_col "$(_npcs_rows "$watcher")" "$key" 9); is_num "$r0" || r0=0  # refused is all-time: this fight's from here
 	sent0=$(field actionsSent "$(dc "$runner" npcs)")
 	# set-up: a civilian of low confidence flees instead of fighting (a flee sends only the walk's events, which are never
 	# sent): it is made to stand and fight, and its own values are put back after
@@ -411,13 +415,13 @@ npcs_fight() {
 	fi
 	NPCS_FOUGHT=0
 	if wait_until "$NPC_FIGHT_WAIT" _npcs_fight_played "$watcher" "$key" "$p0" "$runner"; then
-		played=$(npc_col "$(_npcs_rows "$watcher")" "$key" 8); refused=$(npc_col "$(_npcs_rows "$watcher")" "$key" 9)
-		pass "$label: the copy played its runner's events" "$key: played $p0 -> $played (refused $refused)"
+		played=$(npc_col "$(_npcs_rows "$watcher")" "$key" 8); refused=$(npc_col "$(_npcs_rows "$watcher")" "$key" 9); is_num "$refused" || refused=$r0
+		pass "$label: the copy played its runner's events" "$key: played $p0 -> $played (refused $r0 -> $refused)"
 		# which ones it turned away (the plugin's log says each with the copy's graph state: "turned away its runner's"),
 		# and how often it was told to draw or put away as its runner has it
 		one=$(dc "$watcher" "npcs $key")
-		expect_le "$label: the copy turns away fewer of its runner's events than it plays" "$((refused))" "$((played - p0))" \
-			"refused, of $((played - p0)) played (last turned away: $(field refusedLast "$one"); drawAsks $(field drawAsks "$one"), drawFixes $(field drawFixes "$one"), weapon $(field weapon "$one"))"
+		expect_le "$label: the copy turns away fewer of its runner's events than it plays" "$((refused - r0))" "$((played - p0))" \
+			"refused in this fight ($r0 -> $refused), of $((played - p0)) played (last turned away: $(field refusedLast "$one"); drawAsks $(field drawAsks "$one"), drawFixes $(field drawFixes "$one"), weapon $(field weapon "$one"))"
 	else
 		sent1=$(field actionsSent "$(dc "$runner" npcs)")
 		if [ "$NPCS_FOUGHT" != 1 ]; then
@@ -440,47 +444,61 @@ npcs_fight() {
 # npcs_hands_out <who>: that game's player has its hands out (where's flags, kWeaponDrawn 0x04; actions.sh's act_own_drawn)
 npcs_hands_out() { local f; f=$(field flags "$(dc "$1" where)"); [[ $f =~ ^0x[0-9a-fA-F]+$ ]] && [ $(( f & 4 )) -ne 0 ]; }
 
-# npcs_look <who> <-0.5 down|0.5 up>: NPC_LOOK_DOWN short pushes of the right stick that way (drops.sh's look down)
-npcs_look() { local i; for ((i = 0; i < NPC_LOOK_DOWN; i++)); do dc "$1" "pad stick r 0 $2 250" >/dev/null; sleep 0.6; done; }
-
-# npcs_spawn <caster> <watcher>: the caster's player conjures with the pad (the console if the pad makes none); the
-# watcher shows the summon as a copy; killed, it is taken away there
-npcs_spawn() {
-	local caster=$1 watcher=$2 label="npcs: the $1 conjures, the $2 shows the summon" cid taken0 pick key local r
-	section "$label"
-	cid=$(field player "$(dc "$caster" 'session status')")
-	is_num "$cid" || { rig_broken game "$label" "no player id for the $caster"; return; }
-	taken0=$(field spawnsTaken "$(dc "$watcher" npcs)"); is_num "$taken0" || taken0=0
-	[ "$(dc "$caster" "console player.addspell $NPC_SPELL")" = ran ] || { rig_broken input "$label: the spell's set-up" "the $caster's console refused addspell"; return; }
-	say "$label: set-up (console): the $caster's player learns $NPC_SPELL"
+# npcs_conjure <caster> <its player id> <label> <spell>: the caster's player conjures the spell with the virtual pad, the
+# console when the pad makes none (a HEAL line); 0 once its npcs list has a spawn of its player's. The spell is learned,
+# paid for and in the right hand first (set-up). It was readied with `player.equipspell <id> 1`, which the console never
+# compiles (gate030n: "the game refused the command: it did not compile" in both games, every run), so the pad cast
+# whatever the hand held and made nothing, and the console's own cast made none either in 3 of 4 tries: no summon leg
+# had passed since. The hand is given it by the dev channel's equip now (actions.sh's act_equip), read back, and the
+# camera held on the ground a little ahead (shots.sh's sh_look_ground: the summon's spell is a target-location one,
+# launched only at a static, terrain or ground pick, +5CE750, never at an actor), not pushed down by the stick.
+npcs_conjure() {
+	local caster=$1 cid=$2 label=$3 spell=$4 r
+	NPCS_CONJURE_WHY=""
+	[ "$(dc "$caster" "console player.addspell $spell")" = ran ] || { rig_broken input "$label: the spell's set-up" "the $caster's console refused addspell"; return 1; }
 	dc "$caster" "console player.setav magicka $NPC_MAGICKA" >/dev/null
 	dc "$caster" "console player.restoreav magicka $NPC_MAGICKA" >/dev/null
-	say "$label: set-up (console): the $caster's player has $NPC_MAGICKA magicka, filled"
-	dc "$caster" "console player.equipspell $NPC_SPELL 1" >/dev/null
+	say "$label: set-up (console): the $caster's player learns $spell and has $NPC_MAGICKA magicka, filled"
+	r=$(dc "$caster" "actions equip right $spell")
+	if [[ $r == equipped* || $r == asked* ]] && wait_until "$ACTIONS_WAIT" act_own_holds "$caster" right "$spell"; then
+		say "$label: set-up (dev): the $caster's right hand holds $spell"
+	else
+		say "$label: the $caster's right hand holds $(act_own_field "$caster" right), not $spell ($r): the pad's cast is tried anyway"
+	fi
 	# X is a toggle: pressed only when the hands are away (a step before left them out, and X then put them away, so the
-	# trigger only raised them again and nothing was cast in 8 s). The camera's hold on the other player let go first: the
-	# summon's spell is a target-location one, launched only at a static, terrain or ground pick (+5CE750), never at an
-	# actor, and a `lookat` left on pulls the view back up from the stick's pushes down.
-	dc "$caster" "lookat stop" >/dev/null
+	# trigger only raised them again and nothing was cast in 8 s)
 	if npcs_hands_out "$caster"; then
 		say "$label: set-up: the $caster's hands are out already: X not pressed"
 	else
 		dc "$caster" 'pad button x' >/dev/null; sleep 2
 	fi
-	npcs_look "$caster" -0.5
-	dc "$caster" 'pad trigger r 1 2500' >/dev/null; sleep 3; still "$caster"
-	npcs_look "$caster" 0.5
-	if ! wait_until 8 _npcs_spawned "$caster" "$cid"; then
-		healed "$label: the cast" "the pad's cast made no summon in 8 s: the $caster's console casts it (player.cast)"
-		r=$(dc "$caster" "console player.cast $NPC_SPELL player instant")
-		if [ "$r" != ran ]; then   # a cast the console refused makes no summon: nothing to wait for
-			rig_fault input "$label: the summon" "the pad's cast made none and the $caster's console refused its cast: ${r:-no reply}"
-			dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return
-		fi
-		if ! wait_until 8 _npcs_spawned "$caster" "$cid"; then
-			rig_fault state "$label: the summon" "no summon of the $caster's player in its npcs list after the pad's cast and the console's: $(npcs_summon_why "$(dc "$caster" npcs)")"
-			dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return
-		fi
+	sh_look_ground "$caster" down
+	dc "$caster" 'pad trigger r 1 2500' >/dev/null; sleep 3
+	dc "$caster" "lookat stop" >/dev/null; still "$caster"
+	wait_until 8 _npcs_spawned "$caster" "$cid" && return 0
+	healed "$label: the cast" "the pad's cast made no summon in 8 s (${SH_LOOK:-no look}): the $caster's console casts it (player.cast)"
+	r=$(dc "$caster" "console player.cast $spell player instant")
+	if [ "$r" != ran ]; then   # a cast the console refused makes no summon: nothing to wait for
+		NPCS_CONJURE_WHY="the pad's cast made none and the $caster's console refused its cast: ${r:-no reply}"
+		return 1
+	fi
+	wait_until 8 _npcs_spawned "$caster" "$cid" && return 0
+	NPCS_CONJURE_WHY="no summon of the $caster's player in its npcs list after the pad's cast and the console's"
+	return 1
+}
+NPCS_CONJURE_WHY=""
+
+# npcs_spawn <caster> <watcher>: the caster's player conjures (npcs_conjure); the watcher shows the summon as a copy;
+# killed, it is taken away there
+npcs_spawn() {
+	local caster=$1 watcher=$2 label="npcs: the $1 conjures, the $2 shows the summon" cid taken0 pick key local
+	section "$label"
+	cid=$(field player "$(dc "$caster" 'session status')")
+	is_num "$cid" || { rig_broken game "$label" "no player id for the $caster"; return; }
+	taken0=$(field spawnsTaken "$(dc "$watcher" npcs)"); is_num "$taken0" || taken0=0
+	if ! npcs_conjure "$caster" "$cid" "$label" "$NPC_SPELL"; then
+		[ -n "$NPCS_CONJURE_WHY" ] && rig_fault state "$label: the summon" "$NPCS_CONJURE_WHY: $(npcs_summon_why "$(dc "$caster" npcs)")"
+		dc "$caster" "console player.removespell $NPC_SPELL" >/dev/null; return
 	fi
 	pick=$(npcs_spawn_of "$(_npcs_rows "$caster")" "$cid"); read -r key local <<<"$pick"
 	pass "$label: the $caster's game shares its summon as its spawn" "$key (here $local)"
@@ -567,7 +585,7 @@ step_npcs() {
 	section "npcs: events, both games"
 	for w in host vm; do
 		s=$(dc $w npcs)
-		expect_zero "$w: no graph event of an NPC it runs lost" "$(field eventsLost "$s")"
+		expect_none_of "$w: no graph event of an NPC it runs lost" "$(field eventsLost "$s")" "$(field actionsSent "$s")" "events of its NPCs sent"
 		e=$(npcs_events "$(_npcs_rows $w)")
 		is_num "$(field played "$s")" && p=$((p + $(field played "$s")))
 		if is_num "$(field played "$s")" && is_num "$(field refusedEvents "$s")" && [ $(($(field played "$s") + $(field refusedEvents "$s"))) -gt 0 ]; then
@@ -605,6 +623,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "agree: both books the same" "$(npcs_agree "$H" "$V")" "both=3 agreed=3 bad=none"
 	t "agree: a different owner" "$(field bad "$(npcs_agree "$H" "$(sed 's/^0001A680 2/0001A680 1/' <<<"$V")")")" "0001A680:2/1"
 	t "agree: nobody's is not agreed" "$(field bad "$(npcs_agree "$(sed 's/^0001A67C 1/0001A67C 0/' <<<"$H")" "$(sed 's/^0001A67C 1/0001A67C 0/' <<<"$V")")")" "0001A67C:0/0"
+	DH=$(sed -E "s/^0001A67C 1 (\S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+) 0/0001A67C 0 \1 1/" <<<"$H"); DV=$(sed -E "s/^0001A67C 1 (\S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+ \S+) 0/0001A67C 0 \1 1/" <<<"$V")
+	t "agree: a body dead in both, run by nobody, agrees" "$(npcs_agree "$DH" "$DV")" "both=3 agreed=3 bad=none bodies=1"
+	t "agree: nobody.s, dead in one only, is not agreed" "$(field bad "$(npcs_agree "$DH" "$(sed -E "s/^0001A67C 1/0001A67C 0/" <<<"$V")")")" "0001A67C:0/0"
 	t "agree: one only the host lists is not counted" "$(field both "$(npcs_agree "$H" "$(head -1 <<<"$V")")")" 1
 	t "agree: no NPCs" "$(npcs_agree "" "")" "both=0 agreed=0 bad=none"
 	t "agree: the VM lists none" "$(npcs_agree "$H" "")" "both=0 agreed=0 bad=none"

@@ -11,7 +11,7 @@
 //
 // First it is disabled, so the game takes its 3D, collision and movement out at a point of its own (the disable queues
 // a task, run later in the game's task pool). Only once that is done (its 3D gone, a second and some ticks later) is it
-// marked for deletion, which takes it out of its cell. Both at once crashed both games of the first two-player test
+// given to the game to free (EngineDelete.h), which takes it out of its cell. Both at once crashed both games of the first two-player test
 // (2026-11-22), at the same address: the disable's own task ran on an actor the deletion had already taken out of its
 // cell, and read the cell it no longer had (a null read under MovementControllerNPC, in the task pool). On one game a
 // save had taken its stand-in out, on the other a player had left. The sister project learned the same in Fallout 4 (its
@@ -29,6 +29,8 @@
 // through its null actor (+7964D0, [rcx+0x1F8]): the host's crash of the full-8 rig run (2026-12-18), 16 ms after it
 // disabled a stand-in its player had left behind in a cell our player had just left with a coc. One in a detached cell
 // is left as it is: the game takes it with its cell (Lost, below), or it is disabled when its cell is attached again.
+// The graveyard no longer queues that task: it runs the reference's own disable, +2F2D70, at once (RemotePlayers'
+// DisableNow), so no load can come between the disable and its work.
 //
 // No game here, so it is unit-tested.
 namespace Retire
@@ -77,6 +79,15 @@ namespace Retire
 		}
 		const bool settled = !a_facts.has3D && *a_facts.sinceDisabled >= DELETE_AFTER && a_facts.ticksSinceDisabled >= DELETE_AFTER_TICKS;
 		return settled ? Step::kDelete : Step::kWait;
+	}
+
+	// Disabled and its 3D still in: the disable's task (+6693D0) has not run yet. A load begun now (a coc, a player moved
+	// far: the console runs it at once) unloads its cell first, takes the actor (id 0, deleted), and the task then runs on
+	// it: the crash at +7964D0 under +6B6F30 (the gate run of 2026-12-20, a horse copy disabled in the tick a coc came).
+	// The developer channel holds its console commands while one is (DevChannel's LATER).
+	[[nodiscard]] constexpr bool DisableQueued(const Facts& a_facts)
+	{
+		return a_facts.sinceDisabled.has_value() && a_facts.has3D;
 	}
 
 	// Disabled long since and its 3D still there: the game has not run the disable. It is left disabled (never deleted

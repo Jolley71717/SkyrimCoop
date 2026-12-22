@@ -1,5 +1,6 @@
 #include "game/PathTo.h"
 
+#include "game/EngineDelete.h"
 #include "game/PathPlan.h"
 #include "net/Session.h"
 
@@ -45,42 +46,42 @@ namespace PathTo
 		void LocationMake(LocationScratch* a_location)
 		{
 			using func_t = void(LocationScratch*);
-			static REL::Relocation<func_t> func{ REL::RelocationID(0, 29796) };  // +4A3370
+			static REL::Relocation<func_t> func{ REL::RelocationID(28994, 29796) };  // +4A3370; SE +441130
 			func(a_location);
 		}
 
 		void LocationNear(LocationScratch* a_location, RE::TESObjectREFR* a_ref)
 		{
 			using func_t = void(LocationScratch*, RE::TESObjectREFR*);
-			static REL::Relocation<func_t> func{ REL::RelocationID(0, 29811) };  // +4A36B0
+			static REL::Relocation<func_t> func{ REL::RelocationID(29005, 29811) };  // +4A36B0; SE +441450
 			func(a_location, a_ref);
 		}
 
 		void LocationRadius(LocationScratch* a_location, std::uint32_t a_radius)
 		{
 			using func_t = void(LocationScratch*, std::uint32_t);
-			static REL::Relocation<func_t> func{ REL::RelocationID(0, 29801) };  // +4A3530
+			static REL::Relocation<func_t> func{ REL::RelocationID(28999, 29801) };  // +4A3530; SE +4412E0
 			func(a_location, a_radius);
 		}
 
 		void LocationDrop(LocationScratch* a_location)
 		{
 			using func_t = void(LocationScratch*);
-			static REL::Relocation<func_t> func{ REL::RelocationID(0, 29798) };  // +4A3460
+			static REL::Relocation<func_t> func{ REL::RelocationID(28996, 29798) };  // +4A3460; SE +441220
 			func(a_location);
 		}
 
 		void PackageLocationSet(RE::TESPackage* a_package, LocationScratch* a_location)
 		{
 			using func_t = void(RE::TESPackage*, LocationScratch*);
-			static REL::Relocation<func_t> func{ REL::RelocationID(0, 29526) };  // +497DD0
+			static REL::Relocation<func_t> func{ REL::RelocationID(28752, 29526) };  // +497DD0; SE +4359C0
 			func(a_package, a_location);
 		}
 
 		void StampPackageStart(RE::AIProcess* a_process)
 		{
 			using func_t = void(RE::AIProcess*);
-			static REL::Relocation<func_t> func{ REL::RelocationID(0, 39116) };  // +6E8370
+			static REL::Relocation<func_t> func{ REL::RelocationID(38158, 39116) };  // +6E8370; SE +642F50
 			func(a_process);
 		}
 
@@ -230,8 +231,10 @@ namespace PathTo
 		void DropMarker(Walking& a_walk)
 		{
 			if (const auto marker = a_walk.marker.get()) {
+				// It has no 3D, and a plain reference's disable runs at once (+2F2D70), so both steps are taken now. The
+				// walk's package, let go of before this, names it by its handle: that finds nothing from here on.
 				marker->Disable();
-				marker->SetDelete(true);
+				EngineDelete::Delete(marker.get(), EngineDelete::Kind::kMarker, false, false);
 			}
 			a_walk.marker.reset();
 		}

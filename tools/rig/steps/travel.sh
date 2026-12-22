@@ -15,6 +15,10 @@
 #      +A240A0, the same queued move the map's own fast travel makes): it must land within TRAVEL_ARRIVE of the marker
 #      (where it lands: the marker's linked travel marker, `mapshare ref` lands=; not the marker itself, up to 8770 u off)
 #      (not landing is the rig's input: a RIG verdict) and say its trip (sent= up).
+#  2b. The traveller's stand-in of its friend, left where the friend still stands, is in a cell that is no longer
+#      attached: it is kept out of that cell's changes (its record dropped each frame, RemotePlayers KeepDetachedOut: detachedKept=
+#      up within TRAVEL_DETACH_WAIT; TLA+ SavePath F2: else the cell's unload keeps it and a save writes it). A stand-in
+#      taken away by the trip instead is a WARN (not exercised).
 #   3. The friend, near when it went, is offered the trip: its offers= up with offer=<that marker>, within
 #      TRAVEL_OFFER_WAIT.
 #   4. The friend takes it with the follow key (`travel` key=, F7 by default), pressed on its keyboard (`pad unplug`
@@ -48,6 +52,7 @@ TRAVEL_ARRIVE=${TRAVEL_ARRIVE:-3000}         # u: from where fast travel to a ma
 TRAVEL_TOGETHER=${TRAVEL_TOGETHER:-4000}     # u: between the two after a trip together
 TRAVEL_STANDIN=${TRAVEL_STANDIN:-600}        # u: a stand-in from where its friend stands, once both are there
 TRAVEL_NEAR=${TRAVEL_NEAR:-3500}             # u: the friend from the traveller before a trip (under TravelRules::FOLLOW_NEAR, 4000)
+TRAVEL_DETACH_WAIT=${TRAVEL_DETACH_WAIT:-10}  # s: for the stand-in left in the cell the traveller left to be kept out of its changes
 CARRIAGE_DRIVER=${CARRIAGE_DRIVER:-00013698} # Whiterun's carriage driver (Skyrim.esm ACHR 00013698, CarriageDriverWhiterun)
 CARRIAGE_TOPIC=${CARRIAGE_TOPIC:-00017EEF}   # the carriage's topic, "I'd like to go to..." (DIAL 00017EEF, of quest 00017F01)
 CARRIAGE_NEVERMIND=${CARRIAGE_NEVERMIND:-000CDF54}  # its "never mind" (DIAL 000CDF54)
@@ -74,6 +79,30 @@ tv_pick() {
 		od=$(field dist "$other")
 		[ "$(field travel "$other")" = 1 ] && is_num "$od" && [ "${od%.*}" -ge "$3" ] || continue
 		echo "$id"; return 0
+	done < <(tv_lines "$1")
+	return 1
+}
+# tv_why <mover's near reply> <friend's near reply> <min u>: why each marker is passed over, one "ref: reason" per line
+tv_why() {
+	local line id d other od
+	while IFS= read -r line; do
+		id=$(field ref "$line"); d=$(field dist "$line")
+		if ! is_num "$d" || [ "${d%.*}" -lt "$3" ]; then echo "$id: ${d:-?} u from the mover"; continue; fi
+		[ "$(field travel "$line")" = 1 ] || { echo "$id: the mover cannot travel to it (travel=0 visible=$(field visible "$line"))"; continue; }
+		other=$(tv_lines "$2" | grep -m1 "^ref=$id ") || { echo "$id: the friend does not list it"; continue; }
+		od=$(field dist "$other")
+		[ "$(field travel "$other")" = 1 ] || { echo "$id: the friend cannot travel to it"; continue; }
+		is_num "$od" && [ "${od%.*}" -ge "$3" ] || { echo "$id: ${od:-?} u from the friend"; continue; }
+		echo "$id: fit"
+	done < <(tv_lines "$1")
+}
+# tv_unfound <mover's near reply> <min u>: the nearest named marker far enough that the mover's map lacks for travel
+tv_unfound() {
+	local line d
+	while IFS= read -r line; do
+		[ "$(field named "$line")" = 1 ] && [ "$(field travel "$line")" != 1 ] || continue
+		d=$(field dist "$line"); is_num "$d" && [ "${d%.*}" -ge "$2" ] || continue
+		field ref "$line"; return 0
 	done < <(tv_lines "$1")
 	return 1
 }
@@ -160,8 +189,24 @@ tv_standins() {
 tv_standin_with() { local d; d=$(dist2 "$(standin_at "$1")" "$(pos_of "$(other "$1")")"); is_num "$d" && [ "$d" -le "$TRAVEL_STANDIN" ]; }
 
 # tv_way <traveller> <friend>: one fast travel together
+# tv_detached_ge <who> <n>: that game's detachedKept= is n or more
+tv_detached_ge() { local v; v=$(field detachedKept "$(dc "$1" standins)"); is_num "$v" && [ "$v" -ge "$2" ]; }
+# tv_detached <traveller> <detachedKept before>: 2b. its stand-in of the friend left behind is kept out of the detached
+# cell's changes (TLA+ SavePath F2)
+tv_detached() {
+	local t=$1 dk0=$2 r
+	if ! is_num "$dk0"; then fail "$t: its stand-in left in the cell it left is kept out of that cell's changes (detachedKept=; TLA+ SavePath F2)" "no detachedKept= before the trip"; return; fi
+	if wait_until "$TRAVEL_DETACH_WAIT" tv_detached_ge "$t" $((dk0 + 1)); then
+		r=$(dc "$t" standins); pass "$t: its stand-in left in the cell it left is kept out of that cell's changes (detachedKept=; TLA+ SavePath F2)" "detachedKept $dk0 -> $(field detachedKept "$r") detachedNow=$(field detachedNow "$r")"
+	elif ! placed "$t"; then
+		warn "$t: its stand-in left in the cell it left is kept out of that cell's changes (TLA+ SavePath F2)" "not exercised: the stand-in was taken away with the trip"
+	else
+		fail "$t: its stand-in left in the cell it left is kept out of that cell's changes (detachedKept=; TLA+ SavePath F2)" "detachedKept $dk0 -> $(field detachedKept "$(dc "$t" standins)") after $TRAVEL_DETACH_WAIT s; $(dc "$t" standins | cut -c1-160)"
+	fi
+}
+
 tv_way() {
-	local t=$1 f=$2 tn fn id r d sent0 offers0 follows0
+	local t=$1 f=$2 tn fn id r d sent0 offers0 follows0 dk0
 	section "travel: the $t fast travels, the $f follows"
 	for r in "$t" "$f"; do still "$r"; shut_menus "$r" || true; done
 	d=$(dist2 "$(pos_of "$t")" "$(pos_of "$f")")
@@ -169,14 +214,27 @@ tv_way() {
 	tn=$(dc "$t" "mapshare near $TRAVEL_FAR"); fn=$(dc "$f" "mapshare near $TRAVEL_FAR")
 	[[ $tn == near=* ]] || { rig_broken game "$t: lists the map markers near it" "$(cut -c1-160 <<<"$tn")"; return 1; }
 	[[ $fn == near=* ]] || { rig_broken game "$f: lists the map markers near it" "$(cut -c1-160 <<<"$fn")"; return 1; }
-	id=$(tv_pick "$tn" "$fn" "$TRAVEL_MIN") ||
-		{ rig_setup state "both: a marker both can fast travel to, $TRAVEL_MIN u or more away" "$t: $(cut -c1-300 <<<"$tn")"; return 1; }
+	if ! id=$(tv_pick "$tn" "$fn" "$TRAVEL_MIN"); then
+		# a run that starts here (--only travel) has fewer places found than one after the other steps: the nearest far
+		# place put on both maps as a quest does (`mapshare add`, AddToMap(true); said), then the lists read again
+		say "travel: set-up: no marker both can fast travel to from the $t: $(tv_why "$tn" "$fn" "$TRAVEL_MIN" | grep -v ': [0-9?]* u from the mover' | head -12 | tr '\n' ';')"
+		local add
+		if add=$(tv_unfound "$tn" "$TRAVEL_MIN"); then
+			say "travel: set-up (dev mapshare add): $add put on both maps, ready for fast travel: $t '$(dc "$t" "mapshare add $add")', $f '$(dc "$f" "mapshare add $add")'"
+			sleep 2
+			tn=$(dc "$t" "mapshare near $TRAVEL_FAR"); fn=$(dc "$f" "mapshare near $TRAVEL_FAR")
+		fi
+		id=$(tv_pick "$tn" "$fn" "$TRAVEL_MIN") ||
+			{ rig_setup state "both: a marker both can fast travel to, $TRAVEL_MIN u or more away" "$t: $(tv_why "$tn" "$fn" "$TRAVEL_MIN" | grep -v ': [0-9?]* u from the mover' | head -12 | tr '\n' ';')"; return 1; }
+	fi
 	sent0=$(tv_n "$t" sent); offers0=$(tv_n "$f" offers); follows0=$(tv_n "$f" follows)
 	is_num "$sent0" && is_num "$offers0" && is_num "$follows0" || { rig_broken game "both: read their trips" "$t $(dc "$t" travel | cut -c1-120); $f $(dc "$f" travel | cut -c1-120)"; return 1; }
+	dk0=$(field detachedKept "$(dc "$t" standins)")
 	r=$(dc "$t" "travel go $id")
 	[[ $r == going* ]] || { rig_broken input "$t: fast travels to $id (Game.FastTravel)" "travel go replied '$r'"; return 1; }
 	if wait_until "$TRAVEL_WAIT" tv_at "$t" "$id"; then pass "$t: fast travels to $id (Game.FastTravel)" "$(dc "$t" where | cut -c1-80)"
 	else rig_fault state "$t: fast travels to $id (Game.FastTravel)" "$(tv_far "$t" "$id")"; return 1; fi
+	tv_detached "$t" "$dk0"
 	expect_ge "$t: says its trip" "$(tv_n "$t" sent)" $((sent0 + 1))
 	tv_follow "$t" "$f" "$id" "fast travel" "$offers0" "$follows0" "$TRAVEL_TOGETHER"
 }
@@ -284,11 +342,12 @@ tv_carriage() {
 step_travel() {
 	section "travel: both together in $SMOKE_CELL"
 	doors_coc "$SMOKE_CELL" || return
-	tv_way vm host
-	tv_way host vm
+	mem_note "before the travels"
+	tv_way vm host; mem_note "after the travel vm first"
+	tv_way host vm; mem_note "after the travel host first"
 	section "travel: both together in $SMOKE_CELL again"
 	doors_coc "$SMOKE_CELL" || return
-	tv_carriage vm host
+	tv_carriage vm host; mem_note "after the carriage"
 	section "travel: both back in $SMOKE_CELL"
 	doors_coc "$SMOKE_CELL"
 }
@@ -314,6 +373,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "pick: one the friend does not list is passed over" "$(tv_pick "$TN" "near=1 | $M4" 8000)" 000D9531
 	t "pick: one too near the friend is passed over" "$(tv_pick "$TN" "near=2 | ${M3/dist=16967/dist=900} | $M4" 8000)" 000D9531
 	t "pick: none" "$(tv_pick "near=1 | $M1" "near=1 | $M1" 8000 || echo none)" none
+	t "why: too near the mover" "$(tv_why "near=1 | $M1" "near=1 | $M1" 8000)" "000162A4: 5275 u from the mover"
+	t "why: not travelable" "$(tv_why "near=1 | $M2" "near=1 | $M2" 8000)" "000B6CDF: the mover cannot travel to it (travel=0 visible=1)"
+	t "why: the friend lacks it" "$(tv_why "near=1 | $M3" "near=1 | $M4" 8000)" "00016232: the friend does not list it"
+	t "why: fit" "$(tv_why "near=1 | $M4" "near=1 | $M4" 8000)" "000D9531: fit"
+	t "unfound: the nearest far one not travelable" "$(tv_unfound "$TN" 8000)" 000B6CDF
+	t "unfound: none" "$(tv_unfound "near=1 | $M4" 8000 || echo none)" none
 	TR='key=F7 installed=1 sent=2 last=00016232 (marker) from 00000000/0000003C heard=1 offers=3 offer=000162A4 from player 2 follows=1 goes=1 controlsOff=0 placeOff=0 here=on refused: none'
 	t "key: lower case" "$(tv_key "$TR")" f7
 	t "key: off is none" "$(tv_key "${TR/key=F7/key=off}")" ""
@@ -361,7 +426,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# and the key follows it), 0 a mod that offers nothing; LAND=0 a fast travel the game never makes.
 	fake() {
 		FK=$d/fake; rm -rf "$FK"; mkdir -p "$FK"; SHARE=$1; LAND=${2:-1}
-		for w in host vm; do echo "17225 -47204 0" > "$FK/$w.pos"; echo 0 > "$FK/$w.sent"; echo 0 > "$FK/$w.offers"; echo none > "$FK/$w.offer"; echo 0 > "$FK/$w.follows"; done
+		for w in host vm; do echo "17225 -47204 0" > "$FK/$w.pos"; echo 0 > "$FK/$w.sent"; echo 0 > "$FK/$w.offers"; echo none > "$FK/$w.offer"; echo 0 > "$FK/$w.follows"; echo 0 > "$FK/$w.dk"; done
 	}
 	mpos() { case "$1" in 00016232) echo "1482 -41162 0" ;; 000D9531) echo "668 -52576 0" ;; *) echo "21941 -44792 0" ;; esac; }
 	# mland <marker>: where fast travel to it lands. LANDS=0: on the marker; 1: on its linked travel marker, said as lands=
@@ -371,11 +436,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local w=$1 c=$2 p o; o=$(other "$w")
 		case "$c" in
 			where) read -r p <"$FK/$w.pos"; set -- $p; echo "cell=00000000 world=0000003C pos=($1,$2,$3) heading=0 menus=HUD_Menu modal=0" ;;
-			standins) if [ "${STAY:-0}" = 1 ]; then p="17225 -47204 0"; else read -r p <"$FK/$o.pos"; fi; set -- $p; echo "players=1 standins=1 leaving=0 | player 2 standin=FF0008AE placed=1 dressed=1 at=($1,$(($2 + 100)),$3) heading=0" ;;
+			standins) if [ "${STAY:-0}" = 1 ]; then p="17225 -47204 0"; else read -r p <"$FK/$o.pos"; fi; set -- $p; echo "players=1 standins=1 leaving=0 detachedKept=$(cat "$FK/$w.dk") detachedNow=0 | player 2 standin=FF0008AE placed=1 dressed=1 at=($1,$(($2 + 100)),$3) heading=0" ;;
 			"mapshare near"*) echo "$TN" ;;
 			"mapshare ref "*) p=$(mpos "${c#mapshare ref }"); set -- $p; echo -n "ref=${c#mapshare ref } visible=1 travel=1 world=0000003C at=($1,$2,$3) dist=1 named=1"
 				if [ "${LANDS:-0}" = 1 ]; then set -- $(mland "${c#mapshare ref }"); echo " lands=($1,$2,$3)"; else echo; fi ;;
 			"travel go "*) [ "$LAND" = 1 ] && mland "${c#travel go }" > "$FK/$w.pos"
+				[ "$LAND" = 1 ] && [ "${NODETACH:-0}" != 1 ] && echo $(($(cat "$FK/$w.dk") + 1)) > "$FK/$w.dk"
 				echo $(($(cat "$FK/$w.sent") + 1)) > "$FK/$w.sent"
 				if [ "$SHARE" = 1 ]; then echo $(($(cat "$FK/$o.offers") + 1)) > "$FK/$o.offers"; echo "${c#travel go }" > "$FK/$o.offer"; fi
 				echo "going to ${c#travel go } (Game.FastTravel)" ;;
@@ -391,7 +457,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	verdicts() { grep -oE '^(PASS|FAIL|WARN|RIG|RIGFAULT) ' <<<"$1" | tr -d ' ' | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}'; }
 
 	fake 1; o=$(run 1 tv_way vm host)
-	t "way: a trip offered, followed, both there passes" "$(verdicts "$o")" "PASS=10 "
+	t "way: a trip offered, followed, both there passes" "$(verdicts "$o")" "PASS=11 "
 	t "way: the host followed to the marker" "$(cat "$FK/host.pos")" "1782 -41162 0"
 	fake 0; o=$(run 2 tv_way vm host)
 	t "way: no offer fails on the friend, and no key is pressed" "$(grep -c '^FAIL host: offered the vm.s fast travel' <<<"$o"),$(cat "$FK/host.follows")" 1,0
@@ -402,6 +468,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 1; TN="near=1 | $M1"; o=$(run 5 tv_way vm host)
 	t "way: no marker far enough is a set-up missing" "$(grep -c '^RIGFAULT .*a marker both can fast travel to' <<<"$o"),$(grep -c '^FAIL ' <<<"$o")" 1,0
 	TN="near=4 | $M1 | $M2 | $M3 | $M4"
+	# a stand-in left in the cell the traveller left, never kept out of its changes
+	fake 1; NODETACH=1; o=$(run 10 tv_way vm host); NODETACH=0
+	t "way: a stand-in left in a detached cell not kept out of its changes fails (TLA+ SavePath F2)" "$(grep -c '^FAIL vm: its stand-in left in the cell it left' <<<"$o")" 1
 	# a follow key the mod never takes: offered, pressed, no follow
 	fake 1; NOKEY=1; o=$(run 6 tv_way vm host); NOKEY=0
 	t "way: the key not taken fails" "$(grep -c '^FAIL host: takes the offer with its follow key' <<<"$o")" 1
@@ -411,7 +480,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# fast travel lands on the marker's linked travel marker, not on the marker (a rig run: Riverwood's 000162A4 put the host
 	# 3226 u from it, on 0001E614): read from lands=, the trip passes; a plugin that does not say lands= reads the marker
 	fake 1; LANDS=1; o=$(run 8 tv_way vm host)
-	t "way: a trip that lands on the marker's travel marker (lands=, 3226 u off) passes" "$(verdicts "$o")" "PASS=10 "
+	t "way: a trip that lands on the marker's travel marker (lands=, 3226 u off) passes" "$(verdicts "$o")" "PASS=11 "
 	t "marker: where it lands, lands= read first" "$(tv_marker_at host 000162A4)" "19345 -46707 0"
 	fake 1; LANDS=2; o=$(run 9 tv_way vm host)
 	t "way: ... without lands= (an older plugin) the marker is read, and 3226 u off is RIG, the distance said" "$(grep -c '^RIG .*vm: fast travels to.*3226 u from where it lands' <<<"$o")" 1

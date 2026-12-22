@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <deque>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "game/SubtitleTime.h"
@@ -140,6 +142,15 @@ namespace TalkRules
 			wasTalking = false;
 		}
 
+		// A talk in the Dialogue Menu is under way, whose lines are the menu's own (MenuWatch): the subtitle is none of them,
+		// and what it says as the talk ends (the speaker perhaps still at its goodbye) is no new line.
+		void Hold(std::string_view a_text, bool a_talking)
+		{
+			last = SubtitleTime::Blank(a_text) ? std::string{} : std::string{ a_text };
+			armed = false;
+			wasTalking = a_talking;
+		}
+
 		// The watch turns to a speaker (a talk begins, or the session is new): what its subtitle says now is not sent, since
 		// the engine keeps a speaker's last subtitle after the line ends (its goodbye, or an ambient line, from before this
 		// talk), unless the speaker is saying it now (its greeting, begun on our player's activation before the watch
@@ -158,6 +169,107 @@ namespace TalkRules
 		bool              armed = false;
 		bool              wasTalking = false;
 		Clock::time_point armedAt{};
+	};
+
+	// The NPC's lines in a talk held in the Dialogue Menu. There the engine never sets the speaker's voiceSubtitle: the
+	// words it puts up are the current response's of the menu's own dialogue (UpdateSoundCallBack +68E150 asks +5EDF10:
+	// MenuTopicManager +0x38, its node at +0x40), and voiceSubtitle keeps an older line. Read each tick: which response is
+	// current (item and node, compared only), and whether the speaker talks.
+	class MenuWatch
+	{
+	public:
+		struct At
+		{
+			const void*   item = nullptr;  // the menu's dialogue
+			const void*   node = nullptr;  // its current response
+			std::uint32_t info = 0;
+			bool          first = false;   // the dialogue's first response
+
+			bool operator==(const At&) const = default;
+		};
+
+		// True when a_at is a line that starts now: once for each response, as the speaker is heard to say it. a_talking must
+		// be read after a_at: the engine ends a line (its voice done) before it moves on to the next response (+5EFDF0). A
+		// dialogue's first response found with its speaker talking already may be up while words from before the talk are
+		// still said: it waits while the info the speaker began last (a_begunInfo, 0: not known) is another one. The begin
+		// event names the dialogue's own info (+5EFB90), as At does, also for an info that has another's responses (its
+		// dataInfo, followed for the responses alone: +3F3300), so the line's own begin never holds it back.
+		bool Read(const std::optional<At>& a_at, bool a_talking, std::uint32_t a_begunInfo)
+		{
+			if (current && current != a_at) {
+				Leave();
+			}
+			if (unread && !a_talking) {
+				++missed;  // it started and ended while the menu could not be read
+			}
+			unread = false;
+			quiet = !a_talking;
+			if (!a_at) {
+				skip = false;
+				return false;  // no line under way: the same dialogue made again in the same place is a new one
+			}
+			if (!current) {
+				current = a_at;
+			}
+			if (said) {
+				return false;
+			}
+			if (!a_talking) {
+				silent = true;
+				skip = false;
+				return false;
+			}
+			if (a_at->first && !silent && a_begunInfo != 0 && a_begunInfo != a_at->info) {
+				held = true;
+				return false;
+			}
+			said = true;
+			return !std::exchange(skip, false);
+		}
+
+		// The menu could not be read this tick (its lock is held elsewhere).
+		void Unread(bool a_talking)
+		{
+			unread = unread || (quiet && a_talking);
+			quiet = !a_talking;
+		}
+
+		// Lines of the talk that were never sent: one held back to its end, or one that started and ended unread. None should be.
+		[[nodiscard]] std::uint64_t Missed() const { return missed; }
+
+		// Another speaker, or none.
+		void Clear()
+		{
+			Leave();
+			unread = false;
+			quiet = false;
+		}
+
+		// The session is new in the middle of a talk: a line being said now was said to the one before (kept over Clear, until
+		// the watch reads the talk again).
+		void SkipSaid()
+		{
+			skip = true;
+		}
+
+	private:
+		void Leave()
+		{
+			missed += held && !said ? 1 : 0;
+			current.reset();
+			said = false;
+			silent = false;
+			held = false;
+		}
+
+		std::optional<At> current;
+		std::uint64_t     missed = 0;
+		bool              said = false;    // the current response was heard to start
+		bool              silent = false;  // its speaker was silent since it became the current one
+		bool              held = false;    // the current response waited for its speaker's earlier words
+		bool              quiet = false;   // the speaker was silent at the last tick
+		bool              unread = false;  // a line started in a tick the menu could not be read
+		bool              skip = false;
 	};
 
 	// The lines the engine began (its topic events, TESTopicInfoEvent's begin), each speaker's last: when it began and
@@ -228,18 +340,41 @@ namespace TalkRules
 		return a_type >= 0 && a_type < 2;
 	}
 
-	// Whether the topic read from the menu (MenuTopicManager::lastSelectedDialogue, a_at; its text a_text) is a new pick
-	// of our player's, to be sent as its line: a dialogue other than the one before (a_before), its text changed, or the
-	// same topic picked again (a_again: the NPC began the answer to it once more). The dialogue there is the manager's
-	// own copy of the row picked, made when the pick is played out (+5EFE90): the copy before is freed just ahead of the
-	// new one being made, so the new copy may sit at the old one's address; its text, or a_again, tells them apart then.
-	// A blank text is no line (a greeting's topic has none).
-	[[nodiscard]] inline bool NewPick(const void* a_at, const void* a_before, std::string_view a_text,
-		const std::optional<std::string>& a_textBefore, bool a_again)
+	// Our player's picks: the menu's rows it clicked, each said once with the row's own words. Never the topic the menu holds
+	// as the one being answered (MenuTopicManager::lastSelectedDialogue): the engine puts topics there that nobody picked, a
+	// talk's opening one (+5EF4C0; a forced greeting's may be a topic the player can pick) and the next one after an info that
+	// goes on by itself (its invisible continue bit: +5EFE90), whose text is a label of the game's data.
+	class Clicks
 	{
-		const bool changed = a_at != a_before || (a_textBefore && a_text != *a_textBefore) || a_again;
-		return changed && !SubtitleTime::Blank(a_text);
-	}
+	public:
+		static constexpr std::size_t MAX = 8;
+
+		void Click(std::string_view a_text)
+		{
+			if (!SubtitleTime::Blank(a_text) && clicked.size() < MAX) {
+				clicked.emplace_back(a_text);
+			}
+		}
+
+		// The clicks to say now, in order. a_open: the menu is open (still held then while the talk is not ours yet);
+		// a_talking: the talk is ours, or was until this tick (a row whose click ends the talk may shut the menu before the
+		// next tick). A click left when the talk is over is dropped, never said in the next one.
+		std::vector<std::string> Take(bool a_open, bool a_talking)
+		{
+			if (a_talking) {
+				return std::exchange(clicked, {});
+			}
+			if (!a_open) {
+				clicked.clear();
+			}
+			return {};
+		}
+
+		void Clear() { clicked.clear(); }
+
+	private:
+		std::vector<std::string> clicked;
+	};
 
 	// ---- the talker's side: the talk as the session hears of it ------------------------------------------------------
 
@@ -505,6 +640,15 @@ namespace TalkRules
 		return Show::kSubtitle;
 	}
 
+	// Whether a friend's line is taken down by the engine's own RemoveSubtitle, which takes every line of its speaker and
+	// what is on screen of them. Not when the engine took it already, nor when the speaker is gone (the engine takes such
+	// lines itself), nor over a line the speaker says of its own here: the engine takes both as that one ends, and taking
+	// them now would cut it short. At the session's end or before a load (a_always) it goes whatever the speaker says.
+	[[nodiscard]] constexpr bool TakesDown(bool a_speakerHere, bool a_listed, bool a_ownLine, bool a_always)
+	{
+		return a_speakerHere && a_listed && (!a_ownLine || a_always);
+	}
+
 	// A line's end heard from its talker (Protocol::Line::kEnd): its sound here is ended only when it has more than
 	// END_KEEP still to play (the talker skipped it, or left the conversation), or its length is not known; one about
 	// to end on its own plays out, since the end comes as late as the line did.
@@ -683,5 +827,29 @@ namespace TalkRules
 			return NearHear::kSaysItself;
 		}
 		return *a_heard.distance <= HEAR_RANGE && a_generalSubtitles && !a_inConversation ? NearHear::kVoiceSubtitle : NearHear::kVoice;
+	}
+
+	// A friend's line of their talk with an NPC (kRef) is not shown when our copy of that NPC says the same line itself
+	// now (its own AI ran a moment: the engine's voice is heard, the friend's would say the same over it). A line of its
+	// own that is another one is no reason: the rig saw a talk's greeting heard and never shown as the talker's game took
+	// the NPC over, our copy still saying a line of its own from when this game ran it. Compared in any case, less the
+	// blanks at either end.
+	[[nodiscard]] inline bool SelfSaysSame(std::string_view a_ownSubtitle, std::string_view a_friendLine)
+	{
+		const auto trim = [](std::string_view a_text) {
+			const auto blank = [](char a_c) { return a_c == ' ' || a_c == '\t' || a_c == '\r' || a_c == '\n'; };
+			while (!a_text.empty() && blank(a_text.front())) {
+				a_text.remove_prefix(1);
+			}
+			while (!a_text.empty() && blank(a_text.back())) {
+				a_text.remove_suffix(1);
+			}
+			return a_text;
+		};
+		const auto own = trim(a_ownSubtitle);
+		const auto theirs = trim(a_friendLine);
+		return !own.empty() && std::ranges::equal(own, theirs, [](char a, char b) {
+			return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b));
+		});
 	}
 }

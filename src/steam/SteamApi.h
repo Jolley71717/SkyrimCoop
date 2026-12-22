@@ -1,8 +1,12 @@
 #pragma once
 
+#include "steam/SteamPath.h"
+
 // The parts of the Steamworks flat API we use, resolved at runtime from the game's own
 // steam_api64.dll (we ship no Steam files). Types are declared here to match the Steamworks ABI
-// (8-byte packing on Windows).
+// (8-byte packing on Windows). Where that library lacks an interface's flat exports (1.5.97's old one), the interface is
+// asked of the Steam client by its version string and called through its vtable instead (src/steam/SteamPath.h); the
+// table below looks the same either way.
 namespace SteamApi
 {
 	using SteamId = std::uint64_t;
@@ -205,6 +209,10 @@ namespace SteamApi
 		// Whether this account is logged on to Steam's servers right now, for the first test's log (optional: nullptr if
 		// this Steam library lacks it; Skyrim's 1.7.104 library has it). Not in F4Multiplayer's table.
 		bool (*BLoggedOn)(void*) = nullptr;
+
+		// How each interface was reached (SteamPath::Interface order): the flat C exports, or the vtable of an interface
+		// asked of the Steam client by its version string (1.5.97's old steam_api64.dll). Fixed once Get() has succeeded.
+		std::array<SteamPath::Path, SteamPath::kCount> paths{};
 	};
 
 	constexpr int VOICE_OK = 0;
@@ -220,6 +228,9 @@ namespace SteamApi
 
 	// Why the last Get() returned nullptr, for the log ("" once it has succeeded). Main thread, like Get.
 	[[nodiscard]] std::string Unavailable();
+
+	// "flat", "vtable" or "mixed": how the interfaces were reached (SteamPath::Summary); "none" until Get() has succeeded.
+	[[nodiscard]] std::string_view PathSummary();
 
 	[[nodiscard]] inline NetworkingIdentity IdentityOf(SteamId a_id)
 	{

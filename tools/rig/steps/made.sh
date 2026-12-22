@@ -201,7 +201,7 @@ made_twin() {
 	say "$label: set-up (console): the $b placed $idb at $key ($bat there)"
 	if wait_until "$MADE_WAIT" _mr_answered "$b" "$idb" && _mr_phase "$b" "$idb" twin; then
 		local twin; twin=$(mr_col "$(_mr_ours "$b")" "$idb" 4)
-		if [ "$twin" = "$ida@$aid" ]; then
+		if [ -n "$ida" ] && [ -n "$aid" ] && [ "$twin" = "$ida@$aid" ]; then
 			pass "$label: the $b's own is the twin of the $a's" "twin=$twin"
 		else
 			fail "$label: the $b's own is the twin of the $a's" "twin=$twin, not $ida@$aid"
@@ -215,8 +215,9 @@ made_twin() {
 	else
 		fail "$label: the $b shows the $a's through its own" "row: $(dc "$b" 'npcs list' | tr '|' '\n' | grep "^ *$ida spawner=$aid" | cut -c1-200)"
 	fi
-	if [ -z "$(mr_row "$(dc "$a" 'npcs list')" "$idb:$bid" role)" ]; then
-		pass "$label: the $a shows no copy of the $b's" ""
+	r=$(dc "$a" 'npcs list')
+	if [ -n "$r" ] && [[ $r != error* ]] && [ -z "$(mr_row "$r" "$idb:$bid" role)" ]; then
+		pass "$label: the $a shows no copy of the $b's" "$(tr '|' '\n' <<<"$r" | grep -c .) line(s) in its list"
 	else
 		fail "$label: the $a shows no copy of the $b's" "the $a lists $idb:$bid"
 	fi
@@ -228,6 +229,7 @@ made_save() {
 	local label="made: the VM saves holding run-time NPCs of the host's" saves r key own
 	section "$label"
 	saves=$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)
+	save_ready vm "$label: the VM's engine lets it save (cansave)" || return 0
 	r=$(dc vm "console save $SAVE_NAME"); [ "$r" = ran ] || { fail "$label: the VM saves" "the console refused: $r"; return 0; }
 	sleep 8
 	if [ "$(dc vm ping)" != pong ]; then
@@ -343,6 +345,7 @@ made_putback() {
 step_made() {
 	local g vmid id key own
 	for g in host vm; do still $g; done
+	gather "made: both together in the open" || return 0   # steps/ready.sh
 	MADE_PLACED=(); MADE_TWIN=""
 	made_way host vm
 	for id in $(mr_placed_by host "$(printf '%s\n' ${MADE_PLACED[@]+"${MADE_PLACED[@]}"})"); do
@@ -423,7 +426,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "drop: still there is the rig's" "$(fake_drop yes)" "vm FF000901 | RIG "
 	# The legs' order: each leg's horses taken away before the next, the vm's way last (made_keep keeps its horse).
 	t "order: each leg alone" "$(
-		still() { :; }; section() { :; }; say() { :; }; _mr_pid() { [ "$1" = host ] && echo 1 || echo 2; }; dc() { echo ran; }
+		gather() { :; }; still() { :; }; section() { :; }; say() { :; }; _mr_pid() { [ "$1" = host ] && echo 1 || echo 2; }; dc() { echo ran; }
 		made_way() { echo "way:$1"; MADE_PLACED+=("$1 FF00$1"); }
 		made_twin() { echo twin; MADE_PLACED+=("host FF00t1" "vm FF00t2"); MADE_TWIN="FF00t1:1 FF00t2"; }
 		made_save() { echo save; }; made_keep() { echo "keep:$1"; }; made_quest() { :; }; made_putback() { echo "putback:${#MADE_PLACED[@]}"; }

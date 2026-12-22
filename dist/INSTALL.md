@@ -1,6 +1,6 @@
 # SkyrimCoop: install
 
-**Pre-alpha.** This is an early test build for two players over Steam (the settings allow up to 4 by default; more than two is untested): it has bugs, and some things in the game are not shared yet. Back up your saves before you play with it. The release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases) say what works and what is known not to; [docs/PLAN.md](https://github.com/Jolley71717/SkyrimCoop/blob/main/docs/PLAN.md) says what comes next.
+**Alpha.** This is an early build for two players over Steam (the settings allow up to 4 by default; more than two is untested): it has bugs, and some things in the game are not shared yet. Back up your saves before you play with it. The release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases) say what works and what is known not to; [docs/PLAN.md](https://github.com/Jolley71717/SkyrimCoop/blob/main/docs/PLAN.md) says what comes next.
 
 Everyone in a session needs the same version of the mod, and the same mods otherwise.
 
@@ -8,11 +8,11 @@ Everyone in a session needs the same version of the mod, and the same mods other
 
 - **The Elder Scrolls V: Skyrim Special Edition on Steam** (the Anniversary Edition is the same game with more content; only the Special Edition has been tested). Not the 2011 game ("Legendary Edition"), not Skyrim VR, not the GOG or Microsoft Store versions.
 - Windows.
-- **SKSE64**, the build made for your game version (2.3.1 for game 1.7.104), from [skse.silverlock.org](https://skse.silverlock.org/) or [its Nexus page](https://www.nexusmods.com/skyrimspecialedition/mods/30379). The game's version is in the properties of `SkyrimSE.exe`. Copy `skse64_loader.exe` and the `skse64_*.dll` next to `SkyrimSE.exe`, and the archive's `Data` folder into the game's `Data` folder.
-- **Address Library for SKSE Plugins**, the file made for your game version, from [its page on Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/32444?tab=files): "All in One (1.7.104.0)" for the current game. Without it the plugin does not load, and its log says why.
+- **SKSE64**, the build made for your game version (2.3.1 for game 1.7.104, 2.0.20 for game 1.5.97), from [skse.silverlock.org](https://skse.silverlock.org/) or [its Nexus page](https://www.nexusmods.com/skyrimspecialedition/mods/30379). The game's version is in the properties of `SkyrimSE.exe`. Copy `skse64_loader.exe` and the `skse64_*.dll` next to `SkyrimSE.exe`, and the archive's `Data` folder into the game's `Data` folder.
+- **Address Library for SKSE Plugins**, the file made for your game version, from [its page on Nexus Mods](https://www.nexusmods.com/skyrimspecialedition/mods/32444?tab=files): "All in One (1.7.104.0)" for the current game, or the Special Edition file `version-1-5-97-0.bin` for game 1.5.97. Without it the plugin does not load, and its log says why.
 - This mod: install the zip with a mod manager, or extract it into `Skyrim Special Edition\Data`.
 
-The mod is tested on game version 1.7.104 (the current Steam version). Older Anniversary Edition versions (1.6.317 and later) load with a warning in the log; 1.5.97 and older are not supported.
+The mod is made and tested on game version 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, with a warning in the log, but the whole mod has not been tested there. All others do not load.
 
 Always start the game with SKSE (`skse64_loader.exe`, or your mod manager's SKSE launcher).
 

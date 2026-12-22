@@ -136,6 +136,64 @@ TEST("peace asks: may-it-attack (a creature's way to a fight) refuses a stand-in
 	CHECK(PeaceRules::Name(Ask::kCount) == "?");
 }
 
+TEST("peace foes: an enemy of the players we run may pick a stand-in as its target and attack it; no one else, and only those asks")
+{
+	// A bandit or a wolf we run, alive: our player's enemy here is the friend's too.
+	CHECK(PeaceRules::Foe(true, false, false, true));
+	CHECK(!PeaceRules::Foe(false, false, false, true));  // dead
+	CHECK(!PeaceRules::Foe(true, true, false, true));    // a guard: a stand-in's deeds are no crime here
+	CHECK(!PeaceRules::Foe(true, false, true, true));    // our player's follower
+	CHECK(!PeaceRules::Foe(true, false, false, false));  // a townsperson, a friendly NPC: leaves stand-ins alone
+	// Its asking about a stand-in is let through; a stand-in's asking still is not, nor one stand-in's about another.
+	CHECK(!PeaceRules::Refused(false, true, false, true));
+	CHECK(PeaceRules::Refused(true, false, false, true));
+	CHECK(PeaceRules::Refused(true, true, false, true));
+	CHECK(!PeaceRules::Refused(false, false, false, true));
+	// Only a target or an attack is a foe's to ask: no talk, crowd or flight from a stand-in.
+	CHECK(PeaceRules::FoeMayAsk(Ask::kTarget));
+	CHECK(PeaceRules::FoeMayAsk(Ask::kAttack));
+	CHECK(!PeaceRules::FoeMayAsk(Ask::kTalk));
+	CHECK(!PeaceRules::FoeMayAsk(Ask::kWatch));
+	CHECK(!PeaceRules::FoeMayAsk(Ask::kFlee));
+}
+
+TEST("peace turns: a friend's hit makes the foe's target their stand-in, held by one fixed selector, let go once it steers no more")
+{
+	using PeaceRules::Turn;
+	// The engine's ordered attack's priority, above the standard selector's (1, +55FEE0's).
+	static_assert(PeaceRules::TURN_PRIORITY == 3);
+	// None held: one made; MAX_TURNS held: the hit only starts the fight.
+	CHECK(PeaceRules::TurnOf(false, false, false, 0) == Turn::kNew);
+	CHECK(PeaceRules::TurnOf(false, false, false, PeaceRules::MAX_TURNS - 1) == Turn::kNew);
+	CHECK(PeaceRules::TurnOf(false, false, false, PeaceRules::MAX_TURNS) == Turn::kFull);
+	// Held, live, on the same stand-in: nothing more (the 8 hits of one friend make one turn).
+	CHECK(PeaceRules::TurnOf(true, true, true, 1) == Turn::kAlready);
+	// Another friend struck it: on them now. One the engine let go (a new fight, the target off the list): made again.
+	CHECK(PeaceRules::TurnOf(true, true, false, 1) == Turn::kReplace);
+	CHECK(PeaceRules::TurnOf(true, false, true, 1) == Turn::kReplace);
+	CHECK(PeaceRules::TurnOf(true, false, true, PeaceRules::MAX_TURNS) == Turn::kReplace);  // a replace frees its own slot
+	// Kept while the foe is here, a foe and steered; any of those gone: released.
+	CHECK(PeaceRules::KeepTurn(true, true, true));
+	CHECK(!PeaceRules::KeepTurn(false, true, true));  // unloaded or gone
+	CHECK(!PeaceRules::KeepTurn(true, false, true));  // dead, or no foe now (calmed, a follower)
+	CHECK(!PeaceRules::KeepTurn(true, true, false));  // its fight ended or the stand-in is off its group's list
+}
+
+TEST("peace foes: the set takes one more between sweeps, never 0, never twice, none past its room")
+{
+	PeaceRules::IdSet<2> set;
+	const std::array<std::uint32_t, 1> one{ 0x10 };
+	CHECK(set.Assign(one));
+	CHECK(!set.Add(0));
+	CHECK(set.Add(0x10));  // there already
+	CHECK(set.Count() == 1);
+	CHECK(set.Add(0x20));
+	CHECK(set.Contains(0x20));
+	CHECK(!set.Add(0x30));  // full
+	CHECK(!set.Contains(0x30));
+	CHECK(set.Count() == 2);
+}
+
 TEST("peace calm: an actor fighting a stand-in is told to stop, again only after the cool-down")
 {
 	PeaceRules::CalmBook book;

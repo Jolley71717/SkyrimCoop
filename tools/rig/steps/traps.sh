@@ -57,6 +57,10 @@ TRAPS_BEAR_CELLS=${TRAPS_BEAR_CELLS:-"WarehouseTraps HonningbrewMeadery02 Irkngt
 TRAPS_GEM_CELLS=${TRAPS_GEM_CELLS:-"WarehouseTraps HobsFallCave01 Valthume02"}           # ... for a soul gem in its trap
 TRAPS_WAIT=${TRAPS_WAIT:-20}      # s: a word is told, passed on and made (four batches a second, read four times a second)
 TRAPS_RADIUS=${TRAPS_RADIUS:-4000}  # how far the walker looks for a trap
+TRAPS_WALK_MAX=${TRAPS_WALK_MAX:-900}  # u: a trap farther than this is reached by a console placement first (walks of 193-626 u reached
+                                       # theirs; every one of 1068 u or more stuck on the cells' walls, gate030 runs)
+TRAPS_PLACE_SHORT=${TRAPS_PLACE_SHORT:-300}  # u: ... that far short of it, on the line from the player, at its height
+TRAPS_PLACE_OFF=${TRAPS_PLACE_OFF:-150}  # u: ... and at most this much farther once it stands there (it fell a floor, or into a wall's far side)
 TRAPS_FIND_WAIT=${TRAPS_FIND_WAIT:-15}  # s at most: after a coc, each game asked again each second for a trap both worlds hold
 TRAPS_PAST=${TRAPS_PAST:-250}       # u: how far past a tripwire the walker walks on (its trigger is a few units across)
 TRAPS_APPROACH=${TRAPS_APPROACH:-250}  # u: how near a one-shot trap the walker comes before it walks on through it
@@ -82,6 +86,9 @@ tr_pos() { sed -n 's/.*pos=(\([-0-9.]*\),\([-0-9.]*\),.*/\1 \2/p' <<<"$1"; }
 # tr_past <px> <py> <tx> <ty> <d>: the point d units past the trap (tx,ty) on the line from the player (px,py) through it,
 # as whole units; nothing when the two are less than a unit apart (no line)
 tr_past() { awk -v px="$1" -v py="$2" -v tx="$3" -v ty="$4" -v d="$5" 'BEGIN { dx = tx - px; dy = ty - py; l = sqrt(dx * dx + dy * dy); if (l < 1) exit 1; printf "%d %d\n", tx + dx / l * d, ty + dy / l * d }'; }
+# tr_beside <px> <py> <tx> <ty> <d> <turn>: the point d units short of the trap, on that line turned about the trap by so
+# many degrees, as whole units; nothing when there is no line
+tr_beside() { awk -v px="$1" -v py="$2" -v tx="$3" -v ty="$4" -v d="$5" -v a="$6" 'BEGIN { dx = px - tx; dy = py - ty; l = sqrt(dx * dx + dy * dy); if (l < 1) exit 1; a = atan2(dy, dx) + a * atan2(0, -1) / 180; printf "%.0f %.0f\n", tx + cos(a) * d, ty + sin(a) * d }'; }
 # tr_uses <refs reply> <n>: the n-th number of uses= (1 sent, 2 made, 3 refused)
 tr_uses() { field uses "$1" | cut -d/ -f"$2"; }
 # tr_vcount <verdicts= value> <verdict>: how many words were judged so (verdicts=live:1,quiet:2; "-" none: 0)
@@ -165,8 +172,28 @@ tr_walked() { local k st; for ((k = 0; k < 50; k++)); do st=$(dc "$1" walkto); [
 tr_dist() { field dist "$(tr_ref "$1" "$2")"; }
 
 # tr_approach <who> <ref> <near>: that game's player walks up to the trap, to within near (walk_up, as pickups': walkto,
-# real movement, with a side step round what stops it); 1 and a RIG when it could not
+# real movement, with a side step round what stops it); 1 and a RIG when it could not. One farther than TRAPS_WALK_MAX is
+# placed TRAPS_PLACE_SHORT short of it, on the player's side, then a quarter round it each time until it stands near and
+# the walk gets there (the 07:04 round: put on the one side, it stood 709 u off, on another floor, and walked away)
 tr_approach() {
+	local d p t to z turn put=""
+	d=$(tr_dist "$1" "$2"); d=${d%.*}
+	if is_num "$d" && [ "$d" -gt "$TRAPS_WALK_MAX" ]; then
+		p=$(tr_pos "$(dc "$1" where)"); t=$(tr_ref "$1" "$2"); z=$(field z "$t"); z=${z%.*}
+		for turn in 0 90 -90 180; do
+			# shellcheck disable=SC2086
+			is_num "$z" && to=$(tr_beside $p $(tr_xy "$t") "$TRAPS_PLACE_SHORT" "$turn") || break
+			dc "$1" "console player.setpos x ${to% *}" >/dev/null; dc "$1" "console player.setpos y ${to#* }" >/dev/null; dc "$1" "console player.setpos z $z" >/dev/null
+			sleep 1
+			WALK_DIST=$(tr_dist "$1" "$2"); put="$put $turn: ${WALK_DIST:-?} u"
+			is_num "$WALK_DIST" && _cmp "$WALK_DIST" '<=' $((TRAPS_PLACE_SHORT + TRAPS_PLACE_OFF)) || continue
+			healed "$1: stands near the trap $2 to walk to it" "it was $d u off (walks past $TRAPS_WALK_MAX u stick on the cell's walls): tried$put; placed with the console $TRAPS_PLACE_SHORT u short of it, $turn degrees round it (setpos, set-up), the rest walked: now $WALK_DIST u"
+			walk_up "$1" "$2" "$3" tr_dist "$TRAPS_WALK" "$TRAPS_WALKS" && return 0
+			put="$put, the walk ${WALK_DIST:-?} u"
+		done
+		rig_fault walk "$1: walks up to $2 (within $3 u)" "placed round it, degrees and how far it stood:${put:- nowhere}; the walk: ${WALK_END:-none}"
+		return 1
+	fi
 	walk_up "$1" "$2" "$3" tr_dist "$TRAPS_WALK" "$TRAPS_WALKS" && return 0
 	rig_fault walk "$1: walks up to $2 (within $3 u)" "it stood ${WALK_DIST:-?} u from it; the walk: ${WALK_END:-none}"
 	return 1
@@ -333,6 +360,19 @@ tr_oneshot_alone() {
 	TR_REF=$ref
 }
 
+# tr_open_both <who> <ref>: the bear trap reads armed in both worlds on TRAPS_OPEN_READS reads in a row, a second apart,
+# within TRAPS_OPEN_WAIT s
+TRAPS_OPEN_READS=${TRAPS_OPEN_READS:-2}
+TRAPS_OPEN_WAIT=${TRAPS_OPEN_WAIT:-8}
+tr_open_both() {
+	local t=0 ok=0 o; o=$(other "$1")
+	while [ "$t" -lt "$TRAPS_OPEN_WAIT" ]; do
+		if tr_armed "$1" "$2" && tr_armed "$o" "$2"; then ok=$((ok + 1)); [ "$ok" -ge "$TRAPS_OPEN_READS" ] && return 0; else ok=0; fi
+		sleep 1; t=$((t + 1))
+	done
+	return 1
+}
+
 # tr_bear <who>: that game's player snaps an open bear trap shut (an activation) and sets it open again; the other's
 # reads each within TRAPS_WAIT; neither use goes as a mechanism's
 tr_bear() {
@@ -342,6 +382,12 @@ tr_bear() {
 	local os0
 	s0=$(tr_count "$who" sent); os0=$(tr_count "$o" sent); u0=$(tr_uses "$(dc "$who" refs)" 1); m0=$(tr_uses "$(dc "$o" refs)" 2)
 	tr_approach "$who" "$ref" "$TRAPS_NEAR" || return 1
+	# read it first: a bear trap already gone off (the walk up set it off, in either world) is never dev-activated, or the
+	# "snap" opens it again (9e4870e gate: the host's went off at 03:28:31 as the vm walked up; the vm's activate re-opened it)
+	if ! tr_open_both "$who" "$ref"; then
+		rig_setup state "$who: the bear trap $ref open in both worlds before the snap" "$who: $(tr_ref "$who" "$ref" | cut -c1-140) | $o: $(tr_ref "$o" "$ref" | cut -c1-140)"
+		return 1
+	fi
 	r=$(dc "$who" "traps use $ref")
 	[ "$r" = activated ] || { rig_fault walk "$who: snaps the bear trap $ref shut within reach" "'traps use' replied '$r'"; return 1; }
 	if wait_until 10 tr_spent "$who" "$ref"; then pass "$who: snapped the bear trap $ref shut" "$(tr_ref "$who" "$ref" | cut -c1-160)"
@@ -362,6 +408,7 @@ tr_bear() {
 	# A trap's use is its word's, never a mechanism's: the user sent no use, the other made none.
 	if is_num "$u0" && is_num "$m0"; then
 		r=$(dc "$who" refs)
+		# proof: u0 and m0 are numbers here
 		if [ "$(tr_uses "$r" 1)" = "$u0" ] && [ "$(tr_uses "$(dc "$o" refs)" 2)" = "$m0" ]; then pass "both: the bear trap's uses went as its word, never as a mechanism's use" "$who uses=$(field uses "$r")"
 		else fail "both: the bear trap's uses went as its word, never as a mechanism's use" "$who uses=$(field uses "$r") (sent was $u0); $o uses=$(field uses "$(dc "$o" refs)") (made was $m0)"; fi
 	fi
@@ -478,6 +525,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "past: 250 past the trap from the player" "$(tr_past 0 0 100 0 250)" "350 0"
 	t "past: the other way" "$(tr_past 100 300 100 200 50)" "100 150"
 	t "past: no line when on it" "$(tr_past 5 5 5 5 250 || echo none)" none
+	t "beside: short of the trap, a quarter round, behind it" "$(tr_beside 1000 0 0 0 300 0),$(tr_beside 1000 0 0 0 300 90),$(tr_beside 1000 0 0 0 300 180)" "300 0,0 300,-300 0"
+	t "beside: no line when on it" "$(tr_beside 5 5 5 5 300 0 || echo none)" none
+	# a trap 2000 u off whose near side is another floor (709 u once put there) and whose second side is 300 u from it
+	ap() { ( FAR=$1; PUTS=$d/puts; echo 0 > "$PUTS"; dc() { case "$2" in where) echo "pos=(2000,0,0)" ;; "console player.setpos z"*) echo $(($(cat "$PUTS") + 1)) > "$PUTS"; echo ran ;; *) echo ran ;; esac; }
+		tr_ref() { echo "ref=$2 found=1 x=0 y=0 z=10"; }; tr_dist() { case "$(cat "$PUTS")" in 0) echo 2000 ;; "$FAR"|[1-$FAR]) echo 709 ;; *) echo 300 ;; esac; }
+		walk_up() { echo "walk after $(cat "$PUTS")"; }; healed() { :; }; rig_fault() { echo "RIG $1"; }; tr_approach host 000876EB 250; echo "rc=$?" ) | tr '\n' ' '; }
+	t "approach: put on a side that is another floor: the next side, then walked" "$(ap 1)" "walk after 2 rc=0 "
+	t "approach: near it on no side: RIG, nothing walked" "$(ap 4 | grep -o '^RIG [a-z]*\|rc=.*')" "RIG walk
+rc=1 "
 	t "uses: sent, made, refused" "$(tr_uses 'installed=1 uses=4/2/1 lastRefused=- lent=5' 1),$(tr_uses 'installed=1 uses=4/2/1 lastRefused=-' 2),$(tr_uses 'uses=4/2/1' 3)" 4,2,1
 
 	t "verdict counts: each named, none when absent or '-'" "$(tr_vcount 'live:3,quiet:12,nothing:1' quiet),$(tr_vcount 'live:3,nothing:1' quiet),$(tr_vcount - live),$(tr_vcount '' nothing)" 12,0,0,0
@@ -588,6 +644,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 1; o=$(run 6 tr_bear host)
 	t "bear: snapped, told, shut in the other's, set open, open in the other's, no mechanism use, not told there: passes" "$(verdicts "$o")" "PASS=7 "
 	t "bear: ... the states" "$(get host 0001B001),$(get vm 0001B001)" armed,armed
+	fake 1; o=$(run 6b eval 'eval "_ta() $(declare -f tr_approach | tail -n +2)"; tr_approach() { _ta "$@"; put vm 0001B001 fired; }; tr_bear host')
+	t "bear: gone off in the other's world on the walk up: no snap (it would open it again), a RIG, never FAIL" "$(verdicts "$o" | grep -c FAIL),$(grep -cE '^RIG(FAULT)? +host: the bear trap 0001B001 open in both' <<<"$o"),$(get host 0001B001)" 0,1,armed
+	fake 1; o=$(run 6c eval 'eval "_ta() $(declare -f tr_approach | tail -n +2)"; tr_approach() { _ta "$@"; put host 0001B001 fired; }; tr_bear host')
+	t "bear: gone off in its own world on the walk up: not activated (stays shut), a RIG" "$(grep -cE '^RIG(FAULT)? +host: the bear trap 0001B001 open in both' <<<"$o"),$(get host 0001B001)" 1,fired
 	fake 1; o=$(run 7 tr_bear vm)
 	t "bear: the VM's way passes too" "$(verdicts "$o")" "PASS=7 "
 	fake 0; o=$(run 8 tr_bear host)

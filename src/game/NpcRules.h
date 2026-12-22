@@ -289,6 +289,38 @@ namespace NpcRules
 		return a_mode == Mode::kFar && a_alive && a_offRunner > FAR_SNAP;
 	}
 
+	// A spawn's copy is there only while it is mirrored: left to its own AI, another game's summon is nobody's here and
+	// fights our player (a 2 s grace for every copy not mirrored, on the rig, left summons' copies up to shoot the friend
+	// and to die here as bodies kept, never taken away). It is taken away at the first
+	// tick it is not, but for one placed less than SPAWN_LEAVE_AFTER ago and now elsewhere: the rig saw a made horse's copy
+	// placed and taken away as elsewhere 0.26 s later (its runner's id given again to a new horse, its first states read
+	// against the old one's), then the VM's own horse made at the same spot was no twin of it (the horse twice in both
+	// games). A spawn whose runner sends no states (kSilent: dead, gone) or far is never kept for it.
+	inline constexpr auto SPAWN_LEAVE_AFTER = 2s;
+	// A copy let go of has its graph reset (NpcSync ResetLetGo: NotifyAnimationGraph "IdleForceDefaultState") only once our
+	// player is in the world and has been for LOAD_SETTLE: the tick once ran from SKSE's task queue, not always on the game's main
+	// thread (GameThread.h; now only the frame hook ticks), and a VM's tick froze for good just after a coc handed it 11 NPCs, inside the load (a trigger
+	// entered "during a load" in that tick). An actor's graph read then may be one its loader is still building. Kept
+	// pending meanwhile, reset after.
+	inline constexpr auto LOAD_SETTLE = 3s;
+	[[nodiscard]] constexpr bool GraphResetWaits(bool a_inWorld, Clock::duration a_sinceInWorld)
+	{
+		return !a_inWorld || a_sinceInWorld < LOAD_SETTLE;
+	}
+
+	// A spawn's body placed again after a save (NpcSync BeforeSave) is placed alive and killed by its runner's word
+	// (TendCopyHealth's kKill) once its 3D is loaded, a few frames later. Its runner sends no states of a body, so its mode
+	// is silent from its first tick: the rig saw such a copy taken away (silent) 48 ms after it came back. It stays until
+	// it dies here (then the body keep holds it, KeepsSpawnBody), or BODY_BACK_WAIT if the kill never comes.
+	inline constexpr auto BODY_BACK_WAIT = 5s;
+	[[nodiscard]] constexpr bool SpawnLeaves(Mode a_mode, Clock::duration a_placedFor, bool a_bodyBack = false)
+	{
+		if (a_bodyBack) {
+			return a_placedFor >= BODY_BACK_WAIT;
+		}
+		return a_mode != Mode::kElsewhere || a_placedFor >= SPAWN_LEAVE_AFTER;
+	}
+
 	// A copy the furniture holds (Furniture::Held: not placed by its runner's states) only waiting by the furniture its
 	// runner is in, not in it (its sit state normal: ActorState's word at +8, bits 14-17, as SetSitSleepState +6C2CC0
 	// writes it), stays held only within WAIT_BY_MOST of where its runner is. Farther, it is placed where its runner is
@@ -414,8 +446,11 @@ namespace NpcRules
 	// states, as it does for a stand-in, so they would come twice) and names no graph takes. A graph's event names are
 	// compared without case, as the game's string cache keeps them. An idle's end (IdleStop) is played: an actor's AI ends
 	// its idle before it walks (+6F0E30, the actions IdleStop and IdleStopInstant), a copy's does not, and an idle that
-	// drives it and is never ended turns the walk away.
-	inline constexpr std::array<std::string_view, 18> LOCAL_EVENTS{
+	// drives it and is never ended turns the walk away. CyclicFreeze and CyclicCrossBlend are the movement controller's own
+	// (its MovementMessageFreezeDirection handler, +6A92A0: state 0 or 3 sends CyclicFreeze, state 1 CyclicCrossBlend),
+	// sent by every actor's engine as it walks and turns, never by its AI: a copy at weapon state 0 turned them away by the
+	// dozen, and each was counted as a refusal of its runner's fight.
+	inline constexpr std::array<std::string_view, 20> LOCAL_EVENTS{
 		"moveStart",
 		"moveStop",
 		"SneakStart",
@@ -429,11 +464,13 @@ namespace NpcRules
 		"JumpLand",
 		"JumpLandDirectional",
 		"JumpLandEnd",
-		"SwimStart",
+		"SwimStart",  // the copy's own engine sends them, by its swim action (Water::SwimPlaced)
 		"SwimStop",
 		"turnStart",
 		"turnStop",
 		"StartIdleAnimationDriven",  // each game's engine sends its own (+725EF0), and it is kept from these (Gait::KeptFrom)
+		"CyclicFreeze",              // the movement controller's (+6A92A0), on every actor
+		"CyclicCrossBlend",          // the same
 	};
 
 	[[nodiscard]] inline bool SameName(std::string_view a_a, std::string_view a_b)
@@ -444,12 +481,16 @@ namespace NpcRules
 	// A graph event of getting on or off a mount, or of riding one (a rider's "HorseEnter", "HorseExit", its mounted
 	// locomotion, a dragon rider's): each game's engine plays those itself as it seats a rider (docs/DESIGN.md, "Riding"),
 	// so a friend's or a runner's are never played again on a stand-in or a copy, which may not be on its mount yet. Names
-	// that start with "horse", or hold "mount" or "dragonrid", in any case.
+	// that, less a paired idle's "pa_" (the rider's "pa_HorseEnter"), start with "horse", or hold "mount" or "dragonrid",
+	// in any case.
 	[[nodiscard]] inline bool MountEvent(std::string_view a_event)
 	{
 		const auto lower = [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); };
 		std::string name(a_event.size(), '\0');
 		std::ranges::transform(a_event, name.begin(), lower);
+		if (name.starts_with("pa_")) {
+			name.erase(0, 3);
+		}
 		return name.starts_with("horse") || name.find("mount") != std::string::npos || name.find("dragonrid") != std::string::npos;
 	}
 
@@ -591,12 +632,36 @@ namespace NpcRules
 	// A spawn's copy that lies dead here (a summoned or commanded dragon, shot down) is kept, though its runner sends no
 	// more states for it, while our player is in its space within MIRROR_WITHIN of it, for at most SPAWN_BODY_KEEP. Its own
 	// death scripts run here as a load-order NPC's body's do (a dragon's soul absorbed once our player comes near, its skin
-	// turned to bones; docs/DESIGN.md, "Dragon souls and word walls"), and taking it away would cut them off.
+	// turned to bones; docs/DESIGN.md, "Dragon souls and word walls"), and taking it away would cut them off. And while our
+	// player's container menu shows it (a_inOurMenu: LootSync's menu holder), however long or far: taken away under the
+	// open menu, the takes after it named a container no longer there (the TLA+ spec KillLoot, finding F3).
+	// a_gone: its runner said its engine deleted it (protocol 45, ClaimWhy::kGone): a summon's end, SummonCreatureEffect::
+	// Finish (+5E3540, AE ID 34991) deleting it at once, or, for one in a high process, the fade it starts (+6FE170, AE ID
+	// 39456) deleting it as the fade ends (+6FE1F0, AE ID 39457); both SetDelete, TESForm vtable slot 0x23. That body lies in
+	// no world now, so the keep is not for it: only the open menu holds it. A dragon's or any other body its runner still
+	// has keeps the keep.
 	inline constexpr auto SPAWN_BODY_KEEP = std::chrono::seconds{ 300 };
 
-	[[nodiscard]] inline bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, Clock::duration a_deadFor)
+	[[nodiscard]] inline bool KeepsSpawnBody(bool a_dead, std::optional<float> a_fromOurPlayer, Clock::duration a_deadFor, bool a_inOurMenu = false, bool a_gone = false)
 	{
-		return a_dead && a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN && a_deadFor < SPAWN_BODY_KEEP;
+		return a_dead && (a_inOurMenu || (!a_gone && a_fromOurPlayer && *a_fromOurPlayer <= MIRROR_WITHIN && a_deadFor < SPAWN_BODY_KEEP));
+	}
+
+	// Whether a copy no other game runs goes now: one run here now goes (our NPC shows it), one nobody runs goes once its
+	// last state is old (kept a short while meanwhile, its own AI showing it, until another game takes it), and a spawn
+	// its runner said gone (a_gone, above) goes at once; a body kept (KeepsSpawnBody) stays.
+	[[nodiscard]] constexpr bool CopyGoes(bool a_nobody, bool a_fresh, bool a_gone, bool a_keepBody)
+	{
+		return (!a_nobody || !a_fresh || a_gone) && !a_keepBody;
+	}
+
+	// A spawn's copy placed here blocked to activation (a living one is nothing to say to here) has the block lifted once it
+	// lies dead, to be searched. Should it live again (raised in its runner's game, then here: CopyHealth's kRevive), the
+	// block goes back on at once: else our player could talk to it, pickpocket it or open its inventory as a container
+	// (the TLA+ spec KillLoot, finding F5). a_opened: its block was lifted as a body.
+	[[nodiscard]] constexpr bool BlocksAgain(bool a_opened, bool a_deadNow)
+	{
+		return a_opened && !a_deadNow;
 	}
 
 	// ---- its gear ----

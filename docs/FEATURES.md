@@ -222,7 +222,7 @@ Lots of people play Skyrim with mods, often hundreds. Asking a group to have exa
 
 *How:* carry the sister mod's `FormTranslate.h` and its session plugin table: every form id on the wire is the session's; each game maps by plugin name at `Session`'s send and receive; a message type without a case in the translator stops the build. Full plugins (`.esm`, `.esp`) and light plugins (`.esl`, and `.esp` or `.esm` flagged light) are mapped apart, a plugin light in one game and full in the other included; ids made at run time (`FF`) pass untouched.
 
-**What must match.** The game version (1.7.104 today), the same SkyrimCoop protocol, and SKSE with the Address Library. Nothing else is required to join.
+**What must match.** The same SkyrimCoop protocol, and SKSE with the Address Library for each game's version. The mod is made and tested on 1.7.104; older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there, nor two versions in one session. Nothing else is required to join.
 
 *How:* the hello's checks: protocol version, password, room. The load-order hash is needed only for a hello without a list (a test bot).
 
@@ -258,7 +258,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the sister mod's door and lock sharing: watch what players activate and the doors near them, send open and lock changes, set them in the other games.
 
-**Containers and loot.** What one player takes from a chest, a barrel, a sack or a body is gone for the others; what one puts in is there. Chests hold the same loot in every game: the host's game rolls a container's contents the first time anyone opens it.
+**Containers and loot.** What one player takes from a chest, a barrel, a sack or a body is gone for the others; what one puts in is there. Each game still rolls a chest's random loot on its own, so two players can see different things in the same chest until one empties it; the host's roll for everyone comes later.
 
 *How:* the sister mod's container ledger (numbered changes, applied in order); its books are game-free and carry. Skyrim's items keep their tempering, enchantment, poison, charge and name with them. The sister mod lets each game roll its own chest; sending the host's roll is new.
 
@@ -514,5 +514,5 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 9. **Whose level do leveled enemies use?** Recommended: the group's average, as the sister mod, with the host able to choose the host's level or the highest.
 10. **Dragon souls: one for whoever is closest, or one each?** Recommended: one each for every player near the dragon when it dies. It is what each game's own death script does anyway, and nobody misses shouts.
 11. **Home chests: shared like any container?** Recommended: yes, so a group can keep its stash in a house; a player's own items are safe in their own inventory.
-12. **The old game (1.5.97) that many heavily modded setups keep: support it?** Recommended: not for v0.1; ask players after v0.1 and decide by demand (DESIGN.md already lists it as a decision to confirm).
+12. **The old game (1.5.97) that many heavily modded setups keep: support it?** Decided after v0.1, when a player asked: yes, in the same DLL (DESIGN.md, "Both game lines"), as an experiment until the whole mod has been tested on it.
 13. **Radiant quests in v0.1: each player's own, or held back until they can be shared?** Recommended: each player's own in v0.1 (they work, just not together), shared in v0.2.

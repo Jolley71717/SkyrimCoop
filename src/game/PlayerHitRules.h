@@ -23,6 +23,12 @@
 // the other way: refused on the stand-in in the runner's game, sent to the friend's game as a numbered hit, and put on its
 // real player there with its copy of the NPC as the caster (AddTarget again, so its own resistances and wards apply). In
 // the victim's game the same kind from a copy is refused: its runner sends it. One delivery, one source.
+//
+// A player's own spell of that kind that helps (Healing Hands, Heal Other: both are delivered to a target actor) goes the
+// same way, and only so: their stand-in replaying it finds no target. The engine takes a target actor (+5CEFC0, AE 34457;
+// SE 33677) from the crosshair for the player and from its combat target for anyone else, and a stand-in fights no one.
+// What a friend's stand-in casts at a place, around itself or aims (Grand Healing, Courage) still reaches our player from
+// its replay.
 namespace PlayerHitRules
 {
 	// MagicSystem::Delivery, as the game numbers it.
@@ -65,12 +71,28 @@ namespace PlayerHitRules
 		return a_casterOurAlly && a_harmful ? AtRunner::kSpared : AtRunner::kSend;
 	}
 
-	// In the victim's game, an effect on our player from a copy of an NPC another game runs: refused when its runner's game
+	// In the caster's game: our own player's effect on a friend's stand-in. Only one that helps (EffectRules::HelpsPlayer)
+	// is sent: friendly fire is off.
+	[[nodiscard]] constexpr AtRunner JudgeOurs(Pipe a_pipe, bool a_helps)
+	{
+		return a_pipe == Pipe::kRunner && a_helps ? AtRunner::kSend : AtRunner::kNotOurs;
+	}
+
+	// In the caster's game: how much stronger than the spell's own magnitude our player's cast is: the caster's perks (a_perked
+	// of a_base, the engine's own reckoning) and a dual cast's (a_dual, the engine's factor; 1 for one hand). Sent as the hit's
+	// power, which the friend's game multiplies the magnitude by (+5BADA0): the stand-in casting there has no perks.
+	[[nodiscard]] constexpr float CasterPower(float a_base, float a_perked, float a_dual)
+	{
+		const float perks = a_base > 0.0f && a_perked > 0.0f ? a_perked / a_base : 1.0f;
+		return perks * (a_dual > 1.0f ? a_dual : 1.0f);
+	}
+
+	// In the victim's game, an effect on our player from a friend's stand-in or a copy of an NPC another game runs: refused when its runner's game
 	// sends that kind (the same deed would count twice, or once from a copy whose AI ran while its runner's states were late
 	// and never did it there).
-	[[nodiscard]] constexpr bool RefusesFromCopy(bool a_casterIsCopy, Pipe a_pipe)
+	[[nodiscard]] constexpr bool RefusesFromCopy(bool a_casterIsShown, Pipe a_pipe)
 	{
-		return a_casterIsCopy && a_pipe == Pipe::kRunner;
+		return a_casterIsShown && a_pipe == Pipe::kRunner;
 	}
 
 	// In the victim's game, a melee blow of a copy of another game's NPC that the engine is about to land on our player.
@@ -82,7 +104,8 @@ namespace PlayerHitRules
 	// townsman fighting the VM's player (a pickpocket it caught) downed the host's. So the check is made here instead:
 	// the blow lands only on a player it fights here. That is one it is hostile to (a bandit: its factions or a crime
 	// here), or one who fought it (our player's blow on it lately), or its own combat target here (a copy whose AI ran).
-	// Its runner's game refuses the same blow on our stand-in in any case (StandInPeace: no fight holds a stand-in).
+	// Its runner's game refuses the same blow on our stand-in in any case (StandInPeace: a ghost, its wounds given back;
+	// a foe there may fight it, never hurt it).
 	[[nodiscard]] constexpr bool CopyBlowLands(bool a_hostileToUs, bool a_weStruckIt, bool a_targetsUs)
 	{
 		return a_hostileToUs || a_weStruckIt || a_targetsUs;
@@ -93,17 +116,18 @@ namespace PlayerHitRules
 	{
 		kApply,     // put on our player
 		kDupe,      // heard already (its number)
-		kFriendly,  // its caster is a friend's companion: friendly fire is off
+		kFriendly,  // its caster is a friend, or a friend's companion, and it does not help: friendly fire is off
 		kNoPlayer,  // our player is not there to take it (dead, no 3D, a load)
 		kCount,
 	};
 
-	[[nodiscard]] constexpr Heard JudgeHeard(bool a_fresh, bool a_casterFriendAlly, bool a_harmful, bool a_playerReady)
+	// a_fromPlayer: the friend's own effect (not an NPC's); a_helps: EffectRules::HelpsPlayer of it.
+	[[nodiscard]] constexpr Heard JudgeHeard(bool a_fresh, bool a_casterFriendAlly, bool a_harmful, bool a_playerReady, bool a_fromPlayer = false, bool a_helps = false)
 	{
 		if (!a_fresh) {
 			return Heard::kDupe;
 		}
-		if (a_casterFriendAlly && a_harmful) {
+		if ((a_casterFriendAlly && a_harmful) || (a_fromPlayer && !a_helps)) {
 			return Heard::kFriendly;
 		}
 		return a_playerReady ? Heard::kApply : Heard::kNoPlayer;

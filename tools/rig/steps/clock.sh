@@ -58,6 +58,9 @@
 #      dispelled (console
 #      `player.dispelallspells`): the VM says so (askReleases= up), the host lets the weather go (asked=00000000, askLetGo=
 #      up), and the VM follows the host's sky again, pinned, its weather the host's.
+#   7b. The same spell cast by the host's player (clock_host_magic_leg), from a rain both games show: its script holds its
+#      weather in the host's game (override=1, overrideWeather=), and both skies turn to it; dispelled, the host's
+#      override is let go, and a rain the host changes to is the VM's again.
 #   8. The walled city, both ways: one player is put inside CLOCK_CITY's walls (console coc: the scene, said), a child
 #      worldspace on Tamriel's climate, the other outside; both read one sky (world=), and a weather the host changes to is
 #      the VM's. The player goes back to SMOKE_CELL (coc). Any weather override left is let go in both games (`clock
@@ -401,6 +404,33 @@ clock_magic_leg() {
 	else fail "vm: follows the host's sky again, pinned" "pinned=$(clock_key vm pinned) magic=$(clock_key vm magic) override=$(clock_key vm override) vm weather=$(clock_key vm weather) host weather=$(clock_key host weather)"; fi
 }
 
+# clock_host_magic_leg: the host's weather spell is the VM's sky too (the step's 7b), and so is the sky after it
+clock_host_magic_leg() {
+	local rain mine
+	rain=$(clock_hex "$(dc host 'clock pick rain')" weather)
+	[ -n "$rain" ] || { rig_fault state "host: a rainy weather of the base game" "$(dc host 'clock pick rain' | cut -c1-120)"; return 1; }
+	clock_weather "host: its weather to $rain before its spell (clock weather)" host "$rain" || return 1
+	wait_until "$CLOCK_SKY_WAIT" _clock_both_show "$rain" || { fail "both: the rain before the host's spell ($rain)" "host weather=$(clock_key host weather) vm weather=$(clock_key vm weather)"; return 1; }
+	clock_console "host: casts $CLOCK_SKY_SPELL on itself (console player.cast, source $CLOCK_SKY_SOURCE: the input)" host "player.cast $CLOCK_SKY_SPELL player $CLOCK_SKY_SOURCE" || return 1
+	wait_until "$CLOCK_MAGIC_WAIT" _clock_key_is host override 1
+	mine=$(clock_hex "$(clock_of host)" overrideWeather)
+	if [ -z "$mine" ] || [ "$mine" = 00000000 ] || [ "$mine" = "$rain" ]; then
+		rig_fault state "host: its spell holds a weather of its own" "override=$(clock_key host override) overrideWeather=${mine:-none}, the rain $rain"; return 1
+	fi
+	if wait_until "$CLOCK_SKY_WAIT" _clock_weather_is host "$mine"; then pass "host: its sky is its own spell's ($mine)" "was $rain"
+	else fail "host: its sky is its own spell's ($mine)" "host weather=$(clock_key host weather) overrideWeather=$(clock_key host overrideWeather)"; fi
+	if wait_until "$CLOCK_SKY_WAIT" _clock_weather_is vm "$mine"; then pass "vm: its sky is the host's spell's ($mine)" "was $rain"
+	else fail "vm: its sky is the host's spell's ($mine)" "vm weather=$(clock_key vm weather) override=$(clock_key vm override) pinned=$(clock_key vm pinned)"; fi
+
+	clock_console "host: its effects dispelled (console player.dispelallspells: the input)" host "player.dispelallspells" || return 1
+	if wait_until "$CLOCK_MAGIC_WAIT" _clock_key_is host override 0; then pass "host: its spell's weather let go" "weather=$(clock_key host weather)"
+	else fail "host: its spell's weather let go" "override=$(clock_key host override) overrideWeather=$(clock_key host overrideWeather)"; return 1; fi
+	clock_weather "host: its weather to $rain after its spell (clock weather)" host "$rain" || return 1
+	if wait_until "$CLOCK_SKY_WAIT" _clock_both_show "$rain"; then pass "both: one sky again after the host's spell ($rain)" ""
+	else fail "both: one sky again after the host's spell ($rain)" "host weather=$(clock_key host weather) vm weather=$(clock_key vm weather) pinned=$(clock_key vm pinned)"; fi
+}
+_clock_both_show() { _clock_weather_is host "$1" && _clock_weather_is vm "$1"; }
+
 # clock_back <who>: that player back in SMOKE_CELL (console coc: the scene, said)
 clock_back() {
 	if [ "$(dc "$1" "console coc $SMOKE_CELL")" = ran ] && wait_until 90 in_world "$1"; then pass "$1: back in $SMOKE_CELL (console coc: the scene)" "$(dc "$1" where | cut -c1-80)"; return 0; fi
@@ -461,9 +491,12 @@ step_clock() {
 	section "clock: the host's timescale; the VM's own in its save and after it leaves; a rejoin and a load"
 	clock_scale_leg "$own"
 	section "clock: outside, the host's weather is the VM's"
-	if clock_sky_leg; then
+	# both outside, together: the legs before may have left them apart or indoors (steps/ready.sh)
+	if gather "clock: the weather legs" && clock_sky_leg; then
 		section "clock: the VM's weather spell is the host's sky until it ends"
 		clock_magic_leg
+		section "clock: the host's weather spell is the VM's sky too"
+		clock_host_magic_leg
 		section "clock: a walled city and the land round it are one sky, both ways"
 		clock_city_leg host vm && clock_city_leg vm host
 	fi
@@ -512,7 +545,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# pulled back while it runs, then once more), savesession (the VM's save holds the session's timescale), rawsky (a
 	# walled city is its own sky: the VM never follows across the walls), nopin (the VM never holds the host's weather),
 	# nomagic (the VM's weather spell is never asked of the host), norelease (the host never lets the VM's spell's weather go),
-	# nofade (the VM's change of weather never ends), spellout (the VM's spell is asked and held, its own sky never its).
+	# nofade (the VM's change of weather never ends), spellout (the VM's spell is asked and held, its own sky never its),
+	# hostalone (the host's own spell never reaches the VM), hostkeeps (the host's spell's weather is never let go).
 	# MENU: 1 the Wait menu takes the pad; 0 it never opens (the console stands in); noright its slider ignores right (a
 	# wait of one hour); noa it opens but a does nothing; stuck the wait runs and the menu never shuts.
 	fake() {  # fake <mode> [menu]
@@ -520,6 +554,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		for w in host vm; do
 			for k in lineUps hourSets backSets midnightSteps forced eased held scaleBacks heard menu away rights pinned magicWindows asks askReleases askSets askLetGo; do echo 0 > "$FK/$w.$k"; done
 			echo 20.00 > "$FK/$w.scale"; echo - > "$FK/$w.own"; echo - > "$FK/$w.saved"; : > "$FK/$w.log"; echo 0010A242 > "$FK/$w.weather"; echo 0000003C > "$FK/$w.place"
+			echo 0 > "$FK/$w.override"; echo 00000000 > "$FK/$w.overrideWeather"
 			echo 00000000 > "$FK/$w.asked"; echo 00000000 > "$FK/$w.magicAsked"; echo 00000000 > "$FK/$w.fading"
 		done
 		[ "$1" = nopin ] || echo 1 > "$FK/vm.pinned"
@@ -582,10 +617,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# (nopin: never)
 	fcast() {
 		[ "$MODE" = nomagic ] && return 0
+		if [ "$1" = host ]; then s host override 1; s host overrideWeather 0010D4FE; s host weather 0010D4FE; [ "$MODE" = hostalone ] || fsync; return 0; fi
 		inc $1 magicWindows; inc $1 asks; s $1 magicAsked 0010D4FE; s $1 pinned 0
 		s host asked 0010D4FE; inc host askSets; s host weather 0010D4FE; [ "$MODE" = spellout ] || s $1 weather 0010D4FE
 	}
 	fdispel() {
+		if [ "$1" = host ]; then [ "$MODE" = hostkeeps ] || { s host override 0; s host overrideWeather 00000000; }; return 0; fi
 		[ "$(g $1 magicAsked)" = 00000000 ] && return 0
 		inc $1 askReleases; s $1 magicAsked 00000000
 		[ "$MODE" = norelease ] || { s host asked 00000000; inc host askLetGo; }
@@ -606,7 +643,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		local w=$1 c=$2 v
 		case "$c" in
 			ping) echo pong ;;
-			clock) echo "ready=1 opening=0 hour=$(g $w hour) days=$(g $w days) raw=$(g $w days) midnights=3 day=$(g $w day) month=8 scale=$(g $w scale) own=$(g $w own) outside=1 world=$(fworld $w) weather=$(g $w weather) override=0 owner=$([ $w = vm ] && [ "$(g vm heard)" -gt 0 ] && echo 1 || echo 0) heard=$(g $w heard) heardAge=1.0 ownerHour=- ownerWeather=00000000 offset=- moving=0.000 reports=9 lineUps=$(g $w lineUps) hourSets=$(g $w hourSets) backSets=$(g $w backSets) midnightSteps=$(g $w midnightSteps) forced=$(g $w forced) eased=$(g $w eased) held=$(g $w held) scaleSets=0 scaleBacks=$(g $w scaleBacks) place=$(g $w place) waiting=$(g $w menu) waits=0 mq101=stopped/completed/1000 canMove=1 pinned=$(g $w pinned) pins=1 pinReleases=0 saveUnpins=0 magic=0 magicWindows=$(g $w magicWindows) asks=$(g $w asks) askReleases=$(g $w askReleases) magicAsked=$(g $w magicAsked) asked=$(g $w asked) askedBy=$([ "$(g $w asked)" = 00000000 ] && echo 0 || echo 2) askSets=$(g $w askSets) askIgnored=0 askLetGo=$(g $w askLetGo) joinedDays=3.375 fading=$(g $w fading)" ;;
+			clock) echo "ready=1 opening=0 hour=$(g $w hour) days=$(g $w days) raw=$(g $w days) midnights=3 day=$(g $w day) month=8 scale=$(g $w scale) own=$(g $w own) outside=1 world=$(fworld $w) weather=$(g $w weather) override=$(g $w override) overrideWeather=$(g $w overrideWeather) owner=$([ $w = vm ] && [ "$(g vm heard)" -gt 0 ] && echo 1 || echo 0) heard=$(g $w heard) heardAge=1.0 ownerHour=- ownerWeather=00000000 offset=- moving=0.000 reports=9 lineUps=$(g $w lineUps) hourSets=$(g $w hourSets) backSets=$(g $w backSets) midnightSteps=$(g $w midnightSteps) forced=$(g $w forced) eased=$(g $w eased) held=$(g $w held) scaleSets=0 scaleBacks=$(g $w scaleBacks) place=$(g $w place) waiting=$(g $w menu) waits=0 mq101=stopped/completed/1000 canMove=1 pinned=$(g $w pinned) pins=1 pinReleases=0 saveUnpins=0 magic=0 magicWindows=$(g $w magicWindows) asks=$(g $w asks) askReleases=$(g $w askReleases) magicAsked=$(g $w magicAsked) asked=$(g $w asked) askedBy=$([ "$(g $w asked)" = 00000000 ] && echo 0 || echo 2) askSets=$(g $w askSets) askIgnored=0 askLetGo=$(g $w askLetGo) joinedDays=3.375 fading=$(g $w fading)" ;;
 			"clock pick rain") echo "weather=0010A23F kind=rain of=12" ;;
 			"clock pick snow") echo "weather=0010E1F2 kind=snow of=9" ;;
 			"clock pick cloudy "*) if [ "$(g $w weather)" = 0010C001 ]; then echo "weather=0010C002 kind=cloudy of=10"; else echo "weather=0010C001 kind=cloudy of=10"; fi ;;
@@ -710,6 +747,14 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "magic: a VM that never follows the host's sky again fails" "$(count "$o" '^FAIL vm: follows the host.s sky again, pinned'),$(count "$o" '^FAIL ')" 1,1
 	fake spellout; o=$(run 30b clock_magic_leg)
 	t "magic: a spell asked and held at the host but never the VM's own sky fails, and so does its sky after it" "$(count "$o" '^FAIL vm: its sky is its spell.s'),$(count "$o" '^FAIL vm: follows the host.s sky again'),$(count "$o" '^FAIL ')" 1,1,2
+	fake good; o=$(run 30c clock_host_magic_leg)
+	t "host magic: both skies the host's spell's, let go, one sky again" "$(verdicts "$o")" "PASS=4 "
+	fake hostalone; o=$(run 30d clock_host_magic_leg)
+	t "host magic: a spell only the host's sky shows fails" "$(count "$o" '^FAIL vm: its sky is the host.s spell.s'),$(count "$o" '^FAIL ')" 1,1
+	fake hostkeeps; o=$(run 30e clock_host_magic_leg)
+	t "host magic: a weather never let go fails" "$(count "$o" '^FAIL host: its spell.s weather let go'),$(count "$o" '^FAIL ')" 1,1
+	fake nomagic; o=$(run 30f clock_host_magic_leg)
+	t "host magic: a spell that held nothing is the rig's" "$(count "$o" '^RIG +host: its spell holds a weather'),$(count "$o" '^FAIL ')" 1,0
 	fake good; dcfake=$(declare -f dc)
 	dc() { case "$2" in "console player.cast "*) echo "error: console not ready" ;; *) _dc_fake "$@" ;; esac; }
 	eval "_dc_fake ${dcfake#dc }"
@@ -731,11 +776,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "city: a coc that did not leave the player in another worldspace is the rig's (RIG), not a FAIL" "$(count "$o" "^RIG +host: inside $CLOCK_CITY"),$(count "$o" '^FAIL ')" 1,0
 	eval "$dcfake"
 
+	gather() { :; }
 	fake good; o=$(run 22 step_clock)
 	t "step: all well, no FAIL, RIG or WARN" "$(count "$o" '^(FAIL|RIG|RIGFAULT|WARN) ')" 0
 	t "step: ... the host followed nobody" "$(count "$o" '^PASS host: (lineUps|hourSets|backSets|midnightSteps)')" 4
 	t "step: ... both city legs made, and no override left in either game" "$(count "$o" "^PASS (host|vm): inside $CLOCK_CITY"),$(count "$o" '^PASS (host|vm): no weather override left')" 2,2
 	t "step: ... what MQ101 reads is in the report" "$(count "$o" '^PASS (host|vm): its clock is ready: mq101=')" 2
+	t "step: ... the host's weather magic leg made" "$(count "$o" '^PASS (vm: its sky is the host.s spell.s|both: one sky again)')" 2
 	t "step: ... the weather magic leg made" "$(count "$o" '^PASS (host: let the VM.s weather go|vm: follows the host.s sky again, pinned)')" 2
 	fake none; o=$(run 23 step_clock)
 	t "step: with no clock sync it fails at once" "$(count "$o" '^FAIL vm: follows the host.s clock')" 1

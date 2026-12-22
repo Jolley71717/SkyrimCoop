@@ -1,11 +1,15 @@
 #include "game/DropSync.h"
 
+#include "MainThread.h"
+
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/DropRules.h"
+#include "game/EngineDelete.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/Retire.h"
+#include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
 
 #include <array>
@@ -36,6 +40,7 @@ namespace DropSync
 			RE::FormID          base = 0;
 			std::uint32_t       count = 0;
 			bool                byPlayer = false;  // a drop menu was open (the inventory, the console), or the dev channel dropped it
+			std::uint32_t       lent = 0;          // of count, those lent our player for a friend's use (dropped by hand: none stays)
 		};
 
 		// A reference our player's drop call made (the hooks on the player's RemoveItem and DropObject, below).
@@ -128,6 +133,10 @@ namespace DropSync
 		std::uint32_t ourId = 0;
 		std::uint64_t sessionId = 0;
 		bool          recordDue = false;
+		// The number of this world: our loads and new games so far, from 1. Our claims carry it, and a grant counts only when
+		// it echoes it (DropRules::AnswersClaim).
+		std::uint32_t worldNonce = 1;
+		std::uint64_t staleGrants = 0;  // grants to us that answered no claim of this world: not picked up
 
 		std::vector<Pending>                   pending;
 		DropRules::Naming                      naming;  // which reference each of our drops became
@@ -172,7 +181,6 @@ namespace DropSync
 			std::uint64_t gaveBack = 0;
 			std::uint64_t returned = 0;    // our items given back to our world after a session
 			std::uint64_t swept = 0;       // copies a load brought back, removed
-			std::uint64_t offMain = 0;
 			std::uint64_t namingFull = 0;  // events past DropRules::Naming::MAX_EVENTS (ordinary items)
 			std::array<std::uint64_t, DropRules::GIVABLE_COUNT> judged{};
 			std::array<std::uint64_t, DropRules::NAMED_BY_COUNT> namedBy{};  // which way each drop's reference was found
@@ -191,13 +199,7 @@ namespace DropSync
 
 		void NoteThread(std::string_view a_what)
 		{
-			if (GameThread::IsLoadThread()) {
-				return;
-			}
-			if (counts.offMain++ == 0) {
-				logs::info("Drops: {} made off the game's main thread (the tick runs on SKSE's task queue until the frame hook is written); counted in `drops` as offmain",
-					a_what);
-			}
+			MainThread::Assert(std::format("Drops: {}", a_what));
 		}
 
 		// A reference of ours by its ID, while it is the same thing (a runtime ID is used again once its form is gone).
@@ -446,8 +448,8 @@ namespace DropSync
 			return base ? base->GetFormID() : 0;
 		}
 
-		// The references on their way out: disabled, then deleted a second and some ticks later.
-		void TendGraveyard(Clock::time_point a_now)
+		// The references on their way out: disabled, then deleted (EngineDelete.h) a second and some ticks later.
+		void TendGraveyard(Clock::time_point a_now, bool a_saving)
 		{
 			const auto ticks = GameThread::Ticks();
 			for (auto it = graveyard.begin(); it != graveyard.end();) {
@@ -472,7 +474,11 @@ namespace DropSync
 				};
 				if (Retire::Next(facts) == Retire::Step::kDelete) {
 					NoteThread("a copy deleted");
-					ref->SetDelete(true);
+					const RE::NiPointer<RE::TESObjectREFR> held{ ref };
+					if (EngineDelete::Delete(ref, EngineDelete::Kind::kItem, a_saving) == EngineDelete::Done::kWait) {
+						++it;  // a save being written, or a load: asked again at a later tick
+						continue;
+					}
 					it = graveyard.erase(it);
 					continue;
 				}
@@ -529,7 +535,7 @@ namespace DropSync
 
 		void Claim(std::uint32_t a_dropId, Protocol::DropClaim a_op)
 		{
-			Send(Protocol::Encode(Protocol::ClaimDrop{ a_dropId, a_op }));
+			Send(Protocol::Encode(Protocol::ClaimDrop{ a_dropId, a_op, a_op == Protocol::DropClaim::kTake ? worldNonce : 0 }));
 		}
 
 		// The reference a drop of a_count of a_base became, found near our player (the third way, DropRules::Naming):
@@ -576,7 +582,8 @@ namespace DropSync
 		}
 
 		// Our drops: judged as they come, reported once at rest; one picked up again first is forgotten.
-		void TendPending(Clock::time_point a_now)
+		// a_save: those that wait to be named wait no longer.
+		void TendPending(Clock::time_point a_now, bool a_save = false)
 		{
 			std::vector<DropEvent> events;
 			std::vector<DropCall>  calls;
@@ -590,7 +597,7 @@ namespace DropSync
 			}
 			for (const auto& event : events) {
 				++counts.events;
-				DropRules::Naming::Event named{ .ref = event.ref, .base = event.base, .count = event.count, .byPlayer = event.byPlayer, .at = a_now };
+				DropRules::Naming::Event named{ .ref = event.ref, .base = event.base, .count = event.count, .byPlayer = event.byPlayer, .at = a_now, .lent = event.lent };
 				if (named.ref == 0) {
 					// The event's handle, read again now: the reference may have been made after the event was sent.
 					if (const auto late = event.handle.get()) {
@@ -602,7 +609,7 @@ namespace DropSync
 					++counts.namingFull;
 				}
 			}
-			for (auto& [event, by] : naming.Take(a_now)) {
+			for (auto& [event, by] : naming.Take(a_save ? a_now + DropRules::Naming::CALL_WAIT : a_now)) {
 				if (by == DropRules::NamedBy::kSearch) {
 					const auto found = SearchNear(event.base, event.count);
 					event.ref = found.value_or(0);
@@ -613,6 +620,17 @@ namespace DropSync
 				}
 				++counts.namedBy[static_cast<std::size_t>(by)];
 				const auto ref = event.ref != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(event.ref) : nullptr;
+				if (event.lent != 0 && ref && FormIds::IsRuntime(event.ref)) {
+					// Lent our player for a friend's use, and dropped by hand: the friend still has theirs, so none of it stays
+					// here (a script's drop of it stays as the script left it: UseRules::LentWent). Their own in the stack do.
+					const auto own = DropRules::Naming::Stays(event.count, event.lent);
+					logs::info("Drops: {} of the {} x {:08X} our player dropped were lent for a friend's use: taken out of the world", event.lent, event.count, event.base);
+					if (own == 0) {
+						BuryNow(ref, event.base, a_now);
+						continue;
+					}
+					ref->extraList.SetCount(static_cast<std::uint16_t>(own));
+				}
 				DropRules::ItemFacts facts;
 				facts.named = ref != nullptr;
 				facts.created = FormIds::IsRuntime(event.ref);
@@ -813,19 +831,21 @@ namespace DropSync
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
 			{
 				// Our player's drop: from our player to nobody, the reference it became named.
-				if (!a_event || a_event->oldContainer != PLAYER_REF || a_event->newContainer != 0 || a_event->itemCount <= 0 || a_event->baseObj == 0) {
+				if (!a_event || a_event->oldContainer != PLAYER_REF || a_event->newContainer != 0 || a_event->itemCount <= 0 || a_event->baseObj == 0 || WorldObjects::TakingBack()) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				const auto ref = a_event->reference.get();
 				// Our player's own drop (a drop menu open, or the dev channel's call), else a script's.
 				const bool      byPlayer = devDropping.exchange(false) || DropMenuOpen();
+				const auto      left = WorldObjects::LeftByUs(a_event->baseObj, static_cast<std::uint32_t>(a_event->itemCount), byPlayer);
 				std::lock_guard guard{ queueLock };
 				if (dropQueue.size() < MAX_QUEUED) {
 					dropQueue.push_back({ .ref = ref ? ref->GetFormID() : 0,
 						.handle = a_event->reference,
 						.base = a_event->baseObj,
 						.count = static_cast<std::uint32_t>(a_event->itemCount),
-						.byPlayer = byPlayer });
+						.byPlayer = byPlayer,
+						.lent = byPlayer ? left.lent : 0 });
 				} else {
 					++queueDropped;
 				}
@@ -987,7 +1007,9 @@ namespace DropSync
 					Send(Protocol::Encode(mine));
 				}
 				TendPending(now);
-				TendClaims(now);
+				if (!recordDue) {
+					TendClaims(now);  // after the record: the server knows what this world holds before a claim
+				}
 				TendGrants(now);
 				TendCopies(now);
 			}
@@ -1001,7 +1023,7 @@ namespace DropSync
 	void Idle()
 	{
 		std::lock_guard guard{ stateLock };
-		TendGraveyard(Clock::now());
+		TendGraveyard(Clock::now(), false);
 		TendReturns();  // before a new welcome's record goes: it says these are back
 	}
 
@@ -1052,10 +1074,21 @@ namespace DropSync
 	{
 		std::lock_guard guard{ stateLock };
 		++counts.gone;
-		claims.Answered(a_gone.dropId);
+		const DropRules::HeardGone heard{ .toUs = a_gone.takerId != 0 && a_gone.takerId == ourId,
+			.nonce = a_gone.nonce,
+			.ourNonce = worldNonce };
+		if (DropRules::EndsClaim(heard)) {
+			claims.Answered(a_gone.dropId);
+		}
 		unconfirmed.Heard(a_gone.dropId);
 		const auto drop = lying.Find(a_gone.dropId);
-		if (a_gone.takerId != 0 && a_gone.takerId == ourId && drop && !grants.contains(a_gone.dropId)) {
+		if (heard.toUs && drop && !grants.contains(a_gone.dropId) && !DropRules::AnswersClaim(heard)) {
+			// Granted to us, but for no claim of this world (one made before a load, or the record's reconcile): not
+			// picked up, not given back; our copy goes, and the record this world sent settles it.
+			++staleGrants;
+			logs::info("Drops: drop {} granted to us for no claim of this world (nonce {}, ours {}): not picked up ({} so far)", a_gone.dropId, a_gone.nonce, worldNonce, staleGrants);
+		}
+		if (heard.toUs && drop && !grants.contains(a_gone.dropId) && DropRules::AnswersClaim(heard)) {
 			++counts.granted;
 			const auto it = copies.find(a_gone.dropId);
 			const auto copy = it != copies.end() ? Ref(it->second, drop->base) : nullptr;
@@ -1103,11 +1136,39 @@ namespace DropSync
 		std::lock_guard guard{ stateLock };
 		savedOut.clear();
 		std::size_t taken = 0;
-		for (auto it = copies.begin(); it != copies.end();) {
-			if (grants.contains(it->first)) {
-				++it;  // being picked up: ours in a moment
-				continue;
+		// A lent item dropped by hand and not taken out of the world yet goes now (TendPending: buried, and named below with the rest):
+		// the save would keep a copy of what the friend still has.
+		bool lentQueued = false;
+		{
+			std::lock_guard queueGuard{ queueLock };
+			lentQueued = std::ranges::any_of(dropQueue, [](const DropEvent& a_event) { return a_event.lent != 0; });
+		}
+		if (naming.SaveHoldsLent(lentQueued)) {
+			TendPending(Clock::now(), true);
+		}
+		// Our takes not finished yet are finished now (DropRules::JudgeTakeAtSave): a grant left to the next frame had
+		// the save hold the item (picked up, or the copy lying unblocked) with a record lacking the take, so a load of it
+		// laid the item down in the session again while the save still had it. The pick-up is the engine's activation
+		// of the copy (TESObjectREFR::ActivateRef, +2F11B0, ID 19796): the copy is out of the world once it is done.
+		for (auto it = grants.begin(); it != grants.end();) {
+			const auto dropId = it->first;
+			const auto grant = it->second;
+			const auto copy = Ref(grant.copy, grant.base);
+			const bool inWorld = copy && InWorld(copy);
+			if (DropRules::JudgeTakeAtSave({ .copyInWorld = inWorld }) == DropRules::SaveTake::kTook) {
+				record.Took(dropId);
+				++counts.took;
+				logs::info("Save: drop {} picked up as the save is made; recorded taken", dropId);
+			} else {
+				Bury(grant.copy, grant.base);
+				Claim(dropId, Protocol::DropClaim::kGiveBack);
+				++counts.gaveBack;
+				logs::info("Save: drop {} still lay there as the save is made; taken out for the save and given back to the session", dropId);
 			}
+			copies.erase(dropId);
+			it = grants.erase(it);
+		}
+		for (auto it = copies.begin(); it != copies.end();) {
 			if (const auto base = BaseOf(it->second); base != 0) {
 				Bury(it->second, base);
 				++taken;
@@ -1116,7 +1177,7 @@ namespace DropSync
 		}
 		// Each is disabled now, so none is in the world the save is made of; deleted later (Retire.h), and named in the
 		// co-save so a load of this save removes any it kept.
-		TendGraveyard(Clock::now());
+		TendGraveyard(Clock::now(), true);
 		for (const auto& out : graveyard) {
 			savedOut.emplace_back(out.id, out.base);
 		}
@@ -1133,6 +1194,10 @@ namespace DropSync
 		graveyard.clear();
 		grants.clear();  // the record decides: a take the save lacks lies there again
 		claims.Clear();
+		++worldNonce;  // a world of its own: a grant of a claim made before it is not ours
+		if (worldNonce == 0) {
+			worldNonce = 1;
+		}
 		pending.clear();
 		reported.clear();
 		unconfirmed.Clear();
@@ -1483,14 +1548,14 @@ namespace DropSync
 			return std::format("installed={} us={} session={} lying={} copies={} pending={} reported={} unconfirmed={} claims={} grants={} graveyard={} returns={} "
 							   "made={} taken={} events={} reports={} pickedUp={} refused={} swapped={} kept={} forgotten={} heard={} gone={} placed={} removed={} "
 							   "lost={} unplaceable={} claimsSent={} granted={} took={} unsure={} gaveBack={} returned={} swept={} eventsDropped={} judged={} offmain={} "
-							   "hooked={} named={} naming={} calls={} callsForgotten={} namingFull={}",
+							   "hooked={} named={} naming={} calls={} callsForgotten={} namingFull={} world={} staleGrants={}",
 				installed ? 1 : 0, ourId, sessionId != 0 ? 1 : 0, lying.Size(), copies.size(), pending.size(), reported.size(), unconfirmed.Size(), claims.Size(),
 				grants.size(), graveyard.size(), returns.size(), mine.made.size(), mine.taken.size(), Counted(counts.events), Counted(counts.reports),
 				Counted(counts.pickedUp), Counted(counts.refused), Counted(counts.swapped), Counted(counts.kept), Counted(counts.forgotten), Counted(counts.heard),
 				Counted(counts.gone), Counted(counts.placed), Counted(counts.removed), Counted(counts.lost), Counted(counts.unplaceable), Counted(counts.claimsSent),
 				Counted(counts.granted), Counted(counts.took), Counted(counts.unsure), Counted(counts.gaveBack), Counted(counts.returned), Counted(counts.swept),
-				Counted(dropped), judged.empty() ? "-" : judged, Counted(counts.offMain), hooked ? 1 : 0, named.empty() ? "-" : named, naming.Waiting(),
-				naming.Calls(), Counted(naming.Forgotten()), Counted(counts.namingFull));
+				Counted(dropped), judged.empty() ? "-" : judged, Counted(MainThread::OffThread()), hooked ? 1 : 0, named.empty() ? "-" : named, naming.Waiting(),
+				naming.Calls(), Counted(naming.Forgotten()), Counted(counts.namingFull), worldNonce, Counted(staleGrants));
 		}
 		if (words[0] == "menu") {
 			return MenuCommand(words);

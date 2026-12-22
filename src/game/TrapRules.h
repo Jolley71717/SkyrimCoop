@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Protocol.h"
+#include "PuzzleRules.h"
 
 #include <algorithm>
 #include <array>
@@ -92,20 +93,8 @@ namespace TrapRules
 
 	// ---- telling a trap ----
 
-	[[nodiscard]] constexpr char Lower(char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; }
-
-	[[nodiscard]] constexpr bool Same(std::string_view a_a, std::string_view a_b)
-	{
-		if (a_a.size() != a_b.size()) {
-			return false;
-		}
-		for (std::size_t i = 0; i < a_a.size(); ++i) {
-			if (Lower(a_a[i]) != Lower(a_b[i])) {
-				return false;
-			}
-		}
-		return true;
-	}
+	using PuzzleRules::Lower;
+	using PuzzleRules::Same;
 
 	// The kind a script of this name makes a reference (none: not a trap script). Papyrus names are not case-sensitive.
 	[[nodiscard]] constexpr Kind KindOfScript(std::string_view a_name)
@@ -128,7 +117,7 @@ namespace TrapRules
 		if (Same(a_name, "trapSoulGemController")) {
 			return Kind::kSoulGem;
 		}
-		return Kind::kNone;
+		return PuzzleRules::KindOfScript(a_name);
 	}
 
 	// A script's chain, itself first, then each parent it extends: the first link that is a trap's script names the kind.
@@ -235,6 +224,15 @@ namespace TrapRules
 				return Look::kDisarmed;
 			}
 			return Look::kUnknown;
+		case Kind::kPuzzleDoor:
+			if (a_state.empty() || Same(a_state, "mainState")) {
+				return Look::kArmed;  // shut
+			}
+			if (Same(a_state, "done")) {
+				return Look::kFired;  // opened
+			}
+			return Same(a_state, "busy") ? Look::kBusy : Look::kUnknown;  // busy: a claw was put in, not judged yet
+		case Kind::kPuzzleRing:  // a position, not a side (PuzzleRules::PositionOf)
 		case Kind::kNone:
 			break;
 		}
@@ -275,7 +273,7 @@ namespace TrapRules
 
 	// The traps this game watches, each as it read (Traps.cpp reads them a few times a second while loaded near our
 	// player, and once more as one leaves the world: a magic trap's gem taken goes "disarmed" and is disabled in one
-	// call). A change is told when the trap read the other way for SETTLE first: a one-shot trap set and then spent, a
+	// call). A change is told once the trap held one side for SETTLE since it was found here: a one-shot trap set and then spent, a
 	// bear trap snapped or set again with our player near. Never one this game made from a word within APPLY_QUIET, and
 	// never one with a friend's stand-in nearer to it than our player: that friend set it off (their stand-in walks the
 	// same path here a moment later), and their game tells it, so the session credits it to the one who did; unless our
@@ -313,27 +311,33 @@ namespace TrapRules
 				return std::nullopt;
 			}
 			if (*s.side == *side) {
-				if (!s.settled || *s.settled != *side) {
-					if (a_now - s.since >= SETTLE) {
-						s.settled = side;
-					}
+				if (a_now - s.since >= SETTLE) {
+					s.settled = true;
 				}
 				return std::nullopt;
 			}
 			// It changed sides.
-			const auto was = a_now - s.since >= SETTLE ? s.side : s.settled;
+			if (a_now - s.since >= SETTLE) {
+				s.settled = true;
+			}
 			s.side = side;
 			s.since = a_now;
-			s.settled.reset();
-			if (!was || *was == *side) {
-				return std::nullopt;  // never seen the other way long enough: a load's flicker
+			if (!s.settled) {
+				return std::nullopt;  // never seen one way long enough: a load's flicker
 			}
-			if (s.appliedAt && a_now - *s.appliedAt < APPLY_QUIET) {
+			if (s.appliedAt && a_now - *s.appliedAt < APPLY_QUIET && (!s.appliedArmed || *s.appliedArmed == *side)) {
 				++quieted;
 				return std::nullopt;  // ours, made from the session's word
 			}
+			// A change against the word made (a bear trap set open from a friend's word, then snapped by our player's
+			// walk within APPLY_QUIET) is news: the word's making never turns it that way.
+			// One activation makes one change (a bear trap's OnActivate snaps it or sets it open, a gem's takes it): the
+			// change spends the credit, so a later one (our player set it open, then a friend's stand-in walked into it here
+			// within USE_CREDIT) is judged by who was nearer, never credited to that activation.
 			const bool ourUse = s.usedAt && a_now - *s.usedAt < USE_CREDIT;
-			if (!ourUse && StandInNearer(a_playerDistance, a_standInDistance)) {
+			s.usedAt.reset();
+			// A claw door is opened here by our player or by its word alone: a stand-in's use of it is never made.
+			if (!ourUse && a_kind != Kind::kPuzzleDoor && StandInNearer(a_playerDistance, a_standInDistance)) {
 				++standInNearer;
 				return std::nullopt;  // a friend's, told by their game
 			}
@@ -358,11 +362,13 @@ namespace TrapRules
 			}
 		}
 
-		// This game made the session's word on a_ref just now.
-		void Applied(std::uint32_t a_ref, Clock::time_point a_now)
+		// This game made the session's word on a_ref just now, toward a_armed (set or spent; none: either way). Within
+		// APPLY_QUIET a change toward that side is the making's, never told; a change against it is.
+		void Applied(std::uint32_t a_ref, Clock::time_point a_now, std::optional<bool> a_armed = std::nullopt)
 		{
 			if (const auto it = seen.find(a_ref); it != seen.end()) {
 				it->second.appliedAt = a_now;
+				it->second.appliedArmed = a_armed;
 			}
 		}
 
@@ -408,8 +414,11 @@ namespace TrapRules
 			Clock::time_point                firstAt{};
 			std::optional<bool>              side;     // armed (true) or spent, as last read
 			Clock::time_point                since{};  // ... since then
-			std::optional<bool>              settled;  // the side it held for SETTLE, until it changes
+			bool                             settled = false;  // it held one side for SETTLE once: its cell's scripts have run,
+			                                                   // so every change from then on is one (a bear trap snapped and
+			                                                   // set again within SETTLE is two)
 			std::optional<Clock::time_point> appliedAt;
+			std::optional<bool>              appliedArmed;  // the side the word made it (none: either)
 			std::optional<Clock::time_point> usedAt;  // our player's last activation of it
 		};
 		std::unordered_map<std::uint32_t, Seen> seen;
@@ -557,7 +566,7 @@ namespace TrapRules
 	}
 
 	// One step of making a word: a Papyrus call on the trap's own script (its state), an animation, the trap's own
-	// OnTriggerEnter with itself (a breakaway's break), or a disable.
+	// OnTriggerEnter with the friend's stand-in as who walked in (a breakaway's break), or a disable.
 	struct Step
 	{
 		enum Op : std::uint8_t
@@ -566,6 +575,7 @@ namespace TrapRules
 			kAnim,
 			kTriggerEnter,
 			kDisable,
+			kOpenPuzzle,  // a claw door's own opening (PuzzleRules)
 		};
 		Op               op = kGoto;
 		std::string_view arg;
@@ -618,6 +628,12 @@ namespace TrapRules
 				return { Step{ Step::kGoto, "disarmed" }, Step{ Step::kDisable, {} } };
 			}
 			break;
+		case Kind::kPuzzleDoor:
+			if (spend) {
+				return { Step{ Step::kOpenPuzzle, {} } };
+			}
+			break;
+		case Kind::kPuzzleRing:  // turned by PuzzleRules::JudgeRing
 		case Kind::kNone:
 			break;
 		}
@@ -638,6 +654,8 @@ namespace TrapRules
 			bool              catchUp = false;
 			Clock::time_point heardAt{};
 			std::uint8_t      attempts = 0;
+			std::uint8_t      solving = 0;    // a claw door's puzzle set solved before it is opened: times tried
+			Clock::time_point madeAt{};       // a ring's last turn for it
 		};
 
 		bool Add(const Trap& a_word, bool a_catchUp, Clock::time_point a_heardAt)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/WaterRules.h"
+
 #include <chrono>
 #include <optional>
 #include <string>
@@ -23,6 +25,32 @@ namespace Water
 	// when its 3D or those nodes are not there (a creature's skeleton names them otherwise). What the engine drew, for
 	// the rig.
 	[[nodiscard]] std::optional<float> BodyRise(RE::Actor* a_actor);
+
+	// Whether the water itself holds a ref as in it: each frame a water form's update (+525280, ID 32092) asks every ref
+	// whose collision is in its volume (Actor::ProcessInWater, slot 0x9C, +696BC0: the character controller below the
+	// water's height) and keeps a count in the ref's loaded data (+0x2A), read by TESObjectREFR::IsInWater (SE +29B260,
+	// ID 19414; AE +2F5930, ID 19842). CommonLib's IsInWater only compares heights. A ref not loaded: false.
+	[[nodiscard]] bool HeldByWater(RE::TESObjectREFR* a_ref);
+
+	// What one update's swim did for a placed actor (SwimPlaced).
+	struct SwimDone
+	{
+		bool started = false;  // SetSwimming(true) changed the bit: the swim start action asked
+		bool stopped = false;  // SetSwimming(false) changed the bit: the swim stop action asked
+		bool again = false;    // the action asked once more, one before not performed (WaterRules::SwimTold)
+		bool refused = false;  // ... and the action was not performed (the bit is changed all the same)
+	};
+
+	// The engine's swim for an actor placed where its owner has it, whose own update (Actor::Update, where the engine
+	// does this) never runs: a stand-in or an NPC copy. Called in its update, before UpdateNoAI. Decides by the water
+	// here (GetSubmergedLevel; WaterRules::SwimFor) and makes Actor::Update's own two writes: SetSwimming (SE +6083F0,
+	// ID 36921; AE +6AE890, ID 37946: the actor state's swimming bit, and the swim start or stop action when it changed)
+	// and the character controller's wanted state (+0x21C: 5, the swim; 0 or 2 out of it) and fall start (+0x240).
+	// a_ownerSwims: its owner's state says it swims (only a way out of the swim below the line, never in).
+	// Nothing is done before it has its 3D, an attached cell and an animation graph: Actor::Update does not reach its water
+	// step without the first two (+67A7E0), and an action asked with no graph is not performed (+6DFBC0, ID 38949).
+	// a_told: what its graph has taken, kept by the caller for this actor.
+	SwimDone SwimPlaced(RE::Actor* a_actor, bool a_ownerSwims, WaterRules::SwimTold& a_told);
 
 	// Each tick in a session: our player's swimming and being under water, for `swim` (when each last changed).
 	void Sample();

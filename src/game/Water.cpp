@@ -7,8 +7,11 @@
 
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <numbers>
+
+#undef GetObject  // Windows' macro; the default objects' member is meant
 
 namespace Water
 {
@@ -60,12 +63,12 @@ namespace Water
 					charController->waterHeight);
 			}
 			const auto body = BodyRise(player);
-			return std::format("ours swimming={} engineSwimming={} inWater={} under={} engineUnder={} submerged={:.2f} charState={} z={:.0f} water={} depth={} pitch={:.0f} body={}"
+			return std::format("ours swimming={} engineSwimming={} inWater={} under={} engineUnder={} submerged={:.2f} charState={} z={:.0f} water={} depth={} pitch={:.0f} body={} waterRef={}"
 							   " entered={} left={} dived={} surfaced={} heardIn={} heardOut={} heardDive={} heardSurface={}",
 				swimming ? 1 : 0, data.boolBits.all(RE::Actor::BOOL_BITS::kSwimming) ? 1 : 0, data.boolBits.all(RE::Actor::BOOL_BITS::kInWater) ? 1 : 0,
 				Under(player, swimming) ? 1 : 0, engineUnder ? 1 : 0, std::isfinite(submerged) ? submerged : -1.0f, controller, at.z,
 				water ? std::format("{:.0f}", *water) : "none", water ? std::format("{:.0f}", *water - at.z) : "none",
-				-player->GetAngleX() * 180.0f / std::numbers::pi_v<float>, body ? std::format("{:.0f}", *body) : "none", watch.entered, watch.left, watch.dived, watch.surfaced, HeardAround(watch.enteredAt),
+				-player->GetAngleX() * 180.0f / std::numbers::pi_v<float>, body ? std::format("{:.0f}", *body) : "none", HeldByWater(player) ? 1 : 0, watch.entered, watch.left, watch.dived, watch.surfaced, HeardAround(watch.enteredAt),
 				HeardAround(watch.leftAt), HeardAround(watch.divedAt), HeardAround(watch.surfacedAt));
 		}
 
@@ -107,8 +110,29 @@ namespace Water
 			if (!spot) {
 				return std::format("none radius={:.0f} looked={} from=({:.0f},{:.0f})", radius, looked, at.x, at.y);
 			}
-			return std::format("spot=({:.0f},{:.0f}) depth={:.0f} dist={:.0f} radius={:.0f} looked={} from=({:.0f},{:.0f})", spot->x, spot->y, spot->depth,
-				spot->distance, radius, looked, at.x, at.y);
+			RE::NiPoint3 there{ spot->x, spot->y, at.z };
+			const auto   surface = HeightAt(there, tes->GetCell(there));
+			return std::format("spot=({:.0f},{:.0f}) depth={:.0f} dist={:.0f} radius={:.0f} looked={} from=({:.0f},{:.0f}) water={}", spot->x, spot->y, spot->depth,
+				spot->distance, radius, looked, at.x, at.y, surface ? std::format("{:.0f}", *surface) : "none");
+		}
+	}
+
+	namespace
+	{
+		// The swim's start or stop action alone, as SetSwimming performs it for an actor that is not the player (+6AE890:
+		// ActionSwimStateChange, tried): its idles read the swimming bit and pick the graph's SwimStart or SwimStop.
+		bool SwimAction(RE::Actor* a_actor)
+		{
+			const auto objects = RE::BGSDefaultObjectManager::GetSingleton();
+			const auto action = objects ? objects->GetObject<RE::BGSAction>(RE::DEFAULT_OBJECT::kActionSwimStateChange) : nullptr;
+			const std::unique_ptr<RE::TESActionData> data{ action ? RE::TESActionData::Create() : nullptr };
+			if (!data) {
+				return false;
+			}
+			data->source.reset(a_actor);
+			data->action = action;
+			data->priority = RE::ActionInput::Priority::kTry;
+			return data->Process();
 		}
 	}
 
@@ -142,6 +166,65 @@ namespace Water
 			return std::nullopt;
 		}
 		return height;
+	}
+
+	bool HeldByWater(RE::TESObjectREFR* a_ref)
+	{
+		using func_t = bool (*)(RE::TESObjectREFR*);
+		static REL::Relocation<func_t> isInWater{ RELOCATION_ID(19414, 19842) };  // +2F5930; SE +29B260
+		return a_ref && a_ref->Is3DLoaded() && isInWater(a_ref);
+	}
+
+	SwimDone SwimPlaced(RE::Actor* a_actor, bool a_ownerSwims, WaterRules::SwimTold& a_told)
+	{
+		SwimDone   done;
+		const auto state = a_actor ? a_actor->AsActorState() : nullptr;
+		const auto cell = a_actor ? a_actor->GetParentCell() : nullptr;
+		if (!state || !cell || !cell->IsAttached() || !a_actor->Get3D()) {
+			return done;
+		}
+		RE::BSTSmartPointer<RE::BSAnimationGraphManager> graph;
+		if (!a_actor->GetAnimationGraphManager(graph) || !graph) {
+			return done;
+		}
+		const auto now = Clock::now();
+		const auto controller = a_actor->GetCharController();
+		const bool swimming = state->IsSwimming();
+		a_told.See(a_actor->GetFormID(), graph.get(), swimming);
+		// Actor::Update's own reading (SE +5E1510, ID 36452; AE +685C30, ID 37448)
+		const float submerged = a_actor->GetSubmergedLevel(a_actor->GetPositionZ(), cell);
+		const auto  current = controller ? static_cast<std::int32_t>(std::to_underlying(controller->context.currentState)) : WaterRules::STATE_ON_GROUND;
+		const bool  support = controller && (controller->flags.underlying() & WaterRules::FLAG_SUPPORT) != 0;
+		const auto  step = WaterRules::SwimFor(submerged, swimming, current, support, a_ownerSwims, a_actor->GetHeight());
+		bool        held = true;
+		if (step.ask != WaterRules::SwimAsk::kNothing) {
+			using func_t = bool (*)(RE::Actor*, bool);
+			static REL::Relocation<func_t> setSwimming{ RELOCATION_ID(36921, 37946) };  // +6AE890; SE +6083F0
+			const bool start = step.ask == WaterRules::SwimAsk::kStart;
+			held = setSwimming(a_actor, start);
+			done.started = start && !swimming;
+			done.stopped = !start && swimming;
+			if (done.started || done.stopped) {
+				done.refused = !held;
+				a_told.Asked(start, held, now);
+			}
+		}
+		if (const bool is = state->IsSwimming(); !done.started && !done.stopped && a_told.Due(is, now)) {
+			done.again = true;
+			done.refused = !SwimAction(a_actor);
+			a_told.Asked(is, !done.refused, now);
+		}
+		if (controller) {
+			static_assert(offsetof(RE::bhkCharacterController, wantState) == 0x21C);
+			static_assert(offsetof(RE::bhkCharacterController, fallStartHeight) == 0x240);
+			if (step.want >= 0 && (step.ask != WaterRules::SwimAsk::kStop || held)) {
+				controller->wantState = static_cast<RE::hkpCharacterStateType>(step.want);
+			}
+			if (step.fallReset) {
+				controller->fallStartHeight = 0.0f;
+			}
+		}
+		return done;
 	}
 
 	bool Under(RE::Actor* a_actor, bool a_swimming)

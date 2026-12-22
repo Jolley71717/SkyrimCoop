@@ -337,7 +337,7 @@ TEST("server: a burst of faces is held back past a few, and the newest still rea
 	}
 	REQUIRE(f.fake->Settle());
 	auto sent = SentFaces(f, 1);
-	CHECK(sent.size() >= 4u);
+	REQUIRE(sent.size() >= 4u);
 	CHECK(sent.size() < static_cast<std::size_t>(BURST));
 	const auto deadline = std::chrono::steady_clock::now() + 5s;
 	while ((sent.empty() || sent.back().first.face != last) && std::chrono::steady_clock::now() < deadline) {
@@ -790,4 +790,62 @@ TEST("face rules: what a stand-in's copy holds is compared with what came, piece
 	kept.skin = 0x00022222;
 	CHECK(FaceRules::Compare(none, kept).All());
 	CHECK(!FaceRules::Compare(sent, kept).All());
+}
+
+TEST("faces: the tint texture of a face with no skin-tone layer is the shader's neutral grey (the dark face's fix)")
+{
+	Protocol::PlayerFace face;
+	CHECK(FaceRules::FaceTintColor(face) == FaceRules::TINT_GREY);
+	face.tints.push_back({ .index = 3, .path = 0x1234, .color = Protocol::PackColor(200, 10, 10, 255), .value = 100, .type = 1 });  // lips only
+	CHECK(FaceRules::FaceTintColor(face) == FaceRules::TINT_GREY);
+	face.tints.push_back({ .index = 5, .path = 0x5678, .color = Protocol::PackColor(10, 10, 10, 255), .value = 0, .type = FaceRules::TINT_SKIN_TONE });  // at no strength
+	CHECK(FaceRules::FaceTintColor(face) == FaceRules::TINT_GREY);
+}
+
+TEST("faces: the tint texture is the skin tone's colour, drawn toward grey by its strength")
+{
+	Protocol::PlayerFace face;
+	face.tints.push_back({ .index = 5, .path = 0x5678, .color = Protocol::PackColor(228, 178, 148, 255), .value = 100, .type = FaceRules::TINT_SKIN_TONE });
+	CHECK(FaceRules::FaceTintColor(face) == Protocol::PackColor(228, 178, 148, 255));
+	face.tints[0].value = 50;
+	CHECK(FaceRules::FaceTintColor(face) == Protocol::PackColor(178, 153, 138, 255));
+	face.tints[0].value = 250;  // past 100: at full strength
+	CHECK(FaceRules::FaceTintColor(face) == Protocol::PackColor(228, 178, 148, 255));
+	face.tints[0].color = Protocol::PackColor(228, 178, 148, 0);  // the alpha is the texture's own: always opaque
+	CHECK(FaceRules::FaceTintColor(face) >> 24 == 0xFFu);
+}
+
+TEST("faces: the body's colour is the skin tone mask's as the engine makes it, its alpha with it")
+{
+	using FaceRules::BodyTintOfSkinTone;
+	const auto skin = Protocol::PackColor(167, 134, 122, 255);
+	// drawn fully: its own colour
+	CHECK(BodyTintOfSkinTone(skin, 1.0f) == skin);
+	// a mask that draws nothing: the engine's neutral grey, never black (the stand-in's black body)
+	CHECK(BodyTintOfSkinTone(Protocol::PackColor(0, 0, 0, 255), 0.0f) == Protocol::PackColor(127, 127, 127, 255));
+	// half: halfway to grey, truncated as the engine casts
+	CHECK(BodyTintOfSkinTone(Protocol::PackColor(255, 0, 100, 255), 0.5f) == Protocol::PackColor(191, 63, 113, 255));
+	// no colour read from a broken alpha
+	CHECK(BodyTintOfSkinTone(skin, std::numeric_limits<float>::quiet_NaN()) == Protocol::PackColor(127, 127, 127, 255));
+	CHECK(BodyTintOfSkinTone(skin, 1e30f) >> 24 == 0xFFu);
+}
+
+TEST("faces: a tint put on our player's list goes at its race asset's own place, as a save keeps the list by place")
+{
+	using FaceRules::PlaceTint;
+	// the player has one mask (place 0); the race's asset 2 goes at place 2: one filler at place 1, then ours
+	auto place = PlaceTint(1, 2, false);
+	CHECK(place.put && !place.replace && place.fillers == 1);
+	// right after the list's end: no filler
+	place = PlaceTint(2, 2, false);
+	CHECK(place.put && !place.replace && place.fillers == 0);
+	// a mask at the place already: it is given ours
+	place = PlaceTint(5, 2, true);
+	CHECK(place.put && place.replace && place.fillers == 0);
+	// an empty place within the list: left alone
+	place = PlaceTint(5, 2, false);
+	CHECK(!place.put);
+	// an empty list: every place before it filled
+	place = PlaceTint(0, 3, false);
+	CHECK(place.put && !place.replace && place.fillers == 3);
 }

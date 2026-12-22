@@ -11,7 +11,10 @@
 #     expect_ge "label" "$got" 1           # a number at least
 #     expect_between "label" "$got" 0 100  # a number in a range
 #     expect_match "label" "$got" 'regex'  # extended regex
-#     expect_zero "label" "$got"           # expect_eq "$got" 0
+#     expect_zero "label" "$got"           # expect_eq "$got" 0: a FAIL too when no check of its step passed before it
+#     expect_none_of "label" "$bad" "$done" "what"  # none of the done went wrong; none done: not made (RIGFAULT)
+#     expect_log_none host|vm "label" "<regex>"     # no such line since the mark, in a log that has lines
+#     log_count host|vm "<regex>"          # how many lines since the mark; empty when the log has none at all
 #     warn_gt "label" "$got" 5 u           # above a soft limit: WARN (listed in the summary), never a FAIL
 #     rig_broken game|input|ssh "name" "reason"   # a FAIL that says the RIG is broken; two of them end the run (the breaker)
 #     rig_fault walk|input|state "name" "reason"  # a check the rig could not make this time (RIG, not FAIL)
@@ -87,9 +90,17 @@ _rig_stop() {  # _rig_stop <signal> [why]: the run ends here, its verdict FAIL
 	declare -F a_on_stop >/dev/null && a_on_stop   # smoke.sh: the crash scan and the restore still run
 	a_summary
 }
+# An input that failed while a game answers no ping is that game gone or hung (game), not an input it refused: gate030n's
+# VM crashed 6 s after a coc, and the put-back's `setpqv` after it stopped the run as "rig broken (input): replied ''",
+# which named the wrong thing. The self-tests' fake games answer no ping: not asked there.
 rig_broken() {  # rig_broken <signal: game|input|ssh> <check name> <reason>
-	record FAIL "$2" "rig broken ($1): $3"
-	[ "$(_rig_broken_count)" -ge "$RIG_BREAK_AT" ] && [ -z "$A_RIG_STOPPED" ] && _rig_stop "$1"
+	local sig=$1 why=$3 w down=""
+	if [ "$sig" = input ] && [ "${VM_SSH:-}" != selftest-no-vm ]; then
+		for w in host vm; do [ "$(dc "$w" ping)" = pong ] || down+=" $w"; done
+		[ -n "$down" ] && { sig=game; why="$why; the game of the$down answers no ping: gone or hung, not an input it refused (see the crash scan)"; }
+	fi
+	record FAIL "$2" "rig broken ($sig): $why"
+	[ "$(_rig_broken_count)" -ge "$RIG_BREAK_AT" ] && [ -z "$A_RIG_STOPPED" ] && _rig_stop "$sig"
 	return 0
 }
 # A rig fault is a check the rig could not make this time with the rest of the rig fine (a scripted walk that stuck on
@@ -135,8 +146,30 @@ a_attempt_void() {
 # --- comparisons -----------------------------------------------------------------------------------------------
 is_num() { [[ $1 =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; }
 _cmp() { awk -v a="$1" -v b="$3" "BEGIN{exit !(a $2 b)}"; }  # _cmp a <= b
-expect_eq() { if [ "$2" = "$3" ]; then pass "$1" "$2"; else fail "$1" "got '$2', want '$3'"; fi; }
+# Two empty readings are equal and say nothing: a count that was never read, before and after, is a FAIL. A 0 wanted is a
+# "nothing happened" check: something in this step must have passed before it (_shown), or it stands on nothing.
+expect_eq() {
+	# an empty wanted side is no check: a healthy empty reading and no reading look the same. Read the reply, then name
+	# what it says in a word (sprint or none, listed or gone) and want that word. tools/lint-checks.sh finds a written one.
+	if [ -z "${3//[[:space:]]/}" ]; then fail "$1" "got '${2:-}', and what it should be is empty (nothing was read, or the script asks for nothing: $(_asked_at))"
+	elif [[ $2 != "$3" ]]; then fail "$1" "got '$2', want '$3'"
+	elif [ "$3" = 0 ] && ! _shown; then fail "$1" "0, but nothing in this step passed before it: it proves nothing (check first that the thing was there)"
+	else pass "$1" "$2"; fi
+}
+# _asked_at: the script and line that called the check
+_asked_at() { local i; for ((i = 1; i < ${#BASH_SOURCE[@]}; i++)); do [[ ${BASH_SOURCE[i]} == */assert.sh ]] || { echo "${BASH_SOURCE[i]##*/}:${BASH_LINENO[i - 1]}"; return; }; done; echo "assert.sh:${BASH_LINENO[1]}"; }
+# _shown: a check of this step (the word before the section title's colon) passed already, one that is not itself a 0
+_shown() { awk -F'\t' -v s="${A_SECTION%%:*}" '$1 == "PASS" && $4 != "0" { split($2, a, ":"); if (a[1] == s) { f = 1; exit } } END { exit !f }' "$A_RESULTS"; }
 expect_zero() { expect_eq "$1" "$2" 0; }
+# expect_none_of <label> <bad> <done> <what was done>: none of what was done went wrong. With nothing done there is nothing
+# to judge: the check is not made (RIGFAULT), never a PASS.
+expect_none_of() {
+	if ! is_num "$2"; then fail "$1" "got '$2', not a number"
+	elif ! _cmp "$2" "==" 0; then fail "$1" "$2 of ${3:-?} $4"
+	elif ! is_num "$3"; then fail "$1" "how many $4 was not read ('$3'): 0 of nothing proves nothing"
+	elif _cmp "$3" "==" 0; then rig_setup state "$1" "no $4 in the run so far: 0 of nothing proves nothing"
+	else pass "$1" "none of $3 $4"; fi
+}
 expect_match() { if [[ $2 =~ $3 ]]; then pass "$1" "$2"; else fail "$1" "got '$2', want /$3/"; fi; }
 expect_le() {  # expect_le <label> <got> <max> [unit]
 	if ! is_num "$2"; then fail "$1" "got '$2', not a number (want at most $3${4:+ $4})"; elif _cmp "$2" '<=' "$3"; then pass "$1" "$2${4:+ $4} (at most $3)"; else fail "$1" "$2${4:+ $4}, more than $3"; fi
@@ -191,6 +224,17 @@ log_delta_file() {  # log_delta_file <who>: fetches the log now; the delta goes 
 	echo "$A_OUT/logdelta-$1.txt"
 }
 log_since_mark() { grep -aE -- "$2" "$(log_delta_file "$1")"; }
+# log_count <who> <regex>: how many lines since the mark match; empty, not 0, when the log has no line at all since it (it
+# was not read), so no check takes an unread log for "never happened"
+log_count() { local all; all=$(log_since_mark "$1" .); [ -z "$all" ] || grep -caE -- "$2" <<<"$all"; return 0; }
+# expect_log_none <who> <label> <regex>: no such line since the mark, in a log that has lines
+expect_log_none() { _none_in "$2" "$3" <<<"$(log_since_mark "$1" .)"; }
+_none_in() {  # _none_in <label> <regex>: the lines on stdin
+	local all lines n; all=$(cat); lines=$(grep -ca . <<<"$all"); n=$(grep -caE -- "$2" <<<"$all")
+	if [ "$lines" -eq 0 ]; then fail "$1" "no line in the log since the mark: it was not read, nothing was looked at"
+	elif [ "$n" -gt 0 ]; then fail "$1" "$n line(s) say so, the first: $(grep -aE -- "$2" <<<"$all" | head -1 | cut -c1-160)"
+	else pass "$1" "none in $lines new lines"; fi
+}
 _prefixes() {  # _prefixes <file> <level>: "Prefix xN" per distinct prefix, most first (never the message text)
 	grep -aE "^\[[^]]*\] \[[^]]*\] \[$2\] " "$1" | sed -E "s/^\[[^]]*\] \[[^]]*\] \[$2\] ([A-Za-z0-9_ .-]+):.*/\1/;t;s/^.*\] \[$2\] (.{0,24}).*/\1/" | sort | uniq -c | sort -rn | awk '{c=$1; $1=""; sub(/^ /,""); printf "%s x%d; ", $0, c}'
 }
@@ -300,6 +344,23 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	expect_eq a x y >/dev/null; t "eq fail" "$(last)" FAIL
 	expect_match a joined '^join' >/dev/null; t "match pass" "$(last)" PASS
 	expect_zero a 0 >/dev/null; t "zero pass" "$(last)" PASS
+	expect_eq a "" "" >/dev/null; t "eq: two empty readings are a fail" "$(last)" FAIL
+	expect_eq a " " " " >/dev/null; t "eq: two readings of blanks are a fail" "$(last)" FAIL
+	caller=$(mktemp); printf '\nexpect_eq a "" ""\n' > "$caller"
+	t "eq: an empty wanted value names the script and its line" "$(. "$caller" | grep -c "${caller##*/}:2)")" 1; rm -f "$caller"
+	section s0 >/dev/null; expect_zero a 0 >/dev/null; t "zero with nothing shown before it in its step is a fail" "$(last)" FAIL
+	expect_zero a 0 >/dev/null; t "... a zero never shows for another" "$(last)" FAIL
+	fail b x >/dev/null; expect_zero a 0 >/dev/null; t "... nor does a failed check" "$(last)" FAIL
+	pass b there >/dev/null; section "s0: a later part" >/dev/null; expect_zero a 0 >/dev/null; t "zero after a passed check of its step, in another section of it" "$(last)" PASS
+	section s1 >/dev/null
+	expect_none_of a 0 4 shots >/dev/null; t "none of 4 passes" "$(last)" PASS
+	expect_none_of a 1 4 shots >/dev/null; t "1 of 4 fails" "$(last)" FAIL
+	expect_none_of a 0 "" shots >/dev/null; t "none of an unread count fails" "$(last)" FAIL
+	expect_none_of a "" 4 shots >/dev/null; t "an unread none fails" "$(last)" FAIL
+	expect_none_of a 0 0 shots >/dev/null; t "none of 0 is no check made, never a pass" "$(last)" RIGFAULT
+	sed -i '$d' "$A_RESULTS"   # (not to be counted by the summary below)
+	o=$(log_since_mark() { grep -aE -- "$2" <<<"$LOGFAKE"; }; LOGFAKE=""; expect_log_none host a "Load:"; LOGFAKE="x"; expect_log_none host a "Load:"; LOGFAKE=$'x\nLoad: now'; expect_log_none host a "Load:"; echo "[$(log_count host Load:)][$(LOGFAKE=x; log_count host Load:)][$(LOGFAKE=""; log_count host Load:)]")
+	t "log none: an empty log fails, a clean one passes, the line fails" "$(cut -d" " -f1 <<<"$o" | tr "\n" " ")" "FAIL PASS FAIL [1][0][] "
 	warn_gt a 9 5 >/dev/null; t "warn_gt over" "$(last)" WARN
 	warn_gt a 4 5 >/dev/null; t "warn_gt under" "$(last)" PASS
 	# the log delta, with a rotation in between (the plugin's own line format)
@@ -373,6 +434,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	o=$(brk 'pass a ok >/dev/null'); has "one pass: PASS" "$o" "VERDICT: PASS (brk)"; code "... exit 0" "$o" 0
 	o=$(brk 'rig_broken input "c1" "the pad moved nobody" >/dev/null')
 	has "breaker: one rig-broken failure lets the run go on" "$o" REACHED; has "breaker: ... and it is a FAIL" "$o" "rig broken (input): the pad moved nobody"
+	# an input that failed while a game answers no ping is that game gone (gate030n: the VM crashed, then `setpqv` got '')
+	o=$(brk 'VM_SSH=x; dc() { [ "$1 $2" = "host ping" ] && echo pong; return 0; }; rig_broken input "c1" "replied '"''"'" >/dev/null')
+	has "breaker: an input failed while a game answers no ping is that game gone" "$o" "rig broken (game): replied ''; the game of the vm answers no ping"
+	o=$(brk 'VM_SSH=x; dc() { [ "$2" = ping ] && echo pong; return 0; }; rig_broken input "c1" "replied nonsense" >/dev/null')
+	has "breaker: ... both games answering, it stays an input" "$o" "rig broken (input): replied nonsense"
 	o=$(brk 'fail "a mod check" "x" >/dev/null; fail "another" "y" >/dev/null; rig_broken game "c1" "down" >/dev/null')
 	has "breaker: the mod's failures never trip it" "$o" REACHED
 	o=$(brk 'rig_broken game "c1" "host down" >/dev/null; rig_broken input "c2" "no move"')

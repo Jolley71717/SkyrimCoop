@@ -66,6 +66,18 @@ talk_over() { [ "$(field menu "$1")" = 0 ] && [ "$(field current "$1")" = 000000
 # ---- the checks (each reads both games through dc) ----------------------------------------------------------------
 
 talk_n() { field "$2" "$(dc "$1" talk)"; }
+# talk_held <who> <line hash>: that game's log says, of the friend's line with that hash, that it was held back because
+# its own copy of the speaker says that same line itself (the line said; nothing and 1 otherwise), with selfSaid= above 0
+talk_held() {
+	local who=$1 h=$2 pat line
+	is_num "$(talk_n "$who" selfSaid)" && [ "$(talk_n "$who" selfSaid)" -gt 0 ] || return 1
+	[ -n "$h" ] && [ "$h" != 00000000 ] || return 1
+	pat="line $h of [0-9A-F]* .*heard: not shown: our copy of its speaker says this same line itself"
+	if [ "$who" = host ]; then line=$(tail -n 400 "$HOST_SKSE/SkyrimCoop.log" 2>/dev/null | grep -a "$pat" | tail -1)
+	else line=$(vmssh "Get-Content '$VM_SKSE/SkyrimCoop.log' -Tail 400 | Select-String -Pattern 'line $h of .*heard: not shown: our copy of its speaker says this same line itself' | Select-Object -Last 1 | ForEach-Object { \$_.Line }"); fi
+	[ -n "$line" ] || return 1
+	echo "${line:0:200}"
+}
 talk_ge() { local v; v=$(talk_n "$1" "$2"); is_num "$v" && [ "$v" -ge "$3" ]; }
 talk_shown_ge() { local v; v=$(talk_shown "$(dc "$1" talk)"); is_num "$v" && [ "$v" -ge "$2" ]; }
 talk_open_with() { talk_menu_with "$(dc "$1" talk)" "$2"; }
@@ -87,6 +99,9 @@ talk_aimed() { talk_aim_ok "$(dc "$1" lookat)" "$2"; }
 # talk_why <who>: what may have kept the menu shut (its sneak, its menus, the talk) for a rig fault's reason
 talk_why() { echo "$(stand_why "$1")$(dc "$1" talk | cut -c1-160)"; }
 
+# talk_sound: each game's sound, as the plugin reads it (audio=1 on, 0 off): a talk's line may not end in a game without
+talk_sound() { local w; for w in host vm; do echo -n "$w audio=$(talk_n "$w" audio) "; done; }
+
 # talk_open <who> <npc>: that game's player stands (the step before may leave it sneaking: a sneak's activation of a
 # person opens their pockets, +3C05C0), walks up to the NPC (real movement), puts its crosshair on it (`lookat <npc> aim`,
 # the right stick) and presses a; its Dialogue Menu is open with it. A menu that does not open is RIG (the input), and
@@ -96,6 +111,7 @@ talk_dist() { field player "$(dc "$1" "pickinfo $2")"; }
 
 talk_open() {
 	local who=$1 npc=$2 r rc=0 aim
+	echo "     sound: $(talk_sound)"
 	dc "$who" "lookat stop" >/dev/null
 	stand_up "$who" || rig_fault input "$who: stands up before it talks (a sneak's activation opens pockets)" "the left stick press did not take: $(stand_why "$who")"
 	# f16: the pad's straight walk stuck on what stood between (544-713 u off, 12 s): walk_up steps round it and walks
@@ -197,13 +213,25 @@ talk_heard() {
 	if [ "$kind" = topic ]; then n=heardTalker; same=talk_topic_same; last=lastHeardTalker; fi
 	if wait_until "$TALK_WAIT" talk_ge "$w" $n $((h0 + 1)); then pass "$w: hears $t's $what" "$n=$(talk_n "$w" $n)"
 	else fail "$w: hears $t's $what" "$w: $(dc "$w" talk | cut -c1-200) | $t: $(dc "$t" talk | cut -c1-200)"; return 1; fi
+	# The watcher's own NPC saying that same line itself now: the mod holds the shared one back (no double voice), and its
+	# own NPC's line is the one shown and heard there. Taken as shown and played only when that is so: the watcher's log
+	# says it of the talker's line (Conversations.cpp: only when its NPC is talking, SaysItself, with that same subtitle,
+	# SelfSaysSame) and its selfSaid= count is up
+	local held="" said
+	said=$(talk_n "$t" lastSaid)
+	if [ "$kind" = npc ] && ! $same "$t" "$w" && held=$(talk_held "$w" "$said"); then
+		pass "$w: the line it heard is the one $t said ($what): its own NPC says that same line itself (held back, no double voice)" "$held; selfSaid=$(talk_n "$w" selfSaid)"
+		pass "$w: shows $t's $what (subtitle area or notice): its own NPC's subtitle of that line" "selfSaid=$(talk_n "$w" selfSaid)"
+		[ -z "$v0" ] || pass "$w: plays $t's $what from the NPC: its own NPC voices that line" "selfSaid=$(talk_n "$w" selfSaid)"
+		return 0
+	fi
 	if wait_until 5 $same "$t" "$w"; then pass "$w: the line it heard is the one $t said ($what)" "$last=$(talk_n "$w" $last)"
 	else fail "$w: the line it heard is the one $t said ($what)" "$w $last=$(talk_n "$w" $last) lastFrom=$(talk_n "$w" lastFrom); $t lastSaid=$(talk_n "$t" lastSaid) lastPicked=$(talk_n "$t" lastPicked) us=$(talk_n "$t" us)"; fi
 	if wait_until 5 talk_shown_ge "$w" $((s0 + 1)); then pass "$w: shows $t's $what (subtitle area or notice)" "subtitled=$(talk_n "$w" subtitled) noticed=$(talk_n "$w" noticed) dropped=$(talk_n "$w" dropped)"
 	else fail "$w: shows $t's $what (subtitle area or notice)" "$(dc "$w" talk | cut -c1-900); $(dc "$w" 'talk subs')"; ok=1; fi
 	[ -n "$v0" ] || return $ok
 	if [ "$(talk_n "$w" audio)" != 1 ]; then
-		warn "$w: plays $t's $what from the NPC" "its game's sound is off (the rig's VM): not checked here"; return $ok
+		warn "$w: plays $t's $what from the NPC" "its game's sound is off (preflight says so too): not checked here"; return $ok
 	fi
 	m0=$(talk_n "$w" missing); u0=$(talk_n "$w" unplayed)
 	if wait_until 5 talk_ge "$w" voiced $((v0 + 1)); then pass "$w: plays $t's $what from the NPC" "voiced=$(talk_n "$w" voiced)"
@@ -211,11 +239,37 @@ talk_heard() {
 	return $ok
 }
 
+# TALK_GREETS: the greetings an NPC may say, <npc>:<info>:<hash of its English text (FNV-1a 32, as lastSaid=)>. 00013485 is
+# the innkeeper the round talks with.
+TALK_GREETS=${TALK_GREETS:-"00013485:0004544B:A94B089C 00013485:0004544C:1A6F9DB6 00013485:0004544D:95C4F26C"}
+# talk_said <who> <npc>: the NPC's lines that game said to the session since the mark, "hash info" each
+talk_said() { log_since_mark "$1" "Talk: $2's line [0-9A-F]+ said" | sed -n 's/.*line \([0-9A-F]*\) said (seq [0-9]*, info \([0-9A-F]*\)).*/\1 \2/p'; }
+# talk_true <talker> <npc> <greeting|answer> <lines before>: the lines that game said since then are the ones the NPC said
+# in this talk, by the plugin's log: each names its info (0: words left from before), a greeting is one line and one of
+# the NPC's own with that info's words, and an answer has not the greeting's words. said= up and both games agreeing on a
+# line show only that they agree: an old line passed both.
+talk_true() {
+	local who=$1 npc=$2 what=$3 n0=$4 label new n
+	label="$who: the line it sent as $npc's $what is the one the NPC said"
+	new=$(talk_said "$who" "$npc" | tail -n +$((n0 + 1))); n=$(grep -c . <<<"$new")
+	if [ "$n" = 0 ]; then fail "$label" "said= went up, but its log has no such line since the talk opened"
+	elif grep -q ' 00000000$' <<<"$new"; then fail "$label" "a line with no info, words left from before: $(paste -sd, <<<"$new")"
+	elif [ "$what" = greeting ]; then
+		TALK_GREETED=${new%% *}
+		if [ "$n" != 1 ]; then fail "$label" "$n lines before a topic was picked: $(paste -sd, <<<"$new")"
+		elif [[ " $TALK_GREETS " == *" $npc:${new#* }:${new%% *} "* ]]; then pass "$label" "line ${new%% *} of info ${new#* }"
+		elif [[ " $TALK_GREETS" == *" $npc:"* ]]; then fail "$label" "line ${new%% *} is not the words of info ${new#* } (TALK_GREETS)"
+		else warn "$label" "$npc's greetings are not in TALK_GREETS: line ${new%% *} of info ${new#* } not checked"; fi
+	elif [ -n "$TALK_GREETED" ] && grep -q "^$TALK_GREETED " <<<"$new"; then fail "$label" "the greeting's words again: $(paste -sd, <<<"$new")"
+	else pass "$label" "$(paste -sd, <<<"$new")"; fi
+}
+TALK_GREETED=""
+
 # talk_way <talker> <npc>: the talker talks with the NPC, the other watches: the greeting, the first topic and its answer
 # heard, shown and played (each kind on counters of its own); the talker leaves
 talk_way() {
-	local t=$1 npc=$2 w s0 p0 k0 h0 ht0 sh0 v0 tu0 tb0 topicShown=0
-	w=$(other "$t")
+	local t=$1 npc=$2 w s0 p0 k0 h0 ht0 sh0 v0 tu0 tb0 topicShown=0 l0
+	w=$(other "$t"); TALK_GREETED=""; l0=$(talk_said "$t" "$npc" | grep -c .)
 	s0=$(talk_n "$t" said); p0=$(talk_n "$t" playerLines); k0=$(talk_n "$t" talks)
 	h0=$(talk_n "$w" heard); sh0=$(talk_shown "$(dc "$w" talk)"); v0=$(talk_n "$w" voiced)
 	is_num "$s0" && is_num "$h0" && is_num "$sh0" || { rig_broken game "both: read their talk" "$t: $(dc "$t" talk | cut -c1-120) | $w: $(dc "$w" talk | cut -c1-120)"; return; }
@@ -224,10 +278,12 @@ talk_way() {
 	else fail "$t: tells the session it talks with $npc" "$(dc "$t" talk | cut -c1-200)"; fi
 	if wait_until "$TALK_WAIT" talk_ge "$t" said $((s0 + 1)); then pass "$t: sends $npc's greeting" "said=$(talk_n "$t" said)"
 		talk_heard "$t" "$w" "NPC's greeting" npc "$h0" "$sh0" "$v0"
+		talk_true "$t" "$npc" greeting "$l0"
 	else fail "$t: sends $npc's greeting" "$(dc "$t" talk | cut -c1-200)"; fi
 
 	# The topic and its answer: the baselines before the pick (the answer may arrive before the topic's checks end).
 	s0=$(talk_n "$t" said); h0=$(talk_n "$w" heard); ht0=$(talk_n "$w" heardTalker); sh0=$(talk_shown "$(dc "$w" talk)"); v0=$(talk_n "$w" voiced)
+	l0=$(talk_said "$t" "$npc" | grep -c .)
 	tu0=$(talk_n "$t" topicUnlisted); tb0=$(talk_n "$t" topicBusy)
 	if talk_pick "$t" "$p0"; then pass "$t: sends the topic its player picked (a)" "playerLines=$(talk_n "$t" playerLines) lastPicked=$(talk_n "$t" lastPicked)"
 		talk_heard "$t" "$w" "topic" topic "$ht0" "$sh0" && topicShown=1
@@ -235,6 +291,7 @@ talk_way() {
 	else fail "$t: sends the topic its player picked (a)" "the topic was not read: topicUnlisted=$(talk_n "$t" topicUnlisted) topicBusy=$(talk_n "$t" topicBusy) (the menu's lastSelectedDialogue or its lock are not as the plugin reads them)"; fi
 	if wait_until "$TALK_WAIT" talk_ge "$t" said $((s0 + 1)); then pass "$t: sends $npc's answer" "said=$(talk_n "$t" said)"
 		talk_heard "$t" "$w" "NPC's answer" npc "$h0" $((sh0 + topicShown)) "$v0"
+		talk_true "$t" "$npc" answer "$l0"
 	else warn "$t: sends $npc's answer" "no new line after the topic (one that opens a menu, or an answer with no words): $(dc "$t" talk | cut -c1-160)"; fi
 	talk_leave "$t"
 }
@@ -441,6 +498,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	run() { local sd=$d/r$1; mkdir -p "$sd"; ( A_OUT=$sd; a_init tt >/dev/null; "${@:2}"; a_summary ) 2>&1; }
 	verdicts() { grep -oE '^(PASS|FAIL|WARN|RIG|RIGFAULT) ' <<<"$1" | tr -d ' ' | sort | uniq -c | awk '{printf "%s=%s ", $2, $1}'; }
 
+	# the lines' own check, on logs as the plugin writes them (the first is a round's that passed every check then)
+	tt() { ( log_since_mark() { local l; for l in $LL; do echo "[08:44:51.751] [1] [I] Talk: 00013485's line ${l%/*} said (seq 4, info ${l#*/})"; done; }; TALK_GREETED=${3:-}; run "true$RANDOM" talk_true host 00013485 "$1" "$2" ); }
+	LL="1A6F9DB6/00000000"; t "true: a line with no info, left from before, fails" "$(verdicts "$(tt greeting 0)")" "FAIL=1 "
+	LL="1A6F9DB6/0004544C"; t "true: a greeting of the NPC's own passes" "$(verdicts "$(tt greeting 0)")" "PASS=1 "
+	LL="1A6F9DB6/0004544B"; t "true: an old line under the talk's info fails" "$(verdicts "$(tt greeting 0)")" "FAIL=1 "
+	LL="1A6F9DB6/0004544C"; t "true: only a line from before the talk fails" "$(verdicts "$(tt greeting 1)")" "FAIL=1 "
+	LL="1A6F9DB6/0004544C 95C4F26C/0004544D"; t "true: two greetings fail" "$(verdicts "$(tt greeting 0)")" "FAIL=1 "
+	t "true: an answer that has the greeting's words fails, another's pass" "$(verdicts "$(tt answer 1 95C4F26C)")$(verdicts "$(tt answer 1 1A6F9DB6)")" "FAIL=1 PASS=1 "
+	t "true: talk_way asks it of the greeting and of the answer" "$(declare -f talk_way | grep -c 'talk_true "$t" "$npc"')" 2
+	talk_true() { :; }; talk_said() { :; }  # the ways below fake no log
+
 	fake 1; o=$(run 1 talk_way vm 0001A6A4)
 	t "way: the VM talks, the host hears, shows and plays every line: passes" "$(verdicts "$o")" "PASS=17 "
 	t "way: ... the counts (NPC lines and the topic apart)" "$(get vm said),$(get vm playerLines),$(get vm lastPicked),$(get host heard),$(get host heardTalker),$(get host lastHeardTalker),$(get host voiced)" \
@@ -510,6 +578,22 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "talk needs a session" "$(case " $SESSION_STEPS " in *" talk "*) echo yes;; esac)" yes
 	t "talk runs by default" "$(case " $OPTIN_STEPS " in *" talk "*) echo no;; *) echo yes;; esac)" yes
 	t "talk has its line" "$([ -n "${STEP_INFO[talk]:-}" ] && echo yes)" yes
+	# talk_heard and the same-line hold-back (gate030v ntt, 04:21:36): the host heard the VM's line and held it back as its
+	# own NPC said it; a pass of all three only with the log line of that hash and selfSaid= up, a FAIL otherwise
+	held_run() {  # held_run <log line or ""> <selfSaid>: the host's checks of the VM's greeting
+		( SS=$2; HOST_SKSE=$d/hs; mkdir -p "$HOST_SKSE"; printf '%s\n' "[04:21:36.533] [1] [I] Talk: x" "$1" > "$HOST_SKSE/SkyrimCoop.log"
+		  dc() { case "$1 $2" in
+			"host talk") echo "heard=1 lastHeard=00000000 lastFrom=0 subtitled=0 noticed=0 dropped=0 voiced=0 missing=0 unplayed=0 audio=1 selfSaid=$SS" ;;
+			"vm talk") echo "said=1 lastSaid=5BD9A66B lastPicked=00000000 us=2" ;;
+			*) echo "" ;; esac; }
+		  a_init held >/dev/null; talk_heard vm host "NPC's greeting" npc 0 0 0 >/dev/null 2>&1; echo "rc=$?"
+		  echo "$(grep -c '^PASS' "$A_OUT/results.tsv" 2>/dev/null),$(grep -c '^FAIL' "$A_OUT/results.tsv" 2>/dev/null)" ) 2>/dev/null | tr '\n' ' '
+	}
+	HL="[04:21:36.533] [10980] [I] Talk: player 2's line 5BD9A66B of 00013485 (seq 1) heard: not shown: our copy of its speaker says this same line itself now"
+	o=$(held_run "$HL" 1); t "held back: the same line said by its own NPC passes hears, line, shows and plays" "$(grep -o 'rc=[0-9]*' <<<"$o")" "rc=0"
+	o=$(held_run "${HL/5BD9A66B/11111111}" 1); t "held back: a log line of another line is no pass" "$(grep -o 'rc=[0-9]*' <<<"$o")" "rc=1"
+	o=$(held_run "$HL" 0); t "held back: no selfSaid= is no pass" "$(grep -o 'rc=[0-9]*' <<<"$o")" "rc=1"
+	o=$(held_run "" 1); t "held back: no log line is no pass" "$(grep -o 'rc=[0-9]*' <<<"$o")" "rc=1"
 	[ $bad -eq 0 ] && echo "talk.sh selftest: all ok" || echo "talk.sh selftest: FAILED"
 	rm -rf "$d"; exit $bad
 fi

@@ -384,6 +384,52 @@ TEST("ride seat: seated once the engine has it on its mount, by whichever try it
 	CHECK(already.SeatedBy() == Act::kNone);
 }
 
+TEST("ride seat: readiness lost in a round after its activate: not boarding, nothing tried, the round still ends; the next round and the give-up come")
+{
+	RideRules::Seat      seat;
+	auto                 t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true };
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+	CHECK(seat.Boarding());
+	facts.ready = false;  // the rider's or the mount's 3D gone (or not had READY_AFTER again) after the activate
+	CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+	CHECK(!seat.Boarding());  // nothing the engine can get on: its friend's place
+	CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kNone);  // no console while not ready
+	CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+	CHECK(seat.Rounds() == 1);  // the round ended all the same (it once stalled here for good)
+	CHECK(seat.UnreadyRounds() == 1u);
+	CHECK(seat.Step(facts, t + 1h) == Act::kNone);  // no new round while not ready
+	CHECK(!seat.Boarding());
+	facts.ready = true;
+	t += 1h;
+	CHECK(seat.Step(facts, t) == Act::kActivate);  // round 2
+	CHECK(seat.Boarding());
+	// Ready again within the round: the console's try still comes.
+	facts.ready = false;
+	CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+	facts.ready = true;
+	CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER + 1s) == Act::kConsole);
+	CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+	CHECK(seat.Rounds() == 2);
+	CHECK(seat.UnreadyRounds() == 2u);
+	t += RideRules::ROUND_LENGTH + RideRules::ROUND_GAP;
+	CHECK(seat.Step(facts, t) == Act::kActivate);
+	CHECK(seat.Step(facts, t + RideRules::CONSOLE_AFTER) == Act::kConsole);
+	CHECK(seat.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+	CHECK(seat.GivenUp());
+	CHECK(seat.UnreadyRounds() == 2u);
+	// Not ready all through a round past its console time: the round ends with no console (none late after its end).
+	RideRules::Seat late;
+	facts.ready = true;
+	CHECK(late.Step(facts, t) == Act::kActivate);
+	facts.ready = false;
+	CHECK(late.Step(facts, t + 1s) == Act::kNone);
+	facts.ready = true;
+	CHECK(late.Step(facts, t + RideRules::ROUND_LENGTH) == Act::kNone);
+	CHECK(late.Rounds() == 1);
+	CHECK(late.LastTried() == Act::kActivate);
+}
+
 TEST("ride seat: boarding (left to the engine, not placed at its friend's saddle) while a round is tried or the engine gets it on; not between rounds, seated or given up")
 {
 	RideRules::Seat      seat;
@@ -422,6 +468,66 @@ TEST("ride seat: boarding (left to the engine, not placed at its friend's saddle
 	// Not wanted on a mount: never boarding.
 	CHECK(never.Step(RideRules::SeatFacts{ .busy = true }, t) == Act::kNone);
 	CHECK(!never.Boarding());
+}
+
+TEST("ride seat: a getting on that the engine began and gives up after its 8 seconds is tried again, and given up in the end")
+{
+	// The engine marks rider and mount getting on before the rider's graph has begun to (+6ABE40, ID 37905), and only its own
+	// limit (fMountDismountTimeout, 8 s) takes the mark off a getting on that never came. Each try goes so here.
+	RideRules::Seat      seat;
+	const auto           t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true };
+	Steady::time_point   marked{};
+	int                  tries = 0;
+	for (auto now = t; now < t + 3min; now += 100ms) {
+		facts.busy = marked != Steady::time_point{} && now - marked < 8s;
+		const auto act = seat.Step(facts, now);
+		if (act == Act::kActivate || act == Act::kConsole) {
+			CHECK(!facts.busy);
+			marked = now;
+			++tries;
+		}
+	}
+	CHECK(tries >= RideRules::MAX_ROUNDS);
+	CHECK(seat.GivenUp());
+	CHECK(!seat.Boarding());  // with its friend again, not short of the saddle for good
+}
+
+TEST("ride seat: a rider whose graph is in a jump is not tried until it lands (boarding meanwhile, to be landed); JUMP_WAIT at most")
+{
+	RideRules::Seat      seat;
+	auto                 t = Steady::now();
+	RideRules::SeatFacts facts{ .wanted = true, .ready = true, .jumping = true };
+	CHECK(seat.Step(facts, t) == Act::kNone);  // in a jump: the activate waits
+	CHECK(seat.Boarding());                    // its graph landed, no walk told it
+	CHECK(seat.JumpWaits() == 1);
+	CHECK(seat.Step(facts, t + 1s) == Act::kNone);
+	facts.jumping = false;  // landed
+	CHECK(seat.Step(facts, t + 2s) == Act::kActivate);
+	// In its round, a jump holds the console's try, which comes once it lands; the round ends after it.
+	facts.jumping = true;
+	CHECK(seat.Step(facts, t + 2s + RideRules::CONSOLE_AFTER) == Act::kNone);
+	CHECK(seat.Step(facts, t + 2s + RideRules::CONSOLE_AFTER + 1s) == Act::kNone);
+	facts.jumping = false;
+	const auto landed = t + 2s + RideRules::CONSOLE_AFTER + 2s;
+	CHECK(seat.Step(facts, landed) == Act::kConsole);
+	CHECK(seat.Rounds() == 0);
+	CHECK(seat.Step(facts, landed + RideRules::ROUND_LENGTH - RideRules::CONSOLE_AFTER) == Act::kNone);
+	CHECK(seat.Rounds() == 1);
+	// A graph its landing never reaches: tried all the same JUMP_WAIT on, and no longer boarding for it between rounds.
+	RideRules::Seat stuck;
+	facts = { .wanted = true, .ready = true, .jumping = true };
+	CHECK(stuck.Step(facts, t) == Act::kNone);
+	CHECK(stuck.Step(facts, t + RideRules::JUMP_WAIT - 1s) == Act::kNone);
+	CHECK(stuck.Step(facts, t + RideRules::JUMP_WAIT) == Act::kActivate);
+	CHECK(stuck.Step(facts, t + RideRules::JUMP_WAIT + RideRules::CONSOLE_AFTER) == Act::kConsole);
+	CHECK(stuck.Step(facts, t + RideRules::JUMP_WAIT + RideRules::ROUND_LENGTH) == Act::kNone);
+	CHECK(!stuck.Boarding());
+	// Not wanted on a mount: a jump is nothing to it.
+	RideRules::Seat afoot;
+	CHECK(afoot.Step(RideRules::SeatFacts{ .jumping = true }, t) == Act::kNone);
+	CHECK(!afoot.Boarding());
+	CHECK(afoot.JumpWaits() == 0);
 }
 
 TEST("ride saddle: a seated rider far from its mount for a second is finished onto it, then put back each second; near, or not long, nothing")
@@ -513,7 +619,7 @@ TEST("ride believed: a player's ride only from that player, an NPC's only from i
 
 TEST("ride events: getting on and off and riding are each game's own, never played again on a stand-in or a copy")
 {
-	for (const auto name : { "HorseEnter", "horseExit", "HORSELOCOMOTION", "MountedCombatStart", "dismount", "DragonRidingStart", "DragonMount" }) {
+	for (const auto name : { "HorseEnter", "horseExit", "HORSELOCOMOTION", "MountedCombatStart", "dismount", "DragonRidingStart", "DragonMount", "pa_HorseEnter", "PA_HORSEEXIT" }) {
 		CHECK(NpcRules::MountEvent(name));
 		CHECK(!NpcRules::Replayed(name));
 	}
@@ -688,5 +794,21 @@ TEST("ride leave: every act has a name")
 	using LA = RideRules::LeaveAct;
 	for (const auto act : { LA::kGo, LA::kWait, LA::kDismount, LA::kQuick }) {
 		CHECK(RideRules::LeaveActName(act) != "?");
+	}
+}
+
+TEST("ride dismount gate: why the engine's way off would refuse a rider, in the engine's own order")
+{
+	using DB = RideRules::DismountBlock;
+	const RideRules::DismountFacts free{ .onMount = true, .busy = false, .hasMount = true, .mountState = 0, .jumping = false };
+	CHECK(RideRules::DismountBlocked(free) == DB::kNone);  // only the room beside the mount is left to the engine
+	CHECK(RideRules::DismountBlocked({}) == DB::kNotOn);
+	CHECK(RideRules::DismountBlocked({ .onMount = true, .busy = true, .hasMount = true, .mountState = 2, .jumping = true }) == DB::kBusy);
+	CHECK(RideRules::DismountBlocked({ .onMount = true, .hasMount = false }) == DB::kNoMount);
+	CHECK(RideRules::DismountBlocked({ .onMount = true, .hasMount = true, .mountState = RideRules::CHARACTER_IN_AIR, .jumping = true }) == DB::kMountInAir);
+	CHECK(RideRules::DismountBlocked({ .onMount = true, .hasMount = true, .mountState = 1, .jumping = false }) == DB::kNone);  // a jump's start is not the air
+	CHECK(RideRules::DismountBlocked({ .onMount = true, .hasMount = true, .mountState = -1, .jumping = true }) == DB::kJump);
+	for (const auto block : { DB::kNone, DB::kNotOn, DB::kBusy, DB::kNoMount, DB::kMountInAir, DB::kJump }) {
+		CHECK(RideRules::DismountBlockName(block) != "?");
 	}
 }

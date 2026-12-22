@@ -56,6 +56,11 @@ namespace PairRules
 	inline constexpr auto  STALE = 2s;           // a friend's pair that waited longer is dropped: it is over there
 	inline constexpr auto  SAY_AGAIN = 3s;       // one attacker's pair on one victim is said once in this long
 	inline constexpr auto  FLAG_GRACE = 300ms;   // an attacker in a kill move with no event heard is said by its idle after
+	// An attacker's pair event is heard before the engine names its victim: the graph hook runs ahead of the event's handler
+	// (+6E2250 at 1.7.104, ID 38048 +63D0F0 at 1.5.97), which on a "pa_Kill" event marks the victim in a kill move with the
+	// attacker as its killer (SetInKillMove, +6CC740 / ID 37659 +6280D0: Actor::myKiller). One with no partner yet is asked
+	// again each tick this long before it is not said.
+	inline constexpr auto  PARTNER_WAIT = 1s;
 	inline constexpr auto  EVENT_HOLD = 4s;      // an actor whose graph took a paired event keeps its events this long
 	inline constexpr auto  MIN_HOLD = 500ms;     // a pair played here holds its actors at least this long
 	inline constexpr auto  TAKE_WITHIN = 1500ms;  // ... and lets them go when neither is in it by then
@@ -82,6 +87,28 @@ namespace PairRules
 		return out;
 	}
 
+	// Whether an event heard with no partner yet is asked again (PARTNER_WAIT).
+	[[nodiscard]] inline bool PartnerWaits(Clock::time_point a_heard, Clock::time_point a_now)
+	{
+		return a_now - a_heard < PARTNER_WAIT;
+	}
+
+	// Whether a graph event (lower case) is getting on or off a mount, or riding one: "pa_HorseEnter" is a paired idle's
+	// event (the rider and the horse), but each game's engine seats a rider itself (Riding; NpcRules::MountEvent), so it
+	// is never a pair to say. The rig saw the ride step's mount said as a pair (attacker the horse, victim the rider) and
+	// refused noIdle on the other side. Names that, less a "pa_", start with "horse", or hold "mount" or "dragonrid", and
+	// are no kill move (a kill move's name holds "killmove", whoever it is done from).
+	[[nodiscard]] inline bool MountName(std::string_view a_lower)
+	{
+		if (a_lower.find("killmove") != std::string_view::npos) {
+			return false;
+		}
+		if (a_lower.starts_with("pa_")) {
+			a_lower.remove_prefix(3);
+		}
+		return a_lower.starts_with("horse") || a_lower.find("mount") != std::string_view::npos || a_lower.find("dragonrid") != std::string_view::npos;
+	}
+
 	// What part of a pair an event of an actor's graph is, by its name in any case: the paired idles' events begin "pa_"
 	// (Skyrim's behavior names every paired idle so, and mods' follow it), a kill move's name holds "killmove", and the
 	// engine's own pairing events begin "paired" or "pair".
@@ -91,6 +118,9 @@ namespace PairRules
 			return Role::kNone;
 		}
 		const auto name = Lower(a_event);
+		if (MountName(name)) {
+			return Role::kNone;
+		}
 		if (name == "pairend" || name == "pairedstop" || name == "killmoveend" || name == "pairedend") {
 			return Role::kEnd;
 		}

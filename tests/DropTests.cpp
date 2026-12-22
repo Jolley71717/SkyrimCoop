@@ -175,12 +175,18 @@ TEST("drops: claims, gone and records go there and back; a claim of no drop or n
 	}
 	CHECK(!Protocol::DecodeClaimDrop(Protocol::Encode(ClaimDrop{ 0, DropClaim::kTake })));
 	auto bad = Protocol::Encode(ClaimDrop{ 3, DropClaim::kTake });
-	bad.back() = 4;
+	bad[5] = 4;  // type, drop, then the kind
 	CHECK(!Protocol::DecodeClaimDrop(bad));
 
 	CHECK((Protocol::DecodeDropGone(Protocol::Encode(DropGone{ 5, 2 })) == DropGone{ 5, 2 }));
 	CHECK((Protocol::DecodeDropGone(Protocol::Encode(DropGone{ 5, 0 })) == DropGone{ 5, 0 }));
 	CHECK(!Protocol::DecodeDropGone(Protocol::Encode(DropGone{ 0, 2 })));
+	// Protocol 44: a take's number of its world, and the grant's echo of it.
+	CHECK((Protocol::DecodeClaimDrop(Protocol::Encode(ClaimDrop{ 77, DropClaim::kTake, 9 })) == ClaimDrop{ 77, DropClaim::kTake, 9 }));
+	CHECK((Protocol::DecodeDropGone(Protocol::Encode(DropGone{ 5, 2, 9 })) == DropGone{ 5, 2, 9 }));
+	auto longer = Protocol::Encode(DropGone{ 5, 2, 9 });
+	longer.push_back(0);
+	CHECK(!Protocol::DecodeDropGone(longer));
 
 	const DropRecord record{ .sessionId = 0x1122334455667788ull, .made = { 1, 0xFFFFFFFFFFFFFFFFull }, .taken = { 4, 9, 12 } };
 	CHECK(Protocol::DecodeDropRecord(Protocol::Encode(record)) == record);
@@ -711,6 +717,24 @@ TEST("drop claims: one per item until answered or CLAIM_RETRY passes, at most MA
 	CHECK(claims.Size() == 0);
 }
 
+TEST("drop grants: picked up only as the answer to a claim of ours made in this world; one from before a load, or the record's, is not (TLA+ DropSave F10)")
+{
+	// Our world's number is 2 (one load since the first). A grant of our claim of this world, waiting or ended by a
+	// grant to another first (given back, then granted to us): picked up.
+	CHECK(AnswersClaim({ .toUs = true, .nonce = 2, .ourNonce = 2 }));
+	CHECK(EndsClaim({ .toUs = true, .nonce = 2, .ourNonce = 2 }));
+	// The grant of a claim made before the load (it reached the server first): not picked up, and a claim made since
+	// still waits for its own answer.
+	CHECK(!AnswersClaim({ .toUs = true, .nonce = 1, .ourNonce = 2 }));
+	CHECK(!EndsClaim({ .toUs = true, .nonce = 1, .ourNonce = 2 }));
+	// The record's reconcile names us with no claim's number: our world has the take already.
+	CHECK(!AnswersClaim({ .toUs = true, .nonce = 0, .ourNonce = 2 }));
+	// Gone to another (or back to its owner): never ours, and our claim of it ends.
+	CHECK(!AnswersClaim({ .toUs = false, .nonce = 2, .ourNonce = 2 }));
+	CHECK(EndsClaim({ .toUs = false, .nonce = 2, .ourNonce = 2 }));
+	CHECK(EndsClaim({ .toUs = false, .nonce = 0, .ourNonce = 2 }));
+}
+
 TEST("drop take: done once the copy left the world and the count rose; picked up again while it lies there, given back after TAKE_TRIES")
 {
 	TakeFacts take{ .copyInWorld = false, .before = 2, .now = 5, .count = 3, .tries = 1, .sinceTry = 0ms, .sinceGone = 0ms };
@@ -725,6 +749,18 @@ TEST("drop take: done once the copy left the world and the count rose; picked up
 	CHECK(JudgeTake(take) == TakeState::kRetry);
 	take.tries = TAKE_TRIES;
 	CHECK(JudgeTake(take) == TakeState::kGiveBack);
+}
+
+TEST("drop take at a save: the copy out of the world is recorded taken; the copy still lying there is given back, whatever the tries and the count")
+{
+	TakeFacts take{ .copyInWorld = false, .before = 2, .now = 2, .count = 3, .tries = 1, .sinceTry = 0ms, .sinceGone = std::nullopt };
+	CHECK(JudgeTakeAtSave(take) == SaveTake::kTook);  // the count not risen yet: still ours, as kUnsure keeps it
+	take.now = 5;
+	CHECK(JudgeTakeAtSave(take) == SaveTake::kTook);
+	take = TakeFacts{ .copyInWorld = true, .before = 0, .now = 0, .count = 1, .tries = 1, .sinceTry = 0ms, .sinceGone = std::nullopt };
+	CHECK(JudgeTakeAtSave(take) == SaveTake::kGiveBack);  // never left waiting for the next frame: the save would hold it
+	take.tries = TAKE_TRIES;
+	CHECK(JudgeTakeAtSave(take) == SaveTake::kGiveBack);
 }
 
 TEST("drop unconfirmed: ours taken out of our world wait for the server, at most MAX; those never heard of go back in drop order")
@@ -888,6 +924,28 @@ namespace
 	{
 		return { .ref = a_ref, .base = a_base, .count = a_count, .byPlayer = true, .late = a_late, .at = a_at };
 	}
+}
+
+TEST("drop naming: a lent item dropped by hand leaves only the player's own of the stack, and none waits past a save")
+{
+	CHECK(Naming::Stays(1, 1) == 0);
+	CHECK(Naming::Stays(3, 1) == 2);
+	CHECK(Naming::Stays(2, 0) == 2);
+	CHECK(Naming::Stays(1, 2) == 0);
+
+	Naming naming;
+	CHECK(naming.AddEvent(Dropped(GOLD, 7, T0)));
+	CHECK(!naming.SaveHoldsLent(false));  // their own drop may wait
+	CHECK(naming.SaveHoldsLent(true));    // one the tick has not read
+	auto lent = Dropped(DAGGER, 1, T0);
+	lent.lent = 1;
+	CHECK(naming.AddEvent(lent));
+	CHECK(naming.SaveHoldsLent(false));  // read, waiting for its call
+	CHECK(naming.Take(T0).empty());
+	const auto named = naming.Take(T0 + Naming::CALL_WAIT);  // as a save takes it: at once
+	REQUIRE(named.size() == 2);
+	CHECK(named[1].event.lent == 1);
+	CHECK(!naming.SaveHoldsLent(false));
 }
 
 TEST("drop naming: an event that names its reference is named by it (in the sink, or late on the tick); a call of that reference goes to no other event")

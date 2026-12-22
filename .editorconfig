@@ -1,0 +1,12 @@
+# The line ending is .gitattributes' rule: an editor that saves CRLF makes git warn about the file.
+root = true
+
+[*]
+end_of_line = lf
+indent_style = tab
+
+[*.{cmd,bat}]
+end_of_line = crlf
+
+[*.{yml,py,lua,cs,md,tla,cfg}]
+indent_style = space

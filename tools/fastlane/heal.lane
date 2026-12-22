@@ -1,0 +1,85 @@
+# A friend's healing spell heals our player, and ours heals the friend. Heal Other and Healing Hands are delivered to a
+# target actor: the caster's game sends them to the friend's (PlayerHits; docs/DESIGN.md, "Healing a friend"), since their
+# stand-in casting there finds no target. Two minutes.
+#   tools\fastlane\fastlane.ps1 heal
+# Stand outdoors on flat open ground (`cow Tamriel -4 -6`), no one about, the hands down.
+# friend-heals-us: our player wounded, the bot's Heal Other (as a friend's game sends it) raises its health (engine state).
+# we-heal-friend: our player casts at the stand-in through the pad, the crosshair on it; the bot says what reached it.
+# A gap: the bot has no health; that a real friend's health rises is friend-heals-us seen from the other side.
+title a friend's Heal Other heals our player; our Heal Other and Healing Hands reach the friend
+
+step join
+bot friend --relative 1 --at 0,100,0 --heal-player 25:0:00012FD2:75 --heal-player 35:0:00012FCD:100 --seconds 170 -- a friend a step away, who casts at 25 s and 35 s
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY 3d == 1 10 -- drawn (engine state)
+
+step friend-heals-us
+need game
+dev console player.setav health 200 -- the set-up: health to spare
+dev console player.restoreav health 1000
+expect engine 14 health >= 190 5
+dev console player.damageav health 150 -- wounded
+expect engine 14 health <= 70 5 -- our player is hurt (engine state)
+set TAKEN 'playerhits' 'applied=([0-9]+)' -- the count before
+set REFUSED 'playerhits' 'friendly=([0-9]+)'
+wait 3
+expect engine 14 health <= 80 -- and nothing else heals it so fast (its own regeneration)
+wait until bot:friend 'do healplayer 0 00012FD2' 30 -- the friend casts Heal Other on our player
+expect engine 14 health >= 120 3 -- its health rises by the spell's 75 (engine state)
+dev playerhits
+expect reply 'applied=(?!$TAKEN\b)[1-9]' -- by the friend's spell: the count rose
+wait until bot:friend 'do healplayer 0 00012FCD' 15 -- the same way, a spell that harms (Flames)
+wait 1
+dev playerhits
+expect reply 'friendly=(?!$REFUSED\b)[1-9]' -- it came and was refused: the count rose
+# The next one looks at the game, not at our refusal: with the refusal taken out the game stops the harm by itself. The count above judges.
+expect engine 14 health >= 120 -- and the game took nothing off either (not a check of our refusal)
+
+step we-heal-friend
+need game
+dev console player.setav magicka 2000
+dev console player.restoreav magicka 2000
+dev console player.addspell 00012FD2
+dev console player.addspell 0004D3F2
+dev actions equip right 00012FD2
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
+wait 3
+dev pad button x 100
+wait 3
+dev where
+expect reply 'flags=0x[0-9A-Fa-f]*[4-7C-Fc-f]( |$)' -- our hands are out
+set MAGICKA 'actions' 'magickaSpent=([0-9.]+)'
+aim $COPY 10 -- the crosshair on the friend
+dev pad trigger r 1 1500
+wait 3
+dev actions
+expect reply 'magickaSpent=(?!$MAGICKA\b)[0-9]' -- our Heal Other is cast
+wait until bot:friend 'helped by player [0-9]+ item 00012FD2 index 0 magnitude' 8 -- our Heal Other reaches the friend
+dev actions equip right 0004D3F2
+wait 2
+set HELD 'actions' 'magickaSpent=([0-9.]+)'
+aim $COPY 10 -- the crosshair on the friend
+dev pad trigger r 1 3000
+wait 4
+dev actions
+expect reply 'magickaSpent=(?!$HELD\b)[0-9]' -- our Healing Hands are cast
+expect bot:friend count 'helped by player [0-9]+ item 0004D3F2 index 0' >= 6 -- Healing Hands held for 3 s, renewed in time
+expect bot:friend count 'helped by player [0-9]+ item [0-9A-F]{8} index 0' <= 17 -- and no more than four a second
+expect bot:friend count 'helped by player [0-9]+ item [0-9A-F]{8} index 1' == 0 -- not the stamina: only a healer with Respite gives it
+
+step perks
+need game
+dev console player.addperk 000581F8
+aim $COPY 10 -- the crosshair on the friend
+dev pad trigger r 1 1000
+wait until bot:friend 'helped by player [0-9]+ item 0004D3F2 index 0 magnitude [0-9.]+ power 1.50' 8 -- with our perk (Regeneration, half again)
+dev console player.removeperk 000581F8
+dev console player.addperk 000581F9
+aim $COPY 10 -- the crosshair on the friend
+dev pad trigger r 1 1000
+wait until bot:friend 'helped by player [0-9]+ item [0-9A-F]{8} index 1 magnitude' 8 -- with Respite: the stamina too
+dev console player.removeperk 000581F9
+dev pad button x 100

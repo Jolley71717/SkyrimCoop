@@ -6,7 +6,10 @@
 #include "MainQueue.h"
 #include "net/RelayProbe.h"
 
+#include <algorithm>
+#include <bit>
 #include <chrono>
+#include <limits>
 #include <string>
 #include <thread>
 #include <vector>
@@ -65,6 +68,159 @@ TEST("dev line: a command is split from its arguments, and the arguments into wo
 	CHECK(DevLine::Split("status").name == "status");
 	CHECK(DevLine::Split("status").args.empty());
 	CHECK(DevLine::Words("").empty());
+}
+
+TEST("dev line: describe names our player, a stand-in by its player id or the first, or a reference by its hex form id")
+{
+	using Kind = DevLine::DescribeTarget::Kind;
+	const auto Is = [](std::string_view a_args, Kind a_kind, std::uint32_t a_value) { return DevLine::DescribeArgs(a_args) == std::optional<DevLine::DescribeTarget>{ DevLine::DescribeTarget{ a_kind, a_value } }; };
+	CHECK(Is("player", Kind::kPlayer, 0));
+	CHECK(Is(" standin ", Kind::kStandIn, 0));
+	CHECK(Is("standin 2", Kind::kStandIn, 2));
+	CHECK(Is("0001A690", Kind::kForm, 0x0001A690));
+	CHECK(Is("0xff000d05", Kind::kForm, 0xFF000D05));
+	CHECK(Is("14", Kind::kForm, 0x14));
+	CHECK(!DevLine::DescribeArgs(""));
+	CHECK(!DevLine::DescribeArgs("0"));
+	CHECK(!DevLine::DescribeArgs("standin 0"));
+	CHECK(!DevLine::DescribeArgs("standin x"));
+	CHECK(!DevLine::DescribeArgs("standin 2 3"));
+	CHECK(!DevLine::DescribeArgs("player 2"));
+	CHECK(!DevLine::DescribeArgs("123456789"));
+	CHECK(!DevLine::DescribeArgs("12g4"));
+	CHECK(DevLine::Hex("0x") == std::nullopt);
+}
+
+TEST("dev line: describe standin means the player's live stand-in, or the only one: never a deleted one, never one of several")
+{
+	using V = std::vector<DevLine::StandInNow>;
+	const auto Pick = [](const V& a_all, std::uint32_t a_player) { return DevLine::PickStandIn(a_all, a_player); };
+	CHECK(!Pick({}, 0).index);
+	CHECK(Pick({}, 0).why.empty());
+	CHECK(Pick({ { 2, false } }, 0).index == 0u);
+	CHECK(Pick({ { 2, true }, { 3, false } }, 0).index == 1u);  // the first is on its way out
+	CHECK(!Pick({ { 2, true } }, 0).index);
+	CHECK(!Pick({ { 2, true } }, 2).index);
+	CHECK(Pick({ { 2, false }, { 3, false } }, 3).index == 1u);
+	CHECK(!Pick({ { 2, false } }, 3).index);
+	const auto several = Pick({ { 3, false }, { 2, false } }, 0);
+	CHECK(!several.index);
+	CHECK(several.why == "error: 2 stand-ins here, of players 2, 3: describe standin <player id>");
+}
+
+TEST("dev line: describe name:<text> names the nearest actor whose name holds it, in lower case, its blanks kept")
+{
+	using Kind = DevLine::DescribeTarget::Kind;
+	const auto named = DevLine::DescribeArgs(" name:Lucan Valerius ");
+	CHECK(named && named->kind == Kind::kName && named->name == "lucan valerius");
+	CHECK(DevLine::DescribeArgs("name:horse")->name == "horse");
+	CHECK(!DevLine::DescribeArgs("name:"));
+	CHECK(!DevLine::DescribeArgs("name:  "));
+	CHECK(!DevLine::DescribeArgs("Name:horse"));
+}
+
+TEST("dev line: describe's fields are one word each, forms named the same whatever the load order, lists sorted once")
+{
+	CHECK(DevLine::FormToken("Skyrim.esm", 0x00012E49, false) == "Skyrim.esm:012E49");
+	CHECK(DevLine::FormToken("Dawnguard.esm", 0x02003F7A, false) == "Dawnguard.esm:003F7A");
+	CHECK(DevLine::FormToken("Dawnguard.esm", 0x05003F7A, false) == "Dawnguard.esm:003F7A");  // another load order, the same token
+	CHECK(DevLine::FormToken("ccBGSSSE001-Fish.esm", 0xFE00A801, true) == "ccBGSSSE001-Fish.esm:801");
+	CHECK(DevLine::FormToken("My Armor Mod.esp", 0x0A000D62, false) == "My_Armor_Mod.esp:000D62");
+	CHECK(DevLine::FormToken("Skyrim.esm", 0xFF000D05, false) == "FF:FF000D05");
+	CHECK(DevLine::FormToken("", 0x00000014, false) == "?:00000014");
+	CHECK(DevLine::FormToken("Skyrim.esm", 0, false) == "none");
+
+	CHECK((DevLine::TokenList({ "b:000002", "a:000001", "b:000002", "none" }) == "a:000001,b:000002"));
+	CHECK((DevLine::TokenList({}) == "none"));
+	CHECK((DevLine::TokenList({ "none" }) == "none"));
+
+	CHECK(DevLine::Value("") == "none");
+	CHECK(DevLine::Value("a b\tc") == "a_b_c");
+	CHECK((DevLine::Fields({ { "what", "player" }, { "race", "" }, { "tex", "textures\\a b.dds" } }) == "what=player race=none tex=textures\\a_b.dds"));
+}
+
+namespace
+{
+	DevLine::FaceParts SomeFace()
+	{
+		DevLine::FaceParts face;
+		face.race = "Skyrim.esm:013746";
+		face.sex = "m";
+		face.headParts = { "Skyrim.esm:0E4BA9", "Skyrim.esm:01BD9F", "Skyrim.esm:051622" };
+		face.hairRgb = 0x2A1C14;
+		face.tints = { { 7, 0xC8A08C }, { 2, 0x5A2020 }, { 11, 0x000000 } };
+		face.morphs = std::vector<float>(19, 0.0f);
+		face.morphs[3] = 0.25f;
+		face.morphs[18] = std::bit_cast<float>(0x7F7FFFFFu);  // not set
+		face.presets = { 2, -1, 0, 1 };
+		face.weight = 50.0f;
+		return face;
+	}
+}
+
+TEST("dev line: a face's fingerprint is the same whatever order the engine holds its parts and tints in")
+{
+	const auto a = DevLine::FaceFingerprint(SomeFace());
+	auto       shuffled = SomeFace();
+	std::ranges::reverse(shuffled.headParts);
+	std::ranges::reverse(shuffled.tints);
+	shuffled.tints.push_back({ 2, 0x5A2020 });  // the same layer twice counts once
+	const auto b = DevLine::FaceFingerprint(shuffled);
+	CHECK(a.face == b.face);
+	CHECK(a.headParts == "Skyrim.esm:01BD9F,Skyrim.esm:051622,Skyrim.esm:0E4BA9");
+	CHECK(a.tintColors == "2:5A2020,7:C8A08C,11:000000");
+	CHECK(a.hairColor == "2A1C14");
+	CHECK(a.weight == "50.0");
+	CHECK(a.face.size() == 8);
+	CHECK(a.morphs.size() == 8);
+	CHECK(b.tintColors == a.tintColors);
+}
+
+TEST("dev line: a face's fingerprint rounds a slider to 0.01 and the weight to 0.1, and tells any real change")
+{
+	const auto a = DevLine::FaceFingerprint(SomeFace());
+	auto       near = SomeFace();
+	near.morphs[3] = 0.2504f;  // a float sent and read back
+	near.weight = 50.04f;
+	CHECK(DevLine::FaceFingerprint(near).face == a.face);
+	CHECK(DevLine::FaceFingerprint(near).morphs == a.morphs);
+	auto slider = SomeFace();
+	slider.morphs[3] = 0.27f;
+	CHECK(DevLine::FaceFingerprint(slider).morphs != a.morphs);
+	CHECK(DevLine::FaceFingerprint(slider).face != a.face);
+	auto unset = SomeFace();
+	unset.morphs[18] = std::numeric_limits<float>::infinity();  // unset either way
+	CHECK(DevLine::FaceFingerprint(unset).face == a.face);
+	auto preset = SomeFace();
+	preset.presets[0] = 3;
+	CHECK(DevLine::FaceFingerprint(preset).morphs != a.morphs);
+	auto hair = SomeFace();
+	hair.hairRgb = 0x2A1C15;
+	CHECK(DevLine::FaceFingerprint(hair).face != a.face);
+	CHECK(DevLine::FaceFingerprint(hair).hairColor == "2A1C15");
+	auto part = SomeFace();
+	part.headParts[0] = "Skyrim.esm:0E4BAA";
+	CHECK(DevLine::FaceFingerprint(part).face != a.face);
+	auto tint = SomeFace();
+	tint.tints[0].second = 0xC8A08D;
+	CHECK(DevLine::FaceFingerprint(tint).face != a.face);
+	auto heavy = SomeFace();
+	heavy.weight = 50.2f;
+	CHECK(DevLine::FaceFingerprint(heavy).face != a.face);
+	auto other = SomeFace();
+	other.sex = "f";
+	CHECK(DevLine::FaceFingerprint(other).face != a.face);
+	other = SomeFace();
+	other.race = "Skyrim.esm:013741";
+	CHECK(DevLine::FaceFingerprint(other).face != a.face);
+	DevLine::FaceParts none;
+	const auto empty = DevLine::FaceFingerprint(none);
+	CHECK(empty.headParts == "none");
+	CHECK(empty.hairColor == "none");
+	CHECK(empty.tintColors == "none");
+	CHECK(empty.morphs == "none");
+	CHECK(DevLine::Fnv1a("") == 2166136261u);
+	CHECK(DevLine::Fnv1a("a") == 0xE40C292Cu);
 }
 
 TEST("dev line: only the exact token authorises; an empty token never does")
@@ -270,4 +426,26 @@ TEST("first test: a lobby changed for another in one look says both, the old one
 	REQUIRE(lines.size() == 2);
 	CHECK(lines[0] == "First test: left lobby 109775241234567890");
 	CHECK(lines[1].starts_with("First test: joined lobby 109775241234567891 (3 members)"));
+}
+
+TEST("main thread: every call off it is counted, each place said once")
+{
+	OffThreadTally tally;
+	CHECK(tally.Count() == 0);
+	CHECK(tally.Note("Drops: a copy placed"));
+	CHECK(!tally.Note("Drops: a copy placed"));
+	CHECK(tally.Note("Loot: a container's inventory changed"));
+	CHECK(tally.Count() == 3);
+	std::vector<std::thread> threads;
+	for (int t = 0; t < 4; ++t) {
+		threads.emplace_back([&] {
+			for (int i = 0; i < 100; ++i) {
+				(void)tally.Note("Traps: a trap made");
+			}
+		});
+	}
+	for (auto& thread : threads) {
+		thread.join();
+	}
+	CHECK(tally.Count() == 403);
 }

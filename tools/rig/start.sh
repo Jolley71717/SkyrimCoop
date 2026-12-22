@@ -31,8 +31,8 @@ lock_keepalive
 
 if [ $what = stop ]; then
 	# Stop-Process, as the Fallout rig's restarts do: a scripted quit through the menus would need input this PR doesn't have
-	[ $host = 1 ] && { taskkill //IM "$GAME_EXE.exe" //F >/dev/null 2>&1; sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -RestoreIni; say "host: stopped"; }
-	[ $vmside = 1 ] && { vmssh "Stop-Process -Name $GAME_EXE -Force -ErrorAction SilentlyContinue; Start-Sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/start.ps1 -RestoreIni"; say "vm: stopped"; }
+	[ $host = 1 ] && { taskkill //IM "$GAME_EXE.exe" //F >/dev/null 2>&1; taskkill //IM skse64_loader.exe //F >/dev/null 2>&1; sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$RIG/start.ps1")" -RestoreIni; say "host: stopped"; }
+	[ $vmside = 1 ] && { vmssh "Stop-Process -Name $GAME_EXE,skse64_loader -Force -ErrorAction SilentlyContinue; Start-Sleep 3; powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/start.ps1 -RestoreIni"; say "vm: stopped"; }
 	exit 0
 fi
 
@@ -46,7 +46,8 @@ if [ $vmside = 1 ]; then
 	vmssh "New-Item -ItemType Directory -Force '$VM_DIR' | Out-Null" >/dev/null
 	vmscp "$RIG/start.ps1" "$VM_SSH:$VM_DIR/" || { say "vm: could not copy start.ps1"; exit 1; }
 	say "vm: starting"
-	# The VM has no audio device: its game runs with the sound off (start.ps1 -NoAudio; VM_NO_AUDIO=0 to leave it on).
+	# The VM has a sound device (a virtual cable) and its game its sound, as a player's. VM_NO_AUDIO=1 turns it off for a
+	# round (start.ps1 -NoAudio), should the game die on its audio thread as it starts; start.ps1 says when it does.
 	vmaudio=""; [ "$VM_NO_AUDIO" = 1 ] && vmaudio="-NoAudio"
 	vmssh "powershell -NoProfile -ExecutionPolicy Bypass -File $VM_DIR/start.ps1 -Game '$VM_GAME' $vmcell $vmaudio -ViaTask $VM_RUN -WaitSeconds 300; 'exit ' + \$LASTEXITCODE" > "$STAGE/skyrim-vm-start.log" &
 	vmpid=$!

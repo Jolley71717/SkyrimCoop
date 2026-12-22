@@ -1,5 +1,7 @@
 #include "game/VirtualKeys.h"
 
+#include "MainThread.h"
+
 #include "Config.h"
 #include "game/GameThread.h"
 #include "game/KeysPlan.h"
@@ -37,7 +39,7 @@ namespace VirtualKeys
 		{
 			++polls[a_kind == Device::kMouse ? 1 : 0];
 			if (!threadTold.exchange(true)) {
-				logs::info("Keys: the game polls its input on the main thread: {}", GameThread::IsLoadThread() ? "yes" : "NO");
+				logs::info("Keys: the game polls its input on the main thread: {}", MainThread::IsMain() ? "yes" : "NO");
 			}
 			const auto queue = RE::BSInputEventQueue::GetSingleton();
 			if (!queue) {

@@ -434,7 +434,7 @@ namespace Steam
 			api->InitRelayNetworkAccess(api->utils);
 			setUp = true;
 			const auto overlay = Overlay();
-			logs::info("Steam: ready ({}); app {}, logged on {}, relay {}, overlay {}{}", Redact::Alias(LocalId()),
+			logs::info("Steam: ready ({}); {} path, app {}, logged on {}, relay {}, overlay {}{}", Redact::Alias(LocalId()), SteamApi::PathSummary(),
 				api->steamUtils ? api->GetAppID(api->steamUtils) : 0, LoggedOn(), api->GetRelayNetworkStatus(api->utils, nullptr),
 				!overlay ? "unknown" : *overlay ? "in the game" : "not in the game yet",
 				api->steamUtils && api->IsSteamRunningOnSteamDeck && api->IsSteamRunningOnSteamDeck(api->steamUtils) ? ", on a Steam Deck" : "");
@@ -792,6 +792,11 @@ namespace Steam
 	int RelayStatus()
 	{
 		return Available() ? api->GetRelayNetworkStatus(api->utils, nullptr) : 0;
+	}
+
+	std::string_view ApiPath()
+	{
+		return SteamApi::PathSummary();
 	}
 
 	int CallbacksSeen()

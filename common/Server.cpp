@@ -226,6 +226,7 @@ namespace
 		// kept: the moment is over by the time a budget would let it go.
 		TokenBucket reactionBudget{ 32.0, 16.0 };
 		bool        toldReactionsDropped = false;
+		bool        toldAnswersDropped = false;  // hit answers for NPCs it does not run (kNpcHitAnswers): said once
 		// Knockdowns passed on (kKnocks): a burst of 64, then 32 a second of downs and asks (an explosion throws a crowd at
 		// once). Past it one is dropped, never kept: the actor is up by the time a budget would let it go. An up is never
 		// dropped: the others hold their actor down until it comes.
@@ -1389,11 +1390,14 @@ void Server::Run()
 					(void)drops.Keep(a_peer.playerId, claim->dropId);
 					break;
 				case C::kTake:
-					if (const auto gone = drops.Take(a_peer.playerId, claim->dropId)) {
+					// Each answer echoes the claim's number of its world (ClaimDrop::nonce): the claimer picks up only a
+					// grant of a claim it made since its last load (DropRules::AnswersClaim).
+					if (auto gone = drops.Take(a_peer.playerId, claim->dropId)) {
+						gone->nonce = claim->nonce;
 						broadcast(Protocol::Encode(*gone), true, nullptr);
 					} else {
 						// Taken already (or never lying): the claimer alone hears who has it, so it stops asking.
-						send(a_key, Protocol::Encode(Protocol::DropGone{ claim->dropId, drops.TakerOf(claim->dropId) }), true);
+						send(a_key, Protocol::Encode(Protocol::DropGone{ claim->dropId, drops.TakerOf(claim->dropId), claim->nonce }), true);
 					}
 					break;
 				case C::kGiveBack:
@@ -1473,6 +1477,8 @@ void Server::Run()
 				const auto          now = Clock::now();
 				Protocol::NpcOwners changes;
 				Protocol::NpcOwners refused;
+				// Blows the last runner dealt with no health said since (NpcFates::TakeUnsaid), to the claimant by hitter.
+				std::map<std::uint32_t, Protocol::NpcHits> unsaid;
 				for (const auto& claim : msg->claims) {
 					// Who ran it: a death in that game a moment after it lost the NPC still counts (NpcFates::DEATH_GRACE).
 					const auto was = npcs.Owner(claim.key);
@@ -1482,6 +1488,13 @@ void Server::Run()
 						npcGear.erase(claim.key);  // the new runner reports its own
 						if (was != a_peer.playerId) {
 							fates.HandedOver(claim.key, was, now);
+							for (const auto& blow : fates.TakeUnsaid(claim.key, a_peer.playerId)) {
+								auto& hits = unsaid[blow.hitter];
+								hits.hitter = blow.hitter;
+								if (hits.hits.size() < Protocol::MAX_NPC_HITS) {
+									hits.hits.push_back(blow.hit);
+								}
+							}
 						}
 						break;
 					case NpcBook::Outcome::kReleased:
@@ -1490,6 +1503,16 @@ void Server::Run()
 						fates.Released(claim.key);
 						fates.HandedOver(claim.key, was, now);
 						made.Erase(claim.key);  // its maker let go of it: said again if it loads there again
+						break;
+					case NpcBook::Outcome::kGone:
+						// Its spawner's engine deleted it (protocol 45): run by nobody, and the copies go at once, a body too.
+						changes.owners.push_back({ claim.key, 0 });
+						if (changes.gone.size() < Protocol::MAX_NPC_CLAIMS) {
+							changes.gone.push_back(claim.key);
+						}
+						npcGear.erase(claim.key);
+						fates.Gone(claim.key);
+						made.Erase(claim.key);
 						break;
 					case NpcBook::Outcome::kRefused:
 						refused.owners.push_back({ claim.key, npcs.Owner(claim.key) });
@@ -1501,6 +1524,13 @@ void Server::Run()
 				}
 				if (!changes.owners.empty()) {
 					broadcast(Protocol::Encode(changes), true, nullptr);
+				}
+				// After the owners: the claimant deals them as the runner (TLA+ NpcBlow F6, F7).
+				for (const auto& [hitter, hits] : unsaid) {
+					send(a_key, Protocol::Encode(hits), true);
+				}
+				if (!unsaid.empty()) {
+					log(std::format("server: blow(s) of {} hitter(s) the last runner dealt with no health said since passed on to player {}, who took the NPC(s) over", unsaid.size(), a_peer.playerId));
 				}
 				if (!refused.owners.empty()) {
 					send(a_key, Protocol::Encode(refused), true);
@@ -1644,13 +1674,52 @@ void Server::Run()
 			}
 			break;
 		case MT::kNpcHitAnswers:
-			// A runner's answers, each to its hitter alone.
+			// A runner's answers, each to its hitter alone. Only an NPC's runner answers for it, as only a runner's word
+			// of its health and deaths is passed on (kNpcHealths, kNpcDeaths): the game that runs it now by the server's
+			// own book, or the one that let go of it a moment ago (NpcFates::RanLately), which answers a hit sent to it
+			// before the hand-over. Any other game's answer would set the copy's health in the hitter's game (a forged
+			// kApplied undoes the hitter's hit, a kDead or refusal gives it back): dropped, said once a player.
 			if (const auto msg = Protocol::DecodeNpcHitAnswers(a_data)) {
+				const auto                                       now = Clock::now();
 				std::map<std::uint32_t, Protocol::NpcHitAnswers> toHitters;
+				// A blow the last runner dealt after it lost the NPC, to the runner now as the hitter's hit (NpcFates::
+				// RouteAnswer): by runner, then by hitter.
+				std::map<std::uint32_t, std::map<std::uint32_t, Protocol::NpcHits>> passOn;
+				std::size_t                                      refused = 0;
+				std::size_t                                      passed = 0;
 				for (const auto& answer : msg->answers) {
-					if (answer.hitter != a_peer.playerId) {
+					const auto owner = npcs.Owner(answer.key);
+					const auto route = fates.RouteAnswer(a_peer.playerId, owner, answer, now);
+					if (route.refused) {
+						++refused;
+						continue;
+					}
+					fates.Dealt(a_peer.playerId, owner, answer);  // until its health with it: a takeover first passes it on
+					if (route.toHitter) {
 						toHitters[answer.hitter].answers.push_back(answer);
 					}
+					if (route.passOn && peerOf(owner)) {
+						auto& hits = passOn[owner][answer.hitter];
+						hits.hitter = answer.hitter;
+						if (hits.hits.size() < Protocol::MAX_NPC_HITS) {
+							hits.hits.push_back(*route.passOn);
+							++passed;
+						}
+					}
+				}
+				for (const auto& [runner, byHitter] : passOn) {
+					if (const auto to = peerOf(runner)) {
+						for (const auto& [hitter, hits] : byHitter) {
+							send(*to, Protocol::Encode(hits), true);
+						}
+					}
+				}
+				if (passed != 0) {
+					log(std::format("server: {} blow(s) player {} dealt after it lost the NPC(s) passed on to their runner now", passed, a_peer.playerId));
+				}
+				if (refused != 0 && !a_peer.toldAnswersDropped) {
+					a_peer.toldAnswersDropped = true;
+					log(std::format("server: player {} answered {} hit(s) on NPCs it does not run: dropped (said once)", a_peer.playerId, refused));
 				}
 				for (const auto& [hitter, answers] : toHitters) {
 					if (const auto to = peerOf(hitter)) {
@@ -1913,13 +1982,13 @@ void Server::Run()
 			}
 			break;
 		case MT::kPlayerHits:
-			// To the victim's game alone, the sender named: only hits by an NPC the sender's game runs (the server's own book), on
-			// another player who is here. Each within the sender's budget (past it dropped, said once).
+			// To the victim's game alone, the sender named: only hits by an NPC the sender's game runs (the server's own book) or by
+			// the sender itself (a heal: the friend's game takes only what helps), on another player who is here. Each within the sender's budget (past it dropped, said once).
 			if (auto msg = Protocol::DecodePlayerHits(a_data); msg && msg->victim != a_peer.playerId && peerOf(msg->victim)) {
 				const auto now = Clock::now();
 				bool       dropped = false;
 				std::erase_if(msg->hits, [&](const Protocol::PlayerHit& a_hit) {
-					if (!npcs.Runs(a_peer.playerId, a_hit.attacker)) {
+					if (!Protocol::FromSender(a_hit) && !npcs.Runs(a_peer.playerId, a_hit.attacker)) {
 						return true;
 					}
 					if (!a_peer.playerHitBudget.Take(now)) {
@@ -1930,7 +1999,7 @@ void Server::Run()
 				});
 				if (dropped && !a_peer.toldPlayerHitsDropped) {
 					a_peer.toldPlayerHitsDropped = true;
-					log(std::format("server: player {} sends its NPCs' hits on players faster than they are passed on: the rest are dropped (said once)", a_peer.playerId));
+					log(std::format("server: player {} sends its hits and heals on players faster than they are passed on: the rest are dropped (said once)", a_peer.playerId));
 				}
 				if (!msg->hits.empty()) {
 					msg->sender = a_peer.playerId;
@@ -2161,8 +2230,17 @@ void Server::Run()
 		}
 	};
 
+	auto                        nextBookSizes = Clock::now();
 	std::vector<TransportEvent> events;
 	while (!stopRequested) {
+		if (options.bookSizes.count() > 0 && Clock::now() >= nextBookSizes) {
+			nextBookSizes = Clock::now() + options.bookSizes;
+			log(std::format("server: books players={} connections={} identities={} refs={} npcs={} gear={} fates={} rides={} talks={} loot={} "
+							"drops={} offers={} dropsTaken={} quests={} questEntries={} questRuns={} objects={} moves={} bodies={} pickups={} traps={} map={} made={}",
+				countPlayers(), peers.size(), knownIds.size(), refs.Size(), npcs.Size(), npcGear.size(), fates.Size(), rides.Count(), talks.Size(), loot.Size(),
+				drops.LyingCount(), drops.OfferCount(), drops.TakenCount(), quests.Quests(), quests.Entries(), questRuns.Quests(), objects.Places(), objects.Moves(),
+				bodies.Size(), pickups.Size(), traps.Size(), mapBook.Size(), made.Size()));
+		}
 		for (std::size_t index = 0; index < transports.size(); ++index) {
 			events.clear();
 			// Only the first transport waits (a few ms, so the thread does not spin); the others are asked in passing.

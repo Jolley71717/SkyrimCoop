@@ -22,7 +22,9 @@
 #   4. The friend walks MAPS_APART east of the watcher (`walkto <x> <y>`). The watcher's compass draws them (`markers`
 #      compass part: frames rising, "player <n> x=<x>") where the compass puts a heading: from the watcher's camera
 #      yaw= and the compass's width= and span=, the friend's bearing from the watcher (both `where`) gives an x; the one
-#      drawn must be within MAPS_COMPASS_DEG of it.
+#      drawn must be within MAPS_COMPASS_DEG of it. And the game's own compass shows them (`markers` engine part: the
+#      compass's update hooked, the friend's id in friends=, frames rising, targets= at least 1: the engine's marker of
+#      their stand-in added to the compass's own, so any HUD draws it), each way: both games.
 #   5. The watcher puts its crosshair on the stand-in (`lookat <stand-in> aim`: the right stick): its names part draws
 #      the friend ("player <n> at=(x,y)").
 #   6. The watcher opens its map with its Quick Map key (`pad unplug`, `keys press m`): MapMenu up, its world part
@@ -176,6 +178,30 @@ mp_compass() {
 			fail "$w: its compass draws the $f at their bearing" "not read: $(cut -c1-200 <<<"$p")"
 		fi
 	fi
+	mp_engine_check "$w" "$f" "$(sed -n 's/^player \([0-9]*\).*/\1/p' <<<"$s")"
+}
+
+# mp_engine_has <who> <player id> <frames before>: the game's own compass showed that friend (the `markers` engine part:
+# frames rising, the id in friends=, targets= at least 1: the compass's own count of the markers it was handed)
+mp_engine_has() {
+	local p; p=$(mp_part "$(dc "$1" markers)" engine)
+	[ "$(field hooked "$p")" = 1 ] && is_num "$(field frames "$p")" && [ "$(field frames "$p")" -gt "$3" ] || return 1
+	[[ ",$(field friends "$p")," == *",$2,"* ]] && is_num "$(field targets "$p")" && [ "$(field targets "$p")" -ge 1 ]
+}
+# mp_engine_check <watcher> <friend> <friend's player id>: the watcher's own compass shows the friend's stand-in (the
+# engine's marker, not only ours drawn on it): its update hooked, the friend added, the compass handed it
+mp_engine_check() {
+	local w=$1 f=$2 id=$3 p frames0
+	p=$(mp_part "$(dc "$w" markers)" engine); frames0=$(field frames "$p")
+	if [ -z "$id" ] || ! is_num "$frames0"; then
+		fail "$w: the game's own compass shows the $f (its marker added to the compass's)" "friend id ${id:-not read}; $(cut -c1-200 <<<"${p:-no engine part}")"
+		return
+	fi
+	if wait_until "$MAPS_DRAW_WAIT" mp_engine_has "$w" "$id" "$frames0"; then
+		pass "$w: the game's own compass shows the $f (its marker added to the compass's)" "$(mp_part "$(dc "$w" markers)" engine)"
+	else
+		fail "$w: the game's own compass shows the $f (its marker added to the compass's)" "$(mp_part "$(dc "$w" markers)" engine | cut -c1-200)"
+	fi
 }
 
 # mp_names <watcher>: the crosshair on the friend's stand-in; the names part draws them
@@ -285,6 +311,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "expect: half a quarter right" "$(mp_expect_x '0 0 0' '900 -900 0' 90 180 600)" 147
 	t "expect: behind is pinned at an end" "$(mp_expect_x '0 0 0' '-900 -10 0' 90 180 600 | tr -d -)" 294
 	t "slack: 12 degrees of 90 on 294 units" "$(mp_slack 180 600)" 39
+	# the engine part (FriendMarkers::Command): the game's own compass handed the friend's marker
+	EN='hooks hud=1 map=1 friends=1 here=(cell 00000000 map 0000003C) span=180 | compass frames=120 compass object width=600 yaw=90 player 2 x=-147 engine | engine hooked=1 frames=130 added=40 refused=0 friends=2 targets=3 | names frames=40 HUD'
+	t "engine: the part" "$(field targets "$(mp_part "$EN" engine)")" 3
+	t "engine: the spot still read with engine" "$(mp_spot "$(mp_part "$EN" compass)")" "player 2 x=-147"
+	t "engine: shown" "$(dc() { echo "$EN"; }; mp_engine_has host 2 100 && echo yes)" yes
+	t "engine: not another friend" "$(dc() { echo "${EN/friends=2/friends=3,12}"; }; mp_engine_has host 2 100 || echo no)" no
+	t "engine: one of several" "$(dc() { echo "${EN/friends=2/friends=3,2}"; }; mp_engine_has host 2 100 && echo yes)" yes
+	t "engine: no new frame" "$(dc() { echo "$EN"; }; mp_engine_has host 2 130 || echo no)" no
+	t "engine: not hooked" "$(dc() { echo "${EN/hooked=1/hooked=0}"; }; mp_engine_has host 2 100 || echo no)" no
+	t "engine: the compass handed nothing" "$(dc() { echo "${EN/targets=3/targets=0}"; }; mp_engine_has host 2 100 || echo no)" no
+	t "engine: none added" "$(dc() { echo "${EN/friends=2/friends=-}"; }; mp_engine_has host 2 100 || echo no)" no
 
 	# Both games faked: each map's markers (have.<who>: the refs it can travel to), the share (SHARE=1 a marker found in
 	# one game reaches the other), and the walk (WALKFIND=1 the walk discovers it).
@@ -329,14 +366,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		dc() {
 			case "$2" in
 				where) if [ "$1" = host ]; then echo "cell=00000000 world=0000003C pos=(0,0,0) heading=0 menus=HUD_Menu modal=0"; else echo "cell=00000000 world=0000003C pos=(900,0,0) heading=0 menus=HUD_Menu modal=0"; fi ;;
-				markers) echo $(($(cat "$CF") + 5)) > "$CF"; echo "hooks hud=1 map=1 friends=1 here=(cell 00000000 map 0000003C) span=180 | compass frames=$(cat "$CF") compass object width=600 yaw=90${CX:+ player 2 x=$CX} | names frames=0 HUD | world frames=0 w | local frames=0 l" ;;
+				markers) echo $(($(cat "$CF") + 5)) > "$CF"; echo "hooks hud=1 map=1 friends=1 here=(cell 00000000 map 0000003C) span=180 | compass frames=$(cat "$CF") compass object width=600 yaw=90${CX:+ player 2 x=$CX} | engine hooked=1 frames=$(cat "$CF") added=1 refused=0 friends=${CE:-2} targets=1 | names frames=0 HUD | world frames=0 w | local frames=0 l" ;;
 				"walkto "[0-9]*) echo "walking" ;;
 				walkto) echo "not walking; arrived" ;;
 				*) echo ok ;;
 			esac
 		}
 	}
-	cfake 4; o=$(run c1 mp_compass host); t "compass: drawn at the friend's bearing passes" "$(verdicts "$o")" "PASS=1 "
+	cfake 4; o=$(run c1 mp_compass host); t "compass: drawn at the friend's bearing, and on the game's own compass, passes" "$(verdicts "$o")" "PASS=2 "
+	CE=- cfake 4; o=$(CE=- run c4 mp_compass host); t "compass: the game's own compass not showing the friend fails" "$(grep -c '^FAIL host: the game.s own compass shows the vm' <<<"$o"),$(grep -c '^PASS host: its compass draws the vm at their bearing' <<<"$o")" 1,1
 	cfake -200; o=$(run c2 mp_compass host); t "compass: drawn off the bearing fails" "$(grep -c '^FAIL host: its compass draws the vm at their bearing' <<<"$o")" 1
 	cfake ""; o=$(run c3 mp_compass host); t "compass: not drawn fails" "$(grep -c '^FAIL host: its compass draws the vm' <<<"$o")" 1
 

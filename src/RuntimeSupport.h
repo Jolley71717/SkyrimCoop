@@ -5,19 +5,24 @@
 // Which versions of the game the plugin runs in. No game code here, so the rule is unit-tested; main.cpp asks it
 // with the version SKSE reports.
 //
-// The project targets one version: the one a fresh Steam install has (1.7.104 on 2026-11-21, the maintainer's
-// decision). The rest of the Anniversary Edition line loads with a warning; 1.5.97 and older are not supported for
-// now and are refused with a clear line, rather than loaded into a game nobody tests.
+// One DLL for two lines of the game: the Anniversary Edition line (1.6.317 and later; 1.7.104 is the build the project
+// is tested on, the one a fresh Steam install had on 2026-11-21) and the Special Edition's last build, 1.5.97, which many
+// players keep for their mods. Every engine address the plugin uses names both (docs/DESIGN.md, "Both game lines"); a
+// feature whose 1.5.97 code could not be matched is turned off on 1.5.97 alone (src/RuntimeFeatures.h). Older 1.5 builds
+// and Skyrim VR (1.4.x) are refused with a clear line.
 namespace RuntimeSupport
 {
 	enum class Verdict
 	{
-		kRefused,   // not the Anniversary Edition line: 1.5.x and older, Skyrim VR (1.4.x)
-		kOlder,     // an older build of the line: loads, with a warning in the log
-		kNewer,     // a build newer than the tested one: loads, with a warning (SKSE and the Address Library decide first)
-		kSupported, // the tested build
+		kRefused,         // 1.5 builds before 1.5.97, 1.5.98 to 1.6.316, Skyrim VR (1.4.x), the 2011 game
+		kSpecialEdition,  // 1.5.97: loads, on the Special Edition's own addresses, with a warning (experimental)
+		kOlder,           // an older build of the Anniversary line: loads, with a warning in the log (experimental)
+		kNewer,           // a build newer than the tested one: loads, with a warning (SKSE and the Address Library decide first)
+		kSupported,       // the tested build
 	};
 
+	// 1.5.97: the last Special Edition build, the only one of its line the plugin loads in.
+	inline constexpr std::uint16_t SPECIAL_EDITION[3] = { 1, 5, 97 };
 	// 1.6.317: the first build of the Anniversary Edition line (the Address Library's "versionlib" files start there).
 	inline constexpr std::uint16_t OLDEST[3] = { 1, 6, 317 };
 	// 1.7.104: the build the project is tested on.
@@ -39,6 +44,9 @@ namespace RuntimeSupport
 	[[nodiscard]] constexpr Verdict Judge(std::uint16_t a_major, std::uint16_t a_minor, std::uint16_t a_patch)
 	{
 		const std::uint16_t version[3] = { a_major, a_minor, a_patch };
+		if (detail::Compare(version, SPECIAL_EDITION) == 0) {
+			return Verdict::kSpecialEdition;
+		}
 		if (detail::Compare(version, OLDEST) < 0) {
 			return Verdict::kRefused;
 		}

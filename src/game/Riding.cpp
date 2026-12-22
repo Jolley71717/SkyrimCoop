@@ -1,6 +1,7 @@
 #include "game/Riding.h"
 
 #include "DevLine.h"
+#include "game/ActorEngine.h"
 #include "game/Console.h"
 #include "game/NpcSync.h"
 #include "game/RemotePlayers.h"
@@ -39,6 +40,7 @@ namespace Riding
 			bool                             engineOn = false;
 			bool                             onOther = false;
 			bool                             busy = false;
+			bool                             ready = false;  // rider and mount ready for a try, last looked (`ride`: ready=)
 			float                            gap = -1.0f;  // the rider's distance from its mount while seated
 			float                            mountX = 0.0f;  // where the mount is here, last looked (the rig sees it go)
 			float                            mountY = 0.0f;
@@ -110,6 +112,21 @@ namespace Riding
 			return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
 		}
 
+		// What an actor activating a seat or a mount is like as it does, for the log: how far it is, its graph's jump state
+		// (bInJumpState), its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and its sit
+		// state. A diagnosis of stand-ins never seated by the activate, nothing decided by it.
+		std::string ActivateReadings(RE::Actor* a_actor, const RE::TESObjectREFR* a_target)
+		{
+			bool jumps = false;
+			const bool hasJump = a_actor->GetGraphVariableBool("bInJumpState", jumps);
+			const auto controller = a_actor->GetCharController();
+			const auto state = a_actor->AsActorState();
+			return std::format("dist={:.0f} jump={} charState={} sitState={} gettingOnOff={}", a_target ? Distance(a_actor->GetPosition(), a_target->GetPosition()) : -1.0f,
+				hasJump ? (jumps ? "1" : "0") : "-", controller ? static_cast<int>(std::to_underlying(controller->context.currentState)) : -1,
+				state ? static_cast<int>(std::to_underlying(state->GetSitSleepState())) : -1,
+				a_actor->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount) ? 1 : 0);
+		}
+
 		// The game's own way off a mount (Actor::Dismount, +6AC260, AE 37906; the body of Papyrus' Actor.Dismount): for a
 		// rider on a mount (+285A30) and not getting on or off, out of a jump, with room to get off (for the player:
 		// +725C00 and +1063E80), it gives the rider the dismount package (procedure
@@ -121,8 +138,51 @@ namespace Riding
 				return false;
 			}
 			using func_t = bool(RE::Actor*);
-			static REL::Relocation<func_t*> func{ REL::RelocationID(0, 37906) };
+			static REL::Relocation<func_t*> func{ REL::RelocationID(36882, 37906) };  // +6AC260; SE +605F70
 			return func(a_rider);
+		}
+
+		// What the engine's way off (GameDismount) reads of a rider, read here the same way (RideRules::DismountBlocked),
+		// with the engine's other marks of a ride: its sit state (kRidingMount, 3, while it rides) and the rider its mount
+		// names (GetMountedBy). A rider the engine has on a mount whose mount names another rider, or none, holds a stale
+		// interaction, not a ride.
+		struct DismountReading
+		{
+			RideRules::DismountFacts facts;
+			int                      sit = -1;
+			RE::FormID               mountRider = 0;
+		};
+
+		DismountReading ReadDismount(RE::Actor* a_rider)
+		{
+			DismountReading out;
+			if (!a_rider) {
+				return out;
+			}
+			out.facts.onMount = a_rider->IsOnMount();  // +285A30
+			out.facts.busy = GettingOnOrOff(a_rider);
+			bool jumps = false;
+			out.facts.jumping = a_rider->GetGraphVariableBool("bInJumpState", jumps) && jumps;
+			if (const auto state = a_rider->AsActorState()) {
+				out.sit = static_cast<int>(std::to_underlying(state->GetSitSleepState()));
+			}
+			const auto mount = MountOf(a_rider);
+			out.facts.hasMount = mount != nullptr;
+			if (mount) {
+				if (const auto controller = mount->GetCharController()) {
+					out.facts.mountState = static_cast<int>(std::to_underlying(controller->context.currentState));
+				}
+				RE::NiPointer<RE::Actor> rider;
+				if (mount->GetMountedBy(rider) && rider) {
+					out.mountRider = rider->GetFormID();
+				}
+			}
+			return out;
+		}
+
+		std::string_view DismountBlockOf(RE::Actor* a_rider)
+		{
+			return RideRules::DismountBlockName(RideRules::DismountBlocked(ReadDismount(a_rider).facts));
 		}
 
 		// The last time our player was asked off a mount another part of the plugin holds (HoldForOurRide).
@@ -154,9 +214,10 @@ namespace Riding
 			case RideRules::LostAct::kDismount:
 				{
 					++counts.lostDismounts;
+					const auto block = DismountBlockOf(player);  // as the engine reads it before the call
 					const bool started = GameDismount(player);
 					logs::info("Riding: our player gets off {:08X}, taken out of the world, the game's way ({}; try {} of {})", mount->GetFormID(),
-						started ? "the engine took it" : "the engine refused", lostMount.Tries(), RideRules::LOST_TRIES);
+						started ? std::string{ "the engine took it" } : std::format("the engine refused, offBlock={}", block), lostMount.Tries(), RideRules::LOST_TRIES);
 					break;
 				}
 			case RideRules::LostAct::kCannot:
@@ -277,6 +338,7 @@ namespace Riding
 			a_wanted.mountActor = mount ? mount->GetFormID() : 0;
 			if (!rider) {
 				a_wanted.readySince.reset();
+				a_wanted.ready = false;
 				a_wanted.engineOn = false;
 				a_wanted.gap = -1.0f;
 				return;
@@ -291,6 +353,14 @@ namespace Riding
 			RideRules::SeatFacts facts;
 			facts.wanted = mount != nullptr;
 			facts.ready = ready && a_now - *a_wanted.readySince >= RideRules::READY_AFTER;
+			// Readiness lost by a rider boarding (in a round, its activate tried): said once, with which part was lost. Its
+			// round ends all the same (RideRules::Seat).
+			if (a_wanted.seat.Boarding() && !ready && a_wanted.ready) {
+				logs::info("Riding: {} lost its readiness while boarding {} ({:08X}): rider 3D={} dead={}, mount 3D={} dead={}", RiderText(a_rider),
+					KeyText(a_wanted.mount), mount ? mount->GetFormID() : 0, rider->Is3DLoaded() ? 1 : 0, rider->IsDead() ? 1 : 0,
+					mount && mount->Is3DLoaded() ? 1 : 0, mount && mount->IsDead() ? 1 : 0);
+			}
+			a_wanted.ready = facts.ready;
 			facts.onWanted = on && mount && on.get() == mount.get();
 			facts.onOther = on && !facts.onWanted && facts.wanted;
 			if (on && !facts.wanted) {
@@ -298,6 +368,10 @@ namespace Riding
 				facts.onOther = false;
 			}
 			facts.busy = GettingOnOrOff(rider.get());
+			{
+				bool jumps = false;  // its graph in a jump: a try waits for its landing (RideRules::Seat)
+				facts.jumping = rider->GetGraphVariableBool("bInJumpState", jumps) && jumps;
+			}
 			a_wanted.engineOn = on != nullptr;
 			a_wanted.onOther = facts.onOther;
 			a_wanted.busy = facts.busy;
@@ -305,12 +379,13 @@ namespace Riding
 			switch (act) {
 			case RideRules::Act::kActivate:
 				++counts.activates;
-				logs::info("Riding: {} is seated on {} ({:08X}): the mount activated by its rider", RiderText(a_rider), KeyText(a_wanted.mount), mount->GetFormID());
+				logs::info("Riding: {} is seated on {} ({:08X}): the mount activated by its rider ({})", RiderText(a_rider), KeyText(a_wanted.mount), mount->GetFormID(),
+					ActivateReadings(rider.get(), mount.get()));
 				Unblocked(mount.get(), a_wanted.mount, [&] { mount->ActivateRef(rider.get(), 0, nullptr, 1, false); });
 				break;
 			case RideRules::Act::kConsole:
 				++counts.consoles;
-				logs::info("Riding: {} not on {} yet: the console's activate", RiderText(a_rider), KeyText(a_wanted.mount));
+				logs::info("Riding: {} not on {} yet: the console's activate ({})", RiderText(a_rider), KeyText(a_wanted.mount), ActivateReadings(rider.get(), mount.get()));
 				Unblocked(mount.get(), a_wanted.mount, [&] { Console::Run(std::format("{:08X}.activate {:08X}", mount->GetFormID(), rider->GetFormID())); });
 				break;
 			case RideRules::Act::kDismount:
@@ -342,6 +417,7 @@ namespace Riding
 				case RideRules::Act::kHold:
 					++counts.holds;
 					rider->SetPosition(mountAt, true);
+					ActorEngine::NotePlaced(rider.get());
 					break;
 				default:
 					break;
@@ -461,7 +537,16 @@ namespace Riding
 				return "horse none";
 			}
 			const auto base = best->GetActorBase();
-			return std::format("horse id={:08X} base={:08X} loaded={} dist={:.0f} seen={}", best->GetFormID(), base ? base->GetFormID() : 0, bestLoaded ? 1 : 0, bestDistance, seen);
+			// What the engine's mount check reads of it (+6D3720, AE id 38706, from MountActor's +6ABE40): refused when it is
+			// no mount (boolFlags kIsAMount), dead, flying (its fly state), in an interaction already (ExtraInteraction, read
+			// by +6BE200), or getting on or off; and whether another game runs it here (a copy the hook moves).
+			const auto state = best->AsActorState();
+			const auto process = best->GetActorRuntimeData().currentProcess;
+			return std::format("horse id={:08X} base={:08X} loaded={} dist={:.0f} seen={} isMount={} interaction={} fly={} gettingOn={} high={} copy={}", best->GetFormID(),
+				base ? base->GetFormID() : 0, bestLoaded ? 1 : 0, bestDistance, seen, best->IsAMount() ? 1 : 0, best->extraList.HasType(RE::ExtraDataType::kInteraction) ? 1 : 0,
+				state ? static_cast<int>(std::to_underlying(state->GetFlyState())) : -1,
+				best->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kGettingOnOffMount) ? 1 : 0, process && process->InHighProcess() ? 1 : 0,
+				NpcSync::OthersCopy(best) ? 1 : 0);
 		}
 
 		// `ride off <id>`: an NPC this game runs gets off its mount (set-up for the rig's NPC rider leg: the console has no
@@ -494,8 +579,25 @@ namespace Riding
 			}
 			const auto mount = MountOf(player);
 			const auto key = mount ? NpcSync::KeyOf(mount.get()) : std::nullopt;
-			return std::format("ours on={} mount={} mountActor={:08X} getting={} said={} sent={}", player->IsOnMount() ? 1 : 0, key ? KeyText(*key) : std::string{ "none" },
-				mount ? mount->GetFormID() : 0, GettingOnOrOff(player) ? 1 : 0, said.Count(), counts.sent);
+			// The engine's own state of our player's ride (ReadDismount): sit= its sit state (3 riding), jump= its graph's
+			// bInJumpState, mountState= the mount's character controller's state (0 on the ground, 2 in the air; -1 none),
+			// mountRider= the rider the mount names (our player's 00000014 in a real ride), offBlock= what of the engine's way
+			// off refuses now (none: only its room check is left), standIn= the nearest friend's stand-in (units; -1 none).
+			const auto reading = ReadDismount(player);
+			float      nearest = -1.0f;
+			for (const auto& entry : RemotePlayers::StandIns()) {
+				const auto& standIn = entry.second;
+				const auto world = standIn ? standIn->GetWorldspace() : nullptr;
+				const bool sameSpace = standIn && (world ? world == player->GetWorldspace() : standIn->GetParentCell() && standIn->GetParentCell() == player->GetParentCell());
+				if (sameSpace) {
+					const auto d = Distance(standIn->GetPosition(), player->GetPosition());
+					nearest = nearest < 0.0f ? d : (std::min)(nearest, d);
+				}
+			}
+			return std::format("ours on={} mount={} mountActor={:08X} getting={} said={} sent={} sit={} jump={} mountState={} mountRider={:08X} offBlock={} standIn={:.0f}",
+				player->IsOnMount() ? 1 : 0, key ? KeyText(*key) : std::string{ "none" }, mount ? mount->GetFormID() : 0, GettingOnOrOff(player) ? 1 : 0, said.Count(),
+				counts.sent, reading.sit, reading.facts.jumping ? 1 : 0, reading.facts.mountState, reading.mountRider,
+				RideRules::DismountBlockName(RideRules::DismountBlocked(reading.facts)), nearest);
 		}
 	}
 
@@ -649,9 +751,10 @@ namespace Riding
 		case RideRules::LeaveAct::kDismount:
 			{
 				++counts.leaveDismounts;
+				const auto block = DismountBlockOf(player);  // as the engine reads it before the call
 				const bool started = GameDismount(player);
 				logs::info("Riding: our player rides {:08X}, which leaves the world: our player gets off it the game's way first ({}; ask {})", a_actor->GetFormID(),
-					started ? "the engine took it" : "the engine refused: asked again", a_leave.Asks());
+					started ? std::string{ "the engine took it" } : std::format("the engine refused, offBlock={}: asked again", block), a_leave.Asks());
 				break;
 			}
 		case RideRules::LeaveAct::kQuick:
@@ -696,9 +799,10 @@ namespace Riding
 		if (!GettingOnOrOff(player) && (!holdAsked || now - *holdAsked >= RideRules::LEAVE_ASK_EVERY)) {
 			holdAsked = now;
 			++counts.leaveDismounts;
+			const auto block = DismountBlockOf(player);  // as the engine reads it before the call
 			const bool started = GameDismount(player);
 			logs::info("Riding: our player rides {:08X}, which {}: held until our player is off; our player gets off it the game's way ({})", actor->GetFormID(), a_why,
-				started ? "the engine took it" : "the engine refused: asked again");
+				started ? std::string{ "the engine took it" } : std::format("the engine refused, offBlock={}: asked again", block));
 		}
 		return true;
 	}
@@ -750,9 +854,10 @@ namespace Riding
 			}
 		}
 		for (const auto& [rider, want] : wanted) {
-			out += std::format(" | rider {} on={} mount={} mountHere={:08X} riderHere={:08X} engineOn={} onOther={} busy={} seated={} boarding={} rounds={} tried={} seatedBy={} givenUp={} gap={:.0f} quicks={} holds={} dismounts={} sender={} handover={} heard={} mx={:.0f} my={:.0f}",
+			out += std::format(" | rider {} on={} mount={} mountHere={:08X} riderHere={:08X} engineOn={} onOther={} busy={} seated={} boarding={} rounds={} tried={} seatedBy={} givenUp={} ready={} unreadyRounds={} jumpWaits={} gap={:.0f} quicks={} holds={} dismounts={} sender={} handover={} heard={} mx={:.0f} my={:.0f}",
 				RiderText(rider), want.on ? 1 : 0, KeyText(want.mount), want.mountActor, want.riderActor, want.engineOn ? 1 : 0, want.onOther ? 1 : 0, want.busy ? 1 : 0,
 				want.seat.Seated() ? 1 : 0, want.seat.Boarding() ? 1 : 0, want.seat.Rounds(), RideRules::ActName(want.seat.LastTried()), RideRules::ActName(want.seat.SeatedBy()), want.seat.GivenUp() ? 1 : 0,
+				want.ready ? 1 : 0, want.seat.UnreadyRounds(), want.seat.JumpWaits(),
 				want.gap, want.saddle.Quicks(), want.saddle.Holds(), want.seat.Dismounts(), want.sender, want.held ? 1 : 0, want.heard, want.mountX, want.mountY);
 		}
 		out += std::format(" | rides sent={} heard={} notBelieved={} lacked={} activates={} consoles={} quicks={} dismounts={} holds={} releases={} handedToUs={} leaveDismounts={} leaveStuck={} lostDismounts={} lostCannot={}", counts.sent, counts.heard,

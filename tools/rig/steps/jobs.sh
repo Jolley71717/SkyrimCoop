@@ -56,7 +56,7 @@
 #      alias only the event fills had nothing to take), a run given up (runsGaveUp=), a reference not loaded when forced
 #      (notLoaded=, distinct references), a location apart while it ran (locApart=) and a location map value that is no
 #      location (locUnread=) are WARNs, named. The report line has the stop and orphan counts, offmain= (console
-#      commands run off the game's main thread), startsOffMain= and lastStartThread= (which thread the starts ran on).
+#      commands run off the game's main thread, the plugin's one count) and lastStartThread= (which thread the starts ran on).
 #  12. (after 6, while the job runs in both) The job's end: the host sets its last stage (console setstage: the input),
 #      which completes and stops it there, the stage and the stop in one frame. The VM makes that stage from the
 #      session's word before the job stops there (its log: "made <quest> stage <s>", then its stop), reads it completed
@@ -79,6 +79,7 @@ JOBS_QUIET=${JOBS_QUIET:-8}   # s: how long a game's own job is watched for not 
 JOBS_TRIES=${JOBS_TRIES:-30}  # `quests runpick <class> <n>`: how many to look through for one that runs in neither game
 JOBS_PICKS=${JOBS_PICKS:-5}   # picks the engine would not start in the game that starts it, before the step gives up (RIG)
 JOBS_SETTLE=${JOBS_SETTLE:-3}  # s: a job the step started must still run this long after (its start-up may stop it again)
+JOBS_REPICK=0                 # 1 while a job that ends itself is passed over for the next (jobs_go), not a RIG
 JOBS_SKIP=""                  # the quests picked already in this run (passed over by the next pick)
 JOBS_SELFEND=""               # jobs seen ending on their own scripts while a run held them: passed over by every later
                               # pick (jobsreset's too), as a leg that needs the job to run on can't tell that end from ours
@@ -192,6 +193,13 @@ _jobs_selfended() {
 	local v; v=$(jobs_q vm "$1")
 	[ "$(field phase "$v")" = ended ] && [ "$(field run "$v")" = "$(field run "$(jobs_q host "$1")")" ] && _jobs_said vm "$(jobs_ownstop_pat "$1")" 1
 }
+# _jobs_overboth <quest>: the host's run is over (live=0), and the VM ran the job as that run and stopped it at its end
+# with the host's (its log's run line and end line): a job that ends itself in seconds, over in both games before every
+# reference it names was loaded in the VM (refSame=1 needs them all held)
+_jobs_overboth() {
+	[ "$(field live "$(jobs_q host "$1")")" = 0 ] && _jobs_said vm "Quests: $1 runs here as the host.s run" 1 &&
+		_jobs_said vm "Quests: $1 stopped here on its own at its end" 1
+}
 # jobs_follows <quest> <before: the VM's log lines> <pattern>: the host says the run with its references, and the VM runs
 # the quest as the host's run with them, its log saying how (a start for the run, or taking the one it ran already)
 jobs_follows() {
@@ -204,7 +212,16 @@ jobs_follows() {
 		# there for it) and the VM's game stopped it with no stop of the mod's (its own scripts). f10 run A's jobsreset: CR12
 		# at a Dawnguard location. The pick's doing, not the mod's: passed over by every later pick.
 		jobs_selfend "$quest" "it ran in the VM for the host's run and its own scripts stopped it there"
+		# stopped in the VM alone while the host's runs on is never passed over: it may be ours
+		[ "$JOBS_REPICK" = 1 ] && [ "$(field live "$(jobs_q host "$quest")")" = 0 ] && return 2
 		rig_fault state "vm: runs $quest as the host's run, its aliases holding the host's references" "it ran there and its own scripts stopped it (its log: '$quest stopped here by its own scripts'): vm: $(jobs_line vm "$quest" | cut -c1-120)"; return 1
+	elif _jobs_overboth "$quest"; then
+		# gate030o: MQGreybeardCall ran 11 s (stage 10, then 200 and its stop by its own scripts) in both games; two of the
+		# references it names were not loaded in the VM yet (forced once they are), so refSame=1 never came before its end.
+		# The pick's doing: passed over by every later pick.
+		jobs_selfend "$quest" "it ended itself in both games before every reference it names was loaded in the VM"
+		[ "$JOBS_REPICK" = 1 ] && return 2
+		rig_fault state "vm: runs $quest as the host's run, its aliases holding the host's references" "it ran there as the host's run and ended itself in both games within $JOBS_WAIT s, before every reference was loaded there: vm: $(jobs_line vm "$quest" | cut -c1-120)"; return 1
 	else fail "vm: runs $quest as the host's run, its aliases holding the host's references" "vm: $(jobs_line vm "$quest"); host: $(jobs_line host "$quest" | cut -c1-120)"; return 1; fi
 	lines=$(quests_said vm "$pat")
 	if is_num "$lines" && [ "$lines" -gt "${before:-0}" ]; then pass "vm: $quest runs there by the host's run (not by its own start)" "its log: '$pat'"
@@ -221,6 +238,7 @@ jobs_start_checks() {
 	if ! is_num "$refs" || [ "$refs" -eq 0 ]; then
 		warn "host: $q's aliases hold references of the load order to give" "refs=${refs:-?} fills=$(field fills "$h"): nothing for the VM's start to take"
 	else
+		# proof: refs is a number above 0 here
 		if [ "$at" = "$refs" ]; then pass "vm: its start gave every reference the host's aliases hold (atStart=)" "atStart=$at refs=$refs"
 		elif is_num "$at" && is_num "$nl" && [ $((at + nl)) -ge "$refs" ]; then
 			warn "vm: its start gave every reference the host's aliases hold (atStart=)" "atStart=$at of refs=$refs: $nl not loaded in the VM at its start (forced once loaded)"
@@ -238,11 +256,29 @@ jobs_start_checks() {
 	expect_eq "vm: $q's location aliases hold the host's locations (locSame=)" "$(field locSame "$v")" 1
 }
 
+# jobs_go <class> <locations: 0 or 1> <mode...>: the host starts a job (jobs_begin) and the VM runs it as the host's run
+# (jobs_start_leg). One whose own scripts end it in both games before the VM held every reference is no job to test
+# with: a WARN names it and why, and the next is picked, so the legs after it are made (three rounds began with MQGreybeardCall, which ends
+# itself in 11 s, and made none of the stage, stop, new run and rejoin legs). JOB: the job (empty: none started).
+jobs_go() {
+	local cls=$1 locs=$2 n rc; shift 2
+	for ((n = 0; n < JOBS_PICKS; n++)); do
+		JOB=""; jobs_begin "$cls" host "$@" || { JOB=""; return 1; }
+		JOBS_REPICK=1; jobs_start_leg "$JOB" "$locs"; rc=$?; JOBS_REPICK=0
+		[ "$rc" = 2 ] || return "$rc"
+		warn "both: $JOB runs on, a job to test with" "skipped for the next pick: its own scripts ended it in both games; host: $(jobs_line host "$JOB" | cut -c1-120); vm: $(jobs_line vm "$JOB" | cut -c1-160); its log: $(log_since_mark vm "Quests: $JOB (runs|stopped) here" | tail -2 | cut -c1-160 | tr '\n' ' ')"
+		dc host "console stopquest $JOB" >/dev/null
+	done
+	JOB=""
+	rig_fault state "host: starts a $cls job that runs on" "$JOBS_PICKS in a row ended themselves:$JOBS_SELFEND"
+	return 1
+}
+
 # jobs_start_leg <quest> <locations: 0 or 1>: the VM runs the quest the host started as the host's run, started there for
 # it with the host's references (and locations)
 jobs_start_leg() {
-	jobs_follows "$1" "$JOBS_B0" "$(jobs_started_pat "$1")" || return 1
-	jobs_start_checks "$1" "$2"
+	jobs_follows "$1" "$JOBS_B0" "$(jobs_started_pat "$1")" || return $?
+	jobs_start_checks "$1" "$2" || return 1
 }
 
 # jobs_stage_legs <quest>: the quest's next stage set by the host and made in the VM, then the next by the VM, made in the
@@ -251,8 +287,17 @@ jobs_stage_legs() {
 	local quest=$1
 	# shellcheck disable=SC2206
 	QSTAGES=($(jobs_stages_after "$(dc host "quest $quest")"))
-	quests_next "$quest" "the host's" && quests_leg host "$quest" "$QNEXT" || return 1
-	quests_next "$quest" "the VM's" && quests_leg vm "$quest" "$QNEXT"
+	jobs_next "$quest" "the host's" && quests_leg host "$quest" "$QNEXT" || return 1
+	jobs_next "$quest" "the VM's" && quests_leg vm "$quest" "$QNEXT"
+}
+# jobs_next <quest> <whose>: quests_take; a WARN when none is left. A job's stages are the engine's pick, not the rig's: a
+# job that sets its own (MQGreybeardCall ends itself once its call is heard) or has one stage after its start
+# (MG02MonkSceneQuest: 0 and 200) leaves none for a way, which is the quest, not a rig that failed (gate030n: both were
+# RIG, in every gate)
+jobs_next() {
+	quests_take "$1" && return 0
+	warn "both: $1 has a stage left to set ($2)" "none left: the quest's own scripts set the rest of its stages, or it has no more ($(dc host "quest $1" | grep -o 'stages=[^ ]*\|done=[^ ]*' | tr '\n' ' ')): that way is not tried with this job"
+	return 1
 }
 
 # jobs_stop_leg <job>: the host stops the radiant job; it stops in the VM, and the VM's session word on it goes
@@ -448,9 +493,9 @@ jobs_orphan_check() {
 # stops in the VM), and the VM loads that save: the job comes back running from the save, and the VM stops it there.
 jobs_load_leg() {
 	local job o0 l0 s0 r
-	jobs_begin radiant host || return 1
+	jobs_go radiant 0 || { [ -n "$JOB" ] && dc host "console stopquest $JOB" >/dev/null; return 1; }
 	job=$JOB
-	jobs_start_leg "$job" 0 || { dc host "console stopquest $job" >/dev/null; return 1; }
+	save_ready vm "vm: its engine lets it save with $job running (cansave)" || { dc host "console stopquest $job" >/dev/null; return 1; }
 	quests_run "vm: saves with $job running for the host's run" vm "console save $SAVE_NAME" ran || { dc host "console stopquest $job" >/dev/null; return 1; }
 	sleep 8
 	[ "$(dc vm ping)" = pong ] || { fail "vm: the game lives through its save" "its dev channel went silent after the save"; return 1; }
@@ -476,9 +521,8 @@ step_jobsreset() {
 	section "jobsreset: the host's world new mid-job: the VM stops the job it ran for the host's run"
 	for r in host vm; do jobs_status $r || return; done
 	JOBS_SKIP=""
-	jobs_begin radiant host || return
+	jobs_go radiant 0 || { [ -n "$JOB" ] && dc host "console stopquest $JOB" >/dev/null; return; }
 	job=$JOB
-	jobs_start_leg "$job" 0 || { dc host "console stopquest $job" >/dev/null; return; }
 	o0=$(jobs_count vm orphansStopped); l0=$(quests_said vm "Quests: stopped $job here: it ran for a run of the host.s")
 	s0=$(quests_said vm "$(jobs_ownstop_pat "$job")")
 	w0=$(quests_said vm "Quests: the host.s world is new")
@@ -514,6 +558,7 @@ _jobs_newer() { [ "$(quests_said "$1" "$2")" -gt "${3:-0}" ]; }
 
 jobs_counts() {
 	local s f; s=$(dc "$1" quests)
+	if [ "$(field runsHeard "$s")" = 0 ]; then say "$1: heard no run of the other's, so its starts are not judged (runsHeard=0)"; return; fi
 	if [ "$(field startFailed "$s")" = 0 ]; then pass "$1: every start for a run took" "startFailed=0"
 	else warn "$1: every start for a run took" "startFailed=$(field startFailed "$s") runsRetried=$(field runsRetried "$s") lastRun=$(field lastRun "$s")"; fi
 	if [ "$(field cannotStart "$s")" = 0 ]; then pass "$1: every run could be started (no alias left only the event fills)" "cannotStart=0"
@@ -530,20 +575,20 @@ jobs_counts() {
 			esac
 		fi
 	done
-	echo "     $1: $(tr ' ' '\n' <<<"$s" | grep -E '^(runs|runsSent|runsHeard|runsStarted|runsAdopted|runsGaveUp|runsRetried|forced|forcedAtStart|locsAtStart|ownAtStart|startFailed|cannotStart|stopsMade|restarts|rewanted|notLoaded|locApart|rewritten|locSlot|locMap|locChecked|locUnread|stopsHeld|endsSaid|endedHere|stopsOld|orphansStopped|candidates|lastOrphan|offmain|startsOffMain|lastStartThread|lastRun)=' | tr '\n' ' ')"
+	echo "     $1: $(tr ' ' '\n' <<<"$s" | grep -E '^(runs|runsSent|runsHeard|runsStarted|runsAdopted|runsGaveUp|runsRetried|forced|forcedAtStart|locsAtStart|ownAtStart|startFailed|cannotStart|stopsMade|restarts|rewanted|notLoaded|locApart|rewritten|locSlot|locMap|locChecked|locUnread|stopsHeld|endsSaid|endedHere|stopsOld|orphansStopped|candidates|lastOrphan|offmain|lastStartThread|lastRun)=' | tr '\n' ' ')"
 }
 
 step_jobs() {
-	local w job
+	local w job made
 	JOBS_SKIP=""; JOBS_LOCS=1
 	section "jobs: both games say quest runs, and read and write quests' locations"
 	for w in host vm; do jobs_status $w || return; done
 	for w in host vm; do jobs_loc_status $w || JOBS_LOCS=0; done
 
 	section "jobs: a radiant job the host's game starts runs in the VM, started there with the host's references"
-	if jobs_begin radiant host; then
-		job=$JOB
-		if jobs_start_leg "$job" 0; then
+	jobs_go radiant 0; made=$?; job=$JOB
+	if [ -n "$job" ]; then
+		if [ "$made" = 0 ]; then
 			section "jobs: the job's stages, both ways"
 			jobs_stage_legs "$job"
 			section "jobs: the host's stop of the job stops it in the VM"
@@ -576,10 +621,7 @@ step_jobs() {
 	fi
 
 	section "jobs: a shared quest the host's game starts runs in the VM with the host's references, its stages both ways"
-	if jobs_begin shared host; then
-		job=$JOB
-		jobs_start_leg "$job" 0 && jobs_stage_legs "$job"
-	fi
+	jobs_go shared 0 && jobs_stage_legs "$JOB"
 
 	section "jobs: every start took, no run given up, every reference forced was loaded, no location apart"
 	for w in host vm; do jobs_counts $w; done
@@ -720,7 +762,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			ping) echo pong ;;
 			quests)
 				local slot=+0x28 map=verified ls=$LOCS; [ "$w" = vm ] && ls=$LOCSVM; [ "$ls" = 1 ] || { slot=none; map=unread; }
-				echo "installed=1 host=$([ "$w" = host ] && echo 1 || echo 0) made=$(cat "$FK/$w.made") moved=0 stuck=0 unmade=0 runs=1 runsSent=4 runsHeard=4 runsStarted=1 runsAdopted=$(cat "$FK/adopted") runsGaveUp=0 runsRetried=0 forced=2 forcedAtStart=2 locsAtStart=1 ownAtStart=0 startFailed=0 cannotStart=0 offmain=0 stopsMade=$(cat "$FK/stops") restarts=0 rewanted=0 notLoaded=0 locApart=0 rewritten=0 locSlot=$slot locMap=$map locChecked=5/5 locUnread=0 stopsHeld=$(cat "$FK/held") endsSaid=0 endedHere=$(cat "$FK/ended") stopsOld=0 orphansStopped=$(cat "$FK/orphans") candidates=0 lastOrphan=none startsOffMain=0 lastStartThread=main lastRun=none" ;;
+				echo "installed=1 host=$([ "$w" = host ] && echo 1 || echo 0) made=$(cat "$FK/$w.made") moved=0 stuck=0 unmade=0 runs=1 runsSent=4 runsHeard=4 runsStarted=1 runsAdopted=$(cat "$FK/adopted") runsGaveUp=0 runsRetried=0 forced=2 forcedAtStart=2 locsAtStart=1 ownAtStart=0 startFailed=0 cannotStart=0 offmain=0 stopsMade=$(cat "$FK/stops") restarts=0 rewanted=0 notLoaded=0 locApart=0 rewritten=0 locSlot=$slot locMap=$map locChecked=5/5 locUnread=0 stopsHeld=$(cat "$FK/held") endsSaid=0 endedHere=$(cat "$FK/ended") stopsOld=0 orphansStopped=$(cat "$FK/orphans") candidates=0 lastOrphan=none lastStartThread=main lastRun=none" ;;
 			"quests runpick "*)
 				read -r _ _ cls n mode <<<"$c"
 				fpick "$cls" "$n" "${mode:-plain}" ;;
@@ -844,6 +886,20 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "follows: a job the VM ran for the run and its own scripts stopped there: RIG (the pick), passed over, not FAIL" "$(count "$o" '^(RIG|RIGFAULT) .*vm: runs BQ01 as the host.s run'),$(count "$o" '^FAIL '),$(count "$o" 'BQ01: it ran in the VM for the host.s run and its own scripts stopped it')" 1,0,1
 	fake 1; dc host "quests start BQ01" >/dev/null; fput vm BQ01 phase ended; fput vm BQ01 running 0; o=$(run 7e jobs_follows BQ01 0 "$(jobs_started_pat BQ01)")
 	t "follows: phase=ended with no own-stop line in its log still fails" "$(count "$o" '^FAIL vm: runs BQ01 as the host.s run')" 1
+	# gate030o: MQGreybeardCall ended itself in both games (11 s) before the VM held every reference it names
+	fake 1; dc host "quests start BQ01" >/dev/null; fput host BQ01 live 0; fput vm BQ01 phase none; fput vm BQ01 running 0
+	flog vm "Quests: BQ01 runs here as the host's run 1"; flog vm "Quests: BQ01 stopped here on its own at its end (the host's run 1 of the radiant job is over too)"
+	fake 1; o=$(run 7f eval 'jobs_begin() { local q; for q in BQ01 BQ02; do case " $JOBS_SKIP " in *" $q "*) ;; *) JOBS_SKIP="$JOBS_SKIP $q"; JOB=$q; return 0 ;; esac; done; return 1; }; jobs_follows() { [ "$1" = BQ01 ] && { [ "$JOBS_REPICK" = 1 ] && return 2; rig_fault state x y; return 1; }; return 0; }; jobs_start_checks() { echo "checks $1"; }; JOBS_SKIP=; jobs_go radiant 0; echo "rc=$? job=$JOB repick=$JOBS_REPICK"')
+	t "go: a job that ends itself gives way to the next, which is tested, the skipped one named" "$(count "$o" '^(RIG|FAIL) '),$(count "$o" '^WARN both: BQ01 runs on.*ended it in both games'),$(count "$o" '^checks BQ02'),$(count "$o" '^rc=0 job=BQ02 repick=0')" 0,1,1,1
+	o=$(run 7g eval 'jobs_begin() { JOB=BQ01; }; jobs_follows() { return 2; }; jobs_go radiant 0; echo "rc=$? job=$JOB"')
+	t "go: every pick ended itself: RIG, once" "$(count "$o" '^RIG .*a radiant job that runs on'),$(count "$o" '^rc=1 job=$')" 1,1
+	fake 1; dc host "quests start BQ01" >/dev/null; fput host BQ01 live 0; fput vm BQ01 phase none; fput vm BQ01 running 0
+	flog vm "Quests: BQ01 runs here as the host's run 1"; flog vm "Quests: BQ01 stopped here on its own at its end (the host's run 1 of the radiant job is over too)"
+	t "follows: a job over in both games, run and ended in the VM as the host's run: the pick's (_jobs_overboth)" "$(_jobs_overboth BQ01 && echo over)" over
+	fake 1; dc host "quests start BQ01" >/dev/null; fput host BQ01 live 0; flog vm "Quests: BQ01 runs here as the host's run 1"
+	t "follows: a host run over with no end of it in the VM's log is not" "$(_jobs_overboth BQ01 || echo no)" no
+	fake 1; dc host "quests start BQ01" >/dev/null; flog vm "Quests: BQ01 runs here as the host's run 1"; flog vm "Quests: BQ01 stopped here on its own at its end (x)"
+	t "follows: a host run still live is not" "$(_jobs_overboth BQ01 || echo no)" no
 	fake 2; o=$(run 3 step_jobs)
 	t "step: the VM's own start of the same quest never passes for the host's run" "$(count "$o" '^PASS vm: runs .* as the host.s run'),$( [ "$(count "$o" '^FAIL vm: runs BQ01 as the host.s run')" -ge 1 ] && echo failed)" 0,failed
 	fake 3; o=$(run 3b step_jobs)
@@ -853,6 +909,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 1 "" 0 1 1; o=$(run 4b step_jobs)
 	t "step: a VM start that keeps its own location fails the location legs (its locations differ), not the reference checks" "$(count "$o" '^FAIL vm: (LQ01|EQ01).s location aliases hold the host.s locations'),$(count "$o" '^FAIL vm: its start gave every location'),$(count "$o" '^FAIL vm: runs .* as the host.s run')" 2,2,0
 	fake 1 "" 0 1 0 0 1; o=$(run 4d step_jobs)
+	# gate030n: a job with no stage left after its start (MG02MonkSceneQuest: 0 and 200) is the quest's, a WARN, not a RIG
+	t "next: no stage left is a WARN and no leg" "$( (QSTAGES=(); warn() { echo "WARN $1: $2"; }; rig_fault() { echo RIG; }; dc() { echo "quest=MG02MonkSceneQuest stages=0,200 done=0,200"; }; jobs_next MG02MonkSceneQuest "the VM's" || echo none) | grep -c '^WARN both: MG02MonkSceneQuest has a stage left to set (the VM.s): none left: .*stages=0,200 done=0,200'),$( (QSTAGES=(); warn() { :; }; dc() { :; }; jobs_next X y || echo none) )" 1,none
 	t "step: a host that shares locations with a VM that cannot: a WARN, the plain legs (jobs with a location alias) pass, no location legs" "$(count "$o" '^WARN vm: reads and writes quests. locations'),$(count "$o" '^WARN '),$(count "$o" '^(FAIL|RIG|RIGFAULT) '),$(count "$o" '^PASS vm: runs .* as the host.s run, its aliases holding'),$(count "$o" '^(PASS|FAIL) host: says .*.s locations')" 1,1,0,5,0
 	fake 1 "" 0 0; o=$(run 4c step_jobs)
 	t "step: a game that cannot share locations is a WARN, and the location legs are not run" "$(count "$o" '^WARN .*reads and writes quests. locations'),$(count "$o" '^(PASS|FAIL) host: says .*.s locations'),$(count "$o" '^(FAIL|RIG)')" 2,0,0

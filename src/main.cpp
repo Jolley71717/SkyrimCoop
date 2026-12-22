@@ -3,9 +3,11 @@
 #include "Config.h"
 #include "DevChannel.h"
 #include "DevCommands.h"
+#include "MainThread.h"
 #include "Log.h"
 #include "Platform.h"
 #include "Protocol.h"
+#include "RuntimeFeatures.h"
 #include "RuntimeSupport.h"
 #include "Text.h"
 #include "game/DropSync.h"
@@ -34,6 +36,7 @@
 #include "game/Reactions.h"
 #include "game/Knocks.h"
 #include "game/Party.h"
+#include "game/SaveGuard.h"
 #include "game/Shots.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
@@ -212,22 +215,37 @@ namespace
 	// (SessionRequested) before the probe reads its channel.
 	void OnFrame()
 	{
+		// Work other threads handed to the main thread (the developer channel's commands, Papyrus callbacks), first.
+		GameThread::Stage("MainThread::Drain");
+		MainThread::Drain();
+		GameThread::Stage("WatchNewWorld");
 		WatchNewWorld();
 		if (Config::Get().steam) {
+			GameThread::Stage("Steam::Frame");
 			Steam::Frame();
+			GameThread::Stage("SteamProbe::Frame");
 			SteamProbe::Frame();
+			GameThread::Stage("DevCommands::Frame");
 			DevCommands::Frame();
 		}
+		GameThread::Stage("NoFirstRunPrompts");
 		NoFirstRunPrompts();
+		GameThread::Stage("HelpBoxes::Frame");
 		HelpBoxes::Frame();  // the rig only: no tutorial box
+		GameThread::Stage("Menu::Frame");
 		Menu::Frame();  // before the session: what the player chose is done in this tick
+		GameThread::Stage("RemotePlayers::SendOutReturned");
 		RemotePlayers::SendOutReturned();  // before the session's frame: its scan never sees one
+		GameThread::Stage("Session::Frame");
 		Session::Frame();
+		GameThread::Stage("RemotePlayers::TendGraveyard");
 		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
+		GameThread::Stage("RunInBackground");
 		RunInBackground();
+		GameThread::Stage("VirtualPad::Frame");
 		VirtualPad::Frame();
+		GameThread::Stage("PathTo::Frame");
 		PathTo::Frame();  // the developer channel's pathto: after walkto's pad
-		DevChannel::Frame();
 	}
 
 	// Whether the Address Library has the file for this game version, and an address is found through it: the first
@@ -245,7 +263,7 @@ namespace
 			DevCommands::NoteStart(a_runtime.string("."), "missing");
 			return false;
 		}
-		const auto offset = REL::RelocationID(516943, 403449).offset();
+		const auto offset = REL::RelocationID(516943, 403449).offset();  // +3230530; SE +2F26BF8
 		logs::info("Address Library: {} ({} bytes) resolved an address (the game's main object at offset {:#x})", AddressLibraryFile::Name(a_runtime.major(),
 			a_runtime.minor(), a_runtime.patch(), a_runtime.build()), size, offset);
 		DevCommands::NoteStart(a_runtime.string("."), "ok");
@@ -307,11 +325,12 @@ namespace
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
 		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
+		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
 		LocalPlayer::NoteDefaultName();
 		NoFirstRunPrompts();
 		HelpBoxes::Frame();  // the rig only: no tutorial box
 		RunInBackground();  // before the first tick: the main menu must not stall either
-		// Whether the game's sound is on: the rig's VM, which has no audio device, runs with it off (tools/rig/start.ps1).
+		// Whether the game's sound is on: the rig reads this line at the start of a round (tools/rig, preflight).
 		const auto ini = RE::INISettingCollection::GetSingleton();
 		const auto audio = ini ? ini->GetSetting("bEnableAudio:Audio") : nullptr;
 		logs::info("Config: the game's sound is {} ([Audio] bEnableAudio)", !audio ? "unknown" : audio->GetBool() ? "on" : "off");
@@ -386,7 +405,7 @@ namespace
 			NewWorld("SKSE's new game");
 			break;
 		case SKSE::MessagingInterface::kSaveGame:
-			// Sent before the game writes the save: no stand-in is in the world while it does.
+			// Sent before the game writes the save: no stand-in is in it (kept out by the engine's temporary flag, or taken out of the world).
 			logs::info("Save: saving \"{}\"", MessageText(a_msg));
 			PathTo::BeforeSave();  // the player let go: no save holds it AI-driven (driven again after)
 			Knocks::BeforeSave();   // Paralysis values raised to keep actors down taken back: none is in the save
@@ -394,6 +413,7 @@ namespace
 			Downed::BeforeSave();   // our flags never in a save (back next frame while down)
 			Shots::BeforeSave();    // our launches ended first: none is in the save
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
+			LootSync::BeforeSave();  // our takes since the frame read while the spawns' bodies they came from are here
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			RemotePlayers::BeforeSave();
@@ -459,17 +479,39 @@ namespace
 		QuestSync::RevertCoSave();
 	}
 
+	// Which runtime CommonLib picked (its addresses are that line's), and every feature turned off on it.
+	void LogRuntime()
+	{
+		const bool se = REL::Module::IsSE();
+		logs::info("Runtime: {} ({} Address Library ids)", se ? "SE (Special Edition line, 1.5.97)" : "AE (Anniversary Edition line)", se ? "SE" : "AE");
+		if (!se) {
+			logs::info("Runtime: no feature is off on this runtime");
+			return;
+		}
+		if (RuntimeFeatures::OFF_ON_SE.empty()) {
+			logs::info("Runtime: no feature is off on this runtime");
+		}
+		for (const auto& feature : RuntimeFeatures::OFF_ON_SE) {
+			logs::warn("Runtime: off on this runtime: {} ({}): its 1.5.97 engine code is not matched yet", feature.what, feature.key);
+		}
+	}
+
 	// False when the plugin must not load into this game.
 	bool CheckRuntime(const REL::Version& a_runtime)
 	{
 		const auto shown = a_runtime.string(".");
 		switch (RuntimeSupport::Judge(a_runtime.major(), a_runtime.minor(), a_runtime.patch())) {
 		case RuntimeSupport::Verdict::kRefused:
-			logs::error("This is game version {}: SkyrimCoop needs Skyrim Special Edition {}.{}.{} or later (Skyrim VR and the 2011 game are not supported). Not loaded.",
-				shown, RuntimeSupport::OLDEST[0], RuntimeSupport::OLDEST[1], RuntimeSupport::OLDEST[2]);
+			logs::error("This is game version {}: SkyrimCoop needs Skyrim Special Edition {}.{}.{}, or {}.{}.{} or later (Skyrim VR and the 2011 game are not supported). Not loaded.",
+				shown, RuntimeSupport::SPECIAL_EDITION[0], RuntimeSupport::SPECIAL_EDITION[1], RuntimeSupport::SPECIAL_EDITION[2], RuntimeSupport::OLDEST[0],
+				RuntimeSupport::OLDEST[1], RuntimeSupport::OLDEST[2]);
 			return false;
+		case RuntimeSupport::Verdict::kSpecialEdition:
+			logs::warn("Game version {}: experimental. The mod is made and tested on {}.{}.{}; it loads here, but the whole mod has not been tested on this version.", shown,
+				RuntimeSupport::TESTED[0], RuntimeSupport::TESTED[1], RuntimeSupport::TESTED[2]);
+			return true;
 		case RuntimeSupport::Verdict::kOlder:
-			logs::warn("Game version {}: older than {}.{}.{}, the version the mod is tested on. It may work; nothing is promised.", shown,
+			logs::warn("Game version {}: experimental. The mod is made and tested on {}.{}.{}; it loads here, but the whole mod has not been tested on this version.", shown,
 				RuntimeSupport::TESTED[0], RuntimeSupport::TESTED[1], RuntimeSupport::TESTED[2]);
 			return true;
 		case RuntimeSupport::Verdict::kNewer:
@@ -490,12 +532,12 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, PlayerHits' two calls 14 each today; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 205 bytes today: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
-	SKSE::AllocTrampoline(256);
+	SKSE::AllocTrampoline(512);
 	Log::InstallScrubber();
-	GameThread::NoteLoadThread();
+	MainThread::NoteMain();
 
 	if (notKept) {
 		logs::warn("Log: could not keep the previous log ({}); it was overwritten", notKept.message());
@@ -520,6 +562,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	if (!CheckAddressLibrary(a_skse->RuntimeVersion())) {
 		return false;
 	}
+	LogRuntime();
 
 	Platform::LogStartup();
 	Config::Load();
@@ -542,6 +585,9 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	// Last, once nothing can fail the load: a plugin that is not loaded leaves no listener thread and no patched import.
 	DevChannel::Start();
 	VirtualPad::Install();  // developer channel only; before the game makes its gamepad
+	// On the main thread before the game's loop runs, so the main update is never patched under its feet; the tick it
+	// calls is set at kDataLoaded (GameThread::Install). Not written: no tick, multiplayer is off this run (said in the log).
+	GameThread::HookFrame();
 
 	return true;
 }

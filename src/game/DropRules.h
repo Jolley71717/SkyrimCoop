@@ -202,6 +202,33 @@ namespace DropRules
 		std::map<std::uint32_t, Clock::time_point> out;
 	};
 
+	// A DropGone heard: whether it grants our claim, to pick our copy up as our take. Only a grant to us that answers a
+	// claim of ours made in this world, whether or not it still waits (a_nonce, its echo of the claim's number, is a_ourNonce: our loads
+	// and new games so far, from 1). A grant of a claim made before a load (it reached the server first, its answer came
+	// after) is not ours to pick up or give back: the load's record settles it (DropStore::Reconcile). Picked up, the
+	// item was in our player's hands and lying in the session again by that record: two of it (the TLA+ spec DropSave,
+	// finding F10). Nor is the record's own reconcile (nonce 0). One of this world is ours even when a grant to
+	// another ended our claim first (it was given back, our claim still on its way, and granted then): left there, the
+	// server would hold it as ours and no game would have it.
+	struct HeardGone
+	{
+		bool          toUs = false;     // its taker is our player
+		std::uint32_t nonce = 0;
+		std::uint32_t ourNonce = 0;
+	};
+
+	[[nodiscard]] constexpr bool AnswersClaim(const HeardGone& a_gone)
+	{
+		return a_gone.toUs && a_gone.nonce != 0 && a_gone.nonce == a_gone.ourNonce;
+	}
+
+	// Whether it ends our claim of it: it went to another (or back to its owner), or it answers ours. A grant to us that
+	// answers no claim of this world leaves a claim made since waiting for its own answer.
+	[[nodiscard]] constexpr bool EndsClaim(const HeardGone& a_gone)
+	{
+		return !a_gone.toUs || AnswersClaim(a_gone);
+	}
+
 	// ---- a take being finished ----------------------------------------------------------------------------------------
 
 	// A take the server granted us: our game picks its copy up as our player's own take, and checks both that the copy
@@ -244,6 +271,23 @@ namespace DropRules
 			return TakeState::kWait;
 		}
 		return a_take.tries >= TAKE_TRIES ? TakeState::kGiveBack : TakeState::kRetry;
+	}
+
+	// A take still being finished as a save is made (SKSE's kSaveGame, before the co-save is written): it must not wait
+	// for the next frame, or the save holds the item (in our player's hands, or as the copy lying unblocked) while its
+	// record lacks the take, and a load of it has the server lay the item down again: two of it. The copy out of the
+	// world is ours (as kDone and kUnsure keep it), recorded taken before the co-save is written. The copy still lying
+	// there is taken out of the world for the save (named in the co-save) and the take given back to the session: the
+	// save holds no copy and no take, and the session's item lies there again for anyone.
+	enum class SaveTake : std::uint8_t
+	{
+		kTook,      // the copy left the world: the record names the take
+		kGiveBack,  // the copy still lies there: out of the world for the save, given back
+	};
+
+	[[nodiscard]] constexpr SaveTake JudgeTakeAtSave(const TakeFacts& a_take)
+	{
+		return a_take.copyInWorld ? SaveTake::kGiveBack : SaveTake::kTook;
 	}
 
 	// ---- our drops the server hasn't confirmed ------------------------------------------------------------------------
@@ -685,6 +729,7 @@ namespace DropRules
 			bool              byPlayer = false;
 			bool              late = false;  // named by the handle read on the tick, not in the sink
 			Clock::time_point at{};          // when the tick first read it
+			std::uint32_t     lent = 0;      // of count, those lent our player (UseRules::Loans): carried along
 		};
 
 		struct Named
@@ -703,6 +748,17 @@ namespace DropRules
 			bool          inWorld = false;
 			float         distance = 0.0f;
 		};
+
+		// Of a stack of a_count dropped by hand, a_lent of them lent our player for a friend's use: how many stay in the
+		// world, their own (0: none does, the whole stack goes).
+		[[nodiscard]] static constexpr std::uint32_t Stays(std::uint32_t a_count, std::uint32_t a_lent) { return a_count - (std::min)(a_count, a_lent); }
+
+		// Whether a save made now would hold a lent item dropped by hand that is not taken out of the world yet: one still
+		// waiting to be named here (a_queued: or one the tick has not read at all).
+		[[nodiscard]] bool SaveHoldsLent(bool a_queued) const
+		{
+			return a_queued || std::ranges::any_of(events, [](const Event& a_event) { return a_event.lent != 0; });
+		}
 
 		// An event of our player's drop. False when full (the caller counts it, and the drop stays an ordinary item).
 		bool AddEvent(const Event& a_event)

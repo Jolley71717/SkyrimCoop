@@ -1,6 +1,6 @@
 # Releasing
 
-**There are no releases yet, and there will be none until two Skyrim games run on a test rig.** This page describes how a release will be made, with the tools that are already in the repository. The tools are carried from the sister project, [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer), where every release is made this way; here they have been written and read, never run.
+This page describes how a release is made, with the tools in the repository. They come from the sister project, [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer), where every release is made this way.
 
 The rule the whole page serves: **what was tested is what ships.** A version is first a release candidate; exactly that candidate's files are played for a long session by two scripted games; if it holds, the release is made from those same files without building anything again.
 
@@ -55,11 +55,30 @@ A check the rig could not make (a machine that did not start, clocks that could 
 
 The scripts that do this do not exist for Skyrim yet ([PORTING.md](PORTING.md), "Tools").
 
+A **minor or major release** passes the whole gate twice on the same candidate, the second time from a fresh start of both games. A **fix release** passes it once.
+
+The certainty comes from the unit tests and the TLA+ models, not from the gate. A fault that the gate, a lane or the soak finds is a missing unit test or a missing model rule: the fix comes with the one that would have caught it, seen failing on the old code. Where neither can hold the fault (it lies in the game itself), the pull request says why, and a lane checks it.
+
 ## The soak
 
-After the gate, the same candidate is played by the two scripted games for about 90 minutes: the gate's checks in a loop, with real input, both directions, while the logs are watched for errors, for warnings that repeat, for crashes and for the two games drifting apart. A long test does not notice everything: a thing that silently stops working (hits that no longer count) needs a check that asserts it, and that check belongs in the loop.
+After the gate, the same candidate's zip, installed as a player installs it, is soaked for 30 minutes by `tools/fastlane/soak.ps1`: one real game, a local server and up to seven scripted friends.
+ Every action is shown to have taken effect; 30 idle minutes prove nothing. A long run does not notice everything: a thing that silently stops working (hits that no longer count) needs a check that asserts it, and that check belongs in the loop.
 
-The soak ends with a verdict file, `dist/out/soak-verdict.txt`:
+```
+tools\fastlane\soak.ps1 -Candidate dist\out\SkyrimCoop-X.Y.Z-rcN.manifest.txt
+```
+
+It replaces a 90-minute run. Time alone finds little; what goes wrong over hours goes wrong because something was done often: a copy left behind each time a friend leaves, a little memory at each load. So the soak does those things as often as it can, in a shuffled order from a seed it prints (`-Seed N` runs the same order again):
+
+- friends join, leave, come back, all at once and one by one, in the saddle, in a chair, swimming, in a fight, down, while the game loads, with their spawns out, and with no goodbye at all; the game itself leaves the session and joins again;
+- the player goes in and out of the inn, fast travels, saves and loads (with a friend in the saddle too), goes down and is helped up, moves doors, gold, chests and drops, talks, and fights;
+- friends' arrows, weather and downs come in while all that goes on.
+
+An action counts only when the game's own state, its log or the server shows it happened. One that never took effect fails the soak, so a thing that silently stops working is seen. After each cycle everyone leaves, and everything of theirs must be gone from the game's and the server's counters within 30 s. Memory, handles, frame time, save size and the server's memory are then compared from one such moment to the next: they may not keep growing (what the game asks for at each load may, as it does without a session, but no faster). A crash, a hang, an error in the plugin's log or a frame over the limit ends the run at once. The limits, and where each comes from, are in `tools/fastlane/soak-rules.ps1`; how to run and read it is in [FASTLANE.md](FASTLANE.md).
+
+What it does not cover, and what the gate on two real games is for: a second real game's side of things (what the host's world does to a friend's, NPCs handed over between two games, quests), Steam's own network, real key presses, and long play in many places of the world. Growth slower than its limits, or a fault that needs more than 30 minutes or a much older save, can still get past it. A release that changes how the session, saves or stand-ins are kept may be given a longer run (`-Minutes 90`); it is the same soak, with more cycles.
+
+With `-Candidate` it runs only on the candidate's own DLL, and a full pass writes the verdict file, `dist/out/soak-verdict.txt`:
 
 ```
 commit=<the candidate's commit, at least 7 characters>
@@ -70,6 +89,18 @@ verdict=PASS
 Any failure is fixed on `main`, and a new candidate (`rcN+1`) starts again from step 1. A candidate is never patched.
 
 A bug that crashes the game, harms a save or leaves a player stuck is never shipped as a known issue (S0 in [PLAN.md](PLAN.md)).
+
+## Which number to raise, and which releases soak
+
+- A change to the wire protocol (`Protocol::VERSION` in `common/Protocol.h`) or to the session file's layout is always
+  a **minor** (or major) version. Players join each other only when their major.minor is the same, so a patch release
+  (`X.Y.Z` with Z above 0) must never change either: if `main` holds such a change, the next release is X.Y.0, and a
+  fix that can't wait goes out from a short-lived branch off the last tag. The release bumps `set_version` in
+  `xmake.lua`.
+- A **patch release** (fixes only, the same protocol and session layout as the release before it) is promoted on its
+  gate alone. A **minor or major release** (new features, a new protocol or session layout) gets the soak as well. The
+  sister project's record is why: its soak caught real bugs only in releases with new features or a new protocol.
+  The maintainer may still decide either way for a given release.
 
 ## Promotion
 

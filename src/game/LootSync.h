@@ -22,8 +22,7 @@ namespace SKSE
 // is dead here too), and keeps a ledger of the numbers its world holds, in its co-save, so a game that loads a save or
 // joins again asks for the moves from there (kAskLoot) and makes the ones its world lacks.
 //
-// From the tick (GameThread: on the task pool's job threads once in the world), and from SKSE's messages and co-save
-// callbacks on the main thread: every entry point takes one lock over LootSync's state. The event sinks never take it:
+// From the tick (GameThread) and from SKSE's messages and co-save callbacks, all on the main thread: every entry point takes one lock over LootSync's state. The event sinks never take it:
 // the container event's only queues, and the container menu's (on the UI's thread) only says which holder the menu
 // shows, where no move is made until it shuts. The game writes made from the tick are counted when they are made off
 // the main thread (`loot`: offmain=).
@@ -54,6 +53,15 @@ namespace LootSync
 	// screen still up), not from when the ask can go out.
 
 	void AfterLoad();
+
+	// A save is about to be written (SKSE's kSaveGame, between frames), before NpcSync::BeforeSave takes the copies of
+	// spawns out of it: our player's takes since the last frame are read now, so a take from a spawn's body is named by
+	// the spawn while the copy is still here (the TLA+ spec KillLoot, finding F4). They go out with the next frame.
+	void BeforeSave();
+
+	// Whether our container menu shows a_holder now (its open event, or the UI asked): NpcSync keeps a spawn's body that
+	// shows there (NpcRules::KeepsSpawnBody). Main thread.
+	[[nodiscard]] bool MenuShows(RE::FormID a_holder);
 
 	// The session ended. The ledger and the moves still waiting stay (they are this world's).
 	void Clear();

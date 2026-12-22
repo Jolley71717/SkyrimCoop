@@ -75,6 +75,21 @@ namespace PeaceRules
 			return fits;
 		}
 
+		// a_id added (none: 0, there already, or no room). The same one writer as Assign.
+		bool Add(std::uint32_t a_id) noexcept
+		{
+			if (a_id == 0 || Contains(a_id)) {
+				return a_id != 0;
+			}
+			for (auto& slot : slots) {
+				if (slot.load(std::memory_order_relaxed) == 0) {
+					slot.store(a_id, std::memory_order_release);
+					return true;
+				}
+			}
+			return false;
+		}
+
 		[[nodiscard]] std::size_t Count() const noexcept
 		{
 			return static_cast<std::size_t>(std::count_if(slots.begin(), slots.end(), [](const auto& a_slot) { return a_slot.load(std::memory_order_relaxed) != 0; }));
@@ -86,6 +101,60 @@ namespace PeaceRules
 
 	// Stand-ins here and those on their way out: one per friend, and a few leaving. Far above any session's.
 	inline constexpr std::size_t MAX_WATCHED = 64;
+	// The NPCs this game runs that may fight a friend's stand-in (Foe): those loaded near our player, at most.
+	inline constexpr std::size_t MAX_FOES = 256;
+
+	// Whether an NPC this game runs may fight a friend's stand-in here: an enemy of the players. Its fight with the friend
+	// is this game's to run (it is ours), as its fight with our player is: it picks the stand-in as a target and turns on
+	// it when the friend strikes it, and the friend's game lands its blows on the friend (PlayerHitRules::CopyBlowLands),
+	// while here they pass through the stand-in (the ghost flag). Alive, hostile to the players (to our player here, which
+	// is what its factions and aggression say of any player), and never a guard (a stand-in's deeds are no crime here) nor
+	// one of our player's teammates (a follower). Every other NPC still leaves stand-ins alone (Refused).
+	[[nodiscard]] constexpr bool Foe(bool a_alive, bool a_guard, bool a_teammate, bool a_hostileToPlayers)
+	{
+		return a_alive && !a_guard && !a_teammate && a_hostileToPlayers;
+	}
+
+	// ---- a foe turned on a friend's stand-in ----
+
+	// A foe a friend struck turns on the friend's stand-in as the engine turns an actor on a target it is ordered to attack
+	// (the player's command to a follower, +763170 ID 40814, and the combat behavior's, +8AC6E0 ID 48846): after
+	// Actor::StartCombat puts the stand-in on its group's target list, a fixed target selector (CombatTargetSelectorFixed,
+	// built by +862A40 ID 47197; SE ID 45924) at priority TURN_PRIORITY joins its combat controller's selectors. Its
+	// CombatController::UpdateTarget (+5617A0, 33236) asks them in order and takes the first pick, so it beats the
+	// standard selector, whose pick (+862040 -> +8622E0) scores the group's targets by detection, distance and the target
+	// it has, and kept the player it was fighting (the rig: 8 hits, the target never changed). Each update the fixed
+	// selector checks its target is still on the group's list (+862AD0, 47198) and is skipped once it is not (flag 2):
+	// the standard pick takes over again.
+	inline constexpr std::int32_t TURN_PRIORITY = 3;  // the engine's own for an ordered attack (both callers pass 3)
+	// The foes held turned at once, at most (one selector each): far above a fight's.
+	inline constexpr std::size_t MAX_TURNS = 64;
+
+	enum class Turn : std::uint8_t
+	{
+		kNew,      // no turn held on it: turned on the stand-in
+		kAlready,  // a live turn on the same stand-in: nothing more
+		kReplace,  // a turn held on another stand-in, or one the engine let go: the old one released, a new one made
+		kFull,     // MAX_TURNS held: no new one (the hit still starts the fight with the stand-in)
+	};
+
+	// What a friend's hit does with the foe's turn: a_held: a turn is held on that foe; a_live: it still steers it (its
+	// controller is the foe's and it is not skipped); a_sameStandIn: it is on the striker's stand-in.
+	[[nodiscard]] constexpr Turn TurnOf(bool a_held, bool a_live, bool a_sameStandIn, std::size_t a_heldCount)
+	{
+		if (a_held) {
+			return a_live && a_sameStandIn ? Turn::kAlready : Turn::kReplace;
+		}
+		return a_heldCount >= MAX_TURNS ? Turn::kFull : Turn::kNew;
+	}
+
+	// Whether a held turn is kept at the sweep: its foe still here, alive and a foe, and the selector still steering it
+	// (its controller the foe's: the engine's controller teardown, +560370 ID 33215, unhooks its selectors, and a new fight
+	// is a new controller; and not skipped). Otherwise released (its release takes it off a controller it is still on).
+	[[nodiscard]] constexpr bool KeepTurn(bool a_foeHere, bool a_foe, bool a_live)
+	{
+		return a_foeHere && a_foe && a_live;
+	}
 
 	// ---- what the engine asks an actor's AI about another ----
 
@@ -133,12 +202,24 @@ namespace PeaceRules
 	// - The impacts of a friend's arrow launched here from their stand-in (Shots): a projectile's impact on an actor
 	//   (+802F40, ID 44218) asks its shooter the same before it makes the hit (+6CD2F0, 38627): refused there, a friend's
 	//   arrow struck and never hit. What the hit takes is given back (RemotePlayers: a stand-in deals nothing here).
-	[[nodiscard]] constexpr bool Refused(bool a_askerIsStandIn, bool a_otherIsStandIn, bool a_friendsDeed = false)
+	// a_askerIsFoe: the asker is an NPC this game runs that may fight a stand-in (Foe): its asking whether a stand-in is a
+	// combat target (kTarget) or one it may attack (kAttack) is let through; the caller passes it for those two alone. A
+	// stand-in still asks nothing of anyone, and no one talks to, watches or flees from one.
+	[[nodiscard]] constexpr bool Refused(bool a_askerIsStandIn, bool a_otherIsStandIn, bool a_friendsDeed = false, bool a_askerIsFoe = false)
 	{
 		if (a_friendsDeed && a_askerIsStandIn && !a_otherIsStandIn) {
 			return false;
 		}
+		if (a_askerIsFoe && !a_askerIsStandIn && a_otherIsStandIn) {
+			return false;
+		}
 		return a_askerIsStandIn || a_otherIsStandIn;
+	}
+
+	// Whether the engine's asking is one a foe is let through for (kTarget, kAttack).
+	[[nodiscard]] constexpr bool FoeMayAsk(Ask a_ask)
+	{
+		return a_ask == Ask::kTarget || a_ask == Ask::kAttack;
 	}
 
 	// ---- an actor seen fighting a stand-in all the same ----
@@ -269,7 +350,7 @@ namespace PeaceRules
 		             // here, the one game where our player stands
 		kRefused,    // a stand-in's effect on anyone else, or one on itself it does not show: its friend's game deals it
 		kRefusedOn,  // anyone's effect on a stand-in (a spell, a shout, a trap's, a hazard's, our player's heal): its
-		             // friend is not here, and their own game gives them what lands on them
+		             // friend is not here; what is meant for them is sent to their game (PlayerHits)
 	};
 
 	// a_onItself: the caster is the target; a_keptKind: StandInRules::MagicKept's verdict on the effect's kind;

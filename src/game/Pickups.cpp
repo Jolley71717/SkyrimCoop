@@ -1,5 +1,7 @@
 #include "game/Pickups.h"
 
+#include "MainThread.h"
+
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/GameThread.h"
@@ -112,7 +114,6 @@ namespace Pickups
 			std::uint64_t heardDropped = 0;   // heard past MAX_HEARD not made yet: the oldest dropped (a load asks again)
 			std::uint64_t censuses = 0;       // looks at the plants near our player
 			std::uint64_t asks = 0;
-			std::uint64_t offMain = 0;
 			std::array<std::uint64_t, PickupRules::WHY_COUNT> sentJudged{};   // our own, by why
 			std::array<std::uint64_t, PickupRules::WHY_COUNT> heardJudged{};  // the session's skipped here, by why
 		};
@@ -130,13 +131,7 @@ namespace Pickups
 
 		void NoteThread(std::string_view a_what)
 		{
-			if (GameThread::IsLoadThread()) {
-				return;
-			}
-			if (counts.offMain++ == 0) {
-				logs::info("Pickups: {} off the game's main thread (the tick runs on SKSE's task queue until the frame hook is written); counted in `pickups` as offmain",
-					a_what);
-			}
+			MainThread::Assert(std::format("Pickups: {}", a_what));
 		}
 
 		ItemKind KindOf(const RE::TESForm* a_form)
@@ -1107,7 +1102,7 @@ namespace Pickups
 				Counted(counts.applied), Counted(counts.harvestsApplied), Counted(counts.already), Counted(counts.bothTook), Counted(counts.parked),
 				Counted(counts.reapplied), Counted(counts.held), Counted(counts.waited), Counted(counts.attached), Counted(counts.ownTakesWatched),
 				Counted(counts.asks), Counted(outbox.Overflow()), Counted(waiting.Refused()), Counted(dropped), Counted(counts.heardDropped),
-				Counted(plants.Forgot()), judged(counts.sentJudged), judged(counts.heardJudged), RespawnHours(), Counted(counts.offMain));
+				Counted(plants.Forgot()), judged(counts.sentJudged), judged(counts.heardJudged), RespawnHours(), Counted(MainThread::OffThread()));
 		}
 		if (words[0] == "ref") {
 			return RefCommand(words);

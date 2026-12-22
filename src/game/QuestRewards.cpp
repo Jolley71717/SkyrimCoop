@@ -1,5 +1,7 @@
 #include "game/QuestRewards.h"
 
+#include "MainThread.h"
+
 #include "DevLine.h"
 #include "FormIds.h"
 #include "game/Console.h"
@@ -7,6 +9,7 @@
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
 #include "game/QuestSync.h"
+#include "game/WorldObjects.h"
 #include "game/RewardRules.h"
 
 namespace QuestRewards
@@ -87,7 +90,6 @@ namespace QuestRewards
 			std::uint64_t stale = 0;        // ... whose stages never came
 			std::uint64_t badItem = 0;      // ... an item this game lacks or a reward does not share
 			std::uint64_t noRun = 0;        // ... the console made no script to run it in
-			std::uint64_t offMain = 0;      // gives made off the game's main thread
 			std::uint64_t paid = 0;         // gold our player paid in a talk (for nothing or to whom it talks with)
 			std::uint64_t stages = 0;       // stages made in this game seen
 			std::uint64_t oldWorld = 0;     // rewards heard dropped: the host loaded, or its world is new (a reset)
@@ -127,7 +129,7 @@ namespace QuestRewards
 			{
 				// Only an item to our player from nothing: no container gave it and no reference in the world was taken.
 				if (a_event && a_event->itemCount > 0 && a_event->baseObj != 0 && a_event->newContainer == PLAYER_REF && a_event->oldContainer == 0 &&
-					a_event->reference.native_handle() == 0) {
+					a_event->reference.native_handle() == 0 && !WorldObjects::LentToUs(a_event->baseObj)) {
 					PushGot({ a_event->baseObj, static_cast<std::uint32_t>(a_event->itemCount), Clock::now() });
 				} else if (a_event && a_event->itemCount > 0 && a_event->baseObj == GOLD && a_event->oldContainer == PLAYER_REF) {
 					// gold our player paid: what comes from nothing near it in a talk is bought (RewardRules::Why::kBought)
@@ -279,9 +281,7 @@ namespace QuestRewards
 				++counts.badItem;
 				return false;
 			}
-			if (!GameThread::IsLoadThread() && counts.offMain++ == 0) {
-				logs::info("Rewards: a give made off the game's main thread (the tick runs on SKSE's task queue until the frame hook is written); counted in `rewards` as offmain");
-			}
+			MainThread::Assert("Rewards: a give (the console's additem)");
 			if (expected.size() >= MAX_EXPECTED) {
 				expected.erase(expected.begin());
 			}
@@ -493,7 +493,7 @@ namespace QuestRewards
 				installed ? 1 : 0, Counted(counts.got), Counted(counts.own), why, Counted(counts.infos), talk.infoQuest, partner, outbox.Size(), Counted(counts.sent),
 				Counted(counts.outboxFull), Counted(counts.heard), Counted(counts.beforeReset), waiting.size(), Counted(counts.waitFull), Counted(counts.given),
 				Counted(counts.covered), Counted(counts.had), Counted(counts.notShared), Counted(counts.notHere), Counted(counts.stale), Counted(counts.badItem),
-				Counted(counts.noRun), ledger.Size(), expected.size(), Counted(dropped), Counted(counts.offMain), Counted(counts.paid), Counted(counts.stages), Counted(counts.oldWorld));
+				Counted(counts.noRun), ledger.Size(), expected.size(), Counted(dropped), Counted(MainThread::OffThread()), Counted(counts.paid), Counted(counts.stages), Counted(counts.oldWorld));
 		}
 		if (words[0] == "list") {
 			const auto  now = Clock::now();

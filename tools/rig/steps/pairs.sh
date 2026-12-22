@@ -188,9 +188,21 @@ pr_leg() {
 	we0=$(pr_get "$w" ended); wg0=$(pr_get "$w" gaveUp); wn0=$(pr_get "$w" noTake); wo0=$(pr_get "$w" playedOnOurs)
 	mc0=$(pr_get "$m" copyHolds); ma0=$(pr_get "$m" attackerEvents)
 	if [ "$player" = 1 ]; then mk0=$(pr_killmoves "$m"); else mk0=$(pr_npc_pairacts "$m"); fi
+	# The engine refuses a kill move on a victim (or by an attacker) in furniture: a03bc6f's and c221218's victims sat in
+	# Riverwood's seats and every leg was refused. Its runner's console puts a seated one by its player (set-up, console
+	# placement of the NPC, said), and the busy states go in the rig fault when the play is still refused.
+	local b v busy=""
+	for v in "$runner:$rl" ${al:+"$m:$al"}; do
+		b=$(field busy "$(dc "${v%%:*}" "knocks state ${v#*:}")")
+		if [ -n "$b" ] && [ "$b" != none ]; then
+			dc "${v%%:*}" "console ${v#*:}.moveto player" >/dev/null
+			say "$label: set-up (console): the ${v%%:*} moves ${v#*:} out of its furniture ($b) to its player"
+			busy="$busy ${v#*:}=$b"; sleep 3
+		fi
+	done
 	r=$(dc "$m" "pairs play $idle $vl${al:+ $al}")
 	if [[ $r != played* ]]; then
-		rig_fault input "$label: the $m plays the kill move $idle on $vl (dev set-up)" "$r"
+		rig_fault input "$label: the $m plays the kill move $idle on $vl (dev set-up)" "$r; busy before:${busy:- none}; now: victim=$(field busy "$(dc "$runner" "knocks state $rl")")${al:+ attacker=$(field busy "$(dc "$m" "knocks state $al")")}"
 		return 1
 	fi
 	say "$label: set-up (dev): the $m's ${al:-player} plays $idle on $vl ($vkey): $r"
@@ -215,10 +227,13 @@ pr_leg() {
 			fail "$label: the $m holds its copy of the victim in the pair" "copyHolds $mc0 -> $(pr_get "$m" copyHolds) holdFull=$(pr_get "$m" holdFull): its runner's states place it during the move"
 		fi
 	fi
-	# 2. played
+	# 2. played: judged only when the mover said one (nothing said is check 1's FAIL; the watcher's 'pairs last' then names an
+	# older pair, the ride step's mount on the rig, and is no finding of this leg)
 	if wait_until "$PAIRS_WAIT" pr_played "$w" "$wp0" "$aside" "npc:$vkey"; then
 		played=1
 		pass "$label: the $w plays it on the actors that show both" "played $wp0 -> $(pr_get "$w" played): $(pr_played_part "$(dc "$w" 'pairs last')" | cut -c1-180)"
+	elif ! pr_rose "$m" said "$ms0"; then
+		say "$label: the $m said no pair, so the $w had none to play: not judged (said $ms0 -> $(pr_get "$m" said); check 1 above)"
 	else
 		fail "$label: the $w plays it on the actors that show both" "played $wp0 -> $(pr_get "$w" played) heard=$(pr_get "$w" heard) refused=$(pr_get "$w" refused) failed=$(pr_get "$w" failed) late=$(pr_get "$w" late); last: $(dc "$w" 'pairs last' | cut -c1-160)"
 	fi
@@ -242,14 +257,14 @@ pr_leg() {
 	# 4. not replayed: the player's graph's events (its actions), or the NPC's (its actions as an NPC's)
 	if [ "$player" = 1 ]; then
 		mk1=$(pr_killmoves "$m")
-		if [ "$mk1" = "$mk0" ]; then
+		if is_num "$mk0" && [ "$mk1" = "$mk0" ]; then
 			pass "$label: the $m sends none of the kill move's events as actions" "killmove $mk0 -> $mk1, eventsKept=$(pr_get "$m" eventsKept)"
 		else
 			fail "$label: the $m sends none of the kill move's events as actions" "killmove $mk0 -> $mk1: the stand-in plays the halves again"
 		fi
 	else
 		mk1=$(pr_npc_pairacts "$m")
-		if [ "$mk1" = "$mk0" ]; then
+		if is_num "$mk0" && [ "$mk1" = "$mk0" ]; then
 			pass "$label: the $m sends none of the kill move's events as its NPC's actions" "pairActionsSent $mk0 -> $mk1, eventsKept=$(pr_get "$m" eventsKept)"
 		else
 			fail "$label: the $m sends none of the kill move's events as its NPC's actions" "pairActionsSent $mk0 -> $mk1: the copy plays the halves again"
@@ -416,12 +431,12 @@ pairs_cross_way() {
 step_pairs() {
 	local g
 	for g in host vm; do still $g; done
-	pairs_way vm host
-	pairs_way host vm
-	pairs_npc_way vm host
-	pairs_npc_way host vm
-	pairs_cross_way vm host
-	pairs_cross_way host vm
+	leg -p vm host pairs_way vm host
+	leg -p host vm pairs_way host vm
+	leg -p vm host pairs_npc_way vm host
+	leg -p host vm pairs_npc_way host vm
+	leg -p host vm pairs_cross_way vm host
+	leg -p vm host pairs_cross_way host vm
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------

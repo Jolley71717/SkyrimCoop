@@ -3,13 +3,16 @@
 #include "DevLine.h"
 #include "game/Effects.h"
 #include "game/EntryHook.h"
+#include "game/NpcSync.h"
 #include "game/PeaceRules.h"
 #include "game/RemotePlayers.h"
 #include "game/Shots.h"
 #include "game/VtableHook.h"
 #include "net/FormsCommand.h"
 
+#include <cstddef>
 #include <optional>
+#include <unordered_map>
 
 namespace StandInPeace
 {
@@ -35,7 +38,7 @@ namespace StandInPeace
 		SpectatorFn   originalSpectator = nullptr;
 		FleeFn        originalFlee = nullptr;
 
-		// Actor::CanAttackActor (+68C060, ID 37532; CommonLib's Actor::CanAttackActor): whether a_this may attack a_target at
+		// Actor::CanAttackActor (+68C060, ID 37532; SE +5E7500, ID 36532; CommonLib's Actor::CanAttackActor): whether a_this may attack a_target at
 		// all. A creature never asks CheckValidTarget on its way to a fight: what the rig saw (a wolf on the stand-in in 9 of
 		// 15 reads, the target check asked once). Its fight is its combat group's: CombatGroup::AddTarget (+818870, 44704)
 		// puts an actor on the group's target list only if every member may attack it (+818D90, 44708, asks this of each),
@@ -45,8 +48,9 @@ namespace StandInPeace
 		// (+6C93B0 -> +560FC0), a group's merging (+8198E0) and our player's (+854300). A member's joining asks it of each
 		// target (+819430), a hit's reaction asks it of the attacker (+6CCC50), the group's detection of the rest
 		// (+6FDE70). Refused here, a stand-in is on no group's list, so no actor of any kind can pick it, nor be made to by
-		// a console's startcombat. The entry: mov [rsp+8], rbx; push rdi (Skyrim SE 1.7.104).
+		// a console's startcombat. The entry: mov [rsp+8], rbx; push rdi (1.7.104). SE: mov [rsp+18h], rbx; push rdi.
 		constexpr std::array<std::uint8_t, 6> CAN_ATTACK_START{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57 };
+		constexpr std::array<std::uint8_t, 6> CAN_ATTACK_START_SE{ 0x48, 0x89, 0x5C, 0x24, 0x18, 0x57 };
 		using CanAttackFn = bool (*)(RE::Actor*, RE::Actor*);
 		CanAttackFn originalCanAttack = nullptr;
 
@@ -58,6 +62,86 @@ namespace StandInPeace
 		std::atomic<RE::FormID>                      lastAsker{ 0 };
 		std::atomic<RE::FormID>                      lastStandIn{ 0 };
 		std::atomic<std::uint8_t>                    lastAsk{ static_cast<std::uint8_t>(Ask::kCount) };
+
+		// The NPCs this game runs that may fight a friend's stand-in (PeaceRules::Foe), read by the hooks with no lock;
+		// written on the main thread alone (Frame, TurnOn). Their asking whether a stand-in is a target is let through.
+		PeaceRules::IdSet<PeaceRules::MAX_FOES> foes;
+		std::atomic<std::uint64_t>              foeAsksLet{ 0 };
+		std::atomic<bool>                       foeTold{ false };
+		std::size_t                             foesNow = 0;   // at the last sweep
+		std::uint64_t                           turnedOn = 0;  // foes told to fight a friend's stand-in that struck them
+		// A friend's applied hit asked TurnOn (turnAsked=), and why nothing was done: the striker no stand-in here, the NPC
+		// no foe (PeaceRules::Foe), or on the stand-in already (turnNoStandIn=, turnNoFoe=, turnAlready=).
+		std::uint64_t                           turnAsked = 0;
+		std::uint64_t                           turnNoStandIn = 0;
+		std::uint64_t                           turnNoFoe = 0;
+		std::uint64_t                           turnAlready = 0;
+		RE::FormID                              lastTurnedOn = 0;
+
+		// A foe's turn on a friend's stand-in, held (PeaceRules: TURN_PRIORITY): the engine's CombatTargetSelectorFixed, as
+		// its constructor (+862A40, ID 47197; SE ID 45924) lays it out: NiRefObject (vtable 00, refCount 08), its combat
+		// controller 10 (nulled by the controller's teardown, +560370), its target's handle 18, its priority 1C, its flags
+		// 20 (1 on; 2 skipped: its target is off the group's list, +862AD0). Its virtual 5 (+862AD0) is that check, which
+		// the engine's ordered attack (+763170) runs once it is made. Main thread.
+		struct FixedSelector
+		{
+			void*                  vtable;      // 00
+			std::uint32_t          refCount;    // 08
+			std::uint32_t          pad0C;       // 0C
+			RE::CombatController*  controller;  // 10
+			std::uint32_t          target;      // 18 - ActorHandle
+			std::int32_t           priority;    // 1C
+			std::uint32_t          flags;       // 20
+			std::uint32_t          pad24;       // 24
+		};
+		static_assert(offsetof(FixedSelector, controller) == 0x10 && offsetof(FixedSelector, flags) == 0x20 && sizeof(FixedSelector) == 0x28);
+		constexpr std::uint32_t FIXED_SKIPPED = 2;
+		constexpr std::size_t   FIXED_CHECK_INDEX = 5;
+
+		struct Turn
+		{
+			RE::ActorHandle npc;
+			RE::FormID      standIn = 0;
+			FixedSelector*  selector = nullptr;  // one reference ours
+		};
+		std::unordered_map<RE::FormID, Turn> turns;
+		std::uint64_t                        turnsReleased = 0;  // let go: the engine let the stand-in go, the fight ended, the foe gone
+		std::uint64_t                        turnsReplaced = 0;  // on another friend's stand-in now
+		std::uint64_t                        turnsFull = 0;      // MAX_TURNS held: started the fight only
+		std::uint64_t                        turnNoFight = 0;    // no combat controller after StartCombat: started nothing to steer
+
+		void Release(Turn& a_turn)
+		{
+			if (a_turn.selector) {
+				// The last reference: its destructor (+862C30) takes it off the controller it is still on, and frees it.
+				reinterpret_cast<RE::NiRefObject*>(a_turn.selector)->DecRefCount();
+				a_turn.selector = nullptr;
+			}
+		}
+
+		// Whether a held turn still steers its foe: on the foe's controller now, and not skipped.
+		bool Live(const Turn& a_turn, RE::Actor* a_npc)
+		{
+			const auto controller = a_npc ? a_npc->GetActorRuntimeData().combatController : nullptr;
+			return a_turn.selector && controller && a_turn.selector->controller == controller && (a_turn.selector->flags & FIXED_SKIPPED) == 0;
+		}
+
+		// A fixed selector on a_standIn joins a_controller's (CombatTargetSelectorFixed's constructor adds it, +561900).
+		FixedSelector* MakeFixed(RE::CombatController* a_controller, RE::Actor* a_standIn)
+		{
+			using MakeFn = FixedSelector*(FixedSelector*, RE::CombatController*, RE::Actor*, std::int32_t);
+			static REL::Relocation<MakeFn*> make{ REL::RelocationID(45924, 47197) };  // +862A40; SE +7B6810
+			auto* memory = static_cast<FixedSelector*>(RE::malloc(sizeof(FixedSelector)));  // the engine's heap, as +763170's
+			if (!memory) {
+				return nullptr;
+			}
+			auto* selector = make(memory, a_controller, a_standIn, PeaceRules::TURN_PRIORITY);
+			reinterpret_cast<RE::NiRefObject*>(selector)->IncRefCount();
+			using CheckFn = void (*)(FixedSelector*);
+			(*reinterpret_cast<CheckFn* const*>(selector))[FIXED_CHECK_INDEX](selector);
+			return selector;
+		}
+
 
 		// The ghost flag (AfterUpdate): set again after an update had it off, and stand-ins with no process to hold it.
 		std::atomic<std::uint64_t> ghostSet{ 0 };
@@ -92,7 +176,15 @@ namespace StandInPeace
 			}
 			const bool askerIs = IsStandIn(a_asker);
 			const bool otherIs = IsStandIn(a_other);
-			if (!PeaceRules::Refused(askerIs, otherIs, a_friendsDeed)) {
+			const bool askerFoe = otherIs && !askerIs && PeaceRules::FoeMayAsk(a_ask) && a_asker && foes.Contains(a_asker->GetFormID());
+			if (!PeaceRules::Refused(askerIs, otherIs, a_friendsDeed, askerFoe)) {
+				if (askerFoe && otherIs) {
+					foeAsksLet.fetch_add(1, std::memory_order_relaxed);
+					if (!foeTold.exchange(true)) {
+						logs::info("Peace: {:08X}, an enemy this game runs, asked to {} stand-in {:08X}: let through (it may fight the friend here)",
+							a_asker->GetFormID(), PeaceRules::Name(a_ask), a_other->GetFormID());
+					}
+				}
 				return false;
 			}
 			refused[i].fetch_add(1, std::memory_order_relaxed);
@@ -177,6 +269,15 @@ namespace StandInPeace
 			return total;
 		}
 
+		// Whether a_npc, an NPC this game runs, may fight a friend's stand-in now (PeaceRules::Foe). Main thread.
+		// Actor::IsHostileToActor (+68C9D0, ID 37537) asks its combat group, its factions' reaction with its aggression
+		// (+68C170), a crime on the player; Actor::IsGuard reads the guard bit of its bool bits.
+		bool IsFoe(RE::Actor* a_npc)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			return a_npc && player && PeaceRules::Foe(!a_npc->IsDead(), a_npc->IsGuard(), a_npc->IsPlayerTeammate(), a_npc->IsHostileToActor(player));
+		}
+
 		struct Fighter
 		{
 			RE::NiPointer<RE::Actor> actor;
@@ -259,7 +360,8 @@ namespace StandInPeace
 		hooked[static_cast<std::size_t>(Ask::kTalk)] = HookSlot<DialogueFn>(address, INITIATE_DIALOGUE_INDEX, &Dialogue, originalDialogue, "Character dialogue start");
 		hooked[static_cast<std::size_t>(Ask::kWatch)] = HookSlot<SpectatorFn>(address, INITIATE_SPECTATOR_INDEX, &Spectator, originalSpectator, "Character spectator start");
 		hooked[static_cast<std::size_t>(Ask::kFlee)] = HookSlot<FleeFn>(address, INITIATE_FLEE_INDEX, &Flee, originalFlee, "Character flee start");
-		hooked[static_cast<std::size_t>(Ask::kAttack)] = EntryHook::Hook<CanAttackFn>(REL::RelocationID(0, 37532).address(), CAN_ATTACK_START, &CanAttack,
+		hooked[static_cast<std::size_t>(Ask::kAttack)] = EntryHook::Hook<CanAttackFn>(REL::RelocationID(36532, 37532).address(),  // +68C060; SE +5E7500
+			REL::Module::IsSE() ? CAN_ATTACK_START_SE : CAN_ATTACK_START, &CanAttack,
 			originalCanAttack, "Peace", "actor's may-it-attack check", "a creature may still make a friend's stand-in its combat target; the sweep tells it to stop");
 		if (!hooked[static_cast<std::size_t>(Ask::kTarget)]) {
 			logs::warn("Peace: NPCs here may pick a friend's stand-in as a combat target; the sweep tells them to stop");
@@ -277,12 +379,12 @@ namespace StandInPeace
 			noProcess.fetch_add(1, std::memory_order_relaxed);
 			return;
 		}
-		// The game's own SetGhost (+675770, ID 37276), as the console's SetGhost (+35C1E0): Actor::IsGhost (+6756B0, ID 37275), which
+		// The game's own SetGhost (+675770, ID 37276; SE +5D25E0, ID 36287), as the console's SetGhost (+35C1E0): Actor::IsGhost (+6756B0, ID 37275), which
 		// the hit and combat code asks, reads the cached flag only while the reference holds ExtraGhost (0x1F); the flag alone
 		// left IsGhost false on the rig, and a wolf's bite landed. SetGhost adds the extra, sets the flag and marks the change.
 		if (!a_standIn->IsGhost()) {
 			using SetGhostFn = void(RE::Actor*, bool);
-			static REL::Relocation<SetGhostFn*> setGhost{ REL::RelocationID(0, 37276) };
+			static REL::Relocation<SetGhostFn*> setGhost{ REL::RelocationID(36287, 37276) };  // +675770; SE +5D25E0
 			setGhost(a_standIn, true);
 			cached->flags.set(RE::CachedValues::Flags::kActorIsGhost);
 			if (ghostSet.fetch_add(1, std::memory_order_relaxed) == 0 && !ghostTold.exchange(true)) {
@@ -308,6 +410,28 @@ namespace StandInPeace
 		}
 		++sweeps;
 		book.Age(now);
+		// The NPCs we run that may fight a stand-in: before the sweep, which leaves their fights with stand-ins alone.
+		{
+			std::vector<std::uint32_t> ids;
+			for (const auto& [key, actor] : NpcSync::RunActors()) {
+				if (IsFoe(actor.get())) {
+					ids.push_back(actor->GetFormID());
+				}
+			}
+			foes.Assign(ids);
+			foesNow = std::min(ids.size(), PeaceRules::MAX_FOES);
+		}
+		// The turns held: let go once they no longer steer their foe (PeaceRules::KeepTurn).
+		for (auto it = turns.begin(); it != turns.end();) {
+			const auto npc = it->second.npc.get();
+			if (PeaceRules::KeepTurn(npc && npc->Is3DLoaded(), npc && IsFoe(npc.get()), npc && Live(it->second, npc.get()))) {
+				++it;
+				continue;
+			}
+			Release(it->second);
+			it = turns.erase(it);
+			++turnsReleased;
+		}
 		std::vector<RE::NiPointer<RE::Actor>> standInsInCombat;
 		const auto                            fighters = FightersOfStandIns(&standInsInCombat);
 		targeting = fighters.size();
@@ -335,6 +459,9 @@ namespace StandInPeace
 			}
 		}
 		for (const auto& fighter : fighters) {
+			if (foes.Contains(fighter.actor->GetFormID())) {
+				continue;  // an enemy we run, fighting the friend here: its fight (PeaceRules::Foe)
+			}
 			switch (book.Seen(fighter.actor->GetFormID(), now)) {
 			case PeaceRules::Calm::kStop:
 				fighter.actor->StopCombat();
@@ -357,8 +484,72 @@ namespace StandInPeace
 		}
 	}
 
+	bool TurnOn(RE::Actor* a_npc, RE::Actor* a_standIn)
+	{
+		++turnAsked;
+		if (!a_npc || !a_standIn || !IsStandIn(a_standIn)) {
+			++turnNoStandIn;
+			return false;
+		}
+		if (!IsFoe(a_npc)) {
+			++turnNoFoe;
+			return false;
+		}
+		foes.Add(a_npc->GetFormID());
+		const auto id = a_npc->GetFormID();
+		const auto standIn = a_standIn->GetFormID();
+		// Actor::StartCombat (+6C93B0, ID 38561): with a fight going it adds the target to its combat group (+560FC0, then
+		// CombatGroup::AddTarget +818870, which asks CanAttackActor of each member: a foe's asking is let through); with
+		// none it starts one on it. It refuses a dead or player asker; a ghost target it does not check (Actor::IsGhost
+		// +6756B0 is asked by the hit code, +6CBEE0 and +6CD2F0, not the target selection). On the group's list, the fixed
+		// selector made below makes it the target (PeaceRules, TURN_PRIORITY): the standard pick (+8622E0) alone kept the
+		// player it was fighting.
+		a_npc->StartCombat(a_standIn);
+		auto       it = turns.find(id);
+		const bool held = it != turns.end();
+		switch (PeaceRules::TurnOf(held, held && Live(it->second, a_npc), held && it->second.standIn == standIn, turns.size())) {
+		case PeaceRules::Turn::kAlready:
+			++turnAlready;
+			return false;  // fighting the friend already
+		case PeaceRules::Turn::kFull:
+			++turnsFull;
+			return true;
+		case PeaceRules::Turn::kReplace:
+			Release(it->second);
+			turns.erase(it);
+			++turnsReplaced;
+			break;
+		case PeaceRules::Turn::kNew:
+			break;
+		}
+		const auto controller = a_npc->GetActorRuntimeData().combatController;
+		if (!controller) {
+			++turnNoFight;
+			return false;
+		}
+		const auto selector = MakeFixed(controller, a_standIn);
+		if (!selector) {
+			++turnNoFight;
+			return false;
+		}
+		turns[id] = Turn{ .npc = a_npc->GetHandle(), .standIn = standIn, .selector = selector };
+		++turnedOn;
+		lastTurnedOn = id;
+		if (turnedOn == 1 || turnedOn % 50 == 0) {
+			logs::info("Peace: {:08X} turns on stand-in {:08X}, who struck it ({} so far; its fixed selector {})", lastTurnedOn, standIn, turnedOn,
+				selector->flags & FIXED_SKIPPED ? "skipped: the stand-in is not on its group's list" : "steers it");
+		}
+		return true;
+	}
+
 	void Clear()
 	{
+		for (auto& [id, turn] : turns) {
+			Release(turn);
+		}
+		turns.clear();
+		foes.Assign({});
+		foesNow = 0;
 		book.Clear();
 		targeting = 0;
 		standInsFighting = 0;
@@ -404,8 +595,12 @@ namespace StandInPeace
 		if (!words.empty() && words[0] == "find") {
 			const auto base = words.size() > 1 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
 			const auto radius = words.size() > 2 ? DevLine::Number(words[2]) : std::optional<std::uint64_t>{ 2000 };
-			if (!base || !radius || words.size() > 3) {
-				return "usage: peace find <base hex> [radius]";
+			// a fourth word: "all" lists the ids of every one (the rig tells the one its placeatme made by those new since),
+			// or an id reads that one alone (a wolf an earlier leg left is not it: the rig judged the wrong wolf so)
+			const bool all = words.size() > 3 && words[3] == "all";
+			const auto only = words.size() > 3 && !all ? FormsCommand::ParseHex(words[3]) : std::nullopt;
+			if (!base || !radius || words.size() > 4 || (words.size() > 3 && !all && !only)) {
+				return "usage: peace find <base hex> [radius] [all | <id hex>]";
 			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto lists = RE::ProcessLists::GetSingleton();
@@ -418,6 +613,7 @@ namespace StandInPeace
 			RE::NiPointer<RE::Actor> best;
 			float                    bestDistance = static_cast<float>(*radius);
 			bool                     bestDead = true;
+			std::string              ids;
 			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
 				for (const auto& handle : *handles) {
 					const auto actor = handle.get();
@@ -425,8 +621,11 @@ namespace StandInPeace
 						continue;
 					}
 					const auto actorBase = actor->GetActorBase();
-					if (!actorBase || actorBase->GetFormID() != *base) {
+					if (!actorBase || actorBase->GetFormID() != *base || (only && actor->GetFormID() != *only)) {
 						continue;
+					}
+					if (all && actor->GetPosition().GetDistance(from) <= static_cast<float>(*radius)) {
+						ids += std::format("{}{:08X}", ids.empty() ? "" : ",", actor->GetFormID());
 					}
 					const auto distance = actor->GetPosition().GetDistance(from);
 					const bool dead = actor->IsDead();
@@ -440,6 +639,9 @@ namespace StandInPeace
 					}
 				}
 			}
+			if (all) {
+				return std::format("actors base={:08X} ids={}", *base, ids.empty() ? "-" : ids);
+			}
 			if (!best) {
 				return std::format("actor none (no {:08X} within {})", *base, *radius);
 			}
@@ -448,7 +650,7 @@ namespace StandInPeace
 				best->IsDead() ? 1 : 0, best->IsInCombat() ? 1 : 0, target ? target->GetFormID() : 0u, target && IsStandIn(target.get()) ? 1 : 0);
 		}
 		if (!a_args.empty()) {
-			return "usage: peace [targeting | find <base hex> [radius] | line <stand-in hex> [beyond] [width]]";
+			return "usage: peace [targeting | find <base hex> [radius] [all | <id hex>] | line <stand-in hex> [beyond] [width]]";
 		}
 		std::string hooks;
 		std::string asks;
@@ -459,8 +661,10 @@ namespace StandInPeace
 		}
 		const auto last = lastAsk.load(std::memory_order_relaxed);
 		return std::format("peace hooks={}{} sweeps={} calmed={} givenUp={} targeting={} standInsFighting={} standInsStopped={} lastStandInStopped={:08X} book={} bookGivenUp={} "
+						   "foes={} foeAsksLet={} turnedOn={} lastTurnedOn={:08X} turnAsked={} turnNoStandIn={} turnNoFoe={} turnAlready={} turnsHeld={} turnsReplaced={} turnsReleased={} turnsFull={} turnNoFight={} "
 						   "lastAsker={:08X} lastAsk={} lastStandIn={:08X} lastCalmed={:08X} lastCalmedFrom={:08X} ghostSet={} noProcess={} bounty={}{}",
-			hooks, asks, sweeps, calmed, givenUp, targeting, standInsFighting, standInsStopped, lastStandInStopped, book.Size(), book.GivenUp(),
+			hooks, asks, sweeps, calmed, givenUp, targeting, standInsFighting, standInsStopped, lastStandInStopped, book.Size(), book.GivenUp(), foesNow,
+			foeAsksLet.load(std::memory_order_relaxed), turnedOn, lastTurnedOn, turnAsked, turnNoStandIn, turnNoFoe, turnAlready, turns.size(), turnsReplaced, turnsReleased, turnsFull, turnNoFight,
 			lastAsker.load(std::memory_order_relaxed),
 			last < ASKS ? PeaceRules::Name(static_cast<Ask>(last)) : std::string_view{ "none" }, lastStandIn.load(std::memory_order_relaxed), lastCalmed, lastCalmedFrom,
 			ghostSet.load(std::memory_order_relaxed), noProcess.load(std::memory_order_relaxed), Bounty(), RemotePlayers::Peace());

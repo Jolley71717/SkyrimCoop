@@ -552,7 +552,7 @@ TEST("sit seat: the engine's update assists it in; seated by whichever try took;
 	CHECK(!seat.Assist());
 	CHECK(seat.SeatedBy() == Act::kConsole);
 	CHECK(seat.Seats() == 1u);
-	CHECK(seat.Rounds() == 0);
+	CHECK(seat.Rounds() == 1);  // a seat counts as a round: the rounds start over only when its runner's sit changes
 
 	// Its friend got up: the engine's own getting up, assisted, then out at once if it is not up in time.
 	facts.wanted = false;
@@ -579,7 +579,7 @@ TEST("sit seat: the engine's update assists it in; seated by whichever try took;
 	CHECK(already.Step({ .wanted = false, .ready = true, .state = State::kIsSleeping, .inWanted = true }, t + 1s) == Act::kStand);
 }
 
-TEST("sit seat: one stalled getting in is taken out and the rounds go on; one in other furniture gets up first; one getting up already is assisted")
+TEST("sit seat: one stalled getting in is taken out and its round ends; one in other furniture gets up first; one getting up already is assisted")
 {
 	const auto t = Steady::now();
 	{
@@ -594,9 +594,11 @@ TEST("sit seat: one stalled getting in is taken out and the rounds go on; one in
 		CHECK(seat.Step(facts, t + 1s + SitRules::ENTRY_MAX) == Act::kQuick);
 		CHECK(seat.Stalls() == 1u);
 		CHECK(!seat.Assist());
+		CHECK(seat.Rounds() == 1);  // the stall ended its round
 		facts.inWanted = false;
 		facts.state = State::kNormal;
-		CHECK(seat.Step(facts, t + 7500ms) == Act::kConsole);  // the round goes on
+		CHECK(seat.Step(facts, t + 7500ms) == Act::kNone);  // the next round after ROUND_GAP
+		CHECK(seat.Step(facts, t + 1s + SitRules::ENTRY_MAX + SitRules::ROUND_GAP) == Act::kActivate);
 	}
 	{
 		SitRules::Seat seat;
@@ -621,6 +623,39 @@ TEST("sit seat: one stalled getting in is taken out and the rounds go on; one in
 		CHECK(seat.Step({ .wanted = true, .ready = true, .state = State::kWantToStand, .inWanted = true }, t) == Act::kNone);
 		CHECK(seat.Step({ .wanted = true, .ready = true }, t + 1s) == Act::kActivate);
 	}
+}
+
+TEST("sit seat: a copy that stalls getting in every round is let go of after MAX_ROUNDS and left alone, never taken out and put back without end")
+{
+	const auto t = Steady::now();
+	// The rig's: copies at state 2 (waiting for the sit animation) that never got to 3, taken out at once every 7 s for
+	// minutes. Here the quick stop does not get it out either: it stays at state 2 in the wanted seat.
+	SitRules::Seat      seat;
+	SitRules::SeatFacts facts{ .wanted = true, .ready = true };
+	auto                at = t;
+	int                 activates = 0, quicks = 0, frees = 0;
+	for (int tick = 0; tick < 4000; ++tick, at += 50ms) {  // 200 s
+		const auto act = seat.Step(facts, at);
+		activates += act == Act::kActivate ? 1 : 0;
+		quicks += act == Act::kQuick ? 1 : 0;
+		frees += act == Act::kFree ? 1 : 0;
+		if (act == Act::kActivate) {
+			facts.inWanted = true;
+			facts.state = State::kWaitingForSitAnim;
+		}
+	}
+	CHECK(activates == 1);  // its stalls end the rounds: not activated again while it stays stalled
+	CHECK(quicks == SitRules::MAX_ROUNDS - 1);
+	CHECK(frees == 1);
+	CHECK(seat.Stalls() == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+	CHECK(seat.GivenUp());
+	CHECK(seat.Freed());
+	CHECK(!seat.Assist());
+	CHECK(!SitRules::Held(false, false, facts.state, true, seat.Freed()));  // placed by its runner's states
+	// Its runner's sit ends, and a new one starts: tried again.
+	CHECK(seat.Step({ .wanted = false }, at) == Act::kNone);
+	CHECK(!seat.Freed());
+	CHECK(seat.Step({ .wanted = true, .ready = true }, at + 50ms) == Act::kActivate);
 }
 
 TEST("sit seat: a copy the quick stop does not get out is let go of after QUICK_MAX tries, never held at a seat its runner left")
@@ -651,10 +686,15 @@ TEST("sit seat: a copy the quick stop does not get out is let go of after QUICK_
 		CHECK(seat.Step(facts, at + i * 1s) == Act::kNone);
 	}
 	CHECK(seat.Quicks() == static_cast<std::uint32_t>(SitRules::QUICK_MAX));
-	// Out at last (its update did it): tried afresh the next time.
+	// Out at last (its update did it). While its runner still stands it stays let go of, its own AI sitting it again or
+	// not: never stood and quick-stopped again (finding F9 of the TLA+ specs).
 	CHECK(seat.Step(SitRules::SeatFacts{}, at + 30s) == Act::kNone);
+	CHECK(seat.Freed());
+	CHECK(seat.Step({ .wanted = false, .state = State::kIsSitting, .inOther = true }, at + 31s) == Act::kNone);
+	// Its runner sits: tried afresh.
+	CHECK(seat.Step({ .wanted = true, .ready = true }, at + 40s) == Act::kActivate);
 	CHECK(!seat.Freed());
-	CHECK(seat.Step({ .wanted = false, .state = State::kIsSitting, .inOther = true }, at + 31s) == Act::kStand);
+	CHECK(seat.Step({ .wanted = false, .state = State::kIsSitting, .inOther = true }, at + 41s) == Act::kStand);
 }
 
 TEST("sit seat: one that gets out on the first quick stop is never let go of")
@@ -734,6 +774,51 @@ TEST("sit seat: one put in other furniture by each round's activate is let go of
 	CHECK(seat.Frees() == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
 }
 
+TEST("sit seat: one its own AI gets up from the seat each time is put back MAX_ROUNDS times at most, its runner still in it (TLA+ SeatLoop F8)")
+{
+	// The engine as the spec's Eject has it: an activate gets it in, it sits, and its own AI gets it up again.
+	auto           at = Steady::now();
+	SitRules::Seat seat;
+	std::uint32_t  activates = 0;
+	int            phase = 0;  // 0 up, 1 getting in, 2 in it, 3 getting up by itself
+	for (int i = 0; i < 800; ++i) {
+		SitRules::SeatFacts facts{ .wanted = true, .ready = true };
+		facts.state = phase == 1 ? State::kWantToSit : phase == 2 ? State::kIsSitting : phase == 3 ? State::kWantToStand : State::kNormal;
+		facts.inWanted = phase != 0;
+		const auto act = seat.Step(facts, at);
+		activates += act == Act::kActivate || act == Act::kConsole ? 1 : 0;
+		phase = phase == 0 ? (act == Act::kActivate || act == Act::kConsole ? 1 : 0) : (phase + 1) % 4;
+		at += 250ms;
+	}
+	CHECK(activates == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+	CHECK(seat.Seats() == static_cast<std::uint32_t>(SitRules::MAX_ROUNDS));
+	CHECK(seat.GivenUp());
+	// Its runner's sit changes (Furniture makes a new Seat for another furniture; getting up is none wanted): afresh.
+	CHECK(seat.Step({}, at) == Act::kNone);
+	CHECK(!seat.GivenUp());
+	CHECK(seat.Rounds() == 0);
+	CHECK(seat.Step({ .wanted = true, .ready = true }, at + 1s) == Act::kActivate);
+}
+
+TEST("sit seat: one its own AI sits in other furniture again and again while its runner stands is let go of once, never stood up without end (TLA+ SeatLoop F9)")
+{
+	auto           at = Steady::now();
+	SitRules::Seat seat;
+	std::uint32_t  acts = 0;
+	bool           sat = true;  // its AI sat it in a bench of its own
+	for (int i = 0; i < 800; ++i) {
+		const SitRules::SeatFacts facts = sat ? SitRules::SeatFacts{ .state = State::kIsSitting, .inOther = true } : SitRules::SeatFacts{};
+		const auto act = seat.Step(facts, at);
+		acts += act != Act::kNone ? 1 : 0;
+		// Each way out gets it out, and its AI sits it again the next tick.
+		sat = !(act == Act::kStand || act == Act::kQuick || act == Act::kFree);
+		at += 250ms;
+	}
+	CHECK(acts <= static_cast<std::uint32_t>(1 + SitRules::QUICK_MAX + 1));
+	CHECK(seat.Freed());
+	CHECK(seat.Frees() == 1u);
+}
+
 TEST("sit acts: each try has a name for the developer channel")
 {
 	for (const auto act : { Act::kNone, Act::kActivate, Act::kConsole, Act::kStand, Act::kQuick, Act::kFree }) {
@@ -747,13 +832,13 @@ TEST("sit marks: an actor that goes or changes is let go of, and a sit with no a
 	SitRules::Marks marks;
 	// Getting in: held and assisted.
 	auto changes = marks.Set(0xFF000801, true, true);
-	CHECK(changes.size() == 1u);
+	REQUIRE(changes.size() == 1u);
 	CHECK((changes[0] == Change{ .id = 0xFF000801, .held = true, .assisted = true }));
 	CHECK(marks.Holding());
 	CHECK(marks.Assisting());
 	// Its runner left: no actor shows it here. The old one is let go of (and a stand waiting for it), none is held.
 	changes = marks.Set(0, false, false);
-	CHECK(changes.size() == 1u);
+	REQUIRE(changes.size() == 1u);
 	CHECK((changes[0] == Change{ .id = 0xFF000801, .dropped = true }));
 	CHECK(marks.Id() == 0u);
 	CHECK(!marks.Holding());
@@ -767,12 +852,12 @@ TEST("sit marks: an actor that goes or changes is let go of, and a sit with no a
 	SitRules::Marks other;
 	(void)other.Set(0xFF000900, true, false);
 	changes = other.Set(0xFF000901, true, false);
-	CHECK(changes.size() == 2u);
+	REQUIRE(changes.size() == 2u);
 	CHECK((changes[0] == Change{ .id = 0xFF000900, .dropped = true }));
 	CHECK((changes[1] == Change{ .id = 0xFF000901, .held = true }));
 	// The same actor, up: unmarked, not dropped (it is still this sit's).
 	changes = other.Set(0xFF000901, false, false);
-	CHECK(changes.size() == 1u);
+	REQUIRE(changes.size() == 1u);
 	CHECK((changes[0] == Change{ .id = 0xFF000901 }));
 	// Forgotten (the end, or the NPC is ours now): let go of, once.
 	const auto dropped = other.Drop();

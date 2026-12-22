@@ -30,6 +30,9 @@ away_leg() {
 	local w=$1 cell back0 back
 	back0=$(away_back "$w")
 	if ! is_num "$back0"; then fail "$w: the count of old stand-ins that came back is read" "$(dc "$w" standins | cut -c1-200)"; return; fi
+	# there first: "none far away" says nothing of a friend who was never placed
+	if wait_until 20 placed "$w"; then pass "$w: before it goes, its friend's stand-in is there" "$(dc "$w" standins | grep -o 'standin=[^ ]*' | head -1)"
+	else fail "$w: before it goes, its friend's stand-in is there" "$(dc "$w" standins | cut -c1-200)"; return; fi
 	for cell in $AWAY_CELLS; do away_coc "$w" "$cell" || { away_coc "$w" "$SMOKE_CELL"; return; }; done
 	wait_until 20 _away_none "$w"
 	expect_eq "$w: far away, its friend has no stand-in here" "$(field standins "$(dc "$w" standins)")" 0
@@ -38,6 +41,7 @@ away_leg() {
 	if wait_until 60 placed "$w"; then pass "$w: back, its friend's stand-in is placed again" "$(dc "$w" standins | grep -o 'standin=[^ ]*' | head -1)"
 	else fail "$w: back, its friend's stand-in is placed again" "$(dc "$w" standins | cut -c1-200)"; fi
 	expect_no_strays "$w: back, its friend stands there once (no stray stand-ins)" "$w"
+	mirror_inline mirror_players "away: $w back from a cell change"
 	back=$(away_back "$w")
 	if is_num "$back" && [ "$back" -gt "$back0" ]; then pass "$w: the old stand-in came back with its cell and was sent out" "back=$back0->$back"
 	else warn "$w: the old stand-in came back with its cell and was sent out" "back=$back0->$back: the game brought none back, so this run shows nothing about it"; fi
@@ -69,9 +73,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	}
 	leg() { MODE=$1; echo "$SMOKE_CELL" >"$d/cell"; rm -f "$d/went"; away_leg host; }
 	n() { grep -c "^$1" <<<"$o"; }
-	o=$(leg fixed); t "away: sent out as it comes back: all pass" "$(n PASS) $(n FAIL) $(n WARN)" "5 0 0"
+	o=$(leg fixed); t "away: sent out as it comes back: all pass" "$(n PASS) $(n FAIL) $(n WARN)" "6 0 0"
 	o=$(leg double); t "away: the old one left standing fails" "$(n FAIL)" 1
-	o=$(leg none); t "away: none brought back is a warning, no pass" "$(n PASS) $(n FAIL) $(n WARN)" "4 0 1"
+	o=$(leg none); t "away: none brought back is a warning, no pass" "$(n PASS) $(n FAIL) $(n WARN)" "5 0 1"
+	o=$(placed() { false; }; leg fixed); t "away: a friend never placed fails, and its absence far away is no pass" "$(n PASS) $(n FAIL)" "0 1"
 	o=$(AWAY_CELLS=nowhere leg fixed); t "away: a coc refused is the rig's" "$(n RIG) $(n FAIL) $(cat "$d/cell")" "1 0 $SMOKE_CELL"
 	rm -rf "$d"; exit $bad
 fi

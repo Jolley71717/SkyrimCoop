@@ -93,13 +93,15 @@ sg_played_up() { sg_more "$3" "$(sg_played "$1" "$2")"; }
 sg_theirs() { dc "$1" reactions | sed -n 's/.*| theirs: //p' | cut -c1-160; }
 sg_id() { field player "$(dc "$1" 'session status')"; }
 
-# sg_pick <runner> <other> <label>: a person the runner runs that the other shows as a copy (COMBAT_R the runner's,
-# COMBAT_W the other's); false (a set-up missing said) when none
+# sg_pick <runner> <other> <label> [<walker>]: a person the runner runs that the other shows as a copy (COMBAT_R the
+# runner's, COMBAT_W the other's), the nearest to the player that walks up to it (the walker, the runner when not
+# given); false (a set-up missing said) when none. Ranked from the runner's player, the vm's legs on the host's NPCs
+# took one 13120 u from the vm's player (gate030n), and its walk stuck 12461 u short.
 sg_pick() {
-	local rid foes
-	rid=$(sg_id "$1")
+	local rid foes at
+	rid=$(sg_id "$1"); at=$(pos_of "${4:-$1}")
 	local rows; rows=$(npc_rows "$(dc "$1" 'npcs list')")
-	foes=$(dm_rank "$rows" "$(combat_foes "$rows" "$(npc_rows "$(dc "$2" 'npcs list')")" "$rid" "$(pos_of "$1")" human)" "$(pos_of "$1")")
+	foes=$(dm_rank "$rows" "$(combat_foes "$rows" "$(npc_rows "$(dc "$2" 'npcs list')")" "$rid" "$at" human)" "$at")
 	if ! combat_pick "$1" "$foes" "$3"; then
 		rig_setup state "$3: a person the $1 runs, neither essential nor protected, that the $2 shows" "none near: $(dc "$1" npcs | cut -c1-120)"
 		return 1
@@ -151,7 +153,9 @@ sg_bring() {
 	local runner=$1 rl=$2 m=$3 id=$4 label=$5 reach=${6:-$DAMAGE_REACH}
 	dc "$runner" "console $rl.startcombat player" >/dev/null
 	wait_until "$DAMAGE_COME" _dm_within "$runner" "$rl" "$DAMAGE_FIGHT_NEAR" || dm_near "$runner" "$rl" "$((DAMAGE_FIGHT_NEAR / 2))"
-	dm_near "$m" "$id" "$reach"
+	# a walk that sticks side-steps round it and walks up again (dm_walk): the 9e4870e gate's VM player stuck at one spot,
+	# (19701,-45737), for two legs in a row (closest 616 and 6460 u), and the host's at (23595,-42684)
+	dm_walk "$m" "$id" "$reach" _dm_at "$m" "$id"
 	if ! _dm_within "$m" "$id" $((reach + STAGGER_NEAR_SLACK)); then
 		rig_setup walk "$label: the $m's player within $reach u of $id (set-up)" "$(_combat_reach "$m" "$id") u off; walk: $(cut -c1-140 <<<"${DM_WALK:-none}")"
 		return 1
@@ -176,7 +180,7 @@ sg_putback() {
 stagger_copy_way() {
 	local m=$1 w=$2 label="stagger (the $1 staggers its copy of the $2's NPC)" rl cl s0 j0 n0 e0 p0 j1
 	section "stagger: the $m's player staggers its copy of a person the $w runs"
-	sg_pick "$w" "$m" "$label" || return 0
+	sg_pick "$w" "$m" "$label" "$m" || return 0
 	rl=$COMBAT_R; cl=$COMBAT_W
 	shield_on "$m" >/dev/null; shield_on "$w" >/dev/null
 	if ! sg_arm "$m" "$label"; then sg_putback "$w" "$m" "$rl" "$cl" "$m"; return 0; fi
@@ -310,7 +314,7 @@ sg_landed() {
 # stagger_block_way <mover> <watcher>: B, a person the mover runs set on the mover's player, swinging at it on demand
 # (the console's SendAnimEvent) while it holds its shield up; the blocked hit's reaction plays in the watcher's game
 stagger_block_way() {
-	local m=$1 w=$2 label="stagger (the $1 blocks)" rl cl n0 p0 h0 i r swung=0
+	local m=$1 w=$2 label="stagger (the $1 blocks)" rl cl n0 p0 h0 i r swung=0 unready=0
 	section "stagger: the $m's player blocks a person its game runs: the $w plays the blocked hit"
 	sg_pick "$m" "$w" "$label" || return 0
 	rl=$COMBAT_R; cl=$COMBAT_W
@@ -328,7 +332,16 @@ stagger_block_way() {
 	fi
 	n0=$(sg_get "$m" notCopies); p0=$(sg_get "$w" playedHere); h0=$(act_own_field "$m" heard); SG_GOT=""
 	for ((i = 1; i <= STAGGER_BLOCK_TRIES; i++)); do
-		sg_swing_ready "$m" "$rl" || { dm_near "$m" "$rl"; wait_until "$STAGGER_SWING_WAIT" sg_swing_ready "$m" "$rl"; }
+		# A swing is sent only with the person ready (armed, fighting our player, within reach): one sent from thousands
+		# of units off (a walk-up that stuck, the set-up's) can land on no block, and is no finding.
+		if ! sg_swing_ready "$m" "$rl"; then
+			dm_near "$m" "$rl"
+			if ! wait_until "$STAGGER_SWING_WAIT" sg_swing_ready "$m" "$rl"; then
+				say "$label: set-up: $rl not ready to swing (swing $i of $STAGGER_BLOCK_TRIES; $SG_READY): not sent"
+				unready=$((unready + 1))
+				continue
+			fi
+		fi
 		act_press "$m" "trigger l 1 $STAGGER_BLOCK_MS"
 		sleep 1
 		r=$(dc "$m" "console $rl.SendAnimEvent $STAGGER_SWING_EVENT")
@@ -347,7 +360,9 @@ stagger_block_way() {
 		else
 			fail "$label: B1 the $w plays the blocked hit's reaction" "$SG_GOT; the $w's playedHere $p0 -> $(sg_get "$w" playedHere) in $STAGGER_WAIT s"
 		fi
-	elif [ "$swung" -gt 0 ]; then
+	elif [ "$swung" -eq 0 ]; then
+		[ "$unready" -gt 0 ] && rig_setup state "$label: $rl ready to swing at the $m's player for each swing (set-up)" "none of $STAGGER_BLOCK_TRIES sent: $SG_READY (within $STAGGER_SWING_REACH u wanted)"
+	else
 		fail "$label: a forced swing lands on the $m's block" "$swung swing(s) sent with it ready ($SG_READY): no block hit nor recoil (notCopies $n0 -> $(sg_get "$m" notCopies), heard $h0 -> $(act_own_field "$m" heard), last=$(act_own_field "$m" last)); its health $(act_own_field "$m" hp)"
 	fi
 	dc "$m" "console $rl.removeitem $STAGGER_SWORD 1" >/dev/null
@@ -356,10 +371,10 @@ stagger_block_way() {
 
 # stagger_ways <mover> <watcher>: every leg one way
 stagger_ways() {
-	stagger_copy_way "$1" "$2"
-	stagger_run_way "$1" "$2"
-	stagger_player_way "$1" "$2"
-	stagger_block_way "$1" "$2"
+	leg -p "$2" "$1" stagger_copy_way "$1" "$2"
+	leg -p "$1" "$2" stagger_run_way "$1" "$2"
+	leg -p "$1" "$2" stagger_player_way "$1" "$2"
+	leg -p "$1" "$2" stagger_block_way "$1" "$2"
 }
 
 step_stagger() {
@@ -454,6 +469,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					else echo 'npcs=2 | 0001A67C local=0001A67C owner=2 role=run kind=human at=(100,200,0) dead=0 child=0 | 0001B111 local=0001B111 owner=1 role=copy kind=human at=(151,200,0) dead=0 child=0 runner=1 mode=mirror'; fi ;;
 				"npcs 0001"*) fs_one "$g" "$2" ;;
 				npcs) echo "npcs run=1 copies=1" ;;
+				standins) echo "standins n=1 | player $([ "$g" = host ] && echo 2 || echo 1) standin=FF000801 placed=1 dressed=1 at=(100,200,0) heading=1.500 target=(100,200,0) speed=0" ;;
 				reactions) echo "active=1 ours: sent=$(fs_get "$g.sent") byKind=$( [ "$(fs_get "$g.sent")" = 0 ] && echo none || echo "stagger:$(fs_get "$g.sent")") judgedOurs=$(fs_get "$g.judged") notOurs=0 notCopies=$(fs_get "$g.notCopies") heardDropped=0 dropped=0 waiting=0 touching=1 playedHere=$(fs_get "$g.playedHere") echoesSkipped=$(fs_get "$g.echoes") | theirs: in=$(fs_get "$g.played") played=$( [ "$(fs_get "$g.played")" = 0 ] && echo none || echo "stagger:$(fs_get "$g.played")") refused=0 tooSoon=0 notReactions=0 notRun=0 notHere=0 busy=0" ;;
 				actions) echo "actions hooked=1 recording=1 heard=$(fs_get "$g.heard") byKind=none sent=0 dropped=0 waiting=0 notOurs=0 last=$(fs_get "$g.last") seen=none staminaSpent=0.0 magickaSpent=0.0 right=$(fs_get "$g.right") left=$(fs_get "$g.left") ammo=00000000 voice=00000000 unnamed=0 bound=0 hp=100.0/100.0 | magicHooks character=1 player=1 | player 1 standin=FF000801 played=0 byKind=none refused=0 refusedKinds=none drawn=0" ;;
 				"actions equip right "*) fs_set "$g.right" "$4"; echo equipped ;;

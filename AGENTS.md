@@ -8,9 +8,11 @@ and ask.
 
 ### Where the project is
 
-- SkyrimCoop is at its start (docs/PLAN.md, phase 0). The plugin has not been run in a game. Never write, in a commit,
-  a pull request, a doc or a report, that something works in the game unless it was seen there; "unit tests only" and
-  "not tested in a game" are the honest answers today.
+- SkyrimCoop runs in two games on the rig, and releases have shipped (docs/PLAN.md says which phase it is in). Many
+  features are still written but not yet seen in a game: docs/DESIGN.md marks each one "not tested in a game yet"
+  until its rig step passes. Never write, in a commit, a pull request, a doc or a report, that something works in the
+  game unless it was seen there; "unit tests only" and "not tested in a game" are the honest answers when they are
+  true.
 - It is the sister project of [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer), by the same maintainer,
   under the same license. Its code may be carried over (docs/PORTING.md says what has been and what has not).
 
@@ -20,7 +22,9 @@ and ask.
   and tested may be merged without asking the maintainer: keep things moving. Releases still follow the rc-and-soak
   rule below.
 - Every PR gets a code review at its current head before it merges: a PR comment starting "Code review at <sha>" and
-  the `reviewed` label. New commits remove the label (`.github/workflows/review-label.yml`); review again.
+  the `reviewed` label. New commits remove the label (`.github/workflows/review-label.yml`); review again. What the
+  review must say is under "Review" below. A PR folded into another branch (a release branch) gets its own review
+  before the fold.
 - Every outside PR, and every `needs-vetting` PR, merges only with `vetted` at its head and a "Vetted at `<that head>`"
   comment from the label workflow (CONTRIBUTING.md, "Binaries and new dependencies"). Only the "Trusted: report" job's
   summary of a vet counts; the untrusted jobs' summaries can say anything. An outside PR's code is never built or run
@@ -31,6 +35,8 @@ and ask.
 - Every edit, build and merge happens in its own git worktree, not in the main checkout. A fresh worktree needs
   `git submodule update --init` before it builds (not `--recursive`: the library's own submodule is only for Skyrim
   VR, which this project does not build for).
+- Every text file is LF, on Windows too (CONTRIBUTING.md, "Line endings"). From Windows PowerShell, write files with
+  `` `n `` and `-NoNewline`: its `Set-Content` and `Out-File` end lines with CRLF.
 - Whoever makes a git worktree removes it once its branch is merged (`git worktree remove <path>`, then
   `git branch -d <branch>`). Each holds a build of a few GB. Never remove one with uncommitted changes, untracked
   source files or unmerged commits: report it instead.
@@ -40,9 +46,8 @@ and ask.
 ### Releases (docs/RELEASING.md)
 
 - A GitHub pre-release `vX.Y.Z-rcN` first, then the gate and the soak docs/RELEASING.md sets for that rc's zip (the
-  zip's DLL, not a rebuild), then `tools/promote.ps1 -Rc vX.Y.Z-rcN`. Never publish a release whose rc hasn't soaked.
-  Until the rig can run two games of Skyrim there is no soak, so there are no releases: only pre-releases, marked as
-  untested in a game.
+  zip's DLL, not a rebuild), then `tools/promote.ps1 -Rc vX.Y.Z-rcN`. Never publish a release whose rc hasn't passed
+  what docs/RELEASING.md sets for it (the gate, and the soak for a minor or major version).
 - Release notes go to the maintainer before anything is published. Notes are for players: no issue-tracker ids or
   internal tooling.
 - Nexus uploads only through `gh workflow run nexus-upload.yml -f tag=vX.Y.Z`, never by hand, and only when the
@@ -73,10 +78,25 @@ and ask.
 - Never permanently delete the maintainer's own files outside the repo, and never change system or security settings.
 - Never change the repository's visibility or its settings.
 
-### The test rig (when the rig exists)
+### Checks that can fail
 
-Skyrim is not installed on the rig yet; docs/GETTING-STARTED.md says how the rig the sister project uses (a host PC
-and a virtual machine, each with its own Steam account that owns the game) is meant to be reused. From the day it is:
+- Before every push of C++: `tools/check-compile.ps1`. It compiles the changed files alone, in seconds, no build.
+- No scripted edit of code (sed, a replace over files) is committed without reading the diff it made.
+- A new check, in a unit test, a lane, a rig step or a script, is shown failing before it counts: on the code before the
+  fix, or on a fault put in for it. The commit says which. A check nobody has seen fail is "not proven" in the report.
+- "Nothing bad" needs a proof first: that the thing happened, in the same step, by a check that passed. Nothing read is
+  a FAIL, never "none". The lane runner refuses such a check, the rig's `expect_zero`, `expect_none_of` and
+  `expect_log_none` fail it, a unit test that reaches no CHECK fails, and `tools/lint-checks.sh` looks for the rest
+  (docs/FASTLANE.md, tools/rig/README.md).
+- A test or script copied from the sister project is tested here, with its own failing case, not trusted for having
+  worked there.
+- A fault found by a lane, the rig or the soak means a unit test or a model rule was missing: the fix brings the one that
+  would have caught it (docs/RELEASING.md, The gate).
+
+### The test rig
+
+The rig is the sister project's: a host PC and a virtual machine, each with its own Steam account that owns the game
+(docs/GETTING-STARTED.md). The scripts are `tools/rig/`.
 
 - One user at a time: take and free the rig's lock. The same machines run the sister project's tests, and the two
   projects never use the rig at once. Back up the ini and session files first and restore them byte for byte after;
@@ -98,11 +118,84 @@ and a virtual machine, each with its own Steam account that owns the game) is me
 
 ### Product constraints
 
-- Skyrim Special Edition and Anniversary Edition on Steam, through SKSE64, CommonLibSSE-NG and the Address Library.
+- Skyrim Special Edition (1.5.97) and Anniversary Edition (1.6.317 and later) on Steam, in one DLL, through SKSE64,
+  CommonLibSSE-NG and the Address Library. Made and tested on 1.7.104; older versions are experimental: they load, but
+  the whole mod has not been tested there.
   Not the 2011 game ("Legendary Edition"), not Skyrim VR, not the GOG or Microsoft Store versions, for now.
 - Played over Steam (lobbies, invites, the relay), with join by address second. Not through a VPN service. No
   features for one mod manager only. The project is GPL.
 - The host's save is the one world; friends follow. docs/DESIGN.md records the decisions.
+
+### Both game lines in one DLL (docs/DESIGN.md, "Both game lines")
+
+- One SkyrimCoop.dll runs on 1.5.97 (the Special Edition line, "SE") and on 1.6.317 and later (the Anniversary Edition
+  line, "AE"; 1.7.104 is the tested build). Every new engine reference supports both as it is written, never one now
+  and the other later.
+- Every engine reference names both versions: `REL::RelocationID(seId, aeId)` with a comment giving both addresses, the
+  AE one and the SE one marked SE (`// +6AC260; SE +605F70`). Each is read in its own game's decompile, matched by
+  callers, strings, structure and references, never guessed from neighbouring ids. The maintainer's decompiles are
+  local only, never in the repository or online: `tools/skyrim-text` (1.7.104) and `tools/skyrim-text-1597` (1.5.97),
+  the same layout (`decomp/*.c` headed `// +RVA (ID n) name`, `functions.tsv`, `refs.tsv`, `strings.tsv`,
+  `vtables.tsv`).
+- A patch at an offset inside a function, a byte check before a patch and a hook's expected first instructions each
+  have their SE value, read in the 1.5.97 exe. Struct members whose offset differs between the lines go through
+  CommonLibSSE-NG's runtime-data accessors (`GetActorRuntimeData()`, `GetPlayerRuntimeData()`), never a fixed offset.
+  Vtable slots are checked in both decompiles' `vtables.tsv`.
+- What cannot be matched with confidence is not guessed: its feature goes on `src/RuntimeFeatures.h`'s off-on-SE list,
+  its reference is written `RelocationID(0, aeId)` with `// SE: off, <key>` on the line, and the plugin logs it at
+  startup. `tests/RuntimeIdTests.cpp` fails the build's tests on any other 0 SE id, or a reference whose line names no
+  SE address.
+
+### Engine work
+
+The rule above makes sure a call goes to the right address. These make sure it is the right call.
+
+- Read what the game does in its own code before writing or changing a hook, an engine call, a field write, a graph
+  event, a struct offset or a workaround: the decompiles above, searched with rg in seconds. Cite `+RVA` and the
+  Address Library ID in the comment and the PR (`// SetSwimming +6AE890, ID 37946`). The decompiled text stays on the
+  maintainer's PCs: never in the repository, a PR, an issue or any outside service.
+- Call the engine's own function for a state change, not the field. The engine's function usually does more than the
+  write: SetSneaking +6AEE40 also sets the graph's `iIsInSneak` and the engine then drops the cached movement values
+  (+692580); the AIProcess sit setter +7246A0 also frees the furniture's reservation and marker; TESQuest::SetFailed
+  +3D03D0 also clears kActive and shows the notice. A direct write (an actor-state bit, boolFlags or boolBits, a
+  controller or process field, a form or quest flag, an engine list) is right only when one of these holds, and the
+  line says which:
+  - no such function exists (say where you searched);
+  - the engine writes the field raw itself (cite its `+RVA`);
+  - the function does something we must not do (say what).
+- `tools/lint-engine-direct.sh` flags each new direct write in `src/game` (state bits and flags, controller fields,
+  placement outside ActorEngine, NotifyAnimationGraph and SetGraphVariable*, raw offsets and memcpy into game objects,
+  `*Quick(` calls). One passes only with `// engine-direct: <why>, +RVA` on the line or the line above. The pre-commit
+  hook and the Linux tests run it; the sites older than the check are in `tools/engine-direct-baseline.txt`, and a
+  fix that removes one runs `tools/lint-engine-direct.sh --update-baseline`. Never add a line to the baseline by hand.
+- Action, not event. A graph event or graph variable that stands for an engine state change (sneak, sprint, jump,
+  swim, stagger, bleedout, sit) goes through the engine's action (TESActionData, as `SprintAction` in
+  RemotePlayers.cpp does) or its setter. A bare event is allowed only where the engine itself sends that bare event
+  (cite it).
+- Leaf or wrapper. Before calling an engine function, look at its callers in `refs.tsv`. When the engine always goes
+  through a wrapper that does more (+692580 after a move-state change, SetAltered after a lock change, kWantsDelete
+  after SetDelete), call the wrapper or do the same steps.
+- A workaround is a question. Any hold, nudge, re-send, retry, re-seat, free or "let go after N" names the upstream
+  cause it covers. When the cause is our own direct write, the PR fixes that write or files it on the tracker. A rig
+  PASS gained by a workaround is reported as one.
+- F4 first. For every engine path, say how F4Multiplayer handles the same thing (its docs/DESIGN.md or file:line).
+  Where F4 calls the engine and we don't, say why.
+
+### Review
+
+Every "Code review at <sha>" states, for the diff at that head:
+
+- Which engine writes and engine calls it checked against the decompile, each by name and `+RVA`, or that the diff
+  has none. Each new `engine-direct` tag is one of them: the reviewer reads the engine function it names and says
+  whether its reason holds.
+- For each state change, whether it goes through the engine's own function (or its wrapper), and if not, why not.
+- For each hold, retry, re-send or nudge, the upstream cause it names, and whether that cause is our own bypass.
+- The F4 comparison for each engine path (F4's file:line or design line, not only its feature).
+- For each new or changed check, the fault it was shown failing on, and what proves it looked at something. One that would
+  pass if the feature did nothing is a finding. For code carried over, the test run here.
+- That the changed C++ compiles (`tools/check-compile.ps1`, or the build at that head).
+- What it did not read. A part the review did not read is unreviewed, and the `reviewed` label waits until it is
+  read. "The rig ran it" is not a review of the code.
 
 ### New bugs and requests go on the tracker
 

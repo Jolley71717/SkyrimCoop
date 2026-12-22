@@ -1,5 +1,6 @@
 #include "game/ActorEngine.h"
 
+#include "game/GameThread.h"
 #include "game/VtableHook.h"
 
 namespace ActorEngine
@@ -23,12 +24,94 @@ namespace ActorEngine
 		std::atomic<Snap>                    lastSnap{ Snap::kNone };
 		std::atomic<float>                   worst{ 0.0f };  // the most a moved body was off its path across the ground
 
+		// Who moved each actor last (Driven), by form id: one slot each, written by the job threads' steps and our
+		// placements, read by describe. A torn read only misdates one answer.
+		struct DrivenSlot
+		{
+			std::atomic<std::uint32_t> id{ 0 };
+			std::atomic<std::uint64_t> stepTick{ 0 };
+			std::atomic<bool>          stepOurs{ false };
+			std::atomic<std::uint64_t> placedTick{ 0 };
+			std::atomic<std::uint64_t> pathTick{ 0 };
+			std::atomic<float>         pathOff{ 0.0f };
+			std::atomic<float>         pathUp{ 0.0f };
+			std::atomic<std::uint64_t> heightTick{ 0 };
+
+			std::array<std::atomic<float>, 3> heights{};
+		};
+		std::array<DrivenSlot, 4096> driven;
+
+		// An actor's slot is its home (its id's hash) or one of the next few, so two actors in the world with one home don't
+		// wipe each other's each frame (seen in a game: a copy's placings were gone from describe). Taken: its own, else the
+		// first unused or not written for SLOT_KEPT ticks, else its home, started over. Read: its own, else its home.
+		constexpr std::size_t   SLOT_WAYS = 8;
+		constexpr std::uint64_t SLOT_KEPT = 600;
+		DrivenSlot& SlotOf(std::uint32_t a_id, bool a_take)
+		{
+			constexpr auto relaxed = std::memory_order_relaxed;
+			const std::size_t home = (a_id * 2654435761u) >> 20;
+			const auto way = [&](std::size_t a_way) -> DrivenSlot& { return driven[(home + a_way) % driven.size()]; };
+			for (std::size_t i = 0; i < SLOT_WAYS; ++i) {
+				if (way(i).id.load(relaxed) == a_id) {
+					return way(i);
+				}
+			}
+			if (!a_take) {
+				return way(0);
+			}
+			const auto start = [&](DrivenSlot& a_slot) -> DrivenSlot& {
+				a_slot.stepTick.store(0, relaxed);
+				a_slot.placedTick.store(0, relaxed);
+				a_slot.pathTick.store(0, relaxed);
+				a_slot.heightTick.store(0, relaxed);
+				return a_slot;
+			};
+			const auto now = GameThread::Ticks();
+			for (std::size_t i = 0; i < SLOT_WAYS; ++i) {
+				auto&      slot = way(i);
+				auto       was = slot.id.load(relaxed);
+				const auto last = (std::max)(slot.stepTick.load(relaxed), slot.placedTick.load(relaxed));
+				if ((was == 0 || last + SLOT_KEPT < now) && slot.id.compare_exchange_strong(was, a_id, relaxed)) {
+					return start(slot);
+				}
+			}
+			way(0).id.store(a_id, relaxed);
+			return start(way(0));
+		}
+
 		Vec ToVec(const RE::NiPoint3& a_point) { return { a_point.x, a_point.y, a_point.z }; }
+
+		// The end of a character's move: Actor::Move (+689370) hands its controller's new place to the actor's sink of
+		// bhkCharacterMoveFinishEvent (+6B21B0, ID 37998; SE +60B620, ID 36973; the vtable's slot 1). The game's own places the
+		// reference, and after a landing (the controller's kHitDamage, set by its in-air state's update, +10C7CC0) works out
+		// the fall's damage (+6BD530), takes it from the actor's health and has it cry out (+69BC90). A friend's fall hurts
+		// them in their own game, which says what health they have left: the stand-in's landing hurts nobody here.
+		constexpr std::size_t MOVE_FINISH_VTABLE = 8;  // of Character's: +1923E08; SE +165E5F0
+		constexpr std::size_t MOVE_FINISH_INDEX = 1;
+		using MoveFinishFn = std::uint64_t (*)(void*, const void*, void*);
+		MoveFinishFn               originalMoveFinish = nullptr;
+		std::uint32_t              moveFinishOffset = 0;  // the sink's place in the actor, as the vtable's own type data says
+		std::atomic<std::uint64_t> landings{ 0 };         // of actors we move, their damage not taken
+
+		std::uint64_t MoveFinishHook(void* a_sink, const void* a_event, void* a_source)
+		{
+			const auto actor = reinterpret_cast<RE::Actor*>(static_cast<std::byte*>(a_sink) - moveFinishOffset);
+			if (const auto controller = actor->GetCharController(); controller && controller->flags.any(RE::CHARACTER_FLAGS::kHitDamage) &&
+																	table.Has(actor, actor->GetFormID(), Clock::now())) {
+				// engine-direct: the engine clears this flag raw itself, after the damage here (+6B21B0) and in SetPosition (+6770A0)
+				controller->flags.reset(RE::CHARACTER_FLAGS::kHitDamage);
+				landings.fetch_add(1, std::memory_order_relaxed);
+			}
+			return originalMoveFinish(a_sink, a_event, a_source);
+		}
 
 		// On the game's job threads: the table's lock only, held for a copy.
 		void ModifyHook(RE::Actor* a_this, float a_delta, RE::NiPoint3* a_translation, RE::NiPoint3* a_rotation)
 		{
 			originalModify(a_this, a_delta, a_translation, a_rotation);
+			auto& slot = SlotOf(a_this->GetFormID(), true);
+			slot.stepTick.store(GameThread::Ticks(), std::memory_order_relaxed);
+			slot.stepOurs.store(false, std::memory_order_relaxed);
 			if (!on.load(std::memory_order_relaxed) || !a_translation || !a_rotation) {
 				return;
 			}
@@ -38,6 +121,12 @@ namespace ActorEngine
 			}
 			*a_translation = { asked->local.x, asked->local.y, asked->local.z };
 			*a_rotation = { 0.0f, 0.0f, asked->turn };
+			// How fast and which way it goes: the step has just written its AI's answer to that (+67C380: 0, a stand-in's AI does
+			// nothing), and Actor::Move (+689370), next, picks the idles of its fall and landing by it. By the engine's own
+			// virtual for it, which the step ends with too (slot 0x11E, +6B16B0, ID 37994; SE the same slot).
+			const std::array<float, 2> going{ asked->speed, asked->direction };
+			a_this->UpdateFeedbackGraphSpeedAndDirection(reinterpret_cast<const RE::ActorMotionFeedbackOutput&>(going));
+			slot.stepOurs.store(true, std::memory_order_relaxed);
 			steps.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
@@ -48,6 +137,11 @@ namespace ActorEngine
 		if (!VtableHook::Slot<ModifyFn>(vtable.address(), MODIFY_INDEX, &ModifyHook, originalModify, "Engine", "Character movement step")) {
 			logs::warn("Engine: without the movement step hook, friends are placed each frame as before");
 			return false;
+		}
+		REL::Relocation<std::uintptr_t> finish{ RE::VTABLE_Character[MOVE_FINISH_VTABLE] };
+		moveFinishOffset = reinterpret_cast<const RE::RTTI::CompleteObjectLocator* const*>(finish.address())[-1]->offset;
+		if (!VtableHook::Slot<MoveFinishFn>(finish.address(), MOVE_FINISH_INDEX, &MoveFinishHook, originalMoveFinish, "Engine", "Character move's end")) {
+			logs::warn("Engine: a friend's stand-in that lands from high up may be hurt here for a moment");
 		}
 		return true;
 	}
@@ -65,6 +159,7 @@ namespace ActorEngine
 		snaps = 0;
 		lastSnap = Snap::kNone;
 		worst = 0.0f;
+		landings = 0;
 		logs::info("Engine: friends are {} from now on", a_on ? "moved by the engine's own movement step" : "placed each frame");
 		return true;
 	}
@@ -80,23 +175,45 @@ namespace ActorEngine
 		const auto id = a_actor->GetFormID();
 		const auto found = ToVec(a_actor->GetPosition());
 		auto       snap = EngineDrive::Check(found, a_target.position, a_body.space == a_space || !a_body.moved, a_body.controller == controller && a_body.moved,
-			table.Stalled(a_actor, id, now));
-		if (!EngineDrive::IsAside(found, a_target.position, a_target.velocity)) {
+			table.Stalled(a_actor, id, now), a_target.height);
+		const bool inAir = a_target.height != EngineDrive::Height::kGround;
+		if (!EngineDrive::IsAside(found, a_target.position, a_target.velocity, inAir || a_actor->IsInMidair())) {
 			a_body.asideSince.reset();
 		} else if (!a_body.asideSince) {
 			a_body.asideSince = now;
 		} else if (snap == Snap::kNone && now - *a_body.asideSince > EngineDrive::ASIDE) {
 			snap = Snap::kAside;
 		}
+		{
+			auto& slot = SlotOf(id, true);
+			slot.pathOff.store((a_target.position - found).LengthXY(), std::memory_order_relaxed);
+			slot.pathUp.store(a_target.position.z - found.z, std::memory_order_relaxed);
+			slot.pathTick.store(GameThread::Ticks(), std::memory_order_relaxed);
+		}
 		if (snap != Snap::kNone) {
 			a_body.asideSince.reset();
 			a_actor->SetPosition({ a_target.position.x, a_target.position.y, a_target.position.z }, true);
+			NotePlaced(a_actor);
 			a_actor->SetHeading(a_target.heading);
+			// Whatever it falls from here on, it falls from here. SetPosition (+6770A0) just set where its fall began to 0, and
+			// the controller's in-air state (+10C7CC0) notes a new start only when it is higher: below 0, where much of the
+			// land is, never. It then takes the fall for none and, after a second of it, for standing on the ground: the
+			// body hung in the air. A jump and a step off a ledge set the start themselves (+10C8030, +10C82D0). SE: +E1D5C0,
+			// +E1D960, +E1DC30.
+			const auto fall = EngineDrive::FallFrom(a_target.position);
+			controller->fallStartHeight = fall.start;  // engine-direct: as the engine's own raw write where a jump begins, +10C8030
+			controller->fallTime = fall.time;  // engine-direct: as the in-air state's own raw write when a fall is over, +10C7CC0
+			if (a_target.height == EngineDrive::Height::kAir) {
+				// Put into a fall or a jump under way: it goes on at its friend's speed. SetPosition just gave the controller none
+				// by this same call (+6770A0, the controller's vtable 7), and it would drop behind again at once.
+				const float scale = RE::bhkWorld::GetWorldScale();
+				controller->SetLinearVelocityImpl({ a_target.velocity.x * scale, a_target.velocity.y * scale, a_target.velocity.z * scale, 0.0f });
+			}
 			lastSnap = snap;
 			a_body.snap = snap;
 			a_body.snapAt = now;
 			const auto count = ++snaps;
-			if (count <= 20) {
+			if (++a_body.said <= 20) {  // of each: a count of all would fall silent in a long session, and a lane reads this line
 				logs::info("Engine: {:08X} put on its path ({}; {:.0f} u off, {:.0f} up or down; {} so far)", id, EngineDrive::Name(snap),
 					(a_target.position - found).LengthXY(), std::abs(a_target.position.z - found.z), count);
 			}
@@ -104,7 +221,7 @@ namespace ActorEngine
 			worst = off;
 		}
 		table.Set(a_actor, id, a_target, now);
-		a_body = { .controller = controller, .space = a_space, .moved = true, .asideSince = a_body.asideSince, .snap = a_body.snap, .snapAt = a_body.snapAt };
+		a_body = { .controller = controller, .space = a_space, .moved = true, .asideSince = a_body.asideSince, .snap = a_body.snap, .snapAt = a_body.snapAt, .said = a_body.said };
 		return true;
 	}
 
@@ -112,8 +229,40 @@ namespace ActorEngine
 	{
 		if (a_body.moved) {
 			table.Erase(a_actor);
-			a_body = {};
+			a_body = { .said = a_body.said };
 		}
+	}
+
+	void NotePlaced(const RE::Actor* a_actor)
+	{
+		if (a_actor) {
+			SlotOf(a_actor->GetFormID(), true).placedTick.store(GameThread::Ticks(), std::memory_order_relaxed);
+		}
+	}
+
+	void NoteHeight(const RE::Actor* a_actor, std::size_t a_moment)
+	{
+		auto& slot = SlotOf(a_actor->GetFormID(), true);
+		if (a_moment < slot.heights.size()) {
+			slot.heights[a_moment].store(a_actor->GetPositionZ(), std::memory_order_relaxed);
+			slot.heightTick.store(GameThread::Ticks(), std::memory_order_relaxed);
+		}
+	}
+
+	Driven DrivenOf(const RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return {};
+		}
+		const auto  id = a_actor->GetFormID();
+		const auto& slot = SlotOf(id, false);
+		if (slot.id.load(std::memory_order_relaxed) != id) {
+			return {};
+		}
+		return { slot.stepTick.load(std::memory_order_relaxed), slot.stepOurs.load(std::memory_order_relaxed), slot.placedTick.load(std::memory_order_relaxed),
+			slot.pathTick.load(std::memory_order_relaxed), slot.pathOff.load(std::memory_order_relaxed), slot.pathUp.load(std::memory_order_relaxed),
+			slot.heightTick.load(std::memory_order_relaxed),
+			{ slot.heights[0].load(std::memory_order_relaxed), slot.heights[1].load(std::memory_order_relaxed), slot.heights[2].load(std::memory_order_relaxed) } };
 	}
 
 	void Forget(RE::Actor* a_actor) { table.Erase(a_actor); }
@@ -122,7 +271,7 @@ namespace ActorEngine
 
 	std::string Describe()
 	{
-		return std::format("moveEngine={} engSteps={} engSnaps={} engLastSnap={} engWorst={:.1f}", !originalModify ? "unhooked" : On() ? "on" : "off", steps.load(), snaps.load(),
-			EngineDrive::Name(lastSnap.load()), worst.load());
+		return std::format("moveEngine={} engSteps={} engSnaps={} engLastSnap={} engWorst={:.1f} engLandings={}", !originalModify ? "unhooked" : On() ? "on" : "off", steps.load(),
+			snaps.load(), EngineDrive::Name(lastSnap.load()), worst.load(), landings.load());
 	}
 }

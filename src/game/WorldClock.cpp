@@ -3,6 +3,7 @@
 #include "DevLine.h"
 #include "game/ClockRules.h"
 #include "game/LocalPlayer.h"
+#include "game/QuestFlags.h"
 #include "net/FormsCommand.h"
 
 namespace WorldClock
@@ -25,6 +26,12 @@ namespace WorldClock
 		std::uint64_t                       scaleBacks = 0;  // our own timescale put back (a save, the session's end)
 		ClockRules::WaitGate                waitGate;        // our own Sleep/Wait: nothing followed while it runs
 		bool                                openingSaid = false;  // the log last said the opening holds our clock
+		// Since this game's load or new game, our player was seen free with the opening's quest at its first stage: a later loss
+		// of movement (a carriage) is no opening (ClockRules::OpeningHolds)
+		bool                                openingSeenFree = false;
+		ClockRules::SettleGate              settle;               // a load or a fast travel of ours: the clock left alone a moment
+		bool                                settleSaid = false;   // the log last said the clock waits for the world to settle
+		std::uint64_t                       settles = 0;          // loads and fast travels the clock waited out
 		std::uint64_t                       waitSaid = 0;          // the wait of ours the log last said holds the clock
 		// The owner's weather pinned here as an override (ClockRules::WeatherMove): its form ID, 0 none.
 		std::uint32_t                       pinned = 0;
@@ -90,11 +97,16 @@ namespace WorldClock
 			}
 			const auto controls = RE::ControlMap::GetSingleton();
 			opening.found = true;
-			opening.running = quest->IsRunning();
+			// its enabled flag: set as the new game starts the quest, before the world is there (the main menu's StartNewGame, +959160,
+			// through EnsureQuestStarted, +3D0CB0, to +3D34A0), and cleared by a stop, done or not (an alternate start)
+			opening.running = QuestFlags::Runs(*quest);
 			opening.completed = quest->IsCompleted();
 			opening.stage = quest->GetCurrentStageID();
 			opening.canMove = !controls || controls->IsMovementControlsEnabled();
-			opening.holds = ClockRules::OpeningHolds(opening.running, opening.completed, opening.stage, opening.canMove);
+			if (LocalPlayer::InWorld() && ClockRules::OpeningSeenFree(opening.running, opening.completed, opening.stage, opening.canMove)) {
+				openingSeenFree = true;
+			}
+			opening.holds = ClockRules::OpeningHolds(opening.running, opening.completed, opening.stage, opening.canMove, openingSeenFree);
 			return opening;
 		}
 
@@ -151,6 +163,7 @@ namespace WorldClock
 			}
 			here.weather = sky->currentWeather ? sky->currentWeather->GetFormID() : 0;
 			here.overrideWeather = sky->overrideWeather ? sky->overrideWeather->GetFormID() : 0;
+			here.defaultWeather = sky->defaultWeather ? sky->defaultWeather->GetFormID() : 0;
 			here.pinned = here.overrideWeather != 0 && here.overrideWeather == pinned;
 			here.overridden = here.overrideWeather != 0 && !here.pinned;
 			if (!cell->IsInteriorCell() && world && sky->mode.get() == RE::Sky::Mode::kFull) {
@@ -216,7 +229,7 @@ namespace WorldClock
 		}
 
 		// An override of ours (the pin, or a friend's ask kept) taken off without the release (which hands the sky to the
-		// climate): for a save, or a moment of our magic's. Put back on a later tick.
+		// climate): for a save. Put back on a later tick.
 		bool QuietUnpin(std::uint32_t a_weather)
 		{
 			const auto sky = RE::Sky::GetSingleton();
@@ -275,14 +288,6 @@ namespace WorldClock
 				return;
 			}
 			KeepWeatherYoung(sky, a_owner);
-			if (magic.Holds()) {
-				// Our player's magic may be changing our sky: nothing followed or pinned until it has (ClockRules::MagicWatch).
-				if (QuietUnpin(pinned)) {
-					logs::info("Clock: weather {:08X} not held while our player's magic takes hold", pinned);
-				}
-				pinned = 0;
-				return;
-			}
 			const auto here = HereSky();
 			if (!here.pinned) {
 				pinned = 0;  // a script of ours replaced the pin, or let it go: not ours any more
@@ -336,7 +341,7 @@ namespace WorldClock
 			if (cast) {
 				magic.Cast(a_now, heard->worldspace);
 			}
-			const auto step = magic.Look(a_now, HereSky(), heard->weather);
+			const auto step = magic.Look(a_now, HereSky());
 			if (step.kind == ClockRules::MagicStep::Kind::kNone) {
 				return;
 			}
@@ -349,8 +354,12 @@ namespace WorldClock
 			if (ask.release) {
 				logs::info("Clock: our player's weather magic {:08X} ended: player {} is told to let it go", step.weather, heard->playerId);
 			} else {
-				logs::info("Clock: our player's magic made the weather {:08X} ({}): asked of player {}, whose sky is the session's", step.weather,
-					step.held ? "held until it ends" : "not held", heard->playerId);
+				const auto sky = RE::Sky::GetSingleton();
+				const auto idOf = [](const RE::TESWeather* a_w) { return a_w ? a_w->GetFormID() : 0u; };
+				logs::info("Clock: our player's magic made the weather {:08X} ({}): asked of player {}, whose sky is the session's (the sky's last {:08X}, "
+						   "default {:08X}, override {:08X})",
+					step.weather, step.held ? "held until it ends" : "not held", heard->playerId, sky ? idOf(sky->lastWeather) : 0u,
+					sky ? idOf(sky->defaultWeather) : 0u, sky ? idOf(sky->overrideWeather) : 0u);
 			}
 		}
 
@@ -524,19 +533,19 @@ namespace WorldClock
 			const auto opening = ReadOpening();
 			return std::format(
 				"ready={} opening={} hour={:.3f} days={:.4f} raw={:.4f} midnights={} day={} month={} scale={:.2f} own={} outside={} world={:08X} weather={:08X} "
-				"override={} owner={} heard={} heardAge={:.1f} ownerHour={} ownerWeather={:08X} offset={} moving={:.3f} reports={} lineUps={} hourSets={} "
+				"override={} overrideWeather={:08X} default={:08X} owner={} heard={} heardAge={:.1f} ownerHour={} ownerWeather={:08X} offset={} moving={:.3f} reports={} lineUps={} hourSets={} "
 				"backSets={} midnightSteps={} forced={} eased={} held={} scaleSets={} scaleBacks={} place={:08X} waiting={} waits={} mq101={} canMove={} "
 				"pinned={} pins={} pinReleases={} saveUnpins={} magic={} magicWindows={} magicSkipped={} asks={} askReleases={} magicAsked={:08X} asked={:08X} askedBy={} askSets={} askIgnored={} "
 				"askLetGo={} joinedDays={} fading={:08X}",
 				Ready() ? 1 : 0, opening.holds ? 1 : 0, c->gameHour->value, c->gameDaysPassed->value, c->rawDaysPassed, c->midnightsPassed,
 				c->gameDay ? c->gameDay->value : 0.0f, c->gameMonth ? c->gameMonth->value + 1.0f : 0.0f, c->timeScale->value,
-				kept ? std::format("{:.2f}", *kept) : std::string{ "-" }, here.outside ? 1 : 0, here.worldspace, here.weather, here.overridden ? 1 : 0,
+				kept ? std::format("{:.2f}", *kept) : std::string{ "-" }, here.outside ? 1 : 0, here.worldspace, here.weather, here.overridden ? 1 : 0, here.overrideWeather, here.defaultWeather,
 				heard ? heard->playerId : 0, heardCount, age, heard ? std::format("{:.3f}", heard->gameHour) : std::string{ "-" }, heard ? heard->weather : 0,
 				follower.Offset() ? std::format("{:.4f}", *follower.Offset()) : std::string{ "-" }, follower.Left(), reports, follower.lineUps, follower.hourSets,
 				follower.backSets, follower.midnightSteps, weather.forced, weather.eased, weather.held, scale.sets, scaleBacks, HerePlace(), waitGate.Open() ? 1 : 0,
 				waitGate.waits,
 				opening.found ? std::format("{}/{}/{}", opening.running ? "running" : "stopped", opening.completed ? "completed" : "open", opening.stage) : std::string{ "-" },
-				opening.canMove ? 1 : 0, here.pinned ? 1 : 0, weather.pins, weather.releases, saveUnpins, magic.Holds() ? 1 : 0, magic.windows, castsSkipped.load(std::memory_order_relaxed), magic.asks, magic.releases, magic.Asked().value_or(0),
+				opening.canMove ? 1 : 0, here.pinned ? 1 : 0, weather.pins, weather.releases, saveUnpins, magic.Watching() ? 1 : 0, magic.windows, castsSkipped.load(std::memory_order_relaxed), magic.asks, magic.releases, magic.Asked().value_or(0),
 				keeper.Weather(), keeper.By(), keeper.sets, keeper.ignored, keeper.releases,
 				saveDays.joined ? std::format("{:.3f}", *saveDays.joined) : std::string{ "-" }, Fading());
 		}
@@ -558,7 +567,13 @@ namespace WorldClock
 	void Frame(const SendFn& a_send)
 	{
 		const auto calendar = Calendar();
-		if (!calendar || !LocalPlayer::InWorld()) {
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const bool inWorld = LocalPlayer::InWorld();
+		// our player's fast travel (a carriage's too) or a load under way: PlayerCharacter's flags +0xBEC bit 0 (isLoading),
+		// set and cleared around the trip by +743090 (ID 40438), and fastTraveling
+		const bool travelling = player && (player->GetPlayerFlags().isLoading || player->GetPlayerFlags().fastTraveling);
+		const bool settling = settle.Holds(!inWorld || travelling, Clock::now());
+		if (!calendar || !inWorld) {
 			return;
 		}
 		const auto opening = ReadOpening();
@@ -594,6 +609,15 @@ namespace WorldClock
 				heard ? std::format("player {}'s clock followed again from here", heard->playerId) : std::string{ "no clock to follow" });
 			[[fallthrough]];
 		case ClockRules::WaitStep::kRun:
+			if (settling) {
+				if (!std::exchange(settleSaid, true)) {
+					++settles;
+					logs::info("Clock: a load or a fast travel of ours just ended at {:.2f}: the session's clock is followed once the world has settled ({} s)",
+						calendar->gameHour->value, ClockRules::SETTLE_AFTER.count());
+				}
+				break;
+			}
+			settleSaid = false;
 			FollowOwner(calendar, now);
 			break;
 		}
@@ -701,6 +725,8 @@ namespace WorldClock
 
 	void AfterLoad()
 	{
+		openingSeenFree = false;  // a new game or another save: whether its opening began is read afresh
+		settle.Reset();
 		follower.Rebaseline();
 		waitGate.Reset();
 		scale.Forget();

@@ -173,7 +173,25 @@ namespace Protocol
 	//    and says hello only on the host's ACCEPT of that number; a goodbye carries it too. A keepalive opens nothing
 	//    now, so a player who leaves and joins again at once is never taken in by its old connection's messages. (An
 	//    older player is never accepted over Steam: it waits out its 30 s and says the host did not answer.)
-	inline constexpr std::uint16_t VERSION = 42;
+	// 43: a spawn's body (LootEntry::spawner): a move at an NPC one game made as it ran (a spawn: its holder that game's
+	//    own runtime reference) names the spawner, so the other games make it in their copy of that spawn's body (a body
+	//    run by the other game could not be searched, and what was taken stayed in it there).
+	// 44: the TLA+ specs' findings (specs/tla): a hit's answer (NpcHitAnswer) carries the blow its runner dealt and the
+	//    hit's flags, and a runner answers its own player's blows on the NPCs it runs too, so the server passes a blow the
+	//    last runner dealt after a takeover on to the new runner (NpcFates::RouteAnswer); a claim of a dropped item and
+	//    its DropGone carry the claimer's number of loads (ClaimDrop::nonce), so a grant answers only the claim made in
+	//    this world (DropRules::Claims).
+	// 45: a spawn's end (ClaimWhy::kGone, NpcOwners::gone): its runner says its engine deleted its spawn (a summon's end:
+	//    SummonCreatureEffect::Finish +5E3540, AE ID 34991, or the fade it starts, +6FE170 then +6FE1F0, AE IDs 39456 and 39457, both SetDelete), so the
+	//    others take their copy away at once, a body too, instead of keeping it as a dead spawn's body (NpcRules::KeepsSpawnBody).
+	// 46: a hit on a copy carries the health it took there in points (NpcHit::points): its runner takes that off its own
+	//    health and the NPC dies only when that health is gone (CopyHealth::PointsOf, DiesOf), never because the hitter's copy,
+	//    which may have less (a leveled NPC at the hitter's level, a potion, the console's modav), was brought to nothing.
+	// 47: a claw door's puzzle goes over the trap messages (TrapKind::kPuzzleRing, kPuzzleDoor): each ring's position and the
+	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
+	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
+	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
+	inline constexpr std::uint16_t VERSION = 48;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -903,6 +921,9 @@ namespace Protocol
 		std::uint32_t holderId = 0;
 		std::uint32_t itemId = 0;
 		std::uint32_t count = 0;
+		// Not 0: holderId is that player's spawn (its game's own runtime reference, an NPC made as it ran, never
+		// translated; NpcSync's spawn key), shown in every other game by its copy of the spawn (protocol 43).
+		std::uint32_t spawner = 0;
 		std::uint8_t  kind = kTake;
 		std::uint8_t  answer = kBusy;  // kLootAnswer only
 
@@ -1012,6 +1033,9 @@ namespace Protocol
 	{
 		std::uint32_t dropId = 0;
 		DropClaim     op = DropClaim::kTake;
+		// kTake: the claimer's number of its world (its loads and new games so far, from 1), echoed in the DropGone that
+		// answers it, so a grant of a claim made before a load is known as one (DropRules::AnswersClaim). Else 0.
+		std::uint32_t nonce = 0;
 
 		bool operator==(const ClaimDrop&) const = default;
 	};
@@ -1022,6 +1046,7 @@ namespace Protocol
 	{
 		std::uint32_t dropId = 0;
 		std::uint32_t takerId = 0;
+		std::uint32_t nonce = 0;  // the claim's it answers (ClaimDrop::nonce); 0: none (a record's reconcile, a withdrawal)
 
 		bool operator==(const DropGone&) const = default;
 	};
@@ -1152,8 +1177,9 @@ namespace Protocol
 		kFight = 1,     // our player fights or talks to it: ours unless it changed hands or its runner fought it lately
 		kRelease = 2,   // we let go of it (unloaded here, or our player went far): someone else's to claim
 		kFollower = 3,  // it follows our player: ours, unless it also follows its runner's player
+		kGone = 4,      // our spawn our engine deleted (a summon's end): let go of, and the others' copies go at once
 	};
-	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 4;
+	inline constexpr std::uint8_t CLAIM_WHY_COUNT = 5;
 
 	struct NpcClaim
 	{
@@ -1177,10 +1203,13 @@ namespace Protocol
 	};
 
 	// full: every NPC someone runs (a joiner's first): a game forgets owners the list doesn't name. Else changes only.
+	// gone: spawns their spawner's engine deleted (ClaimWhy::kGone; each named in owners too, run by nobody now): a copy
+	// of one goes at once, a body too (no body keep: it lies in no world now), at most MAX_NPC_CLAIMS.
 	struct NpcOwners
 	{
 		bool                  full = false;
 		std::vector<NpcOwner> owners;
+		std::vector<NpcKey>   gone;
 		bool operator==(const NpcOwners&) const = default;
 	};
 
@@ -1332,6 +1361,7 @@ namespace Protocol
 		std::uint32_t seq = 0;
 		float         share = 0;  // of the copy's most health
 		std::uint8_t  flags = 0;  // NpcHitFlags
+		float         points = 0;  // the copy's health it took (0: not said; a blow the server passes on: its share)
 		bool operator==(const NpcHit&) const = default;
 	};
 
@@ -1382,6 +1412,8 @@ namespace Protocol
 		std::uint32_t seq = 0;
 		HitVerdict    verdict = HitVerdict::kApplied;
 		float         share = 0;  // kApplied: the NPC's health after it, as a share of its most; else 0
+		float         blow = 0;   // kApplied: the share of its most the runner dealt for it (NpcHit::share); else 0
+		std::uint8_t  flags = 0;  // kApplied: the hit's NpcHitFlags, as dealt
 		bool operator==(const NpcHitAnswer&) const = default;
 	};
 
@@ -2031,8 +2063,12 @@ namespace Protocol
 		kBreakaway = 4,  // a breakaway floor or bridge (TrapBreakAwayBase): breaks once
 		kBearTrap = 5,   // a bear trap (TrapBear): snapped shut, or set open again
 		kSoulGem = 6,    // a magic trap's soul gem (trapSoulGemController): taken off, the trap disarmed
+		// A claw door's puzzle (src/game/PuzzleRules.h): no trap, but the same kind of word, a placed reference's script state.
+		kPuzzleRing = 7,  // one of its rings: the phase is the position it was turned to, 1 to 3
+		kPuzzleDoor = 8,  // its keyhole: opened (kFired), once for good
 	};
-	inline constexpr std::uint8_t TRAP_KIND_MAX = 6;
+	inline constexpr std::uint8_t TRAP_KIND_MAX = 8;
+	[[nodiscard]] constexpr bool TrapIsPuzzle(TrapKind a_kind) { return a_kind == TrapKind::kPuzzleRing || a_kind == TrapKind::kPuzzleDoor; }
 	[[nodiscard]] constexpr bool TrapToggles(TrapKind a_kind) { return a_kind == TrapKind::kBearTrap; }
 
 	// A world trap of the load order that one game spent (docs/DESIGN.md, "Traps"): it went off (kFired), a player disarmed
@@ -2070,16 +2106,26 @@ namespace Protocol
 		if (kind == 0 || kind > TRAP_KIND_MAX || a_phase == 0 || a_phase > Trap::PHASE_MAX) {
 			return false;
 		}
+		if (a_kind == TrapKind::kPuzzleRing) {
+			return true;  // a position, 1 to 3
+		}
+		if (a_kind == TrapKind::kPuzzleDoor) {
+			return a_phase == Trap::kFired;
+		}
 		return a_phase != Trap::kArmed || TrapToggles(a_kind);
 	}
 
 	// Whether a word replaces the one the session holds (none: a_old empty). A one-shot trap keeps its first word: spent is
 	// spent, whoever says it again (a friend's stand-in set it off there too). A toggle keeps its last word of the other
-	// side (a bear trap snapped, set again, snapped); a word of the same side again is no news.
+	// side (a bear trap snapped, set again, snapped); a word of the same side again is no news. A puzzle's ring keeps the
+	// last position it was turned to.
 	[[nodiscard]] constexpr bool TrapSupersedes(TrapKind a_kind, std::uint8_t a_new, std::optional<std::uint8_t> a_old)
 	{
 		if (!a_old) {
 			return true;
+		}
+		if (a_kind == TrapKind::kPuzzleRing) {
+			return a_new != *a_old;
 		}
 		if (!TrapToggles(a_kind)) {
 			return false;
@@ -3344,6 +3390,7 @@ namespace Protocol
 			w.U32(e.holderId);
 			w.U32(e.itemId);
 			w.U32(e.count);
+			w.U32(e.spawner);
 			w.U8(e.kind);
 			if (a_type == MessageType::kLootAnswer) {
 				w.U8(e.answer);
@@ -3407,6 +3454,7 @@ namespace Protocol
 			e.holderId = r.U32();
 			e.itemId = r.U32();
 			e.count = r.U32();
+			e.spawner = r.U32();
 			e.kind = r.U8();
 			if (type == MessageType::kLootAnswer) {
 				e.answer = r.U8();
@@ -3583,6 +3631,7 @@ namespace Protocol
 		Writer w{ MessageType::kClaimDrop };
 		w.U32(a_msg.dropId);
 		w.U8(static_cast<std::uint8_t>(a_msg.op));
+		w.U32(a_msg.nonce);
 		return w.Data();
 	}
 
@@ -3597,6 +3646,7 @@ namespace Protocol
 		ClaimDrop  msg;
 		msg.dropId = r.U32();
 		const auto op = r.U8();
+		msg.nonce = r.U32();
 		if (!r.AtEnd() || msg.dropId == 0 || op > static_cast<std::uint8_t>(DropClaim::kKept)) {
 			return std::nullopt;
 		}
@@ -3609,6 +3659,7 @@ namespace Protocol
 		Writer w{ MessageType::kDropGone };
 		w.U32(a_msg.dropId);
 		w.U32(a_msg.takerId);
+		w.U32(a_msg.nonce);
 		return w.Data();
 	}
 
@@ -3622,6 +3673,7 @@ namespace Protocol
 		DropGone msg;
 		msg.dropId = r.U32();
 		msg.takerId = r.U32();
+		msg.nonce = r.U32();
 		if (!r.AtEnd() || msg.dropId == 0) {
 			return std::nullopt;
 		}
@@ -3801,6 +3853,11 @@ namespace Protocol
 			WriteKey(w, a_msg.owners[i].key);
 			w.U32(a_msg.owners[i].owner);
 		}
+		const auto gone = (std::min)(a_msg.gone.size(), MAX_NPC_CLAIMS);
+		w.U8(static_cast<std::uint8_t>(gone));
+		for (std::size_t i = 0; i < gone; ++i) {
+			WriteKey(w, a_msg.gone[i]);
+		}
 		return w.Data();
 	}
 
@@ -3824,6 +3881,18 @@ namespace Protocol
 				return std::nullopt;
 			}
 			msg.owners.push_back(owner);
+		}
+		const auto gone = r.U8();
+		if (!r.Ok() || gone > MAX_NPC_CLAIMS) {
+			return std::nullopt;
+		}
+		msg.gone.reserve(gone);
+		for (std::uint8_t i = 0; i < gone && r.Ok(); ++i) {
+			const auto key = ReadKey(r);
+			if (r.Ok() && (key.id == 0 || !key.IsSpawn())) {
+				return std::nullopt;
+			}
+			msg.gone.push_back(key);
 		}
 		if (!r.AtEnd()) {
 			return std::nullopt;
@@ -4015,11 +4084,13 @@ namespace Protocol
 			w.U32(a_msg.hits[i].seq);
 			w.F32(a_msg.hits[i].share);
 			w.U8(a_msg.hits[i].flags);
+			w.F32(a_msg.hits[i].points);
 		}
 		return w.Data();
 	}
 
-	// None for more than MAX_NPC_HITS, a hit of no NPC or numbered 0, a share that is no share, or an unknown flag. An
+	// None for more than MAX_NPC_HITS, a hit of no NPC or numbered 0, a share that is no share, points below 0 or not a
+	// number, or an unknown flag. An
 	// empty list reads (the translation may leave every hit out).
 	inline std::optional<NpcHits> DecodeNpcHits(std::span<const std::uint8_t> a_data)
 	{
@@ -4038,7 +4109,8 @@ namespace Protocol
 			hit.seq = r.U32();
 			hit.share = r.F32();
 			hit.flags = r.U8();
-			if (r.Ok() && (hit.key.id == 0 || hit.seq == 0 || !IsShare(hit.share) || (hit.flags & ~kHitAllFlags) != 0 ||
+			hit.points = r.F32();
+			if (r.Ok() && (hit.key.id == 0 || hit.seq == 0 || !IsShare(hit.share) || !std::isfinite(hit.points) || hit.points < 0.0f || (hit.flags & ~kHitAllFlags) != 0 ||
 			                (hit.flags & (kHitScript | kHitEssential)) == kHitEssential)) {
 				return std::nullopt;
 			}
@@ -4106,12 +4178,14 @@ namespace Protocol
 			w.U32(a_msg.answers[i].seq);
 			w.U8(static_cast<std::uint8_t>(a_msg.answers[i].verdict));
 			w.F32(a_msg.answers[i].share);
+			w.F32(a_msg.answers[i].blow);
+			w.U8(a_msg.answers[i].flags);
 		}
 		return w.Data();
 	}
 
-	// None for more than MAX_NPC_HITS, an answer of no NPC, no hitter or no hit, an unknown verdict, or a share that is
-	// no share.
+	// None for more than MAX_NPC_HITS, an answer of no NPC, no hitter or no hit, an unknown verdict, a share or a blow that
+	// is no share.
 	inline std::optional<NpcHitAnswers> DecodeNpcHitAnswers(std::span<const std::uint8_t> a_data)
 	{
 		Reader r{ a_data };
@@ -4129,7 +4203,9 @@ namespace Protocol
 			answer.seq = r.U32();
 			const auto verdict = r.U8();
 			answer.share = r.F32();
-			if (r.Ok() && (answer.key.id == 0 || answer.hitter == 0 || answer.seq == 0 || verdict >= HIT_VERDICT_COUNT || !IsShare(answer.share))) {
+			answer.blow = r.F32();
+			answer.flags = r.U8();
+			if (r.Ok() && (answer.key.id == 0 || answer.hitter == 0 || answer.seq == 0 || verdict >= HIT_VERDICT_COUNT || !IsShare(answer.share) || !IsShare(answer.blow))) {
 				return std::nullopt;
 			}
 			answer.verdict = static_cast<HitVerdict>(verdict);
@@ -5139,7 +5215,8 @@ namespace Protocol
 
 	inline constexpr std::size_t MAX_PLAYER_HITS = 16;
 
-	// One hit: attacker, the NPC as the session names it; item, index, source, magnitude, power, castingSource and flags as
+	// One hit: attacker, the NPC as the session names it, or none (0, protocol 48): the sending player itself, an effect of
+	// theirs that helps (Healing Hands, Heal Other); item, index, source, magnitude, power, castingSource and flags as
 	// NpcEffect's (the runner's game reckoned magnitude and power as it put the effect on the stand-in).
 	struct PlayerHit
 	{
@@ -5166,9 +5243,15 @@ namespace Protocol
 		bool operator==(const PlayerHits&) const = default;
 	};
 
+	// The sending player's own effect, not an NPC's.
+	[[nodiscard]] inline bool FromSender(const PlayerHit& a_hit)
+	{
+		return a_hit.attacker == NpcKey{};
+	}
+
 	[[nodiscard]] inline bool PlayerHitHolds(const PlayerHit& a_hit)
 	{
-		return a_hit.seq != 0 && a_hit.attacker.id != 0 && a_hit.item != 0 && IsEffectAmount(a_hit.magnitude) && IsEffectAmount(a_hit.power) &&
+		return a_hit.seq != 0 && (a_hit.attacker.id != 0 || FromSender(a_hit)) && a_hit.item != 0 && IsEffectAmount(a_hit.magnitude) && IsEffectAmount(a_hit.power) &&
 		       a_hit.castingSource <= MAX_CASTING_SOURCE && (a_hit.flags & ~kEffectAllFlags) == 0;
 	}
 
@@ -6007,15 +6090,15 @@ namespace Protocol
 	// The most bytes each NPC message can be, every list at its longest (the tests encode those): each fits one message.
 	inline constexpr std::size_t KEY_BYTES = 8;
 	inline constexpr std::size_t STATE_BYTES = 4 + 4 + 4 + 4 * 5 + 1 + 4 + 1 + 1;
-	inline constexpr std::size_t MAX_NPC_OWNERS_SIZE = 1 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4);
+	inline constexpr std::size_t MAX_NPC_OWNERS_SIZE = 1 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4) + 1 + MAX_NPC_CLAIMS * KEY_BYTES;
 	inline constexpr std::size_t GRAPH_BYTES = 2 * 3 + 1;
 	inline constexpr std::size_t MAX_NPC_STATES_SIZE = 1 + 4 + 1 + MAX_NPC_STATES * (KEY_BYTES + 4 + STATE_BYTES + GRAPH_BYTES);
 	inline constexpr std::size_t MAX_NPC_ACTIONS_SIZE = 1 + 4 + 1 + MAX_NPC_ACTIONS * (KEY_BYTES + 4 + 1 + MAX_EVENT_NAME + 3);
 	static_assert(MAX_NPC_OWNERS_SIZE <= MAX_MESSAGE_SIZE && MAX_NPC_ACTIONS_SIZE <= MAX_MESSAGE_SIZE);
 	static_assert(MAX_NPC_STATES_SIZE <= 1200, "a batch of NPC states stays about one datagram");
 	static_assert(MAX_NPCS <= 0xFFFF && MAX_NPC_CLAIMS <= 0xFFFF && MAX_NPC_STATES <= 0xFF && MAX_NPC_ACTIONS <= 0xFF);
-	inline constexpr std::size_t MAX_NPC_HITS_SIZE = 1 + 4 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1);
-	inline constexpr std::size_t MAX_NPC_HIT_ANSWERS_SIZE = 1 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1 + 4);
+	inline constexpr std::size_t MAX_NPC_HITS_SIZE = 1 + 4 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1 + 4);
+	inline constexpr std::size_t MAX_NPC_HIT_ANSWERS_SIZE = 1 + 1 + MAX_NPC_HITS * (KEY_BYTES + 4 + 4 + 1 + 4 + 4 + 1);
 	inline constexpr std::size_t MAX_NPC_REACTIONS_SIZE = 1 + 4 + 1 + MAX_NPC_REACTIONS * (KEY_BYTES + 1 + MAX_EVENT_NAME + 3);
 	static_assert(MAX_NPC_REACTIONS_SIZE <= 1200, "a batch of reactions stays about one datagram");
 	inline constexpr std::size_t MAX_NPC_HEALTHS_SIZE = 1 + 4 + 2 + MAX_NPCS * (KEY_BYTES + 4);

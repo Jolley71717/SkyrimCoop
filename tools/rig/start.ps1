@@ -3,6 +3,7 @@
 #
 #   start.ps1 -Game <game folder> [-Cell <cell>] [-NoAudio] [-WaitSeconds 240] [-ViaTask <in-vm-run.ps1>]
 #   start.ps1 -RestoreIni          puts Skyrim.ini back as it was before a start with -Cell
+#   start.ps1 -SoundOnly -IniPath <file> [-NoAudio]   only the sound's setting, in that ini (selftest-sound.ps1)
 #
 # - The game is started with skse64_loader.exe from the game folder (SKSE 2.2.3 and later need no Steam loader; Steam
 #   must be running and signed in). A start without Steam gets no Steam in the game, and the first test then fails.
@@ -10,10 +11,12 @@
 #   sStartingConsoleCommand at the main menu, so "coc <cell>" there is what typing it in the console would be. Without
 #   -Cell the game stays at the main menu, which is enough for the Steam test. Skyrim.ini is backed up before the key
 #   is set (*.skyrimcoop-before-start) and put back by -RestoreIni, or by the next start without -Cell.
-# - -NoAudio: the game's sound off (Skyrim.ini [Audio] bEnableAudio=0), for a machine with no audio device. The rig's
-#   VM has none (a Hyper-V basic session), and Skyrim then sometimes dies on its audio thread seconds after the start
-#   (a null call, no plugin frame). It stays set: it is the VM's setting, not a test's. The first time it is set the
-#   ini is backed up as *.skyrimcoop-before-noaudio; it is set before -Cell's backup, so -RestoreIni keeps it.
+# - The sound is on, as a player's is: the rig's VM has a sound device (a virtual cable). -NoAudio turns it off
+#   (Skyrim.ini [Audio] bEnableAudio=0) for a machine whose game dies on its audio thread seconds after the start (a null
+#   call, no plugin frame), as the VM's did while it had no device. The first time it is set the ini is backed up as
+#   *.skyrimcoop-before-noaudio, and that backup marks the 0 as ours: a start without -NoAudio then puts the setting
+#   back as the backup has it (on, when it does not say). A 0 with no such backup is the user's own, and stays. The
+#   backup is kept: a run's restore puts the ini back byte for byte, our 0 with it. Both are done before -Cell's backup.
 # - A game that dies in its first 60 s with a new crash log whose call stack has no SkyrimCoop frame is started once
 #   more, and the retry and the crash log's name are said. Two such deaths in a row end the start (the rig's circuit
 #   breaker): a game that can't start is the rig's to fix, not a test's to retry.
@@ -26,12 +29,24 @@ param(
 	[switch]$NoAudio,
 	[int]$WaitSeconds = 240,
 	[string]$ViaTask = '',
-	[switch]$RestoreIni
+	[switch]$RestoreIni,
+	[switch]$SoundOnly,
+	[string]$IniPath = ''
 )
 $ErrorActionPreference = 'Stop'
 
-$myGames = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Skyrim Special Edition'
+$documents = [Environment]::GetFolderPath('MyDocuments')
+if (-not $documents) {
+	# a Linux runner has none: -SoundOnly works on the ini it is given, the rest is for Windows
+	if (-not $SoundOnly) { throw 'No Documents folder: the game keeps its ini and logs there' }
+	$documents = [IO.Path]::GetTempPath()
+}
+$myGames = Join-Path $documents 'My Games\Skyrim Special Edition'
 $skyrimIni = Join-Path $myGames 'Skyrim.ini'
+if ($SoundOnly) {
+	if (-not $IniPath) { throw '-SoundOnly takes -IniPath' }
+	$skyrimIni = $IniPath
+}
 $before = "$skyrimIni.skyrimcoop-before-start"
 $beforeNoAudio = "$skyrimIni.skyrimcoop-before-noaudio"
 $skse = Join-Path $myGames 'SKSE'
@@ -66,12 +81,41 @@ function Set-IniKey([string]$a_section, [string]$a_key, [string]$a_value) {
 	return $true
 }
 
+# a_key's value in section a_section of an ini file; $null when it is not there.
+function Get-IniKey([string]$a_path, [string]$a_section, [string]$a_key) {
+	$in = $false
+	foreach ($line in [IO.File]::ReadAllLines($a_path)) {
+		if ($line -match '^\s*\[(.*)\]\s*$') { $in = $Matches[1] -eq $a_section; continue }
+		if ($in -and $line -match "^\s*$([regex]::Escape($a_key))\s*=\s*(.*?)\s*$") { return $Matches[1] }
+	}
+	return $null
+}
+
+# The sound's setting for this start (-NoAudio, above), and what was done, said.
+function Set-Sound {
+	if ($NoAudio) {
+		if (-not (Test-Path -LiteralPath $beforeNoAudio)) { Copy-Item -LiteralPath $skyrimIni -Destination $beforeNoAudio }
+		if (Set-IniKey 'Audio' 'bEnableAudio' '0') { 'Skyrim.ini: the sound turned off for this start, as asked ([Audio] bEnableAudio=0)' } else { 'Skyrim.ini: the sound is off already, as asked ([Audio] bEnableAudio=0)' }
+		return
+	}
+	$now = Get-IniKey $skyrimIni 'Audio' 'bEnableAudio'
+	if ($now -ne '0') { 'Skyrim.ini: the sound is on'; return }
+	if (-not (Test-Path -LiteralPath $beforeNoAudio)) { 'Skyrim.ini: the sound is OFF by a setting that is not ours ([Audio] bEnableAudio=0, no *.skyrimcoop-before-noaudio): left as it is'; return }
+	$was = Get-IniKey $beforeNoAudio 'Audio' 'bEnableAudio'
+	if ($was -eq '0') { 'Skyrim.ini: the sound is OFF, and was before an earlier start of ours turned it off: left as it is'; return }
+	if ($null -eq $was) { $was = '1' }
+	Set-IniKey 'Audio' 'bEnableAudio' $was | Out-Null
+	"Skyrim.ini: the sound turned back on ([Audio] bEnableAudio=$was; an earlier start of ours had turned it off)"
+}
+
 # The call stack of a crash log, without the module list (which always names SkyrimCoop.dll).
 function Get-CrashStack([string]$a_path) {
 	$text = Get-Content -LiteralPath $a_path -Raw
 	if ($text -match '(?s)CALL STACK[^\n]*\n(.*?)\n\s*REGISTERS:') { return $Matches[1] }
 	return ($text -split 'MODULES:')[0]
 }
+
+if ($SoundOnly) { Set-Sound; exit 0 }
 
 if ($RestoreIni) {
 	if (Get-Process SkyrimSE -ErrorAction SilentlyContinue) { throw 'Skyrim is running: the game writes Skyrim.ini as it quits; stop it first' }
@@ -86,12 +130,9 @@ if (Get-Process Fallout4 -ErrorAction SilentlyContinue) { throw 'Fallout 4 is ru
 if (-not (Get-Process steam -ErrorAction SilentlyContinue)) { throw 'Steam is not running: start it (signed in) first' }
 if (-not (Test-Path -LiteralPath $skyrimIni)) { throw "No ${skyrimIni}: run firststart.ps1 first" }
 
-if ($NoAudio) {
-	# Into the ini the game is left with, not a -Cell start's changed copy: put that back first.
-	Restore-Ini | Out-Null
-	if (-not (Test-Path -LiteralPath $beforeNoAudio)) { Copy-Item -LiteralPath $skyrimIni -Destination $beforeNoAudio }
-	if (Set-IniKey 'Audio' 'bEnableAudio' '0') { 'Skyrim.ini: [Audio] bEnableAudio=0 (this machine has no audio device)' } else { 'Skyrim.ini: the sound is off already ([Audio] bEnableAudio=0)' }
-}
+# Into the ini the game is left with, not a -Cell start's changed copy: that is put back first.
+Restore-Ini
+Set-Sound
 
 if ($Cell) {
 	if ($Cell -notmatch '^[A-Za-z0-9_]+$') { throw "'$Cell' is not a cell's editor id" }
@@ -103,8 +144,6 @@ if ($Cell) {
 	$lines.Insert($general + 1, "sStartingConsoleCommand=coc $Cell")
 	[IO.File]::WriteAllLines($skyrimIni, $lines, [Text.Encoding]::Default)
 	"Skyrim.ini: sStartingConsoleCommand=coc $Cell"
-} elseif (-not $NoAudio) {
-	Restore-Ini
 }
 
 for ($attempt = 1; ; $attempt++) {
@@ -144,11 +183,17 @@ for ($attempt = 1; ; $attempt++) {
 		Sort-Object LastWriteTime | Select-Object -Last 1
 	if (-not $crash) { break }
 	$after = [int]($crash.LastWriteTime - $started).TotalSeconds
-	$ours = (Get-CrashStack $crash.FullName) -match 'SkyrimCoop'
+	$stack = Get-CrashStack $crash.FullName
+	$ours = $stack -match 'SkyrimCoop'
+	$sound = ''
+	if (-not $NoAudio -and -not $ours -and $after -le $EARLY_SECONDS) {
+		$sound = if ($stack -match '(?i)xaudio|x3daudio|audioses|mmdevapi') { 'IT DIED ON ITS AUDIO THREAD (its call stack names the audio library): VM_NO_AUDIO=1 starts the VM with its sound off, for this round' } else { 'its sound was on; if this goes on, VM_NO_AUDIO=1 starts the VM with its sound off, for one round' }
+	}
 	if ($after -gt $EARLY_SECONDS -or $ours) {
 		"the game crashed $after s after the start: $($crash.Name)$(if ($ours) { ', with a SkyrimCoop frame in its call stack' })"
 		break
 	}
+	if ($sound) { $sound }
 	if ($attempt -ge 2) {
 		"the game died again $after s after the start ($($crash.Name), no SkyrimCoop frame): two in a row, stopping (circuit breaker; the rig needs looking at)"
 		break

@@ -22,6 +22,7 @@ engine_mode() {
 	local w r bad=0
 	for w in host vm; do
 		r=$(dc "$w" "standins move $1")
+		# proof: $1 is on or off, never empty
 		if [ "$(field moveEngine "$r")" = "$1" ]; then pass "$w: the stand-in's movement by the engine is $1" "$r"
 		else fail "$w: the stand-in's movement by the engine is $1" "$r"; bad=1; fi
 	done
@@ -33,6 +34,9 @@ engine_leg() {
 	local steps0 snaps0 steps snaps
 	steps0=$(engine_count "$2" engSteps); snaps0=$(engine_count "$2" engSnaps)
 	move_leg "$1" "$2" "$3" "$4"
+	# A leg move_leg passed over (it starts near its end: no walk) moves no stand-in: nothing for the engine's counts to
+	# judge (gate030o's vm leg 4, 217 u from its end after leg 3's walk stopped short: engSteps 30 < 60, a FAIL of no walk).
+	[ "${MOVE_LEG_SKIPPED:-0}" = 1 ] && return
 	steps=$(engine_count "$2" engSteps); snaps=$(engine_count "$2" engSnaps)
 	engine_judge "$4" "$steps0" "$steps" "$snaps0" "$snaps" "$(dc "$2" standins | grep -o 'engLastSnap=[^ ]* engWorst=[^ ]*')"
 }
@@ -51,6 +55,7 @@ step_engine() {
 		for mover in vm host; do
 			watcher=$(other "$mover"); i=0
 			[ "$mover" = vm ] && legs=$MOVE_LEGS_VM || legs=$MOVE_LEGS_HOST
+			to_course "$watcher" "$legs"   # the watcher within the engine's high list of the whole course (steps.sh)
 			watch "$watcher"   # a body out of view gets no pose: no legs to judge (as step_move)
 			for leg in $legs; do i=$((i + 1)); engine_leg "$mover" "$watcher" "$leg" "engine $mover leg $i"; done
 			unwatch "$watcher"
@@ -75,5 +80,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "engine_judge: never moved by the engine fails" "$(engine_judge leg 10 10 0 0 '' | grep -c '^FAIL')" 1
 	t "engine_judge: put in place over and over fails" "$(engine_judge leg 10 900 0 90 '' | grep -c '^FAIL')" 1
 	t "engine_judge: no count is no pass" "$(engine_judge leg '' 900 0 0 '' | grep -c '^FAIL')" 1
+	move_leg() { MOVE_LEG_SKIPPED=1; }
+	t "engine_leg: a leg passed over is not judged" "$(engine_leg vm host 0,0,1 leg | grep -c '^\(PASS\|FAIL\)')" 0
+	move_leg() { MOVE_LEG_SKIPPED=0; }
+	t "engine_leg: a leg walked is judged" "$( [ "$(engine_leg vm host 0,0,1 leg | grep -c '^\(PASS\|FAIL\)')" -ge 1 ] && echo judged)" judged
+	# to_course: the watcher far off the first leg's end walks there; near it, or legs of no fixed end, it does not.
+	WALKS=$d/walks; : >"$WALKS"
+	walk_wait() { WALK_END=arrived; }
+	dc() { case $2 in where) echo "pos=($WPOS,-47347,-140)";; walkto*) echo "$2" >>"$WALKS"; echo "walking to";; esac; }
+	WPOS=21300; to_course host "@18300,-47347,1.0 @17290,-47347,1.0" >/dev/null
+	t "to_course: 3000 u off, the watcher walks to the first leg's end" "$(cat "$WALKS")" "walkto 18300 -47347 1.0 90 60"
+	: >"$WALKS"; WPOS=18500; to_course host "@18300,-47347,1.0" >/dev/null
+	t "to_course: 200 u off, no walk" "$(cat "$WALKS")" ""
+	: >"$WALKS"; WPOS=21300; to_course host "0,500,1.0" >/dev/null
+	t "to_course: legs from where the player stands, no walk" "$(cat "$WALKS")" ""
 	rm -rf "$d"; exit $bad
 fi

@@ -430,6 +430,57 @@ namespace FaceRules
 		bool                             done = false;
 	};
 
+	// ---- the face's tint texture ----
+
+	// A head the engine builds at run time (a stand-in on a copy of its preset) gets no face tint texture: the engine's
+	// face tint comes only from the NPC's precomputed FaceTint file (+3BFC70 builds
+	// "Textures\Actors\Character\FaceGenData\FaceTint\<plugin>\<id>.dds" from the NPC's plugin, and a copy made at run time
+	// has none: TESNPC's copy, +3BDD00, does not copy the plugin it came from), set on the face's material at +3C34C0; the
+	// player's own comes from a render target the race menu draws (+96BE70). So the stand-in's face is drawn with whatever
+	// the head's material had, and showed a dark face. Ours is one colour, laid in a small texture made by the engine's own
+	// calls: the skin tone's colour where the face has a skin-tone layer (the base the engine's tint is composed on), drawn
+	// toward the shader's neutral grey by its strength; that grey (128) otherwise, with which the face shader draws the skin
+	// texture as it is (DefaultGreyMap, 0x80808080, the engine's own default tint).
+	inline constexpr std::uint8_t  TINT_NEUTRAL = 128;
+	inline constexpr std::uint8_t  TINT_SKIN_TONE = 6;  // TintMask::Type::kSkinTone
+	inline constexpr std::uint32_t TINT_GREY = 0xFF808080;
+
+	// The colour of a face's tint texture (Protocol::PackColor, alpha 255).
+	[[nodiscard]] inline std::uint32_t FaceTintColor(const Protocol::PlayerFace& a_face)
+	{
+		const auto skin = std::ranges::find_if(a_face.tints, [](const Protocol::FaceTint& a_tint) { return a_tint.type == TINT_SKIN_TONE && a_tint.value > 0; });
+		if (skin == a_face.tints.end()) {
+			return TINT_GREY;
+		}
+		const float strength = static_cast<float>((std::min)(skin->value, std::uint8_t{ 100 })) / 100.0f;
+		const auto  channel = [&](int a_shift) {
+			const float c = static_cast<float>((skin->color >> a_shift) & 0xFF);
+			return static_cast<std::uint8_t>(std::lround(TINT_NEUTRAL + (c - TINT_NEUTRAL) * strength));
+		};
+		return Protocol::PackColor(channel(0), channel(8), channel(16), 0xFF);
+	}
+
+	// ---- the body's skin colour ----
+
+	// The colour the engine gives a player's body from its skin tone mask (Protocol::PackColor, alpha 255), as
+	// TESNPC::SetSkinFromTint (SE +360480, ID 24206; AE +3BFE40, ID 24710) writes it into TESNPC::bodyTintColor (+0x246)
+	// from the first mask of type kSkinTone (TintMask +0x10 == 6): each channel (int)((c * alpha / 255 + (1 - max(alpha, 0))
+	// * 0.5) * 255), clamped to 0-255 (AE's constants at +1B5BDC8 = 1/255, +1B5BE28 = 1, +1B5BE14 = 0.5, +1B5BF6C = 255).
+	// A mask at alpha 0 gives the neutral grey 7F7F7F, never its colour: a body tint read from the colour alone, as it was,
+	// gave a stand-in a black body (0x000000) for a skin tone mask of colour 0 that draws nothing. The body's own skin
+	// material reads bodyTintColor / 255 when it is built (SE +1CCD50, ID 15561: SetSkinFromTint with no mask).
+	[[nodiscard]] inline std::uint32_t BodyTintOfSkinTone(std::uint32_t a_color, float a_alpha)
+	{
+		const float alpha = std::isfinite(a_alpha) ? a_alpha : 0.0f;
+		const float rest = (1.0f - (alpha <= 0.0f ? 0.0f : alpha)) * 0.5f;
+		const auto  channel = [&](int a_shift) {
+			const float c = static_cast<float>((a_color >> a_shift) & 0xFF);
+			const float v = (c * alpha * (1.0f / 255.0f) + rest) * 255.0f;
+			return static_cast<std::uint8_t>(std::isfinite(v) ? static_cast<int>(std::clamp(v, 0.0f, 255.0f)) : 0);  // truncated, as the engine's cast
+		};
+		return Protocol::PackColor(channel(0), channel(8), channel(16), 0xFF);
+	}
+
 	// ---- what a stand-in's head shows ----
 
 	// A hair tint as the engine set it on a head's hair (a colour 0-1 a channel, or 0-2 at the scale the library's
@@ -536,6 +587,28 @@ namespace FaceRules
 		out.details = a_sent.faceDetails == 0 || a_sent.faceDetails == a_shown.faceDetails;
 		out.skin = a_sent.skin == 0 || a_sent.skin == a_shown.skin;
 		return out;
+	}
+
+	// ---- a tint mask put on our player's own list (the rig's `faces distinct`) ----
+	//
+	// A player's tint list is kept by place: the save writer (+73E7B0) writes, for each place i, the TINI index of its race's
+	// tint asset i with that mask's colour and alpha, and the loader (+73EAD0) makes each mask again from the asset that TINI
+	// names, at that asset's place. A mask of asset k laid at another place i comes back from a save as asset i's: another
+	// texture, another face. So one is put at its asset's own place: the mask there given it, else the list made long enough
+	// with masks that draw nothing (alpha 0, each of its own place's asset) and ours after them.
+	// (An empty place within the list is left alone: no tint.)
+	struct TintPlace
+	{
+		bool          put = false;      // a tint is put
+		bool          replace = false;  // the list has a mask at the place: it is given ours
+		std::uint32_t fillers = 0;      // else this many added before ours, which goes last
+	};
+	[[nodiscard]] constexpr TintPlace PlaceTint(std::uint32_t a_masks, std::uint32_t a_at, bool a_maskThere)
+	{
+		if (a_at < a_masks) {
+			return { .put = a_maskThere, .replace = a_maskThere, .fillers = 0 };
+		}
+		return { .put = true, .replace = false, .fillers = a_at - a_masks };
 	}
 
 	// As the developer channel says it: "parts=7/7 morphs=19 presets=4 tints=12/12 hair=1 height=1 body=1 details=1 skin=1".

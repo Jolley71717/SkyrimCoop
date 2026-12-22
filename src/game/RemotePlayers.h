@@ -24,9 +24,11 @@ namespace SKSE
 // where its friend is (StateBuffer), turns it, runs the engine's no-AI update and drives its animation graph (Gait; the
 // graph's Speed and Direction through the engine's own channels for them, GaitDrive).
 //
-// A stand-in is never saved (docs/DESIGN.md, "Nothing of the session in a save"): every one is taken out of the world
-// before the game writes a save (BeforeSave, from SKSE's kSaveGame: disabled then, deleted a second later, never both in
-// one frame) and placed again after; the co-save lists the ones taken out, and after a load any of them, or any other
+// A stand-in is never saved (docs/DESIGN.md, "Nothing of the session in a save"): before the game writes a save
+// (BeforeSave, from SKSE's kSaveGame) one standing in a cell stays where it is, drawn, kept out of the save by the
+// engine's temporary flag until the next frame (ThroughSave.h); one that can't stay (seated, riding, out of a cell) is
+// taken out of the world (disabled then, deleted a second later, never both in one frame) and placed again after. The
+// co-save lists them all, and after a load any of them, or any other
 // placed actor of a preset base, is removed (AfterLoad; that
 // sweep only runs when this game has a reason to look, so another mod's preset actors are left alone otherwise).
 //
@@ -61,11 +63,15 @@ namespace RemotePlayers
 	// first and deleted only once the game has taken it out (src/game/Retire.h); never both in one frame.
 	void TendGraveyard();
 
+	// Whether a stand-in or copy on its way out is disabled with its disable not run yet (Retire::DisableQueued).
+	[[nodiscard]] bool DisableQueued();
+
 	// A save is about to be loaded, or a new game started: the stand-ins go with the world (their players stay, and
 	// come back once the new world is there).
 	void ForgetStandIns();
 
-	// SKSE's kSaveGame, before the game writes the save: every stand-in is taken out of the world.
+	// SKSE's kSaveGame, before the game writes the save: every stand-in is kept out of it, staying in the world when it
+	// can (ThroughSave.h), taken out of the world when not.
 	void BeforeSave();
 	// The co-save's record of the stand-ins taken out for this save, and its reading at a load.
 	void WriteCoSave(SKSE::SerializationInterface* a_intf);
@@ -126,13 +132,12 @@ namespace RemotePlayers
 	// The actor state's movement bits of an actor this game moves for another (a stand-in or a copy), as Gait::Bits
 	// worked them out: one place sets them for both.
 	void ShowMoves(RE::Actor* a_actor, const Gait::MoveBits& a_bits);
-	// Whether its graph goes into and out of swimming (its race walks; a fish's is always in water): Gait::Next's a_swimEvents.
+	// Whether it goes into and out of swimming (its race walks; a fish's is always in water): Water::SwimPlaced runs for it.
 	[[nodiscard]] bool SwimsAsMode(const RE::Actor* a_actor);
-	// In water: placed again where it is shown after the engine's update when that moved it off its height
-	// (Gait::Refloat: the water's pull to the surface). True when it was. a_drift: how far the engine's update moved it
-	// up (down negative) off the height it was shown at, put back or not, when it is shown swimming (for `swim`: what the
-	// engine did, not where the plugin put it after).
-	bool HoldDepth(RE::Actor* a_actor, const Protocol::PlayerState& a_state, float* a_drift = nullptr);
+	// In water, after the engine's update: whether that moved it off the height it was placed at (Gait::Refloat). Not put
+	// back: the controller's swim state (Water::SwimPlaced) carries the depth, and this counts where it did not (the
+	// rig's refloats=). a_drift: how far up (down negative), when it is shown swimming.
+	bool OffDepth(RE::Actor* a_actor, const Protocol::PlayerState& a_state, float* a_drift = nullptr);
 	// What the game's own actor update does at its end and the no-AI update (a stand-in's, a copy's) does not: an actor
 	// that still wants to draw or put away is told again: its friend's wish (a_friendDrawn, a stand-in) or the wish it
 	// has (a copy; StandInRules::FinishWish). True when it was.
@@ -183,6 +188,14 @@ namespace RemotePlayers
 	// given up, how often the water moved it off the height it was shown at (refloats) and the engine's last move of it
 	// (drift).
 	[[nodiscard]] std::string Swim();
+	// The swim starts and stops asked of the engine for a stand-in, and those it did not perform (describe). None for an
+	// actor that is no friend's stand-in.
+	struct SwimAnswers
+	{
+		std::uint64_t taken = 0;
+		std::uint64_t refused = 0;
+	};
+	[[nodiscard]] std::optional<SwimAnswers> SwimAnswersOf(const RE::Actor* a_actor);
 
 	// The co-save record's type: "SKST" (stand-ins).
 	inline constexpr std::uint32_t COSAVE_STANDINS = 0x54534B53;

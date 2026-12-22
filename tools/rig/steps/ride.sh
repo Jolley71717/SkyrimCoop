@@ -27,7 +27,8 @@
 #      ride (quicks= rose) is a WARN: the engine had it on the mount but not in the saddle.
 #   5. Removal while seated (the class of the stand-in removal crash): when the VM watches, the VM saves (never the
 #      host) with its stand-in of the host seated: it lives, the stand-in got off before it left the world
-#      (releases= rose), no stray, and it is seated again after. Each way, the VM leaves while the mover still rides:
+#      (releases= rose) or, if the engine would not let it off, was kept out of the save still in its ride (keptInRide= rose: the temporary flag before
+#      the ride check, TLA+ SavePath F1), no stray, and it is seated again after. Each way, the VM leaves while the mover still rides:
 #      both games live, no stray, the host's seated stand-in of the VM (when the VM rides) got off first; the VM joins
 #      again and the watcher's stand-in is seated again on the horse (the VM's new id and mount key when it rides).
 #   6. The mover presses A again (getting off) once its horse stands still (its player moves under 10 u in half a
@@ -123,6 +124,8 @@ rd_walk_over() { [[ $(dc "$1" walkto) == "not walking"* ]]; }
 rd_settled() { local p; p=$(rd_rider "$(dc "$1" ride)" "$2"); rd_seated_in "$p" && [ "$(field busy "$p")" = 0 ]; }
 # rd_owner <who> <NPC key>: who runs it, as that game's book says
 rd_owner() { npc_col "$(npc_rows "$(dc "$1" 'npcs list')")" "$2" 2; }
+# rd_loaded_in <game> <form id>: the game lists it with a local id (loaded there)
+rd_loaded_in() { local l; l=$(npc_col "$(npc_rows "$(dc "$1" 'npcs list')")" "$2" 14); [[ $l =~ ^[0-9A-F]{8}$ ]] && [ "$l" != 00000000 ]; }
 rd_run_by() { [ "$(rd_owner "$1" "$2")" = "$3" ]; }
 rd_run_by_both() { rd_run_by host "$1" "$2" && rd_run_by vm "$1" "$2"; }
 
@@ -166,7 +169,7 @@ RD_ID=""
 
 # ride_save <host's id>: the VM saves while its stand-in of the host's player is seated (never the host)
 ride_save() {
-	local id=$1 r rel0 saves hp0 hp1 foes=0
+	local id=$1 r rel0 kr0 saves hp0 hp1 foes=0
 	section "ride: the VM saves while its stand-in of the host is seated (the host never saves)"
 	# No NPC left fighting a player by an earlier step (set-up): one there is said, and taken out of the fight; and the VM's
 	# player's health read before and after the leg, with what took any of it (`downed` health=, `damage ours`).
@@ -177,6 +180,7 @@ ride_save() {
 	hp0=$(field health "$(dc vm downed)")
 	say "ride save: the VM's player has ${hp0:-?} health before the save; its last losses: $(dc vm 'damage ours' | cut -c1-300)"
 	rel0=$(field releases "$(rd_counts "$(dc vm ride)")")
+	kr0=$(field keptInRide "$(dc vm standins)")
 	saves=$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)
 	r=$(dc vm "console save $SAVE_NAME"); [ "$r" = ran ] || { fail "ride save: the VM saves" "the console refused: $r"; return 1; }
 	sleep 8
@@ -187,10 +191,18 @@ ride_save() {
 	fi
 	pass "ride save: the VM's game lives through its save with a seated stand-in" "its dev channel answers"
 	expect_ge "ride save: the VM's log says it saved" "$(log_since_mark vm "Save: saving \"$SAVE_NAME" | wc -l)" $((saves + 1))
-	if is_num "$rel0"; then
-		expect_ge "ride save: the stand-in got off its horse before the save took it out (releases=)" "$(field releases "$(rd_counts "$(dc vm ride)")")" $((rel0 + 1))
+	# The save takes one of two ways for a stand-in seated at it (RemotePlayers.cpp, the save's pass over the stand-ins):
+	# it gets off its horse first (Riding::Release: releases= rises) and is kept out as any other, or, when the engine
+	# won't let it off, it is kept out still in its ride (keptInRide= rises: the temporary flag before the ride check,
+	# TLA+ SavePath F1). Either is right, never neither; one save takes one way, so both never rise.
+	local rel1 kr1
+	rel1=$(field releases "$(rd_counts "$(dc vm ride)")"); kr1=$(field keptInRide "$(dc vm standins)")
+	if ! is_num "$rel0" || ! is_num "$kr0" || ! is_num "$rel1" || ! is_num "$kr1"; then
+		fail "ride save: the stand-in seated at the save got off first or was kept out in its ride (releases= or keptInRide=)" "a count missing: releases ${rel0:-?} -> ${rel1:-?}, keptInRide ${kr0:-?} -> ${kr1:-?}"
+	elif [ "$rel1" -ge $((rel0 + 1)) ] || [ "$kr1" -ge $((kr0 + 1)) ]; then
+		pass "ride save: the stand-in seated at the save got off first or was kept out in its ride (releases= or keptInRide=)" "releases $rel0 -> $rel1, keptInRide $kr0 -> $kr1"
 	else
-		fail "ride save: the stand-in got off its horse before the save took it out (releases=)" "no releases= count before the save: $(rd_counts "$(dc vm ride)")"
+		fail "ride save: the stand-in seated at the save got off first or was kept out in its ride (releases= or keptInRide=)" "neither rose: releases $rel0 -> $rel1, keptInRide $kr0 -> $kr1"
 	fi
 	expect_zero "ride save: no stray stand-in after the save (strays=)" "$(field strays "$(dc vm strays)")"
 	if wait_until 30 placed vm && wait_until "$RIDE_WAIT" rd_seated vm "$id"; then
@@ -259,9 +271,13 @@ ride_way() {
 		rig_fault state "$label: a horse placed by the $m (set-up)" "the console refused player.placeatme $base 1: $r"
 		return
 	fi
-	sleep 2
-	found=$(dc "$m" 'ride find 600')
-	horse=$(rd_find "$found" id); hbase=$(rd_find "$found" base)
+	# the placed horse can take a few seconds to load in a game just started (gate030o: mount none at 2 s)
+	for ((i = 0; i < 5; i++)); do
+		sleep 2
+		found=$(dc "$m" 'ride find 600')
+		horse=$(rd_find "$found" id); hbase=$(rd_find "$found" base)
+		[ -n "$horse" ] && [ "$hbase" = "$base" ] && break
+	done
 	if [ -z "$horse" ] || [ "$hbase" != "$base" ] || ! rd_runtime "$horse"; then
 		# not the one placed (another horse nearby, one of the load order): neither ridden nor deleted
 		rig_fault state "$label: the horse placed by the $m is the one found (set-up)" "placed base $base; ride find gave: $found"
@@ -329,7 +345,7 @@ ride_way() {
 			rig_fault input "$label: the $m's horse goes forward under its rider (for the carry check)" "its copy in the $w's game went ${moved:-?} u in $RIDE_GO ms (want $RIDE_MOVED u): $(cut -c1-200 <<<"$part")"
 		else
 			say "ride: the $w's copy of the horse went $moved u while the $m rode"
-			if [ "$seatedN" = "$n" ]; then
+			if [ "$n" -gt 0 ] && [ -n "$part" ] && [ "$seatedN" = "$n" ]; then
 				pass "$label: riding, the $w's stand-in stays seated on its mount (each of $n samples)" "$(cut -c1-200 <<<"$part")"
 			else
 				fail "$label: riding, the $w's stand-in stays seated on its mount (each of $n samples)" "seated in $seatedN of $n: $(cut -c1-200 <<<"$part")"
@@ -386,12 +402,19 @@ ride_npc_way() {
 	local m=$1 w=$2 label="ride npc ($1's person rides, $2 watches)" mid wid pick key local found horse r part was
 	mid=$(field player "$(dc "$m" 'session status')"); wid=$(field player "$(dc "$w" 'session status')")
 	# 8. a person of the mover's, and a horse of the load order brought to the watcher (its game runs it first)
-	pick=$(rd_npc_pick "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")")
+	pick=$(person_pick "$m" "$w" "$label" rd_npc_pick)
 	if [ -z "$pick" ]; then
 		rig_fault state "$label: a person the $m runs that the $w shows (set-up)" "$(dc "$m" npcs | cut -c1-200)"
 		return
 	fi
 	read -r key local <<<"$pick"
+	# the pick is one snapshot: the take-over may not have landed (095527: the vm's 0001348C still the host's, owner=1
+	# local=00000000, after "takes it over: 'used'"), and a mountactor on a person the mover does not run is undone by its
+	# runner's states: both games agree the mover runs it, with a local id, before anything is brought
+	if ! [[ $local =~ ^[0-9A-F]{8}$ ]] || [ "$local" = 00000000 ] || ! ns_agree "$m" "$w" "$key" "$mid"; then
+		rig_fault state "$label: the take-over did not land: the $m runs $key with a local id, and the $w shows its copy (set-up)" "local=${local:-none}; ${NS_AGREE_LAST:-}; $(dc "$m" "npcs $key" | cut -c1-160)"
+		return
+	fi
 	found=$(dc "$w" 'ride order'); horse=$(rd_order "$found")
 	if [ -z "$horse" ] || rd_runtime "$horse"; then
 		rig_fault state "$label: a horse of the load order no one rides (set-up)" "ride order: $found"
@@ -408,6 +431,13 @@ ride_npc_way() {
 		say "ride npc: the horse $horse brought to the $w's player (set-up); run by $(rd_owner "$w" "$horse"), not the $w: its letting go is not what hands it over"
 	fi
 	was=$(rd_owner "$w" "$horse")
+	# The horse loaded in the mover's game before its person is sent to it: a moveto to a horse the mover's game has not
+	# loaded sends the person out of its loaded cells, its game lets it go and the watcher takes it back (095527, the take-over
+	# undone by the rig's own moveto)
+	if ! wait_until "$RIDE_NPC_WAIT" rd_loaded_in "$m" "$horse"; then
+		rig_fault state "$label: the horse $horse loaded in the $m's game, near its person $key (set-up)" "not in $RIDE_NPC_WAIT s: the $m's row of it: $(dc "$m" "npcs $horse" | cut -c1-160); the $m at $(pos_of "$m"), the $w at $(pos_of "$w")"
+		return
+	fi
 	# The person beside the horse in the mover's game, out of any fight (set-up): the engine's mount refuses a rider farther
 	# from the mount than a game setting's reach (+6D3720, which +6ABE40 asks first); f6's person stood where it was, on=0.
 	dc "$m" "console $local.stopcombat" >/dev/null
@@ -415,8 +445,17 @@ ride_npc_way() {
 	say "ride npc: the $m's person $key brought beside the horse $horse with the console (moveto, $RIDE_NPC_SIDE u aside; set-up)"
 	sleep 2
 	r=$(dc "$m" "console $local.mountactor $horse")
+	# Seated only where the mover's game ran the horse itself (gate030o, 19:19: "run by 1, not the vm"); each run where
+	# the watcher ran it the person stayed on=0 mountActor=0, with no line of the mod's: once more, brought to it again,
+	# and what the mover's game had of the horse and the person said with the fault
+	if [ "$r" = ran ] && ! wait_until "$RIDE_WAIT" rd_npc_said "$m" "$key" "$horse"; then
+		say "ride npc: the $m's person $key not on the horse $horse after mountactor (run by $(rd_owner "$m" "$horse") in the $m, $(rd_owner "$w" "$horse") in the $w): brought to it again, mountactor once more (set-up)"
+		dc "$m" "console $local.moveto $horse $RIDE_NPC_SIDE 0 0" >/dev/null
+		sleep 2
+		r=$(dc "$m" "console $local.mountactor $horse")
+	fi
 	if [ "$r" != ran ] || ! wait_until "$RIDE_WAIT" rd_npc_said "$m" "$key" "$horse"; then
-		rig_fault input "$label: the $m's person $key gets on the horse $horse (the console's mountactor; set-up)" "console: $r; $(dc "$m" ride | cut -c1-220)"
+		rig_fault input "$label: the $m's person $key gets on the horse $horse (the console's mountactor; set-up)" "console: $r; the horse run by $(rd_owner "$m" "$horse") in the $m (was $was in the $w); the $m's horse: $(dc "$m" 'ride order' | grep -o "horse id=$horse[^|]*" | head -1 | cut -c1-120); its person: $(dc "$m" "npcs $local" | cut -c1-160); $(dc "$m" ride | cut -c1-220)"
 		dc "$m" "ride off $local" >/dev/null
 		return
 	fi
@@ -429,7 +468,7 @@ ride_npc_way() {
 		fail "$label: the $w's copy of the person is seated on a mount (seated=1 engineOn=1 onOther=0)" "$(rd_rider_npc "$(dc "$w" ride)" "$key" | cut -c1-220); $(rd_counts "$(dc "$w" ride)")"
 	fi
 	part=$(rd_rider_npc "$(dc "$w" ride)" "$key")
-	if [ "$(field mount "$part")" = "$horse" ]; then
+	if [ -n "$horse" ] && [ "$(field mount "$part")" = "$horse" ]; then
 		pass "$label: the $w seats it on its copy of the load-order horse (mount=$horse)" "mountHere=$(field mountHere "$part")"
 	else
 		fail "$label: the $w seats it on its copy of the load-order horse (mount=$horse)" "mount=$(field mount "$part") mountHere=$(field mountHere "$part")"
@@ -457,10 +496,10 @@ ride_npc_way() {
 step_ride() {
 	local w
 	for w in host vm; do still $w; done
-	ride_way vm host
-	ride_way host vm
-	ride_npc_way vm host
-	ride_npc_way host vm
+	leg ride_way vm host
+	leg ride_way host vm
+	leg -p vm host ride_npc_way vm host
+	leg -p host vm ride_npc_way host vm
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------
@@ -586,7 +625,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: a rider no one gets off keeps its horse (never deleted under it)" "$(fake_ride stuck)" "PASS:5 RIG:2 kept left"
 	t "way: a horse no one mounted goes" "$(fake_ride nomount)" "RIG:1 "
 
-	# The save and the rejoin with a seated stand-in, both games faked. FK_MODE: ok, norelease (the save took the
+	# The save and the rejoin with a seated stand-in, both games faked. FK_MODE: ok (got off first), kept (kept out still in its ride), neither (the save took the
 	# stand-in out still seated), stray (a stray after the save), noseat (not seated again after the save), rejoinoff
 	# (not seated again after the rejoin), leaverelease (the host's stand-in of the VM left the world still seated).
 	fake_keep() {
@@ -597,11 +636,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm console save"*) echo 1 > "$FK/saved"; echo ran ;;
 			*" ping") echo pong ;;
 			"vm session leave") echo 0 > "$FK/in"; echo 1 > "$FK/left"; echo "left role=none" ;;
+			"vm standins") echo "players=1 standins=1 keptInRide=$([ "$(cat "$FK/saved")" = 1 ] && [ "$FK_MODE" = kept ] && echo 1 || echo 0)" ;;
 			"vm strays") [ "$FK_MODE" = stray ] && [ "$(cat "$FK/saved")" = 1 ] && echo "strays=1" || echo "strays=0" ;;
 			*" strays") echo "strays=0" ;;
 			"vm ride")
 				s=$(cat "$FK/saved"); l=$(cat "$FK/left"); rel=$s; seated=1
-				[ "$FK_MODE" = norelease ] && rel=0
+				case $FK_MODE in kept|neither) rel=0;; esac
 				[ "$FK_MODE" = noseat ] && [ "$s" = 1 ] && seated=0
 				[ "$FK_MODE" = rejoinoff ] && [ "$l" = 1 ] && seated=0
 				echo "ours on=1 mount=FF000AB0@$([ "$l" = 1 ] && echo 3 || echo 2) | rider player=1 on=1 mount=FF000AB1@1 engineOn=$seated onOther=0 seated=$seated gap=10 | rides sent=1 releases=$rel" ;;
@@ -614,9 +654,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			A_OUT=$d/fk$RANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null; if [ "$2" = save ]; then ride_save 1 >/dev/null; else ride_rejoin "$3" "$4" >/dev/null; echo -n "id=$RD_ID "; fi
 			cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
-	# save ok: lives (1), its log (1), released (1), no stray (1), seated again (1)
-	t "save: all of it works" "$(fake_keep ok save)" "PASS:6 "
-	t "save: a stand-in taken out still seated fails" "$(fake_keep norelease save)" "FAIL:1 PASS:5 "
+	# save ok: lives (1), its log (1), got off or kept out in its ride (1), no stray (1), seated again (1), and the rest
+	t "save: all of it works (got off first)" "$(fake_keep ok save)" "PASS:6 "
+	t "save: all of it works (kept out still in its ride, TLA+ SavePath F1)" "$(fake_keep kept save)" "PASS:6 "
+	t "save: a stand-in neither got off nor kept out in its ride fails" "$(fake_keep neither save)" "FAIL:1 PASS:5 "
 	t "save: a stray after the save fails" "$(fake_keep stray save)" "FAIL:1 PASS:5 "
 	t "save: a stand-in not seated again fails" "$(fake_keep noseat save)" "FAIL:1 PASS:5 "
 	# rejoin, the host rides and the VM watches: lives (1), strays (2), joins (1), seated again (1)
@@ -628,7 +669,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 
 	# The NPC way, both games faked: the VM runs a person, the host is given a load-order horse with its console and
 	# runs it, the VM's console sets the person on it; the host's copy follows as the plugin would. FN_MODE: ok, noperson
-	# (the VM runs no person the host shows: the rig's), nohorse (no load-order horse: the rig's), nomount (the console's
+	# (the VM runs no person the host shows: the rig's), notaken
+	# (the VM's list has the person as the host's still: the take-over did not land, the rig's), farhorse (the VM never
+	# loads the horse: the rig's), nohorse (no load-order horse: the rig's), nomount (the console's
 	# mountactor does not seat the person: the rig's), noseat (the host's copy is never seated), kept (the host keeps
 	# running the horse), stuckon (the copy stays on after the person got off).
 	fake_npc() {
@@ -639,6 +682,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm npcs list")
 				on=$(cat "$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
 				[ "$FN_MODE" = noperson ] && echo "npcs=0" && return
+				[ "$FN_MODE" = notaken ] && echo "npcs=1 | 0001A001 local=0001A001 owner=1 role=copy kind=human at=(100,0,0) dead=0 child=0" && return
+				[ "$FN_MODE" = farhorse ] && echo "npcs=1 | 0001A001 local=0001A001 owner=2 role=run kind=human at=(100,0,0) dead=0 child=0" && return
 				echo "npcs=2 | 0001A001 local=0001A001 owner=2 role=run kind=human at=(100,0,0) dead=0 child=0 | 00097E1E local=00097E1E owner=$owner role=copy kind=horse at=(50,0,0) dead=0 child=0" ;;
 			"host npcs list")
 				on=$(cat "$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
@@ -662,6 +707,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# ok: seated (1), on the load-order horse (1), the horse goes with its rider (1), off (1)
 	t "npc: all of it works" "$(fake_npc ok)" "PASS:4 "
 	t "npc: no person to ride is the rig's" "$(fake_npc noperson)" "RIG:1 "
+	t "npc: a take-over that did not land is the rig's" "$(fake_npc notaken)" "RIG:1 "
+	t "npc: a horse the mover's game never loads is the rig's" "$(fake_npc farhorse)" "RIG:1 "
 	t "npc: no load-order horse is the rig's" "$(fake_npc nohorse)" "RIG:1 "
 	t "npc: a console mountactor that seats no one is the rig's" "$(fake_npc nomount)" "RIG:1 "
 	t "npc: a copy never seated fails" "$(fake_npc noseat)" "FAIL:1 PASS:3 "

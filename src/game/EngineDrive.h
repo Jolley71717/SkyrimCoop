@@ -11,7 +11,7 @@
 
 // An actor of another game's (a friend's stand-in, and later an NPC the host runs) moved by the engine's own movement step,
 // the way Skyrim (SE 1.7.104) moves any NPC. The rules, kept free of the game so they can be tested; the hook is
-// src/game/ActorEngine.cpp. Off by default (dev: standins move on). Not tested in a game.
+// src/game/ActorEngine.cpp. On by default for friends' stand-ins (dev: standins move on|off).
 //
 // Carried over from F4Multiplayer's src/game/EngineDrive.h: ToLocal, ToWorld, TurnBy, Plan, the snaps and their numbers.
 //
@@ -26,6 +26,11 @@
 // So in this mode the step runs as it is and only what ModifyMovementData hands on is ours: the path's velocity over the
 // frame, plus a bounded part of how far the body is off its path, with the turn to its path's heading. SetPosition is left
 // for when a body can't be caught up with: a jump in place, a new space, a new body, or the step not running for it.
+//
+// In the air the same step carries it. Its take-off is the engine's jump (MoveActions::Jump) or the ground ending under it;
+// the controller then has its height (its jump, its gravity, its landing), and only the way across the ground is ours.
+// Actor::Move (+689370, ID 37507; SE +5E4880, ID 36507) performs ActionFall and ActionLand itself as the controller goes
+// down and lands, which ends the graph's jump. So its height is its own, not its friend's, until both are on the ground.
 namespace EngineDrive
 {
 	using Clock = std::chrono::steady_clock;
@@ -82,6 +87,7 @@ namespace EngineDrive
 		float catchUpMax = 240.0f;  // u/s: the most that adds to its speed
 		float snapXY = 128.0f;      // u: further off across the ground than this, it is put on its path
 		float snapZ = 160.0f;       // u: ... or up or down (a fall through, a floor of the friend's this game lacks)
+		float snapAirZ = 400.0f;    // u: ... while its friend is in the air: a long fall begun a little later is that far behind
 		float moving = 50.0f;       // u/s: faster than this a step never goes back against the velocity
 	};
 	inline constexpr Tuning DEFAULT{};
@@ -100,7 +106,7 @@ namespace EngineDrive
 		kFar,    // off its path across the ground by more than snapXY
 		kFarUp,  // ... or up or down by more than snapZ
 		kStall,  // the engine's step has not run for it for STALLED
-		kAside,  // its friend stands, and it has stood elsewhere for ASIDE (a ledge it did not get up)
+		kAside,  // its friend is on the ground, and it has been elsewhere for ASIDE (a ledge or a roof it did not get up on)
 	};
 
 	[[nodiscard]] constexpr const char* Name(Snap a_snap)
@@ -123,18 +129,38 @@ namespace EngineDrive
 		}
 	}
 
+	// What the controller is told of its fall when a body is put somewhere: it falls from there, if it falls, and from now.
+	struct Fall
+	{
+		float start = 0.0f;  // fallStartHeight: the engine reads 0 as no fall at all (+1064A70)
+		float time = 0.0f;   // fallTime
+	};
+	[[nodiscard]] constexpr Fall FallFrom(const Vec& a_placed) { return { a_placed.z, 0.0f }; }
+
 	// A friend who stands while the body has stood further off than this, up or down too, for ASIDE: the engine's step can't
-	// get it there.
+	// get it there. A friend who walks on, on the ground, while the body is this far above or below them all that time (they
+	// jumped onto a roof and it fell short) is out of its reach too. Never one in the air: the body lands where it lands,
+	// and a friend whose states stopped mid-jump is no place to be put.
 	inline constexpr float                     ASIDE_OFF = 40.0f;   // u
 	inline constexpr float                     STANDING = 10.0f;    // u/s
 	inline constexpr std::chrono::milliseconds ASIDE{ 1000 };
-	[[nodiscard]] inline bool IsAside(const Vec& a_found, const Vec& a_target, const Vec& a_velocity)
+	[[nodiscard]] inline bool IsAside(const Vec& a_found, const Vec& a_target, const Vec& a_velocity, bool a_inAir = false)
 	{
-		return a_velocity.LengthXY() < STANDING && (a_target - a_found).Length() > ASIDE_OFF;
+		const Vec off = a_target - a_found;
+		return !a_inAir && ((a_velocity.LengthXY() < STANDING && off.Length() > ASIDE_OFF) || std::abs(off.z) > ASIDE_OFF);
 	}
 
+	// Its friend's height, as far as it can be judged by it.
+	enum class Height : std::uint8_t
+	{
+		kGround,  // on the ground
+		kAir,     // in the air: the body jumps and falls by its own controller, a little before or after them
+		kHeld,    // in the air when their states stopped: where they hang is no place to be, the body comes down
+	};
+
 	// Whether a body must be put on its path this frame, before the engine is asked to move it on.
-	[[nodiscard]] inline Snap Check(const Vec& a_found, const Vec& a_target, bool a_sameSpace, bool a_sameBody, bool a_stalled, const Tuning& a_tuning = DEFAULT)
+	[[nodiscard]] inline Snap Check(const Vec& a_found, const Vec& a_target, bool a_sameSpace, bool a_sameBody, bool a_stalled, Height a_height = Height::kGround,
+		const Tuning& a_tuning = DEFAULT)
 	{
 		if (!a_sameSpace) {
 			return Snap::kSpace;
@@ -146,7 +172,7 @@ namespace EngineDrive
 		if (!off.IsFinite() || off.LengthXY() > a_tuning.snapXY) {
 			return Snap::kFar;
 		}
-		if (std::abs(off.z) > a_tuning.snapZ) {
+		if (a_height != Height::kHeld && std::abs(off.z) > (a_height == Height::kAir ? a_tuning.snapAirZ : a_tuning.snapZ)) {
 			return Snap::kFarUp;
 		}
 		return a_stalled ? Snap::kStall : Snap::kNone;
@@ -182,13 +208,19 @@ namespace EngineDrive
 	{
 		Vec   position;
 		Vec   velocity;  // the path's, units a second
-		float heading = 0.0f;
+		float  heading = 0.0f;
+		Height height = Height::kGround;
 	};
 
 	struct Asked  // what the engine's step hands on in place of its own
 	{
 		Vec   local;         // the translation, in the actor's own frame for the heading it is turned to
 		float turn = 0.0f;   // the rotation about z
+		// How it goes, as the engine keeps it of any actor (its middle-high process): units a second across the ground, and
+		// which way from where it faces, radians clockwise. What its idles are picked by: a jump or a landing on the spot, or
+		// on the way (GetMovementSpeed, +33CFD0).
+		float speed = 0.0f;
+		float direction = 0.0f;
 	};
 
 	// The actors the engine is to move for us, and where to. Written by whoever moves them (the actor's own update) and read in
@@ -224,7 +256,16 @@ namespace EngineDrive
 			}
 			const auto delta = Plan(a_found, target.position, target.velocity, a_dt);
 			const auto turn = TurnBy(a_heading, target.heading);
-			return Asked{ ToLocal(delta, a_heading + turn), turn };
+			const float speed = target.velocity.LengthXY();
+			return Asked{ ToLocal(delta, a_heading + turn), turn, speed, speed > 0.0f ? TurnBy(a_heading + turn, std::atan2(target.velocity.x, target.velocity.y)) : 0.0f };
+		}
+
+		// Whether this actor is one we move now.
+		[[nodiscard]] bool Has(Key a_key, std::uint32_t a_id, Clock::time_point a_now) const
+		{
+			std::scoped_lock l{ lock };
+			const auto       it = entries.find(a_key);
+			return it != entries.end() && it->second.id == a_id && a_now - it->second.setAt <= FRESH;
 		}
 
 		// The engine's step has not asked for this actor for STALLED, though it has been set all that time.

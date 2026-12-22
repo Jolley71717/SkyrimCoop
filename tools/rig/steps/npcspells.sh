@@ -53,6 +53,9 @@ NPCSPELLS_SETTLE=${NPCSPELLS_SETTLE:-2}           # s: after a console cast, for
 NPCSPELLS_END=${NPCSPELLS_END:-12}                # s: for what a copy made to be ended (its dispel, or taken out MADE_GRACE 5 s after)
 NPCSPELLS_FIGHT_WAIT=${NPCSPELLS_FIGHT_WAIT:-25}  # s: for the copy to play a cast of its fighting runner's NPC
 NPCSPELLS_HEALTH=${NPCSPELLS_HEALTH:-5000}        # the health the runner's player is given for the fight
+NPCSPELLS_FIGHT_HOLD=${NPCSPELLS_FIGHT_HOLD:-11}  # s: NpcRules' FIGHT_HOLD and a second: a way's startcombat leaves its game a claim that long
+NPCSPELLS_AGREE=${NPCSPELLS_AGREE:-3}            # s: both lists agree on the person (runner role=run, watcher role=copy of it) this long
+NPCSPELLS_AGREE_WAIT=${NPCSPELLS_AGREE_WAIT:-20} # s: for them to agree, before the set-up is called missing
 
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
@@ -118,7 +121,7 @@ ns_take() {
 	local m=$1 w=$2 label=$3 mid=$4 wid other key mlocal r i
 	NS_PICK=""
 	wid=$(field player "$(dc "$w" 'session status')")
-	other=$(sh_pick "$(npc_rows "$(dc "$w" 'npcs list')")" "$(npc_rows "$(dc "$m" 'npcs list')")" "$wid" "$(pos_of "$m")" human)
+	other=$(sh_pick "$(npc_rows "$(dc "$w" 'npcs list')" | awk -v k="${NS_PREV_KEY:-none}" '$1 != k')" "$(npc_rows "$(dc "$m" 'npcs list')")" "$wid" "$(pos_of "$m")" human)
 	[ -n "$other" ] || return 1
 	key=${other%% *}
 	mlocal=$(npc_col "$(npc_rows "$(dc "$m" 'npcs list')")" "$key" 14)
@@ -128,9 +131,22 @@ ns_take() {
 	say "$label: set-up (dev use): the $m runs no person the $w shows; its player talks to the $w's $key (its copy $mlocal), which takes it over: '$r'"
 	sleep 2
 	for ((i = 0; i < 5; i++)); do in_world "$m" && break; dc "$m" 'pad button b' >/dev/null; sleep 1; done
-	if wait_until "$NS_TAKE_WAIT" _ns_runs "$m" "$w" "$mid" "$key"; then return 0; fi
+	if wait_until "$NS_TAKE_WAIT" _ns_runs "$m" "$w" "$mid" "$key"; then shut_menus "$m" >/dev/null 2>&1; return 0; fi
 	say "$label: set-up: the talk did not take $key over: $(dc "$m" "npcs $key" | cut -c1-160)"
 	NS_PICK=""; return 1
+}
+
+# person_pick <mover> <watcher> <label> <picker> [picker's last argument]: the picker's pick of a person the mover runs that
+# the watcher shows; when there is none, the mover's player talks to one the watcher runs (ns_take, said), and the
+# picker is asked again. Nothing when there is still none.
+person_pick() {
+	local m=$1 w=$2 label=$3 fn=$4 mid p
+	mid=$(field player "$(dc "$m" 'session status')")
+	p=$("$fn" "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" ${5:+"$5"})
+	if [ -z "$p" ] && ns_take "$m" "$w" "$label" "$mid" >&2; then  # its say lines to the log, not into the pick (gate030n/o: a person "19:18:54")
+		p=$("$fn" "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" ${5:+"$5"})
+	fi
+	echo "$p"
 }
 
 # ns_setup <runner> <watcher> <label>: the person picked, the spells found, the copy taught, the runner's NPC armed;
@@ -139,10 +155,17 @@ ns_setup() {
 	local m=$1 w=$2 label=$3 mid pick kind r
 	NS_KEY=""; NS_MLOCAL=""; NS_WLOCAL=""; NS_AIMED=""; NS_SELF=""; NS_SUMMON=""; NS_POWER=""; NS_TAUGHT=""
 	mid=$(field player "$(dc "$m" 'session status')")
-	pick=$(sh_pick "$(npc_rows "$(dc "$m" 'npcs list')")" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" human)
+	# the way before's person is skipped: its game held a fight claim on it (startcombat) and could take it back mid-leg
+	pick=$(sh_pick "$(npc_rows "$(dc "$m" 'npcs list')" | awk -v k="${NS_PREV_KEY:-none}" '$1 != k')" "$(npc_rows "$(dc "$w" 'npcs list')")" "$mid" "$(pos_of "$m")" human)
 	if [ -z "$pick" ] && ns_take "$m" "$w" "$label" "$mid"; then pick=$NS_PICK; fi
 	if [ -z "$pick" ]; then rig_fault state "$label: a person the $m runs that the $w shows (set-up)" "$(dc "$m" npcs | cut -c1-200)"; return 1; fi
 	read -r NS_KEY NS_MLOCAL _ <<<"$pick"
+	# the pick is one snapshot: before arming, both games agree on it for NPCSPELLS_AGREE s running (in the 9e4870e gate
+	# the vm had taken the host's pick back, role=run, by the time it was read)
+	if ! ns_agree "$m" "$w" "$NS_KEY" "$mid"; then
+		rig_setup state "$label: the $m runs $NS_KEY and the $w shows its copy, for $NPCSPELLS_AGREE s (set-up)" "not in $NPCSPELLS_AGREE_WAIT s: $NS_AGREE_LAST"
+		return 1
+	fi
 	NS_WLOCAL=$(npc_col "$(npc_rows "$(dc "$w" 'npcs list')")" "$NS_KEY" 14)
 	if ! [[ $NS_WLOCAL =~ ^[0-9A-F]{8}$ ]]; then rig_fault state "$label: the $w's copy of $NS_KEY (set-up)" "no local id: $(dc "$w" "npcs $NS_KEY" | cut -c1-200)"; return 1; fi
 	for kind in aimed self summon power; do
@@ -166,6 +189,28 @@ ns_setup() {
 		return 1
 	fi
 	say "$label: set-up (dev): the $m's NPC armed right=$NS_AIMED left=$NS_SELF voice=${NS_POWER:-none}"
+}
+
+# ns_agreed <runner> <watcher> <key> <runner's player>: true when the runner's row is role=run owner=its player and
+# the watcher's role=copy (owner that player, or none said); NS_AGREE_LAST says what each read
+NS_AGREE_LAST=""
+ns_agreed() {
+	local mr wr
+	mr=$(npc_rows "$(dc "$1" 'npcs list')" | awk -v k="$3" '$1 == k { print $2, $3; exit }')
+	wr=$(npc_rows "$(dc "$2" 'npcs list')" | awk -v k="$3" '$1 == k { print $2, $3; exit }')
+	NS_AGREE_LAST="the $1: ${mr:-not listed} (owner role); the $2: ${wr:-not listed}"
+	[ "$mr" = "$4 run" ] && { [ "$wr" = "$4 copy" ] || [ "$wr" = "- copy" ]; }
+}
+
+# ns_agree <runner> <watcher> <key> <runner's player>: both lists agree on it NPCSPELLS_AGREE s running, within
+# NPCSPELLS_AGREE_WAIT s
+ns_agree() {
+	local t=0 ok=0
+	while [ "$t" -lt "$NPCSPELLS_AGREE_WAIT" ]; do
+		if ns_agreed "$@"; then ok=$((ok + 1)); [ "$ok" -gt "$NPCSPELLS_AGREE" ] && return 0; else ok=0; fi
+		sleep 1; t=$((t + 1))
+	done
+	return 1
 }
 
 # ns_undo <runner> <watcher>: the runner's NPC's hands and voice emptied (what arm taught taken back), the spells the
@@ -287,6 +332,11 @@ ns_casts() {
 		fi
 	fi
 	dc "$m" "console $NS_MLOCAL.stopcombat" >/dev/null
+	dc "$m" "console $NS_MLOCAL.stopcombatalarmonactor" >/dev/null
+	# the fight drew others in (its friends join a fight on it): every NPC either game runs still on a player is stopped,
+	# or one goes on after (8bb77a6 pntt run: 00013491, never named by the rig, beat the host's player down in the inn
+	# during talk, 30 s after this fight)
+	sleep 2; foes_off "$m"; foes_off "$w"
 	if [ "$setav" = 1 ]; then dc "$m" "console $NS_MLOCAL.setav confidence $conf0" >/dev/null; dc "$m" "console $NS_MLOCAL.setav aggression $aggr0" >/dev/null; fi
 	dc "$m" "console player.restoreav health $((NPCSPELLS_HEALTH * 2))" >/dev/null
 	dc "$m" "console player.modav health -$NPCSPELLS_HEALTH" >/dev/null
@@ -304,13 +354,18 @@ npcspells_way() {
 	ns_ended_leg "$w" "$label"
 	ns_casts "$m" "$w" "$label"
 	ns_undo "$m" "$w"
+	NS_PREV_KEY=$NS_KEY
 }
 
 step_npcspells() {
 	local g
 	for g in host vm; do still $g; done
-	npcspells_way vm host
-	npcspells_way host vm
+	NS_PREV_KEY=""
+	leg -p vm host npcspells_way vm host
+	# the vm way ended with startcombat on its person: the vm's game claims it NPCSPELLS_FIGHT_HOLD s after
+	say "npcspells: waiting $NPCSPELLS_FIGHT_HOLD s: the vm's fight claim on ${NS_PREV_KEY:-its person} lapses"
+	sleep "$NPCSPELLS_FIGHT_HOLD"
+	leg -p host vm npcspells_way host vm
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------
@@ -330,6 +385,21 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "row: a run NPC's" "$(field castsSent "$(ns_row "$R" 0001A690)")" 7
 	t "row: none not listed" "$(ns_row "$R" 0001A67D)" ""
 	t "row: never the head" "$(ns_row "$R" spells)" ""
+	# ns_agreed: both lists read back, faked
+	AG_M=""; AG_W=""
+	dc() { case "$1 $2" in "host npcs list") echo "$AG_M" ;; "vm npcs list") echo "$AG_W" ;; *) echo ran ;; esac; }
+	AG_M='npcs 2 | 0001A690 owner=1 role=run kind=human local=0001A690'; AG_W='npcs 2 | 0001A690 owner=1 role=copy kind=human local=FF000901'
+	ns_agreed host vm 0001A690 1 && t "agreed: run here, copy there" yes yes || t "agreed: run here, copy there" no yes
+	AG_W='npcs 2 | 0001A690 owner=2 role=run kind=human local=0001A690'
+	ns_agreed host vm 0001A690 1 && t "agreed: not when the watcher took it back" yes no || t "agreed: not when the watcher took it back" no no
+	t "agreed: the reads said" "$NS_AGREE_LAST" "the host: 1 run (owner role); the vm: 2 run"
+	AG_W='npcs 2 | 0001A690 role=copy kind=human local=FF000901'
+	ns_agreed host vm 0001A690 1 && t "agreed: a copy row with no owner said" yes yes || t "agreed: a copy row with no owner said" no yes
+	NPCSPELLS_AGREE=2; NPCSPELLS_AGREE_WAIT=5
+	ns_agree host vm 0001A690 1 && t "agree: steady agreement" yes yes || t "agree: steady agreement" no yes
+	AG_W='npcs 2 | 0001A690 owner=2 role=run kind=human local=0001A690'
+	ns_agree host vm 0001A690 1 && t "agree: gives up when never agreed" yes no || t "agree: gives up when never agreed" no no
+	unset -f dc
 	t "hand: shown" "$(ns_hand "$(ns_row "$R" 0001A67C)" right)" shown
 	t "hand: lacks" "$(ns_hand "$(ns_row "$R" 0001A67C)" left)" lacks
 	t "hand: a run NPC's has no state" "$(ns_hand "$(ns_row "$R" 0001A690)" right)" ""
