@@ -220,10 +220,11 @@ namespace NpcSync
 		std::uint32_t                    hitSeq = 0;      // our hits on copies, numbered for the session
 		Protocol::NpcHitAnswers          answersOwed;     // to friends' hits on NPCs we run: sent next frame, before healths
 		std::set<Key>                    hitApplied;      // NPCs we run whose health goes out at once (a friend's hit applied)
-		std::map<Key, Protocol::NpcDeath> sessionDead;    // every NPC the session has dead (its runner's word), and how
-		std::set<Key>                    ourDeaths;       // of those, the ones this game said
+		CopyHealth::SessionDead          theDead;         // every NPC the session has dead
+		auto&                            sessionDead = theDead.dead;  // its runner's word, and how
+		auto&                            ourDeaths = theDead.ours;    // of those, the ones this game said
 		std::vector<Key>                 deathsSaid;      // said since Bodies last took them (TakeDeathsSaid)
-		CopyHealth::DeadHere             deadHere;        // the session's dead killed here, since the world loaded
+		auto&                            deadHere = theDead.here;     // the session's dead killed here, since the world loaded
 		std::mutex                       raiseLock;
 		CopyHealth::Raises               raises;          // under raiseLock: deliberate raises seen here (ResurrectHook, the scan)
 
@@ -1415,6 +1416,9 @@ namespace NpcSync
 				auto&      made = it->second;
 				const auto actor = made.handle.get();
 				const bool gone = !actor || actor->GetFormID() != it->first || actor->IsDeleted() || actor->IsDisabled();
+				if (gone) {
+					theDead.Ended(Key{ it->first, ourId });  // (one not loaded any more too: a body left behind)
+				}
 				if (gone && MadeRules::SayGone(made.rules)) {
 					made.rules.goneSaid = true;
 					auto source = made.rules.source;
@@ -1533,6 +1537,15 @@ namespace NpcSync
 					}
 					Key key{ id, 0 };
 					if (FormIds::IsRuntime(id)) {
+						// Another being under the form id of one of ours that the engine deleted since the last scan: not that one.
+						// The old one goes now, as deleted, and its end is said; the next scan finds the new one.
+						const auto before = loaded.find(Key{ id, ourId });
+						const auto madeBefore = ourMade.find(id);
+						if ((before != loaded.end() && NpcRules::Reborn(before->second.handle.get().get(), actor.get())) ||
+							(madeBefore != ourMade.end() && NpcRules::Reborn(madeBefore->second.handle.get().get(), actor.get()))) {
+							logs::info("NPCs: {:08X} is another NPC now, made under the form id of a spawn of ours that is gone: the old one's end first", id);
+							continue;
+						}
 						// Made as this game ran: shared as our spawn when our player or an NPC we run commands it (every
 						// summon, raised corpse and thrall, whoever cast it), or a horse of ours (NpcRules::SharedRuntime).
 						// One nobody commands (a quest's created alias, an encounter's, a script's) is said to the server
@@ -1594,6 +1607,7 @@ namespace NpcSync
 						const auto held = it->second.handle.get();
 						if (!held || held->GetFormID() != it->second.id || held->IsDeleted()) {
 							deletedSpawns.insert(it->first);
+							theDead.Ended(it->first);
 						}
 					}
 					it = loaded.erase(it);
@@ -1669,6 +1683,9 @@ namespace NpcSync
 					npc.reporter.Reset();
 					npc.raisedUnrun = !ours;
 				}
+				if (theDead.Born(key, looks, ourId)) {
+					logs::info("NPCs: our spawn {:08X} lives under the form id of one that died before: that death is not its own", key.id);
+				}
 				if (npc.raisedUnrun) {
 					if (ours || actor->IsDead()) {
 						npc.raisedUnrun = false;
@@ -1688,7 +1705,7 @@ namespace NpcSync
 				// - a body a spell or an effect has up for a while (Reanimated: a thrall, a zombie): the caster's summon,
 				//   looked at as the body it still is, and never run.
 				// (CopyHealth::LookOfDead)
-				if (sessionDead.contains(key) && looks != CopyHealth::DeadLooks::kSessionsRaise && CopyHealth::KillsOnLoad(ourId == hostId, ourDeaths.contains(key))) {
+				if (theDead.Kills(key, looks, ourId == hostId)) {
 					const bool alive = looks == CopyHealth::DeadLooks::kRisen;
 					// (one in a kill move or another pair is left to it, and a copy whose runner's body crashes is left to its
 					// crash, and either is killed after if it lives; meanwhile it stays here, never asked for, so nobody takes
@@ -3025,10 +3042,8 @@ namespace NpcSync
 		hitSeq = 0;
 		answersOwed.answers.clear();
 		hitApplied.clear();
-		sessionDead.clear();
-		ourDeaths.clear();
+		theDead.Clear();
 		deathsSaid.clear();
-		deadHere.Clear();
 		std::scoped_lock r{ raiseLock };
 		raises.Clear();
 	}
@@ -3333,8 +3348,8 @@ namespace NpcSync
 		}
 		for (const auto& death : a_msg.deaths) {
 			++counts.deathsIn;
-			if (sessionDead.size() < Protocol::MAX_NPCS || sessionDead.contains(death.key)) {
-				sessionDead[death.key] = death;
+			if (!theDead.Word(death, ourId)) {
+				continue;  // a spawn of our own: this game said it, and what lives here under its id by now is another one
 			}
 			// A copy here dies with it (CopyHealth::Copy::Look); one we run and have alive is killed as SendClaims finds it
 			// (our game ran it after its death was said: a hand-over on its way).

@@ -997,6 +997,10 @@ namespace NpcRules
 		return a_commander == Commander::kOurPlayer || a_commander == Commander::kOurNpc;
 	}
 
+	// Whether the actor found now under a run-time form id is another than the one known under it (a_held: what its handle
+	// finds, nullptr once the engine freed it): the engine gives a deleted one's id to the next it makes.
+	[[nodiscard]] constexpr bool Reborn(const void* a_held, const void* a_now) { return a_held != a_now; }
+
 	// The same, and a mount of ours (docs/DESIGN.md, "Riding"): one our player or an NPC this game runs rides, or our
 	// player's last ridden horse (a horse bought or placed as the game ran is a runtime reference), so the others have a
 	// copy of it to seat that rider on.

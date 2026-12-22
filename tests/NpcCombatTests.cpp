@@ -1488,6 +1488,100 @@ TEST("npc combat rules: the session's dead that live here are killed, a kill tha
 	CHECK(dead.Size() == 0u);
 }
 
+TEST("npc combat rules: a new spawn of ours under a dead one's form id lives, the old one's end said before or after it is born, or a late word of its death")
+{
+	using CopyHealth::DeadLooks;
+	using CopyHealth::LookOfDead;
+	using CopyHealth::SessionDead;
+	const auto     t = Steady::now();
+	constexpr auto US = 1u;  // ATRONACH_OF_1's game, not the host's
+	const auto     died = Protocol::NpcDeath{ .key = ATRONACH_OF_1, .killer = 1 };
+	// Our spawn died here, was said dead, and lay here as a body.
+	const auto oneDied = [&] {
+		SessionDead dead;
+		dead.dead[ATRONACH_OF_1] = died;
+		dead.ours.insert(ATRONACH_OF_1);
+		CHECK(dead.here.Look(ATRONACH_OF_1.id, false, t) == CopyHealth::DeadDo::kNothing);
+		return dead;
+	};
+	const auto newBorn = LookOfDead(false, false, false, false, false);
+	CHECK(newBorn == DeadLooks::kRisen);
+
+	// Its end was seen first: nothing of its death is left for the next one.
+	auto dead = oneDied();
+	dead.Ended(ATRONACH_OF_1);
+	CHECK(dead.dead.empty());
+	CHECK(dead.ours.empty());
+	CHECK(dead.here.Size() == 0u);
+	CHECK(!dead.Kills(ATRONACH_OF_1, newBorn, false));
+
+	// The new one is seen before the old one's end, or its end is never seen (a body left behind, deleted unloaded).
+	dead = oneDied();
+	CHECK(dead.Born(ATRONACH_OF_1, newBorn, US));
+	CHECK(!dead.Kills(ATRONACH_OF_1, newBorn, false));
+	CHECK(dead.here.Size() == 0u);
+	CHECK(!dead.Born(ATRONACH_OF_1, newBorn, US));  // once
+
+	// Seen first as this game runs it, the old one's death said by it: the same.
+	dead = oneDied();
+	CHECK(dead.Born(ATRONACH_OF_1, LookOfDead(false, false, true, true, false), US));
+	CHECK(dead.dead.empty());
+
+	// A late word of the old one's death (the server's, to everyone) comes after the new one was born: not its own.
+	dead = oneDied();
+	dead.Ended(ATRONACH_OF_1);
+	CHECK(!dead.Word(died, US));
+	CHECK(!dead.Kills(ATRONACH_OF_1, newBorn, false));
+	CHECK(dead.dead.empty());
+
+	// The new one dies in its turn: dead as any.
+	dead.dead[ATRONACH_OF_1] = died;
+	dead.ours.insert(ATRONACH_OF_1);
+	CHECK(!dead.Born(ATRONACH_OF_1, DeadLooks::kBody, US));
+	CHECK(dead.dead.contains(ATRONACH_OF_1));
+}
+
+TEST("npc combat rules: what really is dead stays dead: a body of our spawn through a load, a load-order NPC and a friend's spawn alive here killed, after a load and a rejoin too")
+{
+	using CopyHealth::DeadDo;
+	using CopyHealth::DeadLooks;
+	using CopyHealth::SessionDead;
+	const auto     t = Steady::now();
+	constexpr auto US = 1u;
+	SessionDead    dead;
+
+	// Our spawn's body, looked at again as the world loads: its death is kept, never taken for a new one.
+	dead.dead[ATRONACH_OF_1] = { .key = ATRONACH_OF_1, .killer = 1 };
+	dead.ours.insert(ATRONACH_OF_1);
+	dead.here.Clear();
+	CHECK(!dead.Born(ATRONACH_OF_1, DeadLooks::kBody, US));
+	CHECK(dead.dead.contains(ATRONACH_OF_1));
+	CHECK(dead.here.Look(ATRONACH_OF_1.id, false, t) == DeadDo::kNothing);
+
+	// A load-order NPC this game said dead, alive in the older save it loads: killed, not taken for a new one; the host's
+	// game keeps its own save's word, as ever.
+	dead.dead[GUARD] = { .key = GUARD, .killer = 1 };
+	dead.ours.insert(GUARD);
+	CHECK(!dead.Born(GUARD, DeadLooks::kRisen, US));
+	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, false));
+	CHECK(!dead.Kills(GUARD, DeadLooks::kRisen, true));
+	CHECK(dead.here.Look(GUARD.id, true, t) == DeadDo::kKill);
+	CHECK(!dead.Kills(GUARD, DeadLooks::kSessionsRaise, false));
+
+	// A rejoin: everything is forgotten and the server's list says it all again.
+	dead.Clear();
+	CHECK(dead.dead.empty() && dead.ours.empty() && dead.here.Size() == 0u);
+	CHECK(dead.Word({ .key = GUARD, .killer = 1 }, US));
+	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, false));
+	CHECK(dead.Kills(GUARD, DeadLooks::kRisen, true));  // not this game's own word now
+
+	// Another player's spawn's death is news here, and no life here is a new one of ours.
+	constexpr Protocol::NpcKey THEIRS{ ATRONACH_OF_1.id, 2 };
+	CHECK(dead.Word({ .key = THEIRS, .killer = 1 }, US));
+	CHECK(!dead.Born(THEIRS, DeadLooks::kRisen, US));
+	CHECK(dead.dead.contains(THEIRS));
+}
+
 TEST("npc combat rules: a runner's raise of one it saw die is the session's, and a spell's thrall or zombie stays a body; any other rise is killed")
 {
 	using CopyHealth::DeadLooks;
