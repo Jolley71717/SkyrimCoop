@@ -20,6 +20,8 @@ wait 1
 set OWN 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- our player drops them
 dev drops ref $OWN
 expect reply 'inworld=1' -- it is in the world first (engine reference)
+dev pickups near 400
+expect reply 'ref=$OWN base=0005ACE4 [^|]*runtime=1' -- and the listing the checks below read shows a dropped item
 wait 9
 dev drops ref $OWN
 expect reply 'inworld=0' -- the session's copy stands for the item now, as before a friend takes it
@@ -39,7 +41,7 @@ expect engine 14 3d == 1 60
 wait 8
 dev drops list
 expect reply 'lying=1 .*base=0005ACE4 count=7 .*copy=[0-9A-F]{8} blocked=1' -- the session has it, as before
-dev objects near 400
+dev pickups near 400
 expect reply '^(?!.*base=0005ACE4.*base=0005ACE4).*base=0005ACE4' -- and it lies here once: the copy (engine references)
 
 step alone
@@ -50,7 +52,7 @@ dev console load SkyrimCoopLaneA -- the same save, played alone
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
-dev objects near 400
+dev pickups near 400
 expect reply '^(?!.*base=0005ACE4.*base=0005ACE4).*base=0005ACE4' -- the item lies there, once
 dev console save SkyrimCoopLaneB -- saved again alone: an ordinary item of the world now
 wait until game 'Save: saving .SkyrimCoopLaneB' 10
@@ -59,7 +61,7 @@ dev console load SkyrimCoopLaneB
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
-dev objects near 400
+dev pickups near 400
 expect reply '^(?!.*base=0005ACE4.*base=0005ACE4).*base=0005ACE4' -- still there, still once
 
 step again
@@ -69,13 +71,13 @@ wait until game 'Drops: told the session what this world holds of its drops \(0 
 wait 4
 dev drops list
 expect reply '^lying=0' -- nothing of ours lies in it a second time
-set BACK 'objects near 400' '([0-9A-F]{8}) base=0005ACE4' -- the item in our world
+set BACK 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4' -- the item in our world
 dev console $BACK.activate player -- our player takes it
 wait 2
 dev drops count 5ACE4
 expect reply 'count=7$' -- all seven are in the bag (engine inventory)
-dev objects near 400
-expect reply '^near count=[0-9]+(?!.*base=0005ACE4)' -- and none is left on the floor
+dev pickups near 400
+expect reply '^near=[0-9]+(?!.*base=0005ACE4)' -- and none is left on the floor
 
 step left
 need game
@@ -94,7 +96,7 @@ dev console load SkyrimCoopLaneE
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
-set KEPT 'objects near 400' '([0-9A-F]{8}) base=0005ACE4'
+set KEPT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
 dev console $KEPT.activate player
 wait 2
 dev drops count 5ACE4
@@ -147,7 +149,7 @@ dev console load SkyrimCoopLaneF
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
-set BLADE 'objects near 400' '([0-9A-F]{8}) base=0001397E'
+set BLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
 dev console $BLADE.activate player
 wait 2
 dev drops count 1397E
@@ -218,8 +220,8 @@ expect engine 14 3d == 1 60
 wait 5
 dev drops count 5ACE4
 expect reply 'count=0$' -- not put in the bag: their places are still there
-dev objects near 400
-expect reply '^near count=[0-9]+(?!.*base=0005ACE[45])' -- nor laid at our player's feet
+dev pickups near 400
+expect reply '^near=[0-9]+(?!.*base=0005ACE[45])' -- nor laid at our player's feet
 dev console save SkyrimCoopLaneD -- saved again before going there
 wait until game 'Save: saving .SkyrimCoopLaneD' 10
 wait 6
@@ -231,15 +233,15 @@ dev console coc RiverwoodSleepingGiantInn
 wait 6
 expect engine 14 3d == 1 60
 wait 4
-dev objects near 400
+dev pickups near 400
 expect reply '^(?!.*base=0005ACE4.*base=0005ACE4).*base=0005ACE4' -- the iron lies in the inn, once
 dev console cow Tamriel -4 -6
 wait 6
 expect engine 14 3d == 1 60
 wait 4
-dev objects near 400
+dev pickups near 400
 expect reply '^(?!.*base=0005ACE5.*base=0005ACE5).*base=0005ACE5' -- the steel in the field, once
-set FIELD 'objects near 400' '([0-9A-F]{8}) base=0005ACE5'
+set FIELD 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
 dev console $FIELD.activate player
 wait 2
 dev drops count 5ACE5
