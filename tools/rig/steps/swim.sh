@@ -203,17 +203,17 @@ swim_copies() {
 		if [ "$(field shown "$k")" = w ]; then
 			pass "$label: the $w's copy of the $m's ${kindof[$key]} $key is shown swimming (shown=w)" "${k:0:240}"
 		else
-			fail "$label: the $w's copy of the $m's ${kindof[$key]} $key is shown swimming (shown=w)" "${k:0:240}"
+			npc_fail "$m" "${where[$key]%% *}" "$label: the $w's copy of the $m's ${kindof[$key]} $key is shown swimming (shown=w)" "${k:0:240}"
 		fi
 		if sw_engine_swims "$k"; then
 			pass "$label: the $w's engine has its copy of the $m's ${kindof[$key]} $key swimming (charState=5 engineSwimming=1)" "$(sw_engine_says "$k")"
 		else
-			fail "$label: the $w's engine has its copy of the $m's ${kindof[$key]} $key swimming (charState=5 engineSwimming=1)" "$(sw_engine_says "$k") gap=$(field gap "$k") swimTaken=$(field swimTaken "$k") drift=$(field drift "$k") refloats=$(field refloats "$k")"
+			npc_fail "$m" "${where[$key]%% *}" "$label: the $w's engine has its copy of the $m's ${kindof[$key]} $key swimming (charState=5 engineSwimming=1)" "$(sw_engine_says "$k") gap=$(field gap "$k") swimTaken=$(field swimTaken "$k") drift=$(field drift "$k") refloats=$(field refloats "$k")"
 		fi
 		if [ "$(field walks "$k")" = 1 ] && is_num "$(field swimTaken "$k")" && [ "$(field swimTaken "$k")" -ge 1 ] && [ "$(field swimRefused "$k")" = 0 ]; then
 			pass "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed" "walks=1 swimTaken=$(field swimTaken "$k") swimRefused=0"
 		else
-			fail "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed" "walks=$(field walks "$k") swimTaken=$(field swimTaken "$k") swimRefused=$(field swimRefused "$k") (base $(field base "$k")) $(sw_engine_says "$k")"
+			npc_fail "$m" "${where[$key]%% *}" "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed" "walks=$(field walks "$k") swimTaken=$(field swimTaken "$k") swimRefused=$(field swimRefused "$k") (base $(field base "$k")) $(sw_engine_says "$k")"
 		fi
 	done
 	# At rest, every copy checked: how often its engine moved it off its depth.

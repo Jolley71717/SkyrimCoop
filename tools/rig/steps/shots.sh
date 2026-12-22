@@ -512,7 +512,7 @@ sh_npc_cast() {
 	say "$label: the $m's $key ($local) cast $SHOTS_NPC_SPELL at the $m's stand-in $sid with the console (set-up)"
 	if ! wait_until "$SHOTS_WAIT" sh_field_up "$m" ours npc "$n0"; then
 		if sh_field_up "$m" hook firsts "$f0"; then
-			fail "$label: the $m's game says its NPC's shot" "a projectile was seen (firsts $f0 -> $(sh_get "$m" hook firsts)), no NPC's shot said ($(sh_part "$(dc "$m" shots)" ours | cut -c1-200))"
+			npc_fail "$m" "$local" "$label: the $m's game says its NPC's shot" "a projectile was seen (firsts $f0 -> $(sh_get "$m" hook firsts)), no NPC's shot said ($(sh_part "$(dc "$m" shots)" ours | cut -c1-200))"
 		else
 			rig_fault input "$label: the $m's NPC casts (set-up)" "no projectile at all in the $m's game after the console's cast"
 		fi
@@ -526,7 +526,7 @@ sh_npc_cast() {
 	if wait_until "$SHOTS_WAIT" sh_npc_up "$w" "$mid" "$l0"; then
 		pass "$label: the $w launches it from its copy" "npcLaunched $l0 -> $(sh_npc_launched "$w" "$mid")"
 	else
-		fail "$label: the $w launches it from its copy" "$(sh_from "$(dc "$w" shots)" "$mid"); $(sh_part "$(dc "$w" shots)" theirs | cut -c1-200)"
+		npc_fail "$m" "$local" "$label: the $w launches it from its copy" "$(sh_from "$(dc "$w" shots)" "$mid"); $(sh_part "$(dc "$w" shots)" theirs | cut -c1-200)"
 		return 0
 	fi
 	far=$(sh_get "$w" theirs far)

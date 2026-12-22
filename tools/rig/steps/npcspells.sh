@@ -233,7 +233,7 @@ ns_hands() {
 		row=$(ns_row "$(ns_read "$w" "$NS_KEY")" "$NS_KEY")
 		pass "$label" "right=$(field right "$row") left=$(field left "$row") voice=$(field voice "$row")"
 	else
-		fail "$label" "$(ns_row "$(ns_read "$w" "$NS_KEY")" "$NS_KEY" | cut -c1-300); the $m's: $(ns_row "$(ns_read "$m" "$NS_KEY")" "$NS_KEY" | cut -c1-160)"
+		npc_fail "$m" "$NS_MLOCAL" "$label" "$(ns_row "$(ns_read "$w" "$NS_KEY")" "$NS_KEY" | cut -c1-300); the $m's: $(ns_row "$(ns_read "$m" "$NS_KEY")" "$NS_KEY" | cut -c1-160)"
 	fi
 }
 
@@ -248,7 +248,7 @@ ns_lacks() {
 	case "$s" in
 		lacks) pass "$label" "left=$(field left "$row") voicesLacked=$(ns_get "$w" voicesLacked)" ;;
 		shown) fail "$label" "left=$(field left "$row"): the copy was taught $NS_SUMMON, which would stay in its save" ;;
-		*) fail "$label" "left=$(field left "$row") (${s:-not read}) after $NPCSPELLS_WAIT s: $(cut -c1-200 <<<"$row")" ;;
+		*) npc_fail "$m" "$NS_MLOCAL" "$label" "left=$(field left "$row") (${s:-not read}) after $NPCSPELLS_WAIT s: $(cut -c1-200 <<<"$row")" ;;
 	esac
 	ns_arm "$m" "$NS_MLOCAL" left "$NS_SELF" >/dev/null || say "$label: the left hand armed with $NS_SELF again: $NS_ARMED"
 }
@@ -324,9 +324,9 @@ ns_casts() {
 			row=$(ns_row "$(ns_read "$w" "$NS_KEY")" "$NS_KEY"); p1=$(field castsPlayed "$row"); b1=$(field magickaBack "$row")
 			mrow=$(ns_row "$(ns_read "$m" "$NS_KEY")" "$NS_KEY"); s1=$(field castsSent "$mrow"); l1=$(sh_npc_launched "$w" "$mid")
 			if ns_rose "$p0" "$p1"; then
-				fail "$label" "the copy played casts (castsPlayed $p0 -> $p1, last $(field lastCast "$row")) and none did anything here in $NPCSPELLS_FIGHT_WAIT s: launched from it $l0 -> $l1, magicka spent here $b0 -> $b1"
+				npc_fail "$m" "$NS_MLOCAL" "$label" "the copy played casts (castsPlayed $p0 -> $p1, last $(field lastCast "$row")) and none did anything here in $NPCSPELLS_FIGHT_WAIT s: launched from it $l0 -> $l1, magicka spent here $b0 -> $b1"
 			elif ns_rose "$s0" "$s1"; then
-				fail "$label" "the $m's NPC cast (castsSent $s0 -> $s1) and the copy played none in $NPCSPELLS_FIGHT_WAIT s: $(ns_row "$(ns_read "$w" "$NS_KEY")" "$NS_KEY" | cut -c1-240)"
+				npc_fail "$m" "$NS_MLOCAL" "$label" "the $m's NPC cast (castsSent $s0 -> $s1) and the copy played none in $NPCSPELLS_FIGHT_WAIT s: $(ns_row "$(ns_read "$w" "$NS_KEY")" "$NS_KEY" | cut -c1-240)"
 			else
 				warn "$label" "the $m's NPC never cast in $NPCSPELLS_FIGHT_WAIT s (castsSent $s0 -> ${s1:-?}: its AI fought another way): casts not seen"
 			fi

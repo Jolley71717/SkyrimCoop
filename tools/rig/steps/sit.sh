@@ -465,13 +465,13 @@ sit_npc_way() {
 	if wait_until "$SIT_WAIT" st_npc_seated "$w" "$key"; then
 		pass "$label: the $w's copy of the person is in its copy of the furniture (seated=1 inWanted=1)" "$(st_sitter_npc "$(dc "$w" sit)" "$key" | cut -c1-220)"
 	else
-		fail "$label: the $w's copy of the person is in its copy of the furniture (seated=1 inWanted=1)" "$(st_sitter_npc "$(dc "$w" sit)" "$key" | cut -c1-220); $(st_counts "$(dc "$w" sit)")"
+		npc_fail "$m" "$local" "$label: the $w's copy of the person is in its copy of the furniture (seated=1 inWanted=1)" "$(st_sitter_npc "$(dc "$w" sit)" "$key" | cut -c1-220); $(st_counts "$(dc "$w" sit)")"
 	fi
 	part=$(st_sitter_npc "$(dc "$w" sit)" "$key")
 	if [ -n "$furn" ] && [ "$(field found "$part")" = "$furn" ]; then
 		pass "$label: the $w puts it in the same furniture ($furn)" "kind=$(field kind "$part") seatedBy=$(field seatedBy "$part")"
 	else
-		fail "$label: the $w puts it in the same furniture ($furn)" "found=$(field found "$part") lacked=$(field lacked "$part")"
+		npc_fail "$m" "$local" "$label: the $w puts it in the same furniture ($furn)" "found=$(field found "$part") lacked=$(field lacked "$part")"
 	fi
 	[ "$kind" = sit ] && sit_hold "$w" "$key" "$label"
 
@@ -485,7 +485,7 @@ sit_npc_way() {
 		pass "$label: the $w's copy gets up with it" "$(st_counts "$(dc "$w" sit)")"
 		[ "$kind" = sit ] && sit_up_hold "$w" "$key" "$label"
 	else
-		fail "$label: the $w's copy gets up with it" "$(st_sitter_npc "$(dc "$w" sit)" "$key" | cut -c1-220)"
+		npc_fail "$m" "$local" "$label: the $w's copy gets up with it" "$(st_sitter_npc "$(dc "$w" sit)" "$key" | cut -c1-220)"
 	fi
 }
 

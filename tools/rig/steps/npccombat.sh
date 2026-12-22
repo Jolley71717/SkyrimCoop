@@ -118,6 +118,13 @@ combat_pick() {
 # ---- the step -----------------------------------------------------------------------------------------------------
 
 _combat_one() { dc "$1" "npcs $2"; }
+# npc_handed <game> <its id there>: that game ran the NPC as the leg began, and shows a copy of it now: the session gave it to
+# another. A check that goes on asking by the first roles asks the wrong game.
+npc_handed() { [ "$(combat_one "$(_combat_one "$1" "$2")" role)" = copy ]; }
+# npc_fail <the game that ran it> <its id there> <check> <what was read>: a FAIL, or the rig's when the NPC changed hands
+npc_fail() {
+	if npc_handed "$1" "$2"; then rig_fault state "$3" "the NPC $2 changed its runner since the leg began (no more the $1's): the check goes by who ran it then; $4"; else fail "$3" "$4"; fi
+}
 _combat_hp() { combat_one "$(_combat_one "$1" "$2")" hp; }
 # _combat_follows <hitter> <copy id> <runner> <NPC id> [<below>]: both games show the NPC at the same health (and, given
 # <below>, the runner's is under it)
@@ -590,6 +597,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: an NPC that never fights its runner's player is the scene's (RIG)" "$(fake_fight nofight)" "RIG "
 	t "way: hits that take the NPC over from its fighting runner fail" "$(fake_fight taken)" "PASS PASS PASS PASS PASS PASS FAIL "
 	# a caster past COMBAT_CAST_REACH walks up to half of it first (gate030n: casts from 1465 and 7813 u never hit)
+	fake_handed() { ( A_OUT=$d/fh$RANDOM; mkdir -p "$A_OUT"; a_init fh >/dev/null; dc() { echo "npcs=1 | $2 local=1 owner=1 role=$H kind=human"; }; H=$1; npc_fail host 0001A67C x y >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); }
+	t "npc_fail: a FAIL while the game runs its NPC, the rig's once it changed its runner, a FAIL when not read" "$(fake_handed run)|$(fake_handed copy)|$(fake_handed '')" "FAIL |RIG |FAIL "
 	t "cast: a caster too far walks up first" "$( _combat_reach() { echo 800; }; dm_near() { echo "near $1 $2 $3"; }; dc() { echo ran; }; combat_cast vm 0001A690 true | grep '^near')" "near vm 0001A690 300"
 	t "cast: one near enough casts where it stands" "$( _combat_reach() { echo 500; }; dm_near() { echo "near $1 $2 $3"; }; dc() { echo ran; }; combat_cast vm 0001A690 true | grep -c '^near')" 0
 	t "cast: an unread distance casts where it stands" "$( _combat_reach() { echo '?'; }; dm_near() { echo "near $1 $2 $3"; }; dc() { echo ran; }; combat_cast vm 0001A690 true | grep -c '^near')" 0
