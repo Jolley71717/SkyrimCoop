@@ -5,11 +5,11 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | Verdict | Why | Quests |
 | --- | --- | --- |
 | limited | hostRun | 80 |
-| limited | nearStages | 46 |
+| limited | nearStages | 45 |
 | notShared | misc | 337 |
 | notShared | ownList | 1 |
 | notShared | untyped | 1608 |
-| shared | whole | 202 |
+| shared | whole | 203 |
 | | all | 2274 |
 
 ## Shared
@@ -49,6 +49,7 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | MG03 | 0001F253 | College | every stage as it is |
 | MG04 | 0001F254 | College | every stage as it is |
 | MG05 | 0001F255 | College | every stage as it is |
+| MG07 | 0001F257 | College | every stage as it is |
 | MGMainQuestBridge | 000C9F08 | College | every stage as it is |
 | MGR21 | 000E0E04 | College | every stage as it is |
 | MGR30 | 000C1E72 | College | every stage as it is |
@@ -240,7 +241,6 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | WIChangeLocation05 | 00070E30 | main | a radiant job: shared while it runs as the host's, with the host's targets |
 | WISabotage | 0006D1E1 | main | a radiant job: shared while it runs as the host's, with the host's targets |
 | mg06 | 0001F256 | College | 1 stage made only with the friend who did it near |
-| MG07 | 0001F257 | College | 1 stage made only with the friend who did it near |
 | MG08 | 0001F258 | College | 2 stages made only with the friend who did it near |
 | MGSuspensionQuest | 0005B5DC | College | a radiant job: shared while it runs as the host's, with the host's targets |
 | TG05 | 00021551 | Thieves Guild | 1 stage made only with the friend who did it near |
@@ -257,7 +257,7 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | DarkBrotherhoodSanctuaryConvSystem | 0003444D | Dark Brotherhood | a radiant job: shared while it runs as the host's, with the host's targets |
 | DB03GetArrestedQuest | 0008D5DA | Dark Brotherhood | a radiant job: shared while it runs as the host's, with the host's targets |
 | DB09 | 0001EA58 | Dark Brotherhood | 1 stage made only with the friend who did it near |
-| DB10 | 0003CEDA | Dark Brotherhood | 3 stages made only with the friend who did it near |
+| DB10 | 0003CEDA | Dark Brotherhood | 2 stages made only with the friend who did it near |
 | DBSuspensionQuest | 000A2490 | Dark Brotherhood | a radiant job: shared while it runs as the host's, with the host's targets |
 | C00LocationMonitoring1 | 000A3EC5 | Companions | a radiant job: shared while it runs as the host's, with the host's targets |
 | C00LocationMonitoring2 | 000A3EE4 | Companions | a radiant job: shared while it runs as the host's, with the host's targets |

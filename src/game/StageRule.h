@@ -44,6 +44,17 @@ namespace QuestRules
 		return "?";
 	}
 
+	// When a row's effect cannot happen here, read by the scan from the fragment's own branches: a quest of this game at a
+	// stage or past it (MG08's start-up stage moves the player only while MG07 is below 50, a jump ahead for testing), or
+	// our player anywhere but in a cell (the Sanctuary's fire is put on the screen only of a player inside). The stage is
+	// then made as any other (ClearHere). Nothing named: never.
+	struct StageClear
+	{
+		std::string_view quest;      // this quest's current stage is stage or more
+		std::uint16_t    stage = 0;
+		std::uint32_t    cell = 0;   // our player is not in this cell (a form of Skyrim.esm, whose IDs are the same in every game)
+	};
+
 	struct StageRule
 	{
 		std::string_view editorId;
@@ -51,6 +62,24 @@ namespace QuestRules
 		StageVerdict     verdict = StageVerdict::kMoves;
 		StageEffect      effect = StageEffect::kMove;
 		bool             startUp = false;  // the quest's start-up stage: run by any stage made while the quest is not started
+		StageClear       clear{};
+	};
+
+	// What a kMoves row's fragment does for good beside its effect, which a game that drops the stage still owes its player:
+	// written by the scan (questscan -Owed lists every candidate, with why it is one or not).
+	enum class OwedKind : std::uint8_t
+	{
+		kWord,   // teaches and unlocks a word of power (Dragonrend, seen in the Elder Scroll's vision): form
+		kQuest,  // starts the next quest (name), one a session may share
+	};
+
+	struct StageOwed
+	{
+		std::string_view editorId;
+		std::uint16_t    stage = 0;
+		OwedKind         kind = OwedKind::kWord;
+		std::string_view what;      // the word's property, for the log; the quest's editor ID
+		std::uint32_t    form = 0;  // of Skyrim.esm, whose IDs are the same in every game
 	};
 
 	// The rows' order: editor ID in any case (compared upper-cased, as the scan sorts them: C#'s OrdinalIgnoreCase), then

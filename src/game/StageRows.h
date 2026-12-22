@@ -10,11 +10,12 @@
 // itself or through what it calls, sets or starts (tools/questscan.cs, MoveScan): made only with the friend who did it
 // near (StageEffect: what it does, for the log).
 // The comment after each row is the chain the scan followed to it. A row ending in true is its quest's start-up stage:
-// any stage made while the quest is not started starts it and runs that stage too (QuestRules::StageRowHere). Sorted by
-// editor ID (any case), then stage.
+// any stage made while the quest is not started starts it and runs that stage too (QuestRules::StageRowHere). A row with
+// a condition after that is a row only while it does not hold (StageClear: a quest at a stage or past it, or the player
+// not in a cell). Sorted by editor ID (any case), then stage.
 namespace QuestRules
 {
-	inline constexpr std::array<StageRule, 165> STAGE_RULES{ {
+	inline constexpr std::array<StageRule, 163> STAGE_RULES{ {
 		{ "CWAttackCity", 35, StageVerdict::kMoves, StageEffect::kControls },  // QF_CWAttackCity_0004F8BF.Fragment_17: Game.DisablePlayerControls
 		{ "CWFunctions", 0, StageVerdict::kMoves, StageEffect::kMove },  // QF_CWFunctions_0002BFAE.Fragment_10: MoveTo temp26
 		{ "CWFunctions", 100, StageVerdict::kMoves, StageEffect::kMove },  // QF_CWFunctions_0002BFAE.Fragment_15: MoveTo temp39
@@ -86,10 +87,9 @@ namespace QuestRules
 		{ "DA16", 145, StageVerdict::kMoves, StageEffect::kMove },  // QF_DA16_000242AF.Fragment_118: MoveTo temp87
 		{ "DA16", 155, StageVerdict::kMoves, StageEffect::kMove },  // QF_DA16_000242AF.Fragment_120: MoveTo temp66
 		{ "DA16", 190, StageVerdict::kMoves, StageEffect::kControls },  // QF_DA16_000242AF.Fragment_113: Game.DisablePlayerControls
-		{ "DB09", 75, StageVerdict::kMoves, StageEffect::kScreen },  // DB10 1 -> dbsanctuarydb10loadcheck.RunLoadCheck -> DBSanctuaryDB10LoadCheck.RunLoadCheck: ImageSpaceModifier.Apply FireIM
-		{ "DB10", 1, StageVerdict::kMoves, StageEffect::kScreen },  // dbsanctuarydb10loadcheck.RunLoadCheck -> DBSanctuaryDB10LoadCheck.RunLoadCheck: ImageSpaceModifier.Apply FireIM
-		{ "DB10", 10, StageVerdict::kMoves, StageEffect::kScreen },  // 1 -> dbsanctuarydb10loadcheck.RunLoadCheck -> DBSanctuaryDB10LoadCheck.RunLoadCheck: ImageSpaceModifier.Apply FireIM
-		{ "DB10", 55, StageVerdict::kMoves, StageEffect::kScreen },  // dbsanctuarydb10loadcheck.RunLoadCheck -> DBSanctuaryDB10LoadCheck.RunLoadCheck: ImageSpaceModifier.Apply FireIM
+		{ "DB09", 75, StageVerdict::kMoves, StageEffect::kScreen, false, { {}, 0, 0x000AD5A1 } },  // DB10 1 -> dbsanctuarydb10loadcheck.RunLoadCheck -> DBSanctuaryDB10LoadCheck.RunLoadCheck: ImageSpaceModifier.Apply FireIM
+		{ "DB10", 1, StageVerdict::kMoves, StageEffect::kScreen, false, { {}, 0, 0x000AD5A1 } },  // dbsanctuarydb10loadcheck.RunLoadCheck -> DBSanctuaryDB10LoadCheck.RunLoadCheck: ImageSpaceModifier.Apply FireIM
+		{ "DB10", 10, StageVerdict::kMoves, StageEffect::kScreen, false, { {}, 0, 0x000AD5A1 } },  // 1 -> dbsanctuarydb10loadcheck.RunLoadCheck -> DBSanctuaryDB10LoadCheck.RunLoadCheck: ImageSpaceModifier.Apply FireIM
 		{ "DLC1LD", 1, StageVerdict::kMoves, StageEffect::kMove },  // DLC1_QF_DLC1LD_01005817.Fragment_77: MoveTo DLC1LD1
 		{ "DLC1LD", 2, StageVerdict::kMoves, StageEffect::kMove },  // DLC1_QF_DLC1LD_01005817.Fragment_79: MoveTo DLC1LD2
 		{ "DLC1LD", 3, StageVerdict::kMoves, StageEffect::kMove },  // DLC1_QF_DLC1LD_01005817.Fragment_80: MoveTo DLC1LD3
@@ -121,9 +121,8 @@ namespace QuestRules
 		{ "DLC2RR01", 0, StageVerdict::kMoves, StageEffect::kMove },  // DLC2_QF_DLC2RR01_02018B13.Fragment_1: MoveTo pDLC2RR01StartMarker
 		{ "MG04MonkSceneQuest", 0, StageVerdict::kMoves, StageEffect::kScreen, true },  // QF_MG04MonkSceneQuest_00076F39.Fragment_0: ImageSpaceModifier.PopTo LoopFX
 		{ "mg06", 99, StageVerdict::kMoves, StageEffect::kMove },  // QF_MG06_0001F256.Fragment_18: MoveTo MG05PlayerStartMarker
-		{ "MG07", 200, StageVerdict::kMoves, StageEffect::kMove },  // MG08 0 -> QF_MG08_0001F258.Fragment_0: MoveTo MG07TolfdirBridgeMarker
-		{ "MG08", 0, StageVerdict::kMoves, StageEffect::kMove, true },  // QF_MG08_0001F258.Fragment_0: MoveTo MG07TolfdirBridgeMarker
-		{ "MG08", 1, StageVerdict::kMoves, StageEffect::kMove },  // QF_MG08_0001F258.Fragment_15: MoveTo temp1
+		{ "MG08", 0, StageVerdict::kMoves, StageEffect::kMove, true, { "MG07", 50 } },  // QF_MG08_0001F258.Fragment_0: MoveTo MG07TolfdirBridgeMarker
+		{ "MG08", 1, StageVerdict::kMoves, StageEffect::kMove, false, { "MG07", 200 } },  // QF_MG08_0001F258.Fragment_15: MoveTo temp1
 		{ "MQ101", 0, StageVerdict::kMoves, StageEffect::kMove, true },  // 10 -> QF_MQ101_0003372B.Fragment_4: MoveTo temp214
 		{ "MQ101", 5, StageVerdict::kMoves, StageEffect::kMove },  // QF_MQ101_0003372B.Fragment_56: MoveTo PlayerMarker4
 		{ "MQ101", 6, StageVerdict::kMoves, StageEffect::kMove },  // QF_MQ101_0003372B.Fragment_57: MoveTo PlayerImperialKeepMarker1
@@ -180,5 +179,14 @@ namespace QuestRules
 		{ "TG08B", 35, StageVerdict::kMoves, StageEffect::kControls },  // QF_TG08_00021554.Fragment_29: Game.DisablePlayerControls
 		{ "TG09", 45, StageVerdict::kMoves, StageEffect::kScreen },  // QF_TG09_00021555.Fragment_17: ImageSpaceModifier.applyCrossfade pTG09imod
 		{ "TG09", 50, StageVerdict::kMoves, StageEffect::kControls },  // QF_TG09_00021555.Fragment_8: Game.DisablePlayerControls
+	} };
+
+	// What a row's stage does for good beside its effect, owed by a game that drops it (StageRule.h, StageOwed); every
+	// candidate and why it is one or not: tools/questscan.ps1 -Owed. Sorted as the rows.
+	inline constexpr std::array<StageOwed, 4> STAGE_OWED{ {
+		{ "DB09", 75, OwedKind::kQuest, "DB10", 0x0003CEDA },
+		{ "MQ206", 70, OwedKind::kWord, "WordJoor", 0x00044251 },
+		{ "MQ206", 70, OwedKind::kWord, "WordZah", 0x00044252 },
+		{ "MQ206", 70, OwedKind::kWord, "WordFrul", 0x00044253 },
 	} };
 }

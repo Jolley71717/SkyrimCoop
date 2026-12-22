@@ -295,6 +295,33 @@ public static class SkyrimFiles
         }
     }
 
+    // The forms a script's property of that name holds on the references of one master's cells that carry the script.
+    public static void ScriptedForms(string a_path, int a_file, string a_script, string a_property, HashSet<uint> a_into)
+    {
+        foreach (var group in new[] { "CELL", "WRLD" })
+            Group(a_path, a_file, group, (type, id, body, at, size, global) =>
+            {
+                if (type != "REFR") return;
+                for (int s = at, se = at + size; s + 6 <= se;)
+                {
+                    int ss = BitConverter.ToUInt16(body, s + 4);
+                    var st = Encoding.ASCII.GetString(body, s, 4);
+                    if (st == "XXXX") return;  // no scripts that long are looked for
+                    if (st == "VMAD")
+                    {
+                        var r = new Reader { B = body, P = s + 6, End = s + 6 + ss };
+                        int version = r.I16(), format = r.I16();
+                        var one = new Quest();
+                        Scripts(r, version, format, one, true, global);
+                        uint form;
+                        if (one.Scripts.Contains(a_script, StringComparer.OrdinalIgnoreCase) && one.Forms.TryGetValue(a_property, out form)) a_into.Add(form);
+                        return;
+                    }
+                    s += 6 + ss;
+                }
+            });
+    }
+
     // ---------------- ESM: image spaces ----------------
 
     // An image space modifier (IMAD): whether it plays over a time and ends (DNAM: animatable, then its duration in
@@ -558,9 +585,29 @@ public static class Game
         foreach (var f in funcs) { Script s; if (scripts.TryGetValue(f.Obj, out s) && !s.Funcs.ContainsKey(f.Name)) s.Funcs[f.Name] = f; }
     }
 
+    static string data = "";
+    static readonly Dictionary<string, uint> placedForms = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+
+    // The one form a property of a placed object's script holds, 0 when no reference has it or they differ: read from the
+    // masters' cells the first time it is asked for (some seconds).
+    public static uint PlacedForm(string a_script, string a_property)
+    {
+        uint form;
+        var key = a_script + "." + a_property;
+        if (placedForms.TryGetValue(key, out form)) return form;
+        var forms = new HashSet<uint>();
+        for (int file = 0; file < SkyrimFiles.MASTERS.Length; file++)
+        {
+            var path = Path.Combine(data, SkyrimFiles.MASTERS[file]);
+            if (File.Exists(path)) SkyrimFiles.ScriptedForms(path, file, a_script, a_property, forms);
+        }
+        return placedForms[key] = forms.Count == 1 ? forms.First() : 0;
+    }
+
     public static void Load(string a_data)
     {
         if (quests.Count > 0) return;
+        data = a_data;
         for (int file = 0; file < SkyrimFiles.MASTERS.Length; file++)
         {
             var path = Path.Combine(a_data, SkyrimFiles.MASTERS[file]);
@@ -723,6 +770,116 @@ public static class MoveScan
         return code;
     }
 
+    // What a re-check of a row takes as given (Clear): a quest at a stage or later, or the player not in a cell.
+    public class Given
+    {
+        public SkyrimFiles.Quest Quest; public int Stage;  // Quest is at Stage or past it
+        public uint Cell;                                  // the player is not in this cell
+        public string Text() { return Quest != null ? "while " + Quest.Edid + " is at " + Stage + " or past it" : "while the player is not in cell " + Cell.ToString("X8"); }
+        // What the comparison a_op of a value read ("stage:ID", "cell:player") and a_with is then: "True", "False" or null.
+        public string Compare(int a_op, string a_read, string a_with, uint a_form)
+        {
+            int n;
+            if (Quest != null && a_read == "stage:" + Quest.Id.ToString("X8") && int.TryParse(a_with, out n))
+            {
+                if (a_op == SkyrimFiles.CMP_EQ && n < Stage) return "False";
+                if (a_op == SkyrimFiles.CMP_EQ + 1 && n <= Stage) return "False";  // <
+                if (a_op == SkyrimFiles.CMP_EQ + 2 && n < Stage) return "False";   // <=
+                if (a_op == SkyrimFiles.CMP_EQ + 3 && n < Stage) return "True";    // >
+                if (a_op == SkyrimFiles.CMP_EQ + 4 && n <= Stage) return "True";   // >=
+            }
+            if (Cell != 0 && a_read == "cell:player" && a_op == SkyrimFiles.CMP_EQ && a_form == Cell) return "False";
+            return null;
+        }
+    }
+
+    // The form a variable of a function's script holds: a property of its quest, else of the placed objects that carry the
+    // script (0: not known).
+    static uint FormOf(string a_var, SkyrimFiles.Func f, SkyrimFiles.Quest a_quest)
+    {
+        uint form;
+        if (a_quest != null) return a_quest.Forms.TryGetValue(Bare(a_var), out form) ? form : 0;
+        return Game.PlacedForm(f.Obj, Bare(a_var));
+    }
+
+    // The instructions a call can run with a_given taken as true: every path followed with what it knows of its own
+    // variables (a compiled 'a and b' is a chain of jumps on one variable, so a path is what tells them apart). Null: too
+    // many paths to follow (the caller then takes them all). a_met: told each (value read, compared with) on the way.
+    static List<SkyrimFiles.Instr> ReachableGiven(SkyrimFiles.Func f, string[] a_args, SkyrimFiles.Quest a_quest, HashSet<string> a_own, Given a_given, Action<string, string, uint> a_met)
+    {
+        const int MAX_PATHS = 20000;
+        // a property (::Name_var) or a state is another function's to change too; only the function's own are followed
+        Func<string, bool> tracked = v => !v.EndsWith("_var", StringComparison.OrdinalIgnoreCase) && !Is(v, "::State") && !Is(v, "::nonevar");
+        var env0 = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (int k = 0; a_args != null && k < a_args.Length && k < f.Params.Count; k++) if (a_args[k] != null) env0[f.Params[k]] = a_args[k];
+        var seen = new bool[f.Code.Count + 1];
+        var been = new HashSet<string>();
+        var todo = new Stack<KeyValuePair<int, SortedDictionary<string, string>>>();
+        todo.Push(new KeyValuePair<int, SortedDictionary<string, string>>(0, env0));
+        while (todo.Count > 0)
+        {
+            var at = todo.Pop(); int pc = at.Key; var env = at.Value;
+            if (pc < 0 || pc >= f.Code.Count) continue;
+            if (!been.Add(pc + "|" + string.Join(";", env.Select(e => e.Key.ToLowerInvariant() + "=" + e.Value).ToArray()))) continue;
+            if (been.Count > MAX_PATHS) return null;
+            seen[pc] = true;
+            var i = f.Code[pc];
+            Func<string, string> value = v => Literal(v) ? v : env.ContainsKey(v) ? env[v] : null;
+            Action<int, SortedDictionary<string, string>> go = (to, e) => todo.Push(new KeyValuePair<int, SortedDictionary<string, string>>(to, e));
+            Func<string, string, SortedDictionary<string, string>> with = (v, x) =>
+            {
+                var e = new SortedDictionary<string, string>(env, StringComparer.OrdinalIgnoreCase);
+                if (x == null || !tracked(v)) e.Remove(v); else e[v] = x;
+                return e;
+            };
+            int off;
+            if (i.Op == SkyrimFiles.RETURN) continue;
+            if (i.Op == SkyrimFiles.JMP && int.TryParse(i.Args[0], out off)) { go(pc + off, env); continue; }
+            if ((i.Op == SkyrimFiles.JMPT || i.Op == SkyrimFiles.JMPF) && int.TryParse(i.Args[1], out off))
+            {
+                var c = value(i.Args[0]);
+                bool onTrue = i.Op == SkyrimFiles.JMPT;
+                if (c != "False") go(onTrue ? pc + off : pc + 1, Literal(i.Args[0]) ? env : with(i.Args[0], "True"));
+                if (c != "True") go(onTrue ? pc + 1 : pc + off, Literal(i.Args[0]) ? env : with(i.Args[0], "False"));
+                continue;
+            }
+            string dst = null, res = null;
+            if (i.Op == SkyrimFiles.CALLMETHOD)
+            {
+                dst = i.Args[2];
+                if (Is(i.Args[0], "GetStage") || Is(i.Args[0], "GetCurrentStageID"))
+                {
+                    var q = a_own.Contains(i.Args[1]) ? a_quest : QuestOf(i.Args[1], a_quest);
+                    if (q != null) res = "stage:" + q.Id.ToString("X8");
+                }
+                else if (Is(i.Args[0], "GetParentCell") && (value(i.Args[1]) == "player" || PlayerName(i.Args[1]) || PlayerForm(i.Args[1], a_quest))) res = "cell:player";
+            }
+            else if (i.Op == SkyrimFiles.CALLSTATIC) { dst = i.Args[2]; if (Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer")) res = "player"; }
+            else if (i.Op == SkyrimFiles.CALLPARENT) dst = i.Args[1];
+            else if (i.Args.Count > 0) dst = i.Args[0];
+            if (i.Op == SkyrimFiles.ASSIGN) res = value(i.Args[1]);
+            // a cast keeps what is followed here; of a literal only a truth value (a number's text would change)
+            if (i.Op == SkyrimFiles.CAST) { var v = value(i.Args[1]); if (v != null && (v == "True" || v == "False" || v.IndexOf(':') > 0 || v == "player")) res = v; }
+            if (i.Op == SkyrimFiles.NOT) { var v = value(i.Args[1]); if (v == "True" || v == "False") res = v == "True" ? "False" : "True"; }
+            if (i.Op >= SkyrimFiles.CMP_EQ && i.Op <= SkyrimFiles.CMP_EQ + 4)
+            {
+                var a = value(i.Args[1]); var b = value(i.Args[2]);
+                if (a != null && b != null && i.Op == SkyrimFiles.CMP_EQ && Literal(a) && Literal(b)) res = a.Equals(b, StringComparison.OrdinalIgnoreCase) ? "True" : "False";
+                else if (a != null && a.IndexOf(':') > 0)
+                {
+                    var to = b != null && Literal(b) ? b : i.Args[2];
+                    var form = a == "cell:player" ? FormOf(to, f, a_quest) : 0;
+                    if (a_met != null) a_met(a, to, form);
+                    if (a_given != null) res = a_given.Compare(i.Op, a, to, form);
+                }
+            }
+            go(pc + 1, dst == null ? env : with(dst, res));
+        }
+        var code = new List<SkyrimFiles.Instr>();
+        for (int k = 0; k < f.Code.Count; k++) if (seen[k]) code.Add(f.Code[k]);
+        return code;
+    }
+
     static readonly string[] GETREF = { "GetReference", "GetRef", "GetActorRef", "GetActorReference" };
 
     // A property or alias named for the player (PlayerRef, pPlayerRef, Alias_Player, TG05PlayerAlias), not for someone
@@ -865,6 +1022,10 @@ public static class MoveScan
     public class Walk
     {
         public Func<List<SkyrimFiles.Instr>, SkyrimFiles.Func, SkyrimFiles.Quest, string> Direct;
+        // Set for a re-check of a row (Clear): the paths followed one by one, with this taken as given (null: nothing).
+        public bool ByPath; public Given Given; public Action<string, string, uint> Met;
+        // Told each call on the way; OwnOnly: the stages set and the quests started on the way are not followed (Debts).
+        public Action<SkyrimFiles.Func, SkyrimFiles.Instr, SkyrimFiles.Quest> Call; public bool OwnOnly;
         readonly Dictionary<string, string> funcs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> stages = new Dictionary<string, string>();
 
@@ -876,16 +1037,18 @@ public static class MoveScan
             string cached;
             if (funcs.TryGetValue(key, out cached)) return cached;
             if (!a_seen.Add(key)) return null;
-            var code = Reachable(f, a_args);
             var own = OwnVars(f);
+            var code = (ByPath ? ReachableGiven(f, a_args, a_quest, own, Given, Met) : null) ?? Reachable(f, a_args);
             string why = Direct(code, f, a_quest);
             if (why != null) why = f.Obj + "." + f.Name + ": " + why;
             for (int n = 0; why == null && n < code.Count; n++)
             {
                 var i = code[n];
                 if (i.Op != SkyrimFiles.CALLMETHOD && i.Op != SkyrimFiles.CALLPARENT && i.Op != SkyrimFiles.CALLSTATIC) continue;
+                if (Call != null) Call(f, i, a_quest);
                 if (i.Op == SkyrimFiles.CALLMETHOD && (Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID") || Is(i.Args[0], "Start")))
                 {
+                    if (OwnOnly) continue;
                     bool mine = own.Contains(i.Args[1]);
                     var target = mine ? a_quest : QuestOf(i.Args[1], a_quest);
                     if (target == null) continue;
@@ -955,13 +1118,118 @@ public static class MoveScan
 
     public static readonly Walk moves = new Walk { Direct = Direct };
 
-    public class Row { public SkyrimFiles.Quest Quest; public int Stage; public string Why; }
+    // What makes a row's effect not happen (null: nothing the scan knows): a comparison met on the way that, taken the
+    // other way, leaves nothing the walk finds. A quest at a stage or later, or the player not in a cell.
+    static Given Clear(SkyrimFiles.Quest a_quest, int a_stage)
+    {
+        var met = new HashSet<string>();
+        var look = new Walk { Direct = (c, f, q) => null, ByPath = true };
+        var cells = new HashSet<uint>(); var stages = new List<Given>();
+        look.Met = (read, with, form) =>
+        {
+            int n; SkyrimFiles.Quest q;
+            if (!met.Add(read + "|" + with + "|" + form)) return;
+            if (read == "cell:player") { if (form != 0) cells.Add(form); return; }
+            if (!int.TryParse(with, out n) || !Game.quests.TryGetValue(Convert.ToUInt32(read.Substring(6), 16), out q)) return;
+            stages.Add(new Given { Quest = q, Stage = n }); stages.Add(new Given { Quest = q, Stage = n + 1 });
+        };
+        look.Stage(a_quest, a_stage);
+        // its own quest is at this stage as its fragment runs: a comparison that settles is no row at all
+        var all = new List<Given> { new Given { Quest = a_quest, Stage = a_stage } };
+        all.AddRange(cells.Select(c => new Given { Cell = c }));
+        all.AddRange(stages.OrderBy(g => g.Stage));
+        foreach (var g in all) if (new Walk { Direct = Direct, ByPath = true, Given = g }.Stage(a_quest, a_stage) == null) return g;
+        return null;
+    }
+
+    // What a stage's own fragment does for good beside the row's effect, itself or through its quest's scripts: the words of
+    // power it teaches the player ("word", the property's name and form) and the other quests it starts or sets a stage of
+    // ("quest", the stage, -1 for a plain start). A stage of its own quest that it sets is told by itself in a session and
+    // has its own row, so it is not followed.
+    public class Debt { public string Kind; public string Name; public uint Form; public SkyrimFiles.Quest Quest; public int Stage = -1; }
+    public static List<Debt> Debts(SkyrimFiles.Quest a_quest, int a_stage)
+    {
+        var debts = new List<Debt>();
+        var look = new Walk { Direct = (c, f, q) => null, ByPath = true, OwnOnly = true };
+        look.Call = (f, i, q) =>
+        {
+            uint form;
+            if (i.Op == SkyrimFiles.CALLSTATIC && Is(i.Args[0], "game") && (Is(i.Args[1], "TeachWord") || Is(i.Args[1], "UnlockWord")))
+            {
+                if (q == null || !q.Forms.TryGetValue(Bare(i.Args[3]), out form)) { Game.notes.Add("# " + a_quest.Edid + " " + a_stage + " teaches a word the scan cannot name: " + i.Args[3]); return; }
+                if (!debts.Any(d => d.Kind == "word" && d.Form == form)) debts.Add(new Debt { Kind = "word", Name = Bare(i.Args[3]), Form = form });
+            }
+            if (i.Op == SkyrimFiles.CALLMETHOD && (Is(i.Args[0], "Start") || Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID")))
+            {
+                var t = OwnVars(f).Contains(i.Args[1]) ? a_quest : QuestOf(i.Args[1], q);
+                int s;
+                if (t == null || t == a_quest) return;
+                if (Is(i.Args[0], "Start") || i.Args.Count <= 3 || !int.TryParse(i.Args[3], out s)) s = -1;
+                if (!debts.Any(d => d.Quest == t && d.Stage == s)) debts.Add(new Debt { Kind = "quest", Name = t.Edid, Form = t.Id, Quest = t, Stage = s });
+            }
+        };
+        look.Stage(a_quest, a_stage);
+        return debts;
+    }
+
+    // Quick starts: stages that jump ahead for testing (no player sets them) and look like a next quest's start.
+    static readonly string[] QUICK_STARTS = { "DA08 1" };
+    // The quests that are each game's own whatever their record says (the audit's own list).
+    static readonly string[] OWN_QUESTS = { "MQ101", "RelationshipMarriage", "BYOHRelationshipAdoption" };
+
+    // Why a debt of a row's stage is not one a game that drops the stage has to pay, or null: it is (STAGE_OWED). a_all: all
+    // of that stage's debts. A quest's: one a session shares, not running from the game's start, set at a stage that does
+    // not end it nor lies past its end, by a stage that is no quick start (one that ends other quests, or walks another
+    // quest through several stages).
+    public static string NotOwed(Row a_row, Debt a_debt, List<Debt> a_all)
+    {
+        Func<SkyrimFiles.Quest, int, bool> over = (q, s) => s >= 0 && q.Stages.Any(x => (x.Completes || x.Fails) && x.Index <= s);
+        if (OWN_QUESTS.Any(e => Is(e, a_row.Quest.Edid))) return "its quest is each game's own";
+        if (QUICK_STARTS.Contains(a_row.Quest.Edid + " " + a_row.Stage)) return "a quick start (named)";
+        if (a_all.Any(d => d.Quest != null && d.Quest != a_debt.Quest && over(d.Quest, d.Stage))) return "a quick start: it ends another quest";
+        foreach (var g in a_all.Where(d => d.Quest != null).GroupBy(d => d.Quest))
+            if (g.Select(d => d.Stage < 0 ? (d.Quest.Startup().Count > 0 ? d.Quest.Startup()[0] : -1) : d.Stage).Distinct().Count() > 1) return "a quick start: it walks " + g.Key.Edid + " through several stages";
+        if (a_debt.Quest == null) return null;
+        if (!Game.Typed(a_debt.Quest)) return "not a quest a session shares";
+        if (Game.Radiant(a_debt.Quest)) return "a radiant job: the host's";
+        if ((a_debt.Quest.Flags & 0x0001) != 0) return "it runs from the game's start";
+        if (over(a_debt.Quest, a_debt.Stage)) return "it ends that quest";
+        return null;
+    }
+
+    // Every debt of every row, with why it is owed or not: the proof that STAGE_OWED is whole.
+    public static string Owed(string a_data)
+    {
+        var sb = new StringBuilder();
+        int owed = 0;
+        foreach (var r in Rows(a_data))
+        {
+            if (r.Clear != null) sb.AppendLine(string.Format("clear {0} {1}: {2}", r.Quest.Edid, r.Stage, r.Clear.Text()));
+            var all = Debts(r.Quest, r.Stage);
+            foreach (var d in all)
+            {
+                var not = NotOwed(r, d, all);
+                if (not == null) owed++;
+                sb.AppendLine(string.Format("{0} {1} {2}: {3} {4}{5}{6}", not == null ? "OWED " : "not  ", r.Quest.Edid, r.Stage, d.Kind, d.Name, d.Stage >= 0 ? " " + d.Stage : "", not == null ? "" : " (" + not + ")"));
+            }
+        }
+        foreach (var r in settled) sb.AppendLine(string.Format("no row {0} {1}: its effect needs a stage it is past ({2})", r.Quest.Edid, r.Stage, r.Why));
+        foreach (var n in Game.notes) sb.AppendLine(n);
+        sb.AppendLine("# owed=" + owed);
+        return sb.ToString();
+    }
+
+    // Stages whose effect their own quest's stage rules out (Clear): no rows.
+    static readonly List<Row> settled = new List<Row>();
+
+    public class Row { public SkyrimFiles.Quest Quest; public int Stage; public string Why; public Given Clear; }
 
     // Every stage of a quest a session could share (Game.Typed) that moves the player, sorted by editor ID (any case)
     // and stage: the order src/game/StageRows.h keeps.
     public static List<Row> Rows(string a_data)
     {
         Game.Load(a_data);
+        settled.Clear();
         var rows = new List<Row>();
         foreach (var q in Game.quests.Values)
         {
@@ -969,7 +1237,10 @@ public static class MoveScan
             foreach (var st in q.Stages.Select(s => s.Index).Concat(q.Fragments.Keys).Distinct())
             {
                 var why = moves.Stage(q, st);
-                if (why != null) rows.Add(new Row { Quest = q, Stage = st, Why = why });
+                if (why == null) continue;
+                var row = new Row { Quest = q, Stage = st, Why = why, Clear = Clear(q, st) };
+                // its fragment runs with its quest at this stage: a condition on that quest which this stage meets always holds
+                (row.Clear != null && row.Clear.Quest == q && row.Clear.Stage <= st ? settled : rows).Add(row);
             }
         }
         rows.Sort((a, b) =>
@@ -1301,7 +1572,6 @@ public static class MoveScan
     // ---- the audit (src/game/QuestAudit.h, docs/QUEST-AUDIT.md) ----------------------------------------------------
 
     // QuestRules::OWN_QUESTS (src/game/QuestRules.h): tests/QuestTests.cpp checks the two agree, through the audit.
-    static readonly string[] OWN_QUESTS = { "MQ101", "RelationshipMarriage", "BYOHRelationshipAdoption" };
 
     static readonly string[] TABS = { "none", "main", "College", "Thieves Guild", "Dark Brotherhood", "Companions", "misc", "Daedric", "side", "Civil War", "Dawnguard", "Dragonborn" };
 
@@ -1407,16 +1677,36 @@ public static class MoveScan
         sb.Append("// itself or through what it calls, sets or starts (tools/questscan.cs, MoveScan): made only with the friend who did it\n");
         sb.Append("// near (StageEffect: what it does, for the log).\n");
         sb.Append("// The comment after each row is the chain the scan followed to it. A row ending in true is its quest's start-up stage:\n");
-        sb.Append("// any stage made while the quest is not started starts it and runs that stage too (QuestRules::StageRowHere). Sorted by\n");
-        sb.Append("// editor ID (any case), then stage.\n");
+        sb.Append("// any stage made while the quest is not started starts it and runs that stage too (QuestRules::StageRowHere). A row with\n");
+        sb.Append("// a condition after that is a row only while it does not hold (StageClear: a quest at a stage or past it, or the player\n");
+        sb.Append("// not in a cell). Sorted by editor ID (any case), then stage.\n");
         sb.Append("namespace QuestRules\n{\n");
         sb.Append("\tinline constexpr std::array<StageRule, " + rows.Count + "> STAGE_RULES{ {\n");
         foreach (var r in rows)
         {
             var why = r.Why.Replace("\r", " ").Replace("\n", " ");
-            var startup = r.Quest.Startup().Contains(r.Stage) ? ", true" : "";
+            // a form is written as it is in every game only from Skyrim.esm (always first in the load order)
+            if (r.Clear != null && r.Clear.Quest == null && r.Clear.Cell >> 24 != 0) throw new Exception(r.Quest.Edid + " " + r.Stage + ": a cell of an add-on, which the rows cannot name");
+            var starts = r.Quest.Startup().Contains(r.Stage);
+            var startup = r.Clear == null ? (starts ? ", true" : "")
+                : (starts ? ", true" : ", false") + (r.Clear.Quest != null ? ", { \"" + r.Clear.Quest.Edid + "\", " + r.Clear.Stage + " }" : ", { {}, 0, 0x" + r.Clear.Cell.ToString("X8") + " }");
             sb.Append(string.Format("\t\t{{ \"{0}\", {1}, StageVerdict::kMoves, StageEffect::{2}{3} }},  // {4}\n", r.Quest.Edid, r.Stage, Effect(r.Why), startup, why));
         }
+        sb.Append("\t} };\n\n");
+        sb.Append("\t// What a row's stage does for good beside its effect, owed by a game that drops it (StageRule.h, StageOwed); every\n");
+        sb.Append("\t// candidate and why it is one or not: tools/questscan.ps1 -Owed. Sorted as the rows.\n");
+        var owed = new List<string>();
+        foreach (var r in rows)
+        {
+            var all = Debts(r.Quest, r.Stage);
+            foreach (var d in all.Where(x => NotOwed(r, x, all) == null))
+            {
+                if (d.Form >> 24 != 0) throw new Exception(r.Quest.Edid + " " + r.Stage + ": owes a form of an add-on, which the rows cannot name");
+                owed.Add(string.Format("\t\t{{ \"{0}\", {1}, OwedKind::{2}, \"{3}\", 0x{4:X8} }},\n", r.Quest.Edid, r.Stage, d.Kind == "word" ? "kWord" : "kQuest", d.Name, d.Form));
+            }
+        }
+        sb.Append("\tinline constexpr std::array<StageOwed, " + owed.Count + "> STAGE_OWED{ {\n");
+        foreach (var o in owed) sb.Append(o);
         sb.Append("\t} };\n}\n");
         return sb.ToString();
     }
