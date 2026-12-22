@@ -1,0 +1,16 @@
+# equipact.lane: a friend whose draws and sheathes are cut off half-way, by a stagger and by a knock-down. The staggers are
+# of different sizes so that the lane can tell their lines apart.
+12 draw on
+12.15 act staggerStart 1 0
+19 draw off
+22 draw on
+22.35 act staggerStart 0.9 0
+29 draw off
+29.2 act staggerStart 0.8 0
+36 draw on
+36.2 knock push
+40 getup
+53 draw off
+56 equip 13985 0
+56.05 draw on
+56.3 act staggerStart 0.7 0

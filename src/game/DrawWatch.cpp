@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "game/DrawWatchRules.h"
 
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -22,6 +23,7 @@ namespace DrawWatch
 		constexpr auto        FORGET_AFTER = std::chrono::seconds{ 30 };  // an actor not updated that long: gone
 		constexpr std::size_t MANY = 64;                                  // looked through for such when it holds more
 
+		std::atomic<bool>                                      on{ true };
 		std::mutex                                             lock;
 		std::unordered_map<RE::FormID, DrawWatchRules::Watch> watches;
 
@@ -70,7 +72,7 @@ namespace DrawWatch
 		const auto now = Clock::now();
 		RE::BSTSmartPointer<RE::BSAnimationGraphManager> graph;
 		const bool there = !a_equipping && a_actor->Is3DLoaded() && a_actor->GetAnimationGraphManager(graph) && graph;
-		std::uint64_t ended = 0;
+		std::uint64_t stuck = 0;
 		{
 			std::scoped_lock l{ lock };
 			if (watches.size() > MANY) {
@@ -80,10 +82,15 @@ namespace DrawWatch
 			if (!watch.Due(weapon, there, Free(a_actor, state), now)) {
 				return false;
 			}
-			ended = watch.ended;
+			stuck = watch.stuck;
+		}
+		if (!on) {
+			logs::info("Players: {:08X}'s {} never ended (its weapon state stays {}); left so, as asked", a_actor->GetFormID(),
+				weapon == Weapon::kDrawing ? "draw" : "sheathe", std::to_underlying(weapon));
+			return false;
 		}
 		const bool taken = ForceEquip(a_actor, state);
-		if (ended <= 3) {
+		if (stuck <= 3) {
 			logs::info("Players: {:08X}'s {} never ended: ended as the game ends its player's ({}; its weapon state {} -> {})", a_actor->GetFormID(),
 				weapon == Weapon::kDrawing ? "draw" : "sheathe", taken ? "drawn" : "its graph would not have it drawn", std::to_underlying(weapon),
 				std::to_underlying(state->GetWeaponState()));
@@ -91,10 +98,13 @@ namespace DrawWatch
 		return true;
 	}
 
-	std::uint64_t EndedOf(const RE::Actor* a_actor)
+	void SetOn(bool a_on) { on = a_on; }
+	bool On() { return on; }
+
+	std::uint64_t StuckOf(const RE::Actor* a_actor)
 	{
 		std::scoped_lock l{ lock };
 		const auto       it = a_actor ? watches.find(a_actor->GetFormID()) : watches.end();
-		return it == watches.end() ? 0 : it->second.ended;
+		return it == watches.end() ? 0 : it->second.stuck;
 	}
 }

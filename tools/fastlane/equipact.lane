@@ -1,0 +1,109 @@
+# A friend who acts right after equipping or drawing something: swings, draws a bow, blocks, casts, sneaks, jumps, is
+# staggered, knocked down or sits. The stand-in ends with its weapon out and in hand as the friend's is, never half drawn:
+# only the animation's own event ends a draw in the engine, and what cuts the animation off loses it (src/game/DrawWatch.h).
+# The first step shows the fault with that watch off, so the second one has something to be right about. About five minutes.
+#   tools\fastlane\fastlane.ps1 equipact
+# Stand outdoors within 1500 units of a chair or bench no one uses, on open ground (Riverwood).
+title a friend who acts right after equipping something is never left half drawn
+
+step unwatched
+need game
+dev 'draws watch off' -- a draw that never ends is only counted
+expect reply 'draws watch=0'
+set PATH 'ground 250,0 250,1' 'path=([-0-9,;]+)' -- where the friend stands
+bot left --path $PATH --script '$LANES\equipact-cut.bot' --seconds 66
+wait until bot:left 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
+expect engine $COPY 3d == 1 8 -- drawn by the game
+expect engine $COPY weaponState == 0 1 -- nothing in hand yet
+wait until bot:left 'do act staggerStart 0.7' 70 -- the last of the draws is cut off
+wait 6
+expect engine $COPY drawsStuck >= 1 1 -- the fault: a draw or a sheathe that never ended by itself
+expect exit bot:left 0
+wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
+step cut
+need game
+dev 'draws watch on'
+expect reply 'draws watch=1'
+set PATH 'ground 250,0 250,1' 'path=([-0-9,;]+)'
+bot cut --path $PATH --script '$LANES\equipact-cut.bot' --seconds 66
+wait until bot:cut 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 8
+expect engine $COPY weaponState == 0 1 -- nothing in hand yet
+wait until bot:cut 'do act staggerStart 1 0' 20 -- staggered as it draws
+expect engine $COPY weaponState == 3 6 -- its weapon is out all the same
+wait until bot:cut 'do draw off' 10
+wait until bot:cut 'do act staggerStart 0.9' 20 -- and a little later in the draw
+expect engine $COPY weaponState == 3 6
+wait until bot:cut 'do act staggerStart 0.8' 20 -- staggered as it puts it away
+expect engine $COPY weaponState == 0 6 -- away
+wait until bot:cut 'do knock push' 20 -- knocked down as it draws
+wait until bot:cut 'do getup' 10
+expect engine $COPY weaponState == 3 12 -- out, once it is up
+wait until bot:cut 'do act staggerStart 0.7' 40 -- staggered as it draws a bow it has just taken
+expect engine $COPY weaponState == 3 6
+dev 'actions'
+expect reply 'gearOk=1' -- the bow is in its hands
+expect exit bot:cut 0
+wait until game 'Players: player [0-9]+ left' 10
+
+step acts
+need game
+set PATH 'ground 250,0 250,1' 'path=([-0-9,;]+)'
+bot actor --path $PATH --script '$LANES\equipact.bot' --seconds 48
+wait until bot:actor 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY 3d == 1 8
+wait until bot:actor 'do act attackStart' 20 -- swings as it draws
+expect engine $COPY weaponState == 3 4
+wait until bot:actor 'do act attackRelease' 10 -- a bow taken in hand, drawn and let go
+wait 2
+expect engine $COPY weaponState == 3 4
+dev 'actions'
+expect reply 'gearOk=1' -- the bow is in its hands
+wait until bot:actor 'do act blockStart' 10 -- a sword and a shield, raised at once
+wait 1
+dev 'graph $COPY weapon'
+expect reply 'IsBlocking=1' -- its shield is up
+wait until bot:actor 'do act blockStop' 10
+wait 2
+dev 'graph $COPY weapon'
+expect reply 'IsBlocking=0' -- and down again
+expect engine $COPY weaponState == 3 2
+wait until bot:actor 'do act MRh_Equipped_Event' 10 -- a spell in each hand, cast at once
+wait 2
+expect engine $COPY weaponState == 3 3
+dev 'actions'
+expect reply 'gearOk=1' -- the spells are in its hands
+wait until bot:actor 'do sneak on' 10 -- a torch taken, sneaking at once
+wait 2
+expect engine $COPY weaponState == 3 3
+dev 'actions'
+expect reply 'gearOk=1' -- the sword and the torch are in its hands
+wait until bot:actor 'do jump' 10 -- puts away, changes, draws and jumps, all in 0.3 s
+expect engine $COPY airborne == 1 2 -- in the air
+expect engine $COPY airborne == 0 5 -- on the ground again
+expect engine $COPY weaponState == 3 6 -- its weapon out
+expect exit bot:actor 0
+wait until game 'Players: player [0-9]+ left' 10
+
+step seat
+need game
+set CHAIR 'sit find sit 1500' 'furniture id=([0-9A-F]{8})' -- a seat no one uses
+set BASE 'sit find sit 1500' 'base=([0-9A-F]{8})' -- its base record
+set CX 'sit find sit 1500' ' x=(-?[0-9]+)' -- where it stands
+set CY 'sit find sit 1500' ' y=(-?[0-9]+)'
+set CZ 'sit find sit 1500' ' z=(-?[0-9]+)'
+bot sitter --at $CX,$CY,$CZ --do 12:draw:on;12.2:sit:$CHAIR:$BASE;22:getup --seconds 40 -- sits down as it draws
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sit == 3 25 -- sits down as it draws
+expect engine $COPY sit == 0 20 -- and gets up
+expect engine $COPY weaponState == 3 8 -- its weapon is out
+expect exit bot:sitter 0
+wait until game 'Players: player [0-9]+ left' 10

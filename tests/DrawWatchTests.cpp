@@ -104,7 +104,7 @@ TEST("draw: one cut off half-way (a stagger, a knock-down, a seat) is ended, and
 			CHECK(s.engine.state == Weapon::kDrawing);  // not before the time the game gives its own player
 			s.Run(true, 10s);
 			CHECK(s.engine.state == Weapon::kDrawn);
-			CHECK(s.watch.ended == 1);
+			CHECK(s.watch.stuck == 1);
 		}
 	}
 }
@@ -133,7 +133,7 @@ TEST("draw: one the graph turns away is asked again until it takes it, with noth
 	s.engine.refuses = false;
 	s.Run(true, 2s);
 	CHECK(s.engine.state == Weapon::kDrawn);
-	CHECK(s.watch.ended == 0);
+	CHECK(s.watch.stuck == 0);
 }
 
 TEST("draw: a friend who draws and puts away again and again has none of theirs ended for them")
@@ -144,7 +144,7 @@ TEST("draw: a friend who draws and puts away again and again has none of theirs 
 	}
 	s.Run(true, 3s);
 	CHECK(s.engine.state == Weapon::kDrawn);
-	CHECK(s.watch.ended == 0);
+	CHECK(s.watch.stuck == 0);
 }
 
 TEST("draw watch: the time runs from the weapon state's last change, not while its 3D, graph or equip is not there")

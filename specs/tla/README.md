@@ -147,6 +147,9 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 | SeatLoop_FixEject | pass | 4,429 |
 | SeatLoop_AIPick | violates ActsBounded (F9) | about 30 steps |
 | SeatLoop_FixAIPick | pass | 116 |
+| DrawLoop_Calm | pass | 149 |
+| DrawLoop_OldCut | violates EndsAsFriend (F12) | 13 steps |
+| DrawLoop_FixCut | pass | 711 |
 | Body_Engine | pass | 52,634 |
 | Body_OldJump | violates NoTwoDrivers (placed in the air each frame) | 7 steps |
 | Body_OldLand | violates JumpEnds (a landing the graph turns away) | 12 steps |

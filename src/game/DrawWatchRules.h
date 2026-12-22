@@ -49,13 +49,13 @@ namespace DrawWatchRules
 				return false;
 			}
 			since = a_now;  // should it not take: once more after as long
-			++ended;
+			++stuck;
 			return true;
 		}
 
 		[[nodiscard]] Clock::time_point Seen() const { return seen; }
 
-		std::uint64_t ended = 0;
+		std::uint64_t stuck = 0;
 
 	private:
 		std::optional<Weapon> state;

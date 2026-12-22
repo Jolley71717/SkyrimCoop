@@ -223,6 +223,18 @@ namespace DevCommands
 			return Session::Forms(a_args);
 		}
 
+		// draws watch on|off: a stand-in's or a copy's draw that never ends is ended (DrawWatch.h), or only counted
+		// (`describe`'s drawsStuck), so a lane can see what the watch is for.
+		std::string Draws(std::string_view a_args)
+		{
+			const auto words = DevLine::Words(a_args);
+			if (words.size() != 2 || words[0] != "watch" || (words[1] != "on" && words[1] != "off")) {
+				return "error: usage: draws watch on|off";
+			}
+			DrawWatch::SetOn(words[1] == "on");
+			return std::format("draws watch={}", DrawWatch::On() ? 1 : 0);
+		}
+
 		// standins move on|off: the stand-ins are moved by the engine's own movement step, or placed each frame (ActorEngine.h).
 		std::string StandIns(std::string_view a_args)
 		{
@@ -1289,7 +1301,7 @@ namespace DevCommands
 		//   mount           what it rides (Actor::GetMount, +6D32C0, ID 38702; SE +62EBC0, ID 37757: the other side of its
 		//                   ExtraInteraction), "none"; mounted: 1 when it rides one
 		//   weaponState     sheathed 0, wants to draw 1, drawing 2, drawn 3, wants to sheathe 4, sheathing 5 (ActorState);
-		//   drawsEnded      a friend's or a copy's draws and sheathes that never ended and were ended for it (DrawWatch)
+		//   drawsStuck      a friend's or a copy's draws and sheathes that never ended by themselves (DrawWatch, which ends them)
 		//   rider           who rides it (Actor::GetMountedBy, +6D33D0, ID 38703; SE +62ECD0, ID 37758), as Person names one
 		//   driver          who moved it last frame: "engine" (the movement step, ModifyMovementData: ActorEngine::DrivenOf),
 		//                   "placed" (a placement of ours: SetPosition by NpcSync, RemotePlayers, Riding, Bodies or
@@ -1344,7 +1356,7 @@ namespace DevCommands
 			add("waterZ", water ? std::format("{:.0f}", *water) : "none");
 			add("depth", water ? std::format("{:.0f}", *water - at.z) : "none");
 			add("weaponState", state ? std::to_string(std::to_underlying(state->GetWeaponState())) : "none");
-			add("drawsEnded", std::to_string(DrawWatch::EndedOf(a_actor)));
+			add("drawsStuck", std::to_string(DrawWatch::StuckOf(a_actor)));
 			add("sit", state ? std::to_string(std::to_underlying(state->GetSitSleepState())) : "none");
 			RE::NiPointer<RE::Actor> mount;
 			const bool               rides = a_actor->GetMount(mount) && mount;
@@ -1607,6 +1619,7 @@ namespace DevCommands
 			{ "strays", Strays },
 			{ "npcs", Npcs },
 			{ "graph", Graph },
+			{ "draws", Draws },
 			{ "pad", Pad },
 			{ "walkto", WalkTo },
 			{ "pathto", PathTo },

@@ -1,0 +1,20 @@
+# equipact.lane: a friend who does the next thing at once after taking something in hand, the weapon out all the while: a
+# swing, a bow drawn, a block, a spell, a sneak, a jump.
+12 draw on
+12.1 act attackStart
+16 equip 13985 0
+16.1 act bowAttackStart
+17.5 act attackRelease
+21 equip 12EB7 12EB6 shield
+21.1 act blockStart
+24 act blockStop
+28 equip 12FCD 12FCD
+28.1 act MRh_SpellAimedConcentrationStart
+30 act MRh_Equipped_Event
+34 equip 12EB7 1D4EC
+34.1 sneak on
+37 sneak off
+40 draw off
+40.1 equip 12EB7 0
+40.2 draw on
+40.3 jump
