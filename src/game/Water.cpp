@@ -195,7 +195,7 @@ namespace Water
 		const float submerged = a_actor->GetSubmergedLevel(a_actor->GetPositionZ(), cell);
 		const auto  current = controller ? static_cast<std::int32_t>(std::to_underlying(controller->context.currentState)) : WaterRules::STATE_ON_GROUND;
 		const bool  support = controller && (controller->flags.underlying() & WaterRules::FLAG_SUPPORT) != 0;
-		const auto  step = WaterRules::SwimFor(submerged, swimming, current, support, a_ownerSwims);
+		const auto  step = WaterRules::SwimFor(submerged, swimming, current, support, a_ownerSwims, a_actor->GetHeight());
 		bool        held = true;
 		if (step.ask != WaterRules::SwimAsk::kNothing) {
 			using func_t = bool (*)(RE::Actor*, bool);

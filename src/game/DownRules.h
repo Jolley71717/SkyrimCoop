@@ -445,62 +445,74 @@ namespace DownRules
 
 	// ---- a downed friend's stand-in ----
 
-	// The stand-in of a friend on the ground kneels in the bleedout idle (its graph's own event: never its life state, which
-	// would make it a stand-in that fell here, src/game/StandInRules.h) and gets up when they do. What was asked of the
-	// stand-in now there is tracked by its form id: a new stand-in (placed again, a load) is asked again. An event the
-	// graph turned away is asked again KNEEL_RETRY later, KNEEL_TRIES times at most per change.
+	// The stand-in of a friend on the ground kneels and gets up when they do, by the engine's own bleedout actions
+	// (ActionBleedoutStart and ActionBleedoutStop, which SetLifeState, +693200, does as an actor's life state enters and
+	// leaves the bleedout). Never by its life state, which would make it a stand-in that fell here
+	// (src/game/StandInRules.h). Nothing is asked, and no try counted, before its body is there to do it (StandInBody). What
+	// was asked is tracked by its form id and its body's graph: a new stand-in (placed again, a load) or a body made anew
+	// stands, and is asked again. An action the engine turned away (its graph busy: a stagger, a get-up) is asked again
+	// KNEEL_RETRY later, KNEEL_TRIES times, then every KNEEL_LATE for as long as it is still wanted, so none is left kneeling
+	// with its friend up, or standing with its friend down. One helped up already (kGettingUp) does not begin to kneel; one
+	// that never knelt is not told to rise.
 	inline constexpr auto        KNEEL_RETRY = 1s;
+	inline constexpr auto        KNEEL_LATE = 5s;
 	inline constexpr std::size_t KNEEL_TRIES = 5;
-	inline constexpr std::string_view KNEEL_START = "BleedOutStart";
-	inline constexpr std::string_view KNEEL_STOP = "BleedOutStop";
 
 	enum class Kneel : std::uint8_t
 	{
 		kNothing,
-		kStart,  // send KNEEL_START to its graph
-		kStop,   // send KNEEL_STOP
+		kStart,  // do its bleedout's start action
+		kStop,   // ... its stop action
+	};
+
+	// What the engine's own update of an actor asks for before it does anything with it (Actor::Update, +67A7E0, ID 37348;
+	// SE +5D6FB0, 36357): its 3D and an attached cell; and the graph its 3D brings, which an action plays on.
+	struct StandInBody
+	{
+		std::uintptr_t graph = 0;  // which graph (its address); 0: no 3D or no graph yet
+		bool           attached = false;
 	};
 
 	class StandInKneel
 	{
 	public:
-		// a_wanted: its friend is on the ground (waiting or getting up); a_standIn: the stand-in now there (0: none).
-		Kneel Frame(bool a_wanted, std::uint32_t a_standIn, Clock::time_point a_now)
+		// a_said: what its friend's game says of them; a_standIn: the stand-in now there (0: none).
+		Kneel Frame(Said a_said, std::uint32_t a_standIn, const StandInBody& a_body, Clock::time_point a_now)
 		{
-			if (a_standIn == 0) {
+			if (a_standIn == 0 || a_body.graph == 0) {
 				shownOn = 0;
 				return Kneel::kNothing;
 			}
-			if (a_standIn != shownOn) {
-				// A new stand-in stands: it kneels only if its friend is down.
+			if (!a_body.attached) {
+				return Kneel::kNothing;  // the same body, held still: as it was once its cell is back
+			}
+			if (a_standIn != shownOn || a_body.graph != graph) {
+				// A new body stands: it kneels only if its friend is down.
 				shownOn = a_standIn;
+				graph = a_body.graph;
 				kneeling = false;
 				tries = 0;
-				askedAt.reset();
-				taken = true;
 			}
-			if (a_wanted == kneeling && taken) {
+			const bool wanted = a_said == Said::kWaiting || (a_said == Said::kGettingUp && kneeling);
+			if (wanted == kneeling) {
+				tries = 0;
 				return Kneel::kNothing;
 			}
-			if (a_wanted != kneeling) {
-				kneeling = a_wanted;
-				tries = 0;
-				taken = false;
-				askedAt.reset();
-			}
-			if (tries >= KNEEL_TRIES || (askedAt && a_now - *askedAt < KNEEL_RETRY)) {
+			if (tries > 0 && a_now - askedAt < (tries < KNEEL_TRIES ? KNEEL_RETRY : KNEEL_LATE)) {
 				return Kneel::kNothing;
 			}
 			askedAt = a_now;
 			++tries;
-			return kneeling ? Kneel::kStart : Kneel::kStop;
+			return wanted ? Kneel::kStart : Kneel::kStop;
 		}
 
-		// What the graph did with the last event asked.
+		// Whether the last action asked was done.
 		void Took(bool a_taken)
 		{
-			taken = a_taken;
-			if (!a_taken) {
+			if (a_taken) {
+				kneeling = !kneeling;
+				tries = 0;
+			} else {
 				++turnedAway;
 			}
 		}
@@ -510,12 +522,13 @@ namespace DownRules
 		std::uint64_t turnedAway = 0;
 
 	private:
-		std::uint32_t                    shownOn = 0;
-		bool                             kneeling = false;
-		bool                             taken = true;
-		std::size_t                      tries = 0;
-		std::optional<Clock::time_point> askedAt;
+		std::uint32_t     shownOn = 0;
+		std::uintptr_t    graph = 0;
+		bool              kneeling = false;  // what it last did
+		std::size_t       tries = 0;         // turned away in a row
+		Clock::time_point askedAt{};
 	};
+
 	// ---- the controls around our player's bleed-out ----
 
 	// The engine's own, in SetLifeState (+693200; ControlMap's get and set of the two are

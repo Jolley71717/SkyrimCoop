@@ -1,0 +1,61 @@
+# A claw door a friend opens while our player carries no claw (docs/DESIGN.md, "Claw doors"): each ring the friend turned
+# is turned here by its own script, and the door the friend opened with the claw opens here. Every check reads the puzzle's
+# own scripts in the game. About two minutes.
+#   tools\fastlane\fastlane.ps1 claws
+# Stand anywhere, with no golden claw in the bag and the door of Bleak Falls Barrow not opened yet: the lane jumps there
+# (coc BleakFallsBarrow02, then the keyhole, set-up). Load a save after it: the door stays open.
+title a claw door a friend solved and opened is open here, with no claw of our own
+
+step setup
+need game
+dev console coc BleakFallsBarrow02 -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 8
+dev console player.moveto 0004E2B9
+wait 4
+dev console player.moveto 0004E2B9 -- set-up: to the keyhole, again: right after a load the first may be undone (padded: 4E2B9 alone reads as a number)
+wait 6
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+set DOOR 'traps pick clawdoor armed 3000' 'ref=([0-9A-F]{8})' -- the keyhole, shut
+set DOORBASE 'traps ref $DOOR' 'base=([0-9A-F]{8})'
+set RING 'traps near 3000' 'ref=([0-9A-F]{8}) base=[0-9A-F]{8} kind=ring [^|]*state=position01' -- a ring at its first position
+set RINGBASE 'traps ref $RING' 'base=([0-9A-F]{8})'
+
+step ring
+bot turner --trap $RING:$RINGBASE:ring:3:4 --seconds 40 -- the friend turned that ring twice, to its third position
+wait until bot:turner 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+need game
+wait until game 'Traps: player [0-9]+ says $RING \(ring\) position3' 15 -- the word comes
+wait 8
+dev script $RING
+expect reply 'state=position03' -- it stands there here (its script's own state)
+expect game count 'Traps: $RING \(ring\) turned here' == 2 -- turned twice, by its own script
+expect game none 'Traps: $RING .* told to the session' -- never told back as ours
+
+step ours
+need game
+dev use $RING -- our player turns it on, as the activate key does
+wait until bot:turner 'trap $RING base $RINGBASE kind 7 phase 1' 8 -- the friend hears its new position
+dev script $RING
+expect reply 'state=position01'
+expect game has 'Traps: $RING .* told to the session' -- the line the none checks look for is this one
+expect exit bot:turner 0
+
+step door
+bot opener --trap $DOOR:$DOORBASE:clawdoor:fired:4 --seconds 20 -- the friend, who has the claw, opened the door
+wait until bot:opener 'welcomed as player ([0-9]+)' 15
+need game
+dev script $DOOR
+expect reply 'state=mainState .*::puzzleSolved_var=0' -- shut here until then
+wait until game 'Traps: player [0-9]+ says $DOOR \(clawdoor\) opened' 15
+wait 8
+dev script $DOOR
+expect reply 'state=done .*::puzzleSolved_var=1' -- opened by its own script, with no claw here
+expect game count 'Traps: $DOOR \(clawdoor\) made' == 1 -- once (the proof for the next check)
+expect game none 'Traps: $DOOR .* told to the session' -- never told back as ours
+expect exit bot:opener 0

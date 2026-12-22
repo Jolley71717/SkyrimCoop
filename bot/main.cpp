@@ -18,10 +18,14 @@
 //                 [--mount HEX] [--dismount-at SECONDS]
 //                 [--hit-npc HEX:POINTS[:power|sneak|bash|spell...]]   (hits that NPC: POINTS off its health in its runner's game)
 //                 [--hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]]  (an NPC the bot runs puts that effect on the player)
+//                 [--heal-player SECONDS:ID:ITEMHEX:MAGNITUDE[:INDEX]]  (its own spell helps that player; ID 0: the first other)
+//                 [--clock WORLDHEX:WEATHERHEX[:HOUR]]  (the session's clock and sky are its own, a friend's weather magic taken)
+//                 [--ask-weather SECONDS:WORLDHEX:WEATHERHEX[:held|once]] [--end-weather-at SECONDS]  (its own weather magic)
 //                 [--claim HEX[:have|fight|follower]] [--release HEX:SECONDS]  (runs that NPC; hands it over at SECONDS)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
 //                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
 //                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]
+//                 [--do SECONDS:VERB[:WORD...][;SECONDS:VERB...]]  (any lines of a script: a stagger, a knock, a down...)
 //
 //                 [--live 1]        (takes script lines from its standard input as they come, "<verb> [args...]"; its end is
 //                                    the bot's quit)
@@ -34,7 +38,7 @@
 // It prints who joins and leaves, each action as it does it ("do <line>"), the answers it gets to them (owners of the
 // NPCs it names, talk holders, hit verdicts, rides) and, at the end, how many states of other players it heard.
 // Exit codes: 0 ok, 1 no network, 2 bad arguments, 3 rejected, 4 disconnected by the server, 5 never welcomed
-// before --seconds ran out.
+// before --seconds ran out, 6 an action of the script was refused (a getup with nothing to get up from).
 
 #include "Motion.h"
 #include "Net.h"
@@ -118,6 +122,9 @@ namespace
 		case V::kDismount:
 		case V::kHit:
 		case V::kHitPlayer:
+		case V::kHealPlayer:
+		case V::kAskWeather:
+		case V::kEndWeather:
 		case V::kClaim:
 		case V::kRelease:
 		case V::kTalk:
@@ -126,16 +133,22 @@ namespace
 		case V::kSpawn:
 		case V::kDespawn:
 		case V::kDrop:
-		case V::kDown:
-		case V::kUp:
+		case V::kHelpAll:
 		case V::kDoor:
-		case V::kWeather:
 		case V::kShoot:
 		case V::kSwing:
+		case V::kTrap:
+		case V::kTake:
+		case V::kPut:
 		case V::kSit:
-		case V::kGetUp:
 		case V::kSay:
 		case V::kFailQuest:
+		case V::kAct:
+		case V::kReact:
+		case V::kKnock:
+		case V::kGetUp:
+		case V::kDown:
+		case V::kHelp:
 		case V::kLeave:
 			return true;
 		default:
@@ -305,14 +318,25 @@ int main(int argc, char* argv[])
 	std::size_t                      nextAction = 0;
 	bool                             sneaking = false, sprinting = false, drawn = false, swimming = false, under = false;
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
+	std::uint32_t                    heardWeather = 0;  // the session's weather last heard
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
 	std::uint32_t                    mountOwner = 0;  // whose game made it (0: a placed one)
-	Protocol::Sit                    sat;          // the furniture it sits in (sat.on)
+	BotScript::Held                  held;         // the furniture it sits in, the knock it lies in
+	Protocol::KnockKind              knockKind = Protocol::KnockKind::kPush;
+	bool                             refused = false;  // an action was: exit code 6
 	std::uint32_t                    lineSeq = 0;  // Line::seq
 	std::set<std::uint32_t>          talking;
+	std::set<std::uint32_t>          others;   // the other players here
+	// clock: what it says as the session's clock owner; its own weather, and a friend's held weather magic over it
+	std::optional<Protocol::ClockState> clock;
+	std::uint32_t                       ownWeather = 0;
+	std::uint32_t                       weatherAskedBy = 0;
+	float                               clockFrom = 0;  // the hour it began at
+	Clock::time_point                   clockAt{};
+	auto                                nextClock = started;
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
-	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0;
+	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
@@ -350,6 +374,12 @@ int main(int argc, char* argv[])
 		return scriptFrom ? std::chrono::duration<double>(a_now - *scriptFrom).count() : 0.0;
 	};
 	const auto key = [](std::uint32_t a_ref) { return Protocol::NpcKey{ a_ref, 0 }; };
+
+	const auto sendKnock = [&](Protocol::KnockPhase a_phase, Protocol::KnockKind a_kind, Clock::time_point a_now) {
+		Protocol::Knocks knocks;
+		knocks.knocks.push_back({ .actor = { .player = playerId }, .sentMs = Protocol::SentMs(a_now), .phase = a_phase, .kind = a_kind, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z });
+		Net::Send(peer, Protocol::Encode(knocks), true);
+	};
 
 	// One action, now. False: not yet (it needs the session, and the bot is not in it).
 	const auto perform = [&](const BotScript::Action& a_action, Clock::time_point a_now) -> bool {
@@ -443,6 +473,31 @@ int main(int argc, char* argv[])
 				watched.insert(a_action.ref);
 			}
 			break;
+		case V::kHealPlayer:
+			{
+				const auto who = a_action.player != 0 ? a_action.player : others.empty() ? 0u : *others.begin();
+				if (who == 0) {
+					std::cout << "healplayer: no other player here" << std::endl;
+					break;
+				}
+				Protocol::PlayerHits hits{ .victim = who, .run = run };
+				hits.hits.push_back({ .seq = ++playerHitSeq, .item = a_action.item, .index = a_action.index, .magnitude = a_action.value });
+				Net::Send(peer, Protocol::Encode(hits), true);
+			}
+			break;
+		case V::kClock:
+			ownWeather = a_action.item;
+			weatherAskedBy = 0;
+			clock = Protocol::ClockState{ .gameHour = a_action.value, .daysPassed = 1.0f + a_action.value / 24.0f, .timeScale = 20.0f, .worldspace = a_action.ref, .weather = ownWeather };
+			clockFrom = a_action.value;
+			clockAt = nextClock = a_now;
+			break;
+		case V::kAskWeather:
+			Net::Send(peer, Protocol::Encode(Protocol::WeatherAsk{ .worldspace = a_action.ref, .weather = a_action.item, .held = a_action.on }), true);
+			break;
+		case V::kEndWeather:
+			Net::Send(peer, Protocol::Encode(Protocol::WeatherAsk{ .release = true }), true);
+			break;
 		case V::kClaim:
 		case V::kRelease:
 			{
@@ -462,7 +517,28 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::Talk{ a_action.ref, false }), true);
 			break;
 		case V::kUse:
-			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .lent = a_action.lent }), true);
+			break;
+		case V::kTrap:
+			{
+				Protocol::TrapBatch batch;
+				batch.entries.push_back({ .ref = a_action.ref, .base = a_action.item, .kind = static_cast<Protocol::TrapKind>(a_action.index), .phase = a_action.flags });
+				Net::Send(peer, Protocol::Encode(batch), true);
+			}
+			break;
+		case V::kTake:
+		case V::kPut:
+			{
+				Protocol::LootEntry move;
+				move.tag = ++lootTag;
+				move.kind = a_action.verb == V::kTake ? Protocol::LootEntry::kTake : Protocol::LootEntry::kPut;
+				move.holderId = a_action.ref;
+				move.itemId = a_action.item;
+				move.count = a_action.count;
+				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
+					Net::Send(peer, packet, true);
+				}
+			}
 			break;
 		case V::kPlace:
 			cell = a_action.ref;
@@ -509,20 +585,11 @@ int main(int argc, char* argv[])
 		case V::kTakeDrops:
 			takesDrops = a_action.on;
 			break;
-		case V::kHelp:
+		case V::kHelpAll:
 			helps = a_action.on;
-			break;
-		case V::kDown:
-		case V::kUp:
-			isDown = a_action.verb == V::kDown;
-			nextDown = a_now + std::chrono::seconds(5);
-			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = static_cast<std::uint8_t>(isDown ? 1 : 0), .secondsLeft = static_cast<std::uint16_t>(isDown ? 45 : 0) }), true);
 			break;
 		case V::kDoor:
 			Net::Send(peer, Protocol::Encode(Protocol::RefState{ .refId = a_action.ref, .open = a_action.on ? Protocol::RefState::kYes : Protocol::RefState::kNo }), true);
-			break;
-		case V::kWeather:
-			Net::Send(peer, Protocol::Encode(Protocol::WeatherAsk{ .worldspace = worldspace, .weather = a_action.ref, .release = a_action.ref == 0 }), true);
 			break;
 		case V::kShoot:
 			{
@@ -553,20 +620,29 @@ int main(int argc, char* argv[])
 			}
 			break;
 		case V::kSit:
+			{
+				Protocol::Sits sits;
+				sits.sits.push_back({ .player = playerId, .rider = {}, .furniture = a_action.ref, .base = a_action.item, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z, .on = true });
+				Net::Send(peer, Protocol::Encode(sits), true);
+				held.Sat();
+			}
+			break;
 		case V::kGetUp:
 			{
-				if (a_action.verb == V::kSit) {
-					sat = { .player = playerId, .rider = {}, .furniture = a_action.ref, .base = a_action.item, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z, .on = true };
-				} else if (!sat.on) {
-					std::cout << "getup: not sitting" << std::endl;
-					break;
-				} else {
-					// An end names its player only.
-					sat = { .player = playerId, .on = false };
+				const auto up = held.GetUp();
+				if (up.Refused()) {
+					std::cout << "error: getup refused: it neither sits nor lies knocked down" << std::endl;
+					refused = true;
 				}
-				Protocol::Sits sits;
-				sits.sits.push_back(sat);
-				Net::Send(peer, Protocol::Encode(sits), true);
+				if (up.seat) {
+					// An end names its player only.
+					Protocol::Sits sits;
+					sits.sits.push_back({ .player = playerId, .on = false });
+					Net::Send(peer, Protocol::Encode(sits), true);
+				}
+				if (up.knock) {
+					sendKnock(Protocol::KnockPhase::kUp, knockKind, a_now);
+				}
 			}
 			break;
 		case V::kSay:
@@ -582,6 +658,40 @@ int main(int argc, char* argv[])
 			for (const auto& packet : Protocol::Batches({ { a_action.ref, Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
 				Net::Send(peer, packet, true);
 			}
+			break;
+		case V::kAct:
+		case V::kReact:
+			{
+				// A stagger's size and way, packed as a game packs them (ReactionRules::Pack).
+				std::optional<Protocol::Stagger> stagger;
+				if (a_action.on) {
+					stagger = Protocol::Stagger{ static_cast<std::uint8_t>(std::lround(a_action.value / Protocol::STAGGER_MOST * 255.0f)),
+						static_cast<std::uint8_t>(std::lround(a_action.way * 256.0f) % 256) };
+				}
+				if (a_action.verb == V::kAct) {
+					Protocol::PlayerActions acts;
+					acts.actions.push_back({ .sentMs = Protocol::SentMs(a_now), .event = a_action.event, .stagger = stagger });
+					Net::Send(peer, Protocol::Encode(acts), true);
+				} else {
+					Protocol::NpcReactions reactions;
+					reactions.reactions.push_back({ .key = key(a_action.ref), .event = a_action.event, .stagger = stagger });
+					Net::Send(peer, Protocol::Encode(reactions), true);
+					watched.insert(a_action.ref);
+				}
+			}
+			break;
+		case V::kKnock:
+			knockKind = a_action.on ? Protocol::KnockKind::kParalysis : Protocol::KnockKind::kPush;
+			sendKnock(Protocol::KnockPhase::kDown, knockKind, a_now);
+			held.Knocked();
+			break;
+		case V::kDown:
+			isDown = a_action.flags == 1;  // said again as it goes on, below
+			nextDown = a_now + std::chrono::seconds(5);
+			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = a_action.flags, .secondsLeft = static_cast<std::uint16_t>(a_action.flags == 1 ? 45 : 0) }), true);
+			break;
+		case V::kHelp:
+			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
 			break;
 		case V::kLeave:
 			leaving = true;
@@ -647,11 +757,13 @@ int main(int argc, char* argv[])
 						break;
 					case Protocol::MessageType::kPlayerJoined:
 						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
+							others.insert(msg->playerId);
 							std::cout << "player " << msg->playerId << " is here" << std::endl;
 						}
 						break;
 					case Protocol::MessageType::kPlayerLeft:
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
+							others.erase(msg->playerId);
 							std::cout << "player " << msg->playerId << " left" << std::endl;
 						}
 						break;
@@ -756,8 +868,61 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kPlayerHits:
 						if (const auto msg = Protocol::DecodePlayerHits(data)) {
 							for (const auto& hit : msg->hits) {
-								std::cout << std::format("hit by player {} npc {:08X} item {:08X} magnitude {:.1f}", msg->sender, hit.attacker.id, hit.item, hit.magnitude) << std::endl;
+								if (Protocol::FromSender(hit)) {
+									std::cout << std::format("helped by player {} item {:08X} index {} magnitude {:.1f} power {:.2f}", msg->sender, hit.item, hit.index, hit.magnitude, hit.power) << std::endl;
+								} else {
+									std::cout << std::format("hit by player {} npc {:08X} item {:08X} magnitude {:.1f}", msg->sender, hit.attacker.id, hit.item, hit.magnitude) << std::endl;
+								}
 							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteClock:
+						if (const auto msg = Protocol::DecodeClockState(data); msg && msg->weather != heardWeather) {
+							heardWeather = msg->weather;
+							std::cout << std::format("sky of player {} world {:08X} weather {:08X}", msg->playerId, msg->worldspace, msg->weather) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kRemoteWeatherAsk:
+						if (const auto msg = Protocol::DecodeWeatherAsk(data)) {
+							if (msg->release) {
+								std::cout << std::format("weather let go by player {}", msg->playerId) << std::endl;
+							} else {
+								std::cout << std::format("weather asked by player {} {:08X} {} world {:08X}", msg->playerId, msg->weather, msg->held ? "held" : "once", msg->worldspace) << std::endl;
+							}
+							// The sky the owner's game would have: a held one until its asker lets it go, one not held for good.
+							if (clock && msg->release && msg->playerId == weatherAskedBy) {
+								weatherAskedBy = 0;
+								clock->weather = ownWeather;
+								nextClock = now;
+							} else if (clock && !msg->release && msg->worldspace == clock->worldspace) {
+								weatherAskedBy = msg->held ? msg->playerId : 0;
+								ownWeather = msg->held ? ownWeather : msg->weather;
+								clock->weather = msg->weather;
+								nextClock = now;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteTraps:
+						if (const auto msg = Protocol::DecodeTrapBatch(data)) {
+							for (const auto& e : msg->entries) {
+								std::cout << std::format("trap {:08X} base {:08X} kind {} phase {} player {}{}", e.ref, e.base, static_cast<int>(e.kind), e.phase, e.playerId,
+											 msg->catchUp ? " (kept)" : "")
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteLoot:
+						if (const auto msg = Protocol::DecodeLootBatch(data)) {
+							for (const auto& e : msg->entries) {
+								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
+											 e.itemId, e.count, e.playerId)
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteActivate:
+						if (const auto msg = Protocol::DecodeActivation(data)) {
+							std::cout << std::format("use {:08X} player {} lent {}", msg->refId, msg->playerId, msg->lent.size()) << std::endl;
 						}
 						break;
 					default:
@@ -778,6 +943,7 @@ int main(int argc, char* argv[])
 					spawns.clear();
 					offeredDrops.clear();
 					isDown = false;
+					held.Left();
 				} else {
 					if (result == 0) {
 						std::cout << "disconnected by the server" << std::endl;
@@ -796,7 +962,7 @@ int main(int argc, char* argv[])
 
 		// The script's actions whose time has come, in order: one that waits for the session holds the rest back.
 		if (scriptFrom) {
-			const auto ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - *scriptFrom).count());
+			const auto ms = BotScript::MsSince(*scriptFrom, now);
 			while (!done && nextAction < actions.size() && actions[nextAction].ms <= ms && perform(actions[nextAction], now)) {
 				++nextAction;
 			}
@@ -848,7 +1014,7 @@ int main(int argc, char* argv[])
 			state.worldspace = cell ? 0 : worldspace;
 			state.sentMs = Protocol::SentMs(now);
 			if (!replay.empty()) {
-				const auto playedMs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - *scriptFrom).count());
+				const auto playedMs = BotScript::MsSince(*scriptFrom, now);
 				const auto s = *Replay::At(replay, playedMs, replayLoop);
 				const auto& first = replay.front();
 				state.x = replayOffset ? cx + (s.x - first.x) : s.x;
@@ -910,6 +1076,15 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(Protocol::Talk{ ref, true }), true);
 			}
 		}
+		// The session's clock, as its owner's game says it: every 5 s, and at once when its weather changes.
+		if (clock && now >= nextClock) {
+			nextClock = now + std::chrono::seconds(5);
+			const auto hours = std::chrono::duration<float>(now - clockAt).count() * clock->timeScale / 3600.0f;
+			const auto total = clockFrom + hours;
+			clock->gameHour = std::fmod(total, 24.0f);
+			clock->daysPassed = 1.0f + total / 24.0f;
+			Net::Send(peer, Protocol::Encode(*clock), true);
+		}
 		if (now >= nextBeat) {
 			nextBeat = now + std::chrono::seconds(1);
 			Net::Send(peer, Protocol::Encode(Protocol::Heartbeat{ ++beats }, Protocol::MessageType::kHeartbeat), false);
@@ -937,5 +1112,5 @@ int main(int argc, char* argv[])
 	if (live) {
 		std::_Exit(result);  // the reading thread may still hold standard input, which a normal exit would wait for
 	}
-	return result;
+	return result == 0 && refused ? 6 : result;
 }

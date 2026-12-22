@@ -150,6 +150,28 @@ function Open-Dev {
 # a connection idle for 10 s is opened again before the command. Never after it: the game may have run a command it did not
 # answer, and a second one of it (a press, a cast) is a scene the lane did not ask for. The next command gets a new one.
 function Dev([string]$command) {
+	$reply = Ask-Dev $command
+	if ($command -match '^describe\s') { return Test-SameThing $command $reply }
+	return $reply
+}
+# An id made as the game ran (FF......) is given out again after a load, to a base form as well as to another actor. Which
+# thing each one was is kept from the first answer about it (what=base or not, and its handle); an answer about another
+# thing is an error, so no check judges it. Asked for by another name (standin, name:) it is learned anew.
+$script:known = @{}
+function Test-SameThing([string]$command, [string]$reply) {
+	$id = Field $reply 'id'
+	if ($id -notmatch '^FF[0-9A-Fa-f]{6}$') { return $reply }
+	$id = $id.ToUpperInvariant()
+	$now = @{ Base = (Field $reply 'what') -eq 'base'; Handle = Field $reply 'handle' }
+	$was = $script:known[$id]
+	if (-not $was -or $command -notmatch '^describe\s+(0x)?[0-9A-Fa-f]{1,8}\s*$') { $script:known[$id] = $now; return $reply }
+	$handles = @($was.Handle, $now.Handle) | Where-Object { $_ -and $_ -ne 'none' }
+	if ($was.Base -ne $now.Base -or (@($handles).Count -eq 2 -and $was.Handle -ne $now.Handle)) {
+		return "error: $id is another thing now ($(if ($now.Base) { 'a base form' } else { 'another reference' })): the one this lane named is gone and its id was given out again (a load in the lane?)"
+	}
+	return $reply
+}
+function Ask-Dev([string]$command) {
 	if (-not $script:dev) { return 'error: no game' }
 	if (-not $script:devUsed -or $script:devUsed.Elapsed.TotalSeconds -ge 10) {
 		$script:dev.Client.Close(); $script:devUsed = $null

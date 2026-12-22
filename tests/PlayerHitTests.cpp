@@ -116,6 +116,28 @@ TEST("player hit rules: the runner sends its NPC's target-actor harm on a stand-
 	CHECK(JudgeAtRunner(true, false, Pipe::kVictim, true) == AtRunner::kNotOurs);   // the friend's game sees it from its copy
 }
 
+TEST("player hit rules: our player's own spell on a friend is sent only when it helps and only the target-actor kind; nothing else of theirs is taken")
+{
+	CHECK(JudgeOurs(Pipe::kRunner, true) == AtRunner::kSend);      // Healing Hands, Heal Other
+	CHECK(JudgeOurs(Pipe::kRunner, false) == AtRunner::kNotOurs);  // friendly fire is off
+	CHECK(JudgeOurs(Pipe::kVictim, true) == AtRunner::kNotOurs);   // aimed or around them (Courage, Grand Healing): the friend's game replays it
+
+	CHECK(JudgeHeard(true, false, false, true, true, true) == Heard::kApply);
+	CHECK(JudgeHeard(true, false, false, true, true, false) == Heard::kFriendly);  // not one that helps: never from a player
+	CHECK(JudgeHeard(true, false, true, true, true, false) == Heard::kFriendly);
+	CHECK(JudgeHeard(false, false, false, true, true, true) == Heard::kDupe);
+	CHECK(JudgeHeard(true, false, false, false, true, true) == Heard::kNoPlayer);
+}
+
+TEST("player hit rules: a heal is as strong as its caster's perks and hands make it")
+{
+	CHECK(CasterPower(75.0f, 75.0f, 1.0f) == 1.0f);
+	CHECK(CasterPower(10.0f, 15.0f, 1.0f) == 1.5f);  // a perk that gives half again
+	CHECK(CasterPower(10.0f, 15.0f, 2.0f) == 3.0f);  // ... with both hands
+	CHECK(CasterPower(0.0f, 0.0f, 1.0f) == 1.0f);    // a cure: no magnitude to be stronger than
+	CHECK(CasterPower(10.0f, 10.0f, 0.0f) == 1.0f);
+}
+
 TEST("player hit rules: a copy's target-actor effect on our player is refused (its runner sends it); everything else from a copy stands")
 {
 	CHECK(RefusesFromCopy(true, Pipe::kRunner));
@@ -200,8 +222,13 @@ TEST("player hit protocol: the most fit in a datagram; more, a hit with no numbe
 	h.seq = 0;
 	CHECK(refused(h));
 	h = Hit(1);
-	h.attacker = {};
+	h.attacker = { 0, 1 };  // no NPC, and not the sender itself
 	CHECK(refused(h));
+	h = Hit(1);
+	h.attacker = {};  // the sender's own (a heal)
+	CHECK(!refused(h));
+	CHECK(Protocol::FromSender(h));
+	CHECK(!Protocol::FromSender(Hit(1)));
 	h = Hit(1);
 	h.item = 0;
 	CHECK(refused(h));
@@ -227,9 +254,13 @@ TEST("player hit form translate: a hit by an NPC the reader lacks, or of an item
 	extraItem.item = 0x04000456;
 	const auto byExtra = Hit(3, Protocol::NpcKey{ 0x04000ABC, 0 });
 	const auto spawn = Hit(4, WOLF_OF_1);
-	const auto back = Protocol::DecodePlayerHits(e.HostToGuest(Protocol::Encode(Protocol::PlayerHits{ .sender = 1, .victim = 2, .run = 5, .hits = { onB, extraItem, byExtra, spawn } })));
+	auto       heal = Hit(5, {});  // the sender's own: no NPC to translate
+	heal.item = 0x03000124;
+	const auto back = Protocol::DecodePlayerHits(e.HostToGuest(Protocol::Encode(Protocol::PlayerHits{ .sender = 1, .victim = 2, .run = 5, .hits = { onB, extraItem, byExtra, spawn, heal } })));
 	REQUIRE(back);
-	REQUIRE(back->hits.size() == 2u);
+	REQUIRE(back->hits.size() == 3u);
+	CHECK(Protocol::FromSender(back->hits[2]));
+	CHECK(back->hits[2].item == 0x01000124u);
 	CHECK((back->hits[0].attacker == Protocol::NpcKey{ 0x01000ABC, 0 }));
 	CHECK(back->hits[0].item == 0x01000123u);
 	CHECK(back->hits[0].source == 0u);
@@ -267,6 +298,19 @@ TEST("player hit server: a hit goes to its victim's game alone, the sender named
 	for (PeerId peer = 1; peer <= 3; ++peer) {
 		CHECK(SentOf<Protocol::PlayerHits>(f, peer, MT::kPlayerHits, Protocol::DecodePlayerHits).empty());
 	}
+}
+
+TEST("player hit server: a player's own heal goes to the friend it is on, whoever runs what")
+{
+	Fixture f;
+	AllIn(f, 3);
+	f.fake->Deliver(2, Protocol::Encode(Protocol::PlayerHits{ .victim = 1, .run = 7, .hits = { Hit(1, {}), Hit(2, DRAGON) } }));
+	REQUIRE(f.fake->Settle());
+	const auto toAda = SentOf<Protocol::PlayerHits>(f, 1, MT::kPlayerHits, Protocol::DecodePlayerHits);
+	REQUIRE(toAda.size() == 1u);
+	CHECK(toAda[0].first.sender == 2u);
+	CHECK(toAda[0].first.hits == std::vector<Protocol::PlayerHit>({ Hit(1, {}) }));  // not the one by an NPC it does not run
+	CHECK(f.fake->Take(3).empty());
 }
 
 TEST("player hit server: a sender's hits past its budget are dropped")

@@ -12,6 +12,10 @@ dev 'standins move on' -- stand-ins walked by the engine
 dev 'console cow Tamriel 10 -1' -- the slope south of the plain east of Whiterun
 wait 5
 expect engine 14 3d == 1 60 -- loaded there
+dev 'console 000DC583.disable' -- two enemies near the way, who attack the player and stand in the friend's path
+dev 'console 000DC584.disable'
+expect engine 000DC583 disabled == 1 5 -- the first is gone
+expect engine 000DC584 disabled == 1 5 -- the second too
 dev 'console player.setpos x 44004'
 dev 'console player.setpos y -1000'
 dev 'console player.setpos z -4950'

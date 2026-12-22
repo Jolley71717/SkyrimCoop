@@ -1,5 +1,6 @@
 #include "game/PathTo.h"
 
+#include "game/EngineDelete.h"
 #include "game/PathPlan.h"
 #include "net/Session.h"
 
@@ -230,8 +231,10 @@ namespace PathTo
 		void DropMarker(Walking& a_walk)
 		{
 			if (const auto marker = a_walk.marker.get()) {
+				// It has no 3D, and a plain reference's disable runs at once (+2F2D70), so both steps are taken now. The
+				// walk's package, let go of before this, names it by its handle: that finds nothing from here on.
 				marker->Disable();
-				marker->SetDelete(true);
+				EngineDelete::Delete(marker.get(), EngineDelete::Kind::kMarker, false, false);
 			}
 			a_walk.marker.reset();
 		}

@@ -55,9 +55,14 @@ A check the rig could not make (a machine that did not start, clocks that could 
 
 The scripts that do this do not exist for Skyrim yet ([PORTING.md](PORTING.md), "Tools").
 
+A **minor or major release** passes the whole gate twice on the same candidate, the second time from a fresh start of both games. A **fix release** passes it once.
+
+The certainty comes from the unit tests and the TLA+ models, not from the gate. A fault that the gate, a lane or the soak finds is a missing unit test or a missing model rule: the fix comes with the one that would have caught it, seen failing on the old code. Where neither can hold the fault (it lies in the game itself), the pull request says why, and a lane checks it.
+
 ## The soak
 
 After the gate, the same candidate's zip, installed as a player installs it, is soaked for 30 minutes by `tools/fastlane/soak.ps1`: one real game, a local server and up to seven scripted friends.
+ Every action is shown to have taken effect; 30 idle minutes prove nothing. A long run does not notice everything: a thing that silently stops working (hits that no longer count) needs a check that asserts it, and that check belongs in the loop.
 
 ```
 tools\fastlane\soak.ps1 -Candidate dist\out\SkyrimCoop-X.Y.Z-rcN.manifest.txt

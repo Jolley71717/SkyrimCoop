@@ -480,7 +480,7 @@ $DO.down = { param($f, $rng)
 	if (-not (Seen 'the mod holds our player up (oursOn=1)' ((Field $d 'oursOn') -eq '1'))) { return 'missed' }
 	$at = Get-Where
 	Tell $f "at $($at.X + 60) $($at.Y + 60) $($at.Z)"
-	Tell $f 'help on'
+	Tell $f 'helpall on'
 	[void](Pump 2)
 	[void](Ask "console player.damageav health $([int](Number $d 'health') + 60)")
 	$ok = Seen 'our player is down' (Pump 8 { (Number (Look 'downed') 'downs') -gt (Number $d 'downs') })
@@ -493,12 +493,12 @@ $DO.down = { param($f, $rng)
 		[void](Pump 60 { (Get-Where) -and (Field (Look 'downed') 'phase') -eq 'up' })
 		$script:loading = $false; Reset-Frame
 	}
-	Tell $f 'help off'
+	Tell $f 'helpall off'
 	[void](Ask 'console player.restoreav health 100000')
 	$id = Get-Id $f
-	Tell $f 'down'
+	Tell $f 'down waiting'
 	$ok = (Seen 'the friend is down here' (Pump 12 { (Field (Part (Look 'downed') "friend player=$id ") 'kneeling') -eq '1' })) -and $ok
-	Tell $f 'up'
+	Tell $f 'down up'
 	$ok = (Seen 'the friend is up again' (Pump 12 { $n = Look 'downed'; (Field $n 'phase') -and (Field (Part $n "friend player=$id ") 'kneeling') -ne '1' })) -and $ok
 	Set-Beside $f
 	Outcome $ok
@@ -592,9 +592,9 @@ $DO.weather = { param($f, $rng)
 	$kind = @('rain', 'cloudy', 'clear', 'snow')[$rng.Next(4)]
 	$want = Field (Ask "clock pick $kind") 'weather'
 	if ($want -notmatch '^[0-9A-F]{8}$') { return 'skipped' }
-	Tell $f "weather $want"
+	Tell $f "askweather 3C $want once"
 	$ok = Seen "the friend's weather ($kind) is over us too" (Pump 15 { (Field (Look 'clock') 'weather') -eq $want })
-	Tell $f 'weather off'
+	Tell $f 'endweather'
 	$ok = (Seen 'and is let go' (Pump 15 { (Field (Look 'clock') 'asked') -eq '00000000' })) -and $ok
 	$hour = $rng.Next(6, 21)
 	[void](Ask "console set gamehour to $hour")
@@ -659,15 +659,15 @@ $DO.sit = { param($f, $rng)
 $DO.downleave = { param($f, $rng)
 	$id = Get-Id $f
 	Tell $f 'stand'
-	Tell $f 'down'
+	Tell $f 'down waiting'
 	$ok = Seen 'the friend is down here' (Pump 12 { (Field (Part (Look 'downed') "friend player=$id ") 'kneeling') -eq '1' })
 	$ok = (Invoke-Rejoin $f 'down') -and $ok
-	Tell $f 'up'
+	Tell $f 'down up'
 	$id = Get-Id $f
 	$ok = (Seen 'up again' (Pump 12 { $n = Look 'downed'; (Field $n 'phase') -and (Field (Part $n "friend player=$id ") 'kneeling') -ne '1' })) -and $ok
-	Tell $f 'down'; [void](Pump ($rng.Next(1, 9) / 10.0))  # and once more on the way down, not on the knees yet
+	Tell $f 'down waiting'; [void](Pump ($rng.Next(1, 9) / 10.0))  # and once more on the way down, not on the knees yet
 	$ok = (Invoke-Rejoin $f 'on the way down') -and $ok
-	Tell $f 'up'
+	Tell $f 'down up'
 	$id = Get-Id $f
 	$ok = (Seen 'the friend stands' (Pump 12 { $n = Look 'downed'; (Field $n 'phase') -and (Field (Part $n "friend player=$id ") 'kneeling') -ne '1' })) -and $ok
 	Set-Beside $f
