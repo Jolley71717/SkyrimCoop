@@ -1,0 +1,14 @@
+0.3.0 can't play with 0.2.0. Everyone in a session must update.
+Made and tested on Skyrim Special Edition 1.7.104. Older versions are experimental.
+Friends swim in your game, on the surface and under water.
+Jumps, falls, sneaking, sprinting and slopes are done by the game itself.
+Chests and other containers are shared. Books stay each player's own.
+Tripwires, bear traps and magic traps go off for everyone.
+Dragon claw doors opened by one player are open for everyone.
+Heal Other and Healing Hands heal your friend.
+Weather spells change the sky for everyone.
+Pickpocketed items are gone in the other game too, and a failed quest fails for everyone.
+A friend's face has its own skin tone, and friends stay in place when you save.
+Your friend hears each line of your talk with an NPC once and in order.
+Bodies of creatures your friend's game spawned can be searched, and their loot is shared.
+Sitting and kill moves are not reliable yet. All known issues are in the GitHub release notes.
