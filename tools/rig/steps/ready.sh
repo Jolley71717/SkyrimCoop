@@ -361,9 +361,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		printf 'RIG=%s\n' "$d/so/rig" > "$d/so/rig/assert.sh"
 		{ declare -f encounters_on field; echo "ENCOUNTER_SWITCHES='$ENCOUNTER_SWITCHES'"; echo "dc() { case \"\$2\" in encounters) [ \"\$1\" = vm ] && echo '$1' || echo '$E1' ;; *) echo ran ;; esac; }"
 			echo 'cygpath() { echo "$2"; }; rig_guard() { :; }; lock_keepalive() { :; }; powershell() { echo "STARTED ${*: -3}"; return 7; }'; } > "$d/so/rig/steps.sh"
-		bash "$d/so/rig/soak.sh" -Minutes 30 > "$d/so/out"; echo "rc=$? $(grep -c '^STARTED 1 -Minutes 30' "$d/so/out") $(grep -c "^FAIL  soak: .* on in the vm's game" "$d/so/out")" ); }
+		bash "$d/so/rig/soak.sh" -Minutes 30 > "$d/so/out"; echo "rc=$? $(grep -c '^STARTED 1 -Minutes 30' "$d/so/out") $(grep -c "^NOT JUDGED  soak: .* on in the vm's game" "$d/so/out")" ); }
 	t "soak.sh: both games have them on: the soak starts, its exit code kept" "$(so "$E1")" "rc=7 1 0"
-	t "soak.sh: the VM's stay off: it does not start, and says whose" "$(so "$E0")" "rc=1 0 1"
+	t "soak.sh: the VM's stay off: it does not start, not judged, and says whose" "$(so "$E0")" "rc=2 0 1"
 	t "encounters: the preflight asks both games" "$(declare -f step_preflight | grep -A2 'for w in host vm' | grep -c 'encounters_watch "$w" || return')" 1
 	t "encounters: on (the soak): left alone" "$(enc "$E0" eval 'ENCOUNTERS=on; encounters_off vm x')" "| "
 	t "encounters: set back to what they were" "$(enc "$E0" eval 'encounters_off vm x; encounters_back vm; encounters_back vm')" "| WEEnabled=0x1 WEEnabled=1x1 WIEventsEnabled=0x1 WIEventsEnabled=1x1 "

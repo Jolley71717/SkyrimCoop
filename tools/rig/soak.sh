@@ -6,7 +6,7 @@
 # in both, however the games were started: start.sh and the steps switch them off. soak.ps1 sees to its own PC's game
 # alone; here both are switched on and read back, and the soak does not start when one says they are not on.
 # Hold the rig as for smoke.sh; the lock is kept fresh while the soak runs.
-# Exit code: soak.ps1's own (0 PASS, 1 FAIL, 2 could not run); 1 when the encounters are not on.
+# Exit code: soak.ps1's own (0 PASS, 1 FAIL, 2 could not run, or not judged); 2 when the encounters are not on: nothing is judged.
 export ENCOUNTERS=on
 . "$(dirname "${BASH_SOURCE[0]}")/assert.sh"
 . "$RIG/steps.sh"
@@ -17,10 +17,10 @@ rig_guard || exit 2
 bad=0
 for w in host vm; do
 	why=$(encounters_on "$w")
-	if [ -n "$why" ]; then echo "FAIL  soak: the game's random encounters are on in the $w's game: $why"; bad=1
+	if [ -n "$why" ]; then echo "NOT JUDGED  soak: the game's random encounters are on in the $w's game: $why"; bad=1
 	else echo "soak: the game's random encounters are on in the $w's game"; fi
 done
-[ $bad = 0 ] || exit 1
+[ $bad = 0 ] || exit 2
 export SKYRIMCOOP_SOAK_ENCOUNTERS=both   # soak.ps1 says in its verdict that both games' switches were read
 ( while sleep 240 && kill -0 $$ 2>/dev/null; do lock_keepalive; done ) & keep=$!
 trap 'kill $keep 2>/dev/null' EXIT
