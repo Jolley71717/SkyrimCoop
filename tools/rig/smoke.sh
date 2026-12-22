@@ -1,5 +1,6 @@
 #!/bin/bash
 # smoke.sh [--only step,...] [--skip step,...] [--build <folder>] [--cell <cell>] [--join url|dev|url-first] [--keep]
+#          [--no-encounter-watch]
 # smoke.sh --list | --restore <run folder> | --selftest
 #
 # The functional test of two games of Skyrim with a verdict: named steps (steps.sh), each a set of asserting checks read
@@ -38,6 +39,8 @@
 # first join (menu's, or join's when menu is not run), dev for every rejoin after it: one invite's path a run, short rejoins. --keep leaves both games
 # running and in the world after the run; the rest of the restore (the ini files, --build's install undone and both DLLs
 # checked, the game tasks, the Saves listings) is then done by --restore <run folder>, once both games are closed.
+# --no-encounter-watch lets a build without the developer channel's `encounters` be tested: without the switch the preflight
+# stops there, as the run could not see a random encounter walk into a step. The summary says it was given.
 # CHECK_DLL=<md5> fails the run unless both machines run that build.
 #
 # Hold the rig: bash $STAGE/rigq.sh take <name>, then SKYRIMCOOP_RIG_OWNER=<name>. Fallout 4 must not be running.
@@ -59,7 +62,8 @@ while [ $# -gt 0 ]; do
 	--list) mode=list ;;
 	--restore) mode=restore; restore_from=$2; shift ;;
 	--selftest) mode=selftest ;;
-	*) sed -n '2,3p' "$0"; exit 2 ;;
+	--no-encounter-watch) NO_ENCOUNTER_WATCH=1 ;;
+	*) sed -n '2,4p' "$0"; exit 2 ;;
 	esac
 	shift
 done

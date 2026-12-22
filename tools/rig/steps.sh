@@ -582,6 +582,7 @@ step_preflight() {
 	if [ -n "$a" ] && [ "$a" = "$b" ]; then pass "the same SkyrimCoop.dll on both" "md5 $a"; else fail "the same SkyrimCoop.dll on both" "host '${a:-none}', vm '${b:-none}'"; fi
 	if [ -n "${CHECK_DLL:-}" ]; then expect_eq "the DLL is the build asked for (CHECK_DLL)" "$a" "$CHECK_DLL"; fi
 	no_host_load ""
+	for w in host vm; do encounters_watch "$w" || return; done
 }
 # sound_line <who>: what the plugin's log says of its game's sound as it started: on, off or unknown; empty: not said
 sound_line() { mkdir -p "$A_OUT"; _log_fetch "$1" "$A_OUT/logsound-$1"; sed -n "s/.*Config: the game's sound is \([a-z]*\) .*/\1/p" "$A_OUT/logsound-$1/0.log" 2>/dev/null | tail -1; }

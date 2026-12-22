@@ -124,9 +124,30 @@ encounters_fault() {
 	elif [ "$run" != none ]; then echo "the game's random encounter $run runs"
 	elif [ "$(field switch "$1")" != 0 ] || [ "$(field eventSwitch "$1")" != 0 ]; then echo "the switches do not stay off: $1"; fi
 }
+# encounters_watch <who> [<encounters reply>]: that game can say which encounters run, asked before anything is tested. One
+# that can't stops the run: it could not see one walk into a step, so it could not call itself clean. 1 then.
+# NO_ENCOUNTER_WATCH=1 (smoke.sh --no-encounter-watch, for an older build) lets it go on: a WARN, in the summary, once a game.
+encounters_watch() {
+	local r=${2:-} f="${A_OUT:-}/encounters-unwatched-$1" what="$1: its game can say which random encounters run"
+	if [ "${ENCOUNTERS:-off}" != off ]; then
+		[ -e "$f" ] || { : > "$f"; warn "$1: the game's random encounters are off for the steps" "ENCOUNTERS=$ENCOUNTERS: left on, as asked; one may walk into a step"; }
+		return 0
+	fi
+	[ -n "$r" ] || r=$(dc "$1" encounters)
+	if [[ $r != "error: unknown command"* ]]; then
+		if [ -n "$r" ]; then [ -e "$f-ok" ] || { : > "$f-ok"; pass "$what" "${r:0:120}"; }; return 0; fi
+		_rig_stop "no answer about encounters" "the $1's game gave no reply to 'encounters'"; return 1
+	fi
+	if [ "${NO_ENCOUNTER_WATCH:-0}" = 1 ]; then
+		[ -e "$f" ] || { : > "$f"; warn "$what" "NOT LOOKED FOR, allowed by --no-encounter-watch: this build has no 'encounters' command. They are switched off, but one that runs is not seen: no gate round"; }
+		return 0
+	fi
+	_rig_stop "encounters not watched" "the $1's build has no 'encounters' command, so a random encounter in a step would not be seen (for an older build: --no-encounter-watch)"
+	return 1
+}
 # encounters_off <who> <before what>: off in that game, and none running. One that runs is a line of its own, once by name:
-# what the steps after it say may be its doing. Always 0. A build without the `encounters` command: set, and said once
-# that none is looked for.
+# what the steps after it say may be its doing. Always 0. A build without the `encounters` command:
+# encounters_watch.
 encounters_off() {
 	local who=$1 r we wi g why f; f="${A_OUT:-}/encounters"
 	[ "${ENCOUNTERS:-off}" = off ] && [ -d "${A_OUT:-}" ] || return 0
@@ -137,10 +158,7 @@ encounters_off() {
 	fi
 	[ -n "$(encounters_fault "$r")" ] || return 0
 	for g in $ENCOUNTER_SWITCHES; do dc "$who" "console set $g to 0" >/dev/null; done
-	if [[ $r == "error: unknown command"* ]]; then
-		[ -e "$f-said-$who" ] || { : > "$f-said-$who"; warn "$who: no random encounter of the game's runs" "not looked for: this build has no 'encounters' command (they are switched off all the same)"; }
-		return 0
-	fi
+	if [[ $r == "error: unknown command"* ]]; then encounters_watch "$who" "$r"; return 0; fi
 	why=$(encounters_fault "$(dc "$who" encounters)"); [ -n "$why" ] || return 0
 	grep -qxF -- "$why" "$f-said-$who" 2>/dev/null && return 0
 	echo "$why" >> "$f-said-$who"
@@ -315,7 +333,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "encounters: one that runs is named, once" "$(enc "${E0/running=none/running=WERJ02}" eval 'encounters_off vm x; encounters_off vm y; grep -c "encounter WERJ02 runs" "$A_RESULTS" >> "$d/said"')$(cat "$d/said")" "RIGFAULT:1 | WEEnabled=0x2 WIEventsEnabled=0x2 1"
 	t "encounters: a switch that does not take" "$(enc "$E1" encounters_off vm x)" "RIGFAULT:1 | WEEnabled=0x1 WIEventsEnabled=0x1 "
 	t "encounters: a game that names none to look for, or does not answer" "$(enc "${E0/of=40/of=0}" encounters_off vm x | cut -d'|' -f1)$(enc "" encounters_off vm x | cut -d'|' -f1)" "RIGFAULT:1 RIGFAULT:1 "
-	t "encounters: a build without the command: set, said once" "$(E1ST='error: unknown command' enc 'error: unknown command' eval 'encounters_off vm x; encounters_off vm y')" "WARN:1 | WEEnabled=0x2 WIEventsEnabled=0x2 "
+	UN='error: unknown command (help)'
+	t "encounters: a build without the command, let by the switch: set, said once" "$(E1ST=$UN enc "$UN" eval 'NO_ENCOUNTER_WATCH=1; encounters_watch vm; encounters_off vm x; encounters_off vm y')" "WARN:1 | WEEnabled=0x2 WIEventsEnabled=0x2 "
+	t "encounters: ... in the summary, by the switch's name" "$(E1ST=$UN enc "$UN" eval 'NO_ENCOUNTER_WATCH=1; encounters_watch vm; pass x y; (a_summary) > "$d/sum"' >/dev/null; grep -A1 '^warnings' "$d/sum" | grep -c 'allowed by --no-encounter-watch')" 1
+	t "encounters: ... without the switch: the run stops, its verdict FAIL" "$(E1ST=$UN enc "$UN" eval 'pass x y; (encounters_watch vm; echo went on) > "$d/sum"' >/dev/null; grep -c '^VERDICT: FAIL' "$d/sum"),$(grep -c 'went on' "$d/sum"),$(grep -c "no 'encounters' command" "$d/sum" | sed 's/^[1-9].*/said/')" 1,0,said
+	t "encounters: no reply stops it too" "$(E1ST=" " enc "" eval 'dc() { :; }; pass x y; (encounters_watch vm; echo went on) > "$d/sum"' >/dev/null; grep -c '^VERDICT: FAIL' "$d/sum"),$(grep -c 'went on' "$d/sum")" 1,0
+	t "encounters: at the main menu a game that knows the command passes" "$(E1ST='error: not in the world' enc x eval 'encounters_watch vm; encounters_watch vm')" "PASS:1 | "
+	t "encounters: the preflight asks both games" "$(declare -f step_preflight | grep -A2 'for w in host vm' | grep -c 'encounters_watch "$w" || return')" 1
 	t "encounters: on (the soak): left alone" "$(enc "$E0" eval 'ENCOUNTERS=on; encounters_off vm x')" "| "
 	t "encounters: set back to what they were" "$(enc "$E0" eval 'encounters_off vm x; encounters_back vm; encounters_back vm')" "| WEEnabled=0x1 WEEnabled=1x1 WIEventsEnabled=0x1 WIEventsEnabled=1x1 "
 	t "encounters: ... to on when the start had switched them off" "$(E1ST=$E0 enc "$E0" eval 'encounters_off vm x; encounters_back vm')" "| WEEnabled=1x1 WIEventsEnabled=1x1 "
