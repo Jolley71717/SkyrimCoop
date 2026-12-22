@@ -1,0 +1,11 @@
+# SkyrimCoopBot's script (bot/Script.h) for swim.lane's step in-and-out: into the river from its south shore, a swim, and out
+# again. The points are the game's own land heights (Tamriel, x 23243), the water's surface is at -250. A player begins to
+# swim where 0.7 of the body is under (WaterRules.h): about 92 deep, so it swims from 92 deep and climbs out from there.
+0 at 23243 -42019 -182 0
+0 speed 150
+6 path 23243 -42019 -182 23243 -41955 -195 23243 -41891 -204 23243 -41827 -217 23243 -41763 -233 23243 -41699 -248 23243 -41635 -261 23243 -41571 -271 23243 -41507 -276 23243 -41443 -284 23243 -41379 -297 23243 -41315 -308 23243 -41251 -317 23243 -41187 -329 23243 -41143 -342
+12.3 path 23243 -41143 -250 23243 -41123 -250 23243 -40803 -250 23243 -41143 -242
+12.3 depth 100
+12.3 swim on
+17 swim off
+17 path 23243 -41143 -342 23243 -41187 -329 23243 -41251 -317 23243 -41315 -308 23243 -41379 -297 23243 -41443 -284 23243 -41507 -276 23243 -41571 -271 23243 -41635 -261 23243 -41699 -248 23243 -41763 -233 23243 -41827 -217 23243 -41891 -204 23243 -41955 -195 23243 -42019 -182

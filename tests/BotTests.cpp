@@ -168,6 +168,40 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N] (1 to 16)");
 }
 
+TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags are the same")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 sit 1341E 1338C\n1 say 1A66B Hello there friend.\n2 failquest 1AB2C\n3 getup\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 4);
+	CHECK(p.actions[0].verb == V::kSit);
+	CHECK(p.actions[0].ref == 0x1341E);
+	CHECK(p.actions[0].item == 0x1338C);
+	CHECK(p.actions[1].verb == V::kSay);
+	CHECK(p.actions[1].ref == 0x1A66B);
+	CHECK(p.actions[1].said == "Hello there friend.");
+	CHECK(p.actions[2].verb == V::kFailQuest);
+	CHECK(p.actions[2].ref == 0x1AB2C);
+	CHECK(p.actions[3].verb == V::kGetUp);
+	CHECK(BotScript::Parse("0 sit 1341E\n").error == "line 1: wants sit HEX BASE");
+	CHECK(BotScript::Parse("0 say 1A66B\n").error == "line 1: wants say HEX TEXT");
+
+	std::vector<BotScript::Action> flags;
+	CHECK(BotScript::FromFlag("--sit", "1341E:1338C", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--getup-at", "12", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--say", "1A66B:3:Hello there, friend.", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--fail-quest", "1AB2C:4", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--say", "1A66B:Hello", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 4);
+	CHECK(flags[0].verb == V::kSit);
+	CHECK(flags[1].verb == V::kGetUp);
+	CHECK(flags[1].ms == 12000);
+	CHECK(flags[2].verb == V::kSay);
+	CHECK(flags[3].verb == V::kFailQuest);
+	CHECK(flags[2].said == "Hello there, friend.");
+	CHECK(flags[3].ms == 4000);
+}
+
 TEST("bot script: a wrong line refuses the whole script, saying where and what it wants")
 {
 	CHECK(BotScript::Parse("0 goto 1 2\n").error == "line 1: wants goto X Y Z");
