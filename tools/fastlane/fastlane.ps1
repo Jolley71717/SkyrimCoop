@@ -639,7 +639,8 @@ try {
 					if ($lastReply -and $lastReply -match $t[2]) { Say 'PASS' (Name-Of $line "reply /$($t[2])/") (Short-Line $Matches[0]) } else { Say 'FAIL' (Name-Of $line "reply /$($t[2])/") "got '$lastReply'" }
 				} elseif ($t[1] -eq 'engine') {
 					# The engine's own state of the reference (dev describe: its place, its 3D, its inventory list), read again
-					# each half second for up to [seconds] until it holds, so a step need not guess how long the game takes.
+					# each half second for up to [seconds] until it holds, and once more as they are up, so a step need not guess how
+					# long the game takes.
 					$ref = $t[2]; $field = $t[3]; $op = $t[4]; $want = $t[5]
 					$deadline = (Get-Date).AddSeconds($(if ($t.Count -gt 6) { [int]$t[6] } else { 0 }))
 					$what = Name-Of $line "engine $ref $field $op $want"
@@ -647,8 +648,9 @@ try {
 						$got = Dev "describe $ref"; $lastReply = $got
 						$have = Field $got $field
 						$ok = Test-Value $have $op $want
-						if (-not $ok -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
-					} while (-not $ok -and (Get-Date) -lt $deadline)
+						$left = ($deadline - (Get-Date)).TotalMilliseconds
+						if (-not $ok -and $left -gt 0) { Start-Sleep -Milliseconds ([Math]::Min(500, [Math]::Ceiling($left))) }
+					} while (-not $ok -and $left -gt 0)
 					if ($ok) { Say 'PASS' $what "$field=$have" }
 					elseif ($got -like 'error*') { Say 'FAIL' $what $got }
 					else { Say 'FAIL' $what "$field=$(if ($have) { $have } else { '(none)' }) in: $(if ($got.Length -gt 200) { $got.Substring(0, 200) } else { $got })" }

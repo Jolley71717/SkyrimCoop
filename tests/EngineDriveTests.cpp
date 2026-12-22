@@ -184,3 +184,19 @@ TEST("engine drive: the step is told how fast and which way its friend goes, fro
 	CHECK(still.speed == 0.0f);
 	CHECK(still.direction == 0.0f);
 }
+
+TEST("engine drive: a body put on its path in the air falls for as long as it falls, below the sea's height too")
+{
+	// The engine's own rule: its in-air state (+10C7CC0) notes a start only when it is higher than the one it has, and the
+	// height fallen (+1064A70) is none for a start of 0. A fall of over a second with no height to it is ended in the air.
+	const auto fallen = [](EngineDrive::Fall a_fall, float a_from, float a_to) {
+		for (float z = a_from; z >= a_to; z -= 10.0f) {
+			a_fall.start = (std::max)(a_fall.start, z);
+		}
+		return a_fall.start == 0.0f ? 0.0f : (std::max)(a_fall.start - a_to, 0.0f);
+	};
+	CHECK(fallen({}, -3700.0f, -4700.0f) == 0.0f);  // what SetPosition leaves (+6770A0): seen in the game, it hung in the air
+	CHECK(fallen(EngineDrive::FallFrom({ 0, 0, -3700 }), -3700.0f, -4700.0f) == 1000.0f);
+	CHECK(fallen(EngineDrive::FallFrom({ 0, 0, 5000 }), 5000.0f, 4000.0f) == 1000.0f);
+	CHECK(EngineDrive::FallFrom({ 0, 0, -3700 }).time == 0.0f);
+}

@@ -129,6 +129,14 @@ namespace EngineDrive
 		}
 	}
 
+	// What the controller is told of its fall when a body is put somewhere: it falls from there, if it falls, and from now.
+	struct Fall
+	{
+		float start = 0.0f;  // fallStartHeight: the engine reads 0 as no fall at all (+1064A70)
+		float time = 0.0f;   // fallTime
+	};
+	[[nodiscard]] constexpr Fall FallFrom(const Vec& a_placed) { return { a_placed.z, 0.0f }; }
+
 	// A friend who stands while the body has stood further off than this, up or down too, for ASIDE: the engine's step can't
 	// get it there. A friend who walks on, on the ground, while the body is this far above or below them all that time (they
 	// jumped onto a roof and it fell short) is out of its reach too. Never one in the air: the body lands where it lands,
