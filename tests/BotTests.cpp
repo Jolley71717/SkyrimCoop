@@ -170,6 +170,16 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 
 TEST("bot script: a heal on a player, the session's clock and weather magic")
 {
+	const auto rules = BotScript::Parse("0 rules on 90 5\n1 rules off 45 own\n2 blows 20.5 0\n3 allies on\n");
+	REQUIRE(rules.error.empty());
+	REQUIRE(rules.actions.size() == 4u);
+	CHECK((rules.actions[0].on && rules.actions[0].count == 90u && rules.actions[0].index == 5));
+	CHECK((!rules.actions[1].on && rules.actions[1].index == Protocol::Rules::OWN_DIFFICULTY));
+	CHECK((rules.actions[2].value == 20.5f && rules.actions[2].way == 0.0f));
+	CHECK(rules.actions[3].on);
+	CHECK(!BotScript::Parse("0 rules on 10 5\n").error.empty());
+	CHECK(!BotScript::Parse("0 rules on 90 6\n").error.empty());
+	CHECK(!BotScript::Parse("0 blows -1 0\n").error.empty());
 	const auto p = BotScript::Parse("0 healplayer 0 12FD2 75\n1 healplayer 2 4D3F2 10 1\n2 clock 3C 81A\n3 clock 3C C8220 6.5\n4 askweather 3C 81A\n5 askweather 3C 81A once\n6 endweather\n");
 	CHECK(p.error.empty());
 	REQUIRE(p.actions.size() == 7);

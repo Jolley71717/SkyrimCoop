@@ -142,6 +142,7 @@ function Test-Line([string[]]$t) {
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
 		'bot' { if ($n -lt 2 -or $t[1] -notmatch '^[A-Za-z0-9_-]+$' -or ($n % 2) -ne 0) { return 'bot wants <name> [--flag value ...] (SkyrimCoopBot''s flags, in pairs)' } }
+		'tell' { if ($n -lt 3 -or $t[1] -notmatch '^bot:[A-Za-z0-9_-]+$') { return 'tell wants bot:<name> <a line of its script, no time> (the bot started with --live 1)' } }
 		'stop' { if ($n -ne 2 -or $t[1] -notmatch '^bot:[A-Za-z0-9_-]+$') { return 'stop wants bot:<name>' } }
 		'wait' {
 			if ($n -eq 5 -and $t[1] -eq 'until' -and $t[2] -match $SOURCE_RE -and $t[4] -match '^[0-9]+$') { return '' }
@@ -496,6 +497,12 @@ try {
 				$bots[$name] = [pscustomobject]@{ Run = [FastLaneChild]::Start($botExe, (($argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }) -join ' '), $log); Log = $log }
 				$windowFrom["bot:$name"] = $before; $cursor["bot:$name"] = $before
 				Write-Host "        bot $name`: SkyrimCoopBot $($argv -join ' ')"
+			}
+			'tell' {
+				$said = $t[2..($t.Count - 1)] -join ' '
+				$b = $bots[$t[1].Substring(4)]
+				Write-Host "        $($t[1])< $said"
+				if (-not $b -or -not $b.Run.Say($said)) { Say 'FAIL' (Name-Of $line $text) 'no such bot, or it no longer listens'; $stopped = 'a bot could not be told' }
 			}
 			'stop' {
 				$b = $bots[$t[1].Substring(4)]

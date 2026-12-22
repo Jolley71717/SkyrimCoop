@@ -74,6 +74,11 @@
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
 //   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
 //   help ID                helps that downed player up (HelpUp)
+//   rules on|off SECONDS DIFFICULTY|own      the host's rules (Rules: friendly fire, how long one who is down waits, the
+//                          difficulty 0 to 5), as the host's game says them: the server takes them from its host alone
+//                          (SkyrimCoopServer --host-identity HEX, the bot's --identity the same)
+//   blows RIGHT LEFT       what its blows do with each hand (BlowDamage), as a game says it with friendly fire on
+//   allies on|off          its spawns follow it, as summons do (Allies, again every 5 s)
 //   leave                  leaves the session (a goodbye, as a player quitting does)
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
@@ -158,6 +163,9 @@ namespace BotScript
 		kGetUp,
 		kDown,
 		kHelp,
+		kRules,
+		kBlows,
+		kAllies,
 		kLeave,
 		kRejoin,
 		kQuit,
@@ -176,8 +184,8 @@ namespace BotScript
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
-		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size
-		float              way = 0;     // act, react: a stagger's way, a share of a turn
+		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size; blows: the right hand's
+		float              way = 0;     // act, react: a stagger's way, a share of a turn; blows: the left hand's
 		std::string        event;       // act, react: the graph event
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis
@@ -187,8 +195,8 @@ namespace BotScript
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
 		std::uint32_t      ammo = 0;    // shoot
-		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage
-		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind)
+		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage; rules: the seconds
+		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind); rules: the difficulty
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use
 		std::string        said;        // say: the line
@@ -577,6 +585,30 @@ namespace BotScript
 			if (n != 1 || !Replay::detail::Number(a_words[1], a.player) || a.player == 0) {
 				return bad("help ID");
 			}
+		} else if (verb == "rules") {
+			using R = Protocol::Rules;
+			a.verb = Verb::kRules;
+			const auto    on = n == 3 ? OnOff(a_words[1]) : std::nullopt;
+			std::uint32_t difficulty = R::OWN_DIFFICULTY;
+			if (!on || !Replay::detail::Number(a_words[2], a.count) || a.count < R::MIN_DOWN || a.count > R::MAX_DOWN ||
+				(a_words[3] != "own" && (!Replay::detail::Number(a_words[3], difficulty) || difficulty > R::MAX_DIFFICULTY))) {
+				return bad("rules on|off SECONDS DIFFICULTY|own (15 to 600 s, 0 to 5)");
+			}
+			a.on = *on;
+			a.index = static_cast<std::uint8_t>(difficulty);
+		} else if (verb == "blows") {
+			a.verb = Verb::kBlows;
+			const auto sound = [](float a_v) { return a_v >= 0.0f && a_v <= Protocol::BlowDamage::MOST; };
+			if (n != 2 || !Float(a_words[1], a.value) || !Float(a_words[2], a.way) || !sound(a.value) || !sound(a.way)) {
+				return bad("blows RIGHT LEFT");
+			}
+		} else if (verb == "allies") {
+			a.verb = Verb::kAllies;
+			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
+			if (!on) {
+				return bad("allies on|off");
+			}
+			a.on = *on;
 		} else {
 			a_why = std::format("no verb {}", verb);
 			return std::nullopt;
@@ -586,12 +618,16 @@ namespace BotScript
 
 	// --relative 1: every point of at, goto, path and loop is an offset from the bot's --x --y --z, so a lane can say
 	// "200 units east of where it stands" without knowing where that is.
+	inline void Offset(Action& a_action, const Point& a_from)
+	{
+		for (auto& p : a_action.points) {
+			p = { p.x + a_from.x, p.y + a_from.y, p.z + a_from.z };
+		}
+	}
 	inline void Offset(std::vector<Action>& a_actions, const Point& a_from)
 	{
 		for (auto& a : a_actions) {
-			for (auto& p : a.points) {
-				p = { p.x + a_from.x, p.y + a_from.y, p.z + a_from.z };
-			}
+			Offset(a, a_from);
 		}
 	}
 

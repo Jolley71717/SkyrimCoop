@@ -14,7 +14,7 @@
 //                                    points once or round and round; at --speed, or --run 1)
 //                 [--sneak 1] [--sneak-until SECONDS] [--sprint 1] [--draw 1] [--jump-every SECONDS] [--jump-at SECONDS] [--fall HEIGHT]
 //                 [--face DEGREES|off]  (keeps facing there whichever way it goes: sideways is a strafe, back a backpedal)
-//                 [--relative 1]    (the points above are offsets from --x --y --z)
+//                 [--relative 1]    (the points above, and those of live lines, are offsets from --x --y --z)
 //                 [--swim on|under] [--depth D]      (swimming, its head under; its z D below its path)
 //                 [--mount HEX] [--dismount-at SECONDS]
 //                 [--hit-npc HEX:POINTS[:power|sneak|bash|spell...]]   (hits that NPC: POINTS off its health in its runner's game)
@@ -151,6 +151,9 @@ namespace
 		case V::kGetUp:
 		case V::kDown:
 		case V::kHelp:
+		case V::kRules:
+		case V::kBlows:
+		case V::kAllies:
 		case V::kLeave:
 			return true;
 		default:
@@ -359,6 +362,8 @@ int main(int argc, char* argv[])
 	std::uint64_t           nextNonce = (std::uint64_t{ run } << 32) | 1;
 	bool                    takesDrops = false;
 	bool                    helps = false;
+	bool                    itsAllies = false;  // allies: its spawns follow it
+	auto                    nextAllies = started;
 	bool                    isDown = false;
 	auto                    nextDown = started;
 	// --live: lines read on a thread of their own, run in the loop
@@ -712,6 +717,19 @@ int main(int argc, char* argv[])
 		case V::kHelp:
 			Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ a_action.player }), true);
 			break;
+		case V::kRules:
+			Net::Send(peer, Protocol::Encode(Protocol::Rules{ .friendlyFire = a_action.on, .downSeconds = static_cast<std::uint16_t>(a_action.count), .difficulty = a_action.index }), true);
+			break;
+		case V::kBlows:
+			Net::Send(peer, Protocol::Encode(Protocol::BlowDamage{ .right = a_action.value, .left = a_action.way }), true);
+			break;
+		case V::kAllies:
+			itsAllies = a_action.on;
+			nextAllies = a_now;
+			if (!itsAllies) {
+				Net::Send(peer, Protocol::Encode(Protocol::Allies{}), true);
+			}
+			break;
 		case V::kLeave:
 			leaving = true;
 			enet_peer_disconnect(peer, 0);
@@ -880,7 +898,7 @@ int main(int argc, char* argv[])
 						break;
 					case Protocol::MessageType::kDowned:
 						if (const auto msg = Protocol::DecodeDowned(data)) {
-							std::cout << std::format("player {} is {}", msg->player, msg->state == 0 ? "up" : msg->state == 1 ? "down" : "getting up") << std::endl;
+							std::cout << std::format("player {} is {}", msg->player, msg->state == 0 ? std::string{ "up" } : msg->state == 1 ? std::format("down, {} s left", msg->secondsLeft) : std::string{ "getting up" }) << std::endl;
 							if (helps && msg->state == 1 && msg->player != playerId) {
 								Net::Send(peer, Protocol::Encode(Protocol::HelpUp{ msg->player }), true);
 							}
@@ -899,6 +917,43 @@ int main(int argc, char* argv[])
 								} else {
 									std::cout << std::format("hit by player {} npc {:08X} item {:08X} magnitude {:.1f}", msg->sender, hit.attacker.id, hit.item, hit.magnitude) << std::endl;
 								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kRules:
+						if (const auto msg = Protocol::DecodeRules(data)) {
+							std::cout << std::format("rules friendly fire {} down {} s difficulty {}", msg->friendlyFire ? "on" : "off", msg->downSeconds,
+											 msg->difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "own" } : std::to_string(msg->difficulty))
+									  << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kBlowDamage:
+						if (const auto msg = Protocol::DecodeBlowDamage(data)) {
+							std::cout << std::format("blows of player {} right {:.1f} left {:.1f}", msg->player, msg->right, msg->left) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kRemoteActions:
+						if (const auto msg = Protocol::DecodeRemoteActions(data)) {
+							for (const auto& action : msg->actions) {
+								if (action.event.contains("ttack")) {  // attackStart, attackPowerStart...: its swings and shots
+									std::cout << std::format("player {} does {}", msg->playerId, action.event) << std::endl;
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kShots:
+						if (const auto msg = Protocol::DecodeShots(data)) {
+							for (const auto& shot : msg->shots) {
+								if (shot.player != 0) {
+									std::cout << std::format("shot of player {} projectile {:08X}", shot.player, shot.projectile) << std::endl;
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcHits:
+						if (const auto msg = Protocol::DecodeNpcHits(data)) {
+							for (const auto& hit : msg->hits) {
+								std::cout << std::format("npc {:08X} hit by player {} points {:.1f}", hit.key.id, msg->hitter, hit.points) << std::endl;
 							}
 						}
 						break;
@@ -984,6 +1039,7 @@ int main(int argc, char* argv[])
 					talking.clear();
 					mount = 0;
 					spawns.clear();
+					itsAllies = false;
 					offeredDrops.clear();
 					isDown = false;
 					held.Left();
@@ -1025,9 +1081,12 @@ int main(int argc, char* argv[])
 				}
 				std::string why;
 				const auto  words = Replay::detail::Words(line);
-				const auto  action = words.empty() ? std::nullopt : BotScript::ParseAction(words, why);
+				auto        action = words.empty() ? std::nullopt : BotScript::ParseAction(words, why);
 				if (!action && !words.empty()) {
 					std::cout << "refused '" << line << "': " << why << std::endl;
+				}
+				if (action && relative) {
+					BotScript::Offset(*action, { cx, cy, cz });
 				}
 				if (action && !perform(*action, now)) {
 					break;
@@ -1111,6 +1170,14 @@ int main(int argc, char* argv[])
 		if (isDown && now >= nextDown) {
 			nextDown = now + std::chrono::seconds(5);
 			Net::Send(peer, Protocol::Encode(Protocol::Downed{ .state = 1, .secondsLeft = 30 }), true);
+		}
+		if (itsAllies && now >= nextAllies) {
+			nextAllies = now + std::chrono::seconds(5);
+			Protocol::Allies allies;
+			for (const auto& [id, base] : spawns) {
+				allies.npcs.push_back({ id, playerId });
+			}
+			Net::Send(peer, Protocol::Encode(allies), true);
 		}
 		// Talk goes on: said again every 2 s, as a game does while the conversation lasts.
 		if (now >= nextTalk) {

@@ -1706,6 +1706,50 @@ namespace DevCommands
 			return DevLine::Fields(f);
 		}
 
+		// hudtext: the lines in the corner of the HUD, as its movie shows them (HUDMovieBaseInstance's MessagesBlock: those
+		// drawn, then those that wait). Read on the UI's own turn, so an answer is the last read's and asks for the next:
+		// `n=` counts the reads. For a lane that checks a notice the player is to see; never logged, as it may name players.
+		std::mutex    hudTextLock;
+		std::string   hudText;
+		std::uint64_t hudTextReads = 0;
+
+		std::string HudTextCommand(std::string_view)
+		{
+			if (const auto tasks = SKSE::GetTaskInterface()) {
+				tasks->AddUITask([] {
+					const auto   ui = RE::UI::GetSingleton();
+					const auto   hud = ui ? ui->GetMenu<RE::HUDMenu>() : RE::GPtr<RE::HUDMenu>{};
+					std::string  out;
+					const auto   list = [&](const char* a_path, std::string_view a_state, auto a_text) {
+						RE::GFxValue lines;
+						if (!hud || !hud->uiMovie || !hud->uiMovie->GetVariable(&lines, a_path) || !lines.IsArray()) {
+							out += std::format(" {}=unread", a_state);
+							return;
+						}
+						for (std::uint32_t i = 0; i < lines.GetArraySize(); ++i) {
+							RE::GFxValue line;
+							if (lines.GetElement(i, &line)) {
+								out += std::format(" {}=\"{}\"", a_state, a_text(line));
+							}
+						}
+					};
+					const auto text = [](const RE::GFxValue& a_value) { return a_value.IsString() ? std::string{ a_value.GetString() } : std::string{ "?" }; };
+					list("_root.HUDMovieBaseInstance.MessagesBlock.ShownMessageArray", "shown", [&](RE::GFxValue& a_line) {
+						RE::GFxValue clip;
+						RE::GFxValue field;
+						RE::GFxValue value;
+						return a_line.GetMember("TextFieldClip", &clip) && clip.GetMember("tf1", &field) && field.GetMember("text", &value) ? text(value) : std::string{ "?" };
+					});
+					list("_root.HUDMovieBaseInstance.MessagesBlock.MessageArray", "waiting", [&](RE::GFxValue& a_line) { return text(a_line); });
+					std::scoped_lock l{ hudTextLock };
+					hudText = std::move(out);
+					++hudTextReads;
+				});
+			}
+			std::scoped_lock l{ hudTextLock };
+			return std::format("n={}{}", hudTextReads, hudText);
+		}
+
 		// report: writes the bug report now, as the menu's About page does (BugReport.h), and says where (the user's folder
 		// as %USERPROFILE%). For the rig: the report's file can then be read back and checked for what it must not hold.
 		std::string BugReportCommand(std::string_view)
@@ -1815,6 +1859,7 @@ namespace DevCommands
 			{ "encounters", EncountersCommand },
 			{ "describe", Describe },
 			{ "report", BugReportCommand },
+			{ "hudtext", HudTextCommand },
 			{ "crashtest", CrashTest },
 		};
 	}
@@ -1831,7 +1876,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs] | describe <player | standin [player id] | hex form id>";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs] | describe <player | standin [player id] | hex form id> | hudtext | report";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)
