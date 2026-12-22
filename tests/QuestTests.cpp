@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -387,6 +388,19 @@ TEST("quest rules: the Helgen opening and a character's own life are each player
 	CHECK(!QuestRules::OwnQuestOf("MQ"));
 	for (const auto& own : QuestRules::OWN_QUESTS) {
 		CHECK(!own.why.empty());
+	}
+}
+
+TEST("quest rules: a friend's cure for vampirism and the dragon's attack in their Helgen are never made here")
+{
+	const std::array<std::tuple<std::uint32_t, std::uint8_t, std::string_view>, 2> quests{ { { 0x0005C625, std::uint8_t{ 8 }, "VC01" }, { 0x000D0593, std::uint8_t{ 1 }, "MQ101DragonAttack" } } };
+	for (const auto& [form, type, name] : quests) {
+		CHECK(QuestRules::Classify({ .type = type, .editorId = std::string{ name } }) == QuestRules::Class::kOwn);
+		const auto row = QuestRules::AuditOf(form);
+		REQUIRE(row);
+		CHECK(QuestRules::SameName(row->editorId, name));
+		CHECK(row->verdict == QuestRules::AuditVerdict::kNotShared);
+		CHECK(row->why == QuestRules::AuditWhy::kOwnList);
 	}
 }
 
