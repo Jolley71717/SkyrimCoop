@@ -450,11 +450,14 @@ of them, everyone leaves (now and then one with no goodbye), and at the quiet po
 | `ride` `swim` `fight` | `mounted`, `swimming`, wolves in combat, with a leave and a rejoin in the middle; the horse without a rider, the wolves dead and gone |
 | `sit` `downleave` `loadleave` | a friend who leaves in a chair (whether it really sits and gets up is said, not judged: its fix comes after 0.3.0), on its knees and on the way down, and as our game goes in and out of the inn; back each time |
 | `spawn` | a friend's spawns copied here, and gone when it takes them away or leaves |
-| `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side |
+| `cells` `travel` `door` `talk` | in the inn and back, fast travel and back, those who came along there and those who stayed not; a door moved by each side; a talk by each side (ours asked again for 15 s when the game refuses it: the NPC is busy; the summary counts those refusals and says what the NPC was doing) |
 | `save` | a save (sometimes with a friend in the saddle) and its load: still in the session, all back, no copy out of the save |
 | `down` | our player down and helped up by a friend, a friend down and up |
 | `drops` `loot` | gold dropped and taken both ways, gold into a chest and out |
-| `weather` `shots` | a friend's weather here and let go, the hour set; a friend's arrows launched here and none left in the air |
+| `weather` `shots` | a friend's weather here and let go, the hour set, by whoever keeps the session's clock: our game, or the friend longest in it once our game has left and come back (then the weather is asked of that friend, and our sky and hour follow); a friend's arrows launched here and none left in the air |
+
+A new horse or summon of ours that is killed for the death of the one whose form id it got (the game's log says it) is a FAIL
+wherever it happens.
 
 A check that nothing bad happened says what it looked at, and fails on nothing: every cycle must have given lines of the
 game's log to look for errors in and frames to time, and each counter that is to be back at 0 must have been seen above 0

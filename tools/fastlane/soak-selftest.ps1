@@ -40,7 +40,8 @@ public class FakeSoakGame
 	readonly HashSet<string> here = new HashSet<string>();
 	readonly HashSet<string> stuck = new HashSet<string>();
 	Process bot;
-	string us = "0", hour = "8.000";
+	string us = "0", hour = "8.000", sky = "", place = "3C";
+	int talks, uses; bool talkOpen;  // the inn's one NPC, and our player's talk with it
 	int saveCount, joins;
 	double nextLeak;
 	bool planted;
@@ -121,8 +122,10 @@ public class FakeSoakGame
 	{
 		if (line == null) return;
 		lock (here) {
-			var m = Regex.Match(line, "^welcomed as player (\\d+)");
-			if (m.Success) { us = m.Groups[1].Value; here.Clear(); Log("I", "Session: in the session as player " + us); }
+			var m = Regex.Match(line, "^sky of player \\d+ world \\w+ weather (\\w+)");
+			if (m.Success) { sky = m.Groups[1].Value; return; }
+			m = Regex.Match(line, "^welcomed as player (\\d+)");
+			if (m.Success) { us = m.Groups[1].Value; here.Clear(); sky = ""; Log("I", "Session: in the session as player " + us); }
 			m = Regex.Match(line, "^player (\\d+) is here");
 			if (m.Success) { here.Add(m.Groups[1].Value); joins++; Log("I", "Players: player " + m.Groups[1].Value + " joined"); }
 			m = Regex.Match(line, "^player (\\d+) left");
@@ -136,15 +139,29 @@ public class FakeSoakGame
 		lock (here) { here.Clear(); us = "0"; }
 	}
 
+	// The longest in keeps the clock (the lowest player id): a friend, once our game has left and come back.
+	bool WeKeepTheClock() { lock (here) { foreach (var id in here) { if (int.Parse(id) < int.Parse(us)) return false; } } return true; }
+
 	string Weather()
 	{
 		if (plant == "deaf") return "0010A230";
+		if (!WeKeepTheClock()) return sky == "" ? "0010A230" : sky;
 		var weather = "0010A230";
 		try {
 			using (var f = new FileStream(Path.Combine(work, "out", "actions.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
 				foreach (Match m in Regex.Matches(new StreamReader(f).ReadToEnd(), "< (?:askweather \\w+ (\\w+)|endweather)")) weather = m.Groups[1].Success ? m.Groups[1].Value : "0010A230";
 		} catch (IOException) { }
 		return weather;
+	}
+
+	string KeepersHour()
+	{
+		var at = "8.0";
+		try {
+			using (var f = new FileStream(Path.Combine(work, "out", "actions.log"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+				foreach (Match m in Regex.Matches(new StreamReader(f).ReadToEnd(), "< clock \\w+ \\w+ (\\d+)")) at = m.Groups[1].Value + ".010";
+		} catch (IOException) { }
+		return at;
 	}
 
 	string Answer(string c)
@@ -159,7 +176,15 @@ public class FakeSoakGame
 		leaving = (plant == "renamed" ? "going=" : "leaving=") + graves + " (disabled=0 deleted=" + graves + " held=0)";
 		switch (w[0]) {
 		case "status": return "skyrimcoop protocol=46 ticks=" + (plant == "frozen" ? 5 : Ticks - tickLost) + " frameHook=on offThread=0 postedMost=1";
-		case "where": return "cell=00009732 world=0000003C pos=(1000,2000,-50) heading=0 menus=HUD_Menu";
+		case "where": return (place == "inn" ? "cell=000133C6 world=00000000" : "cell=00009732 world=0000003C") + " pos=(1000,2000,-50) heading=0 menus=HUD_Menu";
+		case "talk":
+			if (w.Length > 1) return "ref=0001347A dist=300 of=1";
+			return "talks=" + talks + " menu=" + (talkOpen ? 1 : 0);
+		case "use":  // a busy NPC: refused twice, then not; a deaf one: always
+			uses++;
+			if (plant == "never" || (plant == "busy" && uses < 3)) return "error: the game refused it";
+			talks++; talkOpen = true; return "used";
+		case "pad": talkOpen = false; return "ok";
 		case "log": return w[1] == "path" ? logPath : "flushed";
 		case "session":
 			if (w.Length == 1 || w[1] == "status") return "role=" + (bot == null ? "none" : "friend") + " connection=" + (bot == null ? "down" : "up") + " welcomed=" + (us == "0" ? 0 : 1) + " player=" + us;
@@ -187,15 +212,22 @@ public class FakeSoakGame
 		case "npcs": return w.Length == 1 ? "active=1 loaded=0 run=0 copies=0 shown=0 spawnCopies=0" : "npcs=0";
 		case "ride": return "ours on=0 mount=none | rides sent=0";
 		case "ground": return "path=1000,2200,-50;1200,2400,-50 points=2";
-		case "describe": return isHere ? "what=standin found=1 id=FF000801 3d=1" : "what=standin found=0";
+		case "describe":
+			if (c == "describe 0001347A") return "what=ref found=1 id=0001347A 3d=1 combat=0 target=none life=0 fade=0 scene=000F2D3C commandedBy=none paralyzed=0 talking=0 sit=3";
+			return isHere ? "what=standin found=1 id=FF000801 3d=1" : "what=standin found=0";
 		case "clock":
 			if (w.Length == 3) return "weather=0010A7A8 kind=" + w[2] + " of=4";
 			var weather = Weather();
+			if (!WeKeepTheClock()) return "ready=1 hour=" + KeepersHour() + " weather=" + weather + " owner=0 asked=00000000";
 			return "ready=1 hour=" + hour + " weather=" + weather + " asked=" + (weather == "0010A230" ? "00000000" : weather);
 		case "encounters":
 			if (plant == "noenc") return "error: unknown command encounters";
 			return "switch=" + (plant == "encoff" ? "0" : we) + " running=none of=29 eventSwitch=" + wi + " events=none ofEvents=12 talk=none";
 		case "console":
+			if (w[1] == "coc") {
+				place = w[2] == "RiverwoodSleepingGiantInn" ? "inn" : "3C";
+				if (plant == "reborn" && place == "inn") { Log("I", "NPCs: FF000ECC is dead in the session (player 0's kill) and lives here again (it rose here after it died): killed"); }
+			}
 			if (w[1] == "save") {
 				saveCount++;
 				File.WriteAllBytes(Path.Combine(saves, w[2] + ".ess"), new byte[500000 + (plant == "saves" ? saveCount * 2000000 : saveCount * 100)]);
@@ -237,6 +269,15 @@ Check 'an id the same line of the log names again is still the first thing''s' (
 Set-ThingFromLog 'ff000b47' 'game [2] a copy FF000B47 of the wolf'
 Check 'an id a later line of the log gives to a new thing is judged as that one' ((Test-SameThing 'describe FF000B47' 'what=ref id=FF000B47 handle=00200B47 3d=1') -like 'what=ref*3d=1')
 Check 'and that one is guarded in its turn' ((Test-SameThing 'describe FF000B47' 'what=ref id=FF000B47 handle=00300B47') -like 'error: FF000B47 is another thing now*')
+
+Check 'the clock is ours while we are longest in' ((Get-ClockKeeper 1 @(4, 2, 9)) -eq 1)
+Check 'after we left and came back the friend longest in keeps it' ((Get-ClockKeeper 12 @(9, 10, 11)) -eq 9)
+Check 'alone it is ours' ((Get-ClockKeeper 12 @()) -eq 12)
+Check 'a clock nobody is named for is nobody''s' ((Get-ClockKeeper 12 @(9, 10) -1) -eq 9)
+Check 'another real game that is heard keeps it' ((Get-ClockKeeper 12 @(9, 10) 3) -eq 3)
+$born = '[04:39:54.668] [50348] [I] NPCs: FF000ECC is dead in the session (player 0''s kill) and lives here again (it rose here after it died): killed'
+Check 'a new NPC of ours killed for an old one''s death is named' ((Get-RebornKills $born).Count -eq 1)
+Check 'an NPC of the load order killed as it loaded is right, not named' ((Get-RebornKills ($born -replace 'FF000ECC', '00013485')).Count -eq 0 -and (Get-RebornKills '[04:39:54.668] [50348] [I] NPCs: FF000ECC (player 1''s spawn) died here (killer: player 0)').Count -eq 0)
 
 $all = 'a', 'b', 'c', 'd', 'e', 'f', 'g'
 $p1 = New-SoakPlan 7 $all 20 3 7; $p2 = New-SoakPlan 7 $all 20 3 7; $p3 = New-SoakPlan 8 $all 20 3 7
@@ -285,6 +326,7 @@ function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only
 		$planted = @(if ($soakPlant) { '-Plant'; $soakPlant }) + @(if ($CountUnfreed) { '-CountUnfreed' })
 		$out = & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'soak.ps1') -Minutes $minutes -Seed 11 -Only $only -PerCycle $perCycle -MostFriends 3 -Mode $Mode @planted -Out (Join-Path $work 'out') 2>&1 | Out-String -Width 400
 		$got = $LASTEXITCODE
+		$out += "`n$(Get-Content (Join-Path $work 'out\actions.log') -Raw -ErrorAction SilentlyContinue)"  # each step is said there only
 		$bad = @()
 		if ($got -ne $code) { $bad += "exit $got, wanted $code" }
 		foreach ($h in $has + 'seed 11') { if ($out -notmatch $h) { $bad += "no line matching /$h/" } }
@@ -329,6 +371,10 @@ if (-not $Quick) {
 		Test-Run 'the server gone: the run ends' 'none' 1 'rejoin' 1 @('FAIL  the server ended') 1 'server'
 		Test-Run 'a bot gone by itself: the run ends' 'none' 1 'rejoin' 1 @('FAIL  a friend.s bot ended by itself') 1 'bot'
 		Test-Run 'friends that do nothing: every action missed' 'none' 1.2 'rejoin,burst,crash,session' 1 @('rejoin was tried \d+ times and never', 'burst was tried \d+ times and never', 'crash was tried \d+ times and never', 'session was tried \d+ times and never') 4 'deaf'
+		Test-Run 'the clock kept by a friend after our game left and came back: PASS' 'none' 1.2 'session,weather' 0 @('soak: PASS', 'keeps the clock \(player \d+, longest in\)', "seen: it is \d+ o.clock, as there") 6
+		Test-Run 'a busy NPC is asked again: PASS, each refusal said with its state' 'busy' 0.8 'talk' 0 @('soak: PASS', 'refused our player.s use of the NPC 2 times first', 'refused: talk .*try 1: 0001347A combat=0 .*fade=0 scene=000F2D3C') 1
+		Test-Run 'an NPC that never talks: FAIL' 'never' 0.8 'talk' 1 @('talk did not take effect', 'refused: talk .*try 3') 1
+		Test-Run 'a new horse killed for the death of the one whose id it got: FAIL' 'reborn' 0.8 'talk' 1 @('FAIL  a new NPC of our own was killed') 1
 		# The checks that look for something bad must have looked at something.
 		Test-Run 'a log in another shape: FAIL, not "no red lines"' 'mute' 1 'rejoin' 1 @('gained no line it could read') 1
 		Test-Run 'a tick count that stands still: FAIL, not "no long frame"' 'frozen' 1 'rejoin' 1 @('counted no frame') 1
