@@ -1622,6 +1622,15 @@ namespace DevCommands
 			// markers: a map marker of its own (ExtraMapMarker), and, for a friend's stand-in, our compass layer of
 			// friends drawn (read on the UI thread; its age in ms)
 			add("mapMarker", flag(actor->extraList.HasType(RE::ExtraDataType::kMapMarker)));
+			// our player's sky, the engine's own (Sky): the weather on, the one held over the climate, the climate's, and the one a
+			// change under way is leaving
+			if (const auto sky = actor->IsPlayerRef() ? RE::Sky::GetSingleton() : nullptr) {
+				const auto id = [](const RE::TESWeather* a_weather) { return std::format("{:08X}", a_weather ? a_weather->GetFormID() : 0); };
+				add("skyWeather", id(sky->currentWeather));
+				add("skyOverride", id(sky->overrideWeather));
+				add("skyDefault", id(sky->defaultWeather));
+				add("skyLeaving", id(sky->lastWeather));
+			}
 			if (RemotePlayers::PlayerOf(actor) != 0) {
 				// The friend is on the compass when the game's own compass shows it (its stand-in loaded here: the
 				// Compass update hook adds it, +9385B0 through the store's add +93C540) or our layer drew it. Our layer

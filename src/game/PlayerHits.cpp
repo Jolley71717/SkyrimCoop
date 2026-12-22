@@ -2,6 +2,7 @@
 
 #include "DevLine.h"
 #include "game/Allies.h"
+#include "game/EffectRules.h"
 #include "game/NpcSync.h"
 #include "game/PlayerHitRules.h"
 #include "game/RemotePlayers.h"
@@ -41,16 +42,24 @@ namespace PlayerHits
 			float           power = 1;
 			std::uint8_t    castingSource = 0;
 			std::uint8_t    flags = 0;
+			bool            ours = false;  // our own player's (a heal), not an NPC's
 		};
 		constexpr std::size_t MAX_NOTED = 64;
 		std::mutex            notedLock;
 		std::vector<Noted>    noted;
+
+		EffectRules::Repeats<RE::FormID> healRepeats;  // our player's, main thread
 
 		struct Counts
 		{
 			std::atomic<std::uint64_t> sent{ 0 };       // our NPCs' hits on stand-ins, sent to their friends' games
 			std::atomic<std::uint64_t> spared{ 0 };     // our companions' harm on a friend's stand-in: friendly fire, not sent
 			std::atomic<std::uint64_t> unsent{ 0 };     // noted but not sent: the NPC or the stand-in gone, no session name, a flood
+			std::atomic<std::uint64_t> healsNoted{ 0 };   // our player's own that help, on a stand-in
+			std::atomic<std::uint64_t> healsSent{ 0 };    // ... sent to the friend's game
+			std::atomic<std::uint64_t> healsRepeated{ 0 };  // ... said again too soon (a spell held on a friend): not sent
+			std::atomic<std::uint64_t> healsUnmet{ 0 };   // ... whose conditions our player does not meet (a perk): not sent
+			std::atomic<std::uint64_t> healsTaken{ 0 };   // a friend's own, put on our player
 			std::atomic<std::uint64_t> heard{ 0 };
 			std::atomic<std::uint64_t> applied{ 0 };
 			std::atomic<std::uint64_t> notTaken{ 0 };   // the game's own refusal (resisted, absorbed, a ward, not hostile to us)
@@ -72,6 +81,32 @@ namespace PlayerHits
 		{
 			using Flag = RE::EffectSetting::EffectSettingData::Flag;
 			return a_base && a_base->data.flags.any(Flag::kHostile, Flag::kDetrimental);
+		}
+
+		// Whether an effect of a_item helps the player it lands on (EffectRules::HelpsPlayer).
+		bool Helps(const RE::MagicItem* a_item, const RE::EffectSetting* a_base)
+		{
+			return a_item && a_base &&
+			       EffectRules::HelpsPlayer(static_cast<std::int32_t>(std::to_underlying(a_base->GetArchetype())), Harmful(a_base),
+				       a_item->GetCastingType() == RE::MagicSystem::CastingType::kConstantEffect);
+		}
+
+		// How strong our player's own cast is over the spell's magnitude (PlayerHitRules::CasterPower), as the engine reckons
+		// it: the caster's perks on the effect (ActiveEffect::AdjustForPerks, +5BAED0, SE +53DF40, asks entry point 0x1D with
+		// the spell, the target and the magnitude), and a dual cast's factor (+5C1A70: of the spell's cost, for an effect whose
+		// power is its magnitude). The friend's game reckons the friend's own perks as it takes the effect.
+		float OurPower(RE::Actor* a_player, RE::Actor* a_target, RE::MagicItem* a_item, const RE::Effect* a_effect, bool a_dual)
+		{
+			const float base = a_effect->GetMagnitude();
+			float       perked = base;
+			RE::BGSEntryPoint::HandleEntryPoint(RE::BGSEntryPoint::ENTRY_POINT::kModSpellMagnitude, a_player, a_item, a_target, &perked);
+			float dual = 1.0f;
+			if (a_dual && a_effect->baseEffect->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kPowerAffectsMagnitude)) {
+				using DualFn = float (*)(RE::ActorValueOwner*, float);
+				static const REL::Relocation<DualFn> effectiveness{ REL::RelocationID(25931, 26518) };  // +4221A0; SE +3C1700
+				dual = effectiveness(a_player->AsActorValueOwner(), a_item->CalculateMagickaCost(a_player));
+			}
+			return PlayerHitRules::CasterPower(base, perked, dual);
 		}
 
 		PlayerHitRules::Pipe PipeOf(const RE::MagicTarget::AddTargetData& a_data)
@@ -198,6 +233,7 @@ namespace PlayerHits
 			noted.clear();
 		}
 		seqs.Clear();
+		healRepeats.Clear();
 	}
 
 	bool Applying()
@@ -211,10 +247,12 @@ namespace PlayerHits
 			return false;
 		}
 		const auto base = a_data.effect ? a_data.effect->baseEffect : nullptr;
-		// An NPC this game runs (or one nobody shares: the tick finds no session name for it): not our player, not a stand-in,
-		// not a copy of another game's NPC.
-		const bool runHere = !a_caster->IsPlayerRef() && !RemotePlayers::IsStandInId(a_caster->GetFormID()) && !NpcSync::OthersCopy(a_caster);
-		switch (PlayerHitRules::JudgeAtRunner(runHere, Allies::IsOurs(a_caster->GetFormID()), PipeOf(a_data), Harmful(base))) {
+		// Our own player's (a heal), or an NPC's this game runs (or one nobody shares: the tick finds no session name for it):
+		// not a stand-in, not a copy of another game's NPC.
+		const bool ours = a_caster->IsPlayerRef();
+		const bool runHere = !ours && !RemotePlayers::IsStandInId(a_caster->GetFormID()) && !NpcSync::OthersCopy(a_caster);
+		switch (ours ? PlayerHitRules::JudgeOurs(PipeOf(a_data), Helps(a_data.magicItem, base)) :
+		               PlayerHitRules::JudgeAtRunner(runHere, Allies::IsOurs(a_caster->GetFormID()), PipeOf(a_data), Harmful(base))) {
 		case PlayerHitRules::AtRunner::kNotOurs:
 			return false;
 		case PlayerHitRules::AtRunner::kSpared:
@@ -237,7 +275,11 @@ namespace PlayerHits
 			.magnitude = a_data.magnitude,
 			.power = a_data.power,
 			.castingSource = static_cast<std::uint8_t>(std::to_underlying(a_data.castingSource)),
-			.flags = static_cast<std::uint8_t>((a_data.dualCasted ? Protocol::kEffectDual : 0) | (a_data.areaTarget ? Protocol::kEffectArea : 0)) });
+			.flags = static_cast<std::uint8_t>((a_data.dualCasted ? Protocol::kEffectDual : 0) | (a_data.areaTarget ? Protocol::kEffectArea : 0)),
+			.ours = ours });
+		if (ours && counts.healsNoted.fetch_add(1, std::memory_order_relaxed) == 0) {
+			logs::info("PlayerHits: our player's {:08X} helps a friend, the first: sent to their game", a_data.magicItem->GetFormID());
+		}
 		return true;
 	}
 
@@ -246,7 +288,7 @@ namespace PlayerHits
 		if (applying || !active.load(std::memory_order_relaxed) || !a_caster || a_caster->IsPlayerRef()) {
 			return false;
 		}
-		if (!PlayerHitRules::RefusesFromCopy(NpcSync::OthersCopy(a_caster), PipeOf(a_data))) {
+		if (!PlayerHitRules::RefusesFromCopy(NpcSync::OthersCopy(a_caster) || RemotePlayers::IsStandInId(a_caster->GetFormID()), PipeOf(a_data))) {
 			return false;
 		}
 		counts.fromCopyRefused.fetch_add(1, std::memory_order_relaxed);
@@ -268,16 +310,42 @@ namespace PlayerHits
 		if (taken.empty() || !active) {
 			return;
 		}
+		const auto                                    now = EffectRules::Clock::now();
 		std::map<std::uint32_t, Protocol::PlayerHits> byVictim;
-		for (const auto& one : taken) {
+		for (auto& one : taken) {
 			const auto caster = one.caster.get();
 			const auto standIn = one.standIn.get();
-			const auto key = caster ? NpcSync::KeyOf(caster.get()) : std::nullopt;
+			const auto key = one.ours ? std::optional{ Protocol::NpcKey{} } : caster ? NpcSync::KeyOf(caster.get()) : std::nullopt;
 			const auto victim = standIn ? RemotePlayers::PlayerOf(standIn.get()) : 0;
-			// Only an NPC the session has us run: the server passes no other (another game's word on its NPC is that game's).
-			if (!key || victim == 0 || victim == ourId || NpcSync::RunnerOf(*key) != ourId) {
+			// Our own player's, or an NPC's the session has us run: the server passes no other (another game's word on its NPC is that game's).
+			if (!caster || !key || victim == 0 || victim == ourId || (!one.ours && NpcSync::RunnerOf(*key) != ourId)) {
 				counts.unsent.fetch_add(1, std::memory_order_relaxed);
 				continue;
+			}
+			if (one.ours) {
+				const auto form = RE::TESForm::LookupByID(one.item);
+				const auto item = form ? form->As<RE::MagicItem>() : nullptr;
+				const auto effect = item && one.index < item->effects.size() ? item->effects[one.index] : nullptr;
+				// An effect with conditions is one its caster's perks or state allow (Heal Other's stamina asks whether the player
+				// has Respite). The engine asks them where the effect runs (ActiveEffect::EvaluateConditions, +5BB470; SE +53E3E0:
+				// the effect's conditions, its target, its caster), and "the player" there is the friend: asked here first, of ours.
+				if (effect && effect->conditions.head && !effect->conditions.IsTrue(standIn.get(), caster.get())) {
+					counts.healsUnmet.fetch_add(1, std::memory_order_relaxed);
+					continue;
+				}
+				// A spell held on a friend is put on them again and again: said once in RESEND_AFTER, well within the effect's
+				// second, which the next renews in the friend's game (+5D30D0 sets the same effect's elapsed time back).
+				if (!healRepeats.Due(standIn->GetFormID(), one.item, one.index, now)) {
+					counts.healsRepeated.fetch_add(1, std::memory_order_relaxed);
+					continue;
+				}
+				if (effect && effect->baseEffect) {
+					one.power *= OurPower(caster.get(), standIn.get(), item, effect, (one.flags & Protocol::kEffectDual) != 0);
+				}
+				if (!Protocol::IsEffectAmount(one.power)) {
+					one.power = 1.0f;
+				}
+				counts.healsSent.fetch_add(1, std::memory_order_relaxed);
 			}
 			auto& msg = byVictim[victim];
 			if (msg.hits.size() >= Protocol::MAX_PLAYER_HITS) {
@@ -295,7 +363,8 @@ namespace PlayerHits
 				.power = one.power,
 				.castingSource = one.castingSource,
 				.flags = one.flags });
-			lastSent = std::format("#{} {:08X}[{}] by {:08X} on player {}", nextSeq - 1, one.item, one.index, caster->GetFormID(), victim);
+			lastSent = std::format("#{} {:08X}[{}] by {:08X} on player {} magnitude={:.1f} power={:.2f}", nextSeq - 1, one.item, one.index, caster->GetFormID(), victim,
+				one.magnitude, one.power);
 		}
 		for (auto& [victim, msg] : byVictim) {
 			counts.sent.fetch_add(msg.hits.size(), std::memory_order_relaxed);
@@ -319,15 +388,17 @@ namespace PlayerHits
 				counts.noItem.fetch_add(1, std::memory_order_relaxed);
 				continue;
 			}
-			// The caster here: this game's copy of the NPC. None loaded: not put on (AddTarget, +6D7B90, asks its caster whether
+			// The caster here: this game's copy of the NPC, or the friend's stand-in for their own spell. None loaded: not put on (AddTarget, +6D7B90, asks its caster whether
 			// it is hostile to the target, and its source's reach is reckoned from it).
-			const auto caster = NpcSync::ActorOf(hit.attacker);
+			const bool fromPlayer = Protocol::FromSender(hit);
+			const auto caster = fromPlayer ? RemotePlayers::StandInOf(a_msg.sender) : NpcSync::ActorOf(hit.attacker);
 			if (fresh && !caster) {
 				counts.noCaster.fetch_add(1, std::memory_order_relaxed);
 				continue;
 			}
 			const bool friends = caster && Allies::IsFriends(caster->GetFormID());
-			const auto verdict = PlayerHitRules::JudgeHeard(fresh, friends, effect && Harmful(effect->baseEffect), Ready(player));
+			const auto verdict = PlayerHitRules::JudgeHeard(fresh, friends, effect && Harmful(effect->baseEffect), Ready(player), fromPlayer,
+				effect && Helps(item, effect->baseEffect));
 			if (verdict == PlayerHitRules::Heard::kDupe) {
 				counts.dupes.fetch_add(1, std::memory_order_relaxed);
 				continue;
@@ -363,6 +434,9 @@ namespace PlayerHits
 			const bool took = target->AddTarget(data);
 			applying = false;
 			(took ? counts.applied : counts.notTaken).fetch_add(1, std::memory_order_relaxed);
+			if (took && fromPlayer && counts.healsTaken.fetch_add(1, std::memory_order_relaxed) == 0) {
+				logs::info("PlayerHits: player {}'s {:08X} helps our player, the first", a_msg.sender, hit.item);
+			}
 			lastApplied = std::format("#{} {:08X}[{}] from player {}'s {:08X} ({:08X} here): {}", hit.seq, hit.item, hit.index, a_msg.sender, hit.attacker.id,
 				caster->GetFormID(), took ? "applied" : "not taken");
 		}
@@ -401,9 +475,9 @@ namespace PlayerHits
 		const auto refused = counts.friendly.load() + counts.noPlayer.load() + counts.notTaken.load() + counts.noItem.load() + counts.noCaster.load();
 		return std::format(
 			"playerHits active={} run={:08X} sent={} spared={} unsent={} heard={} applied={} refused={} dupes={} notTaken={} noItem={} friendly={} noPlayer={} "
-			"noCaster={} fromCopyRefused={} standInHits={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X}",
+			"noCaster={} fromCopyRefused={} standInHits={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X} healsNoted={} healsSent={} healsRepeated={} healsUnmet={} healsTaken={}",
 			active ? 1 : 0, run, counts.sent.load(), counts.spared.load(), counts.unsent.load(), counts.heard.load(), counts.applied.load(), refused, counts.dupes.load(),
 			counts.notTaken.load(), counts.noItem.load(), counts.friendly.load(), counts.noPlayer.load(), counts.noCaster.load(), counts.fromCopyRefused.load(), counts.standInHits.load(),
-			copyBlowsRefused.load(), copyBlowsLet.load(), lastRefused.load());
+			copyBlowsRefused.load(), copyBlowsLet.load(), lastRefused.load(), counts.healsNoted.load(), counts.healsSent.load(), counts.healsRepeated.load(), counts.healsUnmet.load(), counts.healsTaken.load());
 	}
 }

@@ -118,6 +118,7 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `essential` | the actor's essential bit, as the engine worked it out last |
 | `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
 | `health` `healthMax` `dead` `combat` `target` | as named |
+| `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
 ## The lanes
 
@@ -135,9 +136,16 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
+| `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
+| `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
 | `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
+
+The bot's flags for `heal` and `weather`: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
+first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, when it is the clock's owner: in the
+session before the game; and it takes a friend's weather magic as the owner's game does), `--ask-weather
+SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
 claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1`

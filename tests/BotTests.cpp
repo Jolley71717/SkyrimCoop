@@ -111,6 +111,45 @@ TEST("bot script: lines read in time order, + after the line before, each with i
 	CHECK(p.actions[10].verb == V::kRejoin);
 }
 
+TEST("bot script: a heal on a player, the session's clock and weather magic")
+{
+	const auto p = BotScript::Parse("0 healplayer 0 12FD2 75\n1 healplayer 2 4D3F2 10 1\n2 clock 3C 81A\n3 clock 3C C8220 6.5\n4 askweather 3C 81A\n5 askweather 3C 81A once\n6 endweather\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 7);
+	using V = BotScript::Verb;
+	CHECK(p.actions[0].verb == V::kHealPlayer);
+	CHECK(p.actions[0].player == 0);
+	CHECK(p.actions[0].item == 0x12FD2);
+	CHECK(p.actions[0].value == 75.0f);
+	CHECK(p.actions[1].player == 2);
+	CHECK(p.actions[1].index == 1);
+	CHECK(p.actions[2].verb == V::kClock);
+	CHECK(p.actions[2].ref == 0x3C);
+	CHECK(p.actions[2].item == 0x81A);
+	CHECK(p.actions[2].value == 12.0f);
+	CHECK(p.actions[3].value == 6.5f);
+	CHECK(p.actions[4].verb == V::kAskWeather);
+	CHECK(p.actions[4].on);
+	CHECK(!p.actions[5].on);
+	CHECK(p.actions[6].verb == V::kEndWeather);
+	CHECK(BotScript::Parse("0 healplayer 1 0 75\n").error == "line 1: wants healplayer ID ITEM MAGNITUDE [INDEX]");
+	CHECK(BotScript::Parse("0 clock 3C 81A 24\n").error == "line 1: wants clock WORLD WEATHER [HOUR] (0 to under 24)");
+	CHECK(BotScript::Parse("0 askweather 3C 81A maybe\n").error == "line 1: wants askweather WORLD WEATHER [held|once]");
+
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	CHECK(BotScript::FromFlag("--heal-player", "5:0:12FD2:75", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--clock", "3C:81A", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--ask-weather", "2.5:3C:81A:held", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--end-weather-at", "9", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--heal-player", "0", a) == R::kBad);
+	REQUIRE(a.size() == 4);
+	CHECK(a[0].ms == 5000);
+	CHECK(a[0].item == 0x12FD2);
+	CHECK(a[2].ms == 2500);
+	CHECK(a[3].ms == 9000);
+}
+
 TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags are the same")
 {
 	using V = BotScript::Verb;
@@ -143,6 +182,15 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[3].verb == V::kFailQuest);
 	CHECK(flags[2].said == "Hello there, friend.");
 	CHECK(flags[3].ms == 4000);
+}
+
+TEST("bot script: a clock read before the welcome makes no later action due")
+{
+	using namespace std::chrono_literals;
+	const std::chrono::steady_clock::time_point welcome{ 100s };
+	CHECK(BotScript::MsSince(welcome, welcome - 3ms) == 0);
+	CHECK(BotScript::MsSince(welcome, welcome) == 0);
+	CHECK(BotScript::MsSince(welcome, welcome + 25s) == 25000);
 }
 
 TEST("bot script: a wrong line refuses the whole script, saying where and what it wants")
