@@ -78,7 +78,7 @@ declare -A STEP_INFO=(
 	[downed]="the VM's player brought to no health with the console (damageav) goes down, not dead; the host sees it down (its stand-in kneels), walks up with its pad and helps it up; both say it up, its health back, its pad moves it again; the host's player the same with the VM helping (the watch of the host's downed paused for that leg alone, only after the VM's down held, and the host's game closed if it is not up in time); the VM down again with nobody near: its time runs out, it dies and loads the save it made first, back in the session up again; the host never loads; flags as before (steps/downed.sh)"
 	[forms]="(only when named) the VM's plugins in another order: it joins, and an armor each puts on is on the other's stand-in as that game's own form (steps/forms.sh)"
 	[doors]="a door, a load door and a container one game locks are locked in the other, and unlocked back; a door one opens is open in the other, and after the VM loads a save or joins again; a pillar one player uses is used by their stand-in, and its script and the gates near it read the same in both; a lever that moves a gate (picked by its children=, never a trap) pulled by each moves the gate in both, and one the host pulls while the VM is away reads so once it joins again (steps/doors.sh)"
-	[quests]="a shared quest neither game has started: a stage, an objective and an end one game does (completed; failed by its own failing stage) is made in the other by the session's word (its made= count and its log say so), both ways; after the VM loads a save, joins again and the host hosts anew (its snapshot) the VM makes the session's stages; MQ101 is each player's own; no stage made moved a player (steps/quests.sh)"
+	[quests]="a shared quest neither game has started: a stage, an objective and an end one game does (completed; failed by its own failing stage) is made in the other by the session's word (its made= count and its log say so), both ways; one failed before the VM joined is failed there once it has; after the VM loads a save, joins again and the host hosts anew (its snapshot) the VM makes the session's stages; MQ101 is each player's own; no stage made moved a player (steps/quests.sh)"
 	[clock]="the host's clock is the session's: its wait through midnight (as long as asked) is the VM's too (the date rolled over, the day count moved with the hours); the VM's own wait runs untouched, its menu shuts by itself, and it is undone once after it, the host's clock never moving; the host's timescale is the VM's, the VM's own goes into its save (read back after a load) and comes back when it leaves; a rejoin and a load line it up again; outside, the host's weather is the VM's (held against its climate), inside a walled city's walls or outside them, the VM's weather spell is the host's sky until it is dispelled and the host's is the VM's, and no weather override is left (steps/clock.sh)"
 	[jobs]="a radiant job and a shared quest the host's game starts run in the VM's as the host's run, their aliases holding the host's references (given by the start there for the run, not forced after, its log says so); jobs with a location, by conditions or by the Story Manager's event, run there at the host's location; their stages go both ways; the host's stop of the job stops it in the VM, begun again it is a new run there too, and a VM that joins again takes it; a job its last stage ends in the host has that stage made in the VM before it stops there; a job a VM's load brings back for a run now over is stopped there; a radiant job the VM starts stays its own (steps/jobs.sh)"
 	[jobsreset]="the host's world new mid-job (its game to the main menu (the dev command mainmenu), then coc; no save loaded): the VM stops the radiant job it ran for the host's run, which that world does not have; last before final (steps/jobs.sh)"
@@ -529,6 +529,15 @@ move_stats() {
 		}' "$1"
 }
 # shown_has <letter> <standins reply>: the stand-in shows that gait (shown= m moving, s sneaking, r sprinting, j in the air, w swimming)
+# sprint_word <standins reply>: what a stand-in shows, its flags read first: sprint, or none; nothing when they were not
+# read (no reply, no stand-in in it), so a silent game is never "no sprint"
+sprint_word() {
+	local s; s=$(field shown "$1")
+	[[ $s =~ ^[-m][-s][-r][-jw]+$ ]] || return 0
+	if [[ $s == ??r* ]]; then echo sprint; else echo none; fi
+}
+# rest_no_sprint <label> <watcher>: its stand-in, its friend standing still, shows no sprint
+rest_no_sprint() { expect_eq "$1: at rest, the stand-in shows no sprint" "$(sprint_word "$(dc "$2" standins)")" none; }
 shown_has() { [[ $(field shown "$2") == *"$1"* ]]; }
 
 # --- the steps -------------------------------------------------------------------------------------------------
@@ -848,7 +857,7 @@ move_leg() {
 	facing "$label: at rest, the stand-in faces the way its friend faces" "$watcher"
 	r=$(field graphSpeed "$(dc "$watcher" standins)")
 	expect_le "$label: at rest, the stand-in's legs stop (graph Speed)" "$r" 5
-	expect_eq "$label: at rest, the stand-in shows no sprint" "$(field shown "$(dc "$watcher" standins)" | tr -cd 'r')" ""
+	rest_no_sprint "$label" "$watcher"
 }
 
 # legs_seen <check> <stats line>: a stand-in's legs, judged on the samples in which the watcher saw it (move_stats and
@@ -1055,6 +1064,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# a stand-in taken away (a save, out of range): its id 0, no place, its count of placements unchanged
 	TAKEN='players=1 standins=0 leaving=1 (disabled=1 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=00000000 placed=1 dressed=0 at=none target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=none aimed=0'
 	NEVER='players=1 standins=0 leaving=0 (disabled=0 deleted=0) driven speed=0 direction=0 channels=2 from=hook | player 2 standin=00000000 placed=0 dressed=0 at=none target=none graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=0 refused=0 taken=0 states=0 newest=none dist=? named=none aimed=0'
+	# At rest, on a healthy round's own reply (its sprint leg's line up to dressed=, and the flags of another reply of that
+	# round, the log keeps no whole one): two rounds passed on it, then the check failed on it for wanting nothing
+	REST='players=1 standins=1 leaving=2 (disabled=0 deleted=2 held=0) lost=0 (back=0) driven speed=7375 direction=7375 pitch=7375 flight=0 channels=1 from=hook | player 2 standin=FF0008BE placed=1 dressed=1 at=(18570,-47270,-141) graphSpeed=0 graphDir=0.000 graphSampled=0 shown=----- stride=none drawn=9290 refused=0 taken=4 states=5'
+	rs() { ( dc() { echo "$REPLY_NOW"; }; REPLY_NOW=$1; rest_no_sprint "leg" vm | cut -d' ' -f1 ); }
+	t "at rest: a healthy round's reading passes" "$(rs "$REST")" PASS
+	t "at rest: a stand-in still sprinting fails" "$(rs "${REST/shown=-----/shown=m-r--}")" FAIL
+	t "at rest: no reply fails, never none" "$(rs "")$(rs "error: no game")$(rs "players=0 standins=0")" FAILFAILFAIL
 	# wait_until: the count of tries bounds it (sleep does nothing here), and the clock too: a check that burns 40 s (a
 	# dead game's dev channel timing out) ends a 5-try wait after the first try that passes 2 * 5 + 30 s
 	WU=$d/wu; echo 0 > "$WU"

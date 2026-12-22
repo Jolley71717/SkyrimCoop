@@ -65,6 +65,7 @@
 //   say HEX TEXT...        a line of the NPC the bot talks with (Line kRef; talk HEX first: the session passes no other's)
 //                          (a comma is a blank in a script: --say keeps it)
 //   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
+//   queststage HEX STAGE   that quest's stage was set in the bot's game
 //   act EVENT [MAGNITUDE [DIRECTION]]        its graph takes EVENT, as a player's does (PlayerActions: staggerStart, recoilStart,
 //                                            blockHitStart...); a stagger's size (0 to 2) and way (0 to 1 of a turn)
 //   react HEX EVENT [MAGNITUDE [DIRECTION]]  its blow gave that NPC, which another game runs, a hit reaction (NpcReactions)
@@ -150,6 +151,7 @@ namespace BotScript
 		kSit,
 		kSay,
 		kFailQuest,
+		kQuestStage,
 		kAct,
 		kReact,
 		kKnock,
@@ -185,7 +187,7 @@ namespace BotScript
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
 		std::uint32_t      ammo = 0;    // shoot
-		std::uint32_t      count = 1;   // take, put, drop, shoot
+		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind)
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use
@@ -410,6 +412,11 @@ namespace BotScript
 			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
+			}
+		} else if (verb == "queststage") {
+			a.verb = Verb::kQuestStage;
+			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count > 0xFFFF) {
+				return bad("queststage HEX STAGE (0 to 65535)");
 			}
 		} else if (verb == "use") {
 			a.verb = Verb::kUse;
@@ -663,6 +670,7 @@ namespace BotScript
 	//   --rejoin-at SECONDS  --use HEX[:SECONDS[:ITEM[:COUNT]]]  --trap HEX:BASE:KIND:PHASE[:SECONDS]
 	//   --take HEX:ITEM:COUNT[:SECONDS]  --put HEX:ITEM:COUNT[:SECONDS]
 	//   --sit HEX:BASE  --getup-at SECONDS  --say HEX:SECONDS:TEXT  --fail-quest HEX:SECONDS
+	//   --quest-stage HEX:STAGE:SECONDS
 	//   --do SECONDS:VERB[:WORD...][;SECONDS:VERB...]   any lines of a script, ':' for a blank and ';' for a new line
 	inline FlagResult FromFlag(std::string_view a_key, std::string_view a_value, std::vector<Action>& a_out)
 	{
@@ -817,6 +825,10 @@ namespace BotScript
 			const auto f = split(a_value, ':');
 			const auto ms = f.size() == 2 ? seconds(f[1]) : std::nullopt;
 			return ms ? add({ "failquest", f[0] }, *ms) : FlagResult::kBad;
+		} else if (a_key == "--quest-stage") {
+			const auto f = split(a_value, ':');
+			const auto ms = f.size() == 3 ? seconds(f[2]) : std::nullopt;
+			return ms ? add({ "queststage", f[0], f[1] }, *ms) : FlagResult::kBad;
 		} else if (a_key == "--leave-at") {
 			return at("leave");
 		} else if (a_key == "--rejoin-at") {

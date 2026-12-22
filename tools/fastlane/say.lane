@@ -1,6 +1,7 @@
 # A friend talking with an NPC: each of its lines is put in the game's subtitle area by the engine's own AddSubtitle
 # (+983E80, AE ID 52626), a second line takes the first one's place, and the last comes down by RemoveSubtitle (+984080,
-# AE ID 52627). `talk subs` reads the engine's list (listed=) and how many of it are ours (ours=). About 30 s.
+# AE ID 52627). `talk subs` reads the engine's own list (listed=: every line in it) and how many lines we count as up
+# (ours=): the list says whether a line really came down. About 30 s.
 #   tools\fastlane\fastlane.ps1 say
 # General Subtitles on (Settings, Display; with them off the line is a notice, checked by eye), within 1500 units of an
 # NPC who stands about and says nothing meanwhile, our player in no conversation.
@@ -8,8 +9,9 @@ title a friend's NPC lines go up in the subtitle area one at a time and come dow
 
 step npc
 need game
+wait 40 -- a chat or a greeting begun as our player came in is over
 dev 'talk subs'
-expect reply 'general=1 .*ours=0 ' -- General Subtitles are on, none of ours up
+expect reply 'general=1 .*listed=0 ours=0 ' -- General Subtitles are on, the area empty (engine state)
 set NPC 'talk pick 0' 'ref=([0-9A-F]{8})' -- an NPC near
 
 step lines
@@ -17,17 +19,17 @@ bot talker --radius 100 --talk $NPC --say '$NPC:8:The first line, as long as thi
 wait until bot:talker 'do say .*first' 25 -- the first line
 need game
 wait 1
-set UP 'talk subs' 'ours=(1) ' -- up; the rest needs it up
+set UP 'talk subs' 'listed=(1) ours=1 ' -- up in the engine's list; the rest needs it up
 dev 'talk subs'
 expect reply ' off=0 drops=0' -- never dropped by the engine
 wait until bot:talker 'do say .*second' 5 -- the second
 wait 1
 dev 'talk subs'
-expect reply 'ours=1 ' -- one line up, not two
+expect reply 'listed=1 ours=1 ' -- one line in the engine's list, not two
 expect reply ' off=0 drops=0' -- never dropped by the engine
 wait 10
 dev 'talk subs'
-expect reply 'ours=0 ' -- down again
+expect reply 'listed=0 ours=0 ' -- out of the engine's list again
 expect reply ' off=0 drops=0' -- never dropped by the engine
 
 step out

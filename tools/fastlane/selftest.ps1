@@ -569,6 +569,23 @@ expect engine `$COPY charState == 0 -- named anew
 	Test-Case 'an id given out again: a FAIL that says so, though the value fits; named anew it is judged' @($reused) 1 @('PASS +the stand-in itself', 'FAIL +a base form now: error: FF000801 is another thing now \(a base form\)',
 		'PASS +itself again', 'FAIL +another reference now: error: FF000801 is another thing now \(another reference\)', 'FAIL +smooth of another: .*another thing', 'PASS +named anew')
 
+	# A build older than its sources is not run; one newer is.
+	if (-not $ReadOnly) {
+		$tree = Join-Path $work 'tree'; New-Item -ItemType Directory -Force (Join-Path $tree 'bot') | Out-Null
+		$source = Join-Path $tree 'bot\main.cpp'; Set-Content $source '// a source' -Encoding ascii
+		(Get-Item $source).LastWriteTime = (Get-Date).AddDays(1)
+		$short = Write-Lane 'short' @"
+title one check
+step one
+need game
+dev 'where'
+expect reply 'pos=' -- where it stands
+"@
+		Test-Case 'a bot older than its source: not run, exit 2' @($short, '-Sources', $tree) 2 @('SkyrimCoopBot.exe is older than .*main.cpp') @('  PASS  ')
+		(Get-Item $source).LastWriteTime = (Get-Date).AddYears(-5)
+		Test-Case 'a bot newer than its source: run' @($short, '-Sources', $tree) 0 @('PASS +where it stands', 'FASTLANE: PASS')
+	}
+
 	# Our player down from the lane before: nothing is judged, and it says why.
 	if (-not $ReadOnly) { $game.life = '7' }
 	Test-Case 'our player down at the start: not run, exit 2' @($pass) 2 @('our player is not up \(life state 7\)') @('  PASS  ', '  FAIL  ')

@@ -13,11 +13,11 @@
 # of a reference, with what its 3D shows: loaded3d=, shown=<drawn geometry count>:<hash of their names>) and
 # `pickups take <ref>` (our player's activation of it, as the activate key does, refused out of reach); `where` gives the
 # open menus):
-#   1. Both players are put in each of PICKUPS_CELLS in turn (coc: console placement, said) until each finds a loose item
-#      it may take that the other's world holds too.
+#   1. Both players are put in each of PICKUPS_CELLS in turn (coc: console placement, said) until each finds PICKUPS_ITEMS
+#      loose items it may take that the other's world holds too (the legs take that many, each another one).
 #   2. An item each way (host to VM, then VM to host): the picker walks up to it (walk_up: walkto, real movement, with a
 #      side step round what stops it; one on another level is never tried, and one it cannot reach gives way to the next
-#      nearest, up to PICKUPS_TRIES) and takes it. Its own world: out (in its inventory, or no longer in memory) and told to
+#      nearest, up to PICKUPS_TRIES; reached by none, it is put at one with the console, a HEAL) and takes it. Its own world: out (in its inventory, or no longer in memory) and told to
 #      the session (sent= up). Within PICKUPS_WAIT the other's world has it out (disabled), never deleted.
 #   3. A book (a note, a journal) each way, here or in each of PICKUPS_BOOK_CELLS in turn (coc) until each finds one the
 #      other's world holds too (then both are put back where the items were): the picker takes one as a player does:
@@ -47,7 +47,9 @@
 # Not checked here (follow-ups): ore veins (their count is a script's, each player's own), and an item under an enable
 # parent that something enables after the take (the plugin watches it; the rig cannot set one up yet).
 
-PICKUPS_CELLS=${PICKUPS_CELLS:-"RiverwoodSleepingGiantInn Riverwood WhiterunBanneredMare WarehouseCrafting"}  # tried in turn for a loose item
+PICKUPS_CELLS=${PICKUPS_CELLS:-"RiftenEsbernsVault WarehouseCrafting"}  # tried in turn: 93 and 365 loose items no one owns (Skyrim.esm). The inn,
+                                                     # tried first before, has none but one weapon under its floor
+PICKUPS_ITEMS=${PICKUPS_ITEMS:-5}                    # items the legs take in one cell, each another one
 PICKUPS_FLORA_CELL=${PICKUPS_FLORA_CELL:-Riverwood}  # an exterior with plants (flora and trees) near the coc marker
 PICKUPS_WAIT=${PICKUPS_WAIT:-20}                     # s: a pickup is told, passed on and made (four batches a second)
 PICKUPS_RADIUS=${PICKUPS_RADIUS:-1500}               # how far the picker looks for an item
@@ -55,7 +57,8 @@ PICKUPS_FLORA_RADIUS=${PICKUPS_FLORA_RADIUS:-4000}   # ... and for a plant
 PICKUPS_NEAR=${PICKUPS_NEAR:-150}                    # u: a walk up to a reference ends this near (the take reaches 250)
 PICKUPS_WALK=${PICKUPS_WALK:-40}                     # s at most: one walk up to it
 PICKUPS_WALKS=${PICKUPS_WALKS:-3}                    # walks up to one (each after a side step round what stopped the last)
-PICKUPS_TRIES=${PICKUPS_TRIES:-4}                    # references of a sort walked up to in turn before the leg is a RIG
+PICKUPS_TAKE=${PICKUPS_TAKE:-230}                     # u: a walk that stopped this near will do (the take reaches 250; on a counter or a shelf no walk ends nearer)
+PICKUPS_TRIES=${PICKUPS_TRIES:-2}                    # references of a sort walked up to in turn, then as many placed at, before the leg is a RIG
 PICKUPS_RISE=${PICKUPS_RISE:-100}                    # u: one higher or lower than our player (its feet) is on a shelf or another level, never walked to (f12: 160 let in shelf items whose walks stuck at 190-240 u)
 PICKUPS_BOOK_CELLS=${PICKUPS_BOOK_CELLS:-"WarehouseBookshelves RiftenEsbernsVault"}  # tried in turn when the item cell has no book
                                                      # (loose books no one owns, in Skyrim.esm)
@@ -153,6 +156,17 @@ pk_both() {
 	return 0
 }
 
+# pk_shared <who> <sort>: how many of that sort that game may take near it which the other's world holds too (counted to
+# PICKUPS_ITEMS)
+pk_shared() {
+	local ref n=0
+	for ref in $(pk_near_cands "$(dc "$1" "pickups near $PICKUPS_RADIUS")" "$2"); do
+		[ "$n" -ge "$PICKUPS_ITEMS" ] && break
+		pk_both "$1" "$ref" && n=$((n + 1))
+	done
+	echo "$n"
+}
+
 # pk_level <who> <ref>: the reference lies on our player's level (within PICKUPS_RISE up or down: not a floor above or
 # below, a roof, a ledge); true when either place is not said (the pick's own check stands then)
 pk_level() {
@@ -167,24 +181,42 @@ pk_dist() { field dist "$(pk_ref "$1" "$2")"; }
 # pk_reach <who> <sort> <radius>: that game's player walks up to a reference of that sort it may take, which the other's
 # world holds too (pk_pick's, then the others a `pickups near` list names, nearest first, each on its level: up to
 # PICKUPS_TRIES of them), until it stands within PICKUPS_NEAR of one (walk_up: real movement, round what stands in the
-# way). PK_REACHED: that reference. 1 and a RIG when none was there (state: none to take; walk: none reached, each said).
+# way) or stopped within the take's reach of it (PICKUPS_TAKE). None walked to: it is put at one with the console (said;
+# the walk is only how the leg gets there, the take is what it tests: the 07:04 round chose the inn for a weapon in its
+# cellar, 103 u below, which no walk was tried to, and five legs were not made). PK_REACHED: that reference. 1 and a RIG
+# when none was there (state: none to take; walk: none reached, each said).
+# pk_within <who> <ref>: our player stands within the take's reach of it (WALK_DIST: how far)
+pk_within() { WALK_DIST=$(pk_dist "$1" "$2"); is_num "$WALK_DIST" && _cmp "$WALK_DIST" '>=' 0 && _cmp "$WALK_DIST" '<=' "$PICKUPS_TAKE"; }
 PK_REACHED=""
 pk_reach() {
-	local who=$1 sort=$2 radius=$3 o first cands ref n=0 tried=""
+	local who=$1 sort=$2 radius=$3 o first cands ref n=0 tried="" at="" put=0
 	o=$(other "$who"); PK_REACHED=""
+	clear_menus "$who" "the $who's walk to a $sort" || return 1
 	first=$(pk_pick "$who" "$sort" "$radius")
 	cands=$( { [ -n "$first" ] && echo "$first"; pk_near_cands "$(dc "$who" "pickups near $radius")" "$sort"; } | awk 'NF && !seen[$0]++')
 	for ref in $cands; do
 		[ "$n" -ge "$PICKUPS_TRIES" ] && break
-		{ [ "$ref" = "$first" ] || pk_both "$who" "$ref"; } && pk_level "$who" "$ref" || continue
+		[ "$ref" = "$first" ] || pk_both "$who" "$ref" || continue
+		at="$at $ref"
+		pk_level "$who" "$ref" || continue
 		n=$((n + 1))
-		if walk_up "$who" "$ref" "$PICKUPS_NEAR" pk_dist "$PICKUPS_WALK" "$PICKUPS_WALKS"; then PK_REACHED=$ref; return 0; fi
+		if walk_up "$who" "$ref" "$PICKUPS_NEAR" pk_dist "$PICKUPS_WALK" "$PICKUPS_WALKS" || pk_within "$who" "$ref"; then PK_REACHED=$ref; return 0; fi
 		tried="$tried $ref: ${WALK_DIST:-?} u (${WALK_END:-no walk});"
 	done
-	if [ "$n" = 0 ]; then
+	for ref in $at; do
+		[ "$put" -ge "$PICKUPS_TRIES" ] && break
+		put=$((put + 1))
+		dc "$who" "console player.moveto $ref" >/dev/null; sleep 3
+		if pk_within "$who" "$ref"; then
+			healed "$who: stands at a $sort to take, no walk got there" "walks:${tried:- none tried, none on its level}; put at $ref with the console (player.moveto, set-up), now $WALK_DIST u from it"
+			PK_REACHED=$ref; return 0
+		fi
+		tried="$tried $ref: put at it, ${WALK_DIST:-?} u;"
+	done
+	if [ -z "$at" ]; then
 		rig_fault state "$who: finds a $sort to take that $o's world holds too" "$(dc "$who" "pickups pick $sort $radius" | cut -c1-200)"
 	else
-		rig_fault walk "$who: walks up to a $sort within reach" "tried $n:$tried"
+		rig_fault walk "$who: walks up to a $sort within reach" "tried $n, put at $put:$tried"
 	fi
 	return 1
 }
@@ -394,10 +426,10 @@ step_pickups() {
 	for cell in $PICKUPS_CELLS; do
 		doors_coc "$cell" || continue
 		sleep 3
-		if pk_pick host item "$PICKUPS_RADIUS" >/dev/null && pk_pick vm item "$PICKUPS_RADIUS" >/dev/null; then found=$cell; break; fi
-		warn "both: a loose item each may take in $cell" "host: $(dc host "pickups pick item $PICKUPS_RADIUS" | cut -c1-120)"
+		w=$(pk_shared host item); [ "$w" -ge "$PICKUPS_ITEMS" ] && w=$(pk_shared vm item) && [ "$w" -ge "$PICKUPS_ITEMS" ] && { found=$cell; break; }
+		warn "both: $PICKUPS_ITEMS loose items each may take in $cell" "$w that both worlds hold: skipped for the next cell"
 	done
-	if [ -z "$found" ]; then rig_setup state "both: a cell of PICKUPS_CELLS with a loose item each may take" "$PICKUPS_CELLS"
+	if [ -z "$found" ]; then rig_setup state "both: a cell of PICKUPS_CELLS with $PICKUPS_ITEMS loose items each may take" "$PICKUPS_CELLS"
 	else
 		pk_item host
 		pk_item vm
@@ -532,6 +564,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"lookat "*) echo "looking at ${a[1]}" ;;
 			"pad off") echo off ;;
 			"pad button "*) fpress "$w" "${a[2]}" ;;
+			"console player.moveto "*) echo "${a[2]}" > "$FK/$w.at"; echo ran ;;
 			where) echo "cell=0000ABCD world=00000000 pos=(1,2,3) heading=0 speed=0 menus=HUD_Menu$([ "$(get "$w" menu)" = none ] || echo ",$(get "$w" menu)") modal=0" ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
@@ -550,11 +583,20 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "item: a mod that shares nothing fails in the other's world" "$(grep -c '^FAIL host: 000A0001 the other took is out of its world' <<<"$o")" 1
 	fake 1; put vm 000A0001 held; o=$(run 3 pk_item host)
 	t "item: one the other's world lacks is no test (RIG), never FAIL" "$(verdicts "$o" | grep -c FAIL),$(grep -c '^RIG' <<<"$o")" 0,1
+	fake 1; NEAR_REPLY="near=2 | ref=000A0001 base=00064B3D sort=potion harvested=0 quest=0 runtime=0 crime=0 aimed=0 dist=300 | ref=000A0005 base=00064B3D sort=misc harvested=0 quest=0 runtime=0 crime=0 aimed=0 dist=310"
+	put host 000A0005 in; put vm 000A0005 held; t "shared: only the items both worlds hold are counted" "$(pk_shared host item)" 1
+	put vm 000A0005 in; t "shared: both" "$(pk_shared host item)" 2; t "shared: counted to what the legs take" "$(PICKUPS_ITEMS=1; pk_shared host item)" 1; NEAR_REPLY=""
 	fake 1; put host 000A0005 in; put vm 000A0005 in
 	o=$(run 30 eval 'pk_dist() { [ "$2" = 000A0001 ] && echo 400 || echo 100; }; NEAR_REPLY="near=2 | ref=000A0001 base=00064B3D sort=potion harvested=0 quest=0 runtime=0 crime=0 aimed=0 dist=300 | ref=000A0005 base=00064B3D sort=misc harvested=0 quest=0 runtime=0 crime=0 aimed=0 dist=350"; pk_item host; echo "ref=$PK_REF"')
 	t "item: one no walk reaches gives way to the next nearest the near list names: passes with that one" "$(verdicts "$o")|$(grep -o '^ref=.*' <<<"$o")" "PASS=4 |ref=000A0005"
 	fake 1; o=$(run 31 eval 'pk_dist() { echo 400; }; pk_item host')
 	t "item: none reached is the rig's walk (RIG), never FAIL, the item left there" "$(grep -c '^RIG.*walks up to a item within reach' <<<"$o"),$(verdicts "$o" | grep -c FAIL),$(get host 000A0001)" 1,0,in
+	fake 1; o=$(run 32 eval 'pk_dist() { [ "$(cat "$FK/$1.at" 2>/dev/null)" = "$2" ] && echo 90 || echo 900; }; pk_item host')
+	t "item: one no walk reaches is put at with the console, said, and taken: passes" "$(verdicts "$o")|$(grep -c 'put at 000A0001 with the console' <<<"$o")" "PASS=4 |2"
+	fake 1; o=$(run 33 eval 'pk_level() { return 1; }; pk_dist() { [ "$(cat "$FK/$1.at" 2>/dev/null)" = "$2" ] && echo 90 || echo 900; }; pk_item vm')
+	t "item: one on another level (the inn's cellar) is put at, not called missing: passes" "$(verdicts "$o")" "PASS=4 "
+	fake 1; o=$(run 34 eval 'pk_dist() { echo 214; }; pk_item host')
+	t "item: a walk that stopped within the take's reach will do, nothing placed" "$(verdicts "$o")|$([ -f "$FK/host.at" ] && echo put)" "PASS=4 |"
 	fake 1; o=$(run 4 pk_book host)
 	t "book host to VM: taken with Take in the Book Menu, stays in the other's world, judged its own: passes" "$(verdicts "$o")" "PASS=3 "
 	t "book: ... Take pressed in the menu, nothing in the world, no menu left up, nothing to heal" "$(get host presses),$(get host worldpress),$(get host menu),$(grep -c '^HEAL ' <<<"$o")" a,0,none,0

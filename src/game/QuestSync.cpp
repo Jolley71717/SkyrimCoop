@@ -88,6 +88,19 @@ namespace QuestSync
 		std::vector<Check>   checks;
 		constexpr auto       CHECK_AFTER = std::chrono::seconds{ 2 };
 		constexpr std::size_t MAX_CHECKS = 256;
+		// Words of power a stage dropped here owes our player, until the game reads them unlocked (QuestRules::NextWordStep).
+		struct OwedWord
+		{
+			std::uint32_t     form = 0;
+			std::string       word;   // its record's property, for the log
+			std::string       quest;
+			std::uint16_t     stage = 0;
+			Clock::time_point since{};
+			bool              taught = false;    // Game.TeachWord asked
+			bool              unlocked = false;  // Game.UnlockWord asked
+		};
+		std::vector<OwedWord> owedWords;
+		constexpr auto       OWED_WAIT = std::chrono::seconds{ 30 };
 		bool                 askAgain = false;
 		bool                 sayWorld = false;  // the host's game: kQuestReset and its snapshot are due
 		// The host's game: its resets the server has not come back with yet (kQuestReset with our id); no other player's word
@@ -120,6 +133,9 @@ namespace QuestSync
 			std::uint64_t farWaited = 0;   // ... held, and given up after FAR_WAIT (counted in farPast too)
 			std::uint64_t startsHeldFar = 0;    // runs whose start here waited: start-up stage moves the player, host far
 			std::uint64_t startsFarGaveUp = 0;  // ... given up after START_FAR_WAIT with the host still far
+			std::uint64_t owedWords = 0;    // words of power taught here for a stage not made here (STAGE_OWED)
+			std::uint64_t owedStarts = 0;   // next quests started here for one
+			std::uint64_t owedRefused = 0;  // ... the game would not start
 			std::uint64_t passed = 0;      // ... a stage below the current one of a quest started here: not set again
 			std::uint64_t notStarted = 0;  // ... an objective or end of a quest not started here
 			std::uint64_t stopped = 0;     // ... of a quest this game stopped part way without ending: not started again
@@ -372,6 +388,33 @@ namespace QuestSync
 		// sends the start event (SE 1.7.104 +53AD40, +53C260 for a stop). A quest whose start-up stops it again never gets
 		// that event (+53AD40 moves it to its stopping list with the flag still set). EnsureQuestStarted (+3D0CB0) reads
 		// the same flag on an enabled quest.
+		// The current stage of a quest named by its editor ID, 0 when this game has none of that name.
+		std::uint16_t StageByName(std::string_view a_name)
+		{
+			const auto it = std::ranges::find_if(catalog, [&](const auto& a_known) { return QuestRules::SameName(EditorId(a_known.quest), a_name); });
+			return it == catalog.end() ? std::uint16_t{ 0 } : Current(it->quest);
+		}
+
+		// Whether a stage row's effect cannot happen here now (StageRule::clear).
+		bool RowClear(const QuestRules::StageRule& a_row)
+		{
+			const auto player = Player();
+			const auto cell = player ? player->GetParentCell() : nullptr;
+			return QuestRules::ClearHere(a_row, StageByName, cell ? cell->GetFormID() : 0);
+		}
+
+		// The row a stage of a_quest is judged by here now, and its start-up stage's (those whose effect can happen).
+		const QuestRules::StageRule* RowNow(RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			return QuestRules::StageRowHere(QuestRules::STAGE_RULES, EditorId(a_quest), a_stage, Started(a_quest), RowClear);
+		}
+
+		const QuestRules::StageRule* StartUpRowNow(const RE::TESQuest* a_quest)
+		{
+			const auto row = QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, EditorId(a_quest));
+			return row && !RowClear(*row) ? row : nullptr;
+		}
+
 		bool StartUnderWay(const RE::TESQuest* a_quest) { return a_quest->data.flags.any(RE::QuestFlag::kStageWait); }
 
 		// The quest runs: enabled, its start done (not under way, no promotion task).
@@ -389,7 +432,7 @@ namespace QuestSync
 			here.exists = true;
 			// the quest's start-up stage is a row that moves the player (the scan's rows: StageRule::startUp), whichever
 			// stage it is; a start here runs it on our player, so it waits for the host as that stage would
-			const auto startUp = QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, EditorId(a_quest));
+			const auto startUp = StartUpRowNow(a_quest);
 			here.startUpMoves = startUp && startUp->verdict == QuestRules::StageVerdict::kMoves;
 			here.hostNear = a_hostNear;
 			here.shared = cls == Class::kShared;
@@ -1105,7 +1148,7 @@ namespace QuestSync
 		std::string_view EffectOf(const Entry& a_entry)
 		{
 			const auto quest = QuestOf(a_entry.questId);
-			const auto row = quest ? QuestRules::StageRowHere(QuestRules::STAGE_RULES, EditorId(quest), a_entry.index, Started(quest)) : nullptr;
+			const auto row = quest ? RowNow(quest, a_entry.index) : nullptr;
 			return row ? QuestRules::EffectName(row->effect) : "moves the player"sv;
 		}
 
@@ -1136,7 +1179,7 @@ namespace QuestSync
 			switch (a_entry.kind) {
 			case Entry::kStage:
 				here.has = StageDone(quest, a_entry.index);
-				if (const auto row = QuestRules::StageRowHere(QuestRules::STAGE_RULES, EditorId(quest), a_entry.index, here.started)) {
+				if (const auto row = RowNow(quest, a_entry.index)) {
 					here.rule = row->verdict;
 				}
 				here.reporterNear = here.rule && Near(a_reporter);
@@ -1231,6 +1274,81 @@ namespace QuestSync
 				break;
 			default:
 				break;
+			}
+		}
+
+		// ---- what a dropped stage still owes (QuestRules::STAGE_OWED) ----
+
+		RE::TESWordOfPower* WordOf(std::uint32_t a_form) { return RE::TESForm::LookupByID<RE::TESWordOfPower>(a_form); }
+
+		// Known and unlocked are form flags the game saves with the player's: 0x40 (+1E6150, read by GetKnown) and 0x10000
+		// (+1E6190; Game.IsWordUnlocked, +A25940, reads it).
+		bool WordUnlocked(const RE::TESWordOfPower* a_word) { return (a_word->formFlags & 0x10000) != 0; }
+
+		// A word owed: Game.TeachWord (+A25690: known, its shout given to the player) then Game.UnlockWord (+A257E0), the
+		// calls the stage's own fragment makes, by the script engine.
+		bool AskWord(const char* a_function, RE::TESWordOfPower* a_word)
+		{
+			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+			return vm && vm->DispatchStaticCall("Game", a_function, RE::MakeFunctionArguments(static_cast<RE::TESWordOfPower*>(a_word)), none);
+		}
+
+		void StepWords(Clock::time_point a_now)
+		{
+			for (auto it = owedWords.begin(); it != owedWords.end();) {
+				const auto word = WordOf(it->form);
+				const auto step = word ? QuestRules::NextWordStep(word->GetKnown(), WordUnlocked(word), it->taught, it->unlocked) : QuestRules::WordStep::kDone;
+				if (step == QuestRules::WordStep::kTeach) {
+					it->taught = AskWord("TeachWord", word);
+				} else if (step == QuestRules::WordStep::kUnlock) {
+					it->unlocked = AskWord("UnlockWord", word);
+				} else if (step == QuestRules::WordStep::kDone) {
+					if (word) {
+						++counts.owedWords;
+						logs::info("Quests: the word {} ({:08X}) is taught and unlocked here: {} stage {} teaches it, and was not made here", it->word, it->form, it->quest, it->stage);
+					}
+					it = owedWords.erase(it);
+					continue;
+				}
+				if (a_now - it->since >= OWED_WAIT) {
+					logs::warn("Quests: the word {} ({:08X}) that {} stage {} teaches could not be taught here in {} s (known={} unlocked={})", it->word, it->form,
+						it->quest, it->stage, OWED_WAIT.count(), word->GetKnown() ? 1 : 0, WordUnlocked(word) ? 1 : 0);
+					it = owedWords.erase(it);
+					continue;
+				}
+				++it;
+			}
+		}
+
+		// A stage of the session's that was dropped here, or is below the one its quest is at here: what its fragment would
+		// have done for good is done without it. Asked again with every word of that stage (a join, a load): what the player
+		// has, and a quest that ran, are left as they are.
+		void PayOwed(const Entry& a_entry, Clock::time_point a_now)
+		{
+			const auto quest = QuestOf(a_entry.questId);
+			if (!quest) {
+				return;
+			}
+			for (const auto& owed : QuestRules::OwedOf(QuestRules::STAGE_OWED, EditorId(quest), a_entry.index)) {
+				if (owed.kind == QuestRules::OwedKind::kWord) {
+					const auto word = WordOf(owed.form);
+					if (word && !(word->GetKnown() && WordUnlocked(word)) && std::ranges::none_of(owedWords, [&](const OwedWord& a_w) { return a_w.form == owed.form; })) {
+						owedWords.push_back({ owed.form, std::string{ owed.what }, EditorId(quest), a_entry.index, a_now });
+					}
+					continue;
+				}
+				const auto next = QuestOf(owed.form);
+				if (!next || !QuestRules::SameName(EditorId(next), owed.what) || !QuestRules::StartsOwed(Look(Entry{ owed.form, Entry::kStage, 0, 0 }, 0))) {
+					continue;
+				}
+				NoteThread();
+				// the engine's own start: nothing on a quest that runs, refused for one that runs once and has (+3D0CB0)
+				bool       result = false;
+				const bool took = next->EnsureQuestStarted(result, true) || result;
+				++(took ? counts.owedStarts : counts.owedRefused);
+				logs::info("Quests: {} here: {} stage {} starts it, and was not made here: {}", took ? "started " + std::string{ owed.what } : std::string{ owed.what } + " not started",
+					QuestName(a_entry.questId), a_entry.index, took ? "its own stages follow as they come" : "the game would not (an alias it needs did not fill)");
 			}
 		}
 
@@ -1393,6 +1511,7 @@ namespace QuestSync
 			again.clear();
 			heldStages.clear();
 			checks.clear();
+			owedWords.clear();  // the save loaded has its own words; the session's word owes them again
 			// What happened before is in the world as it is, not news; its stages were set here all the same (a stop ends
 			// a run's stages: a radiant job started again sets them anew).
 			for (const auto& event : TakeQueue()) {
@@ -1851,6 +1970,9 @@ namespace QuestSync
 			if (!step) {
 				break;
 			}
+			if (step->want.entry.kind == Entry::kStage && QuestRules::LeavesOwed(step->verdict)) {
+				PayOwed(step->want.entry, now);
+			}
 			switch (step->verdict) {
 			case QuestRules::Verdict::kMake:
 				Make(step->want.entry, step->want.reporter);
@@ -1900,6 +2022,7 @@ namespace QuestSync
 				break;
 			}
 		}
+		StepWords(now);
 		for (const auto& held : maker.TakeHeld()) {
 			++counts.farHeld;
 			logs::info("Quests: {} stage {} (it {}) held here: player {} who set it was not near ours then; made if they come near, given up "
@@ -2034,6 +2157,7 @@ namespace QuestSync
 		counts.reportsDropped += outDropped + againDropped;
 		maker.Clear();
 		checks.clear();
+		owedWords.clear();
 		// the host's runs come again with its world; a radiant job this game ran for a run the new world does not have is
 		// stopped here once the runs had START_WAIT to come (StopOrphans)
 		follower.Clear();
@@ -2320,7 +2444,7 @@ namespace QuestSync
 				}
 				// a start-up stage that moves the player, takes the screen or the controls: its start would do that to the
 				// host's player, and a far friend's start of the run waits for the host (QuestRunRules::START_FAR_WAIT)
-				if (const auto startUp = QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, EditorId(quest)); startUp && startUp->verdict == QuestRules::StageVerdict::kMoves) {
+				if (const auto startUp = StartUpRowNow(quest); startUp && startUp->verdict == QuestRules::StageVerdict::kMoves) {
 					continue;
 				}
 				std::size_t refs = 0, byConditions = 0, refEvent = 0, locs = 0, locByConditions = 0, locEvent = 0;
@@ -2368,7 +2492,8 @@ namespace QuestSync
 							   "eventsDropped={} offmain={} norun={} runs={} runsSent={} runsHeard={} runsStarted={} runsAdopted={} runsGaveUp={} forced={} "
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} runsRefusedOut={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
-							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={}",
+							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={} "
+							   "owedWords={} owedWaiting={} owedStarts={} owedRefused={}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
@@ -2387,7 +2512,23 @@ namespace QuestSync
 				locCheck.Held(), locCheck.Samples(), Counted(counts.locUnread), Counted(counts.stopsHeld), Counted(counts.endsSaid), Counted(counts.endedHere),
 				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, lastStartThread, lastRun,
 				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)),
-				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp));
+				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp), Counted(counts.owedWords), owedWords.size(),
+				Counted(counts.owedStarts), Counted(counts.owedRefused));
+		}
+		// `quests word <hex>`: a word of power as the game has it for our player, and whether they have its shout.
+		if (words[0] == "word") {
+			const auto id = words.size() == 2 ? FormsCommand::ParseHex(words[1]) : std::nullopt;
+			const auto word = id ? WordOf(*id) : nullptr;
+			if (!word) {
+				return "error: usage: quests word <hex form id of a word of power>";
+			}
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto player = Player();
+			bool       shout = false;
+			for (const auto s : data->GetFormArray<RE::TESShout>()) {
+				shout = shout || (s && player && std::ranges::any_of(s->variations, [&](const auto& a_v) { return a_v.word == word; }) && player->HasShout(s));
+			}
+			return std::format("word={:08X} known={} unlocked={} shout={}", *id, word->GetKnown() ? 1 : 0, WordUnlocked(word) ? 1 : 0, shout ? 1 : 0);
 		}
 		if (words[0] == "run" || words[0] == "start") {
 			return RunCommand(words);
@@ -2396,7 +2537,7 @@ namespace QuestSync
 			return RunPick(words);
 		}
 		if (words[0] != "pick" || words.size() > 2) {
-			return "error: usage: quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]]";
+			return "error: usage: quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>] | word <hex>]";
 		}
 		// The n-th shared quest (from 0) that has not started here and has at least six stages past its start-up stage,
 		// for the rig to step through (it sets four or five of them, and passes over any its fragments set themselves):

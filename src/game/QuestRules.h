@@ -172,13 +172,27 @@ namespace QuestRules
 		return nullptr;
 	}
 
-	// The row a stage is judged by here: its own, or, while its quest is not started here, its quest's start-up stage's.
-	[[nodiscard]] inline const StageRule* StageRowHere(std::span<const StageRule> a_rules, std::string_view a_editorId, std::uint16_t a_stage, bool a_started)
+	// Whether a row's effect cannot happen in this game now (StageRule::clear). a_stageOf: a quest's current stage here, by
+	// its editor ID. a_cell: the cell our player is in, 0 when not known (then not clear of any).
+	[[nodiscard]] inline bool ClearHere(const StageRule& a_row, const std::function<std::uint16_t(std::string_view)>& a_stageOf, std::uint32_t a_cell)
 	{
-		if (const auto row = StageRowOf(a_rules, a_editorId, a_stage)) {
+		if (!a_row.clear.quest.empty()) {
+			return a_stageOf && a_stageOf(a_row.clear.quest) >= a_row.clear.stage;
+		}
+		return a_row.clear.cell != 0 && a_cell != 0 && a_cell != a_row.clear.cell;
+	}
+
+	// The row a stage is judged by here: its own, or, while its quest is not started here, its quest's start-up stage's.
+	// a_clear: whether a row's effect cannot happen here now (ClearHere), so it is no row now; none given, every row counts.
+	[[nodiscard]] inline const StageRule* StageRowHere(std::span<const StageRule> a_rules, std::string_view a_editorId, std::uint16_t a_stage, bool a_started,
+		const std::function<bool(const StageRule&)>& a_clear = {})
+	{
+		const auto counts = [&](const StageRule* a_row) { return a_row && !(a_clear && a_clear(*a_row)); };
+		if (const auto row = StageRowOf(a_rules, a_editorId, a_stage); counts(row)) {
 			return row;
 		}
-		return a_started ? nullptr : StartUpRowOf(a_rules, a_editorId);
+		const auto startUp = a_started ? nullptr : StartUpRowOf(a_rules, a_editorId);
+		return counts(startUp) ? startUp : nullptr;
 	}
 
 	// ---- the audit: every quest of the base game, shared or not, with the reason ------------------------------------
@@ -719,6 +733,52 @@ namespace QuestRules
 			}
 		}
 		return Verdict::kMake;
+	}
+
+	// ---- what a dropped stage still owes ------------------------------------------------------------------------------
+
+	// Whether a verdict leaves a stage's fragment never run here though the session has it: dropped as it moves our player
+	// (kFarPast), or below the stage its quest is at here (kPassed: also a game that dropped it before this rule was).
+	[[nodiscard]] constexpr bool LeavesOwed(Verdict a_verdict)
+	{
+		return a_verdict == Verdict::kFarPast || a_verdict == Verdict::kPassed;
+	}
+
+	// What a stage owes when it is dropped (STAGE_OWED).
+	[[nodiscard]] inline std::vector<StageOwed> OwedOf(std::span<const StageOwed> a_owed, std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		std::vector<StageOwed> out;
+		std::ranges::copy_if(a_owed, std::back_inserter(out), [&](const StageOwed& a_o) { return a_o.stage == a_stage && CompareName(a_o.editorId, a_editorId) == 0; });
+		return out;
+	}
+
+	// What is done next about an owed word of power: taught first (that gives the shout), unlocked once the game reads it
+	// known; each asked once, nothing of what the player has.
+	enum class WordStep : std::uint8_t
+	{
+		kDone,
+		kTeach,
+		kUnlock,
+		kWait,
+	};
+
+	[[nodiscard]] constexpr WordStep NextWordStep(bool a_known, bool a_unlocked, bool a_teachAsked, bool a_unlockAsked)
+	{
+		if (!a_known) {
+			return a_teachAsked ? WordStep::kWait : WordStep::kTeach;
+		}
+		if (!a_unlocked) {
+			return a_unlockAsked ? WordStep::kWait : WordStep::kUnlock;
+		}
+		return WordStep::kDone;
+	}
+
+	// Whether an owed next quest is started here: one a session shares, that never ran here (runs, ended, or stopped part
+	// way: Here::Ran), that no run of the host's is about to start (Here::hold), and whose own start-up stage would not
+	// move our player (Here::rule).
+	[[nodiscard]] inline bool StartsOwed(const Here& a_here)
+	{
+		return a_here.exists && a_here.cls == Class::kShared && !a_here.Ran() && !a_here.hold && !a_here.rule;
 	}
 
 	// The most wants put aside for quests not started here (kParked); past it a new one is dropped (counted).

@@ -37,7 +37,7 @@
 #      nothing shared (a RIG verdict otherwise: the menu did not take the pad), its emptiedSent= goes up, the VM's
 #      emptied= goes up, and the VM's copy holds none of the items the host took (the ones only the VM's roll had more
 #      of come out too).
-#   8. Bodies: both are put in LOOT_BODY_CELL (coc). A creature (not essential, not runtime) near both and alive in both:
+#   8. Bodies: both are put in LOOT_BODY_CELLS in turn (coc) until one has it. A creature (not essential, not runtime) near both and alive in both:
 #      the VM puts 3 gold into it, alive, and the host's copy holds none more (a living actor's inventory is its own).
 #      The VM kills its copy (console `kill`, set-up: each game's own fight is not this step's), puts 4 gold into the
 #      body. While actors' deaths are each game's own, the host's copy, alive, waits for its death (waiting= at least 1,
@@ -65,7 +65,9 @@
 LOOT_CELL=${LOOT_CELL:-RiverwoodSleepingGiantInn}  # containers (chests, barrels, sacks) near the coc marker
 LOOT_FREE_CELL=${LOOT_FREE_CELL:-QASmoke}          # where an unowned container is looked for when LOOT_CELL has none (the game's test cell: nothing hostile)
 LOOT_FREE_SKIP=${LOOT_FREE_SKIP-04026B6F 04026B72} # ... but not these: its chests of over 650 items
-LOOT_BODY_CELL=${LOOT_BODY_CELL:-Riverwood}        # chickens and dogs, killed by console in both games
+LOOT_BODY_CELLS=${LOOT_BODY_CELLS:-"Riverwood LoreiusFarmExterior MixwaterMillExterior SnowShodFarmExterior01"}  # tried in
+                                                   # turn for a chicken, a cow or a dog (Riverwood's may be dead by now: the
+                                                   # steps before use them), killed by console in both games
 LOOT_NEAR=${LOOT_NEAR:-1800}                       # u: how far from each player the containers are looked for
 LOOT_BODY_NEAR=${LOOT_BODY_NEAR:-4000}             # u: ... and the creatures
 LOOT_GOLD=${LOOT_GOLD:-20}                         # gold the VM's player is given and puts in
@@ -304,6 +306,22 @@ loot_takeall() {
 }
 _loot_ge() { local n; n=$(field "$2" "$(dc "$1" loot)"); is_num "$n" && [ "$n" -ge "$3" ]; }
 
+# loot_creature: both players in the first of LOOT_BODY_CELLS with a creature alive near both, a base game's own one.
+# LOOT_CREATURE: it; LOOT_NONE: what each cell passed over had.
+LOOT_CREATURE=""; LOOT_NONE=""
+loot_creature() {
+	local cell list vlist
+	LOOT_CREATURE=""; LOOT_NONE=""
+	for cell in $LOOT_BODY_CELLS; do
+		doors_coc "$cell" || { LOOT_NONE="$LOOT_NONE $cell: not reached;"; warn "both: a creature alive near both in $cell" "both not put there: skipped for the next cell"; continue; }
+		sleep 3
+		list=$(dc host "loot near $LOOT_BODY_NEAR"); vlist=$(dc vm "loot near $LOOT_BODY_NEAR")
+		LOOT_CREATURE=$(loot_pick "$list" "$vlist" npc) && return 0
+		LOOT_NONE="$LOOT_NONE $cell: $(loot_kinds "$list" | cut -c1-120);"
+		warn "both: a creature alive near both in $cell" "host: $(loot_kinds "$list" | cut -c1-120); vm: $(loot_kinds "$vlist" | cut -c1-120): skipped for the next cell"
+	done
+	return 1
+}
 # loot_body <id>: a creature alive in both: a put into it alive is the VM's own; once dead in the VM's game a put waits
 # in the host's until it dies there too; a take from the body is the VM's too
 loot_body() {
@@ -510,14 +528,9 @@ step_loot() {
 
 	section "loot: a body's inventory is shared once dead in both games; a living actor's never"
 	if loot_left_out body "a body's inventory"; then :
-	elif doors_coc "$LOOT_BODY_CELL"; then
-		sleep 3
-		list=$(dc host "loot near $LOOT_BODY_NEAR"); vlist=$(dc vm "loot near $LOOT_BODY_NEAR")
-		if creature=$(loot_pick "$list" "$vlist" npc); then
-			loot_body "$creature"
-		else
-			rig_setup state "both: a creature alive near both players" "none within $LOOT_BODY_NEAR u of both in $LOOT_BODY_CELL: $(loot_kinds "$list" | cut -c1-200)"
-		fi
+	else
+		if loot_creature; then loot_body "$LOOT_CREATURE"
+		else rig_setup state "both: a creature alive near both players" "none within $LOOT_BODY_NEAR u of both:$LOOT_NONE"; fi
 
 		section "loot: the body of an NPC the host's game made as it ran is searched in the VM's, and shared"
 		loot_spawn
@@ -561,6 +574,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "pick: none when the VM's is not loaded" "$(loot_pick "$NEAR" "near=1 | ${C1/loaded=1/loaded=0}" container || echo none)" none
 	t "pick: a creature alive, not essential (never a person)" "$(loot_pick "$NEAR" "$NEAR" npc)" 0001B003
 	t "pick: not one dead in the VM's game" "$(loot_pick "$NEAR" "near=1 | $B3" npc || echo none)" none
+	lc() { ( doors_coc() { echo "$1" > "$d/cell"; }; dc() { if [ "$(cat "$d/cell")" = "$LIVE" ]; then echo "$NEAR"; else echo "near=1 | $B3"; fi; }; warn() { echo "W ${1##* }"; }; LOOT_BODY_CELLS="A B C"; loot_creature; echo "$? $LOOT_CREATURE $(cat "$d/cell")" ) }
+	LIVE=B; t "creature: all dead in the first cell: the next one's" "$(lc | tr '\n' ' ')" "W A 0 0001B003 B "
+	LIVE=none; t "creature: alive in none" "$(lc | tr '\n' ' ')" "W A W B W C 1  C "
 	t "kinds" "$(loot_kinds "near=2 | $C1 | $N3")" "container:0001A6B0:owned=0 npc:0001B003:owned= "
 
 	INV='ref=0001A6B0 items=3 | 0000000F:25:misc:shared 0001397E:1:weapon:shared 000ED617:0:book:book 0001B3AE:2:book:book'

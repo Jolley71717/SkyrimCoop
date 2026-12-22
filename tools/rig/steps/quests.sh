@@ -291,6 +291,46 @@ quests_end_leg() {
 _quests_failed() { [ "$(field completed "$(dc "$1" "quest $2")") $(field failed "$(dc "$1" "quest $2")")" = "1 1" ]; }
 _quests_completed() { [ "$(field completed "$(dc "$1" "quest $2")")" = 1 ]; }
 
+# quests_late_save <quest> <failing stage>: the VM saves with the quest started and not failed, for quests_fail_late.
+# QUESTS_LATE: "quest stage", empty when the save was not made
+QUESTS_LATE=""
+quests_late_save() {
+	QUESTS_LATE=""
+	save_ready vm "vm: its engine lets it save with $1 not failed yet (cansave)" || return 1
+	quests_run "vm: saves with $1 not failed yet" vm "console save $SAVE_NAME" ran || return 1
+	sleep 8
+	[ "$(dc vm ping)" = pong ] || { fail "vm: the game lives through its save" "its dev channel went silent"; return 1; }
+	QUESTS_LATE="$1 $2"
+}
+
+# quests_fail_late: a player who joins after the quest failed. The VM leaves, loads its save from before the host failed the
+# quest (there it still runs) and joins again: the quest is failed there by the session's word of what is past (failed and
+# completed, as the engine marks one), and the session's word stays failed. The host is only the other side: it never loads.
+quests_fail_late() {
+	local quest stage r before pat own=0
+	[ -n "$QUESTS_LATE" ] || { rig_setup state "vm: a save from before the host failed a quest" "none was made (the leg before says why)"; return; }
+	read -r quest stage <<<"$QUESTS_LATE"
+	_quests_failed host "$quest" || { rig_setup state "host: has failed $quest" "$(quests_line host "$quest" | cut -c1-160)"; return; }
+	r=$(dc vm 'session leave'); [[ $r == left* ]] || { fail "vm: leaves" "$r"; return; }
+	gone_from host || fail "host: the VM's stand-in goes when it leaves" "$(dc host standins | cut -c1-160)"
+	quests_run "vm: loads its save from before $quest failed, out of the session" vm "console load $SAVE_NAME" ran || return
+	sleep 5
+	wait_until 90 in_world vm || { fail "vm: back in the world after its load" "$(dc vm where | cut -c1-160)"; return; }
+	r=$(dc vm "quest $quest"); r="$(field completed "$r") $(field failed "$r")"
+	pat="Quests: (made $quest stage $stage|failed $quest) here"; before=$(quests_before vm "$pat")
+	if [ "$r" = "0 0" ]; then own=1; pass "vm: $quest still runs in its own save, before it joins" "$(quests_line vm "$quest" | cut -c1-120)"
+	else rig_setup state "vm: $quest still runs in its own save, before it joins" "completed, failed: $r"; fi
+	if ! { r=$(vm_join) && wait_until 90 joined_both; }; then fail "vm: joins again" "$r"; return; fi
+	pass "vm: joins again" "$(dc vm 'session status' | cut -c1-80)"
+	[ "$own" = 1 ] || return   # failed in its save already: a pass would prove nothing
+	if wait_until $((QUESTS_SETTLE + QUESTS_WAIT)) _quests_failed vm "$quest"; then
+		pass "vm: $quest, failed before it joined, is failed here once it has joined" "$(quests_line vm "$quest" | cut -c1-120)"
+		quests_by_session vm "$quest failed, after joining" "$before" "$pat"
+	else fail "vm: $quest, failed before it joined, is failed here once it has joined" "vm reads: $(quests_line vm "$quest" | cut -c1-240)"; fi
+	sleep "$QUESTS_SETTLE"
+	expect_eq "both: the session still has $quest failed, not completed" "$(field sessionEnd "$(dc host "quest $quest")") $(field sessionEnd "$(dc vm "quest $quest")")" "failed failed"
+}
+
 # quests_fail_leg <doer>: a shared quest of QUESTS_FAIL neither game has started is started by the doer, then failed there by
 # its own failing stage (Skyrim.esm: a log entry marked Fail Quest; the console sets the stage, as a script does), and is
 # failed in the other game: marked failed and completed, as the engine marks one, by the session's word, once
@@ -306,6 +346,7 @@ quests_fail_leg() {
 		wait_until "$QUESTS_WAIT" quests_has "$doer" "$quest" "$first" || { say "quests: $quest: the $doer's setstage $first did not take there: the next"; tried="$tried $quest"; continue; }
 		quests_expect "$watcher: $quest's stage $first the $doer set is done here too" "$watcher" "$quest" "$first"
 		_quests_failed "$watcher" "$quest" && { rig_fault input "$watcher: has not failed $quest before the $doer does" "$(quests_line "$watcher" "$quest" | cut -c1-120)"; return 1; }
+		[ "$doer" = host ] && quests_late_save "$quest" "$stage"
 		pat="Quests: (made $quest stage $stage|failed $quest) here"; before=$(quests_before "$watcher" "$pat")
 		quests_run "$doer: fails $quest (console setstage $stage: the input)" "$doer" "console setstage $quest $stage" ran || return 1
 		if ! wait_until "$QUESTS_WAIT" _quests_failed "$doer" "$quest"; then
@@ -411,7 +452,7 @@ quests_snapshot() {
 
 step_quests() {
 	local w quest
-	QUESTS_SKIP=""; for w in $QUESTS_FAIL; do QUESTS_SKIP="$QUESTS_SKIP ${w%%:*}"; done   # kept for quests_fail_leg
+	QUESTS_LATE=""; QUESTS_SKIP=""; for w in $QUESTS_FAIL; do QUESTS_SKIP="$QUESTS_SKIP ${w%%:*}"; done   # kept for quests_fail_leg
 	section "quests: both games' quest sync, and which quests are each player's own"
 	for w in host vm; do quests_status $w || return; done
 	for w in host vm; do expect_eq "$w: MQ101 (the Helgen opening) is each player's own" "$(field class "$(dc $w 'quest MQ101')")" own; done
@@ -436,6 +477,8 @@ step_quests() {
 		section "quests: a quest that fails, both ways"
 		quests_fail_leg vm
 		quests_fail_leg host
+		section "quests: a quest that failed before a player joined is failed for them too"
+		quests_fail_late
 	fi
 
 	section "quests: no stage moved a player, none stuck, nothing made that did not take"
@@ -525,6 +568,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fsync() {
 		local q s
 		[ "$SHARE" = 1 ] || return 0
+		for q in MGRAppJzargo01 MGRAppOnmund01; do
+			[ "$(fget host $q failed 0)" = 1 ] && [ "$(fget vm $q failed 0)" = 0 ] && [ "${LATE:-1}" = 1 ] || continue
+			fput vm $q completed 1; fput vm $q failed 1; fmade vm "Quests: failed $q here (the session's word; its stages did not fail it here; the session's past, no notice)"
+		done
 		for q in DA03 DB05 DC07; do
 			for s in $(fget host "$q" done - | tr ',' ' '); do
 				[ "$s" = - ] && continue
@@ -552,10 +599,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"console setobjectivedisplayed "*) read -r _ _ q i _ <<<"$c"; fdo "$w" "$q" show "$i"; echo ran ;;
 			"console setobjectivecompleted "*) read -r _ _ q i _ <<<"$c"; fdo "$w" "$q" complete "$i"; echo ran ;;
 			"console completequest "*) read -r _ _ q <<<"$c"; fdo "$w" "$q" end; echo ran ;;
-			"console save "*) for q in DA03 DB05 DC07; do cp -f "$FK/vm.$q.done" "$FK/vm.$q.saved" 2>/dev/null; cp -f "$FK/vm.$q.current" "$FK/vm.$q.savedcur" 2>/dev/null; done; echo ran ;;
+			"console save "*) for q in MGRAppJzargo01 MGRAppOnmund01; do echo "$(fget vm $q completed 0) $(fget vm $q failed 0)" > "$FK/vm.$q.savedend"; done; for q in DA03 DB05 DC07; do cp -f "$FK/vm.$q.done" "$FK/vm.$q.saved" 2>/dev/null; cp -f "$FK/vm.$q.current" "$FK/vm.$q.savedcur" 2>/dev/null; done; echo ran ;;
 			"console load "*)
+				for q in MGRAppJzargo01 MGRAppOnmund01; do [ -f "$FK/vm.$q.savedend" ] || continue; read -r s i < "$FK/vm.$q.savedend"; fput vm $q completed "$s"; fput vm $q failed "$i"; done
 				for q in DA03 DB05 DC07; do [ -f "$FK/vm.$q.saved" ] && cp -f "$FK/vm.$q.saved" "$FK/vm.$q.done" && cp -f "$FK/vm.$q.savedcur" "$FK/vm.$q.current"; done
-				echo $(($(cat "$FK/vm.asks") + 1)) > "$FK/vm.asks"; fsync; echo ran ;;
+				echo $(($(cat "$FK/vm.asks") + 1)) > "$FK/vm.asks"; away || fsync; echo ran ;;
 			"session leave") echo 1 > "$FK/away"; echo left ;;
 			"steam stophost") echo stopped ;;
 			quests) echo "installed=1 host=$([ "$w" = host ] && echo 1 || echo 0) quests=812 doneBit=trusted made=$(cat "$FK/$w.made") asks=$(cat "$FK/$w.asks") snapshots=$(cat "$FK/$w.snap")/40 moved=0 lastMoved=none stuck=0 lastStuck=none unmade=0 lastUnmade=none offmain=0 norun=0" ;;
@@ -604,6 +652,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake 0; t "fail: not failed in the other: fails" "$(fl fa2 | head -1 | grep -o 'FAIL=[1-9]')" "FAIL=2"
 	fake 1; FAILS=0; t "fail: only completed in the other: fails" "$(fl fa3 | head -1)" "FAIL=1 PASS=2 "; FAILS=1
 	fake 1; SAYS=completed; t "fail: the session's word turned to completed: fails" "$(fl fa4 | head -1)" "FAIL=1 PASS=3 "; SAYS=failed
+	late() { QUESTS_SETTLE=0; quests_fail_leg host > /dev/null 2>&1; echo LATE; quests_fail_late; }
+	fake 1; o=$(run la1 late)
+	t "late: failed before the VM joined, failed there once it has, by the session's word" "$(count "$o" '^PASS vm: MGRAppJzargo01 still runs in its own save'),$(count "$o" '^PASS vm: MGRAppJzargo01, failed before it joined'),$(count "$o" '^PASS vm: MGRAppJzargo01 failed, after joining was made here'),$(count "$o" '^PASS both: the session still has'),$(count "$o" '^(FAIL|RIG|RIGFAULT) ')" 1,1,1,1,0
+	fake 1; LATE=0; o=$(run la2 late); LATE=1
+	t "late: a session that never tells the joiner fails" "$(count "$o" '^FAIL vm: MGRAppJzargo01, failed before it joined')" 1
+	fake 1; SAYS=completed; o=$(run la3 late); SAYS=failed
+	t "late: the session's word turned to completed fails" "$(count "$o" '^FAIL both: the session still has')" 1
+	fake 1; o=$(run la4 eval 'save_ready() { return 1; }; late')
+	t "late: no save from before is the rig's, nothing passed" "$(sed 1,/^LATE/d <<<"$o" | grep -c '^PASS'),$(count "$o" '^RIGFAULT vm: a save from before')" 0,1
 	fake 1 MGRAppJzargo01; NOTAKE=""; fadd vm MGRAppJzargo01 5; t "fail: one a game has started is passed over for the next" "$(run fa5 quests_fail_leg vm | grep -c '^PASS .*MGRAppOnmund01 .* is failed here too')" 1
 	fake 1; fadd vm MGRAppJzargo01 5; fadd host MGRAppOnmund01 5; t "fail: none left is the rig's" "$(fl fa6 | grep -c 'PASS')" 0
 
@@ -645,7 +702,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the whole step: all passes with the mod at work, and fails with each part of it missing
 	fake 1; o=$(run 20 step_quests)
 	t "step: all well, no FAIL, RIG or WARN" "$(count "$o" '^(FAIL|RIG|RIGFAULT|WARN) ')" 0
-	t "step: ... every made check passed (stages, objectives, ends, fails, load, rejoin, snapshot)" "$(count "$o" '^PASS .*was made here by the session.s word')" 16
+	t "step: ... every made check passed (stages, objectives, ends, fails, load, rejoin, snapshot, a failure before a join)" "$(count "$o" '^PASS .*was made here by the session.s word')" 17
 	fake 2; o=$(run 21 step_quests)
 	t "step: the other game's own scripts doing the same never pass the made checks" "$(count "$o" '^PASS .*was made here by the session.s word')" 0
 	fake 0; o=$(run 22 step_quests)
