@@ -340,18 +340,41 @@ namespace TalkRules
 		return a_type >= 0 && a_type < 2;
 	}
 
-	// Whether the topic read from the menu (MenuTopicManager::lastSelectedDialogue, a_at; its text a_text) is a new pick
-	// of our player's, to be sent as its line: a dialogue other than the one before (a_before), its text changed, or the
-	// same topic picked again (a_again: the NPC began the answer to it once more). The dialogue there is the manager's
-	// own copy of the row picked, made when the pick is played out (+5EFE90): the copy before is freed just ahead of the
-	// new one being made, so the new copy may sit at the old one's address; its text, or a_again, tells them apart then.
-	// A blank text is no line (a greeting's topic has none).
-	[[nodiscard]] inline bool NewPick(const void* a_at, const void* a_before, std::string_view a_text,
-		const std::optional<std::string>& a_textBefore, bool a_again)
+	// Our player's picks: the menu's rows it clicked, each said once with the row's own words. Never the topic the menu holds
+	// as the one being answered (MenuTopicManager::lastSelectedDialogue): the engine puts topics there that nobody picked, a
+	// talk's opening one (+5EF4C0; a forced greeting's may be a topic the player can pick) and the next one after an info that
+	// goes on by itself (its invisible continue bit: +5EFE90), whose text is a label of the game's data.
+	class Clicks
 	{
-		const bool changed = a_at != a_before || (a_textBefore && a_text != *a_textBefore) || a_again;
-		return changed && !SubtitleTime::Blank(a_text);
-	}
+	public:
+		static constexpr std::size_t MAX = 8;
+
+		void Click(std::string_view a_text)
+		{
+			if (!SubtitleTime::Blank(a_text) && clicked.size() < MAX) {
+				clicked.emplace_back(a_text);
+			}
+		}
+
+		// The clicks to say now, in order. a_open: the menu is open (still held then while the talk is not ours yet);
+		// a_talking: the talk is ours, or was until this tick (a row whose click ends the talk may shut the menu before the
+		// next tick). A click left when the talk is over is dropped, never said in the next one.
+		std::vector<std::string> Take(bool a_open, bool a_talking)
+		{
+			if (a_talking) {
+				return std::exchange(clicked, {});
+			}
+			if (!a_open) {
+				clicked.clear();
+			}
+			return {};
+		}
+
+		void Clear() { clicked.clear(); }
+
+	private:
+		std::vector<std::string> clicked;
+	};
 
 	// ---- the talker's side: the talk as the session hears of it ------------------------------------------------------
 

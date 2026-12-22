@@ -6,6 +6,7 @@
 #include "FormIds.h"
 #include "Text.h"
 #include "TokenBucket.h"
+#include "game/EntryHook.h"
 #include "game/GameThread.h"
 #include "game/LineSounds.h"
 #include "game/LocalPlayer.h"
@@ -36,7 +37,6 @@ namespace Conversations
 		constexpr auto          CUT_LOG_EVERY = 30s;
 		constexpr auto          CHECK_LISTED = 200ms;   // a subtitle we added is looked for again this much later
 		constexpr std::uint64_t MAX_SUBTITLE_DROPS = 3;  // the engine dropped this many of ours: notices for the session
-		constexpr auto          PICK_AGAIN = 1s;         // the same topic picked again, at the earliest
 		constexpr std::size_t   MAX_QUEUED = 256;
 		constexpr float         PICK_RANGE = 1500.0f;    // `talk pick`: NPCs this near our player
 		constexpr auto          BEGUN_FOR_END = 60s;     // a line's info, when its response is not found: the one begun this lately
@@ -69,6 +69,33 @@ namespace Conversations
 		{
 			std::lock_guard lock{ queueLock };
 			return std::exchange(queue, {});
+		}
+
+		// A row of the Dialogue Menu clicked by our player: the engine's own handler of the menu's TopicClicked (AE +92AB70,
+		// ID 51509; SE +8761F0, ID 50615) makes it the selected row (AE +5EE6D0, ID 35269; SE +56E5F0, ID 34444) and plays it
+		// out, all under the manager's lock. Nothing else calls that select: the topics the engine goes on to by itself, or
+		// opens a talk with, are played out without it (its callers, read in both versions). So its call is the click.
+		using SelectRowFn = bool (*)(RE::MenuTopicManager*, std::int32_t);
+		SelectRowFn                originalSelectRow = nullptr;
+		std::vector<std::string>   clickedRows;  // under queueLock: the words of the rows clicked, until the tick takes them
+
+		bool SelectRow(RE::MenuTopicManager* a_topics, std::int32_t a_row)
+		{
+			const bool selected = originalSelectRow(a_topics, a_row);
+			if (selected && a_topics && a_topics->selectedResponseNode && a_topics->selectedResponseNode->item) {
+				const auto text = a_topics->selectedResponseNode->item->topicText.c_str();
+				std::lock_guard lock{ queueLock };
+				if (clickedRows.size() < TalkRules::Clicks::MAX) {
+					clickedRows.emplace_back(text ? text : "");
+				}
+			}
+			return selected;
+		}
+
+		std::vector<std::string> TakeClicks()
+		{
+			std::lock_guard lock{ queueLock };
+			return std::exchange(clickedRows, {});
 		}
 
 		class Sink : public RE::BSTEventSink<RE::TESTopicInfoEvent>
@@ -235,12 +262,9 @@ namespace Conversations
 		bool                       speakerless = false;  // this menu was counted in menuNoSpeaker
 		TalkRules::Speakerless     noSpeakerMenu;        // a menu with no speaker: shut, its NPC still claimed a while
 		bool                       startedByPlayer = false;
-		const void*                pickedDialogue = nullptr;  // the topic last picked (or there when the menu opened): compared only
-		std::optional<std::string> pickedText;                // its text (none: not read when the menu opened)
 		Topic                      picked;                    // its copy, read while the menu was open (the linger's goodbye uses it)
+		TalkRules::Clicks          clicks;                    // which of the menu's topics our player picked
 		const void*                unlistedAt = nullptr;      // the last picked topic not read (counted once)
-		Clock::time_point          pickedAt{};
-		bool                       pickAgain = false;
 		std::uint32_t              lastSaid = 0;    // the NPC's last line sent: its text's hash, for the rig
 		constexpr std::uint64_t    TALK_TOLD = 200;  // talk lines said and heard logged at info (Heard)
 		std::uint64_t              talkTold = 0;
@@ -770,16 +794,14 @@ namespace Conversations
 				// A talk begins: our player's (a greeting of the NPC's is not; Answered leaves that one running), and the
 				// topic there when the menu opened is no line of this talk (its pointer compared only; its text when read).
 				startedByPlayer = !topics->isGreetingPlayer;
-				pickedDialogue = read ? read->at : topics->lastSelectedDialogue;
-				pickedText = read && read->copied ? std::optional{ read->text } : std::nullopt;
 				picked = {};
-				pickAgain = false;
 			}
 			wasOpen = open;
 			if (read && read->copied) {
 				picked = *read;  // kept for the linger: the goodbye's recording is found in the copy
 			}
 
+			const bool wereTalking = claimer.Talking();
 			for (const auto& say : claimer.Frame(partnerId != 0 ? partnerId : speakerlessClaim, a_now)) {
 				a_send(Protocol::Encode(Protocol::Talk{ say.ref, say.on }));
 				++counts.talks;
@@ -790,10 +812,6 @@ namespace Conversations
 					begins.Note(event.speaker, event.info, a_now);
 					if (event.speaker != 0 && event.speaker == watched) {
 						watch.Begin(a_now);
-					}
-					// The NPC begins its answer to the topic picked: picked again, when that topic's text is unchanged.
-					if (open && picked.copied && picked.info != 0 && picked.info == event.info && event.speaker == partnerId && a_now - pickedAt >= PICK_AGAIN) {
-						pickAgain = true;
 					}
 				} else if (openLine.seq != 0 && event.speaker == openLine.speaker) {
 					// The end of the line we sent last, when it is that line's info: an earlier info's end fired late (a
@@ -807,14 +825,11 @@ namespace Conversations
 			}
 
 			// Our player's own line first: it is said before the NPC answers it.
-			if (open && read && read->copied && claimer.Talking()) {
-				if (TalkRules::NewPick(read->at, pickedDialogue, read->text, pickedText, pickAgain)) {
-					SayPlayerLine(read->text, a_send);
-					pickedAt = a_now;
-				}
-				pickedDialogue = read->at;
-				pickedText = read->text;
-				pickAgain = false;
+			for (const auto& row : TakeClicks()) {
+				clicks.Click(row);
+			}
+			for (const auto& row : clicks.Take(open, claimer.Talking() || (!open && wereTalking))) {
+				SayPlayerLine(row, a_send);
 			}
 
 			// The NPC's lines: the one we talk with, or the one whose goodbye is still said.
@@ -1471,6 +1486,10 @@ namespace Conversations
 		}
 		events->AddEventSink<RE::TESTopicInfoEvent>(&sink);
 		events->AddEventSink<RE::TESActivateEvent>(&activateSink);
+		constexpr std::array<std::uint8_t, 6> SELECT_ROW_START{ 0x40, 0x57, 0x48, 0x83, 0xEC, 0x40 };  // the same in both versions
+		EntryHook::Hook<SelectRowFn>(REL::RelocationID(34444, 35269).address(),  // +5EE6D0; SE +56E5F0
+			SELECT_ROW_START, &SelectRow, originalSelectRow, "Talk", "Dialogue Menu's row select",
+			"the topics our player picks are not shown to friends");
 		installed = true;
 		logs::info("Talk: watching the dialogue's topic events; conversations are read each tick");
 		return true;
