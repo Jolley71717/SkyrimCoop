@@ -1,0 +1,96 @@
+# Quests a mod adds are shared by what they do, and a friend's stage in one leaves our player alone when the friend is
+# elsewhere. With the test plugin (tools/testmod/README.md) in the game: its story has no journal tab. The friend, in another
+# place, sets the stages that move the player, take their controls and take their gold: all are made here, their scripts run
+# to the end, and our player stays, can move and keeps the gold. Then our own player sets the same stages, and they do all
+# of it. About two and a half minutes.
+#   tools\fastlane\fastlane.ps1 modquests
+# Load a save before it, with SCTest.esp active, and load it again afterwards: do not save.
+title a mod's quests are shared by what they do, and a far friend's stage in one takes nothing of ours
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+set STORY 'quest SCTestStory' 'id=([0-9A-F]{8})'
+set ERRAND 'quest SCTestErrand' 'id=([0-9A-F]{8})'
+set AGAIN 'quest SCTestAgain' 'id=([0-9A-F]{8})'
+dev quest SCTestStory
+expect reply 'quest=SCTestStory .*class=shared enabled=0 ' -- no journal tab, an objective, a journal entry, once
+dev quest SCTestErrand
+expect reply 'quest=SCTestErrand .*type=6 class=shared ' -- the misc tab, an objective
+dev quest SCTestJob
+expect reply 'quest=SCTestJob .*type=6 class=radiant ' -- a job each game picks
+dev quest SCTestTracker
+expect reply 'quest=SCTestTracker .*class=untyped enabled=1 ' -- it runs from the start and keeps track of something
+dev quest SCTestAgain
+expect reply 'quest=SCTestAgain .*class=shared enabled=0 '
+dev console startquest SCTestAgain -- set-up
+dev console startquest SCTestStory -- set-up
+dev console startquest SCTestErrand -- set-up
+wait 3
+dev console setstage SCTestAgain 10 -- set-up
+dev console setstage SCTestStory 10 -- set-up
+dev console setstage SCTestErrand 10 -- set-up
+wait 2
+dev quest SCTestAgain
+expect reply 'quest=SCTestAgain .*class=shared enabled=1 ' -- the same while it runs (engine state)
+dev console player.additem F 500 -- set-up: gold
+wait 1
+
+step far
+need game
+set GOLD 'drops count F' 'count=([0-9]+)'
+set INN 'where' 'cell=([0-9A-F]{8})' -- where our player is: Riverwood's inn
+bot far --cell 000AD5A1 --worldspace 0 --x 0 --y 0 --z 0 --quest-stage $STORY:20:3 --quest-stage $STORY:30:10 --quest-stage $STORY:40:18 --quest-stage $ERRAND:100:22 --quest-stage $AGAIN:20:24 --seconds 60 -- a friend in another place
+wait until bot:far 'do queststage $AGAIN 20' 40
+wait until game 'Quests: made SCTestStory stage 20 here' 20
+wait until game 'Quests: made SCTestStory stage 30 here' 20
+wait until game 'Quests: made SCTestStory stage 40 here' 20
+wait until game 'Quests: made SCTestErrand stage 100 here' 20
+wait until game 'Quests: made SCTestAgain stage 20 here' 20
+wait 3
+dev quest SCTestStory
+expect reply ' done=10,20,21,30,31,40,41 ' -- each script ran to its end: 21, 31 and 41 are its own (engine state)
+dev where
+expect reply 'cell=$INN' -- our player was not moved
+dev downed
+expect reply 'movement=1 ' -- and can move (engine state)
+dev cansave
+expect reply 'can=1 ' -- and save
+dev drops count F
+expect reply 'count=$GOLD' -- every coin is still ours (engine inventory)
+dev quest SCTestErrand
+expect reply 'completed=1 ' -- the errand is done here too
+expect exit bot:far 0
+
+step own
+need game
+dev console resetquest SCTestStory -- set-up: the story anew, in our own player's hands
+wait 2
+dev console startquest SCTestStory -- set-up
+wait 2
+dev console setstage SCTestStory 40
+wait 3
+dev drops count F
+expect reply 'count=(?!$GOLD\b)' -- its script takes the gold (engine inventory)
+dev console setstage SCTestStory 30
+wait 3
+dev downed
+expect reply 'movement=0 ' -- and the controls (engine state)
+dev cansave
+expect reply 'can=0 '
+dev console setstage SCTestStory 35
+wait 3
+dev downed
+expect reply 'movement=1 '
+dev console setstage SCTestStory 20
+wait 8
+expect engine 14 3d == 1 60
+dev where
+expect reply 'cell=(?!$INN)' -- and moves our player out of the inn
+dev console setstage SCTestStory 60
+wait 5
+dev quest SCTestCalled
+expect reply 'quest=SCTestCalled .*class=shared enabled=1 .* current=10 ' -- and starts the other
