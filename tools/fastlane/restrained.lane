@@ -1,0 +1,52 @@
+# A script that restrains an NPC while it dies here for the session's death would stand it up again: the engine sets the life
+# state, whatever it was. It stays dead, its quest hears of it, and nobody else's body rises. The pit of the
+# Creation "A Dying Wish" (ccKRTSSE001) entered by its way out, its five fighters killed by a friend: its quest restrains the
+# champion and the two cats as they load. About a minute.
+#   tools\fastlane\fastlane.ps1 restrained
+# Load a save before it in which the quest never ran (a new character will do), and load it again afterwards: do not save.
+# It begins behind the outer door (coc), which a friend who did the quest has unlocked for everyone, and goes in by the inner.
+title an NPC dead in the session that a script restrains as it dies here stays dead
+
+step dead
+need game
+set P 'quest ccKRTSSE001_QuestPower' 'id=([0-9A-F]{5})'
+dev quest ccKRTSSE001_QuestPower
+expect reply 'enabled=0 .*current=0 ' -- it never ran here
+bot killer --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '1:claim ${P}852;1:claim ${P}85C;1:claim ${P}853;1:claim ${P}82B;1:claim ${P}83F;3:died ${P}852;3:died ${P}85C;3:died ${P}853;3:died ${P}82B;3:died ${P}83F' --seconds 100 -- a friend in another place, who killed all five
+wait until bot:killer 'do died ${P}83F' 20
+wait 2
+dev npcs
+expect reply ' dead=5 ' -- the session has them dead
+
+step enter
+need game
+dev console coc ccKRTSSE001QPInterior03 -- set-up: the room behind the way out
+wait 6
+dev where
+expect reply 'cell=01002FD4 ' -- our player is in it
+expect engine 14 3d == 1 60
+dev use ${P}94D
+wait until game 'NPCs: ${P}83F is dead in the session .*killed' 30
+dev ref ${P}892 -- the gate of the way out, before
+wait 12
+dev quest ccKRTSSE001_QuestPower
+expect reply ' enabled=1 .*current=[1-9]' -- it runs here
+expect reply ' done=[0-9,]*\b20\b' -- the stage that restrains them ran here (engine state)
+set CHAMP 'describe ${P}83F' 'id=([0-9A-F]{8})'
+set CAT1 'describe ${P}853' 'id=([0-9A-F]{8})'
+set CAT2 'describe ${P}82B' 'id=([0-9A-F]{8})'
+expect engine $CHAMP dead == 1 5 -- the champion lies dead here
+expect engine $CAT1 dead == 1 5 -- and both cats
+expect engine $CAT2 dead == 1 5
+dev quest ccKRTSSE001_QuestPower
+expect reply ' done=[0-9,]*\b40,50\b' -- the quest heard the cats die (engine state)
+expect reply ' done=[0-9,]*\b70\b' -- and the champion
+dev npcs
+expect reply ' dead=5 ' -- the session still has all five dead
+expect game none 'NPCs: ${P}[0-9A-F]+ is dead in the session and was raised here' -- nobody else's body rises for it
+expect game has 'NPCs: ${P}83F stays dead: a script asked for life state 6' -- the script did restrain a dying or dead champion: the checks above looked at the fault
+dev npcs
+expect reply ' keptDead=[1-9]' -- counted too
+dev use ${P}864
+wait 5
+dev ref ${P}892 -- the gate, after its lever

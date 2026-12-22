@@ -20,6 +20,10 @@
 //   circle RADIUS          walk a circle from where it stands (what the bot does at its start, about --x --y --z)
 //   stand                  stop where it is
 //   speed N                units a second (the game walks below 200 and runs above; RUN_SPEED is a run)
+//   race HEX               it is of that race from now on (a vampire's, a werewolf's), and says so as a game does: its
+//                          looks, and a plain face for that race (its preset's head parts, no tints, a body of A7867A)
+//   mirror                 with --mirror: looks from now on as the player it mirrors does now
+//   wear HEX... | none     its clothes from now on are those items (its looks said again)
 //   sneak on|off           sneaking          (PlayerState kSneaking)
 //   sprint on|off          sprinting         (kSprinting)
 //   draw on|off            weapon drawn      (kWeaponDrawn)
@@ -42,6 +46,7 @@
 //   endweather                        its held weather magic ended
 //   claim HEX [have|fight|follower]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
 //   release HEX            lets go of it, for another game to run (a hand-over)
+//   died HEX               that NPC, which the bot runs (claim it first), died in its game, by the bot's hand (NpcDeaths)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
@@ -115,6 +120,9 @@ namespace BotScript
 		kStand,
 		kSpeed,
 		kFace,
+		kRace,
+		kMirror,
+		kWear,
 		kSneak,
 		kSprint,
 		kDraw,
@@ -133,6 +141,7 @@ namespace BotScript
 		kEndWeather,
 		kClaim,
 		kRelease,
+		kDied,
 		kTalk,
 		kUntalk,
 		kUse,
@@ -182,7 +191,7 @@ namespace BotScript
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
+		std::uint32_t      ref = 0;     // mount, hit, claim, release, died, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
@@ -190,7 +199,7 @@ namespace BotScript
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind)
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
-		std::vector<Protocol::LentItem> lent;  // use
+		std::vector<Protocol::LentItem> lent;  // use; wear: what it puts on
 		std::string        said;        // say: the line
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
@@ -366,6 +375,27 @@ namespace BotScript
 			} else {
 				return bad("face DEGREES|off");
 			}
+		} else if (verb == "race") {
+			a.verb = Verb::kRace;
+			if (n != 1 || !Hex(a_words[1], a.ref) || a.ref == 0) {
+				return bad("race RACEHEX");
+			}
+		} else if (verb == "mirror") {
+			a.verb = Verb::kMirror;
+			if (n != 0) {
+				return bad("mirror, and nothing after it");
+			}
+		} else if (verb == "wear") {
+			a.verb = Verb::kWear;
+			bool read = n >= 1;
+			for (std::size_t i = 1; read && !(n == 1 && a_words[1] == "none") && i <= n; ++i) {
+				Protocol::LentItem item{ .count = 1 };
+				read = Hex(a_words[i], item.base);
+				a.lent.push_back(item);
+			}
+			if (!read) {
+				return bad("wear HEX... | none");
+			}
 		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
 			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : Verb::kDraw;
 			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
@@ -408,8 +438,8 @@ namespace BotScript
 			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && (!Replay::detail::Number(a_words[2], a.item) || a.item == 0))) {
 				return bad("mount HEX [PLAYER]");
 			}
-		} else if (verb == "release" || verb == "talk" || verb == "untalk" || verb == "failquest") {
-			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
+		} else if (verb == "release" || verb == "died" || verb == "talk" || verb == "untalk" || verb == "failquest") {
+			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "release" ? Verb::kRelease : verb == "died" ? Verb::kDied : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
 			}

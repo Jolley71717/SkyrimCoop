@@ -11,7 +11,7 @@ SkyrimCoop will be a co-op mod for The Elder Scrolls V: Skyrim Special Edition o
 
 ## Where it is today
 
-SkyrimCoop is an alpha: version 0.3.0 is released, and it still has bugs. It is an SKSE plugin for Skyrim Special Edition on Steam, made and tested on 1.7.104, for two players over Steam (up to 4 by default in the settings; more than two is untested). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there. What a release can and cannot do is in its release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases); [dist/INSTALL.md](dist/INSTALL.md) says how to install it.
+SkyrimCoop is an alpha: the newest version is 0.3.1, and it still has bugs. It is an SKSE plugin for Skyrim Special Edition on Steam, made and tested on 1.7.104, for two players over Steam (up to 4 by default in the settings; more than two is untested). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there. What a release can and cannot do is in its release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases); [dist/INSTALL.md](dist/INSTALL.md) says how to install it.
 
 [docs/ROADMAP.md](docs/ROADMAP.md) lists every feature: released, coming next and wanted, with the Skyrim versions that work.
 
@@ -36,6 +36,10 @@ Found a bug or have an idea? Use the [bug form](https://github.com/Jolley71717/S
 - [docs/PORTING.md](docs/PORTING.md): what comes over from F4Multiplayer and what has to be written again for Skyrim.
 - [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md): setting up a game to develop against.
 - [CONTRIBUTING.md](CONTRIBUTING.md): building, testing and sending a change.
+
+## Credits
+
+- **DwemerEngineer** wrote [GOG and 1.7 Memory Leak Fix](https://www.nexusmods.com/skyrimspecialedition/mods/169302) ([source](https://github.com/DwemerEngineer/GOG-Leak-Fix), GPL-3.0). SkyrimCoop's fix for the game's graphics memory leak is built on it ([docs/TEXTURE-LEAK.md](docs/TEXTURE-LEAK.md)).
 
 ## Supporters
 
