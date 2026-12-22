@@ -3,6 +3,7 @@
 #include "game/CharacterCalls.h"
 #include "game/KeepRules.h"
 #include "game/LootSync.h"
+#include "game/QuestSync.h"
 #include "game/VtableHook.h"
 
 #include <array>
@@ -446,33 +447,13 @@ namespace Keeps
 		using StageFn = RE::BSEventNotifyControl (*)(RE::BSTEventSink<RE::TESQuestStageEvent>*, const RE::TESQuestStageEvent*, RE::BSTEventSource<RE::TESQuestStageEvent>*);
 		StageFn originalStage = nullptr;
 
-		bool StartUp(const RE::TESQuest* a_quest, std::uint16_t a_stage)
-		{
-			const auto is = [&](const RE::TESQuestStage& a_s) { return a_s.data.index == a_stage && a_s.data.flags.any(RE::QUEST_STAGE_DATA::Flag::kStartUpStage); };
-			if (a_quest && a_quest->executedStages) {
-				for (const auto& stage : *a_quest->executedStages) {
-					if (is(stage)) {
-						return true;
-					}
-				}
-			}
-			if (a_quest && a_quest->waitingStages) {
-				for (const auto* stage : *a_quest->waitingStages) {
-					if (stage && is(*stage)) {
-						return true;
-					}
-				}
-			}
-			return false;
-		}
-
 		RE::BSEventNotifyControl StageHook(RE::BSTEventSink<RE::TESQuestStageEvent>* a_sink, const RE::TESQuestStageEvent* a_event,
 			RE::BSTEventSource<RE::TESQuestStageEvent>* a_source)
 		{
 			const auto before = setting;
 			setting = {};
 			if (a_event && a_event->formID != 0) {
-				const bool      startUp = StartUp(RE::TESForm::LookupByID<RE::TESQuest>(a_event->formID), a_event->stage);
+				const bool      startUp = QuestSync::StartUpStage(RE::TESForm::LookupByID<RE::TESQuest>(a_event->formID), a_event->stage);
 				std::lock_guard guard{ lock };
 				setting = { a_event->formID, marks.WhoseStage(a_event->formID, a_event->stage, startUp, Clock::now()) };
 				counts.stages += setting.whose != KeepRules::Whose::kOurs ? 1 : 0;

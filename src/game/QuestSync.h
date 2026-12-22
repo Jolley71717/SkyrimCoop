@@ -67,6 +67,8 @@ namespace QuestSync
 	[[nodiscard]] RewardRules::QuestHere QuestHere(std::uint32_t a_questId);
 	[[nodiscard]] bool SharesQuest(std::uint32_t a_questId);
 	[[nodiscard]] bool HearsOthers();
+	// Whether a stage is one the game sets when the quest starts, by its record.
+	[[nodiscard]] bool StartUpStage(const RE::TESQuest* a_quest, std::uint16_t a_stage);
 	// Whether this game is the session's host (its world is the session's).
 	[[nodiscard]] bool HostsWorld();
 

@@ -1743,6 +1743,11 @@ namespace QuestSync
 		return out;
 	}
 
+	bool StartUpStage(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+	{
+		return std::ranges::any_of(Stages(a_quest), [&](const StageRead& a_read) { return a_read.index == a_stage && a_read.startUp; });
+	}
+
 	bool SharesQuest(std::uint32_t a_questId)
 	{
 		const auto quest = QuestOf(a_questId);
