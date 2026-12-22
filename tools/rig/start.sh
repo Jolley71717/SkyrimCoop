@@ -70,6 +70,12 @@ fi
 # into_world <host|vm>: coc to the cell from the main menu, then up to 90 s for the player in the world with no modal box
 into_world() {
 	local who=$1 r w i
+	if [ "$ENCOUNTERS" = off ]; then  # by an inn first: the game's random encounters off before a road can start one (env.sh)
+		$who "console coc $ENCOUNTERS_INN" >/dev/null
+		for i in $(seq 1 60); do w=$($who where); [[ $w == cell=*" modal=0"* ]] && break; sleep 1; done
+		for r in $ENCOUNTER_SWITCHES; do $who "console set $r to 0" >/dev/null; done
+		say "$who: the game's random encounters switched off ($ENCOUNTER_SWITCHES)"
+	fi
 	r=$($who "console coc $cell"); [ "$r" = ran ] || { say "$who: coc $cell refused ('$r')"; return 1; }
 	for i in $(seq 1 90); do
 		w=$($who where)

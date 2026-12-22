@@ -198,7 +198,7 @@ smoke_restore() {
 	stall_check "as the run ends, after ${STEP_BEFORE:-the start}"   # steps/ready.sh: a game that stopped is dumped before anything closes it
 	mirror_apart_undo   # steps/mirror.sh: the faces the run set apart put back, in memory
 	forms_restore   # steps/forms.sh: the VM's load order put back if that step left it changed (it closes the VM's game then)
-	for w in host vm; do still $w; done
+	for w in host vm; do still $w; encounters_back $w; done   # a soak on these games (--keep) has them, as real play does
 	dc vm 'session leave' >/dev/null; dc host 'session leave' >/dev/null; dc host 'steam stophost' >/dev/null
 	stamp=$(date +%Y%m%d-%H%M%S)
 	# the VM's test save: moved aside into the project's folder on the VM, never deleted
@@ -348,7 +348,7 @@ if [ $mode = run ]; then
 			[ "$(dc $w ping)" = pong ] || { rig_broken game "state before $1: $w answers" "its dev channel gives no answer"; return 1; }
 			[[ $(dc $w walkto) == walking* ]] && { still $w; healed "state before $1" "$w: a walk left going was stopped"; }
 			dc $w 'pad off' >/dev/null
-			if in_world $w || wait_until 20 in_world $w; then clear_menus $w "$1" || return 1; continue; fi
+			if in_world $w || wait_until 20 in_world $w; then clear_menus $w "$1" || return 1; encounters_off $w "$1"; continue; fi
 			if [[ $(dc $w where) == "not in world"* ]]; then place $w "state before $1: $w in the world" || return 1
 			elif close_boxes $w "state before $1: $w in the world"; then continue
 			else rig_unhealed state "state before $1: $w in the world" "a box stays open: $(dc $w where | grep -o 'menus=.*')"; return 1; fi

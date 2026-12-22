@@ -4,6 +4,7 @@
 #   gather <label>                      both players together, each with its stand-in of the other
 #   own_person <runner> <other> <label> the runner's game runs a person the other shows, near the players
 #   leg [-p <runner> <other>] <function> <arguments>   a step's leg, begun ready: all three, then the function
+#   encounters_off <who> <before what>  the game's random encounters switched off, one that runs named; encounters_back
 #   held_by <who>                       what holds a player that does not move, for a walk's or a press's reason
 #   stalled <who> / stall_stop <where>  a game whose main thread stopped: said, dumped before anything closes it
 #   bash tools/rig/steps/ready.sh selftest    (CI runs it)
@@ -111,11 +112,61 @@ together_why() {
 }
 _together() { [ -z "$(together_why)" ]; }
 
+# The game's random encounters (a thief, a courier, a duel on the road) walk into a scripted step and count as its failure:
+# one killed our player, one held a talk open. Off for the steps by the game's own switches; ENCOUNTERS=on leaves them
+# (the soak, as in real play). A switch ends none that already runs, and a load brings the save's own back.
+# A self-test's fakes have no such game.
+[ "${VM_SSH:-}" != selftest-no-vm ] || ENCOUNTERS=on
+# encounters_fault <encounters reply>: why the scene is not the step's own, or nothing
+encounters_fault() {
+	local of run; of=$(field of "$1"); run=$(sed -n 's/.*running=\(.*\) of=.*/\1/p' <<<"$1")
+	if ! is_num "$of" || [ "$of" -eq 0 ]; then echo "the game does not say which encounters run: ${1:-no reply}"
+	elif [ "$run" != none ]; then echo "the game's random encounter $run runs"
+	elif [ "$(field switch "$1")" != 0 ] || [ "$(field eventSwitch "$1")" != 0 ]; then echo "the switches do not stay off: $1"; fi
+}
+# encounters_off <who> <before what>: off in that game, and none running. One that runs is a line of its own, once by name:
+# what the steps after it say may be its doing. Always 0. A build without the `encounters` command: set, and said once
+# that none is looked for.
+encounters_off() {
+	local who=$1 r we wi g why f; f="${A_OUT:-}/encounters"
+	[ "${ENCOUNTERS:-off}" = off ] && [ -d "${A_OUT:-}" ] || return 0
+	r=$(dc "$who" encounters)
+	if [ ! -e "$f-were-$who" ]; then  # to put back: the game's own values, 1 and 1 as it ships; a 0 is start.sh's, not its own
+		we=$(field switch "$r"); wi=$(field eventSwitch "$r"); is_num "$we" && [ "$we" != 0 ] || we=1; is_num "$wi" && [ "$wi" != 0 ] || wi=1
+		echo "$we $wi" > "$f-were-$who"
+	fi
+	[ -n "$(encounters_fault "$r")" ] || return 0
+	for g in $ENCOUNTER_SWITCHES; do dc "$who" "console set $g to 0" >/dev/null; done
+	if [[ $r == "error: unknown command"* ]]; then
+		[ -e "$f-said-$who" ] || { : > "$f-said-$who"; warn "$who: no random encounter of the game's runs" "not looked for: this build has no 'encounters' command (they are switched off all the same)"; }
+		return 0
+	fi
+	why=$(encounters_fault "$(dc "$who" encounters)"); [ -n "$why" ] || return 0
+	grep -qxF -- "$why" "$f-said-$who" 2>/dev/null && return 0
+	echo "$why" >> "$f-said-$who"
+	record RIGFAULT "$who: no random encounter of the game's runs" "rig fault (state), before $2: $why; what the steps after this say may be its doing"
+	return 0
+}
+# encounters_back <who>: the switches as they were before the run
+encounters_back() {
+	local we wi f="${A_OUT:-}/encounters-were-$1"
+	[ -e "$f" ] || return 0
+	read -r we wi < "$f"; rm -f "$f"
+	dc "$1" "console set WEEnabled to $we" >/dev/null; dc "$1" "console set WIEventsEnabled to $wi" >/dev/null
+	say "$1: the game's random encounters as they were (WEEnabled $we, WIEventsEnabled $wi)"
+}
+# encounters_inn <who>: from the main menu by way of an inn, so the switches are off before the player stands on a road
+encounters_inn() {
+	[ "${ENCOUNTERS:-off}" = off ] && [[ $(dc "$1" where) == "not in world"* ]] || return 0
+	[ "$(dc "$1" "console coc $ENCOUNTERS_INN")" = ran ] && wait_until 90 in_world "$1" && encounters_off "$1" "its first road"
+	return 0
+}
+
 # gather <label>: both together, put there when they are not (coc, said with why), and read again; 1, with the one
 # reason, when they still are not
 gather() {
 	local why cell=${READY_CELL:-$SMOKE_CELL} w
-	for w in host vm; do clear_menus "$w" "$1" || return 1; done
+	for w in host vm; do clear_menus "$w" "$1" || return 1; encounters_off "$w" "$1"; done
 	why=$(together_why); [ -z "$why" ] && return 0
 	for w in host vm; do
 		still "$w"
@@ -253,6 +304,23 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	res() { cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; }
 	try() { ( A_OUT=$d/o$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init rt >/dev/null; "$@" >/dev/null 2>&1; echo "rc=$? $(res)" ); }
 	did() { tr '\n' ' ' < "$F/did"; }
+
+	# the encounters. EN: what the game says of them once the switches are set (E1 before); a load brings E1 back
+	E1='switch=1 running=none of=40 eventSwitch=1 events=none ofEvents=9 talk=none'; E0=${E1//witch=1/witch=0}
+	enc() { ( ENCOUNTERS=off; A_OUT=$d/e$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init en >/dev/null; EN=$1; : > "$d/set"
+		dc() { case "$2" in encounters) [ -s "$d/set" ] && echo "$EN" || echo "${E1ST:-$E1}" ;; "console set "*) echo "$2" >> "$d/set"; echo ran ;; where) echo "cell=00000001 menus=HUD_Menu modal=0" ;; *) echo ran ;; esac; }
+		"${@:2}" >/dev/null; echo "$(res)| $(sort "$d/set" | uniq -c | awk '{print $4 "=" $6 "x" $1}' | tr '\n' ' ')" ); }
+	t "encounters: both switched off, none runs: nothing said" "$(enc "$E0" encounters_off vm x)" "| WEEnabled=0x1 WIEventsEnabled=0x1 "
+	t "encounters: off already: not set again" "$(E1ST=$E0 enc "$E0" encounters_off vm x)" "| "
+	t "encounters: one that runs is named, once" "$(enc "${E0/running=none/running=WERJ02}" eval 'encounters_off vm x; encounters_off vm y; grep -c "encounter WERJ02 runs" "$A_RESULTS" >> "$d/said"')$(cat "$d/said")" "RIGFAULT:1 | WEEnabled=0x2 WIEventsEnabled=0x2 1"
+	t "encounters: a switch that does not take" "$(enc "$E1" encounters_off vm x)" "RIGFAULT:1 | WEEnabled=0x1 WIEventsEnabled=0x1 "
+	t "encounters: a game that names none to look for, or does not answer" "$(enc "${E0/of=40/of=0}" encounters_off vm x | cut -d'|' -f1)$(enc "" encounters_off vm x | cut -d'|' -f1)" "RIGFAULT:1 RIGFAULT:1 "
+	t "encounters: a build without the command: set, said once" "$(E1ST='error: unknown command' enc 'error: unknown command' eval 'encounters_off vm x; encounters_off vm y')" "WARN:1 | WEEnabled=0x2 WIEventsEnabled=0x2 "
+	t "encounters: on (the soak): left alone" "$(enc "$E0" eval 'ENCOUNTERS=on; encounters_off vm x')" "| "
+	t "encounters: set back to what they were" "$(enc "$E0" eval 'encounters_off vm x; encounters_back vm; encounters_back vm')" "| WEEnabled=0x1 WEEnabled=1x1 WIEventsEnabled=0x1 WIEventsEnabled=1x1 "
+	t "encounters: ... to on when the start had switched them off" "$(E1ST=$E0 enc "$E0" eval 'encounters_off vm x; encounters_back vm')" "| WEEnabled=1x1 WIEventsEnabled=1x1 "
+	t "encounters: off again once in the world after a load" "$(enc "$E0" eval ': > "$A_OUT/encounters-again-vm"; in_world vm; in_world vm')" "| WEEnabled=0x1 WIEventsEnabled=0x1 "
+	t "encounters: a load asks for it" "$(A_OUT=$d; . "$RIG/assert.sh"; vm() { echo ran; }; dc vm "console load x" >/dev/null; [ -e "$d/encounters-again-vm" ] && echo yes; rm -f "$d/encounters-again-vm")" yes
 
 	fake "" self 0;             t "no menu: nothing pressed, nothing said" "$(try clear_menus vm x)|$(did)" "rc=0 |"
 	fake Dialogue_Menu self 0;  t "a talk that ends by itself is said, no press" "$(try clear_menus vm x)|$(did)" "rc=0 HEAL:1 |"

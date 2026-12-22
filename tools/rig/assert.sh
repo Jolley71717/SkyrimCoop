@@ -185,7 +185,11 @@ warn_gt() {  # warn_gt <label> <got> <soft limit> [unit]
 }
 
 # --- reading the games -----------------------------------------------------------------------------------------
-dc() { case "$1" in host) host "${@:2}" ;; vm) vm "${@:2}" ;; *) return 2 ;; esac; }
+dc() {
+	# a load brings the save's own switches back: in_world sets them again (steps/ready.sh, encounters_off)
+	[[ ${2:-} != "console load "* ]] || [ ! -d "${A_OUT:-}" ] || : > "$A_OUT/encounters-again-$1"
+	case "$1" in host) host "${@:2}" ;; vm) vm "${@:2}" ;; *) return 2 ;; esac
+}
 xyz() { sed -n "s/.*$1(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p" <<<"$2" | head -1; }
 dist2() {  # dist2 "x y z" "x y z": the distance on the ground, whole units; empty when either is missing
 	[ -n "$1" ] && [ -n "$2" ] || return 0

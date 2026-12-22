@@ -134,7 +134,11 @@ expect_no_strays() {
 	elif is_num "$n" && [[ $r == *"handle="* ]] && [ "$(strays_in_world "$r")" = 0 ]; then warn "$1" "out of the world, not freed yet: $r"
 	else fail "$1" "$r"; fi
 }
-in_world() { local w; w=$(dc "$1" where); [[ $w == cell=* ]] && [[ $w == *" modal=0"* ]]; }
+in_world() {
+	local w; w=$(dc "$1" where); [[ $w == cell=* ]] && [[ $w == *" modal=0"* ]] || return 1
+	[ ! -e "${A_OUT:-}/encounters-again-$1" ] || { rm -f "$A_OUT/encounters-again-$1"; encounters_off "$1" "its load"; }
+	return 0
+}
 # Menus a player works in, that the pad's B shuts (names as `where` lists them, spaces as _). B with none of them up is
 # not "nothing": in the world it opens the Tween Menu (skills, items, map, magic), and a press of another button then
 # goes to that menu, not to the player (the pickpocket step's "stands up again": B after the pockets had shut).
@@ -628,6 +632,7 @@ step_world() {
 		close_boxes $w "$w: in the world with no box open" && continue
 		place $w "$w: in the world with no box open"
 	done
+	for w in host vm; do encounters_off $w "the steps"; done
 	a=$(pos_of host); b=$(pos_of vm); d=$(dist2 "$a" "$b")
 	if same_space && [ -n "$d" ] && [ "$d" -le "$NEAR" ]; then
 		pass "the two players are near each other" "$d u apart in one $(space_in "$(dc host where)" | cut -d' ' -f1)"
@@ -645,6 +650,7 @@ same_space() { local a; a=$(space_in "$(dc host where)"); [ -n "$a" ] && [ "$a" 
 # player in the world with no box open. A HEAL when it works (console placement, said); not healed otherwise.
 place() {
 	local r
+	encounters_inn "$1"
 	r=$(dc "$1" "console coc $SMOKE_CELL")
 	if [ "$r" = ran ] && wait_until 90 in_world "$1"; then healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; fi
 	close_boxes "$1" "$2" && { healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; }
