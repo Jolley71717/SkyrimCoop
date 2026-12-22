@@ -41,6 +41,9 @@ namespace DropRules
 		bool          runtimeBase = false;         // its base form was made at run time (a potion a player brewed)
 		bool          runtimeEnchantment = false;  // an enchantment a player made (a runtime form no other game has)
 		bool          runtimePoison = false;       // a poison a player brewed
+		bool          stolen = false;              // it is marked as stolen from someone
+		bool          runtimeOwner = false;        // ... whose form was made at run time
+		bool          poisoned = false;            // a poison is on it
 		bool          quest = false;               // a quest alias holds it
 		bool          scripted = false;            // no drop menu was open and the dev channel did not drop it: a script's
 		                                           // DropObject (a weapon rack, a mannequin, a mod placing our gear)
@@ -58,6 +61,8 @@ namespace DropRules
 		kOwn,          // keys and books: each player's own, as in containers (LootRules::ItemScope)
 		kQuest,        // a quest's item
 		kRuntime,      // its base, its enchantment or its poison was made at run time: no other game has it
+		kOwner,        // stolen, and whom from can't be said to the others (someone made at run time, or a poison is on it
+		               // too): given, it would be clean
 		kCount,        // no count, or more than one reference holds
 	};
 	inline constexpr std::size_t GIVABLE_COUNT = static_cast<std::size_t>(Givable::kCount) + 1;
@@ -85,6 +90,9 @@ namespace DropRules
 		if (a_item.runtimeBase || a_item.runtimeEnchantment || a_item.runtimePoison) {
 			return Givable::kRuntime;
 		}
+		if (a_item.stolen && (a_item.runtimeOwner || a_item.poisoned)) {
+			return Givable::kOwner;
+		}
 		if (a_item.count == 0 || a_item.count > Protocol::MAX_DROP_COUNT) {
 			return Givable::kCount;
 		}
@@ -110,10 +118,24 @@ namespace DropRules
 			return "quest";
 		case Givable::kRuntime:
 			return "runtime";
+		case Givable::kOwner:
+			return "owner";
 		case Givable::kCount:
 			return "count";
 		}
 		return "?";
+	}
+
+	// ---- whose it is ------------------------------------------------------------------------------------------------
+
+	// The owner a reference of the item is placed with, in every game: whom it was stolen from, else that game's own player
+	// (a_us, their base form). One with no owner is the place's (+300CF0), so in an inn, a shop or a home taking it would be
+	// theft: a player's pick-up (+74C560) raises the alarm (+681DE0) and marks it stolen. The game's own drop gives an item
+	// that has no owner its player's too (+746E00), and that pick-up takes the player's own mark off again.
+	[[nodiscard]] constexpr std::uint32_t OwnerFor(const Protocol::DroppedItem& a_item, std::uint32_t a_us)
+	{
+		const auto from = Protocol::StolenFrom(a_item);
+		return from != 0 ? from : a_us;
 	}
 
 	// ---- when it has come to rest -------------------------------------------------------------------------------------

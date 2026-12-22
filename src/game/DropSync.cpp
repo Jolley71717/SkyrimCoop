@@ -308,10 +308,19 @@ namespace DropSync
 			if (const auto charge = extra.GetByType<RE::ExtraCharge>(); charge && item.enchantment != 0) {
 				item.charge = charge->charge;
 			}
-			if (const auto poison = extra.GetByType<RE::ExtraPoison>(); poison && poison->poison) {
+			if (const auto poison = extra.GetByType<RE::ExtraPoison>(); poison && poison->poison && poison->count > 0) {
 				item.poison = poison->poison->GetFormID();
 				item.poisonCount = (std::min<std::uint32_t>)(poison->count, 65535);
 				a_facts.runtimePoison = FormIds::IsRuntime(item.poison);
+				a_facts.poisoned = true;
+			}
+			const auto us = Player() ? Player()->GetActorBase() : nullptr;
+			if (const auto owner = extra.GetOwner(); owner && owner != us) {
+				a_facts.stolen = true;
+				a_facts.runtimeOwner = FormIds::IsRuntime(owner->GetFormID());
+				if (!a_facts.poisoned) {
+					item.poison = owner->GetFormID();  // Protocol::StolenFrom
+				}
 			}
 			if (const auto soul = static_cast<std::int32_t>(extra.GetSoulLevel()); soul > 0 && soul <= Protocol::MAX_SOUL) {
 				item.soul = static_cast<std::uint8_t>(soul);
@@ -357,7 +366,7 @@ namespace DropSync
 					}
 				}
 			}
-			if (a_item.poison != 0 && !extra.HasType<RE::ExtraPoison>()) {
+			if (a_item.poison != 0 && a_item.poisonCount != 0 && !extra.HasType<RE::ExtraPoison>()) {
 				if (const auto poison = RE::TESForm::LookupByID<RE::AlchemyItem>(a_item.poison)) {
 					extra.Add(new RE::ExtraPoison(poison, static_cast<std::int32_t>(a_item.poisonCount)));
 				}
@@ -368,6 +377,19 @@ namespace DropSync
 			if (!a_item.name.empty()) {
 				extra.SetOverrideName(a_item.name.c_str());
 			}
+		}
+
+		// Gives a reference placed for the item its owner, as the engine's own setter does (+300740: the extra, then the change
+		// flag, without which a save forgets it).
+		void Own(RE::TESObjectREFR* a_ref, const DroppedItem& a_item)
+		{
+			const auto us = Player() ? Player()->GetActorBase() : nullptr;
+			auto       owner = RE::TESForm::LookupByID(DropRules::OwnerFor(a_item, us ? us->GetFormID() : 0));
+			if (!owner || !owner->Is(RE::FormType::NPC, RE::FormType::Faction)) {
+				owner = us;
+			}
+			a_ref->extraList.SetOwner(owner);
+			a_ref->AddChange(RE::TESObjectREFR::ChangeFlags::kOwnershipExtra);
 		}
 
 		// Places a reference of the item: at its own spot (a_atSpot) or at our player's feet. Null when it can't be.
@@ -385,6 +407,7 @@ namespace DropSync
 				return nullptr;
 			}
 			Dress(ref, a_item);
+			Own(ref, a_item);
 			if (a_atSpot) {
 				ref->SetPosition(RE::NiPoint3{ a_item.x, a_item.y, a_item.z });
 				ref->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, a_item.angle });
@@ -1385,10 +1408,10 @@ namespace DropSync
 				if (player) {
 					(void)SameSpace(drop, distance);
 				}
-				out += std::format(" | id={} owner={} base={:08X} count={} health={:.2f} ench={:08X} charge={:.0f} poison={:08X} poisonCount={} soul={} named={} copy={} blocked={} aimed={} dist={:.0f}",
+				out += std::format(" | id={} owner={} base={:08X} count={} health={:.2f} ench={:08X} charge={:.0f} poison={:08X} poisonCount={} soul={} named={} copy={} blocked={} aimed={} dist={:.0f} stolenFrom={:08X}",
 					id, drop.ownerId, drop.base, drop.count, drop.health, drop.enchantment, drop.charge, drop.poison, drop.poisonCount, drop.soul,
 					drop.name.empty() ? 0 : 1, copy ? std::format("{:08X}", copy->GetFormID()) : "none", copy && copy->IsActivationBlocked() ? 1 : 0,
-					copy && aimedAt.get() == copy ? 1 : 0, distance);
+					copy && aimedAt.get() == copy ? 1 : 0, distance, Protocol::StolenFrom(drop));
 			}
 			return out;
 		}
