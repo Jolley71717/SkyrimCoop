@@ -7,4 +7,5 @@ Skyrim 1.7's own loss of graphics memory on long trips is fixed, based on Dwemer
 Loading an older save puts back what you took from chests and bodies since that save.
 If your connection drops, the mod tries to get you back into the session by itself.
 People and animals a quest holds in place, as in A Dying Wish's pit, stay dead once a friend has killed them.
+Quitting the game or closing its window in a session no longer crashes it, and friends hear at once that you left.
 All known issues are in the GitHub release notes.
