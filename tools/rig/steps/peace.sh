@@ -516,7 +516,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"vm actions equip right "*) set -- $2; echo "equipped right $4 holds=$4" ;;
 			"vm walkto FF0008AE "*) echo "walking to FF0008AE" ;;
 			"vm walkto") echo "not walking; last: arrived" ;;
-			"vm actions") echo "actions hooked=1 recording=1 heard=1 byKind=none sent=0 dropped=0 waiting=0 notOurs=0 last=none seen=attack:$(cat "$FP/attack") staminaSpent=0.0 magickaSpent=$(cat "$FP/magicka").0 right=00012EB7 left=00000000 ammo=00000000 voice=00000000 unnamed=0 bound=0 hp=100.0/100.0 | magicHooks character=1 player=1" ;;
+			"vm actions") echo "actions hooked=1 recording=1 heard=1 byKind=none sent=0 dropped=0 waiting=0 notOurs=0 last=none seen=attack:$(cat "$FP/attack") staminaSpent=0.0 magickaSpent=$(cat "$FP/magicka").0 right=00012EB7 left=00000000 ammo=00000000 voice=00000000 unnamed=0 bound=0 $([ "$(grep -c give "$FP/health")" -gt "$(grep -c take "$FP/health")" ] && echo hp=5100.0/5100.0 || echo hp=100.0/100.0) | magicHooks character=1 player=1" ;;
 			"vm pad trigger r 1 150")
 				[ "$FP_MODE" = noswing ] && { echo ok; return; }
 				fp_inc attack
@@ -541,6 +541,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host npcs") n=$(cat "$FP/struck"); [ "$FP_MODE" = nohit ] && n=0; echo "npcs hitsSent=$n hitsApplied=0 givenBack=0 takenBack=0" ;;
 			"host playerhits") echo "playerHits active=1 run=00000000 sent=$(cat "$FP/struck") spared=0 unsent=0 heard=0 applied=0 refused=0 dupes=$(cat "$FP/dupes")" ;;
 			"host console"*) echo ran ;;
+			"host actions") echo "actions hooked=1 hp=5100.0/5100.0" ;;
 			"vm console player.modav health 5000") echo give >> "$FP/health"; echo ran ;;
 			"vm console player.restoreav health 10000") echo heal >> "$FP/health"; echo ran ;;
 			"vm console player.modav health -5000") echo take >> "$FP/health"; echo ran ;;

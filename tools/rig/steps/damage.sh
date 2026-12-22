@@ -1217,7 +1217,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# fight's own 5000 was not counted once: each NPC tried left 5000 on the runner's player, and its healing at none.
 	fake_even() {
 		( dm_short=$1; HP=$d/ev$RANDOM; : > "$HP"; A_OUT=$d/ev$RANDOM; mkdir -p "$A_OUT"; a_init ev >/dev/null
-		  dc() { echo "$1 $2" >> "$HP"; case "$2" in npcs*) echo "npcs=1 | 0001A691 local=0001A691 combat=1 weapon=1 confidence=0 aggression=0" ;; *startcombat*) [ "$dm_short" = refused ] && echo "error: refused" || echo ran ;; *) echo ran ;; esac; }
+		  dc() { echo "$1 $2" >> "$HP"; case "$2" in npcs*) echo "npcs=1 | 0001A691 local=0001A691 combat=1 weapon=1 confidence=0 aggression=0" ;; actions) echo "actions hp=90000.0/90000.0" ;; *startcombat*) [ "$dm_short" = refused ] && echo "error: refused" || echo ran ;; *) echo ran ;; esac; }
 		  dm_choose() { local n; n=$(($(wc -w <<<"$5") + 1)); [ "$n" -le 3 ] || return 1; COMBAT_KEY=0001A69$n; COMBAT_R=$COMBAT_KEY; COMBAT_W=$COMBAT_KEY; COMBAT_KIND=human; }
 		  wait_until() { shift; "$@"; }; dm_holding() { shift 2; "$@"; }; _dm_apart() { :; }
 		  dm_gather() { if [ "${2: -1}" -le "$dm_short" ]; then DM_FAULT=(walk "$5: gather" "short of $2"); return 1; fi; DM_FAULT=(); }

@@ -570,6 +570,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*resurrect*) fk_set dead 0; fk_set killer 0; fk_set rhp 1.000; fk_set whp 1.000; echo ran ;;
 			*.kill) fk_set dead 1; fk_set killer 0; fk_set kills $(($(cat "$FK/kills") + 1)); echo ran ;;
 			console*) echo ran ;;
+			actions) echo "actions hooked=1 hp=5100.0/5100.0" ;;   # shield_off reads its most health
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fk$RANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null; npccombat_way host vm >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}
@@ -610,6 +611,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*.kill) echo 1 > "$FR/hdead"; echo ran ;;
 			*resurrect*) echo 0 > "$FR/hdead"; echo 0 > "$FR/vdead"; echo ran ;;
 			console*) echo ran ;;
+			actions) echo "actions hooked=1 hp=5100.0/5100.0" ;;   # shield_off reads its most health
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fr$RANDOM; mkdir -p "$A_OUT"; a_init fr >/dev/null; JOIN=dev; npccombat_rejoin >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}

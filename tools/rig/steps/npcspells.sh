@@ -503,6 +503,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					*) fn_inc sent 3; fn_inc played 3; fn_inc launched 2 ;;
 				esac; echo ran ;;
 			*" console"*) echo ran ;;
+			*" actions") echo "actions hooked=1 hp=5100.0/5100.0" ;;   # shield_off reads its most health
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fn$RANDOM; mkdir -p "$A_OUT"; a_init fn >/dev/null
 			npcspells_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "refuse=$(cat "$FN/refuse")"
