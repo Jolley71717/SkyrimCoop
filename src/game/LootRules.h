@@ -597,6 +597,12 @@ namespace LootRules
 			return out;
 		}
 
+		void Forget(std::uint32_t a_holder)
+		{
+			holders.erase(a_holder);
+			std::erase(order, a_holder);
+		}
+
 		[[nodiscard]] std::size_t Size() const { return holders.size(); }
 		void                      Clear()
 		{
@@ -632,12 +638,6 @@ namespace LootRules
 			return holders[a_holder];
 		}
 
-		void Forget(std::uint32_t a_holder)
-		{
-			holders.erase(a_holder);
-			std::erase(order, a_holder);
-		}
-
 		std::unordered_map<std::uint32_t, Record> holders;
 		std::deque<std::uint32_t>                 order;  // oldest first
 	};
@@ -661,10 +661,34 @@ namespace LootRules
 		}
 		// Our player put something into it: it may be said empty again.
 		void AfterPut(std::uint32_t a_holder) { said.erase(a_holder); }
+		void Forget(std::uint32_t a_holder) { said.erase(a_holder); }
 		void Clear() { said.clear(); }
 
 	private:
 		std::unordered_set<std::uint32_t> said;
+	};
+
+	// Whether a run-time holder is another reference than the one last seen under its form id: the engine gives such an id out
+	// again, and what TakenBook and EmptyWatch know by it was the old body's. A handle tells two references apart. A holder of
+	// the load order is itself for good.
+	class HolderWatch
+	{
+	public:
+		bool Another(std::uint32_t a_holder, std::uint32_t a_handle)
+		{
+			if (!FormIds::IsRuntime(a_holder) || a_handle == 0) {
+				return false;
+			}
+			if (seen.size() >= TakenBook::MAX_HOLDERS && !seen.contains(a_holder)) {
+				seen.clear();
+			}
+			const auto [it, fresh] = seen.try_emplace(a_holder, a_handle);
+			return !fresh && std::exchange(it->second, a_handle) != a_handle;
+		}
+		void Clear() { seen.clear(); }
+
+	private:
+		std::unordered_map<std::uint32_t, std::uint32_t> seen;
 	};
 
 	// ---- our moves going out ------------------------------------------------------------------------------------------

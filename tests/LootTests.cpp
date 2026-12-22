@@ -1243,3 +1243,29 @@ TEST("loot spawn book: a spawn gone takes its moves with it: the next one under 
 	CHECK(book.Size() == 0u);
 	CHECK(book.overflow == 0u);
 }
+
+TEST("loot holders: another body under a known run-time id owes nothing of the old one: its emptied marker goes, and none of its own is taken")
+{
+	LootRules::HolderWatch watch;
+	LootRules::TakenBook   taken;
+	LootRules::EmptyWatch  empty;
+	constexpr std::uint32_t BODY = 0xFF000D80;
+	const auto             meet = [&](std::uint32_t a_id, std::uint32_t a_handle) {
+		if (watch.Another(a_id, a_handle)) {
+			taken.Forget(a_id);
+			empty.Forget(a_id);
+		}
+	};
+	meet(BODY, 0x100);
+	taken.Took(BODY, 0xF, true);
+	REQUIRE(empty.AfterTake(BODY, false));
+	meet(BODY, 0x100);  // the same body: said once
+	CHECK(!empty.AfterTake(BODY, false));
+	meet(BODY, 0x200);  // another
+	CHECK(empty.AfterTake(BODY, false));
+	CHECK(taken.Emptied(BODY, 1, [](std::uint32_t) { return 0u; }).empty());
+	// A chest of the load order is itself, whatever its handle.
+	CHECK(!watch.Another(0x1A332, 0x100));
+	CHECK(!watch.Another(0x1A332, 0x200));
+	CHECK(!watch.Another(BODY, 0));  // no handle: nothing known
+}
