@@ -332,7 +332,10 @@ jobs:
         shell: pwsh
         env:
           XMAKE_PKG_INSTALLDIR: ${{ runner.temp }}/xmake-packages
-        run: xmake build -y
+        run: |
+          xmake build -y
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          tools/check-entry.ps1 -Dll build/windows/x64/releasedbg/SkyrimCoop.dll
 
       - name: Unit tests
         id: tests
