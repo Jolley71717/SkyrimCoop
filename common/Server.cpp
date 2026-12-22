@@ -1982,13 +1982,13 @@ void Server::Run()
 			}
 			break;
 		case MT::kPlayerHits:
-			// To the victim's game alone, the sender named: only hits by an NPC the sender's game runs (the server's own book), on
-			// another player who is here. Each within the sender's budget (past it dropped, said once).
+			// To the victim's game alone, the sender named: only hits by an NPC the sender's game runs (the server's own book) or by
+			// the sender itself (a heal: the friend's game takes only what helps), on another player who is here. Each within the sender's budget (past it dropped, said once).
 			if (auto msg = Protocol::DecodePlayerHits(a_data); msg && msg->victim != a_peer.playerId && peerOf(msg->victim)) {
 				const auto now = Clock::now();
 				bool       dropped = false;
 				std::erase_if(msg->hits, [&](const Protocol::PlayerHit& a_hit) {
-					if (!npcs.Runs(a_peer.playerId, a_hit.attacker)) {
+					if (!Protocol::FromSender(a_hit) && !npcs.Runs(a_peer.playerId, a_hit.attacker)) {
 						return true;
 					}
 					if (!a_peer.playerHitBudget.Take(now)) {
@@ -1999,7 +1999,7 @@ void Server::Run()
 				});
 				if (dropped && !a_peer.toldPlayerHitsDropped) {
 					a_peer.toldPlayerHitsDropped = true;
-					log(std::format("server: player {} sends its NPCs' hits on players faster than they are passed on: the rest are dropped (said once)", a_peer.playerId));
+					log(std::format("server: player {} sends its hits and heals on players faster than they are passed on: the rest are dropped (said once)", a_peer.playerId));
 				}
 				if (!msg->hits.empty()) {
 					msg->sender = a_peer.playerId;

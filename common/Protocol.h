@@ -189,7 +189,9 @@ namespace Protocol
 	//    which may have less (a leveled NPC at the hitter's level, a potion, the console's modav), was brought to nothing.
 	// 47: a claw door's puzzle goes over the trap messages (TrapKind::kPuzzleRing, kPuzzleDoor): each ring's position and the
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
-	inline constexpr std::uint16_t VERSION = 47;
+	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
+	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
+	inline constexpr std::uint16_t VERSION = 48;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -5213,7 +5215,8 @@ namespace Protocol
 
 	inline constexpr std::size_t MAX_PLAYER_HITS = 16;
 
-	// One hit: attacker, the NPC as the session names it; item, index, source, magnitude, power, castingSource and flags as
+	// One hit: attacker, the NPC as the session names it, or none (0, protocol 48): the sending player itself, an effect of
+	// theirs that helps (Healing Hands, Heal Other); item, index, source, magnitude, power, castingSource and flags as
 	// NpcEffect's (the runner's game reckoned magnitude and power as it put the effect on the stand-in).
 	struct PlayerHit
 	{
@@ -5240,9 +5243,15 @@ namespace Protocol
 		bool operator==(const PlayerHits&) const = default;
 	};
 
+	// The sending player's own effect, not an NPC's.
+	[[nodiscard]] inline bool FromSender(const PlayerHit& a_hit)
+	{
+		return a_hit.attacker == NpcKey{};
+	}
+
 	[[nodiscard]] inline bool PlayerHitHolds(const PlayerHit& a_hit)
 	{
-		return a_hit.seq != 0 && a_hit.attacker.id != 0 && a_hit.item != 0 && IsEffectAmount(a_hit.magnitude) && IsEffectAmount(a_hit.power) &&
+		return a_hit.seq != 0 && (a_hit.attacker.id != 0 || FromSender(a_hit)) && a_hit.item != 0 && IsEffectAmount(a_hit.magnitude) && IsEffectAmount(a_hit.power) &&
 		       a_hit.castingSource <= MAX_CASTING_SOURCE && (a_hit.flags & ~kEffectAllFlags) == 0;
 	}
 
