@@ -13,7 +13,7 @@ need game
 dev console coc WarehouseBookshelves -- set-up: a place nobody owns, with nobody in it
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
-bot stays --radius 900 --seconds 400 -- a friend who drops and takes nothing: the session lives on when our player leaves it
+bot stays --radius 900 --seconds 700 -- a friend who drops and takes nothing: the session lives on when our player leaves it
 wait until game 'Drops: told the session' 30 -- the first time, as the lane joined
 wait until bot:stays 'welcomed as player ([0-9]+)' 15
 dev console player.removeitem 0005ACE4 9999 -- set-up: no iron ingot in the bag
