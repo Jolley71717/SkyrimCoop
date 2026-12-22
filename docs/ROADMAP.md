@@ -64,6 +64,25 @@ This is an alpha: these are in the released version, tested on two PCs with two 
 | Crime and bounty | [#151](https://github.com/Jolley71717/SkyrimCoop/issues/151) |
 | Kill moves | [#99](https://github.com/Jolley71717/SkyrimCoop/issues/99) |
 | Three and more players | [#153](https://github.com/Jolley71717/SkyrimCoop/issues/153) |
+| Dawnguard and Dragonborn stories together | [#155](https://github.com/Jolley71717/SkyrimCoop/issues/155) |
+| Guild questlines together | [#156](https://github.com/Jolley71717/SkyrimCoop/issues/156) |
+| Daedric quests and artifacts | [#157](https://github.com/Jolley71717/SkyrimCoop/issues/157) |
+| The Civil War as a group | [#158](https://github.com/Jolley71717/SkyrimCoop/issues/158) |
+| Misc quests shared | [#159](https://github.com/Jolley71717/SkyrimCoop/issues/159) |
+| Scenes written for one player | [#160](https://github.com/Jolley71717/SkyrimCoop/issues/160) |
+| Areas that start something when you walk in | [#161](https://github.com/Jolley71717/SkyrimCoop/issues/161) |
+| Riding dragons (Dragonborn) | [#162](https://github.com/Jolley71717/SkyrimCoop/issues/162) |
+| Leveled enemies when friends are at different levels | [#163](https://github.com/Jolley71717/SkyrimCoop/issues/163) |
+| Leveled NPCs look the same | [#164](https://github.com/Jolley71717/SkyrimCoop/issues/164) |
+| Calm, fear, paralysis and other mind spells in both games | [#165](https://github.com/Jolley71717/SkyrimCoop/issues/165) |
+| Sneaking and sneak attacks with two players | [#166](https://github.com/Jolley71717/SkyrimCoop/issues/166) |
+| Glow of enchanted weapons and armor on friends | [#167](https://github.com/Jolley71717/SkyrimCoop/issues/167) |
+| RaceMenu body changes and overlays on friends | [#168](https://github.com/Jolley71717/SkyrimCoop/issues/168) |
+| Places that reset | [#169](https://github.com/Jolley71717/SkyrimCoop/issues/169) |
+| The host loads an older save, or crashes | [#170](https://github.com/Jolley71717/SkyrimCoop/issues/170) |
+| Approve who joins, and bans | [#171](https://github.com/Jolley71717/SkyrimCoop/issues/171) |
+| Anniversary Edition content tested | [#172](https://github.com/Jolley71717/SkyrimCoop/issues/172) |
+| Linux and the Steam Deck | [#173](https://github.com/Jolley71717/SkyrimCoop/issues/173) |
 
 ## Skyrim versions
 
