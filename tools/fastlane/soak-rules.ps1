@@ -117,6 +117,13 @@ function Test-Coverage($tally, [string[]]$actions, [bool]$full) {
 	return [pscustomobject]@{ Ok = ($fails.Count -eq 0); Line = 'coverage: ' + ($words -join ', '); Fails = $fails }
 }
 
+# The weather changes of a release soak that were seen (another sky than the one before; a skipped one is none): at least
+# three, some while our game kept the clock and some while a friend did, as the two go different ways. '' when that holds.
+function Test-WeatherSeen([int]$ours, [int]$friends) {
+	if ($ours + $friends -ge 3 -and $ours -ge 1 -and $friends -ge 1) { return '' }
+	return "too few weather changes were seen: $ours while our game kept the clock, $friends while a friend did (3 in all wanted, both ways)"
+}
+
 # Lines of the game's log that end a run at once: an error the mod logs ([E] and [C]), and the warnings of its own
 # watches (GameThread.cpp, MainThread.cpp) that say the game stopped or a call ran where it must not.
 $SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has not ended|no tick for|the tick failed)|Main thread: .*(ran off the game''s main thread|pieces of work wait)'
@@ -127,13 +134,27 @@ function Get-RedLines([string]$text) { return , @($text -split "`r?`n" | Where-O
 $SOAK_REBORN = 'NPCs: (FF[0-9A-F]{6}) is dead in the session .*lives here'
 function Get-RebornKills([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_REBORN }) }
 
-# Who keeps the session's clock, by player id (common/Server.cpp, clockOwner): the player longest in the session, and ids
-# are given out in the order players come in. So our own game does until it leaves and comes back in while friends stay.
-# $heard: whose clock our game last heard, 0 or less none; one that is no friend of the soak's is another real game, which keeps it.
-function Get-ClockKeeper([int]$ours, [int[]]$friends, [int]$heard = 0) {
-	if ($heard -gt 0 -and $heard -ne $ours -and $friends -notcontains $heard -and $heard -lt $ours) { return $heard }
-	return [int](@(@($ours) + @($friends | Where-Object { $_ -gt 0 }) | Sort-Object)[0])
+# Who keeps the session's clock, by player id, from the server's own log (common/Server.cpp, clockOwner): the player longest
+# in the session. That is not the lowest id: a player who left and comes back gets its old id again, and is the last one in.
+# Where the server has named the keeper itself, that word holds until the named one leaves. 0: nobody is in.
+function Get-ClockKeeper([string]$serverLog) {
+	$in = New-Object System.Collections.Generic.List[int]; $named = 0
+	foreach ($m in [regex]::Matches($serverLog, '(?m)^server: player (\d+) (?:(joined) from|(left) \(|does not keep the session''s clock \(player (\d+) does\))')) {
+		$id = [int]$m.Groups[1].Value
+		if ($m.Groups[4].Success) { $named = [int]$m.Groups[4].Value; continue }
+		[void]$in.Remove($id)
+		if ($m.Groups[2].Success) { $in.Add($id) }
+		if ($named -eq $id) { $named = 0 }
+	}
+	if ($named) { return $named }
+	if ($in.Count) { return $in[0] }
+	return 0
 }
+
+# An NPC on the way into a seat or a bed or out of it, by `describe`'s sit (0 up, 3 seated and 7 asleep are at rest). The game
+# answers our player's use of one such as done and does nothing: no line, no talk (TESNPC::Activate, +3C05C0, reads the same
+# bits; seen in a game at sit=2, and a second use once they sat opened the talk). What cannot be read is not such a state.
+function Test-SeatMoving([string]$sit) { return $sit -match '^[124568]$' }
 
 # A line in the shape the red lines and the warnings are looked for in. A log with none was not read, or is written another
 # way now: then finding nothing red in it means nothing.
