@@ -302,7 +302,7 @@ log HASH game 'load order ([0-9A-F]{8})' -- what the game said hello with
 bot friend --content-hash `$HASH --seconds 3
 wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 "@
-	Test-Case 'a lane from the main menu, the game in a world: its lines SKIP' @($menu) 0 @('not at its main menu', 'SKIP') @('  FAIL  ')
+	Test-Case 'a lane from the main menu, the game in a world: its lines SKIP, and that is no pass' @($menu) 2 @('not at its main menu', 'SKIP', 'NOTHING CHECKED') @('  FAIL  ')
 	$game.menu = $true
 	Test-Case 'a lane from the main menu: it joins the game itself' @($menu) 0 @('at its main menu', 'HASH = 1234ABCD', 'PASS.*the bot is welcomed') @('  FAIL  ', 'the game joined:')
 	$game.menu = $false
