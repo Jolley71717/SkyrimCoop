@@ -3356,12 +3356,12 @@ namespace RemotePlayers
 		return it != players.end() ? it->second.buffer.sender.At(a_sentMs) : std::nullopt;
 	}
 
-	std::vector<Protocol::PlayerState> FriendStates()
+	std::vector<Protocol::PlayerState> FriendStates(bool a_awake)
 	{
 		std::vector<Protocol::PlayerState> out;
 		std::scoped_lock                   l{ lock };
 		for (const auto& [id, remote] : players) {
-			if (!remote.buffer.snapshots.empty()) {
+			if (!remote.buffer.snapshots.empty() && !(a_awake && Party::Stopped(id))) {
 				out.push_back(remote.buffer.snapshots.back().state);
 			}
 		}

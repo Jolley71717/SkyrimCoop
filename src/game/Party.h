@@ -39,8 +39,14 @@ namespace Party
 	[[nodiscard]] std::optional<Protocol::PlayerStatus> Ours();
 	// Whether a load door, a fast travel or a loading screen is taking our player away now.
 	[[nodiscard]] bool Travelling();
+	// Whether our world stands still: a menu that pauses the game is up, or its time is frozen (the console's tfc 1). Not the
+	// console's tm or a talk: the Dialogue Menu does not pause.
+	[[nodiscard]] bool Stopped();
+	// Whether a friend's does, as they last said.
+	[[nodiscard]] bool Stopped(std::uint32_t a_playerId);
 	// The name a friend is shown by (their stand-in's, and the one over its head): a_name, with their health when hurt
-	// (MarkerRules::HealthShown, from their status; the text key party.tag_hurt).
+	// (MarkerRules::HealthShown, from their status; the text key party.tag_hurt), and that they are in a menu
+	// (party.tag_menu).
 	[[nodiscard]] std::string Tag(std::uint32_t a_playerId, std::string_view a_name);
 
 	// Developer channel `party`: ours (health, travel, place, inside, the way in, statuses sent) and each friend's

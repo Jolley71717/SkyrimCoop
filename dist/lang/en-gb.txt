@@ -107,6 +107,7 @@ down.helped_them = You helped {player} up.
 down.helped_you = {player} helped you up.
 
 party.tag_hurt = {name} ({health}%)
+party.tag_menu = {name} [in a menu]
 
 map.found = {player} discovered {place}
 

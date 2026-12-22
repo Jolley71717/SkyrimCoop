@@ -22,6 +22,11 @@
 //                 [--clock WORLDHEX:WEATHERHEX[:HOUR]]  (the session's clock and sky are its own, a friend's weather magic taken)
 //                 [--ask-weather SECONDS:WORLDHEX:WEATHERHEX[:held|once]] [--end-weather-at SECONDS]  (its own weather magic)
 //                 [--claim HEX[:have|fight|follower]] [--release HEX:SECONDS]  (runs that NPC; hands it over at SECONDS)
+//                 [--watch HEX]     (says when that NPC, run by another game, walks, stands with its states still coming, is
+//                                    heard of no more or jumps, and who runs it: bot/NpcWatch.h)
+//                 [--take-npcs 1]   (asks for a watched NPC once nobody runs it, as a friend's game near it does, and has it
+//                                    walk on the way it faced from where it was last heard of, until --release)
+//                 [--menu FROM:TO]  (a menu that pauses its game is up between those seconds: kStatusInMenu)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
 //                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
 //                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]  [--quest-stage HEX:STAGE:SECONDS]
@@ -42,6 +47,7 @@
 
 #include "Motion.h"
 #include "Net.h"
+#include "NpcWatch.h"
 #include "Protocol.h"
 #include "Replay.h"
 #include "Script.h"
@@ -177,6 +183,10 @@ int main(int argc, char* argv[])
 	std::string                    recordPath;
 	std::uint32_t                  recordPlayer = 0;  // 0: the first other player heard
 	bool                           relative = false;  // --relative 1: the actions' points are offsets from --x --y --z
+	bool                           takeNpcs = false;  // --take-npcs 1
+	double                         menuFrom = 0;      // --menu: seconds from its first welcome
+	double                         menuTo = 0;
+	std::map<std::uint32_t, NpcWatch::Watch> watches;  // --watch: the NPCs it says the movement of
 	bool                           live = false;      // --live 1: script lines from standard input too
 
 	if (argc % 2 == 0) {
@@ -235,6 +245,17 @@ int main(int argc, char* argv[])
 			replayOffset = value == "1";
 		} else if (key == "--record") {
 			recordPath = value;
+		} else if (key == "--watch") {
+			std::uint32_t id = 0;
+			ok = BotScript::detail::Hex(value, id) && id != 0;
+			watches.try_emplace(id);
+		} else if (key == "--menu") {
+			const std::string_view text = value;
+			const auto             colon = text.find(':');
+			ok = colon != std::string_view::npos && ParseNumber(text.substr(0, colon), menuFrom) && ParseNumber(text.substr(colon + 1), menuTo) && menuFrom >= 0 && menuTo > menuFrom;
+		} else if (key == "--take-npcs") {
+			ok = value == "0" || value == "1";
+			takeNpcs = value == "1";
 		} else if (key == "--relative") {
 			ok = value == "0" || value == "1";
 			relative = value == "1";
@@ -337,6 +358,16 @@ int main(int argc, char* argv[])
 	float                               clockFrom = 0;  // the hour it began at
 	Clock::time_point                   clockAt{};
 	auto                                nextClock = started;
+	bool                                        inMenu = false;  // --menu: said last
+	std::map<std::uint32_t, Protocol::NpcState> lastHeard;  // the watched NPCs' last states
+	const auto sayWatched = [](NpcWatch::Watch& a_watch, const Protocol::NpcState& a_npc, std::uint32_t a_runner, Clock::time_point a_now) {
+		const auto& s = a_npc.state;
+		for (const auto& what : a_watch.Heard(a_runner, { s.x, s.y, s.z }, a_now)) {
+			std::cout << std::format("npc {:08X} {} at {:.0f},{:.0f},{:.0f}", a_npc.key.id, what, s.x, s.y, s.z) << std::endl;
+		}
+	};
+	std::set<std::uint32_t>          runs;     // --take-npcs: those it was given
+	std::set<std::uint32_t>          taken;    // ... and those it asked for
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
@@ -816,8 +847,33 @@ int main(int argc, char* argv[])
 					case Protocol::MessageType::kNpcOwners:
 						if (const auto msg = Protocol::DecodeNpcOwners(data)) {
 							for (const auto& owner : msg->owners) {
-								if (watched.contains(owner.key.id) && owner.key.spawner == 0) {
+								if ((watched.contains(owner.key.id) || watches.contains(owner.key.id)) && owner.key.spawner == 0) {
 									std::cout << std::format("owner {:08X} player {}{}", owner.key.id, owner.owner, owner.owner == playerId ? " (ours)" : "") << std::endl;
+								}
+								if (takeNpcs && watches.contains(owner.key.id) && owner.key.spawner == 0) {
+									if (owner.owner == playerId) {
+										runs.insert(owner.key.id);
+									} else {
+										runs.erase(owner.key.id);
+									}
+									// Let go of by its runner: asked for once, and never one it let go of itself.
+									if (owner.owner == 0 && lastHeard.contains(owner.key.id) && taken.insert(owner.key.id).second) {
+										Protocol::NpcClaims claims;
+										claims.claims.push_back({ owner.key, Protocol::ClaimWhy::kHave });
+										Net::Send(peer, Protocol::Encode(claims), true);
+									}
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcStates:
+						if (!watches.empty()) {
+							if (const auto msg = Protocol::DecodeNpcStates(data)) {
+								for (const auto& npc : msg->npcs) {
+									if (const auto it = watches.find(npc.key.id); it != watches.end() && npc.key.spawner == 0) {
+										lastHeard[npc.key.id] = npc;
+										sayWatched(it->second, npc, msg->runner, now);
+									}
 								}
 							}
 						}
@@ -1075,6 +1131,24 @@ int main(int argc, char* argv[])
 				state.flags = flags;
 			}
 			Net::Send(peer, Protocol::Encode(state), false);
+			// The NPCs it took over walk on the way they faced, at a walk's pace.
+			if (!runs.empty()) {
+				Protocol::NpcStates states;
+				for (const auto id : runs) {
+					auto& npc = lastHeard[id];
+					constexpr float WALK = 80.0f;
+					const auto      step = WALK * 0.05f;
+					npc.state.x += std::sin(npc.state.heading) * step;
+					npc.state.y += std::cos(npc.state.heading) * step;
+					npc.state.speed = WALK;
+					npc.state.direction = 0;
+					++npc.state.sequence;
+					npc.state.sentMs = Protocol::SentMs(now);
+					states.npcs.push_back(npc);
+					sayWatched(watches[id], npc, playerId, now);
+				}
+				Net::Send(peer, Protocol::Encode(states), false);
+			}
 			// Its spawns stand beside it, on foot, in a row.
 			if (!spawns.empty()) {
 				Protocol::NpcStates states;
@@ -1111,6 +1185,21 @@ int main(int argc, char* argv[])
 			clock->gameHour = std::fmod(total, 24.0f);
 			clock->daysPassed = 1.0f + total / 24.0f;
 			Net::Send(peer, Protocol::Encode(*clock), true);
+		}
+		if (scriptFrom && welcomed) {
+			const auto at = std::chrono::duration<double>(now - *scriptFrom).count();
+			if (const bool menu = at >= menuFrom && at < menuTo; menu != inMenu) {
+				inMenu = menu;
+				Protocol::PlayerStatus status;
+				status.flags = menu ? Protocol::kStatusInMenu : std::uint8_t{ 0 };
+				Net::Send(peer, Protocol::Encode(status), true);
+				std::cout << (menu ? "in a menu" : "out of the menu") << std::endl;
+			}
+		}
+		for (auto& [id, watch] : watches) {
+			if (const auto what = watch.Tick(now)) {
+				std::cout << std::format("npc {:08X} {}", id, *what) << std::endl;
+			}
 		}
 		if (now >= nextBeat) {
 			nextBeat = now + std::chrono::seconds(1);

@@ -48,6 +48,26 @@ namespace NpcRules
 	// stops following, we say kHave once, and a friend who hired it can have it.
 	inline constexpr auto FOLLOWER_EVERY = 15s;
 
+	// Our world stands still while a menu that pauses the game is up (Main::Update, +658870, AE ID 36564; SE +5B2FF0,
+	// 35565, skips the actors' updates then), but goes on telling the session of the NPCs it runs: they stood where they
+	// were in every friend's game. So once it has stood this long, the NPCs a friend is near go to that friend's game
+	// (F4Multiplayer's rule and its times, PauseHandOff.h). Not:
+	// - one that follows our player, carries them, or is what the menu is about (the merchant, whose pocket it is: held);
+	// - one our player fights: let go of, its fight would go on against whoever is there, or end. Our game stops saying it
+	//   fights it, though, so a friend whose player fights it too has it as soon as the book's own wait is over
+	//   (NpcBook::TAKEOVER_COOLDOWN).
+	// And a game that stands still asks for no NPC a friend could run. Once it goes on, the usual rules hold again: an NPC
+	// handed over stays with the friend until they leave it behind, so it never trades back and forth.
+	inline constexpr auto  STOPPED_AFTER = 5s;
+	inline constexpr float STOPPED_FRIEND_WITHIN = 6000.0f;
+
+	// Whether our player fought it within FIGHT_HOLD. a_stopped: how long our world has stood still. A fight does not pass
+	// while nothing in our world moves: one whose last blow was just before the menu is still on, however long the menu.
+	[[nodiscard]] inline bool FoughtLately(Clock::time_point a_last, Clock::time_point a_now, std::optional<Clock::duration> a_stopped)
+	{
+		return a_now - a_stopped.value_or(Clock::duration::zero()) - a_last < FIGHT_HOLD;
+	}
+
 	enum class Owner
 	{
 		kNobody,
@@ -69,7 +89,7 @@ namespace NpcRules
 		Owner                            owner = Owner::kNobody;
 		std::optional<Clock::time_point> unownedSince;  // when this game first saw it with nobody running it
 		std::optional<float>             ours;          // our player's distance from it; none in another space
-		std::optional<float>             nearestFriend;  // the nearest friend's distance from it, in its space; none: no friend there
+		std::optional<float>             nearestFriend;  // the nearest friend's distance from it, in its space, one whose own world stands still left out; none: no friend there
 		bool                             fighting = false;    // our player fought or talked to it within FIGHT_HOLD
 		bool                             followsUs = false;   // it follows our player (a follower, a summon, a mount)
 		bool                             spawn = false;       // made as this game ran (a summon): no other game has it to run
@@ -84,6 +104,26 @@ namespace NpcRules
 		// Our last kFollower claim of it, kept until we say kHave or kRelease of it: none, the book has not heard from us
 		// that it follows our player (or has heard that it stopped).
 		std::optional<Clock::time_point> saidFollows;
+		std::optional<Clock::duration>   stopped;       // how long our world has stood still (a menu that pauses it); none: it runs
+		bool                             held = false;  // whatever our world does, it stays: the menu up is about it, or its death is ours to say
+	};
+
+	// How long our world has stood still, from a look every frame.
+	class StoppedClock
+	{
+	public:
+		std::optional<Clock::duration> See(bool a_stopped, Clock::time_point a_now)
+		{
+			if (!a_stopped) {
+				since.reset();
+				return std::nullopt;
+			}
+			since = since.value_or(a_now);
+			return a_now - *since;
+		}
+
+	private:
+		std::optional<Clock::time_point> since;
 	};
 
 	// A friend's game is the better place for it: our player is in another space than it (it walked through a door our
@@ -99,6 +139,9 @@ namespace NpcRules
 	[[nodiscard]] inline Ask Decide(const Facts& a_facts, Clock::time_point a_now)
 	{
 		const auto since = [&](Clock::duration a_every) { return !a_facts.lastClaim || a_now - *a_facts.lastClaim >= a_every; };
+		// Our world stands still, and a friend near it could run it.
+		const bool stands = a_facts.stopped && !a_facts.held;
+		const bool theirs = stands && a_facts.nearestFriend && *a_facts.nearestFriend <= STOPPED_FRIEND_WITHIN;
 		if (a_facts.spawn) {
 			// Ours alone (common/NpcBook.h refuses it to anyone else): kept while it is loaded here, and asked for at once
 			// when nobody runs it. Letting it go would only have it asked for again.
@@ -123,15 +166,18 @@ namespace NpcRules
 				return Ask::kHave;
 			}
 			if (a_facts.fighting) {
-				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;
+				return since(FIGHT_EVERY) && !theirs ? Ask::kFight : Ask::kNone;
 			}
 			if (a_facts.followsUs) {
 				return Ask::kNone;
 			}
+			if (theirs && *a_facts.stopped >= STOPPED_AFTER) {
+				return since(CLAIM_EVERY) ? Ask::kRelease : Ask::kNone;
+			}
 			// With no friend near, nobody needs it run elsewhere more than here.
 			return BetterThere(a_facts) ? Ask::kRelease : Ask::kNone;
 		case Owner::kOther:
-			if (a_facts.fighting) {
+			if (a_facts.fighting && !stands) {
 				return since(FIGHT_EVERY) ? Ask::kFight : Ask::kNone;
 			}
 			if (a_facts.followsUs) {
@@ -147,6 +193,9 @@ namespace NpcRules
 		}
 		if (a_facts.followsUs) {
 			return Ask::kFollower;
+		}
+		if (theirs) {
+			return Ask::kNone;
 		}
 		if (a_facts.fighting) {
 			return Ask::kFight;

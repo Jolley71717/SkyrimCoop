@@ -99,7 +99,7 @@ namespace RemotePlayers
 	// The moment on this game's clock a friend's a_sentMs was (none: not known yet), for their shots (src/game/Shots.h).
 	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point> SenderTime(std::uint32_t a_playerId, std::uint32_t a_sentMs);
 	// Each friend's newest state, as it came (their place, for who is nearest an NPC).
-	[[nodiscard]] std::vector<Protocol::PlayerState> FriendStates();
+	[[nodiscard]] std::vector<Protocol::PlayerState> FriendStates(bool a_awake = false);
 	// Each friend who joined: their id, name, newest state (none yet: none came) and stand-in (none: not placed here),
 	// for the compass, the maps and the name over their head (FriendMarkers). Main thread.
 	struct Friend

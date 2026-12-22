@@ -1,6 +1,7 @@
 #include "Test.h"
 
 #include "../bot/Motion.h"
+#include "../bot/NpcWatch.h"
 #include "../bot/Replay.h"
 #include "../bot/Script.h"
 
@@ -533,4 +534,45 @@ TEST("bot motion: a jump rises to its height and lands after its time; jumps com
 	CHECK(!w.InAir());
 	w.Step(0.6f);
 	CHECK(w.InAir());
+}
+
+// The words a lane waits for (tools/fastlane/menustill.lane): an NPC that stands while its states come is not one heard of
+// no more, and neither is said of one that walks.
+TEST("bot watch: an NPC walks, stands with its states still coming, walks again, falls silent, is taken over, jumps")
+{
+	using namespace std::chrono_literals;
+	NpcWatch::Watch          watch;
+	const auto               from = NpcWatch::Clock::now();
+	auto                     now = from;
+	float                    x = 0;
+	std::vector<std::string> said;
+	const auto               run = [&](std::uint32_t a_runner, float a_speed, std::chrono::milliseconds a_for) {
+		for (const auto end = now + a_for; now < end; now += 100ms) {
+			x += a_speed * 0.1f;
+			for (auto& what : watch.Heard(a_runner, { x, 0, 0 }, now)) {
+				said.push_back(std::move(what));
+			}
+			CHECK(!watch.Tick(now));
+		}
+	};
+	run(1, 80, 5s);
+	CHECK((said == std::vector<std::string>{ "run by player 1", "walks" }));
+	said.clear();
+	run(1, 0, 2900ms);
+	CHECK(said.empty());
+	run(1, 0, 10s);
+	CHECK(said == std::vector<std::string>{ "stands, 30 states in 3.0 s" });
+	said.clear();
+	run(1, 80, 5s);
+	CHECK(said == std::vector<std::string>{ "walks" });
+	now += 2s;
+	CHECK(watch.Tick(now) == "is heard of no more");
+	CHECK(!watch.Tick(now + 1min));
+	said.clear();
+	run(2, 80, 5s);
+	CHECK(said.size() == 2 && said[0] == "run by player 2, 8 units from where player 1 had it" && said[1] == "walks");
+	said.clear();
+	x += 400;
+	run(2, 80, 200ms);
+	CHECK(said.size() == 1 && said[0] == "jumps 408 units");
 }

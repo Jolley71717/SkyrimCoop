@@ -107,6 +107,7 @@ down.helped_them = {player} を助け起こしました。
 down.helped_you = {player} があなたを助け起こしました。
 
 party.tag_hurt = {name}（{health}%）
+party.tag_menu = {name}［メニュー中］
 
 map.found = {player}が{place}を発見しました
 

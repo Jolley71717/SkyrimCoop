@@ -485,6 +485,13 @@ TEST("markers: a status is sent first, travel at once, other changes no sooner t
 	CHECK(Worth(std::nullopt, sent, 0ms));
 	CHECK(!Worth(sent, sent, 10s));
 
+	// A menu that stops their world: said like the rest, and the server and the friends read it (protocol 49).
+	auto menu = sent;
+	menu.flags = Protocol::kStatusInMenu;
+	CHECK(Worth(sent, menu, MarkerRules::STATUS_GAP));
+	CHECK(Worth(menu, sent, MarkerRules::STATUS_GAP));
+	CHECK(Protocol::DecodePlayerStatus(Protocol::Encode(menu)) == menu);
+
 	auto travel = sent;
 	travel.flags = Protocol::kStatusTravelling;
 	CHECK(Worth(sent, travel, 0ms));
