@@ -1289,7 +1289,11 @@ namespace DropSync
 		const auto start = Clock::now();
 		const auto out = std::exchange(forSave, {});
 		for (const auto& [id, base] : out) {
-			BuryNow(Ref(id, base), base, start);
+			try {
+				BuryNow(Ref(id, base), base, start);
+			} catch (const std::exception& e) {
+				logs::error("Save: {:08X}, placed for the save, failed to be taken out again: {}", id, e.what());  // the others still are
+			}
 		}
 		logs::info("Save: {} item(s) of ours lying in the session are in this save (placed in {} us, taken out again in {} us)", out.size(), placedIn.count(),
 			std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - start).count());
