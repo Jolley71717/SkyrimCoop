@@ -35,6 +35,11 @@ expect reply 'cell=000133C6' -- and is where they were, not in the ruin
 expect game none 'Quests: made (TG05 stage 50) here'
 dev 'quest TG05'
 expect reply 'quest=TG05 .*enabled=0 .*current=200 ' -- the quest is over here (engine state)
+dev console coc SnowVeilSanctum02 -- set-up: to the room first, away from the box: the console knows the box only once its room is loaded
+wait 6
+expect engine 14 3d == 1 60
+dev where
+expect reply 'cell=00025E24' -- in the room
 dev console 'player.moveto 0005622B' -- into the box (set-up)
 wait until game 'Keeps: TG05 is over here and its stage 50 was left out' 60 -- its script asked, and was refused
 wait 15
