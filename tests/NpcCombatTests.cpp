@@ -1710,6 +1710,25 @@ TEST("copy health: a KillEssential is a kill of a copy seen essential a moment b
 	CHECK(kill.hit.flags == (Protocol::kHitScript | Protocol::kHitEssential));
 }
 
+TEST("copy health: a script that restrains a dying or dead NPC does not stand it up")
+{
+	using namespace CopyHealth;
+	for (const std::uint32_t now : { LIFE_DYING, LIFE_DEAD }) {
+		CHECK(StaysDead(now, LIFE_RESTRAINED));
+		CHECK(StaysDead(now, LIFE_UNCONSCIOUS));
+		CHECK(StaysDead(now, LIFE_DONT_MOVE));
+		CHECK(!StaysDead(now, 0));          // raised
+		CHECK(!StaysDead(now, 4));          // up as a thrall or a zombie
+		CHECK(!StaysDead(now, LIFE_DEAD));  // dying ends in dead
+	}
+	// Every living state: the script has its way (restrained, bleeding out, down, let go again).
+	for (const std::uint32_t now : { 0u, 3u, 4u, 5u, 6u, 7u, 8u, 9u }) {
+		for (std::uint32_t wanted = 0; wanted <= 9; ++wanted) {
+			CHECK(!StaysDead(now, wanted));
+		}
+	}
+}
+
 TEST("copy health: a kill owed in the world before a load is not made in the one loaded, and one owed after it is")
 {
 	using Held = CopyHealth::HeldKills;

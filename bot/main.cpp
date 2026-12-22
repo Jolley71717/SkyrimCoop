@@ -127,6 +127,7 @@ namespace
 		case V::kEndWeather:
 		case V::kClaim:
 		case V::kRelease:
+		case V::kDied:
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
@@ -511,6 +512,9 @@ int main(int argc, char* argv[])
 				Net::Send(peer, Protocol::Encode(claims), true);
 				watched.insert(a_action.ref);
 			}
+			break;
+		case V::kDied:
+			Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { key(a_action.ref), playerId, 0 } } }), true);
 			break;
 		case V::kTalk:
 			talking.insert(a_action.ref);
