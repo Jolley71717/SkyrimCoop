@@ -60,6 +60,16 @@ namespace
 	}
 }
 
+TEST("menu rows: the difficulty page offers each player's own and every difficulty the ini knows, in the game's order")
+{
+	const auto options = MenuRows::Options(*MenuRows::Find("sDifficulty"));
+	REQUIRE(options.size() == Settings::DIFFICULTIES.size() + 1);
+	CHECK(options[0].value == "own");
+	for (std::size_t at = 0; at < Settings::DIFFICULTIES.size(); ++at) {
+		CHECK(options[at + 1].value == Settings::DIFFICULTIES[at]);
+	}
+}
+
 TEST("menu: every setting the ini has is a row, is set elsewhere in the menu, or is for test machines only")
 {
 	const auto root = SourceTree::Root();

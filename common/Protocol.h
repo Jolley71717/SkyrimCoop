@@ -331,6 +331,7 @@ namespace Protocol
 		kHostCommand = 141,  // the host's own game -> server: remove, ban or unban a player
 		kRemoved = 142,      // server -> a player the host removed: why; the connection closes after it
 		kHostInfo = 143,     // server -> the host's own game: the ban list, at its welcome and after each command
+		kRules = 144,        // the host's own game -> server -> every game, that one too: the host's rules
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -443,6 +444,20 @@ namespace Protocol
 		std::vector<std::string> plugins;
 
 		bool operator==(const PlayerMods&) const = default;
+	};
+
+	// The host's rules (kRules). The defaults are how a session without any is played.
+	struct Rules
+	{
+		static constexpr std::uint8_t  OWN_DIFFICULTY = 0xFF;  // each player's own
+		static constexpr std::uint8_t  MAX_DIFFICULTY = 5;     // 0 Novice to 5 Legendary, as the game numbers them
+		static constexpr std::uint16_t MIN_DOWN = 15, MAX_DOWN = 600;
+
+		bool          friendlyFire = false;
+		std::uint16_t downSeconds = 45;  // how long a player who is down waits for help
+		std::uint8_t  difficulty = OWN_DIFFICULTY;
+
+		bool operator==(const Rules&) const = default;
 	};
 
 	// What the host does about a player (kHostCommand). Only the host's own game is heard (Server::Options::hostIdentity).
@@ -2887,6 +2902,31 @@ namespace Protocol
 			return std::nullopt;
 		}
 		msg.plugins = std::move(*plugins);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Rules& a_msg)
+	{
+		Writer w{ MessageType::kRules };
+		w.U8(a_msg.friendlyFire ? 1 : 0);
+		w.U16(a_msg.downSeconds);
+		w.U8(a_msg.difficulty);
+		return w.Data();
+	}
+
+	inline std::optional<Rules> DecodeRules(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto fire = r.U8();
+		Rules      msg;
+		msg.friendlyFire = fire != 0;
+		msg.downSeconds = r.U16();
+		msg.difficulty = r.U8();
+		if (!r.AtEnd() || fire > 1 || msg.downSeconds < Rules::MIN_DOWN || msg.downSeconds > Rules::MAX_DOWN ||
+			(msg.difficulty > Rules::MAX_DIFFICULTY && msg.difficulty != Rules::OWN_DIFFICULTY)) {
+			return std::nullopt;
+		}
 		return msg;
 	}
 

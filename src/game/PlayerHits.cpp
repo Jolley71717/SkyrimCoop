@@ -1,3 +1,4 @@
+#include "game/HostRules.h"
 #include "game/PlayerHits.h"
 
 #include "DevLine.h"
@@ -161,6 +162,7 @@ namespace PlayerHits
 		std::atomic<std::uint64_t> copyBlowsRefused{ 0 };  // a copy's blow on our player who it does not fight here
 		std::atomic<std::uint64_t> copyBlowsLet{ 0 };      // ... on our player who it does
 		std::atomic<RE::FormID>    lastRefused{ 0 };
+		std::atomic<std::uint64_t> standInBlows{ 0 };  // a friend's on our player, friendly fire on
 
 		bool CopyBlowRefused(RE::Actor* a_attacker, RE::Actor* a_target, RE::Projectile* a_projectile)
 		{
@@ -185,7 +187,17 @@ namespace PlayerHits
 			if (CopyBlowRefused(a_attacker, a_target, a_projectile)) {
 				return;
 			}
+			const bool counts = a_attacker && a_target &&
+			                    PlayerHitRules::StandInBlowCounts(RemotePlayers::IsStandInId(a_attacker->GetFormID()), a_target->IsPlayerRef(), HostRules::FriendlyFire());
+			const auto values = counts ? a_attacker->AsActorValueOwner() : nullptr;
+			if (values) {
+				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 1.0f);  // the hit is reckoned within the call (HitData::Populate, +7EFCA0)
+				standInBlows.fetch_add(1, std::memory_order_relaxed);
+			}
 			originalHitMe(a_attacker, a_target, a_projectile, a_leftHand);
+			if (values) {
+				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 0.0f);
+			}
 		}
 
 		// The call at a_site, if it is the game's call of a_hitMe (E8 and its offset), made a call of ours.
@@ -251,7 +263,7 @@ namespace PlayerHits
 		// not a stand-in, not a copy of another game's NPC.
 		const bool ours = a_caster->IsPlayerRef();
 		const bool runHere = !ours && !RemotePlayers::IsStandInId(a_caster->GetFormID()) && !NpcSync::OthersCopy(a_caster);
-		switch (ours ? PlayerHitRules::JudgeOurs(PipeOf(a_data), Helps(a_data.magicItem, base)) :
+		switch (ours ? PlayerHitRules::JudgeOurs(PipeOf(a_data), Helps(a_data.magicItem, base), Harmful(base) && HostRules::FriendlyFire()) :
 		               PlayerHitRules::JudgeAtRunner(runHere, Allies::IsOurs(a_caster->GetFormID()), PipeOf(a_data), Harmful(base))) {
 		case PlayerHitRules::AtRunner::kNotOurs:
 			return false;
@@ -398,7 +410,7 @@ namespace PlayerHits
 			}
 			const bool friends = caster && Allies::IsFriends(caster->GetFormID());
 			const auto verdict = PlayerHitRules::JudgeHeard(fresh, friends, effect && Harmful(effect->baseEffect), Ready(player), fromPlayer,
-				effect && Helps(item, effect->baseEffect));
+				effect && Helps(item, effect->baseEffect), HostRules::FriendlyFire());
 			if (verdict == PlayerHitRules::Heard::kDupe) {
 				counts.dupes.fetch_add(1, std::memory_order_relaxed);
 				continue;
@@ -475,9 +487,9 @@ namespace PlayerHits
 		const auto refused = counts.friendly.load() + counts.noPlayer.load() + counts.notTaken.load() + counts.noItem.load() + counts.noCaster.load();
 		return std::format(
 			"playerHits active={} run={:08X} sent={} spared={} unsent={} heard={} applied={} refused={} dupes={} notTaken={} noItem={} friendly={} noPlayer={} "
-			"noCaster={} fromCopyRefused={} standInHits={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X} healsNoted={} healsSent={} healsRepeated={} healsUnmet={} healsTaken={}",
+			"noCaster={} fromCopyRefused={} standInHits={} standInBlows={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X} healsNoted={} healsSent={} healsRepeated={} healsUnmet={} healsTaken={}",
 			active ? 1 : 0, run, counts.sent.load(), counts.spared.load(), counts.unsent.load(), counts.heard.load(), counts.applied.load(), refused, counts.dupes.load(),
 			counts.notTaken.load(), counts.noItem.load(), counts.friendly.load(), counts.noPlayer.load(), counts.noCaster.load(), counts.fromCopyRefused.load(), counts.standInHits.load(),
-			copyBlowsRefused.load(), copyBlowsLet.load(), lastRefused.load(), counts.healsNoted.load(), counts.healsSent.load(), counts.healsRepeated.load(), counts.healsUnmet.load(), counts.healsTaken.load());
+			standInBlows.load(), copyBlowsRefused.load(), copyBlowsLet.load(), lastRefused.load(), counts.healsNoted.load(), counts.healsSent.load(), counts.healsRepeated.load(), counts.healsUnmet.load(), counts.healsTaken.load());
 	}
 }

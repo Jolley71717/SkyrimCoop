@@ -32,6 +32,7 @@
 #include "game/Riding.h"
 #include "game/Downed.h"
 #include "game/GameThread.h"
+#include "game/HostRules.h"
 #include "game/Pairs.h"
 #include "game/Allies.h"
 #include "game/Damage.h"
@@ -108,6 +109,7 @@ namespace Session
 		std::uint64_t                     actionsSent = 0;  // our player's graph events sent (PlayerActions)
 		std::string                       lastEnd = "none";
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
+		std::optional<Protocol::Rules>       saidRules;  // hosting: our settings as the server last heard them
 		std::vector<Protocol::HostInfo::Ban> bans;  // hosting: the server's list (kHostInfo)
 		// Our mods against each other player's (kPlayerMods), for the menu's Compare mods page.
 		std::map<std::uint32_t, std::shared_ptr<const ModDiff::Difference>> mods;
@@ -133,6 +135,7 @@ namespace Session
 			names.clear();
 			mods.clear();
 			bans.clear();
+			saidRules.reset();
 			playerId = 0;
 			hostId = 0;
 			sentLooks.reset();
@@ -344,6 +347,11 @@ namespace Session
 					logs::warn("Session: the host {} us", msg->banned ? "banned" : "removed");
 					turnedAway = true;
 					Tell(Text::Get(msg->banned ? "notice.banned" : "notice.kicked"));
+				}
+				break;
+			case Protocol::MessageType::kRules:
+				if (const auto msg = Protocol::DecodeRules(a_data)) {
+					HostRules::Heard(*msg);
 				}
 				break;
 			case Protocol::MessageType::kHostInfo:
@@ -672,6 +680,13 @@ namespace Session
 
 		void SendOurs(Clock::time_point a_now)
 		{
+			// Hosting: the rules, at the welcome and as the host changes them in the menu.
+			if (role == Role::kHost) {
+				if (const auto rules = Settings::RulesOf(Config::Get()); rules != saidRules) {
+					saidRules = rules;
+					Send(Protocol::Encode(rules), true);
+				}
+			}
 			if (a_now >= nextState) {
 				// From the time the last was due, not when the tick came (about every 16 ms): 20 a second, not 15. One
 				// that fell far behind (a stall) starts over from now rather than sending a burst.
@@ -851,6 +866,7 @@ namespace Session
 		Allies::Clear();
 		PlayerHits::Clear();
 		Damage::Clear();
+		HostRules::Clear();
 		Downed::Clear();  // friends' downs forgotten; ours goes on (its clock ends it)
 		Reactions::Clear();
 		Shots::Clear();   // our launches ended while the stand-ins and copies that shot them are still there
@@ -960,6 +976,8 @@ namespace Session
 			PlayerHits::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Reactions::Frame");
 			Reactions::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("HostRules::Frame");
+			HostRules::Frame();
 			GameThread::Stage("Downed::Frame");
 			Downed::Frame(RemotePlayers::Count(), [](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Knocks::Frame");

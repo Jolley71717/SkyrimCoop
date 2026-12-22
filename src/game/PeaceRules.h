@@ -348,14 +348,16 @@ namespace PeaceRules
 		kKept,       // a stand-in's own effect on itself, of a kind it shows (StandInRules::MagicKept)
 		kHelps,      // a stand-in's effect that helps our player (EffectRules::HelpsPlayer: a friend's Healing Hands): given
 		             // here, the one game where our player stands
+		kHarms,      // a stand-in's effect that harms our player, friendly fire on: taken here, with our player's resistances
 		kRefused,    // a stand-in's effect on anyone else, or one on itself it does not show: its friend's game deals it
 		kRefusedOn,  // anyone's effect on a stand-in (a spell, a shout, a trap's, a hazard's, our player's heal): its
 		             // friend is not here; what is meant for them is sent to their game (PlayerHits)
 	};
 
 	// a_onItself: the caster is the target; a_keptKind: StandInRules::MagicKept's verdict on the effect's kind;
-	// a_helpsUs: it is on our player and helps them (EffectRules::HelpsPlayer).
-	[[nodiscard]] constexpr Magic JudgeMagic(bool a_casterIsStandIn, bool a_targetIsStandIn, bool a_onItself, bool a_keptKind, bool a_helpsUs = false)
+	// a_helpsUs: it is on our player and helps them (EffectRules::HelpsPlayer); a_harmsUs: it is on our player, harms them, and
+	// friendly fire is on (HostRules).
+	[[nodiscard]] constexpr Magic JudgeMagic(bool a_casterIsStandIn, bool a_targetIsStandIn, bool a_onItself, bool a_keptKind, bool a_helpsUs = false, bool a_harmsUs = false)
 	{
 		if (a_casterIsStandIn && a_onItself) {
 			return a_keptKind ? Magic::kKept : Magic::kRefused;
@@ -366,6 +368,6 @@ namespace PeaceRules
 		if (!a_casterIsStandIn) {
 			return Magic::kLet;
 		}
-		return a_helpsUs ? Magic::kHelps : Magic::kRefused;
+		return a_helpsUs ? Magic::kHelps : a_harmsUs ? Magic::kHarms : Magic::kRefused;
 	}
 }

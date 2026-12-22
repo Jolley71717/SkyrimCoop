@@ -95,6 +95,33 @@ TEST("downed protocol: a state past the last, seconds left while not waiting, a 
 	CHECK(!Protocol::DecodeHelpUp(help));
 }
 
+// ---- the host's rule ----
+
+TEST("downed rules: the wait for help is the host's, and one changed while a player is down counts at once")
+{
+	for (const auto wait : { 15s, 45s, 300s }) {
+		DownRules::Self self;
+		auto            facts = Down();
+		facts.downFor = wait;
+		const auto t = DownRules::Clock::time_point{ 1000s };
+		(void)self.Frame(facts, t);
+		REQUIRE(self.Now() == DownRules::Phase::kDown);
+		CHECK(self.SecondsLeft(t) == static_cast<int>(wait.count()));
+		(void)self.Frame(facts, t + wait - 1s);
+		CHECK(self.Now() == DownRules::Phase::kDown);
+		(void)self.Frame(facts, t + wait);
+		CHECK(self.Now() == DownRules::Phase::kBledOut);
+	}
+	DownRules::Self self;
+	auto            facts = Down();
+	const auto      t = DownRules::Clock::time_point{ 1000s };
+	(void)self.Frame(facts, t);
+	facts.downFor = 120s;
+	(void)self.Frame(facts, t + 60s);
+	CHECK(self.Now() == DownRules::Phase::kDown);
+	CHECK(self.SecondsLeft(t + 60s) == 60);
+}
+
 // ---- the server ----
 
 TEST("downed server: a down goes to the others with the sender named, a waiting one is kept for a joiner, an up ends it")

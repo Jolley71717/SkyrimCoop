@@ -204,6 +204,44 @@ TEST("host controls: a player nothing is known of is removed, and the host is to
 	CHECK(f.server.Players() == 1u);
 }
 
+TEST("host rules: the host's go to every game, a joiner's too, and no one else's are taken")
+{
+	Fixture f{ Options() };
+	(void)JoinHost(f);
+	const auto bob = JoinBob(f, 2);
+	const auto first = f.fake->WaitFor(2, Fixture::Type(MT::kRules));
+	REQUIRE(first);
+	CHECK((Protocol::DecodeRules(*first) == Protocol::Rules{}));  // none said yet: as without rules
+	(void)f.fake->Take(1);
+	const Protocol::Rules rules{ .friendlyFire = true, .downSeconds = 90, .difficulty = 5 };
+	f.fake->Deliver(1, Protocol::Encode(rules));
+	for (const PeerId peer : { 1, 2 }) {
+		const auto told = f.fake->WaitFor(peer, Fixture::Type(MT::kRules));
+		REQUIRE(told);
+		CHECK((Protocol::DecodeRules(*told) == rules));
+	}
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Rules{ .downSeconds = 600 }));
+	CHECK(f.LoggedSoon(std::format("player {} is not the host, and sent rules", bob)));
+	REQUIRE(f.Join(3, Fixture::MakeHello("Carol", 0xCA)));
+	const auto late = f.fake->WaitFor(3, Fixture::Type(MT::kRules));
+	REQUIRE(late);
+	CHECK((Protocol::DecodeRules(*late) == rules));
+}
+
+TEST("host rules: they come back as they went, and nothing out of range is read")
+{
+	const Protocol::Rules rules{ .friendlyFire = true, .downSeconds = 600, .difficulty = 0 };
+	CHECK((Protocol::DecodeRules(Protocol::Encode(rules)) == rules));
+	CHECK(!Protocol::DecodeRules(Protocol::Encode(Protocol::Rules{ .downSeconds = 14 })));
+	CHECK(!Protocol::DecodeRules(Protocol::Encode(Protocol::Rules{ .downSeconds = 601 })));
+	CHECK(!Protocol::DecodeRules(Protocol::Encode(Protocol::Rules{ .difficulty = 6 })));
+	auto packet = Protocol::Encode(rules);
+	packet[1] = 2;
+	CHECK(!Protocol::DecodeRules(packet));
+	packet.pop_back();
+	CHECK(!Protocol::DecodeRules(packet));
+}
+
 TEST("ban list: saved and read back, matched by either identity, lifted by its id")
 {
 	TempFile file;

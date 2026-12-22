@@ -4,6 +4,7 @@
 #include "BugReport.h"
 #include "Config.h"
 #include "CrashWatch.h"
+#include "game/HostRules.h"
 #include "game/Menu.h"
 #include "DevLine.h"
 #include "MainThread.h"
@@ -1766,6 +1767,7 @@ namespace DevCommands
 			{ "effects", EffectsCommand },
 			{ "damage", DamageCommand },
 			{ "allies", AlliesCommand },
+			{ "rules", [](std::string_view) { return HostRules::Describe(); } },
 			{ "playerhits", PlayerHitsCommand },
 			{ "downed", DownedCommand },
 			{ "reactions", ReactionsCommand },

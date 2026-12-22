@@ -4,6 +4,7 @@
 #include "game/Damage.h"
 #include "game/DownRules.h"
 #include "game/EngineAction.h"
+#include "game/HostRules.h"
 #include "game/LocalPlayer.h"
 #include "game/RemotePlayers.h"
 
@@ -106,6 +107,7 @@ namespace Downed
 		{
 			DownRules::Facts facts;
 			facts.friends = a_friends > 0;
+			facts.downFor = HostRules::DownFor();
 			const auto base = a_player->GetActorBase();
 			const bool actorFlag = a_player->GetActorRuntimeData().boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential);
 			facts.ours = oursOn && actorFlag;
@@ -155,10 +157,10 @@ namespace Downed
 				GiveHealth(a_player);
 			}
 			if (a_step.wentDown) {
-				logs::info("Downed: our player is down; waiting {} s for a friend's help", DownRules::BLEED_OUT.count());
+				logs::info("Downed: our player is down; waiting {} s for a friend's help", HostRules::DownFor().count());
 				// What took its health, blow by blow (Damage): the evidence of a down nobody expected.
 				logs::info("Downed: our player's last losses (30 s): {}", Damage::OurLosses(std::chrono::seconds{ 30 }));
-				Show(Text::Format("down.you", { { "n", static_cast<int>(DownRules::BLEED_OUT.count()) } }));
+				Show(Text::Format("down.you", { { "n", static_cast<int>(HostRules::DownFor().count()) } }));
 				// A stored set of controls left from before is what the engine's up puts back (DownRules::StoredOnDown).
 				if (const auto map = RE::ControlMap::GetSingleton()) {
 					std::uint32_t enabled = 0;

@@ -33,7 +33,7 @@ namespace DownRules
 	using Clock = std::chrono::steady_clock;
 	using namespace std::chrono_literals;
 
-	inline constexpr auto  BLEED_OUT = 45s;           // down this long with no help: the death
+	inline constexpr auto  BLEED_OUT = 45s;           // unless the host says another (Facts::downFor): down this long with no help: the death
 	inline constexpr auto  HELP_TIME = 2s;            // a friend this long within HELP_RANGE helps us up
 	inline constexpr float HELP_RANGE = 300.0f;       // game units (about four metres) from where the friend lies
 	inline constexpr auto  HELP_AGAIN = 3s;           // a helper asks again no sooner (its first was lost, or came late)
@@ -97,6 +97,7 @@ namespace DownRules
 	struct Facts
 	{
 		bool friends = false;        // another player is in the session
+		std::chrono::seconds downFor{ BLEED_OUT };  // the host's rule (HostRules::DownFor)
 		bool ours = false;           // our essential flag is on (set by us)
 		bool elsewise = false;       // essential (or protected) for another reason: a quest, a mod, the console
 		bool down = false;           // the engine's bleedout (its life state: essential down or bleeding out)
@@ -147,6 +148,7 @@ namespace DownRules
 		Step Frame(const Facts& a_facts, Clock::time_point a_now)
 		{
 			Step step;
+			bleedOutAfter = a_facts.downFor;
 			const auto played = last && !a_facts.paused ? a_now - *last : Clock::duration::zero();
 			last = a_now;
 			switch (phase) {
@@ -198,14 +200,14 @@ namespace DownRules
 				if (!a_facts.noRecovery) {
 					step.noRecovery = true;  // the same
 				}
-				if (a_now - downAt >= BLEED_OUT) {
+				if (a_now - downAt >= bleedOutAfter) {
 					phase = Phase::kBledOut;
 					++counts.bledOut;
 					bleedOut(a_now, step);
 					break;
 				}
 				for (const int at : REMIND_AT) {
-					if (BLEED_OUT > std::chrono::seconds(at) + 5s && SecondsLeft(a_now) <= at && (reminded == 0 || at < reminded)) {
+					if (bleedOutAfter > std::chrono::seconds(at) + 5s && SecondsLeft(a_now) <= at && (reminded == 0 || at < reminded)) {
 						reminded = at;
 						step.remind = at;
 					}
@@ -338,13 +340,15 @@ namespace DownRules
 			if (phase != Phase::kDown) {
 				return 0;
 			}
-			const auto left = std::chrono::duration_cast<std::chrono::seconds>(BLEED_OUT - (a_now - downAt) + 999ms).count();
+			const auto left = std::chrono::duration_cast<std::chrono::seconds>(bleedOutAfter - (a_now - downAt) + 999ms).count();
 			return static_cast<int>(std::clamp<long long>(left, 0, 0xFFFF));
 		}
 
 		Counts counts;
 
 	private:
+		std::chrono::seconds bleedOutAfter{ BLEED_OUT };
+
 		void keepOurs(const Facts& a_facts, Step& a_step) const
 		{
 			if (!a_facts.ours) {

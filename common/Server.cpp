@@ -338,6 +338,7 @@ void Server::Run()
 	std::uint32_t                                    nextPlayerId = 1;
 	std::uint32_t                                    hostId = 0;
 	BanList                                          bans;
+	Protocol::Rules                                  rules;  // the host's (kRules); the defaults without one
 	if (!options.banFile.empty()) {
 		if (const auto wrong = bans.Load(options.banFile); !wrong.empty()) {
 			log("server: bans: " + wrong);
@@ -544,7 +545,7 @@ void Server::Run()
 			log(std::format("server: {} item(s) player {} dropped went with them", withdrawn.size(), a_peer.playerId));
 		}
 		if (a_peer.playerId == hostId) {
-			hostId = 0;
+			hostId = 0;  // the rules stay: the session goes on as it was played
 		}
 		// The NPCs their game ran are nobody's now: the games that have them loaded claim them again. Their spawns go.
 		if (const auto released = npcs.Leave(a_peer.playerId); !released.empty()) {
@@ -838,6 +839,7 @@ void Server::Run()
 			pickupsFullSaid = false;
 			traps.Clear();  // ... and what became of its traps
 			trapsFullSaid = false;
+			rules = {};  // ... and its host's rules
 		} else if (otherOrder) {
 			// Not their name, and no player number yet: where they come from (masked) says which joiner it was.
 			log(std::format("server: {} has another load order ({}); its form IDs are translated by plugin name", transports[a_key.first]->Describe(a_key.second),
@@ -895,6 +897,7 @@ void Server::Run()
 				}
 			}
 		}
+		send(a_key, Protocol::Encode(rules), true);  // the host's rules
 		// The session's doors, after the players: what was opened, closed, locked and picked before they came.
 		sendRefs(a_key);
 		sendQuests(a_key);  // ... and its quests: the stages done, the objectives, the ends
@@ -2300,6 +2303,19 @@ void Server::Run()
 				}
 				line->playerId = a_peer.playerId;
 				broadcast(Protocol::Encode(*line, MT::kRemoteLine), true, &a_key);
+			}
+			break;
+		case MT::kRules:
+			if (hostId == 0 || a_peer.playerId != hostId) {
+				if (!a_peer.toldNoCommand) {
+					a_peer.toldNoCommand = true;
+					log(std::format("server: player {} is not the host, and sent rules; not taken (said once)", a_peer.playerId));
+				}
+			} else if (const auto said = Protocol::DecodeRules(a_data); said && *said != rules) {
+				rules = *said;
+				log(std::format("server: the host's rules: friendly fire {}, {} s to be helped up, difficulty {}", rules.friendlyFire ? "on" : "off", rules.downSeconds,
+					rules.difficulty == Protocol::Rules::OWN_DIFFICULTY ? std::string{ "each player's own" } : std::to_string(rules.difficulty)));
+				broadcast(Protocol::Encode(rules), true, nullptr);
 			}
 			break;
 		case MT::kHostCommand:

@@ -116,6 +116,21 @@ TEST("player hit rules: the runner sends its NPC's target-actor harm on a stand-
 	CHECK(JudgeAtRunner(true, false, Pipe::kVictim, true) == AtRunner::kNotOurs);   // the friend's game sees it from its copy
 }
 
+TEST("player hit rules: with friendly fire on, a player's harm goes the way their help does, and a stand-in's blow lands on our player alone")
+{
+	CHECK(JudgeOurs(Pipe::kRunner, false, true) == AtRunner::kSend);
+	CHECK(JudgeOurs(Pipe::kVictim, false, true) == AtRunner::kNotOurs);  // aimed: the friend's game replays it, and takes it there
+	CHECK(JudgeHeard(true, false, true, true, true, false, true) == Heard::kApply);
+	CHECK(JudgeHeard(true, false, true, true, true, false, false) == Heard::kFriendly);  // the victim's own word on the rule
+	CHECK(JudgeHeard(true, false, false, true, true, false, true) == Heard::kFriendly);  // neither harm nor help: a script's
+	CHECK(JudgeHeard(true, true, true, true, false, false, true) == Heard::kFriendly);   // a friend's companion is spared still
+	CHECK(JudgeHeard(false, false, true, true, true, false, true) == Heard::kDupe);
+	CHECK(PlayerHitRules::StandInBlowCounts(true, true, true));
+	CHECK(!PlayerHitRules::StandInBlowCounts(true, true, false));
+	CHECK(!PlayerHitRules::StandInBlowCounts(true, false, true));   // on an NPC: dealt in the friend's game
+	CHECK(!PlayerHitRules::StandInBlowCounts(false, true, true));
+}
+
 TEST("player hit rules: our player's own spell on a friend is sent only when it helps and only the target-actor kind; nothing else of theirs is taken")
 {
 	CHECK(JudgeOurs(Pipe::kRunner, true) == AtRunner::kSend);      // Healing Hands, Heal Other

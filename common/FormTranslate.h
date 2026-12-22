@@ -179,6 +179,7 @@ namespace FormTranslate
 		case MT::kHostCommand:
 		case MT::kRemoved:
 		case MT::kHostInfo:
+		case MT::kRules:
 		case MT::kAskRefStates:
 		case MT::kAskQuests:
 		case MT::kQuestReset:
