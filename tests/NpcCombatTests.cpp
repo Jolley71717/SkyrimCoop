@@ -1787,3 +1787,38 @@ TEST("copy health: a script's kill its runner answered is sent no more, but stay
 	CHECK(!full.Script(0x90000, false, t0));
 	CHECK(full.Script(0x10000, true, t0));  // one owed already is no more
 }
+
+TEST("copy health: a spawn's owed kill goes with the spawn, not with its copy's id: to its next copy, and to none once it is gone")
+{
+	using Held = CopyHealth::HeldKills;
+	const Steady::time_point t0{ 100s };
+	const Held::Spawn        spawn{ 0xFF000D80u, 1u };
+	Held                     held;
+	// Its copy is taken away for a save and placed again under another id.
+	held.Script(0xFF000AAA, true, t0);
+	held.Away(0xFF000AAA, spawn);
+	CHECK(!held.Owes(0xFF000AAA));  // the id is free: whatever the engine gives it to owes nothing
+	held.Back(0xFF000BBB, spawn);
+	CHECK(held.Owes(0xFF000BBB));
+	CHECK(held.Look(0xFF000BBB, true, false, t0).byUs);
+	// Said gone while its copy is away: the next spawn under its key owes nothing.
+	held.Away(0xFF000BBB, spawn);
+	held.Ended(spawn);
+	held.Back(0xFF000CCC, spawn);
+	CHECK(!held.Owes(0xFF000CCC));
+	// A copy placed under an id something is still held under starts owing nothing of it.
+	held.Script(0xFF000DDD, false, t0);
+	held.Back(0xFF000DDD, spawn);
+	CHECK(!held.Owes(0xFF000DDD));
+	// Our player's blow is owed only a moment, by the copy it hit.
+	held.Blow(0xFF000EEE, t0);
+	held.Away(0xFF000EEE, spawn);
+	held.Back(0xFF000FFF, spawn);
+	CHECK(!held.Owes(0xFF000FFF));
+	// A session's end or a load: nothing waits.
+	held.Script(0xFF000AAA, false, t0);
+	held.Away(0xFF000AAA, spawn);
+	held.Clear();
+	held.Back(0xFF000BBB, spawn);
+	CHECK(!held.Owes(0xFF000BBB));
+}

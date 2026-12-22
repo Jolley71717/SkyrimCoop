@@ -943,8 +943,15 @@ namespace NpcSync
 			}
 		}
 
+		std::mutex            heldLock;  // taken after copyLock, never before it
+		CopyHealth::HeldKills held;      // under heldLock: what is owed of the kills held here (KillHook)
+
 		void TakeAwaySpawn(const Key& a_key, Copy& a_copy, std::string_view a_why)
 		{
+			if (a_copy.spawned && a_copy.actorId != 0) {
+				std::scoped_lock l{ heldLock };
+				held.Away(a_copy.actorId, { a_key.id, a_key.spawner });
+			}
 			const auto actor = a_copy.handle.get();
 			if (a_copy.spawned && actor && actor->GetFormID() == a_copy.actorId) {
 				RemotePlayers::TakeOut(actor.get(), a_copy.placedAt);
@@ -2261,6 +2268,10 @@ namespace NpcSync
 					}
 					copy.bodyAt.reset();
 					copyByActor[actor] = job.key;
+					{
+						std::scoped_lock h{ heldLock };
+						held.Back(copy.actorId, { job.key.id, job.key.spawner });
+					}
 					RemotePlayers::SetCopies(copyByActor.size());
 					++counts.spawnsPlaced;
 					logs::info("NPCs: player {}'s spawn {:08X} shown by a copy {:08X} of {:08X} at ({:.0f},{:.0f},{:.0f})", job.key.spawner, job.key.id, copy.actorId, job.base, job.at.x,
@@ -2472,8 +2483,6 @@ namespace NpcSync
 		std::atomic<std::uint64_t>  scriptKillsRefused{ 0 };   // a friend's such kill of an NPC we run, essential here, refused
 		std::atomic<std::uint64_t>  killsLeftAlive{ 0 };       // a friend's killing blow on an NPC we run that left it alive here
 		std::atomic<std::uint64_t>  killsOutlived{ 0 };        // a friend's blow that killed their copy, less than the NPC's health here
-		std::mutex                  heldLock;
-		CopyHealth::HeldKills       held;  // under heldLock: what is owed of the kills held here
 
 		void KillHook(RE::Actor* a_this, RE::Actor* a_attacker, float a_damage, bool a_sendEvent, bool a_ragdollInstant)
 		{
@@ -2563,6 +2572,7 @@ namespace NpcSync
 					held.Dead(id);
 				}
 			}
+			held.Ended({ a_key.id, a_key.spawner });
 		}
 
 		void HeldAnswered(const Key& a_key)
@@ -2886,6 +2896,7 @@ namespace NpcSync
 				health.erase(it);
 			}
 			LootSync::SpawnGone(a_key);
+			HeldDeadKey(a_key);
 		}
 
 		// Our made NPC a_id shows a friend's (a_theirs, its twin: the server heard theirs first). It is no NPC of ours to
@@ -3169,6 +3180,7 @@ namespace NpcSync
 			}
 			health.erase(key);
 			LootSync::SpawnGone(key);
+			HeldDeadKey(key);
 			++counts.spawnsGone;
 			std::scoped_lock l{ copyLock };
 			if (const auto copy = copies.find(key); copy != copies.end()) {
@@ -3592,6 +3604,7 @@ namespace NpcSync
 					++madeCounts.theirsGone;
 				}
 				LootSync::SpawnGone(made.key);
+				HeldDeadKey(made.key);
 				continue;
 			}
 			if (theirMade.size() >= Protocol::MAX_NPCS && !theirMade.contains(made.key)) {

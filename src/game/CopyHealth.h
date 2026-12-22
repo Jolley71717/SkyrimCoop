@@ -905,6 +905,38 @@ namespace CopyHealth
 			return owed;
 		}
 
+		// A spawn is told apart by its key (its id in its spawner's game, the spawner): the copy that shows it is taken away
+		// around a save and placed again under another id, and the engine gives the old id to anything.
+		using Spawn = std::pair<std::uint32_t, std::uint32_t>;
+
+		// The copy a_id of a_spawn is taken out of the world: a script's kill still owed waits for its next copy, and nothing is
+		// owed under that id.
+		void Away(std::uint32_t a_id, const Spawn& a_spawn)
+		{
+			if (const auto it = entries.find(a_id); it != entries.end()) {
+				if (it->second.script && (away.size() < MOST || away.contains(a_spawn))) {
+					away[a_spawn] = it->second;
+				}
+				entries.erase(it);
+			}
+			essentialAt.erase(a_id);
+		}
+
+		// a_spawn is shown by a new copy, a_id: what it owes is that copy's, and what was held under the id is not.
+		void Back(std::uint32_t a_id, const Spawn& a_spawn)
+		{
+			Dead(a_id);
+			if (const auto it = away.find(a_spawn); it != away.end()) {
+				if (auto* entry = Entry(a_id)) {
+					*entry = it->second;
+				}
+				away.erase(it);
+			}
+		}
+
+		// a_spawn is no more (it died, or its spawner's game deleted it): its next copy owes nothing.
+		void Ended(const Spawn& a_spawn) { away.erase(a_spawn); }
+
 		// It died (here, or its runner or the session said so): nothing is owed, and it is raised, if ever, owing nothing.
 		void Dead(std::uint32_t a_id)
 		{
@@ -929,6 +961,7 @@ namespace CopyHealth
 		{
 			entries.clear();
 			essentialAt.clear();
+			away.clear();
 		}
 		[[nodiscard]] bool        Owes(std::uint32_t a_id) const { return entries.contains(a_id); }
 		[[nodiscard]] std::size_t Size() const { return entries.size(); }
@@ -954,6 +987,7 @@ namespace CopyHealth
 		}
 
 		std::unordered_map<std::uint32_t, Owed>              entries;
+		std::map<Spawn, Owed>                                away;  // spawns' whose copy is not in the world now
 		std::unordered_map<std::uint32_t, Clock::time_point> essentialAt;  // copies seen essential here, when last
 	};
 
