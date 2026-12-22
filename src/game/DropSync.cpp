@@ -308,10 +308,19 @@ namespace DropSync
 			if (const auto charge = extra.GetByType<RE::ExtraCharge>(); charge && item.enchantment != 0) {
 				item.charge = charge->charge;
 			}
-			if (const auto poison = extra.GetByType<RE::ExtraPoison>(); poison && poison->poison) {
+			if (const auto poison = extra.GetByType<RE::ExtraPoison>(); poison && poison->poison && poison->count > 0) {
 				item.poison = poison->poison->GetFormID();
 				item.poisonCount = (std::min<std::uint32_t>)(poison->count, 65535);
 				a_facts.runtimePoison = FormIds::IsRuntime(item.poison);
+				a_facts.poisoned = true;
+			}
+			const auto us = Player() ? Player()->GetActorBase() : nullptr;
+			if (const auto owner = extra.GetOwner(); owner && owner != us) {
+				a_facts.stolen = true;
+				a_facts.ownerUntold = FormIds::IsRuntime(owner->GetFormID()) || !owner->Is(RE::FormType::NPC, RE::FormType::Faction);  // OwnerForm places no other
+				if (!a_facts.poisoned) {
+					item.poison = owner->GetFormID();  // Protocol::StolenFrom
+				}
 			}
 			if (const auto soul = static_cast<std::int32_t>(extra.GetSoulLevel()); soul > 0 && soul <= Protocol::MAX_SOUL) {
 				item.soul = static_cast<std::uint8_t>(soul);
@@ -357,7 +366,7 @@ namespace DropSync
 					}
 				}
 			}
-			if (a_item.poison != 0 && !extra.HasType<RE::ExtraPoison>()) {
+			if (a_item.poison != 0 && a_item.poisonCount != 0 && !extra.HasType<RE::ExtraPoison>()) {
 				if (const auto poison = RE::TESForm::LookupByID<RE::AlchemyItem>(a_item.poison)) {
 					extra.Add(new RE::ExtraPoison(poison, static_cast<std::int32_t>(a_item.poisonCount)));
 				}
@@ -370,12 +379,33 @@ namespace DropSync
 			}
 		}
 
+		// The owner a reference of the item gets here. Null: it was stolen from someone this game lacks.
+		RE::TESForm* OwnerForm(const DroppedItem& a_item)
+		{
+			using DropRules::FormIs;
+			const auto from = Protocol::StolenFrom(a_item) != 0 ? RE::TESForm::LookupByID(Protocol::StolenFrom(a_item)) : nullptr;
+			const auto is = !from                                            ? FormIs::kNone :
+			                from->Is(RE::FormType::NPC, RE::FormType::Faction) ? FormIs::kSomeone :
+			                from->Is(RE::FormType::AlchemyItem)              ? FormIs::kPotion :
+			                                                                   FormIs::kOther;
+			switch (DropRules::OwnerOf(a_item, is)) {
+			case DropRules::Whose::kTheirs:
+				return from;
+			case DropRules::Whose::kOurs:
+				return Player() ? Player()->GetActorBase() : nullptr;
+			case DropRules::Whose::kUnknown:
+				break;
+			}
+			return nullptr;
+		}
+
 		// Places a reference of the item: at its own spot (a_atSpot) or at our player's feet. Null when it can't be.
 		RE::TESObjectREFR* PlaceItem(const DroppedItem& a_item, bool a_atSpot)
 		{
 			const auto player = Player();
 			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
-			if (!player || !base) {
+			const auto owner = OwnerForm(a_item);
+			if (!player || !base || !owner) {
 				return nullptr;
 			}
 			NoteThread("a dropped item's copy placed");
@@ -385,6 +415,9 @@ namespace DropSync
 				return nullptr;
 			}
 			Dress(ref, a_item);
+			// As the engine's own setter does (+300740: the extra, then the change flag, without which a save forgets it).
+			ref->extraList.SetOwner(owner);
+			ref->AddChange(RE::TESObjectREFR::ChangeFlags::kOwnershipExtra);
 			if (a_atSpot) {
 				ref->SetPosition(RE::NiPoint3{ a_item.x, a_item.y, a_item.z });
 				ref->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, a_item.angle });
@@ -807,7 +840,7 @@ namespace DropSync
 					continue;
 				}
 				const bool placed = copies.contains(id);
-				const bool placeable = drop.base != 0 && RE::TESForm::LookupByID<RE::TESBoundObject>(drop.base) && (drop.cell != 0 || drop.worldspace != 0);
+				const bool placeable = drop.base != 0 && RE::TESForm::LookupByID<RE::TESBoundObject>(drop.base) && OwnerForm(drop) && (drop.cell != 0 || drop.worldspace != 0);
 				float      distance = -1.0f;
 				const bool same = SameSpace(drop, distance);
 				switch (DropRules::Want(placeable, same, distance, placed)) {
@@ -1385,12 +1418,30 @@ namespace DropSync
 				if (player) {
 					(void)SameSpace(drop, distance);
 				}
-				out += std::format(" | id={} owner={} base={:08X} count={} health={:.2f} ench={:08X} charge={:.0f} poison={:08X} poisonCount={} soul={} named={} copy={} blocked={} aimed={} dist={:.0f}",
+				out += std::format(" | id={} owner={} base={:08X} count={} health={:.2f} ench={:08X} charge={:.0f} poison={:08X} poisonCount={} soul={} named={} copy={} blocked={} aimed={} dist={:.0f} stolenFrom={:08X}",
 					id, drop.ownerId, drop.base, drop.count, drop.health, drop.enchantment, drop.charge, drop.poison, drop.poisonCount, drop.soul,
 					drop.name.empty() ? 0 : 1, copy ? std::format("{:08X}", copy->GetFormID()) : "none", copy && copy->IsActivationBlocked() ? 1 : 0,
-					copy && aimedAt.get() == copy ? 1 : 0, distance);
+					copy && aimedAt.get() == copy ? 1 : 0, distance, Protocol::StolenFrom(drop));
 			}
 			return out;
+		}
+
+		// The extras of a stack of exactly this many that our player has: the inventory's Drop hands them to DropObject. Null:
+		// a plain stack, or no one stack of that many.
+		RE::ExtraDataList* StackOf(RE::TESBoundObject* a_item, std::uint32_t a_count)
+		{
+			const auto inventory = Player()->GetInventory([&](RE::TESBoundObject& a_object) { return &a_object == a_item; });
+			for (const auto& [object, held] : inventory) {
+				if (!held.second || !held.second->extraLists) {
+					continue;
+				}
+				for (const auto list : *held.second->extraLists) {
+					if (list && static_cast<std::uint32_t>((std::max<std::int32_t>)(list->GetCount(), 1)) == a_count) {
+						return list;
+					}
+				}
+			}
+			return nullptr;
 		}
 
 		std::string DropCommand(const std::vector<std::string_view>& a_words)
@@ -1423,7 +1474,8 @@ namespace DropSync
 				}
 			}
 			devDropping = true;
-			const auto handle = player->DropObject(item, kept, static_cast<std::int32_t>(*n), nullptr, nullptr);
+			// ... else the one stack of exactly this many, with all it carries (whose it was, a temper).
+			const auto handle = player->DropObject(item, kept ? kept : StackOf(item, static_cast<std::uint32_t>(*n)), static_cast<std::int32_t>(*n), nullptr, nullptr);
 			devDropping = false;
 			const auto ref = handle.get();
 			if (ref) {

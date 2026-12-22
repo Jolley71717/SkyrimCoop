@@ -20,6 +20,7 @@ Fixed in 0.3.1:
 - **Graphics memory.** Skyrim 1.7 itself loses some graphics memory on every long trip, with or without this mod. SkyrimCoop now fixes that. The fix is based on [GOG and 1.7 Memory Leak Fix](https://www.nexusmods.com/skyrimspecialedition/mods/169302) by DwemerEngineer, with thanks. If you have that mod installed, ours stays off and theirs does the work.
 - **Loading an older save.** What you took from chests and bodies since that save is back in them, as it should be, instead of gone from the chest and from your bags.
 - **Lost connection.** If your connection drops, the mod tries to get you back into the session by itself. Leaving on purpose still means leaving.
+- **Leaving the game.** Quitting to the desktop or closing the window while you played together often crashed the game as it closed. In most cases it no longer does, and your friends are told that you left.
 - **The dead stay dead.** In a few places a quest holds people or animals in place, like the pit in A Dying Wish. If a friend had killed them there and you came in later, they stood up again for everyone. They stay dead now.
 
 Known issues:
@@ -48,18 +49,19 @@ Known issues:
 - A weather spell that sets the weather already showing isn't shared.
 - If you cut the Helgen opening short (with the console or an alternate start), its own weather can stay in your game. The game itself can crash if you jump to another place with the console right after that.
 - If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. If they come back, a second horse can stand where theirs is and hurt them or the horse. Get off before you leave.
-- Closing the game's window (the X or Alt+F4) while you're in a session can crash the game. Leave through the game's menu instead. The fix comes in a later version. Friends of a player who quits see them stand still for a short while before they're gone.
+- Closing the window in the middle of a loading screen can still crash the game. Let the loading end first.
+- Skyrim itself can crash as it closes if you quit with the character menu open. We saw it without this mod too. Close that menu first.
 - Sneaking up to a friend's character shows a "Pickpocket" prompt that does nothing, and a friend's character lying down shows "Search".
 - Trigger areas (an ambush or scene that starts when someone walks into a spot) answer only the player in that game. Sharing them is off by default (`bShareTriggers = false`) until it's tested.
 - Misc quests (the small favours tab) aren't shared, and neither are most quests from Creation Club content.
 - The Creation "A Dying Wish" isn't shared: each player plays it for themselves.
 - At the peace council in High Hrothgar, stay until the talks are over. If the player who started them leaves the session early, the other can be left without controls. Loading a save from before the council, outside the session, gets you out.
-- Up to 8 players can join (4 by default; change it in the menu), but only two real players together have been tested. If you play with three or more, tell us how it goes.
+- Up to 8 players can join (4 by default; change it in the menu), but only two real copies of the game together have been tested. If you play with three or more, tell us how it goes.
 - Other mods that change the world, the quests or the player are untested. Start with a vanilla game. The Anniversary Edition's extra content is untested too.
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
-How it was tested: on one PC, with simulated friends. **0.3.1 has not been played between two real PCs yet.** 0.3.0 was, and 0.3.1 is that version with the fixes above. Each fix was seen working in a real game on Skyrim 1.7.104, with scripted friends. For most of them, the same check failed on a version without the fix. A 30 minute run of one game with scripted friends is still to come on this candidate. Not seen in a game: a player who dies while the mod is trying to get back into the session, and what was taken from bodies (not chests) being back after loading an older save. The tests ran in English only. The unit tests pass.
+How it was tested: on one PC, with simulated friends. **0.3.1 has not been played by two real games together yet.** 0.3.0 was: two copies of Skyrim, each with its own Steam account, one of them in a virtual PC. 0.3.1 is that version with the fixes above. Each fix was seen working in a real game on Skyrim 1.7.104, with scripted friends. For most of them, the same check failed on a version without the fix. A 30 minute run of one game with scripted friends failed on this candidate, so it did not become 0.3.1: twice a friend who had got straight off a horse wasn't shown kneeling when they went down. 0.3.0 very likely has the same fault: the code is the same there. It is fixed in the next candidate. Friends hearing at once that a host quit was seen over a direct connection, not over Steam. Not seen in a game: a player who dies while the mod is trying to get back into the session, and what was taken from bodies (not chests) being back after loading an older save. The tests ran in English only. The unit tests pass.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach `SkyrimCoop.log` from `Documents\My Games\Skyrim Special Edition\SKSE`. The log leaves out player names, Steam ids and addresses; check anything else you attach.
 

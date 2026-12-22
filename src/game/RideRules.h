@@ -274,6 +274,72 @@ namespace RideRules
 		std::uint64_t                    holds = 0;
 	};
 
+	// What a rider got off its mount is read by, once the engine has it on none.
+	struct GraphLeftFacts
+	{
+		bool onMount = false;  // the engine has it on a mount again
+		bool busy = false;     // the engine is getting it on or off, it is boarding, or something else has its body: a kill
+		                       // move, a fall (thrown by its horse), furniture
+		bool sits = false;     // its sit state is not normal: the engine is not done with the ride, or furniture has it
+		bool riding = false;   // its graph's bIsRiding
+	};
+
+	// A graph left riding by a rider the engine has on nothing. The quick way off (StopInteractingQuick, +6D2A40; SE
+	// +62E390) sends the graph back to standing by an action of its own and ends the ride whether or not it was taken; and
+	// every action is refused while a graph's bIsSynced is on and the actor is in a paired animation (+6E1CA0; SE +63CAA0),
+	// as the climb onto a horse is. So a rider got off as it still climbs is on foot for the engine, while its graph goes
+	// on into the saddle for good (seen on 0.3.1-rc1: bIsSynced 1 and bIsRiding 0 as it was got off; bIsSynced 0 and
+	// bIsRiding 1 half a second later, and still after it had walked), and turned the kneeling away. A rider is watched
+	// for GRAPH_WATCH after its ride ends, however it ended, and a graph that rides for GRAPH_STILL with nothing under it is
+	// reset by the engine's own action (ActionResetGraph), up to GRAPH_TRIES times, GRAPH_AGAIN apart.
+	inline constexpr auto        GRAPH_WATCH = 5s;
+	inline constexpr auto        GRAPH_STILL = 300ms;
+	inline constexpr auto        GRAPH_AGAIN = 1s;
+	inline constexpr std::size_t GRAPH_TRIES = 5;
+
+	class GraphLeft
+	{
+	public:
+		enum class Do : std::uint8_t
+		{
+			kWatch,
+			kReset,  // its graph reset now
+			kDone,   // no longer watched
+		};
+
+		Do Step(const GraphLeftFacts& a_facts, Clock::time_point a_now)
+		{
+			if (a_facts.onMount) {
+				return Do::kDone;  // another ride: its own end begins a new watch
+			}
+			if (a_facts.busy || !since) {
+				since = a_now;
+			}
+			if (a_facts.busy || !a_facts.riding || a_facts.sits) {
+				ridingSince.reset();
+				return a_now - *since < GRAPH_WATCH ? Do::kWatch : Do::kDone;
+			}
+			ridingSince = ridingSince.value_or(a_now);
+			if (a_now - *ridingSince < GRAPH_STILL || (askedAt && a_now - *askedAt < GRAPH_AGAIN)) {
+				return Do::kWatch;
+			}
+			if (tries >= GRAPH_TRIES) {
+				return Do::kDone;
+			}
+			askedAt = a_now;
+			++tries;
+			return Do::kReset;
+		}
+
+		[[nodiscard]] std::size_t Tries() const { return tries; }
+
+	private:
+		std::optional<Clock::time_point> since;        // the engine has it on nothing, and is done with it
+		std::optional<Clock::time_point> ridingSince;  // and its graph rides
+		std::optional<Clock::time_point> askedAt;
+		std::size_t                      tries = 0;
+	};
+
 	// An NPC's ride kept while its runner changes (HANDOVER_WAIT): a_stale, the ride was said by a game that does not run
 	// the NPC now (as this game was told). True while it is kept as it is (nothing tried on the rider); false once it is
 	// not stale, or stale for HANDOVER_WAIT (no longer believed: its rider is got off).
@@ -524,6 +590,24 @@ namespace RideRules
 	// character controller's state 2), the rider's graph not in a jump (bInJumpState). kNone: none of those; for the player
 	// the engine then asks only for room beside the mount (+725C00, +1063E80), which is not read here. A refusal of the
 	// button and of the console's DismountActor (+36A6D0, the same call) both come from one of these. For `ride`'s line.
+	// `ride order` (the rig's and the lanes' set-up): which horse of the load order is picked. Only one the engine lets
+	// anybody mount: a horse in a carriage's harness is a horse by its race, but no mount by its flag (kIsAMount), so no
+	// rider ever gets on it. Of the others the nearest with its 3D, else the nearest the game holds.
+	struct HorseSeen
+	{
+		bool  mount = false;
+		bool  loaded = false;
+		float distance = 0.0f;
+	};
+
+	[[nodiscard]] inline bool BetterHorse(const HorseSeen& a_horse, const HorseSeen* a_best)
+	{
+		if (!a_horse.mount) {
+			return false;
+		}
+		return !a_best || (a_horse.loaded != a_best->loaded ? a_horse.loaded : a_horse.distance < a_best->distance);
+	}
+
 	inline constexpr int CHARACTER_IN_AIR = 2;  // hkpCharacterStateType's in the air, as +6747F0 compares it
 
 	struct DismountFacts

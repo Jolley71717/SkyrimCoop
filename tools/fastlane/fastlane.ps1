@@ -8,6 +8,7 @@
 #   tools\fastlane\fastlane.ps1 smoke -NoGame               # the bot and server checks only, even with a game up
 #   tools\fastlane\fastlane.ps1 smoke -Check                # read the scenario and say what it would do; starts nothing
 #   tools\fastlane\fastlane.ps1 heal -GoTo 'cow Tamriel -4 -6'   # from the main menu or the world: there first, encounters off
+#   tools\fastlane\fastlane.ps1 smoke -Quit                 # the last lane of a game: it is quit with the friends still there, and judged
 #   [-Port N] [-Mode releasedbg] [-KeepLogs]
 #   tools\fastlane\selftest.ps1                             # the runner against a faked game (no game started)
 #
@@ -40,6 +41,7 @@ param(
 	[string]$GoTo = '',
 	[switch]$NoGame,
 	[switch]$KeepLogs,
+	[switch]$Quit,
 	[switch]$Check,
 	[string]$Sources = ''  # the self-test's: another tree to compare the build's age with
 )
@@ -49,7 +51,7 @@ $root = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $laneDir = $PSScriptRoot
 
 if (-not $Scenario) {
-	Write-Host 'Usage: tools\fastlane\fastlane.ps1 <scenario> [-NoGame] [-Check] [-Port N] [-Mode releasedbg] [-KeepLogs]'
+	Write-Host 'Usage: tools\fastlane\fastlane.ps1 <scenario> [-NoGame] [-Check] [-Quit] [-Port N] [-Mode releasedbg] [-KeepLogs]'
 	Write-Host "Scenarios in $laneDir`:"
 	Get-ChildItem $laneDir -Filter *.lane | ForEach-Object { Write-Host "  $($_.BaseName)" }
 	exit 2
@@ -57,6 +59,7 @@ if (-not $Scenario) {
 $path = $Scenario
 if (-not (Test-Path $path)) { $path = Join-Path $laneDir "$Scenario.lane" }
 if (-not (Test-Path $path)) { Write-Host "fastlane: no scenario $Scenario (looked for $path)"; exit 2 }
+if ($Quit -and $NoGame) { Write-Host 'fastlane: -Quit is the end of a game: not with -NoGame'; exit 2 }
 
 # ---- reading a scenario -----------------------------------------------------------------------------------------------------------------
 # Words split on blanks, '...' one word taken as it is ('' inside it is one '): tools/rig/runplan.sh's tok. A ' opens a
@@ -592,7 +595,18 @@ try {
 				$ref = Resolve-Ref $t[1]
 				$got = "error: no reference $($t[1]) ($ref)"
 				for ($n = 0; $ref -match '^[0-9A-F]{8}$' -and $n -lt $tries; $n++) {
-					$got = Dev "lookat $ref aim"
+					# A thing that lies on the floor has no chest: after the first try the floor at it is looked at, and a little
+					# past it, so that the crosshair's line crosses it (the rig's drops step does the same).
+					$look = "lookat $ref aim"
+					if ($n -gt 0 -and $got -notmatch ' dead=') {
+						$at = [regex]::Match((Dev "ref $ref"), ' at=\(?(-?[0-9.]+)[, ]+(-?[0-9.]+)'); $me = [regex]::Match((Dev 'where'), 'pos=\((-?[0-9.]+),(-?[0-9.]+)')
+						if ($at.Success -and $me.Success) {
+							$x = [double]$at.Groups[1].Value; $y = [double]$at.Groups[2].Value; $dx = $x - [double]$me.Groups[1].Value; $dy = $y - [double]$me.Groups[2].Value
+							$far = [Math]::Max(1, [Math]::Sqrt($dx * $dx + $dy * $dy)); $past = 8 * (($n - 1) % 5)
+							$look = "lookat $([Math]::Round($x + $dx / $far * $past)) $([Math]::Round($y + $dy / $far * $past)) ground"
+						}
+					}
+					$got = Dev $look
 					if ($got -like 'error*') { break }
 					Start-Sleep -Seconds 1
 					$got = Dev "pickinfo $ref"; $lastReply = $got
@@ -813,6 +827,13 @@ try {
 	# Both programs must have lived to the end: one that crashed on the last line fails the lane.
 	$step = 'end'
 	if ($gameUp) { $f = Dev 'session status'; if (-not (Field $f 'role')) { Say 'FAIL' 'the game still answers' $f } }
+	# After what the lane itself saved is known, and with the bots still in: most players leave with their friends there.
+	if ($Quit -and -not $gameUp) { Say 'SKIP' 'the game ends well' 'no game' }
+	if ($Quit -and $gameUp -and -not $counts.FAIL) {
+		$why = Get-QuitFault $f
+		if ($why) { Say 'FAIL' 'the game ends well' $why } else { Say 'PASS' 'the game ends well' "gone, SKSE wrote of no crash, $(if ((Field $f 'role') -eq 'none') { 'NO SESSION was left to end: the goodbye is not tested' } else { 'and its session ended first' })" }
+		if ($script:gameGone) { $joined = $false; $script:switchesWere = $null }  # nothing left to put back
+	}
 	if ($server.Process.HasExited) { Say 'FAIL' 'the server still runs' "it ended (exit $($server.Process.ExitCode))" }
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }

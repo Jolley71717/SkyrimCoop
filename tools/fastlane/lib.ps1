@@ -297,6 +297,33 @@ function Stop-Encounters {
 	Write-Host "  the game's random encounters switched off (WEEnabled, WIEventsEnabled): $now"
 	return $now
 }
+# Quits the game (qqq) and says what was wrong with its end, or ''. SKSE's own log is the judge: Windows gives a game that
+# crashed as it ended the exit code 0 as often as not. SKSE writes of a crash only with its minidumps on, so with them off
+# nothing is known and that is said. $status: `session status` before it. A game in a session must have ended it first (the
+# log's "Session: ended, the game quits"), or its friends wait for the time-out. $script:gameGone: whether it has ended.
+function Get-QuitFault([string]$status) {
+	$script:gameGone = $false
+	$owner = if ($env:SKYRIMCOOP_LANE_GAME) { [int]$env:SKYRIMCOOP_LANE_GAME } else { (Get-NetTCPConnection -LocalPort $devPort -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess }
+	$ours = Dev 'log path'
+	$skse = Join-Path (Split-Path $ours -Parent) 'skse64.log'
+	$process = if ($owner) { Get-Process -Id $owner -ErrorAction SilentlyContinue }
+	if (-not $process) { return "no process on this PC holds the dev channel's port" }
+	[void]$process.Handle  # keeps the exit code readable once it has ended
+	if ((Read-Text $skse) -notmatch 'minidumps enabled') { return 'not quit: SKSE writes of a crash only with WriteMinidumps=1 under [Debug] in Data\SKSE\SKSE.ini, and this game was started without it' }
+	[void](Dev 'console qqq')
+	if (-not $process.WaitForExit(60000)) { return 'it still runs 60 s after qqq' }
+	$script:gameGone = $true
+	Start-Sleep -Milliseconds 700
+	$line = [regex]::Match((Read-Text $skse), '(?m)^.*has crashed[^\r\n]*').Value.Trim()
+	if ($line) { return "SKSE: $line (exit code 0x$($process.ExitCode.ToString('X8')))" }
+	if ($process.ExitCode) { return "exit code 0x$($process.ExitCode.ToString('X8'))" }
+	if ((Field $status 'role') -ne 'none') {
+		$said = [regex]::Match((Read-Text $ours), '(?m)Session: ended, the game quits(.*?)\s*$')
+		if (-not $said.Success) { return 'its log does not say that it ended the session before the shutdown' }
+		if ($said.Groups[1].Value) { return "its session ended,$($said.Groups[1].Value)" }
+	}
+	return ''
+}
 function Restore-Encounters {
 	if (-not $script:switchesWere) { return }
 	$we, $wi = $script:switchesWere; $script:switchesWere = $null

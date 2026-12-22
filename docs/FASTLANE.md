@@ -77,7 +77,7 @@ bot's flag left out, before it counts.
 | `expect smooth <ref> ...` | `describe <ref>` as fast as it answers, its `3dx` `3dy` |
 | `expect rules <ref> <table> ...` | `describe <ref>` as fast as it answers, all its fields ([below](#expect-rules-a-bodys-states-against-a-table)) |
 | `expect passes <ref> <field> <v1,v2,...> [seconds] [<field>=<value> ...]` | `describe <ref>` as fast as it answers (about once a frame): the field goes through these values, each right after the one before, with the other fields so in every reading on the way |
-| `aim <ref> [tries]` | `lookat <ref> aim` (the virtual pad turns the view), then `pickinfo <ref>` until its `target=` is the ref; `lookat stop` after |
+| `aim <ref> [tries]` | `lookat <ref> aim` (the virtual pad turns the view), then `pickinfo <ref>` until its `target=` is the ref (a thing that is no actor: the floor at it, then a little past it, `lookat <x> <y> ground`); `lookat stop` after |
 | `press <ref> <command...>` | `pickinfo <ref>`: the command only when the crosshair is on the ref |
 | the game's log | `log path` once, `log flush` before each read |
 
@@ -154,6 +154,9 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 
 - `fastlane.ps1 <lane> -GoTo 'cow Tamriel -4 -6'`, from the main menu or the world, goes by Riverwood's inn, sets both to 0 there
   and then goes to the place. An encounter that runs already is not ended by them, so give `-GoTo` to the first lane of a game.
+- `fastlane.ps1 <lane> -Quit`, for the last lane of a game: once its checks have passed the game is quit (`qqq`) with the friends still
+  there, and the lane passes only if SKSE wrote of no crash and the game ended its session before it went. Windows gives a game that crashed as it ended the exit code 0 as often
+  as not. SKSE writes of a crash only with `WriteMinidumps=1` under `[Debug]` in `Data\SKSE\SKSE.ini`; without it the lane fails.
 - Every lane, with or without `-GoTo`, sets both to 0 before its first step and is refused (exit 2) by name when an encounter
   runs, the switch does not take, or a menu is open. The developer channel's `encounters` says which run; an older build has no
   such command, and the lane then says that it was not looked for. A build that names every quest is refused as wrong.
@@ -178,6 +181,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
 | `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
 | `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
+| `dropowner` | anywhere (it jumps to Riverwood's inn and a warehouse nobody owns); load a save again after | a dropped item taken in an inn is no theft, a friend's, our own or one back after the session: the game's own theft check and who fights our player (the bounty is written down only: it read 0 after a real theft too); a stolen one stays stolen; a real theft last, so that the checks are seen to notice one |
 | `lent` | anywhere (it jumps to `BleakFallsBarrow01`); a save you can load again | an item a friend's use lent our player leaves no copy when our player stores or drops it: not in a chest, its menu open or shut, and not in a save (it writes and loads its own, `SkyrimCoopLane`); an own item stored with it stays and is told once |
 | `opening` | outdoors, in a game that came by `coc` from the main menu; play it last and quit the game | the Helgen opening stopped part-way, never completed, holds our clock no more: `clock` says `opening=0`, and the hour goes from the opening's 7 to the session's 12 |
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
