@@ -729,6 +729,7 @@ namespace DropRules
 			bool              byPlayer = false;
 			bool              late = false;  // named by the handle read on the tick, not in the sink
 			Clock::time_point at{};          // when the tick first read it
+			std::uint32_t     lent = 0;      // of count, those lent our player (UseRules::Loans): carried along
 		};
 
 		struct Named

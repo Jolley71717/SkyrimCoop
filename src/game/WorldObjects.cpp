@@ -210,6 +210,16 @@ namespace WorldObjects
 				std::lock_guard guard{ lock };
 				book.LentToUs(a_item, a_held, a_now);
 			}
+			[[nodiscard]] UseRules::Loans::Split Left(std::uint32_t a_base, std::uint32_t a_count, bool a_byHand)
+			{
+				std::lock_guard guard{ lock };
+				return book.Left(a_base, a_count, a_byHand);
+			}
+			void Again(std::uint32_t a_base, std::uint32_t a_count, Clock::time_point a_now)
+			{
+				std::lock_guard guard{ lock };
+				book.Again(a_base, a_count, a_now);
+			}
 			[[nodiscard]] bool Lends(std::uint32_t a_standIn, std::uint32_t a_base)
 			{
 				std::lock_guard guard{ lock };
@@ -786,6 +796,9 @@ namespace WorldObjects
 			}
 		}
 
+		// Set while a loan is taken back: its removal is told by the container event as any other is, in the same call.
+		thread_local bool takingBack = false;
+
 		void TakeBack(const std::vector<UseRules::Loan>& a_loans)
 		{
 			for (const auto& loan : a_loans) {
@@ -798,7 +811,9 @@ namespace WorldObjects
 				const auto back = UseRules::Loans::Back(loan, Held(standIn, base));
 				if (back > 0) {
 					NoteThread("an item lent for a friend's use taken back");
+					takingBack = true;
 					standIn->RemoveItem(base, back, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+					takingBack = false;
 				}
 				useCounts.lentBack += static_cast<std::uint64_t>(back);
 				useCounts.lentGone += loan.count - static_cast<std::uint64_t>(back);
@@ -814,23 +829,45 @@ namespace WorldObjects
 			std::uint32_t count = 0;
 			std::uint32_t to = 0;       // the holder it went into; 0 for none
 			bool          placed = false;  // to none, as a reference placed in the world (a drop)
+			bool          booked = false;  // our player's: every one of count was lent, and is out of the book already
 		};
 		std::mutex            movesLock;
 		std::vector<LentMove> lentMoves;  // under movesLock
+		UseRules::HandPuts    handPuts;   // under movesLock: the lent items our player put in holders by hand
 		constexpr std::size_t MAX_LENT_MOVES = 256;
+
+		// Up to a_count of a_base out of a_holder's inventory here, to nobody: how many there were.
+		std::int32_t TakeOut(std::uint32_t a_holder, std::uint32_t a_base, std::uint32_t a_count)
+		{
+			const auto holder = Find(a_holder);
+			const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(a_base);
+			const auto n = static_cast<std::int32_t>(std::clamp<std::int64_t>(Held(holder, base), 0, a_count));
+			if (n > 0) {
+				NoteThread("a lent item taken back out of the holder it went into");
+				holder->RemoveItem(base, n, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
+				useCounts.lentUndone += static_cast<std::uint64_t>(n);
+			}
+			return n;
+		}
 
 		// Each lent item a stand-in's run handed on, out of the loans (not taken back from the stand-in later), and
 		// taken back out of the holder it went into when that holder's moves are the session's: the user's game says its
 		// own move there through loot sync, so the holder here gets it from there (UseRules::LentWent).
 		void ReadLentMoves()
 		{
-			std::vector<LentMove> moves;
+			std::vector<LentMove>                moves;
+			std::vector<UseRules::HandPuts::Put> byHand;
 			{
 				std::lock_guard guard{ movesLock };
 				moves = std::exchange(lentMoves, {});
+				byHand = handPuts.Due([](std::uint32_t a_holder) { return LootSync::MenuShows(a_holder); });
+			}
+			for (const auto& put : byHand) {
+				const auto undone = TakeOut(put.holder, put.base, put.count);
+				logs::info("World: {} lent {:08X} our player put in {:08X} by hand: {} taken out of it again (a loan leaves no copy)", put.count, put.base, put.holder, undone);
 			}
 			for (const auto& move : moves) {
-				const auto lent = loans.Moved(move.standIn, move.base, move.count);
+				const auto lent = move.booked ? move.count : loans.Moved(move.standIn, move.base, move.count);
 				if (lent == 0) {
 					continue;  // the stand-in's own item of that base, or a loan already taken back
 				}
@@ -840,16 +877,9 @@ namespace WorldObjects
 				                                                             UseRules::LentWent::kOwnHolder;
 				std::int32_t undone = 0;
 				if (UseRules::TakeOutOfHolder(went)) {
-					const auto holder = Find(move.to);
-					const auto base = RE::TESForm::LookupByID<RE::TESBoundObject>(move.base);
-					undone = static_cast<std::int32_t>(std::clamp<std::int64_t>(Held(holder, base), 0, lent));
-					if (undone > 0) {
-						NoteThread("an item lent to a stand-in taken back out of the holder its script put it in");
-						holder->RemoveItem(base, undone, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
-						useCounts.lentUndone += static_cast<std::uint64_t>(undone);
-					}
+					undone = TakeOut(move.to, move.base, lent);
 				}
-				logs::info("World: {} lent {:08X} handed on by the stand-in {:08X}'s use: {}{}{}", lent, move.base, move.standIn, UseRules::LentWentName(went),
+				logs::info("World: {} lent {:08X} handed on by {} {:08X}'s use: {}{}{}", lent, move.base, move.booked ? "a script from our player" : "the stand-in", move.standIn, UseRules::LentWentName(went),
 					move.to != 0 ? std::format(" {:08X}", move.to) : std::string{},
 					UseRules::TakeOutOfHolder(went) ? std::format("; {} taken back out of it (the user's own put comes by loot)", undone) : std::string{});
 			}
@@ -1272,9 +1302,10 @@ namespace WorldObjects
 		}
 
 		// A stand-in's move of an item: queued when it holds a loan of it (ReadLentMoves).
+		// Our player's own are asked for by the sinks that tell the session of them (LeftByUs, PutByUs).
 		void QueueLentMove(const RE::TESContainerChangedEvent& a_event)
 		{
-			if (!loans.Lends(a_event.oldContainer, a_event.baseObj)) {
+			if (takingBack || a_event.oldContainer == UseRules::OUR_PLAYER || !loans.Lends(a_event.oldContainer, a_event.baseObj)) {
 				return;
 			}
 			const bool placed = a_event.newContainer == 0 && static_cast<bool>(a_event.reference.get());
@@ -1477,6 +1508,7 @@ namespace WorldObjects
 			{
 				std::lock_guard guard{ movesLock };
 				lentMoves.clear();
+				handPuts.Clear();
 			}
 			TakeNotes();
 			listening.store(false, std::memory_order_relaxed);
@@ -1725,6 +1757,47 @@ namespace WorldObjects
 	bool LentToUs(std::uint32_t a_base)
 	{
 		return loans.Lends(UseRules::OUR_PLAYER, a_base);
+	}
+
+	bool TakingBack()
+	{
+		return takingBack;
+	}
+
+	LeftUs LeftByUs(std::uint32_t a_base, std::uint32_t a_count, bool a_byHand)
+	{
+		if (takingBack) {
+			return {};
+		}
+		const auto split = loans.Left(a_base, a_count, a_byHand);
+		return { split.own, split.lent };
+	}
+
+	std::uint32_t PutByUs(std::uint32_t a_holder, std::uint32_t a_base, std::uint32_t a_count, bool a_byHand)
+	{
+		const auto split = LeftByUs(a_base, a_count, a_byHand);
+		if (split.lent != 0) {
+			std::lock_guard guard{ movesLock };
+			if (a_byHand) {
+				handPuts.Add(a_holder, a_base, split.lent);
+			} else if (lentMoves.size() < MAX_LENT_MOVES) {
+				lentMoves.push_back({ .standIn = UseRules::OUR_PLAYER, .base = a_base, .count = split.lent, .to = a_holder, .booked = true });
+			}
+		}
+		return split.own;
+	}
+
+	std::uint32_t TakenByUs(std::uint32_t a_holder, std::uint32_t a_base, std::uint32_t a_count)
+	{
+		std::uint32_t lent = 0;
+		{
+			std::lock_guard guard{ movesLock };
+			lent = handPuts.BackOut(a_holder, a_base, a_count);
+		}
+		if (lent != 0) {
+			loans.Again(a_base, lent, Clock::now());
+		}
+		return a_count - lent;
 	}
 
 	void BeforeSave()

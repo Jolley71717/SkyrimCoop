@@ -8,6 +8,7 @@
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/Retire.h"
+#include "game/WorldObjects.h"
 #include "net/FormsCommand.h"
 
 #include <array>
@@ -38,6 +39,7 @@ namespace DropSync
 			RE::FormID          base = 0;
 			std::uint32_t       count = 0;
 			bool                byPlayer = false;  // a drop menu was open (the inventory, the console), or the dev channel dropped it
+			std::uint32_t       lent = 0;          // of count, those lent our player for a friend's use (dropped by hand: none stays)
 		};
 
 		// A reference our player's drop call made (the hooks on the player's RemoveItem and DropObject, below).
@@ -589,7 +591,7 @@ namespace DropSync
 			}
 			for (const auto& event : events) {
 				++counts.events;
-				DropRules::Naming::Event named{ .ref = event.ref, .base = event.base, .count = event.count, .byPlayer = event.byPlayer, .at = a_now };
+				DropRules::Naming::Event named{ .ref = event.ref, .base = event.base, .count = event.count, .byPlayer = event.byPlayer, .at = a_now, .lent = event.lent };
 				if (named.ref == 0) {
 					// The event's handle, read again now: the reference may have been made after the event was sent.
 					if (const auto late = event.handle.get()) {
@@ -612,6 +614,17 @@ namespace DropSync
 				}
 				++counts.namedBy[static_cast<std::size_t>(by)];
 				const auto ref = event.ref != 0 ? RE::TESForm::LookupByID<RE::TESObjectREFR>(event.ref) : nullptr;
+				if (event.lent != 0 && ref && FormIds::IsRuntime(event.ref)) {
+					// Lent our player for a friend's use, and dropped by hand: the friend still has theirs, so none of it stays
+					// here (a script's drop of it stays as the script left it: UseRules::LentWent). Their own in the stack do.
+					const auto own = event.count - (std::min)(event.lent, event.count);
+					logs::info("Drops: {} of the {} x {:08X} our player dropped were lent for a friend's use: taken out of the world", event.lent, event.count, event.base);
+					if (own == 0) {
+						BuryNow(ref, event.base, a_now);
+						continue;
+					}
+					ref->extraList.SetCount(static_cast<std::uint16_t>(own));
+				}
 				DropRules::ItemFacts facts;
 				facts.named = ref != nullptr;
 				facts.created = FormIds::IsRuntime(event.ref);
@@ -812,19 +825,21 @@ namespace DropSync
 			RE::BSEventNotifyControl ProcessEvent(const RE::TESContainerChangedEvent* a_event, RE::BSTEventSource<RE::TESContainerChangedEvent>*) override
 			{
 				// Our player's drop: from our player to nobody, the reference it became named.
-				if (!a_event || a_event->oldContainer != PLAYER_REF || a_event->newContainer != 0 || a_event->itemCount <= 0 || a_event->baseObj == 0) {
+				if (!a_event || a_event->oldContainer != PLAYER_REF || a_event->newContainer != 0 || a_event->itemCount <= 0 || a_event->baseObj == 0 || WorldObjects::TakingBack()) {
 					return RE::BSEventNotifyControl::kContinue;
 				}
 				const auto ref = a_event->reference.get();
 				// Our player's own drop (a drop menu open, or the dev channel's call), else a script's.
 				const bool      byPlayer = devDropping.exchange(false) || DropMenuOpen();
+				const auto      left = WorldObjects::LeftByUs(a_event->baseObj, static_cast<std::uint32_t>(a_event->itemCount), byPlayer);
 				std::lock_guard guard{ queueLock };
 				if (dropQueue.size() < MAX_QUEUED) {
 					dropQueue.push_back({ .ref = ref ? ref->GetFormID() : 0,
 						.handle = a_event->reference,
 						.base = a_event->baseObj,
 						.count = static_cast<std::uint32_t>(a_event->itemCount),
-						.byPlayer = byPlayer });
+						.byPlayer = byPlayer,
+						.lent = byPlayer ? left.lent : 0 });
 				} else {
 					++queueDropped;
 				}
