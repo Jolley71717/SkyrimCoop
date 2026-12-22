@@ -534,8 +534,9 @@ namespace LootRules
 		void FirstTag(std::uint32_t a_tag) { nextTag = a_tag != 0 ? a_tag : 1; }
 
 		// Our moves that wait to be sent, in the order made: tagged for a save, answered busy AGAIN_AFTER ago or longer, or
-		// found missing by a catch-up. They go by the tag they have, which a save may hold. None while asking. One that must
-		// wait still holds back the ones after it, and any new one (Holding).
+		// found missing by a catch-up. They go by the tag they have, which a save may hold. None while a catch-up is coming: what
+		// it shows undone is told first, or a friend's copy would lack what we take now and be given it after. One that must
+		// wait holds back the ones after it.
 		[[nodiscard]] std::vector<LootEntry> Due(Clock::time_point a_now)
 		{
 			std::vector<LootEntry> moves;
@@ -553,13 +554,6 @@ namespace LootRules
 				}
 			}
 			return moves;
-		}
-
-		// Whether a new move of ours must wait: while a catch-up is coming (what it shows undone is told first, or a friend's
-		// copy would lack what we take now and be given it after), and behind one that waits to go again.
-		[[nodiscard]] bool Holding() const
-		{
-			return asking || std::ranges::any_of(out, [](const OutMove& a_out) { return a_out.unsent && !a_out.before; });
 		}
 
 		// Our move answered (kLootAnswer). Whose it was (kNone: a stray, or one given up on), and a_sent the move as we sent

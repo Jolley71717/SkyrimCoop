@@ -812,8 +812,7 @@ TEST("loot ledger: our own move comes back as ours by its tag, in any order, wha
 	LootEntry sent;
 	CHECK(ledger.Answered(answered, sent) == Ledger::Mine::kNow);
 	CHECK(sent == b);  // as we sent it
-	CHECK(ledger.Unsent() == 1);  // to go again, and until then no new move goes before it
-	CHECK(ledger.Holding());
+	CHECK(ledger.Unsent() == 1);  // to go again
 	CHECK(ledger.PutsOut(0x1A332, 0x12EB7) == 1);
 	auto theirs = Numbered(a, 1, 4);  // another player's take of the same, even with our tag on it
 	CHECK(ledger.Take(theirs, 0, 3) == Ledger::Heard::kMake);
@@ -1493,6 +1492,20 @@ TEST("loot and saves: a friend and we took the last of it before either heard th
 	CHECK(s.All() == 10);
 }
 
+TEST("loot and saves: the games' rolls differ, and a friend took more after our take than our copy had: no more is told back than there is here")
+{
+	Looting s{ 4, 0 };
+	s.them.world.chest = 10;
+	const auto save = s.Saves(s.us);
+	s.Takes(s.us, 4);
+	s.Takes(s.them, 6);
+	CHECK(s.them.world.chest == 0);
+	s.Loads(s.us, save);
+	CHECK(s.us.told.empty());
+	CHECK(s.us.world.chest == 0);
+	CHECK(s.Same());
+}
+
 TEST("loot and saves: a friend took the last of our put just before our taking back came: loaded once more, nothing is told")
 {
 	Looting    s{ 0, 5 };
@@ -1791,7 +1804,7 @@ TEST("loot again: a move answered busy goes again AGAIN_AFTER later, as it was w
 	Ledger     ledger;
 	const auto first = ledger.Sent(Take(0xA, 0xF, 3), T0);
 	const auto second = ledger.Sent(Put(0xA, 0xF, 1), T0);
-	CHECK(!ledger.Holding());
+	CHECK(ledger.Unsent() == 0);
 	CHECK(ledger.Due(T0 + 1h).empty());
 	auto busy = first;
 	busy.answer = LootEntry::kBusy;
@@ -1799,13 +1812,13 @@ TEST("loot again: a move answered busy goes again AGAIN_AFTER later, as it was w
 	CHECK(ledger.Answered(busy, sent, T0) == Ledger::Mine::kNow);
 	(void)ledger.Sent(Take(0xB, 0xF, 2), T0, true);  // read at a save meanwhile
 	CHECK(ledger.Due(T0).empty());
-	CHECK(ledger.Holding());
+	CHECK(ledger.Unsent() == 2);
 	const auto due = ledger.Due(T0 + Ledger::AGAIN_AFTER);
 	REQUIRE(due.size() == 2);
 	CHECK(due[0] == first);
 	CHECK(due[1].holderId == 0xB);
 	CHECK(due[1].tag != 0);
-	CHECK(!ledger.Holding());
+	CHECK(ledger.Unsent() == 0);
 	CHECK(ledger.Out() == 3);
 	CHECK(ledger.Take(Numbered(second, 1, 1), 0, 1) == Ledger::Heard::kOwn);
 }
