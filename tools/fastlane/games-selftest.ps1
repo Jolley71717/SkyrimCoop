@@ -104,9 +104,8 @@ try {
 
 	# started without the mod, and without the test plugin
 	$env:FAKE_MODE = 'hang'
-	$said = Games 'start', '1', '-NoMod', '-NoTwin', '-WaitSeconds', '4', '-First', 'coc Somewhere'
+	$said = Games 'start', '1', '-NoMod', '-NoTwin', '-WaitSeconds', '4'
 	Check 'without the mod: it is out, no test plugin is in' (-not (Test-Path $dll) -and -not (Test-Path $twin) -and $said -match 'no window yet') $said
-	Check '... and its own ini has the console command' ((Get-Content (Join-Path $root '1\Documents\My Games\Skyrim Special Edition\Skyrim.ini')) -contains 'sStartingConsoleCommand=coc Somewhere')
 	$said = Games 'stop', '1', '-QuitSeconds', '2'
 	$mine = Join-Path $root '1\Documents\My Games\Skyrim Special Edition'
 	Check '... its sound is on at volume 0' ((Get-Content (Join-Path $mine 'Skyrim.ini')) -contains 'bEnableAudio=1' -and @(Get-Content (Join-Path $mine 'SkyrimPrefs.ini') | Where-Object { $_ -match '^fAudioMasterVolume=' }) -join ',' -eq 'fAudioMasterVolume=0.0000')

@@ -10,9 +10,15 @@
 // What it does: the game's own import of FindWindowA, in this process's memory, answers "no such window" for that one
 // class. SKSE loads plugins before WinMain. Nothing on disk changes, and the class itself may be registered twice: a
 // window class belongs to its process.
+//
+// The second thing, only with SKYRIMCOOP_TWIN_CONSOLE=1 as well (games.ps1 -Console): console lines from outside, for a game
+// without the mod, so what the mod does to a run can be told from what the game does. In SKSE's log folder of this game's
+// home: a line written to SkyrimCoopTwin.do is run on the game's main thread, as the console would, and the file is taken
+// away; SkyrimCoopTwin.state says each half second where the player is and how much each Windows heap holds.
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -24,15 +30,26 @@ namespace
 	using FindWindowFn = HWND(WINAPI*)(LPCSTR, LPCSTR);
 	FindWindowFn realFindWindow = nullptr;
 
-	// One line a fact into SKSE's log folder of this game's own home, so the script can prove the check was reached.
-	void Say(const char* a_line)
+	using Path = char[MAX_PATH * 2];
+
+	// A file in SKSE's log folder of this game's own home; false without one.
+	bool InHome(const char* a_name, Path& a_path)
 	{
 		char home[MAX_PATH]{};
 		if (const auto n = GetEnvironmentVariableA("USERPROFILE", home, MAX_PATH); n == 0 || n >= MAX_PATH) {
+			return false;
+		}
+		std::snprintf(a_path, sizeof(a_path), "%s\\Documents\\My Games\\Skyrim Special Edition\\SKSE\\%s", home, a_name);
+		return true;
+	}
+
+	// One line a fact, so the script can prove the check was reached.
+	void Say(const char* a_line)
+	{
+		Path path{};
+		if (!InHome("SkyrimCoopTwin.log", path)) {
 			return;
 		}
-		char path[MAX_PATH * 2]{};
-		std::snprintf(path, sizeof(path), "%s\\Documents\\My Games\\Skyrim Special Edition\\SKSE\\SkyrimCoopTwin.log", home);
 		if (std::FILE* file = nullptr; fopen_s(&file, path, "a") == 0 && file) {
 			std::fprintf(file, "%s\n", a_line);
 			std::fclose(file);
@@ -96,6 +113,187 @@ namespace
 		Say("hooked the game's FindWindowA");
 	}
 
+	// ---- console lines from outside (1.7.104's addresses, read in its code) ----
+
+	std::uint8_t* const game = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));
+
+	template <class F>
+	F At(std::uintptr_t a_rva)
+	{
+		return reinterpret_cast<F>(game + a_rva);
+	}
+
+	// As the console's own caller does (+90C3A0): a Script (0x80 bytes, its text at +38), then +343D00 with the console's
+	// compiler (1) and no target. The compiler object is empty; the text is freed by the script's destructor.
+	void RunLine(const char* a_line)
+	{
+		const auto heap = At<void*>(0x369A810);
+		const auto alloc = At<void* (*)(void*, std::uint64_t, std::uint32_t, char)>(0xCDE250);
+		const auto free = At<void (*)(void*, void*, char)>(0xCDE6A0);
+		const auto size = std::strlen(a_line) + 1;
+		const auto script = static_cast<std::uint8_t*>(alloc(heap, 0x80, 0, 0));
+		const auto text = static_cast<char*>(alloc(heap, size, 0, 0));
+		if (!script || !text) {
+			Say("no memory for a script");
+			return;
+		}
+		std::memset(script, 0, 0x80);
+		At<void* (*)(void*)>(0x342A40)(script);
+		std::memcpy(text, a_line, size);
+		*reinterpret_cast<char**>(script + 0x38) = text;
+		std::uint64_t compiler[8]{};
+		At<void (*)(void*, void*, int, void*)>(0x343D00)(script, compiler, 1, nullptr);
+		At<void (*)(void*)>(0x342AC0)(script);
+		free(heap, script, 0);
+		char said[600]{};
+		std::snprintf(said, sizeof(said), "ran: %s", a_line);
+		Say(said);
+	}
+
+	// SKSE's interfaces, as CommonLibSSE-NG's SKSE/Impl/Stubs.h lays them out.
+	struct SkseInterface
+	{
+		std::uint32_t skseVersion;
+		std::uint32_t runtimeVersion;
+		std::uint32_t editorVersion;
+		std::uint32_t isEditor;
+		void* (*QueryInterface)(std::uint32_t);
+	};
+	struct TaskInterface
+	{
+		std::uint32_t version;
+		void (*AddTask)(void*);
+	};
+	struct Task
+	{
+		virtual void Run() = 0;
+		virtual void Dispose() = 0;
+	};
+	TaskInterface* tasks = nullptr;
+
+	// Written on the main thread by a Look, read by the watching thread once `looked` moved on.
+	struct Place
+	{
+		std::uint32_t cell = 0;
+		float         at[3]{};
+	};
+	Place             place;
+	std::atomic<bool> looking = false;
+	std::atomic<bool> running = false;
+	std::uint32_t     looks = 0;
+	char              line[512]{};
+
+	struct Look final : Task
+	{
+		void Run() override
+		{
+			Place now;
+			// the player (+31DF300): its place at +54, its cell at +60, a form's id at +14
+			if (const auto player = *At<std::uint8_t**>(0x31DF300)) {
+				if (const auto cell = *reinterpret_cast<std::uint8_t**>(player + 0x60)) {
+					now.cell = *reinterpret_cast<std::uint32_t*>(cell + 0x14);
+				}
+				std::memcpy(now.at, player + 0x54, sizeof(now.at));
+			}
+			place = now;
+			looking = false;
+		}
+		void Dispose() override {}
+	};
+	struct Line final : Task
+	{
+		void Run() override
+		{
+			RunLine(line);
+			running = false;
+		}
+		void Dispose() override {}
+	};
+
+	void WriteState()
+	{
+		Path path{};
+		Path half{};
+		if (!InHome("SkyrimCoopTwin.state", path) || !InHome("SkyrimCoopTwin.state-new", half)) {
+			return;
+		}
+		std::FILE* file = nullptr;
+		if (fopen_s(&file, half, "w") != 0 || !file) {
+			return;
+		}
+		std::fprintf(file, "look=%u cell=%08X x=%.0f y=%.0f z=%.0f\n", looks, place.cell, place.at[0], place.at[1], place.at[2]);
+		HANDLE     heaps[256]{};
+		const auto count = GetProcessHeaps(256, heaps);
+		for (DWORD i = 0; i < count && i < 256; ++i) {
+			HEAP_SUMMARY sum{};
+			sum.cb = sizeof(sum);
+			if (HeapSummary(heaps[i], 0, &sum)) {
+				std::fprintf(file, "heap=%p process=%d allocated=%llu committed=%llu\n", heaps[i], heaps[i] == GetProcessHeap() ? 1 : 0,
+					static_cast<unsigned long long>(sum.cbAllocated), static_cast<unsigned long long>(sum.cbCommitted));
+			}
+		}
+		std::fclose(file);
+		MoveFileExA(half, path, MOVEFILE_REPLACE_EXISTING);
+	}
+
+	DWORD WINAPI Watch(void*)
+	{
+		static Look look;
+		static Line run;
+		Path        order{};
+		if (!InHome("SkyrimCoopTwin.do", order)) {
+			return 0;
+		}
+		for (;;) {
+			Sleep(500);
+			if (!running) {
+				std::FILE* file = nullptr;
+				if (fopen_s(&file, order, "r") == 0 && file) {
+					line[0] = 0;
+					const bool got = std::fgets(line, sizeof(line), file) != nullptr;
+					std::fclose(file);
+					line[std::strcspn(line, "\r\n")] = 0;
+					DeleteFileA(order);
+					if (got && line[0]) {
+						running = true;
+						tasks->AddTask(&run);
+					}
+				}
+			}
+			// asked again only once answered: in a loading screen it is not, and `look` stands still
+			if (!looking) {
+				++looks;
+				WriteState();
+				looking = true;
+				tasks->AddTask(&look);
+			}
+		}
+	}
+
+	void StartConsole(const SkseInterface* a_skse)
+	{
+		if (!a_skse || a_skse->runtimeVersion != 0x01070680) {
+			Say("no console: not the game version its addresses are for");
+			return;
+		}
+		tasks = static_cast<TaskInterface*>(a_skse->QueryInterface(4));
+		if (!tasks) {
+			Say("no console: SKSE gave no task interface");
+			return;
+		}
+		if (const auto thread = CreateThread(nullptr, 0, Watch, nullptr, 0, nullptr)) {
+			CloseHandle(thread);
+			Say("console lines are taken from SkyrimCoopTwin.do");
+		}
+	}
+
+	bool On(const char* a_name)
+	{
+		char       on[4]{};
+		const auto n = GetEnvironmentVariableA(a_name, on, sizeof(on));
+		return n == 1 && on[0] == '1';
+	}
+
 	// SKSE's plugin version data, as CommonLibSSE-NG's SKSE::PluginVersionData lays it out.
 	struct VersionData
 	{
@@ -118,12 +316,13 @@ extern "C"
 		{ 0x01070680 },  // 1.7.104, the tested build
 		0 };
 
-	__declspec(dllexport) bool SKSEPlugin_Load(const void*)
+	__declspec(dllexport) bool SKSEPlugin_Load(const void* a_skse)
 	{
-		char       on[4]{};
-		const auto n = GetEnvironmentVariableA("SKYRIMCOOP_TWIN", on, sizeof(on));
-		if (n == 1 && on[0] == '1') {
+		if (On("SKYRIMCOOP_TWIN")) {
 			Install();
+			if (On("SKYRIMCOOP_TWIN_CONSOLE")) {
+				StartConsole(static_cast<const SkseInterface*>(a_skse));
+			}
 		}
 		return true;
 	}

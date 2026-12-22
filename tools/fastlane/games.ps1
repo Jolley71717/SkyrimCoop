@@ -7,7 +7,9 @@
 #   games.ps1 status               which of ours run, their ports and token files
 #   games.ps1 env                  the lines that point fastlane.ps1 at them
 #   [-Dll <SkyrimCoop.dll>]       the mod to start with: put in the plugins folder, the one that was there put back after
-#   [-First 'coc Riverwood']     a console command the game runs by itself at its main menu (its own ini setting)
+#   [-Console]                     the test plugin takes console lines from outside, also in a game without the mod
+#                                  (twin/twin.cpp: SkyrimCoopTwin.do and .state). Skyrim SE never runs its ini's
+#                                  sStartingConsoleCommand.
 #   [-NoMod] [-NoTwin]             without the mod, without the test plugin: whose fault something is. A game without the
 #                                  mod has no dev channel: stop closes its window, which sets the flag qqq sets (+65F270)
 #   [-Sound] [-NoAudio]            heard; or the game's sound switched off (bEnableAudio=0). Neither: on at volume 0, as a
@@ -41,7 +43,7 @@ param(
 	[switch]$Sound,
 	[switch]$NoAudio,
 	[string]$Dll = '',
-	[string]$First = '',
+	[switch]$Console,
 	[switch]$NoMod,
 	[switch]$NoTwin,
 	[int]$QuitSeconds = 60,
@@ -182,8 +184,8 @@ function Start-Game([int]$n) {
 	# The game's own settings: the user's, with a small window, running on unfocused, no autosaves and no start command.
 	$text = [IO.File]::ReadAllText((Join-Path $userGames 'Skyrim.ini'), $latin) -replace '(?m)^\s*sStartingConsoleCommand\s*=[^\r\n]*\r?\n', ''
 	$text = Set-Key $text 'General' 'bAlwaysActive' '1'
+	$text = Set-Key $text 'Interface' 'bShowTutorials' '0'  # no box over a game nobody watches; the mod does it only with its dev channel on
 	$text = Set-Key $text 'Audio' 'bEnableAudio' $(if ($NoAudio) { '0' } else { '1' })
-	if ($First) { $text = Set-Key $text 'General' 'sStartingConsoleCommand' $First }
 	[IO.File]::WriteAllText((Join-Path $games 'Skyrim.ini'), $text, $latin)
 	$prefs = [IO.File]::ReadAllText((Join-Path $userGames 'SkyrimPrefs.ini'), $latin)
 	foreach ($kv in @('bFull Screen', '0'), @('bBorderless', '0'), @('iSize W', "$Width"), @('iSize H', "$Height"), @('iVSyncPresentInterval', '1'), @('iLocation X', "$(($n - 1) * ($Width + 20))"), @('iLocation Y', '40')) {
@@ -225,8 +227,8 @@ function Start-Game([int]$n) {
 
 		# This game's own folders, by the environment it is started with, and proved before it is: a PC whose folders do not
 		# follow USERPROFILE would put this game's files among the user's.
-		foreach ($k in 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SKYRIMCOOP_TWIN') { $was[$k] = [Environment]::GetEnvironmentVariable($k) }
-		$env:USERPROFILE = $myHome; $env:LOCALAPPDATA = Join-Path $myHome 'AppData\Local'; $env:APPDATA = Join-Path $myHome 'AppData\Roaming'; $env:SKYRIMCOOP_TWIN = '1'
+		foreach ($k in 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'SKYRIMCOOP_TWIN', 'SKYRIMCOOP_TWIN_CONSOLE') { $was[$k] = [Environment]::GetEnvironmentVariable($k) }
+		$env:USERPROFILE = $myHome; $env:LOCALAPPDATA = Join-Path $myHome 'AppData\Local'; $env:APPDATA = Join-Path $myHome 'AppData\Roaming'; $env:SKYRIMCOOP_TWIN = '1'; $env:SKYRIMCOOP_TWIN_CONSOLE = $(if ($Console) { '1' } else { '0' })
 		$told = & powershell -NoProfile -Command "[Environment]::GetFolderPath('MyDocuments'); [Environment]::GetFolderPath('LocalApplicationData')"
 		if ($told[0] -ne (Join-Path $myHome 'Documents') -or $told[1] -ne (Join-Path $myHome 'AppData\Local')) { Write-Host "this PC's folders do not follow USERPROFILE ($($told -join ', ')): not started"; return 2 }
 		$info = New-Object Diagnostics.ProcessStartInfo (Join-Path $Game 'skse64_loader.exe')
