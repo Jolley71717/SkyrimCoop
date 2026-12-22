@@ -50,6 +50,7 @@ Known issues:
 - A weather spell that sets the weather already showing isn't shared.
 - If you cut the Helgen opening short (with the console or an alternate start), its own weather can stay in your game.
 - If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. If they come back, a second horse can stand where theirs is and hurt them or the horse. Get off before you leave.
+- A friend who becomes a vampire may keep their old face and skin in your game.
 - A character that never went through character creation can show to friends with another body colour.
 - Skyrim 1.7 itself loses graphics memory: each long trip leaves some of it used until you quit the game, with or without this mod. We recommend the free mod [GOG and 1.7 Memory Leak Fix](https://www.nexusmods.com/skyrimspecialedition/mods/169302) by DwemerEngineer, which stopped it in our test on one PC, alone and with SkyrimCoop.
 - Sneaking up to a friend's character shows a "Pickpocket" prompt that does nothing, and a friend's character lying down shows "Search".
@@ -60,7 +61,7 @@ Known issues:
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
-How it was tested: two PCs, each running Skyrim 1.7.104 with its own Steam account, played a build of the same code through two full scripted rounds, in both directions, the second from a fresh start of both games. Swimming, jumping, slopes, traps, claw doors, chests, healing, weather spells, knockdowns, failed quests and conversations were also checked one by one in one game with a scripted friend. This candidate still has a 30 minute soak ahead of it (one game, scripted friends who join, leave, ride, fight and travel) before it becomes the release. The tests ran in English only. The unit tests pass.
+How it is being tested: swimming, jumping, slopes, claw doors, chests, healing, weather spells, knockdowns, failed quests and conversations were checked one by one, on builds leading up to this one, in one game with a scripted friend. Planned before this candidate becomes the release: one full scripted round between two PCs, each running Skyrim 1.7.104 with its own Steam account, on a build of the same code, and a 30 minute soak of this candidate itself (one game, scripted friends who join, leave, ride, fight and travel). The tests run in English only. The unit tests pass.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach `SkyrimCoop.log` from `Documents\My Games\Skyrim Special Edition\SKSE`. The log leaves out player names, Steam ids and addresses; check anything else you attach.
 
