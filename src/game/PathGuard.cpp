@@ -44,7 +44,7 @@ namespace PathGuard
 			return;
 		}
 		const bool se = REL::Module::IsSE();
-		const auto site = REL::RelocationID(28447, 29199).address() + (se ? 0x293 : 0x28F);  // +4893D0 + 28F; SE +427730 + 293
+		const auto site = REL::RelocationID(28447, 29199).address() + (se ? PathGuardRules::SITE_SE : PathGuardRules::SITE_AE);  // +4893D0; SE +427730
 		const auto expected = REL::RelocationID(36785, 37801).address();                     // +6A56B0; SE +5FFA90
 		std::array<std::uint8_t, PathGuardRules::BEFORE.size() + PathGuardRules::CALL + PathGuardRules::AFTER.size()> code{};
 		std::memcpy(code.data(), reinterpret_cast<const void*>(site - PathGuardRules::BEFORE.size()), code.size());

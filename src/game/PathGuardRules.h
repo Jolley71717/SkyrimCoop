@@ -23,6 +23,8 @@ namespace PathGuardRules
 		0x49, 0x8B, 0xCE,        // mov rcx, r14: the actor
 	};
 	inline constexpr std::size_t                 CALL = 5;
+	inline constexpr std::uintptr_t              SITE_AE = 0x28F;  // the call, from the procedure's start (+4893D0)
+	inline constexpr std::uintptr_t              SITE_SE = 0x293;  // ... in 1.5.97 (+427730)
 	inline constexpr std::array<std::uint8_t, 5> AFTER{
 		0x84, 0xC0,        // test al, al
 		0x0F, 0x94, 0xC3,  // sete bl

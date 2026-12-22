@@ -111,9 +111,9 @@ Everything that reads or changes the game happens on the game's main thread, onc
 
 ## A fault of the game's own: a rider without a path
 
-The game ends, with or without this mod, when an NPC at middle distance is to travel while it gets on or off a horse and has no path yet: Hadvar at the end of the Helgen opening, when the player is far off by then. Its travel procedure for that distance (+4893D0) makes no path while the NPC gets on or off, but still hands over the one it has stored, which is null, and the receiver reads it (+11CC0A0). A session may bring it about where a game alone would not: a quest's stage made here can start an NPC on its way while our player is elsewhere.
+The game ends, with or without this mod, when an NPC at middle distance is to travel, first has to get on or off a horse for it, and has no path yet: Hadvar at the end of the Helgen opening, when the player is far off by then. Its travel procedure for that distance (+4893D0) starts the getting on or off (+45C650) and makes no path on that update, but still hands over the one it has stored, which is null, and the receiver reads it (+11CC0A0). A session may bring it about where a game alone would not: a quest's stage made here can start an NPC on its way while our player is elsewhere.
 
-`src/game/PathGuard` stands on that one call (+48965F). With a path the call goes on as it came. With none it answers "not taken", which is what the game answers for a path it cannot use: the procedure returns and asks again at its next update. The log names each NPC once. It is put in only where the code around the call is the game's own as read (`PathGuardRules.h`); otherwise nothing is written and the log says so. 1.5.97 has the same gap and the same code around it, by reading; it has not been seen there.
+`src/game/PathGuard` stands on that one call (+48965F). With a path the call goes on as it came. With none it answers "not taken", which is what the game answers for a path it cannot use: the procedure returns, and makes a path at a later update, once the getting on or off has begun. The log names each NPC once. It is put in only where the code around the call is the game's own as read (`PathGuardRules.h`); otherwise nothing is written and the log says so. 1.5.97 has the same gap and the same code around it, by reading; it has not been seen there.
 
 ## Players
 

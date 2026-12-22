@@ -1,5 +1,6 @@
 #include "Test.h"
 
+#include "game/HookTarget.h"
 #include "game/PathGuardRules.h"
 
 // The guard for a rider without a path (src/game/PathGuard.h): which calls reach the game, and where it may be put.
@@ -13,6 +14,17 @@ namespace
 		0xE8, 0x4C, 0xC0, 0x21, 0x00, 0x84, 0xC0, 0x0F, 0x94, 0xC3 };
 	constexpr Code SE{ 0x49, 0x8B, 0x45, 0x00, 0x48, 0x89, 0x45, 0xB7, 0x48, 0x85, 0xC0, 0x74, 0x04, 0xF0, 0xFF, 0x40, 0x08, 0x48, 0x8D, 0x55, 0xB7, 0x49, 0x8B, 0xCE,
 		0xE8, 0xC8, 0x80, 0x1D, 0x00, 0x84, 0xC0, 0x0F, 0x94, 0xC3 };
+}
+
+TEST("path guard: the call it stands on goes to the function that takes an actor's path, in both versions")
+{
+	const auto target = [](const Code& a_code, std::uintptr_t a_site) {
+		std::uint8_t call[PathGuardRules::CALL]{};
+		std::memcpy(call, a_code.data() + PathGuardRules::BEFORE.size(), sizeof(call));
+		return HookTarget::CallTarget(a_site, call);
+	};
+	CHECK(target(AE, 0x1404893D0 + PathGuardRules::SITE_AE) == 0x1406A56B0);
+	CHECK(target(SE, 0x140427730 + PathGuardRules::SITE_SE) == 0x1405FFA90);
 }
 
 TEST("path guard: a call without a path never reaches the game, and the answer is not taken")
