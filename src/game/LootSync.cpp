@@ -67,6 +67,8 @@ namespace LootSync
 		// Read from the co-save at a load, taken by AfterLoad.
 		std::optional<LootRules::Ledger::Mark> loadedMark;
 		std::vector<LootEntry>                 loadedWaiting;
+		// Our moves still on their way as the save was made, from its own record ("SKLO"); nullopt: it has none.
+		std::optional<std::vector<LootEntry>>  loadedOut;
 		// Our moves on their way as each save of this run was made, by its name; the save being written, and the one being loaded.
 		LootRules::SaveBook                    saveBook;
 		std::string                            savingName;
@@ -983,7 +985,10 @@ namespace LootSync
 		std::lock_guard guard{ stateLock };
 		Forget();
 		const auto mark = loadedMark.value_or(LootRules::Ledger::Mark{});
-		const auto stillOut = saveBook.Of(std::exchange(loadingName, {}), mark);
+		auto       stillOut = saveBook.Of(std::exchange(loadingName, {}), mark);
+		if (loadedOut) {
+			stillOut = std::exchange(loadedOut, std::nullopt);
+		}
 		ledger.Loaded(mark, stillOut.value_or(std::vector<LootEntry>{}), Clock::now(), !loadedUnread);
 		guessed = loadedMark && !stillOut;
 		waiting.Clear();
@@ -1044,7 +1049,20 @@ namespace LootSync
 		std::lock_guard guard{ stateLock };  // the tick may be making (and erasing) the moves that wait right now
 		const auto      mark = ledger.Saved();
 		// Our moves the session has not numbered yet: this save holds them, and the ledger's number does not say so.
-		saveBook.Note(std::exchange(savingName, {}), mark, ledger.StillOut());
+		const auto stillOut = ledger.StillOut();
+		saveBook.Note(std::exchange(savingName, {}), mark, stillOut);
+		// In the save too, for a game started anew: also when there are none, so it is known that there are none.
+		if ((mark.logId != 0 || !stillOut.empty()) && a_intf->OpenRecord(COSAVE_OUT, COSAVE_OUT_VERSION)) {
+			Put(a_intf, static_cast<std::uint32_t>(stillOut.size()));
+			for (const auto& move : stillOut) {
+				Put(a_intf, move.tag);
+				Put(a_intf, move.spawner);
+				Put(a_intf, move.holderId);
+				Put(a_intf, move.itemId);
+				Put(a_intf, move.count);
+				Put(a_intf, move.kind);
+			}
+		}
 		if (mark.logId == 0 && waiting.Size() == 0) {
 			return;  // a world that never was in a session
 		}
@@ -1108,9 +1126,40 @@ namespace LootSync
 			lacking ? std::format(" ({} of a plugin no longer loaded dropped)", lacking) : "");
 	}
 
+	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		std::lock_guard guard{ stateLock };
+		loadedOut.reset();
+		std::uint32_t           count = 0;
+		constexpr std::uint32_t MOVE_BYTES = 5 * sizeof(std::uint32_t) + 1;
+		if (a_version != COSAVE_OUT_VERSION || !Get(a_intf, count) || count > LootRules::Ledger::MAX_OUT || a_length != sizeof(std::uint32_t) + count * MOVE_BYTES) {
+			logs::warn("Co-save: a record of our moves of loot still out that can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		std::vector<LootEntry> moves;
+		for (std::uint32_t i = 0; i < count; ++i) {
+			LootEntry move;
+			if (!Get(a_intf, move.tag) || !Get(a_intf, move.spawner) || !Get(a_intf, move.holderId) || !Get(a_intf, move.itemId) || !Get(a_intf, move.count) ||
+				!Get(a_intf, move.kind)) {
+				logs::warn("Co-save: the record of our moves of loot still out ended early; {} read", moves.size());
+				return;
+			}
+			// Known by its tag whatever became of its forms; a spawn's id is its spawner's own, in no load order.
+			RE::FormID resolved = 0;
+			if (move.spawner == 0) {
+				move.holderId = a_intf->ResolveFormID(move.holderId, resolved) ? resolved : 0;
+			}
+			move.itemId = move.itemId != 0 && a_intf->ResolveFormID(move.itemId, resolved) ? resolved : 0;
+			moves.push_back(move);
+		}
+		loadedOut = std::move(moves);
+		logs::info("Co-save: {} move(s) of loot of ours were still on their way as this save was made", loadedOut->size());
+	}
+
 	void RevertCoSave()
 	{
 		std::lock_guard guard{ stateLock };
+		loadedOut.reset();
 		loadedUnread = false;
 		loadedMark.reset();
 		loadedWaiting.clear();

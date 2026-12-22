@@ -81,6 +81,12 @@ namespace LootSync
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
+	// Our moves still out as the save was made (LootRules::Ledger::StillOut), a record of its own: an older build leaves out
+	// one it does not know and keeps the ledger.
+	inline constexpr std::uint32_t COSAVE_OUT = 0x4F4C4B53;  // "SKLO"
+	inline constexpr std::uint32_t COSAVE_OUT_VERSION = 1;
+	void ReadCoSaveOut(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
+
 	// The kind of an item as the loot rules judge it (kOther: nothing a player carries), and its name in the dev lines.
 	// Quest rewards (QuestRewards.cpp) judge items by it too.
 	[[nodiscard]] LootRules::ItemKind KindOf(const RE::TESForm* a_form);
