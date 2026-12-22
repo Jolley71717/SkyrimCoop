@@ -48,6 +48,8 @@
 //   spawn BASE             its game makes an NPC of that base (a summon), which stands beside the bot until despawn or the
 //                          bot leaves; the other games show a copy
 //   despawn                its spawns are gone from its world (ClaimWhy::kGone)
+//   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone and run again
+//                          in one message; silent: with no word of it, as for one it had only let go of
 //   drop BASE COUNT        drops that item where it stands, for the others to take
 //   takedrops on|off       takes each item another player drops
 //   helpall on|off         helps up each player that says it is down
@@ -139,6 +141,7 @@ namespace BotScript
 		kPlace,
 		kSpawn,
 		kDespawn,
+		kRespawn,
 		kDrop,
 		kTakeDrops,
 		kHelpAll,
@@ -180,9 +183,9 @@ namespace BotScript
 		float              way = 0;     // act, react: a stagger's way, a share of a turn
 		std::string        event;       // act, react: the graph event
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
-		                                // askweather: held; knock: a paralysis
+		                                // askweather: held; knock: a paralysis; respawn: said
 		bool               under = false;  // swim under
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
+		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, respawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
@@ -510,6 +513,12 @@ namespace BotScript
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad("spawn BASE");
 			}
+		} else if (verb == "respawn") {
+			a.verb = Verb::kRespawn;
+			if ((n != 1 && n != 2) || !Hex(a_words[1], a.ref) || (n == 2 && a_words[2] != "silent")) {
+				return bad("respawn BASE [silent]");
+			}
+			a.on = n == 1;
 		} else if (verb == "drop") {
 			a.verb = Verb::kDrop;
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Replay::detail::Number(a_words[2], a.count) || a.count == 0 || a.count > 1000) {

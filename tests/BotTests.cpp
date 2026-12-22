@@ -534,3 +534,17 @@ TEST("bot motion: a jump rises to its height and lands after its time; jumps com
 	w.Step(0.6f);
 	CHECK(w.InAir());
 }
+
+TEST("bot script: a spawn's id given again, said or silent")
+{
+	const auto p = BotScript::Parse("0 respawn 23ABE\n1 respawn 68D6E silent\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 2);
+	CHECK(p.actions[0].verb == BotScript::Verb::kRespawn);
+	CHECK(p.actions[0].ref == 0x23ABE);
+	CHECK(p.actions[0].on);
+	CHECK(p.actions[1].ref == 0x68D6E);
+	CHECK(!p.actions[1].on);
+	CHECK(!BotScript::Parse("0 respawn\n").error.empty());
+	CHECK(!BotScript::Parse("0 respawn 23ABE loud\n").error.empty());
+}

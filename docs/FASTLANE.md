@@ -168,6 +168,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `questaway` | anywhere, in a save where the College and the Brotherhood have not begun; load it again after | stages a friend sets while our player is away: Dragonrend's words are taught, the next quests started, once, our player not moved |
 | `owncure` | anywhere (it jumps to Riverwood's inn); load the save again after | a friend is cured of vampirism: our vampire stays one, and their own quest for a cure stays where it was |
 | `reborn` | outdoors, flat, nobody near (`cow Tamriel -4 -6`) | a horse of ours killed and deleted, and the next one the engine makes under its form id: it lives, and dies only of its own death (a summon ends the same way; the console's cast makes none here) |
+| `reused` | outdoors, flat, nobody near (`cow Tamriel -4 -6`) | a friend's spawn whose form id goes to its game's next NPC: the old copy goes and a new one is placed, the old one's end said or not |
 | `talkstate` | anywhere (it jumps to Riverwood's inn) | `describe`'s `scene`, `commandedBy`, `fade` and `talking` of an NPC at rest and in a talk with our player |
 | `ending` | Riverwood's inn (`-GoTo 'coc RiverwoodSleepingGiantInn'`: the friend stands where the lane begins), the main story not begun; load a save again after | the farewell in Sovngarde begun together and ended by a friend far away: it holds our player at first, and lets go by itself after two minutes |
 | `stuck` | anywhere (it jumps to Riverwood's inn and to Irkngthand), with the Creation "A Dying Wish"; load the save again after | a quest a friend is ahead in never leaves our player without controls: Mercer's room gives them back, saving and waiting too; controls taken by something else are left alone; "A Dying Wish" stays our own |
@@ -250,7 +251,7 @@ join it and stay near; the same can run on the second PC with `-Server HOST:PORT
 friend's NPCs, quests and saves, and a second game's memory and crashes. It has not been run that way yet.
 
 The bot's part: `--live 1` takes script lines from its standard input as they come. The verbs added for the soak (`place`,
-`spawn`, `despawn`, `drop`, `takedrops`, `help`, `down`, `up`, `door`, `weather`, `shoot`, `swing`) work in a script file
+`spawn`, `despawn`, `respawn`, `drop`, `takedrops`, `help`, `down`, `up`, `door`, `weather`, `shoot`, `swing`) work in a script file
 too; `bot/Script.h` lists them. The server's `--books S` logs the sizes of its books every S seconds.
 
 ## `expect rules`: a body's states against a table

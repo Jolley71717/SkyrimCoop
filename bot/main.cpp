@@ -132,6 +132,7 @@ namespace
 		case V::kUse:
 		case V::kSpawn:
 		case V::kDespawn:
+		case V::kRespawn:
 		case V::kDrop:
 		case V::kHelpAll:
 		case V::kDoor:
@@ -341,7 +342,7 @@ int main(int argc, char* argv[])
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
-	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
+	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, used again by respawn alone) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
 	std::uint32_t                          nextSpawn = 0xFF000800;
 	std::uint32_t                          spawnSequence = 0;
@@ -570,6 +571,23 @@ int main(int argc, char* argv[])
 					Net::Send(peer, Protocol::Encode(claims), true);
 				}
 				spawns.clear();
+			}
+			break;
+		case V::kRespawn:
+			if (spawns.empty()) {
+				std::cout << "respawn: no spawn stands" << std::endl;
+				break;
+			}
+			{
+				auto& [id, base] = *spawns.rbegin();
+				base = a_action.ref;
+				if (a_action.on) {
+					Protocol::NpcClaims claims;
+					claims.claims.push_back({ { id, playerId }, Protocol::ClaimWhy::kGone });
+					claims.claims.push_back({ { id, playerId }, Protocol::ClaimWhy::kHave });
+					Net::Send(peer, Protocol::Encode(claims), true);
+				}
+				std::cout << std::format("spawned {:08X} of {:08X} again{}", id, base, a_action.on ? "" : ", its old one's end not said") << std::endl;
 			}
 			break;
 		case V::kDrop:
