@@ -6,8 +6,9 @@
 # Stand anywhere outdoors: the setup step goes to walk.lane's clear ground (cell Tamriel 10,0). The horse is one the lane
 # makes and takes away again, as ride.lane's. The friend is told each thing as the stand-in is seen to be ready for it (tell):
 # the climb takes about a second and a half, and how long the way to the horse takes differs from ride to ride.
-# full is the counter-check: a ride of some seconds, after which nothing is reset. The friend's sword is out before they
-# mount there and in drawn, so that a sword lost to the ride itself and one lost to the reset are told apart.
+# full is the counter-check: a ride of some seconds, after which nothing is reset. In drawn the friend draws as the climb is
+# on, before they get off; not before they mount, for the engine puts no rider with a weapon out on a horse (its mount step
+# puts the weapon away first, +704C70), and a player who gets on has theirs away. The horse stays on the ground throughout.
 title a friend who gets off a horse during the climb is seen on foot, kneels, gets up, and keeps a drawn weapon
 
 step setup
@@ -37,16 +38,13 @@ need game
 set HX 'describe $LOCAL' ' x=(-?[0-9.]+)' -- where the horse stands
 set HY 'describe $LOCAL' ' y=(-?[0-9.]+)'
 set HZ 'describe $LOCAL' ' z=(-?[0-9.]+)'
-bot full --live 1 --x ${HX+80} --y $HY --z $HZ --radius 0 --seconds 100 -- beside the horse
+bot full --live 1 --cell 0 --worldspace 0000003C --x ${HX+80} --y $HY --z $HZ --radius 0 --seconds 100 -- beside the horse
 wait until bot:full 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 log ID bot:full 'welcomed as player ([0-9]+)'
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 dev 'lookat $COPY aim' -- in view
-tell bot:full draw on
-wait 4
-dev 'graph $ID weapon'
-expect reply 'weaponState=3 .*IsAttackReady=1' -- its sword is out before the ride
+wait 2
 tell bot:full mount $HORSE $MAKER
 expect engine $COPY mounted == 1 20 -- on the horse
 expect engine $LOCAL rider ~ '^standin:' 5 -- which has its rider
@@ -59,9 +57,7 @@ tell bot:full goto $FAR
 wait 6
 dev 'graph $ID bool bIsRiding'
 expect reply 'bIsRiding=0' -- its graph is on foot
-dev 'graph $ID weapon'
-expect reply 'weaponState=3 .*IsAttackReady=1' -- its sword is still out
-tell bot:full draw off
+expect engine $LOCAL z < ${HZ+200} 2 -- the horse stands on the ground
 tell bot:full down waiting
 wait 2.5
 dev 'graph $ID bool IsBleedingOut'
@@ -81,7 +77,7 @@ expect engine $LOCAL rider == none 5 -- the horse is free
 set HX 'describe $LOCAL' ' x=(-?[0-9.]+)'
 set HY 'describe $LOCAL' ' y=(-?[0-9.]+)'
 set HZ 'describe $LOCAL' ' z=(-?[0-9.]+)'
-bot quick --live 1 --x ${HX+80} --y $HY --z $HZ --radius 0 --seconds 100
+bot quick --live 1 --cell 0 --worldspace 0000003C --x ${HX+80} --y $HY --z $HZ --radius 0 --seconds 100
 wait until bot:quick 'welcomed as player ([0-9]+)' 15
 log ID bot:quick 'welcomed as player ([0-9]+)'
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
@@ -99,8 +95,10 @@ wait 4
 dev 'graph $ID bool bIsRiding'
 expect reply 'bIsRiding=0' -- its graph is on foot
 expect game has 'player=$ID .*on no mount but its graph still rides: reset, taken' -- by the reset: the fault did come up
+expect engine $LOCAL z < ${HZ+200} 2 -- the horse stands on the ground
 tell bot:quick goto $FAR
 wait 5
+expect engine $LOCAL z < ${HZ+200} 2 -- and does as the friend walks off
 tell bot:quick down waiting
 wait 2.5
 dev 'graph $ID bool IsBleedingOut'
@@ -108,6 +106,8 @@ expect reply 'IsBleedingOut=1' -- it kneels
 expect engine $COPY headUp < 90 8 -- its head is low
 tell bot:quick down up
 expect engine $COPY headUp > 90 12 -- up again
+expect engine $LOCAL z < ${HZ+200} 2 -- the horse still on the ground
+wait 3
 dev 'graph $ID bool IsBleedingOut'
 expect reply 'IsBleedingOut=0' -- its graph too
 dev 'lookat stop'
@@ -121,23 +121,22 @@ expect engine $LOCAL rider == none 5 -- the horse is free
 set HX 'describe $LOCAL' ' x=(-?[0-9.]+)'
 set HY 'describe $LOCAL' ' y=(-?[0-9.]+)'
 set HZ 'describe $LOCAL' ' z=(-?[0-9.]+)'
-bot drawn --live 1 --x ${HX+80} --y $HY --z $HZ --radius 0 --seconds 100
+bot drawn --live 1 --cell 0 --worldspace 0000003C --x ${HX+80} --y $HY --z $HZ --radius 0 --seconds 100
 wait until bot:drawn 'welcomed as player ([0-9]+)' 15
 log ID bot:drawn 'welcomed as player ([0-9]+)'
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 dev 'lookat $COPY aim' -- in view
-tell bot:drawn draw on
-wait 4
+wait 2
 dev 'graph $ID weapon'
-expect reply 'weaponState=3 .*IsAttackReady=1' -- its sword is out before the ride
+expect reply 'weaponState=0 ' -- its sword is away
 tell bot:drawn mount $HORSE $MAKER
 expect passes $COPY mounted 0,1 20 -- the climb begins
 dev 'graph $ID bool bIsSynced'
 expect reply 'bIsSynced=1' -- and is on as the friend gets off
-dev 'graph $ID weapon'
-expect reply 'weaponState=3 ' -- the sword still out
-tell bot:drawn dismount
+tell bot:drawn draw on -- the friend draws
+wait 0.2
+tell bot:drawn dismount -- and gets off
 expect engine $COPY mounted == 0 15 -- off the horse
 tell bot:drawn goto $FAR -- and walks on at once
 wait 6
@@ -145,7 +144,7 @@ dev 'graph $ID bool bIsRiding'
 expect reply 'bIsRiding=0' -- its graph is on foot
 expect game has 'player=$ID .*on no mount but its graph still rides: reset, taken' -- by the reset
 dev 'graph $ID weapon'
-expect reply 'weaponState=3 .*IsAttackReady=1' -- its sword is still out after it
+expect reply 'weaponState=3 .*IsAttackReady=1' -- its sword is out after it
 tell bot:drawn swing
 wait 0.8
 dev 'graph $ID weapon'
@@ -158,6 +157,7 @@ expect reply 'IsBleedingOut=1' -- it kneels
 expect engine $COPY headUp < 90 8 -- its head is low
 tell bot:drawn down up
 expect engine $COPY headUp > 90 12 -- up again
+expect engine $LOCAL z < ${HZ+200} 2 -- the horse still on the ground
 dev 'lookat stop'
 tell bot:drawn quit
 expect exit bot:drawn 0
