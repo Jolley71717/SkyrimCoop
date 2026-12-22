@@ -831,11 +831,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 					echo "pushed id=$3 magnitude=$4.0 from=(0,0,0)" ;;
 				*" knocks paralyze "*" on")
 					[ "$FK_MODE" = refused ] && { echo "refused: the actor is dead or not loaded"; return; }
-					if fk_copy "$g" "$3"; then fk_para_ask "$g" "$3"; echo "on id=$3 paralysis=1.0 knock=1"; return; fi
+					if fk_copy "$g" "$3"; then fk_para_ask "$g" "$3"; echo "on id=$3 paralysis=1.0 knock=3"; return; fi
 					fk_down "$g" "$3" paralysis; fk_set "$g.paraon" 1
 					local w; w=$(fk_other "$g")
 					if [ "$FK_MODE" != noplay ] && [ "$FK_MODE" != nokeep ] && [ "$FK_MODE" != busy ]; then fk_inc "$w.keptDown"; fk_set "$w.kept" 1; fk_set "$w.paralysis" 1.0; fi
-					echo "on id=$3 paralysis=1.0 knock=1" ;;
+					echo "on id=$3 paralysis=1.0 knock=3" ;;
 				*" knocks paralyze "*" off")
 					if fk_copy "$g" "$3"; then fk_para_over ask; echo "off id=$3 raised=1 paralysis=0.0"; return; fi
 					if [ "$(fk_get "$g.paraon")" = 1 ]; then fk_set "$g.paraon" 0; fk_up "$g" "$3" paralysis; fi

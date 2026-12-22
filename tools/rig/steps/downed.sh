@@ -34,10 +34,10 @@
 #   D2. The life state is the engine's bleed-out (lifeState 8, or 7 essential down). Not is a FAIL.
 #   D3. Its time: secondsLeft between DOWNED_LEFT_LEAST and DownRules' BLEED_OUT (45). Not is a FAIL.
 #   D4. Its log says it: "Downed: our player is down". Not is a FAIL.
-#   W1. The watcher sees it down: within DOWNED_WAIT its `downed` friend part for the mover says said=waiting
+#   W1. The watcher sees it down: within DOWNED_KNEEL_WAIT its `downed` friend part for the mover says said=waiting
 #       kneeling=1. Not is a FAIL.
-#   W2. The stand-in kneels: kneels= up, kneelsTurnedAway= (and the friend's kneelTurnedAway=) unchanged. Turned away
-#       is a FAIL.
+#   W2. The stand-in kneels: kneels= up, kneelsTurnedAway= (and the friend's kneelTurnedAway=) unchanged. The kneel is
+#       asked again after a refusal, and kneeling=1 says it was taken: turned away first is a WARN when W1 passed, else a FAIL.
 #   W3. The stand-in's graph is in its bleed-out (`graph <player> active` names a node with "bleed"). Not is a WARN
 #       (the node names were not read in a game yet).
 #   H0. The watcher walks up to its stand-in of the mover with its pad (walkto), within DOWNED_NEAR (a rig fault when
@@ -50,7 +50,7 @@
 #       come) is a WARN.
 #   H4. Its health back: at least DOWNED_HEALTH_UP of its most (DownRules' HEALTH_ON_UP 0.3). Less is a FAIL.
 #   H5. Its flags after: oursOn=1 essential=1 noRecovery=0 (the next down held too). Not is a FAIL.
-#   H6. The watcher sees it up: within DOWNED_WAIT its friend part says said=up kneeling=0. Not is a FAIL.
+#   H6. The watcher sees it up: within DOWNED_KNEEL_WAIT its friend part says said=up kneeling=0. Not is a FAIL.
 #   H7. Its pad moves it again: a walk of DOWNED_MOVE u away (then across) moves it at least half that. Not is a FAIL.
 #   H9. Its camera settles: DOWNED_CAMERA_WAIT s after H7, the log's "the camera stayed in its bleedout view" said 0 or
 #       1 time for this down, cameraFixes= up by 0 or 1 and camerasStuck=0. More is a FAIL (the warning came every 2 s
@@ -74,6 +74,7 @@
 # a help refused (the helper itself down or in a menu), a save made while down, a host bleed-out (its death would load
 # the host's save: never in a run).
 
+DOWNED_KNEEL_WAIT=${DOWNED_KNEEL_WAIT:-15}    # s: for a stand-in to take the kneel or the get-up: refused five times, it is asked again some 9 s in
 DOWNED_WAIT=${DOWNED_WAIT:-8}                 # s: for a down or an up to be said and seen
 DOWNED_OVER=${DOWNED_OVER:-100}               # points: damaged beyond the health the player has
 DOWNED_APART=${DOWNED_APART:-450}             # u: the players at least this far apart before a down (DownRules' HELP_RANGE 300)
@@ -254,14 +255,17 @@ dn_down_checks() {
 	else fail "$label: D3 its time is a fresh bleed-out's" "secondsLeft=$(field secondsLeft "$t") ($DOWNED_LEFT_LEAST to $DOWNED_BLEED wanted)"; fi
 	if dn_logged "$m" "Downed: our player is down"; then pass "$label: D4 its log says it is down" "Downed: our player is down"
 	else fail "$label: D4 its log says it is down" "no \"Downed: our player is down\" since the mark"; fi
-	if wait_until "$DOWNED_WAIT" dn_seen "$w" "$mid" waiting 1; then
+	local w1=0
+	if wait_until "$DOWNED_KNEEL_WAIT" dn_seen "$w" "$mid" waiting 1; then
+		w1=1
 		pass "$label: W1 the $w sees it down, its stand-in kneeling" "$(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-160)"
 	else
-		fail "$label: W1 the $w sees it down, its stand-in kneeling" "$(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-160) after $DOWNED_WAIT s (said=waiting kneeling=1 wanted; downsHeard=$(dn_get "$w" downsHeard))"
+		fail "$label: W1 the $w sees it down, its stand-in kneeling" "$(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-160) after $DOWNED_KNEEL_WAIT s (said=waiting kneeling=1 wanted; downsHeard=$(dn_get "$w" downsHeard))"
 	fi
 	local k1 ta1 fta1
 	k1=$(dn_get "$w" kneels); ta1=$(dn_get "$w" kneelsTurnedAway); fta1=$(dn_fget "$w" "$mid" kneelTurnedAway)
 	if dn_more "$k0" "$k1" && is_num "$ta0" && is_num "$fta0" && [ "$ta1" = "$ta0" ] && [ "$fta1" = "$fta0" ]; then pass "$label: W2 the $w's stand-in took the kneel" "kneels $k0 -> $k1, turned away $ta0 -> $ta1"
+	elif [ $w1 = 1 ] && dn_more "$k0" "$k1" && is_num "$ta0" && is_num "$fta0" && is_num "$ta1" && is_num "$fta1"; then warn "$label: W2 the $w's stand-in took the kneel" "it did, once asked again: turned away $ta0 -> $ta1, kneels $k0 -> $k1"
 	else fail "$label: W2 the $w's stand-in took the kneel" "kneels $k0 -> $k1, kneelsTurnedAway $ta0 -> $ta1, the friend's kneelTurnedAway $fta0 -> $fta1"; fi
 	g=$(dc "$w" "graph $mid active")
 	if grep -qi bleed <<<"$g"; then pass "$label: W3 the $w's stand-in's graph is in its bleed-out" "$(grep -oi '[A-Za-z_]*bleed[A-Za-z_]*' <<<"$g" | head -3 | tr '\n' ' ')"
@@ -358,8 +362,8 @@ downed_help_way() {
 		else fail "$label: H4 its health is back" "health=$(field health "$t") max=$(field max "$t") (at least $DOWNED_HEALTH_UP of its most wanted)"; fi
 		if dn_held "$r"; then pass "$label: H5 its flags after: held again, no recovery flag left" "oursOn=1 essential=1 noRecovery=0"
 		else fail "$label: H5 its flags after: held again, no recovery flag left" "oursOn=$(field oursOn "$t") essential=$(field essential "$t") noRecovery=$(field noRecovery "$t")"; fi
-		if wait_until "$DOWNED_WAIT" dn_seen "$w" "$mid" up 0; then pass "$label: H6 the $w sees it up, its stand-in standing" "$(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-120)"
-		else fail "$label: H6 the $w sees it up, its stand-in standing" "$(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-160) after $DOWNED_WAIT s (said=up kneeling=0 wanted)"; fi
+		if wait_until "$DOWNED_KNEEL_WAIT" dn_seen "$w" "$mid" up 0; then pass "$label: H6 the $w sees it up, its stand-in standing" "$(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-120)"
+		else fail "$label: H6 the $w sees it up, its stand-in standing" "$(dn_friend "$(dc "$w" downed)" "$mid" | cut -c1-160) after $DOWNED_KNEEL_WAIT s (said=up kneeling=0 wanted)"; fi
 		dn_moves "$m" "$label"
 		dn_camera_settles "$m" "$label" "$cf0" "$cw0"
 	fi
@@ -578,6 +582,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			fd_inc "${g}_downs"; fd_log "$g" "Downed: our player is down; waiting 45 s for a friend's help"
 			[ "$FD_MODE" = unseen ] && return 0
 			fd_inc "${w}_downsHeard"; fd_set "${w}_fsaid" waiting; fd_inc "${w}_kneels"
+			[ "$FD_MODE" = again ] && { fd_inc "${w}_turned"; fd_inc "${w}_fturned"; }
 			if [ "$FD_MODE" = turned ]; then fd_inc "${w}_turned"; fd_inc "${w}_fturned"; else fd_set "${w}_fkneel" 1; fi
 		}
 		fd_help() {  # $1 the helper, near its friend who is down
@@ -650,6 +655,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "downed: still down after no help: the later legs are not tried" "$(FD_DEATHS=1 fake_dn nohelp)" "FAIL:3 PASS:9 WARN:1 deaths:0"
 	t "downed: the host's player dead fails, its game closed, the run stopped" "$(fake_dn hostdies)" "FAIL:2 PASS:19 closed stopped"
 	t "downed: never seen down fails W1 and W2" "$(FD_LEGS=$V fake_dn unseen)" "FAIL:2 PASS:16"
+	t "downed: the kneel turned away once, then taken, is a WARN" "$(FD_LEGS=$V fake_dn again)" "WARN:1 PASS:17"
 	t "downed: the kneel turned away fails W2 (and W1: not kneeling)" "$(FD_LEGS=$V fake_dn turned)" "FAIL:2 PASS:16"
 	t "downed: no bleed-out node is a WARN" "$(FD_LEGS=$V fake_dn nograph)" "PASS:17 WARN:1"
 	t "downed: the helper's walk going nowhere is the rig's, and no help came" "$(FD_LEGS=$V fake_dn nowalk)" "FAIL:3 PASS:8 RIG:1"

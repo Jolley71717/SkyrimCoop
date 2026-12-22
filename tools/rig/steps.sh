@@ -1293,7 +1293,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		  dc() { local n; n=$(($(cat "$DN/n") + 1)); echo $n > "$DN/n"; [ $n -ge 3 ] && echo "phase=$DW_PHASE said=waiting" || echo "phase=up said=up"; }
 		  down_close_host() { echo closed > "$DN/closed"; }
 		  command sleep 30 & pid=$!
-		  [ "$1" = up ] && ( command sleep 0.5; : > "$DN/flag.off" ) &
+		  [ "$1" = up ] && ( command sleep 4; : > "$DN/flag.off" ) &
 		  down_watch "$pid" "$DN/flag"; command sleep 0.2
 		  if kill -0 "$pid" 2>/dev/null; then echo "run:alive"; kill "$pid"; else echo "run:stopped"; fi
 		  echo "closed:$(cat "$DN/closed" 2>/dev/null || echo no) flag:$(cut -c1-10 "$DN/flag" 2>/dev/null || echo none)" ) 2>/dev/null | tr '\n' ' '
@@ -1324,7 +1324,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		  dc() { local n; n=$(($(cat "$DN/n") + 1)); echo $n > "$DN/n"; [ $n -ge 3 ] && echo "phase=$DW_PHASE said=waiting secondsLeft=$DW_LEFT" || echo "phase=up said=up secondsLeft=0"; }
 		  down_close_host() { echo closed > "$DN/closed"; }
 		  command sleep 30 & pid=$!
-		  ( command sleep 0.5; : > "$DN/flag.off" ) &
+		  ( command sleep 4; : > "$DN/flag.off" ) &
 		  down_watch "$pid" "$DN/flag"; command sleep 0.2
 		  if kill -0 "$pid" 2>/dev/null; then echo "run:alive"; kill "$pid"; else echo "run:stopped"; fi
 		  echo "closed:$(cat "$DN/closed" 2>/dev/null || echo no)" ) 2>/dev/null | tr '\n' ' '
