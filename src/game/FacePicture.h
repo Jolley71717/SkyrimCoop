@@ -6,6 +6,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -118,6 +120,44 @@ namespace FacePicture
 		const auto off = Compare(a_ours, a_theirs);
 		return off.cellsOff == 0 && off.mean <= MEAN_OFF ? Verdict::kSame : Verdict::kOther;
 	}
+
+	// The pictures our own game drew on our own face, each kept under a name: what every owner's face must look like,
+	// whoever wears it now. Several faces are told apart by them: one that shows another's paint is named as that one's.
+	class Kept
+	{
+	public:
+		// False: it is one colour, or looks like one kept under another name, so it would tell nobody apart. Nothing is kept.
+		bool Keep(std::string_view a_name, const Cells& a_cells)
+		{
+			if (a_name.empty() || Spread(a_cells) < SPREAD_LEAST) {
+				return false;
+			}
+			for (const auto& [name, cells] : pictures) {
+				if (name != a_name && Judge(cells, a_cells) == Verdict::kSame) {
+					return false;
+				}
+			}
+			std::erase_if(pictures, [&](const auto& a_kept) { return a_kept.first == a_name; });
+			pictures.emplace_back(a_name, a_cells);
+			return true;
+		}
+
+		// Whose picture it is; "other" when it is none of those kept.
+		[[nodiscard]] std::string Whose(const Cells& a_cells) const
+		{
+			for (const auto& [name, cells] : pictures) {
+				if (Judge(cells, a_cells) == Verdict::kSame) {
+					return name;
+				}
+			}
+			return "other";
+		}
+
+		[[nodiscard]] std::size_t Size() const { return pictures.size(); }
+
+	private:
+		std::vector<std::pair<std::string, Cells>> pictures;
+	};
 
 	// A 24-bit BMP file of a picture (bottom row first, each row filled to 4 bytes): any viewer opens it.
 	[[nodiscard]] inline std::vector<std::uint8_t> Bmp(const Picture& a_picture)

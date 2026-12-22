@@ -732,13 +732,12 @@ namespace Face
 		// Each face-generated material under an actor's face node (BSLightingShaderMaterialFacegen, feature 4: the one
 		// +3C34C0 gives a FaceTint file), and a_visit on it.
 		template <class F>
-		void ForEachFaceMaterial(RE::Actor* a_actor, F&& a_visit)
+		void ForEachFaceMaterialUnder(RE::NiAVObject* a_root, F&& a_visit)
 		{
-			const auto face = FaceNodeOf(a_actor);
-			if (!face) {
+			if (!a_root) {
 				return;
 			}
-			RE::BSVisit::TraverseScenegraphGeometries(face, [&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
+			RE::BSVisit::TraverseScenegraphGeometries(a_root, [&](RE::BSGeometry* a_geometry) -> RE::BSVisit::BSVisitControl {
 				const auto property = a_geometry->GetGeometryRuntimeData().shaderProperty.get();
 				const auto lighting = property ? ::netimmerse_cast<RE::BSLightingShaderProperty*>(property) : nullptr;
 				const auto material = lighting ? lighting->material : nullptr;
@@ -747,6 +746,12 @@ namespace Face
 				}
 				return RE::BSVisit::BSVisitControl::kContinue;
 			});
+		}
+
+		template <class F>
+		void ForEachFaceMaterial(RE::Actor* a_actor, F&& a_visit)
+		{
+			ForEachFaceMaterialUnder(FaceNodeOf(a_actor), std::forward<F>(a_visit));
 		}
 
 		std::string NameOf(const RE::NiSourceTexture* a_texture)
@@ -828,6 +833,14 @@ namespace Face
 				out = a_material->tintTexture;
 			}
 		});
+		return out;
+	}
+
+	std::vector<FaceShown> FacesShown(RE::Actor* a_actor)
+	{
+		std::vector<FaceShown> out;
+		ForEachFaceMaterialUnder(a_actor ? a_actor->Get3D(false) : nullptr,
+			[&](RE::BSLightingShaderMaterialFacegen* a_material) { out.push_back({ .material = a_material, .texture = a_material->tintTexture }); });
 		return out;
 	}
 

@@ -29,7 +29,7 @@ namespace FacePicture
 		{
 			namespace W = REX::W32;
 			const auto rendered = a_texture ? a_texture->rendererTexture : nullptr;
-			if (!rendered || !rendered->texture) {
+			if (!rendered || (!rendered->texture && !rendered->resourceView)) {
 				a_why = a_texture ? "not drawn yet" : "no texture";
 				return {};
 			}
@@ -41,7 +41,19 @@ namespace FacePicture
 			}
 			RendererLock     guard{ renderer };
 			W::ID3D11Texture2D* source = nullptr;
-			if (rendered->texture->QueryInterface(W::IID_ID3D11Texture2D, reinterpret_cast<void**>(&source)) < 0 || !source) {
+			// One with a view only shows the composer's canvas itself (+100DD60): read what the view shows.
+			W::ID3D11Resource* shown = nullptr;
+			if (rendered->texture) {
+				shown = rendered->texture;
+				shown->AddRef();
+			} else {
+				rendered->resourceView->GetResource(&shown);
+			}
+			const bool flat = shown && shown->QueryInterface(W::IID_ID3D11Texture2D, reinterpret_cast<void**>(&source)) >= 0 && source;
+			if (shown) {
+				shown->Release();
+			}
+			if (!flat) {
 				a_why = "not a flat texture";
 				return {};
 			}
@@ -94,6 +106,8 @@ namespace FacePicture
 			return out;
 		}
 
+		Kept kept;  // main thread (the developer channel's commands)
+
 		bool Save(const Picture& a_picture, std::string_view a_name)
 		{
 			const auto folder = SKSE::log::log_directory();
@@ -105,6 +119,56 @@ namespace FacePicture
 			file.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 			return file.good();
 		}
+	}
+
+	std::string Keep(std::string_view a_name)
+	{
+		std::string why;
+		const auto  picture = Read(Face::TextureShown(RE::PlayerCharacter::GetSingleton()).get(), why);
+		const auto  cells = CellsOf(picture);
+		if (!cells) {
+			return std::format("error: our own face's picture: {}", why);
+		}
+		if (!kept.Keep(a_name, *cells)) {
+			return std::format("error: not kept: spread={:.1f} looksLike={} (it would tell nobody apart)", Spread(*cells), kept.Whose(*cells));
+		}
+		return std::format("kept={} spread={:.1f} all={}", a_name, Spread(*cells), kept.Size());
+	}
+
+	std::string Whose(const std::vector<std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>>& a_standIns)
+	{
+		std::string                                          out;
+		std::vector<std::pair<const void*, std::string>>     materials, textures;  // and the body each is on
+		std::size_t                                          sharedMaterials = 0, sharedTextures = 0, live = 0, unread = 0, saved = 0;
+		const auto look = [&](const std::string& a_who, RE::Actor* a_actor) {
+			const auto  faces = Face::FacesShown(a_actor);
+			std::string whose;
+			for (std::size_t i = 0; i < faces.size(); ++i) {
+				const auto texture = faces[i].texture.get();
+				sharedMaterials += std::ranges::count(materials, static_cast<const void*>(faces[i].material), &std::pair<const void*, std::string>::first);
+				materials.emplace_back(faces[i].material, a_who);
+				if (texture) {
+					sharedTextures += std::ranges::count(textures, static_cast<const void*>(texture), &std::pair<const void*, std::string>::first);
+					textures.emplace_back(texture, a_who);
+					live += texture->rendererTexture && !texture->rendererTexture->texture ? 1 : 0;
+				}
+				std::string why;
+				const auto  picture = Read(texture, why);
+				const auto  cells = CellsOf(picture);
+				unread += cells ? 0 : 1;
+				saved += Save(picture, i == 0 ? std::format("SkyrimCoop_face_{}.bmp", a_who) : std::format("SkyrimCoop_face_{}_{}.bmp", a_who, i)) ? 1 : 0;
+				whose += (i == 0 ? "" : "+") + (cells ? kept.Whose(*cells) : std::string{ "unread" });
+			}
+			out += std::format("{}{}={}", out.empty() ? "" : " ", a_who, faces.empty() ? std::string{ "none" } : whose);
+		};
+		look("us", RE::PlayerCharacter::GetSingleton());
+		auto standIns = a_standIns;
+		std::ranges::sort(standIns, {}, &std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>::first);
+		for (const auto& [id, actor] : standIns) {
+			look(std::format("p{}", id), actor.get());
+		}
+		return std::format("{} faces={} sharedMaterials={} sharedTextures={} live={} unread={} kept={} saved={}", out, materials.size(), sharedMaterials, sharedTextures, live, unread,
+			kept.Size(), saved);
 	}
 
 	std::string Command(RE::Actor* a_standIn)

@@ -96,6 +96,14 @@ namespace Face
 	[[nodiscard]] Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color, const RE::TESNPC* a_copy);
 	// The texture an actor's face is drawn with (null: no head, or its material has none): `faces picture` reads it back.
 	[[nodiscard]] RE::NiPointer<RE::NiSourceTexture> TextureShown(RE::Actor* a_actor);
+	// Every face-generated material of an actor's whole third-person 3D, not only those under its face node: a second head
+	// there would be drawn over the one we look at. Each with the texture it has now.
+	struct FaceShown
+	{
+		const void*                        material = nullptr;
+		RE::NiPointer<RE::NiSourceTexture> texture;
+	};
+	[[nodiscard]] std::vector<FaceShown> FacesShown(RE::Actor* a_actor);
 	// The tint textures made, refused and set, and what the last material had before ours (developer channel `faces`).
 	[[nodiscard]] std::string DescribeTints();
 
