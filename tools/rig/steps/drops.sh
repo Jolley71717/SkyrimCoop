@@ -492,8 +492,9 @@ drops_take_load() {
 drops_crime() { dc "$1" 'pickups near 400' | sed 's/ | /\n/g' | grep -E "^ref=$2 " | head -1 | sed -nE 's/.* crime=([01])( .*)?$/\1/p'; }
 drops_bounty() { field bounty "$(dc "$1" peace)"; }
 drops_fights() { field combat "$(dc "$1" 'describe player')"; }
-# drops_people <who>: the innkeeper's man, up and about, is loaded there: somebody who can see a theft
-drops_people() { [ "$(field 3d "$(dc "$1" "describe $DROPS_INN_MAN")")" = 1 ]; }
+# drops_people <who>: the innkeeper's man is loaded there and on his feet (sit=0: a man in bed sees nothing): somebody
+# who can see a theft
+drops_people() { local r; r=$(dc "$1" "describe $DROPS_INN_MAN"); [ "$(field 3d "$r")" = 1 ] && [ "$(field sit "$r")" = 0 ]; }
 
 # drops_inn <who>: in an inn that player drops a dagger and the other takes it: no theft by the game's own check, no
 # bounty, nobody fights the taker. The inn's own things are thefts to take (the check is seen to say 1 there), and the
@@ -578,9 +579,10 @@ step_drops() {
 	drops_take_load "$g"
 
 	section "drops: what a friend dropped in an inn is no theft to take"
-	if doors_coc "$DROPS_INN"; then
-		# by day the inn's people are up and about: somebody who can see a theft; nothing of an earlier step is left over
-		say "drops: the hour set to 14 (console, set-up)"; dc host "console set gamehour to 14" >/dev/null
+	# by day, and set before the inn loads, its people are up and about: somebody who can see a theft
+	say "drops: the hour set to 14 (console, set-up)"
+	if doors_run "host: the hour is set to 14 (console, set-up)" host "console set gamehour to 14" ran && doors_coc "$DROPS_INN"; then
+		# nothing of an earlier step is left over
 		drops_inn_end
 		sleep 3
 		drops_inn host
@@ -813,7 +815,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	inn() { fake 1; eval "$(declare -f dc | sed '1s/dc/dc_plain/')"; dc() { case "$2" in
 			"pickups near 400") echo -n "near=2"; [ "$OWN" = 1 ] && echo -n " | ref=00060185 base=000319E3 sort=misc runtime=0 crime=1 aimed=0 dist=90"; [ -s "$FK/list" ] && echo -n " | ref=FF000010 base=0001397E sort=weapon runtime=1 crime=$THEFT aimed=0 dist=50"; echo ;;
 			peace) echo "combat=0 bounty=$([ -f "$FK/lasttaken" ] && echo $((THEFT * 15)) || echo 0)" ;;
-			"describe $DROPS_INN_MAN") echo "found=1 3d=$PEOPLE" ;;
+			"describe $DROPS_INN_MAN") echo "found=1 3d=$PEOPLE sit=${ABED:-0}" ;;
 			"describe player") echo "what=player found=1 id=00000014 combat=$([ -f "$FK/lasttaken" ] && echo "$THEFT" || echo 0)" ;;
 			"console player.additem "*) put "$1" "$DROPS_INN_ITEM" $(( $(get "$1" "$DROPS_INN_ITEM") + 1 )); echo ran ;;
 			"console player.paycrimegold "*) [ "$PAID" = 1 ] && THEFT=0; echo ran ;;
@@ -828,7 +830,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "inn: ... and is put right before the next step, nothing left of it" "$(grep -c 'after the inn: put right' <<<"$o"),$(grep -c 'at peace again' <<<"$o")" "1,0"
 	PEOPLE=0; THEFT=0; o=$(run 44 inn)
 	t "inn: with nobody there to see it, it is the rig's set-up, never a PASS of no bounty" "$(grep -c "^PASS.*no bounty for taking" <<<"$o"),$(grep -c "^RIGFAULT.*somebody of the inn" <<<"$o")" "0,1"
-	PEOPLE=1; THEFT=1; PAID=0; o=$(run 43 inn)
+	PEOPLE=1; ABED=3; o=$(run 45 inn)
+	t "inn: ... nor with the one man there in bed" "$(grep -c "^PASS.*no bounty for taking" <<<"$o"),$(grep -c "^RIGFAULT.*somebody of the inn" <<<"$o")" "0,1"
+	ABED=0; THEFT=1; PAID=0; o=$(run 43 inn)
 	t "inn: a bounty that stays is said, for the steps after it" "$(grep -c 'at peace again after the inn' <<<"$o" | awk '{print ($1 > 0)}')" 1
 	OWN=0; THEFT=0; o=$(run 42 inn)
 	t "inn: with nothing of the inn's in reach it is the rig's set-up, never a PASS" "$(verdicts "$o")" "RIG=1 RIGFAULT=1 "
