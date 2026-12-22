@@ -45,8 +45,8 @@ namespace SaveCall
 		if (next) {
 			return true;
 		}
-		const auto   site = REL::RelocationID(34818, 35727).address() + (REL::Module::IsSE() ? SITE_SE : SITE);
-		const auto   expected = REL::RelocationID(34676, 35599).address();
+		const auto   site = REL::RelocationID(34818, 35727).address() + (REL::Module::IsSE() ? SITE_SE : SITE);  // +6227F0; SE +586DE0
+		const auto   expected = REL::RelocationID(34676, 35599).address();  // +618260; SE +57CCC0
 		std::uint8_t code[5]{};
 		std::memcpy(code, reinterpret_cast<const void*>(site), sizeof(code));
 		const auto               target = HookTarget::CallTarget(site, code);

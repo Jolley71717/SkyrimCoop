@@ -708,7 +708,7 @@ namespace DevCommands
 			}
 			logs::info("Dev: {} asked of the game", a_args == "auto" ? "an autosave" : "a quicksave");
 			using QueueFn = void (*)(RE::BGSSaveLoadManager*, std::uint32_t, void*, void*);
-			reinterpret_cast<QueueFn>(REL::RelocationID(34859, 35769).address())(manager, a_args == "auto" ? 0xF0000040 : 0xF0000200, nullptr, nullptr);
+			reinterpret_cast<QueueFn>(REL::RelocationID(34859, 35769).address())(manager, a_args == "auto" ? 0xF0000040 : 0xF0000200, nullptr, nullptr);  // +625850; SE +5897A0
 			return "asked";
 		}
 
