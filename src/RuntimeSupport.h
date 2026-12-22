@@ -15,8 +15,8 @@ namespace RuntimeSupport
 	enum class Verdict
 	{
 		kRefused,         // 1.5 builds before 1.5.97, 1.5.98 to 1.6.316, Skyrim VR (1.4.x), the 2011 game
-		kSpecialEdition,  // 1.5.97: loads, on the Special Edition's own addresses
-		kOlder,           // an older build of the Anniversary line: loads, with a warning in the log
+		kSpecialEdition,  // 1.5.97: loads, on the Special Edition's own addresses, with a warning (experimental)
+		kOlder,           // an older build of the Anniversary line: loads, with a warning in the log (experimental)
 		kNewer,           // a build newer than the tested one: loads, with a warning (SKSE and the Address Library decide first)
 		kSupported,       // the tested build
 	};
