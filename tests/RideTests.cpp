@@ -812,3 +812,19 @@ TEST("ride dismount gate: why the engine's way off would refuse a rider, in the 
 		CHECK(RideRules::DismountBlockName(block) != "?");
 	}
 }
+
+TEST("ride order: a carriage's horse is never picked, however near")
+{
+	using Horse = RideRules::HorseSeen;
+	const Horse carriage{ .mount = false, .loaded = true, .distance = 50.0f };
+	const Horse stable{ .mount = true, .loaded = true, .distance = 900.0f };
+	const Horse nearer{ .mount = true, .loaded = true, .distance = 400.0f };
+	const Horse away{ .mount = true, .loaded = false, .distance = 10.0f };
+	CHECK(!RideRules::BetterHorse(carriage, nullptr));  // alone there: none is better than one nobody can ride
+	CHECK(!RideRules::BetterHorse(carriage, &stable));
+	CHECK(RideRules::BetterHorse(stable, nullptr));
+	CHECK(RideRules::BetterHorse(nearer, &stable));
+	CHECK(!RideRules::BetterHorse(stable, &nearer));
+	CHECK(RideRules::BetterHorse(stable, &away));  // one with its 3D before one without
+	CHECK(!RideRules::BetterHorse(away, &stable));
+}
