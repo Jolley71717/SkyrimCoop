@@ -240,6 +240,7 @@ move_new_saves() {
 		c=$(wc -l < "$h"); [ $n -eq $c ] && pass "restore: the host's new saves are moved aside" "$n file(s) into $STAGE/$run-moved-saves" || fail "restore: the host's new saves are moved aside" "only $n of $c moved into $STAGE/$run-moved-saves (one of that name there already?): the rest are still in the Saves folder"; fi
 	_new_saves "$b/vm-saves.tsv" <(_saves_vm) > "$h"
 	if [ -s "$h" ]; then r=$(_saves_move_vm "$h" "$VM_DIR\\$run-moved-saves" | tr -d '\r')
+		# proof: r is compared only when it starts with "moved", the VM's own answer; the list c counts is not empty (-s above)
 		c=$(wc -l < "$h"); if [[ $r != moved* ]]; then warn "restore: the VM's new saves are moved aside" "no answer over ssh"; elif [ "${r#moved }" = "$c" ]; then pass "restore: the VM's new saves are moved aside" "$c file(s) into $VM_DIR\\$run-moved-saves"; else fail "restore: the VM's new saves are moved aside" "only ${r#moved } of $c moved into $VM_DIR\\$run-moved-saves: the rest are still in the Saves folder"; fi; fi
 	rm -f "$h"
 }
