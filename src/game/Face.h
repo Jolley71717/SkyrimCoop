@@ -78,7 +78,7 @@ namespace Face
 	[[nodiscard]] RuntimePresets CountRuntimePresets();
 
 	// A stand-in's face tint (the dark face's fix, FaceRules::FaceTintColor): every face-generated material under its face
-	// node given a texture of a_color, made once a colour. materials: those found; set: those given ours now (the rest had
+	// node given a texture of a_color of its own (one a face, whatever the colour). materials: those found; set: those given ours now (the rest had
 	// it already); was: what the last one given ours had (a texture's name, "none"); made: the texture is there.
 	struct Tinted
 	{

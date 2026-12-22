@@ -1,6 +1,7 @@
 #include "game/FaceHook.h"
 
 #include "MainThread.h"
+#include "game/Face.h"
 #include "game/FaceHeads.h"
 #include "game/FaceRules.h"
 #include "game/HookTarget.h"
@@ -19,6 +20,8 @@ namespace FaceHook
 		std::atomic_uint64_t                  drawnMain = 0;     // faces handed to the composer on the main thread
 		std::atomic_uint64_t                  drawnLoading = 0;  // and on another
 		std::atomic_uint64_t                  noFace = 0;        // a copy's face part with no face material or blank texture
+		std::atomic_bool                      canvasUsed = false;  // a friend's face went to the composer since the last Frame
+		std::uint64_t                         canvasGivenBack = 0;
 		std::atomic_uint64_t                  others = 0;        // one another plugin had put its own texture on: left alone
 
 		std::string PaintName(const RE::TESNPC* a_copy)
@@ -38,6 +41,15 @@ namespace FaceHook
 				return nullptr;
 			}
 			return static_cast<RE::BSLightingShaderMaterialFacegen*>(material)->tintTexture.get();
+		}
+
+		// Queued under the composer's own lock, the masks read and their textures loaded before it returns; the renderer draws
+		// the queue in order (+43C9D0) and copies each onto its texture (none: it stays on the canvas).
+		void Compose(const RE::BSTArray<RE::TintMask*>& a_masks, RE::NiSourceTexture* a_texture)
+		{
+			using compose_t = bool(const RE::BSTArray<RE::TintMask*>*, RE::NiSourceTexture*);
+			static REL::Relocation<compose_t> compose{ REL::RelocationID(26454, 27040) };  // +43C530; SE +3DB420
+			compose(&a_masks, a_texture);
 		}
 
 		void Draw(RE::NiAVObject* a_head, const RE::BGSHeadPart* a_part, const RE::TESNPC* a_copy, const std::vector<Layer>& a_layers)
@@ -62,12 +74,9 @@ namespace FaceHook
 				masks[i].type = a_layers[i].type;
 				list.push_back(&masks[i]);
 			}
-			// Queued under the composer's own lock, the masks read and their textures loaded before it returns; the renderer
-			// draws the queue in order (+43C9D0), so ours lies over anything the game queued for the same texture (the player's
-			// own list, for an NPC with the byte +244 set).
-			using compose_t = bool(const RE::BSTArray<RE::TintMask*>*, RE::NiSourceTexture*);
-			static REL::Relocation<compose_t> compose{ REL::RelocationID(26454, 27040) };  // +43C530; SE +3DB420
-			compose(&list, blank);
+			// Ours lies over anything the game queued for the same texture (the player's own list, for an NPC with the byte +244 set).
+			Compose(list, blank);
+			canvasUsed = true;
 			const bool main = MainThread::IsMain();
 			if ((main ? drawnMain : drawnLoading)++ == 0) {
 				logs::info("Face: a friend's face is drawn by the game from their own layers ({} of them, on {}; said once for each)", a_layers.size(),
@@ -149,6 +158,26 @@ namespace FaceHook
 		copies.Clear();
 	}
 
+	void Frame()
+	{
+		if (!canvasUsed.exchange(false)) {
+			return;
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto masks = player ? player->GetTintList() : nullptr;
+		if (!masks) {
+			return;
+		}
+		for (const auto& face : Face::FacesShown(player)) {
+			const auto rendered = face.texture ? face.texture->rendererTexture : nullptr;
+			if (rendered && !rendered->texture) {  // a view of the canvas, no texture of its own (+100DD60)
+				Compose(*masks, nullptr);
+				++canvasGivenBack;
+				return;
+			}
+		}
+	}
+
 	bool DrawnFor(const RE::NiSourceTexture* a_texture, const RE::TESNPC* a_copy)
 	{
 		const char* name = a_texture ? a_texture->name.c_str() : nullptr;
@@ -157,7 +186,7 @@ namespace FaceHook
 
 	std::string Describe()
 	{
-		return std::format("headHook={} drawnMain={} drawnLoading={} noFace={} othersTexture={} copiesPainted={}", installed ? 1 : 0, drawnMain.load(), drawnLoading.load(), noFace.load(),
-			others.load(), copies.Size());
+		return std::format("headHook={} drawnMain={} drawnLoading={} noFace={} othersTexture={} canvasGivenBack={} copiesPainted={}", installed ? 1 : 0, drawnMain.load(), drawnLoading.load(), noFace.load(),
+			others.load(), canvasGivenBack, copies.Size());
 	}
 }
