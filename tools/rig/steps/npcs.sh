@@ -312,7 +312,7 @@ npcs_walk_route() {
 			d=$(npcs_leg "$who" "$x" "$y") || { echo "point $i ($x,$y): the walkto was refused"; return 1; }
 		done
 		if ! is_num "$d" || [ "$d" -gt 400 ]; then
-			echo "point $i ($x,$y) not reached: stopped ${d:-?} u from it at ($(pos_of "$who" | awk '{print $1 "," $2}')), side-steps tried"
+			echo "point $i ($x,$y) not reached: stopped ${d:-?} u from it at ($(pos_of "$who" | awk '{print $1 "," $2}')), side-steps tried; $(held_by "$who")"
 			return 1
 		fi
 	done < <(npcs_points "$2")

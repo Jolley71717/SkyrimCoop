@@ -446,23 +446,23 @@ step_sit() {
 	# in Riverwood both walks of 3300 u to Hilde's tanning rack ended with it out of sight
 	local inside=""
 	if doors_coc "$SIT_SEAT_CELL"; then
-		sit_way vm host sit
-		sit_way host vm sit
+		READY_CELL=$SIT_SEAT_CELL leg sit_way vm host sit
+		READY_CELL=$SIT_SEAT_CELL leg sit_way host vm sit
 		if [ -n "$(st_find "$(dc vm "sit find station $SIT_RANGE")" id)" ]; then
 			inside=1
-			SIT_CELL=$SMOKE_CELL sit_way vm host work
-			SIT_CELL=$SMOKE_CELL sit_way host vm work
+			READY_CELL=$SIT_SEAT_CELL SIT_CELL=$SMOKE_CELL leg sit_way vm host work
+			READY_CELL=$SIT_SEAT_CELL SIT_CELL=$SMOKE_CELL leg sit_way host vm work
 		fi
 	fi
 	section "sit: both back in $SMOKE_CELL (console placement, set-up)"
 	doors_coc "$SMOKE_CELL" || return 0
 	if [ -z "$inside" ]; then
-		sit_way vm host work
-		sit_way host vm work
+		leg sit_way vm host work
+		leg sit_way host vm work
 	fi
 	for k in sit sleep lean work; do
-		sit_npc_way vm host "$k"
-		sit_npc_way host vm "$k"
+		leg -p vm host sit_npc_way vm host "$k"
+		leg -p host vm sit_npc_way host vm "$k"
 	done
 }
 

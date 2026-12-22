@@ -432,8 +432,8 @@ step_swim() {
 		doors_coc "$SWIM_CELL" || return
 	fi
 	for w in host vm; do still $w; done
-	swim_way vm host
-	swim_way host vm
+	READY_CELL=${SWIM_CELL:-$SMOKE_CELL} leg swim_way vm host
+	READY_CELL=${SWIM_CELL:-$SMOKE_CELL} leg swim_way host vm
 	if [ -n "$SWIM_CELL" ]; then
 		section "swim: both back in $SMOKE_CELL"
 		doors_coc "$SMOKE_CELL"

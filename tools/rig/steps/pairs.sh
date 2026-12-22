@@ -431,12 +431,12 @@ pairs_cross_way() {
 step_pairs() {
 	local g
 	for g in host vm; do still $g; done
-	pairs_way vm host
-	pairs_way host vm
-	pairs_npc_way vm host
-	pairs_npc_way host vm
-	pairs_cross_way vm host
-	pairs_cross_way host vm
+	leg -p vm host pairs_way vm host
+	leg -p host vm pairs_way host vm
+	leg -p vm host pairs_npc_way vm host
+	leg -p host vm pairs_npc_way host vm
+	leg -p host vm pairs_cross_way vm host
+	leg -p vm host pairs_cross_way host vm
 }
 
 # ---- self-test: the reading, both games faked ---------------------------------------------------------------------

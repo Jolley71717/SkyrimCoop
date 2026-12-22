@@ -446,8 +446,8 @@ actions_way() {
 step_actions() {
 	local w s
 	for w in host vm; do still $w; done
-	actions_way vm host
-	actions_way host vm
+	leg actions_way vm host
+	leg actions_way host vm
 	section "actions: what the stand-ins did here, both games"
 	for w in host vm; do
 		s=$(dc $w actions)

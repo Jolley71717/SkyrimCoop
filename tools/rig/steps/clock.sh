@@ -491,7 +491,8 @@ step_clock() {
 	section "clock: the host's timescale; the VM's own in its save and after it leaves; a rejoin and a load"
 	clock_scale_leg "$own"
 	section "clock: outside, the host's weather is the VM's"
-	if clock_sky_leg; then
+	# both outside, together: the legs before may have left them apart or indoors (steps/ready.sh)
+	if gather "clock: the weather legs" && clock_sky_leg; then
 		section "clock: the VM's weather spell is the host's sky until it ends"
 		clock_magic_leg
 		section "clock: the host's weather spell is the VM's sky too"
@@ -775,6 +776,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "city: a coc that did not leave the player in another worldspace is the rig's (RIG), not a FAIL" "$(count "$o" "^RIG +host: inside $CLOCK_CITY"),$(count "$o" '^FAIL ')" 1,0
 	eval "$dcfake"
 
+	gather() { :; }
 	fake good; o=$(run 22 step_clock)
 	t "step: all well, no FAIL, RIG or WARN" "$(count "$o" '^(FAIL|RIG|RIGFAULT|WARN) ')" 0
 	t "step: ... the host followed nobody" "$(count "$o" '^PASS host: (lineUps|hourSets|backSets|midnightSteps)')" 4
