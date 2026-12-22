@@ -1842,6 +1842,7 @@ namespace RemotePlayers
 			Gait::Doing doing;
 			if (sample) {
 				const auto& to = sample->state;
+				ActorEngine::NoteHeight(a_this, 0);
 				doing = DoingOf(a_this, to, seated, actedAt);
 				// On the ground the engine's own movement step may carry it there (ActorEngine.h). In the air or in water it is
 				// placed, as it is whenever the engine can't: its character controller would keep it on the ground. Seated, the
@@ -1855,6 +1856,7 @@ namespace RemotePlayers
 					ActorEngine::NotePlaced(a_this);
 					a_this->SetHeading(to.heading);
 				}
+				ActorEngine::NoteHeight(a_this, 1);
 				{
 					std::scoped_lock l{ lock };
 					if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
@@ -1901,6 +1903,9 @@ namespace RemotePlayers
 					}
 				}
 				a_this->UpdateNoAI(a_delta);
+			}
+			if (sample) {
+				ActorEngine::NoteHeight(a_this, 2);
 			}
 			// Weapons and spells pass through it, after whatever its update did (StandInPeace.h).
 			StandInPeace::AfterUpdate(a_this);
