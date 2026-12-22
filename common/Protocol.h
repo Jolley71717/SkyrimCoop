@@ -191,7 +191,8 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	inline constexpr std::uint16_t VERSION = 48;
+	// 49: a face carries the paints a face editor laid on from textures of its own (PlayerFace::paints).
+	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -1084,6 +1085,8 @@ namespace Protocol
 
 	inline constexpr std::size_t MAX_FACE_HEAD_PARTS = 32;  // a character has about seven (TESNPC's numHeadParts is a byte)
 	inline constexpr std::size_t MAX_FACE_TINTS = 64;       // a race has about forty tint masks
+	inline constexpr std::size_t MAX_FACE_PAINTS = 16;      // the engine lays at most 16 layers on a face
+	inline constexpr std::size_t MAX_TEXTURE_PATH = 255;    // a texture's path on the wire (TexturePathOk)
 	inline constexpr std::size_t FACE_MORPHS = 19;          // TESNPC::FaceData::Morphs::kTotal
 	inline constexpr std::size_t FACE_PRESETS = 4;          // TESNPC::FaceData::Parts::kTotal (nose, unknown, eyes, mouth)
 	inline constexpr std::uint8_t HEAD_PART_TYPES = 7;      // BGSHeadPart::HeadPartType: misc, face, eyes, hair, facial hair, scar, brows
@@ -1110,6 +1113,46 @@ namespace Protocol
 		bool operator==(const FaceTint&) const = default;
 	};
 
+	// Whether a texture's path from another player may be used: relative to Data\\textures, as the engine names a tint's
+	// texture, in the one form it travels in (lower case, backslashes, no "textures\\" in front), plain ASCII, a .dds, and
+	// nothing that leaves that folder (no drive, no "..", no empty part). It says nothing of whether the file is there.
+	[[nodiscard]] constexpr bool TexturePathOk(std::string_view a_path)
+	{
+		if (a_path.size() > MAX_TEXTURE_PATH || !a_path.ends_with(".dds") || a_path.starts_with("textures\\")) {
+			return false;
+		}
+		std::size_t part = 0;  // the characters of the folder or file name being read
+		bool        dots = true;
+		for (const char c : a_path) {
+			if (c == '\\') {
+				if (part == 0 || dots) {
+					return false;
+				}
+				part = 0;
+				dots = true;
+				continue;
+			}
+			if (c < 0x20 || c > 0x7E || (c >= 'A' && c <= 'Z') || std::string_view{ "/:*?\"<>|" }.contains(c)) {
+				return false;
+			}
+			dots = dots && c == '.';
+			++part;
+		}
+		return part > 4;  // a name before ".dds"
+	}
+
+	// One layer a face editor (RaceMenu) laid on from a texture the race does not list: war paint, makeup, a scar. The
+	// texture's own path goes, since no other game could find it by the race's masks.
+	struct FacePaint
+	{
+		std::string   path;       // TexturePathOk
+		std::uint32_t color = 0;  // PackColor
+		std::uint8_t  value = 0;  // 0 to 100, as FaceTint's
+		std::uint8_t  type = 0;   // TintMask::Type, below TINT_TYPES
+		std::uint8_t  order = 0;  // how many of the face's tints, as sent, lie under it (0: under all of them)
+		bool operator==(const FacePaint&) const = default;
+	};
+
 	struct PlayerFace
 	{
 		std::uint32_t              race = 0;  // the race the face is for: applied only to a stand-in of that race and sex
@@ -1125,6 +1168,7 @@ namespace Protocol
 		std::array<std::uint32_t, FACE_PRESETS> presets{};  // FaceData's preset parts (signed; FACE_UNSET: not set)
 		std::vector<FaceTint>      tints;         // at most MAX_FACE_TINTS
 		std::uint32_t              bodyTint = 0;  // the skin tone (PackColor)
+		std::vector<FacePaint>     paints;        // drawn layers only, the lowest first, at most MAX_FACE_PAINTS
 
 		bool operator==(const PlayerFace&) const = default;
 	};
@@ -2680,11 +2724,27 @@ namespace Protocol
 			a_writer.U8(t.type);
 		}
 		a_writer.U32(a_face.bodyTint);
+		// A path that can't travel leaves its paint out: a cut one would be another texture, and the reader refuses the face.
+		std::vector<const FacePaint*> paints;
+		for (const auto& p : a_face.paints) {
+			if (paints.size() < MAX_FACE_PAINTS && TexturePathOk(p.path)) {
+				paints.push_back(&p);
+			}
+		}
+		a_writer.U8(static_cast<std::uint8_t>(paints.size()));
+		for (const auto p : paints) {
+			a_writer.Str(p->path, MAX_TEXTURE_PATH);
+			a_writer.U32(p->color);
+			a_writer.U8(p->value);
+			a_writer.U8(p->type);
+			a_writer.U8(static_cast<std::uint8_t>((std::min<std::size_t>)(p->order, tints)));
+		}
 	}
 
 	// A face no game could have is not read: a part count or a tint count past the limit, a kind of head part or tint no
 	// game knows, a slider or the height not a finite number (or a height no race has), a preset part the engine could
-	// not index, a tint laid on over 100.
+	// not index, a tint laid on over 100, more paints than a face can hold, a paint of a path that is no texture's or above
+	// more tints than there are.
 	inline std::optional<PlayerFace> ReadFace(Reader& a_reader)
 	{
 		PlayerFace face;
@@ -2731,8 +2791,22 @@ namespace Protocol
 			face.tints.push_back(t);
 		}
 		face.bodyTint = a_reader.U32();
-		if (!a_reader.Ok()) {
+		const auto paints = a_reader.U8();
+		if (!a_reader.Ok() || paints > MAX_FACE_PAINTS) {
 			return std::nullopt;
+		}
+		face.paints.reserve(paints);
+		for (std::size_t i = 0; i < paints; ++i) {
+			FacePaint p;
+			p.path = a_reader.Str(MAX_TEXTURE_PATH);
+			p.color = a_reader.U32();
+			p.value = a_reader.U8();
+			p.type = a_reader.U8();
+			p.order = a_reader.U8();
+			if (!a_reader.Ok() || !TexturePathOk(p.path) || p.value > 100 || p.type >= TINT_TYPES || p.order > face.tints.size()) {
+				return std::nullopt;
+			}
+			face.paints.push_back(std::move(p));
 		}
 		return face;
 	}
@@ -2779,9 +2853,9 @@ namespace Protocol
 
 	// The most bytes a face can be, every list at its longest (the tests encode one); a kRemoteFace is 4 more.
 	inline constexpr std::size_t MAX_FACE_SIZE = 1 + 4 + 1 + 1 + MAX_FACE_HEAD_PARTS * 4 + 1 + 4 * 4 + 4 + FACE_MORPHS * 4 + FACE_PRESETS * 4 + 1 +
-	                                             MAX_FACE_TINTS * (2 + 4 + 4 + 1 + 1) + 4;
-	static_assert(MAX_FACE_SIZE + 4 <= 2048, "a face stays small");
-	static_assert(MAX_FACE_HEAD_PARTS <= 0xFF && MAX_FACE_TINTS <= 0xFF && HEAD_PART_TYPES <= 8);
+	                                             MAX_FACE_TINTS * (2 + 4 + 4 + 1 + 1) + 4 + 1 + MAX_FACE_PAINTS * (1 + MAX_TEXTURE_PATH + 4 + 1 + 1 + 1);
+	static_assert(MAX_FACE_SIZE + 4 <= 8192, "a face stays small");
+	static_assert(MAX_FACE_HEAD_PARTS <= 0xFF && MAX_FACE_TINTS <= 0xFF && MAX_FACE_PAINTS <= 0xFF && MAX_TEXTURE_PATH <= 0xFF && HEAD_PART_TYPES <= 8);
 
 	inline std::vector<std::uint8_t> Encode(const PluginTable& a_msg)
 	{

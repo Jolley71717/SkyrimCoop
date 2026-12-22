@@ -49,6 +49,10 @@ namespace
 			{ .index = 9, .path = FaceRules::PathHash("Actors\\Character\\Character Assets\\TintMasks\\MaleHeadWarPaint_01.dds"), .color = Protocol::PackColor(10, 10, 80, 255), .value = 60, .type = 9 },
 		};
 		face.bodyTint = Protocol::PackColor(200, 160, 140, 255);
+		face.paints = {
+			{ .path = "actors\\character\\overlays\\brow.dds", .color = Protocol::PackColor(90, 0, 0, 255), .value = 80, .type = 7, .order = 1 },
+			{ .path = "paints\\stripe.dds", .color = Protocol::PackColor(0, 0, 120, 255), .value = 35, .type = 9, .order = 2 },
+		};
 		return face;
 	}
 
@@ -56,6 +60,18 @@ namespace
 	constexpr std::size_t TintCountAt(std::size_t a_parts)
 	{
 		return 1 + 4 + 1 + 1 + a_parts * 4 + 1 + 4 * 4 + 4 + Protocol::FACE_MORPHS * 4 + Protocol::FACE_PRESETS * 4;
+	}
+
+	// Where the paint count is, behind the tints and the body's colour.
+	constexpr std::size_t PaintCountAt(std::size_t a_parts, std::size_t a_tints)
+	{
+		return TintCountAt(a_parts) + 1 + a_tints * 12 + 4;
+	}
+
+	// A path of exactly a_size characters.
+	std::string PathOf(std::size_t a_size)
+	{
+		return "p\\" + std::string(a_size - 6, 'a') + ".dds";
 	}
 
 	std::vector<std::pair<Protocol::RemoteFace, bool>> SentFaces(Fixture& a_fixture, PeerId a_peer)
@@ -117,6 +133,7 @@ TEST("faces: a face at every limit is the most bytes a face can be, and more par
 	for (std::uint16_t i = 0; i < Protocol::MAX_FACE_TINTS + 8; ++i) {
 		face.tints.push_back({ .index = i, .path = 0x1000u + i, .color = 0xFF00FF00, .value = 100, .type = 14 });
 	}
+	face.paints.assign(Protocol::MAX_FACE_PAINTS + 8, { .path = PathOf(Protocol::MAX_TEXTURE_PATH), .color = 0xFF0000FF, .value = 100, .type = 14, .order = 64 });
 	const auto packet = Protocol::Encode(face);
 	CHECK(packet.size() == Protocol::MAX_FACE_SIZE);
 	CHECK(Protocol::Encode(Protocol::RemoteFace{ 9, face }).size() == Protocol::MAX_FACE_SIZE + 4);
@@ -125,6 +142,93 @@ TEST("faces: a face at every limit is the most bytes a face can be, and more par
 	CHECK(back->headParts.size() == Protocol::MAX_FACE_HEAD_PARTS);
 	CHECK(back->tints.size() == Protocol::MAX_FACE_TINTS);
 	CHECK(back->headParts.back() == 0x00050000 + Protocol::MAX_FACE_HEAD_PARTS - 1);
+	REQUIRE(back->paints.size() == Protocol::MAX_FACE_PAINTS);
+	CHECK(back->paints.back() == face.paints.front());
+}
+
+TEST("faces: a texture's path is taken in the one form it travels in, and none that leaves the textures folder")
+{
+	for (const auto good : { "a.dds", "actors\\character\\overlays\\brow 01 (l).dds", "a..b\\c.d.dds" }) {
+		CHECK(Protocol::TexturePathOk(good));
+	}
+	for (const auto bad : { "", ".dds", "a\\.dds", "a.png", "a", "A.dds", "a/b.dds", "textures\\a.dds", "\\a.dds", "a\\\\b.dds", "..\\a.dds", "a\\..\\b.dds",
+			 "a\\.\\b.dds", "c:\\a.dds", "a\n.dds", "a\x7F.dds", "\xC3\xA9.dds", "a*.dds", "a?.dds", "a|b.dds", "<a>.dds", "a\"b.dds" }) {
+		CHECK(!Protocol::TexturePathOk(bad));
+	}
+	CHECK(Protocol::TexturePathOk(PathOf(Protocol::MAX_TEXTURE_PATH)));
+	CHECK(!Protocol::TexturePathOk(PathOf(Protocol::MAX_TEXTURE_PATH + 1)));
+}
+
+TEST("faces: a paint no game could have sent refuses the face; one that can't travel is left out by its sender")
+{
+	const auto face = FaceOf();
+	const auto good = Protocol::Encode(face);
+	const auto at = PaintCountAt(3, 2);
+	REQUIRE(good[at] == 2);  // where the test thinks the count is
+	const auto with = [&](std::size_t a_at, std::uint8_t a_value) {
+		auto packet = good;
+		packet[a_at] = a_value;
+		return Protocol::DecodePlayerFace(packet).has_value();
+	};
+	CHECK(with(at, 2));
+	CHECK(!with(at, 1));   // the second left over behind the end
+	CHECK(!with(at, 3));   // one that is not there
+	CHECK(!with(at, static_cast<std::uint8_t>(Protocol::MAX_FACE_PAINTS + 1)));
+	const auto path = at + 2;  // behind the count and the first path's length
+	const auto rest = path + face.paints[0].path.size() + 4;
+	CHECK(!with(path, 'A'));
+	CHECK(!with(path, '\\'));
+	CHECK(with(rest, 100));    // strength
+	CHECK(!with(rest, 101));
+	CHECK(with(rest + 1, 14));  // kind
+	CHECK(!with(rest + 1, 15));
+	CHECK(with(rest + 2, 0));  // under every tint, over both, over one more than there are
+	CHECK(with(rest + 2, 2));
+	CHECK(!with(rest + 2, 3));
+
+	// A path too long or of another kind: its paint is left out, and the face still goes.
+	auto odd = face;
+	odd.paints[0].path = PathOf(Protocol::MAX_TEXTURE_PATH + 1);
+	auto left = Protocol::DecodePlayerFace(Protocol::Encode(odd));
+	REQUIRE(left);
+	REQUIRE(left->paints.size() == 1);
+	CHECK(left->paints[0] == face.paints[1]);
+	// Tints cut at the limit: a paint above one that was cut is above all that went.
+	odd = face;
+	odd.tints.assign(Protocol::MAX_FACE_TINTS + 4, face.tints[0]);
+	odd.paints[0].order = Protocol::MAX_FACE_TINTS + 2;
+	left = Protocol::DecodePlayerFace(Protocol::Encode(odd));
+	REQUIRE(left);
+	REQUIRE(left->paints.size() == 2);
+	CHECK(left->paints[0].order == Protocol::MAX_FACE_TINTS);
+}
+
+TEST("face rules: a face editor's own layers go as paints by their path, the drawn ones only, over the tints put on before them")
+{
+	auto face = FaceOf();
+	face.paints.clear();
+	CHECK(FaceRules::AddPaint(face, "Textures/Actors/Character/Overlays/War Paint.DDS", 0xFF0000AA, 70, 9));
+	face.tints.pop_back();
+	CHECK(FaceRules::AddPaint(face, "paints\\under.dds", 0xFF00AA00, 1, 200));  // a kind no game knows: 0, as a tint's
+	REQUIRE(face.paints.size() == 2);
+	CHECK((face.paints[0] == Protocol::FacePaint{ "actors\\character\\overlays\\war paint.dds", 0xFF0000AA, 70, 9, 2 }));
+	CHECK((face.paints[1] == Protocol::FacePaint{ "paints\\under.dds", 0xFF00AA00, 1, 0, 1 }));
+	// Nothing drawn, or a slot with no texture: no paint, and none lost.
+	CHECK(FaceRules::AddPaint(face, "paints\\clear.dds", 0xFF00AA00, 0, 9));
+	CHECK(FaceRules::AddPaint(face, "", 0xFF00AA00, 50, 9));
+	// Drawn, but its path can't travel: said to be lost.
+	CHECK(!FaceRules::AddPaint(face, "..\\elsewhere.dds", 0xFF00AA00, 50, 9));
+	CHECK(!FaceRules::AddPaint(face, PathOf(Protocol::MAX_TEXTURE_PATH + 1), 0xFF00AA00, 50, 9));
+	CHECK(face.paints.size() == 2);
+	// Past the limit the lowest goes, the topmost stay.
+	face.paints.clear();
+	for (std::size_t i = 0; i < Protocol::MAX_FACE_PAINTS + 2; ++i) {
+		CHECK(FaceRules::AddPaint(face, "paints\\" + std::to_string(i) + ".dds", 0xFF00AA00, 50, 9) == (i < Protocol::MAX_FACE_PAINTS));
+	}
+	REQUIRE(face.paints.size() == Protocol::MAX_FACE_PAINTS);
+	CHECK(face.paints.front().path == "paints\\2.dds");
+	CHECK(face.paints.back().path == "paints\\17.dds");
+	CHECK(Protocol::DecodePlayerFace(Protocol::Encode(face)).has_value());
 }
 
 TEST("faces: a face no game could have is not read")
@@ -439,6 +543,15 @@ TEST("face rules: a face's fingerprint is the same for the same face, and anothe
 	auto tint = face;
 	tint.tints[1].value = 59;
 	CHECK(FaceRules::Hash(tint) != FaceRules::Hash(face));
+	auto paint = face;
+	paint.paints[0].path = "paints\\other.dds";
+	CHECK(FaceRules::Hash(paint) != FaceRules::Hash(face));
+	paint = face;
+	paint.paints[0].order = 0;
+	CHECK(FaceRules::Hash(paint) != FaceRules::Hash(face));
+	paint = face;
+	paint.paints[1].value = 36;
+	CHECK(FaceRules::Hash(paint) != FaceRules::Hash(face));
 	auto hair = face;
 	hair.hairRgb ^= 1;
 	CHECK(FaceRules::Hash(hair) != FaceRules::Hash(face));

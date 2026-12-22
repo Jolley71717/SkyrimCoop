@@ -26,7 +26,7 @@ namespace Face
 		std::uint64_t rebuilds = 0;   // stand-ins' 3D built again for a head that did not come
 		std::uint64_t repairs = 0;    // our own head asked back
 		std::uint64_t tintsLeft = 0;  // friends' tint layers no mask of this game's race has (put on no copy)
-		std::uint64_t ourTintsLeft = 0;  // our tint masks our race has no mask of (not sent)
+		std::uint64_t ourTintsLeft = 0;  // our drawn layers of no race mask that could not be sent as paints either
 		std::uint64_t facesSent = 0;
 		std::uint32_t sentHash = 0;
 		std::uint64_t repairsRefused = 0;  // our head asked back while it could not be judged: not done
@@ -371,27 +371,33 @@ namespace Face
 				skinToneRead = true;
 				face.bodyTint = FaceRules::BodyTintOfSkinTone(Protocol::PackColor(mask->color.red, mask->color.green, mask->color.blue, 255), mask->alpha);
 			}
-			if (!mask || !mask->texture || face.tints.size() >= Protocol::MAX_FACE_TINTS) {
-				continue;
-			}
-			const auto path = FaceRules::PathHash(mask->texture->textureName.c_str());
-			const auto known = std::ranges::find(raceTints, path, &FaceRules::RaceTint::path);
-			if (known == raceTints.end()) {
-				++left;  // a mask the race does not list (a face editor's own): no other game could find it
+			if (!mask || !mask->texture) {
 				continue;
 			}
 			const float alpha = std::isfinite(mask->alpha) ? std::clamp(mask->alpha, 0.0f, 1.0f) : 0.0f;
+			const auto  value = static_cast<std::uint8_t>(std::lround(alpha * 100.0f));
 			const auto  type = static_cast<std::uint32_t>(mask->type.underlying());
+			const auto path = FaceRules::PathHash(mask->texture->textureName.c_str());
+			const auto known = std::ranges::find(raceTints, path, &FaceRules::RaceTint::path);
+			if (known == raceTints.end()) {
+				// a mask the race does not list (a face editor's own): no other game could find it but by its texture's path
+				left += FaceRules::AddPaint(face, mask->texture->textureName.c_str(), Pack(mask->color), value, static_cast<std::uint8_t>((std::min)(type, 0xFFu))) ? 0 : 1;
+				continue;
+			}
+			if (face.tints.size() >= Protocol::MAX_FACE_TINTS) {
+				continue;
+			}
 			face.tints.push_back({ .index = known->index,
 				.path = path,
 				.color = Pack(mask->color),
-				.value = static_cast<std::uint8_t>(std::lround(alpha * 100.0f)),
+				.value = value,
 				.type = static_cast<std::uint8_t>(type < Protocol::TINT_TYPES ? type : 0u) });
 		}
 		if (left != ourTintsLeft) {
 			ourTintsLeft = left;
 			if (left > 0) {
-				logs::info("Face: {} of our tint masks are of no texture our race lists: not sent", left);
+				logs::info("Face: {} of our paints can't be sent (a texture's path over {} characters or not a plain one, or more than {} paints)", left,
+					Protocol::MAX_TEXTURE_PATH, Protocol::MAX_FACE_PAINTS);
 			}
 		}
 		return face;
