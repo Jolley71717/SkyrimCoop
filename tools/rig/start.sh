@@ -24,6 +24,7 @@ while [ $# -gt 0 ]; do
 	esac
 	shift
 done
+[ -z "$cell" ] || [ -n "$(place_row "$cell")" ] || { echo "--cell $cell: no such row in tools/rig/places.sh, so nobody could tell whether a player got there: add it"; exit 2; }
 # checked here as start.ps1 checks it: the cell goes into the VM's remote command line unquoted
 [ -z "$cell" ] || [[ $cell =~ ^[A-Za-z0-9_]+$ ]] || { echo "--cell takes a cell's editor id (letters, digits and _ only)"; exit 2; }
 rig_guard || exit 1
@@ -72,17 +73,17 @@ into_world() {
 	local who=$1 r w i
 	if [ "$ENCOUNTERS" = off ]; then  # by an inn first: the game's random encounters off before a road can start one (env.sh)
 		$who "console coc $ENCOUNTERS_INN" >/dev/null
-		for i in $(seq 1 60); do w=$($who where); [[ $w == cell=*" modal=0"* ]] && break; sleep 1; done
+		for i in $(seq 1 60); do w=$($who where); [[ $w == *" modal=0"* ]] && is_at "$ENCOUNTERS_INN" "$w" && break; sleep 1; done
 		for r in $ENCOUNTER_SWITCHES; do $who "console set $r to 0" >/dev/null; done
 		say "$who: the game's random encounters switched off ($ENCOUNTER_SWITCHES)"
 	fi
 	r=$($who "console coc $cell"); [ "$r" = ran ] || { say "$who: coc $cell refused ('$r')"; return 1; }
 	for i in $(seq 1 90); do
 		w=$($who where)
-		if [[ $w == cell=* ]] && [[ $w == *" modal=0"* ]]; then say "$who: in the world: $w"; return 0; fi
+		if [[ $w == *" modal=0"* ]] && is_at "$cell" "$w"; then say "$who: in $cell: $w"; return 0; fi
 		sleep 1; [ $((i % 30)) = 0 ] && lock_keepalive
 	done
-	say "$who: not in the world with no box open after 90 s: $w"; return 1
+	say "$who: not in $cell with no box open after 90 s: $w"; return 1
 }
 if [ $rc = 0 ] && [ -n "$cell" ]; then
 	[ $host = 1 ] && { into_world host || rc=1; }

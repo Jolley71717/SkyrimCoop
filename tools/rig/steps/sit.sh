@@ -175,7 +175,7 @@ sit_save() {
 # sit_cell <watcher> <mover's id> <furniture id>: the watcher's player goes to an interior and back while its stand-in
 # of the mover is in that furniture (console placement, set-up)
 sit_cell() {
-	local w=$1 id=$2 furn=$3 r
+	local w=$1 id=$2 furn=$3 r went
 	section "sit: the $w goes to $SIT_CELL and back while its stand-in of the mover is at the station (console placement, set-up)"
 	r=$(dc "$w" "console coc $SIT_CELL"); [ "$r" = ran ] || { rig_fault state "sit cell: the $w goes to $SIT_CELL (set-up)" "the console refused coc $SIT_CELL: $r"; return 0; }
 	sleep 10
@@ -184,6 +184,7 @@ sit_cell() {
 		_rig_stop "a game went down" "after the $w left the cell of a stand-in in furniture"
 		return 1
 	fi
+	went=0; arrive "$w" "$SIT_CELL" && went=1
 	r=$(dc "$w" "console player.moveto $furn"); [ "$r" = ran ] || { rig_fault state "sit cell: the $w comes back to the station (set-up)" "the console refused player.moveto $furn: $r"; return 0; }
 	sleep 10
 	if [ "$(dc host ping)" != pong ] || [ "$(dc vm ping)" != pong ]; then
@@ -191,6 +192,7 @@ sit_cell() {
 		_rig_stop "a game went down" "after the $w came back to a stand-in in furniture"
 		return 1
 	fi
+	[ "$went" = 1 ] || { rig_fault state "sit cell: the $w goes to $SIT_CELL (set-up)" "it was never there: $ARRIVE_WHY"; return 0; }
 	pass "sit cell: both games live through the $w's cell change with a stand-in in furniture" "$(alive)"
 	expect_zero "sit cell: no stray stand-in in the host's game (strays=)" "$(field strays "$(dc host strays)")"
 	expect_zero "sit cell: no stray stand-in in the VM's game (strays=)" "$(field strays "$(dc vm strays)")"

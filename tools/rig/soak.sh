@@ -21,6 +21,7 @@ for w in host vm; do
 	else echo "soak: the game's random encounters are on in the $w's game"; fi
 done
 [ $bad = 0 ] || exit 1
+export SKYRIMCOOP_SOAK_ENCOUNTERS=both   # soak.ps1 says in its verdict that both games' switches were read
 ( while sleep 240 && kill -0 $$ 2>/dev/null; do lock_keepalive; done ) & keep=$!
 trap 'kill $keep 2>/dev/null' EXIT
 powershell -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$soak")" -Residents 1 "$@"

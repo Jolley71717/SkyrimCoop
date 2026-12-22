@@ -72,6 +72,7 @@ for s in $only $skip; do case " $STEPS " in *" $s "*) ;; *) echo "no step '$s' (
 case " $only " in *" menu "*) [ -n "$join_asked" ] || { JOIN=url; echo "--only names menu: --join url (an invite's path)"; } ;; esac
 case $JOIN in url|dev|url-first) ;; *) echo "--join url, dev or url-first"; exit 2 ;; esac
 [[ $SMOKE_CELL =~ ^[A-Za-z0-9_]+$ ]] || { echo "--cell takes a cell's editor id (letters, digits and _ only)"; exit 2; }
+[ -n "$(place_row "$SMOKE_CELL")" ] || { echo "--cell $SMOKE_CELL: no such row in tools/rig/places.sh, so nobody could tell whether a player got there: add it"; exit 2; }
 [ -z "$build" ] || { [ -f "$build/SkyrimCoop.dll" ] && [ -f "$build/SkyrimCoop.pdb" ]; } || { echo "--build: no SkyrimCoop.dll and SkyrimCoop.pdb in '$build'"; exit 2; }
 # a step runs unless --skip names it; with --only, only those named; a step of OPTIN_STEPS (steps.sh) only when --only names it
 selected() { case " $skip " in *" $1 "*) return 1 ;; esac; if [ -z "$only" ]; then case " $OPTIN_STEPS " in *" $1 "*) return 1 ;; esac; return 0; fi; case " $only " in *" $1 "*) return 0 ;; esac; return 1; }
@@ -200,6 +201,7 @@ smoke_restore() {
 	section "restore"
 	if [ -z "${BACKUP_OK:-}" ]; then warn "restore: nothing to put back" "the run stopped before its backup was whole: it changed nothing on either machine, and leaves them as they are"; return; fi
 	stall_check "as the run ends, after ${STEP_BEFORE:-the start}"   # steps/ready.sh: a game that stopped is dumped before anything closes it
+	for w in host vm; do life_end $w "the end of the run"; done
 	mirror_apart_undo   # steps/mirror.sh: the faces the run set apart put back, in memory
 	forms_restore   # steps/forms.sh: the VM's load order put back if that step left it changed (it closes the VM's game then)
 	for w in host vm; do still $w; encounters_back $w; done   # a soak on these games (--keep) has them, as real play does
@@ -317,6 +319,8 @@ if [ $mode = run ]; then
 	no_host_load "set-up: "
 	vm_token_fetch && tunnel || rig_broken ssh "set-up: the VM's dev channel is reachable" "no token read, or no tunnel made"
 	log_mark host; log_mark vm; crash_mark
+	for w in host vm; do life_begin $w; done   # steps/card.sh: each game's memory, and the card both share
+	card_watch $$ &
 	down_watch $$ "$DOWN_FLAG" &
 
 	# run <step>: one step behind the state guard; a rig fault in a step that can run again runs it once more
@@ -327,9 +331,12 @@ if [ $mode = run ]; then
 		[ -n "$A_RIG_STOPPED" ] && return 0
 		lock_keepalive
 		stall_check "before $s, after ${STEP_BEFORE:-the start}" || { _rig_stop "a game stopped" "$STALL_SEEN's main thread does not answer"; return 0; }
+		if [ "$s" != final ]; then card_room "$s" "" "$(case " $CARD_LONG " in *" $s "*) echo fresh ;; esac)" || return 0; fi
+		CARD_SINCE=$(date +%s)
 		case " world join preflight final " in *" $s "*) ;; *) guard_world "$s" || return 0 ;; esac
 		case " $SESSION_STEPS " in *" $s "*) guard_session "$s" || return 0 ;; esac
 		a_attempt_mark; first=$A_ATTEMPT_LINE; "step_$s"; down_resume   # a pause of the watch (steps/downed.sh) ends with its step
+		life_step "$s"; for w in host vm; do [ -n "${LIFE_FROM[$w]}" ] || life_begin $w; done   # a step that started a game itself
 		STEP_BEFORE=$s
 		case " $RERUN_STEPS " in *" $s "*) ;; *) return 0 ;; esac
 		if [ -z "$A_RIG_STOPPED" ] && sig=$(a_attempt_rig); then
@@ -392,6 +399,7 @@ if [ $mode = selftest ]; then
 	t "--join url-first: url for the first join, dev once a session is made" "$(cat "${TMPDIR:-/tmp}/uf.$$")" "url dev"; rm -f "${TMPDIR:-/tmp}/uf.$$"
 	t "--join url and dev keep their way" "$(JOIN=url join_way) $(JOIN=dev join_way)" "url dev"
 	bash "$me" --cell 'Riverwood;x' >/dev/null 2>&1; t "--cell with other characters is refused" "$?" 2
+	bash "$me" --cell RiftenExterior01 >/dev/null 2>&1; t "--cell that is no cell of places.sh is refused" "$?" 2
 	bash "$me" --build /nonexistent >/dev/null 2>&1; t "--build without a DLL is refused" "$?" 2
 	rd=$(mktemp -d); bash "$me" --restore "$rd" >/dev/null 2>&1; t "--restore of a folder with no backup is refused" "$?" 2
 	mkdir -p "$rd/backup"; : > "$rd/backup/host.md5"; echo "2026-11-22 10:00:00" > "$rd/restored"

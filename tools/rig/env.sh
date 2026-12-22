@@ -41,6 +41,9 @@ VM_TUNNEL_PORT=7793
 HOST_TOKEN="$HOST_SKSE/SkyrimCoop_dev.token"
 VM_TOKEN="$STAGE/skyrim-vm-dev.token"
 
+# where each cell a player is put in is (is_at)
+. "$RIG/places.sh"
+
 # say <text>: one line with the time, to stdout (a run's own log keeps it)
 say() { printf '%s %s\n' "$(date +%T)" "$*"; }
 

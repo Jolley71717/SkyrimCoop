@@ -207,6 +207,22 @@ gone_in() {
 # space_in <where reply>: the space a player is in, "world <id>" outside, "cell <id>" inside (every interior reads
 # world=00000000, so two interiors are told apart by their cell); empty when not in the world
 space_in() { local w; [[ $1 == cell=* ]] || return 0; w=$(field world "$1"); if [ "$w" = 00000000 ]; then echo "cell $(field cell "$1")"; else echo "world $w"; fi; }
+# coc_to <who> <cell> [<s>]: that player put in that cell (console placement, the caller says it) and read there with no box open
+# (places.sh), <s> given to the load to begin; arrive: the reading alone, once a coc was sent. 1 when not, ARRIVE_WHY saying why
+# (a variable, not a print: in_world may stop the run, which a $( ) would hide). A coc to no cell answers "ran" too.
+ARRIVE_WHY=""
+_there() { in_world "$1" && is_at "$2" "$(dc "$1" where)"; }
+arrive() {
+	ARRIVE_WHY=""
+	[ -n "$(place_row "$2")" ] || { ARRIVE_WHY="$2 has no row in places.sh: whether the $1 got there can't be told"; return 1; }
+	wait_until 90 _there "$1" "$2" && return 0
+	ARRIVE_WHY="the $1 is not in $2 with no box open: $(dc "$1" where | cut -c1-120)"; return 1
+}
+coc_to() {
+	local r; r=$(dc "$1" "console coc $2")
+	[ "$r" = ran ] || { ARRIVE_WHY="the $1's console refused coc $2 ('$r')"; return 1; }
+	sleep "${3:-3}"; arrive "$1" "$2"
+}
 # angle_diff <a> <b>: the angle between two headings in radians (0 to pi), 3 decimals; empty when either is not a number
 angle_diff() { is_num "$1" && is_num "$2" || return 0; awk -v a="$1" -v b="$2" 'BEGIN{pi = atan2(0, -1); d = a - b; d -= 2 * pi * int(d / (2 * pi)); if (d < 0) d += 2 * pi; if (d > pi) d = 2 * pi - d; printf "%.3f\n", d}'; }
 # facing <check> <watcher>: at rest, the watcher's stand-in faces the way its friend faces (both read now)
@@ -582,6 +598,7 @@ step_preflight() {
 	if [ -n "$a" ] && [ "$a" = "$b" ]; then pass "the same SkyrimCoop.dll on both" "md5 $a"; else fail "the same SkyrimCoop.dll on both" "host '${a:-none}', vm '${b:-none}'"; fi
 	if [ -n "${CHECK_DLL:-}" ]; then expect_eq "the DLL is the build asked for (CHECK_DLL)" "$a" "$CHECK_DLL"; fi
 	no_host_load ""
+	card_ready || return
 	for w in host vm; do encounters_watch "$w" || return; done
 }
 # sound_line <who>: what the plugin's log says of its game's sound as it started: on, off or unknown; empty: not said
@@ -650,12 +667,10 @@ same_space() { local a; a=$(space_in "$(dc host where)"); [ -n "$a" ] && [ "$a" 
 # place <who> <check>: coc $SMOKE_CELL (from the main menu, or to bring the players together), then up to 90 s for that
 # player in the world with no box open. A HEAL when it works (console placement, said); not healed otherwise.
 place() {
-	local r
 	encounters_inn "$1"
-	r=$(dc "$1" "console coc $SMOKE_CELL")
-	if [ "$r" = ran ] && wait_until 90 in_world "$1"; then healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; fi
-	close_boxes "$1" "$2" && { healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; }
-	rig_unhealed state "$2" "$1: coc $SMOKE_CELL ('$r') did not leave the player in the world with no box open: $(dc "$1" where | cut -c1-120)"
+	if coc_to "$1" "$SMOKE_CELL"; then healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; fi
+	close_boxes "$1" "$2" && _there "$1" "$SMOKE_CELL" && { healed "$2" "$1: put in $SMOKE_CELL with coc (console placement): $(dc "$1" where | cut -c1-80)"; return 0; }
+	rig_unhealed state "$2" "$ARRIVE_WHY"
 	return 1
 }
 # close_boxes <who> <check>: the player is in the world but a box holds its input (`where`: modal=1), e.g. the tutorial
@@ -1028,6 +1043,7 @@ declare -F step_engine >/dev/null || . "$RIG/steps/engine.sh"
 declare -F step_away >/dev/null || . "$RIG/steps/away.sh"
 declare -F step_mirror >/dev/null || . "$RIG/steps/mirror.sh"
 declare -F leg >/dev/null || . "$RIG/steps/ready.sh"
+declare -F card_room >/dev/null || . "$RIG/steps/card.sh"
 declare -F step_loadprobe >/dev/null || . "$RIG/steps/loadprobe.sh"
 declare -F step_swimprobe >/dev/null || . "$RIG/steps/swimprobe.sh"
 declare -F gait_stats >/dev/null || . "$RIG/steps/gait-stats.sh"

@@ -183,7 +183,7 @@ encounters_back() {
 # encounters_inn <who>: from the main menu by way of an inn, so the switches are off before the player stands on a road
 encounters_inn() {
 	[ "${ENCOUNTERS:-off}" = off ] && [[ $(dc "$1" where) == "not in world"* ]] || return 0
-	[ "$(dc "$1" "console coc $ENCOUNTERS_INN")" = ran ] && wait_until 90 in_world "$1" && encounters_off "$1" "its first road"
+	coc_to "$1" "$ENCOUNTERS_INN" && encounters_off "$1" "its first road"
 	return 0
 }
 
@@ -198,7 +198,7 @@ gather() {
 		[ "$(dc "$w" "console coc $cell")" = ran ] || { rig_setup input "$1: both players together" "$why; the $w's console refused coc $cell"; return 1; }
 	done
 	sleep 5
-	for w in host vm; do wait_until 90 in_world "$w" || { rig_setup state "$1: both players together" "$why; the $w is not back in the world after coc $cell: $(dc "$w" where | cut -c1-100)"; return 1; }; done
+	for w in host vm; do arrive "$w" "$cell" || { rig_setup state "$1: both players together" "$why; after coc $cell $ARRIVE_WHY"; return 1; }; done
 	if wait_until 30 _together; then healed "$1: both players put together before it (coc $cell, placement)" "they were not: $why"; return 0; fi
 	rig_setup state "$1: both players together" "$why; after coc $cell still: $(together_why)"
 	return 1
@@ -249,16 +249,17 @@ leg() {
 }
 
 # mem_read <who>: that machine's memory as its game runs, MB: private= and working= (the game's private bytes and working
-# set), commitLeft= and commitMax= (what Windows can still give, and in all), ramFree=. mem_note <what>: both, a line of the
+# set), commitLeft= and commitMax= (what Windows can still give, and in all), ramFree=, gpu= (what the game holds on the graphics card; empty when Windows does not say). mem_note <what>: both, a line of the
 # report each and a row of memory.tsv in the run's folder: a game that asks for more at each load on a machine that has
 # little left would stop as the 09:22 hang did.
-MEM_PS='$p = Get-Process SkyrimSE -ErrorAction SilentlyContinue | Select-Object -First 1; $o = Get-CimInstance Win32_OperatingSystem; "private={0:0} working={1:0} commitLeft={2:0} commitMax={3:0} ramFree={4:0}" -f ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), ($o.FreeVirtualMemory / 1KB), ($o.TotalVirtualMemorySize / 1KB), ($o.FreePhysicalMemory / 1KB)'
+MEM_PS='$p = Get-Process SkyrimSE -ErrorAction SilentlyContinue | Select-Object -First 1; $o = Get-CimInstance Win32_OperatingSystem; $g = Get-CimInstance Win32_PerfRawData_GPUPerformanceCounters_GPUProcessMemory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like ("pid_" + $p.Id + "_*") } | Measure-Object DedicatedUsage -Sum; $v = ""; if ($g.Count) { $v = "{0:0}" -f ($g.Sum / 1MB) }; "private={0:0} working={1:0} commitLeft={2:0} commitMax={3:0} ramFree={4:0} gpu={5}" -f ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), ($o.FreeVirtualMemory / 1KB), ($o.TotalVirtualMemorySize / 1KB), ($o.FreePhysicalMemory / 1KB), $v'
 mem_read() { if [ "$1" = host ]; then powershell -NoProfile -Command "$MEM_PS"; else vmssh "$MEM_PS"; fi 2>/dev/null | tr -d '\r' | grep -m1 '^private='; }
 mem_note() {
 	local w m k row
+	say "the graphics card, $1: $(_card_note) MB free"
 	for w in host vm; do
 		m=$(mem_read "$w"); say "memory (MB), $1: $w: ${m:-not read}"
-		row="$(date +%H:%M:%S)	$w	$1"; for k in private working commitLeft commitMax ramFree; do row="$row	$(field $k "$m")"; done
+		row="$(date +%H:%M:%S)	$w	$1"; for k in private working commitLeft commitMax ramFree gpu; do row="$row	$(field $k "$m")"; done
 		echo "$row" >> "$A_OUT/memory.tsv"
 	done
 }
@@ -281,14 +282,21 @@ stall_dump() {
 # stall_check <where>: 0 when both games answer. A game stopped: FAIL with its log's last lines, the VM's dumped, and
 # the run stopped. Asked before each step, after a leg that failed on it, and by the restore before it closes the games.
 stall_check() {
-	local w
+	local w gone low dump
 	[ -n "$STALL_SEEN" ] && return 1
 	for w in host vm; do
 		stalled "$w" || continue
-		STALL_SEEN=$w
+		STALL_SEEN=$w; low=$(card_lowest)
 		mem_note "as the $w stopped"
 		log_since_mark "$w" . 2>/dev/null | tail -40 > "$A_OUT/stall-$w-lastlines.txt"
-		fail "$w: its game runs on ($1)" "its main thread has not answered for $STALL_WAIT s; its last lines in $A_OUT/stall-$w-lastlines.txt; dump: $([ "$w" = vm ] && stall_dump || echo "none made for the host's game: dump it by hand before closing it")"
+		dump=$([ "$w" = vm ] && stall_dump || echo "none made for the host's game: dump it by hand before closing it")
+		# a device lost on a full card is the rig's (steps/card.sh); on one with room it is ours to explain
+		gone=$(log_since_mark "$w" "$CARD_REMOVED" 2>/dev/null | tail -1 | grep -oE "removed, reason [0-9A-F]+")
+		if [ -n "$gone" ] && is_num "$low" && [ "$low" -lt "$CARD_LOW" ]; then
+			a_attempt_aside "the $w's graphics device was lost on a full card"
+			card_stop "$1: the $w's game stopped, its graphics device $gone (dump: $dump)" "$low"; return 1
+		fi
+		fail "$w: its game runs on ($1)" "its main thread has not answered for $STALL_WAIT s; its last lines in $A_OUT/stall-$w-lastlines.txt; dump: $dump${gone:+; its graphics device $gone, with ${low:-an unread number of} MB of the card free at the least}"
 		return 1
 	done
 	return 0
@@ -314,7 +322,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			case "$2" in
 				where)
 					if [ -n "$m" ] && [ "$FM" = self ]; then n=$(($(cat "$F/reads") + 1)); echo $n > "$F/reads"; [ $n -gt 3 ] && { : > "$F/menu"; m=""; }; fi
-					echo "cell=00000001 world=0000003C pos=($x,0,0) heading=1.000 speed=0 flags=0x00 graphSneak=0 menus=HUD_Menu${m:+,$m} modal=0" ;;
+					echo "cell=00000001 world=0000003C pos=($((x + 18000)),-47000,0) heading=1.000 speed=0 flags=0x00 graphSneak=0 menus=HUD_Menu${m:+,$m} modal=0" ;;
 				talk) echo "installed=1 us=2 menu=1 partner=00039FB7 current=00039FB7 said=0 audio=0" ;;
 				'talk topics') [ "$FM" = row ] && echo "rows=2 shown=0:1:2 picked=none" || echo "rows=0 shown=- picked=none" ;;
 				'pad button a') echo a >> "$F/did"; [ "$FM" = line ] && : > "$F/menu"; echo ok ;;
@@ -333,7 +341,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the encounters. EN: what the game says of them once the switches are set (E1 before); a load brings E1 back
 	E1='switch=1 running=none of=40 eventSwitch=1 events=none ofEvents=9 talk=none'; E0=${E1//witch=1/witch=0}
 	enc() { ( ENCOUNTERS=off; A_OUT=$d/e$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init en >/dev/null; EN=$1; : > "$d/set"
-		dc() { case "$2" in encounters) [ -s "$d/set" ] && echo "$EN" || echo "${E1ST:-$E1}" ;; "console set "*) echo "$2" >> "$d/set"; echo ran ;; where) echo "cell=00000001 menus=HUD_Menu modal=0" ;; *) echo ran ;; esac; }
+		is_at() { :; }; dc() { case "$2" in encounters) [ -s "$d/set" ] && echo "$EN" || echo "${E1ST:-$E1}" ;; "console set "*) echo "$2" >> "$d/set"; echo ran ;; where) echo "cell=00000001 menus=HUD_Menu modal=0" ;; *) echo ran ;; esac; }
 		"${@:2}" >/dev/null; echo "$(res)| $(sort "$d/set" | uniq -c | awk '{print $4 "=" $6 "x" $1}' | tr '\n' ' ')" ); }
 	t "encounters: both switched off, none runs: nothing said" "$(enc "$E0" encounters_off vm x)" "| WEEnabled=0x1 WIEventsEnabled=0x1 "
 	t "encounters: off already: not set again" "$(E1ST=$E0 enc "$E0" encounters_off vm x)" "| "
@@ -395,9 +403,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "wired: the guard before each step clears menus, and asks for a stopped game" "$(grep -c 'clear_menus \$w "\$1" || return 1' "$RIG/smoke.sh"),$(grep -c 'stall_check "before \$s' "$RIG/smoke.sh"),$(grep -c 'stall_check "as the run ends' "$RIG/smoke.sh")" "1,1,1"
 	t "wired: loadprobe and travel run right after the movement checks, by default" "$(grep -o 'move_host loadprobe travel ' <<<"$STEPS"),$(grep -c loadprobe <<<"$OPTIN_STEPS")" "move_host loadprobe travel ,0"
 
-	mn() { ( said=$1; A_OUT=$d/mem$RANDOM; mkdir -p "$A_OUT"; powershell() { echo "private=5100 working=4000 commitLeft=20000 commitMax=60000 ramFree=9000"; }; vmssh() { echo "$said"; }; mem_note "trip 1" >/dev/null; cut -f2- "$A_OUT/memory.tsv" | tr '\t\n' ' |' ); }
-	t "memory: a row for each game, what the VM says read, what is not read left empty" "$(mn 'private=6200 working=5000 commitLeft=300 commitMax=16000 ramFree=200')" "host trip 1 5100 4000 20000 60000 9000|vm trip 1 6200 5000 300 16000 200|"
-	t "memory: ... none" "$(mn 'ssh: no route')" "host trip 1 5100 4000 20000 60000 9000|vm trip 1     |"
+	mn() { ( said=$1; A_OUT=$d/mem$RANDOM; mkdir -p "$A_OUT"; powershell() { echo "private=5100 working=4000 commitLeft=20000 commitMax=60000 ramFree=9000 gpu=3000"; }; card_free() { echo 5000; }; vmssh() { echo "$said"; }; mem_note "trip 1" >/dev/null; cut -f2- "$A_OUT/memory.tsv" | tr '\t\n' ' |' ); }
+	t "memory: a row for each game, what the VM says read, what is not read left empty" "$(mn 'private=6200 working=5000 commitLeft=300 commitMax=16000 ramFree=200 gpu=')" "host trip 1 5100 4000 20000 60000 9000 3000|vm trip 1 6200 5000 300 16000 200 |"
+	t "memory: ... none" "$(mn 'ssh: no route')" "host trip 1 5100 4000 20000 60000 9000 3000|vm trip 1      |"
 
 	# own_person: the runner runs none, takes the second person it tries, and one far off is brought
 	op() { # op <takes from the n-th> <distance>
