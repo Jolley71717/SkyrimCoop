@@ -418,6 +418,48 @@ TEST("mod looks: what the skin is drawn with reads back as written, a skin with 
 	CHECK(refused(most));
 }
 
+TEST("mod looks: dyes read back as written, and those that do not hold are refused")
+{
+	using L = ModLooks::Dye::Layer;
+	const L              colour{ .texture = 0, .layer = 0, .colour = 0xFF802010 };
+	const L              all{ .texture = 8, .layer = 15, .colour = 0x80FFFFFF, .type = 2, .blend = "overlay", .path = "ours\\cloth.dds" };
+	const ModLooks::Dye  one{ .piece = 1, .layers = { colour } };
+	const ModLooks::Dye  two{ .piece = 0xFFFFFFFFFFFFFFFF, .layers = { colour, { .texture = 0, .layer = 1, .type = 1 }, all } };
+	const std::vector    both{ one, two };
+	CHECK(ModLooks::DecodeDyes(ModLooks::EncodeDyes(both)) == both);
+	CHECK(ModLooks::Valid(Kind::kDyes, ModLooks::EncodeDyes(both)));
+	CHECK(ModLooks::Valid(Kind::kDyes, ModLooks::EncodeDyes({})));
+
+	const auto refused = [](const std::vector<ModLooks::Dye>& a_dyes) { return !ModLooks::Valid(Kind::kDyes, ModLooks::EncodeDyes(a_dyes)); };
+	CHECK(refused({ two, one }));
+	CHECK(refused({ one, one }));
+	CHECK(refused({ { .piece = 1 } }));                                   // no layer
+	CHECK(refused({ { .piece = 1, .layers = { all, colour } } }));        // out of order
+	CHECK(refused({ { .piece = 1, .layers = { colour, colour } } }));
+	CHECK(refused({ { .piece = 1, .layers = { {} } } }));                 // a layer with nothing set
+	CHECK(refused({ { .piece = 1, .layers = { { .texture = 9, .colour = 1 } } } }));
+	CHECK(refused({ { .piece = 1, .layers = { { .path = "..\\a.dds" } } } }));
+	CHECK(refused({ { .piece = 1, .layers = { { .blend = "a\xC3" "b" } } } }));
+
+	std::vector<ModLooks::Dye> most;
+	for (std::uint64_t i = 0; i < ModLooks::MAX_DYES; ++i) {
+		ModLooks::Dye dye{ .piece = i };
+		for (std::uint8_t texture = 0; texture < ModLooks::DYE_TEXTURES; ++texture) {
+			for (std::uint8_t layer = 0; layer < ModLooks::DYE_LAYERS; ++layer) {
+				dye.layers.push_back({ texture, layer, 1, 1, std::string(ModLooks::MAX_BLEND_NAME, 'b'), std::string(Protocol::MAX_TEXTURE_PATH - 4, 'x') + ".dds" });
+			}
+		}
+		most.push_back(std::move(dye));
+	}
+	CHECK(ModLooks::EncodeDyes(most).size() == ModLooks::MaxSize(Kind::kDyes));
+	CHECK(ModLooks::Valid(Kind::kDyes, ModLooks::EncodeDyes(most)));
+
+	// The same piece in every game: its plugin's name in any case, and its id there.
+	CHECK(ModLooks::PieceOf("Ours.esp", 0x801) == ModLooks::PieceOf("ours.ESP", 0x801));
+	CHECK(ModLooks::PieceOf("Ours.esp", 0x801) != ModLooks::PieceOf("Ours.esp", 0x802));
+	CHECK(ModLooks::PieceOf("Ours.esp", 0x801) != ModLooks::PieceOf("Other.esp", 0x801));
+}
+
 TEST("mod looks: changes of bones read back as written, an armour's own left out")
 {
 	using B = ModLooks::Bone;

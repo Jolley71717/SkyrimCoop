@@ -280,6 +280,7 @@ namespace RemotePlayers
 			bool                                                      bonesShown = false;
 			std::optional<std::vector<ModLooks::Skin>>                skins;
 			bool                                                      skinsShown = false;
+			std::vector<ModLooks::Dye>                                dyes;
 			std::uint32_t                                             slidersAgain = 0;
 			Clock::time_point                                         modLooksAt{};
 			StandInRules::DrawFix   drawFix;  // its weapon drawn or put away as its friend's is (the game's own way)
@@ -2521,6 +2522,10 @@ namespace RemotePlayers
 					}
 				}
 			}
+			if (RaceMenu::ShowDyes(a_actor, a_remote.dyes)) {
+				logs::info("RaceMenu: the dyes of what player {}'s stand-in {:08X} wears changed: built again with them", a_id, a_remote.standInId);
+				Face::Rebuild(a_actor);
+			}
 			// A head built from now on has it (the hook on the game's head building); one it has already is given it here.
 			if (a_remote.head && !a_remote.headShown && a_remote.copy) {
 				HeadShape::Give(a_remote.copy, *a_remote.head);
@@ -3014,6 +3019,13 @@ namespace RemotePlayers
 				logs::info("RaceMenu: player {}'s skin is drawn with something else on {} sets of slots", a_part.player, skins->size());
 				remote.skins = std::move(*skins);
 				remote.skinsShown = false;
+				remote.modLooksAt = {};
+			}
+			break;
+		case Protocol::ModLookKind::kDyes:
+			if (auto dyes = ModLooks::DecodeDyes(*whole)) {
+				logs::info("RaceMenu: player {} wears {} dyed pieces", a_part.player, dyes->size());
+				remote.dyes = std::move(*dyes);
 				remote.modLooksAt = {};
 			}
 			break;

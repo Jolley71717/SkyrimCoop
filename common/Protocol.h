@@ -194,7 +194,7 @@ namespace Protocol
 	// 49: a face carries the paints a face editor laid on from textures of its own (PlayerFace::paints). What looks mods
 	//    add beyond the face goes in a message of its own, in parts (kModLook, common/ModLooks.h): the body's sliders, the pictures
 	//    laid over its skin, the shape of its head,
-	//    its bones' changes, what its skin is drawn with.
+	//    its bones' changes, what its skin is drawn with, the dyes of what it wears.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -5416,8 +5416,9 @@ namespace Protocol
 		kHead = 2,      // the shape of the head
 		kBones = 3,     // its bones moved, turned or made larger
 		kSkin = 4,      // what its skin is drawn with, by the slots of the body
+		kDyes = 5,      // the colours of the pieces it wears
 	};
-	inline constexpr std::uint8_t MOD_LOOK_KINDS = 5;
+	inline constexpr std::uint8_t MOD_LOOK_KINDS = 6;
 
 	// One part's most bytes: small, so that what else a game says goes between them.
 	inline constexpr std::size_t MAX_MOD_LOOK_PART = 4096;

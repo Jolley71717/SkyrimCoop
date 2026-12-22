@@ -54,6 +54,13 @@ namespace RaceMenu
 	// interface; true: some of what it wore is no more, which only a body built again shows.
 	std::optional<bool> ShowSkins(RE::Actor* a_actor, const std::vector<ModLooks::Skin>& a_skins);
 
+	// The dyes of the armour an actor wears. None without the interface. a_left: how many layers can't be sent.
+	[[nodiscard]] std::optional<std::vector<ModLooks::Dye>> ReadDyes(RE::Actor* a_actor, std::size_t& a_left);
+
+	// A friend's on the pieces of theirs that their stand-in wears now, and off those they are no more on: asked again and
+	// again, since a piece may come on later than its dyes. True: a piece's dyes changed, which only a body built again shows.
+	bool ShowDyes(RE::Actor* a_actor, const std::vector<ModLooks::Dye>& a_dyes);
+
 	// Before a stand-in goes: RaceMenu keeps nothing of it.
 	void Forget(RE::Actor* a_actor);
 

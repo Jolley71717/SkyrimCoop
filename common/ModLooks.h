@@ -650,6 +650,114 @@ namespace ModLooks
 		return bones;
 	}
 
+	// ---- dyes -----------------------------------------------------------------------
+
+	// The dyes of one piece of armour: what each layer of its textures was given. Only what was set is there.
+	struct Dye
+	{
+		struct Layer
+		{
+			std::uint8_t  texture = 0;  // which of the piece's textures
+			std::uint8_t  layer = 0;
+			std::uint32_t colour = 0;  // as the game packs it; 0: not set
+			std::uint32_t type = 0;    // 0: not set
+			std::string   blend;       // how it is laid on what is below, by its name
+			std::string   path;        // its own texture, Protocol::TexturePathOk
+
+			bool operator==(const Layer&) const = default;
+		};
+		std::uint64_t      piece = 0;  // PieceOf
+		std::vector<Layer> layers;     // by texture and layer
+
+		bool operator==(const Dye&) const = default;
+	};
+
+	inline constexpr std::size_t  MAX_DYES = 64;  // pieces worn at once: the body has 32 slots
+	inline constexpr std::uint8_t DYE_TEXTURES = 9;
+	inline constexpr std::uint8_t DYE_LAYERS = 16;  // more than RaceMenu's own dye menu offers
+	inline constexpr std::size_t  MAX_BLEND_NAME = 32;
+
+	// Which piece of armour, the same number in every game that has its mod: its plugin's name in any case, and its id in it.
+	[[nodiscard]] constexpr std::uint64_t PieceOf(std::string_view a_plugin, std::uint32_t a_localId)
+	{
+		std::uint64_t hash = 0xCBF29CE484222325;
+		const auto    byte = [&](std::uint8_t a_byte) { hash = (hash ^ a_byte) * 0x100000001B3; };
+		for (const char c : a_plugin) {
+			byte(static_cast<std::uint8_t>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+		}
+		for (int i = 0; i < 4; ++i) {
+			byte(static_cast<std::uint8_t>(a_localId >> (8 * i)));
+		}
+		return hash;
+	}
+
+	[[nodiscard]] inline bool LayerOk(const Dye::Layer& a_layer)
+	{
+		return a_layer.texture < DYE_TEXTURES && a_layer.layer < DYE_LAYERS && (a_layer.blend.empty() || (a_layer.blend.size() <= MAX_BLEND_NAME && PlainName(a_layer.blend))) &&
+		       (a_layer.path.empty() || Protocol::TexturePathOk(a_layer.path)) && (a_layer.colour != 0 || a_layer.type != 0 || !a_layer.blend.empty() || !a_layer.path.empty());
+	}
+
+	[[nodiscard]] constexpr std::uint32_t PlaceOf(const Dye::Layer& a_layer)
+	{
+		return (static_cast<std::uint32_t>(a_layer.texture) << 8) | a_layer.layer;
+	}
+
+	// a_dyes by their pieces, each once, their layers LayerOk and by PlaceOf.
+	[[nodiscard]] inline Bytes EncodeDyes(const std::vector<Dye>& a_dyes)
+	{
+		Protocol::Writer w;
+		w.U8(static_cast<std::uint8_t>(a_dyes.size()));
+		for (const auto& dye : a_dyes) {
+			w.U64(dye.piece);
+			w.U8(static_cast<std::uint8_t>(dye.layers.size()));
+			for (const auto& layer : dye.layers) {
+				w.U8(static_cast<std::uint8_t>(layer.texture << 4 | layer.layer));
+				w.U32(layer.colour);
+				w.U32(layer.type);
+				w.Str(layer.blend, MAX_BLEND_NAME);
+				w.Str(layer.path, Protocol::MAX_TEXTURE_PATH);
+			}
+		}
+		return w.Data();
+	}
+
+	[[nodiscard]] inline std::optional<std::vector<Dye>> DecodeDyes(std::span<const std::uint8_t> a_bytes)
+	{
+		Protocol::Reader r{ a_bytes };
+		const auto       count = r.U8();
+		if (!r.Ok() || count > MAX_DYES) {
+			return std::nullopt;
+		}
+		std::vector<Dye> dyes;
+		for (std::size_t i = 0; i < count; ++i) {
+			Dye dye;
+			dye.piece = r.U64();
+			const auto layers = r.U8();
+			for (std::size_t l = 0; l < layers; ++l) {
+				Dye::Layer layer;
+				const auto place = r.U8();
+				layer.texture = place >> 4;
+				layer.layer = place & 0xF;
+				layer.colour = r.U32();
+				layer.type = r.U32();
+				layer.blend = r.Str(MAX_BLEND_NAME);
+				layer.path = r.Str(Protocol::MAX_TEXTURE_PATH);
+				if (!r.Ok() || !LayerOk(layer) || (!dye.layers.empty() && PlaceOf(layer) <= PlaceOf(dye.layers.back()))) {
+					return std::nullopt;
+				}
+				dye.layers.push_back(std::move(layer));
+			}
+			if (!r.Ok() || dye.layers.empty() || (!dyes.empty() && dye.piece <= dyes.back().piece)) {
+				return std::nullopt;
+			}
+			dyes.push_back(std::move(dye));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return dyes;
+	}
+
 	// ---- any kind -------------------------------------------------------------------
 
 	// The most bytes a kind's run may hold (0: no such kind).
@@ -666,10 +774,12 @@ namespace ModLooks
 			return 2 + MAX_BONES * (2 * 256 + 1 + 7 * 4 + 1);
 		case Kind::kSkin:
 			return 2 + MAX_SKINS * (4 + MAX_DRAWN_SIZE);
+		case Kind::kDyes:
+			return 1 + MAX_DYES * (8 + 1 + std::size_t{ DYE_TEXTURES } * DYE_LAYERS * (1 + 4 + 4 + 1 + MAX_BLEND_NAME + 1 + Protocol::MAX_TEXTURE_PATH));
 		}
 		return 0;
 	}
-	static_assert((std::max)({ MaxSize(Kind::kSliders), MaxSize(Kind::kOverlays), MaxSize(Kind::kHead), MaxSize(Kind::kBones), MaxSize(Kind::kSkin) }) <= Protocol::MAX_MOD_LOOK_PART * std::size_t{ 0xFFFF });
+	static_assert((std::max)({ MaxSize(Kind::kSliders), MaxSize(Kind::kOverlays), MaxSize(Kind::kHead), MaxSize(Kind::kBones), MaxSize(Kind::kSkin), MaxSize(Kind::kDyes) }) <= Protocol::MAX_MOD_LOOK_PART * std::size_t{ 0xFFFF });
 
 	// Whether a run of bytes from another player reads whole as its kind.
 	[[nodiscard]] inline bool Valid(Kind a_kind, std::span<const std::uint8_t> a_bytes)
@@ -685,6 +795,8 @@ namespace ModLooks
 			return DecodeBones(a_bytes).has_value();
 		case Kind::kSkin:
 			return DecodeSkins(a_bytes).has_value();
+		case Kind::kDyes:
+			return DecodeDyes(a_bytes).has_value();
 		}
 		return false;
 	}

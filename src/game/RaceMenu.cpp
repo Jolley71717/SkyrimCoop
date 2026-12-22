@@ -122,6 +122,50 @@ namespace RaceMenu
 			virtual void Visit(RE::TESObjectREFR* a_ref, bool a_first, bool a_female, Visitor& a_visitor) = 0;  // 23
 		};
 
+		// The dyes: what an item (one, not all of its kind) has set for the layers of its textures, by RaceMenu's number for it.
+		constexpr auto          DYES_NAME = "ItemData";
+		constexpr std::uint32_t DYES_VERSION = 3;
+		class Dyes : public Plugin
+		{
+		public:
+			// Which item is meant.
+			struct Which
+			{
+				static constexpr std::uint16_t THIS_ONE = 0x10;  // the two pointers below, nothing else
+
+				std::uint16_t       by = THIS_ONE;
+				std::uint16_t       id = 0;
+				std::uint32_t       owner = 0;
+				std::uint32_t       weaponSlot = 0;
+				std::uint32_t       slots = 0;
+				std::uint32_t       number = 0;
+				std::uint32_t       pad14 = 0;
+				RE::TESForm*        form = nullptr;
+				RE::ExtraDataList*  extra = nullptr;
+			};
+			static_assert(sizeof(Which) == 0x28);
+			class Reader
+			{
+			public:
+				virtual void Text(const char* a_text) = 0;
+			};
+
+			[[nodiscard]] virtual std::uint32_t Number(RE::TESObjectREFR* a_ref, Which& a_which, bool a_make) = 0;  // 3: 0 for none; made: an entry is kept, and saved
+			virtual void                        SetColour(std::uint32_t a_item, std::int32_t a_texture, std::int32_t a_layer, std::uint32_t a_colour) = 0;  // 4
+			virtual void                        SetType(std::uint32_t a_item, std::int32_t a_texture, std::int32_t a_layer, std::uint32_t a_type) = 0;      // 5
+			virtual void                        SetBlend(std::uint32_t a_item, std::int32_t a_texture, std::int32_t a_layer, const char* a_name) = 0;       // 6
+			virtual void                        SetTexture(std::uint32_t a_item, std::int32_t a_texture, std::int32_t a_layer, const char* a_path) = 0;     // 7
+			[[nodiscard]] virtual std::uint32_t Colour(std::uint32_t a_item, std::int32_t a_texture, std::int32_t a_layer) = 0;                             // 8: 0 for none
+			[[nodiscard]] virtual std::uint32_t Type(std::uint32_t a_item, std::int32_t a_texture, std::int32_t a_layer) = 0;                               // 9: 0 for none
+			virtual bool                        Blend(std::uint32_t a_item, std::int32_t a_texture, std::int32_t a_layer, Reader& a_reader) = 0;            // 10
+			virtual bool                        Texture(std::uint32_t a_item, std::int32_t a_texture, std::int32_t a_layer, Reader& a_reader) = 0;          // 11
+			virtual void                        Slot12() = 0;
+			virtual void                        Slot13() = 0;
+			virtual void                        Slot14() = 0;
+			virtual void                        Slot15() = 0;
+			virtual void                        Clear(std::uint32_t a_item, std::int32_t a_texture) = 0;  // 16: all layers of that texture
+		};
+
 		// What a shape by its name is drawn with, in place of what its file says.
 		constexpr auto          OVERRIDE_NAME = "Override";
 		constexpr std::uint32_t OVERRIDE_VERSION = 2;
@@ -211,6 +255,7 @@ namespace RaceMenu
 		Overlays*     overlays = nullptr;   // both or neither
 		Overrides*    overrides = nullptr;
 		Bones*        bones = nullptr;
+		Dyes*         dyes = nullptr;
 		std::uint64_t shown = 0;
 		std::uint64_t heldBack = 0;  // of stand-ins, over all saves
 		bool          saving = false;  // taken back for a save, not given again yet
@@ -223,6 +268,17 @@ namespace RaceMenu
 			std::optional<std::vector<ModLooks::Overlay>> overlays;
 			std::optional<std::vector<ModLooks::Bone>>    bones;
 			std::optional<std::vector<ModLooks::Skin>>    skins;
+			// The items dyed now, and what RaceMenu knows each by: its number, and the game's id of the item with its owner.
+			struct Dyed
+			{
+				ModLooks::Dye dye;
+				RE::FormID    item = 0;
+				std::uint32_t number = 0;
+				RE::FormID    owner = 0;
+				std::uint16_t id = 0;
+			};
+			std::vector<ModLooks::Dye> dyes;
+			std::vector<Dyed>          dyed;
 		};
 		std::map<RE::FormID, Given> given;
 
@@ -492,8 +548,107 @@ namespace RaceMenu
 			}
 		}
 
+		// Every worn piece of armour, with the data that is this one's.
+		template <class Each>
+		void ForWorn(RE::Actor* a_actor, const Each& a_each)
+		{
+			const auto changes = a_actor->GetInventoryChanges();
+			if (!changes || !changes->entryList) {
+				return;
+			}
+			for (const auto entry : *changes->entryList) {
+				const auto armour = entry && entry->object ? entry->object->As<RE::TESObjectARMO>() : nullptr;
+				if (!armour || !entry->extraLists) {
+					continue;
+				}
+				for (const auto extra : *entry->extraLists) {
+					if (extra && (extra->HasType(RE::ExtraDataType::kWorn) || extra->HasType(RE::ExtraDataType::kWornLeft))) {
+						a_each(*armour, *extra);
+					}
+				}
+			}
+		}
+
+		// ModLooks::PieceOf; 0 for one made in this game, which no other has.
+		std::uint64_t PieceOf(const RE::TESObjectARMO& a_armour)
+		{
+			const auto file = a_armour.IsDynamicForm() ? nullptr : a_armour.GetFile(0);
+			return file ? ModLooks::PieceOf(file->GetFilename(), a_armour.GetLocalFormID()) : 0;
+		}
+
+		// RaceMenu keeps an entry for every item it was asked to dye, saves it, and drops it when the game says that the item's
+		// id is no more (its sink of that event, skee64 +10CF50). It has no call to drop one, so the same is said here, as the
+		// game says it: TESUniqueIDChangeEvent, 1.5.97 +1ECC60 (ID 15907, AE 16147).
+		void Undye(const Given::Dyed& a_dyed)
+		{
+			if (a_dyed.id == 0) {
+				return;
+			}
+			const RE::TESUniqueIDChangeEvent gone{ .oldBaseID = a_dyed.owner, .newBaseID = 0, .objectID = a_dyed.item, .oldUniqueID = a_dyed.id, .newUniqueID = 0 };
+			if (const auto events = RE::ScriptEventSourceHolder::GetSingleton()) {
+				events->SendEvent(&gone);
+			}
+		}
+
+		// a_given's dyes on what the actor wears now; whether anything changed.
+		bool Dye(RE::Actor* a_actor, Given& a_given)
+		{
+			std::vector<Given::Dyed> now;
+			bool                     changed = false;
+			ForWorn(a_actor, [&](RE::TESObjectARMO& a_armour, RE::ExtraDataList& a_extra) {
+				const auto piece = PieceOf(a_armour);
+				const auto want = std::ranges::find(a_given.dyes, piece, &ModLooks::Dye::piece);
+				if (piece == 0 || want == a_given.dyes.end()) {
+					return;
+				}
+				Dyes::Which which;
+				which.form = &a_armour;
+				which.extra = &a_extra;
+				auto       number = dyes->Number(a_actor, which, false);
+				const auto had = std::ranges::find_if(a_given.dyed, [&](const Given::Dyed& a_dyed) { return a_dyed.number == number && a_dyed.item == a_armour.GetFormID(); });
+				if (number != 0 && had != a_given.dyed.end() && had->dye == *want) {
+					now.push_back(std::move(*had));
+					a_given.dyed.erase(had);
+					return;
+				}
+				if (number == 0) {
+					number = dyes->Number(a_actor, which, true);
+				}
+				if (number == 0) {
+					return;
+				}
+				for (std::int32_t texture = 0; texture < ModLooks::DYE_TEXTURES; ++texture) {
+					dyes->Clear(number, texture);
+				}
+				for (const auto& layer : want->layers) {
+					if (layer.colour != 0) {
+						dyes->SetColour(number, layer.texture, layer.layer, layer.colour);
+					}
+					if (layer.type != 0) {
+						dyes->SetType(number, layer.texture, layer.layer, layer.type);
+					}
+					if (!layer.blend.empty()) {
+						dyes->SetBlend(number, layer.texture, layer.layer, layer.blend.c_str());
+					}
+					if (!layer.path.empty() && HasTexture(layer.path)) {
+						dyes->SetTexture(number, layer.texture, layer.layer, ("textures\\" + layer.path).c_str());
+					}
+				}
+				const auto unique = a_extra.GetByType<RE::ExtraUniqueID>();
+				now.push_back({ .dye = *want, .item = a_armour.GetFormID(), .number = number, .owner = unique ? unique->baseID : 0, .id = unique ? unique->uniqueID : std::uint16_t{ 0 } });
+				std::erase_if(a_given.dyed, [&](const Given::Dyed& a_dyed) { return a_dyed.number == number; });
+				changed = true;
+			});
+			for (const auto& gone : a_given.dyed) {
+				Undye(gone);
+				changed = true;
+			}
+			a_given.dyed = std::move(now);
+			return changed;
+		}
+
 		// All of a stand-in's, back from RaceMenu.
-		void TakeBack(RE::Actor* a_actor, const Given& a_given)
+		void TakeBack(RE::Actor* a_actor, Given& a_given)
 		{
 			if (a_given.sliders) {
 				body->ClearAll(a_actor);
@@ -504,6 +659,9 @@ namespace RaceMenu
 			}
 			if (a_given.skins) {
 				overrides->RemoveSkins(a_actor);
+			}
+			for (const auto& dyed : std::exchange(a_given.dyed, {})) {
+				Undye(dyed);
 			}
 			if (a_given.bones) {
 				Remove(a_actor, *a_given.bones);
@@ -540,6 +698,7 @@ namespace RaceMenu
 		find(overlays, OVERLAY_NAME, OVERLAY_VERSION);
 		find(overrides, OVERRIDE_NAME, OVERRIDE_VERSION);
 		find(bones, BONES_NAME, BONES_VERSION);
+		find(dyes, DYES_NAME, DYES_VERSION);
 		if (!overlays || !overrides) {
 			overlays = nullptr;
 			overrides = nullptr;
@@ -549,7 +708,7 @@ namespace RaceMenu
 
 	bool Here()
 	{
-		return body || overlays || bones;
+		return body || overlays || bones || dyes;
 	}
 
 	std::optional<std::vector<ModLooks::Slider>> ReadSliders(RE::Actor* a_actor)
@@ -692,6 +851,72 @@ namespace RaceMenu
 		return less;
 	}
 
+	std::optional<std::vector<ModLooks::Dye>> ReadDyes(RE::Actor* a_actor, std::size_t& a_left)
+	{
+		a_left = 0;
+		if (!dyes || !a_actor) {
+			return std::nullopt;
+		}
+		struct Said : Dyes::Reader
+		{
+			void Text(const char* a_text) override { text = a_text ? a_text : ""; }
+			std::string text;
+		};
+		std::vector<ModLooks::Dye> read;
+		ForWorn(a_actor, [&](RE::TESObjectARMO& a_armour, RE::ExtraDataList& a_extra) {
+			Dyes::Which which;
+			which.form = &a_armour;
+			which.extra = &a_extra;
+			const auto number = dyes->Number(a_actor, which, false);
+			if (number == 0) {
+				return;  // never dyed, as nearly all
+			}
+			ModLooks::Dye dye{ .piece = PieceOf(a_armour) };
+			for (std::uint8_t texture = 0; texture < ModLooks::DYE_TEXTURES; ++texture) {
+				for (std::uint8_t at = 0; at < ModLooks::DYE_LAYERS; ++at) {
+					ModLooks::Dye::Layer layer{ .texture = texture, .layer = at, .colour = dyes->Colour(number, texture, at), .type = dyes->Type(number, texture, at) };
+					Said                 got;
+					if (dyes->Blend(number, texture, at, got)) {
+						layer.blend = std::exchange(got.text, {});
+					}
+					if (dyes->Texture(number, texture, at, got)) {
+						layer.path = FaceRules::TexturePath(got.text);
+					}
+					if (ModLooks::LayerOk(layer)) {
+						dye.layers.push_back(std::move(layer));
+					} else if (layer.colour != 0 || layer.type != 0 || !layer.blend.empty() || !layer.path.empty()) {
+						++a_left;
+					}
+				}
+			}
+			if (dye.piece != 0 && !dye.layers.empty()) {
+				read.push_back(std::move(dye));
+			}
+		});
+		std::ranges::sort(read, {}, &ModLooks::Dye::piece);
+		const auto twice = std::ranges::unique(read, {}, &ModLooks::Dye::piece);
+		read.erase(twice.begin(), twice.end());
+		if (read.size() > ModLooks::MAX_DYES) {
+			read.resize(ModLooks::MAX_DYES);
+		}
+		return read;
+	}
+
+	bool ShowDyes(RE::Actor* a_actor, const std::vector<ModLooks::Dye>& a_dyes)
+	{
+		if (!dyes || !a_actor || a_actor->IsPlayerRef()) {
+			return false;
+		}
+		const auto had = given.find(a_actor->GetFormID());
+		if (a_dyes.empty() && (had == given.end() || had->second.dyed.empty())) {
+			return false;
+		}
+		auto& mine = given[a_actor->GetFormID()];
+		mine.actor = a_actor->GetHandle();
+		mine.dyes = a_dyes;
+		return Dye(a_actor, mine);
+	}
+
 	std::optional<std::vector<ModLooks::Bone>> ReadBones(RE::Actor* a_actor)
 	{
 		return bones && a_actor ? std::optional{ ReadAllBones(a_actor) } : std::nullopt;
@@ -730,7 +955,7 @@ namespace RaceMenu
 			return;
 		}
 		std::size_t left = 0;
-		std::erase_if(given, [&](const auto& a_given) {
+		std::erase_if(given, [&](auto& a_given) {
 			const auto actor = a_given.second.actor.get();
 			if (!actor || actor->GetFormID() != a_given.first) {
 				return true;
@@ -739,6 +964,9 @@ namespace RaceMenu
 			left += body ? Read(actor.get()).size() : 0;
 			std::size_t unsendable = 0;
 			if (const auto still = ReadOverlays(actor.get(), unsendable)) {
+				left += still->size() + unsendable;
+			}
+			if (const auto still = ReadDyes(actor.get(), unsendable)) {
 				left += still->size() + unsendable;
 			}
 			if (const auto still = ReadSkins(actor.get(), unsendable)) {
@@ -759,7 +987,7 @@ namespace RaceMenu
 		if (!std::exchange(saving, false)) {
 			return;
 		}
-		for (const auto& [id, had] : given) {
+		for (auto& [id, had] : given) {
 			if (const auto actor = had.actor.get(); actor && actor->GetFormID() == id) {
 				if (had.sliders) {
 					Give(actor.get(), *had.sliders);  // its body is still drawn with them: not built again
@@ -769,6 +997,9 @@ namespace RaceMenu
 				}
 				if (had.skins) {
 					Give(actor.get(), *had.skins);
+				}
+				if (!had.dyes.empty()) {
+					(void)Dye(actor.get(), had);  // still drawn with them
 				}
 				if (had.bones) {
 					Give(actor.get(), *had.bones);  // its bones are as they were: RaceMenu only forgot why
@@ -809,6 +1040,12 @@ namespace RaceMenu
 				out += std::format(" skins={}", read->size());
 				for (std::size_t i = 0; i < read->size() && i < 8; ++i) {
 					out += std::format(" {:08X}:{:02X}:{}", (*read)[i].slots, (*read)[i].has, (*read)[i].textures.empty() ? std::string{ "-" } : (*read)[i].textures.front().path);
+				}
+			}
+			if (const auto read = ReadDyes(a_actor, left)) {
+				out += std::format(" dyes={}", read->size());
+				for (const auto& dye : *read) {
+					out += std::format(" {:016X}:{}:{:08X}", dye.piece, dye.layers.size(), dye.layers.front().colour);
 				}
 			}
 			if (const auto read = ReadBones(a_actor)) {
