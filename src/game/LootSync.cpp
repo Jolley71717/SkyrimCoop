@@ -47,8 +47,8 @@ namespace LootSync
 		std::atomic<bool>       menuPocket{ false };  // it shows a living person's pockets
 		thread_local bool       devMoving = false;    // the developer channel moves an item as our player's hand does (`loot put`)
 
-		// Everything below, between the tick (which runs on the task pool's job threads, not the main thread) and SKSE's
-		// callbacks on the main thread (a load, the co-save, a new game). Taken by every entry point of LootSync, never
+		// Everything below, for the tick and SKSE's callbacks (a load, the co-save, a new game), all on the main thread
+		// (GameThread.h). Taken by every entry point of LootSync, never
 		// while sending (a send may end the session, which calls Clear). The event sinks never take it (the sink queues
 		// under queueLock; the menu's sink writes atomics only), so a game write made under it never waits on itself.
 		std::mutex stateLock;

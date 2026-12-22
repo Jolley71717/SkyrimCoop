@@ -12,7 +12,7 @@ The same rules as the sister project, which learned each one the hard way.
 - **Both directions.** Everything is tested with the host doing it and the friend seeing it, and then the other way round. A thing that works one way is half done.
 - **Real input.** A test moves a player by sending keys to the game, never by setting a position. Placing a character with the console to reach a scene is fine if the report says so.
 - **Function, not looks.** "The other player's character is there" is not the test; "it stands where the other log says its player stands, within a stated distance, for the whole run" is.
-- **Over time.** A thing that works for a minute is tested for an hour before it is called done: the long test (the soak) of a release candidate is part of the gate ([RELEASING.md](RELEASING.md)).
+- **Over time.** A thing that works once is done over and over before it is called done: the soak of a release candidate, 30 minutes of joins, loads, fights and trips with everything left behind counted ([RELEASING.md](RELEASING.md)).
 - **Nothing echoes.** What one game sends must not come back to it as news and be sent again. Every shared system gets a check for that.
 - **Say what was not tested.** A report names what was run and what was not. "Not tested in a game" is an honest answer and today it applies to almost everything.
 
