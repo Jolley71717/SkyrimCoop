@@ -86,9 +86,10 @@ namespace SitRules
 		return a_state != SitState::kNormal && !a_onMount && !a_gettingOnOrOffMount;
 	}
 
-	// The furniture record's flags the kind is read from (RE::TESFurniture::ActiveMarker).
+	// The furniture record's flags the kind is read from (RE::TESFurniture::ActiveMarker, but for the lean one: the engine
+	// sets bit 28 for a marker whose animation is a lean, +26E790, and bit 29, CommonLib's kCanLean, for a keyword).
 	inline constexpr std::uint32_t kIsPerch = 1u << 26;
-	inline constexpr std::uint32_t kCanLean = 1u << 29;
+	inline constexpr std::uint32_t kCanLean = 1u << 28;
 	inline constexpr std::uint32_t kCanSit = 1u << 30;
 	inline constexpr std::uint32_t kCanSleep = 1u << 31;
 

@@ -11,10 +11,10 @@ title the stand-in of a friend sits in a chair, gets up, and leaves while seated
 step chair
 need game
 set CHAIR 'sit find sit 1500' 'furniture id=([0-9A-F]{8})' -- a seat no one uses
-set BASE 'sit find sit 1500' 'base=([0-9A-F]{8})' -- its base record
-set CX 'sit find sit 1500' ' x=(-?[0-9]+)' -- where it stands
-set CY 'sit find sit 1500' ' y=(-?[0-9]+)'
-set CZ 'sit find sit 1500' ' z=(-?[0-9]+)'
+set BASE 'sit find sit 1500' 'id=$CHAIR base=([0-9A-F]{8})' -- its base record
+set CX 'ref $CHAIR' ' at=\((-?[0-9]+),' -- where it stands
+set CY 'ref $CHAIR' ' at=\(-?[0-9]+,(-?[0-9]+),'
+set CZ 'ref $CHAIR' ' at=\(-?[0-9]+,-?[0-9]+,(-?[0-9]+)\)'
 dev 'sit marks $CHAIR'
 expect reply 'taken=0 ' -- free (engine state)
 set QUICKS 'sit' 'sits sent=.* quicks=([0-9]+)' -- actors taken out at once so far

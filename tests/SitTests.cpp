@@ -357,6 +357,8 @@ TEST("sit kinds: a bed, a perch, a crafting station, a seat, a railing, a work s
 	CHECK(KindOf(State::kIsSitting, kCanSit, 3) == Kind::kWork);  // a sitting crafting station (an alchemy lab, a tanning rack)
 	CHECK(KindOf(State::kIsSitting, 0, 1) == Kind::kWork);
 	CHECK(KindOf(State::kIsSitting, kCanLean, 0) == Kind::kLean);
+	CHECK(KindOf(State::kIsSitting, 0x10000001, 0) == Kind::kLean);  // the game's own wall and railing (their records' MNAM)
+	CHECK(KindOf(State::kIsSitting, 0x40000001, 0) == Kind::kSit);   // and a counter's: sat at, as the game has it
 	CHECK(KindOf(State::kIsSitting, 0, 0) == Kind::kWork);  // a chopping block, an ore vein
 	for (std::uint8_t kind = 0; kind < Protocol::SIT_KIND_COUNT; ++kind) {
 		CHECK(KindName(static_cast<Kind>(kind)) != "?");
