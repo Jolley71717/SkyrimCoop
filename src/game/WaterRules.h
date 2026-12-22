@@ -71,6 +71,23 @@ namespace WaterRules
 	inline constexpr std::int32_t STATE_SWIM = 5;
 	inline constexpr std::uint32_t FLAG_SUPPORT = 0x100;  // bhkCharacterController flags (+0x218): on something to stand on
 
+	// Near SWIM_IN its owner's word decides, not the water here. Its owner's game has judged the same line with the same
+	// numbers, and a copy's depth is not quite its owner's, so judged again here it said the other at the water's edge, and
+	// back (seen in a game: up to 7 starts and stops at one crossing). The two margins, in units so that a short body and a
+	// tall one have the same, each on either side of the line:
+	//   SWIM_NEAR    how far a walking copy's height is off its owner's while it keeps up: its path's velocity is read
+	//                over 50 ms (StateBuffer::PATH_SPAN), so as its owner starts, stops or turns at a run (370 u/s) it is
+	//                half of that off, 9.3, and on a 45 degree bank as much in height
+	//   SWIM_RIPPLE  how far one frame may take it from there and the next one back: 7.6 the most recorded. What it last
+	//                was holds that much further, so a frame alone changes nothing
+	// Past both, the water decides as it does for the engine (a copy off its owner's path, an owner whose size differs).
+	// Not in them: its owner's word is up to a state (50 ms) ahead of where it is drawn. That only makes a change late, by
+	// the time its body takes to get there, and never makes it twice.
+	inline constexpr float SWIM_NEAR = 10.0f;
+	inline constexpr float SWIM_RIPPLE = 10.0f;
+	inline constexpr float SWIM_HEIGHT = 128.0f;     // a body whose height can't be read
+	inline constexpr float SWIM_MARGIN_MAX = 0.25f;  // both, as a share of a small body: all of it under is always a swim
+
 	enum class SwimAsk : std::uint8_t
 	{
 		kNothing,
@@ -88,15 +105,21 @@ namespace WaterRules
 	// One update's swim for an actor placed where its owner has it, as Actor::Update's water step would decide it:
 	// a_submerged its GetSubmergedLevel here (not a number: none, nothing done); a_swimming its actor state's swimming
 	// bit (the engine's, as SetSwimming last left it); a_current its controller's state; a_support its controller's
-	// support flag. One more way out than the engine's: its owner's state says it no longer swims (a_ownerSwims false;
-	// a placed actor's controller may never find support or the air on its own), still only below SWIM_IN, so the
-	// water decides and the two can't take turns.
-	[[nodiscard]] inline SwimStep SwimFor(float a_submerged, bool a_swimming, std::int32_t a_current, bool a_support, bool a_ownerSwims)
+	// support flag; a_ownerSwims its owner's word, which moves the line to its far side (SWIM_NEAR); a_height its body's,
+	// units. One more way out than the engine's: its owner no longer swims (a placed actor's controller may never find
+	// support or the air on its own), still only under its line.
+	[[nodiscard]] inline SwimStep SwimFor(float a_submerged, bool a_swimming, std::int32_t a_current, bool a_support, bool a_ownerSwims, float a_height)
 	{
 		if (!std::isfinite(a_submerged)) {
 			return {};
 		}
-		if (a_submerged >= SWIM_IN) {
+		const float height = std::isfinite(a_height) && a_height > 1.0f ? a_height : SWIM_HEIGHT;
+		const float share = (std::min)(1.0f / height, SWIM_MARGIN_MAX / (SWIM_NEAR + SWIM_RIPPLE));
+		const float line = SWIM_IN + (a_ownerSwims ? -SWIM_NEAR : SWIM_NEAR) * share;
+		// The ripple's side: a swimmer its owner calls one is let sink no further than it, a walker rise no further.
+		const float start = a_ownerSwims ? line : line + SWIM_RIPPLE * share;
+		const float stop = a_ownerSwims ? line - SWIM_RIPPLE * share : line;
+		if (a_submerged >= (a_swimming ? stop : start)) {
 			if (!a_swimming) {
 				return { SwimAsk::kStart, STATE_SWIM, true };
 			}
