@@ -31,7 +31,7 @@
 //
 // A quest is judged by what its record says, never by a name list alone, so a mod's quest is shared as the base game's
 // are and the load order does not matter: its type (the journal's tab: the main quest, the guilds, the Daedric quests,
-// side quests, the Civil War, Dawnguard and Dragonborn are shared), what it does when it has no tab (most of those are the
+// side quests, the Civil War, Dawnguard and Dragonborn are shared), what it does when it is in the misc tab or has none (most of those are the
 // game's machinery, but whole stories are filed so too, the base game's own Heart of Dibella and nearly every Creation's:
 // one with an objective, that tells the player something, is a story), and whether the Story Manager starts it for an event
 // again and again, or it can run again and its objectives name who and where it picked this time (a radiant job: shared while it runs as the host's run, with the host's targets, QuestRunRules.h; a friend's own job
@@ -66,7 +66,7 @@ namespace QuestRules
 		kShared,   // its stages, objectives and end are the session's
 		kOwn,      // a quest each player plays for themselves (OWN_QUESTS)
 		kRadiant,  // a job, started for an event or by a script again and again: a run of the host's is shared (QuestRunRules.h)
-		kMisc,     // the misc tab ("more quests": shared later, once a scan shows which play the same everywhere)
+		kMisc,     // the misc tab, and nothing a session can share by what it does (WhyMisc)
 		kUntyped,  // no journal tab, and no story by what it does (WhyNotShared): the game's machinery, mostly
 		kNoName,   // no editor ID: nothing to name it by when it is made here (QuestSync makes stages by the console)
 	};
@@ -106,6 +106,33 @@ namespace QuestRules
 		OwnQuest{ "VC01", "the cure for vampirism is a character's own: shared, one player's cure would cure every vampire" },
 		OwnQuest{ "DialogueTutorial", "the game's first steps are shown to each new player" },
 		OwnQuest{ "C00VilkasTrainingQuest", "Vilkas tries out the one who fights him" },
+		OwnQuest{ "JailQuest", "a jail sentence is the prisoner's own" },
+		OwnQuest{ "DialogueCidhnaMine", "a term in Cidhna Mine is the prisoner's own" },
+		OwnQuest{ "FreeformCidhnaMineA", "a term in Cidhna Mine is the prisoner's own" },
+		OwnQuest{ "DialogueFollower", "who follows a player is that player's own" },
+		OwnQuest{ "HousePurchase", "a house is bought and furnished by its owner" },
+		OwnQuest{ "BYOHHouseBuilding", "a homestead is built by its owner" },
+		OwnQuest{ "BYOHHouseFalkreath", "a homestead is built by its owner" },
+		OwnQuest{ "BYOHHouseHjaalmarch", "a homestead is built by its owner" },
+		OwnQuest{ "BYOHHousePale", "a homestead is built by its owner" },
+		OwnQuest{ "BYOHHouseBanditAttack2", "an attack on a homestead is its owner's" },
+		OwnQuest{ "BYOHRelationshipAdoptable", "adoption is a character's own" },
+		OwnQuest{ "RelationshipMarriageFIN", "marriage is a character's own" },
+		OwnQuest{ "DLC1Surgery", "a new face is a character's own" },
+		OwnQuest{ "DLC1VampireTutorial", "a lesson for the one who became a vampire lord" },
+		OwnQuest{ "TutorialAlchemy", "a lesson for the one who asked for it" },
+		OwnQuest{ "TutorialBlacksmithing", "a lesson for the one who asked for it" },
+		OwnQuest{ "TutorialEnchanting", "a lesson for the one who asked for it" },
+		OwnQuest{ "WIAddItem07", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIAssault02", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WICastMagic03", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIChangeLocation03", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIChangeLocation04", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIGamesHideAndSeek", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIGamesTag", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "WIKill04", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "DLC2WE06", "a chance encounter is of the one who meets it" },
+		OwnQuest{ "DLC2WE09", "a chance encounter is of the one who meets it" },
 	};
 
 	[[nodiscard]] inline bool SameName(std::string_view a_a, std::string_view a_b)
@@ -163,12 +190,29 @@ namespace QuestRules
 		return {};
 	}
 
+	// Why a quest of the misc tab is not shared; empty: it is. Its objective is all most of them ever say, so that is enough
+	// here; what is left out is what keeps track of something for one player, and the chance encounters: started by an event
+	// again and again, with nothing told of them.
+	[[nodiscard]] constexpr std::string_view WhyMisc(const Facts& a_facts)
+	{
+		if (!a_facts.objective) {
+			return "it is in the misc tab with no objective";
+		}
+		if (!RunsOnce(a_facts.flags) && !RunsAgain(a_facts.flags)) {
+			return "it runs from the start of the game and sets its stages again, as one that keeps track of something does";
+		}
+		if (a_facts.event >= 0 && (a_facts.flags & FLAG_RUN_ONCE) == 0 && !a_facts.told) {
+			return "an event starts it again and again and it tells the player nothing, as a chance encounter does";
+		}
+		return {};
+	}
+
 	[[nodiscard]] inline Class Classify(const Facts& a_facts)
 	{
 		if (a_facts.type > 11) {
 			return Class::kUntyped;
 		}
-		if (a_facts.type == 6) {
+		if (a_facts.type == 6 && !WhyMisc(a_facts).empty()) {
 			return OwnQuestOf(a_facts.editorId) ? Class::kOwn : Class::kMisc;
 		}
 		if (a_facts.type == 0 && !WhyUntyped(a_facts).empty()) {
@@ -187,7 +231,7 @@ namespace QuestRules
 		if (a_facts.event >= 0 && (a_facts.flags & FLAG_RUN_ONCE) == 0) {
 			return Class::kRadiant;
 		}
-		if (a_facts.type == 0 && a_facts.named && RunsAgain(a_facts.flags)) {
+		if ((a_facts.type == 0 || a_facts.type == 6) && a_facts.named && RunsAgain(a_facts.flags)) {
 			return Class::kRadiant;
 		}
 		return Class::kShared;
@@ -200,7 +244,7 @@ namespace QuestRules
 		case Class::kOwn:
 			return OwnQuestOf(a_facts.editorId)->why;
 		case Class::kMisc:
-			return "it is in the misc tab";
+			return WhyMisc(a_facts);
 		case Class::kUntyped:
 			return a_facts.type == 0 ? WhyUntyped(a_facts) : "its journal tab is none the game has";
 		case Class::kNoName:

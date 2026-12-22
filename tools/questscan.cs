@@ -738,7 +738,8 @@ public static class Game
     public static bool Told(SkyrimFiles.Quest a_q) { return a_q.Journal || a_q.PlayerLine; }
     public static bool Typed(SkyrimFiles.Quest a_q)
     {
-        if (a_q.Edid.Length == 0 || a_q.Type == 6 || a_q.Type > 11) return false;
+        if (a_q.Edid.Length == 0 || a_q.Type > 11) return false;
+        if (a_q.Type == 6) return a_q.Objectives > 0 && (Once(a_q) || Again(a_q)) && !(a_q.Event.Length > 0 && (a_q.Flags & 0x0100) == 0 && !Told(a_q));
         return a_q.Type >= 1 || (a_q.Objectives > 0 && Told(a_q) && (Once(a_q) || Again(a_q)));
     }
     public static bool Radiant(SkyrimFiles.Quest a_q) { return a_q.Event.Length > 0 ? (a_q.Flags & 0x0100) == 0 : (a_q.Type == 0 || a_q.Type == 6) && Again(a_q) && NamesTargets(a_q); }
@@ -1279,7 +1280,7 @@ public static class MoveScan
     // Quick starts: stages that jump ahead for testing (no player sets them) and look like a next quest's start.
     static readonly string[] QUICK_STARTS = { "DA08 1" };
     // The quests that are each game's own whatever their record says (the audit's own list).
-    static readonly string[] OWN_QUESTS = { "MQ101", "MQ101DragonAttack", "RelationshipMarriage", "BYOHRelationshipAdoption", "VC01", "DialogueTutorial", "C00VilkasTrainingQuest" };
+    static readonly string[] OWN_QUESTS = { "MQ101", "MQ101DragonAttack", "RelationshipMarriage", "BYOHRelationshipAdoption", "VC01", "DialogueTutorial", "C00VilkasTrainingQuest", "JailQuest", "DialogueCidhnaMine", "FreeformCidhnaMineA", "DialogueFollower", "HousePurchase", "BYOHHouseBuilding", "BYOHHouseFalkreath", "BYOHHouseHjaalmarch", "BYOHHousePale", "BYOHHouseBanditAttack2", "BYOHRelationshipAdoptable", "RelationshipMarriageFIN", "DLC1Surgery", "DLC1VampireTutorial", "TutorialAlchemy", "TutorialBlacksmithing", "TutorialEnchanting", "WIAddItem07", "WIAssault02", "WICastMagic03", "WIChangeLocation03", "WIChangeLocation04", "WIGamesHideAndSeek", "WIGamesTag", "WIKill04", "DLC2WE06", "DLC2WE09" };
 
     // Why a debt of a row's stage is not one a game that drops the stage has to pay, or null: it is (STAGE_OWED). a_all: all
     // of that stage's debts. A quest's: one a session shares, not running from the game's start, set at a stage that does
@@ -1870,7 +1871,7 @@ public static class MoveScan
             near.TryGetValue(q.Edid, out a.Near);
             own.TryGetValue(q.Edid, out a.Own);
             if (OWN_QUESTS.Any(o => string.Equals(o, q.Edid, StringComparison.OrdinalIgnoreCase))) { a.Verdict = "kNotShared"; a.Why = "kOwnList"; }
-            else if (q.Type >= 1 && q.Type <= 11 && q.Type != 6 && q.Edid.Length == 0) { a.Verdict = "kNotShared"; a.Why = "kNoName"; }
+            else if (q.Type >= 1 && q.Type <= 11 && q.Edid.Length == 0) { a.Verdict = "kNotShared"; a.Why = "kNoName"; }
             else if (!Game.Typed(q)) { a.Verdict = "kNotShared"; a.Why = q.Type == 6 ? "kMisc" : "kUntyped"; }
             else if (Game.Radiant(q)) { a.Verdict = "kLimited"; a.Why = "kHostRun"; }
             else if (a.Near > 0) { a.Verdict = "kLimited"; a.Why = "kNearStages"; }
@@ -1912,7 +1913,9 @@ public static class MoveScan
             }
             case "kHostRun": return "a radiant job: shared while it runs as the host's, with the host's targets" + (a_a.Near > 0 ? "; " + a_a.Near + " near-only " + (a_a.Near == 1 ? "stage" : "stages") : "");
             case "kOwnList": return "each player plays it for themselves";
-            case "kMisc": return "the misc tab: each player's own in this version";
+            case "kMisc": return a_a.Quest.Objectives == 0 ? "the misc tab, and no objective"
+                : !Game.Once(a_a.Quest) && !Game.Again(a_a.Quest) ? "it runs from the start of the game and sets its stages again, as one that keeps track of something does"
+                : "an event starts it again and again and it tells the player nothing, as a chance encounter does";
             case "kUntyped": return !Game.Told(a_a.Quest) ? "it has an objective, but no journal entry and no line for the player" : "it runs from the start of the game and sets its stages again, as one that keeps track of something does";
             case "kNoName": return "no editor ID";
         }

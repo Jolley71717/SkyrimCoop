@@ -351,7 +351,7 @@ TEST("quest book: everything kept comes back quest by quest in the order first r
 
 // ---- which quests are shared --------------------------------------------------------------------------------------
 
-TEST("quest rules: a quest is shared by its record's type; misc, and machinery with no tab, are each game's own")
+TEST("quest rules: a quest is shared by its record's type; machinery, in the misc tab or with no tab, is each game's own")
 {
 	using QuestRules::Class;
 	using QuestRules::Classify;
@@ -374,31 +374,7 @@ TEST("quest rules: the Story Manager's repeating jobs are radiant; one it starts
 	CHECK(Classify({ .type = 5, .event = 3, .flags = 0, .editorId = "CR01" }) == Class::kRadiant);  // a script event, again and again
 	CHECK(Classify({ .type = 8, .event = 2, .flags = QuestRules::FLAG_RUN_ONCE, .editorId = "Side01" }) == Class::kShared);
 	CHECK(Classify({ .type = 8, .event = -1, .flags = 0, .editorId = "Side02" }) == Class::kShared);
-	CHECK(Classify({ .type = 6, .event = 3, .flags = 0, .editorId = "Favor01" }) == Class::kMisc);  // the tab first
-}
-
-TEST("quest rules: a quest's flags are its record's, not whether it runs now: its class is the same before, while and after")
-{
-	using namespace QuestRules;
-	constexpr std::uint16_t RUNS_NOW = 1 << 0;      // in the game, bit 0 (QuestFlag::kEnabled)
-	constexpr std::uint16_t STARTS = 1 << 4;        // and what the record's bit 0 says is bit 4
-	CHECK(RecordFlags(RUNS_NOW) == 0);
-	CHECK(RecordFlags(STARTS) == FLAG_STARTS_WITH_GAME);
-	CHECK(RecordFlags(STARTS | RUNS_NOW | FLAG_REPEATS_STAGES) == (FLAG_STARTS_WITH_GAME | FLAG_REPEATS_STAGES));
-	CHECK(RecordFlags(FLAG_RUN_ONCE | RUNS_NOW) == FLAG_RUN_ONCE);
-
-	const auto classOf = [](std::uint16_t a_live, bool a_named) {
-		return Classify({ .type = 0, .event = -1, .flags = RecordFlags(a_live), .editorId = "aModsQuest", .objective = true, .told = true, .named = a_named });
-	};
-	// one that keeps track of something: from the start of the game, its stages set again
-	CHECK(classOf(STARTS | FLAG_REPEATS_STAGES, false) == Class::kUntyped);
-	CHECK(classOf(STARTS | FLAG_REPEATS_STAGES | RUNS_NOW, false) == Class::kUntyped);
-	// a story that repeats its stages, run by a script
-	CHECK(classOf(FLAG_REPEATS_STAGES, false) == Class::kShared);
-	CHECK(classOf(FLAG_REPEATS_STAGES | RUNS_NOW, false) == Class::kShared);
-	// a job a script starts anew
-	CHECK(classOf(0, true) == Class::kRadiant);
-	CHECK(classOf(RUNS_NOW, true) == Class::kRadiant);
+	CHECK(Classify({ .type = 6, .event = 3, .flags = 0, .editorId = "Favor01" }) == Class::kMisc);  // no objective
 }
 
 TEST("quest rules: a story with no journal tab is shared by what it does, as the base game's and the Creations' are")
@@ -428,6 +404,55 @@ TEST("quest rules: a story with no journal tab is shared by what it does, as the
 	auto nameless = untyped(-1, 0x0100, true, true);
 	nameless.editorId.clear();
 	CHECK(Classify(nameless) == Class::kNoName);
+}
+
+TEST("quest rules: a quest's flags are its record's, not whether it runs now: its class is the same before, while and after")
+{
+	using namespace QuestRules;
+	constexpr std::uint16_t RUNS_NOW = 1 << 0;      // in the game, bit 0 (QuestFlag::kEnabled)
+	constexpr std::uint16_t STARTS = 1 << 4;        // and what the record's bit 0 says is bit 4
+	CHECK(RecordFlags(RUNS_NOW) == 0);
+	CHECK(RecordFlags(STARTS) == FLAG_STARTS_WITH_GAME);
+	CHECK(RecordFlags(STARTS | RUNS_NOW | FLAG_REPEATS_STAGES) == (FLAG_STARTS_WITH_GAME | FLAG_REPEATS_STAGES));
+	CHECK(RecordFlags(FLAG_RUN_ONCE | RUNS_NOW) == FLAG_RUN_ONCE);
+
+	const auto classOf = [](std::uint16_t a_live, bool a_named) {
+		return Classify({ .type = 0, .event = -1, .flags = RecordFlags(a_live), .editorId = "aModsQuest", .objective = true, .told = true, .named = a_named });
+	};
+	// one that keeps track of something: from the start of the game, its stages set again
+	CHECK(classOf(STARTS | FLAG_REPEATS_STAGES, false) == Class::kUntyped);
+	CHECK(classOf(STARTS | FLAG_REPEATS_STAGES | RUNS_NOW, false) == Class::kUntyped);
+	// a story that repeats its stages, run by a script
+	CHECK(classOf(FLAG_REPEATS_STAGES, false) == Class::kShared);
+	CHECK(classOf(FLAG_REPEATS_STAGES | RUNS_NOW, false) == Class::kShared);
+	// a job a script starts anew
+	CHECK(classOf(0, true) == Class::kRadiant);
+	CHECK(classOf(RUNS_NOW, true) == Class::kRadiant);
+}
+
+TEST("quest rules: a misc quest is shared by what it does; trackers and chance encounters are not")
+{
+	using QuestRules::Class;
+	using QuestRules::Classify;
+	const auto misc = [](std::int32_t a_event, std::uint16_t a_flags, bool a_told) {
+		return QuestRules::Facts{ .type = 6, .event = a_event, .flags = a_flags, .editorId = "SomeErrand", .objective = true, .told = a_told };
+	};
+	CHECK(Classify(misc(-1, 0x0100, false)) == Class::kShared);  // an errand, once
+	CHECK(Classify(misc(-1, 0x0000, false)) == Class::kShared);  // most of them are not marked to run once
+	CHECK(Classify(misc(3, 0x0100, false)) == Class::kShared);   // started once for an event
+	CHECK(Classify(misc(3, 0x0000, true)) == Class::kRadiant);   // a favour of the Story Manager's: the host's run
+	CHECK(Classify(misc(3, 0x0000, false)) == Class::kMisc);     // a chance encounter
+	CHECK(Classify(misc(-1, 0x0019, true)) == Class::kMisc);     // a tracker: who follows the player
+	auto errand = misc(-1, 0x0000, false);
+	errand.named = true;
+	CHECK(Classify(errand) == Class::kRadiant);  // it picks someone each time
+	errand.objective = false;
+	CHECK(Classify(errand) == Class::kMisc);
+	for (const auto name : { "DialogueFollower", "HousePurchase", "JailQuest", "byohhousebuilding" }) {
+		auto own = misc(-1, 0x0100, true);
+		own.editorId = name;
+		CHECK(Classify(own) == Class::kOwn);
+	}
 }
 
 TEST("quest rules: a quest that is not shared has a reason for the log, and one that is has none")

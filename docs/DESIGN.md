@@ -517,9 +517,9 @@ The aim is that every quest is shared: a stage done is done for everyone, whoeve
 | Class | How it is told | Shared? |
 | --- | --- | --- |
 | Shared | a journal tab (main quest, College, Thieves Guild, Dark Brotherhood, Companions, Daedric, side, Civil War, Dawnguard, Dragonborn), or none and a story by what it does (below), an editor ID, and not a radiant job | yes: stages, objectives, end |
-| Own | a quest each player plays for themselves: the Helgen opening (`MQ101` and the dragon's attack in it), marriage, adoption, the cure for vampirism (`VC01`), the tutorial, Vilkas' trial (`QuestRules::OWN_QUESTS`) | no |
+| Own | a quest each player plays for themselves: the Helgen opening (`MQ101` and the dragon's attack in it), marriage, adoption, the cure for vampirism (`VC01`), the tutorial, Vilkas' trial, houses and homesteads, followers, jail, lessons, and the few chance encounters the rule does not tell (`QuestRules::OWN_QUESTS`) | no |
 | Radiant | started by the Story Manager for an event, and not "run once": each game would pick its own job (its targets come from the event). With no journal tab also: it can run again, and at least half of its objectives name one of its aliases ("for `<Alias=Innkeeper>` in `<Alias=Town>`"), as the Fishing Creation's three jobs do | while the host's game runs it: the host's run, with the host's targets ("Runs and aliases"); a job a friend starts on its own is that friend's |
-| Misc | the misc tab (favours, small errands) | no, in this version: a scan of which play the same everywhere comes first |
+| Misc | the misc tab, with no objective, or keeping track of something for one player, or a chance encounter (`QuestRules::WhyMisc`) | no; any other errand or favour of that tab is shared by the rules above |
 | Untyped | no journal tab, and no story by what it does: mostly the game's machinery (dialogue, followers, trackers, encounters) | no |
 | No name | no editor ID: nothing to name it by when it is made here | no |
 
@@ -596,7 +596,7 @@ The quest goes on all the same: what is not taken is not missed by it. Not cover
 - A conversation is the talker's: the others near see and hear it ("Conversations") and see the stage it set. Scenes play in each game for itself.
 - Quest items are the world's they are in: one the quest holds in an alias comes as a reference, not as a reward, so whoever holds it hands it in (the quest's stages then follow for everyone). A reward given here is not given back if a friend loads a save from before it: it was a conversation of the session, not of that save.
 - A reward that is not an item (a spell, a perk, a shout or a skill a line teaches) is each player's own. So is an item an NPC hands over from its own inventory: it comes from that NPC, in each world, not from nothing.
-- Misc quests are each game's own, and so is a radiant job a friend's game starts on its own (only the host's jobs are the session's).
+- A radiant job a friend's game starts on its own is that friend's (only the host's jobs are the session's).
 - An actor a quest creates for its alias is each game's own until NPCs are paired, and so is a quest's location alias in a game that cannot find where the engine keeps it (`locSlot=none` or `locMap` not verified). Such a location is not read there, so it is neither the same as the host's nor apart from it (`unread=` in `quests run`): it never restarts a radiant job, is never said apart, and the run's references are judged on their own (`refSame=`).
 - A choice a quest keeps in a script variable rather than a stage (which side a player took in a dialogue) is not shared. `tools/questscan.ps1 -Choices` lists them: in the base game dialogue and scene fragments (which run only in the game whose player talks or watches) write 359 properties of 85 shared quests' scripts, and the quests' own scripts read 24 of them again (where to meet Esbern in `MQ203`, who pays in `MS05`, Maven in `MS03`); the rest are read by the dialogue's conditions, if at all.
 - A quest a friend took further in its own save than the host has (apart) stays the friend's own until the host reaches that stage; the friend cannot hand it to the host.

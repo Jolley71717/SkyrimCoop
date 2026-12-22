@@ -170,7 +170,7 @@ The rule from the Fallout 4 mod carries: every NPC is run by exactly one game, e
 
 *How:* as above, by forced aliases. Radiant quests that repeat are the hard case: a second run of the same quest must not be read as the first. v0.1 keeps radiants each player's own; v0.2 shares them.
 
-**Misc quests and favors.** "Bring this to", "find my", the Jarls' favors and the hundreds of little errands. Shared with the host's "more quests" switch when the scan shows they play the same in every game; otherwise each player's own.
+**Misc quests and favors.** "Bring this to", "find my", the Jarls' favors and the hundreds of little errands. Shared by what each one does, the base game's and mods' alike: one with an objective that is no tracker, chance encounter or job each game picks for itself. The rest stay each player's own, with the reason in the log.
 
 *How:* the sister mod's safe-quest scan, rewritten for Skyrim's quests and scripts: a quest qualifies when it runs once, its aliases are fixed, and none of its stages teleports the player, changes a faction, takes the player's gear or starts a quest each game runs its own way.
 
@@ -427,7 +427,7 @@ The chart does not say what SkyrimCoop has: that is in [ROADMAP.md](ROADMAP.md).
 | Quest-made enemies paired | shipped | v0.2 | L | Collections one by one is new. |
 | Story Manager starts | partial | v0.2 | L | The sister mod shares encounters and radiants this way. |
 | Radiant quests (bounties, guild jobs, contracts) | partial | v0.2 | XL | Each player's own in v0.1. |
-| Misc quests and favors ("more quests") | partial | v0.2 | L | Needs the scan of Skyrim's quests. |
+| Misc quests and favors ("more quests") | partial | v0.2 | L | Judged by what each does; not yet seen in a game. |
 | The Civil War | no | later | XL | Many scripts, many soldiers, an exclusive choice. |
 | Dragon attacks and dragon souls | no | v0.1 | M | Souls follow from shared deaths. |
 | Word walls (each player's own) | no | v0.1 | S | Nothing to send. |
