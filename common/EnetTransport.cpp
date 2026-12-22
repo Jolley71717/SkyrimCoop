@@ -103,7 +103,7 @@ void EnetServerTransport::Disconnect(PeerId a_peer)
 void EnetServerTransport::Close()
 {
 	for (const auto& [id, peer] : peers) {
-		enet_peer_disconnect_now(peer, 0);
+		enet_peer_disconnect_now(peer, Net::GOODBYE);
 	}
 	peers.clear();
 	ids.clear();

@@ -246,6 +246,11 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(end.actions[0].verb == V::kEndQuest);
 	CHECK(end.actions[0].ref == 0x4E50D);
 	CHECK(BotScript::Parse("0 endquest\n").error == "line 1: wants endquest HEX");
+	const auto died = BotScript::Parse("0 claim 1A66B\n2 died 1A66B\n");
+	REQUIRE(died.error.empty());
+	REQUIRE(died.actions.size() == 2);
+	CHECK(died.actions[1].verb == V::kDied);
+	CHECK(died.actions[1].ref == 0x1A66B);
 
 	const auto stage = BotScript::Parse("5 queststage 36193 70\n");
 	REQUIRE(stage.error.empty());
@@ -283,6 +288,7 @@ TEST("bot script: a wrong line refuses the whole script, saying where and what i
 	CHECK(BotScript::Parse("0 sneak maybe\n").error == "line 1: wants sneak on|off");
 	CHECK(BotScript::Parse("0 talk 0\n").error == "line 1: wants talk HEX");  // no form is 0
 	CHECK(BotScript::Parse("0 hit 1A66B 5 kick\n").error == "line 1: wants hit HEX POINTS [power|sneak|bash|spell ...]");
+	CHECK(BotScript::Parse("0 died\n").error == "line 1: wants died HEX");
 	CHECK(BotScript::Parse("0 claim 1A66B mine\n").error == "line 1: wants claim HEX [have|fight|follower]");
 	CHECK(BotScript::Parse("0 hitplayer 0 1A66B 12FCC 30\n").error == "line 1: wants hitplayer ID HEX ITEM MAGNITUDE [INDEX]");
 	CHECK(BotScript::Parse("0 leave now\n").error == "line 1: wants leave");

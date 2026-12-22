@@ -2,7 +2,7 @@
 
 This page describes how a release is made, with the tools in the repository. They come from the sister project, [F4Multiplayer](https://github.com/Jolley71717/F4Multiplayer), where every release is made this way.
 
-The rule the whole page serves: **what was tested is what ships.** A version is first a release candidate; exactly that candidate's files are played for a long session by two scripted games; if it holds, the release is made from those same files without building anything again.
+The rule the whole page serves: **what was tested is what ships.** A version is first a release candidate; exactly that candidate's files are played for 30 minutes by one game with scripted friends; if it holds, the release is made from those same files without building anything again.
 
 ## Before the rig exists
 

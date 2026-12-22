@@ -1541,6 +1541,52 @@ namespace QuestRules
 		std::chrono::steady_clock::time_point lastIn{};
 	};
 
+	// How many polls (one a second) look at a quest that is off for its end: more than APART_WAIT, which can hold its report.
+	// Polls, not time: none is made in a loading screen, which often comes right after a quest's end.
+	inline constexpr int ENDED_POLLS = 10;
+
+	// The quests that went off between two polls. The poll reads quests that run, so one that ends and stops within a
+	// stage was never read with its end, and the session kept its stage alone.
+	class WentOff
+	{
+	public:
+		// A stage of it was set here, or it stopped: it may have started and gone off since the last poll.
+		void Touched(std::uint32_t a_questId) { left[a_questId] = ENDED_POLLS; }
+
+		// A poll that found these running: the quests to read for their end though they do not run (by id).
+		std::vector<std::uint32_t> Poll(std::vector<std::uint32_t> a_running)
+		{
+			std::ranges::sort(a_running);
+			for (const auto id : ran) {
+				if (!std::ranges::binary_search(a_running, id)) {
+					left[id] = ENDED_POLLS;
+				}
+			}
+			ran = std::move(a_running);
+			std::vector<std::uint32_t> out;
+			for (auto& [id, polls] : left) {
+				--polls;
+				if (!std::ranges::binary_search(ran, id)) {
+					out.push_back(id);
+				}
+			}
+			std::erase_if(left, [](const auto& a_one) { return a_one.second <= 0; });
+			std::ranges::sort(out);
+			return out;
+		}
+
+		// A new base (a welcome, the host's reset, a load): what ended before it is no news.
+		void Clear()
+		{
+			ran.clear();
+			left.clear();
+		}
+
+	private:
+		std::vector<std::uint32_t>             ran;  // running at the last poll, sorted
+		std::unordered_map<std::uint32_t, int> left;  // polls each is still looked at in
+	};
+
 	// How the session's word that a quest failed is made here.
 	enum class FailWay : std::uint8_t
 	{

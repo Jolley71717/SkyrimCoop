@@ -1,0 +1,45 @@
+# An NPC this game runs, killed here, then restrained and knocked unconscious by a script's call (the console's, which goes
+# through the same setter as Papyrus's): it stays dead, for the session too. And a raise is still a raise. Horses stand for
+# NPCs, as in reborn. A minute.
+#   tools\fastlane\fastlane.ps1 restrainedown
+# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6).
+title a dead NPC of our own that a script restrains stays dead, and one raised lives
+
+step dead
+need game
+set BASE 'ride base' 'base=([0-9A-F]{8})'
+dev console player.placeatme $BASE 1 -- made beside our player (set-up)
+wait 4
+set BODY 'npcs list' '([0-9A-F]{8}) spawner=[0-9]+ local=[0-9A-F]{8} owner=[0-9]+ role=run kind=horse' -- run here
+expect engine $BODY 3d == 1 10 -- drawn
+expect engine $BODY dead == 0 -- alive before (engine state)
+dev console $BODY.kill
+dev console $BODY.setrestrained 1 -- as it dies
+wait until game 'NPCs: $BODY .*died here' 10
+expect engine $BODY life == 2 15 -- its dying went on to its end (engine state)
+expect engine $BODY dead == 1
+dev console $BODY.setrestrained 1 -- and once it lies dead
+wait 2
+expect engine $BODY life == 2
+dev console $BODY.setunconscious 1
+wait 2
+expect engine $BODY life == 2
+dev 'npcs $BODY'
+expect reply ' dead=1 .*sessionDead=1' -- and dead for the session
+expect game has 'NPCs: $BODY stays dead: a script asked for life state 6 while it was dying' -- the first call came as it died
+expect game has 'NPCs: $BODY stays dead: a script asked for life state 6 while it was dead' -- the second once it lay dead
+expect game has 'NPCs: $BODY stays dead: a script asked for life state 3 while it was dead'
+dev npcs
+expect reply ' keptDead=([3-9]|[1-9][0-9]+) ' -- counted too
+
+step raised
+need game
+dev console $BODY.resurrect
+wait 4
+expect engine $BODY dead == 0 5 -- a raise raises it (engine state)
+dev 'npcs $BODY'
+expect reply ' dead=0 .*sessionDead=0' -- and has it alive in the session
+dev console $BODY.setrestrained 1 -- alive, the script has its way
+expect engine $BODY life == 6 5 -- restrained (engine state)
+dev console $BODY.setrestrained 0
+expect engine $BODY life == 0 5 -- and let go
