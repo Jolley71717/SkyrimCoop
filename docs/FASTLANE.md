@@ -57,11 +57,13 @@ starts anything (`tools/fastlane/proof.ps1`, also with `-Check`) and refuses it,
 - the same for one field of the samples: `expect samples last swimming == 0` wants an `expect samples some swimming == 1`
   before it, and a `never` wants the step's `expect rules`. `need clear` shows the ground and nobody on it, so it is no proof
   for a `none` on the game's log;
-- a `none` of a lane of this repository looks for words no source file says: the line it watches for was renamed.
+- a `none` of a lane of this repository looks for words no source file says: the line it watches for was renamed;
+- a `console coc` names no cell of `tools/rig/places.sh`, or a `console cow` no worldspace the runner knows. The game answers
+  "ran" to any name and leaves the player where they were. For a new place, look the cell up in the game's data and add its row.
 
 As it runs, a check whose proof failed is a FAIL ("nothing to judge"), not a PASS. So are: a field that is not there, for
 any operator; a `none` on the log of a game or a server that is gone; a dev command answered `error` (unless the next
-line is `expect reply`), which also stops the step; `expect smooth` on a stand-in that goes away, hardly moves or is read
+line is `expect reply`), which also stops the step; a coc or cow whose place our player is not at within 60 s, the same; `expect smooth` on a stand-in that goes away, hardly moves or is read
 fewer than 5 times a second; a game or a server that is down at the end. A PASS prints the line or value it judged.
 
 What it cannot see is whether the words are the right ones: show a new check failing, on the old plugin or with the
@@ -89,7 +91,8 @@ When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it st
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
-it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`. With several friends in, `describe standin` is an error: name the
+it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`. `${NAME+80}` is a number with 80 added (`${NAME-80}` less it),
+`${NAME:}` a path with `:` between its numbers, as `--do` wants them. With several friends in, `describe standin` is an error: name the
 player (`describe standin 3`). A load takes every such reference away and gives its id to something else, so the runner
 keeps which thing an id was (its `handle`) and a check on one that is another thing now is a FAIL that says so. A lane does
 not start while our player is down or dead: they would bleed out, and the game load a save, in the middle of it.
@@ -126,6 +129,16 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `health` `healthMax` `dead` `combat` `target` | as named |
 | `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
+Not covered by any lane: the marker a stand-in walks to (`pathto`). Only that developer command makes one, never a session, so
+`collect`'s `markers:` stays 0.
+
+## The game's own files
+
+With a game up, the runner first compares the length of every `.bsa` in its `Data` folder with what that archive's own index
+needs (`tools/archives.ps1`, reading only, under a second). One that a broken download cut off is refused, exit 2: "this PC's
+game files are damaged: <name>". The game opens such an archive all the same and crashes on what it reads past the end: one did,
+in the engine's face loading by Riften, with and without this mod. Get the archive again, then run the lane.
+
 ## A scene of the lane's own
 
 The game starts a random encounter (a thief, a dragon, a traveller with a quest) as the player steps into a trigger box on a
@@ -153,12 +166,12 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `slope` | anywhere outdoors: it goes to a 24 degree slope (cell Tamriel 10,-1) | a friend walking up it, facing ahead and strafing: the copy keeps up (`pathOff`) |
 | `jump` | anywhere outdoors: it goes to the same cell, then to a ledge in cell Tamriel -4,-6 | a walking friend jumping every 3 s: `charState` 0, 1, 2, 0 with `driver=engine` all the way (`expect passes`), `inJumpState=0` within 2 s of the landing; one falling 2000 units lands the same way, `health=100`; one running off a ledge falls and lands with no jump |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
-| `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `ride` | anywhere outdoors: it goes to `walk`'s place, no horse needed | `ride base` and the console make a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
 | `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
 | `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
 | `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
 | `lent` | anywhere (it jumps to `BleakFallsBarrow01`); a save you can load again | an item a friend's use lent our player leaves no copy when our player stores or drops it: not in a chest, its menu open or shut, and not in a save (it writes and loads its own, `SkyrimCoopLane`); an own item stored with it stays and is told once |
-| `opening` | outdoors, in a game that came by `coc` from the main menu; play it last and quit the game | the Helgen opening stopped part-way, never completed, holds our clock no more: `clock` says `opening=0` and the session's weather is held here again |
+| `opening` | outdoors, in a game that came by `coc` from the main menu; play it last and quit the game | the Helgen opening stopped part-way, never completed, holds our clock no more: `clock` says `opening=0`, and the hour goes from the opening's 7 to the session's 12 |
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
 | `stash` | anywhere (it jumps to Riverwood's inn); load the save again after | a script takes all our player carries and gives it back while a friend's game says the same of the same chest: every coin and dagger back, none of the friend's, neither told of the other's |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
@@ -235,9 +248,11 @@ freed at every quiet point too, and at least one must have been given. A build f
 soak. Those left in a cell the game keeps in memory (`held=`) are only said.
 
 Memory is judged twice. What the game uses (its working set) may not climb by the minute. What it has asked for (private
-bytes) climbs in the plain game too, about 150 MB for each place or save loaded, in no session and with no friend, and does not
+bytes) climbs in the plain game too (without the plugin as well), about 150 MB for each place or save loaded, in no session and with no friend, and does not
 level off (measured over 30 loads); so that one is judged by the load. Start the game anew before a full run: 30 minutes ask
-for many GB, and the run stops with under 2 GB left on the PC.
+for many GB, and the run stops with under 2 GB left on the PC or under 1 GB on the graphics card
+(exit 2, `NOT JUDGED`: this PC's limit, no fault of the mod and no pass; faults seen before it still fail the run). The summary
+says what the game and the card had at the first look and at the last.
 
 It writes to a folder in TEMP (its first line says which): `actions.log` (every command and what was seen), `samples.csv`
 (memory, handles, frame time every 5 s), the server's, the bots' and the game's logs. When it fails it prints the last
@@ -246,6 +261,10 @@ actions and the command that runs the same order again.
 With two real games (the rig), `-Residents 1` starts the server open to other PCs and waits for that many real games to
 join it and stay near; the same can run on the second PC with `-Server HOST:PORT`. That adds what bots cannot: a real
 friend's NPCs, quests and saves, and a second game's memory and crashes. It has not been run that way yet.
+For two games start it with `tools/rig/soak.sh`, which sees to the encounters in both.
+
+The soak wants the game's random encounters on, as in real play: it sets `WEEnabled` and `WIEventsEnabled` to 1 at its start and
+after each load, reads `encounters`, and ends as `NOT JUDGED` (exit 2) when either is not 1 or the build has no such command.
 
 The bot's part: `--live 1` takes script lines from its standard input as they come. The verbs added for the soak (`place`,
 `spawn`, `despawn`, `drop`, `takedrops`, `help`, `down`, `up`, `door`, `weather`, `shoot`, `swing`) work in a script file

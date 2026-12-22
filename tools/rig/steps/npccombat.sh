@@ -239,7 +239,8 @@ combat_engage() {
 	else
 		COMBAT_CONF0=""; COMBAT_AGGR0=""
 	fi
-	if [ "$(dc "$who" "console player.modav health $NPC_FIGHT_HEALTH")" != ran ] || [ "$(dc "$who" "console $id.startcombat player")" != ran ]; then
+	shield_on "$who" "$NPC_FIGHT_HEALTH" >/dev/null
+	if [ "$SHIELD_SAID" != ran ] || [ "$(dc "$who" "console $id.startcombat player")" != ran ]; then
 		rig_broken input "$label: the fight's set-up" "the $who's console refused modav or startcombat"; return 1
 	fi
 	say "$label: set-up (console): the $who's player +$NPC_FIGHT_HEALTH health; $id${COMBAT_CONF0:+ confidence $COMBAT_CONF0 -> $NPC_FIGHT_CONFIDENCE, aggression $COMBAT_AGGR0 -> $NPC_FIGHT_AGGRESSION,} set on it with startcombat (so its runner keeps it while the other player hits it)"
@@ -532,7 +533,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		}
 		fk_set() { echo "$2" > "$FK/$1"; }
 		fk_sub() { awk -v a="$(cat "$FK/$1")" -v b="$2" 'BEGIN { v = a - b; if (v < 0) v = 0; printf "%.3f\n", v }' > "$FK/$1.n"; mv -f "$FK/$1.n" "$FK/$1"; }
+		: > "$d/fk.hp"
 		dc() { case "$2" in
+			*player.modav*) echo "$1 $2" >> "$d/fk.hp"; echo ran ;;
 			'npcs list') if [ "$1" = host ]; then echo "$RUN_LIST"; else echo "$SEE_LIST"; fi ;;
 			'npcs '*) fk_line "$1" "${2#npcs }" ;;
 			npcs) if [ "$1" = host ]; then echo "hitsInApplied=$(cat "$FK/in") hitsLost=0 ownBlowsSaid=$(cat "$FK/own")"; else echo "hitsSent=$(cat "$FK/sent") hitsApplied=$(cat "$FK/applied") copyKills=$(cat "$FK/kills") hitsLost=0 givenBack=$(cat "$FK/gb") takenBack=$(cat "$FK/tb")"; fi ;;
@@ -567,10 +570,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*resurrect*) fk_set dead 0; fk_set killer 0; fk_set rhp 1.000; fk_set whp 1.000; echo ran ;;
 			*.kill) fk_set dead 1; fk_set killer 0; fk_set kills $(($(cat "$FK/kills") + 1)); echo ran ;;
 			console*) echo ran ;;
+			actions) echo "actions hooked=1 hp=5100.0/5100.0" ;;   # shield_off reads its most health
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fk$RANDOM; mkdir -p "$A_OUT"; a_init fk >/dev/null; npccombat_way host vm >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}
 	t "way: all of it works" "$(fake_fight ok)" "PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS PASS "
+	for x in ok miss refused noapply nofight taken; do t "way: the health given for the fight taken back ($x)" "$(fake_fight $x >/dev/null; shield_sum "$d/fk.hp")" "given=5000 host=0 vm=0"; done
 	t "way: a runner's own blow dealt but never said as one fails (TLA+ NpcBlow F7)" "$(fake_fight noown)" "PASS PASS PASS PASS PASS PASS PASS FAIL PASS PASS PASS PASS PASS PASS PASS PASS PASS "
 	t "way: a copy that takes the hit and sends none fails" "$(fake_fight nosend)" "PASS PASS PASS FAIL FAIL "
 	t "way: a cast that never hits is the scene's (RIG), not the mod's" "$(fake_fight miss)" "PASS PASS PASS RIG "
@@ -606,6 +611,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			*.kill) echo 1 > "$FR/hdead"; echo ran ;;
 			*resurrect*) echo 0 > "$FR/hdead"; echo 0 > "$FR/vdead"; echo ran ;;
 			console*) echo ran ;;
+			actions) echo "actions hooked=1 hp=5100.0/5100.0" ;;   # shield_off reads its most health
 			*) echo ok ;; esac; }
 		( A_OUT=$d/fr$RANDOM; mkdir -p "$A_OUT"; a_init fr >/dev/null; JOIN=dev; npccombat_rejoin >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}

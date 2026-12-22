@@ -253,7 +253,7 @@ mp_inside() {
 	local w=$1 f frames0
 	f=$(other "$w")
 	doors_run "$f: goes inside $MAPS_INSIDE (coc: console placement)" "$f" "console coc $MAPS_INSIDE" ran || return 1
-	sleep 5; wait_until 60 in_world "$f" || { rig_unhealed state "$f: inside $MAPS_INSIDE" "$(dc "$f" where | cut -c1-120)"; return 1; }
+	sleep 5; arrive "$f" "$MAPS_INSIDE" || { rig_unhealed state "$f: inside $MAPS_INSIDE" "$ARRIVE_WHY"; return 1; }
 	frames0=$(mp_frames "$(mp_part "$(dc "$w" markers)" compass)")
 	if wait_until "$MAPS_DRAW_WAIT" mp_drawn "$w" compass "${frames0:-0}" wayIn; then pass "$w: its compass draws the $f, inside, at the way in" "$(mp_spot "$(mp_part "$(dc "$w" markers)" compass)")"
 	else fail "$w: its compass draws the $f, inside, at the way in" "$(mp_part "$(dc "$w" markers)" compass | cut -c1-200)"; fi
