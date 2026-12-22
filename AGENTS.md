@@ -90,6 +90,8 @@ and ask.
   (docs/FASTLANE.md, tools/rig/README.md).
 - A test or script copied from the sister project is tested here, with its own failing case, not trusted for having
   worked there.
+- A fault found by a lane, the rig or the soak means a unit test or a model rule was missing: the fix brings the one that
+  would have caught it (docs/RELEASING.md, The gate).
 
 ### The test rig
 
