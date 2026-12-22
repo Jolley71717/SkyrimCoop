@@ -2296,8 +2296,9 @@ namespace RemotePlayers
 		// casting or power attacking while its friend goes on).
 		// Not an essential flag on the actor: the engine works that one out again from its base and its quest alias each
 		// process update and at the start of a kill (+673F30; SE +5D0E30), so one set here is gone before anything asks. Only
-		// its base's flag would hold, on a game form others share, and all it could change is a kill that takes no health (a
-		// script's, the console's) into a bleedout: either way it fell here, and another is placed (StandInRules::FallOf).
+		// its base's flag would hold, on a game form others share, and all it could change is a kill that takes no health into
+		// a bleedout: either way it fell here, and another is placed (StandInRules::FallOf). The console's kill was seen to do
+		// nothing to a stand-in.
 		void Neutralise(RE::Actor* a_actor)
 		{
 			if (const auto values = a_actor->AsActorValueOwner()) {
