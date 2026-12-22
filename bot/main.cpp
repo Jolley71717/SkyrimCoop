@@ -23,7 +23,7 @@
 //                 [--ask-weather SECONDS:WORLDHEX:WEATHERHEX[:held|once]] [--end-weather-at SECONDS]  (its own weather magic)
 //                 [--claim HEX[:have|fight|follower]] [--release HEX:SECONDS]  (runs that NPC; hands it over at SECONDS)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
-//                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
+//                 [--sit HEX:BASE[:MARKER]] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
 //                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]  [--quest-stage HEX:STAGE:SECONDS]
 //                 [--do SECONDS:VERB[:WORD...][;SECONDS:VERB...]]  (any lines of a script: a stagger, a knock, a down...)
 //
@@ -141,6 +141,8 @@ namespace
 		case V::kTake:
 		case V::kPut:
 		case V::kSit:
+		case V::kNpcSit:
+		case V::kNpcUp:
 		case V::kSay:
 		case V::kFailQuest:
 		case V::kQuestStage:
@@ -343,6 +345,7 @@ int main(int argc, char* argv[])
 	bool                             replayToldDone = false;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
+	std::map<std::uint32_t, BotScript::Point> npcsAt;  // the NPCs it runs that it says are somewhere (npcsit), and where
 	std::uint32_t                          nextSpawn = 0xFF000800;
 	std::uint32_t                          spawnSequence = 0;
 	// drop: the drops offered and not yet said to lie there, by nonce; takedrops, help
@@ -627,9 +630,23 @@ int main(int argc, char* argv[])
 		case V::kSit:
 			{
 				Protocol::Sits sits;
-				sits.sits.push_back({ .player = playerId, .rider = {}, .furniture = a_action.ref, .base = a_action.item, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z, .on = true });
+				sits.sits.push_back({ .player = playerId, .rider = {}, .furniture = a_action.ref, .base = a_action.item, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z, .marker = a_action.index, .on = true });
 				Net::Send(peer, Protocol::Encode(sits), true);
 				held.Sat();
+			}
+			break;
+		case V::kNpcSit:
+		case V::kNpcUp:
+			{
+				// Its state goes with the bot's own from now on (below): a game shows it by its runner's states only while they come.
+				Protocol::Sits sits;
+				if (a_action.verb == V::kNpcSit) {
+					npcsAt[a_action.npc] = walker.at;
+					sits.sits.push_back({ .rider = key(a_action.npc), .furniture = a_action.ref, .base = a_action.item, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z, .marker = a_action.index, .on = true });
+				} else {
+					sits.sits.push_back({ .rider = key(a_action.npc), .on = false });
+				}
+				Net::Send(peer, Protocol::Encode(sits), true);
 			}
 			break;
 		case V::kGetUp:
@@ -843,6 +860,17 @@ int main(int argc, char* argv[])
 							}
 						}
 						break;
+					case Protocol::MessageType::kSits:
+						if (const auto msg = Protocol::DecodeSits(data)) {
+							for (const auto& sit : msg->sits) {
+								if (sit.player != playerId) {
+									std::cout << std::format("sit {} {} {} {:08X} base {:08X} marker {} kind {}", sit.player != 0 ? "player" : "npc", sit.player != 0 ? std::to_string(sit.player) : std::format("{:08X}", sit.rider.id),
+													 sit.on ? "on" : "off", sit.furniture, sit.base, sit.marker, static_cast<int>(sit.kind))
+											  << std::endl;
+								}
+							}
+						}
+						break;
 					case Protocol::MessageType::kDropPlaced:
 						if (const auto msg = Protocol::DecodeDroppedItem(data)) {
 							if (msg->ownerId != playerId) {
@@ -968,6 +996,7 @@ int main(int argc, char* argv[])
 					talking.clear();
 					mount = 0;
 					spawns.clear();
+					npcsAt.clear();
 					offeredDrops.clear();
 					isDown = false;
 					held.Left();
@@ -1075,8 +1104,8 @@ int main(int argc, char* argv[])
 				state.flags = flags;
 			}
 			Net::Send(peer, Protocol::Encode(state), false);
-			// Its spawns stand beside it, on foot, in a row.
-			if (!spawns.empty()) {
+			// Its spawns stand beside it, on foot, in a row; the NPCs it seated are where it seated them.
+			if (!spawns.empty() || !npcsAt.empty()) {
 				Protocol::NpcStates states;
 				++spawnSequence;
 				float beside = 0.0f;
@@ -1087,6 +1116,16 @@ int main(int argc, char* argv[])
 					beside += 90.0f;
 					at.x += beside;
 					states.npcs.push_back({ .key = { id, playerId }, .base = base, .state = at });
+				}
+				for (const auto& [id, place] : npcsAt) {
+					auto at = state;
+					at.sequence = spawnSequence;
+					at.flags = Protocol::kNone;
+					at.speed = 0.0f;
+					at.x = place.x;
+					at.y = place.y;
+					at.z = place.z;
+					states.npcs.push_back({ .key = key(id), .state = at });
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
 			}

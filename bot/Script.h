@@ -60,8 +60,11 @@
 //                          its position, 1 to 3
 //   take HEX ITEM COUNT    takes COUNT of ITEM out of that container (kLoot)
 //   put HEX ITEM COUNT     puts them in
-//   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
-//                          is: put it at the furniture's place first (at)
+//   sit HEX BASE [MARKER]  sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
+//                          is: put it at the furniture's place first (at); MARKER: which place of it (a bench's end)
+//   npcsit NPC HEX BASE [MARKER]   an NPC the bot runs (claim it first) sits in that furniture, where the bot is: the bot
+//                          says where that NPC is from then on
+//   npcup NPC              that NPC gets up, and stays where it is
 //   say HEX TEXT...        a line of the NPC the bot talks with (Line kRef; talk HEX first: the session passes no other's)
 //                          (a comma is a blank in a script: --say keeps it)
 //   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
@@ -149,6 +152,8 @@ namespace BotScript
 		kTake,
 		kPut,
 		kSit,
+		kNpcSit,
+		kNpcUp,
 		kSay,
 		kFailQuest,
 		kQuestStage,
@@ -187,8 +192,9 @@ namespace BotScript
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
 		std::uint32_t      ammo = 0;    // shoot
+		std::uint32_t      npc = 0;     // npcsit, npcup: the NPC
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage
-		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind)
+		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind); sit, npcsit: the marker (Protocol::NO_MARKER: not said)
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use
 		std::string        said;        // say: the line
@@ -245,6 +251,17 @@ namespace BotScript
 		}
 
 		inline bool Float(std::string_view a_text, float& a_out) { return Replay::detail::Number(a_text, a_out); }
+
+		// A place of a furniture (0 to 24, as many as the engine looks through: +303CC0); nothing: not said which.
+		inline bool Marker(std::string_view a_text, std::uint8_t& a_out)
+		{
+			std::uint32_t marker = Protocol::NO_MARKER;
+			if (!a_text.empty() && (!Replay::detail::Number(a_text, marker) || marker > 24)) {
+				return false;
+			}
+			a_out = static_cast<std::uint8_t>(marker);
+			return true;
+		}
 
 		// ITEM:COUNT, or ITEM alone for one.
 		inline bool Lent(std::string_view a_text, Protocol::LentItem& a_out)
@@ -442,8 +459,18 @@ namespace BotScript
 			}
 		} else if (verb == "sit") {
 			a.verb = Verb::kSit;
-			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
-				return bad("sit HEX BASE");
+			if (n < 2 || n > 3 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Marker(n == 3 ? a_words[3] : std::string_view{}, a.index)) {
+				return bad("sit HEX BASE [MARKER 0 to 24]");
+			}
+		} else if (verb == "npcsit") {
+			a.verb = Verb::kNpcSit;
+			if (n < 3 || n > 4 || !Hex(a_words[1], a.npc) || !Hex(a_words[2], a.ref) || !Hex(a_words[3], a.item) || !Marker(n == 4 ? a_words[4] : std::string_view{}, a.index)) {
+				return bad("npcsit NPC HEX BASE [MARKER 0 to 24]");
+			}
+		} else if (verb == "npcup") {
+			a.verb = Verb::kNpcUp;
+			if (n != 1 || !Hex(a_words[1], a.npc)) {
+				return bad("npcup NPC");
 			}
 		} else if (verb == "say") {
 			a.verb = Verb::kSay;

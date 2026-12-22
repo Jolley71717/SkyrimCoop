@@ -222,7 +222,9 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(p.actions[2].verb == V::kFailQuest);
 	CHECK(p.actions[2].ref == 0x1AB2C);
 	CHECK(p.actions[3].verb == V::kGetUp);
-	CHECK(BotScript::Parse("0 sit 1341E\n").error == "line 1: wants sit HEX BASE");
+	CHECK(p.actions[0].index == Protocol::NO_MARKER);
+	CHECK(BotScript::Parse("0 sit 1341E\n").error == "line 1: wants sit HEX BASE [MARKER 0 to 24]");
+	CHECK(BotScript::Parse("0 sit 1341E 1338C 25\n").error == "line 1: wants sit HEX BASE [MARKER 0 to 24]");
 	CHECK(BotScript::Parse("0 say 1A66B\n").error == "line 1: wants say HEX TEXT");
 
 	std::vector<BotScript::Action> flags;
@@ -238,6 +240,22 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[2].verb == V::kSay);
 	CHECK(flags[3].verb == V::kFailQuest);
 	CHECK(flags[2].said == "Hello there, friend.");
+	CHECK(BotScript::FromFlag("--sit", "1341E:1338C:1", flags) == BotScript::FlagResult::kAdded);
+	CHECK(flags.back().index == 1);
+
+	const auto npc = BotScript::Parse("0 npcsit 13478 1341E 1338C 2\n1 npcsit 13478 1341E 1338C\n2 npcup 13478\n");
+	CHECK(npc.error.empty());
+	REQUIRE(npc.actions.size() == 3);
+	CHECK(npc.actions[0].verb == V::kNpcSit);
+	CHECK(npc.actions[0].npc == 0x13478);
+	CHECK(npc.actions[0].ref == 0x1341E);
+	CHECK(npc.actions[0].item == 0x1338C);
+	CHECK(npc.actions[0].index == 2);
+	CHECK(npc.actions[1].index == Protocol::NO_MARKER);
+	CHECK(npc.actions[2].verb == V::kNpcUp);
+	CHECK(npc.actions[2].npc == 0x13478);
+	CHECK(BotScript::Parse("0 npcsit 13478 1341E\n").error == "line 1: wants npcsit NPC HEX BASE [MARKER 0 to 24]");
+	CHECK(BotScript::Parse("0 npcup\n").error == "line 1: wants npcup NPC");
 	CHECK(flags[3].ms == 4000);
 
 	const auto stage = BotScript::Parse("5 queststage 36193 70\n");
