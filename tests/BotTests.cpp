@@ -172,7 +172,7 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(!BotScript::Parse("3 drop 1397E 1 1.6\n").error.empty());
 	CHECK(!BotScript::Parse("3 drop 1397E 1 0.5 45D58 800 Gift\n").error.empty());
 	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
-	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000)");
+	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000) [HEALTH (above 1) ENCH CHARGE NAME]");
 	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close");
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N] (1 to 16)");
 }
