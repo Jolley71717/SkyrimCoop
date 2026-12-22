@@ -19,7 +19,7 @@
 
 LOOKS_WAIT=${LOOKS_WAIT:-30}     # s: for a changed face or race to be shown (faces: 12, and a new 3D)
 LOOKS_MEAN=${LOOKS_MEAN:-2}      # of 255: the most the pictures of one face may differ by on the average of all cells ...
-LOOKS_CELL=${LOOKS_CELL:-8}      # ... and in the worst cell's worst colour (both the plugin's own rule, src/game/FacePicture.h)
+LOOKS_WORST=${LOOKS_WORST:-8}     # ... and in the worst cell's worst colour (both the plugin's own rule, src/game/FacePicture.h)
 LOOKS_SETS=${LOOKS_SETS:-"host:4 vm:1"}   # the faces distinct sets: 4 has a skin tone of its own, so the two pictures are far apart
 LOOKS_VAMPIRE=${LOOKS_VAMPIRE:-"NordRaceVampire 088794"}   # the race's editor ID, its form in Skyrim.esm
 LOOKS_NORD=${LOOKS_NORD:-"NordRace 013746"}
@@ -38,7 +38,7 @@ looks_cells() {
 }
 # looks_off <bmp> <bmp>: how far apart two pictures are, 0 to 255: the mean over all cells and colours, and the worst; ? when
 # one is none. looks_alike <mean> <worst>: one face, by the plugin's own rule
-looks_alike() { is_num "$1" && is_num "$2" && _cmp "$1" '<=' "$LOOKS_MEAN" && _cmp "$2" '<=' "$LOOKS_CELL"; }
+looks_alike() { is_num "$1" && is_num "$2" && _cmp "$1" '<=' "$LOOKS_MEAN" && _cmp "$2" '<=' "$LOOKS_WORST"; }
 looks_off() {
 	local a b
 	a=$(looks_cells "$1") && b=$(looks_cells "$2") || { echo "?"; return 1; }
@@ -95,7 +95,7 @@ looks_paint() {
 				w=$(other "$m")
 				off=$(looks_off "$d/$m-ours.bmp" "$d/$w-friend.bmp")
 				if looks_alike $off; then pass "$w: the $m's face shows the very picture the $m's own game shows" "mean and worst cell $off of 255 apart"
-				else fail "$w: the $m's face shows the very picture the $m's own game shows" "mean and worst cell $off of 255 apart, at most $LOOKS_MEAN and $LOOKS_CELL"; fi
+				else fail "$w: the $m's face shows the very picture the $m's own game shows" "mean and worst cell $off of 255 apart, at most $LOOKS_MEAN and $LOOKS_WORST"; fi
 			done
 		else rig_setup state "looks: the two players' own pictures differ" "mean and worst cell $apart of 255 apart: the same by the rule"; fi
 	fi

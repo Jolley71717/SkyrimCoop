@@ -67,7 +67,7 @@
 #      save, and within JOBS_WAIT + 10 s the VM stops it there (orphansStopped= up, its log "stopped <quest> here: it ran
 #      for a run of the host's").
 #
-#   step_jobsreset                             the step `jobsreset` (in the default run, last before final)
+#   step_jobsreset                             the step `jobsreset` (last of the default run, before final)
 # The host's world new mid-job: the host starts a radiant job, the VM runs it as the host's run (the start checks); the
 # host's game goes to the main menu (`mainmenu`: the input) and back into a new world with coc (console placement; no save
 # is loaded, so no_host_load still holds), as when the host loads a save from before the job. Both stay in the session,
@@ -932,7 +932,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "jobs runs by default" "$(case " $OPTIN_STEPS " in *" jobs "*) echo no;; *) echo yes;; esac)" yes
 	t "jobs has its line" "$([ -n "${STEP_INFO[jobs]:-}" ] && echo yes)" yes
 	t "jobs is not run twice (it starts quests for good)" "$(grep -qE 'RERUN_STEPS=.*jobs' "$(dirname "${BASH_SOURCE[0]}")/../smoke.sh" && echo yes || echo no)" no
-	t "jobsreset is the last step before final (the host's world after it is a new one)" "$(case " $STEPS " in *" jobsreset final ") echo yes;; esac)" yes
+	t "jobsreset is the last step of the default run (the host's world after it is a new one)" "$(o=" "; for s in $STEPS; do case " $OPTIN_STEPS " in *" $s "*) ;; *) o="$o$s ";; esac; done; case "$o" in *" jobsreset final ") echo yes;; esac)" yes
 	t "jobsreset needs a session, runs by default and has its line" "$(case " $SESSION_STEPS " in *" jobsreset "*) echo s;; esac)$(case " $OPTIN_STEPS " in *" jobsreset "*) ;; *) echo d;; esac)$([ -n "${STEP_INFO[jobsreset]:-}" ] && echo l)" sdl
 	[ $bad -eq 0 ] && echo "jobs.sh selftest: all ok" || echo "jobs.sh selftest: FAILED"
 	rm -rf "$d"; exit $bad
