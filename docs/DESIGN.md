@@ -517,7 +517,7 @@ The aim is that every quest is shared: a stage done is done for everyone, whoeve
 | Class | How it is told | Shared? |
 | --- | --- | --- |
 | Shared | a journal tab (main quest, College, Thieves Guild, Dark Brotherhood, Companions, Daedric, side, Civil War, Dawnguard, Dragonborn), an editor ID, and not a radiant job | yes: stages, objectives, end |
-| Own | a typed quest each player plays for themselves: the Helgen opening (`MQ101`), marriage, adoption (`QuestRules::OWN_QUESTS`) | no |
+| Own | a typed quest each player plays for themselves: the Helgen opening (`MQ101` and the dragon's attack in it), marriage, adoption, the cure for vampirism (`VC01`) (`QuestRules::OWN_QUESTS`) | no |
 | Radiant | started by the Story Manager for an event, and not "run once": each game would pick its own job (its targets come from the event) | while the host's game runs it: the host's run, with the host's targets ("Runs and aliases"); a job a friend starts on its own is that friend's |
 | Misc | the misc tab (favours, small errands) | no, in this version: a scan of which play the same everywhere comes first |
 | Untyped | no journal tab: the game's machinery (dialogue, followers, trackers, encounters) | no |
