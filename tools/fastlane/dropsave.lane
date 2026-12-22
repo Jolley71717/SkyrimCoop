@@ -1,11 +1,11 @@
 # What our player dropped in a session, and nobody took, is not lost with a save made there (docs/DESIGN.md, "Dropped
 # items", "Saves"): loaded in that session the item lies there as before, once; loaded alone it is back where it lay, once,
 # all of it, also when that place was not loaded, indoors and outdoors; and joining the session again after does not lay it
-# down a second time. Every check reads the world and the inventory in the game. About seven minutes. Our player's
+# down a second time. One our player had stolen is so still. Every check reads the world and the inventory in the game. About nine minutes. Our player's
 # bag is emptied (set-up).
 #   tools\fastlane\fastlane.ps1 dropsave
 # Stand anywhere: the lane jumps to Riverwood's inn, a shop and an open field (set-up). It writes and loads saves of its own
-# (SkyrimCoopLaneA to F), and no other. Load a save after it.
+# (SkyrimCoopLaneA to G), and no other. Load a save after it.
 title an item dropped in a session and left lying is still there when the save is played alone
 
 step drop
@@ -13,6 +13,7 @@ need game
 dev console coc RiverwoodSleepingGiantInn -- set-up
 wait 6
 expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press before it has seen it
 wait 3
 dev console player.removeitem 0005ACE4 9999 -- set-up: no iron ingot in the bag
 dev console player.additem 0005ACE4 7 -- set-up: seven
@@ -29,6 +30,7 @@ dev drops list
 expect reply 'lying=1 .*base=0005ACE4 count=7 .*copy=[0-9A-F]{8} blocked=1' -- it lies in the session, its copy here
 dev drops
 expect reply 'named=[^ ]*(event|late)' -- the game's own drop event named the item it became
+expect engine 14 healthShare == 1.000 20 -- alive and well: the save is of an ordinary moment
 dev console save SkyrimCoopLaneA -- a save in the middle of the evening
 wait until game 'Save: saving .SkyrimCoopLaneA' 10
 wait 6
@@ -54,6 +56,8 @@ expect engine 14 3d == 1 60
 wait 5
 dev pickups near 400
 expect reply '^(?!.*base=0005ACE4.*base=0005ACE4).*base=0005ACE4' -- the item lies there, once
+expect reply 'base=0005ACE4 [^|]*crime=0 ' -- and is ours to take
+expect engine 14 healthShare == 1.000 20 -- alive and well: the save is of an ordinary moment
 dev console save SkyrimCoopLaneB -- saved again alone: an ordinary item of the world now
 wait until game 'Save: saving .SkyrimCoopLaneB' 10
 wait 6
@@ -72,8 +76,9 @@ wait 4
 dev drops list
 expect reply '^lying=0' -- nothing of ours lies in it a second time
 set BACK 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4' -- the item in our world
-dev console $BACK.activate player -- our player takes it
-wait 2
+aim $BACK 10
+press $BACK pad button a -- our player takes it
+wait 3
 dev drops count 5ACE4
 expect reply 'count=7$' -- all seven are in the bag (engine inventory)
 dev pickups near 400
@@ -89,6 +94,7 @@ dev drops ref $LEFT
 expect reply 'inworld=0'
 dev session leave -- we leave: the item is back in our world
 wait 3
+expect engine 14 healthShare == 1.000 20 -- alive and well: the save is of an ordinary moment
 dev console save SkyrimCoopLaneE
 wait until game 'Save: saving .SkyrimCoopLaneE' 10
 wait 6
@@ -97,8 +103,9 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
 set KEPT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
-dev console $KEPT.activate player
-wait 2
+aim $KEPT 10
+press $KEPT pad button a
+wait 3
 dev drops count 5ACE4
 expect reply 'count=7$' -- all seven, not one (engine inventory)
 dev session join 127.0.0.1:$PORT
@@ -124,7 +131,7 @@ dev drops count 1397E
 expect reply 'count=1$' -- it is in the bag (engine inventory)
 stop bot:giver
 dev drops menu open -- the inventory menu, as a player drops it
-wait 2
+wait 5
 dev pad button right
 wait 1
 dev drops menu 1397E
@@ -142,6 +149,7 @@ dev drops list
 expect reply 'base=0001397E count=1 health=1\.60 ench=00045D58 charge=[1-9][0-9]* [^|]*named=1 copy=[0-9A-F]{8} blocked=1' -- whole as it lies in the session: temper, enchantment, charge and name
 dev session leave -- we leave: it is back in our world
 wait 3
+expect engine 14 healthShare == 1.000 20 -- alive and well: the save is of an ordinary moment
 dev console save SkyrimCoopLaneF
 wait until game 'Save: saving .SkyrimCoopLaneF' 10
 wait 6
@@ -150,15 +158,16 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
 set BLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
-dev console $BLADE.activate player
-wait 2
+aim $BLADE 10
+press $BLADE pad button a
+wait 3
 dev drops count 1397E
 expect reply 'count=1$'
 dev session join 127.0.0.1:$PORT
 wait until game 'Drops: told the session' 30
 wait 3
 dev drops menu open -- the inventory menu, as a player drops it
-wait 2
+wait 5
 dev pad button right
 wait 1
 dev drops menu 1397E
@@ -209,6 +218,7 @@ expect engine 14 3d == 1 60
 wait 5
 dev drops list
 expect reply '^lying=2 ' -- both lie in the session
+expect engine 14 healthShare == 1.000 20 -- alive and well: the save is of an ordinary moment
 dev console save SkyrimCoopLaneC
 wait until game 'Save: saving .SkyrimCoopLaneC' 10
 wait 6
@@ -222,6 +232,7 @@ dev drops count 5ACE4
 expect reply 'count=0$' -- not put in the bag: their places are still there
 dev pickups near 400
 expect reply '^near=[0-9]+(?!.*base=0005ACE[45])' -- nor laid at our player's feet
+expect engine 14 healthShare == 1.000 20 -- alive and well: the save is of an ordinary moment
 dev console save SkyrimCoopLaneD -- saved again before going there
 wait until game 'Save: saving .SkyrimCoopLaneD' 10
 wait 6
@@ -242,7 +253,58 @@ wait 4
 dev pickups near 400
 expect reply '^(?!.*base=0005ACE5.*base=0005ACE5).*base=0005ACE5' -- the steel in the field, once
 set FIELD 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
-dev console $FIELD.activate player
-wait 2
+aim $FIELD 10
+press $FIELD pad button a
+wait 3
 dev drops count 5ACE5
 expect reply 'count=3$' -- all three (engine inventory)
+
+step stolen
+need game
+dev console coc WarehouseBookshelves -- set-up: a place nobody owns, with nobody in it
+wait 6
+expect engine 14 3d == 1 60
+wait 3
+dev console player.removeallitems -- set-up
+dev console player.additem 0005ACE5 2 -- set-up: two steel ingots
+wait 1
+set THEIRS 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
+wait 3
+dev console $THEIRS.setownership 00035D44 -- set-up: they are an innkeeper's now
+wait 1
+aim $THEIRS 10
+press $THEIRS pad button a -- our player steals them
+wait 3
+dev drops count 5ACE5
+expect reply 'count=2$'
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
+set LOOT 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
+dev drops ref $LOOT
+expect reply 'inworld=1' -- it is in the world first (engine reference)
+wait 9
+dev drops ref $LOOT
+expect reply 'inworld=0'
+set COPY 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5 [^|]*crime=1 ' -- the session's copy is stolen still (the game's own check)
+aim $COPY 10
+press $COPY pad button a -- our player takes the copy, as a friend would: a claim, granted by the session
+wait 4
+dev drops count 5ACE5
+expect reply 'count=2$'
+set AGAIN 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
+dev pickups near 400
+expect reply 'ref=$AGAIN base=0005ACE5 [^|]*crime=1 ' -- stolen in the bag too, taken as a copy
+wait 9
+expect engine 14 healthShare == 1.000 20
+dev console save SkyrimCoopLaneG
+wait until game 'Save: saving .SkyrimCoopLaneG' 10
+wait 6
+dev session leave
+wait 3
+dev console load SkyrimCoopLaneG -- alone
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev pickups near 400
+expect reply 'base=0005ACE5 [^|]*crime=1 ' -- back where it lay, and stolen still
