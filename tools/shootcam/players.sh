@@ -126,7 +126,7 @@ one() {
 	return 0
 }
 ids() { field ids "$(host "peace find $1 6000 all")"; }
-creature() {  # creature <base> <x> <y> <z> <angle>
+creature() {  # creature <base> <x> <y> <z> <angle> [dead]
 	local had id="" i
 	had=$(ids "$1"); host "console player.placeatme $1 1" >/dev/null
 	for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -134,6 +134,7 @@ creature() {  # creature <base> <x> <y> <z> <angle>
 	done
 	[ -n "$id" ] || { say "host: the creature $1 did not come"; return; }
 	for i in tcai "setrestrained 1" "setpos x $2" "setpos y $3" "setpos z $4" "setangle z $5"; do host "console $id.$i" >/dev/null; done
+	[ "${6:-}" != dead ] || { host "console $id.kill" >/dev/null; sleep 3; }  # a dragon left alive flies off
 	say "host: creature $1 is $id"
 }
 play() {  # play <file> [who]
