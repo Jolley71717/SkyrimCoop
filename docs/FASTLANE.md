@@ -86,13 +86,17 @@ When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it st
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
-it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
+it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`. With several friends in, `describe standin` is an error: name the
+player (`describe standin 3`). A load takes every such reference away and gives its id to something else, so the runner
+keeps which thing an id was (its `handle`) and a check on one that is another thing now is a FAIL that says so. A lane does
+not start while our player is down or dead: they would bleed out, and the game load a save, in the middle of it.
 
 `describe`'s fields for `expect engine` (src/DevCommands.cpp, the engine's own state, read on the main thread):
 
 | Field | What |
 |---|---|
 | `id` `3d` | its form id; its 3D loaded (1 or 0) |
+| `handle` | the reference's handle: another one is another reference, whatever its id |
 | `x` `y` `z` `rz` | its reference's place, angle z in degrees |
 | `3dx` `3dy` `3dz` | where its 3D is drawn |
 | `heading` | angle z in degrees, rounded |
@@ -105,6 +109,12 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
+| `life` | its life state (0 alive, 2 dead, 7 essential down, 8 bleeding out) |
+| `staggered` `staggerMag` `staggerDir` | the staggered bit the engine's stagger sets; the graph's size and way of it |
+| `knock` `ragdoll` `headUp` | its knock state (0 on its feet, 6 getting up); in the engine's ragdoll; how far its head is above its place, in units |
+| `paralysis` `paralyzed` | its Paralysis value; the engine's own bit for it |
+| `essential` | the actor's essential bit, as the engine worked it out last |
+| `deleted` `wantsDelete` | deleted; marked for the engine to end the form as its cell lets go of it |
 | `health` `healthMax` `dead` `combat` `target` | as named |
 
 ## The lanes
@@ -123,10 +133,17 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
+| `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
+| `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |
+| `downed` | outdoors, flat, nobody near; a save you can load again | a downed friend's stand-in kneels and gets up; one that fell here is replaced; one taken away is `wantsDelete`; our player goes down and is helped up |
 
 The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
-claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1` (its points are offsets from where the player
-stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
+claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1`
+(its points are offsets from where the player stood), `--face DEGREES` (it keeps that heading whichever way it goes, so
+going sideways is a strafe) and `--do SECONDS:VERB[:WORD...];...` (any lines of a script, bot/Script.h: `act` a graph
+event, `react` a hit reaction on an NPC, `knock`, `down`, `help`...). `getup` ends the sit and the knock the bot is in;
+in neither it is refused, and the bot's exit code is 6, so end with `expect exit bot:<name> 0`.
+
 
 ## `expect rules`: a body's states against a table
 
