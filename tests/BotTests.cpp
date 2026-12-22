@@ -240,6 +240,13 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[2].said == "Hello there, friend.");
 	CHECK(flags[3].ms == 4000);
 
+	const auto end = BotScript::Parse("4 endquest 4E50D\n");
+	REQUIRE(end.error.empty());
+	REQUIRE(end.actions.size() == 1);
+	CHECK(end.actions[0].verb == V::kEndQuest);
+	CHECK(end.actions[0].ref == 0x4E50D);
+	CHECK(BotScript::Parse("0 endquest\n").error == "line 1: wants endquest HEX");
+
 	const auto stage = BotScript::Parse("5 queststage 36193 70\n");
 	REQUIRE(stage.error.empty());
 	REQUIRE(stage.actions.size() == 1);

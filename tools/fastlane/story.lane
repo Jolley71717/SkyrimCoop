@@ -1,0 +1,57 @@
+# A friend whose character is still in the Helgen opening joins a session far into the main story, then leaves Helgen: in
+# the opening nothing of the session's quests is made (docs/DESIGN.md, "Quests"), and once out their own story goes on from
+# Helgen through the four quests the session has finished, to the one it is at. About five minutes.
+#   tools\fastlane\fastlane.ps1 story
+# A new character by `coc` from the main menu (its opening never started). Play it in a game of its own and quit it after:
+# it starts the opening and ends it by the console, as the game does when the player leaves the cave with Hadvar.
+title in Helgen a friend gets none of the session's quests; out of it, their story is brought to where the session is
+
+step opening
+need game
+dev session leave
+wait 3
+bot ben --radius 200 --script '$LANES\story.bot' --seconds 400 -- a session far into the story
+wait until bot:ben 'do queststage 32926 10' 30 -- all of it said
+dev quest MQ106
+expect reply 'enabled=0 .*current=0 ' -- nothing of it in our game yet
+dev console startquest MQ101 -- set-up: what the main menu's new game does
+wait 12
+dev quest MQ101
+expect reply 'enabled=1 .*current=[1-9]' -- the opening runs (engine state)
+dev session join 127.0.0.1:$PORT
+wait until bot:ben 'player [0-9]+ is here' 30 -- our game joins it
+wait until game 'Quests: our player is in the Helgen opening' 15
+wait 20
+dev quests
+expect reply 'opening=1 inOpening=[1-9]' -- the session's quests came, and were let go
+dev quest MQ106
+expect reply 'enabled=0 .*current=0 ' -- none was made (engine state)
+expect game count 'Quests: made .* stage .* here' == 0
+
+step out
+need game
+dev console setstage MQ102A 5 -- set-up: out of the cave with Hadvar: the first quest after it starts
+wait 3
+dev console setstage MQ102 10 -- which ends the opening (MQ101 900, 1000)
+wait until game 'Quests: our player is out of the Helgen opening' 40
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 10
+expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
+
+step story
+need game
+wait until game 'Quests: made MQ106 stage 10 here' 60 -- the quest the session is at
+wait until game 'Quests: made MQ105 stage 290 here' 240 -- the last of the four it has finished
+wait 15
+dev quest MQ102
+expect reply 'completed=1 ' -- done in our game too (engine state)
+dev quest MQ103
+expect reply 'completed=1 '
+dev quest MQ104
+expect reply 'completed=1 '
+dev quest MQ105
+expect reply 'completed=1 '
+dev quest MQ106
+expect reply 'enabled=1 completed=0 .*current=10 ' -- and our story is where the session's is
+dev quests
+expect game none 'Quests: our player moved'
