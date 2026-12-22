@@ -141,10 +141,8 @@ namespace DropSync
 		std::map<std::uint32_t, Grant>         grants;
 		std::vector<Retiring>                  graveyard;
 		std::vector<Return>                    returns;
-		// Our items the save our player loaded has out in the session we are in, until its list says which lie there: a save
-		// made or a session ended first still has them.
-		std::vector<DropRules::KeptItem> entrusted;
-		std::vector<DropRules::KeptItem> givingBack;  // ours, a take of them given back as a save is made: for that save
+		DropRules::Held entrusted;   // our items the loaded save has out in the session we are in, until it says where they are
+		DropRules::Held givingBack;  // ours, our take of them given back to the session, until they lie there again
 		std::vector<std::vector<std::uint8_t>> outbox;  // from the session's handlers, sent by the next Frame
 		Clock::time_point                      nextCopies{};
 		constexpr auto                         COPIES_EVERY = std::chrono::milliseconds(250);
@@ -382,6 +380,8 @@ namespace DropSync
 				return nullptr;
 			}
 			Dress(ref->extraList, a_item);
+			// As the engine's own drop does (+230E10): without it a save keeps none of what Dress put on, not even the count.
+			ref->AddChange(RE::TESObjectREFR::ChangeFlags::kItemExtraData);
 			if (a_atSpot) {
 				ref->SetPosition(RE::NiPoint3{ a_item.x, a_item.y, a_item.z });
 				ref->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, a_item.angle });
@@ -411,6 +411,7 @@ namespace DropSync
 				return false;
 			}
 			Dress(ref->extraList, a_item);
+			ref->AddChange(RE::TESObjectREFR::ChangeFlags::kItemExtraData);  // as in PlaceItem
 			return true;
 		}
 
@@ -440,8 +441,9 @@ namespace DropSync
 			for (const auto& back : returns) {
 				others.push_back({ back.session, back.item });
 			}
-			others.insert(others.end(), entrusted.begin(), entrusted.end());
-			others.insert(others.end(), givingBack.begin(), givingBack.end());
+			for (const auto* held : { &entrusted, &givingBack }) {
+				others.insert(others.end(), held->All().begin(), held->All().end());
+			}
 			return DropRules::ItemsToKeep(record, lying, unconfirmed, ourId, others);
 		}
 
@@ -597,6 +599,17 @@ namespace DropSync
 		void Claim(std::uint32_t a_dropId, Protocol::DropClaim a_op)
 		{
 			Send(Protocol::Encode(Protocol::ClaimDrop{ a_dropId, a_op, a_op == Protocol::DropClaim::kTake ? worldNonce : 0 }));
+		}
+
+		// A take of ours we can't finish goes back to the session: one of our own drops is in neither until the server says it
+		// lies there again.
+		void GiveBack(const DroppedItem& a_item)
+		{
+			Claim(a_item.dropId, Protocol::DropClaim::kGiveBack);
+			++counts.gaveBack;
+			if (a_item.ownerId == ourId && record.HasMade(a_item.nonce)) {
+				givingBack.Add({ record.Current(), a_item });
+			}
 		}
 
 		// The reference a drop of a_count of a_base became, found near our player (the third way, DropRules::Naming):
@@ -817,8 +830,7 @@ namespace DropSync
 						Bury(grant.copy, grant.base);
 					}
 					copies.erase(dropId);
-					Claim(dropId, Protocol::DropClaim::kGiveBack);
-					++counts.gaveBack;
+					GiveBack(grant.item);
 					break;
 				}
 				it = grants.erase(it);
@@ -1071,6 +1083,10 @@ namespace DropSync
 					const auto mine = record.ForSession();
 					logs::info("Drops: told the session what this world holds of its drops ({} of ours out, {} taken in)", mine.made.size(), mine.taken.size());
 					Send(Protocol::Encode(mine));
+					entrusted.Told(now);
+				}
+				if (const auto gone = entrusted.Settle(now); !gone.empty()) {
+					logs::info("Drops: {} item(s) of ours this save has out in the session lie there no more: taken since", gone.size());
 				}
 				TendPending(now);
 				if (!recordDue) {
@@ -1138,6 +1154,8 @@ namespace DropSync
 			++counts.heard;
 			unconfirmed.Heard(a_drop.dropId);
 			lying.Placed(a_drop);
+			entrusted.Heard(a_drop.dropId);
+			givingBack.Heard(a_drop.dropId);
 			return;
 		}
 	}
@@ -1153,6 +1171,8 @@ namespace DropSync
 			claims.Answered(a_gone.dropId);
 		}
 		unconfirmed.Heard(a_gone.dropId);
+		entrusted.Heard(a_gone.dropId);
+		givingBack.Heard(a_gone.dropId);
 		const auto drop = lying.Find(a_gone.dropId);
 		if (heard.toUs && drop && !grants.contains(a_gone.dropId) && !DropRules::AnswersClaim(heard)) {
 			// Granted to us, but for no claim of this world (one made before a load, or the record's reconcile): not
@@ -1166,8 +1186,7 @@ namespace DropSync
 			const auto copy = it != copies.end() ? Ref(it->second, drop->base) : nullptr;
 			if (!copy || !InWorld(copy)) {
 				// Granted, but our copy is gone (our player walked off, a load): it lies there again for anyone.
-				Claim(a_gone.dropId, Protocol::DropClaim::kGiveBack);
-				++counts.gaveBack;
+				GiveBack(*drop);
 				RemoveCopy(a_gone.dropId);
 				lying.Gone(a_gone.dropId);
 				return;
@@ -1191,6 +1210,8 @@ namespace DropSync
 		for (const auto& drop : a_list.drops) {
 			unconfirmed.Heard(drop.dropId);
 			lying.Listed(drop);
+			entrusted.Heard(drop.dropId);
+			givingBack.Heard(drop.dropId);
 		}
 		if (a_list.last) {
 			for (const auto id : lying.EndList()) {
@@ -1200,9 +1221,7 @@ namespace DropSync
 			}
 			logs::info("Drops: {} item(s) lie in the session", lying.Size());
 			nextCopies = {};
-			if (!recordDue) {
-				entrusted.clear();  // the answer to our record: those nobody took lie there again
-			}
+			entrusted.Listed();
 		}
 	}
 
@@ -1210,7 +1229,6 @@ namespace DropSync
 	{
 		std::lock_guard guard{ stateLock };
 		savedOut.clear();
-		givingBack.clear();
 		std::size_t taken = 0;
 		// A lent item dropped by hand and not taken out of the world yet goes now (TendPending: buried, and named below with the rest):
 		// the save would keep a copy of what the friend still has.
@@ -1237,15 +1255,20 @@ namespace DropSync
 				logs::info("Save: drop {} picked up as the save is made; recorded taken", dropId);
 			} else {
 				Bury(grant.copy, grant.base);
-				Claim(dropId, Protocol::DropClaim::kGiveBack);
-				++counts.gaveBack;
-				if (grant.item.ownerId == ourId && record.HasMade(grant.item.nonce)) {
-					givingBack.push_back({ record.Current(), grant.item });
-				}
+				GiveBack(grant.item);
 				logs::info("Save: drop {} still lay there as the save is made; taken out for the save and given back to the session", dropId);
 			}
 			copies.erase(dropId);
 			it = grants.erase(it);
+		}
+		// A copy on its way to be our own again (we left, and no tick in the world came yet) is a copy still: the save keeps the
+		// item (ToKeep), and it is placed anew after.
+		for (auto& back : returns) {
+			if (Ref(back.copy, back.item.base)) {
+				Bury(back.copy, back.item.base);
+				++taken;
+			}
+			back.copy = 0;
 		}
 		for (auto it = copies.begin(); it != copies.end();) {
 			if (const auto base = BaseOf(it->second); base != 0) {
@@ -1281,8 +1304,8 @@ namespace DropSync
 		reported.Clear();
 		unconfirmed.Clear();
 		returns.clear();
-		entrusted.clear();
-		givingBack.clear();
+		entrusted.Clear();
+		givingBack.Clear();
 		devDrops.clear();
 		naming.Clear();
 		{
@@ -1320,7 +1343,9 @@ namespace DropSync
 		for (auto& kept : settled.toWorld) {
 			returns.push_back({ .item = std::move(kept.item), .copy = 0, .session = kept.session, .saved = true });
 		}
-		entrusted = std::move(settled.toSession);
+		for (auto& kept : settled.toSession) {
+			entrusted.Add(std::move(kept));
+		}
 		if (ourId != 0) {
 			record.Bind(sessionId);
 			recordDue = true;
@@ -1357,14 +1382,17 @@ namespace DropSync
 				returns.push_back({ drop, it != copies.end() ? it->second : 0, left });
 			}
 		}
-		// Those of the save our player loaded that the session had not answered for yet.
+		// Those the session had not answered for yet: of the save our player loaded, and takes given back.
 		for (const auto& ret : returns) {
 			going.insert(ret.item.nonce);
 		}
-		for (auto& kept : std::exchange(entrusted, {})) {
-			if (going.insert(kept.item.nonce).second) {
-				returns.push_back({ .item = std::move(kept.item), .copy = 0, .session = kept.session, .saved = true });
+		for (auto* held : { &entrusted, &givingBack }) {
+			for (auto& kept : held->TakeAll()) {
+				if (going.insert(kept.item.nonce).second) {
+					returns.push_back({ .item = std::move(kept.item), .copy = 0, .session = kept.session, .saved = true });
+				}
 			}
+			held->Clear();
 		}
 		for (const auto id : back) {
 			copies.erase(id);  // kept for the give-back, not removed
@@ -1409,7 +1437,6 @@ namespace DropSync
 				logs::warn("Co-save: could not write our {} item(s) out in a session", kept.size());
 			}
 		}
-		givingBack.clear();
 		if (record.Empty() && savedOut.empty()) {
 			return;  // a world that never had a drop given
 		}
@@ -1696,7 +1723,7 @@ namespace DropSync
 							   "lost={} unplaceable={} claimsSent={} granted={} took={} unsure={} gaveBack={} returned={} swept={} eventsDropped={} judged={} offmain={} "
 							   "hooked={} named={} naming={} calls={} callsForgotten={} namingFull={} world={} staleGrants={}",
 				installed ? 1 : 0, ourId, sessionId != 0 ? 1 : 0, lying.Size(), copies.size(), pending.size(), reported.Size(), unconfirmed.Size(), claims.Size(),
-				grants.size(), graveyard.size(), returns.size(), entrusted.size(), Counted(counts.putBack), mine.made.size(), mine.taken.size(), Counted(counts.events), Counted(counts.reports),
+				grants.size(), graveyard.size(), returns.size(), entrusted.All().size(), Counted(counts.putBack), mine.made.size(), mine.taken.size(), Counted(counts.events), Counted(counts.reports),
 				Counted(counts.pickedUp), Counted(counts.refused), Counted(counts.swapped), Counted(counts.kept), Counted(counts.forgotten), Counted(counts.heard),
 				Counted(counts.gone), Counted(counts.placed), Counted(counts.removed), Counted(counts.lost), Counted(counts.unplaceable), Counted(counts.claimsSent),
 				Counted(counts.granted), Counted(counts.took), Counted(counts.unsure), Counted(counts.gaveBack), Counted(counts.returned), Counted(counts.swept),

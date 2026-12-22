@@ -376,7 +376,7 @@ void Server::Run()
 	BodyBook::Book bodies;
 
 	std::random_device random;
-	const auto         sessionId = (std::uint64_t{ random() } << 32) | random();
+	std::uint64_t      sessionId = (std::uint64_t{ random() } << 32) | random();  // the drops' book's life: a new one when it is cleared
 	// The session's moves of loot (common/LootLog.h), numbered in the table's numbering: a new session starts it again
 	// under a new id, so a game's ledger of the old one is caught up from the first move.
 	LootLog loot;
@@ -749,7 +749,10 @@ void Server::Run()
 			sessionClock.reset();  // ... and its clock was another world's
 			loot.Restart((std::uint64_t{ random() } << 32) | random());  // ... and its loot, under a new log id
 			lootFullSaid = false;
-			drops.Clear();  // ... and what lay about in it (its numbers go on)
+			// ... and what lay about in it (its numbers go on), under a new id: a game whose save has an item out in the old
+			// one must not leave it to a book that forgot it (DropRules::SettleLoaded).
+			drops.Clear();
+			sessionId = (std::uint64_t{ random() } << 32) | random();
 			fates.Clear();         // and the deaths and wounds of the last one are not this one's
 			rides.Clear();         // nor its rides
 			sits.Clear();          // nor who sat where

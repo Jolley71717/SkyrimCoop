@@ -1,10 +1,10 @@
 # What our player dropped in a session, and nobody took, is not lost with a save made there (docs/DESIGN.md, "Dropped
 # items", "Saves"): loaded in that session the item lies there as before, once; loaded alone it is back where it lay, once,
 # all of it, also when that place was not loaded, indoors and outdoors; and joining the session again after does not lay it
-# down a second time. Every check reads the world and the inventory in the game. About four minutes.
+# down a second time. Every check reads the world and the inventory in the game. About five minutes.
 #   tools\fastlane\fastlane.ps1 dropsave
 # Stand anywhere: the lane jumps to Riverwood's inn, a shop and an open field (set-up). It writes and loads saves of its own
-# (SkyrimCoopLaneA to D), and no other. Load a save after it.
+# (SkyrimCoopLaneA to E), and no other. Load a save after it.
 title an item dropped in a session and left lying is still there when the save is played alone
 
 step drop
@@ -75,6 +75,32 @@ dev drops count 5ACE4
 expect reply 'count=7$' -- all seven are in the bag (engine inventory)
 dev objects near 400
 expect reply '^near count=[0-9]+(?!.*base=0005ACE4)' -- and none is left on the floor
+
+step left
+need game
+set LEFT 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- dropped once more
+dev drops ref $LEFT
+expect reply 'inworld=1'
+wait 9
+dev drops ref $LEFT
+expect reply 'inworld=0'
+dev session leave -- we leave: the item is back in our world
+wait 3
+dev console save SkyrimCoopLaneE
+wait until game 'Save: saving .SkyrimCoopLaneE' 10
+wait 6
+dev console load SkyrimCoopLaneE
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+set KEPT 'objects near 400' '([0-9A-F]{8}) base=0005ACE4'
+dev console $KEPT.activate player
+wait 2
+dev drops count 5ACE4
+expect reply 'count=7$' -- all seven, not one (engine inventory)
+dev session join 127.0.0.1:$PORT
+wait until game 'Drops: told the session' 30
+wait 3
 
 step away
 need game

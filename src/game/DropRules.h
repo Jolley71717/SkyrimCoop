@@ -833,6 +833,55 @@ namespace DropRules
 		return out;
 	}
 
+	// Items of ours only the session can place: in it by our word or by a loaded save, and not heard of yet. A save made, or
+	// the session ended, before it answers still has them.
+	class Held
+	{
+	public:
+		// How long after our record the server may take to answer it (it paces records at one in 2 s), and more: a list that
+		// comes sooner may be the answer to the one before.
+		static constexpr auto ANSWER_WAIT = std::chrono::seconds(5);
+
+		void Add(KeptItem a_kept) { items.push_back(std::move(a_kept)); }
+
+		// The session said where this drop is: lying there, or gone (to a friend, or back to us).
+		void Heard(std::uint32_t a_dropId)
+		{
+			std::erase_if(items, [&](const KeptItem& a_kept) { return a_kept.item.dropId == a_dropId; });
+		}
+		// Our record went to the server, and a whole list of what lies there came since.
+		void Told(Clock::time_point a_now)
+		{
+			told = a_now;
+			listed = false;
+		}
+		void Listed() { listed = told.has_value(); }
+
+		// Whether the session has had its say: any still here it does not have lying (a friend took it since the save).
+		// Returned, and held no more.
+		std::vector<KeptItem> Settle(Clock::time_point a_now)
+		{
+			if (items.empty() || !listed || a_now - *told < ANSWER_WAIT) {
+				return {};
+			}
+			return std::exchange(items, {});
+		}
+
+		[[nodiscard]] const std::vector<KeptItem>& All() const { return items; }
+		std::vector<KeptItem>                      TakeAll() { return std::exchange(items, {}); }
+		void                                       Clear()
+		{
+			items.clear();
+			told.reset();
+			listed = false;
+		}
+
+	private:
+		std::vector<KeptItem>            items;
+		std::optional<Clock::time_point> told;
+		bool                             listed = false;
+	};
+
 	[[nodiscard]] inline std::vector<std::uint8_t> SaveKept(std::span<const KeptItem> a_items)
 	{
 		const auto                n = (std::min)(a_items.size(), MAX_KEPT);

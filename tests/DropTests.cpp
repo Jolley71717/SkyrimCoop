@@ -427,12 +427,17 @@ TEST("drop store: a player who leaves takes their offers and their drops lying w
 	CHECK(store.Find(theirs));
 	CHECK(store.TakerOf(taken) == 1);
 	CHECK(store.TakerOf(mine) == 1);  // back with them: their record says so when they come back
+	CHECK(store.TakerOf(offer) == 1);
 	// They come back with a world that never had it back (their game crashed first): it lies there again.
 	const auto back = store.Reconcile(1, DropRecord{ .sessionId = 9, .made = { 2 }, .taken = { taken } }, 9);
 	REQUIRE(back.returned.size() == 1);
 	CHECK(back.returned[0].dropId == mine);
 	CHECK(store.Find(mine));
 	CHECK(store.TakerOf(taken) == 1);
+	// ... and a save made while the server had not heard yet that their game took the offered one out of its world: so does that.
+	const auto late = store.Reconcile(1, DropRecord{ .sessionId = 9, .made = { 1, 2 }, .taken = { taken } }, 9);
+	REQUIRE(late.returned.size() == 1);
+	CHECK(late.returned[0].dropId == offer);
 }
 
 TEST("drop store: a record makes the book agree with a world: what it holds is its player's, what the book had them hold but it lacks lies there again")
@@ -908,7 +913,7 @@ namespace
 		Lying                      lying;
 		Unconfirmed                unconfirmed;
 		std::vector<KeptItem>      returns;    // on their way back into our world
-		std::vector<KeptItem>      entrusted;  // the session's to settle
+		Held                       entrusted;  // the session's to settle
 		std::uint64_t              session = 0;
 
 		[[nodiscard]] std::size_t Own(std::uint64_t a_nonce) const { return static_cast<std::size_t>(std::ranges::count(world, a_nonce)); }
@@ -925,11 +930,14 @@ namespace
 		{
 			Tick();
 			(void)a_store.Reconcile(US, record.ForSession(), session);
+			entrusted.Told(T0);
 			for (const auto& drop : a_store.Lying()) {
 				lying.Listed(drop);
+				entrusted.Heard(drop.dropId);
 			}
 			(void)lying.EndList();
-			entrusted.clear();
+			entrusted.Listed();
+			(void)entrusted.Settle(T0 + Held::ANSWER_WAIT);
 		}
 		void Tick()
 		{
@@ -953,7 +961,7 @@ namespace
 		[[nodiscard]] Save MakeSave() const
 		{
 			auto others = returns;
-			others.insert(others.end(), entrusted.begin(), entrusted.end());
+			others.insert(others.end(), entrusted.All().begin(), entrusted.All().end());
 			return { world, record.Save(), SaveKept(ItemsToKeep(record, lying, unconfirmed, session != 0 ? US : 0, others)) };
 		}
 		void Load(const Save& a_save)
@@ -965,7 +973,10 @@ namespace
 			CHECK(kept.has_value());
 			auto settled = SettleLoaded(kept.value_or(std::vector<KeptItem>{}), session);
 			returns = std::move(settled.toWorld);
-			entrusted = std::move(settled.toSession);
+			entrusted.Clear();
+			for (auto& item : settled.toSession) {
+				entrusted.Add(std::move(item));
+			}
 			if (session != 0) {
 				record.Bind(session);
 			}
@@ -1056,7 +1067,7 @@ TEST("drops in a save: loaded within the session it was made in: the session has
 	CHECK(game.returns.empty());
 	// A save made, or the session ended, before the session answers still has it.
 	CHECK(LoadKept(game.MakeSave().kept)->size() == 1);
-	CHECK(game.entrusted.size() == 1);
+	CHECK(game.entrusted.All().size() == 1);
 	game.Tell(store);
 	CHECK(game.Own(41) == 0);
 	CHECK(store.LyingCount() == 1);
@@ -1148,6 +1159,62 @@ TEST("drops in a save: only ours, let go of by this world, and not taken: a frie
 	unconfirmed.Heard(11);
 	CHECK((nonces() == std::vector<std::uint64_t>{ 2, 3, 7 }));
 	CHECK(ItemsToKeep(record, lying, unconfirmed, 0, others).size() == 2);  // in no session: those on their way back alone
+}
+
+TEST("server: an empty server's next player begins a session under a new id, as its book of drops is cleared; a friend still in keeps it")
+{
+	Fixture    f;
+	const auto first = f.Join(1, Fixture::MakeHello("Ada", 77));
+	const auto friendly = f.Join(2, Fixture::MakeHello("Bo", 78));
+	REQUIRE(first && friendly);
+	f.fake->Drop(1);
+	CHECK(f.LoggedSoon("server: player 1 left"));
+	const auto back = f.Join(3, Fixture::MakeHello("Ada", 77));
+	REQUIRE(back);
+	CHECK(back->playerId == 1);
+	CHECK(back->sessionId == first->sessionId);
+	f.fake->Drop(2);
+	CHECK(f.LoggedSoon("server: player 2 left"));
+	f.fake->Drop(3);
+	const auto leavings = [&] {
+		const auto lines = f.LogLines();
+		return std::ranges::count_if(lines, [](const std::string& a_line) { return a_line.find("server: player 1 left") != std::string::npos; });
+	};
+	for (int i = 0; i < 6000 && leavings() < 2; ++i) {
+		std::this_thread::sleep_for(5ms);
+	}
+	CHECK(leavings() == 2);
+	const auto anew = f.Join(4, Fixture::MakeHello("Ada", 77));
+	REQUIRE(anew);
+	CHECK(anew->playerId == 1);
+	CHECK(anew->sessionId != 0);
+	CHECK(anew->sessionId != first->sessionId);  // or a save's items out in the first are left to a book that forgot them
+}
+
+TEST("drops in a save: an item only the session can place is held until it says where it is, or its list has had time to and lacks it")
+{
+	Held held;
+	held.Add({ EVENING, Numbered(Item(1), 11, US) });
+	held.Add({ EVENING, Numbered(Item(2), 12, US) });
+	held.Add({ EVENING, Numbered(Item(3), 13, US) });
+	held.Heard(12);  // it lies there, or went to a friend
+	held.Heard(99);
+	CHECK(held.All().size() == 2);
+	held.Listed();  // the answer to nothing we asked
+	CHECK(held.Settle(T0 + 1h).empty());
+	held.Told(T0);
+	CHECK(held.Settle(T0 + 1h).empty());  // no list since
+	held.Listed();
+	CHECK(held.Settle(T0 + Held::ANSWER_WAIT - 1ms).empty());  // maybe the answer to our record before
+	CHECK(held.All().size() == 2);
+	held.Told(T0 + 2s);  // another load: another answer to wait for
+	CHECK(held.Settle(T0 + 1h).empty());
+	held.Listed();
+	CHECK(held.Settle(T0 + 2s + Held::ANSWER_WAIT).size() == 2);
+	CHECK(held.All().empty());
+	held.Add({ EVENING, Item(4) });
+	CHECK(held.TakeAll().size() == 1);
+	CHECK(held.All().empty());
 }
 
 TEST("drops in a save: the bytes hold the whole item and its session; any that can't be read hold none; the drops' record is as 0.3.0 wrote it")
