@@ -2,7 +2,7 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## Released (0.3.0)
+## In the newest version (0.3.1)
 
 This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.3.0) say how it was tested, what has not been seen in a game yet, and the known issues.
 
@@ -29,8 +29,11 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | Healing a friend (new in 0.3.0) | Heal Other and Healing Hands heal your friend |
 | Weather spells (new in 0.3.0) | Clear Skies, Storm Call and the like change everyone's sky |
 | Failed quests (new in 0.3.0) | A quest that fails for one fails for everyone |
+| Vampires (new in 0.3.1) | A friend who is or becomes a vampire is visible, with their own face |
+| War paint and make-up (new in 0.3.1) | A friend's face shows what its owner sees |
+| Graphics memory (new in 0.3.1) | Skyrim 1.7's own leak is fixed, based on DwemerEngineer's fix ([docs/TEXTURE-LEAK.md](TEXTURE-LEAK.md)) |
 
-## Next, in 0.3.1
+## Next
 
 | Feature | Issue |
 |---|---|
@@ -38,7 +41,6 @@ This is an alpha: these are in the released version and still have bugs. The [re
 | XP catch-up for a friend who is behind | [#138](https://github.com/Jolley71717/SkyrimCoop/issues/138) |
 | Quest catch-up for a friend who joins later | [#139](https://github.com/Jolley71717/SkyrimCoop/issues/139) |
 | Sitting, sleeping and working at crafting stations | [#83](https://github.com/Jolley71717/SkyrimCoop/issues/83) |
-| The game's own graphics memory leak fixed (1.7.104), with DwemerEngineer's fix built in | [docs/TEXTURE-LEAK.md](TEXTURE-LEAK.md) |
 | More Skyrim versions tested | [#152](https://github.com/Jolley71717/SkyrimCoop/issues/152) |
 
 ## Wanted after that, in no fixed order
@@ -81,7 +83,7 @@ This is an alpha: these are in the released version and still have bugs. The [re
 
 ## Skyrim versions
 
-| Version | Released (0.3.0) |
+| Version | Newest version (0.3.1) |
 |---|---|
 | 1.7.104, the current Steam version | made and tested on this version |
 | 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | experimental |
