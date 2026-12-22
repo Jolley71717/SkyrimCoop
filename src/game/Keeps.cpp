@@ -22,7 +22,7 @@ namespace Keeps
 		constexpr RE::FormID PLAYER_REF = 0x14;
 		constexpr RE::FormID GOLD = 0xF;  // Gold001
 
-		std::mutex        lock;  // over marks, ledger, counts and last
+		std::mutex        lock;  // over marks, ledger, counts, last and spellsSaid
 		KeepRules::Marks  marks;
 		KeepRules::Ledger ledger;
 		bool              installed = false;
@@ -46,6 +46,7 @@ namespace Keeps
 		};
 		Counts      counts;
 		std::string last;
+		std::set<std::pair<std::uint32_t, RE::FormID>> spellsSaid;  // the spells let through, by quest: each logged once
 
 		// ---- whose stage a script runs for ----
 
@@ -324,6 +325,9 @@ namespace Keeps
 						harmful += effect && effect->baseEffect && effect->baseEffect->IsDetrimental() ? 1 : 0;
 					}
 					if (KeepRules::MayAddSpell(session, constant, harmful, spell->effects.size())) {
+						if (spellsSaid.emplace(origin.quest, spell->GetFormID()).second) {
+							logs::info("Keeps: {} ({}, {}) puts the spell {:08X} on them: let through", QuestName(origin.quest), origin.function, session ? "a stage another player set" : "our own", spell->GetFormID());
+						}
 						return true;
 					}
 					denied(counts.curses, std::format("put the spell {:08X} on them, which only harms", spell->GetFormID()));

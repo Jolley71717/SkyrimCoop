@@ -41,11 +41,11 @@ expect engine 14 3d == 1 60
 dev where
 expect reply 'cell=00025E24' -- in the room
 dev console 'player.moveto 0005622B' -- into the box (set-up)
-wait until game 'Keeps: TG05 is over here and its stage 50 was left out' 60 -- its script asked, and was refused
-wait 15
+wait 25
 dev 'quest TG05'
 expect reply 'quest=TG05 .*enabled=0 .*current=200 ' -- not begun again (engine state)
 dev 'quest TG05SP'
 expect reply 'quest=TG05SP .*enabled=0 ' -- nor the scene's own quest
 dev downed
 expect reply 'movement=1 .*controls=' -- and our player can move
+expect game has 'Keeps: TG05 is over here and its stage 50 was left out' -- as its script asked, and was refused
