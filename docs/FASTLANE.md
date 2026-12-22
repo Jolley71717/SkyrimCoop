@@ -127,6 +127,17 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `scene` `commandedBy` `fade` `talking` | what the game's answer to an activation goes by too: the scene it is in; who commands it; its fade (0 none, 1 in, 2 out, 3 to 6 teleporting or going); in a talk with our player (`none`: not in high process) |
 | `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
+Three words of this runner's own:
+
+- `tell bot:<name> <verb ...>`: a line of the bot's script (`bot/Script.h`, no time before it), said as the lane gets there.
+  The bot is started with `--live 1`; with `--relative 1` its points are offsets from where the player stood.
+- `plant names [a player's name ...]`: the real names and numbers of this PC (the Windows user and folder, the computer, the
+  Steam ids and name, the addresses) go into a crash log beside the game's, `crash-fastlane-<time>.log`, deleted at the end.
+- `expect report clean`: the newest bug report since then holds that file and none of those names. A line says kinds and
+  counts, never a name (`tools/fastlane/names.ps1`). The report is deleted after it is read.
+
+`server --host-identity <hex>` makes the bot with that `--identity` the session's host: its `rules` are then everyone's.
+
 ## A scene of the lane's own
 
 The game starts a random encounter (a thief, a dragon, a traveller with a quest) as the player steps into a trigger box on a
@@ -172,6 +183,10 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `ending` | Riverwood's inn (`-GoTo 'coc RiverwoodSleepingGiantInn'`: the friend stands where the lane begins), the main story not begun; load a save again after | the farewell in Sovngarde begun together and ended by a friend far away: it holds our player at first, and lets go by itself after two minutes |
 | `stuck` | anywhere (it jumps to Riverwood's inn and to Irkngthand), with the Creation "A Dying Wish"; load the save again after | a quest a friend is ahead in never leaves our player without controls: Mercer's room gives them back, saving and waiting too; controls taken by something else are left alone; "A Dying Wish" stays our own |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
+| `hostrules` | outdoors, flat and empty (`-GoTo 'cow Tamriel -4 -6'`), the game in English; load the save again after | the host's rules, the bot hosting: with friendly fire off a friend's blow, arrow and spell take nothing, with it on a blow takes what the friend's game says it does; our blows' strength (skill, perks) and spell reach the friend; our follower and summon, and the friend's, are spared; the same blow at Novice, Adept and Legendary takes half, once and three times; `secondsLeft` of our player down is the host's; all of it ends with the session |
+| `report` | anywhere | the bug report, asked for by the dev channel and in the menu, holds none of this PC's real names and numbers |
+| `mods` | anywhere, the game in English | a friend with other mods: the notice on the HUD (`hudtext`), the log, the menu's Compare mods page |
+| `removeban` | anywhere; nobody banned here before; UDP 7780 free | this game hosts: in the menu a friend is removed and comes back, is banned and turned away, after hosting again too, and is let in again; friendly fire set in the menu reaches the friend |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |
 | `knock` | outdoors, flat, nobody near | a friend paralysed, then pushed: `paralyzed`, `knock`, `ragdoll`, lying, and up again; an NPC paralysed, down in the same call |

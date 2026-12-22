@@ -837,6 +837,26 @@ expect game none 'boom' -- nothing bad
 	$game.crashed = $false
 	$crashEnd = Write-Lane 'crash-end' "title a game that goes down on the last line`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs`ndev 'fake crash'"
 	Test-Case 'a game that went down on the last line: FAIL' @($crashEnd) 1 @('PASS.*it runs', 'FAIL.*the game still answers')
+
+	# The words for the bots and the bug report (names.ps1). The judge gets made-up names: the real ones are the lane's.
+	$tell = Write-Lane 'tell-no-line' "title a tell with nothing to say`nstep one`nneed game`ntell bot:friend"
+	Test-Case 'tell with no line: exit 2 in -Check' @($tell, '-Check') 2 @('tell wants bot:<name>')
+	$plant = Write-Lane 'plant-what' "title a plant of nothing known`nstep one`nneed game`nplant trees"
+	Test-Case 'plant of something else: exit 2 in -Check' @($plant, '-Check') 2 @('plant wants names')
+	. (Join-Path $PSScriptRoot 'names.ps1')
+	$made = @([pscustomobject]@{ Kind = 'Windows user'; Text = 'mira'; Word = $true }, [pscustomobject]@{ Kind = 'user folder'; Text = 'C:\Users\mira'; Word = $false })
+	$planted = [IO.File]::ReadAllText((New-NamesFile $work $made))
+	$clean = $planted.Replace('C:\Users\mira', '%USERPROFILE%').Replace('mira', '%USERNAME%')
+	foreach ($case in @(
+			@('a clean report', "head`n$clean`nMiranda came", '^$'),
+			@('one with a name left', "head`n$clean`nMIRA came", '^1 Windows user still in it, 1 time'),
+			@('one nothing was taken out of', $planted, '^1 user folder, 1 Windows user still in it|^1 Windows user, 1 user folder still in it'),
+			@('one without the planted file', 'head', 'nothing was looked at'),
+			@('one whose lines with names were dropped', "$NAMES_LINE`n$NAMES_LINE", 'nothing to judge'))) {
+		$cases++
+		$got = Get-ReportFault $case[1] $made
+		if ($got -notmatch $case[2]) { $failed++; Write-Host "FAIL  the report's judge, $($case[0]): '$got'" -ForegroundColor Red } else { Write-Host "ok    the report's judge, $($case[0])" }
+	}
 } finally {
 	$game.Stop()
 	Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue

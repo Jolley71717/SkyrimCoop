@@ -142,6 +142,7 @@ function Test-Line([string[]]$t) {
 		'set' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[3] -notmatch '\(') { return 'set wants <NAME> <dev command> <regex with a (group)>' } }
 		'log' { if ($n -ne 4 -or $t[1] -notmatch '^[A-Z][A-Z0-9_]*$' -or $t[2] -notmatch $SOURCE_RE -or $t[3] -notmatch '\(') { return 'log wants <NAME> <game|server|bot:name> <regex with a (group)>' } }
 		'bot' { if ($n -lt 2 -or $t[1] -notmatch '^[A-Za-z0-9_-]+$' -or ($n % 2) -ne 0) { return 'bot wants <name> [--flag value ...] (SkyrimCoopBot''s flags, in pairs)' } }
+		'plant' { if ($n -lt 2 -or $t[1] -ne 'names') { return 'plant wants names [a player''s name ...]' } }
 		'tell' { if ($n -lt 3 -or $t[1] -notmatch '^bot:[A-Za-z0-9_-]+$') { return 'tell wants bot:<name> <a line of its script, no time> (the bot started with --live 1)' } }
 		'stop' { if ($n -ne 2 -or $t[1] -notmatch '^bot:[A-Za-z0-9_-]+$') { return 'stop wants bot:<name>' } }
 		'wait' {
@@ -153,6 +154,7 @@ function Test-Line([string[]]$t) {
 		'press' { if ($n -lt 3 -or $t[1] -notmatch $AIM_RE) { return 'press wants <refHex|$NAME|name:text> <dev command...>' } }
 		'expect' {
 			if ($n -eq 3 -and $t[1] -eq 'reply') { return '' }
+			if ($n -eq 3 -and $t[1] -eq 'report' -and $t[2] -eq 'clean') { return '' }
 			if ($t[1] -eq 'rules') { return (Read-RulesLine $t).Why }
 			if ($t[1] -eq 'samples') {
 				if ($n -eq 6 -and $t[2] -match '^(all|some|last)$' -and $t[3] -match '^[A-Za-z0-9_]+$' -and $t[4] -match '^(==|!=|<|<=|>|>=|~)$') { return '' }
@@ -166,7 +168,7 @@ function Test-Line([string[]]$t) {
 			if ($n -eq 4 -and $t[1] -eq 'exit' -and $t[2] -match '^bot:[A-Za-z0-9_-]+$' -and $t[3] -match '^[0-9]+$') { return '' }
 			if ($n -eq 4 -and $t[1] -match $SOURCE_RE -and ($t[2] -eq 'has' -or $t[2] -eq 'none')) { return '' }
 			if ($n -eq 6 -and $t[1] -match $SOURCE_RE -and $t[2] -eq 'count' -and $t[4] -match '^(==|!=|<|<=|>|>=)$' -and $t[5] -match '^[0-9]+$') { return '' }
-			return 'expect wants reply <regex>, log <source> <regex>, rules <ref> <table>, samples all|some|last <field> <op> <value>, engine <ref> <field> <op> <value> [seconds], smooth <ref> <max jitter> [seconds], passes <ref> <field> <v1,v2,...> [seconds] [<field>=<value>...], exit bot:<name> <code>, or <source> has|none <regex>, or <source> count <regex> <op> <n>'
+			return 'expect wants reply <regex>, report clean, log <source> <regex>, rules <ref> <table>, samples all|some|last <field> <op> <value>, engine <ref> <field> <op> <value> [seconds], smooth <ref> <max jitter> [seconds], passes <ref> <field> <v1,v2,...> [seconds] [<field>=<value>...], exit bot:<name> <code>, or <source> has|none <regex>, or <source> count <regex> <op> <n>'
 		}
 		default { return "unknown directive '$($t[0])'" }
 	}
@@ -242,6 +244,8 @@ if ($Port -eq 0) {
 }
 $logDir = Join-Path ([IO.Path]::GetTempPath()) ("skyrimcoop-fastlane-{0}-{1}" -f $Port, (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Force $logDir | Out-Null
+. (Join-Path $PSScriptRoot 'names.ps1')
+$namesFile = $null  # plant names
 
 . (Join-Path $PSScriptRoot 'lib.ps1')
 # A lane's <ref> as the form id the game's lookat and pickinfo take: hex as eight digits, a name: by describe's id=.
@@ -426,8 +430,8 @@ try {
 		$text = $t -join ' '
 		if ($missing) { Say $(if ($gameUp) { 'FAIL' } else { 'SKIP' }) (Name-Of $line $text) "`$$missing has no value"; continue }
 		$proof = Get-LineProof ([string[]]$line.Words); $passes = $counts.PASS; $failures = $counts.FAIL
-		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
-		if ($t[0] -eq 'expect' -and $t[1] -in 'rules', 'samples') { $needsGame = $true }
+		$needsGame = $t[0] -in 'need', 'dc', 'set', 'aim', 'press', 'plant' -or ($t[0] -in 'waitfor', 'expect', 'log' -and $t[1] -eq 'game') -or ($t[0] -eq 'expect' -and $t[1] -eq 'reply' -and $null -eq $lastReply) -or ($t[0] -eq 'expect' -and $t[1] -in 'engine', 'smooth', 'passes')
+		if ($t[0] -eq 'expect' -and $t[1] -in 'rules', 'samples', 'report') { $needsGame = $true }
 		if ($needsGame -and -not $gameUp) {
 			if ($t[0] -eq 'need') { Say 'SKIP' "step $step" 'no game: the rest of the step needs one'; $stopped = 'no game'; continue }
 			if ($t[0] -eq 'dc') { $lastReply = $null }
@@ -498,6 +502,12 @@ try {
 				$windowFrom["bot:$name"] = $before; $cursor["bot:$name"] = $before
 				Write-Host "        bot $name`: SkyrimCoopBot $($argv -join ' ')"
 			}
+			'plant' {
+				$realNames = Get-RealNames @($t | Select-Object -Skip 2)
+				$namesFile = New-NamesFile (Split-Path $gameLog) $realNames
+				$namesAt = Get-Date
+				Write-Host "        in a crash log beside the game's: $(Get-KindCounts $realNames) (deleted at the end)"
+			}
 			'tell' {
 				$said = $t[2..($t.Count - 1)] -join ' '
 				$b = $bots[$t[1].Substring(4)]
@@ -547,7 +557,18 @@ try {
 				} else { $lastReply = $got; Say 'FAIL' (Name-Of $line "press $($t[1])") "refused: the crosshair is on $(if (Field $got 'target') { Field $got 'target' } else { $got })"; $stopped = 'a press was not on its reference' }
 			}
 			'expect' {
-				if ($t[1] -eq 'reply') {
+				if ($t[1] -eq 'report') {
+					# The newest bug report since the names were planted, read as a stranger on GitHub would; deleted after.
+					$what = Name-Of $line 'the bug report is clean'
+					$report = if ($namesFile) { Get-ChildItem (Split-Path $gameLog) -Filter 'SkyrimCoop-report-*.txt' | Where-Object { $_.LastWriteTime -ge $namesAt } | Sort-Object LastWriteTime | Select-Object -Last 1 }
+					if (-not $report) { Say 'FAIL' $what "no report was written$(if (-not $namesFile) { ', and no names planted' })"; $stopped = 'no report to read' }
+					else {
+						$text = Read-Text $report.FullName
+						$fault = Get-ReportFault $text $realNames
+						if ($fault) { Say 'FAIL' $what $fault } else { Say 'PASS' $what "none of $(Get-KindCounts $realNames) in its $(($text -split "`n").Count) lines" }
+						Remove-Item -LiteralPath $report.FullName -Force
+					}
+				} elseif ($t[1] -eq 'reply') {
 					if ($lastReply -and $lastReply -match $t[2]) { Say 'PASS' (Name-Of $line "reply /$($t[2])/") (Short-Line $Matches[0]) } else { Say 'FAIL' (Name-Of $line "reply /$($t[2])/") "got '$lastReply'" }
 				} elseif ($t[1] -eq 'engine') {
 					# The engine's own state of the reference (dev describe: its place, its 3D, its inventory list), read again
@@ -752,6 +773,7 @@ try {
 	if ($server.Process.HasExited) { Say 'FAIL' 'the server still runs' "it ended (exit $($server.Process.ExitCode))" }
 } finally {
 	foreach ($b in $bots.Values) { $b.Run.Close() }
+	if ($namesFile -and (Test-Path $namesFile)) { Remove-Item -LiteralPath $namesFile -Force }
 	if ($joined) { [void](Dev 'session leave') }
 	if ($script:dev) { Restore-Encounters }
 	foreach ($own in $ownSaves) {
