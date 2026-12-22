@@ -52,7 +52,7 @@ namespace Furniture
 	[[nodiscard]] bool EngineOwnsEvents(RE::Actor* a_actor);
 	// Developer channel `sit`: ours (in furniture or not, its state, the furniture, its kind and marker, the sits said),
 	// the sits of the NPCs we run as said (said npc=), then each actor another game says is in furniture: the furniture
-	// said and the one found here (found=; lacked=1 none), taken by our player (taken=), near it (near=, dist=), the actor
+	// said and the one found here (found=; lacked=1 none), every place in it somebody else.s (taken=), near it (near=, dist=), the actor
 	// that shows it here, its sit state and what its process names (occupies=), in it (seated=), held, assisted, the
 	// rounds and ways tried and the way that took (seatedBy=), given up, the times it was stood up (stands=) or taken out
 	// at once (quicks=), entries that stalled (stalls=), whether it was let go of (freed=, frees=), the marker said and
@@ -60,9 +60,9 @@ namespace Furniture
 	// cell for furniture; standsWritten=, standsWaiting=: get-ups started in an actor's update and still to be; frees=,
 	// freesWritten=, freesForced=, freesWaiting=: actors let go of, those done in their update, those the quick stop
 	// left in it, those still to be; heldNow=, assistedNow=: actors in the sets).
-	// `sit find <sit|sleep|lean|work|station|perch|any> [radius] [markers]`: the nearest furniture of that kind no one is
+	// `sit find <sit|bench|sleep|lean|work|station|perch|any> [radius] [markers]`: the nearest furniture of that kind no one is
 	// in within radius (default 3000) of our player, with its markers, bench type, distance and place, and whether the
-	// crosshair is on it (aimed=), for the rig; station is a work spot with a bench type (it opens a crafting menu: what a
+	// crosshair is on it (aimed=), for the rig; bench is a seat with two places or more, station a work spot with a bench type (it opens a crafting menu: what a
 	// player uses with no tool); invisible marker furniture (the idle spots only NPCs use) only with `markers`.
 	// `sit marks <id>`: the places the engine has taken in that furniture (taken=, by=marker:actor); 0 when it is free.
 	// `sit off <id>`: an NPC this game runs gets up (set-up).

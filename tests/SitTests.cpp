@@ -483,13 +483,44 @@ TEST("sit pick: the reference named when it is here and of that base; else the n
 	CHECK(!SitRules::Pick(PlayerIn(1, 0x00ABCDEF, 0), here));
 }
 
-TEST("sit taken: furniture our player is in is not given to theirs at the same marker, an unknown one, or one with a single marker")
+TEST("sit taken: a furniture with every place somebody else's is waited by; the other end of a bench is not; one in it has its place")
 {
-	CHECK(!SitRules::TakenByUs(false, 0, 0, 1));
-	CHECK(SitRules::TakenByUs(true, 1, 1, 2));
-	CHECK(!SitRules::TakenByUs(true, 1, 0, 2));  // the other end of the bench
-	CHECK(SitRules::TakenByUs(true, Protocol::NO_MARKER, 0, 2));
-	CHECK(SitRules::TakenByUs(true, 1, 0, 1));
+	CHECK(SitRules::Taken(false, SitRules::PutMarker(0, 1, false, -1)));   // a chair an NPC, a friend or our player is in
+	CHECK(!SitRules::Taken(false, SitRules::PutMarker(0, 2, false, 1)));   // a bench: its other end
+	CHECK(!SitRules::Taken(false, SitRules::PutMarker(0, 1, true, 0)));
+	CHECK(!SitRules::Taken(true, std::nullopt));
+}
+
+TEST("sit taken: waiting by a taken chair is no try: it is put in as soon as the chair is free, an hour later too")
+{
+	SitRules::Seat      seat;
+	auto                t = Steady::now();
+	SitRules::SeatFacts facts{ .actor = 7, .ready = true };  // wanted is false while it is taken (Furniture::Tend)
+	for (int second = 0; second < 3600; ++second) {
+		CHECK(seat.Step(facts, t += 1s) == Act::kNone);
+	}
+	CHECK(!seat.GivenUp());
+	facts.wanted = true;
+	CHECK(seat.Step(facts, t + 1s) == Act::kPut);
+}
+
+TEST("sit seat: a stand-in placed again after a save is another actor and is put back, however many saves")
+{
+	SitRules::Seat      seat;
+	auto                t = Steady::now();
+	SitRules::SeatFacts facts{ .wanted = true, .ready = true };
+	for (std::uint32_t save = 1; save <= 10; ++save) {
+		facts.actor = 0xFF000800 + save;
+		facts.state = State::kNormal;
+		facts.inWanted = false;
+		CHECK(seat.Step(facts, t += 60s) == Act::kPut);
+		facts.state = State::kIsSitting;
+		facts.inWanted = true;
+		CHECK(seat.Step(facts, t += 1s) == Act::kNone);
+		CHECK(seat.Seated());
+		CHECK(seat.Rounds() == 1);
+	}
+	CHECK(!seat.GivenUp());
 }
 
 TEST("sit held: in furniture, getting in or up, occupying it, or near the furniture its friend is in: not placed")

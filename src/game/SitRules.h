@@ -214,13 +214,6 @@ namespace SitRules
 		return best;
 	}
 
-	// A furniture our own player is in, at the marker they said (or one we can't tell apart: an unknown marker, or a
-	// furniture with one): theirs is not put in it here (the engine would refuse, or put it on our lap); it is held beside.
-	[[nodiscard]] constexpr bool TakenByUs(bool a_oursIsIt, std::uint8_t a_saidMarker, std::uint32_t a_ourMarker, std::uint32_t a_markers)
-	{
-		return a_oursIsIt && (a_saidMarker == Protocol::NO_MARKER || a_ourMarker == a_saidMarker || a_markers <= 1);
-	}
-
 	// The marker of the furniture to put it at: the one they said, when this game's has it and nobody else is at it here,
 	// else the free one the engine names (+2FF700: -1 when none is). None: it stands by it.
 	[[nodiscard]] constexpr std::optional<std::uint32_t> PutMarker(std::uint8_t a_said, std::uint32_t a_markers, bool a_saidFree, std::int32_t a_engineFree)
@@ -233,6 +226,11 @@ namespace SitRules
 		}
 		return std::nullopt;
 	}
+
+	// Every place of the furniture is somebody else's here (our player, an NPC, another friend: whoever the engine has at its
+	// markers): it stands by it, and that is no try of the seat's rounds, so it sits as soon as a place is free, however
+	// long that takes. One in it already has its place.
+	[[nodiscard]] constexpr bool Taken(bool a_inIt, std::optional<std::uint32_t> a_putMarker) { return !a_inIt && !a_putMarker; }
 
 	// The actor is held (not placed by its friend's or runner's states) within this of the furniture they are in. A long
 	// bench's or a bed's far end is some way off its reference. (Not NEAR: windows.h makes NEAR, near, FAR and far empty.)
@@ -359,7 +357,8 @@ namespace SitRules
 	// What the engine says of one actor this game shows (a stand-in, a copy).
 	struct SeatFacts
 	{
-		bool     wanted = false;    // its friend or runner is in furniture, and it is found here and free for it (Pick)
+		std::uint32_t actor = 0;    // which actor shows it here: another one (a stand-in placed again after a save) starts afresh
+		bool     wanted = false;    // its friend or runner is in furniture, and it is found here with a place for it (Pick, Taken)
 		bool     ready = false;     // actor and furniture are here with their 3D for READY_AFTER, and the actor near it
 		SitState state = SitState::kNormal;  // its sit/sleep state
 		bool     inWanted = false;  // its AI process names that furniture
@@ -410,6 +409,12 @@ namespace SitRules
 	public:
 		Act Step(const SeatFacts& a_facts, Clock::time_point a_now)
 		{
+			// The rounds are one actor's: a stand-in taken out for a save and placed again is another, and has all its tries
+			// (each seat counts as a round: after MAX_ROUNDS saves its friend's stood by the chair for good).
+			if (a_facts.actor != actor) {
+				*this = {};
+				actor = a_facts.actor;
+			}
 			assist = false;
 			const bool occupies = Occupying(a_facts.inWanted, a_facts.inOther, a_facts.state);
 			const bool inOther = a_facts.inOther && occupies;  // another only picked (state normal) is not "in" it
@@ -614,6 +619,7 @@ namespace SitRules
 			step = 0;
 		}
 
+		std::uint32_t                    actor = 0;  // whose seat it is (SeatFacts::actor)
 		bool                             seated = false;
 		bool                             assist = false;
 		bool                             givenUp = false;

@@ -44,7 +44,7 @@ namespace Furniture
 			std::optional<Clock::time_point> lastScan;      // the last walk of the cell for it (SitRules::RESCAN_EVERY)
 			// What was found and seen, last tick (for `sit`).
 			RE::FormID                       found = 0;     // the furniture here (0: none found)
-			bool                             taken = false;  // our player is in it, at that marker
+			bool                             taken = false;  // every place in it is somebody else's here
 			bool                             nearBy = false;
 			float                            dist = -1.0f;  // the actor from the furniture
 			std::uint32_t                    state = 0;     // its sit/sleep state
@@ -84,7 +84,7 @@ namespace Furniture
 		struct Counts
 		{
 			std::uint64_t sent = 0, heard = 0, notBelieved = 0, lacked = 0, taken = 0, scans = 0;
-			std::uint64_t puts = 0, putsTaken = 0, noMarker = 0, stands = 0, quicks = 0, frees = 0, releases = 0, handedToUs = 0;
+			std::uint64_t puts = 0, putsTaken = 0, stands = 0, quicks = 0, frees = 0, releases = 0, handedToUs = 0;
 		};
 		Counts                     counts;
 		std::atomic<std::uint64_t> eventsKept{ 0 };     // graph events of ours not sent: the engine's furniture play
@@ -205,14 +205,17 @@ namespace Furniture
 			return root ? RE::BSFurnitureMarkerNode::GetNumFurnitureMarkers(root) : 0;
 		}
 
-		// Whether nobody but a_actor is at that marker, as the engine keeps who is on the reference (ExtraUsedMarkers).
+		// Whether nobody but a_actor is at that marker, as the engine keeps who is on the reference (ExtraUsedMarkers), read by
+		// its own function under the reference's lock: +2FF140 as its Sit package asks it (+485A50); true: those in it only,
+		// not one an NPC on its way has reserved.
 		bool MarkerFree(RE::TESObjectREFR* a_furniture, std::uint32_t a_marker, const RE::Actor* a_actor)
 		{
-			const auto used = a_furniture->extraList.GetByType<RE::ExtraUsedMarkers>();
-			return !used || std::ranges::none_of(used->usedMarkers, [&](const RE::MarkerUsedData& a_used) {
-				const auto by = a_used.markerID == a_marker ? a_used.actorinMarker.get() : nullptr;
-				return by && by.get() != a_actor;
-			});
+			using By = RE::ObjectRefHandle* (*)(RE::TESObjectREFR*, RE::ObjectRefHandle*, std::uint32_t, bool);
+			static REL::Relocation<By> whoIsAt{ REL::RelocationID(19763, 20158) };  // +2FF140; SE +2A5350
+			RE::ObjectRefHandle handle;
+			whoIsAt(a_furniture, &handle, a_marker, true);
+			const auto by = handle.get();
+			return !by || by.get() == a_actor;
 		}
 
 		// A marker of that furniture the actor may use, as the engine's Sit package picks one (+485A50): -1 when none is.
@@ -446,23 +449,24 @@ namespace Furniture
 				logs::info("Furniture: {} is in {:08X} (base {:08X}), which this game has not got near it: shown standing by it", RiderText(a_rider), a_wanted.sit.furniture,
 					a_wanted.sit.base);
 			}
-			// Furniture our own player is in, at that marker: theirs waits beside it.
+			const SitState state = StateOf(actor.get());
+			const auto     occupies = OccupiedBy(actor.get());
+			// Its place in it: the one they said when it is free here, else another; all of them somebody else's (our player,
+			// an NPC, another friend): theirs waits beside it until one is free.
 			a_wanted.taken = false;
-			if (furniture) {
-				if (const auto player = RE::PlayerCharacter::GetSingleton()) {
-					const auto ours = OccupiedBy(player);
-					a_wanted.taken = SitRules::TakenByUs(ours && ours.get() == furniture.get(), a_wanted.sit.marker, MarkerOf(player), Markers(furniture.get()));
-				}
+			std::optional<std::uint32_t> place;
+			if (furniture && furniture->Is3DLoaded()) {
+				const auto marker = a_wanted.sit.marker;
+				place = SitRules::PutMarker(marker, Markers(furniture.get()), MarkerFree(furniture.get(), marker, actor.get()), FreeMarker(furniture.get(), actor.get()));
+				a_wanted.taken = SitRules::Taken(occupies && occupies.get() == furniture.get() && state != SitState::kNormal, place);
 				if (a_wanted.taken) {
 					if (!std::exchange(a_wanted.saidTaken, true)) {
 						++counts.taken;
-						logs::info("Furniture: {} is in {:08X}, where our player is: shown standing by it", RiderText(a_rider), furniture->GetFormID());
+						logs::info("Furniture: {} is in {:08X}, where every place is taken here: shown standing by it until one is free", RiderText(a_rider), furniture->GetFormID());
 					}
 					furniture.reset();
 				}
 			}
-			const SitState state = StateOf(actor.get());
-			const auto     occupies = OccupiedBy(actor.get());
 			const RE::NiPoint3 spot{ a_wanted.sit.x, a_wanted.sit.y, a_wanted.sit.z };
 			a_wanted.dist = furniture ? Distance(actor->GetPosition(), furniture->GetPosition()) : Distance(actor->GetPosition(), spot);
 			a_wanted.nearBy = a_wanted.dist <= SitRules::HOLD_RADIUS;
@@ -473,6 +477,7 @@ namespace Furniture
 				a_wanted.readySince.reset();
 			}
 			SitRules::SeatFacts facts;
+			facts.actor = id;
 			facts.wanted = furniture != nullptr;
 			facts.ready = ready && a_now - *a_wanted.readySince >= SitRules::READY_AFTER;
 			facts.state = state;
@@ -488,18 +493,14 @@ namespace Furniture
 				{
 					const auto before = PutReadings(actor.get(), furniture.get());
 					const auto said = a_wanted.sit.marker;
-					const auto marker = SitRules::PutMarker(said, Markers(furniture.get()), MarkerFree(furniture.get(), said, actor.get()), FreeMarker(furniture.get(), actor.get()));
-					if (!marker) {
-						++counts.noMarker;
-						logs::info("Furniture: {} not put in {:08X} ({}): no marker of it is free ({})", RiderText(a_rider), furniture->GetFormID(),
-							SitRules::KindName(a_wanted.sit.kind), before);
-						break;
+					if (!place) {
+						break;  // ready means the furniture's 3D is here, and wanted that a place is free: never
 					}
 					++counts.puts;
-					const bool took = PutIn(actor.get(), furniture.get(), *marker);
+					const bool took = PutIn(actor.get(), furniture.get(), *place);
 					counts.putsTaken += took ? 1 : 0;
 					logs::info("Furniture: {} is put in {:08X} ({}) at marker {} (said {}): taken={} sitState={} (before: {})", RiderText(a_rider), furniture->GetFormID(),
-						SitRules::KindName(a_wanted.sit.kind), *marker, said, took ? 1 : 0, static_cast<std::uint32_t>(StateOf(actor.get())), before);
+						SitRules::KindName(a_wanted.sit.kind), *place, said, took ? 1 : 0, static_cast<std::uint32_t>(StateOf(actor.get())), before);
 				}
 				break;
 			case SitRules::Act::kStand:
@@ -660,9 +661,11 @@ namespace Furniture
 			const auto tes = RE::TES::GetSingleton();
 			// station: a work spot that opens a crafting menu (a bench type), the only kind a player uses with no tool.
 			const bool station = a_kind == "station";
-			const auto kind = station ? std::optional{ Protocol::SitKind::kWork } : KindNamed(a_kind);
+			// bench: a seat with a place for more than one.
+			const bool bench = a_kind == "bench";
+			const auto kind = station ? std::optional{ Protocol::SitKind::kWork } : bench ? std::optional{ Protocol::SitKind::kSit } : KindNamed(a_kind);
 			if (!player || !tes || (!kind && a_kind != "any")) {
-				return "usage: sit find <sit|sleep|lean|work|station|perch|any> [radius] [markers]";
+				return "usage: sit find <sit|bench|sleep|lean|work|station|perch|any> [radius] [markers]";
 			}
 			const auto                       inUse = InUse();
 			const auto                       at = player->GetPosition();
@@ -679,7 +682,8 @@ namespace Furniture
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const auto itsKind = SitRules::KindOf(SitState::kNormal, furniture->furnFlags.underlying(), furniture->workBenchData.benchType.underlying());
-				if ((kind && itsKind != *kind) || (station && !SitRules::IsStation(furniture->workBenchData.benchType.underlying()))) {
+				if ((kind && itsKind != *kind) || (station && !SitRules::IsStation(furniture->workBenchData.benchType.underlying())) ||
+					(bench && Markers(a_ref) < 2)) {
 					return RE::BSContainer::ForEachResult::kContinue;
 				}
 				const float d = Distance(a_ref->GetPosition(), at);
@@ -1023,10 +1027,10 @@ namespace Furniture
 			freesWaiting = freeIds.size();
 		}
 		out += std::format(
-			" | sits sent={} heard={} notBelieved={} lacked={} taken={} scans={} puts={} putsTaken={} noMarker={} stands={} standsWritten={} standsWaiting={} quicks={} frees={} "
+			" | sits sent={} heard={} notBelieved={} lacked={} taken={} scans={} puts={} putsTaken={} stands={} standsWritten={} standsWaiting={} quicks={} frees={} "
 			"freesWritten={} freesForced={} freesWaiting={} releases={} "
 			"handedToUs={} heldNow={} assistedNow={} assistFrames={} eventsKept={}",
-			counts.sent, counts.heard, counts.notBelieved, counts.lacked, counts.taken, counts.scans, counts.puts, counts.putsTaken, counts.noMarker, counts.stands,
+			counts.sent, counts.heard, counts.notBelieved, counts.lacked, counts.taken, counts.scans, counts.puts, counts.putsTaken, counts.stands,
 			standsWritten.load(std::memory_order_relaxed), standsWaiting, counts.quicks, counts.frees, freesWritten.load(std::memory_order_relaxed),
 				freesForced.load(std::memory_order_relaxed), freesWaiting, counts.releases, counts.handedToUs, heldNow, assistedNow,
 			assistFrames.load(std::memory_order_relaxed), eventsKept.load(std::memory_order_relaxed));

@@ -10,7 +10,7 @@ title seats: ours is told, a taken chair is waited for, a bench is shared, beds,
 
 step ours
 need game
-bot watcher --radius 100 --seconds 60 -- a friend who listens
+bot watcher --radius 100 --seconds 45 -- a friend who listens
 wait until bot:watcher 'welcomed as player ([0-9]+)' 15
 set CHAIR 'sit find sit 3000' 'furniture id=([0-9A-F]{8})' -- a seat no one uses
 set BASE 'sit find sit 3000' 'base=([0-9A-F]{8})'
@@ -22,21 +22,24 @@ expect engine 14 sit == 3 15 -- our player sits (engine state)
 dev sit
 expect reply 'ours in=1 state=3 furn=$CHAIR ' -- and we say so
 wait until bot:watcher 'sit player [0-9]+ on $CHAIR base $BASE ' 5 -- the friend hears which chair
+expect exit bot:watcher 0
 
 step wait
 need game
 bot waiter --at $CX,$CY,$CZ --sit $CHAIR:$BASE --seconds 70 -- a friend says they sit in the chair our player is in
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+wait until bot:waiter 'sit player [0-9]+ on $CHAIR base $BASE ' 5 -- and hears, as they join, that we sit in it
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
 wait until game 'Furniture: player=[0-9]+ is in $CHAIR, where ' 15 -- the chair is known as taken
 wait 40
 expect engine 14 sit == 3 -- our player still sits
 dev console '$CHAIR.activate player' -- and gets up
 expect engine 14 sit == 0 10
-wait until bot:watcher 'sit player [0-9]+ off ' 5 -- the friend hears that too
-expect engine standin sit == 3 15 -- and the one who waited sits, 40 seconds on
+wait until bot:waiter 'sit player [0-9]+ off ' 5 -- the friend hears that too
+expect engine $COPY sit == 3 15 -- and the one who waited sits, 40 seconds on
 dev 'sit marks $CHAIR'
 expect reply 'taken=1 ' -- in that chair (engine state)
-expect exit bot:waiter 0 40
+expect exit bot:waiter 0
 
 step bench
 need game
@@ -51,8 +54,8 @@ bot right --at $BX,$BY,$BZ --sit $BENCH:$BB:0 --seconds 28 -- another at its fir
 wait 14
 dev 'sit marks $BENCH'
 expect reply 'taken=2 by=(0:[0-9A-F]{8},1:[0-9A-F]{8}|1:[0-9A-F]{8},0:[0-9A-F]{8})$' -- both on it, one at each place (engine state)
-expect exit bot:left 0 40
-expect exit bot:right 0 10
+expect exit bot:left 0
+expect exit bot:right 0
 wait 4
 dev 'sit marks $BENCH'
 expect reply 'taken=0 ' -- and the bench is free once they left
@@ -66,10 +69,11 @@ set DY 'sit find sleep 6000' ' y=(-?[0-9]+)'
 set DZ 'sit find sleep 6000' ' z=(-?[0-9]+)'
 bot sleeper --at $DX,$DY,$DZ --sit $BED:$DB --getup-at 14 --seconds 26
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
-expect engine standin sit == 7 12 -- asleep in it (engine state)
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sit == 7 12 -- asleep in it (engine state)
 wait until bot:sleeper 'do getup' 15
-expect engine standin sit == 0 14 -- up again
-expect exit bot:sleeper 0 20
+expect engine $COPY sit == 0 14 -- up again
+expect exit bot:sleeper 0
 
 step station
 need game
@@ -80,10 +84,11 @@ set FY 'sit find station 6000' ' y=(-?[0-9]+)'
 set FZ 'sit find station 6000' ' z=(-?[0-9]+)'
 bot smith --at $FX,$FY,$FZ --sit $FORGE:$FB --getup-at 14 --seconds 26
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
-expect engine standin sit == 3 12 -- at work at it (engine state)
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sit == 3 12 -- at work at it (engine state)
 wait until bot:smith 'do getup' 15
-expect engine standin sit == 0 14 -- done
-expect exit bot:smith 0 20
+expect engine $COPY sit == 0 14 -- done
+expect exit bot:smith 0
 
 step lean
 need game
@@ -94,8 +99,9 @@ set LY 'sit find lean 6000 markers' ' y=(-?[0-9]+)'
 set LZ 'sit find lean 6000 markers' ' z=(-?[0-9]+)'
 bot leaner --at $LX,$LY,$LZ --sit $WALL:$LB --seconds 20
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
-expect engine standin sit == 3 12 -- leans there (engine state)
-expect exit bot:leaner 0 20
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sit == 3 12 -- leans there (engine state)
+expect exit bot:leaner 0
 
 step npc
 need game
@@ -107,7 +113,7 @@ dev 'sit marks $CHAIR'
 expect reply 'by=[0-9]+:00013485' -- in that chair
 wait until bot:keeper 'do npcup' 25
 expect engine 00013485 sit == 0 12 -- and gets up as they do there
-expect exit bot:keeper 0 30
+expect exit bot:keeper 0
 
 step join
 need game
@@ -117,33 +123,38 @@ wait until bot:early 'do sit' 15
 wait 3
 dev session join 127.0.0.1:$PORT -- and we come back
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
-expect engine standin sit == 3 15 -- seated, as they were before we came
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sit == 3 15 -- seated, as they were before we came
 
 step save1
 need game
-expect engine standin sit == 3 -- the friend sits
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sit == 3 -- the friend sits
 dev console save SkyrimCoopLane
 wait until game 'Save: saving .SkyrimCoopLane' 10
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20 -- placed again after it
-expect engine standin sit == 3 15 -- and back in their seat
+expect engine $COPY sit == 3 15 -- and back in their seat
 
 step save2
 need game
 dev console save SkyrimCoopLane
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
-expect engine standin sit == 3 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sit == 3 15
 
 step save3
 need game
 dev console save SkyrimCoopLane
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
-expect engine standin sit == 3 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sit == 3 15
 
 step save4
 need game
 dev console save SkyrimCoopLane
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 20
-expect engine standin sit == 3 15 -- the fourth save too: a save is no try of theirs
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sit == 3 15 -- the fourth save too: a save is no try of theirs
 dev 'sit marks $CHAIR'
 expect reply 'taken=1 ' -- in the chair they said, not another
 
@@ -153,5 +164,6 @@ dev console load SkyrimCoopLane -- that save, no other
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 30
-expect engine standin sit == 3 20 -- and after a load
-expect exit bot:early 0 120
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY sit == 3 20 -- and after a load
+expect exit bot:early 0
