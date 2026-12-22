@@ -6,6 +6,7 @@
 
 namespace RE
 {
+	class TESObjectREFR;
 	class TESQuest;
 }
 
@@ -37,6 +38,10 @@ namespace Keeps
 
 	// A reward of a quest given to our player by us (QuestRewards): the quest may take it back.
 	void Given(std::uint32_t a_quest, std::uint32_t a_item, std::uint32_t a_count);
+
+	// Gives our player a reference as an object's own script does: ObjectReference.Enable, when it is not there yet, and
+	// AddItem, through the script engine. False: it took no call. Main thread.
+	bool HandOver(RE::TESObjectREFR* a_thing);
 
 	// What each quest gave our player (KeepRules::Ledger) is known until a load: it is in no save.
 	void ForgetWorld();

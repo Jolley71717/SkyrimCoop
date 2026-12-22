@@ -652,6 +652,31 @@ TEST("quest rules: a dropped vision still owes Dragonrend's three words, and not
 	}
 }
 
+TEST("quest rules: a story made here to its end gives what only its object gave, when a later quest needs it, once and to who has none")
+{
+	const auto blood = QuestRules::HandedBy(QuestRules::HANDED_THINGS, "dlc1vq05", Stage(1, 200));
+	REQUIRE(blood.size() == 1);
+	CHECK(blood[0].alias == 11);
+	CHECK(blood[0].needs == "DLC1VQ06");
+	CHECK(blood[0].until == 70);
+	CHECK(QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DLC1VQ05", Stage(1, 140)).empty());  // its object still gives it
+	CHECK(QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DLC1VQ05", Objective(1, 200, 3)).empty());
+	CHECK(QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DLC1VQ05", Completed(1)).size() == 1);  // ended without its stage
+	CHECK(QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DLC1VQ05", Failed(1)).size() == 1);
+	CHECK(QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DLC1VQ07", Stage(1, 200)).empty());  // the bow: Harkon falls without it
+	const auto dragon = QuestRules::HandedBy(QuestRules::HANDED_THINGS, "DA04", Stage(1, 105));  // Septimus dead
+	REQUIRE(dragon.size() == 1);
+	CHECK(dragon[0].needs == "MQ206");
+	CHECK(dragon[0].until == 20);
+
+	CHECK(QuestRules::HandsOver({ .past = true }));
+	CHECK(!QuestRules::HandsOver({ .past = false }));                       // a friend ends it now
+	CHECK(!QuestRules::HandsOver({ .past = true, .needDone = true }));      // read here already
+	CHECK(!QuestRules::HandsOver({ .past = true, .sessionPast = true }));   // the session's word brings them past it
+	CHECK(!QuestRules::HandsOver({ .past = true, .has = true }));
+	CHECK(!QuestRules::HandsOver({ .past = true, .given = true }));         // DA04 105, then its 200
+}
+
 TEST("quest rules: what is owed is paid for a stage never run here, dropped or passed, and for no other verdict")
 {
 	using QuestRules::Verdict;

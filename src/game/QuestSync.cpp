@@ -104,6 +104,17 @@ namespace QuestSync
 			bool              unlocked = false;  // Game.UnlockWord asked
 		};
 		std::vector<OwedWord> owedWords;
+
+		// A thing an object of a quest gives, given to our player as the quest was made here to its end (HANDED_THINGS).
+		struct Handed
+		{
+			std::uint32_t        quest = 0;
+			std::uint32_t        alias = 0;
+			RE::TESBoundObject*  base = nullptr;
+			Clock::time_point    since;
+			bool                 done = false;  // they have it, or it was given up: kept, so it is given once
+		};
+		std::vector<Handed> handed;
 		constexpr auto       OWED_WAIT = std::chrono::seconds{ 30 };
 		bool                 askAgain = false;
 		QuestRules::StoryStarter story;            // brings our player's story through the quests the session has ended
@@ -147,6 +158,9 @@ namespace QuestSync
 			std::uint64_t owedWords = 0;    // words of power taught here for a stage not made here (STAGE_OWED)
 			std::uint64_t owedStarts = 0;   // next quests started here for one
 			std::uint64_t owedRefused = 0;  // ... the game would not start
+			std::uint64_t handed = 0;       // things an object gives, given to our player as its quest ended here (HANDED_THINGS)
+			std::uint64_t handedLate = 0;   // ... not come by the script engine in OWED_WAIT: one of the kind given
+			std::uint64_t handedNot = 0;    // ... not there to give
 			std::uint64_t passed = 0;      // ... a stage below the current one of a quest started here: not set again
 			std::uint64_t notStarted = 0;  // ... an objective or end of a quest not started here
 			std::uint64_t stopped = 0;     // ... of a quest this game stopped part way without ending: not started again
@@ -1420,6 +1434,75 @@ namespace QuestSync
 			}
 		}
 
+		std::int64_t Carried(RE::TESBoundObject* a_base)
+		{
+			const auto player = Player();
+			if (!player || !a_base) {
+				return 0;
+			}
+			const auto held = player->GetInventoryCounts([&](RE::TESBoundObject& a_object) { return &a_object == a_base; });
+			const auto it = held.find(a_base);
+			return it != held.end() ? it->second : 0;
+		}
+
+		RE::TESQuest* QuestNamed(std::string_view a_editorId)
+		{
+			const auto it = std::ranges::find_if(catalog, [&](const auto& a_known) { return QuestRules::SameName(EditorId(a_known.quest), a_editorId); });
+			return it != catalog.end() ? it->quest : nullptr;
+		}
+
+		// Before an entry of the session's past that ends a quest is made here: what the quest's object would have given our
+		// player, and a later quest needs (QuestRules::HandsOver). The alias still holds it: its own reference is given.
+		void HandOver(RE::TESQuest* a_quest, const Entry& a_entry, std::uint32_t a_reporter, Clock::time_point a_now)
+		{
+			for (const auto& thing : QuestRules::HandedBy(QuestRules::HANDED_THINGS, EditorId(a_quest), a_entry)) {
+				const auto needs = QuestNamed(thing.needs);
+				if (!needs) {
+					continue;
+				}
+				const auto ref = a_quest->GetAliasedRef(thing.alias).get();
+				const auto base = ref ? ref->GetBaseObject() : nullptr;
+				const auto known = [&](Entry::Kind a_kind, std::uint16_t a_index) { return view.Known(Entry{ needs->GetFormID(), a_kind, a_index, 0 }) != nullptr; };
+				if (!QuestRules::HandsOver({ .past = a_reporter == 0,
+						.needDone = StageDone(needs, thing.until) || needs->IsCompleted(),
+						.sessionPast = known(Entry::kStage, thing.until) || known(Entry::kCompleted, 0) || known(Entry::kFailed, 0),
+						.has = Carried(base) > 0,
+						.given = std::ranges::any_of(handed, [&](const Handed& a_h) { return a_h.quest == a_quest->GetFormID() && a_h.alias == thing.alias; }) })) {
+					continue;
+				}
+				const bool asked = base && Keeps::HandOver(ref.get());
+				counts.handedNot += asked ? 0 : 1;
+				handed.push_back({ a_quest->GetFormID(), thing.alias, base, a_now, !asked });
+				if (asked) {
+					logs::info("Quests: {} ends here as the session's past, and {} needs what our player never took in it ({}): given to them", EditorId(a_quest), thing.needs, base->GetName());
+				} else {
+					logs::warn("Quests: {} ends here as the session's past, and {} needs what our player never took in it: its alias {} holds nothing to give", EditorId(a_quest), thing.needs, thing.alias);
+				}
+			}
+		}
+
+		// Whether what was handed over came; if not, one of its kind, which the later quest takes as well (it asks for the kind).
+		void StepHanded(Clock::time_point a_now)
+		{
+			for (auto& thing : handed) {
+				if (thing.done) {
+					continue;
+				}
+				if (Carried(thing.base) > 0) {
+					thing.done = true;
+					++counts.handed;
+				} else if (a_now - thing.since >= OWED_WAIT) {
+					thing.done = true;
+					if (const auto player = Player()) {
+						NoteThread();
+						player->AddObjectToContainer(thing.base, nullptr, 1, nullptr);
+						++counts.handedLate;
+						logs::warn("Quests: {} did not come to our player in {} s: one of its kind given", thing.base->GetName(), OWED_WAIT.count());
+					}
+				}
+			}
+		}
+
 		// The shared quests that a_wanted.
 		template <class W, class F>
 		void EachShared(W&& a_wanted, F&& a_each)
@@ -1633,6 +1716,7 @@ namespace QuestSync
 			heldStages.clear();
 			checks.clear();
 			owedWords.clear();  // the save loaded has its own words; the session's word owes them again
+			handed.clear();     // ... and its own things
 			// What happened before is in the world as it is, not news; its stages were set here all the same (a stop ends
 			// a run's stages: a radiant job started again sets them anew).
 			TakeAsPast();
@@ -2146,6 +2230,9 @@ namespace QuestSync
 					logs::info("Quests: {} stage {} ends what holds our player since an earlier stage of it, and they still cannot move: it is made here",
 						QuestName(step->want.entry.questId), step->want.entry.index);
 				}
+				if (const auto quest = QuestOf(step->want.entry.questId)) {
+					HandOver(quest, step->want.entry, step->want.reporter, now);
+				}
 				Make(step->want.entry, step->want.reporter);
 				break;
 			case QuestRules::Verdict::kHas:
@@ -2204,6 +2291,7 @@ namespace QuestSync
 			StepStory(now);
 		}
 		StepWords(now);
+		StepHanded(now);
 		for (const auto& held : maker.TakeHeld()) {
 			++counts.farHeld;
 			if (held.behind) {
@@ -2696,7 +2784,7 @@ namespace QuestSync
 							   "forcedAtStart={} locsAtStart={} ownAtStart={} startFailed={} cannotStart={} runsRetried={} runsRefusedOut={} stopsMade={} restarts={} rewanted={} "
 							   "notLoaded={} locApart={} rewritten={} locSlot={} locMap={} locChecked={}/{} locUnread={} stopsHeld={} endsSaid={} endedHere={} "
 							   "stopsOld={} orphansStopped={} candidates={} lastOrphan={} lastStartThread={} lastRun={} runsCaught={} startsBegun={} stagesWaited={} failedStarts={} startsHeldFar={} startsFarGaveUp={} "
-							   "owedWords={} owedWaiting={} owedStarts={} owedRefused={}",
+							   "owedWords={} owedWaiting={} owedStarts={} owedRefused={} handed={}/{}/{}",
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
@@ -2716,7 +2804,7 @@ namespace QuestSync
 				Counted(counts.stopsOld), Counted(counts.orphansStopped), follower.Candidates(), lastOrphan, lastStartThread, lastRun,
 				Counted(counts.runsCaught), Counted(counts.startsBegun), Counted(counts.stagesWaited), Counted(failedStarts.load(std::memory_order_relaxed)),
 				Counted(counts.startsHeldFar), Counted(counts.startsFarGaveUp), Counted(counts.owedWords), owedWords.size(),
-				Counted(counts.owedStarts), Counted(counts.owedRefused));
+				Counted(counts.owedStarts), Counted(counts.owedRefused), Counted(counts.handed), Counted(counts.handedLate), Counted(counts.handedNot));
 		}
 		// `quests word <hex>`: a word of power as the game has it for our player, and whether they have its shout.
 		if (words[0] == "word") {

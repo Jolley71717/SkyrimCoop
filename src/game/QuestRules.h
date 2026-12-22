@@ -4,6 +4,7 @@
 #include "Protocol.h"
 #include "QuestAudit.h"
 #include "QuestBook.h"
+#include "HandedRows.h"
 #include "StageRows.h"
 
 #include <algorithm>
@@ -927,6 +928,32 @@ namespace QuestRules
 	{
 		std::vector<StageOwed> out;
 		std::ranges::copy_if(a_owed, std::back_inserter(out), [&](const StageOwed& a_o) { return a_o.stage == a_stage && CompareName(a_o.editorId, a_editorId) == 0; });
+		return out;
+	}
+
+	// Whether what an object of a quest gives (HANDED_THINGS) is given to our player as that quest is made here to its end.
+	// Only the session's past does that without them: they never came to the object, and once the quest is over it gives
+	// nothing any more (its alias is empty, or what opens the way to it is gone).
+	struct HandingHere
+	{
+		bool past = false;         // the session's past, not what a friend does now
+		bool needDone = false;     // the later quest had the thing used here already
+		bool sessionPast = false;  // ... or the session is past that: its word brings our player past it too
+		bool has = false;          // they carry one
+		bool given = false;        // given to them once already
+	};
+
+	[[nodiscard]] constexpr bool HandsOver(const HandingHere& a_here) { return a_here.past && !a_here.needDone && !a_here.sessionPast && !a_here.has && !a_here.given; }
+
+	// The things lost with an entry of the session's word made here: a stage at or past the one that ends their quest, or its
+	// end itself.
+	[[nodiscard]] inline std::vector<HandedThing> HandedBy(std::span<const HandedThing> a_things, std::string_view a_editorId, const Entry& a_entry)
+	{
+		std::vector<HandedThing> out;
+		std::ranges::copy_if(a_things, std::back_inserter(out), [&](const HandedThing& a_t) {
+			const bool ends = a_entry.kind == Entry::kCompleted || a_entry.kind == Entry::kFailed || (a_entry.kind == Entry::kStage && a_entry.index >= a_t.ends);
+			return ends && CompareName(a_t.editorId, a_editorId) == 0;
+		});
 		return out;
 	}
 

@@ -233,6 +233,15 @@ namespace Keeps
 				}
 				return true;
 			}
+			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
+				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
+				if (quest && !quest->IsEnabled()) {  // a stage set on a quest that does not run starts it
+					std::lock_guard guard{ lock };
+					if (origin.quest == 0 || WhoseIs(origin) == KeepRules::Whose::kOurs) {
+						marks.OurStart(quest->GetFormID());
+					}
+				}
+			}
 			if (origin.quest == 0) {
 				if (a_asked.act == Act::kTakeAll) {
 					KeptIn(*frame, arg(0));  // a trigger's script, a mod's: nobody's stage, so it takes
@@ -451,6 +460,26 @@ namespace Keeps
 			}
 		}
 
+		// The script engine's object of a reference, as a script class of the game's own.
+		RE::BSTSmartPointer<Object> ObjectOf(RE::TESObjectREFR* a_ref, const char* a_class)
+		{
+			const auto vm = VM::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			RE::BSTSmartPointer<Object> object;
+			if (!a_ref || !policy) {
+				return object;
+			}
+			const auto handle = policy->GetHandleForObject(a_ref->GetFormType(), a_ref);
+			if (!vm->FindBoundObject(handle, a_class, object) || !object) {
+				if (!vm->CreateObject2(a_class, object) || !object) {
+					object.reset();
+					return object;
+				}
+				vm->GetObjectBindPolicy()->BindObject(object, handle);
+			}
+			return object;
+		}
+
 		// ---- which fragment the game runs for a stage ----
 
 		struct Setting
@@ -556,6 +585,24 @@ namespace Keeps
 		ledger.Give(a_quest, KeepRules::Kind::kItem, a_item, static_cast<int>((std::min<std::uint32_t>)(a_count, KeepRules::MAX_COUNT)));
 	}
 
+	bool HandOver(RE::TESObjectREFR* a_thing)
+	{
+		const auto vm = VM::GetSingleton();
+		auto object = ObjectOf(RE::PlayerCharacter::GetSingleton(), "Actor");
+		if (!vm || !a_thing || !object) {
+			return false;
+		}
+		RE::BSTSmartPointer<IStackCallbackFunctor> none;
+		if (a_thing->IsDisabled()) {
+			auto thing = ObjectOf(a_thing, "ObjectReference");
+			if (!thing || !vm->DispatchMethodCall1(thing, "Enable", RE::MakeFunctionArguments(false), none)) {
+				return false;
+			}
+		}
+		// a reference: moved out of what holds it, one at most, nothing when our player has it already (+A415C0, +A564C0)
+		return vm->DispatchMethodCall1(object, "AddItem", RE::MakeFunctionArguments(static_cast<RE::TESForm*>(a_thing), std::int32_t{ 1 }, false), none);
+	}
+
 	void ForgetWorld()
 	{
 		std::lock_guard guard{ lock };
@@ -587,17 +634,12 @@ namespace Keeps
 			const auto to = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto vm = VM::GetSingleton();
-			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
-			if (!to || !player || !policy) {
+			if (!to || !player || !vm) {
 				return "keeps: no such container";
 			}
-			const auto handle = policy->GetHandleForObject(RE::PlayerCharacter::FORMTYPE, player);
-			RE::BSTSmartPointer<Object> object;
-			if (!vm->FindBoundObject(handle, "Actor", object) || !object) {
-				if (!vm->CreateObject2("Actor", object) || !object) {
-					return "keeps: the script engine made no object for our player";
-				}
-				vm->GetObjectBindPolicy()->BindObject(object, handle);
+			auto object = ObjectOf(player, "Actor");
+			if (!object) {
+				return "keeps: the script engine made no object for our player";
 			}
 			RE::BSTSmartPointer<IStackCallbackFunctor> none;
 			const auto args = RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(to), false, false);
