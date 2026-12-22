@@ -7,6 +7,8 @@ Fixed in 0.3.2:
 
 - **Dropped items indoors.** Taking what a friend dropped in an inn, a shop or someone's home is no theft any more. What really was stolen stays stolen.
 - **Things lying in the world** (like a sword on a table) are shared: once one of you takes it, it's gone for the others too. Before, everyone could take it on game 1.7.104. Keys, books, quest items, and some set pieces such as weapons on a rack stay each player's own.
+- **Dropped items in your saves.** Items you drop in a session and get back when you leave keep their number, improvements, enchantment and name in your saves.
+- **Extra items.** Dropping something, picking it up and quickly dropping it again no longer creates extra items.
 - **Travelling riders.** Skyrim itself could crash when an NPC was told to travel just as they got on or off a horse, with or without this mod. The mod now prevents that.
 
 Known issues:
@@ -27,7 +29,7 @@ Known issues:
 - In a few story scenes that take your controls away (in Diplomatic Immunity and The Black Star), stay close to your friend until the scene is over. If your controls don't come back, load a save from before the scene. Those in Waking Nightmare and Alduin's Bane should end by themselves now, but that hasn't been tried in the game.
 - If you've started Speaking With Silence but not finished it, finish it before you join a friend who's already past it. Otherwise you may be left without controls; loading a save from before you joined gets you out.
 - In the Creation A Dying Wish, don't go into the pit through its exit door after a friend has opened it. From reading the quest's data, we expect that you'd find no way out again; we haven't seen it happen in a game. If it does, load a save from before you went in.
-- **Dropped items and saving.** Something you drop while playing together and nobody picks up can be missing from later saves, or come back as a single plain one, without its enchantment or improvements. Before you save or quit, pick it up or put it in a chest. (0.3.0 has this too. The fix comes in a later version, because it changes what a save holds.)
+- **Dropped items and saving.** A dropped item nobody picks up can be missing from later saves. Before you save or quit, pick it up or put it in a chest. (0.3.0 has this too. The fix comes in a later version, because it changes what a save holds.)
 - **Things lying in the world.** If two of you take the same thing at the same moment, each of you has one.
 - When two players pickpocket the same item at the same moment, both can keep it.
 - Healing a friend gives you no Restoration experience.
