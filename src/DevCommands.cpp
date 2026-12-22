@@ -531,10 +531,11 @@ namespace DevCommands
 		}
 
 		// reactions: copies' hit reactions our player caused, sent to their runners, and a friend's played on the NPCs we run
-		// (Reactions::Describe).
-		std::string ReactionsCommand(std::string_view)
+		// (Reactions::Describe). reactions play <id> <event> [<magnitude> [<direction>]]: one shown on that actor.
+		std::string ReactionsCommand(std::string_view a_args)
 		{
-			return Reactions::Describe();
+			const auto words = DevLine::Words(a_args);
+			return !words.empty() && words[0] == "play" ? Reactions::PlayCommand(words) : Reactions::Describe();
 		}
 
 		// pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]]: kill moves and other paired animations
@@ -1302,6 +1303,10 @@ namespace DevCommands
 		//                   38949), false with no graph to tell. The bit is changed all the same, and an action is only asked
 		//                   on a change, so SwimPlaced asks one refused again itself (WaterRules::SwimTold). none for an actor
 		//                   that is no stand-in
+		//   zSteps          a stand-in's height through its last update: as that found it / as our part left it (placed, or left
+		//                   to the engine's step) / after the engine's own update (ActorEngine::NoteHeight), "none" for any other;
+		//                   ccZ, ccVelZ: where its controller's body has it (GetPositionImpl, less its centre's offset) and how fast
+		//                   that goes up, units. So a frame that takes it off its height says which part did
 		//   bodyRise        how far its body rises from pelvis to head as drawn, in degrees (Water::BodyRise): about 85 upright,
 		//                   far less swimming on; none with no 3D or no such bones. As last drawn: the
 		//                   engine poses no bones of a body that is culled and was not drawn in the last frames (+6B6300 sets
@@ -1368,8 +1373,63 @@ namespace DevCommands
 			const auto swims = RemotePlayers::SwimAnswersOf(a_actor);
 			add("swimTaken", swims ? std::to_string(swims->taken) : "none");
 			add("swimRefused", swims ? std::to_string(swims->refused) : "none");
+			const auto heightAge = age(driven.heightTick);
+			add("zSteps", heightAge && *heightAge <= 2 ? std::format("{:.1f}/{:.1f}/{:.1f}", driven.heights[0], driven.heights[1], driven.heights[2]) : "none");
+			if (const auto controller = loaded ? a_actor->GetCharController() : nullptr) {
+				const float   units = RE::bhkWorld::GetWorldScaleInverse();
+				RE::hkVector4 place;
+				RE::hkVector4 speed;
+				controller->GetPositionImpl(place, true);
+				controller->GetLinearVelocityImpl(speed);
+				add("ccZ", std::format("{:.1f}", place.quad.m128_f32[2] * units));
+				add("ccVelZ", std::format("{:.0f}", speed.quad.m128_f32[2] * units));
+			} else {
+				add("ccZ", "none");
+				add("ccVelZ", "none");
+			}
 			const auto rise = loaded ? Water::BodyRise(a_actor) : std::nullopt;
 			add("bodyRise", rise ? std::format("{:.0f}", *rise) : "none");
+		}
+
+		// How an actor stands up to a blow, as its engine has it (describe's words after how it moves; the stagger, knock and
+		// downed lanes read them):
+		//
+		//   life            ActorState's life state (0 alive, 1 dying, 2 dead, 3 unconscious, 6 restrained, 7 essential down,
+		//                   8 bleeding out)
+		//   staggered       the staggered bit of the same (bit 0x2000 of ActorState2), which the engine's stagger sets
+		//                   (+69FC00; SE +5FA1B0) and its timer or the graph's stagger end clears
+		//   staggerMag, staggerDir   the graph's staggerMagnitude and staggerDirection, none when it has no such variable
+		//   knock           ActorState's knock state (0 none, 6 getting up)
+		//   ragdoll         in the engine's ragdoll now
+		//   paralysis       its Paralysis value; paralyzed: the actor's own bit for it (bit 31 of boolBits), which the
+		//                   engine's paralysis knock asks for (+723620; SE +67D230)
+		//   essential       the actor's essential bit (bit 18 of boolFlags), as the engine worked it out last (+673F30; SE
+		//                   +5D0E30)
+		//   headUp          how far its head is above its place, in units: about 120 standing, half that on one knee, near 0
+		//                   lying; none without a head
+		void AddBlow(std::vector<std::pair<std::string, std::string>>& a_fields, RE::Actor* a_actor)
+		{
+			const auto add = [&](std::string a_key, std::string a_value) { a_fields.emplace_back(std::move(a_key), std::move(a_value)); };
+			const auto flag = [](bool a_on) { return std::string{ a_on ? "1" : "0" }; };
+			const auto graph = [&](const char* a_name) {
+				float value = 0.0f;
+				return a_actor->GetGraphVariableFloat(a_name, value) ? std::format("{:.2f}", value) : std::string{ "none" };
+			};
+			const auto state = a_actor->AsActorState();
+			add("life", state ? std::to_string(std::to_underlying(state->GetLifeState())) : "none");
+			add("staggered", state ? flag(state->IsStaggered()) : "none");
+			add("staggerMag", graph("staggerMagnitude"));
+			add("staggerDir", graph("staggerDirection"));
+			add("knock", state ? std::to_string(std::to_underlying(state->GetKnockState())) : "none");
+			add("ragdoll", flag(a_actor->IsInRagdollState()));
+			const auto values = a_actor->AsActorValueOwner();
+			add("paralysis", std::format("{:.0f}", values ? values->GetActorValue(RE::ActorValue::kParalysis) : 0.0f));
+			const auto& runtime = a_actor->GetActorRuntimeData();
+			add("paralyzed", flag(runtime.boolBits.all(RE::Actor::BOOL_BITS::kParalyzed)));
+			add("essential", flag(runtime.boolFlags.all(RE::Actor::BOOL_FLAGS::kEssential)));
+			const auto root = a_actor->Get3D(false);
+			const auto head = root ? root->GetObjectByName("NPC Head [Head]") : nullptr;
+			add("headUp", head ? std::format("{:.0f}", head->world.translate.z - a_actor->GetPositionZ()) : "none");
 		}
 
 		// The nearest loaded actor (our player, or one in high or middle-high process) whose name, in lower case, holds a_name:
@@ -1428,10 +1488,19 @@ namespace DevCommands
 				what = "player";
 				break;
 			case DevLine::DescribeTarget::Kind::kStandIn:
-				if (target->value != 0) {
-					held = RemotePlayers::StandInOf(target->value);
-				} else if (const auto all = RemotePlayers::StandIns(); !all.empty()) {
-					held = all.front().second;
+				{
+					const auto                       all = RemotePlayers::StandIns();
+					std::vector<DevLine::StandInNow> now;
+					for (const auto& [id, standIn] : all) {
+						now.push_back({ .player = id, .deleted = standIn->IsDeleted() });
+					}
+					const auto pick = DevLine::PickStandIn(now, target->value);
+					if (!pick.why.empty()) {
+						return pick.why;
+					}
+					if (pick.index) {
+						held = all[*pick.index].second;
+					}
 				}
 				actor = held.get();
 				what = std::format("standin:{}", actor ? RemotePlayers::PlayerOf(actor) : target->value);
@@ -1461,6 +1530,9 @@ namespace DevCommands
 			add("what", what);
 			add("found", "1");
 			add("id", std::format("{:08X}", actor->GetFormID()));
+			// the reference's handle, which no other reference has while it lasts: an id made as the game ran (FF) is given out
+			// again after a load, and the fast lane tells by this that its $COPY is another thing now
+			add("handle", actor->IsHandleValid() ? std::format("{:08X}", actor->GetHandle().native_handle()) : std::string{ "none" });
 			// race and sex: the actor's own race (a werewolf's form is its race now), its base's sex
 			const auto base = actor->GetActorBase();
 			add("race", Token(actor->GetRace()));
@@ -1527,6 +1599,7 @@ namespace DevCommands
 			add("cell", Token(actor->GetParentCell()));
 			add("world", Token(actor->GetWorldspace()));
 			AddMotion(f, actor);
+			AddBlow(f, actor);
 			const auto values = actor->AsActorValueOwner();
 			const float health = values ? values->GetActorValue(RE::ActorValue::kHealth) : 0.0f;
 			const float most = actor->GetActorValueMax(RE::ActorValue::kHealth);
@@ -1544,9 +1617,20 @@ namespace DevCommands
 			add("temp", flag((formFlags & RE::TESForm::RecordFlags::kTemporary) != 0));
 			add("deleted", flag(actor->IsDeleted()));
 			add("disabled", flag(actor->IsDisabled()));
+			// marked for the engine to end the form as its cell lets go of it (EngineDelete)
+			add("wantsDelete", flag(actor->inGameFormFlags.all(RE::TESForm::InGameFormFlag::kWantsDelete)));
 			// markers: a map marker of its own (ExtraMapMarker), and, for a friend's stand-in, our compass layer of
 			// friends drawn (read on the UI thread; its age in ms)
 			add("mapMarker", flag(actor->extraList.HasType(RE::ExtraDataType::kMapMarker)));
+			// our player's sky, the engine's own (Sky): the weather on, the one held over the climate, the climate's, and the one a
+			// change under way is leaving
+			if (const auto sky = actor->IsPlayerRef() ? RE::Sky::GetSingleton() : nullptr) {
+				const auto id = [](const RE::TESWeather* a_weather) { return std::format("{:08X}", a_weather ? a_weather->GetFormID() : 0); };
+				add("skyWeather", id(sky->currentWeather));
+				add("skyOverride", id(sky->overrideWeather));
+				add("skyDefault", id(sky->defaultWeather));
+				add("skyLeaving", id(sky->lastWeather));
+			}
 			if (RemotePlayers::PlayerOf(actor) != 0) {
 				// The friend is on the compass when the game's own compass shows it (its stand-in loaded here: the
 				// Compass update hook adds it, +9385B0 through the store's add +93C540) or our layer drew it. Our layer
@@ -1643,7 +1727,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs] | describe <player | standin [player id] | hex form id>";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions [play <hex> <event> [<magnitude> [<direction>]]] | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs] | describe <player | standin [player id] | hex form id>";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

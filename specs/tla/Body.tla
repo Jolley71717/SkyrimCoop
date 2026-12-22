@@ -29,7 +29,7 @@
 EXTENDS Naturals, BodyTable
 
 CONSTANTS
-    Old,         \* a subset of {"placeair", "noland", "swimbit", "askanyway", "cellmove", "rawfree", "wantstays", "quickride"}
+    Old,         \* a subset of {"placeair", "noland", "swimbit", "askanyway", "cellmove", "rawfree", "wantstays", "quickride", "linealone"}
     MaxChanges,  \* the friend's changes, and ledges walked off, in a run
     MaxRemakes,  \* times the copy is made again (a rejoin, a save) or its friend leaves
     MaxTries     \* the seat rules' rounds (RideRules::MAX_ROUNDS, SitRules::MAX_ROUNDS)
@@ -38,6 +38,8 @@ VARIABLES
     f, fs,   \* the friend: "walk", "jump", "swim"; its seat: "none", "ride", "sit"
     m, w,    \* the same as last heard here
     b,       \* the copy's body (BodyRec)
+    d,       \* how deep it stands here, at the water's edge (Depths)
+    asked,   \* its swim's starts and stops since its friend's swimming was last heard to change (capped at 2)
     o,       \* our books on it: [shown, tries, gaveUp]
     here,    \* the copy is in the world
     turn,    \* whose turn in the frame: "ours", "engine"
@@ -45,10 +47,18 @@ VARIABLES
     bad,     \* what a mount, dismount, sit or stand was asked in and should not have been: "air", "jump" (the graph's)
     changes, remakes
 
-vars == <<f, fs, m, w, b, o, here, turn, frames, bad, changes, remakes>>
+vars == <<f, fs, m, w, b, d, asked, o, here, turn, frames, bad, changes, remakes>>
 friend == <<f, fs>>
 heard == <<m, w>>
 budget == <<changes, remakes>>
+edge == <<d, asked>>
+
+(* The friend goes in and out of the water at the line itself (WaterRules::SWIM_IN): just past it, 3, or just short of   *)
+(* it, 2. The copy's own depth is that or one off it either way, from frame to frame (SWIM_NEAR, SWIM_RIPPLE: a step is  *)
+(* at most the two of them together, so past the margins is two steps from the line, 0 and 5), and up to a state behind.  *)
+Depths == 0..5
+Line == 3
+DepthOf(motion) == IF motion = "swim" THEN 3 ELSE 2
 
 BodyRec == [ctl : {"ground", "jump", "air", "swim"}, want : {"none", "ground", "jump", "swim"},
             graph : {"walk", "jump", "land"}, high : BOOLEAN, bit : BOOLEAN, swam : BOOLEAN,
@@ -58,7 +68,7 @@ BodyRec == [ctl : {"ground", "jump", "air", "swim"}, want : {"none", "ground", "
 TypeOK ==
     /\ f \in {"walk", "jump", "swim"} /\ m \in {"walk", "jump", "swim"}
     /\ fs \in {"none", "ride", "sit"} /\ w \in {"none", "ride", "sit"}
-    /\ b \in BodyRec
+    /\ b \in BodyRec /\ d \in Depths /\ asked \in 0..2
     /\ o \in [shown : BOOLEAN, tries : 0..MaxTries, gaveUp : BOOLEAN]
     /\ here \in BOOLEAN /\ bad \subseteq {"air", "jump"} /\ turn \in {"ours", "engine"} /\ frames \in 0..2
     /\ changes \in 0..MaxChanges /\ remakes \in 0..MaxRemakes
@@ -69,7 +79,7 @@ NewBooks == [shown |-> FALSE, tries |-> 0, gaveUp |-> FALSE]
 
 Init ==
     /\ f = "walk" /\ fs = "none" /\ m = "walk" /\ w = "none"
-    /\ b = [New(FALSE) EXCEPT !.driver = "engine"] /\ o = NewBooks
+    /\ b = [New(FALSE) EXCEPT !.driver = "engine"] /\ o = NewBooks /\ d = 2 /\ asked = 0
     /\ here = TRUE /\ turn = "ours" /\ frames = 0 /\ bad = {}
     /\ changes = 0 /\ remakes = 0
 
@@ -91,33 +101,41 @@ FriendMoves ==
     /\ f' \in {"walk", "jump", "swim"} \ {f}
     /\ f = "swim" => f' = "walk"          \* no jump out of the water
     /\ changes' = changes + 1
-    /\ UNCHANGED <<fs, heard, b, o, here, turn, frames, bad, remakes>>
+    /\ UNCHANGED <<fs, edge, heard, b, o, here, turn, frames, bad, remakes>>
 
 FriendLands ==
     /\ f = "jump" /\ f' = "walk"
-    /\ UNCHANGED <<fs, heard, b, o, here, turn, frames, bad, budget>>
+    /\ UNCHANGED <<fs, edge, heard, b, o, here, turn, frames, bad, budget>>
 
 FriendSeats ==      \* mounts, sits down, or gets off or up
     /\ changes < MaxChanges /\ f = "walk"
     /\ fs' \in (IF fs = "none" THEN {"ride", "sit"} ELSE {"none"})
     /\ changes' = changes + 1
-    /\ UNCHANGED <<f, heard, b, o, here, turn, frames, bad, remakes>>
+    /\ UNCHANGED <<f, edge, heard, b, o, here, turn, frames, bad, remakes>>
 
 HearMotion ==       \* StateBuffer: unreliable states, sent without end, so the last is always heard at last
     /\ m # f /\ m' = f
-    /\ UNCHANGED <<friend, w, b, o, here, turn, frames, bad, budget>>
+    /\ asked' = IF (m = "swim") # (m' = "swim") THEN 0 ELSE asked
+    /\ UNCHANGED <<friend, w, b, d, o, here, turn, frames, bad, budget>>
 
 HearSeat ==         \* Riding::Heard, Furniture::Heard: rounds start over
     /\ w # fs /\ w' = fs
     /\ o' = [o EXCEPT !.tries = 0, !.gaveUp = FALSE]
-    /\ UNCHANGED <<friend, m, b, here, turn, frames, bad, budget>>
+    /\ UNCHANGED <<friend, edge, m, b, here, turn, frames, bad, budget>>
 
 (* ---- our turn ---- *)
 
 (* Water::SwimPlaced (WaterRules::SwimFor), as Actor::Update +67A7E0 does it at +67B337 and +67B5DB. Old "swimbit":    *)
-(* the bit written by hand; SetSwimming then finds no change, and the controller is never asked.                       *)
+(* the bit written by hand; SetSwimming then finds no change, and the controller is never asked. Which side of the line   *)
+(* it is on: its friend's word near it, the water past the margins, and what it was held a step further. Old           *)
+(* "linealone": its own depth against the line.                                                                          *)
+Wet(x) ==
+    IF "swimbit" \in Old THEN m = "swim"
+    ELSE IF "linealone" \in Old THEN d >= Line
+    ELSE IF m = "swim" THEN d >= (IF x.bit THEN Line - 2 ELSE Line - 1)
+    ELSE d >= (IF x.bit THEN Line + 1 ELSE Line + 2)
 Swim(x) ==
-    LET wet == m = "swim" IN
+    LET wet == Wet(x) IN
     IF "swimbit" \in Old THEN [x EXCEPT !.bit = wet]
     ELSE IF wet
     THEN IF ~x.bit THEN [x EXCEPT !.bit = TRUE, !.swam = TRUE, !.want = "swim"]
@@ -143,7 +161,7 @@ Free ==
        THEN \* SetPosition each frame (Gait::EngineWalks off in the air): lifted, the controller asked nothing
             /\ b' = [b EXCEPT !.driver = "placed", !.high = TRUE, !.graph = IF o.shown THEN b.graph ELSE "jump"]
             /\ o' = [o EXCEPT !.shown = TRUE]
-       ELSE /\ \E z \in shows, d \in drivers : b' = [z EXCEPT !.driver = d]
+       ELSE /\ \E z \in shows, by \in drivers : b' = [z EXCEPT !.driver = by]
             /\ o' = [o EXCEPT !.shown = m = "jump" /\ (o.shown \/ jumps)]
 
 (* Wanted in a seat and not in it (Riding::Boarding, Furniture::Held): not placed; it settles, then is asked.           *)
@@ -184,7 +202,8 @@ Ours ==
     /\ IF b.seat # "none" THEN Seated
        ELSE IF w # "none" /\ ~o.gaveUp THEN Board
        ELSE Free /\ UNCHANGED bad
-    /\ UNCHANGED <<friend, heard, here, frames, budget>>
+    /\ asked' = IF b'.bit # b.bit /\ asked < 2 THEN asked + 1 ELSE asked
+    /\ UNCHANGED <<friend, heard, d, here, frames, budget>>
 
 (* Its round is over with it not in yet (ENTRY_MAX, ROUND_LENGTH): out at once, and given up after MaxTries. The        *)
 (* reservation goes with it through +7246A0; old "rawfree": the sit state's bits set to 0 by hand, the seat still held. *)
@@ -192,7 +211,15 @@ RoundOver ==
     /\ here /\ b.seat \in {"wants", "in"}
     /\ b' = [b EXCEPT !.seat = "none", !.on = "none", !.held = b.held /\ "rawfree" \in Old]
     /\ o' = Tried(o)
-    /\ UNCHANGED <<friend, heard, here, turn, frames, bad, budget>>
+    /\ UNCHANGED <<friend, edge, heard, here, turn, frames, bad, budget>>
+
+(* ---- the water's edge ---- *)
+
+Ripples ==          \* it moves with its friend, not quite as deep
+    /\ here
+    /\ d' \in {n \in Depths : n + 1 >= DepthOf(m) /\ n <= DepthOf(m) + 1} \ {d}
+    /\ UNCHANGED <<friend, heard, b, asked, o, here, turn, frames, bad, budget>>
+CatchesUp == Ripples /\ ~(d + 1 >= DepthOf(m) /\ d <= DepthOf(m) + 1)
 
 (* ---- the engine's turn ---- *)
 
@@ -210,44 +237,44 @@ Engine ==
     /\ here /\ turn = "engine" /\ turn' = "ours"
     /\ b' = IF b.seat = "none" THEN Step(b) ELSE b
     /\ frames' = IF \E r \in OneFrame : Row(r, b') THEN (IF frames < 2 THEN frames + 1 ELSE 2) ELSE 0
-    /\ UNCHANGED <<friend, heard, o, here, bad, budget>>
+    /\ UNCHANGED <<friend, edge, heard, o, here, bad, budget>>
 
 ReachesGround ==    \* a fall ends: something is under it
     /\ here /\ b.ctl = "air" /\ b.high
     /\ b' = [b EXCEPT !.high = FALSE]
-    /\ UNCHANGED <<friend, heard, o, here, turn, frames, bad, budget>>
+    /\ UNCHANGED <<friend, edge, heard, o, here, turn, frames, bad, budget>>
 
 LandingEnds ==      \* the graph's landing plays out and leaves the jump
     /\ here /\ b.graph = "land"
     /\ b' = [b EXCEPT !.graph = "walk"]
-    /\ UNCHANGED <<friend, heard, o, here, turn, frames, bad, budget>>
+    /\ UNCHANGED <<friend, edge, heard, o, here, turn, frames, bad, budget>>
 
 StartsIn ==         \* the graph takes the action; old "wantstays": it never does, and no limit of the engine's ends that
     /\ here /\ b.seat = "wants" /\ b.graph = "walk" /\ "wantstays" \notin Old
     /\ b' = [b EXCEPT !.seat = "in"]
-    /\ UNCHANGED <<friend, heard, o, here, turn, frames, bad, budget>>
+    /\ UNCHANGED <<friend, edge, heard, o, here, turn, frames, bad, budget>>
 
 GetsIn ==           \* the getting on or in is the graph's own: one in a jump turns it away
     /\ here /\ b.seat = "in" /\ b.graph = "walk"
     /\ b' = [b EXCEPT !.seat = "sat", !.high = FALSE]
-    /\ UNCHANGED <<friend, heard, o, here, turn, frames, bad, budget>>
+    /\ UNCHANGED <<friend, edge, heard, o, here, turn, frames, bad, budget>>
 
 GetsUp ==           \* sit state 4 to 0, through +7246A0
     /\ here /\ b.seat = "up"
     /\ b' = [b EXCEPT !.seat = "none", !.on = "none", !.held = FALSE]
-    /\ UNCHANGED <<friend, heard, o, here, turn, frames, bad, budget>>
+    /\ UNCHANGED <<friend, edge, heard, o, here, turn, frames, bad, budget>>
 
 Ledge ==            \* walks off something this game has
     /\ here /\ changes < MaxChanges /\ b.seat = "none" /\ b.ctl = "ground" /\ ~b.high
     /\ b' = [b EXCEPT !.high = TRUE] /\ changes' = changes + 1
-    /\ UNCHANGED <<friend, heard, o, here, turn, frames, bad, remakes>>
+    /\ UNCHANGED <<friend, edge, heard, o, here, turn, frames, bad, remakes>>
 
 (* Old "cellmove": CellKeep moves the ridden horse into the cell under it with +A5D370, which first calls +6D2A40 on an *)
 (* actor; a horse holds the ride's interaction, so the ride ends (+78CCE0).                                              *)
 CellMoves ==
     /\ "cellmove" \in Old /\ here /\ b.seat = "sat" /\ b.on = "horse"
     /\ b' = [b EXCEPT !.seat = "none", !.on = "none"]
-    /\ UNCHANGED <<friend, heard, o, here, turn, frames, bad, budget>>
+    /\ UNCHANGED <<friend, edge, heard, o, here, turn, frames, bad, budget>>
 
 (* ---- made again, gone ---- *)
 
@@ -256,25 +283,25 @@ CellMoves ==
 Remake ==
     /\ here /\ remakes < MaxRemakes /\ remakes' = remakes + 1
     /\ b' = [New(w = "ride" \/ m = "jump") EXCEPT !.held = b.held /\ "rawfree" \in Old]
-    /\ o' = NewBooks /\ turn' = "ours" /\ frames' = 0
-    /\ UNCHANGED <<friend, heard, here, bad, changes>>
+    /\ o' = NewBooks /\ turn' = "ours" /\ frames' = 0 /\ asked' = 0
+    /\ UNCHANGED <<friend, heard, d, here, bad, changes>>
 
 Leave ==
     /\ here /\ remakes < MaxRemakes /\ remakes' = remakes + 1
     /\ here' = FALSE
     /\ b' = [New(FALSE) EXCEPT !.held = b.held /\ "rawfree" \in Old]
-    /\ o' = NewBooks /\ turn' = "ours" /\ frames' = 0
-    /\ UNCHANGED <<friend, heard, bad, changes>>
+    /\ o' = NewBooks /\ turn' = "ours" /\ frames' = 0 /\ asked' = 0
+    /\ UNCHANGED <<friend, heard, d, bad, changes>>
 
 Next ==
     \/ FriendMoves \/ FriendLands \/ FriendSeats \/ HearMotion \/ HearSeat
-    \/ Ours \/ RoundOver \/ Engine
+    \/ Ours \/ RoundOver \/ Engine \/ Ripples
     \/ ReachesGround \/ LandingEnds \/ StartsIn \/ GetsIn \/ GetsUp \/ Ledge \/ CellMoves
     \/ Remake \/ Leave
 
 Fair ==
     /\ WF_vars(FriendLands) /\ WF_vars(HearMotion) /\ WF_vars(HearSeat)
-    /\ WF_vars(Ours) /\ WF_vars(Engine)
+    /\ WF_vars(Ours) /\ WF_vars(Engine) /\ WF_vars(CatchesUp)
     /\ WF_vars(ReachesGround) /\ WF_vars(LandingEnds) /\ WF_vars(StartsIn) /\ WF_vars(GetsIn) /\ WF_vars(GetsUp)
 
 Spec == Init /\ [][Next]_vars /\ Fair
@@ -287,6 +314,9 @@ NoTwoDrivers == frames <= 1
 (* A mount, a dismount, a sit and a stand are asked only where the engine takes them and can finish them. *)
 NotAskedInAir == "air" \notin bad
 NotAskedInJump == "jump" \notin bad
+
+(* However its friend's crossings are heard, the copy starts or stops its swim once for each at most. *)
+OncePerCrossing == asked <= 1
 
 (* A seat no copy is in is free. *)
 LeftSeatIsFree == b.held => (here /\ b.seat # "none")

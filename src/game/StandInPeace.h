@@ -20,7 +20,7 @@
 //     effect anyone puts on it is refused (RemotePlayers' magic target hooks, PeaceRules::JudgeMagic): no hit, no
 //     assault, no crime, no fight. Whatever still takes health from it (a blade, an arrow, a trap, a fall, with an
 //     attacker or none) is given back at once in RemotePlayers' health damage hook, before the engine handles the wound
-//     and after: it never weakens, kneels or falls here (it is essential too, and kept full each tick);
+//     and after: it never weakens, kneels or falls here (it is kept full each tick too);
 //   - its own harmless blows already deal nothing (RemotePlayers); any fight they would start against it is one of the
 //     above, turned away;
 //   - but an enemy of the players this game runs (PeaceRules::Foe: hostile, alive, no guard, no follower) fights the friend

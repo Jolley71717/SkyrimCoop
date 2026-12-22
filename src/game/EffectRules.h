@@ -155,9 +155,9 @@ namespace EffectRules
 	// ---- helping a friend ----
 
 	// Whether a friend's effect their stand-in puts on our player here holds: one that gives (neither hostile nor
-	// detrimental) and changes a value or cures: Healing Hands, Heal Other, Grand Healing. Their game cannot do it (our
-	// stand-in there is no one to heal), and this one launches the same spell from their stand-in at our real player, so
-	// it is given here, once. a_always: one that never ends (an ability's, a worn enchantment's).
+	// detrimental) and changes a value or cures. Their game cannot do it (our stand-in there is no one to heal): what is aimed or
+	// cast around them (Courage, Grand Healing) their stand-in casts here too, at our real player, and it is given here,
+	// once; what is delivered to a target actor (Healing Hands, Heal Other) their game sends (PlayerHitRules::JudgeOurs). a_always: one that never ends (an ability's, a worn enchantment's).
 	[[nodiscard]] constexpr bool HelpsPlayer(std::int32_t a_archetype, bool a_harmful, bool a_always)
 	{
 		if (a_harmful || a_always) {

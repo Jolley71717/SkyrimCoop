@@ -350,7 +350,7 @@ namespace PeaceRules
 		             // here, the one game where our player stands
 		kRefused,    // a stand-in's effect on anyone else, or one on itself it does not show: its friend's game deals it
 		kRefusedOn,  // anyone's effect on a stand-in (a spell, a shout, a trap's, a hazard's, our player's heal): its
-		             // friend is not here, and their own game gives them what lands on them
+		             // friend is not here; what is meant for them is sent to their game (PlayerHits)
 	};
 
 	// a_onItself: the caster is the target; a_keptKind: StandInRules::MagicKept's verdict on the effect's kind;

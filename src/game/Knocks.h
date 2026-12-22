@@ -12,12 +12,12 @@
 // - Said: our player and the NPCs this game runs are watched once a tick (their knock state); a knock is said down (where
 //   it began, its launch, push or paralysis) and up (where it rests) (kKnocks).
 // - Played: a friend's down knocks the actor that shows it here (a stand-in, a copy) with the engine's own knock
-//   (AIProcess::KnockExplosion; a paralysis by its Paralysis value, AIProcess::KnockParalyze when that alone does not
-//   take). While knocked it is held (Held): not placed by the update hooks, its walk not told, its runner's actions
-//   dropped, the engine's own update run. Lying while its friend's actor is still down it is kept down by its Paralysis
-//   value, taken back at the friend's up, before a save and whenever it is let go.
+//   (AIProcess::KnockExplosion; a paralysis as the engine's effect does one, +5D9C60: its Paralysis value raised and
+//   AIProcess::KnockParalyze at once). While knocked it is held (Held): not placed by the update hooks, its walk not
+//   told, its runner's actions dropped, the engine's own update run. Lying while its friend's actor is still down it is
+//   kept down by a paralysis, ended at the friend's up, before a save and whenever it is let go.
 // - Asked: a knock this game's world gives a copy (or a stand-in) is held the same way; a copy's push or paralysis is
-//   asked of the NPC's runner (kKnocks, phase ask), which knocks its NPC the same way (a paralysis by its Paralysis value,
+//   asked of the NPC's runner (kKnocks, phase ask), which knocks its NPC the same way (a paralysis
 //   held until this game's ask-up says the copy's own paralysis is over, MAX_DOWN at most), and its down then joins the
 //   held copy here. An actor let go while still down is not this world's knock until it stands again (no hold, no ask).
 // - Kept here: the graph events of an actor that is knocked are not sent as actions (EventsStay): every game plays its
@@ -58,7 +58,7 @@ namespace Knocks
 	// `knocks last`: the last said, played and asked. `knocks list`: each actor held. `knocks holds`: the last let go.
 	// `knocks state <local id>`: an actor's knock state, phase, Paralysis value, whether held and kept. For the rig's set-up
 	// (as its injected attacks are): `knocks push <local id> <magnitude> [<from local id>]` (the engine's knock on that
-	// actor, away from the other actor, else from in front of it) and `knocks paralyze <local id> <on|off>` (its Paralysis
-	// value, the engine's paralysis knock; off takes back only what on added).
+	// actor, away from the other actor, else from in front of it) and `knocks paralyze <local id> <on|off>` (paralysed
+	// as a friend's down does it, and that ended; off ends only what on began).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

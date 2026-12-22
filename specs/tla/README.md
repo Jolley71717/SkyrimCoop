@@ -65,7 +65,7 @@ covered and what is not:
 | `DropSave` | One dropped item, two games, the joiner saving and loading: claims (`DropSync` TendClaims), the server's grant (`common/Drops`), `DropSync::Gone` (picked at once, or given back when the copy is gone), TendGrants (JudgeTake), BeforeSave (JudgeTakeAtSave), AfterLoad (copies, grants and claims forgotten; the session's list of what lies there kept) and the server's record reconcile (kDropRecord, `DropStore::Reconcile`). Picking up is taken as one step (the copy is out of the world once ActivateRef +2F11B0 returns, as DropSync's comment says). | `ExactlyOneAtRest`: the item is held by exactly one player or lies in the session. |
 | `NpcBlow` | Who runs an NPC (the server's `NpcBook` claims, kNpcOwners), a player's blow on a copy (kNpcHits routed by `NpcFates::RouteHit`), the runner dealing it (`NpcSync::Hits`, answers before healths), the server passing answers on only from the runner or the one that ran it lately (`RanLately`) and healths only from the runner (`Said`), takeover (`NpcSync::Owners`: health.erase, blows in flight standing; `NpcBook::Claim`'s TAKEOVER_COOLDOWN taken to outlast every message of the last hand-over; its "runner's player fought it lately" refusal is not modelled), release, unanswered hits given back. 2 to 3 games. | `BlowsCount`: at rest the NPC's health is less exactly the blows dealt. `CopiesAgree`: every game shows the runner's health at rest. |
 | `SeatLoop` | One copy's seat (`SitRules::Seat::Step`, run each tick by Furniture): rounds (activate, console at 2 s, 8 s rounds, 5 s gaps, 3 rounds), stalls (6 s), out of furniture (stand, quick, free). Time in 1 s steps. The engine gets it in (+7CCDB0, +7CCEA0), stalls, gets it up; optionally its own AI gets it up or sits it elsewhere. | `ActsBounded`: while its runner's sit does not change, the rule asks the engine for a few acts at most. |
-| `Body` | One copy's body: the engine's part (controller state and wanted state, the graph's jump, the swimming bit, sit state, the furniture's reservation) and ours (who drives, what we ask), with the friend's states late, lost or in bursts, rejoins, saves and leaving. Its steps and time limits are rows of `BodyTable.tla`. | `NoTwoDrivers`, `NotAskedInAir`, `NotAskedInJump`, `LeftSeatIsFree`, `StepsAreTheTables`, `RideEndsByGettingOff`; in the end: `LimitsEnd` (a jump, a swim bit without the swim, a wanting, a getting in or up ends), `SeatIsDoneOrGivenUp`, `SettlesTogether`. |
+| `Body` | One copy's body: the engine's part (controller state and wanted state, the graph's jump, the swimming bit, sit state, the furniture's reservation) and ours (who drives, what we ask), with the friend's states late, lost or in bursts, rejoins, saves and leaving. Its steps and time limits are rows of `BodyTable.tla`. | `NoTwoDrivers`, `NotAskedInAir`, `NotAskedInJump`, `LeftSeatIsFree`, `OncePerCrossing` (one start or stop of the swim for each its friend's word brings), `StepsAreTheTables`, `RideEndsByGettingOff`; in the end: `LimitsEnd` (a jump, a swim bit without the swim, a wanting, a getting in or up ends), `SeatIsDoneOrGivenUp`, `SettlesTogether`. |
 | `QuestReset` | The quests' host-reset barrier: the host's loads, resets owed by each game, their echoes, reports under way, late joiners, a friend's loading screen (messages are heard, `Frame` does nothing). Merging a quest's entries is not modelled, nor the host's 10 s give-up on an echo. | `BookIsOfOneWorld`, `NoWordCrosses`; at rest `ReportsTakenAtRest`, `OneWorldAtRest`. |
 
 **`Body_Engine` is the design, not the code as it is.** It passes for a body the engine moves in the air, whose horse is
@@ -151,15 +151,16 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 | SeatLoop_FixEject | pass | 4,429 |
 | SeatLoop_AIPick | violates ActsBounded (F9) | about 30 steps |
 | SeatLoop_FixAIPick | pass | 116 |
-| Body_Engine | pass | 52,634 |
+| Body_Engine | pass | 188,958 |
 | Body_OldJump | violates NoTwoDrivers (placed in the air each frame) | 7 steps |
-| Body_OldLand | violates JumpEnds (a landing the graph turns away) | 12 steps |
-| Body_OldSwim | violates SwimIsTheEngines (the bit written by hand) | 7 steps |
+| Body_OldLand | violates JumpEnds (a landing the graph turns away) | 15 steps |
+| Body_OldSwim | violates SwimIsTheEngines (the bit written by hand) | 10 steps |
 | Body_OldMount | violates NotAskedInJump (a mount asked in a jump) | 9 steps |
 | Body_OldRejoin | violates NotAskedInAir (made again in the saddle, asked as it falls) | 8 steps |
-| Body_OldCell | violates RideEndsByGettingOff (the ridden horse moved by the engine's move) | 6 steps |
+| Body_OldCell | violates RideEndsByGettingOff (the ridden horse moved by the engine's move) | 7 steps |
 | Body_OldSeat | violates LeftSeatIsFree (the sit state written by hand) | 5 steps |
-| Body_OldWant | violates WantingEnds (a seat wanted, its action never played) | 8 steps |
+| Body_OldLine | violates OncePerCrossing (its own depth against the line alone) | 7 steps |
+| Body_OldWant | violates WantingEnds (a seat wanted, its action never played) | 11 steps |
 | Body_OldQuickRide | violates StepsAreTheTables (put in the saddle at once) | 4 steps |
 | QuestReset_Calm | pass | 7,410 |
 | QuestReset_NoBarrier | violates BookIsOfOneWorld (before the barrier) | 6 steps |
