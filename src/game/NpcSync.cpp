@@ -22,6 +22,7 @@
 #include "game/MoveActions.h"
 #include "game/NpcRules.h"
 #include "game/PeaceRules.h"
+#include "game/QuestFlags.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
 #include "game/SpaceRules.h"
@@ -3741,7 +3742,7 @@ namespace NpcSync
 				std::size_t found = 0;
 				std::size_t listed = 0;
 				for (const auto quest : handler->GetFormArray<RE::TESQuest>()) {
-					if (!quest || quest->IsRunning() || quest->IsCompleted() || quest->data.flags.any(RE::QuestFlag::kStartsEnabled)) {
+					if (!quest || QuestFlags::Runs(*quest) || quest->IsCompleted() || quest->data.flags.any(RE::QuestFlag::kStartsEnabled)) {
 						continue;
 					}
 					for (const auto alias : quest->aliases) {

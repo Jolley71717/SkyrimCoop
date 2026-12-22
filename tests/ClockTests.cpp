@@ -3,6 +3,7 @@
 #include "FormTranslate.h"
 #include "ServerFixture.h"
 #include "game/ClockRules.h"
+#include "game/QuestFlags.h"
 
 #include <chrono>
 #include <cmath>
@@ -740,6 +741,22 @@ TEST("clock rules: the Helgen opening holds the clock only once it has begun: a 
 	CHECK(!OpeningHolds(true, true, 1000, true));  // done
 	CHECK(!OpeningHolds(false, false, 0, false));  // not running (a scene elsewhere holds the player)
 	CHECK(!OpeningHolds(false, true, 1000, true));
+}
+
+TEST("clock rules: an opening stopped part-way, not completed, holds nothing; one the new game just started does")
+{
+	// the quest's flags as the engine holds them: 0x100 (run once) is MQ101's own record, 0x1 is set by its start
+	constexpr std::uint16_t STOPPED = 0x100;
+	constexpr std::uint16_t STARTED = 0x101;
+	// stopped by an alternate start or the console at a stage of it, the player free or in a scene: the session's clock
+	CHECK(!OpeningHolds(QuestFlags::ByFlags(STOPPED), false, 10, true));
+	CHECK(!OpeningHolds(QuestFlags::ByFlags(STOPPED), false, 10, false));
+	CHECK(OpeningSeenFree(QuestFlags::ByFlags(STOPPED), false, 10, true));
+	CHECK(!QuestFlags::ByFlags(0));  // never started
+	// a real new game: its own clock from the first tick, in the cart and with a stage set
+	CHECK(OpeningHolds(QuestFlags::ByFlags(STARTED), false, 0, false));
+	CHECK(OpeningHolds(QuestFlags::ByFlags(STARTED), false, 10, false));
+	CHECK(OpeningHolds(QuestFlags::ByFlags(STARTED), false, 80, true));
 }
 
 TEST("clock rules: a carriage's seat in a game whose opening never began is no opening; the clock waits out a load or a fast travel")

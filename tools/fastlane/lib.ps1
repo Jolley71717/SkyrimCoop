@@ -193,3 +193,72 @@ function Field([string]$text, [string]$name) {
 	if ($text -match "(^|\s)$([regex]::Escape($name))=([^\s]+)") { return $Matches[2] }
 	return ''
 }
+
+# ---- a scene of the lane's own ----------------------------------------------------------------------------------------------------------
+# The game rolls travellers, thieves and dragons onto the player's road: a trigger box there (its script WETriggerScript)
+# sends a story event as the player steps in, and the story manager starts one of the encounter quests (WERJ02's thief asks
+# for gold, his talk open over the lane, then fights). The lanes' usual ground, cell Tamriel -4,-6, lies inside such a box
+# (000DD9C4): every arrival there rolls one. All those nodes want the game's own global WEEnabled to be 1, and the couriers',
+# pickpockets' and mourners' want WIEventsEnabled: at 0 nothing new starts. What runs already runs on, so they are off before
+# the player gets there (Enter-Scene), and back as they were at the lane's end (Restore-Encounters): a save holds them. A lane's own save, made
+# with them off, is deleted then (fastlane.ps1).
+$script:switchesWere = $null
+function Stop-Encounters {
+	if (-not $script:switchesWere) {
+		$was = Dev 'encounters'  # a build that can't say: the game's own values, 1 and 1
+		$script:switchesWere = @($(if ($was -match '(^|\s)switch=(\d+)') { $Matches[2] } else { '1' }), $(if ($was -match '(^|\s)eventSwitch=(\d+)') { $Matches[2] } else { '1' }))
+	}
+	[void](Dev 'console set WEEnabled to 0'); [void](Dev 'console set WIEventsEnabled to 0')
+	$now = Dev 'encounters'
+	Write-Host "  the game's random encounters switched off (WEEnabled, WIEventsEnabled): $now"
+	return $now
+}
+function Restore-Encounters {
+	if (-not $script:switchesWere) { return }
+	$we, $wi = $script:switchesWere; $script:switchesWere = $null
+	[void](Dev "console set WEEnabled to $we"); [void](Dev "console set WIEventsEnabled to $wi")
+	Write-Host "  the game's random encounters as they were (WEEnabled $we, WIEventsEnabled $wi)"
+}
+# Why the scene is not the lane's own, by name, or '': an encounter that runs, the switch still on, a menu over the game. A
+# load's own menus are given 10 s to go. A build from before the `encounters` command can only be asked for its menus.
+function Get-SceneFault {
+	$now = Stop-Encounters | Select-Object -Last 1
+	if ($now -like 'error: unknown command*') { Write-Host '  NOT LOOKED FOR: this build has no `encounters` command, so an encounter that runs is not seen' -ForegroundColor Yellow }
+	elseif ($now -notmatch '(^|\s)of=[1-9]') { return "the game does not say which encounters run ($now)" }
+	else {
+		$runs = Field $now 'running'
+		$named = @($runs -split ',').Count; $of = [int](Field $now 'of')
+		if ($runs -ne 'none' -and $of -gt 1 -and $named -ge $of) { return "this build's encounters command names $named of $of quests as running: it takes quests that never started for running ones" }
+		if ($runs -ne 'none') { return "the game's random encounter $runs runs here" }
+		if ((Field $now 'switch') -ne '0' -or (Field $now 'eventSwitch') -ne '0') { return "the game's random encounters could not be switched off ($now)" }
+	}
+	$deadline = (Get-Date).AddSeconds(10)
+	do {
+		$where = Dev 'where'
+		$menus = Field $where 'menus'
+		$over = @($menus -split ',' | Where-Object { $_ -and $_ -notin 'none', 'HUD_Menu' })
+		if ($menus -and -not $over.Count) { return '' }
+		Start-Sleep -Milliseconds 500
+	} while ((Get-Date) -lt $deadline)
+	if (-not $menus) { return "the game does not say which menus are open ($where)" }
+	$with = Field (Dev 'encounters') 'talk'
+	return "a menu is open: $($over -join ', ')$(if ($with -and $with -ne 'none') { ", with $with" })"
+}
+# Into the world, or to another place in it, with the encounters off before the player steps on any road: by Riverwood's inn,
+# a cell with no such box. $go is the console's own words (cow Tamriel -4 -6). '' when there, else what went wrong.
+function Enter-Scene([string]$go) {
+	foreach ($to in 'coc RiverwoodSleepingGiantInn', $go) {
+		$before = (Dev 'where') -replace '\sheading=.*$', ''
+		$said = Dev "console $to"
+		if ($said -like 'error*') { return "console $to`: $said" }
+		$deadline = (Get-Date).AddSeconds(120); $there = $false
+		do {
+			Start-Sleep -Seconds 2
+			$now = (Dev 'where') -replace '\sheading=.*$', ''
+			$there = $now -match 'pos=\(' -and $(if ($to -eq $go) { $now -ne $before } else { $now -match 'world=0+\s' }) -and (Dev 'describe player') -match '\b3d=1\b'
+		} while (-not $there -and (Get-Date) -lt $deadline)
+		if (-not $there) { return "console $to`: not there in 120 s ($now)" }
+		if ($to -ne $go) { [void](Stop-Encounters) }
+	}
+	return ''
+}

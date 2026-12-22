@@ -507,11 +507,11 @@ namespace
 				RuntimeSupport::OLDEST[1], RuntimeSupport::OLDEST[2]);
 			return false;
 		case RuntimeSupport::Verdict::kSpecialEdition:
-			logs::info("Game version {}: the Special Edition line (SE runtime), on its own engine addresses; tested on {}.{}.{}, the Anniversary line", shown,
+			logs::warn("Game version {}: experimental. The mod is made and tested on {}.{}.{}; it loads here, but the whole mod has not been tested on this version.", shown,
 				RuntimeSupport::TESTED[0], RuntimeSupport::TESTED[1], RuntimeSupport::TESTED[2]);
 			return true;
 		case RuntimeSupport::Verdict::kOlder:
-			logs::warn("Game version {}: older than {}.{}.{}, the version the mod is tested on. It may work; nothing is promised.", shown,
+			logs::warn("Game version {}: experimental. The mod is made and tested on {}.{}.{}; it loads here, but the whole mod has not been tested on this version.", shown,
 				RuntimeSupport::TESTED[0], RuntimeSupport::TESTED[1], RuntimeSupport::TESTED[2]);
 			return true;
 		case RuntimeSupport::Verdict::kNewer:

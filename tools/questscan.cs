@@ -1182,7 +1182,7 @@ public static class MoveScan
     // Quick starts: stages that jump ahead for testing (no player sets them) and look like a next quest's start.
     static readonly string[] QUICK_STARTS = { "DA08 1" };
     // The quests that are each game's own whatever their record says (the audit's own list).
-    static readonly string[] OWN_QUESTS = { "MQ101", "RelationshipMarriage", "BYOHRelationshipAdoption" };
+    static readonly string[] OWN_QUESTS = { "MQ101", "MQ101DragonAttack", "RelationshipMarriage", "BYOHRelationshipAdoption", "VC01" };
 
     // Why a debt of a row's stage is not one a game that drops the stage has to pay, or null: it is (STAGE_OWED). a_all: all
     // of that stage's debts. A quest's: one a session shares, not running from the game's start, set at a stage that does

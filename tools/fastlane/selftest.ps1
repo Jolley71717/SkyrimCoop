@@ -102,9 +102,27 @@ public class FakeSkyrimGame
 	}
 
 	public string life = "0";    // our player's life state
+	public string encounter = "none", menus = "HUD_Menu", talk = "none";  // the encounter that runs, the menus open, the talk's NPC
+	public bool   oldBuild, stuckSwitch;  // no `encounters` command; WEEnabled stays 1
+	public bool   namesAll;  // a build that takes a quest that never started for one that runs, as one of ours did
+	public string saves = "", savedWith = "";  // where its console save writes
+	public string place = "";  // where a console coc or cow took it: "main" is the main menu
+	string        weOn = "1", wiOn = "1";
+	public string Switches { get { return weOn + " " + wiOn; } }
 	bool   reused;        // FF000801 is a base form now
 
 	static string F(double v) { return v.ToString("0.0", CultureInfo.InvariantCulture); }
+
+	// The quests behind WEEnabled as a game holds them, by their flags: most never started (the start-game flag 0x10 clear, the
+	// enabled flag 0x1 clear), one was stopped, and `encounter` runs.
+	string Encounters()
+	{
+		var flags = new SortedDictionary<string, int>(StringComparer.Ordinal) { { "WERJ02", 0 }, { "WERoad03", 0 }, { "WERoad05", 0x100 }, { "WEDL01", 0x80 } };
+		if (encounter != "none") { flags[encounter] = 0x1; }
+		var runs = new List<string>();
+		foreach (var q in flags) { if (namesAll || (q.Value & 0x1) != 0) { runs.Add(q.Key); } }
+		return (runs.Count == 0 ? "none" : string.Join(",", runs)) + " of=" + flags.Count;
+	}
 
 	string StandIn()
 	{
@@ -135,7 +153,12 @@ public class FakeSkyrimGame
 		if (w.Length == 0) { return "error: empty"; }
 		switch (w[0]) {
 		case "where":
-			return "cell=00000000 world=0000003C pos=(1000.0,2000.0,-50.0) heading=0 flags=0";
+			if (place == "main") { return "not in world menus=Main_Menu modal=0"; }
+			if (place == "inn") { return "cell=000133C6 world=00000000 pos=(1.0,2.0,0.0) heading=0 flags=0 menus=HUD_Menu modal=0"; }
+			return "cell=00000000 world=0000003C pos=(1000.0,2000.0,-50.0) heading=0 flags=0 menus=" + menus + " modal=0";
+		case "encounters":
+			if (oldBuild) { return "error: unknown command (encounters)"; }
+			return "switch=" + weOn + " running=" + Encounters() + " eventSwitch=" + wiOn + " events=none ofEvents=20 talk=" + talk;
 		case "session":
 			if (w.Length == 1 || w[1] == "status") { return "role=" + (joined ? "friend connection=up welcomed=1 player=1" : "none connection=down welcomed=0 player=0") + " steamPath=none"; }
 			if (w[1] == "leave") { joined = false; Log("Session: left"); return "left role=none"; }
@@ -183,6 +206,13 @@ public class FakeSkyrimGame
 			if (w.Length != 2) { return "error: usage: pickinfo <refHex>"; }
 			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
 		case "console":
+			if (c == "console set WEEnabled to 0" && !stuckSwitch) { weOn = "0"; }
+			if (c == "console set WIEventsEnabled to 0") { wiOn = "0"; }
+			if (c == "console set WEEnabled to 1") { weOn = "1"; }
+			if (c == "console set WIEventsEnabled to 1") { wiOn = "1"; }
+			if (w.Length == 3 && w[1] == "save") { savedWith = weOn; File.WriteAllText(Path.Combine(saves, w[2] + ".ess"), "save"); File.WriteAllText(Path.Combine(saves, w[2] + ".skse"), ""); }
+			if (w.Length > 1 && w[1] == "coc") { place = "inn"; }
+			if (w.Length > 1 && w[1] == "cow") { place = ""; if (weOn == "1") { encounter = "WERoad03"; } }  // the road's trigger box rolls one
 			return "ran";
 		case "standins":
 			return "stand-ins moved by the engine";
@@ -597,6 +627,58 @@ expect reply 'pos=' -- where it stands
 	if (-not $ReadOnly) { $game.life = '7' }
 	Test-Case 'our player down at the start: not run, exit 2' @($pass) 2 @('our player is not up \(life state 7\)') @('  PASS  ', '  FAIL  ')
 	if (-not $ReadOnly) { $game.life = '0' }
+
+	# What a lane switched off is as it was at its end, and its own save, made meanwhile, is gone; another's is not touched.
+	$saveDir = Join-Path $work 'saves'; New-Item -ItemType Directory -Path $saveDir | Out-Null
+	Set-Content -Path (Join-Path $saveDir 'SkyrimCoopLane2.ess') -Value 'another one'; Set-Content -Path (Join-Path $saveDir 'Mine.ess') -Value 'the user''s'
+	$game.saves = $saveDir; $env:SKYRIMCOOP_SAVES = $saveDir
+	$saving = Write-Lane 'saving' @"
+title a lane that saves
+step one
+need game
+expect engine 14 3d == 1
+dev console save SkyrimCoopLane
+wait 1
+"@
+	Test-Case 'a lane that saves: its save deleted, the encounters back on' @($saving) 0 @('own save SkyrimCoopLane\.ess deleted', 'own save SkyrimCoopLane\.skse deleted', 'as they were \(WEEnabled 1, WIEventsEnabled 1\)')
+	if (-not $ReadOnly) {
+		$cases++
+		$left = (Get-ChildItem $saveDir | Sort-Object Name | ForEach-Object Name) -join ' '
+		if ($left -eq 'Mine.ess SkyrimCoopLane2.ess' -and $game.Switches -eq '1 1' -and $game.savedWith -eq '0') { Write-Host 'ok    the other saves are there, the faked game''s switches are back at 1' } else { $failed++; Write-Host "FAIL  after a lane that saves: saves '$left', switches '$($game.Switches)'" -ForegroundColor Red }
+	}
+	$saveBad = Write-Lane 'save-bad' @"
+title a lane that saves over another name
+step one
+dev console save MySave
+"@
+	Test-Case 'a lane that saves under another name does not read: exit 2' @($saveBad, '-Check') 2 @('saves only as console save SkyrimCoopLane')
+
+	# The scene is the lane's own, or the lane is refused by the name of what is in it.
+	$plain = Write-Lane 'plain' @"
+title one check of our player
+step one
+need game
+expect engine 14 3d == 1
+"@
+	if (-not $ReadOnly) { $game.encounter = 'WERJ02' }
+	Test-Case 'a random encounter runs at the start: refused by its name, exit 2' @($pass) 2 @('random encounter WERJ02 runs here') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { $game.encounter = 'none' }
+	Test-Case 'quests that never started or were stopped are no encounter: the lane runs' @($plain) 0 @('switch=0 running=none of=4', 'FASTLANE: PASS')
+	if (-not $ReadOnly) { $game.namesAll = $true }
+	Test-Case 'a build that names every quest as running: the build is at fault, not the scene, exit 2' @($plain) 2 @('names 4 of 4 quests as running') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { $game.namesAll = $false; $game.menus = 'Dialogue_Menu,HUD_Menu'; $game.talk = 'FF0008C5' }
+	Test-Case 'a menu open at the start: refused by its name and whom it is with, exit 2' @($pass) 2 @('a menu is open: Dialogue_Menu, with FF0008C5') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { $game.menus = ''; $game.talk = 'none' }
+	Test-Case 'a game that says no menus at all is refused, not taken for none open' @($pass) 2 @('does not say which menus') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { $game.menus = 'HUD_Menu'; $game.oldBuild = $true }
+	Test-Case 'a build with no encounters command: run, and said' @($plain) 0 @('NOT LOOKED FOR: this build has no', 'FASTLANE: PASS')
+	if (-not $ReadOnly) { $game.oldBuild = $false; $game.place = 'main' }
+	Test-Case '-GoTo from the main menu: the encounters off before the road, none rolled there' @($plain, '-GoTo', 'cow Tamriel -4 -6') 0 @('switched off', 'switch=0 running=none', 'FASTLANE: PASS')
+	if (-not $ReadOnly) { $stuck = New-Object FakeSkyrimGame($token, (Join-Path $work 'stuck.log')); $stuck.stuckSwitch = $true; $stuck.place = 'main' }
+	Test-Case 'the switch does not take: the encounter the road rolled is named, exit 2' @($pass, '-GoTo', 'cow Tamriel -4 -6') 2 @('random encounter WERoad03 runs here') @('  PASS  ', '  FAIL  ') $(if ($ReadOnly) { 0 } else { $stuck.Port })
+	if (-not $ReadOnly) { $stuck.place = ''; $stuck.encounter = 'none' }
+	Test-Case 'the switch does not take and nothing runs yet: refused all the same' @($pass) 2 @('could not be switched off') @('  PASS  ', '  FAIL  ') $(if ($ReadOnly) { 0 } else { $stuck.Port })
+	if (-not $ReadOnly) { $stuck.Stop(); $game.place = ''; $game.encounter = 'none' }
 
 	# expect rules: samples of the faked stand-in judged by the Body spec's table.
 	$whole = 'charState=0,wantState=11,inJumpState=0,swimming=0,sit=0,mounted=0,driver=engine,stepBy=ours,placedAge=none'

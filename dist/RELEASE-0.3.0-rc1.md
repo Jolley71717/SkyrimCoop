@@ -39,7 +39,7 @@ Known issues (planned for the next versions):
 - Misc quests (the small favours tab) and container contents aren't shared yet.
 - Up to 8 players can join (4 by default; change it in the menu), but only two players together have been tested so far.
 - Other mods that change the world, the quests or the player are untested. Start with a vanilla game.
-- Skyrim Special Edition 1.7.104 (the current Steam version) is the tested version. [1.5.97 LINE: set after the mixed round]
+- The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
 How it was tested: two PCs, each running Skyrim with its own Steam account, played this version through scripted runs in both directions: joining and rejoining, faces on both sides and through saves, movement, combat, NPCs, quests, conversations, doors, the map and compass, fast travel, loot, drops, riding, being downed and leaving. Neither game crashed. The unit tests pass.

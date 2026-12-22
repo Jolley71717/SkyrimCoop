@@ -27,7 +27,8 @@
 # first cycle, riding, with a spawn, a drop and a talk, so the quiet point must name them; server, bot: that process is
 # ended; serverend: the server is, after the last cycle; servermem: the server's memory is read as growing. It can never pass as a release soak.
 #
-# Exit code: 0 PASS, 1 FAIL, 2 could not run, or this PC's limit ended it (memory, the graphics card): not judged, no pass.
+# Exit code: 0 PASS, 1 FAIL, 2 could not run, or not judged, no pass: this PC's limit ended it (memory, the graphics card),
+# or the game's random encounters were not on.
 [CmdletBinding()]
 param(
 	[double]$Minutes = 30,
@@ -94,9 +95,10 @@ function Stop-Soak([string]$what) {
 	if (Test-CardLost) { Stop-Limit "$what`: the game lost its graphics device, with $($card.Least) MB of the graphics card free at the least ($($SOAK_LIMITS.FreeCardMB) wanted): games lose it on a full card, whatever the mod does" }
 	Fault $what; throw 'soak: stopped'
 }
-# This PC's own limit, not the mod's fault: the run ends and is not judged (exit 2). Faults seen before it stay faults.
-$limit = ''
-function Stop-Limit([string]$what) { $script:limit = $what; Note "THIS PC'S LIMIT  $what"; throw 'soak: stopped' }
+# What is not the mod's fault, this PC's own limit most often: the run ends and is not judged (exit 2). Faults seen before
+# it stay faults.
+$limit = ''; $limitIs = ''
+function Stop-Limit([string]$what, [string]$is = "this PC's limit") { $script:limit = $what; $script:limitIs = $is; Note "NOT JUDGED  $what"; throw 'soak: stopped' }
 $card = @{ First = -1; Last = -1; Least = -1 }  # the graphics card's free memory, MB; -1: not read
 function Test-CardLost {
 	return ($card.Least -ge 0 -and $card.Least -lt $SOAK_LIMITS.FreeCardMB -and $gameLog -and ($gameText.ToString() + (Read-Text $gameLog $gameLogAt)) -match "the renderer's device: removed")
@@ -263,6 +265,17 @@ function Get-Where {
 	if ($world -match '^0*$') { return [pscustomobject]@{ Cell = (Field $w 'cell'); World = '0'; X = $x; Y = $y; Z = $z } }
 	return [pscustomobject]@{ Cell = '0'; World = $world; X = $x; Y = $y; Z = $z }
 }
+# The game's random encounters (thieves, dragons, travellers) are part of real play, and the lanes and the rig switch them
+# off, which a save keeps: on at the start and after each load (a save may bring its own), and read back. `encounters`:
+# src/game/Encounters.h.
+$encounters = @{ Read = 0; Last = '' }
+function Set-Encounters {
+	[void](Ask 'console set WEEnabled to 1' $false); [void](Ask 'console set WIEventsEnabled to 1' $false)
+	$now = Look 'encounters'
+	$encounters.Last = $now
+	if ((Field $now 'switch') -ne '1' -or (Field $now 'eventSwitch') -ne '1') { Stop-Limit "the game's random encounters are not on ($now): switch=1 and eventSwitch=1 are wanted" "the game's random encounters were not on" }
+	$encounters.Read++
+}
 # A load of ours: the command, then until the player is somewhere that fits. No frame limit while it lasts, but an end.
 $loads = 0
 function Invoke-Load([string]$command, [scriptblock]$there) {
@@ -273,6 +286,7 @@ function Invoke-Load([string]$command, [scriptblock]$there) {
 	Start-Sleep -Milliseconds 700
 	if (-not (Pump $SOAK_LIMITS.LoadSeconds $there)) { Stop-Soak "a load that did not end in $($SOAK_LIMITS.LoadSeconds) s: $command" }
 	[void](Pump 2.5)  # the first frames in a new place belong to its loading
+	Set-Encounters
 	$script:loading = $false
 	Reset-Frame
 	return $true
@@ -877,6 +891,8 @@ try {
 		if ((Read-Text $serverLog) -notmatch 'listening on UDP port') { Write-Host "soak: the server did not start (see $serverLog)"; exit 2 }
 		$serverUp = $true
 	}
+	$loading = $true; Set-Encounters; $loading = $false
+	Note "the game's random encounters are on: $($encounters.Last)"
 	# Home: the bridge in Riverwood, with water, land, people and an inn at hand; health enough that a wolf is no death.
 	[void](Invoke-Load 'console coc RiverwoodBridge' { $w = Get-Where; $w -and $w.World -ne '0' })
 	$home0 = Get-Where
@@ -988,6 +1004,8 @@ if (-not $limit -and ($looked.LogLines -eq 0 -or $looked.Frames -eq 0 -or $quiet
 $blind = @($shouldCount.Keys | Where-Object { -not $counted[$_] } | Sort-Object)
 if ($blind.Count -and -not $limit) { Fault "never counted above 0 while there was something to count, so their 0 at the quiet points proves nothing: $($blind -join ', ')" }
 Note "back at 0 after having been above it: $(@($counted.Keys | Sort-Object) -join ', ')"
+Note "the game's random encounters: read as on $($encounters.Read) times, at the start and after each load; the last answer: $($encounters.Last)"
+if ($Residents) { Note $(if ($env:SKYRIMCOOP_SOAK_ENCOUNTERS -eq 'both') { "both games' encounter switches were read as on before the start (tools/rig/soak.sh)" } else { "the other game's encounter switches were not seen: this run says nothing of them (tools/rig/soak.sh sees to both)" }) }
 $unseen = @($watched.Keys | Where-Object { -not $counted[$_] } | Sort-Object)
 if ($unseen.Count) { Note "never seen above 0, so their 0 says nothing about this run: $($unseen -join ', ')" }
 Note "seed $Seed; $($quiet.Count) quiet points; $botsMade friends came; worst frame outside loads $([int]$worst.Ms) ms ($($worst.At))"
@@ -1028,7 +1046,7 @@ if ($faults.Count) {
 	exit 1
 }
 if ($limit) {
-	Write-Host "soak: NOT JUDGED, this PC's limit and not a fault of the mod, seed $Seed, logs in $logDir" -ForegroundColor Yellow
+	Write-Host "soak: NOT JUDGED, $limitIs, no fault of the mod, seed $Seed, logs in $logDir" -ForegroundColor Yellow
 	Write-Host "  $limit"
 	exit 2
 }
