@@ -78,6 +78,8 @@ wait 4
 dev drops list
 expect reply '^lying=0' -- nothing of ours lies in it a second time
 set BACK 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4' -- the item in our world
+dev walkto $BACK 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $BACK 10
 press $BACK pad button a -- our player takes it
 wait 3
@@ -108,6 +110,8 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
 set KEPT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
+dev walkto $KEPT 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $KEPT 10
 press $KEPT pad button a
 wait 3
@@ -163,6 +167,8 @@ wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
 wait 5
 set BLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
+dev walkto $BLADE 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $BLADE 10
 press $BLADE pad button a
 wait 3
@@ -198,6 +204,9 @@ wait 1
 
 step away
 need game
+dev console player.removeitem 0005ACE4 9999 -- set-up: seven iron ingots, whatever the steps before left
+dev console player.additem 0005ACE4 7
+wait 1
 set INSIDE 'drops drop 5ACE4 7' 'ref=([0-9A-F]{8})' -- dropped in the inn once more
 dev drops ref $INSIDE
 expect reply 'inworld=1' -- it is in the world first (engine reference)
@@ -258,6 +267,8 @@ wait 4
 dev pickups near 400
 expect reply '^(?!.*base=0005ACE5.*base=0005ACE5).*base=0005ACE5' -- the steel in the field, once
 set FIELD 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
+dev walkto $FIELD 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $FIELD 10
 press $FIELD pad button a
 wait 3
@@ -277,6 +288,8 @@ set THEIRS 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
 wait 3
 dev console $THEIRS.setownership 00035D44 -- set-up: they are an innkeeper's now
 wait 1
+dev walkto $THEIRS 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $THEIRS 10
 press $THEIRS pad button a -- our player steals them
 wait 3
@@ -294,6 +307,8 @@ wait 9
 dev drops ref $LOOT
 expect reply 'inworld=0'
 set COPY 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5 [^|]*crime=1 ' -- the session's copy is stolen still (the game's own check)
+dev walkto $COPY 0.6 70 6 -- up to it: the game takes nothing from further off
+wait 5
 aim $COPY 10
 press $COPY pad button a -- our player takes the copy, as a friend would: a claim, granted by the session
 wait 4
