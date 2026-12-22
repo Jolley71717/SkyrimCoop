@@ -379,17 +379,24 @@ namespace DropSync
 			}
 		}
 
-		// Gives a reference placed for the item its owner, as the engine's own setter does (+300740: the extra, then the change
-		// flag, without which a save forgets it).
-		void Own(RE::TESObjectREFR* a_ref, const DroppedItem& a_item)
+		// The owner a reference of the item gets here. Null: it was stolen from someone this game lacks.
+		RE::TESForm* OwnerForm(const DroppedItem& a_item)
 		{
-			const auto us = Player() ? Player()->GetActorBase() : nullptr;
-			auto       owner = RE::TESForm::LookupByID(DropRules::OwnerFor(a_item, us ? us->GetFormID() : 0));
-			if (!owner || !owner->Is(RE::FormType::NPC, RE::FormType::Faction)) {
-				owner = us;
+			using DropRules::FormIs;
+			const auto from = Protocol::StolenFrom(a_item) != 0 ? RE::TESForm::LookupByID(Protocol::StolenFrom(a_item)) : nullptr;
+			const auto is = !from                                            ? FormIs::kNone :
+			                from->Is(RE::FormType::NPC, RE::FormType::Faction) ? FormIs::kSomeone :
+			                from->Is(RE::FormType::AlchemyItem)              ? FormIs::kPotion :
+			                                                                   FormIs::kOther;
+			switch (DropRules::OwnerOf(a_item, is)) {
+			case DropRules::Whose::kTheirs:
+				return from;
+			case DropRules::Whose::kOurs:
+				return Player() ? Player()->GetActorBase() : nullptr;
+			case DropRules::Whose::kUnknown:
+				break;
 			}
-			a_ref->extraList.SetOwner(owner);
-			a_ref->AddChange(RE::TESObjectREFR::ChangeFlags::kOwnershipExtra);
+			return nullptr;
 		}
 
 		// Places a reference of the item: at its own spot (a_atSpot) or at our player's feet. Null when it can't be.
@@ -397,7 +404,8 @@ namespace DropSync
 		{
 			const auto player = Player();
 			const auto base = a_item.base != 0 ? RE::TESForm::LookupByID<RE::TESBoundObject>(a_item.base) : nullptr;
-			if (!player || !base) {
+			const auto owner = OwnerForm(a_item);
+			if (!player || !base || !owner) {
 				return nullptr;
 			}
 			NoteThread("a dropped item's copy placed");
@@ -407,7 +415,9 @@ namespace DropSync
 				return nullptr;
 			}
 			Dress(ref, a_item);
-			Own(ref, a_item);
+			// As the engine's own setter does (+300740: the extra, then the change flag, without which a save forgets it).
+			ref->extraList.SetOwner(owner);
+			ref->AddChange(RE::TESObjectREFR::ChangeFlags::kOwnershipExtra);
 			if (a_atSpot) {
 				ref->SetPosition(RE::NiPoint3{ a_item.x, a_item.y, a_item.z });
 				ref->SetAngle(RE::NiPoint3{ 0.0f, 0.0f, a_item.angle });
@@ -830,7 +840,7 @@ namespace DropSync
 					continue;
 				}
 				const bool placed = copies.contains(id);
-				const bool placeable = drop.base != 0 && RE::TESForm::LookupByID<RE::TESBoundObject>(drop.base) && (drop.cell != 0 || drop.worldspace != 0);
+				const bool placeable = drop.base != 0 && RE::TESForm::LookupByID<RE::TESBoundObject>(drop.base) && OwnerForm(drop) && (drop.cell != 0 || drop.worldspace != 0);
 				float      distance = -1.0f;
 				const bool same = SameSpace(drop, distance);
 				switch (DropRules::Want(placeable, same, distance, placed)) {

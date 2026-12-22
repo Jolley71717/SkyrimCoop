@@ -286,6 +286,12 @@ TEST("drops: the item, its enchantment, its poison and its place are named by th
 	const auto stolenAtHost = through(hostEdge, Way::kToLocal, Protocol::Encode(Numbered(*stolenOut, 7, 2), MT::kDropPlaced));
 	REQUIRE(stolenAtHost);
 	CHECK(Protocol::StolenFrom(*stolenAtHost) == 0x03000900);
+	stolen.poison = 0x04000900;  // someone of Extra.esp, which the host lacks: no copy there
+	const auto lacked = through(guestEdge, Way::kToSession, Protocol::Encode(stolen, MT::kReportDrop));
+	REQUIRE(lacked);
+	const auto lackedAtHost = through(hostEdge, Way::kToLocal, Protocol::Encode(Numbered(*lacked, 8, 2), MT::kDropPlaced));
+	REQUIRE(lackedAtHost);
+	CHECK(lackedAtHost->base == 0);
 
 	// An item of Extra.esp, or one enchanted by it: the host lacks it, so its base is 0 there (no copy), the drop still
 	// known (it hears who takes it).
@@ -689,25 +695,27 @@ TEST("drop judge: a dropped item made at run time is given; no reference, a plug
 	}
 }
 
-TEST("drop owner: a copy is its own game's player's, or whoever's it was stolen from, over the wire and into another load order; a poison names nobody")
+TEST("drop owner: a copy is its own game's player's, or whoever's it was stolen from, over the wire; from someone this game lacks it is nobody's to place")
 {
-	constexpr std::uint32_t PLAYER = 0x7;
 	constexpr std::uint32_t INN = 0x35D44;
 	DroppedItem             item;
 	item.nonce = 1;
 	item.base = 0x1397E;
-	CHECK(OwnerFor(item, PLAYER) == PLAYER);  // never none: that is the place's owner
 	CHECK(Protocol::StolenFrom(item) == 0);
+	CHECK(OwnerOf(item, FormIs::kNone) == Whose::kOurs);  // never none: that is the place's owner
 	item.poison = 0x3A5A4;
 	item.poisonCount = 2;
-	CHECK(OwnerFor(item, PLAYER) == PLAYER);
+	CHECK(Protocol::StolenFrom(item) == 0);
+	CHECK(OwnerOf(item, FormIs::kNone) == Whose::kOurs);
 	item.poison = INN;  // as DropSync's Describe says it
 	item.poisonCount = 0;
-	CHECK(OwnerFor(item, PLAYER) == INN);
 	const auto read = Protocol::DecodeDroppedItem(Protocol::Encode(item, MT::kReportDrop));
 	REQUIRE(read.has_value());
 	CHECK(Protocol::StolenFrom(*read) == INN);
-	CHECK(OwnerFor(*read, PLAYER) == INN);
+	CHECK(OwnerOf(*read, FormIs::kSomeone) == Whose::kTheirs);
+	CHECK(OwnerOf(*read, FormIs::kNone) == Whose::kUnknown);
+	CHECK(OwnerOf(*read, FormIs::kOther) == Whose::kUnknown);
+	CHECK(OwnerOf(*read, FormIs::kPotion) == Whose::kOurs);  // 0.3.0's poison with no hits left
 }
 
 TEST("drop rest: an item is at rest once still for STILL_FOR, no sooner than MIN_WAIT, and at MAX_WAIT wherever it is")

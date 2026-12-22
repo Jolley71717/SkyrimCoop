@@ -130,12 +130,28 @@ namespace DropRules
 
 	// The owner a reference of the item is placed with, in every game: whom it was stolen from, else that game's own player
 	// (a_us, their base form). One with no owner is the place's (+300CF0), so in an inn, a shop or a home taking it would be
-	// theft: a player's pick-up (+74C560) raises the alarm (+681DE0) and marks it stolen. The game's own drop gives an item
-	// that has no owner its player's too (+746E00), and that pick-up takes the player's own mark off again.
-	[[nodiscard]] constexpr std::uint32_t OwnerFor(const Protocol::DroppedItem& a_item, std::uint32_t a_us)
+	// theft: a player's pick-up (+74C560) raises the alarm (+681DE0) and marks it stolen. The game's own drop in such a place
+	// gives an item that has no owner its player's too (+746E00; elsewhere it leaves it without, where nobody asks), and that
+	// pick-up takes the player's own mark off again.
+	enum class FormIs : std::uint8_t  // what this game has under the ID StolenFrom gives
 	{
-		const auto from = Protocol::StolenFrom(a_item);
-		return from != 0 ? from : a_us;
+		kNone,
+		kSomeone,  // an NPC or a faction
+		kPotion,   // a real poison with no hits left, as 0.3.0 may send it
+		kOther,
+	};
+	enum class Whose : std::uint8_t
+	{
+		kOurs,
+		kTheirs,   // stolen from them
+		kUnknown,  // stolen, but from someone this game lacks: no copy here, as it would be clean
+	};
+	[[nodiscard]] constexpr Whose OwnerOf(const Protocol::DroppedItem& a_item, FormIs a_from)
+	{
+		if (Protocol::StolenFrom(a_item) == 0 || a_from == FormIs::kPotion) {
+			return Whose::kOurs;
+		}
+		return a_from == FormIs::kSomeone ? Whose::kTheirs : Whose::kUnknown;
 	}
 
 	// ---- when it has come to rest -------------------------------------------------------------------------------------

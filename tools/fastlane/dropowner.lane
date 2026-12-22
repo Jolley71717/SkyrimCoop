@@ -30,7 +30,7 @@ set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
 bot giver --radius 100 --seconds 60 --do 5:drop:1397E:1 -- a friend drops an iron dagger beside our player
 wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
 wait 3
-set GIFT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E' -- its copy here
+set GIFT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E [^|]*runtime=1 ' -- its copy here
 expect reply 'ref=$GIFT base=0001397E [^|]*crime=0 ' -- taking it is no crime (the game's own check)
 aim $GIFT 10 -- the crosshair on it
 press $GIFT pad button a -- Take
@@ -124,6 +124,15 @@ dev session leave
 wait 3
 set HOT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
 expect reply 'ref=$HOT base=0005ACE5 [^|]*crime=1 ' -- and so is the item once it is back in our world
+aim $HOT 10
+press $HOT pad button a -- our player takes it up, with nobody there to see
+wait 3
+dev drops count 5ACE5
+expect reply 'count=1$'
+set AGAIN 'drops drop 5ACE5 1' 'ref=([0-9A-F]{8})'
+wait 1
+dev pickups near 400
+expect reply 'ref=$AGAIN base=0005ACE5 [^|]*crime=1 ' -- it was stolen in the bag too
 
 step theft
 need game
