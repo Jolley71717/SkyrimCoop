@@ -37,8 +37,40 @@ A lane with the line `menu` before its first step starts from the game's main me
 loaded into nothing. The runner joins it to nothing; the lane does that itself, and takes `$HASH` from the game's log.
 `$PORT` is the lane's server, `$LANES` the folder of the lanes (a bot's `--script`).
 
-With no game up (or `-NoGame`) every line that needs the game is SKIP, and the summary says so. With no game the
+With no game up (or `-NoGame`) every line that needs the game is SKIP, and the summary says PARTIAL. With no game the
 player's place is Riverwood's bridge in Tamriel.
+
+Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
+nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass.
+
+## Checks that cannot pass on nothing
+
+"No error in the log" and "it is over" are true too when the bot never came, the log was not read or the thing never
+happened. So such a check stands on a check before it that saw the thing. The runner reads the lane for this before it
+starts anything (`tools/fastlane/proof.ps1`, also with `-Check`) and refuses it, exit 2, when:
+
+- a `none`, or a `count` that 0 lines satisfy, has no `wait until`, `has` or (for the game's log) engine check of the
+  same source before it in its step;
+- a field is wanted 0, `none` or `false` (or a reply's `field=0`) and no line of the lane wants that field to be
+  something. Wait for `sit == 3` first, then for `sit == 0`. For what must never be so, begin the label with `never` or
+  `not`, after another check of the same ref in the step;
+- a `!=` has no check of the same ref before it in its step: it holds for any other value;
+- a regex matches an empty line, a `$NAME` is set by no line, or the lane checks nothing;
+- the same for one field of the samples: `expect samples last swimming == 0` wants an `expect samples some swimming == 1`
+  before it, and a `never` wants the step's `expect rules`. `need clear` shows the ground and nobody on it, so it is no proof
+  for a `none` on the game's log;
+- in a lane that starts with `menu`, `$HASH` (which a bot with no `--content-hash` says too) is used before the lane has read it
+  with `log`: the runner joined nothing, so it has none. `menu` shows that the game was at its main menu, so a later
+  `mainMenu=0` is a check; it shows no line of the game's log;
+- a `none` of a lane of this repository looks for words no source file says: the line it watches for was renamed.
+
+As it runs, a check whose proof failed is a FAIL ("nothing to judge"), not a PASS. So are: a field that is not there, for
+any operator; a `none` on the log of a game or a server that is gone; a dev command answered `error` (unless the next
+line is `expect reply`), which also stops the step; `expect smooth` on a stand-in that goes away, hardly moves or is read
+fewer than 5 times a second; a game or a server that is down at the end. A PASS prints the line or value it judged.
+
+What it cannot see is whether the words are the right ones: show a new check failing, on the old plugin or with the
+bot's flag left out, before it counts.
 
 ## What Skyrim's runner sends
 
@@ -53,7 +85,11 @@ player's place is Riverwood's bridge in Tamriel.
 
 `ground DX,DY DX,DY` answers with a walk over the land's own height between those offsets from the player, for a bot's
 `--path`: the bot knows no ground, and a friend walking level through a hill has its stand-in dropped or put back all the
-way. It knows no rocks or trees either: pick open ground.
+way. It knows no rocks or trees either. `need clear DX,DY DX,DY` asks the game that (`ground clear`: the engine's own rays
+along the way, for a body's width, on the layer characters collide on). When something solid is met the check FAILs with "the
+ground is not clear" and what it is, and the rest of the step does not run, so a rock can't look like a movement fault.
+Someone standing there is given 30 s to move on. It looks once, before the walk: an animal can still run in later.
+When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it stopped at names what stands about it.
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
@@ -70,6 +106,9 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `charState` `wantState` | its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and the one Actor::Update asks for |
 | `airborne` `inJumpState` `fallTime` | in the air or jumping; its graph in a jump; how long it has fallen |
 | `swimming` `inWater` `submerged` `waterZ` `depth` | its swimming bit; in water; how much of it is under; the surface; how deep |
+| `swimTaken` `swimRefused` | a friend's stand-in only: swim starts and stops asked of the engine, and those it did not perform (its animations were not told) |
+| `bodyRise` | how upright its body is drawn, pelvis to head: about 85 to 90 degrees standing, far less when it swims forward. The game poses only bodies it draws: `dev 'lookat <ref> aim'` first |
+| `pathOff` `pathUp` | how far it is from where its path has it, across the ground and up; put back on it at 128 across. `none` when the engine is not moving it for us |
 | `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
@@ -80,12 +119,15 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | Lane | Where to stand | What it checks |
 |---|---|---|
 | `smoke` | anywhere | the bot, the server and the game see each other join and leave; the stand-in drawn |
-| `walk` | outdoors, 2000 units clear north and east (`cow Tamriel -4 -6` is open plain) | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
+| `walk` | anywhere outdoors: it goes to cell Tamriel 10,0, clear of solid things for 3500 units north and 1800 east | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
+| `slope` | anywhere outdoors: it goes to a 24 degree slope (cell Tamriel 10,-1) | a friend walking up it, facing ahead and strafing: the copy keeps up (`pathOff`) |
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
-| `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
+| `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
 | `startnew` | at the main menu, no save loaded | our game hosts: the waiting room, the start, its own opening up to the made character with nobody else's world in it, then out of it and the friend met. The ride is played as it is (about 10 minutes) |
 | `startnew-friend` | at the main menu, no save loaded | the bot hosts (`server --host-identity`): our game joins, is ready, starts its own opening, is out first and meets the host after theirs |
+| `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
+| `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
@@ -121,6 +163,16 @@ stays on a FAIL or with `-KeepLogs`.
 | FAIL | samples too sparse to judge | the hole (more than 500 ms, at the end too), or how far apart half of them are (more than 100 ms) |
 | SKIP | no game | |
 
+`expect samples all|some|last <field> <op> <value>` then looks at one field through those same samples, in the same step: every
+one of them (a FAIL gives the first that is not), at least one, or the last. Samples that have `none` there are left out, and
+fewer than ten with a value is a FAIL. Use it to show that the thing happened, and how far a value went:
+
+```
+expect rules $COPY body 9
+expect samples some swimming == 1
+expect samples all pathOff <= 64
+```
+
 It judges what happens while it samples: put it after the check that sees the friend do the thing. A pass says the body
 did nothing the table forbids, not that it did the thing.
 
@@ -129,5 +181,6 @@ did nothing the table forbids, not that it did the thing.
 - The bot sends no NPC states, so it cannot move a horse: `ride` checks that the stand-in stays on its horse while the
   friend rides, not that the horse goes with it.
 - A swimmer's stand-in is placed by us each frame by design (`Water::SwimPlaced`), so `swim` expects `driver=placed`.
-- The dev channel closes a connection quiet for 15 s; the runner opens it again once, so a command that timed out
-  may have run twice.
+- The dev channel closes a connection quiet for 15 s, so the runner opens one idle for 10 s again before a command. A
+  command that got no answer is not sent again: it may have run. Its line reads the error, and the next one gets a new
+  connection.

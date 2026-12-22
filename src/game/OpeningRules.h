@@ -13,7 +13,7 @@
 //
 // The opening is quest MQ101 (Skyrim.esm 0003372B). The main menu's New starts it (StartNewGame, +959160 ID 52118; SE
 // +8A20E0 ID 51246). Its stage 900 (the way out of the cave, or MQ102's stage 10 or 12) completes it and sets stage 1000,
-// whose fragment puts Helgen as it stands afterwards and stops the quest: it is over once it no longer runs. Whether it
+// whose fragment puts Helgen as it stands afterwards: it is over then (END_WITHIN). Whether it
 // has begun in a game that runs it untouched (the console's coc, an alternate start) is ClockRules::OpeningHolds. No game
 // here: tests/ApartTests.cpp.
 namespace OpeningRules
@@ -24,9 +24,10 @@ namespace OpeningRules
 	// after the player is first in it, it counts as in the opening. One begun another way (an alternate start) is in the
 	// session's world after it.
 	inline constexpr auto BEGIN_WITHIN = std::chrono::seconds{ 20 };
-	// Completed, MQ101 runs on through its last stages (900, 500, 1000: a few seconds of waits) and stops itself. One that
-	// never stops (a mod's) is over after this long.
-	inline constexpr auto END_WITHIN = std::chrono::seconds{ 30 };
+	// Completed, MQ101 runs on through its last stages (900, 500, 1000). Seen in the game with stage 900 set by the console:
+	// 3 s from 900 to 1000, and then still running over 80 s later. So it is over once it has stopped, or this long after it
+	// completed, whichever comes first.
+	inline constexpr auto END_WITHIN = std::chrono::seconds{ 10 };
 	// A new game asked for that never came (the main menu still up): given up after this long.
 	inline constexpr auto START_WITHIN = std::chrono::seconds{ 120 };
 

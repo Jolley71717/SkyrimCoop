@@ -22,6 +22,7 @@ engine_mode() {
 	local w r bad=0
 	for w in host vm; do
 		r=$(dc "$w" "standins move $1")
+		# proof: $1 is on or off, never empty
 		if [ "$(field moveEngine "$r")" = "$1" ]; then pass "$w: the stand-in's movement by the engine is $1" "$r"
 		else fail "$w: the stand-in's movement by the engine is $1" "$r"; bad=1; fi
 	done

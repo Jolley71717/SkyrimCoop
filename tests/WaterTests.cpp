@@ -225,3 +225,62 @@ TEST("water: a placed swimmer stops below 0.70 on support, in the air, or as its
 	// neither swimming nor in the swim state: nothing at all
 	CHECK(WaterRules::SwimFor(0.2f, false, WaterRules::STATE_ON_GROUND, true, false).ask == SwimAsk::kNothing);
 }
+
+TEST("water: a swim action the graph did not take is asked again until it is, and never for a swim that is over")
+{
+	using WaterRules::SwimTold;
+	const auto t = WaterRules::Clock::time_point{} + 1h;
+	int        first = 0;
+	int        second = 0;
+	SwimTold   told;
+	told.See(7, &first, false);
+	CHECK(!told.Due(false, t));
+	// refused: due again after a moment, not each frame, and done once taken
+	told.Asked(true, false, t);
+	CHECK(!told.Due(true, t + 10ms));
+	CHECK(told.Due(true, t + WaterRules::SWIM_AGAIN));
+	told.Asked(true, true, t + WaterRules::SWIM_AGAIN);
+	CHECK(told.Shown());
+	CHECK(!told.Due(true, t + 1h));
+	// a stop not taken is owed the same way
+	told.Asked(false, false, t + 2s);
+	CHECK(told.Due(false, t + 3s));
+	told.Asked(false, true, t + 3s);
+
+	// a start refused, then out of the water (the stop refused too): nothing is owed, no swim comes late
+	told.Asked(true, false, t + 4s);
+	told.Asked(false, false, t + 5s);
+	CHECK(!told.Due(false, t + 1h));
+
+	// its 3D loaded again while it swims: the new graph has heard nothing, and is told at once
+	told.Asked(true, true, t + 6s);
+	told.See(7, &second, true);
+	CHECK(told.Due(true, t + 6s));
+	told.See(7, &second, true);
+	CHECK(told.Due(true, t + 6s));
+
+	// an NPC met while it swims on its own is not told again; another actor starts over
+	told.See(8, &first, true);
+	CHECK(!told.Due(true, t + 1h));
+	told.See(9, &first, false);
+	CHECK(!told.Due(false, t + 1h));
+}
+
+TEST("water: a graph that never takes the swim is asked seldom, not given up")
+{
+	WaterRules::SwimTold told;
+	int                  graph = 0;
+	auto                 t = WaterRules::Clock::time_point{} + 1h;
+	told.See(7, &graph, false);
+	told.Asked(true, false, t);
+	std::size_t asks = 0;
+	for (int i = 0; i < 600; ++i) {  // a minute, ten looks a second
+		t += 100ms;
+		if (told.Due(true, t)) {
+			told.Asked(true, false, t);
+			++asks;
+		}
+	}
+	CHECK(asks >= WaterRules::SWIM_AGAIN_SOON);
+	CHECK(asks <= WaterRules::SWIM_AGAIN_SOON + 12);
+}

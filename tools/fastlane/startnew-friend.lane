@@ -1,6 +1,7 @@
 # Start new with friends, our game as a friend (docs/DESIGN.md, "Start new with friends"): the bot hosts, opens the room and
 # starts it once our player is ready; our game goes into its own opening while the host is still in theirs, and is out of it
-# first. About 3 minutes: the opening is left by its quest's last stage while the ride goes on, not played.
+# first. About 8 minutes: the ride is played as it is up to the making of the character, as in startnew.lane;
+# the keep and the cave are not.
 # Start the game and leave it at its main menu.
 #   tools\fastlane\fastlane.ps1 startnew-friend
 title a friend starts a new game with the host, is out of their opening first, and meets the host after theirs
@@ -37,6 +38,15 @@ expect game none 'stand-in [0-9A-F]{8} placed' -- no stand-in in the carts
 stop bot:near
 wait until server 'player 3 left' 40 -- it goes before our opening ends
 
+step character
+need game
+wait until game 'NewGame: the opening is at stage 75 ' 400 -- the ride ends at the making of the character
+wait 8
+dev 'newgame'
+expect reply 'racemenu=1' -- the race menu is open
+dev 'newgame racemenu close'
+wait until game 'NewGame: the opening is at stage (8[0-9]|9[0-9]) ' 120 -- the opening goes on after it
+
 step out
 need game
 dev 'console setstage MQ101 900'
@@ -48,6 +58,8 @@ dev 'console coc RiverwoodBridge'
 wait 15
 expect game none 'stand-in [0-9A-F]{8} placed' -- the host's stand-in is not here while they are in their opening
 wait until game 'is out of their own opening' 400 -- the host is out
+dev 'where'
+expect reply 'world=0000003C' -- our player is outside still, where the host is
 wait until game 'stand-in [0-9A-F]{8} placed' 30 -- and stands where they are
 set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the stand-in
 expect engine $COPY 3d == 1 20 -- drawn (engine state)

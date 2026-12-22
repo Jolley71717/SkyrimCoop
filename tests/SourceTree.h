@@ -8,6 +8,7 @@
 #include <fstream>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,9 +48,13 @@ namespace SourceTree
 		return std::nullopt;
 	}
 
+	// A file that is not there is an exception (the test fails): an empty text has nothing wrong in it.
 	inline std::string Read(const std::filesystem::path& a_file)
 	{
-		std::ifstream      file{ a_file, std::ios::binary };
+		std::ifstream file{ a_file, std::ios::binary };
+		if (!file) {
+			throw std::runtime_error("not read: " + a_file.filename().string());
+		}
 		std::ostringstream text;
 		text << file.rdbuf();
 		return text.str();
@@ -90,7 +95,8 @@ namespace SourceTree
 		return out;
 	}
 
-	// The .cpp and .h files under a_folder (relative to the root, with '/'), each with its text without comments.
+	// The .cpp and .h files under a_folder (relative to the root, with '/'), each with its text without comments. None
+	// there is an exception, as for Read.
 	inline std::vector<std::pair<std::string, std::string>> Code(const std::filesystem::path& a_root, std::string_view a_folder)
 	{
 		std::vector<std::pair<std::string, std::string>> files;
@@ -101,6 +107,9 @@ namespace SourceTree
 				continue;
 			}
 			files.emplace_back(std::filesystem::relative(entry.path(), a_root).generic_string(), WithoutComments(Read(entry.path())));
+		}
+		if (files.empty()) {
+			throw std::runtime_error("no source under " + std::string{ a_folder });
 		}
 		return files;
 	}

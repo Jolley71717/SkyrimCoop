@@ -658,7 +658,7 @@ step_join() {
 	expect_eq "vm: its role" "$(field role "$(dc vm 'session status')")" friend
 	ms=$(log_since_mark vm 'Session: in the session as player' | tail -1 | sed -n 's/.*, \([0-9]*\) ms after asking.*/\1/p')
 	warn_gt "the join's time (asked to in the session)" "${ms:-}" "$LIMIT_JOIN_MS" ms
-	expect_zero "vm: the host turned it away" "$(log_since_mark vm 'Session: the host turned us away' | wc -l)"
+	expect_log_none vm "vm: the host turned it away" 'Session: the host turned us away'
 }
 
 step_see() {
@@ -982,10 +982,10 @@ step_final() {
 		log_check $w "$w"
 		log_privacy $w "$w"
 	done
-	expect_zero "host: never saved in the run" "$(grep -caE 'Save: saving' "$A_OUT/logdelta-host.txt")"
-	expect_zero "host: never loaded in the run" "$(grep -caE 'Load: about to load' "$A_OUT/logdelta-host.txt")"
+	_none_in "host: never saved in the run" 'Save: saving' < "$A_OUT/logdelta-host.txt"
+	_none_in "host: never loaded in the run" 'Load: about to load' < "$A_OUT/logdelta-host.txt"
 	echo "     vm: loads in the run: $(grep -caE 'Load: about to load' "$A_OUT/logdelta-vm.txt")"
-	final_vm_deaths "$(grep -caE 'about to load .*our player is dead' "$A_OUT/logdelta-vm.txt")"
+	final_vm_deaths "$([ -s "$A_OUT/logdelta-vm.txt" ] && grep -caE 'about to load .*our player is dead' "$A_OUT/logdelta-vm.txt")"
 	crash_scan "final"
 }
 
@@ -1319,7 +1319,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "down_watch, paused: bled out it acts" "$(dwp bledOut 0)" "run:stopped closed:closed "
 	rm -f "$DN/flag.pause"; unset -f _now_s; _now_s() { date +%s; }
 	# the final's deaths: none meant, none allowed; the downed step's one, exactly that one
-	fd() { ( A_OUT=$d/fd$1; a_init fd >/dev/null; A_OUT=$d/fd$1; for ((i = 0; i < $2; i++)); do deaths_expected_add; done; final_vm_deaths "$3" >/dev/null; cut -f1 "$A_RESULTS" | tr '\n' ' ' ); }
+	fd() { ( A_OUT=$d/fd$1; a_init fd >/dev/null; A_OUT=$d/fd$1; pass "still running" ok >/dev/null; for ((i = 0; i < $2; i++)); do deaths_expected_add; done; final_vm_deaths "$3" >/dev/null; tail -n 1 "$A_RESULTS" | cut -f1 | tr '\n' ' ' ); }
 	t "final: no death meant, none" "$(fd 1 0 0)" "PASS "
 	t "final: no death meant, one" "$(fd 2 0 1)" "FAIL "
 	t "final: the downed step's one, one" "$(fd 3 1 1)" "PASS "

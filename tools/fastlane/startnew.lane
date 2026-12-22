@@ -62,7 +62,7 @@ expect game none 'NewGame: our player is (out of) the opening' -- in it still
 step out
 need game
 dev 'console setstage MQ101 900'
-wait until game 'NewGame: our player is out of the opening' 90 -- the opening's quest has stopped: it is over
+wait until game 'NewGame: our player is out of the opening' 90 -- the opening is over
 wait until game 'our own opening is over: in the session.s world, which began with ours' 10 -- into the world as one who joins
 wait until bot:friend 'player 1 is out of their own opening' 10 -- the friend hears it
 dev 'session status'

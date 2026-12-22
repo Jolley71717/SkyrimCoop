@@ -41,6 +41,12 @@
 //   apart on|off           apart from the world now, or back
 //   room                   opens the waiting room (the server takes it only from the host: --host-identity, --identity)
 //   start                  starts the new game once everyone in the room is ready (the host's)
+//   sit HEX BASE           sits in that furniture (Sits, the bot's own player), of base record BASE, which is where the bot
+//                          is: put it at the furniture's place first (at)
+//   getup                  gets up from it
+//   say HEX TEXT...        a line of the NPC the bot talks with (Line kRef; talk HEX first: the session passes no other's)
+//                          (a comma is a blank in a script: --say keeps it)
+//   failquest HEX          that quest failed in the bot's game (a quest's end, kFailed)
 //   leave                  leaves the session (a goodbye, as a player quitting does)
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
@@ -101,6 +107,10 @@ namespace BotScript
 		kApart,
 		kRoom,
 		kStart,
+		kSit,
+		kGetUp,
+		kSay,
+		kFailQuest,
 		kLeave,
 		kRejoin,
 		kQuit,
@@ -115,11 +125,12 @@ namespace BotScript
 		                                // hit: points; hitplayer: magnitude
 		bool               on = false;  // ready, apart, sneak, sprint, draw, swim, face (off: facing the way it goes)
 		bool               under = false;  // swim under
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use; hitplayer: the attacker
+		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest; hitplayer: the attacker
 		std::uint32_t      player = 0;  // hitplayer: the victim
-		std::uint32_t      item = 0;    // hitplayer: the magic item
+		std::uint32_t      item = 0;    // hitplayer: the magic item; sit: the furniture's base record
 		std::uint8_t       index = 0;   // hitplayer: its effect
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy
+		std::string        said;        // say: the line
 		std::string        text;        // the line as written (the verb and its words), for the bot's log
 
 		bool operator==(const Action&) const = default;
@@ -216,8 +227,8 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value <= 0.0f) {
 				return bad("circle RADIUS (above 0)");
 			}
-		} else if (verb == "stand" || verb == "dismount" || verb == "leave" || verb == "rejoin" || verb == "quit") {
-			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
+		} else if (verb == "stand" || verb == "dismount" || verb == "getup" || verb == "leave" || verb == "rejoin" || verb == "quit") {
+			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "getup" ? Verb::kGetUp : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
 			if (n != 0) {
 				return bad(std::string(verb));
 			}
@@ -293,10 +304,21 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 10000.0f) {
 				return bad("depth D (0 to 10000)");
 			}
-		} else if (verb == "mount" || verb == "release" || verb == "talk" || verb == "untalk" || verb == "use") {
-			a.verb = verb == "mount" ? Verb::kMount : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : verb == "untalk" ? Verb::kUntalk : Verb::kUse;
+		} else if (verb == "mount" || verb == "release" || verb == "talk" || verb == "untalk" || verb == "use" || verb == "failquest") {
+			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "mount" ? Verb::kMount : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : verb == "untalk" ? Verb::kUntalk : Verb::kUse;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
+			}
+		} else if (verb == "sit") {
+			a.verb = Verb::kSit;
+			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
+				return bad("sit HEX BASE");
+			}
+		} else if (verb == "say") {
+			a.verb = Verb::kSay;
+			a.said = Join(a_words, 2);
+			if (n < 2 || !Hex(a_words[1], a.ref) || a.said.size() > Protocol::MAX_LINE_TEXT) {
+				return bad("say HEX TEXT");
 			}
 		} else if (verb == "claim") {
 			a.verb = Verb::kClaim;
@@ -422,6 +444,7 @@ namespace BotScript
 	//   --hit-npc HEX:POINTS[:power|sneak|bash|spell...]  --hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]
 	//   --claim HEX[:have|fight|follower]  --release HEX:SECONDS  --talk HEX  --use HEX  --leave-at SECONDS
 	//   --rejoin-at SECONDS  --ready 1  --opening SECONDS
+	//   --rejoin-at SECONDS  --sit HEX:BASE  --getup-at SECONDS  --say HEX:SECONDS:TEXT  --fail-quest HEX:SECONDS
 	inline FlagResult FromFlag(std::string_view a_key, std::string_view a_value, std::vector<Action>& a_out)
 	{
 		const auto split = [](std::string_view a_text, char a_on) {
@@ -524,6 +547,18 @@ namespace BotScript
 			return onOff("ready");
 		} else if (a_key == "--opening") {
 			return add({ "opening", a_value });
+		} else if (a_key == "--sit") {
+			return fields("sit");
+		} else if (a_key == "--getup-at") {
+			return at("getup");
+		} else if (a_key == "--say") {
+			const auto f = split(a_value, ':');
+			const auto ms = f.size() == 3 ? seconds(f[1]) : std::nullopt;
+			return ms ? add({ "say", f[0], f[2] }, *ms) : FlagResult::kBad;
+		} else if (a_key == "--fail-quest") {
+			const auto f = split(a_value, ':');
+			const auto ms = f.size() == 2 ? seconds(f[1]) : std::nullopt;
+			return ms ? add({ "failquest", f[0] }, *ms) : FlagResult::kBad;
 		} else if (a_key == "--leave-at") {
 			return at("leave");
 		} else if (a_key == "--rejoin-at") {

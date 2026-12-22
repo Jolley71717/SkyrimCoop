@@ -5,6 +5,7 @@
 #include "DevLine.h"
 #include "MainThread.h"
 #include "FirstTest.h"
+#include "GroundRules.h"
 #include "Log.h"
 #include "Protocol.h"
 #include "Redact.h"
@@ -57,6 +58,7 @@
 #include "steam/SteamProbe.h"
 
 #include <limits>
+#include <map>
 #include <numbers>
 
 namespace DevCommands
@@ -286,16 +288,123 @@ namespace DevCommands
 		// units (the land's own height, TES::GetLandHeight), as the fast lane's bot takes it (--path): a friend who walked
 		// at one height through a hill would have its stand-in dropped or put back all the way. steepest: the most the land
 		// climbs or drops over a point's length, in degrees; water=1 when a point is under water.
+		//
+		// ground clear DX,DY DX,DY...: whether that walk is clear of solid things for a body's width (GroundRules::RaysOf),
+		// for the fast lane's `need clear`: clear=1, or clear=0 with the first thing met and how far along (actor=1: someone
+		// who may move on; an animal stood on a way in a game). The rays are the
+		// engine's own (bhkWorld::PickObject, slot 0x33, +104BE80), on the character controllers' layer, so they meet what
+		// stops an actor. The engine turns a pick away once a frame's picks took too long (its pickFailed): an error then,
+		// never "clear".
+		std::string GroundClear(RE::TESObjectCELL* a_cell, const std::vector<GroundRules::Point>& a_points)
+		{
+			const auto world = a_cell ? a_cell->GetbhkWorld() : nullptr;
+			if (!world) {
+				return "error: no physics world here";
+			}
+			const float scale = RE::bhkWorld::GetWorldScale();
+			const auto  rays = GroundRules::RaysOf(a_points);
+			for (const auto& ray : rays) {
+				RE::bhkPickData pick;
+				pick.rayInput.from = RE::hkVector4{ ray.from.x * scale, ray.from.y * scale, ray.from.z * scale, 0.0f };
+				pick.rayInput.to = RE::hkVector4{ ray.to.x * scale, ray.to.y * scale, ray.to.z * scale, 0.0f };
+				pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kCharController);
+				world->PickObject(pick);
+				if (pick.pickFailed) {
+					return "error: the engine turned a pick away (too many this frame)";
+				}
+				if (!pick.rayOutput.HasHit()) {
+					continue;
+				}
+				float along = 0.0f;
+				for (std::size_t i = 1; i <= ray.leg; ++i) {
+					along += std::hypot(a_points[i].x - a_points[i - 1].x, a_points[i].y - a_points[i - 1].y);
+				}
+				const float share = pick.rayOutput.hitFraction;
+				const auto  at = RE::NiPoint3{ ray.from.x + (ray.to.x - ray.from.x) * share, ray.from.y + (ray.to.y - ray.from.y) * share,
+                    ray.from.z + (ray.to.z - ray.from.z) * share };
+				const auto  ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
+				const auto  base = ref ? ref->GetBaseObject() : nullptr;
+				return std::format("clear=0 along={:.0f} at={:.0f},{:.0f},{:.0f} over={:.0f} actor={} ref={} base={}", along, at.x, at.y, at.z, at.z - a_points[ray.leg].z,
+					ref && ref->As<RE::Actor>() ? 1 : 0, ref ? std::format("{:08X}", ref->GetFormID()) : "none", base ? std::format("{:08X}", base->GetFormID()) : "none");
+			}
+			return std::format("clear=1 points={} rays={}", a_points.size(), rays.size());
+		}
+
+		// ground around X,Y,Z: what stands about a spot, for naming what held a stand-in there (GroundRules::RaysAround):
+		// around=<things> rays=<n>, then for each thing the nearest place a ray met it (way: degrees, 0 north, 90 east;
+		// ref=none is the land or what belongs to no reference).
+		std::string GroundAround(RE::TESObjectCELL* a_cell, std::string_view a_at)
+		{
+			const auto world = a_cell ? a_cell->GetbhkWorld() : nullptr;
+			if (!world) {
+				return "error: no physics world here";
+			}
+			float at[3]{};
+			for (std::size_t i = 0; i < 3; ++i) {
+				const auto [end, error] = std::from_chars(a_at.data(), a_at.data() + a_at.size(), at[i]);
+				a_at.remove_prefix(static_cast<std::size_t>(end - a_at.data()));
+				if (error != std::errc{} || !std::isfinite(at[i]) || (i < 2 ? !a_at.starts_with(',') : !a_at.empty())) {
+					return "error: usage: ground around X,Y,Z (a place in the world)";
+				}
+				if (i < 2) {
+					a_at.remove_prefix(1);
+				}
+			}
+			struct Met
+			{
+				float       away = 0.0f, up = 0.0f;
+				std::size_t way = 0;
+				bool        actor = false;
+				RE::FormID  base = 0;
+			};
+			const float               scale = RE::bhkWorld::GetWorldScale();
+			std::map<RE::FormID, Met> met;
+			const auto                rays = GroundRules::RaysAround({ at[0], at[1], at[2] });
+			for (const auto& ray : rays) {
+				RE::bhkPickData pick;
+				pick.rayInput.from = RE::hkVector4{ ray.from.x * scale, ray.from.y * scale, ray.from.z * scale, 0.0f };
+				pick.rayInput.to = RE::hkVector4{ ray.to.x * scale, ray.to.y * scale, ray.to.z * scale, 0.0f };
+				pick.rayInput.filterInfo.SetCollisionLayer(RE::COL_LAYER::kCharController);
+				world->PickObject(pick);
+				if (pick.pickFailed) {
+					return "error: the engine turned a pick away (too many this frame)";
+				}
+				if (!pick.rayOutput.HasHit()) {
+					continue;
+				}
+				const auto  ref = RE::TESHavokUtilities::FindCollidableRef(*pick.rayOutput.rootCollidable);
+				const auto  base = ref ? ref->GetBaseObject() : nullptr;
+				const Met   one{ pick.rayOutput.hitFraction * GroundRules::AROUND, ray.from.z - at[2], ray.leg, ref && ref->As<RE::Actor>(), base ? base->GetFormID() : 0 };
+				const auto [it, fresh] = met.try_emplace(ref ? ref->GetFormID() : 0, one);
+				if (!fresh && one.away < it->second.away) {
+					it->second = one;
+				}
+			}
+			std::string out = std::format("around={} rays={}", met.size(), rays.size());
+			for (const auto& [ref, one] : met) {
+				out += std::format(" | ref={} base={:08X} actor={} away={:.0f} up={:.0f} way={:.0f}", ref ? std::format("{:08X}", ref) : "none", one.base, one.actor ? 1 : 0, one.away, one.up,
+					static_cast<float>(one.way) * 360.0f / static_cast<float>(GroundRules::AROUND_WAYS));
+			}
+			return out;
+		}
+
 		std::string GroundCommand(std::string_view a_args)
 		{
 			constexpr float       GROUND_STEP = 64.0f;
 			constexpr std::size_t GROUND_POINTS = 128;
-			const auto words = DevLine::Words(a_args);
+			auto       words = DevLine::Words(a_args);
+			const bool clear = !words.empty() && words[0] == "clear";
+			if (clear) {
+				words.erase(words.begin());
+			}
 			const auto player = RE::PlayerCharacter::GetSingleton();
 			const auto tes = RE::TES::GetSingleton();
 			const auto cell = player ? player->GetParentCell() : nullptr;
+			if (words.size() == 2 && words[0] == "around") {
+				return GroundAround(cell, words[1]);
+			}
 			if (words.empty()) {
-				return "error: usage: ground DX,DY [DX,DY...] (offsets from our player)";
+				return "error: usage: ground [clear] DX,DY [DX,DY...] (offsets from our player) | ground around X,Y,Z";
 			}
 			if (!tes || !cell || cell->IsInteriorCell()) {
 				return "error: our player is not outside in the world";
@@ -315,6 +424,7 @@ namespace DevCommands
 				corners.push_back({ from.x + dx, from.y + dy, from.z });
 			}
 			std::string path;
+			std::vector<GroundRules::Point> points;
 			std::size_t count = 0;
 			float       steepest = 0.0f, last = 0.0f;
 			bool        water = false;
@@ -330,6 +440,7 @@ namespace DevCommands
 				const auto surface = Water::HeightAt(a_at, tes->GetCell(a_at));
 				water = water || (surface && *surface > land);
 				path += std::format("{}{:.0f},{:.0f},{:.0f}", count == 0 ? "" : ";", a_at.x, a_at.y, land);
+				points.push_back({ a_at.x, a_at.y, land });
 				last = land;
 				++count;
 				return true;
@@ -348,6 +459,9 @@ namespace DevCommands
 						return std::format("error: no land loaded at ({:.0f},{:.0f})", at.x, at.y);
 					}
 				}
+			}
+			if (clear) {
+				return GroundClear(cell, points);
 			}
 			return std::format("path={} points={} steepest={:.0f} water={}", path, count, steepest, water ? 1 : 0);
 		}
@@ -1194,6 +1308,19 @@ namespace DevCommands
 		//                   ActorEngine's snap), "none" (neither; also the player, whose step is not hooked: DevLine::DriverOf)
 		//   placedThisFrame 1 when we placed it last frame; stepBy: "ours" when the step carried our path (ActorEngine::Move),
 		//                   "ai" when the engine's own; stepAge, placedAge: ticks since each, none when never
+		//   pathOff, pathUp how far across the ground it was from where its path had it, and how far under that (up: positive),
+		//                   as the last step that carried our path found it (ActorEngine::Move, before any snap): one that
+		//                   keeps up has a few units, one held by a thing or too slow has more each frame until it is put
+		//                   back at 128 (EngineDrive::Tuning). none when no such step in the last ticks
+		//   swimTaken       a stand-in's swim starts and stops asked of the engine (Water::SwimPlaced), swimRefused those the
+		//                   engine did not perform: SetSwimming's answer is its action's (TESActionData::Process, +6DFBC0, ID
+		//                   38949), false with no graph to tell. The bit is changed all the same, and an action is only asked
+		//                   on a change, so SwimPlaced asks one refused again itself (WaterRules::SwimTold). none for an actor
+		//                   that is no stand-in
+		//   bodyRise        how far its body rises from pelvis to head as drawn, in degrees (Water::BodyRise): about 85 upright,
+		//                   far less swimming on; none with no 3D or no such bones. As last drawn: the
+		//                   engine poses no bones of a body that is culled and was not drawn in the last frames (+6B6300 sets
+		//                   the update's flag, +BCC2C0 picks the bone count by it), so look at it to read it
 		void AddMotion(std::vector<std::pair<std::string, std::string>>& a_fields, RE::Actor* a_actor)
 		{
 			const auto add = [&](std::string a_key, std::string a_value) { a_fields.emplace_back(std::move(a_key), std::move(a_value)); };
@@ -1249,6 +1376,15 @@ namespace DevCommands
 			add("stepBy", driver.steppedThisFrame ? (driven.stepOurs ? "ours" : "ai") : "-");
 			add("stepAge", DevLine::Age(stepAge));
 			add("placedAge", DevLine::Age(placedAge));
+			const auto pathAge = age(driven.pathTick);
+			const bool onPath = pathAge && *pathAge <= 2;
+			add("pathOff", onPath ? std::format("{:.1f}", driven.pathOff) : "none");
+			add("pathUp", onPath ? std::format("{:.1f}", driven.pathUp) : "none");
+			const auto swims = RemotePlayers::SwimAnswersOf(a_actor);
+			add("swimTaken", swims ? std::to_string(swims->taken) : "none");
+			add("swimRefused", swims ? std::to_string(swims->refused) : "none");
+			const auto rise = loaded ? Water::BodyRise(a_actor) : std::nullopt;
+			add("bodyRise", rise ? std::format("{:.0f}", *rise) : "none");
 		}
 
 		// The nearest loaded actor (our player, or one in high or middle-high process) whose name, in lower case, holds a_name:
@@ -1524,7 +1660,7 @@ namespace DevCommands
 
 	std::string Help()
 	{
-		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs] | describe <player | standin [player id] | hex form id> | newgame [together | ready [off] | start | begin | racemenu close]";
+		return "ping | help | status | steam [host | stophost | join <lobby id> | expectjoin | leave | joinurl | why] | probe [send [count] | report | log | reset] | session [host | leave | status] | forms [id <hex> | find <plugin> <hex> | place <plugin> | armor <plugin>] | where | menu [open | close | press <key> [...]] | boxes [close] | standins [move on|off] | party | markers [span <deg>] | mapshare [ref <hex> | near [radius] [lacking] | add <hex>] | travel [follow | go <marker hex> | topics] | actions [equip <hand> <id>] | faces [nudge [undo]] | swim [find [radius]] | ground [clear] <DX,DY> [DX,DY...] | ride [find [radius] | base] | shots [find <kind> | last] | effects [last | poison <poison hex> | poison made <magic effect hex> <magnitude> <seconds>] | damage [reset | on <form id> | ours] | allies | downed | reactions | pairs [last | list | holds | find <kill|feed|any> | play <idle> <victim> [attacker]] | knocks [last | list | holds | state <id> | push <id> <magnitude> [from] | paralyze <id> <on|off>] | peace [targeting | find <base> [radius] | line <stand-in> [beyond] [width]] | objects [probe <id> | near [radius] | grab | held] | bodies [probe <id>] | npcs [list | <form id>] | strays | graph <player> [...] | pad ... | walkto ... | lookat ... | pickinfo <hex> | keys ... | console <command> | cansave | mainmenu | refs [near [radius [kind]] | refuse <on|off>] | ref <hex> | use <hex> | script <hex> | anims <hex> | enables <hex> [radius] | quests [pick [n] | runpick <radiant|shared> [n] [plain|loc|event] | run <id> | start <id> [here | at <location>]] | quest <editor id or hex> | clock [pick <clear|cloudy|rain|snow> [n] | weather <hex> | release] | loot [near [radius] | inv <hex> | take <holder> <item> <n> | put <holder> <item> <n> | find <book|key|weapon|misc>] | drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]] | pickups [near [radius] | pick <item|book|key|flora> [radius] | ref <ref hex> | take <ref hex>] | traps [near [radius] | pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius] | ref <ref hex> | use <ref hex>] | talk [pick [n] | subs] | describe <player | standin [player id] | hex form id> | newgame [together | ready [off] | start | begin | racemenu close] | bring";
 	}
 
 	void NoteStart(std::string a_game, std::string a_addressLibrary)

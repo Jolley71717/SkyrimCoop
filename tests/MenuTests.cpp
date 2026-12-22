@@ -486,6 +486,7 @@ TEST("menu: the rows and all around them fit the panel")
 	static_assert(ROWS_TOP + ROW * MenuModel::ROWS_SHOWN + 14 + 76 <= BOTTOM - 32);
 	static_assert(LEFT + RIGHT == WIDTH);
 	static_assert(TOP + BOTTOM == HEIGHT);
+	Test::Checked();  // by the compiler
 }
 
 TEST("menu: a setting that counts only at the next start leaves the running game as it is")
