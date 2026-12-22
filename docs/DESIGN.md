@@ -395,7 +395,7 @@ Since protocol 9. Not tested in a game yet; the rig step `clock` is ready for it
 
 ### Containers and loot
 
-Since protocol 10. The rig's `loot` step passed on two PCs, both ways: takes, puts, Take All of a chest, and a shared body. Lane `chest` checks a take and a put in one game. The rules, free of the game, are `src/game/LootRules.h` and the server's log `common/LootLog.h`; the game side is `src/game/LootSync`. Ported from the sister project's design, with Skyrim's own forms.
+Since protocol 10. The rig's `loot` step passed between two games, one in a virtual PC, both ways: takes, puts, Take All of a chest, and a shared body. Lane `chest` checks a take and a put in one game. The rules, free of the game, are `src/game/LootRules.h` and the server's log `common/LootLog.h`; the game side is `src/game/LootSync`. Ported from the sister project's design, with Skyrim's own forms.
 
 **What is shared.** The class is every holder a player loots, judged by what the engine keeps, never by a name, so a mod's chest is shared as the base game's are: every container (chests, barrels, sacks, urns, satchels, wardrobes, coffins, Dwemer and mod containers), and the body of every actor kind once it is dead (people, creatures, dragons, horses, a follower or a summon that died; an ash pile's remains are its actor's inventory). Shared items are the plain base forms: gold, weapons and armor (Skyrim's enchanted loot is a form of its own), ammo, potions and food, ingredients, misc items, soul gems, scrolls, torches. Each player's own:
 - a living actor's inventory (a follower's or a horse's pack), but for pickpocketing (below);
@@ -484,7 +484,7 @@ Pickups' state is under one lock, taken by the tick and by SKSE's messages; the 
 
 ### Traps
 
-Since protocol 37. The rig's `traps` step passed on two PCs, both ways, for tripwires, a bear trap and magic traps' soul gems, with a friend who joins late and a save loaded; hinges, rockfalls and breakaway floors have not been seen in a game. Lane `traps` checks a tripwire and a bear trap in one game, with a stand-in that walks through and a friend who joins late. The rules, free of the game, are `src/game/TrapRules.h` and the server's book `common/TrapBook.h`; the game side is `src/game/Traps`.
+Since protocol 37. The rig's `traps` step passed between two games, one in a virtual PC, both ways, for tripwires, a bear trap and magic traps' soul gems, with a friend who joins late and a save loaded; hinges, rockfalls and breakaway floors have not been seen in a game. Lane `traps` checks a tripwire and a bear trap in one game, with a stand-in that walks through and a friend who joins late. The rules, free of the game, are `src/game/TrapRules.h` and the server's book `common/TrapBook.h`; the game side is `src/game/Traps`.
 
 **The class.** A trap that is spent once is spent in every world, told by the Papyrus scripts bound to its reference, by ancestry: a mod's trap whose script extends one of these is the same kind. What each kind's script does was read from the game's own compiled scripts (nothing of them is copied):
 - a tripwire (`Tripwire`): armed in no state or `Inactive`; snapped it goes `Active` (it activates what it is linked to: a swinging log, a rockfall, a dart wall) and ends in `DoNothing`, its broken look;
