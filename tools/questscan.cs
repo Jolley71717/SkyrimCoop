@@ -500,7 +500,7 @@ public static class SkyrimFiles
     // count and that many more.
     static readonly int[] ARGS = { 0, 3, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 1, 2, 2, 3, 2, 3, 1, 3, 3, 3, 2, 2, 3, 3, 4, 4 };
     public static readonly string[] OPS = { "nop", "iadd", "fadd", "isub", "fsub", "imul", "fmul", "idiv", "fdiv", "imod", "not", "ineg", "fneg", "assign", "cast", "cmp_eq", "cmp_lt", "cmp_le", "cmp_gt", "cmp_ge", "jmp", "jmpt", "jmpf", "callmethod", "callparent", "callstatic", "return", "strcat", "propget", "propset", "array_create", "array_length", "array_getelement", "array_setelement", "array_findelement", "array_rfindelement" };
-    public const int JMP = 20, JMPT = 21, JMPF = 22, CALLMETHOD = 23, CALLPARENT = 24, CALLSTATIC = 25, RETURN = 26, ASSIGN = 13, CAST = 14, CMP_EQ = 15, NOT = 10;
+    public const int JMP = 20, JMPT = 21, JMPF = 22, CALLMETHOD = 23, CALLPARENT = 24, CALLSTATIC = 25, RETURN = 26, ASSIGN = 13, CAST = 14, CMP_EQ = 15, NOT = 10, PROPGET = 28, PROPSET = 29;
 
     static Func ReadFunc(PR r, string a_obj, string a_state, string a_name)
     {
@@ -723,6 +723,40 @@ public static class MoveScan
         if (Game.byEdid.TryGetValue(n, out q)) return q;
         if (n.Length > 1 && (n[0] == 'p' || n[0] == 'P') && Game.byEdid.TryGetValue(n.Substring(1), out q)) return q;
         return null;
+    }
+
+    // The quest a call's object is, at a_at in a_code: as QuestOf names it, else what its variable was last given before the
+    // call: a property of a quest's own script (kmyQuest.pOtherQuest), or another variable. A temporary is used again and
+    // again, so the last thing written to it is the one that counts.
+    static SkyrimFiles.Quest QuestAt(List<SkyrimFiles.Instr> a_code, int a_at, string a_var, SkyrimFiles.Quest a_quest, HashSet<string> a_own)
+    {
+        for (int step = 0; step < 16; step++)
+        {
+            int n = a_at - 1;
+            while (n >= 0 && !Is(Written(a_code[n]), a_var)) n--;
+            // self, a parameter, a variable or property of the script (kmyQuest is written once, in every fragment's head)
+            if (n < 0 || Is(a_var, "self") || Is(a_var, "kmyQuest")) return a_own.Contains(a_var) ? a_quest : QuestOf(a_var, a_quest);
+            var i = a_code[n];
+            if (i.Op == SkyrimFiles.PROPGET)
+            {
+                var from = QuestAt(a_code, n, i.Args[1], a_quest, a_own);
+                uint form; SkyrimFiles.Quest q;
+                if (from == null || !from.Forms.TryGetValue(Bare(i.Args[0]), out form)) return null;
+                return Game.quests.TryGetValue(form, out q) ? q : null;
+            }
+            if (i.Op == SkyrimFiles.CALLMETHOD && Is(i.Args[0], "GetOwningQuest") && Is(i.Args[1], "self")) return a_quest;
+            if (i.Op != SkyrimFiles.ASSIGN && i.Op != SkyrimFiles.CAST) return QuestOf(a_var, a_quest);
+            a_var = i.Args[1];
+            a_at = n;
+        }
+        return null;
+    }
+
+    // The variable an instruction writes ("": none).
+    static string Written(SkyrimFiles.Instr i)
+    {
+        if (i.Op == SkyrimFiles.JMP || i.Op == SkyrimFiles.JMPT || i.Op == SkyrimFiles.JMPF || i.Op == SkyrimFiles.RETURN || i.Op == SkyrimFiles.PROPSET || i.Args.Count == 0) return "";
+        return i.Op == SkyrimFiles.CALLMETHOD || i.Op == SkyrimFiles.CALLSTATIC || i.Op == SkyrimFiles.PROPGET ? i.Args[2] : i.Op == SkyrimFiles.CALLPARENT ? i.Args[1] : i.Args[0];
     }
 
     // The instructions a call can run, in order: with the literal arguments it is called with (null: not known), a branch
@@ -1031,8 +1065,8 @@ public static class MoveScan
         public Func<List<SkyrimFiles.Instr>, SkyrimFiles.Func, SkyrimFiles.Quest, string> Direct;
         // Set for a re-check of a row (Clear): the paths followed one by one, with this taken as given (null: nothing).
         public bool ByPath; public Given Given; public Action<string, string, uint> Met;
-        // Told each call on the way; OwnOnly: the stages set and the quests started on the way are not followed (Debts).
-        public Action<SkyrimFiles.Func, SkyrimFiles.Instr, SkyrimFiles.Quest> Call; public bool OwnOnly;
+        // Told each call on the way, with the quest its script is of and the quest its object is (null: not known); OwnOnly: the stages set and the quests started on the way are not followed (Debts).
+        public Action<SkyrimFiles.Func, SkyrimFiles.Instr, SkyrimFiles.Quest, SkyrimFiles.Quest> Call; public bool OwnOnly;
         readonly Dictionary<string, string> funcs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> stages = new Dictionary<string, string>();
 
@@ -1052,14 +1086,13 @@ public static class MoveScan
             {
                 var i = code[n];
                 if (i.Op != SkyrimFiles.CALLMETHOD && i.Op != SkyrimFiles.CALLPARENT && i.Op != SkyrimFiles.CALLSTATIC) continue;
-                if (Call != null) Call(f, i, a_quest);
+                if (Call != null) Call(f, i, a_quest, i.Op == SkyrimFiles.CALLMETHOD ? QuestAt(code, n, i.Args[1], a_quest, own) : null);
                 if (i.Op == SkyrimFiles.CALLMETHOD && (Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID") || Is(i.Args[0], "Start")))
                 {
                     if (OwnOnly) continue;
-                    bool mine = own.Contains(i.Args[1]);
-                    var target = mine ? a_quest : QuestOf(i.Args[1], a_quest);
+                    var target = QuestAt(code, n, i.Args[1], a_quest, own);
                     if (target == null) continue;
-                    mine = mine || target == a_quest;
+                    bool mine = target == a_quest;
                     var list = new List<int>();
                     int s;
                     // a stage set is the stage's own fragment; a quest started runs its start-up stages (a stage set on a
@@ -1085,8 +1118,8 @@ public static class MoveScan
                 // a call on the quest's own script keeps the quest; one through a variable typed with the script of exactly
                 // one quest is that quest's; any other script's is no quest's
                 SkyrimFiles.Quest q = null;
-                if (i.Op == SkyrimFiles.CALLPARENT || (i.Op == SkyrimFiles.CALLMETHOD && own.Contains(i.Args[1]))) q = a_quest;
-                else if (i.Op == SkyrimFiles.CALLMETHOD) Game.questOfScript.TryGetValue(type, out q);
+                if (i.Op == SkyrimFiles.CALLPARENT) q = a_quest;
+                else if (i.Op == SkyrimFiles.CALLMETHOD && (q = QuestAt(code, n, i.Args[1], a_quest, own)) == null) Game.questOfScript.TryGetValue(type, out q);
                 int first = i.Op == SkyrimFiles.CALLPARENT ? 2 : 3;
                 var args = i.Args.Skip(first).Select(a => Literal(a) ? a : null).ToArray();
                 var w2 = Function(g, args, q, a_seen);
@@ -1158,7 +1191,7 @@ public static class MoveScan
     {
         var debts = new List<Debt>();
         var look = new Walk { Direct = (c, f, q) => null, ByPath = true, OwnOnly = true };
-        look.Call = (f, i, q) =>
+        look.Call = (f, i, q, t) =>
         {
             uint form;
             if (i.Op == SkyrimFiles.CALLSTATIC && Is(i.Args[0], "game") && (Is(i.Args[1], "TeachWord") || Is(i.Args[1], "UnlockWord")))
@@ -1168,7 +1201,6 @@ public static class MoveScan
             }
             if (i.Op == SkyrimFiles.CALLMETHOD && (Is(i.Args[0], "Start") || Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID")))
             {
-                var t = OwnVars(f).Contains(i.Args[1]) ? a_quest : QuestOf(i.Args[1], q);
                 int s;
                 if (t == null || t == a_quest) return;
                 if (Is(i.Args[0], "Start") || i.Args.Count <= 3 || !int.TryParse(i.Args[3], out s)) s = -1;
@@ -1364,7 +1396,7 @@ public static class MoveScan
             foreach (var stage in quest.Stages.Select(s => s.Index).Distinct())
             {
                 var walk = new Walk { Direct = (c, f, z) => null };
-                walk.Call = (f, i, z) =>
+                walk.Call = (f, i, z, o) =>
                 {
                     if (i.Op != SkyrimFiles.CALLMETHOD) return;
                     var type = TypeOf(f, i.Args[1]); string owner;
@@ -1494,10 +1526,12 @@ public static class MoveScan
     {
         if (a_depth > 4 || !a_seen.Add(f.Obj + "." + f.State + "." + f.Name)) return;
         var own = OwnVars(f);
-        foreach (var i in Reachable(f, null))
+        var code = Reachable(f, null);
+        for (int n = 0; n < code.Count; n++)
         {
+            var i = code[n];
             if (i.Op != SkyrimFiles.CALLMETHOD && i.Op != SkyrimFiles.CALLPARENT) continue;
-            bool mine = i.Op == SkyrimFiles.CALLPARENT || own.Contains(i.Args[1]) || (i.Op == SkyrimFiles.CALLMETHOD && QuestOf(i.Args[1], a_quest) == a_quest);
+            bool mine = i.Op == SkyrimFiles.CALLPARENT || QuestAt(code, n, i.Args[1], a_quest, own) == a_quest;
             if (!mine) continue;
             int s;
             if (i.Op == SkyrimFiles.CALLMETHOD && (Is(i.Args[0], "SetStage") || Is(i.Args[0], "SetCurrentStageID")))
