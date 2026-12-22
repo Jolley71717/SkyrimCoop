@@ -22,7 +22,8 @@ tools\fastlane\selftest.ps1                       # the runner against a faked g
 ## Before a run
 
 1. Build the server and the bot: `xmake build -j 4 SkyrimCoopServer SkyrimCoopBot` (the runner uses
-   `build\windows\x64\releasedbg`, or `-Mode`; `SKYRIMCOOP_FASTLANE_BIN` names another folder). The game runs the
+   `build\windows\x64\releasedbg`, or `-Mode`; `SKYRIMCOOP_FASTLANE_BIN` names another folder). A server or bot older than the
+   newest source it is built from is refused (exit 2); the installed plugin's age is not looked at. The game runs the
    plugin you have installed.
 2. In `SkyrimCoop.ini`, set `bDevChannel = true`. The channel is 127.0.0.1:7791, its token
    `Documents\My Games\Skyrim Special Edition\SKSE\SkyrimCoop_dev.token` (`SKYRIMCOOP_DEV_PORT` and

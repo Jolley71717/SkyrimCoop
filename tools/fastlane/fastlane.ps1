@@ -36,7 +36,8 @@ param(
 	[string]$Mode = 'releasedbg',
 	[switch]$NoGame,
 	[switch]$KeepLogs,
-	[switch]$Check
+	[switch]$Check,
+	[string]$Sources = ''  # the self-test's: another tree to compare the build's age with
 )
 
 $ErrorActionPreference = 'Stop'
@@ -212,6 +213,15 @@ $serverExe = Join-Path $bin 'SkyrimCoopServer.exe'
 $botExe = Join-Path $bin 'SkyrimCoopBot.exe'
 foreach ($exe in $serverExe, $botExe) {
 	if (-not (Test-Path $exe)) { Write-Host "fastlane: $exe not found (build it first: xmake build -j 4 SkyrimCoopServer SkyrimCoopBot)"; exit 2 }
+}
+# Files older than what they are built from prove nothing about it: a build that went to another folder or failed leaves the
+# last one here. A folder named by the environment is another tree's build, its owner's to judge.
+if (-not $env:SKYRIMCOOP_FASTLANE_BIN -or $Sources) {
+	$tree = if ($Sources) { $Sources } else { $root }
+	foreach ($pair in @($serverExe, 'server'), @($botExe, 'bot')) {
+		$newest = Get-ChildItem @('common', $pair[1] | ForEach-Object { Join-Path $tree $_ } | Where-Object { Test-Path $_ }) -Recurse -File -Include *.cpp, *.h -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+		if ($newest -and $newest.LastWriteTime -gt (Get-Item $pair[0]).LastWriteTime) { Write-Host "fastlane: $($pair[0]) is older than $($newest.FullName): build it again (releasedbg, or -Mode)"; exit 2 }
+	}
 }
 if ($Port -eq 7780) { Write-Host 'fastlane: port 7780 is for real sessions; pick another'; exit 2 }
 if ($Port -eq 0) {
