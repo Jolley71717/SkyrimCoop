@@ -718,6 +718,28 @@ TEST("drop owner: a copy is its own game's player's, or whoever's it was stolen 
 	CHECK(OwnerOf(*read, FormIs::kPotion) == Whose::kOurs);  // 0.3.0's poison with no hits left
 }
 
+TEST("drop owner: the bytes of a stolen item are pinned: 0.3.0 and 0.3.1 read them as a poison with no hits, whose form is no potion there")
+{
+	// kReportDrop, a stolen iron dagger, as v0.3.0's own code reads it: base 0001397E, count 1, poison 0001414D (an NPC), 0 hits.
+	const std::vector<std::uint8_t> bytes{ 0x31, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0x7E, 0x39, 0x01, 0x00, 0x01, 0x00,
+		0x00, 0x00, 0x80, 0xBF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0xBF, 0x4D, 0x41, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7E,
+		0x3A, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3F, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x40, 0x40, 0x00, 0x00, 0x00, 0x00 };
+	DroppedItem item;
+	item.nonce = 0x1122334455667788;
+	item.base = 0x1397E;
+	item.poison = 0x1414D;
+	item.cell = 0x13A7E;
+	item.x = 1;
+	item.y = 2;
+	item.z = 3;
+	CHECK(Protocol::Encode(item, MT::kReportDrop) == bytes);
+	const auto read = Protocol::DecodeDroppedItem(bytes);
+	REQUIRE(read.has_value());
+	CHECK(*read == item);
+	CHECK(read->poisonCount == 0);  // never 1 or more: an old game would look for a potion with hits
+	CHECK(Protocol::StolenFrom(*read) == 0x1414D);
+}
+
 TEST("drop rest: an item is at rest once still for STILL_FOR, no sooner than MIN_WAIT, and at MAX_WAIT wherever it is")
 {
 	CHECK(!Settled(1s, 1s));
