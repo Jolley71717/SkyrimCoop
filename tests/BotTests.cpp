@@ -391,6 +391,13 @@ TEST("bot script: mirror takes a face anew, wear changes clothes")
 	CHECK(theirs[0].on);
 	CHECK(theirs[0].lent.empty());
 	CHECK(BotScript::FromFlag("--do", "5:wear:theirs:12E49", theirs) == R::kBad);
+	std::vector<BotScript::Action> lacks;
+	CHECK(BotScript::FromFlag("--do", "5:wear:12E4B:-32:-61", lacks) == R::kAdded);
+	REQUIRE(lacks.size() == 1);
+	CHECK(lacks[0].lent.size() == 1u);
+	CHECK(lacks[0].lacks == (4u | 0x80000000u));
+	CHECK(BotScript::FromFlag("--do", "5:wear:-29", lacks) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "5:wear:-62", lacks) == R::kBad);
 	CHECK(BotScript::FromFlag("--do", "5:wear", a) == R::kBad);
 	CHECK(BotScript::FromFlag("--do", "5:wear:none:12E49", a) == R::kBad);
 }

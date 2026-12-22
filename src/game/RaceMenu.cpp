@@ -1123,7 +1123,7 @@ namespace RaceMenu
 			}
 		}
 		return "error: usage: modlooks slider <name> <value> | overlay <place> <slot> <texture> <rgb> <alpha> | skin <slots> <texture or -> <rgb or -> | bone <node> <size> | dye <slots> <layer> <argb> | "
-			   "head <share> | swell <share> | compare | watch | watched (each wants RaceMenu's interface for it)";
+			   "head <share> | swell <share> | wear <plugin> | part <name> | compare | watch | watched (each wants RaceMenu's interface for it)";
 	}
 
 	std::string Describe()

@@ -183,7 +183,7 @@ int main(int argc, char* argv[])
 	std::uint32_t mirrored = 0;       // that player's id (0: the first other one heard)
 	std::optional<Protocol::PlayerLooks> heardLooks;  // theirs now
 	std::optional<Protocol::PlayerFace>  heardFace;
-	std::optional<std::vector<std::uint32_t>> worn;   // wear: what it has on instead of what it came in
+	std::optional<std::vector<Protocol::Worn>> worn;   // wear: what it has on instead of what it came in
 	bool                                      wearsTheirs = false;  // wear theirs: what the player it mirrors wears
 	std::map<ModLooks::Kind, ModLooks::Shared>     heardMods;       // what looks mods add to them, by its kind, whole
 	std::map<std::pair<std::uint32_t, ModLooks::Kind>, ModLooks::Assembler> modsIn;  // as it comes, by whom from
@@ -445,7 +445,7 @@ int main(int argc, char* argv[])
 		if (wearsTheirs && heardLooks) {
 			looks.worn = heardLooks->worn;
 		} else if (worn) {
-			looks.worn.assign(worn->begin(), worn->end());
+			looks.worn = *worn;
 		}
 		Net::Send(peer, Protocol::Encode(looks), true);
 		if (mirror) {
@@ -564,6 +564,11 @@ int main(int argc, char* argv[])
 			worn.emplace();
 			for (const auto& item : a_action.lent) {
 				worn->push_back(item.base);
+			}
+			for (std::uint32_t bit = 0; bit < 32; ++bit) {
+				if (a_action.lacks & (1u << bit)) {
+					worn->push_back({ 0, 1u << bit });  // as a game reads a piece it lacks (FormTranslate.h)
+				}
 			}
 			sendLooks();
 			break;

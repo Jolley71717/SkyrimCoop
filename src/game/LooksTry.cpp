@@ -220,6 +220,43 @@ namespace LooksTry
 			return out;
 		}
 
+		// Every armour of a plugin given to our player and put on: an outfit in as many pieces as a body has slots.
+		std::string Wear(RE::PlayerCharacter& a_player, std::string_view a_plugin)
+		{
+			const auto  data = RE::TESDataHandler::GetSingleton();
+			const auto  file = data ? data->LookupModByName(a_plugin) : nullptr;
+			const auto  manager = RE::ActorEquipManager::GetSingleton();
+			std::size_t on = 0;
+			if (!file || !manager) {
+				return "error: no such plugin loaded";
+			}
+			for (const auto armour : data->GetFormArray<RE::TESObjectARMO>()) {
+				if (armour && armour->GetFile(0) == file && armour->GetPlayable()) {
+					a_player.AddObjectToContainer(armour, nullptr, 1, nullptr);
+					manager->EquipObject(&a_player, armour);
+					++on;
+				}
+			}
+			return std::format("wears={}", on);
+		}
+
+		// A head part, by its editor's name, on our player in place of theirs of its kind.
+		std::string Part(RE::PlayerCharacter& a_player, std::string_view a_name)
+		{
+			const auto data = RE::TESDataHandler::GetSingleton();
+			const auto base = a_player.GetActorBase();
+			if (data && base) {
+				for (const auto part : data->GetFormArray<RE::BGSHeadPart>()) {
+					if (part && part->formEditorID.c_str() && a_name == part->formEditorID.c_str()) {
+						base->ChangeHeadPart(part);
+						a_player.DoReset3D(true);
+						return std::format("part={:08X} type={}", part->GetFormID(), part->type.underlying());
+					}
+				}
+			}
+			return "error: no such head part";
+		}
+
 		// Everyone near but our player, each with a fingerprint of all they are drawn with but the pose.
 		std::map<RE::FormID, std::uint64_t> Prints()
 		{
@@ -291,6 +328,12 @@ namespace LooksTry
 		const auto player = RE::PlayerCharacter::GetSingleton();
 		if (!player || !player->Is3DLoaded()) {
 			return "error: our player is not there";
+		}
+		if (what == "wear" && a_words.size() == 2) {
+			return Wear(*player, a_words[1]);
+		}
+		if (what == "part" && a_words.size() == 2) {
+			return Part(*player, a_words[1]);
 		}
 		if (what == "head" || what == "swell") {
 			const auto amount = a_words.size() == 2 ? Number(a_words[1]) : std::nullopt;
