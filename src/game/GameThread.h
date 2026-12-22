@@ -18,9 +18,14 @@ namespace GameThread
 	// is off); the reason is in the log.
 	bool HookFrame();
 
-	// From now on a_tick is called once a frame on the game's main thread. False when the frame hook is not written:
+	// The game's end (SKSEPluginLoad, on the main thread before the game's loop runs): no frame after the window was closed,
+	// as the game crashes in it, and Install's a_quit before the shutdown. A call that is not as read is left alone, and said.
+	void HookQuit();
+
+	// From now on a_tick is called once a frame on the game's main thread, and a_quit once there as the game ends, by whichever
+	// way, before anything of it is taken down; no tick comes after. False when the frame hook is not written:
 	// nothing of the plugin runs each frame, multiplayer is off for this run (said in the log, once).
-	bool Install(Tick a_tick);
+	bool Install(Tick a_tick, Tick a_quit);
 
 	// Whether the tick runs from the frame hook.
 	[[nodiscard]] bool FromFrame();
