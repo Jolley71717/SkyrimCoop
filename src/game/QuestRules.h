@@ -85,12 +85,13 @@ namespace QuestRules
 	}
 
 	// Typed quests that are each player's own, by editor ID (any case), each for a reason the record does not show.
-	// The audit of every quest (docs/QUEST-AUDIT.md, QUEST_AUDIT) lists them as ownList; a mod's quest is judged
-	// by its record like any other.
+	// The audit of every quest (docs/QUEST-AUDIT.md, QUEST_AUDIT) lists the base game's as ownList; a mod's quest is judged
+	// by its record like any other, but for one named here (extra).
 	struct OwnQuest
 	{
 		std::string_view editorId;
 		std::string_view why;
+		bool             extra = false;  // a Creation's, not the base game's: not in the audit
 	};
 	inline constexpr std::array OWN_QUESTS{
 		OwnQuest{ "MQ101", "the Helgen opening: each player plays it alone, and joins after it" },
@@ -98,6 +99,10 @@ namespace QuestRules
 		OwnQuest{ "RelationshipMarriage", "marriage is a character's own" },
 		OwnQuest{ "BYOHRelationshipAdoption", "adoption is a character's own" },
 		OwnQuest{ "VC01", "the cure for vampirism is a character's own: shared, one player's cure would cure every vampire" },
+		// "A Dying Wish". Its stage 7 waits 3 s, takes the controls, waits 6 s and sets 40, which jails the player and is the only
+		// one to give the controls back. Stages made here one after another (the host's world said to a friend behind in it) set 40
+		// before 7 has taken them; set again, a stage that is done does nothing (+3E19B0): the friend could not move any more.
+		OwnQuest{ "ccKRTSSE001_zQuest", "its scripts take the controls after a wait, and a stage made meanwhile would leave them taken", true },
 	};
 
 	[[nodiscard]] inline bool SameName(std::string_view a_a, std::string_view a_b)
@@ -598,6 +603,36 @@ namespace QuestRules
 	// stuck behind one.
 	inline constexpr auto FAR_WAIT = std::chrono::seconds{ 60 };
 
+	// A stage that moves the player and is also the only one that ends what an earlier stage of its quest began: controls
+	// taken, a dream or a vision, an effect on the screen. Given up here for a far friend, or as the session's past, it
+	// left a player who had the beginning in it for good. For a player whose own quest has the beginning done and not the
+	// end (its stages say so, a loaded save's too) it is made after all, once the quest has not moved on here for
+	// ENDING_QUIET of play and they still cannot move: their own scene may be on yet, and ends itself. For anyone else it
+	// is as any other. Not here, as their ends put the player where only later stages let them out: MQ201 95 and 100 (100
+	// takes all they carry and shuts them in the embassy), DA01 75 and 85 (into Azura's Star).
+	struct StageEnding
+	{
+		std::string_view editorId;
+		std::uint16_t    begin = 0;
+		std::uint16_t    end = 0;
+	};
+	inline constexpr std::array ENDINGS{
+		StageEnding{ "DA16", 145, 155 },   // the dream: back to the temple
+		StageEnding{ "MQ206", 20, 100 },   // the Elder Scroll's vision: back to the mountain
+		StageEnding{ "MQ305", 250, 260 },  // the farewell in Sovngarde: back to the mountain
+	};
+	inline constexpr auto ENDING_QUIET = std::chrono::seconds{ 120 };
+
+	[[nodiscard]] constexpr const StageEnding* EndingOf(std::string_view a_editorId, std::uint16_t a_stage)
+	{
+		for (const auto& e : ENDINGS) {
+			if (e.end == a_stage && CompareName(e.editorId, a_editorId) == 0) {
+				return &e;
+			}
+		}
+		return nullptr;
+	}
+
 	// What this game reads of one thing the session says, for Judge.
 	struct Here
 	{
@@ -608,6 +643,9 @@ namespace QuestRules
 		std::uint16_t               current = 0;      // its current stage here (the last one set)
 		std::optional<StageVerdict> rule;             // a stage's row in STAGE_RULES
 		bool                        reporterNear = false;  // the player who did it is near ours
+		const StageEnding*          ending = nullptr;      // the stage ends what this game's own quest began and has not ended
+		bool                        canMove = true;        // our player's movement controls are on
+		bool                        paused = false;        // the game is paused (a menu, a load)
 		// The quest's run is heard and this game has not started the quest for it yet (QuestRunRules::Follower::Hold):
 		// everything of it waits, so its stages are made in the quest started with the host's references.
 		bool                        hold = false;
@@ -731,7 +769,7 @@ namespace QuestRules
 				return Verdict::kOwn;
 			}
 			if (!a_here.reporterNear) {
-				return a_reporter == 0 ? Verdict::kFarPast : Verdict::kFar;
+				return a_reporter == 0 && !a_here.ending ? Verdict::kFarPast : Verdict::kFar;
 			}
 		}
 		return Verdict::kMake;
@@ -801,6 +839,8 @@ namespace QuestRules
 			bool              nearAtStep = false;  // the friend who did it was near ours when its word was heard
 			bool              gone = false;        // ... and has left the session since
 			bool              held = false;        // judged kFar once (said once, TakeHeld)
+			Clock::time_point quiet{};             // an ending stage (ENDINGS): since when its quest has not moved on here
+			std::uint16_t     current = 0;         // ... from this stage
 		};
 
 		// Why a held stage (kFar) was given up.
@@ -809,6 +849,7 @@ namespace QuestRules
 			kNone,
 			kLeft,    // the friend who did it left the session
 			kWaited,  // FAR_WAIT passed with them not near
+			kEnds,    // made (kMake): it ends what holds our player (ENDINGS)
 		};
 
 		// What Next decided, for the caller to make (kMake) or count.
@@ -946,7 +987,8 @@ namespace QuestRules
 			for (const auto& w : wants) {
 				auto release = Release::kNone;
 				Here here;
-				if (w.entry.kind == Entry::kStage && JudgeWant(w, a_now, a_look, release, here) == Verdict::kFar) {
+				auto want = w;
+				if (w.entry.kind == Entry::kStage && JudgeWant(want, a_now, a_look, release, here) == Verdict::kFar) {
 					++n;
 				}
 			}
@@ -1054,13 +1096,24 @@ namespace QuestRules
 		};
 
 		// A want judged as it stands now: near at its step counts as near; a hold whose friend left, or that waited
-		// FAR_WAIT, is given up (kFarPast, a_release says why).
-		[[nodiscard]] static Verdict JudgeWant(const Want& a_want, Clock::time_point a_now, const Look& a_look, Release& a_release, Here& a_here)
+		// FAR_WAIT, is given up (kFarPast, a_release says why). One that ends what holds our player is made instead (ENDINGS).
+		[[nodiscard]] static Verdict JudgeWant(Want& a_want, Clock::time_point a_now, const Look& a_look, Release& a_release, Here& a_here)
 		{
 			a_here = a_look(a_want.entry, a_want.reporter);
 			a_here.reporterNear = a_here.reporterNear || a_want.nearAtStep;
 			const auto verdict = QuestRules::Judge(a_want.entry, a_want.reporter, a_here);
 			a_release = Release::kNone;
+			if (verdict == Verdict::kFar && a_here.ending) {
+				if (a_want.quiet == Clock::time_point{} || a_here.current != a_want.current || a_here.paused) {
+					a_want.quiet = a_now;
+					a_want.current = a_here.current;
+				}
+				if (a_now - a_want.quiet < ENDING_QUIET) {
+					return Verdict::kFar;
+				}
+				a_release = a_here.canMove ? Release::kWaited : Release::kEnds;
+				return a_here.canMove ? Verdict::kFarPast : Verdict::kMake;
+			}
 			if (verdict == Verdict::kFar) {
 				if (a_want.gone) {
 					a_release = Release::kLeft;

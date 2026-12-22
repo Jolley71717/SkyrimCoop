@@ -34,6 +34,7 @@
 #include "game/QuestSync.h"
 #include "game/RemotePlayers.h"
 #include "game/Riding.h"
+#include "game/ControlsBack.h"
 #include "game/Downed.h"
 #include "game/Pairs.h"
 #include "game/Reactions.h"
@@ -170,6 +171,7 @@ namespace
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
+		ControlsBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();
@@ -252,6 +254,8 @@ namespace
 		RemotePlayers::SendOutReturned();  // before the session's frame: its scan never sees one
 		GameThread::Stage("Session::Frame");
 		Session::Frame();
+		GameThread::Stage("ControlsBack::Frame");
+		ControlsBack::Frame();  // in a session or not
 		GameThread::Stage("RemotePlayers::TendGraveyard");
 		RemotePlayers::TendGraveyard();  // after the session's frame: a stand-in it took away is disabled in this tick
 		GameThread::Stage("RunInBackground");
@@ -389,6 +393,7 @@ namespace
 			Furniture::ForgetWorld();
 			Pairs::ForgetWorld();
 			Downed::ForgetWorld();
+			ControlsBack::ForgetWorld();
 			Knocks::ForgetWorld();
 			LooseObjects::ForgetWorld();
 			Bodies::ForgetWorld();
@@ -488,6 +493,7 @@ namespace
 		Furniture::ForgetWorld();
 		Pairs::ForgetWorld();
 		Downed::ForgetWorld();
+		ControlsBack::ForgetWorld();
 		Knocks::ForgetWorld();
 		LooseObjects::ForgetWorld();
 		Bodies::ForgetWorld();

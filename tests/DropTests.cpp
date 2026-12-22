@@ -1053,6 +1053,47 @@ TEST("drop naming: the search finds the newest reference made at run time of the
 	CHECK(!naming.Search({}, GOLD, 7, known));
 }
 
+TEST("drop naming: an ID whose item is gone names the next item the game gives it to, by the call and by the search; one still there never does")
+{
+	Naming                                naming;
+	std::unordered_set<std::uint32_t>     world{ 0xFF000DF5, 0xFF000DF6 };
+	const auto                            exists = [&](std::uint32_t a_ref) { return world.contains(a_ref); };
+	const std::vector<Naming::Found>      around{ { .ref = 0xFF000DF6, .base = GOLD, .count = 3, .runtime = true, .inWorld = true, .distance = 40.0f } };
+	const std::unordered_set<std::uint32_t> none;
+	CHECK(naming.AddEvent(Dropped(DAGGER, 1, T0)));
+	naming.AddCall(0xFF000DF5, DAGGER, 1, T0);
+	auto out = naming.Take(T0);
+	REQUIRE(out.size() == 1);
+	naming.Gave(0xFF000DF6);
+	// both still in the world: named once, never again
+	naming.ForgetGone(exists);
+	naming.AddCall(0xFF000DF5, DAGGER, 1, T0 + 1s);
+	CHECK(naming.Calls() == 0);
+	CHECK(!naming.Search(around, GOLD, 3, none));
+	// swapped for the session's copies and deleted; then the game gives both IDs out again
+	world.clear();
+	naming.ForgetGone(exists);
+	world = { 0xFF000DF5, 0xFF000DF6 };
+	naming.ForgetGone(exists);
+	CHECK(naming.AddEvent(Dropped(DAGGER, 1, T0 + 14s)));
+	naming.AddCall(0xFF000DF5, DAGGER, 1, T0 + 14s);
+	out = naming.Take(T0 + 14s);
+	REQUIRE(out.size() == 1);
+	CHECK(out[0].by == NamedBy::kCall);
+	CHECK(out[0].event.ref == 0xFF000DF5);
+	CHECK(naming.Search(around, GOLD, 3, none) == std::optional<std::uint32_t>{ 0xFF000DF6 });
+	// named again: held again, and the oldest still goes first past MAX_RECENT
+	naming.AddCall(0xFF000DF5, DAGGER, 1, T0 + 15s);
+	CHECK(naming.Calls() == 0);
+	for (std::uint32_t i = 0; i < Naming::MAX_RECENT; ++i) {
+		naming.Gave(0xFF003000 + i);
+	}
+	naming.AddCall(0xFF000DF5, DAGGER, 1, T0 + 16s);
+	CHECK(naming.Calls() == 1);
+	naming.AddCall(0xFF003000, DAGGER, 1, T0 + 16s);
+	CHECK(naming.Calls() == 1);
+}
+
 TEST("drop naming: at most MAX_EVENTS wait; past MAX_CALLS the oldest call goes; a clear forgets both but not what was named")
 {
 	Naming naming;

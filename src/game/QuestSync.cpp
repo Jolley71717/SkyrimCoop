@@ -1183,6 +1183,14 @@ namespace QuestSync
 					here.rule = row->verdict;
 				}
 				here.reporterNear = here.rule && Near(a_reporter);
+				if (const auto ending = here.rule && here.started && !here.has ? QuestRules::EndingOf(EditorId(quest), a_entry.index) : nullptr;
+					ending && StageDone(quest, ending->begin)) {
+					const auto map = RE::ControlMap::GetSingleton();
+					const auto ui = RE::UI::GetSingleton();
+					here.ending = ending;
+					here.canMove = !map || map->IsMovementControlsEnabled();
+					here.paused = ui && ui->GameIsPaused();
+				}
 				break;
 			case Entry::kObjective:
 				here.has = !QuestRules::ObjectiveToMake(a_entry, ObjectiveState(quest, a_entry.index), here.current).Any();
@@ -1682,6 +1690,21 @@ namespace QuestSync
 		return quest && SharedHere(quest);
 	}
 
+	std::optional<TwoStages> StagesHere(std::string_view a_editorId, std::uint16_t a_first, std::uint16_t a_second)
+	{
+		const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId);
+		if (!quest) {
+			return std::nullopt;
+		}
+		// The done bit itself, as GetStageDone reads it (+3D0EC0): there may be no session, and so no catalog to have judged it.
+		// Judged and not trusted, StageDone goes without it.
+		const auto stages = !bit || bit->trusted ? Stages(quest) : std::vector<StageRead>{};
+		const auto done = [&](std::uint16_t a_stage) {
+			return a_stage != 0 && (StageDone(quest, a_stage) || std::ranges::any_of(stages, [&](const StageRead& a_s) { return a_s.index == a_stage && a_s.done; }));
+		};
+		return TwoStages{ Runs(quest), done(a_first), done(a_second) };
+	}
+
 	bool HearsOthers() { return resetsOut == 0; }
 
 	bool HostsWorld() { return host && ourId != 0; }
@@ -1975,6 +1998,11 @@ namespace QuestSync
 			}
 			switch (step->verdict) {
 			case QuestRules::Verdict::kMake:
+				if (step->release == QuestRules::Maker::Release::kEnds) {
+					logs::info("Quests: {} stage {} ends what holds our player since an earlier stage of it, and they still cannot move: it is made here, though "
+							   "the friend who set it is not near",
+						QuestName(step->want.entry.questId), step->want.entry.index);
+				}
 				Make(step->want.entry, step->want.reporter);
 				break;
 			case QuestRules::Verdict::kHas:
@@ -2025,6 +2053,12 @@ namespace QuestSync
 		StepWords(now);
 		for (const auto& held : maker.TakeHeld()) {
 			++counts.farHeld;
+			if (held.quiet != Clock::time_point{}) {
+				logs::info("Quests: {} stage {} (it {}) held here, as what it ends was begun here: made if our player still cannot move once their own quest "
+						   "has not moved on for {} s",
+					QuestName(held.entry.questId), held.entry.index, EffectOf(held.entry), QuestRules::ENDING_QUIET.count());
+				continue;
+			}
 			logs::info("Quests: {} stage {} (it {}) held here: player {} who set it was not near ours then; made if they come near, given up "
 					   "if they leave or after {} s (the quest's later stages wait behind it)",
 				QuestName(held.entry.questId), held.entry.index, EffectOf(held.entry), held.reporter, QuestRules::FAR_WAIT.count());

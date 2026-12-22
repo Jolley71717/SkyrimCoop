@@ -42,6 +42,7 @@
 #include "game/PlayerHits.h"
 #include "game/Damage.h"
 #include "game/Effects.h"
+#include "game/ControlsBack.h"
 #include "game/Downed.h"
 #include "game/Encounters.h"
 #include "game/Pairs.h"
@@ -552,7 +553,7 @@ namespace DevCommands
 		// downed: our player's down (phase, essential flag, seconds left, counts) and each friend's (Downed::Describe).
 		std::string DownedCommand(std::string_view)
 		{
-			return Downed::Describe();
+			return Downed::Describe() + " | quests: " + ControlsBack::Describe();
 		}
 
 		// reactions: copies' hit reactions our player caused, sent to their runners, and a friend's played on the NPCs we run
@@ -1660,6 +1661,16 @@ namespace DevCommands
 			add("combat", flag(actor->IsInCombat()));
 			const auto foe = actor->GetActorRuntimeData().currentCombatTarget.get();
 			add("target", Person(foe.get()));
+			// what the game's own answer to an activation goes by, beside the fight and the life state (TESNPC::Activate,
+			// AE +3C05C0): the scene it is in, who commands it, its fade (HighProcessData::FADE_STATE; none: no high
+			// process), and whether it talks with our player now
+			const auto scene = actor->GetCurrentScene();
+			add("scene", scene ? std::format("{:08X}", scene->GetFormID()) : "none");
+			const auto process = actor->GetActorRuntimeData().currentProcess;
+			const auto commander = process && process->middleHigh ? process->middleHigh->commandingActor.get() : nullptr;
+			add("commandedBy", Person(commander.get()));
+			add("fade", process && process->high ? std::to_string(std::to_underlying(process->high->fadeState.get())) : "none");
+			add("talking", process && process->high ? flag(process->high->talkingToPC) : "none");
 			// whether a save would keep it: made as the game ran (FF), taken out of the save's change records (the
 			// temporary flag 0x4000, which SE 1.7.104 +1E6260 sets as it drops the form's change flags), deleted, disabled
 			const auto formFlags = actor->GetFormFlags();
