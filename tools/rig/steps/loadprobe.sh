@@ -2,7 +2,7 @@
 # stall (its tick stops, `where` times out waiting for the main thread) while the HOST's game loads? Two VM hangs in the
 # 0.3.0 gates (23:18 and 03:32 on 2026-12-20/21) each came as the host loaded (a carriage ride, a fast travel), with the
 # VM's main thread in the engine's own wait on its (paravirtual) GPU and no TDR logged.
-#   1. Joined: the VM's player idles in the open in Riverwood; the host loads LOADPROBE_N times (coc to big exteriors,
+#   1. Joined (LOADPROBE_IDLE=1; the growth it showed is the game's own, and `travel` has each game load alone): the VM's player idles in the open in Riverwood; the host loads LOADPROBE_N times (coc to big exteriors,
 #      then fast travels away by Game.FastTravel), each followed by a coc back to Riverwood. After each load the VM is
 #      read every second for LOADPROBE_WATCH s: a `where` that times out is a stall (said with its time).
 #   2. Together: LOADPROBE_TRIPS times, both games go to one far marker at once and come back at once, each game read after
@@ -12,7 +12,8 @@
 # each phase is a PASS (no stall) or a FAIL (stalls, with the load each followed).
 LOADPROBE_CELLS=${LOADPROBE_CELLS:-"WhiterunExterior01 SolitudeExterior01 WindhelmExterior01 MarkarthExterior01 RiftenCityNorthGateExterior"}
 LOADPROBE_N=${LOADPROBE_N:-3}              # fast travels away, after the coc's
-LOADPROBE_TRIPS=${LOADPROBE_TRIPS:-5}      # trips both games make together (each: away and back); 20 for a shake-out round
+LOADPROBE_IDLE=${LOADPROBE_IDLE:-0}        # 1: phase 1 too (the VM idles while the host loads)
+LOADPROBE_TRIPS=${LOADPROBE_TRIPS:-6}      # trips both games make together (each: away and back); 20 for a shake-out round
 LOADPROBE_TRIP_WATCH=${LOADPROBE_TRIP_WATCH:-12}  # s: both games read each second after each load of a trip
 LOADPROBE_APART=${LOADPROBE_APART:-0}      # 1: phase 3 too (the VM out of the session)
 LOADPROBE_WATCH=${LOADPROBE_WATCH:-20}     # s: the VM read each second after each host load
@@ -141,11 +142,14 @@ lp_together() {
 }
 
 step_loadprobe() {
-	section "loadprobe: joined, the VM idles in $LOADPROBE_HOME while the host loads"
+	section "loadprobe: both players in $LOADPROBE_HOME (set-up)"
 	still host; still vm
 	doors_coc "$LOADPROBE_HOME" || return 0
-	mem_note "loadprobe, before the host's loads"
-	lp_phase joined || return 0
+	if [ "$LOADPROBE_IDLE" = 1 ]; then
+		section "loadprobe: joined, the VM idles in $LOADPROBE_HOME while the host loads"
+		mem_note "loadprobe, before the host's loads"
+		lp_phase joined || return 0
+	fi
 	section "loadprobe: together, both games load at once ($LOADPROBE_TRIPS trips)"
 	lp_together || return 0
 	[ "$LOADPROBE_APART" = 1 ] || return 0
@@ -195,6 +199,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "trips: nor is one whose way back leads nowhere" "$(STUCK="vm coc" go "$BOTH" 0 "going to x")" "RIG 3 0000000A 0000000B 0000000A "
 	t "the host's coc to no cell is the rig's, by its name" "$( (A_OUT=$d/nc; mkdir -p "$A_OUT"; a_init nc >/dev/null; dc() { case "$2" in console*) echo ran ;; *) echo "cell=00009732 world=0000003C pos=(18000,-47000,0) menus=HUD_Menu modal=0" ;; esac; }; vmssh() { :; }; lp_host_coc RiftenExterior01 >/dev/null; lp_host_coc RiftenCityNorthGateExterior >/dev/null; lp_host_coc Riverwood; echo "rc=$?"; grep -c "^RIGFAULT.*RiftenExterior01 has no row" "$A_RESULTS"; grep -c "^RIGFAULT.*not in RiftenCityNorthGateExterior" "$A_RESULTS") | tr "\n" " ")" "rc=0 1 1 "
 	t "every cell the steps name by default has its row in places.sh" "$(for c in $(grep -rhoE "^ *[A-Z_]*(CELLS?|INN|INSIDE|HOME|CITY)=\\$\{[A-Z_]*:?-\"?[^}\"]*" "$RIG" --include=*.sh | sed -E "s/.*-\"?//; s/=[0-9A-F]+//g"); do [[ $c =~ ^[0-9A-F]{8}$ ]] || [ -n "$(place_row "$c")" ] || echo "$c"; done | tr "\n" " ")" ""
+	lps() { ( section() { :; }; still() { :; }; doors_coc() { :; }; lp_phase() { printf "%s " "$1"; }; lp_together() { printf "together:%s " "$LOADPROBE_TRIPS"; }; "$@"; step_loadprobe ); }
+	t "the step: the trips together, six; the idle half only when asked for" "$(lps :)$(lps eval LOADPROBE_IDLE=1)" "together:6 joined together:6 "
 	t "trips: no marker both have is no pass" "$(go "" 0 "going to x")" "RIGFAULT 0 "
 	[ $bad = 0 ] && echo "loadprobe selftest: all ok" || echo "loadprobe selftest: FAILED"
 	rm -rf "$d"; exit $bad
