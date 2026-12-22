@@ -1,7 +1,7 @@
 # A stage left out here on purpose does not keep our player's controls (docs/DESIGN.md, "Quests", "Controls a quest never gives
 # back"): Nelacar's spell (DA01) takes them by its stage 75 and gives them back by 85, which also puts the player into Azura's
 # Star. For a friend far away 85 is not made here, their later stages are; the controls alone come back 60 s after those.
-# About five minutes.
+# Our own copy of the spell's scene is stuck here (Nelacar stands still): one that runs on sets 85 itself. About five minutes.
 #   tools\fastlane\fastlane.ps1 leftout
 # Load a save before it in which "The Black Star" is not begun (a new character will do), and load it again afterwards: do not
 # save. Start it in Riverwood's inn (-GoTo 'coc RiverwoodSleepingGiantInn'): the bot stands where our player was then.
@@ -10,9 +10,12 @@ title a stage left out here for a far friend does not keep our player's controls
 step leftout
 need game
 dev console tgm -- set-up
-dev console coc RiverwoodSleepingGiantInn -- set-up: far from Nelacar, whose part in the scene is not here
+dev console coc RiverwoodSleepingGiantInn
 wait 6
 expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
+dev console '1E7D6.moveto player' -- set-up: Nelacar, whom the spell's scene waits for; without him it runs through at once and sets 85 itself
+wait 4
+dev console '1E7D6.tai' -- set-up: who stands still: our own copy of the scene never comes to its end
 dev session leave
 wait 3
 dev console startquest DA01 -- set-up: the quest runs here
