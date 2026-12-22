@@ -90,6 +90,8 @@ namespace Face
 	Tinted Tint(RE::Actor* a_actor, std::uint32_t a_color);
 	// What it shows, changing nothing: set counts the materials with our texture of a_color, was names another's.
 	[[nodiscard]] Tinted TintShown(RE::Actor* a_actor, std::uint32_t a_color);
+	// The texture an actor's face is drawn with (null: no head, or its material has none): `faces picture` reads it back.
+	[[nodiscard]] RE::NiPointer<RE::NiSourceTexture> TextureShown(RE::Actor* a_actor);
 	// The tint textures made, refused and set, and what the last material had before ours (developer channel `faces`).
 	[[nodiscard]] std::string DescribeTints();
 

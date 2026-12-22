@@ -759,6 +759,17 @@ namespace Face
 		return out;
 	}
 
+	RE::NiPointer<RE::NiSourceTexture> TextureShown(RE::Actor* a_actor)
+	{
+		RE::NiPointer<RE::NiSourceTexture> out;
+		ForEachFaceMaterial(a_actor, [&](RE::BSLightingShaderMaterialFacegen* a_material) {
+			if (!out) {
+				out = a_material->tintTexture;
+			}
+		});
+		return out;
+	}
+
 	std::string DescribeTints()
 	{
 		return std::format("tintTextures={} tintsRefused={} tintsSet={} tintWas={}", tintTextures.size(), tintsRefused, tintsSet, tintWas.empty() ? "-" : tintWas);
