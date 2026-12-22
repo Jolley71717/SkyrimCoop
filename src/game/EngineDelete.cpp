@@ -20,7 +20,8 @@ namespace EngineDelete
 			RE::ObjectRefHandle handle;  // the one the collector lists it under
 			Kind                kind = Kind::kActor;
 		};
-		// The tick runs on the game's job threads, and a save or a load comes on the main thread: both under this lock.
+		// All of this is the main thread's (GameThread.h, MainThread.h). Locked all the same: its callers hold locks of their
+		// own, not one between them. Never held while the engine is called to delete.
 		std::mutex          lock;
 		std::vector<Given>  waiting;
 		DeleteRules::Counts counts;
