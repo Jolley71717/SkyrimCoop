@@ -475,14 +475,14 @@ TEST("server: an ask past its budget is owed and answered once there is room, ne
 	REQUIRE(f.fake->Settle());
 	auto packets = f.fake->Take(1);
 	auto done = CaughtUpsIn(packets);
-	CHECK(done.size() >= 4);
+	REQUIRE(done.size() >= 4);
 	// The newest one owed is answered once the budget has room; the ones it replaced never are.
 	if (done.empty() || done.back().ask != newest) {
 		auto later = f.fake->TakeThrough(1, Type(MT::kLootCaughtUp));
 		packets.insert(packets.end(), later.begin(), later.end());
 		done = CaughtUpsIn(packets);
 	}
-	CHECK(done.size() == 5);
+	REQUIRE(done.size() == 5);
 	REQUIRE(!done.empty());
 	CHECK(done.back().ask == newest);
 	for (const auto& end : done) {
@@ -992,7 +992,7 @@ TEST("loot: a friend's spawn's copy placed again is given every move at it again
 	CHECK(book.Add(at(2, LootEntry::kPut, 3), 0));
 	CHECK(book.Sync(key, 0xFF000D7Au).size() == 1u);
 	const auto again = book.Sync(key, 0xFF000D90u);
-	CHECK(again.size() == 3u);
+	REQUIRE(again.size() == 3u);
 	CHECK(again[0].number == 1u && again[1].kind == LootEntry::kTake && again[2].number == 2u);
 	CHECK(book.placedAgain == 1u);
 	CHECK(book.Sync(key, 0xFF000D90u).empty());

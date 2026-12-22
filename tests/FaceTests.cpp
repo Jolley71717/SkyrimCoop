@@ -337,7 +337,7 @@ TEST("server: a burst of faces is held back past a few, and the newest still rea
 	}
 	REQUIRE(f.fake->Settle());
 	auto sent = SentFaces(f, 1);
-	CHECK(sent.size() >= 4u);
+	REQUIRE(sent.size() >= 4u);
 	CHECK(sent.size() < static_cast<std::size_t>(BURST));
 	const auto deadline = std::chrono::steady_clock::now() + 5s;
 	while ((sent.empty() || sent.back().first.face != last) && std::chrono::steady_clock::now() < deadline) {

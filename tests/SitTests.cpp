@@ -832,13 +832,13 @@ TEST("sit marks: an actor that goes or changes is let go of, and a sit with no a
 	SitRules::Marks marks;
 	// Getting in: held and assisted.
 	auto changes = marks.Set(0xFF000801, true, true);
-	CHECK(changes.size() == 1u);
+	REQUIRE(changes.size() == 1u);
 	CHECK((changes[0] == Change{ .id = 0xFF000801, .held = true, .assisted = true }));
 	CHECK(marks.Holding());
 	CHECK(marks.Assisting());
 	// Its runner left: no actor shows it here. The old one is let go of (and a stand waiting for it), none is held.
 	changes = marks.Set(0, false, false);
-	CHECK(changes.size() == 1u);
+	REQUIRE(changes.size() == 1u);
 	CHECK((changes[0] == Change{ .id = 0xFF000801, .dropped = true }));
 	CHECK(marks.Id() == 0u);
 	CHECK(!marks.Holding());
@@ -852,12 +852,12 @@ TEST("sit marks: an actor that goes or changes is let go of, and a sit with no a
 	SitRules::Marks other;
 	(void)other.Set(0xFF000900, true, false);
 	changes = other.Set(0xFF000901, true, false);
-	CHECK(changes.size() == 2u);
+	REQUIRE(changes.size() == 2u);
 	CHECK((changes[0] == Change{ .id = 0xFF000900, .dropped = true }));
 	CHECK((changes[1] == Change{ .id = 0xFF000901, .held = true }));
 	// The same actor, up: unmarked, not dropped (it is still this sit's).
 	changes = other.Set(0xFF000901, false, false);
-	CHECK(changes.size() == 1u);
+	REQUIRE(changes.size() == 1u);
 	CHECK((changes[0] == Change{ .id = 0xFF000901 }));
 	// Forgotten (the end, or the NPC is ours now): let go of, once.
 	const auto dropped = other.Drop();

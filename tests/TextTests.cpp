@@ -464,7 +464,7 @@ TEST("text: a player's own file goes over the mod's texts for that language, key
 	CHECK(Text::OwnFileName("ru") == "SkyrimCoop_lang_ru.txt");
 	auto table = Text::Parse("reject.password = shipped\nreject.full = shipped full\n");
 	Text::Overlay(table, Text::Parse("# mine\nreject.full = my full\nreject.mods = my mods\n"));
-	CHECK(table.size() == 3);
+	REQUIRE(table.size() == 3);
 	CHECK(table["reject.password"] == "shipped");
 	CHECK(table["reject.full"] == "my full");
 	CHECK(table["reject.mods"] == "my mods");
