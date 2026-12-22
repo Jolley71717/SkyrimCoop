@@ -141,7 +141,7 @@ namespace Keeps
 		struct Asked
 		{
 			std::string_view type;
-			std::string_view name;
+			std::string_view function;
 			Act              act;
 
 			std::uintptr_t                               original = 0;  // the table the function came with
@@ -217,8 +217,8 @@ namespace Keeps
 					return true;
 				}
 				++counts.calls;
-				last = std::format("{}: {}.{} not run", QuestName(origin.quest), a_asked.type, a_asked.name);
-				logs::info("Keeps: {} (a stage another player set) would change what our player is ({}.{}): not run here", QuestName(origin.quest), a_asked.type, a_asked.name);
+				last = std::format("{}: {}.{} not run", QuestName(origin.quest), a_asked.type, a_asked.function);
+				logs::info("Keeps: {} (a stage another player set) would change what our player is ({}.{}): not run here", QuestName(origin.quest), a_asked.type, a_asked.function);
 				return false;
 			}
 
@@ -228,7 +228,7 @@ namespace Keeps
 			}
 			std::lock_guard guard{ lock };
 			const bool      session = marks.Runs(origin.quest, origin.function);
-			const auto      refuse = [&](std::uint64_t& a_count, std::string a_what) {
+			const auto      denied = [&](std::uint64_t& a_count, std::string a_what) {
 				++a_count;
 				last = std::format("{}: {}", QuestName(origin.quest), a_what);
 				logs::info("Keeps: {} (a stage another player set) would {}: not done here", QuestName(origin.quest), a_what);
@@ -236,14 +236,14 @@ namespace Keeps
 			switch (a_asked.act) {
 			case Act::kTakeAll:
 				if (session) {
-					refuse(counts.all, "take all they carry");
+					denied(counts.all, "take all they carry");
 				} else {
 					KeptIn(*frame, arg(0));
 				}
 				return !session;
 			case Act::kSetRace:
 				if (session) {
-					refuse(counts.races, "set their race");
+					denied(counts.races, "set their race");
 				}
 				return !session;
 			case Act::kAddSpell:
@@ -261,7 +261,7 @@ namespace Keeps
 					if (KeepRules::MayAddSpell(session, constant, harmful, spell->effects.size())) {
 						return true;
 					}
-					refuse(counts.curses, std::format("put the spell {:08X} on them, which only harms", spell->GetFormID()));
+					denied(counts.curses, std::format("put the spell {:08X} on them, which only harms", spell->GetFormID()));
 					return false;
 				}
 			case Act::kValue:
@@ -275,7 +275,7 @@ namespace Keeps
 					if (may == asked || !(asked < 0.0f)) {
 						return true;
 					}
-					refuse(counts.values, std::format("lower {} by {} ({} of it the quest's own)", value, -asked, -may));
+					denied(counts.values, std::format("lower {} by {} ({} of it the quest's own)", value, -asked, -may));
 					arg(1).SetFloat(may);
 					return may < 0.0f;
 				}
@@ -305,7 +305,7 @@ namespace Keeps
 						counts.allowed += session ? 1 : 0;
 						return true;
 					}
-					refuse(counts.items, std::format("take {} x{} ({} of it the quest's own)", base->GetName(), asked, may));
+					denied(counts.items, std::format("take {} x{} ({} of it the quest's own)", base->GetName(), asked, may));
 					if (may > 0) {
 						arg(1).SetSInt(may);
 					}
@@ -353,11 +353,11 @@ namespace Keeps
 				return;
 			}
 			for (const auto& asked : AllAsked()) {
-				const auto function = FunctionOf(*vm, asked->type, asked->name);
+				const auto function = FunctionOf(*vm, asked->type, asked->function);
 				if (!function) {
 					static std::set<std::string_view> said;
-					if (said.insert(asked->name).second) {
-						logs::warn("Keeps: {}.{} is not in this game: a friend's stage that calls it is not stopped", asked->type, asked->name);
+					if (said.insert(asked->function).second) {
+						logs::warn("Keeps: {}.{} is not in this game: a friend's stage that calls it is not stopped", asked->type, asked->function);
 					}
 					continue;
 				}
@@ -373,7 +373,7 @@ namespace Keeps
 					asked->table[CALL_SLOT + 1] = reinterpret_cast<std::uintptr_t>(&CallHook);
 					asked->original = held;
 				} else if (asked->original != held) {
-					logs::warn("Keeps: {}.{} came back as another kind of function: left as it is", asked->type, asked->name);
+					logs::warn("Keeps: {}.{} came back as another kind of function: left as it is", asked->type, asked->function);
 					continue;
 				}
 				std::atomic_ref{ held }.store(ours, std::memory_order_release);
