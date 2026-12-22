@@ -43,7 +43,7 @@ namespace Furniture
 	// How often this game has put a_actor in a seat, counted before each call; never set back (main thread).
 	[[nodiscard]] std::uint32_t SeatPuts(const RE::Actor* a_actor);
 	// In a_actor's own update, before it runs (the update hook, on the thread that updates it): a getting up this game
-	// asked for (SitRules::Act::kStand) is started, the engine's animated one (+6D2A40, false); one let go of
+	// asked for (SitRules::Act::kStand) is started, the engine's animated one (+722E10); one let go of
 	// (SitRules::Act::kFree: the engine's quick stop did not get it out) is stopped once more and, if still in it, made
 	// normal by the engine's setter, which frees the furniture, its graph to its default state. Its sit state shares a word with its life, knock and fly states, which
 	// its update writes: never written from the tick.

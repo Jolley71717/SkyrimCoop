@@ -529,7 +529,7 @@ TEST("sit seat: put in, once more 2 s later, in rounds 5 s apart; given up after
 	for (int round = 0; round < SitRules::MAX_ROUNDS; ++round) {
 		CHECK(seat.Step(facts, t) == Act::kPut);
 		CHECK(seat.Step(facts, t + 1s) == Act::kNone);
-		CHECK(seat.Step(facts, t + SitRules::AGAIN_AFTER) == Act::kPut);
+		CHECK(seat.Step(facts, t + 2s) == Act::kPut);
 		CHECK(seat.Step(facts, t + 3s) == Act::kNone);
 		CHECK(seat.Step(facts, t + SitRules::ROUND_LENGTH) == Act::kNone);
 		CHECK(seat.Rounds() == round + 1);

@@ -37,7 +37,7 @@
 //   by its friend's states (they would stand it on the chair), nor told its walk: it stays where it stood as they sat
 //   down when no way in takes; a copy of an NPC only waiting by it is held only near its runner (NpcRules::
 //   FurnitureHolds). Which actor is held or assisted is kept per sit (Marks), so none stays so once it goes.
-// - Out: the engine's getting up is started in the actor's own update (StandState; Actor::StopInteractingQuick(false)),
+// - Out: the engine's getting up is started in the actor's own update (StandState; the engine's get-up procedure, +722E10),
 //   never from the tick: the word it is in holds the actor's life, knock and fly states, which its update writes too.
 // - Events: a graph event an actor's graph takes while the engine has it in furniture, getting in or out (and not on a
 //   mount, whose sit state is the same) is the engine's own: it is never sent, as every game plays it itself.
@@ -257,7 +257,7 @@ namespace SitRules
 	[[nodiscard]] constexpr bool ProcessSets(bool a_process, bool a_middleHigh) { return a_process && a_middleHigh; }
 
 	// The sit state the engine's own getting up starts with, from in it: want-to-wake from a bed, want-to-stand from
-	// the rest (+6D2A40 picks the same); none when it is not settled in it (getting in, getting up already, or up).
+	// the rest (+722E10 picks the same); none when it is not settled in it (getting in, getting up already, or up).
 	// Started in the actor's own update, on the thread that updates it (the same word holds its life, knock and fly
 	// states).
 	[[nodiscard]] constexpr std::optional<SitState> StandState(SitState a_state)
@@ -382,7 +382,7 @@ namespace SitRules
 	{
 		kNone,
 		kPut,       // put in it by the engine's own call (+678B10)
-		kStand,     // the engine's own getting up (Actor::StopInteractingQuick(false), animated)
+		kStand,     // the engine's own getting up, animated (+722E10)
 		kQuick,     // out at once (Actor::StopInteractingQuick)
 		kFree,      // let go of: no longer held, its sit state made normal in its own update, placed where its friend is
 	};

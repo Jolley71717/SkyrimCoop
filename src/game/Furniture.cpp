@@ -240,6 +240,21 @@ namespace Furniture
 			return put(a_actor, a_furniture, a_marker);
 		}
 
+		// The engine's own animated getting up started, by the procedure its AI gets up with when it is done sitting: the
+		// furniture's action performed at the seat, then want-to-stand or want-to-wake through the process's setter
+		// (+7246A0, which also starts its 15 s limit); the exit clip's end event makes the state normal and frees the
+		// furniture (+7CD1F0). Out at once (+6D2A40) if the action is refused. Not Actor::StopInteractingQuick(false), which
+		// is how the engine gets up a seated actor that is hit (+6CCC50): it marks the interaction quick (+725B00), and the
+		// game's idles then pick a chair's quick exits (IsExitingInteractionQuick, +33DC70): the same clips at twice the speed.
+		void GetUp(RE::Actor* a_actor)
+		{
+			using Procedure = bool (*)(RE::AIProcess*, RE::Actor*);
+			static REL::Relocation<Procedure> getUp{ REL::RelocationID(38835, 39865) };  // +722E10; SE +67CA00
+			if (const auto process = a_actor->GetActorRuntimeData().currentProcess) {
+				getUp(process, a_actor);
+			}
+		}
+
 		// ---- ours ----
 
 		SitRules::Own ReadOwn(RE::Actor* a_actor)
@@ -921,11 +936,7 @@ namespace Furniture
 		}
 		const auto now = SitRules::StateOf(static_cast<std::uint32_t>(std::to_underlying(actorState->GetSitSleepState())));
 		if (SitRules::StandState(now)) {
-			// The engine's animated getting up, as it gets up a seated NPC that is attacked (+6CCC50): the state StandState
-			// names, through the process's setter (+7246A0, which also starts its 15 s limit), then the furniture's exit
-			// action, whose end event makes the state normal and frees the furniture (+7CD1F0).
-			// engine-direct: false is the animated way out, not the quick one, +6D2A40
-			a_actor->StopInteractingQuick(false);
+			GetUp(a_actor);
 			standsWritten.fetch_add(1, std::memory_order_relaxed);
 		}
 	}
