@@ -1,4 +1,4 @@
-## 0.3.0-rc2 (Alpha, release candidate)
+## 0.3.0-rc3 (Alpha, release candidate)
 
 **SkyrimCoop 0.3.0 lets you swim, loot chests, set off traps, open claw doors and heal each other together, and it fixes your friend's face and saving with friends around.**
 
@@ -33,7 +33,8 @@ Better in 0.3.0:
 - **Looting.** You can search the body of a creature or person your friend's game spawned, and its loot is shared.
 - **No "Talk" prompt on your friend.** Looking at a friend's character no longer offers to talk to it.
 - **Quests far away.** When a friend does a quest step far from you, you still learn the word of power it teaches and get the next quest it starts.
-- **Controls after a quest scene.** If a scene leaves you without controls because a friend's game was further on in the quest, you get them back after about half a minute.
+- **Controls after a quest scene.** If a scene leaves you without controls because a friend's game was further on in the quest, you get them back after about half a minute. After the farewell in Sovngarde it takes about two minutes, if your friend was far away when it ended.
+- **New horses and summons.** After a horse or a summon of yours had died, a new one could drop dead the moment it appeared. It lives now.
 - **Dropped items.** When you drop several things one after another, your friend now sees them all. Before, some stayed only in your own game.
 - **What stays yours.** When a quest takes everything you carry and gives it back, a friend doing the same quest no longer mixes your things with theirs. A friend cured of vampirism no longer cures you.
 - **Sync rules checked by machine.** That found ten rare cases where two games could disagree, such as a hit counted twice. All ten are fixed and have tests of their own; they came from the checking, not from play.
@@ -64,8 +65,8 @@ Known issues:
 - The mod is made and tested on Skyrim Special Edition 1.7.104 (the current Steam version). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there.
 - Skyrim VR and the GOG and Microsoft Store versions are not supported.
 
-How it is being tested: swimming, jumping, slopes, claw doors, chests, healing, weather spells, knockdowns, failed quests and conversations were checked one by one, on builds leading up to this one, in one game with a scripted friend. Planned before this candidate becomes the release: one full scripted round between two PCs, each running Skyrim 1.7.104 with its own Steam account, on a build leading up to this one, and a 30 minute soak of this candidate itself (one game, scripted friends who join, leave, ride, fight and travel). The tests run in English only. The unit tests pass.
+How it is being tested: swimming, jumping, slopes, claw doors, chests, healing, weather spells, knockdowns, failed quests and conversations were checked one by one, on builds leading up to this one, in one game with a scripted friend. Planned before this candidate becomes the release: one full scripted round between two PCs, each running Skyrim 1.7.104 with its own Steam account, on a build leading up to this one, and a 30 minute soak of this candidate itself (one game, scripted friends who join, leave, ride, fight and travel). The tests run in English only. The unit tests pass. The candidate before this one, rc2, was not published: its soak failed, once for the horse that died as it appeared, which is fixed here, once for a conversation that did not start, whose cause is still open, and once for the weather, where the test itself was wrong.
 
 Reporting a problem: use the bug form at https://github.com/Jolley71717/SkyrimCoop/issues/new/choose and attach `SkyrimCoop.log` from `Documents\My Games\Skyrim Special Edition\SKSE`. The log leaves out player names, Steam ids and addresses; check anything else you attach.
 
-Files: `SkyrimCoop-0.3.0-rc2.zip`, laid out like the game's `Data` folder.
+Files: `SkyrimCoop-0.3.0-rc3.zip`, laid out like the game's `Data` folder.
