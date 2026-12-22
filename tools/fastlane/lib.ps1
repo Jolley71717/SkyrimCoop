@@ -103,6 +103,21 @@ public class FastLaneChild
 '@
 }
 
+# Why the running game's own archives can't be trusted, or '': one cut off by a broken download is opened all the same, and the
+# game crashes on what it reads past its end, far from any fault of ours (tools/archives.ps1).
+function Get-ArchiveFault {
+	$data = $env:SKYRIMCOOP_DATA
+	if (-not $data) {
+		$exe = Get-Process SkyrimSE -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty Path
+		if (-not $exe) { return 'archives not looked at: no SkyrimSE runs, so its folder is not known' }
+		$data = Join-Path (Split-Path $exe) 'Data'
+	}
+	$said = (& (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path (Split-Path $PSScriptRoot) 'archives.ps1') $data) -join ' '
+	if ($LASTEXITCODE -eq 0 -and $said -match '^archives: [1-9][0-9]* whole$') { Write-Host "  $said"; return '' }
+	if ($said) { return $said }
+	return 'archives not looked at: no answer from archives.ps1'
+}
+
 # From a byte offset when given (a log's length taken earlier), so the text before it is skipped by bytes, not by
 # characters: a cut by characters went past the lines written while the game joined whenever the log held any
 # non-ASCII text before. A file shorter than the offset (started again) is read whole.

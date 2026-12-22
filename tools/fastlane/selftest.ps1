@@ -240,6 +240,16 @@ $token = [Guid]::NewGuid().ToString('N')
 Set-Content -Path $tokenFile -Value $token -Encoding ascii
 $game = New-Object FakeSkyrimGame($token, (Join-Path $work 'SkyrimCoop.log'))
 $env:SKYRIMCOOP_DEV_TOKEN = $tokenFile
+# The faked game's Data folder: an archive of one file, 100 bytes long, whole; or cut off when a case wants it
+$env:SKYRIMCOOP_DATA = Join-Path $work 'Data'; New-Item -ItemType Directory -Path $env:SKYRIMCOOP_DATA | Out-Null
+function Write-Archive([int]$cut = 0) {
+	$m = New-Object IO.MemoryStream; $w = New-Object IO.BinaryWriter($m)
+	foreach ($n in 0x00415342, 105, 36, 3, 1, 1, 2, 6, 0) { $w.Write([uint32]$n) }
+	$w.Write([uint64]1); $w.Write([uint32]1); $w.Write((New-Object byte[] 12))
+	$w.Write([byte]2); $w.Write([byte[]](97, 0)); $w.Write([uint64]2); $w.Write([uint32]100); $w.Write([uint32]85); $w.Write([Text.Encoding]::ASCII.GetBytes("a.nif`0")); $w.Write((New-Object byte[] 100)); $w.Flush()
+	[IO.File]::WriteAllBytes((Join-Path $env:SKYRIMCOOP_DATA 'one.bsa'), [byte[]]$m.ToArray()[0..($m.Length - 1 - $cut)])
+}
+Write-Archive
 
 function Write-Lane([string]$name, [string]$text) {
 	$p = Join-Path $work "$name.lane"
@@ -607,6 +617,14 @@ expect reply 'pos=' -- where it stands
 	Test-Case 'our player down at the start: not run, exit 2' @($pass) 2 @('our player is not up \(life state 7\)') @('  PASS  ', '  FAIL  ')
 	if (-not $ReadOnly) { $game.life = '0' }
 
+	# The game's own files damaged: no lane, and said so, not a crash later that reads as ours.
+	if (-not $ReadOnly) { Write-Archive 40 }
+	Test-Case 'an archive of the game''s cut off: refused by its name, exit 2' @($pass) 2 @('this PC''s game files are damaged: one\.bsa \(145 bytes long, its index needs 185: 1 of its 1 files') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { Remove-Item (Join-Path $env:SKYRIMCOOP_DATA 'one.bsa') }
+	Test-Case 'no archive to look at is not taken for whole ones, exit 2' @($pass) 2 @('archives not looked at: none in') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { Write-Archive }
+	Test-Case 'whole again: the lane runs' @($pass) 0 @('archives: 1 whole', 'FASTLANE: PASS')
+
 	# What a lane switched off is as it was at its end, and its own save, made meanwhile, is gone; another's is not touched.
 	$saveDir = Join-Path $work 'saves'; New-Item -ItemType Directory -Path $saveDir | Out-Null
 	Set-Content -Path (Join-Path $saveDir 'SkyrimCoopLane2.ess') -Value 'another one'; Set-Content -Path (Join-Path $saveDir 'Mine.ess') -Value 'the user''s'
@@ -865,7 +883,7 @@ expect game none 'boom' -- nothing bad
 } finally {
 	$game.Stop()
 	Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
-	Remove-Item Env:SKYRIMCOOP_DEV_PORT -ErrorAction SilentlyContinue
+	Remove-Item Env:SKYRIMCOOP_DEV_PORT, Env:SKYRIMCOOP_DATA -ErrorAction SilentlyContinue
 	Remove-Item Env:SKYRIMCOOP_DEV_TOKEN -ErrorAction SilentlyContinue
 	Remove-Item Env:SKYRIMCOOP_LANE_ARRIVE -ErrorAction SilentlyContinue
 }

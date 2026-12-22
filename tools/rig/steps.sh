@@ -600,6 +600,7 @@ step_preflight() {
 	if [ -n "${CHECK_DLL:-}" ]; then expect_eq "the DLL is the build asked for (CHECK_DLL)" "$a" "$CHECK_DLL"; fi
 	no_host_load ""
 	card_ready || return
+	for w in host vm; do archives_ready "$w" || return; done
 	for w in host vm; do encounters_watch "$w" || return; done
 }
 # sound_line <who>: what the plugin's log says of its game's sound as it started: on, off or unknown; empty: not said

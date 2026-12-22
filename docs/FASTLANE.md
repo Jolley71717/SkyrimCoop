@@ -128,6 +128,13 @@ not start while our player is down or dead: they would bleed out, and the game l
 | `health` `healthMax` `dead` `combat` `target` | as named |
 | `skyWeather` `skyOverride` `skyDefault` `skyLeaving` | our player only: the sky's weather, the one held over the climate, the climate's own, the one a change under way is leaving |
 
+## The game's own files
+
+With a game up, the runner first compares the length of every `.bsa` in its `Data` folder with what that archive's own index
+needs (`tools/archives.ps1`, reading only, under a second). One that a broken download cut off is refused, exit 2: "this PC's
+game files are damaged: <name>". The game opens such an archive all the same and crashes on what it reads past the end: one did,
+in the engine's face loading by Riften, with and without this mod. Get the archive again, then run the lane.
+
 ## A scene of the lane's own
 
 The game starts a random encounter (a thief, a dragon, a traveller with a quest) as the player steps into a trigger box on a
