@@ -955,6 +955,9 @@ namespace
 		std::set<std::uint32_t>                           started;
 		std::set<std::uint32_t>                           ended;  // quests the session's word has ended
 		bool                                              completed = false;
+		std::map<std::uint32_t, QuestRules::StageEnding>  endings;  // by quest
+		bool                                              canMove = true;
+		bool                                              paused = false;
 
 		std::uint16_t Current(std::uint32_t a_quest) const
 		{
@@ -982,6 +985,11 @@ namespace
 				here.has = done.contains({ a_e.questId, a_e.index }) || (a_e.index == here.current && here.current != 0);
 				if (moves.contains({ a_e.questId, a_e.index })) {
 					here.rule = QuestRules::StageVerdict::kMoves;
+				}
+				if (const auto it = endings.find(a_e.questId); it != endings.end() && it->second.end == a_e.index && !here.has && done.contains({ a_e.questId, it->second.begin })) {
+					here.ending = &it->second;
+					here.canMove = canMove;
+					here.paused = paused;
 				}
 			} else if (a_e.kind == QuestEntry::kObjective) {
 				const auto it = objectives.find(a_e.index);
@@ -1175,6 +1183,122 @@ TEST("quest maker: a moving stage's nearness is the friend's as its word came, n
 	other.Add(Stage(0x10, 50), 3, T0, false);
 	CHECK(!other.Next(T0, none.Looker()));
 	CHECK(other.Held(none.Looker(), T0) == 1);
+}
+
+TEST("quest endings: each ends a scene the player is held in, both its stages rows of their own")
+{
+	for (const auto& e : QuestRules::ENDINGS) {
+		CHECK(e.begin < e.end);
+		CHECK(QuestRules::StageRuleOf(QuestRules::STAGE_RULES, e.editorId, e.begin) == QuestRules::StageVerdict::kMoves);
+		CHECK(QuestRules::StageRuleOf(QuestRules::STAGE_RULES, e.editorId, e.end) == QuestRules::StageVerdict::kMoves);
+		CHECK(QuestRules::EndingOf(e.editorId, e.end) == &e);
+		CHECK(QuestRules::EndingOf(e.editorId, e.begin) == nullptr);
+	}
+	CHECK(QuestRules::EndingOf("mq305", 260) != nullptr);
+	CHECK(QuestRules::EndingOf("MQ201", 100) == nullptr);  // takes all the player carries
+}
+
+TEST("quest maker: what ends a scene our player was put in here is made at last, a far friend's, a friend's who left, the session's past")
+{
+	using QuestRules::ENDING_QUIET;
+	using QuestRules::Verdict;
+	const auto held = [] {
+		FakeGame game;
+		game.moves = { { 0x10, 50 }, { 0x10, 60 } };
+		game.endings[0x10] = { "", 50, 60 };
+		game.done.insert({ 0x10, 50 });
+		game.canMove = false;
+		return game;
+	};
+	for (const std::uint32_t reporter : { 2u, 3u, 0u }) {
+		QuestRules::Maker maker;
+		auto              game = held();
+		maker.Add(Stage(0x10, 60), reporter, T0);
+		maker.Add(Stage(0x10, 70), reporter, T0);
+		CHECK(!maker.Next(T0, game.Looker()));
+		if (reporter == 3) {
+			maker.Left(3);
+		}
+		CHECK(!maker.Next(T0 + ENDING_QUIET - 1ms, game.Looker()));  // their own scene may be on yet
+		CHECK(maker.Held(game.Looker(), T0 + ENDING_QUIET - 1ms) == 1);
+		auto step = maker.Next(T0 + ENDING_QUIET, game.Looker());
+		REQUIRE(step);
+		CHECK(step->verdict == Verdict::kMake);
+		CHECK(step->release == QuestRules::Maker::Release::kEnds);
+		CHECK(step->want.entry == Stage(0x10, 60));
+	}
+
+	// A friend near: at once, as ever.
+	QuestRules::Maker near;
+	auto              with = held();
+	with.near.insert(2);
+	near.Add(Stage(0x10, 60), 2, T0);
+	auto step = near.Next(T0, with.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+
+	// Never begun here: given up as ever, the past at once.
+	auto never = held();
+	never.done.clear();
+	never.started.insert(0x10);
+	QuestRules::Maker far;
+	far.Add(Stage(0x10, 60), 2, T0);
+	CHECK(!far.Next(T0, never.Looker()));
+	step = far.Next(T0 + QuestRules::FAR_WAIT, never.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kFarPast);
+	QuestRules::Maker past;
+	past.Add(Stage(0x10, 60), 0, T0);
+	step = past.Next(T0, never.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kFarPast);
+}
+
+TEST("quest maker: a scene still on here is not cut short by the stage that ends it, and a player who can move is not moved")
+{
+	using QuestRules::ENDING_QUIET;
+	using QuestRules::Verdict;
+	FakeGame game;
+	game.moves = { { 0x10, 50 }, { 0x10, 60 } };
+	game.endings[0x10] = { "", 50, 60 };
+	game.done.insert({ 0x10, 50 });
+	game.canMove = false;
+
+	// its own quest moves on: the wait begins again
+	QuestRules::Maker maker;
+	maker.Add(Stage(0x10, 60), 2, T0);
+	CHECK(!maker.Next(T0, game.Looker()));
+	game.done.insert({ 0x10, 55 });
+	CHECK(!maker.Next(T0 + ENDING_QUIET, game.Looker()));
+	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET - 1ms, game.Looker()));
+	// a pause is no time of the scene's
+	game.paused = true;
+	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET, game.Looker()));
+	game.paused = false;
+	CHECK(!maker.Next(T0 + 3 * ENDING_QUIET - 1ms, game.Looker()));
+	auto step = maker.Next(T0 + 3 * ENDING_QUIET, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+
+	// its own scene ended it meanwhile: nothing to make
+	QuestRules::Maker own;
+	own.Add(Stage(0x10, 60), 2, T0);
+	CHECK(!own.Next(T0, game.Looker()));
+	game.done.insert({ 0x10, 60 });
+	step = own.Next(T0 + 1s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kHas);
+	game.done.erase({ 0x10, 60 });
+
+	// they can move again: given up, not moved
+	game.canMove = true;
+	QuestRules::Maker free;
+	free.Add(Stage(0x10, 60), 2, T0);
+	CHECK(!free.Next(T0, game.Looker()));
+	step = free.Next(T0 + ENDING_QUIET, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kFarPast);
+	CHECK(step->release == QuestRules::Maker::Release::kWaited);
 }
 
 TEST("quest maker: a stage held for a far friend is given up after FAR_WAIT, or when they leave, and its quest goes on")
