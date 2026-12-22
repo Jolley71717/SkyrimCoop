@@ -1682,6 +1682,21 @@ namespace QuestSync
 		return quest && SharedHere(quest);
 	}
 
+	std::optional<TwoStages> StagesHere(std::string_view a_editorId, std::uint16_t a_first, std::uint16_t a_second)
+	{
+		const auto quest = RE::TESForm::LookupByEditorID<RE::TESQuest>(a_editorId);
+		if (!quest) {
+			return std::nullopt;
+		}
+		// The done bit itself, as GetStageDone reads it (+3D0EC0): there may be no session, and so no catalog to have judged it.
+		// Judged and not trusted, StageDone goes without it.
+		const auto stages = !bit || bit->trusted ? Stages(quest) : std::vector<StageRead>{};
+		const auto done = [&](std::uint16_t a_stage) {
+			return a_stage != 0 && (StageDone(quest, a_stage) || std::ranges::any_of(stages, [&](const StageRead& a_s) { return a_s.index == a_stage && a_s.done; }));
+		};
+		return TwoStages{ Runs(quest), done(a_first), done(a_second) };
+	}
+
 	bool HearsOthers() { return resetsOut == 0; }
 
 	bool HostsWorld() { return host && ourId != 0; }

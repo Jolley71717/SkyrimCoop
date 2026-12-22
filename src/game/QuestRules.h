@@ -85,12 +85,13 @@ namespace QuestRules
 	}
 
 	// Typed quests that are each player's own, by editor ID (any case), each for a reason the record does not show.
-	// The audit of every quest (docs/QUEST-AUDIT.md, QUEST_AUDIT) lists them as ownList; a mod's quest is judged
-	// by its record like any other.
+	// The audit of every quest (docs/QUEST-AUDIT.md, QUEST_AUDIT) lists the base game's as ownList; a mod's quest is judged
+	// by its record like any other, but for one named here (extra).
 	struct OwnQuest
 	{
 		std::string_view editorId;
 		std::string_view why;
+		bool             extra = false;  // a Creation's, not the base game's: not in the audit
 	};
 	inline constexpr std::array OWN_QUESTS{
 		OwnQuest{ "MQ101", "the Helgen opening: each player plays it alone, and joins after it" },
@@ -98,6 +99,10 @@ namespace QuestRules
 		OwnQuest{ "RelationshipMarriage", "marriage is a character's own" },
 		OwnQuest{ "BYOHRelationshipAdoption", "adoption is a character's own" },
 		OwnQuest{ "VC01", "the cure for vampirism is a character's own: shared, one player's cure would cure every vampire" },
+		// "A Dying Wish". Its stage 7 waits 3 s, takes the controls, waits 6 s and sets 40, which jails the player and is the only
+		// one to give the controls back. Stages made here one after another (the host's world said to a friend behind in it) set 40
+		// before 7 has taken them; set again, a stage that is done does nothing (+3E19B0): the friend could not move any more.
+		OwnQuest{ "ccKRTSSE001_zQuest", "its scripts take the controls after a wait, and a stage made meanwhile would leave them taken", true },
 	};
 
 	[[nodiscard]] inline bool SameName(std::string_view a_a, std::string_view a_b)

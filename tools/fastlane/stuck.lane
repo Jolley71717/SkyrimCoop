@@ -1,0 +1,94 @@
+# Our player is never left without controls by a quest a friend is ahead in (docs/DESIGN.md, "Quests", "Controls a quest never
+# gives back").
+# 1. Mercer (TG08B): a friend's fight is on (stage 40) while our player is elsewhere; then they come into the room, into the
+#    trigger, which takes the controls, and saving and waiting; the stage that gives them back is done and does nothing again:
+#    they come back within 40 s.
+# 2. Controls taken by something else are left alone.
+# 3. "A Dying Wish" (the Creation ccKRTSSE001): the session has it past the jail; a player who joins with it begun
+#    is not run through its stages. Needs that Creation.
+# About five minutes.
+#   tools\fastlane\fastlane.ps1 stuck
+# Load a save before it in which neither quest ran (a new character will do), and load it again afterwards: do not save.
+title a quest a friend is ahead in never leaves our player without controls
+
+step mercer
+need game
+dev console tgm -- set-up: nobody dies of the way there
+dev console coc RiverwoodSleepingGiantInn -- set-up: far from the ruin
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+dev console startquest TG08B -- set-up: the quest runs here, a step before the room
+wait 3
+dev console setstage TG08B 30
+wait 4
+dev 'quest TG08B'
+expect reply 'quest=TG08B .*enabled=1 .*current=30 .* done=([0-9]+,)*30 ' -- 35 is still to come
+bot ahead --radius 100 --quest-stage 21554:40:3 --seconds 110 -- the friend fights Mercer already
+wait until game 'Quests: made TG08B stage 40 here' 40
+wait 3
+dev downed
+expect reply 'movement=1 .*controls=' -- they are on before the trigger
+dev cansave
+expect reply 'can=1 why=none' -- and our player may save
+dev console coc Irkngthand04 -- by the door: its place is inside the trigger's box
+expect engine 14 3d == 1 60
+wait 5
+dev where
+expect reply 'cell=000466CB' -- in the room
+dev 'quest TG08B'
+expect reply 'quest=TG08B .* done=([0-9]+,)*35,' -- the trigger fired: it alone sets 35 here
+dev downed
+expect reply 'movement=0 .*controls=' -- and it took them (engine state)
+dev cansave
+expect reply 'can=0 why=savingDisabled' -- and saving
+wait 45
+dev downed
+expect reply 'movement=1 .*controls=' -- and they are back (engine state)
+dev cansave
+expect reply 'why=none' -- saving too
+dev downed
+expect reply 'quests: movement=1 saving=1 waiting=1 ' -- and waiting
+expect game count 'Quests: our player could not move for 30 s: TG08B .* given back, saving and waiting too' == 1 -- by us, once
+dev console enableplayercontrols -- for the next step, whatever this one said
+
+step others
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is out of the ruin
+dev console disableplayercontrols -- taken by none of the quests
+wait 2
+dev downed
+expect reply 'movement=0 .*controls='
+wait 45
+dev downed
+expect reply 'movement=0 .*controls=' -- still taken: not ours to give back
+expect game none 'Quests: our player could not move'
+dev console enableplayercontrols
+wait 1
+dev downed
+expect reply 'movement=1 .*controls='
+
+step wish
+need game
+dev session leave
+wait 3
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is out of the ruin
+dev console startquest ccKRTSSE001_zQuest -- set-up: begun here, no more
+wait 3
+set WISH 'quest ccKRTSSE001_zQuest' ' id=([0-9A-F]{8})' -- its id in this load order
+dev 'quest ccKRTSSE001_zQuest'
+expect reply 'quest=ccKRTSSE001_zQuest .*enabled=1 '
+bot host --radius 100 --quest-stage $WISH:3:1 --quest-stage $WISH:6:2 --quest-stage $WISH:7:3 --quest-stage $WISH:10:4 --quest-stage $WISH:40:5 --quest-stage 1F257:200:6 --seconds 70 -- the session is past the jail; then a quest that is everyone's
+wait until bot:host 'do queststage 1F257 200' 20
+wait 2
+dev session join 127.0.0.1:$PORT -- our player comes late
+wait until game 'Quests: made MG07 stage 200 here' 40 -- what the session said last is made here: the stages before it were heard
+wait 20
+dev downed
+expect reply 'movement=1 .*controls=' -- our player can move (engine state)
+dev 'quest ccKRTSSE001_zQuest'
+expect reply 'quest=ccKRTSSE001_zQuest .*enabled=1 .*current=0 ' -- their own quest is where it was
+expect exit bot:host 0

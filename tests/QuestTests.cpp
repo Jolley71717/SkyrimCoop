@@ -391,6 +391,41 @@ TEST("quest rules: the Helgen opening and a character's own life are each player
 	}
 }
 
+TEST("quest rules: A Dying Wish is each player's own: the host's world never makes its stages here one on another")
+{
+	// as QuestSync reads it from the Creation: the side quests' tab, run once, no event
+	const QuestRules::Facts dyingWish{ .type = 8, .event = -1, .flags = QuestRules::FLAG_RUN_ONCE, .editorId = "ccKRTSSE001_zQuest" };
+	CHECK(QuestRules::Classify({ .type = 8, .event = -1, .flags = QuestRules::FLAG_RUN_ONCE, .editorId = "SomeSideQuest" }) == QuestRules::Class::kShared);
+	const auto cls = QuestRules::Classify(dyingWish);
+	CHECK(cls == QuestRules::Class::kOwn);
+
+	// the host's world, past the jail, said to a friend whose quest has begun (at a join, a load): in order, none is made
+	QuestRules::Maker maker;
+	const auto        start = QuestRules::Clock::now();
+	const std::array  stages{ std::uint16_t{ 3 }, std::uint16_t{ 6 }, std::uint16_t{ 7 }, std::uint16_t{ 10 }, std::uint16_t{ 40 } };
+	for (const auto stage : stages) {
+		CHECK(maker.Add({ 0xFE012D63, QuestBook::Entry::kStage, stage, 0 }, 0, start));
+	}
+	const auto look = [&](const QuestBook::Entry&, std::uint32_t) {
+		QuestRules::Here here;
+		here.exists = true;
+		here.cls = cls;
+		here.started = true;
+		return here;
+	};
+	std::size_t dropped = 0;
+	std::size_t made = 0;
+	for (int k = 0; k < 40; ++k) {
+		const auto now = start + std::chrono::seconds{ 10 } + k * QuestRules::MAKE_EVERY;
+		if (const auto step = maker.Next(now, look)) {
+			(step->verdict == QuestRules::Verdict::kNotHere ? dropped : made) += 1;
+			maker.Done(step->want.entry.questId, step->want.entry.index, now);
+		}
+	}
+	CHECK(made == std::size_t{ 0 });
+	CHECK(dropped == stages.size());
+}
+
 TEST("quest rules: a friend's cure for vampirism and the dragon's attack in their Helgen are never made here")
 {
 	const std::array<std::tuple<std::uint32_t, std::uint8_t, std::string_view>, 2> quests{ { { 0x0005C625, std::uint8_t{ 8 }, "VC01" }, { 0x000D0593, std::uint8_t{ 1 }, "MQ101DragonAttack" } } };
@@ -2032,6 +2067,10 @@ TEST("quest audit: the hand list of each player's own quests and the stage rows 
 		return std::ranges::find_if(audit, [&](const QuestRules::AuditRow& a_row) { return QuestRules::SameName(a_row.editorId, a_edid); });
 	};
 	for (const auto& own : QuestRules::OWN_QUESTS) {
+		if (own.extra) {
+			CHECK(byName(own.editorId) == audit.end());  // a Creation's: the audit is of the base game
+			continue;
+		}
 		const auto it = byName(own.editorId);
 		REQUIRE(it != audit.end());
 		// Never shared: by the list when it has a journal tab the game shares, else as misc (marriage, adoption) or untyped.
