@@ -231,19 +231,106 @@ TEST("controls: a stall or a load is not play: a look that comes late counts two
 	CHECK(play.Run(2, seconds{ 60 }).has_value());
 }
 
-TEST("controls: a save made without them: given back when the giving stage is done and the quest is by, nothing else")
+TEST("controls: a save made without them after A Dying Wish: given back, its quest running or stopped since")
+{
+	for (const bool running : { true, false }) {
+		Play play;
+		auto& here = play.heres[RowOf("ccKRTSSE001_zQuest")];
+		here.running = running;
+		here.taken = true;
+		here.given = true;
+		play.player.canMove = false;
+		const auto back = play.Run(60);
+		REQUIRE(back.has_value());
+		CHECK(ROWS[back->row].quest == "ccKRTSSE001_zQuest");
+	}
+
+	Play none;
+	none.player.canMove = false;
+	CHECK(!none.Run(300).has_value());
+}
+
+TEST("controls: A Dying Wish done long ago says nothing of who takes them in play: the Elder Scroll's vision keeps them")
 {
 	Play play;
 	auto& here = play.heres[RowOf("ccKRTSSE001_zQuest")];
 	here.running = true;
 	here.taken = true;
 	here.given = true;
+	play.Run(5);  // loaded with them on
 	play.player.canMove = false;
-	CHECK(play.Run(60).has_value());
+	CHECK(!play.Run(300).has_value());
+}
 
-	Play none;
-	none.player.canMove = false;
-	CHECK(!none.Run(300).has_value());
+TEST("controls: a scene's stages both done long ago say nothing of who takes them now, though the quest runs on")
+{
+	for (const auto quest : { "MQ302", "MQ303", "DLC2MQ06" }) {
+		Play play;
+		auto& here = play.heres[RowOf(quest)];
+		here.running = true;
+		here.taken = true;
+		here.given = true;
+		play.Run(5);
+		play.player.canMove = false;
+		CHECK(!play.Run(300).has_value());
+
+		// done in this very play, and the controls on since: the same
+		Play later;
+		auto& now = later.heres[RowOf(quest)];
+		now.running = true;
+		later.Run(5);
+		now.taken = true;
+		now.given = true;
+		later.Run(10);
+		later.player.canMove = false;
+		CHECK(!later.Run(300).has_value());
+	}
+}
+
+TEST("controls: a save made in a listed scene's hold is given them back too, while its quest runs")
+{
+	Play play;
+	auto& here = play.heres[RowOf("MQ302")];
+	here.taken = true;
+	here.given = true;
+	play.player.canMove = false;
+	CHECK(!play.Run(300).has_value());
+	here.running = true;
+	here.taken = false;  // its scene never took them
+	CHECK(!play.Run(300).has_value());
+	here.taken = true;
+	CHECK(play.Run(60).has_value());
+}
+
+TEST("controls: saving and waiting come back with Mercer's row alone")
+{
+	for (const auto& row : ROWS) {
+		CHECK(row.saving == (row.quest == "TG08B"));
+	}
+}
+
+TEST("controls: given back twice for nothing, the third time is said once and then it is left alone; 30 s of moving begin anew")
+{
+	auto play = Mercer();
+	for (int k = 0; k < 2; ++k) {
+		const auto back = play.Run(60);
+		REQUIRE(back.has_value());
+		CHECK(back->why == Why::kGivenAlready);
+		play.player.canMove = true;  // on for a moment, and taken again
+		play.Run(5);
+		play.player.canMove = false;
+	}
+	const auto up = play.Run(60);
+	REQUIRE(up.has_value());
+	CHECK(up->why == Why::kGivenUp);
+	CHECK(!play.Run(300).has_value());
+
+	play.player.canMove = true;
+	play.Run(31);
+	play.player.canMove = false;
+	const auto anew = play.Run(60);
+	REQUIRE(anew.has_value());
+	CHECK(anew->why == Why::kGivenAlready);
 }
 
 TEST("controls: taken for the peace council while our player is not in its hall: given back; in the hall they are the council's")

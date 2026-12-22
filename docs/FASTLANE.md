@@ -1,4 +1,4 @@
-# The fast lane
+| `stuck` | anywhere (it jumps to Riverwood's inn and to Irkngthand), with the Creation "A Dying Wish"; load the save again after | a quest a friend is ahead in never leaves our player without controls: Mercer's room gives them back, saving and waiting too; controls taken by something else are left alone; "A Dying Wish" stays our own |# The fast lane
 
 A feature tested on one PC in a few minutes, with no second game and no rig. It runs:
 

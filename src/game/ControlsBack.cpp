@@ -74,16 +74,24 @@ namespace ControlsBack
 			return scene && std::ranges::none_of(ROWS, [&](const ControlsRule::Row& a_row) { return a_row.quest == name; });
 		}
 
-		// The function the quests' own fragments call, Game.EnablePlayerControls (+A23FC0), with a fragment's own words: the
-		// controls on (+CEFAA0, in the set a down put aside too), activating, the journal, the view. It ends nothing else:
-		// a scene, an animation, a seat and the camera are not its.
-		bool Give(bool a_all)
+		bool Call(const char* a_function, RE::BSScript::IFunctionArguments* a_arguments)
 		{
 			const auto vm = RE::BSScript::Internal::VirtualMachine::GetSingleton();
 			RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> none;
+			return vm && vm->DispatchStaticCall("Game", a_function, a_arguments, none);
+		}
+
+		// The functions the quests' own fragments call. Game.EnablePlayerControls (+A23FC0), with a fragment's own words: the
+		// controls on (+CEFAA0, in the set a down put aside too), activating, the journal, the view. It ends nothing else:
+		// a scene, an animation, a seat and the camera are not its. Game.SetInChargen gives saving and waiting back, only for
+		// a quest whose taking stage took them (the Elder Scroll's vision and a beast's change use the same two flags).
+		bool Give(const ControlsRule::Row& a_row)
+		{
+			const bool all = a_row.all;
 			// movement, fighting, camera, looking, sneaking, menu, activate, journal, the point of view's kind
-			return vm && vm->DispatchStaticCall("Game", "EnablePlayerControls",
-							 RE::MakeFunctionArguments(true, bool{ a_all }, bool{ a_all }, bool{ a_all }, bool{ a_all }, bool{ a_all }, true, bool{ a_all }, std::int32_t{ 0 }), none);
+			const bool asked = Call("EnablePlayerControls",
+				RE::MakeFunctionArguments(true, bool{ all }, bool{ all }, bool{ all }, bool{ all }, bool{ all }, true, bool{ all }, std::int32_t{ 0 }));
+			return (!a_row.saving || Call("SetInChargen", RE::MakeFunctionArguments(false, false, false))) && asked;
 		}
 	}
 
@@ -117,14 +125,19 @@ namespace ControlsBack
 			return;
 		}
 		const auto& row = ROWS[back->row];
-		const bool  asked = Give(row.all);
+		if (back->why == ControlsRule::Why::kGivenUp) {
+			logs::warn("Quests: our player still cannot move: the controls {} took were given back {} times for nothing; left alone until they have been on for {} s",
+				row.quest, ControlsRule::MOST_TRIES, ControlsRule::LASTING.count());
+			return;
+		}
+		const bool asked = Give(row);
 		++given;
 		last = std::string{ row.quest };
 		const auto why = back->why == ControlsRule::Why::kNotThere ?
 		                     std::format("its stage {} took them for a scene our player is not at", row.take) :
 		                     std::format("its stage {}, which gives them back, is done already", row.give);
 		logs::warn("Quests: our player could not move for {} s: {} {}; the controls are {} ({} so far)", row.wait.count(), row.quest, why,
-			asked ? "given back" : "still off, the script engine did not take the call", given);
+			asked ? (row.saving ? "given back, saving and waiting too" : "given back") : "still off, the script engine did not take the call", given);
 	}
 
 	void ForgetWorld() { watch.Forget(); }
@@ -132,7 +145,10 @@ namespace ControlsBack
 	std::string Describe()
 	{
 		const auto map = RE::ControlMap::GetSingleton();
-		return std::format("movement={} off={} given={} last={}", map ? (map->IsMovementControlsEnabled() ? 1 : 0) : -1,
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		using Flag = RE::PlayerCharacter::ByCharGenFlag;
+		const auto held = [&](Flag a_flag) { return player && player->GetGameStatsData().byCharGenFlag.any(a_flag) ? 0 : 1; };
+		return std::format("movement={} saving={} waiting={} off={} given={} last={}", map ? (map->IsMovementControlsEnabled() ? 1 : 0) : -1, held(Flag::kDisableSaving), held(Flag::kDisableWaiting),
 			std::chrono::duration_cast<std::chrono::seconds>(watch.Off()).count(), given, last);
 	}
 }
