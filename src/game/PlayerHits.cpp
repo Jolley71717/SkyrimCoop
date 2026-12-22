@@ -58,6 +58,7 @@ namespace PlayerHits
 			std::atomic<std::uint64_t> healsNoted{ 0 };   // our player's own that help, on a stand-in
 			std::atomic<std::uint64_t> healsSent{ 0 };    // ... sent to the friend's game
 			std::atomic<std::uint64_t> healsRepeated{ 0 };  // ... said again too soon (a spell held on a friend): not sent
+			std::atomic<std::uint64_t> healsUnmet{ 0 };   // ... whose conditions our player does not meet (a perk): not sent
 			std::atomic<std::uint64_t> healsTaken{ 0 };   // a friend's own, put on our player
 			std::atomic<std::uint64_t> heard{ 0 };
 			std::atomic<std::uint64_t> applied{ 0 };
@@ -322,15 +323,22 @@ namespace PlayerHits
 				continue;
 			}
 			if (one.ours) {
+				const auto form = RE::TESForm::LookupByID(one.item);
+				const auto item = form ? form->As<RE::MagicItem>() : nullptr;
+				const auto effect = item && one.index < item->effects.size() ? item->effects[one.index] : nullptr;
+				// An effect with conditions is one its caster's perks or state allow (Heal Other's stamina asks whether the player
+				// has Respite). The engine asks them where the effect runs (ActiveEffect::EvaluateConditions, +5BB470; SE +53E3E0:
+				// the effect's conditions, its target, its caster), and "the player" there is the friend: asked here first, of ours.
+				if (effect && effect->conditions.head && !effect->conditions.IsTrue(standIn.get(), caster.get())) {
+					counts.healsUnmet.fetch_add(1, std::memory_order_relaxed);
+					continue;
+				}
 				// A spell held on a friend is put on them again and again: said once in RESEND_AFTER, well within the effect's
 				// second, which the next renews in the friend's game (+5D30D0 sets the same effect's elapsed time back).
 				if (!healRepeats.Due(standIn->GetFormID(), one.item, one.index, now)) {
 					counts.healsRepeated.fetch_add(1, std::memory_order_relaxed);
 					continue;
 				}
-				const auto form = RE::TESForm::LookupByID(one.item);
-				const auto item = form ? form->As<RE::MagicItem>() : nullptr;
-				const auto effect = item && one.index < item->effects.size() ? item->effects[one.index] : nullptr;
 				if (effect && effect->baseEffect) {
 					one.power *= OurPower(caster.get(), standIn.get(), item, effect, (one.flags & Protocol::kEffectDual) != 0);
 				}
@@ -467,9 +475,9 @@ namespace PlayerHits
 		const auto refused = counts.friendly.load() + counts.noPlayer.load() + counts.notTaken.load() + counts.noItem.load() + counts.noCaster.load();
 		return std::format(
 			"playerHits active={} run={:08X} sent={} spared={} unsent={} heard={} applied={} refused={} dupes={} notTaken={} noItem={} friendly={} noPlayer={} "
-			"noCaster={} fromCopyRefused={} standInHits={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X} healsNoted={} healsSent={} healsRepeated={} healsTaken={}",
+			"noCaster={} fromCopyRefused={} standInHits={} copyBlowsRefused={} copyBlowsLet={} lastBlowRefused={:08X} healsNoted={} healsSent={} healsRepeated={} healsUnmet={} healsTaken={}",
 			active ? 1 : 0, run, counts.sent.load(), counts.spared.load(), counts.unsent.load(), counts.heard.load(), counts.applied.load(), refused, counts.dupes.load(),
 			counts.notTaken.load(), counts.noItem.load(), counts.friendly.load(), counts.noPlayer.load(), counts.noCaster.load(), counts.fromCopyRefused.load(), counts.standInHits.load(),
-			copyBlowsRefused.load(), copyBlowsLet.load(), lastRefused.load(), counts.healsNoted.load(), counts.healsSent.load(), counts.healsRepeated.load(), counts.healsTaken.load());
+			copyBlowsRefused.load(), copyBlowsLet.load(), lastRefused.load(), counts.healsNoted.load(), counts.healsSent.load(), counts.healsRepeated.load(), counts.healsUnmet.load(), counts.healsTaken.load());
 	}
 }
