@@ -117,11 +117,8 @@ pc_line_clear() { [ "$(field clear "$(dc "$1" "peace line $2")")" = 1 ]; }
 pc_sid() { placed "$1" && field standin "$(dc "$1" standins)"; }
 # pc_health_back <who>: the health given for the wolf taken back, its wounds healed first: current health is base +
 # modifier - damage, so taking the modifier back from a bitten player could leave it at 0 or below, and dead (on the
-# host, a death loads a save). restoreav heals no more than the damage there is.
-pc_health_back() {
-	dc "$1" "console player.restoreav health $((PEACE_HEALTH * 2))" >/dev/null
-	dc "$1" "console player.modav health -$PEACE_HEALTH" >/dev/null
-}
+# host, a death loads a save): steps.sh's shield_off.
+pc_health_back() { shield_off "$1" "$PEACE_HEALTH"; }
 
 # peace_state <who>: the hooks, and the stand-in a ghost in no fight
 peace_state() {
@@ -236,7 +233,8 @@ peace_creature() {
 	section "peace: a wolf at the $g's stand-in of the $o's player"
 	sid=$(pc_sid "$g")
 	if [ -z "$sid" ]; then rig_fault state "$label: a stand-in to place the wolf at (set-up)" "$(dc "$g" standins | cut -c1-200)"; return; fi
-	if [ "$(dc "$g" "console player.modav health $PEACE_HEALTH")" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
+	shield_on "$g" "$PEACE_HEALTH" >/dev/null
+	if [ "$SHIELD_SAID" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
 	c0=$(pc_head "$(dc "$g" peace)")
 	before=$(pc_wolves "$g")
 	r=$(dc "$g" "console $sid.placeatme $PEACE_CREATURE 1")
@@ -324,8 +322,9 @@ peace_foe() {
 	section "peace: an enemy the $g's game runs turns on the $o's player, who strikes it"
 	sid=$(pc_sid "$g")
 	if [ -z "$sid" ]; then rig_fault state "$label: a stand-in to place the wolf at (set-up)" "$(dc "$g" standins | cut -c1-200)"; return; fi
-	if [ "$(dc "$g" "console player.modav health $PEACE_HEALTH")" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
-	dc "$o" "console player.modav health $PEACE_HEALTH" >/dev/null
+	shield_on "$g" "$PEACE_HEALTH" >/dev/null
+	if [ "$SHIELD_SAID" != ran ]; then rig_fault input "$label: the $g's player given $PEACE_HEALTH health (set-up)" "the console refused modav"; return; fi
+	shield_on "$o" "$PEACE_HEALTH" >/dev/null
 	c0=$(pc_head "$(dc "$g" peace)")
 	pc_foe_counts "$g" "$o" - - before
 	# the wolf this leg places, and its copy: those new since (the rig judged and undid an older wolf leg 3 left once)

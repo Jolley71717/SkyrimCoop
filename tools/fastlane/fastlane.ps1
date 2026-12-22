@@ -23,7 +23,7 @@
 #   4. stops the bots and the server, and takes the game out of the session (`session leave`).
 # The game is never started by this script: start it, load a save (or give -GoTo), then run the lane.
 # Before the first step the game's random encounters are switched off, and a lane is refused by name (exit 2) when one runs
-# already or a menu is open (lib.ps1, Get-SceneFault).
+# already or a menu is open (lib.ps1, Get-SceneFault). Before that, the game's archives must be whole (tools/archives.ps1).
 #
 # Exit code: 0 when every check passed (with -NoGame, the game's own SKIPs allowed: the last line then says PARTIAL), 1 on a
 # FAIL, 2 when the lane could not run or checked nothing (no build, a scenario that does not read or holds a check that
@@ -306,6 +306,10 @@ try {
 	# The game, if it is up: in the world, then joined to our server.
 	$why = 'not looked for (-NoGame)'
 	if (-not $NoGame) { $why = Open-Dev }
+	if (-not $why) {
+		$fault = Get-ArchiveFault | Select-Object -Last 1
+		if ($fault) { Write-Host "fastlane: $fault"; $failedToRun = $true; exit 2 }
+	}
 	if (-not $why -and $GoTo) {
 		$gone = Enter-Scene $GoTo
 		if ($gone) { Write-Host "fastlane: $gone"; $failedToRun = $true; exit 2 }
@@ -465,6 +469,15 @@ try {
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
 				$next = $lines[$lines.IndexOf($line) + 1]
 				if ($lastReply -match '^error\b' -and -not ($next -and $next.Words[0] -eq 'expect' -and $next.Words[1] -eq 'reply')) { Say 'FAIL' (Name-Of $line $text) $lastReply; $stopped = 'the game refused a command' }
+				# A coc is done once our player is there: the console says ran to it either way (proof.ps1 knows the places).
+				$going = Get-Going ($t[1..($t.Count - 1)] -join ' ')
+				if ($going -and -not $stopped) {
+					$within = if ($env:SKYRIMCOOP_LANE_ARRIVE) { [int]$env:SKYRIMCOOP_LANE_ARRIVE } else { 60 }
+					$clock = [Diagnostics.Stopwatch]::StartNew()
+					while (-not (Test-Arrived $going ($is = Dev 'where')) -and $clock.Elapsed.TotalSeconds -lt $within) { Start-Sleep -Milliseconds 500 }
+					if (Test-Arrived $going $is) { Write-Host "        there: $($going.Name)" }
+					else { Say 'FAIL' (Name-Of $line $text) "our player never came to $($going.Name) in $within s: $is"; $stopped = 'our player is not at the place' }
+				}
 			}
 			'set' {
 				$got = Dev $t[2]; $lastReply = $got

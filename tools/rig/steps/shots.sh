@@ -37,7 +37,7 @@
 #   3. It harms no one, and it hits: the mover walks up to the watcher's player with its virtual pad and looses an arrow
 #      at it; the watcher launched exactly one, it reached the watcher's player (`shots` hits onPlayer= up, or the
 #      health it took given back: `actions` damaged=/undone=; neither is a miss, a WARN), and the watcher's player
-#      keeps its health (within 1).
+#      keeps its health (within 1), none of it coming back by itself meanwhile (healratemult, as below).
 # An NPC's shots, each way (the runner's NPC shoots, the watcher's copy of it is read). First the runner's player walks
 # SHOTS_CLEAR u away from its stand-in of the watcher's player with its virtual pad (set-up: a Fireball's blast there
 # reached it; one that ends nearer than SHOTS_CLEAR_MIN is a rig fault and no NPC casts), and the watcher's player gets
@@ -315,8 +315,16 @@ sh_dual() {
 }
 
 # sh_harm <mover> <watcher>: the mover looses an arrow at the watcher's player; it is launched there once, reaches the
-# watcher's player and harms it not
+# watcher's player and harms it not. The watcher's player gets no health back by itself for it (set-up): its share of the
+# shield's large most gives an arrow's loss back before the read, and a harm would pass.
 sh_harm() {
+	local rc
+	dc "$2" "console player.modav healratemult -100" >/dev/null
+	_sh_harm "$@"; rc=$?
+	dc "$2" "console player.modav healratemult 100" >/dev/null
+	return $rc
+}
+_sh_harm() {
 	local m=$1 w=$2 label="$1's arrow at the $2's player" hp0 d0 u0 hp d u l0 a0 o0 p0 p
 	act_walk_near "$m" "$w" || { SH_RIG=1; return 1; }
 	act_equip "$m" "$w" right "$ACTIONS_BOW" "$label: the $m holds the bow" || { SH_RIG=1; return 1; }
@@ -745,7 +753,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	fake_shots() {
 		FS=$d/fs.$RANDOM; mkdir -p "$FS"; FS_MODE=$1
 		for k in arrow missile flame beam lobber cone; do echo 0 > "$FS/o_$k"; echo 0 > "$FS/t_$k"; done
-		for k in bow cast shout sent launched seen natives odual tdual left hp_lost onplayer mana; do echo 0 > "$FS/$k"; done
+		for k in bow cast shout sent launched seen natives odual tdual left hp_lost onplayer mana heal; do echo 0 > "$FS/$k"; done
 		echo none > "$FS/right"; echo none > "$FS/lefthand"
 		fs_by() { local k out=""; for k in arrow missile flame beam lobber cone; do [ "$(cat "$FS/$1_$k")" -gt 0 ] && out+="${out:+,}$k:$(cat "$FS/$1_$k")"; done; echo "${out:-none}"; }
 		fs_inc() { echo $(( $(cat "$FS/$1") + ${2:-1} )) > "$FS/$1"; }
@@ -775,7 +783,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host shots")
 				echo "shots active=1 hooked=7/7 | ours seen=0 sent=0 byKind=none npc=0 dual=0 | theirs in=1 launched=$(cat "$FS/launched") byKind=$(fs_by t) dual=$(cat "$FS/tdual") launchFailed=0 | hits hit=$(cat "$FS/onplayer") onPlayer=$(cat "$FS/onplayer") again=0 againOnPlayer=0 | natives ended=$(cat "$FS/natives") survived=0 | flying oursSeen=$(cat "$FS/seen") live=0 | aim left=0.0 | hook firsts=0" ;;
 			"vm actions") echo "actions hooked=1 byKind=bow:$(cat "$FS/bow"),cast:$(cat "$FS/cast"),shout:$(cat "$FS/shout") magickaSpent=$(cat "$FS/mana").0 | player 1 standin=FF000801" ;;
-			"host actions") echo "actions hooked=1 byKind=none hp=$((120 - $(cat "$FS/hp_lost"))).0/120.0 | player 2 standin=FF0008AE magicRefused=0 casts=0 blows=0 damaged=0 undone=0.0" ;;
+			"host console player.modav healratemult "*) fs_inc heal "${2##* }"; echo ran ;;
+			"host actions") [ "$(cat "$FS/heal")" -ge 0 ] && echo 0 > "$FS/hp_lost"   # its healing on: the loss is back before the read
+				echo "actions hooked=1 byKind=none hp=$((120 - $(cat "$FS/hp_lost"))).0/120.0 | player 2 standin=FF0008AE magicRefused=0 casts=0 blows=0 damaged=0 undone=0.0" ;;
 			"vm shots find crossbow") [ "$FS_MODE" = nocrossbow ] && echo "none: no crossbow or bolt in the load order" || echo 'weapon=0200F19F ammo=0200CAB9 name="Crossbow"' ;;
 			"vm shots find missile") echo 'spell=00000A01 projectile=00000B01 kind=missile casting=ff shout=0 name="Bolt"' ;;
 			"vm shots find flame") echo 'spell=00000A02 projectile=00000B02 kind=flame casting=held shout=0 name="Flames"' ;;
@@ -793,7 +803,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				echo ok ;;
 			"vm pad button rb 300") [ "$FS_MODE" = deaf ] || fs_shot cone shout; echo ok ;;
 			*) echo ran ;; esac; }
-		( A_OUT=$d/fs$RANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; shots_way vm host >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
+		( A_OUT=$d/fs$RANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; shots_way vm host >/dev/null; cat "$FS/heal" > "$d/fs.heal"; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}' )
 	}
 	# ok: hooked (1); the arrow, the bolt, the four spells and the shout: said and launched (2 each, 14); one each for
 	# the arrow, the bolt, the missile and the rune (4); the dual cast said, launched as one, once (3); natives ended
@@ -811,6 +821,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "way: two presses that make no dual cast are a WARN" "$(fake_shots nodual)" "PASS:24 WARN:1 "
 	t "way: a dual cast launched as a single fails" "$(fake_shots lostdual)" "FAIL:1 PASS:25 "
 	t "way: a stand-in's arrow that hurts the watcher's player fails" "$(fake_shots harm)" "FAIL:1 PASS:26 "
+	t "way: the healing stopped for the arrow is given back" "$(cat "$d/fs.heal")" "0"
 	t "way: a stand-in's arrow that hits nothing is a WARN, not a PASS" "$(fake_shots miss)" "PASS:25 WARN:1 "
 	# nomana: the arrow and the bolt (3 each), then the missile's cast spent nothing: the rig's, and ends the way
 	t "way: a cast that spent no magicka is the rig's, never the mod's, and ends the way" "$(fake_shots nomana)" "PASS:7 RIG:1 "

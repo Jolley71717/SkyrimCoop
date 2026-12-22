@@ -105,6 +105,19 @@ rig_broken() {  # rig_broken <signal: game|input|ssh> <check name> <reason>
 }
 # A rig fault is a check the rig could not make this time with the rest of the rig fine (a scripted walk that stuck on
 # a fence before it got anywhere): RIG, not FAIL, and no verdict either way. smoke.sh runs a step that met one once more.
+# rig_stop <what> <why>: the run ends here as the rig's fault, nothing of the mod's: verdict RIG, unless a check had failed
+rig_stop() {
+	A_RIG_STOPPED=1
+	record RIGFAULT "run stopped: $1" "$2. The checks after this point were not made"; echo "STOP (rig): $1: $2"
+	declare -F a_on_stop >/dev/null && a_on_stop
+	a_summary
+}
+# a_attempt_aside <why>: the failures since a_attempt_mark set aside (listed in the summary), a rig fault having made them
+a_attempt_aside() {
+	local t; t=$(mktemp)
+	awk -F'\t' -v OFS='\t' -v s="${A_ATTEMPT_LINE:-0}" -v why="$1" 'NR > s && $1 == "FAIL" { $4 = "[was FAIL] (" why ") " $4; $1 = "VOID" } { print }' "$A_RESULTS" > "$t" && cat "$t" > "$A_RESULTS"
+	rm -f "$t"
+}
 rig_fault() {  # rig_fault <signal: walk|input|state> <check name> <reason>
 	record RIG "$2" "rig fault ($1): $3"
 }
@@ -185,7 +198,11 @@ warn_gt() {  # warn_gt <label> <got> <soft limit> [unit]
 }
 
 # --- reading the games -----------------------------------------------------------------------------------------
-dc() { case "$1" in host) host "${@:2}" ;; vm) vm "${@:2}" ;; *) return 2 ;; esac; }
+dc() {
+	# a load brings the save's own switches back: in_world sets them again (steps/ready.sh, encounters_off)
+	[[ ${2:-} != "console load "* ]] || [ ! -d "${A_OUT:-}" ] || : > "$A_OUT/encounters-again-$1"
+	case "$1" in host) host "${@:2}" ;; vm) vm "${@:2}" ;; *) return 2 ;; esac
+}
 xyz() { sed -n "s/.*$1(\([-0-9.]*\),\([-0-9.]*\),\([-0-9.]*\)).*/\1 \2 \3/p" <<<"$2" | head -1; }
 dist2() {  # dist2 "x y z" "x y z": the distance on the ground, whole units; empty when either is missing
 	[ -n "$1" ] && [ -n "$2" ] || return 0
@@ -211,7 +228,7 @@ _mark_from() {  # _mark_from <who> <dir>: the mark of that log as the folder hol
 	MARK_SIZE[$1]=$(stat -c %s "$2/0.log" 2>/dev/null || echo 0)
 	MARK_FIRST[$1]=$(head -1 "$2/0.log" 2>/dev/null)
 }
-log_mark() { _log_fetch "$1" "$A_OUT/logmark-$1"; _mark_from "$1" "$A_OUT/logmark-$1"; }
+log_mark() { rm -f "$A_OUT/logkept-$1.txt"; _log_fetch "$1" "$A_OUT/logmark-$1"; _mark_from "$1" "$A_OUT/logmark-$1"; }
 _log_delta() {  # _log_delta <who> <dir with 0.log..3.log>: the lines since the mark, to stdout
 	local d=$2 i hit=-1
 	for i in 0 1 2 3; do [ -s "$d/$i.log" ] && [ "$(head -1 "$d/$i.log")" = "${MARK_FIRST[$1]-}" ] && { hit=$i; break; }; done
@@ -220,9 +237,13 @@ _log_delta() {  # _log_delta <who> <dir with 0.log..3.log>: the lines since the 
 	for ((i = hit - 1; i >= 0; i--)); do cat "$d/$i.log"; done
 }
 log_delta_file() {  # log_delta_file <who>: fetches the log now; the delta goes to $A_OUT/logdelta-<who>.txt (its name printed)
-	_log_fetch "$1" "$A_OUT/lognow-$1"; _log_delta "$1" "$A_OUT/lognow-$1" > "$A_OUT/logdelta-$1.txt"
+	_log_fetch "$1" "$A_OUT/lognow-$1"; { cat "$A_OUT/logkept-$1.txt" 2>/dev/null; _log_delta "$1" "$A_OUT/lognow-$1"; } > "$A_OUT/logdelta-$1.txt"
 	echo "$A_OUT/logdelta-$1.txt"
 }
+# log_keep <who> before a game is started afresh, log_fresh <who> after: what it wrote since the mark stays in what the checks
+# read, whatever number of starts rotate the files away; the new game's log counts from its first line
+log_keep() { cp "$(log_delta_file "$1")" "$A_OUT/logkept-$1.new" && mv "$A_OUT/logkept-$1.new" "$A_OUT/logkept-$1.txt"; }
+log_fresh() { _log_fetch "$1" "$A_OUT/logmark-$1"; _mark_from "$1" "$A_OUT/logmark-$1"; MARK_SIZE[$1]=0; }
 log_since_mark() { grep -aE -- "$2" "$(log_delta_file "$1")"; }
 # log_count <who> <regex>: how many lines since the mark match; empty, not 0, when the log has no line at all since it (it
 # was not read), so no check takes an unread log for "never happened"
@@ -293,6 +314,8 @@ a_summary() {  # prints the one-screen summary, writes $A_OUT/summary.txt, exits
 		elif [ "$nu" -gt 0 ]; then echo "VERDICT: RIG ($A_NAME: no check failed; $nu check(s) the rig never made, listed under rig faults: run them again$vnote)"
 		elif [ "$empty" = 1 ]; then echo "VERDICT: FAIL ($A_NAME: no check was made)"
 		else echo "VERDICT: PASS ($A_NAME$([ "$nh" -gt 0 ] && echo "; $nh rig state(s) healed, every check made")$vnote)"; fi
+		declare -F reach_summary >/dev/null && reach_summary
+		declare -F life_summary >/dev/null && life_summary
 		echo "details: $A_OUT"
 	} | tee "$A_OUT/summary.txt"
 	nf=$((nf + nu + nx + empty)); [ "$nf" -gt 125 ] && nf=125

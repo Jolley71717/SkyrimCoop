@@ -308,7 +308,8 @@ ns_casts() {
 	if is_num "$conf0" && is_num "$aggr0"; then
 		dc "$m" "console $NS_MLOCAL.setav confidence $NPC_FIGHT_CONFIDENCE" >/dev/null; dc "$m" "console $NS_MLOCAL.setav aggression $NPC_FIGHT_AGGRESSION" >/dev/null; setav=1
 	fi
-	if [ "$(dc "$m" "console player.modav health $NPCSPELLS_HEALTH")" != ran ] || [ "$(dc "$m" "console $NS_MLOCAL.startcombat player")" != ran ]; then
+	shield_on "$m" "$NPCSPELLS_HEALTH" >/dev/null
+	if [ "$SHIELD_SAID" != ran ] || [ "$(dc "$m" "console $NS_MLOCAL.startcombat player")" != ran ]; then
 		rig_fault input "$label: the fight's set-up" "the $m's console refused modav or startcombat"
 	else
 		say "$label: set-up (console): the $m's player +$NPCSPELLS_HEALTH health; $NS_MLOCAL ($NS_KEY) set on it with startcombat$([ "$setav" = 1 ] && echo ", confidence $conf0 -> $NPC_FIGHT_CONFIDENCE, aggression $aggr0 -> $NPC_FIGHT_AGGRESSION")"
@@ -338,8 +339,7 @@ ns_casts() {
 	# during talk, 30 s after this fight)
 	sleep 2; foes_off "$m"; foes_off "$w"
 	if [ "$setav" = 1 ]; then dc "$m" "console $NS_MLOCAL.setav confidence $conf0" >/dev/null; dc "$m" "console $NS_MLOCAL.setav aggression $aggr0" >/dev/null; fi
-	dc "$m" "console player.restoreav health $((NPCSPELLS_HEALTH * 2))" >/dev/null
-	dc "$m" "console player.modav health -$NPCSPELLS_HEALTH" >/dev/null
+	shield_off "$m" "$NPCSPELLS_HEALTH"
 	still "$m"
 }
 
