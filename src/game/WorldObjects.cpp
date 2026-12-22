@@ -3,6 +3,7 @@
 #include "MainThread.h"
 
 #include "DevLine.h"
+#include "game/ContainerEvent.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/LootSync.h"
@@ -1321,7 +1322,7 @@ namespace WorldObjects
 			if (takingBack || a_event.oldContainer == UseRules::OUR_PLAYER || !loans.Lends(a_event.oldContainer, a_event.baseObj)) {
 				return;
 			}
-			const bool placed = a_event.newContainer == 0 && static_cast<bool>(a_event.reference.get());
+			const bool placed = a_event.newContainer == 0 && ContainerEvent::NamedReference(a_event) != 0;
 			std::lock_guard guard{ movesLock };
 			if (lentMoves.size() < MAX_LENT_MOVES) {
 				lentMoves.push_back({ a_event.oldContainer, a_event.baseObj, static_cast<std::uint32_t>(a_event.itemCount), a_event.newContainer, placed });

@@ -55,6 +55,7 @@
 //   despawn                its spawns are gone from its world (ClaimWhy::kGone)
 //   drop BASE COUNT [HEALTH ENCH CHARGE NAME]   drops that item where it stands, for the others to take: tempered to HEALTH
 //                          (1.6), with that enchantment (hex) and charge, called NAME (one word)
+//   pickup REF BASE        took that loose thing out of its world (kPickups)
 //   takedrops on|off       takes each item another player drops
 //   helpall on|off         helps up each player that says it is down
 //   door HEX open|close    opened or closed that door (kRefState)
@@ -150,6 +151,7 @@ namespace BotScript
 		kSpawn,
 		kDespawn,
 		kDrop,
+		kPickUp,
 		kTakeDrops,
 		kHelpAll,
 		kDoor,
@@ -540,6 +542,11 @@ namespace BotScript
 			a.verb = Verb::kSpawn;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad("spawn BASE");
+			}
+		} else if (verb == "pickup") {
+			a.verb = Verb::kPickUp;
+			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
+				return bad("pickup REF BASE");
 			}
 		} else if (verb == "drop") {
 			a.verb = Verb::kDrop;
