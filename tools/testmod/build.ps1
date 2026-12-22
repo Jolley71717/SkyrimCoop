@@ -1,4 +1,5 @@
-# Builds the test plugin (README.md) into build\testmod, laid out as the game's Data folder: SCTest.esp and Scripts\*.pex.
+# Builds the test plugin (README.md) into build\testmod, laid out as the game's Data folder: SCTest.esp, Scripts\*.pex
+# and CoopRules\SCTest.esp.txt.
 # Needs no Creation Kit, no compiler of the game's scripts and no game; changes nothing in one. Reads what it wrote back with
 # the quest scan's reader (tools\questscan.cs), so a script the game could not read does not come out of here.
 #   tools\testmod\build.ps1 [-Out <folder>] [-Show]       -Show: each script's code, as read back
@@ -11,6 +12,8 @@ $Out = (Resolve-Path $Out).Path
 Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'make.cs')))
 Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $root 'tools\questscan.cs'))) -ReferencedAssemblies System.Core
 [TestMod]::Write($Out)
+[void](New-Item -ItemType Directory -Force (Join-Path $Out 'CoopRules'))
+Copy-Item (Join-Path $PSScriptRoot 'SCTest.esp.txt') (Join-Path $Out 'CoopRules') -Force
 
 $quests = New-Object 'Collections.Generic.Dictionary[uint32,SkyrimFiles+Quest]'
 [SkyrimFiles]::Quests((Join-Path $Out 'SCTest.esp'), 1, $quests)

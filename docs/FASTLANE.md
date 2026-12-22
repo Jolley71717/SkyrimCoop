@@ -173,6 +173,8 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `talkwait` | Riverwood's inn, by day; load the save again after | a friend's quest step waits until our talk is over, and is made then |
 | `modquests` | anywhere (it jumps to Riverwood's inn), with the test plugin in the game (`tools/testmod`); load the save again after | a mod's quests are shared by what they do; a far friend's stages in one move nobody, take no controls and no gold, and their scripts run to the end; our own do all of it |
 | `creations` | anywhere (it jumps to Riverwood's inn), with the two Creations its header names; load the save again after | a real Creation's story with no journal tab is shared, and one that jails its player jails nobody else |
+| `modhost` | as `modquests`, with the test plugin's rules file; load the save again after | our game the session's host: a stage the file says moves everyone warns our player and takes them along, an errand it keeps is each player's own, a job a friend started runs here with their picks |
+| `modfriend` | as `modquests` | a bot the host: a quest whose version differs is ours alone, and a job and a story our player starts are asked of the host's game, then the session's |
 | `keeps` | anywhere (it jumps to Riverwood's inn), in a save where the quests it names have not begun; load it again after | stages a friend sets near us that would take gold, thirty nirnroots, dragon souls and our race: all kept; our own stage takes its gold; a container a script puts everything in is ours alone |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
@@ -186,6 +188,10 @@ session before the game; and it takes a friend's weather magic as the owner's ga
 SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
 `--quest-stage HEX:STAGE:SECONDS`: that quest's stage was set in the bot's game (`queststage` in a script).
+`queststart HEX [ALIAS=HEX ...]`: that quest was started in the bot's game, with those references in its aliases; `questlooks
+HEX HEX`: what a mod's quest looks like in the bot's game. `--take-starts HEX`: the bot, as the host, starts what a friend's
+game started and says it as its run (HEX: the quest that is a job, 0 for none). Who the host is, a lane's server is told:
+`server --host first` is the first game that joins, `server --host HEX` the player with that `--identity`.
 
 The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
 claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1`

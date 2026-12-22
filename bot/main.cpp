@@ -25,6 +25,8 @@
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
 //                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
 //                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]  [--quest-stage HEX:STAGE:SECONDS]
+//                 [--take-starts HEX]  (as the host: it starts what a friend's game started, and says it as its run; HEX: the
+//                 quest that is a job, begun afresh each time, 0 for none)
 //                 [--do SECONDS:VERB[:WORD...][;SECONDS:VERB...]]  (any lines of a script: a stagger, a knock, a down...)
 //
 //                 [--live 1]        (takes script lines from its standard input as they come, "<verb> [args...]"; its end is
@@ -145,6 +147,8 @@ namespace
 		case V::kFailQuest:
 		case V::kEndQuest:
 		case V::kQuestStage:
+		case V::kQuestStart:
+		case V::kQuestLooks:
 		case V::kAct:
 		case V::kReact:
 		case V::kKnock:
@@ -168,6 +172,8 @@ int main(int argc, char* argv[])
 	std::uint32_t worldspace = 0x3C;  // Tamriel
 	std::uint32_t contentHash = 0;
 	std::uint64_t identity = 0;
+	std::optional<std::uint32_t> takeStarts;  // the job
+	std::uint32_t runNumber = 0;
 	float         cx = 0, cy = 0, cz = 0, radius = 300, walkSpeed = 150;
 	int           seconds = 0;  // 0 = run until killed
 
@@ -202,6 +208,8 @@ int main(int argc, char* argv[])
 			ok = ParseNumber(value, contentHash, 16);
 		} else if (key == "--identity") {
 			ok = ParseNumber(value, identity, 16);
+		} else if (key == "--take-starts") {
+			ok = ParseNumber(value, takeStarts.emplace(), 16);
 		} else if (key == "--x") {
 			ok = ParseNumber(value, cx);
 		} else if (key == "--y") {
@@ -671,6 +679,19 @@ int main(int argc, char* argv[])
 				Net::Send(peer, packet, true);
 			}
 			break;
+		case V::kQuestLooks:
+			Net::Send(peer, Protocol::Encode(Protocol::QuestPlan{ { { a_action.ref, a_action.print } } }), true);
+			break;
+		case V::kQuestStart:
+			{
+				Protocol::QuestRun run;
+				run.questId = a_action.ref;
+				run.run = ++runNumber;
+				run.flags = Protocol::QuestRun::kFilled;
+				run.fills = a_action.fills;
+				Net::Send(peer, Protocol::Encode(run, Protocol::MessageType::kFriendRun), true);
+			}
+			break;
 		case V::kAct:
 		case V::kReact:
 			{
@@ -884,6 +905,49 @@ int main(int argc, char* argv[])
 									std::cout << std::format("helped by player {} item {:08X} index {} magnitude {:.1f} power {:.2f}", msg->sender, hit.item, hit.index, hit.magnitude, hit.power) << std::endl;
 								} else {
 									std::cout << std::format("hit by player {} npc {:08X} item {:08X} magnitude {:.1f}", msg->sender, hit.attacker.id, hit.item, hit.magnitude) << std::endl;
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kQuestRules:
+						if (const auto msg = Protocol::DecodeQuestRules(data)) {
+							std::cout << std::format("heard {} rule(s) of the host's files", msg->rules.size()) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kQuestPlan:
+						if (const auto msg = Protocol::DecodeQuestPlan(data)) {
+							for (const auto& one : msg->entries) {
+								std::cout << std::format("heard quest {:08X} looks like {:016X}", one.questId, one.print) << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kFriendRunAnswer:
+						if (const auto msg = Protocol::DecodeFriendRunAnswer(data)) {
+							std::cout << std::format("heard answer {} on {:08X}", msg->answer, msg->questId) << std::endl;
+						}
+						break;
+					case Protocol::MessageType::kRemoteQuestRun:
+					case Protocol::MessageType::kFriendRun:
+						if (auto msg = Protocol::DecodeQuestRun(data)) {
+							const bool  asked = Protocol::PeekType(data) == Protocol::MessageType::kFriendRun;
+							std::string fills;
+							for (const auto& f : msg->fills) {
+								fills += std::format(" {}={:08X}", f.aliasId, f.refId);
+							}
+							std::cout << std::format("heard {} of {:08X} flags {}{}", asked ? "start" : "run", msg->questId, msg->flags, fills) << std::endl;
+							if (asked && takeStarts && (msg->flags & Protocol::QuestRun::kFilled) != 0) {
+								Net::Send(peer, Protocol::Encode(Protocol::FriendRunAnswer{ msg->playerId, msg->questId, msg->run, Protocol::FriendRunAnswer::kTaken }), true);
+								msg->run = ++runNumber;
+								msg->flags = static_cast<std::uint8_t>(Protocol::QuestRun::kFilled | (msg->questId == *takeStarts ? Protocol::QuestRun::kFresh : 0));
+								Net::Send(peer, Protocol::Encode(*msg, Protocol::MessageType::kQuestRun), true);
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteQuests:
+						if (const auto msg = Protocol::DecodeQuestBatch(data)) {
+							for (const auto& e : msg->entries) {
+								if (e.kind == Protocol::QuestEntry::kStage) {
+									std::cout << std::format("heard quest {:08X} stage {}", e.questId, e.index) << std::endl;
 								}
 							}
 						}

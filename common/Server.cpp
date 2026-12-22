@@ -809,6 +809,9 @@ void Server::Run()
 		a_peer.anyState = false;
 		a_peer.joinedAt = Clock::now();
 		a_peer.clockOwed = false;
+		if (options.hostFirst && options.hostIdentity == 0 && hello->identity != 0 && transports[a_key.first]->IsLocal(a_key.second)) {
+			options.hostIdentity = hello->identity;
+		}
 		if (options.hostIdentity != 0 && hello->identity == options.hostIdentity && transports[a_key.first]->IsLocal(a_key.second)) {
 			hostId = a_peer.playerId;
 		}

@@ -268,4 +268,5 @@ Since protocol 49; the reader, the rules and the server's part are unit tested, 
 - **The game's own quests** (`Skyrim.esm`, `Update.esm` and the three add-ons): a file can only keep more to the
   doer there, with `dont-share`, `own-choice`, `near-moves` or `only-doer`. The other words are logged and left out.
 - This mod's own files go in `Data\SKSE\Plugins\SkyrimCoop\rules`. It ships none so far.
+- A dedicated server's session has no host, so no file counts in it.
 - What the files say is read when a session starts, by the host's game, and is in the log on lines that begin with `Rules:`.

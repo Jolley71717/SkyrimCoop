@@ -5,12 +5,14 @@ one's mod. It is built from this folder and is not part of a release: nothing he
 `Skyrim.esm` by id (a marker in Whiterun's inn, gold, the player) and holds none of the game's.
 
 ```
-tools\testmod\build.ps1      # into build\testmod: SCTest.esp and Scripts\*.pex
+tools\testmod\build.ps1      # into build\testmod: SCTest.esp, Scripts\*.pex and CoopRules\SCTest.esp.txt
 ```
 
 No Creation Kit is needed: `make.cs` writes the plugin and its compiled scripts itself, and `build.ps1` reads both back with
 the quest scan's reader. To use it, copy what it built into the game's `Data`, add the line `*SCTest.esp` to `Plugins.txt`, and
-take both out again afterwards. Never save with it. `tools\fastlane\modquests.lane` plays it.
+take both out again afterwards. Never save with it. `tools\fastlane\modquests.lane` plays it,
+`modhost.lane` with its rules file (`SCTest.esp.txt`, docs/COOP-RULES.md), and `modfriend.lane`. The rules file counts only when
+the game is the session's host, so `modquests.lane` plays the same with it.
 
 `SCTestStory` has no journal tab and runs once, as the stories other mods add mostly do:
 

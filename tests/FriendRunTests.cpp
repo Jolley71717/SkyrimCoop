@@ -198,6 +198,32 @@ TEST("friend's quest: the messages come back as they went, their form IDs in the
 	CHECK(Protocol::DecodeFriendRunAnswer(back.packet)->questId == 0x02000803);
 }
 
+TEST("a server told the first game from this machine is the host names it, and it again when it comes back")
+{
+	Server::Options options;
+	options.hostFirst = true;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	f.fake->SetLocal(2);
+	f.fake->SetLocal(3);
+	REQUIRE(f.Join(1, Fixture::MakeHello("ada", 77)));
+	REQUIRE(f.Join(2, Fixture::MakeHello("ben", 78)));
+	(void)f.fake->Take(1);
+	f.fake->Deliver(2, Protocol::Encode(Asked(0, JOB, 7), MT::kFriendRun));
+	CHECK(f.fake->WaitFor(1, Type(MT::kFriendRun)));
+	f.fake->Deliver(1, Protocol::Encode(Asked(0, JOB, 8), MT::kFriendRun));  // the host asks nobody
+	REQUIRE(f.fake->Settle());
+	for (const auto& packet : f.fake->Take(2)) {
+		CHECK(Protocol::PeekType(packet) != MT::kFriendRun);
+	}
+	f.fake->Drop(1);
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(3, Fixture::MakeHello("ada", 77)));
+	(void)f.fake->Take(3);
+	f.fake->Deliver(2, Protocol::Encode(Asked(0, JOB, 9), MT::kFriendRun));
+	CHECK(f.fake->WaitFor(3, Type(MT::kFriendRun)));
+}
+
 TEST("friend's quest: over the server the ask goes to the host alone, under the friend's number, and the answer to that friend alone")
 {
 	Server::Options options;
