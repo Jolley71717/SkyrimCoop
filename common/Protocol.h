@@ -187,7 +187,9 @@ namespace Protocol
 	// 46: a hit on a copy carries the health it took there in points (NpcHit::points): its runner takes that off its own
 	//    health and the NPC dies only when that health is gone (CopyHealth::PointsOf, DiesOf), never because the hitter's copy,
 	//    which may have less (a leveled NPC at the hitter's level, a potion, the console's modav), was brought to nothing.
-	inline constexpr std::uint16_t VERSION = 46;
+	// 47: a claw door's puzzle goes over the trap messages (TrapKind::kPuzzleRing, kPuzzleDoor): each ring's position and the
+	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
+	inline constexpr std::uint16_t VERSION = 47;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -2059,8 +2061,12 @@ namespace Protocol
 		kBreakaway = 4,  // a breakaway floor or bridge (TrapBreakAwayBase): breaks once
 		kBearTrap = 5,   // a bear trap (TrapBear): snapped shut, or set open again
 		kSoulGem = 6,    // a magic trap's soul gem (trapSoulGemController): taken off, the trap disarmed
+		// A claw door's puzzle (src/game/PuzzleRules.h): no trap, but the same kind of word, a placed reference's script state.
+		kPuzzleRing = 7,  // one of its rings: the phase is the position it was turned to, 1 to 3
+		kPuzzleDoor = 8,  // its keyhole: opened (kFired), once for good
 	};
-	inline constexpr std::uint8_t TRAP_KIND_MAX = 6;
+	inline constexpr std::uint8_t TRAP_KIND_MAX = 8;
+	[[nodiscard]] constexpr bool TrapIsPuzzle(TrapKind a_kind) { return a_kind == TrapKind::kPuzzleRing || a_kind == TrapKind::kPuzzleDoor; }
 	[[nodiscard]] constexpr bool TrapToggles(TrapKind a_kind) { return a_kind == TrapKind::kBearTrap; }
 
 	// A world trap of the load order that one game spent (docs/DESIGN.md, "Traps"): it went off (kFired), a player disarmed
@@ -2098,16 +2104,26 @@ namespace Protocol
 		if (kind == 0 || kind > TRAP_KIND_MAX || a_phase == 0 || a_phase > Trap::PHASE_MAX) {
 			return false;
 		}
+		if (a_kind == TrapKind::kPuzzleRing) {
+			return true;  // a position, 1 to 3
+		}
+		if (a_kind == TrapKind::kPuzzleDoor) {
+			return a_phase == Trap::kFired;
+		}
 		return a_phase != Trap::kArmed || TrapToggles(a_kind);
 	}
 
 	// Whether a word replaces the one the session holds (none: a_old empty). A one-shot trap keeps its first word: spent is
 	// spent, whoever says it again (a friend's stand-in set it off there too). A toggle keeps its last word of the other
-	// side (a bear trap snapped, set again, snapped); a word of the same side again is no news.
+	// side (a bear trap snapped, set again, snapped); a word of the same side again is no news. A puzzle's ring keeps the
+	// last position it was turned to.
 	[[nodiscard]] constexpr bool TrapSupersedes(TrapKind a_kind, std::uint8_t a_new, std::optional<std::uint8_t> a_old)
 	{
 		if (!a_old) {
 			return true;
+		}
+		if (a_kind == TrapKind::kPuzzleRing) {
+			return a_new != *a_old;
 		}
 		if (!TrapToggles(a_kind)) {
 			return false;
