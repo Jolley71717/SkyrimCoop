@@ -120,3 +120,4 @@ travel.refused_place = 无法从这里快速旅行。
 talk.line = {speaker}：{line}
 talk.busy = {name}正在与{player}交谈。
 talk.another = 另一名玩家
+looks.missing = {player}穿戴或手持的物品来自你没有的模组（{mods}）。你看到的是替代物品。

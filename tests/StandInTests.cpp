@@ -459,10 +459,35 @@ TEST("stand-in rules: the outbox never holds more than MAX_WAITING, whatever the
 
 // ---- what a stand-in holds ----
 
+TEST("stand-in rules: for clothes this game lacks something of the base game, so nobody is shown bare who isn't")
+{
+	using W = Protocol::Worn;
+	using Ids = std::vector<std::uint32_t>;
+	const auto of = [](std::vector<W> a_worn) { return StandInRules::InsteadOf(a_worn); };
+	const auto slot = StandInRules::SlotBit;
+
+	CHECK(of({}) == Ids{});  // nothing worn is their own choice
+	CHECK(of({ { 0x05000900, slot(32), W::kHeavy } }) == Ids{});
+	CHECK(of({ { 0, slot(32), W::kHeavy } }) == Ids{ 0x00012E49 });
+	CHECK(of({ { 0, slot(32) | slot(34) | slot(38), W::kLight } }) == Ids{ 0x0003619E });
+	CHECK((of({ { 0, slot(32), W::kClothing }, { 0, slot(33), W::kLight }, { 0, slot(37), W::kHeavy } }) == Ids{ 0x0001BE1A, 0x00013921, 0x00012E4B }));
+	CHECK((of({ { 0, slot(32) | slot(33) | slot(37), W::kClothing } }) == Ids{ 0x0001BE1A, 0x000261C1, 0x0001BE1B }));
+
+	// An outfit in pieces with nothing on the body's own slot: one of them missing is enough.
+	CHECK(of({ { 0x05000900, slot(56), W::kClothing }, { 0, slot(52), W::kClothing } }) == Ids{ 0x0001BE1A });
+	// The body's own slot is covered here, or what is missing covers no body: nothing put on over it.
+	CHECK(of({ { 0x05000900, slot(32), W::kClothing }, { 0, slot(52), W::kClothing } }) == Ids{});
+	CHECK(of({ { 0, slot(45), W::kClothing }, { 0, slot(31) | slot(42), W::kHeavy }, { 0, slot(39), W::kHeavy }, { 0, slot(55), W::kLight } }) == Ids{});
+	CHECK(of({ { 0, slot(33), W::kLight } }) == Ids{ 0x00013921 });  // gloves alone ask for gloves alone
+	// The very piece decides the kind, not one beside it.
+	CHECK(of({ { 0, slot(57), W::kHeavy }, { 0, slot(32), W::kClothing } }) == Ids{ 0x0001BE1A });
+}
+
 TEST("stand-in rules: a stand-in's gear is its friend's worn items once each, hands, quiver, and the unnamed hands kept")
 {
 	auto looks = Armed();
 	looks.worn.push_back(looks.worn.front());  // a list that names one twice
+	looks.worn.push_back({ 0, 4 });            // and a piece this game lacks
 	looks.unnamed = Protocol::kRightUnnamed | Protocol::kVoiceUnnamed;
 	const auto gear = StandInRules::GearFor(looks);
 	REQUIRE(gear.worn.size() == 2);

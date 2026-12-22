@@ -120,3 +120,4 @@ travel.refused_place = No puedes viajar rápido desde aquí.
 talk.line = {speaker}: «{line}»
 talk.busy = {name} está hablando con {player}.
 talk.another = otro jugador
+looks.missing = {player} lleva cosas de mods que no tienes ({mods}). Verás otras en su lugar.

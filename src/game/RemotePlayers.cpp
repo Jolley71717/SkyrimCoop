@@ -164,6 +164,7 @@ namespace RemotePlayers
 			RE::TESNPC*       base = nullptr;
 			bool              dressed = false;
 			std::size_t       wornShown = 0;  // of looks->worn, the items the stand-in was dressed in
+			std::size_t       wornInstead = 0;  // and those of the base game it wears for some this game lacks
 			Clock::time_point placeAfter{};
 			Clock::time_point placedAt{};
 			std::uint32_t     placed = 0;
@@ -240,7 +241,7 @@ namespace RemotePlayers
 			std::uint32_t           baseShouts = 0;       // the shouts its base kept when it was placed (Gear::BaseShouts: never changed)
 			std::uint64_t           redressed = 0;
 			std::uint64_t           ammoGiven = 0;
-			std::vector<std::uint32_t> wornLogged;  // the worn list last said in the log
+			std::vector<Protocol::Worn> wornLogged;  // the worn list last said in the log
 			Clock::time_point       nextCheck{};
 			Clock::time_point       redressAfter{};
 			// Its stand-ins that fell here (died, bled out, were knocked out: StandInRules::Falls), each taken away and a
@@ -2667,13 +2668,14 @@ namespace RemotePlayers
 
 		// ---- what a stand-in wears and holds ----
 		// Another player's game named it: kept only where a player could have it (StandInRules::KeptInHand, KeptInQuiver,
-		// KeptAsVoice; worn: armor a player can wear, no creature skins, no non-playable pieces). Never a runtime form
+		// KeptAsVoice; worn: playable armor, or a piece no player picks but a mod puts on them, if it is made for the
+		// friend's race: no creature's skin is). Never a runtime form
 		// (FF): that ID is another game's, and here names something else or nothing (FormTranslate drops them; this holds
 		// for any that get through). What is not is left out (worn) or read as nothing held, and counted.
-		bool WearableArmor(const RE::TESForm* a_form)
+		const RE::TESObjectARMO* WearableArmor(RE::TESForm* a_form, RE::TESRace* a_race)
 		{
 			const auto armor = a_form ? a_form->As<RE::TESObjectARMO>() : nullptr;
-			return armor && armor->GetPlayable();
+			return armor && (armor->GetPlayable() || (a_race && armor->GetArmorAddon(a_race))) ? armor : nullptr;
 		}
 
 		// What a form is, as StandInRules' rules for hands, the quiver and the voice take it.
@@ -2713,13 +2715,30 @@ namespace RemotePlayers
 			return out;
 		}
 
-		Protocol::PlayerLooks Allowed(const Protocol::PlayerLooks& a_looks, std::size_t& a_refused)
+		// a_instead: the pieces of the base game put in for ones this game lacks (StandInRules::InsteadOf).
+		Protocol::PlayerLooks Allowed(const Protocol::PlayerLooks& a_looks, std::size_t& a_refused, std::size_t& a_instead)
 		{
 			const auto lookup = [](std::uint32_t a_id) { return a_id != 0 && !FormIds::IsRuntime(a_id) ? RE::TESForm::LookupByID(a_id) : nullptr; };
 			auto       out = a_looks;
-			const auto before = out.worn.size();
-			std::erase_if(out.worn, [&](std::uint32_t a_id) { return !WearableArmor(lookup(a_id)); });
-			a_refused += before - out.worn.size();
+			const auto race = lookup(out.race);
+			a_refused += std::erase_if(out.worn, [&](Protocol::Worn& a_piece) {
+				if (a_piece.id == 0) {
+					return false;
+				}
+				const auto armor = WearableArmor(lookup(a_piece.id), race ? race->As<RE::TESRace>() : nullptr);
+				if (armor) {
+					a_piece.slots = armor->GetSlotMask().underlying();  // as this game's own record says
+				}
+				return !armor;
+			});
+			const auto instead = StandInRules::InsteadOf(out.worn);
+			std::erase_if(out.worn, [](const Protocol::Worn& a_piece) { return a_piece.id == 0; });
+			for (const auto id : instead) {
+				if (WearableArmor(lookup(id), nullptr)) {
+					out.worn.emplace_back(id);
+					++a_instead;
+				}
+			}
 			const auto keep = [&](std::uint32_t& a_id, bool a_ok) {
 				if (a_id != 0 && !FormIds::IsRuntime(a_id) && !a_ok) {
 					a_id = 0;
@@ -2758,7 +2777,9 @@ namespace RemotePlayers
 				return;
 			}
 			std::size_t refused = 0;
-			const auto  looks = Allowed(*a_remote.looks, refused);
+			std::size_t instead = 0;
+			const auto  looks = Allowed(*a_remote.looks, refused, instead);
+			a_remote.wornInstead = instead;
 			a_remote.refusedForms = refused;
 			a_remote.gear = StandInRules::GearFor(looks);
 			const auto dressed = Gear::Dress(a_remote.gear, true, a_actor);
@@ -2776,8 +2797,8 @@ namespace RemotePlayers
 			// Said when what it wears changed (a hand's change, many a fight, is counted only: dev `actions`).
 			if (a_remote.wornLogged != a_remote.looks->worn || refused + dressed.skipped > 0) {
 				a_remote.wornLogged = a_remote.looks->worn;
-				logs::info("Players: player {}'s stand-in {:08X} dressed: {} put on, {} taken off, {} worn items named; {} unknown here, {} no player could have there", a_id,
-					a_remote.standInId, dressed.equipped, dressed.unequipped, a_remote.looks->worn.size(), dressed.skipped, refused);
+				logs::info("Players: player {}'s stand-in {:08X} dressed: {} put on, {} taken off, {} worn items named; {} unknown here, {} no player could have there, {} of the base game for ones of mods not here", a_id,
+					a_remote.standInId, dressed.equipped, dressed.unequipped, a_remote.looks->worn.size(), dressed.skipped, refused, instead);
 			}
 		}
 
@@ -2788,7 +2809,7 @@ namespace RemotePlayers
 		{
 			a_remote.nextCheck = a_now + CHECK_EVERY;
 			a_remote.held = Gear::Check(a_remote.gear, a_actor);
-			a_remote.wornShown = a_remote.held.matched;
+			a_remote.wornShown = a_remote.held.matched - (std::min)(a_remote.held.matched, a_remote.wornInstead);
 			a_remote.checked = true;
 			const auto voice = Gear::VoiceOf(a_actor);
 			a_remote.voiceShown = voice ? voice->GetFormID() : 0;
@@ -3899,7 +3920,7 @@ namespace RemotePlayers
 			// the looks named them (wornIds), and the armor the stand-in really has on (equippedIds: what the rig checks).
 			std::string wornIds;
 			if (remote.looks) {
-				for (const auto item : remote.looks->worn) {
+				for (const auto& [item, slots, kind] : remote.looks->worn) {
 					wornIds += std::format("{}{:08X}", wornIds.empty() ? "" : ",", item);
 				}
 			}

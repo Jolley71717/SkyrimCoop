@@ -135,11 +135,12 @@ namespace LocalPlayer
 		}
 		Protocol::PlayerLooks looks;
 		looks.race = race->GetFormID();
+		looks.faceRace = race->morphRace && race->morphRace != race ? race->morphRace->GetFormID() : 0;
 		looks.female = base->GetSex() == RE::SEX::kFemale;
 		looks.weight = std::isfinite(base->weight) ? std::clamp(base->weight, 0.0f, 100.0f) : 50.0f;
 		// A runtime armor (FF: made as this game ran, by a mod's script or plugin) names nothing in another game: the
-		// plugin armor it was made from goes instead (its template), or nothing (FormIds::Shareable). A piece worn twice
-		// that way is named once.
+		// plugin armor it was made from goes instead (its template), or only the slots it covers (FormIds::Shareable). A piece
+		// worn twice that way is named once.
 		const auto templateOf = [](std::uint32_t a_id) -> std::uint32_t {
 			const auto armor = RE::TESForm::LookupByID<RE::TESObjectARMO>(a_id);
 			return armor && armor->templateArmor ? armor->templateArmor->GetFormID() : 0;
@@ -151,9 +152,12 @@ namespace LocalPlayer
 				continue;
 			}
 			const auto shared = FormIds::Shareable(item->GetFormID(), templateOf);
-			if (shared && std::ranges::find(looks.worn, *shared) == looks.worn.end()) {
-				looks.worn.push_back(*shared);
+			const auto armor = item->As<RE::TESObjectARMO>();
+			if (!armor || (shared && std::ranges::find(looks.worn, *shared, &Protocol::Worn::id) != looks.worn.end())) {
+				continue;
 			}
+			const auto kind = armor->IsHeavyArmor() ? Protocol::Worn::kHeavy : armor->IsLightArmor() ? Protocol::Worn::kLight : Protocol::Worn::kClothing;
+			looks.worn.emplace_back(shared.value_or(0), armor->GetSlotMask().underlying(), kind);
 		}
 		std::ranges::sort(looks.worn);  // the same gear says the same looks, whatever order the inventory holds it in
 		const auto hands = Gear::HandsOf(player);

@@ -150,5 +150,8 @@ namespace Text
 		{ "talk.line", "{speaker}: {line}" },
 		{ "talk.busy", "{name} is talking with {player}." },
 		{ "talk.another", "another player" },
+
+		// --- Looks (src/net/Session.cpp): what a friend wears or holds is from mods this game doesn't have ---
+		{ "looks.missing", "{player} wears or holds things from mods you don't have ({mods}). You see other things instead." },
 	};
 }

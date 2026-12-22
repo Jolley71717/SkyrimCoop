@@ -120,3 +120,4 @@ travel.refused_place = Отсюда нельзя быстро перемещат
 talk.line = {speaker}: «{line}»
 talk.busy = {name} разговаривает с: {player}.
 talk.another = другой игрок
+looks.missing = {player}: надеты или в руках вещи из модов, которых у вас нет ({mods}). Вместо них вы видите другие.

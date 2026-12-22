@@ -490,16 +490,41 @@ namespace Protocol
 		kAllLooksUnnamed = kAllUnnamed | kVoiceUnnamed,
 	};
 
+	// A piece of armor or clothing a player wears: its base form, the body slots it covers (BGSBipedObjectForm's mask; 0: not
+	// said) and what it is made as. A game that lacks the piece reads id 0 with the rest kept (FormTranslate.h), and so puts
+	// something of the base game there (StandInRules::InsteadOf). A form id alone is one whose slots are not said.
+	struct Worn
+	{
+		enum Kind : std::uint8_t
+		{
+			kLight,
+			kHeavy,
+			kClothing,
+			kKinds,
+		};
+		std::uint32_t id = 0;
+		std::uint32_t slots = 0;
+		std::uint8_t  kind = kClothing;
+
+		Worn() = default;
+		Worn(std::uint32_t a_id, std::uint32_t a_slots = 0, std::uint8_t a_kind = kClothing) :
+			id(a_id), slots(a_slots), kind(a_kind) {}
+		bool operator==(const Worn&) const = default;
+		auto operator<=>(const Worn&) const = default;
+	};
+
 	// What a player's character looks like, as the others' stand-in of them shows it. Form ids in the session's numbering
-	// (PluginTable): a race the reading game lacks reads 0, worn items it lacks are left out, a held one it lacks reads 0
+	// (PluginTable): a race the reading game lacks reads 0, worn items it lacks keep only their slots, a held one it lacks reads 0
 	// with its unnamed bit set (FormTranslate.h).
 	struct PlayerLooks
 	{
 		std::uint32_t race = 0;  // TESRace form id; 0: not known
+		// The race it takes its face from, where that is another (the record's NAM8): what a game that lacks a mod's race shows.
+		std::uint32_t faceRace = 0;
 		bool          female = false;
 		float         weight = 0.0f;  // the body's weight, 0 to 100
-		// The armor (and clothing) worn, as base form ids, at most MAX_WORN.
-		std::vector<std::uint32_t> worn;
+		// The armor (and clothing) worn, at most MAX_WORN: more than a body has slots.
+		std::vector<Worn> worn;
 		// What each hand holds (a weapon, a staff, a spell, a scroll, a torch; a shield is worn armor, and the left hand
 		// names it too), the ammunition, and the voice (the shout or power the player has ready); 0: none. A two-handed
 		// object (a greatsword, a bow, a ritual spell) is the right hand's alone.
@@ -2632,8 +2657,11 @@ namespace Protocol
 		const auto count = (std::min)(a_looks.worn.size(), MAX_WORN);
 		a_writer.U8(static_cast<std::uint8_t>(count));
 		for (std::size_t i = 0; i < count; ++i) {
-			a_writer.U32(a_looks.worn[i]);
+			a_writer.U32(a_looks.worn[i].id);
+			a_writer.U32(a_looks.worn[i].slots);
+			a_writer.U8(a_looks.worn[i].kind);
 		}
+		a_writer.U32(a_looks.faceRace);
 		a_writer.U32(a_looks.right);
 		a_writer.U32(a_looks.left);
 		a_writer.U32(a_looks.ammo);
@@ -2641,7 +2669,7 @@ namespace Protocol
 		a_writer.U8(a_looks.unnamed);
 	}
 
-	// None for more than MAX_WORN items, a sex byte other than 0 or 1, a weight that is not 0 to 100 (another player's
+	// None for more than MAX_WORN items or one of no known kind, a sex byte other than 0 or 1, a weight that is not 0 to 100 (another player's
 	// game sent it: it would go onto a stand-in's body as it is), or an unnamed bit this version does not know.
 	inline std::optional<PlayerLooks> ReadLooks(Reader& a_reader)
 	{
@@ -2656,8 +2684,16 @@ namespace Protocol
 		looks.female = female == 1;
 		looks.worn.reserve(count);
 		for (std::uint8_t i = 0; i < count; ++i) {
-			looks.worn.push_back(a_reader.U32());
+			Worn piece;
+			piece.id = a_reader.U32();
+			piece.slots = a_reader.U32();
+			piece.kind = a_reader.U8();
+			if (piece.kind >= Worn::kKinds) {
+				return std::nullopt;
+			}
+			looks.worn.push_back(piece);
 		}
+		looks.faceRace = a_reader.U32();
 		looks.right = a_reader.U32();
 		looks.left = a_reader.U32();
 		looks.ammo = a_reader.U32();

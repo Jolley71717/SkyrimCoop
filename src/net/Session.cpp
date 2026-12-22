@@ -58,6 +58,7 @@
 
 #include <array>
 #include <memory>
+#include <set>
 #include <Windows.h>
 
 namespace Session
@@ -133,6 +134,7 @@ namespace Session
 		FormIds::Mapper                   forms;
 		std::size_t                       tableSize = 0;
 		FormTranslate::SkipLog            skippedPlugins;
+		std::set<std::uint32_t>           toldMissing;  // friends whose mods this game lacks were named on screen
 		std::uint64_t                     formsTranslated = 0;  // packets that went or came with other IDs
 		std::uint64_t                     formsSkipped = 0;     // packets with a form left out, set to none or nowhere
 		std::uint64_t                     formsPlaceless = 0;   // states of a friend somewhere this game lacks
@@ -219,6 +221,7 @@ namespace Session
 			forms = {};
 			tableSize = 0;
 			skippedPlugins.Clear();
+			toldMissing.clear();
 			formsTranslated = formsSkipped = formsPlaceless = 0;
 		}
 
@@ -326,6 +329,31 @@ namespace Session
 			logs::info("Session: joining the host {} through Steam", Redact::Alias(a_host));
 		}
 
+		// What a friend is dressed in or holds is from a mod this game lacks: said on screen once for each friend, with the
+		// mods' names. The log has every such mod (Note).
+		void SayMissing(std::uint32_t a_player, const FormTranslate::Result& a_result)
+		{
+			constexpr std::size_t    MOST = 3;
+			std::vector<std::string> mods;
+			for (const auto id : a_result.unmapped) {
+				const auto plugin = FormIds::IsRuntime(id) ? std::string{} : forms.SessionPlugin(id);
+				if (!plugin.empty() && std::ranges::find(mods, plugin) == mods.end()) {
+					mods.push_back(plugin);
+				}
+			}
+			if (mods.empty() || !toldMissing.insert(a_player).second) {
+				return;
+			}
+			std::string names;
+			for (std::size_t i = 0; i < (std::min)(mods.size(), MOST); ++i) {
+				names += (i == 0 ? "" : ", ") + FormsCommand::Shown(mods[i]);
+			}
+			if (mods.size() > MOST) {
+				names += " ...";
+			}
+			RE::SendHUDMessage::ShowHUDMessage(Text::Format("looks.missing", { { "player", RemotePlayers::NameOf(a_player) }, { "mods", names } }).c_str());
+		}
+
 		void Handle(std::span<const std::uint8_t> a_data)
 		{
 			// Every packet is read in this game's numbering of forms.
@@ -425,6 +453,7 @@ namespace Session
 			case Protocol::MessageType::kRemoteLooks:
 				if (const auto msg = Protocol::DecodeRemoteLooks(a_data); msg && msg->playerId != playerId) {
 					RemotePlayers::Looked(msg->playerId, msg->looks);
+					SayMissing(msg->playerId, translated);
 				}
 				break;
 			case Protocol::MessageType::kRemoteRefState:

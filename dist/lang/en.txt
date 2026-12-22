@@ -130,3 +130,4 @@ travel.refused_place = You can't fast travel from here.
 talk.line = {speaker}: {line}
 talk.busy = {name} is talking with {player}.
 talk.another = another player
+looks.missing = {player} wears or holds things from mods you don't have ({mods}). You see other things instead.

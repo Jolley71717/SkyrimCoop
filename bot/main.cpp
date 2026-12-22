@@ -429,7 +429,7 @@ int main(int argc, char* argv[])
 			looks.worn = { 0x00012E49, 0x00012E4B };  // no helmet: the face is what is looked at
 		}
 		if (worn) {
-			looks.worn = *worn;
+			looks.worn.assign(worn->begin(), worn->end());
 		}
 		Net::Send(peer, Protocol::Encode(looks), true);
 		if (mirror) {
