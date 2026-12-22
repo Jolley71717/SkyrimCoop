@@ -1,0 +1,217 @@
+#pragma once
+
+#include <algorithm>
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <set>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+// What a stage another player set may do to our player (docs/DESIGN.md, "Quests", "What a friend's stage never takes"),
+// free of the game so tests/KeepTests.cpp can run every rule; src/game/Keeps.cpp reads the game and asks these.
+//
+// A shared quest's stage is made in every game by the game's own `setstage`, so its fragment runs for our player too: what
+// it gives, it gives each player, and what it takes, it would take from each: the 2000 gold a friend paid, the red
+// nirnroots they had gathered, all our dragon souls, or our race, when it was the friend who became a vampire. So:
+// - gold is never taken, nor all they carry, nor a value lowered (dragon souls) that the quest had not raised;
+// - an item is taken only as far as the quest gave it to our player before (Ledger), or when it is the quest's own thing:
+//   one it names by reference, or one it holds in an alias;
+// - our player's race is never set, and a script that makes or cures a vampire is not run (CharacterCalls.h).
+// All that only in a fragment run for a stage the session's word made here, or for one such a fragment sets (Marks). A
+// stage our own player sets takes what it always took.
+namespace KeepRules
+{
+	using Clock = std::chrono::steady_clock;
+	using namespace std::chrono_literals;
+
+	inline constexpr auto        MADE_FOR = 30s;  // a stage made or a quest started for the session: its event comes within this
+	inline constexpr std::size_t MAX_LEDGER = 4096;
+	inline constexpr int         MAX_COUNT = 1'000'000;
+
+	enum class Kind : std::uint32_t
+	{
+		kItem = 0,   // id: the item's form
+		kValue = 1,  // id: ValueId of the actor value's name; count: how much it was raised, rounded up
+	};
+
+	// An actor value's name as an id, any case (FNV-1a).
+	[[nodiscard]] constexpr std::uint32_t ValueId(std::string_view a_name)
+	{
+		std::uint32_t hash = 2166136261u;
+		for (const char c : a_name) {
+			hash = (hash ^ static_cast<std::uint8_t>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c)) * 16777619u;
+		}
+		return hash;
+	}
+
+	// What each quest gave our player and has not taken back, saved with the game.
+	class Ledger
+	{
+	public:
+		struct Row
+		{
+			std::uint32_t quest = 0;
+			Kind          kind = Kind::kItem;
+			std::uint32_t id = 0;
+			std::int32_t  count = 0;
+		};
+
+		void Give(std::uint32_t a_quest, Kind a_kind, std::uint32_t a_id, int a_count)
+		{
+			if (a_quest == 0 || a_id == 0 || a_count <= 0) {
+				return;
+			}
+			const Key  key{ a_quest, a_kind, a_id };
+			const auto it = rows.find(key);
+			if (it == rows.end()) {
+				if (rows.size() < MAX_LEDGER) {
+					rows.emplace(key, (std::min)(a_count, MAX_COUNT));
+				}
+				return;
+			}
+			it->second = (std::min)(it->second + (std::min)(a_count, MAX_COUNT), MAX_COUNT);
+		}
+
+		[[nodiscard]] int Holds(std::uint32_t a_quest, Kind a_kind, std::uint32_t a_id) const
+		{
+			const auto it = rows.find(Key{ a_quest, a_kind, a_id });
+			return it == rows.end() ? 0 : it->second;
+		}
+
+		// Takes back up to a_count; how many the quest had given.
+		int Take(std::uint32_t a_quest, Kind a_kind, std::uint32_t a_id, int a_count)
+		{
+			const auto it = rows.find(Key{ a_quest, a_kind, a_id });
+			if (it == rows.end() || a_count <= 0) {
+				return 0;
+			}
+			const int took = (std::min)(a_count, it->second);
+			if ((it->second -= took) == 0) {
+				rows.erase(it);
+			}
+			return took;
+		}
+
+		[[nodiscard]] std::vector<Row> Rows() const
+		{
+			std::vector<Row> out;
+			out.reserve(rows.size());
+			for (const auto& [key, count] : rows) {
+				out.push_back({ std::get<0>(key), std::get<1>(key), std::get<2>(key), count });
+			}
+			return out;
+		}
+
+		void Load(const std::vector<Row>& a_rows)
+		{
+			rows.clear();
+			for (const auto& row : a_rows) {
+				Give(row.quest, row.kind, row.id, row.count);
+			}
+		}
+
+		[[nodiscard]] std::size_t Size() const { return rows.size(); }
+
+	private:
+		using Key = std::tuple<std::uint32_t, Kind, std::uint32_t>;
+		std::map<Key, int> rows;
+	};
+
+	// A quest's script takes a_count of an item from our player.
+	struct Taking
+	{
+		bool          session = false;  // for a stage another player set
+		bool          gold = false;
+		bool          questThing = false;  // the quest names it by reference, or holds it in an alias
+		std::uint32_t quest = 0;
+		std::uint32_t item = 0;
+		int           count = 0;
+	};
+
+	// How many of them it may take. What the quest gave is off its ledger once taken, whoever set the stage.
+	[[nodiscard]] inline int MayTake(Ledger& a_ledger, const Taking& a_taking)
+	{
+		const int count = (std::max)(a_taking.count, 0);
+		const int given = a_ledger.Take(a_taking.quest, Kind::kItem, a_taking.item, count);
+		if (!a_taking.session) {
+			return count;
+		}
+		if (a_taking.gold) {
+			return 0;
+		}
+		return a_taking.questThing ? count : given;
+	}
+
+	// A quest's script changes one of our player's values by a_by; what it may change it by.
+	[[nodiscard]] inline float MayChange(Ledger& a_ledger, bool a_session, std::uint32_t a_quest, std::uint32_t a_value, float a_by)
+	{
+		if (!(a_by < 0.0f)) {  // raised (or no number at all): the engine's own business
+			if (a_by > 0.0f) {
+				a_ledger.Give(a_quest, Kind::kValue, a_value, static_cast<int>((std::min)(a_by, static_cast<float>(MAX_COUNT)) + 0.999f));
+			}
+			return a_by;
+		}
+		const float asked = (std::min)(-a_by, static_cast<float>(MAX_COUNT));
+		const int   given = a_ledger.Take(a_quest, Kind::kValue, a_value, static_cast<int>(asked + 0.999f));
+		return a_session ? -(std::min)(-a_by, static_cast<float>(given)) : a_by;
+	}
+
+	// Which fragments run for the session's word. Before a stage is made here (or a quest started) it is marked; its event
+	// names it, and the fragment the game then runs for it is remembered by its quest and its name, which is how a script
+	// on its way is told again (its first frame). A fragment that runs for our own player's stage is forgotten.
+	class Marks
+	{
+	public:
+		void Stage(std::uint32_t a_quest, std::uint16_t a_stage, Clock::time_point a_now) { stages[{ a_quest, a_stage }] = a_now; }
+		void Start(std::uint32_t a_quest, Clock::time_point a_now) { starts[a_quest] = a_now; }
+
+		// The game says a stage was set: whether for the session's word. a_startUp: one of the quest's start-up stages, set
+		// by its start.
+		[[nodiscard]] bool OfSession(std::uint32_t a_quest, std::uint16_t a_stage, bool a_startUp, Clock::time_point a_now)
+		{
+			std::erase_if(stages, [&](const auto& a_e) { return a_now - a_e.second > MADE_FOR; });
+			std::erase_if(starts, [&](const auto& a_e) { return a_now - a_e.second > MADE_FOR; });
+			return stages.contains({ a_quest, a_stage }) || (a_startUp && starts.contains(a_quest));
+		}
+
+		void Fragment(std::uint32_t a_quest, std::string_view a_name, bool a_session)
+		{
+			if (a_session) {
+				fragments[a_quest].insert(Lower(a_name));
+			} else if (const auto it = fragments.find(a_quest); it != fragments.end()) {
+				it->second.erase(Lower(a_name));
+			}
+		}
+
+		[[nodiscard]] bool Runs(std::uint32_t a_quest, std::string_view a_name) const
+		{
+			const auto it = fragments.find(a_quest);
+			return it != fragments.end() && it->second.contains(Lower(a_name));
+		}
+
+		void Clear()
+		{
+			stages.clear();
+			starts.clear();
+			fragments.clear();
+		}
+
+	private:
+		// Script names are the same in any case.
+		[[nodiscard]] static std::string Lower(std::string_view a_name)
+		{
+			std::string out{ a_name };
+			std::ranges::transform(out, out.begin(), [](char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; });
+			return out;
+		}
+
+		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::time_point> stages;
+		std::map<std::uint32_t, Clock::time_point>                           starts;
+		std::map<std::uint32_t, std::set<std::string>>                       fragments;
+	};
+}

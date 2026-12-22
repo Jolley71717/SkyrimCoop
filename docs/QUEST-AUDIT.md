@@ -7,9 +7,9 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | limited | hostRun | 80 |
 | limited | nearStages | 46 |
 | notShared | misc | 337 |
-| notShared | ownList | 1 |
+| notShared | ownList | 2 |
 | notShared | untyped | 1608 |
-| shared | whole | 202 |
+| shared | whole | 201 |
 | | all | 2274 |
 
 ## Shared
@@ -182,7 +182,6 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | MS13 | 00039645 | side | every stage as it is |
 | MS14 | 00025F3E | side | every stage as it is |
 | NN01 | 000C9BA0 | side | every stage as it is |
-| VC01 | 0005C625 | side | every stage as it is |
 | CW | 00019E53 | Civil War | every stage as it is |
 | CW01A | 000D517A | Civil War | every stage as it is |
 | CW01B | 000E2D29 | Civil War | every stage as it is |
@@ -692,3 +691,4 @@ Written by `tools/questscan.ps1 -Audit` from the game's own files; do not edit b
 | WIKill04RivalDialgoue | 00071445 | misc | the misc tab: each player's own in this version |
 | WITavern | 000DEE92 | misc | the misc tab: each player's own in this version |
 | WITavernServerPatronSceneA | 000DEE9A | misc | the misc tab: each player's own in this version |
+| VC01 | 0005C625 | side | each player plays it for themselves |

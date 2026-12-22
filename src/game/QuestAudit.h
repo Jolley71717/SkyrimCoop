@@ -853,7 +853,7 @@ namespace QuestRules
 		{ 0x0005B2F2, "DialogueGenericDogHellos", 0, true, 0, AuditVerdict::kNotShared, AuditWhy::kUntyped },
 		{ 0x0005B3A5, "FreeformRiften18", 6, false, 0, AuditVerdict::kNotShared, AuditWhy::kMisc },
 		{ 0x0005B5DC, "MGSuspensionQuest", 2, true, 0, AuditVerdict::kLimited, AuditWhy::kHostRun },
-		{ 0x0005C625, "VC01", 8, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
+		{ 0x0005C625, "VC01", 8, false, 0, AuditVerdict::kNotShared, AuditWhy::kOwnList },
 		{ 0x0005CBAA, "CWDialogue", 9, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
 		{ 0x0005CE25, "DialogueRiftenSS05", 6, true, 0, AuditVerdict::kNotShared, AuditWhy::kMisc },
 		{ 0x0005D2E9, "FreeformWinterholdCollegeA", 6, true, 0, AuditVerdict::kNotShared, AuditWhy::kMisc },

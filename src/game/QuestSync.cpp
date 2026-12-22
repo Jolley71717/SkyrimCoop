@@ -5,6 +5,7 @@
 #include "DevLine.h"
 #include "game/Console.h"
 #include "game/GameThread.h"
+#include "game/Keeps.h"
 #include "game/LocalPlayer.h"
 #include "game/QuestRules.h"
 #include "game/QuestRunRules.h"
@@ -832,6 +833,7 @@ namespace QuestSync
 					RewriteAlias(done, alias, step);
 				}
 			}
+			Keeps::BeforeStart(a_quest);
 			// a radiant job that ran here before starts afresh (the Story Manager resets one it starts again)
 			if (ClassOf(a_quest) == Class::kRadiant && a_quest->alreadyRun && !a_quest->IsEnabled()) {
 				a_quest->Reset();
@@ -1218,6 +1220,7 @@ namespace QuestSync
 			switch (a_entry.kind) {
 			case Entry::kStage:
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());
+				Keeps::BeforeStage(quest, a_entry.index);  // what its fragment would take from our player stays theirs
 				if (Run(std::format("setstage {} {}", name, a_entry.index))) {
 					++counts.made;
 					lastMade = std::format("{} {}", name, a_entry.index);
@@ -1345,6 +1348,7 @@ namespace QuestSync
 				NoteThread();
 				// the engine's own start: nothing on a quest that runs, refused for one that runs once and has (+3D0CB0)
 				bool       result = false;
+				Keeps::BeforeStart(next);
 				const bool took = next->EnsureQuestStarted(result, true) || result;
 				++(took ? counts.owedStarts : counts.owedRefused);
 				logs::info("Quests: {} here: {} stage {} starts it, and was not made here: {}", took ? "started " + std::string{ owed.what } : std::string{ owed.what } + " not started",

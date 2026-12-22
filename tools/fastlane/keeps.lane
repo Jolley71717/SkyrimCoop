@@ -1,0 +1,89 @@
+# What a friend's stage would take from our player, or make of them, it does not (docs/DESIGN.md, "What a friend's stage
+# never takes"): a friend next to us pays 2000 gold for an Elder Scroll (DLC1VQElder 25), hands in thirty red nirnroots
+# (NN01 200), loses their dragon souls (MQ104 90) and takes Serana's gift (DLC1VQ04 110). Then a stage of our own takes
+# its gold, and a container a script puts everything our player carries in is theirs alone from then on.
+# About two minutes.
+#   tools\fastlane\fastlane.ps1 keeps
+# Load a save before it in which none of these quests ran (a new character will do), and load it again afterwards: do not
+# save. With Dawnguard third in the load order (its forms begin with 02), as it always is.
+# Not in the lane: what a quest gave and may take back, and the co-save (unit tests, KeepTests.cpp).
+title a stage a friend sets takes no gold, no gear and no souls of ours, and makes nobody else a vampire
+
+step setup
+need game
+set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+dev console player.additem F 5000 -- set-up: gold
+dev console player.additem B701A 30 -- set-up: thirty red nirnroots
+dev console player.modav DragonSouls 5 -- set-up
+dev console set DLC1VQElderScrollCoin to 2 -- set-up: the price the friend agreed on, 2000
+wait 2
+set GOLD 'drops count F' 'count=([0-9]+)'
+set RACE 'keeps' 'race=([0-9A-F]+)'
+dev keeps
+expect reply 'souls=5 installed=1' -- five souls (engine state), and the hooks are in
+dev drops count B701A
+expect reply 'count=30' -- the thirty nirnroots
+
+step friend
+need game
+bot ben --cell $CELL --worldspace $WS --x $X --y $Y --z $Z --quest-stage 2005DA9:25:4 --quest-stage C9BA0:200:8 --quest-stage 2610C:90:12 --quest-stage 200284F:110:20 --seconds 60 -- a friend beside us sets the four
+wait until bot:ben 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until game 'Quests: made DLC1VQElder stage 25 here' 30
+wait until game 'Quests: made NN01 stage 200 here' 30
+wait until game 'Quests: made MQ104 stage 90 here' 30
+wait until game 'Quests: made DLC1VQ04 stage 110 here' 40
+wait 10
+dev drops count F
+expect reply 'count=$GOLD' -- every coin is still ours (engine inventory)
+dev drops count B701A
+expect reply 'count=30' -- and every nirnroot
+dev keeps
+expect reply 'race=$RACE souls=5 ' -- the souls and the race are as they were (engine state)
+expect reply 'items=2 all=0 races=0 values=1 calls=1' -- each was asked for, once, and refused
+expect exit bot:ben 0
+
+step own
+need game
+dev console player.additem F 100 -- set-up
+dev console resetquest DLC1VQElder -- set-up: the quest anew
+wait 2
+dev console set DLC1VQElderScrollCoin to 2 -- set-up
+set BEFORE 'drops count F' 'count=([0-9]+)'
+dev console setstage DLC1VQElder 25 -- our own player pays
+wait 4
+dev drops count F
+expect reply 'count=(?!$BEFORE\b)' -- their own stage took its gold (engine inventory)
+dev keeps
+expect reply 'items=2 ' -- nothing refused
+
+step kept
+need game
+set CHEST 'refs near 3000 container' 'ref=([0-9A-F]{8}) [^|]*name=Wardrobe' -- a wardrobe of the inn, no quest's and no jail's
+dev console $CHEST.removeallitems -- set-up: known contents
+set HAVE 'drops count F' 'count=([0-9]+)'
+bot amy --cell $CELL --worldspace $WS --x $X --y $Y --z $Z --put $CHEST:F:7:18 --take $CHEST:F:60000:14 --seconds 30 -- a friend whose game takes gold out of it and puts gold in
+wait until bot:amy 'welcomed as player ([0-9]+)' 15
+dev keeps strip $CHEST
+expect reply 'keeps: sent' -- a script takes everything our player carries, through the script engine
+wait 3
+dev loot inv $CHEST
+expect reply '0000000F:$HAVE:' -- it is in the wardrobe (engine inventory)
+wait until bot:amy 'loot $CHEST put 0000000F x7 ' 30 -- the friend has moved their own
+wait 3
+dev loot inv $CHEST
+expect reply '0000000F:$HAVE:' -- all of it is still there, and none of the friend's
+dev console $CHEST.removeallitems player -- the script gives it back
+wait 2
+dev drops count F
+expect reply 'count=$HAVE' -- every coin
+expect bot:amy none 'loot .* player $ME$' -- the friend heard of none of it
+expect exit bot:amy 0

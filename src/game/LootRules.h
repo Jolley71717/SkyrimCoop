@@ -12,6 +12,7 @@
 #include <list>
 #include <map>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -31,7 +32,8 @@
 //   pockets or slips into them: that is shared, and made in the other games while that person lives;
 // - a merchant's chest (any faction's vendor container), and anything moved while the barter menu is open or just shut;
 // - a container that keeps a player's own things for a while (IsStash): where a jail puts what it takes from them (each
-//   faction's crime data) and where a script puts all they carry (STASHES, from the scan). Each game's holds its own
+//   faction's crime data) and where a script puts all they carry (STASHES, from the scan; KeptBook, any other container a
+//   script once did it with, a mod's too). Each game's holds its own
 //   player's: shared, the first to get theirs back would take the others' out of every copy;
 // - keys, books (notes, journals, skill books and spell tomes: each player reads their own), quest items, and an
 //   instance with its own extras (tempered, enchanted or poisoned by a player, renamed, a soul gem a player filled): a
@@ -143,11 +145,34 @@ namespace LootRules
 		return "?";
 	}
 
-	// Whether a container keeps a player's own things for a while: one of the scan's (STASHES), or one a faction's crime data
-	// names for what a jail takes (a_jails: the player's things and the stolen ones).
-	[[nodiscard]] bool IsStash(std::uint32_t a_ref, const auto& a_jails)
+	// The containers a script put everything our player carried in, whichever script did it (a mod's too, which the scan
+	// can't know): private from then on, in this world and its saves.
+	class KeptBook
 	{
-		return a_ref != 0 && (std::ranges::find(STASHES, a_ref) != STASHES.end() || a_jails.contains(a_ref));
+	public:
+		static constexpr std::size_t MAX_KEPT = 1024;
+
+		// a_container: it is one (not a person, not a body); a_runtime: made as the game ran, each player's own anyway.
+		// Whether it is new.
+		bool Took(std::uint32_t a_ref, bool a_container, bool a_runtime)
+		{
+			return a_ref != 0 && a_container && !a_runtime && kept.size() < MAX_KEPT && kept.insert(a_ref).second;
+		}
+
+		[[nodiscard]] bool                           contains(std::uint32_t a_ref) const { return kept.contains(a_ref); }
+		[[nodiscard]] const std::set<std::uint32_t>& All() const { return kept; }
+		void                                         Clear() { kept.clear(); }
+
+	private:
+		std::set<std::uint32_t> kept;
+	};
+
+	// Whether a container keeps a player's own things for a while: one of the scan's (STASHES), one a faction's crime data
+	// names for what a jail takes (a_jails: the player's things and the stolen ones), or one that once took everything our
+	// player carried (a_kept, KeptBook).
+	[[nodiscard]] bool IsStash(std::uint32_t a_ref, const auto& a_jails, const auto& a_kept)
+	{
+		return a_ref != 0 && (std::ranges::find(STASHES, a_ref) != STASHES.end() || a_jails.contains(a_ref) || a_kept.contains(a_ref));
 	}
 
 	// How long after the barter menu shuts a move still counts as a trade (its last items land as it closes).

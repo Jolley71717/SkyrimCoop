@@ -1,0 +1,123 @@
+#include "Test.h"
+
+#include "game/CharacterCalls.h"
+#include "game/KeepRules.h"
+
+#include <algorithm>
+
+// What a stage another player set may take from our player (docs/DESIGN.md, "What a friend's stage never takes"): the
+// rules of src/game/KeepRules.h. The hooks that ask them (src/game/Keeps.cpp) run in a game only.
+
+using namespace KeepRules;
+
+namespace
+{
+	constexpr std::uint32_t ELDER = 0x0200352A, NIRNROOT = 0x000B7E2B, GOLD = 0xF, OTHER = 0x100;
+	const Clock::time_point T0 = Clock::time_point{} + std::chrono::hours{ 1 };
+
+	Taking Take(bool a_session, std::uint32_t a_item, int a_count, bool a_thing = false)
+	{
+		return { a_session, a_item == GOLD, a_thing, ELDER, a_item, a_count };
+	}
+}
+
+TEST("keep rules: a friend's stage takes no gold and nothing of ours the quest did not give; our own takes what it always took")
+{
+	Ledger ledger;
+	CHECK(MayTake(ledger, Take(true, GOLD, 2000)) == 0);
+	CHECK(MayTake(ledger, Take(true, NIRNROOT, 30)) == 0);
+	CHECK(MayTake(ledger, Take(false, GOLD, 2000)) == 2000);
+	CHECK(MayTake(ledger, Take(false, NIRNROOT, 30)) == 30);
+	CHECK(MayTake(ledger, Take(true, NIRNROOT, 1, true)) == 1);  // the quest's own thing: a letter, a key it named
+}
+
+TEST("keep rules: what the quest gave it takes back, once, and gold not even then")
+{
+	Ledger ledger;
+	ledger.Give(ELDER, Kind::kItem, NIRNROOT, 5);
+	ledger.Give(ELDER, Kind::kItem, GOLD, 100);
+	ledger.Give(OTHER, Kind::kItem, NIRNROOT, 50);  // another quest's gift is no claim of this one
+	CHECK(MayTake(ledger, Take(true, NIRNROOT, 8)) == 5);
+	CHECK(MayTake(ledger, Take(true, NIRNROOT, 8)) == 0);
+	CHECK(MayTake(ledger, Take(true, GOLD, 100)) == 0);
+	CHECK(ledger.Holds(OTHER, Kind::kItem, NIRNROOT) == 50);
+	// taken by our own stage, it is off the ledger too
+	ledger.Give(ELDER, Kind::kItem, NIRNROOT, 5);
+	CHECK(MayTake(ledger, Take(false, NIRNROOT, 5)) == 5);
+	CHECK(MayTake(ledger, Take(true, NIRNROOT, 5)) == 0);
+}
+
+TEST("keep rules: a friend's stage lowers a value only as far as the quest raised it")
+{
+	Ledger        ledger;
+	constexpr auto SOULS = ValueId("DragonSouls");
+	CHECK(ValueId("dragonsouls") == SOULS);
+	CHECK(ValueId("Health") != SOULS);
+	CHECK(MayChange(ledger, true, ELDER, SOULS, -12.0f) == 0.0f);
+	CHECK(MayChange(ledger, false, ELDER, SOULS, -12.0f) == -12.0f);
+	CHECK(MayChange(ledger, true, ELDER, SOULS, 3.0f) == 3.0f);
+	CHECK(MayChange(ledger, true, ELDER, SOULS, -12.0f) == -3.0f);
+	CHECK(MayChange(ledger, true, ELDER, SOULS, -12.0f) == 0.0f);
+	CHECK(MayChange(ledger, true, ELDER, SOULS, 0.5f) == 0.5f);
+	CHECK(MayChange(ledger, true, ELDER, SOULS, -0.5f) == -0.5f);  // a fraction the quest gave is its to take, no more
+}
+
+TEST("keep rules: the ledger is saved whole and holds a bounded number of rows")
+{
+	Ledger ledger;
+	ledger.Give(ELDER, Kind::kItem, NIRNROOT, 5);
+	ledger.Give(ELDER, Kind::kValue, ValueId("DragonSouls"), 2);
+	ledger.Give(0, Kind::kItem, NIRNROOT, 5);
+	ledger.Give(ELDER, Kind::kItem, 0, 5);
+	ledger.Give(ELDER, Kind::kItem, GOLD, -5);
+	Ledger loaded;
+	loaded.Give(OTHER, Kind::kItem, GOLD, 9);  // the world before the load
+	loaded.Load(ledger.Rows());
+	CHECK(loaded.Size() == std::size_t{ 2 });
+	CHECK(loaded.Holds(ELDER, Kind::kItem, NIRNROOT) == 5);
+	CHECK(loaded.Holds(ELDER, Kind::kValue, ValueId("DragonSouls")) == 2);
+	CHECK(loaded.Holds(OTHER, Kind::kItem, GOLD) == 0);
+	for (std::uint32_t i = 1; i <= MAX_LEDGER + 10; ++i) {
+		loaded.Give(OTHER, Kind::kItem, i, 1);
+	}
+	CHECK(loaded.Size() == MAX_LEDGER);
+}
+
+TEST("keep marks: only a stage made for the session, or a start-up stage of a quest started for it, and only for a while")
+{
+	Marks marks;
+	marks.Stage(ELDER, 25, T0);
+	CHECK(marks.OfSession(ELDER, 25, false, T0 + 1s));
+	CHECK(!marks.OfSession(ELDER, 30, false, T0 + 1s));
+	CHECK(!marks.OfSession(OTHER, 25, false, T0 + 1s));
+	CHECK(!marks.OfSession(ELDER, 25, false, T0 + MADE_FOR + 1s));
+	marks.Start(ELDER, T0);
+	CHECK(marks.OfSession(ELDER, 0, true, T0 + 1s));
+	CHECK(!marks.OfSession(ELDER, 10, false, T0 + 1s));  // our player went on in it by themselves
+	CHECK(!marks.OfSession(ELDER, 0, true, T0 + MADE_FOR + 1s));
+}
+
+TEST("keep marks: a fragment is the session's until our own player's stage runs it; names are the same in any case")
+{
+	Marks marks;
+	marks.Fragment(ELDER, "Fragment_7", true);
+	CHECK(marks.Runs(ELDER, "fragment_7"));
+	CHECK(!marks.Runs(ELDER, "Fragment_8"));
+	CHECK(!marks.Runs(OTHER, "Fragment_7"));
+	marks.Fragment(ELDER, "FRAGMENT_7", false);
+	CHECK(!marks.Runs(ELDER, "Fragment_7"));
+	marks.Fragment(ELDER, "Fragment_7", true);
+	marks.Clear();
+	CHECK(!marks.Runs(ELDER, "Fragment_7"));
+}
+
+TEST("keep calls: the scan's list holds both gifts of vampire blood and the script that makes a vampire")
+{
+	const auto has = [](std::string_view a_script, std::string_view a_function) {
+		return std::ranges::any_of(CHARACTER_CALLS, [&](const auto& a_row) { return a_row.script == a_script && a_row.function == a_function; });
+	};
+	CHECK(has("DLC1VampireTurnScript", "ReceiveHarkonsGift"));
+	CHECK(has("DLC1VampireTurnScript", "ReceiveSeranasGift"));
+	CHECK(has("PlayerVampireQuestScript", "VampireChange"));
+	CHECK(!has("PlayerVampireQuestScript", "VampireFeed"));
+}

@@ -1,0 +1,571 @@
+#include "game/Keeps.h"
+
+#include "game/CharacterCalls.h"
+#include "game/KeepRules.h"
+#include "game/LootSync.h"
+#include "game/VtableHook.h"
+
+#include <array>
+
+#undef GetObject  // the Windows headers' macro: Variable has a member of that name
+
+namespace Keeps
+{
+	namespace
+	{
+		using KeepRules::Clock;
+		using namespace RE::BSScript;
+		using VM = Internal::VirtualMachine;
+		using CallResult = IFunction::CallResult;
+
+		constexpr RE::FormID PLAYER_REF = 0x14;
+		constexpr RE::FormID GOLD = 0xF;  // Gold001
+
+		std::mutex        lock;  // over marks, ledger, counts and last
+		KeepRules::Marks  marks;
+		KeepRules::Ledger ledger;
+		bool              installed = false;
+
+		struct Counts
+		{
+			std::uint64_t stages = 0;     // stage events of the session's word
+			std::uint64_t fragments = 0;  // ... their fragments run
+			std::uint64_t items = 0;      // takes of an item cut or refused
+			std::uint64_t all = 0;        // RemoveAllItems refused
+			std::uint64_t races = 0;      // SetRace refused
+			std::uint64_t values = 0;     // a value's lowering cut or refused
+			std::uint64_t calls = 0;      // a script that changes the character not run
+			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
+		};
+		Counts      counts;
+		std::string last;
+
+		// ---- whose stage a script runs for ----
+
+		// The quest whose fragment or script began a stack (its first frame), and that function's name.
+		struct Origin
+		{
+			std::uint32_t quest = 0;
+			std::string   function;
+		};
+
+		Origin OriginOf(const Stack& a_stack)
+		{
+			Origin      out;
+			const auto* frame = a_stack.top;
+			while (frame && frame->previousFrame) {
+				frame = frame->previousFrame;
+			}
+			const auto vm = VM::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!frame || !frame->owningFunction || !policy || !frame->self.IsObject()) {
+				return out;
+			}
+			const auto object = frame->self.GetObject();
+			if (!object) {
+				return out;
+			}
+			const auto handle = object->GetHandle();
+			const auto as = [&](RE::FormType a_type) -> RE::TESForm* {
+				return policy->HandleIsType(a_type, handle) ? policy->GetObjectForHandle(a_type, handle) : nullptr;
+			};
+			if (const auto quest = as(RE::FormType::Quest)) {
+				out.quest = quest->GetFormID();
+			} else if (const auto form = as(RE::FormType::Info)) {
+				const auto info = form->As<RE::TESTopicInfo>();
+				const auto topic = info ? info->parentTopic : nullptr;
+				out.quest = topic && topic->ownerQuest ? topic->ownerQuest->GetFormID() : 0;
+			}
+			if (const auto name = frame->owningFunction->GetName().c_str()) {
+				out.function = name;
+			}
+			return out;
+		}
+
+		std::string QuestName(std::uint32_t a_quest)
+		{
+			const auto quest = RE::TESForm::LookupByID<RE::TESQuest>(a_quest);
+			const auto name = quest ? quest->GetFormEditorID() : nullptr;
+			return name && *name ? name : std::format("{:08X}", a_quest);
+		}
+
+		// Whether our player holds one of a_base that the quest holds in an alias: the quest's own, wherever it was picked up.
+		bool HeldFor(RE::TESObjectREFR* a_player, const RE::TESBoundObject* a_base, std::uint32_t a_quest)
+		{
+			const auto changes = a_player->GetInventoryChanges();
+			if (!changes || !changes->entryList) {
+				return false;
+			}
+			for (const auto* entry : *changes->entryList) {
+				if (!entry || entry->object != a_base || !entry->extraLists) {
+					continue;
+				}
+				for (const auto* extra : *entry->extraLists) {
+					const auto aliases = extra ? extra->GetByType<RE::ExtraAliasInstanceArray>() : nullptr;
+					if (!aliases) {
+						continue;
+					}
+					RE::BSReadLockGuard guard{ aliases->lock };
+					for (const auto* one : aliases->aliases) {
+						if (one && one->quest && one->quest->GetFormID() == a_quest) {
+							return true;
+						}
+					}
+				}
+			}
+			return false;
+		}
+
+		// ---- the functions asked about ----
+
+		enum class Act
+		{
+			kGiveItem,    // ObjectReference.AddItem
+			kTakeItem,    // ObjectReference.RemoveItem
+			kTakeAll,     // ObjectReference.RemoveAllItems
+			kSetRace,     // Actor.SetRace
+			kValue,       // Actor.ModActorValue
+			kSetStage,    // Quest.SetCurrentStageID, which SetStage calls
+			kStartQuest,  // Quest.Start
+			kCharacter,   // a row of CharacterCalls.h
+		};
+
+		using CallFn = CallResult (*)(IFunction*, const RE::BSTSmartPointer<Stack>&, ErrorLogger*, VM*, bool);
+
+		inline constexpr std::size_t CALL_SLOT = 0x0F;
+		inline constexpr std::size_t NATIVE_SLOTS = 0x17;  // NativeFunctionBase, MarshallAndDispatch the last
+		inline constexpr std::size_t SCRIPT_SLOTS = 0x15;  // IFunction, SetCallableFromTasklets the last
+
+		struct Asked
+		{
+			std::string_view type;
+			std::string_view name;
+			Act              act;
+
+			std::uintptr_t                               original = 0;  // the table the function came with
+			CallFn                                       call = nullptr;
+			std::array<std::uintptr_t, NATIVE_SLOTS + 1> table{};  // the type information's pointer first, then the slots
+		};
+
+		// Never moved nor freed: function objects point into it.
+		std::vector<std::unique_ptr<Asked>>& AllAsked()
+		{
+			static auto all = [] {
+				std::vector<std::unique_ptr<Asked>> out;
+				const auto add = [&](std::string_view a_type, std::string_view a_name, Act a_act) { out.push_back(std::make_unique<Asked>(Asked{ a_type, a_name, a_act })); };
+				add("ObjectReference", "AddItem", Act::kGiveItem);
+				add("ObjectReference", "RemoveItem", Act::kTakeItem);
+				add("ObjectReference", "RemoveAllItems", Act::kTakeAll);
+				add("Actor", "SetRace", Act::kSetRace);
+				add("Actor", "ModActorValue", Act::kValue);
+				add("Quest", "SetCurrentStageID", Act::kSetStage);
+				add("Quest", "Start", Act::kStartQuest);
+				for (const auto& row : KeepRules::CHARACTER_CALLS) {
+					add(row.script, row.function, Act::kCharacter);
+				}
+				return out;
+			}();
+			return all;
+		}
+
+		// A script takes everything our player carries: where it puts it is theirs alone from now (LootSync::TookAll).
+		void KeptIn(const StackFrame& a_frame, const Variable& a_to)
+		{
+			const auto self = a_frame.self.IsObject() ? a_frame.self.Unpack<RE::TESObjectREFR*>() : nullptr;
+			if (self && self->GetFormID() == PLAYER_REF && a_to.IsObject()) {
+				LootSync::TookAll(a_to.Unpack<RE::TESObjectREFR*>());
+			}
+		}
+
+		// The game's own call, or none: the function answers nothing, as one that does nothing.
+		bool Judge(const Asked& a_asked, Stack& a_stack)
+		{
+			const auto* frame = a_stack.top;
+			if (!frame) {
+				return true;
+			}
+			const auto origin = OriginOf(a_stack);
+			const auto page = frame->GetPageForFrame();
+			const auto arg = [&](std::uint32_t a_index) -> Variable& { return frame->GetStackFrameVariable(a_index, page); };
+			if (origin.quest == 0) {
+				if (a_asked.act == Act::kTakeAll) {
+					KeptIn(*frame, arg(0));  // a trigger's script, a mod's: nobody's stage, so it takes
+				}
+				return true;
+			}
+
+			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
+				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
+				if (quest) {
+					std::lock_guard guard{ lock };
+					if (marks.Runs(origin.quest, origin.function)) {
+						const auto now = Clock::now();
+						if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {
+							marks.Stage(quest->GetFormID(), static_cast<std::uint16_t>(arg(0).GetSInt()), now);
+						}
+						marks.Start(quest->GetFormID(), now);  // a stage set on a quest that does not run starts it
+					}
+				}
+				return true;
+			}
+			if (a_asked.act == Act::kCharacter) {
+				std::lock_guard guard{ lock };
+				if (!marks.Runs(origin.quest, origin.function)) {
+					return true;
+				}
+				++counts.calls;
+				last = std::format("{}: {}.{} not run", QuestName(origin.quest), a_asked.type, a_asked.name);
+				logs::info("Keeps: {} (a stage another player set) would change what our player is ({}.{}): not run here", QuestName(origin.quest), a_asked.type, a_asked.name);
+				return false;
+			}
+
+			const auto self = frame->self.IsObject() ? frame->self.Unpack<RE::TESObjectREFR*>() : nullptr;
+			if (!self || self->GetFormID() != PLAYER_REF) {
+				return true;
+			}
+			std::lock_guard guard{ lock };
+			const bool      session = marks.Runs(origin.quest, origin.function);
+			const auto      refuse = [&](std::uint64_t& a_count, std::string a_what) {
+				++a_count;
+				last = std::format("{}: {}", QuestName(origin.quest), a_what);
+				logs::info("Keeps: {} (a stage another player set) would {}: our player keeps it", QuestName(origin.quest), a_what);
+			};
+			switch (a_asked.act) {
+			case Act::kTakeAll:
+				if (session) {
+					refuse(counts.all, "take all they carry");
+				} else {
+					KeptIn(*frame, arg(0));
+				}
+				return !session;
+			case Act::kSetRace:
+				if (session) {
+					refuse(counts.races, "set their race");
+				}
+				return !session;
+			case Act::kValue:
+				{
+					if (!arg(0).IsString() || !arg(1).IsFloat()) {
+						return true;
+					}
+					const auto value = arg(0).GetString();
+					const auto asked = arg(1).GetFloat();
+					const auto may = KeepRules::MayChange(ledger, session, origin.quest, KeepRules::ValueId(value), asked);
+					if (may == asked || !(asked < 0.0f)) {
+						return true;
+					}
+					refuse(counts.values, std::format("lower {} by {} ({} of it the quest's own)", value, -asked, -may));
+					arg(1).SetFloat(may);
+					return may < 0.0f;
+				}
+			case Act::kGiveItem:
+			case Act::kTakeItem:
+				{
+					if (!arg(0).IsObject() || !arg(1).IsInt()) {
+						return true;
+					}
+					const auto form = arg(0).Unpack<RE::TESForm*>();
+					if (!form) {
+						return true;
+					}
+					const auto ref = form->As<RE::TESObjectREFR>();
+					const auto base = ref ? ref->GetBaseObject() : form->As<RE::TESBoundObject>();
+					const int  asked = arg(1).GetSInt();
+					if (!base) {
+						return true;  // a list of forms: the engine's own business
+					}
+					if (a_asked.act == Act::kGiveItem) {
+						ledger.Give(origin.quest, KeepRules::Kind::kItem, base->GetFormID(), asked);
+						return true;
+					}
+					const bool thing = session && (ref || HeldFor(self, base, origin.quest));
+					const int  may = KeepRules::MayTake(ledger, { session, base->GetFormID() == GOLD, thing, origin.quest, base->GetFormID(), asked });
+					if (may >= asked) {
+						counts.allowed += session ? 1 : 0;
+						return true;
+					}
+					refuse(counts.items, std::format("take {} x{} ({} of it the quest's own)", base->GetName(), asked, may));
+					if (may > 0) {
+						arg(1).SetSInt(may);
+					}
+					return may > 0;
+				}
+			default:
+				return true;
+			}
+		}
+
+		CallResult CallHook(IFunction* a_function, const RE::BSTSmartPointer<Stack>& a_stack, ErrorLogger* a_logger, VM* a_vm, bool a_tasklet)
+		{
+			// the table is the function's own: the one asked about is the struct it lies in
+			const auto table = *reinterpret_cast<const std::uintptr_t*>(a_function);
+			const auto asked = reinterpret_cast<const Asked*>(table - sizeof(std::uintptr_t) - offsetof(Asked, table));
+			if (a_stack && !Judge(*asked, *a_stack)) {
+				a_stack->returnValue.SetNone();
+				return CallResult::kCompleted;
+			}
+			return asked->call(a_function, a_stack, a_logger, a_vm, a_tasklet);
+		}
+
+		IFunction* FunctionOf(VM& a_vm, std::string_view a_type, std::string_view a_name)
+		{
+			RE::BSTSmartPointer<ObjectTypeInfo> type;
+			if (!a_vm.GetScriptObjectType1(RE::BSFixedString{ std::string{ a_type }.c_str() }, type) || !type || !type->IsLinkedValid()) {
+				return nullptr;
+			}
+			const auto functions = type->GetMemberFuncIter();
+			const std::string name{ a_name };
+			for (std::uint32_t i = 0; i < type->GetNumMemberFuncs(); ++i) {
+				const auto function = functions[i].func.get();
+				if (function && ::_stricmp(function->GetName().c_str(), name.c_str()) == 0) {
+					return function;
+				}
+			}
+			return nullptr;
+		}
+
+		// Gives each function its table. Asked before every stage made: a load may have made the script types anew.
+		void AskAll()
+		{
+			const auto vm = VM::GetSingleton();
+			if (!vm) {
+				return;
+			}
+			for (const auto& asked : AllAsked()) {
+				const auto function = FunctionOf(*vm, asked->type, asked->name);
+				if (!function) {
+					static std::set<std::string_view> said;
+					if (said.insert(asked->name).second) {
+						logs::warn("Keeps: {}.{} is not in this game: a friend's stage that calls it is not stopped", asked->type, asked->name);
+					}
+					continue;
+				}
+				auto&      held = *reinterpret_cast<std::uintptr_t*>(function);
+				const auto ours = reinterpret_cast<std::uintptr_t>(&asked->table[1]);
+				if (held == ours) {
+					continue;
+				}
+				if (asked->original == 0) {
+					const auto slots = function->GetIsNative() ? NATIVE_SLOTS : SCRIPT_SLOTS;
+					std::copy_n(reinterpret_cast<const std::uintptr_t*>(held) - 1, slots + 1, asked->table.begin());
+					asked->call = reinterpret_cast<CallFn>(asked->table[CALL_SLOT + 1]);
+					asked->table[CALL_SLOT + 1] = reinterpret_cast<std::uintptr_t>(&CallHook);
+					asked->original = held;
+				} else if (asked->original != held) {
+					logs::warn("Keeps: {}.{} came back as another kind of function: left as it is", asked->type, asked->name);
+					continue;
+				}
+				std::atomic_ref{ held }.store(ours, std::memory_order_release);
+			}
+		}
+
+		// ---- which fragment the game runs for a stage ----
+
+		struct Setting
+		{
+			std::uint32_t quest = 0;
+			bool          session = false;
+		};
+		thread_local Setting setting;  // the stage whose event the game's sink is on, on this thread
+
+		using StageFn = RE::BSEventNotifyControl (*)(RE::BSTEventSink<RE::TESQuestStageEvent>*, const RE::TESQuestStageEvent*, RE::BSTEventSource<RE::TESQuestStageEvent>*);
+		StageFn originalStage = nullptr;
+
+		bool StartUp(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+		{
+			const auto is = [&](const RE::TESQuestStage& a_s) { return a_s.data.index == a_stage && a_s.data.flags.any(RE::QUEST_STAGE_DATA::Flag::kStartUpStage); };
+			if (a_quest && a_quest->executedStages) {
+				for (const auto& stage : *a_quest->executedStages) {
+					if (is(stage)) {
+						return true;
+					}
+				}
+			}
+			if (a_quest && a_quest->waitingStages) {
+				for (const auto* stage : *a_quest->waitingStages) {
+					if (stage && is(*stage)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		RE::BSEventNotifyControl StageHook(RE::BSTEventSink<RE::TESQuestStageEvent>* a_sink, const RE::TESQuestStageEvent* a_event,
+			RE::BSTEventSource<RE::TESQuestStageEvent>* a_source)
+		{
+			const auto before = setting;
+			setting = {};
+			if (a_event && a_event->formID != 0) {
+				const bool      startUp = StartUp(RE::TESForm::LookupByID<RE::TESQuest>(a_event->formID), a_event->stage);
+				std::lock_guard guard{ lock };
+				setting = { a_event->formID, marks.OfSession(a_event->formID, a_event->stage, startUp, Clock::now()) };
+				counts.stages += setting.session ? 1 : 0;
+			}
+			const auto result = originalStage(a_sink, a_event, a_source);
+			setting = before;
+			return result;
+		}
+
+		using DispatchFn = bool (*)(VM*, RE::VMHandle, const RE::BSFixedString&, const RE::BSFixedString&, IFunctionArguments*, RE::BSTSmartPointer<IStackCallbackFunctor>&);
+		DispatchFn originalDispatch = nullptr;
+		constexpr std::size_t DISPATCH_SLOT = 0x28;  // DispatchMethodCall2
+
+		bool DispatchHook(VM* a_vm, RE::VMHandle a_handle, const RE::BSFixedString& a_script, const RE::BSFixedString& a_function, IFunctionArguments* a_args,
+			RE::BSTSmartPointer<IStackCallbackFunctor>& a_result)
+		{
+			if (setting.quest != 0) {
+				std::lock_guard guard{ lock };
+				marks.Fragment(setting.quest, a_function.c_str() ? a_function.c_str() : "", setting.session);  // before it can run
+				counts.fragments += setting.session ? 1 : 0;
+			}
+			return originalDispatch(a_vm, a_handle, a_script, a_function, a_args, a_result);
+		}
+	}
+
+	bool Install()
+	{
+		const auto game = RE::SkyrimVM::GetSingleton();
+		const auto vm = VM::GetSingleton();
+		if (installed || !game || !vm) {
+			return installed;
+		}
+		// the objects' own tables: no address of a table is needed
+		const auto sink = static_cast<RE::BSTEventSink<RE::TESQuestStageEvent>*>(game);
+		const auto dispatch = *reinterpret_cast<const std::uintptr_t*>(vm);
+		if (!VtableHook::Slot<DispatchFn>(dispatch, DISPATCH_SLOT, &DispatchHook, originalDispatch, "Keeps", "script engine's method call") ||
+			!VtableHook::Slot<StageFn>(*reinterpret_cast<const std::uintptr_t*>(sink), 1, &StageHook, originalStage, "Keeps", "script engine's stage event")) {
+			logs::warn("Keeps: a friend's stage takes from our player what it takes from its own");
+			return false;
+		}
+		installed = true;
+		return true;
+	}
+
+	void AfterLoad()
+	{
+		if (installed) {
+			AskAll();
+		}
+	}
+
+	void BeforeStage(const RE::TESQuest* a_quest, std::uint16_t a_stage)
+	{
+		if (!installed || !a_quest) {
+			return;
+		}
+		AskAll();
+		const auto      now = Clock::now();
+		std::lock_guard guard{ lock };
+		marks.Stage(a_quest->GetFormID(), a_stage, now);
+		marks.Start(a_quest->GetFormID(), now);  // a stage set on a quest that does not run starts it
+	}
+
+	void BeforeStart(const RE::TESQuest* a_quest)
+	{
+		if (!installed || !a_quest) {
+			return;
+		}
+		AskAll();
+		std::lock_guard guard{ lock };
+		marks.Start(a_quest->GetFormID(), Clock::now());
+	}
+
+	void Given(std::uint32_t a_quest, std::uint32_t a_item, std::uint32_t a_count)
+	{
+		std::lock_guard guard{ lock };
+		ledger.Give(a_quest, KeepRules::Kind::kItem, a_item, static_cast<int>((std::min<std::uint32_t>)(a_count, KeepRules::MAX_COUNT)));
+	}
+
+	void WriteCoSave(SKSE::SerializationInterface* a_intf)
+	{
+		std::vector<KeepRules::Ledger::Row> rows;
+		{
+			std::lock_guard guard{ lock };
+			rows = ledger.Rows();
+		}
+		// a thing made as the game ran has no name a load can find again
+		std::erase_if(rows, [](const auto& a_row) { return a_row.quest >= 0xFF000000 || (a_row.kind == KeepRules::Kind::kItem && a_row.id >= 0xFF000000); });
+		if (rows.empty()) {
+			return;
+		}
+		if (!a_intf->OpenRecord(COSAVE_KEEPS, COSAVE_KEEPS_VERSION)) {
+			logs::warn("Co-save: could not open the record of what quests gave");
+			return;
+		}
+		const auto count = static_cast<std::uint32_t>(rows.size());
+		a_intf->WriteRecordData(&count, sizeof(count));
+		a_intf->WriteRecordData(rows.data(), static_cast<std::uint32_t>(rows.size() * sizeof(rows[0])));
+	}
+
+	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length)
+	{
+		using Row = KeepRules::Ledger::Row;
+		std::uint32_t count = 0;
+		if (a_version != COSAVE_KEEPS_VERSION || a_length < sizeof(count) || a_intf->ReadRecordData(&count, sizeof(count)) != sizeof(count) ||
+			count > KeepRules::MAX_LEDGER || a_length != sizeof(count) + count * sizeof(Row)) {
+			logs::warn("Co-save: a record of what quests gave that can't be read (version {}, {} bytes)", a_version, a_length);
+			return;
+		}
+		std::vector<Row> rows;
+		for (std::uint32_t i = 0; i < count; ++i) {
+			Row row;
+			if (a_intf->ReadRecordData(&row, sizeof(row)) != sizeof(row)) {
+				logs::warn("Co-save: the record of what quests gave ended early");
+				break;
+			}
+			// a quest or an item of a plugin this load order lacks is gone
+			if (a_intf->ResolveFormID(row.quest, row.quest) && (row.kind != KeepRules::Kind::kItem || a_intf->ResolveFormID(row.id, row.id))) {
+				rows.push_back(row);
+			}
+		}
+		std::lock_guard guard{ lock };
+		ledger.Load(rows);
+	}
+
+	void RevertCoSave()
+	{
+		std::lock_guard guard{ lock };
+		ledger.Load({});
+		marks.Clear();
+	}
+
+	std::string Command(std::string_view a_args)
+	{
+		if (a_args.starts_with("strip ")) {
+			std::uint32_t id = 0;
+			const auto    text = a_args.substr(6);
+			std::from_chars(text.data(), text.data() + text.size(), id, 16);
+			const auto to = RE::TESForm::LookupByID<RE::TESObjectREFR>(id);
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto vm = VM::GetSingleton();
+			const auto policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+			if (!to || !player || !policy) {
+				return "keeps: no such container";
+			}
+			const auto handle = policy->GetHandleForObject(RE::PlayerCharacter::FORMTYPE, player);
+			RE::BSTSmartPointer<Object> object;
+			if (!vm->FindBoundObject(handle, "Actor", object) || !object) {
+				if (!vm->CreateObject2("Actor", object) || !object) {
+					return "keeps: the script engine made no object for our player";
+				}
+				vm->GetObjectBindPolicy()->BindObject(object, handle);
+			}
+			RE::BSTSmartPointer<IStackCallbackFunctor> none;
+			const auto args = RE::MakeFunctionArguments(static_cast<RE::TESObjectREFR*>(to), false, false);
+			const bool sent = vm->DispatchMethodCall1(object, "RemoveAllItems", args, none);
+			return sent ? "keeps: sent" : "keeps: the script engine took no call";
+		}
+		const auto player = RE::PlayerCharacter::GetSingleton();
+		const auto race = player ? player->GetRace() : nullptr;
+		const auto values = player ? player->AsActorValueOwner() : nullptr;
+		std::size_t asked = 0;
+		for (const auto& one : AllAsked()) {
+			asked += one->original != 0 ? 1 : 0;
+		}
+		std::lock_guard guard{ lock };
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} calls={} allowed={} ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.calls, counts.allowed, ledger.Size(), last);
+	}
+}

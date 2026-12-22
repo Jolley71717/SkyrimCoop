@@ -1182,7 +1182,7 @@ public static class MoveScan
     // Quick starts: stages that jump ahead for testing (no player sets them) and look like a next quest's start.
     static readonly string[] QUICK_STARTS = { "DA08 1" };
     // The quests that are each game's own whatever their record says (the audit's own list).
-    static readonly string[] OWN_QUESTS = { "MQ101", "RelationshipMarriage", "BYOHRelationshipAdoption" };
+    static readonly string[] OWN_QUESTS = { "MQ101", "RelationshipMarriage", "BYOHRelationshipAdoption", "VC01" };
 
     // Why a debt of a row's stage is not one a game that drops the stage has to pay, or null: it is (STAGE_OWED). a_all: all
     // of that stage's debts. A quest's: one a session shares, not running from the game's start, set at a stage that does
@@ -1324,6 +1324,77 @@ public static class MoveScan
             if (s.Form >> 24 != 0) throw new Exception(s.Form.ToString("X8") + ": a container of an add-on, which the rows cannot name");
             sb.Append(string.Format("\t\t0x{0:X8},  // {1}\n", s.Form, s.Why));
         }
+        sb.Append("\t} };\n}\n");
+        return sb.ToString();
+    }
+
+    static readonly string[] SELF = { "SetRace", "RemoveSpell", "RemoveShout", "RemovePerk" };
+    // What a function's own code does to what the player is (a parameter may be the player), or null.
+    static string Self(List<SkyrimFiles.Instr> a_code, SkyrimFiles.Func a_f, SkyrimFiles.Quest a_quest, bool a_raceOnly)
+    {
+        var players = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Func<string, bool> player = v => players.Contains(v) || PlayerName(v) || PlayerForm(v, a_quest) || a_f.Params.Contains(v, StringComparer.OrdinalIgnoreCase);
+        foreach (var i in a_code)
+        {
+            if (i.Op == SkyrimFiles.CALLSTATIC && Is(i.Args[0], "game") && Is(i.Args[1], "GetPlayer")) { players.Add(i.Args[2]); continue; }
+            if (i.Op == SkyrimFiles.ASSIGN || i.Op == SkyrimFiles.CAST) { if (player(i.Args[1])) players.Add(i.Args[0]); else players.Remove(i.Args[0]); continue; }
+            if (i.Op != SkyrimFiles.CALLMETHOD) continue;
+            if ((a_raceOnly ? Is(i.Args[0], "SetRace") : SELF.Any(n => Is(n, i.Args[0]))) && player(i.Args[1])) return i.Args[0];
+            players.Remove(i.Args[2]);
+        }
+        return null;
+    }
+
+    // The scripts that make the player another kind of being (one of their functions sets the player's race: a vampire
+    // made, cured), and which of their functions the stages of quests a session may share call from outside: each that
+    // sets the race or takes a spell, a shout or a perk, itself or through what it calls. "script.function" to the stages.
+    public static SortedDictionary<string, SortedSet<string>> CharacterCalls(string a_data)
+    {
+        Game.Load(a_data);
+        var beings = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        Func<string, bool> being = s =>
+        {
+            bool known; Game.Script sc; SkyrimFiles.Quest q;
+            if (beings.TryGetValue(s, out known)) return known;
+            Game.questOfScript.TryGetValue(s, out q);
+            return beings[s] = Game.scripts.TryGetValue(s, out sc) && sc.Funcs.Values.Any(f => new Walk { Direct = (c, g, z) => Self(c, g, z, true), OwnOnly = true }.Function(f, null, q, new HashSet<string>()) != null);
+        };
+        var found = new SortedDictionary<string, SortedSet<string>>(StringComparer.Ordinal);
+        foreach (var quest in Game.quests.Values.Where(q => Game.Typed(q) && !OWN_QUESTS.Any(e => Is(e, q.Edid))))
+            foreach (var stage in quest.Stages.Select(s => s.Index).Distinct())
+            {
+                var walk = new Walk { Direct = (c, f, z) => null };
+                walk.Call = (f, i, z) =>
+                {
+                    if (i.Op != SkyrimFiles.CALLMETHOD) return;
+                    var type = TypeOf(f, i.Args[1]); string owner;
+                    if (type == null || Is(type, f.Obj) || (z != null && (Is(type, z.FragmentScript) || z.Scripts.Any(s => Is(s, type)))) || !being(type)) return;
+                    var g = Find(type, i.Args[0], out owner); SkyrimFiles.Quest gq;
+                    if (g == null) return;
+                    Game.questOfScript.TryGetValue(owner, out gq);
+                    if (new Walk { Direct = (c, h, y) => Self(c, h, y, false) }.Function(g, null, gq, new HashSet<string>()) == null) return;
+                    var key = Game.scripts[owner].Obj.Name + "." + g.Name; SortedSet<string> at;
+                    if (!found.TryGetValue(key, out at)) found[key] = at = new SortedSet<string>(StringComparer.Ordinal);
+                    at.Add(quest.Edid + " " + stage);
+                };
+                walk.Stage(quest, stage);
+            }
+        return found;
+    }
+
+    // src/game/CharacterCalls.h: those functions (ASCII, LF).
+    public static string CharacterHeader(string a_data)
+    {
+        var all = CharacterCalls(a_data);
+        var sb = new StringBuilder();
+        sb.Append("#pragma once\n\n#include <array>\n#include <string_view>\n\n");
+        sb.Append("// Written by tools/questscan.ps1 -Write from the game's own files; do not edit by hand, run it again. The functions of\n");
+        sb.Append("// scripts that make the player another kind of being (they set the player's race) which a stage of a quest a session may\n");
+        sb.Append("// share calls (tools/questscan.cs, CharacterCalls), each with those stages. Not run for a stage another player set: who\n");
+        sb.Append("// becomes a vampire is the player who chose it (Keeps).\n");
+        sb.Append("namespace KeepRules\n{\n\tstruct CharacterCall\n\t{\n\t\tstd::string_view script;\n\t\tstd::string_view function;\n\t};\n\n");
+        sb.Append("\tinline constexpr std::array<CharacterCall, " + all.Count + "> CHARACTER_CALLS{ {\n");
+        foreach (var row in all) sb.Append(string.Format("\t\t{{ \"{0}\", \"{1}\" }},  // {2}\n", row.Key.Split('.')[0], row.Key.Split('.')[1], string.Join(", ", row.Value.ToArray())));
         sb.Append("\t} };\n}\n");
         return sb.ToString();
     }

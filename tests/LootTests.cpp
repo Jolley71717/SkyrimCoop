@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <map>
+#include <set>
 #include <string>
 #include <unordered_set>
 #include <utility>
@@ -585,7 +586,7 @@ namespace
 		Carried                               carried, held;
 		LootRules::TakenBook                  taken;
 
-		Holder Facts() const { return { .kind = HolderKind::kContainer, .stash = LootRules::IsStash(chest, jails) }; }
+		Holder Facts() const { return { .kind = HolderKind::kContainer, .stash = LootRules::IsStash(chest, jails, std::set<std::uint32_t>{}) }; }
 
 		std::vector<LootEntry> MoveAll(Carried& a_from, Carried& a_to, bool a_take)
 		{
@@ -690,18 +691,36 @@ TEST("loot stash: the scan's containers and the jails' are each player's own, ta
 {
 	const std::unordered_set<std::uint32_t> none;
 	for (const std::uint32_t ref : { 0x000D0754u, 0x000539EFu, 0x00039CF1u, 0x0002AC73u }) {  // the Augur's, Delphine's, the embassy's, Sheogorath's
-		CHECK(LootRules::IsStash(ref, none));
+		CHECK(LootRules::IsStash(ref, none, none));
 	}
-	CHECK(LootRules::IsStash(JAIL_CHEST, JAILS));
-	CHECK(!LootRules::IsStash(JAIL_CHEST, none));  // known only by the crime data
-	CHECK(!LootRules::IsStash(0x000D9A2C, JAILS));
-	CHECK(!LootRules::IsStash(0, JAILS));
+	CHECK(LootRules::IsStash(JAIL_CHEST, JAILS, none));
+	CHECK(!LootRules::IsStash(JAIL_CHEST, none, none));  // known only by the crime data
+	CHECK(!LootRules::IsStash(0x000D9A2C, JAILS, none));
+	CHECK(!LootRules::IsStash(0, JAILS, none));
 	const Holder stash{ .kind = HolderKind::kContainer, .stash = true };
 	CHECK(Of(stash, GOLD, false) == Scope::kStash);
 	CHECK(LootRules::HolderScope(stash, false) == Scope::kStash);  // never said empty
 	CHECK(Judge(true, stash, GOLD, false).verdict == Verdict::kSkip);
 	CHECK(Judge(true, stash, Item{}, true).verdict == Verdict::kSkip);
 	CHECK(Judge(false, stash, GOLD, false).verdict == Verdict::kSkip);  // not kept waiting for its place to load
+}
+
+TEST("loot stash: a container a script once put all our player carried in is theirs alone from then on; a person, a body and a runtime one are not marked")
+{
+	const std::set<std::uint32_t> none;
+	LootRules::KeptBook           kept;
+	constexpr std::uint32_t       MOD_CHEST = 0x05000D62;
+	CHECK(!LootRules::IsStash(MOD_CHEST, JAILS, kept));
+	CHECK(kept.Took(MOD_CHEST, true, false));
+	CHECK(!kept.Took(MOD_CHEST, true, false));  // said once
+	CHECK(LootRules::IsStash(MOD_CHEST, JAILS, kept));
+	CHECK(!LootRules::IsStash(MOD_CHEST + 1, JAILS, kept));
+	CHECK(!kept.Took(0x14, false, false));
+	CHECK(!kept.Took(0xFF000D62, true, true));
+	CHECK(!kept.Took(0, true, false));
+	CHECK(kept.All().size() == std::size_t{ 1 });
+	kept.Clear();
+	CHECK(!LootRules::IsStash(MOD_CHEST, JAILS, kept));
 }
 
 TEST("loot scope: keys, books, quest items, instances and runtime forms stay each player's own")
