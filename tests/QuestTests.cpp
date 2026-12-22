@@ -2104,6 +2104,38 @@ TEST("quest audit: the hand list of each player's own quests and the stage rows 
 	CHECK(mq206->nearStages > 0);
 }
 
+TEST("quests: one that ends and goes off between two polls is read for its end, one off before the base is not")
+{
+	const auto                       t0 = Clock::time_point{} + 1h;
+	const std::vector<std::uint32_t> none;
+	QuestRules::WentOff              off;
+	CHECK(off.Poll({ 0x300, 0x100 }, t0).empty());
+	// it ran at the last poll and does not now: read, for as long as its report may be held
+	CHECK((off.Poll({ 0x300 }, t0 + 1s) == std::vector<std::uint32_t>{ 0x100 }));
+	CHECK((off.Poll({ 0x300 }, t0 + 1s + QuestRules::APART_WAIT) == std::vector<std::uint32_t>{ 0x100 }));
+	CHECK(off.Poll({ 0x300 }, t0 + 1s + QuestRules::ENDED_LOOK).empty());
+	// it started, ended and went off with no poll between: its stage says so
+	off.Touched(0x200, t0 + 20s);
+	CHECK((off.Poll({ 0x300 }, t0 + 20s) == std::vector<std::uint32_t>{ 0x200 }));
+	// it runs again: the poll of the running ones reads it
+	CHECK(off.Poll({ 0x200, 0x300 }, t0 + 21s).empty());
+	// a new base: what went off before it is no news
+	off.Clear();
+	CHECK(off.Poll(none, t0 + 22s).empty());
+}
+
+TEST("quests: the end of a quest that went off is said once, and a base's own end never")
+{
+	const auto ended = QuestRules::ObjectivesAndEnd({ .questId = 0x100, .current = 255, .completed = true, .failed = true });
+	REQUIRE(ended.size() == 1);
+	QuestRules::View view;
+	CHECK(view.Offer(ended[0]));
+	CHECK(!view.Offer(ended[0]));
+	QuestRules::View based;
+	based.Rebase(ended);
+	CHECK(!based.Offer(ended[0]));
+}
+
 TEST("quest audit: a game's own judgement against the audit is the same, apart, missing, or not the base game's")
 {
 	using QuestRules::AuditCheck;

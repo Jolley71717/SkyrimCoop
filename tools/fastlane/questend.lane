@@ -1,0 +1,34 @@
+# A quest that fails, or completes, and goes off within one stage: its end is in the session's record too, not its stage
+# alone. The apprentices' first quests do so (stage 255 fails, 200 completes; both go off at once). Before this the poll
+# read quests that run only, and never saw their end. About 40 s.
+#   tools\fastlane\fastlane.ps1 questend
+# Anywhere. It starts and ends two quests in the running game: load your save again afterwards, and do not save.
+title a quest that ends and goes off within a stage has its end in the session's record
+
+step fails
+need game
+dev 'quests start 000958B3' -- started (set-up)
+wait 3
+dev 'quest 000958B3'
+expect reply 'quest=MGRAppJzargo01 .*enabled=1 completed=0 failed=0 ' -- it runs (engine state)
+set RUNS 'quest 000958B3' 'enabled=(1) completed=0 failed=0 ' -- the rest needs it running
+expect reply ' sessionEnd=- ' -- the session has no end of it
+dev console setstage MGRAppJzargo01 255 -- it fails and goes off at once
+wait 4
+dev 'quest 000958B3'
+expect reply 'enabled=0 completed=1 failed=1 ' -- failed, and off (engine state)
+expect reply ' sessionEnd=failed ' -- the session has it failed
+
+step completes
+need game
+dev 'quests start 000C0416' -- started (set-up)
+wait 3
+dev 'quest 000C0416'
+expect reply 'quest=MGRAppBrelyna01 .*enabled=1 completed=0 failed=0 ' -- it runs (engine state)
+set ALSO 'quest 000C0416' 'enabled=(1) completed=0 failed=0 ' -- the rest needs it running
+expect reply ' sessionEnd=- ' -- the session has no end of it
+dev console setstage MGRAppBrelyna01 200 -- it completes and goes off at once
+wait 4
+dev 'quest 000C0416'
+expect reply 'enabled=0 completed=1 failed=0 ' -- completed, and off (engine state)
+expect reply ' sessionEnd=completed ' -- the session has it completed

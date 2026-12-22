@@ -64,6 +64,7 @@ namespace QuestSync
 		QuestRules::Maker              maker;
 		QuestRules::MoveGuard          guard;
 		QuestRules::Apart              apart;
+		QuestRules::WentOff            wentOff;  // quests to read for their end though they do not run
 		// The friends in the session, each with the last time it was read near ours (Near; zero: never): a stage that
 		// moves the player is judged near by where its doer was as the word came, not where the stage took them.
 		std::unordered_map<std::uint32_t, Clock::time_point> friends;
@@ -1428,14 +1429,29 @@ namespace QuestSync
 			return QuestRules::Snapshot(std::move(reads));
 		}
 
-		// What the poll reads now: the objectives and ends of the shared quests that run.
-		std::vector<Entry> Polled()
+		void AddRead(RE::TESQuest* a_quest, std::vector<Entry>& a_out)
 		{
-			std::vector<Entry> out;
+			const auto some = QuestRules::ObjectivesAndEnd(ReadOf(a_quest));
+			a_out.insert(a_out.end(), some.begin(), some.end());
+		}
+
+		// What the poll reads now: the objectives and ends of the shared quests that run, and of those that ended and went
+		// off since the last one (QuestRules::WentOff).
+		std::vector<Entry> Polled(Clock::time_point a_now)
+		{
+			std::vector<Entry>         out;
+			std::vector<std::uint32_t> running;
 			EachShared(Runs, [&](RE::TESQuest* a_quest) {
-				const auto some = QuestRules::ObjectivesAndEnd(ReadOf(a_quest));
-				out.insert(out.end(), some.begin(), some.end());
+				running.push_back(a_quest->GetFormID());
+				AddRead(a_quest, out);
 			});
+			for (const auto id : wentOff.Poll(std::move(running), a_now)) {
+				const auto quest = QuestOf(id);
+				// a radiant job's end goes with its run's (EndRun)
+				if (quest && ClassOf(quest) == Class::kShared && !quest->IsEnabled() && (quest->IsCompleted() || Failed(quest))) {
+					AddRead(quest, out);
+				}
+			}
 			return out;
 		}
 
@@ -1443,7 +1459,9 @@ namespace QuestSync
 		// host's reset, a load). A friend's quests further on than the session's are its own until the session gets there.
 		void Rebase(Clock::time_point a_now)
 		{
-			const auto held = Polled();
+			wentOff.Clear();
+			auto held = Polled(a_now);
+			EachEnded([&](RE::TESQuest* a_quest) { AddRead(a_quest, held); });
 			view.Rebase(held);
 			std::vector<std::pair<std::uint32_t, std::uint16_t>> at;
 			if (!host) {
@@ -1508,6 +1526,7 @@ namespace QuestSync
 			maker.Clear();
 			guard.Clear();
 			apart.Clear();
+			wentOff.Clear();
 			again.clear();
 			heldStages.clear();
 			checks.clear();
@@ -1822,6 +1841,7 @@ namespace QuestSync
 			}
 			if (event.kind == StageEvent::kStop) {
 				seen.erase(event.quest);  // a run's stages end with it: a radiant job started again sets them anew
+				wentOff.Touched(event.quest, now);
 				if (host) {
 					// a radiant job's stop is said once its stages (this batch's, and any the engine reports just after) and
 					// its end are said: StopsDue, below
@@ -1835,6 +1855,7 @@ namespace QuestSync
 				continue;
 			}
 			seen[event.quest].insert(event.stage);
+			wentOff.Touched(event.quest, now);
 			maker.Done(event.quest, event.stage, now);
 			Unpark(event.quest, now);
 			if (quest && SharedHere(quest)) {
@@ -1954,7 +1975,7 @@ namespace QuestSync
 		}
 		if (now >= nextPoll) {
 			nextPoll = now + POLL_EVERY;
-			for (const auto& entry : Polled()) {
+			for (const auto& entry : Polled(now)) {
 				if (ApartSay(entry.questId, now) == QuestRules::Apart::Say::kReport && view.Offer(entry)) {
 					news.push_back(entry);
 				}
