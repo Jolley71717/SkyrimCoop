@@ -278,6 +278,21 @@ TEST("drops: the item, its enchantment, its poison and its place are named by th
 	CHECK(atHost->cell == 0x03000D62);
 	CHECK(atHost->dropId == 4);
 
+	// Whom it was stolen from is named by its plugin too: someone of B.esp.
+	auto stolen = Item(16, 0x01000800);
+	stolen.poison = 0x01000900;
+	const auto stolenOut = through(guestEdge, Way::kToSession, Protocol::Encode(stolen, MT::kReportDrop));
+	REQUIRE(stolenOut);
+	const auto stolenAtHost = through(hostEdge, Way::kToLocal, Protocol::Encode(Numbered(*stolenOut, 7, 2), MT::kDropPlaced));
+	REQUIRE(stolenAtHost);
+	CHECK(Protocol::StolenFrom(*stolenAtHost) == 0x03000900);
+	stolen.poison = 0x04000900;  // someone of Extra.esp, which the host lacks: no copy there
+	const auto lacked = through(guestEdge, Way::kToSession, Protocol::Encode(stolen, MT::kReportDrop));
+	REQUIRE(lacked);
+	const auto lackedAtHost = through(hostEdge, Way::kToLocal, Protocol::Encode(Numbered(*lacked, 8, 2), MT::kDropPlaced));
+	REQUIRE(lackedAtHost);
+	CHECK(lackedAtHost->base == 0);
+
 	// An item of Extra.esp, or one enchanted by it: the host lacks it, so its base is 0 there (no copy), the drop still
 	// known (it hears who takes it).
 	const auto extra = through(guestEdge, Way::kToSession, Protocol::Encode(Item(12, 0x04000800), MT::kReportDrop));
@@ -663,6 +678,11 @@ TEST("drop judge: a dropped item made at run time is given; no reference, a plug
 	CHECK(with([](ItemFacts& a_f) { a_f.runtimeBase = true; }) == Givable::kRuntime);
 	CHECK(with([](ItemFacts& a_f) { a_f.runtimeEnchantment = true; }) == Givable::kRuntime);
 	CHECK(with([](ItemFacts& a_f) { a_f.runtimePoison = true; }) == Givable::kRuntime);
+	// Stolen: given, unless whom from can't be said to the others.
+	CHECK(with([](ItemFacts& a_f) { a_f.stolen = true; }) == Givable::kYes);
+	CHECK(with([](ItemFacts& a_f) { a_f.poisoned = true; }) == Givable::kYes);
+	CHECK(with([](ItemFacts& a_f) { a_f.stolen = true; a_f.ownerUntold = true; }) == Givable::kOwner);
+	CHECK(with([](ItemFacts& a_f) { a_f.stolen = true; a_f.poisoned = true; }) == Givable::kOwner);
 	CHECK(with([](ItemFacts& a_f) { a_f.count = 0; }) == Givable::kCount);
 	CHECK(with([](ItemFacts& a_f) { a_f.count = Protocol::MAX_DROP_COUNT + 1; }) == Givable::kCount);
 	// Every kind a player carries, judged by its type, a mod's as the game's.
@@ -673,6 +693,29 @@ TEST("drop judge: a dropped item made at run time is given; no reference, a plug
 	for (std::size_t i = 0; i < GIVABLE_COUNT; ++i) {
 		CHECK(std::string{ GivableName(static_cast<Givable>(i)) } != "?");
 	}
+}
+
+TEST("drop owner: a copy is its own game's player's, or whoever's it was stolen from, over the wire; from someone this game lacks it is nobody's to place")
+{
+	constexpr std::uint32_t INN = 0x35D44;
+	DroppedItem             item;
+	item.nonce = 1;
+	item.base = 0x1397E;
+	CHECK(Protocol::StolenFrom(item) == 0);
+	CHECK(OwnerOf(item, FormIs::kNone) == Whose::kOurs);  // never none: that is the place's owner
+	item.poison = 0x3A5A4;
+	item.poisonCount = 2;
+	CHECK(Protocol::StolenFrom(item) == 0);
+	CHECK(OwnerOf(item, FormIs::kNone) == Whose::kOurs);
+	item.poison = INN;  // as DropSync's Describe says it
+	item.poisonCount = 0;
+	const auto read = Protocol::DecodeDroppedItem(Protocol::Encode(item, MT::kReportDrop));
+	REQUIRE(read.has_value());
+	CHECK(Protocol::StolenFrom(*read) == INN);
+	CHECK(OwnerOf(*read, FormIs::kSomeone) == Whose::kTheirs);
+	CHECK(OwnerOf(*read, FormIs::kNone) == Whose::kUnknown);
+	CHECK(OwnerOf(*read, FormIs::kOther) == Whose::kUnknown);
+	CHECK(OwnerOf(*read, FormIs::kPotion) == Whose::kOurs);  // 0.3.0's poison with no hits left
 }
 
 TEST("drop rest: an item is at rest once still for STILL_FOR, no sooner than MIN_WAIT, and at MAX_WAIT wherever it is")
