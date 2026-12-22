@@ -2,7 +2,7 @@
 # as we leave a session is whole after a save and a load; and five dropped and taken up again, with three dropped in their place
 # before the server has answered, are three in the session, not five. One tempered, enchanted and named keeps all that through
 # such a save, and a stolen one is stolen still. The answer is held back by cutting the line to the
-# server for some seconds (docs/FASTLANE.md, `line`). Every count is the engine's own inventory. About seven minutes.
+# server for some seconds (docs/FASTLANE.md, `line`). Every count is the engine's own inventory. About eight minutes.
 #   tools\fastlane\fastlane.ps1 drops
 # Stand anywhere: the lane jumps to the game's own warehouse of bookshelves, which nobody owns (set-up). Our player's bag
 # is emptied. It writes and loads saves of its own (SkyrimCoopLaneDrops, W and S), and no other. Load a save after it.
@@ -48,6 +48,13 @@ expect reply 'count=0$' -- they lie there, not in the bag
 dev console save SkyrimCoopLaneDrops
 wait until game 'Save: saving .SkyrimCoopLaneDrops' 10
 wait 6
+set FIRSTLIFE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
+dev drops ref $FIRSTLIFE
+expect reply 'found=1' -- it is there first
+dev use $FIRSTLIFE -- taken up after the save: a load finds an object of that number still in memory and leaves it its extras, whatever the save holds
+wait 4
+dev drops ref $FIRSTLIFE
+expect reply 'found=0' -- out of the game's memory: what lies there after the load is made from the save
 dev console load SkyrimCoopLaneDrops
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
@@ -107,6 +114,13 @@ wait 3
 dev console save SkyrimCoopLaneDropsW
 wait until game 'Save: saving .SkyrimCoopLaneDropsW' 10
 wait 6
+set OLDBLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
+dev drops ref $OLDBLADE
+expect reply 'found=1' -- it is there first
+dev use $OLDBLADE -- taken up after the save: a load finds an object of that number still in memory and leaves it its extras, whatever the save holds
+wait 4
+dev drops ref $OLDBLADE
+expect reply 'found=0' -- out of the game's memory: what lies there after the load is made from the save
 dev console load SkyrimCoopLaneDropsW
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
@@ -170,6 +184,13 @@ wait 3
 dev console save SkyrimCoopLaneDropsS
 wait until game 'Save: saving .SkyrimCoopLaneDropsS' 10
 wait 6
+set OLDLOOT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
+dev drops ref $OLDLOOT
+expect reply 'found=1' -- it is there first
+dev use $OLDLOOT -- taken up after the save: a load finds an object of that number still in memory and leaves it its extras, whatever the save holds
+wait 4
+dev drops ref $OLDLOOT
+expect reply 'found=0' -- out of the game's memory: what lies there after the load is made from the save
 dev console load SkyrimCoopLaneDropsS
 wait until game 'Load: done' 60
 expect engine 14 3d == 1 60
@@ -187,15 +208,22 @@ dev console player.additem 0005ACE4 8 -- set-up: eight
 dev session join 127.0.0.1:$LINE
 wait until game 'Drops: told the session' 30
 wait 3
+stop bot:stays -- its stand-in would go while the line is cut, and its number be the next one given
+wait 8
 dev drops list
 expect reply '^lying=0' -- nothing lies in the session
 set FIVE 'drops drop 5ACE4 5' 'ref=([0-9A-F]{8})' -- five of them dropped
+wait 2
 line down
-wait 5.5
+wait 3.5
 dev drops
 expect reply ' lying=0 .* reported=1 ' -- told to the server, which can't have heard it yet
+dev drops ref $FIVE
+expect reply 'found=1' -- it is there first
 dev use $FIVE -- taken up again
-wait 0.5
+wait 1.5
+dev drops ref $FIVE
+expect reply 'found=0' -- the game has let go of that number
 dev drops count 5ACE4
 expect reply 'count=8$' -- all eight in the bag
 dev drops drop 5ACE4 3 -- and three dropped
