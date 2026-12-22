@@ -89,6 +89,7 @@ public class FakeSoakGame
 	}
 
 	long tickLost, freed;
+	string we = "2", wi = "0";  // the encounters' switches, as a lane may have left them
 	// The planted faults that come by themselves, once the first friends have been in.
 	void Plant()
 	{
@@ -113,6 +114,7 @@ public class FakeSoakGame
 		if (plant == "hang") { planted = true; Thread.Sleep(3600000); }
 		if (plant == "crash") { Environment.Exit(3); }
 		if (plant == "red") { planted = true; Log("E", "Players: a planted error"); }
+		if (plant == "lost") { planted = true; Log("W", "the renderer's device: removed, reason 887A0005"); Thread.Sleep(3600000); }
 	}
 
 	void Heard(string line)
@@ -189,6 +191,9 @@ public class FakeSoakGame
 			if (w.Length == 3) return "weather=0010A7A8 kind=" + w[2] + " of=4";
 			var weather = Weather();
 			return "ready=1 hour=" + hour + " weather=" + weather + " asked=" + (weather == "0010A230" ? "00000000" : weather);
+		case "encounters":
+			if (plant == "noenc") return "error: unknown command encounters";
+			return "switch=" + (plant == "encoff" ? "0" : we) + " running=none of=29 eventSwitch=" + wi + " events=none ofEvents=12 talk=none";
 		case "console":
 			if (w[1] == "save") {
 				saveCount++;
@@ -196,6 +201,9 @@ public class FakeSoakGame
 				Log("I", "Save: saving \"" + w[2] + "\"");
 			}
 			if (w[1] == "load") { if (plant == "loadleak") leaked.Add(new byte[400 << 20]); Log("I", "Load: about to load \"" + w[2] + "\""); Thread.Sleep(1500); Log("I", "Load: done"); if (plant != "unfreed") freed = joins; }
+			if (w[1] == "load" && plant == "encload") we = "0";
+			if (w[1] == "set" && w[2] == "WEEnabled") { if (plant != "encoff" && we != "0") we = w[4]; return "ran"; }
+			if (w[1] == "set" && w[2] == "WIEventsEnabled") { if (plant != "evoff") wi = w[4]; return "ran"; }
 			if (w[1] == "set" && plant == "refuses") return "error: planted";
 			if (w[1] == "set") hour = w[4] + ".010";
 			return "ran";
@@ -288,7 +296,14 @@ if (-not $Quick) {
 		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'back at 0 after having been above it: .*actors not freed.*stand-ins not freed', 'back at 0 after having been above it: .*server players, stand-ins', 'memory in use \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
 		Test-Run 'a planted leak of memory: FAIL' 'leak' 3.5 'rejoin,weather' 1 @('FAIL  memory in use')
 		Test-Run 'more asked for at each load than the plain game does: FAIL' 'loadleak' 3 'save' 1 @('FAIL  memory asked for') 1
-		Test-Run 'nearly nothing left for the game to ask for: the run ends' 'none' 1 'rejoin' 1 @('Windows has only 1000 MB left') 1 'commit'
+		Test-Run 'nearly nothing left for the game to ask for: the run ends' 'none' 1 'rejoin' 2 @('soak: NOT JUDGED, this PC.s limit', 'Windows has only 1000 MB left') 1 'commit'
+		Test-Run 'a full graphics card: the run ends, naming the card' 'none' 1 'rejoin' 2 @('soak: NOT JUDGED, this PC.s limit', '500 MB of the graphics card is free') 1 'card'
+		Test-Run 'a graphics device lost on a full card: this PC''s limit, not judged' 'lost' 2 'rejoin,weather' 2 @('soak: NOT JUDGED, this PC.s limit', 'lost its graphics device, with 500 MB') 2 'cardlost'
+		Test-Run 'a graphics device lost with room on the card: FAIL' 'lost' 2 'rejoin,weather' 1 @('no longer answers|the game hangs')
+		Test-Run 'the random encounters stay off: not judged' 'encoff' 0.2 'rejoin' 2 @('soak: NOT JUDGED, the game.s random encounters were not on', 'switch=0 .*eventSwitch=1') 1
+		Test-Run 'only the couriers'' switch stays off: not judged' 'evoff' 0.2 'rejoin' 2 @('soak: NOT JUDGED, the game.s random encounters were not on', 'switch=1 .*eventSwitch=0') 1
+		Test-Run 'a load that brings them off for good: not judged' 'encload' 1 'save' 2 @('the game.s random encounters are on: switch=1', 'soak: NOT JUDGED, the game.s random encounters were not on') 1
+		Test-Run 'a build that does not know the encounters: not judged' 'noenc' 0.2 'rejoin' 2 @('soak: NOT JUDGED, the game.s random encounters were not on', 'unknown command encounters') 1
 		Test-Run 'a planted leak of handles: FAIL' 'handles' 3.5 'rejoin,weather' 1 @('FAIL  handles')
 		Test-Run 'a planted stall: the run ends, naming the frame' 'stall' 2 'rejoin,weather' 1 @('a frame of 1[0-9]{3} ms', 'the last actions')
 		Test-Run 'a planted hang: the run ends' 'hang' 2 'rejoin,weather' 1 @('no longer answers|the game hangs')

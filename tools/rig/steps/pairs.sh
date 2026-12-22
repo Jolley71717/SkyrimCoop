@@ -224,7 +224,7 @@ pr_leg() {
 			copyheld=1
 			pass "$label: the $m holds its copy of the victim in the pair" "copyHolds $mc0 -> $(pr_get "$m" copyHolds); $(dc "$m" 'pairs list' | cut -c1-200)"
 		else
-			fail "$label: the $m holds its copy of the victim in the pair" "copyHolds $mc0 -> $(pr_get "$m" copyHolds) holdFull=$(pr_get "$m" holdFull): its runner's states place it during the move"
+			npc_fail "$runner" "$rl" "$label: the $m holds its copy of the victim in the pair" "copyHolds $mc0 -> $(pr_get "$m" copyHolds) holdFull=$(pr_get "$m" holdFull): its runner's states place it during the move"
 		fi
 	fi
 	# 2. played: judged only when the mover said one (nothing said is check 1's FAIL; the watcher's 'pairs last' then names an
@@ -235,14 +235,14 @@ pr_leg() {
 	elif ! pr_rose "$m" said "$ms0"; then
 		say "$label: the $m said no pair, so the $w had none to play: not judged (said $ms0 -> $(pr_get "$m" said); check 1 above)"
 	else
-		fail "$label: the $w plays it on the actors that show both" "played $wp0 -> $(pr_get "$w" played) heard=$(pr_get "$w" heard) refused=$(pr_get "$w" refused) failed=$(pr_get "$w" failed) late=$(pr_get "$w" late); last: $(dc "$w" 'pairs last' | cut -c1-160)"
+		npc_fail "$runner" "$rl" "$label: the $w plays it on the actors that show both" "played $wp0 -> $(pr_get "$w" played) heard=$(pr_get "$w" heard) refused=$(pr_get "$w" refused) failed=$(pr_get "$w" failed) late=$(pr_get "$w" late); last: $(dc "$w" 'pairs last' | cut -c1-160)"
 	fi
 	# 2b. with its own NPC as the victim
 	if [ "$cross" = 1 ] && [ "$played" = 1 ]; then
 		if pr_rose "$w" playedOnOurs "$wo0"; then
 			pass "$label: the $w plays it with its own NPC as the victim" "playedOnOurs $wo0 -> $(pr_get "$w" playedOnOurs)"
 		else
-			fail "$label: the $w plays it with its own NPC as the victim" "playedOnOurs $wo0 -> $(pr_get "$w" playedOnOurs): not played on the NPC it runs"
+			npc_fail "$runner" "$rl" "$label: the $w plays it with its own NPC as the victim" "playedOnOurs $wo0 -> $(pr_get "$w" playedOnOurs): not played on the NPC it runs"
 		fi
 	fi
 	# 3. took

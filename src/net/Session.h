@@ -36,6 +36,7 @@ namespace Session
 		bool                     host = false;
 		bool                     joining = false;   // or joined to someone's
 		bool                     welcomed = false;  // let in
+		bool                     trying = false;    // the connection was lost, and it goes back in by itself (or tries)
 		std::vector<std::string> others;            // the other players' names: for the screen, never for the log
 		int                      pingMs = -1;
 	};
@@ -47,11 +48,15 @@ namespace Session
 	// Something went wrong: kept as the Problem, and shown as a notice on the screen.
 	void Tell(std::string a_text);
 
-	// Hosting, or joining or joined to someone's.
+	// Hosting, joining or joined to someone's, or trying to get back into it.
 	[[nodiscard]] bool Active();
 
-	// Ends this game's part: the connection, the server when hosting, the lobby, every stand-in.
+	// Ends this game's part: the connection, the server when hosting, the lobby, every stand-in, and the tries to get back in.
 	void Leave(std::string_view a_why);
+
+	// Our player's world goes: a save the player loads, a new game, the main menu. A lost session is not gone back into from
+	// another one (net/ReconnectRules.h); one we are in goes on.
+	void WorldGone(std::string_view a_why);
 
 	// For the developer channel's `session`: one line, key=value, never a name or a Steam id.
 	[[nodiscard]] std::string Describe();

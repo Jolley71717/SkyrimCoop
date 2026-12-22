@@ -9,6 +9,7 @@
 #include "game/Allies.h"
 #include "game/Damage.h"
 #include "game/DeathListeners.h"
+#include "game/EntryHook.h"
 #include "game/Furniture.h"
 #include "game/PairRules.h"
 #include "game/Pairs.h"
@@ -383,6 +384,37 @@ namespace NpcSync
 				raises.Hooked(a_this->GetFormID(), Clock::now());
 			}
 			originalResurrect(a_this, a_resetInventory, a_attach3D);
+		}
+
+		// ---- the engine's life state setter, hooked at its start (any thread) ----
+		// Papyrus's SetRestrained (+A02B20, ID 54760; SE +94CF10, 53936), SetDontMove (+A02B60, 54761; SE +94CF50, 53937) and
+		// SetUnconscious (+A02CA0, 54763; SE +94D090, 53939), and the console's first and last, set the life state whatever it was
+		// (+687B40, 37488, +687BA0, 37489, +687B10, 37487; SE +5E32D0, 36489, +5E3330, 36490, +5E32A0, 36488), of a dying or
+		// dead actor too: it stands up, and a death not finished is never told to its quest. In a
+		// session the NPCs another player killed die here as they load, just as their quest restrains them, so in a session
+		// the state of a dying or dead one stays (CopyHealth::StaysDead). No other caller of the setter asks for one of those
+		// three states (all 34 calls read; SE too). Never our player: Downed has their life state.
+		using LifeStateFn = void (*)(RE::Actor*, std::uint32_t);
+		constexpr std::array<std::uint8_t, 5> LIFE_STATE_START{ 0x48, 0x8B, 0xC4, 0x55, 0x56 };     // mov rax, rsp; push rbp; push rsi (Skyrim SE 1.7.104)
+		constexpr std::array<std::uint8_t, 5> LIFE_STATE_START_SE{ 0x40, 0x55, 0x53, 0x56, 0x57 };  // push rbp; push rbx; push rsi; push rdi
+		LifeStateFn                originalLifeState = nullptr;
+		std::atomic<std::uint64_t> keptDead{ 0 };
+		constexpr std::uint64_t    KEPT_DEAD_SAID = 64;  // logged that often a launch: a script can ask every frame
+
+		void LifeStateHook(RE::Actor* a_this, std::uint32_t a_state)
+		{
+			if (active && a_this && !a_this->IsPlayerRef()) {
+				const auto state = a_this->AsActorState();
+				const auto now = state ? std::to_underlying(state->GetLifeState()) : 0u;
+				if (CopyHealth::StaysDead(now, a_state)) {
+					if (++keptDead <= KEPT_DEAD_SAID) {
+						logs::info("NPCs: {:08X} stays dead: a script asked for life state {} while it was {}", a_this->GetFormID(), a_state,
+							now == CopyHealth::LIFE_DEAD ? "dead" : "dying");
+					}
+					return;
+				}
+			}
+			originalLifeState(a_this, a_state);
 		}
 
 		// ---- the graph event hook: IAnimationGraphManagerHolder::NotifyAnimationGraph of every Character ----
@@ -2967,6 +2999,9 @@ namespace NpcSync
 		if (!VtableHook::Slot<ResurrectFn>(character.address(), RESURRECT_INDEX, &ResurrectHook, originalResurrect, "NPCs", "Character's resurrect")) {
 			logs::warn("NPCs: without the resurrect hook, a raise of the session's dead counts only once this game saw the body rise while loaded");
 		}
+		EntryHook::Hook<LifeStateFn>(REL::RelocationID(36604, 37612).address(),  // +693200; SE +5EDEF0
+			REL::Module::IsSE() ? LIFE_STATE_START_SE : LIFE_STATE_START, &LifeStateHook, originalLifeState, "NPCs", "actor's life state setter",
+			"an NPC a script restrains as it dies stands up again, in every game");
 		if (!VtableHook::Slot<KillFn>(character.address(), KILL_INDEX, &KillHook, originalKill, "NPCs", "Character's kill")) {
 			logs::warn("NPCs: without the kill hook, a copy something here kills dies here before its runner's NPC (and is raised after)");
 		}
@@ -3922,7 +3957,7 @@ namespace NpcSync
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
 				"gearSkipped={} gearTakenOff={} spawnsEnded={} spawnsGone={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
-				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} questWaits={} questWaitsOver={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
+				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} questWaits={} questWaitsOver={} keptDead={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
 				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
@@ -3930,7 +3965,7 @@ namespace NpcSync
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsGone, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, counts.fallbackTalking, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
 				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.ownBlowsSaid, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,
-				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.questWaits, counts.questWaitsOver, counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
+				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.questWaits, counts.questWaitsOver, keptDead.load(), counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
 				healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(),
 				scriptKillsRefused.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside);
