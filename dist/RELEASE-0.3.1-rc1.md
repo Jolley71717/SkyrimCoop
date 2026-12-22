@@ -49,7 +49,8 @@ Known issues:
 - A weather spell that sets the weather already showing isn't shared.
 - If you cut the Helgen opening short (with the console or an alternate start), its own weather can stay in your game. The game itself can crash if you jump to another place with the console right after that.
 - If a friend leaves while riding a horse made by a mod or the console, that horse stays in your game. If they come back, a second horse can stand where theirs is and hurt them or the horse. Get off before you leave.
-- The game can still crash as it closes if you quit with the character menu open, or close the window in the middle of a loading screen. Close the menu, or let the loading end, first.
+- Closing the window in the middle of a loading screen can still crash the game. Let the loading end first.
+- Skyrim itself can crash as it closes if you quit with the character menu open. We saw it without this mod too. Close that menu first.
 - Sneaking up to a friend's character shows a "Pickpocket" prompt that does nothing, and a friend's character lying down shows "Search".
 - Trigger areas (an ambush or scene that starts when someone walks into a spot) answer only the player in that game. Sharing them is off by default (`bShareTriggers = false`) until it's tested.
 - Misc quests (the small favours tab) aren't shared, and neither are most quests from Creation Club content.
