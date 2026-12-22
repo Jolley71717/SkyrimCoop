@@ -1108,7 +1108,7 @@ namespace QuestRules
 			return std::nullopt;
 		}
 
-		// The wants held for a far friend (kFar), for the dev command.
+		// The wants held for a far friend (kFar), for the dev command: not one that waits for our player's own scene to end.
 		[[nodiscard]] std::size_t Held(const Look& a_look, Clock::time_point a_now) const
 		{
 			std::size_t n = 0;
@@ -1116,7 +1116,7 @@ namespace QuestRules
 				auto release = Release::kNone;
 				Here here;
 				auto want = w;
-				if (w.entry.kind == Entry::kStage && JudgeWant(want, a_now, a_look, release, here) == Verdict::kFar) {
+				if (w.entry.kind == Entry::kStage && JudgeWant(want, a_now, a_look, release, here) == Verdict::kFar && !want.behind) {
 					++n;
 				}
 			}
@@ -1229,6 +1229,7 @@ namespace QuestRules
 		{
 			a_here = a_look(a_want.entry, a_want.reporter);
 			a_here.reporterNear = a_here.reporterNear || a_want.nearAtStep;
+			a_want.behind = false;
 			const auto verdict = QuestRules::Judge(a_want.entry, a_want.reporter, a_here);
 			a_release = Release::kNone;
 			if (verdict == Verdict::kFarPast && a_here.notBegun) {
