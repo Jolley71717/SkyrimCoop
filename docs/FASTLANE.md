@@ -86,13 +86,17 @@ When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it st
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
-it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
+it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`. With several friends in, `describe standin` is an error: name the
+player (`describe standin 3`). A load takes every such reference away and gives its id to something else, so the runner
+keeps which thing an id was (its `handle`) and a check on one that is another thing now is a FAIL that says so. A lane does
+not start while our player is down or dead: they would bleed out, and the game load a save, in the middle of it.
 
 `describe`'s fields for `expect engine` (src/DevCommands.cpp, the engine's own state, read on the main thread):
 
 | Field | What |
 |---|---|
 | `id` `3d` | its form id; its 3D loaded (1 or 0) |
+| `handle` | the reference's handle: another one is another reference, whatever its id |
 | `x` `y` `z` `rz` | its reference's place, angle z in degrees |
 | `3dx` `3dy` `3dz` | where its 3D is drawn |
 | `heading` | angle z in degrees, rounded |

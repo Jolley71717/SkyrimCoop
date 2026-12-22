@@ -1470,10 +1470,19 @@ namespace DevCommands
 				what = "player";
 				break;
 			case DevLine::DescribeTarget::Kind::kStandIn:
-				if (target->value != 0) {
-					held = RemotePlayers::StandInOf(target->value);
-				} else if (const auto all = RemotePlayers::StandIns(); !all.empty()) {
-					held = all.front().second;
+				{
+					const auto                       all = RemotePlayers::StandIns();
+					std::vector<DevLine::StandInNow> now;
+					for (const auto& [id, standIn] : all) {
+						now.push_back({ .player = id, .deleted = standIn->IsDeleted() });
+					}
+					const auto pick = DevLine::PickStandIn(now, target->value);
+					if (!pick.why.empty()) {
+						return pick.why;
+					}
+					if (pick.index) {
+						held = all[*pick.index].second;
+					}
 				}
 				actor = held.get();
 				what = std::format("standin:{}", actor ? RemotePlayers::PlayerOf(actor) : target->value);
@@ -1503,7 +1512,9 @@ namespace DevCommands
 			add("what", what);
 			add("found", "1");
 			add("id", std::format("{:08X}", actor->GetFormID()));
-
+			// the reference's handle, which no other reference has while it lasts: an id made as the game ran (FF) is given out
+			// again after a load, and the fast lane tells by this that its $COPY is another thing now
+			add("handle", actor->IsHandleValid() ? std::format("{:08X}", actor->GetHandle().native_handle()) : std::string{ "none" });
 			// race and sex: the actor's own race (a werewolf's form is its race now), its base's sex
 			const auto base = actor->GetActorBase();
 			add("race", Token(actor->GetRace()));
