@@ -65,10 +65,15 @@ wait until game 'Drops: told the session' 30
 wait 3
 dev console player.removeallitems -- set-up: nothing else in the inventory's list
 wait 1
-bot giver --seconds 40 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend drops an iron dagger, tempered, enchanted and named
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+bot giver --radius 100 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend beside our player lets an iron dagger fall from the hand's height, tempered, enchanted and named
 wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
 wait 3
-set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58' -- it lies here
+set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}' -- its copy lies here
 dev drops take $GIFT -- our player takes it
 wait 3
 dev drops count 1397E
@@ -78,6 +83,10 @@ dev pad stick l 0 0 100 -- plugs the virtual pad in: the game takes no press bef
 wait 3
 dev drops menu open -- the inventory menu, as a player drops it
 wait 5
+dev pad button right -- into the list: the first press may come as the menu still opens, and a press more does nothing there
+wait 0.8
+dev pad button right
+wait 0.8
 dev pad button right
 wait 1
 dev drops menu 1397E
@@ -114,6 +123,10 @@ dev pad stick l 0 0 100 -- a load unplugs the virtual pad
 wait 3
 dev drops menu open
 wait 5
+dev pad button right -- into the list: the first press may come as the menu still opens, and a press more does nothing there
+wait 0.8
+dev pad button right
+wait 0.8
 dev pad button right
 wait 1
 dev drops menu 1397E
@@ -139,7 +152,7 @@ dev console player.additem 0005ACE5 2 -- set-up: two steel ingots
 wait 1
 set THEIRS 'drops drop 5ACE5 2' 'ref=([0-9A-F]{8})'
 wait 3
-dev console $THEIRS.setownership 00035D44 -- set-up: they are an innkeeper's now
+dev console $THEIRS.setownership 00035D44 -- set-up: they are the Sleeping Giant Inn's now (its faction)
 wait 1
 dev use $THEIRS -- our player steals them, with nobody there to see
 wait 2
