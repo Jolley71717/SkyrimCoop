@@ -120,3 +120,4 @@ travel.refused_place = Звідси не можна швидко подорож�
 talk.line = {speaker}: «{line}»
 talk.busy = {name} розмовляє з: {player}.
 talk.another = інший гравець
+quest.other_version = Ваша версія {plugin} відрізняється від версії сеансу. Завдання, що відрізняються, лишаються тільки вашими.

@@ -120,3 +120,4 @@ travel.refused_place = Desde aquí no se puede viajar rápido.
 talk.line = {speaker}: “{line}”
 talk.busy = {name} está platicando con {player}.
 talk.another = otro jugador
+quest.other_version = Tu versión de {plugin} es distinta a la de la sesión. Las misiones que difieren son solo tuyas.

@@ -53,6 +53,8 @@
 //   lacks is that game's own), and a batch left with none is not sent (kDrop).
 // - a quest's reward (kQuestReward, kRemoteQuestReward) whose quest or item has none is not sent (kDrop): that game's
 //   players get nothing of it, never another item.
+// - what a mod's quest looks like (kQuestPlan) whose quest has no ID on the other side is left out, and a message left with
+//   none is not sent (kDrop).
 // A runtime form (FF, FormIds::IsRuntime: made by one game as it ran) has no ID in any other game, so it is skipped the
 // same way, both ways, whatever the two load orders; the sender sends the plugin form it was made from instead where it
 // has one (FormIds::Shareable), and a receiver never looks one up.
@@ -161,6 +163,7 @@ namespace FormTranslate
 		case MT::kRemoteTraps:
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
+		case MT::kQuestPlan:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -637,6 +640,33 @@ namespace FormTranslate
 			}
 		}
 
+		// What quests look like: those the other side has.
+		inline void ApplyQuestPlan(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeQuestPlan(a_packet);
+			if (!msg) {
+				return;
+			}
+			std::vector<Protocol::QuestPrint> kept;
+			kept.reserve(msg->entries.size());
+			for (auto entry : msg->entries) {
+				if (a_ctx.Key(entry.questId)) {
+					kept.push_back(entry);
+				}
+			}
+			const auto left = msg->entries.size() - kept.size();
+			a_ctx.out.entries += static_cast<std::uint32_t>(left);
+			if (kept.empty()) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+				return;
+			}
+			if (a_ctx.changed || left != 0) {
+				msg->entries = std::move(kept);
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
 		// Traps, written back with their own type: the entries whose reference and base both have an ID on the other side
 		// (none left is kDrop: a batch with no entry can't be read).
 		inline void ApplyTraps(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
@@ -1100,6 +1130,9 @@ namespace FormTranslate
 		case MT::kQuestReward:
 		case MT::kRemoteQuestReward:
 			detail::ApplyReward(a_packet, ctx, *type);
+			break;
+		case MT::kQuestPlan:
+			detail::ApplyQuestPlan(a_packet, ctx);
 			break;
 		default:
 			break;

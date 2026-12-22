@@ -54,6 +54,9 @@ namespace QuestSync
 	// on before it; other players' words are made again from here.
 	void ResetEchoed();
 	void HeardRun(const Protocol::QuestRun& a_run);
+	// What the quests of mods look like in the session (kQuestPlan): one that is another here, another version of the mod, is
+	// this game's own until the session ends, and our player is told (docs/DESIGN.md, "The same quest in every game").
+	void HeardPlan(const Protocol::QuestPlan& a_plan);
 
 	// A friend joined or left the session (kPlayerJoined, kPlayerLeft): a stage that moves the player is judged by how
 	// near its doer was as its word came, and a stage held for a friend who left is given up (QuestRules::Maker).

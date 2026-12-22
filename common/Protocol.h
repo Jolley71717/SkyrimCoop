@@ -191,7 +191,9 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	inline constexpr std::uint16_t VERSION = 48;
+	// 49: each game says what the quests mods add look like in it (kQuestPlan): a game whose quest is another than the
+	//    session's, another version of the mod, does not share it (docs/DESIGN.md "The same quest in every game").
+	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -325,6 +327,7 @@ namespace Protocol
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
+		kQuestPlan = 130,    // both ways, reliable: what the quests of mods look like in a game; from the server, in the session (all of it, to a joiner, ahead of the quests)
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -723,6 +726,21 @@ namespace Protocol
 		std::vector<QuestEntry> entries;
 		bool operator==(const QuestBatch&) const = default;
 	};
+
+	// What a quest a mod adds looks like (src/game/PlanRules.h, PrintOf): kQuestPlan, a game's own or the session's.
+	struct QuestPrint
+	{
+		std::uint32_t questId = 0;
+		std::uint64_t print = 0;
+		bool operator==(const QuestPrint&) const = default;
+	};
+	struct QuestPlan
+	{
+		std::vector<QuestPrint> entries;
+		bool operator==(const QuestPlan&) const = default;
+	};
+	inline constexpr std::size_t MAX_QUEST_PLAN = 100;     // in a message
+	inline constexpr std::size_t MAX_QUEST_PRINTS = 8192;  // in a session
 
 	// The host's world is new (kQuestReset): from the host, empty; from the server, to the others and back to the host, the host's player id.
 	struct QuestReset
@@ -3063,6 +3081,55 @@ namespace Protocol
 			if (badValue) {
 				return std::nullopt;
 			}
+			msg.entries.push_back(e);
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kQuestPlan: a count (1 to MAX_QUEST_PLAN), then each quest and its number.
+	inline std::vector<std::uint8_t> Encode(const QuestPlan& a_msg)
+	{
+		Writer     w{ MessageType::kQuestPlan };
+		const auto count = (std::min)(a_msg.entries.size(), MAX_QUEST_PLAN);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U32(a_msg.entries[i].questId);
+			w.U64(a_msg.entries[i].print);
+		}
+		return w.Data();
+	}
+
+	// a_prints in messages of MAX_QUEST_PLAN (none for none).
+	inline std::vector<std::vector<std::uint8_t>> PlanBatches(const std::vector<QuestPrint>& a_prints)
+	{
+		std::vector<std::vector<std::uint8_t>> out;
+		for (std::size_t at = 0; at < a_prints.size(); at += MAX_QUEST_PLAN) {
+			const auto end = (std::min)(a_prints.size(), at + MAX_QUEST_PLAN);
+			out.push_back(Encode(QuestPlan{ { a_prints.begin() + static_cast<std::ptrdiff_t>(at), a_prints.begin() + static_cast<std::ptrdiff_t>(end) } }));
+		}
+		return out;
+	}
+
+	inline std::optional<QuestPlan> DecodeQuestPlan(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kQuestPlan) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		const auto count = r.U8();
+		if (count == 0 || count > MAX_QUEST_PLAN) {
+			return std::nullopt;
+		}
+		QuestPlan msg;
+		msg.entries.reserve(count);
+		for (std::uint8_t i = 0; i < count; ++i) {
+			QuestPrint e;
+			e.questId = r.U32();
+			e.print = r.U64();
 			msg.entries.push_back(e);
 		}
 		if (!r.AtEnd()) {

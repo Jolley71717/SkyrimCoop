@@ -1,6 +1,7 @@
 #include "game/QuestSync.h"
 
 #include "MainThread.h"
+#include "Text.h"
 
 #include "DevLine.h"
 #include "game/BusyRules.h"
@@ -8,6 +9,7 @@
 #include "game/GameThread.h"
 #include "game/Keeps.h"
 #include "game/LocalPlayer.h"
+#include "game/PlanRules.h"
 #include "game/QuestRules.h"
 #include "game/QuestRunRules.h"
 #include "game/RemotePlayers.h"
@@ -53,6 +55,14 @@ namespace QuestSync
 		std::vector<Known>                               catalog;
 		std::unordered_map<RE::FormID, std::size_t>      byId;
 		std::array<std::size_t, 6>                       classCounts{};
+		// What the quests other plugins add look like here and in the session (PlanRules.h): one that is another there is each
+		// player's own here (its class in the catalog) until the session ends.
+		PlanRules::Plan          plan;
+		std::vector<Known>       partedFrom;       // ... as the catalog had them before
+		std::vector<std::string> partedPlugins;    // the plugins to tell our player of, then empty
+		std::set<std::string>    partedSaid;       // ... told of in this session
+		bool                     sayPlan = false;  // ours are due
+		std::vector<Protocol::QuestPrint> planHeard;  // the session's, heard before that
 		std::optional<QuestRules::BitVerdict>            bit;  // judged once, with the catalog
 		// The base game's quests checked against the audit (QuestRules::QUEST_AUDIT) as the catalog is built: the same, apart
 		// (a mod changed the record: the record wins), or not in it.
@@ -1016,6 +1026,61 @@ namespace QuestSync
 			}
 		}
 
+		std::uint64_t PrintOf(RE::TESQuest* a_quest, const QuestRules::Facts& a_facts)
+		{
+			PlanRules::Shape shape;
+			shape.editorId = a_facts.editorId;
+			shape.type = a_facts.type;
+			shape.flags = a_facts.flags;
+			for (const auto& s : Stages(a_quest)) {
+				shape.stages.push_back({ s.index, s.startUp, s.shutDown });
+			}
+			for (const auto& [index, state] : Objectives(a_quest)) {
+				shape.objectives.push_back(index);
+			}
+			for (const auto alias : a_quest->aliases) {
+				if (alias) {
+					shape.aliases.push_back({ alias->aliasID, IsLocAlias(alias) });
+				}
+			}
+			std::ranges::sort(shape.aliases, {}, &PlanRules::Shape::Alias::id);
+			return PlanRules::PrintOf(shape);
+		}
+
+		// The quests that are another in the session: each player's own here until it ends.
+		void Part(const std::vector<std::uint32_t>& a_quests)
+		{
+			for (const auto id : a_quests) {
+				const auto it = byId.find(id);
+				if (it == byId.end()) {
+					continue;
+				}
+				auto& known = catalog[it->second];
+				partedFrom.push_back(known);
+				known.cls = Class::kOwn;
+				const auto        file = known.quest->GetFile(0);
+				const std::string plugin = file ? std::string{ file->GetFilename() } : std::string{};
+				logs::warn("Quests: {} ({:08X}) of {} is another here than in the session, another version of the mod: it stays each player's own", QuestName(id), id,
+					plugin.empty() ? "a mod" : plugin);
+				if (!plugin.empty() && partedSaid.insert(plugin).second) {
+					partedPlugins.push_back(plugin);
+				}
+			}
+		}
+
+		void Unpart()
+		{
+			for (const auto& before : partedFrom) {
+				if (const auto it = byId.find(before.quest->GetFormID()); it != byId.end()) {
+					catalog[it->second].cls = before.cls;
+				}
+			}
+			partedFrom.clear();
+			partedPlugins.clear();
+			partedSaid.clear();
+			plan.EndSession();
+		}
+
 		void Catalog()
 		{
 			if (!catalog.empty()) {
@@ -1034,6 +1099,9 @@ namespace QuestSync
 				const auto cls = QuestRules::Classify(facts);
 				if (!QuestRules::OfAuditedMaster(quest->GetFormID())) {
 					NoteAdded(quest, facts, cls);
+					if ((cls == Class::kShared || cls == Class::kRadiant) && !FormIds::IsRuntime(quest->GetFormID())) {
+						plan.SetOurs(quest->GetFormID(), PrintOf(quest, facts));
+					}
 				}
 				byId[quest->GetFormID()] = catalog.size();
 				catalog.push_back({ quest, cls });
@@ -1867,6 +1935,9 @@ namespace QuestSync
 		} else {
 			follower.Arm(Clock::now());  // a job left from another session's run stops here unless a run claims it
 		}
+		Unpart();
+		planHeard.clear();
+		sayPlan = true;
 		opening.Clear();
 		askAgain = false;
 		sayWorld = a_host;
@@ -1887,6 +1958,16 @@ namespace QuestSync
 			}
 		}
 		Catalog();
+		if (std::exchange(sayPlan, false)) {
+			for (auto& packet : Protocol::PlanBatches(plan.Ours())) {  // before anything of these quests
+				a_send(std::move(packet));
+			}
+			Part(plan.Heard(std::exchange(planHeard, {})));
+		}
+		for (const auto& plugin : std::exchange(partedPlugins, {})) {
+			NoteThread();
+			RE::SendHUDMessage::ShowHUDMessage(Text::Format("quest.other_version", { { "plugin", plugin } }).c_str(), nullptr, false);
+		}
 		if (std::exchange(rebase, false)) {
 			Rebase(now);
 		}
@@ -2352,6 +2433,16 @@ namespace QuestSync
 			a_hostId, follower.Candidates(), outDropped, againDropped);
 	}
 
+	void HeardPlan(const Protocol::QuestPlan& a_plan)
+	{
+		if (catalog.empty() || sayPlan) {
+			// the session's comes with the welcome, before this game has read its own quests: judged with ours in the next frame
+			planHeard.insert(planHeard.end(), a_plan.entries.begin(), a_plan.entries.end());
+			return;
+		}
+		Part(plan.Heard(a_plan.entries));
+	}
+
 	void HeardRun(const Protocol::QuestRun& a_run)
 	{
 		if (host || ourId == 0 || opening.Holds()) {
@@ -2477,6 +2568,9 @@ namespace QuestSync
 		busyWatch.Clear();
 		busyHolds = false;
 		askAgain = false;
+		Unpart();
+		planHeard.clear();
+		sayPlan = false;
 		sayWorld = false;
 		rebase = false;
 	}

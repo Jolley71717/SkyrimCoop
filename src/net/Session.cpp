@@ -368,6 +368,11 @@ namespace Session
 					QuestSync::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kQuestPlan:
+				if (const auto msg = Protocol::DecodeQuestPlan(a_data); msg && welcomed) {
+					QuestSync::HeardPlan(*msg);
+				}
+				break;
 			case Protocol::MessageType::kQuestAnswer:
 				if (const auto msg = Protocol::DecodeQuestBatch(a_data); msg && welcomed) {
 					QuestSync::Answered(*msg);

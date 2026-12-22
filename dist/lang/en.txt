@@ -130,3 +130,5 @@ travel.refused_place = You can't fast travel from here.
 talk.line = {speaker}: {line}
 talk.busy = {name} is talking with {player}.
 talk.another = another player
+
+quest.other_version = Your version of {plugin} differs from the session's. The quests that differ are yours alone.

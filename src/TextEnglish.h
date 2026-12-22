@@ -150,5 +150,8 @@ namespace Text
 		{ "talk.line", "{speaker}: {line}" },
 		{ "talk.busy", "{name} is talking with {player}." },
 		{ "talk.another", "another player" },
+
+		// --- Quests (src/game/QuestSync.cpp): a notice, a mod's plugin of another version than the session's ---
+		{ "quest.other_version", "Your version of {plugin} differs from the session's. The quests that differ are yours alone." },
 	};
 }

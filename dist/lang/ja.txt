@@ -120,3 +120,4 @@ travel.refused_place = ここからはファストトラベルできません。
 talk.line = {speaker}「{line}」
 talk.busy = {name}は{player}と話しています。
 talk.another = 別のプレイヤー
+quest.other_version = {plugin}のバージョンがセッションと異なります。内容が違うクエストは共有されません。

@@ -10,6 +10,7 @@
 #include "NpcBook.h"
 #include "NpcFates.h"
 #include "PickupBook.h"
+#include "PrintBook.h"
 #include "TrapBook.h"
 #include "QuestBook.h"
 #include "BodyBook.h"
@@ -96,6 +97,9 @@ namespace
 		// The host's resets this game has not said it heard (kQuestResetSeen): its quest reports are dropped until then.
 		std::uint32_t questResetsOwed = 0;
 		std::uint64_t questsStale = 0;
+		// What its mods' quests look like (kQuestPlan): said once at its welcome, a few messages; past it dropped.
+		TokenBucket questPlanBudget{ 128.0, 1.0 };
+		bool        toldPlanApart = false;
 		TokenBucket questAskBudget{ 2.0, 0.2 };
 		bool        questAsksOwed = false;
 		std::uint64_t questsDropped = 0;
@@ -348,6 +352,10 @@ void Server::Run()
 	// session, and cleared when the host's game says its world is new (kQuestReset).
 	QuestBook quests;
 	bool      questsFullSaid = false;
+	// ... and what the quests mods add look like in it (common/PrintBook.h): a new session starts it again; a load of the
+	// host's changes nothing in it.
+	PrintBook prints;
+	bool      printsFullSaid = false;
 	// ... and the runs of its quests (common/QuestRuns.h): the host's word on each quest its game started, the
 	// references in its aliases, and the radiant jobs stopped. Kept and cleared with the quests.
 	QuestRuns questRuns;
@@ -746,6 +754,8 @@ void Server::Run()
 			questsFullSaid = false;
 			questRuns.Clear();     // ... and their runs
 			questRunsFullSaid = false;
+			prints.Clear();        // ... and what they look like
+			printsFullSaid = false;
 			sessionClock.reset();  // ... and its clock was another world's
 			loot.Restart((std::uint64_t{ random() } << 32) | random());  // ... and its loot, under a new log id
 			lootFullSaid = false;
@@ -815,6 +825,9 @@ void Server::Run()
 		}
 		// The session's doors, after the players: what was opened, closed, locked and picked before they came.
 		sendRefs(a_key);
+		for (const auto& packet : Protocol::PlanBatches(prints.All())) {
+			send(a_key, packet, true);  // ... and what its mods' quests look like: ahead of what was done in them
+		}
 		sendQuests(a_key);  // ... and its quests: the stages done, the objectives, the ends
 		sendPickups(a_key, a_peer.playerId);  // ... and what the others took from the world (theirs is in their world)
 		sendTraps(a_key, a_peer.playerId);    // ... and the traps the others set off or disarmed
@@ -1164,6 +1177,26 @@ void Server::Run()
 				}
 				for (const auto& packet : Protocol::Batches(answers, MT::kQuestAnswer)) {
 					send(a_key, packet, true);
+				}
+			}
+			break;
+		case MT::kQuestPlan:
+			// What the quests of mods look like in a game: the first said is the session's, and goes to the others; a game that
+			// says another hears the session's, and does not share that quest.
+			if (const auto plan = Protocol::DecodeQuestPlan(a_data); plan && a_peer.questPlanBudget.Take(Clock::now())) {
+				const auto took = prints.Report(plan->entries);
+				for (const auto& packet : Protocol::PlanBatches(took.news)) {
+					broadcast(packet, true, &a_key);
+				}
+				for (const auto& packet : Protocol::PlanBatches(took.apart)) {
+					send(a_key, packet, true);
+				}
+				if (!took.apart.empty() && !std::exchange(a_peer.toldPlanApart, true)) {
+					log(std::format("server: player {} has another version of a mod than the session: its quests that differ are not shared with them ({} so far)",
+						a_peer.playerId, took.apart.size()));
+				}
+				if (took.full && !std::exchange(printsFullSaid, true)) {
+					log(std::format("server: the session keeps what {} quests of mods look like, its most; more are shared without a look at their version", prints.Size()));
 				}
 			}
 			break;
