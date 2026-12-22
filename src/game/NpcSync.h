@@ -65,6 +65,9 @@ namespace NpcSync
 	// spawn, the twin of a friend's (ours shows theirs), or no room yet.
 	void Mades(const Protocol::NpcMades& a_msg);
 	void MadeAnswers(const Protocol::NpcMadeAnswers& a_msg);
+	// A ride heard and believed (a_sender 0: the server's word): a horse a friend's game made that their player is on as
+	// they leave goes with them, not kept here as ours (MadeRules::MakersMounts).
+	void RideHeard(std::uint32_t a_sender, const Protocol::Ride& a_ride);
 
 	// From the Character update hook, for an actor that is no stand-in: true when it is a copy this game moves now (its
 	// AI is not run); false: the game's own update runs.

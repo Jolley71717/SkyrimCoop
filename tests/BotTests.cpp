@@ -129,9 +129,19 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 		"12 shoot 3BE11 13985 1397D 3\n"
 		"13 swing\n"
 		"14 mount 9B7A9\n"
-		"15 mount FF000812 1\n");
+		"15 mount FF000812 1\n"
+		"16 spawn 109AB1 131FD\n"
+		"17 leave\n"
+		"18 leave keep\n");
 	CHECK(p.error.empty());
-	REQUIRE(p.actions.size() == 16);
+	REQUIRE(p.actions.size() == 19);
+	CHECK(p.actions[2].item == 0);  // a summon
+	CHECK(p.actions[16].ref == 0x109AB1);
+	CHECK(p.actions[16].item == 0x131FD);
+	CHECK(!p.actions[17].on);
+	CHECK(p.actions[18].on);
+	CHECK(!BotScript::Parse("0 leave it\n").error.empty());
+	CHECK(!BotScript::Parse("0 rejoin keep\n").error.empty());
 	CHECK(p.actions[14].ref == 0x9B7A9);
 	CHECK(p.actions[14].item == 0);
 	CHECK(p.actions[15].ref == 0xFF000812);
@@ -278,7 +288,7 @@ TEST("bot script: a wrong line refuses the whole script, saying where and what i
 	CHECK(BotScript::Parse("0 hit 1A66B 5 kick\n").error == "line 1: wants hit HEX POINTS [power|sneak|bash|spell ...]");
 	CHECK(BotScript::Parse("0 claim 1A66B mine\n").error == "line 1: wants claim HEX [have|fight|follower]");
 	CHECK(BotScript::Parse("0 hitplayer 0 1A66B 12FCC 30\n").error == "line 1: wants hitplayer ID HEX ITEM MAGNITUDE [INDEX]");
-	CHECK(BotScript::Parse("0 leave now\n").error == "line 1: wants leave");
+	CHECK(BotScript::Parse("0 leave now\n").error == "line 1: wants leave [keep]");
 	CHECK(BotScript::Parse("# only a comment\n").error == "no actions");
 	CHECK(BotScript::Parse("0 stand\n1 fly\n").actions.empty());
 }

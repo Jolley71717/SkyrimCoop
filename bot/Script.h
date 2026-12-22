@@ -29,6 +29,7 @@
 //   swim on|off|under      swimming (kSwimming); under: its head under water too (kUnderwater)
 //   depth D                while swimming, its z is D below the bot's path (the water's surface, when the path is on it)
 //   mount HEX [PLAYER]     rides that horse (Rides, the bot's own player; kMounted); PLAYER: one that player's game made
+//                          (none: a placed one, or one of its own spawns)
 //   dismount               gets off
 //   hit HEX POINTS [power|sneak|bash|spell ...]   hits that NPC (NpcHits): POINTS off its health in its runner's game
 //   hitplayer ID HEX ITEM MAGNITUDE [INDEX]       an NPC the bot runs (HEX: claim it first) puts effect INDEX of magic
@@ -41,12 +42,13 @@
 //   askweather WORLD WEATHER [held|once]   its own weather magic, asked of the clock's owner (WeatherAsk; held by default)
 //   endweather                        its held weather magic ended
 //   claim HEX [have|fight|follower]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
-//   release HEX            lets go of it, for another game to run (a hand-over)
+//   release HEX            lets go of it, for another game to run (a hand-over); one of its own spawns: walked away from
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
-//   spawn BASE             its game makes an NPC of that base (a summon), which stands beside the bot until despawn or the
-//                          bot leaves; the other games show a copy
+//   spawn BASE [RACE]      its game makes an NPC of that base (a summon), which stands beside the bot until despawn or the
+//                          bot leaves; the other games show a copy. RACE (a creature's): it is no summon, and its game says
+//                          first what made it (NpcMades), as for one a script placed; the server's answer is printed
 //   despawn                its spawns are gone from its world (ClaimWhy::kGone)
 //   drop BASE COUNT        drops that item where it stands, for the others to take
 //   takedrops on|off       takes each item another player drops
@@ -74,7 +76,8 @@
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
 //   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
 //   help ID                helps that downed player up (HelpUp)
-//   leave                  leaves the session (a goodbye, as a player quitting does)
+//   leave [keep]           leaves the session (a goodbye, as a player quitting does); keep: its spawns and its mount are
+//                          still its own when it rejoins, as for a player who stays in the game on their horse
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
 //
@@ -347,8 +350,9 @@ namespace BotScript
 			}
 		} else if (verb == "stand" || verb == "dismount" || verb == "getup" || verb == "endweather" || verb == "leave" || verb == "rejoin" || verb == "quit") {
 			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "getup" ? Verb::kGetUp : verb == "endweather" ? Verb::kEndWeather : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
-			if (n != 0) {
-				return bad(std::string(verb));
+			a.on = a.verb == Verb::kLeave && n == 1 && a_words[1] == "keep";
+			if (n != 0 && !a.on) {
+				return bad(a.verb == Verb::kLeave ? "leave [keep]" : std::string(verb));
 			}
 		} else if (verb == "speed") {
 			a.verb = Verb::kSpeed;
@@ -507,8 +511,8 @@ namespace BotScript
 			}
 		} else if (verb == "spawn") {
 			a.verb = Verb::kSpawn;
-			if (n != 1 || !Hex(a_words[1], a.ref)) {
-				return bad("spawn BASE");
+			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && !Hex(a_words[2], a.item))) {
+				return bad("spawn BASE [RACE]");
 			}
 		} else if (verb == "drop") {
 			a.verb = Verb::kDrop;

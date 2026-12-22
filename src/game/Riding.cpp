@@ -679,6 +679,7 @@ namespace Riding
 			}
 			want.mount = ride.mount;
 			want.on = ride.on;
+			NpcSync::RideHeard(a_msg.sender, ride);
 			want.sender = a_msg.sender;
 			++want.heard;
 			if (ride.on && ride.mount.id == 0) {

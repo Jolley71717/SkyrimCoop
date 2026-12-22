@@ -163,6 +163,7 @@ namespace MadeRules
 		bool twin = false;    // our own NPC shows it
 		bool known = false;   // its maker said what made it (kNpcMades), and has not said it is gone: no summon or mount
 		bool there = false;   // its actor is in our world with its 3D
+		bool mount = false;   // its maker's player is on it (MakersMounts)
 	};
 
 	enum class LetGo : std::uint8_t
@@ -172,12 +173,52 @@ namespace MadeRules
 		kUnpair,    // our own NPC showed it: its own again, said as ours
 	};
 
+	// The horses friends' games made (their own spawns) that their own players are on. Such a horse goes with a maker who
+	// leaves: they are on it still in their own game, which shares it again as their mount as they come back
+	// (NpcRules::SharedRuntime), never asked about as a made NPC, so it pairs with none. Kept here as ours it was a second
+	// horse at the place of theirs (seen on the rig: both high in the air 3 s later, their horse dead).
+	class MakersMounts
+	{
+	public:
+		// A ride as heard (kRides; a_sender: the game that said it, 0 the server). Getting off is said by the rider's own
+		// game, and the horse is no mount from then: let go of, it is kept as any made NPC. As a player leaves, the server
+		// ends their ride (after kPlayerLeft and kNpcOwners, often within one frame of them): they are on the horse still.
+		void Heard(std::uint32_t a_sender, const Protocol::Ride& a_ride)
+		{
+			if (a_ride.player == 0 || (!a_ride.on && a_sender != a_ride.player)) {
+				return;
+			}
+			if (a_ride.on && a_ride.mount.IsSpawn() && a_ride.mount.spawner == a_ride.player) {
+				mounts[a_ride.player] = a_ride.mount;
+			} else {
+				mounts.erase(a_ride.player);  // off, or on a horse their game did not make
+			}
+		}
+
+		// a_key was said as a made NPC: nobody rides it, or another NPC has the horse's id now.
+		void Said(const Protocol::NpcKey& a_key)
+		{
+			std::erase_if(mounts, [&](const auto& a_entry) { return a_entry.second == a_key; });
+		}
+
+		[[nodiscard]] bool Holds(const Protocol::NpcKey& a_key) const
+		{
+			const auto it = mounts.find(a_key.spawner);
+			return it != mounts.end() && it->second == a_key;
+		}
+
+		void Clear() { mounts.clear(); }
+
+	private:
+		std::map<std::uint32_t, Protocol::NpcKey> mounts;  // by the player whose game made it and who rides it
+	};
+
 	[[nodiscard]] constexpr LetGo OnLetGo(const LetGoFacts& a_facts)
 	{
 		if (a_facts.twin) {
 			return LetGo::kUnpair;
 		}
-		return a_facts.placed && a_facts.known && a_facts.there ? LetGo::kAdopt : LetGo::kTakeAway;
+		return a_facts.placed && a_facts.known && a_facts.there && !a_facts.mount ? LetGo::kAdopt : LetGo::kTakeAway;
 	}
 
 	// What an adopted copy is said as: what its maker said made it, where it stands here now, made of the NPC it was

@@ -303,6 +303,7 @@ int main(int argc, char* argv[])
 	bool          everWelcomed = false;
 	bool          leaving = false;  // a leave asked: its disconnect is ours, not the server's
 	bool          left = false;     // out of the session until a rejoin
+	bool          keeps = false;    // left with its spawns and its mount still its own (leave keep)
 	std::uint32_t playerId = 0;
 	int           result = 0;
 	bool          done = false;
@@ -450,7 +451,7 @@ int main(int argc, char* argv[])
 		case V::kDismount:
 			{
 				const auto what = a_action.verb == V::kMount ? a_action.ref : mount;
-				mountOwner = a_action.verb == V::kMount ? a_action.item : mountOwner;
+				mountOwner = a_action.verb != V::kMount ? mountOwner : a_action.item == 0 && spawns.contains(what) ? playerId : a_action.item;
 				if (what == 0) {
 					std::cout << "dismount: not mounted" << std::endl;
 					break;
@@ -507,9 +508,13 @@ int main(int argc, char* argv[])
 		case V::kRelease:
 			{
 				Protocol::NpcClaims claims;
-				claims.claims.push_back({ key(a_action.ref), a_action.verb == V::kRelease ? Protocol::ClaimWhy::kRelease : static_cast<Protocol::ClaimWhy>(a_action.flags) });
+				const bool own = spawns.contains(a_action.ref);
+				claims.claims.push_back({ own ? Protocol::NpcKey{ a_action.ref, playerId } : key(a_action.ref), a_action.verb == V::kRelease ? Protocol::ClaimWhy::kRelease : static_cast<Protocol::ClaimWhy>(a_action.flags) });
 				Net::Send(peer, Protocol::Encode(claims), true);
 				watched.insert(a_action.ref);
+				if (own && a_action.verb == V::kRelease) {
+					spawns.erase(a_action.ref);  // out of its loaded world: its states end
+				}
 			}
 			break;
 		case V::kTalk:
@@ -554,6 +559,12 @@ int main(int argc, char* argv[])
 			{
 				const auto id = nextSpawn++;
 				spawns[id] = a_action.ref;
+				if (a_action.item != 0) {
+					Protocol::NpcMades mades;
+					mades.mades.push_back({ { id, playerId }, { .made = a_action.ref, .pick = a_action.ref, .body = a_action.item, .cell = cell, .worldspace = worldspace,
+																  .x = walker.at.x, .y = walker.at.y, .z = walker.at.z } });
+					Net::Send(peer, Protocol::Encode(mades), true);
+				}
 				Protocol::NpcClaims claims;
 				claims.claims.push_back({ { id, playerId }, Protocol::ClaimWhy::kHave });
 				Net::Send(peer, Protocol::Encode(claims), true);
@@ -705,6 +716,7 @@ int main(int argc, char* argv[])
 			break;
 		case V::kLeave:
 			leaving = true;
+			keeps = a_action.on;
 			enet_peer_disconnect(peer, 0);
 			break;
 		case V::kRejoin:
@@ -756,6 +768,34 @@ int main(int argc, char* argv[])
 							looks.worn = { 0x00012E46, 0x00012E49, 0x00012E4B };
 							looks.right = 0x00012EB7;
 							Net::Send(peer, Protocol::Encode(looks), true);
+							// Back with what it kept: its NPCs claimed again and its mount said, as a game does that stayed on
+							// its horse (what made a ridden horse is not said again: MadeRules::MakersMounts).
+							if (keeps) {
+								keeps = false;
+								Protocol::NpcClaims claims;
+								for (const auto& [id, base] : spawns) {
+									claims.claims.push_back({ { id, playerId }, Protocol::ClaimWhy::kHave });
+								}
+								if (!claims.claims.empty()) {
+									Net::Send(peer, Protocol::Encode(claims), true);
+								}
+								if (mount != 0) {
+									mountOwner = spawns.contains(mount) ? playerId : mountOwner;
+									Protocol::Rides rides;
+									rides.rides.push_back({ .player = playerId, .rider = {}, .mount = { mount, mountOwner }, .on = true });
+									Net::Send(peer, Protocol::Encode(rides), true);
+									std::cout << std::format("back on {:08X}", mount) << std::endl;
+								}
+							}
+						}
+						break;
+					case Protocol::MessageType::kNpcMadeAnswers:
+						if (const auto msg = Protocol::DecodeNpcMadeAnswers(data)) {
+							for (const auto& answer : msg->answers) {
+								std::cout << std::format("made {:08X} {}", answer.key.id,
+												 answer.verdict == Protocol::MadeVerdict::kShared ? "shared" : answer.verdict == Protocol::MadeVerdict::kTwin ? "twin" : "full")
+										  << std::endl;
+							}
 						}
 						break;
 					case Protocol::MessageType::kReject:
@@ -966,8 +1006,10 @@ int main(int argc, char* argv[])
 					left = true;
 					peer = nullptr;
 					talking.clear();
-					mount = 0;
-					spawns.clear();
+					if (!keeps) {
+						mount = 0;
+						spawns.clear();
+					}
 					offeredDrops.clear();
 					isDown = false;
 					held.Left();
@@ -1075,7 +1117,7 @@ int main(int argc, char* argv[])
 				state.flags = flags;
 			}
 			Net::Send(peer, Protocol::Encode(state), false);
-			// Its spawns stand beside it, on foot, in a row.
+			// Its spawns stand beside it, on foot, in a row; the one it rides is where it is.
 			if (!spawns.empty()) {
 				Protocol::NpcStates states;
 				++spawnSequence;
@@ -1084,8 +1126,10 @@ int main(int argc, char* argv[])
 					auto at = state;
 					at.sequence = spawnSequence;
 					at.flags = Protocol::kNone;
-					beside += 90.0f;
-					at.x += beside;
+					if (id != mount || mountOwner != playerId) {
+						beside += 90.0f;
+						at.x += beside;
+					}
 					states.npcs.push_back({ .key = { id, playerId }, .base = base, .state = at });
 				}
 				Net::Send(peer, Protocol::Encode(states), false);

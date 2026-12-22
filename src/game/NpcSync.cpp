@@ -308,6 +308,8 @@ namespace NpcSync
 			std::optional<Clock::time_point> unusedSince;
 		};
 		std::map<Key, TheirMade> theirMade;
+		// The horses friends' games made that their own players are on, or left on.
+		MadeRules::MakersMounts makersMounts;
 		// Copies we placed of a friend's made NPC, ours since its maker let go of it while it stood here (MadeRules::
 		// LetGo::kAdopt): placed by this game, so taken out before every save, when it leaves our loaded world, and at the
 		// session's end, as a copy is.
@@ -1994,14 +1996,19 @@ namespace NpcSync
 						// A friend's made NPC nobody runs now (its maker's game let it go, or the maker left): our own NPC
 						// that showed it is ours again (said as our made NPC), and a copy we placed of it that stands here
 						// is kept as ours (docs/DESIGN.md, "Run-time NPCs"; MadeRules::OnLetGo).
+						bool theirMount = false;  // the horse its maker rode, gone with them: goes at once
 						if (key.IsSpawn() && nobody && (copy.twin || copy.spawned)) {
 							const auto held = copy.handle.get();
 							const bool there = held && held->GetFormID() == copy.actorId && !held->IsDeleted() && held->Is3DLoaded();
 							const auto their = theirMade.find(key);
+							RE::NiPointer<RE::Actor> rider;
+							const bool ourRide = there && held->GetMountedBy(rider) && rider && rider->IsPlayerRef();
+							theirMount = copy.spawned && !ourRide && makersMounts.Holds(key);
 							const auto letGo = MadeRules::OnLetGo({ .placed = copy.spawned,
 								.twin = copy.twin,
 								.known = their != theirMade.end() && !their->second.source.Gone() && !copy.gone,
-								.there = there });
+								.there = there,
+								.mount = theirMount });
 							if (letGo != MadeRules::LetGo::kTakeAway) {
 								if (held) {
 									copyByActor.erase(held.get());
@@ -2029,9 +2036,9 @@ namespace NpcSync
 							}
 						}
 						const bool fresh = !copy.buffer.snapshots.empty() && a_now - copy.buffer.snapshots.back().stamp < FORGET_COPY;
-						if (NpcRules::CopyGoes(nobody, fresh, copy.gone, keepBody)) {
+						if (NpcRules::CopyGoes(nobody, fresh, copy.gone || theirMount, keepBody)) {
 							const auto held = copy.handle.get();
-							TakeAwaySpawn(key, copy, copy.gone ? "deleted in its runner's game" : nobody ? "nobody runs it" : "run here now");
+							TakeAwaySpawn(key, copy, copy.gone ? "deleted in its runner's game" : theirMount ? "its maker's own horse, gone with them" : nobody ? "nobody runs it" : "run here now");
 							if (held) {
 								RemotePlayers::StopLegs(held.get());
 							}
@@ -2999,6 +3006,7 @@ namespace NpcSync
 		adopted.clear();
 		ourMade.clear();
 		theirMade.clear();
+		makersMounts.Clear();
 		madeToSay.clear();
 		ResetLetGo();
 		{
@@ -3534,6 +3542,7 @@ namespace NpcSync
 			if (const auto it = theirMade.find(made.key); it != theirMade.end() && it->second.source.Gone()) {
 				reused.push_back(made.key);
 			}
+			makersMounts.Said(made.key);
 			theirMade[made.key] = TheirMade{ .source = made.source };
 			++madeCounts.theirsHeard;
 		}
@@ -3557,6 +3566,13 @@ namespace NpcSync
 				continue;
 			}
 			++it;
+		}
+	}
+
+	void RideHeard(std::uint32_t a_sender, const Protocol::Ride& a_ride)
+	{
+		if (active) {
+			makersMounts.Heard(a_sender, a_ride);
 		}
 	}
 

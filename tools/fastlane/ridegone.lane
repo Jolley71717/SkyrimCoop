@@ -1,0 +1,79 @@
+# A friend leaves in the saddle of a horse their own game made, comes back still on it, and leaves for good: our copy of
+# the horse goes with them each time (MadeRules::MakersMounts). Kept here as ours, it was a second horse at the place of
+# theirs as they came back. One they got off is kept as they walk away from it, as every made NPC is. About a minute and a half.
+#   tools\fastlane\fastlane.ps1 ridegone
+# Stand anywhere outdoors: the setup step goes to walk.lane's clear ground (cell Tamriel 10,0). The friends stand still; their
+# horses are of a plain base of the game's own (`ride base`, race HorseRace 000131FD). Load a save after it: the kept
+# horse stays until the session's end takes it out.
+title a friend who leaves on their own game's horse takes it with them, and is on that one horse when they come back
+
+step setup
+need game
+dev 'console cow Tamriel 10 0' -- the plain east of Whiterun
+wait 5
+expect engine 14 3d == 1 60 -- loaded there
+dev 'console 000DC583.disable' -- two enemies who live near
+dev 'console 000DC584.disable'
+expect engine 000DC583 disabled == 1 5 -- the first is gone
+expect engine 000DC584 disabled == 1 5 -- the second too
+dev 'console player.setpos x 41984'
+dev 'console player.setpos y 512'
+dev 'console player.setpos z -4300'
+wait 2
+
+step rides
+need game
+set BASE 'ride base' 'base=([0-9A-F]{8})' -- a plain horse of the game's own
+set PATH 'ground 300,0 300,60' 'path=([-0-9,;]+)' -- a place beside our player, on the land
+bot rider --path $PATH --do '1:stand;2:spawn:$BASE:131FD;5:mount:FF000800;14:leave:keep;22:rejoin' --seconds 40 -- their game makes a horse and says so, they mount it, leave on it and come back on it
+wait until bot:rider 'welcomed as player ([0-9]+)' 15
+wait until bot:rider 'made FF000800 shared' 8 -- the server has what made it: a horse our game could keep
+wait until bot:rider 'do mount FF000800' 8
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})' -- the friend's stand-in
+expect engine $COPY mounted == 1 8 -- on a horse (engine state)
+set HORSE 'npcs list' 'FF000800 spawner=[0-9]+ local=([0-9A-F]{8})' -- our copy of theirs
+expect engine $HORSE rider ~ '^standin:' 5 -- that horse, its rider the stand-in
+
+step leaves
+wait until bot:rider 'left the session' 20 -- in the saddle, at 14 s
+need game
+wait until game 'Players: player [0-9]+ left' 10
+wait until game 'the copy $HORSE of player [0-9]+.s spawn FF000800 taken away' 6 -- the horse goes with them
+expect game none 'FF000800 is nobody.s now and stands here: our copy' -- it is not kept as ours
+
+step back
+wait until bot:rider 'back on FF000800' 20 -- they come back, still on it
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set AGAIN 'describe standin' 'id=([0-9A-F]{8})'
+set THEIRS 'npcs list' 'FF000800 spawner=[0-9]+ local=([0-9A-F]{8})' -- our copy of it now
+expect engine $AGAIN mounted == 1 10 -- on their horse again (engine state)
+expect engine $THEIRS rider ~ '^standin:' 5 -- the stand-in rides it
+expect engine $THEIRS health > 0 -- and it lives
+dev 'npcs made'
+expect reply ' adopted=0 ' -- it is the only one: no horse of theirs kept as ours stands there too
+
+step gone
+expect exit bot:rider 0 -- they leave for good, on the horse, at 40 s
+need game
+wait until game 'Players: player [0-9]+ left' 10
+wait until game 'the copy $THEIRS of player [0-9]+.s spawn FF000800 taken away' 6 -- the horse goes too
+
+step gotoff
+need game
+set PATH 'ground 300,0 300,60' 'path=([-0-9,;]+)'
+bot maker --path $PATH --do '1:stand;2:spawn:$BASE:131FD;4:mount:FF000800;11:dismount;15:release:FF000800' --seconds 28 -- another friend rides theirs, gets off, and walks away from it, still in the session
+wait until bot:maker 'made FF000800 shared' 10
+need game
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY mounted == 1 8 -- on it
+expect engine $COPY mounted == 0 15 -- and off again
+wait until bot:maker 'do release FF000800' 15
+need game
+wait until game 'FF000800 is nobody.s now and stands here: our copy [0-9A-F]{8} of it is kept as ours' 6 -- kept, as every made NPC is
+dev 'npcs made'
+expect reply ' adopted=1 ' -- one of ours now
+expect exit bot:maker 0 -- they were in the session all the while

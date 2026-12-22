@@ -422,6 +422,50 @@ TEST("made rules: a friend's let go of: our own twin is ours again; a copy we pl
 	CHECK(OnLetGo({ .placed = true, .known = false, .there = true }) == LetGo::kTakeAway);  // a summon, a mount: goes as before
 	CHECK(OnLetGo({ .placed = true, .known = true, .there = false }) == LetGo::kTakeAway);  // not loaded here
 	CHECK(OnLetGo({ .placed = false, .known = true, .there = true }) == LetGo::kTakeAway);
+}
+
+TEST("made rules: a horse a friend's game made goes with them when they leave on it; one never ridden or got off is kept")
+{
+	using MadeRules::LetGo;
+	using Protocol::Ride;
+	using MadeRules::OnLetGo;
+	CHECK(OnLetGo({ .placed = true, .known = true, .there = true, .mount = true }) == LetGo::kTakeAway);
+	CHECK(OnLetGo({ .placed = true, .known = true, .there = true, .mount = false }) == LetGo::kAdopt);
+	CHECK(OnLetGo({ .placed = false, .twin = true, .known = true, .there = true, .mount = true }) == LetGo::kUnpair);  // our own horse shows it: never taken away
+
+	const NpcKey theirs{ 0xFF000D49, 2 };
+	const Ride   on{ .player = 2, .rider = {}, .mount = theirs, .on = true };
+	const Ride   off{ .player = 2, .rider = {}, .mount = {}, .on = false };
+	MadeRules::MakersMounts mounts;
+	mounts.Heard(2, on);
+	CHECK(mounts.Holds(theirs));
+	CHECK(!mounts.Holds({ 0xFF000D49, 3 }));  // the same id in another game
+	// They leave in the saddle: the server ends their ride before the horse is looked at.
+	mounts.Heard(0, off);
+	CHECK(mounts.Holds(theirs));
+	// They get off and stay in the session; their game lets go of the horse as they walk away: kept as ours.
+	mounts.Heard(2, on);
+	mounts.Heard(2, off);
+	CHECK(!mounts.Holds(theirs));
+	CHECK(OnLetGo({ .placed = true, .known = true, .there = true, .mount = mounts.Holds(theirs) }) == LetGo::kAdopt);
+	// From it onto a horse of the world, which is never one of these.
+	mounts.Heard(2, on);
+	mounts.Heard(2, { .player = 2, .rider = {}, .mount = { 0x00068D6E, 0 }, .on = true });
+	CHECK(!mounts.Holds(theirs));
+	CHECK(!mounts.Holds({ 0x00068D6E, 0 }));
+	// Onto a horse another game made; an NPC of theirs on it.
+	mounts.Heard(2, { .player = 2, .rider = {}, .mount = { 0xFF000D49, 1 }, .on = true });
+	mounts.Heard(2, { .player = 0, .rider = { 0x0001A66B, 0 }, .mount = theirs, .on = true });
+	CHECK(!mounts.Holds({ 0xFF000D49, 1 }));
+	CHECK(!mounts.Holds(theirs));
+	// Said as a made NPC again: nobody rides it.
+	mounts.Heard(2, on);
+	mounts.Said(theirs);
+	CHECK(!mounts.Holds(theirs));
+}
+
+TEST("made rules: what an adopted copy is said as")
+{
 
 	MadeSource theirs = ByAlias(COURIER_QUEST, 3, 0.0f);
 	theirs.flags = static_cast<std::uint8_t>(theirs.flags | Protocol::kMadeGone);
