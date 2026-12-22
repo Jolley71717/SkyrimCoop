@@ -1298,6 +1298,7 @@ namespace DevCommands
 		//   waterZ, depth   the water's height where it stands (Water::HeightAt) and how far below it its z is; none where
 		//                   there is no water
 		//   seatPuts        how often this game has put it in a seat by the engine's own call (Furniture::SeatPuts), never set back
+		//   getUpsRefused   how often its own AI asked to get it up while its friend sat (Furniture::GetUpsRefused), never set back
 		//   sit             ActorState's sitSleepState (bits 14-17 of ActorState +0x8, as +45F920 reads them; SE the same
 		//                   bits): 0 normal, 1 wanting to sit, 2 waiting to sit, 3 sitting (and riding), 4 wanting to stand,
 		//                   5-8 the same for a bed
@@ -1376,6 +1377,7 @@ namespace DevCommands
 			add("depth", water ? std::format("{:.0f}", *water - at.z) : "none");
 			add("sit", state ? std::to_string(std::to_underlying(state->GetSitSleepState())) : "none");
 			add("seatPuts", std::to_string(Furniture::SeatPuts(a_actor)));
+			add("getUpsRefused", std::to_string(Furniture::GetUpsRefused(a_actor)));
 			RE::NiPointer<RE::Actor> mount;
 			const bool               rides = a_actor->GetMount(mount) && mount;
 			add("mounted", flag(rides));

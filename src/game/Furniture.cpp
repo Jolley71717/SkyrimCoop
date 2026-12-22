@@ -17,6 +17,7 @@
 #include <map>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -71,6 +72,10 @@ namespace Furniture
 		std::unordered_set<RE::FormID> freeIds;
 		// Actors whose own AI may not get them up (SitRules::KeepsSeat).
 		std::unordered_set<RE::FormID> keptIds;
+		// Get-ups refused for each actor (never set back), and who asked, each caller said once (at most REFUSALS_SAID).
+		std::unordered_map<RE::FormID, std::uint32_t>        refusedIds;
+		std::set<std::pair<RE::FormID, std::uintptr_t>>      refusalsSaid;
+		constexpr std::size_t                                REFUSALS_SAID = 64;
 		// Whether each set holds any actor: the update hooks ask for every actor every frame, and skip the lock when none.
 		std::atomic<bool> anyHeld{ false };
 		std::atomic<bool> anyAssisted{ false };
@@ -582,12 +587,20 @@ namespace Furniture
 				}
 				const auto state = kept ? a_actor->AsActorState() : nullptr;
 				if (state && SitRules::RefusesGetUp(kept, SitRules::GettingUp(StateOf(a_actor)), a_actor->IsDead(), state->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal, a_actor->IsInKillMove())) {
-					// Whose it was, for the first few: the caller's place in the game and the package the actor is on.
-					if (const auto n = getUpsRefused.fetch_add(1, std::memory_order_relaxed); n < 8) {
+					getUpsRefused.fetch_add(1, std::memory_order_relaxed);
+					const auto from = reinterpret_cast<std::uintptr_t>(_ReturnAddress()) - REL::Module::get().base();
+					bool       say = false;
+					{
+						std::scoped_lock l{ setLock };
+						++refusedIds[a_actor->GetFormID()];
+						say = refusalsSaid.size() < REFUSALS_SAID && refusalsSaid.emplace(a_actor->GetFormID(), from).second;
+					}
+					// Whose it was: the caller's place in the game and the package the actor is on.
+					if (say) {
 						const auto process = a_actor->GetActorRuntimeData().currentProcess;
 						const auto package = process ? process->currentPackage.package : nullptr;
 						logs::info("Furniture: {:08X} kept in its seat: its own AI would get it up (from game+{:X}, package {:08X} type {}, sitState={})", a_actor->GetFormID(),
-							reinterpret_cast<std::uintptr_t>(_ReturnAddress()) - REL::Module::get().base(), package ? package->GetFormID() : 0,
+							from, package ? package->GetFormID() : 0,
 							package ? static_cast<int>(std::to_underlying(package->packData.packType.get())) : -1, static_cast<std::uint32_t>(StateOf(a_actor)));
 					}
 					return;
@@ -972,6 +985,13 @@ namespace Furniture
 	{
 		const auto it = a_actor ? seatPuts.find(a_actor->GetFormID()) : seatPuts.end();
 		return it != seatPuts.end() ? it->second : 0;
+	}
+
+	std::uint32_t GetUpsRefused(const RE::Actor* a_actor)
+	{
+		std::scoped_lock l{ setLock };
+		const auto       it = a_actor ? refusedIds.find(a_actor->GetFormID()) : refusedIds.end();
+		return it != refusedIds.end() ? it->second : 0;
 	}
 
 	void BeforeUpdate(RE::Actor* a_actor)

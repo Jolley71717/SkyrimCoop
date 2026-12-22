@@ -42,6 +42,8 @@ namespace Furniture
 	[[nodiscard]] bool Assisted(const RE::Actor* a_actor);
 	// How often this game has put a_actor in a seat, counted before each call; never set back (main thread).
 	[[nodiscard]] std::uint32_t SeatPuts(const RE::Actor* a_actor);
+	// How often a_actor's own AI asked to get it up and was refused, its friend or runner still in its seat; never set back.
+	[[nodiscard]] std::uint32_t GetUpsRefused(const RE::Actor* a_actor);
 	// In a_actor's own update, before it runs (the update hook, on the thread that updates it): a getting up this game
 	// asked for (SitRules::Act::kStand) is started, the engine's animated one (+722E10); one let go of
 	// (SitRules::Act::kFree: the engine's quick stop did not get it out) is stopped once more and, if still in it, made

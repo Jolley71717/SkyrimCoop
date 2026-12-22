@@ -101,8 +101,10 @@ bot leaner --at $LX,$LY,$LZ --sit $WALL:$LB --seconds 20
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
 set COPY 'describe standin' 'id=([0-9A-F]{8})'
 expect engine $COPY sit == 3 12 -- leans there (engine state)
+set PUTS 'describe $COPY' 'seatPuts=([0-9]+)'
 wait 5
 expect engine $COPY sit == 3 -- and stays
+expect engine $COPY seatPuts == $PUTS -- all along: it was not put back
 expect exit bot:leaner 0
 
 step npc
@@ -113,8 +115,10 @@ wait until bot:keeper 'do npcsit' 10
 expect engine 00013485 sit == 3 15 -- the innkeeper sits here too (engine state)
 dev 'sit marks $CHAIR'
 expect reply 'by=[0-9]+:00013485' -- in that chair
+set PUTS 'describe 00013485' 'seatPuts=([0-9]+)'
 wait 8
 expect engine 00013485 sit == 3 -- and stays seated, whatever our own game had planned for them
+expect engine 00013485 seatPuts == $PUTS -- all along: they were not put back
 wait until bot:keeper 'do npcup' 25
 expect engine 00013485 sit == 0 12 -- and gets up as they do there
 wait 6
