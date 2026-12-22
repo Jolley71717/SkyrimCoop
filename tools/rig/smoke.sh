@@ -277,7 +277,7 @@ restore_closed() {
 	fails0=$(grep -c '^FAIL' "$A_RESULTS" 2>/dev/null); fails0=${fails0:-0}
 	restore_ini "$b"
 	address_restore "$run"   # steps/address.sh: SkyrimCoop.ini, when the run was stopped inside that step
-	quitsteam_restore "$run"   # steps/quitsteam.sh: the host's SKSE.ini, likewise
+	quitsteam_restore   # steps/quitsteam.sh: the host's SKSE.ini, likewise
 	if [ -s "$run/build-record" ]; then
 		bash "$RIG/install.sh" undo --record "$(cat "$run/build-record")" --missing-ok > "$A_OUT/install-undo.log" 2>&1 && pass "restore: the build's install undone" "" || fail "restore: the build's install undone" "install.sh undo failed: $A_OUT/install-undo.log"
 	fi
@@ -321,6 +321,7 @@ if [ $mode = run ]; then
 	no_fallout || _rig_stop "Fallout 4 runs" "Fallout 4 runs on the rig: one game at a time"
 	smoke_backup
 	forms_heal      # steps/forms.sh: a load order an earlier run left changed is put back before the games start (or the run stops)
+	quitsteam_heal  # steps/quitsteam.sh: the host's SKSE.ini, likewise
 	if [ -n "$build" ]; then
 		games_down || bash "$RIG/start.sh" stop > "$A_OUT/stop-before-install.log" 2>&1
 		# the run's own install record, named before the install begins: the restore (now, or --restore after --keep)
