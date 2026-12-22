@@ -50,7 +50,7 @@
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
-//   spawn BASE             its game makes an NPC of that base (a summon), which stands beside the bot until despawn or the
+//   spawn BASE             its game makes an NPC of that base (a summon), which stands (or swims) beside the bot until despawn or the
 //                          bot leaves; the other games show a copy
 //   despawn                its spawns are gone from its world (ClaimWhy::kGone)
 //   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone, then run

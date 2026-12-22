@@ -1,0 +1,9 @@
+# SkyrimCoopBot's script (bot/Script.h) for dive.lane's step again: a friend swimming back and forth who is out of the water
+# (at its surface, not swimming) for half a second and swims on.
+0 at 22959 -39492 -250 90
+0 speed 150
+0 depth 100
+0 swim on
+0 loop 22809 -39492 -250 23109 -39492 -250
+18 swim off
+18.5 swim on

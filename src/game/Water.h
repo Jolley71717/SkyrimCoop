@@ -26,6 +26,11 @@ namespace Water
 	// the rig.
 	[[nodiscard]] std::optional<float> BodyRise(RE::Actor* a_actor);
 
+	// The same in whole degrees for a reply; "none" without one, "unseen" while the body is out of view: soon after it was
+	// last drawn the engine leaves the bones of one that does not fly as they were last posed (+6B6300, SE +60F3A0 ID
+	// 37026, reads the root's "not visible" bit, +F4 bit 20), so a swimmer that dives out of view would still read upright, whatever its graph does.
+	[[nodiscard]] std::string BodyRiseText(RE::Actor* a_actor);
+
 	// Whether the water itself holds a ref as in it: each frame a water form's update (+525280, ID 32092) asks every ref
 	// whose collision is in its volume (Actor::ProcessInWater, slot 0x9C, +696BC0: the character controller below the
 	// water's height) and keeps a count in the ref's loaded data (+0x2A), read by TESObjectREFR::IsInWater (SE +29B260,
@@ -39,6 +44,7 @@ namespace Water
 		bool stopped = false;  // SetSwimming(false) changed the bit: the swim stop action asked
 		bool again = false;    // the action asked once more, one before not performed (WaterRules::SwimTold)
 		bool refused = false;  // ... and the action was not performed (the bit is changed all the same)
+		bool none = false;     // ... for the game's data has no swim for this creature (WaterRules::SwimAnswer::kNoSwim)
 	};
 
 	// The engine's swim for an actor placed where its owner has it, whose own update (Actor::Update, where the engine

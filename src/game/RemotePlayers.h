@@ -197,6 +197,7 @@ namespace RemotePlayers
 	{
 		std::uint64_t taken = 0;
 		std::uint64_t refused = 0;
+		std::uint64_t none = 0;  // the game's data has none for it (WaterRules::SwimAnswer::kNoSwim): wrong for a person
 	};
 	[[nodiscard]] std::optional<SwimAnswers> SwimAnswersOf(const RE::Actor* a_actor);
 
