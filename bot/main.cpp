@@ -801,7 +801,7 @@ int main(int argc, char* argv[])
 
 		// The script's actions whose time has come, in order: one that waits for the session holds the rest back.
 		if (scriptFrom) {
-			const auto ms = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - *scriptFrom).count());
+			const auto ms = BotScript::MsSince(*scriptFrom, now);
 			while (!done && nextAction < actions.size() && actions[nextAction].ms <= ms && perform(actions[nextAction], now)) {
 				++nextAction;
 			}
@@ -824,7 +824,7 @@ int main(int argc, char* argv[])
 			state.worldspace = cell ? 0 : worldspace;
 			state.sentMs = Protocol::SentMs(now);
 			if (!replay.empty()) {
-				const auto playedMs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now - *scriptFrom).count());
+				const auto playedMs = BotScript::MsSince(*scriptFrom, now);
 				const auto s = *Replay::At(replay, playedMs, replayLoop);
 				const auto& first = replay.front();
 				state.x = replayOffset ? cx + (s.x - first.x) : s.x;

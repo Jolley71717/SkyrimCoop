@@ -70,6 +70,7 @@
 #include "Replay.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <cstdint>
@@ -136,6 +137,13 @@ namespace BotScript
 		kRejoin,
 		kQuit,
 	};
+
+	// Milliseconds from a_from to a_now, 0 when a_now is the earlier: the bot reads its clock before it hears the welcome its
+	// script starts at, and a negative time taken as unsigned made every action of the script due at once.
+	[[nodiscard]] constexpr std::uint64_t MsSince(std::chrono::steady_clock::time_point a_from, std::chrono::steady_clock::time_point a_now)
+	{
+		return a_now <= a_from ? 0 : static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_from).count());
+	}
 
 	struct Action
 	{

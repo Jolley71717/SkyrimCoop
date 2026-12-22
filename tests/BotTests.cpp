@@ -184,6 +184,15 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[3].ms == 4000);
 }
 
+TEST("bot script: a clock read before the welcome makes no later action due")
+{
+	using namespace std::chrono_literals;
+	const std::chrono::steady_clock::time_point welcome{ 100s };
+	CHECK(BotScript::MsSince(welcome, welcome - 3ms) == 0);
+	CHECK(BotScript::MsSince(welcome, welcome) == 0);
+	CHECK(BotScript::MsSince(welcome, welcome + 25s) == 25000);
+}
+
 TEST("bot script: a wrong line refuses the whole script, saying where and what it wants")
 {
 	CHECK(BotScript::Parse("0 goto 1 2\n").error == "line 1: wants goto X Y Z");
