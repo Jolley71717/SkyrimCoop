@@ -11,7 +11,7 @@
 //
 // First it is disabled, so the game takes its 3D, collision and movement out at a point of its own (the disable queues
 // a task, run later in the game's task pool). Only once that is done (its 3D gone, a second and some ticks later) is it
-// given to the game to free (Collect.h), which takes it out of its cell. Both at once crashed both games of the first two-player test
+// given to the game to free (EngineDelete.h), which takes it out of its cell. Both at once crashed both games of the first two-player test
 // (2026-11-22), at the same address: the disable's own task ran on an actor the deletion had already taken out of its
 // cell, and read the cell it no longer had (a null read under MovementControllerNPC, in the task pool). On one game a
 // save had taken its stand-in out, on the other a player had left. The sister project learned the same in Fallout 4 (its

@@ -8,11 +8,11 @@
 #include "game/EffectRules.h"
 #include "game/Effects.h"
 #include "game/EntryHook.h"
-#include "game/Collect.h"
 #include "game/Face.h"
 #include "game/FaceRules.h"
 #include "game/Furniture.h"
 #include "game/Gait.h"
+#include "game/EngineDelete.h"
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
 #include "game/Gear.h"
@@ -2180,23 +2180,19 @@ namespace RemotePlayers
 					break;
 				case Retire::Step::kDelete:
 					{
-						const auto may = Collect::Ask(actor.get(), a_save);
-						if (may == Collect::Answer::kWait) {
-							break;  // kept out of this save below, as any other is; given at a later tick
+						if (!EngineDelete::MayNow(actor.get(), a_save)) {
+							break;  // kept out of this save below, as any other is; deleted at a later tick
 						}
 						PutPresetBack(actor.get());
 						a_grave.copy = nullptr;  // its 3D is gone: the copy may hold another face now
-						if (may == Collect::Answer::kGive) {
-							// Marked deleted alone it would stay until its cell unloads (Collect.h). Its id may be the next
-							// placed one's: the books let go of it now, not when the actor is found gone.
-							Collect::Give(actor.get(), Collect::Kind::kActor);
-							logs::info("Players: stand-in {:08X} given to the game to free, {} ms and {} ticks after it was disabled", a_grave.id,
+						if (EngineDelete::Delete(actor.get(), EngineDelete::Kind::kActor, a_save) == EngineDelete::Done::kCollected) {
+							// Its id may be the next placed one's: the books let go of it now, not when the actor is found gone.
+							logs::info("Players: stand-in {:08X} marked for deletion and given to the game to free, {} ms and {} ticks after it was disabled", a_grave.id,
 								std::chrono::duration_cast<std::chrono::milliseconds>(*facts.sinceDisabled).count(), facts.ticksSinceDisabled);
 							LetGo(a_grave);
 							return true;
 						}
 					}
-					actor->SetDelete(true);
 					a_grave.deleted = true;
 					logs::info("Players: stand-in {:08X} marked for deletion, {} ms and {} ticks after it was disabled", a_grave.id,
 						std::chrono::duration_cast<std::chrono::milliseconds>(*facts.sinceDisabled).count(), facts.ticksSinceDisabled);
@@ -2312,16 +2308,20 @@ namespace RemotePlayers
 			return std::hypot(a_a.x - a_b.x, a_a.y - a_b.y, a_a.z - a_b.z);
 		}
 
-		// What makes a stand-in deal nothing and never fall: its weapons' damage nothing (kAttackDamageMult; its spells'
-		// effects are refused by the magic target hooks), essential, its health, magicka and stamina kept full (KeepFull:
-		// its friend's game is the one that is hurt, tires and runs out of magicka; a stand-in that did would stop
+		// What makes a stand-in deal nothing: its weapons' damage nothing (kAttackDamageMult; its spells' effects are refused
+		// by the magic target hooks). What keeps it up is KeepFull and the health damage hook: its health, magicka and stamina
+		// kept full (its friend's game is the one that is hurt, tires and runs out of magicka; a stand-in that did would stop
 		// casting or power attacking while its friend goes on).
+		// Not an essential flag on the actor: the engine works that one out again from its base and its quest alias each
+		// process update and at the start of a kill (+673F30; SE +5D0E30), so one set here is gone before anything asks. Only
+		// its base's flag would hold, on a game form others share, and all it could change is a kill that takes no health into
+		// a bleedout: either way it fell here, and another is placed (StandInRules::FallOf). The console's kill was seen to do
+		// nothing to a stand-in.
 		void Neutralise(RE::Actor* a_actor)
 		{
 			if (const auto values = a_actor->AsActorValueOwner()) {
 				values->SetActorValue(RE::ActorValue::kAttackDamageMult, 0.0f);
 			}
-			a_actor->GetActorRuntimeData().boolFlags.set(RE::Actor::BOOL_FLAGS::kEssential);
 		}
 
 		void KeepFull(RE::Actor* a_actor)
@@ -3067,7 +3067,7 @@ namespace RemotePlayers
 	{
 		TakeFlagsOff();  // the save is written by the next frame: what stayed through it loses the temporary flag first
 		KeepDetachedOut(false);
-		Collect::Tick();
+		EngineDelete::Tick();
 		Tend(false);
 	}
 
@@ -3104,7 +3104,7 @@ namespace RemotePlayers
 		// Those on their way out go with the world too: the load lets go of every reference this game placed.
 		retiring.clear();
 		graveyard.clear();
-		Collect::Forget();
+		EngineDelete::Forget();
 		{
 			std::scoped_lock h{ heardLock };
 			heardBy.clear();
@@ -3593,11 +3593,11 @@ namespace RemotePlayers
 		std::size_t held = 0;  // not deleted, its cell detached: out of sight until the game takes it with the cell
 		for (const auto& grave : graveyard) {
 			disabled += grave.disabledAt && !grave.deleted ? 1 : 0;
-			deleted += grave.deleted ? 1 : 0;  // marked only (Collect::Answer::kMarkOnly)
+			deleted += grave.deleted ? 1 : 0;  // marked only (EngineDelete::Done::kMarked)
 			held += !grave.deleted && grave.heldNow ? 1 : 0;
 		}
 		// Given to the game and not freed yet: still in memory, though out of the books here.
-		const auto unfreed = Collect::Waiting(Collect::Kind::kActor);
+		const auto unfreed = EngineDelete::Waiting(EngineDelete::Kind::kActor);
 		std::string out = std::format("players={} standins={} leaving={} (disabled={} deleted={} held={}) lost={} (back={}) driven speed={} direction={} pitch={} flight={} channels={} posesKept={} drivenKept={} drivenKeptCopies={} freed={} retold={} landed={} landRefused={} from={} travelTaken={} travelCapped={} recelled={} recelledMounts={} no3dTaken={} keptThroughSave={} keptLastSave={} notKeptForSave={} savingFlags={} flagsTakenOff={} keptInRide={} detachedKept={} detachedNow={} detachedBack={} detachedGone={} {}",
 			players.size(), standIns.load(), graveyard.size() + unfreed, disabled, deleted + unfreed, held, lost.All().size(), lostBack, speedsDriven.load(), directionsDriven.load(), pitchesDriven.load(), flightDriven.load(), drive.Size(), posesKept.load(), drivenKept.load(), drivenKeptCopies.load(), freed.load(), retold.load(), landed.load(), landRefused.load(), eventsFromTick ? "tick" : "hook", travelTaken, travelCapped,
 			recelled, recelledMounts, no3dTaken, keptThroughSaves, keptLastSave, notKeptForSave, throughSave.Size(), flagsTakenOff, keptInRide, detachedKept, detached.Size(), detachedBack, detachedGone, ActorEngine::Describe());

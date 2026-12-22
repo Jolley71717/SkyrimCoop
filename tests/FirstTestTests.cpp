@@ -91,6 +91,23 @@ TEST("dev line: describe names our player, a stand-in by its player id or the fi
 	CHECK(DevLine::Hex("0x") == std::nullopt);
 }
 
+TEST("dev line: describe standin means the player's live stand-in, or the only one: never a deleted one, never one of several")
+{
+	using V = std::vector<DevLine::StandInNow>;
+	const auto Pick = [](const V& a_all, std::uint32_t a_player) { return DevLine::PickStandIn(a_all, a_player); };
+	CHECK(!Pick({}, 0).index);
+	CHECK(Pick({}, 0).why.empty());
+	CHECK(Pick({ { 2, false } }, 0).index == 0u);
+	CHECK(Pick({ { 2, true }, { 3, false } }, 0).index == 1u);  // the first is on its way out
+	CHECK(!Pick({ { 2, true } }, 0).index);
+	CHECK(!Pick({ { 2, true } }, 2).index);
+	CHECK(Pick({ { 2, false }, { 3, false } }, 3).index == 1u);
+	CHECK(!Pick({ { 2, false } }, 3).index);
+	const auto several = Pick({ { 3, false }, { 2, false } }, 0);
+	CHECK(!several.index);
+	CHECK(several.why == "error: 2 stand-ins here, of players 2, 3: describe standin <player id>");
+}
+
 TEST("dev line: describe name:<text> names the nearest actor whose name holds it, in lower case, its blanks kept")
 {
 	using Kind = DevLine::DescribeTarget::Kind;

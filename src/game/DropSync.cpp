@@ -4,8 +4,8 @@
 
 #include "DevLine.h"
 #include "FormIds.h"
-#include "game/Collect.h"
 #include "game/DropRules.h"
+#include "game/EngineDelete.h"
 #include "game/GameThread.h"
 #include "game/LocalPlayer.h"
 #include "game/Retire.h"
@@ -446,7 +446,7 @@ namespace DropSync
 			return base ? base->GetFormID() : 0;
 		}
 
-		// The references on their way out: disabled, then given to the game to free a second and some ticks later (Collect.h).
+		// The references on their way out: disabled, then deleted (EngineDelete.h) a second and some ticks later.
 		void TendGraveyard(Clock::time_point a_now, bool a_saving)
 		{
 			const auto ticks = GameThread::Ticks();
@@ -471,17 +471,11 @@ namespace DropSync
 					.ticksSinceDisabled = ticks - it->disabledTick,
 				};
 				if (Retire::Next(facts) == Retire::Step::kDelete) {
-					const auto may = Collect::Ask(ref, a_saving);
-					if (may == Collect::Answer::kWait) {
-						++it;
-						continue;
-					}
 					NoteThread("a copy deleted");
-					if (may == Collect::Answer::kGive) {
-						const RE::NiPointer<RE::TESObjectREFR> held{ ref };  // ours until Give is done with it
-						Collect::Give(ref, Collect::Kind::kItem);
-					} else {
-						ref->SetDelete(true);
+					const RE::NiPointer<RE::TESObjectREFR> held{ ref };
+					if (EngineDelete::Delete(ref, EngineDelete::Kind::kItem, a_saving) == EngineDelete::Done::kWait) {
+						++it;  // a save being written, or a load: asked again at a later tick
+						continue;
 					}
 					it = graveyard.erase(it);
 					continue;
