@@ -290,6 +290,102 @@ namespace DropRules
 		return a_take.copyInWorld ? SaveTake::kGiveBack : SaveTake::kTook;
 	}
 
+	// ---- our drops reported, not answered yet ----------------------------------------------------------------------------
+
+	// Whether two are the same thing: all that makes the item (what it is, how many, its extras), not where it lies nor
+	// whose or which drop it is.
+	[[nodiscard]] inline bool SameItem(const Protocol::DroppedItem& a_one, const Protocol::DroppedItem& a_other)
+	{
+		return a_one.base == a_other.base && a_one.count == a_other.count && a_one.health == a_other.health &&
+		       a_one.enchantment == a_other.enchantment && a_one.enchantmentMax == a_other.enchantmentMax && a_one.charge == a_other.charge &&
+		       a_one.poison == a_other.poison && a_one.poisonCount == a_other.poisonCount && a_one.soul == a_other.soul && a_one.name == a_other.name;
+	}
+
+	// Our drops at rest, reported and waiting for the server's offer, by our nonce. The offer takes the reported item out of
+	// our world, and it is found by its run-time ID, which the game gives to the next item it makes once the item is
+	// picked up. So 5 dropped and reported, picked up, and 3 of the same dropped before the offer came may lie there under
+	// the ID of the 5: the offer of the 5 must not take the 3 (the session would have 5 and our player's world 3 less: two
+	// of them from nowhere). Three things tell the old item from the new: a tick that sees the ID free (ForgetGone), a new
+	// drop named by the ID (Named), and, for what no tick has seen yet, the item there now being another (StillThere).
+	class Reports
+	{
+	public:
+		static constexpr std::size_t MAX = 64;
+		static constexpr auto        FORGET = std::chrono::seconds(60);  // no answer (a lost session): it stays ours
+
+		struct Report
+		{
+			std::uint32_t         ref = 0;  // 0: picked up since; its offer is answered kKept
+			Protocol::DroppedItem item;     // as it was reported
+			Clock::time_point     sent{};
+		};
+
+		// a_item reported, lying there as a_ref. False when full (it is not reported, and stays ours).
+		bool Sent(std::uint32_t a_ref, const Protocol::DroppedItem& a_item, Clock::time_point a_now)
+		{
+			return out.size() < MAX && out.emplace(a_item.nonce, Report{ a_ref, a_item, a_now }).second;
+		}
+
+		// References of ours gone from the world: a_exists(ref), whether this game still has it. On every tick.
+		template <class Exists>
+		void ForgetGone(Exists&& a_exists)
+		{
+			for (auto& [nonce, report] : out) {
+				if (report.ref != 0 && !a_exists(report.ref)) {
+					report.ref = 0;
+				}
+			}
+		}
+
+		// Another drop of our player's became a_ref: what we reported under that ID was picked up.
+		void Named(std::uint32_t a_ref)
+		{
+			for (auto& [nonce, report] : out) {
+				if (report.ref == a_ref) {
+					report.ref = 0;
+				}
+			}
+		}
+
+		// The one an offer of a_nonce answers; nullptr: we wait for none.
+		[[nodiscard]] const Report* Find(std::uint64_t a_nonce) const
+		{
+			const auto it = out.find(a_nonce);
+			return it != out.end() ? &it->second : nullptr;
+		}
+
+		// Whether the reported item still lies there: a_there, what its reference is now (none: nothing in the world).
+		[[nodiscard]] static bool StillThere(const Report& a_report, const std::optional<Protocol::DroppedItem>& a_there)
+		{
+			return a_report.ref != 0 && a_there && SameItem(a_report.item, *a_there);
+		}
+
+		void Answered(std::uint64_t a_nonce) { out.erase(a_nonce); }
+
+		// Those unanswered for FORGET: how many were let go of.
+		std::size_t Expire(Clock::time_point a_now)
+		{
+			return std::erase_if(out, [&](const auto& a_entry) { return a_now - a_entry.second.sent >= FORGET; });
+		}
+
+		// The references they lie there as (for the search: never another drop's).
+		void AddTo(std::unordered_set<std::uint32_t>& a_known) const
+		{
+			for (const auto& [nonce, report] : out) {
+				if (report.ref != 0) {
+					a_known.insert(report.ref);
+				}
+			}
+		}
+
+		[[nodiscard]] bool        Contains(std::uint64_t a_nonce) const { return out.contains(a_nonce); }
+		[[nodiscard]] std::size_t Size() const { return out.size(); }
+		void                      Clear() { out.clear(); }
+
+	private:
+		std::map<std::uint64_t, Report> out;
+	};
+
 	// ---- our drops the server hasn't confirmed ------------------------------------------------------------------------
 
 	// Our drops our game took out of its world (kPlaced sent) that the server hasn't yet said lie there. The server forgets
