@@ -1453,7 +1453,7 @@ namespace RemotePlayers
 
 		// Whether an effect may take hold on a_this (PeaceRules::JudgeMagic): a stand-in's on anyone else is refused (its
 		// friend's game deals it), and so is anyone's on a stand-in (a spell, a shout, a trap's, a hazard's, our player's
-		// heal: its friend is not here, and their own game gives them what lands on them); a stand-in's own on itself, of
+		// heal: its friend is not here; what is meant for them goes to their game, PlayerHits); a stand-in's own on itself, of
 		// a kind MagicKept keeps, holds. Counted on its stand-in. On whatever thread the game adds effects; the lock is
 		// taken only when one of the two is a stand-in or on its way out (watchedIds, read with no lock).
 		bool LetMagic(RE::MagicTarget* a_this, const RE::MagicTarget::AddTargetData& a_data)
@@ -1496,9 +1496,9 @@ namespace RemotePlayers
 			} else if (caster && target && Effects::Forwards(caster, target, a_data, archetype)) {
 				return false;
 			}
-			// One pipe for what NPCs do to players (PlayerHitRules): a copy's target-actor effect on our player is its runner's to
-			// send, and an NPC of ours's on a friend's stand-in is sent to that friend's game (it is refused here below, as every
-			// effect on a stand-in is).
+			// One pipe for a target-actor effect on a player (PlayerHitRules): a copy's or a stand-in's on our player is its own
+			// game's to send, and an NPC of ours's, or our player's own that helps (Healing Hands), on a friend's stand-in is sent
+			// to that friend's game (it is refused here below, as every effect on a stand-in is).
 			if (caster && target && !onItself) {
 				if (target->IsPlayerRef() && PlayerHits::RefusesFromCopy(caster, a_data)) {
 					return false;
@@ -1843,6 +1843,7 @@ namespace RemotePlayers
 			Gait::Doing doing;
 			if (sample) {
 				const auto& to = sample->state;
+				ActorEngine::NoteHeight(a_this, 0);
 				doing = DoingOf(a_this, to, seated, actedAt);
 				// On the ground the engine's own movement step may carry it there (ActorEngine.h). In the air or in water it is
 				// placed, as it is whenever the engine can't: its character controller would keep it on the ground. Seated, the
@@ -1856,6 +1857,7 @@ namespace RemotePlayers
 					ActorEngine::NotePlaced(a_this);
 					a_this->SetHeading(to.heading);
 				}
+				ActorEngine::NoteHeight(a_this, 1);
 				{
 					std::scoped_lock l{ lock };
 					if (const auto player = players.find(playerId); player != players.end() && player->second.standInId == a_this->GetFormID()) {
@@ -1902,6 +1904,9 @@ namespace RemotePlayers
 					}
 				}
 				a_this->UpdateNoAI(a_delta);
+			}
+			if (sample) {
+				ActorEngine::NoteHeight(a_this, 2);
 			}
 			// Weapons and spells pass through it, after whatever its update did (StandInPeace.h).
 			StandInPeace::AfterUpdate(a_this);

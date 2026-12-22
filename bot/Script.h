@@ -30,6 +30,13 @@
 //   hit HEX POINTS [power|sneak|bash|spell ...]   hits that NPC (NpcHits): POINTS off its health in its runner's game
 //   hitplayer ID HEX ITEM MAGNITUDE [INDEX]       an NPC the bot runs (HEX: claim it first) puts effect INDEX of magic
 //                                                 item ITEM on that player, at MAGNITUDE (PlayerHits)
+//   healplayer ID ITEM MAGNITUDE [INDEX]          the bot's own spell ITEM helps that player: effect INDEX (PlayerHits, its
+//                                                 attacker none); ID 0: the first other player in the session
+//   clock WORLD WEATHER [HOUR]        says the session's clock from now on, as the clock's owner does: under WORLD's sky the
+//                                     weather is WEATHER. A friend's weather magic asked of it is its sky until let go
+//                                     (what the owner's game does: ClockRules::AskKeeper), printed each time
+//   askweather WORLD WEATHER [held|once]   its own weather magic, asked of the clock's owner (WeatherAsk; held by default)
+//   endweather                        its held weather magic ended
 //   claim HEX [have|fight|follower]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
 //   release HEX            lets go of it, for another game to run (a hand-over)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
@@ -63,6 +70,7 @@
 #include "Replay.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <cstdint>
@@ -104,6 +112,10 @@ namespace BotScript
 		kDismount,
 		kHit,
 		kHitPlayer,
+		kHealPlayer,
+		kClock,
+		kAskWeather,
+		kEndWeather,
 		kClaim,
 		kRelease,
 		kTalk,
@@ -126,23 +138,30 @@ namespace BotScript
 		kQuit,
 	};
 
+	// Milliseconds from a_from to a_now, 0 when a_now is the earlier: the bot reads its clock before it hears the welcome its
+	// script starts at, and a negative time taken as unsigned made every action of the script due at once.
+	[[nodiscard]] constexpr std::uint64_t MsSince(std::chrono::steady_clock::time_point a_from, std::chrono::steady_clock::time_point a_now)
+	{
+		return a_now <= a_from ? 0 : static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(a_now - a_from).count());
+	}
+
 	struct Action
 	{
 		std::uint32_t      ms = 0;
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
 		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
-		                                // hit: points; hitplayer: magnitude; act, react: a stagger's size
+		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size
 		float              way = 0;     // act, react: a stagger's way, a share of a turn
 		std::string        event;       // act, react: the graph event
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); act, react: a size is given;
-		                                // knock: a paralysis
+		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest; hitplayer: the attacker
-		std::uint32_t      player = 0;  // hitplayer: the victim; help: who is helped
-		std::uint32_t      item = 0;    // hitplayer: the magic item; trap: the trap's base; take, put: the item; sit: the furniture's base record
+		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest; hitplayer: the attacker; clock, askweather: the worldspace
+		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
+		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record
 		std::uint32_t      count = 0;   // take, put
-		std::uint8_t       index = 0;   // hitplayer: its effect; trap: its kind (Protocol::TrapKind)
+		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind)
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use
 		std::string        said;        // say: the line
@@ -299,8 +318,8 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value <= 0.0f) {
 				return bad("circle RADIUS (above 0)");
 			}
-		} else if (verb == "stand" || verb == "dismount" || verb == "getup" || verb == "leave" || verb == "rejoin" || verb == "quit") {
-			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "getup" ? Verb::kGetUp : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
+		} else if (verb == "stand" || verb == "dismount" || verb == "getup" || verb == "endweather" || verb == "leave" || verb == "rejoin" || verb == "quit") {
+			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "getup" ? Verb::kGetUp : verb == "endweather" ? Verb::kEndWeather : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
 			if (n != 0) {
 				return bad(std::string(verb));
 			}
@@ -426,6 +445,26 @@ namespace BotScript
 				return bad("hitplayer ID HEX ITEM MAGNITUDE [INDEX]");
 			}
 			a.index = static_cast<std::uint8_t>(index);
+		} else if (verb == "healplayer") {
+			a.verb = Verb::kHealPlayer;
+			std::uint32_t index = 0;
+			if ((n != 3 && n != 4) || !Replay::detail::Number(a_words[1], a.player) || !Hex(a_words[2], a.item) || !Float(a_words[3], a.value) ||
+				!Protocol::IsEffectAmount(a.value) || (n == 4 && (!Replay::detail::Number(a_words[4], index) || index > 0xFF))) {
+				return bad("healplayer ID ITEM MAGNITUDE [INDEX]");
+			}
+			a.index = static_cast<std::uint8_t>(index);
+		} else if (verb == "clock") {
+			a.verb = Verb::kClock;
+			a.value = 12.0f;
+			if ((n != 2 && n != 3) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || (n == 3 && (!Float(a_words[3], a.value) || a.value < 0.0f || a.value >= 24.0f))) {
+				return bad("clock WORLD WEATHER [HOUR] (0 to under 24)");
+			}
+		} else if (verb == "askweather") {
+			a.verb = Verb::kAskWeather;
+			a.on = n < 3 || a_words[3] == "held";
+			if ((n != 2 && n != 3) || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || (n == 3 && a_words[3] != "held" && a_words[3] != "once")) {
+				return bad("askweather WORLD WEATHER [held|once]");
+			}
 		} else if (verb == "act" || verb == "react") {
 			const bool        on = verb == "react";  // on an NPC: its id first
 			const std::size_t at = on ? 2 : 1;
@@ -542,6 +581,8 @@ namespace BotScript
 	//   --at X,Y,Z  --goto X,Y,Z  --path X,Y,Z;X,Y,Z...  --loop X,Y,Z;X,Y,Z...  --run 1  --sneak 1  --sprint 1  --draw 1
 	//   --jump-every SECONDS  --jump-at SECONDS  --swim on|under  --depth D  --mount HEX  --dismount-at SECONDS
 	//   --hit-npc HEX:POINTS[:power|sneak|bash|spell...]  --hit-player ID:ATTACKERHEX:ITEMHEX:MAGNITUDE[:INDEX]
+	//   --heal-player SECONDS:ID:ITEMHEX:MAGNITUDE[:INDEX]  --clock WORLDHEX:WEATHERHEX[:HOUR]
+	//   --ask-weather SECONDS:WORLDHEX:WEATHERHEX[:held|once]  --end-weather-at SECONDS
 	//   --claim HEX[:have|fight|follower]  --release HEX:SECONDS  --talk HEX  --leave-at SECONDS
 	//   --rejoin-at SECONDS  --use HEX[:SECONDS[:ITEM[:COUNT]]]  --trap HEX:BASE:KIND:PHASE[:SECONDS]
 	//   --take HEX:ITEM:COUNT[:SECONDS]  --put HEX:ITEM:COUNT[:SECONDS]
@@ -598,6 +639,19 @@ namespace BotScript
 			const auto ms = seconds(a_value);
 			return ms ? add({ a_verb }, *ms) : FlagResult::kBad;
 		};
+		// The verb's words after the time: SECONDS:field:field...
+		const auto timed = [&](std::string_view a_verb) {
+			const auto colon = a_value.find(':');
+			const auto ms = colon == std::string_view::npos ? std::nullopt : seconds(a_value.substr(0, colon));
+			if (!ms) {
+				return FlagResult::kBad;
+			}
+			detail::Words words{ a_verb };
+			for (const auto field : split(a_value.substr(colon + 1), ':')) {
+				words.push_back(field);
+			}
+			return add(words, *ms);
+		};
 		const auto onOff = [&](std::string_view a_verb) { return add({ a_verb, a_value }); };
 
 		if (a_key == "--at") {
@@ -635,6 +689,14 @@ namespace BotScript
 			return fields("hit");
 		} else if (a_key == "--hit-player") {
 			return fields("hitplayer");
+		} else if (a_key == "--heal-player") {
+			return timed("healplayer");
+		} else if (a_key == "--clock") {
+			return fields("clock");
+		} else if (a_key == "--ask-weather") {
+			return timed("askweather");
+		} else if (a_key == "--end-weather-at") {
+			return at("endweather");
 		} else if (a_key == "--claim") {
 			return fields("claim");
 		} else if (a_key == "--release") {

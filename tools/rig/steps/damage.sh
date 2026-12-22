@@ -625,7 +625,7 @@ dm_heal() {
 	s0=$(_dm_share "$b"); is_num "$s0" || s0=100
 	h0=$(_dm_player_hp "$b"); f0=$(_dm_helped "$b"); m0=$(act_own_field "$a" magickaSpent)
 	act_press "$a" "trigger r 1 3000" wait:4
-	# The friend's game launches it from its stand-in a moment later (Shots): its help is waited for, not read once.
+	# The healer's game sends it to the friend's (PlayerHits): its help is waited for, not read once.
 	wait_until "$DAMAGE_WAIT" _dm_helped_up "$b" "$f0"
 	h1=$(_dm_player_hp "$b"); f1=$(_dm_helped "$b"); m1=$(act_own_field "$a" magickaSpent)
 	if _dm_more "$f0" "$f1" && dm_rose "$h0" "$h1"; then
@@ -634,9 +634,9 @@ dm_heal() {
 		else fail "$label: both games show the same health after it" "was $s0, now its own and the $a's: $(_dm_shares "$a" "$b" "$id") (percent)"; fi
 	elif ! act_more "$m0" "$m1"; then rig_fault input "$label: the press" "the $a spent no magicka ($m0 -> $m1)"
 	else
-		# Said with what the friend's game did with its stand-in's magic (refused as harm, kept) and what it launched,
-		# so a miss of the relaunch is told from a refusal.
-		fail "$label" "hp $h0 -> $h1 (wounded by $DAMAGE_WOUND), friendsHelped $f0 -> $f1; the $b's peace: $(dc "$b" peace | grep -o 'magic[A-Za-z]*=[^ ]*' | tr '\n' ' '); its shots: $(dc "$b" shots | cut -c1-160)"
+		# Said with what the healer's game noted and sent and what the friend's heard, so a spell that never took the
+		# stand-in as its target is told from one lost on the way or refused.
+		fail "$label" "hp $h0 -> $h1 (wounded by $DAMAGE_WOUND), healsTaken $f0 -> $f1; the $a's: $(dc "$a" playerhits | grep -o 'heals[A-Za-z]*=[^ ]*' | tr '\n' ' '); the $b's: $(dc "$b" playerhits | cut -c1-300)"
 	fi
 	dc "$b" "console player.restoreav health $DAMAGE_WOUND" >/dev/null
 }
@@ -1161,7 +1161,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		pos_of() { echo "0 0 0"; }; standin_at() { [ "$DE_MODE" = far ] && echo "1156 0 0" || echo "90 0 0"; }
 		act_press() { [ "$DE_MODE" = nopress ] && return; echo 40 > "$DE.m"; [ "$DE_MODE" = refused ] || echo 1 > "$DE"; }
 		dc() { local n; n=$(cat "$DE"); case "$2" in
-			peace) echo "peace friendsHelped=$n" ;;
+			playerhits) echo "playerHits active=1 healsSent=$n healsTaken=$n" ;;
 			standins) echo "standins=1 standin=FF000801" ;;
 			'session status') echo "connection=up player=1" ;;
 			'console player.damageav'*) echo 1 > "$DE.w"; echo ran ;;

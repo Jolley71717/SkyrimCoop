@@ -555,6 +555,7 @@ step_preflight() {
 		expect_eq "$w: Steam app" "$(field app "$s")" "$APP_ID"
 		[ $w = host ] && hs=$s || vs=$s
 	done
+	[ -f "$STALL_DUMP" ] || warn "a VM game that stops for good can be dumped" "no $STALL_DUMP on this machine: the run says it stopped, with no dump"
 	[ -n "${hs:-}" ] && [ -n "${vs:-}" ] && expect_eq "both games speak the same protocol" "$(field protocol "$vs")" "$(field protocol "$hs")"
 	for w in host vm; do sound_check "$w"; done
 	# the frame rate: told here; the guard before each step that times something stops that step when it is low
