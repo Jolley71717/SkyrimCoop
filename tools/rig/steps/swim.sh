@@ -33,8 +33,11 @@
 #      watcher's own distance, `standins` dist=), and at rest the engine moved it off its depth at most
 #      SWIM_REFLOAT_RATE times a second over SWIM_REST_WINDOW. A mover under water after its stroke is brought up
 #      first (the right stick up, the left forward): the dive's checks measure from the surface (set-up, said).
-#   4. A dive (the right stick down, the left stick forward; a mover not under water then is a rig fault): the
-#      stand-in's friend is under (friendUnder=1), the stand-in is at its friend's depth and went down with it, its
+#   4. A dive (the right stick down, the left stick forward), read while the mover still goes down: the mover's own
+#      height, the stand-in, the mover's own again. One less than SWIM_DIVE_DROP deep in either reading of the mover, or
+#      not under water, measures nothing: it is brought up and dives again with its view further down (set-up, said),
+#      and after SWIM_DIVE_TRIES dives it is a rig fault, never a pass. Then the stand-in's friend is under
+#      (friendUnder=1), the stand-in is at its friend's depth and went down as far as the mover's own player did, its
 #      angle is its friend's pitch (pitch=, the plugin's), and its body as drawn tipped down at least SWIM_TIP degrees
 #      from the surface. A body that did not tip while the mover's own did is a FAIL; when the mover's own body did not
 #      tip either (or a body can't be read) it is a WARN that says both.
@@ -74,7 +77,9 @@ SWIM_ARRIVE=${SWIM_ARRIVE:-80}          # u: the mover walks to within this of t
 SWIM_REACH=${SWIM_REACH:-300}           # u: a mover that stopped further than this from the spot did not get there (the walk's)
 SWIM_WATCH=${SWIM_WATCH:-600}           # u: the watcher walks to within this of the spot (its stand-in of the mover in view)
 SWIM_DEPTH_ERR=${SWIM_DEPTH_ERR:-40}    # u: the stand-in's height off its friend's while swimming
-SWIM_DIVE_DROP=${SWIM_DIVE_DROP:-50}    # u: a dive takes the stand-in at least this far below where it swam at the surface
+SWIM_DIVE_DROP=${SWIM_DIVE_DROP:-50}    # u: a mover that dived less than this from the surface measures nothing (above SWIM_DEPTH_ERR)
+SWIM_DIVE_DEEP=${SWIM_DIVE_DEEP:-70}    # u: the checks read a dive once its mover is this deep (or its stroke is over)
+SWIM_DIVE_TRIES=${SWIM_DIVE_TRIES:-3}   # dives made before a mover that stays shallow is the rig's fault
 SWIM_PITCH_TOL=${SWIM_PITCH_TOL:-15}    # degrees: the stand-in's pitch off its friend's under water
 SWIM_LEVEL=${SWIM_LEVEL:-5}             # degrees: the stand-in's pitch at the surface
 SWIM_REST=${SWIM_REST:-100}             # u: the stand-in from its friend at rest in the water (it bobs)
@@ -104,6 +109,13 @@ sw_abs() { is_num "$1" && awk -v a="$1" 'BEGIN{printf "%.0f", (a < 0 ? -a : a)}'
 sw_pitch_off() { is_num "$1" && is_num "$2" && awk -v s="$1" -v f="$2" 'BEGIN{if (f > 75) f = 75; if (f < -75) f = -75; d = s - f; printf "%.0f", (d < 0 ? -d : d)}'; }
 # sw_drop <z at the surface> <z under>: how far it went down, whole units (also a body's tip: its rise before, after)
 sw_drop() { is_num "$1" && is_num "$2" && awk -v a="$1" -v b="$2" 'BEGIN{printf "%.0f", a - b}'; }
+# sw_least <a> <b>: the smaller of two numbers; nothing when either is none
+sw_least() { is_num "$1" && is_num "$2" && awk -v a="$1" -v b="$2" 'BEGIN{print (a < b ? a : b)}'; }
+# sw_went_down <the stand-in's drop> <its friend's own>: it is no further than SWIM_DEPTH_ERR short of it, and its friend
+# dived far enough (SWIM_DIVE_DROP) that one which stayed at the surface is further short than that
+sw_went_down() { is_num "$1" && is_num "$2" && awk -v s="$1" -v o="$2" -v e="$SWIM_DEPTH_ERR" -v d="$SWIM_DIVE_DROP" 'BEGIN{exit !(d > e && o >= d && s >= o - e)}'; }
+# sw_deep <who> <z at the surface>: that player's own is SWIM_DIVE_DEEP down
+sw_deep() { local n; n=$(sw_drop "$2" "$(sw_own_field "$1" z)"); is_num "$n" && [ "$n" -ge "$SWIM_DIVE_DEEP" ]; }
 # sw_rate <count before> <count after> <seconds>: how many a second, one decimal
 sw_rate() { is_num "$1" && is_num "$2" && is_num "$3" && awk -v a="$1" -v b="$2" -v s="$3" 'BEGIN{printf "%.1f", (s > 0 ? (b - a) / s : b - a)}'; }
 # sw_engine_swims <part>: its engine has it swimming: its character controller's swimming state (5) and the actor
@@ -191,17 +203,17 @@ swim_copies() {
 		if [ "$(field shown "$k")" = w ]; then
 			pass "$label: the $w's copy of the $m's ${kindof[$key]} $key is shown swimming (shown=w)" "${k:0:240}"
 		else
-			fail "$label: the $w's copy of the $m's ${kindof[$key]} $key is shown swimming (shown=w)" "${k:0:240}"
+			npc_fail "$m" "${where[$key]%% *}" "$label: the $w's copy of the $m's ${kindof[$key]} $key is shown swimming (shown=w)" "${k:0:240}"
 		fi
 		if sw_engine_swims "$k"; then
 			pass "$label: the $w's engine has its copy of the $m's ${kindof[$key]} $key swimming (charState=5 engineSwimming=1)" "$(sw_engine_says "$k")"
 		else
-			fail "$label: the $w's engine has its copy of the $m's ${kindof[$key]} $key swimming (charState=5 engineSwimming=1)" "$(sw_engine_says "$k") gap=$(field gap "$k") swimTaken=$(field swimTaken "$k") drift=$(field drift "$k") refloats=$(field refloats "$k")"
+			npc_fail "$m" "${where[$key]%% *}" "$label: the $w's engine has its copy of the $m's ${kindof[$key]} $key swimming (charState=5 engineSwimming=1)" "$(sw_engine_says "$k") gap=$(field gap "$k") swimTaken=$(field swimTaken "$k") drift=$(field drift "$k") refloats=$(field refloats "$k")"
 		fi
 		if [ "$(field walks "$k")" = 1 ] && is_num "$(field swimTaken "$k")" && [ "$(field swimTaken "$k")" -ge 1 ] && [ "$(field swimRefused "$k")" = 0 ]; then
 			pass "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed" "walks=1 swimTaken=$(field swimTaken "$k") swimRefused=0"
 		else
-			fail "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed" "walks=$(field walks "$k") swimTaken=$(field swimTaken "$k") swimRefused=$(field swimRefused "$k") (base $(field base "$k")) $(sw_engine_says "$k")"
+			npc_fail "$m" "${where[$key]%% *}" "$label: the $w's copy of the $m's ${kindof[$key]} $key: the engine's swim start was performed" "walks=$(field walks "$k") swimTaken=$(field swimTaken "$k") swimRefused=$(field swimRefused "$k") (base $(field base "$k")) $(sw_engine_says "$k")"
 		fi
 	done
 	# At rest, every copy checked: how often its engine moved it off its depth.
@@ -245,7 +257,7 @@ swim_copies() {
 }
 
 swim_way() {
-	local m=$1 w=$2 label="swim: the $1 swims, the $2 watches" p0 q0 f x y d o p z0 dz off fp dived0 surfaced0 heard r0 r1 sb0 ob0 sb1 ob1 st ot
+	local m=$1 w=$2 label="swim: the $1 swims, the $2 watches" p0 q0 f x y d o o2 oz0 od try p z0 dz off fp dived0 surfaced0 heard r0 r1 sb0 ob0 sb1 ob1 st ot
 	section "$label"
 	if ! wait_until "$SWIM_WAIT" placed "$w"; then
 		fail "$label: the $w has a stand-in of the $m's player" "$(dc "$w" standins | cut -c1-200)"
@@ -334,28 +346,44 @@ swim_way() {
 	expect_le "$label: at rest, the $w's engine moves the stand-in off its depth at most $SWIM_REFLOAT_RATE times a second (refloats $r0 -> $r1 in ${SWIM_REST_WINDOW} s; drift=$(field drift "$p"))" \
 		"$(sw_rate "$r0" "$r1" "$SWIM_REST_WINDOW")" "$SWIM_REFLOAT_RATE" /s
 
-	# 4. a dive
-	dc "$m" 'pad stick r 0 -1 700' >/dev/null; sleep 1
-	dc "$m" 'pad stick l 0 1 4000' >/dev/null
-	if ! wait_until 6 sw_under "$m"; then
-		rig_fault input "$label: the $m's player dives (the right stick down, the left stick forward; set-up)" "$(sw_ours "$(dc "$m" swim)" | cut -c1-240)"
-		still "$m"; sw_back "$m" "$p0" "$w" "$q0"
-		return
-	fi
-	sleep 1
-	if ! sw_under "$m"; then
-		rig_fault state "$label: the $m's player is still under water as the checks read (set-up)" "$(sw_ours "$(dc "$m" swim)" | cut -c1-200)"
-		still "$m"; sw_back "$m" "$p0" "$w" "$q0"; return
-	fi
-	if wait_until 3 sw_friend_under "$w" 1; then
+	# 4. a dive, long enough to measure
+	try=1
+	while :; do
+		oz0=$(sw_own_field "$m" z)
+		dc "$m" "pad stick r 0 -1 $((500 + 200 * try))" >/dev/null; sleep 1
+		dc "$m" 'pad stick l 0 1 6000' >/dev/null
+		wait_until 6 sw_deep "$m" "$oz0"
+		o=$(sw_ours "$(dc "$m" swim)"); p=$(sw_friend "$(dc "$w" swim)"); o2=$(sw_ours "$(dc "$m" swim)")
+		od=$(sw_least "$(sw_drop "$oz0" "$(field z "$o")")" "$(sw_drop "$oz0" "$(field z "$o2")")")
+		[ "$(field under "$o")" = 1 ] && [ "$(field under "$o2")" = 1 ] && is_num "$od" && [ "$od" -ge "$SWIM_DIVE_DROP" ] && break
+		if [ "$try" -ge "$SWIM_DIVE_TRIES" ]; then
+			rig_fault input "$label: the $m's player dives at least $SWIM_DIVE_DROP u (the right stick down, the left stick forward; set-up)" "it went down ${od:-?} u in the last of $try dives: $(cut -c1-200 <<<"$o2")"
+			still "$m"; sw_back "$m" "$p0" "$w" "$q0"; return
+		fi
+		say "swim: the $m's player went down ${od:-?} u of the $SWIM_DIVE_DROP a dive is measured by, under=$(field under "$o2"): brought up, dive $((try + 1)) of $SWIM_DIVE_TRIES (set-up)"
+		still "$m"; dc "$m" 'pad stick r 0 1 1000' >/dev/null; sleep 1.2
+		dc "$m" 'pad stick l 0 1 3000' >/dev/null
+		if ! wait_until 8 sw_under "$m" 0; then
+			rig_fault input "$label: the $m's player comes up to the surface between two dives (set-up)" "$(sw_ours "$(dc "$m" swim)" | cut -c1-200)"
+			still "$m"; sw_back "$m" "$p0" "$w" "$q0"; return
+		fi
+		still "$m"; dc "$m" 'pad stick r 0 -1 1000' >/dev/null; sleep 2
+		z0=$(field z "$(sw_friend "$(dc "$w" swim)")")
+		try=$((try + 1))
+	done
+	if [ "$(field friendUnder "$p")" = 1 ] || wait_until 3 sw_friend_under "$w" 1; then
 		pass "$label: the $w's stand-in's friend is under water (friendUnder=1)" "$(sw_friend "$(dc "$w" swim)" | cut -c1-160)"
 	else
 		fail "$label: the $w's stand-in's friend is under water (friendUnder=1)" "the $m's player is under ($(sw_ours "$(dc "$m" swim)" | cut -c1-120)) but its state came without it: $(sw_friend "$(dc "$w" swim)" | cut -c1-160)"
 	fi
-	p=$(sw_friend "$(dc "$w" swim)"); ob1=$(sw_own_field "$m" body); sb1=$(field body "$p")
+	ob1=$(field body "$o2"); sb1=$(field body "$p")
 	expect_le "$label: under water, the $w's stand-in is at its friend's depth (|depthErr|, the plugin's part)" "$(sw_abs "$(field depthErr "$p")")" "$SWIM_DEPTH_ERR" u
 	dz=$(sw_drop "$z0" "$(field z "$p")")
-	expect_ge "$label: the $w's stand-in went down with its friend (below where it swam at the surface)" "$dz" "$SWIM_DIVE_DROP" u
+	if sw_went_down "$dz" "$od"; then
+		pass "$label: the $w's stand-in went down with its friend (as far as the $m's own player, within $SWIM_DEPTH_ERR u)" "the stand-in ${dz} u, the $m's own $od u"
+	else
+		fail "$label: the $w's stand-in went down with its friend (as far as the $m's own player, within $SWIM_DEPTH_ERR u)" "the stand-in ${dz:-?} u ($z0 -> $(field z "$p")), the $m's own $od u ($oz0 -> $(field z "$o"), $(field z "$o2"))"
+	fi
 	fp=$(field friendPitch "$p")
 	if is_num "$fp" && [ "${fp#-}" -ge 10 ]; then
 		off=$(sw_pitch_off "$(field pitch "$p")" "$fp")
@@ -505,16 +533,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# shown swimming), nocontrol (the stand-in's engine never has it swimming), jitter (at rest the
 	# engine moves it off its depth every frame), startsunder (the mover is under water after its walk in), standoff (the
 	# stand-in is 900 u from the mover at rest), refused (the engine's swim actions are not performed), float (under water the stand-in
-	# stays at the surface), flat (under water its angle and its body are level), stiff (its angle is set but its body is
+	# stays at the surface), nodepth (the same, and its friend's height never comes: only the mover's own game says it dived), shortdive (every dive takes the mover 38 u down: the
+	# rig's), shortonce (the first does), flat (under water its angle and its body are level), stiff (its angle is set but its body is
 	# drawn level), bothstiff (neither body tips: can't judge), nodive (the dive does not take the mover under: the
 	# rig's), stuck (out of the water it is still shown swimming), nounder (its friend's state never says under),
 	# copyrefused (the creature's copy not shown swimming, its swim action not performed), copydry (the NPCs moved do not swim: the
 	# rig's), nocopies (the mover's game runs no NPC), fishtold (the fish's copy was told to swim).
 	fake_swim() {
 		FW=$d/fw.$RANDOM; mkdir -p "$FW"; FW_MODE=$1
-		echo "0 0" > "$FW/vm"; echo "300 0" > "$FW/host"; echo 0 > "$FW/swim"; echo 0 > "$FW/under"; echo 0 > "$FW/view"; echo 0 > "$FW/taken"
+		echo "0 0" > "$FW/vm"; echo "300 0" > "$FW/host"; echo 0 > "$FW/swim"; echo 0 > "$FW/under"; echo 0 > "$FW/view"; echo 0 > "$FW/taken"; : > "$FW/dives"
 		echo 3 > "$FW/refl"; echo 0 > "$FW/moved"
 		fw_set() { local was; was=$(cat "$FW/swim"); [ "$was" != "$1" ] && echo $(( $(cat "$FW/taken") + 1 )) > "$FW/taken"; echo "$1" > "$FW/swim"; }
+		# fw_z <under>: the mover's own height; a short dive is 38 u, as a player in a game was seen to make
+		fw_z() { if [ "$1" != 1 ]; then echo -130; elif [ "$FW_MODE" = shortdive ] || { [ "$FW_MODE" = shortonce ] && [ "$(wc -l < "$FW/dives")" -le 1 ]; }; then echo -168; else echo -300; fi; }
 		# fw_body <swimming> <under> <view> <tips 0|1>: a body's rise as drawn
 		fw_body() { if [ "$1" = 0 ]; then echo 85; elif [ "$2" = 1 ] && [ "$4" = 1 ]; then echo $((10 + $3)); else echo 10; fi; }
 		fw_copies() {
@@ -538,11 +569,11 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				fi
 				echo "walking to ($2,$3) from (0,0), 10 away, speed 1.00, radius 150" ;;
 			*" walkto") echo "not walking; last: arrived" ;;
-			"vm pad stick r 0 -1 700") echo -45 > "$FW/view"; echo "stick r for 700 ms" ;;
+			"vm pad stick r 0 -1 "[0-9]*) echo -45 > "$FW/view"; echo "stick r for 700 ms" ;;
 			"vm pad stick r 0 1 1000") echo 30 > "$FW/view"; echo "stick r for 1000 ms" ;;
 			"vm pad stick l 0 1 "*)
 				v=$(cat "$FW/view")
-				if [ "$(cat "$FW/swim")" = 1 ] && [ "$FW_MODE" != nodive ]; then [ "$v" -lt 0 ] && echo 1 > "$FW/under"; [ "$v" -gt 0 ] && echo 0 > "$FW/under"; fi
+				if [ "$(cat "$FW/swim")" = 1 ] && [ "$FW_MODE" != nodive ]; then [ "$v" -lt 0 ] && { echo 1 > "$FW/under"; echo x >> "$FW/dives"; }; [ "$v" -gt 0 ] && echo 0 > "$FW/under"; fi
 				echo "stick l for 4000 ms" ;;
 			*" where") echo "cell=00000000 world=0000003C pos=($(sed 's/ /,/' "$FW/$1"),-100) heading=1.000 speed=0 modal=0" ;;
 			"host standins") read -r s u < "$FW/vm"; [ "$FW_MODE" = standoff ] && s=$((s + 900))
@@ -556,11 +587,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				s=$(cat "$FW/swim"); u=$(cat "$FW/under"); v=$(cat "$FW/view")
 				tip=1; [ "$FW_MODE" = bothstiff ] && tip=0
 				ob=$(fw_body "$s" "$u" "$v" "$tip")
-				echo "ours swimming=$s engineSwimming=$s inWater=$s under=$u engineUnder=$u submerged=0.70 charState=$([ "$s" = 1 ] && echo 5 || echo 0) z=$([ "$u" = 1 ] && echo -300 || echo -130) water=-20 depth=110 pitch=$v body=$ob entered=1 left=1 dived=1 surfaced=1 heardIn=SwimStart heardOut=SwimStop heardDive=none heardSurface=none | copies swimming=0 under=0 shownSwimming=0 swimTaken=0 swimRefused=0 refloats=0" ;;
+				echo "ours swimming=$s engineSwimming=$s inWater=$s under=$u engineUnder=$u submerged=0.70 charState=$([ "$s" = 1 ] && echo 5 || echo 0) z=$(fw_z "$u") water=-20 depth=110 pitch=$v body=$ob entered=1 left=1 dived=1 surfaced=1 heardIn=SwimStart heardOut=SwimStop heardDive=none heardSurface=none | copies swimming=0 under=0 shownSwimming=0 swimTaken=0 swimRefused=0 refloats=0" ;;
 			"host swim")
 				s=$(cat "$FW/swim"); u=$(cat "$FW/under"); v=$(cat "$FW/view"); tk=$(cat "$FW/taken"); rr=0; sh=$s; sw=$s; cs=$([ "$s" = 1 ] && echo 5 || echo 0); es=$s
-				fz=$([ "$u" = 1 ] && echo -300 || echo -130); z=$fz
+				fz=$(fw_z "$u"); z=$fz
 				[ "$FW_MODE" = float ] && z=-130
+				[ "$FW_MODE" = nodepth ] && { fz=-130; z=-130; }
 				pt=$([ "$u" = 1 ] && echo "$v" || echo 0)
 				fu=$u; [ "$FW_MODE" = nounder ] && { fu=0; pt=0; }  # its height still comes; no dive pitch without the flag
 				tip=$fu
@@ -592,6 +624,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# refused: the start not performed (1), and refused at the end (1)
 	t "way: swim actions the engine does not perform fail, the names heard said" "$(fake_swim refused | grep -o 'FAIL:[0-9]*')" "FAIL:2"
 	t "way: a stand-in the water floats up fails: its depth and its dive" "$(fake_swim float | grep -o 'FAIL:[0-9]*')" "FAIL:2"
+	t "way: a stand-in left at the surface fails though its game was never told of the dive's depth" "$(fake_swim nodepth | grep -o 'FAIL:[0-9]*')" "FAIL:1"
+	t "way: dives too short to measure are the rig's, never a pass" "$(fake_swim shortdive)" "PASS:6 RIG:1 "
+	t "way: a short dive is made again, and the next one judged" "$(fake_swim shortonce)" "PASS:25 "
+	t "went down: as far as its friend, or nearly" "$(sw_went_down 60 90 && echo yes)" yes
+	t "went down: a friend 38 u down measures nothing, the stand-in beside it neither" "$(sw_went_down 38 38 || echo no)" no
+	t "went down: one at the surface is short of the shortest dive measured" "$(sw_went_down 0 "$SWIM_DIVE_DROP" || echo no)" no
+	t "went down: no reading is no" "$(sw_went_down "" 90 || echo no)" no
 	t "way: a stand-in level under water fails: its angle and its body" "$(fake_swim flat | grep -o 'FAIL:[0-9]*')" "FAIL:2"
 	t "way: a body drawn level while its angle is set and its friend's body dives fails" "$(fake_swim stiff | grep -o 'FAIL:[0-9]*')" "FAIL:1"
 	t "way: no body tipping, the mover's own neither, is a WARN to look, not a FAIL" "$(fake_swim bothstiff | grep -o 'FAIL:[0-9]*\|WARN:[0-9]*' | tr '\n' ' ')" "WARN:1 "
