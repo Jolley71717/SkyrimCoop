@@ -272,11 +272,11 @@ namespace Downed
 			};
 			for (auto& [id, f] : friends) {
 				const auto standIn = RemotePlayers::StandInOf(id);
-				switch (f.kneel.Frame(f.said, standIn ? standIn->GetFormID() : 0, BodyOf(standIn.get()), a_now)) {
+				switch (const auto what = f.kneel.Frame(f.said, standIn ? standIn->GetFormID() : 0, BodyOf(standIn.get()), a_now)) {
 				case DownRules::Kneel::kStart:
 				case DownRules::Kneel::kStop:
 					{
-						const bool start = f.kneel.Kneeling();
+						const bool start = what == DownRules::Kneel::kStart;
 						// As SetLifeState (+693200; SE +5EDEF0) does it: imperative, whatever the actor is doing.
 						const bool taken = EngineAction::Do(standIn.get(), start ? RE::DEFAULT_OBJECT::kActionBleedoutStart : RE::DEFAULT_OBJECT::kActionBleedoutStop,
 							RE::ActionInput::Priority::kImperative);
