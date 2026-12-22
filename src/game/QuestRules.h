@@ -603,6 +603,26 @@ namespace QuestRules
 	// stuck behind one.
 	inline constexpr auto FAR_WAIT = std::chrono::seconds{ 60 };
 
+	// The time between two frames that was no play: the game paused by a menu, or no frame at all (a load, a window put aside).
+	// The waits that count what players do (NEAR_LATELY, FAR_WAIT, ENDING_QUIET, QuestRunRules::START_FAR_WAIT) leave it
+	// out: their beginnings move on by it (NotPlayed).
+	class PlayTime
+	{
+	public:
+		// A frame that comes later than this after the last one: the rest was no play.
+		static constexpr auto LONGEST_FRAME = std::chrono::seconds{ 2 };
+
+		Clock::duration Frame(Clock::time_point a_now, bool a_paused)
+		{
+			const auto step = last ? a_now - *last : Clock::duration{ 0 };
+			last = a_now;
+			return a_paused ? step : std::max<Clock::duration>(step - LONGEST_FRAME, Clock::duration{ 0 });
+		}
+
+	private:
+		std::optional<Clock::time_point> last;
+	};
+
 	// A stage that moves the player and is also the only one that ends what an earlier stage of its quest began: controls
 	// taken, a dream or a vision, an effect on the screen. Given up here for a far friend, or as the session's past, it
 	// left a player who had the beginning in it for good. For a player whose own quest has the beginning done and not the
@@ -646,7 +666,6 @@ namespace QuestRules
 		bool                        reporterNear = false;  // the player who did it is near ours
 		const StageEnding*          ending = nullptr;      // the stage ends what this game's own quest began and has not ended
 		bool                        canMove = true;        // our player's movement controls are on
-		bool                        paused = false;        // the game is paused (a menu, a load)
 		// The quest's run is heard and this game has not started the quest for it yet (QuestRunRules::Follower::Hold):
 		// everything of it waits, so its stages are made in the quest started with the host's references.
 		bool                        hold = false;
@@ -838,7 +857,7 @@ namespace QuestRules
 		{
 			Entry             entry;
 			std::uint32_t     reporter = 0;
-			Clock::time_point heard{};
+			Clock::time_point heard{};             // of play (NotPlayed)
 			bool              nearAtStep = false;  // the friend who did it was near ours when its word was heard
 			bool              gone = false;        // ... and has left the session since
 			bool              held = false;        // judged kFar once (said once, TakeHeld)
@@ -902,6 +921,17 @@ namespace QuestRules
 			for (auto& w : wants) {
 				if (w.reporter == a_playerId) {
 					w.gone = true;
+				}
+			}
+		}
+
+		// So long was no play (PlayTime): what waits for a friend to come near, or for a scene to move on, waits on.
+		void NotPlayed(Clock::duration a_time)
+		{
+			for (auto& w : wants) {
+				w.heard += a_time;
+				if (w.quiet != Clock::time_point{}) {
+					w.quiet += a_time;
 				}
 			}
 		}
@@ -1120,7 +1150,7 @@ namespace QuestRules
 			const auto verdict = QuestRules::Judge(a_want.entry, a_want.reporter, a_here);
 			a_release = Release::kNone;
 			if (verdict == Verdict::kFar && a_here.ending) {
-				if (a_want.quiet == Clock::time_point{} || a_here.current != a_want.current || a_here.paused) {
+				if (a_want.quiet == Clock::time_point{} || a_here.current != a_want.current) {
 					a_want.quiet = a_now;
 					a_want.current = a_here.current;
 				}

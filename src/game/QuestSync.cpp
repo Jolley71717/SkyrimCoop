@@ -65,6 +65,7 @@ namespace QuestSync
 		std::uint32_t                  runsFrom = 0;  // the player whose runs this friend's game hears (the host's)
 		QuestRules::View               view;
 		QuestRules::Maker              maker;
+		QuestRules::PlayTime           playTime;
 		QuestRules::MoveGuard          guard;
 		QuestRules::Apart              apart;
 		// The friends in the session, each with the last time it was read near ours (Near; zero: never): a stage that
@@ -1199,10 +1200,8 @@ namespace QuestSync
 				if (const auto ending = here.rule && here.started && !here.has ? QuestRules::EndingOf(EditorId(quest), a_entry.index) : nullptr;
 					ending && StageDone(quest, ending->begin)) {
 					const auto map = RE::ControlMap::GetSingleton();
-					const auto ui = RE::UI::GetSingleton();
 					here.ending = ending;
 					here.canMove = !map || map->IsMovementControlsEnabled();
-					here.paused = ui && ui->GameIsPaused();
 				}
 				break;
 			case Entry::kObjective:
@@ -1825,9 +1824,15 @@ namespace QuestSync
 		if (!LocalPlayer::InWorld()) {
 			return;  // a loading screen, the main menu: the events wait in the queue (up to MAX_QUEUED)
 		}
+		const auto ui = RE::UI::GetSingleton();
+		const auto idle = playTime.Frame(now, ui && ui->GameIsPaused());
+		maker.NotPlayed(idle);
+		follower.NotPlayed(idle);
 		for (auto& [id, seen] : friends) {
 			if (Near(id)) {
 				seen = now;
+			} else if (seen != Clock::time_point{}) {
+				seen += idle;
 			}
 		}
 		Catalog();

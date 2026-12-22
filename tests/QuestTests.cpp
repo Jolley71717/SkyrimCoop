@@ -957,7 +957,6 @@ namespace
 		bool                                              completed = false;
 		std::map<std::uint32_t, QuestRules::StageEnding>  endings;  // by quest
 		bool                                              canMove = true;
-		bool                                              paused = false;
 
 		std::uint16_t Current(std::uint32_t a_quest) const
 		{
@@ -989,7 +988,6 @@ namespace
 				if (const auto it = endings.find(a_e.questId); it != endings.end() && it->second.end == a_e.index && !here.has && done.contains({ a_e.questId, it->second.begin })) {
 					here.ending = &it->second;
 					here.canMove = canMove;
-					here.paused = paused;
 				}
 			} else if (a_e.kind == QuestEntry::kObjective) {
 				const auto it = objectives.find(a_e.index);
@@ -1272,11 +1270,9 @@ TEST("quest maker: a scene still on here is not cut short by the stage that ends
 	CHECK(!maker.Next(T0 + ENDING_QUIET, game.Looker()));
 	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET - 1ms, game.Looker()));
 	// a pause is no time of the scene's
-	game.paused = true;
-	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET, game.Looker()));
-	game.paused = false;
-	CHECK(!maker.Next(T0 + 3 * ENDING_QUIET - 1ms, game.Looker()));
-	auto step = maker.Next(T0 + 3 * ENDING_QUIET, game.Looker());
+	maker.NotPlayed(300s);
+	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET + 300s - 1ms, game.Looker()));
+	auto step = maker.Next(T0 + 2 * ENDING_QUIET + 300s, game.Looker());
 	REQUIRE(step);
 	CHECK(step->verdict == Verdict::kMake);
 
@@ -1298,6 +1294,34 @@ TEST("quest maker: a scene still on here is not cut short by the stage that ends
 	step = free.Next(T0 + ENDING_QUIET, game.Looker());
 	REQUIRE(step);
 	CHECK(step->verdict == Verdict::kFarPast);
+	CHECK(step->release == QuestRules::Maker::Release::kWaited);
+}
+
+TEST("quest play time: a pause, a load and a window put aside are none of it, a slow frame is")
+{
+	QuestRules::PlayTime play;
+	CHECK(play.Frame(T0, false) == 0s);
+	CHECK(play.Frame(T0 + 16ms, false) == 0s);
+	CHECK(play.Frame(T0 + 1016ms, false) == 0s);         // a slow frame
+	CHECK(play.Frame(T0 + 1116ms, true) == 100ms);       // a menu that pauses
+	CHECK(play.Frame(T0 + 61116ms, true) == 60s);        // ... and a load begun in it
+	CHECK(play.Frame(T0 + 91116ms, false) == 28s);       // no frames for 30 s, two of them counted
+	CHECK(play.Frame(T0 + 91132ms, false) == 0s);
+}
+
+TEST("quest maker: a minute in a menu does not give up a stage held for a far friend")
+{
+	FakeGame game;
+	game.moves = { { 0x10, 50 } };
+	QuestRules::Maker maker;
+	maker.Add(Stage(0x10, 50), 2, T0);
+	CHECK(!maker.Next(T0, game.Looker()));
+	maker.NotPlayed(90s);
+	CHECK(!maker.Next(T0 + 90s, game.Looker()));  // they had no time to come near
+	CHECK(!maker.Next(T0 + 90s + QuestRules::FAR_WAIT - 1ms, game.Looker()));
+	const auto step = maker.Next(T0 + 90s + QuestRules::FAR_WAIT, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kFarPast);
 	CHECK(step->release == QuestRules::Maker::Release::kWaited);
 }
 
