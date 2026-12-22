@@ -1303,6 +1303,10 @@ namespace DevCommands
 		//                   38949), false with no graph to tell. The bit is changed all the same, and an action is only asked
 		//                   on a change, so SwimPlaced asks one refused again itself (WaterRules::SwimTold). none for an actor
 		//                   that is no stand-in
+		//   zSteps          a stand-in's height through its last update: as that found it / as our part left it (placed, or left
+		//                   to the engine's step) / after the engine's own update (ActorEngine::NoteHeight), "none" for any other;
+		//                   ccZ, ccVelZ: where its controller's body has it (GetPositionImpl, less its centre's offset) and how fast
+		//                   that goes up, units. So a frame that takes it off its height says which part did
 		//   bodyRise        how far its body rises from pelvis to head as drawn, in degrees (Water::BodyRise): about 85 upright,
 		//                   far less swimming on; none with no 3D or no such bones. As last drawn: the
 		//                   engine poses no bones of a body that is culled and was not drawn in the last frames (+6B6300 sets
@@ -1369,6 +1373,20 @@ namespace DevCommands
 			const auto swims = RemotePlayers::SwimAnswersOf(a_actor);
 			add("swimTaken", swims ? std::to_string(swims->taken) : "none");
 			add("swimRefused", swims ? std::to_string(swims->refused) : "none");
+			const auto heightAge = age(driven.heightTick);
+			add("zSteps", heightAge && *heightAge <= 2 ? std::format("{:.1f}/{:.1f}/{:.1f}", driven.heights[0], driven.heights[1], driven.heights[2]) : "none");
+			if (const auto controller = loaded ? a_actor->GetCharController() : nullptr) {
+				const float   units = RE::bhkWorld::GetWorldScaleInverse();
+				RE::hkVector4 place;
+				RE::hkVector4 speed;
+				controller->GetPositionImpl(place, true);
+				controller->GetLinearVelocityImpl(speed);
+				add("ccZ", std::format("{:.1f}", place.quad.m128_f32[2] * units));
+				add("ccVelZ", std::format("{:.0f}", speed.quad.m128_f32[2] * units));
+			} else {
+				add("ccZ", "none");
+				add("ccVelZ", "none");
+			}
 			const auto rise = loaded ? Water::BodyRise(a_actor) : std::nullopt;
 			add("bodyRise", rise ? std::format("{:.0f}", *rise) : "none");
 		}

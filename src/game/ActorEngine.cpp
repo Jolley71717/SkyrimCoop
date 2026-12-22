@@ -35,6 +35,9 @@ namespace ActorEngine
 			std::atomic<std::uint64_t> pathTick{ 0 };
 			std::atomic<float>         pathOff{ 0.0f };
 			std::atomic<float>         pathUp{ 0.0f };
+			std::atomic<std::uint64_t> heightTick{ 0 };
+
+			std::array<std::atomic<float>, 3> heights{};
 		};
 		std::array<DrivenSlot, 4096> driven;
 
@@ -60,6 +63,7 @@ namespace ActorEngine
 				a_slot.stepTick.store(0, relaxed);
 				a_slot.placedTick.store(0, relaxed);
 				a_slot.pathTick.store(0, relaxed);
+				a_slot.heightTick.store(0, relaxed);
 				return a_slot;
 			};
 			const auto now = GameThread::Ticks();
@@ -186,6 +190,15 @@ namespace ActorEngine
 		}
 	}
 
+	void NoteHeight(const RE::Actor* a_actor, std::size_t a_moment)
+	{
+		auto& slot = SlotOf(a_actor->GetFormID(), true);
+		if (a_moment < slot.heights.size()) {
+			slot.heights[a_moment].store(a_actor->GetPositionZ(), std::memory_order_relaxed);
+			slot.heightTick.store(GameThread::Ticks(), std::memory_order_relaxed);
+		}
+	}
+
 	Driven DrivenOf(const RE::Actor* a_actor)
 	{
 		if (!a_actor) {
@@ -197,7 +210,9 @@ namespace ActorEngine
 			return {};
 		}
 		return { slot.stepTick.load(std::memory_order_relaxed), slot.stepOurs.load(std::memory_order_relaxed), slot.placedTick.load(std::memory_order_relaxed),
-			slot.pathTick.load(std::memory_order_relaxed), slot.pathOff.load(std::memory_order_relaxed), slot.pathUp.load(std::memory_order_relaxed) };
+			slot.pathTick.load(std::memory_order_relaxed), slot.pathOff.load(std::memory_order_relaxed), slot.pathUp.load(std::memory_order_relaxed),
+			slot.heightTick.load(std::memory_order_relaxed),
+			{ slot.heights[0].load(std::memory_order_relaxed), slot.heights[1].load(std::memory_order_relaxed), slot.heights[2].load(std::memory_order_relaxed) } };
 	}
 
 	void Forget(RE::Actor* a_actor) { table.Erase(a_actor); }

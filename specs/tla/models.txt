@@ -47,6 +47,7 @@ Body_OldMount.cfg        Body       5   violates NotAskedInJump
 Body_OldRejoin.cfg       Body       5   violates NotAskedInAir
 Body_OldCell.cfg         Body       5   violates RideEndsByGettingOff
 Body_OldSeat.cfg         Body       5   violates LeftSeatIsFree
+Body_OldLine.cfg         Body       5   violates OncePerCrossing
 Body_OldWant.cfg         Body       5   violates WantingEnds
 Body_OldQuickRide.cfg    Body       5   violates StepsAreTheTables
 # QuestReset (the host's loads, and the quest words of the world before)
