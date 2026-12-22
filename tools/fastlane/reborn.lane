@@ -1,0 +1,47 @@
+# A spawn of our own (docs/DESIGN.md, "NPC health and deaths") killed and deleted, and the next one the engine makes under
+# its form id: it lives. The engine gives a deleted reference's id out again a few seconds after it has let go of it, so a
+# friend's new horse or summon died the moment it was born: the session had the old one's death under that id.
+# Horses are made four at a time, so the one that gets the id is among them: `npcs <id>` finds it, and a run where none got
+# it fails. One minute. A summon ends the same way, but the console's cast makes none, so horses stand for it.
+#   tools\fastlane\fastlane.ps1 reborn
+# Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6).
+title a new spawn of ours under a dead one's form id lives
+
+step horse
+need game
+set BASE 'ride base' 'base=([0-9A-F]{8})' -- a plain horse of the game's own
+dev console player.placeatme $BASE 1 -- made beside our player (set-up)
+wait 4
+set HORSE 'npcs list' '([0-9A-F]{8}) spawner=[0-9]+ local=[0-9A-F]{8} owner=[0-9]+ role=run kind=horse' -- shared as our own, run here
+expect engine $HORSE 3d == 1 10 -- drawn
+expect engine $HORSE dead == 0 -- not dead before (engine state)
+dev console $HORSE.kill
+wait until game 'NPCs: $HORSE .*died here' 10 -- its death is said to the session
+expect engine $HORSE dead == 1 5
+dev 'npcs $HORSE'
+expect reply 'local=$HORSE .* dead=1 .*sessionDead=1' -- the session has it dead
+wait 3 -- its fall is over: deleted in the middle of it, the engine keeps the id
+dev console $HORSE.disable
+dev console $HORSE.markfordelete -- and the engine deletes it
+wait until game 'our made NPC $HORSE is gone from our world: its end is said' 20
+wait 4 -- the engine lets go of it
+
+step horse-again
+need game
+dev console player.placeatme $BASE 4 -- the next ones: one gets its id
+wait 3
+dev console player.placeatme $BASE 4
+wait 3
+dev console player.placeatme $BASE 4
+wait 6
+set AGAIN 'npcs $HORSE' 'local=($HORSE) ' -- the new one under that id
+expect engine $AGAIN 3d == 1 10 -- drawn
+expect engine $AGAIN dead == 0 -- not killed as it was born (engine state)
+dev 'npcs $AGAIN'
+expect reply 'role=run .* dead=0 .*sessionDead=0' -- nor dead for the session, and ours to run
+expect game none 'NPCs: $HORSE is dead in the session'
+dev console $AGAIN.kill -- it dies in its turn
+wait until game 'NPCs: $HORSE .*died here' 10 -- and that death is its own
+wait 4
+dev 'npcs $AGAIN'
+expect reply ' dead=1 .*sessionDead=1' -- a body stays a body

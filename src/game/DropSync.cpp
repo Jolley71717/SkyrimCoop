@@ -592,6 +592,12 @@ namespace DropSync
 				events = std::exchange(dropQueue, {});
 				calls = std::exchange(callQueue, {});
 			}
+			// An item named and gone since (swapped for the session's copy, picked up) leaves its run-time ID to the game, which
+			// gives it to the next item: that one is a new drop.
+			naming.ForgetGone([](RE::FormID a_id) {
+				const auto ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_id);
+				return ref && !ref->IsDeleted();
+			});
 			for (const auto& call : calls) {
 				naming.AddCall(call.ref, call.base, call.count, call.at);
 			}

@@ -372,6 +372,36 @@ TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves
 	CHECK(BotScript::FromFlag("--take", "1A66B:F", a) == R::kBad);
 }
 
+TEST("bot script: mirror takes a face anew, wear changes clothes")
+{
+	using V = BotScript::Verb;
+	using R = BotScript::FlagResult;
+	std::vector<BotScript::Action> a;
+	CHECK(BotScript::FromFlag("--do", "5:mirror;6:wear:12E49:12E4B;7:wear:none", a) == R::kAdded);
+	REQUIRE(a.size() == 3u);
+	CHECK(a[0].verb == V::kMirror);
+	CHECK(a[1].verb == V::kWear);
+	REQUIRE(a[1].lent.size() == 2u);
+	CHECK(a[1].lent[0].base == 0x12E49u && a[1].lent[1].base == 0x12E4Bu);
+	CHECK(a[2].verb == V::kWear && a[2].lent.empty());
+	CHECK(BotScript::FromFlag("--do", "5:mirror:2", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "5:wear", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "5:wear:none:12E49", a) == R::kBad);
+}
+
+TEST("bot script: race changes the race it says it is of")
+{
+	std::vector<BotScript::Action> a;
+	using R = BotScript::FlagResult;
+	CHECK(BotScript::FromFlag("--do", "5:race:88794", a) == R::kAdded);
+	REQUIRE(a.size() == 1);
+	CHECK(a[0].verb == BotScript::Verb::kRace);
+	CHECK(a[0].ref == 0x00088794u);
+	CHECK(BotScript::FromFlag("--do", "5:race", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "5:race:0", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--do", "5:race:nord", a) == R::kBad);
+}
+
 TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --relative points are offsets from where it stands")
 {
 	std::vector<BotScript::Action> a;

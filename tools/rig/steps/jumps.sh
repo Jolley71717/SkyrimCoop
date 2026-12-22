@@ -17,6 +17,9 @@ JUMPS_FALL=${JUMPS_FALL:-600}          # u: the long fall
 JUMPS_DROP=${JUMPS_DROP:-90}           # u: the least the ledge takes the mover down
 JUMPS_OFF=${JUMPS_OFF:-64}             # u: how far across the ground the stand-in may be off its friend's path (put back at 128)
 JUMPS_LAND=${JUMPS_LAND:-2}            # s: its graph is out of the jump by then
+JUMPS_GAP=${JUMPS_GAP:-150}            # ms: the longest the stand-in may go unread around the run off the ledge (about half a second in the air)
+JUMPS_LAG=${JUMPS_LAG:-1000}           # ms: how long after its friend's landing it is still watched so closely
+JUMPS_TRIES=${JUMPS_TRIES:-3}            # the run off the ledge, made again when it was read too seldom to judge
 JUMPS_BACK='put on its path \((far|farUp|stall|aside);'
 
 # jp_put <who> <x,y,z>: that game's player there (console placement)
@@ -69,6 +72,44 @@ jp_watch() {
 		if [ "$n" -gt 0 ] && [ "$SECONDS" -ge "$next" ]; then dc "$1" 'pad button y 100' >/dev/null; n=$((n - 1)); next=$((SECONDS + every)); fi
 		jp_sample "$1" "$2" "$3"
 	done
+}
+# jp_dial <who> <fd>: a connection to that game's developer channel, held open on that descriptor; 1 when none came
+jp_dial() {
+	local port=$DEV_PORT file=$HOST_TOKEN tok reply; [ "$1" = vm ] && port=$VM_TUNNEL_PORT file=$VM_TOKEN
+	tok=$(tr -d '\r\n ' < "$file") || return 1
+	{ eval "exec $2<>/dev/tcp/127.0.0.1/$port"; } 2>/dev/null || return 1
+	echo "auth $tok" >&"$2"; read -t 5 -r reply <&"$2" && [ "${reply%$'\r'}" = ok ]
+}
+# jp_fast <mover> <watcher> <file> <s>: as jp_watch, as fast as the channels answer: both asked at once over connections held
+# open, and nothing worked out until the time is over (jp_sample starts a dozen programs a reading: two a second, and half a
+# second in the air went by between them). Its lines have two more columns: when (ms), and the mover's own charState.
+jp_fast() {
+	local end a b t raw=$3.raw; : > "$raw"
+	if jp_dial "$1" 7 && jp_dial "$2" 8; then
+		end=$((SECONDS + $4))
+		while [ "$SECONDS" -lt "$end" ]; do
+			t=${EPOCHREALTIME//[!0-9]/}
+			{ echo "describe player" >&7 && echo "describe standin" >&8; } 2>/dev/null || break
+			read -t 12 -r a <&7 && read -t 12 -r b <&8 || break
+			printf '%s\t%s\t%s\n' "${t%???}" "${a%$'\r'}" "${b%$'\r'}"
+		done >> "$raw"
+	fi
+	{ exec 7>&- 8>&-; } 2>/dev/null
+	awk -F'\t' 'function f(k, l,  n, i, w) { n = split(l, w, " "); for (i = 1; i <= n; i++) if (index(w[i], k "=") == 1) return substr(w[i], length(k) + 2); return "-" }
+		function v(k, l,  x) { x = f(k, l); return x == "" ? "-" : x }
+		{ print v("z", $2), v("z", $3), v("charState", $3), v("driver", $3), v("inJumpState", $3), v("pathOff", $3), $1, v("charState", $2) }' "$raw" >> "$3"
+}
+# jp_close <file>: was the stand-in read closely enough to judge a fall? gap: the longest it went unread (ms) from just
+# before its friend left the ground to JUMPS_LAG after they landed (over all of the time when they never left it);
+# ownAir: the readings with its friend in the air; enough=1 when no gap is over JUMPS_GAP, so that a stand-in in the air
+# for a fall was read there more than once. It looks at the friend and the clock only, never at what the stand-in did.
+jp_close() {
+	awk -v most="$JUMPS_GAP" -v lag="$JUMPS_LAG" 'function num(v) { return v ~ /^-?[0-9.]+$/ }
+		num($7) { if (!n++) t0 = $7; tn = $7; if (num($8) && ($8 == 1 || $8 == 2)) { if (!own++) from = $7; to = $7 } if (num($3)) r[++k] = $7 }
+		END { if (own) { from -= most; to += lag; if (from < t0) from = t0 } else { from = t0; to = tn }
+			last = from; for (i = 1; i <= k; i++) { if (r[i] <= from) { last = r[i]; continue } if (last >= to) break; if (r[i] - last > gap) gap = r[i] - last; last = r[i] }
+			if (last < to && to - last > gap) gap = to - last
+			printf "readings=%d ownAir=%d gap=%d enough=%d\n", k, own, gap, (k > 1 && gap <= most) }' "$1"
 }
 # jp_stats <file>: what the readings hold: n, read (with a charState), rose/fell (the mover's greatest rise from and drop to a
 # later reading), airs (times the stand-in left the ground), lands (times it came down again), jumps (readings of
@@ -136,12 +177,19 @@ jumps_slope_way() {
 	jp_back "$w" "$label"
 }
 jumps_ledge_way() {
-	local m=$1 w=$2 label="jumps: the $1's player runs off a ledge" f b st
+	local m=$1 w=$2 label="jumps: the $1's player runs off a ledge" f b st try seen
 	section "jumps: the $m's player runs off a ledge, with no jump"
-	jp_go "$label" "$JUMPS_LEDGE" || return 0
-	read -r _ _ _ _ b <<<"$JUMPS_LEDGE"; f=$A_OUT/jumps-ledge-$m.txt; : > "$f"
-	log_mark "$w"
-	jp_walk "$m" "$b" 1.0 20 || return 0; jp_watch "$m" "$w" "$f" 6; still "$m"
+	read -r _ _ _ _ b <<<"$JUMPS_LEDGE"
+	for ((try = 1; ; try++)); do
+		jp_go "$label" "$JUMPS_LEDGE" || return 0
+		f=$A_OUT/jumps-ledge-$m-$try.txt; : > "$f"
+		log_mark "$w"
+		jp_walk "$m" "$b" 1.0 20 || return 0; jp_fast "$m" "$w" "$f" 6; still "$m"
+		seen=$(jp_close "$f"); [ "$(field enough "$seen")" = 1 ] && break
+		if [ "$try" -ge "$JUMPS_TRIES" ]; then rig_fault game "$label: its stand-in is read closely enough to judge" "not judged in $try runs, unread for over $JUMPS_GAP ms around the fall: $seen; $(jp_stats "$f")"; return 0; fi
+		say "$label: run $try not judged, its stand-in unread for over $JUMPS_GAP ms around the fall ($seen): made again"
+	done
+	if [ "$(field ownAir "$seen")" = 0 ]; then rig_fault input "$label: the $m's player leaves the ground" "never in the air itself: $seen; $(jp_stats "$f")"; return 0; fi
 	jp_air "$m" "$w" "$label" "$f" "$JUMPS_DROP" fell all || return 0
 	st=$(jp_stats "$f")
 	if [ "$(field jumps "$st")" = 0 ]; then pass "$label: its stand-in falls, and does not jump" "no charState 1"
@@ -191,7 +239,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	STAYS="0 0 0 engine 0 2|40 30 1 engine 1 3|75 70 2 engine 1 4"                           # never comes down
 	SLOPE="0 0 0 engine 0 2|300 290 0 engine 0 20|350 340 0 engine 0 30|0 5 0 engine 0 25"
 	SLOPEOFF="0 0 0 engine 0 2|300 200 0 engine 0 90|350 340 0 engine 0 30|0 5 0 engine 0 25"
-	LEDGE="0 0 0 engine 0 2|-20 -10 2 engine 1 3|-90 -80 2 engine 1 3|-140 -139 0 engine 0 2"
+	# and on the ledge when (ms) and the mover's own charState: read each 50 ms, 300 ms in the air, the stand-in 100 later
+	ledge() {  # ledge <the stand-in's charState in the air> <driver there> [<awk: the readings left out>]
+		awk -v a="$1" -v d="$2" 'BEGIN { for (t = 0; t <= 2000; t += 50) { m = t < 500 ? 0 : t > 800 ? -140 : -(t - 500) * 140 / 300; u = t - 100; s = u < 500 ? 0 : u > 800 ? -139 : -(u - 500) * 139 / 300
+			i = u >= 500 && u < 800; print m, s, (i ? a : 0), (i ? d : "engine"), (i ? 1 : 0), 3, t, (t >= 500 && t < 800 ? 2 : 0) } }' | awk "!(${3:-0})" | paste -sd'|'
+	}
+	LEDGE=$(ledge 2 engine)
 	FALL="600 0 0 engine 0 2|500 600 2 placed 0 9|300 350 2 engine 0 3|0 0 0 engine 0 2"
 	FALLUP="600 0 0 engine 0 2|500 600 2 engine 0 9|300 600 2 engine 0 3|0 0 0 engine 0 2|0 300 0 engine 0 2"
 	# way <function> <rows> [<inJumpState after>] [<the watcher's log since the mark>]: the leg on those readings
@@ -202,6 +255,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		  dc() { [ "$2" = "describe standin" ] && echo "inJumpState=$after" || echo ran; }
 		  log_since_mark() { echo "$logs"; }
 		  jp_watch() { tr '|' '\n' <<<"$rows" > "$3"; }
+		  runs=0; jp_fast() { runs=$((runs + 1)); if [ "$runs" -gt 1 ] && [ -n "${THEN:-}" ]; then rows=$THEN; fi; jp_watch "$@"; }
 		  "$1" vm host >/dev/null 2>&1; cut -f1 "$A_RESULTS" | tr '\n' ' ' )
 	}
 	t "a jump the engine makes passes" "$(way jumps_flat_way "$JUMP")" "PASS PASS PASS PASS PASS "
@@ -215,7 +269,32 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "one 90 u off its path fails" "$(way jumps_slope_way "$SLOPEOFF")" "FAIL PASS "
 	t "a slope not climbed is the rig's" "$(way jumps_slope_way "$NOJUMP")" "RIG "
 	t "a ledge fallen off passes" "$(way jumps_ledge_way "$LEDGE")" "PASS PASS PASS PASS PASS "
-	t "... taken with a jump fails" "$(way jumps_ledge_way "${LEDGE/ 2 engine/ 1 engine}")" "PASS PASS PASS FAIL PASS "
+	t "... taken with a jump fails" "$(way jumps_ledge_way "$(ledge 1 engine)")" "PASS PASS PASS FAIL PASS "
+	t "... placed by us in the air fails" "$(way jumps_ledge_way "$(ledge 2 placed)")" "PASS FAIL PASS PASS PASS "
+	t "read closely, a stand-in that goes down and is never in the air fails" "$(way jumps_ledge_way "$(ledge 0 engine)")" "FAIL FAIL PASS PASS PASS "
+	t "read too seldom in the fall: not judged though it never was in the air, the rig's after $JUMPS_TRIES runs" "$(way jumps_ledge_way "$(ledge 0 engine 'NR % 8 != 1')")" "RIG "
+	t "... nor though one reading had it in the air" "$(way jumps_ledge_way "$(ledge 2 engine 'NR % 8 != 7')")" "RIG "
+	t "... nor with a gap over the fall alone" "$(way jumps_ledge_way "$(ledge 0 engine '$7 > 550 && $7 < 900')")" "RIG "
+	t "... made again, and that run judged: a pass" "$(THEN=$LEDGE way jumps_ledge_way "$(ledge 0 engine 'NR % 8 != 1')")" "PASS PASS PASS PASS PASS "
+	t "... made again, and that run judged: a fail" "$(THEN=$(ledge 0 engine) way jumps_ledge_way "$(ledge 2 engine 'NR % 8 != 7')")" "FAIL FAIL PASS PASS PASS "
+	t "a gap long after the landing takes nothing away" "$(way jumps_ledge_way "$(ledge 2 engine '$7 > 1850 && $7 < 2000')")" "PASS PASS PASS PASS PASS "
+	t "a mover that walked down is the rig's" "$(way jumps_ledge_way "$(tr '|' '\n' <<<"$(ledge 0 engine)" | awk '{ $8 = 0; print }' | paste -sd'|')")" "RIG "
+	t "no reading at all is not judged" "$(way jumps_ledge_way "- - - - - -")" "RIG "
+	# jp_fast itself, against two made-up channels that answer a describe every 20 ms
+	cat > "$d/chan.pl" <<'PL'
+use IO::Socket::INET; use Time::HiRes 'sleep'; $| = 1; my ($out, $z) = @ARGV;
+my $l = IO::Socket::INET->new(LocalAddr => '127.0.0.1', LocalPort => 0, Listen => 1) or die; open my $p, '>', "$out.new"; print $p $l->sockport; close $p; rename "$out.new", $out;
+alarm 30; my $c = $l->accept; $c->autoflush(1); while (my $q = <$c>) { $q =~ s/\s+$//; sleep 0.02; print $c ($q eq 'auth tok' ? 'ok' : $q =~ /^describe (player|standin)$/ ? "what=$1 z=$z charState=2 driver=engine inJumpState=1 pathOff=3" : 'error: no'), "\n"; }
+PL
+	perl "$d/chan.pl" "$d/p1" 11.5 & perl "$d/chan.pl" "$d/p2" 22.5 &
+	for _ in $(seq 50); do [ -s "$d/p1" ] && [ -s "$d/p2" ] && break; sleep 0.1; done
+	echo tok > "$d/tok"
+	n=$( DEV_PORT=$(cat "$d/p1") VM_TUNNEL_PORT=$(cat "$d/p2") HOST_TOKEN=$d/tok VM_TOKEN=$d/tok; jp_fast host vm "$d/fast.txt" 2; wc -l < "$d/fast.txt" )
+	t "jp_fast reads both, its columns in place" "$(cut -d' ' -f1-6,8 "$d/fast.txt" | sort -u)" "11.5 22.5 2 engine 1 3 2"
+	t "... at least ten times a second ($n readings in 2 s)" "$([ "$n" -ge 15 ] && echo yes)" "yes"
+	: > "$d/none.txt"; ( DEV_PORT=1 VM_TUNNEL_PORT=1 HOST_TOKEN=$d/tok VM_TOKEN=$d/tok; jp_fast host vm "$d/none.txt" 1 ) 2>/dev/null
+	t "... and a channel that does not answer gives no readings" "$(wc -l < "$d/none.txt" | tr -d ' '),$(field enough "$(jp_close "$d/none.txt")")" "0,0"
+	wait
 	t "a long fall passes, put up there once" "$(way jumps_fall_way "$FALL")" "PASS PASS PASS PASS "
 	t "... one that ends in the air above its friend fails" "$(way jumps_fall_way "$FALLUP")" "PASS PASS PASS FAIL "
 	t "a stand-in never read is no pass" "$(way jumps_flat_way "0 - - - - -|75 - - - - -|0 - - - - -")" "RIG "

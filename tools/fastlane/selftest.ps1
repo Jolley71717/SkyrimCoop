@@ -106,7 +106,9 @@ public class FakeSkyrimGame
 	public bool   oldBuild, stuckSwitch;  // no `encounters` command; WEEnabled stays 1
 	public bool   namesAll;  // a build that takes a quest that never started for one that runs, as one of ours did
 	public string saves = "", savedWith = "";  // where its console save writes
-	public string place = "";  // where a console coc or cow took it: "main" is the main menu
+	public const string ROAD = "cell=00000000 world=0000003C pos=(1000.0,2000.0,-50.0)", INN = "cell=000133C6 world=00000000 pos=(1.0,2.0,0.0)";
+	public string here = ROAD;  // where our player is, as `where` says it; "" is the main menu
+	string        next = null;  // where the next console coc or cow leads (fake leads), once; without it a coc leads to the inn, a cow to the road
 	string        weOn = "1", wiOn = "1";
 	public string Switches { get { return weOn + " " + wiOn; } }
 	bool   reused;        // FF000801 is a base form now
@@ -153,9 +155,8 @@ public class FakeSkyrimGame
 		if (w.Length == 0) { return "error: empty"; }
 		switch (w[0]) {
 		case "where":
-			if (place == "main") { return "not in world menus=Main_Menu modal=0"; }
-			if (place == "inn") { return "cell=000133C6 world=00000000 pos=(1.0,2.0,0.0) heading=0 flags=0 menus=HUD_Menu modal=0"; }
-			return "cell=00000000 world=0000003C pos=(1000.0,2000.0,-50.0) heading=0 flags=0 menus=" + menus + " modal=0";
+			if (here == "") { return "not in world menus=Main_Menu modal=0"; }
+			return here + " heading=0 flags=0 menus=" + menus + " modal=0";
 		case "encounters":
 			if (oldBuild) { return "error: unknown command (encounters)"; }
 			return "switch=" + weOn + " running=" + Encounters() + " eventSwitch=" + wiOn + " events=none ofEvents=20 talk=" + talk;
@@ -187,6 +188,7 @@ public class FakeSkyrimGame
 			if (w.Length == 3 && w[1] == "aim") { aim = w[2] == "on"; looks = 0; return "aim " + w[2]; }
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
 			if (w.Length == 3 && w[1] == "gone") { goneIn = int.Parse(w[2]); gone = false; return "gone in " + w[2]; }
+			if (w.Length >= 3 && w[1] == "leads") { next = c.Substring(c.IndexOf("leads ") + 6); return "leads"; }
 			if (w.Length == 2 && w[1] == "crash") { crashed = true; return "crashing"; }
 			if (w.Length == 2 && w[1] == "onces") { return "onces=" + onces; }
 			return "error: fake set <field> <value> | fake smooth good|back|still | fake aim on|off | fake log <line>";
@@ -211,9 +213,11 @@ public class FakeSkyrimGame
 			if (c == "console set WEEnabled to 1") { weOn = "1"; }
 			if (c == "console set WIEventsEnabled to 1") { wiOn = "1"; }
 			if (w.Length == 3 && w[1] == "save") { savedWith = weOn; File.WriteAllText(Path.Combine(saves, w[2] + ".ess"), "save"); File.WriteAllText(Path.Combine(saves, w[2] + ".skse"), ""); }
-			if (w.Length > 1 && w[1] == "coc") { place = "inn"; }
-			if (w.Length > 1 && w[1] == "cow") { place = ""; if (weOn == "1") { encounter = "WERoad03"; } }  // the road's trigger box rolls one
-			return "ran";
+			if (w.Length > 1 && (w[1] == "coc" || w[1] == "cow")) {
+				here = next ?? (w[1] == "coc" ? INN : ROAD); next = null;
+				if (w[1] == "cow" && weOn == "1") { encounter = "WERoad03"; }  // the road's trigger box rolls one
+			}
+			return "ran";  // to any name, as the game does
 		case "standins":
 			return "stand-ins moved by the engine";
 		case "swim":
@@ -236,6 +240,16 @@ $token = [Guid]::NewGuid().ToString('N')
 Set-Content -Path $tokenFile -Value $token -Encoding ascii
 $game = New-Object FakeSkyrimGame($token, (Join-Path $work 'SkyrimCoop.log'))
 $env:SKYRIMCOOP_DEV_TOKEN = $tokenFile
+# The faked game's Data folder: an archive of one file, 100 bytes long, whole; or cut off when a case wants it
+$env:SKYRIMCOOP_DATA = Join-Path $work 'Data'; New-Item -ItemType Directory -Path $env:SKYRIMCOOP_DATA | Out-Null
+function Write-Archive([int]$cut = 0) {
+	$m = New-Object IO.MemoryStream; $w = New-Object IO.BinaryWriter($m)
+	foreach ($n in 0x00415342, 105, 36, 3, 1, 1, 2, 6, 0) { $w.Write([uint32]$n) }
+	$w.Write([uint64]1); $w.Write([uint32]1); $w.Write((New-Object byte[] 12))
+	$w.Write([byte]2); $w.Write([byte[]](97, 0)); $w.Write([uint64]2); $w.Write([uint32]100); $w.Write([uint32]85); $w.Write([Text.Encoding]::ASCII.GetBytes("a.nif`0")); $w.Write((New-Object byte[] 100)); $w.Flush()
+	[IO.File]::WriteAllBytes((Join-Path $env:SKYRIMCOOP_DATA 'one.bsa'), [byte[]]$m.ToArray()[0..($m.Length - 1 - $cut)])
+}
+Write-Archive
 
 function Write-Lane([string]$name, [string]$text) {
 	$p = Join-Path $work "$name.lane"
@@ -563,6 +577,9 @@ need game
 dev 'fake aim off'
 aim name:horse 2 -- never on
 press name:horse console 'activate' -- not pressed
+step again
+need game
+dev 'fake aim on' -- as it was, for the cases after this one
 "@
 	Test-Case 'an aim never on its reference: FAIL, exit 1, the rest of the step not run' @($aimFail) 1 @('FAIL.*never on') @('PASS.*not pressed')
 
@@ -597,6 +614,31 @@ expect engine `$COPY charState == 0 -- named anew
 	Test-Case 'an id given out again: a FAIL that says so, though the value fits; named anew it is judged' @($reused) 1 @('PASS +the stand-in itself', 'FAIL +a base form now: error: FF000801 is another thing now \(a base form\)',
 		'PASS +itself again', 'FAIL +another reference now: error: FF000801 is another thing now \(another reference\)', 'FAIL +smooth of another: .*another thing', 'PASS +named anew')
 
+	# ${NAME+80} and ${NAME:}: a place and a path as --do wants them; a sum with what is no number has no value.
+	$sums = Write-Lane 'sums' @"
+title a number with something added, and a path for --do
+step sums
+need game
+set WX 'where' 'pos=\((-?[0-9.]+)' -- where our player stands
+set WZ 'where' ',(-?[0-9.]+)\)' -- how high
+set WAY 'where' 'pos=\((.+)\) heading' -- as a path
+bot friend --x `${WX+80} --y 0 --z 0 --do '0:stand;1:path:`${WAY:};2:goto:`${WX+80}:0:`${WZ-80};3:quit' --seconds 20
+wait until bot:friend 'do path 1000.0 2000.0 -50.0$' 15 -- the path
+wait until bot:friend 'do goto 1080 0 -130$' 10 -- the sums
+step out
+expect exit bot:friend 0 -- the bot ended well
+"@
+	Test-Case 'a number with something added, a path with colons' @($sums) 0 @('PASS.*the path', 'PASS.*the sums') @('  FAIL  ', '  SKIP  ')
+	$nosum = Write-Lane 'nosum' @"
+title a sum with what is no number
+step sums
+need game
+set WAY 'where' 'pos=\((.+)\) heading'
+dev 'fake log `${WAY+80}' -- the sum
+expect reply 'logged'
+"@
+	Test-Case 'a sum with what is no number: FAIL' @($nosum) 1 @('WAY has no value') @('PASS.*the sum')
+
 	# A build older than its sources is not run; one newer is.
 	if (-not $ReadOnly) {
 		$tree = Join-Path $work 'tree'; New-Item -ItemType Directory -Force (Join-Path $tree 'bot') | Out-Null
@@ -618,6 +660,14 @@ expect reply 'pos=' -- where it stands
 	if (-not $ReadOnly) { $game.life = '7' }
 	Test-Case 'our player down at the start: not run, exit 2' @($pass) 2 @('our player is not up \(life state 7\)') @('  PASS  ', '  FAIL  ')
 	if (-not $ReadOnly) { $game.life = '0' }
+
+	# The game's own files damaged: no lane, and said so, not a crash later that reads as ours.
+	if (-not $ReadOnly) { Write-Archive 40 }
+	Test-Case 'an archive of the game''s cut off: refused by its name, exit 2' @($pass) 2 @('this PC''s game files are damaged: one\.bsa \(145 bytes long, its index needs 185: 1 of its 1 files') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { Remove-Item (Join-Path $env:SKYRIMCOOP_DATA 'one.bsa') }
+	Test-Case 'no archive to look at is not taken for whole ones, exit 2' @($pass) 2 @('archives not looked at: none in') @('  PASS  ', '  FAIL  ')
+	if (-not $ReadOnly) { Write-Archive }
+	Test-Case 'whole again: the lane runs' @($pass) 0 @('archives: 1 whole', 'FASTLANE: PASS')
 
 	# What a lane switched off is as it was at its end, and its own save, made meanwhile, is gone; another's is not touched.
 	$saveDir = Join-Path $work 'saves'; New-Item -ItemType Directory -Path $saveDir | Out-Null
@@ -663,13 +713,13 @@ expect engine 14 3d == 1
 	Test-Case 'a game that says no menus at all is refused, not taken for none open' @($pass) 2 @('does not say which menus') @('  PASS  ', '  FAIL  ')
 	if (-not $ReadOnly) { $game.menus = 'HUD_Menu'; $game.oldBuild = $true }
 	Test-Case 'a build with no encounters command: run, and said' @($plain) 0 @('NOT LOOKED FOR: this build has no', 'FASTLANE: PASS')
-	if (-not $ReadOnly) { $game.oldBuild = $false; $game.place = 'main' }
+	if (-not $ReadOnly) { $game.oldBuild = $false; $game.here = '' }
 	Test-Case '-GoTo from the main menu: the encounters off before the road, none rolled there' @($plain, '-GoTo', 'cow Tamriel -4 -6') 0 @('switched off', 'switch=0 running=none', 'FASTLANE: PASS')
-	if (-not $ReadOnly) { $stuck = New-Object FakeSkyrimGame($token, (Join-Path $work 'stuck.log')); $stuck.stuckSwitch = $true; $stuck.place = 'main' }
+	if (-not $ReadOnly) { $stuck = New-Object FakeSkyrimGame($token, (Join-Path $work 'stuck.log')); $stuck.stuckSwitch = $true; $stuck.here = '' }
 	Test-Case 'the switch does not take: the encounter the road rolled is named, exit 2' @($pass, '-GoTo', 'cow Tamriel -4 -6') 2 @('random encounter WERoad03 runs here') @('  PASS  ', '  FAIL  ') $(if ($ReadOnly) { 0 } else { $stuck.Port })
-	if (-not $ReadOnly) { $stuck.place = ''; $stuck.encounter = 'none' }
+	if (-not $ReadOnly) { $stuck.here = [FakeSkyrimGame]::ROAD; $stuck.encounter = 'none' }
 	Test-Case 'the switch does not take and nothing runs yet: refused all the same' @($pass) 2 @('could not be switched off') @('  PASS  ', '  FAIL  ') $(if ($ReadOnly) { 0 } else { $stuck.Port })
-	if (-not $ReadOnly) { $stuck.Stop(); $game.place = ''; $game.encounter = 'none' }
+	if (-not $ReadOnly) { $stuck.Stop(); $game.here = [FakeSkyrimGame]::ROAD; $game.encounter = 'none' }
 
 	# expect rules: samples of the faked stand-in judged by the Body spec's table.
 	$whole = 'charState=0,wantState=11,inJumpState=0,swimming=0,sit=0,mounted=0,driver=engine,stepBy=ours,placedAge=none'
@@ -840,6 +890,27 @@ expect engine 14 3d == 1 -- it goes on
 "@
 	Test-Case 'a load the lane asks for: it goes on' @($asked) 0 @('PASS.*it goes on') @('STOPPED')
 
+	# A lane that goes somewhere: a name that is no cell is refused before anything starts, and one the game did not take us
+	# to is a FAIL, though the console said ran.
+	foreach ($case in @(@('coc to no cell', 'dev console coc RiftenExterior01', "coc 'RiftenExterior01': no cell of that name"), @('coc to nothing', "dev 'console coc'", "coc '': no cell of that name"),
+			@('coc to a value', "set X where 'pos=\(([0-9]+)'`ndev 'console coc `$X'", 'no cell of that name'), @('cow to no known world', "dev 'console cow Tamrel 10 0'", "cow 'Tamrel 10 0': wants a worldspace"),
+			@('cow with no y', "dev 'console cow Tamriel 10'", "cow 'Tamriel 10': wants"), @('coc in a set', "set X 'console coc Riverwood' '(ran)'", 'on a dev line of its own'))) {
+		$lane = Write-Lane 'no-place' "title it goes nowhere`nstep one`nneed game`n$($case[1])`nexpect engine 14 3d == 1 -- it runs"
+		Test-Case "$($case[0]): refused in -Check" @($lane, '-Check') 2 @([regex]::Escape($case[2]), 'fastlane: refused, 1 check')
+		Test-Case "... and in a run, before anything starts" @($lane) 2 @('fastlane: refused, 1 check') @('  PASS  ', 'server on')
+	}
+	$env:SKYRIMCOOP_LANE_ARRIVE = '2'
+	$places = @(@('coc RiverwoodSleepingGiantInn', 'cell=000133C6 world=00000000 pos=(1.0,2.0,3.0)', 'cell=00000000 world=0000003C pos=(18000.0,-46000.0,0.0)'),
+		@('coc RiverwoodBridge', 'cell=000096F3 world=0000003C pos=(21000.0,-40000.0,0.0)', 'cell=000096F3 world=0001A26F pos=(21000.0,-40000.0,0.0)'),
+		@('cow Tamriel -4 -6', 'cell=00000000 world=0000003C pos=(-15000.0,-23000.0,0.0)', 'cell=00000000 world=0000003C pos=(1000.0,-23000.0,0.0)'))
+	foreach ($case in $places) {
+		$lane = Write-Lane 'goes' "title it goes there`nstep one`nneed game`ndev 'fake leads $($case[1])'`ndev 'console $($case[0])' -- set-up`nexpect engine 14 3d == 1 -- it runs"
+		Test-Case "$($case[0]), and it is there: goes on" @($lane) 0 @('there: ', 'PASS +it runs')
+		$lane = Write-Lane 'elsewhere' "title it is elsewhere`nstep one`nneed game`ndev 'fake leads $($case[2])'`ndev 'console $($case[0])' -- set-up`nexpect engine 14 3d == 1 -- it runs"
+		Test-Case "$($case[0]), and it is elsewhere: FAIL, the rest of the step not run" @($lane) 1 @('FAIL +set-up: our player never came to ') @('it runs')
+	}
+	Remove-Item Env:SKYRIMCOOP_LANE_ARRIVE
+
 	# Last: the game ends under the lane. Nothing it did not write after that counts for it.
 	$crash = Write-Lane 'crash' @"
 title a game that went down wrote nothing bad
@@ -856,8 +927,9 @@ expect game none 'boom' -- nothing bad
 } finally {
 	$game.Stop()
 	Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
-	Remove-Item Env:SKYRIMCOOP_DEV_PORT -ErrorAction SilentlyContinue
+	Remove-Item Env:SKYRIMCOOP_DEV_PORT, Env:SKYRIMCOOP_DATA -ErrorAction SilentlyContinue
 	Remove-Item Env:SKYRIMCOOP_DEV_TOKEN -ErrorAction SilentlyContinue
+	Remove-Item Env:SKYRIMCOOP_LANE_ARRIVE -ErrorAction SilentlyContinue
 }
 
 Write-Host ''

@@ -96,6 +96,9 @@ namespace RemotePlayers
 	[[nodiscard]] std::string NameOf(std::uint32_t a_playerId);
 	// Every stand-in placed here, with the player it shows (knockdowns: src/game/Knocks.h). Main thread.
 	[[nodiscard]] std::vector<std::pair<std::uint32_t, RE::NiPointer<RE::Actor>>> StandIns();
+	// Developer channel `faces rebuild [first]`: every stand-in's 3D built again now, or the next one's on the first frame
+	// its head is there (when its face may still be waiting to be drawn).
+	[[nodiscard]] std::string RebuildFace(bool a_first);
 	// The moment on this game's clock a friend's a_sentMs was (none: not known yet), for their shots (src/game/Shots.h).
 	[[nodiscard]] std::optional<std::chrono::steady_clock::time_point> SenderTime(std::uint32_t a_playerId, std::uint32_t a_sentMs);
 	// Each friend's newest state, as it came (their place, for who is nearest an NPC).

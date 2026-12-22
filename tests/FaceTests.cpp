@@ -428,6 +428,52 @@ TEST("face rules: a face goes on a stand-in only when it is for that preset's ra
 	CHECK(FaceRules::FitName(Fit::kCount) == "?");
 }
 
+TEST("face rules: the tint layers that show are drawn on a face, in their order, as many as the engine has room for")
+{
+	using Layers = std::vector<FaceRules::PaintLayer>;
+	constexpr std::uint8_t PAINT = 7;
+	CHECK(FaceRules::PaintedLayers({}).empty());
+	CHECK(FaceRules::PaintedLayers(Layers(3)).empty());
+	CHECK(FaceRules::PaintedLayers(Layers{ { 0, 0 }, { 100, 6 }, { 0, PAINT }, { 1, PAINT }, { 60, 14 } }) == std::vector<std::size_t>({ 1, 3, 4 }));
+	// Forty that show: the topmost sixteen, or the skin tone and the topmost fifteen, wherever the skin tone lies.
+	Layers     many(40, { 50, PAINT });
+	const auto top = FaceRules::PaintedLayers(many);
+	CHECK(top.size() == FaceRules::MAX_PAINT_LAYERS);
+	CHECK(top.front() == 24u && top.back() == 39u);
+	many[3].type = FaceRules::TINT_SKIN_TONE;
+	const auto toned = FaceRules::PaintedLayers(many);
+	CHECK(toned.size() == FaceRules::MAX_PAINT_LAYERS);
+	CHECK(toned[0] == 3u && toned[1] == 25u && toned.back() == 39u);
+	many[3].value = 0;  // a skin tone that is not laid on keeps no place
+	CHECK(FaceRules::PaintedLayers(many).front() == 24u);
+	CHECK(FaceRules::PaintedLayers(Layers(16, { 50, PAINT })).size() == 16u);
+}
+
+TEST("face rules: of seventy tint layers the worn paint is sent, though it is the last")
+{
+	std::vector<Protocol::FaceTint> tints;
+	for (std::uint16_t i = 0; i < 70; ++i) {
+		tints.push_back({ .index = i, .path = 1000u + i, .color = 0xFF000000u + i, .value = 0, .type = 0 });
+	}
+	tints[2].value = 100;  // the skin tone
+	tints[69].value = 80;  // the paint
+	CHECK(FaceRules::DrawnFirst(tints) == 0u);
+	REQUIRE(tints.size() == Protocol::MAX_FACE_TINTS);
+	CHECK(tints[0].index == 2 && tints[1].index == 69);  // in the order they are laid on
+	CHECK(tints[2].index == 0 && tints[3].index == 1 && tints[4].index == 3);
+	auto face = FaceOf();
+	face.tints = tints;
+	const auto back = Protocol::DecodePlayerFace(Protocol::Encode(face));
+	REQUIRE(back.has_value());
+	CHECK(std::ranges::any_of(back->tints, [](const Protocol::FaceTint& a_tint) { return a_tint.index == 69 && a_tint.value == 80; }));
+	// More that show than a message holds: said, the lowest kept.
+	std::vector<Protocol::FaceTint> all(70, { .index = 0, .path = 1, .color = 0, .value = 50, .type = 0 });
+	CHECK(FaceRules::DrawnFirst(all) == 6u);
+	CHECK(all.size() == Protocol::MAX_FACE_TINTS);
+	std::vector<Protocol::FaceTint> none;
+	CHECK(FaceRules::DrawnFirst(none) == 0u && none.empty());
+}
+
 TEST("face rules: a face's fingerprint is the same for the same face, and another for any change")
 {
 	const auto face = FaceOf();
@@ -815,19 +861,15 @@ TEST("faces: the tint texture is the skin tone's colour, drawn toward grey by it
 	CHECK(FaceRules::FaceTintColor(face) >> 24 == 0xFFu);
 }
 
-TEST("faces: the body's colour is the skin tone mask's as the engine makes it, its alpha with it")
+TEST("faces: a vampire's tints are the ones laid over the player's own")
 {
-	using FaceRules::BodyTintOfSkinTone;
-	const auto skin = Protocol::PackColor(167, 134, 122, 255);
-	// drawn fully: its own colour
-	CHECK(BodyTintOfSkinTone(skin, 1.0f) == skin);
-	// a mask that draws nothing: the engine's neutral grey, never black (the stand-in's black body)
-	CHECK(BodyTintOfSkinTone(Protocol::PackColor(0, 0, 0, 255), 0.0f) == Protocol::PackColor(127, 127, 127, 255));
-	// half: halfway to grey, truncated as the engine casts
-	CHECK(BodyTintOfSkinTone(Protocol::PackColor(255, 0, 100, 255), 0.5f) == Protocol::PackColor(191, 63, 113, 255));
-	// no colour read from a broken alpha
-	CHECK(BodyTintOfSkinTone(skin, std::numeric_limits<float>::quiet_NaN()) == Protocol::PackColor(127, 127, 127, 255));
-	CHECK(BodyTintOfSkinTone(skin, 1e30f) >> 24 == 0xFFu);
+	std::vector<int> own{ 1, 2 };
+	std::vector<int> overlay{ 3 };
+	std::vector<int> none;
+	std::vector<int>* absent = nullptr;
+	CHECK(FaceRules::DrawnTints(&own, absent) == &own);
+	CHECK(FaceRules::DrawnTints(&own, &overlay) == &overlay);
+	CHECK(FaceRules::DrawnTints(&own, &none) == &none);  // there but empty: the engine draws from it all the same
 }
 
 TEST("faces: a tint put on our player's list goes at its race asset's own place, as a save keeps the list by place")
