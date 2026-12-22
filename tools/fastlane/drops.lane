@@ -70,7 +70,7 @@ set WS 'where' 'world=([0-9A-Fa-f]+)'
 set X 'where' 'pos=\(([-0-9.]+),'
 set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
 set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
-bot giver --radius 100 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend beside our player lets an iron dagger fall from the hand's height, tempered, enchanted and named
+bot giver --relative 1 --seconds 40 --do 4.5:at:60:0:60 --do 5:drop:1397E:1:1.6:45D58:800:Gift -- a friend beside our player lets an iron dagger fall from the hand's height, tempered, enchanted and named
 wait until bot:giver 'drop [0-9]+ of 0001397E lies' 20
 wait 3
 set GIFT 'drops list' 'id=([0-9]+) owner=[0-9]+ base=0001397E count=1 health=1\.60 ench=00045D58 [^|]*copy=[0-9A-F]{8}' -- its copy lies here
