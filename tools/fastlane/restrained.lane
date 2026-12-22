@@ -22,6 +22,8 @@ step enter
 need game
 dev console coc ccKRTSSE001QPInterior03 -- set-up: the room behind the way out
 wait 6
+dev where
+expect reply 'cell=01002FD4 ' -- our player is in it
 expect engine 14 3d == 1 60
 dev use ${P}94D
 wait until game 'NPCs: ${P}83F is dead in the session .*killed' 30
