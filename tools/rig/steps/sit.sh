@@ -64,6 +64,20 @@ SIT_CELL=${SIT_CELL:-RiverwoodSleepingGiantInn}  # the interior the watcher goes
 SIT_SEAT_CELL=${SIT_SEAT_CELL:-RiverwoodSleepingGiantInn}  # where the players' seat legs are made: chairs and benches a
                                       # short walk apart, nothing in the way (the station legs stay outside)
 
+# Where a player stands for a piece of furniture, and what it looks at, from the game's data (Skyrim.esm: each one's place and
+# heading; each spot is on the cell's navmesh, on the floor). A seat's own place is the seat, its front is where it faces, so
+# the player stands 80 u before it. A crafting station's own place is where its user stands, with the table 40 to 100 u
+# ahead: `player.moveto` put the player there and `lookat <id> aim` then looked at the player's own spot, never at the
+# table (every round: "player=0 ... target=none"), so the player stands 80 u behind it and looks at the table.
+#   <cell> <sit|station> <furniture> <x> <y> <z of the spot> <x> <y looked at>
+SIT_SPOTS=${SIT_SPOTS-'
+000133C6 sit 0009DCF9 -89 93 0 -63 168
+000133C6 sit 0009DCF8 -85 -73 0 -38 -138
+000133C6 sit 0009DCFA -23 15 0 55 -1
+000133C6 station 0010E322 110 605 -256 -20 595
+'}
+SIT_SWEEP=${SIT_SWEEP:-16}             # short pushes of the view up, from the floor under the furniture, until it is on it
+
 # ---- the reading, free of the rig (selftest) ----------------------------------------------------------------------
 
 # st_ours <sit reply>: our player's part (before the first " | ")
@@ -142,6 +156,41 @@ st_aim() {
 	dc "$m" "lookat stop" >/dev/null
 	st_aimed "$m" "$fk" "$furn"
 }
+# st_sweep <who> <sit|station> <id> <x y looked at>: the view turned onto that point of the floor, then raised a little at a time
+# until the crosshair is on that furniture, whatever its height; 0 when it is, the look let go either way
+st_sweep() {
+	local m=$1 fk=$2 furn=$3 i
+	dc "$m" "lookat $4 ground" >/dev/null
+	wait_until "$SIT_AIM_WAIT" st_aimed "$m" "$fk" "$furn"
+	dc "$m" "lookat stop" >/dev/null; sleep 0.3
+	for ((i = 0; i < SIT_SWEEP; i++)); do
+		st_aimed "$m" "$fk" "$furn" && return 0
+		dc "$m" 'pad stick r 0 0.4 100' >/dev/null; sleep 0.4
+	done
+	st_aimed "$m" "$fk" "$furn"
+}
+# st_spot <who> <sit|station>: that game's player put before a free piece of that kind that SIT_SPOTS has for its cell (console
+# placement, said) and the crosshair brought onto it: its `sit find` line in ST_FOUND. 1 when none will do.
+ST_FOUND=""
+st_spot() {
+	local m=$1 fk=$2 cell c k furn x y z lx ly f tried=""
+	ST_FOUND=""; cell=$(field cell "$(dc "$m" where)")
+	while read -r c k furn x y z lx ly; do
+		[ -n "$c" ] && [ "$c" = "$cell" ] && [ "$k" = "$fk" ] || continue
+		dc "$m" "lookat stop" >/dev/null
+		dc "$m" "console player.setpos x $x" >/dev/null; dc "$m" "console player.setpos y $y" >/dev/null; dc "$m" "console player.setpos z $z" >/dev/null
+		sleep 2; still "$m"
+		f=$(dc "$m" "sit find $fk 200")
+		if [ "$(st_find "$f" id)" != "$furn" ]; then tried="$tried $furn: not free (nearest: ${f:0:60});"; continue; fi
+		if st_sweep "$m" "$fk" "$furn" "$lx $ly"; then
+			say "sit: the $m is put before $furn (console placement, from the game's data) and has its crosshair on it"
+			ST_FOUND=$f; return 0
+		fi
+		tried="$tried $furn: $(dc "$m" "pickinfo $furn" | cut -c1-160);"
+	done <<<"$SIT_SPOTS"
+	[ -z "$tried" ] || say "sit: the $m before the furniture the game's data gives: none will do:$tried"
+	return 1
+}
 st_walk_over() { [[ $(dc "$1" walkto) == "not walking"* ]]; }
 
 # sit_save <host's id>: the VM saves while its stand-in of the host's player is in furniture (never the host)
@@ -211,7 +260,7 @@ sit_way() {
 	# a crafting menu): a work spot with none (a chopping block, an ore vein) needs a tool the player may not carry.
 	fk=$(st_find_kind "$kind")
 	range=$SIT_RANGE; [ "$kind" = work ] && range=$SIT_STATION_RANGE
-	found=$(dc "$m" "sit find $fk $range")
+	if st_spot "$m" "$fk"; then found=$ST_FOUND; else found=$(dc "$m" "sit find $fk $range"); fi
 	furn=$(st_find "$found" id)
 	if [ -n "$furn" ] && [ "$kind" = work ] && ! st_station "$found"; then
 		warn "$label: a free crafting station near the $m (that leg is not tried)" "sit find $fk gave a work spot with no bench type (no crafting menu): $found"
@@ -225,31 +274,33 @@ sit_way() {
 		fi
 		return
 	fi
-	say "sit: the $m walks to the $kind furniture $furn ($found)"
-	# 2. in it with the game's own activation: walked up to by its reference (the walk's time from how far it is: the
-	# last run's 30 s at half speed ended 533 and 561 u short of a seat 2800 u off), then the camera turned and pitched
-	# onto it with the right stick (`lookat <id> aim`, as damage.sh and actions.sh aim), and the old sweep if that missed
-	dist=$(st_find "$found" dist); is_num "${dist%.*}" || dist=$SIT_RANGE
-	secs=$(( ${dist%.*} / SIT_WALK_SPEED + 20 ))
-	dc "$m" "lookat stop" >/dev/null
-	[[ $(dc "$m" "walkto $furn 1.0 $SIT_REACH $secs") == walking* ]] && wait_until $((secs + 5)) st_walk_over "$m"
-	still "$m"
-	at="$(st_find "$found" x) $(st_find "$found" y)"
-	st_aim "$m" "$fk" "$furn" "$at"
-	for ((i = 0; i < SIT_TURNS; i++)); do
-		st_aimed "$m" "$fk" "$furn" && break
-		dc "$m" 'pad stick r 0.5 0 150' >/dev/null; sleep 0.4
-	done
-	# the walk short of it or it out of sight (a station down a floor, a seat the view looks over): the player put on it
-	# with the console (console placement, said), a step back with the pad, then the camera on it again
-	if ! st_aimed "$m" "$fk" "$furn"; then
-		say "sit: the $m is put at $furn with player.moveto (console placement), steps back and aims again"
-		dc "$m" "console player.moveto $furn" >/dev/null; sleep 2; still "$m"
-		dc "$m" 'pad stick l 0 -1 700' >/dev/null; still "$m"
+	if [ -z "$ST_FOUND" ]; then
+		say "sit: the $m walks to the $kind furniture $furn ($found)"
+		# 2. in it with the game's own activation: walked up to by its reference (the walk's time from how far it is: the
+		# last run's 30 s at half speed ended 533 and 561 u short of a seat 2800 u off), then the camera turned and pitched
+		# onto it with the right stick (`lookat <id> aim`, as damage.sh and actions.sh aim), and the old sweep if that missed
+		dist=$(st_find "$found" dist); is_num "${dist%.*}" || dist=$SIT_RANGE
+		secs=$(( ${dist%.*} / SIT_WALK_SPEED + 20 ))
+		dc "$m" "lookat stop" >/dev/null
+		[[ $(dc "$m" "walkto $furn 1.0 $SIT_REACH $secs") == walking* ]] && wait_until $((secs + 5)) st_walk_over "$m"
+		still "$m"
+		at="$(st_find "$found" x) $(st_find "$found" y)"
 		st_aim "$m" "$fk" "$furn" "$at"
+		for ((i = 0; i < SIT_TURNS; i++)); do
+			st_aimed "$m" "$fk" "$furn" && break
+			dc "$m" 'pad stick r 0.5 0 150' >/dev/null; sleep 0.4
+		done
+		# the walk short of it or it out of sight (a station down a floor, a seat the view looks over): the player put on it
+		# with the console (console placement, said), a step back with the pad, then the camera on it again
+		if ! st_aimed "$m" "$fk" "$furn"; then
+			say "sit: the $m is put at $furn with player.moveto (console placement), steps back and aims again"
+			dc "$m" "console player.moveto $furn" >/dev/null; sleep 2; still "$m"
+			dc "$m" 'pad stick l 0 -1 700' >/dev/null; still "$m"
+			st_aim "$m" "$fk" "$furn" "$at"
+		fi
 	fi
 	if ! st_aimed "$m" "$fk" "$furn"; then
-		rig_fault input "$label: the $m's crosshair on the furniture (set-up)" "$furn: $(dc "$m" "pickinfo $furn" | cut -c1-200); nearest free: $(dc "$m" 'sit find '"$fk"' 600'); walked with ${secs}s for ${dist} u"
+		rig_fault input "$label: the $m's crosshair on the furniture (set-up)" "$furn: $(dc "$m" "pickinfo $furn" | cut -c1-200); nearest free: $(dc "$m" 'sit find '"$fk"' 600'); walked with ${secs:-0}s for ${dist:-0} u"
 		return
 	fi
 	k0=$(field eventsKept "$(st_counts "$(dc "$m" sit)")")
@@ -528,7 +579,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				if [ "$FS_MODE" = nofurn ]; then echo "furniture none"
 				else local aimed=0; [ "$(cat "$FS/turns")" -ge 3 ] && [ "$FS_MODE" != noaim ] && aimed=1
 					echo "furniture id=$fid base=000BB7C1 kind=$k bench=$b markers=2 dist=300 x=500 y=600 z=0 aimed=$aimed"; fi ;;
-			"vm walkto "[0-9]*) echo "walking to (500,600)" ;;
+			"vm where") echo "cell=${FS_CELL:-00009732} world=0000003C pos=(1,2,3)" ;;
+			"vm console player.setpos x "*) echo "${2##* }" > "$FS/x"; echo ran ;;
+			"vm walkto "[0-9]*) echo walked >> "$FS/walked"; echo "walking to (500,600)" ;;
 			*" walkto") echo "not walking; last: arrived" ;;
 			"vm pad stick r"*) echo $(( $(cat "$FS/turns") + 1 )) > "$FS/turns"; echo ok ;;
 			"vm pad button a") [ "$FS_MODE" != nosit ] && { echo 1 > "$FS/in"; echo 1 > "$FS/was"; }; echo ok ;;
@@ -552,6 +605,15 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		( sit_save() { echo 1 > "$FS/keeps"; }; sit_cell() { echo 2 > "$FS/keeps"; }
 			A_OUT=$d/fs$RANDOM; mkdir -p "$A_OUT"; a_init fs >/dev/null; sit_way vm host "${FS_KIND:-sit}" >/dev/null; cut -f1 "$A_RESULTS" | sort | uniq -c | awk '{printf "%s:%s ", $2, $1}'; echo -n "keeps=$(cat "$FS/keeps")" )
 	}
+	# SIT_SPOTS: the player is put before the furniture of its row, no walk; a row's that is not the free one there gives way to
+	# the next; a cell with no row, or none aimed at, walks as before
+	SPOTS=$'000133C6 sit 0001A2B9 7 8 0 9 9\n000133C6 station 0001A2B3 5 8 0 9 9\n000133C6 sit 0001A2B3 6 8 0 9 9'
+	spot() { SIT_SPOTS=$SPOTS FS_CELL=$1 fake_sit "${2:-ok}"; echo " x=$(cat "$FS/x" 2>/dev/null) walks=$(cat "$FS/walked" 2>/dev/null | grep -c .)"; }
+	t "spot: put before the seat of its row, the taken one passed over; no walk" "$(spot 000133C6 | tr '\n' ' ')" "PASS:5 keeps=0 x=6 walks=0 "
+	t "spot: the station's" "$(FS_KIND=work spot 000133C6 | tr '\n' ' ')" "PASS:5 keeps=2 x=5 walks=0 "
+	t "spot: no row for the cell: it walks" "$(spot 0000AAAA | tr '\n' ' ')" "PASS:5 keeps=0 x= walks=1 "
+	t "spot: a crosshair never on it is the rig's still" "$(spot 000133C6 noaim | tr '\n' ' ')" "RIG:1 keeps=0 x=6 walks=1 "
+	t "spot: every row has its eight words and a kind" "$(awk 'NF && !(NF == 8 && $1 ~ /^[0-9A-F]{8}$/ && $2 ~ /^(sit|station)$/ && $3 ~ /^[0-9A-F]{8}$/)' <<<"$SIT_SPOTS")" ""
 	# ok: in it (1), the same furniture (1), events kept (1), up (1); the host watches: no save, a seat: no cell change
 	t "way: all of it works" "$(fake_sit ok)" "PASS:5 keeps=0"
 	t "way: no seat is the rig's, and nothing else is tried" "$(fake_sit nofurn)" "RIG:1 keeps=0"
