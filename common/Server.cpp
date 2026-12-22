@@ -455,6 +455,7 @@ void Server::Run()
 		npcGear.erase(a_key);
 		fates.Gone(a_key);
 		made.Erase(a_key);
+		bodies.Forget(a_key);
 		loot.Ended(a_key);
 		if (auto ended = rides.Gone(a_key); !ended.empty()) {
 			sendRides(nullptr, nullptr, std::move(ended), false);

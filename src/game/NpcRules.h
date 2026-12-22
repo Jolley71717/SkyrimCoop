@@ -680,6 +680,28 @@ namespace NpcRules
 		std::uint32_t base = 0;  // as its spawner last said
 	};
 
+	// A spawn of ours this game let go of as it unloaded (ClaimWhy::kRelease), or ours of the world a load has replaced: it may
+	// be deleted while nobody looks, and its form id given to the next spawn, so its end is said then, before the next one is.
+	struct LeftSpawn
+	{
+		std::uint32_t base = 0;  // as it was let go of (0: one no other game knows)
+		bool          dead = false;
+
+		// a_there: its handle still finds it, not deleted. a_idHeld: the engine would not give its id out now (a form has it, or
+		// the save's records keep an unloaded one's). a_baseNow, a_deadNow: the NPC loaded under its id now (no base: none is).
+		// One of the same base, no less alive, is taken for the same one loaded again.
+		[[nodiscard]] constexpr bool Ended(bool a_there, bool a_idHeld, std::optional<std::uint32_t> a_baseNow, bool a_deadNow) const
+		{
+			if (a_there) {
+				return false;
+			}
+			if (!a_idHeld) {
+				return true;
+			}
+			return a_baseNow && (*a_baseNow != base || (dead && !a_deadNow));
+		}
+	};
+
 	// A spawn's copy placed here blocked to activation (a living one is nothing to say to here) has the block lifted once it
 	// lies dead, to be searched. Should it live again (raised in its runner's game, then here: CopyHealth's kRevive), the
 	// block goes back on at once: else our player could talk to it, pickpocket it or open its inventory as a container

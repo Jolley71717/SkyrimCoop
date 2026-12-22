@@ -83,6 +83,7 @@ namespace NpcSync
 		{
 			RE::ActorHandle                  handle;
 			RE::FormID                       id = 0;
+			NpcRules::LeftSpawn              asLeft;  // a spawn of ours: as the last scan saw it
 			NpcRules::Kind                   kind = NpcRules::Kind::kCreature;
 			Clock::time_point                seen{};
 			std::optional<Clock::time_point> unownedSince;
@@ -107,6 +108,16 @@ namespace NpcSync
 		// Our own spawns (a summon of our player's) gone from `loaded` because our engine deleted them, not unloaded: their
 		// release says so (ClaimWhy::kGone, protocol 45), so the others' copies go at once. Filled by Scan, sent by Frame.
 		std::set<Key> deletedSpawns;
+		// Our own spawns that only unloaded, or were of the world before a load: watched, for one deleted later ends then
+		// (NpcRules::LeftSpawn). endedSpawns: those, and one whose id was given again between two scans; said gone by Frame
+		// before anything is said of the next one under the id.
+		struct Left
+		{
+			RE::ActorHandle     handle;
+			NpcRules::LeftSpawn was;
+		};
+		std::map<Key, Left> leftSpawns;
+		std::set<Key>       endedSpawns;
 		// The numbers of the states of every NPC we ran this session (not forgotten with its loaded entry).
 		NpcRules::Sequences sequences;
 		// Who runs each NPC, as the server said (0 is never kept: nobody).
@@ -120,6 +131,9 @@ namespace NpcSync
 			std::uint32_t         base = 0;
 			NpcRules::KeyHolder   holder;
 			bool                  replace = false;  // its key is another NPC's now: the actor placed for the old one goes (TendCopies)
+			// The actor here is no longer its key's NPC, though it may stand here yet (our player's container menu shows it): nothing
+			// done to it is done to that NPC, nor the other way round.
+			[[nodiscard]] bool    OldBody() const { return gone || replace; }
 			StateBuffer::Buffer   buffer;
 			Gait::Shown           shown;
 			Gait::Told            told;  // the graph that was told it
@@ -237,6 +251,7 @@ namespace NpcSync
 			std::uint64_t claims = 0, granted = 0, refused = 0, released = 0, hands = 0, letGo = 0, graphsReset = 0;
 			std::uint64_t statesSent = 0, statesIn = 0, actionsSent = 0, actionsIn = 0, echoesSkipped = 0, gearSent = 0, gearIn = 0, gearMissing = 0, gearSkipped = 0, gearTakenOff = 0;
 			std::uint64_t spawnsEnded = 0, spawnsGone = 0;  // our spawns our engine deleted, said; friends' said so, heard
+			std::uint64_t spawnsEndedLate = 0;  // our spawns let go of first, their end seen and said after
 			std::uint64_t keysReused = 0;  // copies taken away because their spawn's id was given to another NPC
 			std::uint64_t spawnsPlaced = 0, spawnsTaken = 0, bodiesOpened = 0, bodiesClosed = 0, unshared = 0, lookDiffers = 0;
 			std::uint64_t fallbackSilent = 0, fallbackElsewhere = 0, fallbackFar = 0, fallbackTalking = 0;
@@ -1367,6 +1382,51 @@ namespace NpcSync
 			}
 		}
 
+		bool Runs(const Key& a_key);  // below
+
+		// Whether the engine counts a run-time form id as somebody's: its own two questions before it gives one out (+1BDA30: a
+		// form has it, +1E5860, or the save's change records keep one for it, +618130, as they do for an unloaded reference).
+		bool IdHeld(RE::FormID a_id)
+		{
+			if (RE::TESForm::LookupByID(a_id)) {
+				return true;
+			}
+			using func_t = bool(RE::BGSSaveLoadGame*, RE::FormID);
+			static REL::Relocation<func_t> hasRecord{ RELOCATION_ID(34670, 35593) };  // +618130; SE +57CB90
+			const auto saves = RE::BGSSaveLoadGame::GetSingleton();
+			return saves && hasRecord(saves, a_id);
+		}
+
+		// Our spawn's end, seen later than it came (LeftSpawn::Ended).
+		void EndedSince(const Key& a_key)
+		{
+			endedSpawns.insert(a_key);
+			theDead.Ended(a_key);
+		}
+
+		// Our spawns let go of, looked at again: loaded again, still away, or ended.
+		void TendLeft(const std::set<Key>& a_found)
+		{
+			for (auto it = leftSpawns.begin(); it != leftSpawns.end();) {
+				const auto& [key, left] = *it;
+				const auto held = left.handle.get();
+				const bool there = held && held->GetFormID() == key.id && !held->IsDeleted();
+				const auto now = a_found.contains(key) ? loaded.find(key) : loaded.end();
+				const bool back = now != loaded.end();
+				if (!back && Runs(key)) {
+					++it;  // its release goes first: a friend's game may keep its copy of a made one as its own by that
+					continue;
+				}
+				if (left.was.Ended(there, back || IdHeld(key.id), back ? std::optional{ now->second.asLeft.base } : std::nullopt, back && now->second.asLeft.dead)) {
+					EndedSince(key);
+				} else if (!back) {
+					++it;
+					continue;
+				}
+				it = leftSpawns.erase(it);
+			}
+		}
+
 		// The magicka a mirrored copy spent here given back (SpellRules::MagickaBack): its runner's NPC is the truth of it.
 		void GiveMagickaBack(const Key& a_key)
 		{
@@ -1620,9 +1680,14 @@ namespace NpcSync
 					}
 					found.insert(key);
 					auto& npc = loaded[key];
-					if (npc.id != id) {
+					const NpcRules::LeftSpawn asIs{ key.IsSpawn() ? BaseOf(actor.get()) : 0, key.IsSpawn() && actor->IsDead() };
+					if (npc.id != id || (key.IsSpawn() && npc.handle.native_handle() != actor->GetHandle().native_handle())) {
+						if (npc.id == id && npc.asLeft.Ended(false, true, asIs.base, asIs.dead)) {
+							EndedSince(key);  // deleted, and its id given again, between two scans
+						}
 						npc = Loaded{ .handle = actor->GetHandle(), .id = id };
 					}
+					npc.asLeft = asIs;
 					npc.kind = KindOf(actor.get());
 					npc.seen = a_now;
 					if (!actor->IsDead()) {
@@ -1634,6 +1699,7 @@ namespace NpcSync
 			std::erase_if(madeEnding, [&](const auto& a_entry) { return std::ranges::none_of(made, [&](const Made& a_m) { return a_m.id == a_entry.first; }); });
 			EndMades(made, a_now);
 			TendOurMade(madeSeen, a_now);
+			TendLeft(found);
 			// Gone from this game's loaded world: one we ran is let go of (the next scan of the others' games claims it).
 			for (auto it = loaded.begin(); it != loaded.end();) {
 				if (!found.contains(it->first)) {
@@ -1650,6 +1716,8 @@ namespace NpcSync
 						if (!held || held->GetFormID() != it->second.id || held->IsDeleted()) {
 							deletedSpawns.insert(it->first);
 							theDead.Ended(it->first);
+						} else if (leftSpawns.size() < Protocol::MAX_NPCS) {
+							leftSpawns[it->first] = { it->second.handle, it->second.asLeft };
 						}
 					}
 					it = loaded.erase(it);
@@ -2774,7 +2842,7 @@ namespace NpcSync
 				std::scoped_lock l{ copyLock };
 				for (const auto& [key, copy] : copies) {
 					const auto owner = owners.find(key);
-					if (copy.actorId != 0 && owner != owners.end() && owner->second != ourId) {
+					if (copy.actorId != 0 && !copy.OldBody() && owner != owners.end() && owner->second != ourId) {
 						shown.push_back({ key, copy.handle, copy.actorId, owner->second, NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now) });
 					}
 				}
@@ -3028,6 +3096,18 @@ namespace NpcSync
 			}
 			Scan(now);
 			ForgetOldFights(now);
+			// Ends seen late go first: the next one under such an id may be said in this same frame.
+			Protocol::NpcClaims ended;
+			while (!endedSpawns.empty() && ended.claims.size() < Protocol::MAX_NPC_CLAIMS) {
+				const auto key = endedSpawns.extract(endedSpawns.begin()).value();
+				ended.claims.push_back({ key, Protocol::ClaimWhy::kGone });
+				++counts.spawnsEndedLate;
+				logs::info("NPCs: our spawn {:08X}, let go of before, is no more: said gone", key.id);
+			}
+			if (!ended.claims.empty()) {
+				counts.claims += ended.claims.size();
+				a_send(Protocol::Encode(ended), true);
+			}
 			Protocol::NpcClaims releases;
 			for (const auto& key : before) {
 				const auto made = key.spawner == ourId ? ourMade.find(key.id) : ourMade.end();
@@ -3084,6 +3164,8 @@ namespace NpcSync
 		}
 		madeEnding.clear();
 		deletedSpawns.clear();
+		leftSpawns.clear();
+		endedSpawns.clear();
 		// Copies of friends' made NPCs kept as ours were placed by this game: they go as copies do. Our own made NPCs stay
 		// our world's (each its quest's or script's), never touched.
 		const auto now = Clock::now();
@@ -3244,11 +3326,13 @@ namespace NpcSync
 			}
 			auto& copy = CopyOf(npc.key, a_msg.runner);
 			copy.base = npc.base;
-			if (copy.holder.Said(npc.base, a_msg.runner, npc.key.spawner)) {
+			// (a state older than the newest says nothing of whose the key is now)
+			if (copy.buffer.Push(npc.state, now) && copy.holder.Said(npc.base, a_msg.runner, npc.key.spawner)) {
 				copy.replace = copy.spawned;
 				another.push_back(npc.key);
+				copy.buffer.Clear();  // the old one's places
+				copy.buffer.Push(npc.state, now);
 			}
-			copy.buffer.Push(npc.state, now);
 			copy.graph = npc.graph;
 			if ((npc.state.flags & Protocol::kFlying) != 0 && !npc.graph.crash) {
 				copy.flyingAt = now;
@@ -3738,6 +3822,15 @@ namespace NpcSync
 		othersCopyIds.Assign({});
 		othersCopyList.clear();
 		madeEnding.clear();
+		// Our spawns of the old world: the new one has them again, or their ids are nobody's or another's (TendLeft).
+		for (auto& [key, left] : leftSpawns) {
+			left.handle = {};
+		}
+		for (const auto& [key, npc] : loaded) {
+			if (key.IsSpawn() && key.spawner == ourId && leftSpawns.size() < Protocol::MAX_NPCS) {
+				leftSpawns[key] = { {}, npc.asLeft };
+			}
+		}
 		loaded.clear();
 		// Our made NPCs and the copies kept as ours were the old world's: the new one's are seen and said afresh.
 		ourMade.clear();
@@ -3952,14 +4045,14 @@ namespace NpcSync
 			return std::format(
 				"active={} loaded={} run={} owners={} copies={} shown={} mirrored={} spawnCopies={} kinds={} claims={} granted={} refused={} released={} hands={} letGo={} graphsReset={} statesSent={} statesIn={} "
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
-				"gearSkipped={} gearTakenOff={} spawnsEnded={} spawnsGone={} keysReused={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
+				"gearSkipped={} gearTakenOff={} spawnsEnded={} spawnsEndedLate={} spawnsGone={} keysReused={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
 				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} keptDead={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
 				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
 				counts.hands, counts.letGo, counts.graphsReset, counts.statesSent, counts.statesIn, counts.actionsSent, counts.actionsIn, counts.echoesSkipped, played, refused, walkRefused, eventsLost.load(), counts.gearSent, counts.gearIn,
-				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsGone, counts.keysReused, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
+				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsEndedLate, counts.spawnsGone, counts.keysReused, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, counts.fallbackTalking, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
 				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.ownBlowsSaid, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,
 				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, keptDead.load(), counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
@@ -4090,7 +4183,7 @@ namespace NpcSync
 	{
 		{
 			std::scoped_lock l{ copyLock };
-			if (const auto it = copies.find(a_key); it != copies.end() && it->second.actorId != 0) {
+			if (const auto it = copies.find(a_key); it != copies.end() && it->second.actorId != 0 && !it->second.OldBody()) {
 				if (auto actor = it->second.handle.get(); actor && actor->GetFormID() == it->second.actorId) {
 					return actor;
 				}
@@ -4112,7 +4205,8 @@ namespace NpcSync
 		{
 			std::scoped_lock l{ copyLock };
 			if (const auto it = copyByActor.find(a_actor); it != copyByActor.end()) {
-				return it->second;
+				const auto copy = copies.find(it->second);
+				return copy != copies.end() && copy->second.OldBody() ? std::nullopt : std::optional{ it->second };
 			}
 		}
 		const auto id = a_actor->GetFormID();

@@ -53,8 +53,8 @@
 //   spawn BASE             its game makes an NPC of that base (a summon), which stands beside the bot until despawn or the
 //                          bot leaves; the other games show a copy
 //   despawn                its spawns are gone from its world (ClaimWhy::kGone)
-//   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone and run again
-//                          in one message; silent: with no word of it, as for one it had only let go of
+//   respawn BASE [silent]  its newest spawn is deleted and its game gives the id to a new NPC of BASE: said gone, then run
+//                          again; silent: with no word of it, as for one it had only let go of
 //   drop BASE COUNT        drops that item where it stands, for the others to take
 //   takedrops on|off       takes each item another player drops
 //   helpall on|off         helps up each player that says it is down

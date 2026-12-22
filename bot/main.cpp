@@ -682,10 +682,11 @@ int main(int argc, char* argv[])
 				auto& [id, base] = *spawns.rbegin();
 				base = a_action.ref;
 				if (a_action.on) {
-					Protocol::NpcClaims claims;
-					claims.claims.push_back({ { id, playerId }, Protocol::ClaimWhy::kGone });
-					claims.claims.push_back({ { id, playerId }, Protocol::ClaimWhy::kHave });
-					Net::Send(peer, Protocol::Encode(claims), true);
+					for (const auto why : { Protocol::ClaimWhy::kGone, Protocol::ClaimWhy::kHave }) {  // two messages, as a game says them
+						Protocol::NpcClaims claims;
+						claims.claims.push_back({ { id, playerId }, why });
+						Net::Send(peer, Protocol::Encode(claims), true);
+					}
 				}
 				std::cout << std::format("spawned {:08X} of {:08X} again{}", id, base, a_action.on ? "" : ", its old one's end not said") << std::endl;
 			}

@@ -1633,6 +1633,21 @@ TEST("npc rules: a spawn's key run again after its end was said is another NPC's
 	CHECK(!KeyHolder::Granted(true, false));  // our own NPC shows it (a twin), or nothing does: nothing placed to take away
 }
 
+TEST("npc rules: a spawn of ours let go of has ended once its id is free or another NPC's, not while it is only away")
+{
+	constexpr NpcRules::LeftSpawn body{ 0x23ABE, true };
+	constexpr NpcRules::LeftSpawn living{ 0x23ABE, false };
+	CHECK(!body.Ended(true, true, std::nullopt, false));   // unloaded, its handle still finds it
+	CHECK(!body.Ended(false, true, std::nullopt, false));  // its reference put away: the save's records keep its id
+	CHECK(body.Ended(false, false, std::nullopt, false));  // deleted: the engine may give its id out
+	CHECK(!body.Ended(false, true, 0x23ABE, true));        // the body loaded again
+	CHECK(body.Ended(false, true, 0x23ABE, false));        // the next one of its kind lives
+	CHECK(body.Ended(false, true, 0x133C6, true));         // another kind
+	CHECK(body.Ended(false, true, 0u, true));              // one of a base no other game knows
+	CHECK(!living.Ended(false, true, 0x23ABE, false));     // loaded again; one just like it can't be told from it
+	CHECK(!living.Ended(false, true, 0x23ABE, true));      // it died away from our player
+}
+
 TEST("npc rules: another base said by a spawn's own spawner is another NPC, once; another runner's reading of its copy is not")
 {
 	NpcRules::KeyHolder holder;
