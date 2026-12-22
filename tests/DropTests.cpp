@@ -915,6 +915,86 @@ TEST("drop offer: ours waiting is swapped while it lies where it came to rest, k
 	CHECK(HearPlaced(0, false, false, false) == Offer::kRefused);
 }
 
+TEST("drop offer: 5 dropped and picked up before their offer, 3 dropped that get the same ID: the offer of the 5 takes none of the 3")
+{
+	constexpr std::uint32_t REF = 0xFF000DF5;
+	const auto              five = Item(1, 0x0000000F, 5);
+	const auto              three = Item(0, 0x0000000F, 3);  // as the reference is read when the offer comes
+	const auto              offer = [](const Reports& a_reports, std::uint64_t a_nonce, const std::optional<DroppedItem>& a_there) {
+		const auto mine = a_reports.Find(a_nonce);
+		return HearPlaced(7, mine != nullptr, mine != nullptr, mine && Reports::StillThere(*mine, a_there));
+	};
+	// all of it between two ticks: only what lies there tells
+	Reports reports;
+	CHECK(reports.Sent(REF, five, T0));
+	CHECK(offer(reports, 1, five) == Offer::kSwap);  // still the 5, wherever they rolled
+	CHECK(offer(reports, 1, three) == Offer::kKept);
+	CHECK(offer(reports, 1, std::nullopt) == Offer::kKept);
+	// the 3 named first, and another 5 (which nothing else tells from the first)
+	reports.Named(REF + 1);
+	CHECK(offer(reports, 1, five) == Offer::kSwap);
+	reports.Named(REF);
+	CHECK(offer(reports, 1, three) == Offer::kKept);
+	CHECK(offer(reports, 1, five) == Offer::kKept);
+	// the new drop's own report under the same ID is swapped by its own offer
+	auto again = five;
+	again.nonce = 2;
+	CHECK(reports.Sent(REF, again, T0 + 2s));
+	CHECK(offer(reports, 1, five) == Offer::kKept);
+	CHECK(offer(reports, 2, five) == Offer::kSwap);
+	// a tick saw the ID free: whatever has it later is not ours
+	reports.ForgetGone([](std::uint32_t) { return true; });
+	CHECK(offer(reports, 2, five) == Offer::kSwap);
+	reports.ForgetGone([](std::uint32_t) { return false; });
+	CHECK(offer(reports, 2, five) == Offer::kKept);
+}
+
+TEST("drop reports: the same thing is every part of the item but its place and its drop; at most MAX wait, and none past FORGET")
+{
+	const auto fancy = Fancy(1);
+	auto       moved = fancy;
+	moved.nonce = 9;
+	moved.dropId = 4;
+	moved.ownerId = 2;
+	moved.cell = 0x1234;
+	moved.worldspace = 0;
+	moved.x += 50.0f;
+	moved.angle = 0.0f;
+	CHECK(SameItem(fancy, moved));
+	const auto other = [&](auto a_change) {
+		auto item = fancy;
+		a_change(item);
+		return !SameItem(fancy, item);
+	};
+	CHECK(other([](DroppedItem& a_i) { ++a_i.base; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.count; }));
+	CHECK(other([](DroppedItem& a_i) { a_i.health = 1.1f; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.enchantment; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.enchantmentMax; }));
+	CHECK(other([](DroppedItem& a_i) { a_i.charge = 1.0f; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.poison; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.poisonCount; }));
+	CHECK(other([](DroppedItem& a_i) { ++a_i.soul; }));
+	CHECK(other([](DroppedItem& a_i) { a_i.name += "x"; }));
+
+	Reports reports;
+	for (std::uint32_t i = 0; i < Reports::MAX; ++i) {
+		CHECK(reports.Sent(0xFF000100 + i, Item(100 + i), T0 + std::chrono::seconds(i < 2 ? 0 : 1)));
+	}
+	CHECK(!reports.Sent(0xFF000999, Item(999), T0));
+	CHECK(!reports.Contains(999));
+	reports.Named(0xFF000102);
+	std::unordered_set<std::uint32_t> known;
+	reports.AddTo(known);
+	CHECK(known.size() == Reports::MAX - 1);
+	CHECK(!known.contains(0xFF000102));
+	CHECK(reports.Expire(T0 + Reports::FORGET) == 2);
+	CHECK(reports.Size() == Reports::MAX - 2);
+	reports.Answered(102);
+	CHECK(reports.Find(102) == nullptr);
+	CHECK(reports.Find(103) != nullptr);
+}
+
 namespace
 {
 	constexpr std::uint32_t GOLD = 0x0000000F;
