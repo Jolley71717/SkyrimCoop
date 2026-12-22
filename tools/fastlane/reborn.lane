@@ -1,8 +1,8 @@
 # A spawn of our own (docs/DESIGN.md, "NPC health and deaths") killed and deleted, and the next one the engine makes under
-# its form id: it lives. The engine gives a deleted reference's id to the next one it makes, so a friend's new horse or summon
-# died the moment it was born: the session had the old one's death under that id.
-# Four horses are made at a time, so the one that gets the id is among them: `npcs <id>` finds it, and a run where none got
-# it fails. Three minutes.
+# its form id: it lives. The engine gives a deleted reference's id out again a few seconds after it has let go of it, so a
+# friend's new horse or summon died the moment it was born: the session had the old one's death under that id.
+# Horses are made four at a time, so the one that gets the id is among them: `npcs <id>` finds it, and a run where none got
+# it fails. One minute. A summon ends the same way, but the console's cast makes none, so horses stand for it.
 #   tools\fastlane\fastlane.ps1 reborn
 # Stand outdoors on flat open ground with nobody near (cow Tamriel -4 -6).
 title a new spawn of ours under a dead one's form id lives
@@ -20,66 +20,28 @@ wait until game 'NPCs: $HORSE .*died here' 10 -- its death is said to the sessio
 expect engine $HORSE dead == 1 5
 dev 'npcs $HORSE'
 expect reply 'local=$HORSE .* dead=1 .*sessionDead=1' -- the session has it dead
+wait 3 -- its fall is over: deleted in the middle of it, the engine keeps the id
 dev console $HORSE.disable
 dev console $HORSE.markfordelete -- and the engine deletes it
 wait until game 'our made NPC $HORSE is gone from our world: its end is said' 20
+wait 4 -- the engine lets go of it
 
 step horse-again
 need game
-wait 3
 dev console player.placeatme $BASE 4 -- the next ones: one gets its id
+wait 3
+dev console player.placeatme $BASE 4
+wait 3
+dev console player.placeatme $BASE 4
 wait 6
-set AGAIN 'npcs $HORSE' 'local=($HORSE) .*role=run ' -- the new one under that id, ours to run
+set AGAIN 'npcs $HORSE' 'local=($HORSE) ' -- the new one under that id
 expect engine $AGAIN 3d == 1 10 -- drawn
 expect engine $AGAIN dead == 0 -- not killed as it was born (engine state)
 dev 'npcs $AGAIN'
-expect reply ' dead=0 .*sessionDead=0' -- nor dead for the session
-expect game none 'NPCs: $HORSE is dead in the session' -- nothing killed it as it was born
-dev console $HORSE.kill -- it dies in its turn
+expect reply 'role=run .* dead=0 .*sessionDead=0' -- nor dead for the session, and ours to run
+expect game none 'NPCs: $HORSE is dead in the session'
+dev console $AGAIN.kill -- it dies in its turn
 wait until game 'NPCs: $HORSE .*died here' 10 -- and that death is its own
 wait 4
-dev 'npcs $HORSE'
-expect reply 'local=$HORSE .* dead=1 .*sessionDead=1' -- a body stays a body
-
-step horse-at-once
-need game
-dev console $AGAIN.disable
-dev console $AGAIN.markfordelete
-dev console player.placeatme $BASE 4 -- the next ones in the same moment: one may have the id before the old one's end is seen
-wait 6
-dev console player.placeatme $BASE 4 -- and four more, should the engine have kept the id for a while
-wait 6
-set THIRD 'npcs $HORSE' 'local=($HORSE) .*role=run ' -- the one under that id now, ours to run
-expect engine $THIRD 3d == 1 10 -- drawn
-expect engine $THIRD dead == 0 -- not killed as it was born (engine state)
-dev 'npcs $THIRD'
-expect reply ' dead=0 .*sessionDead=0' -- nor dead for the session
-
-step summon
-need game
-dev console player.addspell 000204C3 -- Conjure Flame Atronach (set-up)
-dev console player.setav magicka 2000
-dev console player.restoreav magicka 2000
-dev console player.cast 000204C3 player instant
-wait 5
-set SUMMON 'npcs list' '([0-9A-F]{8}) spawner=[0-9]+ local=[0-9A-F]{8} owner=[0-9]+ role=run kind=summon' -- shared as our own
-expect engine $SUMMON 3d == 1 10 -- drawn
-expect engine $SUMMON dead == 0 -- not dead before (engine state)
-dev console $SUMMON.kill
-wait until game 'NPCs: $SUMMON .*died here' 10
-wait until game 'our spawn $SUMMON was deleted by our engine' 40 -- its body goes by itself
-
-step summon-again
-need game
-wait 3
-dev console player.restoreav magicka 2000
-dev console player.cast 000204C3 player instant
-wait 1
-dev console player.placeatme $BASE 4 -- should the next summon get another id, one of these gets it
-wait 6
-set NEXT 'npcs $SUMMON' 'local=($SUMMON) .*role=run ' -- the new one under that id, ours to run
-expect engine $NEXT 3d == 1 10 -- drawn
-expect engine $NEXT dead == 0 -- not killed as it was born (engine state)
-dev 'npcs $NEXT'
-expect reply ' dead=0 .*sessionDead=0' -- nor dead for the session
-expect game none 'NPCs: $SUMMON is dead in the session'
+dev 'npcs $AGAIN'
+expect reply ' dead=1 .*sessionDead=1' -- a body stays a body
