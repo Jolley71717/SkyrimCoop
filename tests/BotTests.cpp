@@ -111,6 +111,63 @@ TEST("bot script: lines read in time order, + after the line before, each with i
 	CHECK(p.actions[10].verb == V::kRejoin);
 }
 
+TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doors, shots)")
+{
+	const auto p = BotScript::Parse(
+		"0 place 0 3C 1 2 3\n"
+		"1 place 133C6 0 4 5 6\n"
+		"2 spawn 23ABE\n"
+		"3 despawn\n"
+		"4 drop F 25\n"
+		"5 takedrops on\n"
+		"6 helpall off\n"
+		"7 down waiting\n"
+		"8 down up\n"
+		"9 door 1A6F4 open\n"
+		"10 askweather 3C 10A7A8\n"
+		"11 endweather\n"
+		"12 shoot 3BE11 13985 1397D 3\n"
+		"13 swing\n"
+		"14 mount 9B7A9\n"
+		"15 mount FF000812 1\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 16);
+	CHECK(p.actions[14].ref == 0x9B7A9);
+	CHECK(p.actions[14].item == 0);
+	CHECK(p.actions[15].ref == 0xFF000812);
+	CHECK(p.actions[15].item == 1);
+	CHECK(!BotScript::Parse("0 mount FF000812 0\n").error.empty());
+	using V = BotScript::Verb;
+	CHECK(p.actions[0].verb == V::kPlace);
+	CHECK(p.actions[0].ref == 0);
+	CHECK(p.actions[0].item == 0x3C);
+	CHECK((p.actions[0].points == std::vector<BotScript::Point>{ { 1, 2, 3 } }));
+	CHECK(p.actions[1].ref == 0x133C6);
+	CHECK(p.actions[1].item == 0);
+	CHECK(p.actions[2].verb == V::kSpawn);
+	CHECK(p.actions[2].ref == 0x23ABE);
+	CHECK(p.actions[3].verb == V::kDespawn);
+	CHECK(p.actions[4].verb == V::kDrop);
+	CHECK(p.actions[4].ref == 0xF);
+	CHECK(p.actions[4].count == 25);
+	CHECK(p.actions[5].on);
+	CHECK(p.actions[6].verb == V::kHelpAll);
+	CHECK(!p.actions[6].on);
+	CHECK(p.actions[7].verb == V::kDown);
+	CHECK(p.actions[8].flags == 0);
+	CHECK(p.actions[9].on);
+	CHECK(p.actions[10].item == 0x10A7A8);
+	CHECK(p.actions[11].verb == V::kEndWeather);
+	CHECK(p.actions[12].verb == V::kShoot);
+	CHECK(p.actions[12].ammo == 0x1397D);
+	CHECK(p.actions[12].count == 3);
+	CHECK(p.actions[13].verb == V::kSwing);
+	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
+	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000)");
+	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close");
+	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N] (1 to 16)");
+}
+
 TEST("bot script: a heal on a player, the session's clock and weather magic")
 {
 	const auto p = BotScript::Parse("0 healplayer 0 12FD2 75\n1 healplayer 2 4D3F2 10 1\n2 clock 3C 81A\n3 clock 3C C8220 6.5\n4 askweather 3C 81A\n5 askweather 3C 81A once\n6 endweather\n");
@@ -182,6 +239,21 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[3].verb == V::kFailQuest);
 	CHECK(flags[2].said == "Hello there, friend.");
 	CHECK(flags[3].ms == 4000);
+
+	const auto stage = BotScript::Parse("5 queststage 36193 70\n");
+	REQUIRE(stage.error.empty());
+	REQUIRE(stage.actions.size() == 1);
+	CHECK(stage.actions[0].verb == V::kQuestStage);
+	CHECK(stage.actions[0].ref == 0x36193);
+	CHECK(stage.actions[0].count == 70);
+	CHECK(!BotScript::Parse("5 queststage 36193\n").error.empty());
+	CHECK(!BotScript::Parse("5 queststage 36193 65536\n").error.empty());
+	flags.clear();
+	CHECK(BotScript::FromFlag("--quest-stage", "36193:70:4", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--quest-stage", "36193:70", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 1);
+	CHECK(flags[0].count == 70);
+	CHECK(flags[0].ms == 4000);
 }
 
 TEST("bot script: a clock read before the welcome makes no later action due")

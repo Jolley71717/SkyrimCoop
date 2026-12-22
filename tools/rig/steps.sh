@@ -379,6 +379,14 @@ shield_off() {
 	if [ "${SHIELD_GIVEN[$1]:-0}" -le 0 ]; then say "shield: the $1's player has no shield of ours to take back (none given, or taken back already)"; return 0; fi
 	SHIELD_GIVEN[$1]=$(( SHIELD_GIVEN[$1] - 1 ))
 	dc "$1" "console player.restoreav health $((${2:-$PLAYER_SHIELD} * 2))" >/dev/null
+	# a load since shield_on (shots_save's VM loads its save alone) can leave a player without the shield: its maximum is
+	# then the base, and taking the shield back from it left the player at base - shield, downed by the rig itself
+	# (0.3.0 rc run, 01:37:45: "5000.0 by 00000000 (nobody blow), health -4900.0 after"). Its `actions` hp=<now>/<max>.
+	local m; m=$(dc "$1" actions | grep -o 'hp=[0-9.]*/[0-9.]*' | head -1 | cut -d/ -f2 | cut -d. -f1)
+	if is_num "$m" && [ "$m" -le "${2:-$PLAYER_SHIELD}" ]; then
+		say "shield: the $1's player's most health is $m, without our ${2:-$PLAYER_SHIELD} (a load since it was given): not taken back"; return 0
+	fi
+	is_num "$m" || warn "shield: the $1's player's most health, read before its shield is taken back" "its \`actions\` gave no hp=<now>/<max>: taken back unchecked (a load since it was given would leave it downed)"
 	dc "$1" "console player.modav health -${2:-$PLAYER_SHIELD}" >/dev/null
 }
 # foes_off <who>: no NPC that game runs is left fighting its player. Each one in combat (`npcs list`: role=run combat=1)
@@ -529,6 +537,15 @@ move_stats() {
 		}' "$1"
 }
 # shown_has <letter> <standins reply>: the stand-in shows that gait (shown= m moving, s sneaking, r sprinting, j in the air, w swimming)
+# sprint_word <standins reply>: what a stand-in shows, its flags read first: sprint, or none; nothing when they were not
+# read (no reply, no stand-in in it), so a silent game is never "no sprint"
+sprint_word() {
+	local s; s=$(field shown "$1")
+	[[ $s =~ ^[-m][-s][-r][-jw]+$ ]] || return 0
+	if [[ $s == ??r* ]]; then echo sprint; else echo none; fi
+}
+# rest_no_sprint <label> <watcher>: its stand-in, its friend standing still, shows no sprint
+rest_no_sprint() { expect_eq "$1: at rest, the stand-in shows no sprint" "$(sprint_word "$(dc "$2" standins)")" none; }
 shown_has() { [[ $(field shown "$2") == *"$1"* ]]; }
 
 # --- the steps -------------------------------------------------------------------------------------------------
@@ -848,7 +865,7 @@ move_leg() {
 	facing "$label: at rest, the stand-in faces the way its friend faces" "$watcher"
 	r=$(field graphSpeed "$(dc "$watcher" standins)")
 	expect_le "$label: at rest, the stand-in's legs stop (graph Speed)" "$r" 5
-	expect_eq "$label: at rest, the stand-in shows no sprint" "$(field shown "$(dc "$watcher" standins)" | tr -cd 'r')" ""
+	rest_no_sprint "$label" "$watcher"
 }
 
 # legs_seen <check> <stats line>: a stand-in's legs, judged on the samples in which the watcher saw it (move_stats and
@@ -1055,6 +1072,13 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# a stand-in taken away (a save, out of range): its id 0, no place, its count of placements unchanged
 	TAKEN='players=1 standins=0 leaving=1 (disabled=1 deleted=0) driven speed=10 direction=10 channels=2 from=hook | player 2 standin=00000000 placed=1 dressed=0 at=none target=(17230,-47200,-128) speed=0 dir=0.000 flags=0x00 graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=10 refused=0 taken=1 states=5 newest=(17230,-47200,-128) in 0000003C dist=6 named=none aimed=0'
 	NEVER='players=1 standins=0 leaving=0 (disabled=0 deleted=0) driven speed=0 direction=0 channels=2 from=hook | player 2 standin=00000000 placed=0 dressed=0 at=none target=none graphSpeed=none graphDir=none graphSampled=none shown=---- drawn=0 refused=0 taken=0 states=0 newest=none dist=? named=none aimed=0'
+	# At rest, on a healthy round's own reply (its sprint leg's line up to dressed=, and the flags of another reply of that
+	# round, the log keeps no whole one): two rounds passed on it, then the check failed on it for wanting nothing
+	REST='players=1 standins=1 leaving=2 (disabled=0 deleted=2 held=0) lost=0 (back=0) driven speed=7375 direction=7375 pitch=7375 flight=0 channels=1 from=hook | player 2 standin=FF0008BE placed=1 dressed=1 at=(18570,-47270,-141) graphSpeed=0 graphDir=0.000 graphSampled=0 shown=----- stride=none drawn=9290 refused=0 taken=4 states=5'
+	rs() { ( dc() { echo "$REPLY_NOW"; }; REPLY_NOW=$1; rest_no_sprint "leg" vm | cut -d' ' -f1 ); }
+	t "at rest: a healthy round's reading passes" "$(rs "$REST")" PASS
+	t "at rest: a stand-in still sprinting fails" "$(rs "${REST/shown=-----/shown=m-r--}")" FAIL
+	t "at rest: no reply fails, never none" "$(rs "")$(rs "error: no game")$(rs "players=0 standins=0")" FAILFAILFAIL
 	# wait_until: the count of tries bounds it (sleep does nothing here), and the clock too: a check that burns 40 s (a
 	# dead game's dev channel timing out) ends a 5-try wait after the first try that passes 2 * 5 + 30 s
 	WU=$d/wu; echo 0 > "$WU"
@@ -1278,9 +1302,12 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	DN=$d/dn; mkdir -p "$DN"
 	t "shield: given" "$(dc() { echo "$2"; }; shield_on vm)" "console player.modav health 5000"
 	t "shield: none given, none taken back" "$(dc() { echo "$2"; }; say() { :; }; shield_off host; echo done)" "done"
-	t "shield: one given, one taken back" "$(dc() { echo "$2"; }; say() { :; }; shield_on vm >/dev/null; shield_off vm; shield_off vm; echo "${SHIELD_GIVEN[vm]}")" "0"
-	t "shield: taken back, wounds healed first" "$(dc() { echo "$2"; }; SHIELD_GIVEN[host]=1; shield_off host 300 | tr '\n' ';')" "" # replies thrown away
-	t "shield: the order" "$(dc() { echo "$2" >> "$DN/order"; }; SHIELD_GIVEN[host]=1; shield_off host 300; tr '\n' ';' < "$DN/order")" "console player.restoreav health 600;console player.modav health -300;"
+	t "shield: one given, one taken back" "$(dc() { [ "$2" = actions ] && echo "hp=5100.0/5100.0" || echo "$2"; }; say() { :; }; shield_on vm >/dev/null; shield_off vm; shield_off vm; echo "${SHIELD_GIVEN[vm]}")" "0"
+	t "shield: taken back, wounds healed first" "$(dc() { [ "$2" = actions ] && echo "hp=5100.0/5100.0" || echo "$2"; }; SHIELD_GIVEN[host]=1; shield_off host 300 | tr '\n' ';')" "" # replies thrown away
+	t "shield: the order" "$(dc() { echo "$2" >> "$DN/order"; [ "$2" = actions ] && echo "hp=600.0/600.0"; }; SHIELD_GIVEN[host]=1; shield_off host 300; tr '\n' ';' < "$DN/order")" "console player.restoreav health 600;actions;console player.modav health -300;"
+	t "shield: not taken back from a player without it (a load since)" "$(dc() { case $2 in actions) echo "actions hooked=1 hp=100.0/100.0 | player 2";; *) echo "$2" >> "$DN/order2";; esac; }; say() { :; }; SHIELD_GIVEN[vm]=1; shield_off vm; tr '\n' ';' < "$DN/order2")" "console player.restoreav health 10000;"
+	t "shield: taken back from a player with it" "$(dc() { case $2 in actions) echo "actions hooked=1 hp=5100.0/5100.0 | player 2";; *) echo "$2" >> "$DN/order3";; esac; }; SHIELD_GIVEN[vm]=1; shield_off vm; tr '\n' ';' < "$DN/order3")" "console player.restoreav health 10000;console player.modav health -5000;"
+	t "shield: a WARN when its actions give no hp, taken back unchecked" "$(dc() { echo "$2"; }; SHIELD_GIVEN[vm]=1; shield_off vm | grep -c "^WARN shield: the vm.s player.s most health")" "1"
 	DOWNED_UP='phase=up said=up secondsLeft=0 oursOn=1 essential=1 noRecovery=0 lifeState=0 downs=0'
 	t "down_now: up is not" "$(down_now "$DOWNED_UP" || echo no)" no
 	t "down_now: down" "$(down_now "${DOWNED_UP/phase=up/phase=down}" && echo yes)" yes

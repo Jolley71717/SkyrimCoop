@@ -119,7 +119,8 @@ The rig is the sister project's: a host PC and a virtual machine, each with its 
 ### Product constraints
 
 - Skyrim Special Edition (1.5.97) and Anniversary Edition (1.6.317 and later) on Steam, in one DLL, through SKSE64,
-  CommonLibSSE-NG and the Address Library.
+  CommonLibSSE-NG and the Address Library. Made and tested on 1.7.104; older versions are experimental: they load, but
+  the whole mod has not been tested there.
   Not the 2011 game ("Legendary Edition"), not Skyrim VR, not the GOG or Microsoft Store versions, for now.
 - Played over Steam (lobbies, invites, the relay), with join by address second. Not through a VPN service. No
   features for one mod manager only. The project is GPL.

@@ -1,0 +1,95 @@
+# Our player talks with three NPCs, and a friend hears each line they say: the right words, in order, once each. The words
+# are the current response's of the Dialogue Menu's own dialogue (UpdateSoundCallBack +68E150, AE; Conversations.cpp's
+# MenuLineOf), never the speaker's kept subtitle, which in such a talk is blank or an older line. The lines are told by
+# their texts' hashes (FNV-1a), taken from the game's data, so the game must be in English. About 2 min.
+#   tools\fastlane\fastlane.ps1 talklines
+# In Riverwood's inn by day, the two at the inn alive and not in a quest's scene, the courier not met yet in this game. The
+# game's sound on: without it a hello said by the courier may never end.
+title a friend hears each line of our talks: the right words, in order, once each
+
+step inn
+need game
+bot ears --radius 100 --seconds 240 -- a friend who listens
+wait until bot:ears 'welcomed as player ([0-9]+)' 15 -- the friend is in
+dev 'console player.moveto 00013485' -- set-up: beside the innkeeper
+wait 12
+set INN 'describe 00013485' 'id=([0-9A-F]{8})'
+dev use 00013485 -- our player talks with the innkeeper, as the activate key does
+wait until bot:ears 'heard 00013485 say 1: (A94B089C|1A6F9DB6|95C4F26C|DDFCE0C6|155A0BE1|AB489822|1A29E958|FFDEF80E|E841E116)$' 15 -- its greeting is heard, one of those it has
+wait 6
+expect log bot:ears 'heard 00013485 say 1:' -- the greeting
+expect bot:ears none 'heard $INN say [2]:' -- not said twice
+
+step rejoin
+need game
+dev talk
+expect reply 'menu=1 partner=00013485' -- the talk is still open
+dev session leave -- we leave the session in the middle of the talk
+wait 1
+dev session join 127.0.0.1:$PORT -- and come back
+wait 5
+dev talk
+expect reply 'menu=1 partner=00013485' -- the talk outlived it
+dev 'pad button a' -- the first topic is picked
+wait until bot:ears 'heard player [0-9]+ pick ([0-9A-F]{8})' 10 -- our player's own line is heard
+wait until bot:ears 'heard 00013485 say 2: [0-9A-F]{8} [0-9A-F]{8}$' 10 -- the answer is heard, the greeting not again
+wait 8
+expect bot:ears count 'heard player [0-9]+ pick ' == 1 -- the one topic we picked, once
+
+step leave
+need game
+dev 'pad button b'
+wait 6
+dev talk
+expect reply 'menu=0 ' -- the talk is left
+
+step cook
+need game
+dev 'console player.moveto 00013486' -- set-up: beside the cook
+wait 8
+set COOK 'describe 00013486' 'id=([0-9A-F]{8})'
+dev use 00013486
+wait until bot:ears 'heard 00013486 say 1: (119D4CA0|9048E2F5|56BA9596|84F980F0|75C2FF60|0DF5362A|5EA216EA)$' 15 -- his greeting is heard, one of those he has
+wait 6
+expect log bot:ears 'heard 00013486 say 1:' -- the greeting
+expect bot:ears none 'heard $COOK say [2]:' -- not said twice
+
+step keyboard
+need game
+dev pad unplug -- the pad picked above; now a keyboard (the game ignores one while it sees a pad)
+wait 1
+dev 'keys press enter 100' -- the first topic is picked
+wait until bot:ears 'heard player [0-9]+ pick ([0-9A-F]{8})' 10 -- our player's own line is heard
+wait 20 -- the whole answer: a press while it is said only skips a line
+expect bot:ears count 'heard player [0-9]+ pick ' == 1 -- once
+
+step mouse
+need game
+dev 'keys press lmb 100' -- the topic under the mouse's selection is picked
+wait until bot:ears 'heard player [0-9]+ pick ([0-9A-F]{8})' 10 -- our player's own line is heard
+wait 8
+expect bot:ears count 'heard player [0-9]+ pick ' == 1 -- once
+
+step leave-cook
+need game
+dev 'pad button b'
+wait 6
+dev talk
+expect reply 'menu=0 ' -- the talk is left
+
+step courier
+need game
+dev 'console 00039FB9.additem F 1' -- set-up: something for the courier to bring
+dev 'console set WICourierItemCount to 1'
+dev 'console coc Riverwood' -- it comes to our player there and says three lines in a row
+wait until bot:ears 'heard 00039FB7 say 1: 73CC39ED$' 90 -- the first line
+wait until bot:ears 'heard 00039FB7 say 2: 73CC39ED FAA26DCF$' 12 -- the second, a frame or two after the first ends
+wait until bot:ears 'heard 00039FB7 say 3: 73CC39ED FAA26DCF E9E0387B$' 12 -- the third
+wait 6
+set COURIER 'describe 00039FB7' 'id=([0-9A-F]{8})'
+expect log bot:ears 'heard 00039FB7 say 3:' -- all three
+expect bot:ears none 'heard $COURIER say [4]:' -- each said once
+expect bot:ears none 'heard player [0-9]+ pick ' -- and none of its topics as picked by our player, who picked none
+dev talk
+expect reply 'menu=0 ' -- the talk ended by itself
+expect reply 'allSent=1\b' -- lines of talks were sent, and none left unsent (missedLines=)

@@ -91,8 +91,15 @@ drops_copied() { local c; c=$(field copy "$1"); [ -n "$c" ] && [ "$c" != none ] 
 drops_n() { field count "$(dc "$1" "drops count $2")"; }
 drops_us() { field us "$(dc "$1" drops)"; }
 drops_has() { [ "$(drops_n "$1" "$2")" = "$3" ]; }
-drops_listed() { [ -n "$(drops_line "$(dc "$1" 'drops list')" "$2")" ]; }
-drops_unlisted() { ! drops_listed "$@"; }
+# drops_word <drops list reply> <id>: listed or gone, the reply read first; nothing when it is no list, or a list that does
+# not name every drop (the plugin names 40) and not this one: a silent game never says gone
+drops_word() {
+	[[ $1 =~ ^lying=([0-9]+)( |$) ]] || return 0
+	if [ -n "$(drops_line "$1" "$2")" ]; then echo listed
+	elif [ "$(drops_lines "$1" | grep -c .)" -ge "${BASH_REMATCH[1]}" ]; then echo gone; fi
+}
+drops_listed() { [ "$(drops_word "$(dc "$1" 'drops list')" "$2")" = listed ]; }
+drops_unlisted() { [ "$(drops_word "$(dc "$1" 'drops list')" "$2")" = gone ]; }
 drops_returned_ge() { [ "$(field returned "$(dc "$1" drops)")" -ge "$2" ] 2>/dev/null; }
 drops_copy_in() { drops_copied "$(drops_line "$(dc "$1" 'drops list')" "$2")"; }
 drops_swapped_ge() { [ "$(field swapped "$(dc "$1" drops)")" -ge "$2" ] 2>/dev/null; }
@@ -362,7 +369,7 @@ drops_leave() {
 	# The VM's record, sent with its welcome, says the item is back in its world: the session must not lay it down again
 	if drops_stays_off host "$id" "$DROPS_WAIT"; then pass "host: the VM's drop $id does not lie there again once the VM is back (${DROPS_WAIT} s)" ""
 	else fail "host: the VM's drop $id does not lie there again once the VM is back (${DROPS_WAIT} s)" "$(drops_line "$(dc host 'drops list')" "$id" | cut -c1-200)"; fi
-	expect_eq "vm: lists its returned drop $id no more" "$(drops_line "$(dc vm 'drops list')" "$id")" ""
+	expect_eq "vm: lists its returned drop $id no more" "$(drops_word "$(dc vm 'drops list')" "$id")" gone
 	[ -n "$copy" ] || return
 	r=$(dc vm "use $copy"); [ "$r" = used ] || { rig_fault input "vm: picks up its returned item ($copy)" "'use' replied '$r'"; return; }
 	if is_num "$g0" && wait_until 10 drops_has vm "$item" "$g0"; then pass "vm: has its $item back as before the drop, once" "$g0"
@@ -409,7 +416,7 @@ drops_load() {
 	if wait_until "$DROPS_WAIT" drops_unlisted host "$id"; then pass "host: the VM's drop $id goes once the VM loads a save from before it" ""
 	else fail "host: the VM's drop $id goes once the VM loads a save from before it" "$(drops_line "$(dc host 'drops list')" "$id" | cut -c1-200)"; fi
 	wait_until "$DROPS_WAIT" drops_unlisted vm "$id"
-	expect_eq "vm: lists its own drop no more after the load" "$(drops_line "$(dc vm 'drops list')" "$id")" ""
+	expect_eq "vm: lists its own drop no more after the load" "$(drops_word "$(dc vm 'drops list')" "$id")" gone
 }
 
 # drops_take_save <item>: the host drops, and the VM takes it and saves at once (the take still being finished as the
@@ -611,7 +618,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				done < "$FK/list"; echo ;;
 			"drops take "*) take "$w" "${a[2]}" && echo asked || echo "error: no copy of that drop here" ;;
 			drops)
-				echo "installed=1 us=$(us "$w") claims=0 returned=0 swapped=$(get "$w" swapped) reports=$(get "$w" reports) offmain=0" \
+				echo "installed=1 us=$(us "$w") claims=0 returned=$(get "$w" returned) swapped=$(get "$w" swapped) reports=$(get "$w" reports) offmain=0" \
 					"judged=$([ "$(get "$w" noref)" -gt 0 ] && echo "noref:$(get "$w" noref)" || echo -) hooked=1 named=$([ "$(get "$w" reports)" -gt 0 ] && echo "call:$(get "$w" reports)" || echo -) calls=0 callsForgotten=0 world=$(( $(get "$w" world) + 1 )) staleGrants=$(get "$w" stale)" ;;
 			"pathto "*) [ "${a[1]}" = stop ] && echo stopped || echo "pathing to ${a[1]}" ;;
 			pathto) echo "not walking; last: arrived to its copy" ;;
@@ -642,9 +649,17 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"lookat stop") echo stopped ;;
 			ping) echo pong ;;
 			where) echo "cell=0001A26F pos=(0,0,0) modal=0" ;;
+			"session leave")  # its drops go back to its world, each its own item again
+				while IFS= read -r line; do
+					[ "$(field who "$line")" = "$w" ] || continue
+					echo in > "$FK/ref.$(field copy "$line")"; put "$w" back "$(field base "$line") $(field count "$line")"; put "$w" returned $(( $(get "$w" returned) + 1 ))
+				done < "$FK/list"
+				[ "${KEEP:-0}" = 1 ] || { grep -v "who=$w$" "$FK/list" > "$FK/list.new"; mv -f "$FK/list.new" "$FK/list"; }
+				echo left ;;
+			"use "*) line=$(get "$w" back); put "$w" "${line% *}" $(( $(get "$w" "${line% *}") + ${line#* } )); echo used ;;
 			"session status") echo "welcomed=1 connection=up players=1" ;;
-			"console save "*) cp "$FK/$w.0000000F" "$FK/$w.saved"; echo ran ;;
-			"console load "*) cp "$FK/$w.saved" "$FK/$w.0000000F"; [ "$DUP" = 1 ] && cat "$FK/lasttaken" >> "$FK/list"; put "$w" world $(( $(get "$w" world) + 1 ));
+			"console save "*) cp "$FK/$w.0000000F" "$FK/$w.saved"; cp "$FK/list" "$FK/list.saved"; echo ran ;;
+			"console load "*) cp "$FK/$w.saved" "$FK/$w.0000000F"; [ "${UNDO:-0}" = 1 ] && cp "$FK/list.saved" "$FK/list"; [ "$DUP" = 1 ] && cat "$FK/lasttaken" >> "$FK/list"; put "$w" world $(( $(get "$w" world) + 1 ));
 				[ "$STALE" = 1 ] && { put "$w" 0000000F $(( $(get "$w" 0000000F) + $(field count "$(cat "$FK/lasttaken")") )); put "$w" stale 1; }; echo ran ;;
 			*) echo "error: the fake has no '$c'" ;;
 		esac
@@ -720,6 +735,22 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "take then load: one of it after the load, the world one more, the host unchanged: passes" "$(verdicts "$o")" "PASS=14 "
 	fake 1; DUP=1; STALE=1; o=$(run 25 drops_take_load 0000000F)
 	t "take then load: the old grant picked up while the item lies again fails" "$(grep -c "^FAIL both: one of drop 10 after the VM loads as it takes" <<<"$o")" 1
+
+	# A drop taken back, by a leave and by a load: whole legs. Two rounds passed them on healthy games, then "listed no
+	# more" wanted an empty answer and failed on a healthy one. KEEP / UNDO=0: the drop stays listed.
+	fake 1; o=$(run 30 eval 'vm_join() { echo joined; }; joined_both() { :; }; drops_leave 0000000F')
+	t "leave: the drop goes with its player, lies there no more, and is picked up: no FAIL" "$(verdicts "$o" | grep -oE '(FAIL|RIG|WARN)=.*')|$(grep -c '^PASS vm: lists its returned drop 10 no more: gone' <<<"$o")" "|1"
+	fake 1; o=$(run 31 eval 'KEEP=1; vm_join() { echo joined; }; joined_both() { :; }; drops_leave 0000000F')
+	t "leave: ... still listed fails" "$(grep -c '^FAIL vm: lists its returned drop 10 no more' <<<"$o")" 1
+	fake 1; o=$(run 32 eval 'UNDO=1; drops_load 0000000F')
+	t "load: a drop undone by a load is listed no more: no FAIL" "$(verdicts "$o" | grep -oE '(FAIL|RIG|WARN)=.*')|$(grep -c '^PASS vm: lists its own drop no more after the load: gone' <<<"$o")" "|1"
+	fake 1; o=$(run 33 eval 'UNDO=0; drops_load 0000000F')
+	t "load: ... still listed fails" "$(grep -c '^FAIL vm: lists its own drop no more after the load' <<<"$o")" 1
+	# a drop's line as a healthy round's results hold it
+	RL='id=7 owner=2 base=0000000F count=4 health=-1.00 ench=00000000 charge=-1 poison=00000000 poisonCount=0 soul=0 named=0 copy=FF001047 blocked=1 aimed=0 dist=145'
+	t "word: listed, gone, gone from an empty list" "$(drops_word "lying=1 | $RL" 7) $(drops_word "lying=1 | $RL" 8) $(drops_word "lying=0" 7)" "listed gone gone"
+	t "word: nothing for no reply, an error, a list cut short" "$(drops_word "" 7)$(drops_word "error: no game" 7)$(drops_word "lying=41 | $RL" 8)" ""
+	t "unlisted: not of a game that does not answer" "$(dc() { :; }; drops_unlisted vm 7 && echo yes || echo no)" no
 
 	# the step is wired into the harness: in STEPS before final, a session step, in the default run
 	t "drops is a step, before final" "$(case " $STEPS " in *" drops "*"final "*) echo yes;; esac)" yes

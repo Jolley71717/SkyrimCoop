@@ -11,6 +11,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -390,6 +391,19 @@ TEST("quest rules: the Helgen opening and a character's own life are each player
 	}
 }
 
+TEST("quest rules: a friend's cure for vampirism and the dragon's attack in their Helgen are never made here")
+{
+	const std::array<std::tuple<std::uint32_t, std::uint8_t, std::string_view>, 2> quests{ { { 0x0005C625, std::uint8_t{ 8 }, "VC01" }, { 0x000D0593, std::uint8_t{ 1 }, "MQ101DragonAttack" } } };
+	for (const auto& [form, type, name] : quests) {
+		CHECK(QuestRules::Classify({ .type = type, .editorId = std::string{ name } }) == QuestRules::Class::kOwn);
+		const auto row = QuestRules::AuditOf(form);
+		REQUIRE(row);
+		CHECK(QuestRules::SameName(row->editorId, name));
+		CHECK(row->verdict == QuestRules::AuditVerdict::kNotShared);
+		CHECK(row->why == QuestRules::AuditWhy::kOwnList);
+	}
+}
+
 TEST("quest rules: a stage's row is found by editor ID in any case and stage")
 {
 	using QuestRules::StageRule;
@@ -455,6 +469,27 @@ TEST("quest rules: the scan's rows cover the class: the screen held, controls, t
 	CHECK(effect("MQ305", 260) == StageEffect::kMove);       // fades and moves: the move is said
 	CHECK(effect("TG05", 60) == StageEffect::kMove);
 	CHECK(QuestRules::EffectName(StageEffect::kScreen) == "fades or holds the screen black");
+	CHECK(effect("DA15", 55) == StageEffect::kMove);         // takes all they carry and moves them: the move is said
+}
+
+TEST("quest rules: another player's stage never takes all our player carries; what gives it back is made as ever")
+{
+	const auto& rows = QuestRules::STAGE_RULES;
+	// the Augur's trial takes it as each player walks in: never from the session's word, near or not
+	const auto trial = QuestRules::StageRowOf(rows, "MGRitual04", 30);
+	REQUIRE(trial);
+	CHECK(trial->verdict == QuestRules::StageVerdict::kOwn);
+	CHECK(trial->effect == QuestRules::StageEffect::kItems);
+	CHECK(!QuestRules::StageRowOf(rows, "MGRitual04", 40));
+	CHECK(!QuestRules::StageRowOf(rows, "MGRitual04", 200));  // theirs back, if they walked in
+	// the cart to the embassy takes the whole party there: only with the friend who boarded near
+	const auto cart = QuestRules::StageRowOf(rows, "MQ201", 98);
+	REQUIRE(cart);
+	CHECK(cart->verdict == QuestRules::StageVerdict::kMoves);
+	CHECK(cart->effect == QuestRules::StageEffect::kItems);
+	CHECK(QuestRules::StageRuleOf(rows, "MQ201", 100) == QuestRules::StageVerdict::kMoves);
+	CHECK(QuestRules::StageRuleOf(rows, "DA15", 55) == QuestRules::StageVerdict::kMoves);
+	CHECK(QuestRules::EffectName(QuestRules::StageEffect::kItems) == "takes all the player carries");
 }
 
 TEST("quest rules: a stage of a quest not started here is judged by the quest's start-up row too (setstage runs it)")
@@ -481,6 +516,153 @@ TEST("quest rules: a stage of a quest not started here is judged by the quest's 
 	REQUIRE(QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, "MG08"));
 	CHECK(QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, "MG08")->stage == 0);
 	CHECK(!QuestRules::StartUpRowOf(QuestRules::STAGE_RULES, "MQ305"));
+}
+
+TEST("quest rules: a row whose effect cannot happen here is not a row here: the scan's condition on it")
+{
+	using QuestRules::StageRule;
+	using QuestRules::StageVerdict;
+	using QuestRules::StageEffect;
+	std::map<std::string, std::uint16_t, std::less<>> at;
+	const auto stageOf = [&](std::string_view a_quest) { const auto it = at.find(a_quest); return it == at.end() ? std::uint16_t{ 0 } : it->second; };
+	const StageRule byStage{ "NEXT", 0, StageVerdict::kMoves, StageEffect::kMove, true, { "BEFORE", 50 } };
+	CHECK(!QuestRules::ClearHere(byStage, stageOf, 0x10));
+	at["BEFORE"] = 49;
+	CHECK(!QuestRules::ClearHere(byStage, stageOf, 0x10));
+	at["BEFORE"] = 50;
+	CHECK(QuestRules::ClearHere(byStage, stageOf, 0));  // the cell says nothing of it
+	at["BEFORE"] = 200;
+	CHECK(QuestRules::ClearHere(byStage, stageOf, 0x10));
+	const StageRule byCell{ "FIRE", 1, StageVerdict::kMoves, StageEffect::kScreen, false, { {}, 0, 0x25A } };
+	CHECK(!QuestRules::ClearHere(byCell, stageOf, 0x25A));
+	CHECK(!QuestRules::ClearHere(byCell, stageOf, 0));  // our player's cell not known (a load): not taken as clear
+	CHECK(QuestRules::ClearHere(byCell, stageOf, 0x25B));
+	const StageRule never{ "NEVER", 1 };
+	CHECK(!QuestRules::ClearHere(never, stageOf, 0x25B));
+}
+
+TEST("quest rules: the College's next quest starts for a friend who was away as MG07 ended")
+{
+	const auto& rows = QuestRules::STAGE_RULES;
+	// MG07 200 starts MG08, whose start-up stage moves the player only while MG07 is below 50: as MG07 ends it never does,
+	// so its end is no row, and the friend's own game runs it (its objectives, MG08's start and all)
+	CHECK(!QuestRules::StageRuleOf(rows, "MG07", 200));
+	// MG08's start-up stage stays one (a session's word ahead of a friend whose MG07 is not there), but for that friend only
+	const auto start = QuestRules::StartUpRowOf(rows, "MG08");
+	REQUIRE(start);
+	const auto mg07 = [](std::uint16_t a_stage) { return [a_stage](std::string_view a_quest) { return QuestRules::SameName(a_quest, "MG07") ? a_stage : std::uint16_t{ 0 }; }; };
+	CHECK(!QuestRules::ClearHere(*start, mg07(0), 0x3C));
+	CHECK(!QuestRules::ClearHere(*start, mg07(40), 0x3C));
+	CHECK(QuestRules::ClearHere(*start, mg07(50), 0x3C));
+	CHECK(QuestRules::ClearHere(*start, mg07(200), 0x3C));
+}
+
+TEST("quest rules: a stage whose own row is clear here is still judged by its quest's start-up row, until that is clear too")
+{
+	const auto& rows = QuestRules::STAGE_RULES;
+	const auto  row = [&](std::uint16_t a_stage, bool a_started, std::uint16_t a_mg07) {
+		return QuestRules::StageRowHere(rows, "MG08", a_stage, a_started, [a_mg07](const QuestRules::StageRule& a_row) {
+			return QuestRules::ClearHere(a_row, [a_mg07](std::string_view) { return a_mg07; }, 0x3C);
+		});
+	};
+	REQUIRE(row(10, false, 0));  // MG08 10 would start MG08 with MG07 not begun: the start-up stage moves the player
+	CHECK(row(10, false, 0)->stage == 0);
+	CHECK(!row(10, false, 200));  // the friend whose MG07 is ended: made at once, wherever the doer is
+	CHECK(!row(0, false, 200));
+	REQUIRE(row(1, true, 60));  // MG08 1 moves the player while MG07 is not ended
+	CHECK(row(1, true, 60)->stage == 1);
+	CHECK(!row(1, true, 200));
+	CHECK(!row(1, false, 200));
+}
+
+TEST("quest rules: the Sanctuary burns for a friend who is not in it, and the next Brotherhood quest starts; in it, the screen is left alone")
+{
+	const auto& rows = QuestRules::STAGE_RULES;
+	const auto  none = [](std::string_view) { return std::uint16_t{ 0 }; };
+	const auto  last = QuestRules::StageRowOf(rows, "DB09", 75);
+	REQUIRE(last);  // its fire is put on the screen of a player in the Sanctuary: held there
+	REQUIRE(last->clear.cell != 0);
+	CHECK(QuestRules::ClearHere(*last, none, 0x3C));
+	CHECK(!QuestRules::ClearHere(*last, none, last->clear.cell));
+	for (const std::uint16_t s : { std::uint16_t{ 1 }, std::uint16_t{ 10 } }) {
+		const auto row = QuestRules::StageRowOf(rows, "DB10", s);
+		REQUIRE(row);
+		CHECK(row->clear.cell == last->clear.cell);
+	}
+	CHECK(!QuestRules::StageRuleOf(rows, "DB10", 55));  // it takes the fire off the screen: never a hold
+	// dropped all the same (our player stayed in the Sanctuary, far from who did it): it owes DB10's start
+	const auto owed = QuestRules::OwedOf(QuestRules::STAGE_OWED, "db09", 75);
+	REQUIRE(owed.size() == 1);
+	CHECK(owed[0].kind == QuestRules::OwedKind::kQuest);
+	CHECK(owed[0].what == "DB10");
+}
+
+TEST("quest rules: a dropped vision still owes Dragonrend's three words, and nothing else of it")
+{
+	REQUIRE(QuestRules::StageRuleOf(QuestRules::STAGE_RULES, "MQ206", 70));  // its screen effect is still held
+	const auto owed = QuestRules::OwedOf(QuestRules::STAGE_OWED, "MQ206", 70);
+	REQUIRE(owed.size() == 3);
+	std::set<std::uint32_t> words;
+	for (const auto& o : owed) {
+		CHECK(o.kind == QuestRules::OwedKind::kWord);
+		words.insert(o.form);
+	}
+	CHECK((words == std::set<std::uint32_t>{ 0x00044251, 0x00044252, 0x00044253 }));  // Joor, Zah, Frul
+	CHECK(QuestRules::OwedOf(QuestRules::STAGE_OWED, "MQ206", 60).empty());
+	CHECK(QuestRules::OwedOf(QuestRules::STAGE_OWED, "MQ20", 70).empty());
+	CHECK(QuestRules::OwedOf(QuestRules::STAGE_OWED, "MQ305", 1).empty());  // a jump ahead for testing, no player's step
+	for (const auto& o : QuestRules::STAGE_OWED) {
+		CHECK(QuestRules::StageRuleOf(QuestRules::STAGE_RULES, o.editorId, o.stage) == QuestRules::StageVerdict::kMoves);  // only what can be dropped owes
+	}
+}
+
+TEST("quest rules: what is owed is paid for a stage never run here, dropped or passed, and for no other verdict")
+{
+	using QuestRules::Verdict;
+	CHECK(QuestRules::LeavesOwed(Verdict::kFarPast));
+	CHECK(QuestRules::LeavesOwed(Verdict::kPassed));  // a save the old rule left without its words
+	for (const auto v : { Verdict::kMake, Verdict::kHas, Verdict::kFar, Verdict::kHold, Verdict::kParked, Verdict::kStopped, Verdict::kOwn, Verdict::kNotHere, Verdict::kMissing,
+			 Verdict::kNotStarted }) {
+		CHECK(!QuestRules::LeavesOwed(v));  // held, it may still be made: paid then, it would be twice
+	}
+}
+
+TEST("quest rules: an owed word is taught, then unlocked, each asked once, and never one the player has")
+{
+	using QuestRules::NextWordStep;
+	using QuestRules::WordStep;
+	CHECK(NextWordStep(false, false, false, false) == WordStep::kTeach);
+	CHECK(NextWordStep(false, false, true, false) == WordStep::kWait);
+	CHECK(NextWordStep(true, false, true, false) == WordStep::kUnlock);
+	CHECK(NextWordStep(true, false, false, false) == WordStep::kUnlock);  // known before, never unlocked
+	CHECK(NextWordStep(true, false, true, true) == WordStep::kWait);
+	CHECK(NextWordStep(true, true, true, true) == WordStep::kDone);
+	CHECK(NextWordStep(true, true, false, false) == WordStep::kDone);
+}
+
+TEST("quest rules: an owed next quest is started once: never one that runs, ran, stopped, waits for the host's run or would move our player")
+{
+	const QuestRules::Here fresh{ .exists = true, .cls = QuestRules::Class::kShared };
+	CHECK(QuestRules::StartsOwed(fresh));
+	auto here = fresh;
+	here.started = true;
+	CHECK(!QuestRules::StartsOwed(here));
+	here = fresh;
+	here.current = 10;  // stopped part way here
+	CHECK(!QuestRules::StartsOwed(here));
+	here = fresh;
+	here.hold = true;
+	CHECK(!QuestRules::StartsOwed(here));
+	here = fresh;
+	here.rule = QuestRules::StageVerdict::kMoves;
+	CHECK(!QuestRules::StartsOwed(here));
+	here = fresh;
+	here.cls = QuestRules::Class::kUntyped;
+	CHECK(!QuestRules::StartsOwed(here));
+	CHECK(!QuestRules::StartsOwed({}));
+	here = fresh;
+	here.sessionEnded = true;  // the host's world finished it since: this friend's next step all the same
+	CHECK(QuestRules::StartsOwed(here));
 }
 
 TEST("quest rules: a stage that moves the player waits for the friend who did it, and is not made from the session's past")

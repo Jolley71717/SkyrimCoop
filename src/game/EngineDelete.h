@@ -48,7 +48,8 @@ namespace EngineDelete
 	// a_mayWait: false for a caller that will not ask again (never kWait).
 	Done Delete(RE::TESObjectREFR* a_ref, Kind a_kind, bool a_saving, bool a_mayWait = true);
 
-	// Each tick: those the engine has freed since are counted.
+	// Each tick: those the engine has freed since are counted. (The engine's list itself has a lock of its own, which Add and
+	// the collector's turn in the frame, +64E8A0, both take.)
 	void Tick();
 	// A load: the world and all in it is let go of.
 	void Forget();

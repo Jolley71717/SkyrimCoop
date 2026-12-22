@@ -1,0 +1,110 @@
+# What a friend's use lends our player and our player puts away by hand (docs/DESIGN.md, "Containers and loot"): none of it
+# stays in a chest, on the ground or in a save, and an item of their own put in with it does. The friend uses a pillar and
+# lends an iron ingot with it. Every check reads the inventories and the world in the game. About two minutes.
+#   tools\fastlane\fastlane.ps1 lent
+# Stand anywhere: the lane jumps to Bleak Falls Temple's pillars (coc, then player.moveto: set-up). God mode is on while it
+# runs. It writes and loads a save of its own, SkyrimCoopLane, and no other. Load a save after it.
+title a lent item our player puts away leaves no copy: not in a chest, not on the ground, not in a save
+
+step setup
+need game
+dev console coc BleakFallsBarrow01 -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+dev console tgm -- set-up: god mode on
+dev console player.moveto 000AA8CB -- set-up: to a pillar
+wait 4
+dev console player.moveto 000AA8CB -- again: right after a load the first may be undone
+wait 4
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+set CHEST 'refs near 20000 container' 'ref=([0-9A-F]{8}) kind=container (?![^|]*locked=1)[^|]*loaded=1' -- the nearest container that is not locked
+dev console $CHEST.removeallitems -- set-up: known contents
+dev console player.removeallitems -- set-up: our player holds no ingot
+wait 1
+
+step chest
+bot lender --use 000AA8CB:5:5ACE4:1 --seconds 25 -- the friend uses the pillar with one iron ingot
+wait until bot:lender 'welcomed as player ([0-9]+)' 15
+need game
+wait until game 'World: player [0-9]+ used 000AA8CB .*holding 1 lent item' 20 -- it is lent to our player
+dev drops count 5ACE4
+expect reply 'count=1$' -- our player holds it (engine inventory)
+dev loot put $CHEST 5ACE4 1 -- our player stores it, as the container menu does
+wait until game 'World: 1 lent 0005ACE4 our player put in $CHEST by hand: 1 taken out' 5
+wait 1
+dev loot inv $CHEST
+expect reply '^ref=$CHEST items=(?!.*0005ACE4)' -- none of it is in the chest (engine inventory)
+expect exit bot:lender 0
+
+step own
+need game
+dev console player.additem 0005ACE4 1 -- set-up: one of our player's own
+bot second --use 000AA8CB:5:5ACE4:1 --seconds 25
+wait until bot:second 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ used 000AA8CB .*holding 1 lent item' 20
+dev drops count 5ACE4
+expect reply 'count=2$' -- theirs and the lent one
+dev loot put $CHEST 5ACE4 2 -- both go in
+wait until game 'World: 1 lent 0005ACE4 our player put in $CHEST by hand: 1 taken out' 5
+wait until bot:second 'loot $CHEST put 0005ACE4 x1' 10 -- the friend hears of theirs
+wait 1
+dev loot inv $CHEST
+expect reply ' 0005ACE4:1:' -- theirs stays in the chest (engine inventory)
+expect bot:second count 'loot $CHEST put 0005ACE4' == 1 -- and it is all the friend heard of
+expect exit bot:second 0
+
+step menu
+need game
+dev console $CHEST.removeallitems
+bot third --use 000AA8CB:5:5ACE4:1 --seconds 30
+wait until bot:third 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ used 000AA8CB .*holding 1 lent item' 20
+dev use $CHEST -- our player opens the chest
+wait 1
+dev loot
+expect reply 'menu=$CHEST' -- its menu is up
+dev loot put $CHEST 5ACE4 1
+wait 2
+dev loot inv $CHEST
+expect reply ' 0005ACE4:1:' -- it lies there while the menu shows it
+dev pad button b 150 -- our player shuts the menu
+wait until game 'World: 1 lent 0005ACE4 our player put in $CHEST by hand: 1 taken out' 10
+wait 1
+dev loot inv $CHEST
+expect reply '^ref=$CHEST items=(?!.*0005ACE4)' -- and is gone once it is shut
+expect exit bot:third 0
+
+step save
+need game
+dev console player.additem 0005ACE4 1 -- set-up: one of our player's own
+set OWN 'drops drop 5ACE4 1' 'ref=([0-9A-F]{8})' -- they drop it
+dev drops ref $OWN
+expect reply 'inworld=1' -- it lies there (what the check after the load looks for)
+bot fourth --use 000AA8CB:5:5ACE4:2 --seconds 60 -- the friend lends two
+wait until bot:fourth 'welcomed as player ([0-9]+)' 15
+wait until game 'World: player [0-9]+ used 000AA8CB .*holding 1 lent item' 20
+dev drops count 5ACE4
+expect reply 'count=2$'
+set LENT 'drops drop 5ACE4 1' 'ref=([0-9A-F]{8})' -- our player drops one
+dev console save SkyrimCoopLane -- and saves at once, the other still in the bag
+wait until game 'Save: saving .SkyrimCoopLane' 10
+expect game has 'Drops: 1 of the 1 x 0005ACE4 our player dropped were lent' -- known as lent: a frame before the save, or in it
+wait 8
+dev console load SkyrimCoopLane -- that save, no other
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60 -- our player is back in it, drawn
+wait 5
+dev drops count 5ACE4
+expect reply 'count=0$' -- no ingot in the bag (engine inventory)
+dev drops ref $LENT
+expect reply 'inworld=0' -- and the lent one does not lie there
+expect exit bot:fourth 0
+
+step out
+need game
+dev console tgm -- god mode off again

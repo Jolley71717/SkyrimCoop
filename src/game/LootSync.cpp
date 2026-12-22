@@ -47,8 +47,8 @@ namespace LootSync
 		std::atomic<bool>       menuPocket{ false };  // it shows a living person's pockets
 		thread_local bool       devMoving = false;    // the developer channel moves an item as our player's hand does (`loot put`)
 
-		// Everything below, between the tick (which runs on the task pool's job threads, not the main thread) and SKSE's
-		// callbacks on the main thread (a load, the co-save, a new game). Taken by every entry point of LootSync, never
+		// Everything below, for the tick and SKSE's callbacks (a load, the co-save, a new game), all on the main thread
+		// (GameThread.h). Taken by every entry point of LootSync, never
 		// while sending (a send may end the session, which calls Clear). The event sinks never take it (the sink queues
 		// under queueLock; the menu's sink writes atomics only), so a game write made under it never waits on itself.
 		std::mutex stateLock;
@@ -61,6 +61,7 @@ namespace LootSync
 		LootRules::Again               again;
 		LootRules::SpawnBook           spawnBook;  // friends' spawns' bodies: their moves, for a copy placed again
 		std::unordered_set<RE::FormID> vendorChests;  // every faction's merchant container
+		std::unordered_set<RE::FormID> jailChests;    // every faction's containers for what its jail takes from the player
 		bool                           installed = false;
 		Clock::time_point              lastBarter{};
 		Clock::time_point              nextRetry{};
@@ -270,6 +271,7 @@ namespace LootSync
 				holder.kind = LootRules::HolderKind::kContainer;
 			}
 			holder.vendor = vendorChests.contains(a_ref->GetFormID());
+			holder.stash = LootRules::IsStash(a_ref->GetFormID(), jailChests);
 			const auto cell = a_ref->GetParentCell();
 			holder.storage = OwnedByPlayer(a_ref->GetOwner()) || (cell && OwnedByPlayer(cell->GetOwner()));
 			return holder;
@@ -677,12 +679,22 @@ namespace LootSync
 				if (faction && faction->vendorData.merchantContainer) {
 					vendorChests.insert(faction->vendorData.merchantContainer->GetFormID());
 				}
+				// Where PlayerCharacter::GoToPrison (+759E50, through +75F920) and PayFine (+75A660) put what they take, and
+				// ServePrisonTime (+75A390) takes it back from: the faction's crime data.
+				if (faction) {
+					for (const auto chest : { faction->crimeData.factionPlayerInventoryContainer, faction->crimeData.factionStolenContainer }) {
+						if (chest) {
+							jailChests.insert(chest->GetFormID());
+						}
+					}
+				}
 			}
 		}
 		std::random_device random;
 		ledger.FirstTag(random());
 		installed = true;
-		logs::info("Loot: watching our player's takes and puts ({} merchants' chests known)", vendorChests.size());
+		logs::info("Loot: watching our player's takes and puts ({} merchants' chests known; {} jail chests and {} script stashes are each player's own)", vendorChests.size(),
+			jailChests.size(), LootRules::STASHES.size());
 		return true;
 	}
 

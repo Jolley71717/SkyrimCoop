@@ -825,6 +825,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 				"vm npcs 0001"*|"host npcs 0001"*) fk_one "$g" "$2" ;;
 				"vm npcs"|"host npcs") echo "npcs run=2 copies=1" ;;
 				"vm ping"|"host ping") echo pong ;;
+				"vm actions"|"host actions") echo "actions hooked=1 hp=5100.0/5100.0" ;;  # shield_off reads its health
 				*" knocks push "*)
 					[ "$FK_MODE" = refused ] && { echo "refused: the actor has no process"; return; }
 					if fk_copy "$g" "$3"; then fk_ask "$g" "$3"; else fk_down "$g" "$3" push; fk_up "$g" "$3" push; fi
