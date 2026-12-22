@@ -54,6 +54,10 @@ namespace Settings
 		// Trigger areas a friend walks into are set off in our game too, and ours in theirs (src/game/TriggerRules.h).
 		// Off until tested in a game: each game's triggers are its own player's, as before.
 		bool shareTriggers = false;
+		// Levelled NPCs this game's save already holds are said to the session, and turned into the session's where they differ,
+		// as their cell comes in (src/game/RollRules.h, JudgeTurn). What was put on one before the session is lost then, and
+		// the save keeps the change, the host's too. Off until tested in a game: such an NPC stays as each save has it.
+		bool turnEnemies = false;
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
@@ -169,6 +173,9 @@ namespace Settings
 		}
 		if (const auto share = IniFile::GetValue(a_text, "bShareTriggers")) {
 			values.shareTriggers = detail::ParseBool(*share, values.shareTriggers);
+		}
+		if (const auto turn = IniFile::GetValue(a_text, "bTurnEnemies")) {
+			values.turnEnemies = detail::ParseBool(*turn, values.turnEnemies);
 		}
 		if (const auto key = IniFile::GetValue(a_text, "iFollowKey")) {
 			std::uint32_t number = 0;

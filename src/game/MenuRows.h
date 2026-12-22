@@ -64,8 +64,8 @@ namespace MenuRows
 	inline constexpr std::array ELSEWHERE = std::to_array<std::string_view>({ "sServerAddress" });
 	// The mod's own test machines only.
 	// bShareTriggers: off until trigger areas are tested in a game; a row in the menu when they are.
-	// sNpcLevel: the same, until shared enemy rolls are tested in a game.
-	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "sNpcLevel" });
+	// sNpcLevel and bTurnEnemies: the same, until shared enemy rolls are tested in a game.
+	inline constexpr std::array INI_ONLY = std::to_array<std::string_view>({ "bDevChannel", "iDevChannelPort", "bShareTriggers", "sNpcLevel", "bTurnEnemies" });
 
 	inline const Row* Find(std::string_view a_key)
 	{

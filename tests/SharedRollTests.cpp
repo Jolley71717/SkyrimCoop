@@ -419,6 +419,156 @@ TEST("shared rolls: which hooks are in says how a game takes part")
 	CHECK(Of(false, true, true) == Part::kOff);
 }
 
+// ---- NPCs a save already holds (stage B) ---------------------------------------------------------------------------
+
+TEST("saved picks: one our save holds is said once, as the life the session has it at; one the session has dead or alike is not")
+{
+	auto book = GameIn(SESSION, 24);
+	const auto said = book.Saved(GUARD, LIST_NPC, WEAK);
+	REQUIRE(said);
+	CHECK((*said == RolledAs(GUARD, WEAK, 0, Protocol::kRollSaved)));
+	CHECK(!book.Saved(GUARD, LIST_NPC, WEAK));  // each second's look finds it again
+	CHECK(book.Wrong(GUARD) == 0);
+
+	auto later = GameIn(SESSION, 24);
+	later.Said(RolledAs(GUARD, STRONG, 2));
+	const auto other = later.Saved(GUARD, LIST_NPC, WEAK);
+	REQUIRE(other);
+	CHECK(other->life == 2);
+	CHECK(later.Wrong(GUARD) == STRONG);  // the session's word was there first: known at once
+
+	auto alike = GameIn(SESSION, 24);
+	alike.Said(RolledAs(GUARD, WEAK));
+	CHECK(!alike.Saved(GUARD, LIST_NPC, WEAK));
+	CHECK(alike.Wrong(GUARD) == 0);
+
+	auto dead = GameIn(SESSION, 24);
+	dead.Said(RolledAs(GUARD, STRONG, 0, Protocol::kRollDead));
+	CHECK(!dead.Saved(GUARD, LIST_NPC, WEAK));
+	CHECK(dead.Wrong(GUARD) == 0);
+
+	RollRules::Book none;
+	CHECK(!none.Saved(GUARD, LIST_NPC, WEAK));  // no session
+}
+
+TEST("saved picks: a host and a friend with other saves end with the host's, and the friend's is rolled as it")
+{
+	RollBook::Rolls             server;
+	RollBook::Clock::time_point t{};
+	auto                        host = GameIn(SESSION, 24);
+	auto                        guest = GameIn(SESSION, 24);
+	// They walk in together, the friend's word first; the server tells everyone what takes its place.
+	CHECK(server.Take(*guest.Saved(GUARD, LIST_NPC, STRONG), false, t) == Taken::kNew);
+	host.Said(*server.Of(GUARD));
+	CHECK(server.Take(*host.Saved(GUARD, LIST_NPC, WEAK), true, t + 60s) == Taken::kReplaced);  // however late
+	host.Said(*server.Of(GUARD));
+	guest.Said(*server.Of(GUARD));
+	CHECK(host.Wrong(GUARD) == 0);
+	REQUIRE(guest.Wrong(GUARD) == WEAK);
+	// Turned: rolled again as the same life, whatever our dice give, and then it stands as it should.
+	const auto plan = guest.For(GUARD, KeyOf(GUARD), {}, GAME);
+	REQUIRE(plan);
+	CHECK(plan->pick == WEAK);
+	CHECK(plan->life == 0);
+	guest.Rolled(GUARD, LIST_NPC, plan->pick, plan->life);
+	CHECK(guest.Wrong(GUARD) == 0);
+	// A load brings our save's back: said and turned again.
+	guest.ForgetWorld();
+	CHECK(guest.Wrong(GUARD) == 0);
+	CHECK(guest.Saved(GUARD, LIST_NPC, STRONG));
+	CHECK(guest.Wrong(GUARD) == WEAK);
+}
+
+TEST("saved picks: a friend's game knows one for another as its cell comes in; the host's says its own first")
+{
+	auto guest = GameIn(SESSION, 24);
+	CHECK(!guest.Meets(GUARD, WEAK, false));  // the session has no word on it: said once it is near
+	CHECK(guest.Saved(GUARD, LIST_NPC, WEAK));
+
+	auto later = GameIn(SESSION, 24);
+	later.Said(RolledAs(GUARD, STRONG, 2));
+	CHECK(!later.Meets(GUARD, STRONG, false));  // it stands as it should
+	CHECK(later.Meets(GUARD, WEAK, false));
+	CHECK(later.Wrong(GUARD) == STRONG);
+	CHECK(!later.Meets(GUARD, WEAK, false));  // met once
+	CHECK(!later.Saved(GUARD, LIST_NPC, WEAK));  // the session's word stands over it: nothing to say
+	const auto plan = later.For(GUARD, KeyOf(GUARD), {}, GAME);
+	REQUIRE(plan);
+	CHECK(plan->pick == STRONG);
+	CHECK(plan->life == 2);
+
+	auto host = GameIn(SESSION, 24);
+	host.Said(RolledAs(GUARD, STRONG, 0, Protocol::kRollSaved));
+	CHECK(!host.Meets(GUARD, WEAK, true));
+	CHECK(host.Wrong(GUARD) == 0);               // not turned before the server has heard of it
+	CHECK(host.Saved(GUARD, LIST_NPC, WEAK));
+
+	auto dead = GameIn(SESSION, 24);
+	dead.Said(RolledAs(GUARD, STRONG, 0, Protocol::kRollDead));
+	CHECK(!dead.Meets(GUARD, WEAK, false));
+
+	RollRules::Book none;
+	CHECK(!none.Meets(GUARD, WEAK, false));  // no session
+}
+
+TEST("saved picks: who is turned, who waits, and who is left as our save has it")
+{
+	using RollRules::JudgeTurn;
+	using RollRules::Turn;
+	using RollRules::TurnFacts;
+	const TurnFacts fit{ .npc = { .sureOfBase = true }, .on = true, .wrong = true, .ours = true };
+	const auto      with = [&](auto a_change) {
+		auto facts = fit;
+		a_change(facts);
+		return JudgeTurn(facts);
+	};
+	CHECK(JudgeTurn(fit) == Turn::kTurn);
+	CHECK(with([](TurnFacts& f) { f.drawn = true; }) == Turn::kLater);  // never while it is drawn
+	CHECK(with([](TurnFacts& f) { f.npc.session = true; f.npc.elsewhere = true; }) == Turn::kTurn);
+	CHECK(with([](TurnFacts& f) { f.on = false; }) == Turn::kNo);
+	CHECK(with([](TurnFacts& f) { f.wrong = false; }) == Turn::kNo);
+	CHECK(with([](TurnFacts& f) { f.npc.dead = true; }) == Turn::kNo);
+	CHECK(with([](TurnFacts& f) { f.ours = false; }) == Turn::kLeave);
+	CHECK(with([](TurnFacts& f) { f.tried = true; }) == Turn::kLeave);
+	CHECK(with([](TurnFacts& f) { f.npc.touched = true; }) == Turn::kLeave);
+	CHECK(with([](TurnFacts& f) { f.npc.disabled = true; }) == Turn::kLeave);
+	CHECK(with([](TurnFacts& f) { f.npc.sureOfBase = false; }) == Turn::kLeave);
+	CHECK(with([](TurnFacts& f) { f.npc.special = true; }) == Turn::kLeave);
+	CHECK(with([](TurnFacts& f) { f.npc.alias = true; }) == Turn::kLeave);
+	CHECK(with([](TurnFacts& f) { f.npc.companion = true; }) == Turn::kLeave);
+	CHECK(with([](TurnFacts& f) { f.npc.liked = true; }) == Turn::kLeave);
+	CHECK(with([](TurnFacts& f) { f.npc.loading = true; }) == Turn::kLater);
+}
+
+TEST("saved picks: what our player gave to or took from one in the session is remembered, over a load, until it is rolled again")
+{
+	auto book = GameIn(SESSION, 24);
+	book.Touch(GUARD);  // before it was said: remembered all the same
+	CHECK(book.Saved(GUARD, LIST_NPC, WEAK));
+	CHECK(book.Saved(GUARD + 1, LIST_NPC, WEAK));
+	CHECK(book.Touched(GUARD));
+	CHECK(!book.Touched(GUARD + 1));
+	book.ForgetWorld();  // a load: the save may hold the gift
+	CHECK(book.Touched(GUARD));
+	CHECK(book.Saved(GUARD, LIST_NPC, WEAK));
+	CHECK(book.Touched(GUARD));
+	book.Rolled(GUARD, LIST_NPC, STRONG, 1);  // brought back by its cell: another life, with its first things
+	CHECK(!book.Touched(GUARD));
+	book.Touch(GUARD);
+	book.Start(SESSION + 1);
+	CHECK(!book.Touched(GUARD));
+
+	RollRules::Book none;
+	none.Touch(GUARD);
+	CHECK(!none.Touched(GUARD));  // no session
+}
+
+TEST("settings: turning a save's own enemies is off until asked for")
+{
+	CHECK(!Settings::Parse("").turnEnemies);
+	CHECK(Settings::Parse("bTurnEnemies = true\n").turnEnemies);
+}
+
 // ---- the server's books --------------------------------------------------------------------------------------------
 
 TEST("roll book: the first word on a life stands, a better one takes its place only while nobody has met it long")
