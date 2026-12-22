@@ -7,11 +7,11 @@ SkyrimCoop will be a co-op mod for The Elder Scrolls V: Skyrim Special Edition o
 - **Join through Steam.** The host invites friends from the Steam overlay. No server to set up, no ports to open.
 - **The host's world is the world.** One player hosts from their own save; friends play in it with their own characters.
 - **Quests are shared.** What the group does counts for the group, not only for the player who started it.
-- **Tested for hours before each release.** Every release candidate is played by two scripted games for a long session before it becomes a release.
+- **Tested before each release.** One game plays the release candidate with scripted friends for 30 minutes before it becomes a release.
 
 ## Where it is today
 
-SkyrimCoop is an alpha: version 0.2.0 is the first one where you play together, with bugs. It is an SKSE plugin for Skyrim Special Edition on Steam, made and tested on 1.7.104, for two players over Steam (up to 4 by default in the settings; more than two is untested). From 0.3.0, older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there. What a release can and cannot do is in its release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases); [dist/INSTALL.md](dist/INSTALL.md) says how to install it.
+SkyrimCoop is an alpha: version 0.3.1 is released, and it still has bugs. It is an SKSE plugin for Skyrim Special Edition on Steam, made and tested on 1.7.104, for two players over Steam (up to 4 by default in the settings; more than two is untested). Older versions (1.5.97, and 1.6.317 and later) are experimental: they load, but the whole mod has not been tested there. What a release can and cannot do is in its release notes on the [releases page](https://github.com/Jolley71717/SkyrimCoop/releases); [dist/INSTALL.md](dist/INSTALL.md) says how to install it.
 
 [docs/ROADMAP.md](docs/ROADMAP.md) lists every feature: released, coming next and wanted, with the Skyrim versions that work.
 

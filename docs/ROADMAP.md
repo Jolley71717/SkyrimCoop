@@ -2,9 +2,9 @@
 
 What SkyrimCoop does today, what is coming next, and what is wanted after that. Every line that isn't released yet links to its issue: vote with a thumbs up there, or add what matters to you. The [tracker](https://jolley71717.github.io/SkyrimCoop/) shows how far along each one is. There are no dates.
 
-## Released (0.2.0)
+## Released (0.3.1)
 
-This is an alpha: these are in the released version, tested on two PCs with two players, and still have bugs.
+This is an alpha: these are in the released version and still have bugs. The [release notes](https://github.com/Jolley71717/SkyrimCoop/releases/tag/v0.3.0) say how it was tested, what has not been seen in a game yet, and the known issues.
 
 | Feature | What it gives you |
 |---|---|
@@ -23,20 +23,17 @@ This is an alpha: these are in the released version, tested on two PCs with two 
 | Time and weather | The host's day and sky are everyone's |
 | Map and compass | Discovered places are shared, and friends show on the map and compass |
 | Fast travel and carriages | When a friend travels, you are offered to go along |
+| Swimming (new in 0.3.0) | Friends swim on the surface and under water |
+| Traps and dragon claw doors (new in 0.3.0) | A trap one player sets off goes off for everyone, and a claw door one opens is open for all |
+| Chests and other containers (new in 0.3.0) | What one player takes out or puts in is so for everyone |
+| Healing a friend (new in 0.3.0) | Heal Other and Healing Hands heal your friend |
+| Weather spells (new in 0.3.0) | Clear Skies, Storm Call and the like change everyone's sky |
+| Failed quests (new in 0.3.0) | A quest that fails for one fails for everyone |
+| Vampires (new in 0.3.1) | A friend who is or becomes a vampire is visible, with their own face |
+| War paint and make-up (new in 0.3.1) | A friend's face shows what its owner sees |
+| Graphics memory (new in 0.3.1) | Skyrim 1.7's own leak is fixed, based on DwemerEngineer's fix ([docs/TEXTURE-LEAK.md](TEXTURE-LEAK.md)) |
 
-## Coming in 0.3.0 (built, being tested)
-
-| Feature | Issue |
-|---|---|
-| Swimming | [#78](https://github.com/Jolley71717/SkyrimCoop/issues/78) |
-| Traps and dragon claw doors | [#115](https://github.com/Jolley71717/SkyrimCoop/issues/115) |
-| Chests and other containers | [#76](https://github.com/Jolley71717/SkyrimCoop/issues/76) |
-| Healing a friend with a spell | [#136](https://github.com/Jolley71717/SkyrimCoop/issues/136) |
-| Weather spells change everyone's sky | [#113](https://github.com/Jolley71717/SkyrimCoop/issues/113) |
-| Failed quests fail for everyone | [#96](https://github.com/Jolley71717/SkyrimCoop/issues/96) |
-| Skyrim 1.5.97 loads too, as an experiment | see "Skyrim versions" below |
-
-## Next, in 0.3.1
+## Next
 
 | Feature | Issue |
 |---|---|
@@ -44,7 +41,6 @@ This is an alpha: these are in the released version, tested on two PCs with two 
 | XP catch-up for a friend who is behind | [#138](https://github.com/Jolley71717/SkyrimCoop/issues/138) |
 | Quest catch-up for a friend who joins later | [#139](https://github.com/Jolley71717/SkyrimCoop/issues/139) |
 | Sitting, sleeping and working at crafting stations | [#83](https://github.com/Jolley71717/SkyrimCoop/issues/83) |
-| The game's own graphics memory leak fixed (1.7.104), with DwemerEngineer's fix built in | [docs/TEXTURE-LEAK.md](TEXTURE-LEAK.md) |
 | More Skyrim versions tested | [#152](https://github.com/Jolley71717/SkyrimCoop/issues/152) |
 
 ## Wanted after that, in no fixed order
@@ -87,12 +83,12 @@ This is an alpha: these are in the released version, tested on two PCs with two 
 
 ## Skyrim versions
 
-| Version | Released (0.2.0) | Planned for 0.3.0 |
-|---|---|---|
-| 1.7.104, the current Steam version | tested | made and tested on this version |
-| 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | loads with a warning, not tested | experimental |
-| 1.5.97, the last Special Edition version | no | experimental |
-| Skyrim VR, the 2011 game, GOG and Microsoft Store | no | no |
+| Version | Released (0.3.1) |
+|---|---|
+| 1.7.104, the current Steam version | made and tested on this version |
+| 1.6.317 to 1.7.103, such as 1.6.640 and 1.6.1170 | experimental |
+| 1.5.97, the last Special Edition version | experimental |
+| Skyrim VR, the 2011 game, GOG and Microsoft Store | no |
 
 Experimental: the mod loads, but the whole mod has not been tested there, so expect more bugs. Testing those versions comes later ([#152](https://github.com/Jolley71717/SkyrimCoop/issues/152)).
 

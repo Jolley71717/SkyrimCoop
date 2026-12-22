@@ -165,6 +165,7 @@ namespace
 	void NewWorld(std::string_view a_how)
 	{
 		logs::info("Load: a new game started ({})", a_how);
+		Session::WorldGone("a new game");
 		PathTo::ForgetWorld("a new game");  // the player let go before the old world goes
 		Riding::ForgetWorld();
 		Furniture::ForgetWorld();
@@ -204,7 +205,9 @@ namespace
 		if (!inWorld) {
 			const auto ui = RE::UI::GetSingleton();
 			if (everInWorld && !loadingSave && ui && ui->IsMenuOpen(RE::MainMenu::MENU_NAME)) {
-				mainMenuSince = true;
+				if (!std::exchange(mainMenuSince, true)) {
+					Session::WorldGone("back at the main menu");
+				}
 			}
 			return;
 		}
@@ -375,6 +378,9 @@ namespace
 				const auto player = RE::PlayerCharacter::GetSingleton();
 				const bool died = player && player->Is3DLoaded() && player->IsDead();
 				logs::info("Load: about to load \"{}\"{}", MessageText(a_msg), died ? " (our player is dead)" : "");
+				if (!died) {
+					Session::WorldGone("another save is loaded");
+				}
 			}
 			PathTo::ForgetWorld("a load");  // the player let go: never AI-driven into the loaded world
 			Riding::ForgetWorld();
@@ -390,6 +396,7 @@ namespace
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
+			LootSync::BeforeLoad(MessageText(a_msg));  // which of our moves were on their way as it was made is known by its name
 			QuestSync::BeforeLoad();          // no quest alias record is left rewritten for a run into the load
 			Conversations::BeforeLoad();      // friends' lines' sounds and subtitles go with the world
 			break;
@@ -404,7 +411,7 @@ namespace
 			QuestRewards::AfterLoad();   // ... and its quest rewards: what our player got before is of another world
 			WorldClock::AfterLoad();     // ... and its clock: the save's day count and timescale, lined up with the owner's again
 			Conversations::AfterLoad();  // ... and our conversation, read afresh
-			LootSync::AfterLoad();       // ... and its loot: the save's ledger, the session's moves it lacks asked for
+			LootSync::AfterLoad(a_msg->data != nullptr);  // ... and its loot: the save's ledger, the session's moves it lacks asked for
 			DropSync::AfterLoad();       // ... and its dropped items: the save's record, told to the session
 			MapShare::AfterLoad();       // what the session found goes on the loaded save's map
 			Pickups::AfterLoad();        // ... and what players took from the world: the session's asked for again
@@ -424,7 +431,7 @@ namespace
 			Downed::BeforeSave();   // our flags never in a save (back next frame while down)
 			Shots::BeforeSave();    // our launches ended first: none is in the save
 			LooseObjects::BeforeSave();  // what a friend holds falls: no copy is saved keyframed
-			LootSync::BeforeSave();  // our takes since the frame read while the spawns' bodies they came from are here
+			LootSync::BeforeSave(MessageText(a_msg));  // our takes since the frame read while the spawns' bodies they came from are here
 			NpcSync::BeforeSave();  // copies of spawns first: the stand-ins' save guard names them
 			WorldObjects::BeforeSave();  // what was lent to a stand-in for a friend's use is taken back first
 			RemotePlayers::BeforeSave();
@@ -544,7 +551,7 @@ SKSE_PLUGIN_LOAD(const SKSE::LoadInterface* a_skse)
 	const auto notKept = Log::RotateBeforeInit();
 
 	SKSE::Init(a_skse, SKSE::InitInfo{ .logLevel = spdlog::level::info, .logName = Log::NAME });
-	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 247 bytes today: RemotePlayers' 33 and 34 bytes, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14, TextureRelease's branch 14; the hooks of tables
+	// The room for every hook put in code (src/game/EntryHook.h says what each takes; 280 bytes today: RemotePlayers' 33 and 34 bytes, NpcSync's 33, StandInPeace's 34, Conversations' 34, PlayerHits' two calls 14 each, FaceHook's two calls 14 each, SaveGuard's call and jump 14 each, GameThread's frame call 14, TextureRelease's branch 14; the hooks of tables
 	// need none). Here and once only: CommonLib heeds the first call alone (InitTrampoline is under std::call_once), so a
 	// second one adds nothing and a hook that finds no room ends the game at its start.
 	SKSE::AllocTrampoline(512);
