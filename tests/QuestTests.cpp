@@ -988,6 +988,11 @@ namespace
 					here.rule = QuestRules::StageVerdict::kMoves;
 				}
 				here.begins = begins.contains({ a_e.questId, a_e.index });
+				if (const auto it = endings.find(a_e.questId); it != endings.end() && a_e.index > it->second.end &&
+																 done.contains({ a_e.questId, it->second.begin }) && !done.contains({ a_e.questId, it->second.end })) {
+					here.scene = &it->second;
+					here.canMove = canMove;
+				}
 				if (const auto it = endings.find(a_e.questId); it != endings.end() && it->second.end == a_e.index && !here.has) {
 					if (done.contains({ a_e.questId, it->second.begin })) {
 						here.ending = &it->second;
@@ -1316,7 +1321,7 @@ TEST("quest maker: a scene still on here is not cut short by the stage that ends
 	CHECK(!maker.Next(T0 + ENDING_QUIET, game.Looker()));
 	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET - 1ms, game.Looker()));
 	// a pause is no time of the scene's
-	maker.NotPlayed(300s);
+	maker.NotPlayed(300s, T0 + 2 * ENDING_QUIET + 300s - 1ms);
 	CHECK(!maker.Next(T0 + 2 * ENDING_QUIET + 300s - 1ms, game.Looker()));
 	auto step = maker.Next(T0 + 2 * ENDING_QUIET + 300s, game.Looker());
 	REQUIRE(step);
@@ -1423,6 +1428,114 @@ TEST("quest play time: a pause, a load and a window put aside are none of it, a 
 	CHECK(play.Frame(T0 + 91132ms, false) == 0s);
 }
 
+TEST("quest near friends: a word that comes in a load, or after it, finds who was near before it")
+{
+	const auto near = [](std::uint32_t a_id) { return a_id == 2; };
+	const auto with = [&] {
+		QuestRules::NearFriends friends;
+		friends.Join(2);
+		friends.Join(3);
+		friends.Count(T0, false);
+		friends.See(near);
+		return friends;
+	};
+	// read near, a load, their word 6 s into it, our first frame after 8 s
+	auto friends = with();
+	CHECK(friends.Lately(2));
+	CHECK(!friends.Lately(3));                                   // never near
+	CHECK(friends.Count(T0 + 6s, true) == 6s);                   // the word
+	CHECK(friends.Lately(2));
+	CHECK(friends.Count(T0 + 8s, true) == 2s);                   // the last of the load
+	CHECK(friends.Count(T0 + 8016ms, false) == 0s);              // the first frame
+	CHECK(friends.Lately(2));
+	CHECK(friends.Count(T0 + 10s, false) == 0s);
+	CHECK(friends.Count(T0 + 12s, false) == 0s);
+	CHECK(friends.Lately(2));                                    // 4 s of play
+	friends.Count(T0 + 13900ms, false);
+	CHECK(!friends.Lately(2));                                   // more than 5
+	// no frame at all for a while, and the word in the first one after
+	friends = with();
+	CHECK(friends.Count(T0 + 30s, false) == 28s);
+	CHECK(friends.Lately(2));
+	// the word judged with the load not counted
+	friends = with();
+	CHECK(friends.Lately(2));
+	friends.Leave(2);
+	CHECK(!friends.Lately(2));
+	// another session: the time between is no play of it
+	friends.Clear();
+	CHECK(friends.Count(T0 + 600s, false) == 0s);
+	CHECK(!friends.Lately(2));
+}
+
+TEST("quest maker: a word heard in a load is not moved on past now")
+{
+	FakeGame game;
+	game.moves = { { 0x10, 50 } };
+	QuestRules::Maker maker;
+	maker.Add(Stage(0x10, 50), 2, T0 + 6s);
+	maker.NotPlayed(8s, T0 + 8s);  // the whole load, heard near its end
+	CHECK(!maker.Next(T0 + 8s, game.Looker()));
+	CHECK(!maker.Next(T0 + 8s + QuestRules::FAR_WAIT - 1ms, game.Looker()));
+	const auto step = maker.Next(T0 + 8s + QuestRules::FAR_WAIT, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == QuestRules::Verdict::kFarPast);
+}
+
+TEST("quest maker: a quest's later stages wait for our player's own scene in it to end, as long as the scene's end would")
+{
+	using QuestRules::Verdict;
+	FakeGame game;
+	game.moves = { { 0x10, 50 }, { 0x10, 60 } };
+	game.endings[0x10] = { "", 50, 60, 240s, true };
+	game.done.insert({ 0x10, 50 });
+	game.canMove = false;
+	game.near.insert(2);
+	QuestRules::Maker maker;
+	maker.Add(Stage(0x10, 200), 2, T0, true);
+	maker.Add(Stage(0x20, 10), 2, T0, true);  // another quest goes on
+	auto step = maker.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->want.entry == Stage(0x20, 10));
+	const auto held = maker.TakeHeld();
+	REQUIRE(held.size() == 1);
+	CHECK(held[0].behind);
+	CHECK(!maker.Next(T0 + 100s, game.Looker()));
+	game.done.insert({ 0x10, 60 });  // the scene's own end
+	game.canMove = true;
+	step = maker.Next(T0 + 165s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+	CHECK(step->want.entry == Stage(0x10, 200));
+
+	// a scene that never ends holds it no longer than that; one our player can move in does not
+	game.done.erase({ 0x10, 60 });
+	game.canMove = false;
+	QuestRules::Maker stuck;
+	stuck.Add(Stage(0x10, 200), 2, T0);
+	CHECK(!stuck.Next(T0, game.Looker()));
+	CHECK(!stuck.Next(T0 + 240s - 1ms, game.Looker()));
+	step = stuck.Next(T0 + 240s, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+	game.canMove = true;
+	QuestRules::Maker free;
+	free.Add(Stage(0x10, 200), 2, T0);
+	step = free.Next(T0, game.Looker());
+	REQUIRE(step);
+	CHECK(step->verdict == Verdict::kMake);
+}
+
+TEST("quest endings: the scene a player may be in is the one begun and not ended here")
+{
+	const auto on = [](std::set<std::uint16_t> a_done) { return QuestRules::SceneOn("tg05", [&](std::uint16_t a_s) { return a_done.contains(a_s); }); };
+	CHECK(on({}) == nullptr);
+	CHECK(on({ 45 }) == nullptr);
+	CHECK(on({ 45, 50 }) == QuestRules::EndingOf("TG05", 60));
+	CHECK(on({ 50, 60 }) == nullptr);
+	CHECK(QuestRules::SceneOn("MQ101", [](std::uint16_t) { return true; }) == nullptr);
+}
+
 TEST("quest maker: a minute in a menu does not give up a stage held for a far friend")
 {
 	FakeGame game;
@@ -1430,7 +1543,7 @@ TEST("quest maker: a minute in a menu does not give up a stage held for a far fr
 	QuestRules::Maker maker;
 	maker.Add(Stage(0x10, 50), 2, T0);
 	CHECK(!maker.Next(T0, game.Looker()));
-	maker.NotPlayed(90s);
+	maker.NotPlayed(90s, T0 + 90s);
 	CHECK(!maker.Next(T0 + 90s, game.Looker()));  // they had no time to come near
 	CHECK(!maker.Next(T0 + 90s + QuestRules::FAR_WAIT - 1ms, game.Looker()));
 	const auto step = maker.Next(T0 + 90s + QuestRules::FAR_WAIT, game.Looker());
