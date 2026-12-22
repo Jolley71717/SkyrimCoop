@@ -82,8 +82,9 @@ rd_counts() { awk 'BEGIN { RS = " [|] " } { sub(/\n$/, "") } $1 == "rides" { pri
 rd_find() { [[ $1 == "mount id="* ]] && field "$2" "$1"; }
 # rd_base <ride base reply>: the base's form id; nothing when none
 rd_base() { sed -n 's/^base=\([0-9A-F]\{8\}\)$/\1/p' <<<"$1"; }
-# rd_order <ride order reply>: the horse reference's id; nothing when none
-rd_order() { [[ $1 == "horse id="* ]] && field id "$1"; }
+# rd_order <ride order reply>: the horse reference's id; nothing when none, or when the engine lets nobody mount it
+# (isMount=0: a horse in a carriage's harness, as 0009B7A9 by Whiterun's stables)
+rd_order() { [[ $1 == "horse id="* ]] && [ "$(field isMount "$1")" = 1 ] && field id "$1"; }
 # rd_runtime <form id>: made as the game ran (FF......)
 rd_runtime() { [[ $1 =~ ^FF[0-9A-F]{6}$ ]]; }
 # rd_seated_in <rider part>: seated by this game, on its mount as the engine has it, not on another
@@ -417,7 +418,7 @@ ride_npc_way() {
 	fi
 	found=$(dc "$w" 'ride order'); horse=$(rd_order "$found")
 	if [ -z "$horse" ] || rd_runtime "$horse"; then
-		rig_fault state "$label: a horse of the load order no one rides (set-up)" "ride order: $found"
+		rig_fault state "$label: a horse of the load order that can be ridden, and no one rides (set-up)" "ride order: $found"
 		return
 	fi
 	r=$(dc "$w" "console $horse.moveto player")
@@ -536,7 +537,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "find: none" "$(rd_find 'mount none' id)" ""
 	t "base" "$(rd_base 'base=00068D5C')" 00068D5C
 	t "base: none" "$(rd_base 'base none')" ""
-	t "order" "$(rd_order 'horse id=00097E1E base=00068D5C loaded=0 dist=9000 seen=4')" 00097E1E
+	t "order" "$(rd_order 'horse id=00097E1E base=00068D5C loaded=0 dist=9000 seen=4 isMount=1 interaction=0')" 00097E1E
+	t "order: a carriage's horse is none" "$(rd_order 'horse id=0009B7A9 base=00072A08 loaded=1 dist=300 seen=11 isMount=0 interaction=0')" ""
+	t "order: nor one the reply doesn't say it of" "$(rd_order 'horse id=00097E1E base=00068D5C loaded=0 dist=9000 seen=4')" ""
 	t "order: none" "$(rd_order 'horse none')" ""
 	t "runtime" "$(rd_runtime FF000AB0 && echo yes)" yes
 	t "runtime: not a load-order id" "$(rd_runtime 00068D5C || echo no)" no
@@ -671,7 +674,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# runs it, the VM's console sets the person on it; the host's copy follows as the plugin would. FN_MODE: ok, noperson
 	# (the VM runs no person the host shows: the rig's), notaken
 	# (the VM's list has the person as the host's still: the take-over did not land, the rig's), farhorse (the VM never
-	# loads the horse: the rig's), nohorse (no load-order horse: the rig's), nomount (the console's
+	# loads the horse: the rig's), nohorse (no load-order horse: the rig's), harness (the one it gives is a carriage's: the rig's), nomount (the console's
 	# mountactor does not seat the person: the rig's), noseat (the host's copy is never seated), kept (the host keeps
 	# running the horse), stuckon (the copy stays on after the person got off).
 	fake_npc() {
@@ -688,8 +691,8 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 			"host npcs list")
 				on=$(cat "$FN/on"); owner=1; [ "$on" = 1 ] && [ "$FN_MODE" != kept ] && owner=2
 				echo "npcs=2 | 0001A001 local=0001A001 owner=2 role=copy kind=human at=(100,0,0) dead=0 child=0 | 00097E1E local=00097E1E owner=$owner role=$([ "$owner" = 1 ] && echo run || echo copy) kind=horse at=(50,0,0) dead=0 child=0" ;;
-			"host ride order") [ "$FN_MODE" = nohorse ] && echo "horse none" || echo "horse id=00097E1E base=00068D5C loaded=0 dist=9000 seen=3" ;;
-			"host console 00097E1E.moveto player") echo 1 > "$FN/moved"; echo ran ;;
+			"host ride order") [ "$FN_MODE" = nohorse ] && echo "horse none" || echo "horse id=00097E1E base=00068D5C loaded=0 dist=9000 seen=3 isMount=$([ "$FN_MODE" = harness ] && echo 0 || echo 1)" ;;
+			"host console 00097E1E.moveto player") echo 1 > "$FN/moved"; [ "$FN_MODE" != harness ] || echo moved > "$FN/harness"; echo ran ;;
 			"vm console 0001A001.mountactor 00097E1E") [ "$FN_MODE" != nomount ] && echo 1 > "$FN/on"; echo ran ;;
 			"vm ride off 0001A001") echo 0 > "$FN/on"; echo "off: 0001A001" ;;
 			"vm ride")
@@ -710,6 +713,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "npc: a take-over that did not land is the rig's" "$(fake_npc notaken)" "RIG:1 "
 	t "npc: a horse the mover's game never loads is the rig's" "$(fake_npc farhorse)" "RIG:1 "
 	t "npc: no load-order horse is the rig's" "$(fake_npc nohorse)" "RIG:1 "
+	t "npc: a carriage's horse is the rig's, and is not brought over" "$(fake_npc harness)$(cat "$d"/fn.*/harness 2>/dev/null)" "RIG:1 "
 	t "npc: a console mountactor that seats no one is the rig's" "$(fake_npc nomount)" "RIG:1 "
 	t "npc: a copy never seated fails" "$(fake_npc noseat)" "FAIL:1 PASS:3 "
 	t "npc: a horse that stays with the watcher fails" "$(fake_npc kept)" "FAIL:1 PASS:3 "
