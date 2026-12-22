@@ -34,6 +34,7 @@ namespace Keeps
 			std::uint64_t all = 0;        // RemoveAllItems refused
 			std::uint64_t races = 0;      // SetRace refused
 			std::uint64_t values = 0;     // a value's lowering cut or refused
+			std::uint64_t spells = 0;     // spells a quest's script puts on them, any stage's
 			std::uint64_t curses = 0;     // a spell that only harms not put on them
 			std::uint64_t calls = 0;      // a script that changes the character not run
 			std::uint64_t allowed = 0;    // takes a friend's stage made: the quest's own things
@@ -43,10 +44,12 @@ namespace Keeps
 
 		// ---- whose stage a script runs for ----
 
-		// The quest whose fragment or script began a stack (its first frame), and that function's name.
+		// The quest whose fragment or script began a stack (its first frame), and that function's name; the scene, when it is
+		// a scene's fragment.
 		struct Origin
 		{
 			std::uint32_t quest = 0;
+			std::uint32_t scene = 0;
 			std::string   function;
 		};
 
@@ -76,11 +79,21 @@ namespace Keeps
 				const auto info = form->As<RE::TESTopicInfo>();
 				const auto topic = info ? info->parentTopic : nullptr;
 				out.quest = topic && topic->ownerQuest ? topic->ownerQuest->GetFormID() : 0;
+			} else if (const auto played = as(RE::FormType::Scene)) {
+				const auto scene = played->As<RE::BGSScene>();
+				out.quest = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0;
+				out.scene = played->GetFormID();
 			}
 			if (const auto name = frame->owningFunction->GetName().c_str()) {
 				out.function = name;
 			}
 			return out;
+		}
+
+		// Whether what a stack does is for a stage another player set. Under the lock.
+		bool OfSession(const Origin& a_origin)
+		{
+			return a_origin.scene != 0 ? marks.PlaysScene(a_origin.scene) : marks.Runs(a_origin.quest, a_origin.function);
 		}
 
 		std::string QuestName(std::uint32_t a_quest)
@@ -129,6 +142,7 @@ namespace Keeps
 			kAddSpell,    // Actor.AddSpell
 			kSetStage,    // Quest.SetCurrentStageID, which SetStage calls
 			kStartQuest,  // Quest.Start
+			kStartScene,  // Scene.Start, Scene.ForceStart
 			kCharacter,   // a row of CharacterCalls.h
 		};
 
@@ -163,6 +177,8 @@ namespace Keeps
 				add("Actor", "AddSpell", Act::kAddSpell);
 				add("Quest", "SetCurrentStageID", Act::kSetStage);
 				add("Quest", "Start", Act::kStartQuest);
+				add("Scene", "Start", Act::kStartScene);
+				add("Scene", "ForceStart", Act::kStartScene);
 				for (const auto& row : KeepRules::CHARACTER_CALLS) {
 					add(row.script, row.function, Act::kCharacter);
 				}
@@ -197,11 +213,18 @@ namespace Keeps
 				return true;
 			}
 
+			if (a_asked.act == Act::kStartScene) {
+				if (const auto scene = frame->self.IsObject() ? frame->self.Unpack<RE::BGSScene*>() : nullptr) {
+					std::lock_guard guard{ lock };
+					marks.Scene(scene->GetFormID(), OfSession(origin));
+				}
+				return true;
+			}
 			if (a_asked.act == Act::kSetStage || a_asked.act == Act::kStartQuest) {
 				const auto quest = frame->self.IsObject() ? frame->self.Unpack<RE::TESQuest*>() : nullptr;
 				if (quest) {
 					std::lock_guard guard{ lock };
-					if (marks.Runs(origin.quest, origin.function)) {
+					if (OfSession(origin)) {
 						const auto now = Clock::now();
 						if (a_asked.act == Act::kSetStage && arg(0).IsInt()) {
 							marks.Stage(quest->GetFormID(), static_cast<std::uint16_t>(arg(0).GetSInt()), now);
@@ -213,7 +236,7 @@ namespace Keeps
 			}
 			if (a_asked.act == Act::kCharacter) {
 				std::lock_guard guard{ lock };
-				if (!marks.Runs(origin.quest, origin.function)) {
+				if (!OfSession(origin)) {
 					return true;
 				}
 				++counts.calls;
@@ -227,7 +250,7 @@ namespace Keeps
 				return true;
 			}
 			std::lock_guard guard{ lock };
-			const bool      session = marks.Runs(origin.quest, origin.function);
+			const bool      session = OfSession(origin);
 			const auto      denied = [&](std::uint64_t& a_count, std::string a_what) {
 				++a_count;
 				last = std::format("{}: {}", QuestName(origin.quest), a_what);
@@ -252,6 +275,7 @@ namespace Keeps
 					if (!spell) {
 						return true;
 					}
+					++counts.spells;
 					const auto  type = spell->GetSpellType();
 					const bool  constant = type == RE::MagicSystem::SpellType::kAbility || type == RE::MagicSystem::SpellType::kDisease;
 					std::size_t harmful = 0;
@@ -553,6 +577,14 @@ namespace Keeps
 
 	std::string Command(std::string_view a_args)
 	{
+		if (a_args.starts_with("spell ")) {
+			std::uint32_t id = 0;
+			const auto    text = a_args.substr(6);
+			std::from_chars(text.data(), text.data() + text.size(), id, 16);
+			const auto spell = RE::TESForm::LookupByID<RE::SpellItem>(id);
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			return spell && player ? std::format("spell={:08X} has={}", id, player->HasSpell(spell) ? 1 : 0) : "keeps: no such spell";
+		}
 		if (a_args.starts_with("strip ")) {
 			std::uint32_t id = 0;
 			const auto    text = a_args.substr(6);
@@ -585,8 +617,8 @@ namespace Keeps
 			asked += one->original != 0 ? 1 : 0;
 		}
 		std::lock_guard guard{ lock };
-		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} curses={} calls={} allowed={} ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
+		return std::format("race={:08X} souls={:.0f} installed={} asked={}/{} stages={} fragments={} items={} all={} races={} values={} spells={} curses={} calls={} allowed={} ledger={} last=\"{}\"", race ? race->GetFormID() : 0,
 			values ? values->GetActorValue(RE::ActorValue::kDragonSouls) : 0.0f, installed ? 1 : 0, asked,
-			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.curses, counts.calls, counts.allowed, ledger.Size(), last);
+			AllAsked().size(), counts.stages, counts.fragments, counts.items, counts.all, counts.races, counts.values, counts.spells, counts.curses, counts.calls, counts.allowed, ledger.Size(), last);
 	}
 }

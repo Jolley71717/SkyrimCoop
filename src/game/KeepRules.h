@@ -24,7 +24,8 @@
 // - a spell that only harms who holds it (Serana's soul trap, DLC1VQ04 115: 45 health, magicka and stamina less) is not
 //   put on them;
 // - our player's race is never set, and a script that makes or cures a vampire is not run (CharacterCalls.h).
-// All that only in a fragment run for a stage the session's word made here, or for one such a fragment sets (Marks). A
+// All that only in a fragment run for a stage the session's word made here, or for one such a fragment sets, or a scene it
+// starts sets (Marks: DLC1VQ04 112 only starts Serana's scene, and the scene's end sets 115, the curse). A
 // stage our own player sets takes what it always took.
 namespace KeepRules
 {
@@ -203,8 +204,21 @@ namespace KeepRules
 			return it != fragments.end() && it->second.contains(Lower(a_name));
 		}
 
+		// A fragment, or a script it called, starts a scene: whether what the scene's own fragments do is the session's.
+		void Scene(std::uint32_t a_scene, bool a_session)
+		{
+			if (a_session) {
+				scenes.insert(a_scene);
+			} else {
+				scenes.erase(a_scene);
+			}
+		}
+
+		[[nodiscard]] bool PlaysScene(std::uint32_t a_scene) const { return a_scene != 0 && scenes.contains(a_scene); }
+
 		void Clear()
 		{
+			scenes.clear();
 			stages.clear();
 			starts.clear();
 			fragments.clear();
@@ -222,5 +236,6 @@ namespace KeepRules
 		std::map<std::pair<std::uint32_t, std::uint16_t>, Clock::time_point> stages;
 		std::map<std::uint32_t, Clock::time_point>                           starts;
 		std::map<std::uint32_t, std::set<std::string>>                       fragments;
+		std::set<std::uint32_t>                                              scenes;
 	};
 }

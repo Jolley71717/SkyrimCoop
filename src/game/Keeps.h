@@ -41,7 +41,7 @@ namespace Keeps
 	void ReadCoSave(SKSE::SerializationInterface* a_intf, std::uint32_t a_version, std::uint32_t a_length);
 	void RevertCoSave();
 
-	// Developer channel: `keeps` (our player's race and dragon souls, and the counts, in one line), `keeps strip <container>` (a script's RemoveAllItems of all our player
+	// Developer channel: `keeps` (our player's race and dragon souls, and the counts, in one line), `keeps spell <spell>` (whether they hold it), `keeps strip <container>` (a script's RemoveAllItems of all our player
 	// carries into it, through the script engine as a quest's or a mod's own).
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }

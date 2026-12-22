@@ -121,6 +121,22 @@ TEST("keep marks: a fragment is the session's until our own player's stage runs 
 	CHECK(!marks.Runs(ELDER, "Fragment_7"));
 }
 
+TEST("keep marks: what a scene does is the session's when the session's fragment started it, until our own player's does")
+{
+	constexpr std::uint32_t SCENE = 0x0200E885;
+	Marks                   marks;
+	CHECK(!marks.PlaysScene(SCENE));
+	marks.Scene(SCENE, true);
+	CHECK(marks.PlaysScene(SCENE));
+	CHECK(!marks.PlaysScene(SCENE + 1));
+	CHECK(!marks.PlaysScene(0));
+	marks.Scene(SCENE, false);
+	CHECK(!marks.PlaysScene(SCENE));
+	marks.Scene(SCENE, true);
+	marks.Clear();
+	CHECK(!marks.PlaysScene(SCENE));
+}
+
 TEST("keep calls: the scan's list holds both gifts of vampire blood and the script that makes a vampire")
 {
 	const auto has = [](std::string_view a_script, std::string_view a_function) {
