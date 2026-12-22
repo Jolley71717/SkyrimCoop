@@ -183,6 +183,7 @@ namespace FormTranslate
 		case MT::kNpcMadeAnswers:  // spawns alone (a maker's own ids, never translated) and a verdict
 		case MT::kDowned:  // a player's down: a player id and a state
 		case MT::kHelpUp:
+		case MT::kSkillShare:  // an amount of XP
 		case MT::kAskObjectRests:  // the type alone
 		case MT::kAskPickups:
 		case MT::kAskTraps:

@@ -82,6 +82,8 @@ namespace Party
 			}
 			Protocol::PlayerStatus status;
 			const bool inWorld = LocalPlayer::InWorld();
+			// Between worlds as last said: a player still loading a save has the level of the one before, or none.
+			status.level = inWorld ? player->GetLevel() : sent ? sent->level : std::uint16_t{ 0 };
 			if (!inWorld || Queued(player)) {
 				status.flags |= Protocol::kStatusTravelling;
 			}
@@ -194,6 +196,15 @@ namespace Party
 		return it == theirs.end() ? std::nullopt : std::optional{ it->second };
 	}
 
+	std::vector<std::uint16_t> Levels()
+	{
+		std::vector<std::uint16_t> out;
+		for (const auto& [id, status] : theirs) {
+			out.push_back(status.level);
+		}
+		return out;
+	}
+
 	std::string Tag(std::uint32_t a_playerId, std::string_view a_name)
 	{
 		const auto status = StatusOf(a_playerId);
@@ -218,7 +229,7 @@ namespace Party
 	std::string Command(std::string_view)
 	{
 		const auto describe = [](const Protocol::PlayerStatus& a_s) {
-			return std::format("health={} travelling={} inside={} location={:08X} mapWorld={:08X} map=({:.0f},{:.0f},{:.0f})", a_s.health,
+			return std::format("level={} health={} travelling={} inside={} location={:08X} mapWorld={:08X} map=({:.0f},{:.0f},{:.0f})", a_s.level, a_s.health,
 				(a_s.flags & Protocol::kStatusTravelling) ? 1 : 0, (a_s.flags & Protocol::kStatusInside) ? 1 : 0, a_s.location, a_s.mapWorld, a_s.mapX, a_s.mapY, a_s.mapZ);
 		};
 		const auto ours = Read();

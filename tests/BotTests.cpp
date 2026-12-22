@@ -324,6 +324,27 @@ TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --rela
 	CHECK(Protocol::PackDirection(-0.25f) == 192);
 }
 
+TEST("bot script and flags: its character's level and the XP its combat skills earn")
+{
+	using V = BotScript::Verb;
+	const auto parsed = BotScript::Parse("0 level 10\n5 level 65535\n6 earnxp 63.5\n");
+	REQUIRE(parsed.error.empty());
+	REQUIRE(parsed.actions.size() == 3);
+	CHECK(parsed.actions[0].verb == V::kLevel);
+	CHECK(parsed.actions[0].count == 10u);
+	CHECK(parsed.actions[1].count == 65535u);
+	CHECK(parsed.actions[2].verb == V::kEarnXp);
+	CHECK(parsed.actions[2].value == 63.5f);
+	for (const auto* wrong : { "0 level", "0 level 0", "0 level 65536", "0 level ten", "0 earnxp 0", "0 earnxp -3", "0 earnxp nan", "0 earnxp" }) {
+		CHECK(!BotScript::Parse(wrong).error.empty());
+	}
+	std::vector<BotScript::Action> flags;
+	CHECK(BotScript::FromFlag("--level", "10", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--level", "0", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 1);
+	CHECK(flags[0] == parsed.actions[0]);
+}
+
 TEST("bot getup: ends the sit, the knock or both, whichever it is in; in neither it is refused")
 {
 	using Up = BotScript::Held::Up;

@@ -53,6 +53,10 @@ namespace Settings
 		// The key that follows a friend's fast travel or carriage ride (src/game/TravelRules.h): a keyboard scan code, F7
 		// unless set; 0: none (no offers shown).
 		std::uint32_t followKey = 0x41;
+		// When hosting, for everyone in the session (common/CatchUpXp.h): percent more skill XP a player gets for each level
+		// they are behind the players' average (0: off), and percent of the others' combat skill XP each player gets too (0: off).
+		std::uint8_t catchUpXp = Protocol::SessionRules{}.catchUpXp;
+		std::uint8_t shareCombatXp = Protocol::SessionRules{}.shareCombatXp;
 		// The developer channel (DevChannel.h): test tools on this PC drive the game through it. Off for players.
 		bool          devChannel = false;
 		std::uint16_t devChannelPort = DEV_CHANNEL_PORT;
@@ -165,6 +169,22 @@ namespace Settings
 				values.followKey = number;
 			} else {
 				note("iFollowKey = " + *key + " is not a key's scan code (0 to 255); it is " + std::to_string(values.followKey));
+			}
+		}
+		if (const auto percent = IniFile::GetValue(a_text, "iCatchUpXp")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*percent, number) && number <= Protocol::MAX_CATCH_UP_XP) {
+				values.catchUpXp = static_cast<std::uint8_t>(number);
+			} else {
+				note("iCatchUpXp = " + *percent + " is not 0 to " + std::to_string(Protocol::MAX_CATCH_UP_XP) + "; it is " + std::to_string(values.catchUpXp));
+			}
+		}
+		if (const auto percent = IniFile::GetValue(a_text, "iShareCombatXp")) {
+			std::uint32_t number = 0;
+			if (detail::ParseNumber(*percent, number) && number <= Protocol::MAX_SHARE_COMBAT_XP) {
+				values.shareCombatXp = static_cast<std::uint8_t>(number);
+			} else {
+				note("iShareCombatXp = " + *percent + " is not 0 to " + std::to_string(Protocol::MAX_SHARE_COMBAT_XP) + "; it is " + std::to_string(values.shareCombatXp));
 			}
 		}
 		if (const auto dev = IniFile::GetValue(a_text, "bDevChannel")) {

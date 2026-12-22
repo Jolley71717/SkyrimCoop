@@ -61,6 +61,8 @@
 //                          both; in neither it is refused, and the bot's exit code is 6 (Held)
 //   down waiting|gettingup|up   it is downed and waits for help, gets up, is up (Downed)
 //   help ID                helps that downed player up (HelpUp)
+//   level N                its character is level N (PlayerStatus: catch-up XP; not said until then)
+//   earnxp XP              its use of combat skills earned that much skill XP (SkillShare: shared when the host shares it)
 //   leave                  leaves the session (a goodbye, as a player quitting does)
 //   rejoin                 joins again, with the same identity
 //   quit                   ends the bot now (its exit code as at --seconds)
@@ -135,6 +137,8 @@ namespace BotScript
 		kGetUp,
 		kDown,
 		kHelp,
+		kLevel,
+		kEarnXp,
 		kLeave,
 		kRejoin,
 		kQuit,
@@ -152,7 +156,7 @@ namespace BotScript
 		std::uint32_t      ms = 0;
 		Verb               verb = Verb::kStand;
 		std::vector<Point> points;      // at, goto (one); path, loop (two or more... or one)
-		float              value = 0;   // at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
+		float              value = 0;   // earnxp: the XP; at: heading degrees; circle: radius; speed; face: degrees; jump: height; jumpevery: seconds; depth;
 		                                // hit: points; hitplayer, healplayer: magnitude; clock: hour; act, react: a stagger's size
 		float              way = 0;     // act, react: a stagger's way, a share of a turn
 		std::string        event;       // act, react: the graph event
@@ -162,7 +166,7 @@ namespace BotScript
 		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest; hitplayer: the attacker; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
 		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record
-		std::uint32_t      count = 0;   // take, put
+		std::uint32_t      count = 0;   // take, put; level: the level
 		std::uint8_t       index = 0;   // hitplayer, healplayer: its effect; trap: its kind (Protocol::TrapKind)
 		std::uint8_t       flags = 0;   // hit: Protocol::NpcHitFlags; claim: Protocol::ClaimWhy; trap: its phase; down: Protocol::Downed::state
 		std::vector<Protocol::LentItem> lent;  // use
@@ -324,6 +328,16 @@ namespace BotScript
 			a.verb = verb == "stand" ? Verb::kStand : verb == "dismount" ? Verb::kDismount : verb == "getup" ? Verb::kGetUp : verb == "endweather" ? Verb::kEndWeather : verb == "leave" ? Verb::kLeave : verb == "rejoin" ? Verb::kRejoin : Verb::kQuit;
 			if (n != 0) {
 				return bad(std::string(verb));
+			}
+		} else if (verb == "level") {
+			a.verb = Verb::kLevel;
+			if (n != 1 || !Replay::detail::Number(a_words[1], a.count) || a.count == 0 || a.count > 0xFFFF) {
+				return bad("level N (1 to 65535)");  // past MAX_LEVEL too: what a changed game could say
+			}
+		} else if (verb == "earnxp") {
+			a.verb = Verb::kEarnXp;
+			if (n != 1 || !Float(a_words[1], a.value) || !std::isfinite(a.value) || a.value <= 0.0f) {
+				return bad("earnxp XP (above 0)");
 			}
 		} else if (verb == "speed") {
 			a.verb = Verb::kSpeed;
@@ -686,6 +700,8 @@ namespace BotScript
 			return onOff("draw");
 		} else if (a_key == "--jump-every") {
 			return add({ "jumpevery", a_value });
+		} else if (a_key == "--level") {
+			return add({ "level", a_value });
 		} else if (a_key == "--jump-at") {
 			return at("jump");
 		} else if (a_key == "--fall") {

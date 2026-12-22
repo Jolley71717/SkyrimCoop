@@ -1,0 +1,75 @@
+# Catch-up XP and shared combat XP (docs/DESIGN.md, "Catch-up XP"), read from the game's own count of a skill's XP: the same
+# use of a skill gives a player five levels behind the group half as much again, a trainer's level goes by it, what a friend's
+# fighting earned gives us the host's half, and a player ahead gets less of that and never less of their own. Two minutes.
+#   tools\fastlane\fastlane.ps1 catchup
+# Stand anywhere; load the save again after: our player's level and One-Handed are set (console).
+# The other way round, to see the checks fail: `server --catch-up-xp 0` fails `behind`, `--share-combat-xp 0` fails `shared`.
+title a player behind the group earns more from the same use of a skill, and friends' combat XP is shared
+server --catch-up-xp 10 --share-combat-xp 50
+
+step join
+bot friend --level 10 --do 45:level:20;75:earnxp:126;90:level:1;105:earnxp:126 --seconds 120 -- a friend at level 10, then 20, then 1
+wait until bot:friend 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until bot:friend 'rules: catch-up XP 10 % a level, combat XP shared 50 %' 5 -- the host's rules reach it
+need game
+wait until game 'XP: the host.s rules: 10% more skill XP for each level behind the average, 50% of friends' 15 -- and our game
+dev xp
+expect reply 'hooked=1 active=1' -- the game's use of a skill is hooked
+dev console player.setlevel 10 -- set-up: as high as the friend
+dev console player.setav onehanded 30 -- set-up: room to grow
+wait until bot:friend 'player [0-9]+ is level 10$' 10 -- the friend hears our level
+
+step level-with-friend
+need game
+dev xp
+expect reply 'level=10 average=10 behind=0 gain=1.00' -- level with the friend
+dev xp mark 6
+dev console AdvancePCSkill onehanded 10 -- a use of One-Handed, as ten points of sword hits
+set PLAIN 'xp gained' 'gained=([1-9][0-9.]*)' -- what the game counts for it, the player's own stones and rest in it (engine state)
+wait until bot:friend 'player [0-9]+ earned 63.00 XP of combat skills' 5 -- it goes to the friend as the skill's own XP, 6.3 a point
+
+step behind
+need game
+wait until bot:friend 'do level 20' 60 -- the friend is ten levels above us: the average five
+wait 2
+dev xp
+expect reply 'level=10 average=15 behind=5 gain=1.50'
+dev xp mark 6
+dev console AdvancePCSkill onehanded 10
+dev xp gained $PLAIN
+expect reply 'times=1.50' -- the same use earns half as much again (engine state)
+wait until bot:friend 'player [0-9]+ earned 63.00 XP of combat skills' 5 -- and goes to the friend without our bonus
+set USES 'xp' ' uses=([1-9][0-9]*)'
+dev xp mark 6
+dev console IncrementPCSkill onehanded 1 -- a level given, as a trainer or a book does
+dev xp gained
+expect reply 'levels=1' -- given (engine state)
+dev xp
+expect reply ' uses=$USES ' -- and it was no use of the skill: catch-up never saw it
+
+step shared
+need game
+dev xp mark 6
+wait until bot:friend 'do earnxp 126' 45 -- the friend's fighting earns 126
+wait 1
+dev xp gained $PLAIN
+expect reply 'times=1.00' -- half of it is ours: 63, as our own first use (engine state)
+dev xp
+expect reply 'lastCombat=6 .*sharesGiven=1 givenTo=6 ' -- for the combat skill we used last
+
+step ahead
+need game
+wait until bot:friend 'do level 1$' 30 -- the friend is far below now: we are four above the average
+wait 2
+dev xp
+expect reply 'level=10 average=6 behind=-4 gain=1.00 share=0.60'
+dev xp mark 6
+dev console AdvancePCSkill onehanded 10
+dev xp gained $PLAIN
+expect reply 'times=1.00' -- our own use earns what it always did (engine state)
+dev xp mark 6
+wait until bot:friend 't=1[0-9.]+ do earnxp 126' 30 -- the friend's fighting earns 126 again
+wait 1
+dev xp gained $PLAIN
+expect reply 'times=0.60' -- and we get a smaller part of it (engine state)
+expect exit bot:friend 0

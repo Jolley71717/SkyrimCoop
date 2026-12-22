@@ -214,6 +214,10 @@ namespace
 		// second (a few NPCs' target-actor spells at once). Past it dropped (said once): the NPC's next does it again.
 		TokenBucket playerHitBudget{ 32.0, 16.0 };
 		bool        toldPlayerHitsDropped = false;
+		// Combat skill XP shared with the others (kSkillShare): a game says it about once a second while it earns any. Past the
+		// budget dropped (said once).
+		TokenBucket skillShareBudget{ 5.0, 2.0 };
+		bool        toldSkillSharesDropped = false;
 		// Its player's down (kDowned): the last said, kept while it waits for help or gets up, for a joiner. Downs said
 		// pass a burst of 8, then 2 a second (a change now and then, a wait's seconds every 5 s); helps asked a burst of 4,
 		// then 1 a second (one per downed friend every 3 s). Past either, dropped (the next says it again), said once.
@@ -798,7 +802,7 @@ void Server::Run()
 			hostId = a_peer.playerId;
 		}
 
-		send(a_key, Protocol::Encode(Protocol::Welcome{ a_peer.playerId, sessionId, hostId }), true);
+		send(a_key, Protocol::Encode(Protocol::Welcome{ a_peer.playerId, sessionId, hostId, options.rules }), true);
 		for (const auto& [key, peer] : peers) {
 			if (peer.joined && key != a_key) {
 				send(a_key, Protocol::Encode(Protocol::PlayerJoined{ peer.playerId, peer.name }), true);
@@ -2007,6 +2011,19 @@ void Server::Run()
 						send(*to, Protocol::Encode(*msg), true);
 					}
 				}
+			}
+			break;
+		case MT::kSkillShare:
+			// To the others, the player named, only while the host shares it.
+			if (auto msg = Protocol::DecodeSkillShare(a_data); msg && options.rules.shareCombatXp != 0) {
+				if (!a_peer.skillShareBudget.Take(Clock::now())) {
+					if (!std::exchange(a_peer.toldSkillSharesDropped, true)) {
+						log(std::format("server: player {} sends shared XP faster than it is passed on: the rest is dropped (said once)", a_peer.playerId));
+					}
+					break;
+				}
+				msg->player = a_peer.playerId;
+				broadcast(Protocol::Encode(*msg), true, &a_key);
 			}
 			break;
 		case MT::kSlowTimes:

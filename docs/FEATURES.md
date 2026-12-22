@@ -344,6 +344,10 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the welcome carries the host's rules, as in the sister mod; each comes with its feature.
 
+**Catch-up XP.** A player whose level is below the group's average earns more XP from using skills until they catch up: 10 percent for each level behind, at most double, and nobody ever earns less. The host sets the percent or turns it off, and can also share a part of everyone's combat skill XP with the group (off by default).
+
+*How:* the sister mod's rule on the game's own use of a skill; trainers, books and rewards stay as they are ([DESIGN.md](DESIGN.md), "Catch-up XP"). Not seen in a game yet.
+
 **Joining late and dropping out.** A friend who joins late, or whose game drops and comes back, catches up on the world and the quests and keeps their place in the group.
 
 *How:* each game's random identity keeps a returning player's id (carried); the server's world state and stages are sent on joining (to build per system).

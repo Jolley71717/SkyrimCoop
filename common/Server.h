@@ -28,6 +28,9 @@ public:
 		std::size_t   maxPlayers = 4;  // at most Protocol::MAX_PLAYERS
 		std::string   password;        // empty = no password
 
+		// What the host set for everyone in the session (catch-up XP, shared combat XP): every welcome says it.
+		Protocol::SessionRules rules;
+
 		// Accept UDP connections only from this machine (the host's own game), e.g. when friends
 		// connect through Steam instead.
 		bool udpLoopbackOnly = false;

@@ -267,7 +267,7 @@ namespace MarkerRules
 	inline constexpr float SPOT_MOVE = 512.0f;                             // a way in this far from the last said is said
 
 	// Whether a_now is worth sending after a_sent (none: nothing sent yet this session): a change of travel, of being
-	// inside, of place or map, the way in moved, or health by HEALTH_STEP or onto 0 or 100 (the name's ends), and no
+	// inside, of place, map or level, the way in moved, or health by HEALTH_STEP or onto 0 or 100 (the name's ends), and no
 	// sooner than STATUS_GAP after the last; travel is said at once, gap or not (a stand-in leaves its door as it goes).
 	[[nodiscard]] inline bool Worth(const std::optional<Protocol::PlayerStatus>& a_sent, const Protocol::PlayerStatus& a_now, std::chrono::steady_clock::duration a_sinceSent)
 	{
@@ -284,7 +284,7 @@ namespace MarkerRules
 		const bool health = std::abs(static_cast<int>(s.health) - static_cast<int>(a_now.health)) >= HEALTH_STEP ||
 		                    (s.health != a_now.health && (a_now.health == 0 || a_now.health == 100));
 		const bool moved = std::hypot(s.mapX - a_now.mapX, s.mapY - a_now.mapY, s.mapZ - a_now.mapZ) >= SPOT_MOVE;
-		return health || s.flags != a_now.flags || s.location != a_now.location || s.mapWorld != a_now.mapWorld || moved;
+		return health || s.level != a_now.level || s.flags != a_now.flags || s.location != a_now.location || s.mapWorld != a_now.mapWorld || moved;
 	}
 
 	// Health in percent from the actor's value and its whole (the permanent value and what is added to it for now): 0 to

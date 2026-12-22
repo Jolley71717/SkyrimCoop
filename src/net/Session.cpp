@@ -38,6 +38,7 @@
 #include "game/Party.h"
 #include "game/PlayerHits.h"
 #include "game/Shots.h"
+#include "game/SkillXp.h"
 #include "game/StandInPeace.h"
 #include "game/TravelTogether.h"
 #include "game/Water.h"
@@ -295,6 +296,7 @@ namespace Session
 					Reactions::Started(playerId);
 					Knocks::Started(playerId);
 					Party::Started();
+					SkillXp::Started(playerId, msg->rules);  // the host's rules for catch-up XP
 					MapShare::Started();
 					Pickups::Welcomed(playerId);  // ... and what players took from the world: the server sends what it holds
 					Traps::Welcomed(playerId);    // ... and its traps: the server sends what it holds
@@ -568,6 +570,11 @@ namespace Session
 					PlayerHits::Heard(*msg);
 				}
 				break;
+			case Protocol::MessageType::kSkillShare:
+				if (const auto msg = Protocol::DecodeSkillShare(a_data); msg && msg->player != playerId) {
+					SkillXp::Heard(*msg);
+				}
+				break;
 			case Protocol::MessageType::kAllies:
 				if (const auto msg = Protocol::DecodeAllies(a_data); msg && msg->player != playerId) {
 					Allies::Heard(*msg);
@@ -738,6 +745,7 @@ namespace Session
 			.port = config.port,
 			.maxPlayers = config.maxPlayers,
 			.password = config.password,
+			.rules = { config.catchUpXp, config.shareCombatXp },
 			.udpLoopbackOnly = steam,  // friends come through Steam; the port takes only this game's own connection
 			.hostIdentity = Identity::Get(),
 		};
@@ -822,6 +830,7 @@ namespace Session
 		DropSync::Clear();  // our items lying there go back to our world
 		StandInPeace::Clear();
 		Party::Clear();
+		SkillXp::Clear();  // our skills earn what the game gives again
 		FriendMarkers::Clear();
 		MapShare::Clear();
 		TravelTogether::Clear();
@@ -917,6 +926,8 @@ namespace Session
 			Knocks::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("Party::Frame");
 			Party::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
+			GameThread::Stage("SkillXp::Frame");
+			SkillXp::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("MapShare::Frame");
 			MapShare::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 			GameThread::Stage("TravelTogether::Frame");

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -51,6 +52,8 @@ namespace MenuRows
 		{ "bHost", "set.autohost", "set.autohost.what", Kind::kChoice, Applies::kNextStart },
 		{ "sTransport", "set.transport", "set.transport.what", Kind::kChoice, Applies::kNextSession },
 		{ "iPort", "set.port", "set.port.what", Kind::kNumber, Applies::kNextSession },
+		{ "iCatchUpXp", "set.catchup", "set.catchup.what", Kind::kChoice, Applies::kNextSession },
+		{ "iShareCombatXp", "set.sharexp", "set.sharexp.what", Kind::kChoice, Applies::kNextSession },
 		{ "bRunInBackground", "set.background", "set.background.what", Kind::kChoice, Applies::kNow },
 		{ "bShareMap", "set.sharemap", "set.sharemap.what", Kind::kChoice, Applies::kNow },
 		{ "sLanguage", "set.language", "set.language.what", Kind::kList, Applies::kNow },
@@ -113,6 +116,13 @@ namespace MenuRows
 			}
 			return out;
 		}
+		if (a_row.key == "iCatchUpXp" || a_row.key == "iShareCombatXp") {
+			std::vector<Option> out{ { "0", Text::Get("value.off") } };
+			for (const auto percent : a_row.key == "iCatchUpXp" ? std::vector{ 5, 10, 15, 20, 30, 50 } : std::vector{ 10, 25, 50, 75, 100 }) {
+				out.push_back({ std::to_string(percent), std::format("{} %", percent) });
+			}
+			return out;
+		}
 		if (a_row.key == "sTransport") {
 			return { { "auto", Text::Get("value.automatic") }, { "steam", "Steam" }, { "enet", Text::Get("value.direct") } };
 		}
@@ -142,6 +152,12 @@ namespace MenuRows
 		}
 		if (a_key == "iMaxPlayers") {
 			return std::to_string(a_values.maxPlayers);
+		}
+		if (a_key == "iCatchUpXp") {
+			return std::to_string(a_values.catchUpXp);
+		}
+		if (a_key == "iShareCombatXp") {
+			return std::to_string(a_values.shareCombatXp);
 		}
 		if (a_key == "sPassword") {
 			return a_values.password;

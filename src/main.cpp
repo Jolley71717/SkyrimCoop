@@ -38,6 +38,7 @@
 #include "game/Party.h"
 #include "game/SaveGuard.h"
 #include "game/Shots.h"
+#include "game/SkillXp.h"
 #include "game/StandInPeace.h"
 #include "game/VirtualKeys.h"
 #include "game/VirtualPad.h"
@@ -172,6 +173,7 @@ namespace
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
+		SkillXp::ForgetWorld();
 		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		Conversations::BeforeLoad();
@@ -323,6 +325,7 @@ namespace
 		Shots::Install();  // every projectile an actor launches, said and shown (says why if not)
 		Pairs::Install();  // the load order's paired idles, by their events (kill moves said and played)
 		PlayerActions::Install();  // our player's attacks, casts and shouts, for the others' stand-in of us (says why if not)
+		SkillXp::Install();  // our player's use of skills, for catch-up XP and shared combat XP (says why if not)
 		FriendMarkers::Install();  // friends on the compass and the maps, their names over their heads (says why if not)
 		TravelTogether::Install();  // the key that follows a friend's fast travel (says why if not)
 		SaveGuard::Install();  // a death loads only a save of the character playing (says why if not)
@@ -376,6 +379,7 @@ namespace
 			Bodies::ForgetWorld();
 			Shots::ForgetWorld();
 			Party::ForgetWorld();
+			SkillXp::ForgetWorld();
 			NpcSync::ForgetWorld();
 			RemotePlayers::ForgetStandIns();  // the load takes the world they stand in; their players stay
 			MapShare::AfterLoad();            // no read of our map across the load is news
@@ -472,6 +476,7 @@ namespace
 		Bodies::ForgetWorld();
 		Shots::ForgetWorld();
 		Party::ForgetWorld();
+		SkillXp::ForgetWorld();
 		NpcSync::ForgetWorld();
 		RemotePlayers::ForgetStandIns();
 		LootSync::RevertCoSave();

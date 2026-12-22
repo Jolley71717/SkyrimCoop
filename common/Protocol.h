@@ -191,7 +191,10 @@ namespace Protocol
 	//    door opened are words the session keeps, so a friend without the claw passes it and a late joiner finds it open.
 	// 48: a player's own healing spell on a friend (docs/DESIGN.md "Healing a friend"): a target-actor effect of theirs that
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
-	inline constexpr std::uint16_t VERSION = 48;
+	// 49: catch-up XP (docs/DESIGN.md "Catch-up XP"; message type 110): the welcome carries the host's rules for it
+	//    (SessionRules), a player's status their character's level, and what a player's use of combat skills earned goes to
+	//    the others when the host shares it (kSkillShare).
+	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -214,6 +217,14 @@ namespace Protocol
 	inline constexpr std::size_t MAX_PASSWORD_LENGTH = 64;
 	// The most players a server takes, whatever it is asked for.
 	inline constexpr std::size_t MAX_PLAYERS = 8;
+	// Catch-up XP (common/CatchUpXp.h): the most extra XP a level behind can be set to give, the most of a friend's combat
+	// skill XP a player can be given, both in percent, and what is read of another game's word on it. A level past
+	// MAX_LEVEL and an amount past MAX_SHARED_XP are read as that much: a game that says more is wrong or changed. Levels
+	// past a few hundred take many legendary skills. A second's fighting earns a few hundred XP before any bonus.
+	inline constexpr std::uint8_t  MAX_CATCH_UP_XP = 100;
+	inline constexpr std::uint8_t  MAX_SHARE_COMBAT_XP = 100;
+	inline constexpr std::uint16_t MAX_LEVEL = 1000;
+	inline constexpr float         MAX_SHARED_XP = 1000.0f;
 	// Worn items in a player's looks: armor and clothing, of which Skyrim has 32 body slots (BGSBipedObjectForm), with
 	// room to spare.
 	inline constexpr std::size_t MAX_WORN = 40;
@@ -325,6 +336,7 @@ namespace Protocol
 		kLooks = 101,        // both ways: an effect that took hold here on an NPC or our player, for its look; the server names the sender
 		kAllies = 102,       // both ways, reliable: the NPCs a game runs that follow its player, all of them; the server names the player
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
+		kSkillShare = 110,   // both ways, reliable: what our player's use of combat skills earned (when the host shares it); the server names the player
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -430,12 +442,28 @@ namespace Protocol
 		bool operator==(const PluginTable&) const = default;
 	};
 
+	// What the host set for everyone in the session (SkyrimCoop.ini's iCatchUpXp and iShareCombatXp; common/CatchUpXp.h).
+	struct SessionRules
+	{
+		std::uint8_t catchUpXp = 10;     // percent more skill XP for each level behind the players' average; 0: off
+		std::uint8_t shareCombatXp = 0;  // percent of the others' combat skill XP each player gets too; 0: off
+
+		bool operator==(const SessionRules&) const = default;
+	};
+
+	// Rules past what a host can set are read as the most there is.
+	[[nodiscard]] constexpr SessionRules Clamped(SessionRules a_rules)
+	{
+		return { (std::min)(a_rules.catchUpXp, MAX_CATCH_UP_XP), (std::min)(a_rules.shareCombatXp, MAX_SHARE_COMBAT_XP) };
+	}
+
 	struct Welcome
 	{
 		std::uint32_t playerId = 0;
 		std::uint64_t sessionId = 0;  // random per server run
 		// The host's own game's player id; 0: none in the session (a dedicated server).
 		std::uint32_t hostId = 0;
+		SessionRules  rules;
 
 		bool operator==(const Welcome&) const = default;
 	};
@@ -2427,6 +2455,8 @@ namespace Protocol
 		w.U32(a_msg.playerId);
 		w.U64(a_msg.sessionId);
 		w.U32(a_msg.hostId);
+		w.U8(a_msg.rules.catchUpXp);
+		w.U8(a_msg.rules.shareCombatXp);
 		return w.Data();
 	}
 
@@ -2438,6 +2468,9 @@ namespace Protocol
 		msg.playerId = r.U32();
 		msg.sessionId = r.U64();
 		msg.hostId = r.U32();
+		msg.rules.catchUpXp = r.U8();
+		msg.rules.shareCombatXp = r.U8();
+		msg.rules = Clamped(msg.rules);
 		if (!r.AtEnd()) {
 			return std::nullopt;
 		}
@@ -4577,7 +4610,8 @@ namespace Protocol
 	// it changes (StatusRules::Worth), kept by the server for a joiner.
 	// health: percent, 0 to 100. location: the place (BGSLocation) they are in, none 0. mapWorld, mapX/Y/Z: inside, the
 	// way in on the map (the worldspace and where they were last outside, or the door out of where they are); outside,
-	// none (their states say where they are). A form the reader lacks reads 0.
+	// none (their states say where they are). A form the reader lacks reads 0. level: their character's level, for catch-up XP;
+	// 0: not known (none loaded yet).
 	struct PlayerStatus
 	{
 		std::uint8_t  health = 100;
@@ -4585,6 +4619,7 @@ namespace Protocol
 		std::uint32_t location = 0;
 		std::uint32_t mapWorld = 0;
 		float         mapX = 0, mapY = 0, mapZ = 0;
+		std::uint16_t level = 0;
 		bool operator==(const PlayerStatus&) const = default;
 	};
 
@@ -4613,6 +4648,7 @@ namespace Protocol
 		for (const auto v : { a_status.mapX, a_status.mapY, a_status.mapZ }) {
 			a_writer.F32(v);
 		}
+		a_writer.U16(a_status.level);
 	}
 
 	inline std::optional<PlayerStatus> ReadStatus(Reader& a_reader)
@@ -4625,6 +4661,7 @@ namespace Protocol
 		for (auto* v : { &status.mapX, &status.mapY, &status.mapZ }) {
 			*v = a_reader.F32();
 		}
+		status.level = (std::min)(a_reader.U16(), MAX_LEVEL);
 		if (!a_reader.Ok() || !StatusHolds(status)) {
 			return std::nullopt;
 		}
@@ -4672,7 +4709,42 @@ namespace Protocol
 		return msg;
 	}
 
-	inline constexpr std::size_t STATUS_BYTES = 1 + 1 + 4 + 4 + 3 * 4;
+	inline constexpr std::size_t STATUS_BYTES = 1 + 1 + 4 + 4 + 3 * 4 + 2;
+
+	// ---- combat skill XP shared with the group (protocol 49) ---------------------------------------------------------
+
+	// What a player's own use of combat skills earned since the last one: skill XP as the game counts it, before their
+	// standing stones, their rest and any catch-up. Each friend's game gives its own player the host's share of it
+	// (CatchUpXp::SharedPoints). Never kept: a joiner gets only what is earned after.
+	struct SkillShare
+	{
+		std::uint32_t player = 0;  // who earned it (the server's word; 0 from a game)
+		float         xp = 0;      // above 0, at most MAX_SHARED_XP
+		bool operator==(const SkillShare&) const = default;
+	};
+
+	inline std::vector<std::uint8_t> Encode(const SkillShare& a_msg)
+	{
+		Writer w{ MessageType::kSkillShare };
+		w.U32(a_msg.player);
+		w.F32(a_msg.xp);
+		return w.Data();
+	}
+
+	// None for an amount that is no number or not above 0; one past MAX_SHARED_XP is read as that.
+	inline std::optional<SkillShare> DecodeSkillShare(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		SkillShare msg;
+		msg.player = r.U32();
+		msg.xp = r.F32();
+		if (!r.AtEnd() || !std::isfinite(msg.xp) || msg.xp <= 0.0f) {
+			return std::nullopt;
+		}
+		msg.xp = (std::min)(msg.xp, MAX_SHARED_XP);
+		return msg;
+	}
 
 	// ---- map markers (protocol 30) --------------------------------------------------------------------------------
 
