@@ -10,6 +10,7 @@
 #include "game/Pairs.h"
 #include "game/RemotePlayers.h"
 #include "game/RideRules.h"
+#include "game/StandInRules.h"
 #include "net/FormsCommand.h"
 
 #include <cmath>
@@ -473,6 +474,13 @@ namespace Riding
 				if (what == RideRules::GraphLeft::Do::kReset) {
 					const bool taken = EngineAction::Do(actor.get(), RE::DEFAULT_OBJECT::kActionResetAnimationGraph, RE::ActionInput::Priority::kImperative);
 					++(taken ? counts.graphsReset : counts.graphsNotReset);
+					const auto weapon = static_cast<StandInRules::Weapon>(std::to_underlying(state->GetWeaponState()));
+					if (const auto again = taken ? StandInRules::AfterReset(weapon) : std::nullopt) {
+						// engine-direct: the engine's own write of an action its graph did not play, +675930; no call of its sets it from kDrawing
+						state->actorState2.weaponState = static_cast<RE::WEAPON_STATE>(std::to_underlying(*again));
+						logs::info("Riding: {} ({:08X}) had its weapon half {}: asked again after the reset", RiderText(it->first), actor->GetFormID(),
+							*again == StandInRules::Weapon::kWantToDraw ? "drawn" : "away");
+					}
 					logs::info("Riding: {} ({:08X}) is on no mount but its graph still rides: reset, {} (try {})", RiderText(it->first), actor->GetFormID(),
 						taken ? "taken" : "turned away", it->second.graph.Tries());
 				}

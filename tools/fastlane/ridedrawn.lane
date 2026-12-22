@@ -63,6 +63,7 @@ expect engine $COPY mounted == 0 15 -- off the horse
 wait 4
 dev 'graph $ID weapon'
 expect reply 'weaponState=3 .*IsAttackReady=1' -- on foot, its sword still out
+expect engine $LOCAL z < ${HZ+200} 2 -- the horse stands on the ground
 dev 'lookat stop'
 tell bot:joins quit
 expect exit bot:joins 0 -- the bot ended well
@@ -104,6 +105,7 @@ expect engine $COPY mounted == 0 15 -- off the horse
 wait 4
 dev 'graph $ID weapon'
 expect reply 'weaponState=3 .*IsAttackReady=1' -- on foot, its sword still out
+expect engine $LOCAL z < ${HZ+200} 2 -- the horse stands on the ground
 dev 'lookat stop'
 tell bot:near quit
 expect exit bot:near 0 -- the bot ended well
@@ -146,6 +148,7 @@ expect engine $COPY mounted == 0 15 -- off the horse
 wait 4
 dev 'graph $ID weapon'
 expect reply 'weaponState=3 .*IsAttackReady=1' -- on foot, its sword still out
+expect engine $LOCAL z < ${HZ+200} 2 -- the horse stands on the ground
 dev 'lookat stop'
 tell bot:late quit
 expect exit bot:late 0 -- the bot ended well

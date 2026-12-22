@@ -599,6 +599,20 @@ TEST("stand-in rules: what the game's own update asks again: a draw or a sheathe
 	}
 }
 
+TEST("stand-in rules: a draw or a sheathe a graph's reset swallows is wanted again, and asked; any other state is left")
+{
+	using W = StandInRules::Weapon;
+	CHECK(StandInRules::AfterReset(W::kDrawing) == std::optional<W>{ W::kWantToDraw });
+	CHECK(StandInRules::AfterReset(W::kSheathing) == std::optional<W>{ W::kWantToSheathe });
+	for (const auto state : { W::kSheathed, W::kWantToDraw, W::kDrawn, W::kWantToSheathe }) {
+		CHECK(!StandInRules::AfterReset(state).has_value());
+	}
+	for (const auto state : { W::kDrawing, W::kSheathing }) {
+		CHECK(!StandInRules::AskAgain(state).has_value());                          // left there, it is never asked
+		CHECK(StandInRules::AskAgain(*StandInRules::AfterReset(state)).has_value());
+	}
+}
+
 TEST("stand-in rules: a stand-in still wanting is told its friend's wish, which can undo the want (a sheathe wanted while its friend draws)")
 {
 	using W = StandInRules::Weapon;

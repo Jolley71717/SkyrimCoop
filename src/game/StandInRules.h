@@ -645,6 +645,22 @@ namespace StandInRules
 		return std::nullopt;
 	}
 
+	// The weapon state an actor is left in by a reset of its graph (ActionResetGraph): a draw or a sheathe under way is
+	// swallowed with its animation, whose end alone would set the next state, and the engine asks nothing of an actor it has
+	// drawing (DrawWeaponMagicHands, +675930, ID 37279, returns at kDrawing). Seen on 0.3.1: a friend drew as they got off a
+	// horse, and the stand-in stood at kDrawing for good, with no swing. So it wants to again, the state the engine gives one
+	// whose graph turned the action away, and is asked again (AskAgain). Nothing for a state no animation is owed to.
+	[[nodiscard]] constexpr std::optional<Weapon> AfterReset(Weapon a_state)
+	{
+		if (a_state == Weapon::kDrawing) {
+			return Weapon::kWantToDraw;
+		}
+		if (a_state == Weapon::kSheathing) {
+			return Weapon::kWantToSheathe;
+		}
+		return std::nullopt;
+	}
+
 	// What a stand-in still wanting to draw or put away is told on its update: its friend's wish when known (a draw
 	// left wanting is turned to a sheathe when its friend put it away, and the other way; the game turns a wanted
 	// sheathe into drawn at once when told to draw), else what the game's own update would ask (AskAgain). Nothing when
