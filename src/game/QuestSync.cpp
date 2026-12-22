@@ -10,6 +10,7 @@
 #include "game/QuestRules.h"
 #include "game/QuestRunRules.h"
 #include "game/RemotePlayers.h"
+#include "game/WorldClock.h"
 #include "net/FormsCommand.h"
 
 namespace QuestSync
@@ -103,6 +104,7 @@ namespace QuestSync
 		std::vector<OwedWord> owedWords;
 		constexpr auto       OWED_WAIT = std::chrono::seconds{ 30 };
 		bool                 askAgain = false;
+		QuestRules::OpeningGate opening;  // a friend's game in the Helgen opening: nothing of the session's quests is made
 		bool                 sayWorld = false;  // the host's game: kQuestReset and its snapshot are due
 		// The host's game: its resets the server has not come back with yet (kQuestReset with our id); no other player's word
 		// heard before then is made (it is of the world before the reset). A friend's game: the host's reset heard, to say so
@@ -128,6 +130,7 @@ namespace QuestSync
 			std::uint64_t missing = 0;     // ... about a quest this game lacks
 			std::uint64_t notHere = 0;     // ... about a quest this game's record does not share
 			std::uint64_t own = 0;         // ... a stage the rules keep each game's own
+			std::uint64_t inOpening = 0;   // entries heard in the Helgen opening: let go, asked for again once out of it
 			std::uint64_t farPast = 0;     // ... a stage that moves the player, said as the session's past: not made
 			std::uint64_t farHeld = 0;     // ... said by a friend not near at its step: held (each once)
 			std::uint64_t farLeft = 0;     // ... held, and given up when that friend left (counted in farPast too)
@@ -1506,6 +1509,18 @@ namespace QuestSync
 			}
 		}
 
+		// The events waiting, known as set here and not reported.
+		void TakeAsPast()
+		{
+			for (const auto& event : TakeQueue()) {
+				if (event.kind == StageEvent::kStage) {
+					seen[event.quest].insert(event.stage);
+				} else if (event.kind == StageEvent::kStop) {
+					seen.erase(event.quest);
+				}
+			}
+		}
+
 		void Forget()
 		{
 			view.Clear();
@@ -1518,13 +1533,7 @@ namespace QuestSync
 			owedWords.clear();  // the save loaded has its own words; the session's word owes them again
 			// What happened before is in the world as it is, not news; its stages were set here all the same (a stop ends
 			// a run's stages: a radiant job started again sets them anew).
-			for (const auto& event : TakeQueue()) {
-				if (event.kind == StageEvent::kStage) {
-					seen[event.quest].insert(event.stage);
-				} else if (event.kind == StageEvent::kStop) {
-					seen.erase(event.quest);
-				}
-			}
+			TakeAsPast();
 			// The runs: the host's game says its world's again (its snapshot), a friend's hears the session's again (what
 			// it ran for the runs kept, to stop what no run claims once it is armed again).
 			keeper.Clear();
@@ -1720,6 +1729,7 @@ namespace QuestSync
 		} else {
 			follower.Arm(Clock::now());  // a job left from another session's run stops here unless a run claims it
 		}
+		opening.Clear();
 		askAgain = false;
 		sayWorld = a_host;
 		resetsOut = 0;
@@ -1754,6 +1764,27 @@ namespace QuestSync
 			// loads may come within one loading screen of ours)
 			a_send(Protocol::Writer{ Protocol::MessageType::kQuestResetSeen }.Data());
 			++counts.resetsSeen;
+		}
+		if (!host && ourId != 0) {
+			const auto step = opening.See(WorldClock::InHelgen(), now);
+			if (step == QuestRules::OpeningGate::Step::kIn) {
+				logs::info("Quests: our player is in the Helgen opening: nothing of the session's quests is made here until they are out");
+			} else if (step == QuestRules::OpeningGate::Step::kOut) {
+				logs::info("Quests: our player is out of the Helgen opening: the session's quests from now on");
+				askAgain = true;
+			}
+			if (step != QuestRules::OpeningGate::Step::kNone) {
+				Forget();  // heard before it, or done in it: this game's own past
+				rebase = true;
+				follower.Arm(now);
+			}
+			if (opening.Holds()) {
+				TakeAsPast();
+				return;
+			}
+			if (std::exchange(rebase, false)) {
+				Rebase(now);
+			}
 		}
 		if (std::exchange(askAgain, false)) {
 			a_send(Protocol::Writer{ Protocol::MessageType::kAskQuests }.Data());
@@ -2074,6 +2105,10 @@ namespace QuestSync
 			counts.beforeReset += a_batch.entries.size();
 			return;
 		}
+		if (opening.Holds()) {
+			counts.inOpening += a_batch.entries.size();
+			return;  // asked for again once out of it
+		}
 		// near as the word came, for a stage that moves the player (QuestRules::NEAR_LATELY)
 		const bool nearAtStep = !ours && a_batch.playerId != 0 && NearLately(a_batch.playerId, now);
 		for (const auto& entry : a_batch.entries) {
@@ -2177,8 +2212,8 @@ namespace QuestSync
 
 	void HeardRun(const Protocol::QuestRun& a_run)
 	{
-		if (host || ourId == 0) {
-			return;  // the host's game says the runs; it never takes one
+		if (host || ourId == 0 || opening.Holds()) {
+			return;  // the host's game says the runs; it never takes one. In the Helgen opening: asked for again once out of it
 		}
 		const auto now = Clock::now();
 		const auto quest = QuestOf(a_run.questId);
@@ -2296,6 +2331,7 @@ namespace QuestSync
 		view.ClearAll();
 		friends.clear();
 		Forget();
+		opening.Clear();
 		askAgain = false;
 		sayWorld = false;
 		rebase = false;
@@ -2489,7 +2525,7 @@ namespace QuestSync
 			}
 			const auto look = [](const Entry& a_e, std::uint32_t a_r) { return Look(a_e, a_r); };
 			return std::format("installed={} host={} quests={} shared={} own={} radiant={} misc={} untyped={} noname={} audit={}/{}/{} doneBit={} session={}/{} outstanding={} "
-							   "based={} kept={} wants={} inflight={} held={} events={} sent={} heard={} made={} has={} missing={} nothere={} ownStages={} farPast={} farHeld={} farLeft={} farWaited={} "
+							   "based={} kept={} wants={} inflight={} held={} events={} sent={} heard={} made={} has={} missing={} nothere={} ownStages={} opening={} inOpening={} farPast={} farHeld={} farLeft={} farWaited={} "
 							   "passed={} notStarted={} stopped={} parked={}/{} parkedNow={}/{} unparked={} failedKept={} failedMade={} failObjective={} answered={} busy={} refused={} stuck={} lastStuck={} asks={} "
 							   "resets={} resetsSeen={} reportsDropped={} rebases={} beforeReset={} resetsOut={} echoMissed={} snapshots={}/{} snapshotEnded={} "
 							   "apart={} lastApart={} apartStages={} apartHeld={} moved={} lastMoved={} lastMade={} unmade={} lastUnmade={} wantsDropped={} "
@@ -2501,7 +2537,7 @@ namespace QuestSync
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
-				Counted(counts.missing), Counted(counts.notHere), Counted(counts.own), Counted(counts.farPast), Counted(counts.farHeld), Counted(counts.farLeft), Counted(counts.farWaited), Counted(counts.passed), Counted(counts.notStarted), Counted(counts.stopped),
+				Counted(counts.missing), Counted(counts.notHere), Counted(counts.own), opening.Holds() ? 1 : 0, Counted(counts.inOpening), Counted(counts.farPast), Counted(counts.farHeld), Counted(counts.farLeft), Counted(counts.farWaited), Counted(counts.passed), Counted(counts.notStarted), Counted(counts.stopped),
 				Counted(counts.parked), Counted(counts.parkedQuests), maker.Parked(), maker.ParkedQuests(), Counted(maker.Unparked()), Counted(counts.failedKept), Counted(counts.failedMade), canFailObjective ? 1 : 0, Counted(counts.answered), Counted(counts.busy), Counted(counts.refused), Counted(maker.Stuck()),
 				maker.LastStuck() ? std::format("{:08X}:{}", maker.LastStuck()->questId, maker.LastStuck()->index) : "none"s, Counted(counts.asks),
 				Counted(counts.resets), Counted(counts.resetsSeen), Counted(counts.reportsDropped), Counted(counts.rebases), Counted(counts.beforeReset), resetsOut, Counted(counts.echoMissed), Counted(counts.snapshots), Counted(counts.snapshotEntries), Counted(counts.snapshotEnded),

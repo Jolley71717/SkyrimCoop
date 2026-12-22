@@ -94,6 +94,7 @@ namespace QuestRules
 	};
 	inline constexpr std::array OWN_QUESTS{
 		OwnQuest{ "MQ101", "the Helgen opening: each player plays it alone, and joins after it" },
+		OwnQuest{ "MQ101DragonAttack", "the dragon's attack on Helgen: the opening's, and its stages set MQ101's" },
 		OwnQuest{ "RelationshipMarriage", "marriage is a character's own" },
 		OwnQuest{ "BYOHRelationshipAdoption", "adoption is a character's own" },
 		OwnQuest{ "VC01", "the cure for vampirism is a character's own: shared, one player's cure would close it to another who wants it" },
@@ -1204,6 +1205,43 @@ namespace QuestRules
 		}
 		return out;
 	}
+
+	// A friend's game in the Helgen opening (ClockRules::OpeningHolds) makes nothing of the session's quests: caught up
+	// there, a new character bound on the cart would be told of dragons, handed quests and moved on in a story they have
+	// not begun. What it hears is let go, and once it is out it asks the session for its quests, as after a load. Out only
+	// after OPENING_OUT without a break: the scripts give the player's movement back for a moment between two scenes.
+	inline constexpr auto OPENING_OUT = std::chrono::seconds{ 5 };
+
+	class OpeningGate
+	{
+	public:
+		enum class Step
+		{
+			kNone,
+			kIn,   // it holds from now: what is waiting is let go
+			kOut,  // over: ask the session again
+		};
+
+		Step See(bool a_opening, std::chrono::steady_clock::time_point a_now)
+		{
+			if (a_opening) {
+				lastIn = a_now;
+				return std::exchange(holds, true) ? Step::kNone : Step::kIn;
+			}
+			if (holds && a_now - lastIn >= OPENING_OUT) {
+				holds = false;
+				return Step::kOut;
+			}
+			return Step::kNone;
+		}
+
+		[[nodiscard]] bool Holds() const { return holds; }
+		void               Clear() { holds = false; }
+
+	private:
+		bool                                  holds = false;
+		std::chrono::steady_clock::time_point lastIn{};
+	};
 
 	// How the session's word that a quest failed is made here.
 	enum class FailWay : std::uint8_t

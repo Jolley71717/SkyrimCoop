@@ -627,6 +627,11 @@ namespace WorldClock
 		}
 	}
 
+	bool InHelgen()
+	{
+		return InOpening();
+	}
+
 	void Heard(const Protocol::ClockState& a_clock)
 	{
 		if (a_clock.playerId == ourId) {

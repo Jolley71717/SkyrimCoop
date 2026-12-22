@@ -2073,3 +2073,26 @@ TEST("quest audit: a game's own judgement against the audit is the same, apart, 
 	CHECK(QuestRules::CheckAudit(audit, 0x05000100, Class::kShared, 0) == AuditCheck::kNotAudited);  // a mod's or the Creation Club's
 	CHECK(QuestRules::CheckAudit(audit, 0xFE000100, Class::kShared, 0) == AuditCheck::kNotAudited);
 }
+
+TEST("quest opening: held from the first look in it, out only after five seconds without a break, and never held outside it")
+{
+	using Gate = QuestRules::OpeningGate;
+	const auto at = [](int a_ms) { return std::chrono::steady_clock::time_point{} + std::chrono::hours{ 1 } + std::chrono::milliseconds{ a_ms }; };
+	Gate gate;
+	CHECK(gate.See(false, at(0)) == Gate::Step::kNone);
+	CHECK(!gate.Holds());  // a character long out of Helgen waits for nothing
+	CHECK(gate.See(true, at(100)) == Gate::Step::kIn);
+	CHECK(gate.See(true, at(200)) == Gate::Step::kNone);
+	CHECK(gate.Holds());
+	CHECK(gate.See(false, at(1000)) == Gate::Step::kNone);  // between two scenes
+	CHECK(gate.Holds());
+	CHECK(gate.See(true, at(4000)) == Gate::Step::kNone);
+	CHECK(gate.See(false, at(8900)) == Gate::Step::kNone);  // counted from the last time in it
+	CHECK(gate.Holds());
+	CHECK(gate.See(false, at(9000)) == Gate::Step::kOut);  // said once
+	CHECK(!gate.Holds());
+	CHECK(gate.See(false, at(9100)) == Gate::Step::kNone);
+	CHECK(gate.See(true, at(9200)) == Gate::Step::kIn);  // a save of the opening loaded after
+	gate.Clear();
+	CHECK(!gate.Holds());
+}

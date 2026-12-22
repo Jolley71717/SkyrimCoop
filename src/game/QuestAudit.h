@@ -1595,7 +1595,7 @@ namespace QuestRules
 		{ 0x000D0559, "DialogueMarkarthHagsCureSceneMuiriBothela03", 0, true, 0, AuditVerdict::kNotShared, AuditWhy::kUntyped },
 		{ 0x000D055B, "DialogueMarkarthHagsCureSceneMuiriBothela04", 0, true, 0, AuditVerdict::kNotShared, AuditWhy::kUntyped },
 		{ 0x000D055D, "SolitudeFreeform04", 6, false, 0, AuditVerdict::kNotShared, AuditWhy::kMisc },
-		{ 0x000D0593, "MQ101DragonAttack", 1, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
+		{ 0x000D0593, "MQ101DragonAttack", 1, false, 0, AuditVerdict::kNotShared, AuditWhy::kOwnList },
 		{ 0x000D0755, "MGRitual05", 0, false, 0, AuditVerdict::kNotShared, AuditWhy::kUntyped },
 		{ 0x000D0800, "MQ103", 1, false, 0, AuditVerdict::kShared, AuditWhy::kWhole },
 		{ 0x000D1444, "CWFinale", 9, true, 0, AuditVerdict::kLimited, AuditWhy::kHostRun },
