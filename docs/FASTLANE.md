@@ -89,6 +89,11 @@ ground is not clear" and what it is, and the rest of the step does not run, so a
 Someone standing there is given 30 s to move on. It looks once, before the walk: an animal can still run in later.
 When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it stopped at names what stands about it.
 
+**Saves.** A lane saves only as `console save SkyrimCoopLane<name>`. It is not begun while a file of that name is there, whatever its
+ending and capitals, or while the folder cannot be looked at; at the end its save is moved into the run's folder, never deleted.
+`need newest SkyrimCoopLane<name>` goes before anything that may kill our player: that save is the newest there and the game's
+autosaves read as off in both ini files, or the lane stops before the death. From then on a load of any other save stops it.
+
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
 it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`. `${NAME+80}` is a number with 80 added (`${NAME-80}` less it),
@@ -172,6 +177,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
 | `ride` | anywhere outdoors: it goes to `walk`'s place, no horse needed | `ride base` and the console make a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
 | `reconnect` | anywhere in the world | the line to the server is cut for half a minute and comes back: our game goes back in by itself as the same player, the friend is drawn once; cut again and left, it does not |
+| `reconnectdeath` | anywhere quiet | our player dies while the way to the host is tried again: by the game's own death and load, with the line back before that load, and by a down that bleeds out alone; back in once, one of us and up to the friend; a down still waiting as we come back is told again and helped |
 | `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
 | `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
 | `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
@@ -179,6 +185,7 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 | `lent` | anywhere (it jumps to `BleakFallsBarrow01`); a save you can load again | an item a friend's use lent our player leaves no copy when our player stores or drops it: not in a chest, its menu open or shut, and not in a save (it writes and loads its own, `SkyrimCoopLane`); an own item stored with it stays and is told once |
 | `opening` | outdoors, in a game that came by `coc` from the main menu; play it last and quit the game | the Helgen opening stopped part-way, never completed, holds our clock no more: `clock` says `opening=0`, and the hour goes from the opening's 7 to the session's 12 |
 | `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
+| `pickup` | anywhere (it jumps to Esbern's vault in Riften and to Riverwood); load a save again after | a loose thing the friend takes is out of our world; one of ours is told to the friend, once; so is a plant we harvest; of a thing both take at once each has one; a weapon off a rack that our player put down stays when a friend takes theirs |
 | `stash` | anywhere (it jumps to Riverwood's inn); load the save again after | a script takes all our player carries and gives it back while a friend's game says the same of the same chest: every coin and dagger back, none of the friend's, neither told of the other's |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `talklines` | Riverwood's inn, by day, sound on, the game in English, the courier not met yet | a friend hears each line of our talks with three NPCs, the right words, in order, once each: greetings, an answer after a rejoin in the middle of the talk, and the courier's three in a row |

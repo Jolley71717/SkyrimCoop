@@ -23,6 +23,7 @@ SnowShodFarmExterior01 0000BD35 0000003C 40,-27
 QASmoke 00032AE7 - -
 WarehouseBookshelves 000A0359 - -
 WarehouseCrafting 00104871 - -
+WarehousePrefabs 0009174E - -
 WarehouseTraps 000243DF - -
 RiftenEsbernsVault 0003B696 - -
 DarkBrotherhoodSanctuary 000AD5A1 - -

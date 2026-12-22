@@ -163,6 +163,12 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 	CHECK(p.actions[12].count == 3);
 	CHECK(p.actions[13].verb == V::kSwing);
 	CHECK(BotScript::Parse("0 place 0 0 1 2 3\n").error == "line 1: wants place CELL WORLD X Y Z (one of the two 0)");
+	const auto picked = BotScript::Parse("0 pickup A1C20 12FEC\n");
+	REQUIRE(picked.actions.size() == 1);
+	CHECK(picked.actions[0].verb == V::kPickUp);
+	CHECK(picked.actions[0].ref == 0xA1C20);
+	CHECK(picked.actions[0].item == 0x12FEC);
+	CHECK(BotScript::Parse("0 pickup A1C20\n").error == "line 1: wants pickup REF BASE");
 	CHECK(BotScript::Parse("0 drop F 0\n").error == "line 1: wants drop BASE COUNT (1 to 1000)");
 	CHECK(BotScript::Parse("0 door 1A6F4\n").error == "line 1: wants door HEX open|close");
 	CHECK(BotScript::Parse("0 shoot 3BE11 13985 1397D 17\n").error == "line 1: wants shoot PROJECTILE WEAPON AMMO [N] (1 to 16)");
