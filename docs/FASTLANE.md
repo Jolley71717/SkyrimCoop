@@ -149,6 +149,9 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 
 - `fastlane.ps1 <lane> -GoTo 'cow Tamriel -4 -6'`, from the main menu or the world, goes by Riverwood's inn, sets both to 0 there
   and then goes to the place. An encounter that runs already is not ended by them, so give `-GoTo` to the first lane of a game.
+- `fastlane.ps1 <lane> -Quit`, for the last lane of a game: once its checks have passed the game is quit (`qqq`) with the friends still
+  there, and the lane passes only if SKSE wrote of no crash and the game ended its session before it went. Windows gives a game that crashed as it ended the exit code 0 as often
+  as not. SKSE writes of a crash only with `WriteMinidumps=1` under `[Debug]` in `Data\SKSE\SKSE.ini`; without it the lane fails.
 - Every lane, with or without `-GoTo`, sets both to 0 before its first step and is refused (exit 2) by name when an encounter
   runs, the switch does not take, or a menu is open. The developer channel's `encounters` says which run; an older build has no
   such command, and the lane then says that it was not looked for. A build that names every quest is refused as wrong.

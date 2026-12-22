@@ -53,6 +53,7 @@
 #include "steam/SteamTransport.h"
 
 #include <Windows.h>
+#include <future>
 
 namespace Session
 {
@@ -945,6 +946,38 @@ namespace Session
 		}
 		keeper.Stop();
 		EndNow(a_why);
+	}
+
+	void Quit()
+	{
+		keeper.Stop();  // or Active() stays true, and the player's own settings are not put back
+		if (Config::Get().steam && Steam::Available()) {  // also a room entered with no session yet
+			if (role == Role::kHost) {
+				Steam::StopHosting();
+			} else {
+				Steam::Leave();
+			}
+		}
+		if (role == Role::kNone) {
+			return;
+		}
+		// The goodbyes wait for threads (a name being looked up, a transport that does not answer), so they are said on a
+		// thread of their own, and the game is held up for no longer than this: what is not done by then ends with the
+		// process.
+		constexpr auto GOODBYE = 1s;  // NetClient gives its own 300 ms
+		std::promise<void> said;
+		const auto         done = said.get_future();
+		std::thread([ours = std::move(client), theirs = std::move(server), said = std::move(said)]() mutable {
+			ours.reset();  // its destructor says goodbye and ends its thread
+			if (theirs) {
+				theirs->Stop();
+				theirs.reset();
+			}
+			said.set_value();
+		}).detach();
+		const bool ended = done.wait_for(GOODBYE) == std::future_status::ready;
+		role = Role::kNone;
+		logs::info("Session: ended, the game quits{}", ended ? "" : " (its goodbyes took too long: not waited for)");
 	}
 
 	void WorldGone(std::string_view a_why)
