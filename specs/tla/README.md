@@ -151,16 +151,16 @@ length of the trace TLC printed (the shortest it found first; it can differ from
 | SeatLoop_FixEject | pass | 4,429 |
 | SeatLoop_AIPick | violates ActsBounded (F9) | about 30 steps |
 | SeatLoop_FixAIPick | pass | 116 |
-| Body_Engine | pass | 52,634 |
+| Body_Engine | pass | 188,958 |
 | Body_OldJump | violates NoTwoDrivers (placed in the air each frame) | 7 steps |
-| Body_OldLand | violates JumpEnds (a landing the graph turns away) | 12 steps |
-| Body_OldSwim | violates SwimIsTheEngines (the bit written by hand) | 7 steps |
+| Body_OldLand | violates JumpEnds (a landing the graph turns away) | 15 steps |
+| Body_OldSwim | violates SwimIsTheEngines (the bit written by hand) | 10 steps |
 | Body_OldMount | violates NotAskedInJump (a mount asked in a jump) | 9 steps |
 | Body_OldRejoin | violates NotAskedInAir (made again in the saddle, asked as it falls) | 8 steps |
-| Body_OldCell | violates RideEndsByGettingOff (the ridden horse moved by the engine's move) | 6 steps |
+| Body_OldCell | violates RideEndsByGettingOff (the ridden horse moved by the engine's move) | 7 steps |
 | Body_OldSeat | violates LeftSeatIsFree (the sit state written by hand) | 5 steps |
-| Body_OldLine | violates OncePerCrossing (its own depth against the line alone) | not run yet |
-| Body_OldWant | violates WantingEnds (a seat wanted, its action never played) | 8 steps |
+| Body_OldLine | violates OncePerCrossing (its own depth against the line alone) | 7 steps |
+| Body_OldWant | violates WantingEnds (a seat wanted, its action never played) | 11 steps |
 | Body_OldQuickRide | violates StepsAreTheTables (put in the saddle at once) | 4 steps |
 | QuestReset_Calm | pass | 7,410 |
 | QuestReset_NoBarrier | violates BookIsOfOneWorld (before the barrier) | 6 steps |

@@ -78,7 +78,7 @@ expect samples some bodyRise <= 60 -- it was drawn lying in the water
 expect samples last swimming == 0 -- and no longer does
 expect samples last charState == 0 -- it stands on land again
 expect samples all swimRefused == 0 -- never refused by the engine, the start or the stop
-expect engine $COPY bodyRise >= 70 5 -- drawn upright again
+expect samples last bodyRise >= 70 -- drawn upright again (not asked anew: the bot may be gone once the samples are judged)
 dev 'lookat stop'
 expect exit bot:wader 0
 wait until game 'Players: player [0-9]+ left' 10
