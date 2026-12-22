@@ -109,7 +109,7 @@ lp_both() {
 # lp_together: the trips both make, the markers in turn
 lp_together() {
 	local i m n list rc=0 made=0 label="loadprobe (together): both games run through $LOADPROBE_TRIPS trips made together"
-	LP_SLOW=0
+	LP_SLOW=0; mem_note "before the trips together"
 	list=$(lp_shared); n=$(grep -c . <<<"$list")
 	[ "$n" -gt 0 ] || { rig_setup state "$label" "no marker both maps can travel to"; return 0; }
 	for ((i = 1; i <= LOADPROBE_TRIPS; i++)); do
@@ -119,7 +119,7 @@ lp_together() {
 		[ $rc = 2 ] && continue
 		[ $rc = 0 ] && { lp_both "trip $i back to $LOADPROBE_HOME" "console coc $LOADPROBE_HOME"; rc=$?; }
 		[ $rc = 0 ] || { [ -n "$STALL_SEEN" ] && fail "$label" "the $STALL_SEEN stopped on trip $i ($made whole trips before it)"; return 1; }
-		made=$((made + 1))
+		made=$((made + 1)); mem_note "after trip $i of $LOADPROBE_TRIPS"
 	done
 	if [ "$made" -gt 0 ] && [ "$made" -eq "$LOADPROBE_TRIPS" ]; then pass "$label" "$made trips there and back, no game stopped$([ "$LP_SLOW" -gt 0 ] && echo "; $LP_SLOW read(s) unanswered for a while")"
 	else rig_fault state "$label" "$made of $LOADPROBE_TRIPS trips made: the others were refused"; fi
@@ -129,6 +129,7 @@ step_loadprobe() {
 	section "loadprobe: joined, the VM idles in $LOADPROBE_HOME while the host loads"
 	still host; still vm
 	doors_coc "$LOADPROBE_HOME" || return 0
+	mem_note "loadprobe, before the host's loads"
 	lp_phase joined || return 0
 	section "loadprobe: together, both games load at once ($LOADPROBE_TRIPS trips)"
 	lp_together || return 0
@@ -148,7 +149,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	. "$(dirname "${BASH_SOURCE[0]}")/../steps.sh"
 	bad=0; d=$(mktemp -d); G=$d/goes
 	t() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got [$2] want [$3]"; bad=1; fi; }
-	sleep() { :; }; lock_keepalive() { :; }; stall_dump() { echo "dump written"; }; log_since_mark() { :; }
+	sleep() { :; }; lock_keepalive() { :; }; stall_dump() { echo "dump written"; }; mem_note() { echo "$1" >> "$d/mem"; }; log_since_mark() { :; }
 	# go <vm's markers> <the VM stops for good at its n-th load; 0 never> <the VM's reply to travel go>
 	go() {
 		( : > "$G"; A_OUT=$d/o$RANDOM$RANDOM; mkdir -p "$A_OUT"; a_init lp >/dev/null; STALL_SEEN=""; LOADPROBE_TRIPS=3; LOADPROBE_TRIP_WATCH=2
@@ -165,7 +166,9 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 		  lp_together >/dev/null 2>&1; echo "$(cut -f1 "$A_RESULTS" | tr '\n' ' ')$(grep -c '^vm travel' "$G") $(sed -n 's/^vm travel go //p' "$G" | tr '\n' ' ')" )
 	}
 	BOTH="ref=0000000A dist=1 travel=1|ref=0000000B dist=2 travel=1"
+	: > "$d/mem"
 	t "trips: each there and back, the markers in turn" "$(go "$BOTH" 0 "going to x")" "PASS 3 0000000A 0000000B 0000000A "
+	t "trips: the memory noted before them and after each" "$(tr '\n' ',' < "$d/mem")" "before the trips together,after trip 1 of 3,after trip 2 of 3,after trip 3 of 3,"
 	t "trips: only markers both maps have" "$(go "ref=0000000B dist=2 travel=1" 0 "going to x")" "PASS 3 0000000B 0000000B 0000000B "
 	t "trips: a game that stops FAILS, at that trip, and no more are made" "$(go "$BOTH" 3 "going to x")" "FAIL FAIL 2 0000000A 0000000B "
 	t "trips: refused ones are no pass" "$(go "$BOTH" 0 "error: no")" "RIG 3 0000000A 0000000B 0000000A "

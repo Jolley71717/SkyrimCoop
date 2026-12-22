@@ -600,10 +600,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "start: by the host, made in the VM" "$(count "$o" '^PASS vm: DA03.s stage 10 was made here by the session.s word')" 1
 
 	fl() { local o; o=$(QUESTS_SETTLE=0 run "$1" quests_fail_leg host); echo "$(verdicts "$o")"; grep -oE '^FAIL [^:]*: [^:]*' <<<"$o" | cut -c1-60 | tail -1; }
-	fake 1; t "fail: failed in the other too, by the session's word, and stays so" "$(fl fa1)" "PASS=4"
+	fake 1; t "fail: failed in the other too, by the session's word, and stays so" "$(fl fa1)" "PASS=4 "
 	fake 0; t "fail: not failed in the other: fails" "$(fl fa2 | head -1 | grep -o 'FAIL=[1-9]')" "FAIL=2"
-	fake 1; FAILS=0; t "fail: only completed in the other: fails" "$(fl fa3 | head -1)" "FAIL=1 PASS=2"; FAILS=1
-	fake 1; SAYS=completed; t "fail: the session's word turned to completed: fails" "$(fl fa4 | head -1)" "FAIL=1 PASS=3"; SAYS=failed
+	fake 1; FAILS=0; t "fail: only completed in the other: fails" "$(fl fa3 | head -1)" "FAIL=1 PASS=2 "; FAILS=1
+	fake 1; SAYS=completed; t "fail: the session's word turned to completed: fails" "$(fl fa4 | head -1)" "FAIL=1 PASS=3 "; SAYS=failed
 	fake 1 MGRAppJzargo01; NOTAKE=""; fadd vm MGRAppJzargo01 5; t "fail: one a game has started is passed over for the next" "$(run fa5 quests_fail_leg vm | grep -c '^PASS .*MGRAppOnmund01 .* is failed here too')" 1
 	fake 1; fadd vm MGRAppJzargo01 5; fadd host MGRAppOnmund01 5; t "fail: none left is the rig's" "$(fl fa6 | grep -c 'PASS')" 0
 
@@ -645,7 +645,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	# the whole step: all passes with the mod at work, and fails with each part of it missing
 	fake 1; o=$(run 20 step_quests)
 	t "step: all well, no FAIL, RIG or WARN" "$(count "$o" '^(FAIL|RIG|RIGFAULT|WARN) ')" 0
-	t "step: ... every made check passed (stages, objectives, ends, load, rejoin, snapshot)" "$(count "$o" '^PASS .*was made here by the session.s word')" 14
+	t "step: ... every made check passed (stages, objectives, ends, fails, load, rejoin, snapshot)" "$(count "$o" '^PASS .*was made here by the session.s word')" 16
 	fake 2; o=$(run 21 step_quests)
 	t "step: the other game's own scripts doing the same never pass the made checks" "$(count "$o" '^PASS .*was made here by the session.s word')" 0
 	fake 0; o=$(run 22 step_quests)

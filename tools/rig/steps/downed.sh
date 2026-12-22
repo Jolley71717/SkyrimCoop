@@ -655,7 +655,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	t "downed: still down after no help: the later legs are not tried" "$(FD_DEATHS=1 fake_dn nohelp)" "FAIL:3 PASS:9 WARN:1 deaths:0"
 	t "downed: the host's player dead fails, its game closed, the run stopped" "$(fake_dn hostdies)" "FAIL:2 PASS:19 closed stopped"
 	t "downed: never seen down fails W1 and W2" "$(FD_LEGS=$V fake_dn unseen)" "FAIL:2 PASS:16"
-	t "downed: the kneel turned away once, then taken, is a WARN" "$(FD_LEGS=$V fake_dn again)" "WARN:1 PASS:17"
+	t "downed: the kneel turned away once, then taken, is a WARN" "$(FD_LEGS=$V fake_dn again)" "PASS:17 WARN:1"
 	t "downed: the kneel turned away fails W2 (and W1: not kneeling)" "$(FD_LEGS=$V fake_dn turned)" "FAIL:2 PASS:16"
 	t "downed: no bleed-out node is a WARN" "$(FD_LEGS=$V fake_dn nograph)" "PASS:17 WARN:1"
 	t "downed: the helper's walk going nowhere is the rig's, and no help came" "$(FD_LEGS=$V fake_dn nowalk)" "FAIL:3 PASS:8 RIG:1"

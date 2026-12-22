@@ -172,6 +172,21 @@ leg() {
 	"$@"
 }
 
+# mem_read <who>: that machine's memory as its game runs, MB: private= and working= (the game's private bytes and working
+# set), commitLeft= and commitMax= (what Windows can still give, and in all), ramFree=. mem_note <what>: both, a line of the
+# report each and a row of memory.tsv in the run's folder: a game that asks for more at each load on a machine that has
+# little left would stop as the 09:22 hang did.
+MEM_PS='$p = Get-Process SkyrimSE -ErrorAction SilentlyContinue | Select-Object -First 1; $o = Get-CimInstance Win32_OperatingSystem; "private={0:0} working={1:0} commitLeft={2:0} commitMax={3:0} ramFree={4:0}" -f ($p.PrivateMemorySize64 / 1MB), ($p.WorkingSet64 / 1MB), ($o.FreeVirtualMemory / 1KB), ($o.TotalVirtualMemorySize / 1KB), ($o.FreePhysicalMemory / 1KB)'
+mem_read() { if [ "$1" = host ]; then powershell -NoProfile -Command "$MEM_PS"; else vmssh "$MEM_PS"; fi 2>/dev/null | tr -d '\r' | grep -m1 '^private='; }
+mem_note() {
+	local w m k row
+	for w in host vm; do
+		m=$(mem_read "$w"); say "memory (MB), $1: $w: ${m:-not read}"
+		row="$(date +%H:%M:%S)	$w	$1"; for k in private working commitLeft commitMax ramFree; do row="$row	$(field $k "$m")"; done
+		echo "$row" >> "$A_OUT/memory.tsv"
+	done
+}
+
 # ---- a game whose main thread stopped -------------------------------------------------------------------------------
 # The VM's game stopped three times (23:18, 03:32 and 09:22 on 2026-12-20/21): `ping` answers, `where` times out waiting
 # for the game's main thread. The run then went on to close it, and what it was doing was lost. STALL_DUMP writes a full
@@ -195,6 +210,7 @@ stall_check() {
 	for w in host vm; do
 		stalled "$w" || continue
 		STALL_SEEN=$w
+		mem_note "as the $w stopped"
 		log_since_mark "$w" . 2>/dev/null | tail -40 > "$A_OUT/stall-$w-lastlines.txt"
 		fail "$w: its game runs on ($1)" "its main thread has not answered for $STALL_WAIT s; its last lines in $A_OUT/stall-$w-lastlines.txt; dump: $([ "$w" = vm ] && stall_dump || echo "none made for the host's game: dump it by hand before closing it")"
 		return 1
@@ -269,6 +285,10 @@ if [ "${BASH_SOURCE[0]}" = "$0" ] && [ "${1:-}" = selftest ]; then
 	done
 	t "wired: the guard before each step clears menus, and asks for a stopped game" "$(grep -c 'clear_menus \$w "\$1" || return 1' "$RIG/smoke.sh"),$(grep -c 'stall_check "before \$s' "$RIG/smoke.sh"),$(grep -c 'stall_check "as the run ends' "$RIG/smoke.sh")" "1,1,1"
 	t "wired: loadprobe and travel run right after the movement checks, by default" "$(grep -o 'move_host loadprobe travel ' <<<"$STEPS"),$(grep -c loadprobe <<<"$OPTIN_STEPS")" "move_host loadprobe travel ,0"
+
+	mn() { ( said=$1; A_OUT=$d/mem$RANDOM; mkdir -p "$A_OUT"; powershell() { echo "private=5100 working=4000 commitLeft=20000 commitMax=60000 ramFree=9000"; }; vmssh() { echo "$said"; }; mem_note "trip 1" >/dev/null; cut -f2- "$A_OUT/memory.tsv" | tr '\t\n' ' |' ); }
+	t "memory: a row for each game, what the VM says read, what is not read left empty" "$(mn 'private=6200 working=5000 commitLeft=300 commitMax=16000 ramFree=200')" "host trip 1 5100 4000 20000 60000 9000|vm trip 1 6200 5000 300 16000 200|"
+	t "memory: ... none" "$(mn 'ssh: no route')" "host trip 1 5100 4000 20000 60000 9000|vm trip 1     |"
 
 	# own_person: the runner runs none, takes the second person it tries, and one far off is brought
 	op() { # op <takes from the n-th> <distance>

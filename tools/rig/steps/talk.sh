@@ -111,7 +111,7 @@ talk_dist() { field player "$(dc "$1" "pickinfo $2")"; }
 
 talk_open() {
 	local who=$1 npc=$2 r rc=0 aim
-	say "talk: sound: $(talk_sound)"
+	echo "     sound: $(talk_sound)"
 	dc "$who" "lookat stop" >/dev/null
 	stand_up "$who" || rig_fault input "$who: stands up before it talks (a sneak's activation opens pockets)" "the left stick press did not take: $(stand_why "$who")"
 	# f16: the pad's straight walk stuck on what stood between (544-713 u off, 12 s): walk_up steps round it and walks
