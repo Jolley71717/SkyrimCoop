@@ -2,6 +2,8 @@
 # The other two games' side of the photo shoot, run from Git Bash on the PC that hosts (its game and the VM's).
 #   RIG_TOOLS=<checkout>/tools/rig bash players.sh new [host|vm]   a NEW character in each game: coc from the main menu, its
 #                                                                  face made in the character menu, clothes, weapons, god mode
+#   bash players.sh lists                                        no game needed: every console line and id in the lists is one of the
+#                                                                  five base files' (ids.txt); each other command checks this first
 #   RIG_TOOLS=... bash players.sh ports                            before the games start: 7795 free in both, 7796 free here
 #   RIG_TOOLS=... bash players.sh check                            nothing loaded, no box open, autosaves off, helper there
 #   RIG_TOOLS=... bash players.sh look <host|vm> <0|1>             1: that game's free camera on its two friends, HUD hidden, for
@@ -16,6 +18,26 @@
 # out after; it listens on 127.0.0.1:7795 of its own machine only and wants its token (ShootCam.token beside SKSE's logs).
 # Nothing here is a password or a Steam name: the games are reached as the rig's scripts reach them (env.sh).
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Only what every player has: ids.txt names each form, place and race the lists may use, with the base file it is from
+# (Skyrim.esm, Update.esm, Dawnguard.esm, HearthFires.esm, Dragonborn.esm). A console command not known here is refused too.
+lists() {
+	local bad f
+	for f in "$HERE/ids.txt" "$HERE/out/kit-host.txt" "$HERE/out/kit-vm.txt" "$HERE/faces/host.txt" "$HERE/faces/vm.txt"; do [ -s "$f" ] || { echo "STOP: no $f"; return 1; }; done
+	bad=$({ awk -F'\t' '$1 == "creature" { print "placeatme " $2; next } $1 != "expect" { print $3 }' "$HERE"/out/players-*.txt "$HERE"/out/kit-*.txt; awk '$1 == "race" { print "race " $2 }' "$HERE"/faces/*.txt; } | tr -d '\r' | awk -v ids="$HERE/ids.txt" '
+		BEGIN { FS = " "; while ((getline line < ids) > 0) { sub(/\r$/, "", line); split(line, p, "\t"); if (p[2] ~ /^(Skyrim|Update|Dawnguard|HearthFires|Dragonborn)\.esm$/) ok[toupper(p[1])] = 1 } }
+		function id(v) { v = toupper(v); if (v ~ /^[0-9A-F]+$/) sub(/^0+/, "", v); if (!(v in ok)) print "not in the base files: " $0 }
+		$1 == "race" || $1 == "placeatme" { id($2); next }
+		$1 != "console" { if ($1 !~ /^(pad|sneak|draw|third|lookat)$/) print "unknown line: " $0; next }
+		$2 == "coc" || $2 == "cow" || $2 == "fw" { id($3); next }
+		$2 == "tgm" || ($2 == "set" && ($3 == "timescale" || $3 == "gamehour")) { next }
+		$2 ~ /^player\.(additem|equipitem|addspell|equipspell|cast)$/ { id($3); next }
+		$2 ~ /^player\.(setpos|setangle|removeallitems)$/ { next }
+		{ print "unknown console line: " $0 }' | sort -u)
+	[ -z "$bad" ] || { echo "STOP: the lists hold what not every player has, or a line this script does not know:"; echo "$bad"; return 1; }
+	echo "the lists hold only the base game's own ($(grep -c . "$HERE/ids.txt") ids known)"
+}
+[ "${1:-}" != lists ] || { lists; exit; }
+lists >&2 || exit 3
 . "${RIG_TOOLS:?the checkout that has tools/rig}/env.sh"
 set -u
 [ "${1:-}" = out ] || [ "${1:-}" = ports ] || tunnel || { say "the VM's channel is not reachable"; exit 1; }
@@ -67,8 +89,9 @@ new() {
 		for i in $(seq 1 60); do sleep 1; [[ $(send "$who" where) == not\ in\ world* ]] || break; done; sleep 4
 	fi
 	fit "$who"
+	play "$HERE/out/kit-$who.txt"  # dressed first: the start's helmet hides the face
 	r=$(face "$(camport "$who")" "$HERE/faces/$who.txt" "say_$who"); say "$who: $r"; [[ $r == *"face done"* ]] || exit 3
-	play "$HERE/out/kit-$who.txt"; fit "$who"; say "$who: new character ready, no save loaded"
+	fit "$who"; say "$who: new character ready, no save loaded"
 }
 send() { case $2 in *"console save"* | *"console load"* | *qqq* | *quitgame*) say "refused: $2" >&2; echo "error: refused"; return ;; esac
 	case $1 in host) host "$2" ;; vm) vm "$2" ;; esac; }
@@ -82,9 +105,19 @@ press() {
 	done
 	echo "error: did not take"
 }
+third() {  # third person, or that player's own body is in none of its pictures
+	local i a b
+	for i in 1 2 3 4; do
+		a=$(send "$1" where | sed -n "s/.*pos=(\([-0-9.]*\),\([-0-9.]*\),.*/\1 \2/p"); b=$(cam "$(camport "$1")" pos | sed -n "s/.* x=\([-0-9.]*\) y=\([-0-9.]*\).*/\1 \2/p")
+		awk -v s="$a $b" 'BEGIN { n = split(s, v, " "); exit !(n == 4 && (v[1]-v[3])^2 + (v[2]-v[4])^2 > 3600) }' && { echo ok; return; }
+		send "$1" "pad button rs 120" >/dev/null; sleep 1.5
+	done
+	echo "error: did not come on"
+}
 one() {
 	local r i
 	case $2 in
+	"third on") r=$(third "$1") ;;
 	"sneak on" | "sneak off") r=$(press "$1" 1 ls "${2#* }") ;;
 	"draw on" | "draw off") r=$(press "$1" 4 x "${2#* }") ;;
 	*) for i in 1 2 3 4 5 6 7 8 9 10; do r=$(send "$1" "$2"); [[ $r == later* ]] || break; sleep 1; done ;;
@@ -140,5 +173,5 @@ out)
 		say "$w: ShootCam.token $r"; [ "$r" = gone ] || exit 3
 	done ;;
 [1-9] | 1[0-9]) f="$HERE/out/players-$1.txt"; [ -f "$f" ] || { say "no $f"; exit 2; }; for w in ${2:-host vm}; do fit "$w"; done; play "$f" "${2:-}"; for w in ${2:-host vm}; do fit "$w"; done; say "READY scene $1" ;;
-*) sed -n '2,22p' "$0"; exit 2 ;;
+*) sed -n '2,24p' "$0"; exit 2 ;;
 esac
