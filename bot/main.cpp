@@ -23,6 +23,8 @@
 //                 [--ask-weather SECONDS:WORLDHEX:WEATHERHEX[:held|once]] [--end-weather-at SECONDS]  (its own weather magic)
 //                 [--claim HEX[:have|fight|follower]] [--release HEX:SECONDS]  (runs that NPC; hands it over at SECONDS)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
+//                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
+//                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]
 //
 //   Recorded movement (bot/Replay.h):
 //                 [--replay FILE [--replay-loop 1] [--replay-offset 1]]  (sends a recording's states instead of its walk)
@@ -120,6 +122,13 @@ namespace
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
+		case V::kTrap:
+		case V::kTake:
+		case V::kPut:
+		case V::kSit:
+		case V::kGetUp:
+		case V::kSay:
+		case V::kFailQuest:
 		case V::kLeave:
 			return true;
 		default:
@@ -288,6 +297,8 @@ int main(int argc, char* argv[])
 	std::uint32_t                    heardWeather = 0;  // the session's weather last heard
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
+	Protocol::Sit                    sat;          // the furniture it sits in (sat.on)
+	std::uint32_t                    lineSeq = 0;  // Line::seq
 	std::set<std::uint32_t>          talking;
 	std::set<std::uint32_t>          others;   // the other players here
 	// clock: what it says as the session's clock owner; its own weather, and a friend's held weather magic over it
@@ -298,7 +309,7 @@ int main(int argc, char* argv[])
 	Clock::time_point                   clockAt{};
 	auto                                nextClock = started;
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
-	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0;
+	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0, lootTag = 0;
 	const std::uint32_t              run = std::random_device{}() | 1;  // PlayerHits::run: this run's own number
 	bool                             replayToldDone = false;
 	// --record
@@ -447,7 +458,59 @@ int main(int argc, char* argv[])
 			Net::Send(peer, Protocol::Encode(Protocol::Talk{ a_action.ref, false }), true);
 			break;
 		case V::kUse:
-			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq }), true);
+			Net::Send(peer, Protocol::Encode(Protocol::Activation{ .refId = a_action.ref, .seq = ++useSeq, .lent = a_action.lent }), true);
+			break;
+		case V::kTrap:
+			{
+				Protocol::TrapBatch batch;
+				batch.entries.push_back({ .ref = a_action.ref, .base = a_action.item, .kind = static_cast<Protocol::TrapKind>(a_action.index), .phase = a_action.flags });
+				Net::Send(peer, Protocol::Encode(batch), true);
+			}
+			break;
+		case V::kTake:
+		case V::kPut:
+			{
+				Protocol::LootEntry move;
+				move.tag = ++lootTag;
+				move.kind = a_action.verb == V::kTake ? Protocol::LootEntry::kTake : Protocol::LootEntry::kPut;
+				move.holderId = a_action.ref;
+				move.itemId = a_action.item;
+				move.count = a_action.count;
+				for (const auto& packet : Protocol::LootBatches({ move }, Protocol::MessageType::kLoot)) {
+					Net::Send(peer, packet, true);
+				}
+			}
+			break;
+		case V::kSit:
+		case V::kGetUp:
+			{
+				if (a_action.verb == V::kSit) {
+					sat = { .player = playerId, .rider = {}, .furniture = a_action.ref, .base = a_action.item, .x = walker.at.x, .y = walker.at.y, .z = walker.at.z, .on = true };
+				} else if (!sat.on) {
+					std::cout << "getup: not sitting" << std::endl;
+					break;
+				} else {
+					// An end names its player only.
+					sat = { .player = playerId, .on = false };
+				}
+				Protocol::Sits sits;
+				sits.sits.push_back(sat);
+				Net::Send(peer, Protocol::Encode(sits), true);
+			}
+			break;
+		case V::kSay:
+			{
+				Protocol::Line line;
+				line.speaker = a_action.ref;
+				line.seq = ++lineSeq;
+				line.text = a_action.said;
+				Net::Send(peer, Protocol::Encode(line), true);
+			}
+			break;
+		case V::kFailQuest:
+			for (const auto& packet : Protocol::Batches({ { a_action.ref, Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
+				Net::Send(peer, packet, true);
+			}
 			break;
 		case V::kLeave:
 			leaving = true;
@@ -624,6 +687,29 @@ int main(int argc, char* argv[])
 								clock->weather = msg->weather;
 								nextClock = now;
 							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteTraps:
+						if (const auto msg = Protocol::DecodeTrapBatch(data)) {
+							for (const auto& e : msg->entries) {
+								std::cout << std::format("trap {:08X} base {:08X} kind {} phase {} player {}{}", e.ref, e.base, static_cast<int>(e.kind), e.phase, e.playerId,
+											 msg->catchUp ? " (kept)" : "")
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteLoot:
+						if (const auto msg = Protocol::DecodeLootBatch(data)) {
+							for (const auto& e : msg->entries) {
+								std::cout << std::format("loot {:08X} {} {:08X} x{} player {}", e.holderId, e.Puts() ? "put" : e.kind == Protocol::LootEntry::kEmptied ? "emptied" : "take",
+											 e.itemId, e.count, e.playerId)
+										  << std::endl;
+							}
+						}
+						break;
+					case Protocol::MessageType::kRemoteActivate:
+						if (const auto msg = Protocol::DecodeActivation(data)) {
+							std::cout << std::format("use {:08X} player {} lent {}", msg->refId, msg->playerId, msg->lent.size()) << std::endl;
 						}
 						break;
 					default:

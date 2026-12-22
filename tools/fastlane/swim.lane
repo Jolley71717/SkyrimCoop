@@ -5,16 +5,18 @@
 # Water::SwimPlaced sets its swim state), so this lane expects placed, not engine. About a minute.
 #   tools\fastlane\fastlane.ps1 swim
 # Stand outdoors by the river in Riverwood (on the bridge, or the bank by the mill): `swim find 4096` looks for deep
-# water within 4096 units of the player. First a bot stands at the spot it finds, to read the water's surface there
-# (describe's waterZ of its stand-in); then a second bot swims a short line across that spot, 100 units under the
-# surface (about the depth a swimmer's feet hang at).
+# water within 4096 units of the player, and the water's surface there. First a bot is there swimming, to see its stand-in in
+# the water (describe's waterZ); then a second bot swims a short line across that spot, 100 units under the surface (about
+# the depth a swimmer's feet hang at); then a third walks in from the south shore, swims and climbs out (swim-shore.bot), so
+# the start and the end of a swim are judged too. That step takes the player to that shore.
 title the copy of a friend swims where the friend swims
 
 step find-water
 need game
 set SX 'swim find 4096' 'spot=\(([-0-9]+),' -- deep water near the player: its x
 set SY 'swim find 4096' 'spot=\([-0-9]+,([-0-9]+)\)' -- and its y
-bot probe --x $SX --y $SY --seconds 10 -- the friend stands at the spot, to find the water's surface
+set WZ 'swim find 4096' 'water=(-?[0-9]+)' -- the water's surface there, from the game's own water height
+bot probe --x $SX --y $SY --z $WZ --swim on --depth 100 --seconds 12 -- the friend is swimming at the spot
 wait until bot:probe 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
 wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15 -- the game places its stand-in
 set PROBE 'describe standin' 'id=([0-9A-F]{8})' -- that stand-in
@@ -34,11 +36,49 @@ expect engine $COPY swimming == 1 10 -- its swimming bit on (ActorState)
 expect engine $COPY charState == 5 10 -- its controller swimming (engine state)
 expect engine $COPY driver == placed 5 -- placed by us each frame, as a swimmer is
 expect engine $COPY submerged >= 0.5 5 -- mostly under the surface, not standing on the river bed or floating above it
+dev 'lookat $COPY aim' -- the game poses only bodies it draws: look at it for bodyRise
+wait 5 -- turning right round takes it some 4 s
+dev 'lookat'
+expect reply '^looking off=-?1?[0-9]\b' -- in view, within 20 degrees of the middle
 expect rules $COPY body 8 -- its body only does what the Body spec allows (specs/tla/BodyTable.tla): the swim bit and the controller agree
 expect engine $COPY charState == 5 -- still swimming 8 s on, back and forth
 expect engine $COPY swimming == 1
+expect engine $COPY swimTaken >= 1 -- we asked the engine to start it swimming
+expect samples all swimRefused == 0 -- never refused by the engine: its animations would never hear of the swim
+expect samples all bodyRise <= 60 -- it is drawn lying in the water, not standing upright
+dev 'lookat stop'
 
 step out
 expect exit bot:swimmer 0 -- the bot ended well
 need game
 wait until game 'Players: player [0-9]+ left' 10 -- its stand-in goes
+
+step in-and-out
+need game
+dev 'console player.setpos z -120'
+dev 'console player.setpos x 23243'
+dev 'console player.setpos y -42219'
+dev 'console player.setpos z -130'
+wait 2
+expect engine 14 y <= -42190 -- the player is on the south shore, behind where the friend walks in
+bot wader --script '$LANES\swim-shore.bot' --seconds 32 -- walks in, swims out and back, climbs out
+wait until bot:wader 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+expect engine $COPY swimming == 0 -- on land first
+dev 'lookat $COPY aim' -- its way out is straight on from there: in view all the way
+wait 5 -- turning right round takes it some 4 s
+dev 'lookat'
+expect reply '^looking off=-?1?[0-9]\b' -- in view, within 20 degrees of the middle
+expect rules $COPY body 23 -- walking in, swimming and climbing out, its body only does what the Body spec allows
+expect samples some swimming == 1 -- it swam
+expect samples some charState == 5 -- its controller too
+expect samples last swimTaken == 2 -- one start and one stop: it did not take turns at the water's edge
+expect samples some bodyRise <= 60 -- it was drawn lying in the water
+expect samples last swimming == 0 -- and no longer does
+expect samples last charState == 0 -- it stands on land again
+expect samples all swimRefused == 0 -- never refused by the engine, the start or the stop
+expect engine $COPY bodyRise >= 70 5 -- drawn upright again
+dev 'lookat stop'
+expect exit bot:wader 0
+wait until game 'Players: player [0-9]+ left' 10

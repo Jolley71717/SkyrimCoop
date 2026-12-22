@@ -150,6 +150,40 @@ TEST("bot script: a heal on a player, the session's clock and weather magic")
 	CHECK(a[3].ms == 9000);
 }
 
+TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags are the same")
+{
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 sit 1341E 1338C\n1 say 1A66B Hello there friend.\n2 failquest 1AB2C\n3 getup\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 4);
+	CHECK(p.actions[0].verb == V::kSit);
+	CHECK(p.actions[0].ref == 0x1341E);
+	CHECK(p.actions[0].item == 0x1338C);
+	CHECK(p.actions[1].verb == V::kSay);
+	CHECK(p.actions[1].ref == 0x1A66B);
+	CHECK(p.actions[1].said == "Hello there friend.");
+	CHECK(p.actions[2].verb == V::kFailQuest);
+	CHECK(p.actions[2].ref == 0x1AB2C);
+	CHECK(p.actions[3].verb == V::kGetUp);
+	CHECK(BotScript::Parse("0 sit 1341E\n").error == "line 1: wants sit HEX BASE");
+	CHECK(BotScript::Parse("0 say 1A66B\n").error == "line 1: wants say HEX TEXT");
+
+	std::vector<BotScript::Action> flags;
+	CHECK(BotScript::FromFlag("--sit", "1341E:1338C", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--getup-at", "12", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--say", "1A66B:3:Hello there, friend.", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--fail-quest", "1AB2C:4", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--say", "1A66B:Hello", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 4);
+	CHECK(flags[0].verb == V::kSit);
+	CHECK(flags[1].verb == V::kGetUp);
+	CHECK(flags[1].ms == 12000);
+	CHECK(flags[2].verb == V::kSay);
+	CHECK(flags[3].verb == V::kFailQuest);
+	CHECK(flags[2].said == "Hello there, friend.");
+	CHECK(flags[3].ms == 4000);
+}
+
 TEST("bot script: a wrong line refuses the whole script, saying where and what it wants")
 {
 	CHECK(BotScript::Parse("0 goto 1 2\n").error == "line 1: wants goto X Y Z");
@@ -203,6 +237,49 @@ TEST("bot flags: each action flag is a script line at its time; the bot's own fl
 	CHECK(BotScript::FromFlag("--release", "1A66B", a) == R::kBad);  // it needs its time
 	CHECK(BotScript::FromFlag("--mount", "horse", a) == R::kBad);
 	CHECK(a.size() == 8);
+}
+
+TEST("bot script and flags: a trap's word, a claw door's puzzle, a chest's moves and a use with what it lends")
+{
+	using R = BotScript::FlagResult;
+	using V = BotScript::Verb;
+	const auto p = BotScript::Parse("0 trap 247B7 22F54 tripwire fired\n1 trap 4E2BA 4E2AB ring 3\n2 take 1A66B F 10\n3 put 1A66B F 5\n4 use 1A66B 4B56C:1 F\n");
+	CHECK(p.error.empty());
+	REQUIRE(p.actions.size() == 5);
+	CHECK(p.actions[0].verb == V::kTrap);
+	CHECK(p.actions[0].ref == 0x247B7);
+	CHECK(p.actions[0].item == 0x22F54);
+	CHECK(p.actions[0].index == static_cast<std::uint8_t>(Protocol::TrapKind::kTripwire));
+	CHECK(p.actions[0].flags == Protocol::Trap::kFired);
+	CHECK(p.actions[1].flags == 3);
+	CHECK(p.actions[2].verb == V::kTake);
+	CHECK(p.actions[2].count == 10);
+	CHECK(p.actions[3].verb == V::kPut);
+	REQUIRE(p.actions[4].lent.size() == 2);
+	CHECK(p.actions[4].lent[0].base == 0x4B56C);
+	CHECK(p.actions[4].lent[1].count == 1);
+	CHECK(!BotScript::Parse("0 trap 247B7 22F54 tripwire armed\n").error.empty());  // never set again
+	CHECK(!BotScript::Parse("0 trap 247B7 22F54 ring 4\n").error.empty());
+	CHECK(!BotScript::Parse("0 trap 247B7 22F54 clawdoor disarmed\n").error.empty());
+	CHECK(!BotScript::Parse("0 take 1A66B F 0\n").error.empty());
+
+	std::vector<BotScript::Action> a;
+	CHECK(BotScript::FromFlag("--trap", "4E2B9:4E2A9:clawdoor:fired:6", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--trap", "247B7:22F54:tripwire:fired", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--take", "1A66B:F:10:2.5", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--put", "1A66B:F:10", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--use", "1A66B", a) == R::kAdded);
+	CHECK(BotScript::FromFlag("--use", "1A66B:3:4B56C:2", a) == R::kAdded);
+	REQUIRE(a.size() == 6);
+	CHECK(a[0].ms == 6000);
+	CHECK(a[1].ms == 0);
+	CHECK(a[2].ms == 2500);
+	CHECK(a[2].count == 10);
+	CHECK(a[4].lent.empty());
+	CHECK(a[5].ms == 3000);
+	CHECK(a[5].lent[0].count == 2);
+	CHECK(BotScript::FromFlag("--trap", "247B7:22F54:tripwire", a) == R::kBad);
+	CHECK(BotScript::FromFlag("--take", "1A66B:F", a) == R::kBad);
 }
 
 TEST("bot flags: --face keeps a heading whichever way it goes (a strafe); --relative points are offsets from where it stands")

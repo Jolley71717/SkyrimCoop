@@ -1,5 +1,7 @@
 #pragma once
 
+#include "game/WaterRules.h"
+
 #include <chrono>
 #include <optional>
 #include <string>
@@ -35,6 +37,7 @@ namespace Water
 	{
 		bool started = false;  // SetSwimming(true) changed the bit: the swim start action asked
 		bool stopped = false;  // SetSwimming(false) changed the bit: the swim stop action asked
+		bool again = false;    // the action asked once more, one before not performed (WaterRules::SwimTold)
 		bool refused = false;  // ... and the action was not performed (the bit is changed all the same)
 	};
 
@@ -44,7 +47,10 @@ namespace Water
 	// ID 36921; AE +6AE890, ID 37946: the actor state's swimming bit, and the swim start or stop action when it changed)
 	// and the character controller's wanted state (+0x21C: 5, the swim; 0 or 2 out of it) and fall start (+0x240).
 	// a_ownerSwims: its owner's state says it swims (only a way out of the swim below the line, never in).
-	SwimDone SwimPlaced(RE::Actor* a_actor, bool a_ownerSwims);
+	// Nothing is done before it has its 3D, an attached cell and an animation graph: Actor::Update does not reach its water
+	// step without the first two (+67A7E0), and an action asked with no graph is not performed (+6DFBC0, ID 38949).
+	// a_told: what its graph has taken, kept by the caller for this actor.
+	SwimDone SwimPlaced(RE::Actor* a_actor, bool a_ownerSwims, WaterRules::SwimTold& a_told);
 
 	// Each tick in a session: our player's swimming and being under water, for `swim` (when each last changed).
 	void Sample();

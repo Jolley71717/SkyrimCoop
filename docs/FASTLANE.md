@@ -52,6 +52,9 @@ starts anything (`tools/fastlane/proof.ps1`, also with `-Check`) and refuses it,
   `not`, after another check of the same ref in the step;
 - a `!=` has no check of the same ref before it in its step: it holds for any other value;
 - a regex matches an empty line, a `$NAME` is set by no line, or the lane checks nothing;
+- the same for one field of the samples: `expect samples last swimming == 0` wants an `expect samples some swimming == 1`
+  before it, and a `never` wants the step's `expect rules`. `need clear` shows the ground and nobody on it, so it is no proof
+  for a `none` on the game's log;
 - a `none` of a lane of this repository looks for words no source file says: the line it watches for was renamed.
 
 As it runs, a check whose proof failed is a FAIL ("nothing to judge"), not a PASS. So are: a field that is not there, for
@@ -75,7 +78,11 @@ bot's flag left out, before it counts.
 
 `ground DX,DY DX,DY` answers with a walk over the land's own height between those offsets from the player, for a bot's
 `--path`: the bot knows no ground, and a friend walking level through a hill has its stand-in dropped or put back all the
-way. It knows no rocks or trees either: pick open ground.
+way. It knows no rocks or trees either. `need clear DX,DY DX,DY` asks the game that (`ground clear`: the engine's own rays
+along the way, for a body's width, on the layer characters collide on). When something solid is met the check FAILs with "the
+ground is not clear" and what it is, and the rest of the step does not run, so a rock can't look like a movement fault.
+Someone standing there is given 30 s to move on. It looks once, before the walk: an animal can still run in later.
+When a copy was held somewhere, `dev 'ground around X,Y,Z'` with the place it stopped at names what stands about it.
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes
@@ -92,6 +99,9 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `charState` `wantState` | its character controller's state (0 on the ground, 1 jumping, 2 in the air, 5 swimming) and the one Actor::Update asks for |
 | `airborne` `inJumpState` `fallTime` | in the air or jumping; its graph in a jump; how long it has fallen |
 | `swimming` `inWater` `submerged` `waterZ` `depth` | its swimming bit; in water; how much of it is under; the surface; how deep |
+| `swimTaken` `swimRefused` | a friend's stand-in only: swim starts and stops asked of the engine, and those it did not perform (its animations were not told) |
+| `bodyRise` | how upright its body is drawn, pelvis to head: about 85 to 90 degrees standing, far less when it swims forward. The game poses only bodies it draws: `dev 'lookat <ref> aim'` first |
+| `pathOff` `pathUp` | how far it is from where its path has it, across the ground and up; put back on it at 128 across. `none` when the engine is not moving it for us |
 | `sit` `mounted` `mount` `rider` | sit or sleep state; on a horse and which; a horse's rider (`standin:<player>` for a friend) |
 | `driver` | `engine` when the engine moved it this frame by its own controller, `placed` when we set its place, `none` when neither (a rider carried by its horse) |
 | `placedThisFrame` `stepBy` `stepAge` `placedAge` | how the last frame moved it, and how long ago |
@@ -103,19 +113,27 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | Lane | Where to stand | What it checks |
 |---|---|---|
 | `smoke` | anywhere | the bot, the server and the game see each other join and leave; the stand-in drawn |
-| `walk` | outdoors, 2000 units clear north and east (`cow Tamriel -4 -6` is open plain) | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
+| `walk` | anywhere outdoors: it goes to cell Tamriel 10,0, clear of solid things for 3500 units north and 1800 east | walk, run, strafe (`--face`), sprint and sneak: `driver=engine`, `expect smooth` |
+| `slope` | anywhere outdoors: it goes to a 24 degree slope (cell Tamriel 10,-1) | a friend walking up it, facing ahead and strafing: the copy keeps up (`pathOff`) |
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
-| `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged` |
+| `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
+| `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
+| `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
+| `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
+| `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
+| `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
 
-The bot's flags for these: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
+The bot's flags for `heal` and `weather`: `--heal-player SECONDS:ID:ITEM:MAGNITUDE[:INDEX]` (its own spell on a player; ID 0 is the
 first other one), `--clock WORLD:WEATHER[:HOUR]` (it says the session's clock, when it is the clock's owner: in the
 session before the game; and it takes a friend's weather magic as the owner's game does), `--ask-weather
 SECONDS:WORLD:WEATHER[:held|once]` and `--end-weather-at SECONDS`.
 
-The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
+The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
+claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
 
 ## `expect rules`: a body's states against a table
@@ -145,6 +163,16 @@ stays on a FAIL or with `-KeepLogs`.
 | FAIL | samples too sparse to judge | the hole (more than 500 ms, at the end too), or how far apart half of them are (more than 100 ms) |
 | SKIP | no game | |
 
+`expect samples all|some|last <field> <op> <value>` then looks at one field through those same samples, in the same step: every
+one of them (a FAIL gives the first that is not), at least one, or the last. Samples that have `none` there are left out, and
+fewer than ten with a value is a FAIL. Use it to show that the thing happened, and how far a value went:
+
+```
+expect rules $COPY body 9
+expect samples some swimming == 1
+expect samples all pathOff <= 64
+```
+
 It judges what happens while it samples: put it after the check that sees the friend do the thing. A pass says the body
 did nothing the table forbids, not that it did the thing.
 
@@ -153,6 +181,8 @@ did nothing the table forbids, not that it did the thing.
 - The bot sends no NPC states, so it cannot move a horse: `ride` checks that the stand-in stays on its horse while the
   friend rides, not that the horse goes with it.
 - A swimmer's stand-in is placed by us each frame by design (`Water::SwimPlaced`), so `swim` expects `driver=placed`.
+- `swim`'s last step, in-and-out, fails today, and for a real fault: at the water's edge the copy decides by its own depth
+  against one line (0.70 of it under), so it stops while its friend still swims, or starts again for a frame.
 - The dev channel closes a connection quiet for 15 s, so the runner opens one idle for 10 s again before a command. A
   command that got no answer is not sent again: it may have run. Its line reads the error, and the next one gets a new
   connection.
