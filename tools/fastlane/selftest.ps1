@@ -302,6 +302,18 @@ expect engine `$COPY charState == 5 1 -- never swims
 "@
 	Test-Case 'an engine field that never comes: FAIL, exit 1' @($engineFail) 1 @('FAIL.*never swims', 'charState=0')
 
+	$engineLate = Write-Lane 'engine-late' @"
+title a field is read once more as its time is up
+step one
+need game
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+dev 'fake body 0:late=0;800:late=1;1700:late=2'
+expect engine `$COPY late == 1 1 -- there after 0.8 s of 1
+expect engine `$COPY late == 2 0 -- not there yet
+dev 'fake body off'
+"@
+	Test-Case 'an engine field that comes in the last half second is seen, one that comes later is not' @($engineLate) 1 @('PASS.*there after 0.8 s of 1', 'FAIL.*not there yet')
+
 	# has, none and count see a later step's lines (they once saw none after the first step, so every none passed).
 	$window = Write-Lane 'window' @"
 title a later step's log lines are seen, the step before's are not
