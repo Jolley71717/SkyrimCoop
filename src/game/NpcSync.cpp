@@ -8,6 +8,7 @@
 #include "game/CopyHealth.h"
 #include "game/Allies.h"
 #include "game/Damage.h"
+#include "game/DeathListeners.h"
 #include "game/Furniture.h"
 #include "game/PairRules.h"
 #include "game/Pairs.h"
@@ -84,6 +85,11 @@ namespace NpcSync
 			RE::FormID                       id = 0;
 			NpcRules::Kind                   kind = NpcRules::Kind::kCreature;
 			Clock::time_point                seen{};
+			// How long it has been loaded here, no pause counted (NpcRules::LoadedAfter), and the quests that would hear its
+			// death, looked up when it is first wanted dead (DeathListeners).
+			Clock::duration                                        loadedFor{};
+			std::optional<std::vector<DeathListeners::Listener>> deathListeners;
+			bool                                                 waitSaid = false;  // kept still for one of them, said and counted once a load
 			std::optional<Clock::time_point> unownedSince;
 			std::optional<Clock::time_point> lastClaim;
 			Clock::time_point                nextState{};
@@ -133,6 +139,7 @@ namespace NpcSync
 			// never placed, never taken out, only let go of
 			bool                  twin = false;
 			Clock::time_point     placedAt{};
+			Clock::time_point     shownSince{};    // since when that actor, one of the load order, shows it
 			RE::FormID            placedBase = 0;  // the base of the actor we placed, as the game made it
 			Clock::time_point     placeAfter{};
 			// a body taken out for a save (BeforeSave): placed again where it lay once the save is written. Its runner sends no
@@ -247,6 +254,7 @@ namespace NpcSync
 			// they loaded for the session's word; copies set to a share.
 			std::uint64_t ownBlowsSaid = 0;  // our player's blows on NPCs we run, said as our own applied answers
 			std::uint64_t hitsIn = 0, hitsApplied = 0, healthsSent = 0, healthsIn = 0, deathsSent = 0, deathsIn = 0, killsOnLoad = 0, healthSets = 0;
+			std::uint64_t questWaits = 0, questWaitsOver = 0;  // the session's dead kept still for a quest to hear their death, and of those, how many it never came for
 			std::uint64_t sessionRaises = 0;  // the session's dead raised on purpose here (CopyHealth::Raises)
 			// Spells (SpellRules.h): a copy's voice readied as its runner's, or not known here; magicka given back to copies
 			// (times); actors a stand-in or another game's NPC's copy made here, ended by their effect's dispel or taken out.
@@ -1509,6 +1517,8 @@ namespace NpcSync
 			for (const auto* handles : { &lists->highActorHandles, &lists->middleHighActorHandles }) {
 				scanned.insert(scanned.end(), handles->begin(), handles->end());
 			}
+			const auto  ui = RE::UI::GetSingleton();
+			const bool  paused = ui && ui->GameIsPaused();
 			std::size_t commanded = 0, commandedOutside = 0;
 			if (const auto process = player->GetActorRuntimeData().currentProcess; process && process->middleHigh) {
 				for (const auto& data : process->middleHigh->commandedActors) {
@@ -1569,6 +1579,7 @@ namespace NpcSync
 						npc = Loaded{ .handle = actor->GetHandle(), .id = id };
 					}
 					npc.kind = KindOf(actor.get());
+					npc.loadedFor = npc.seen == Clock::time_point{} ? Clock::duration::zero() : NpcRules::LoadedAfter(npc.loadedFor, a_now - npc.seen, paused);
 					npc.seen = a_now;
 					if (!actor->IsDead()) {
 						const auto owner = owners.find(key);
@@ -1619,6 +1630,31 @@ namespace NpcSync
 			return it != copies.end() && NpcRules::HoldsDeath(it->second.crashAt, it->second.flyingAt, a_now);
 		}
 
+		// One the session has dead, alive here: the quest whose start its death waits for (NpcRules::WaitsForQuest), or null.
+		RE::TESQuest* DeathWaitsFor(Loaded& a_npc, RE::Actor* a_actor)
+		{
+			if (!NpcRules::WaitsForQuest(true, a_npc.loadedFor)) {
+				return nullptr;
+			}
+			if (!a_npc.deathListeners) {
+				a_npc.deathListeners = DeathListeners::Of(a_actor);
+			}
+			return DeathListeners::Unready(*a_npc.deathListeners, a_actor);
+		}
+
+		// Its wait is over, whichever way: let go of, before either kill of it below (a no-op for one never kept still).
+		void EndDeathWait(const Key& a_key, Loaded& a_npc, RE::Actor* a_actor)
+		{
+			if (!DeathListeners::LetGo(a_npc.id)) {
+				return;
+			}
+			const auto late = a_npc.deathListeners ? DeathListeners::Unready(*a_npc.deathListeners, a_actor) : nullptr;
+			counts.questWaitsOver += late ? 1 : 0;
+			logs::info("NPCs: {:08X}, kept still, {} {} ms after it loaded", a_key.id,
+				late ? std::format("waits no longer: {} did not come to hold it,", DeathListeners::NameOf(late)) : std::string{ "is held by every quest that would hear its death," },
+				std::chrono::duration_cast<std::chrono::milliseconds>(a_npc.loadedFor).count());
+		}
+
 		void SendClaims(const SendFn& a_send, Clock::time_point a_now, const std::optional<Protocol::PlayerState>& a_here, const std::vector<Protocol::PlayerState>& a_friends)
 		{
 			{
@@ -1640,6 +1676,7 @@ namespace NpcSync
 					NoteFight(speaker->GetFormID(), a_now);
 				}
 			}
+			std::vector<RE::FormID> keptStill;  // the session's dead held for a quest (DeathListeners::Hold)
 			for (auto& [key, npc] : loaded) {
 				const auto actor = npc.handle.get();
 				if (!actor || actor->GetFormID() != npc.id) {
@@ -1692,8 +1729,22 @@ namespace NpcSync
 					const bool alive = looks == CopyHealth::DeadLooks::kRisen;
 					// (one in a kill move or another pair is left to it, and a copy whose runner's body crashes is left to its
 					// crash, and either is killed after if it lives; meanwhile it stays here, never asked for, so nobody takes
-					// over a falling body)
-					if (!alive || NpcRules::KillsSessionDeadNow(actor->IsInKillMove() || Pairs::Held(actor.get()), CrashHeld(key, a_now))) {
+					// over a falling body). One that a quest about to start would hear die waits for that quest, kept still
+					// meanwhile: it neither fights nor is hit.
+					const auto waitsFor = alive ? DeathWaitsFor(npc, actor.get()) : nullptr;
+					if (waitsFor) {
+						keptStill.push_back(npc.id);
+						if (DeathListeners::Hold(actor.get()) && !npc.waitSaid) {
+							npc.waitSaid = true;
+							++counts.questWaits;
+							logs::info("NPCs: {:08X} is dead in the session and lives here as it loaded, but {} would hear its death and does not hold it yet: kept still until it "
+									   "does, {} s at most",
+								key.id, DeathListeners::NameOf(waitsFor), NpcRules::QUEST_WAIT.count());
+						}
+					} else if (alive) {
+						EndDeathWait(key, npc, actor.get());
+					}
+					if (!alive || NpcRules::KillsSessionDeadNow(actor->IsInKillMove() || Pairs::Held(actor.get()), CrashHeld(key, a_now), waitsFor != nullptr)) {
 						const auto risenBefore = deadHere.risen;
 						switch (deadHere.Look(npc.id, alive, a_now)) {
 						case CopyHealth::DeadDo::kKill:
@@ -1799,6 +1850,7 @@ namespace NpcSync
 				}
 			}
 			flush();
+			DeathListeners::LetGoOthers(keptStill);
 		}
 
 		// The NPCs we run: their states at their rate, their gear when it changed, and their events as they came.
@@ -2067,6 +2119,7 @@ namespace NpcSync
 						if (actor && copy.actorId != actor->GetFormID()) {
 							copy.handle = actor->GetHandle();
 							copy.actorId = actor->GetFormID();
+							copy.shownSince = a_now;
 							copy.geared = false;
 						} else if (!actor && copy.actorId != 0) {
 							if (const auto was = copy.handle.get()) {
@@ -2694,6 +2747,7 @@ namespace NpcSync
 				RE::FormID      id = 0;
 				std::uint32_t   runner = 0;
 				bool            crashing = false;  // NpcRules::HoldsDeath
+				Clock::time_point since{};         // Copy::shownSince
 			};
 			std::vector<Shown> shown;
 			{
@@ -2701,7 +2755,7 @@ namespace NpcSync
 				for (const auto& [key, copy] : copies) {
 					const auto owner = owners.find(key);
 					if (copy.actorId != 0 && owner != owners.end() && owner->second != ourId) {
-						shown.push_back({ key, copy.handle, copy.actorId, owner->second, NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now) });
+						shown.push_back({ key, copy.handle, copy.actorId, owner->second, NpcRules::HoldsDeath(copy.crashAt, copy.flyingAt, a_now), copy.shownSince });
 					}
 				}
 			}
@@ -2736,6 +2790,16 @@ namespace NpcSync
 				// the body: never killed again for it, the caster's summon until it ends.
 				const bool dead = actor->IsDead() || (copy.RunnerDead() && Reanimated(actor.get()));
 				const auto killer = dead ? actor->GetKiller() : nullptr;
+				// A death that waits for a quest to hear it (SendClaims keeps the copy still meanwhile; one just loaded, which
+				// no scan has seen yet, is left to the next).
+				bool waitsForQuest = false;
+				if (!dead && copy.RunnerDead() && !one.key.IsSpawn()) {
+					const auto npc = loaded.find(one.key);
+					waitsForQuest = npc != loaded.end() ? DeathWaitsFor(npc->second, actor.get()) != nullptr : a_now - one.since < SCAN_EVERY * 2;
+					if (npc != loaded.end() && !waitsForQuest) {
+						EndDeathWait(one.key, npc->second, actor.get());
+					}
+				}
 				// What is owed of a kill held here: sent once its runner's word is here, nothing once it is dead.
 				CopyHealth::HeldKills::Due owed;
 				if (dead || copy.RunnerDead()) {
@@ -2747,7 +2811,7 @@ namespace NpcSync
 				const CopyHealth::Seen seen{ .share = CopyHealth::ShareOf(HealthOf(actor.get()), max),
 					.dead = dead,
 					.inKillMove = actor->IsInKillMove(),
-					.crashing = one.crashing,
+					.deathWaits = one.crashing || waitsForQuest,
 					.floor = 1.0f / max,
 					.ourDamage = OursOn(actor.get(), max),
 					.killedByUs = killer && player && killer == player && !Allies::IsFriends(one.id),
@@ -3029,6 +3093,7 @@ namespace NpcSync
 		ourDeaths.clear();
 		deathsSaid.clear();
 		deadHere.Clear();
+		DeathListeners::LetGoAll();
 		std::scoped_lock r{ raiseLock };
 		raises.Clear();
 	}
@@ -3606,6 +3671,7 @@ namespace NpcSync
 		if (!active) {
 			return;
 		}
+		DeathListeners::LetGoAll();
 		// The load takes every actor of the old world: copies are found again in the new one (a spawn's copy placed
 		// again); what we ran is let go of in the next frame (Frame's releases: none of it is loaded now).
 		std::scoped_lock l{ copyLock };
@@ -3642,6 +3708,8 @@ namespace NpcSync
 
 	void BeforeSave()
 	{
+		DeathListeners::LetGoAll();  // no save holds one kept still
+		nextScan = {};               // the next frame keeps it still again
 		{
 			std::scoped_lock l{ copyLock };
 			std::size_t      taken = 0;
@@ -3839,7 +3907,7 @@ namespace NpcSync
 				"actionsSent={} actionsIn={} echoesSkipped={} played={} refusedEvents={} walkRefused={} eventsLost={} gearSent={} gearIn={} gearMissing={} "
 				"gearSkipped={} gearTakenOff={} spawnsEnded={} spawnsGone={} spawnsPlaced={} spawnsTaken={} bodiesOpened={} bodiesClosed={} unshared={} lookDiffers={} fallbacks={}/{}/{} talkOwnAi={} recelled={} recelledMounts={} hooked={} "
 				"hitsSent={} hitsApplied={} hitsRefused={} hitsLost={} givenBack={} takenBack={} hitsIn={} hitsInApplied={} ownBlowsSaid={} healthsSent={} healthsIn={} deathsSent={} "
-				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
+				"deathsIn={} copyKills={} killsOnLoad={} deadRisen={} deadGivenUp={} questWaits={} questWaitsOver={} sessionRaises={} raisesHooked={} saveKills={} revived={} healthSets={} dead={} "
 				"pairActionsSent={} heldActionsDropped={} crashes={} crashStatesIn={} deathsHeld={} deathsHeldOurs={} heldKills={} killMovesLet={} deathsHeldScript={} "
 				"scriptKills={} owedKillsPut={} deathsHeldEssential={} scriptKillsRefused={} made={} madeShared={} madeTwins={} madeAdopted={} hitTicks={} hitsAgain={} farSnaps={} ourCommanded={} ourCommandedOutside={}",
 				active ? 1 : 0, loaded.size(), run, owners.size(), copies.size(), shown, mirrored, spawnCopies, kindList, counts.claims, counts.granted, counts.refused, counts.released,
@@ -3847,7 +3915,7 @@ namespace NpcSync
 				counts.gearMissing, counts.gearSkipped, counts.gearTakenOff, counts.spawnsEnded, counts.spawnsGone, counts.spawnsPlaced, counts.spawnsTaken, counts.bodiesOpened, counts.bodiesClosed, counts.unshared, counts.lookDiffers, counts.fallbackSilent, counts.fallbackElsewhere,
 				counts.fallbackFar, counts.fallbackTalking, counts.recelled, counts.recelledMounts, originalNotify ? 1 : 0, healthCounts.sent, healthCounts.applied, healthCounts.refused, healthCounts.lost,
 				healthCounts.givenBack, healthCounts.takenBack, counts.hitsIn, counts.hitsApplied, counts.ownBlowsSaid, counts.healthsSent, counts.healthsIn, counts.deathsSent, counts.deathsIn,
-				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
+				healthCounts.kills, counts.killsOnLoad, deadHere.risen, deadHere.givenUp, counts.questWaits, counts.questWaitsOver, counts.sessionRaises, raisesHooked.load(), healthCounts.saveKills, healthCounts.revived,
 				counts.healthSets, sessionDead.size(), pairActionsSent, heldActionsDropped.load(), counts.crashes, counts.crashStatesIn, deathsHeld.load(), deathsHeldOurs.load(),
 				healthCounts.heldKills, deathsLetMoves.load(), deathsHeldScript.load(), healthCounts.scriptKills, owedKillsPut.load(), deathsHeldEssential.load(),
 				scriptKillsRefused.load(), ourMade.size(), madeCounts.shared, madeCounts.twins, madeCounts.adopted, healthCounts.ticks, healthCounts.again, counts.farSnaps, counts.ourCommanded, counts.ourCommandedOutside);

@@ -1060,9 +1060,9 @@ TEST("copy health: a flyer shot down in its runner's game dies here once its bod
 	r.Look({ .share = 1.0f });
 	r.copy.Died();
 	// Its runner's body still falls and slides (NpcRules::Crash): the copy follows it, alive.
-	CHECK(r.Look({ .share = 0.5f, .crashing = true }).what == Do::kNothing);
+	CHECK(r.Look({ .share = 0.5f, .deathWaits = true }).what == Do::kNothing);
 	r.t += 5s;
-	CHECK(r.Look({ .share = 0.5f, .crashing = true }).what == Do::kNothing);
+	CHECK(r.Look({ .share = 0.5f, .deathWaits = true }).what == Do::kNothing);
 	CHECK(r.counts.kills == 0u);
 	// It lies still: killed there.
 	CHECK(r.Look({ .share = 0.5f }).what == Do::kKill);

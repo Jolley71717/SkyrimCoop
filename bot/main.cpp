@@ -127,6 +127,8 @@ namespace
 		case V::kEndWeather:
 		case V::kClaim:
 		case V::kRelease:
+		case V::kDied:
+		case V::kRun:
 		case V::kTalk:
 		case V::kUntalk:
 		case V::kUse:
@@ -343,6 +345,7 @@ int main(int argc, char* argv[])
 	bool                             replayToldDone = false;
 	// spawn: the NPCs its game made, each an id of its own (FF as a game's are, never used twice) and its base
 	std::map<std::uint32_t, std::uint32_t> spawns;
+	std::map<std::uint32_t, std::uint32_t> runs;  // the placed NPCs it says it runs (kRun), and their bases
 	std::uint32_t                          nextSpawn = 0xFF000800;
 	std::uint32_t                          spawnSequence = 0;
 	// drop: the drops offered and not yet said to lie there, by nonce; takedrops, help
@@ -505,12 +508,22 @@ int main(int argc, char* argv[])
 			break;
 		case V::kClaim:
 		case V::kRelease:
+			runs.erase(a_action.ref);
 			{
 				Protocol::NpcClaims claims;
 				claims.claims.push_back({ key(a_action.ref), a_action.verb == V::kRelease ? Protocol::ClaimWhy::kRelease : static_cast<Protocol::ClaimWhy>(a_action.flags) });
 				Net::Send(peer, Protocol::Encode(claims), true);
 				watched.insert(a_action.ref);
 			}
+			break;
+		case V::kRun:
+			runs[a_action.ref] = a_action.item;
+			Net::Send(peer, Protocol::Encode(Protocol::NpcClaims{ .claims = { { key(a_action.ref), Protocol::ClaimWhy::kFight } } }), true);
+			watched.insert(a_action.ref);
+			break;
+		case V::kDied:
+			runs.erase(a_action.ref);
+			Net::Send(peer, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { key(a_action.ref), playerId, 0 } } }), true);
 			break;
 		case V::kTalk:
 			talking.insert(a_action.ref);
@@ -968,6 +981,7 @@ int main(int argc, char* argv[])
 					talking.clear();
 					mount = 0;
 					spawns.clear();
+					runs.clear();
 					offeredDrops.clear();
 					isDown = false;
 					held.Left();
@@ -1075,18 +1089,24 @@ int main(int argc, char* argv[])
 				state.flags = flags;
 			}
 			Net::Send(peer, Protocol::Encode(state), false);
-			// Its spawns stand beside it, on foot, in a row.
-			if (!spawns.empty()) {
+			// Its spawns, and the placed NPCs it runs, stand beside it, on foot, in a row.
+			if (!spawns.empty() || !runs.empty()) {
 				Protocol::NpcStates states;
 				++spawnSequence;
 				float beside = 0.0f;
-				for (const auto& [id, base] : spawns) {
+				const auto stands = [&](const Protocol::NpcKey& a_key, std::uint32_t a_base) {
 					auto at = state;
 					at.sequence = spawnSequence;
 					at.flags = Protocol::kNone;
 					beside += 90.0f;
 					at.x += beside;
-					states.npcs.push_back({ .key = { id, playerId }, .base = base, .state = at });
+					states.npcs.push_back({ .key = a_key, .base = a_base, .state = at });
+				};
+				for (const auto& [id, base] : spawns) {
+					stands({ id, playerId }, base);
+				}
+				for (const auto& [id, base] : runs) {
+					stands(key(id), base);
 				}
 				Net::Send(peer, Protocol::Encode(states), false);
 			}

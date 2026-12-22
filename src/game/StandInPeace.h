@@ -39,6 +39,8 @@ namespace StandInPeace
 	// In a stand-in's own update, after the engine's (RemotePlayers' update hook, on the thread that updates it): the
 	// ghost flag kept on. Any thread.
 	void AfterUpdate(RE::Actor* a_standIn);
+	// The engine's own SetGhost: weapons and spells pass through the actor (true), or no longer.
+	void SetGhost(RE::Actor* a_actor, bool a_ghost);
 	// Once a tick in a session, after RemotePlayers::Frame: the sweep of actors fighting a stand-in, and of stand-ins in a
 	// fight (PeaceRules::SWEEP_EVERY).
 	void Frame();

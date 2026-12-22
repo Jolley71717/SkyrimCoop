@@ -816,17 +816,56 @@ TEST("npc rules: a body is not dressed in its runner's gear, and a copy that sta
 TEST("npc rules: the session's dead is not killed here in a kill move or while its runner's body crashes, and is after")
 {
 	using namespace NpcRules;
-	static_assert(KillsSessionDeadNow(false, false));
-	static_assert(!KillsSessionDeadNow(true, false));
-	static_assert(!KillsSessionDeadNow(false, true));
-	static_assert(!KillsSessionDeadNow(true, true));
+	static_assert(KillsSessionDeadNow(false, false, false));
+	static_assert(!KillsSessionDeadNow(true, false, false));
+	static_assert(!KillsSessionDeadNow(false, true, false));
+	static_assert(!KillsSessionDeadNow(true, true, false));
+	static_assert(!KillsSessionDeadNow(false, false, true));
 	// The death word comes while the copy still flies, then crash states follow it: not killed until they stop.
 	const Clock::time_point t0{ 100s };
-	CHECK(!KillsSessionDeadNow(false, HoldsDeath(std::nullopt, t0, t0 + 250ms)));
-	CHECK(!KillsSessionDeadNow(false, HoldsDeath(t0 + 3s, t0, t0 + 3s + 250ms)));
-	CHECK(KillsSessionDeadNow(false, HoldsDeath(t0 + 3s, t0, t0 + 3s + CRASH_FRESH)));
+	CHECK(!KillsSessionDeadNow(false, HoldsDeath(std::nullopt, t0, t0 + 250ms), false));
+	CHECK(!KillsSessionDeadNow(false, HoldsDeath(t0 + 3s, t0, t0 + 3s + 250ms), false));
+	CHECK(KillsSessionDeadNow(false, HoldsDeath(t0 + 3s, t0, t0 + 3s + CRASH_FRESH), false));
 	// A copy that never flew (no crash, no flight) is killed at once.
-	CHECK(KillsSessionDeadNow(false, HoldsDeath(std::nullopt, std::nullopt, t0)));
+	CHECK(KillsSessionDeadNow(false, HoldsDeath(std::nullopt, std::nullopt, t0), false));
+}
+
+TEST("npc rules: the session's dead waits for a quest that would hear its death to start and hold it, 3 s after its load at most")
+{
+	using namespace NpcRules;
+	// Its quest runs and holds it: told as it dies. Not started, or started and its alias not filled yet: it may still be.
+	CHECK(HearsOf(true, false, true) == Hears::kNow);
+	CHECK(HearsOf(false, false, false) == Hears::kNotYet);
+	CHECK(HearsOf(true, false, false) == Hears::kNotYet);
+	CHECK(HearsOf(false, false, true) == Hears::kNotYet);  // filled, its start still under way
+	// Done and stopped: nobody waits for it. Done and still running with it in hand, it is told.
+	CHECK(HearsOf(false, true, false) == Hears::kNever);
+	CHECK(HearsOf(true, true, true) == Hears::kNow);
+
+	CHECK(WaitsForQuest(true, 0ms));
+	CHECK(WaitsForQuest(true, 2999ms));
+	CHECK(!WaitsForQuest(true, 3s));     // a quest that never starts
+	CHECK(!WaitsForQuest(false, 0ms));   // none that would hear it, or every one holds it: killed at once
+
+	// Only time the game ran counts, a stall as one step.
+	CHECK(LoadedAfter(1s, 250ms, false) == 1250ms);
+	CHECK(LoadedAfter(1s, 10s, false) == 1500ms);
+	CHECK(LoadedAfter(1s, 10s, true) == 1s);
+	CHECK(LoadedAfter(1s, -5ms, false) == 1s);
+}
+
+TEST("npc rules: an alias's script hears deaths by a function of its own or of a script it extends, not by the game's empty ones")
+{
+	using namespace NpcRules;
+	const ScriptType alias{ "ReferenceAlias", { "GetReference", "OnDeath", "OnDying", "OnActivate" } };
+	const ScriptType base{ "Alias", { "GetOwningQuest" } };
+	CHECK(HearsDeaths({ { "defaultSetStageOnDeathRefAlias", { "OnDeath" } }, alias, base }));
+	CHECK(HearsDeaths({ { "someScript", { "OnInit", "ondying" } }, alias, base }));
+	CHECK(HearsDeaths({ { "childScript", {} }, { "parentScript", { "ONDEATH" } }, alias, base }));
+	CHECK(!HearsDeaths({ { "defaultSetStageOnActivate", { "OnActivate", "OnDeathDone" } }, alias, base }));  // the parent's empty one
+	CHECK(!HearsDeaths({ { "someScript", {} }, { "referencealias", { "OnDeath" } } }));
+	CHECK(!HearsDeaths({ alias, base }));
+	CHECK(!HearsDeaths({}));
 }
 
 TEST("npc rules: a copy plays its runner's events but not the walk's own, whatever their case, nor names no graph takes")

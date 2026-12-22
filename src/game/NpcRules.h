@@ -416,13 +416,75 @@ namespace NpcRules
 		return fresh(a_lastCrashState) || fresh(a_lastFlyingState);
 	}
 
+	// An NPC the session has dead that this game loads alive, and a quest that would hear its death: one with an alias that
+	// names it by its record and a script there with one of the engine's two death events (DeathListeners). The events are
+	// sent once, as it dies, to the aliases that hold it then: a quest that the loading of the place starts never hears of
+	// one killed before it, and may wait on that death for ever (a door that opens, a stage that never comes). So it is
+	// killed once such a quest runs and holds it, or QUEST_WAIT after it loaded here if none does by then: a quest that
+	// does not start by the loading would not have heard it alone either.
+	inline constexpr auto QUEST_WAIT = 3s;
+
+	enum class Hears : std::uint8_t
+	{
+		kNow,     // it runs and its alias holds the NPC: told of the death as it comes
+		kNotYet,  // it may still start, or fill that alias
+		kNever,   // it was done and stopped
+	};
+
+	[[nodiscard]] constexpr Hears HearsOf(bool a_running, bool a_ended, bool a_holds)
+	{
+		return a_running && a_holds ? Hears::kNow : a_ended ? Hears::kNever : Hears::kNotYet;
+	}
+
+	// a_notYet: some quest that would hear it is Hears::kNotYet. a_loadedFor: how long it was seen loaded here (LoadedAfter).
+	[[nodiscard]] constexpr bool WaitsForQuest(bool a_notYet, Clock::duration a_loadedFor)
+	{
+		return a_notYet && a_loadedFor < QUEST_WAIT;
+	}
+
+	// The time it has been loaded, a scan later: a gap counts for LOADED_STEP at most (a stall is no time for a quest to
+	// start in), a paused game's not at all.
+	inline constexpr auto LOADED_STEP = 500ms;
+
+	[[nodiscard]] constexpr Clock::duration LoadedAfter(Clock::duration a_loadedFor, Clock::duration a_gap, bool a_paused)
+	{
+		return a_paused || a_gap <= Clock::duration::zero() ? a_loadedFor : a_loadedFor + (std::min)(a_gap, Clock::duration{ LOADED_STEP });
+	}
+
+	// One type of a script's chain: its name and its own functions, those of its states too.
+	struct ScriptType
+	{
+		std::string_view              name;
+		std::vector<std::string_view> functions;
+	};
+
+	// Whether an alias's script (its type first, then those it extends) does something with the two events the engine sends
+	// as an actor dies (+9DBF40). The game's own ReferenceAlias, which every such script extends, has an empty function for
+	// each event there is, so it and what it extends say nothing. Names are compared without case, as scripts are.
+	[[nodiscard]] inline bool HearsDeaths(const std::vector<ScriptType>& a_chain)
+	{
+		const auto same = [](std::string_view a_said, std::string_view a_lower) {
+			return std::ranges::equal(a_said, a_lower, [](char a_l, char a_r) { return std::tolower(static_cast<unsigned char>(a_l)) == a_r; });
+		};
+		for (const auto& type : a_chain) {
+			if (same(type.name, "referencealias") || same(type.name, "alias")) {
+				return false;
+			}
+			if (std::ranges::any_of(type.functions, [&](std::string_view a_f) { return same(a_f, "ondeath") || same(a_f, "ondying"); })) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	// Whether this game kills now an NPC alive here that the session has dead (CopyHealth::KillsOnLoad): not while it is in
 	// a kill move (the move kills it), nor while it is a copy whose runner's body crashes (HoldsDeath: it follows that body
-	// and is killed where it came to rest). Either is killed afterwards if it still lives; meanwhile it stays the
-	// session's dead and is never asked for, so nobody takes a falling body over mid-crash.
-	[[nodiscard]] constexpr bool KillsSessionDeadNow(bool a_inKillMove, bool a_crashing)
+	// and is killed where it came to rest), nor while a quest that would hear its death may be about to start
+	// (WaitsForQuest). Each is killed afterwards if it still lives; meanwhile it stays the session's dead and is never asked
+	// for, so nobody takes a falling body over mid-crash.
+	[[nodiscard]] constexpr bool KillsSessionDeadNow(bool a_inKillMove, bool a_crashing, bool a_waitsForQuest)
 	{
-		return !a_inKillMove && !a_crashing;
+		return !a_inKillMove && !a_crashing && !a_waitsForQuest;
 	}
 
 	[[nodiscard]] constexpr std::string_view ModeName(Mode a_mode)

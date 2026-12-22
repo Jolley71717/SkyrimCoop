@@ -71,7 +71,7 @@ namespace CopyHealth
 		float share = 1;
 		bool  dead = false;
 		bool  inKillMove = false;
-		bool  crashing = false;  // its runner's body still crashes (NpcRules::Crash): its death waits
+		bool  deathWaits = false;  // its runner's body still crashes (NpcRules::Crash), or a quest is to hear it die (NpcRules::WaitsForQuest)
 		float floor = 0;
 		std::optional<OurDamage> ourDamage;
 		bool  killedByUs = false;
@@ -281,8 +281,9 @@ namespace CopyHealth
 
 			if (runnerDead) {
 				// Its runner's NPC is dead: the copy dies too, once out of any kill move (the move kills it itself), and once its
-				// runner's body, shot down in flight, lies still (it is killed where that body came to rest).
-				if (a_seen.dead || a_seen.inKillMove || a_seen.crashing) {
+				// runner's body, shot down in flight, lies still (it is killed where that body came to rest), or once the
+				// quest that is to hear it die runs.
+				if (a_seen.dead || a_seen.inKillMove || a_seen.deathWaits) {
 					return {};
 				}
 				if (killTried && a_now - *killTried < KILL_AGAIN) {

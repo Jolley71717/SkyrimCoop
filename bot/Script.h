@@ -41,7 +41,10 @@
 //   askweather WORLD WEATHER [held|once]   its own weather magic, asked of the clock's owner (WeatherAsk; held by default)
 //   endweather                        its held weather magic ended
 //   claim HEX [have|fight|follower]   asks to run that NPC (NpcClaims; fight by default: as a player fighting or talking)
+//   run HEX BASE           asks to run that NPC, of base record BASE, and says it stands beside the bot (NpcStates), until it
+//                          died, is released, or the bot leaves; the other games hold a copy of it
 //   release HEX            lets go of it, for another game to run (a hand-over)
+//   died HEX               that NPC, which the bot runs (claim it first), died in its game, by the bot's hand (NpcDeaths)
 //   talk HEX               talks with that NPC (Talk on, again every 2 s)
 //   untalk HEX             no longer (Talk off)
 //   place CELL WORLD X Y Z stands in that cell, or outside in that worldspace (hex, the other 0), now: as after a journey
@@ -133,6 +136,8 @@ namespace BotScript
 		kEndWeather,
 		kClaim,
 		kRelease,
+		kDied,
+		kRun,
 		kTalk,
 		kUntalk,
 		kUse,
@@ -182,9 +187,9 @@ namespace BotScript
 		bool               on = false;  // sneak, sprint, draw, swim, face (off: facing the way it goes); takedrops, helpall, door; act, react: a size is given;
 		                                // askweather: held; knock: a paralysis
 		bool               under = false;  // swim under
-		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
+		std::uint32_t      ref = 0;     // mount, hit, claim, release, died, run, talk, untalk, use, sit, say, failquest, door; hitplayer: the attacker; place: the cell; spawn, drop: the base; shoot: the projectile; clock, askweather: the worldspace
 		std::uint32_t      player = 0;  // hitplayer, healplayer: the victim; help: who is helped
-		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit: the furniture's base record;
+		std::uint32_t      item = 0;    // hitplayer, healplayer: the magic item; clock, askweather: the weather; trap: the trap's base; take, put: the item; sit, run: the base record;
 		                                // place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
 		std::uint32_t      ammo = 0;    // shoot
 		std::uint32_t      count = 1;   // take, put, drop, shoot; queststage: the stage
@@ -408,8 +413,8 @@ namespace BotScript
 			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && (!Replay::detail::Number(a_words[2], a.item) || a.item == 0))) {
 				return bad("mount HEX [PLAYER]");
 			}
-		} else if (verb == "release" || verb == "talk" || verb == "untalk" || verb == "failquest") {
-			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
+		} else if (verb == "release" || verb == "died" || verb == "talk" || verb == "untalk" || verb == "failquest") {
+			a.verb = verb == "failquest" ? Verb::kFailQuest : verb == "release" ? Verb::kRelease : verb == "died" ? Verb::kDied : verb == "talk" ? Verb::kTalk : Verb::kUntalk;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
 			}
@@ -440,10 +445,10 @@ namespace BotScript
 			if (n != 3 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item) || !Replay::detail::Number(a_words[3], a.count) || a.count == 0 || a.count > Protocol::MAX_LOOT_COUNT) {
 				return bad(std::format("{} HEX ITEM COUNT", verb));
 			}
-		} else if (verb == "sit") {
-			a.verb = Verb::kSit;
+		} else if (verb == "sit" || verb == "run") {
+			a.verb = verb == "sit" ? Verb::kSit : Verb::kRun;
 			if (n != 2 || !Hex(a_words[1], a.ref) || !Hex(a_words[2], a.item)) {
-				return bad("sit HEX BASE");
+				return bad(std::format("{} HEX BASE", verb));
 			}
 		} else if (verb == "say") {
 			a.verb = Verb::kSay;

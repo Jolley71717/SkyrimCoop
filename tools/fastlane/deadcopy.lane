@@ -1,0 +1,40 @@
+# As deadquest.lane, but the friend's game ran the champion, so this game holds a copy of it: the runner's death kills a copy
+# every frame it finds it alive (CopyHealth), beside the kill of the session's dead (NpcSync, four times a second), and that
+# one has to wait for the quest too. About a minute, in a game of its own: the quest starts once.
+#   tools\fastlane\fastlane.ps1 deadcopy
+# Load a save before it in which the quest never ran, and load it again afterwards: do not save. Now and then the scan is the
+# first to see the quest ready, and the last check fails for that alone: run it again.
+title a champion the friend's game ran and killed is heard by the quest here too, and lets our player out
+
+step dead
+need game
+set P 'quest ccKRTSSE001_QuestPower' 'id=([0-9A-F]{5})'
+dev quest ccKRTSSE001_QuestPower
+expect reply 'enabled=0 .*current=0 ' -- it never ran here
+bot killer --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '1:claim ${P}852;1:claim ${P}85C;1:claim ${P}853;1:claim ${P}82B;1:run ${P}83F ${P}817;6:died ${P}852;6:died ${P}85C;6:died ${P}853;6:died ${P}82B;6:died ${P}83F' --seconds 100 -- a friend in another place, who killed all five
+wait until bot:killer 'do died ${P}83F' 20
+wait 2
+dev npcs
+expect reply ' dead=5 ' -- the session has them dead
+expect reply ' copies=[1-9]' -- and the champion is a copy of the friend's
+
+step enter
+need game
+dev console coc ccKRTSSE001QPInterior03 -- set-up: the room behind the way out
+wait 6
+expect engine 14 3d == 1 60
+dev use ${P}94D
+wait until game 'NPCs: (copy )?${P}83F (is dead in the session|of) .*killed' 30
+wait 12
+set CHAMP 'describe ${P}83F' 'id=([0-9A-F]{8})'
+expect engine $CHAMP dead == 1 5 -- the champion lies dead here
+dev quest ccKRTSSE001_QuestPower
+expect reply ' enabled=1 .*current=70 ' -- and the quest heard it (engine state)
+dev use ${P}864
+wait 4
+dev quest ccKRTSSE001_QuestPower
+expect reply ' current=80 ' -- the lever works: the way out is open
+expect game count 'NPCs: ${P}83F is dead in the session .*kept still until it does' == 1 -- killed once the quest listened, not before
+dev npcs
+expect reply ' questWaits=[1-9][0-9]* questWaitsOver=0 ' -- and by that, not by the clock
+expect game has 'NPCs: copy ${P}83F of .*killed: its runner' -- by the runner's word, the other of the two kills

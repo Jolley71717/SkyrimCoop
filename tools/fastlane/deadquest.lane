@@ -1,0 +1,39 @@
+# NPCs dead in the session before this game loads them, in a place whose quest starts as the place loads and waits for their
+# deaths: the pit of the Creation "A Dying Wish" (ccKRTSSE001) entered by its way out, its five fighters killed by a friend.
+# Its quest starts by the loading of the first of them; the champion's death sets stage 70, on which the lever that opens the
+# way out waits. A game that kills them before the quest holds them never tells it, and our player is shut in. About a minute.
+#   tools\fastlane\fastlane.ps1 deadquest
+# Load a save before it in which the quest never ran (a new character will do), and load it again afterwards: do not save.
+# It begins behind the outer door (coc), which a friend who did the quest has unlocked for everyone, and goes in by the inner.
+title a quest that starts as its place loads hears of the NPCs a friend killed there before, and lets our player out
+
+step dead
+need game
+set P 'quest ccKRTSSE001_QuestPower' 'id=([0-9A-F]{5})'
+dev quest ccKRTSSE001_QuestPower
+expect reply 'enabled=0 .*current=0 ' -- it never ran here
+bot killer --cell 000133C6 --worldspace 0 --x 0 --y 0 --z 0 --do '1:claim ${P}852;1:claim ${P}85C;1:claim ${P}853;1:claim ${P}82B;1:claim ${P}83F;3:died ${P}852;3:died ${P}85C;3:died ${P}853;3:died ${P}82B;3:died ${P}83F' --seconds 100 -- a friend in another place, who killed all five
+wait until bot:killer 'do died ${P}83F' 20
+wait 2
+dev npcs
+expect reply ' dead=5 ' -- the session has them dead
+
+step enter
+need game
+dev console coc ccKRTSSE001QPInterior03 -- set-up: the room behind the way out
+wait 6
+expect engine 14 3d == 1 60
+dev use ${P}94D
+wait until game 'NPCs: ${P}83F is dead in the session .*killed' 30
+wait 12
+set CHAMP 'describe ${P}83F' 'id=([0-9A-F]{8})'
+expect engine $CHAMP dead == 1 5 -- the champion lies dead here
+dev quest ccKRTSSE001_QuestPower
+expect reply ' enabled=1 .*current=70 ' -- and the quest heard it (engine state)
+dev use ${P}864
+wait 4
+dev quest ccKRTSSE001_QuestPower
+expect reply ' current=80 ' -- the lever works: the way out is open
+expect game count 'NPCs: ${P}83F is dead in the session .*kept still until it does' == 1 -- killed once the quest listened, not before
+dev npcs
+expect reply ' questWaits=[1-9][0-9]* questWaitsOver=0 ' -- and by that, not by the clock
