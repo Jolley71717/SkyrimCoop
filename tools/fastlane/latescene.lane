@@ -1,0 +1,49 @@
+# A scene our player comes to 20 s after the friend plays to its end (docs/DESIGN.md, "Quests", "Near when it happened"): Mercer
+# and Karliah in Snow Veil Sanctum (TG05 50 takes the controls, 60 gives them back). The friend's 50 is not made late, and
+# their 60, in the middle of our own scene, is not made at all: ours sets it itself. About six minutes.
+#   tools\fastlane\fastlane.ps1 latescene
+# Load a save before it in which "Speaking With Silence" is not begun (a new character will do), and load it again afterwards:
+# do not save.
+title a scene our player comes to a little after the friend plays to its end
+
+step latescene
+need game
+dev console tgm -- set-up
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
+dev session leave
+wait 3
+dev console startquest TG05 -- set-up: the quest runs here, up to the ruin's last room
+wait 3
+dev console setstage TG05 1
+wait 5
+dev console setstage TG05 40
+wait 2
+dev console setstage TG05 45
+wait 3
+dev 'quest TG05'
+expect reply 'quest=TG05 .*enabled=1 .*current=45 '
+bot ben --script '$LANES\latescene.bot' --seconds 330 -- in the ruin, 20 s ahead of our player
+dev session join 127.0.0.1:$PORT
+wait until bot:ben 'do queststage 21551 50' 40
+wait until game 'Quests: TG05 stage 50 .* given up here: .* begins a scene' 10 -- they were not near: at once, not in a minute
+wait 15
+dev console player.moveto 0005622B -- our player walks in: into the box that begins it
+expect engine 14 3d == 1 60
+wait 10
+dev 'quest TG05'
+expect reply 'quest=TG05 .*current=50 ' -- our own scene is on
+dev downed
+expect reply 'movement=0 .*controls=' -- and has the controls (engine state)
+wait until bot:ben 'do queststage 21551 60' 200 -- the friend's is over, ours is not
+wait until game 'Quests: TG05 stage 60 .* held here, as what it ends was begun here' 10
+dev 'quest TG05'
+expect reply 'quest=TG05 .*current=50 ' -- not made in the middle of it
+wait 50
+dev 'quest TG05'
+expect reply 'quest=TG05 .* done=([0-9]+,)*60' -- our own scene came to its end (engine state)
+expect game none 'Quests: made (TG05 stage 60) here' -- by itself
+dev downed
+expect reply 'movement=1 .*controls=' -- and our player can move (engine state)
+wait until game 'Quests: made TG05 stage 200 here' 40 -- and the quest goes on with the friend's

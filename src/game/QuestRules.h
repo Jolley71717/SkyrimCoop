@@ -607,21 +607,25 @@ namespace QuestRules
 	// taken, a dream or a vision, an effect on the screen. Given up here for a far friend, or as the session's past, it
 	// left a player who had the beginning in it for good. For a player whose own quest has the beginning done and not the
 	// end (its stages say so, a loaded save's too) it is made after all, once the quest has not moved on here for
-	// ENDING_QUIET of play and they still cannot move: their own scene may be on yet, and ends itself. For anyone else it
-	// is as any other. Not here, as their ends put the player where only later stages let them out: MQ201 95 and 100 (100
+	// StageEnding::quiet of play and they still cannot move: their own scene may be on yet, and ends itself. So it waits
+	// with the friend near too: made in the middle of our player's own scene, begun a little later than the friend's, the
+	// scene goes on after it and takes the screen with nothing left to give it back (TG05SP's black frame, which only
+	// TG05 60's fade takes off; a stage done once does nothing again). For anyone else it is as any other. Not here, as their ends put the player where only later stages let them out: MQ201 95 and 100 (100
 	// takes all they carry and shuts them in the embassy), DA01 75 and 85 (into Azura's Star).
 	struct StageEnding
 	{
 		std::string_view editorId;
 		std::uint16_t    begin = 0;
 		std::uint16_t    end = 0;
+		std::chrono::seconds quiet{ 120 };  // longer than its scene goes without a stage of the quest
 	};
 	inline constexpr std::array ENDINGS{
 		StageEnding{ "DA16", 145, 155 },   // the dream: back to the temple
 		StageEnding{ "MQ206", 20, 100 },   // the Elder Scroll's vision: back to the mountain
 		StageEnding{ "MQ305", 250, 260 },  // the farewell in Sovngarde: back to the mountain
+		// Mercer and Karliah in Snow Veil Sanctum, a quest of its own (TG05SP) that TG05 has no stage in: 165 s
+		StageEnding{ "TG05", 50, 60, std::chrono::seconds{ 240 } },
 	};
-	inline constexpr auto ENDING_QUIET = std::chrono::seconds{ 120 };
 
 	[[nodiscard]] constexpr const StageEnding* EndingOf(std::string_view a_editorId, std::uint16_t a_stage)
 	{
@@ -631,6 +635,18 @@ namespace QuestRules
 			}
 		}
 		return nullptr;
+	}
+
+	// Whether a row's stage begins a scene that plays on by itself: it takes the controls, the screen, saving or what the
+	// player carries, or ENDINGS has it as a beginning. Such a stage is made as the friend does it, with them near, or not
+	// at all: made late, for a friend who comes up within FAR_WAIT, our player's scene would run behind the session's,
+	// whose next stages land in the middle of it. One that only moves the player brings a late friend along, and is held.
+	// a_startWaits: the quest is not started here and its start-up stage is a row (StageRowHere judges every stage by it):
+	// held, for a later stage made would start the quest and run that stage all the same.
+	[[nodiscard]] constexpr bool BeginsScene(std::string_view a_editorId, std::uint16_t a_stage, StageEffect a_effect, bool a_startWaits)
+	{
+		return !a_startWaits && (a_effect != StageEffect::kMove ||
+			std::ranges::any_of(ENDINGS, [&](const StageEnding& e) { return e.begin == a_stage && CompareName(e.editorId, a_editorId) == 0; }));
 	}
 
 	// What this game reads of one thing the session says, for Judge.
@@ -643,6 +659,7 @@ namespace QuestRules
 		std::uint16_t               current = 0;      // its current stage here (the last one set)
 		std::optional<StageVerdict> rule;             // a stage's row in STAGE_RULES
 		bool                        reporterNear = false;  // the player who did it is near ours
+		bool                        begins = false;        // the stage begins a scene that plays on by itself (BeginsScene)
 		const StageEnding*          ending = nullptr;      // the stage ends what this game's own quest began and has not ended
 		bool                        canMove = true;        // our player's movement controls are on
 		bool                        paused = false;        // the game is paused (a menu, a load)
@@ -768,6 +785,9 @@ namespace QuestRules
 			if (*a_here.rule == StageVerdict::kOwn) {
 				return Verdict::kOwn;
 			}
+			if (a_here.ending && !a_here.canMove) {
+				return Verdict::kFar;  // our player's own scene may be on: it ends itself (Maker gives it StageEnding::quiet)
+			}
 			if (!a_here.reporterNear) {
 				return a_reporter == 0 && !a_here.ending ? Verdict::kFarPast : Verdict::kFar;
 			}
@@ -850,6 +870,7 @@ namespace QuestRules
 			kLeft,    // the friend who did it left the session
 			kWaited,  // FAR_WAIT passed with them not near
 			kEnds,    // made (kMake): it ends what holds our player (ENDINGS)
+			kBegins,  // it begins a scene, and they were not near as they did it: at once (BeginsScene)
 		};
 
 		// What Next decided, for the caller to make (kMake) or count.
@@ -1108,14 +1129,16 @@ namespace QuestRules
 					a_want.quiet = a_now;
 					a_want.current = a_here.current;
 				}
-				if (a_now - a_want.quiet < ENDING_QUIET) {
+				if (a_now - a_want.quiet < a_here.ending->quiet) {
 					return Verdict::kFar;
 				}
 				a_release = a_here.canMove ? Release::kWaited : Release::kEnds;
 				return a_here.canMove ? Verdict::kFarPast : Verdict::kMake;
 			}
 			if (verdict == Verdict::kFar) {
-				if (a_want.gone) {
+				if (a_here.begins) {
+					a_release = Release::kBegins;
+				} else if (a_want.gone) {
 					a_release = Release::kLeft;
 				} else if (a_now - a_want.heard >= FAR_WAIT) {
 					a_release = Release::kWaited;
