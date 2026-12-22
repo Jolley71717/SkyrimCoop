@@ -681,7 +681,7 @@ TEST("drop judge: a dropped item made at run time is given; no reference, a plug
 	// Stolen: given, unless whom from can't be said to the others.
 	CHECK(with([](ItemFacts& a_f) { a_f.stolen = true; }) == Givable::kYes);
 	CHECK(with([](ItemFacts& a_f) { a_f.poisoned = true; }) == Givable::kYes);
-	CHECK(with([](ItemFacts& a_f) { a_f.stolen = true; a_f.runtimeOwner = true; }) == Givable::kOwner);
+	CHECK(with([](ItemFacts& a_f) { a_f.stolen = true; a_f.ownerUntold = true; }) == Givable::kOwner);
 	CHECK(with([](ItemFacts& a_f) { a_f.stolen = true; a_f.poisoned = true; }) == Givable::kOwner);
 	CHECK(with([](ItemFacts& a_f) { a_f.count = 0; }) == Givable::kCount);
 	CHECK(with([](ItemFacts& a_f) { a_f.count = Protocol::MAX_DROP_COUNT + 1; }) == Givable::kCount);

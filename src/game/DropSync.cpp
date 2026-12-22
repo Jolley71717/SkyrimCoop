@@ -317,7 +317,7 @@ namespace DropSync
 			const auto us = Player() ? Player()->GetActorBase() : nullptr;
 			if (const auto owner = extra.GetOwner(); owner && owner != us) {
 				a_facts.stolen = true;
-				a_facts.runtimeOwner = FormIds::IsRuntime(owner->GetFormID());
+				a_facts.ownerUntold = FormIds::IsRuntime(owner->GetFormID()) || !owner->Is(RE::FormType::NPC, RE::FormType::Faction);  // OwnerForm places no other
 				if (!a_facts.poisoned) {
 					item.poison = owner->GetFormID();  // Protocol::StolenFrom
 				}

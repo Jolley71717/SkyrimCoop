@@ -42,7 +42,7 @@ namespace DropRules
 		bool          runtimeEnchantment = false;  // an enchantment a player made (a runtime form no other game has)
 		bool          runtimePoison = false;       // a poison a player brewed
 		bool          stolen = false;              // it is marked as stolen from someone
-		bool          runtimeOwner = false;        // ... whose form was made at run time
+		bool          ownerUntold = false;         // ... whom the others can't be told: a run-time form, or no NPC or faction
 		bool          poisoned = false;            // a poison is on it
 		bool          quest = false;               // a quest alias holds it
 		bool          scripted = false;            // no drop menu was open and the dev channel did not drop it: a script's
@@ -90,7 +90,7 @@ namespace DropRules
 		if (a_item.runtimeBase || a_item.runtimeEnchantment || a_item.runtimePoison) {
 			return Givable::kRuntime;
 		}
-		if (a_item.stolen && (a_item.runtimeOwner || a_item.poisoned)) {
+		if (a_item.stolen && (a_item.ownerUntold || a_item.poisoned)) {
 			return Givable::kOwner;
 		}
 		if (a_item.count == 0 || a_item.count > Protocol::MAX_DROP_COUNT) {
