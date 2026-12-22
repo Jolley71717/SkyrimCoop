@@ -1,5 +1,6 @@
 #include "DevCommands.h"
 
+#include "BanList.h"
 #include "BugReport.h"
 #include "Config.h"
 #include "CrashWatch.h"
@@ -182,10 +183,29 @@ namespace DevCommands
 				}
 				return Session::JoinAddress(std::string{ words[1] }) ? "joining " + Session::Describe() : "error: in a session already: session leave first";
 			}
+			// kick <player>, ban <player>, unban <code>: the host's, as the menu's Players page; bans: the list, by code and day
+			if ((what == "kick" || what == "ban") && words.size() == 2) {
+				std::uint32_t player = 0;
+				if (const auto [end, error] = std::from_chars(words[1].data(), words[1].data() + words[1].size(), player); error != std::errc{} || end != words[1].data() + words[1].size()) {
+					return "error: a player is a number";
+				}
+				return Session::Command(what == "kick" ? Protocol::HostAction::kKick : Protocol::HostAction::kBan, player) ? "asked" : "error: not hosting";
+			}
+			if (what == "bans" || (what == "unban" && words.size() == 2)) {
+				std::string out;
+				for (const auto& ban : Session::Now().bans) {
+					const auto code = BanList::AliasOf(ban.id);
+					if (what == "unban" && code == words[1]) {
+						return Session::Command(Protocol::HostAction::kUnban, 0, ban.id) ? "asked" : "error: not hosting";
+					}
+					out += " " + code + "/" + ban.since;
+				}
+				return what == "unban" ? "error: no such ban" : "bans" + (out.empty() ? " none" : out);
+			}
 			if (what.empty() || what == "status") {
 				return Session::Describe() + " steamPath=" + std::string{ Steam::ApiPath() };
 			}
-			return "error: usage: session [host | join <host[:port]> | leave | status]";
+			return "error: usage: session [host | join <host[:port]> | leave | status | kick <player> | ban <player> | unban <code> | bans]";
 		}
 
 		// log [path | flush]: where this game's log is, and its lines written out now (the fast lane reads it as they come)

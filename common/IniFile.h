@@ -2,9 +2,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <filesystem>
+#include <fstream>
+#include <ios>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 
 // Rewriting one "key = value" line of an ini file (the plugin's settings file) without touching
 // anything else: comments, blank lines, the other keys and the line endings all stay as they
@@ -95,5 +101,54 @@ namespace IniFile
 			out += eol;
 		}
 		return out;
+	}
+
+	// What reading a file gave.
+	enum class Found
+	{
+		Read,        // its bytes
+		Absent,      // there is no file by that name
+		Unreadable,  // there is one (or something else by that name) and it can't be read now
+	};
+
+	struct FileText
+	{
+		Found       what = Found::Absent;
+		std::string text;
+	};
+
+	// The bytes of the file at a_path, telling a file that is not there from one that can't be read now (another
+	// program holds it open, it is a folder, the disk fails) or that could only be read in part (a locked range): code
+	// that reads a file, changes it and writes it back must not take either for an empty file, or what it writes
+	// replaces everything the file held.
+	[[nodiscard]] inline FileText ReadText(const std::filesystem::path& a_path)
+	{
+		std::error_code error;
+		const bool      there = std::filesystem::exists(a_path, error);
+		if (error) {
+			return { Found::Unreadable, {} };
+		}
+		if (!there) {
+			return { Found::Absent, {} };
+		}
+		// Something else by that name (a folder) is not a file to read: some systems open one and fail on the read.
+		if (!std::filesystem::is_regular_file(a_path, error) || error) {
+			return { Found::Unreadable, {} };
+		}
+		std::string text;
+		try {
+			std::ifstream in{ a_path, std::ios::binary };
+			if (!in) {
+				return { Found::Unreadable, {} };
+			}
+			text.assign(std::istreambuf_iterator<char>{ in }, std::istreambuf_iterator<char>{});
+		} catch (const std::ios_base::failure&) {
+			return { Found::Unreadable, {} };
+		}
+		// A read that stops early looks like the end of the file: the size says whether it was.
+		if (const auto size = std::filesystem::file_size(a_path, error); error || size != text.size()) {
+			return { Found::Unreadable, {} };
+		}
+		return { Found::Read, std::move(text) };
 	}
 }

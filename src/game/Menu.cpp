@@ -317,6 +317,9 @@ namespace Menu
 			for (const auto& other : session.others) {
 				world.others.push_back({ other.id, other.name, other.mods });
 			}
+			for (const auto& ban : session.bans) {
+				world.bans.push_back({ ban.id, ban.name, ban.since });
+			}
 			world.pingMs = session.pingMs;
 			world.inWorld = LocalPlayer::InWorld();
 			world.steam = Config::Get().steam && Steam::Available();
@@ -467,6 +470,15 @@ namespace Menu
 				} else if (a_command.key == "sLanguage") {
 					Text::Load();
 				}
+				break;
+			case Kind::kKick:
+				Session::Command(Protocol::HostAction::kKick, static_cast<std::uint32_t>(a_command.id));
+				break;
+			case Kind::kBan:
+				Session::Command(Protocol::HostAction::kBan, static_cast<std::uint32_t>(a_command.id));
+				break;
+			case Kind::kUnban:
+				Session::Command(Protocol::HostAction::kUnban, 0, a_command.id);
 				break;
 			case Kind::kReport:
 				BugReport::WriteSoon(BugReport::Why::kAsked);  // off the main thread: the HUD says when it is written

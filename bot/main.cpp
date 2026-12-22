@@ -774,6 +774,13 @@ int main(int argc, char* argv[])
 						result = 3;
 						done = true;
 						break;
+					case Protocol::MessageType::kRemoved:
+						if (const auto msg = Protocol::DecodeRemoved(data)) {
+							std::cout << (msg->banned ? "banned by the host" : "removed by the host") << std::endl;
+						}
+						result = 3;
+						done = true;
+						break;
 					case Protocol::MessageType::kPlayerJoined:
 						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
 							others.insert(msg->playerId);

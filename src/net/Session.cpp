@@ -1,5 +1,6 @@
 #include "net/Session.h"
 
+#include "BanList.h"
 #include "BugReport.h"
 #include "Config.h"
 #include "CrashWatch.h"
@@ -107,6 +108,7 @@ namespace Session
 		std::uint64_t                     actionsSent = 0;  // our player's graph events sent (PlayerActions)
 		std::string                       lastEnd = "none";
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
+		std::vector<Protocol::HostInfo::Ban> bans;  // hosting: the server's list (kHostInfo)
 		// Our mods against each other player's (kPlayerMods), for the menu's Compare mods page.
 		std::map<std::uint32_t, std::shared_ptr<const ModDiff::Difference>> mods;
 		std::string                       problem;
@@ -130,6 +132,7 @@ namespace Session
 			turnedAway = false;
 			names.clear();
 			mods.clear();
+			bans.clear();
 			playerId = 0;
 			hostId = 0;
 			sentLooks.reset();
@@ -334,6 +337,21 @@ namespace Session
 					BugReport::Note(msg->name, BugReport::Name::kPlayer);  // the HUD names them: a bug report never does
 					RemotePlayers::Joined(msg->playerId, msg->name);
 					QuestSync::PlayerJoined(msg->playerId);
+				}
+				break;
+			case Protocol::MessageType::kRemoved:
+				if (const auto msg = Protocol::DecodeRemoved(a_data)) {
+					logs::warn("Session: the host {} us", msg->banned ? "banned" : "removed");
+					turnedAway = true;
+					Tell(Text::Get(msg->banned ? "notice.banned" : "notice.kicked"));
+				}
+				break;
+			case Protocol::MessageType::kHostInfo:
+				if (auto msg = Protocol::DecodeHostInfo(a_data); msg && role == Role::kHost) {
+					bans = std::move(msg->bans);
+					if (msg->result == Protocol::HostResult::kNotSaved || msg->result == Protocol::HostResult::kNotBanned) {
+						Tell(Text::Get(msg->result == Protocol::HostResult::kNotSaved ? "notice.ban_unsaved" : "notice.not_banned"));
+					}
 				}
 				break;
 			case Protocol::MessageType::kPlayerMods:
@@ -767,6 +785,9 @@ namespace Session
 			.udpLoopbackOnly = steam,  // friends come through Steam; the port takes only this game's own connection
 			.hostIdentity = Identity::Get(),
 		};
+		if (const auto folder = Identity::DataFolder()) {
+			options.banFile = *folder / "SkyrimCoop_bans.txt";
+		}
 		std::vector<std::unique_ptr<ServerTransport>> extra;
 		if (steam) {
 			extra.push_back(std::make_unique<SteamServerTransport>(config.maxPlayers));
@@ -978,10 +999,23 @@ namespace Session
 			const auto known = mods.find(id);
 			status.others.push_back({ id, name, known != mods.end() ? known->second : nullptr });
 		}
+		for (const auto& ban : bans) {
+			const std::chrono::sys_seconds at{ std::chrono::seconds{ ban.bannedAt } };
+			status.bans.push_back({ ban.id, ban.name.empty() ? BanList::AliasOf(ban.id) : ban.name, std::format("{:%Y-%m-%d}", std::chrono::floor<std::chrono::days>(at)) });
+		}
 		if (rttMs >= 0) {
 			status.pingMs = static_cast<int>(std::lround(rttMs));
 		}
 		return status;
+	}
+
+	bool Command(Protocol::HostAction a_action, std::uint32_t a_player, std::uint64_t a_ban)
+	{
+		if (role != Role::kHost || !welcomed) {
+			return false;
+		}
+		Send(Protocol::Encode(Protocol::HostCommand{ a_action, a_player, a_ban }), true);
+		return true;
 	}
 
 	const std::string& Problem()

@@ -1,5 +1,7 @@
 #include "Server.h"
 
+#include "BanList.h"
+
 #include "DropStore.h"
 #include "EnetTransport.h"
 #include "FormIds.h"
@@ -242,6 +244,7 @@ namespace
 		// rest once); past it kept and owed, never dropped.
 		TokenBucket bodyBudget{ 16.0, 4.0 };
 		bool        toldUnknown = false;
+		bool        toldNoCommand = false;  // it asked for what only the host may
 	};
 
 	// How a joiner's load order differs from the session's table, for the log: counts only. A plugin's name is the
@@ -334,6 +337,15 @@ void Server::Run()
 	std::unordered_map<std::uint64_t, std::uint32_t> knownIds;
 	std::uint32_t                                    nextPlayerId = 1;
 	std::uint32_t                                    hostId = 0;
+	BanList                                          bans;
+	if (!options.banFile.empty()) {
+		if (const auto wrong = bans.Load(options.banFile); !wrong.empty()) {
+			log("server: bans: " + wrong);
+		}
+		if (bans.Size() != 0) {
+			log(std::format("server: {} banned", bans.Size()));
+		}
+	}
 	// The session's load order: the first player's to join (its hash), and the session's plugin table, which numbers
 	// every form ID on the wire (Protocol::PluginTable, common/FormIds.h): that load order with every later joiner's
 	// other plugins added after it. A joiner with another load order is let in when both lists are known: their game
@@ -689,6 +701,65 @@ void Server::Run()
 		}
 	};
 
+	// The host's bans for the host's own game: its menu lists them, the newest first.
+	const auto tellHost = [&](const PeerKey& a_key, Protocol::HostResult a_result) {
+		Protocol::HostInfo info{ .result = a_result };
+		for (auto it = bans.Entries().rbegin(); it != bans.Entries().rend() && info.bans.size() < Protocol::MAX_BANS_SENT; ++it) {
+			info.bans.push_back({ it->Id(), it->bannedAt, it->name });
+		}
+		send(a_key, Protocol::Encode(info), true);
+	};
+	const auto saveBans = [&] {
+		if (options.banFile.empty()) {
+			return true;
+		}
+		if (bans.Save(options.banFile)) {
+			return true;
+		}
+		log("server: the ban list could not be written; it holds until the server stops");
+		return false;
+	};
+	// Takes a player out of the session with the reason, as a leave: the others hear it.
+	const auto remove = [&](const PeerKey& a_key, bool a_banned) {
+		const auto it = peers.find(a_key);
+		send(a_key, Protocol::Encode(Protocol::Removed{ a_banned }), true);
+		const auto peer = std::move(it->second);
+		peers.erase(it);  // what it still sends is from nobody
+		left(a_key, peer, a_banned ? "banned by the host" : "removed by the host");
+		transports[a_key.first]->Disconnect(a_key.second);
+		players = countPlayers();
+	};
+	// The host's own game asks (kHostCommand). Log lines name players by number and bans by alias.
+	const auto hostCommand = [&](const Protocol::HostCommand& a_command) {
+		using Result = Protocol::HostResult;
+		if (a_command.action == Protocol::HostAction::kUnban) {
+			if (!bans.Remove(a_command.ban)) {
+				return Result::kRefused;
+			}
+			log(std::format("server: ban {} lifted by the host ({} left)", BanList::AliasOf(a_command.ban), bans.Size()));
+			return saveBans() ? Result::kDone : Result::kNotSaved;
+		}
+		const auto target = std::ranges::find_if(peers, [&](const auto& a_entry) { return a_entry.second.joined && a_entry.second.playerId == a_command.playerId; });
+		if (target == peers.end() || a_command.playerId == hostId) {
+			return Result::kRefused;
+		}
+		const auto key = target->first;
+		if (a_command.action == Protocol::HostAction::kKick) {
+			remove(key, false);
+			return Result::kDone;
+		}
+		const auto now = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+		const auto entry = bans.Add(transports[key.first]->Identity(key.second), target->second.identity, static_cast<std::uint64_t>(now), target->second.name);
+		if (!entry) {
+			log(std::format("server: player {} can't be banned (nothing to know them by, or the list is full); removed", a_command.playerId));
+			remove(key, false);
+			return Result::kNotBanned;
+		}
+		log(std::format("server: player {} is banned ({}; {} in the list)", a_command.playerId, entry->Alias(), bans.Size()));
+		remove(key, true);
+		return saveBans() ? Result::kDone : Result::kNotSaved;
+	};
+
 	const auto onHello = [&](const PeerKey& a_key, Peer& a_peer, std::span<const std::uint8_t> a_data) {
 		if (a_peer.joined) {
 			return;
@@ -705,6 +776,12 @@ void Server::Run()
 		if (hello->version != Protocol::VERSION) {
 			refuse(a_key, Text::FormatEnglish("reject.version", { { "you", hello->version }, { "host", Protocol::VERSION } }),
 				std::format("protocol {} (ours is {})", hello->version, Protocol::VERSION));
+			return;
+		}
+		// Before the password: a banned player is not told whether theirs is right.
+		const bool isHost = options.hostIdentity != 0 && hello->identity == options.hostIdentity && transports[a_key.first]->IsLocal(a_key.second);
+		if (const auto ban = isHost ? nullptr : bans.Find(transports[a_key.first]->Identity(a_key.second), hello->identity)) {
+			refuse(a_key, Text::GetEnglish("reject.banned"), std::format("banned ({})", ban->Alias()));
 			return;
 		}
 		if (!options.password.empty() && hello->password != options.password) {
@@ -796,7 +873,7 @@ void Server::Run()
 		a_peer.plugins = hello->plugins;
 		a_peer.joinedAt = Clock::now();
 		a_peer.clockOwed = false;
-		if (options.hostIdentity != 0 && hello->identity == options.hostIdentity && transports[a_key.first]->IsLocal(a_key.second)) {
+		if (isHost) {
 			hostId = a_peer.playerId;
 		}
 
@@ -881,6 +958,9 @@ void Server::Run()
 		broadcast(Protocol::Encode(Protocol::PlayerJoined{ a_peer.playerId, a_peer.name }), true, &a_key);
 		if (!a_peer.plugins.empty()) {
 			broadcast(Protocol::Encode(Protocol::PlayerMods{ a_peer.playerId, a_peer.plugins }), true, &a_key);
+		}
+		if (isHost) {
+			tellHost(a_key, Protocol::HostResult::kNone);
 		}
 		players = countPlayers();
 		log(std::format("server: player {} joined from {}{} ({} in the session)", a_peer.playerId, transports[a_key.first]->Describe(a_key.second),
@@ -2220,6 +2300,16 @@ void Server::Run()
 				}
 				line->playerId = a_peer.playerId;
 				broadcast(Protocol::Encode(*line, MT::kRemoteLine), true, &a_key);
+			}
+			break;
+		case MT::kHostCommand:
+			if (hostId == 0 || a_peer.playerId != hostId) {
+				if (!a_peer.toldNoCommand) {
+					a_peer.toldNoCommand = true;
+					log(std::format("server: player {} is not the host, and asked for what only the host may; nothing done (said once)", a_peer.playerId));
+				}
+			} else if (const auto command = Protocol::DecodeHostCommand(a_data)) {
+				tellHost(a_key, hostCommand(*command));
 			}
 			break;
 		case MT::kHeartbeat:

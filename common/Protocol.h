@@ -328,6 +328,9 @@ namespace Protocol
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 		// 104-139: free.
 		kPlayerMods = 140,   // server -> the others (and each one there, to the one who joined), reliable: that player's plugins
+		kHostCommand = 141,  // the host's own game -> server: remove, ban or unban a player
+		kRemoved = 142,      // server -> a player the host removed: why; the connection closes after it
+		kHostInfo = 143,     // server -> the host's own game: the ban list, at its welcome and after each command
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -440,6 +443,58 @@ namespace Protocol
 		std::vector<std::string> plugins;
 
 		bool operator==(const PlayerMods&) const = default;
+	};
+
+	// What the host does about a player (kHostCommand). Only the host's own game is heard (Server::Options::hostIdentity).
+	enum class HostAction : std::uint8_t
+	{
+		kKick = 1,   // playerId
+		kBan = 2,    // playerId
+		kUnban = 3,  // ban
+	};
+
+	struct HostCommand
+	{
+		HostAction    action = HostAction::kKick;
+		std::uint32_t playerId = 0;
+		std::uint64_t ban = 0;  // HostInfo::Ban::id
+
+		bool operator==(const HostCommand&) const = default;
+	};
+
+	struct Removed
+	{
+		bool banned = false;
+
+		bool operator==(const Removed&) const = default;
+	};
+
+	enum class HostResult : std::uint8_t
+	{
+		kNone,      // no command: the list alone
+		kDone,
+		kRefused,   // no such player or ban, or the host themself
+		kNotSaved,  // done, but the ban list could not be written: it holds until the server stops
+		kNotBanned, // removed, but there is nothing to ban them by, or the list is full
+	};
+
+	// Bans a kHostInfo carries, the newest first (the file may hold more: common/BanList.h).
+	inline constexpr std::size_t MAX_BANS_SENT = 64;
+
+	struct HostInfo
+	{
+		struct Ban
+		{
+			std::uint64_t id = 0;        // a salted hash (BanList::Entry::Id), never a Steam ID
+			std::uint64_t bannedAt = 0;  // seconds since 1970
+			std::string   name;          // "" once the server they were banned on has stopped
+
+			bool operator==(const Ban&) const = default;
+		};
+		HostResult       result = HostResult::kNone;
+		std::vector<Ban> bans;
+
+		bool operator==(const HostInfo&) const = default;
 	};
 
 	struct Welcome
@@ -2832,6 +2887,86 @@ namespace Protocol
 			return std::nullopt;
 		}
 		msg.plugins = std::move(*plugins);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HostCommand& a_msg)
+	{
+		Writer w{ MessageType::kHostCommand };
+		w.U8(static_cast<std::uint8_t>(a_msg.action));
+		w.U32(a_msg.playerId);
+		w.U64(a_msg.ban);
+		return w.Data();
+	}
+
+	inline std::optional<HostCommand> DecodeHostCommand(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto  action = r.U8();
+		HostCommand msg;
+		msg.playerId = r.U32();
+		msg.ban = r.U64();
+		if (!r.AtEnd() || action < static_cast<std::uint8_t>(HostAction::kKick) || action > static_cast<std::uint8_t>(HostAction::kUnban)) {
+			return std::nullopt;
+		}
+		msg.action = static_cast<HostAction>(action);
+		return msg;
+	}
+
+	inline std::vector<std::uint8_t> Encode(const Removed& a_msg)
+	{
+		Writer w{ MessageType::kRemoved };
+		w.U8(a_msg.banned ? 1 : 0);
+		return w.Data();
+	}
+
+	inline std::optional<Removed> DecodeRemoved(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto banned = r.U8();
+		if (!r.AtEnd() || banned > 1) {
+			return std::nullopt;
+		}
+		return Removed{ banned != 0 };
+	}
+
+	inline std::vector<std::uint8_t> Encode(const HostInfo& a_msg)
+	{
+		Writer w{ MessageType::kHostInfo };
+		w.U8(static_cast<std::uint8_t>(a_msg.result));
+		const auto count = (std::min)(a_msg.bans.size(), MAX_BANS_SENT);
+		w.U8(static_cast<std::uint8_t>(count));
+		for (std::size_t i = 0; i < count; ++i) {
+			w.U64(a_msg.bans[i].id);
+			w.U64(a_msg.bans[i].bannedAt);
+			w.Str(a_msg.bans[i].name, MAX_NAME_LENGTH);
+		}
+		return w.Data();
+	}
+
+	inline std::optional<HostInfo> DecodeHostInfo(std::span<const std::uint8_t> a_data)
+	{
+		Reader r{ a_data };
+		r.U8();
+		const auto  result = r.U8();
+		const auto  count = r.U8();
+		HostInfo    msg;
+		if (result > static_cast<std::uint8_t>(HostResult::kNotBanned) || count > MAX_BANS_SENT) {
+			return std::nullopt;
+		}
+		msg.result = static_cast<HostResult>(result);
+		for (std::size_t i = 0; i < count; ++i) {
+			HostInfo::Ban ban;
+			ban.id = r.U64();
+			ban.bannedAt = r.U64();
+			ban.name = r.Str(MAX_NAME_LENGTH);
+			msg.bans.push_back(std::move(ban));
+		}
+		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
 		return msg;
 	}
 

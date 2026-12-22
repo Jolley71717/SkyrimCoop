@@ -41,15 +41,27 @@ namespace Session
 	};
 
 	// For the menu (game/Menu.h).
+	struct Ban
+	{
+		std::uint64_t id = 0;
+		std::string   name;   // or its code, once the name is forgotten (common/BanList.h)
+		std::string   since;  // the day, YYYY-MM-DD
+	};
+
 	struct Status
 	{
 		bool                     host = false;
 		bool                     joining = false;   // or joined to someone's
 		bool                     welcomed = false;  // let in
 		std::vector<Other>       others;
+		std::vector<Ban>         bans;  // hosting: the newest first
 		int                      pingMs = -1;
 	};
 	[[nodiscard]] Status Now();
+
+	// Hosting: removes or bans a player by number, or lifts a ban by its id. The server answers with the ban list (Status), and what
+	// went wrong is told (Tell). False when we do not host.
+	bool Command(Protocol::HostAction a_action, std::uint32_t a_player, std::uint64_t a_ban = 0);
 
 	// The last thing that went wrong, in the player's language ("" for nothing): turned away and why, not reached, the
 	// connection lost, hosting failed. It stays until the next try.

@@ -527,6 +527,49 @@ TEST("menu: a very long list of mods is cut, and says how many are left")
 	CHECK(view.rows[MenuModel::MODS_LISTED].label == "And 100 more");
 }
 
+TEST("menu: the host's Players page removes, bans and unbans; a friend has none")
+{
+	Model model;
+	auto  world = Playing();
+	world.role = Role::kFriend;
+	world.welcomed = true;
+	world.others = { { 1, "Host" }, { 3, "Lydia" }, { 4, "Serana" } };
+	model.Open();
+	CHECK(!RowOf(model.Show(world), "players"));
+	world.role = Role::kHost;
+	world.others = { { 3, "Lydia" }, { 4, "Serana" } };
+	CHECK(!Select(model, world, "players"));
+	REQUIRE(model.At() == Page::kPlayers);
+	CHECK(!RowOf(model.Show(world), "bans")->enabled);  // nobody is banned
+	CHECK(!Select(model, world, "player:4"));
+	REQUIRE(model.At() == Page::kPlayer);
+	CHECK(model.Show(world).body == "Serana");
+	world.others = { { 4, "Serana" } };  // Lydia left meanwhile: it is still Serana's page
+	const auto kick = Select(model, world, "kick");
+	REQUIRE(kick);
+	CHECK(kick->kind == Command::Kind::kKick);
+	CHECK(kick->id == 4u);
+	CHECK(model.At() == Page::kPlayers);
+	(void)Select(model, world, "player:4");
+	const auto ban = Select(model, world, "ban");
+	REQUIRE(ban);
+	CHECK(ban->kind == Command::Kind::kBan);
+	CHECK(ban->id == 4u);
+	(void)Select(model, world, "player:4");
+	world.others.clear();
+	CHECK(model.Show(world).rows.size() == 1u);  // they left: nothing but the way back
+	CHECK(!Select(model, world, "back"));
+	world.bans = { { 0x51, "Serana", "2026-12-22" }, { 0x52, "~3fa2c1", "2026-12-01" } };
+	CHECK(!Select(model, world, "bans"));
+	REQUIRE(model.At() == Page::kBans);
+	const auto unban = Select(model, world, "unban:1");
+	REQUIRE(unban);
+	CHECK(unban->kind == Command::Kind::kUnban);
+	CHECK(unban->id == 0x52u);
+	model.SessionChanged();
+	CHECK(model.At() == Page::kMain);
+}
+
 TEST("menu: every page has a name for the developer channel")
 {
 	std::set<std::string_view> names;
