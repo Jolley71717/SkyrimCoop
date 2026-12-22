@@ -116,6 +116,8 @@ public class FakeSkyrimGame
 	string        weOn = "1", wiOn = "1";
 	public string Switches { get { return weOn + " " + wiOn; } }
 	bool   reused;        // FF000801 is a base form now
+	int    busy;          // so many answers to session status come too late (fake busy)
+	string missing = "";  // a reference the game does not hold (fake missing)
 
 	static string F(double v) { return v.ToString("0.0", CultureInfo.InvariantCulture); }
 
@@ -165,6 +167,7 @@ public class FakeSkyrimGame
 			if (oldBuild) { return "error: unknown command (encounters)"; }
 			return "switch=" + weOn + " running=" + Encounters() + " eventSwitch=" + wiOn + " events=none ofEvents=20 talk=" + talk;
 		case "session":
+			if (busy > 0 && w.Length == 2 && w[1] == "status") { busy--; return "error: timed out waiting for the game's main thread (fake)"; }
 			if (w.Length == 1 || w[1] == "status") { return "role=" + (joined ? "friend connection=up welcomed=1 player=1" : "none connection=down welcomed=0 player=0") + " steamPath=none"; }
 			if (w[1] == "leave") { joined = false; Log("Session: left"); return "left role=none"; }
 			if (w[1] == "join" && w.Length == 3) {
@@ -194,6 +197,9 @@ public class FakeSkyrimGame
 			if (w.Length >= 3 && w[1] == "log") { Log(c.Substring(c.IndexOf("log ") + 4)); return "logged"; }
 			if (w.Length == 3 && w[1] == "gone") { goneIn = int.Parse(w[2]); gone = false; return "gone in " + w[2]; }
 			if (w.Length >= 3 && w[1] == "leads") { next = c.Substring(c.IndexOf("leads ") + 6); return "leads"; }
+			if (w.Length == 3 && w[1] == "busy") { busy = int.Parse(w[2]); return "busy"; }
+			if (w.Length == 2 && w[1] == "menu") { here = ""; return "menu"; }
+			if (w.Length == 3 && w[1] == "missing") { missing = w[2]; return "missing"; }
 			if (w.Length == 2 && w[1] == "crash") { crashed = true; return "crashing"; }
 			if (w.Length == 2 && w[1] == "onces") { return "onces=" + onces; }
 			return "error: fake set <field> <value> | fake smooth good|back|still | fake aim on|off | fake log <line>";
@@ -224,6 +230,9 @@ public class FakeSkyrimGame
 				if (w[1] == "cow" && weOn == "1") { encounter = "WERoad03"; }  // the road's trigger box rolls one
 			}
 			return "ran";  // to any name, as the game does
+		case "ref":
+			if (w.Length == 2 && w[1] != missing) { return "ref=" + w[1] + " base=00012345"; }
+			return "error: usage: ref <hex id of a reference loaded here>";  // the plugin's words (src/game/WorldObjects.cpp)
 		case "standins":
 			return "stand-ins moved by the engine";
 		case "swim":
@@ -1124,6 +1133,40 @@ expect engine 14 3d == 1 -- judged in another scene
 		Test-Case "$($case[0]), and it is elsewhere: FAIL, the rest of the step not run" @($lane) 1 @('FAIL +set-up: our player never came to ') @('it runs')
 	}
 	Remove-Item Env:SKYRIMCOOP_LANE_ARRIVE
+
+	# A bot with no place of its own stands with our player, wherever they have gone since the join; the runner says what it gave.
+	$game.here = $game.GetType()::ROAD
+	foreach ($case in @(
+			@('into a cell since the join: with our player there', "dev 'fake leads cell=000133C6 world=00000000 pos=(1.0,2.0,3.0)'`ndev console coc RiverwoodSleepingGiantInn", '', '000133C6 --worldspace 0 --x 1\.0 --y 2\.0 --z 3\.0'),
+			@('far off outdoors since the join: with our player there', "dev 'fake leads cell=00000000 world=0000003C pos=(41984.0,512.0,-4300.0)'`ndev console cow Tamriel 10 0", '', '0 --worldspace 0000003C --x 41984\.0 --y 512\.0 --z -4300\.0'),
+			@('a step off since the join: at the join''s place still', "dev 'fake leads cell=00000000 world=0000003C pos=(1100.0,2100.0,-50.0)'`ndev console cow Tamriel 0 0", '', '0 --worldspace 0000003C --x 1000\.0 --y 2000\.0 --z -50\.0'),
+			@('elsewhere, and the bot has a place of its own: that one', "dev 'fake leads cell=000133C6 world=00000000 pos=(1.0,2.0,3.0)'`ndev console coc RiverwoodSleepingGiantInn", ' --cell 1A26F --worldspace 0', '--x 1000\.0 --y 2000\.0 --z -50\.0 --cell 1A26F --worldspace 0'))) {
+		$lane = Write-Lane 'bot-place' "title a bot with our player`nstep one`nneed game`n$($case[1])`nbot friend$($case[2]) --seconds 1`nexpect engine 14 3d == 1 -- it goes on"
+		Test-Case "our player went $($case[0])" @($lane) 0 @("bot friend: SkyrimCoopBot .*$($case[3])", 'PASS +it goes on')
+		if (-not $ReadOnly) { $game.here = $game.GetType()::ROAD }
+	}
+	$atMenu = Write-Lane 'bot-menu' "title a bot while our game is at its main menu`nstep one`nneed game`ndev 'fake menu'`nbot friend --seconds 1`nexpect engine 14 3d == 1 -- it goes on"
+	Test-Case 'a bot while our game is at its main menu: the place it had, no stop' @($atMenu) 0 @('in no world \(not in world menus=Main_Menu', 'bot friend: SkyrimCoopBot .*0 --worldspace 0000003C --x 1000\.0 --y 2000\.0', 'PASS +it goes on') @('STOPPED')
+	if (-not $ReadOnly) { $game.here = $game.GetType()::ROAD }
+	$slow = Write-Lane 'slow-load' "title a load nobody asked for that holds the game`nstep one`nneed game`nexpect engine 14 3d == 1 -- it runs`ndev 'fake busy 3'`ndev 'fake log Load: about to load `"Mine.ess`"'`nexpect engine 14 3d == 1 -- judged in another scene"
+	Test-Case 'a stopped lane whose game answers late, in a long load: exit 4, not a game that is gone' @($slow) 4 @('did not ask for', 'STOPPED') @('the game still answers', 'judged in another scene')
+	$stale = Write-Lane 'bot-stale' @"
+title a bot at a place our player has left
+step one
+need game
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+dev 'fake leads cell=000133C6 world=00000000 pos=(1.0,2.0,3.0)'
+dev console coc RiverwoodSleepingGiantInn
+bot friend --seconds 1
+expect engine 14 3d == 1 -- judged with nobody there
+"@
+	Test-Case 'a bot at a place the lane set and our player has left: the lane''s fault with both places, exit 4' @($stale) 4 @('the lane''s own fault', 'worldspace 0000003C, at .* went on to cell 000133C6, worldspace 0', 'STOPPED') @('judged with nobody there', 'bot friend: SkyrimCoopBot')
+	if (-not $ReadOnly) { $game.here = $game.GetType()::ROAD }
+	foreach ($case in @(@('player.moveto 0005622B', '0005622B'), @('0001E7D6.moveto player', '0001E7D6'))) {
+		$lane = Write-Lane 'moveto-nothing' "title a moveto to nothing`nstep one`nneed game`ndev 'fake missing $($case[1])'`ndev console player.moveto 00013485 -- one that is there`ndev console $($case[0])`nexpect engine 14 3d == 1 -- judged where our player is not"
+		Test-Case "$($case[0]), and the game holds no such reference: the lane's fault, exit 4" @($lane) 4 @('player\.moveto 00013485: ran', "the lane's own fault.*no reference $($case[1])", 'STOPPED') @('judged where our player is not', "$([regex]::Escape($case[0])): ran")
+	}
 
 	# Last: the game ends under the lane. Nothing it did not write after that counts for it.
 	$crash = Write-Lane 'crash' @"

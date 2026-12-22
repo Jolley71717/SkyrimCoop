@@ -39,8 +39,8 @@ player's place is Riverwood's bridge in Tamriel.
 
 Exit code: 0 every check passed (with `-NoGame`, but for the game's own), 1 a FAIL, 2 the lane did not run or checked
 nothing, 3 no FAIL but checks were SKIPped for want of a game. A 3 is no pass. 4: the lane
-stopped half-way (STOPPED) because its scene was gone: our player died, the game loaded a save the lane did not ask for, or the
-set-up was not there. A 4 is no verdict: the lane is played again. A game that is gone or no longer answers is a FAIL (1) in every
+stopped half-way (STOPPED) because its scene was gone: our player died, the game loaded a save the lane did not ask for, the
+set-up was not there, or the lane itself is at fault (a bot at a place our player has left, a `moveto` to nothing). A 4 is no verdict: the lane is played again. A game that is gone or no longer answers is a FAIL (1) in every
 step, a set-up too.
 
 ## Checks that cannot pass on nothing
@@ -109,6 +109,15 @@ death leave.
 **A step called `setup`** shows that the lane's own scene works before anything is judged. What fails in it is printed as
 `NO SET-UP`, never as a FAIL, and the lane stops there (exit 4). It says that nothing of the mod was judged, not that the mod is
 free of the fault: it runs in the set-up too.
+
+**Where a bot stands.** A bot given no `--cell` and `--worldspace` stands with our player. `$CELL` `$WS` `$X` `$Y` `$Z` are read
+at the join, and again before such a bot when our player is by then in another cell or worldspace, or more than a cell away
+outdoors; the runner says so. While our game is in no world (its main menu) they stay. Those a lane sets itself (`set CELL 'where' ...`) stay as it set them: when they name another cell
+or worldspace than our player's, the lane stops as its own fault (exit 4) with both places named. A friend who is to be
+elsewhere gets `--cell` and `--worldspace`.
+
+A `moveto` to a reference the game does not hold stops the lane the same way, the reference named: the console says "ran" and moves
+nobody. One that is not persistent is there only once its cell is loaded: go to the cell first.
 
 A ref is a form id in hex, a `$NAME`, or `name:<text>`: `describe name:<text>` names the nearest loaded actor whose
 name, in lower case, holds the text, and the runner reads its `id=`. A friend's stand-in has no fixed id: a lane takes

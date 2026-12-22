@@ -30,7 +30,7 @@
 # FAIL, 2 when the lane could not run or checked nothing (no build, a scenario that does not read or holds a check that
 # could pass on nothing (proof.ps1), a server that did not start), 3 when nothing failed but checks were SKIPped (no game), 4 when
 # the lane stopped half-way because its scene was gone (our player died, a save was loaded that it did not ask for, or its
-# set-up was not there) and the game still answers: one that is gone is a FAIL, 1, in every step.
+# set-up was not there, or the lane itself is at fault: a bot at a place our player has left, a moveto to nothing) and the game still answers: one that is gone is a FAIL, 1, in every step.
 #
 # The scenario format is F4Multiplayer's rig plan's: one directive a line, '...' is one word ('' inside is one '),
 # "-- <label>" ends a line with its name, $NAME is a value set before. docs/FASTLANE.md lists them.
@@ -406,12 +406,8 @@ try {
 			$said = [regex]::Matches((Read-Text $gameLog $gameLogFrom), 'said hello \([0-9]+ plugins, load order ([0-9A-Fa-f]{8})\)')
 			$vars['HASH'] = if ($said.Count) { $said[$said.Count - 1].Groups[1].Value } else { '0' }
 			# where the player stands (`where`: cell=<hex> world=<hex> pos=(x,y,z)): outside, its worldspace; inside, its cell
-			$where = Dev 'where'
-			if ($where -match 'pos=\(([-0-9.]+),([-0-9.]+),([-0-9.]+)\)') { $vars['X'] = $Matches[1]; $vars['Y'] = $Matches[2]; $vars['Z'] = $Matches[3] }
-			$world = Field $where 'world'
-			$outside = $world -and $world -notmatch '^0+$'
-			$vars['CELL'] = if ($outside) { '0' } else { Field $where 'cell' }
-			$vars['WS'] = if ($outside) { $world } else { '0' }
+			$place = Get-Place (Dev 'where')
+			foreach ($k in $place.Keys) { $vars[$k] = $place[$k] }
 			Write-Host "  the game joined: content hash $($vars['HASH']), at $($vars['X']) $($vars['Y']) $($vars['Z']) (cell $($vars['CELL']), worldspace $($vars['WS']))"
 			if (-not $said.Count) { Write-Host "  (no hello line in the game's log: the bot says hash 0, which the server takes only while no one else is in)" -ForegroundColor Yellow }
 		}
@@ -485,6 +481,36 @@ try {
 		return "step $step`: $why"
 	}
 
+	# Where a bot stands that is given no --cell and --worldspace: with our player. $CELL $WS $X $Y $Z are from the join, so when our
+	# player has gone elsewhere since they are read again. The lane's own (set CELL, ...) are never written over: when they name
+	# another cell or worldspace than our player's, the friend would stand where nobody sees them, and the lane is to say that it
+	# means that. The fault, or nothing.
+	$placeOwn = @{}  # those of the five the lane set itself
+	function Update-Place([string]$bot) {
+		$is = Dev 'where'; $now = Get-Place $is
+		if ($is -match '^not in world\b') { Write-Host "        our game is in no world ($is): the bot's place stays as it was"; return '' }  # its main menu, a load
+		if (-not $now.Count) { return "bot $bot would start while our player is nowhere: $is" }
+		$inside = $now.WS -eq '0'
+		$was = "cell $($vars['CELL']), worldspace $($vars['WS']), at $($vars['X']) $($vars['Y']) $($vars['Z'])"
+		$same = if ($inside) { (Test-SameId $now.CELL $vars['CELL']) -and (Test-SameId $vars['WS'] '0') } else { Test-SameId $now.WS $vars['WS'] }
+		if (-not $same -and ($placeOwn.ContainsKey('CELL') -or $placeOwn.ContainsKey('WS'))) {
+			return "bot $bot would start at $was, which the lane set before our player went on to cell $($now.CELL), worldspace $($now.WS), at $($now.X) $($now.Y) $($now.Z): set them again, or give the bot --cell and --worldspace if it is to be elsewhere"
+		}
+		$far = -not $inside -and ([Math]::Abs([double]$now.X - [double]$vars['X']) -gt 4096 -or [Math]::Abs([double]$now.Y - [double]$vars['Y']) -gt 4096)
+		if ($same -and -not $far) { return '' }
+		foreach ($k in $now.Keys) { if (-not $placeOwn.ContainsKey($k)) { $vars[$k] = $now[$k] } }
+		Write-Host "        our player has gone elsewhere since ($was): from here on it is cell $($vars['CELL']), worldspace $($vars['WS']), at $($vars['X']) $($vars['Y']) $($vars['Z'])"
+		return ''
+	}
+	# The console says ran to a moveto of a reference the game does not hold (one of a cell that is not loaded, not a persistent
+	# one) and moves nobody. It takes a word for an editor id, then as hex for an id in the map of all forms (+34BFD0 and +347AC0 by
+	# +347400, +1E5860), the map `ref` looks in too (LookupByID). The id not in it, or nothing.
+	function Get-LostRef([string]$command) {
+		if ($command -notmatch '^\s*console\s+(?:([0-9A-Za-z]+)\.)?moveto\s+([0-9A-Za-z]+)\b') { return '' }
+		foreach ($id in $Matches[1], $Matches[2]) { if ($id -match '^(?=.*[0-9])[0-9A-Fa-f]{5,8}$' -and (Dev "ref $id") -match '^error: usage: ref\b') { return $id } }
+		return ''
+	}
+
 	# ---- the steps ----------------------------------------------------------------------------------------------------------------------
 	$windowFrom = @{}   # each source's first line in this step's window
 	$cursor = @{}       # each source's line after the last waitfor's find
@@ -510,6 +536,10 @@ try {
 			continue
 		}
 		if ($stopped) { continue }
+		if ($t[0] -eq 'bot' -and $gameUp -and ($t -notcontains '--cell' -or $t -notcontains '--worldspace')) {
+			$laneFault = Update-Place $t[1]
+			if ($laneFault) { $unsafe = "the lane's own fault, nothing after it was judged: $laneFault"; $sceneLost = Get-SceneEnd 'line'; break }
+		}
 		# $NAME: its value; ${NAME+80} a number with that added; ${NAME:} a path with ':' between its numbers (for --do).
 		# One with none (its set was skipped or failed) skips the line.
 		$missing = ''
@@ -567,6 +597,8 @@ try {
 				if ($text -match '^dc (console )?(load|loadgame|qql)\b') { $loadsAsked++ }
 				if ($text -match '^dc console (player|0*14)\.kill\b') { $deathsAsked++; $loadsAsked++ }
 				if ($text -match "^dc console save ($laneSave)$" -and $ownSaves -notcontains $Matches[1]) { $ownSaves += $Matches[1] }
+				$lost = Get-LostRef ($t[1..($t.Count - 1)] -join ' ')
+				if ($lost) { $unsafe = "the lane's own fault, nothing after it was judged: '$($t[1..($t.Count - 1)] -join ' ')' moves nobody, the game holds no reference ${lost}: go to its cell first (coc)"; break }
 				$lastReply = Dev ($t[1..($t.Count - 1)] -join ' ')
 				Write-Host "        game> $($t[1..($t.Count - 1)] -join ' '): $(if ($lastReply.Length -gt 160) { $lastReply.Substring(0, 160) } else { $lastReply })"
 				# set-up the game refused is a scene that is not there; a lane that wants the error reads it with expect reply
@@ -586,6 +618,7 @@ try {
 				$got = Dev $t[2]; $lastReply = $got
 				if ($got -match $t[3] -and $Matches[1]) {
 					$vars[$t[1]] = $Matches[1]
+					if ($t[1] -in 'CELL', 'WS', 'X', 'Y', 'Z') { $placeOwn[$t[1]] = $true }
 					if ($t[2] -notmatch '^describe\s') { Forget-Thing $Matches[1] }  # named anew here: a thing just made often has a freed stand-in's id
 					Write-Host "        $($t[1]) = $($vars[$t[1]])"
 				}
@@ -870,7 +903,13 @@ try {
 	# Both programs must have lived to the end: one that crashed on the last line fails the lane.
 	# That is a FAIL in every step, a set-up too: a crash is never "play it again".
 	$step = 'end'; $gameDown = $false
-	if ($gameUp) { $f = Dev 'session status'; if (-not (Field $f 'role')) { $gameDown = $true; Say 'FAIL' 'the game still answers' $f } }
+	if ($gameUp) {
+		$f = Dev 'session status'
+		# a load no line asked for can hold the game's main thread longer than the channel waits
+		$clock = [Diagnostics.Stopwatch]::StartNew()
+		while ($sceneLost -and $f -match '^error: timed out' -and $clock.Elapsed.TotalSeconds -lt 60) { Start-Sleep -Milliseconds 500; $f = Dev 'session status' }
+		if (-not (Field $f 'role')) { $gameDown = $true; Say 'FAIL' 'the game still answers' $f }
+	}
 	# After what the lane itself saved is known, and with the bots still in: most players leave with their friends there.
 	if ($Quit -and -not $gameUp) { Say 'SKIP' 'the game ends well' 'no game' }
 	if ($Quit -and $gameUp -and -not $counts.FAIL -and -not $sceneLost) {
