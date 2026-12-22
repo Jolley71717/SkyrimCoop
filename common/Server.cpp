@@ -455,6 +455,7 @@ void Server::Run()
 		npcGear.erase(a_key);
 		fates.Gone(a_key);
 		made.Erase(a_key);
+		loot.Ended(a_key);
 		if (auto ended = rides.Gone(a_key); !ended.empty()) {
 			sendRides(nullptr, nullptr, std::move(ended), false);
 		}
@@ -1500,6 +1501,7 @@ void Server::Run()
 					case NpcBook::Outcome::kGranted:
 						changes.owners.push_back({ claim.key, a_peer.playerId });
 						npcGear.erase(claim.key);  // the new runner reports its own
+						loot.Born(claim.key);
 						if (was != a_peer.playerId) {
 							fates.HandedOver(claim.key, was, now);
 							for (const auto& blow : fates.TakeUnsaid(claim.key, a_peer.playerId)) {
@@ -1587,6 +1589,7 @@ void Server::Run()
 					}
 					const auto answer = made.Report(a_peer.playerId, said);
 					if (answer.verdict == Protocol::MadeVerdict::kShared) {
+						loot.Born(said.key);  // the claim below is no news while its maker still runs the one before
 						if (npcs.Claim(a_peer.playerId, Protocol::NpcClaim{ said.key, Protocol::ClaimWhy::kHave }, now) == NpcBook::Outcome::kGranted) {
 							granted.owners.push_back({ said.key, a_peer.playerId });
 						}

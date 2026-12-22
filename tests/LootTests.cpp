@@ -1150,3 +1150,73 @@ TEST("loot: our own first move at a friend's spawn's copy is not given to it aga
 	CHECK(book.Sync(key, 0xFF000D7Au).empty());
 	CHECK(book.Sync(key, 0xFF000D91u).size() == 1u);
 }
+
+TEST("loot log: a spawn's end takes all its moves and no other's, the numbers go on, and one under way is refused until a new spawn has the key")
+{
+	LootLog                book;
+	LootEntry              out;
+	const Protocol::NpcKey spawn{ 0xFF000D80, 1 };
+	auto                   atSpawn = Take(0xFF000D80, 0xF, 5);
+	atSpawn.spawner = 1;
+	auto atTheirs = atSpawn;
+	atTheirs.spawner = 2;  // the same id in another player's game
+	REQUIRE(book.Report(atSpawn, 2, out) == LootLog::Take::kNews);
+	REQUIRE(book.Report(Take(0x1A332, 0xF, 1), 2, out) == LootLog::Take::kNews);
+	REQUIRE(book.Report(atTheirs, 1, out) == LootLog::Take::kNews);
+	REQUIRE(book.Report(atSpawn, 2, out) == LootLog::Take::kNews);
+	book.Ended(spawn);
+	const auto left = book.From(1);
+	REQUIRE(left.size() == 2u);
+	CHECK(left[0].number == 2u);
+	CHECK(left[1].number == 3u);
+	CHECK(book.From(3).size() == 1u);
+	CHECK(book.Next() == 5u);
+	CHECK(book.StartFor(book.Id(), 5) == 5u);
+	CHECK(book.Report(atSpawn, 2, out) == LootLog::Take::kRefused);
+	CHECK(book.Report(atTheirs, 1, out) == LootLog::Take::kNews);
+	CHECK(out.number == 5u);
+	book.Born(spawn);
+	CHECK(book.Report(atSpawn, 2, out) == LootLog::Take::kNews);
+	CHECK(out.number == 6u);
+}
+
+TEST("server: moves at a spawn's body go with the spawn: a joiner hears none of them for the next one under its id, only its own")
+{
+	Fixture f;
+	REQUIRE(f.Join(1, Fixture::MakeHello("Ada")));
+	REQUIRE(f.Join(2, Fixture::MakeHello("Bo")));
+	REQUIRE(f.fake->Settle());
+	const Protocol::NpcKey spawn{ 0xFF000D80, 1 };
+	const auto             claim = [&](Protocol::ClaimWhy a_why) { return Protocol::Encode(Protocol::NpcClaims{ .claims = { { spawn, a_why } } }); };
+	const auto             loot = [&](std::uint32_t a_item) {
+		auto move = Take(0xFF000D80, a_item, 1);
+		move.spawner = 1;
+		Protocol::LootBatch batch;
+		batch.entries = { move };
+		return Protocol::Encode(batch);
+	};
+	f.fake->Deliver(1, claim(Protocol::ClaimWhy::kHave));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(2, loot(0xF));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(1, claim(Protocol::ClaimWhy::kGone));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(1, claim(Protocol::ClaimWhy::kHave));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(2, loot(0x1397E));
+	REQUIRE(f.fake->Settle());
+	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(3);
+	f.fake->Deliver(3, Protocol::Encode(Protocol::LootAsk{ .ask = 1, .logId = 0, .from = 1 }));
+	REQUIRE(f.fake->Settle());
+	std::vector<std::uint32_t> items;
+	for (const auto& packet : f.fake->Take(3)) {
+		if (const auto batch = Protocol::PeekType(packet) == Protocol::MessageType::kRemoteLoot ? Protocol::DecodeLootBatch(packet) : std::nullopt) {
+			for (const auto& move : batch->entries) {
+				items.push_back(move.itemId);
+			}
+		}
+	}
+	CHECK(items == std::vector<std::uint32_t>({ 0x1397E }));
+}

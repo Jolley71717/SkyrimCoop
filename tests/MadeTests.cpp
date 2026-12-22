@@ -604,3 +604,26 @@ TEST("made server: a made NPC under the id of one that died and is gone is alive
 	}
 	CHECK(told == 1u);  // and the second one's
 }
+
+TEST("made server: loot at a made NPC's body is taken when the old one's end and the new one under its id come in one message")
+{
+	Fixture f;
+	AllIn(f, 2);
+	const auto bandit = Made(0xFF000801, 1, Placed(LVL_BANDIT, Protocol::BODY_PERSON, 0.0f));
+	MadeSource gone = bandit.source;
+	gone.flags = static_cast<std::uint8_t>(gone.flags | Protocol::kMadeGone);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { bandit } }));
+	REQUIRE(f.fake->Settle());
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcMades{ .mades = { NpcMade{ bandit.key, gone }, bandit } }));
+	REQUIRE(f.fake->Settle());
+	(void)f.fake->Take(1);
+	Protocol::LootBatch batch;
+	batch.entries = { Protocol::LootEntry{ .holderId = bandit.key.id, .itemId = 0xF, .count = 5, .spawner = 1 } };
+	f.fake->Deliver(2, Protocol::Encode(batch));
+	REQUIRE(f.fake->Settle());
+	std::size_t heard = 0;
+	for (const auto& packet : f.fake->Take(1)) {
+		heard += Protocol::PeekType(packet) == MT::kRemoteLoot ? 1 : 0;
+	}
+	CHECK(heard == 1u);
+}
