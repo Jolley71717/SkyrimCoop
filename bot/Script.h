@@ -27,7 +27,7 @@
 //   jumpevery SECONDS      a jump every SECONDS (0: no more)
 //   swim on|off|under      swimming (kSwimming); under: its head under water too (kUnderwater)
 //   depth D                while swimming, its z is D below the bot's path (the water's surface, when the path is on it)
-//   mount HEX              rides that horse (Rides, the bot's own player; kMounted)
+//   mount HEX [PLAYER]     rides that horse (Rides, the bot's own player; kMounted); PLAYER: one that player's game made
 //   dismount               gets off
 //   hit HEX POINTS [power|sneak|bash|spell ...]   hits that NPC (NpcHits): POINTS off its health in its runner's game
 //   hitplayer ID HEX ITEM MAGNITUDE [INDEX]       an NPC the bot runs (HEX: claim it first) puts effect INDEX of magic
@@ -134,7 +134,7 @@ namespace BotScript
 		std::uint32_t      ref = 0;     // mount, hit, claim, release, talk, untalk, use, door; hitplayer: the attacker;
 		                                // place: the cell; spawn, drop: the base; weather (0: off); shoot: the projectile
 		std::uint32_t      player = 0;  // hitplayer: the victim
-		std::uint32_t      item = 0;    // hitplayer: the magic item; place: the worldspace; shoot: the weapon
+		std::uint32_t      item = 0;    // hitplayer: the magic item; place: the worldspace; shoot: the weapon; mount: whose made one (0: a placed one)
 		std::uint32_t      ammo = 0;    // shoot
 		std::uint32_t      count = 1;   // drop, shoot
 		std::uint8_t       index = 0;   // hitplayer: its effect
@@ -288,8 +288,13 @@ namespace BotScript
 			if (n != 1 || !Float(a_words[1], a.value) || a.value < 0.0f || a.value > 10000.0f) {
 				return bad("depth D (0 to 10000)");
 			}
-		} else if (verb == "mount" || verb == "release" || verb == "talk" || verb == "untalk" || verb == "use") {
-			a.verb = verb == "mount" ? Verb::kMount : verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : verb == "untalk" ? Verb::kUntalk : Verb::kUse;
+		} else if (verb == "mount") {
+			a.verb = Verb::kMount;
+			if (n < 1 || n > 2 || !Hex(a_words[1], a.ref) || (n == 2 && (!Replay::detail::Number(a_words[2], a.item) || a.item == 0))) {
+				return bad("mount HEX [PLAYER]");
+			}
+		} else if (verb == "release" || verb == "talk" || verb == "untalk" || verb == "use") {
+			a.verb = verb == "release" ? Verb::kRelease : verb == "talk" ? Verb::kTalk : verb == "untalk" ? Verb::kUntalk : Verb::kUse;
 			if (n != 1 || !Hex(a_words[1], a.ref)) {
 				return bad(std::format("{} HEX", verb));
 			}

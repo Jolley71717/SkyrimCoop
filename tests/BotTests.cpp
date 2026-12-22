@@ -127,9 +127,16 @@ TEST("bot script: the verbs of a long session (places, spawns, drops, downs, doo
 		"10 weather 10A7A8\n"
 		"11 weather off\n"
 		"12 shoot 3BE11 13985 1397D 3\n"
-		"13 swing\n");
+		"13 swing\n"
+		"14 mount 9B7A9\n"
+		"15 mount FF000812 1\n");
 	CHECK(p.error.empty());
-	REQUIRE(p.actions.size() == 14);
+	REQUIRE(p.actions.size() == 16);
+	CHECK(p.actions[14].ref == 0x9B7A9);
+	CHECK(p.actions[14].item == 0);
+	CHECK(p.actions[15].ref == 0xFF000812);
+	CHECK(p.actions[15].item == 1);
+	CHECK(!BotScript::Parse("0 mount FF000812 0\n").error.empty());
 	using V = BotScript::Verb;
 	CHECK(p.actions[0].verb == V::kPlace);
 	CHECK(p.actions[0].ref == 0);

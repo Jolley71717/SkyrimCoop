@@ -301,6 +301,7 @@ int main(int argc, char* argv[])
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
+	std::uint32_t                    mountOwner = 0;  // whose game made it (0: a placed one)
 	std::set<std::uint32_t>          talking;
 	std::set<std::uint32_t>          watched;  // NPCs it named: their owners are printed
 	std::uint32_t                    hitSeq = 0, playerHitSeq = 0, useSeq = 0;
@@ -406,12 +407,13 @@ int main(int argc, char* argv[])
 		case V::kDismount:
 			{
 				const auto what = a_action.verb == V::kMount ? a_action.ref : mount;
+				mountOwner = a_action.verb == V::kMount ? a_action.item : mountOwner;
 				if (what == 0) {
 					std::cout << "dismount: not mounted" << std::endl;
 					break;
 				}
 				Protocol::Rides rides;
-				rides.rides.push_back({ .player = playerId, .rider = {}, .mount = key(what), .on = a_action.verb == V::kMount });
+				rides.rides.push_back({ .player = playerId, .rider = {}, .mount = { what, mountOwner }, .on = a_action.verb == V::kMount });
 				Net::Send(peer, Protocol::Encode(rides), true);
 				mount = a_action.verb == V::kMount ? what : 0;
 				watched.insert(what);

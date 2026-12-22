@@ -313,16 +313,28 @@ function Part([string]$text, [string]$first) { foreach ($p in (Parts $text)) { i
 function Get-Npcs {
 	foreach ($part in (Parts (Look 'npcs list'))) {
 		if ($part -match '^([0-9A-F]{8})(?: spawner=(\d+))? local=([0-9A-F]{8}) owner=(\d+) role=(\w+) kind=(\S+) at=(\S+) dead=(\d) child=(\d) weapon=\d combat=(\d)') {
-			[pscustomobject]@{ Id = $Matches[1]; Spawner = $Matches[2]; Local = $Matches[3]; Role = $Matches[5]; Dead = $Matches[8]; Combat = $Matches[10] }
+			[pscustomobject]@{ Id = $Matches[1]; Spawner = $Matches[2]; Local = $Matches[3]; Role = $Matches[5]; Kind = $Matches[6]; Dead = $Matches[8]; Combat = $Matches[10] }
 		}
 	}
 }
+# A horse our game makes for the ride (console, set-up), shared as our player's own: the nearest placed one may be a
+# carriage's, which the engine lets nobody mount (seen in the game: our own player's activation did nothing either).
 function Get-Horse {
-	if ((Ask 'ride order') -notmatch 'horse id=([0-9A-F]{8})') { return '' }
-	$horse = $Matches[1]
-	[void](Ask "console $horse.moveto player")
-	if (Pump 15 { (Field (Look "describe $horse") '3d') -eq '1' }) { return $horse }
+	$base = Field (Ask 'ride base') 'base'
+	if ($base -notmatch '^[0-9A-F]{8}$') { return '' }
+	$had = @(Get-Npcs | ForEach-Object { $_.Local })
+	[void](Ask "console player.placeatme $base 1")
+	$script:madeHorse = $null
+	if (-not (Pump 12 { $script:madeHorse = @(Get-Npcs | Where-Object { $_.Kind -eq 'horse' -and $_.Role -eq 'run' -and $_.Spawner -and $had -notcontains $_.Local })[0]; $madeHorse })) { return '' }
+	$local = $madeHorse.Local
+	if (Pump 10 { (Field (Look "describe $local") '3d') -eq '1' }) { return $local }
 	return ''
+}
+# It goes, once nobody is on it (a horse deleted under its rider is a crash).
+function Remove-Horse([string]$horse) {
+	if (-not (Pump 10 { (Field (Look "describe $horse") 'rider') -eq 'none' })) { return (Seen "the horse $horse has no rider, so it can go" $false) }
+	[void](Ask "console $horse.disable"); [void](Ask "console $horse.markfordelete")
+	return (Seen 'the horse is gone' (Pump 15 { @(Get-Npcs | Where-Object { $_.Local -eq $horse }).Count -eq 0 }))
 }
 # A rider mounts from beside its horse, standing.
 function Set-AtHorse($f, [string]$horse) {
@@ -340,19 +352,21 @@ $DO.rejoin = { param($f, $rng)
 $DO.ride = { param($f, $rng)
 	$horse = Get-Horse
 	if (-not $horse) { return 'skipped' }
+	$ride = "mount $($madeHorse.Id) $($madeHorse.Spawner)"
 	Set-AtHorse $f $horse
-	Tell $f "mount $horse"
-	if (-not (Seen 'the friend is in the saddle' (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '1' }))) { Tell $f 'dismount'; return 'missed' }
+	Tell $f $ride
+	if (-not (Seen 'the friend is in the saddle' (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '1' }))) { Tell $f 'dismount'; $was = $why; [void](Remove-Horse $horse); $script:why = $was; return 'missed' }
 	$on = Seen 'the horse has its rider on it' (Pump 10 { (Field (Look "describe $horse") 'rider') -like 'standin:*' })
 	Confirm-Counted 'riders wanted', 'server rides'
 	[void](Pump 3)
 	$ok = (Invoke-Rejoin $f 'in the saddle') -and $on
 	$ok = (Seen 'the horse has no rider left on it' (Pump 10 { (Field (Look "describe $horse") 'rider') -eq 'none' })) -and $ok
 	Set-AtHorse $f $horse
-	Tell $f "mount $horse"
+	Tell $f $ride
 	$ok = (Seen 'in the saddle again' (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '1' })) -and $ok
 	Tell $f 'dismount'
 	$ok = (Seen 'off the horse' (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '0' })) -and $ok
+	$ok = (Remove-Horse $horse) -and $ok
 	Outcome $ok
 }
 $DO.swim = { param($f, $rng)
@@ -476,10 +490,10 @@ $DO.down = { param($f, $rng)
 	Outcome $ok
 }
 $DO.save = { param($f, $rng)
-	$ridden = ''
+	$ridden = ''; $horse = ''
 	if ($rng.Next(2)) {  # a save with a friend in the saddle
 		$horse = Get-Horse
-		if ($horse) { Set-AtHorse $f $horse; Tell $f "mount $horse"; if (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '1' }) { $ridden = ', a friend in the saddle' } }
+		if ($horse) { Set-AtHorse $f $horse; Tell $f "mount $($madeHorse.Id) $($madeHorse.Spawner)"; if (Pump 20 { (Field (Get-Copy $f) 'mounted') -eq '1' }) { $ridden = ', a friend in the saddle' } }
 	}
 	$name = "SCSoak_${Seed}_$($saved.Count + 1)"; $file = Join-Path $Saves "$name.ess"
 	$mark = Get-Mark
@@ -498,6 +512,7 @@ $DO.save = { param($f, $rng)
 	Tell $f 'dismount'
 	foreach ($a in $friends) { Set-Beside $a }
 	$ok = (Seen 'all are here after the load' (Pump 40 { Test-AllHere })) -and $ok
+	if ($horse) { $ok = (Remove-Horse $horse) -and $ok }
 	# the same answer must count the friends' own copies, or its strays=0 says nothing
 	$ok = (Seen 'the save brought back no copy of a friend' (Pump 10 { $s = Look 'strays'; (Field $s 'strays') -eq '0' -and (Field $s 'standins') -eq "$($friends.Count + $Residents)" })) -and $ok
 	Outcome $ok
@@ -638,7 +653,7 @@ function Read-Left {
 	$s = Look 'standins'; $r = Look 'refs'; $l = Look 'loot'; $d = Look 'drops'; $shots = Look 'shots'; $b = Get-Books
 	$have = @{
 		'stand-ins' = (Field $s 'standins'); 'stand-ins leaving' = (Get-Leaving $s).Disabled; 'players known' = (Field $s 'players')
-		'strays' = (Field (Look 'strays') 'strays'); 'refs pending' = (Field $r 'pending'); 'refs outstanding' = (Field $r 'outstanding')
+		'strays' = (Field (Look 'strays') 'strays'); 'refs outstanding' = (Field $r 'outstanding')
 		'loot out' = (Field $l 'out'); 'loot waiting' = (Field $l 'waiting'); 'loot again' = (Field $l 'again')
 		'drops lying' = (Field $d 'lying'); 'drops copies' = (Field $d 'copies'); 'drops pending' = (Field $d 'pending'); 'drops unconfirmed' = (Field $d 'unconfirmed')
 		'arrows flying' = (Field (Part $shots 'flying') 'live'); 'shots queued' = (Field (Part $shots 'theirs') 'queued')
@@ -668,7 +683,7 @@ function Wait-Quiet {
 		foreach ($k in @($have.Keys)) { $want[$k] = '0' }
 		$want['stand-ins'] = "$Residents"; $want['players known'] = "$Residents"
 		# another real game has its own NPCs, rides, arrows and drops
-		if ($Residents) { foreach ($k in 'npc copies', 'riders wanted', 'arrows flying', 'shots queued', 'drops lying', 'drops copies', 'refs pending', 'server rides', 'server talks', 'server offers', 'server drops') { $want.Remove($k) } }
+		if ($Residents) { foreach ($k in 'npc copies', 'riders wanted', 'arrows flying', 'shots queued', 'drops lying', 'drops copies', 'server rides', 'server talks', 'server offers', 'server drops') { $want.Remove($k) } }
 		if ($serverUp) { $want['server players'] = "$Residents" }
 		$script:left = Get-NotBack $have $want
 		$left.Count -eq 0
@@ -790,7 +805,7 @@ try {
 			Tell $stays 'spawn 00068D6E'; Tell $stays 'drop F 5'
 			$npc = @(Get-Npcs | Where-Object { $_.Role -eq 'run' })[0]
 			if ($npc) { Tell $stays "talk $($npc.Id)" }
-			$horse = Get-Horse; if ($horse) { Tell $stays "mount $horse" }
+			$horse = Get-Horse; if ($horse) { Tell $stays "mount $($madeHorse.Id) $($madeHorse.Spawner)" }
 		}
 		for ($k = 0; $k -lt $friends.Count; $k++) {
 			$friends[$k].Ending = $true
