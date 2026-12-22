@@ -18,6 +18,7 @@
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
 #include "game/Gear.h"
+#include "game/HeelRules.h"
 #include "game/LocalPlayer.h"
 #include "game/MoveActions.h"
 #include "game/NpcSync.h"
@@ -365,6 +366,42 @@ namespace RemotePlayers
 				return std::nullopt;
 			}
 			return EquipLoad{ data->unk1F8, data->unk1FA, data->unk304, data->unk306 };
+		}
+
+		// The largest heel offset among the models in a 3D: a model's float extra data HH_OFFSET, the one RaceMenu lifts its
+		// wearer's "NPC" node by (HeelRules.h). A 3D is walked whole, capped only against one gone wrong.
+		void FindHeel(RE::NiAVObject* a_node, float& a_max, std::size_t& a_seen, int a_depth)
+		{
+			if (!a_node || a_depth > 96 || ++a_seen > 8192) {
+				return;
+			}
+			static const RE::BSFixedString key{ "HH_OFFSET" };
+			if (const auto data = a_node->GetExtraData<RE::NiFloatExtraData>(key); data && std::isfinite(data->value)) {
+				a_max = (std::max)(a_max, data->value);
+			}
+			if (const auto node = a_node->AsNode()) {
+				for (const auto& child : node->GetChildren()) {
+					FindHeel(child.get(), a_max, a_seen, a_depth + 1);
+				}
+			}
+		}
+
+		// What a stand-in shows of its heels (HeelRules::Read): none, noRaceMenu, lifted or flat, then the offset worn and
+		// its "NPC" node's height (main thread).
+		std::string HeelsOf(RE::Actor* a_actor)
+		{
+			const auto root = a_actor ? a_actor->Get3D(false) : nullptr;
+			if (!root) {
+				return "none";
+			}
+			float       offset = 0.0f;
+			std::size_t seen = 0;
+			FindHeel(root, offset, seen, 0);
+			static const RE::BSFixedString npcName{ "NPC" };
+			const auto npc = root->GetObjectByName(npcName);
+			const float z = npc ? npc->local.translate.z : 0.0f;
+			const bool  raceMenu = GetModuleHandleW(L"skee64.dll") != nullptr;
+			return std::format("{}:{:.2f}/{:.2f}", HeelRules::Name(HeelRules::Read(raceMenu, offset, z)), offset, z);
 		}
 
 		std::mutex                                lock;  // players' buffers and graph state, byActor and retiring
@@ -3888,6 +3925,7 @@ namespace RemotePlayers
 			std::string process = "none";   // its process: high, low (no middle-high data), none
 			int         responses = -1;     // its process has the animation event handlers (1) or not (0)
 			std::string equipLoad = "none";  // its hands' model loads, pending and loaded (EquipLoad)
+			std::string heels = "none";      // its heels shown, the offset worn and its "NPC" node's height (HeelsOf)
 		};
 		std::unordered_map<std::uint32_t, Read> reads;
 		for (const auto& [id, remote] : players) {
@@ -3902,6 +3940,7 @@ namespace RemotePlayers
 				if (const auto load = EquipLoadOf(actor.get())) {
 					read.equipLoad = load->Line();
 				}
+				read.heels = HeelsOf(actor.get());
 				reads[id] = read;
 			}
 		}
@@ -3911,14 +3950,14 @@ namespace RemotePlayers
 			const auto wanted = remote.hasDrawn ? ((remote.lastDrawn.flags & Protocol::kWeaponDrawn) != 0 ? 1 : 0) : -1;
 			const auto handOk = [&](bool a_ok) { return remote.checked ? (a_ok ? "1" : "0") : "?"; };
 			out += std::format(" | player {} standin={:08X} in={} unplaced={} waiting={} lost={} played={} byKind={} refused={} refusedKinds={}{} drawn={} wanted={} drawFixes={} weaponState={} drawAsks={} drawsFinished={} process={} responses={} equipLoad={} equipNudges={}"
-							   " aim={:.2f} angleX={:.2f} right={:08X}:{} left={:08X}:{} ammo={:08X}:{} voice={:08X}/{:08X} gearOk={} missing={} refusedForms={} redressed={} baseShouts={}/{}"
+							   " aim={:.2f} angleX={:.2f} right={:08X}:{} left={:08X}:{} ammo={:08X}:{} voice={:08X}/{:08X} gearOk={} missing={} refusedForms={} redressed={} heels={} baseShouts={}/{}"
 							   " ammoGiven={} magicRefused={} magicKept={} blows={} casts={} damaged={} dealt={:.1f} undone={:.1f}",
 				id, remote.standInId, remote.actionsIn, remote.actionsUnplaced, remote.actions.Size(), remote.actions.Dropped(), remote.played.Total(),
 				remote.played.Line(), remote.refused.Total(), remote.refused.Line(), remote.lastActionRefused.empty() ? "" : " lastRefused=" + remote.lastActionRefused,
 				read.drawnNow, wanted, remote.drawFix.fixes, read.weaponState, remote.drawFix.asks, remote.drawsFinished, read.process, read.responses, read.equipLoad, remote.equipNudge.nudges, remote.aim, read.angleX, remote.gear.right, handOk(remote.held.right), remote.gear.left,
 				handOk(remote.held.left), remote.gear.ammo, handOk(remote.held.ammo), remote.looks ? remote.looks->voice : 0u, remote.voiceShown,
 				remote.checked ? (remote.held.Complete(remote.gearMissing) && !StandInRules::VoiceDrifted(remote.voiceWanted, !remote.voiceJudged, remote.voiceShown) ? "1" : "0") : "?",
-				remote.gearMissing, remote.refusedForms, remote.redressed, read.baseShouts, remote.baseShouts,
+				remote.gearMissing, remote.refusedForms, remote.redressed, read.heels, read.baseShouts, remote.baseShouts,
 				remote.ammoGiven, remote.magicRefused, remote.magicKept, remote.blows, remote.casts, remote.damaged, remote.dealt, remote.undone);
 		}
 		return out;
