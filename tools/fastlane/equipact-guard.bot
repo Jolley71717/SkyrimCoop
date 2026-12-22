@@ -1,0 +1,6 @@
+# equipact.lane: a friend who raises a shield and lowers it, whose blockStart and blockStop never arrive: the states alone
+# say it.
+10 equip 12EB7 12EB6 shield
+10.2 draw on
+15 block on
+20 block off

@@ -120,7 +120,7 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
-| `equipact` | outdoors, a free chair or bench within 1500 units (Riverwood) | a friend who swings, draws a bow, blocks, casts, sneaks, jumps, is staggered or knocked down, or sits right after drawing or equipping something: `weaponState` ends at 3, and `drawsStuck` with the watch off |
+| `equipact` | outdoors, a free chair or bench within 1500 units (Riverwood) | a friend who swings, draws a bow, blocks, casts, sneaks, jumps, is staggered or knocked down, or sits right after drawing or equipping something: `weaponState` ends at 3, and `drawsStuck` with the watch off; a guard whose `blockStart` and `blockStop` were lost (`IsBlocking`) |
 
 The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).

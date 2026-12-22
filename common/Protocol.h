@@ -187,7 +187,9 @@ namespace Protocol
 	// 46: a hit on a copy carries the health it took there in points (NpcHit::points): its runner takes that off its own
 	//    health and the NPC dies only when that health is gone (CopyHealth::PointsOf, DiesOf), never because the hitter's copy,
 	//    which may have less (a leveled NPC at the hitter's level, a potion, the console's modav), was brought to nothing.
-	inline constexpr std::uint16_t VERSION = 46;
+	// 48: a state says whether the one it is of blocks (StateFlags::kBlocking; the flags are two bytes now), so a stand-in's
+	//    guard follows its friend's when the event that raises or lowers it was turned away or missed (GuardRules).
+	inline constexpr std::uint16_t VERSION = 48;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
 	inline constexpr std::size_t MAX_NAME_LENGTH = 128;
@@ -329,7 +331,7 @@ namespace Protocol
 		return std::isfinite(a_v) && std::fabs(a_v) < 16777216.0f;
 	}
 
-	enum StateFlags : std::uint8_t
+	enum StateFlags : std::uint16_t
 	{
 		kNone = 0,
 		kSneaking = 1 << 0,
@@ -340,6 +342,7 @@ namespace Protocol
 		kMounted = 1 << 5,
 		kFlying = 1 << 6,  // an NPC in flight (a dragon): its height and pitch are its own, not the ground's
 		kUnderwater = 1 << 7,  // swimming with its head under water: its pitch is the one it swims at (Gait::DivePitch)
+		kBlocking = 1 << 8,    // its guard is up (its graph's IsBlocking); a player's states only: an NPC's never say it
 	};
 
 	// A player's transform and movement, sampled on the owning client.
@@ -353,7 +356,7 @@ namespace Protocol
 		float         x = 0, y = 0, z = 0;
 		float         heading = 0;  // radians
 		float         speed = 0;    // units/second, for picking walk/run animations
-		std::uint8_t  flags = kNone;
+		std::uint16_t flags = kNone;  // StateFlags
 		// The sender's clock when it was sampled, in ms (any start; it wraps after 49 days), so the receiver can
 		// place it in time however late it came; 0 when not known.
 		std::uint32_t sentMs = 0;
@@ -2272,7 +2275,7 @@ namespace Protocol
 		a_writer.F32(a_state.z);
 		a_writer.F32(a_state.heading);
 		a_writer.F32(a_state.speed);
-		a_writer.U8(a_state.flags);
+		a_writer.U16(a_state.flags);
 		a_writer.U32(a_state.sentMs);
 		a_writer.U8(a_state.direction);
 		a_writer.U8(static_cast<std::uint8_t>(a_state.pitch));
@@ -2289,7 +2292,7 @@ namespace Protocol
 		state.z = a_reader.F32();
 		state.heading = a_reader.F32();
 		state.speed = a_reader.F32();
-		state.flags = a_reader.U8();
+		state.flags = a_reader.U16();
 		state.sentMs = a_reader.U32();
 		state.direction = a_reader.U8();
 		state.pitch = static_cast<std::int8_t>(a_reader.U8());
@@ -6064,7 +6067,7 @@ namespace Protocol
 
 	// The most bytes each NPC message can be, every list at its longest (the tests encode those): each fits one message.
 	inline constexpr std::size_t KEY_BYTES = 8;
-	inline constexpr std::size_t STATE_BYTES = 4 + 4 + 4 + 4 * 5 + 1 + 4 + 1 + 1;
+	inline constexpr std::size_t STATE_BYTES = 4 + 4 + 4 + 4 * 5 + 2 + 4 + 1 + 1;
 	inline constexpr std::size_t MAX_NPC_OWNERS_SIZE = 1 + 1 + 2 + MAX_NPCS * (KEY_BYTES + 4) + 1 + MAX_NPC_CLAIMS * KEY_BYTES;
 	inline constexpr std::size_t GRAPH_BYTES = 2 * 3 + 1;
 	inline constexpr std::size_t MAX_NPC_STATES_SIZE = 1 + 4 + 1 + MAX_NPC_STATES * (KEY_BYTES + 4 + STATE_BYTES + GRAPH_BYTES);

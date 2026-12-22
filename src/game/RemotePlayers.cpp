@@ -16,6 +16,7 @@
 #include "game/GaitDrive.h"
 #include "game/GameThread.h"
 #include "game/Gear.h"
+#include "game/GuardRules.h"
 #include "game/LocalPlayer.h"
 #include "game/NpcSync.h"
 #include "game/Pairs.h"
@@ -176,6 +177,8 @@ namespace RemotePlayers
 			// In water (under lock): the engine's swim starts and stops SetSwimming made (Water::SwimPlaced), of those the
 			// actions not performed, and how often the engine's update moved it off the height it is shown at (OffDepth).
 			WaterRules::SwimTold swimTold;  // what its graph has taken of them
+			GuardRules::Watch guard;  // its guard against its friend's (TendGuard)
+			std::uint64_t     guardsTold = 0;
 			std::uint64_t swimTaken = 0;
 			std::uint64_t swimRefused = 0;
 			std::uint64_t refloats = 0;
@@ -1349,9 +1352,41 @@ namespace RemotePlayers
 		}
 
 
+		// Raises or lowers a stand-in's guard when it stays apart from its friend's (GuardRules.h).
+		void TendGuard(RE::Actor* a_actor, std::uint32_t a_player)
+		{
+			bool blocks = false;
+			if (!a_actor->GetGraphVariableBool(Name("IsBlocking"), blocks)) {
+				return;
+			}
+			const bool          ready = WeaponOf(a_actor) == StandInRules::Weapon::kDrawn;
+			std::optional<bool> raise;
+			std::uint64_t       told = 0;
+			{
+				std::scoped_lock l{ lock };
+				const auto       player = players.find(a_player);
+				if (player == players.end() || player->second.standInId != a_actor->GetFormID() || !player->second.hasDrawn) {
+					return;
+				}
+				auto& remote = player->second;
+				raise = remote.guard.Due((remote.lastDrawn.flags & Protocol::kBlocking) != 0, blocks, ready, Clock::now());
+				if (!raise) {
+					return;
+				}
+				told = ++remote.guardsTold;
+			}
+			const Own  own;
+			const bool taken = Reactions::Play(a_actor, NpcRules::Event{ .name = *raise ? "blockStart" : "blockStop" });  // as the friend's own event is played
+			if (told <= 10 || told % 50 == 0) {
+				logs::info("Players: player {}'s stand-in {:08X} {} while its friend {}: told again, {} ({} so far)", a_player, a_actor->GetFormID(),
+					blocks ? "blocks" : "does not block", *raise ? "does" : "does not", taken ? "taken" : "turned away", told);
+			}
+		}
+
 		// Plays a friend's actions that are due on their stand-in's graph, and counts each by kind, played or turned away.
 		void PlayActions(RE::Actor* a_actor, std::uint32_t a_player, const std::vector<NpcRules::Event>& a_events)
 		{
+			TendGuard(a_actor, a_player);
 			const auto now = Clock::now();
 			// What its graph turned away last time and still counts, then the new ones.
 			std::vector<std::pair<NpcRules::Event, Clock::time_point>> todo;

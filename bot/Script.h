@@ -21,6 +21,7 @@
 //   sneak on|off           sneaking          (PlayerState kSneaking)
 //   sprint on|off          sprinting         (kSprinting)
 //   draw on|off            weapon drawn      (kWeaponDrawn)
+//   block on|off           its guard up      (kBlocking): the state alone, with no blockStart or blockStop to go with it
 //   equip RIGHT LEFT [shield]   holds those in its hands (PlayerLooks: base form ids, 0 for an empty hand; a two-handed one
 //                          is the right hand's alone); shield: the left one is a shield, which is worn too
 //   jump [HEIGHT]          one jump: in the air (kJumping) along a fall's arc HEIGHT high (JUMP_HEIGHT)
@@ -83,6 +84,7 @@ namespace BotScript
 		kSpeed,
 		kFace,
 		kSneak,
+		kBlock,
 		kSprint,
 		kDraw,
 		kEquip,
@@ -249,8 +251,8 @@ namespace BotScript
 				return bad("equip RIGHT LEFT [shield]");
 			}
 			a.shield = n == 3;
-		} else if (verb == "sneak" || verb == "sprint" || verb == "draw") {
-			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : Verb::kDraw;
+		} else if (verb == "sneak" || verb == "sprint" || verb == "draw" || verb == "block") {
+			a.verb = verb == "sneak" ? Verb::kSneak : verb == "sprint" ? Verb::kSprint : verb == "block" ? Verb::kBlock : Verb::kDraw;
 			const auto on = n == 1 ? OnOff(a_words[1]) : std::nullopt;
 			if (!on) {
 				return bad(std::format("{} on|off", verb));

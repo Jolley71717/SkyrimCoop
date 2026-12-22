@@ -28,7 +28,7 @@ TEST("bot replay: a wrong line refuses the whole recording, saying where")
 	CHECK(Replay::Parse("0 1 2 3 4 5 6 7 8 9\n").error == "line 1: wants <ms> <x> <y> <z> [heading] [speed] [flags] [direction] [pitch]");
 	CHECK(Replay::Parse("0 1 2 3\n10 1 two 3\n").error == "line 2: a field is not a number");
 	CHECK(Replay::Parse("0 1 2 3\n10 1 2 3\n5 1 2 3\n").error == "line 3: its time is before the line before's");
-	CHECK(Replay::Parse("0 1 2 3 0 0 100\n").error == "line 1: a field is not a number");  // flags past 8 bits
+	CHECK(Replay::Parse("0 1 2 3 0 0 10000\n").error == "line 1: a field is not a number");  // flags past 16 bits
 	CHECK(Replay::Parse("0 1 2 3 0 0 0 256\n").error == "line 1: a field is not a number");  // a direction past 255
 	CHECK(Replay::Parse("0 1 2 nan\n").error == "line 1: a field is not a number");
 	CHECK(Replay::Parse("# nothing\n\n").error == "no samples");
@@ -109,6 +109,16 @@ TEST("bot script: lines read in time order, + after the line before, each with i
 	CHECK(p.actions[8].under);
 	CHECK(p.actions[9].verb == V::kLeave);
 	CHECK(p.actions[10].verb == V::kRejoin);
+}
+
+TEST("bot script: a guard up and down, said by the state alone")
+{
+	const auto p = BotScript::Parse("1 block on\n2 block off\n");
+	REQUIRE(p.actions.size() == 2);
+	CHECK(p.actions[0].verb == BotScript::Verb::kBlock);
+	CHECK(p.actions[0].on);
+	CHECK(p.actions[1].verb == BotScript::Verb::kBlock);
+	CHECK(!p.actions[1].on);
 }
 
 TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags are the same")

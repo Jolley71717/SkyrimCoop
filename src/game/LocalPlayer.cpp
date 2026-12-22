@@ -92,8 +92,8 @@ namespace LocalPlayer
 		state.direction = Protocol::PackDirection(GraphFloat(player, "Direction", 0.0f));
 		state.pitch = Protocol::PackPitch(-player->GetAngleX() * 180.0f / std::numbers::pi_v<float>);  // the game's x is down positive
 
-		std::uint8_t flags = Protocol::kNone;
-		const auto   actorState = player->AsActorState();
+		std::uint16_t flags = Protocol::kNone;
+		const auto    actorState = player->AsActorState();
 		if (player->IsSneaking()) {
 			flags |= Protocol::kSneaking;
 		}
@@ -114,6 +114,9 @@ namespace LocalPlayer
 		}
 		if (player->IsOnMount()) {
 			flags |= Protocol::kMounted;
+		}
+		if (player->IsBlocking()) {
+			flags |= Protocol::kBlocking;
 		}
 		state.flags = flags;
 		if (!state.IsFinite()) {

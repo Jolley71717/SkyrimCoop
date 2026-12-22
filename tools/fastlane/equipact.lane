@@ -92,6 +92,23 @@ expect engine $COPY weaponState == 3 6 -- its weapon out
 expect exit bot:actor 0
 wait until game 'Players: player [0-9]+ left' 10
 
+step guard
+need game
+set PATH 'ground 250,0 250,1' 'path=([-0-9,;]+)'
+bot guard --path $PATH --script '$LANES\equipact-guard.bot' --seconds 30
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+set COPY 'describe standin' 'id=([0-9A-F]{8})'
+wait until bot:guard 'do block on' 25 -- blocks, with its blockStart lost on the way
+wait 2
+dev 'graph $COPY weapon'
+expect reply 'IsBlocking=1' -- its shield is up all the same
+wait until bot:guard 'do block off' 10 -- lowers it, with its blockStop lost
+wait 2
+dev 'graph $COPY weapon'
+expect reply 'IsBlocking=0' -- and down
+expect exit bot:guard 0
+wait until game 'Players: player [0-9]+ left' 10
+
 step seat
 need game
 set CHAIR 'sit find sit 1500' 'furniture id=([0-9A-F]{8})' -- a seat no one uses

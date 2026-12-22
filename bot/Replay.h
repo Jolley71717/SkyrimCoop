@@ -38,7 +38,7 @@ namespace Replay
 		float         x = 0, y = 0, z = 0;
 		float         headingDeg = 0;
 		float         speed = 0;
-		std::uint8_t  flags = 0;
+		std::uint16_t flags = 0;
 		std::uint8_t  direction = 0;
 		float         pitchDeg = 0;
 
@@ -120,7 +120,7 @@ namespace Replay
 			bool          ok = detail::Number(w[0], s.ms) && detail::Number(w[1], s.x) && detail::Number(w[2], s.y) && detail::Number(w[3], s.z);
 			ok = ok && (w.size() < 5 || detail::Number(w[4], s.headingDeg));
 			ok = ok && (w.size() < 6 || detail::Number(w[5], s.speed));
-			ok = ok && (w.size() < 7 || (detail::Number(w[6], flags, 16) && flags <= 0xFF));
+			ok = ok && (w.size() < 7 || (detail::Number(w[6], flags, 16) && flags <= 0xFFFF));
 			ok = ok && (w.size() < 8 || (detail::Number(w[7], direction) && direction <= 0xFF));
 			ok = ok && (w.size() < 9 || detail::Number(w[8], s.pitchDeg));
 			if (!ok) {
@@ -129,7 +129,7 @@ namespace Replay
 			if (!out.samples.empty() && s.ms < out.samples.back().ms) {
 				return fail("its time is before the line before's");
 			}
-			s.flags = static_cast<std::uint8_t>(flags);
+			s.flags = static_cast<std::uint16_t>(flags);
 			s.direction = static_cast<std::uint8_t>(direction);
 			out.samples.push_back(s);
 			last = s;

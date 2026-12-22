@@ -284,7 +284,7 @@ int main(int argc, char* argv[])
 	walker.Circle({ cx, cy, cz }, radius);
 	std::optional<Clock::time_point> scriptFrom;  // the first welcome
 	std::size_t                      nextAction = 0;
-	bool                             sneaking = false, sprinting = false, drawn = false, swimming = false, under = false;
+	bool                             sneaking = false, sprinting = false, drawn = false, blocking = false, swimming = false, under = false;
 	std::optional<float>             facing;  // face: the heading it keeps (radians); none: the way it goes
 	float                            depth = 0;
 	std::uint32_t                    mount = 0;
@@ -347,6 +347,9 @@ int main(int argc, char* argv[])
 			break;
 		case V::kFace:
 			facing = a_action.on ? std::optional{ a_action.value * std::numbers::pi_v<float> / 180.0f } : std::nullopt;
+			break;
+		case V::kBlock:
+			blocking = a_action.on;
 			break;
 		case V::kSneak:
 			sneaking = a_action.on;
@@ -684,7 +687,7 @@ int main(int argc, char* argv[])
 				state.speed = walker.moved;
 				// The way it goes against the way it faces: 0 ahead, 64 right, 128 back, 192 left (a strafe, a backpedal).
 				state.direction = facing && walker.moved > 0.0f ? Protocol::PackDirection((walker.heading - *facing) / (2.0f * std::numbers::pi_v<float>)) : std::uint8_t{ 0 };
-				std::uint8_t flags = Protocol::kNone;
+				std::uint16_t flags = Protocol::kNone;
 				flags |= sneaking ? Protocol::kSneaking : 0;
 				flags |= sprinting ? Protocol::kSprinting : 0;
 				flags |= drawn ? Protocol::kWeaponDrawn : 0;
@@ -692,6 +695,7 @@ int main(int argc, char* argv[])
 				flags |= swimming ? Protocol::kSwimming : 0;
 				flags |= swimming && under ? Protocol::kUnderwater : 0;
 				flags |= mount ? Protocol::kMounted : 0;
+				flags |= blocking ? Protocol::kBlocking : 0;
 				state.flags = flags;
 			}
 			Net::Send(peer, Protocol::Encode(state), false);
