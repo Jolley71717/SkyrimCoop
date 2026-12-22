@@ -187,6 +187,7 @@ function Read-GameLog {
 		$kind = Get-WarningKind $line
 		if ($kind) { $warnings[$kind] = 1 + [int]$warnings[$kind] }
 	}
+	foreach ($l in (Get-RebornKills $text)) { Fault "a new NPC of our own was killed for the death of the one whose id it got, during $current`: $l" }
 	$red = Get-RedLines $text
 	if ($red.Count) { Stop-Soak "a red line in the game's log during $current`: $($red[0])" }
 }
@@ -609,6 +610,12 @@ $DO.loot = { param($f, $rng)
 	$ok = (Seen 'and taken out again' (($took -like 'took*') -and (Pump 10 { $l = Look 'loot'; (Number $l 'sent') -gt $sent -and (Field $l 'out') -eq '0' }))) -and $ok
 	Outcome $ok
 }
+# What the game's own answer to our player's use of an NPC goes by (TESNPC::Activate), said when it refuses.
+function Get-TalkState([string]$npc) {
+	$d = Look "describe $npc"
+	return ((@('combat', 'target', 'life', 'fade', 'scene', 'commandedBy', 'paralyzed', 'talking', 'sit') | ForEach-Object { "$_=$(if (Field $d $_) { Field $d $_ } else { '?' })" }) -join ' ')
+}
+$refusals = New-Object System.Collections.Generic.List[string]  # uses the game refused, each with the NPC's state then
 $DO.talk = { param($f, $rng)
 	if (-not (Enter-Inn)) { return 'missed' }
 	Set-Beside $f $false
@@ -622,9 +629,18 @@ $DO.talk = { param($f, $rng)
 	Tell $f "untalk $npc"
 	[void](Pump 2)
 	$talks = Number (Ask 'talk') 'talks'
-	[void](Ask "console player.moveto $npc"); [void](Pump 1.5)
-	[void](Ask "use $npc")
-	$ok = (Seen 'our player talks with it after' (Pump 12 { $n = Look 'talk'; (Number $n 'talks') -gt $talks -and (Field $n 'menu') -eq '1' })) -and $ok
+	# An NPC can be busy for a moment (a fight, a scene, a fade): the game says no, and a player asks again. So does this,
+	# for 15 s; each no is said with the NPC's state, and a talk that never comes is a miss as any.
+	$till = $clock.Elapsed.TotalSeconds + 15; $times = 0
+	do {
+		[void](Ask "console player.moveto $npc"); [void](Pump 1.5)
+		$reply = Ask "use $npc" $false; $times++
+		Note "  > use $npc"; Note "    $reply"
+		$no = $reply -match '^error: the game refused it'
+		if ($no) { $state = Get-TalkState $npc; $refusals.Add("$current, try $times`: $npc $state"); Note "  the game refused the talk (try $times): $state" }
+		elseif ($reply -like 'error*') { Fault "the game refused a command during $current`: use $npc`: $reply" }
+	} while ($no -and $clock.Elapsed.TotalSeconds -lt $till)
+	$ok = (Seen "our player talks with it after$(if ($times -gt 1) { ", asked $times times" })" ((-not $no) -and (Pump 12 { $n = Look 'talk'; (Number $n 'talks') -gt $talks -and (Field $n 'menu') -eq '1' }))) -and $ok
 	[void](Pump 3)
 	$ok = (Seen 'and leaves the talk' (Pump 25 { if ((Field (Look 'talk') 'menu') -eq '0') { $true } else { [void](Look 'pad button b'); $false } })) -and $ok
 	Go-Home
@@ -636,11 +652,36 @@ $DO.weather = { param($f, $rng)
 	$kind = @('rain', 'cloudy', 'clear', 'snow')[$rng.Next(4)]
 	$want = Field (Ask "clock pick $kind") 'weather'
 	if ($want -notmatch '^[0-9A-F]{8}$') { return 'skipped' }
+	$hour = $rng.Next(6, 21)
+	# The sky is the clock keeper's: a friend's weather magic is asked of that game alone, and everyone's sky follows it.
+	$ours = [int](Number (Look 'session status') 'player')
+	$ids = @{}; foreach ($a in $friends) { $n = Get-Id $a; if ($n) { $ids[[int]$n] = $a } }
+	$keeper = Get-ClockKeeper $ours @($ids.Keys) ([int](Number (Look 'clock') 'owner'))
+	if ($keeper -ne $ours -and -not $ids[$keeper]) {
+		Note "  another real game keeps the clock (player $keeper): the friend's weather is asked of it"
+		Tell $f "askweather 3C $want once"
+		return (Outcome (Seen "the friend's weather ($kind) is over us too" (Pump 60 { (Field (Look 'clock') 'weather') -eq $want })))
+	}
+	if ($keeper -ne $ours) {
+		$k = $ids[$keeper]
+		Note "  $($k.Name) keeps the clock (player $keeper, longest in): the weather is asked of it, and our sky and hour follow it"
+		Tell $k "clock 3C $(Field (Look 'clock') 'weather') 12"
+		$ok = $true
+		if ($k -ne $f) {
+			$asked = "weather asked by player $(Get-Id $f) $want once"; $had = Count-In $k $asked
+			Tell $f "askweather 3C $want once"
+			$ok = Seen "the friend's weather ($kind) is asked of the friend who keeps the clock" (Pump 15 { (Count-In $k $asked) -gt $had })
+		} else { Tell $k "clock 3C $want 12" }  # its own weather magic is its own sky: asked of nobody
+		$ok = (Seen "and that sky is ours too" (Pump 60 { (Field (Look 'clock') 'weather') -eq $want })) -and $ok
+		if ($k -ne $f) { Tell $f 'endweather' }
+		Tell $k "clock 3C $want $hour"
+		$ok = (Seen "it is $hour o'clock, as there" (Pump 20 { [Math]::Abs((Number (Look 'clock') 'hour') - $hour) -lt 0.6 })) -and $ok
+		return (Outcome $ok)
+	}
 	Tell $f "askweather 3C $want once"
 	$ok = Seen "the friend's weather ($kind) is over us too" (Pump 15 { (Field (Look 'clock') 'weather') -eq $want })
 	Tell $f 'endweather'
 	$ok = (Seen 'and is let go' (Pump 15 { (Field (Look 'clock') 'asked') -eq '00000000' })) -and $ok
-	$hour = $rng.Next(6, 21)
 	[void](Ask "console set gamehour to $hour")
 	$ok = (Seen "it is $hour o'clock" (Pump 8 { [Math]::Abs((Number (Look 'clock') 'hour') - $hour) -lt 0.6 })) -and $ok
 	Outcome $ok
@@ -1032,6 +1073,10 @@ if ($quiet.Count) {
 }
 foreach ($w in ($warnings.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 8)) {
 	if ($w.Value -gt $SOAK_LIMITS.WarningsPerMinute * [Math]::Max(1, $clock.Elapsed.TotalMinutes)) { Fault "a warning $($w.Value) times: $($w.Key)" } else { Note "warning, $($w.Value) times: $($w.Key)" }
+}
+if ($tally['talk'] -and $tally['talk'].Tried) {
+	Note "talks: $($tally['talk'].Landed) of $($tally['talk'].Tried) came; the game refused our player's use of the NPC $($refusals.Count) times first (asked again, as a player would)"
+	foreach ($r in $refusals) { Note "  refused: $r" }
 }
 foreach ($k in $later.Keys) { Note "not judged until its fix is in: $k (seen $($later[$k].Seen), not seen $($later[$k].Not))" }
 $coverage = Test-Coverage $tally $names $full

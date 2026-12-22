@@ -122,6 +122,19 @@ function Test-Coverage($tally, [string[]]$actions, [bool]$full) {
 $SOAK_RED = '^\[[^\]]*\] \[[^\]]*\] \[[EC]\]|Game thread: (the tick begun .* has not ended|no tick for|the tick failed)|Main thread: .*(ran off the game''s main thread|pieces of work wait)'
 function Get-RedLines([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_RED }) }
 
+# A spawn of our own (an id made as the game ran: a friend's is a copy here, never one of ours to kill) that this game
+# killed for a death the session has: a new horse or summon under a dead one's id. Never right, so each is a fault.
+$SOAK_REBORN = 'NPCs: (FF[0-9A-F]{6}) is dead in the session .*lives here'
+function Get-RebornKills([string]$text) { return , @($text -split "`r?`n" | Where-Object { $_ -match $SOAK_REBORN }) }
+
+# Who keeps the session's clock, by player id (common/Server.cpp, clockOwner): the player longest in the session, and ids
+# are given out in the order players come in. So our own game does until it leaves and comes back in while friends stay.
+# $heard: whose clock our game last heard, 0 or less none; one that is no friend of the soak's is another real game, which keeps it.
+function Get-ClockKeeper([int]$ours, [int[]]$friends, [int]$heard = 0) {
+	if ($heard -gt 0 -and $heard -ne $ours -and $friends -notcontains $heard -and $heard -lt $ours) { return $heard }
+	return [int](@(@($ours) + @($friends | Where-Object { $_ -gt 0 }) | Sort-Object)[0])
+}
+
 # A line in the shape the red lines and the warnings are looked for in. A log with none was not read, or is written another
 # way now: then finding nothing red in it means nothing.
 function Test-LogLine([string]$line) { return $line -match '^\[[^\]]*\] \[[^\]]*\] \[[A-Z]\] ' }
