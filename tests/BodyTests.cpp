@@ -371,6 +371,11 @@ TEST("body server: a spawn let go of, then gone, takes its body's place with it:
 		f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { spawn, 0, 0 } } }));
 		REQUIRE(f.fake->Settle());
 	};
+	// a body that stays, to show the joiner hears bodies at all
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcClaims{ .claims = { { SOLDIER, Protocol::ClaimWhy::kHave } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::NpcDeaths{ .deaths = { { SOLDIER, 0, 0 } } }));
+	f.fake->Deliver(1, Protocol::Encode(Protocol::Bodies{ .bodies = { Rest() } }));
+	REQUIRE(f.fake->Settle());
 	dies();
 	f.fake->Deliver(1, Protocol::Encode(Protocol::Bodies{ .bodies = { Rest(spawn) } }));
 	f.fake->Deliver(1, claim(Protocol::ClaimWhy::kRelease));
@@ -379,7 +384,7 @@ TEST("body server: a spawn let go of, then gone, takes its body's place with it:
 	REQUIRE(f.fake->Settle());
 	const auto before = BodiesTo(f, 2);
 	REQUIRE(before.size() == 1u);
-	CHECK(before[0].bodies == std::vector<Body>({ Rest(spawn) }));  // only let go of: it lies there
+	CHECK(before[0].bodies == std::vector<Body>({ Rest(), Rest(spawn) }));  // only let go of: it lies there
 
 	f.fake->Deliver(1, claim(Protocol::ClaimWhy::kGone));
 	REQUIRE(f.fake->Settle());
@@ -387,9 +392,8 @@ TEST("body server: a spawn let go of, then gone, takes its body's place with it:
 	REQUIRE(f.Join(3, Fixture::MakeHello("Cy")));
 	REQUIRE(f.fake->Settle());
 	const auto after = BodiesTo(f, 3);
-	REQUIRE(after.size() == 1u);  // the full list, said though empty
-	CHECK(after[0].full);
-	CHECK(after[0].bodies.empty());
+	REQUIRE(after.size() == 1u);
+	CHECK(after[0].bodies == std::vector<Body>({ Rest() }));
 }
 
 // ---- the game's rules ----
