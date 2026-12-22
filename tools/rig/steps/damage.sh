@@ -103,6 +103,7 @@ DAMAGE_SWINGS=${DAMAGE_SWINGS:-4}          # swings at most, until one lands
 DAMAGE_LEFT=${DAMAGE_LEFT:-6}              # points left before the killing burn
 DAMAGE_WOUND=${DAMAGE_WOUND:-60}           # points off the player to be healed, at least
 DAMAGE_WOUND_PART=${DAMAGE_WOUND_PART:-15} # percent of the health the player has then, at least: both games must show under 90
+DAMAGE_HEAL_GUARD=${DAMAGE_HEAL_GUARD:-300} # more health for the player to be healed, for that leg only: an NPC may still be hitting it
 DAMAGE_SHARE_TOL=${DAMAGE_SHARE_TOL:-4}    # percent points: the healed player's health as the two games show it (it comes back a little meanwhile)
 DAMAGE_KINDS=${DAMAGE_KINDS:-"flames wall rune fireball cloak poison enchanted"}
 
@@ -663,6 +664,15 @@ dm_heal() {
 	if ! is_num "$d" || [ "$d" -gt $((DAMAGE_REACH * 3)) ] || ! _dm_aimed "$a"; then
 		rig_fault walk "$label: the $a walks up to the $b's player and looks at it" "${d:-?} u from it; ${DM_AIM:-no aim}"; return
 	fi
+	# The NPCs of the deeds before go on hitting a player whose shield is taken back: 100 points, less the wound of 60, less a
+	# blow of 23, downed the host's player and ended the run (2026-12-22, 05:09:37). DAMAGE_HEAL_GUARD more for this leg.
+	dc "$b" "console player.modav health $DAMAGE_HEAL_GUARD" >/dev/null
+	_dm_healed "$a" "$b" "$label"
+	dc "$b" "console player.restoreav health 10000" >/dev/null; dc "$b" "console player.modav health -$DAMAGE_HEAL_GUARD" >/dev/null
+}
+# _dm_healed <healer> <healed> <label>: dm_heal's wound and its healing
+_dm_healed() {
+	local a=$1 b=$2 label=$3 h0 h1 f0 f1 m0 m1 r id s0 wound
 	id=$(field player "$(dc "$b" 'session status')"); h0=$(_dm_player_hp "$b")
 	if ! is_num "$id" || ! is_num "$h0" || _cmp "$h0" "<" $((DAMAGE_WOUND + 20)); then rig_fault state "$label: set-up" "player id '$id', health '$h0', a wound of $DAMAGE_WOUND"; return; fi
 	wound=$(dm_wound "$h0")
