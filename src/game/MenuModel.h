@@ -65,6 +65,7 @@ namespace MenuModel
 		bool                     looked = false;   // Steam has answered about the friends
 		std::vector<Friend>      friends;          // those who host now
 		bool                     asking = false;   // Steam is asked to put us in a friend's session
+		bool                     wrongPassword = false;  // the last host asked turned us away for the password
 		std::string              notice;           // the last thing that went wrong, "" for nothing
 		Settings::Values         settings;         // as the file has them (Config::Saved)
 		Room                     room;             // the waiting room of a new game together
@@ -566,6 +567,9 @@ namespace MenuModel
 			const auto& at = pages.back();
 			switch (at.page) {
 			case Page::kMain:
+				if (a_world.role == Role::kNone && a_world.wrongPassword) {
+					setting(*MenuRows::Find("sPassword"));  // typed here, and joined again below
+				}
 				if (a_world.role == Role::kNone) {
 					add("host", "menu.host", "menu.host.what", a_world.inWorld);
 					if (!a_world.inWorld) {

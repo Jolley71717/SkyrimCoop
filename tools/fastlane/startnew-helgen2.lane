@@ -1,0 +1,69 @@
+# The Helgen opening played, part 2 of 4: from SCHelgen1 (startnew-helgen1), the block, the dragon, and through the burning
+# yard into the keep, saved there (SCHelgen2). Our player walks on the navmesh by the engine's own movement (pathto), through the
+# places the quest's own triggers stand at, and jumps from the tower by the pad: nothing is placed, no stage is set. About 8 minutes.
+#   tools\fastlane\fastlane.ps1 startnew-helgen2
+# A bot is a friend who is out of their opening already: nothing of theirs may reach ours. If our player dies, the lane says
+# STOPPED: that is a result, not a fault of the mod.
+title Helgen 2 of 4: the dragon and the burning yard, into the keep, by our player's own walk
+menu
+
+step load
+need game
+dev 'console load SCHelgen1'
+wait until game 'NewGame: the opening is at stage 80 ' 120 -- the save is loaded, in the opening
+dev 'session host'
+wait until game 'Session: in the session as player 1 ' 30 -- our game hosts from inside it
+log HASH game 'load order ([0-9A-F]{8})'
+log HOSTPORT game 'listening on UDP port ([0-9]+)'
+bot friend --server 127.0.0.1:$HOSTPORT --content-hash $HASH --radius 200 --seconds 700
+wait until bot:friend 'welcomed as player 2' 20 -- a friend is in the world
+dev 'session status'
+expect reply 'players=0 .*apart=1 othersApart=0' -- and not in ours
+
+step block
+need game
+wait until game 'NewGame: the opening is at stage 150 ' 240 -- led to the block, and the dragon comes
+wait until game 'NewGame: the opening is at stage 160 ' 90 -- our player may move
+expect engine 14 health > 0 -- our player lives
+
+step tower
+need game
+dev 'pathto 15098 -82451 8286 1 150 40'
+wait until game 'PathTo: pathto arrived' 45 -- into the tower
+dev 'pathto 14777 -82934 8425 1 100 30'
+wait until game 'PathTo: pathto arrived' 35 -- up its stairs
+dev 'pathto 14595 -83403 8871 1 100 60'
+wait until game 'PathTo: pathto arrived' 65 -- to the hole the dragon makes
+wait 4
+
+step jump
+need game
+dev 'walkto 16670 -83200 1 150 12'
+wait 0.4
+dev 'pad button y 200'
+wait until game 'walkto' 15
+expect engine 14 z > 8500 -- landed in the inn, not on the ground under the tower
+dev 'pathto 17970 -80446 8419 1 150 60'
+wait until game 'PathTo: pathto arrived' 65 -- down through the inn to the road
+
+step yard
+need game
+dev 'pathto 18767 -79741 8400 1 150 60'
+wait until game 'PathTo: pathto arrived' 65 -- along the wall, past the dragon
+dev 'pathto 17352 -78400 8473 1 150 60'
+wait until game 'PathTo: pathto arrived' 65 -- through the burnt house
+dev 'pathto 15488 -79504 8400 1 150 60'
+wait until game 'PathTo: pathto arrived' 65 -- the keep's yard
+dev 'pathto 14682 -78891 8200 1 40 40'
+wait until game 'NewGame: the opening is at stage 2[0-9]+ ' 60 -- in at the keep's own door: the side is chosen by it
+wait until bot:friend 'player 1 is here' 5
+expect game none 'NewGame: our player is (out of) the opening' -- in the opening still
+expect game none 'stand-in [0-9A-F]{8} placed' -- nobody of the session's world came into it
+
+step save
+need game
+wait 10
+dev 'cansave'
+expect reply 'can=1' -- the game saves now
+dev 'console save SCHelgen2'
+wait until game 'Save: saving in the opening .SCHelgen2' 20 -- the lane's save is written

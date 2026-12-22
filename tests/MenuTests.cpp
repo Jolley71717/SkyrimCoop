@@ -523,3 +523,23 @@ TEST("menu: the movie is a whole file with nothing but a stage in it")
 	const std::vector<unsigned> want{ 69, 9, 1, 0 };  // FileAttributes, SetBackgroundColor, ShowFrame, End
 	CHECK(tags == want);
 }
+
+TEST("menu: a friend turned away for the password finds it on the first page, and types it there")
+{
+	CHECK(Text::IsWrongPassword("Wrong password."));
+	CHECK(!Text::IsWrongPassword("The game is full (4 players)."));
+	MenuModel::World world;
+	world.steam = true;
+	Model model;
+	const auto has = [&](std::string_view a_id) { const auto view = model.Show(world); return std::ranges::find(view.rows, a_id, &MenuModel::Row::id) != view.rows.end(); };
+	CHECK(!has("set:sPassword"));
+	world.wrongPassword = true;
+	REQUIRE(has("set:sPassword"));
+	(void)Select(model, world, "set:sPassword");
+	REQUIRE(model.Typing());
+	model.Type("sweetroll");
+	CHECK(*model.Press(Key::kSelect, world) == Asks(Command::Kind::kWrite, "sPassword", "sweetroll"));
+	CHECK(has("friends") && has("address"));  // to join again
+	world.role = MenuModel::Role::kFriend;    // joining: not there
+	CHECK(!has("set:sPassword"));
+}

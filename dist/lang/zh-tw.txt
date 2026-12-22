@@ -69,7 +69,7 @@ menu.begin = 開始我的新遊戲
 menu.begin.what = 其他人已經開始。你自己的開場現在開始，離開海爾根後會合。
 menu.apart = 你正在獨自進行遊戲開場。離開海爾根後就會與其他人會合。
 apart.still = 仍在開場中：{names}
-apart.out = {name}已離開海爾根。
+apart.out = {name}現在進入了共同的世界。
 room.not_at_menu = 新遊戲已經開始，但你的遊戲不在主選單。請回到主選單並選擇「開始我的新遊戲」。
 value.ready = 已準備
 value.waiting = 未準備
@@ -119,6 +119,8 @@ set.log.what = 只有在錯誤回報要求時才選擇「詳細」。
 
 # --- What went wrong: shown on the screen and in the menu ---
 notice.lost = 與連線的連接已中斷。
+notice.lost_opening = 主機的遊戲已結束，但你的遊戲仍在繼續。請繼續玩。主機回來後，開啟 SkyrimCoop 選單並選擇「{join}」。
+notice.lost_room = 主機關閉了等候室。重新開啟後，請選擇「{join}」。
 notice.not_in = 無法連線到主機。
 notice.no_welcome = 主機接受了連線，但一直沒有回應。請主機只執行一個 Skyrim，然後重新加入。
 notice.second_game = 這台電腦上執行了兩個 Skyrim：只有第一個可以使用 Steam。請關閉另一個。

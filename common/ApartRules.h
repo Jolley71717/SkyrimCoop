@@ -30,6 +30,7 @@ namespace ApartRules
 		case MT::kRoom:
 		case MT::kRoomStart:
 		case MT::kApart:
+		case MT::kName:
 			return true;
 		default:
 			return false;

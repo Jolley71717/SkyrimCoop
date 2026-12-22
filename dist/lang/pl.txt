@@ -69,7 +69,7 @@ menu.begin = Zacznij moją nową grę
 menu.begin.what = Pozostali już zaczęli. Twój własny początek rusza teraz, a spotkacie się po wyjściu z Helgen.
 menu.apart = Grasz początek gry po swojemu. Spotkasz pozostałych po wyjściu z Helgen.
 apart.still = Wciąż na początku gry: {names}
-apart.out = {name} jest już poza Helgen.
+apart.out = {name} jest teraz we wspólnym świecie.
 room.not_at_menu = Nowa gra się zaczęła, ale twoja gra nie była w menu głównym. Przejdź tam i wybierz "Zacznij moją nową grę".
 value.ready = Gotowy
 value.waiting = Niegotowy
@@ -119,6 +119,8 @@ set.log.what = Wybierz Szczegółowy tylko wtedy, gdy prosi o to zgłoszenie bł
 
 # --- What went wrong: shown on the screen and in the menu ---
 notice.lost = Utracono połączenie z sesją.
+notice.lost_opening = Gra hosta się skończyła, ale twoja trwa dalej. Graj dalej. Gdy host wróci, otwórz menu SkyrimCoop i wybierz „{join}”.
+notice.lost_room = Host zamknął poczekalnię. Gdy otworzy ją ponownie, wybierz „{join}”.
 notice.not_in = Nie można połączyć się z hostem.
 notice.no_welcome = Host przyjął połączenie, ale nie odpowiedział. Poproś hosta, by uruchomił Skyrim tylko raz, i dołącz ponownie.
 notice.second_game = Skyrim działa na tym komputerze dwa razy: tylko pierwsza gra może używać Steam. Zamknij drugą.

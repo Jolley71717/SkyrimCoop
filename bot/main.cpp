@@ -701,6 +701,11 @@ int main(int argc, char* argv[])
 							std::cout << "player " << msg->playerId << " is here" << std::endl;
 						}
 						break;
+					case Protocol::MessageType::kName:
+						if (const auto msg = Protocol::DecodePlayerJoined(data)) {
+							std::cout << "player " << msg->playerId << " has another name" << std::endl;
+						}
+						break;
 					case Protocol::MessageType::kPlayerLeft:
 						if (const auto msg = Protocol::DecodePlayerLeft(data)) {
 							others.erase(msg->playerId);

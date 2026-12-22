@@ -195,7 +195,8 @@ namespace Protocol
 	//    (kRoomWord, kRoom) and its start in every game at once (kRoomStart); a game apart from the session's world while
 	//    its player plays their own opening (kApart, 107; common/ApartRules.h); and bring my friends (kBring, 109): a player
 	//    asks every other player to come to them, with where they stand; each friend's own game moves its player there (as
-	//    the console's moveto) or refuses and says why, and the answer goes back to the asker alone.
+	//    the console's moveto) or refuses and says why, and the answer goes back to the asker alone. A player's name said
+	//    again when it changes (kName, 108): one who joins from the main menu has no character yet.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -353,7 +354,7 @@ namespace Protocol
 		kRoomStart = 106,     // host -> server, reliable: start the new game; server -> everyone: start it now (the run named)
 		kApart = 107,         // client -> server, reliable: our game leaves the session's world for its own opening, or is back; server ->
 		                      // everyone: that player's game did (to itself: the world follows)
-		// 108: free.
+		kName = 108,          // client -> server, reliable: our name is another now (the character made, or another save's); server -> the others: that player's
 		kBring = 109,        // reliable: an ask (to all the others) to come to the asker, or a friend's answer (to the asker alone); the server names the sender
 	};
 
@@ -2496,6 +2497,15 @@ namespace Protocol
 	inline std::vector<std::uint8_t> Encode(const PlayerJoined& a_msg)
 	{
 		Writer w{ MessageType::kPlayerJoined };
+		w.U32(a_msg.playerId);
+		w.Str(a_msg.name, MAX_NAME_LENGTH);
+		return w.Data();
+	}
+
+	// A player's new name (kName), with what a PlayerJoined has: from a game playerId 0, from the server the player named.
+	inline std::vector<std::uint8_t> EncodeName(const PlayerJoined& a_msg)
+	{
+		Writer w{ MessageType::kName };
 		w.U32(a_msg.playerId);
 		w.Str(a_msg.name, MAX_NAME_LENGTH);
 		return w.Data();

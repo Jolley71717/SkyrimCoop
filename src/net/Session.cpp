@@ -108,6 +108,9 @@ namespace Session
 		std::uint64_t                     looksSent = 0;
 		std::uint64_t                     actionsSent = 0;  // our player's graph events sent (PlayerActions)
 		std::string                       lastEnd = "none";
+		std::string                       saidName;  // our name as last said (the hello's, or kName's)
+		Clock::time_point                 nextName{};
+		bool                              wrongPassword = false;  // the last host turned us away for the password; until one lets us in
 		std::map<std::uint32_t, std::string> names;  // the other players, by number; on the screen only
 		// Apart from the session's world while our player is in their own opening (common/ApartRules.h, NewGame::InOpening), and
 		// the others who are.
@@ -235,6 +238,7 @@ namespace Session
 				.password = Config::Get().password,
 				.identity = Identity::Get(),
 			};
+			saidName = hello.name;
 			// The list only says which plugin differs (the host compares the hash); one that would go on the wire cut
 			// (too many names, or more than MAX_PLUGIN_LIST_BYTES) is left off whole, so the host never names a
 			// difference that is only where the list was cut.
@@ -404,6 +408,22 @@ namespace Session
 			Notice(Text::Format("apart.out", { { "name", name->second } }));
 		}
 
+		// The character made since we joined, or another one's save loaded: our name with it. Not while the race menu is up:
+		// the name is typed there last.
+		void SayName(Clock::time_point a_now)
+		{
+			const auto ui = RE::UI::GetSingleton();
+			if (a_now < nextName || !LocalPlayer::InWorld() || !ui || ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME)) {
+				return;
+			}
+			nextName = a_now + std::chrono::seconds{ 5 };
+			if (auto name = NameChoice::Renamed(saidName, Config::Get().playerName, LocalPlayer::CharacterName())) {
+				Send(Protocol::EncodeName({ 0, *name }), true);
+				saidName = std::move(*name);
+				logs::info("Session: our character has another name than the one we joined with: said to the others");
+			}
+		}
+
 		// Our own opening began or ended since the last frame.
 		void WatchOpening(bool a_opening)
 		{
@@ -455,6 +475,7 @@ namespace Session
 						logs::info("Session: our player is in their own opening: apart from the session's world until it is over");
 						Send(Protocol::Encode(door.Word()), true);
 					}
+					wrongPassword = false;
 					logs::info("Session: in the session as player {} (the host is player {}){}", playerId, hostId,
 						role == Role::kFriend ? std::format(", {} ms after asking", std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - joinedAt).count()) : "");
 				}
@@ -463,6 +484,7 @@ namespace Session
 				if (const auto msg = Protocol::DecodeReject(a_data)) {
 					logs::warn("Session: the host turned us away: {}", Redact::OneLine(msg->reason));
 					turnedAway = true;
+					wrongPassword = Text::IsWrongPassword(msg->reason);
 					Tell(Text::Reject(msg->reason));
 				}
 				break;
@@ -474,6 +496,13 @@ namespace Session
 						RemotePlayers::Joined(msg->playerId, msg->name);
 						QuestSync::PlayerJoined(msg->playerId);
 					}
+				}
+				break;
+			case Protocol::MessageType::kName:
+				if (const auto msg = Protocol::DecodePlayerJoined(a_data); msg && names.contains(msg->playerId)) {
+					names[msg->playerId] = msg->name;
+					RemotePlayers::Named(msg->playerId, msg->name);
+					logs::info("Session: player {} has another name now", msg->playerId);
 				}
 				break;
 			case Protocol::MessageType::kPlayerLeft:
@@ -1029,7 +1058,7 @@ namespace Session
 					const bool told = turnedAway;
 					// Connected and said hello, and no word back (no welcome, no refusal): the host took the connection and never
 					// answered, which is not "could not be reached".
-					const auto why = Text::Get(welcomed ? "notice.lost" : helloSaid ? "notice.no_welcome" : "notice.not_in");
+					const auto why = welcomed ? NewGame::LostText() : Text::Get(helloSaid ? "notice.no_welcome" : "notice.not_in");
 					if (!welcomed && helloSaid && !told) {
 						logs::warn("Session: the host took our connection and our hello, and never answered (no welcome, no refusal)");
 					}
@@ -1044,6 +1073,7 @@ namespace Session
 		if (welcomed) {
 			Beat(Clock::now());
 			GameThread::Stage("NewGame::Frame");
+			SayName(Clock::now());
 			NewGame::Frame([](std::vector<std::uint8_t> a_data, bool a_reliable) { Send(std::move(a_data), a_reliable); });
 		}
 		if (welcomed && !door.Shut()) {
@@ -1129,6 +1159,11 @@ namespace Session
 			status.pingMs = static_cast<int>(std::lround(rttMs));
 		}
 		return status;
+	}
+
+	bool WrongPassword()
+	{
+		return wrongPassword;
 	}
 
 	const std::string& Problem()

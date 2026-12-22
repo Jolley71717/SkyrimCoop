@@ -352,7 +352,7 @@ The host's world is the world. What anyone changes in it is changed for everyone
 
 *How:* the save guard (written: stand-ins disabled before a save, swept after a load, the co-save lists them). Copies of NPCs, spawns and placed items are added to it system by system. What a friend's save keeps of quests done together is an open question.
 
-**The opening and alternate starts.** A new character plays the Helgen opening alone and can host or join once out of Helgen. With an alternate-start mod, the start counts as the opening until the player leaves the start's room.
+**The opening and alternate starts.** A new character plays the Helgen opening alone and can host or join once out of Helgen. With an alternate-start mod, a new game counts as the opening until its character is made and for 20 seconds after; no such mod has been tried yet. Whoever has the race menu open, at any time, is out of the shared world until they close it, so nobody can hurt them meanwhile.
 
 *How:* the sister mod's opening rule (its Vault 111), with Skyrim's Helgen quest and the start room of the alternate-start mods most players use.
 

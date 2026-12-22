@@ -161,6 +161,13 @@ namespace NewGame
 		}
 	}
 
+	std::string LostText()
+	{
+		const auto key = RoomRules::LostKey(watch.In(), room.open && AtMainMenu());
+		logs::info("NewGame: the host is gone: our player is told {}", key);
+		return Text::Format(key, { { "join", Text::Get("menu.join") } });
+	}
+
 	void Clear()
 	{
 		ourId = 0;
@@ -190,6 +197,8 @@ namespace NewGame
 			facts.completed = quest->IsCompleted();
 			facts.stage = quest->GetCurrentStageID();
 		}
+		const auto ui = RE::UI::GetSingleton();
+		facts.making = ui && ui->IsMenuOpen(RE::RaceSexMenu::MENU_NAME);
 		const auto controls = RE::ControlMap::GetSingleton();
 		facts.canMove = !controls || controls->IsMovementControlsEnabled();
 		const bool was = watch.In();
@@ -214,7 +223,7 @@ namespace NewGame
 
 	bool PlayedTogether()
 	{
-		return together && watch.PlayedOut();
+		return (together && watch.PlayedOut()) || watch.SameWorld();
 	}
 
 	std::string Command(std::string_view a_args)

@@ -325,6 +325,7 @@ namespace Menu
 			world.friends = friends;
 			world.looked = !friends.empty() || a_now - lookedAt > 3s;
 			world.asking = steamBy != Clock::time_point{};
+			world.wrongPassword = Session::WrongPassword();
 			world.notice = Session::Problem();
 			world.settings = Config::Saved();
 			world.room = NewGame::Room();

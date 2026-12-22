@@ -112,9 +112,95 @@ TEST("opening: a save from inside it is in it; one from after it, the coc from t
 		watch.NewGame(now);
 		CHECK(watch.Step(World(false, false, 0), now += 5s));
 		CHECK(watch.Step(World(false, false, 0), now += OpeningRules::BEGIN_WITHIN - 1s));
+		CHECK(!watch.PlayedOut());
 		CHECK(!watch.Step(World(false, false, 0), now += 2s));
+		CHECK(watch.PlayedOut());  // the world it began with the others: the host's quests are added to theirs, not put over them
+		watch.Loading();           // another save: no new game of the room's
+		CHECK(!watch.Step(World(false, true, 1000), now += 5s));
 		CHECK(!watch.PlayedOut());
 	}
+	{
+		OpeningRules::Watch watch;  // one that has the character made in a cell of its own: apart until that is done
+		watch.NewGame(now);
+		auto making = World(false, false, 0);
+		CHECK(watch.Step(making, now += 5s));
+		making.making = true;
+		CHECK(watch.Step(making, now += 1s));
+		CHECK(watch.Step(making, now += 600s));
+		CHECK(watch.Step(World(false, false, 0), now += OpeningRules::BEGIN_WITHIN - 1s));
+		CHECK(!watch.Step(World(false, false, 0), now += 2s));
+	}
+}
+
+TEST("opening: a character made or changed in the shared world is alone while the menu is up, and comes back to the same world")
+{
+	auto                now = OpeningRules::Clock::now();
+	OpeningRules::Watch watch;
+	auto                out = World(false, true, 1000);
+	auto                making = out;
+	making.making = true;
+	making.canMove = false;
+	CHECK(!watch.Step(out, now));
+	CHECK(watch.Step(making, now += 1s));  // from the first look at it: nobody sees, hits or fights them
+	CHECK(watch.Step(making, now += 300s));
+	CHECK(!watch.SameWorld());
+	CHECK(!watch.Step(out, now += 1s));  // closed: back at once
+	CHECK(watch.SameWorld());            // ... and the host's quests are added to the others', not put over them
+	watch.Loading();
+	CHECK(!watch.Step(out, now += 1s));
+	CHECK(!watch.SameWorld());
+
+	// An alternate start that leaves MQ101 running untouched: the menu's hold on the player is not the cart's.
+	watch.NewGame(now);
+	auto start = World(true, false, 0, false);
+	start.making = true;
+	CHECK(watch.Step(start, now += 5s));
+	CHECK(watch.Step(start, now += 60s));
+	CHECK(watch.Step(World(true, false, 0), now += 1s));  // closed: 20 s more
+	CHECK(!watch.Step(World(true, false, 0), now += OpeningRules::BEGIN_WITHIN + 1s));
+	// Helgen's own is in the opening, and closing it ends nothing.
+	watch.NewGame(now);
+	CHECK(watch.Step(World(true, false, 70, false), now += 5s));
+	start.stage = 75;
+	CHECK(watch.Step(start, now += 1s));
+	CHECK(watch.Step(World(true, false, 80), now += 1s));
+	CHECK(!watch.SameWorld());
+}
+
+TEST("opening: every way out of the race menu brings its player back to the others")
+{
+	auto                now = OpeningRules::Clock::now();
+	const auto          out = World(false, true, 1000);
+	auto                making = out;
+	making.making = true;
+	OpeningRules::Watch watch;
+	Door                door;
+	CHECK(door.Welcomed(watch.Step(out, now)));
+	// Finished and cancelled look the same from here: the menu is gone. Twice in a row, each time gone and back.
+	for (int i = 0; i < 2; ++i) {
+		CHECK(door.Step(watch.Step(making, now += 1s)) == Door::Do::kLeave);
+		CHECK(door.Shut());
+		CHECK(door.Step(watch.Step(making, now += 60s)) == Door::Do::kNothing);
+		CHECK(door.Step(watch.Step(out, now += 1s)) == Door::Do::kAsk);
+		CHECK((door.Answered({ 0, false, door.Word().turn })));
+		CHECK(!door.Shut());
+	}
+	// The connection lost with the menu open: let in again, still apart, and back once it is closed.
+	CHECK(door.Step(watch.Step(making, now += 1s)) == Door::Do::kLeave);
+	door = {};
+	CHECK(!door.Welcomed(watch.Step(making, now += 30s)));
+	CHECK(door.Step(watch.Step(out, now += 1s)) == Door::Do::kAsk);
+	CHECK((door.Answered({ 0, false, door.Word().turn })));
+	// ... or let in after it was closed: in the world at once.
+	CHECK(watch.Step(making, now += 1s));
+	CHECK(!watch.Step(out, now += 1s));
+	CHECK(Door{}.Welcomed(watch.In()));
+	// To the main menu, or a save loaded, from under it.
+	CHECK(watch.Step(making, now += 1s));
+	CHECK(!watch.Step(MENU, now += 1s));
+	CHECK(watch.Step(making, now += 1s));
+	watch.Loading();
+	CHECK(!watch.Step(out, now += 5s));
 }
 
 TEST("opening: back at the main menu it is over; a new game that never comes is given up")
@@ -175,7 +261,7 @@ TEST("apart: the session's own messages pass, and nothing else of the protocol d
 		const auto type = static_cast<MT>(value);
 		const bool session = type == MT::kHello || type == MT::kWelcome || type == MT::kReject || type == MT::kPluginTable || type == MT::kPlayerJoined ||
 		                     type == MT::kPlayerLeft || type == MT::kHeartbeat || type == MT::kHeartbeatAck || type == MT::kRoomWord || type == MT::kRoom ||
-		                     type == MT::kRoomStart || type == MT::kApart;
+		                     type == MT::kRoomStart || type == MT::kApart || type == MT::kName;
 		CHECK(ApartRules::OfTheSession(type) == session);
 	}
 	const Protocol::Apart word{ 7, true, 12 };
@@ -254,6 +340,29 @@ TEST("apart server: a joiner is told who is in their opening; one of those who l
 	const auto packet = f.fake->WaitFor(2, Fixture::Type(MT::kPlayerLeft));
 	REQUIRE(packet);
 	CHECK(Protocol::DecodePlayerLeft(*packet)->playerId == ada->playerId);
+}
+
+TEST("apart server: a game that falls over while it is apart is in the world when it comes back, seen and heard")
+{
+	Fixture f;
+	const auto ada = f.Join(1, Fixture::MakeHello("Ada", 0x1111));
+	const auto bo = f.Join(2, Fixture::MakeHello("Bo", 0x2222));
+	REQUIRE(ada && bo);
+	Say(f, 2, true, 1);
+	REQUIRE(Heard(f, 1));
+	f.fake->Drop(2);
+	REQUIRE(f.fake->WaitFor(1, Fixture::Type(MT::kPlayerLeft)));
+	const auto again = f.Join(3, Fixture::MakeHello("Bo", 0x2222));
+	REQUIRE(again);
+	CHECK(again->playerId == bo->playerId);  // the same player, by their identity
+	const auto joined = f.fake->WaitFor(1, Fixture::Type(MT::kPlayerJoined));
+	REQUIRE(joined);
+	CHECK(Protocol::DecodePlayerJoined(*joined)->playerId == bo->playerId);
+	f.fake->Deliver(3, Protocol::Encode(Gate(0x300)));
+	CHECK(f.fake->WaitFor(1, Fixture::Type(MT::kRemoteRefState)));  // heard
+	f.fake->Deliver(1, Protocol::Encode(Gate(0x301)));
+	CHECK(f.fake->WaitFor(3, Fixture::Type(MT::kRemoteRefState)));  // ... and hears
+	CHECK(!f.fake->WaitFor(1, Fixture::Type(MT::kApart), 200ms));   // and nobody is told they are away
 }
 
 TEST("apart server: the host's quest reset is not owed by a game in its opening; the clock is a game's that is in the world")

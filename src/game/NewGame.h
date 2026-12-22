@@ -31,6 +31,8 @@ namespace NewGame
 	void HeardRoom(const Protocol::Room& a_room);
 	void HeardStart(const Protocol::RoomStart& a_start);
 	void Frame(const SendFn& a_send);
+	// What to tell our player when the host is gone (before Clear).
+	[[nodiscard]] std::string LostText();
 	// Leaving the session: the room forgotten. An opening goes on: it is our game's own.
 	void Clear();
 
@@ -41,8 +43,8 @@ namespace NewGame
 	bool Look();
 	// ... as the last look had it.
 	[[nodiscard]] bool InOpening();
-	// Our player played the opening of the new game started from the waiting room to its end: the world they come out into
-	// began with the others'.
+	// Our player is out of the opening of the new game started from the waiting room (or of its beginning, when an alternate
+	// start leaves Helgen out), or back from the race menu in the world they left for it: that world is the others' too.
 	[[nodiscard]] bool PlayedTogether();
 
 	// Developer channel `newgame [together | ready [off] | start | begin | racemenu close]`: the menu's rows; alone, the room, whether

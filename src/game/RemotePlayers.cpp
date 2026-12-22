@@ -2831,6 +2831,14 @@ namespace RemotePlayers
 		logs::info("Players: player {} joined ({} here now)", a_playerId, players.size());
 	}
 
+	void Named(std::uint32_t a_playerId, std::string_view a_name)
+	{
+		std::scoped_lock l{ lock };
+		if (const auto it = players.find(a_playerId); it != players.end()) {
+			it->second.name = std::string{ a_name };
+		}
+	}
+
 	void Left(std::uint32_t a_playerId)
 	{
 		const auto it = players.find(a_playerId);

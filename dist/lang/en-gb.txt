@@ -69,7 +69,7 @@ menu.begin = Start my new game
 menu.begin.what = The others have begun. Your own opening starts now, and you meet once you are out of Helgen.
 menu.apart = You are in the game's opening, on your own. You meet the others once you are out of Helgen.
 apart.still = Still in the opening: {names}
-apart.out = {name} is out of Helgen.
+apart.out = {name} is in the shared world now.
 room.not_at_menu = The new game started, but your game was not at its main menu. Go there and choose "Start my new game".
 value.ready = Ready
 value.waiting = Not ready
@@ -119,6 +119,8 @@ set.log.what = Choose Detailed only for a bug report that asks for it.
 
 # --- What went wrong: shown on the screen and in the menu ---
 notice.lost = The connection to the session was lost.
+notice.lost_opening = The host's game has ended, but yours goes on. Keep playing. When the host is back, open the SkyrimCoop menu and choose "{join}".
+notice.lost_room = The host has closed the waiting room. When they open it again, choose "{join}".
 notice.not_in = The host could not be reached.
 notice.no_welcome = The host took the connection but never answered. Ask the host to run Skyrim only once, then join again.
 notice.second_game = Skyrim runs twice on this PC: only the first one can use Steam. Close the other.

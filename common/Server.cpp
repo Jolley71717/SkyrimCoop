@@ -79,6 +79,8 @@ namespace
 		// The waiting room of a new game together (kRoomWord, kRoomStart): a player presses ready, the host start. A burst
 		// of 8, then 2 a second; past it a word is dropped (a game says its state again when it changes).
 		TokenBucket roomBudget{ 8.0, 2.0 };
+		// New names (kName): a game says one at most every 5 s; past the budget dropped.
+		TokenBucket nameBudget{ 4.0, 0.25 };
 		// Bring my friends (kBring): asks to all, a burst of 3 then one every 5 s (a game waits 10 s between its own);
 		// answers to one asker, a burst of 8 then 2 a second. Past either dropped.
 		TokenBucket bringAskBudget{ 3.0, 0.2 };
@@ -1554,6 +1556,19 @@ void Server::Run()
 						newWorld();  // everyone's world is a new one: nothing taken, opened or killed before is of it
 						broadcast(Protocol::Encode(room.Room()), true, nullptr);
 						broadcast(Protocol::Encode(Protocol::RoomStart{ *run }), true, nullptr);
+					}
+				}
+			}
+			break;
+		case MT::kName:
+			// A player's name is another now: cleaned as the hello's was, kept for who joins later, and told to the others.
+			if (const auto msg = a_peer.nameBudget.Take(Clock::now()) ? Protocol::DecodePlayerJoined(a_data) : std::nullopt) {
+				if (auto shown = Name::Shown(msg->name, a_peer.playerId); shown != a_peer.name) {
+					a_peer.name = std::move(shown);
+					broadcast(Protocol::EncodeName({ a_peer.playerId, a_peer.name }), true, &a_key);
+					room.Named(a_peer.playerId, a_peer.name);
+					if (room.Known()) {
+						broadcast(Protocol::Encode(room.Room()), true, nullptr);
 					}
 				}
 			}

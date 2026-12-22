@@ -188,6 +188,17 @@ TEST("new game together: our game says its word when it changes, only at the mai
 	CHECK((host.Say(false) == Protocol::RoomWord{ false, false }));  // the host loads a save: the room closes
 }
 
+TEST("new game together: a friend whose host is gone is told what becomes of their game and what to do")
+{
+	CHECK(RoomRules::LostKey(true, false) == "notice.lost_opening");
+	CHECK(RoomRules::LostKey(true, true) == "notice.lost_opening");
+	CHECK(RoomRules::LostKey(false, true) == "notice.lost_room");
+	CHECK(RoomRules::LostKey(false, false) == "notice.lost");
+	for (const auto key : { "notice.lost_opening", "notice.lost_room" }) {
+		CHECK((Text::Format(key, { { "join", Text::Get("menu.join") } }).find(Text::Get("menu.join")) != std::string::npos));
+	}
+}
+
 TEST("new game together: a room that started offers a new game of one's own at the main menu alone, once")
 {
 	CHECK(RoomRules::MayBegin(true, true, false));
@@ -245,6 +256,44 @@ TEST("new game together server: the room heard by everyone, started by the host'
 	REQUIRE(late);
 	CHECK(late->started && !late->open && late->members.size() == 3u);
 	CHECK(!f.fake->WaitFor(3, Fixture::Type(MT::kRoomStart), 300ms));
+}
+
+TEST("new game together server: a character made after joining gives its player their name, in the room and to who joins later, in the opening too")
+{
+	Server::Options options;
+	options.hostIdentity = 0x4057;
+	Fixture f{ options };
+	f.fake->SetLocal(1);
+	REQUIRE(f.Join(1, Fixture::MakeHello("Host", 0x4057)));
+	const auto bo = f.Join(2, Fixture::MakeHello("SteamUser", 0x2222));
+	REQUIRE(bo);
+	f.fake->Deliver(1, Protocol::Encode(Protocol::RoomWord{ true, false }));
+	REQUIRE(f.fake->WaitFor(1, Fixture::Type(MT::kRoom)));
+	f.fake->Deliver(2, Protocol::Encode(Protocol::Apart{ 0, true, 1 }));
+	REQUIRE(f.fake->WaitFor(1, Fixture::Type(MT::kApart)));
+
+	const auto Named = [&](PeerId a_peer) -> std::optional<Protocol::PlayerJoined> {
+		const auto packet = f.fake->WaitFor(a_peer, Fixture::Type(MT::kName), 300ms);
+		return packet ? Protocol::DecodePlayerJoined(*packet) : std::nullopt;
+	};
+	f.fake->Deliver(2, Protocol::EncodeName({ 99, "Ly<b>dia" }));  // whoever it says it is, it is the sender's
+	const auto heard = Named(1);
+	REQUIRE(heard);
+	CHECK(heard->playerId == bo->playerId && heard->name == "Lybdia");
+	const auto room = f.fake->WaitFor(1, Fixture::Type(MT::kRoom));
+	REQUIRE(room);
+	CHECK(Protocol::DecodeRoom(*room)->members[1].name == "Lybdia");
+	// The same again is no news.
+	f.fake->Deliver(2, Protocol::EncodeName({ 0, "Lybdia" }));
+	CHECK(!Named(1));
+	// One who joins later hears the new name.
+	REQUIRE(f.Join(3, Fixture::MakeHello("Late", 0x3333)));
+	std::vector<std::string> names;
+	while (const auto packet = f.fake->WaitFor(3, Fixture::Type(MT::kPlayerJoined), 300ms)) {
+		names.push_back(Protocol::DecodePlayerJoined(*packet)->name);
+	}
+	CHECK(std::ranges::find(names, "Lybdia") != names.end());
+	CHECK(std::ranges::find(names, "SteamUser") == names.end());
 }
 
 // ---- the menu --------------------------------------------------------------------------------------------------------

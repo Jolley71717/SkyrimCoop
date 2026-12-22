@@ -1,0 +1,51 @@
+# The Helgen opening played, part 4 of 4: from SCHelgen3 (startnew-helgen3), the cave, past the spiders and the bear, and out by
+# its own way: the opening ends by the game, not by a set stage, and the friend is met. About 7 minutes.
+#   tools\fastlane\fastlane.ps1 startnew-helgen4
+title Helgen 4 of 4: the cave and out of it by its own way, into the shared world
+menu
+
+step load
+need game
+dev 'console load SCHelgen3'
+wait until game 'NewGame: the opening is at stage 5[0-9]+ ' 120 -- the save is loaded, over the bridge
+dev 'session host'
+wait until game 'Session: in the session as player 1 ' 30 -- our game hosts from inside it
+log HASH game 'load order ([0-9A-F]{8})'
+log HOSTPORT game 'listening on UDP port ([0-9]+)'
+bot friend --server 127.0.0.1:$HOSTPORT --content-hash $HASH --radius 200 --seconds 700
+wait until bot:friend 'welcomed as player 2' 20 -- a friend is in the world
+dev 'session status'
+expect reply 'players=0 .*apart=1 othersApart=0' -- and not in ours
+
+step cave
+need game
+dev 'pathto -6060 -8009 -1616 1 150 60'
+wait until game 'PathTo: pathto arrived' 65 -- into the cave
+dev 'pathto -6697 -9618 -1659 1 150 60'
+wait until game 'PathTo: pathto arrived' 65 -- along the stream
+dev 'pathto -5645 -12703 -2238 1 150 90'
+wait until game 'PathTo: pathto arrived' 95 -- the spiders' cave, and its fight
+wait 20
+dev 'pathto -4416 -13552 -2569 1 150 90'
+wait until game 'NewGame: the opening is at stage 7[0-9]+ ' 95 -- the bear is ahead
+expect game none 'NewGame: our player is (out of) the opening' -- in the opening still
+
+step bear
+need game
+dev 'pad button ls 200'
+wait 1
+expect engine 14 sneaking == 1 -- our player sneaks past it
+dev 'pathto -3816 -16190 -2383 0 150 120'
+wait until game 'PathTo: pathto arrived' 125
+dev 'pathto -4509 -18096 -2683 0 150 120'
+wait until game 'PathTo: pathto arrived' 125 -- past the bear
+dev 'pad button ls 200'
+
+step out
+need game
+dev 'pathto -4547 -20600 -3277 1 40 90'
+wait until game 'NewGame: our player is out of the opening' 150 -- out of the cave: the opening ends by itself
+wait until game 'our own opening is over: in the session.s world' 15 -- into the shared world
+wait until bot:friend 'player 1 is out of their own opening' 10 -- the friend hears it
+dev 'session status'
+expect reply 'players=1 .*apart=0' -- the friend is in our world

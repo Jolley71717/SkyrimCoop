@@ -23,6 +23,14 @@ namespace RoomBook
 			members[a_player] = Member{ std::move(a_name), false, a_host };
 		}
 
+		// A player's new name (Protocol::MessageType::kName).
+		void Named(std::uint32_t a_player, std::string a_name)
+		{
+			if (const auto it = members.find(a_player); it != members.end()) {
+				it->second.name = std::move(a_name);
+			}
+		}
+
 		// The host gone, the room is shut: nobody else can start it.
 		void Left(std::uint32_t a_player)
 		{

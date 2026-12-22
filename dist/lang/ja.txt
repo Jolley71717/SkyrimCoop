@@ -69,7 +69,7 @@ menu.begin = 自分の新しいゲームを始める
 menu.begin.what = ほかのプレイヤーはもう始めています。あなたのオープニングが今から始まり、ヘルゲンを出たら合流します。
 menu.apart = 今は一人でオープニングを進めています。ヘルゲンを出たらほかのプレイヤーと合流します。
 apart.still = まだオープニング中: {names}
-apart.out = {name}がヘルゲンを出ました。
+apart.out = {name}が共有の世界に入りました。
 room.not_at_menu = 新しいゲームが始まりましたが、あなたのゲームはメインメニューにありませんでした。メインメニューに戻って「自分の新しいゲームを始める」を選んでください。
 value.ready = 準備完了
 value.waiting = 未準備
@@ -119,6 +119,8 @@ set.log.what = 不具合の報告で求められたときだけ「詳細」に�
 
 # --- What went wrong: shown on the screen and in the menu ---
 notice.lost = セッションとの接続が切れました。
+notice.lost_opening = ホストのゲームは終了しましたが、あなたのゲームは続きます。そのままプレイしてください。ホストが戻ったら、SkyrimCoopのメニューを開いて「{join}」を選んでください。
+notice.lost_room = ホストが待合室を閉じました。もう一度開いたら「{join}」を選んでください。
 notice.not_in = ホストに接続できませんでした。
 notice.no_welcome = ホストは接続を受け入れましたが、応答がありませんでした。ホストにSkyrimを1つだけ起動してもらい、もう一度参加してください。
 notice.second_game = このPCでSkyrimが2つ起動しています。Steamを使えるのは最初の1つだけです。もう一方を閉じてください。

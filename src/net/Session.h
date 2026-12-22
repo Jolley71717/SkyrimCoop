@@ -49,6 +49,8 @@ namespace Session
 	// The last thing that went wrong, in the player's language ("" for nothing): turned away and why, not reached, the
 	// connection lost, hosting failed. It stays until the next try.
 	[[nodiscard]] const std::string& Problem();
+	// The last host we asked turned us away for the password, and none has let us in since.
+	[[nodiscard]] bool WrongPassword();
 	// Something went wrong: kept as the Problem, and shown as a notice on the screen.
 	void Tell(std::string a_text);
 

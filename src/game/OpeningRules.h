@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 // When our player plays the game's opening, the ride to Helgen up to the way out of the keep's cave: our game is apart
 // from the session's world then (common/ApartRules.h; docs/DESIGN.md, "Start new with friends"). Told by our own game's
@@ -22,7 +23,7 @@ namespace OpeningRules
 
 	// A new game's world is up a moment before its opening has begun (its quest's scripts set the first stage): this long
 	// after the player is first in it, it counts as in the opening. One begun another way (an alternate start) is in the
-	// session's world after it.
+	// session's world after it, and never while its character is being made: counted from the race menu's close.
 	inline constexpr auto BEGIN_WITHIN = std::chrono::seconds{ 20 };
 	// Completed, MQ101 runs on through its last stages (900, 500, 1000). Seen in the game with stage 900 set by the console:
 	// 3 s from 900 to 1000, and then still running over 80 s later. So it is over once it has stopped, or this long after it
@@ -39,6 +40,7 @@ namespace OpeningRules
 		bool          completed = false;
 		std::uint16_t stage = 0;
 		bool          canMove = true;
+		bool          making = false;  // the race menu is up: the character is being made
 	};
 
 	class Watch
@@ -49,7 +51,7 @@ namespace OpeningRules
 		void NewGame(Clock::time_point a_now)
 		{
 			*this = Watch{};
-			in = true;
+			in = fresh = true;
 			startedAt = a_now;
 		}
 
@@ -59,7 +61,7 @@ namespace OpeningRules
 			startedAt.reset();
 			completedAt.reset();
 			firstIn.reset();
-			seenFree = begun = false;
+			seenFree = begun = fresh = alone = sameWorld = false;
 		}
 
 		// Whether our player is in the opening, from what the game shows now.
@@ -77,14 +79,27 @@ namespace OpeningRules
 			if (!startedAt && !begun && ClockRules::OpeningSeenFree(a_facts.running, a_facts.completed, a_facts.stage, a_facts.canMove)) {
 				seenFree = true;
 			}
-			if ((begun && runs) || ClockRules::OpeningHolds(a_facts.running, a_facts.completed, a_facts.stage, a_facts.canMove, seenFree)) {
+			// The character being made (an alternate start's race menu, showracemenu, a mod's). The game is paused under that menu
+			// (RaceSexMenu's constructor, +967950, gives it the flags 0x709: kPausesGame is the first), so its player could only
+			// stand and be hit: they are met again once it is closed. A new game's own counts with its first moments below;
+			// Helgen's is in the opening already.
+			if (a_facts.making && !startedAt && !(begun && runs)) {
+				alone = alone || !in;
+				return in = true;
+			}
+			if (std::exchange(alone, false)) {
+				sameWorld = true;  // the world they stood in, with nothing loaded since
+				return in = false;
+			}
+			if ((begun && runs) || (!a_facts.making && ClockRules::OpeningHolds(a_facts.running, a_facts.completed, a_facts.stage, a_facts.canMove, seenFree))) {
 				startedAt.reset();
 				completedAt.reset();
 				begun = true;
+				sameWorld = false;
 				return in = true;
 			}
 			if (startedAt) {  // a new game, its opening not begun yet
-				firstIn = firstIn.value_or(a_now);
+				firstIn = a_facts.making ? a_now : firstIn.value_or(a_now);
 				if (a_now - *firstIn < BEGIN_WITHIN) {
 					return in;
 				}
@@ -101,12 +116,19 @@ namespace OpeningRules
 		}
 
 		[[nodiscard]] bool In() const { return in; }
-		// Our player played it to its end in the world they are in now (not a save loaded over it).
-		[[nodiscard]] bool PlayedOut() const { return begun && !in; }
+		// Our player came out of it in the world they are in now: played it to its end, or began a new game that has none (an
+		// alternate start). Not a save loaded over it.
+		[[nodiscard]] bool PlayedOut() const { return (begun || fresh) && !in; }
+
+		// Back from the race menu alone, in the world they were in before it: what is of it is theirs and the others' still.
+		[[nodiscard]] bool SameWorld() const { return sameWorld && !in; }
 
 	private:
 		bool                             in = false;
 		bool                             seenFree = false;
+		bool                             alone = false;      // in for the race menu alone
+		bool                             sameWorld = false;  // ... and out of it again
+		bool                             fresh = false;  // the world we are in began as a new game, no save loaded since
 		bool                             begun = false;  // it was seen to play in this world
 		std::optional<Clock::time_point> startedAt;    // a new game asked for, its opening not begun yet
 		std::optional<Clock::time_point> firstIn;      // ... and its world first seen
