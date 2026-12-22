@@ -24,7 +24,9 @@
 // may do nothing for anyone but the player. Two things close that, each by what the engine keeps, never by a script's
 // name, so a mod's mechanism is covered as the base game's are:
 // - the items the mechanism's own scripts name (their properties: an item, a list of items, an alias's item) that the
-//   user holds go with the use, and are lent to the stand-in while it makes it (Loans), then taken back;
+//   user holds go with the use, and are lent while it is made (Loans), then taken back: to the stand-in, and to our own
+//   player too, since the base game's scripts take any user but look for the item on the player (every activator script of
+//   the base game that checks an item asks Game.GetPlayer() for it, none asks who used it);
 // - the user's game says what the use did near the mechanism for 10 seconds after it (Capture): the animation events
 //   played on activators and movable statics (a claw door's rings and its fall, a pillar's turn, a gate built as an
 //   activator), and the references enabled or disabled (a wall that opens a hidden way, a bridge put across). Each other
@@ -92,7 +94,7 @@ namespace UseRules
 		return out;
 	}
 
-	// Items lent here to stand-ins for a friend's use: taken back LEND_FOR after (the script has checked by then), before
+	// Items lent here to stand-ins and to our player for a friend's use: taken back LEND_FOR after (the script has checked by then), before
 	// a save (no stand-in is in a save, nor what it holds) and, past MAX_LOANS, the oldest at once.
 	inline constexpr auto        LEND_FOR = std::chrono::seconds(10);
 	inline constexpr std::size_t MAX_LOANS = 128;
@@ -103,7 +105,11 @@ namespace UseRules
 		std::uint32_t     base = 0;
 		std::uint16_t     count = 0;
 		Clock::time_point until{};
+		std::int64_t      own = 0;  // of its own the borrower held (our player's): never taken back
 	};
+
+	// A borrower that is our player (its reference id), else a stand-in's.
+	inline constexpr std::uint32_t OUR_PLAYER = 0x14;
 
 	class Loans
 	{
@@ -115,6 +121,28 @@ namespace UseRules
 					loans.push_back({ a_standIn, item.base, item.count, a_now + LEND_FOR });
 				}
 			}
+			Trim(a_now);
+		}
+
+		// One item lent to our player, who held a_held of it as it was lent: what is theirs stays theirs, whatever the script
+		// took meanwhile.
+		void LentToUs(const LentItem& a_item, std::int64_t a_held, Clock::time_point a_now)
+		{
+			if (a_item.base == 0 || a_item.count == 0) {
+				return;
+			}
+			std::int64_t out = 0;  // of what they hold, already on loan
+			for (const auto* book : { &early, &loans }) {
+				for (const auto& loan : *book) {
+					out += loan.standIn == OUR_PLAYER && loan.base == a_item.base ? loan.count : 0;
+				}
+			}
+			loans.push_back({ OUR_PLAYER, a_item.base, a_item.count, a_now + LEND_FOR, (std::max<std::int64_t>)(a_held - out, 0) });
+			Trim(a_now);
+		}
+
+		void Trim(Clock::time_point a_now)
+		{
 			while (loans.size() > MAX_LOANS) {
 				loans.front().until = a_now;  // due at once
 				early.push_back(loans.front());
@@ -178,8 +206,11 @@ namespace UseRules
 			early.clear();
 		}
 
-		// How many to take back: what was lent, at most what the stand-in holds now (the script may have taken it).
-		[[nodiscard]] static std::int32_t Back(const Loan& a_loan, std::int64_t a_held) { return static_cast<std::int32_t>(std::clamp<std::int64_t>(a_held, 0, a_loan.count)); }
+		// How many to take back: what was lent, at most what the borrower holds now past its own (the script may have taken it).
+		[[nodiscard]] static std::int32_t Back(const Loan& a_loan, std::int64_t a_held)
+		{
+			return static_cast<std::int32_t>(std::clamp<std::int64_t>(a_held - a_loan.own, 0, a_loan.count));
+		}
 
 	private:
 		std::vector<Loan> loans;

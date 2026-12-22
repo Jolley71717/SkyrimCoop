@@ -39,8 +39,12 @@ namespace WorldObjects
 	// (docs/DESIGN.md, "What a use did"; the rules are src/game/UseRules.h).
 	void HeardEffects(const Protocol::UseEffects& a_effects);
 
-	// SKSE's kSaveGame, before the game writes the save (and before the stand-ins are taken out): the items lent to
-	// stand-ins for friends' uses are taken back.
+	// Whether our player holds a_base on loan for a friend's use now (UseRules::Loans): a script's move of it is the friend's
+	// own move, which their game says, and getting it is no reward. Any thread.
+	[[nodiscard]] bool LentToUs(std::uint32_t a_base);
+
+	// SKSE's kSaveGame, before the game writes the save (and before the stand-ins are taken out): the items lent for
+	// friends' uses are taken back.
 	void BeforeSave();
 
 	// From the session: a report of ours it did not take (kRefRefused). It is no longer out; a busy one goes again.

@@ -117,10 +117,15 @@ it with `set COPY 'describe standin' 'id=([0-9A-F]{8})'`.
 | `jump` | outdoors, flat | a walking friend jumping every 3 s: `airborne` 1 then 0, `driver=engine` after landing, never stuck in a jump |
 | `swim` | by the river in Riverwood (`coc RiverwoodBridge`) | `swim find` picks deep water; the stand-in's `inWater`, `swimming`, `charState=5`, `driver=placed`, `submerged`; not refused by the engine; then a friend that walks in, swims and climbs out |
 | `ride` | outdoors, a horse of the load order near (Whiterun's stables) | `ride order` and the console bring a horse; `mounted`, the horse's `rider`, still on it while the friend rides, off again |
+| `traps` | anywhere (it jumps to `WarehouseTraps`) | a friend's tripwire and bear trap go off here by their own scripts, once; the stand-in's own walk snaps none; ours are told |
+| `claws` | anywhere (it jumps to `BleakFallsBarrow02`) | a claw door's ring a friend turned, and the door they opened, are so here (`script <ref>`: its state), with no claw in the bag |
+| `clawown` | anywhere, in a new game (the main menu first) | our player's rings and door, opened with the claw, are told; without it nothing opens |
+| `chest` | anywhere (it jumps to Riverwood's inn) | a friend's take and put in a container, and ours told (`loot inv <ref>`) |
 | `say` | near an NPC, General Subtitles on | an NPC's lines a friend hears go up in the subtitle area one at a time, stay, and come down (`talk subs`) |
 | `questfail` | anywhere; load the save again after | a quest a friend failed is failed here with the game's notice, and the session keeps it failed |
 
-The bot's flags the lanes use beyond the old ones: `--relative 1` (its points are offsets from where the player
+The bot's flags the lanes use beyond the old ones: `--trap`, `--take`, `--put` and `--use` (what became of a trap, a
+claw door or a chest, and a mechanism used with the items it lends, each at its second: bot/Script.h), `--relative 1` (its points are offsets from where the player
 stood) and `--face DEGREES` (it keeps that heading whichever way it goes, so going sideways is a strafe).
 
 ## `expect rules`: a body's states against a table
@@ -202,6 +207,8 @@ Not yet seen in the game: `twogames.lane` itself. Its lines are read and its run
 - The bot sends no NPC states, so it cannot move a horse: `ride` checks that the stand-in stays on its horse while the
   friend rides, not that the horse goes with it.
 - A swimmer's stand-in is placed by us each frame by design (`Water::SwimPlaced`), so `swim` expects `driver=placed`.
+- `swim`'s last step, in-and-out, fails today, and for a real fault: at the water's edge the copy decides by its own depth
+  against one line (0.70 of it under), so it stops while its friend still swims, or starts again for a frame.
 - The dev channel closes a connection quiet for 15 s, so the runner opens one idle for 10 s again before a command. A
   command that got no answer is not sent again: it may have run. Its line reads the error, and the next one gets a new
   connection.

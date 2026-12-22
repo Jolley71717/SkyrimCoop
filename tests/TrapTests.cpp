@@ -528,6 +528,21 @@ TEST("trap rules: a bear trap is told snapped and set again only with our player
 	CHECK(watch.Read(5, k, Look::kArmed, 80.0f, T0 + 6s).has_value());
 }
 
+TEST("trap rules: once a trap's cell has settled, a bear trap snapped and set again within SETTLE is told both times")
+{
+	TrapRules::Watch watch;
+	const auto       k = TrapKind::kBearTrap;
+	CHECK(!watch.Read(1, k, Look::kArmed, 80.0f, T0));
+	CHECK(!watch.Read(1, k, Look::kArmed, 80.0f, T0 + 3s));
+	CHECK(watch.Read(1, k, Look::kFired, 80.0f, T0 + 4s) == Trap::kFired);
+	CHECK(watch.Read(1, k, Look::kArmed, 80.0f, T0 + 5s) == Trap::kArmed);
+	CHECK(watch.Read(1, k, Look::kFired, 80.0f, T0 + 5500ms) == Trap::kFired);
+	// Forgotten as it left the world: its cell settles again first.
+	watch.Forget(1);
+	CHECK(!watch.Read(1, k, Look::kArmed, 80.0f, T0 + 6s));
+	CHECK(!watch.Read(1, k, Look::kFired, 80.0f, T0 + 7s));
+}
+
 TEST("trap rules: a change with a friend's stand-in nearer to the trap than our player is that friend's, told by their game, never here")
 {
 	using TrapRules::Watch;

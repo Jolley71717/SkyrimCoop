@@ -21,6 +21,10 @@
 // loaded here waits until it is. A friend's stand-in never makes a use of a trap here, and a pickup's word never takes
 // one out of the world (src/game/WorldObjects.cpp and Pickups.cpp ask IsTrap): the trap's word says what became of it.
 //
+// A claw door's rings and keyhole (docs/DESIGN.md, "Claw doors"; the rules are src/game/PuzzleRules.h) are read and made
+// the same way: a ring our player turned is told by its position, the opened door once, and the other games turn and open
+// theirs through its own scripts, whoever carries the claw.
+//
 // From the tick (GameThread) and SKSE's messages: every entry point takes one lock over the state, never while sending.
 namespace Traps
 {
@@ -46,12 +50,12 @@ namespace Traps
 	// The session ended: what it told us is forgotten (what was made here stays made: this world's now).
 	void Clear();
 
-	// Whether a reference is a trap this class shares (its scripts say so): a stand-in's use of it, and what a use did to
+	// Whether a reference is a trap or a claw door's part this class shares (its scripts say so): a stand-in's use of it, and what a use did to
 	// it, are not made (the trap's word is). Any thread.
 	[[nodiscard]] bool IsTrap(RE::TESObjectREFR* a_ref);
 
 	// Developer channel: `traps` (one line of counts), `traps near [radius]` (the traps near our player, nearest first),
-	// `traps pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|oneshot|any> [armed|spent] [radius]` (the nearest one,
+	// `traps pick <tripwire|hinge|rockfall|breakaway|bear|soulgem|ring|clawdoor|oneshot|any> [armed|spent] [radius]` (the nearest one,
 	// for the rig to walk to), `traps ref <ref hex>` (how a trap reads here and the word on it), `traps use <ref hex>` (our
 	// player's activation of it, within reach, as the activate key does). No names.
 	[[nodiscard]] std::string Command(std::string_view a_args);

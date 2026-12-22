@@ -1,0 +1,107 @@
+# World traps with a friend (docs/DESIGN.md, "Traps"): a tripwire the friend walked through snaps here, a bear trap the
+# friend snaps and sets again follows, a magic trap's soul gem the friend took is gone; the friend's stand-in walking into
+# a bear trap here never snaps it by itself, and a trap our player walks into is told to the friend. Every check on a trap
+# reads the state of its own script in the game (`traps ref`: look=, state=). About three minutes.
+#   tools\fastlane\fastlane.ps1 traps
+# Stand anywhere: the lane jumps to the game's own trap test cell (coc WarehouseTraps, set-up). God mode is on while it
+# runs (set-up: the traps are real) and off again at its end. Load a save after it: the cell's traps are spent.
+title a trap a friend set off or disarmed is so here, once, and one of ours is told
+
+step setup
+need game
+dev console coc WarehouseTraps -- set-up: the game's trap test cell
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 5
+dev console tgm -- set-up: god mode on, no trap hurts our player
+set CELL 'where' 'cell=([0-9A-Fa-f]+)' -- the cell the friend is in too
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+set WIRE 'traps pick tripwire armed 8000' 'ref=([0-9A-F]{8})' -- an armed tripwire
+set WIREBASE 'traps ref $WIRE' 'base=([0-9A-F]{8})'
+set BEAR 'traps pick bear armed 8000' 'ref=([0-9A-F]{8})' -- an open bear trap
+set BEARBASE 'traps ref $BEAR' 'base=([0-9A-F]{8})'
+set BX 'traps ref $BEAR' ' x=(-?[0-9]+)'
+set BY 'traps ref $BEAR' ' y=(-?[0-9]+)'
+set BZ 'traps ref $BEAR' ' z=(-?[0-9]+)'
+
+step tripwire
+bot wire --trap $WIRE:$WIREBASE:tripwire:fired:8 --seconds 20 -- the friend walks through the tripwire at 8 s
+wait until bot:wire 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+need game
+dev traps ref $WIRE
+expect reply 'look=armed' -- armed here until then (script state)
+wait until game 'Traps: player [0-9]+ says $WIRE \(tripwire\) fired' 20 -- the word comes
+wait 5
+dev traps ref $WIRE
+expect reply 'look=fired state=DoNothing' -- snapped here: its script reached its broken state
+expect game has 'Traps: $WIRE \(tripwire\) made live here' -- its own way, not quietly
+expect game count 'Traps: $WIRE \(tripwire\) made' == 1 -- once
+expect game none 'Traps: $WIRE .* told to the session' -- never told back as ours
+expect exit bot:wire 0
+
+step bear
+bot bear --trap $BEAR:$BEARBASE:bear:fired:4 --trap $BEAR:$BEARBASE:bear:armed:14 --seconds 26 -- the friend snaps the bear trap, then sets it
+wait until bot:bear 'welcomed as player ([0-9]+)' 15
+need game
+wait until game 'Traps: player [0-9]+ says $BEAR \(bear\) fired' 15
+wait 2
+dev traps ref $BEAR
+expect reply 'look=fired state=Closed' -- shut here (script state)
+wait until game 'Traps: player [0-9]+ says $BEAR \(bear\) armed' 20
+wait 3
+dev traps ref $BEAR
+expect reply 'look=armed state=Open' -- open again here (script state)
+expect game count 'Traps: $BEAR \(bear\) made' == 2 -- both words made here (the proof for the next check)
+expect game none 'Traps: $BEAR .* told to the session' -- never told back as ours
+expect exit bot:bear 0
+
+step standin-walks
+need game
+set DROPPED 'refs' ' triggers=(?:[0-9]+/){8}([0-9]+)/' -- a stand-in's own touches of shared triggers kept from their scripts, so far
+bot walker --path $BX,$BY,$BZ;$X,$Y,$Z;$BX,$BY,$BZ --seconds 20 -- the friend's stand-in walks from the open bear trap to our player and back
+wait until bot:walker 'welcomed as player ([0-9]+)' 15
+wait until game 'Players: player [0-9]+.s stand-in [0-9A-F]{8} placed' 15
+wait 12
+dev traps ref $BEAR
+expect reply 'look=armed state=Open' -- its walk snapped nothing here: only the friend's word does
+dev refs
+expect reply ' triggers=(?:[0-9]+/){8}(?!$DROPPED/)[0-9]+/' -- it did walk into a trap: more of its touches were kept from the scripts
+expect game none 'Traps: $BEAR .* told to the session' -- and nothing of it was told as ours
+expect exit bot:walker 0
+
+step ours
+bot hears --seconds 25 -- a friend who only listens
+wait until bot:hears 'welcomed as player ([0-9]+)' 15
+need game
+dev console player.moveto $BEAR -- set-up: our player steps into the bear trap
+wait until bot:hears 'trap $BEAR base $BEARBASE kind 5 phase 1' 15 -- the friend hears it snapped
+expect game has 'Traps: $BEAR .* told to the session' -- the line the none checks above look for is this one
+dev traps ref $BEAR
+expect reply 'look=fired state=Closed' -- shut here (script state)
+dev traps use $BEAR
+wait until bot:hears 'trap $BEAR base $BEARBASE kind 5 phase 3' 15 -- our player sets it open: the friend hears that too
+expect exit bot:hears 0
+
+step late
+need game
+dev console player.moveto $WIRE -- set-up: away from the bear trap
+bot early --trap $BEAR:$BEARBASE:bear:fired:8 --seconds 45 -- a friend who snaps it while our player is out of the session
+wait until bot:early 'welcomed as player ([0-9]+)' 15
+dev session leave
+wait until bot:early 'do trap' 15 -- the word is said while we are away
+wait 2
+dev traps ref $BEAR
+expect reply 'look=armed state=Open' -- still open here
+dev session join 127.0.0.1:$PORT
+wait until game 'Traps: $BEAR \(bear\) made' 20
+wait 3
+dev traps ref $BEAR
+expect reply 'look=fired state=Closed' -- a player who joins late finds it shut (script state)
+expect exit bot:early 0
+
+step out
+need game
+dev console tgm -- god mode off again

@@ -100,9 +100,11 @@ namespace TriggerRules
 	// here, Traps.cpp). A stand-in walking into a bear trap here snapped it with our player beside it (58 u), and the
 	// snap was told as ours (TrapRules::Watch: our player nearer), the 9e4870e gate's traps FAIL. Any other reference's,
 	// or any other trigger's (a pressure plate, a trap that sets itself again: each game's own), is sent.
-	[[nodiscard]] constexpr bool DropStandInEvent(bool a_standIn, Class a_class)
+	// The trap's holds whatever bShareTriggers says: traps are shared with it off too (the players' default), and the
+	// friend's walk was snapping them here as our player's.
+	[[nodiscard]] constexpr bool DropStandInEvent(bool a_standIn, Class a_class, bool a_shareTriggers)
 	{
-		return a_standIn && (a_class == Class::kShared || a_class == Class::kTrap);
+		return a_standIn && (a_class == Class::kTrap || (a_class == Class::kShared && a_shareTriggers));
 	}
 
 	// ---- our player's set-offs -------------------------------------------------------------------------------------

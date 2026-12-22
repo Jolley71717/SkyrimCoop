@@ -1,0 +1,43 @@
+# A chest with a friend (docs/DESIGN.md, "Containers and loot"): what the friend takes from it is gone here, what the
+# friend puts in is here, and what our player takes is told to the friend. Every check reads the container's own inventory
+# in the game (`loot inv`). About a minute.
+#   tools\fastlane\fastlane.ps1 chest
+# Stand anywhere: the lane jumps to Riverwood's inn (coc, set-up) and fills a container there itself (console).
+title what a friend takes from a chest is gone here, what they put in is here
+
+step setup
+need game
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+set CHEST 'refs near 3000 container' 'ref=([0-9A-F]{8}) [^|]*name=Wardrobe' -- a wardrobe of the inn: the nearest chest is the innkeeper's shop, never shared
+dev console $CHEST.removeallitems -- set-up: known contents
+dev console $CHEST.additem 1397E 3 -- set-up: three iron daggers
+wait 1
+dev loot inv $CHEST
+expect reply '0001397E:3:' -- three daggers in it (engine inventory)
+
+step friend
+bot looter --take $CHEST:1397E:2:4 --put $CHEST:F:25:5 --seconds 25 -- the friend takes two daggers and puts 25 gold in
+wait until bot:looter 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+wait until bot:looter 'loot $CHEST put 0000000F x25' 15 -- the session took both moves
+need game
+wait 2
+dev loot inv $CHEST
+expect reply '0000000F:25:' -- the friend's gold is in it here (engine inventory)
+expect reply '0001397E:1:' -- and one dagger is left
+
+step ours
+need game
+dev loot take $CHEST 1397E 1 -- our player takes the last one, as the container menu does
+wait until bot:looter 'loot $CHEST take 0001397E x1' 10 -- the friend hears it
+dev loot inv $CHEST
+expect reply '0000000F:25:' -- the gold is still in it
+expect reply '^ref=$CHEST items=(?!.*0001397E)' -- and no dagger
+expect exit bot:looter 0

@@ -338,6 +338,30 @@ TEST("use: a use lends each named item our player holds once, all of it, never w
 	CHECK(capped.cut == 5);
 }
 
+TEST("use: an item lent to our player is taken back past what they hold of their own, whatever the script took")
+{
+	UseRules::Loans loans;
+	const auto      t0 = Clock::now();
+	loans.LentToUs({ GOLDEN_CLAW, 1 }, 0, t0);
+	CHECK(loans.Lends(UseRules::OUR_PLAYER, GOLDEN_CLAW));
+	CHECK(!loans.Lends(0xFF000801, GOLDEN_CLAW));
+	loans.LentToUs({ 0x20, 2 }, 5, t0);  // five of their own
+	loans.LentToUs({ 0x20, 1 }, 7, t0 + seconds(1));  // a second friend's use: seven held, two of them on loan
+	loans.LentToUs({ 0, 1 }, 3, t0);
+	loans.LentToUs({ 0x30, 0 }, 3, t0);
+	const auto due = loans.Due(t0 + UseRules::LEND_FOR + seconds(1));
+	REQUIRE(due.size() == 3);
+	const auto of = [&](std::uint32_t a_base, std::uint16_t a_count) {
+		return *std::ranges::find_if(due, [&](const UseRules::Loan& a_l) { return a_l.base == a_base && a_l.count == a_count; });
+	};
+	CHECK(UseRules::Loans::Back(of(GOLDEN_CLAW, 1), 1) == 1);
+	CHECK(UseRules::Loans::Back(of(GOLDEN_CLAW, 1), 0) == 0);  // the script took it
+	CHECK(UseRules::Loans::Back(of(0x20, 2), 8) == 2);
+	CHECK(UseRules::Loans::Back(of(0x20, 1), 6) == 1);  // the second after the first: their own five stay
+	CHECK(UseRules::Loans::Back(of(0x20, 1), 5) == 0);
+	CHECK(UseRules::Loans::Back(of(0x20, 2), 4) == 0);  // never one of their own
+}
+
 TEST("use: lent items are taken back after LEND_FOR, all at once before a save, the oldest early past MAX_LOANS")
 {
 	UseRules::Loans loans;
