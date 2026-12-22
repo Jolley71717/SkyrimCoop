@@ -193,7 +193,8 @@ namespace Protocol
 	//    helps goes to the friend's game over the pipe of 39 (PlayerHits), its attacker none (NpcKey 0): the sender itself.
 	// 49: each game says what the quests mods add look like in it (kQuestPlan): a game whose quest is another than the
 	//    session's, another version of the mod, does not share it (docs/DESIGN.md "The same quest in every game"); and the
-	//    host's co-op rules files count for everyone (kQuestRules, docs/COOP-RULES.md).
+	//    host's co-op rules files count for everyone (kQuestRules, docs/COOP-RULES.md); and a quest a friend's game starts is
+	//    asked of the host's with what its aliases hold (kFriendRun), so whoever starts a quest picks who and where it is about.
 	inline constexpr std::uint16_t VERSION = 49;
 	inline constexpr std::uint16_t DEFAULT_PORT = 7780;
 	// A name's bytes on the wire: Name::MAX_CHARACTERS characters of UTF-8, up to four bytes each (common/Name.h).
@@ -330,6 +331,8 @@ namespace Protocol
 		kPlayerHits = 103,   // client -> server -> the victim's game alone, reliable: an NPC's effect on that player's stand-in, numbered
 		kQuestPlan = 130,    // both ways, reliable: what the quests of mods look like in a game; from the server, in the session (all of it, to a joiner, ahead of the quests)
 		kQuestRules = 131,   // host -> server -> the others, and a joiner ahead of the quests, reliable: what the host's co-op rules files say (docs/COOP-RULES.md)
+		kFriendRun = 132,        // a friend -> server -> the host, reliable: a quest their game started, with what its aliases hold: the host's is to start it so (or, stopped, that it is over there)
+		kFriendRunAnswer = 133,  // the host -> server -> that friend, reliable: whether its game did
 	};
 
 	// A coordinate a game can hold: finite and within the range a float keeps whole units in.
@@ -830,6 +833,29 @@ namespace Protocol
 		std::uint8_t           flags = 0;
 		std::vector<AliasFill> fills;  // with kFilled only, by alias id, at most MAX_ALIAS_FILLS
 		bool operator==(const QuestRun&) const = default;
+	};
+	// kFriendRun is a QuestRun too: the friend's player id (0 from their game), a number of their game's own, and kFilled with
+	// the fills, or kStopped. What the host's game made of it (kFriendRunAnswer): playerId is the friend's.
+	struct FriendRunAnswer
+	{
+		enum Answer : std::uint8_t
+		{
+			kTaken = 0,        // it started the quest so: its run follows, and is the session's
+			kRunsHere = 1,     // the quest runs in the host's game already: its run is the session's
+			kNotShared = 2,    // the host's game lacks the quest, or doesn't share it
+			kEnded = 3,        // a story the host's world has finished
+			kFar = 4,          // its start would move the host's player, and the friend is elsewhere
+			kCannotFill = 5,   // the host's game lacks what the friend's aliases hold, or can't give it
+			kGameRefused = 6,  // the engine would not start it
+			kNotNow = 7,       // no host's game, or it was in the middle of something too long
+		};
+		static constexpr std::uint8_t ANSWER_MAX = kNotNow;
+
+		std::uint32_t playerId = 0;
+		std::uint32_t questId = 0;
+		std::uint32_t run = 0;
+		std::uint8_t  answer = kTaken;
+		bool operator==(const FriendRunAnswer&) const = default;
 	};
 	// The most aliases a run names (a quest has a few dozen at most; the radiant trackers a few hundred, and those are
 	// untyped, never shared): past it the rest are each game's own picks.
@@ -3301,7 +3327,7 @@ namespace Protocol
 	inline std::vector<std::uint8_t> Encode(const QuestRun& a_msg, MessageType a_type)
 	{
 		Writer w{ a_type };
-		if (a_type == MessageType::kRemoteQuestRun) {
+		if (a_type == MessageType::kRemoteQuestRun || a_type == MessageType::kFriendRun) {
 			w.U32(a_msg.playerId);
 		}
 		w.U32(a_msg.questId);
@@ -3324,13 +3350,13 @@ namespace Protocol
 	inline std::optional<QuestRun> DecodeQuestRun(std::span<const std::uint8_t> a_data)
 	{
 		const auto type = PeekType(a_data);
-		if (type != MessageType::kQuestRun && type != MessageType::kRemoteQuestRun) {
+		if (type != MessageType::kQuestRun && type != MessageType::kRemoteQuestRun && type != MessageType::kFriendRun) {
 			return std::nullopt;
 		}
 		Reader r{ a_data };
 		r.U8();
 		QuestRun msg;
-		if (type == MessageType::kRemoteQuestRun) {
+		if (type == MessageType::kRemoteQuestRun || type == MessageType::kFriendRun) {
 			msg.playerId = r.U32();
 		}
 		msg.questId = r.U32();
@@ -3358,6 +3384,35 @@ namespace Protocol
 			}
 		}
 		if (!r.AtEnd()) {
+			return std::nullopt;
+		}
+		return msg;
+	}
+
+	// kFriendRunAnswer: the friend's player id, the quest, their number, the answer.
+	inline std::vector<std::uint8_t> Encode(const FriendRunAnswer& a_msg)
+	{
+		Writer w{ MessageType::kFriendRunAnswer };
+		w.U32(a_msg.playerId);
+		w.U32(a_msg.questId);
+		w.U32(a_msg.run);
+		w.U8(a_msg.answer);
+		return w.Data();
+	}
+
+	inline std::optional<FriendRunAnswer> DecodeFriendRunAnswer(std::span<const std::uint8_t> a_data)
+	{
+		if (PeekType(a_data) != MessageType::kFriendRunAnswer) {
+			return std::nullopt;
+		}
+		Reader r{ a_data };
+		r.U8();
+		FriendRunAnswer msg;
+		msg.playerId = r.U32();
+		msg.questId = r.U32();
+		msg.run = r.U32();
+		msg.answer = r.U8();
+		if (!r.AtEnd() || msg.questId == 0 || msg.run == 0 || msg.answer > FriendRunAnswer::ANSWER_MAX) {
 			return std::nullopt;
 		}
 		return msg;

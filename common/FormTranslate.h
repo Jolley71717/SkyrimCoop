@@ -30,7 +30,7 @@
 //   nothing of: a door of a plugin some game lacks is that game's own;
 // - an entry of a quest batch whose quest has no ID is left out (a mod's quest some game lacks is that game's own); a
 //   batch left with no entry is not sent at all (kDrop), as it could not be read;
-// - a quest's run (kQuestRun, kRemoteQuestRun) whose quest has no ID is not sent (kDrop); a reference or a location one
+// - a quest's run (kQuestRun, kRemoteQuestRun, a friend's kFriendRun; its answer too) whose quest has no ID is not sent (kDrop); a reference or a location one
 //   of its aliases holds that has none becomes kUnknown (no form: that game keeps its own pick in that alias);
 // - a move of loot the session passes on (kRemoteLoot) whose holder or item has no ID is left out (a mod's chest or
 //   item some game lacks is that game's own), a batch left with none dropped; in a game's own moves going out (kLoot) and
@@ -167,6 +167,8 @@ namespace FormTranslate
 		case MT::kRemoteQuestReward:
 		case MT::kQuestPlan:
 		case MT::kQuestRules:
+		case MT::kFriendRun:
+		case MT::kFriendRunAnswer:
 			return true;
 		case MT::kClaimDrop:  // drop numbers, no forms
 		case MT::kDropGone:
@@ -697,6 +699,20 @@ namespace FormTranslate
 			}
 		}
 
+		inline void ApplyFriendRunAnswer(std::span<const std::uint8_t> a_packet, Context& a_ctx)
+		{
+			auto msg = Protocol::DecodeFriendRunAnswer(a_packet);
+			if (!msg) {
+				return;
+			}
+			if (!a_ctx.Key(msg->questId)) {
+				a_ctx.out.kind = Result::Kind::kDrop;
+			} else if (a_ctx.changed) {
+				a_ctx.out.kind = Result::Kind::kChanged;
+				a_ctx.out.packet = Protocol::Encode(*msg);
+			}
+		}
+
 		// Traps, written back with their own type: the entries whose reference and base both have an ID on the other side
 		// (none left is kDrop: a batch with no entry can't be read).
 		inline void ApplyTraps(std::span<const std::uint8_t> a_packet, Context& a_ctx, Protocol::MessageType a_type)
@@ -1135,6 +1151,7 @@ namespace FormTranslate
 			break;
 		case MT::kQuestRun:
 		case MT::kRemoteQuestRun:
+		case MT::kFriendRun:
 			detail::ApplyQuestRun(a_packet, ctx, *type);
 			break;
 		case MT::kLine:
@@ -1166,6 +1183,9 @@ namespace FormTranslate
 			break;
 		case MT::kQuestRules:
 			detail::ApplyQuestRules(a_packet, ctx);
+			break;
+		case MT::kFriendRunAnswer:
+			detail::ApplyFriendRunAnswer(a_packet, ctx);
 			break;
 		default:
 			break;

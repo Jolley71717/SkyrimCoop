@@ -108,6 +108,7 @@ namespace
 		// started, a few with its snapshot, and again when an alias changes; past a burst of 512 then 64 a second one is
 		// dropped (said once, counted): a game saying more is broken, not busy.
 		TokenBucket runBudget{ 512.0, 64.0 };
+		TokenBucket friendRunBudget{ 32.0, 1.0 };  // the quests a friend's game asks the host's to start
 		std::uint64_t runsDropped = 0;
 		// Quest rewards (docs/DESIGN.md, "Quests", "Rewards"): a conversation gives a few items at most; a burst of 32 then
 		// one a second, past it dropped (said once, counted): a game saying more is broken, not generous.
@@ -1271,7 +1272,7 @@ void Server::Run()
 			break;
 		case MT::kQuestRun:
 			// The host's game started a quest, read its aliases or stopped a radiant job: kept, and passed on to the others
-			// when new. Only the host's game says runs: a friend's quests started there are its own picks.
+			// when new. Only the host's game says runs: a quest a friend's game started is asked of it (kFriendRun).
 			if (auto run = Protocol::DecodeQuestRun(a_data)) {
 				if (a_peer.playerId != hostId || hostId == 0) {
 					if (!std::exchange(a_peer.toldNotRunHost, true)) {
@@ -1297,6 +1298,28 @@ void Server::Run()
 				}
 				run->playerId = a_peer.playerId;
 				broadcast(Protocol::Encode(*run, MT::kRemoteQuestRun), true, &a_key);
+			}
+			break;
+		case MT::kFriendRun:
+			// A friend's game started a quest: the host's is asked to start it with what that one's aliases hold. One sent before
+			// its game heard the host's reset is of the old world, as its quest reports are.
+			if (auto run = Protocol::DecodeQuestRun(a_data); run && a_peer.playerId != hostId && a_peer.questResetsOwed == 0) {
+				const auto theHost = std::ranges::find_if(peers, [&](const auto& a_p) { return hostId != 0 && a_p.second.joined && a_p.second.playerId == hostId; });
+				if (theHost == peers.end() || !a_peer.friendRunBudget.Take(Clock::now())) {
+					send(a_key, Protocol::Encode(Protocol::FriendRunAnswer{ a_peer.playerId, run->questId, run->run, Protocol::FriendRunAnswer::kNotNow }), true);
+					break;
+				}
+				run->playerId = a_peer.playerId;
+				send(theHost->first, Protocol::Encode(*run, MT::kFriendRun), true);
+			}
+			break;
+		case MT::kFriendRunAnswer:
+			// ... and the host's answer goes to that friend alone.
+			if (const auto answer = Protocol::DecodeFriendRunAnswer(a_data); answer && a_peer.playerId == hostId && hostId != 0) {
+				const auto asker = std::ranges::find_if(peers, [&](const auto& a_p) { return a_p.second.joined && a_p.second.playerId == answer->playerId; });
+				if (asker != peers.end()) {
+					send(asker->first, Protocol::Encode(*answer), true);
+				}
 			}
 			break;
 		case MT::kQuestReward:

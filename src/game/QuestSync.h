@@ -60,6 +60,11 @@ namespace QuestSync
 	// The host's co-op rules files (kQuestRules): how some quests of mods are judged for everyone (docs/COOP-RULES.md).
 	void HeardRules(const Protocol::QuestRuleSet& a_rules);
 
+	// The host's game: a friend's started a quest, or stopped one it asked for (kFriendRun). A friend's: what became of its
+	// ask (docs/DESIGN.md, "Quests", "Runs and aliases").
+	void HeardFriendRun(const Protocol::QuestRun& a_run);
+	void HeardFriendRunAnswer(const Protocol::FriendRunAnswer& a_answer);
+
 	// A friend joined or left the session (kPlayerJoined, kPlayerLeft): a stage that moves the player is judged by how
 	// near its doer was as its word came, and a stage held for a friend who left is given up (QuestRules::Maker).
 	void PlayerJoined(std::uint32_t a_playerId);
