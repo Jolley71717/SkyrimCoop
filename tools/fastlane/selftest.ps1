@@ -211,6 +211,7 @@ public class FakeSkyrimGame
 		case "pickinfo":
 			if (w.Length != 2) { return "error: usage: pickinfo <refHex>"; }
 			return "ref=" + w[1] + " loaded3D=1 player=150 pick: target=" + (aim && looks >= 2 ? w[1] : "none") + " targetActor=none grab=none hit=(0,0,0)";
+		case "savenow": File.WriteAllText(Path.Combine(saves, "Quicksave0.ess"), "save"); return "asked";
 		case "console":
 			if (c == "console qqq" && process != null) { File.AppendAllText(skseLog, lastWords + "\n"); if (joined && goodbye != null) { Log("Session: ended, the game quits" + goodbye); } joined = false; crashed = true; File.WriteAllText(skseLog + ".end", ""); return "ran"; }
 			if (c == "console set WEEnabled to 0" && !stuckSwitch) { weOn = "0"; }
@@ -698,6 +699,19 @@ wait 1
 		Test-Case "a lane that saves, $name there already: refused, exit 2" @($saving) 2 @("own name is there already \($([regex]::Escape($name))\)") @('  PASS  ', 'server on')
 		if (-not $ReadOnly) { if ((Get-Content (Join-Path $saveDir $name)) -ne 'there before') { $failed++; Write-Host "FAIL  $name was touched" -ForegroundColor Red }; Remove-Item (Join-Path $saveDir $name) }
 	}
+	# The game's own quicksave goes over the player's: only in a folder that has none, and moved aside like the lane's own.
+	$quick = Write-Lane 'quick' @"
+title a lane that has the game quicksave
+step one
+need game
+expect engine 14 3d == 1
+dev savenow quick
+wait 1
+"@
+	Test-Case 'a lane that quicksaves: the save moved aside' @($quick) 0 @('own save Quicksave0\.ess moved to .*skyrimcoop-fastlane-')
+	if (-not $ReadOnly) { Set-Content -Path (Join-Path $saveDir 'Quicksave3.ess') -Value 'the user''s' }
+	Test-Case 'a lane that quicksaves, a quicksave there already: refused, exit 2' @($quick) 2 @('own name is there already \(Quicksave3\.ess\)') @('  PASS  ', 'server on')
+	if (-not $ReadOnly) { Remove-Item (Join-Path $saveDir 'Quicksave3.ess') }
 	$env:SKYRIMCOOP_SAVES = Join-Path $work 'no-such-folder'
 	Test-Case 'a lane that saves, the saves cannot be looked at: refused, exit 2' @($saving) 2 @('the saves cannot be looked at') @('  PASS  ', 'server on')
 	$env:SKYRIMCOOP_SAVES = $saveDir

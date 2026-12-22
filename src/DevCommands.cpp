@@ -680,6 +680,38 @@ namespace DevCommands
 			return a_args.empty() ? SaveCheck::Command() : "error: usage: cansave";
 		}
 
+		// savenow <auto | quick | off>: asks the game for a save of its own making, by the queue it asks itself (+625850, ID 35769; SE
+		// +5897A0, 34859): an autosave (0xF0000040, as after a door) or a quicksave (0xF0000200, as F5). The game takes the queue
+		// on its main update (+625B90) and may still refuse. An autosave comes only while the game's bDisableAutoSave is off:
+		// auto turns it off, `savenow off` on again. It writes over the oldest of the player's own auto or quick saves: a test's
+		// own Saves folder only (the lanes see to that).
+		std::string SaveNow(std::string_view a_args)
+		{
+			const auto manager = RE::BGSSaveLoadManager::GetSingleton();
+			const auto ini = RE::INISettingCollection::GetSingleton();
+			const auto disable = ini ? ini->GetSetting("bDisableAutoSave:SaveGame") : nullptr;
+			if (!manager || !disable) {
+				return "error: the game's save manager or its settings are not there";
+			}
+			if (a_args == "off") {
+				disable->data.b = true;
+				return "autosaves off";
+			}
+			if (a_args != "auto" && a_args != "quick") {
+				return "error: usage: savenow <auto | quick | off>";
+			}
+			if (!LocalPlayer::InWorld()) {
+				return "error: not in the world";
+			}
+			if (a_args == "auto") {
+				disable->data.b = false;
+			}
+			logs::info("Dev: {} asked of the game", a_args == "auto" ? "an autosave" : "a quicksave");
+			using QueueFn = void (*)(RE::BGSSaveLoadManager*, std::uint32_t, void*, void*);
+			reinterpret_cast<QueueFn>(REL::RelocationID(34859, 35769).address())(manager, a_args == "auto" ? 0xF0000040 : 0xF0000200, nullptr, nullptr);
+			return "asked";
+		}
+
 		// mainmenu: back to the main menu, as the pause menu's Quit to Main Menu (the engine's reset flag, RE::Main::resetGame,
 		// which SKSE's Game.QuitToMainMenu sets): the world goes; nothing here leaves the session. The rig's way to a host
 		// world that is new without loading a save on the host (a coc from the main menu after it). Not tried in a game yet:
@@ -762,7 +794,7 @@ namespace DevCommands
 			return LootSync::Command(a_args);
 		}
 
-		// drops [list | drop <item> <n> | take <drop id> | count <item> | ref <ref> | menu [open | close | <item>]]: items given by dropping them (DropSync)
+		// drops [list | drop <item> <n> | take <drop id> | count <item> | ref <ref> | made [<item>] | menu [open | close | <item>]]: items given by dropping them (DropSync)
 		std::string DropsCommand(std::string_view a_args)
 		{
 			return DropSync::Command(a_args);
@@ -1811,6 +1843,7 @@ namespace DevCommands
 			{ "session", SessionCommand },
 			{ "log", LogCommand },
 			{ "forms", Forms },
+			{ "savenow", SaveNow },
 			{ "where", Where },
 			{ "textures", TexturesCommand },
 			{ "menu", MenuCommand },

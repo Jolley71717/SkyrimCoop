@@ -51,7 +51,7 @@ wait 6
 set FIRSTLIFE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE4'
 dev drops ref $FIRSTLIFE
 expect reply 'found=1' -- it is there first
-dev use $FIRSTLIFE -- taken up after the save: a load finds an object of that number still in memory and leaves it its extras, whatever the save holds
+dev use $FIRSTLIFE -- taken up after the save: a load finds an object of that number still in memory and leaves it extras the save lacks
 wait 4
 dev drops ref $FIRSTLIFE
 expect reply 'found=0' -- out of the game's memory: what lies there after the load is made from the save
@@ -117,7 +117,7 @@ wait 6
 set OLDBLADE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
 dev drops ref $OLDBLADE
 expect reply 'found=1' -- it is there first
-dev use $OLDBLADE -- taken up after the save: a load finds an object of that number still in memory and leaves it its extras, whatever the save holds
+dev use $OLDBLADE -- taken up after the save: a load finds an object of that number still in memory and leaves it extras the save lacks
 wait 4
 dev drops ref $OLDBLADE
 expect reply 'found=0' -- out of the game's memory: what lies there after the load is made from the save
@@ -187,7 +187,7 @@ wait 6
 set OLDLOOT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
 dev drops ref $OLDLOOT
 expect reply 'found=1' -- it is there first
-dev use $OLDLOOT -- taken up after the save: a load finds an object of that number still in memory and leaves it its extras, whatever the save holds
+dev use $OLDLOOT -- taken up after the save: a load finds an object of that number still in memory and leaves it extras the save lacks
 wait 4
 dev drops ref $OLDLOOT
 expect reply 'found=0' -- out of the game's memory: what lies there after the load is made from the save

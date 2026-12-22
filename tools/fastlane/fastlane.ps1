@@ -304,9 +304,11 @@ $saveDir = if ($env:SKYRIMCOOP_SAVES) { $env:SKYRIMCOOP_SAVES } else { Join-Path
 # A save is never deleted or written over: a lane that saves does not begin while a file of that name is there (.ess, .skse or
 # any other, whatever its capitals), nor when the folder cannot be looked at.
 $willSave = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc console save (SkyrimCoopLane\w*)$') { $Matches[1] } } | Select-Object -Unique)
-if ($willSave.Count -and -not $NoGame) {
+# `dev savenow auto|quick` has the game write its own Autosave or Quicksave over the oldest: only where there is none yet.
+$gameSaves = @($lines | ForEach-Object { if (($_.Words -join ' ') -match '^dc savenow (auto|quick)$') { "$($Matches[1])save" } } | Select-Object -Unique) -join '|'
+if (($willSave.Count -or $gameSaves) -and -not $NoGame) {
 	$there = ''
-	try { $there = (@(Get-ChildItem -LiteralPath $saveDir -Recurse -Force -ErrorAction Stop | Where-Object { $willSave -contains ($_.Name -split '\.')[0] }) | ForEach-Object Name) -join ', '; if ($there) { $there = "a save of the lane's own name is there already ($there): move it away first" } }
+	try { $there = (@(Get-ChildItem -LiteralPath $saveDir -Recurse -Force -ErrorAction Stop | Where-Object { $willSave -contains ($_.Name -split '\.')[0] -or ($gameSaves -and $_.Name -match "^($gameSaves)") }) | ForEach-Object Name) -join ', '; if ($there) { $there = "a save of the lane's own name is there already ($there): move it away first" } }
 	catch { $there = "the saves cannot be looked at ($($_.Exception.Message))" }
 	if ($there) { Write-Host "fastlane: $there. Nothing was started"; Remove-Item -Recurse -Force $logDir -ErrorAction SilentlyContinue; exit 2 }
 }
@@ -840,6 +842,7 @@ try {
 	if ($joined) { [void](Dev 'session leave') }
 	if ($script:dev) { Restore-Encounters }
 	$savesKept = $false
+	if ($gameSaves -and $gameUp) { $ownSaves += @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match "^($gameSaves)" } | ForEach-Object BaseName | Select-Object -Unique) }
 	foreach ($own in $ownSaves) {
 		foreach ($f in @(Get-ChildItem $saveDir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $own })) {
 			try { Move-Item -LiteralPath $f.FullName -Destination (Join-Path $logDir $f.Name) -ErrorAction Stop; $savesKept = $true; Write-Host "  the lane's own save $($f.Name) moved to $logDir" }

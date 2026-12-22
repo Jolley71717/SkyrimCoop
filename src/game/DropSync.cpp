@@ -1657,6 +1657,47 @@ namespace DropSync
 		}
 
 		// ref <hex>: what became of a reference (the rig's check that a dropper's own item left its world in the swap).
+		// made [<item hex>]: every reference the running game made that it still knows, in whatever cell: created=<all> disabled=<of them>
+		// deleted=<of them, not freed yet> highest=<the highest ID in use>; with an item, those of it: of=<item> here=<in the world>
+		// out=<disabled or deleted>. Many saves with items of ours lying in the session must leave these where they were.
+		std::string MadeCommand(const std::vector<std::string_view>& a_words)
+		{
+			const auto item = a_words.size() == 2 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
+			if (a_words.size() > 2 || (a_words.size() == 2 && !item)) {
+				return "error: usage: drops made [<item hex>]";
+			}
+			std::size_t created = 0;
+			std::size_t disabled = 0;
+			std::size_t deleted = 0;
+			std::size_t here = 0;
+			std::size_t out = 0;
+			RE::FormID  highest = 0;
+			{
+				const auto [forms, formsLock] = RE::TESForm::GetAllForms();
+				const RE::BSReadLockGuard reading{ formsLock };
+				if (!forms) {
+					return "error: no forms";
+				}
+				for (const auto& [id, form] : *forms) {
+					const auto ref = form && FormIds::IsRuntime(id) ? form->As<RE::TESObjectREFR>() : nullptr;
+					if (!ref) {
+						continue;
+					}
+					++created;
+					highest = (std::max)(highest, id);
+					const bool gone = ref->IsDeleted() || ref->IsMarkedForDeletion();
+					disabled += ref->IsDisabled() ? 1 : 0;
+					deleted += gone ? 1 : 0;
+					const auto base = ref->GetBaseObject();
+					if (item && base && base->GetFormID() == *item) {
+						++(gone || !InWorld(ref) ? out : here);
+					}
+				}
+			}
+			const auto all = std::format("created={} disabled={} deleted={} highest={:08X}", created, disabled, deleted, highest);
+			return item ? std::format("{} of={:08X} here={} out={}", all, *item, here, out) : all;
+		}
+
 		std::string RefCommand(const std::vector<std::string_view>& a_words)
 		{
 			const auto id = a_words.size() == 2 ? FormsCommand::ParseHex(a_words[1]) : std::nullopt;
@@ -1724,9 +1765,12 @@ namespace DropSync
 		if (words[0] == "count") {
 			return CountCommand(words);
 		}
+		if (words[0] == "made") {
+			return MadeCommand(words);
+		}
 		if (words[0] == "ref") {
 			return RefCommand(words);
 		}
-		return "error: usage: drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | menu [open | close | <item hex>]]";
+		return "error: usage: drops [list | drop <item hex> <n> | take <drop id> | count <item hex> | ref <ref hex> | made [<item hex>] | menu [open | close | <item hex>]]";
 	}
 }

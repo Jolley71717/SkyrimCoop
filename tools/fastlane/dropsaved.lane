@@ -1,0 +1,101 @@
+# The saves of the lane `dropsaves`, loaded in a game started anew (docs/DESIGN.md, "Our items in our saves"): nothing of the
+# game that made them is in memory, so all that is there was read from the save. About three minutes.
+#   tools\fastlane\fastlane.ps1 dropsaved -GoTo 'coc WarehouseBookshelves'
+# Before it, put back into the Saves folder what that lane moved into its own: SkyrimCoopLaneLiesA, C, G and I, and its quicksave
+# and its autosave under the names SkyrimCoopLaneLiesQ and SkyrimCoopLaneLiesU (.ess and .skse). It writes no save and is in no session.
+title the saves made while our items lay in a session, in a game started anew
+
+step one
+need game
+dev session leave
+wait 2
+dev console load SkyrimCoopLaneLiesA
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops made 1397E
+expect reply ' here=1 out=' -- the dagger is there, once
+set KEPT 'pickups near 400' 'ref=([0-9A-F]{8}) base=0001397E'
+dev use $KEPT
+wait 2
+dev drops count 1397E
+expect reply 'count=1$' -- and our player's to take
+dev console load SkyrimCoopLaneLiesC
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 5
+dev drops made 5ACE5
+expect reply ' here=1 out='
+set THREE 'pickups near 400' 'ref=([0-9A-F]{8}) base=0005ACE5'
+dev use $THREE
+wait 2
+dev drops count 5ACE5
+expect reply 'count=3$' -- a stack of three, not one
+
+step many
+need game
+dev console load SkyrimCoopLaneLiesG
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev drops made 5ACE4
+expect reply ' here=10 out=' -- the twentieth save with fifty lying: ten of each of the five are there
+dev drops made 12E49
+expect reply ' here=10 out='
+dev drops made 12E4B
+expect reply ' here=10 out='
+dev drops made 12E46
+expect reply ' here=10 out='
+dev drops made 12E4D
+expect reply ' here=10 out='
+
+step heels
+need game
+dev console load SkyrimCoopLaneLiesI
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev drops made 5ACE4
+expect reply ' here=10 out=' -- one on the heels of another: ten of each of the five are there
+dev drops made 12E49
+expect reply ' here=10 out='
+dev drops made 12E4B
+expect reply ' here=10 out='
+dev drops made 12E46
+expect reply ' here=10 out='
+dev drops made 12E4D
+expect reply ' here=10 out='
+
+step quick
+need game
+dev console load SkyrimCoopLaneLiesQ
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev drops made 5ACE4
+expect reply ' here=10 out=' -- the game's quicksave: ten of each of the five are there
+dev drops made 12E49
+expect reply ' here=10 out='
+dev drops made 12E4B
+expect reply ' here=10 out='
+dev drops made 12E46
+expect reply ' here=10 out='
+dev drops made 12E4D
+expect reply ' here=10 out='
+
+step auto
+need game
+dev console load SkyrimCoopLaneLiesU
+wait until game 'Load: done' 60
+expect engine 14 3d == 1 60
+wait 6
+dev drops made 5ACE4
+expect reply ' here=10 out=' -- its autosave: ten of each of the five are there
+dev drops made 12E49
+expect reply ' here=10 out='
+dev drops made 12E4B
+expect reply ' here=10 out='
+dev drops made 12E46
+expect reply ' here=10 out='
+dev drops made 12E4D
+expect reply ' here=10 out='

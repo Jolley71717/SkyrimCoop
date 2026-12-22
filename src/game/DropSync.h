@@ -78,6 +78,7 @@ namespace DropSync
 
 	// Developer channel: `drops` (one line of counts), `drops list` (what lies in the session, each with its copy here),
 	// `drops drop <item hex> <n>` (our player drops n, a stack of that many with its extras, as the inventory's Drop does), `drops take <drop
-	// id>` (our player takes the copy, as Take on it does), `drops count <item hex>` (how many our player has). No names.
+	// id>` (our player takes the copy, as Take on it does), `drops count <item hex>` (how many our player has), `drops made
+	// [<item hex>]` (the references the running game made and still knows). No names.
 	[[nodiscard]] std::string Command(std::string_view a_args);
 }
