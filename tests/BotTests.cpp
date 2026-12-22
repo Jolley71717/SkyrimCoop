@@ -182,6 +182,21 @@ TEST("bot script: sits and gets up, says an NPC's line, fails a quest; the flags
 	CHECK(flags[3].verb == V::kFailQuest);
 	CHECK(flags[2].said == "Hello there, friend.");
 	CHECK(flags[3].ms == 4000);
+
+	const auto stage = BotScript::Parse("5 queststage 36193 70\n");
+	REQUIRE(stage.error.empty());
+	REQUIRE(stage.actions.size() == 1);
+	CHECK(stage.actions[0].verb == V::kQuestStage);
+	CHECK(stage.actions[0].ref == 0x36193);
+	CHECK(stage.actions[0].count == 70);
+	CHECK(!BotScript::Parse("5 queststage 36193\n").error.empty());
+	CHECK(!BotScript::Parse("5 queststage 36193 65536\n").error.empty());
+	flags.clear();
+	CHECK(BotScript::FromFlag("--quest-stage", "36193:70:4", flags) == BotScript::FlagResult::kAdded);
+	CHECK(BotScript::FromFlag("--quest-stage", "36193:70", flags) == BotScript::FlagResult::kBad);
+	REQUIRE(flags.size() == 1);
+	CHECK(flags[0].count == 70);
+	CHECK(flags[0].ms == 4000);
 }
 
 TEST("bot script: a clock read before the welcome makes no later action due")

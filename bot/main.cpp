@@ -24,7 +24,7 @@
 //                 [--claim HEX[:have|fight|follower]] [--release HEX:SECONDS]  (runs that NPC; hands it over at SECONDS)
 //                 [--talk HEX] [--use HEX] [--leave-at SECONDS] [--rejoin-at SECONDS]
 //                 [--sit HEX:BASE] [--getup-at SECONDS]  (sits in that furniture, where the bot is: --at)
-//                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]
+//                 [--say HEX:SECONDS:TEXT]  (a line of the NPC it talks with)  [--fail-quest HEX:SECONDS]  [--quest-stage HEX:STAGE:SECONDS]
 //                 [--do SECONDS:VERB[:WORD...][;SECONDS:VERB...]]  (any lines of a script: a stagger, a knock, a down...)
 //
 //   Recorded movement (bot/Replay.h):
@@ -130,6 +130,7 @@ namespace
 		case V::kSit:
 		case V::kSay:
 		case V::kFailQuest:
+		case V::kQuestStage:
 		case V::kAct:
 		case V::kReact:
 		case V::kKnock:
@@ -537,6 +538,11 @@ int main(int argc, char* argv[])
 			break;
 		case V::kFailQuest:
 			for (const auto& packet : Protocol::Batches({ { a_action.ref, Protocol::QuestEntry::kFailed, 0, 0 } }, Protocol::MessageType::kQuests)) {
+				Net::Send(peer, packet, true);
+			}
+			break;
+		case V::kQuestStage:
+			for (const auto& packet : Protocol::Batches({ { a_action.ref, Protocol::QuestEntry::kStage, static_cast<std::uint16_t>(a_action.count), 0 } }, Protocol::MessageType::kQuests)) {
 				Net::Send(peer, packet, true);
 			}
 			break;

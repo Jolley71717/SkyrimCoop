@@ -2,6 +2,7 @@
 
 #include "FormIds.h"
 #include "Protocol.h"
+#include "game/StashRows.h"
 
 #include <algorithm>
 #include <chrono>
@@ -29,6 +30,9 @@
 // - a living actor's inventory (a follower's or a horse's pack, a stand-in), but for what a player picks from their
 //   pockets or slips into them: that is shared, and made in the other games while that person lives;
 // - a merchant's chest (any faction's vendor container), and anything moved while the barter menu is open or just shut;
+// - a container that keeps a player's own things for a while (IsStash): where a jail puts what it takes from them (each
+//   faction's crime data) and where a script puts all they carry (STASHES, from the scan). Each game's holds its own
+//   player's: shared, the first to get theirs back would take the others' out of every copy;
 // - keys, books (notes, journals, skill books and spell tomes: each player reads their own), quest items, and an
 //   instance with its own extras (tempered, enchanted or poisoned by a player, renamed, a soul gem a player filled): a
 //   move carries the item's base form only, so another game would get a plain copy;
@@ -73,6 +77,7 @@ namespace LootRules
 		bool       dead = false;     // an actor that is dead here
 		bool       vendor = false;   // some faction's merchant container
 		bool       storage = false;  // the player's own (owned by the player or the player's faction, or in a cell they own)
+		bool       stash = false;    // keeps a player's own things for a while (IsStash)
 		bool       runtime = false;  // a runtime reference (FF)
 		bool       spawn = false;    // ... that is a session spawn's actor here (NpcSync: ours, or a copy of a friend's)
 	};
@@ -94,6 +99,7 @@ namespace LootRules
 		kRuntimeHolder,  // a runtime reference
 		kLiving,         // a living actor's inventory
 		kVendor,         // a merchant's chest
+		kStash,          // a container that keeps each player's own things for a while
 		kBarter,         // the barter menu open, or shut less than BARTER_GRACE ago
 		kNotItem,        // a form this class doesn't share
 		kRuntimeItem,    // a runtime form
@@ -117,6 +123,8 @@ namespace LootRules
 			return "living";
 		case Scope::kVendor:
 			return "vendor";
+		case Scope::kStash:
+			return "stash";
 		case Scope::kBarter:
 			return "barter";
 		case Scope::kNotItem:
@@ -135,6 +143,13 @@ namespace LootRules
 		return "?";
 	}
 
+	// Whether a container keeps a player's own things for a while: one of the scan's (STASHES), or one a faction's crime data
+	// names for what a jail takes (a_jails: the player's things and the stolen ones).
+	[[nodiscard]] bool IsStash(std::uint32_t a_ref, const auto& a_jails)
+	{
+		return a_ref != 0 && (std::ranges::find(STASHES, a_ref) != STASHES.end() || a_jails.contains(a_ref));
+	}
+
 	// How long after the barter menu shuts a move still counts as a trade (its last items land as it closes).
 	inline constexpr auto BARTER_GRACE = std::chrono::seconds(1);
 
@@ -146,6 +161,9 @@ namespace LootRules
 		}
 		if (a_holder.runtime && !a_holder.spawn) {
 			return Scope::kRuntimeHolder;
+		}
+		if (a_holder.stash) {
+			return Scope::kStash;
 		}
 		if (a_barter) {
 			return Scope::kBarter;
@@ -208,6 +226,9 @@ namespace LootRules
 	};
 	[[nodiscard]] constexpr Judged Judge(bool a_loaded, const Holder& a_holder, const Item& a_item, bool a_emptied, bool a_pocket = false)
 	{
+		if (a_holder.stash) {
+			return { Verdict::kSkip, Scope::kStash };  // known by its form: not kept waiting for its place to load
+		}
 		if (!a_loaded) {
 			return { Verdict::kWait, Scope::kShared };
 		}

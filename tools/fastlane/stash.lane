@@ -1,0 +1,64 @@
+# All our player carries is taken by a script and given back while a friend's game says the same of the same container
+# (docs/DESIGN.md, "Containers and loot": a container that keeps a player's own things is never shared): everything of
+# ours comes back with the right counts, nothing of the friend's comes with it, and neither game hears of the other's. The
+# script's move is the console's removeallitems, which is the engine call of Papyrus's RemoveAllItems (+239E60).
+# About a minute and a half.
+#   tools\fastlane\fastlane.ps1 stash
+# Stand anywhere: the lane jumps to Riverwood's inn (coc, set-up), where Delphine's chest is, gives our player gold and
+# gear, and puts all they carry in it. Load a save before it and do not save after: if the lane stops half way, their
+# things are in the chest in the inn's cellar (0x000539EF).
+# Not in the lane: a tempered or enchanted thing (the console makes none) and a real arrest: unit tests (LootTests.cpp).
+title what a script takes from our player and keeps comes back whole, whatever a friend's game does with theirs
+
+step setup
+need game
+set ME 'session status' 'player=([0-9]+)' -- our player's number in the session
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is in it, drawn (engine state)
+wait 3
+set CELL 'where' 'cell=([0-9A-Fa-f]+)'
+set WS 'where' 'world=([0-9A-Fa-f]+)'
+set X 'where' 'pos=\(([-0-9.]+),'
+set Y 'where' 'pos=\([-0-9.]+,([-0-9.]+),'
+set Z 'where' 'pos=\([-0-9.]+,[-0-9.]+,([-0-9.]+)\)'
+dev console player.additem F 500 -- set-up: gold
+dev console player.additem 1397E 3 -- set-up: three iron daggers
+dev console 000539EF.removeallitems -- set-up: known contents
+wait 2
+set GOLD 'drops count F' 'count=([0-9]+)'
+set DAGGERS 'drops count 1397E' 'count=([0-9]+)'
+dev loot inv 000539EF
+expect reply '^ref=000539EF items=0' -- the chest is empty (engine inventory)
+
+step taken
+bot ben --cell $CELL --worldspace $WS --x $X --y $Y --z $Z --put 000539EF:F:120:12 --put 000539EF:1397E:2:12 --take 000539EF:F:60000:18 --take 000539EF:1397E:900:18 --put 000539EF:F:7:40 --seconds 50 -- a friend whose own things go into their copy, and who gets theirs back first
+wait until bot:ben 'welcomed as player ([0-9]+)' 15 -- the bot is welcomed
+need game
+dev console player.removeallitems 000539EF -- a script takes all our player carries
+wait 2
+dev drops count F
+expect reply 'count=0' -- the gold is gone from them (engine inventory)
+dev loot inv 000539EF
+expect reply '0000000F:$GOLD:' -- and is in the chest
+expect reply '0001397E:$DAGGERS:' -- with the daggers
+wait until bot:ben 'loot 000539EF take 0001397E x900 ' 30 -- the friend has put theirs in and taken all of it back
+wait 4
+dev loot inv 000539EF
+expect reply '0000000F:$GOLD:' -- ours are still there, all of them, and none of the friend's (engine inventory)
+expect reply '0001397E:$DAGGERS:'
+expect bot:ben none 'loot .* player $ME$' -- the friend, who heard their own moves, heard of none of ours going in
+
+step back
+need game
+dev console 000539EF.removeallitems player -- the script gives them back
+wait 2
+dev drops count F
+expect reply 'count=$GOLD' -- every coin, and none of the friend's (engine inventory)
+dev drops count 1397E
+expect reply 'count=$DAGGERS'
+dev loot inv 000539EF
+expect reply '^ref=000539EF items=0'
+wait until bot:ben 'loot 000539EF put 0000000F x7 ' 30 -- the friend moves something after it all
+expect bot:ben none 'loot .* player $ME$' -- and heard of none of ours coming out
+expect exit bot:ben 0
