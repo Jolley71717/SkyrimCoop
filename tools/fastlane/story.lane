@@ -41,7 +41,7 @@ step story
 need game
 wait until game 'Quests: made MQ106 stage 10 here' 60 -- the quest the session is at
 wait until game 'Quests: made MQ105 stage 290 here' 240 -- the last of the four it has finished
-wait until game 'Quests: made MQ102 stage 200 here' 60 -- and the one that begins with Helgen
+expect game has 'Quests: made MQ102 stage 160 here' -- and the one that begins with Helgen, which came first (its script goes on to 200, the end, by itself)
 wait 5
 dev quest MQ102
 expect reply 'completed=1 ' -- done in our game too (engine state)

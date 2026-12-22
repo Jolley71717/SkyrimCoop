@@ -24,7 +24,7 @@ wait until game 'Quests: made MQ106 stage 10 here' 60 -- the quest the session i
 step story
 need game
 wait until game 'Quests: made MQ105 stage 290 here' 240 -- the last of the four it has finished
-wait until game 'Quests: made MQ102 stage 200 here' 60 -- the first of them, which never started here: it began when the rest were made
+wait until game 'Quests: made MQ102 stage 160 here' 60 -- the first of them, which never started here: it began when the rest were made (its script goes on to 200, the end, by itself)
 wait 5
 dev quests
 dev quest MQ102
