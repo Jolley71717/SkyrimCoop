@@ -195,7 +195,7 @@ public class FakeSoakGame
 				File.WriteAllBytes(Path.Combine(saves, w[2] + ".ess"), new byte[500000 + (plant == "saves" ? saveCount * 2000000 : saveCount * 100)]);
 				Log("I", "Save: saving \"" + w[2] + "\"");
 			}
-			if (w[1] == "load") { Log("I", "Load: about to load \"" + w[2] + "\""); Thread.Sleep(1500); Log("I", "Load: done"); if (plant != "unfreed") freed = joins; }
+			if (w[1] == "load") { if (plant == "loadleak") leaked.Add(new byte[400 << 20]); Log("I", "Load: about to load \"" + w[2] + "\""); Thread.Sleep(1500); Log("I", "Load: done"); if (plant != "unfreed") freed = joins; }
 			if (w[1] == "set" && plant == "refuses") return "error: planted";
 			if (w[1] == "set") hour = w[4] + ".010";
 			return "ran";
@@ -279,8 +279,10 @@ function Test-Run([string]$name, [string]$plant, [double]$minutes, [string]$only
 }
 if (-not $Quick) {
 	try {
-		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'back at 0 after having been above it: .*actors not freed.*stand-ins not freed', 'back at 0 after having been above it: .*server players, stand-ins', 'private memory \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
-		Test-Run 'a planted leak of memory: FAIL' 'leak' 3.5 'rejoin,weather' 1 @('FAIL  private memory')
+		Test-Run 'nothing planted: PASS, every action seen' 'none' 3.5 'rejoin,burst,crash,session,save,weather' 0 @('soak: PASS', 'looked at: [1-9]\d* lines of the game.s log, [1-9]\d* frames, [1-9]\d* quiet points', 'back at 0 after having been above it: .*actors not freed.*stand-ins not freed', 'back at 0 after having been above it: .*server players, stand-ins', 'memory in use \(MB\).*\(at most', 'coverage: rejoin [1-9]', 'saves the run made, removed \([1-9]') 3
+		Test-Run 'a planted leak of memory: FAIL' 'leak' 3.5 'rejoin,weather' 1 @('FAIL  memory in use')
+		Test-Run 'more asked for at each load than the plain game does: FAIL' 'loadleak' 3 'save' 1 @('FAIL  memory asked for') 1
+		Test-Run 'nearly nothing left for the game to ask for: the run ends' 'none' 1 'rejoin' 1 @('Windows has only 1000 MB left') 1 'commit'
 		Test-Run 'a planted leak of handles: FAIL' 'handles' 3.5 'rejoin,weather' 1 @('FAIL  handles')
 		Test-Run 'a planted stall: the run ends, naming the frame' 'stall' 2 'rejoin,weather' 1 @('a frame of 1[0-9]{3} ms', 'the last actions')
 		Test-Run 'a planted hang: the run ends' 'hang' 2 'rejoin,weather' 1 @('no longer answers|the game hangs')

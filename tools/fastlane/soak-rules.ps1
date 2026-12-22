@@ -11,7 +11,15 @@ $SOAK_LIMITS = @{
 	# Everything that must be back at nothing once the friends are gone has this long to get there.
 	SettleSeconds = 30
 	# Growth from one quiet point to the next, by the middle slope (Get-Slope), after the warm-up.
-	PrivateMBPerMinute = 40
+	# Memory the game uses (its working set). Measured in the plain game, in no session, over 30 trips and loads in 4
+	# minutes: 17 MB a minute after the first round. Twice that and a little.
+	WorkingMBPerMinute = 40
+	# Memory it has asked for (private bytes) grows with every place loaded, in the plain game too, and does not level off:
+	# the same measurement went from 3978 to 8641 MB, 150 MB a load, the same in each of three rounds, while what it used
+	# stood still. So it is judged by the load, not by the minute, at twice what was measured.
+	PrivateMBPerLoad = 300
+	# With less than this left of what Windows can give out, the next load may end the game: the run stops and says so.
+	FreeCommitMB = 2048
 	HandlesPerMinute = 30
 	ServerMBPerMinute = 2
 	SaveKBPerSave = 200
