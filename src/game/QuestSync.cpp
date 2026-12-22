@@ -3,6 +3,7 @@
 #include "MainThread.h"
 
 #include "DevLine.h"
+#include "game/BusyRules.h"
 #include "game/Console.h"
 #include "game/GameThread.h"
 #include "game/Keeps.h"
@@ -104,6 +105,8 @@ namespace QuestSync
 		std::vector<OwedWord> owedWords;
 		constexpr auto       OWED_WAIT = std::chrono::seconds{ 30 };
 		bool                 askAgain = false;
+		BusyRules::Watch     busyWatch;            // our player's talk or scene holds the session's steps back
+		bool                 busyHolds = false;    // ... now, with something waiting (said once)
 		QuestRules::OpeningGate opening;  // a friend's game in the Helgen opening: nothing of the session's quests is made
 		bool                 sayWorld = false;  // the host's game: kQuestReset and its snapshot are due
 		// The host's game: its resets the server has not come back with yet (kQuestReset with our id); no other player's word
@@ -130,6 +133,7 @@ namespace QuestSync
 			std::uint64_t missing = 0;     // ... about a quest this game lacks
 			std::uint64_t notHere = 0;     // ... about a quest this game's record does not share
 			std::uint64_t own = 0;         // ... a stage the rules keep each game's own
+			std::uint64_t busyWaits = 0;   // times what the session said waited for our player's talk or scene
 			std::uint64_t inOpening = 0;   // entries heard in the Helgen opening: let go, asked for again once out of it
 			std::uint64_t farPast = 0;     // ... a stage that moves the player, said as the session's past: not made
 			std::uint64_t farHeld = 0;     // ... said by a friend not near at its step: held (each once)
@@ -837,6 +841,7 @@ namespace QuestSync
 				}
 			}
 			Keeps::BeforeStart(a_quest);
+			busyWatch.Made(id, a_now);
 			// a radiant job that ran here before starts afresh (the Story Manager resets one it starts again)
 			if (ClassOf(a_quest) == Class::kRadiant && a_quest->alreadyRun && !a_quest->IsEnabled()) {
 				a_quest->Reset();
@@ -1211,6 +1216,31 @@ namespace QuestSync
 			}
 		}
 
+		// Whether the session's steps wait for what our player is in the middle of (BusyRules).
+		bool PlayerBusy(Clock::time_point a_now)
+		{
+			const auto player = RE::PlayerCharacter::GetSingleton();
+			const auto ui = RE::UI::GetSingleton();
+			const auto scene = player ? player->GetCurrentScene() : nullptr;
+			const auto quest = scene && scene->parentQuest ? scene->parentQuest->GetFormID() : 0u;
+			const bool holds = busyWatch.Holds({ .talking = ui && ui->IsMenuOpen(RE::DialogueMenu::MENU_NAME),
+												   .scene = scene ? scene->GetFormID() : 0u,
+												   .sceneQuest = quest,
+												   .sceneQuestWaiting = quest != 0 && maker.Has(quest) },
+				a_now);
+			const bool waits = holds && maker.Size() != 0;
+			if (waits != busyHolds) {
+				busyHolds = waits;
+				if (waits) {
+					++counts.busyWaits;
+					logs::info("Quests: our player is in a {}: what the session said ({} waiting) is made after it", scene ? "scene" : "talk", maker.Size());
+				} else {
+					logs::info("Quests: our player's talk or scene no longer holds what the session said back ({} waiting)", maker.Size());
+				}
+			}
+			return holds;
+		}
+
 		// Makes one thing of the session's word here, by the game's own console command (a failed end: FailHere). a_reporter:
 		// who did it now, 0 for the session's past.
 		void Make(const Entry& a_entry, std::uint32_t a_reporter)
@@ -1223,6 +1253,7 @@ namespace QuestSync
 			switch (a_entry.kind) {
 			case Entry::kStage:
 				guard.Made(a_entry, PlaceOf(Player()), Clock::now());
+				busyWatch.Made(quest->GetFormID(), Clock::now());
 				Keeps::BeforeStage(quest, a_entry.index);  // what its fragment would take from our player stays theirs
 				if (Run(std::format("setstage {} {}", name, a_entry.index))) {
 					++counts.made;
@@ -2000,7 +2031,8 @@ namespace QuestSync
 		Flush(a_send, worldAgain, Protocol::MessageType::kQuestWorld);
 
 		// The session's word, made where this game is behind.
-		for (int i = 0; i < STEPS_PER_FRAME; ++i) {
+		const bool busy = PlayerBusy(now);
+		for (int i = 0; i < STEPS_PER_FRAME && !busy; ++i) {
 			const auto step = maker.Next(now, Look);
 			if (!step) {
 				break;
@@ -2332,6 +2364,8 @@ namespace QuestSync
 		friends.clear();
 		Forget();
 		opening.Clear();
+		busyWatch.Clear();
+		busyHolds = false;
 		askAgain = false;
 		sayWorld = false;
 		rebase = false;
@@ -2525,7 +2559,7 @@ namespace QuestSync
 			}
 			const auto look = [](const Entry& a_e, std::uint32_t a_r) { return Look(a_e, a_r); };
 			return std::format("installed={} host={} quests={} shared={} own={} radiant={} misc={} untyped={} noname={} audit={}/{}/{} doneBit={} session={}/{} outstanding={} "
-							   "based={} kept={} wants={} inflight={} held={} events={} sent={} heard={} made={} has={} missing={} nothere={} ownStages={} opening={} inOpening={} farPast={} farHeld={} farLeft={} farWaited={} "
+							   "based={} kept={} wants={} inflight={} held={} events={} sent={} heard={} made={} has={} missing={} nothere={} ownStages={} opening={} inOpening={} talkHolds={} busyWaits={} farPast={} farHeld={} farLeft={} farWaited={} "
 							   "passed={} notStarted={} stopped={} parked={}/{} parkedNow={}/{} unparked={} failedKept={} failedMade={} failObjective={} answered={} busy={} refused={} stuck={} lastStuck={} asks={} "
 							   "resets={} resetsSeen={} reportsDropped={} rebases={} beforeReset={} resetsOut={} echoMissed={} snapshots={}/{} snapshotEnded={} "
 							   "apart={} lastApart={} apartStages={} apartHeld={} moved={} lastMoved={} lastMade={} unmade={} lastUnmade={} wantsDropped={} "
@@ -2537,7 +2571,7 @@ namespace QuestSync
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
-				Counted(counts.missing), Counted(counts.notHere), Counted(counts.own), opening.Holds() ? 1 : 0, Counted(counts.inOpening), Counted(counts.farPast), Counted(counts.farHeld), Counted(counts.farLeft), Counted(counts.farWaited), Counted(counts.passed), Counted(counts.notStarted), Counted(counts.stopped),
+				Counted(counts.missing), Counted(counts.notHere), Counted(counts.own), opening.Holds() ? 1 : 0, Counted(counts.inOpening), busyHolds ? 1 : 0, Counted(counts.busyWaits), Counted(counts.farPast), Counted(counts.farHeld), Counted(counts.farLeft), Counted(counts.farWaited), Counted(counts.passed), Counted(counts.notStarted), Counted(counts.stopped),
 				Counted(counts.parked), Counted(counts.parkedQuests), maker.Parked(), maker.ParkedQuests(), Counted(maker.Unparked()), Counted(counts.failedKept), Counted(counts.failedMade), canFailObjective ? 1 : 0, Counted(counts.answered), Counted(counts.busy), Counted(counts.refused), Counted(maker.Stuck()),
 				maker.LastStuck() ? std::format("{:08X}:{}", maker.LastStuck()->questId, maker.LastStuck()->index) : "none"s, Counted(counts.asks),
 				Counted(counts.resets), Counted(counts.resetsSeen), Counted(counts.reportsDropped), Counted(counts.rebases), Counted(counts.beforeReset), resetsOut, Counted(counts.echoMissed), Counted(counts.snapshots), Counted(counts.snapshotEntries), Counted(counts.snapshotEnded),
