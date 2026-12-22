@@ -1,0 +1,34 @@
+# A player whose own quest is before a scene joins a session that is past it (docs/DESIGN.md, "Quests", "Near when it happened"):
+# "Speaking With Silence" (TG05) is brought to its end without taking them into Snow Veil Sanctum or taking their controls.
+# About two minutes.
+#   tools\fastlane\fastlane.ps1 pastscene
+# Load a save before it in which that quest is not begun (a new character will do), and load it again afterwards: do not save.
+title a player who joins a session past a scene is not put into it
+
+step pastscene
+need game
+dev console tgm -- set-up
+dev console coc RiverwoodSleepingGiantInn -- set-up
+wait 6
+expect engine 14 3d == 1 60 -- our player is there, drawn (engine state)
+dev session leave
+wait 3
+dev console startquest TG05 -- set-up: the quest runs here, before the ruin
+wait 3
+dev console setstage TG05 20
+wait 3
+dev 'quest TG05'
+expect reply 'quest=TG05 .*enabled=1 .*current=20 '
+dev downed
+expect reply 'movement=1 .*controls=' -- the controls are on before it
+bot ben --radius 200 --script '$LANES\pastscene.bot' --seconds 100
+wait until bot:ben 'do endquest 21551' 30 -- all of it said
+dev session join 127.0.0.1:$PORT
+wait until bot:ben 'player [0-9]+ is here' 30
+wait until game 'Quests: made TG05 stage 200 here' 60 -- brought to the end
+wait 25
+dev downed
+expect reply 'movement=1 .*controls=' -- our player can move (engine state)
+dev where
+expect reply 'cell=000133C6' -- and is where they were, not in the ruin
+expect game none 'Quests: made (TG05 stage 50) here'

@@ -1,0 +1,7 @@
+# SkyrimCoopBot's script (bot/Script.h) for the lane latescene: the friend is in Snow Veil Sanctum ahead of our player, sees
+# Mercer and Karliah (TG05 50 to 60, 165 s) and goes on to the quest's end.
+2 place 25E24 0 4191 -3508 448
+20 queststage 21551 50
+185 queststage 21551 60
+200 queststage 21551 200
+202 endquest 21551

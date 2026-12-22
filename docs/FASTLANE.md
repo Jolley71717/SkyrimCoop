@@ -175,6 +175,8 @@ the game's own switch, the global `WEEnabled`, and the couriers, pickpockets and
 
 | `stuck` | anywhere (it jumps to Riverwood's inn and to Irkngthand), with the Creation "A Dying Wish"; load the save again after | a quest a friend is ahead in never leaves our player without controls: Mercer's room gives them back, saving and waiting too; controls taken by something else are left alone; "A Dying Wish" stays our own |
 | `leftout` | anywhere (it jumps to Riverwood's inn), a save in which "The Black Star" is not begun; load it again after | a stage left out here for a far friend does not keep our player's controls: they come back alone, and our player is not moved |
+| `latescene` | anywhere (it jumps to Riverwood's inn and to Snow Veil Sanctum), a save in which "Speaking With Silence" is not begun; load it again after | a scene our player comes to 20 s after the friend plays to its end: the friend's stages neither begin it late nor end it in the middle |
+| `pastscene` | the same | a player whose own quest is before that scene, joining a session past it, is brought to the quest's end without it |
 | `heal` | outdoors, flat and empty (`cow Tamriel -4 -6`) | a friend's Heal Other raises our player's health, their Flames is refused; our Heal Other and Healing Hands, cast at the stand-in through the pad, reach the friend, a perk's strength with them |
 | `weather` | outdoors under Tamriel's sky | a friend's storm is our sky until it ends; following a friend's sky, our Clear Skies and Storm Call are asked of its owner and a heal on ourselves asks nothing |
 | `stagger` | outdoors, flat, nobody near | a friend's stagger twice: `staggered` 1 then 0 by itself, its size and way; the same on an NPC, and its recoil |

@@ -4,7 +4,7 @@
 # About five minutes.
 #   tools\fastlane\fastlane.ps1 leftout
 # Load a save before it in which "The Black Star" is not begun (a new character will do), and load it again afterwards: do not
-# save.
+# save. Start it in Riverwood's inn (-GoTo 'coc RiverwoodSleepingGiantInn'): the bot stands where our player was then.
 title a stage left out here for a far friend does not keep our player's controls
 
 step leftout

@@ -142,6 +142,7 @@ namespace QuestSync
 			std::uint64_t farHeld = 0;     // ... said by a friend not near at its step: held (each once)
 			std::uint64_t farLeft = 0;     // ... held, and given up when that friend left (counted in farPast too)
 			std::uint64_t farWaited = 0;   // ... held, and given up after FAR_WAIT (counted in farPast too)
+			std::uint64_t farBegins = 0;   // ... never held, as it begins a scene (counted in farPast too)
 			std::uint64_t startsHeldFar = 0;    // runs whose start here waited: start-up stage moves the player, host far
 			std::uint64_t startsFarGaveUp = 0;  // ... given up after START_FAR_WAIT with the host still far
 			std::uint64_t owedWords = 0;    // words of power taught here for a stage not made here (STAGE_OWED)
@@ -1195,6 +1196,7 @@ namespace QuestSync
 				here.has = StageDone(quest, a_entry.index);
 				if (const auto row = RowNow(quest, a_entry.index)) {
 					here.rule = row->verdict;
+					here.begins = QuestRules::BeginsScene(EditorId(quest), a_entry.index, row->effect, !here.started && StartUpRowNow(quest));
 				}
 				here.reporterNear = here.rule && Near(a_reporter);
 				if (const auto ending = here.rule && here.started && !here.has ? QuestRules::EndingOf(EditorId(quest), a_entry.index) : nullptr;
@@ -2099,8 +2101,7 @@ namespace QuestSync
 			switch (step->verdict) {
 			case QuestRules::Verdict::kMake:
 				if (step->release == QuestRules::Maker::Release::kEnds) {
-					logs::info("Quests: {} stage {} ends what holds our player since an earlier stage of it, and they still cannot move: it is made here, though "
-							   "the friend who set it is not near",
+					logs::info("Quests: {} stage {} ends what holds our player since an earlier stage of it, and they still cannot move: it is made here",
 						QuestName(step->want.entry.questId), step->want.entry.index);
 				}
 				Make(step->want.entry, step->want.reporter);
@@ -2121,11 +2122,13 @@ namespace QuestSync
 				++counts.farPast;
 				if (step->release != QuestRules::Maker::Release::kNone) {
 					const bool left = step->release == QuestRules::Maker::Release::kLeft;
-					++(left ? counts.farLeft : counts.farWaited);
+					const bool begins = step->release == QuestRules::Maker::Release::kBegins;
+					++(left ? counts.farLeft : begins ? counts.farBegins : counts.farWaited);
 					logs::info("Quests: {} stage {} (it {}) given up here: player {} who set it {}; it is not made, the quest's later stages go on",
 						QuestName(step->want.entry.questId), step->want.entry.index, EffectOf(step->want.entry), step->want.reporter,
 						left ? "left the session"s :
-						step->want.quiet != Clock::time_point{} ? std::format("was not near ours, and our player can move without it ({} s after their own quest last moved on)", QuestRules::ENDING_QUIET.count()) :
+						begins ? "was not near ours then, and it begins a scene that is not played late"s :
+						step->want.quiet != Clock::time_point{} ? "was not near ours, and our player can move without it"s :
 							   std::format("was not near ours for {} s", QuestRules::FAR_WAIT.count()));
 				}
 				break;
@@ -2160,8 +2163,8 @@ namespace QuestSync
 			++counts.farHeld;
 			if (held.quiet != Clock::time_point{}) {
 				logs::info("Quests: {} stage {} (it {}) held here, as what it ends was begun here: made if our player still cannot move once their own quest "
-						   "has not moved on for {} s",
-					QuestName(held.entry.questId), held.entry.index, EffectOf(held.entry), QuestRules::ENDING_QUIET.count());
+						   "has not moved on for long enough",
+					QuestName(held.entry.questId), held.entry.index, EffectOf(held.entry));
 				continue;
 			}
 			logs::info("Quests: {} stage {} (it {}) held here: player {} who set it was not near ours then; made if they come near, given up "
@@ -2631,7 +2634,7 @@ namespace QuestSync
 			}
 			const auto look = [](const Entry& a_e, std::uint32_t a_r) { return Look(a_e, a_r); };
 			return std::format("installed={} host={} quests={} shared={} own={} radiant={} misc={} untyped={} noname={} audit={}/{}/{} doneBit={} session={}/{} outstanding={} "
-							   "based={} kept={} wants={} inflight={} held={} events={} sent={} heard={} made={} has={} missing={} nothere={} ownStages={} opening={} inOpening={} talkHolds={} busyWaits={} farPast={} farHeld={} farLeft={} farWaited={} "
+							   "based={} kept={} wants={} inflight={} held={} events={} sent={} heard={} made={} has={} missing={} nothere={} ownStages={} opening={} inOpening={} talkHolds={} busyWaits={} farPast={} farHeld={} farLeft={} farWaited={} farBegins={} "
 							   "passed={} notStarted={} stopped={} parked={}/{} parkedNow={}/{} unparked={} storyBegun={} failedKept={} failedMade={} failObjective={} answered={} busy={} refused={} stuck={} lastStuck={} asks={} "
 							   "resets={} resetsSeen={} reportsDropped={} rebases={} beforeReset={} resetsOut={} echoMissed={} snapshots={}/{} snapshotEnded={} "
 							   "apart={} lastApart={} apartStages={} apartHeld={} moved={} lastMoved={} lastMade={} unmade={} lastUnmade={} wantsDropped={} "
@@ -2643,7 +2646,7 @@ namespace QuestSync
 				installed ? 1 : 0, host ? 1 : 0, catalog.size(), classCounts[0], classCounts[1], classCounts[2], classCounts[3], classCounts[4], classCounts[5],
 				auditSame, auditApart, auditMissing, !bit ? "unread" : bit->trusted ? "trusted" : "untrusted", view.Quests(), view.Entries(), view.Outstanding(), view.Based(), view.Kept(), maker.Size(),
 				maker.InFlight(), maker.Held(look, Clock::now()), Counted(counts.events), Counted(counts.sent), Counted(counts.heard), Counted(counts.made), Counted(counts.has),
-				Counted(counts.missing), Counted(counts.notHere), Counted(counts.own), opening.Holds() ? 1 : 0, Counted(counts.inOpening), busyHolds ? 1 : 0, Counted(counts.busyWaits), Counted(counts.farPast), Counted(counts.farHeld), Counted(counts.farLeft), Counted(counts.farWaited), Counted(counts.passed), Counted(counts.notStarted), Counted(counts.stopped),
+				Counted(counts.missing), Counted(counts.notHere), Counted(counts.own), opening.Holds() ? 1 : 0, Counted(counts.inOpening), busyHolds ? 1 : 0, Counted(counts.busyWaits), Counted(counts.farPast), Counted(counts.farHeld), Counted(counts.farLeft), Counted(counts.farWaited), Counted(counts.farBegins), Counted(counts.passed), Counted(counts.notStarted), Counted(counts.stopped),
 				Counted(counts.parked), Counted(counts.parkedQuests), maker.Parked(), maker.ParkedQuests(), Counted(maker.Unparked()), story.Count(), Counted(counts.failedKept), Counted(counts.failedMade), canFailObjective ? 1 : 0, Counted(counts.answered), Counted(counts.busy), Counted(counts.refused), Counted(maker.Stuck()),
 				maker.LastStuck() ? std::format("{:08X}:{}", maker.LastStuck()->questId, maker.LastStuck()->index) : "none"s, Counted(counts.asks),
 				Counted(counts.resets), Counted(counts.resetsSeen), Counted(counts.reportsDropped), Counted(counts.rebases), Counted(counts.beforeReset), resetsOut, Counted(counts.echoMissed), Counted(counts.snapshots), Counted(counts.snapshotEntries), Counted(counts.snapshotEnded),
